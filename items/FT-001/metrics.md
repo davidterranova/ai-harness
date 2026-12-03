@@ -15,6 +15,7 @@ Spec reading by `PM-1`: about 1,700 lines (45k to 50k tokens) before working (`F
 | Date | Gate or Question | Response | Latency |
 |---|---|---|---|
 | 2026-12-03 | `G-INTAKE` (`RQ-01`) | promote, `P1`; requesting role corrected | Same conversation |
+| 2026-12-03 | `Q-01` to `Q-03`, assumption (b), merge of Draft v2 (one batch) | `D-04`, `D-05`, `D-06` | Same conversation |
 
 ## Rework rounds
 

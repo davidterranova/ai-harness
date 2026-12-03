@@ -15,11 +15,14 @@ Entries are added as the pilot needs them. An entry still missing is listed unde
 
 Decided by the human owner on 2026-12-03 (`FT-001` `D-01`). The bug bands map one to one onto the scale.
 
+## Default human owner
+
+`P-DEFAULT-OWNER`: David Terranova, the harness owner and only user (`FT-001` `D-05`). The owner's wish that smaller items created by agents be owned by the creating agent is not possible under Draft v2, which requires a human owner on every item; until Draft v3 settles it, such an item keeps the owner as `human owner` and names its creating role in `links` (`FT-001` `F-24`).
+
 ## Not yet provided
 
 | Entry (`BC-LRN-005` and the workflows) | Status |
 |---|---|
-| `P-DEFAULT-OWNER` | Provisional: the owner (`FT-001` `D-01`, assumption (b)) |
 | Core scenarios | Not provided |
 | Check suite and standing checks | Not provided (Markdown documents only today) |
 | Environments for reproduction, experiments, QA and security testing | Not provided |

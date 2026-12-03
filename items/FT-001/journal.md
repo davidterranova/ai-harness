@@ -130,9 +130,9 @@ Exit criteria of `FW-INPUT`:
 | Recommended answer | Option 1, because the brief calls the edits "this item's change set" and PRD §7.1 makes Draft v3 the result of `M0` |
 | `blocking` | no |
 | Provisional assumption | Option 1 (`A-1` in [product.md](product.md) §7). If the answer differs, the Product manager corrects `ART-PRODUCT` (scope, class evaluation) before `G-SCOPE`; no other role has finished work that depends on it |
-| Status | `open` |
+| Status | `answered` |
 | Routed to instance | Not applicable in the manual run: the owner is the only human and the harness |
-| Answer, answered by, answer date | — |
+| Answer, answered by, answer date | Verbatim, from David Terranova (human owner), received in the Claude Code conversation on 2026-12-03:<br><br>"Q-01: keep it small, only list them and go with a follow up feature"<br><br>Option 2, **log only**. Recorded as `D-04` |
 
 ---
 
@@ -151,9 +151,9 @@ Exit criteria of `FW-INPUT`:
 | Recommended answer | Option 1: with no data yet, any rule would be a guess, and the verdict is a decision about your own milestone |
 | `blocking` | no |
 | Provisional assumption | Option 1 (`A-2`) |
-| Status | `open` |
+| Status | `answered` |
 | Routed to instance | Not applicable in the manual run |
-| Answer, answered by, answer date | — |
+| Answer, answered by, answer date | Verbatim, from David Terranova (human owner), received in the Claude Code conversation on 2026-12-03:<br><br>"Q-02: I act as the gate"<br><br>Option 1, **owner's decision**. Recorded as `D-04` |
 
 ---
 
@@ -172,9 +172,9 @@ Exit criteria of `FW-INPUT`:
 | Recommended answer | Option 1: the brief is the owner's endorsed intent (`D-01`), and `PRD-LRN-03` predates the decision that `M0` is an item (`PRD-D-14`) |
 | `blocking` | no |
 | Provisional assumption | Option 1 (`A-3`) |
-| Status | `open` |
+| Status | `answered` |
 | Routed to instance | Not applicable in the manual run |
-| Answer, answered by, answer date | — |
+| Answer, answered by, answer date | Verbatim, from David Terranova (human owner), received in the Claude Code conversation on 2026-12-03:<br><br>"Q-03: agree as well"<br><br>Option 1, **the brief holds**. Recorded as `D-04` |
 
 ---
 
@@ -206,3 +206,49 @@ Exit criteria of `FW-REF-PRODUCT` (checked on [product.md](product.md) as stored
 | `FW-REF-PRODUCT-007` | met: status `ready` | [product.md](product.md) header |
 
 Self-verification (`AG-COMMON-601`): product.md was re-read as stored; every ID it cites (`SCN`, `IS`, `OS`, `GL`, `NG`, `RK`, `A`, `Q`, `D`, `FW`, `AG`, `BC`, `PRD`) was checked to exist in this item or in the specifications. Not verified: that a later role can derive criteria from it without guessing; that is `FW-REF-CRITERIA`'s test (`AG-COMMON-606`).
+
+---
+
+## D-04: Answers to `Q-01`, `Q-02` and `Q-03`
+
+| Field | Value |
+|---|---|
+| `id` | `D-04` |
+| Date | 2026-12-03 |
+| Decided by | David Terranova (human owner), in the Claude Code conversation (answers recorded verbatim in `Q-01` to `Q-03`) |
+| Kind | `amendment` (the answer to `Q-01` changes the endorsed `ART-BRIEF`, condition (b) of `FW-QST-003`) |
+| Statement | (1) **Log only.** `FT-001` delivers the Draft v3 change log and does not edit the specifications. Applying the change log is a follow-up feature item, `FT-002`, created at the closure of `FT-001` with the change log as its input. (2) **The `M2` verdict is the owner's Decision**, prepared by an agent's recommendation; no numeric rule. (3) **The brief holds**: `FT-001` and `BG-001` are the first reference items of the evaluation set; `PRD-LRN-03` is corrected outside this item |
+| Rationale | Owner's answers. (1) keeps `FT-001` within its 2 to 3 day budget and removes the open-ended change-set increment (`RK-04`, `F-19`) |
+| Artifacts and versions affected | `ART-BRIEF` version 2 → 3: the Known constraint "applied only as this item's change set, at the end" becomes "listed in the change log; applied by the follow-up item `FT-002`", and `FT-002` is added to Dependencies as a follow-up. `ART-PRODUCT` version 1 → 2: `A-1` rejected, `A-2` and `A-3` confirmed; `IS-06`, `RK-04` and the class evaluation (§8.2, triggers `L1` and `L3`) to be redone by the Product manager. Both edits are made by the Product manager on the owner's request (`D-02`) |
+| Related | `Q-01`, `Q-02`, `Q-03`; `A-1`, `A-2`, `A-3` |
+
+---
+
+## D-05: Default human owner, and items created by agents
+
+| Field | Value |
+|---|---|
+| `id` | `D-05` |
+| Date | 2026-12-03 |
+| Decided by | David Terranova (human owner), in the Claude Code conversation |
+| Kind | `other` (the confirmation of a provisional assumption carried from a Request; no core kind covers it, `BC-TYP-002`) |
+| Statement | Verbatim: "I remain the default owner of every items. if smaller ones get created along the way they are owned by the agent creating them". Assumption (b) of `D-01` (`A-4` of `ART-PRODUCT`) is **confirmed**: `P-DEFAULT-OWNER` is David Terranova, recorded in [PROJECT-CONTEXT.md](../../PROJECT-CONTEXT.md) |
+| How the harness applies the second sentence under the frozen rules | Draft v2 requires the `human owner` of every item to be one named human (board-core §3.2, `BC-TYP-004`), and every gate needs that human. During the run, an item created by an agent therefore keeps David Terranova in `human owner`, and records the creating role and instance in its `links` field as the role that drives it. The owner's intent is a candidate change for Draft v3: friction point `F-24` |
+| Rationale | Owner's answer. Rules are frozen during the run (`ART-BRIEF`, Known constraints) |
+| Artifacts and versions affected | `PROJECT-CONTEXT.md` (`P-DEFAULT-OWNER`); `ART-PRODUCT` `A-4` |
+| Related | `RQ-01`, `D-01` assumption (b); assumption (c) (`A-5`, creation of `BG-001`) was not answered and stays provisional until `G-SCOPE` |
+
+---
+
+## D-06: Draft v2 merged into the trunk
+
+| Field | Value |
+|---|---|
+| `id` | `D-06` |
+| Date | 2026-12-03 |
+| Decided by | David Terranova (human owner), in the Claude Code conversation: "merge draft v2 into main" |
+| Kind | `other` (a change to the trunk outside any item) |
+| Statement | `main` is fast-forwarded from `e516894` to `a426821` (Draft v2, the end of `docs/apply-decisions-2026-12-03`). Local only: the repository has no remote |
+| Rationale | `FT-001` runs under Draft v2 (`ART-ITEM` `harness version`), so Draft v2 is the real baseline. With it on the trunk, a defect found in the specifications meets the defect test of `BW-GEN-002` and can become `BG-001` (`F-23` resolved) |
+| Artifacts and versions affected | None of this item. `ART-ITEM` `harness version` unchanged (Draft v2, `a426821`) |
+| Related | `F-23`; `A-5` |
