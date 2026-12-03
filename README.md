@@ -403,6 +403,7 @@ flowchart LR
 │   │   ├── feature-workflow.md       the reference specification
 │   │   ├── bug-workflow.md           what differs for bugs
 │   │   └── research-workflow.md      what differs for research
+│   ├── prd.md                        what is built, in which order, and how success is measured
 │   ├── tooling/
 │   │   └── existing-solutions.md     research: which existing tools can host the harness
 │   └── agents/
@@ -423,6 +424,7 @@ flowchart LR
 | Know what a specific agent does and must not do | its file in [docs/agents/](docs/agents/README.md#1-roster) |
 | Know who is accountable, responsible or consulted for each phase | [Responsibility matrix](docs/agents/README.md#2-responsibility-matrix) |
 | Know the rules every item type shares | [board-core.md](docs/workflows/board-core.md) |
+| Know what is built and track progress | [docs/prd.md](docs/prd.md) (milestones and progress in §7) |
 | See what was decided, and why | [feedback-and-suggestions.md](feedback-and-suggestions.md) (Decision Record at the top) |
 | Reproduce or extend the design process | [prompts/](prompts/) |
 
@@ -438,8 +440,9 @@ Design progress, as tracked in [brainstorming.md](brainstorming.md#prompts-to-im
 - [x] Settle the open decisions in [feedback-and-suggestions.md](feedback-and-suggestions.md) and revise the specs accordingly (Draft v2)
 - [x] Suggest harness description improvements ([Part C](feedback-and-suggestions.md))
 - [ ] Paper prototype: run one real class S feature and one real bug through Draft v2 by hand (`HI-11`)
-- [ ] Choose tooling: board, artifact storage, runtime (self-hosted, low-maintenance preferred). Research done: [existing-solutions.md](docs/tooling/existing-solutions.md) recommends Gitea + a small harness service + headless Claude Code + Slack (confidence `low`); open unknowns `UQ-01` to `UQ-03` decide it
-- [ ] Turn the design into a PRD and implement the harness, including the setup script that installs it on a new or existing project. Requirements already decided: generated role cards (`HI-01`), enforcement by the harness (`HI-02`), workflows as data (`HI-03`), human inbox (`HI-05`), versioning (`HI-06`), evaluation set and metrics (`HI-07`), lessons on the board (`HI-08`)
+- [x] Choose tooling: Gitea (one-way push mirror to GitHub) + a harness service in Go + headless Claude Code + Slack ([existing-solutions.md](docs/tooling/existing-solutions.md) §1)
+- [x] Turn the design into a PRD: [docs/prd.md](docs/prd.md)
+- [ ] Implement the harness, milestones M0 to M6 ([PRD §7](docs/prd.md#7-milestones)), including the setup command that installs it on a new or existing project
 
 Each specification ends with its own assumptions, open questions and the needs it deferred to later steps:
 [board core](docs/workflows/board-core.md) · [feature](docs/workflows/feature-workflow.md#5-assumptions-open-questions-and-departures) · [bug](docs/workflows/bug-workflow.md#6-assumptions-and-open-questions) · [research](docs/workflows/research-workflow.md#6-assumptions-and-open-questions) · [agents](docs/agents/README.md#6-assumptions-open-questions-feedback-and-deferred-needs)

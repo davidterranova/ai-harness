@@ -83,5 +83,5 @@ General principles
   - [x] Based on our own skills and community best practices, propose me a set of agent definitions / rules → [docs/agents/README.md](docs/agents/README.md)
 - [x] Suggest harness description improvements → [feedback-and-suggestions.md](feedback-and-suggestions.md), Part C
 - [x] Suggest workflows for the research and bug tickets → [docs/workflows/bug-workflow.md](docs/workflows/bug-workflow.md), [docs/workflows/research-workflow.md](docs/workflows/research-workflow.md)
-- [ ] Look for existing solutions supporting this workflow, beside access to claude, prioritise good balance between self hosted solutions and low/easy maintenance 
-- [ ] Transform this document into a PRD so we can implement it and track progress of it
+- [x] Look for existing solutions supporting this workflow, beside access to claude, prioritise good balance between self hosted solutions and low/easy maintenance → [docs/tooling/existing-solutions.md](docs/tooling/existing-solutions.md)
+- [x] Transform this document into a PRD so we can implement it and track progress of it → [docs/prd.md](docs/prd.md)

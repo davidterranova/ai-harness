@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Draft v1, 2026-12-03. Answers `HI-12` ([feedback-and-suggestions.md](../../feedback-and-suggestions.md), Part C) |
+| **Status** | Draft v2, 2026-12-03: owner answers to `UQ-01` to `UQ-03` recorded (§1, §8.1). Answers `HI-12` ([feedback-and-suggestions.md](../../feedback-and-suggestions.md), Part C) |
 | **Question** | Which existing tools can host the harness (board, workflow engine, agent orchestration, isolation, artifact storage, human inbox, observability), and how much must be built? |
 | **Method** | Web research on 2026-12-03 in five parallel strands: self-hosted boards, forge-native boards with SaaS reference points, workflow engines and Slack approvals, Claude Code and Agent SDK primitives with observability, and community agent orchestrators with AI-dev platforms. Versions, licences and dates come from release pages and repository APIs. Features come from vendor documentation and READMEs. Pages were read through an extraction step, so check the page before quoting it |
 | **Evidence standard** | [research-workflow.md §4.3 and §4.4](../workflows/research-workflow.md#43-evidence-standard). Every finding cites evidence items from §9 and states a confidence. No experiment was run, so there is no grade A evidence. Most evidence is grade B from one vendor per claim, which caps those findings at `medium` (`RW-UNC-001`). A finding that rests on "the documentation does not mention it" is at most `medium` and is flagged as an absence finding |
@@ -25,6 +25,14 @@
 ---
 
 ## 1. Summary and recommendation
+
+> **Decision (owner, 2026-12-03): Stack A, with a one-way push mirror to GitHub.** The owner's answers settle the unknowns that could have changed the recommendation (§8.1):
+>
+> - **`UQ-01`**: most repositories are on GitHub today, but paid GitHub features are excluded. Variant A′ is therefore out: on the free plan it lacks protection of private repositories and secret push protection, which must be enforced by permission (`HI-02`). Gitea becomes the working forge; each repository is migrated into it and **push-mirrored one way** to GitHub, so GitHub stays a read-only copy. Two-way sync is rejected: two writable copies diverge.
+> - **`UQ-02`**: the harness has one user, its owner, for personal use, and building it is itself a goal (learning by building). The session runner supports both credentials, a subscription login and an API key, chosen in configuration. Before running unattended sessions on a subscription login, the owner confirms in Anthropic's terms that this use is allowed. Cost is metered from the session results in both cases.
+> - **`UQ-03`**: the owner does not know Kandev. Stack C is not pursued: adopting a fast-moving experimental product contradicts the learning goal. Reading its workflow and Office-mode design for ideas (half a day, optional) replaces the 2- to 3-day evaluation.
+>
+> The confidence of the evidence is unchanged (`low`, mostly grade B). The pilot provides the first grade A evidence. The [PRD](../prd.md) builds on this decision.
 
 **Answer.** No existing tool, or plausible combination of tools, provides the core of the harness. That core is a state machine that reads workflows as data, enforces transitions, gates and single-holder claims, derives labels and the item's column from increment state, and keeps a typed append-only journal and a human inbox. Every board checked leaves these to the user, or puts them in a paid tier, or covers only part of them (`FN-01`, `FN-02`). Every workflow engine models task pipelines, not a board with claims, and none has a cross-workflow approval inbox (`FN-04`, `FN-05`). The agent kanban projects that come closest are experimental or unmaintained (`FN-10`, `FN-11`).
 
@@ -381,9 +389,9 @@ Same as Stack A, with GitHub.com in an organisation replacing Gitea, for when se
 
 | ID | Unknown | Why it matters | How to settle it |
 |---|---|---|---|
-| `UQ-01` | Where the target projects' repositories live today (GitHub, elsewhere) and whether self-hosting the forge is required | Decides between Stack A and variant A′; migrating repositories to Gitea is a cost not counted in §5 | Owner decision before the PRD |
-| `UQ-02` | Whether unattended harness sessions may run on a Claude subscription or need an API key (`FN-19`) | Changes cost per item and therefore `P-COST-CEILING`; the terms are not explicit for a personal harness | Owner reads the terms; if unclear, plan on API keys |
-| `UQ-03` | Whether Kandev workflow steps can restrict transitions and record a human approval as a gate; Office mode's maturity in practice | Decides whether Stack C is a real alternative | 2- to 3-day evaluation on a throwaway project |
+| `UQ-01` | Where the target projects' repositories live today (GitHub, elsewhere) and whether self-hosting the forge is required | Decides between Stack A and variant A′; migrating repositories to Gitea is a cost not counted in §5 | **Settled 2026-12-03**: repositories are on GitHub; no paid features. Gitea is the working forge with a one-way push mirror to GitHub. Migration adds about 1 day per project to the pilot |
+| `UQ-02` | Whether unattended harness sessions may run on a Claude subscription or need an API key (`FN-19`) | Changes cost per item and therefore `P-COST-CEILING`; the terms are not explicit for a personal harness | **Partly settled 2026-12-03**: one user, personal use. The runner supports both credentials; the owner confirms in the terms which one unattended sessions use before the pilot |
+| `UQ-03` | Whether Kandev workflow steps can restrict transitions and record a human approval as a gate; Office mode's maturity in practice | Decides whether Stack C is a real alternative | **Closed 2026-12-03**: Stack C not pursued (learning goal; experimental product). Optional half-day design read for ideas |
 | `UQ-04` | Gitea 29 release date and the final shape of project workflows and any board webhook | Removes the reconciler's polling for human board moves | Watch the Gitea blog; not blocking |
 
 ### 8.2 Other unknowns

@@ -27,7 +27,7 @@
 2. ~~**Reconcile pass.**~~ Done on 2026-12-03 at the user's request, *before* the paper prototype rather than after it as first planned. The board core was extracted (`FWF-02`), the three workflows and `docs/agents/` were revised, and each document ends with a "Changes in Draft v2" log.
 3. **Next, in parallel.** `HI-11`, the paper prototype: one real class S feature and one real bug, run by hand against Draft v2. Because the reconcile pass came first, the prototype now checks the revised specifications and does not inform them. `HI-12`, the existing-solutions research (self-hosted, low maintenance).
 4. **Re-open only what the prototype contradicts**, with the evidence, as a Draft v3 change log.
-5. **PRD.** Requirements: `HI-01`, `HI-02`, `HI-03` (format only, informed by `HI-12`), `HI-05`, `HI-06`, `HI-07`, `HI-08`, plus the `HI-04` lanes. They are already stated as requirements in [board-core.md](docs/workflows/board-core.md) §7 to §11.
+5. ~~**PRD.**~~ Done: [docs/prd.md](docs/prd.md), with the paper prototype as its milestone `M0`. Requirements: `HI-01`, `HI-02`, `HI-03` (format only, informed by `HI-12`), `HI-05`, `HI-06`, `HI-07`, `HI-08`, plus the `HI-04` lanes. They are already stated as requirements in [board-core.md](docs/workflows/board-core.md) §7 to §11.
 6. **Skills (§4, §11) last.** They are written against the generated role cards, and the mechanical ones become harness tools instead of skills.
 
 ## Where each decision was applied
@@ -115,7 +115,7 @@ Generated from the "Changes in Draft v2" section of each document on 2026-12-03.
 | `HI-09` | [board-core](docs/workflows/board-core.md), [feature](docs/workflows/feature-workflow.md) |
 | `HI-10` | Process: this decision session and the reconcile pass of Draft v2 |
 | `HI-11` | [README](README.md) |
-| `HI-12` | Process: answered in [existing-solutions.md](docs/tooling/existing-solutions.md) (recommends Stack A, confidence `low`) |
+| `HI-12` | Process: answered in [existing-solutions.md](docs/tooling/existing-solutions.md); Stack A decided by the owner on 2026-12-03 and carried into the [PRD](docs/prd.md) |
 | `HI-13` | Process: done, baseline commit `e516894` on `main` |
 
 The §3 changes concern your personal files in `~/Documents/development/ai/`, outside this repository. **Applied on 2026-12-03**: changes 1, 2 and 4 to 10 as decided (change 1 includes `CLAUDE.md`, `rules/code-review-artifact.mdc`, the `pr-assessment` skill and its render script, `plan-write-review.js` and the profile); change 3 rejected, so `code-writer` keeps its name. See [reuse-audit.md](docs/agents/reuse-audit.md).
