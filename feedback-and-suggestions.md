@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | **Decided, not yet applied.** Every Decision column in Parts A, B and C is filled. The specifications stay unchanged until the reconcile pass (step 4 below) |
+| **Status** | **Decided and applied.** Every Decision column in Parts A, B and C is filled, and the decisions are applied in Draft v2 of the specifications (2026-12-03). The new [board core](docs/workflows/board-core.md) holds the shared rules. [Where each decision was applied](#where-each-decision-was-applied) maps every ID to the documents that changed |
 | **Scope** | All 92 items of Parts A to C, plus the §3 file changes and the §4 and §11 skill lists |
 
 ## Framing: five principles behind the calls
@@ -23,12 +23,102 @@
 
 ## Execution order (replaces §6, §12 and §15)
 
-1. **Today.** `HI-13`: commit the baseline. §3 changes 1 and 10: one avoids a silent breakage, the other contradicts your own git rule.
-2. **This week, in parallel.** `HI-11`, the paper prototype (one real class S feature and one real bug, with these decisions applied on top of the drafts), and `HI-12`, the existing-solutions research (self-hosted, low maintenance). The other §3 changes fit in alongside these whenever convenient.
-3. **Re-open only what the prototype contradicts.** Any decision above that real work disproves is re-decided here, with the evidence, before anything is rewritten.
-4. **One reconcile pass.** Extract the board core first (`FWF-02`, with the glossary), then apply the rest of Parts A and B to the three workflows, then revise `docs/agents/` (§9). This file becomes a decision register (ID, status, decision, applied in).
-5. **PRD.** Requirements: `HI-01`, `HI-02`, `HI-03` (format only, informed by `HI-12`), `HI-05`, `HI-06`, `HI-07`, `HI-08`, plus the `HI-04` lanes.
-6. **Skills (§4, §11) last.** They are written against the generated cards, and the mechanical ones become harness tools instead of skills.
+1. ~~**Today.** `HI-13`: commit the baseline.~~ Done: `e516894` on `main`. §3 changes 1 and 10 remain to do in `~/Documents/development/ai/` (outside this repository).
+2. ~~**Reconcile pass.**~~ Done on 2026-12-03 at the user's request, *before* the paper prototype rather than after it as first planned. The board core was extracted (`FWF-02`), the three workflows and `docs/agents/` were revised, and each document ends with a "Changes in Draft v2" log.
+3. **Next, in parallel.** `HI-11`, the paper prototype: one real class S feature and one real bug, run by hand against Draft v2. Because the reconcile pass came first, the prototype now checks the revised specifications and does not inform them. `HI-12`, the existing-solutions research (self-hosted, low maintenance).
+4. **Re-open only what the prototype contradicts**, with the evidence, as a Draft v3 change log.
+5. **PRD.** Requirements: `HI-01`, `HI-02`, `HI-03` (format only, informed by `HI-12`), `HI-05`, `HI-06`, `HI-07`, `HI-08`, plus the `HI-04` lanes. They are already stated as requirements in [board-core.md](docs/workflows/board-core.md) §7 to §11.
+6. **Skills (§4, §11) last.** They are written against the generated role cards, and the mechanical ones become harness tools instead of skills.
+
+## Where each decision was applied
+
+Generated from the "Changes in Draft v2" section of each document on 2026-12-03. A document is listed when its change log cites the decision.
+
+| Decision | Applied in |
+|---|---|
+| `AGQ-01` | [feature](docs/workflows/feature-workflow.md), [agents](docs/agents/README.md), [architect](docs/agents/architect.md), [qa](docs/agents/qa.md) |
+| `AGQ-02` | [feature](docs/workflows/feature-workflow.md), [agents](docs/agents/README.md), [doc-writer](docs/agents/doc-writer.md) |
+| `AGQ-03` | [board-core](docs/workflows/board-core.md), [agents](docs/agents/README.md) |
+| `AGQ-04` | [agents](docs/agents/README.md), [reuse-audit](docs/agents/reuse-audit.md) |
+| `AGQ-05` | [board-core](docs/workflows/board-core.md), [agents](docs/agents/README.md) |
+| `AGQ-06` | [feature](docs/workflows/feature-workflow.md), [agents](docs/agents/README.md), [architect](docs/agents/architect.md), [reuse-audit](docs/agents/reuse-audit.md) |
+| `AGQ-07` | [agents](docs/agents/README.md) |
+| `AGQ-08` | [feature](docs/workflows/feature-workflow.md), [agents](docs/agents/README.md) |
+| `AGQ-09` | [feature](docs/workflows/feature-workflow.md), [agents](docs/agents/README.md), [code-reviewer](docs/agents/code-reviewer.md) |
+| `FB-01` | [feature](docs/workflows/feature-workflow.md), [bug](docs/workflows/bug-workflow.md), [agents](docs/agents/README.md), [doc-writer](docs/agents/doc-writer.md) |
+| `FB-04` | [board-core](docs/workflows/board-core.md), [feature](docs/workflows/feature-workflow.md), [agents](docs/agents/README.md), [product-manager](docs/agents/product-manager.md), [qa](docs/agents/qa.md) |
+| `FB-11` | [board-core](docs/workflows/board-core.md), [feature](docs/workflows/feature-workflow.md), [bug](docs/workflows/bug-workflow.md), [research](docs/workflows/research-workflow.md), [agents](docs/agents/README.md) |
+| `FB-02` | [feature](docs/workflows/feature-workflow.md), [bug](docs/workflows/bug-workflow.md), [agents](docs/agents/README.md) |
+| `FB-03` | [feature](docs/workflows/feature-workflow.md), [bug](docs/workflows/bug-workflow.md), [agents](docs/agents/README.md) |
+| `FB-06` | [feature](docs/workflows/feature-workflow.md), [bug](docs/workflows/bug-workflow.md), [research](docs/workflows/research-workflow.md), [agents](docs/agents/README.md) |
+| `FB-09` | [feature](docs/workflows/feature-workflow.md), [research](docs/workflows/research-workflow.md), [agents](docs/agents/README.md) |
+| `FB-14` | [board-core](docs/workflows/board-core.md), [agents](docs/agents/README.md) |
+| `FB-05` | [board-core](docs/workflows/board-core.md), [bug](docs/workflows/bug-workflow.md), [research](docs/workflows/research-workflow.md), [agents](docs/agents/README.md) |
+| `FB-07` | [board-core](docs/workflows/board-core.md), [feature](docs/workflows/feature-workflow.md), [bug](docs/workflows/bug-workflow.md), [agents](docs/agents/README.md), [security-analyst](docs/agents/security-analyst.md) |
+| `FB-08` | [board-core](docs/workflows/board-core.md), [agents](docs/agents/README.md) |
+| `FB-12` | [board-core](docs/workflows/board-core.md), [feature](docs/workflows/feature-workflow.md), [bug](docs/workflows/bug-workflow.md), [research](docs/workflows/research-workflow.md), [agents](docs/agents/README.md) |
+| `FB-10` | [feature](docs/workflows/feature-workflow.md), [agents](docs/agents/README.md), [code-reviewer](docs/agents/code-reviewer.md) |
+| `FB-13` | [feature](docs/workflows/feature-workflow.md), [bug](docs/workflows/bug-workflow.md), [research](docs/workflows/research-workflow.md), [agents](docs/agents/README.md), [architect](docs/agents/architect.md) |
+| `OQ-30` | [bug](docs/workflows/bug-workflow.md), [agents](docs/agents/README.md) |
+| `OQ-60` | [research](docs/workflows/research-workflow.md), [agents](docs/agents/README.md) |
+| `OQ-31` | [bug](docs/workflows/bug-workflow.md), [agents](docs/agents/README.md), [qa](docs/agents/qa.md) |
+| `AGF-11` | [research](docs/workflows/research-workflow.md), [agents](docs/agents/README.md), [security-analyst](docs/agents/security-analyst.md) |
+| `OQ-33` | [board-core](docs/workflows/board-core.md), [feature](docs/workflows/feature-workflow.md), [bug](docs/workflows/bug-workflow.md) |
+| `OQ-61` | [board-core](docs/workflows/board-core.md), [research](docs/workflows/research-workflow.md), [agents](docs/agents/README.md) |
+| `OQ-62` | [research](docs/workflows/research-workflow.md), [agents](docs/agents/README.md) |
+| `OQ-63` | [research](docs/workflows/research-workflow.md), [agents](docs/agents/README.md) |
+| `AGF-06` | [research](docs/workflows/research-workflow.md), [agents](docs/agents/README.md), [doc-writer](docs/agents/doc-writer.md) |
+| `OQ-32` | [bug](docs/workflows/bug-workflow.md) |
+| `OQ-34` | [bug](docs/workflows/bug-workflow.md), [agents](docs/agents/README.md) |
+| `OQ-65` | [board-core](docs/workflows/board-core.md), [research](docs/workflows/research-workflow.md), [agents](docs/agents/README.md), [code-writer](docs/agents/code-writer.md) |
+| `OQ-35` | [bug](docs/workflows/bug-workflow.md) |
+| `OQ-37` | [bug](docs/workflows/bug-workflow.md) |
+| `OQ-64` | [research](docs/workflows/research-workflow.md) |
+| `OQ-36` | [bug](docs/workflows/bug-workflow.md) |
+| `OQ-66` | [research](docs/workflows/research-workflow.md) |
+| `OQ-38` | [bug](docs/workflows/bug-workflow.md) |
+| `FWF-04` | [feature](docs/workflows/feature-workflow.md), [bug](docs/workflows/bug-workflow.md) |
+| `FWF-07` | [board-core](docs/workflows/board-core.md), [feature](docs/workflows/feature-workflow.md), [bug](docs/workflows/bug-workflow.md) |
+| `FWF-11` | [board-core](docs/workflows/board-core.md), [feature](docs/workflows/feature-workflow.md), [bug](docs/workflows/bug-workflow.md), [research](docs/workflows/research-workflow.md) |
+| `FWF-01` | [board-core](docs/workflows/board-core.md), [feature](docs/workflows/feature-workflow.md), [bug](docs/workflows/bug-workflow.md), [research](docs/workflows/research-workflow.md) |
+| `FWF-02` | [board-core](docs/workflows/board-core.md), [feature](docs/workflows/feature-workflow.md), [bug](docs/workflows/bug-workflow.md), [research](docs/workflows/research-workflow.md) |
+| `FWF-03` | [board-core](docs/workflows/board-core.md), [bug](docs/workflows/bug-workflow.md), [research](docs/workflows/research-workflow.md) |
+| `FWF-05` | [board-core](docs/workflows/board-core.md), [feature](docs/workflows/feature-workflow.md), [bug](docs/workflows/bug-workflow.md) |
+| `FWF-06` | [board-core](docs/workflows/board-core.md), [feature](docs/workflows/feature-workflow.md), [bug](docs/workflows/bug-workflow.md), [research](docs/workflows/research-workflow.md) |
+| `FWF-08` | [board-core](docs/workflows/board-core.md), [feature](docs/workflows/feature-workflow.md), [bug](docs/workflows/bug-workflow.md), [research](docs/workflows/research-workflow.md) |
+| `FWF-09` | [feature](docs/workflows/feature-workflow.md), [bug](docs/workflows/bug-workflow.md), [agents](docs/agents/README.md), [code-writer](docs/agents/code-writer.md), [product-manager](docs/agents/product-manager.md), [security-analyst](docs/agents/security-analyst.md) |
+| `FWF-10` | [feature](docs/workflows/feature-workflow.md), [bug](docs/workflows/bug-workflow.md), [research](docs/workflows/research-workflow.md) |
+| `FWF-12` | [board-core](docs/workflows/board-core.md), [bug](docs/workflows/bug-workflow.md), [research](docs/workflows/research-workflow.md), [agents](docs/agents/README.md) |
+| `FWF-13` | [board-core](docs/workflows/board-core.md), [feature](docs/workflows/feature-workflow.md), [bug](docs/workflows/bug-workflow.md), [research](docs/workflows/research-workflow.md) |
+| `FWF-14` | [board-core](docs/workflows/board-core.md), [feature](docs/workflows/feature-workflow.md), [bug](docs/workflows/bug-workflow.md), [research](docs/workflows/research-workflow.md) |
+| `AGF-01` | [research](docs/workflows/research-workflow.md), [agents](docs/agents/README.md) |
+| `AGF-02` | [agents](docs/agents/README.md), [code-writer](docs/agents/code-writer.md) |
+| `AGF-03` | [agents](docs/agents/README.md) |
+| `AGF-04` | [agents](docs/agents/README.md) |
+| `AGF-05` | [agents](docs/agents/README.md), [qa](docs/agents/qa.md) |
+| `AGF-07` | [board-core](docs/workflows/board-core.md), [bug](docs/workflows/bug-workflow.md), [agents](docs/agents/README.md) |
+| `AGF-08` | [agents](docs/agents/README.md) |
+| `AGF-09` | [agents](docs/agents/README.md), [code-reviewer](docs/agents/code-reviewer.md), [doc-writer](docs/agents/doc-writer.md), [qa](docs/agents/qa.md), [security-analyst](docs/agents/security-analyst.md) |
+| `AGF-10` | [agents](docs/agents/README.md), [architect](docs/agents/architect.md) |
+| `AGF-12` | [bug](docs/workflows/bug-workflow.md), [agents](docs/agents/README.md), [qa](docs/agents/qa.md) |
+| `AGF-13` | [agents](docs/agents/README.md) |
+| `AGF-14` | [bug](docs/workflows/bug-workflow.md), [research](docs/workflows/research-workflow.md), [agents](docs/agents/README.md) |
+| `AGF-15` | [bug](docs/workflows/bug-workflow.md), [research](docs/workflows/research-workflow.md), [agents](docs/agents/README.md) |
+| `HI-01` | [agents](docs/agents/README.md), [README](README.md) |
+| `HI-02` | [board-core](docs/workflows/board-core.md), [feature](docs/workflows/feature-workflow.md), [bug](docs/workflows/bug-workflow.md), [research](docs/workflows/research-workflow.md), [agents](docs/agents/README.md), [README](README.md), [reuse-audit](docs/agents/reuse-audit.md) |
+| `HI-03` | [README](README.md) |
+| `HI-04` | [board-core](docs/workflows/board-core.md), [feature](docs/workflows/feature-workflow.md), [agents](docs/agents/README.md) |
+| `HI-05` | [board-core](docs/workflows/board-core.md), [feature](docs/workflows/feature-workflow.md), [bug](docs/workflows/bug-workflow.md), [README](README.md) |
+| `HI-06` | [board-core](docs/workflows/board-core.md), [agents](docs/agents/README.md), [README](README.md) |
+| `HI-07` | [board-core](docs/workflows/board-core.md), [agents](docs/agents/README.md), [README](README.md) |
+| `HI-08` | [board-core](docs/workflows/board-core.md), [bug](docs/workflows/bug-workflow.md), [agents](docs/agents/README.md), [README](README.md) |
+| `HI-09` | [board-core](docs/workflows/board-core.md), [feature](docs/workflows/feature-workflow.md) |
+| `HI-10` | Process: this decision session and the reconcile pass of Draft v2 |
+| `HI-11` | [README](README.md) |
+| `HI-12` | Process: open, next step (existing-solutions research) |
+| `HI-13` | Process: done, baseline commit `e516894` on `main` |
+
+The §3 changes concern your personal files in `~/Documents/development/ai/`, outside this repository. They are recorded in [reuse-audit.md](docs/agents/reuse-audit.md) and still have to be applied there. Change 1 also requires updating `~/.claude/CLAUDE.md` and `rules/code-review-artifact.mdc`.
 
 ---
 
@@ -36,7 +126,7 @@
 
 | | |
 |---|---|
-| **Status** | Decided 2026-12-03 (see the Decision Record above). Not yet applied to the specifications |
+| **Status** | Decided and applied 2026-12-03 (Draft v2; see the Decision Record above) |
 | **Written** | 2026-12-02, at the end of prompt 02 (agent definitions) |
 | **Written against** | [docs/workflows/feature-workflow.md](docs/workflows/feature-workflow.md) Draft v1 and [docs/agents/](docs/agents/README.md) Draft v1 |
 | **Not covered** | The bug and research workflows were written afterwards, and I did not assess them. Their feedback is Part B of this file (§7 to §12), written by the session that produced them |
@@ -167,7 +257,7 @@ Part B also lists fifteen findings on the agent definitions themselves, in §9 (
 
 | | |
 |---|---|
-| **Status** | Decided 2026-12-03 (see the Decision Record at the top). Not yet applied to the specifications |
+| **Status** | Decided and applied 2026-12-03 (Draft v2; see the Decision Record at the top) |
 | **Written** | 2026-12-02, at the end of prompt 03 (bug and research workflows), by a different session from Part A (§1 to §6) |
 | **Written against** | [docs/workflows/feature-workflow.md](docs/workflows/feature-workflow.md) Draft v1, [docs/agents/](docs/agents/README.md) Draft v1, and the two files prompt 03 produced: [bug-workflow.md](docs/workflows/bug-workflow.md) and [research-workflow.md](docs/workflows/research-workflow.md) |
 | **Relation to Part A** | Nothing in §1 to §6 was changed. Where an item below touches the same point as one of Part A, its ID is cited so that both are decided together. The three overlaps that §5 lists are taken up in §8.1, and the findings on the agent definitions it points to are §9 |
@@ -324,7 +414,7 @@ Names and purposes only, as in §4.
 
 | | |
 |---|---|
-| **Status** | Decided 2026-12-03 (see the Decision Record at the top). Not yet applied to the specifications |
+| **Status** | Decided and applied 2026-12-03 (Draft v2; see the Decision Record at the top) |
 | **Written** | 2026-12-03, in answer to the brainstorming item "Suggest harness description improvements", by a different session from Parts A and B |
 | **Written against** | [brainstorming.md](brainstorming.md), the three workflow files in [docs/workflows/](docs/workflows/), [docs/agents/](docs/agents/README.md) and Parts A and B of this file, all Draft v1 |
 | **Relation to Parts A and B** | Parts A and B fix the specifications: conflicts, gaps, ownership. Part C is about the harness as a whole and about how it is being built. Where an item touches one of theirs, its ID is cited so that both are decided together |

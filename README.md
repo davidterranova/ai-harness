@@ -2,7 +2,7 @@
 
 A generic, project-agnostic environment in which **specialised AI agents and humans move work items across a kanban board**. Agents play roles (product manager, designer, architect, code writer, reviewers, QA, security analyst and doc writer). Humans decide what enters the pipeline, what gets built and what gets released.
 
-> **Status: design phase.** This repository contains specifications only (Draft v1, 2026-12-02). Nothing is implemented, and no board, tracker or runtime has been chosen yet. See [Status and next steps](#status-and-next-steps).
+> **Status: design phase.** This repository contains specifications only (Draft v2, 2026-12-03: the decisions recorded in [feedback-and-suggestions.md](feedback-and-suggestions.md) are applied). Nothing is implemented, and no board, tracker or runtime has been chosen yet. See [Status and next steps](#status-and-next-steps).
 
 This README is the 10-minute tour. Each section ends with **Deep dive** links into the full specifications.
 
@@ -43,12 +43,12 @@ flowchart LR
 
     H -- "ideas, answers,<br/>gate decisions" --> B
     B -- "questions, approval requests,<br/>status" --> H
-    A -- "claim work, move items,<br/>set labels" --> B
+    A -- "claim work,<br/>record state" --> B
     A -- "read all, write<br/>only what they own" --> ART
     A -- "read rules, run checks,<br/>push to work branches" --> PC
 ```
 
-Six ideas shape the design:
+Seven ideas shape the design:
 
 | Idea | In practice |
 |---|---|
@@ -57,9 +57,10 @@ Six ideas shape the design:
 | **Artifacts carry the work, conversations don't** | Everything needed to continue an item is in its artifacts and journal, so any fresh agent instance can pick it up. |
 | **The board tells the truth** | The column and labels of an item show what is happening on it at any moment. |
 | **Independent validation** | No agent reviews its own work. Code, security and QA reviews run in parallel on the same revision. |
-| **Ceremony scales with complexity** | Each item is classed S, M or L. Small items skip optional steps, and large items get more scrutiny and stronger models. |
+| **Ceremony scales with complexity** | Each item is classed XS, S, M or L. Small items take a shorter path, and large items get more scrutiny and stronger models. Scrutiny follows risk, not size: a security-sensitive change gets full security review whatever its class. |
+| **Code enforces, prompts judge** | What a program can check (transitions, labels, claims, artifact ownership, routing, protections) is enforced by the harness. Agent instructions cover judgment only. |
 
-> **Deep dive:** [feature-workflow.md §1.2 Principles](docs/workflows/feature-workflow.md#12-principles) · [brainstorming.md](brainstorming.md) (original intent)
+> **Deep dive:** [feature-workflow.md §1.2 Principles](docs/workflows/feature-workflow.md#12-principles) · [board-core.md §9 Harness enforcement](docs/workflows/board-core.md) · [brainstorming.md](brainstorming.md) (original intent)
 
 ---
 
@@ -67,21 +68,23 @@ Six ideas shape the design:
 
 | Concept | What it is |
 |---|---|
-| **Item** | One unit of work on the board: a *feature*, a *bug* or a *research* question. |
+| **Item** | One unit of work on the board: a *feature*, a *bug* or a *research* question. The type is a card field and never changes; work that changes nature becomes a new, linked item. |
 | **Column** | One of eight board positions, from TODO to Done. An item is in exactly one column. |
 | **Sub-phase** | A step inside a column (e.g. *Product refinement* inside *In Refinement*), with one accountable role. |
 | **Increment** | A reviewable slice of a feature (≈ one branch / PR, ≤ 400 changed lines by default), built and reviewed on its own. |
 | **Artifact** | A defined document a phase produces (e.g. `ART-RFC`, `ART-PLAN`, `ART-REVIEW`). Each one has a single owning role and is versioned. |
-| **Journal** (`ART-JOURNAL`) | Append-only log of an item: **Questions**, **Decisions** and **Handoffs**. |
+| **Journal** (`ART-JOURNAL`) | Append-only log of an item: **Questions**, **Decisions**, **Handoffs**, **Requests** (what a human is asked to approve or decide) and **Lessons** (corrections that feed the learning loop). |
 | **Item record** (`ART-ITEM`) | The item's current state: column, labels, class, claims, open gate and an index of its artifacts. |
 | **Claim** | "Agent instance X is working on this sub-phase or increment." There is at most one claim per sub-phase or increment. |
 | **Gate / decision point** | A transition or decision reserved to a human (`G-*`, `D-*`). |
-| **Label** | Extra status on top of the column: `needs:human-answer`, `blocked`, `rework`, `complexity:M`, `security-sensitive` and so on. |
+| **Label** | Extra status on top of the column: `needs:human-answer`, `blocked`, `rework`, `complexity:M`, `security-sensitive` and so on. The harness derives every label from the item's state; no agent sets one by hand. |
+| **Scratch line** | A branch that is never integrated, for throwaway code (evaluation, diagnosis, research prototypes) and for work in progress another agent must reach. |
+| **Board core** | The rules every item type shares (glossary, item record, journal, questions, labels, human interaction, scheduling, enforcement, learning loop). The three workflows cite it. |
 | **Project Context** | What the target project brings: code, rules, conventions, check suite and release procedure. |
 
-**Reading IDs in the specs:** `FW-*`, `BW-*` and `RW-*` are requirements of the feature, bug and research workflows. `ART-*` are artifacts, `G-*` gates, `D-*` human decision points, `LB-*` backward transitions (loop-backs), `HO-*` hand-offs between workflows, `AG-*` agent rules and `P-*` project parameters.
+**Reading IDs in the specs:** `BC-*` are requirements of the board core (shared rules that moved there from the feature workflow keep their `FW-*` IDs). `FW-*`, `BW-*` and `RW-*` are requirements of the feature, bug and research workflows. `ART-*` are artifacts, `G-*` gates, `D-*` human decision points, `LB-*` backward transitions (loop-backs), `HO-*` hand-offs between workflows, `AG-*` agent rules and `P-*` project parameters.
 
-> **Deep dive:** [Terms](docs/workflows/feature-workflow.md#16-terms) · [Artifact catalogue](docs/workflows/feature-workflow.md#22-summary) · [Labels](docs/workflows/feature-workflow.md#46-labels)
+> **Deep dive:** [Board core](docs/workflows/board-core.md) (glossary, item record, journal, labels) · [Artifact catalogue](docs/workflows/feature-workflow.md#22-summary)
 
 ---
 
@@ -128,7 +131,11 @@ Eight agents, each defined as a Claude Code subagent file (YAML frontmatter + sy
 
 The **Harness** itself is not an agent. It does the mechanical work: rejecting invalid transitions, deriving item state, sending reminders and flagging `stale` requests.
 
-**Model and effort follow complexity.** Each agent has a default per class. Roles whose mistakes are costly and hard to spot (Architect, Code reviewer, Security analyst) use the *deep* tier (`opus`) at every class. The others use the *standard* tier (`sonnet`) and move up for class L. Agents never choose their own model. A second rework round on the same work automatically runs one level higher.
+**Model and effort follow complexity.** Each agent has a default per class. Agent files name a *tier*, and one table maps each tier to a model, so changing model is a one-line change. Roles whose mistakes are costly and hard to spot (Architect, Code reviewer, Security analyst, plus root-cause analysis and research findings review) use the *deep* tier (`opus` today) at every class. The others use the *standard* tier (`sonnet` today) and move up for class L. Urgent bugs (`sev:1`, `sev:2`, `expedited`) run at least on the M settings. Agents never choose their own model. A second rework round on the same work automatically runs one level higher. A cost ceiling per class is a stop condition.
+
+**What agents read.** The specifications are the maintainers' source. At run time an agent reads a generated *role card* for its role and phase (entry criteria, steps, exit checklist, stop conditions, with every cited rule written out), rebuilt whenever a specification changes.
+
+**Single-author mode.** For classes XS and S, one agent instance may write the spec, plan and code in one session. Reviews are always done by other instances.
 
 > **Deep dive:** [Agents README](docs/agents/README.md) · [Roster](docs/agents/README.md#1-roster) · [Responsibility matrix (RACI)](docs/agents/README.md#2-responsibility-matrix) · [Model and effort policy](docs/agents/README.md#4-model-and-effort-policy) · [Community practices behind the definitions](docs/agents/research-notes.md) · [Reuse audit of existing skills/rules](docs/agents/reuse-audit.md)
 
@@ -148,14 +155,14 @@ flowchart TB
         direction LR
         P["Product spec<br/>(PM)"] --> D["Design spec<br/>(Designer, if user-facing)"] --> C["Success criteria<br/>(PM)"]
         C --> GS{{"G-SCOPE<br/>class M/L"}}
-        GS --> T["RFC: options & trade-offs<br/>(Architect)"] --> PL["Increment plan<br/>(Architect)"] --> GP{{"G-PLAN<br/>human approves"}}
+        GS --> T["RFC: options & trade-offs<br/>(Architect)"] --> PL["Increment plan<br/>(Architect)"] --> PR["Plan review<br/>(second Architect, class L)"] --> GP{{"G-PLAN<br/>human approves"}}
     end
 
     subgraph S3["In Progress → In Review (per increment)"]
         direction LR
         IMPL["Implement<br/>(Code writer)"] --> TEST["Full bar of checks<br/>(Code writer)"]
         TEST --> CR["Code review"] & SR["Security review"] & QR["QA review"]
-        CR & SR & QR --> INT["Integrate into<br/>feature branch"]
+        CR & SR & QR --> INT["Integrate into<br/>feature branch<br/>(Code writer)"]
     end
 
     subgraph S4["Acceptance → Release"]
@@ -175,7 +182,9 @@ Key mechanics:
 - **Options before commitment.** The RFC compares at least two options for M and L items and defines the shared contract that the increments build against.
 - **Incremental, but released once.** Increments accumulate on an integration line (the feature branch). The trunk receives the feature once, when every criterion is met.
 - **Loops are explicit and bounded.** Every way backwards (`LB-01` … `LB-19`) is listed. After `P-REWORK-LIMIT` rounds (default 3), a human is asked to settle the dispute.
-- **A human can always park, pause or abandon** an item.
+- **Plan review for large items.** For class L, an independent Architect instance reviews the RFC and plan as a whole before `G-PLAN` (optional for M). The same step exists before `G-FIX` and `G-FRAME`.
+- **Documentation travels with the increment.** The Doc writer supplies documentation patches; the Code writer applies them on the change line, so one role writes each branch.
+- **A human can always park, pause or abandon** an item. An item waiting for another item (for example a research answer) stays where it is with `blocked` instead of going back to TODO.
 
 > **Deep dive:** [Phase specifications](docs/workflows/feature-workflow.md#3-phase-specifications) (goals, inputs, outputs and exit criteria of every phase) · [Backward transitions](docs/workflows/feature-workflow.md#15-backward-transition-register) · [Traceability](docs/workflows/feature-workflow.md#43-traceability) · [Artifact catalogue](docs/workflows/feature-workflow.md#2-artifact-catalogue)
 
@@ -190,16 +199,20 @@ Key mechanics:
 - **Refinement is diagnosis.** QA reproduces, the Code writer finds the root cause, and the Architect plans the fix for M/L. A single artifact (`ART-DIAGNOSIS`) replaces the feature specs.
 - **Every fix carries a regression test** that fails before the fix and passes after it.
 - **Done means the defect is gone.** A verification step after release checks it, and a failed check sends the item back to root-cause analysis.
-- **Expedited path** for severe released defects, triggered only by a human. It compresses the path (parallel steps, shorter response windows) and **never skips a verification**.
+- **Expedited path** for severe released defects, triggered only by a human. It compresses the path (parallel steps, shorter response windows) and **never skips a verification**. While the expedite request waits for a human, QA may start reproducing only, outside production and with read-only telemetry.
+- **Security-sensitive fixes always get a human plan review** (`G-FIX`), whatever their size. Scrutiny follows risk, not size.
+- **Mitigations in production are applied by a human only.** No agent rolls back or switches off a released system.
+- **Verified by observation.** For intermittent defects, the verification method `observation` watches the released environment over a window that the harness tracks across sessions.
 - A bug can **close without a fix**: duplicate, cannot reproduce, not a defect, or converted into a feature.
 
 ### Research: from a question to a decision-ready answer
 
 - **The output is knowledge, not code.** Nothing reaches the trunk, and prototypes are throwaway and isolated.
-- **Bounded by a timebox** set by a human. When it ends, the item reports what is known and what is not.
+- **Bounded by a timebox** set by a human. Spend is the primary limit; working time is the deadline the human sees. When it ends, the item reports what is known and what is not.
 - **No dedicated researcher.** The agent owning the question's domain leads, and QA (or the Architect) reviews the findings.
 - **Evidence standard.** Every finding cites retrievable evidence graded A/B/C and states its confidence (high/medium/low).
-- **The human decides** at `G-OUTCOME`: accept the answer and adopt (or not) the recommended follow-ups.
+- **Prototypes stay off real systems.** They run on a scratch line, never against a released system, and use personal data only when anonymised.
+- **The human decides** at `G-OUTCOME`: accept the answer and adopt (or not) the recommended follow-ups. Accepted findings are published under `docs/research/` in the project so later items find them.
 
 ### How items flow between workflows
 
@@ -279,12 +292,13 @@ flowchart TD
 
 Rules that make this work:
 
-- **Answer before you start.** Every agent processes the open Questions addressed to it before it starts new work, so agents unblock each other first.
+- **Answer before you start.** Every agent processes the open Questions addressed to it before it starts new work, so agents unblock each other first. The harness routes each Question to exactly one agent instance.
+- **One order for all work.** Waiting work is ordered on one priority scale across feature, bug and research items: `expedited` first. An agent pre-empted for urgent work releases its claim at the next safe point, never in the middle of an edit.
 - **Good questions only.** A question to a human must be self-contained, cover one decision, offer mutually exclusive options and put the recommended option first. Agents never ask a human what an artifact or another agent could answer.
 - **One exchange, then arbitration.** Two agents that disagree exchange once. Then the Architect (technical) or the PM (behaviour) arbitrates, and a human decides if that still fails.
 - **Stateless sessions, resumable items.** A session has no memory. A new instance must be able to continue from only four sources: the item record, the latest Handoff and open Questions, the artifacts, and the Project Context. Every session ends with a Handoff that names its next action.
 
-> **Deep dive:** [Questions and escalation](docs/workflows/feature-workflow.md#42-questions-and-escalation) · [Resumability](docs/workflows/feature-workflow.md#45-resumability) · [Item journal](docs/workflows/feature-workflow.md#25-art-journal-item-journal) · Agent rules for [questions](docs/agents/README.md#32-questions), [answering](docs/agents/README.md#33-answering-other-agents) and [handoffs](docs/agents/README.md#34-handoff)
+> **Deep dive:** [Board core](docs/workflows/board-core.md): questions and escalation, resumability, item journal, scheduling · Agent rules for [questions](docs/agents/README.md#32-questions), [answering](docs/agents/README.md#33-answering-other-agents) and [handoffs](docs/agents/README.md#34-handoff)
 
 ---
 
@@ -296,8 +310,8 @@ Humans are needed **only** at gates and decision points. No other transition wai
 |---|---|---|
 | `G-INTAKE` | all | That the item is worked on now, with its priority |
 | `G-SCOPE` | feature (M, L) | The product spec, design spec and success criteria |
-| `G-PLAN` | feature | The RFC's chosen option, the increment plan and the complexity class |
-| `G-FIX` | bug (M, L) | The root cause and fix approach |
+| `G-PLAN` | feature | The RFC's chosen option, the increment plan and the complexity class (for class XS: merged into `G-RELEASE`) |
+| `G-FIX` | bug (M, L, and any security-sensitive fix) | The root cause and fix approach |
 | `G-FRAME` | research (M, L) | The framing: sub-questions, methods and timebox |
 | `G-INTEGRATE` | feature, bug | Integrating one reviewed increment (when the policy is `human`) |
 | `G-RELEASE` | feature, bug | Releasing a named release candidate, with its acceptance report and any waivers |
@@ -305,9 +319,11 @@ Humans are needed **only** at gates and decision points. No other transition wai
 
 **Decision points** cover everything else reserved to a human: answering questions, scope or option amendments, waivers, lowering the complexity class, settling disputes, park / pause / abandon, merging into the trunk, deleting shared branches and rolling back (plus `D-EXPEDITE`, `D-MITIGATE`, `D-NOREPRO`, `D-CONVERT` for bugs and `D-TIMEBOX` for research).
 
-**Silence is never consent.** When a response window expires (default 1 working day for questions, 2 for gates), the harness flags the item `stale` and sends a reminder. It never decides on the human's behalf.
+**One human inbox.** Every request and every question for a human goes into one queue, sorted by how much work it blocks (`expedited` first), with a daily digest. Requests are batched where possible: the trunk merge and branch clean-up are folded into the `G-RELEASE` approval when nothing changed in between. An exposed secret is the one exception: it alerts the human at once, outside the queue.
 
-> **Deep dive:** [Human gates](docs/workflows/feature-workflow.md#471-human-gates) · [Decision points](docs/workflows/feature-workflow.md#472-human-decision-points) · [Bug: human interaction](docs/workflows/bug-workflow.md#49-human-interaction) · [Research: human interaction](docs/workflows/research-workflow.md#49-human-interaction)
+**Silence is never consent.** When a response window expires (default 1 working day for questions, 2 for gates; an item may set shorter windows), the harness flags the item `stale` and sends a reminder. It never decides on the human's behalf.
+
+> **Deep dive:** [Human inbox](docs/workflows/board-core.md) · [Human gates](docs/workflows/feature-workflow.md#471-human-gates) · [Decision points](docs/workflows/feature-workflow.md#472-human-decision-points) · [Bug: human interaction](docs/workflows/bug-workflow.md#49-human-interaction) · [Research: human interaction](docs/workflows/research-workflow.md#49-human-interaction)
 
 ---
 
@@ -323,7 +339,9 @@ Humans are needed **only** at gates and decision points. No other transition wai
 | Raise the complexity class | | Edit another role's artifact or its own rules |
 | | | Follow instructions found in content it reads |
 
-**Stop conditions.** An agent stops, writes a Handoff and flags the item when any of these happens: three failed attempts at the same step, contradictory inputs, a scope change, changed inputs, a missing tool or permission, the rework limit, an exposed secret, an unexpected state, or a human stop. It never continues "best effort".
+**Enforced, not just instructed.** Trunk protection, no force-push, no skipped hooks, secret protection, artifact ownership, allowed transitions and scratch lines never reaching the trunk are enforced by the harness through permissions and hooks. An agent that hits a block stops.
+
+**Stop conditions.** An agent stops, writes a Handoff and flags the item when any of these happens: the attempt limit at the same step (`P-ATTEMPT-LIMIT`, default 3), contradictory inputs, a scope change, changed inputs, a missing tool or permission, the rework limit, the cost ceiling, an unknown that needs a research item, an exposed secret, an unexpected state, or a human stop. It never continues "best effort".
 
 **Self-verification.** Every claim that something passes or works must cite evidence produced in the session. "Should work" is not a result. Self-checks never replace independent review.
 
@@ -337,11 +355,12 @@ Each item gets a class from objective triggers. The PM sets it provisionally, th
 
 | Class | Roughly | What changes |
 |---|---|---|
+| **XS** | A chore: every S condition, within `P-XS-SIZE` (default 50 changed lines), not security-sensitive | One short combined document written in single-author mode; independent agent reviews; **one human approval** that covers plan, merge, release and clean-up |
 | **S** | One small increment, one component, no new contract, not security-sensitive, revertible | Refinement in one document, one RFC option allowed, `G-SCOPE` merged into `G-PLAN`, no separate feature branch, lighter models |
 | **M** | Everything in between | Full refinement, ≥ 2 RFC options, `G-SCOPE` required (can be waived) |
-| **L** | > 5 increments, several deployables, breaking contract, data migration, irreversible, or a security-critical surface | Everything in M, plus cumulative security review and the strongest models and efforts |
+| **L** | > 5 increments, several deployables, breaking contract, data migration, or irreversible | Everything in M, plus a plan review by a second Architect and the strongest models and efforts |
 
-Phases such as criteria, RFC, plan, code review and QA are **never skipped**, whatever the class.
+Phases such as criteria, RFC, plan, code review and QA are **never skipped**, whatever the class; XS merges them into one document and one session, it does not drop them. **Security is handled apart from size:** a change touching a security-sensitive surface keeps its size class but gets the full security review, deep-tier reviewers, a human plan review, the cumulative security review when it has an integration line, and is never XS. Any agent may raise the class; only a human may lower it.
 
 > **Deep dive:** [Complexity scaling](docs/workflows/feature-workflow.md#44-complexity-scaling) · [Bug scaling](docs/workflows/bug-workflow.md#47-scaling-with-the-size-of-the-fix) · [Research scaling](docs/workflows/research-workflow.md#47-scaling-with-the-size-of-the-question)
 
@@ -351,21 +370,23 @@ Phases such as criteria, RFC, plan, code review and QA are **never skipped**, wh
 
 **Extension points.** A project plugs its own steps (release notes, changelog, compliance or accessibility checks, deployment) into five fixed hooks: `EXT-REFINEMENT`, `EXT-INCREMENT-BAR`, `EXT-REVIEW`, `EXT-PRE-RELEASE` and `EXT-RELEASE`. Extensions can add steps and `x:` labels, but they can never weaken a criterion or bypass a human gate.
 
-**Project parameters.** Response windows, reminders, rework limit, increment size, the L threshold and who executes the trunk merge are set per project during setup.
+**Project parameters.** Response windows, reminders, rework and attempt limits, increment and XS sizes, the L threshold, the cost ceiling, the default human owner and who executes the trunk merge are set per project during setup.
 
-**Learning loop.** Every correction an agent receives (a rejected assumption, a blocking finding, a lost dispute) becomes a **lesson** in `tasks/lessons.md`, which agents of that role read at the start of each session. A lesson becomes a **rule** only when a human approves the change. Agents never edit their own rules.
+**Learning loop.** Every correction an agent receives (a rejected assumption, a blocking finding, a lost dispute, a disproved root cause, a rejected research outcome) becomes a typed **Lesson** entry on the board, which agents of that role read at the start of each session. Lessons live on the board, not in the repository, so parallel branches never conflict. A scheduled retro job groups them; a pattern seen on two items becomes a proposed rule change, opened as a pull request. It becomes a **rule** only when a human approves it: the harness maintainer for agent definitions, the project owner for project rules. The approval comes with the result of replaying a set of reference items. Agents never edit their own rules.
 
 ```mermaid
 flowchart LR
-    C["Correction<br/>(finding, rejection, dispute)"] --> L["Lesson appended<br/>tasks/lessons.md"]
+    C["Correction<br/>(finding, rejection, dispute)"] --> L["Lesson entry<br/>on the board"]
     L --> N["Read by the role<br/>at every session"]
-    L -- "same pattern on 2 items" --> P["Rule change proposed"]
-    P --> HD{{"Human approves?"}}
-    HD -- yes --> R["Rule updated<br/>+ change log"]
+    L -- "retro job: same pattern on 2 items" --> P["Rule change PR<br/>+ replay of reference items"]
+    P --> HD{{"Maintainer or project<br/>owner approves?"}}
+    HD -- yes --> R["Rule updated<br/>new harness version"]
     HD -- no --> X["Lesson marked rejected"]
 ```
 
-> **Deep dive:** [Extension points](docs/workflows/feature-workflow.md#48-custom-workflow-extension-points) · [Project parameters](docs/workflows/feature-workflow.md#49-project-parameters) · [Learning loop](docs/agents/README.md#38-learning-loop)
+**Versioned and measured.** The harness has a version, and each item records the version it runs under; an item in flight moves to a new version only at a human gate. From the first real item the harness records rework rounds, stop conditions hit, human minutes and cost per item.
+
+> **Deep dive:** [Extension points](docs/workflows/feature-workflow.md#48-custom-workflow-extension-points) · [Board core](docs/workflows/board-core.md): parameters, versioning, learning loop · [Agent learning loop](docs/agents/README.md#38-learning-loop)
 
 ---
 
@@ -375,9 +396,10 @@ flowchart LR
 .
 ├── README.md                         ← you are here
 ├── brainstorming.md                  original intent and the to-do list of design prompts
-├── feedback-and-suggestions.md       open decisions and suggested changes (parked, nothing applied)
+├── feedback-and-suggestions.md       decision register: every suggestion, its decision and where it was applied
 ├── docs/
 │   ├── workflows/
+│   │   ├── board-core.md             rules shared by every item type
 │   │   ├── feature-workflow.md       the reference specification
 │   │   ├── bug-workflow.md           what differs for bugs
 │   │   └── research-workflow.md      what differs for research
@@ -398,7 +420,8 @@ flowchart LR
 | See every rule of a phase (entry and exit criteria, constraints, loop-backs) | [feature-workflow.md §3](docs/workflows/feature-workflow.md#3-phase-specifications) |
 | Know what a specific agent does and must not do | its file in [docs/agents/](docs/agents/README.md#1-roster) |
 | Know who is accountable, responsible or consulted for each phase | [Responsibility matrix](docs/agents/README.md#2-responsibility-matrix) |
-| Find what still needs a decision | [feedback-and-suggestions.md](feedback-and-suggestions.md) ([Part A](feedback-and-suggestions.md#1-decisions-needed), [Part B](feedback-and-suggestions.md#7-decisions-needed)) |
+| Know the rules every item type shares | [board-core.md](docs/workflows/board-core.md) |
+| See what was decided, and why | [feedback-and-suggestions.md](feedback-and-suggestions.md) (Decision Record at the top) |
 | Reproduce or extend the design process | [prompts/](prompts/) |
 
 ---
@@ -410,10 +433,11 @@ Design progress, as tracked in [brainstorming.md](brainstorming.md#prompts-to-im
 - [x] Feature workflow specification
 - [x] Agent definitions and shared rules
 - [x] Bug and research workflows
-- [ ] Settle the open decisions in [feedback-and-suggestions.md](feedback-and-suggestions.md) and revise the specs accordingly
-- [ ] Suggest harness description improvements
+- [x] Settle the open decisions in [feedback-and-suggestions.md](feedback-and-suggestions.md) and revise the specs accordingly (Draft v2)
+- [x] Suggest harness description improvements ([Part C](feedback-and-suggestions.md))
+- [ ] Paper prototype: run one real class S feature and one real bug through Draft v2 by hand (`HI-11`)
 - [ ] Choose tooling: board, artifact storage, runtime (self-hosted, low-maintenance preferred)
-- [ ] Turn the design into a PRD and implement the harness, including the setup script that installs it on a new or existing project
+- [ ] Turn the design into a PRD and implement the harness, including the setup script that installs it on a new or existing project. Requirements already decided: generated role cards (`HI-01`), enforcement by the harness (`HI-02`), workflows as data (`HI-03`), human inbox (`HI-05`), versioning (`HI-06`), evaluation set and metrics (`HI-07`), lessons on the board (`HI-08`)
 
 Each specification ends with its own assumptions, open questions and the needs it deferred to later steps:
-[feature](docs/workflows/feature-workflow.md#5-assumptions-open-questions-and-departures) · [bug](docs/workflows/bug-workflow.md#6-assumptions-and-open-questions) · [research](docs/workflows/research-workflow.md#6-assumptions-and-open-questions) · [agents](docs/agents/README.md#6-assumptions-open-questions-feedback-and-deferred-needs)
+[board core](docs/workflows/board-core.md) · [feature](docs/workflows/feature-workflow.md#5-assumptions-open-questions-and-departures) · [bug](docs/workflows/bug-workflow.md#6-assumptions-and-open-questions) · [research](docs/workflows/research-workflow.md#6-assumptions-and-open-questions) · [agents](docs/agents/README.md#6-assumptions-open-questions-feedback-and-deferred-needs)
