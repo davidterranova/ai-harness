@@ -4,15 +4,17 @@
 |---|---|
 | **Artifact** | `ART-PRODUCT` (feature-workflow §2.6) |
 | **Item** | `FT-001` |
-| **Version** | 2 (version 1 amended after `D-04` and `D-05`: see "Changes from version 1" below) |
+| **Version** | 3 (version 2 updated for the answers recorded in `D-07`: see "Changes from version 2" below) |
 | **Status** | `ready` |
-| **Author** | Product manager. Version 1: manual-run session PM-1. Version 2: manual-run session PM-2 |
+| **Author** | Product manager. Version 1: manual-run session PM-1. Version 2: manual-run session PM-2. Version 3: manual-run session PM-3 |
 | **Date** | 2026-12-03 |
-| **Based on** | `ART-BRIEF` version 3, [brief.md](brief.md); `ART-JOURNAL` up to `D-06` at the start of the session; [PROJECT-CONTEXT.md](../../PROJECT-CONTEXT.md). Version 1 was based on `ART-BRIEF` version 2 and the journal up to `LS-01` |
+| **Based on** | `ART-BRIEF` version 3, [brief.md](brief.md); `ART-JOURNAL` up to `D-07`; [PROJECT-CONTEXT.md](../../PROJECT-CONTEXT.md). Version 2 was based on the journal up to `D-06`; version 1 on `ART-BRIEF` version 2 and the journal up to `LS-01` |
 
 **What the product is.** FT-001 builds no software and, since `D-04`, edits no specification. Its product is a run: the owner and the agent roles carry two real items through Draft v2 of the specifications by hand, and the run leaves behind six things the brief names: the item records, a friction log, a Draft v3 change log (a list: the changes are applied by the follow-up item `FT-002`), a baseline of measures, two reference items and a verdict on `M2`. In this document "BRIEF:Outcome n" means item n of the *Desired outcome* section of `ART-BRIEF`; every goal, scenario and scope entry cites its source (`AG-PM-001`).
 
 **Changes from version 1** (each by the Decision or answer named; nothing else changed except where a line below cites it): `A-1` rejected, `A-2`, `A-3`, `A-4` confirmed (`D-04`, `D-05`); `IS-06` withdrawn and `IS-11` added, `OS-03` and `OS-06` reworded, `OS-08` and `NG-04` added (`D-04` (1)); `SCN-14` reworded and `SCN-18` added (`D-04` (1)); `SCN-08` and `SCN-09` stated as confirmed (`D-04` (2), (3)); `RK-03` and `RK-06` updated, `RK-04` closed, `RK-07` added; `A-6` and `A-7` added with `Q-05` and `Q-06`; §5 updated; §8 re-evaluated (class, `X2`, surfaces (b) and (k)). Version 1 stays retrievable in git (commit `855b63e`, `FW-ART-003`). `ART-PRODUCT` is not yet baselined (`G-SCOPE` not passed), so no scope amendment is needed (`AG-PM-103`).
+
+**Changes from version 2** (each by the Decision or answer named; nothing else changed): `A-5`, `A-6` and `A-7` confirmed (`D-07` (4), (2), (3); `Q-05`, `Q-06`); the class of record is **M** (`D-07` (1), `RQ-02`), so §8.2 and `RK-03` are updated and `G-SCOPE` is held; §5 (dependencies, budget, the bug item) and §8.4 (`BG-001`, whose item record, report and first Decision were read, read only) updated to say so. No goal, scenario, scope entry or constraint changed in substance: the Product manager recorded the answers in the places that cited the assumptions (`FW-QST-007`). Version 2 stays retrievable in git (commit `a10aa34`). The exit criteria of `FW-REF-PRODUCT` hold for version 3 as they did for version 2, so the status stays `ready`.
 
 ---
 
@@ -123,13 +125,13 @@ All scenarios have the `user-facing` flag **no**: see §8.1.
 
 All from `ART-BRIEF` version 3 unless stated.
 
-- **Dependencies.** None on another item (BRIEF:Dependencies). `M1` can run in parallel and is not needed (PRD §7.2). `FT-001` has the planned related item `BG-001` (`A-5`), which is not a dependency (`ART-ITEM` links). The follow-up `FT-002` is created at closure and applies the change log; it depends on `FT-001`, not the reverse (BRIEF:Dependencies, version 3; `D-04`).
+- **Dependencies.** None on another item (BRIEF:Dependencies). `M1` can run in parallel and is not needed (PRD §7.2). `FT-001` has the related item `BG-001`, created during the run (`A-5`, confirmed by `D-07` (4)), which is not a dependency (`ART-ITEM` links) although `FT-001` cannot reach Done before it (`GL-01`, `BG-001` `D-01`). The follow-up `FT-002` is created at closure and applies the change log; it depends on `FT-001`, not the reverse (BRIEF:Dependencies, version 3; `D-04`).
 - **Run by hand.** The owner plays the harness: checks transitions and gates, records the journal, launches each session with the role file of the phase. Sessions are interactive and attended. No harness code (BRIEF:Known constraints).
 - **Rules are frozen.** Both items run under Draft v2 from start to end. Specification changes found on the way go into the friction log and are listed in the change log; they are applied by `FT-002`, not by this item (BRIEF:Known constraints, version 3; `D-04`; `BC-VER-002`). Agents propose changes to their own rules, and only the owner approves them (`BC-LRN-004`).
 - **Storage.** Markdown files under `items/FT-001/` and `items/BG-001/`, one file per artifact and an append-only `journal.md` (`PRD-STO-06`).
-- **The bug item.** `BG-001` is the first real defect found during the run. If none has been found when `FT-001` leaves In Refinement, the owner names a known one (`SCN-13`). `F-23` is resolved: Draft v2 is on the trunk since `D-06`, so a defect in it meets the defect test of `BW-GEN-002`. Whether `BG-001` is created during the run as the brief describes is still assumption `A-5`.
+- **The bug item.** `BG-001` is the first real defect found during the run. If none has been found when `FT-001` leaves In Refinement, the owner names a known one (`SCN-13`). `F-23` is resolved: Draft v2 is on the trunk since `D-06`, so a defect in it meets the defect test of `BW-GEN-002`. `BG-001` was created during the run as the brief describes and promoted at its own `G-INTAKE` (`BG-001` `D-01`): assumption `A-5` is confirmed (`D-07` (4)).
 - **Missing Project Context.** Priority scale only so far. The run writes the minimum it needs and records each missing entry as friction (`SCN-16`). Written since version 1: the priority scale (`D-01`) and `P-DEFAULT-OWNER` (`D-05`, confirmed). Entries still missing today: core scenarios, check suite and standing checks, environments, release procedure, parameters (defaults), research findings location, and non-functional baselines (PROJECT-CONTEXT.md, "Not yet provided"; `F-22`).
-- **Budget.** About 2 to 3 days of owner time (PRD §7.1). Above 1.5 times that, stop and re-plan (`SCN-15`). `D-04` (1) keeps the item within this budget by removing the specification edits. Provisional assumption `A-6` (`Q-05`): the threshold is 1.5 times the upper bound, 4.5 days, because the estimate is a range and this is the reading that stops the run latest; the other reading is 3 days. Version 1 recorded this as "chosen"; it is a threshold in a criterion that `G-SCOPE` approves, so it is now a Question (`FW-QST-001` (a), `AG-PM-006`).
+- **Budget.** About 2 to 3 days of owner time (PRD §7.1). Above 1.5 times that, stop and re-plan (`SCN-15`). `D-04` (1) keeps the item within this budget by removing the specification edits. Assumption `A-6`, **confirmed** by the owner (`Q-05`, `D-07` (2)): the threshold is 1.5 times the upper bound, 4.5 days of owner time. Version 1 recorded this as "chosen"; it is a threshold in a criterion that `G-SCOPE` approves, so version 2 made it a Question (`FW-QST-001` (a), `AG-PM-006`). The estimate of 2 to 3 days is that of milestone `M0` in PRD §7.1, which holds both items, and the run of `BG-001` is in scope (`IS-02`): the owner time counted against the threshold is that of the run, both items.
 - **Git.** Work happens on `feat/FT-001-m0-paper-prototype`; the owner merges; no agent touches the trunk. Draft v2 is on the trunk (`D-06`).
 
 ## 6. Risks
@@ -138,7 +140,7 @@ All from `ART-BRIEF` version 3 unless stated.
 |---|---|---|---|
 | `RK-01` | The documents under test and the documents the agents run under are the same (`PRD-D-14`): a session may "fix" a rule it is running under | The run stops measuring Draft v2; findings are lost | Rules frozen (BRIEF:Known constraints, `AG-COMMON-413`); every proposed change goes to the friction log |
 | `RK-02` | A defect of the harness is counted as difficulty of the item, or the reverse | The baseline misleads `M2` to `M5` | Every stop and rework round carries a cause `item`, `harness` or `environment` (`PRD-STO-05`; `SCN-07`) |
-| `RK-03` | *Version 1: the class turned out as L and brought the heaviest phases to a docs-only item.* Version 2: the class evaluates as **M** (§8.2) but only the owner lowers it (`D-CLASS`, `RQ-02`); until he does, the class of record is L and its phases apply | If the owner keeps L, the plan review by a second Architect instance and the `deep` tier add cost to a 2 to 3 day item, and the budget checkpoint (`SCN-15`) can be crossed by the process rather than the work | `RQ-02` is non-blocking; the Architect re-evaluates the class in `FW-REF-PLAN` (`FW-CPX-002`) and the owner confirms it at `G-PLAN` |
+| `RK-03` | *Closed by `D-07` (1).* Version 1: the class turned out as L and brought the heaviest phases to a docs-only item. Version 2: the class evaluated as **M** (§8.2) but only the owner lowers it (`D-CLASS`, `RQ-02`). Version 3: the owner lowered it to M and holds `G-SCOPE` | None remaining from the class of record. The Architect still re-evaluates the class in `FW-REF-PLAN` (`FW-CPX-002`) and the owner confirms it at `G-PLAN` | None needed |
 | `RK-04` | *Closed by `D-04` (1).* Version 1: the plan would need an open-ended change-set increment, discovered during the run. With the specification edits out of scope, `ART-PLAN` covers the records of `IS-04` to `IS-11` only, all known now | None remaining | None needed. `F-19` stays in the friction log: the rule gap exists for any future discovery-driven item |
 | `RK-05` | The owner plays the harness, so human touchpoints and owner time are inflated by manual work an automated harness will not need | The baseline overstates the human cost for `M2` to `M5` | The baseline marks each measure as manual-run (`SCN-07`) so that later comparisons can subtract it |
 | `RK-06` | *Closed by `D-04` (3).* The brief's Outcome 5 and `PRD-LRN-03` disagreed on which items are the first reference items | None remaining: the brief holds | `PRD-LRN-03` is corrected outside this item (`OS-06`) |
@@ -152,9 +154,9 @@ All from `ART-BRIEF` version 3 unless stated.
 | `A-2` | The verdict is a decision of the owner, recorded on a recommendation prepared by an agent; no numeric rule (option 1 of `Q-02`) | `Q-02` | **Confirmed** by `D-04` (2) | `IS-09`, `SCN-09` |
 | `A-3` | The brief governs: `FT-001` and `BG-001` are the first reference items; `PRD-LRN-03` is a PRD slip corrected outside this item (option 1 of `Q-03`) | `Q-03` | **Confirmed** by `D-04` (3) | `IS-08`, `SCN-08`, `OS-06` |
 | `A-4` | The owner is the human owner of every item of this project (`P-DEFAULT-OWNER`); an item created by an agent keeps the owner in `human owner` and names the creating role in `links` | none (carried from `D-01` (b)) | **Confirmed** by `D-05` | `ART-ITEM` `human owner`; `BG-001`; `FT-002` (`SCN-18`) |
-| `A-5` | `BG-001` is created during the run as the brief describes. Carried from `D-01` (c) | none | **Provisional, unanswered** (`D-04`, `D-05` and `D-06` do not answer it). To be listed in the next gate request (`FW-QST-005`) | `IS-02`, `SCN-05`, `SCN-13` |
-| `A-6` | The budget checkpoint of `SCN-15` fires above 4.5 days of owner time, 1.5 times the upper bound of the 2 to 3 day estimate | `Q-05` | **Provisional** (new in version 2) | `SCN-15`, §5 Budget, criteria of `ART-CRITERIA` sourced from `SCN-15` |
-| `A-7` | The first-reference-item record of `SCN-08` is a statement in the Outcome summary of each item's `ART-CLOSURE`, naming the item as a reference item of the evaluation set and its resolution. No separate evaluation-set file exists yet (the replay tool is `M6`) | `Q-06` | **Provisional** (new in version 2) | `IS-08`, `SCN-08` |
+| `A-5` | `BG-001` is created during the run as the brief describes. Carried from `D-01` (c) | none | **Confirmed** by `D-07` (4): `BG-001` exists and was promoted (`BG-001` `D-01`). Version 2: provisional, unanswered | `IS-02`, `SCN-05`, `SCN-13` |
+| `A-6` | The budget checkpoint of `SCN-15` fires above 4.5 days of owner time, 1.5 times the upper bound of the 2 to 3 day estimate | `Q-05` | **Confirmed** by `D-07` (2): 4.5 days (option 1). Version 2: provisional | `SCN-15`, §5 Budget, criteria of `ART-CRITERIA` sourced from `SCN-15` |
+| `A-7` | The first-reference-item record of `SCN-08` is a statement in the Outcome summary of each item's `ART-CLOSURE`, naming the item as a reference item of the evaluation set and its resolution. No separate evaluation-set file exists yet (the replay tool is `M6`) | `Q-06` | **Confirmed** by `D-07` (3): in each item's `ART-CLOSURE` (option 1). Version 2: provisional | `IS-08`, `SCN-08` |
 
 ## 8. Classification
 
@@ -167,9 +169,9 @@ Definition (board-core §1): a change is user-facing when it alters what an end 
 - Borderline point, evaluated and not left unknown: an adopted Draft v3 change may alter an entry format the owner will one day see in a harness interface. This item only lists such a change; `FT-002` applies it and `M2` and later items build the interface, and each is classified on its own. It does not make `FT-001` user-facing. (`F-20`: the definition does not say whether documentation counts; the evaluation above reads "interface" as a running product's interface.)
 - Effect: `FW-REF-DESIGN` is skipped by Decision `D-03` of the Product manager (`FW-CPX-004`, `AG-PM-104`). The next human gate confirms the skip. Nothing in version 2 changes this.
 
-### 8.2 Complexity class: evaluation **M**; class of record **L, provisional** until the owner decides (`D-CLASS`, `RQ-02`)
+### 8.2 Complexity class: **M**, lowered from L by the owner (`D-07` (1), `D-CLASS`, `RQ-02`); `G-SCOPE` held
 
-Re-evaluated in version 2 after `D-04` (1) removed the specification edits from scope. Evaluated under `FW-CPX-001` and `AG-PM-007`. Unknown counts as true for an L trigger and as false for an S or X condition.
+Re-evaluated in version 2 after `D-04` (1) removed the specification edits from scope. The evaluation below is unchanged in version 3; only the class of record changed, by `D-07`. Evaluated under `FW-CPX-001` and `AG-PM-007`. Unknown counts as true for an L trigger and as false for an S or X condition.
 
 **What the item changes (basis for the estimate).** After refinement, the deliverables that become files are: the friction log (exists, maintained during the run), the Draft v3 change log, the baseline of measures, the first-reference-item statements and the verdict recommendation, the Project Context entries (`IS-10`) and the `FT-002` item records (`IS-11`). The estimate of the Product manager is **about 250 to 450 changed lines in all**, almost all Markdown, hence **one to two increments** of at most `P-INCREMENT-SIZE` (400 lines) each. The item records and journals of the run itself are produced by the phases, not by increments. Confidence: medium (the change log is the unknown: its size depends on the friction log, which holds 25 entries today).
 
@@ -193,17 +195,17 @@ Re-evaluated in version 2 after `D-04` (1) removed the specification edits from 
 
 **Result.** No L trigger is true, so the class is not L. `X1` is false, so it is not XS. `S1` and `S3` are unknown and count as false, so it is not S. The class is **M** (`FW-CPX-001`, "Otherwise"). It would be S if the Architect finds in `FW-REF-PLAN` that the whole change is one increment (`S1`) and that the layouts are not contracts (`S3`).
 
-**Who may lower it.** Version 1 recorded class L, provisional, resting on two unknowns counted true. `AG-PM-007` and `FW-CPX-002` let the Product manager set and evaluate the provisional class; `AG-PM-105` and `FW-CPX-003` say the Product manager MUST NOT lower a class and only the owner does (`D-CLASS`). The evaluation M is lower than the class of record L, so it is **not applied**. It is recorded here and in `ART-ITEM`, and `RQ-02` asks the owner for the `D-CLASS` decision. The request is not blocking: `FW-REF-CRITERIA` is required in every class (`FW-CPX-004`), `G-SCOPE` is required in both M and L, and nothing in this refinement differs between them.
+**Who lowered it.** Version 1 recorded class L, provisional, resting on two unknowns counted true. `AG-PM-007` and `FW-CPX-002` let the Product manager set and evaluate the provisional class; `AG-PM-105` and `FW-CPX-003` say the Product manager MUST NOT lower a class and only the owner does (`D-CLASS`). Version 2 therefore kept L as the class of record and asked the owner (`RQ-02`). The owner answered option 1: lower to **M** and hold `G-SCOPE` (`D-07` (1)). The class is still *provisional* in the sense of `ART-ITEM`: the Architect re-evaluates it in `FW-REF-PLAN` (`FW-CPX-002`) and the owner confirms it at `G-PLAN`.
 
-| What changes between L and M | Class L (of record) | Class M (evaluated) |
+| What changes between L and M | Class L (earlier, of record) | Class M (of record since `D-07`) |
 |---|---|---|
-| `G-SCOPE` | Required | Required, the owner MAY waive it (`FW-CPX-005`, `D-CLASS`) |
+| `G-SCOPE` | Required | Required, the owner MAY waive it (`FW-CPX-005`, `D-CLASS`); **held** by `D-07` (1) |
 | Plan review by a second Architect instance (`FW-REF-PLAN-104`) | Required | Optional |
 | RFC options | At least two | At least two |
 | Single-author mode | Not allowed | Not allowed |
 | Model tier and effort (`AG-COMMON-801`, agents README §4) | The L column, from the next claim | The M column |
 
-Under `AG-COMMON-801` the role settings follow the class of record at the time of the claim, so a claim made now reads L.
+Under `AG-COMMON-801` the role settings follow the class of record at the time of the claim, so a claim made from now on reads M (`D-07` (1)).
 
 ### 8.3 Security-sensitive: **no** (formal classification, `FW-REF-CRITERIA`)
 
@@ -228,4 +230,4 @@ Evaluated under `AG-PM-007` against surfaces (a) to (l) of board-core §1. Versi
 
 ### 8.4 Overlap with open items (`FW-REF-PRODUCT-006`)
 
-Version 1 searched `items/` on the checked-out revision, on `main` and on `docs/apply-decisions-2026-12-03`: only `FT-001`, **none found**. Version 2 re-listed `items/` in the working tree (2026-12-03): `FT-001` and a directory `BG-001`, which is the related bug item of assumption `A-5` created by a parallel session. Its content was not read (instruction of the run). It is a related item, not an overlap: a bug item fixes one defect, and none of the scenarios of §3 is about fixing a defect. `FT-002` does not exist yet. **No overlap found.** `ART-ITEM` links unchanged apart from the follow-up `FT-002` (`D-04`).
+Version 1 searched `items/` on the checked-out revision, on `main` and on `docs/apply-decisions-2026-12-03`: only `FT-001`, **none found**. Version 2 re-listed `items/` in the working tree (2026-12-03): `FT-001` and a directory `BG-001`, which is the related bug item of assumption `A-5` created by a parallel session; its content was not read then (instruction of the run). Version 3 read, read only, its item record, the summary of its report (`ART-BUG`) and its `D-01`: `BG-001` is the contradiction between `PRD-LRN-03` and PRD §7.1 that `FT-001` reported as `Q-03`, priority `P3`, column In Refinement. It is a related item, not an overlap: a bug item fixes one defect, and none of the scenarios of §3 is about fixing a defect. `FT-002` does not exist yet. **No overlap found.** `ART-ITEM` links unchanged apart from the follow-up `FT-002` (`D-04`).
