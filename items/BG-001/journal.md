@@ -23,8 +23,8 @@ Append-only (board-core §3.3). The only fields ever updated are a Question's or
 | Blocked meanwhile | `BG-001` stays in TODO; `FT-001` outcome 1 cannot be met until `BG-001` is Done |
 | Response window | Project default (`P-GATE-WINDOW`, 2 working days; up to `P-REMINDERS` reminders) |
 | Folded decision points | none |
-| Status | `open` |
-| Answer | — |
+| Status | `answered` |
+| Answer | Verbatim, from David Terranova (human owner), received in the Claude Code conversation on 2026-12-03:<br><br>"follow what you suggest and promote it as P3"<br><br>What was suggested to the owner in the same conversation for `BG-001`: promote at `P3` rather than `P4` so that it keeps pace with `FT-001`, which cannot reach Done without it; confirm severity `sev:4` (a contradiction inside a document, no running system affected). Recorded as `D-01` |
 
 ---
 
@@ -56,3 +56,22 @@ Exit criteria of `BW-TODO-TRIAGE` (checked on [bug.md](bug.md) and [item.md](ite
 | `BW-TODO-TRIAGE-007` | met: `BW-EXP-001` does not hold, so no `D-EXPEDITE`; the severity is not `sev:1` or `sev:2`, so no `G-INTAKE` request is required, and `RQ-01` is written anyway (see its Gate field) | [bug.md](bug.md) Triage, Expedited-path eligibility; this journal, `RQ-01` |
 
 Self-verification (`AG-COMMON-601` to `AG-COMMON-604`): the three files were re-read as stored after writing; the two quoted passages were checked against the output of the `git show` command above in this session; the IDs cited (`BW-*`, `AG-*`, `FW-*`, `BC-*`, `FT-001` `Q-03`, `D-01`, `D-04`, `D-05`, `D-06`, `A-5`, `SCN-13`, `F-24`) were checked to exist in the specifications or in the `FT-001` records. Not verified: that a later QA instance can run `BW-INPUT` from this entry alone (that is the test of `FW-RES-005`).
+
+---
+
+## D-01: `G-INTAKE` promote, priority `P3`
+
+| Field | Value |
+|---|---|
+| `id` | `D-01` |
+| Date | 2026-12-03 |
+| Decided by | David Terranova (human owner), in the Claude Code conversation |
+| Kind | `gate` |
+| Gate | `G-INTAKE`, outcome `promote` |
+| Statement | `BG-001` enters the pipeline with priority `P3`, one band above the computed band `P4` (`BW-SEV-003`). Reason (`BW-SEV-004`): `FT-001` cannot reach Done until `BG-001` is Done (`FT-001` `ART-BRIEF` Desired outcome 1), so the bug is worked alongside it rather than after it |
+| Rationale | Owner's answer to `RQ-01`, following the recommendation given to the owner |
+| Artifacts and versions covered | `ART-BUG` version 1, [bug.md](bug.md), report sections as drafted by QA-1, endorsed as they stand |
+| Provisional assumptions | (a) severity `sev:4`, criterion (i): **confirmed**. (b) human owner David Terranova, driving role QA-1 named in `links`: **confirmed** (as `FT-001` `D-05`). (c) `BG-001` is created during the run: **confirmed** for this item (also settles `FT-001` `A-5`) |
+| Transition | TODO → Input (`BW-TODO-001` to `BW-TODO-003` met) |
+| Related | `RQ-01`; `FT-001` `D-04`, `D-05` |
+
