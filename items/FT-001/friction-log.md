@@ -74,6 +74,8 @@ Working notes of the paper prototype, kept by the owner acting as the harness. N
 | `F-68` | `ART-DIAGNOSIS` (CW-1) | Two roles write one file under one version number; no rule says who bumps the version | not known: part of the CW-1 session | Version per section, or the last writer bumps | `harness` |
 | `F-69` | `ART-DIAGNOSIS` header; `AG-COMMON-304` (QA-5) | The `ART-DIAGNOSIS` header (Version, Author, Status) has no owner role, and QA cannot update the open-Question fields of `ART-ITEM`, so header status and `ART-ITEM` go stale after each consultation | not known: the harness corrects them after each session | Derive `ART-ITEM` open-Question and claim fields from the journal (`F-37`) | `harness` |
 | `F-70` | `SC-F-03` after `BW-REF-RCA` (QA-5) | A fix criterion that names locations can go stale if the root cause changes later; no rule triggers re-confirmation | not known: no stale case yet | A change to Root cause reopens the Verifiability of `SC-F-03` | `harness` |
+| `F-71` | `SC-F-06`, `SC-F-08`, `SC-F-23`; `FW-REF-CRITERIA-102` (QA-4) | New evidence for `F-60`: the text triggers fire on the item's own Question `Q-07` (its Context contains "no rule" and cites rule IDs), so the criteria fail on today's records until a friction entry is logged for a non-gap; `go` is a substring of `go with changes` and `no-go` | not known: part of the QA-4 session | As `F-60`; and match whole phrases, longest first | `harness` |
+| `F-72` | `SC-F-04`; `AG-COMMON-301` (QA-4) | Consultation outcomes ("answered") come into scope of `SC-F-04`, so each consultation needs a friction entry naming its instance even when it met no friction; no rule says what a consultation records | not known: part of the QA-4 session | Record "no friction" per session in the measures rather than in the friction log | `harness` |
 
 ## Recurrences
 
@@ -86,3 +88,5 @@ Recurrences seen by PM-3: `F-46` (no stored form for "objected" or "pending"; a 
 Recurrences seen by CW-1: `F-52` (no check suite for the regression test; `Q-01` rerouted to the owner), `F-53` (trace column owned by the Architect, absent in class S), `F-21` (about 330 KB of spec read), `F-37` (the session records its own claim; ordering rests on honour).
 
 Recurrences seen by QA-5: `F-64` (the extra QA session it caused), `F-68` (who bumps the `ART-DIAGNOSIS` version).
+
+Recurrences seen by QA-4: `F-46` (no stored form for objected or pending), `F-44` (no place for a long answer), `F-50` (dry runs during a consultation). QA-4 read about 29 KB of spec, the least so far, by grepping.
