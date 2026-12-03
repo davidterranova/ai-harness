@@ -285,9 +285,9 @@ Self-verification (`AG-COMMON-601`): product.md was re-read as stored; every ID 
 | Recommended answer | Option 1, because the estimate's upper bound is the figure the brief calls "that" and a range's overrun is measured from its top |
 | `blocking` | no |
 | Provisional assumption | Option 1 (`A-6` in [product.md](product.md) §7). If the answer differs, the Product manager changes the pass condition of `SC-F-15` before `G-SCOPE`; no other criterion depends on it |
-| Status | `open` |
+| Status | `answered` |
 | Routed to instance | Not applicable in the manual run: the owner is the only human and the harness |
-| Answer, answered by, answer date | — |
+| Answer, answered by, answer date | Verbatim, from David Terranova (human owner), received in the Claude Code conversation on 2026-12-03:<br><br>"follow what you suggest and promote it as P3"<br><br>Option 1, **4.5 days** of owner time, as recommended to the owner in the same conversation. `A-6` confirmed. Recorded in `D-07` |
 
 ---
 
@@ -306,9 +306,9 @@ Self-verification (`AG-COMMON-601`): product.md was re-read as stored; every ID 
 | Recommended answer | Option 1: it needs no invention beyond the closure records the workflow already requires |
 | `blocking` | no |
 | Provisional assumption | Option 1 (`A-7` in [product.md](product.md) §7). If the answer differs, the Product manager changes `SC-F-21` and `IS-08` before `G-SCOPE` |
-| Status | `open` |
+| Status | `answered` |
 | Routed to instance | Not applicable in the manual run |
-| Answer, answered by, answer date | — |
+| Answer, answered by, answer date | Verbatim, from David Terranova (human owner), received in the Claude Code conversation on 2026-12-03:<br><br>"follow what you suggest and promote it as P3"<br><br>Option 1, **in each item's `ART-CLOSURE`** (Outcome summary), as recommended. `A-7` confirmed. Recorded in `D-07` |
 
 ---
 
@@ -330,8 +330,8 @@ Self-verification (`AG-COMMON-601`): product.md was re-read as stored; every ID 
 | Blocked meanwhile | Nothing. The class of record stays L until you decide. The `G-SCOPE` Request, when it is written, states the class as it then stands |
 | Response window | Project default (`P-GATE-WINDOW`, 2 working days) |
 | Decision points folded into it | None |
-| Status | `open` |
-| Answer | — |
+| Status | `answered` |
+| Answer | Verbatim, from David Terranova (human owner), received in the Claude Code conversation on 2026-12-03:<br><br>"follow what you suggest and promote it as P3"<br><br>Option 1, **lower to M and hold `G-SCOPE`**, as recommended. Recorded as `D-07` |
 
 ---
 
@@ -472,3 +472,19 @@ Conditions of a `G-SCOPE` Request (`AG-PM-101`; board-core §3.3 Request fields;
 | Provisional assumptions to list | `A-5`, `A-6`, `A-7` (and the confirmation of the skip `D-03`) |
 
 Self-verification (`AG-COMMON-601`): `criteria.md` was re-read as stored; the count of 30 criteria, 17 `must`, 13 `should` and the coverage of the 18 scenarios were checked by commands; every ID it cites resolves in the item's files, except `Q-04`, `Q-05`, `Q-06` and `RQ-02`, which this session wrote. Not verified: that QA can write the steps from each criterion (`AG-COMMON-606`, `Q-04`); that `grep -rnE` patterns of `SC-N-01` cover every credential format (they cover six common ones).
+
+---
+
+## D-07: `D-CLASS` lowered to M; answers to `Q-05` and `Q-06`; `A-5` settled
+
+| Field | Value |
+|---|---|
+| `id` | `D-07` |
+| Date | 2026-12-03 |
+| Decided by | David Terranova (human owner), in the Claude Code conversation: "follow what you suggest and promote it as P3", after being shown the recommendations for `RQ-02`, `Q-05`, `Q-06` and `BG-001` `RQ-01` |
+| Kind | `class-change` |
+| Statement | (1) The complexity class of `FT-001` is lowered from **L** (provisional) to **M**, and `G-SCOPE` is held (`RQ-02` option 1, `FW-CPX-005`). Role settings follow the M column from the next claim (`AG-COMMON-801`). (2) The budget checkpoint threshold is **4.5 days** of owner time (`Q-05` option 1; `A-6` confirmed). (3) "First reference item of the evaluation set" is recorded in each item's `ART-CLOSURE` Outcome summary (`Q-06` option 1; `A-7` confirmed). (4) `A-5` is confirmed: `BG-001` was created during the run and promoted at `G-INTAKE` (`BG-001` `D-01`) |
+| Rationale | Owner's answer, following the recommendations. (1): the two triggers that made the class L were unknown values counted true, both false after `D-04` |
+| Artifacts and versions affected | `ART-ITEM` (`complexity class`); `ART-PRODUCT` version 2 §7 (`A-5` to `A-7`) and §8 (class of record): to be updated by the Product manager. `ART-CRITERIA` `SC-F-15` and `SC-F-21` keep their provisional pass conditions, now confirmed |
+| Related | `RQ-02`, `Q-05`, `Q-06`; `BG-001` `D-01` |
+
