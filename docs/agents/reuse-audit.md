@@ -81,6 +81,8 @@ Each is independent of the others. All were decided on 2026-12-03 ([feedback-and
 
 **Decisions.** 1: adopted; also update `~/.claude/CLAUDE.md` and `rules/code-review-artifact.mdc`, which name the agent. 2: adopted. 3: **rejected**: keep the name `code-writer` for work outside the harness and converge its content with the harness definition (change 2), since shadowing a near-identical definition is harmless (`AGQ-04`). 4: adopted as an opt-in unattended mode, triggered only when the harness holds the increment. 5: adopted, with the Lesson schema of `BC-LRN-002` so that personal and harness lessons are counted the same way. 6: adopted. 7: adopted. 8: adopted. 9: adopted (align to `blocker`, `major`, `minor`, `note`). 10: adopted.
 
+**Applied 2026-12-03** in `~/Documents/development/ai/`: 1 (agent renamed `pr-assessor`; `CLAUDE.md`, `rules/code-review-artifact.mdc`, `skills/pr-assessment` and its render script, `workflows/plan-write-review.js` and the profile updated), 2, 4, 5, 6, 7, 8, 9 (severities `blocker`, `major`, `minor`, `note`; the workflow now runs `pr-assessor`) and 10. Change 3 was rejected, so nothing changed for it.
+
 | # | File | Change | Why |
 |---|---|---|---|
 | 1 | `agents/code-reviewer.md` | Rename the personal agent (for example `pr-assessor`), and update the references in `skills/pr-assessment/SKILL.md` and `workflows/plan-write-review.js` | In a harness project the harness's `code-reviewer` shadows it, and `pr-assessment` would receive an `ART-REVIEW` instead of the scorecard and the HTML page it expects (`AGQ-04`) |

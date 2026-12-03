@@ -23,7 +23,7 @@
 
 ## Execution order (replaces §6, §12 and §15)
 
-1. ~~**Today.** `HI-13`: commit the baseline.~~ Done: `e516894` on `main`. §3 changes 1 and 10 remain to do in `~/Documents/development/ai/` (outside this repository).
+1. ~~**Today.** `HI-13`: commit the baseline; §3 changes 1 and 10.~~ Done: `e516894` on `main`; every adopted §3 change applied to `~/Documents/development/ai/` on 2026-12-03.
 2. ~~**Reconcile pass.**~~ Done on 2026-12-03 at the user's request, *before* the paper prototype rather than after it as first planned. The board core was extracted (`FWF-02`), the three workflows and `docs/agents/` were revised, and each document ends with a "Changes in Draft v2" log.
 3. **Next, in parallel.** `HI-11`, the paper prototype: one real class S feature and one real bug, run by hand against Draft v2. Because the reconcile pass came first, the prototype now checks the revised specifications and does not inform them. `HI-12`, the existing-solutions research (self-hosted, low maintenance).
 4. **Re-open only what the prototype contradicts**, with the evidence, as a Draft v3 change log.
@@ -115,10 +115,10 @@ Generated from the "Changes in Draft v2" section of each document on 2026-12-03.
 | `HI-09` | [board-core](docs/workflows/board-core.md), [feature](docs/workflows/feature-workflow.md) |
 | `HI-10` | Process: this decision session and the reconcile pass of Draft v2 |
 | `HI-11` | [README](README.md) |
-| `HI-12` | Process: open, next step (existing-solutions research) |
+| `HI-12` | Process: running (existing-solutions research, output `docs/tooling/existing-solutions.md`) |
 | `HI-13` | Process: done, baseline commit `e516894` on `main` |
 
-The §3 changes concern your personal files in `~/Documents/development/ai/`, outside this repository. They are recorded in [reuse-audit.md](docs/agents/reuse-audit.md) and still have to be applied there. Change 1 also requires updating `~/.claude/CLAUDE.md` and `rules/code-review-artifact.mdc`.
+The §3 changes concern your personal files in `~/Documents/development/ai/`, outside this repository. **Applied on 2026-12-03**: changes 1, 2 and 4 to 10 as decided (change 1 includes `CLAUDE.md`, `rules/code-review-artifact.mdc`, the `pr-assessment` skill and its render script, `plan-write-review.js` and the profile); change 3 rejected, so `code-writer` keeps its name. See [reuse-audit.md](docs/agents/reuse-audit.md).
 
 ---
 
