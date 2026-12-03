@@ -72,6 +72,8 @@ Working notes of the paper prototype, kept by the owner acting as the harness. N
 | `F-66` | `BW-REF-001`; `BC-TYP-002` (CW-1) | No Decision kind covers a phase skipped because of the class (`BW-REF-FIXPLAN` for class S); kind `other` used (`D-02`), as for `D-03` of `FT-001` | not known: one Decision | Register a kind `skip` | `harness` |
 | `F-67` | `BW-PROG-102` (CW-1) | The allowed change-set contents fit a Project Context entry only loosely ("documentation updates") | not known: part of the CW-1 session | Name Project Context entries explicitly | `harness` |
 | `F-68` | `ART-DIAGNOSIS` (CW-1) | Two roles write one file under one version number; no rule says who bumps the version | not known: part of the CW-1 session | Version per section, or the last writer bumps | `harness` |
+| `F-69` | `ART-DIAGNOSIS` header; `AG-COMMON-304` (QA-5) | The `ART-DIAGNOSIS` header (Version, Author, Status) has no owner role, and QA cannot update the open-Question fields of `ART-ITEM`, so header status and `ART-ITEM` go stale after each consultation | not known: the harness corrects them after each session | Derive `ART-ITEM` open-Question and claim fields from the journal (`F-37`) | `harness` |
+| `F-70` | `SC-F-03` after `BW-REF-RCA` (QA-5) | A fix criterion that names locations can go stale if the root cause changes later; no rule triggers re-confirmation | not known: no stale case yet | A change to Root cause reopens the Verifiability of `SC-F-03` | `harness` |
 
 ## Recurrences
 
@@ -82,3 +84,5 @@ Recurrences seen by QA-3: `F-05` (the entry criterion "item in In Refinement" ca
 Recurrences seen by PM-3: `F-46` (no stored form for "objected" or "pending"; a new Question `Q-07` used for re-confirmation), `F-36` (a Lesson `LS-03` written for an objection round), `F-47` and `F-48` (drove 7 of 11 objections), `F-07` (criteria cite Handoffs by heading).
 
 Recurrences seen by CW-1: `F-52` (no check suite for the regression test; `Q-01` rerouted to the owner), `F-53` (trace column owned by the Architect, absent in class S), `F-21` (about 330 KB of spec read), `F-37` (the session records its own claim; ordering rests on honour).
+
+Recurrences seen by QA-5: `F-64` (the extra QA session it caused), `F-68` (who bumps the `ART-DIAGNOSIS` version).
