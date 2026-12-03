@@ -7,8 +7,9 @@ Recorded by the owner acting as the harness (`BC-VER-003`, `PRD-STO-05`). Cost i
 | Session | Role | Phases | Tier (model) | Tokens | Tool calls | Wall clock | Outcome | Cause of stop or rework |
 |---|---|---|---|---|---|---|---|---|
 | `PM-1` | Product manager | `FW-INPUT` pick-up, `FW-REF-PRODUCT` | `standard` (`sonnet`) | 244,328 | 21 | 9 min 42 s | `exit` (both phases) | — |
+| `QA-1` | QA | `BG-001` `BW-TODO-TRIAGE` (item creation and triage) | `standard` (`sonnet`) | 201,667 | 29 | 3 min 55 s | `exit` | — |
 
-Spec reading by `PM-1`: about 1,700 lines (45k to 50k tokens) before working (`F-21`).
+Spec reading by `PM-1`: about 1,700 lines (45k to 50k tokens) before working (`F-21`). By `QA-1`: about 130 KB (bug workflow, board core, agents README, `qa.md`); bug rules that point to feature rules cost extra lookups.
 
 ## Human touchpoints
 
