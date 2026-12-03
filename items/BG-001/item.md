@@ -7,9 +7,9 @@
 | `type` | `bug` |
 | `human owner` | David Terranova (harness owner), `P-DEFAULT-OWNER` (`BC-TYP-004`, `FT-001` `D-05`) |
 | `priority` | `P3` (`D-01`, one band above the computed `P4`, reason in `D-01`), on the scale of [PROJECT-CONTEXT.md](../../PROJECT-CONTEXT.md) |
-| `column` | Input (applied by the harness from `D-01`, 2026-12-03) |
-| `active sub-phases` | none at the end of session QA-3 (`BW-REF-REPRO` exited, `BW-REF-RCA` not claimed). Field and `phase:*` labels are the harness's to derive (`BC-ENF-002`); QA-3 did not edit the other derived fields (`column`, `labels`) |
-| `labels` | `sev:4`, `complexity:S` (provisional). Derived by the harness (`BC-ENF-002`), 2026-12-03; `needs:human-approval` cleared by `D-01` |
+| `column` | In Refinement (applied by the harness from the `BW-INPUT` exit Handoff of QA-3, 2026-12-03) |
+| `active sub-phases` | none claimed. `BW-REF-REPRO` exited (QA-3, outcome `reproduced`); `BW-REF-RCA` ready to be claimed by the Code writer. Applied by the harness |
+| `labels` | `sev:4`, `complexity:S` (provisional), `assumption:pending` (`Q-01` to the Code writer, non-blocking). Derived by the harness (`BC-ENF-002`), 2026-12-03 |
 | `complexity class` | **S, provisional** (QA-1, 2026-12-03, from the report alone). Triggers evaluated true: none of `L1` to `L5`, none of `F1` to `F3`; `S1`, `S2`, `S3`, `S5`, `S6` hold. Evaluation: [bug.md](bug.md) Triage. To be re-evaluated by the Code writer in `BW-REF-RCA` |
 | `claims` | `BW-REF-REPRO`: QA, instance "manual-run session QA-3", recorded 2026-12-03 at pick-up (`BW-INPUT-003`), released by the Handoff `BW-REF-REPRO` exit of the same date (`FW-RES-007`); none held after it. Earlier: `BW-TODO-TRIAGE` by QA-1, released by its exit Handoff. Under the manual run the harness applies the column move that the pick-up requests (see the Handoff `BW-INPUT` exit), so `column` above still reads Input |
 | `artifact index` | `ART-BUG`: [bug.md](bug.md), version 1, report sections endorsed at `G-INTAKE` (`D-01`); Triage section complete · `ART-DIAGNOSIS`: [diagnosis.md](diagnosis.md), version 1, `draft`; Reproduction and Fix criteria written (QA-3, 2026-12-03), the other sections not started · Evidence capture: [evidence/repro-attempts.txt](evidence/repro-attempts.txt) (output of the reproduction attempts, cited by `ART-DIAGNOSIS`; the catalogue has no entry for it) · `ART-JOURNAL`: [journal.md](journal.md), up to the Handoff `BW-REF-REPRO` exit and `Q-01` |
