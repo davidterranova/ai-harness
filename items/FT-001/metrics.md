@@ -11,12 +11,13 @@ Recorded by the owner acting as the harness (`BC-VER-003`, `PRD-STO-05`). Cost i
 | `QA-2` | QA | `FW-REF-CRITERIA` consultation (`Q-04`, verifiability) | `standard` (`sonnet`) | 195,768 | 23 | 6 min 32 s | answered: 19 confirmed, 11 objected | `item` (criteria wording) and `harness` (`F-47`, `F-48` caused 7 of the 11 objections) |
 | `PM-3` | Product manager | `FW-REF-CRITERIA` resumed after `Q-04` | `standard` (`sonnet`) | 275,113 | 46 | 9 min 8 s | `interruption` (waiting on QA, `Q-07`) | `harness` (`F-46`: no re-confirmation loop; a second QA round is needed) |
 | `QA-4` | QA | `FW-REF-CRITERIA` consultation (`Q-07`, re-confirmation of 12 rows) | `standard` (`sonnet`) | 207,273 | 23 | 6 min 37 s | answered: 12 confirmed, 0 objected | — |
+| `PM-4` | Product manager | `FW-REF-CRITERIA` exit, `G-SCOPE` Request | `standard` (`sonnet`), **focused brief** (reading list given by the harness) | 128,936 | 16 | 1 min 44 s | `exit`; `RQ-03` | — |
 | `QA-5` | QA | `BG-001` `BW-REF-RCA` consultation (`Q-02`) | `standard` (`sonnet`) | 140,030 | 14 | 1 min 38 s | answered (option 1); `ART-DIAGNOSIS` v3 | `harness` (`F-64`: session needed only because of rule ordering) |
 | `CW-1` | Code writer | `BG-001` `BW-REF-RCA` | `standard` (`sonnet`): **wrong tier**, `deep` required (`AG-COMMON-805`, `F-63`) | 287,043 | 55 | 9 min 41 s | `interruption` (waiting on QA, `BG-001` `Q-02`) | `harness` (`F-64`: exit needs QA to name locations in `SC-F-03`) |
 | `QA-3` | QA | `BG-001` `BW-INPUT` pick-up, `BW-REF-REPRO` | `standard` (`sonnet`) | 175,006 | 31 | 4 min 16 s | `exit` (both), `reproduced` 3 of 3 | — |
 | `QA-1` | QA | `BG-001` `BW-TODO-TRIAGE` (item creation and triage) | `standard` (`sonnet`) | 201,667 | 29 | 3 min 55 s | `exit` | — |
 
-Spec reading by `PM-1`: about 1,700 lines (45k to 50k tokens) before working (`F-21`). By `PM-2`: about 2,500 lines, read by grep and section. By `QA-2`: about 150 KB. By `QA-5`: about 40K characters. By `CW-1`: about 330 KB. By `PM-3`: about 3,000 lines of spec and records. By `QA-3`: about 120 KB. By `QA-1`: about 130 KB (bug workflow, board core, agents README, `qa.md`); bug rules that point to feature rules cost extra lookups.
+Spec reading by `PM-1`: about 1,700 lines (45k to 50k tokens) before working (`F-21`). By `PM-2`: about 2,500 lines, read by grep and section. By `QA-2`: about 150 KB. By `PM-4`: a reading list of about 6 sections, plus the criteria rows and a few lines elsewhere; the cheapest session so far. By `QA-5`: about 40K characters. By `CW-1`: about 330 KB. By `PM-3`: about 3,000 lines of spec and records. By `QA-3`: about 120 KB. By `QA-1`: about 130 KB (bug workflow, board core, agents README, `qa.md`); bug rules that point to feature rules cost extra lookups.
 
 ## Human touchpoints (manual run)
 
