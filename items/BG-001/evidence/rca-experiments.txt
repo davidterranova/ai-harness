@@ -1,0 +1,134 @@
+# BG-001 root-cause experiments, CW-1, 2026-12-03 22:24 CET
+# Environment: local checkout /Users/davidterranova/Documents/development/personnal/ai-harness (macOS, git version 2.54.0 (Apple Git-157)), read-only git commands plus files in a temporary directory outside the repository. No repository file was changed.
+# Branch checked out: feat/FT-001-m0-paper-prototype at ddda4e1; main = a4268215927136192e4f7995f9514320d9080159
+
+## E1 - QA's procedure P re-run by the Code writer on a426821 (AG-CW: run the reproduction yourself)
+
+$ git show a426821:docs/prd.md | awk -F"|" '/^\| `PRD-LRN-03` \|/ {print "line " NR "  PRD-LRN-03 text  : " $3} /^\| `M0` \| \*\*Paper prototype/ {print "line " NR "  M0 exit criteria : " $5}'
+line 241  PRD-LRN-03 text  :  The evaluation set starts with the two pilot items of M5 (as reference items with their recorded outcomes) and grows by one item per type and class as they are completed 
+line 307  M0 exit criteria :  Both items reach Done with every gate recorded in their journals; every friction point recorded; a Draft v3 change log for the specifications; both items kept as the first reference items 
+[exit 0]
+
+## E2 - Introducing change: when did each passage enter docs/prd.md? (pickaxe over history; the file has no revision before dadaf59, so there is no good revision to bisect from)
+
+$ git log --format='%h %ad %s' --date=short -- docs/prd.md
+a426821 2026-12-03 docs(prd): make the harness its own pilot and deploy through local-k3s
+ec2074d 2026-12-03 docs(prd): deploy on k3s, pick a non-harness pilot, add risk measures
+dadaf59 2026-12-03 docs: record tooling decision and add the PRD
+[exit 0]
+
+$ git log -S'starts with the two pilot items of M5' --format='%h %ad %s' --date=short -- docs/prd.md
+dadaf59 2026-12-03 docs: record tooling decision and add the PRD
+[exit 0]
+
+$ git log -S'kept as the first reference items' --format='%h %ad %s' --date=short -- docs/prd.md
+dadaf59 2026-12-03 docs: record tooling decision and add the PRD
+[exit 0]
+
+$ git show dadaf59:docs/prd.md | grep -n -F -e 'PRD-LRN-03' -e '| `M0` |' | cut -c1-330
+234:| `PRD-LRN-03` | The evaluation set starts with the two pilot items of M5 (as reference items with their recorded outcomes) and grows by one item per type and class as they are completed | `HI-07`, `HI-11` |
+295:| `M0` | **Paper prototype** (`HI-11`) | Run one real class S feature and one real bug through Draft v2 by hand: the owner plays the harness and launches each agent session with the current role files | Every friction point recorded; a Draft v3 change log for the specifications; the two items kept as the first reference item
+378:| `HI-07` metrics and evaluation set | `PRD-STO-05`, `PRD-RUN-03`, `PRD-LRN-02`, `PRD-LRN-03`, §8 |
+380:| `HI-11` paper prototype | `M0` |
+[exit 0]
+
+## E3 - The sources PRD-LRN-03 cites (its Implements column reads HI-07, HI-11) say the paper-prototype items come first
+
+$ git show dadaf59:feedback-and-suggestions.md | grep -n -o -e 'Adopt; the first reference items come from the paper prototype (`HI-11`)' -e 'the first reference items of `HI-07` exist'
+439:Adopt; the first reference items come from the paper prototype (`HI-11`)
+448:the first reference items of `HI-07` exist
+[exit 0]
+
+$ git log -S'the first reference items come from the paper prototype' --format='%h %ad %s' --date=short -- feedback-and-suggestions.md
+e516894 2026-12-03 docs: baseline of the AI harness design (Draft v1)
+[exit 0]
+
+$ git log -S'first reference items of `HI-07` exist' --format='%h %ad %s' --date=short -- feedback-and-suggestions.md
+e516894 2026-12-03 docs: baseline of the AI harness design (Draft v1)
+[exit 0]
+
+## E4 - Later edits: a426821 rewrote the M0 and M5 rows; did it touch PRD-LRN-03?
+
+$ git diff ec2074d a426821 -- docs/prd.md | grep -c -F 'PRD-LRN-03'
+0
+[exit 1]
+
+$ git diff ec2074d a426821 -- docs/prd.md | grep -c -E '^[-+]\| `(M0|M5)` \|'
+4
+[exit 0]
+
+$ git diff dadaf59 ec2074d -- docs/prd.md | grep -c -F 'PRD-LRN-03'
+1
+[exit 0]
+
+## E5 - Confirming experiment: change only the faulty condition (the text of the PRD-LRN-03 row) in a copy; procedure P and the SC-F-01 checklist before and after
+
+$ diff <original a426821 copy> <modified copy>   (modified: only the PRD-LRN-03 row, column Requirement)
+241c241
+< | `PRD-LRN-03` | The evaluation set starts with the two pilot items of M5 (as reference items with their recorded outcomes) and grows by one item per type and class as they are completed | `HI-07`, `HI-11` |
+---
+> | `PRD-LRN-03` | The evaluation set starts with the two items of M0, FT-001 and BG-001 (as reference items with their recorded outcomes), the two pilot items of M5 are added when they are completed, and it grows by one item per type and class as they are completed | `HI-07`, `HI-11` |
+[diff lines: 2]
+
+--- file: orig
+$ cat orig.md | P
+line 241  PRD-LRN-03 text  :  The evaluation set starts with the two pilot items of M5 (as reference items with their recorded outcomes) and grows by one item per type and class as they are completed 
+line 307  M0 exit criteria :  Both items reach Done with every gate recorded in their journals; every friction point recorded; a Draft v3 change log for the specifications; both items kept as the first reference items 
+(i)  PRD-LRN-03 says the set starts with the M5 pilot items : 1  (0 = ok)
+(ii) PRD-LRN-03 names FT-001 and BG-001                    : 0  (1 = ok)
+(iii) M0 row says the two M0 items are the first reference items : 1  (1 = ok)
+(iv) other lines saying that M5 items come first (hits of: evaluation set|reference item, with M5 and start|first, outside the M0 and PRD-LRN-03 rows): 0  (0 = ok)
+
+--- file: fixed
+$ cat fixed.md | P
+line 241  PRD-LRN-03 text  :  The evaluation set starts with the two items of M0, FT-001 and BG-001 (as reference items with their recorded outcomes), the two pilot items of M5 are added when they are completed, and it grows by one item per type and class as they are completed 
+line 307  M0 exit criteria :  Both items reach Done with every gate recorded in their journals; every friction point recorded; a Draft v3 change log for the specifications; both items kept as the first reference items 
+(i)  PRD-LRN-03 says the set starts with the M5 pilot items : 0  (0 = ok)
+(ii) PRD-LRN-03 names FT-001 and BG-001                    : 1  (1 = ok)
+(iii) M0 row says the two M0 items are the first reference items : 1  (1 = ok)
+(iv) other lines saying that M5 items come first (hits of: evaluation set|reference item, with M5 and start|first, outside the M0 and PRD-LRN-03 rows): 0  (0 = ok)
+
+## E6 - Feasibility of SC-F-02 (a command that fails on the defect and passes on the fix): throwaway prototype of the assertion of checklist item (i), run on both files. Not the regression test; the real test is written in BW-PROG.
+
+$ sh check.sh orig.md
+FAIL (i): PRD-LRN-03 says the set starts with the M5 pilot items
+[exit 1]
+
+$ sh check.sh fixed.md
+PASS (i)
+[exit 0]
+
+# temporary directory removed
+
+## E7 - Blast radius: every statement outside items/ about which items belong to the evaluation set or are reference items, at a426821 (search, then each hit read by CW-1)
+
+$ git grep -n -i -E 'first reference|reference items?|pilot items?|evaluation set|start(s)? with the two' a426821 -- . ':!items' | cut -c1-120
+a426821:README.md:375:**Learning loop.** Every correction an agent receives (a rejected assumption, a blocking finding, 
+a426821:README.md:381:    L -- "retro job: same pattern on 2 items" --> P["Rule change PR<br/>+ replay of reference item
+a426821:docs/agents/README.md:261:- **AG-COMMON-704** A Lesson changes a rule only by this path: (1) the retro job of th
+a426821:docs/agents/README.md:447:- The retro job of the learning loop (`BC-LRN-003`) and the evaluation set it replays 
+a426821:docs/prd.md:159:| `PRD-STO-06` | Until the store exists (`M2`), the artifacts and journal of pilot items live as
+a426821:docs/prd.md:240:| `PRD-LRN-02` | A rule-change pull request cannot be merged without the replay result of the ev
+a426821:docs/prd.md:241:| `PRD-LRN-03` | The evaluation set starts with the two pilot items of M5 (as reference items wi
+a426821:docs/prd.md:276:└── items/                   pilot items as Markdown until the store exists (PRD-STO-06)
+a426821:docs/prd.md:307:| `M0` | **Paper prototype** (`HI-11`), and the **first feature of the pilot** | `M0` is itself 
+a426821:docs/prd.md:312:| `M5` | **Pilot** | `bug.yaml`; one class S feature and one bug of this project (taken from the
+a426821:docs/prd.md:354:Recorded for the two pilot items in M5, then for every item (`BC-VER-003`). The targets are firs
+a426821:docs/prd.md:406:| `PRD-Q-06` | Replay tool for the evaluation set: Promptfoo or a harness replay mode (existing-
+a426821:docs/prd.md:420:| `HI-07` metrics and evaluation set | `PRD-STO-05`, `PRD-RUN-03`, `PRD-LRN-02`, `PRD-LRN-03`, §
+a426821:docs/tooling/existing-solutions.md:91:| `FN-17` | Replaying an evaluation set: Promptfoo (MIT) has an `anthropic
+a426821:docs/tooling/existing-solutions.md:262:- **Evaluation replay** (`BC-VER-004`): Promptfoo's Agent SDK provider ca
+a426821:docs/tooling/existing-solutions.md:355:| `HI-07` | Metrics from the first item; evaluation set replayed | Sessio
+a426821:docs/tooling/existing-solutions.md:404:| `UQ-08` | Replay tool for the evaluation set: Promptfoo, or a harness r
+a426821:docs/workflows/board-core.md:303:- **BC-VER-004** *Evaluation set.* The harness maintainer keeps a set of refere
+a426821:docs/workflows/board-core.md:379:| `HI-07` | Metrics from the first item; evaluation set replayed before a rule 
+a426821:docs/workflows/feature-workflow.md:1152:- Harness versioning, metrics and the evaluation set are specified in [b
+a426821:feedback-and-suggestions.md:14:5. **Measure from item one; every constant is a starting value.** Versioning (`HI
+a426821:feedback-and-suggestions.md:230:> **Decision (2026-12-03): deferred until after the PRD, and triaged first.** `i
+a426821:feedback-and-suggestions.md:439:| `HI-07` | The learning loop changes rules on a human approval (`AG-COMMON-704`
+a426821:feedback-and-suggestions.md:448:| `HI-11` | The specifications have never met a real item. Friction (handoff siz
+[hits: 24]
+
+# Reading of the hits (CW-1, 2026-12-03): only docs/prd.md line 241 (PRD-LRN-03) and line 307 (M0) say which items the set starts with. Lines 240, 406, 420 of the PRD, README.md 375 and 381, docs/agents/README.md 261 and 447, board-core.md 303 (BC-VER-004) and 379, feature-workflow.md 1152, existing-solutions.md 91, 262, 355, 404 and feedback-and-suggestions.md 14, 230 name the set or reference items without naming its first members. feedback-and-suggestions.md 439 (HI-07) and 448 (HI-11) say the first reference items come from the paper prototype (M0). docs/prd.md 312 (M5) says the M5 items are 'added to the evaluation set' (consistent with M0 first). docs/prd.md 354 (section 8) says success measures are recorded for the two pilot items in M5: it concerns the G1 measures, not membership of the set. docs/prd.md 159 and 276 use 'pilot items' for the items kept under items/ (all pilot items), not for the M5 pair.
+
+# Note on E4 (CW-1): the single hit of the third command (the ec2074d diff) is an unchanged context line of the diff (the HI-07 trace row, diff line 194), not a change to PRD-LRN-03; the 4 lines of the second command are the removed and added M0 and M5 rows (two rows rewritten).
