@@ -4,9 +4,9 @@
 |---|---|
 | **Artifact** | `ART-BRIEF` (feature-workflow §2.4) |
 | **Item** | `FT-001` |
-| **Version** | 1 |
-| **Status** | `draft`: drafted by an agent, to be completed or endorsed by the human owner before `G-INTAKE` (§2.4, Amendment) |
-| **Author** | Agent (Claude, acting for the owner); owner of the artifact: the human owner |
+| **Version** | 2 (version 1 with the header corrected by `D-02`; content unchanged) |
+| **Status** | `ready`: intake-complete and endorsed by the human owner at `G-INTAKE` (`D-01`) |
+| **Author** | Drafted by the Product manager on the human owner's request (`FW-TODO`, `D-02`); owner of the artifact: the human owner |
 | **Date** | 2026-12-03 |
 
 ## Intent
