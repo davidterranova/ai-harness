@@ -2,10 +2,10 @@
 
 | | |
 |---|---|
-| **Status** | Draft v1, 2026-12-02 |
+| **Status** | Draft v2, 2026-12-03 (decisions of feedback-and-suggestions.md applied). Draft v1: 2026-12-02 |
 | **Source of intent** | [brainstorming.md](../../brainstorming.md), section "Feature workflow high level description" |
 | **Compatible with** | `feature-development.mdc` (plan, feature branch, iterations, one final merge). Departures are listed in §5.3 |
-| **Scope** | The feature workflow only. Agent definitions, research and bug workflows, tooling and the PRD are out of scope (§6) |
+| **Scope** | The feature workflow. The rules every item type shares are in [board-core.md](board-core.md), which this document cites; agent definitions, the bug and research workflows, tooling and the PRD are elsewhere (§6). Changes from Draft v1 are listed in §7 |
 
 ## 0. Conventions
 
@@ -18,7 +18,7 @@
 | Column or sub-phase | `FW-<COLUMN>` or `FW-<COLUMN>-<SUBPHASE>` | `FW-REF-PRODUCT` |
 | Exit criterion of a phase | `<phase ID>-0NN` | `FW-REF-PRODUCT-003` |
 | Constraint of a phase | `<phase ID>-1NN` | `FW-REF-PRODUCT-101` |
-| Cross-cutting requirement | `FW-<AREA>-NNN`, areas `GEN`, `ART`, `QST`, `TRC`, `CPX`, `RES`, `LBL`, `HUM`, `EXT` | `FW-TRC-004` |
+| Cross-cutting requirement | `FW-<AREA>-NNN`, areas `GEN`, `ART`, `QST`, `TRC`, `CPX`, `RES`, `LBL`, `HUM`, `EXT`. The areas `ART`, `QST`, `RES`, `LBL` and `HUM` are stated in [board-core.md](board-core.md) with their IDs unchanged; requirements added there use `BC-<AREA>-NNN` | `FW-TRC-004` |
 | Artifact | `ART-<NAME>` | `ART-RFC` |
 | Human gate, human decision point | `G-<NAME>`, `D-<NAME>` | `G-PLAN`, `D-WAIVER` |
 | Backward transition, abandonment | `LB-NN`, `AB-NN` | `LB-12` |
@@ -26,7 +26,7 @@
 | Extension hook | `EXT-<NAME>` | `EXT-RELEASE` |
 | Assumption, open question | `A-NN`, `OQ-NN` | `A-07` |
 
-**Class markers.** `(M, L)` after a section or criterion means it applies to complexity classes M and L only. No marker means it applies to every class (§4.4).
+**Class markers.** `(M, L)` after a section or criterion means it applies to complexity classes M and L only. No marker means it applies to every class (§4.4). Class XS follows the rules of class S except where §4.4 states otherwise (`FW-CPX-010`).
 
 ---
 
@@ -36,7 +36,7 @@
 
 The feature workflow takes a feature from an idea to a released change. It defines the columns a work item crosses on the board, the sub-phases inside each column, the artifacts each phase produces and consumes, the points where a human decides, and the rules that let specialised agents and humans hand work to each other without losing context.
 
-It is the reference the rest of the harness builds on: agent definitions, the bug and research workflows, tool selection and the PRD cite its phase, artifact and requirement IDs.
+It is the reference the rest of the harness builds on: agent definitions, the bug and research workflows, tool selection and the PRD cite its phase, artifact and requirement IDs. The rules it shares with the bug and research workflows are stated once in [board-core.md](board-core.md).
 
 ### 1.2 Principles
 
@@ -48,7 +48,7 @@ Each principle is derived from the brainstorming (quoted) or from `feature-devel
 | PR-2 | **Questions over guesses.** A role that lacks context or a decision asks, and records the answer. | "Each agents should ask questions when they are missing context or decisions" |
 | PR-3 | **Agents unblock each other.** Answering another role's question comes before starting new work. Some questions go to agents, others to humans. | "responsible to ease work for other agents and provide context / answers so they can progress" |
 | PR-4 | **The board tells the truth.** Column plus labels describe what is happening on an item at any time. | "a set of labels to describe what is going on on the tickets in addition to the placement within the right column" |
-| PR-5 | **Specialised roles, one accountable role per phase.** | "a set of specialized agents with a specific role" |
+| PR-5 | **Specialised roles, one accountable role per phase at any moment.** A column with sub-phases has one accountable role per period (`FW-GEN-012`). | "a set of specialized agents with a specific role" |
 | PR-6 | **Success criteria define done.** Functional and non-functional criteria are fixed before implementation, and each is traced to the work and the evidence that satisfy it. | "Success criteria definition"; "Tick an acceptance criterion only with its evidence" |
 | PR-7 | **Options before commitment.** A technical direction is chosen among compared options with explicit trade-offs and risks. | "Technical refinement with RFC, options and tradeoffs"; Architect principles |
 | PR-8 | **Incremental delivery, nothing half-built released.** Work is split into increments that each meet the full bar; the feature reaches the trunk once, when every criterion is met. | "Work increments break down, critical path establishment"; `feature-development.mdc` §3, §5 |
@@ -67,12 +67,12 @@ Roles are named here only as owners of, or participants in, a phase. Their defin
 | Product manager | product reviewer, product manager | What is built and why: `ART-PRODUCT`, `ART-CRITERIA` |
 | Designer | designer | User-facing behaviour: `ART-DESIGN` |
 | Architect | architect | How it is built and in which increments: `ART-RFC`, `ART-PLAN` |
-| Code writer | code writer | Increments: `ART-CHANGE`, `ART-TEST` |
+| Code writer | code writer | Increments: `ART-CHANGE`, `ART-TEST`; integrating increments (`FW-REV-002` to `FW-REV-004`); applying the Doc writer's documentation patches |
 | Code reviewer | reviewer, code reviewer | Code review verdict |
 | Security analyst | security analyst, security reviewer | Security review verdict |
 | QA | quality assurance (QA) | QA verdict, criterion evidence, `ART-ACCEPT` |
-| Doc writer | doc writer | Documentation content inside increments and release material |
-| Harness | (the environment itself) | Mechanical duties only: derive item state, reject invalid transitions, set `stale`, send reminders |
+| Doc writer | doc writer | Documentation content, supplied as patches that the Code writer applies inside increments, and release material |
+| Harness | (the environment itself) | Mechanical duties only ([board-core.md §9](board-core.md#9-harness-enforcement)): derive item state and labels, reject invalid transitions, route Questions and order work, set `stale`, send reminders, keep the human inbox, execute the activities of `FW-DONE` |
 
 ### 1.4 State diagrams
 
@@ -158,6 +158,7 @@ stateDiagram-v2
     INPUT --> REF: picked up by Product manager
     REF --> TODO: LB-02 not ready, parked
     REF --> PROG: G-PLAN approved by human
+    REF --> PROG: class XS, refinement complete (FW-CPX-010)
     PROG --> REV: increment handed to review
     PROG --> REF: LB-10 option or scope invalidated
     REV --> PROG: LB-12 rework, LB-13 acceptance failed
@@ -212,7 +213,7 @@ Every backward or exceptional transition, defined once. Phase specifications (§
 | ID | From | To | Trigger | Decided by | Carries back |
 |---|---|---|---|---|---|
 | `LB-01` | Input | TODO | `ART-BRIEF` fails the intake check at pick-up, or the human owner withdraws the item | Product manager (check) or human owner (withdrawal) | Decision listing each missing or deficient `ART-BRIEF` section. Label `parked` |
-| `LB-02` | In Refinement, any sub-phase | TODO | The item is not ready: (a) the human owner parks it (`D-PARK`); (b) it depends on another item that is not in Done and no sub-phase can progress; (c) a blocking Question addressed to a human is still unanswered after `P-REMINDERS` reminders | (a) human owner; (b), (c) owner of the blocked sub-phase | Every artifact at its current version, open Questions, a Handoff naming what is missing. Label `parked` |
+| `LB-02` | In Refinement, any sub-phase | TODO | The item is not ready: (a) the human owner parks it (`D-PARK`); (b) *withdrawn (`FWF-06`): an item that depends on another item waits in place with `blocked` (`BC-TYP-005`)*; (c) a blocking Question addressed to a human is still unanswered after `P-REMINDERS` reminders | (a) human owner; (c) owner of the blocked sub-phase | Every artifact at its current version, open Questions, a Handoff naming what is missing. Label `parked` |
 | `LB-03` | `FW-REF-DESIGN` | `FW-REF-PRODUCT` | A flow needs a scenario that `ART-PRODUCT` lacks or states contradictorily | Designer raises, Product manager reopens | Question naming the flow and the missing or contradictory scenario |
 | `LB-04` | `FW-REF-CRITERIA` | `FW-REF-PRODUCT` | A scenario cannot be expressed as a verifiable criterion, or a scope decision is missing | Product manager (QA MAY raise) | Question naming the scenario and why it is not verifiable |
 | `LB-05` | `FW-REF-CRITERIA` | `FW-REF-DESIGN` | A criterion needs a flow or state that `ART-DESIGN` does not define | Product manager raises, Designer reopens | Question naming the criterion and the missing flow or state |
@@ -221,7 +222,7 @@ Every backward or exceptional transition, defined once. Phase specifications (§
 | `LB-08` | `FW-REF-PLAN` | `FW-REF-TECH` | The shared contract lacks an element that at least two increments depend on, or the recommended option cannot be split into increments that each fit `P-INCREMENT-SIZE` and satisfy `FW-REF-PLAN-102` | Architect | Handoff naming the missing contract elements, or the increments that cannot be split |
 | `LB-09` | `G-PLAN` | `FW-REF-TECH`, `FW-REF-PLAN` or `FW-REF-PRODUCT` | The human owner answers `request-changes`: another option or a contract change (to `FW-REF-TECH`), a different breakdown (to `FW-REF-PLAN`), a scope change (to `FW-REF-PRODUCT`) | Human owner | Gate Decision whose comments each name an artifact and section |
 | `LB-10` | In Progress | In Refinement | The approved option, contract or scope cannot be implemented and the human owner decides to refine again (`D-AMEND-OPTION` or `D-AMEND-SCOPE`) | Human owner, on a proposal by the Architect or Product manager | Decision naming the target sub-phase, the invalidated artifact sections and the increments paused or invalidated |
-| `LB-11` | `FW-PROG-TEST` | `FW-PROG-IMPL` | A check fails or a changed behaviour has no test | Code writer | Nothing beyond the failing result; stays within the same claim |
+| `LB-11` | `FW-PROG-TEST` | `FW-PROG-IMPL` | A check fails or a changed behaviour has no test; at most `P-ATTEMPT-LIMIT` times for the same failing check (`BC-GEN-002`) | Code writer | Nothing beyond the failing result; stays within the same claim |
 | `LB-12` | In Review (increment) | `FW-PROG-IMPL` | At least one `ART-REVIEW` verdict is `changes-requested` or `not-reviewable`, or `G-INTEGRATE` is answered `request-changes` | Reviewing role or human owner | Every `ART-REVIEW` of the round. Label `rework` |
 | `LB-13` | `FW-REV-ACCEPT` | In Progress | A criterion is `not-met` on the integrated whole, or the check suite fails on the release candidate and the fix needs a change | QA, with a plan amendment by the Architect | The failed `ART-ACCEPT`, and the plan amendment adding or reopening increments |
 | `LB-14` | In Review | In Refinement | Review or acceptance shows that a criterion or the scope is wrong and the human owner decides to refine again (`D-AMEND-SCOPE`) | Human owner, on a proposal by QA or the Product manager | Decision naming the target sub-phase and the criterion IDs, plus the findings that revealed the problem |
@@ -234,65 +235,15 @@ Every backward or exceptional transition, defined once. Phase specifications (§
 
 ### 1.6 Terms
 
-**Board and state**
+The terms every item type shares moved to [board-core.md §1](board-core.md#1-glossary): board and state, increments and the full bar, lines and revisions (including the *scratch line*), definition and control (including the verification methods, among them `observation`, the five journal entry types and the response window), classification (including class `XS` and the security-sensitive surfaces (a) to (l)), and the external inputs. Their meaning is unchanged. The terms below are specific to feature items.
 
-- **Work item (item).** One unit of work tracked on the board. This document covers items of type *feature*.
-- **Column.** One of the eight board positions: TODO, Input, In Refinement, In Progress, In Review, Ready for Release, In Release, Done.
-- **Sub-phase.** A step inside a column with its own owner, artifacts and exit criteria.
-- **Phase.** A column or a sub-phase.
-- **Label.** A marker on an item or increment that describes its condition in addition to its column. The full set is in §4.6.
-- **Item state.** The item's column, active sub-phases, labels, complexity class, claims, open gate and artifact index, as held in `ART-ITEM`.
-- **Claim.** The record that one role instance is working on a sub-phase or increment. At most one claim exists per sub-phase or increment.
-
-**Work**
-
-- **Increment.** A part of a feature that is small enough to be reviewed in one pass (within `P-INCREMENT-SIZE`), is implemented on its own change line and meets the full bar before it is integrated. It corresponds to an *iteration* (work package) in `feature-development.mdc`.
-- **Increment status.** One of `planned`, `in-progress`, `in-review`, `integrated`, `cancelled`.
+- **Work item (item), in this document.** An item of type `feature` (`BC-TYP-001`).
 - **Enabling increment.** An increment that satisfies no criterion by itself but that other increments depend on.
 - **Done-when.** An objectively checkable condition that an increment must satisfy, listed in `ART-PLAN`.
-- **Full bar.** Everything an increment must satisfy before review: its done-when entries, the project's check suite, the standing checks and its documentation updates.
-- **Check suite.** The project's build, static checks (lint, format, types) and automated tests, as defined by the Project Context.
-- **Standing check.** A check the Project Context applies to every increment (for example: every translation is complete).
-
-**Lines and revisions** (logical terms; a version-control mapping is given for orientation only)
-
-- **Trunk.** The line of the project from which releases are made (`main`/`master`).
-- **Integration line.** The line where a feature's integrated increments accumulate, isolated from the trunk until release (the feature branch). A class S item has none: its single change line plays this role.
-- **Change line.** The line holding one increment's work in progress (the iteration branch).
-- **Revision.** An identified, immutable state of a line.
-- **Release candidate (RC).** The revision of the integration line that `ART-ACCEPT` was produced for and that `G-RELEASE` approves.
-- **Shared verification environment.** A place, defined by the Project Context, where the check suite runs independently of the role that wrote the change (for example CI). A project may have none.
-
-**Definition and control**
-
-- **Artifact.** A defined record that a phase produces and other phases consume (§2).
-- **Baseline.** The version of an artifact approved at a human gate. A baselined artifact changes only through an amendment.
-- **Amendment.** A controlled change to a baselined artifact. Three classes exist: scope, contract and plan (`FW-GEN-007`).
 - **Scenario.** A situation in which a user type obtains an outcome, listed in `ART-PRODUCT` with an ID `SCN-nn`.
 - **Success criterion (criterion).** A functional (`SC-F-nn`) or non-functional (`SC-N-nn`) condition the feature must satisfy, with a verification method and a pass condition. It corresponds to an *acceptance criterion* in `feature-development.mdc`.
-- **Verification method.** One of: `automated-test` (an automated test in the project's suite), `command` (a named command or script with a stated expected output), `inspection` (a named artifact or output examined against a stated checklist), `demonstration` (a scripted walkthrough on a running build with captured evidence), `measurement` (a quantity measured by a stated procedure in a stated environment against a threshold), `real-target-check` (a check on the real target named in the criterion: real hardware, a real instance, real data).
-- **Evidence.** The record that a verification was performed: method, result, location of the proof, revision, date and role.
-- **Human gate (gate).** A transition that happens only on a recorded human approval (§4.7.1).
-- **Human decision point.** A decision reserved to a human that is not a column transition (§4.7.2).
-- **Waiver.** A human Decision to accept that a criterion, a done-when entry or a finding is not satisfied.
-- **Question, Decision, Handoff.** The three entry types of `ART-JOURNAL`.
-- **Provisional assumption.** The answer a role assumes while a non-blocking Question is open. It must be confirmed at the next human gate.
-- **Response window.** The time a human is given to respond: `P-QUESTION-WINDOW` or `P-GATE-WINDOW`.
-- **Park.** Return an item to TODO with its artifacts preserved. Possible only before `G-PLAN` is approved.
-- **Pause.** Stop work on an item in place, by a human Decision, after `G-PLAN` is approved. The item keeps its column and gets the label `blocked`.
-- **Abandon.** Close an item without releasing it (`AB-01`).
-
-**Classification**
-
-- **Complexity class.** `S`, `M` or `L`, determined by the objective triggers in §4.4.
-- **User-facing.** A change is user-facing when it alters what an end user sees, hears or does in an interface: graphical, command-line, conversational, a notification or a generated document.
-- **Security-sensitive surface.** Any of: (a) authentication; (b) authorisation or access control; (c) handling of sessions, credentials or secrets; (d) cryptography; (e) personal or regulated data; (f) payments or financial transactions; (g) parsing, deserialising or storing untrusted input, including file upload; (h) building commands, queries or code from input; (i) network exposure: a new endpoint, port or outbound call; (j) adding or upgrading a third-party dependency; (k) infrastructure, permission or security-relevant configuration changes; (l) logging or exporting data that may contain (c) or (e).
-- **Security-sensitive.** An item or increment is security-sensitive when it touches at least one security-sensitive surface.
-
-**External inputs** (not produced by this workflow)
-
-- **Project Context.** What the project already has and imposes: its code, documentation, architecture records, rules and conventions, check suite, standing checks, release procedure, design patterns, priority scale and the values of the project parameters (§4.9). It is established when the harness is set up on a project (§6.4).
-- **Human input.** Ideas, answers and decisions given by a human. It enters the workflow only through `ART-BRIEF` and `ART-JOURNAL`.
+- **Plan review.** The independent review of `ART-RFC` and `ART-PLAN` as a whole before `G-PLAN`, recorded as an `ART-REVIEW` of kind `plan` (`FW-REF-PLAN-104`).
+- **Single-author mode.** For classes XS and S, one role instance holding every authoring sub-phase of an item in one session (`FW-CPX-009`).
 
 ---
 
@@ -300,58 +251,30 @@ Every backward or exceptional transition, defined once. Phase specifications (§
 
 ### 2.1 Common rules
 
-- **FW-ART-001** Every artifact MUST carry: its catalogue name, the item ID, a version, a status, the authoring role and the date of the version.
-- **FW-ART-002** An artifact status MUST be one of: `draft` (being produced), `ready` (the exit criteria of its producing phase are met), `approved` (baselined at a human gate), `superseded` (replaced by a later version).
-- **FW-ART-003** Every earlier version of an artifact MUST remain retrievable.
-- **FW-ART-004** An artifact MUST be created and amended only by the role named as its owner in this catalogue. Any other role proposes a change through a Question or a review finding.
-- **FW-ART-005** A baselined artifact MUST change only through an amendment (`FW-GEN-007`). An amendment creates a new version and references the Decision that approved it.
-- **FW-ART-006** Every existing artifact of an item MUST be listed in the artifact index of `ART-ITEM` with its location, current version and status.
-- **FW-ART-007** Artifacts are logical. A project MAY store several of them in one document (for example the feature plan of `feature-development.mdc`, which holds `ART-CRITERIA`, the contract of `ART-RFC`, `ART-PLAN` and the Decisions of `ART-JOURNAL`), provided each catalogue section can be located by name.
-- **FW-ART-008** A section is *complete* when it satisfies the condition given for it below. A section that does not apply MUST say "none" or "not applicable" with a one-line reason; an empty section is incomplete.
-- **FW-ART-009** The "Produced by" and "Consumed by" entries below name sub-phases where a column has some. A column (`FW-REF`, `FW-PROG`, `FW-REV`) consumes and produces what its sub-phases do.
+Moved to [board-core.md §3.1](board-core.md#31-common-rules) (`FW-ART-001` to `FW-ART-009`). Requirement IDs are unchanged. `FW-ART-004` now states ownership per section or field: in this catalogue, a section or field written by a role other than the artifact owner says *Written by* that role (`ART-CRITERIA` Verifiability, every column of `ART-TRACE`, `ART-ACCEPT` Scope conformance).
 
 ### 2.2 Summary
 
 | Artifact | Purpose in one line | Produced by | Owner | Terminal? |
 |---|---|---|---|---|
-| `ART-ITEM` Item Record | The item's state | `FW-TODO` | Human owner, then each phase owner for its fields | Yes, at Done |
+| `ART-ITEM` Item Record | The item's state ([board core §3.2](board-core.md#32-art-item-item-record)) | `FW-TODO` | Human owner, then each phase owner for its fields | Yes, at Done |
 | `ART-BRIEF` Feature Brief | The human's intent | `FW-TODO` | Human owner | No |
-| `ART-JOURNAL` Item Journal | Questions, Decisions, Handoffs | `FW-TODO` | Every role, append-only | Yes, at Done |
+| `ART-JOURNAL` Item Journal | Questions, Decisions, Handoffs, Requests, Lessons ([board core §3.3](board-core.md#33-art-journal-item-journal)) | `FW-TODO` | Every role, append-only | Yes, at Done |
 | `ART-PRODUCT` Product Spec | What is built, for whom, within which scope | `FW-REF-PRODUCT` | Product manager | No |
 | `ART-DESIGN` Design Spec | User-facing flows and states | `FW-REF-DESIGN` | Designer | No |
-| `ART-CRITERIA` Success Criteria | The definition of done | `FW-REF-CRITERIA` | Product manager | No |
+| `ART-CRITERIA` Success Criteria | The definition of done | `FW-REF-CRITERIA` | Product manager; Verifiability field written by QA | No |
 | `ART-RFC` RFC | Options, chosen approach, shared contract | `FW-REF-TECH` | Architect | No |
 | `ART-PLAN` Increment Plan | Increments, dependencies, status | `FW-REF-PLAN` | Architect | No |
 | `ART-TRACE` Traceability Matrix | Criterion to increments, tests and evidence | `FW-REF-PLAN` | Architect, Code writer and QA, each for its columns | No |
 | `ART-CHANGE` Change Set | One increment's change and its description | `FW-PROG-IMPL` | Code writer | No |
 | `ART-TEST` Test Report | Proof that the full bar passes on a revision | `FW-PROG-TEST` | Code writer | No |
-| `ART-REVIEW` Review Report | Findings and verdict of one review | `FW-REV-CODE`, `FW-REV-SEC`, `FW-REV-QA` | The reviewing role | No |
-| `ART-ACCEPT` Acceptance Report | Proof that the whole feature is releasable | `FW-REV-ACCEPT` | QA | No |
-| `ART-CLOSURE` Closure Record | Release result, clean-up, follow-ups | `FW-REL`, or `AB-01` | Code writer, or the owner of the phase where the item was abandoned | Yes, at Done |
+| `ART-REVIEW` Review Report | Findings and verdict of one review | `FW-REV-CODE`, `FW-REV-SEC`, `FW-REV-QA`, `FW-REV-ACCEPT`; `FW-REF-PLAN` (plan review) | The reviewing role | No |
+| `ART-ACCEPT` Acceptance Report | Proof that the whole feature is releasable | `FW-REV-ACCEPT` | QA; Scope conformance section written by the Product manager | No |
+| `ART-CLOSURE` Closure Record | Release result, clean-up, follow-ups ([board core §3.4](board-core.md#34-art-closure-closure-record)) | `FW-REL`, or `AB-01` | Code writer, or the owner of the phase where the item was abandoned | Yes, at Done |
 
 ### 2.3 `ART-ITEM`: Item Record
 
-**Purpose.** The single source of truth for the item's state: what a card on the board shows.
-
-| Field | Complete when |
-|---|---|
-| `id` | Unique on the board and immutable |
-| `title` | One line naming the feature |
-| `type` | `feature` |
-| `human owner` | One named human |
-| `priority` | A value of the project's priority scale that orders the item against every other item in Input |
-| `column` | One of the eight columns |
-| `active sub-phases` | The sub-phases currently running, identical to the `phase:*` labels |
-| `labels` | The labels currently set (§4.6) |
-| `complexity class` | `S`, `M` or `L`, with `provisional` or `confirmed`, and the triggers of §4.4 evaluated true |
-| `claims` | For each active sub-phase and each `in-progress` or `in-review` increment: the role and instance holding it |
-| `artifact index` | For every existing artifact: location, current version, status |
-| `open gate` | The gate or decision point awaiting a human, the date requested and the artifact versions submitted; or "none" |
-| `increments` | Each increment's ID and status, identical to the status table of `ART-PLAN`; or "none" before `FW-REF-PLAN` |
-| `links` | Related items: depends on, follow-up of, duplicate of; or "none" |
-| `resolution` | In Done only: `released` or `abandoned`, with the date |
-
-**Produced by** `FW-TODO`. **Consumed by** every phase. **Amendment.** Updated continuously: by the human owner (`title`, `priority`, `human owner`), by the owner of each phase for the fields its phase changes, and by the harness for derived fields (`column` under `FW-GEN-005`, `stale`). Each change of `column`, `active sub-phases` or increment status has a matching `ART-JOURNAL` entry (`FW-RES-006`). Immutable once in Done.
+Moved to [board-core.md §3.2](board-core.md#32-art-item-item-record). For a feature item: `type` is `feature`; `resolution` is `released` or `abandoned` (`BC-TYP-002`); `increments` is "none" before `FW-REF-PLAN`. The record now also holds the harness version (`BC-VER-001`) and an optional response window (`BC-INB-003`).
 
 ### 2.4 `ART-BRIEF`: Feature Brief
 
@@ -373,15 +296,7 @@ The brief is **intake-complete** when Intent, Problem, Desired outcome, Known co
 
 ### 2.5 `ART-JOURNAL`: Item Journal
 
-**Purpose.** The append-only record of everything that must outlive a working session: what was asked, what was decided, and where each role left the work.
-
-| Entry type | Required fields | Complete when |
-|---|---|---|
-| **Question** | `id` (`Q-nn`); asking role; addressee (a role or the human owner); phase; date; question; context (artifact and section references); options; recommended answer; `blocking` (yes or no); provisional assumption; status (`open`, `answered`, `withdrawn`, `rerouted`); answer, answered by, answer date | The question can be answered without reading anything other than the entry and the artifacts it references; at least two options are given, or "open question" is stated; a recommended answer is given; a provisional assumption is given when `blocking` is no |
-| **Decision** | `id` (`D-nn`); date; decided by (a named human or a role); kind (`gate`, `amendment`, `waiver`, `deviation`, `class-change`, `dispute`, `park`, `pause`, `abandon`, `routing`, `other`); statement; rationale; artifacts and versions affected; related Question or finding IDs. For kind `gate`: the gate ID, the outcome and the exact artifact versions it covers | Every field is filled; a human Decision names the human and how the response was received |
-| **Handoff** | Phase or increment; role and instance; date; reason (`exit`, `interruption`, `loop-back`); transition (from, to, and the `LB` ID when backward; or "none" for an interruption); work done; work remaining; location and revision of work in progress; known issues; next action. For reason `exit`: every exit criterion ID of the phase with its result and where to check it | Another instance of the role can state the next action from the entry and the artifacts alone |
-
-**Produced by** `FW-TODO` (created); every phase appends. **Consumed by** every phase. **Amendment.** Append-only. The only fields ever updated are a Question's status and answer fields. A correction is a new entry referencing the one it corrects. Immutable once in Done.
+Moved to [board-core.md §3.3](board-core.md#33-art-journal-item-journal). It now has five entry types: Question, Decision, Handoff, Request (every request to a human, `FW-HUM-003`) and Lesson (`BC-LRN-002`). A feature item registers no Decision kind beyond the core kinds (`BC-TYP-002`).
 
 ### 2.6 `ART-PRODUCT`: Product Spec
 
@@ -438,7 +353,7 @@ Each criterion has these fields:
 | Priority | `must` or `should` |
 | Verification method | One method from §1.6 |
 | Pass condition | The observable result that counts as met. For `measurement`: a threshold with its unit and the environment |
-| Verifiability | `confirmed` by QA, with the date |
+| Verifiability | `confirmed` by QA, with the date. Written by QA only (`FW-ART-004`) |
 | Status | `active`, `withdrawn` or `waived` (with the Decision ID) |
 
 **Produced by** `FW-REF-CRITERIA`. **Consumed by** `FW-REF-TECH`, `FW-REF-PLAN`, `FW-PROG-IMPL`, `FW-PROG-TEST`, `FW-REV-CODE`, `FW-REV-SEC`, `FW-REV-QA`, `FW-REV-ACCEPT`, `FW-RFR`. **Amendment.** Baselined at `G-SCOPE` (M, L) or `G-PLAN` (S). After baseline, amended only by the Product manager through a scope amendment (`D-AMEND-SCOPE`). A criterion is never deleted: it becomes `withdrawn`.
@@ -476,7 +391,7 @@ Each criterion has these fields:
 
 For class S the plan has one increment; the dependency graph and critical path are "single increment".
 
-**Produced by** `FW-REF-PLAN`. **Consumed by** `FW-PROG-IMPL`, `FW-PROG-TEST`, `FW-REV-CODE`, `FW-REV-SEC`, `FW-REV-QA`, `FW-REV-ACCEPT`, `FW-REL`. **Amendment.** Baselined at `G-PLAN`. The status table is living: the Code writer updates the rows of the increments it holds, and the role that integrates an increment sets `integrated`. Every other section is amended only by the Architect through a plan amendment (`FW-GEN-007`).
+**Produced by** `FW-REF-PLAN`. **Consumed by** `FW-PROG-IMPL`, `FW-PROG-TEST`, `FW-REV-CODE`, `FW-REV-SEC`, `FW-REV-QA`, `FW-REV-ACCEPT`, `FW-REL`. **Owner.** The Architect for a feature item; the bug workflow names the owner for a bug item (`FW-ART-004`). **Amendment.** Baselined at `G-PLAN` (at `G-RELEASE` for class XS, `FW-CPX-010`). The status table is living: the Code writer updates the rows of the increments it holds, and the role that integrates an increment sets `integrated`. Every other section is amended only by the Architect through a plan amendment (`FW-GEN-007`).
 
 ### 2.11 `ART-TRACE`: Traceability Matrix
 
@@ -493,7 +408,7 @@ One row per criterion, including `withdrawn` and `waived` ones:
 | Evidence | Method, location of the proof, revision, date and role | QA |
 | Status | `pending`, `met`, `not-met`, `waived` (with the Decision ID) or `withdrawn` | QA |
 
-**Produced by** `FW-REF-PLAN` (first three columns). **Consumed by** `FW-PROG-TEST`, `FW-REV-QA`, `FW-REV-ACCEPT`, `FW-RFR`. **Amendment.** Living. `FW-PROG-TEST` fills Tests; `FW-REV-QA` and `FW-REV-ACCEPT` fill Evidence and Status. Rows are added or changed by the Architect when a scope or plan amendment is approved. Only QA sets `met` (`FW-TRC-005`).
+**Produced by** `FW-REF-PLAN` (first three columns). **Owner.** Per column, as the table states, for a feature item; the bug workflow names the owners for a bug item (`FW-ART-004`). **Consumed by** `FW-PROG-TEST`, `FW-REV-QA`, `FW-REV-ACCEPT`, `FW-RFR`. **Amendment.** Living. `FW-PROG-TEST` fills Tests; `FW-REV-QA` and `FW-REV-ACCEPT` fill Evidence and Status. Rows are added or changed by the Architect when a scope or plan amendment is approved. Only QA sets `met` (`FW-TRC-005`).
 
 ### 2.12 `ART-CHANGE`: Change Set
 
@@ -524,21 +439,23 @@ One row per criterion, including `withdrawn` and `waived` ones:
 
 ### 2.14 `ART-REVIEW`: Review Report
 
-**Purpose.** The findings and verdict of one review of one revision, from one perspective. One artifact type serves the three review sub-phases.
+**Purpose.** The findings and verdict of one review of one revision, from one perspective. One artifact type serves every review: the three review sub-phases, the cumulative security review, the plan review, and the review kinds a sibling workflow declares.
 
 | Section | Complete when |
 |---|---|
-| Header | Kind (`code`, `security` or `qa`); the `INC` ID, or `feature` for the cumulative security review of `FW-REV-ACCEPT`; the revision reviewed; the round number; the reviewing role and instance; the date |
+| Header | Kind (`code`, `security`, `qa` or `plan`, or a kind a sibling workflow declares, such as `research`); the `INC` ID, or `feature` for an item-level review (the cumulative security review of `FW-REV-ACCEPT`, the plan review); the revision or the artifact versions reviewed; the round number; the reviewing role and instance; the date |
 | Scope reviewed | "Full change set", or "delta since revision X" |
-| Findings | Each has: an ID (`F-CODE-nn`, `F-SEC-nn`, `F-QA-nn`); a severity; a location; a description; the required action; the related criterion ID if any; a status (`open`, `resolved`, `withdrawn`, `follow-up` with the item ID, `risk-accepted` with the Decision ID). Or "no finding" |
+| Findings | Each has: an ID (`F-CODE-nn`, `F-SEC-nn`, `F-QA-nn`, `F-PLAN-nn`); a severity; a location; a description; the required action; the related criterion ID if any; a status (`open`, `resolved`, `withdrawn`, `follow-up` with the item ID, `risk-accepted` with the Decision ID). Or "no finding" |
 | Kind section, `code` | For each of: scope conformance; conformance to the `ART-RFC` contract; conformance to Project Context rules; test adequacy (each behaviour added or changed has a test that fails when the behaviour is removed); documentation; design conformance (user-facing increments): "yes" or "no" with a reference to the proof |
 | Kind section, `security` | The triage: each security-sensitive surface (§1.6) marked touched or not touched. For a full review: the threats considered against the security entry of `ART-RFC`; each new or upgraded third-party dependency with its assessment, or "none"; the result of each security criterion verified at this increment |
 | Kind section, `qa` | The build and environment verified; for each done-when entry and each criterion verified at this increment: `met`, `not-met` or `deferred-to-acceptance`, with the evidence; for a user-facing increment, the result of each state of each affected flow; the regression scenarios run with their results |
+| Kind section, `plan` | For `ART-RFC` and `ART-PLAN` taken as a whole, each item of the `rfc-reviewer` checklist with "yes" or "no" and a reference, including: every `must` criterion assessed for every option; the shared contract implementable from both sides; a test strategy for each kind of criterion; every increment within `P-INCREMENT-SIZE` and integrable alone |
+| Assessment (optional) | The reviewer's overall assessment: risk (`low`, `medium` or `high`, with the reason), confidence in the verdict (`low`, `medium` or `high`, with the reason), and where a human should look first. It is not a finding and requires no action |
 | Verdict | `pass`, `changes-requested` or `not-reviewable` (the entry criteria were not actually met) |
 
 **Severity scale.** `blocker`: the increment cannot be integrated as it stands (it breaks the build or existing behaviour, opens a security hole, or violates a `must` criterion). `major`: it must be fixed before integration (a defect, a contract deviation without a Decision, a changed behaviour without a test, a done-when entry not met). `minor`: it should be fixed and may be deferred as a follow-up with the reviewer's agreement. `note`: no action is required.
 
-**Produced by** `FW-REV-CODE`, `FW-REV-SEC`, `FW-REV-QA`, and `FW-REV-ACCEPT` (cumulative security review). **Consumed by** `FW-PROG-IMPL` (rework), `FW-REV-CODE`, `FW-REV-SEC` and `FW-REV-QA` (later rounds of the same increment), `FW-REV` (integration), `FW-REV-ACCEPT`. **Amendment.** A report is immutable once issued, except the status of its findings, which only the reviewing role updates. A new round produces a new report.
+**Produced by** `FW-REV-CODE`, `FW-REV-SEC`, `FW-REV-QA`, `FW-REV-ACCEPT` (cumulative security review), and `FW-REF-PLAN` (plan review, kind `plan`, `FW-REF-PLAN-104`). **Consumed by** `FW-PROG-IMPL` (rework), `FW-REV-CODE`, `FW-REV-SEC` and `FW-REV-QA` (later rounds of the same increment), `FW-REV` (integration), `FW-REV-ACCEPT`, `G-INTEGRATE` and `G-PLAN` (their Requests quote the Assessment sections). **Amendment.** A report is immutable once issued, except the status of its findings, which only the reviewing role updates. A new round produces a new report.
 
 ### 2.15 `ART-ACCEPT`: Acceptance Report
 
@@ -550,9 +467,9 @@ One row per criterion, including `withdrawn` and `waived` ones:
 | Check results | The result of the check suite on the RC revision, with the environment |
 | Criteria | The `ART-TRACE` version used; the count of criteria by status; every criterion with its status and a pointer to its evidence |
 | Waivers | Each waiver with its Decision ID, and each waiver proposed for a `should` criterion that is not met; or "none" |
-| Scope conformance | For each in-scope scenario of `ART-PRODUCT`: delivered "yes" or "no", confirmed by the Product manager; each "no" has a Decision ID |
+| Scope conformance | For each in-scope scenario of `ART-PRODUCT`: delivered "yes" or "no"; each "no" has a Decision ID. Written by the Product manager only (`FW-ART-004`) |
 | Increments | The final status of each increment; each `cancelled` one has a Decision ID |
-| Deviations | Each deviation from `ART-RFC` or from Project Context rules with its Decision ID; or "none" |
+| Deviations | Each deviation from `ART-RFC` or from Project Context rules with its Decision ID, and every Decision of the Architect under `FW-GEN-013` (contract and plan amendments, deviations, skipped, disabled or weakened tests); or "none" |
 | Open findings | Each finding with status `follow-up` and its item ID; or "none" |
 | Security summary | The verdict of the cumulative security review, or "triage only: no security-sensitive surface touched" |
 | Change summary | The user-visible changes, the operational changes and the migration steps; each list has entries or "none" |
@@ -563,17 +480,7 @@ One row per criterion, including `withdrawn` and `waived` ones:
 
 ### 2.16 `ART-CLOSURE`: Closure Record
 
-**Purpose.** Record how the item ended: what was released or why it was abandoned, what was cleaned up, and what remains to do elsewhere.
-
-| Section | Complete when |
-|---|---|
-| Resolution | `released` or `abandoned`, the date and the Decision ID |
-| Release (resolution `released` only) | The RC revision; the trunk revision after integration; who executed the trunk integration; each `EXT-RELEASE` step with its result; each post-release verification check of `ART-RFC` with its result; whether a rollback occurred |
-| Clean-up checklist | Each of these is "done", "not applicable", or "kept" with a Decision ID: change lines removed; integration line removed; shared or remote lines removed (needs a human confirmation); temporary environments and resources removed; temporary flags and configuration removed; claims released; labels cleared as `FW-LBL-004` requires |
-| Follow-ups | The ID of the item created for each `follow-up` finding, each known limitation and each `should` criterion not met; or "none" |
-| Outcome summary | Three to five lines: what was delivered compared with `ART-BRIEF`; for `abandoned`, the reason and what can be reused |
-
-**Produced by** `FW-REL` (resolution `released`), or by the owner of the phase the item was in when abandoned (`AB-01`). **Consumed by** `FW-DONE`; its Follow-ups section is the origin of new items in `FW-TODO`. **Amendment.** None after Done. Terminal.
+Moved to [board-core.md §3.4](board-core.md#34-art-closure-closure-record). For a feature item: `resolution` is `released` (written by the Code writer in `FW-REL`) or `abandoned` (`AB-01`); the post-release verification checks of the Release section are those of `ART-RFC`; no type section is added.
 
 ---
 
@@ -584,6 +491,9 @@ Every column and sub-phase uses the same fourteen-field template. Three rules ap
 - Questions are raised, routed and answered as §4.2 requires. The *Questions & escalation* field only lists what is specific to the phase.
 - A phase starts with a claim recorded in `ART-ITEM` and ends with a Handoff in `ART-JOURNAL` (`FW-RES-002`).
 - Every backward transition carries what `FW-GEN-006` and the register in §1.5 require.
+- The *Labels* field of each phase lists the labels that the phase's records make the harness derive ([board-core.md §6](board-core.md#6-labels), `BC-ENF-002`). "Sets" and "clears" there describe the effect of those records; no role sets or clears a label itself.
+- Every request to a human named in a *Human gate* field is recorded as a Request entry (`FW-HUM-003`).
+- For classes XS and S, one instance MAY hold every authoring sub-phase (`FW-CPX-009`); each sub-phase keeps its owner's rules and exit criteria.
 
 **Sub-phases compared with the brainstorming.**
 
@@ -603,9 +513,9 @@ Every column and sub-phase uses the same fourteen-field template. Three rules ap
 | **Inputs** | Human input (the idea, the priority). Follow-ups listed in another item's `ART-CLOSURE`. For (b): the item's existing artifacts. |
 | **Activities** | Capture the idea. Complete `ART-BRIEF` until it is intake-complete. Assign the human owner and the priority. Resolve the reasons recorded by `LB-01` or `LB-02`. Promote the item (`G-INTAKE`) or abandon it (`AB-01`). |
 | **Outputs** | `ART-ITEM` (created), `ART-BRIEF` (created, amended), `ART-JOURNAL` (created). |
-| **Exit criteria** | `FW-TODO-001` `ART-BRIEF` is intake-complete (§2.4).<br>`FW-TODO-002` `ART-ITEM` has a human owner and a priority.<br>`FW-TODO-003` Every dependency listed in `ART-BRIEF` is the ID of an existing item, or the section says "none".<br>`FW-TODO-004` For an item that arrived through `LB-01` or `LB-02`: each missing element named by that entry has a later `ART-JOURNAL` entry resolving or dismissing it.<br>`FW-TODO-005` A `G-INTAKE` Decision with outcome `promote`, made by the human owner, is recorded. |
-| **Constraints** | `FW-TODO-101` No role other than the human owner promotes an item.<br>`FW-TODO-102` No artifact other than `ART-ITEM`, `ART-BRIEF` and `ART-JOURNAL` is created in this column.<br>`FW-TODO-103` An item created by an agent MUST name, in `ART-ITEM` links, the item or finding it originates from.<br>`FW-TODO-104` An item MAY stay in TODO without limit of time. |
-| **Human gate** | Yes: `G-INTAKE`. The human owner approves that the item enters the pipeline now, with its priority. No response: the item stays in TODO; no reminder is sent and `stale` is not set. |
+| **Exit criteria** | `FW-TODO-001` `ART-BRIEF` is intake-complete (§2.4).<br>`FW-TODO-002` `ART-ITEM` has a human owner (`BC-TYP-004` for an item created by an agent) and a priority.<br>`FW-TODO-003` Every dependency listed in `ART-BRIEF` is the ID of an existing item, or the section says "none".<br>`FW-TODO-004` For an item that arrived through `LB-01` or `LB-02`: each missing element named by that entry has a later `ART-JOURNAL` entry resolving or dismissing it.<br>`FW-TODO-005` A `G-INTAKE` Decision with outcome `promote`, made by the human owner, is recorded. |
+| **Constraints** | `FW-TODO-101` No role other than the human owner promotes an item.<br>`FW-TODO-102` No artifact other than `ART-ITEM`, `ART-BRIEF` and `ART-JOURNAL` is created in this column.<br>`FW-TODO-103` An item created by an agent MUST name, in `ART-ITEM` links, the item or finding it originates from. Its type is chosen by `BW-GEN-004`: a defect found in this workflow becomes a bug item with a draft `ART-BUG` (hand-offs `HO-01` to `HO-03` of the bug workflow); a question that needs an answer first becomes a research item (`HO-09`).<br>`FW-TODO-104` An item MAY stay in TODO without limit of time. |
+| **Human gate** | Yes: `G-INTAKE`. The human owner approves that the item enters the pipeline now, with its priority. No response: the item stays in TODO; no reminder is sent and `stale` is not set, unless a role requested `G-INTAKE` (`BC-INB-004`). |
 | **Questions & escalation** | To a human: clarification Questions about `ART-BRIEF`, and only when the human owner asked for help completing it. To agents: none. Nothing else happens while a Question is open. |
 | **Failure & loop-back** | No backward transition: this is the first column. An item the human owner no longer wants is abandoned (`AB-01`). |
 | **Parallelism** | Any number of items. No other phase depends on an item in TODO. |
@@ -620,14 +530,14 @@ Every column and sub-phase uses the same fourteen-field template. Three rules ap
 | **Owner / participants** | Owner: Product manager (pick-up and intake check). Participant: human owner (orders priorities, may withdraw the item). |
 | **Entry criteria** | `FW-TODO-001` to `FW-TODO-005` are met. |
 | **Inputs** | `ART-ITEM`, `ART-BRIEF`. |
-| **Activities** | Keep the items ordered by priority. Mark `blocked` an item with a dependency that is not in Done. At pick-up: run the intake check, claim `FW-REF-PRODUCT`, move the item to In Refinement. |
+| **Activities** | The harness keeps the items ordered (`BC-SCH-001`). Mark `blocked` an item with a dependency that is not in Done. At pick-up: run the intake check, claim `FW-REF-PRODUCT`, move the item to In Refinement. |
 | **Outputs** | `ART-ITEM` (claim, column, labels), `ART-JOURNAL` (Handoff). |
-| **Exit criteria** | `FW-INPUT-001` The intake check passes: `FW-TODO-001`, `FW-TODO-002` and `FW-TODO-003` hold at pick-up time.<br>`FW-INPUT-002` No other item in Input without the label `blocked` has a higher priority, or a human Decision designates this item.<br>`FW-INPUT-003` The Product manager's claim on `FW-REF-PRODUCT` is recorded in `ART-ITEM`. |
+| **Exit criteria** | `FW-INPUT-001` The intake check passes: `FW-TODO-001`, `FW-TODO-002` and `FW-TODO-003` hold at pick-up time.<br>`FW-INPUT-002` No other item waiting in Input without the label `blocked` comes before it in the order of `BC-SCH-001` (`expedited` first, then priority, then age, across item types), or a human Decision designates this item.<br>`FW-INPUT-003` The Product manager's claim on `FW-REF-PRODUCT` is recorded in `ART-ITEM`. |
 | **Constraints** | `FW-INPUT-101` No artifact other than `ART-ITEM` and `ART-JOURNAL` is created or changed in this column.<br>`FW-INPUT-102` No role other than the human owner changes a priority.<br>`FW-INPUT-103` An item with a dependency that is not in Done MUST NOT be picked up unless a human Decision allows it. |
 | **Human gate** | None. The human owner MAY reorder, withdraw (`LB-01`) or abandon (`AB-01`) the item at any time. |
 | **Questions & escalation** | None. A deficient brief is not questioned here: it goes back through `LB-01` with the list of what is missing. |
 | **Failure & loop-back** | `LB-01` to TODO. |
-| **Parallelism** | Any number of items wait. The pick-up rate depends on refinement capacity, which the harness defines (§6.4). In Refinement depends on this phase. |
+| **Parallelism** | Any number of items wait. The pick-up order is set by the harness ([board-core.md §8](board-core.md#8-scheduling)); no work-in-progress limit is set per column (`OQ-11`). In Refinement depends on this phase. |
 | **Labels** | Sets `blocked` when a dependency is not in Done; clears it when every dependency is in Done. `LB-01` sets `parked`. |
 
 ### 3.3 In Refinement
@@ -636,14 +546,14 @@ Every column and sub-phase uses the same fourteen-field template. Three rules ap
 |---|---|
 | **ID** | `FW-REF` |
 | **Goal** | Turn an intake-complete brief into an approved definition of what will be built (`ART-PRODUCT`, `ART-DESIGN`, `ART-CRITERIA`) and how (`ART-RFC`, `ART-PLAN`), such that implementation starts with no open blocking question. |
-| **Owner / participants** | Owner: the Product manager until `G-SCOPE` is approved (for class S, until `FW-REF-CRITERIA` exits), then the Architect until `G-PLAN` is approved. Participants: Designer, QA, Security analyst, Code writer, Doc writer, human owner. |
+| **Owner / participants** | Owner, one per period (`FW-GEN-012`): the Product manager until `G-SCOPE` is approved (for classes XS and S, until `FW-REF-CRITERIA` exits), then the Architect until `G-PLAN` is approved (for class XS, until the column exits). For classes XS and S, one instance MAY hold both periods (`FW-CPX-009`). Participants: Designer, QA, Security analyst, Code writer, Doc writer, human owner. |
 | **Entry criteria** | `FW-INPUT-001` to `FW-INPUT-003` are met; or the item arrives through `LB-10`, `LB-14` or `LB-16` with a Decision naming the target sub-phase. |
 | **Inputs** | `ART-ITEM`, `ART-BRIEF`, `ART-JOURNAL`, Project Context, human input. On re-entry: every existing artifact. |
-| **Activities** | Run the five sub-phases (§3.3.1 to §3.3.5). Submit `G-SCOPE` (M, L). Run the `EXT-REFINEMENT` steps, then submit `G-PLAN`. On each approval, set the approved artifact versions to `approved`. On re-entry: restart at the sub-phase named by the Decision, then re-check the exit criteria of every later sub-phase against the changed inputs. |
+| **Activities** | Run the five sub-phases (§3.3.1 to §3.3.5). Submit `G-SCOPE` (M, L). Obtain the plan review (L; M when the project declares it, `FW-REF-PLAN-104`) and run the `EXT-REFINEMENT` steps, then submit `G-PLAN` (class XS: no `G-PLAN`, `FW-CPX-010`). On each approval, set the approved artifact versions to `approved`. On re-entry: restart at the sub-phase named by the Decision, then re-check the exit criteria of every later sub-phase against the changed inputs. |
 | **Outputs** | `ART-PRODUCT`, `ART-DESIGN`, `ART-CRITERIA`, `ART-RFC`, `ART-PLAN`, `ART-TRACE`, all `approved`; `ART-ITEM` (complexity class `confirmed`). |
-| **Exit criteria** | `FW-REF-001` Each of the five sub-phases has a Handoff of reason `exit`, or a Decision recording that it is skipped under `FW-CPX-004`.<br>`FW-REF-002` (M, L) A `G-SCOPE` Decision `approve` covers the current versions of `ART-PRODUCT`, `ART-CRITERIA` and, when it exists, `ART-DESIGN`; or a human Decision waives `G-SCOPE` (`FW-CPX-005`).<br>`FW-REF-003` No Question of the item is both `open` and `blocking`.<br>`FW-REF-004` A `G-PLAN` Decision `approve` by the human owner names the versions of `ART-PRODUCT`, `ART-DESIGN` (when it exists), `ART-CRITERIA`, `ART-RFC`, `ART-PLAN` and `ART-TRACE`, the chosen option, the integration policy and the complexity class.<br>`FW-REF-005` Each artifact named in that Decision has status `approved` at the named version, and the Decision section of `ART-RFC` is filled.<br>`FW-REF-006` Every provisional assumption of the item is confirmed or rejected in the `G-PLAN` Decision.<br>`FW-REF-007` Every blocking `EXT-REFINEMENT` step succeeded before `G-PLAN` was requested. |
+| **Exit criteria** | `FW-REF-001` Each of the five sub-phases has a Handoff of reason `exit`, or a Decision recording that it is skipped under `FW-CPX-004`.<br>`FW-REF-002` (M, L) A `G-SCOPE` Decision `approve` covers the current versions of `ART-PRODUCT`, `ART-CRITERIA` and, when it exists, `ART-DESIGN`; or a human Decision waives `G-SCOPE` (`FW-CPX-005`).<br>`FW-REF-003` No Question of the item is both `open` and `blocking`.<br>`FW-REF-004` A `G-PLAN` Decision `approve` by the human owner names the versions of `ART-PRODUCT`, `ART-DESIGN` (when it exists), `ART-CRITERIA`, `ART-RFC`, `ART-PLAN` and `ART-TRACE`, the chosen option, the integration policy and the complexity class.<br>`FW-REF-005` Each artifact named in that Decision has status `approved` at the named version, and the Decision section of `ART-RFC` is filled.<br>`FW-REF-006` Every provisional assumption of the item is confirmed or rejected in the `G-PLAN` Decision.<br>`FW-REF-007` Every blocking `EXT-REFINEMENT` step succeeded before `G-PLAN` was requested.<br>`FW-REF-008` (L) An `ART-REVIEW` of kind `plan` with verdict `pass` covers the versions of `ART-RFC` and `ART-PLAN` named in the `G-PLAN` Decision (`FW-REF-PLAN-104`).<br>For class XS, `FW-REF-002` and `FW-REF-004` to `FW-REF-006` do not apply when the column exits: the `G-RELEASE` Decision covers what they would (`FW-CPX-010`). |
 | **Constraints** | `FW-REF-101` No `ART-CHANGE` is created in this column.<br>`FW-REF-102` A sub-phase MAY start on `draft` inputs, and MUST NOT exit before its inputs have the status its exit criteria require (`FW-GEN-004`).<br>`FW-REF-103` After a re-entry, `G-PLAN` MUST be passed again; `G-SCOPE` MUST be passed again when `ART-PRODUCT`, `ART-DESIGN` or `ART-CRITERIA` changed and the class is M or L. |
-| **Human gate** | Two gates.<br>`G-SCOPE` (M, L), submitted by the Product manager once `FW-REF-PRODUCT`, `FW-REF-DESIGN` and `FW-REF-CRITERIA` have exited. The human owner approves the stated versions of `ART-PRODUCT`, `ART-DESIGN` and `ART-CRITERIA`, the classifications (`user-facing`, `security-sensitive`, provisional class) and the provisional assumptions listed.<br>`G-PLAN`, submitted by the Architect once `FW-REF-TECH` and `FW-REF-PLAN` have exited. The human owner approves what `FW-REF-004` lists, chooses the option of `ART-RFC`, sets the integration policy, and confirms or rejects each provisional assumption.<br>No response, either gate: the item waits with `needs:human-approval`; `stale` is set after `P-GATE-WINDOW`; nothing is approved by default. While `G-SCOPE` is pending, `FW-REF-TECH` MAY run and MUST NOT exit. |
+| **Human gate** | Two gates.<br>`G-SCOPE` (M, L), submitted by the Product manager once `FW-REF-PRODUCT`, `FW-REF-DESIGN` and `FW-REF-CRITERIA` have exited. The human owner approves the stated versions of `ART-PRODUCT`, `ART-DESIGN` and `ART-CRITERIA`, the classifications (`user-facing`, `security-sensitive`, provisional class) and the provisional assumptions listed.<br>`G-PLAN` (class XS: merged into `G-RELEASE`, `FW-CPX-010`), submitted by the Architect once `FW-REF-TECH` and `FW-REF-PLAN` have exited and, for class L, the plan review has passed. The human owner approves what `FW-REF-004` lists, chooses the option of `ART-RFC`, sets the integration policy, and confirms or rejects each provisional assumption.<br>No response, either gate: the item waits with `needs:human-approval`; `stale` is set after `P-GATE-WINDOW`; nothing is approved by default. While `G-SCOPE` is pending, `FW-REF-TECH` MAY run and MUST NOT exit. |
 | **Questions & escalation** | See each sub-phase. A scope change wanted by any role after `G-SCOPE` is a scope amendment and goes to the human owner (`D-AMEND-SCOPE`). |
 | **Failure & loop-back** | `LB-02` to TODO. `AB-01` to Done. Inside the column: `LB-03` to `LB-09`. |
 | **Parallelism** | `FW-REF-DESIGN` and `FW-REF-CRITERIA` run concurrently once the scenarios exist. `FW-REF-TECH` MAY start once `ART-PRODUCT` is `ready`. `FW-REF-PLAN` starts once `ART-RFC` is `ready`. In Progress depends on this column. |
@@ -715,11 +625,11 @@ Every column and sub-phase uses the same fourteen-field template. Three rules ap
 | **Owner / participants** | Owner: Architect. Participants: Security analyst (threat review, mandatory when the item is security-sensitive), Code writer (implementation feasibility), QA (test strategy), Designer and Product manager (answers), human owner (answers; chooses the option at `G-PLAN`). |
 | **Entry criteria** | `ART-PRODUCT` is `ready`; `ART-CRITERIA` exists at least as `draft`; the Architect holds the claim. On re-entry (`LB-08`, `LB-09`, `LB-10`): the entry naming what to change exists. |
 | **Inputs** | `ART-PRODUCT`, `ART-DESIGN` (when it exists), `ART-CRITERIA`, `ART-BRIEF` (constraints), Project Context (architecture, rules, existing contracts), human input. |
-| **Activities** | Analyse the parts of the system the feature touches. Build the options and assess each against every `must` criterion. Recommend one. Define the shared contract. Analyse the impacts. Outline the test strategy, and the rollout and rollback (M, L). List the deviations from Project Context rules. Obtain the threat review when the item is security-sensitive. Code MAY be written to evaluate an option; it is throwaway. |
+| **Activities** | Analyse the parts of the system the feature touches. Build the options and assess each against every `must` criterion. Recommend one. Define the shared contract. Analyse the impacts. Outline the test strategy, and the rollout and rollback (M, L). List the deviations from Project Context rules. Obtain the threat review when the item is security-sensitive. Code MAY be written to evaluate an option; it is throwaway and lives on a scratch line (`BC-GEN-001`). |
 | **Outputs** | `ART-RFC` (`ready`). |
 | **Exit criteria** | `FW-REF-TECH-001` Every section of `ART-RFC` required for the item's class is complete (§2.9), except Decision.<br>`FW-REF-TECH-002` `ART-CRITERIA`, `ART-PRODUCT` and `ART-DESIGN` (when it exists) are `approved` (M, L) or `ready` (S), and `ART-RFC` names the versions it is based on.<br>`FW-REF-TECH-003` The Criteria coverage section lists every `active` criterion, and the recommended option is "met" for every `must` criterion.<br>`FW-REF-TECH-004` When the item is security-sensitive: a Question to the Security analyst requesting a threat review of the current `ART-RFC` version is `answered`, and every objection in the answer is resolved in that version.<br>`FW-REF-TECH-005` No Question whose answer belongs in `ART-RFC` is both `open` and `blocking`.<br>`FW-REF-TECH-006` `ART-RFC` has status `ready`. |
-| **Constraints** | `FW-REF-TECH-101` The Architect MUST NOT change `ART-PRODUCT`, `ART-DESIGN` or `ART-CRITERIA`; a criterion that cannot be met goes through `LB-07`.<br>`FW-REF-TECH-102` Code written to evaluate an option MUST NOT be placed on an integration line or a change line of the item.<br>`FW-REF-TECH-103` An option that needs a tool, service or dependency absent from the Project Context MUST state it in its risks.<br>`FW-REF-TECH-104` The recommended option MUST meet every `must` criterion. |
-| **Human gate** | None in this sub-phase. The option is chosen and `ART-RFC` approved at `G-PLAN`. |
+| **Constraints** | `FW-REF-TECH-101` The Architect MUST NOT change `ART-PRODUCT`, `ART-DESIGN` or `ART-CRITERIA`; a criterion that cannot be met goes through `LB-07`.<br>`FW-REF-TECH-102` Code written to evaluate an option MUST be placed on a scratch line (`BC-GEN-001`), never on an integration line or a change line of the item. When a question cannot be answered with such code, the Architect opens a research item (`HO-09`); the feature waits in In Refinement with `blocked` (`BC-TYP-005`), keeps working on what does not depend on the answer, and does not pass `G-INTAKE` again.<br>`FW-REF-TECH-103` An option that needs a tool, service or dependency absent from the Project Context MUST state it in its risks.<br>`FW-REF-TECH-104` The recommended option MUST meet every `must` criterion. |
+| **Human gate** | None in this sub-phase. The option is chosen and `ART-RFC` approved at `G-PLAN` (at `G-RELEASE` for class XS). For class L, `ART-RFC` is first reviewed as a whole by the plan review (`FW-REF-PLAN-104`). |
 | **Questions & escalation** | To the Product manager: the meaning or priority of a criterion. To the Designer: the cost of a flow. To the Security analyst: threats. To the human owner: a constraint the Project Context does not settle, and an early choice between options when the Architect judges that the breakdown differs per option (asked as a blocking Question before `FW-REF-PLAN` starts). While waiting: work continues on the other options and sections. |
 | **Failure & loop-back** | `LB-07` to `FW-REF-CRITERIA`. `LB-09` brings the item back here from `G-PLAN`. `LB-02` to TODO. |
 | **Parallelism** | MAY start while `FW-REF-DESIGN` and `FW-REF-CRITERIA` run. `FW-REF-PLAN` depends on it. |
@@ -737,8 +647,8 @@ Every column and sub-phase uses the same fourteen-field template. Three rules ap
 | **Activities** | Split the recommended option into increments. Give each its scope, dependencies, criteria covered, done-when entries, documentation and estimated size. Assign each element of the shared contract to one increment. Build the dependency graph, the critical path and the parallel groups. Fill the first three columns of `ART-TRACE`. Write the integration rules. Re-evaluate the complexity class. |
 | **Outputs** | `ART-PLAN` (`ready`), `ART-TRACE` (`ready`), `ART-ITEM` (class re-evaluated, increments). |
 | **Exit criteria** | `FW-REF-PLAN-001` Every section of `ART-PLAN` is complete (§2.10).<br>`FW-REF-PLAN-002` Every increment has an estimated size within `P-INCREMENT-SIZE`, or a written justification for exceeding it.<br>`FW-REF-PLAN-003` The dependency graph has no cycle, and every dependency is the ID of an increment of the plan.<br>`FW-REF-PLAN-004` `ART-TRACE` has one row per criterion of `ART-CRITERIA`, with Increments and Verified at filled for every `active` criterion.<br>`FW-REF-PLAN-005` Every increment appears in at least one row of `ART-TRACE` or is tagged `enabling`.<br>`FW-REF-PLAN-006` Every element of the Shared contract of `ART-RFC` is named in the scope of exactly one increment.<br>`FW-REF-PLAN-007` The complexity class is re-evaluated with the §4.4 triggers and the actual number of increments, and recorded in `ART-ITEM`.<br>`FW-REF-PLAN-008` No Question whose answer belongs in `ART-PLAN` is both `open` and `blocking`.<br>`FW-REF-PLAN-009` `ART-PLAN` and `ART-TRACE` have status `ready`. |
-| **Constraints** | `FW-REF-PLAN-101` No increment contains scope that is absent from `ART-PRODUCT`, `ART-CRITERIA` and `ART-RFC`.<br>`FW-REF-PLAN-102` Each increment MUST be integrable alone: with only its dependencies integrated, the integration line passes the check suite.<br>`FW-REF-PLAN-103` The integration policy is `human` unless a human Decision sets `delegated`. |
-| **Human gate** | None in this sub-phase. `G-PLAN` follows it (§3.3). |
+| **Constraints** | `FW-REF-PLAN-101` No increment contains scope that is absent from `ART-PRODUCT`, `ART-CRITERIA` and `ART-RFC`.<br>`FW-REF-PLAN-102` Each increment MUST be integrable alone: with only its dependencies integrated, the integration line passes the check suite.<br>`FW-REF-PLAN-103` The integration policy is `human` unless a human Decision sets `delegated`.<br>`FW-REF-PLAN-104` *Plan review* (L; M when a project declares it as an `EXT-REFINEMENT` step). Before `G-PLAN` is requested, an instance of the Architect role that authored neither `ART-RFC` nor `ART-PLAN` reviews both as a whole with the `rfc-reviewer` checklist and issues an `ART-REVIEW` of kind `plan`. `G-PLAN` is requested only on verdict `pass`. Findings follow the rules of review findings: one exchange with the author, then the human owner (`D-DISPUTE`). The bug and research workflows apply the same step before `G-FIX` and `G-FRAME`. |
+| **Human gate** | None in this sub-phase. `G-PLAN` follows it (§3.3), after the plan review for class L (`FW-REF-PLAN-104`); for class XS, `G-RELEASE` covers it (`FW-CPX-010`). |
 | **Questions & escalation** | To the Code writer: size and order. To QA: the earliest increment at which a criterion can be verified. To the Product manager: which increments carry the most value. To the human owner: none specific. While waiting: work continues on the other increments. |
 | **Failure & loop-back** | `LB-08` to `FW-REF-TECH`. `LB-09` brings the item back here from `G-PLAN`. |
 | **Parallelism** | Nothing runs concurrently on the item. In Progress depends on it through `G-PLAN`. |
@@ -750,7 +660,7 @@ Every column and sub-phase uses the same fourteen-field template. Three rules ap
 |---|---|
 | **ID** | `FW-PROG` |
 | **Goal** | Implement and test every increment of the approved plan to the full bar, each on its own change line, with nothing reaching the trunk. |
-| **Owner / participants** | Owner: Code writer (increments). Participants: Architect (plan and contract amendments), Doc writer, Designer, Product manager, QA (answers), human owner (decision points). |
+| **Owner / participants** | Owner: Code writer (increments). Participants: Architect (plan and contract amendments), Doc writer (documentation patches), Designer, Product manager, QA (answers), human owner (decision points). |
 | **Entry criteria** | `FW-REF-001` to `FW-REF-006` are met; or the item arrives through `LB-13`, `LB-15` or `LB-19` with a plan amendment naming the increments added or reopened. An increment arrives through `LB-12` with its `ART-REVIEW` reports. |
 | **Inputs** | `ART-PLAN`, `ART-RFC`, `ART-CRITERIA`, `ART-DESIGN` (when it exists), `ART-PRODUCT`, `ART-TRACE`, `ART-JOURNAL`, Project Context. |
 | **Activities** | (M, L) Create the integration line from the trunk and record it in `ART-PLAN`. For each increment whose dependencies are `integrated`: run `FW-PROG-IMPL` then `FW-PROG-TEST`. Keep the integration line up to date with the trunk, and the open change lines up to date with the integration line. Process plan and contract amendments. |
@@ -769,12 +679,12 @@ Every column and sub-phase uses the same fourteen-field template. Three rules ap
 |---|---|
 | **ID** | `FW-PROG-IMPL` |
 | **Goal** | Produce an `ART-CHANGE` that implements exactly the increment's scope and conforms to the contract of `ART-RFC`, to `ART-DESIGN` and to the Project Context rules. |
-| **Owner / participants** | Owner: Code writer. Participants: Doc writer (documentation of the increment), Architect (contract questions, deviations), Designer (user-facing questions), Product manager (behaviour questions). |
+| **Owner / participants** | Owner: Code writer. Participants: Doc writer (supplies the documentation content of the increment as patches, which the Code writer applies), Architect (contract questions, deviations), Designer (user-facing questions), Product manager (behaviour questions). |
 | **Entry criteria** | The increment is `planned`, each of its dependencies is `integrated`, it has no claim and no `blocked` label. Or the increment arrives through `LB-12` with label `rework`, or through `LB-11`. |
 | **Inputs** | The increment's entry in `ART-PLAN`; `ART-RFC`; `ART-DESIGN` (when it exists); `ART-CRITERIA`; `ART-PRODUCT`; Project Context. On rework: every `ART-REVIEW` of the previous round. |
-| **Activities** | Claim the increment in the status table of `ART-PLAN`. Create the change line from the head of the integration line. Implement the scope. Update the documentation listed for the increment. Keep the change line up to date with the integration line. Record deviations. Propose plan amendments for discovered work. On rework: respond to every finding. Write the Change Description. |
+| **Activities** | Claim the increment in the status table of `ART-PLAN`. Create the change line from the head of the integration line. Implement the scope. Update the documentation listed for the increment, applying the Doc writer's patches. Keep the change line up to date with the integration line. Record deviations. Propose plan amendments for discovered work. On rework: respond to every finding. Write the Change Description. |
 | **Outputs** | `ART-CHANGE`; `ART-PLAN` (status row `in-progress`, change line). |
-| **Exit criteria** | `FW-PROG-IMPL-001` The status row of the increment shows `in-progress`, the claim and the change line identifier, and this update is the first revision of the change line.<br>`FW-PROG-IMPL-002` The head revision of the change line contains the head revision of the integration line.<br>`FW-PROG-IMPL-003` Every scope entry of the increment is implemented, or listed as not done in the Change Description with a reason and a proposed plan amendment.<br>`FW-PROG-IMPL-004` Every changed part of the system is attributable to a scope entry of the increment, or listed under incidental changes with a reason.<br>`FW-PROG-IMPL-005` The build and the static checks of the check suite pass on the head revision.<br>`FW-PROG-IMPL-006` Each document listed for the increment in `ART-PLAN` is updated in the same change set, or marked "no change needed" with a reason.<br>`FW-PROG-IMPL-007` Every deviation from the `ART-RFC` contract or from a Project Context rule has a Decision by the Architect, or the Change Description says "none".<br>`FW-PROG-IMPL-008` On rework: every finding of the previous round has a response, `fixed` with the revision or `disputed` with a reason.<br>`FW-PROG-IMPL-009` The Change Description is complete (§2.12). |
+| **Exit criteria** | `FW-PROG-IMPL-001` The status row of the increment shows `in-progress`, the claim and the change line identifier, and this update is the first revision of the change line.<br>`FW-PROG-IMPL-002` The head revision of the change line contains the head revision of the integration line.<br>`FW-PROG-IMPL-003` Every scope entry of the increment is implemented, or listed as not done in the Change Description with a reason and a proposed plan amendment.<br>`FW-PROG-IMPL-004` Every changed part of the system is attributable to a scope entry of the increment, or listed under incidental changes with a reason.<br>`FW-PROG-IMPL-005` The build and the static checks of the check suite pass on the head revision.<br>`FW-PROG-IMPL-006` Each document listed for the increment in `ART-PLAN` is updated in the same change set, or marked "no change needed" with a reason.<br>`FW-PROG-IMPL-007` Every deviation from the `ART-RFC` contract or from a Project Context rule has a Decision by the Architect within the limits of `FW-GEN-013`, or a human waiver (`D-WAIVER`), or the Change Description says "none".<br>`FW-PROG-IMPL-008` On rework: every finding of the previous round has a response, `fixed` with the revision or `disputed` with a reason.<br>`FW-PROG-IMPL-009` The Change Description is complete (§2.12). |
 | **Constraints** | `FW-PROG-IMPL-101` The change line MUST target the integration line, never the trunk. For class S, the change line is the release candidate and reaches the trunk only through `FW-REL`.<br>`FW-PROG-IMPL-102` The Code writer MUST NOT change the shared contract; it proposes a contract amendment to the Architect.<br>`FW-PROG-IMPL-103` The Code writer MUST NOT change a baselined artifact.<br>`FW-PROG-IMPL-104` No secret or credential is added to the change set. |
 | **Human gate** | None. |
 | **Questions & escalation** | To the Product manager: expected behaviour that `ART-PRODUCT` and `ART-CRITERIA` do not settle. To the Architect: the contract and deviations. To the Designer: a state or content that `ART-DESIGN` does not define. To the human owner: only through the owning role, when that role cannot answer from the artifacts (`FW-QST-003`). While waiting: work continues on the scope entries the answer does not affect; if none remains, the Code writer writes a Handoff of reason `interruption` and keeps the claim. |
@@ -793,11 +703,11 @@ Every column and sub-phase uses the same fourteen-field template. Three rules ap
 | **Inputs** | `ART-CHANGE`; the increment's done-when entries in `ART-PLAN`; `ART-CRITERIA`; `ART-TRACE`; `ART-RFC` (test strategy); Project Context (check suite, standing checks). |
 | **Activities** | Write or adjust automated tests for every behaviour added or changed. Run the check suite, the standing checks and the `EXT-INCREMENT-BAR` steps, locally and then in the shared verification environment. Fill the Tests column of `ART-TRACE`. Check each done-when entry. Write `ART-TEST`. Hand the increment to review. |
 | **Outputs** | `ART-TEST`; `ART-CHANGE` (tests); `ART-TRACE` (Tests column); `ART-PLAN` (status row `in-review`). |
-| **Exit criteria** | `FW-PROG-TEST-001` Every criterion mapped to this increment whose verification method is `automated-test` has at least one test identifier in `ART-TRACE`, or the plan assigns that test to a later increment.<br>`FW-PROG-TEST-002` Every behaviour listed as added or changed in the Change Description has at least one test in `ART-TEST`, or an entry under "Behaviours not automatically testable" with the alternative verification.<br>`FW-PROG-TEST-003` The check suite, every standing check and every blocking `EXT-INCREMENT-BAR` step pass on the head revision of the change line, locally and, where the project has one, in the shared verification environment; `ART-TEST` records the revision, the commands or jobs and the results.<br>`FW-PROG-TEST-004` No test present on the integration line is skipped, disabled or removed, unless it is listed in `ART-TEST` with a reason and a Decision by the Architect.<br>`FW-PROG-TEST-005` Every done-when entry of the increment is "met" with a reference to its proof, or "not met" with a human waiver (`D-WAIVER`).<br>`FW-PROG-TEST-006` `ART-TEST` is complete (§2.13) and names the head revision of the change line.<br>`FW-PROG-TEST-007` `FW-PROG-IMPL-001` to `FW-PROG-IMPL-009` hold on that revision.<br>`FW-PROG-TEST-008` The status row of the increment shows `in-review`. |
-| **Constraints** | `FW-PROG-TEST-101` An increment MUST NOT be handed to review while any check fails.<br>`FW-PROG-TEST-102` The Code writer MUST NOT set a criterion to `met` in `ART-TRACE` (`FW-TRC-005`).<br>`FW-PROG-TEST-103` A check MUST NOT be made to pass by weakening it (a lowered threshold, a removed assertion, an exclusion) without a Decision by the Architect. |
+| **Exit criteria** | `FW-PROG-TEST-001` Every criterion mapped to this increment whose verification method is `automated-test` has at least one test identifier in `ART-TRACE`, or the plan assigns that test to a later increment.<br>`FW-PROG-TEST-002` Every behaviour listed as added or changed in the Change Description has at least one test in `ART-TEST`, or an entry under "Behaviours not automatically testable" with the alternative verification.<br>`FW-PROG-TEST-003` The check suite, every standing check and every blocking `EXT-INCREMENT-BAR` step pass on the head revision of the change line, locally and, where the project has one, in the shared verification environment; `ART-TEST` records the revision, the commands or jobs and the results.<br>`FW-PROG-TEST-004` No test present on the integration line is skipped, disabled or removed, unless it is listed in `ART-TEST` with a reason and a Decision by the Architect within the limits of `FW-GEN-013`, or a human waiver (`D-WAIVER`).<br>`FW-PROG-TEST-005` Every done-when entry of the increment is "met" with a reference to its proof, or "not met" with a human waiver (`D-WAIVER`).<br>`FW-PROG-TEST-006` `ART-TEST` is complete (§2.13) and names the head revision of the change line.<br>`FW-PROG-TEST-007` `FW-PROG-IMPL-001` to `FW-PROG-IMPL-009` hold on that revision.<br>`FW-PROG-TEST-008` The status row of the increment shows `in-review`. |
+| **Constraints** | `FW-PROG-TEST-101` An increment MUST NOT be handed to review while any check fails.<br>`FW-PROG-TEST-102` The Code writer MUST NOT set a criterion to `met` in `ART-TRACE` (`FW-TRC-005`).<br>`FW-PROG-TEST-103` A check MUST NOT be made to pass by weakening it (a lowered threshold, a removed assertion, an exclusion) without a Decision by the Architect within the limits of `FW-GEN-013`, or a human waiver. |
 | **Human gate** | None. `D-WAIVER` when a done-when entry cannot be met. |
 | **Questions & escalation** | To QA: how to cover a behaviour, and what counts as proof for a done-when entry. To the Product manager: a criterion whose pass condition is ambiguous. To the Architect: a test that the contract makes impossible. While waiting: the other tests are written and run. |
-| **Failure & loop-back** | `LB-11` to `FW-PROG-IMPL`. A check that cannot pass because the plan or the contract is wrong follows *Failure & loop-back* of `FW-PROG-IMPL`. |
+| **Failure & loop-back** | `LB-11` to `FW-PROG-IMPL`, at most `P-ATTEMPT-LIMIT` times for the same failing check; then the Code writer stops (`BC-GEN-002`). A check that cannot pass because the plan or the contract is wrong follows *Failure & loop-back* of `FW-PROG-IMPL`. |
 | **Parallelism** | Interleaves with `FW-PROG-IMPL` of the same increment; runs concurrently across independent increments. In Review depends on it. |
 | **Labels** | Sets `phase:test`. On exit clears `phase:impl`, `phase:test` and `rework`. |
 
@@ -807,14 +717,14 @@ Every column and sub-phase uses the same fourteen-field template. Three rules ap
 |---|---|
 | **ID** | `FW-REV` |
 | **Goal** | Guarantee that no increment is integrated without independent `pass` verdicts from the code, security and QA perspectives on the same revision, and that no feature becomes a release candidate before the integrated whole is accepted. |
-| **Owner / participants** | Owner: the Code reviewer, the Security analyst and QA, each for its sub-phase; QA for `FW-REV-ACCEPT` and the column exit. Participants: Code writer (integrates increments, answers), Architect, Product manager, Designer, Doc writer, human owner (`G-INTEGRATE`). |
+| **Owner / participants** | Owner, one per sub-phase and period (`FW-GEN-012`): the Code reviewer, the Security analyst and QA, each for its sub-phase; the Code writer for integrating each increment (`FW-REV-002` to `FW-REV-004`); QA for `FW-REV-ACCEPT` and the column exit. Participants: Code writer (answers), Architect, Product manager, Designer, Doc writer, human owner (`G-INTEGRATE`). |
 | **Entry criteria** | For an increment: `FW-PROG-TEST-001` to `FW-PROG-TEST-008` are met. For the item re-entering through `LB-17`: the Handoff naming the conflict or the failing checks exists. |
 | **Inputs** | `ART-CHANGE`, `ART-TEST`, `ART-PLAN`, `ART-RFC`, `ART-CRITERIA`, `ART-DESIGN` (when it exists), `ART-PRODUCT`, `ART-TRACE`, Project Context, earlier `ART-REVIEW` reports. |
 | **Activities** | Per increment: run `FW-REV-CODE`, `FW-REV-SEC` and `FW-REV-QA` concurrently on the same head revision, and any `EXT-REVIEW` step. When the three verdicts are `pass`: satisfy `G-INTEGRATE`, integrate the increment into the integration line (Code writer), run the check suite on the result, set the increment to `integrated`. When every increment is `integrated` or `cancelled`: run `FW-REV-ACCEPT`. |
 | **Outputs** | Per increment and round: three `ART-REVIEW` reports. `ART-PLAN` (status `integrated`), `ART-TRACE` (Evidence, Status), `ART-ACCEPT`. |
 | **Exit criteria** | Per increment:<br>`FW-REV-001` Three `ART-REVIEW` reports of kinds `code`, `security` and `qa`, each with verdict `pass`, exist for the same revision of the change line, and every blocking `EXT-REVIEW` step passed on it.<br>`FW-REV-002` That revision contains the head of the integration line. If bringing it up to date after the verdicts added revisions, that update was conflict-free and the check suite passed on the result; otherwise the reviews were repeated on the delta.<br>`FW-REV-003` (M, L) `G-INTEGRATE` is satisfied: the integration policy is `delegated`, or a human Decision `approve` names this increment and revision.<br>`FW-REV-004` (M, L) The increment is integrated, the check suite passes on the resulting revision of the integration line, and the status row shows `integrated` with that revision.<br>For the item:<br>`FW-REV-005` `FW-REV-ACCEPT-001` to `FW-REV-ACCEPT-008` are met.<br>For class S, `FW-REV-003` and `FW-REV-004` do not apply: the single increment stays `in-review` until the trunk integration of `FW-REL`. |
-| **Constraints** | `FW-REV-101` The three reviews of a round MUST review the same head revision; a verdict applies only to the revision its report names.<br>`FW-REV-102` A reviewing instance MUST NOT have authored any part of the change set it reviews (`FW-GEN-008`).<br>`FW-REV-103` A reviewing role MUST NOT modify `ART-CHANGE`.<br>`FW-REV-104` An increment goes back through `LB-12` only once every review of the round has issued its report, except on a `not-reviewable` verdict, which sends it back at once.<br>`FW-REV-105` After rework, each review MUST issue a verdict on the new head revision; it MAY limit its work to the delta since the revision of its last report and MUST say so in Scope reviewed.<br>`FW-REV-106` After `P-REWORK-LIMIT` rounds without three `pass` verdicts, the increment MUST NOT start another round before a human Decision (`D-DISPUTE`). |
-| **Human gate** | `G-INTEGRATE` (M, L), per increment, only when the integration policy is `human`. The human owner approves integrating the named revision of the increment into the integration line, on the three `pass` reports. No response: the increment waits with `needs:human-approval`; `stale` after `P-GATE-WINDOW`; the increments that depend on it stay `planned`; the others continue. |
+| **Constraints** | `FW-REV-101` The three reviews of a round MUST review the same head revision; a verdict applies only to the revision its report names.<br>`FW-REV-102` A reviewing instance MUST NOT have authored any part of the change set it reviews (`FW-GEN-008`).<br>`FW-REV-103` A reviewing role MUST NOT modify `ART-CHANGE`.<br>`FW-REV-104` An increment goes back through `LB-12` only once every review of the round has issued its report, except on a `not-reviewable` verdict, which sends it back at once.<br>`FW-REV-105` After rework, each review MUST issue a verdict on the new head revision; it MAY limit its work to the delta since the revision of its last report and MUST say so in Scope reviewed.<br>`FW-REV-106` After `P-REWORK-LIMIT` rounds without three `pass` verdicts, the increment MUST NOT start another round before a human Decision (`D-DISPUTE`), which the Code writer requests (`FW-GEN-009`). |
+| **Human gate** | `G-INTEGRATE` (M, L), per increment, only when the integration policy is `human`. The human owner approves integrating the named revision of the increment into the integration line, on the three `pass` reports; the Request quotes their Assessment sections (§2.14). No response: the increment waits with `needs:human-approval`; `stale` after `P-GATE-WINDOW`; the increments that depend on it stay `planned`; the others continue. |
 | **Questions & escalation** | A disagreement between the Code writer and a reviewer on a finding: one exchange in `ART-JOURNAL`; then the Architect arbitrates technical findings, and the Product manager findings about expected behaviour; then the human owner (`D-DISPUTE`). |
 | **Failure & loop-back** | `LB-12` to `FW-PROG-IMPL` (increment). `LB-13` to In Progress (item). `LB-14` to In Refinement. `AB-01` to Done. |
 | **Parallelism** | The three review sub-phases run concurrently on an increment. Several increments can be in review at once. `FW-REV-ACCEPT` runs once per release candidate, after every increment is `integrated` or `cancelled`. |
@@ -832,7 +742,7 @@ Every column and sub-phase uses the same fourteen-field template. Three rules ap
 | **Activities** | Read the change set. Check correctness, scope, contract, rules, test adequacy, documentation and, for a user-facing increment, design conformance. Record findings with severity. Fill the `code` section. Issue the verdict. |
 | **Outputs** | `ART-REVIEW` of kind `code`. |
 | **Exit criteria** | `FW-REV-CODE-001` An `ART-REVIEW` of kind `code` exists for the head revision with every section complete (§2.14).<br>`FW-REV-CODE-002` The verdict is `pass` only if: no finding of severity `blocker` or `major`, of this or an earlier round, has status `open`; every `minor` finding is `resolved`, `withdrawn` or `follow-up` with an item ID; every line of the `code` section is "yes".<br>`FW-REV-CODE-003` Every finding states a location and a required action. |
-| **Constraints** | `FW-REV-CODE-101` In the first round the verdict MUST rest on the full change set, not on the Change Description alone.<br>`FW-REV-CODE-102` A defect that exists on the integration line independently of the increment MUST be recorded as a new item in TODO and MUST NOT block the increment, unless the increment makes it worse.<br>`FW-REV-CODE-103` The Code reviewer MUST NOT ask for scope that the increment's entry in `ART-PLAN` does not contain; it proposes a plan amendment. |
+| **Constraints** | `FW-REV-CODE-101` In the first round the verdict MUST rest on the full change set, not on the Change Description alone.<br>`FW-REV-CODE-102` A defect that exists on the integration line independently of the increment MUST be recorded as a new item in TODO, of the type `BW-GEN-004` selects: a bug item with a draft `ART-BUG` when the defect test holds (`HO-01`). It MUST NOT block the increment, unless the increment makes it worse.<br>`FW-REV-CODE-103` The Code reviewer MUST NOT ask for scope that the increment's entry in `ART-PLAN` does not contain; it proposes a plan amendment. |
 | **Human gate** | None. |
 | **Questions & escalation** | To the Code writer: the intent of a change. To the Architect: whether a construct conforms to the contract or a deviation is acceptable. Disputes follow `FW-REV`. While waiting: the review of the other parts continues; the verdict is not issued. |
 | **Failure & loop-back** | `LB-12` to `FW-PROG-IMPL` on `changes-requested` or `not-reviewable`. |
@@ -850,8 +760,8 @@ Every column and sub-phase uses the same fourteen-field template. Three rules ap
 | **Inputs** | `ART-CHANGE`, `ART-TEST`, the increment's entry in `ART-PLAN`, `ART-RFC` (impact analysis, threat review), `ART-CRITERIA` (security and privacy criteria), Project Context (security rules, designated test environments), earlier `ART-REVIEW` reports. |
 | **Activities** | Triage: mark each security-sensitive surface as touched or not by the change set. When at least one is touched, or the increment is labelled `security-sensitive`: full review (threats against the security entry of `ART-RFC`, handling of input, access control, secrets, data exposure, new or upgraded dependencies, configuration) and verification of the security criteria verified at this increment. Record findings. Issue the verdict. |
 | **Outputs** | `ART-REVIEW` of kind `security`. `ART-ITEM` and `ART-PLAN` (label `security-sensitive`, when the triage adds it). |
-| **Exit criteria** | `FW-REV-SEC-001` An `ART-REVIEW` of kind `security` exists for the head revision, with every section complete and the triage covering every surface (a) to (l) of §1.6.<br>`FW-REV-SEC-002` A full review is recorded when the triage marks at least one surface touched or the increment is labelled `security-sensitive`; otherwise the report says "triage only".<br>`FW-REV-SEC-003` The verdict is `pass` only if no finding of severity `blocker` or `major`, of this or an earlier round, has status `open`; a finding has status `risk-accepted` only with a human Decision (`D-WAIVER`).<br>`FW-REV-SEC-004` Every security criterion whose Verified at is this increment has a result in the report.<br>`FW-REV-SEC-005` When the triage marks a surface touched on an increment not labelled `security-sensitive`, the label is set on the increment and the item, and the complexity class is re-evaluated (`FW-CPX-003`). |
-| **Constraints** | `FW-REV-SEC-101` Active security testing MUST run only in environments the Project Context designates for it.<br>`FW-REV-SEC-102` No role other than a human accepts a security risk.<br>`FW-REV-SEC-103` The triage MUST be done on every increment of every class; it is never skipped. |
+| **Exit criteria** | `FW-REV-SEC-001` An `ART-REVIEW` of kind `security` exists for the head revision, with every section complete and the triage covering every security-sensitive surface (a) to (l) ([board-core.md §1](board-core.md#1-glossary)).<br>`FW-REV-SEC-002` A full review is recorded when the triage marks at least one surface touched or the increment is labelled `security-sensitive`; otherwise the report says "triage only".<br>`FW-REV-SEC-003` The verdict is `pass` only if no finding of severity `blocker` or `major`, of this or an earlier round, has status `open`; a finding has status `risk-accepted` only with a human Decision (`D-WAIVER`).<br>`FW-REV-SEC-004` Every security criterion whose Verified at is this increment has a result in the report.<br>`FW-REV-SEC-005` When the triage marks a surface touched on an increment not labelled `security-sensitive`, the triage records the increment and the item as security-sensitive (the harness derives the label), the complexity class is re-evaluated (`FW-CPX-003`; an XS item becomes S), and `FW-CPX-011` applies. |
+| **Constraints** | `FW-REV-SEC-101` Active security testing MUST run only in environments the Project Context designates for it.<br>`FW-REV-SEC-102` No role other than a human accepts a security risk.<br>`FW-REV-SEC-103` The triage MUST be done on every increment of every class; it is never skipped.<br>`FW-REV-SEC-104` A vulnerability that exists on the integration line or the trunk independently of the increment MUST be recorded as a new item in TODO, of the type `BW-GEN-004` selects: a bug item with a draft `ART-BUG` when the defect test holds (`HO-01`). It MUST NOT block the increment, unless the increment makes it worse. When it is present on the trunk or in a released version, the Security analyst proposes `D-EXPEDITE` for the bug item when it is eligible (bug workflow §4.3).<br>`FW-REV-SEC-105` An exposed secret found during the review follows `BC-INB-005`: the human owner is alerted at once, the value is never printed, and the review stops until a human Decision. |
 | **Human gate** | None. `D-WAIVER` when a security finding is to be accepted as a risk. No response: the finding stays `open` and the verdict cannot be `pass`. |
 | **Questions & escalation** | To the Code writer: how data and input flow through a change. To the Architect: the intended trust boundaries. To the human owner: risk acceptance only. While waiting: the review of the other parts continues; the verdict is not issued. |
 | **Failure & loop-back** | `LB-12` to `FW-PROG-IMPL` on `changes-requested` or `not-reviewable`. A finding that the approved option itself is unsafe: the Security analyst proposes a contract amendment to the Architect; when the option is invalidated, `LB-10`. |
@@ -870,7 +780,7 @@ Every column and sub-phase uses the same fourteen-field template. Three rules ap
 | **Activities** | Execute the verification method of each done-when entry and of each criterion verified at this increment. For a user-facing increment: check each state of each affected flow, in each variant `ART-DESIGN` lists, and capture evidence. Run the scenarios adjacent to the change as regression checks. Record evidence and status in `ART-TRACE`. Record findings. Issue the verdict. |
 | **Outputs** | `ART-REVIEW` of kind `qa`; `ART-TRACE` (Evidence, Status). For class S: `ART-ACCEPT` (see `FW-REV-ACCEPT`). |
 | **Exit criteria** | `FW-REV-QA-001` An `ART-REVIEW` of kind `qa` exists for the head revision with every section complete (§2.14).<br>`FW-REV-QA-002` Every done-when entry of the increment and every criterion whose Verified at is this increment has a result with evidence obtained on a build of the head revision.<br>`FW-REV-QA-003` The verdict is `pass` only if: each of those results is `met`, or `deferred-to-acceptance` for a criterion that `ART-TRACE` maps to several increments; and no finding of severity `blocker` or `major`, of this or an earlier round, has status `open`.<br>`FW-REV-QA-004` For a user-facing increment: every state of every affected flow of `ART-DESIGN`, in every listed variant, has a result with captured evidence.<br>`FW-REV-QA-005` `ART-TRACE` Evidence and Status are updated for every criterion verified at this increment. |
-| **Constraints** | `FW-REV-QA-101` Evidence MUST come from running or observing the build; reading the code or `ART-TEST` is not evidence.<br>`FW-REV-QA-102` QA MUST NOT relax or reinterpret a pass condition; an ambiguous criterion is a Question to the Product manager, and changing it is a scope amendment.<br>`FW-REV-QA-103` A defect that exists independently of the increment MUST be recorded as a new item in TODO and MUST NOT block the increment, unless the increment makes it worse. |
+| **Constraints** | `FW-REV-QA-101` Evidence MUST come from running or observing the build; reading the code or `ART-TEST` is not evidence.<br>`FW-REV-QA-102` QA MUST NOT relax or reinterpret a pass condition; an ambiguous criterion is a Question to the Product manager, and changing it is a scope amendment.<br>`FW-REV-QA-103` A defect that exists independently of the increment MUST be recorded as a new item in TODO, of the type `BW-GEN-004` selects: a bug item with a draft `ART-BUG` when the defect test holds (`HO-01`). It MUST NOT block the increment, unless the increment makes it worse. |
 | **Human gate** | None. `D-AMEND-SCOPE` when a criterion turns out to be wrong; `D-WAIVER` when a criterion or done-when entry is to be accepted as not met. |
 | **Questions & escalation** | To the Product manager: expected behaviour and the meaning of a pass condition. To the Designer: the expected appearance or content of a state. To the Code writer: how to put the build in a given state. While waiting: the other verifications continue; the verdict is not issued. |
 | **Failure & loop-back** | `LB-12` to `FW-PROG-IMPL` on `changes-requested` or `not-reviewable` (including a build that does not run). `LB-14` to In Refinement when a criterion is wrong and the human owner decides so. |
@@ -886,14 +796,14 @@ Every column and sub-phase uses the same fourteen-field template. Three rules ap
 | **Owner / participants** | Owner: QA. Participants: Code writer (brings the integration line up to date with the trunk), Security analyst (cumulative review when the item is security-sensitive), Product manager (scope conformance), Architect (deviations), Doc writer (change summary, documentation completeness). |
 | **Entry criteria** | Every increment is `integrated` or `cancelled`; no plan amendment is undecided; QA holds the claim. For class S: the single increment has the three `pass` verdicts of `FW-REV-001`. |
 | **Inputs** | `ART-TRACE`, `ART-CRITERIA`, `ART-PLAN`, `ART-PRODUCT`, `ART-DESIGN` (when it exists), `ART-RFC`, every `ART-CHANGE`, `ART-TEST` and `ART-REVIEW` of the item, `ART-JOURNAL` (waivers, deviations), Project Context. |
-| **Activities** | Bring the integration line up to date with the trunk and run the check suite on the result. Verify every criterion whose Verified at is `acceptance`. Re-verify the evidence that `FW-TRC-007` invalidates. When the item is security-sensitive: cumulative security review of the integration line against the trunk. Confirm scope conformance. Compile waivers, deviations, follow-ups and the change summary. Run the `EXT-PRE-RELEASE` steps. Write `ART-ACCEPT`. Submit `G-RELEASE`. |
+| **Activities** | Bring the integration line up to date with the trunk and run the check suite on the result. Verify every criterion whose Verified at is `acceptance`. Re-verify the evidence that `FW-TRC-007` invalidates. When the item is security-sensitive: cumulative security review of the integration line against the trunk. Confirm scope conformance. Compile waivers, deviations (including every Decision of the Architect under `FW-GEN-013`), follow-ups and the change summary. Run the `EXT-PRE-RELEASE` steps. Write `ART-ACCEPT`. Submit `G-RELEASE`. |
 | **Outputs** | `ART-ACCEPT`; `ART-TRACE` (final); an `ART-REVIEW` of kind `security` for `feature` when the item is security-sensitive. |
 | **Exit criteria** | `FW-REV-ACCEPT-001` The RC revision contains the head of the trunk as of the date of `ART-ACCEPT`.<br>`FW-REV-ACCEPT-002` The check suite passes on the RC revision in the shared verification environment, or locally when the project has none.<br>`FW-REV-ACCEPT-003` Every row of `ART-TRACE` for a `must` criterion has status `met`, `withdrawn`, or `waived` by a `D-WAIVER` Decision recorded before this exit. Every row for a `should` criterion has one of those statuses, or is `not-met` and listed in `ART-ACCEPT` as a waiver proposed to the human owner at `G-RELEASE`. No row is `pending`.<br>`FW-REV-ACCEPT-004` Every `met` row has evidence that is valid for the RC revision (`FW-TRC-007`).<br>`FW-REV-ACCEPT-005` Every increment is `integrated` or `cancelled`, and no finding of any `ART-REVIEW` of the item has status `open`.<br>`FW-REV-ACCEPT-006` When the item is security-sensitive: an `ART-REVIEW` of kind `security` for `feature` has verdict `pass` on the RC revision.<br>`FW-REV-ACCEPT-007` Every blocking `EXT-PRE-RELEASE` step has succeeded.<br>`FW-REV-ACCEPT-008` `ART-ACCEPT` is complete (§2.15), its recommendation is `release`, and the `G-RELEASE` request is issued. |
 | **Constraints** | `FW-REV-ACCEPT-101` QA MUST NOT set a criterion to `met` without evidence valid for the RC revision.<br>`FW-REV-ACCEPT-102` Any change to the integration line after the RC revision voids `ART-ACCEPT`; a new one is produced for the new revision.<br>`FW-REV-ACCEPT-103` A criterion that fails MUST NOT be reworded to pass; changing it is a scope amendment (`D-AMEND-SCOPE`). |
 | **Human gate** | None in this sub-phase. `D-WAIVER` for a `must` criterion. Its output is submitted to `G-RELEASE` (§3.6). |
 | **Questions & escalation** | To the Product manager: whether a scenario counts as delivered. To the Architect: whether a deviation is covered by a Decision. To the human owner: waivers only. While waiting: the other verifications continue; `ART-ACCEPT` is not issued. |
 | **Failure & loop-back** | `LB-13` to In Progress. `LB-14` to In Refinement. The item re-enters here through `LB-17`. |
-| **Parallelism** | Nothing else runs on the item. For class S, it is performed by QA in the same pass as `FW-REV-QA`; its exit criteria still apply, reading "integration line" as "change line". |
+| **Parallelism** | Nothing else runs on the item. For classes XS and S, it is performed by QA in the same pass as `FW-REV-QA`; its exit criteria still apply, reading "integration line" as "change line". |
 | **Labels** | Sets `phase:acceptance`; clears it on exit. On exit sets `needs:human-approval` (`G-RELEASE`). Sets `waiver` when a waiver is recorded. |
 
 ### 3.6 Ready for Release
@@ -909,7 +819,7 @@ Every column and sub-phase uses the same fourteen-field template. Three rules ap
 | **Outputs** | A `G-RELEASE` Decision in `ART-JOURNAL`; `ART-ITEM` (open gate, column); `ART-TRACE` (status `waived` for accepted proposals). |
 | **Exit criteria** | `FW-RFR-001` A `G-RELEASE` Decision `approve`, made by the human owner, names the RC revision and the `ART-ACCEPT` version.<br>`FW-RFR-002` The RC revision named is the head of the integration line. |
 | **Constraints** | `FW-RFR-101` The integration line MUST NOT change while the item is in this column.<br>`FW-RFR-102` Only the human owner approves; no delay, reminder count or rule approves in their place.<br>`FW-RFR-103` `ART-ACCEPT` is not edited in this column; information the human owner asks for is given in `ART-JOURNAL`. |
-| **Human gate** | Yes: `G-RELEASE`. The human owner approves releasing the RC revision as `ART-ACCEPT` describes it, including each waiver, each `should` criterion not met, each follow-up and each deviation listed. Outcomes: `approve`; `request-changes` (`LB-15`, `LB-16`); `abandon` (`AB-01`); `pause` (`D-PAUSE`). No response: the item stays here with `needs:human-approval`; `stale` after `P-GATE-WINDOW`; nothing is released. |
+| **Human gate** | Yes: `G-RELEASE`. The human owner approves releasing the RC revision as `ART-ACCEPT` describes it, including each waiver, each `should` criterion not met, each follow-up, each deviation listed and each Decision of the Architect under `FW-GEN-013`. The Request folds in `D-TRUNK` and `D-CLEANUP` when `BC-INB-002` allows. For class XS, it also covers what `G-PLAN` would have approved: the combined refinement document, the option, the class and each provisional assumption (`FW-CPX-010`). Outcomes: `approve`; `request-changes` (`LB-15`, `LB-16`); `abandon` (`AB-01`); `pause` (`D-PAUSE`). No response: the item stays here with `needs:human-approval`; `stale` after `P-GATE-WINDOW`; nothing is released. |
 | **Questions & escalation** | Questions come from the human owner to the roles; a role answers before any new work (`FW-QST-006`). Roles raise no Question here. |
 | **Failure & loop-back** | `LB-15` to In Progress. `LB-16` to In Refinement. `AB-01` to Done. |
 | **Parallelism** | Other items are unaffected. In Release depends on this phase. |
@@ -924,13 +834,13 @@ Every column and sub-phase uses the same fourteen-field template. Three rules ap
 | **Owner / participants** | Owner: Code writer. Participants: human owner (executes the trunk integration by default; confirmations), Doc writer (release material through `EXT-RELEASE`), QA (post-release verification). |
 | **Entry criteria** | `FW-RFR-001` and `FW-RFR-002` are met. |
 | **Inputs** | `ART-ACCEPT`, `ART-RFC` (rollout and rollback), `ART-PLAN`, `ART-JOURNAL` (`G-RELEASE` Decision), Project Context (release procedure). |
-| **Activities** | 1. Check that the RC contains the head of the trunk; if not, bring it up to date: when that is conflict-free and the check suite passes, record the new revision and continue; otherwise `LB-17`.<br>2. Trunk integration, executed as `P-TRUNK-EXECUTOR` says (`D-TRUNK`).<br>3. The project's release procedure and the `EXT-RELEASE` steps.<br>4. The post-release verification checks of `ART-RFC` (QA).<br>5. Clean-up, with a human confirmation before removing a shared or remote line (`D-CLEANUP`).<br>6. Creation of the follow-up items in TODO.<br>7. `ART-CLOSURE`. |
+| **Activities** | 1. Check that the RC contains the head of the trunk; if not, bring it up to date: when that is conflict-free and the check suite passes, record the new revision and continue; otherwise `LB-17`.<br>2. Trunk integration, executed as `P-TRUNK-EXECUTOR` says (`D-TRUNK`).<br>3. The project's release procedure and the `EXT-RELEASE` steps.<br>4. The post-release verification checks of `ART-RFC` (QA).<br>5. Clean-up, with a human confirmation before removing a shared or remote line (`D-CLEANUP`).<br>6. Creation of the follow-up items in TODO, each typed by `BW-GEN-004` (a defect becomes a bug item, `HO-03`).<br>7. `ART-CLOSURE`. |
 | **Outputs** | `ART-CLOSURE`; `ART-PLAN` (class S: status `integrated`); `ART-ITEM`; new items in TODO (follow-ups). |
-| **Exit criteria** | `FW-REL-001` The trunk contains the RC, and `ART-CLOSURE` records the resulting trunk revision.<br>`FW-REL-002` Every step of the project's release procedure and every `EXT-RELEASE` step has a recorded result: `done`, or `failed` with a human Decision accepting it.<br>`FW-REL-003` Every post-release verification check listed in `ART-RFC` has result `pass` with evidence, or `ART-RFC` lists none.<br>`FW-REL-004` Every entry of the clean-up checklist is "done", "not applicable" or "kept" with a Decision ID.<br>`FW-REL-005` An item exists in TODO for each `follow-up` finding, each known limitation of `ART-ACCEPT` and each `should` criterion not met.<br>`FW-REL-006` `ART-CLOSURE` is complete (§2.16) with resolution `released`. |
+| **Exit criteria** | `FW-REL-001` The trunk contains the RC, and `ART-CLOSURE` records the resulting trunk revision.<br>`FW-REL-002` Every step of the project's release procedure and every `EXT-RELEASE` step has a recorded result: `done`, or `failed` with a human Decision accepting it.<br>`FW-REL-003` Every post-release verification check listed in `ART-RFC` has result `pass` with evidence, or `ART-RFC` lists none.<br>`FW-REL-004` Every entry of the clean-up checklist is "done", "not applicable" or "kept" with a Decision ID.<br>`FW-REL-005` An item exists in TODO for each `follow-up` finding, each known limitation of `ART-ACCEPT` and each `should` criterion not met. Each has the type `BW-GEN-004` selects; a defect is a bug item with a draft `ART-BUG` (`HO-03`).<br>`FW-REL-006` `ART-CLOSURE` is complete (§2.16) with resolution `released`. |
 | **Constraints** | `FW-REL-101` Nothing is integrated into the trunk without the `G-RELEASE` Decision `approve` for that RC revision, or for its conflict-free update made in activity 1.<br>`FW-REL-102` The trunk integration is executed by a human, unless `P-TRUNK-EXECUTOR` is `harness-on-approval`.<br>`FW-REL-103` No role removes a shared or remote line without a human confirmation.<br>`FW-REL-104` No history of the trunk or of a shared line is rewritten or overwritten by force.<br>`FW-REL-105` After the trunk integration, the item cannot be abandoned or returned to Ready for Release. |
-| **Human gate** | No new gate: `G-RELEASE` covers the release. Decision points: `D-TRUNK` (execute the trunk integration), `D-CLEANUP` (confirm removing shared lines), `D-ROLLBACK` (after a failed post-release verification). No response: the item waits with `needs:human-approval`; `stale` after `P-GATE-WINDOW`; nothing is integrated, removed or rolled back by default. |
+| **Human gate** | No new gate: `G-RELEASE` covers the release. Decision points: `D-TRUNK` (execute the trunk integration), `D-CLEANUP` (confirm removing shared lines), both folded into the `G-RELEASE` Request when `BC-INB-002` allows, `D-ROLLBACK` (after a failed post-release verification). No response: the item waits with `needs:human-approval`; `stale` after `P-GATE-WINDOW`; nothing is integrated, removed or rolled back by default. |
 | **Questions & escalation** | To the human owner: anything the release procedure leaves to a human (timing, announcement). To the Architect: a rollout step that fails. While waiting: the steps that do not depend on the answer continue. |
-| **Failure & loop-back** | `LB-17` to `FW-REV-ACCEPT`. `LB-18` to Ready for Release. `LB-19` to In Progress. When post-release verification fails and the human owner keeps the release (`D-ROLLBACK`: no rollback), the defect becomes a new item (§6.2) and this item continues to Done. |
+| **Failure & loop-back** | `LB-17` to `FW-REV-ACCEPT`. `LB-18` to Ready for Release. `LB-19` to In Progress. When post-release verification fails and the human owner keeps the release (`D-ROLLBACK`: no rollback), the defect becomes a new bug item (`HO-02`) and this item continues to Done. |
 | **Parallelism** | Activities 3 to 6 MAY run concurrently after activity 2. Done depends on this phase. |
 | **Labels** | Sets `phase:release`; clears it on exit. Sets `needs:human-approval` at each decision point and clears it on the Decision. |
 
@@ -940,7 +850,7 @@ Every column and sub-phase uses the same fourteen-field template. Three rules ap
 |---|---|
 | **ID** | `FW-DONE` |
 | **Goal** | Hold closed items with a complete and immutable record. |
-| **Owner / participants** | Owner: human owner. Participants: none. |
+| **Owner / participants** | Owner: human owner. Executor: the Harness performs the activities below and establishes `FW-DONE-001` to `FW-DONE-004`. Participants: none. |
 | **Entry criteria** | Resolution `released`: `FW-REL-001` to `FW-REL-006` are met. Resolution `abandoned` (`AB-01`): a human Decision of kind `abandon` exists, and the owner of the phase the item was in has written an `ART-CLOSURE` with resolution `abandoned` whose clean-up checklist is complete. |
 | **Inputs** | `ART-CLOSURE`, `ART-ITEM`, `ART-JOURNAL`. |
 | **Activities** | Set the resolution and its date. Close or withdraw the open Questions. Release the claims. Clear the labels. Freeze the artifacts. |
@@ -949,7 +859,7 @@ Every column and sub-phase uses the same fourteen-field template. Three rules ap
 | **Constraints** | `FW-DONE-101` An item never leaves Done. Further work is a new item whose `ART-ITEM` links name this one.<br>`FW-DONE-102` No artifact of the item changes after `FW-DONE-001` to `FW-DONE-004` are met. |
 | **Human gate** | None. The decisions that lead here are `G-RELEASE` and `D-ABANDON`. |
 | **Questions & escalation** | None. |
-| **Failure & loop-back** | None. A defect or a change request after closure is a new item (§6.2). |
+| **Failure & loop-back** | None. A defect or a change request after closure is a new item, typed by `BW-GEN-004`. |
 | **Parallelism** | Not applicable. |
 | **Labels** | Clears every `phase:*`, `needs:*`, `blocked`, `rework`, `stale`, `parked` and `assumption:pending` label. Keeps `complexity:*`, `user-facing`, `security-sensitive`, `waiver`, `abandoned`. |
 
@@ -959,7 +869,7 @@ Every column and sub-phase uses the same fourteen-field template. Three rules ap
 
 ### 4.1 Transitions and change control
 
-- **FW-GEN-001** An item MUST be in exactly one column. The only allowed transitions are those of the diagrams in §1.4 and the register in §1.5; the harness MUST reject any other.
+- **FW-GEN-001** An item MUST be in exactly one column. The only allowed transitions are those of the diagrams in §1.4 and the register in §1.5; the harness MUST reject any other (`BC-ENF-003`). This list is complete for feature items; the bug and research workflows add their own (`BC-TYP-003`).
 - **FW-GEN-002** A forward transition MUST NOT happen until every exit criterion of the phase being left is met, or is covered by a human waiver where §4.4 allows one. The Handoff of reason `exit` records the result of each exit criterion.
 - **FW-GEN-003** The owner of the receiving phase MUST check its entry criteria before starting. When one is not met, it MUST send the item or increment back through the applicable backward transition, with a Handoff naming the criterion.
 - **FW-GEN-004** A sub-phase MAY start when its input artifacts exist as `draft`. It MUST NOT exit until its inputs have the status its exit criteria require.
@@ -972,22 +882,15 @@ Every column and sub-phase uses the same fourteen-field template. Three rules ap
 
   Each amendment MUST name the increments it invalidates. An invalidated `integrated` increment is reopened; an invalidated `in-progress` or `in-review` increment gets the label `blocked` until the amendment is decided.
 - **FW-GEN-008** No role instance reviews, verifies or approves its own output. A verdict issued by the instance that authored the work under review is invalid.
-- **FW-GEN-009** A loop MUST NOT repeat without limit. After `P-REWORK-LIMIT` rounds of the same backward transition on the same increment or sub-phase, the owner MUST stop and request a human Decision (`D-DISPUTE`).
+- **FW-GEN-009** A loop MUST NOT repeat without limit. After `P-REWORK-LIMIT` rounds of the same backward transition on the same increment or sub-phase, work on it MUST stop and a human Decision (`D-DISPUTE`) is requested: by the Code writer for an increment (it holds every report of the round), by the owner of the sub-phase in refinement. Attempts by one role at the same step inside a phase are bounded by `P-ATTEMPT-LIMIT` (`BC-GEN-002`).
 - **FW-GEN-010** An item MAY be parked (`LB-01`, `LB-02`) only before `G-PLAN` is approved. After that, a human MAY pause it in place (`D-PAUSE`): it keeps its column, gets `blocked`, and its claims are released with a Handoff.
 - **FW-GEN-011** Only a human abandons an item (`D-ABANDON`). The item keeps its column and gets the label `abandoned` until the owner of its current phase has written `ART-CLOSURE` with a complete clean-up checklist; it then moves to Done (`AB-01`).
-- **FW-GEN-012** Every sub-phase has exactly one accountable role, named as its owner in §3.
+- **FW-GEN-012** Every sub-phase has exactly one accountable role, named as its owner in §3. A column with sub-phases has one accountable role per period: In Refinement has the Product manager, then the Architect (§3.3); In Review has the owner of each review sub-phase, the Code writer for integrating each increment (`FW-REV-002` to `FW-REV-004`), and QA for `FW-REV-ACCEPT` (§3.5). In single-author mode (`FW-CPX-009`) one instance holds several periods, each under its owner's rules.
+- **FW-GEN-013** *Limits of the Architect's decisions after `G-PLAN`.* A Decision by the Architect that accepts a deviation from the contract of `ART-RFC` or from a Project Context rule (`FW-PROG-IMPL-007`), or that lets a test or check be skipped, disabled, removed or weakened (`FW-PROG-TEST-004`, `FW-PROG-TEST-103`), is valid only when it affects no criterion, no other increment and no security-sensitive surface. Otherwise the matter needs a human waiver (`D-WAIVER`). Every Decision of the Architect on the item after `G-PLAN` (contract and plan amendments, deviations, tests) is listed in `ART-ACCEPT` and in the `G-RELEASE` Request, so that none goes unseen by a human.
 
 ### 4.2 Questions and escalation
 
-- **FW-QST-001** A role MUST raise a Question instead of assuming when the missing information would change: (a) the content of an artifact that a human gate approves; (b) a behaviour an end user can observe; or (c) an action that cannot be undone. In any other case it MAY decide and MUST record the choice in the artifact it is producing.
-- **FW-QST-002** A Question MUST satisfy the completeness condition of §2.5: self-contained, with options, a recommended answer and a `blocking` flag.
-- **FW-QST-003** A Question goes to the role that owns the artifact the answer belongs in: `ART-PRODUCT` and `ART-CRITERIA` to the Product manager; `ART-DESIGN` to the Designer; `ART-RFC` and `ART-PLAN` to the Architect; `ART-CHANGE` and `ART-TEST` to the Code writer; evidence and verifiability to QA; security to the Security analyst; documentation to the Doc writer. It goes to the human owner (`D-QUESTION`) when: (a) the owning role cannot answer from the artifacts and the Project Context without inventing intent; (b) the answer would change a baselined artifact; (c) it is a choice of priority, preference, cost or risk acceptance; or (d) two roles still disagree after one exchange.
-- **FW-QST-004** While a `blocking` Question is open, the asking role MUST set `needs:agent-answer` or `needs:human-answer`, MUST continue every part of its work that does not depend on the answer, and MUST write a Handoff of reason `interruption` when no such work remains.
-- **FW-QST-005** While a non-blocking Question is open, the asking role proceeds on its provisional assumption, lists it in the artifact it affects and sets `assumption:pending`. Every provisional assumption MUST be listed in the next human gate request and confirmed or rejected in that gate's Decision. A rejected assumption sends the item back to the sub-phase that relied on it.
-- **FW-QST-006** A role MUST process every open Question addressed to it, on any item, before it starts new work: it answers, or reroutes the Question to another role or to the human owner with a reason.
-- **FW-QST-007** An answer MUST be recorded in the Question entry. When it changes an artifact, the artifact's owner makes the change and references the Question ID.
-- **FW-QST-008** No agent answers a Question addressed to a human. Such a Question is closed only by a human answer, or withdrawn by the asking role with a reason.
-- **FW-QST-009** A Question addressed to a human has the response window `P-QUESTION-WINDOW`. When it elapses, the harness sets `stale` and sends a reminder, once per elapsed window and at most `P-REMINDERS` times. Nothing is assumed on the human's behalf. In In Refinement only, a `blocking` Question still unanswered after the last reminder's window triggers `LB-02`.
+Moved to [board-core.md §4](board-core.md#4-questions-and-escalation) (`FW-QST-001` to `FW-QST-009`). Requirement IDs are unchanged. Changes in Draft v2: each Question is routed to one instance (`FW-QST-006`, `BC-SCH-002`); a human other than the owner is reached through the owner, who relays (`FW-QST-003`); a Request is not a Question (`FW-QST-009`).
 
 ### 4.3 Traceability
 
@@ -1004,98 +907,71 @@ Every column and sub-phase uses the same fourteen-field template. Three rules ap
 
 ### 4.4 Complexity scaling
 
-- **FW-CPX-001** Every item has one complexity class, determined by these triggers:
+- **FW-CPX-001** Every item has one complexity class, determined by these triggers. The class measures size and reversibility only; the scrutiny a security-sensitive item receives is set by `FW-CPX-011`.
 
   | Class | Rule | Triggers |
   |---|---|---|
-  | **L** | At least one L trigger is true | L1: `ART-PLAN` has more than `P-L-INCREMENTS` increments (before the plan exists: the Product manager's estimate).<br>L2: the change spans more than one separately deployable component.<br>L3: it changes, incompatibly, a contract consumed outside the item's own change (a public interface, a stored data schema, a protocol between components, a file format).<br>L4: it migrates existing persisted data.<br>L5: it cannot be undone by reverting its change sets.<br>L6: it touches a security-sensitive surface (a) to (f) of §1.6. |
-  | **S** | No L trigger is true and every S condition is true | S1: one increment within `P-INCREMENT-SIZE`.<br>S2: one deployable component.<br>S3: no new or changed contract consumed outside the increment.<br>S4: not security-sensitive.<br>S5: no new user-facing flow; only states of existing flows change.<br>S6: it can be undone by reverting its change set. |
+  | **L** | At least one L trigger is true | L1: `ART-PLAN` has more than `P-L-INCREMENTS` increments (before the plan exists: the Product manager's estimate).<br>L2: the change spans more than one separately deployable component.<br>L3: it changes, incompatibly, a contract consumed outside the item's own change (a public interface, a stored data schema, a protocol between components, a file format).<br>L4: it migrates existing persisted data.<br>L5: it cannot be undone by reverting its change sets.<br>L6: *withdrawn (`FWF-09`): touching a security-sensitive surface no longer makes an item large; `FW-CPX-011` sets its scrutiny.* |
+  | **XS** | No L trigger is true, every S condition is true and every XS condition is true | X1: the estimated change is within `P-XS-SIZE`.<br>X2: the item is not security-sensitive.<br>X3: no L trigger is true. |
+  | **S** | No L trigger is true, every S condition is true, and at least one XS condition is false | S1: one increment within `P-INCREMENT-SIZE`.<br>S2: one deployable component.<br>S3: no new or changed contract consumed outside the increment.<br>S4: *withdrawn (`FWF-09`): a security-sensitive item can be class S; `FW-CPX-011` applies.*<br>S5: no new user-facing flow; only states of existing flows change.<br>S6: it can be undone by reverting its change set. |
   | **M** | Otherwise | |
 
-- **FW-CPX-002** The Product manager sets the provisional class in `FW-REF-PRODUCT`. The Architect re-evaluates it in `FW-REF-PLAN`. The human owner confirms it at `G-PLAN`; the gate request lists the class, the triggers evaluated true and every phase collapsed or skipped because of it.
+- **FW-CPX-002** The Product manager sets the provisional class in `FW-REF-PRODUCT`. The Architect re-evaluates it in `FW-REF-PLAN`. The human owner confirms it at `G-PLAN`, or at `G-RELEASE` for class XS (`FW-CPX-010`); the gate request lists the class, the triggers and conditions evaluated true and every phase collapsed or skipped because of it.
 - **FW-CPX-003** Any role that observes a trigger of a higher class MUST raise the class at once, citing the trigger in a Decision of kind `class-change`. Only the human owner lowers a class (`D-CLASS`).
 - **FW-CPX-004** Phases apply per class as follows. A skipped phase MUST have a Decision by the role named in "Who decides".
 
-  | Phase or gate | S | M | L | Who decides a skip |
-  |---|---|---|---|---|
-  | `FW-REF-PRODUCT` | Required; sections marked (M, L) omitted | Required | Required | Never skipped |
-  | `FW-REF-DESIGN` | Skipped unless user-facing; then changed states only | Required when user-facing, skipped otherwise | Same as M | Product manager, from the `user-facing` classification; confirmed at the next gate |
-  | `FW-REF-CRITERIA` | Required | Required | Required | Never skipped |
-  | `G-SCOPE` | Merged into `G-PLAN` | Required | Required | Human owner (`FW-CPX-005`) |
-  | `FW-REF-TECH` | Required; one option allowed; sections marked (M, L) omitted | Required; at least two options | Required; at least two options | Never skipped |
-  | `FW-REF-PLAN` | Required; one increment | Required | Required | Never skipped |
-  | `G-PLAN` | Required | Required | Required | Never skipped |
-  | `FW-PROG-IMPL`, `FW-PROG-TEST` | Required | Required | Required | Never skipped |
-  | Integration line | None: the change line is the release candidate | Required | Required | Fixed by the class |
-  | `FW-REV-CODE`, `FW-REV-QA` | Required | Required | Required | Never skipped |
-  | `FW-REV-SEC` | Triage always; full review when a surface is touched | Same as S | Same as S, plus the cumulative review in `FW-REV-ACCEPT` when security-sensitive | Security analyst, from the triage |
-  | `G-INTEGRATE` | Not applicable | By the integration policy | By the integration policy | Human owner, at `G-PLAN` |
-  | `FW-REV-ACCEPT` | Performed in the same pass as `FW-REV-QA` | Required | Required | Never skipped |
-  | `G-RELEASE`, `FW-REL` | Required | Required | Required | Never skipped |
+  | Phase or gate | XS | S | M | L | Who decides a skip |
+  |---|---|---|---|---|---|
+  | `FW-REF-PRODUCT` | Required, in the combined refinement document (`FW-CPX-010`) | Required; sections marked (M, L) omitted | Required | Required | Never skipped |
+  | `FW-REF-DESIGN` | Skipped unless user-facing; then changed states only, in the combined document | Skipped unless user-facing; then changed states only | Required when user-facing, skipped otherwise | Same as M | Product manager, from the `user-facing` classification; confirmed at the next gate |
+  | `FW-REF-CRITERIA` | Required, in the combined document | Required | Required | Required | Never skipped |
+  | `G-SCOPE` | Merged into `G-RELEASE` | Merged into `G-PLAN` | Required | Required | Human owner (`FW-CPX-005`) |
+  | `FW-REF-TECH` | Required; one option, in the combined document | Required; one option allowed; sections marked (M, L) omitted | Required; at least two options | Required; at least two options | Never skipped |
+  | `FW-REF-PLAN` | Required; one increment, in the combined document | Required; one increment | Required | Required | Never skipped |
+  | Plan review (`FW-REF-PLAN-104`) | Not applicable | Not applicable | Optional: an `EXT-REFINEMENT` step when the project declares it | Required | Fixed by the class; for M, the project |
+  | `G-PLAN` | Merged into `G-RELEASE` (`FW-CPX-010`) | Required | Required | Required | Never skipped, except merged for XS |
+  | Single-author mode (`FW-CPX-009`) | Allowed | Allowed | Not allowed | Not allowed | Harness, at the claim |
+  | `FW-PROG-IMPL`, `FW-PROG-TEST` | Required | Required | Required | Required | Never skipped |
+  | Integration line | None: the change line is the release candidate | None: the change line is the release candidate | Required | Required | Fixed by the class |
+  | `FW-REV-CODE`, `FW-REV-QA` | Required | Required | Required | Required | Never skipped |
+  | `FW-REV-SEC` | Triage always; a touched surface makes the item security-sensitive and raises it to S | Triage always; full review when a surface is touched | Same as S, plus the cumulative review in `FW-REV-ACCEPT` when security-sensitive | Same as M | Security analyst, from the triage |
+  | `G-INTEGRATE` | Not applicable | Not applicable | By the integration policy | By the integration policy | Human owner, at `G-PLAN` |
+  | `FW-REV-ACCEPT` | Performed in the same pass as `FW-REV-QA` | Performed in the same pass as `FW-REV-QA` | Required | Required | Never skipped |
+  | `G-RELEASE`, `FW-REL` | Required; `G-RELEASE` also covers what `G-PLAN` would have approved, and folds in `D-TRUNK` and `D-CLEANUP` (`BC-INB-002`) | Required | Required | Required | Never skipped |
 
-- **FW-CPX-005** For class S, the refinement artifacts MAY be stored as one document and are approved at one gate (`G-PLAN`). For class M, the human owner MAY waive `G-SCOPE` by a Decision, in which case `G-PLAN` also covers what `G-SCOPE` would have approved.
-- **FW-CPX-006** No role, including a human, skips a phase marked "Never skipped" for one item; changing that requires changing this specification. A human waiver applies to a criterion, a done-when entry or a finding, never to a phase.
-- **FW-CPX-007** When the class is raised after `G-PLAN`, the phases and sections the new class requires MUST be completed before the next human gate, and the next gate request MUST state the change.
-- **FW-CPX-008** The class and its `provisional` or `confirmed` state MUST be readable in `ART-ITEM` and as a `complexity:*` label at all times. This is the input for adjusting each role's model and effort, which is defined elsewhere (§6.1).
+- **FW-CPX-005** For classes XS and S, the refinement artifacts MAY be stored as one document; for class S they are approved at one gate (`G-PLAN`), for class XS at `G-RELEASE` (`FW-CPX-010`). For class M, the human owner MAY waive `G-SCOPE` by a Decision, in which case `G-PLAN` also covers what `G-SCOPE` would have approved.
+- **FW-CPX-006** No role, including a human, skips a phase marked "Never skipped" for one item; changing that requires changing this specification. Draft v2 made one such change: for class XS, `G-PLAN` is merged into `G-RELEASE` (`FW-CPX-010`), because an XS change is small, revertible and not security-sensitive, and three independent reviews run before the human approves its plan, change and release together (`HI-04`). A human waiver applies to a criterion, a done-when entry or a finding, never to a phase.
+- **FW-CPX-007** When the class is raised after `G-PLAN`, the phases and sections the new class requires MUST be completed before the next human gate, and the next gate request MUST state the change. When an XS item is raised to S, `G-PLAN` MUST be approved before its increment is handed to review, or before its review continues when it is already there.
+- **FW-CPX-008** The class and its `provisional` or `confirmed` state MUST be readable in `ART-ITEM` and as a `complexity:*` label at all times. This is the input for adjusting each role's model and effort, which the agent definitions define ([docs/agents/README.md](../agents/README.md) §4).
+- **FW-CPX-009** *Single-author mode.* For classes XS and S, the harness MAY assign one role instance every authoring sub-phase of the item (`FW-REF-PRODUCT`, `FW-REF-DESIGN` when it applies, `FW-REF-CRITERIA`, `FW-REF-TECH`, `FW-REF-PLAN`, `FW-PROG-IMPL`, `FW-PROG-TEST`) in one session. That instance applies, for each sub-phase, the rules of the role that owns it, and writes the Handoff of each sub-phase as that role. It raises no Question between the roles it plays; it records each such choice, with its reason, in the artifact it is producing, and still asks the human owner what `FW-QST-001` and `FW-QST-003` send to a human. Independence is required only between author and reviewer (`FW-GEN-008`): the reviews of `FW-REV` and the verification of criteria are always done by other instances.
+- **FW-CPX-010** *Class XS path.* Class XS follows class S, with these differences. (a) The refinement artifacts (`ART-PRODUCT`, `ART-DESIGN` when user-facing, `ART-CRITERIA`, `ART-RFC`, `ART-PLAN`, `ART-TRACE`) are one combined document that restates the intent, lists the criteria with their verification methods, gives one option and one increment, and is written in single-author mode (`FW-CPX-009`). (b) `G-PLAN` is merged into `G-RELEASE`: the item moves from In Refinement to In Progress when `FW-REF-001` and `FW-REF-003` are met, without a gate, and the `G-RELEASE` Request covers the combined document, the class, the option, the provisional assumptions, the change and the release in one response, with `D-TRUNK` and `D-CLEANUP` folded in (`BC-INB-002`). (c) Code review, security triage and QA, with acceptance in the same pass, are done by instances independent of the author. Any role that finds an XS condition false MUST raise the class to S (`FW-CPX-003`), and `FW-CPX-007` applies. A `request-changes` answer at `G-RELEASE` on the refinement content sends the item back through `LB-16`.
+- **FW-CPX-011** *Security scrutiny is independent of the class.* A security-sensitive item of any class gets: the `security-sensitive` label; the full security review on every increment that touches a surface (`FW-REV-SEC-002`); the deep tier for its Code reviewer and Security analyst ([docs/agents/README.md](../agents/README.md) `AG-COMMON-802`); a human approval of its plan before implementation (`G-PLAN`; for a bug item, `G-FIX` whatever its class); and the cumulative security review in `FW-REV-ACCEPT` whenever it has an integration line (classes M and L). A security-sensitive item is never class XS (X2).
 
 ### 4.5 Resumability
 
-- **FW-RES-001** `ART-ITEM` MUST be current at all times: after any change of column, sub-phase, increment status, label, claim, gate or artifact version, it reflects the change before any other work proceeds.
-- **FW-RES-002** A role MUST record its claim in `ART-ITEM` before it starts work on a sub-phase or increment, and MUST write a Handoff when it exits the phase, when it stops without exiting (`interruption`), and when it sends work back (`loop-back`).
-- **FW-RES-003** Nothing needed to continue an item may exist only in a conversation or session. An answer, a decision or an agreement between roles MUST be recorded as a Question or Decision before any work relies on it.
-- **FW-RES-004** At every Handoff, work in progress MUST be stored where any instance of the role can reach it, and the Handoff names its location and revision.
-- **FW-RES-005** A role picking up an item MUST be able to determine its next action from four sources only: `ART-ITEM`; the latest Handoff of the phase and the open Questions in `ART-JOURNAL`; the artifacts at the versions the index gives; the Project Context. When it cannot, it MUST raise a Question to the role that wrote the last Handoff, and the gap is recorded as a defect of that Handoff.
-- **FW-RES-006** Every change of column, sub-phase or increment status MUST have an `ART-JOURNAL` entry (a Handoff or a Decision) that states the transition, who made it and when.
-- **FW-RES-007** A claim MUST be released by the Handoff that ends or interrupts the work. A claim with no `ART-JOURNAL` entry from its holder since the last entry of any other role on the same phase MAY be released by the human owner or the harness, with a Decision.
-- **FW-RES-008** Human responses MUST be recorded verbatim in a Decision or a Question answer, with the human's name and how the response was received.
+Moved to [board-core.md §5](board-core.md#5-resumability) (`FW-RES-001` to `FW-RES-008`). Requirement IDs are unchanged. `FW-RES-004` now allows work in progress on a scratch line (`BC-GEN-001`).
 
 ### 4.6 Labels
 
-- **FW-LBL-001** The label set is the following. A project adds labels only in the `x:` namespace (`FW-EXT-006`).
-
-  | Label | On | Meaning | Set by | Cleared by |
-  |---|---|---|---|---|
-  | `phase:product`, `phase:design`, `phase:criteria`, `phase:tech`, `phase:plan` | Item | The refinement sub-phase is active | Its owner, at the claim | Its owner, at exit or loop-back |
-  | `phase:impl`, `phase:test` | Increment | The In Progress sub-phase is active | Code writer | Code writer, when `FW-PROG-TEST` exits |
-  | `phase:review-code`, `phase:review-security`, `phase:review-qa` | Increment | The review is running | The reviewing role, at the claim | The reviewing role, when its report is issued |
-  | `phase:acceptance` | Item | `FW-REV-ACCEPT` is running | QA | QA, at exit or loop-back |
-  | `phase:release` | Item | `FW-REL` is running | Code writer | Code writer, at exit |
-  | `needs:human-answer` | Item or increment | At least one `blocking` Question addressed to a human is open | The asking role | The asking role or the harness, when no such Question remains |
-  | `needs:human-approval` | Item or increment | A human gate or decision point is open | The role that requests it | The same role or the harness, when the Decision is recorded |
-  | `needs:agent-answer` | Item or increment | At least one `blocking` Question addressed to a role is open | The asking role | The asking role, when no such Question remains |
-  | `assumption:pending` | Item | At least one provisional assumption is unconfirmed | The role that makes the assumption | The role that records the gate Decision confirming or rejecting the last one |
-  | `blocked` | Item or increment | Work cannot progress for a reason other than an open Question or gate: a dependency, an undecided amendment, an unavailable environment, a human pause. The reason is in `ART-JOURNAL` | The owner of the phase, or the role recording a `D-PAUSE` | The role that set it, when the reason is gone; for a pause, only on a human Decision |
-  | `rework` | Increment | Sent back by review with findings to address | The reviewing role issuing `changes-requested` or `not-reviewable`, or the role recording a `request-changes` at `G-INTEGRATE` | Code writer, when `FW-PROG-TEST` exits again |
-  | `stale` | Item or increment | A `needs:human-answer` or `needs:human-approval` label is older than its response window | Harness | Harness, when the human responds |
-  | `complexity:S`, `complexity:M`, `complexity:L` | Item | The complexity class (exactly one) | Product manager (provisional), Architect (re-evaluation), any role (raise) | Replaced, never cleared; lowered only on `D-CLASS` |
-  | `user-facing` | Item or increment | The change is user-facing (§1.6) | Product manager (item), Architect (increments) | Product manager, with a Decision |
-  | `security-sensitive` | Item or increment | A security-sensitive surface is touched (§1.6) | Product manager (item), Architect (increments), Security analyst (any time) | Security analyst only, with a Decision |
-  | `waiver` | Item | At least one human waiver is in effect | The role recording the `D-WAIVER` Decision | Never |
-  | `parked` | Item | Returned to TODO through `LB-01` or `LB-02`, artifacts preserved | The role executing the transition | The role recording `G-INTAKE` |
-  | `abandoned` | Item | A human decided to abandon the item | The role recording `D-ABANDON` | Never |
-
-- **FW-LBL-002** A label MUST be set and cleared only by the roles the table names. The human owner MAY set or clear any label; the change is recorded as a Decision.
-- **FW-LBL-003** These invariants MUST hold at all times: an item has exactly one `complexity:*` label from `FW-REF-PRODUCT` on; `needs:human-approval` is set if and only if `ART-ITEM` names an open gate or decision point; `needs:human-answer` and `needs:agent-answer` are set if and only if a matching `blocking` Question is `open`; the `phase:*` labels equal the active sub-phases in `ART-ITEM`; `stale` is never set without a `needs:human-*` label.
-- **FW-LBL-004** An item in Done carries no `phase:*`, `needs:*`, `blocked`, `rework`, `stale`, `parked` or `assumption:pending` label. It keeps `complexity:*`, `user-facing`, `security-sensitive`, `waiver` and `abandoned`.
-- **FW-LBL-005** A label never replaces a record: each label that expresses a decision or a reason (`blocked`, `waiver`, `parked`, `abandoned`, `rework`) MUST have the `ART-JOURNAL` entry or `ART-REVIEW` report that explains it.
+Moved to [board-core.md §6](board-core.md#6-labels) (`FW-LBL-001` to `FW-LBL-005`). Requirement IDs are unchanged. Changes in Draft v2: the table is complete for feature items and adds `complexity:XS`; its *Set by* and *Cleared by* columns are replaced by *Derived from*, because the harness derives every label from the item state (`BC-ENF-002`); there is no `type:*` label (`BC-TYP-001`).
 
 ### 4.7 Human interaction
 
 #### 4.7.1 Human gates
 
-A gate is a transition that happens only on a recorded human approval. These five are the complete list.
+A gate is a transition that happens only on a recorded human approval. These five are the complete list for feature items (`BC-TYP-003`). Every gate request is a Request entry (`FW-HUM-003`).
 
 | Gate | Transition | Classes | Requested by | What the human approves | Outcomes | No response |
 |---|---|---|---|---|---|---|
-| `G-INTAKE` | TODO → Input | All | Nobody: the human owner acts on their own initiative | That the item is worked on now, with its priority | `promote`; keep in TODO; `abandon` | The item stays in TODO. No reminder |
+| `G-INTAKE` | TODO → Input | All | Nobody by default: the human owner acts on their own initiative. A role MAY request it (`BC-INB-004`) | That the item is worked on now, with its priority | `promote`; keep in TODO; `abandon` | The item stays in TODO. No reminder, unless a role requested it (`BC-INB-004`) |
 | `G-SCOPE` | `FW-REF-CRITERIA` → `FW-REF-TECH` exit | M, L (may be waived for M) | Product manager | The stated versions of `ART-PRODUCT`, `ART-DESIGN`, `ART-CRITERIA`; the classifications; the provisional assumptions listed | `approve`; `request-changes` (`LB-06`); `park` (`LB-02`); `abandon` | The item waits. `stale` after `P-GATE-WINDOW`. `FW-REF-TECH` MAY run and cannot exit |
-| `G-PLAN` | In Refinement → In Progress | All | Architect | The stated versions of every refinement artifact; the option chosen in `ART-RFC`; the integration policy; the complexity class and the phases it collapses; each provisional assumption | `approve`; `request-changes` (`LB-09`); `park` (`LB-02`); `abandon` | The item waits. `stale` after `P-GATE-WINDOW`. Nothing is implemented |
-| `G-INTEGRATE` | Increment `in-review` → `integrated` | M, L, when the integration policy is `human` | Code writer, once `FW-REV-001` and `FW-REV-002` are met | Integrating the named revision of one increment into the integration line | `approve`; `request-changes` (`LB-12`) | The increment waits. `stale` after `P-GATE-WINDOW`. Increments that depend on it stay `planned` |
-| `G-RELEASE` | Ready for Release → In Release | All | QA, at the exit of `FW-REV-ACCEPT` | Releasing the named RC revision as the named `ART-ACCEPT` version describes it, including waivers, unmet `should` criteria, follow-ups and deviations | `approve`; `request-changes` (`LB-15`, `LB-16`); `pause`; `abandon` | The item waits. `stale` after `P-GATE-WINDOW`. Nothing is released |
+| `G-PLAN` | In Refinement → In Progress | S, M, L (XS: merged into `G-RELEASE`, `FW-CPX-010`) | Architect | The stated versions of every refinement artifact; the option chosen in `ART-RFC`; the integration policy; the complexity class and the phases it collapses; each provisional assumption; for class L, the plan review report (`FW-REF-PLAN-104`) | `approve`; `request-changes` (`LB-09`); `park` (`LB-02`); `abandon` | The item waits. `stale` after `P-GATE-WINDOW`. Nothing is implemented |
+| `G-INTEGRATE` | Increment `in-review` → `integrated` | M, L, when the integration policy is `human` | Code writer, once `FW-REV-001` and `FW-REV-002` are met | Integrating the named revision of one increment into the integration line, on the three `pass` reports and their Assessment sections | `approve`; `request-changes` (`LB-12`) | The increment waits. `stale` after `P-GATE-WINDOW`. Increments that depend on it stay `planned` |
+| `G-RELEASE` | Ready for Release → In Release | All | QA, at the exit of `FW-REV-ACCEPT` | Releasing the named RC revision as the named `ART-ACCEPT` version describes it, including waivers, unmet `should` criteria, follow-ups, deviations and every Decision of the Architect under `FW-GEN-013`. Folds in `D-TRUNK` and `D-CLEANUP` when `BC-INB-002` allows. For class XS, also what `G-PLAN` would have approved (`FW-CPX-010`) | `approve`; `request-changes` (`LB-15`, `LB-16`); `pause`; `abandon` | The item waits. `stale` after `P-GATE-WINDOW`. Nothing is released |
 
 #### 4.7.2 Human decision points
 
-A decision point is a decision reserved to a human that is not a column transition. These twelve are the complete list.
+A decision point is a decision reserved to a human that is not a column transition. These twelve are the complete list for feature items (`BC-TYP-003`). Every request for a decision point is a Request entry (`FW-HUM-003`).
 
 | ID | When it arises | What the human decides | While waiting, and on no response |
 |---|---|---|---|
@@ -1104,40 +980,35 @@ A decision point is a decision reserved to a human that is not a column transiti
 | `D-AMEND-OPTION` | The Architect proposes changing the chosen option | Approve, reject, or send the item to In Refinement (`LB-10`) | Same as `D-AMEND-SCOPE` |
 | `D-WAIVER` | A criterion, a done-when entry or a finding cannot be satisfied, or a security risk is to be accepted | Waive (with a reason), or refuse | The criterion stays `not-met` and the finding `open`; the exit they block stays blocked |
 | `D-CLASS` | A role or the human wants a lower complexity class, or `G-SCOPE` waived for class M | Lower the class, waive the gate, or refuse | The current class and gates apply |
-| `D-DISPUTE` | Two roles still disagree after arbitration, or `P-REWORK-LIMIT` is reached | Which position holds, or what changes (a plan, contract or scope amendment) | The increment or sub-phase is `blocked` |
+| `D-DISPUTE` | Two roles still disagree after arbitration, or `P-REWORK-LIMIT` is reached (requested by the Code writer for an increment, by the sub-phase owner in refinement, `FW-GEN-009`) | Which position holds, or what changes (a plan, contract or scope amendment) | The increment or sub-phase is `blocked` |
 | `D-PARK` | The human wants an item out of the pipeline before `G-PLAN` | Park (`LB-01`, `LB-02`) | Not applicable: the human initiates it |
 | `D-PAUSE` | The human wants work stopped after `G-PLAN` | Pause, and later resume | Not applicable: the human initiates it. A paused item stays `blocked` until the human resumes it |
 | `D-ABANDON` | The human no longer wants the item | Abandon (`AB-01`) | Not applicable: the human initiates it |
-| `D-TRUNK` | `FW-REL`, activity 2 | Execute the trunk integration (or let the harness do so when `P-TRUNK-EXECUTOR` allows) | Nothing reaches the trunk |
-| `D-CLEANUP` | `FW-REL`, activity 5, or the clean-up of an abandoned item | Confirm removing each shared or remote line, or keep it | The line is kept and the checklist entry stays open |
-| `D-ROLLBACK` | A post-release verification check fails | Roll back and fix in this item (`LB-19`), or keep the release and open a new item | Nothing is rolled back; the item stays in In Release |
+| `D-TRUNK` | `FW-REL`, activity 2. Folded into the `G-RELEASE` Request when `BC-INB-002` allows | Execute the trunk integration (or let the harness do so when `P-TRUNK-EXECUTOR` allows) | Nothing reaches the trunk |
+| `D-CLEANUP` | `FW-REL`, activity 5, or the clean-up of an abandoned item. Folded into the `G-RELEASE` Request when `BC-INB-002` allows | Confirm removing each shared or remote line, or keep it | The line is kept and the checklist entry stays open |
+| `D-ROLLBACK` | A post-release verification check fails | Roll back and fix in this item (`LB-19`), or keep the release and open a new bug item (`HO-02`) | Nothing is rolled back; the item stays in In Release |
 
 #### 4.7.3 Requirements
 
-- **FW-HUM-001** The gates of §4.7.1 and the decision points of §4.7.2 are the only places where the workflow requires a human. No other transition waits for one.
-- **FW-HUM-002** No agent performs a gate or a decision point, and no agent records a human Decision that the human did not give.
-- **FW-HUM-003** Every request to a human MUST be self-contained. It states: the gate or decision point ID; the item, and the increment when the request concerns one; exactly what is to be approved or decided; the artifacts to read with their versions and locations; the options with the consequence of each; the requesting role's recommendation; the provisional assumptions to confirm; what continues and what is blocked meanwhile; the response window.
-- **FW-HUM-004** A human response to a gate is one of the outcomes listed for that gate. A `request-changes` response MUST name, for each comment, the artifact and the section it concerns; a response that does not is answered by a Question asking for it, and the gate stays open.
-- **FW-HUM-005** Silence is never consent. No gate or decision point resolves by timeout. When a response window elapses, the harness sets `stale` and sends a reminder, once per elapsed window and at most `P-REMINDERS` times.
-- **FW-HUM-006** An approval covers exactly the artifact versions and revisions it names. A later change to any of them needs an amendment or a new approval. The only exception is the conflict-free update of `FW-REL` activity 1.
-- **FW-HUM-007** The human owner MAY delegate a gate or decision point to another named human. The delegation is recorded as a Decision before the delegate responds.
-- **FW-HUM-008** A human MAY intervene at any time outside gates: answer a Question addressed to a role, comment on an artifact, reorder priorities, pause, park or abandon. Each intervention is recorded as a Decision or a Question answer, and the roles concerned treat it as input from then on.
+Moved to [board-core.md §7.1](board-core.md#71-requirements) (`FW-HUM-001` to `FW-HUM-008`). Requirement IDs are unchanged. The human inbox, the batching of `D-TRUNK` and `D-CLEANUP`, per-item response windows, requested `G-INTAKE` and immediate alerts are in [board-core.md §7.2](board-core.md#72-human-inbox).
 
 ### 4.8 Custom workflow extension points
 
 A project adds its own steps (release notes, a changelog entry, a compliance check, a deployment) at these hooks only.
 
-| Hook | Runs in | Typical use | Effect on the host phase |
-|---|---|---|---|
-| `EXT-REFINEMENT` | `FW-REF`, before `G-PLAN` is requested | A compliance or legal check of the specification, an estimate | A blocking step must succeed before `G-PLAN` is requested (`FW-REF-007`) |
-| `EXT-INCREMENT-BAR` | `FW-PROG-TEST` | A changelog fragment, a licence check, a translation completeness check | A blocking step is part of the full bar (`FW-PROG-TEST-003`) |
-| `EXT-REVIEW` | `FW-REV`, concurrently with the three reviews | An accessibility or performance review | A blocking step must pass on the same revision (`FW-REV-001`) |
-| `EXT-PRE-RELEASE` | `FW-REV-ACCEPT` | Draft release notes, a migration guide | A blocking step must succeed before `ART-ACCEPT` is issued (`FW-REV-ACCEPT-007`) |
-| `EXT-RELEASE` | `FW-REL`, after the trunk integration | Tagging, deployment, publishing release notes, an announcement | Its result is recorded in `ART-CLOSURE` (`FW-REL-002`) |
+| Hook | Runs in | Typical use | Effect on the host phase | Reused by |
+|---|---|---|---|---|
+| `EXT-REFINEMENT` | `FW-REF`, before `G-PLAN` is requested | A compliance or legal check of the specification, an estimate, the plan review for class M (`FW-REF-PLAN-104`) | A blocking step must succeed before `G-PLAN` is requested (`FW-REF-007`) | Feature items only, unless another workflow states otherwise |
+| `EXT-INCREMENT-BAR` | `FW-PROG-TEST` | A changelog fragment, a licence check, a translation completeness check | A blocking step is part of the full bar (`FW-PROG-TEST-003`) | Bug items, in the phase that applies `FW-PROG-TEST` |
+| `EXT-REVIEW` | `FW-REV`, concurrently with the three reviews | An accessibility or performance review | A blocking step must pass on the same revision (`FW-REV-001`) | Bug items, in their In Review column |
+| `EXT-PRE-RELEASE` | `FW-REV-ACCEPT` | Draft release notes, a migration guide | A blocking step must succeed before `ART-ACCEPT` is issued (`FW-REV-ACCEPT-007`) | Bug items, in the phase that applies `FW-REV-ACCEPT` |
+| `EXT-RELEASE` | `FW-REL`, after the trunk integration | Tagging, deployment, publishing release notes, an announcement | Its result is recorded in `ART-CLOSURE` (`FW-REL-002`) | Bug items, in the phase that applies `FW-REL` |
+
+Research items run none of these hooks; the research workflow has its own, `EXT-DISPOSITION`.
 
 Standing checks (§1.6) are the other extension mechanism: the Project Context declares checks that every increment must pass, and they are evaluated in `FW-PROG-TEST-003`.
 
-- **FW-EXT-001** An extension step MUST be declared with: an ID; its hook; the role or human that owns it; the complexity classes it applies to; its inputs; its outputs; its exit criteria; whether it is blocking; and what happens when it fails.
+- **FW-EXT-001** An extension step MUST be declared with: an ID; its hook; the role or human that owns it; the item types and the complexity classes it applies to; its inputs; its outputs; its exit criteria; whether it is blocking; and what happens when it fails.
 - **FW-EXT-002** Its inputs MUST be artifacts of the catalogue or the Project Context.
 - **FW-EXT-003** Its outputs MUST be either a named artifact listed in the artifact index of `ART-ITEM`, or an amendment to a catalogue artifact made by that artifact's owner under `FW-ART-004` and `FW-GEN-007`.
 - **FW-EXT-004** Its exit criteria MUST be objectively checkable, as the criteria of this specification are.
@@ -1148,17 +1019,14 @@ Standing checks (§1.6) are the other extension mechanism: the Project Context d
 
 ### 4.9 Project parameters
 
-The values are set per project when the harness is set up (§6.4). The defaults are assumptions (§5.1, `A-14`).
+The parameters every item type shares (`P-QUESTION-WINDOW`, `P-GATE-WINDOW`, `P-REMINDERS`, `P-REWORK-LIMIT`, and the new `P-ATTEMPT-LIMIT`, `P-DEFAULT-OWNER` and `P-COST-CEILING`) moved to [board-core.md §12](board-core.md#12-shared-project-parameters). The parameters below concern feature items. The values are set per project when the harness is set up (`BC-LRN-005`). The defaults are assumptions (§5.1, `A-14`).
 
 | Parameter | Meaning | Default |
 |---|---|---|
-| `P-QUESTION-WINDOW` | Response window for a Question addressed to a human | 1 working day |
-| `P-GATE-WINDOW` | Response window for a gate or decision point | 2 working days |
-| `P-REMINDERS` | Maximum number of reminders for one request | 2 |
-| `P-REWORK-LIMIT` | Rounds of the same backward transition before a human Decision is required | 3 |
 | `P-INCREMENT-SIZE` | Largest increment reviewable in one pass | 400 changed lines, excluding generated files, vendored code and test fixtures |
 | `P-L-INCREMENTS` | Number of increments above which an item is class L | 5 |
 | `P-TRUNK-EXECUTOR` | Who executes the trunk integration: `human` or `harness-on-approval` | `human` |
+| `P-XS-SIZE` | Largest estimated change for which an item can be class XS (`FW-CPX-001`, X1) | 50 changed lines, with the exclusions of `P-INCREMENT-SIZE` |
 
 ---
 
@@ -1172,7 +1040,7 @@ Each is a decision the brainstorming does not settle. Overturning one changes th
 |---|---|---|---|
 | `A-01` | Increments, not the item, are what moves through In Progress and In Review; the item's column is derived from them | A feature with several increments has them at different stages at once; one card cannot be in two columns | `FW-GEN-005`, §3.4, §3.5 |
 | `A-02` | A feature-acceptance sub-phase (`FW-REV-ACCEPT`) is added to In Review | Per-increment reviews do not prove the integrated whole; `feature-development.mdc` §5 requires that proof before the final merge | §3.5.4 |
-| `A-03` | Refinement has two gates for classes M and L (`G-SCOPE`, then `G-PLAN`) and one for class S | Approving "what" before the technical work avoids a human reading an RFC built on a wrong scope; small items should not pay for two gates | §3.3, §4.7.1 |
+| `A-03` | Refinement has two gates for classes M and L (`G-SCOPE`, then `G-PLAN`) and one for class S; class XS has none, its plan being approved at `G-RELEASE` (`FW-CPX-010`, decided 2026-12-03 as `HI-04`) | Approving "what" before the technical work avoids a human reading an RFC built on a wrong scope; small items should not pay for two gates | §3.3, §4.7.1 |
 | `A-04` | Only a human promotes an item from TODO to Input | The brainstorming calls Input "items dropped in the pipeline"; committing capacity is a human decision | `G-INTAKE` |
 | `A-05` | Increment integration needs a human approval unless the human delegates it at `G-PLAN` | Same default as `feature-development.mdc` §5 | `G-INTEGRATE`, `FW-REF-PLAN-103` |
 | `A-06` | The trunk integration is executed by a human by default; the release approval and the integration are two separate acts | "Merges are the user's decision" and "Never merge the PR" in the existing rules | `P-TRUNK-EXECUTOR`, `FW-REL-102` |
@@ -1180,21 +1048,21 @@ Each is a decision the brainstorming does not settle. Overturning one changes th
 | `A-08` | The three reviews run concurrently on the same revision and their findings are returned together | One rework round then addresses every perspective; sequential reviews multiply rounds | `FW-REV-101`, `FW-REV-104` |
 | `A-09` | The security triage runs on every increment; the full review only when a surface is touched | Keeps a safety net on small changes without a full review each time | `FW-REV-SEC-002`, `FW-REV-SEC-103` |
 | `A-10` | Only QA sets a criterion to `met` | Separates the role that builds from the role that certifies | `FW-TRC-005`, `FW-PROG-TEST-102` |
-| `A-11` | Documentation is part of each increment's full bar, not a sub-phase; the Doc writer participates in implementation, acceptance and release | `feature-development.mdc` §3 lists docs in the iteration bar; a separate phase would let increments integrate undocumented | `FW-PROG-IMPL-006` |
+| `A-11` | Documentation is part of each increment's full bar, not a sub-phase; the Doc writer participates in implementation (as documentation patches that the Code writer applies, decided 2026-12-03 as `FB-01`), acceptance and release | `feature-development.mdc` §3 lists docs in the iteration bar; a separate phase would let increments integrate undocumented | `FW-PROG-IMPL-006` |
 | `A-12` | Abandoned items end in Done with resolution `abandoned`; no ninth column is added | The column set is given; a resolution field keeps "completed" and "abandoned" distinguishable | `AB-01`, `FW-DONE` |
 | `A-13` | Parking is possible only before `G-PLAN`; afterwards an item is paused in place | A parked item with a live integration line in TODO would hide work in progress | `FW-GEN-010` |
 | `A-14` | The parameter defaults of §4.9 | Conservative starting values; all are project-configurable | §4.9 |
 | `A-15` | In In Refinement, a blocking Question to a human unanswered after the last reminder returns the item to TODO (`LB-02`c). Gates never time out | TODO is defined as "awaiting additional context"; an item nobody answers for is not ready. Reversible by re-promoting | `FW-QST-009`, `LB-02` |
-| `A-16` | Complexity has three classes with the objective triggers of `FW-CPX-001`; any role raises the class, only a human lowers it | Three classes are enough to scale ceremony; asymmetric control prevents quietly reducing rigour | §4.4 |
-| `A-17` | Phases marked "Never skipped" cannot be waived for one item, even by a human | Keeps a fixed minimum (criteria, plan approval, tests, three reviews, release approval) that later documents can rely on | `FW-CPX-006` |
+| `A-16` | Complexity has four classes (XS added 2026-12-03, `HI-04`) with the objective triggers of `FW-CPX-001`, which measure size only (`FWF-09`); any role raises the class, only a human lowers it | Three classes are enough to scale ceremony; asymmetric control prevents quietly reducing rigour | §4.4 |
+| `A-17` | Phases marked "Never skipped" cannot be waived for one item, even by a human. Draft v2 merges `G-PLAN` into `G-RELEASE` for class XS by a change of this specification (`FW-CPX-006`) | Keeps a fixed minimum (criteria, plan approval, tests, three reviews, release approval) that later documents can rely on | `FW-CPX-006` |
 | `A-18` | Each item has exactly one human owner, who may delegate | The brainstorming describes a single person tracking and intervening | `FW-HUM-007` |
 | `A-19` | A class S item has no integration line: its single change line is the release candidate | Matches `feature-development.mdc`, which applies only to features "too big for one reviewable PR" | `FW-CPX-004`, `FW-PROG-IMPL-101` |
 | `A-20` | A `should` criterion that is not met does not block acceptance; it is presented at `G-RELEASE` as a proposed waiver and becomes a follow-up item | Keeps the rule "every criterion is met or explicitly waived" while letting `must` and `should` differ | `FW-REV-ACCEPT-003` |
-| `A-21` | A defect that exists independently of an increment becomes a new item and does not block the increment | Prevents review from turning into unbounded clean-up | `FW-REV-CODE-102`, `FW-REV-QA-103` |
+| `A-21` | A defect that exists independently of an increment becomes a new item, a bug item when the defect test holds (`HO-01`), and does not block the increment; security review has the same rule (`FW-REV-SEC-104`, decided 2026-12-03 as `FB-07`) | Prevents review from turning into unbounded clean-up | `FW-REV-CODE-102`, `FW-REV-QA-103` |
 | `A-22` | Role names: "Product manager" for the brainstorming's "product reviewer", "Security analyst" for "security reviewer", "Code reviewer" for "reviewer" | The brainstorming uses both names for each; one is needed | §1.3 |
 | `A-23` | Product refinement precedes design refinement | Flows are derived from scenarios | §3.3 |
 | `A-24` | A version-controlled project with a trunk is assumed; "integration line", "change line" and "revision" are the only version-control notions used | Needed to express "nothing half-built reaches the trunk" without naming a tool | §1.6 |
-| `A-25` | Code written during technical refinement to evaluate an option is throwaway | Prototypes skip the implementation and review bar | `FW-REF-TECH-102` |
+| `A-25` | Code written during technical refinement to evaluate an option is throwaway and lives on a scratch line (`BC-GEN-001`, decided 2026-12-03 as `FB-11`) | Prototypes skip the implementation and review bar | `FW-REF-TECH-102` |
 
 ### 5.2 Open questions
 
@@ -1207,13 +1075,13 @@ Ranked by how much of the specification depends on the answer.
 | `OQ-03` | Is `FW-REV-ACCEPT` wanted as a distinct sub-phase, or should its checks be entry criteria of Ready for Release performed by QA? | Distinct sub-phase (`A-02`) | §3.5.4, `ART-ACCEPT`, `LB-13`, `LB-17` |
 | `OQ-04` | Should increment integration be delegated to agents by default, with the human opting in to per-increment approval? | Human by default (`A-05`) | `G-INTEGRATE`, the autonomy boundaries of the agent prompt, throughput on class L |
 | `OQ-05` | May the harness execute the trunk integration on a recorded `G-RELEASE` approval? | No: human executes (`A-06`) | `FW-REL-102`, `D-TRUNK`, how far In Release can be automated |
-| `OQ-06` | Are the complexity triggers and thresholds right (`P-L-INCREMENTS` = 5, `P-INCREMENT-SIZE` = 400 lines), and may a class S item be pre-approved at `G-INTAKE` so that it needs no `G-PLAN`? | Triggers as in `FW-CPX-001`; no pre-approval (`A-17`) | §4.4, the model and effort policy of the agent prompt |
+| `OQ-06` | Are the complexity triggers and thresholds right (`P-L-INCREMENTS` = 5, `P-INCREMENT-SIZE` = 400 lines), and may a class S item be pre-approved at `G-INTAKE` so that it needs no `G-PLAN`? | Settled 2026-12-03 (`HI-04`, `FWF-09`): no pre-approval at `G-INTAKE`, but a class XS whose plan is approved at `G-RELEASE` (`FW-CPX-010`); L6 and S4 withdrawn; the thresholds are kept until there is data (`AGQ-08`) | §4.4, the model and effort policy of the agent prompt |
 | `OQ-07` | Should an unanswered blocking Question return an item from In Refinement to TODO, and are the response windows right? | Yes, after 2 reminders (`A-15`) | `FW-QST-009`, `LB-02` |
 | `OQ-08` | Should the three reviews run concurrently, or code review first so that security and QA do not review code that is about to change? | Concurrent (`A-08`) | `FW-REV-101`, `FW-REV-104`, cost per increment |
 | `OQ-09` | Is one human owner per item enough, or are distinct approvers needed (for example product for `G-SCOPE`, technical for `G-PLAN`, release for `G-RELEASE`)? | One owner who may delegate (`A-18`) | §4.7 |
 | `OQ-10` | Should abandoned items sit in Done, or in a separate terminal state? | Done with a resolution (`A-12`) | `AB-01`, `FW-DONE` |
-| `OQ-11` | Should the workflow impose work-in-progress limits per column? | Not specified; left to the harness | `FW-INPUT`, §6.4 |
-| `OQ-12` | Should the Doc writer own a sub-phase of its own? | No (`A-11`) | `FW-PROG-IMPL-006`, the Doc writer's definition |
+| `OQ-11` | Should the workflow impose work-in-progress limits per column? | Settled 2026-12-03 (`OQ-33`, `FWF-07`): no work-in-progress limit and no reserved share; one ordering across item types (`BC-SCH-001`) | `FW-INPUT`, §6.4 |
+| `OQ-12` | Should the Doc writer own a sub-phase of its own? | Settled 2026-12-03 (`AGQ-02`, `FB-01`): no; the Doc writer supplies patches that the Code writer applies (`A-11`) | `FW-PROG-IMPL-006`, the Doc writer's definition |
 
 ### 5.3 Departures from the sources
 
@@ -1239,47 +1107,84 @@ Ranked by how much of the specification depends on the answer.
 
 ## 6. Deferred to other prompts
 
-Needs found while specifying the workflow that are out of scope here. Each is stated as a requirement on the workflow, not designed.
+Needs found while specifying the workflow that are out of scope here. Draft v2 settled several of them; each entry says where.
 
 ### 6.1 Agent definitions
 
-- Each role needs the capabilities its phases assume: the Product manager searches the board for overlapping items (`FW-REF-PRODUCT-006`); the Designer produces visual or structured representations of states; the Architect reads the system and writes throwaway evaluation code; the Code writer builds, runs the check suite and operates change lines; QA runs a build, drives its interfaces and captures evidence (`FW-REV-QA-101`); the Security analyst analyses dependencies and runs security tests in designated environments (`FW-REV-SEC-101`); the Doc writer edits documentation inside an increment's change line.
-- Review independence (`FW-GEN-008`) needs distinct role instances for authoring and reviewing, and a way to identify an instance in a claim.
+- Each role needs the capabilities its phases assume: the Product manager searches the board for overlapping items (`FW-REF-PRODUCT-006`); the Designer produces visual or structured representations of states; the Architect reads the system, writes throwaway evaluation code on a scratch line (`BC-GEN-001`) and performs the plan review (`FW-REF-PLAN-104`); the Code writer builds, runs the check suite, operates change lines, integrates increments and applies the Doc writer's patches; QA runs a build, drives its interfaces and captures evidence (`FW-REV-QA-101`); the Security analyst analyses dependencies and runs security tests in designated environments (`FW-REV-SEC-101`); the Doc writer writes documentation content as patches for the Code writer to apply.
+- Review independence (`FW-GEN-008`) needs distinct role instances for authoring and reviewing, and a way to identify an instance in a claim. Single-author mode (`FW-CPX-009`) needs one instance to apply several roles' rules, one sub-phase at a time.
 - Each role needs a context-loading rule implementing `FW-RES-005`, and a Handoff discipline implementing `FW-RES-002` to `FW-RES-004`.
-- Each role needs the Question rules of §4.2 turned into behaviour: when to ask, how to route, the priority of answering (`FW-QST-006`).
-- Each role needs stop conditions consistent with `FW-GEN-009` and `P-REWORK-LIMIT`.
-- The model and effort of each role must be derived from the complexity class exposed by `FW-CPX-008`.
-- The responsibility matrix must give exactly one accountable role per phase ID, matching the owners in §3.
-- The Harness role's mechanical duties (§1.3) need an owner in the implementation: an orchestrating agent or plain automation.
-- How corrections by humans and reviewers improve role definitions over time ("a way to describe agents role and improve them").
+- Each role needs the Question rules of [board-core.md §4](board-core.md#4-questions-and-escalation) turned into behaviour: when to ask, how to route, the priority of answering (`FW-QST-006`, `BC-SCH-002`), and the release of a claim when pre-empted (`BC-SCH-003`).
+- Each role needs stop conditions consistent with `FW-GEN-009`, `P-REWORK-LIMIT`, `P-ATTEMPT-LIMIT` and `P-COST-CEILING`.
+- The model and effort of each role must be derived from the complexity class exposed by `FW-CPX-008`, and from `FW-CPX-011` for a security-sensitive item.
+- The responsibility matrix must give exactly one accountable role per phase ID and period, matching the owners in §3 (`FW-GEN-012`).
+- Settled in Draft v2: the Harness role's mechanical duties are plain automation ([board-core.md §9](board-core.md#9-harness-enforcement)); corrections improve role definitions through Lesson entries, the retro job and an approved rule change ([board-core.md §11](board-core.md#11-project-context-and-learning-loop)).
 
 ### 6.2 Research and bug workflows
 
-- A defect found independently of an increment (`FW-REV-CODE-102`, `FW-REV-QA-103`) and a defect kept after a failed post-release verification (`D-ROLLBACK`) become new items: the bug workflow must define their type, intake and hand-off.
-- A question that technical refinement cannot answer with throwaway evaluation code (`FW-REF-TECH-102`) may need a research item; the hand-off, and how the feature item waits (`blocked`, or `LB-02`b), must be defined.
-- A research outcome that becomes one or more feature items must produce an intake-complete `ART-BRIEF` (§2.4).
-- A bug whose fix is feature-sized must enter this workflow at `FW-TODO` or `FW-INPUT`; which one, and what it carries, is for that prompt.
-- Follow-up items created by `FW-REL-005` need a type (feature, bug or research) chosen at creation.
-- The boundary between a class S feature and a bug fix needs a rule.
+Settled in Draft v2:
+
+- A defect found independently of an increment (`FW-REV-CODE-102`, `FW-REV-SEC-104`, `FW-REV-QA-103`), a defect kept after a failed post-release verification (`D-ROLLBACK`) and a follow-up that is a defect (`FW-REL-005`) become bug items through `HO-01` to `HO-03`, defined in the bug workflow; the type is selected by `BW-GEN-004`.
+- A question that technical refinement cannot answer with throwaway evaluation code opens a research item (`HO-09`); the feature waits in In Refinement with `blocked` (`BC-TYP-005`), and `LB-02` (b) is withdrawn.
+- A research outcome that becomes feature items produces an intake-complete `ART-BRIEF` (`HO-06`).
+- A feature-sized bug fix enters this workflow through `HO-04` (bug workflow `BW-CPX-003`).
+- Follow-up items get their type at creation (`BW-GEN-004`).
+
+Open: the boundary between a class XS or S feature and a bug fix rests on the defect test (`BW-GEN-002`); it is to be checked on the first real items (paper prototype, `HI-11`).
 
 ### 6.3 Tooling and existing solutions
 
-- Storage and versioning of artifacts: `FW-ART-001` to `FW-ART-006` need versions, statuses, retrievable history and an index.
-- The board must represent increments with their own status and labels (`FW-GEN-005`) and derive the item's column.
-- The label set of §4.6, including namespaces and the invariants of `FW-LBL-003`.
-- An append-only journal with typed entries (`ART-JOURNAL`).
-- A channel to send requests and reminders to humans and to record their responses verbatim (`FW-HUM-003`, `FW-HUM-005`, `FW-RES-008`), and a working-day calendar for the response windows.
-- The mapping of trunk, integration line, change line, revision and change set to the version-control and review tooling, including protection of the trunk (`FW-REL-101`, `FW-REL-104`).
+- Storage and versioning of artifacts: `FW-ART-001` to `FW-ART-006` need versions, statuses, retrievable history and an index; ownership per section or field (`FW-ART-004`) needs enforcement.
+- The board must represent increments with their own status and labels (`FW-GEN-005`), derive the item's column, show the item type as a card field (`BC-TYP-001`), and derive every label (`BC-ENF-002`).
+- An append-only journal with the five typed entries of [board-core.md §3.3](board-core.md#33-art-journal-item-journal).
+- A channel for the human inbox, the daily digest and immediate alerts ([board-core.md §7.2](board-core.md#72-human-inbox)) that records responses verbatim (`FW-RES-008`), and a working-day calendar for the response windows.
+- The mapping of trunk, integration line, change line, scratch line, revision and change set to the version-control and review tooling, including protection of the trunk and of scratch lines (`FW-REL-101`, `FW-REL-104`, `BC-GEN-001`).
 - A shared verification environment and environments designated for QA and security testing.
 - Claims with at most one holder (`FW-PROG-103`, `FW-RES-007`).
 
 ### 6.4 PRD and harness implementation
 
-- The setup script must establish the Project Context: check suite, standing checks, release procedure, design patterns, priority scale, and the parameters of §4.9.
-- The harness must enforce `FW-GEN-001` (reject invalid transitions), `FW-GEN-005` (derive columns), `FW-LBL-003` (label invariants) and `FW-HUM-005` (stale labels, reminders).
-- Scheduling: what triggers a role to pick up a phase, and how capacity is limited (pick-up rate in `FW-INPUT`; work-in-progress limits, `OQ-11`).
-- Registration and execution of extension steps (§4.8) and of standing checks.
-- Authorisation: which humans may act as human owner or delegate (`FW-HUM-007`).
-- An audit view over `ART-JOURNAL` and metrics over the workflow (lead time per column, rework rounds, waivers).
+- The setup script must establish the Project Context, with the entries of `BC-LRN-005` and the parameters of §4.9 and [board-core.md §12](board-core.md#12-shared-project-parameters).
+- The harness must enforce what [board-core.md §9](board-core.md#9-harness-enforcement) lists, including `FW-GEN-001`, `FW-GEN-005`, `FW-LBL-003` and `FW-HUM-005`.
+- Scheduling, ordering, Question routing and pre-emption are specified in [board-core.md §8](board-core.md#8-scheduling); no work-in-progress limit is used (`OQ-11`).
+- Registration and execution of extension steps (§4.8), with the item types each applies to (`FW-EXT-001`), and of standing checks.
+- Authorisation: which humans may act as human owner or delegate (`FW-HUM-007`), and `P-DEFAULT-OWNER`.
+- Harness versioning, metrics and the evaluation set are specified in [board-core.md §10](board-core.md#10-versioning-metrics-and-evaluation) (`BC-VER-001` to `BC-VER-004`).
+- The role cards that agents read at run time are generated from this specification (`HI-01`).
 - Multi-project operation: one board per project or a shared one.
 
+---
+
+## 7. Changes in Draft v2
+
+Decisions of 2026-12-03 ([feedback-and-suggestions.md](../../feedback-and-suggestions.md)) applied in this document. Requirement IDs are unchanged; removed ones are marked *withdrawn*.
+
+| Decision ID | What changed | Where |
+|---|---|---|
+| `FWF-02`, `HI-09` | The rules every item type shares moved to [board-core.md](board-core.md); headings kept with a pointer, IDs unchanged | §1.6, §2.1, §2.3, §2.5, §2.16, §4.2, §4.5, §4.6, §4.7.3, §4.9 |
+| `AGQ-01` | The Architect's decisions after `G-PLAN` on deviations and on skipped or weakened tests are valid only when no criterion, no other increment and no security-sensitive surface is affected; every such Decision is listed in `ART-ACCEPT` and the `G-RELEASE` Request | `FW-GEN-013`, `FW-PROG-IMPL-007`, `FW-PROG-TEST-004`, `FW-PROG-TEST-103`, §2.15, §3.5.4, §3.6, §4.7.1 |
+| `AGQ-02`, `FB-01` | The Doc writer supplies documentation patches; the Code writer applies them | §1.3, §3.4, §3.4.1, `A-11`, `OQ-12`, §6.1 |
+| `FB-02` | The Code writer is accountable for integrating increments | §1.3, §3.5, `FW-GEN-012` |
+| `FB-03` | One accountable role per sub-phase and per period of a column | PR-5, `FW-GEN-012`, §3.3, §3.5 |
+| `FB-04` | Field ownership: Verifiability of `ART-CRITERIA` written by QA; Scope conformance of `ART-ACCEPT` written by the Product manager | §2.1, §2.2, §2.8, §2.15 |
+| `FB-06` | The requester of `D-DISPUTE` at the rework limit is named | `FW-GEN-009`, `FW-REV-106`, §4.7.2 |
+| `FB-07`, `FWF-04` | Security review gets the rule for defects that exist independently of the increment, a path to `D-EXPEDITE` for a vulnerability on the trunk, and the immediate alert for an exposed secret; defect items cite hand-offs `HO-01` to `HO-03` and type selection `BW-GEN-004` | `FW-REV-SEC-104`, `FW-REV-SEC-105`, `FW-REV-CODE-102`, `FW-REV-QA-103`, `FW-TODO-103`, `FW-REL-005`, §3.7, `D-ROLLBACK`, `A-21` |
+| `FB-09` | The Harness executes the activities of Done | §1.3, §3.8 |
+| `FB-10`, `AGQ-09` | Optional Assessment section in `ART-REVIEW`, quoted in the `G-INTEGRATE` Request | §2.14, §3.5, §4.7.1 |
+| `FB-11` | Throwaway evaluation code lives on a scratch line | `FW-REF-TECH-102`, §3.3.4, `A-25` |
+| `FB-12` | `LB-11` bounded by `P-ATTEMPT-LIMIT` | §1.5, §3.4.2, `FW-GEN-009` |
+| `FB-13`, `AGQ-06` | Plan review by an independent Architect instance before `G-PLAN`: required for L, optional for M; review kind `plan` | `FW-REF-PLAN-104`, `FW-REF-008`, §1.6, §2.2, §2.14, §3.3, `FW-CPX-004`, §4.7.1, §4.8 |
+| `FWF-01` | Transitions, gates and decision points are complete for feature items only | `FW-GEN-001`, §4.7.1, §4.7.2 |
+| `FWF-05` | Default human owner of an item created by an agent | `FW-TODO-002` |
+| `FWF-06` | `LB-02` (b) withdrawn; a feature waiting for a research item stays in In Refinement with `blocked` | §1.5, `FW-REF-TECH-102`, §6.2 |
+| `FWF-07`, `OQ-33` | Pick-up from Input follows one ordering across item types | `FW-INPUT-002`, §3.2, `OQ-11` |
+| `FWF-08` | A role may request `G-INTAKE` | §3.1, §4.7.1 |
+| `FWF-09` | Triggers L6 and S4 withdrawn; security scrutiny set independently of the class | `FW-CPX-001`, `FW-CPX-004`, `FW-CPX-011`, `FW-REV-SEC-005`, `A-16` |
+| `FWF-10` | Extension steps declare the item types they apply to; the hooks state which workflows reuse them | `FW-EXT-001`, §4.8 |
+| `FWF-11` | `ART-REVIEW` kinds per workflow; owner of `ART-PLAN` and `ART-TRACE` stated per item type | §2.10, §2.11, §2.14 |
+| `FWF-13`, `FWF-14` | Item type is a card field; verification method `observation` (in the board core) | §1.6, §2.3 |
+| `HI-02` | Labels are derived by the harness; the phases' Labels fields describe the effect of their records | §1.3, §3 (introduction), §4.6 |
+| `HI-04` | Single-author mode for classes XS and S; class XS with `G-PLAN` merged into `G-RELEASE` | §0, §1.4, §1.6, `FW-CPX-001`, `FW-CPX-002`, `FW-CPX-004` to `FW-CPX-010`, §3.3, §3.5.4, §3.6, §4.7.1, §4.9 (`P-XS-SIZE`), `A-03`, `A-16`, `A-17`, `OQ-06` |
+| `HI-05` | `D-TRUNK` and `D-CLEANUP` folded into the `G-RELEASE` Request when nothing changes in between | §3.6, §3.7, §4.7.2 |
+| `AGQ-08` | Thresholds kept as parameters until there is data | `OQ-06` |
+| `OQ-11`, `OQ-12` | Settled | §5.2 |
