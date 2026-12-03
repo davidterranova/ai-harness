@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Draft v1, 2026-12-03 |
+| **Status** | Draft v2, 2026-12-03: deployment on k3s, pilot project choice and risk measures added (§2, §6, §9) |
 | **Owner** | The harness owner: sole user, sole maintainer |
 | **Specifications** | [board-core.md](workflows/board-core.md), [feature-workflow.md](workflows/feature-workflow.md), [bug-workflow.md](workflows/bug-workflow.md), [research-workflow.md](workflows/research-workflow.md), [docs/agents/](agents/README.md), all Draft v2 |
 | **Decisions** | [feedback-and-suggestions.md](../feedback-and-suggestions.md) (Decision Record); tooling: [existing-solutions.md](tooling/existing-solutions.md) §1 |
@@ -64,7 +64,10 @@ One person: the owner, who is at the same time the human owner of every item, th
 | `PRD-D-09` | **Human minutes** are approximated by response latency plus a one-click size estimate (`<2 min`, `2–10 min`, `>10 min`) attached to each Slack response | Actual minutes are not measurable | existing-solutions `UQ-07` |
 | `PRD-D-10` | **Secret scanning** runs twice: a required CI check on every push (candidate: gitleaks, to be confirmed in M1) and a PreToolUse hook in sessions that blocks commits containing a detected secret | `BC-INB-005`, `HI-02`; the forge-side scanner was not assessed | existing-solutions `UQ-10` |
 | `PRD-D-11` | **The implementation lives in this repository**, next to the specifications, as a Go module | Specification changes and code changes are reviewed together; role cards are generated from files in the same tree (`HI-01`) | §5 |
-| `PRD-D-12` | **The harness tracks its own development** once M4 is done: the remaining milestones become items on its own board | The best test of the harness is to use it; it is also how this PRD's progress is tracked after M4 (§7.2) | brainstorming ("track progress") |
+| `PRD-D-12` | **The harness tracks its own development** once M4 is done: the remaining milestones become items on its own board. Agents *implement* harness changes only from M6, after the pilot succeeded, under the safeguards of `PRD-D-15` | Tracking is low risk and shows the board in daily use; letting agents change the rules they run under is not, until the harness has proved itself on another project | brainstorming ("track progress"); §9 |
+| `PRD-D-13` | **The harness runs in a dedicated namespace (`ai-harness`) of the existing k3s server.** Gitea, the harness service and the Actions runner are Deployments with persistent volumes; each agent session is a Kubernetes Job (one pod per claim) | Always on, unlike a laptop; one place to back up; the cluster already exists. Answers `PRD-Q-03` | owner, 2026-12-03 |
+| `PRD-D-14` | **The first pilot project is not the harness.** M0 and M5 use a small, real, low-stakes project with its own CI (candidate: the owner's Homebridge plugin). The harness becomes the second project, in M6 | Self-reference: agents would edit the workflow files, cards and hooks that govern them (agents never edit their own rules, `AG-COMMON-410`); a harness defect could block its own fix; pilot measures would mix harness defects with item difficulty | owner question, 2026-12-03 |
+| `PRD-D-15` | **Safeguards when the harness manages itself:** (a) the running harness is a released tag, never the revision being changed; (b) `workflows/`, `docs/agents/`, `docs/workflows/`, `cards/`, `cmd/hooks/` and `deploy/` are Gitea protected file patterns: agents propose changes, only the owner merges them; (c) deploying a new harness version is a human step, never triggered by an agent or by a merge; (d) break-glass: the owner can always change the harness repository directly, outside the harness | Keeps "agents never edit their own rules" true by permission (`HI-02`), and keeps a way out when the harness is broken | `BC-LRN-004`, `BC-ENF-001` |
 
 ---
 
@@ -76,7 +79,7 @@ One person: the owner, who is at the same time the human owner of every item, th
 flowchart LR
     O["Owner"]
 
-    subgraph HOST["Owner's machine or home server"]
+    subgraph HOST["k3s namespace ai-harness"]
         direction TB
         subgraph SVC["Harness service (Go, one binary)"]
             direction TB
@@ -84,12 +87,12 @@ flowchart LR
             ST["Store<br/>items · journal · artifacts · metrics<br/>(SQLite)"]
             MCP["Harness MCP server<br/>(only agent write path)"]
             SCH["Scheduler<br/>ordering · routing · pre-emption · periodic jobs"]
-            RUN["Session runner<br/>worktree per claim · claude -p"]
+            RUN["Session runner<br/>one Job per claim · claude -p"]
             PRJ["Projection + reconciler"]
             INB["Inbox<br/>Requests · reminders · digest"]
             CRD["Role card generator"]
         end
-        CC["Claude Code sessions<br/>managed settings · hooks · sandbox"]
+        CC["Session pods (one Job per claim)<br/>Claude Code · managed settings · hooks"]
         GT["Gitea<br/>repos · protection · board · Actions"]
     end
 
@@ -118,7 +121,7 @@ flowchart LR
 | **Store** | `ART-ITEM`, `ART-JOURNAL` (five entry types), versioned artifacts with section ownership, metrics tables | Built |
 | **Harness MCP server** | The tools agents call: read item state, claim, release, append journal entries, write an artifact section, raise a Question or a Request, report attempts and stops | Built |
 | **Scheduler** | Orders waiting work (`BC-SCH-001`), routes Questions (`BC-SCH-002`), signals pre-emption (`BC-SCH-003`), runs periodic jobs | Built |
-| **Session runner** | Creates a worktree per claim, starts `claude -p` with the role card, managed settings and budget, captures the stream-JSON result and cost, cleans up | Built |
+| **Session runner** | Starts one Kubernetes Job per claim: a session pod that clones the project, checks out the claimed line, runs `claude -p` with the role card, managed settings and budget; captures the stream-JSON result and cost; deletes the Job | Built |
 | **Claude Code** | The agent runtime: tools, subagents, hooks, sandbox, managed settings, cost reporting | Bought (configured) |
 | **Hooks** | PreToolUse and other hook binaries: deny trunk pushes and force-pushes, block secrets, defer tool use when a claim is pre-empted | Built (small) |
 | **Projection and reconciler** | Writes derived labels, issues and columns to Gitea; reverts manual changes and records them as journal entries | Built |
@@ -164,19 +167,21 @@ Each requirement cites what it implements. "Spec" IDs are in the specifications;
 | `PRD-MCP-04` | `ask` (Question) and `request` (Request) validate completeness before accepting the entry: a Question has options, a recommendation and a blocking flag; a Request has every field of `FW-HUM-003` | `FW-QST-002`, `FW-HUM-003` |
 | `PRD-MCP-05` | `transition` is a request to the interpreter; the MCP server never moves an item itself | `PRD-WF-03` |
 | `PRD-MCP-06` | `report_attempt` and `report_stop` record attempts and stop conditions; reaching `P-ATTEMPT-LIMIT` or `P-COST-CEILING` makes the server answer every further write with "stop and write your Handoff" | `BC-GEN-002`, `AG-COMMON-501`, `AG-COMMON-512` |
+| `PRD-MCP-08` | Each session gets its own MCP token, bound to its role, instance and claim, and valid only while the claim lasts. Every tool call is checked against that identity, so a session cannot act as another role or on another claim | `FW-GEN-008`, `BC-ENF-003` |
 | `PRD-MCP-07` | Read tools return the four sources an instance needs to resume (`FW-RES-005`): the item record, the latest Handoff and open Questions, artifacts at their indexed versions, and the Project Context location | `FW-RES-005` |
 
 ### 4.4 Session runner and isolation (`RUN`)
 
 | ID | Requirement | Implements |
 |---|---|---|
-| `PRD-RUN-01` | Every claim runs in its own git worktree of the project, on the change line or scratch line the claim names | `FW-RES-004`, `BC-GEN-001` |
+| `PRD-RUN-01` | Every claim runs in its own session pod with a fresh clone of the project, on the change line or scratch line the claim names; nothing is shared between session pods except Gitea and the harness MCP server | `FW-RES-004`, `BC-GEN-001` |
 | `PRD-RUN-02` | The runner starts `claude -p` with: the generated role card for the role and phase, the model and effort from the tier table and the class column, the managed settings, the harness MCP server, and a budget (`--max-budget-usd`) derived from `P-COST-CEILING` | `AG-COMMON-801`–`806`, `HI-01` |
 | `PRD-RUN-03` | The runner captures the stream-JSON result: cost, turns, outcome. It records them in the metrics tables and checks that the session ended with a Handoff; a session that ended without one is recorded as a defect and the claim is released by the harness with a Decision | `FW-RES-007`, `BC-VER-003` |
 | `PRD-RUN-04` | Each role pushes to Gitea with its own bot account, which branch protection denies on the trunk, on integration lines (except through the integration step) and for force-push | `BC-ENF-003`, `AG-COMMON-405`–`408` |
 | `PRD-RUN-05` | Managed settings deny editing hooks and settings, disable bypass mode, and enable the sandbox with no read access to secret paths | `BC-ENF-003`, existing-solutions §5.1 |
 | `PRD-RUN-06` | Single-author mode: for XS and S items the runner MAY give one session every authoring sub-phase; reviews always run in sessions started for a different instance | `FW-CPX-009`, `FW-GEN-008`, `AG-COMMON-007` |
-| `PRD-RUN-07` | Worktrees, temporary branches and session data are removed when the claim ends, except scratch lines, which are kept until the item is in Done | `FW-REL`, clean-up checklist |
+| `PRD-RUN-07` | Session Jobs, temporary branches and session data are removed when the claim ends, except scratch lines, which are kept until the item is in Done | `FW-REL`, clean-up checklist |
+| `PRD-RUN-08` | The session image pins the Claude Code version and holds the project's toolchain; the Project Context names the image per project. The runner calls the CLI behind one interface, so a CLI change touches one package | §9 |
 
 ### 4.5 Enforcement hooks (`HK`)
 
@@ -193,7 +198,8 @@ Each requirement cites what it implements. "Spec" IDs are in the specifications;
 |---|---|---|
 | `PRD-SCH-01` | The scheduler orders every waiting claim across item types: `expedited` first, then priority, then age; no reserved share | `BC-SCH-001` |
 | `PRD-SCH-02` | Each Question is routed to exactly one instance of the addressed role; open Questions addressed to a role are served before new work for that role | `BC-SCH-002`, `FW-QST-006` |
-| `PRD-SCH-03` | The scheduler limits concurrent sessions by a configurable maximum (default 2), so cost and the owner's review load stay bounded | `G3`, `G4` |
+| `PRD-SCH-03` | The scheduler limits concurrent sessions by a configurable maximum (default 1 until the pilot is done, then 2), so cost and the owner's review load stay bounded | `G3`, `G4` |
+| `PRD-SCH-05` | A daily spend cap: when the day's recorded cost reaches it, the scheduler starts no new session, lets running ones finish at their budget, and alerts the owner. The owner can also pause all scheduling with one command (kill switch) | `G4`, §9 |
 | `PRD-SCH-04` | Periodic jobs, idempotent and restart-safe: reminders and `stale` per response window and working-day calendar; the daily digest; observation windows of fixed bugs; the lessons retro; the reconciler; the SQLite backup | `FW-HUM-005`, `BC-INB-001`, `BW-VER-006`, `BC-LRN-003` |
 
 ### 4.7 Board projection (`BRD`)
@@ -265,7 +271,7 @@ The Go module lives in this repository (`PRD-D-11`). The layout follows the owne
 │   ├── inbox/               Slack and CLI inbox
 │   └── cards/               role card generator
 ├── cards/                   generated role cards (CI output, never edited)
-└── deploy/                  Gitea, runner and service configuration
+└── deploy/                  Kubernetes manifests for the ai-harness namespace (Gitea, runner, service, NetworkPolicies, backups)
 ```
 
 ---
@@ -274,12 +280,14 @@ The Go module lives in this repository (`PRD-D-11`). The layout follows the owne
 
 | ID | Requirement |
 |---|---|
-| `PRD-NF-01` | **Footprint.** The harness runs as two long-lived processes (Gitea, the harness service) plus an Actions runner, on the owner's machine or a small home server; SQLite file storage; no queue, object store or JVM |
+| `PRD-NF-01` | **Footprint.** The `ai-harness` namespace runs three Deployments (Gitea, the harness service, the Actions runner), each a single replica with a `Recreate` strategy (SQLite has one writer), plus short-lived session Jobs; no queue, object store or JVM |
 | `PRD-NF-02` | **Restart safety.** Every state change is a database transaction; periodic jobs are idempotent; a restart mid-session loses at most the running session, whose claim the harness releases with a Decision |
-| `PRD-NF-03` | **Backups.** The SQLite file and the Gitea data are backed up daily; a restore is tested once in M4 |
+| `PRD-NF-03` | **Backups.** The SQLite file and the Gitea data are backed up daily to storage outside the k3s node (a node disk failure must not lose them); the GitHub mirror is a second copy of the repositories but not of the store; a restore is tested once in M4 |
 | `PRD-NF-04` | **Security.** Secrets never reach a session in clear: bot tokens are injected by the runner, the sandbox denies reading secret paths, and the secret checks of `PRD-D-10` run on every push |
 | `PRD-NF-05` | **Upgrades.** Upgrading Gitea, Claude Code or the harness is one documented procedure each, under 15 minutes; the Claude Code version used by sessions is pinned and upgraded deliberately |
 | `PRD-NF-06` | **Testability.** The interpreter, store and MCP tools have unit tests; the runner has an integration test with a stub `claude` binary; each workflow file has a test that walks every transition |
+| `PRD-NF-08` | **Namespace isolation.** Session pods: no service-account token mounted, non-root, read-only root filesystem except the workspace, CPU and memory limits, and a NetworkPolicy whose egress allows only Gitea, the harness MCP server, the Anthropic API and the package registries the Project Context lists. The harness service has a Role limited to creating and deleting Jobs in its namespace. The Actions runner runs rootless if possible; if it needs a privileged Docker-in-Docker sidecar, it gets its own node selector and no access to the harness secrets |
+| `PRD-NF-09` | **Deployment.** The namespace is declared as manifests in `deploy/` and applied the way the cluster is already managed (GitOps if it is); deploying a new harness version is a human step (`PRD-D-15`) |
 | `PRD-NF-07` | **Cost visibility.** The cost of every session is recorded before its result is used; the digest shows daily and per-item cost |
 
 ---
@@ -293,14 +301,16 @@ Estimates are working days for one person, from existing-solutions §5.1 plus th
 | ID | Milestone | Scope | Exit criteria | Estimate |
 |---|---|---|---|---|
 | `M0` | **Paper prototype** (`HI-11`) | Run one real class S feature and one real bug through Draft v2 by hand: the owner plays the harness and launches each agent session with the current role files | Every friction point recorded; a Draft v3 change log for the specifications; the two items kept as the first reference items | 2–3 |
-| `M1` | **Forge and runtime foundations** | Gitea installed; the pilot project migrated with the push mirror to GitHub; protections, bot accounts, required checks (including the secret scanner); Claude Code managed settings and sandbox; hook binaries `PRD-HK-01`, `PRD-HK-02` | An agent session started by hand cannot push to the trunk, force-push, or commit a test secret; the mirror updates GitHub within one minute | 3 |
-| `M2` | **Core: workflow, store, MCP** | YAML format and validator; `feature.yaml`; interpreter; store with journal and artifacts; MCP tools `PRD-MCP-01`–`07` | The feature workflow test walks every transition; an agent session driven by hand claims, writes a section, raises a Question and exits with a Handoff only through MCP | 12 |
-| `M3` | **Runner and role cards** | Worktree per claim, `claude -p` sessions, cost capture, budget; card generator from the current specifications; single-author mode | The harness runs a class XS item from Input to Ready for Release without manual session launches | 6 |
+| `M1` | **Forge and runtime foundations** | `ai-harness` namespace with NetworkPolicies and off-node backups; Gitea and the Actions runner in it; the pilot project migrated with the push mirror to GitHub; protections, bot accounts, required checks (including the secret scanner); the session image with pinned Claude Code, managed settings and sandbox; hook binaries `PRD-HK-01`, `PRD-HK-02` | A session pod started by hand cannot push to the trunk, force-push, commit a test secret, or reach a host outside its egress list; the mirror updates GitHub within one minute | 4 |
+| `M2` | **Core: workflow, store, MCP** | YAML format and validator; `feature.yaml`, **XS path first, then the full feature workflow**; interpreter; store with journal and artifacts; MCP tools `PRD-MCP-01`–`08` | The feature workflow test walks every transition; an agent session driven by hand claims, writes a section, raises a Question and exits with a Handoff only through MCP | 12 |
+| `M3` | **Runner and role cards** | Session Jobs, `claude -p` sessions, cost capture, budget, daily spend cap and kill switch; card generator from the current specifications; single-author mode. **Credentials decided (`PRD-Q-01`) before the first unattended session** | The harness runs a class XS item from Input to Ready for Release without manual session launches | 6 |
 | `M4` | **Inbox, scheduler, projection** | Slack inbox and CLI; reminders, `stale`, digest; scheduler ordering and routing; Gitea projection and reconciler; backups | Every gate of the XS item is answered from Slack; a manual board edit is reverted and recorded; a restore from backup works. From here, the remaining milestones are tracked as items on the harness's own board (`PRD-D-12`) | 6 |
 | `M5` | **Pilot** | `bug.yaml`; one real class S feature and one real bug end to end on the pilot project | `G1` met; the success measures of §8 recorded; the two items added to the evaluation set | 3–5 |
-| `M6` | **Learning loop and completeness** | Retro job and rule-change PRs with replay; `research.yaml`; expedited path; observation windows; pre-emption hook `PRD-HK-03`; setup command `PRD-SET-01`–`03` for a second project | A lesson seen twice produces a rule-change PR with a replay result; a research item runs to `G-OUTCOME`; a second project is set up with one command | 8–10 |
+| `M6` | **Learning loop and completeness** | Retro job and rule-change PRs with replay; `research.yaml`; expedited path; observation windows; pre-emption hook `PRD-HK-03`; setup command `PRD-SET-01`–`03`, used to bring **the harness itself** in as the second project under the safeguards of `PRD-D-15` | A lesson seen twice produces a rule-change PR with a replay result; a research item runs to `G-OUTCOME`; the harness repository is set up with one command, and an agent's change to a protected path cannot be merged by an agent | 8–10 |
 
-Total to the pilot (M0–M5): about 32 to 35 days; to M6: about 40 to 45 days.
+Total to the pilot (M0–M5): about 33 to 36 days; to M6: about 41 to 46 days.
+
+**Checkpoint rule.** At the end of each milestone, compare actual and estimated days. Above 1.5 times the estimate, stop and re-plan the remaining milestones (cut scope, or change approach) before starting the next one, and record the decision in §7.2.
 
 ### 7.2 Progress
 
@@ -339,16 +349,25 @@ Recorded for the two pilot items in M5, then for every item (`BC-VER-003`). The 
 
 ---
 
-## 9. Risks
+## 9. Risks and measures
 
-| Risk | Effect | Mitigation |
-|---|---|---|
-| Claude Code CLI flags and hook semantics change often (existing-solutions §5.1) | Sessions or hooks break after an upgrade | Pin the version (`PRD-NF-05`); the runner integration test runs against the pinned version; upgrade deliberately |
-| Unattended sessions on a subscription login turn out not to be allowed (`PRD-D-07`) | Cost per item rises to API pricing | Credentials are configurable; decide before M5; the concurrency limit (`PRD-SCH-03`) bounds spend |
-| The harness service grows faster than one person can maintain | The learning goal becomes a maintenance burden | Workflows as data keep rules out of code; every component has a test; scope cut list in §1.4 |
-| The specifications are wrong in ways only real items reveal | Rework of code built on them | M0 before M2; the workflow files, not the code, carry the rules (`PRD-D-08`) |
-| The Gitea board is not usable enough for following items | The owner stops looking at the board | The inbox and digest carry the decisions; Stack B or a read-only harness view stays an option (existing-solutions §6.2) |
-| Secret scanning misses a secret | A secret reaches a mirror on GitHub | Two layers (hook and required check); GitHub mirror repositories private by default |
+Each measure names where it is applied. "Detect" says how we would notice the risk happening.
+
+| Risk | Effect | Measures | Detect |
+|---|---|---|---|
+| **The specifications are wrong** in ways only real items reveal | Code built on wrong rules | Paper prototype first (`M0`); rules live in workflow files, not code (`PRD-D-08`), so a change is a file edit; `M2` builds the XS path before the full workflow | Draft v3 change log after `M0`; rework rounds in `M5` |
+| **Scope grows faster than one person can build and maintain** | The learning project becomes a burden and stalls | Thin end-to-end slice first (XS path in `M2`, run end to end in `M3`); non-goals of §1.4; checkpoint rule of §7.1; every component tested (`PRD-NF-06`) | Actual versus estimated days per milestone (§7.2) |
+| **Claude Code CLI changes** (flags, hook semantics, output format) | Sessions or hooks break after an upgrade | Version pinned in the session image (`PRD-RUN-08`); CLI behind one runner interface; contract tests with a stub CLI plus a smoke test with the real one before every upgrade (`PRD-NF-05`) | Smoke test fails on the candidate version |
+| **Unattended sessions on a subscription login are not allowed** (`PRD-D-07`) | Cost per item rises to API pricing, or sessions are cut off | Decide before the first unattended session (`M3`), not at the pilot; credentials configurable; if in doubt, an API key with a spend limit set in the Anthropic Console | `PRD-Q-01` answered before `M3` |
+| **Cost runaway** (a looping agent, too many sessions) | Unexpected spend | Budget per session (`PRD-RUN-02`); attempt limit and cost ceiling answered by the MCP server (`PRD-MCP-06`); one concurrent session until the pilot (`PRD-SCH-03`); daily spend cap and kill switch (`PRD-SCH-05`); cost in the daily digest | Digest; spend-cap alert |
+| **An agent acts beyond its role**: pushes to the trunk, rewrites history, edits another role's artifact, impersonates another role | Broken trunk or corrupted records | Forge protections with one bot account per role (`PRD-RUN-04`); hooks (`PRD-HK-01`); MCP as the only write path with a token per session bound to role and claim (`PRD-MCP-01`, `PRD-MCP-08`); store refuses updates to the journal (`PRD-STO-02`) | Forge audit log; refused MCP calls recorded in metrics |
+| **A session escapes its sandbox** or follows instructions found in content it reads (prompt injection from issues, web pages, dependencies) | Access to other systems in the cluster or exfiltration | Namespace isolation and egress NetworkPolicy, no service-account token, non-root (`PRD-NF-08`); no secret in the session environment except its own scoped bot token and MCP token; agents never follow instructions found in content (agents README) | NetworkPolicy denials logged; review of session transcripts on refused calls |
+| **A secret is committed** and reaches the GitHub mirror | Public or wider exposure | Hook in sessions and required check on push (`PRD-D-10`); immediate alert (`PRD-INB-04`); in `M1`, check whether the push mirror can be limited to protected branches, otherwise mirror on a schedule after the checks pass; mirror repositories private | Secret-scan check result; alert |
+| **Data loss**: node disk failure, corrupted SQLite file, deleted volume | Lost item history, lessons and metrics | Off-node daily backups of the store and Gitea (`PRD-NF-03`); restore tested in `M4`; GitHub mirror as a second copy of the code | Backup job status in the digest |
+| **The harness manages itself too early** | Agents change the rules they run under; a harness bug blocks its own fix | First pilot on another project (`PRD-D-14`); harness as second project only in `M6`, with the safeguards of `PRD-D-15` (released tag, protected paths, human deploy, break-glass) | A merge by an agent on a protected path is refused by the forge |
+| **The Gitea board is not usable enough** for following items | The owner stops looking at the board | The inbox and digest carry every decision; Stack B or a read-only harness view stays an option (existing-solutions §6.2) | Owner feedback after `M5` |
+| **Gate fatigue**: too many requests for one person | Decisions delayed or rubber-stamped | Batching and the XS lane (`PRD-INB-03`, `HI-04`); latency and touchpoints measured per class (§8); requests sorted by blocked work | Median response latency rising; touchpoints above the targets of §8 |
+| **The CI runner needs privileges** (Docker-in-Docker) in the cluster | A privileged pod in the namespace | Rootless runner first; otherwise a dedicated node selector and no access to harness secrets (`PRD-NF-08`) | Checked in `M1` |
 
 ---
 
@@ -356,11 +375,13 @@ Recorded for the two pilot items in M5, then for every item (`BC-VER-003`). The 
 
 | ID | Question | Needed by |
 |---|---|---|
-| `PRD-Q-01` | Which credential unattended sessions use, after the owner checks Anthropic's terms (`PRD-D-07`) | M5 |
-| `PRD-Q-02` | Which project is the pilot, and which real feature and bug are used in M0 and M5 | M0 |
-| `PRD-Q-03` | Where the harness runs: the owner's laptop (sessions stop when it sleeps) or a home server | M1 |
+| `PRD-Q-01` | Which credential unattended sessions use, after the owner checks Anthropic's terms (`PRD-D-07`) | M3 |
+| `PRD-Q-02` | Which project is the pilot (not the harness, `PRD-D-14`; candidate: the Homebridge plugin), and which real feature and bug are used in M0 and M5 | M0 |
+| `PRD-Q-03` | ~~Where the harness runs~~ Settled: the `ai-harness` namespace of the k3s server (`PRD-D-13`) | — |
 | `PRD-Q-04` | Artifact storage: database rows or Markdown files under a harness data directory (`PRD-STO-04`) | M2 |
 | `PRD-Q-05` | Secret scanner: gitleaks or another, as a required check and as the hook's detector (`PRD-D-10`) | M1 |
+| `PRD-Q-07` | How the k3s cluster is managed today (GitOps or manual), and where off-node backups go | M1 |
+| `PRD-Q-08` | How the owner reaches Gitea's web UI on the cluster (existing ingress, VPN) | M1 |
 | `PRD-Q-06` | Replay tool for the evaluation set: Promptfoo or a harness replay mode (existing-solutions `UQ-08`) | M6 |
 
 ---
@@ -378,4 +399,4 @@ Recorded for the two pilot items in M5, then for every item (`BC-VER-003`). The 
 | `HI-07` metrics and evaluation set | `PRD-STO-05`, `PRD-RUN-03`, `PRD-LRN-02`, `PRD-LRN-03`, §8 |
 | `HI-08` lessons on the board | `PRD-STO-02`, `PRD-LRN-01` |
 | `HI-11` paper prototype | `M0` |
-| `HI-12` tooling research | `PRD-D-01`, `PRD-D-02`, `PRD-D-03` |
+| `HI-12` tooling research | `PRD-D-01`, `PRD-D-02`, `PRD-D-03`, `PRD-D-13` |
