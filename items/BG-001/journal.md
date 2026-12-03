@@ -75,3 +75,79 @@ Self-verification (`AG-COMMON-601` to `AG-COMMON-604`): the three files were re-
 | Transition | TODO → Input (`BW-TODO-001` to `BW-TODO-003` met) |
 | Related | `RQ-01`; `FT-001` `D-04`, `D-05` |
 
+
+---
+
+## Handoff: `BW-INPUT` exit (pick-up), 2026-12-03
+
+| Field | Value |
+|---|---|
+| Phase | `BW-INPUT` |
+| Role and instance | QA, manual-run session QA-3 |
+| Date | 2026-12-03 |
+| Reason | `exit` |
+| Transition | **Requested, not applied by QA-3:** Input → In Refinement (`BW-INPUT` exit; the harness applies the column and the labels, `BC-ENF-002`, and here the owner plays it). The claim on `BW-REF-REPRO` is recorded in `ART-ITEM` `claims` (`BW-INPUT-003`). No backward transition |
+| Work done | Read the four sources in the order of `AG-COMMON-001`: `ART-ITEM` (type `bug`, harness version Draft v2 `a426821`); the latest Handoff (`BW-TODO-TRIAGE` exit, QA-1) and the open Questions (none in this journal; the open Questions of `FT-001` addressed to QA, `Q-04`, were answered by QA-2 before this session: nothing routed to QA-3, `AG-COMMON-003`); `ART-BUG` version 1 and `D-01`; `PROJECT-CONTEXT.md`. Open Lessons for QA or `all` (`AG-COMMON-701`): none (`LS-01` and `LS-02` of `FT-001` are the Product manager's). Next action was statable from the four sources (`FW-RES-005`). **Intake check (`BW-INPUT-001`), run on `ART-BUG` and `ART-ITEM` as stored:** `BW-TODO-001`: every section of §2.3 except References is complete, checked one by one (Summary; Observed behaviour; Expected behaviour with its source of `BW-GEN-002`; Where observed with environment, revision, exposure, date; Steps or conditions; Evidence with each item given or marked not applicable; Workaround; Reporter and origin; Triage with its eight records). `BW-TODO-002`: `FW-TODO-002` holds (human owner David Terranova, priority `P3` by `D-01`); `FW-TODO-004` not applicable (the item did not arrive through `LB-01` or `LB-02`). Dependency (`BW-INPUT-101`, `FW-INPUT-103`): `ART-ITEM` `links` lists no "depends on"; `FT-001` depends on this item, not the reverse, so no `blocked` |
+| Work remaining | `BW-REF-REPRO` (QA-3, same session), then `BW-REF-RCA` (Code writer) |
+| Location and revision of work in progress | None open at this Handoff. Only `ART-ITEM` and `ART-JOURNAL` were changed in this phase (`FW-INPUT-101`) |
+| Known issues | (1) The harness does not exist, so the move to In Refinement could not be applied before `BW-REF-REPRO` started: the entry criterion "the item is in In Refinement and QA holds the claim" is met in the record by the claim and by this requested transition, not by a column the harness set. (2) `BW-INPUT-001` names `BW-TODO-001` and `BW-TODO-002` only; the dependency check of `FW-TODO-003` reaches this phase through `BW-INPUT-101`, and `ART-BUG` has no dependencies section to check it against (the only place is `ART-ITEM` `links`) |
+| Next action | Owner (harness): apply Input → In Refinement and the labels. QA-3: `BW-REF-REPRO` |
+
+Exit criteria of `BW-INPUT` (checked on [item.md](item.md), [bug.md](bug.md) and this journal as stored):
+
+| ID | Result | Where to check |
+|---|---|---|
+| `BW-INPUT-001` | met: `BW-TODO-001` and `BW-TODO-002` hold at pick-up time (details in Work done) | [bug.md](bug.md) sections Summary to Triage; [item.md](item.md) `priority`, `human owner`; `D-01` |
+| `BW-INPUT-002` | met on the first branch: no other item waits in Input (`items/` holds `BG-001` and `FT-001`; `FT-001` is in In Refinement, so it does not wait in Input) and no item is `expedited`, so this is the next item for QA under `BC-SCH-001`. No human Decision is needed or used. The instruction to QA-3 to take this item came from the owner in the conversation and is not a Decision | `ls items/`; `FT-001` [item.md](../FT-001/item.md) `column` |
+| `BW-INPUT-003` | met: QA-3's claim on `BW-REF-REPRO` is in `claims` | [item.md](item.md) `claims` |
+| `BW-INPUT-101` (constraint) | met: `FW-INPUT-101` to `FW-INPUT-103`: no artifact other than `ART-ITEM` and `ART-JOURNAL` was created or changed in this phase; QA-3 changed no priority; no dependency outside Done | [item.md](item.md), this journal |
+
+---
+
+## Q-01: Where does the regression test of `SC-F-02` live, with no check suite?
+
+| Field | Value |
+|---|---|
+| `id` | `Q-01` |
+| Asking role | QA, manual-run session QA-3 |
+| Addressee | Code writer (`FW-QST-003`: `ART-TEST` and the regression test belong to the Code writer). The Code writer escalates to the human owner if the answer needs a Project Context entry (`FW-QST-003` (c)) |
+| Phase | `BW-REF-REPRO` |
+| Date | 2026-12-03 |
+| Question | `SC-F-02` (mandatory) needs a named automated regression test that fails on `a426821` and passes on the fix revision, and `BW-REG-003` needs it to be part of the project's check suite. The Project Context says "Check suite and standing checks: Not provided (Markdown documents only today)". Which of the two options below do you plan for this fix? |
+| Context | [diagnosis.md](diagnosis.md) Fix criteria, `SC-F-02`; `BW-REG-001` to `BW-REG-005`; [PROJECT-CONTEXT.md](../../PROJECT-CONTEXT.md) "Not yet provided". The defect can be exercised mechanically: procedure P of the Reproduction section is a command whose output shows it, and a script that fails on `a426821` is writable. So `BW-REG-004` (cannot be exercised by an automated test) does not literally apply, yet there is no suite for `BW-REG-003` to name |
+| Options | **1.** Add a minimal repository script as the first standing check and name it in the Fix increment; the owner adds it to the Project Context "Check suite" entry (a Project Context change the owner approves). **2.** Ask the owner for a `D-WAIVER` under `BW-REG-004`, with procedure P (scripted) as the alternative that QA runs on the defect revision and on the fix revision with captured evidence, recorded under "Behaviours not automatically testable" in `ART-TEST` |
+| Recommended answer | Option 1: it follows `BW-REG-001` as written, the script is a few lines, and the missing suite is a Project Context gap to be recorded as friction, not worked around by a waiver. QA does not decide the form of the test (`AG-QA-103`) |
+| `blocking` | no |
+| Provisional assumption | `SC-F-02` stands as written. Until answered, its row stays `pending` and Verifiability is confirmed only for the procedure (not for the suite) |
+| Status | `open` |
+| Routed to | Assigned by the harness (`BC-SCH-002`); under the manual run, the owner picks the Code writer instance for `BW-REF-RCA` |
+| Answer, answered by, answer date | (not answered) |
+
+---
+
+## Handoff: `BW-REF-REPRO` exit, 2026-12-03
+
+| Field | Value |
+|---|---|
+| Phase | `BW-REF-REPRO` |
+| Role and instance | QA, manual-run session QA-3 |
+| Date | 2026-12-03 |
+| Reason | `exit` |
+| Transition | Sub-phase exit inside In Refinement: `BW-REF-REPRO` → `BW-REF-RCA`. No column change, no backward transition. The claim on `BW-REF-REPRO` is released by this entry (`FW-RES-007`) |
+| Work done | Applied `AG-QA-013`. Read `ART-BUG` and executed its steps on the named revision `a426821` (attempt 1, procedure P; attempt 2, the command of `ART-BUG`; attempt 3, an independent phrase search on the working tree): **`reproduced`, 3 of 3**. Tested neighbouring revisions `ec2074d` and `dadaf59`: reproduced; no revision of `docs/prd.md` is free of the defect (the file first exists at `dadaf59`). Captured the output in [evidence/repro-attempts.txt](evidence/repro-attempts.txt). Wrote the Reproduction and Fix criteria sections of [diagnosis.md](diagnosis.md) version 1 (`SC-F-01` to `SC-F-03`, none beyond the mandatory three, with the search that supports it). Wrote `Q-01`. **Independence:** QA-1, another instance of this role, wrote the report sections and the Triage. QA-3 did not author them and reran the observation with its own commands (attempt 3 uses a different search from QA-1's). No rule of the bug workflow requires the reproducing instance to differ from the reporting one (`AG-COMMON-412` bars only giving one's own work a `pass` or `met`); this is recorded for the friction log. **Triage unchanged:** the reproduction shows no scenario failing and no evidence of a higher severity row, so `sev:4` (`D-01`) stands; QA-3 did not append to the occurrence log (a reproduction of the reported pair is not a new occurrence; the rule is silent) and changed nothing in `bug.md`. No root cause, fault location or fix is stated (`BW-REF-RCA`) |
+| Work remaining | `BW-REF-RCA` (Code writer): Root cause, Classification (re-evaluate the provisional class S), and, for class S, Fix approach, Fix increment and Verification plan; answer `Q-01`. QA, later: `SC-F-01` to `SC-F-03` Evidence and Status; `BW-REV`; `BW-REL-VERIFY` |
+| Location and revision of work in progress | Working tree of `feat/FT-001-m0-paper-prototype` (HEAD `6097d1d` at the end of the session; another session commits on it). New, uncommitted (QA does not commit in this run): `items/BG-001/diagnosis.md`, `items/BG-001/evidence/repro-attempts.txt`; edited: `items/BG-001/item.md`, `items/BG-001/journal.md`. No scratch line, no instrumentation, no process or environment started (`BW-REF-102`, `AG-COMMON-302`; the uncommitted state is the run's rule) |
+| Known issues | (1) `ART-DIAGNOSIS` is `draft`: it is complete only for QA's two sections. (2) `SC-F-02` cannot be fully confirmed before `Q-01` is answered. (3) In Fix criteria the Verifiability field is written by QA, and QA wrote the criteria too: there is no second role to confirm, unlike `ART-CRITERIA` (Product manager writes, QA confirms). `AG-COMMON-412` and `AG-QA-001` pull against §2.4 here; QA-3 followed §2.4 and recorded the procedure in each cell so a reader can check it. (4) The "Increments and Verified at" column is owned by the Architect, who has no role in a class S item; `INC-01` for class S is stated in §2.4 but nobody is named to write it. Left `pending`. (5) `BW-REF-REPRO` lists `SC-F-01` and `SC-F-02` as the mandatory outputs and `BW-REF-REPRO-004` asks for "none beyond the mandatory three"; QA-3 also wrote `SC-F-03` (named mandatory in §2.4, writable without the Root cause). (6) The evidence capture file has no entry in the artifact catalogue; it sits in `evidence/` and is indexed in `ART-ITEM`. (7) Not verified: that a Code writer instance can start `BW-REF-RCA` from this entry and `diagnosis.md` alone (`FW-RES-005`) |
+| Next action | Code writer: claim `BW-REF-RCA`, process `Q-01`, write Root cause and Classification. The Code writer needs no build: the object is a Markdown file, and procedure P runs on any revision |
+
+Exit criteria of `BW-REF-REPRO` (checked on [diagnosis.md](diagnosis.md) as stored):
+
+| ID | Result | Where to check |
+|---|---|---|
+| `BW-REF-REPRO-001` | met: the Reproduction section holds the outcome (`reproduced`), environment and revision, preconditions, numbered steps, observed result, expected result, reproducibility "3 of 3", revisions tested with the last free revision ("none", reason given), and the evidence location | [diagnosis.md](diagnosis.md) Reproduction |
+| `BW-REF-REPRO-002` | met: QA-3 executed the procedure on `a426821`; n = 3 (at least 1), m = 3 (at least 2); the output of the occurrence is captured | [diagnosis.md](diagnosis.md) Attempts; [evidence/repro-attempts.txt](evidence/repro-attempts.txt) |
+| `BW-REF-REPRO-003` | not applicable: the outcome is `reproduced` | [diagnosis.md](diagnosis.md) Reproduction, Outcome |
+| `BW-REF-REPRO-004` | met: `SC-F-01` and `SC-F-02` hold every criterion field; `SC-F-03` added; "none beyond the mandatory three" with its search. Caveat: `SC-F-02` Verifiability is for the procedure only until `Q-01` is answered (non-blocking) | [diagnosis.md](diagnosis.md) Fix criteria |
+| `BW-REF-REPRO-101` to `-103` (constraints) | met: nothing was changed or loaded (101); the code under test is a document and QA-3 changed no `docs/` file (102); the Expected behaviour is quoted, not reinterpreted (103) | [diagnosis.md](diagnosis.md) Expected result |
+
+Self-verification (`AG-COMMON-601` to `AG-COMMON-604`): `diagnosis.md`, `item.md` and this journal were re-read as stored after writing; the commands of procedure P and attempts 1 to 3 were run in this session and their output is the capture file; the quotations in `diagnosis.md` were compared with that output; IDs cited (`BW-*`, `AG-*`, `FW-*`, `BC-*`, `SC-F-*`, `D-01`, `Q-01`, `RQ-01`) were checked to exist. Not verified (`AG-COMMON-606`): that the Code writer agrees `SC-F-02` is writable as a command; that a fix can satisfy all four checklist items of `SC-F-01` without a wording choice that the owner has not made (a question for `BW-REF-RCA`, not decided here).

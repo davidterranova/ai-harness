@@ -1,0 +1,42 @@
+# BG-001 reproduction attempts, QA-3, 2026-12-03 22:16 CET
+# Environment: local checkout /Users/davidterranova/Documents/development/personnal/ai-harness (macOS, git 2.54.0), read-only git commands. No build, no data changed.
+# Branch checked out: feat/FT-001-m0-paper-prototype at e7be31f; main = a4268215927136192e4f7995f9514320d9080159
+
+## Attempt 1 - revision a426821 (main), procedure P (pattern match, prints line numbers)
+$ git show a426821:docs/prd.md | awk -F"|" '/^\| `PRD-LRN-03` \|/ {print "line " NR "  PRD-LRN-03 text  : " $3} /^\| `M0` \| \*\*Paper prototype/ {print "line " NR "  M0 exit criteria : " $5}'
+line 241  PRD-LRN-03 text  :  The evaluation set starts with the two pilot items of M5 (as reference items with their recorded outcomes) and grows by one item per type and class as they are completed 
+line 307  M0 exit criteria :  Both items reach Done with every gate recorded in their journals; every friction point recorded; a Draft v3 change log for the specifications; both items kept as the first reference items 
+
+## Attempt 2 - revision main (ref), the command used by QA-1 in the report (fixed line numbers)
+$ git show main:docs/prd.md | sed -n '241p;307p' | cut -c1-200
+| `PRD-LRN-03` | The evaluation set starts with the two pilot items of M5 (as reference items with their recorded outcomes) and grows by one item per type and class as they are completed | `HI-07`, `H
+| `M0` | **Paper prototype** (`HI-11`), and the **first feature of the pilot** | `M0` is itself the feature item `FT-001`: its brief is "validate Draft v2 on real work", and it runs through the featur
+
+## Attempt 3 - working tree of branch feat/FT-001-m0-paper-prototype (docs/prd.md identical to main: git diff main --stat -- docs/prd.md prints nothing), independent search by phrase
+$ git diff main --stat -- docs/prd.md
+$ grep -n -o 'starts with the two pilot items of M5' docs/prd.md; grep -n -o 'kept as the first reference items' docs/prd.md
+241:starts with the two pilot items of M5
+307:kept as the first reference items
+
+## Neighbouring revisions (procedure P)
+--- ec2074d
+line 240  PRD-LRN-03 text  :  The evaluation set starts with the two pilot items of M5 (as reference items with their recorded outcomes) and grows by one item per type and class as they are completed 
+line 303  M0 exit criteria :  Every friction point recorded; a Draft v3 change log for the specifications; the two items kept as the first reference items 
+--- dadaf59
+line 234  PRD-LRN-03 text  :  The evaluation set starts with the two pilot items of M5 (as reference items with their recorded outcomes) and grows by one item per type and class as they are completed 
+line 295  M0 exit criteria :  Every friction point recorded; a Draft v3 change log for the specifications; the two items kept as the first reference items 
+--- b381df8 (parent of dadaf59)
+$ git ls-tree -r --name-only b381df8 | grep -c '^docs/prd.md$'
+0
+$ git log --format='%h %ad %s' --date=short -- docs/prd.md
+a426821 2026-12-03 docs(prd): make the harness its own pilot and deploy through local-k3s
+ec2074d 2026-12-03 docs(prd): deploy on k3s, pick a non-harness pilot, add risk measures
+dadaf59 2026-12-03 docs: record tooling decision and add the PRD
+
+## Other passages (search of the whole repository at main for a third statement on the start of the evaluation set)
+$ git grep -n -i 'evaluation set' main -- docs/prd.md | cut -c1-120
+main:docs/prd.md:240:| `PRD-LRN-02` | A rule-change pull request cannot be merged without the replay result of the evalu
+main:docs/prd.md:241:| `PRD-LRN-03` | The evaluation set starts with the two pilot items of M5 (as reference items with 
+main:docs/prd.md:312:| `M5` | **Pilot** | `bug.yaml`; one class S feature and one bug of this project (taken from the bo
+main:docs/prd.md:406:| `PRD-Q-06` | Replay tool for the evaluation set: Promptfoo or a harness replay mode (existing-sol
+main:docs/prd.md:420:| `HI-07` metrics and evaluation set | `PRD-STO-05`, `PRD-RUN-03`, `PRD-LRN-02`, `PRD-LRN-03`, §8 |
