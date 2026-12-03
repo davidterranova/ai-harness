@@ -252,3 +252,179 @@ Self-verification (`AG-COMMON-601`): product.md was re-read as stored; every ID 
 | Rationale | `FT-001` runs under Draft v2 (`ART-ITEM` `harness version`), so Draft v2 is the real baseline. With it on the trunk, a defect found in the specifications meets the defect test of `BW-GEN-002` and can become `BG-001` (`F-23` resolved) |
 | Artifacts and versions affected | None of this item. `ART-ITEM` `harness version` unchanged (Draft v2, `a426821`) |
 | Related | `F-23`; `A-5` |
+
+---
+
+## LS-02: Recommended the larger scope option against a stated budget
+
+| Field | Value |
+|---|---|
+| `id` | `LS-02` |
+| Role | Product manager (recorded by manual-run session PM-2, before resuming the work, `AG-COMMON-702`) |
+| Date | 2026-12-03 |
+| Trigger | `A-1` of `FT-001` was rejected: the owner answered `Q-01` with option 2, log only (`D-04`). The Product manager (PM-1) had recommended option 1 and assumed it |
+| Pattern | When two options of a scope Question differ in size and the brief states a small budget, the recommended option and the provisional assumption were the larger one, which added an open-ended deliverable (a change set discovered during the run) to an item that the brief sizes at 2 to 3 days. The smaller option, with the larger deliverable as a follow-up item, was the one the human chose |
+| Rule concerned | `AG-PM-009` (smallest working scope first), `AG-COMMON-103` (recommended option first) |
+| Proposed change | Modify the Product manager's role file or `AG-PM-009`: when the options of a Question differ in size and `ART-BRIEF` states a budget, recommend the option that fits the budget and propose the rest as a follow-up item. Candidate for the friction log; not applied (rules frozen) |
+| Status | `open` |
+
+---
+
+## Q-05: What is the threshold of the budget checkpoint?
+
+| Field | Value |
+|---|---|
+| `id` | `Q-05` |
+| Asking role | Product manager |
+| Addressee | Human owner (`D-QUESTION`). Condition (a) of `FW-QST-003`: the Product manager cannot answer from the artifacts without choosing a number the brief does not give (`AG-PM-006`) |
+| Phase | `FW-REF-CRITERIA` (the threshold is the pass condition of `SC-F-15` in [criteria.md](criteria.md); it also sits in [product.md](product.md) §5 Budget, assumption `A-6`) |
+| Date | 2026-12-03 |
+| Question | The brief says "About 2 to 3 days of owner time. Above 1.5 times that, the checkpoint rule applies: stop and re-plan". At how many days of owner time does the run stop? |
+| Context | Looked in [brief.md](brief.md) Known constraints (Budget) and PRD §7.1 (checkpoint rule): the estimate is a range, so "1.5 times that" has three readings. `PM-1` recorded 4.5 days as "chosen" in `ART-PRODUCT` version 1; a threshold in a criterion that `G-SCOPE` approves is a Question (`FW-QST-001` (a)). `D-04` (1) removed the specification edits, which makes the 2 to 3 day estimate more likely to hold |
+| Options | **1. 4.5 days (recommended)**: 1.5 times the upper bound of the estimate. Consequence: the run stops latest; the checkpoint is a real overrun signal. **2. 3 days**: 1.5 times the lower bound (2 days), or the upper bound itself. Consequence: the run stops earlier, and may stop on an estimate that was within its own range. **3. Another number you state** |
+| Recommended answer | Option 1, because the estimate's upper bound is the figure the brief calls "that" and a range's overrun is measured from its top |
+| `blocking` | no |
+| Provisional assumption | Option 1 (`A-6` in [product.md](product.md) §7). If the answer differs, the Product manager changes the pass condition of `SC-F-15` before `G-SCOPE`; no other criterion depends on it |
+| Status | `open` |
+| Routed to instance | Not applicable in the manual run: the owner is the only human and the harness |
+| Answer, answered by, answer date | — |
+
+---
+
+## Q-06: Where is "first reference item of the evaluation set" recorded?
+
+| Field | Value |
+|---|---|
+| `id` | `Q-06` |
+| Asking role | Product manager |
+| Addressee | Human owner (`D-QUESTION`). Condition (a) of `FW-QST-003`: no document names the record, and choosing one is intent (`AG-PM-001`) |
+| Phase | `FW-REF-CRITERIA` (the check of `SC-F-21` in [criteria.md](criteria.md); scenario `SCN-08` of [product.md](product.md)) |
+| Date | 2026-12-03 |
+| Question | `D-04` (3) makes `FT-001` and `BG-001` the first reference items of the evaluation set. The evaluation set has no file or format yet. Where does the run record that the two items belong to it? |
+| Context | Looked in [brief.md](brief.md) Desired outcome 5, `docs/prd.md` `PRD-LRN-02`, `PRD-LRN-03`, `PRD-Q-06` (the replay tool is `M6`) and board-core `BC-VER-004`: none says where membership is stored. The answer sets the pass condition of `SC-F-21` and `IS-08` |
+| Options | **1. In each item's `ART-CLOSURE` (recommended)**: the Outcome summary names the item as a reference item of the evaluation set with its resolution. Consequence: no new kind of file; `M6` can collect the closures later. **2. A new file `items/EVALUATION-SET.md`** listing both items with their outcomes. Consequence: one place for a replay tool to read, but a record kind that no specification defines, to be created by this item |
+| Recommended answer | Option 1: it needs no invention beyond the closure records the workflow already requires |
+| `blocking` | no |
+| Provisional assumption | Option 1 (`A-7` in [product.md](product.md) §7). If the answer differs, the Product manager changes `SC-F-21` and `IS-08` before `G-SCOPE` |
+| Status | `open` |
+| Routed to instance | Not applicable in the manual run |
+| Answer, answered by, answer date | — |
+
+---
+
+## RQ-02: `D-CLASS` for FT-001: lower the class from L to M?
+
+| Field | Value |
+|---|---|
+| `id` | `RQ-02` |
+| Requesting role | Product manager (manual-run session PM-2) |
+| Date | 2026-12-03 |
+| Gate or decision point | `D-CLASS` (`FW-CPX-003`, `AG-PM-105`: only the human owner lowers a class) |
+| Item | `FT-001` |
+| To approve or decide | Whether the complexity class of `FT-001` is lowered from **L** (provisional, of record) to **M**, which is the class the Product manager evaluates after `D-04`; and, if you lower it, whether `G-SCOPE` is still held or waived (`FW-CPX-005`) |
+| Artifacts | [product.md](product.md) version 2 §8.2 (the evaluation of `L1` to `L5`, `S1` to `S6`, `X1` to `X3`, with evidence); [item.md](item.md) `complexity class`; [brief.md](brief.md) version 3; `D-04` |
+| Options | **1. Lower to M, hold `G-SCOPE` (recommended).** Consequence: the second-Architect plan review (`FW-REF-PLAN-104`) is optional instead of required; role settings follow the M column from the next claim (`AG-COMMON-801`); `G-SCOPE` and `G-PLAN` stay. **2. Keep L.** Consequence: the plan review of `ART-RFC` and `ART-PLAN` by a second Architect instance is required before `G-PLAN`, and the L column applies; this exercises a path of the workflow that the evaluation says the item's size does not need, and adds session cost to a 2 to 3 day item. **3. Lower to M and waive `G-SCOPE`.** Consequence: one gate fewer (`G-PLAN` then covers what `G-SCOPE` would have approved); the run would not exercise `G-SCOPE`, a gate it is meant to test |
+| Recommendation | **1.** The two triggers that made the class L were unknown values counted true (`L1`, `L3`); both are false once `D-04` removed the specification edits. Whether to keep L in order to exercise more of the workflow is a purpose the brief does not state, so it is your call, not a reason the Product manager can give |
+| Provisional assumptions to confirm | `A-5` (`BG-001` is created during the run as the brief describes; unanswered). `A-6` (budget threshold 4.5 days, `Q-05`) and `A-7` (evaluation-set statement in each `ART-CLOSURE`, `Q-06`) are open Questions; answer them in the same response if convenient. `A-1` to `A-4` are settled (`D-04`, `D-05`) |
+| Continues meanwhile | `FW-REF-CRITERIA` (the class does not change what it requires), the QA confirmation of verifiability (`Q-04`) and `FW-REF-TECH` on drafts (`FW-REF-TECH` MAY start once `ART-PRODUCT` is `ready`) |
+| Blocked meanwhile | Nothing. The class of record stays L until you decide. The `G-SCOPE` Request, when it is written, states the class as it then stands |
+| Response window | Project default (`P-GATE-WINDOW`, 2 working days) |
+| Decision points folded into it | None |
+| Status | `open` |
+| Answer | — |
+
+---
+
+## Handoff: `FW-REF-PRODUCT` re-exit after `D-04`, 2026-12-03
+
+| Field | Value |
+|---|---|
+| Phase | `FW-REF-PRODUCT` (re-entry: a rejected assumption sends the item back to the sub-phase that relied on it, `FW-QST-005`; no `LB` ID of the register names this case) |
+| Role and instance | Product manager, manual-run session PM-2 (role declared first; open Lesson `LS-01` applied as guidance, `LS-02` recorded before resuming the work, `AG-COMMON-702`) |
+| Date | 2026-12-03 |
+| Reason | `exit` |
+| Transition | `FW-REF-PRODUCT` → `FW-REF-CRITERIA` (forward, inside In Refinement). The claim on `FW-REF-PRODUCT` is released by this entry (`FW-RES-007`). `FW-REF-DESIGN` stays skipped (`D-03`) |
+| Work done | Read the four sources (`AG-COMMON-001`); processed the answers to `Q-01` to `Q-03` and `D-05` (`FW-QST-006`, `FW-QST-007`). `ART-BRIEF` amended to version 3 as `D-04` states: the Known constraint on specification changes and the Dependencies (follow-up `FT-002`); header updated; no other section changed (done on the owner's request recorded in `D-04`, although `AG-PM-102` and `FW-REF-PRODUCT-103` forbid the Product manager to edit the brief: see Known issues). `ART-PRODUCT` amended to version 2: `A-1` rejected, `A-2` to `A-4` confirmed, `A-5` stays, `A-6` and `A-7` added (`Q-05`, `Q-06`); `IS-06` withdrawn, `IS-11`, `OS-08`, `NG-04`, `SCN-18`, `RK-07` added; `GL-03`, `GL-05`, `GL-06`, `SCN-06`, `SCN-08`, `SCN-09`, `SCN-14`, `OS-03`, `OS-06`, `RK-03`, `RK-04`, `RK-06` and §5 updated; §8 re-evaluated. Class evaluated **M** (`L1` and `L3` false once no specification is edited; `S1` and `S3` unknown, counted false). The evaluation is lower than the class of record L, so it is not applied: `RQ-02` asks the owner for `D-CLASS`. `ART-ITEM` updated: complexity class, claims, artifact index, open gate, links |
+| Work remaining | `FW-REF-CRITERIA` (same session, next Handoff). `FW-REF-TECH` MAY start now (`ART-PRODUCT` is `ready`) and MUST NOT exit before `G-SCOPE` |
+| Location and revision of work in progress | Working tree of `feat/FT-001-m0-paper-prototype`, base commit `49a3478`; edited `items/FT-001/brief.md`, `product.md`, `item.md`, `journal.md`; uncommitted on the owner's instruction. No scratch line; no process or environment started |
+| Known issues | (1) `ART-BRIEF` was edited by the Product manager although `AG-PM-102`, `FW-REF-PRODUCT-103` and `AG-COMMON-410` forbid it; `D-02` covers the drafting in TODO (`FW-TODO`), and `D-04` states the edit as the Product manager's, on the owner's request. Done as the Decision says; the owner is the artifact's owner. (2) The class of record (L) and the evaluation (M) differ until `RQ-02` is answered. (3) `Q-05` and `Q-06` are new Questions that `PM-1` did not raise (a threshold and a location that no document gives). (4) `BG-001`: a directory exists in the working tree; not read, per the run's instruction; `A-5` is still unanswered |
+| Next action | Same session continues with `FW-REF-CRITERIA`. Owner: answer `Q-05`, `Q-06` and `RQ-02` when convenient (all non-blocking) |
+
+Exit criteria of `FW-REF-PRODUCT` (checked on [product.md](product.md) version 2 as stored):
+
+| ID | Result | Where to check |
+|---|---|---|
+| `FW-REF-PRODUCT-001` | met: every section required for the class (L, M) is complete: Problem statement, Goals and non-goals, Scenarios, Scope, Dependencies and constraints, Risks, Assumptions, Classification | [product.md](product.md) §1 to §8 |
+| `FW-REF-PRODUCT-002` | met: each of the 11 in-scope entries names a goal (`IS-06`, withdrawn, keeps `GL-03`); each of the 6 goals cites a part of `ART-BRIEF` | [product.md](product.md) §2, §4.1 |
+| `FW-REF-PRODUCT-003` | met: `user-facing` no; class evaluated M with `L1` to `L5`, `S1` to `S6`, `X1` to `X3` evaluated, the class of record L pending `D-CLASS`; recorded in both artifacts | [product.md](product.md) §8; [item.md](item.md) `complexity class`, `user-facing` |
+| `FW-REF-PRODUCT-004` | met: no Question about `ART-PRODUCT` is both `open` and `blocking` (`Q-05`, `Q-06` are open and not blocking; `Q-04` is about `ART-CRITERIA`) | this journal |
+| `FW-REF-PRODUCT-005` | met: the provisional assumptions of `Q-05` and `Q-06` are `A-6` and `A-7` | [product.md](product.md) §7 |
+| `FW-REF-PRODUCT-006` | met: no overlapping open item found; `items/` re-listed, the only other entry is `BG-001`, a related item (content not read); `ART-ITEM` links name `FT-002` as follow-up | [product.md](product.md) §8.4; [item.md](item.md) `links` |
+| `FW-REF-PRODUCT-007` | met: status `ready` | [product.md](product.md) header |
+
+Self-verification (`AG-COMMON-601`): `product.md` was re-read as stored; every ID it cites (`SCN`, `IS`, `OS`, `GL`, `NG`, `RK`, `A`, `Q`, `D`, `RQ`, `F`, `SC-N`) was checked by a script to resolve in the item's files (`SC-N-01` and `SC-N-02` are defined in [criteria.md](criteria.md)). Not verified: that the estimate of 250 to 450 changed lines is right (it is an estimate; the Architect re-evaluates, `FW-CPX-002`).
+
+---
+
+## Q-04: Confirm the verifiability of every `active` criterion of `ART-CRITERIA` version 1
+
+| Field | Value |
+|---|---|
+| `id` | `Q-04` |
+| Asking role | Product manager |
+| Addressee | QA (`FW-QST-003`: evidence and verifiability go to QA; `FW-REF-CRITERIA-004`) |
+| Phase | `FW-REF-CRITERIA` |
+| Date | 2026-12-03 |
+| Question | For each of the 30 `active` criteria of [criteria.md](criteria.md) version 1 (`SC-F-01` to `SC-F-25`, `SC-N-01` to `SC-N-05`), can you write the verification steps from the criterion alone, with the method it names? Write the Verifiability field (`confirmed` with the date) or object |
+| Context | `ART-CRITERIA` version 1 is `draft`; the Verifiability field is written by QA only (`FW-ART-004`). The item builds no software: every method is `inspection` or `command` on records and git history. Looked in [product.md](product.md) version 2 (scenarios, `A-6`, `A-7`), [brief.md](brief.md) version 3, the journal and the friction log. Points the Product manager doubts, for you to test first: `SC-F-02` (whether the git history of `item.md` shows each column change), `SC-F-04` and `SC-F-06` (matching a Question or Handoff to a friction entry by rule ID), `SC-F-13` (the "area" is defined as a file of `docs/workflows/`, `docs/agents/` or `docs/prd.md`), `SC-F-18` (a condition that may never occur), `SC-N-05` (a checklist over every cited ID). Commands of `SC-F-14`, `SC-N-01`, `SC-N-02` and `SC-N-04` were run once by the Product manager on the current tree and printed nothing, as expected; that is not verification (`AG-COMMON-606`) |
+| Options | **1. Confirm all and name each objection by criterion ID, section and proposed wording (recommended).** Consequence: a criterion with an objection is reworded by the Product manager before `FW-REF-CRITERIA` can exit. **2. Return the whole set as not verifiable** with a reason. Consequence: the Product manager re-enters `FW-REF-PRODUCT` (`LB-04`) if a scenario cannot be expressed as a verifiable criterion |
+| Recommended answer | Option 1, because every criterion names a method and a pass condition that is a count, a command output or a field value |
+| `blocking` | yes: `FW-REF-CRITERIA` cannot exit without it (`FW-REF-CRITERIA-004`, `FW-REF-CRITERIA-007`). The Product manager continues nothing else in this phase (`FW-QST-004`) |
+| Provisional assumption | none (blocking) |
+| Status | `open` |
+| Routed to instance | Not applicable in the manual run: the owner launches a QA session for `FW-REF-CRITERIA` |
+| Answer, answered by, answer date | — |
+
+---
+
+## Handoff: `FW-REF-CRITERIA` interruption, 2026-12-03
+
+| Field | Value |
+|---|---|
+| Phase | `FW-REF-CRITERIA` |
+| Role and instance | Product manager, manual-run session PM-2. Claim on `FW-REF-CRITERIA` recorded in `ART-ITEM` `claims` at the start of the work (the journal has no claim entry type: `FW-RES-002` puts it in `ART-ITEM`), released by this entry (`FW-RES-007`) |
+| Date | 2026-12-03 |
+| Reason | `interruption` (a blocking Question to QA is open, `Q-04`; no work that does not depend on it remains, `FW-QST-004`, `AG-COMMON-105`) |
+| Transition | none |
+| Work done | [criteria.md](criteria.md) version 1, status `draft`: 25 functional criteria (`SC-F-01` to `SC-F-25`) covering all 18 scenarios and the Git constraint of the brief; 5 non-functional criteria in four categories and six categories marked "not applicable" with a reason; classification `security-sensitive` **no** with all twelve surfaces evaluated; 17 `must`, 13 `should`. Each criterion has a source, a priority, one method (`inspection` or `command`) and a pass condition with a count or an expected output. Four `command` criteria were run once and printed nothing. Open Questions raised: `Q-04` (QA, blocking), `Q-05` and `Q-06` (owner, non-blocking; `A-6` and `A-7`). `RQ-02` (`D-CLASS`) written in the same session. The Security analyst was not asked: the item is not security-sensitive, and `FW-REF-CRITERIA-005` asks for a Question only when it is |
+| Work remaining | (1) QA writes the Verifiability field of every criterion, or objects (`Q-04`). (2) The Product manager resolves every objection, re-reads the artifact as stored, sets `ready` and writes the exit Handoff. (3) Then, and only then, the `G-SCOPE` Request (not written: see the table below) |
+| Location and revision of work in progress | Working tree of `feat/FT-001-m0-paper-prototype`, base commit `49a3478`; new file `items/FT-001/criteria.md`; edited `items/FT-001/brief.md`, `product.md`, `item.md`, `journal.md`; uncommitted on the owner's instruction. No scratch line; no process or environment started. `items/BG-001/` was not touched |
+| Known issues | (1) `G-SCOPE` cannot be requested yet (table below). (2) `Q-05` and `Q-06` assumptions sit in the criteria (`SC-F-15`, `SC-F-21`): if answered differently, those two criteria change before `G-SCOPE`. (3) `SC-F-13`, `SC-F-24` and the baseline location use paths chosen by the Product manager (`items/FT-001/change-log.md`, `closure.md`, `metrics.md`) because the catalogue names no artifact for them; stated in the "Reading guide" of the criteria. (4) The `labels`, `column` and `active sub-phases` fields of `ART-ITEM` are the harness's: `active sub-phases` still reads "FW-REF-CRITERIA ready to be claimed" |
+| Next action | Owner: (a) launch a QA session for `Q-04` (role file `docs/agents/qa.md`, phase `FW-REF-CRITERIA`, procedure A); (b) answer `Q-05`, `Q-06` and `RQ-02` (non-blocking; `RQ-02` is the `D-CLASS` decision); (c) after QA, launch a Product manager session to finish `FW-REF-CRITERIA` and write the `G-SCOPE` Request; (d) `FW-REF-TECH` MAY start in parallel (Architect) |
+
+Exit criteria of `FW-REF-CRITERIA` (checked on [criteria.md](criteria.md) version 1 as stored):
+
+| ID | Result | Where to check |
+|---|---|---|
+| `FW-REF-CRITERIA-001` | **not met**: every section and every field is complete except the Verifiability field, which only QA writes (all 30 rows read "pending QA") | [criteria.md](criteria.md) §1, §2 |
+| `FW-REF-CRITERIA-002` | met: all 18 in-scope scenarios (`SCN-01` to `SCN-18`) are referenced by at least one `SC-F` (script check on the table: 0 uncovered); every criterion has a source | [criteria.md](criteria.md) §4 |
+| `FW-REF-CRITERIA-003` | met: 10 of 10 categories have a criterion or "not applicable" with a reason (security and privacy, compatibility, data integrity and maintainability have criteria; the other six are not applicable with reasons) | [criteria.md](criteria.md) §2 |
+| `FW-REF-CRITERIA-004` | **not met**: Verifiability is not `confirmed` on any criterion; `Q-04` is open | `Q-04`; [criteria.md](criteria.md) §1, §2 |
+| `FW-REF-CRITERIA-005` | met: `security-sensitive` no is recorded with the surfaces matched (none); a Question to the Security analyst is required only for "yes" | [criteria.md](criteria.md) §3; [product.md](product.md) §8.3 |
+| `FW-REF-CRITERIA-006` | met: `ART-PRODUCT` version 2 is `ready`; `ART-DESIGN` is skipped by `D-03` | [product.md](product.md) header; `D-03` |
+| `FW-REF-CRITERIA-007` | **not met**: `Q-04` belongs to `ART-CRITERIA` and is `open` and `blocking` (the others, `Q-05` and `Q-06`, are not blocking) | this journal |
+| `FW-REF-CRITERIA-008` | met: 17 criteria have priority `must` | [criteria.md](criteria.md) §1, §2, Coverage |
+| `FW-REF-CRITERIA-009` | **not met**: status is `draft` | [criteria.md](criteria.md) header |
+
+Conditions of a `G-SCOPE` Request (`AG-PM-101`; board-core §3.3 Request fields; class M or L needs it, `FW-CPX-004`):
+
+| Precondition | State |
+|---|---|
+| `FW-REF-PRODUCT` exited | met (Handoff above) |
+| `FW-REF-DESIGN` exited or skipped by a Decision | met (`D-03`) |
+| `FW-REF-CRITERIA` exited | **not met** (`FW-REF-CRITERIA-001`, `-004`, `-007`, `-009`) |
+| Artifact versions to submit | `ART-PRODUCT` version 2, `ART-CRITERIA` at the version QA's confirmation leaves |
+| Classifications with evidence | `user-facing` no, `security-sensitive` no, class as `D-CLASS` leaves it (`RQ-02`) |
+| Provisional assumptions to list | `A-5`, `A-6`, `A-7` (and the confirmation of the skip `D-03`) |
+
+Self-verification (`AG-COMMON-601`): `criteria.md` was re-read as stored; the count of 30 criteria, 17 `must`, 13 `should` and the coverage of the 18 scenarios were checked by commands; every ID it cites resolves in the item's files, except `Q-04`, `Q-05`, `Q-06` and `RQ-02`, which this session wrote. Not verified: that QA can write the steps from each criterion (`AG-COMMON-606`, `Q-04`); that `grep -rnE` patterns of `SC-N-01` cover every credential format (they cover six common ones).

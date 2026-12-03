@@ -4,9 +4,9 @@
 |---|---|
 | **Artifact** | `ART-BRIEF` (feature-workflow §2.4) |
 | **Item** | `FT-001` |
-| **Version** | 2 (version 1 with the header corrected by `D-02`; content unchanged) |
-| **Status** | `ready`: intake-complete and endorsed by the human owner at `G-INTAKE` (`D-01`) |
-| **Author** | Drafted by the Product manager on the human owner's request (`FW-TODO`, `D-02`); owner of the artifact: the human owner |
+| **Version** | 3 (version 2 with the Known constraint on the specification changes and the Dependencies amended by `D-04`; every other section unchanged. Version 2 was version 1 with the header corrected by `D-02`) |
+| **Status** | `ready`: intake-complete and endorsed by the human owner at `G-INTAKE` (`D-01`); version 3 amended on the owner's answer to `Q-01` (`D-04`) |
+| **Author** | Drafted by the Product manager on the human owner's request (`FW-TODO`, `D-02`). Version 3 amended by the Product manager (manual-run session PM-2) on the human owner's request recorded in `D-04`; owner of the artifact: the human owner |
 | **Date** | 2026-12-03 |
 
 ## Intent
@@ -33,7 +33,7 @@ An observer can check each of these once the feature exists:
 ## Known constraints
 
 - **Run by hand.** The human owner plays the harness: checks transitions and gates, records the journal, and launches each agent session in Claude Code with the role file of `docs/agents/` for that phase. Sessions are interactive and attended. No harness code is written in this item.
-- **Rules are frozen during the run.** Both items run under Draft v2 from start to end. Spec changes found along the way go into the friction log and are applied only as this item's change set, at the end (`BC-VER-002`: an item changes harness version only at a gate). Agents propose changes to their own rules; only the owner approves them (`BC-LRN-004`).
+- **Rules are frozen during the run.** Both items run under Draft v2 from start to end. Spec changes found along the way go into the friction log and are listed in the Draft v3 change log; they are applied by the follow-up item `FT-002`, not by this item (`D-04`; `BC-VER-002`: an item changes harness version only at a gate). Agents propose changes to their own rules; only the owner approves them (`BC-LRN-004`).
 - **Storage.** Item records, artifacts and journals are Markdown files under `items/FT-001/` and `items/BG-001/`, one file per artifact and an append-only `journal.md` (`PRD-STO-06`).
 - **The bug item.** `BG-001` is the first real defect found during the run, in the specifications, the role files or the repository. If none has been found when `FT-001` leaves In Refinement, the owner names a known one. It runs through the bug workflow by hand, in parallel with `FT-001`.
 - **Missing Project Context.** This repository has no Project Context yet (priority scale, `P-DEFAULT-OWNER`, core scenarios, check suite). The run writes the minimum it needs and records each missing entry as friction.
@@ -42,7 +42,7 @@ An observer can check each of these once the feature exists:
 
 ## Dependencies
 
-None. (`M1` can run in parallel and is not needed by this item; PRD §7.2.)
+None. (`M1` can run in parallel and is not needed by this item; PRD §7.2.) Follow-up, not a dependency: `FT-002`, a feature item created at the closure of this item with the Draft v3 change log as its input, which applies the change log to the specifications (`D-04`).
 
 ## Out of scope
 
