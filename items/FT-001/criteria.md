@@ -5,8 +5,8 @@
 | **Artifact** | `ART-CRITERIA` (feature-workflow §2.8) |
 | **Item** | `FT-001` |
 | **Version** | 2 (version 1 reworded after the objections of `Q-04`: see "Changes from version 1" below) |
-| **Status** | `draft`: the Verifiability field of the 12 rows reworded or added in version 2 is pending QA (`Q-07`, `FW-REF-CRITERIA-004`), so the exit criteria of `FW-REF-CRITERIA` are not all met |
-| **Author** | Product manager. Version 1: manual-run session PM-2. Version 2: manual-run session PM-3. The Verifiability field is written by QA only (`FW-ART-004`); in the 12 rows of version 2 that await QA, the text of the field is a pointer to `Q-07`, not a QA statement |
+| **Status** | `ready` (set by the Product manager, manual-run session PM-4, 2026-12-03, after QA confirmed the Verifiability field of the 12 reworded or added rows in `Q-07`: all 31 `active` criteria are `confirmed`, so the exit criteria of `FW-REF-CRITERIA` are all met, `FW-REF-CRITERIA-009`). Not yet `approved`: that is the outcome of `G-SCOPE` |
+| **Author** | Product manager. Version 1: manual-run session PM-2. Version 2: manual-run session PM-3. Status set to `ready`: manual-run session PM-4. The Verifiability field is written by QA only (`FW-ART-004`): QA-2 (`Q-04`) for 19 rows, QA-4 (`Q-07`) for the 12 rows reworded or added in version 2 |
 | **Date** | 2026-12-03 |
 | **Based on** | `ART-PRODUCT` version 3, [product.md](product.md); `ART-BRIEF` version 3, [brief.md](brief.md); `ART-JOURNAL` up to `D-07` and the answer to `Q-04`; [PROJECT-CONTEXT.md](../../PROJECT-CONTEXT.md) |
 
@@ -20,7 +20,7 @@
 
 ## 1. Functional criteria
 
-Each criterion has `Status` `active`. `Verifiability`: `confirmed` by QA (2026-12-03, `Q-04`) for the 19 rows unchanged since version 1; pending QA (`Q-07`) for the 11 reworded rows and the new `SC-F-26`.
+Each criterion has `Status` `active`. `Verifiability`: `confirmed` by QA on 2026-12-03 for every row: by QA-2 (`Q-04`) for the 19 rows unchanged since version 1, by QA-4 (`Q-07`) for the 11 reworded rows and the new `SC-F-26`.
 
 | `id` | Statement | Source | Priority | Verification method | Pass condition | Verifiability |
 |---|---|---|---|---|---|---|
