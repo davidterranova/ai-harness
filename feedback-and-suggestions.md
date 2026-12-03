@@ -115,7 +115,7 @@ Generated from the "Changes in Draft v2" section of each document on 2026-12-03.
 | `HI-09` | [board-core](docs/workflows/board-core.md), [feature](docs/workflows/feature-workflow.md) |
 | `HI-10` | Process: this decision session and the reconcile pass of Draft v2 |
 | `HI-11` | [README](README.md) |
-| `HI-12` | Process: running (existing-solutions research, output `docs/tooling/existing-solutions.md`) |
+| `HI-12` | Process: answered in [existing-solutions.md](docs/tooling/existing-solutions.md) (recommends Stack A, confidence `low`) |
 | `HI-13` | Process: done, baseline commit `e516894` on `main` |
 
 The §3 changes concern your personal files in `~/Documents/development/ai/`, outside this repository. **Applied on 2026-12-03**: changes 1, 2 and 4 to 10 as decided (change 1 includes `CLAUDE.md`, `rules/code-review-artifact.mdc`, the `pr-assessment` skill and its render script, `plan-write-review.js` and the profile); change 3 rejected, so `code-writer` keeps its name. See [reuse-audit.md](docs/agents/reuse-audit.md).

@@ -403,6 +403,8 @@ flowchart LR
 │   │   ├── feature-workflow.md       the reference specification
 │   │   ├── bug-workflow.md           what differs for bugs
 │   │   └── research-workflow.md      what differs for research
+│   ├── tooling/
+│   │   └── existing-solutions.md     research: which existing tools can host the harness
 │   └── agents/
 │       ├── README.md                 shared rules, RACI matrix, model policy
 │       ├── <role>.md                 one subagent definition per role (8 files)
@@ -436,7 +438,7 @@ Design progress, as tracked in [brainstorming.md](brainstorming.md#prompts-to-im
 - [x] Settle the open decisions in [feedback-and-suggestions.md](feedback-and-suggestions.md) and revise the specs accordingly (Draft v2)
 - [x] Suggest harness description improvements ([Part C](feedback-and-suggestions.md))
 - [ ] Paper prototype: run one real class S feature and one real bug through Draft v2 by hand (`HI-11`)
-- [ ] Choose tooling: board, artifact storage, runtime (self-hosted, low-maintenance preferred)
+- [ ] Choose tooling: board, artifact storage, runtime (self-hosted, low-maintenance preferred). Research done: [existing-solutions.md](docs/tooling/existing-solutions.md) recommends Gitea + a small harness service + headless Claude Code + Slack (confidence `low`); open unknowns `UQ-01` to `UQ-03` decide it
 - [ ] Turn the design into a PRD and implement the harness, including the setup script that installs it on a new or existing project. Requirements already decided: generated role cards (`HI-01`), enforcement by the harness (`HI-02`), workflows as data (`HI-03`), human inbox (`HI-05`), versioning (`HI-06`), evaluation set and metrics (`HI-07`), lessons on the board (`HI-08`)
 
 Each specification ends with its own assumptions, open questions and the needs it deferred to later steps:
