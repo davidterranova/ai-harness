@@ -2,9 +2,9 @@
 
 | | |
 |---|---|
-| **Status** | Draft v1, 2026-12-02 |
+| **Status** | Draft v2, 2026-12-03. The proposals of §2 were decided on 2026-12-03 (see §2) |
 | **Audited** | `~/Documents/development/ai/` as read on 2026-12-02: `agents/`, `skills/`, `rules/`, `workflows/`, `CLAUDE.md`, `profile/` |
-| **Changes applied there** | None. §2 lists proposals only |
+| **Changes applied there** | None yet. The decided changes are applied in `~/Documents/development/ai/`, outside this repository |
 | **Related** | [README.md](README.md) (shared rules, assumptions), the eight agent files |
 
 Verdicts: **as is** (used unchanged); **with changes** (its content is used, adapted to the workflow); **superseded** (the workflow or an agent definition replaces it inside harness projects; it stays valid elsewhere); **not relevant** (no role in the harness).
@@ -22,8 +22,8 @@ Verdicts: **as is** (used unchanged); **with changes** (its content is used, ada
 
 | File | Verdict | Reason |
 |---|---|---|
-| `skills/workflow-orchestration` | With changes | Verification before done becomes `AG-COMMON-601` to `AG-COMMON-606`; the `tasks/lessons.md` loop becomes `AG-COMMON-701` to `AG-COMMON-705`; "use subagents" becomes the narrower `AG-COMMON-006`. "Plan mode" and "check in before starting" are replaced by `ART-PLAN` and the gates |
-| `skills/rfc-reviewer` | As is | The Architect's self-check before `ready` (`AG-ARCH-008`), and part of the Security analyst's threat review. Candidate for an `EXT-REFINEMENT` step (`AGQ-06`) |
+| `skills/workflow-orchestration` | With changes | Verification before done becomes `AG-COMMON-601` to `AG-COMMON-606`; the `tasks/lessons.md` loop becomes `AG-COMMON-701` to `AG-COMMON-705`, with Lessons stored on the board instead of a file (`BC-LRN-002`); "use subagents" becomes the narrower `AG-COMMON-006`. "Plan mode" and "check in before starting" are replaced by `ART-PLAN` and the gates |
+| `skills/rfc-reviewer` | As is | The Architect's self-check before `ready` (`AG-ARCH-008`), the checklist of the independent plan review (`AG-ARCH-013`, required for class L, `AGQ-06`), and part of the Security analyst's threat review |
 | `skills/pr-assessment` | Not relevant | An interactive command around the personal reviewer and its HTML page. Inside the workflow the review is `FW-REV-CODE`. Kept for reviews you ask for directly |
 | `skills/commit-and-pr` | With changes | Commit splitting, verification per commit and waiting for the shared verification environment are in `AG-CW-007` and `AG-CW-008`. Three of its steps cannot run unattended: "only on an explicit request", the branch name confirmation, and the options offered when a tool is missing |
 | `skills/release-message` | Not relevant | Tied to one tracker and one chat tool. A candidate `EXT-RELEASE` step for a project that uses them, owned by the Doc writer |
@@ -72,12 +72,14 @@ Verdicts: **as is** (used unchanged); **with changes** (its content is used, ada
 | Ask when unclear; present options with trade-offs and a recommendation first; say what was found and what is missing | `AG-COMMON-101`, `AG-COMMON-103` |
 | Outward-facing and irreversible actions are the human's call | `AG-COMMON-402` to `AG-COMMON-404` |
 | Never invent links; state impact by what changed, without inflating | `AG-DOC-009`, `AG-DOC-007` |
-| After any correction, write the pattern into `tasks/lessons.md` | `AG-COMMON-702`, `AG-COMMON-703` |
+| After any correction, write the pattern down as a lesson (a Lesson entry on the board in the harness) | `AG-COMMON-702`, `AG-COMMON-703` |
 | When a tool is missing, do not skip the check silently | `AG-COMMON-506` |
 
 ## 2. Proposed changes to existing files
 
-None is applied. Each is independent of the others.
+Each is independent of the others. All were decided on 2026-12-03 ([feedback-and-suggestions.md](../../feedback-and-suggestions.md) §3); none is applied yet, because the files live outside this repository. Changes 1 and 10 come first: the first avoids a silent breakage, the second removes a contradiction with `git-workflow.mdc`.
+
+**Decisions.** 1: adopted; also update `~/.claude/CLAUDE.md` and `rules/code-review-artifact.mdc`, which name the agent. 2: adopted. 3: **rejected**: keep the name `code-writer` for work outside the harness and converge its content with the harness definition (change 2), since shadowing a near-identical definition is harmless (`AGQ-04`). 4: adopted as an opt-in unattended mode, triggered only when the harness holds the increment. 5: adopted, with the Lesson schema of `BC-LRN-002` so that personal and harness lessons are counted the same way. 6: adopted. 7: adopted. 8: adopted. 9: adopted (align to `blocker`, `major`, `minor`, `note`). 10: adopted.
 
 | # | File | Change | Why |
 |---|---|---|---|
@@ -99,7 +101,7 @@ Skills proposed in the agent files, by name and purpose only. None is written.
 | Proposed skill | Purpose | Used by |
 |---|---|---|
 | `item-pickup` | Load the four sources in the order of `AG-COMMON-001`, check entry criteria, record the claim | Every agent |
-| `journal-entries` | Write a Question, a Decision, a Handoff or a request to a human in the workflow's form, and check its completeness condition | Every agent |
+| `journal-entries` | Write a Question, a Decision, a Handoff, a Request or a Lesson in the workflow's form, and check its completeness condition | Every agent |
 | `product-spec` | Elicit scenarios, including error and alternative ones, and fill `ART-PRODUCT` | Product manager |
 | `success-criteria` | Write criteria in the form of `AG-PM-003` and walk the ten non-functional categories | Product manager |
 | `design-spec` | Build the flow and state matrix and the structured textual representation of each state | Designer |
@@ -113,4 +115,6 @@ Skills proposed in the agent files, by name and purpose only. None is written.
 | `doc-inventory` | Find every document a scope affects | Doc writer |
 | `change-summary` | Write the user-visible, operational and migration lists from the integration line | Doc writer |
 
-Capabilities that are not skills and are missing too, all deferred to the tooling prompt: reading and writing the board and the artifacts; an identity per instance; write access scoped by artifact ownership; environments designated for QA and for security testing; a lessons log that does not go through the trunk.
+Capabilities that are not skills and are missing too, all deferred to the tooling prompt: reading and writing the board and the artifacts; an identity per instance; write access scoped by artifact ownership (`BC-ENF-003`); environments designated for QA and for security testing; Lessons stored on the board (`BC-LRN-002`).
+
+**Decision (2026-12-03).** Writing these skills is deferred until after the PRD. `item-pickup` and `journal-entries` are mechanical and become harness tools rather than skills (`HI-02`); the others are written against the generated role cards (`AG-COMMON-904`). The skills the bug and research workflows need (`bug-report`, `bug-triage`, `reproduction`, `root-cause-analysis`, `fix-verification`, `research-plan`, `evidence-log`, `findings-report`, `findings-review`, `handoff-brief`) follow the same treatment; `bug-report` and `handoff-brief` merge into one skill with a template per item type.
