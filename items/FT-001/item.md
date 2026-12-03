@@ -10,12 +10,13 @@
 | `column` | Input (`D-01`, 2026-12-03) |
 | `active sub-phases` | none |
 | `labels` | `assumption:pending` (assumptions (b) and (c) of `D-01`) |
-| `complexity class` | Not evaluated (set in `FW-REF-PRODUCT`) |
-| `claims` | none |
-| `artifact index` | `ART-BRIEF`: [brief.md](brief.md), version 2, `ready` · `ART-JOURNAL`: [journal.md](journal.md), up to `LS-01` |
+| `complexity class` | **L, provisional** (Product manager, 2026-12-03). Triggers evaluated true: `L1` (unknown, counted true) and `L3` (unknown, counted true). `L2`, `L4`, `L5` false. `S1`, `S3` counted false; `X1` false, `X3` false; `X2` provisional (surfaces (b), (k) unknown). Evaluation and what would lower it: [product.md](product.md) §8.2. Only the owner lowers it (`D-CLASS`) |
+| `user-facing` | **no** ([product.md](product.md) §8.1). `FW-REF-DESIGN` skipped by `D-03`, to be confirmed at the next gate. *(Row added for the manual run: board-core §3.2 has no field for it)* |
+| `claims` | none. `FW-REF-PRODUCT` was claimed on 2026-12-03 by the Product manager, instance "manual-run session PM-1" (a Claude Code session of the paper-prototype run, which has no instance identity scheme), at pick-up (`FW-INPUT-003`), and released by the exit Handoff of `FW-REF-PRODUCT` (`FW-RES-007`) |
+| `artifact index` | `ART-BRIEF`: [brief.md](brief.md), version 2, `ready` · `ART-PRODUCT`: [product.md](product.md), version 1, `ready` · `ART-JOURNAL`: [journal.md](journal.md), up to the Handoff of `FW-REF-PRODUCT` exit (`D-03`, `Q-01` to `Q-03` open) |
 | `open gate` | none |
 | `increments` | none |
-| `links` | Created from milestone `M0` of [docs/prd.md](../../docs/prd.md) §7.1 and decision `HI-11` (`FW-TODO-103`). Related: `BG-001` (to be created during the run) |
+| `links` | Created from milestone `M0` of [docs/prd.md](../../docs/prd.md) §7.1 and decision `HI-11` (`FW-TODO-103`). Related: `BG-001` (to be created during the run). Overlap search of `FW-REF-PRODUCT-006`: none found |
 | `harness version` | Started under: specifications Draft v2 (commit `a426821`). Runs under: the same |
 | `response window` | Project default |
 | `resolution` | — |
