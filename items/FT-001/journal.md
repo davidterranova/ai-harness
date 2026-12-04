@@ -736,8 +736,8 @@ Self-verification (`AG-COMMON-601` to `AG-COMMON-604`): `criteria.md` was re-rea
 | Blocked meanwhile | The exit of `FW-REF-TECH` (`FW-REF-TECH-003`, `FW-REF-TECH-104`); `FW-REF-PLAN` (its entry criterion needs `ART-RFC` `ready`); `G-PLAN` |
 | Response window | Project default (`P-GATE-WINDOW`, 2 working days) |
 | Decision points folded into it | None; in option 3 only, `D-WAIVER` for the four criteria named |
-| Status | `open` |
-| Answer | — |
+| Status | `answered` |
+| Answer | Verbatim, from David Terranova (human owner), received in the Claude Code conversation on 2026-12-04:<br><br>"option 1, follow your recommendations, I spent around 1,5h yesterday"<br><br>**Option 1**, as recommended by the Architect and the harness: (A), (B) and (C) approved as proposed. Recorded as `D-09`. The owner-time part of the answer is recorded in [metrics.md](metrics.md) |
 
 ---
 
@@ -769,5 +769,21 @@ Status of the exit criteria of `FW-REF-TECH` on [rfc.md](rfc.md) version 1 as st
 | `FW-REF-TECH-006` | **not met**: status `draft` | [rfc.md](rfc.md) header |
 
 Self-verification (`AG-COMMON-601` to `AG-COMMON-604`): [rfc.md](rfc.md) was re-read as stored, section by section, and corrected (a pipe character that split a table row, two wrong section pointers, examples marked illustrative). By script in this session: every table row of `rfc.md`, `item.md` and these entries has the cell count of its table; the 74 rule IDs cited in `rfc.md`, these entries and `item.md` occur in `docs/`; the 98 item IDs cited (`SC`, `SCN`, `IS`, `OS`, `GL`, `A`, `Q`, `D`, `RQ`, `F`, `TA`, `TR`, `C`, `PRV`, `OPT`) occur in the item files; the ten commits cited exist (`git cat-file -t`). The `Question` and `Context` fields of `Q-08` and `Q-09` hold none of the trigger words of `SC-F-06` and do not cite `FW-RES-005`. What was not verified is in Known issues (13).
+
+---
+
+## D-09: `D-AMEND-SCOPE`: four criteria amended (`LB-07`)
+
+| Field | Value |
+|---|---|
+| `id` | `D-09` |
+| Date | 2026-12-04 |
+| Decided by | David Terranova (human owner), in the Claude Code conversation: "option 1, follow your recommendations" (answer recorded verbatim in `RQ-04`) |
+| Kind | `D-AMEND-SCOPE` |
+| Statement | `ART-CRITERIA` version 2 (approved by `D-08`) is amended as `RQ-04` proposes. **(A)** `SC-N-04`: the Statement names the journals of `FT-001` and `BG-001`, and the command excludes `-e '^-. Routed to'` instead of `-e '^-. Routed to instance'`. **(B)** `SC-F-11` and `SC-F-24` are `withdrawn` citing this Decision; `SC-F-21` is reworded to `BG-001` only, as `RQ-04` words it. The parts of (B) true only after release are checked by the post-release checks of `ART-RFC` (`PRV-1`, `PRV-2`). **(C)** `SC-F-07` accepts an `RQ-nn` of the same journal as the named block, as `RQ-04` proposes |
+| Rationale | Owner's answer, following the recommendation. (A) and (B) are defects of wording and of kind, found at `FW-REF-TECH` (`F-94`, `F-95`): no option can meet them as worded. The harness re-ran the command of (A) and confirmed the one failing line (removed in `2675b2c`) |
+| Transition | `LB-07` to `FW-REF-CRITERIA`: the Product manager writes `ART-CRITERIA` version 3; QA re-confirms the Verifiability of the reworded rows; `G-SCOPE` is requested again for version 3 (`FW-REF-103`). Then the Architect resumes `FW-REF-TECH` and `FW-REF-PLAN` |
+| Artifacts and versions affected | `ART-CRITERIA` version 2 → 3 (rows `SC-F-07`, `SC-F-11`, `SC-F-21`, `SC-F-24`, `SC-N-04`). `ART-RFC` version 1 (`draft`) §4 to be updated by the Architect after version 3 is approved |
+| Related | `RQ-04`; `D-08`; `F-94`, `F-95`, `F-102` |
 
 ---

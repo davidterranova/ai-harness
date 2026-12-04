@@ -32,6 +32,7 @@ Spec reading by `PM-1`: about 1,700 lines (45k to 50k tokens) before working (`F
 | 2026-12-03 | `Q-01` to `Q-03`, assumption (b), merge of Draft v2 (one batch) | `D-04`, `D-05`, `D-06` | Same conversation |
 | 2026-12-03 | `RQ-02` (`D-CLASS`), `Q-05`, `Q-06`, `BG-001` `G-INTAKE` (one batch) | `D-07`; `BG-001` `D-01` | Same conversation |
 | 2026-12-04 | `G-SCOPE` (`RQ-03`), `BG-001` `Q-01`, `BG-001` tier deviation (`F-63`), owner time (one batch) | `D-08`; `BG-001` `D-03`, `D-04`; owner time not given | Next day (asked 2026-12-03, answered 2026-12-04) |
+| 2026-12-04 | `RQ-04` (`D-AMEND-SCOPE`), owner time | `D-09`; owner time 1.5 h on 2026-12-03 | Same conversation |
 
 ## Rework rounds (manual run)
 
@@ -42,4 +43,15 @@ Spec reading by `PM-1`: about 1,700 lines (45k to 50k tokens) before working (`F
 
 ## Owner time (manual run)
 
-Owner time per working day and per item, with the hours of a working day, is required by `SC-F-15` and `SC-F-19`. Not yet recorded: the owner states it (hours of a working day; time spent on 2026-12-03 per item).
+Owner time per working day and per item, with the hours of a working day, is required by `SC-F-15` and `SC-F-19`.
+
+Stated by the owner on 2026-12-04, verbatim: "I spent around 1,5h yesterday" (2026-12-03, both items together).
+
+| Date | Item | Column | Owner time | Source |
+|---|---|---|---|---|
+| 2026-12-03 | `FT-001` | TODO (`G-INTAKE`) | 0.25 h | Harness split of the owner's total by touchpoint (estimate) |
+| 2026-12-03 | `FT-001` | In Refinement (`Q-01` to `Q-03`, `RQ-02`, `Q-05`, `Q-06`) | 1.0 h | Harness split (estimate) |
+| 2026-12-03 | `BG-001` | TODO (`G-INTAKE`, `RQ-01`) | 0.25 h | Harness split (estimate) |
+| 2026-12-03 | both | total | **1.5 h** | Owner |
+
+Hours of a working day: **not yet stated**; provisionally 8 h (harness assumption, to confirm), so 1.5 h = 0.19 working day against the 4.5-day threshold (`D-07`). The split per item and column is the harness's estimate from the touchpoints, not the owner's figure (`F-104`).

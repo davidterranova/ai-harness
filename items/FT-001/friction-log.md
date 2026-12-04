@@ -107,6 +107,7 @@ Working notes of the paper prototype, kept by the owner acting as the harness. N
 | `F-101` | `FW-REF-103` (AR-1) | A wording-only correction of an approved criterion needs a full second `G-SCOPE` | One gate answer and two sessions (if `RQ-04` option 1) | Let the owner approve a wording-only amendment in the `D-AMEND-SCOPE` Decision itself | `harness` |
 | `F-102` | `AG-COMMON-305` with `SC-F-07` (AR-1) | A stop at a decision point waits on a Request (`RQ-nn`), which `SC-F-07` does not accept as the named block; and "`RQ-04`" contains "`Q-04`", so a text search for `Q-nn` matches it | One `should` criterion (`RQ-04` (C)) | Use distinct ID prefixes that are not substrings of each other | `harness` |
 | `F-103` | Run protocol, focused brief (harness, AR-1) | The most expensive session so far (391k tokens, 22 min): a full RFC for a records-only item, because class M requires at least two options and every section (`FW-CPX-004`) | One `opus` session | Size the RFC by what the item builds, not by the class alone; a records-only item could skip `FW-REF-TECH` | `harness` |
+| `F-104` | `SC-F-15`, `SC-F-19`; Brief Outcome 4 (harness) | Owner time is wanted per working day, per item and per column, but the owner reports one total from memory a day later ("around 1,5h yesterday"); the split is a harness estimate and the length of a working day is unstated | One extra question to the owner | The harness records owner time itself, from the timestamps of each gate or answer, and asks the owner only to confirm | `harness` |
 
 ## Recurrences
 
