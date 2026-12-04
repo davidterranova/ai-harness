@@ -1,0 +1,225 @@
+Evidence capture of the QA session QA-9 (BW-REL-VERIFY), BG-001, 2026-12-04 (system clock of the session, CET).
+Machine: macOS (Darwin 25.6.0, arm64), git 2.54.0 (Apple Git-157), /bin/sh = bash 3.2.57 in POSIX mode; dash present.
+Released system under verification: the run trunk feat/FT-001-m0-paper-prototype. Integration revision a7d12f394590551df9cda2013dc70e172f8b00f8 (merge of the RC 2d6176e with the trunk head 973b95f; system files identical to the RC), records commit 950cb2a21f3295279cb7bc8684853b1c8220f2ae = HEAD of the trunk at the time of the runs. "Release" for this repository is the integration into the run trunk (Project Context: no release procedure; D-06 / D-TRUNK); the Verification plan of ART-DIAGNOSIS names `main` as the trunk, which in this run is the run branch (D-06, F-119).
+Environment: the repository checkout (read with git) and git archive trees of a7d12f3 and HEAD extracted in a scratch directory outside the repository (removed at the end). No designated verification environment exists (PROJECT-CONTEXT.md "Not yet provided"). Nothing in the repository was written by the commands below (clean tree at start and at end, section V0 and V17); no user data exists or was changed (BW-REL-VERIFY-103).
+Each check was run once; none failed, so no retry was needed (AG-QA-010).
+Sections V0 to V17 are in the order they were run. Replay: SP=<empty directory outside the repository> sh run.sh, from the repository root (the script body follows).
+
+################################################################################
+# RUN: commands (run.sh)
+################################################################################
+#!/bin/sh
+# QA-9 evidence run (BW-REL-VERIFY, BG-001), from the repository root. Read-only with respect to the repository.
+SP=${SP:?set SP to an empty scratch directory outside the repository}
+REL=a7d12f3
+HEAD_=$(git rev-parse --short HEAD)
+sec() { printf '\n===== %s =====\n' "$1"; }
+P() { git show "$1:docs/prd.md" | awk -F'|' '/^\| `PRD-LRN-03` \|/ {print "line " NR "  PRD-LRN-03 text  : " $3} /^\| `M0` \| \*\*Paper prototype/ {print "line " NR "  M0 exit criteria : " $5}'; }
+sec "V0 environment and revisions"
+date '+%Y-%m-%d %H:%M:%S %Z'
+pwd; git branch --show-current; git rev-parse HEAD
+git status --short | wc -l | sed 's/^/uncommitted paths at start: /'
+git status --short
+git rev-parse $REL 950cb2a 2d6176e a426821 main
+echo "trunk branch tip: $(git rev-parse feat/FT-001-m0-paper-prototype)"
+echo "parents of $REL:"; git log -1 --format='%P' $REL
+git merge-base --is-ancestor 2d6176e $REL && echo "RC 2d6176e is an ancestor of $REL (trunk contains the RC: FW-REL-001)"
+git merge-base --is-ancestor $REL HEAD && echo "$REL is an ancestor of HEAD"
+echo "fix/BG-001-inc-01 branches left:"; git branch --list 'fix/*' | wc -l
+git worktree list
+sec "V1 system content of the released revision equals the RC (empty = identical)"
+echo "git diff --stat 2d6176e $REL -- ':!items':"; git diff --stat 2d6176e $REL -- ':!items'; echo "[end]"
+echo "git diff --stat $REL $HEAD_ -- ':!items':"; git diff --stat $REL $HEAD_ -- ':!items'; echo "[end]"
+for f in PROJECT-CONTEXT.md checks/prd-evaluation-set.sh docs/prd.md; do echo "$f blob RC=$(git rev-parse --short 2d6176e:$f) released=$(git rev-parse --short $REL:$f) head=$(git rev-parse --short HEAD:$f)"; done
+sec "V2 CHECK 1, procedure P on the released revision $REL (step 2, a426821 replaced)"
+P $REL
+sec "V3 procedure P on the current HEAD $HEAD_ (records commit after the release)"
+P HEAD
+sec "V4 procedure P on the defect revision a426821 (reference: shows the defect signature)"
+P a426821
+sec "V5 SC-F-01 (iv): git grep 'evaluation set|reference item' on $REL"
+git grep -n -i 'evaluation set\|reference item' $REL -- docs/prd.md
+sec "V6 SC-F-01 (iv), wider: every statement outside items/ naming the first members (informational)"
+git grep -n -i -E 'first reference|starts? with the two|pilot items? of M5' $REL -- . ':!items'
+sec "V7 defect signature search on $REL: PRD-LRN-03 row says the set starts with the M5 pilot items?"
+git show $REL:docs/prd.md | grep -F 'PRD-LRN-03' | grep -E -c -e '(start|starts|begin|begins|open|opens) with the two pilot items of `?M5' | sed 's/^/signature matches on lines citing PRD-LRN-03 (expected 0): /'
+git show $REL:docs/prd.md | grep -E -c -e 'starts with the two pilot items of M5' | sed 's/^/literal phrase "starts with the two pilot items of M5" in docs\/prd.md at '$REL' (expected 0): /'
+git show a426821:docs/prd.md | grep -E -c -e 'starts with the two pilot items of M5' | sed 's/^/same literal phrase at a426821 (expected 1): /'
+sec "V8 SC-F-03 steps 1 and 2: diff a426821..$REL on docs/prd.md, and the ID hits"
+git diff --stat a426821 $REL -- docs/prd.md
+git diff a426821 $REL -- docs/prd.md
+git show $REL:docs/prd.md | grep -n -F 'PRD-LRN-03'
+sec "V9 CHECK 2, the suite command on the released revision, in a git archive tree outside the repository"
+rm -rf "$SP/rel" "$SP/head" "$SP/def"; mkdir -p "$SP/rel" "$SP/head" "$SP/def"
+git archive $REL | tar -x -C "$SP/rel"
+git archive HEAD | tar -x -C "$SP/head"
+( cd "$SP/rel" && ls checks/*.sh | wc -l | sed 's/^/scripts in checks\/ at '$REL': /' && for c in checks/*.sh; do sh "$c" || exit 1; done; echo "suite exit=$?" ) 2>&1
+sec "V10 the suite on a git archive of HEAD $HEAD_ (records commit)"
+( cd "$SP/head" && for c in checks/*.sh; do sh "$c" || exit 1; done; echo "suite exit=$?" ) 2>&1
+sec "V11 the suite command run from the repository root on HEAD (working tree = HEAD, items/ only may differ)"
+for c in checks/*.sh; do sh "$c" || exit 1; done; echo "suite exit=$?"
+sec "V12 the check as regression test: defect side a426821 (script of the released tree), fix side $REL (revision form)"
+sh checks/prd-evaluation-set.sh a426821; echo "exit(a426821)=$?"
+sh checks/prd-evaluation-set.sh $REL; echo "exit($REL)=$?"
+sec "V13 the check can fail: defect row restored in a scratch copy of the released tree; M0 row damaged in another"
+rm -rf "$SP/mut1" "$SP/mut2"; cp -R "$SP/rel" "$SP/mut1"; cp -R "$SP/rel" "$SP/mut2"
+git show a426821:docs/prd.md | grep -F '| `PRD-LRN-03` |' | head -1 > "$SP/defrow.txt"
+awk -v rowfile="$SP/defrow.txt" 'BEGIN{getline r < rowfile} /^\| `PRD-LRN-03` \|/ && !done {print r; done=1; next} {print}' "$SP/rel/docs/prd.md" > "$SP/mut1/docs/prd.md"
+( cd "$SP/mut1" && grep -c 'starts with the two pilot items of M5' docs/prd.md | sed 's/^/mut1 defect phrase present: /'; sh checks/prd-evaluation-set.sh; echo "mut1 exit=$?" ) 2>&1
+sed 's/kept as the first reference items/kept as reference items/' "$SP/rel/docs/prd.md" > "$SP/mut2/docs/prd.md"
+( cd "$SP/mut2" && sh checks/prd-evaluation-set.sh; echo "mut2 exit=$?" ) 2>&1
+sec "V14 informational: other shells on the released tree (not a plan check)"
+( cd "$SP/rel" && for s in dash "bash --posix"; do $s checks/prd-evaluation-set.sh >/dev/null 2>&1; echo "$s on $REL: exit=$?"; done )
+sec "V15 informational: main (the line the Verification plan names) still holds the defect, as expected until FT-001 is merged"
+echo "main tip: $(git rev-parse --short main)"; P main
+git merge-base --is-ancestor $REL main && echo "$REL is an ancestor of main" || echo "$REL is NOT an ancestor of main (the fix reaches main when the owner merges the run, F-86)"
+sec "V16 mitigation, obligation and window inputs"
+echo "Mitigation / Post-release obligations headings in diagnosis.md (0 = never written):"; grep -c -E '^## (Mitigation|Post-release obligations)' items/BG-001/diagnosis.md
+echo "ART-BUG occurrence log lines:"; grep -n -i -E 'Occurrences over a period|^\| Exposure' items/BG-001/bug.md | cut -c1-200
+sec "V17 clean-tree check at end"
+git status --short | wc -l | sed 's/^/uncommitted paths at end (before this session records): /'
+git status --short
+git rev-parse HEAD
+
+################################################################################
+# RUN: output (captured 2026-12-04 09:56 CET)
+################################################################################
+
+===== V0 environment and revisions =====
+2026-12-04 09:56:52 CET
+/Users/davidterranova/Documents/development/personnal/ai-harness
+feat/FT-001-m0-paper-prototype
+950cb2a21f3295279cb7bc8684853b1c8220f2ae
+uncommitted paths at start:        0
+a7d12f394590551df9cda2013dc70e172f8b00f8
+950cb2a21f3295279cb7bc8684853b1c8220f2ae
+2d6176e4f692e8520ffb8a0d853948f05a79edc0
+a4268215927136192e4f7995f9514320d9080159
+a4268215927136192e4f7995f9514320d9080159
+trunk branch tip: 950cb2a21f3295279cb7bc8684853b1c8220f2ae
+parents of a7d12f3:
+46c00c99415028ecbedb17b09091748dfa569e38 973b95f64398635ce381b2fb12c11a1e596e7cb7
+RC 2d6176e is an ancestor of a7d12f3 (trunk contains the RC: FW-REL-001)
+a7d12f3 is an ancestor of HEAD
+fix/BG-001-inc-01 branches left:
+       1
+/Users/davidterranova/Documents/development/personnal/ai-harness 950cb2a [feat/FT-001-m0-paper-prototype]
+
+===== V1 system content of the released revision equals the RC (empty = identical) =====
+git diff --stat 2d6176e a7d12f3 -- ':!items':
+[end]
+git diff --stat a7d12f3 950cb2a -- ':!items':
+[end]
+PROJECT-CONTEXT.md blob RC=a805016 released=a805016 head=a805016
+checks/prd-evaluation-set.sh blob RC=8da5068 released=8da5068 head=8da5068
+docs/prd.md blob RC=cb5be22 released=cb5be22 head=cb5be22
+
+===== V2 CHECK 1, procedure P on the released revision a7d12f3 (step 2, a426821 replaced) =====
+line 241  PRD-LRN-03 text  :  The evaluation set starts with the two items of `M0`, `FT-001` and `BG-001` (as reference items with their recorded outcomes), then receives the two pilot items of `M5`, and grows by one item per type and class as they are completed 
+line 307  M0 exit criteria :  Both items reach Done with every gate recorded in their journals; every friction point recorded; a Draft v3 change log for the specifications; both items kept as the first reference items 
+
+===== V3 procedure P on the current HEAD 950cb2a (records commit after the release) =====
+line 241  PRD-LRN-03 text  :  The evaluation set starts with the two items of `M0`, `FT-001` and `BG-001` (as reference items with their recorded outcomes), then receives the two pilot items of `M5`, and grows by one item per type and class as they are completed 
+line 307  M0 exit criteria :  Both items reach Done with every gate recorded in their journals; every friction point recorded; a Draft v3 change log for the specifications; both items kept as the first reference items 
+
+===== V4 procedure P on the defect revision a426821 (reference: shows the defect signature) =====
+line 241  PRD-LRN-03 text  :  The evaluation set starts with the two pilot items of M5 (as reference items with their recorded outcomes) and grows by one item per type and class as they are completed 
+line 307  M0 exit criteria :  Both items reach Done with every gate recorded in their journals; every friction point recorded; a Draft v3 change log for the specifications; both items kept as the first reference items 
+
+===== V5 SC-F-01 (iv): git grep 'evaluation set|reference item' on a7d12f3 =====
+a7d12f3:docs/prd.md:240:| `PRD-LRN-02` | A rule-change pull request cannot be merged without the replay result of the evaluation set attached; the owner approves it | `BC-LRN-004`, `BC-VER-004`, `HI-07` |
+a7d12f3:docs/prd.md:241:| `PRD-LRN-03` | The evaluation set starts with the two items of `M0`, `FT-001` and `BG-001` (as reference items with their recorded outcomes), then receives the two pilot items of `M5`, and grows by one item per type and class as they are completed | `HI-07`, `HI-11` |
+a7d12f3:docs/prd.md:307:| `M0` | **Paper prototype** (`HI-11`), and the **first feature of the pilot** | `M0` is itself the feature item `FT-001`: its brief is "validate Draft v2 on real work", and it runs through the feature workflow by hand, the owner playing the harness and launching each agent session with the current role files, artifacts under `items/FT-001/`. The first real defect found along the way becomes the bug item `BG-001`, also run by hand | Both items reach Done with every gate recorded in their journals; every friction point recorded; a Draft v3 change log for the specifications; both items kept as the first reference items | 2–3 |
+a7d12f3:docs/prd.md:312:| `M5` | **Pilot** | `bug.yaml`; one class S feature and one bug of this project (taken from the board) run end to end with no manual session launch | `G1` met; the success measures of §8 recorded, with stops and rework classified by cause; the two items added to the evaluation set | 3–5 |
+a7d12f3:docs/prd.md:406:| `PRD-Q-06` | Replay tool for the evaluation set: Promptfoo or a harness replay mode (existing-solutions `UQ-08`) | M6 |
+a7d12f3:docs/prd.md:420:| `HI-07` metrics and evaluation set | `PRD-STO-05`, `PRD-RUN-03`, `PRD-LRN-02`, `PRD-LRN-03`, §8 |
+
+===== V6 SC-F-01 (iv), wider: every statement outside items/ naming the first members (informational) =====
+a7d12f3:checks/prd-evaluation-set.sh:13:#   (iii) the M0 row still says both M0 items are kept as the first reference items
+a7d12f3:checks/prd-evaluation-set.sh:61:# (iii) The M0 row must still name the two M0 items as the first reference items.
+a7d12f3:checks/prd-evaluation-set.sh:64:    printf '%s\n' "$m0_row" | grep -q -F -e 'kept as the first reference items'; then
+a7d12f3:checks/prd-evaluation-set.sh:65:    echo "PASS (iii): the M0 row names both M0 items and keeps them as the first reference items"
+a7d12f3:checks/prd-evaluation-set.sh:67:    echo "FAIL (iii): the M0 row no longer names both M0 items kept as the first reference items"
+a7d12f3:docs/prd.md:241:| `PRD-LRN-03` | The evaluation set starts with the two items of `M0`, `FT-001` and `BG-001` (as reference items with their recorded outcomes), then receives the two pilot items of `M5`, and grows by one item per type and class as they are completed | `HI-07`, `HI-11` |
+a7d12f3:docs/prd.md:307:| `M0` | **Paper prototype** (`HI-11`), and the **first feature of the pilot** | `M0` is itself the feature item `FT-001`: its brief is "validate Draft v2 on real work", and it runs through the feature workflow by hand, the owner playing the harness and launching each agent session with the current role files, artifacts under `items/FT-001/`. The first real defect found along the way becomes the bug item `BG-001`, also run by hand | Both items reach Done with every gate recorded in their journals; every friction point recorded; a Draft v3 change log for the specifications; both items kept as the first reference items | 2–3 |
+a7d12f3:docs/tooling/existing-solutions.md:404:| `UQ-08` | Replay tool for the evaluation set: Promptfoo, or a harness replay mode | Decide after the first reference items exist (`HI-07`) |
+a7d12f3:feedback-and-suggestions.md:439:| `HI-07` | The learning loop changes rules on a human approval (`AG-COMMON-704`), but nothing checks that a change does not make agents worse. Metrics appear only in "Deferred" sections | Build an evaluation set: a few reference items per type and class (S, M, L features; bugs; research questions) with known good outcomes. Replay it before approving a rule change. Track rework rounds, stop conditions hit, human touchpoints and cost per item from the first real item on | `AG-COMMON-704`, agents README §6.4 (evaluation), feature workflow §6.4 (metrics), research workflow §9.4 | A rule change is approved on evidence; `AGQ-03` and `AGQ-08` can be revisited with data |  **Adopt; the first reference items come from the paper prototype (`HI-11`).** Approving rule changes without a replay set is guesswork. Track rework rounds, stop conditions, human minutes and cost per item from the first real item; it is cheap to log and impossible to reconstruct later |
+a7d12f3:feedback-and-suggestions.md:448:| `HI-11` | The specifications have never met a real item. Friction (handoff size, gate fatigue, ambiguous IDs, session cost) is only guessed | Before the PRD, run a paper prototype: take one real class S feature and one real bug from an existing project through the workflow by hand, with you playing the harness and launching each agent session yourself. Record what was unclear, slow or missing | `HI-04`, `HI-05`, `HI-07` | The PRD is written against observed problems; the first reference items of `HI-07` exist |  **Adopt; it comes before the reconcile pass, not after.** Run one real class S feature and one real bug by hand with these decisions applied on top of the drafts. Rewriting about 60k words twice (once for decisions, once for what we observe) is waste, and observed friction will change some of the calls above |
+
+===== V7 defect signature search on a7d12f3: PRD-LRN-03 row says the set starts with the M5 pilot items? =====
+signature matches on lines citing PRD-LRN-03 (expected 0): 0
+literal phrase "starts with the two pilot items of M5" in docs/prd.md at a7d12f3 (expected 0): 0
+same literal phrase at a426821 (expected 1): 1
+
+===== V8 SC-F-03 steps 1 and 2: diff a426821..a7d12f3 on docs/prd.md, and the ID hits =====
+ docs/prd.md | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+diff --git a/docs/prd.md b/docs/prd.md
+index 6dc8cca..cb5be22 100644
+--- a/docs/prd.md
++++ b/docs/prd.md
+@@ -238,7 +238,7 @@ Each requirement cites what it implements. "Spec" IDs are in the specifications;
+ |---|---|---|
+ | `PRD-LRN-01` | Lessons are journal entries; the retro job groups them by pattern weekly and, for a pattern seen on two items, opens a pull request on this repository (agent definitions) or on the project repository (project rules) | `BC-LRN-002`, `BC-LRN-003`, `HI-08` |
+ | `PRD-LRN-02` | A rule-change pull request cannot be merged without the replay result of the evaluation set attached; the owner approves it | `BC-LRN-004`, `BC-VER-004`, `HI-07` |
+-| `PRD-LRN-03` | The evaluation set starts with the two pilot items of M5 (as reference items with their recorded outcomes) and grows by one item per type and class as they are completed | `HI-07`, `HI-11` |
++| `PRD-LRN-03` | The evaluation set starts with the two items of `M0`, `FT-001` and `BG-001` (as reference items with their recorded outcomes), then receives the two pilot items of `M5`, and grows by one item per type and class as they are completed | `HI-07`, `HI-11` |
+ | `PRD-LRN-04` | Each release of the harness is a git tag; an item in flight moves to a new version only at a gate, and the gate message states the change | `BC-VER-001`, `BC-VER-002`, `HI-06` |
+ 
+ ### 4.11 Setup (`SET`)
+241:| `PRD-LRN-03` | The evaluation set starts with the two items of `M0`, `FT-001` and `BG-001` (as reference items with their recorded outcomes), then receives the two pilot items of `M5`, and grows by one item per type and class as they are completed | `HI-07`, `HI-11` |
+420:| `HI-07` metrics and evaluation set | `PRD-STO-05`, `PRD-RUN-03`, `PRD-LRN-02`, `PRD-LRN-03`, §8 |
+
+===== V9 CHECK 2, the suite command on the released revision, in a git archive tree outside the repository =====
+scripts in checks/ at a7d12f3:        1
+PASS (i): PRD-LRN-03 does not say the evaluation set starts with the M5 pilot items
+PASS (iii): the M0 row names both M0 items and keeps them as the first reference items
+suite exit=0
+
+===== V10 the suite on a git archive of HEAD 950cb2a (records commit) =====
+PASS (i): PRD-LRN-03 does not say the evaluation set starts with the M5 pilot items
+PASS (iii): the M0 row names both M0 items and keeps them as the first reference items
+suite exit=0
+
+===== V11 the suite command run from the repository root on HEAD (working tree = HEAD, items/ only may differ) =====
+PASS (i): PRD-LRN-03 does not say the evaluation set starts with the M5 pilot items
+PASS (iii): the M0 row names both M0 items and keeps them as the first reference items
+suite exit=0
+
+===== V12 the check as regression test: defect side a426821 (script of the released tree), fix side a7d12f3 (revision form) =====
+FAIL (i): PRD-LRN-03 says the evaluation set starts with the M5 pilot items
+PASS (iii): the M0 row names both M0 items and keeps them as the first reference items
+exit(a426821)=1
+PASS (i): PRD-LRN-03 does not say the evaluation set starts with the M5 pilot items
+PASS (iii): the M0 row names both M0 items and keeps them as the first reference items
+exit(a7d12f3)=0
+
+===== V13 the check can fail: defect row restored in a scratch copy of the released tree; M0 row damaged in another =====
+mut1 defect phrase present: 1
+FAIL (i): PRD-LRN-03 says the evaluation set starts with the M5 pilot items
+PASS (iii): the M0 row names both M0 items and keeps them as the first reference items
+mut1 exit=1
+PASS (i): PRD-LRN-03 does not say the evaluation set starts with the M5 pilot items
+FAIL (iii): the M0 row no longer names both M0 items kept as the first reference items
+mut2 exit=1
+
+===== V14 informational: other shells on the released tree (not a plan check) =====
+dash on a7d12f3: exit=0
+bash --posix on a7d12f3: exit=0
+
+===== V15 informational: main (the line the Verification plan names) still holds the defect, as expected until FT-001 is merged =====
+main tip: a426821
+line 241  PRD-LRN-03 text  :  The evaluation set starts with the two pilot items of M5 (as reference items with their recorded outcomes) and grows by one item per type and class as they are completed 
+line 307  M0 exit criteria :  Both items reach Done with every gate recorded in their journals; every friction point recorded; a Draft v3 change log for the specifications; both items kept as the first reference items 
+a7d12f3 is NOT an ancestor of main (the fix reaches main when the owner merges the run, F-86)
+
+===== V16 mitigation, obligation and window inputs =====
+Mitigation / Post-release obligations headings in diagnosis.md (0 = never written):
+0
+ART-BUG occurrence log lines:
+37:| Exposure | `unreleased`: present on the trunk only; the harness has no release |
+53:- Occurrences over a period: one pair of passages, first seen 2026-12-03.
+
+===== V17 clean-tree check at end =====
+uncommitted paths at end (before this session records):        0
+950cb2a21f3295279cb7bc8684853b1c8220f2ae
