@@ -26,6 +26,7 @@ Spec reading by `PM-1`: about 1,700 lines (45k to 50k tokens) before working (`F
 | 2026-12-03 | `G-INTAKE` (`RQ-01`) | promote, `P1`; requesting role corrected | Same conversation |
 | 2026-12-03 | `Q-01` to `Q-03`, assumption (b), merge of Draft v2 (one batch) | `D-04`, `D-05`, `D-06` | Same conversation |
 | 2026-12-03 | `RQ-02` (`D-CLASS`), `Q-05`, `Q-06`, `BG-001` `G-INTAKE` (one batch) | `D-07`; `BG-001` `D-01` | Same conversation |
+| 2026-12-04 | `G-SCOPE` (`RQ-03`), `BG-001` `Q-01`, `BG-001` tier deviation (`F-63`), owner time (one batch) | `D-08`; `BG-001` `D-03`, `D-04`; owner time not given | Next day (asked 2026-12-03, answered 2026-12-04) |
 
 ## Rework rounds (manual run)
 
