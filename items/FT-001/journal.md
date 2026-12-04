@@ -1109,7 +1109,23 @@ Exit criteria of `FW-REF-PLAN`, checked on [plan.md](plan.md) and [trace.md](tra
 | Blocked meanwhile | In Progress: no increment starts, no change line is created (`AG-ARCH-101`). The item waits with `needs:human-approval`; `stale` after the window |
 | Response window | Project default (`P-GATE-WINDOW`, 2 working days) |
 | Decision points folded into it | `D-AMEND-SCOPE` (the sentence of item (6)) and `D-CLASS` (waiver of `G-SCOPE` for that sentence, `FW-CPX-005`), both only if you approve item (6) |
-| Status | `open` |
-| Answer | — |
+| Status | `answered` |
+| Answer | Verbatim, from David Terranova (human owner), received in the Claude Code conversation on 2026-12-04:<br><br>"1. ok with the recommandation 2. today time spent is 30min"<br><br>Item 1: **option 1**, as recommended. Item 2 (owner time) is recorded in [metrics.md](metrics.md). Recorded as `D-13` |
+
+---
+
+## D-13: `G-PLAN` approve
+
+| Field | Value |
+|---|---|
+| `id` | `D-13` |
+| Date | 2026-12-04 |
+| Decided by | David Terranova (human owner), in the Claude Code conversation: "ok with the recommandation" (answer recorded verbatim in `RQ-06`) |
+| Kind | `gate` |
+| Gate | `G-PLAN`, outcome `approve` |
+| Statement | (1) Approved and baselined at `ab37b1c`: `ART-PRODUCT` version 3, `ART-RFC` version 2, `ART-PLAN` version 1, `ART-TRACE` version 1; `ART-CRITERIA` **version 5** at `6a72f0d` (version 4 of `D-12` with the sentence of item (6) applied by the harness). (2) Option **`OPT-B`**. (3) Integration policy **`human`**: each increment's integration needs a `G-INTEGRATE` Decision. (4) Class **M** confirmed. (5) Provisional assumptions **`TA-3`, `TA-4` (a working day is 8 hours) and `TA-5`** confirmed. (6) The folded amendment of §4 row `SCN-01` approved, `G-SCOPE` waived for that sentence only. (7) The timings and cross-item preconditions `P-1` to `P-6` of [plan.md](plan.md) §4 approved; `P-1` (`BG-001` Done) is met (`BG-001` `FW-DONE`, `837eb52`) |
+| Rationale | Owner's answer, following the recommendation of the Architect (AR-2) and of the harness |
+| Transition | In Refinement → **In Progress**. Next: the owner (harness) creates the change line `feat/FT-001-inc-01` from the head of the integration line; a Code writer answers `Q-09` (`P-6`), then claims `INC-01` |
+| Related | `RQ-06`; `D-12`; `TA-3` to `TA-5`; [plan.md](plan.md) |
 
 ---

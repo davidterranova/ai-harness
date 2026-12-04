@@ -43,6 +43,7 @@ Spec reading by `PM-1`: about 1,700 lines (45k to 50k tokens) before working (`F
 | 2026-12-04 | `RQ-04` (`D-AMEND-SCOPE`), owner time | `D-09`; owner time 1.5 h on 2026-12-03 | Same conversation |
 | 2026-12-04 | `BG-001` `RQ-02` (findings, readings), `FT-001` `SC-F-15` amendment (one batch) | `BG-001` `D-05`; `FT-001` `D-10`, `D-11` | Same conversation |
 | 2026-12-04 | `FT-001` `RQ-05` (second `G-SCOPE`), `BG-001` `RQ-03` (`G-RELEASE`, with `D-TRUNK` and `D-CLEANUP` folded) (one batch) | `FT-001` `D-12`; `BG-001` `D-06` | Same conversation |
+| 2026-12-04 | `FT-001` `RQ-06` (`G-PLAN`), owner time | `D-13`; 0.5 h on 2026-12-04 | Same conversation |
 
 ## Rework rounds (manual run)
 
@@ -64,5 +65,9 @@ Stated by the owner on 2026-12-04, verbatim: "I spent around 1,5h yesterday" (20
 | 2026-12-03 | `FT-001` | In Refinement (`Q-01` to `Q-03`, `RQ-02`, `Q-05`, `Q-06`) | 1.0 h | Harness split (estimate) |
 | 2026-12-03 | `BG-001` | TODO (`G-INTAKE`, `RQ-01`) | 0.25 h | Harness split (estimate) |
 | 2026-12-03 | both | total | **1.5 h** | Owner |
+| 2026-12-04 | `FT-001` | In Refinement (`RQ-03`, `RQ-04`, `D-10`/`D-11`, `RQ-05`, `RQ-06`) | 0.3 h | Harness split of the owner's total by touchpoint (estimate) |
+| 2026-12-04 | `BG-001` | In Refinement (`Q-01`, tier deviation) 0.05 h; In Review (`RQ-02`) 0.075 h; Ready for Release (`RQ-03`) 0.075 h | 0.2 h | Harness split (estimate) |
+| 2026-12-04 | both | total | **0.5 h** | Owner: "today time spent is 30min" |
+| | both | cumulative | **2.0 h** | 0.25 of 4.5 working days (36 h, `TA-4`) |
 
-Hours of a working day: **not yet stated**; provisionally 8 h (harness assumption, to confirm), so 1.5 h = 0.19 working day against the 4.5-day threshold (`D-07`). The split per item and column is the harness's estimate from the touchpoints, not the owner's figure (`F-104`).
+Hours of a working day: **8 h**, confirmed by the owner at `G-PLAN` (`TA-4`, `D-13`). The split per item and column is the harness's estimate from the touchpoints, not the owner's figure (`F-104`).
