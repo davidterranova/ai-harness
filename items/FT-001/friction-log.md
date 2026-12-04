@@ -124,6 +124,9 @@ Working notes of the paper prototype, kept by the owner acting as the harness. N
 | `F-118` | `FW-REL-005`, `BW-REL-003` (QA-8) | One follow-up item per known limitation and per prevention action, with no way to bundle or decline them: a one-line fix produced four proposed items | One more owner choice at `G-RELEASE` | Allow bundling per component and "none, carried to <item>" with a reason | `harness` |
 | `F-119` | `FW-REL-001`, `BW-VER-001`; `ART-DIAGNOSIS` Verification plan (QA-8) | The Verification plan names `main` as the trunk, but in this run the trunk is the `FT-001` branch (`F-86`) | not known: none yet | As `F-86` | `environment` |
 | `F-120` | `FW-HUM-006` (QA-8) | The trunk moves while a gate Request waits (the run commits records on it), so the RC no longer contains the trunk head at approval; `FW-REL` activity 1 must update it | One conflict-free update at release | As `F-88`: records off the project's lines | `harness` |
+| `F-121` | Run environment: the repository lives under `~/Documents`, synced by iCloud Drive (harness) | During the run the shell lost access to the repository (`Operation not permitted`, even outside the sandbox) until the owner restored it; afterwards iCloud restored stale copies: the deleted branch `fix/BG-001-inc-01` (at `f9b14d2`, its later reflog lost) and older copies of five `items/` files under the removed worktree. QA-9 found them; `git fsck` was clean; the harness removed them | One owner intervention; one harness check | Keep harness repositories and item stores outside synced folders; the harness checks the clean-up checklist against the repository, not against its own record | `environment` |
+| `F-122` | `FW-RES-006`; `D-TRUNK`, `D-CLEANUP` (QA-9) | No journal entry records the execution of `D-TRUNK` and `D-CLEANUP` by the harness; only `ART-ITEM` says it | not known: none yet | The executor of a folded decision point writes a journal line with the revisions | `harness` |
+| `F-123` | `BW-REL-VERIFY-101`, `BW-VER-001`, `FW-REL-001` (QA-9) | The "released revision" moves as the run trunk takes new commits, and nothing asks `ART-CLOSURE` to name the line and revision verified; the Verification plan says `main` | not known: none yet | `ART-CLOSURE` names the line and revision verified | `harness` |
 
 ## Recurrences
 
@@ -152,3 +155,5 @@ Recurrences seen by QA-7: `F-94` (`SC-F-15`, see `F-112`), `F-98` (records commi
 Recurrences seen by PM-6: `F-46`/`F-112` (no rule for recording a Verifiability confirmation when QA wrote the wording, applied by `D-11`), `F-101` (three gate rounds for wording fixes), `F-105` (a scenario covered only by `withdrawn` rows), `F-74` (the Request names a revision that exists only once the harness commits).
 
 Recurrences seen by QA-8: `F-88`/`F-98` (third time: the records commit moves the head after the RC is named; the harness checked the system files stay identical), `F-111` (PM, Doc writer and Architect checks with no session in a class S bug).
+
+Recurrences seen by QA-9: `F-79` (nobody writes "none" in Mitigation and Post-release obligations of `ART-DIAGNOSIS`), `F-119` (the Verification plan names `main`).
