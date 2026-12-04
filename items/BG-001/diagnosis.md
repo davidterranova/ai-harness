@@ -231,7 +231,7 @@ The `M0` row is not touched. The change is a mechanical documentation change of 
 
 | Increment | Status | Claim | Change line | `ART-CHANGE` | Review round | Last change |
 |---|---|---|---|---|---|---|
-| `INC-01` | `planned` | none | none yet (created at the claim, `FW-PROG-IMPL-001`) | none | 0 | 2026-12-03 |
+| `INC-01` | `in-progress` | Code writer, manual-run session CW-3 (`standard` tier), claimed 2026-12-04 | `fix/BG-001-inc-01` (worktree `.worktrees/BG-001-inc-01`, created by the harness from `dfce193` on `feat/FT-001-m0-paper-prototype`, which plays the trunk in this manual run) | none | 0 | 2026-12-04 |
 
 ---
 
