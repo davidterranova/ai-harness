@@ -5,7 +5,7 @@
 | **Artifact** | `ART-CRITERIA` (feature-workflow §2.8) |
 | **Item** | `FT-001` |
 | **Version** | 2 (version 1 reworded after the objections of `Q-04`: see "Changes from version 1" below) |
-| **Status** | `ready` (set by the Product manager, manual-run session PM-4, 2026-12-03, after QA confirmed the Verifiability field of the 12 reworded or added rows in `Q-07`: all 31 `active` criteria are `confirmed`, so the exit criteria of `FW-REF-CRITERIA` are all met, `FW-REF-CRITERIA-009`). Not yet `approved`: that is the outcome of `G-SCOPE` |
+| **Status** | `approved` at `G-SCOPE` (`D-08`, 2026-12-04; set by the harness), baselined at `97170d0`. Earlier: `ready`, set by the Product manager, manual-run session PM-4, 2026-12-03, after QA confirmed all 31 `active` criteria (`Q-04`, `Q-07`) |
 | **Author** | Product manager. Version 1: manual-run session PM-2. Version 2: manual-run session PM-3. Status set to `ready`: manual-run session PM-4. The Verifiability field is written by QA only (`FW-ART-004`): QA-2 (`Q-04`) for 19 rows, QA-4 (`Q-07`) for the 12 rows reworded or added in version 2 |
 | **Date** | 2026-12-03 |
 | **Based on** | `ART-PRODUCT` version 3, [product.md](product.md); `ART-BRIEF` version 3, [brief.md](brief.md); `ART-JOURNAL` up to `D-07` and the answer to `Q-04`; [PROJECT-CONTEXT.md](../../PROJECT-CONTEXT.md) |

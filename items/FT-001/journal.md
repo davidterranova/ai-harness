@@ -653,7 +653,24 @@ Self-verification (`AG-COMMON-601` to `AG-COMMON-604`): `criteria.md` was re-rea
 | Blocked meanwhile | The exit of `FW-REF-TECH` and `G-PLAN`. The item waits at the gate (`stale` after the response window) |
 | Response window | Project default (`P-GATE-WINDOW`, 2 working days) |
 | Decision points folded into it | None. The confirmation of the design skip (`D-03`) is part of what you approve here, as `D-03` states, and is not a separate decision point |
-| Status | `open` |
-| Answer | Not yet answered |
+| Status | `answered` |
+| Answer | Verbatim, from David Terranova (human owner), received in the Claude Code conversation on 2026-12-04:<br><br>"approve and follow your recommendations for the rest"<br><br>Option 1, **`approve`**, as recommended; the skip of design (`D-03`) is confirmed. Recorded as `D-08` |
+
+---
+
+## D-08: `G-SCOPE` approve
+
+| Field | Value |
+|---|---|
+| `id` | `D-08` |
+| Date | 2026-12-04 |
+| Decided by | David Terranova (human owner), in the Claude Code conversation: "approve and follow your recommendations for the rest" (answer recorded verbatim in `RQ-03`) |
+| Kind | `gate` |
+| Gate | `G-SCOPE`, outcome `approve` |
+| Statement | (1) `ART-PRODUCT` version 3 and `ART-CRITERIA` version 2 are **`approved`** and baselined at commit `97170d0`; a later change to either goes through `D-AMEND-SCOPE`. (2) The classifications are confirmed: not user-facing, not security-sensitive, class M. (3) The skip of `FW-REF-DESIGN` (`D-03`) is **confirmed**. (4) The five choices (a) to (e) listed in `RQ-03` are approved as written. (5) No provisional assumption remains open |
+| Rationale | Owner's answer, following the recommendation of the Product manager (PM-4) and of the harness. The two caveats of `RQ-03` (criteria that read records not yet written; `SC-F-06` and `SC-F-08` failing on today's records, `F-71`) were shown to the owner before the answer and do not hold the gate |
+| Artifacts and versions covered | `ART-PRODUCT` version 3, [product.md](product.md); `ART-CRITERIA` version 2, [criteria.md](criteria.md); both at `97170d0`. The Status field of each is set to `approved` by the harness (no rule names who writes it, `F-76`) |
+| Transition | None of column: the item stays In Refinement. `FW-REF-TECH` may now exit; the next gate is `G-PLAN` |
+| Related | `RQ-03`; `D-03`, `D-04`, `D-07` |
 
 ---

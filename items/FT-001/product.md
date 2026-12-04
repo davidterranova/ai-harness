@@ -5,7 +5,7 @@
 | **Artifact** | `ART-PRODUCT` (feature-workflow §2.6) |
 | **Item** | `FT-001` |
 | **Version** | 3 (version 2 updated for the answers recorded in `D-07`: see "Changes from version 2" below) |
-| **Status** | `ready` |
+| **Status** | `approved` at `G-SCOPE` (`D-08`, 2026-12-04; set by the harness), baselined at `97170d0` |
 | **Author** | Product manager. Version 1: manual-run session PM-1. Version 2: manual-run session PM-2. Version 3: manual-run session PM-3 |
 | **Date** | 2026-12-03 |
 | **Based on** | `ART-BRIEF` version 3, [brief.md](brief.md); `ART-JOURNAL` up to `D-07`; [PROJECT-CONTEXT.md](../../PROJECT-CONTEXT.md). Version 2 was based on the journal up to `D-06`; version 1 on `ART-BRIEF` version 2 and the journal up to `LS-01` |
