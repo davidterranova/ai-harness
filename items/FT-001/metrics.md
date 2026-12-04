@@ -39,6 +39,7 @@ Spec reading by `PM-1`: about 1,700 lines (45k to 50k tokens) before working (`F
 | 2026-12-04 | `G-SCOPE` (`RQ-03`), `BG-001` `Q-01`, `BG-001` tier deviation (`F-63`), owner time (one batch) | `D-08`; `BG-001` `D-03`, `D-04`; owner time not given | Next day (asked 2026-12-03, answered 2026-12-04) |
 | 2026-12-04 | `RQ-04` (`D-AMEND-SCOPE`), owner time | `D-09`; owner time 1.5 h on 2026-12-03 | Same conversation |
 | 2026-12-04 | `BG-001` `RQ-02` (findings, readings), `FT-001` `SC-F-15` amendment (one batch) | `BG-001` `D-05`; `FT-001` `D-10`, `D-11` | Same conversation |
+| 2026-12-04 | `FT-001` `RQ-05` (second `G-SCOPE`), `BG-001` `RQ-03` (`G-RELEASE`, with `D-TRUNK` and `D-CLEANUP` folded) (one batch) | `FT-001` `D-12`; `BG-001` `D-06` | Same conversation |
 
 ## Rework rounds (manual run)
 

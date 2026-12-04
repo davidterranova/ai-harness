@@ -1007,7 +1007,24 @@ Self-verification (`AG-COMMON-601` to `AG-COMMON-604`): [criteria.md](criteria.m
 | Blocked meanwhile | The exit of `FW-REF-TECH` and `G-PLAN`. The item waits at the gate (`stale` after the response window) |
 | Response window | Project default (`P-GATE-WINDOW`, 2 working days) |
 | Decision points folded into it | None. `D-AMEND-SCOPE` for the sentence of point (1) is not folded in: it is a separate decision, if you want it |
-| Status | `open` |
-| Answer | — |
+| Status | `answered` |
+| Answer | Verbatim, from David Terranova (human owner), received in the Claude Code conversation on 2026-12-04:<br><br>"agree, following the recommandations"<br><br>Option 1, **`approve`**, as recommended; the sentence of §4 row `SCN-01` is left for one `D-AMEND-SCOPE` after `ART-RFC` version 2 (option (iii) of the Request). Recorded as `D-12` |
+
+---
+
+## D-12: second `G-SCOPE` approve
+
+| Field | Value |
+|---|---|
+| `id` | `D-12` |
+| Date | 2026-12-04 |
+| Decided by | David Terranova (human owner), in the Claude Code conversation: "agree, following the recommandations" (answer recorded verbatim in `RQ-05`) |
+| Kind | `gate` |
+| Gate | `G-SCOPE` (second, `FW-REF-103`, after `D-09` and `D-10`), outcome `approve` |
+| Statement | `ART-CRITERIA` version 4 is **`approved`** and baselined at commit `c44bf9d`, replacing the baseline of version 2 (`D-08`); `ART-PRODUCT` version 3 stays `approved` (`D-08`). The sentence of §4 row `SCN-01` about `PRV-2` stays as it is, to be amended by one `D-AMEND-SCOPE` after `ART-RFC` version 2 (`RQ-05`, item (1), option (iii)). The points to weigh listed in `RQ-05` (cross-item order of `SC-F-10` and `SC-F-21`; the timing of the owner's adoption and verdict for `SC-F-12`, `SC-F-22`, `SC-F-23`; owner time for `SC-F-15`) go to `G-PLAN` |
+| Rationale | Owner's answer, following the recommendation of the Product manager (PM-6) and of the harness |
+| Artifacts and versions covered | `ART-CRITERIA` version 4, [criteria.md](criteria.md), at `c44bf9d`; Status set to `approved` by the harness (`F-76`) |
+| Transition | None of column. The Architect resumes `FW-REF-TECH` (`ART-RFC` version 2, answering the objections of `Q-08`) and `FW-REF-PLAN`, then requests `G-PLAN` |
+| Related | `RQ-05`; `D-08`, `D-09`, `D-10`, `D-11` |
 
 ---
