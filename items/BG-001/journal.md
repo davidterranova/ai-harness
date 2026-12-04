@@ -467,8 +467,8 @@ Self-verification (`AG-COMMON-601` to `AG-COMMON-604`): the report and this entr
 | Blocked meanwhile | `G-RELEASE`, the trunk integration, `FW-REL` and the closure of `BG-001` |
 | Response window | Project default (`P-GATE-WINDOW`, 2 working days; `FW-HUM-005` reminders) |
 | Folded decision points | none (`D-TRUNK` and `D-CLEANUP` go with `G-RELEASE`: target of the trunk integration is `feat/FT-001-m0-paper-prototype`, not `main`, see `accept.md` Release candidate) |
-| Status | `open` |
-| Answer | not yet given |
+| Status | `answered` |
+| Answer | Verbatim, from David Terranova (human owner), received in the Claude Code conversation on 2026-12-04:<br><br>"I follow your recommendations"<br><br>After being shown the recommendation of QA-6 and of the harness: **(A) option 1, (B) option 1, (C) accept, (D) accept**. Recorded as `D-05` |
 
 ---
 
@@ -514,3 +514,18 @@ Exit criteria checked on the artifacts as stored (`AG-COMMON-303`, `AG-COMMON-60
 | `BW-REV-102` | checked: the fault is removed at the one location in scope; no `blocker` | review report, `SC-F-03` |
 
 Self-verification (`AG-COMMON-601` to `AG-COMMON-604`): the report, `accept.md`, `diagnosis.md` rows, `item.md` and this entry were re-read as stored after writing; every command cited was run in this session, its output read (the `FAIL (i)` line on `a426821`, the `PASS` lines on the RC, the mutation results, the `zsh` error) and is in the evidence file; counts read, not only exit statuses (`AG-COMMON-603`): the suite ran one script and printed two `PASS` lines; the IDs cited were checked to exist by `grep` in `docs/` and `items/`. Not verified: Known issues (12). Independence: QA-6 did not author the change set and verified nothing of its own (`AG-COMMON-412`).
+
+## D-05: Open findings disposed of in `ART-ACCEPT`; readings before `G-RELEASE`
+
+| Field | Value |
+|---|---|
+| `id` | `D-05` |
+| Date | 2026-12-04 |
+| Decided by | David Terranova (human owner), in the Claude Code conversation: "I follow your recommendations" (answer recorded verbatim in `RQ-02`) |
+| Kind | `deviation` (part A); `other` (parts B to D: readings and confirmations asked before `G-RELEASE`) |
+| Statement | **(A)** For this item, `FW-REV-ACCEPT-005` is satisfied by listing the eight open findings in `ART-ACCEPT` with a disposition each, as [accept.md](accept.md) proposes: `F-SEC-01` (minor) → a follow-up item; `F-CODE-02`, `F-CODE-05`, `F-SEC-02` → one follow-up item that edits the Project Context check-suite entry after the integration; `F-CODE-01`, `F-QA-01` → no action (optional follow-up); `F-CODE-03` → per (C); `F-CODE-04` → none. The statuses inside the review reports stay `open`; this Decision is their disposition. The follow-up items are created in TODO at `FW-REL` activity 6. **(B)** Security surface (h) is read as input that crosses a trust boundary (SA-1's reading): `BG-001` is **not** `security-sensitive`. **(C)** The size departure of `INC-01` (about 84 changed lines against an estimate of about 25, `AG-CW-201`, `F-CODE-03`) is accepted. **(D)** The owner's reading stands in for the Product manager's confirmation of scope conformance (`FW-REV-ACCEPT-008`): the change set is within the Expected behaviour of [bug.md](bug.md) and the scope of `INC-01` |
+| Rationale | Owner's answer, following the recommendation. Every technical check passed on the release candidate `311a2cb`; the open findings are hardening and wording; following `FW-REV-ACCEPT-005` to the letter would cost three to five sessions for no change in risk (`FT-001` `F-107`) |
+| Next | A QA instance issues `ART-ACCEPT` version 2 on `311a2cb` with recommendation `release` and the `G-RELEASE` Request |
+| Related | `RQ-02`; `FW-REV-ACCEPT-005`, `FW-REV-ACCEPT-008`; `FT-001` `F-107`, `F-89`, `F-91`, `F-111` |
+
+---
