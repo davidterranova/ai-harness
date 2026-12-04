@@ -108,6 +108,8 @@ Working notes of the paper prototype, kept by the owner acting as the harness. N
 | `F-102` | `AG-COMMON-305` with `SC-F-07` (AR-1) | A stop at a decision point waits on a Request (`RQ-nn`), which `SC-F-07` does not accept as the named block; and "`RQ-04`" contains "`Q-04`", so a text search for `Q-nn` matches it | One `should` criterion (`RQ-04` (C)) | Use distinct ID prefixes that are not substrings of each other | `harness` |
 | `F-103` | Run protocol, focused brief (harness, AR-1) | The most expensive session so far (391k tokens, 22 min): a full RFC for a records-only item, because class M requires at least two options and every section (`FW-CPX-004`) | One `opus` session | Size the RFC by what the item builds, not by the class alone; a records-only item could skip `FW-REF-TECH` | `harness` |
 | `F-104` | `SC-F-15`, `SC-F-19`; Brief Outcome 4 (harness) | Owner time is wanted per working day, per item and per column, but the owner reports one total from memory a day later ("around 1,5h yesterday"); the split is a harness estimate and the length of a working day is unstated | One extra question to the owner | The harness records owner time itself, from the timestamps of each gate or answer, and asks the owner only to confirm | `harness` |
+| `F-105` | `FW-REF-CRITERIA-002` (PM-5) | After `SC-F-11` and `SC-F-24` were withdrawn, scenario `SCN-18` has no `active` criterion; the rule is silent on whether a `withdrawn` criterion with a post-release check (`PRV-1`) covers it | not known: part of the PM-5 session | Allow a scenario to be covered by a post-release check of `ART-RFC` | `harness` |
+| `F-106` | `ART-CRITERIA`, feature-workflow §2.8 (PM-5) | The criteria table has no Status column, so `withdrawn` is written at the start of the Statement cell, and a tool cannot read it | not known: part of the PM-5 session | Add a Status column to the table | `harness` |
 
 ## Recurrences
 
@@ -126,3 +128,5 @@ Recurrences seen by QA-4: `F-46` (no stored form for objected or pending), `F-44
 Recurrences seen by CW-3: `F-53` (the trace column "Increments and Verified at" has no writer for class S; left `pending`), `F-21` (spec size; grepped by ID).
 
 Recurrences seen by AR-1: `F-86` (no rule says where a class S change line starts; `fix/BG-001-inc-01` carries `FT-001` commits), `F-73` (AR-1 was told to read whole sections and found the unmeetable criteria that two QA rounds missed).
+
+Recurrences seen by PM-5: `F-46` (the PM overwrites QA's Verifiability cell to reset it), `F-101` (two sessions and a second gate for a wording fix), `F-102` (the `RQ-04`/`Q-04` substring trap, avoided by whole-token wording), `F-15`/`F-49` ("nothing uncommitted" cannot hold when agents do not commit).

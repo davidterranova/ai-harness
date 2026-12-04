@@ -12,6 +12,7 @@ Recorded by the owner acting as the harness (`BC-VER-003`, `PRD-STO-05`). Cost i
 | `PM-3` | Product manager | `FW-REF-CRITERIA` resumed after `Q-04` | `standard` (`sonnet`) | 275,113 | 46 | 9 min 8 s | `interruption` (waiting on QA, `Q-07`) | `harness` (`F-46`: no re-confirmation loop; a second QA round is needed) |
 | `QA-4` | QA | `FW-REF-CRITERIA` consultation (`Q-07`, re-confirmation of 12 rows) | `standard` (`sonnet`) | 207,273 | 23 | 6 min 37 s | answered: 12 confirmed, 0 objected | — |
 | `PM-4` | Product manager | `FW-REF-CRITERIA` exit, `G-SCOPE` Request | `standard` (`sonnet`), **focused brief** (reading list given by the harness) | 128,936 | 16 | 1 min 44 s | `exit`; `RQ-03` | — |
+| `PM-5` | Product manager | `FT-001` `FW-REF-CRITERIA` re-entry by `LB-07` (`ART-CRITERIA` v3) | `standard` (`sonnet`), focused brief | 186,787 | 33 | 4 min 35 s | `interruption` (waiting on QA, `Q-10`) | `harness` (`F-101`: wording-only amendment needs a QA round and a second gate) |
 | `AR-1` | Architect | `FT-001` `FW-REF-TECH` (full RFC, class M), stopped before `FW-REF-PLAN` | `deep` (`opus`), focused brief with item digest | 391,035 | 68 | 21 min 56 s | `interruption`; `RQ-04` (`D-AMEND-SCOPE`), `Q-08`, `Q-09` | `item` (four approved criteria unmeetable as worded) and `harness` (`F-94`) |
 | `CR-1` | Code reviewer | `BG-001` `FW-REV-CODE` on `INC-01` | `deep` (`opus`), focused brief | 194,383 | 37 | 6 min 50 s | `pass`, 5 notes | — |
 | `SA-1` | Security analyst | `BG-001` `FW-REV-SEC` on `INC-01` (triage only: no surface touched) | `deep` (`opus`), focused brief | 171,283 | 31 | 5 min 17 s | `pass`, 1 minor, 1 note | — |
@@ -40,6 +41,7 @@ Spec reading by `PM-1`: about 1,700 lines (45k to 50k tokens) before working (`F
 |---|---|---|---|---|---|
 | `FT-001` | `ART-PRODUCT` v1 → v2, `ART-BRIEF` v2 → v3 | 1 | none (re-entry for a rejected assumption, `FW-QST-005`; no `LB` ID covers it, `F-35`) | `D-04`; Handoff: `FW-REF-PRODUCT` re-exit after `D-04` | `item`: assumption `A-1` rejected by the owner |
 | `FT-001` | `ART-CRITERIA` v1 → v2 (11 of 30 criteria objected by QA) | 1 | none (objection inside `FW-REF-CRITERIA`, not a backward transition) | Handoff: `FW-REF-CRITERIA` interruption, 2026-12-03 (PM-3, the second of that heading) | `item` (4 objections) and `harness` (7: same-day ordering `F-47`, no join keys `F-48`) |
+| `FT-001` | `ART-CRITERIA` v2 → v3 (5 rows: 3 reworded, 2 withdrawn) | 1 | `LB-07` | `D-09`; Handoff: `FW-REF-CRITERIA` interruption (third), 2026-12-04 (PM-5) | `item` (criteria unmeetable as worded) and `harness` (`F-94`, `F-95`) |
 
 ## Owner time (manual run)
 
