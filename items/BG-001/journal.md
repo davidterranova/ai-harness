@@ -557,8 +557,8 @@ Self-verification (`AG-COMMON-601` to `AG-COMMON-604`): the report, `accept.md`,
 | Blocked meanwhile | The trunk integration, `FW-REL`, `BW-REL-VERIFY`, the follow-up items, the closure of `BG-001` |
 | Response window | Project default (`P-GATE-WINDOW`, 2 working days; `FW-HUM-005`: no consent by silence) |
 | Folded decision points | `D-TRUNK` (execute the integration into the run trunk) and `D-CLEANUP` (remove the local change line and worktree) |
-| Status | `open` |
-| Answer | (pending) |
+| Status | `answered` |
+| Answer | Verbatim, from David Terranova (human owner), received in the Claude Code conversation on 2026-12-04:<br><br>"agree, following the recommandations"<br><br>After being shown the recommendation of QA-8 and of the harness: **option 1, `approve`**, with the harness's sub-choices on follow-up items. Recorded as `D-06` |
 
 ---
 
@@ -597,5 +597,21 @@ Exit criteria of `FW-REV-ACCEPT`, checked on the artifacts as stored (`AG-COMMON
 | `BW-RFR-002` (for the Decision) | the Request asks the Decision to name `ART-DIAGNOSIS` version 3 and class S and to confirm or reject `PA-2`, `PA-3`, `PA-4` | `RQ-03`, "What is to be approved" and "Provisional assumptions to confirm" |
 
 Self-verification (`AG-COMMON-601` to `AG-COMMON-604`): `accept.md`, `RQ-03`, this entry, the three Evidence cells of [diagnosis.md](diagnosis.md) and `item.md` were re-read as stored after writing; every command cited was run in this session and its output read (the `FAIL (i)` line on `a426821`, the two `PASS` lines on the RC and in the suite, the two mutation failures, the empty system diffs, the ancestor checks), and is in [evidence/inc-01-qa-r2.txt](evidence/inc-01-qa-r2.txt); counts read, not only exit statuses (`AG-COMMON-603`): `ls checks/*.sh` printed 1 script, the suite printed two `PASS` lines and no `FAIL`, `git diff --stat` on the system files printed 3 files, 82 insertions, 2 deletions; the rule, item and finding IDs cited were checked to exist by `grep` in `docs/`, `items/BG-001/` and `items/FT-001/`. Not verified: Known issues (7). Independence: QA-8 did not author the change set and verified nothing of its own (`AG-COMMON-412`).
+
+---
+
+## D-06: `G-RELEASE` approve
+
+| Field | Value |
+|---|---|
+| `id` | `D-06` |
+| Date | 2026-12-04 |
+| Decided by | David Terranova (human owner), in the Claude Code conversation: "agree, following the recommandations" (answer recorded verbatim in `RQ-03`) |
+| Kind | `gate` (`G-RELEASE`), with `D-TRUNK` and `D-CLEANUP` folded (`BC-INB-002`) |
+| Gate | `G-RELEASE`, outcome `approve` |
+| Statement | **Release candidate:** `2d6176e` on `fix/BG-001-inc-01` (system files identical at the line head `f9b14d2`, harness check `git diff --stat 2d6176e f9b14d2 -- ':!items'` empty). **Covered:** `ART-ACCEPT` version 2, [accept.md](accept.md), recommendation `release`; `ART-DIAGNOSIS` version 3, [diagnosis.md](diagnosis.md). **Class: S, confirmed** (`BW-RFR-002`). **Provisional assumptions:** `PA-2` (class S), `PA-3` (wording of the `PRD-LRN-03` row) and `PA-4` (`BG-001` may edit `docs/prd.md` during the run) **confirmed**; `PA-1` and `PA-5` were confirmed by `D-03`. The Project Context check-suite entry takes effect now (`D-03`). **`D-TRUNK`:** integrate into the run trunk `feat/FT-001-m0-paper-prototype`, not `main` (the line carries `FT-001` commits; `F-86`); executed by the harness on this approval. **Follow-up items** (`FW-REL-005`, `BW-REL-003`): one item for `FU-1` and `FU-3` together (hardening of `checks/prd-evaluation-set.sh`: `F-SEC-01`, `F-CODE-01`, `F-QA-01`, known limitations `KL-1` to `KL-4`); one item for `FU-2` (Project Context check-suite wording: `F-CODE-02`, `F-CODE-05`, `F-SEC-02`); **`FU-4` is not an item**: prevention actions 2 to 4 of Root cause are carried to the Draft v3 change log of `FT-001` (applied by `FT-002`), so the section records "none, carried to `FT-001` change log". **`D-CLEANUP`:** remove the change line `fix/BG-001-inc-01` and its local worktree after the integration. **`ART-CLOSURE`:** its Outcome summary states that `BG-001` is a first reference item of the evaluation set (`FT-001` `D-07` (3)) |
+| Rationale | Owner's answer, following the recommendation of QA-8 and of the harness (which bundled `FU-1` with `FU-3` and moved `FU-4` to the change log, `F-118`) |
+| Transition | Ready for Release → In Release. Then `BW-REL-VERIFY` (QA) on the trunk revision, then the Code writer's activities 5 to 7 of `FW-REL` (clean-up record, follow-up items, `ART-CLOSURE`) |
+| Related | `RQ-03`; `D-03`, `D-05`; `FT-001` `D-07` (3), `F-86`, `F-118` |
 
 ---
