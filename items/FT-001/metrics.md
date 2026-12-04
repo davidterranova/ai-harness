@@ -24,6 +24,11 @@ Written by `INC-01` from the shared contract `C-3` of the RFC of `FT-001`; follo
 | `PM-3` | Product manager | `FT-001` `FW-REF-CRITERIA` resumed after `Q-04` | `standard` (`sonnet`) | 275,113 | 46 | 9 min 8 s | `interruption` (waiting on QA, `Q-07`) | `harness` (`F-46`: no re-confirmation loop; a second QA round is needed) |
 | `QA-4` | QA | `FT-001` `FW-REF-CRITERIA` consultation (`Q-07`, re-confirmation of 12 rows) | `standard` (`sonnet`) | 207,273 | 23 | 6 min 37 s | answered: 12 confirmed, 0 objected | `harness` (`F-71`: the text triggers of `SC-F-06` and `SC-F-08` fire on `Q-07` itself, so those records do not pass as they stand; no stop, no objection) |
 | `PM-4` | Product manager | `FT-001` `FW-REF-CRITERIA` exit, `G-SCOPE` Request | `standard` (`sonnet`), **focused brief** (reading list given by the harness) | 128,936 | 16 | 1 min 44 s | `exit`; `RQ-03` | — |
+| `QA-11` | QA | `FT-001` `FW-REV-QA` round 2 on `INC-01` (`DW-01-7`, `DW-01-9` re-run under `D-14`, `D-15`; correction of QA-10's counts) | `standard` (`sonnet`), focused brief, worktree | 263,620 | 49 | 9 min 40 s | `exit` (`pass`) | — |
+| `QA-10` | QA | `FT-001` `FW-REV-QA` round 1 on `INC-01` | `standard` (`sonnet`), focused brief, worktree | 368,405 | 63 | 14 min 32 s | `changes-requested` (2 majors: `DW-01-9`, `DW-01-7`); `Q-11` | `item` (the wording of `DW-01-9`) and `harness` (`SC-F-17` counted text, `F-144`, `F-145`) |
+| `SA-2` | Security analyst | `FT-001` `FW-REV-SEC` round 1 on `INC-01` (triage only: no surface touched) | `deep` (`opus`), focused brief, worktree | 210,015 | 35 | 4 min 49 s | `exit` (`pass`, 1 note) | — |
+| `CR-2` | Code reviewer | `FT-001` `FW-REV-CODE` round 1 on `INC-01` | `deep` (`opus`), focused brief, worktree | 253,582 | 49 | 9 min 18 s | `exit` (`pass`, 6 notes) | — |
+| `CW-5` | Code writer | `FT-001` `Q-09` answer; `FW-PROG` on `INC-01` (friction log, measures, `ART-CHANGE`, `ART-TEST`) | `standard` (`sonnet`), focused brief, worktree outside iCloud | 363,082 | 77 | 15 min 25 s | `exit`; `INC-01` to review | — |
 | `CW-4` | Code writer | `BG-001` `BW-REL` activities 5 to 7 (clean-up, follow-ups `BG-002`, `FT-003`, `ART-CLOSURE`) | `standard` (`sonnet`), focused brief | 276,273 | 58 | 8 min 9 s | `exit`; item to Done | — |
 | `AR-2` | Architect | `FT-001` `FW-REF-TECH` resumed (RFC v2) and exit, `FW-REF-PLAN` (plan, trace) and exit, `G-PLAN` Request | `deep` (`opus`), focused brief with item digest | 343,927 | 61 | 13 min 35 s | `exit` (both); `RQ-06` | — |
 | `QA-9` | QA | `BG-001` `BW-REL-VERIFY` on the run trunk (`a7d12f3`, `950cb2a`) | `standard` (`sonnet`), focused brief | 181,604 | 27 | 3 min 46 s | `exit` | — |
@@ -56,6 +61,8 @@ Spec reading by `PM-1`: about 1,700 lines (45k to 50k tokens) before working (`F
 | 2026-12-04 | `BG-001` `RQ-02` (findings, readings), `FT-001` `SC-F-15` amendment (one batch) | `BG-001` `D-05`; `FT-001` `D-10`, `D-11` | Same conversation |
 | 2026-12-04 | `FT-001` `RQ-05` (second `G-SCOPE`), `BG-001` `RQ-03` (`G-RELEASE`, with `D-TRUNK` and `D-CLEANUP` folded) (one batch) | `FT-001` `D-12`; `BG-001` `D-06` | Same conversation |
 | 2026-12-04 | `FT-001` `RQ-06` (`G-PLAN`), owner time | `D-13`; 0.5 h on 2026-12-04 | Same conversation |
+| 2026-12-04 | `INC-01` review round 1 findings (`F-QA-01`, `Q-11`) | `D-14`, `D-15` | Same conversation |
+| 2026-12-04 | `G-INTEGRATE` for `INC-01` (Request put by the harness) | `D-16` | Same conversation |
 
 ## Rework rounds (manual run)
 
@@ -65,6 +72,7 @@ Spec reading by `PM-1`: about 1,700 lines (45k to 50k tokens) before working (`F
 | `FT-001` | `ART-CRITERIA` v1 → v2 (11 of 30 criteria objected by QA) | 1 | none (objection inside `FW-REF-CRITERIA`, not a backward transition) | Handoff: `FW-REF-CRITERIA` interruption (second), 2026-12-03 (PM-3) | `item` (4 objections) and `harness` (7: same-day ordering `F-47`, no join keys `F-48`) |
 | `FT-001` | `ART-CRITERIA` v2 → v3 (5 rows: 3 reworded, 2 withdrawn) | 1 | `LB-07` | `D-09`; Handoff: `FW-REF-CRITERIA` interruption (third), 2026-12-04 (PM-5); the Handoff `FW-REF-TECH` interruption, 2026-12-04 (AR-1), whose `Transition` names `LB-07` | `item` (criteria unmeetable as worded) and `harness` (`F-94`, `F-95`) |
 | `FT-001` | `ART-CRITERIA` v3 → v4 (row `SC-F-15`: "at Done" replaced by "at the date of `ART-ACCEPT`") | 1 | none (the sub-phase `FW-REF-CRITERIA` was still re-entered from the row above and no new loop-back was made; the `Transition` of `D-10` says so) | `D-10`, `D-11` | `harness` (`F-112`: the verifiability check did not ask when the observation can be made) and `item` (criterion unmeetable as worded) |
+| `FT-001` | `INC-01` review round 1 → round 2 (QA `changes-requested`; the change set was not reworked) | 1 | none (the two findings were settled by the owner's `D-14` and `D-15`; no `LB` transition was made, the increment did not return to `FW-PROG-IMPL`) | Handoff: `FW-REV-QA` exit, `INC-01` (QA-10), 2026-12-04; `D-14`; `D-15` | `item` (`DW-01-9` wording) and `harness` (`SC-F-17` counted text) |
 | `BG-001` | none | 0 | none (no backward transition was made) | The `Transition` of three Handoffs names an `LB` ID only to say it does not apply: Handoff: `FW-REV-CODE` exit (CR-1), 2026-12-04 (`LB-12`); Handoff: `FW-REV-QA` exit and `FW-REV-ACCEPT` interruption (QA-6), `INC-01`, 2026-12-04 (`LB-13`); Handoff: `BW-REL-VERIFY` exit (QA-9), 2026-12-04 (`LB-34`) | — (no rework) |
 
 ## Owner time (manual run)
