@@ -1,0 +1,428 @@
+Evidence capture of the QA session QA-6 (FW-REV-QA and FW-REV-ACCEPT, class S, one pass), BG-001 INC-01.
+Date 2026-12-04 (system clock of the session, CET). Machine: macOS (Darwin 25.6.0, arm64), git 2.54.0 (Apple Git-157), /bin/sh = bash 3.2.57 in POSIX mode; dash and zsh present.
+Build under test: the release candidate revision 311a2cb412982dc7b441fa4094985788e10c395e, branch fix/BG-001-inc-01, worktree /Users/davidterranova/Documents/development/personnal/ai-harness/.worktrees/BG-001-inc-01, clean working tree at the start and at the end.
+No designated verification environment exists (PROJECT-CONTEXT.md "Not yet provided"); the repository checkout of the RC is the only place the defect and the fix can exist (as for BW-REF-REPRO, QA-3). There is no build: the "build" is the RC checkout.
+The repository was only read (git show, git diff, git archive, git grep, git log, git ls-tree, git rev-parse, git merge-base). All scratch trees and files were under the session scratchpad, outside the repository, and were removed at the end.
+Replay: run the "Commands" blocks from the worktree root. Sections S, T, U, V, W below are in the order they were run. A typing error in T1 (a sed expression with "+/-") printed an error; the same count was obtained in U1 (result 2 changed lines).
+The scripts run1.sh and run2.sh use a scratch directory SP (set inside run2.sh); change it to any empty directory outside the repository.
+
+################################################################################
+# RUN 1: commands (run1.sh), from the worktree root
+################################################################################
+#!/bin/sh
+# QA-6 evidence run, from the worktree root. Read-only with respect to the repository.
+RC=311a2cb
+sec() { printf '\n===== %s =====\n' "$1"; }
+sec "S0 environment"
+date '+%Y-%m-%d %H:%M:%S %Z'
+pwd; git rev-parse HEAD; git branch --show-current; git status --short | wc -l | sed 's/^/uncommitted files: /'
+git rev-parse a426821 311a2cb 9f7e12d feat/FT-001-m0-paper-prototype
+git merge-base --is-ancestor 9f7e12d HEAD && echo "9f7e12d is an ancestor of HEAD"
+git merge-base --is-ancestor dfe5d4d HEAD && echo "dfe5d4d (CR-1/SA-1 reviewed revision) is an ancestor of HEAD"
+echo "system diff dfe5d4d..311a2cb outside items/ (empty = identical):"; git diff --stat dfe5d4d 311a2cb -- ':!items'; echo "[end]"
+git ls-tree 311a2cb checks/ docs/prd.md PROJECT-CONTEXT.md
+sec "S1 procedure P on the defect revision a426821 (reference)"
+git show a426821:docs/prd.md | awk -F'|' '/^\| `PRD-LRN-03` \|/ {print "line " NR "  PRD-LRN-03 text  : " $3} /^\| `M0` \| \*\*Paper prototype/ {print "line " NR "  M0 exit criteria : " $5}'
+sec "S2 procedure P on the release candidate $RC (step 2 with a426821 replaced)"
+git show $RC:docs/prd.md | awk -F'|' '/^\| `PRD-LRN-03` \|/ {print "line " NR "  PRD-LRN-03 text  : " $3} /^\| `M0` \| \*\*Paper prototype/ {print "line " NR "  M0 exit criteria : " $5}'
+sec "S3 SC-F-01 (iv): git grep on RC"
+git grep -n -i 'evaluation set\|reference item' $RC -- docs/prd.md
+sec "S4 SC-F-03 step 1: git diff a426821 $RC -- docs/prd.md"
+git diff a426821 $RC -- docs/prd.md
+sec "S5 SC-F-03 step 2: grep PRD-LRN-03 on RC"
+git show $RC:docs/prd.md | grep -n -F 'PRD-LRN-03'
+sec "S6 SC-F-02 defect side: sh checks/prd-evaluation-set.sh a426821"
+sh checks/prd-evaluation-set.sh a426821; echo "exit=$?"
+sec "S7 SC-F-02 fix side: sh checks/prd-evaluation-set.sh $RC (revision form) and working tree form"
+sh checks/prd-evaluation-set.sh $RC; echo "exit(rev $RC)=$?"
+sh checks/prd-evaluation-set.sh; echo "exit(working tree)=$?"
+sec "S8 check suite on the RC (FW-REV-ACCEPT-002, DW-5)"
+for c in checks/*.sh; do sh "$c" || exit 1; done; echo "suite exit=$?"
+ls checks/*.sh | wc -l | sed 's/^/scripts in suite: /'
+
+################################################################################
+# RUN 1: output
+################################################################################
+
+===== S0 environment =====
+2026-12-04 09:00:00 CET
+/Users/davidterranova/Documents/development/personnal/ai-harness/.worktrees/BG-001-inc-01
+311a2cb412982dc7b441fa4094985788e10c395e
+fix/BG-001-inc-01
+uncommitted files:        0
+a4268215927136192e4f7995f9514320d9080159
+311a2cb412982dc7b441fa4094985788e10c395e
+9f7e12dd16d170d605cb0b4c8153200e608bdcf0
+9f7e12dd16d170d605cb0b4c8153200e608bdcf0
+9f7e12d is an ancestor of HEAD
+dfe5d4d (CR-1/SA-1 reviewed revision) is an ancestor of HEAD
+system diff dfe5d4d..311a2cb outside items/ (empty = identical):
+[end]
+100644 blob a80501601d1ba141ceaa898edfa6e232944f1dc0	PROJECT-CONTEXT.md
+100644 blob 8da5068f80fd7fcf7184ed86c1cfb1a1d9c4c169	checks/prd-evaluation-set.sh
+100644 blob cb5be22562d01ea1700fd536276b3b2a363f591f	docs/prd.md
+
+===== S1 procedure P on the defect revision a426821 (reference) =====
+line 241  PRD-LRN-03 text  :  The evaluation set starts with the two pilot items of M5 (as reference items with their recorded outcomes) and grows by one item per type and class as they are completed 
+line 307  M0 exit criteria :  Both items reach Done with every gate recorded in their journals; every friction point recorded; a Draft v3 change log for the specifications; both items kept as the first reference items 
+
+===== S2 procedure P on the release candidate 311a2cb (step 2 with a426821 replaced) =====
+line 241  PRD-LRN-03 text  :  The evaluation set starts with the two items of `M0`, `FT-001` and `BG-001` (as reference items with their recorded outcomes), then receives the two pilot items of `M5`, and grows by one item per type and class as they are completed 
+line 307  M0 exit criteria :  Both items reach Done with every gate recorded in their journals; every friction point recorded; a Draft v3 change log for the specifications; both items kept as the first reference items 
+
+===== S3 SC-F-01 (iv): git grep on RC =====
+311a2cb:docs/prd.md:240:| `PRD-LRN-02` | A rule-change pull request cannot be merged without the replay result of the evaluation set attached; the owner approves it | `BC-LRN-004`, `BC-VER-004`, `HI-07` |
+311a2cb:docs/prd.md:241:| `PRD-LRN-03` | The evaluation set starts with the two items of `M0`, `FT-001` and `BG-001` (as reference items with their recorded outcomes), then receives the two pilot items of `M5`, and grows by one item per type and class as they are completed | `HI-07`, `HI-11` |
+311a2cb:docs/prd.md:307:| `M0` | **Paper prototype** (`HI-11`), and the **first feature of the pilot** | `M0` is itself the feature item `FT-001`: its brief is "validate Draft v2 on real work", and it runs through the feature workflow by hand, the owner playing the harness and launching each agent session with the current role files, artifacts under `items/FT-001/`. The first real defect found along the way becomes the bug item `BG-001`, also run by hand | Both items reach Done with every gate recorded in their journals; every friction point recorded; a Draft v3 change log for the specifications; both items kept as the first reference items | 2–3 |
+311a2cb:docs/prd.md:312:| `M5` | **Pilot** | `bug.yaml`; one class S feature and one bug of this project (taken from the board) run end to end with no manual session launch | `G1` met; the success measures of §8 recorded, with stops and rework classified by cause; the two items added to the evaluation set | 3–5 |
+311a2cb:docs/prd.md:406:| `PRD-Q-06` | Replay tool for the evaluation set: Promptfoo or a harness replay mode (existing-solutions `UQ-08`) | M6 |
+311a2cb:docs/prd.md:420:| `HI-07` metrics and evaluation set | `PRD-STO-05`, `PRD-RUN-03`, `PRD-LRN-02`, `PRD-LRN-03`, §8 |
+
+===== S4 SC-F-03 step 1: git diff a426821 311a2cb -- docs/prd.md =====
+diff --git a/docs/prd.md b/docs/prd.md
+index 6dc8cca..cb5be22 100644
+--- a/docs/prd.md
++++ b/docs/prd.md
+@@ -238,7 +238,7 @@ Each requirement cites what it implements. "Spec" IDs are in the specifications;
+ |---|---|---|
+ | `PRD-LRN-01` | Lessons are journal entries; the retro job groups them by pattern weekly and, for a pattern seen on two items, opens a pull request on this repository (agent definitions) or on the project repository (project rules) | `BC-LRN-002`, `BC-LRN-003`, `HI-08` |
+ | `PRD-LRN-02` | A rule-change pull request cannot be merged without the replay result of the evaluation set attached; the owner approves it | `BC-LRN-004`, `BC-VER-004`, `HI-07` |
+-| `PRD-LRN-03` | The evaluation set starts with the two pilot items of M5 (as reference items with their recorded outcomes) and grows by one item per type and class as they are completed | `HI-07`, `HI-11` |
++| `PRD-LRN-03` | The evaluation set starts with the two items of `M0`, `FT-001` and `BG-001` (as reference items with their recorded outcomes), then receives the two pilot items of `M5`, and grows by one item per type and class as they are completed | `HI-07`, `HI-11` |
+ | `PRD-LRN-04` | Each release of the harness is a git tag; an item in flight moves to a new version only at a gate, and the gate message states the change | `BC-VER-001`, `BC-VER-002`, `HI-06` |
+ 
+ ### 4.11 Setup (`SET`)
+
+===== S5 SC-F-03 step 2: grep PRD-LRN-03 on RC =====
+241:| `PRD-LRN-03` | The evaluation set starts with the two items of `M0`, `FT-001` and `BG-001` (as reference items with their recorded outcomes), then receives the two pilot items of `M5`, and grows by one item per type and class as they are completed | `HI-07`, `HI-11` |
+420:| `HI-07` metrics and evaluation set | `PRD-STO-05`, `PRD-RUN-03`, `PRD-LRN-02`, `PRD-LRN-03`, §8 |
+
+===== S6 SC-F-02 defect side: sh checks/prd-evaluation-set.sh a426821 =====
+FAIL (i): PRD-LRN-03 says the evaluation set starts with the M5 pilot items
+PASS (iii): the M0 row names both M0 items and keeps them as the first reference items
+exit=1
+
+===== S7 SC-F-02 fix side: sh checks/prd-evaluation-set.sh 311a2cb (revision form) and working tree form =====
+PASS (i): PRD-LRN-03 does not say the evaluation set starts with the M5 pilot items
+PASS (iii): the M0 row names both M0 items and keeps them as the first reference items
+exit(rev 311a2cb)=0
+PASS (i): PRD-LRN-03 does not say the evaluation set starts with the M5 pilot items
+PASS (iii): the M0 row names both M0 items and keeps them as the first reference items
+exit(working tree)=0
+
+===== S8 check suite on the RC (FW-REV-ACCEPT-002, DW-5) =====
+PASS (i): PRD-LRN-03 does not say the evaluation set starts with the M5 pilot items
+PASS (iii): the M0 row names both M0 items and keeps them as the first reference items
+suite exit=0
+scripts in suite:        1
+
+################################################################################
+# RUN 2: commands (run2.sh), from the worktree root
+################################################################################
+#!/bin/sh
+RC=311a2cb
+REPO=$(pwd)
+SP=/private/tmp/claude-501/-Users-davidterranova-Documents-development-personnal-ai-harness/7fe29aaf-66a8-4cd7-a86f-ff424689d351/scratchpad/qa6
+sec() { printf '\n===== %s =====\n' "$1"; }
+rm -rf $SP/work; mkdir -p $SP/work/defect $SP/work/rc
+sec "T1 DW-4 / SC-F-03 scope: system files changed outside items/"
+echo "--- a426821..$RC (outside items/)"; git diff --stat a426821 $RC -- ':!items'
+echo "--- dfce193..$RC (outside items/) [change line base]"; git diff --stat dfce193 $RC -- ':!items'
+echo "--- git diff -U0 a426821 $RC -- docs/prd.md | changed lines"; git diff -U0 a426821 $RC -- docs/prd.md | grep -c '^[-+][^-+]' | sed 's/^/changed lines (+/-): /'
+sec "T2 SC-F-02 defect side, second form: defect-revision tree (git archive a426821) + the RC script, working-tree mode"
+git archive a426821 | tar -x -C $SP/work/defect
+mkdir -p $SP/work/defect/checks; git show $RC:checks/prd-evaluation-set.sh > $SP/work/defect/checks/prd-evaluation-set.sh
+( cd $SP/work/defect && ls checks docs && sh checks/prd-evaluation-set.sh; echo "exit=$?" )
+sec "T3 same on an RC tree (git archive $RC), working-tree mode"
+git archive $RC | tar -x -C $SP/work/rc
+( cd $SP/work/rc && sh checks/prd-evaluation-set.sh; echo "exit=$?" )
+sec "T4 negative: M5-first sentence restored in a scratch copy of the RC tree (fix reverted) -> must FAIL (i)"
+( cd $SP/work/rc && cp docs/prd.md docs/prd.md.orig
+  git -C "$REPO" show a426821:docs/prd.md > docs/prd.md
+  sh checks/prd-evaluation-set.sh; echo "exit=$?"
+  cp docs/prd.md.orig docs/prd.md )
+sec "T5 negative: M0 row damaged in a scratch copy (BG-001 removed / phrase removed) -> must FAIL (iii)"
+( cd $SP/work/rc
+  sed 's/`BG-001`//; s/BG-001//' docs/prd.md.orig > docs/prd.md
+  grep -c 'BG-001' docs/prd.md | sed 's/^/BG-001 occurrences left: /'
+  sh checks/prd-evaluation-set.sh; echo "exit(BG-001 removed)=$?"
+  sed 's/kept as the first reference items/kept/' docs/prd.md.orig > docs/prd.md
+  sh checks/prd-evaluation-set.sh; echo "exit(phrase removed)=$?"
+  cp docs/prd.md.orig docs/prd.md )
+sec "T6 boundary: rewordings of the defect (AG-QA-005; CR-1 F-CODE-01) in a scratch copy"
+( cd $SP/work/rc
+  for w in 'begins with the two pilot items of M5' 'starts with the two `M5` pilot items' 'starts with the pilot items of `M5`' 'Starts with the two pilot items of M5' 'first holds the two pilot items of `M5`' 'opens with the two pilot items of M5'; do
+    awk -v w="$w" -F'|' 'BEGIN{OFS="|"} /^\| `PRD-LRN-03` \|/ && !done {$3=" The evaluation set " w " (as reference items) and grows by one item per type and class as they are completed "; done=1} {print}' docs/prd.md.orig > docs/prd.md
+    printf '%s -> ' "$w"; sh checks/prd-evaluation-set.sh >/dev/null; echo "exit=$?"
+  done
+  cp docs/prd.md.orig docs/prd.md )
+sec "T7 exit-2 paths (script defined behaviour)"
+( cd $SP/work/rc
+  grep -v '^| `PRD-LRN-03` |' docs/prd.md.orig > docs/prd.md; sh checks/prd-evaluation-set.sh; echo "exit(row missing)=$?"
+  cp docs/prd.md.orig docs/prd.md; grep '^| `PRD-LRN-03` |' docs/prd.md.orig >> docs/prd.md; sh checks/prd-evaluation-set.sh; echo "exit(row duplicated)=$?"
+  cp docs/prd.md.orig docs/prd.md; mv docs/prd.md docs/prd.md.moved; sh checks/prd-evaluation-set.sh; echo "exit(no file)=$?"; mv docs/prd.md.moved docs/prd.md )
+sh checks/prd-evaluation-set.sh deadbeef; echo "exit(unknown revision, from repo root)=$?"
+sec "T8 other shells (information): dash and bash --posix, if present"
+for s in dash "bash --posix" zsh; do
+  if command -v ${s%% *} >/dev/null 2>&1; then printf '%s: ' "$s"; $s checks/prd-evaluation-set.sh a426821 >/dev/null; printf 'defect exit=%s, ' $?; $s checks/prd-evaluation-set.sh >/dev/null; echo "rc exit=$?"; else echo "$s: not installed"; fi
+done
+sec "T9 the whole suite from a scratch RC tree, as the Project Context command says"
+( cd $SP/work/rc && for c in checks/*.sh; do sh "$c" || exit 1; done; echo "suite exit=$?" )
+
+################################################################################
+# RUN 2: output
+################################################################################
+
+===== T1 DW-4 / SC-F-03 scope: system files changed outside items/ =====
+--- a426821..311a2cb (outside items/)
+ PROJECT-CONTEXT.md           | 40 +++++++++++++++++++++++++
+ checks/prd-evaluation-set.sh | 71 ++++++++++++++++++++++++++++++++++++++++++++
+ docs/prd.md                  |  2 +-
+ 3 files changed, 112 insertions(+), 1 deletion(-)
+--- dfce193..311a2cb (outside items/) [change line base]
+ PROJECT-CONTEXT.md           | 11 ++++++-
+ checks/prd-evaluation-set.sh | 71 ++++++++++++++++++++++++++++++++++++++++++++
+ docs/prd.md                  |  2 +-
+ 3 files changed, 82 insertions(+), 2 deletions(-)
+--- git diff -U0 a426821 311a2cb -- docs/prd.md | changed lines
+sed: 1: "s/^/changed lines (+/-) ...": bad flag in substitute command: '-'
+
+===== T2 SC-F-02 defect side, second form: defect-revision tree (git archive a426821) + the RC script, working-tree mode =====
+checks:
+prd-evaluation-set.sh
+
+docs:
+agents
+prd.md
+tooling
+workflows
+FAIL (i): PRD-LRN-03 says the evaluation set starts with the M5 pilot items
+PASS (iii): the M0 row names both M0 items and keeps them as the first reference items
+exit=1
+
+===== T3 same on an RC tree (git archive 311a2cb), working-tree mode =====
+PASS (i): PRD-LRN-03 does not say the evaluation set starts with the M5 pilot items
+PASS (iii): the M0 row names both M0 items and keeps them as the first reference items
+exit=0
+
+===== T4 negative: M5-first sentence restored in a scratch copy of the RC tree (fix reverted) -> must FAIL (i) =====
+FAIL (i): PRD-LRN-03 says the evaluation set starts with the M5 pilot items
+PASS (iii): the M0 row names both M0 items and keeps them as the first reference items
+exit=1
+
+===== T5 negative: M0 row damaged in a scratch copy (BG-001 removed / phrase removed) -> must FAIL (iii) =====
+BG-001 occurrences left: 0
+PASS (i): PRD-LRN-03 does not say the evaluation set starts with the M5 pilot items
+FAIL (iii): the M0 row no longer names both M0 items kept as the first reference items
+exit(BG-001 removed)=1
+PASS (i): PRD-LRN-03 does not say the evaluation set starts with the M5 pilot items
+FAIL (iii): the M0 row no longer names both M0 items kept as the first reference items
+exit(phrase removed)=1
+
+===== T6 boundary: rewordings of the defect (AG-QA-005; CR-1 F-CODE-01) in a scratch copy =====
+begins with the two pilot items of M5 -> exit=1
+starts with the two `M5` pilot items -> exit=0
+starts with the pilot items of `M5` -> exit=0
+Starts with the two pilot items of M5 -> exit=0
+first holds the two pilot items of `M5` -> exit=0
+opens with the two pilot items of M5 -> exit=1
+
+===== T7 exit-2 paths (script defined behaviour) =====
+ERROR: expected one row matching '^\| `PRD-LRN-03` \|' in docs/prd.md, found 0
+exit(row missing)=2
+ERROR: expected one row matching '^\| `PRD-LRN-03` \|' in docs/prd.md, found 2
+exit(row duplicated)=2
+ERROR: docs/prd.md not found; run from the repository root
+exit(no file)=2
+fatal: invalid object name 'deadbeef'.
+ERROR: cannot read docs/prd.md at revision deadbeef
+exit(unknown revision, from repo root)=2
+
+===== T8 other shells (information): dash and bash --posix, if present =====
+dash: defect exit=1, rc exit=0
+bash --posix: defect exit=1, rc exit=0
+zsh: checks/prd-evaluation-set.sh:50: read-only variable: status
+defect exit=1, checks/prd-evaluation-set.sh:50: read-only variable: status
+rc exit=1
+
+===== T9 the whole suite from a scratch RC tree, as the Project Context command says =====
+PASS (i): PRD-LRN-03 does not say the evaluation set starts with the M5 pilot items
+PASS (iii): the M0 row names both M0 items and keeps them as the first reference items
+suite exit=0
+
+################################################################################
+# RUN 3: commands (typed inline, from the worktree root), then output
+################################################################################
+echo "===== U1 PRD changed lines a426821..311a2cb"; git diff -U0 a426821 311a2cb -- docs/prd.md | grep '^[-+][^-+]' | wc -l
+echo "===== U2 outside items/, a426821..dfce193 (before the change line)"; git diff --stat a426821 dfce193 -- ':!items'; git log --oneline a426821..dfce193 -- PROJECT-CONTEXT.md
+echo "===== U3 change line own commits touching system files"; git log --oneline --format='%h %s' dfce193..311a2cb -- ':!items'
+echo "===== U4 PROJECT-CONTEXT.md diff on the change line"; git diff dfce193 311a2cb -- PROJECT-CONTEXT.md
+echo "===== U5 script"; cat -n checks/prd-evaluation-set.sh
+--- output
+===== U1 PRD changed lines a426821..311a2cb
+       2
+===== U2 outside items/, a426821..dfce193 (before the change line)
+ PROJECT-CONTEXT.md | 31 +++++++++++++++++++++++++++++++
+ 1 file changed, 31 insertions(+)
+49a3478 docs(items): record owner answers to FT-001 Q-01 to Q-03
+4f49c13 docs(items): promote FT-001 to Input at P1 (G-INTAKE)
+===== U3 change line own commits touching system files
+f483dbe fix(prd): PRD-LRN-03 starts the evaluation set with the M0 items (BG-001 INC-01)
+===== U4 PROJECT-CONTEXT.md diff on the change line
+diff --git a/PROJECT-CONTEXT.md b/PROJECT-CONTEXT.md
+index 5cf9801..a805016 100644
+--- a/PROJECT-CONTEXT.md
++++ b/PROJECT-CONTEXT.md
+@@ -19,12 +19,21 @@ Decided by the human owner on 2026-12-03 (`FT-001` `D-01`). The bug bands map on
+ 
+ `P-DEFAULT-OWNER`: David Terranova, the harness owner and only user (`FT-001` `D-05`). The owner's wish that smaller items created by agents be owned by the creating agent is not possible under Draft v2, which requires a human owner on every item; until Draft v3 settles it, such an item keeps the owner as `human owner` and names its creating role in `links` (`FT-001` `F-24`).
+ 
++## Check suite and standing checks
++
++The check suite is every script `checks/*.sh` of this repository: POSIX shell, using only `sh`, `git` and `grep`. Each script is a standing check: it exits 0 when its check passes, non-zero otherwise. Run the suite from the repository root:
++
++```
++for c in checks/*.sh; do sh "$c" || exit 1; done
++```
++
++First check: `checks/prd-evaluation-set.sh`, the regression test for `BG-001` (`PRD-LRN-03` and the `M0` row of `docs/prd.md` agree on the first members of the evaluation set); with a git revision as argument it reads `docs/prd.md` at that revision. Decided by the owner in `BG-001` `D-03`; it takes effect when the owner approves the change at `G-RELEASE`.
++
+ ## Not yet provided
+ 
+ | Entry (`BC-LRN-005` and the workflows) | Status |
+ |---|---|
+ | Core scenarios | Not provided |
+-| Check suite and standing checks | Not provided (Markdown documents only today) |
+ | Environments for reproduction, experiments, QA and security testing | Not provided |
+ | Release procedure | Not provided |
+ | Project parameters (board core §12, feature workflow §4.9) | Defaults apply |
+===== U5 script
+     1	#!/bin/sh
+     2	# Checks that docs/prd.md gives one answer to "which items does the
+     3	# evaluation set start with?": the two M0 items.
+     4	#
+     5	# Usage, from the repository root:
+     6	#   sh checks/prd-evaluation-set.sh [git-revision]
+     7	# Without an argument it reads the working-tree file docs/prd.md. With a
+     8	# revision it reads the file as stored there (git show <revision>:docs/prd.md).
+     9	#
+    10	# Checks, numbered as the checklist of the diagnosis (the second item of that
+    11	# checklist is not checked: naming the M0 items in the requirement is optional):
+    12	#   (i)   the row PRD-LRN-03 does not say the set starts with the M5 pilot items
+    13	#   (iii) the M0 row still says both M0 items are kept as the first reference items
+    14	#
+    15	# Exit status: 0 all checks pass; 1 a check fails (every failure is printed,
+    16	# the first line begins "FAIL (i)" when check (i) fails); 2 the input could not
+    17	# be read or a row is missing or ambiguous.
+    18	
+    19	set -u
+    20	
+    21	rev=${1-}
+    22	
+    23	if [ -n "$rev" ]; then
+    24	    prd=$(git show "$rev:docs/prd.md") || {
+    25	        echo "ERROR: cannot read docs/prd.md at revision $rev" >&2
+    26	        exit 2
+    27	    }
+    28	else
+    29	    [ -r docs/prd.md ] || {
+    30	        echo "ERROR: docs/prd.md not found; run from the repository root" >&2
+    31	        exit 2
+    32	    }
+    33	    prd=$(cat docs/prd.md)
+    34	fi
+    35	
+    36	# row <pattern>: print the one table row whose first column matches the pattern.
+    37	row() {
+    38	    found=$(printf '%s\n' "$prd" | grep -E -e "$1")
+    39	    count=$(printf '%s\n' "$found" | grep -c .)
+    40	    if [ "$count" -ne 1 ]; then
+    41	        echo "ERROR: expected one row matching '$1' in docs/prd.md, found $count" >&2
+    42	        exit 2
+    43	    fi
+    44	    printf '%s\n' "$found"
+    45	}
+    46	
+    47	lrn_row=$(row '^\| `PRD-LRN-03` \|') || exit 2
+    48	m0_row=$(row '^\| `M0` \|') || exit 2
+    49	
+    50	status=0
+    51	
+    52	# (i) The set must not be said to start with the M5 pilot items.
+    53	m5_first='(start|starts|begin|begins|open|opens) with the two pilot items of `?M5'
+    54	if printf '%s\n' "$lrn_row" | grep -E -q -e "$m5_first"; then
+    55	    echo "FAIL (i): PRD-LRN-03 says the evaluation set starts with the M5 pilot items"
+    56	    status=1
+    57	else
+    58	    echo "PASS (i): PRD-LRN-03 does not say the evaluation set starts with the M5 pilot items"
+    59	fi
+    60	
+    61	# (iii) The M0 row must still name the two M0 items as the first reference items.
+    62	if printf '%s\n' "$m0_row" | grep -q -F -e 'FT-001' &&
+    63	    printf '%s\n' "$m0_row" | grep -q -F -e 'BG-001' &&
+    64	    printf '%s\n' "$m0_row" | grep -q -F -e 'kept as the first reference items'; then
+    65	    echo "PASS (iii): the M0 row names both M0 items and keeps them as the first reference items"
+    66	else
+    67	    echo "FAIL (iii): the M0 row no longer names both M0 items kept as the first reference items"
+    68	    status=1
+    69	fi
+    70	
+    71	exit "$status"
+
+################################################################################
+# RUN 4: F-SEC-01 by execution, scratch directory only (an observation for SA-1 F-SEC-01; not a criterion)
+################################################################################
+SP=<scratch dir outside the repository>
+mkdir -p "$SP/x:docs"
+sh checks/prd-evaluation-set.sh "--output=$SP/x:docs/prd.md"     # first attempt: path wrong, git could not open the file
+sh checks/prd-evaluation-set.sh "--output=$SP/x"                 # second attempt: the script appends ":docs/prd.md"
+ls -la "$SP/x:docs/"; git status --short | wc -l; git rev-parse HEAD
+--- output
+===== V1 F-SEC-01 by execution (scratch dir only; QA observation, not a criterion)
+fatal: could not open '/private/tmp/claude-501/-Users-davidterranova-Documents-development-personnal-ai-harness/7fe29aaf-66a8-4cd7-a86f-ff424689d351/scratchpad/qa6/x:docs/prd.md:docs/prd.md' for writing: No such file or directory
+ERROR: cannot read docs/prd.md at revision --output=/private/tmp/claude-501/-Users-davidterranova-Documents-development-personnal-ai-harness/7fe29aaf-66a8-4cd7-a86f-ff424689d351/scratchpad/qa6/x:docs/prd.md
+exit=2
+total 0
+drwxr-xr-x@  2 davidterranova  wheel   64 Dec  4 09:00 .
+drwxr-xr-x@ 10 davidterranova  wheel  320 Dec  4 09:00 ..
+head: /private/tmp/claude-501/-Users-davidterranova-Documents-development-personnal-ai-harness/7fe29aaf-66a8-4cd7-a86f-ff424689d351/scratchpad/qa6/x:docs/prd.md: No such file or directory
+
+===== V2 repository state after all runs
+uncommitted files:        0
+311a2cb412982dc7b441fa4094985788e10c395e
+===== V1 F-SEC-01 by execution, second attempt (argument --output=<scratch>/x; the script appends :docs/prd.md)
+fatal: combined diff and '--output' cannot be used together
+ERROR: cannot read docs/prd.md at revision --output=/private/tmp/claude-501/-Users-davidterranova-Documents-development-personnal-ai-harness/7fe29aaf-66a8-4cd7-a86f-ff424689d351/scratchpad/qa6/x
+exit=2
+total 0
+drwxr-xr-x@  3 davidterranova  wheel   96 Dec  4 09:00 .
+drwxr-xr-x@ 10 davidterranova  wheel  320 Dec  4 09:00 ..
+-rw-r--r--@  1 davidterranova  wheel    0 Dec  4 09:00 prd.md
+
+===== V2 repository state after all runs
+uncommitted files:        0
+311a2cb412982dc7b441fa4094985788e10c395e
+
+################################################################################
+# RUN 5: F-CODE-05 and zsh, scratch trees only
+################################################################################
+cd <scratch defect tree>   # git archive a426821 plus the RC script
+zsh -c 'for c in checks/*.sh; do sh "$c" || exit 1; done; echo STILL-IN-THE-SHELL'; echo "zsh exit=$?"
+zsh -c '( for c in checks/*.sh; do sh "$c" || exit 1; done ); echo "subshell exit=$?, STILL-IN-THE-SHELL"'
+cd <scratch RC tree>       # git archive 311a2cb
+zsh checks/prd-evaluation-set.sh; echo "zsh exit=$?"; sh checks/prd-evaluation-set.sh >/dev/null; echo "sh exit=$?"; ls -l checks/prd-evaluation-set.sh | cut -c1-10
+--- output
+===== W1 F-CODE-05 by execution: the suite command typed as one line in a shell, on the defect tree (fails), then in a subshell
+--- as written in PROJECT-CONTEXT.md, in 'zsh -c' (same effect as pasting it into an interactive shell), followed by an echo
+FAIL (i): PRD-LRN-03 says the evaluation set starts with the M5 pilot items
+PASS (iii): the M0 row names both M0 items and keeps them as the first reference items
+zsh exit=1
+--- wrapped in a subshell, as CR-1 suggests
+FAIL (i): PRD-LRN-03 says the evaluation set starts with the M5 pilot items
+PASS (iii): the M0 row names both M0 items and keeps them as the first reference items
+subshell exit=1, STILL-IN-THE-SHELL
+===== W2 F-QA-01: the documented invocation uses sh; the script under zsh on the fixed tree
+checks/prd-evaluation-set.sh:50: read-only variable: status
+zsh exit=1
+sh exit=0
+-rw-r--r--
