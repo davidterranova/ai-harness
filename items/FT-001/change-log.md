@@ -57,7 +57,7 @@
 | `CL-16` | Class evaluation says when an estimate suffices, adds a re-evaluation checkpoint and docs-only guidance (no deployable: `S2` true; `L3` for contracts consumed by code), and says whether file layouts count for `S3` and whether spec changes are `user-facing` | `FW-CPX-001`, `AG-PM-007` | `F-11`, `F-20`, `F-43` | `D-17` | `FT-002` |
 | `CL-17` | The size of `ART-RFC` follows what the item builds, not the class alone; a records-only item may skip `FW-REF-TECH` | `FW-CPX-004` | `F-103` | `D-17` | `FT-002` |
 | `CL-18` | How a discovery-driven item plans (a provisional increment, then a plan amendment); the entry criterion of `FW-REF-PLAN` is aligned with `FW-REF-102` | `FW-REF-PLAN`, `FW-REF-102`, `FW-GEN-004` | `F-19`, `F-96` | `D-17` | `FT-002` |
-| `CL-19` | `ART-PLAN` records cross-item preconditions of acceptance, and the entry criteria of `FW-REV-ACCEPT` require them | `FW-REV-ACCEPT`, `FW-REF-PLAN` | `F-113` | `D-17` | `FT-002` |
+| `CL-19` | `ART-PLAN` records cross-item preconditions of acceptance, and the entry criteria of `FW-REV-ACCEPT` require them | `FW-REF-PLAN-001`, `FW-REV-ACCEPT-003`, `FW-REV-ACCEPT`, `FW-REF-PLAN` | `F-113` | `D-17` | `FT-002` |
 | `CL-20` | An increment's expected areas and done-when file lists include its own `ART-CHANGE` and `ART-TEST` by rule; a done-when entry names the base of the change line by its fork point, not a revision | `FW-PROG-IMPL-004`, `FW-PROG-IMPL-001`, `FW-PROG-TEST-005`, `FW-PROG-IMPL-009` | `F-108`, `F-135`, `F-145` | `D-17` | `FT-002` |
 | `CL-21` | `FW-TRC-001` defines ID kinds for goals, scope entries, risks and the other IDs an artifact invents | `FW-TRC-001` | `F-10` | `D-17` | `FT-002` |
 | `CL-22` | A decision point "owner input" that an increment can raise and that blocks only its review | `FW-PROG-IMPL`, `FW-QST-003` | `F-126` | `D-17` | `FT-002` |
@@ -111,7 +111,7 @@ No change: no friction entry cites a rule of this workflow and no research item 
 
 | id | Change | Requirement IDs | Sources | Adopted by | Applied by |
 |---|---|---|---|---|---|
-| `CL-49` | The role file or the Project Context says which rule wins inside the harness when the owner's review-publishing rule differs from the report format | `FW-REV-CODE` | `F-93` | `D-17` | `FT-002` |
+| `CL-49` | The role file or the Project Context says which rule wins inside the harness when the owner's review-publishing rule differs from the report format | `FW-REV-CODE-001`, `FW-REV-CODE` | `F-93` | `D-17` | `FT-002` |
 
 ### docs/agents/code-writer.md
 
