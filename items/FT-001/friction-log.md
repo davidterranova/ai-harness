@@ -130,6 +130,9 @@ Working notes of the paper prototype, kept by the owner acting as the harness. N
 | `F-124` | `AG-COMMON-104`, `FW-QST-005` (AR-2) | A non-blocking Question (`Q-09`, to the Code writer) reached `G-PLAN` unanswered because no Code writer session was scheduled in refinement; AR-2 proceeded on its provisional answer (`TA-5`) | One provisional assumption carried to the gate | The harness schedules the addressee of an open Question before the gate it feeds, or the Request lists it | `harness` |
 | `F-125` | Architect procedure B.2, `FW-REF-PLAN` (AR-2) | The four consultations of the plan are asked even when none of them can change it (a records-only item) | not known: part of the AR-2 session | Make the consultations conditional on what the plan contains | `harness` |
 | `F-126` | `FW-PROG-IMPL`, `FW-QST-003` (AR-2) | No route sends the owner's own choices (adoption of the change log, the verdict) to the owner from inside an increment; the plan schedules them as timings `P-2`, `P-3` | not known: none yet | A decision point "owner input" that an increment can raise and that blocks only its review | `harness` |
+| `F-127` | `BW-GEN-004`, `HO-03` (CW-4) | No rule types a follow-up that bundles findings of mixed kinds, and `HO-03` covers a feature's follow-ups, not a bug's; CW-4 typed the script hardening as a feature (`FT-003`) and the wording fix as a bug (`BG-002`) | not known: reversible at `G-INTAKE` | Type by the dominant element, or forbid mixed bundles | `harness` |
+| `F-128` | Board core §3.2, `FW-DONE-001`; `ART-DIAGNOSIS` "final" (CW-4) | Unclear who writes `resolution` (the Code writer in `ART-CLOSURE`, or the harness in `ART-ITEM` at `FW-DONE`) and what "final" means for `ART-DIAGNOSIS` | not known: part of the CW-4 session | The closing role writes it in `ART-CLOSURE`; the harness copies it at `FW-DONE`; define "final" as `approved` plus increment status | `harness` |
+| `F-129` | Board core §3.4 clean-up checklist (CW-4) | "kept with a Decision ID" is ambiguous (the Decision that keeps, or the one that removed), and the closure has no field for the line and revision verified (`F-123`) | not known: part of the CW-4 session | Reword; add the field | `harness` |
 
 ## Recurrences
 
@@ -162,3 +165,5 @@ Recurrences seen by QA-8: `F-88`/`F-98` (third time: the records commit moves th
 Recurrences seen by QA-9: `F-79` (nobody writes "none" in Mitigation and Post-release obligations of `ART-DIAGNOSIS`), `F-119` (the Verification plan names `main`).
 
 Recurrences seen by AR-2: `F-101` (a one-sentence fix of approved criteria needs a `G-SCOPE` waiver, folded into `RQ-06`), `F-113` (`ART-PLAN` has no field for a cross-item precondition), `F-97`/`F-53` (a criterion no increment delivers must name one), `F-74` (the approval must name a revision that exists only after the answer).
+
+Recurrences seen by CW-4: `F-122` (no journal entry for the trunk integration), `F-79` (nobody writes "none" in Mitigation and Post-release obligations), `F-121` (the harness re-checked branches and worktrees against the repository).
