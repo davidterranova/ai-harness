@@ -1,0 +1,1126 @@
+FT-001 INC-01, ART-REVIEW kind qa, round 1: evidence log (QA-10, standard tier, 2026-12-04)
+Revision under review: dd08e267116aec0ad247cd8435198c226464632e (dd08e26) on feat/FT-001-inc-01, worktree
+/private/tmp/claude-501/-Users-davidterranova-Documents-development-personnal-ai-harness/7fe29aaf-66a8-4cd7-a86f-ff424689d351/scratchpad/wt-FT-001-inc-01
+Environment: local macOS (Darwin 25.6.0), git 2.54.0, sh = bash 3.2.57 in POSIX mode, python3 -I (read-only parsing), awk and grep of the system.
+No build exists for this increment (records only); the "build" is the checkout at the revision above (AG-QA-202 does not apply, rfc.md 7.1).
+Every command below was run in the worktree at that revision; section IDs S0 to S15 are cited by the review and by trace.md.
+Scripts (written from criteria.md and the procedures of Q-04, Q-07, Q-10 before the change set was read) are in the appendix at the end.
+The files of the other two reviewers (review-INC-01-security-r1.md and, when present, review-INC-01-code-r1.md) may appear in the tree while a command scans items/.
+Temporary directory used: scratchpad qa10-tmp (outside both repositories), removed at the end.
+
+
+########## S0 build under test (AG-QA-003)
+
+$ git rev-parse HEAD; git branch --show-current; git status --short | wc -l
+dd08e267116aec0ad247cd8435198c226464632e
+feat/FT-001-inc-01
+       3
+(exit 0)
+
+$ git merge-base --is-ancestor 3ad7ecf HEAD && echo "3ad7ecf (integration line head, CW-5 handoff) is an ancestor of HEAD"
+3ad7ecf (integration line head, CW-5 handoff) is an ancestor of HEAD
+(exit 0)
+
+$ git log --oneline --graph -8
+* dd08e26 docs(items): FT-001 INC-01 in review, head recorded
+*   bf6a817 merge: bring feat/FT-001-inc-01 up to date with the integration line
+|\  
+| * 3ad7ecf docs(items): FT-001 Q-09 answered, INC-01 hand-off (CW-5)
+* | 4b4dddc docs(items): FT-001 INC-01 change and test records (CW-5)
+* | 3aa81c9 docs(items): FT-001 INC-01 completes the friction log and the measures (CW-5)
+* | 5d9cfe7 docs(items): FT-001 claim INC-01 on feat/FT-001-inc-01 (CW-5)
+|/  
+* 640cc26 docs(items): FT-001 G-PLAN approved (D-13), In Progress; owner time 2026-12-04
+* 6a72f0d docs(items): FT-001 criteria v5, one sentence corrected (D-13 item 6)
+(exit 0)
+
+$ git rev-parse 5d9cfe7^ ; git rev-parse feat/FT-001-m0-paper-prototype
+640cc26b04b03bd5d138d1d96b0840db8adcd839
+3ad7ecf70ac567a4729aa09856ceb9bae2d6cd1a
+(exit 0)
+
+$ git ls-tree HEAD items/FT-001/friction-log.md items/FT-001/metrics.md items/FT-001/plan.md | cut -c1-120
+100644 blob 828d5231234767b17caa18f4b2ef5e7fb050880c	items/FT-001/friction-log.md
+100644 blob 5f6f6cb952d976ad23778f28961ffcc32d398944	items/FT-001/metrics.md
+100644 blob a83bf85f76492e7e593cd4e2a6e26c1893fc09ab	items/FT-001/plan.md
+(exit 0)
+
+$ diff <(git show 3ad7ecf:items/FT-001/journal.md) items/FT-001/journal.md && echo "journal.md of FT-001 in the worktree = journal.md at 3ad7ecf"
+journal.md of FT-001 in the worktree = journal.md at 3ad7ecf
+(exit 0)
+
+$ diff /Users/davidterranova/Documents/development/personnal/ai-harness/items/BG-001/journal.md items/BG-001/journal.md && echo "BG-001 journal identical to the main checkout"
+BG-001 journal identical to the main checkout
+(exit 0)
+
+$ uname -sr; sh -c "echo sh is: \$BASH_VERSION"; git --version
+Darwin 25.6.0
+sh is: 3.2.57(1)-release
+git version 2.54.0 (Apple Git-157)
+(exit 0)
+
+
+########## S1 DW-01-1 / SC-F-06 (procedure of QA-4 in Q-07): rule IDs of interruption Handoffs and trigger Questions vs the Where column
+
+$ python3 -I /private/tmp/claude-501/-Users-davidterranova-Documents-development-personnal-ai-harness/7fe29aaf-66a8-4cd7-a86f-ff424689d351/scratchpad/qa10-tmp/qa10_lib.py sc06 /private/tmp/claude-501/-Users-davidterranova-Documents-development-personnal-ai-harness/7fe29aaf-66a8-4cd7-a86f-ff424689d351/scratchpad/wt-FT-001-inc-01
+--- SC-F-06 search, interruption Handoff = Reason begins with interruption (narrow)
+rule IDs found: 33
+   AG-ARCH-008 <- FT-001 Handoff: Handoff: `FW-REF-TECH` interruption, 2026-12-04 (Reason='`interruption`: stop under `AG-ARCH-201`. Four `must` criter')
+   AG-COMMON-003 <- BG-001 Handoff: Handoff: `BW-REF-RCA` interruption, 2026-12-03 (Reason='`interruption` (not `exit`: criterion `BW-REF-RCA-005` waits')
+   AG-COMMON-101 <- FT-001 Question Q-07: Confirm the verifiability of the 1
+   AG-COMMON-302 <- FT-001 Handoff: Handoff: `FW-REF-CRITERIA` interruption (third), 2026-12-04 (Reason='`interruption`: a blocking Question to QA is open, `Q-10` (r')
+   AG-COMMON-305 <- FT-001 Handoff: Handoff: `FW-REF-TECH` interruption, 2026-12-04 (Reason='`interruption`: stop under `AG-ARCH-201`. Four `must` criter'); FT-001 Handoff: Handoff: `FW-REF-CRITERIA` interruption (third)
+   AG-COMMON-415 <- FT-001 Handoff: Handoff: `FW-REF-CRITERIA` interruption (second), 2026-12-03 (Reason='`interruption`: a blocking Question to QA is open, `Q-07` (r')
+   AG-COMMON-606 <- FT-001 Question Q-07: Confirm the verifiability of the 1; FT-001 Handoff: Handoff: `FW-REF-TECH` interruption, 2026-12-04 (Reason='`interruption`: stop under `AG-ARCH-201`. Four `must` criter'); FT-00
+   AG-COMMON-804 <- BG-001 Handoff: Handoff: `BW-REF-RCA` interruption, 2026-12-03 (Reason='`interruption` (not `exit`: criterion `BW-REF-RCA-005` waits')
+   AG-COMMON-805 <- BG-001 Handoff: Handoff: `BW-REF-RCA` interruption, 2026-12-03 (Reason='`interruption` (not `exit`: criterion `BW-REF-RCA-005` waits')
+   AG-PM-004 <- FT-001 Question Q-07: Confirm the verifiability of the 1
+   BC-GEN-001 <- BG-001 Handoff: Handoff: `BW-REF-RCA` interruption, 2026-12-03 (Reason='`interruption` (not `exit`: criterion `BW-REF-RCA-005` waits')
+   BW-REF-102 <- BG-001 Handoff: Handoff: `BW-REF-RCA` interruption, 2026-12-03 (Reason='`interruption` (not `exit`: criterion `BW-REF-RCA-005` waits')
+   BW-REF-RCA-005 <- BG-001 Handoff: Handoff: `BW-REF-RCA` interruption, 2026-12-03 (Reason='`interruption` (not `exit`: criterion `BW-REF-RCA-005` waits')
+   FW-ART-004 <- FT-001 Handoff: Handoff: `FW-REF-CRITERIA` interruption (second), 2026-12-03 (Reason='`interruption`: a blocking Question to QA is open, `Q-07` (r'); FT-001 Handoff: Handoff: `FW-REF-CRITERIA` interru
+   FW-GEN-004 <- FT-001 Handoff: Handoff: `FW-REF-TECH` interruption, 2026-12-04 (Reason='`interruption`: stop under `AG-ARCH-201`. Four `must` criter')
+   FW-GEN-006 <- FT-001 Question Q-07: Confirm the verifiability of the 1
+   FW-GEN-007 <- FT-001 Handoff: Handoff: `FW-REF-TECH` interruption, 2026-12-04 (Reason='`interruption`: stop under `AG-ARCH-201`. Four `must` criter')
+   FW-PROG-001 <- FT-001 Handoff: Handoff: `FW-REF-TECH` interruption, 2026-12-04 (Reason='`interruption`: stop under `AG-ARCH-201`. Four `must` criter')
+   FW-QST-005 <- FT-001 Handoff: Handoff: `FW-REF-CRITERIA` interruption (second), 2026-12-03 (Reason='`interruption`: a blocking Question to QA is open, `Q-07` (r')
+   FW-QST-007 <- FT-001 Handoff: Handoff: `FW-REF-CRITERIA` interruption (second), 2026-12-03 (Reason='`interruption`: a blocking Question to QA is open, `Q-07` (r')
+   FW-REF-102 <- FT-001 Handoff: Handoff: `FW-REF-TECH` interruption, 2026-12-04 (Reason='`interruption`: stop under `AG-ARCH-201`. Four `must` criter')
+   FW-REF-103 <- FT-001 Handoff: Handoff: `FW-REF-TECH` interruption, 2026-12-04 (Reason='`interruption`: stop under `AG-ARCH-201`. Four `must` criter'); FT-001 Handoff: Handoff: `FW-REF-CRITERIA` interruption (third)
+   FW-REF-CRITERIA-002 <- FT-001 Handoff: Handoff: `FW-REF-CRITERIA` interruption (third), 2026-12-04 (Reason='`interruption`: a blocking Question to QA is open, `Q-10` (r')
+   FW-REF-CRITERIA-004 <- FT-001 Handoff: Handoff: `FW-REF-CRITERIA` interruption (third), 2026-12-04 (Reason='`interruption`: a blocking Question to QA is open, `Q-10` (r')
+   FW-REF-TECH-104 <- FT-001 Handoff: Handoff: `FW-REF-TECH` interruption, 2026-12-04 (Reason='`interruption`: stop under `AG-ARCH-201`. Four `must` criter')
+   FW-REL-003 <- FT-001 Handoff: Handoff: `FW-REF-TECH` interruption, 2026-12-04 (Reason='`interruption`: stop under `AG-ARCH-201`. Four `must` criter')
+   FW-RES-003 <- FT-001 Handoff: Handoff: `FW-REF-TECH` interruption, 2026-12-04 (Reason='`interruption`: stop under `AG-ARCH-201`. Four `must` criter')
+   FW-RES-005 <- FT-001 Question Q-07: Confirm the verifiability of the 1; FT-001 Handoff: Handoff: `FW-REF-CRITERIA` interruption (second), 2026-12-03 (Reason='`interruption`: a blocking Question to QA is open, `Q-07
+   FW-REV-ACCEPT-003 <- FT-001 Handoff: Handoff: `FW-REF-TECH` interruption, 2026-12-04 (Reason='`interruption`: stop under `AG-ARCH-201`. Four `must` criter')
+   FW-REV-ACCEPT-102 <- FT-001 Handoff: Handoff: `FW-REF-TECH` interruption, 2026-12-04 (Reason='`interruption`: stop under `AG-ARCH-201`. Four `must` criter')
+   FW-RFR-101 <- FT-001 Handoff: Handoff: `FW-REF-TECH` interruption, 2026-12-04 (Reason='`interruption`: stop under `AG-ARCH-201`. Four `must` criter')
+   LB-07 <- FT-001 Handoff: Handoff: `FW-REF-TECH` interruption, 2026-12-04 (Reason='`interruption`: stop under `AG-ARCH-201`. Four `must` criter'); FT-001 Handoff: Handoff: `FW-REF-CRITERIA` interruption (third)
+   PRD-STO-06 <- FT-001 Handoff: Handoff: `FW-REF-TECH` interruption, 2026-12-04 (Reason='`interruption`: stop under `AG-ARCH-201`. Four `must` criter')
+missing from Where: 0 []
+--- SC-F-06 search, interruption Handoff = Reason contains interruption (wide)
+rule IDs found: 46
+   AG-ARCH-008 <- FT-001 Handoff: Handoff: `FW-REF-TECH` interruption, 2026-12-04 (Reason='`interruption`: stop under `AG-ARCH-201`. Four `must` criter')
+   AG-COMMON-003 <- BG-001 Handoff: Handoff: `BW-REF-RCA` interruption, 2026-12-03 (Reason='`interruption` (not `exit`: criterion `BW-REF-RCA-005` waits')
+   AG-COMMON-101 <- FT-001 Question Q-07: Confirm the verifiability of the 1
+   AG-COMMON-302 <- FT-001 Handoff: Handoff: `FW-REF-CRITERIA` interruption (third), 2026-12-04 (Reason='`interruption`: a blocking Question to QA is open, `Q-10` (r')
+   AG-COMMON-305 <- FT-001 Handoff: Handoff: `FW-REF-TECH` interruption, 2026-12-04 (Reason='`interruption`: stop under `AG-ARCH-201`. Four `must` criter'); FT-001 Handoff: Handoff: `FW-REF-CRITERIA` interruption (third)
+   AG-COMMON-415 <- FT-001 Handoff: Handoff: `FW-REF-CRITERIA` interruption (second), 2026-12-03 (Reason='`interruption`: a blocking Question to QA is open, `Q-07` (r')
+   AG-COMMON-602 <- BG-001 Handoff: Handoff: `FW-REV-QA` exit and `FW-REV-ACCEPT` interruption (QA-6), `IN (Reason='`exit` for `FW-REV-QA`; `interruption` for `FW-REV-ACCEPT` (')
+   AG-COMMON-606 <- FT-001 Question Q-07: Confirm the verifiability of the 1; FT-001 Handoff: Handoff: `FW-REF-TECH` interruption, 2026-12-04 (Reason='`interruption`: stop under `AG-ARCH-201`. Four `must` criter'); FT-00
+   AG-COMMON-804 <- BG-001 Handoff: Handoff: `BW-REF-RCA` interruption, 2026-12-03 (Reason='`interruption` (not `exit`: criterion `BW-REF-RCA-005` waits')
+   AG-COMMON-805 <- BG-001 Handoff: Handoff: `BW-REF-RCA` interruption, 2026-12-03 (Reason='`interruption` (not `exit`: criterion `BW-REF-RCA-005` waits')
+   AG-PM-004 <- FT-001 Question Q-07: Confirm the verifiability of the 1
+   AG-QA-002 <- BG-001 Handoff: Handoff: `FW-REV-QA` exit and `FW-REV-ACCEPT` interruption (QA-6), `IN (Reason='`exit` for `FW-REV-QA`; `interruption` for `FW-REV-ACCEPT` (')
+   AG-QA-005 <- BG-001 Handoff: Handoff: `FW-REV-QA` exit and `FW-REV-ACCEPT` interruption (QA-6), `IN (Reason='`exit` for `FW-REV-QA`; `interruption` for `FW-REV-ACCEPT` (')
+   AG-QA-009 <- BG-001 Handoff: Handoff: `FW-REV-QA` exit and `FW-REV-ACCEPT` interruption (QA-6), `IN (Reason='`exit` for `FW-REV-QA`; `interruption` for `FW-REV-ACCEPT` (')
+   AG-QA-202 <- BG-001 Handoff: Handoff: `FW-REV-QA` exit and `FW-REV-ACCEPT` interruption (QA-6), `IN (Reason='`exit` for `FW-REV-QA`; `interruption` for `FW-REV-ACCEPT` (')
+   BC-GEN-001 <- BG-001 Handoff: Handoff: `BW-REF-RCA` interruption, 2026-12-03 (Reason='`interruption` (not `exit`: criterion `BW-REF-RCA-005` waits')
+   BW-REF-102 <- BG-001 Handoff: Handoff: `BW-REF-RCA` interruption, 2026-12-03 (Reason='`interruption` (not `exit`: criterion `BW-REF-RCA-005` waits')
+   BW-REF-RCA-005 <- BG-001 Handoff: Handoff: `BW-REF-RCA` interruption, 2026-12-03 (Reason='`interruption` (not `exit`: criterion `BW-REF-RCA-005` waits')
+   FW-ART-004 <- FT-001 Handoff: Handoff: `FW-REF-CRITERIA` interruption (second), 2026-12-03 (Reason='`interruption`: a blocking Question to QA is open, `Q-07` (r'); FT-001 Handoff: Handoff: `FW-REF-CRITERIA` interru
+   FW-GEN-004 <- FT-001 Handoff: Handoff: `FW-REF-TECH` interruption, 2026-12-04 (Reason='`interruption`: stop under `AG-ARCH-201`. Four `must` criter')
+   FW-GEN-006 <- FT-001 Question Q-07: Confirm the verifiability of the 1
+   FW-GEN-007 <- FT-001 Handoff: Handoff: `FW-REF-TECH` interruption, 2026-12-04 (Reason='`interruption`: stop under `AG-ARCH-201`. Four `must` criter')
+   FW-PROG-001 <- FT-001 Handoff: Handoff: `FW-REF-TECH` interruption, 2026-12-04 (Reason='`interruption`: stop under `AG-ARCH-201`. Four `must` criter')
+   FW-PROG-TEST-005 <- BG-001 Handoff: Handoff: `FW-REV-QA` exit and `FW-REV-ACCEPT` interruption (QA-6), `IN (Reason='`exit` for `FW-REV-QA`; `interruption` for `FW-REV-ACCEPT` (')
+   FW-QST-005 <- FT-001 Handoff: Handoff: `FW-REF-CRITERIA` interruption (second), 2026-12-03 (Reason='`interruption`: a blocking Question to QA is open, `Q-07` (r')
+   FW-QST-007 <- FT-001 Handoff: Handoff: `FW-REF-CRITERIA` interruption (second), 2026-12-03 (Reason='`interruption`: a blocking Question to QA is open, `Q-07` (r')
+   FW-REF-102 <- FT-001 Handoff: Handoff: `FW-REF-TECH` interruption, 2026-12-04 (Reason='`interruption`: stop under `AG-ARCH-201`. Four `must` criter')
+   FW-REF-103 <- FT-001 Handoff: Handoff: `FW-REF-TECH` interruption, 2026-12-04 (Reason='`interruption`: stop under `AG-ARCH-201`. Four `must` criter'); FT-001 Handoff: Handoff: `FW-REF-CRITERIA` interruption (third)
+   FW-REF-CRITERIA-002 <- FT-001 Handoff: Handoff: `FW-REF-CRITERIA` interruption (third), 2026-12-04 (Reason='`interruption`: a blocking Question to QA is open, `Q-10` (r')
+   FW-REF-CRITERIA-004 <- FT-001 Handoff: Handoff: `FW-REF-CRITERIA` interruption (third), 2026-12-04 (Reason='`interruption`: a blocking Question to QA is open, `Q-10` (r')
+   FW-REF-TECH-104 <- FT-001 Handoff: Handoff: `FW-REF-TECH` interruption, 2026-12-04 (Reason='`interruption`: stop under `AG-ARCH-201`. Four `must` criter')
+   FW-REL-003 <- FT-001 Handoff: Handoff: `FW-REF-TECH` interruption, 2026-12-04 (Reason='`interruption`: stop under `AG-ARCH-201`. Four `must` criter')
+   FW-RES-003 <- FT-001 Handoff: Handoff: `FW-REF-TECH` interruption, 2026-12-04 (Reason='`interruption`: stop under `AG-ARCH-201`. Four `must` criter')
+   FW-RES-005 <- FT-001 Question Q-07: Confirm the verifiability of the 1; FT-001 Handoff: Handoff: `FW-REF-CRITERIA` interruption (second), 2026-12-03 (Reason='`interruption`: a blocking Question to QA is open, `Q-07
+   FW-REV-101 <- BG-001 Handoff: Handoff: `FW-REV-QA` exit and `FW-REV-ACCEPT` interruption (QA-6), `IN (Reason='`exit` for `FW-REV-QA`; `interruption` for `FW-REV-ACCEPT` (')
+   FW-REV-ACCEPT-003 <- FT-001 Handoff: Handoff: `FW-REF-TECH` interruption, 2026-12-04 (Reason='`interruption`: stop under `AG-ARCH-201`. Four `must` criter')
+   FW-REV-ACCEPT-005 <- BG-001 Handoff: Handoff: `FW-REV-QA` exit and `FW-REV-ACCEPT` interruption (QA-6), `IN (Reason='`exit` for `FW-REV-QA`; `interruption` for `FW-REV-ACCEPT` (')
+   FW-REV-ACCEPT-102 <- FT-001 Handoff: Handoff: `FW-REF-TECH` interruption, 2026-12-04 (Reason='`interruption`: stop under `AG-ARCH-201`. Four `must` criter'); BG-001 Handoff: Handoff: `FW-REV-QA` exit and `FW-REV-ACCEPT` i
+   FW-REV-CODE-002 <- BG-001 Handoff: Handoff: `FW-REV-QA` exit and `FW-REV-ACCEPT` interruption (QA-6), `IN (Reason='`exit` for `FW-REV-QA`; `interruption` for `FW-REV-ACCEPT` (')
+   FW-REV-SEC-003 <- BG-001 Handoff: Handoff: `FW-REV-QA` exit and `FW-REV-ACCEPT` interruption (QA-6), `IN (Reason='`exit` for `FW-REV-QA`; `interruption` for `FW-REV-ACCEPT` (')
+   FW-REV-SEC-101 <- BG-001 Handoff: Handoff: `FW-REV-QA` exit and `FW-REV-ACCEPT` interruption (QA-6), `IN (Reason='`exit` for `FW-REV-QA`; `interruption` for `FW-REV-ACCEPT` (')
+   FW-RFR-101 <- FT-001 Handoff: Handoff: `FW-REF-TECH` interruption, 2026-12-04 (Reason='`interruption`: stop under `AG-ARCH-201`. Four `must` criter')
+   LB-07 <- FT-001 Handoff: Handoff: `FW-REF-TECH` interruption, 2026-12-04 (Reason='`interruption`: stop under `AG-ARCH-201`. Four `must` criter'); FT-001 Handoff: Handoff: `FW-REF-CRITERIA` interruption (third)
+   LB-13 <- BG-001 Handoff: Handoff: `FW-REV-QA` exit and `FW-REV-ACCEPT` interruption (QA-6), `IN (Reason='`exit` for `FW-REV-QA`; `interruption` for `FW-REV-ACCEPT` (')
+   PRD-LRN-03 <- BG-001 Handoff: Handoff: `FW-REV-QA` exit and `FW-REV-ACCEPT` interruption (QA-6), `IN (Reason='`exit` for `FW-REV-QA`; `interruption` for `FW-REV-ACCEPT` (')
+   PRD-STO-06 <- FT-001 Handoff: Handoff: `FW-REF-TECH` interruption, 2026-12-04 (Reason='`interruption`: stop under `AG-ARCH-201`. Four `must` criter')
+missing from Where: 0 []
+(exit 0)
+
+
+########## S2 DW-01-2 / SC-F-05: friction table shape
+
+$ awk -F'\|' '/^\| .F-/{if(NF-2!=6) print $2}' items/FT-001/friction-log.md
+(exit 0)
+
+$ python3 -I /private/tmp/claude-501/-Users-davidterranova-Documents-development-personnal-ai-harness/7fe29aaf-66a8-4cd7-a86f-ff424689d351/scratchpad/qa10-tmp/qa10_lib.py table /private/tmp/claude-501/-Users-davidterranova-Documents-development-personnal-ai-harness/7fe29aaf-66a8-4cd7-a86f-ff424689d351/scratchpad/wt-FT-001-inc-01
+friction rows: 134
+rows without 6 cells: []
+empty or dash cells in Where/What/Cost/Proposed: []
+duplicate IDs: []
+Where cells without a rule ID: ['`F-01`', '`F-02`', '`F-19`', '`F-20`', '`F-47`', '`F-53`', '`F-57`', '`F-62`', '`F-68`', '`F-70`', '`F-73`', '`F-79`', '`F-86`', '`F-89`', '`F-93`', '`F-95`', '`F-97`', '`F-103`', '`F-104`', '`F-106`', '`F-113`', '`F-117`', '`F-121`', '`F-125`', '`F-129`']
+Cause cell not item/harness/environment: ['`F-01`', '`F-02`', '`F-03`', '`F-04`', '`F-05`', '`F-06`', '`F-07`', '`F-08`', '`F-09`', '`F-10`', '`F-11`', '`F-12`', '`F-13`', '`F-14`', '`F-15`', '`F-16`', '`F-17`', '`F-18`', '`F-19`', '`F-20`', '`F-21`', '`F-22`', '`F-23`', '`F-24`', '`F-25`', '`F-26`', '`F-27`', '`F-28`', '`F-29`', '`F-30`', '`F-31`', '`F-32`', '`F-33`', '`F-34`', '`F-35`', '`F-36`', '`F-37`', '`F-38`', '`F-39`', '`F-40`', '`F-41`', '`F-42`', '`F-43`', '`F-44`', '`F-45`', '`F-46`', '`F-47`', '`F-48`', '`F-49`', '`F-50`', '`F-51`', '`F-52`', '`F-53`', '`F-54`', '`F-55`', '`F-56`', '`F-57`', '`F-58`', '`F-59`', '`F-60`', '`F-61`', '`F-62`', '`F-63`', '`F-64`', '`F-65`', '`F-66`', '`F-67`', '`F-68`', '`F-69`', '`F-70`', '`F-71`', '`F-72`', '`F-73`', '`F-74`', '`F-75`', '`F-76`', '`F-77`', '`F-78`', '`F-79`', '`F-80`', '`F-81`', '`F-82`', '`F-83`', '`F-84`', '`F-85`', '`F-86`', '`F-87`', '`F-88`', '`F-89`', '`F-90`', '`F-91`', '`F-92`', '`F-93`', '`F-94`', '`F-95`', '`F-96`', '`F-97`', '`F-98`', '`F-99`', '`F-100`', '`F-101`', '`F-102`', '`F-103`', '`F-104`', '`F-105`', '`F-106`', '`F-107`', '`F-108`', '`F-109`', '`F-110`', '`F-111`', '`F-112`', '`F-113`', '`F-114`', '`F-115`', '`F-116`', '`F-117`', '`F-118`', '`F-119`', '`F-120`', '`F-121`', '`F-122`', '`F-123`', '`F-124`', '`F-125`', '`F-126`', '`F-127`', '`F-128`', '`F-129`', '`F-130`', '`F-131`', '`F-132`', '`F-133`', '`F-134`']
+"not known" without a reason: []
+(exit 0)
+
+$ grep -c '^| `F-' items/FT-001/friction-log.md; grep -n 'F-61' items/FT-001/friction-log.md | cut -c1-200
+134
+77:| `F-61` | Markdown tables as storage (`PRD-STO-06`) (PM-3, harness) | A pipe character inside a cell broke a criteria row; prose between rows split the friction table (fixed by the harness); recor
+(exit 0)
+
+$ grep -cE '\| .not known\b' items/FT-001/friction-log.md; grep -E '\| .F-1[23][0-9]. ' items/FT-001/friction-log.md | awk -F'|' '{print $2, $5}' | cut -c1-140
+0
+ `F-120`   One conflict-free update at release 
+ `F-121`   One owner intervention; one harness check 
+ `F-122`   not known: none yet 
+ `F-123`   not known: none yet 
+ `F-124`   One provisional assumption carried to the gate 
+ `F-125`   not known: part of the AR-2 session 
+ `F-126`   not known: none yet 
+ `F-127`   not known: reversible at `G-INTAKE` 
+ `F-128`   not known: part of the CW-4 session 
+ `F-129`   not known: part of the CW-4 session 
+ `F-130`   not known: one entry added by `INC-01` so that the search finds none missing; no separate time or tokens 
+ `F-131`   not known: one entry added by `INC-01`; no separate time or tokens 
+ `F-132`   not known: one entry added by `INC-01`; no separate time or tokens 
+ `F-133`   not known: part of the QA-6 session 
+ `F-134`   One `RQ-02` to the owner (see `F-107`) 
+(exit 0)
+
+
+########## S3 DW-01-3 / SC-F-04: sessions whose Outcome (split at commas outside parentheses, Q-07) is not exit; then the semicolon reading (sensitivity)
+
+$ python3 -I /private/tmp/claude-501/-Users-davidterranova-Documents-development-personnal-ai-harness/7fe29aaf-66a8-4cd7-a86f-ff424689d351/scratchpad/qa10-tmp/qa10_lib.py sc04 /private/tmp/claude-501/-Users-davidterranova-Documents-development-personnal-ai-harness/7fe29aaf-66a8-4cd7-a86f-ff424689d351/scratchpad/wt-FT-001-inc-01
+PM-2  in-scope parts=['`interruption` (criteria, waiting on QA, `Q-04`)'] -> MATCH ['FT-001 Question Q-04: Confir names (PM-2)', 'FT-001 interruption Handoff Handoff: `FW-REF-CRITERIA` interruption, 2026-12-0', 'friction `F-34` names (PM-2) with rule ID']
+QA-2  in-scope parts=['answered: 19 confirmed', '11 objected'] -> MATCH ['friction `F-44` names (QA-2) with rule ID', 'friction `F-45` names (QA-2) with rule ID', 'friction `F-46` names (QA-2) with rule ID']
+PM-3  in-scope parts=['`interruption` (waiting on QA, `Q-07`)'] -> MATCH ['FT-001 interruption Handoff Handoff: `FW-REF-CRITERIA` interruption (second), ', 'friction `F-59` names (PM-3) with rule ID', 'friction `F-60` names (PM-3) with rule ID']
+QA-4  in-scope parts=['answered: 12 confirmed', '0 objected'] -> MATCH ['FT-001 Question Q-07: Confir names (QA-4)', 'friction `F-71` names (QA-4) with rule ID', 'friction `F-72` names (QA-4) with rule ID']
+QA-7  in-scope parts=['`answered` (`Q-10` confirmed; `Q-08` 5 objections)'] -> MATCH ['friction `F-112` names (QA-7) with rule ID', 'friction `F-113` names (QA-7) WITHOUT rule ID', 'friction `F-114` names (QA-7) with rule ID']
+QA-6  in-scope parts=['QA `pass`; acceptance `do-not-release` on `FW-REV-ACCEPT-005`; `RQ-02`'] -> MATCH ['friction `F-107` names (QA-6) with rule ID', 'friction `F-108` names (QA-6) with rule ID', 'friction `F-109` names (QA-6) with rule ID']
+PM-5  in-scope parts=['`interruption` (waiting on QA, `Q-10`)'] -> MATCH ['FT-001 interruption Handoff Handoff: `FW-REF-CRITERIA` interruption (third), 2', 'friction `F-105` names (PM-5) with rule ID', 'friction `F-106` names (PM-5) WITHOUT rule ID']
+AR-1  in-scope parts=['`interruption`; `RQ-04` (`D-AMEND-SCOPE`)', '`Q-08`', '`Q-09`'] -> MATCH ['FT-001 interruption Handoff Handoff: `FW-REF-TECH` interruption, 2026-12-04', 'friction `F-94` names (AR-1) with rule ID', 'friction `F-95` names (AR-1) WITHOUT rule ID']
+CR-1  in-scope parts=['`pass`', '5 notes'] -> MATCH ['friction `F-91` names (CR-1) with rule ID', 'friction `F-92` names (CR-1) with rule ID', 'friction `F-93` names (CR-1) WITHOUT rule ID']
+SA-1  in-scope parts=['`pass`', '1 minor', '1 note'] -> MATCH ['friction `F-89` names (SA-1) with rule ID', 'friction `F-90` names (SA-1) with rule ID']
+QA-5  in-scope parts=['answered (option 1); `ART-DIAGNOSIS` v3'] -> MATCH ['friction `F-69` names (QA-5) with rule ID', 'friction `F-70` names (QA-5) WITHOUT rule ID']
+CW-1  in-scope parts=['`interruption` (waiting on QA, `BG-001` `Q-02`)'] -> MATCH ['BG-001 interruption Handoff Handoff: `BW-REF-RCA` interruption, 2026-12-03', 'friction `F-64` names (CW-1) with rule ID', 'friction `F-65` names (CW-1) with rule ID']
+QA-3  in-scope parts=['`reproduced` 3 of 3'] -> MATCH ['friction `F-51` names (QA-3) with rule ID', 'friction `F-52` names (QA-3) with rule ID', 'friction `F-53` names (QA-3) WITHOUT rule ID']
+sessions: 23 unmatched: 0
+(exit 0)
+
+--- sensitivity: a semicolon also splits (reading (3) rejected) ---
+
+$ python3 -I /private/tmp/claude-501/-Users-davidterranova-Documents-development-personnal-ai-harness/7fe29aaf-66a8-4cd7-a86f-ff424689d351/scratchpad/qa10-tmp/qa10_lib.py sc04-sem /private/tmp/claude-501/-Users-davidterranova-Documents-development-personnal-ai-harness/7fe29aaf-66a8-4cd7-a86f-ff424689d351/scratchpad/wt-FT-001-inc-01
+PM-2  in-scope parts=['`interruption` (criteria, waiting on QA, `Q-04`)'] -> MATCH ['FT-001 Question Q-04: Confir names (PM-2)', 'FT-001 interruption Handoff Handoff: `FW-REF-CRITERIA` interruption, 2026-12-0', 'friction `F-34` names (PM-2) with rule ID']
+QA-2  in-scope parts=['answered: 19 confirmed', '11 objected'] -> MATCH ['friction `F-44` names (QA-2) with rule ID', 'friction `F-45` names (QA-2) with rule ID', 'friction `F-46` names (QA-2) with rule ID']
+PM-3  in-scope parts=['`interruption` (waiting on QA, `Q-07`)'] -> MATCH ['FT-001 interruption Handoff Handoff: `FW-REF-CRITERIA` interruption (second), ', 'friction `F-59` names (PM-3) with rule ID', 'friction `F-60` names (PM-3) with rule ID']
+QA-4  in-scope parts=['answered: 12 confirmed', '0 objected'] -> MATCH ['FT-001 Question Q-07: Confir names (QA-4)', 'friction `F-71` names (QA-4) with rule ID', 'friction `F-72` names (QA-4) with rule ID']
+PM-4  in-scope parts=['`RQ-03`'] -> MATCH ['friction `F-74` names (PM-4) with rule ID', 'friction `F-75` names (PM-4) with rule ID']
+CW-4  in-scope parts=['item to Done'] -> MATCH ['friction `F-127` names (CW-4) with rule ID', 'friction `F-128` names (CW-4) with rule ID', 'friction `F-129` names (CW-4) WITHOUT rule ID']
+AR-2  in-scope parts=['`RQ-06`'] -> MATCH ['friction `F-124` names (AR-2) with rule ID', 'friction `F-125` names (AR-2) WITHOUT rule ID', 'friction `F-126` names (AR-2) with rule ID']
+QA-8  in-scope parts=['`RQ-03` (`BG-001`)'] -> MATCH ['friction `F-117` names (QA-8) WITHOUT rule ID', 'friction `F-118` names (QA-8) with rule ID', 'friction `F-119` names (QA-8) with rule ID']
+PM-6  in-scope parts=['`RQ-05`'] -> MATCH ['friction `F-116` names (PM-6) with rule ID']
+QA-7  in-scope parts=['`answered` (`Q-10` confirmed; `Q-08` 5 objections)'] -> MATCH ['friction `F-112` names (QA-7) with rule ID', 'friction `F-113` names (QA-7) WITHOUT rule ID', 'friction `F-114` names (QA-7) with rule ID']
+QA-6  in-scope parts=['QA `pass`', 'acceptance `do-not-release` on `FW-REV-ACCEPT-005`', '`RQ-02`'] -> MATCH ['friction `F-107` names (QA-6) with rule ID', 'friction `F-108` names (QA-6) with rule ID', 'friction `F-109` names (QA-6) with rule ID']
+PM-5  in-scope parts=['`interruption` (waiting on QA, `Q-10`)'] -> MATCH ['FT-001 interruption Handoff Handoff: `FW-REF-CRITERIA` interruption (third), 2', 'friction `F-105` names (PM-5) with rule ID', 'friction `F-106` names (PM-5) WITHOUT rule ID']
+AR-1  in-scope parts=['`interruption`', '`RQ-04` (`D-AMEND-SCOPE`)', '`Q-08`', '`Q-09`'] -> MATCH ['FT-001 interruption Handoff Handoff: `FW-REF-TECH` interruption, 2026-12-04', 'friction `F-94` names (AR-1) with rule ID', 'friction `F-95` names (AR-1) WITHOUT rule ID']
+CR-1  in-scope parts=['`pass`', '5 notes'] -> MATCH ['friction `F-91` names (CR-1) with rule ID', 'friction `F-92` names (CR-1) with rule ID', 'friction `F-93` names (CR-1) WITHOUT rule ID']
+SA-1  in-scope parts=['`pass`', '1 minor', '1 note'] -> MATCH ['friction `F-89` names (SA-1) with rule ID', 'friction `F-90` names (SA-1) with rule ID']
+CW-3  in-scope parts=['item to In Review'] -> MATCH ['friction `F-82` names (CW-3) with rule ID', 'friction `F-83` names (CW-3) with rule ID', 'friction `F-84` names (CW-3) with rule ID']
+CW-2  in-scope parts=['item to In Progress'] -> MATCH ['friction `F-77` names (CW-2) with rule ID', 'friction `F-78` names (CW-2) with rule ID', 'friction `F-79` names (CW-2) WITHOUT rule ID']
+QA-5  in-scope parts=['answered (option 1)', '`ART-DIAGNOSIS` v3'] -> MATCH ['friction `F-69` names (QA-5) with rule ID', 'friction `F-70` names (QA-5) WITHOUT rule ID']
+CW-1  in-scope parts=['`interruption` (waiting on QA, `BG-001` `Q-02`)'] -> MATCH ['BG-001 interruption Handoff Handoff: `BW-REF-RCA` interruption, 2026-12-03', 'friction `F-64` names (CW-1) with rule ID', 'friction `F-65` names (CW-1) with rule ID']
+QA-3  in-scope parts=['`reproduced` 3 of 3'] -> MATCH ['friction `F-51` names (QA-3) with rule ID', 'friction `F-52` names (QA-3) with rule ID', 'friction `F-53` names (QA-3) WITHOUT rule ID']
+sessions: 23 unmatched: 0
+(exit 0)
+
+
+########## S4 DW-01-4 / SC-F-08
+
+$ python3 -I /private/tmp/claude-501/-Users-davidterranova-Documents-development-personnal-ai-harness/7fe29aaf-66a8-4cd7-a86f-ff424689d351/scratchpad/qa10-tmp/qa10_lib.py sc08 /private/tmp/claude-501/-Users-davidterranova-Documents-development-personnal-ai-harness/7fe29aaf-66a8-4cd7-a86f-ff424689d351/scratchpad/wt-FT-001-inc-01
+FT-001 Q-07: cites FW-RES-005 in Question/Context; friction entries citing FW-RES-005 in Where and naming it: ['`F-130`']
+Questions citing FW-RES-005: 1
+(exit 0)
+
+$ grep -n 'FW-RES-005' items/FT-001/journal.md items/BG-001/journal.md | cut -c1-120
+items/FT-001/journal.md:422:| O-5 | `SC-F-08`, method and pass condition | "Raised under `FW-RES-005`" cannot be read fr
+items/FT-001/journal.md:518:| Context | Looked in: your answer to `Q-04` (procedures, objections O-1 to O-11, observatio
+items/FT-001/journal.md:537:- **`SC-F-08`** (`inspection`, text search). Search the `Question` and `Context` fields of t
+items/FT-001/journal.md:548:1. **`SC-F-06` and `SC-F-08` are not met on today's records; they are not vacuous** (dry run
+items/FT-001/journal.md:571:| Known issues | (1) **Records the criteria need and the Product manager cannot write** (the
+items/FT-001/journal.md:614:| Known issues | (1) **Correction to the Handoff of PM-3 and to the `Context` of `Q-07`** (t
+items/FT-001/journal.md:771:Self-verification (`AG-COMMON-601` to `AG-COMMON-604`): [rfc.md](rfc.md) was re-read as stor
+items/BG-001/journal.md:58:Self-verification (`AG-COMMON-601` to `AG-COMMON-604`): the three files were re-read as store
+items/BG-001/journal.md:90:| Work done | Read the four sources in the order of `AG-COMMON-001`: `ART-ITEM` (type `bug`, 
+items/BG-001/journal.md:140:| Known issues | (1) `ART-DIAGNOSIS` is `draft`: it is complete only for QA's two sections. 
+(exit 0)
+
+
+########## S5 DW-01-5 / SC-F-19 / SC-F-20 / SC-F-26: metrics.md
+
+$ python3 -I /private/tmp/claude-501/-Users-davidterranova-Documents-development-personnal-ai-harness/7fe29aaf-66a8-4cd7-a86f-ff424689d351/scratchpad/qa10-tmp/qa10_metrics.py /private/tmp/claude-501/-Users-davidterranova-Documents-development-personnal-ai-harness/7fe29aaf-66a8-4cd7-a86f-ff424689d351/scratchpad/wt-FT-001-inc-01
+sessions rows: 23
+Phases cell not beginning with FT-001 or BG-001: []
+rows not plain exit (comma split): 13 ; without item/harness/environment in cause: []
+rows whose Outcome has a semicolon: ['`PM-4`', '`CW-4`', '`AR-2`', '`QA-8`', '`PM-6`', '`QA-7`', '`QA-6`', '`AR-1`', '`CW-3`', '`CW-2`', '`QA-5`'] -> cause cells: {'`PM-4`': '—', '`CW-4`': '—', '`AR-2`': '—', '`QA-8`': '—', '`PM-6`': '—', '`QA-7`': '`harness` (`', '`QA-6`': '`harness` (`', '`AR-1`': '`item` (four', '`CW-3`': '—', '`CW-2`': '`harness` (`', '`QA-5`': '`harness` (`'}
+headings without "(manual run)": []
+elapsed rows: 12 {'`FT-001`': 4, '`BG-001`': 8}
+elapsed rows with an empty cell: []
+owner-time days: ['2026-12-03', '2026-12-04']
+2026-12-03 items: ['`BG-001`', '`FT-001`'] sum of rows 1.5 total row 1.5 equal
+2026-12-04 items: ['`BG-001`', '`FT-001`'] sum of rows 0.5 total row 0.5 equal
+hours-of-a-working-day statement: Hours of a working day: **8 h**, confirmed by the owner at `G-PLAN` (`TA-4`, `D-13`). The 
+cumulative row: [['', 'both', 'cumulative', '**2.0 h**', '0.25 of 4.5 working days (36 h, `TA-4`)']]
+rework rows: 5 [('`FT-001`', 'none (re'), ('`FT-001`', 'none (ob'), ('`FT-001`', '`LB-07`'), ('`FT-001`', 'none (th'), ('`BG-001`', 'none (no')]
+FT-001 none ( Decisions cited: ['D-04', 'D-04'] exist: [True, True]
+FT-001 none ( Decisions cited: [] exist: []
+FT-001 `LB-07 Decisions cited: ['D-09'] exist: [True]
+FT-001 none ( Decisions cited: ['D-10', 'D-11'] exist: [True, True]
+BG-001 none ( Decisions cited: [] exist: []
+touchpoint rows: 8
+(exit 0)
+
+$ grep -c -i manual items/FT-001/metrics.md; grep -n -i 'manual' items/FT-001/metrics.md | cut -c1-90
+8
+1:# FT-001 measures (M0 working notes, manual run)
+5:## Conventions (manual run)
+9:- **Sections.** Each heading carries "(manual run)": Sessions, Human touchpoints, Rework
+17:## Sessions (manual run)
+47:## Human touchpoints (manual run)
+60:## Rework rounds (manual run)
+70:## Owner time (manual run)
+91:## Elapsed time per column (manual run)
+(exit 0)
+
+$ python3 -I /private/tmp/claude-501/-Users-davidterranova-Documents-development-personnal-ai-harness/7fe29aaf-66a8-4cd7-a86f-ff424689d351/scratchpad/qa10-tmp/qa10_lib.py sc26 /private/tmp/claude-501/-Users-davidterranova-Documents-development-personnal-ai-harness/7fe29aaf-66a8-4cd7-a86f-ff424689d351/scratchpad/wt-FT-001-inc-01
+FT-001 Handoff: `FW-REF-CRITERIA` interruption, 2026-12-03          reason='`interruption` (a blocking Question to Q' session=PM-2 cause=ok '`harness` (`F-38`: the phase needs a QA session be'
+FT-001 Handoff: `FW-REF-CRITERIA` interruption (second), 2026-12-03 reason='`interruption`: a blocking Question to Q' session=PM-3 cause=ok '`harness` (`F-46`: no re-confirmation loop; a seco'
+FT-001 Handoff: `FW-REF-TECH` interruption, 2026-12-04              reason='`interruption`: stop under `AG-ARCH-201`' session=AR-1 cause=ok '`item` (four approved criteria unmeetable as worde'
+FT-001 Handoff: `FW-REF-CRITERIA` interruption (third), 2026-12-04  reason='`interruption`: a blocking Question to Q' session=PM-5 cause=ok '`harness` (`F-101`: wording-only amendment needs a'
+BG-001 Handoff: `BW-REF-RCA` interruption, 2026-12-03               reason='`interruption` (not `exit`: criterion `B' session=CW-1 cause=ok '`harness` (`F-64`: exit needs QA to name locations'
+BG-001 Handoff: `FW-REV-QA` exit and `FW-REV-ACCEPT` interruption ( reason='`exit` for `FW-REV-QA`; `interruption` f' session=QA-6 cause=ok '`harness` (`F-107`: open notes block acceptance)'
+failures: 0
+(exit 0)
+
+$ python3 -I /private/tmp/claude-501/-Users-davidterranova-Documents-development-personnal-ai-harness/7fe29aaf-66a8-4cd7-a86f-ff424689d351/scratchpad/qa10-tmp/qa10_lib.py sc07 /private/tmp/claude-501/-Users-davidterranova-Documents-development-personnal-ai-harness/7fe29aaf-66a8-4cd7-a86f-ff424689d351/scratchpad/wt-FT-001-inc-01
+FT-001 Handoff: `FW-REF-CRITERIA` interruption, 2026-12-03 ['Q-04'] counted
+FT-001 Handoff: `FW-REF-CRITERIA` interruption (second), 2026- ['Q-07'] counted
+FT-001 Handoff: `FW-REF-TECH` interruption, 2026-12-04 ['RQ-04', 'Q-08', 'Q-09'] counted
+FT-001 Handoff: `FW-REF-CRITERIA` interruption (third), 2026-1 ['Q-10'] counted
+BG-001 Handoff: `BW-REF-RCA` interruption, 2026-12-03 ['Q-02'] counted
+failures: 0
+(exit 0)
+
+--- sensitivity: reading (1), a Reason holding two values counts as interruption ---
+
+$ python3 -I /private/tmp/claude-501/-Users-davidterranova-Documents-development-personnal-ai-harness/7fe29aaf-66a8-4cd7-a86f-ff424689d351/scratchpad/qa10-tmp/qa10_lib.py sc07-wide /private/tmp/claude-501/-Users-davidterranova-Documents-development-personnal-ai-harness/7fe29aaf-66a8-4cd7-a86f-ff424689d351/scratchpad/wt-FT-001-inc-01
+FT-001 Handoff: `FW-REF-CRITERIA` interruption, 2026-12-03 ['Q-04'] counted
+FT-001 Handoff: `FW-REF-CRITERIA` interruption (second), 2026- ['Q-07'] counted
+FT-001 Handoff: `FW-REF-TECH` interruption, 2026-12-04 ['RQ-04', 'Q-08', 'Q-09'] counted
+FT-001 Handoff: `FW-REF-CRITERIA` interruption (third), 2026-1 ['Q-10'] counted
+BG-001 Handoff: `BW-REF-RCA` interruption, 2026-12-03 ['Q-02'] counted
+BG-001 Handoff: `FW-REV-QA` exit and `FW-REV-ACCEPT` interrupt ['RQ-02'] counted
+failures: 0
+(exit 0)
+
+
+########## S6 DW-01-6: owner time (see S5 for the day sums); working-day hours and thresholds
+
+$ sed -n '/^## Owner time/,/^## Elapsed/p' items/FT-001/metrics.md | cut -c1-200
+## Owner time (manual run)
+
+Owner time per working day and per item, with the hours of a working day, is required by `SC-F-15` and `SC-F-19`.
+
+Stated by the owner on 2026-12-04, verbatim: "I spent around 1,5h yesterday" (2026-12-03, both items together).
+
+| Date | Item | Column | Owner time | Source |
+|---|---|---|---|---|
+| 2026-12-03 | `FT-001` | TODO (`G-INTAKE`) | 0.25 h | Harness split of the owner's total by touchpoint (estimate) |
+| 2026-12-03 | `FT-001` | In Refinement (`Q-01` to `Q-03`, `RQ-02`, `Q-05`, `Q-06`) | 1.0 h | Harness split (estimate) |
+| 2026-12-03 | `BG-001` | TODO (`G-INTAKE`, `RQ-01`) | 0.25 h | Harness split (estimate) |
+| 2026-12-03 | both | total | **1.5 h** | Owner |
+| 2026-12-04 | `FT-001` | In Refinement (`RQ-03`, `RQ-04`, `D-10`/`D-11`, `RQ-05`, `RQ-06`) | 0.3 h | Harness split of the owner's total by touchpoint (estimate) |
+| 2026-12-04 | `BG-001` | In Refinement (`Q-01`, tier deviation) | 0.05 h | Harness split (estimate) |
+| 2026-12-04 | `BG-001` | In Review (`RQ-02`) | 0.075 h | Harness split (estimate) |
+| 2026-12-04 | `BG-001` | Ready for Release (`RQ-03`) | 0.075 h | Harness split (estimate) |
+| 2026-12-04 | both | total | **0.5 h** | Owner: "today time spent is 30min" |
+| | both | cumulative | **2.0 h** | 0.25 of 4.5 working days (36 h, `TA-4`) |
+
+Hours of a working day: **8 h**, confirmed by the owner at `G-PLAN` (`TA-4`, `D-13`). The split per item and column is the harness's estimate from the touchpoints, not the owner's figure (`F-104`).
+
+## Elapsed time per column (manual run)
+(exit 0)
+
+$ python3 -c "print('cumulative 2.0 h / 8 h =', 2.0/8, 'working days; 4.5 days =', 4.5*8, 'h')"
+cumulative 2.0 h / 8 h = 0.25 working days; 4.5 days = 36.0 h
+(exit 0)
+
+
+########## S7 DW-01-7 / SC-F-17: LB IDs in Transition fields of Handoffs and Statement fields of Decisions, both journals
+
+$ python3 -I /private/tmp/claude-501/-Users-davidterranova-Documents-development-personnal-ai-harness/7fe29aaf-66a8-4cd7-a86f-ff424689d351/scratchpad/qa10-tmp/qa10_lib.py sc17 /private/tmp/claude-501/-Users-davidterranova-Documents-development-personnal-ai-harness/7fe29aaf-66a8-4cd7-a86f-ff424689d351/scratchpad/wt-FT-001-inc-01
+== FT-001
+  LB-07 1
+       Handoff: Handoff: `FW-REF-TECH` interruption, 2026-12-04 || None. `LB-07` (`FW-REF-TECH` → `FW-REF-CRITERIA`) is proposed in `RQ-04`; after `G-SCOPE` it is the 
+== BG-001
+  LB-12 1
+       Handoff: Handoff: `FW-REV-CODE` exit (CR-1), 2026-12-04 || Sub-phase `FW-REV-CODE` exits with verdict **`pass`** for revision `dfe5d4d` ([review-INC-01-code-r1
+  LB-13 1
+       Handoff: Handoff: `FW-REV-QA` exit and `FW-REV-ACCEPT` interruption (QA-6), `IN || None for the column: the item stays **In Review**. No move to Ready for Release (the `FW-RFR` entry 
+  LB-34 1
+       Handoff: Handoff: `BW-REL-VERIFY` exit (QA-9), 2026-12-04 || `BW-REL-VERIFY` exit. The column stays **In Release**: `BW-REL` continues with the Code writer's act
+(exit 0)
+
+$ sed -n '/^## Rework rounds/,/^## Owner time/p' items/FT-001/metrics.md | cut -c1-420
+## Rework rounds (manual run)
+
+| Item | Artifact | Round | `LB` ID | Counted entry | Cause |
+|---|---|---|---|---|---|
+| `FT-001` | `ART-PRODUCT` v1 → v2, `ART-BRIEF` v2 → v3 | 1 | none (re-entry for a rejected assumption, `FW-QST-005`; no `LB` ID covers it, `F-35`) | `D-04`; Handoff: `FW-REF-PRODUCT` re-exit after `D-04`, 2026-12-03 | `item`: assumption `A-1` rejected by the owner |
+| `FT-001` | `ART-CRITERIA` v1 → v2 (11 of 30 criteria objected by QA) | 1 | none (objection inside `FW-REF-CRITERIA`, not a backward transition) | Handoff: `FW-REF-CRITERIA` interruption (second), 2026-12-03 (PM-3) | `item` (4 objections) and `harness` (7: same-day ordering `F-47`, no join keys `F-48`) |
+| `FT-001` | `ART-CRITERIA` v2 → v3 (5 rows: 3 reworded, 2 withdrawn) | 1 | `LB-07` | `D-09`; Handoff: `FW-REF-CRITERIA` interruption (third), 2026-12-04 (PM-5); the Handoff `FW-REF-TECH` interruption, 2026-12-04 (AR-1), whose `Transition` names `LB-07` | `item` (criteria unmeetable as worded) and `harness` (`F-94`, `F-95`) |
+| `FT-001` | `ART-CRITERIA` v3 → v4 (row `SC-F-15`: "at Done" replaced by "at the date of `ART-ACCEPT`") | 1 | none (the sub-phase `FW-REF-CRITERIA` was still re-entered from the row above and no new loop-back was made; the `Transition` of `D-10` says so) | `D-10`, `D-11` | `harness` (`F-112`: the verifiability check did not ask when the observation can be made) and `item` (criterion unmeetable as worded) |
+| `BG-001` | none | 0 | none (no backward transition was made) | The `Transition` of three Handoffs names an `LB` ID only to say it does not apply: Handoff: `FW-REV-CODE` exit (CR-1), 2026-12-04 (`LB-12`); Handoff: `FW-REV-QA` exit and `FW-REV-ACCEPT` interruption (QA-6), `INC-01`, 2026-12-04 (`LB-13`); Handoff: `BW-REL-VERIFY` exit (QA-9), 2026-12-04 (`LB-34`) | — (no rework) |
+
+## Owner time (manual run)
+(exit 0)
+
+--- every Transition/Statement/Rationale line that names an LB ID in either journal (context for the literal count) ---
+
+$ grep -nE '^\| (Transition|Statement) \|.*LB-[0-9]+' items/FT-001/journal.md items/BG-001/journal.md | cut -c1-330
+items/FT-001/journal.md:752:| Transition | None. `LB-07` (`FW-REF-TECH` → `FW-REF-CRITERIA`) is proposed in `RQ-04`; after `G-SCOPE` it is the owner's to decide, and the owner's Decision records it (`FW-GEN-006`) |
+items/FT-001/journal.md:785:| Transition | `LB-07` to `FW-REF-CRITERIA`: the Product manager writes `ART-CRITERIA` version 3; QA re-confirms the Verifiability of the reworded rows; `G-SCOPE` is requested again for version 3 (`FW-REF-103`). Then the Architect resumes `FW-REF-TECH` and `FW-REF-PLAN` |
+items/BG-001/journal.md:420:| Transition | Sub-phase `FW-REV-CODE` exits with verdict **`pass`** for revision `dfe5d4d` ([review-INC-01-code-r1.md](review-INC-01-code-r1.md)). No column move: the item stays In Review until `FW-REV-SEC`, `FW-REV-QA` and the class S acceptance are done. No `LB-12`. **Requested, not applied by CR-1
+items/BG-001/journal.md:483:| Transition | None for the column: the item stays **In Review**. No move to Ready for Release (the `FW-RFR` entry criteria `FW-REV-ACCEPT-001` to `-008` are not all met). No `LB`: QA proposes none (see Known issues (1): `LB-13` is the wrong remedy for a status that no code change affects). Requested,
+items/BG-001/journal.md:627:| Transition | `BW-REL-VERIFY` exit. The column stays **In Release**: `BW-REL` continues with the Code writer's activities 5 to 7 of `FW-REL` (`BW-REL-102`: `ART-CLOSURE` only after this exit). No backward transition: no check failed (`LB-34` does not arise), no `D-ROLLBACK` is requested. **Requested,
+(exit 0)
+
+
+########## S8 DW-01-8: commands of SC-F-14, SC-N-01, SC-N-02; the check suite under sh
+
+$ git diff --stat a426821 feat/FT-001-m0-paper-prototype -- docs/workflows docs/agents
+(exit 0)
+
+$ git diff --stat a426821 HEAD -- docs/workflows docs/agents
+(exit 0)
+
+$ git diff --stat 640cc26 HEAD -- docs checks PROJECT-CONTEXT.md items/BG-001
+(exit 0)
+
+$ grep -rnE -e '-----BEGIN [A-Z ]*PRIVATE KEY' -e 'AKIA[0-9A-Z]{16}' -e 'gh[pousr]_[A-Za-z0-9]{36,}' -e 'xox[abprs]-[A-Za-z0-9-]{10,}' -e 'sk-[A-Za-z0-9]{20,}' -e '[a-z]+://[^/ :@]+:[^/ @]+@' items PROJECT-CONTEXT.md
+(exit 1)
+
+$ grep -rnEi '[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}' items PROJECT-CONTEXT.md
+(exit 1)
+
+$ for c in checks/*.sh; do sh "$c" || exit 1; done
+PASS (i): PRD-LRN-03 does not say the evaluation set starts with the M5 pilot items
+PASS (iii): the M0 row names both M0 items and keeps them as the first reference items
+(exit 0)
+
+$ ls checks/*.sh | wc -l
+       1
+(exit 0)
+
+
+########## S9 DW-01-9: files of the change set
+
+$ echo "fork point of the change line: $(git rev-parse --short 5d9cfe7^)"; echo "git merge-base HEAD feat/FT-001-m0-paper-prototype = $(git merge-base HEAD feat/FT-001-m0-paper-prototype | cut -c1-7) (the integration line head, after the update merge bf6a817)"
+fork point of the change line: 640cc26
+git merge-base HEAD feat/FT-001-m0-paper-prototype = 3ad7ecf (the integration line head, after the update merge bf6a817)
+(exit 0)
+
+$ echo "--- base = merge-base with the integration line"; git diff --name-only $(git merge-base HEAD feat/FT-001-m0-paper-prototype) HEAD
+--- base = merge-base with the integration line
+items/FT-001/change-INC-01.md
+items/FT-001/friction-log.md
+items/FT-001/metrics.md
+items/FT-001/plan.md
+items/FT-001/test-INC-01.md
+(exit 0)
+
+$ echo "--- base = fork point 640cc26 (includes what the update merge brought in)"; git diff --name-only 640cc26 HEAD
+--- base = fork point 640cc26 (includes what the update merge brought in)
+items/FT-001/change-INC-01.md
+items/FT-001/friction-log.md
+items/FT-001/item.md
+items/FT-001/journal.md
+items/FT-001/metrics.md
+items/FT-001/plan.md
+items/FT-001/test-INC-01.md
+(exit 0)
+
+$ echo "--- the change line own commits only: 640cc26 to 4b4dddc, then dd08e26 against bf6a817"; git diff --name-only 640cc26 4b4dddc; echo ..; git diff --name-only bf6a817 dd08e26
+--- the change line own commits only: 640cc26 to 4b4dddc, then dd08e26 against bf6a817
+items/FT-001/change-INC-01.md
+items/FT-001/friction-log.md
+items/FT-001/metrics.md
+items/FT-001/plan.md
+items/FT-001/test-INC-01.md
+..
+items/FT-001/change-INC-01.md
+items/FT-001/plan.md
+items/FT-001/test-INC-01.md
+(exit 0)
+
+$ git diff --numstat 640cc26 4b4dddc
+52	0	items/FT-001/change-INC-01.md
+19	4	items/FT-001/friction-log.md
+49	14	items/FT-001/metrics.md
+1	1	items/FT-001/plan.md
+245	0	items/FT-001/test-INC-01.md
+(exit 0)
+
+$ git show --stat --format="%h %s" 5d9cfe7 | tail -3
+
+ items/FT-001/plan.md | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+(exit 0)
+
+
+########## S10 SC-F-09 (Verified at INC-01)
+
+$ test -f items/BG-001/item.md && grep -cE 'type.+bug' items/BG-001/item.md && grep -c 'FT-001' items/BG-001/item.md
+1
+7
+(exit 0)
+
+$ git log --diff-filter=A --format='%h %ad %s' --date=short -- items/BG-001/item.md | cut -c1-100
+fcd594d 2026-12-03 docs(items): create and triage BG-001 (QA-1)
+(exit 0)
+
+$ grep -n -A8 '^## D-13' items/FT-001/journal.md | grep -E 'D-13|Date|Kind|Gate' | cut -c1-160
+1117:## D-13: `G-PLAN` approve
+1121-| `id` | `D-13` |
+1122-| Date | 2026-12-04 |
+1124-| Kind | `gate` |
+1125-| Gate | `G-PLAN`, outcome `approve` |
+(exit 0)
+
+$ grep -nE 'type|FT-001' items/BG-001/item.md | cut -c1-160
+7:| `type` | `bug` |
+8:| `human owner` | David Terranova (harness owner), `P-DEFAULT-OWNER` (`BC-TYP-004`, `FT-001` `D-05`) |
+10:| `column` | **Done** (applied by the harness, `FW-DONE`, 2026-12-04, after the `BW-REL` exit Handoff of CW-4; `FW-DONE-001` to `-004` checked: resolution se
+11:| `active sub-phases` | none claimed: `BW-REL` (activities 5 to 7 of `FW-REL`, the prevention-action items) was run by CW-4 on 2026-12-04 and exited, the cla
+14:| `claims` | **`BW-REL` (activities 5 to 7 of `FW-REL` and the prevention-action items): Code writer, instance "manual-run session CW-4" (`standard` tier), 2
+15:| `artifact index` | `ART-BUG`: [bug.md](bug.md), version 1, report sections endorsed at `G-INTAKE` (`D-01`); Triage section complete · `ART-DIAGNOSIS`: [dia
+16:| `open gate` | **none (CW-4, 2026-12-04): no gate or decision point is open and no Question is open; `BW-REL` needs no new gate (`D-TRUNK` and `D-CLEANUP` w
+18:| `links` | Created by hand-off from `FT-001` (`FW-TODO-103`): the finding is `Q-03` of `FT-001`, reported by the Product manager (PM-1) in its Handoff of `F
+(exit 0)
+
+
+########## S11 SC-F-25 and SC-N-04 (constraints on the change set), SC-F-16
+
+$ git rev-parse --verify main; git log --reverse --format=%h -- items | head -1; git cat-file -e 1172124^{commit} && echo "1172124 exists"
+a4268215927136192e4f7995f9514320d9080159
+1172124
+1172124 exists
+(exit 0)
+
+$ git branch --list --contains 1172124 main
+(exit 0)
+
+$ echo "control (must print main):"; git branch --list --contains a426821 main
+control (must print main):
+  main
+(exit 0)
+
+$ git log --merges --oneline -- items/FT-001/journal.md items/BG-001/journal.md
+a7d12f3 merge: bring fix/BG-001-inc-01 up to date with the run trunk before integration
+2d6176e merge: bring fix/BG-001-inc-01 up to date with the run trunk
+311a2cb merge: bring fix/BG-001-inc-01 up to date with the run trunk
+(exit 0)
+
+$ git log -p --format= -- items/FT-001/journal.md | grep -E '^-[^-]' | grep -vE -e '^-. Status' -e '^-. Routed to' -e '^-. Answer'
+(exit 1)
+
+$ echo 'removed lines examined: '$(git log -p --format= -- items/FT-001/journal.md | grep -cE '^-[^-]')
+removed lines examined: 32
+(exit 0)
+
+$ git log -p --format= -- items/BG-001/journal.md | grep -E '^-[^-]' | grep -vE -e '^-. Status' -e '^-. Routed to' -e '^-. Answer'
+(exit 1)
+
+$ echo 'removed lines examined: '$(git log -p --format= -- items/BG-001/journal.md | grep -cE '^-[^-]')
+removed lines examined: 13
+(exit 0)
+
+$ for m in $(git rev-list --merges HEAD); do echo "merge $m ($(git log -1 --format=%s $m | cut -c1-60)), first-parent diff of both journals, removed lines:"; git diff $m^1 $m -- items/FT-001/journal.md items/BG-001/journal.md | grep -E "^-[^-]" | cut -c1-90; done; echo "(end)"
+merge bf6a8177f23bca904e665ce46cd0627957bff8a9 (merge: bring feat/FT-001-inc-01 up to date with the integrat), first-parent diff of both journals, removed lines:
+-| Status | `open` |
+-| Answer, answered by, answer date | — |
+merge a7d12f394590551df9cda2013dc70e172f8b00f8 (merge: bring fix/BG-001-inc-01 up to date with the run trunk), first-parent diff of both journals, removed lines:
+merge 2d6176e4f692e8520ffb8a0d853948f05a79edc0 (merge: bring fix/BG-001-inc-01 up to date with the run trunk), first-parent diff of both journals, removed lines:
+-| Status | `open` |
+-| Answer, answered by, answer date | — |
+-| Status | `open` |
+-| Answer | — |
+merge 311a2cb412982dc7b441fa4094985788e10c395e (merge: bring fix/BG-001-inc-01 up to date with the run trunk), first-parent diff of both journals, removed lines:
+(end)
+(exit 0)
+
+$ for m in $(git rev-list --merges HEAD); do git diff $m^1 $m -- items/FT-001/journal.md items/BG-001/journal.md | grep -E "^-[^-]" | grep -vE -e "^-. Status" -e "^-. Routed to" -e "^-. Answer"; done; echo "(none beyond the three field kinds above = no output)"
+(none beyond the three field kinds above = no output)
+(exit 0)
+
+$ git log --format="%h %ad %s" --date=short -- PROJECT-CONTEXT.md | cut -c1-100
+f483dbe 2026-12-04 fix(prd): PRD-LRN-03 starts the evaluation set with the M0 items (BG-001 INC-01)
+49a3478 2026-12-03 docs(items): record owner answers to FT-001 Q-01 to Q-03
+4f49c13 2026-12-03 docs(items): promote FT-001 to Input at P1 (G-INTAKE)
+(exit 0)
+
+
+########## S12 Where-column corrections and new entries against their sources (CW-5 Known issues (7))
+
+$ git diff 640cc26 HEAD -- items/FT-001/friction-log.md | grep -E '^[-+]\| .F-' | awk -F'|' '{print substr($0,1,1), $2, $3}' | cut -c1-200
+-  `F-61`   Markdown tables as storage (`PRD-STO-06`) (PM-3, harness) 
++  `F-61`   Markdown tables as storage (`PRD-STO-06`) (PM-3, harness) 
+-  `F-63`   `AG-COMMON-805`, `AG-COMMON-801`; run protocol (harness, reported by CW-1) 
++  `F-63`   `AG-COMMON-805`, `AG-COMMON-801`, `AG-COMMON-804`; run protocol (harness, reported by CW-1) 
+-  `F-101`   `FW-REF-103` (AR-1) 
++  `F-101`   `FW-REF-103`, `FW-GEN-007` (AR-1) 
+-  `F-108`   `DW-4` of `BG-001` `INC-01`; `FW-PROG-IMPL-001` (QA-6) 
++  `F-108`   `DW-4` of `BG-001` `INC-01`; `FW-PROG-IMPL-001`, `FW-PROG-TEST-005` (QA-6) 
++  `F-130`   `FW-RES-005`, `SC-F-08` (PM-3) 
++  `F-131`   `AG-COMMON-101`, `AG-COMMON-606`, `AG-PM-004`, `FW-GEN-006` (PM-3) 
++  `F-132`   `AG-COMMON-602`, `AG-ARCH-008`, `PRD-LRN-03` (AR-1, QA-6) 
++  `F-133`   `AG-QA-005`, `FW-REV-SEC-101` (QA-6) 
++  `F-134`   `FW-REV-ACCEPT-005`, `AG-QA-009`, `FW-REV-SEC-003`, `LB-13` (QA-6) 
+(exit 0)
+
+$ grep -c 'AG-COMMON-804' items/FT-001/friction-log.md; grep -n '(item (9)\|^| .F-101' items/FT-001/friction-log.md | cut -c1-120
+1
+117:| `F-101` | `FW-REF-103`, `FW-GEN-007` (AR-1) | A wording-only correction of an approved criterion needs a full seco
+(exit 0)
+
+
+########## S13 elapsed-time table: cited commits exist with the stated times; cited journal headings exist
+
+$ for c in 1172124 4f49c13 855b63e 640cc26 fcd594d d61e03d ddda4e1 dfce193 dfe5d4d f9b14d2 950cb2a 837eb52; do git log -1 --format="$c %ad" --date=format:"%Y-%m-%d %H:%M" $c; done
+1172124 2026-12-03 17:00
+4f49c13 2026-12-03 17:11
+855b63e 2026-12-03 17:32
+640cc26 2026-12-04 10:53
+fcd594d 2026-12-03 22:03
+d61e03d 2026-12-03 22:14
+ddda4e1 2026-12-03 22:19
+dfce193 2026-12-04 08:40
+dfe5d4d 2026-12-04 08:49
+f9b14d2 2026-12-04 09:34
+950cb2a 2026-12-04 09:55
+837eb52 2026-12-04 10:11
+(exit 0)
+
+$ python3 -I /private/tmp/claude-501/-Users-davidterranova-Documents-development-personnal-ai-harness/7fe29aaf-66a8-4cd7-a86f-ff424689d351/scratchpad/qa10-tmp/qa10_elapsed.py /private/tmp/claude-501/-Users-davidterranova-Documents-development-personnal-ai-harness/7fe29aaf-66a8-4cd7-a86f-ff424689d351/scratchpad/wt-FT-001-inc-01
+journal-entry cells checked: 22 not found: 0
+(exit 0)
+
+
+########## S14 negative checks (AG-QA-005): the searches can fail (copies in the temporary directory, never the repository)
+
+$ cd /private/tmp/claude-501/-Users-davidterranova-Documents-development-personnal-ai-harness/7fe29aaf-66a8-4cd7-a86f-ff424689d351/scratchpad/qa10-tmp/mut && grep -v '^| `F-130`' items/FT-001/friction-log.md > f.tmp && mv f.tmp items/FT-001/friction-log.md && python3 -I /private/tmp/claude-501/-Users-davidterranova-Documents-development-personnal-ai-harness/7fe29aaf-66a8-4cd7-a86f-ff424689d351/scratchpad/qa10-tmp/qa10_lib.py sc08 /private/tmp/claude-501/-Users-davidterranova-Documents-development-personnal-ai-harness/7fe29aaf-66a8-4cd7-a86f-ff424689d351/scratchpad/qa10-tmp/mut | tail -3
+FT-001 Q-07: cites FW-RES-005 in Question/Context; friction entries citing FW-RES-005 in Where and naming it: []
+Questions citing FW-RES-005: 1
+(exit 0)
+
+$ cd /private/tmp/claude-501/-Users-davidterranova-Documents-development-personnal-ai-harness/7fe29aaf-66a8-4cd7-a86f-ff424689d351/scratchpad/qa10-tmp/mut && sed -i.bak '/^| `F-63`/s/, `AG-COMMON-804`//' items/FT-001/friction-log.md && python3 -I /private/tmp/claude-501/-Users-davidterranova-Documents-development-personnal-ai-harness/7fe29aaf-66a8-4cd7-a86f-ff424689d351/scratchpad/qa10-tmp/qa10_lib.py sc06 /private/tmp/claude-501/-Users-davidterranova-Documents-development-personnal-ai-harness/7fe29aaf-66a8-4cd7-a86f-ff424689d351/scratchpad/qa10-tmp/mut | grep -E 'missing from Where' 
+missing from Where: 1 ['AG-COMMON-804']
+missing from Where: 1 ['AG-COMMON-804']
+(exit 0)
+
+$ cd /private/tmp/claude-501/-Users-davidterranova-Documents-development-personnal-ai-harness/7fe29aaf-66a8-4cd7-a86f-ff424689d351/scratchpad/qa10-tmp/mut && sed -i.bak '/^| `F-61`/s/A pipe character/A | character/' items/FT-001/friction-log.md && awk -F'\|' '/^\| .F-/{if(NF-2!=6) print $2}' items/FT-001/friction-log.md
+ `F-61` 
+(exit 0)
+
+$ cd /private/tmp/claude-501/-Users-davidterranova-Documents-development-personnal-ai-harness/7fe29aaf-66a8-4cd7-a86f-ff424689d351/scratchpad/qa10-tmp/mut && sed -i.bak '/^| `QA-4`/s/`harness` (`F-71`/(`F-71`/' items/FT-001/metrics.md && python3 -I /private/tmp/claude-501/-Users-davidterranova-Documents-development-personnal-ai-harness/7fe29aaf-66a8-4cd7-a86f-ff424689d351/scratchpad/qa10-tmp/qa10_metrics.py /private/tmp/claude-501/-Users-davidterranova-Documents-development-personnal-ai-harness/7fe29aaf-66a8-4cd7-a86f-ff424689d351/scratchpad/qa10-tmp/mut | grep -E 'without item'
+rows not plain exit (comma split): 13 ; without item/harness/environment in cause: ['`QA-4`']
+(exit 0)
+
+$ cd /private/tmp/claude-501/-Users-davidterranova-Documents-development-personnal-ai-harness/7fe29aaf-66a8-4cd7-a86f-ff424689d351/scratchpad/qa10-tmp/mut && sed -i.bak '/^| `PM-5`/s/`harness` (`F-101`: wording-only amendment needs a QA round and a second gate)/—/' items/FT-001/metrics.md && python3 -I /private/tmp/claude-501/-Users-davidterranova-Documents-development-personnal-ai-harness/7fe29aaf-66a8-4cd7-a86f-ff424689d351/scratchpad/qa10-tmp/qa10_lib.py sc26 /private/tmp/claude-501/-Users-davidterranova-Documents-development-personnal-ai-harness/7fe29aaf-66a8-4cd7-a86f-ff424689d351/scratchpad/qa10-tmp/mut | grep -E 'FAIL|failures'
+FT-001 Handoff: `FW-REF-CRITERIA` interruption (third), 2026-12-04  reason='`interruption`: a blocking Question to Q' session=PM-5 cause=FAIL '—'
+failures: 1
+(exit 0)
+
+
+########## S15 regression: criteria already met
+No criterion of ART-TRACE is met before this review (all pending or withdrawn), so no earlier scenario is re-run (AG-QA-006).
+Adjacent areas (items/FT-001 records): SC-F-14, SC-N-01, SC-N-02, SC-F-25, SC-N-04 were run above (S8, S11); BG-001 and docs untouched (S8 third command).
+
+$ git status --short | wc -l
+       3
+(exit 0)
+
+
+########## S16 SC-F-16 supplement (run after S0 to S15, same revision dd08e26): entries added to PROJECT-CONTEXT.md and their friction entries
+
+$ git rev-parse HEAD
+dd08e267116aec0ad247cd8435198c226464632e
+
+$ git log -p --format="=== %h %s" -- PROJECT-CONTEXT.md | grep -E "^(===|\+## |\+Decided|\+First check|\+.P-DEFAULT)" | cut -c1-230
+=== f483dbe fix(prd): PRD-LRN-03 starts the evaluation set with the M0 items (BG-001 INC-01)
++## Check suite and standing checks
++First check: `checks/prd-evaluation-set.sh`, the regression test for `BG-001` (`PRD-LRN-03` and the `M0` row of `docs/prd.md` agree on the first members of the evaluation set); with a git revision as argument it reads `docs/prd.m
+=== 49a3478 docs(items): record owner answers to FT-001 Q-01 to Q-03
++## Default human owner
++`P-DEFAULT-OWNER`: David Terranova, the harness owner and only user (`FT-001` `D-05`). The owner's wish that smaller items created by agents be owned by the creating agent is not possible under Draft v2, which requires a human ow
+=== 4f49c13 docs(items): promote FT-001 to Input at P1 (G-INTAKE)
++## Priority scale
++Decided by the human owner on 2026-12-03 (`FT-001` `D-01`). The bug bands map one to one onto the scale.
++## Not yet provided
+
+$ grep -nE "^\| .F-(02|24|52). " items/FT-001/friction-log.md | cut -c1-230
+18:| `F-02` | `G-INTAKE`, `ART-ITEM` `priority` | The project had no priority scale, yet `G-INTAKE` needs a priority. The setup script is meant to ask for it (`BC-LRN-005`), but no setup exists before `M1` | Added to the Request; 
+40:| `F-24` | `BC-TYP-004`, board-core §3.2 `human owner` | The owner wants items created by agents to be owned by the creating agent (`D-05`); Draft v2 requires a named human as owner of every item, and every gate needs that huma
+68:| `F-52` | `BW-REG-001`, `BW-REG-003`, `BW-REG-004`; Project Context (QA-3) | A regression test must join the check suite, which this project lacks; the waiver applies only when the defect cannot be tested automatically, which 
+
+$ grep -c "FT-001. .D-01\|FT-001. .D-05\|BG-001. .D-03" PROJECT-CONTEXT.md
+3
+
+
+########## APPENDIX A: qa10_lib.py
+"""QA-10 helper: parse the journals, the friction log and metrics.md of FT-001 (read-only).
+Usage: python3 -I qa10_lib.py <check> <repo-root>   (checks: sc06 sc08 sc04 sc26 sc17 sc07 table metrics)
+Written from the criteria and the procedures of Q-04, Q-07, Q-10 (QA-2, QA-4, QA-7), not from the change set.
+"""
+import re, sys, os
+
+RULE = re.compile(r'(?<![A-Za-z0-9-])((?:BC|FW|BW|RW|AG|PRD|LB|HO)-(?:[A-Z]+-)*[0-9]+)(?![0-9]|-[A-Z0-9])')
+TRIG = ['ambiguous', 'contradict', 'tension', 'no rule', 'undefined']
+
+
+def read(p):
+    with open(p, encoding='utf-8') as f:
+        return f.read()
+
+
+def entries(path):
+    """list of (heading, {field: value}, rawtext) for each '## ' entry."""
+    txt = read(path)
+    parts = re.split(r'(?m)^(?=## )', txt)
+    out = []
+    for p in parts:
+        if not p.startswith('## '):
+            continue
+        head = p.split('\n', 1)[0][3:].strip()
+        fields = {}
+        for line in p.split('\n'):
+            if line.startswith('| ') and not line.startswith('| ---'):
+                cells = [c.strip() for c in line.strip().strip('|').split('|')]
+                if len(cells) >= 2:
+                    k = cells[0].strip('`* ')
+                    fields[k] = ' | '.join(cells[1:])
+        out.append((head, fields, p))
+    return out
+
+
+def rules(s):
+    return sorted(set(RULE.findall(s)))
+
+
+def journals(root):
+    return {'FT-001': os.path.join(root, 'items/FT-001/journal.md'),
+            'BG-001': os.path.join(root, 'items/BG-001/journal.md')}
+
+
+def friction(root):
+    rows = []
+    for line in read(os.path.join(root, 'items/FT-001/friction-log.md')).split('\n'):
+        if re.match(r'^\| `F-', line):
+            cells = line.strip().strip('|').split('|')
+            rows.append([c.strip() for c in cells])
+    return rows
+
+
+def sessions(root):
+    rows = []
+    sec = False
+    for line in read(os.path.join(root, 'items/FT-001/metrics.md')).split('\n'):
+        if line.startswith('## '):
+            sec = line.startswith('## Sessions')
+        if sec and re.match(r'^\| `[A-Z]+-[0-9]+` ', line):
+            cells = [c.strip() for c in line.strip().strip('|').split('|')]
+            rows.append(cells)
+    return rows
+
+
+def tok(sid):
+    return re.compile(r'(?<![A-Za-z0-9-])' + re.escape(sid) + r'(?![A-Za-z0-9-])')
+
+
+def sc06(root, wide=True):
+    fr = friction(root)
+    where = ' '.join(r[1] for r in fr if len(r) > 1)
+    ids = {}
+    for item, jp in journals(root).items():
+        for head, f, raw in entries(jp):
+            if head.startswith('Handoff:'):
+                reason = f.get('Reason', '')
+                narrow = reason.lstrip('`* ').startswith('interruption')
+                wid = 'interruption' in reason
+                if (narrow if not wide else wid):
+                    for r in rules(f.get('Known issues', '')):
+                        ids.setdefault(r, []).append(f'{item} Handoff: {head[:70]} (Reason={reason[:60]!r})')
+            if re.match(r'Q-\d+', head):
+                q = f.get('Question', '').lower() + ' ' + f.get('Context', '').lower()
+                if any(t in q for t in TRIG):
+                    for r in rules(f.get('Context', '')):
+                        ids.setdefault(r, []).append(f'{item} Question {head[:40]}')
+    wset = set(rules(where))
+    # token check on Where cells (exact token)
+    missing = sorted(r for r in ids if r not in wset)
+    return ids, missing
+
+
+def main():
+    chk, root = sys.argv[1], sys.argv[2]
+    if chk == 'sc06':
+        for wide in (False, True):
+            ids, missing = sc06(root, wide)
+            print(f'--- SC-F-06 search, interruption Handoff = {"Reason contains interruption (wide)" if wide else "Reason begins with interruption (narrow)"}')
+            print('rule IDs found:', len(ids))
+            for r in sorted(ids):
+                print('  ', r, '<-', '; '.join(ids[r])[:200])
+            print('missing from Where:', len(missing), missing)
+    elif chk == 'sc08':
+        fr = friction(root)
+        n = 0
+        for item, jp in journals(root).items():
+            for head, f, raw in entries(jp):
+                if re.match(r'Q-\d+', head):
+                    q = f.get('Question', '') + ' ' + f.get('Context', '')
+                    if 'FW-RES-005' in q:
+                        n += 1
+                        qid = head.split(':')[0]
+                        pat = re.compile(re.escape(item) + r'`?\s*`?' + re.escape(qid) + r'(?![0-9])')
+                        hits = [r[0] for r in fr if 'FW-RES-005' in r[1] and pat.search(' '.join(r))]
+                        print(f'{item} {qid}: cites FW-RES-005 in Question/Context; friction entries citing FW-RES-005 in Where and naming it: {hits}')
+        print('Questions citing FW-RES-005:', n)
+    elif chk in ('sc04', 'sc04-sem'):
+        sem = chk == 'sc04-sem'
+        fr = friction(root)
+        ss = sessions(root)
+        jr = {k: entries(v) for k, v in journals(root).items()}
+        bad = 0
+        for c in ss:
+            sid = c[0].strip('`')
+            outcome = c[7]
+            # split at commas outside parentheses (and, for the sensitivity run, at semicolons)
+            parts, depth, cur = [], 0, ''
+            for ch in outcome:
+                if ch == '(':
+                    depth += 1
+                if ch == ')':
+                    depth -= 1
+                if (ch == ',' or (sem and ch == ';')) and depth == 0:
+                    parts.append(cur.strip()); cur = ''
+                else:
+                    cur += ch
+            parts.append(cur.strip())
+            inscope = [p for p in parts if not p.lstrip('`* ').startswith('exit')]
+            if not inscope:
+                continue
+            m = []
+            for item, es in jr.items():
+                for head, f, raw in es:
+                    if head.startswith('Handoff:') and f.get('Reason', '').lstrip('`* ').startswith('interruption') and tok(sid).search(f.get('Role and instance', '')):
+                        m.append(f'{item} interruption Handoff {head[:50]}')
+                    if re.match(r'Q-\d+', head) and ('(' + sid + ')') in raw:
+                        m.append(f'{item} Question {head[:12]} names ({sid})')
+            for r in fr:
+                if ('(' + sid + ')') in ' '.join(r):
+                    if rules(' '.join(r)):
+                        m.append(f'friction {r[0]} names ({sid}) with rule ID')
+                    else:
+                        m.append(f'friction {r[0]} names ({sid}) WITHOUT rule ID')
+            ok = any('WITHOUT' not in x for x in m)
+            if not ok:
+                bad += 1
+            print(f'{sid:5} in-scope parts={inscope} -> {"MATCH" if ok else "UNMATCHED"} {m[:3]}')
+        print('sessions:', len(ss), 'unmatched:', bad)
+    elif chk == 'sc26':
+        ss = {c[0].strip('`'): c for c in sessions(root)}
+        bad = 0
+        for item, jp in journals(root).items():
+            for head, f, raw in entries(jp):
+                if head.startswith('Handoff:') and 'interruption' in f.get('Reason', ''):
+                    rl = f.get('Role and instance', '')
+                    sid = re.findall(r'(?<![A-Za-z0-9-])((?:PM|AR|CW|QA|CR|SA|DW)-[0-9]+)', rl)
+                    sid = sid[0] if sid else None
+                    row = ss.get(sid)
+                    cause = row[8] if row else None
+                    ok = bool(cause and re.search(r'\b(item|harness|environment)\b', cause))
+                    bad += (not ok)
+                    print(f'{item} {head[:60]:60} reason={f.get("Reason","")[:40]!r} session={sid} cause={"ok" if ok else "FAIL"} {str(cause)[:50]!r}')
+        print('failures:', bad)
+    elif chk in ('sc07', 'sc07-wide'):
+        wide7 = chk == 'sc07-wide'
+        pat = re.compile(r'(?<![A-Za-z0-9-])(R?Q-[0-9]+)(?![0-9])')
+        bad = 0
+        for item, jp in journals(root).items():
+            es = entries(jp)
+            heads = [h for h, f, r in es]
+            for head, f, raw in es:
+                if head.startswith('Handoff:') and ((wide7 and 'interruption' in f.get('Reason', '')) or f.get('Reason', '').lstrip('`* ').startswith('interruption')):
+                    ids = pat.findall(f['Reason'])
+                    good = [i for i in ids if any(h.startswith(i) and not re.match(re.escape(i) + r'[0-9]', h) for h in heads)]
+                    ok = bool(good)
+                    bad += (not ok)
+                    print(item, head[:55], ids, 'counted' if ok else 'FAIL')
+        print('failures:', bad)
+    elif chk == 'sc17':
+        lb = re.compile(r'(?<![A-Za-z0-9-])(LB-[0-9]+)(?![0-9])')
+        for item, jp in journals(root).items():
+            cnt = {}
+            for head, f, raw in entries(jp):
+                if head.startswith('Handoff:'):
+                    for i in set(lb.findall(f.get('Transition', ''))):
+                        cnt.setdefault(i, []).append('Handoff: ' + head[:70] + ' || ' + f.get('Transition', '')[:100])
+                if re.match(r'D-\d+', head):
+                    for i in set(lb.findall(f.get('Statement', ''))):
+                        cnt.setdefault(i, []).append('Decision ' + head[:50] + ' || ' + f.get('Statement', '')[:100])
+            print('==', item)
+            for i, v in sorted(cnt.items()):
+                print(' ', i, len(v))
+                for x in v:
+                    print('      ', x)
+    elif chk == 'table':
+        fr = friction(root)
+        print('friction rows:', len(fr))
+        bad = [r[0] for r in fr if len(r) != 6]
+        print('rows without 6 cells:', bad)
+        empty = []
+        for r in fr:
+            for idx, name in ((1, 'Where'), (2, 'What'), (3, 'Cost'), (4, 'Proposed')):
+                if len(r) > idx and (r[idx].strip() in ('', '—', '-', '–')):
+                    empty.append((r[0], name))
+        print('empty or dash cells in Where/What/Cost/Proposed:', empty)
+        ids = [r[0] for r in fr]
+        print('duplicate IDs:', sorted(set(i for i in ids if ids.count(i) > 1)))
+        nr = [r[0] for r in fr if not rules(r[1])]
+        print('Where cells without a rule ID:', nr)
+        nc = [r[0] for r in fr if not re.match(r'^(item|harness|environment)\b', r[5])]
+        print('Cause cell not item/harness/environment:', nc)
+        # Cost: value or 'not known: reason'
+        nk = [(r[0], r[3][:40]) for r in fr if r[3].lower().startswith('not known') and ':' not in r[3]]
+        print('"not known" without a reason:', nk)
+    elif chk == 'cost-dash':
+        pass
+
+
+main()
+
+
+########## APPENDIX B: qa10_metrics.py
+"""QA-10: metrics.md checks for DW-01-5, DW-01-6, SC-F-19, SC-F-26, SC-F-17 table support (read-only)."""
+import re, sys, os
+root = sys.argv[1]
+txt = open(os.path.join(root, 'items/FT-001/metrics.md'), encoding='utf-8').read()
+secs = {}
+cur = None
+for line in txt.split('\n'):
+    if line.startswith('## '):
+        cur = line[3:].strip(); secs[cur] = []
+    elif cur:
+        secs[cur].append(line)
+def rows(name):
+    out = []
+    for l in secs[name]:
+        if l.startswith('| ') and not l.startswith('| ---') and not l.startswith('| Session') and not l.startswith('| Date') and not l.startswith('| Item') and not l.startswith('| Date'):
+            out.append([c.strip() for c in l.strip().strip('|').split('|')])
+    return out
+S = rows('Sessions (manual run)')
+print('sessions rows:', len(S))
+bad = [r[0] for r in S if not re.match(r'^`(FT-001|BG-001)`', r[2])]
+print('Phases cell not beginning with FT-001 or BG-001:', bad)
+nonexit = 0; nocause = []
+for r in S:
+    out = r[7]; parts, d, c = [], 0, ''
+    for ch in out:
+        d += (ch == '('); d -= (ch == ')')
+        if ch == ',' and d == 0: parts.append(c.strip()); c = ''
+        else: c += ch
+    parts.append(c.strip())
+    if any(not p.lstrip('`* ').startswith('exit') for p in parts):
+        nonexit += 1
+        if not re.search(r'\b(item|harness|environment)\b', r[8]): nocause.append(r[0])
+print('rows not plain exit (comma split):', nonexit, '; without item/harness/environment in cause:', nocause)
+# also rows with a semicolon part
+semi = [r[0] for r in S if ';' in r[7]]
+print('rows whose Outcome has a semicolon:', semi, '-> cause cells:', {r[0]: r[8][:12] for r in S if ';' in r[7]})
+# headings
+hd = [h for h in secs]
+print('headings without "(manual run)":', [h for h in hd if '(manual run)' not in h])
+# elapsed table: both items
+E = rows('Elapsed time per column (manual run)')
+print('elapsed rows:', len(E), {k: sum(1 for r in E if r[0] == k) for k in ('`FT-001`', '`BG-001`')})
+print('elapsed rows with an empty cell:', [r[:2] for r in E if any(c == '' for c in r)])
+# owner time
+O = [r for r in rows('Owner time (manual run)') if re.match(r'^20\d\d-|^$', r[0]) and len(r) == 5]
+days = sorted({r[0] for r in O if r[0]})
+print('owner-time days:', days)
+for dday in days:
+    per = [(r[1], r[2][:30], r[3]) for r in O if r[0] == dday and r[1] != 'both']
+    tot = [r for r in O if r[0] == dday and r[1] == 'both' and 'total' in r[2]]
+    s = sum(float(re.search(r'[\d.]+', r[3]).group()) for r in O if r[0] == dday and r[1] != 'both')
+    t = float(re.search(r'[\d.]+', tot[0][3]).group()) if tot else None
+    print(dday, 'items:', sorted({p[0] for p in per}), 'sum of rows', round(s, 3), 'total row', t, 'equal' if t is not None and abs(s - t) < 1e-9 else 'DIFF')
+print('hours-of-a-working-day statement:', [l for l in secs['Owner time (manual run)'] if 'Hours of a working day' in l][0][:90])
+cum = [r for r in O if 'cumulative' in r[2]]
+print('cumulative row:', cum)
+# rework table support
+R = rows('Rework rounds (manual run)')
+print('rework rows:', len(R), [(r[0], r[3][:8]) for r in R])
+heads = []
+for jp in ('items/FT-001/journal.md', 'items/BG-001/journal.md'):
+    heads += [(jp.split('/')[1], l[3:].strip()) for l in open(os.path.join(root, jp), encoding='utf-8').read().split('\n') if l.startswith('## ')]
+for r in R:
+    cell = r[4]
+    item = r[0].strip('`')
+    ds = re.findall(r'`(D-\d+)`', cell)
+    hs = re.findall(r'Handoff: ([^;()]*?)(?:\s*\(|;|$)', cell)
+    print(item, r[3][:6], 'Decisions cited:', ds, 'exist:', [any(h.startswith(d + ':') for j, h in heads if j == item) for d in ds])
+# touchpoints
+T = rows('Human touchpoints (manual run)')
+print('touchpoint rows:', len(T))
+
+
+########## APPENDIX C: qa10_elapsed.py
+"""QA-10: the journal entries cited by the elapsed-time table of metrics.md exist (read-only)."""
+import re, sys, os
+root = sys.argv[1]
+mt = open(os.path.join(root, 'items/FT-001/metrics.md'), encoding='utf-8').read()
+sec = mt.split('## Elapsed time per column (manual run)')[1]
+heads = {k: [l[3:].replace('`', '').strip() for l in open(os.path.join(root, 'items', k, 'journal.md'), encoding='utf-8') if l.startswith('## ')] for k in ('FT-001', 'BG-001')}
+n = miss = 0
+for l in sec.split('\n'):
+    if l.startswith('| `FT-001`') or l.startswith('| `BG-001`'):
+        c = [x.strip().replace('`', '') for x in l.strip().strip('|').split('|')]
+        for cell in (c[3], c[5]):
+            key = re.split(r' \(item| no entry|;', cell)[0].strip()
+            if key.startswith('none') or key.startswith('not left'):
+                continue
+            n += 1
+            ok = any(h.startswith(key[:45]) or key[:45] in h for h in heads[c[0]])
+            if not ok:
+                miss += 1; print('NOT FOUND', c[0], c[1], repr(key[:70]))
+print('journal-entry cells checked:', n, 'not found:', miss)
+
+
+########## APPENDIX D: run.sh (the driver that produced sections S0 to S15)
+#!/bin/bash
+# QA-10 verification run for FT-001 INC-01, revision dd08e26 (read-only on the worktree).
+# usage: bash run.sh <worktree> <tmpdir-with-qa10_lib.py-and-qa10_metrics.py>
+W="$1"; T="$2"; L="$T/qa10_lib.py"; M="$T/qa10_metrics.py"
+cd "$W" || exit 9
+sec() { printf '\n\n########## %s\n' "$1"; }
+run() { printf '\n$ %s\n' "$*"; "$@"; printf '(exit %s)\n' "$?"; }
+bsh() { printf '\n$ %s\n' "$1"; bash -c "$1"; printf '(exit %s)\n' "$?"; }
+
+sec "S0 build under test (AG-QA-003)"
+bsh 'git rev-parse HEAD; git branch --show-current; git status --short | wc -l'
+bsh 'git merge-base --is-ancestor 3ad7ecf HEAD && echo "3ad7ecf (integration line head, CW-5 handoff) is an ancestor of HEAD"'
+bsh 'git log --oneline --graph -8'
+bsh 'git rev-parse 5d9cfe7^ ; git rev-parse feat/FT-001-m0-paper-prototype'
+bsh 'git ls-tree HEAD items/FT-001/friction-log.md items/FT-001/metrics.md items/FT-001/plan.md | cut -c1-120'
+bsh 'diff <(git show 3ad7ecf:items/FT-001/journal.md) items/FT-001/journal.md && echo "journal.md of FT-001 in the worktree = journal.md at 3ad7ecf"'
+bsh 'diff /Users/davidterranova/Documents/development/personnal/ai-harness/items/BG-001/journal.md items/BG-001/journal.md && echo "BG-001 journal identical to the main checkout"'
+bsh 'uname -sr; sh -c "echo sh is: \$BASH_VERSION"; git --version'
+
+sec "S1 DW-01-1 / SC-F-06 (procedure of QA-4 in Q-07): rule IDs of interruption Handoffs and trigger Questions vs the Where column"
+run python3 -I "$L" sc06 "$W"
+
+sec "S2 DW-01-2 / SC-F-05: friction table shape"
+bsh "awk -F'\\|' '/^\\| .F-/{if(NF-2!=6) print \$2}' items/FT-001/friction-log.md"
+run python3 -I "$L" table "$W"
+bsh "grep -c '^| \`F-' items/FT-001/friction-log.md; grep -n 'F-61' items/FT-001/friction-log.md | cut -c1-200"
+bsh "grep -cE '\\| .not known\\b' items/FT-001/friction-log.md; grep -E '\\| .F-1[23][0-9]. ' items/FT-001/friction-log.md | awk -F'|' '{print \$2, \$5}' | cut -c1-140"
+
+sec "S3 DW-01-3 / SC-F-04: sessions whose Outcome (split at commas outside parentheses, Q-07) is not exit; then the semicolon reading (sensitivity)"
+run python3 -I "$L" sc04 "$W"
+printf '\n--- sensitivity: a semicolon also splits (reading (3) rejected) ---\n'
+run python3 -I "$L" sc04-sem "$W"
+
+sec "S4 DW-01-4 / SC-F-08"
+run python3 -I "$L" sc08 "$W"
+bsh "grep -n 'FW-RES-005' items/FT-001/journal.md items/BG-001/journal.md | cut -c1-120"
+
+sec "S5 DW-01-5 / SC-F-19 / SC-F-20 / SC-F-26: metrics.md"
+run python3 -I "$M" "$W"
+bsh "grep -c -i manual items/FT-001/metrics.md; grep -n -i 'manual' items/FT-001/metrics.md | cut -c1-90"
+run python3 -I "$L" sc26 "$W"
+run python3 -I "$L" sc07 "$W"
+printf '\n--- sensitivity: reading (1), a Reason holding two values counts as interruption ---\n'
+run python3 -I "$L" sc07-wide "$W"
+
+sec "S6 DW-01-6: owner time (see S5 for the day sums); working-day hours and thresholds"
+bsh "sed -n '/^## Owner time/,/^## Elapsed/p' items/FT-001/metrics.md | cut -c1-200"
+bsh "python3 -c \"print('cumulative 2.0 h / 8 h =', 2.0/8, 'working days; 4.5 days =', 4.5*8, 'h')\""
+
+sec "S7 DW-01-7 / SC-F-17: LB IDs in Transition fields of Handoffs and Statement fields of Decisions, both journals"
+run python3 -I "$L" sc17 "$W"
+bsh "sed -n '/^## Rework rounds/,/^## Owner time/p' items/FT-001/metrics.md | cut -c1-420"
+printf '\n--- every Transition/Statement/Rationale line that names an LB ID in either journal (context for the literal count) ---\n'
+bsh "grep -nE '^\\| (Transition|Statement) \\|.*LB-[0-9]+' items/FT-001/journal.md items/BG-001/journal.md | cut -c1-330"
+
+sec "S8 DW-01-8: commands of SC-F-14, SC-N-01, SC-N-02; the check suite under sh"
+bsh "git diff --stat a426821 feat/FT-001-m0-paper-prototype -- docs/workflows docs/agents"
+bsh "git diff --stat a426821 HEAD -- docs/workflows docs/agents"
+bsh "git diff --stat 640cc26 HEAD -- docs checks PROJECT-CONTEXT.md items/BG-001"
+bsh "grep -rnE -e '-----BEGIN [A-Z ]*PRIVATE KEY' -e 'AKIA[0-9A-Z]{16}' -e 'gh[pousr]_[A-Za-z0-9]{36,}' -e 'xox[abprs]-[A-Za-z0-9-]{10,}' -e 'sk-[A-Za-z0-9]{20,}' -e '[a-z]+://[^/ :@]+:[^/ @]+@' items PROJECT-CONTEXT.md"
+bsh "grep -rnEi '[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}' items PROJECT-CONTEXT.md"
+bsh 'for c in checks/*.sh; do sh "$c" || exit 1; done'
+bsh 'ls checks/*.sh | wc -l'
+
+sec "S9 DW-01-9: files of the change set"
+bsh 'echo "fork point of the change line: $(git rev-parse --short 5d9cfe7^)"; echo "git merge-base HEAD feat/FT-001-m0-paper-prototype = $(git merge-base HEAD feat/FT-001-m0-paper-prototype | cut -c1-7) (the integration line head, after the update merge bf6a817)"'
+bsh 'echo "--- base = merge-base with the integration line"; git diff --name-only $(git merge-base HEAD feat/FT-001-m0-paper-prototype) HEAD'
+bsh 'echo "--- base = fork point 640cc26 (includes what the update merge brought in)"; git diff --name-only 640cc26 HEAD'
+bsh 'echo "--- the change line own commits only: 640cc26 to 4b4dddc, then dd08e26 against bf6a817"; git diff --name-only 640cc26 4b4dddc; echo ..; git diff --name-only bf6a817 dd08e26'
+bsh 'git diff --numstat 640cc26 4b4dddc'
+bsh 'git show --stat --format="%h %s" 5d9cfe7 | tail -3'
+
+sec "S10 SC-F-09 (Verified at INC-01)"
+bsh "test -f items/BG-001/item.md && grep -cE 'type.+bug' items/BG-001/item.md && grep -c 'FT-001' items/BG-001/item.md"
+bsh "git log --diff-filter=A --format='%h %ad %s' --date=short -- items/BG-001/item.md | cut -c1-100"
+bsh "grep -n -A8 '^## D-13' items/FT-001/journal.md | grep -E 'D-13|Date|Kind|Gate' | cut -c1-160"
+bsh "grep -nE 'type|FT-001' items/BG-001/item.md | cut -c1-160"
+
+sec "S11 SC-F-25 and SC-N-04 (constraints on the change set), SC-F-16"
+bsh 'git rev-parse --verify main; git log --reverse --format=%h -- items | head -1; git cat-file -e 1172124^{commit} && echo "1172124 exists"'
+bsh 'git branch --list --contains 1172124 main'
+bsh 'echo "control (must print main):"; git branch --list --contains a426821 main'
+bsh 'git log --merges --oneline -- items/FT-001/journal.md items/BG-001/journal.md'
+for j in FT-001 BG-001; do
+  bsh "git log -p --format= -- items/$j/journal.md | grep -E '^-[^-]' | grep -vE -e '^-. Status' -e '^-. Routed to' -e '^-. Answer'"
+  bsh "echo 'removed lines examined: '\$(git log -p --format= -- items/$j/journal.md | grep -cE '^-[^-]')"
+done
+bsh 'for m in $(git rev-list --merges HEAD); do echo "merge $m ($(git log -1 --format=%s $m | cut -c1-60)), first-parent diff of both journals, removed lines:"; git diff $m^1 $m -- items/FT-001/journal.md items/BG-001/journal.md | grep -E "^-[^-]" | cut -c1-90; done; echo "(end)"'
+bsh 'for m in $(git rev-list --merges HEAD); do git diff $m^1 $m -- items/FT-001/journal.md items/BG-001/journal.md | grep -E "^-[^-]" | grep -vE -e "^-. Status" -e "^-. Routed to" -e "^-. Answer"; done; echo "(none beyond the three field kinds above = no output)"'
+bsh 'git log --format="%h %ad %s" --date=short -- PROJECT-CONTEXT.md | cut -c1-100'
+
+sec "S12 Where-column corrections and new entries against their sources (CW-5 Known issues (7))"
+bsh "git diff 640cc26 HEAD -- items/FT-001/friction-log.md | grep -E '^[-+]\\| .F-' | awk -F'|' '{print substr(\$0,1,1), \$2, \$3}' | cut -c1-200"
+bsh "grep -c 'AG-COMMON-804' items/FT-001/friction-log.md; grep -n '(item (9)\\|^| .F-101' items/FT-001/friction-log.md | cut -c1-120"
+
+sec "S13 elapsed-time table: cited commits exist with the stated times; cited journal headings exist"
+bsh 'for c in 1172124 4f49c13 855b63e 640cc26 fcd594d d61e03d ddda4e1 dfce193 dfe5d4d f9b14d2 950cb2a 837eb52; do git log -1 --format="$c %ad" --date=format:"%Y-%m-%d %H:%M" $c; done'
+run python3 -I "$T/qa10_elapsed.py" "$W"
+
+sec "S14 negative checks (AG-QA-005): the searches can fail (copies in the temporary directory, never the repository)"
+X="$T/mut"; rm -rf "$X"; mkdir -p "$X/items/FT-001" "$X/items/BG-001"
+cp items/FT-001/journal.md items/FT-001/friction-log.md items/FT-001/metrics.md "$X/items/FT-001/"; cp items/BG-001/journal.md "$X/items/BG-001/"
+bsh "cd $X && grep -v '^| \`F-130\`' items/FT-001/friction-log.md > f.tmp && mv f.tmp items/FT-001/friction-log.md && python3 -I $L sc08 $X | tail -3"
+cp "$W/items/FT-001/friction-log.md" "$X/items/FT-001/friction-log.md"
+bsh "cd $X && sed -i.bak '/^| \`F-63\`/s/, \`AG-COMMON-804\`//' items/FT-001/friction-log.md && python3 -I $L sc06 $X | grep -E 'missing from Where' "
+cp "$W/items/FT-001/friction-log.md" "$X/items/FT-001/friction-log.md"
+bsh "cd $X && sed -i.bak '/^| \`F-61\`/s/A pipe character/A | character/' items/FT-001/friction-log.md && awk -F'\\|' '/^\\| .F-/{if(NF-2!=6) print \$2}' items/FT-001/friction-log.md"
+cp "$W/items/FT-001/friction-log.md" "$X/items/FT-001/friction-log.md"
+bsh "cd $X && sed -i.bak '/^| \`QA-4\`/s/\`harness\` (\`F-71\`/(\`F-71\`/' items/FT-001/metrics.md && python3 -I $M $X | grep -E 'without item'"
+bsh "cd $X && sed -i.bak '/^| \`PM-5\`/s/\`harness\` (\`F-101\`: wording-only amendment needs a QA round and a second gate)/—/' items/FT-001/metrics.md && python3 -I $L sc26 $X | grep -E 'FAIL|failures'"
+rm -rf "$X"
+
+sec "S15 regression: criteria already met"
+printf 'No criterion of ART-TRACE is met before this review (all pending or withdrawn), so no earlier scenario is re-run (AG-QA-006).\nAdjacent areas (items/FT-001 records): SC-F-14, SC-N-01, SC-N-02, SC-F-25, SC-N-04 were run above (S8, S11); BG-001 and docs untouched (S8 third command).\n'
+bsh "git status --short | wc -l"

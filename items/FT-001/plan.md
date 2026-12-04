@@ -67,7 +67,7 @@ BG-001: FW-REL ──> closure ──> Done ┘ (P-1)
 
 | Increment | Status | Claim | Change line | `ART-CHANGE` | Review round | Last change |
 |---|---|---|---|---|---|---|
-| `INC-01` | `planned` | — | — (`feat/FT-001-inc-01` when created) | — | 0 | 2026-12-04 |
+| `INC-01` | `in-review` (harness, 2026-12-04, from the CW-5 exit Handoff) | claim of CW-5 released | `feat/FT-001-inc-01`, created by the harness from `640cc26` | [change-INC-01.md](change-INC-01.md), [test-INC-01.md](test-INC-01.md) | 0 | 2026-12-04 |
 | `INC-02` | `planned` | — | — (`feat/FT-001-inc-02` when created) | — | 0 | 2026-12-04 |
 
 ## 4. Cross-item preconditions and owner-decision timings
