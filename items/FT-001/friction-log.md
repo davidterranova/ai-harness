@@ -120,6 +120,10 @@ Working notes of the paper prototype, kept by the owner acting as the harness. N
 | `F-114` | `FW-REL-003`, `FW-REL` activity 4 (QA-7) | No rule says on which revision and line a post-release check runs when the item's records live on the integration line | not known: none yet (`Q-08` objection `OB-2`) | `ART-RFC` rollout names the revision of each check | `harness` |
 | `F-115` | `D-AMEND-SCOPE`, `LB-07`; `AG-QA-001` (harness, QA-7) | A defect of an approved criterion found by QA during a consultation has no route of its own: `LB-07` is the Architect's, so the harness put QA-7's finding to the owner directly, with no Request written by a role (`D-10`) | One harness touchpoint | Let any role propose `D-AMEND-SCOPE` with a Request when it finds an unmeetable approved criterion | `harness` |
 | `F-116` | `AG-PM-103` (PM-6) | Unclear whether the prose and the coverage table of `ART-CRITERIA` fall under the rule that a change needs a Decision; PM-6 left a sentence it knows is wrong (§4 row `SCN-01`) for a later amendment | One deferred `D-AMEND-SCOPE` | Limit the Decision requirement to the criteria rows; prose and coverage follow them | `harness` |
+| `F-117` | §2.15 Amendment (QA-8) | No rule for a second version of an `ART-ACCEPT` that was never submitted to `G-RELEASE` (version 1 said `do-not-release`) | not known: part of the QA-8 session | The amendment rule covers any new version, submitted or not | `harness` |
+| `F-118` | `FW-REL-005`, `BW-REL-003` (QA-8) | One follow-up item per known limitation and per prevention action, with no way to bundle or decline them: a one-line fix produced four proposed items | One more owner choice at `G-RELEASE` | Allow bundling per component and "none, carried to <item>" with a reason | `harness` |
+| `F-119` | `FW-REL-001`, `BW-VER-001`; `ART-DIAGNOSIS` Verification plan (QA-8) | The Verification plan names `main` as the trunk, but in this run the trunk is the `FT-001` branch (`F-86`) | not known: none yet | As `F-86` | `environment` |
+| `F-120` | `FW-HUM-006` (QA-8) | The trunk moves while a gate Request waits (the run commits records on it), so the RC no longer contains the trunk head at approval; `FW-REL` activity 1 must update it | One conflict-free update at release | As `F-88`: records off the project's lines | `harness` |
 
 ## Recurrences
 
@@ -146,3 +150,5 @@ Recurrences seen by QA-6: `F-88` (records commits move the head past the RC, `FW
 Recurrences seen by QA-7: `F-94` (`SC-F-15`, see `F-112`), `F-98` (records committed after the RC void `ART-ACCEPT`, `Q-08` objection `OB-5`), `F-15`/`F-49` (uncommitted work).
 
 Recurrences seen by PM-6: `F-46`/`F-112` (no rule for recording a Verifiability confirmation when QA wrote the wording, applied by `D-11`), `F-101` (three gate rounds for wording fixes), `F-105` (a scenario covered only by `withdrawn` rows), `F-74` (the Request names a revision that exists only once the harness commits).
+
+Recurrences seen by QA-8: `F-88`/`F-98` (third time: the records commit moves the head after the RC is named; the harness checked the system files stay identical), `F-111` (PM, Doc writer and Architect checks with no session in a class S bug).
