@@ -919,3 +919,34 @@ Exit criteria: not applicable (consultation, not a phase exit; `AG-COMMON-412`: 
 Self-verification (`AG-COMMON-601` to `AG-COMMON-604`), by command and script in this session on the files as stored: `git diff -U0` shows in [criteria.md](criteria.md) only the Verifiability cell of `SC-F-07`, `SC-F-21` and `SC-N-04` (cell counts kept), and in this journal only appended text plus the `Status` and `Answer` rows of `Q-08` and `Q-10` (the only removed lines; the command of `SC-N-04` on that working diff prints nothing); no `pending QA` is left in a row of [criteria.md](criteria.md); the commands of `SC-N-01` and `SC-N-02` print nothing (exit status 1); the 50 item IDs and the 32 rule IDs cited in the text I added each exist in the item files or in `docs/` (script); every table row I added has the cell count of its table. Not verified: see Known issues.
 
 ---
+
+## D-10: `D-AMEND-SCOPE`: `SC-F-15` measured at the date of `ART-ACCEPT`
+
+| Field | Value |
+|---|---|
+| `id` | `D-10` |
+| Date | 2026-12-04 |
+| Decided by | David Terranova (human owner), in the Claude Code conversation: "I follow your recommendations", after being shown the harness's recommendation (option 1) on the finding of QA-7 |
+| Kind | `D-AMEND-SCOPE` |
+| Request | None written by a role: the finding is in QA-7's answer to `Q-10` ("Answer (continued) to `Q-10`", row `SC-F-15`), and the harness put it to the owner with the BG-001 `RQ-02` batch (`F-115`) |
+| Statement | In `SC-F-15` of `ART-CRITERIA` version 3, "at Done" is replaced by **"at the date of `ART-ACCEPT`"**, the wording QA-7 proposed. No other change |
+| Rationale | As worded, `SC-F-15` can never be `met` at acceptance (`FW-REV-ACCEPT-003`): `FT-001` is not Done when QA checks it (`F-112`, same class as `F-94`). `ART-RFC` §7.1 already reads it "as of the release candidate" |
+| Transition | `FW-REF-CRITERIA` stays re-entered: the Product manager writes `ART-CRITERIA` version 4, exits the sub-phase and requests `G-SCOPE` (`FW-REF-103`) |
+| Artifacts and versions affected | `ART-CRITERIA` version 3 → 4 (row `SC-F-15`) |
+| Related | `D-09`, `D-11`; `Q-10`; `F-112` |
+
+---
+
+## D-11: QA-7's proposed wording of `SC-F-15` counts as its Verifiability confirmation
+
+| Field | Value |
+|---|---|
+| `id` | `D-11` |
+| Date | 2026-12-04 |
+| Decided by | David Terranova (human owner), in the same answer as `D-10` |
+| Kind | `deviation` |
+| Statement | The Verifiability of `SC-F-15` as reworded by `D-10` is recorded as **`confirmed 2026-12-04 (QA-7; wording proposed by QA under `AG-QA-001` in the answer to `Q-10`)`**. No new QA consultation is held for this row. The Product manager copies this into the Verifiability field of version 4 (a cell QA normally writes, `FW-ART-004`), citing this Decision |
+| Rationale | QA-7 wrote the wording while applying `AG-QA-001` to the row, with its procedure ("Answer (continued) to `Q-10`"); a separate session to confirm QA's own text would cost about 250k tokens and add no independent check (`F-101`) |
+| Related | `D-10`; `AG-QA-001`, `FW-ART-004`, `FW-REF-CRITERIA-004` |
+
+---
