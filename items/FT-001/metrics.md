@@ -24,6 +24,7 @@ Written by `INC-01` from the shared contract `C-3` of the RFC of `FT-001`; follo
 | `PM-3` | Product manager | `FT-001` `FW-REF-CRITERIA` resumed after `Q-04` | `standard` (`sonnet`) | 275,113 | 46 | 9 min 8 s | `interruption` (waiting on QA, `Q-07`) | `harness` (`F-46`: no re-confirmation loop; a second QA round is needed) |
 | `QA-4` | QA | `FT-001` `FW-REF-CRITERIA` consultation (`Q-07`, re-confirmation of 12 rows) | `standard` (`sonnet`) | 207,273 | 23 | 6 min 37 s | answered: 12 confirmed, 0 objected | `harness` (`F-71`: the text triggers of `SC-F-06` and `SC-F-08` fire on `Q-07` itself, so those records do not pass as they stand; no stop, no objection) |
 | `PM-4` | Product manager | `FT-001` `FW-REF-CRITERIA` exit, `G-SCOPE` Request | `standard` (`sonnet`), **focused brief** (reading list given by the harness) | 128,936 | 16 | 1 min 44 s | `exit`; `RQ-03` | — |
+| `CW-6` | Code writer | `FT-001` `FW-PROG-IMPL` on `INC-02` (change log as proposed, `Q-12`, `Q-13`) | `standard` (`sonnet`), focused brief, worktree outside iCloud | 367,853 | 66 | 15 min 29 s | `interruption` (waiting on `Q-12`) | `harness` (`F-126`: no route sends the owner's own choices to the owner from inside an increment; the plan schedules them as `P-2` and `P-3`) |
 | `QA-11` | QA | `FT-001` `FW-REV-QA` round 2 on `INC-01` (`DW-01-7`, `DW-01-9` re-run under `D-14`, `D-15`; correction of QA-10's counts) | `standard` (`sonnet`), focused brief, worktree | 263,620 | 49 | 9 min 40 s | `exit` (`pass`) | — |
 | `QA-10` | QA | `FT-001` `FW-REV-QA` round 1 on `INC-01` | `standard` (`sonnet`), focused brief, worktree | 368,405 | 63 | 14 min 32 s | `changes-requested` (2 majors: `DW-01-9`, `DW-01-7`); `Q-11` | `item` (the wording of `DW-01-9`) and `harness` (`SC-F-17` counted text, `F-144`, `F-145`) |
 | `SA-2` | Security analyst | `FT-001` `FW-REV-SEC` round 1 on `INC-01` (triage only: no surface touched) | `deep` (`opus`), focused brief, worktree | 210,015 | 35 | 4 min 49 s | `exit` (`pass`, 1 note) | — |
@@ -63,6 +64,7 @@ Spec reading by `PM-1`: about 1,700 lines (45k to 50k tokens) before working (`F
 | 2026-12-04 | `FT-001` `RQ-06` (`G-PLAN`), owner time | `D-13`; 0.5 h on 2026-12-04 | Same conversation |
 | 2026-12-04 | `INC-01` review round 1 findings (`F-QA-01`, `Q-11`) | `D-14`, `D-15` | Same conversation |
 | 2026-12-04 | `G-INTEGRATE` for `INC-01` (Request put by the harness) | `D-16` | Same conversation |
+| 2026-12-04 | `FT-001` `Q-12` (adoption), `Q-13` (verdict) (one batch) | `D-17`; `D-18` (`go with changes`, `CL-44` added) | Same conversation |
 
 ## Rework rounds (manual run)
 
