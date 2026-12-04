@@ -119,6 +119,7 @@ Working notes of the paper prototype, kept by the owner acting as the harness. N
 | `F-113` | `FW-REV-ACCEPT` entry criteria, `FW-REF-PLAN` (QA-7) | Nothing orders one item's acceptance after another item's Done, yet `SC-F-10` and `SC-F-21` need `BG-001` Done | not known: none yet; the plan must state it | `ART-PLAN` records cross-item preconditions of acceptance; the entry criteria of `FW-REV-ACCEPT` require them | `harness` |
 | `F-114` | `FW-REL-003`, `FW-REL` activity 4 (QA-7) | No rule says on which revision and line a post-release check runs when the item's records live on the integration line | not known: none yet (`Q-08` objection `OB-2`) | `ART-RFC` rollout names the revision of each check | `harness` |
 | `F-115` | `D-AMEND-SCOPE`, `LB-07`; `AG-QA-001` (harness, QA-7) | A defect of an approved criterion found by QA during a consultation has no route of its own: `LB-07` is the Architect's, so the harness put QA-7's finding to the owner directly, with no Request written by a role (`D-10`) | One harness touchpoint | Let any role propose `D-AMEND-SCOPE` with a Request when it finds an unmeetable approved criterion | `harness` |
+| `F-116` | `AG-PM-103` (PM-6) | Unclear whether the prose and the coverage table of `ART-CRITERIA` fall under the rule that a change needs a Decision; PM-6 left a sentence it knows is wrong (§4 row `SCN-01`) for a later amendment | One deferred `D-AMEND-SCOPE` | Limit the Decision requirement to the criteria rows; prose and coverage follow them | `harness` |
 
 ## Recurrences
 
@@ -143,3 +144,5 @@ Recurrences seen by PM-5: `F-46` (the PM overwrites QA's Verifiability cell to r
 Recurrences seen by QA-6: `F-88` (records commits move the head past the RC, `FW-REV-ACCEPT-102`), `F-53` ("Verified at" has no writer for class S), `F-86` (the RC carries `FT-001` commits, so it integrates into the run branch, not `main`).
 
 Recurrences seen by QA-7: `F-94` (`SC-F-15`, see `F-112`), `F-98` (records committed after the RC void `ART-ACCEPT`, `Q-08` objection `OB-5`), `F-15`/`F-49` (uncommitted work).
+
+Recurrences seen by PM-6: `F-46`/`F-112` (no rule for recording a Verifiability confirmation when QA wrote the wording, applied by `D-11`), `F-101` (three gate rounds for wording fixes), `F-105` (a scenario covered only by `withdrawn` rows), `F-74` (the Request names a revision that exists only once the harness commits).
