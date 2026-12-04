@@ -115,6 +115,9 @@ Working notes of the paper prototype, kept by the owner acting as the harness. N
 | `F-109` | `AG-QA-202`; Project Context (QA-6) | No environment is designated for QA's runs; QA used scratch copies outside the repository | none | Project Context entry "Environments" (listed as not provided) | `environment` |
 | `F-110` | `AG-QA-002` vs `FW-REV-QA` inputs (QA-6) | The role file's list of inputs and the sub-phase's inputs differ; QA read both | not known: part of the QA-6 session | One list, in the workflow | `harness` |
 | `F-111` | `FW-REV-ACCEPT-008`, §2.15 (QA-6) | Acceptance needs the Product manager's confirmation of scope conformance and the Doc writer's checks; a class S bug has neither role in its flow, so QA compiled them and asks the owner to stand in | One more point in `RQ-02` | Name the roles per class; for class S bugs, QA confirms scope conformance against `ART-DIAGNOSIS` | `harness` |
+| `F-112` | `AG-QA-001`, `FW-REF-CRITERIA-004` (QA-7) | The verifiability procedure asks for method, environment, steps and deciding observation, but not for the earliest phase the observation can be made. `SC-F-15` (owner time "at Done") passed `Q-04` and `Q-07` and can never be `met` at acceptance; QA-7 found it only because the harness's brief asked "when can this be true?". Same class as `F-94` | One more scope amendment needed (third rework of `ART-CRITERIA`) | Add to `AG-QA-001` the earliest phase with evidence and the "Verified at" value it implies | `harness` |
+| `F-113` | `FW-REV-ACCEPT` entry criteria, `FW-REF-PLAN` (QA-7) | Nothing orders one item's acceptance after another item's Done, yet `SC-F-10` and `SC-F-21` need `BG-001` Done | not known: none yet; the plan must state it | `ART-PLAN` records cross-item preconditions of acceptance; the entry criteria of `FW-REV-ACCEPT` require them | `harness` |
+| `F-114` | `FW-REL-003`, `FW-REL` activity 4 (QA-7) | No rule says on which revision and line a post-release check runs when the item's records live on the integration line | not known: none yet (`Q-08` objection `OB-2`) | `ART-RFC` rollout names the revision of each check | `harness` |
 
 ## Recurrences
 
@@ -137,3 +140,5 @@ Recurrences seen by AR-1: `F-86` (no rule says where a class S change line start
 Recurrences seen by PM-5: `F-46` (the PM overwrites QA's Verifiability cell to reset it), `F-101` (two sessions and a second gate for a wording fix), `F-102` (the `RQ-04`/`Q-04` substring trap, avoided by whole-token wording), `F-15`/`F-49` ("nothing uncommitted" cannot hold when agents do not commit).
 
 Recurrences seen by QA-6: `F-88` (records commits move the head past the RC, `FW-REV-ACCEPT-102`), `F-53` ("Verified at" has no writer for class S), `F-86` (the RC carries `FT-001` commits, so it integrates into the run branch, not `main`).
+
+Recurrences seen by QA-7: `F-94` (`SC-F-15`, see `F-112`), `F-98` (records committed after the RC void `ART-ACCEPT`, `Q-08` objection `OB-5`), `F-15`/`F-49` (uncommitted work).
