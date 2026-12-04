@@ -68,7 +68,7 @@ BG-001: FW-REL ──> closure ──> Done ┘ (P-1)
 | Increment | Status | Claim | Change line | `ART-CHANGE` | Review round | Last change |
 |---|---|---|---|---|---|---|
 | `INC-01` | `integrated` (`D-16`, 2026-12-04: merged into the integration line at `8677731`, reviewed revision `dd08e26`) | claim of CW-5 released | `feat/FT-001-inc-01`, created by the harness from `640cc26` | [change-INC-01.md](change-INC-01.md), [test-INC-01.md](test-INC-01.md) | 0 | 2026-12-04 |
-| `INC-02` | `in-review` (set by the Code writer at exit, `FW-PROG-TEST-008`; head revision to be recorded by the harness) | claim of CW-7 released by its exit Handoff (CW-6 released by its `interruption` Handoff) | `feat/FT-001-inc-02`, created by the harness from `f59315d` | [change-INC-02.md](change-INC-02.md), [test-INC-02.md](test-INC-02.md) | 0 | 2026-12-04 |
+| `INC-02` | `in-review` (set by the Code writer at exit, `FW-PROG-TEST-008`; head revision to be recorded by the harness); round 2 rework by CW-8 | claim of CW-8 (round 2 rework), released by its exit Handoff (CW-7 released by its exit Handoff, CW-6 by its `interruption` Handoff) | `feat/FT-001-inc-02`, created by the harness from `f59315d` | [change-INC-02.md](change-INC-02.md), [test-INC-02.md](test-INC-02.md) | 0 | 2026-12-04 |
 
 ## 4. Cross-item preconditions and owner-decision timings
 
