@@ -1358,3 +1358,19 @@ Exit criteria of `FW-REV-QA`, checked on the artifacts as stored (a criterion wi
 | `FW-REV-QA-005` | met: Evidence and Status of `SC-F-17` and Evidence of `SC-F-09` updated; the other rows verified at `acceptance` keep their round-1 Evidence (same files), Status `pending` | [trace.md](trace.md) |
 
 Self-verification (`AG-COMMON-601` to `AG-COMMON-604`): the review, the evidence file, the two changed rows of `trace.md` and the two Status cells of the round-1 report were re-read as stored; every command cited was run in this session and its output read (counts and not only exit statuses: 5 entries naming an `LB` ID, 5 rework rows, 5 files listed, 17 changed `trace.md` rows, 134 friction rows, 31 `trace.md` rows: 17 with Evidence written, of which `SC-F-09` and 16 others, 12 `pending` without, 2 `withdrawn`); the IDs cited were checked to exist by `grep`; the changed `trace.md` differs from the merge base only in the Evidence and Status columns. Independence: QA-11 authored no part of the change set; `SC-F-09` was set `met` by QA-10 and only its evidence was extended (`FW-TRC-005`), no other row is `met`.
+
+## D-16: `G-INTEGRATE` approve, `INC-01`
+
+| Field | Value |
+|---|---|
+| `id` | `D-16` |
+| Date | 2026-12-04 |
+| Decided by | David Terranova (human owner), in the Claude Code conversation: "agree with your recommandations, keep moving forward" |
+| Kind | `gate` (`G-INTEGRATE`, policy `human`, `D-13`), with a `deviation`: the Request was put to the owner by the harness, quoting the Assessment sections of the three reports, instead of a Request written by the Code writer (`FW-HUM` table, `G-INTEGRATE` row); it saved one session |
+| Gate | `G-INTEGRATE` for `INC-01`, outcome `approve` |
+| Statement | Integrate `INC-01`, reviewed revision **`dd08e26`** of `feat/FT-001-inc-01`, into the integration line `feat/FT-001-m0-paper-prototype`, on the three `pass` reports: code round 1 (CR-2), security round 1 (SA-2), QA round 2 (QA-11, after QA-10's round 1 and `D-14`, `D-15`). The change line is first brought up to date with the integration line (conflict-free, `FW-REV-002`), then merged; the check suite runs on the result. Open notes (`F-CODE-01`..`06`, `F-SEC-01`, `F-QA-03`..`06`) are carried to acceptance |
+| Rationale | Owner's answer, following the harness's recommendation: every review passed, the open findings are notes, the risk is low and revertible |
+| Related | `D-13`, `D-14`, `D-15`; `Q-11` |
+
+---
+
