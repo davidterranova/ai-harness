@@ -4,7 +4,7 @@
 |---|---|
 | **Artifact** | `ART-PLAN` (feature-workflow §2.10) |
 | **Item** | `FT-001` |
-| **Version** | 1 |
+| **Version** | 1.1 (`D-14`, see §7) |
 | **Status** | `ready` (AR-2, 2026-12-04); baselined at `G-PLAN` |
 | **Author** | Architect, manual-run session AR-2. The status table rows are the Code writer's once `FW-PROG` starts; the role that integrates an increment sets `integrated` |
 | **Date** | 2026-12-04 |
