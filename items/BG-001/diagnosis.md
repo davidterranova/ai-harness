@@ -89,9 +89,9 @@ All criteria are `must`. Source of each: `ART-BUG` Expected behaviour (the readi
 
 | `id` | Increments and Verified at (Architect; `INC-01` for class S) | Tests (Code writer) | Evidence (QA) | Status (QA) |
 |---|---|---|---|---|
-| `SC-F-01` | pending (not set) | pending | none yet. The defect side is captured in [evidence/repro-attempts.txt](evidence/repro-attempts.txt); no fixed build exists | `pending` |
-| `SC-F-02` | pending | pending | none yet | `pending` |
-| `SC-F-03` | pending | pending | none yet | `pending` |
+| `SC-F-01` | pending (not set) | `checks/prd-evaluation-set.sh`, checks (i) and (iii): they cover checklist items (i) and (iii) of the pass condition; items (ii) and (iv) are `inspection` (no test, [test-INC-01.md](test-INC-01.md) Behaviours not automatically testable) | none yet. The defect side is captured in [evidence/repro-attempts.txt](evidence/repro-attempts.txt); no fixed build exists | `pending` |
+| `SC-F-02` | pending | `checks/prd-evaluation-set.sh`, run on `a426821` (exit 1, first line `FAIL (i)`) and on the head (exit 0); part of the check suite through the Project Context entry; both runs in [test-INC-01.md](test-INC-01.md) and [evidence/inc-01-regression-test.txt](evidence/inc-01-regression-test.txt) | none yet | `pending` |
+| `SC-F-03` | pending | `checks/prd-evaluation-set.sh`, check (i), which reads the Requirement cell of the `PRD-LRN-03` row, the one location in scope; that the cell differs from `a426821` is `inspection` ([test-INC-01.md](test-INC-01.md)) | none yet | `pending` |
 
 ---
 
@@ -231,7 +231,7 @@ The `M0` row is not touched. The change is a mechanical documentation change of 
 
 | Increment | Status | Claim | Change line | `ART-CHANGE` | Review round | Last change |
 |---|---|---|---|---|---|---|
-| `INC-01` | `in-progress` | Code writer, manual-run session CW-3 (`standard` tier), claimed 2026-12-04 | `fix/BG-001-inc-01` (worktree `.worktrees/BG-001-inc-01`, created by the harness from `dfce193` on `feat/FT-001-m0-paper-prototype`, which plays the trunk in this manual run) | none | 0 | 2026-12-04 |
+| `INC-01` | `in-review` | none: claim of Code writer CW-3 (`standard` tier, claimed 2026-12-04) released by the Handoff `BW-PROG` exit of 2026-12-04 (`FW-RES-007`) | `fix/BG-001-inc-01` (worktree `.worktrees/BG-001-inc-01`, created by the harness from `dfce193` on `feat/FT-001-m0-paper-prototype`, which plays the trunk in this manual run; uncommitted when handed over, head revision not yet known) | [change-INC-01.md](change-INC-01.md), with [test-INC-01.md](test-INC-01.md) | 0 | 2026-12-04 |
 
 ---
 

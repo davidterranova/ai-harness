@@ -238,7 +238,7 @@ Each requirement cites what it implements. "Spec" IDs are in the specifications;
 |---|---|---|
 | `PRD-LRN-01` | Lessons are journal entries; the retro job groups them by pattern weekly and, for a pattern seen on two items, opens a pull request on this repository (agent definitions) or on the project repository (project rules) | `BC-LRN-002`, `BC-LRN-003`, `HI-08` |
 | `PRD-LRN-02` | A rule-change pull request cannot be merged without the replay result of the evaluation set attached; the owner approves it | `BC-LRN-004`, `BC-VER-004`, `HI-07` |
-| `PRD-LRN-03` | The evaluation set starts with the two pilot items of M5 (as reference items with their recorded outcomes) and grows by one item per type and class as they are completed | `HI-07`, `HI-11` |
+| `PRD-LRN-03` | The evaluation set starts with the two items of `M0`, `FT-001` and `BG-001` (as reference items with their recorded outcomes), then receives the two pilot items of `M5`, and grows by one item per type and class as they are completed | `HI-07`, `HI-11` |
 | `PRD-LRN-04` | Each release of the harness is a git tag; an item in flight moves to a new version only at a gate, and the gate message states the change | `BC-VER-001`, `BC-VER-002`, `HI-06` |
 
 ### 4.11 Setup (`SET`)
