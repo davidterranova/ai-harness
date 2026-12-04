@@ -12,6 +12,8 @@ Recorded by the owner acting as the harness (`BC-VER-003`, `PRD-STO-05`). Cost i
 | `PM-3` | Product manager | `FW-REF-CRITERIA` resumed after `Q-04` | `standard` (`sonnet`) | 275,113 | 46 | 9 min 8 s | `interruption` (waiting on QA, `Q-07`) | `harness` (`F-46`: no re-confirmation loop; a second QA round is needed) |
 | `QA-4` | QA | `FW-REF-CRITERIA` consultation (`Q-07`, re-confirmation of 12 rows) | `standard` (`sonnet`) | 207,273 | 23 | 6 min 37 s | answered: 12 confirmed, 0 objected | — |
 | `PM-4` | Product manager | `FW-REF-CRITERIA` exit, `G-SCOPE` Request | `standard` (`sonnet`), **focused brief** (reading list given by the harness) | 128,936 | 16 | 1 min 44 s | `exit`; `RQ-03` | — |
+| `QA-8` | QA | `BG-001` `FW-REV-ACCEPT` (version 2 on RC `2d6176e`), `G-RELEASE` Request | `standard` (`sonnet`), focused brief, worktree | 271,125 | 48 | 6 min 50 s | `exit`; `RQ-03` (`BG-001`) | — |
+| `PM-6` | Product manager | `FT-001` `FW-REF-CRITERIA` (v4, exit), second `G-SCOPE` Request | `standard` (`sonnet`), focused brief | 181,001 | 29 | 4 min 8 s | `exit`; `RQ-05` | — |
 | `QA-7` | QA | `FT-001` consultation: `Q-10` (re-confirm 3 criteria of v3), `Q-08` (RFC test strategy) | `standard` (`sonnet`), focused brief with a "when can this be true?" check | 246,571 | 45 | 9 min 7 s | `answered` (`Q-10` confirmed; `Q-08` 5 objections) | `harness` (`F-112`: found one more `must`, `SC-F-15`, observable only at Done) |
 | `QA-6` | QA | `BG-001` `FW-REV-QA` and `FW-REV-ACCEPT` (class S, merged) on RC `311a2cb` | `standard` (`sonnet`), focused brief, worktree | 294,102 | 51 | 11 min 16 s | QA `pass`; acceptance `do-not-release` on `FW-REV-ACCEPT-005`; `RQ-02` | `harness` (`F-107`: open notes block acceptance) |
 | `PM-5` | Product manager | `FT-001` `FW-REF-CRITERIA` re-entry by `LB-07` (`ART-CRITERIA` v3) | `standard` (`sonnet`), focused brief | 186,787 | 33 | 4 min 35 s | `interruption` (waiting on QA, `Q-10`) | `harness` (`F-101`: wording-only amendment needs a QA round and a second gate) |
@@ -37,6 +39,7 @@ Spec reading by `PM-1`: about 1,700 lines (45k to 50k tokens) before working (`F
 | 2026-12-04 | `G-SCOPE` (`RQ-03`), `BG-001` `Q-01`, `BG-001` tier deviation (`F-63`), owner time (one batch) | `D-08`; `BG-001` `D-03`, `D-04`; owner time not given | Next day (asked 2026-12-03, answered 2026-12-04) |
 | 2026-12-04 | `RQ-04` (`D-AMEND-SCOPE`), owner time | `D-09`; owner time 1.5 h on 2026-12-03 | Same conversation |
 | 2026-12-04 | `BG-001` `RQ-02` (findings, readings), `FT-001` `SC-F-15` amendment (one batch) | `BG-001` `D-05`; `FT-001` `D-10`, `D-11` | Same conversation |
+| 2026-12-04 | `FT-001` `RQ-05` (second `G-SCOPE`), `BG-001` `RQ-03` (`G-RELEASE`, with `D-TRUNK` and `D-CLEANUP` folded) (one batch) | `FT-001` `D-12`; `BG-001` `D-06` | Same conversation |
 
 ## Rework rounds (manual run)
 
