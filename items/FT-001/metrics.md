@@ -12,6 +12,7 @@ Recorded by the owner acting as the harness (`BC-VER-003`, `PRD-STO-05`). Cost i
 | `PM-3` | Product manager | `FW-REF-CRITERIA` resumed after `Q-04` | `standard` (`sonnet`) | 275,113 | 46 | 9 min 8 s | `interruption` (waiting on QA, `Q-07`) | `harness` (`F-46`: no re-confirmation loop; a second QA round is needed) |
 | `QA-4` | QA | `FW-REF-CRITERIA` consultation (`Q-07`, re-confirmation of 12 rows) | `standard` (`sonnet`) | 207,273 | 23 | 6 min 37 s | answered: 12 confirmed, 0 objected | — |
 | `PM-4` | Product manager | `FW-REF-CRITERIA` exit, `G-SCOPE` Request | `standard` (`sonnet`), **focused brief** (reading list given by the harness) | 128,936 | 16 | 1 min 44 s | `exit`; `RQ-03` | — |
+| `AR-2` | Architect | `FT-001` `FW-REF-TECH` resumed (RFC v2) and exit, `FW-REF-PLAN` (plan, trace) and exit, `G-PLAN` Request | `deep` (`opus`), focused brief with item digest | 343,927 | 61 | 13 min 35 s | `exit` (both); `RQ-06` | — |
 | `QA-9` | QA | `BG-001` `BW-REL-VERIFY` on the run trunk (`a7d12f3`, `950cb2a`) | `standard` (`sonnet`), focused brief | 181,604 | 27 | 3 min 46 s | `exit` | — |
 | `QA-8` | QA | `BG-001` `FW-REV-ACCEPT` (version 2 on RC `2d6176e`), `G-RELEASE` Request | `standard` (`sonnet`), focused brief, worktree | 271,125 | 48 | 6 min 50 s | `exit`; `RQ-03` (`BG-001`) | — |
 | `PM-6` | Product manager | `FT-001` `FW-REF-CRITERIA` (v4, exit), second `G-SCOPE` Request | `standard` (`sonnet`), focused brief | 181,001 | 29 | 4 min 8 s | `exit`; `RQ-05` | — |
