@@ -1,0 +1,629 @@
+FT-001 INC-01, ART-REVIEW kind qa, round 2: evidence log (QA-11, standard tier, 2026-12-04)
+Revision under review: dd08e267116aec0ad247cd8435198c226464632e (dd08e26) on feat/FT-001-inc-01, worktree
+/private/tmp/claude-501/-Users-davidterranova-Documents-development-personnal-ai-harness/7fe29aaf-66a8-4cd7-a86f-ff424689d351/scratchpad/wt-FT-001-inc-01
+The line head 8379dec adds only the round-1 review records (R0 shows the file list and the equal blob IDs of every record the checks read).
+Environment: local macOS (Darwin 25.6.0), git version 2.54.0 (Apple Git-157), Python 3.15.2 run as python3 -I (read-only parsing), awk, grep and sh of the system.
+No build exists for this increment (records only; rfc.md 7.1): the object verified is the tree of dd08e26. For the checks that read files, the tree is extracted with git archive into a temporary directory outside both repositories (so that files of other reviewers in the worktree cannot enter a scan); the git commands run in the worktree with explicit revisions.
+The amended texts (plan.md version 1.1, criteria.md version 6) are read from the integration line checkout ab56927 (R1), as the run protocol says.
+The scripts (written from the amended pass conditions, not taken from the evidence of round 1) and the driver are in the appendix. Sections R0 to R6 are cited by review-INC-01-qa-r2.md and trace.md (R2b and R6 were run by hand with the commands shown; the others by the driver of the appendix).
+The temporary directory (scratchpad qa11-tmp: scripts, extracted tree, damaged copies) is removed at the end of the session.
+
+
+########## R0 build under test and delta (AG-QA-003, FW-REV-105)
+
+$ git rev-parse HEAD; git branch --show-current; git status --short | wc -l
+8379dec0bb406b34f6a33b9e6aceaf71b50bea5d
+feat/FT-001-inc-01
+       0
+(exit 0)
+
+$ git rev-parse dd08e26 8379dec; git merge-base --is-ancestor dd08e26 8379dec && echo "dd08e26 is an ancestor of the line head 8379dec"
+dd08e267116aec0ad247cd8435198c226464632e
+8379dec0bb406b34f6a33b9e6aceaf71b50bea5d
+dd08e26 is an ancestor of the line head 8379dec
+(exit 0)
+
+$ git archive dd08e26 | tar -x -C /private/tmp/claude-501/-Users-davidterranova-Documents-development-personnal-ai-harness/7fe29aaf-66a8-4cd7-a86f-ff424689d351/scratchpad/qa11-tmp/dd08e26 2>/dev/null; (cd /private/tmp/claude-501/-Users-davidterranova-Documents-development-personnal-ai-harness/7fe29aaf-66a8-4cd7-a86f-ff424689d351/scratchpad/qa11-tmp/dd08e26 && ls | head -3); echo "tree of dd08e26 extracted for the file-reading checks (outside both repositories)"
+brainstorming.md
+checks
+docs
+tree of dd08e26 extracted for the file-reading checks (outside both repositories)
+(exit 0)
+
+$ git diff --name-status dd08e26 8379dec
+A	items/FT-001/evidence/inc-01-qa-r1.txt
+A	items/FT-001/review-INC-01-code-r1.md
+A	items/FT-001/review-INC-01-qa-r1.md
+A	items/FT-001/review-INC-01-security-r1.md
+M	items/FT-001/trace.md
+(exit 0)
+
+$ for f in items/FT-001/friction-log.md items/FT-001/metrics.md items/FT-001/journal.md items/FT-001/item.md items/FT-001/plan.md items/FT-001/change-INC-01.md items/FT-001/test-INC-01.md items/BG-001/journal.md items/BG-001/item.md PROJECT-CONTEXT.md; do a=$(git rev-parse dd08e26:$f); b=$(git rev-parse 8379dec:$f); [ "$a" = "$b" ] && echo "same blob ${a:0:7} $f" || echo "DIFFERENT $f"; done
+same blob 828d523 items/FT-001/friction-log.md
+same blob 5f6f6cb items/FT-001/metrics.md
+same blob 3d86954 items/FT-001/journal.md
+same blob d50fc7b items/FT-001/item.md
+same blob a83bf85 items/FT-001/plan.md
+same blob 75aab9d items/FT-001/change-INC-01.md
+same blob 19ad88c items/FT-001/test-INC-01.md
+same blob 9b071e2 items/BG-001/journal.md
+same blob 92d2c8e items/BG-001/item.md
+same blob a805016 PROJECT-CONTEXT.md
+(exit 0)
+
+$ git diff --stat dd08e26 8379dec -- docs checks PROJECT-CONTEXT.md items/BG-001 | wc -l
+       0
+(exit 0)
+
+$ git -C /Users/davidterranova/Documents/development/personnal/ai-harness rev-parse --short HEAD; git -C /Users/davidterranova/Documents/development/personnal/ai-harness branch --show-current; git -C /Users/davidterranova/Documents/development/personnal/ai-harness status --short
+ab56927
+feat/FT-001-m0-paper-prototype
+(exit 0)
+
+$ git merge-base dd08e26 feat/FT-001-m0-paper-prototype | cut -c1-7; git rev-parse --short feat/FT-001-m0-paper-prototype
+3ad7ecf
+ab56927
+(exit 0)
+
+
+########## R1 the amended texts read from the integration line checkout (plan.md version 1.1, criteria.md version 6)
+
+$ grep -n '^| \*\*Version\*\*' /Users/davidterranova/Documents/development/personnal/ai-harness/items/FT-001/criteria.md | cut -c1-200; grep -n '^| \*\*Version\*\*' /Users/davidterranova/Documents/development/personnal/ai-harness/items/FT-001/plan.md; grep -n '^| 1.1 ' /Users/davidterranova/Documents/development/personnal/ai-harness/items/FT-001/plan.md | cut -c1-200
+7:| **Version** | 6 (version 5 with the pass condition of `SC-F-17` amended by `D-15`, applied by the harness; no other row changed) |
+7:| **Version** | 1 |
+106:| 1.1 | 2026-12-04 | `D-14` (owner, `deviation`: amended by the owner without an Architect session) | `DW-01-9` and `DW-02-9`: the allowed file list also names the increment's own records on the c
+(exit 0)
+
+$ grep -o '\*\*DW-01-7\*\*[^<]*' /Users/davidterranova/Documents/development/personnal/ai-harness/items/FT-001/plan.md
+**DW-01-7** The count check of `SC-F-17`: 0 differences, 0 unsupported rows (inspection).
+(exit 0)
+
+$ grep -o '\*\*DW-01-9\*\*.*' /Users/davidterranova/Documents/development/personnal/ai-harness/items/FT-001/plan.md | sed 's/ |$//' | cut -c1-1200
+**DW-01-9** `git diff --name-only <base> HEAD` on the change line lists only `items/FT-001/metrics.md`, `items/FT-001/friction-log.md` (and the plan's status row, `FW-PROG-IMPL-001`), plus the increment's own records written on the change line: its `ART-CHANGE` and `ART-TEST` (`change-INC-0n.md`, `test-INC-0n.md`), its `ART-REVIEW` reports (`review-INC-0n-*.md`), the Evidence and Status cells of `items/FT-001/trace.md`, and files under `items/FT-001/evidence/` (amended by `D-14`), where `<base>` is the fork point of the change line (`git merge-base`), not a fixed revision (`F-108`)
+(exit 0)
+
+$ grep '^| `SC-F-17`' /Users/davidterranova/Documents/development/personnal/ai-harness/items/FT-001/criteria.md | awk -F'|' '{print "Pass condition (cell 7): " $7}'
+Pass condition (cell 7):  For each journal and each `LB` ID that the `Transition` field of a Handoff, or the `Statement` or `Transition` field of a Decision, states as a transition made, the number of such entries equals the rounds that the rework table records for that item and `LB` ID. An entry that names an `LB` ID only to say that it does not apply, or that it is proposed and not yet decided, is not counted. Every row of the rework table names an `LB` ID or the word `none`, and cites the Decision ID, or the journal heading of the Handoff, that it counts: 0 differences, 0 unsupported rows 
+(exit 0)
+
+
+########## R2 DW-01-7 under the amended SC-F-17: S7a entries that name an LB ID in a field the criterion reads (full field text), S7b classification and comparison
+
+$ python3 -I /private/tmp/claude-501/-Users-davidterranova-Documents-development-personnal-ai-harness/7fe29aaf-66a8-4cd7-a86f-ff424689d351/scratchpad/qa11-tmp/qa11_sc17.py /private/tmp/claude-501/-Users-davidterranova-Documents-development-personnal-ai-harness/7fe29aaf-66a8-4cd7-a86f-ff424689d351/scratchpad/qa11-tmp/dd08e26 | sed -e '/^context:/d'
+== FT-001 journal: 13 Handoffs, 13 Decisions, 21 other entries
+  LB-07  named in Transition of: Handoff: `FW-REF-TECH` interruption, 2026-12-04
+      FIELD TEXT: None. `LB-07` (`FW-REF-TECH` → `FW-REF-CRITERIA`) is proposed in `RQ-04`; after `G-SCOPE` it is the owner's to decide, and the owner's Decision records it (`FW-GEN-006`)
+  LB-07  named in Transition of: D-09: `D-AMEND-SCOPE`: four criteria amended (`LB-07`)
+      FIELD TEXT: `LB-07` to `FW-REF-CRITERIA`: the Product manager writes `ART-CRITERIA` version 3; QA re-confirms the Verifiability of the reworded rows; `G-SCOPE` is requested again for version 3 (`FW-REF-103`). Then the Architect resumes `FW-REF-TECH` and `FW-REF-PLAN`
+== BG-001 journal: 13 Handoffs, 6 Decisions, 5 other entries
+  LB-12  named in Transition of: Handoff: `FW-REV-CODE` exit (CR-1), 2026-12-04
+      FIELD TEXT: Sub-phase `FW-REV-CODE` exits with verdict **`pass`** for revision `dfe5d4d` ([review-INC-01-code-r1.md](review-INC-01-code-r1.md)). No column move: the item stays In Review until `FW-REV-SEC`, `FW-REV-QA` and the class S acceptance are done. No `LB-12`. **Requested, not applied by CR-1:** the harness derives the labels (`BC-ENF-002`). The claim of CR-1 on `FW-REV-CODE` (not written in `item.md` by CR-1, because the run protocol forbids it; Known issues (4)) is released by this entry (`FW-RES-007`)
+  LB-13  named in Transition of: Handoff: `FW-REV-QA` exit and `FW-REV-ACCEPT` interruption (QA-6), `INC-01`, 2026-12-04
+      FIELD TEXT: None for the column: the item stays **In Review**. No move to Ready for Release (the `FW-RFR` entry criteria `FW-REV-ACCEPT-001` to `-008` are not all met). No `LB`: QA proposes none (see Known issues (1): `LB-13` is the wrong remedy for a status that no code change affects). Requested, not applied by QA-6: the harness derives labels (`BC-ENF-002`): `phase:review-qa` clears (report issued); `phase:acceptance` clears with the release of the claim; `needs:human-approval` stays while `RQ-02` is open; no `rework`, no `waiver`; keep `sev:4`, `complexity:S` (provisional), `assumption:pending` (`PA-2` to `PA-4`)
+  LB-34  named in Transition of: Handoff: `BW-REL-VERIFY` exit (QA-9), 2026-12-04
+      FIELD TEXT: `BW-REL-VERIFY` exit. The column stays **In Release**: `BW-REL` continues with the Code writer's activities 5 to 7 of `FW-REL` (`BW-REL-102`: `ART-CLOSURE` only after this exit). No backward transition: no check failed (`LB-34` does not arise), no `D-ROLLBACK` is requested. **Requested, not applied by QA-9:** the harness derives the labels (`BC-ENF-002`): `phase:verify` clears with the release of the claim; no `needs:*` is set (no decision point is open); keep `sev:4`, `complexity:S`
+
+
+row item=FT-001 round=1 LB=none (re-entry for a rejected  ok_lb_or_none=True cites D=['D-04', 'D-04'] Handoffs=1 missing=[]
+row item=FT-001 round=1 LB=none (objection inside `FW-REF ok_lb_or_none=True cites D=[] Handoffs=1 missing=[]
+row item=FT-001 round=1 LB=LB-07 ok_lb_or_none=True cites D=['D-09'] Handoffs=1 missing=[]
+row item=FT-001 round=1 LB=none (the sub-phase `FW-REF-CR ok_lb_or_none=True cites D=['D-10', 'D-11'] Handoffs=0 missing=[]
+row item=BG-001 round=0 LB=none (no backward transition w ok_lb_or_none=True cites D=[] Handoffs=3 missing=[]
+rework table rounds per (item, LB): {('FT-001', 'none'): 3, ('FT-001', 'LB-07'): 1, ('BG-001', 'none'): 0}
+unsupported rows: 0
+(exit 0)
+
+$ cat /private/tmp/claude-501/-Users-davidterranova-Documents-development-personnal-ai-harness/7fe29aaf-66a8-4cd7-a86f-ff424689d351/scratchpad/qa11-tmp/qa11_class.txt
+# item|LB ID|heading prefix|verdict, read from the field text printed by qa11_sc17.py (S7a)
+FT-001|LB-07|Handoff: `FW-REF-TECH` interruption, 2026-12-04|not-made
+FT-001|LB-07|D-09:|made
+BG-001|LB-12|Handoff: `FW-REV-CODE` exit (CR-1)|not-made
+BG-001|LB-13|Handoff: `FW-REV-QA` exit and `FW-REV-ACCEPT` interruption (QA-6)|not-made
+BG-001|LB-34|Handoff: `BW-REL-VERIFY` exit (QA-9)|not-made
+(exit 0)
+
+$ python3 -I /private/tmp/claude-501/-Users-davidterranova-Documents-development-personnal-ai-harness/7fe29aaf-66a8-4cd7-a86f-ff424689d351/scratchpad/qa11-tmp/qa11_cmp.py /private/tmp/claude-501/-Users-davidterranova-Documents-development-personnal-ai-harness/7fe29aaf-66a8-4cd7-a86f-ff424689d351/scratchpad/qa11-tmp/dd08e26 /private/tmp/claude-501/-Users-davidterranova-Documents-development-personnal-ai-harness/7fe29aaf-66a8-4cd7-a86f-ff424689d351/scratchpad/qa11-tmp/dd08e26 /private/tmp/claude-501/-Users-davidterranova-Documents-development-personnal-ai-harness/7fe29aaf-66a8-4cd7-a86f-ff424689d351/scratchpad/qa11-tmp/qa11_class.txt
+FT-001 LB-07: 1 counted entries, 1 rounds in the rework table -> equal
+differences: 0; classification problems: 0
+(exit 0)
+
+--- S7c sensitivity: the FT-001 journal of the integration line checkout (Q-11, D-14, D-15 and the three round-1 Handoffs included); BG-001 journal and metrics.md of dd08e26
+
+$ cat /private/tmp/claude-501/-Users-davidterranova-Documents-development-personnal-ai-harness/7fe29aaf-66a8-4cd7-a86f-ff424689d351/scratchpad/qa11-tmp/qa11_class_main.txt | tail -1
+FT-001|LB-12|Handoff: `FW-REV-CODE` exit, `INC-01` (CR-2)|not-made
+(exit 0)
+
+$ python3 -I /private/tmp/claude-501/-Users-davidterranova-Documents-development-personnal-ai-harness/7fe29aaf-66a8-4cd7-a86f-ff424689d351/scratchpad/qa11-tmp/qa11_cmp.py /private/tmp/claude-501/-Users-davidterranova-Documents-development-personnal-ai-harness/7fe29aaf-66a8-4cd7-a86f-ff424689d351/scratchpad/qa11-tmp/dd08e26 /Users/davidterranova/Documents/development/personnal/ai-harness /private/tmp/claude-501/-Users-davidterranova-Documents-development-personnal-ai-harness/7fe29aaf-66a8-4cd7-a86f-ff424689d351/scratchpad/qa11-tmp/qa11_class_main.txt
+FT-001 LB-07: 1 counted entries, 1 rounds in the rework table -> equal
+differences: 0; classification problems: 0
+(exit 0)
+
+--- S7d negative checks (AG-QA-005): the check can fail, on damaged copies in the temporary directory
+
+$ cd /private/tmp/claude-501/-Users-davidterranova-Documents-development-personnal-ai-harness/7fe29aaf-66a8-4cd7-a86f-ff424689d351/scratchpad/qa11-tmp/neg1 && sed -i.bak '/^| `FT-001` | `ART-CRITERIA` v2 → v3/s/| 1 | `LB-07` |/| 2 | `LB-07` |/' items/FT-001/metrics.md && diff items/FT-001/metrics.md.bak items/FT-001/metrics.md | cut -c1-110; cd /private/tmp/claude-501/-Users-davidterranova-Documents-development-personnal-ai-harness/7fe29aaf-66a8-4cd7-a86f-ff424689d351/scratchpad/wt-FT-001-inc-01; python3 -I /private/tmp/claude-501/-Users-davidterranova-Documents-development-personnal-ai-harness/7fe29aaf-66a8-4cd7-a86f-ff424689d351/scratchpad/qa11-tmp/qa11_cmp.py /private/tmp/claude-501/-Users-davidterranova-Documents-development-personnal-ai-harness/7fe29aaf-66a8-4cd7-a86f-ff424689d351/scratchpad/qa11-tmp/neg1 /private/tmp/claude-501/-Users-davidterranova-Documents-development-personnal-ai-harness/7fe29aaf-66a8-4cd7-a86f-ff424689d351/scratchpad/qa11-tmp/neg1 /private/tmp/claude-501/-Users-davidterranova-Documents-development-personnal-ai-harness/7fe29aaf-66a8-4cd7-a86f-ff424689d351/scratchpad/qa11-tmp/qa11_class.txt
+66c66
+< | `FT-001` | `ART-CRITERIA` v2 → v3 (5 rows: 3 reworded, 2 withdrawn) | 1 | `LB-07` | `D-09`; Handoff: `FW-R
+---
+> | `FT-001` | `ART-CRITERIA` v2 → v3 (5 rows: 3 reworded, 2 withdrawn) | 2 | `LB-07` | `D-09`; Handoff: `FW-R
+FT-001 LB-07: 1 counted entries, 2 rounds in the rework table -> DIFFERENCE
+differences: 1; classification problems: 0
+(exit 0)
+
+$ cd /private/tmp/claude-501/-Users-davidterranova-Documents-development-personnal-ai-harness/7fe29aaf-66a8-4cd7-a86f-ff424689d351/scratchpad/qa11-tmp/neg2 && sed -i.bak '/^| Transition | `LB-07` to `FW-REF-CRITERIA`/s/`LB-07` to/to/' items/FT-001/journal.md && diff items/FT-001/journal.md.bak items/FT-001/journal.md | cut -c1-110; cd /private/tmp/claude-501/-Users-davidterranova-Documents-development-personnal-ai-harness/7fe29aaf-66a8-4cd7-a86f-ff424689d351/scratchpad/wt-FT-001-inc-01; python3 -I /private/tmp/claude-501/-Users-davidterranova-Documents-development-personnal-ai-harness/7fe29aaf-66a8-4cd7-a86f-ff424689d351/scratchpad/qa11-tmp/qa11_cmp.py /private/tmp/claude-501/-Users-davidterranova-Documents-development-personnal-ai-harness/7fe29aaf-66a8-4cd7-a86f-ff424689d351/scratchpad/qa11-tmp/neg2 /private/tmp/claude-501/-Users-davidterranova-Documents-development-personnal-ai-harness/7fe29aaf-66a8-4cd7-a86f-ff424689d351/scratchpad/qa11-tmp/neg2 /private/tmp/claude-501/-Users-davidterranova-Documents-development-personnal-ai-harness/7fe29aaf-66a8-4cd7-a86f-ff424689d351/scratchpad/qa11-tmp/qa11_class.txt
+785c785
+< | Transition | `LB-07` to `FW-REF-CRITERIA`: the Product manager writes `ART-CRITERIA` version 3; QA re-conf
+---
+> | Transition | to `FW-REF-CRITERIA`: the Product manager writes `ART-CRITERIA` version 3; QA re-confirms the
+CLASSIFICATION NOT FOUND in the journal: FT-001 LB-07 'D-09:' (found 0)
+FT-001 LB-07: 0 counted entries, 1 rounds in the rework table -> DIFFERENCE
+differences: 1; classification problems: 1
+(exit 0)
+
+$ sed 's/(CR-1)|not-made/(CR-1)|made/' /private/tmp/claude-501/-Users-davidterranova-Documents-development-personnal-ai-harness/7fe29aaf-66a8-4cd7-a86f-ff424689d351/scratchpad/qa11-tmp/qa11_class.txt > /private/tmp/claude-501/-Users-davidterranova-Documents-development-personnal-ai-harness/7fe29aaf-66a8-4cd7-a86f-ff424689d351/scratchpad/qa11-tmp/qa11_class_lit.txt; python3 -I /private/tmp/claude-501/-Users-davidterranova-Documents-development-personnal-ai-harness/7fe29aaf-66a8-4cd7-a86f-ff424689d351/scratchpad/qa11-tmp/qa11_cmp.py /private/tmp/claude-501/-Users-davidterranova-Documents-development-personnal-ai-harness/7fe29aaf-66a8-4cd7-a86f-ff424689d351/scratchpad/qa11-tmp/dd08e26 /private/tmp/claude-501/-Users-davidterranova-Documents-development-personnal-ai-harness/7fe29aaf-66a8-4cd7-a86f-ff424689d351/scratchpad/qa11-tmp/dd08e26 /private/tmp/claude-501/-Users-davidterranova-Documents-development-personnal-ai-harness/7fe29aaf-66a8-4cd7-a86f-ff424689d351/scratchpad/qa11-tmp/qa11_class_lit.txt
+BG-001 LB-12: 1 counted entries, 0 rounds in the rework table -> DIFFERENCE
+FT-001 LB-07: 1 counted entries, 1 rounds in the rework table -> equal
+differences: 1; classification problems: 0
+(exit 0)
+
+$ python3 -I /private/tmp/claude-501/-Users-davidterranova-Documents-development-personnal-ai-harness/7fe29aaf-66a8-4cd7-a86f-ff424689d351/scratchpad/qa11-tmp/qa11_cmp.py /private/tmp/claude-501/-Users-davidterranova-Documents-development-personnal-ai-harness/7fe29aaf-66a8-4cd7-a86f-ff424689d351/scratchpad/qa11-tmp/dd08e26 /private/tmp/claude-501/-Users-davidterranova-Documents-development-personnal-ai-harness/7fe29aaf-66a8-4cd7-a86f-ff424689d351/scratchpad/qa11-tmp/dd08e26 /private/tmp/claude-501/-Users-davidterranova-Documents-development-personnal-ai-harness/7fe29aaf-66a8-4cd7-a86f-ff424689d351/scratchpad/qa11-tmp/qa11_class.txt >/dev/null; python3 -I /private/tmp/claude-501/-Users-davidterranova-Documents-development-personnal-ai-harness/7fe29aaf-66a8-4cd7-a86f-ff424689d351/scratchpad/qa11-tmp/qa11_cmp.py /private/tmp/claude-501/-Users-davidterranova-Documents-development-personnal-ai-harness/7fe29aaf-66a8-4cd7-a86f-ff424689d351/scratchpad/qa11-tmp/dd08e26 /Users/davidterranova/Documents/development/personnal/ai-harness /private/tmp/claude-501/-Users-davidterranova-Documents-development-personnal-ai-harness/7fe29aaf-66a8-4cd7-a86f-ff424689d351/scratchpad/qa11-tmp/qa11_class.txt | head -3
+UNCLASSIFIED entry: FT-001 LB-12 Handoff: `FW-REV-CODE` exit, `INC-01` (CR-2), 2026-12-04
+FT-001 LB-07: 1 counted entries, 1 rounds in the rework table -> equal
+differences: 0; classification problems: 1
+(exit 0)
+
+--- S7e the unsupported-rows half: every row of the rework table names an LB ID or none and cites an existing Decision or Handoff heading (S7a script, second part)
+
+$ python3 -I /private/tmp/claude-501/-Users-davidterranova-Documents-development-personnal-ai-harness/7fe29aaf-66a8-4cd7-a86f-ff424689d351/scratchpad/qa11-tmp/qa11_sc17.py /private/tmp/claude-501/-Users-davidterranova-Documents-development-personnal-ai-harness/7fe29aaf-66a8-4cd7-a86f-ff424689d351/scratchpad/qa11-tmp/dd08e26 | sed -n '/^row /,$p'
+row item=FT-001 round=1 LB=none (re-entry for a rejected  ok_lb_or_none=True cites D=['D-04', 'D-04'] Handoffs=1 missing=[]
+row item=FT-001 round=1 LB=none (objection inside `FW-REF ok_lb_or_none=True cites D=[] Handoffs=1 missing=[]
+row item=FT-001 round=1 LB=LB-07 ok_lb_or_none=True cites D=['D-09'] Handoffs=1 missing=[]
+row item=FT-001 round=1 LB=none (the sub-phase `FW-REF-CR ok_lb_or_none=True cites D=['D-10', 'D-11'] Handoffs=0 missing=[]
+row item=BG-001 round=0 LB=none (no backward transition w ok_lb_or_none=True cites D=[] Handoffs=3 missing=[]
+rework table rounds per (item, LB): {('FT-001', 'none'): 3, ('FT-001', 'LB-07'): 1, ('BG-001', 'none'): 0}
+unsupported rows: 0
+(exit 0)
+
+$ sed -n '/^## Rework rounds/,/^## Owner time/p' /private/tmp/claude-501/-Users-davidterranova-Documents-development-personnal-ai-harness/7fe29aaf-66a8-4cd7-a86f-ff424689d351/scratchpad/qa11-tmp/dd08e26/items/FT-001/metrics.md | cut -c1-300
+## Rework rounds (manual run)
+
+| Item | Artifact | Round | `LB` ID | Counted entry | Cause |
+|---|---|---|---|---|---|
+| `FT-001` | `ART-PRODUCT` v1 → v2, `ART-BRIEF` v2 → v3 | 1 | none (re-entry for a rejected assumption, `FW-QST-005`; no `LB` ID covers it, `F-35`) | `D-04`; Handoff: `FW-REF-PRODUCT` re-exit after `D-04`, 2026-12-03 | `item`: assumption `A-1` rejected by the owner |
+| `FT-001` | `ART-CRITERIA` v1 → v2 (11 of 30 criteria objected by QA) | 1 | none (objection inside `FW-REF-CRITERIA`, not a backward transition) | Handoff: `FW-REF-CRITERIA` interruption (second), 2026-12-03 (PM-3) | `item` (4 objections) and `harness` (7: same-day ordering `F-47`, no join keys `F-
+| `FT-001` | `ART-CRITERIA` v2 → v3 (5 rows: 3 reworded, 2 withdrawn) | 1 | `LB-07` | `D-09`; Handoff: `FW-REF-CRITERIA` interruption (third), 2026-12-04 (PM-5); the Handoff `FW-REF-TECH` interruption, 2026-12-04 (AR-1), whose `Transition` names `LB-07` | `item` (criteria unmeetable as worded) and `
+| `FT-001` | `ART-CRITERIA` v3 → v4 (row `SC-F-15`: "at Done" replaced by "at the date of `ART-ACCEPT`") | 1 | none (the sub-phase `FW-REF-CRITERIA` was still re-entered from the row above and no new loop-back was made; the `Transition` of `D-10` says so) | `D-10`, `D-11` | `harness` (`F-112`: the v
+| `BG-001` | none | 0 | none (no backward transition was made) | The `Transition` of three Handoffs names an `LB` ID only to say it does not apply: Handoff: `FW-REV-CODE` exit (CR-1), 2026-12-04 (`LB-12`); Handoff: `FW-REV-QA` exit and `FW-REV-ACCEPT` interruption (QA-6), `INC-01`, 2026-12-04 (`LB-1
+
+## Owner time (manual run)
+(exit 0)
+
+
+
+########## R2b context for the boundary check of DW-01-7: Handoffs that name an LB ID in a field the criterion does not read (not counted)
+
+$ python3 -I qa11_sc17.py <tree of dd08e26> | grep "^context:"
+context: FT-001 Handoff: `FW-INPUT` exit (pick-up), 2026-12-03 names an LB ID in other field(s) ['Work done'] (not read by the criterion)
+context: FT-001 Handoff: `FW-REF-TECH` interruption, 2026-12-04 names an LB ID in other field(s) ['Reason', 'Work remaining', 'Known issues', 'Next action'] (not read by the criterion)
+context: FT-001 Handoff: `FW-REF-CRITERIA` interruption (third), 2026-12-04 names an LB ID in other field(s) ['Phase', 'Work done', 'Known issues'] (not read by the criterion)
+context: FT-001 Handoff: `Q-10` and `Q-08` answered, consultation of QA-7, 2 names an LB ID in other field(s) ['Phase'] (not read by the criterion)
+context: FT-001 Handoff: `FW-REF-CRITERIA` exit (after `D-09`, `D-10`), 2026 names an LB ID in other field(s) ['Phase', 'Known issues'] (not read by the criterion)
+context: FT-001 Handoff: `FW-REF-TECH` exit (resumed after `D-12`), 2026-12- names an LB ID in other field(s) ['Work done'] (not read by the criterion)
+context: FT-001 Handoff: `FW-PROG-IMPL` and `FW-PROG-TEST` exit, `INC-01`, 2 names an LB ID in other field(s) ['Known issues'] (not read by the criterion)
+context: BG-001 Handoff: `BW-INPUT` exit (pick-up), 2026-12-03 names an LB ID in other field(s) ['Work done'] (not read by the criterion)
+context: BG-001 Handoff: `FW-REV-SEC` exit (SA-1), 2026-12-04 names an LB ID in other field(s) ['Work remaining', 'Next action'] (not read by the criterion)
+context: BG-001 Handoff: `FW-REV-QA` exit and `FW-REV-ACCEPT` interruption ( names an LB ID in other field(s) ['Known issues'] (not read by the criterion)
+count: 10
+(exit 0)
+
+########## R3 DW-01-9 as amended by D-14: git diff --name-only <base> HEAD, base = git merge-base with the integration line
+
+$ B=$(git merge-base dd08e26 feat/FT-001-m0-paper-prototype); echo "base $B"; git diff --name-only $B dd08e26
+base 3ad7ecf70ac567a4729aa09856ceb9bae2d6cd1a
+items/FT-001/change-INC-01.md
+items/FT-001/friction-log.md
+items/FT-001/metrics.md
+items/FT-001/plan.md
+items/FT-001/test-INC-01.md
+(exit 0)
+
+$ B=$(git merge-base dd08e26 feat/FT-001-m0-paper-prototype); python3 -I /private/tmp/claude-501/-Users-davidterranova-Documents-development-personnal-ai-harness/7fe29aaf-66a8-4cd7-a86f-ff424689d351/scratchpad/qa11-tmp/qa11_dw9.py . $B dd08e26
+  items/FT-001/change-INC-01.md                    allowed (named)
+  items/FT-001/friction-log.md                     allowed (named)
+  items/FT-001/metrics.md                          allowed (named)
+  items/FT-001/plan.md                             plan.md: allowed only as the status row (checked below)
+  items/FT-001/test-INC-01.md                      allowed (named)
+  plan.md: changed lines = 2 ; the status row of INC-01 only: True
+  files listed: 5; not allowed or failed sub-checks: 0
+(exit 0)
+
+$ git diff -U0 3ad7ecf dd08e26 -- items/FT-001/plan.md | cut -c1-200
+diff --git a/items/FT-001/plan.md b/items/FT-001/plan.md
+index f58bac4..a83bf85 100644
+--- a/items/FT-001/plan.md
++++ b/items/FT-001/plan.md
+@@ -70 +70 @@ BG-001: FW-REL ──> closure ──> Done ┘ (P-1)
+-| `INC-01` | `planned` | — | — (`feat/FT-001-inc-01` when created) | — | 0 | 2026-12-04 |
++| `INC-01` | `in-review` (harness, 2026-12-04, from the CW-5 exit Handoff) | claim of CW-5 released | `feat/FT-001-inc-01`, created by the harness from `640cc26` | [change-INC-01.md](change-INC-01.md
+(exit 0)
+
+--- S9b informative: the line head 8379dec (adds round-1 review records) against the same base
+
+$ B=$(git merge-base 8379dec feat/FT-001-m0-paper-prototype); python3 -I /private/tmp/claude-501/-Users-davidterranova-Documents-development-personnal-ai-harness/7fe29aaf-66a8-4cd7-a86f-ff424689d351/scratchpad/qa11-tmp/qa11_dw9.py . $B 8379dec
+  items/FT-001/change-INC-01.md                    allowed (named)
+  items/FT-001/evidence/inc-01-qa-r1.txt           allowed (evidence file)
+  items/FT-001/friction-log.md                     allowed (named)
+  items/FT-001/metrics.md                          allowed (named)
+  items/FT-001/plan.md                             plan.md: allowed only as the status row (checked below)
+  items/FT-001/review-INC-01-code-r1.md            allowed (ART-REVIEW report of INC-01)
+  items/FT-001/review-INC-01-qa-r1.md              allowed (ART-REVIEW report of INC-01)
+  items/FT-001/review-INC-01-security-r1.md        allowed (ART-REVIEW report of INC-01)
+  items/FT-001/test-INC-01.md                      allowed (named)
+  items/FT-001/trace.md                            trace.md: allowed only as Evidence/Status cells (checked below)
+  plan.md: changed lines = 2 ; the status row of INC-01 only: True
+  trace.md: 17 rows changed, 0 with a change outside the Evidence and Status columns
+  files listed: 10; not allowed or failed sub-checks: 0
+(exit 0)
+
+--- S9c negative: the fixed fork point 640cc26 as base (the entry says not a fixed revision): the update merge bf6a817 brings item.md and journal.md in
+
+$ python3 -I /private/tmp/claude-501/-Users-davidterranova-Documents-development-personnal-ai-harness/7fe29aaf-66a8-4cd7-a86f-ff424689d351/scratchpad/qa11-tmp/qa11_dw9.py . 640cc26 dd08e26
+  items/FT-001/change-INC-01.md                    allowed (named)
+  items/FT-001/friction-log.md                     allowed (named)
+  items/FT-001/item.md                             NOT ALLOWED
+  items/FT-001/journal.md                          NOT ALLOWED
+  items/FT-001/metrics.md                          allowed (named)
+  items/FT-001/plan.md                             plan.md: allowed only as the status row (checked below)
+  items/FT-001/test-INC-01.md                      allowed (named)
+  plan.md: changed lines = 2 ; the status row of INC-01 only: True
+  files listed: 7; not allowed or failed sub-checks: 2
+(exit 0)
+
+
+########## R4 results reused from round 1 (files unchanged at dd08e26) and spot re-runs on the extracted tree
+
+$ cd /private/tmp/claude-501/-Users-davidterranova-Documents-development-personnal-ai-harness/7fe29aaf-66a8-4cd7-a86f-ff424689d351/scratchpad/qa11-tmp/dd08e26 && echo DW-01-2: && awk -F'\|' '/^\| .F-/{if(NF-2!=6) print $2}' items/FT-001/friction-log.md; echo rows: $(grep -c '^| `F-' items/FT-001/friction-log.md)
+DW-01-2:
+rows: 134
+(exit 0)
+
+$ cd /private/tmp/claude-501/-Users-davidterranova-Documents-development-personnal-ai-harness/7fe29aaf-66a8-4cd7-a86f-ff424689d351/scratchpad/qa11-tmp/dd08e26 && for c in checks/*.sh; do sh "$c" || exit 1; done
+PASS (i): PRD-LRN-03 does not say the evaluation set starts with the M5 pilot items
+PASS (iii): the M0 row names both M0 items and keeps them as the first reference items
+(exit 0)
+
+$ cd /private/tmp/claude-501/-Users-davidterranova-Documents-development-personnal-ai-harness/7fe29aaf-66a8-4cd7-a86f-ff424689d351/scratchpad/qa11-tmp/dd08e26 && grep -rnE -e '-----BEGIN [A-Z ]*PRIVATE KEY' -e 'AKIA[0-9A-Z]{16}' -e 'gh[pousr]_[A-Za-z0-9]{36,}' -e 'xox[abprs]-[A-Za-z0-9-]{10,}' -e 'sk-[A-Za-z0-9]{20,}' -e '[a-z]+://[^/ :@]+:[^/ @]+@' items PROJECT-CONTEXT.md
+(exit 1)
+
+$ cd /private/tmp/claude-501/-Users-davidterranova-Documents-development-personnal-ai-harness/7fe29aaf-66a8-4cd7-a86f-ff424689d351/scratchpad/qa11-tmp/dd08e26 && grep -rnEi '[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}' items PROJECT-CONTEXT.md
+(exit 1)
+
+$ git diff --stat a426821 feat/FT-001-m0-paper-prototype -- docs/workflows docs/agents; git diff --stat a426821 dd08e26 -- docs/workflows docs/agents; git diff --stat 640cc26 dd08e26 -- docs checks PROJECT-CONTEXT.md items/BG-001
+(exit 0)
+
+$ cd /private/tmp/claude-501/-Users-davidterranova-Documents-development-personnal-ai-harness/7fe29aaf-66a8-4cd7-a86f-ff424689d351/scratchpad/qa11-tmp/dd08e26 && test -f items/BG-001/item.md && grep -cE 'type.+bug' items/BG-001/item.md && grep -c 'FT-001' items/BG-001/item.md
+1
+7
+(exit 0)
+
+
+########## R5 correction of the counts in the Handoff of QA-10 (board-core 3.3): rows of trace.md as stored at 8379dec
+
+$ python3 -I /private/tmp/claude-501/-Users-davidterranova-Documents-development-personnal-ai-harness/7fe29aaf-66a8-4cd7-a86f-ff424689d351/scratchpad/qa11-tmp/qa11_trace_counts.py /private/tmp/claude-501/-Users-davidterranova-Documents-development-personnal-ai-harness/7fe29aaf-66a8-4cd7-a86f-ff424689d351/scratchpad/wt-FT-001-inc-01
+rows: 31 ; statuses: {'`met`': 1, '`pending`': 28, '`withdrawn`': 2}
+rows whose Evidence cell QA-10 wrote: 17 ; Status cells changed: [('SC-F-09', '`pending`', '`met`'), ('SC-F-17', '`pending`', '`pending` (`Q-11`)')]
+rows other than SC-F-09: 30
+  with preliminary Evidence and Status pending (review r1 table "deferred-to-acceptance"): 16
+  pending, no Evidence written: 12
+  withdrawn: 2
+rows left without any Evidence written (pending + withdrawn): 14
+(exit 0)
+
+
+
+########## R6 integration-line movement (FW-REV-002; informative, read-only git): files edited on the integration line since the merge base against the files of the change line
+
+$ git -C /Users/davidterranova/Documents/development/personnal/ai-harness diff --name-only 3ad7ecf ab56927
+items/FT-001/criteria.md
+items/FT-001/journal.md
+items/FT-001/plan.md
+
+$ git -C /Users/davidterranova/Documents/development/personnal/ai-harness diff -U0 3ad7ecf ab56927 -- items/FT-001/plan.md | grep "^@@"
+@@ -30 +30 @@
+@@ -45 +45 @@
+@@ -104 +104,3 @@ What the acceptance of `FT-001` needs from outside its increme
+
+$ git diff -U0 3ad7ecf dd08e26 -- items/FT-001/plan.md | grep "^@@"
+@@ -70 +70 @@ BG-001: FW-REL ──> closure ──> Done ┘ (P-1)
+
+$ git diff --name-only 3ad7ecf dd08e26   (files of the change line)
+items/FT-001/change-INC-01.md
+items/FT-001/friction-log.md
+items/FT-001/metrics.md
+items/FT-001/plan.md
+items/FT-001/test-INC-01.md
+
+Common file: items/FT-001/plan.md only, in different hunks (line 70 on the change line; lines 30, 45, 104 to 106 on the integration line). Not merged here (no state-changing git): the update merge is the Code writer step of FW-REV-002.
+
+########## APPENDIX: qa11_sc17.py
+# QA-11: DW-01-7 / SC-F-17 (version 6, D-15). Written from the pass condition, not from QA-10's script.
+# usage: python3 -I qa11_sc17.py <root with items/FT-001 and items/BG-001> [journal-root-for-FT-001]
+# Step 1: list every entry whose Handoff `Transition` field, or Decision `Statement` or `Transition` field, names an LB ID
+#         (full field text printed, so that "transition made" / "does not apply" / "proposed" is read, not guessed).
+# Step 2: the rework table: per item and LB ID the sum of the Round column; rows without an LB ID or `none`; cited headings.
+import re, sys, os
+root = sys.argv[1]
+jroot = sys.argv[2] if len(sys.argv) > 2 else root
+LB = re.compile(r'`?(LB-\d+)`?')
+def entries(path):
+    txt = open(path, encoding='utf-8').read()
+    parts = re.split(r'(?m)^## ', txt)
+    out = []
+    for p in parts[1:]:
+        head, _, body = p.partition('\n')
+        out.append((head.strip(), body))
+    return out
+def field(body, name):
+    m = re.search(r'(?m)^\| ' + re.escape(name) + r' \| (.*) \|\s*$', body)
+    return m.group(1) if m else None
+def kind(head):
+    if head.startswith('Handoff'): return 'Handoff'
+    if re.match(r'D-\d+', head): return 'Decision'
+    return 'other'
+found = {}   # item -> LB -> list of (heading, fieldname, text)
+headings = {}
+for item in ('FT-001', 'BG-001'):
+    base = jroot if item == 'FT-001' else root
+    es = entries(os.path.join(base, 'items', item, 'journal.md'))
+    headings[item] = [h for h, _ in es]
+    found[item] = {}
+    n = {'Handoff': 0, 'Decision': 0, 'other': 0}
+    for h, b in es:
+        k = kind(h); n[k] += 1
+        names = ['Transition'] if k == 'Handoff' else (['Statement', 'Transition'] if k == 'Decision' else [])
+        for nm in names:
+            t = field(b, nm)
+            if t is None: continue
+            for lb in sorted(set(LB.findall(t))):
+                found[item].setdefault(lb, []).append((h, nm, t))
+    print('== %s journal: %d Handoffs, %d Decisions, %d other entries' % (item, n['Handoff'], n['Decision'], n['other']))
+    for lb, lst in sorted(found[item].items()):
+        for h, nm, t in lst:
+            print('  %s  named in %s of: %s' % (lb, nm, h))
+            print('      FIELD TEXT: ' + t[:700])
+print()
+# any other field that names an LB ID (context only; the criterion does not read them)
+for item in ('FT-001', 'BG-001'):
+    base = jroot if item == 'FT-001' else root
+    for h, b in entries(os.path.join(base, 'items', item, 'journal.md')):
+        k = kind(h)
+        others = []
+        for line in b.splitlines():
+            m = re.match(r'\| ([^|]+) \| (.*)', line)
+            if m and LB.search(m.group(2)):
+                fn = m.group(1).strip()
+                if (k == 'Handoff' and fn == 'Transition') or (k == 'Decision' and fn in ('Statement', 'Transition')): continue
+                others.append(fn)
+        if others and k in ('Handoff', 'Decision'):
+            print('context: %s %s names an LB ID in other field(s) %s (not read by the criterion)' % (item, h[:60], others))
+print()
+# Step 2: rework table
+mt = open(os.path.join(root, 'items/FT-001/metrics.md'), encoding='utf-8').read()
+sec = re.search(r'(?ms)^## Rework rounds.*?^## ', mt).group(0)
+rows = [l for l in sec.splitlines() if l.startswith('| `') ]
+rounds = {}; unsupported = 0
+for l in rows:
+    c = [x.strip() for x in re.split(r'(?<!\\)\|', l.strip().strip('|'))]
+    item = c[0].strip('`'); rnd = int(c[2]); lbc = c[3]; counted = c[4]
+    m = re.match(r'`?(LB-\d+)`?', lbc)
+    ok_lb = bool(m) or lbc.startswith('none')
+    # citations: Decision IDs and Handoff headings
+    dids = re.findall(r'`?(D-\d+)`?', counted)
+    hand = re.findall(r'Handoff: (.+?)(?:; |$| \(`LB| whose)', counted)
+    miss = []
+    for d in dids:
+        if not any(re.match(re.escape(d) + r'\b', h) for h in headings[item] + headings['FT-001'] + headings['BG-001']): miss.append(d)
+    for hh in hand:
+        key = 'Handoff: ' + re.sub(r' \((?:[A-Z]{2}-\d+|`LB-\d+`)\)$', '', hh.strip().rstrip('.'))
+        if not any(h.replace('`', '').startswith(key.replace('`', '')) for h in headings[item] + headings['FT-001'] + headings['BG-001']): miss.append(key)
+    print('row item=%s round=%d LB=%s ok_lb_or_none=%s cites D=%s Handoffs=%d missing=%s' % (item, rnd, (m.group(1) if m else lbc[:30]), ok_lb, dids, len(hand), miss))
+    if not ok_lb or miss or not (dids or hand): unsupported += 1
+    if m: rounds[(item, m.group(1))] = rounds.get((item, m.group(1)), 0) + rnd
+    else: rounds.setdefault((item, 'none'), 0); rounds[(item, 'none')] += rnd
+print('rework table rounds per (item, LB):', rounds)
+print('unsupported rows:', unsupported)
+
+
+########## APPENDIX: qa11_cmp.py
+# QA-11: comparison step of DW-01-7. Reads the output of qa11_sc17.py is NOT needed: it re-parses the journals and the table.
+# usage: python3 -I qa11_cmp.py <root> <journal-root-for-FT-001> <classification-file>
+# classification file: lines "item|LB-nn|heading prefix|made" for each entry that names the ID in a field the criterion reads,
+# written by QA after reading the field text (made = a transition made, counted; not-made = denial or proposal, not counted).
+import re, sys, os
+sys.argv_saved = sys.argv
+root, jroot, cls = sys.argv[1], sys.argv[2], sys.argv[3]
+LB = re.compile(r'`?(LB-\d+)`?')
+def entries(path):
+    return [(p.partition('\n')[0].strip(), p.partition('\n')[2]) for p in re.split(r'(?m)^## ', open(path, encoding='utf-8').read())[1:]]
+def field(b, n):
+    m = re.search(r'(?m)^\| ' + re.escape(n) + r' \| (.*) \|\s*$', b); return m.group(1) if m else None
+actual = {}   # (item, lb) -> [heading] naming it in a field the criterion reads
+for item in ('FT-001', 'BG-001'):
+    base = jroot if item == 'FT-001' else root
+    for h, b in entries(os.path.join(base, 'items', item, 'journal.md')):
+        names = ['Transition'] if h.startswith('Handoff') else (['Statement', 'Transition'] if re.match(r'D-\d+', h) else [])
+        for nm in names:
+            t = field(b, nm)
+            for lb in set(LB.findall(t or '')):
+                actual.setdefault((item, lb), set()).add(h)
+made = {}; problems = 0
+declared = set()
+for line in open(cls, encoding='utf-8'):
+    line = line.strip()
+    if not line or line.startswith('#'): continue
+    item, lb, pre, verdict = line.split('|')
+    hs = [h for h in actual.get((item, lb), []) if h.startswith(pre)]
+    declared.add((item, lb, pre))
+    if len(hs) != 1:
+        print('CLASSIFICATION NOT FOUND in the journal: %s %s %r (found %d)' % (item, lb, pre, len(hs))); problems += 1; continue
+    if verdict == 'made': made[(item, lb)] = made.get((item, lb), 0) + 1
+# every entry that names an ID in a read field must be classified
+for (item, lb), hs in actual.items():
+    for h in hs:
+        if not any(i == item and l == lb and h.startswith(p) for i, l, p in declared):
+            print('UNCLASSIFIED entry: %s %s %s' % (item, lb, h[:70])); problems += 1
+mt = open(os.path.join(root, 'items/FT-001/metrics.md'), encoding='utf-8').read()
+sec = re.search(r'(?ms)^## Rework rounds.*?^## ', mt).group(0)
+rounds = {}
+for l in sec.splitlines():
+    if not l.startswith('| `'): continue
+    c = [x.strip() for x in l.strip().strip('|').split('|')]
+    m = re.match(r'`?(LB-\d+)`?', c[3])
+    if m: rounds[(c[0].strip('`'), m.group(1))] = rounds.get((c[0].strip('`'), m.group(1)), 0) + int(c[2])
+diffs = 0
+for k in sorted(set(made) | set(rounds)):
+    e, r = made.get(k, 0), rounds.get(k, 0)
+    print('%s %s: %d counted entries, %d rounds in the rework table -> %s' % (k[0], k[1], e, r, 'equal' if e == r else 'DIFFERENCE'))
+    diffs += e != r
+print('differences: %d; classification problems: %d' % (diffs, problems))
+
+
+########## APPENDIX: qa11_dw9.py
+# QA-11: DW-01-9 as amended by D-14 (plan version 1.1). Written from the entry text.
+# usage: python3 -I qa11_dw9.py <git repo> <base> <rev>   (read-only git: diff, show)
+import re, subprocess, sys
+repo, base, rev = sys.argv[1:4]
+def git(*a): return subprocess.run(['git', '-C', repo] + list(a), capture_output=True, text=True, check=True).stdout
+names = git('diff', '--name-only', base, rev).split()
+P = 'items/FT-001/'
+fixed = {P + 'metrics.md', P + 'friction-log.md', P + 'change-INC-01.md', P + 'test-INC-01.md'}   # INC-01: change-INC-0n.md, test-INC-0n.md
+def verdict(n):
+    if n in fixed: return 'allowed (named)'
+    if n == P + 'plan.md': return 'plan.md: allowed only as the status row (checked below)'
+    if n == P + 'trace.md': return 'trace.md: allowed only as Evidence/Status cells (checked below)'
+    if re.fullmatch(re.escape(P) + r'review-INC-01-[^/]+\.md', n): return 'allowed (ART-REVIEW report of INC-01)'
+    if n.startswith(P + 'evidence/') and '/' not in n[len(P + 'evidence/'):]: return 'allowed (evidence file)'
+    return 'NOT ALLOWED'
+bad = 0
+for n in names:
+    v = verdict(n); print('  %-48s %s' % (n, v)); bad += v == 'NOT ALLOWED'
+if P + 'plan.md' in names:
+    d = [l for l in git('diff', '-U0', base, rev, '--', P + 'plan.md').splitlines() if l[:1] in '+-' and l[:3] not in ('+++', '---')]
+    ok = len(d) == 2 and d[0].startswith('-| `INC-01` |') and d[1].startswith('+| `INC-01` |')
+    print('  plan.md: changed lines =', len(d), '; the status row of INC-01 only:', ok); bad += not ok
+if P + 'trace.md' in names:
+    old = git('show', base + ':' + P + 'trace.md').splitlines(); new = git('show', rev + ':' + P + 'trace.md').splitlines()
+    if len(old) != len(new): print('  trace.md: line count differs %d vs %d' % (len(old), len(new))); bad += 1
+    chg = 0; offcol = 0
+    for o, n in zip(old, new):
+        if o == n: continue
+        chg += 1
+        if o.startswith('| `SC-') and n.startswith('| `SC-'):
+            co = [x.strip() for x in o.strip().strip('|').split('|')]; cn = [x.strip() for x in n.strip().strip('|').split('|')]
+            if len(co) != 7 or len(cn) != 7 or co[:5] != cn[:5]: offcol += 1; print('  trace.md: a cell other than Evidence/Status changed:', co[0])
+        else: offcol += 1; print('  trace.md: a line outside the table changed:', n[:80])
+    print('  trace.md: %d rows changed, %d with a change outside the Evidence and Status columns' % (chg, offcol)); bad += offcol
+print('  files listed: %d; not allowed or failed sub-checks: %d' % (len(names), bad))
+
+
+########## APPENDIX: qa11_trace_counts.py
+# QA-11: counts of the rows of trace.md as QA-10 left them (revision 8379dec), against the Handoff of QA-10.
+import re, subprocess, sys
+w = sys.argv[1]
+def show(rev): return subprocess.run(['git', '-C', w, 'show', rev + ':items/FT-001/trace.md'], capture_output=True, text=True, check=True).stdout
+def rows(s):
+    r = {}
+    for l in s.splitlines():
+        if l.startswith('| `SC-'):
+            c = [x.strip() for x in l.strip().strip('|').split('|')]; r[c[0].strip('`')] = c
+    return r
+R, B = rows(show('8379dec')), rows(show('dd08e26'))
+other = [k for k in R if k != 'SC-F-09']
+print('rows:', len(R), '; statuses:', {s: sum(1 for c in R.values() if c[6].split(' ')[0] == s) for s in sorted(set(c[6].split(' ')[0] for c in R.values()))})
+print('rows whose Evidence cell QA-10 wrote:', sum(1 for k in R if R[k][5] != B[k][5]), '; Status cells changed:', [(k, B[k][6], R[k][6]) for k in R if R[k][6] != B[k][6]])
+print('rows other than SC-F-09:', len(other))
+print('  with preliminary Evidence and Status pending (review r1 table "deferred-to-acceptance"):', sum(1 for k in other if R[k][5] != '—' and R[k][6].startswith('`pending`')))
+print('  pending, no Evidence written:', sum(1 for k in other if R[k][5] == '—' and R[k][6] == '`pending`'))
+print('  withdrawn:', sum(1 for k in other if R[k][6].startswith('`withdrawn')))
+print('rows left without any Evidence written (pending + withdrawn):', sum(1 for k in R if R[k][5] == '—'))
+
+
+########## APPENDIX: qa11_class.txt
+# item|LB ID|heading prefix|verdict, read from the field text printed by qa11_sc17.py (S7a)
+FT-001|LB-07|Handoff: `FW-REF-TECH` interruption, 2026-12-04|not-made
+FT-001|LB-07|D-09:|made
+BG-001|LB-12|Handoff: `FW-REV-CODE` exit (CR-1)|not-made
+BG-001|LB-13|Handoff: `FW-REV-QA` exit and `FW-REV-ACCEPT` interruption (QA-6)|not-made
+BG-001|LB-34|Handoff: `BW-REL-VERIFY` exit (QA-9)|not-made
+
+
+########## APPENDIX: qa11_class_main.txt
+# item|LB ID|heading prefix|verdict, read from the field text printed by qa11_sc17.py (S7a)
+FT-001|LB-07|Handoff: `FW-REF-TECH` interruption, 2026-12-04|not-made
+FT-001|LB-07|D-09:|made
+BG-001|LB-12|Handoff: `FW-REV-CODE` exit (CR-1)|not-made
+BG-001|LB-13|Handoff: `FW-REV-QA` exit and `FW-REV-ACCEPT` interruption (QA-6)|not-made
+BG-001|LB-34|Handoff: `BW-REL-VERIFY` exit (QA-9)|not-made
+FT-001|LB-12|Handoff: `FW-REV-CODE` exit, `INC-01` (CR-2)|not-made
+
+
+########## APPENDIX: qa11_run.sh
+#!/bin/bash
+# QA-11 verification run, FT-001 INC-01 round 2, revision dd08e26 (read-only on every repository).
+# usage: bash qa11_run.sh <worktree> <main checkout> <tmpdir with the scripts of the appendix and the extracted tree dd08e26/>
+W="$1"; M="$2"; T="$3"; A="$T/dd08e26"
+cd "$W" || exit 9
+sec() { printf '\n\n########## %s\n' "$1"; }
+bsh() { printf '\n$ %s\n' "$1"; bash -c "$1"; printf '(exit %s)\n' "$?"; }
+
+sec "R0 build under test and delta (AG-QA-003, FW-REV-105)"
+bsh 'git rev-parse HEAD; git branch --show-current; git status --short | wc -l'
+bsh 'git rev-parse dd08e26 8379dec; git merge-base --is-ancestor dd08e26 8379dec && echo "dd08e26 is an ancestor of the line head 8379dec"'
+bsh 'git archive dd08e26 | tar -x -C '"$A"' 2>/dev/null; (cd '"$A"' && ls | head -3); echo "tree of dd08e26 extracted for the file-reading checks (outside both repositories)"'
+bsh 'git diff --name-status dd08e26 8379dec'
+bsh 'for f in items/FT-001/friction-log.md items/FT-001/metrics.md items/FT-001/journal.md items/FT-001/item.md items/FT-001/plan.md items/FT-001/change-INC-01.md items/FT-001/test-INC-01.md items/BG-001/journal.md items/BG-001/item.md PROJECT-CONTEXT.md; do a=$(git rev-parse dd08e26:$f); b=$(git rev-parse 8379dec:$f); [ "$a" = "$b" ] && echo "same blob ${a:0:7} $f" || echo "DIFFERENT $f"; done'
+bsh 'git diff --stat dd08e26 8379dec -- docs checks PROJECT-CONTEXT.md items/BG-001 | wc -l'
+bsh 'git -C '"$M"' rev-parse --short HEAD; git -C '"$M"' branch --show-current; git -C '"$M"' status --short'
+bsh 'git merge-base dd08e26 feat/FT-001-m0-paper-prototype | cut -c1-7; git rev-parse --short feat/FT-001-m0-paper-prototype'
+
+sec "R1 the amended texts read from the integration line checkout (plan.md version 1.1, criteria.md version 6)"
+bsh "grep -n '^| \\*\\*Version\\*\\*' $M/items/FT-001/criteria.md | cut -c1-200; grep -n '^| \\*\\*Version\\*\\*' $M/items/FT-001/plan.md; grep -n '^| 1.1 ' $M/items/FT-001/plan.md | cut -c1-200"
+bsh "grep -o '\\*\\*DW-01-7\\*\\*[^<]*' $M/items/FT-001/plan.md"
+bsh "grep -o '\\*\\*DW-01-9\\*\\*.*' $M/items/FT-001/plan.md | sed 's/ |\$//' | cut -c1-1200"
+bsh "grep '^| \`SC-F-17\`' $M/items/FT-001/criteria.md | awk -F'|' '{print \"Pass condition (cell 7): \" \$7}'"
+
+sec "R2 DW-01-7 under the amended SC-F-17: S7a entries that name an LB ID in a field the criterion reads (full field text), S7b classification and comparison"
+bsh "python3 -I $T/qa11_sc17.py $A | sed -e '/^context:/d'"
+bsh "cat $T/qa11_class.txt"
+bsh "python3 -I $T/qa11_cmp.py $A $A $T/qa11_class.txt"
+printf '\n--- S7c sensitivity: the FT-001 journal of the integration line checkout (Q-11, D-14, D-15 and the three round-1 Handoffs included); BG-001 journal and metrics.md of dd08e26\n'
+bsh "cat $T/qa11_class_main.txt | tail -1"
+bsh "python3 -I $T/qa11_cmp.py $A $M $T/qa11_class_main.txt"
+printf '\n--- S7d negative checks (AG-QA-005): the check can fail, on damaged copies in the temporary directory\n'
+for n in 1 2; do X="$T/neg$n"; rm -rf "$X"; mkdir -p "$X/items/FT-001" "$X/items/BG-001"; cp "$A/items/FT-001/journal.md" "$A/items/FT-001/metrics.md" "$X/items/FT-001/"; cp "$A/items/BG-001/journal.md" "$X/items/BG-001/"; done
+bsh "cd $T/neg1 && sed -i.bak '/^| \`FT-001\` | \`ART-CRITERIA\` v2 → v3/s/| 1 | \`LB-07\` |/| 2 | \`LB-07\` |/' items/FT-001/metrics.md && diff items/FT-001/metrics.md.bak items/FT-001/metrics.md | cut -c1-110; cd $W; python3 -I $T/qa11_cmp.py $T/neg1 $T/neg1 $T/qa11_class.txt"
+bsh "cd $T/neg2 && sed -i.bak '/^| Transition | \`LB-07\` to \`FW-REF-CRITERIA\`/s/\`LB-07\` to/to/' items/FT-001/journal.md && diff items/FT-001/journal.md.bak items/FT-001/journal.md | cut -c1-110; cd $W; python3 -I $T/qa11_cmp.py $T/neg2 $T/neg2 $T/qa11_class.txt"
+bsh "sed 's/(CR-1)|not-made/(CR-1)|made/' $T/qa11_class.txt > $T/qa11_class_lit.txt; python3 -I $T/qa11_cmp.py $A $A $T/qa11_class_lit.txt"
+bsh "python3 -I $T/qa11_cmp.py $A $A $T/qa11_class.txt >/dev/null; python3 -I $T/qa11_cmp.py $A $M $T/qa11_class.txt | head -3"
+printf '\n--- S7e the unsupported-rows half: every row of the rework table names an LB ID or none and cites an existing Decision or Handoff heading (S7a script, second part)\n'
+bsh "python3 -I $T/qa11_sc17.py $A | sed -n '/^row /,\$p'"
+bsh "sed -n '/^## Rework rounds/,/^## Owner time/p' $A/items/FT-001/metrics.md | cut -c1-300"
+
+sec "R3 DW-01-9 as amended by D-14: git diff --name-only <base> HEAD, base = git merge-base with the integration line"
+bsh 'B=$(git merge-base dd08e26 feat/FT-001-m0-paper-prototype); echo "base $B"; git diff --name-only $B dd08e26'
+bsh "B=\$(git merge-base dd08e26 feat/FT-001-m0-paper-prototype); python3 -I $T/qa11_dw9.py . \$B dd08e26"
+bsh 'git diff -U0 3ad7ecf dd08e26 -- items/FT-001/plan.md | cut -c1-200'
+printf '\n--- S9b informative: the line head 8379dec (adds round-1 review records) against the same base\n'
+bsh "B=\$(git merge-base 8379dec feat/FT-001-m0-paper-prototype); python3 -I $T/qa11_dw9.py . \$B 8379dec"
+printf '\n--- S9c negative: the fixed fork point 640cc26 as base (the entry says not a fixed revision): the update merge bf6a817 brings item.md and journal.md in\n'
+bsh "python3 -I $T/qa11_dw9.py . 640cc26 dd08e26"
+
+sec "R4 results reused from round 1 (files unchanged at dd08e26) and spot re-runs on the extracted tree"
+bsh "cd $A && echo DW-01-2: && awk -F'\\|' '/^\\| .F-/{if(NF-2!=6) print \$2}' items/FT-001/friction-log.md; echo rows: \$(grep -c '^| \`F-' items/FT-001/friction-log.md)"
+bsh "cd $A && for c in checks/*.sh; do sh \"\$c\" || exit 1; done"
+bsh "cd $A && grep -rnE -e '-----BEGIN [A-Z ]*PRIVATE KEY' -e 'AKIA[0-9A-Z]{16}' -e 'gh[pousr]_[A-Za-z0-9]{36,}' -e 'xox[abprs]-[A-Za-z0-9-]{10,}' -e 'sk-[A-Za-z0-9]{20,}' -e '[a-z]+://[^/ :@]+:[^/ @]+@' items PROJECT-CONTEXT.md"
+bsh "cd $A && grep -rnEi '[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}' items PROJECT-CONTEXT.md"
+bsh 'git diff --stat a426821 feat/FT-001-m0-paper-prototype -- docs/workflows docs/agents; git diff --stat a426821 dd08e26 -- docs/workflows docs/agents; git diff --stat 640cc26 dd08e26 -- docs checks PROJECT-CONTEXT.md items/BG-001'
+bsh "cd $A && test -f items/BG-001/item.md && grep -cE 'type.+bug' items/BG-001/item.md && grep -c 'FT-001' items/BG-001/item.md"
+
+sec "R5 correction of the counts in the Handoff of QA-10 (board-core 3.3): rows of trace.md as stored at 8379dec"
+bsh "python3 -I $T/qa11_trace_counts.py $W"
