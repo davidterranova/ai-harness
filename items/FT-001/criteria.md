@@ -4,8 +4,8 @@
 |---|---|
 | **Artifact** | `ART-CRITERIA` (feature-workflow §2.8) |
 | **Item** | `FT-001` |
-| **Version** | 4 (version 3 amended by the scope amendment `D-10`: see "Changes from version 3" below; version 2 amended by `D-09`: see "Changes from version 2"; version 1 reworded after the objections of `Q-04`: see "Changes from version 1") |
-| **Status** | `approved` at the second `G-SCOPE` (`D-12`, 2026-12-04; set by the harness), baselined at `c44bf9d`. Earlier: `ready` (PM-6, 2026-12-04); version 2 `approved` by `D-08` |
+| **Version** | 5 (version 4 with one sentence of §4, row `SCN-01`, corrected by `D-13` item (6), applied by the harness; no criterion row, pass condition or Verifiability changed) |
+| **Status** | `approved` at `G-PLAN` (`D-13`, 2026-12-04, `G-SCOPE` waived for the one sentence; set by the harness). Version 4 `approved` by `D-12` at `c44bf9d`; version 2 by `D-08` |
 | **Author** | Product manager. Version 1: manual-run session PM-2. Version 2: manual-run session PM-3. Status set to `ready`: manual-run session PM-4. Version 3: manual-run session PM-5, on `D-09`. Version 4: manual-run session PM-6, on `D-10`. The Verifiability field is written by QA only (`FW-ART-004`): QA-2 (`Q-04`) for 19 rows, QA-4 (`Q-07`) for the 12 rows reworded or added in version 2, QA-7 (`Q-10`) for the 3 rows reworded in version 3 (`SC-F-07`, `SC-F-21`, `SC-N-04`). One exception, by decision: the cell of `SC-F-15` was copied by the Product manager from `D-11` (deviation), QA having proposed the wording and held no new consultation |
 | **Date** | 2026-12-04 (versions 3 and 4; versions 1 and 2: 2026-12-03) |
 | **Based on** | `ART-PRODUCT` version 3, [product.md](product.md); `ART-BRIEF` version 3, [brief.md](brief.md); `ART-JOURNAL` up to `D-11` (`D-10`, `D-11`, the answer to `Q-10` and its continuation, `RQ-04` and its answer `D-09`), `D-07` and the answer to `Q-04`; [PROJECT-CONTEXT.md](../../PROJECT-CONTEXT.md) |
@@ -81,7 +81,7 @@ Every category of `FW-REF-CRITERIA-003` has a criterion or "not applicable" with
 
 | In-scope scenario | Criteria |
 |---|---|
-| `SCN-01` | `SC-F-01`, `SC-F-02` (`SC-F-11` is `withdrawn`: the closure and the column Done of `FT-001` are checked after release by `PRV-2`) |
+| `SCN-01` | `SC-F-01`, `SC-F-02` (`SC-F-11` is `withdrawn`: the closure of `FT-001` is checked after release by `PRV-2` of [rfc.md](rfc.md) §7.2; its column Done and its `resolution` are set by `FW-DONE-001` after that check, and no criterion reads them) |
 | `SCN-02` | `SC-F-03` |
 | `SCN-03` | `SC-F-04` |
 | `SCN-04` | `SC-F-05` |
