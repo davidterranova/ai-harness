@@ -4,9 +4,9 @@
 |---|---|
 | **Artifact** | `ART-TEST` (feature-workflow §2.13) |
 | **Item** | `FT-001`, increment `INC-02` |
-| **Version** | 1 (bound to the working tree described in the Header) |
-| **Status** | `submitted` with [change-INC-02.md](change-INC-02.md) |
-| **Author** | Code writer, manual-run session CW-7, `standard` tier |
+| **Version** | 2 (round 2 rework by CW-8, section "Round 2"; version 1 bound to the working tree described in the Header) |
+| **Status** | `submitted`, round 2, with [change-INC-02.md](change-INC-02.md). Version 1 was `submitted` for round 1 |
+| **Author** | Code writer, `standard` tier: manual-run session CW-7 (version 1), manual-run session CW-8 (version 2, round 2) |
 | **Date** | 2026-12-04 |
 
 ## Header
@@ -15,7 +15,8 @@
 |---|---|
 | Increment | `INC-02` |
 | Change line | `feat/FT-001-inc-02` (worktree created by the harness from `f59315d`; head `ac914b6` at the start of this session, the integration line at `55ac9cf` merged in) |
-| Head revision | **None yet for the work of CW-7:** the change set is uncommitted (run protocol), on top of `ac914b6`. This report applies to the working tree whose files have the blob IDs `items/FT-001/change-log.md` `c0c9b919c53ee191f0f7946a991e24c98d3fa455`, `items/FT-001/plan.md` `c66f8948e2478a51633644f3d685e2ac41a298e4`, re-checked at the end of the session (section "Last runs"). The harness records the head revision when it commits; the committed blobs must carry the same IDs (`git ls-tree <head> items/FT-001/`). Until then `FW-PROG-TEST-006` is met only in this form |
+| Revisions (`F-CODE-03`) | Round 1 reviewed revision: `478cf54`. Round 2 rework started from `7bfbd7d`. The harness records the round 2 head revision when it commits (see "Round 2") |
+| Head revision (version 1, round 1) | **None yet for the work of CW-7:** the change set is uncommitted (run protocol), on top of `ac914b6`. This report applies to the working tree whose files have the blob IDs `items/FT-001/change-log.md` `c0c9b919c53ee191f0f7946a991e24c98d3fa455`, `items/FT-001/plan.md` `c66f8948e2478a51633644f3d685e2ac41a298e4`, re-checked at the end of the session (section "Last runs"). The harness records the head revision when it commits; the committed blobs must carry the same IDs (`git ls-tree <head> items/FT-001/`). Until then `FW-PROG-TEST-006` is met only in this form |
 | Environment | Local, macOS, git, `sh` of the system, `python3 -I` for the scripts of the appendix, `awk` and `grep` of the system. The Project Context lists no shared verification environment ("Environments": not provided), so none was used |
 | Base | `git merge-base HEAD feat/FT-001-m0-paper-prototype` prints `55ac9cf9f140857067f1b477ba9b2a1fb53961b9` (the integration line was merged into the change line, so the fork point moved from `f59315d` to its head). `git diff --name-only f59315d` also lists the four files that came in through the merge (`friction-log.md`, `item.md`, `journal.md`, `metrics.md`: the harness's records), which is why `DW-02-9` is read with the merge-base (`F-108`) |
 
@@ -63,7 +64,7 @@ Every criterion of `INC-02` is `inspection` or `command`. The alternative verifi
 | `DW-02-1` | `change-log.md` has the six header fields of `C-1` and states its cutoff | **met** | `python3 -I dwcheck.py <worktree>`: header fields `Artifact`, `Item`, `Version`, `Status`, `Author`, `Date` (and `Cutoff`): six present, cutoff stated (`F-150`, and after it `F-151` to `F-155` and later go to `FT-002`'s input). `Version` 2, `Status` `ready` citing `D-17` and `D-18` |
 | `DW-02-2` | Each file that `ls` lists (16) has a subsection with a table or `No change: <reason>` | **met** | `dwcheck.py`: 16 files listed, 16 subsections, 0 missing, 0 extra, 0 subsections with neither a table nor `No change:` (11 tables, 5 `No change`) |
 | `DW-02-3` | Exactly one disposition row per friction ID from `F-01` to the cutoff | **met** | `dwcheck.py`: 150 rows, 150 unique, equal to `F-01` to `F-150` in order and to the friction IDs of `friction-log.md` up to `F-150`; by kind: 135 `adopted`, 13 `no specification change`, 2 `not adopted` (unchanged from `81de8b4`). `friction-log.md` holds 155 rows at the head (`F-151` to `F-155` are after the cutoff) |
-| `DW-02-4` | Every change row has a rule ID and a source; no `CL` ID repeats | **met** | `dwcheck.py`: 63 change rows, 63 distinct `CL` IDs, 0 rows without a rule ID or a source; the 135 friction IDs cited by the changes equal the 135 `adopted` rows; prevention actions 2, 3, 4 each in a change row (`CL-59` to `CL-61`) |
+| `DW-02-4` | Every change row has a rule ID and a source; no `CL` ID repeats | **met** (round 1 reading, superseded: the pattern accepted a phase ID, so two rows passed that did not, `F-CODE-01`, `F-CODE-02`, `F-QA-07`; the result of record is "Round 2") | Round 1: `dwcheck.py`: 63 change rows, 63 distinct `CL` IDs, 0 rows without a rule ID or a source; the 135 friction IDs cited by the changes equal the 135 `adopted` rows; prevention actions 2, 3, 4 each in a change row (`CL-59` to `CL-61`) |
 | `DW-02-5` | The adoption Decision exists; every ID it adopts appears in a change row; every `Adopted by` cell names it | **met** | `D-17` exists in `journal.md` (integration line and change line). `dw5.py`: 138 adopted IDs (135 friction, 3 `PA`), 0 absent from every change row; 63 change rows, 63 with `Adopted by` exactly `` `D-17` ``, 0 others; no range in the Statement; `Q-12` before `D-17` in journal order. Citation check of every `F`, `D`, `Q`, `SC` and other ID that `change-log.md` cites: 161 IDs, 0 without a defining heading or row (`ids.py`; control: a file citing `D-99` and `F-999` reports both) |
 | `DW-02-6` | The verdict Question exists with a `Recommendation` row holding exactly one of the three values and citing the three files | **met** | `Q-13` exists (before `D-18`); one `Recommendation` row; `go with changes` in backticks, no other value; contains "recommend"; cites `friction-log.md`, `change-log.md`, `metrics.md` (the check of `SC-F-23` without the Decision; the Decision `D-18` exists too) |
 | `DW-02-7` | `DW-01-1` to `DW-01-7` hold at the head | **met** | Below, entry by entry |
@@ -90,9 +91,69 @@ Every criterion of `INC-02` is `inspection` or `command`. The alternative verifi
 
 No criterion is set to `met` here (`FW-PROG-TEST-102`); the Tests column of [trace.md](trace.md) is unchanged ("not applicable"). The status row of `INC-02` in [plan.md](plan.md) reads `in-review`, set at exit (`FW-PROG-TEST-008`); the harness records the head revision after its commits and the merge of the integration line.
 
+## Round 2 (rework by CW-8, 2026-12-04)
+
+**Revisions (`F-CODE-03`).** Round 1 reviewed revision: `478cf54`. Round 2 rework started from `7bfbd7d` (merge of the integration line at `43e92fb` into the change line; `git rev-parse --short HEAD` at the start and at the end of the session). The change set of round 2 is uncommitted (run protocol): the harness records the round 2 head revision, here, in the header, in [change-INC-02.md](change-INC-02.md) and in the status row of [plan.md](plan.md) §3, when it commits. Until then the content is identified by blob IDs (`git hash-object`): `items/FT-001/change-log.md` `228b81ea1ea49cd8332ab4d42b0d9ac070b17e62`, `items/FT-001/plan.md` `e51f3c11f180ff679770007e163d96482bc816c0` (round 1: `c0c9b91`, `c66f894`). The committed blobs must carry the same IDs (`git ls-tree <head> items/FT-001/`).
+
+**Delta against `7bfbd7d`** (`git diff --stat HEAD`, then the two new records): `change-log.md` 2 lines changed (the `Requirement IDs` cell of `CL-19`, line 60, and of `CL-49`, line 114); `plan.md` 1 line (status row of `INC-02`); `change-INC-02.md` and `test-INC-02.md` (this file). Scratch files (the scripts as extracted from the appendix, the copy of the round 1 log, the negative controls) are in `.../scratchpad/cw8/`, outside the repository.
+
+### Rule IDs added (`F-CODE-01`, `F-QA-07`)
+
+Rule ID as [criteria.md](criteria.md) "Terms" defines it: prefix, capital-letter groups, ending in digits. Command, from the worktree root: `for id in FW-REF-PLAN-001 FW-REV-ACCEPT-003 FW-REV-CODE-001; do grep -rn "\`$id\`" docs; done`. The line that **defines** each ID (the other lines cite it):
+
+| Cell | ID | Matching line (`grep -n`) |
+|---|---|---|
+| `CL-19` | `FW-REF-PLAN-001` | `docs/workflows/feature-workflow.md:649`: "**Exit criteria** \| `FW-REF-PLAN-001` Every section of `ART-PLAN` is complete (§2.10)." (the first of the nine exit criteria of `FW-REF-PLAN`, on the file's own line) |
+| `CL-19` | `FW-REV-ACCEPT-003` | `docs/workflows/feature-workflow.md:801`: "`FW-REV-ACCEPT-003` Every row of `ART-TRACE` for a `must` criterion has status `met`, `withdrawn`, or `waived` by a `D-WAIVER` Decision recorded before this exit. ... No row is `pending`." (also cited at `:1060`, assumption `A-20`) |
+| `CL-49` | `FW-REV-CODE-001` | `docs/workflows/feature-workflow.md:744`: "`FW-REV-CODE-001` An `ART-REVIEW` of kind `code` exists for the head revision with every section complete (§2.14)." |
+
+Every rule ID of the `Requirement IDs` column (63 rows): 128 distinct IDs matching the Terms pattern, 0 missing as a token of `docs/**/*.md` (inline script, `python3 -I`, reading `change-log.md` and `docs/`). At `478cf54` the same count gave 126 distinct IDs (QA-12 found the same, `F-QA-07`); the difference is `FW-REF-PLAN-001` and `FW-REV-CODE-001`, new to the log; `FW-REV-ACCEPT-003` was already cited by another row.
+
+Cells, before and after (only the column `Requirement IDs`; `git diff -U0 items/FT-001/change-log.md`):
+
+- `CL-19`: `` `FW-REV-ACCEPT`, `FW-REF-PLAN` `` becomes `` `FW-REF-PLAN-001`, `FW-REV-ACCEPT-003`, `FW-REV-ACCEPT`, `FW-REF-PLAN` ``.
+- `CL-49`: `` `FW-REV-CODE` `` becomes `` `FW-REV-CODE-001`, `FW-REV-CODE` ``.
+
+### `DW-02-4` check tightened (`F-CODE-02`)
+
+In `dwcheck.py` (appendix) the line `RID = re.compile(r'`((?:BC|FW|BW|AG|PRD)-[A-Z0-9-]*[0-9A-Z])`')`, which accepts any ID ending in a letter, is replaced by `RID = re.compile(r'`((?:BC|FW|BW|RW|AG|PRD|LB|HO)-(?:[A-Z]+-)*[0-9]+)`')`: the Terms definition, the same pattern as `scan.py`, with the prefixes `RW-`, `LB-` and `HO-` that the old one omitted. A last line makes the script exit 1 when a row has no rule ID or no source (the old script only printed the list, so no run could fail). The script is the appendix text, extracted by script into `cw8/dwcheck.py`; the round 1 script is kept as `cw8/dwcheck.r1.py`.
+
+| Run | Command (from `cw8/`) | Result |
+|---|---|---|
+| Old pattern on the round 1 log (`git show 478cf54:items/FT-001/change-log.md`) | `python3 -I dwcheck.r1.py r1 \| grep DW-02-4` | `rows without rule ID or source: []` (the defect, reproduced) |
+| New pattern on the round 1 log | `python3 -I dwcheck.py r1; echo $?` | `rows without rule ID or source: [('CL-19', 'no rule ID'), ('CL-49', 'no rule ID')]`, exit 1 (the check now sees `F-CODE-01`) |
+| **New pattern on the fixed log** | `python3 -I dwcheck.py <worktree>; echo $?` | **`DW-02-4 change rows: 63 distinct CL IDs: 63 rows without rule ID or source: []`**, exit 0 |
+| Negative control A: scratch copy of the fixed log (`cw8/neg/`), `CL-49` cell `` `FW-REV-CODE-001`, `FW-REV-CODE` `` replaced by `` `FW-REV-CODE` `` | `python3 -I dwcheck.py neg; echo $?` | `[('CL-49', 'no rule ID')]`, **exit 1: fails as it must**. The old pattern on the same copy: `[]` (does not fail) |
+| Negative control B: A, and the only rule ID of `CL-02`, `` `FW-RES-006` ``, replaced by the phase ID `` `FW-RES` `` | same | `[('CL-02', 'no rule ID'), ('CL-49', 'no rule ID')]`, **exit 1: fails as it must** |
+
+The scratch copy holds `change-log.md` and `friction-log.md` copied from the worktree and a symlink `docs` to the worktree's `docs/`; the repository was not touched by the controls (`git status --short` lists only the intended files, below).
+
+### Done-when status, round 2
+
+Environment: local, macOS, from the worktree root, on the working tree of this session (blobs above). The scripts are the appendix scripts as extracted (`scan.py`, `sessions.py` from the appendix of [test-INC-01.md](test-INC-01.md)); `dw5.py` and `ids.py` read the journal of the integration line (main checkout, which holds the round 1 Handoffs and the claim of CW-8).
+
+| # | Round 2 result | Evidence (command, output) |
+|---|---|---|
+| `DW-02-1` | **met**, unchanged | `python3 -I dwcheck.py <worktree>`: header fields `Artifact`, `Item`, `Version`, `Status`, `Author`, `Date`, `Cutoff`: six present, cutoff stated |
+| `DW-02-2` | **met**, unchanged | same run: 16 files listed, 16 subsections, 0 missing, 0 extra, 0 subsections with neither table nor `No change:` |
+| `DW-02-3` | **met**, unchanged | same run: 150 rows, 150 unique, equal to `F-01` to `F-150` and to the friction log up to `F-150`; 135 `adopted`, 13 `no specification change`, 2 `not adopted` |
+| `DW-02-4` | **met**, now with the Terms definition | same run: 63 change rows, 63 distinct `CL` IDs, 0 rows without a rule ID or a source, exit 0; 135 friction IDs cited equal the 135 `adopted` rows; `PA` 2, 3, 4 each in a row. Negative controls above fail as they must |
+| `DW-02-5` | **met**, unchanged | `python3 -I dw5.py <worktree> <main checkout>`: 138 adopted IDs (135 friction, 3 `PA`), 0 absent from every change row; 63 of 63 `Adopted by` `` `D-17` ``, 0 others; no range |
+| `DW-02-6` | **met**, unchanged | same run: tiers 18 + 35 + 10 = 63, 63 distinct, covering `CL-01` to `CL-63`; "Blocks `M2`" equals the `D-18` list (18, 18); every `CL` of `D-18` is a change row; `go with changes` twice in the log, `no-go` 0, `` `go` `` alone 0. `Q-13` and `D-18` are read in the journal, which this rework does not change |
+| `DW-02-7` | **met**, unchanged | `scan.py` (both readings): 38 and 50 rule IDs found, 0 missing from `Where`, `FT-001` `Q-07` named: True, on both trees. `sessions.py`: 15 sessions in scope (23 with `--strict`), 0 unmatched (no row with `scope=1` and neither a Handoff, a friction entry nor a Question), every `phases_ok=1` and, in scope, `cause_ok=1`. `lb.py`: same output on both trees, 7 entries naming an `LB` ID (see the note below). `conv.py`: same output on both trees, unchanged. `metrics.md` and `friction-log.md` were not edited (`git status`) |
+| `DW-02-8` | **met**, unchanged | `sh dw8.sh` in the worktree: `SC-F-14` prints nothing (worktree and branch), `SC-N-01 exit 1`, `SC-N-02 exit 1`, `SC-F-25` prints nothing, suite exit 0 with the two `PASS` lines; and `for c in checks/*.sh; do sh "$c" \|\| exit 1; done`: the two `PASS` lines, exit 0, no `FAIL` |
+| `DW-02-9` | **met, in the form stated** | `git merge-base HEAD feat/FT-001-m0-paper-prototype` = `43e92fb`; `git diff --name-only 43e92fb HEAD` (committed state `7bfbd7d`) lists `change-INC-02.md`, `change-log.md`, `plan.md`, `test-INC-02.md` and, committed by the harness after round 1, the three review reports and `trace.md` (QA's evidence); `item.md` and `journal.md` come from the integration line. Uncommitted in this session: `git diff --name-only HEAD` lists `change-log.md`, `plan.md`; the two records `change-INC-02.md` and `test-INC-02.md` change as well; no other file. `metrics.md`, `friction-log.md`, `trace.md`, `criteria.md`, `docs/` unchanged by this session; `plan.md` differs from `HEAD` in the one status row |
+
+**Note on `DW-01-7` at this head.** The Handoff of CR-3 (round 1) names `LB-12` in its `Transition` ("`LB-12` applies once every review of the round has issued its report; it is not made by this entry"): the 7th entry of `lb.py`, after the six that `ART-TEST` of round 1 lists. It is the same case as the Handoff of CR-2 for `INC-01` (already among the six): the transition is named and not made, so it is not a round (the convention of `metrics.md`, "Rework rounds"), and the table of `metrics.md` is unchanged. The harness records the round of `LB-12` when it makes the transition (`FW-REV-104`); `DW-01-7` should be read again then. Not corrected here (`metrics.md` is the harness's).
+
+**Check suite** (`FW-PROG-TEST-003`): `for c in checks/*.sh; do sh "$c" || exit 1; done` from the worktree root: exit 0; `PASS (i): PRD-LRN-03 does not say the evaluation set starts with the M5 pilot items` and `PASS (iii): the M0 row names both M0 items and keeps them as the first reference items`; no `FAIL`. 1 script, 1 passed, 0 failed, 0 skipped. No test skipped, disabled or removed, no check weakened: the only check changed is `DW-02-4`, which now fails where it did not (`FW-PROG-TEST-103`).
+
+**Other constraints:** `SC-N-04` (no journal line removed): `git log -p --format= -- items/FT-001/journal.md | grep ...` prints 0 lines for both journals on the change line; the journal of the main checkout was only appended to (the claim is in `item.md`, the Handoff is one `cat >>`). The five reviewers' notes and findings other than the four answered are not acted on (see [change-INC-02.md](change-INC-02.md) "Round 2").
+
+
 ## Appendix: scripts used (`F-80`)
 
-Run as `python3 -I <script> <root>` from any directory, `<root>` being the worktree root (`dw5.py` takes the root of the change line and the root of the integration line, in that order); they only read files. `scan.py` (`SC-F-06`, `SC-F-08`) and `sessions.py` (`SC-F-04`) are those of the appendix of [test-INC-01.md](test-INC-01.md), byte for byte (checked); they are not repeated. Listed here: `lb.py` (`SC-F-17`), `conv.py` (the conventions of `C-3` on the friction rows), `dwcheck.py` (`DW-02-1` to `DW-02-4`), `dw8.sh` (`DW-02-8`, `SC-F-25`), `dw5.py` (`DW-02-5`, `DW-02-6` and the tiers), `ids.py` (`SC-N-05`).
+Run as `python3 -I <script> <root>` from any directory, `<root>` being the worktree root (`dw5.py` takes the root of the change line and the root of the integration line, in that order); they only read files. `scan.py` (`SC-F-06`, `SC-F-08`) and `sessions.py` (`SC-F-04`) are those of the appendix of [test-INC-01.md](test-INC-01.md), byte for byte (checked); they are not repeated. Listed here: `lb.py` (`SC-F-17`), `conv.py` (the conventions of `C-3` on the friction rows), `dwcheck.py` (`DW-02-1` to `DW-02-4`; the `DW-02-4` pattern and the exit status are those of round 2), `dw8.sh` (`DW-02-8`, `SC-F-25`), `dw5.py` (`DW-02-5`, `DW-02-6` and the tiers), `ids.py` (`SC-N-05`).
 
 ### lb.py
 
@@ -197,7 +258,8 @@ print('  by kind:', dict(collections.Counter(d[1] for d in disp)))
 # DW-02-4: every change row has a rule ID and a source; no CL ID repeats
 areas = t.split('## Areas')[1].split('## Friction disposition')[0]
 rows = [l for l in areas.split('\n') if re.match(r'^\| `CL-\d+` \|', l)]
-RID = re.compile(r'`((?:BC|FW|BW|AG|PRD)-[A-Z0-9-]*[0-9A-Z])`')
+# rule ID as criteria.md "Terms" defines it: prefix, capital-letter groups, ending in digits (a phase ID such as FW-REV-CODE is not one)
+RID = re.compile(r'`((?:BC|FW|BW|RW|AG|PRD|LB|HO)-(?:[A-Z]+-)*[0-9]+)`')
 SRC = re.compile(r'`(F-\d+|BG-001 D-06 PA-[2-4])`')
 cl = []
 problems = []
@@ -218,6 +280,7 @@ adopted = {d[0] for d in disp if d[1].strip() == 'adopted'}
 print('  friction IDs cited by changes:', len(cited), 'adopted rows:', len(adopted), 'equal:', cited == adopted)
 pa = set(re.findall(r'BG-001 D-06 PA-(\d)', areas))
 print('  prevention actions in change rows:', sorted(pa))
+sys.exit(1 if problems else 0)  # DW-02-4 fails the run when a row has no rule ID or no source
 ```
 
 ### dw8.sh
