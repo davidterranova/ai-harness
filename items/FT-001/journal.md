@@ -1390,9 +1390,9 @@ Self-verification (`AG-COMMON-601` to `AG-COMMON-604`): the review, the evidence
 | Recommended answer | Option 1: every change cites the friction entries that show its need, nothing is applied by this item, and a larger input costs `FT-002` only when it plans its own increments; `CL-61` is the one change that is yours to decide on the merits |
 | `blocking` | yes for `INC-02` (its hand-off to review needs the Decision, `P-2`); no other work of the item waits |
 | Provisional assumption | none (blocking) |
-| Status | `open` |
+| Status | `answered` (2026-12-04, by the human owner) |
 | Routed to instance | Not applicable in the manual run: the owner is the only human and the harness |
-| Answer, answered by, answer date | — |
+| Answer, answered by, answer date | **Answered by David Terranova (human owner), 2026-12-04**, in the Claude Code conversation, verbatim: "agree with your recommendations, keep moving forward", after being shown the options and the harness's recommendation (option 1, adopt as proposed). **Option 1.** Recorded as `D-17` |
 
 ---
 
@@ -1412,9 +1412,9 @@ Self-verification (`AG-COMMON-601` to `AG-COMMON-604`): the review, the evidence
 | Recommended answer | `go with changes`, as in the Recommendation row |
 | `blocking` | no (the verdict is needed before `FW-REV-ACCEPT` starts, `P-3`; `INC-02` does not wait for it) |
 | Provisional assumption | `go with changes` with the changes of the Recommendation row, for the plan of `FT-002` only; no verdict is recorded until you decide |
-| Status | `open` |
+| Status | `answered` (2026-12-04, by the human owner) |
 | Routed to instance | Not applicable in the manual run: the owner is the only human and the harness |
-| Answer, answered by, answer date | — |
+| Answer, answered by, answer date | **Answered by David Terranova (human owner), 2026-12-04**, in the same answer as `Q-12`, verbatim: "agree with your recommendations, keep moving forward", after being shown the Code writer's recommendation and the harness's: `go with changes` with the 17 listed changes, **plus `CL-44`** (role card and item digest) on the harness's recommendation. Recorded as `D-18` |
 
 ---
 
@@ -1434,5 +1434,35 @@ Self-verification (`AG-COMMON-601` to `AG-COMMON-604`): the review, the evidence
 | Next action | Harness (owner): (a) commit on the integration line `journal.md` and `item.md`, and on `feat/FT-001-inc-02` the claim row of `plan.md` alone, then `change-log.md`; (b) show `Q-12` and `Q-13` to the owner in one batch, with the adoption options and the recommendation, and record the answers verbatim with the Decisions; (c) append the friction rows of Known issues from `F-151` and the session row of CW-6 (cause of the stop: `harness`, `F-126`: no route sends the owner's own choices to the owner from inside an increment, so the plan schedules them as `P-2` and `P-3`); both files are not under review, `INC-02` has changed neither; (d) record the owner time of this stretch (`P-4`); (e) launch a Code writer instance on `INC-02` with this entry, the Decisions and the scratchpad scripts |
 
 Self-verification (`AG-COMMON-601` to `AG-COMMON-604`): [change-log.md](change-log.md) was read again as stored (the header, the priority table, one subsection per file, the first and last rows of the disposition table) and every row of the generator's table was compared with the text of the friction entries it cites; the text of `Q-12`, `Q-13` and this entry was re-read as stored; every command cited was run in this session and its output read (counts, not only exit statuses); the rule IDs cited in the change rows were checked by `grep` to exist as tokens in `docs/`; the IDs cited here were checked to exist in the item's files. Independence: CW-6 authored the change log and verified none of it independently (`AG-COMMON-412`); it set no criterion to `met` (`FW-TRC-005`, `FW-PROG-TEST-102`).
+
+---
+
+## D-17: Adoption of the Draft v3 change log (`Q-12`, option 1)
+
+| Field | Value |
+|---|---|
+| `id` | `D-17` |
+| Date | 2026-12-04 |
+| Decided by | David Terranova (human owner), in the Claude Code conversation, verbatim: "agree with your recommendations, keep moving forward" (answer to `Q-12`, following the recommendation of option 1) |
+| Kind | `other` (the adoption Decision of `C-2`, [rfc.md](rfc.md) §5; `P-2` of [plan.md](plan.md) §4) |
+| Statement | `FT-001` adopts every change of [change-log.md](change-log.md) as proposed at `81de8b4` (`feat/FT-001-inc-02`): `CL-01` to `CL-63`, none excluded. **Adopted friction IDs (135):** `F-01`, `F-02`, `F-03`, `F-04`, `F-05`, `F-06`, `F-07`, `F-08`, `F-09`, `F-10`, `F-11`, `F-12`, `F-13`, `F-14`, `F-16`, `F-17`, `F-18`, `F-19`, `F-20`, `F-21`, `F-24`, `F-25`, `F-26`, `F-27`, `F-28`, `F-29`, `F-30`, `F-31`, `F-32`, `F-33`, `F-34`, `F-35`, `F-36`, `F-37`, `F-38`, `F-39`, `F-40`, `F-41`, `F-42`, `F-43`, `F-44`, `F-45`, `F-46`, `F-47`, `F-48`, `F-50`, `F-51`, `F-52`, `F-53`, `F-54`, `F-55`, `F-56`, `F-57`, `F-58`, `F-59`, `F-60`, `F-64`, `F-66`, `F-67`, `F-68`, `F-69`, `F-71`, `F-73`, `F-74`, `F-75`, `F-76`, `F-77`, `F-78`, `F-79`, `F-80`, `F-81`, `F-82`, `F-84`, `F-85`, `F-86`, `F-88`, `F-89`, `F-90`, `F-91`, `F-92`, `F-93`, `F-94`, `F-95`, `F-96`, `F-97`, `F-98`, `F-99`, `F-100`, `F-101`, `F-102`, `F-103`, `F-104`, `F-105`, `F-106`, `F-107`, `F-108`, `F-110`, `F-111`, `F-112`, `F-113`, `F-114`, `F-115`, `F-116`, `F-117`, `F-118`, `F-119`, `F-120`, `F-122`, `F-123`, `F-124`, `F-126`, `F-127`, `F-128`, `F-129`, `F-130`, `F-131`, `F-132`, `F-133`, `F-134`, `F-135`, `F-136`, `F-137`, `F-138`, `F-139`, `F-140`, `F-141`, `F-142`, `F-143`, `F-144`, `F-145`, `F-146`, `F-147`, `F-148`, `F-149`, `F-150`. **Adopted prevention actions of `BG-001` `D-06`:** `BG-001 D-06 PA-2`, `BG-001 D-06 PA-3`, `BG-001 D-06 PA-4` (`CL-59` to `CL-61`; `CL-61`, flagged as the owner's call, is adopted). The 13 entries `no specification change` and the 2 entries `not adopted` (`F-70`, `F-125`) keep their dispositions. Nothing is applied by `FT-001` (`D-04` (1)); `FT-002` applies the adopted changes and may still narrow its own scope at its `G-INTAKE` |
+| Rationale | Owner's answer, following the recommendation: every change cites the friction that shows its need; adoption edits nothing; `FT-002` plans its own increments |
+| Artifacts and versions affected | `change-log.md`: the Code writer of `INC-02` fills every `Adopted by` cell with `D-17` and sets the header `Status` to `ready` |
+| Related | `Q-12`; `C-2`; `P-2`; `SC-F-14`; `BG-001` `D-06` |
+
+---
+
+## D-18: Verdict for `M2`: `go with changes` (`Q-13`)
+
+| Field | Value |
+|---|---|
+| `id` | `D-18` |
+| Date | 2026-12-04 |
+| Decided by | David Terranova (human owner), same answer as `D-17` (recorded in `Q-13`) |
+| Kind | `other` (the verdict Decision of `C-4`, `D-04` (2); `P-3` of [plan.md](plan.md) §4) |
+| Statement | Verdict: **`go with changes`**. The specifications of Draft v2 can drive `M2` once these 18 changes are applied (or applied to the `M2` input before each is coded): `CL-01`, `CL-02`, `CL-03`, `CL-04`, `CL-05`, `CL-06`, `CL-07`, `CL-10`, `CL-16`, `CL-18`, `CL-23`, `CL-25`, `CL-26`, `CL-27`, `CL-30`, `CL-44`, `CL-62`, `CL-63`. `CL-44` (a role card that carries the text of every ID it cites, and an item digest per session) is added to the 17 changes the Code writer proposed. Caution recorded with the verdict: the class XS lane, which `M2` builds first, a code increment, class L and the research workflow were not run in `M0`; their first walk-through is a risk this verdict does not cover |
+| Rationale | The 17 changes are the rules the `M2` interpreter, store and MCP server would otherwise encode while conflicting or unmeetable (`Q-13`). `CL-44` is added on the harness's recommendation, from the cost measures of [metrics.md](metrics.md): every session cost at least about 130k tokens whatever the task, 28 recorded sessions before CW-6 sum to 6,705,846 tokens, and `BG-001` (class S, a one-line fix) took 12 sessions and 2,599,467 tokens; `M2` automates sessions, so without `CL-44` it automates that cost. No change of structure is needed, so `no-go` is not supported |
+| Artifacts and versions affected | `change-log.md`: the Code writer of `INC-02` moves `CL-44` from the tier "Before `M3`" to the tier of the changes that block `M2` in "Priority for `M2`" (18 changes), so the log and the verdict agree. Recorded in `ART-CLOSURE` at release (`SC-F-22`) |
+| Related | `Q-13`; `C-4`; `P-3`; `SC-F-22`, `SC-F-23`; `F-21`, `F-73` |
 
 ---
