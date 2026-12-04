@@ -1254,9 +1254,9 @@ Self-verification (`AG-COMMON-601` to `AG-COMMON-604`): the report and this entr
 | Recommended answer | Option 1, because the statement of `SC-F-17` is about a phase repeated through a backward transition, and a Handoff that says "no `LB-12`" is evidence that none was made |
 | `blocking` | yes for the verdict `pass` of `FW-REV-QA` on `INC-01` and for `SC-F-17`; no for the other verifications, which are done (`FW-QST-004`). Round 1 is issued with the verdict `changes-requested` for two findings, one of them this Question (`F-QA-02`) |
 | Provisional assumption | none (blocking) |
-| Status | `open` |
+| Status | `answered` (2026-12-04, by the human owner: the Question concerns the wording of an approved criterion, which only the owner changes, `D-AMEND-SCOPE`) |
 | Routed to instance | A Product manager instance picked by the owner (manual run) |
-| Answer, answered by, answer date | — |
+| Answer, answered by, answer date | **Answered by David Terranova (human owner), 2026-12-04**, in the Claude Code conversation, verbatim: "fox both wordings" ("fix"), after being shown the harness's recommendation. **Option 1**: a denial or a proposal is not a round; the Decision fields read are `Statement` and `Transition`; QA-10's proposed wording is adopted. Recorded as `D-15` |
 
 ---
 
@@ -1286,3 +1286,33 @@ Exit criteria of `FW-REV-QA`, checked on the artifacts as stored (a criterion wi
 | `FW-REV-QA-005` | met: Evidence and Status of `SC-F-09` (`met`) updated; Evidence of 16 rows verified at `acceptance` updated, Status `pending` | [trace.md](trace.md) |
 
 Self-verification (`AG-COMMON-601` to `AG-COMMON-604`): the review, the evidence file and the changed rows of `trace.md` were re-read as stored; every command cited was run in this session and its output read (counts and not only exit statuses: 134 rows, 23 sessions, 33 and 46 rule IDs, 3 differences, 5 files); the IDs cited were checked to exist by `grep`. Independence: QA-10 authored no part of the change set and set only `SC-F-09` to `met` (`FW-TRC-005`).
+
+## D-14: Plan amendment: `DW-01-9` and `DW-02-9` name the increment's own records
+
+| Field | Value |
+|---|---|
+| `id` | `D-14` |
+| Date | 2026-12-04 |
+| Decided by | David Terranova (human owner), in the Claude Code conversation: "fox both wordings" (option 1 of the harness's recommendation after the `INC-01` review round 1) |
+| Kind | `deviation` (a plan amendment, normally the Architect's, `AG-ARCH-102`, made by the owner and applied by the harness without an Architect session) |
+| Statement | In [plan.md](plan.md), `DW-01-9` and `DW-02-9` also allow the increment's own records on the change line: `ART-CHANGE`, `ART-TEST`, `ART-REVIEW` reports, the Evidence and Status cells of `trace.md`, and files under `items/FT-001/evidence/`. `ART-PLAN` version 1.1, amendment history row added. No scope, order or other done-when entry changes |
+| Rationale | `DW-01-9` could not be met by any increment that follows `FW-PROG-IMPL` (`F-QA-01` of QA-10; observation (a) of `Q-09` by CW-5); the records themselves are correct |
+| Artifacts and versions affected | `ART-PLAN` version 1 → 1.1 (integration line) |
+| Related | `F-QA-01`; `Q-09`; `F-135`, `F-145` (queued) |
+
+---
+
+## D-15: `D-AMEND-SCOPE`: pass condition of `SC-F-17` counts transitions made
+
+| Field | Value |
+|---|---|
+| `id` | `D-15` |
+| Date | 2026-12-04 |
+| Decided by | David Terranova (human owner), same answer as `D-14` (recorded in `Q-11`) |
+| Kind | `D-AMEND-SCOPE`, with a `deviation`: QA-10's proposed wording is recorded as its Verifiability confirmation (as `D-11`), and `G-SCOPE` is waived for this one row (as `D-13` item (6)) |
+| Statement | The pass condition of `SC-F-17` becomes QA-10's wording of `Q-11` option 1: "For each journal and each `LB` ID that the `Transition` field of a Handoff, or the `Statement` or `Transition` field of a Decision, states as a transition made, the number of such entries equals the rounds that the rework table records for that item and `LB` ID. An entry that names an `LB` ID only to say that it does not apply, or that it is proposed and not yet decided, is not counted." The rest of the row is unchanged. `ART-CRITERIA` version 6, applied by the harness |
+| Rationale | As written, the criterion counted denials as rounds and missed the one real round (`LB-07` in the `Transition` of `D-09`): it passed on no reading (`F-QA-02`, CR-2 `F-CODE-01`). `SC-F-17` is a `should` |
+| Next | A QA instance runs `FW-REV-QA` round 2 on `INC-01` at the same reviewed revision `dd08e26` (the change set is unchanged; the code and security verdicts of round 1 stand, `FW-REV-002`), re-reading `DW-01-7` and `DW-01-9` under `D-14` and `D-15`, and writes the correction entry for the two counts of the QA-10 Handoff |
+| Related | `Q-11`; `D-11`, `D-13`; `F-QA-02`; `F-144` (queued) |
+
+---
