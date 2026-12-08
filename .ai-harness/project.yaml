@@ -1,0 +1,5 @@
+# ai-harness configuration for this repository (D9). The harness itself is its first user.
+workflows:
+  default: feature
+  enabled:
+    feature: 1
