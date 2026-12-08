@@ -25,6 +25,8 @@ type Memory struct {
 	Authors     map[int64][]string
 	Bot         string
 	Permissions map[string]string
+	// PermissionErr, when set, is returned by every Permission call (a bot without admin rights).
+	PermissionErr error
 }
 
 type memIssue struct {
@@ -249,6 +251,9 @@ func (m *Memory) ListComments(_ context.Context, number int64) ([]Comment, error
 func (m *Memory) Permission(_ context.Context, user string) (string, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.PermissionErr != nil {
+		return "", m.PermissionErr
+	}
 	if p, ok := m.Permissions[user]; ok {
 		return p, nil
 	}

@@ -6,6 +6,7 @@ package dispatch
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"regexp"
@@ -61,7 +62,33 @@ type Service struct {
 	Bot string
 	// Repo is owner/name, Dir the checkout the agent works in, RunURL the link to this run's log.
 	Repo, Dir, RunURL string
-	Log               *slog.Logger
+	// AllowedUsers may command agents in addition to the repository owner. Set it from an Actions
+	// variable, which only repository admins can change.
+	AllowedUsers []string
+	Log          *slog.Logger
+}
+
+// mayCommand decides whether a user may command agents: the repository owner and the allowed
+// users always may. Anyone else needs write access, which only a bot with admin rights can look up
+// (Gitea answers 403 otherwise); a lookup the bot is not allowed to make means no.
+func (s *Service) mayCommand(ctx context.Context, user string) (bool, error) {
+	if owner, _, _ := strings.Cut(s.Repo, "/"); strings.EqualFold(user, owner) {
+		return true, nil
+	}
+	for _, u := range s.AllowedUsers {
+		if strings.EqualFold(strings.TrimSpace(u), user) {
+			return true, nil
+		}
+	}
+	p, err := s.T.Permission(ctx, user)
+	if errors.Is(err, tracker.ErrForbidden) {
+		s.Log.Info("cannot look up the permission; add the user to HARNESS_ALLOWED_USERS to let them command agents", "user", user)
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("permission of %s: %w", user, err)
+	}
+	return tracker.CanWrite(p), nil
 }
 
 // Pending returns the commands on an issue that have no reply yet, oldest first.
@@ -103,11 +130,10 @@ func (s *Service) HandleIssue(ctx context.Context, number int64) (int, error) {
 		}
 		allowed, ok := perms[cmd.Author]
 		if !ok {
-			p, err := s.T.Permission(ctx, cmd.Author)
-			if err != nil {
-				return handled, fmt.Errorf("permission of %s: %w", cmd.Author, err)
+			var err error
+			if allowed, err = s.mayCommand(ctx, cmd.Author); err != nil {
+				return handled, err
 			}
-			allowed = tracker.CanWrite(p)
 			perms[cmd.Author] = allowed
 		}
 		if !allowed {

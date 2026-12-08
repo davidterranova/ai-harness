@@ -11,6 +11,9 @@ import (
 // ErrNotFound is returned when an issue, label, board or column does not exist.
 var ErrNotFound = errors.New("not found")
 
+// ErrForbidden is returned when the harness account may not read or do something.
+var ErrForbidden = errors.New("forbidden")
+
 // Issue is a ticket.
 type Issue struct {
 	// ID is the global id the board endpoints use; Number is the repository-local number.

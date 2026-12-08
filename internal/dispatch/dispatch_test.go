@@ -3,6 +3,7 @@ package dispatch
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"strings"
@@ -120,6 +121,25 @@ func TestCommandsFromReadersAreIgnored(t *testing.T) {
 	n, err := svc.HandleIssue(context.Background(), 7)
 	if err != nil || n != 0 || len(runner.calls) != 0 || len(mem.Comments[7]) != 1 {
 		t.Fatalf("HandleIssue = %d, %v; calls %d; comments %v", n, err, len(runner.calls), mem.Comments[7])
+	}
+}
+
+func TestAuthorizationWhenTheBotCannotLookUpPermissions(t *testing.T) {
+	ctx := context.Background()
+	runner := &fakeRunner{res: agent.Result{Text: "ok"}}
+	mem, svc := setup(t, runner)
+	mem.PermissionErr = fmt.Errorf("HTTP 403: %w", tracker.ErrForbidden) // Gitea, bot with write access only
+	svc.Repo = "owner/r"
+	svc.AllowedUsers = []string{" Teammate "}
+	mem.AddComment(7, "owner", "/ai ask from the repository owner")
+	mem.AddComment(7, "teammate", "/ai ask from an allowed user")
+	mem.AddComment(7, "dev", "/ai ask from a collaborator nobody listed")
+	n, err := svc.HandleIssue(ctx, 7)
+	if err != nil {
+		t.Fatalf("a 403 on the lookup must not fail the run: %v", err)
+	}
+	if n != 2 || len(runner.calls) != 2 {
+		t.Fatalf("answered %d (agent runs %d), want the owner and the allowed user only", n, len(runner.calls))
 	}
 }
 
