@@ -4,7 +4,7 @@ AI agents that work tickets on Gitea. Each repository keeps its issues and its k
 
 Workflows, agents and Claude access are defined in YAML in this repository. Other repositories are onboarded with one command and one pull request.
 
-**Status:** Inc 5 of the plan. Status labels drive the kanban board, `/ai ask` answers questions, the implementer opens a pull request for a ticket in In Progress, the reviewer reviews it in In Review, and `harness onboard` brings in other repositories.
+**Status:** Inc 5 of the plan is done; `homelab/cqrs` is the second onboarded repository. Status labels drive the kanban board, `/ai ask` answers questions, the implementer opens a pull request for a ticket in In Progress, the reviewer reviews it in In Review, and `harness onboard` brings in other repositories.
 
 **Start here:** [docs/usage.md](docs/usage.md), which covers how to work with the harness and every command. To add a repository, see [docs/onboarding.md](docs/onboarding.md).
 
