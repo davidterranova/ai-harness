@@ -58,6 +58,9 @@ type Config struct {
 	fsys   fs.FS
 }
 
+// ResolveModel turns an alias from claude.yaml or a model id into a model id.
+func (c Config) ResolveModel(m string) (string, error) { return resolveModel(m, c.Claude.Models) }
+
 // WithOverrides returns an agent with a workflow state's prompt file and model in place of its own
 // (an on_enter hook). Empty values keep the agent's.
 func (c Config) WithOverrides(name, promptFile, model string) (Agent, error) {

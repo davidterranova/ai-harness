@@ -330,3 +330,38 @@ func fsys(extra map[string]string) fstest.MapFS {
 	}
 	return m
 }
+
+type captureRunner struct{ req agent.Request }
+
+func (c *captureRunner) Run(_ context.Context, req agent.Request) (agent.Result, error) {
+	c.req = req
+	return agent.Result{Text: "COMMIT: x (#4)\n\nx"}, nil
+}
+
+func TestRepositoryAgentSettingsApply(t *testing.T) {
+	ctx := context.Background()
+	runner := &captureRunner{}
+	_, svc := workSetup(t, runner, &fakeWork{changed: [][]string{{"x"}}}, nil)
+	cfg, err := agent.Load(fsys(map[string]string{
+		"claude.yaml":             "auth: { mode: oauth_token, secret: TOKEN }\nmodels: { default: claude-sonnet-5-5, strong: claude-opus-5-5 }\ndefaults: { model: default, max_turns: 5, timeout: 1m }\n",
+		"agents/implementer.yaml": "name: implementer\nprompt: p.md\ntools: { allow: [Read, Edit] }\ncan: { open_pr: true }\n",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc.Agents = cfg
+	svc.States.Project.Agents = map[string]project.AgentSettings{"implementer": {Model: "strong", Allow: []string{"Bash(make:*)"}, Deny: []string{"Bash(rm:*)"}}}
+	if _, err := svc.RunState(ctx, 4); err != nil {
+		t.Fatal(err)
+	}
+	a := runner.req.Agent
+	if a.Model != "claude-opus-5-5" || a.Allow[len(a.Allow)-1] != "Bash(make:*)" || a.Deny[len(a.Deny)-1] != "Bash(rm:*)" {
+		t.Fatalf("agent = %+v", a)
+	}
+
+	// A workflow state's own model override wins over the repository's.
+	got, err := svc.agentFor(&workflow.Hook{Agent: "implementer", Model: "default"})
+	if err != nil || got.Model != "claude-sonnet-5-5" {
+		t.Fatalf("agentFor = %+v, %v", got, err)
+	}
+}
