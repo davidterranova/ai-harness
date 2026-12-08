@@ -306,7 +306,7 @@ Choose from what dogfooding reveals. File friction as issues labelled `harness/f
 
 ## Guardrails from day one
 
-- Only repo collaborators can trigger an agent. This is checked through the collaborator permission API, because payloads have no `author_association` (spike F3).
+- Only the repository owner and the users in the `HARNESS_ALLOWED_USERS` Actions variable can command agents. Payloads have no `author_association` (spike F3), and a bot that isn't an admin cannot look up other users' permissions (spike F10). Only repo admins can change the variable.
 - The agent process never gets the Gitea token; the engine does every write. The checkout doesn't store the token either. The only secret an agent can reach is the Claude token it runs with, and the read-only assistant is denied `Read` on `/proc` (checked against the real CLI). Events sent by the bot are ignored, unless a transition explicitly allows them (the reviewer on a PR the bot opened).
 - The bot cannot push to `main` and cannot merge. Agents push only `ai/*` branches.
 - The engine enforces what each agent may do (`can:`), whatever the prompt says.
@@ -338,7 +338,7 @@ Choose from what dogfooding reveals. File friction as issues labelled `harness/f
 |---|---|---|---|---|---|
 | 0 | Platform spike (after the Gitea upgrade) | — | `feat/gitea-harness-inc0-spike` | done | #2 |
 | 1 | Labels drive the board | 0 | `feat/gitea-harness-inc1-board-sync` | done | #3 |
-| 2 | Ask the agent | 1 | `feat/gitea-harness-inc2-ask` | in progress | |
+| 2 | Ask the agent | 1 | `feat/gitea-harness-inc2-ask`, `fix/dispatch-authorization` | in review | #5, #6 |
 | 3 | Implementer | 2 | | todo | |
 | 4 | Review, rework, done | 3 | | todo | |
 | 5 | Onboard an external repo | 4 | | todo | |

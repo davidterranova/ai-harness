@@ -26,6 +26,7 @@ Date: 2026-12-08. Gitea 28.4.0, `gitea-runner` 5.2.3 (2 runners × capacity 2, a
 - **F6. Gitea 28 has no CSRF tokens in its web forms.** It checks the `Origin` header instead. This matters only for scripts that use the web UI, such as the TOTP enrollment.
 - **F8. Reviews arrive as `pull_request_review` / `reviewed`.** The verdict is in `review.type` (`pull_request_review_rejected` for a change request). A merge arrives as `pull_request` / `closed` with `merged: true`, followed by `issues` / `closed` when the PR says `Closes #n`.
 - **F9. Claude's `--output-format json` reports `usage` (tokens, cache) and `total_cost_usd`**, even on a subscription token. Inc 6 can build its run footer and its cost tracking on it.
+- **F10 (found after Inc 2 merged). Only repository admins can look up another user's permission** (`GET …/collaborators/{user}/permission` returns 403 for a write collaborator). F3 was checked with an admin token, so the spike missed it. The bot stays a write collaborator, and the harness lets in the repository owner and the users listed in the `HARNESS_ALLOWED_USERS` Actions variable (which only admins can set). Anyone else needs a lookup the bot is allowed to make.
 - **F7. Cold start: 5.5 minutes** to pull `runner-images:ubuntu-latest` on a Pi on first use. The harness image must be small, and the runners should pull it ahead of time.
 
 ## Setup created during the spike
