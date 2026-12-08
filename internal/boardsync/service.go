@@ -1,0 +1,351 @@
+package boardsync
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"strings"
+	"time"
+
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/project"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/tracker"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
+)
+
+// Service applies decisions through the tracker. A Service is used for one run; it caches labels
+// and the board snapshot for the run's duration.
+type Service struct {
+	t    tracker.Tracker
+	cat  workflow.Catalog
+	proj project.Config
+	log  *slog.Logger
+
+	labels map[string]tracker.Label
+	snap   *snapshot
+}
+
+// New returns a service for one run.
+func New(t tracker.Tracker, cat workflow.Catalog, proj project.Config, log *slog.Logger) *Service {
+	return &Service{t: t, cat: cat, proj: proj, log: log}
+}
+
+// Result describes what a sync did to one issue.
+type Result struct {
+	Number  int64
+	Skipped bool
+	Changes []string
+}
+
+// SyncLabels creates the managed labels that are missing and makes existing ones exclusive.
+func (s *Service) SyncLabels(ctx context.Context) error {
+	for _, spec := range LabelSpecs(s.cat, s.proj) {
+		if _, err := s.ensureLabel(ctx, spec); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *Service) loadLabels(ctx context.Context) error {
+	if s.labels != nil {
+		return nil
+	}
+	all, err := s.t.ListLabels(ctx)
+	if err != nil {
+		return fmt.Errorf("list labels: %w", err)
+	}
+	s.labels = map[string]tracker.Label{}
+	for _, l := range all {
+		s.labels[l.Name] = l
+	}
+	return nil
+}
+
+func (s *Service) ensureLabel(ctx context.Context, spec tracker.Label) (tracker.Label, error) {
+	if err := s.loadLabels(ctx); err != nil {
+		return tracker.Label{}, err
+	}
+	if l, ok := s.labels[spec.Name]; ok {
+		if spec.Exclusive && !l.Exclusive {
+			if err := s.t.SetLabelExclusive(ctx, l.ID, true); err != nil {
+				return tracker.Label{}, fmt.Errorf("make label %q exclusive: %w", l.Name, err)
+			}
+			l.Exclusive = true
+			s.labels[l.Name] = l
+			s.log.Info("label made exclusive", "label", l.Name)
+		}
+		return l, nil
+	}
+	l, err := s.t.CreateLabel(ctx, spec)
+	if err != nil {
+		return tracker.Label{}, fmt.Errorf("create label %q: %w", spec.Name, err)
+	}
+	s.labels[l.Name] = l
+	s.log.Info("label created", "label", l.Name)
+	return l, nil
+}
+
+func (s *Service) specFor(name string) tracker.Label {
+	for _, spec := range LabelSpecs(s.cat, s.proj) {
+		if spec.Name == name {
+			return spec
+		}
+	}
+	// A pinned label of a workflow that is no longer enabled: still exclusive in its scope.
+	return tracker.Label{Name: name, Color: colorWorkflow, Exclusive: true}
+}
+
+// SyncBoards creates the boards and columns of the enabled workflows that are missing.
+func (s *Service) SyncBoards(ctx context.Context) error {
+	snap, err := s.snapshot(ctx)
+	if err != nil {
+		return err
+	}
+	for _, spec := range BoardSpecs(s.cat, s.proj) {
+		if _, err := s.ensureBoard(ctx, snap, spec); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *Service) ensureBoard(ctx context.Context, snap *snapshot, spec BoardSpec) (*tracker.Board, error) {
+	b := snap.board(spec.Title)
+	if b == nil {
+		created, err := s.t.CreateBoard(ctx, spec.Title)
+		if err != nil {
+			return nil, fmt.Errorf("create board %q: %w", spec.Title, err)
+		}
+		snap.boards = append(snap.boards, created)
+		b = &snap.boards[len(snap.boards)-1]
+		s.log.Info("board created", "board", spec.Title)
+	}
+	for _, title := range spec.Columns {
+		if b.Column(title) != nil {
+			continue
+		}
+		col, err := s.t.CreateColumn(ctx, b.ID, title)
+		if err != nil {
+			return nil, fmt.Errorf("create column %q on %q: %w", title, spec.Title, err)
+		}
+		b.Columns = append(b.Columns, col)
+		s.log.Info("column created", "board", spec.Title, "column", title)
+	}
+	return b, nil
+}
+
+// SyncIssue brings one issue in line with its workflow and moves its card. When notify is set, the
+// reasons for skipping an issue are explained in a comment; otherwise a comment is posted only when
+// something was changed.
+func (s *Service) SyncIssue(ctx context.Context, number int64, notify bool) (Result, error) {
+	is, err := s.t.GetIssue(ctx, number)
+	if err != nil {
+		return Result{}, fmt.Errorf("get issue %d: %w", number, err)
+	}
+	return s.syncIssue(ctx, is, notify)
+}
+
+func (s *Service) syncIssue(ctx context.Context, is tracker.Issue, notify bool) (Result, error) {
+	res := Result{Number: is.Number}
+	snap, err := s.snapshot(ctx)
+	if err != nil {
+		return res, err
+	}
+	d := Decide(is, snap.locate(is.ID), s.cat, s.proj)
+	if d.Skip {
+		res.Skipped = true
+		if notify && len(d.Notes) > 0 {
+			return res, s.t.Comment(ctx, is.Number, comment(d.Notes))
+		}
+		return res, nil
+	}
+
+	var addIDs []int64
+	for _, name := range d.AddLabels {
+		l, err := s.ensureLabel(ctx, s.specFor(name))
+		if err != nil {
+			return res, err
+		}
+		addIDs = append(addIDs, l.ID)
+		res.Changes = append(res.Changes, "+"+name)
+	}
+	if len(addIDs) > 0 {
+		if err := s.t.AddIssueLabels(ctx, is.Number, addIDs); err != nil {
+			return res, fmt.Errorf("add labels to #%d: %w", is.Number, err)
+		}
+	}
+	for _, name := range d.RemoveLabels {
+		l, ok := s.labels[name]
+		if !ok {
+			continue
+		}
+		// Adding an exclusive label may already have removed it; a 404 is fine.
+		if err := s.t.RemoveIssueLabel(ctx, is.Number, l.ID); err != nil && !errors.Is(err, tracker.ErrNotFound) {
+			return res, fmt.Errorf("remove label %q from #%d: %w", name, is.Number, err)
+		}
+		res.Changes = append(res.Changes, "-"+name)
+	}
+
+	moved, err := s.placeCard(ctx, snap, is, d)
+	if err != nil {
+		return res, err
+	}
+	if moved != "" {
+		res.Changes = append(res.Changes, moved)
+	}
+	if len(d.Notes) > 0 && (notify || len(res.Changes) > 0) {
+		if err := s.t.Comment(ctx, is.Number, comment(d.Notes)); err != nil {
+			return res, fmt.Errorf("comment on #%d: %w", is.Number, err)
+		}
+	}
+	return res, nil
+}
+
+func (s *Service) placeCard(ctx context.Context, snap *snapshot, is tracker.Issue, d Decision) (string, error) {
+	var spec BoardSpec
+	for _, b := range BoardSpecs(s.cat, s.proj) {
+		if b.Title == d.Board {
+			spec = b
+		}
+	}
+	if spec.Title == "" { // the board of a workflow that is no longer enabled
+		w, _ := s.cat.Get(d.Workflow)
+		spec = BoardSpec{Title: w.Board}
+		for _, st := range w.States {
+			spec.Columns = append(spec.Columns, st.Column)
+		}
+	}
+	board, err := s.ensureBoard(ctx, snap, spec)
+	if err != nil {
+		return "", err
+	}
+	target := board.Column(d.State.Column)
+	if target == nil {
+		return "", fmt.Errorf("board %q has no column %q", board.Title, d.State.Column)
+	}
+	cur, onBoard := snap.cards[is.ID]
+	switch {
+	case onBoard && cur.boardID == board.ID && cur.columnID == target.ID:
+		return "", nil
+	case onBoard && cur.boardID == board.ID:
+		if err := s.t.MoveIssue(ctx, board.ID, is.ID, target.ID); err != nil {
+			return "", fmt.Errorf("move #%d to %q: %w", is.Number, target.Title, err)
+		}
+	default:
+		if onBoard {
+			if err := s.t.RemoveFromColumn(ctx, cur.boardID, cur.columnID, is.ID); err != nil && !errors.Is(err, tracker.ErrNotFound) {
+				return "", fmt.Errorf("remove #%d from its old board: %w", is.Number, err)
+			}
+		}
+		if err := s.t.AddToColumn(ctx, board.ID, target.ID, is.ID); err != nil {
+			return "", fmt.Errorf("add #%d to %q: %w", is.Number, target.Title, err)
+		}
+	}
+	snap.cards[is.ID] = card{boardID: board.ID, columnID: target.ID}
+	return "card → " + board.Title + "/" + target.Title, nil
+}
+
+// Reconcile syncs labels, boards, every open issue and the issues closed since the given time. It
+// repairs missed events and cards moved by hand. Errors on single issues are logged and counted.
+func (s *Service) Reconcile(ctx context.Context, closedSince time.Time) (synced, failed int, err error) {
+	if err := s.SyncLabels(ctx); err != nil {
+		return 0, 0, err
+	}
+	if err := s.SyncBoards(ctx); err != nil {
+		return 0, 0, err
+	}
+	open, err := s.t.ListIssues(ctx, tracker.ListFilter{Open: true})
+	if err != nil {
+		return 0, 0, fmt.Errorf("list open issues: %w", err)
+	}
+	closed, err := s.t.ListIssues(ctx, tracker.ListFilter{Open: false, Since: closedSince})
+	if err != nil {
+		return 0, 0, fmt.Errorf("list closed issues: %w", err)
+	}
+	for _, is := range append(open, closed...) {
+		res, err := s.syncIssue(ctx, is, false)
+		if err != nil {
+			failed++
+			s.log.Error("sync failed", "issue", is.Number, "error", err)
+			continue
+		}
+		synced++
+		if len(res.Changes) > 0 {
+			s.log.Info("issue synced", "issue", is.Number, "changes", strings.Join(res.Changes, " "))
+		}
+	}
+	return synced, failed, nil
+}
+
+func comment(notes []string) string {
+	return "**ai-harness**\n\n- " + strings.Join(notes, "\n- ")
+}
+
+// --- board snapshot -------------------------------------------------------------------------
+
+type card struct{ boardID, columnID int64 }
+
+type snapshot struct {
+	boards []tracker.Board
+	cards  map[int64]card // issue id -> position, on harness boards only
+}
+
+func (s *snapshot) board(title string) *tracker.Board {
+	for i := range s.boards {
+		if s.boards[i].Title == title {
+			return &s.boards[i]
+		}
+	}
+	return nil
+}
+
+func (s *snapshot) locate(issueID int64) *Location {
+	c, ok := s.cards[issueID]
+	if !ok {
+		return nil
+	}
+	for _, b := range s.boards {
+		if b.ID != c.boardID {
+			continue
+		}
+		for _, col := range b.Columns {
+			if col.ID == c.columnID {
+				return &Location{Board: b.Title, Column: col.Title}
+			}
+		}
+	}
+	return nil
+}
+
+func (s *Service) snapshot(ctx context.Context) (*snapshot, error) {
+	if s.snap != nil {
+		return s.snap, nil
+	}
+	boards, err := s.t.ListBoards(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list boards: %w", err)
+	}
+	managed := map[string]bool{}
+	for _, w := range s.cat.All() {
+		managed[w.Board] = true
+	}
+	snap := &snapshot{cards: map[int64]card{}}
+	for _, b := range boards {
+		if !managed[b.Title] {
+			continue // never touch boards the harness does not own
+		}
+		snap.boards = append(snap.boards, b)
+		for _, col := range b.Columns {
+			ids, err := s.t.ColumnIssues(ctx, b.ID, col.ID)
+			if err != nil {
+				return nil, fmt.Errorf("list issues of %q/%q: %w", b.Title, col.Title, err)
+			}
+			for _, id := range ids {
+				snap.cards[id] = card{boardID: b.ID, columnID: col.ID}
+			}
+		}
+	}
+	s.snap = snap
+	return snap, nil
+}
