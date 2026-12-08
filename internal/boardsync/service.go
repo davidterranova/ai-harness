@@ -156,7 +156,8 @@ func (s *Service) syncIssue(ctx context.Context, is tracker.Issue, notify bool) 
 	if d.Skip {
 		res.Skipped = true
 		if notify && len(d.Notes) > 0 {
-			return res, s.t.Comment(ctx, is.Number, comment(d.Notes))
+			_, err := s.t.Comment(ctx, is.Number, comment(d.Notes))
+			return res, err
 		}
 		return res, nil
 	}
@@ -195,7 +196,7 @@ func (s *Service) syncIssue(ctx context.Context, is tracker.Issue, notify bool) 
 		res.Changes = append(res.Changes, moved)
 	}
 	if len(d.Notes) > 0 && (notify || len(res.Changes) > 0) {
-		if err := s.t.Comment(ctx, is.Number, comment(d.Notes)); err != nil {
+		if _, err := s.t.Comment(ctx, is.Number, comment(d.Notes)); err != nil {
 			return res, fmt.Errorf("comment on #%d: %w", is.Number, err)
 		}
 	}

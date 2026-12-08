@@ -42,6 +42,17 @@ func New(serverURL, token, repo string) (*Client, error) {
 	}, nil
 }
 
+// Whoami returns the login of the token's owner.
+func (c *Client) Whoami(ctx context.Context) (string, error) {
+	var u struct {
+		Login string `json:"login"`
+	}
+	if err := c.do(ctx, http.MethodGet, "/user", nil, &u); err != nil {
+		return "", err
+	}
+	return u.Login, nil
+}
+
 // APIError is a non-2xx answer from Gitea.
 type APIError struct {
 	Method, Path string
@@ -145,13 +156,14 @@ type apiIssue struct {
 	ID          int64      `json:"id"`
 	Number      int64      `json:"number"`
 	Title       string     `json:"title"`
+	Body        string     `json:"body"`
 	State       string     `json:"state"`
 	Labels      []apiLabel `json:"labels"`
 	PullRequest *struct{}  `json:"pull_request"`
 }
 
 func (i apiIssue) toDomain() tracker.Issue {
-	out := tracker.Issue{ID: i.ID, Number: i.Number, Title: i.Title, Open: i.State == "open"}
+	out := tracker.Issue{ID: i.ID, Number: i.Number, Title: i.Title, Body: i.Body, Open: i.State == "open"}
 	for _, l := range i.Labels {
 		out.Labels = append(out.Labels, l.Name)
 	}
@@ -195,8 +207,54 @@ func (c *Client) RemoveIssueLabel(ctx context.Context, number, id int64) error {
 	return c.do(ctx, http.MethodDelete, c.repoPath("/issues/%d/labels/%d", number, id), nil, nil)
 }
 
-func (c *Client) Comment(ctx context.Context, number int64, body string) error {
-	return c.do(ctx, http.MethodPost, c.repoPath("/issues/%d/comments", number), map[string]string{"body": body}, nil)
+func (c *Client) Comment(ctx context.Context, number int64, body string) (tracker.Comment, error) {
+	var cm apiComment
+	if err := c.do(ctx, http.MethodPost, c.repoPath("/issues/%d/comments", number), map[string]string{"body": body}, &cm); err != nil {
+		return tracker.Comment{}, err
+	}
+	return tracker.Comment{ID: cm.ID, Author: cm.User.Login, Body: cm.Body}, nil
+}
+
+func (c *Client) EditComment(ctx context.Context, id int64, body string) error {
+	return c.do(ctx, http.MethodPatch, c.repoPath("/issues/comments/%d", id), map[string]string{"body": body}, nil)
+}
+
+func (c *Client) DeleteComment(ctx context.Context, id int64) error {
+	return c.do(ctx, http.MethodDelete, c.repoPath("/issues/comments/%d", id), nil, nil)
+}
+
+type apiComment struct {
+	ID   int64  `json:"id"`
+	Body string `json:"body"`
+	User struct {
+		Login string `json:"login"`
+	} `json:"user"`
+}
+
+func (c *Client) ListComments(ctx context.Context, number int64) ([]tracker.Comment, error) {
+	raw, err := pages[apiComment](ctx, c, c.repoPath("/issues/%d/comments", number), url.Values{})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]tracker.Comment, 0, len(raw))
+	for _, cm := range raw {
+		out = append(out, tracker.Comment{ID: cm.ID, Author: cm.User.Login, Body: cm.Body})
+	}
+	return out, nil
+}
+
+func (c *Client) Permission(ctx context.Context, user string) (string, error) {
+	var p struct {
+		Permission string `json:"permission"`
+	}
+	err := c.do(ctx, http.MethodGet, c.repoPath("/collaborators/%s/permission", url.PathEscape(user)), nil, &p)
+	if errors.Is(err, tracker.ErrNotFound) {
+		return tracker.PermissionNone, nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return p.Permission, nil
 }
 
 // --- labels ---------------------------------------------------------------------------------

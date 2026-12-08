@@ -17,6 +17,7 @@ type Issue struct {
 	ID     int64
 	Number int64
 	Title  string
+	Body   string
 	Open   bool
 	Labels []string
 }
@@ -27,6 +28,31 @@ func (i Issue) HasLabel(name string) bool {
 		if l == name {
 			return true
 		}
+	}
+	return false
+}
+
+// Comment is a comment on an issue.
+type Comment struct {
+	ID     int64
+	Author string
+	Body   string
+}
+
+// Permission levels a user can have on a repository, weakest first.
+const (
+	PermissionNone  = "none"
+	PermissionRead  = "read"
+	PermissionWrite = "write"
+	PermissionAdmin = "admin"
+	PermissionOwner = "owner"
+)
+
+// CanWrite reports whether a permission level allows pushing and triaging.
+func CanWrite(permission string) bool {
+	switch permission {
+	case PermissionWrite, PermissionAdmin, PermissionOwner:
+		return true
 	}
 	return false
 }
@@ -79,7 +105,13 @@ type Tracker interface {
 	ListIssues(ctx context.Context, f ListFilter) ([]Issue, error)
 	AddIssueLabels(ctx context.Context, number int64, labelIDs []int64) error
 	RemoveIssueLabel(ctx context.Context, number int64, labelID int64) error
-	Comment(ctx context.Context, number int64, body string) error
+	Comment(ctx context.Context, number int64, body string) (Comment, error)
+	EditComment(ctx context.Context, id int64, body string) error
+	DeleteComment(ctx context.Context, id int64) error
+	// ListComments returns the comments of an issue, oldest first.
+	ListComments(ctx context.Context, number int64) ([]Comment, error)
+	// Permission returns the permission level of a user on the repository (spike F3).
+	Permission(ctx context.Context, user string) (string, error)
 
 	ListLabels(ctx context.Context) ([]Label, error)
 	CreateLabel(ctx context.Context, l Label) (Label, error)
