@@ -157,3 +157,22 @@ func TestAssistantDefinitionIntegration(t *testing.T) {
 		t.Fatalf("the assistant could not use git log; answer: %q", res.Text)
 	}
 }
+
+func TestCheckToken(t *testing.T) {
+	if err := CheckToken("TOKEN", "sk-ant-oat01-abc"); err != nil {
+		t.Fatalf("valid token rejected: %v", err)
+	}
+	for value, want := range map[string]string{
+		"":                     "not available to this repository",
+		"sk-ant-oat01-ab\ncd":  "spaces or line breaks",
+		"sk-ant-oat01-abcd \n": "spaces or line breaks",
+	} {
+		err := CheckToken("TOKEN", value)
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("CheckToken(%q) = %v, want %q", value, err, want)
+		}
+		if value != "" && strings.Contains(err.Error(), "sk-ant") {
+			t.Errorf("the message must not echo the token: %v", err)
+		}
+	}
+}
