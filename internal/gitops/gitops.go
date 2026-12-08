@@ -47,16 +47,25 @@ func (r Repo) git(ctx context.Context, args ...string) (string, error) {
 
 // PrepareBranch checks out the branch: the remote one if it exists (a resumed or reworked run),
 // otherwise a new one from the base branch.
+//
+// Fetches name their refspec in full: the jobs check out with a shallow clone, which is
+// single-branch, so a bare "git fetch origin <branch>" would only fill FETCH_HEAD and leave
+// origin/<branch> missing.
 func (r Repo) PrepareBranch(ctx context.Context, branch, base string) (existed bool, err error) {
-	if _, err := r.git(ctx, "fetch", "--quiet", "origin", base); err != nil {
+	if _, err := r.git(ctx, "fetch", "--quiet", "origin", remoteRef(base)); err != nil {
 		return false, err
 	}
-	if _, err := r.git(ctx, "fetch", "--quiet", "origin", branch); err == nil {
+	if _, err := r.git(ctx, "fetch", "--quiet", "origin", remoteRef(branch)); err == nil {
 		_, err = r.git(ctx, "checkout", "--quiet", "-B", branch, "origin/"+branch)
 		return true, err
 	}
 	_, err = r.git(ctx, "checkout", "--quiet", "-B", branch, "origin/"+base)
 	return false, err
+}
+
+// remoteRef is the refspec that fetches a branch into its remote-tracking ref.
+func remoteRef(branch string) string {
+	return "+refs/heads/" + branch + ":refs/remotes/origin/" + branch
 }
 
 // Changed returns the paths changed in the working tree, including new files.
