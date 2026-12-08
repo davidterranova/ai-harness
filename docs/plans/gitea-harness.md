@@ -342,7 +342,7 @@ Choose from what dogfooding reveals. File friction as issues labelled `harness/f
 ## Open questions
 
 - ~~Q1. Claude access on runners?~~ Subscription OAuth token (`claude setup-token`), stored as the secret `CLAUDE_CODE_OAUTH_TOKEN`, 2026-12-08. Cost is reported in tokens.
-- **Q2.** Which repository is onboarded second (Inc 5)? Pick a small one with a test suite.
+- ~~Q2. Which repository is onboarded second?~~ `cqrs` (Go), imported from GitHub into `homelab/cqrs`, 2026-12-08.
 - ~~Q3. Go for the engine (D4)?~~ Accepted with the decisions, 2026-12-08.
 - ~~Q4. What to do with the old specs?~~ Removed from the working tree and kept under the `archive/*` git tags, 2026-12-08.
 - ~~Q5. Upgrade Gitea to 28.4?~~ Done, 2026-12-08: 28.4.0 is running and the project API answers.
@@ -355,8 +355,8 @@ Choose from what dogfooding reveals. File friction as issues labelled `harness/f
 | 1 | Labels drive the board | 0 | `feat/gitea-harness-inc1-board-sync` | done | #3 |
 | 2 | Ask the agent | 1 | `feat/gitea-harness-inc2-ask`, `fix/dispatch-authorization`, `fix/dispatch-token-check` | done | #5, #6, #7 |
 | 3 | Implementer | 2 | `feat/gitea-harness-inc3-implementer`, `fix/harness-jobs-arm64-and-reconcile-after-image` | done | #8, #9 |
-| 4 | Review, rework, done | 3 | `feat/gitea-harness-inc4-review` | in progress | |
-| 5 | Onboard an external repo | 4 | | todo | |
+| 4 | Review, rework, done | 3 | `feat/gitea-harness-inc4-review`, `fix/reconcile-skip-when-image-rebuilds` | done | #14, #15 |
+| 5 | Onboard an external repo | 4 | `feat/gitea-harness-inc5-onboarding` | in progress | |
 | 6 | Run it safely, see cost | 4 | | todo | |
 | 7 | Second workflow and a version bump | 4 | | todo | |
 
