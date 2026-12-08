@@ -23,7 +23,9 @@ jobs:
         with:
           version: v2.15.0
       - name: Test
-        run: go test -race ./...
+        # No -race: ThreadSanitizer needs a 48-bit address space and the Pi kernels have 39 bits
+        # ("unsupported VMA range"). Run `go test -race ./...` locally before pushing.
+        run: go test ./...
       - name: Validate harness config (D10 against the target branch)
         run: |
           base="origin/${GITHUB_BASE_REF:-main}"
