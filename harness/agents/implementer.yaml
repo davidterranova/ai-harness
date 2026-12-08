@@ -39,3 +39,4 @@ tools:
     - WebSearch
 can:
   comment: true
+  open_pr: true

@@ -77,7 +77,7 @@ func runRecords(comments []tracker.Comment, bot, agentName string, entry int64) 
 		}
 		e, _ := strconv.ParseInt(m[2], 10, 64)
 		r, _ := strconv.Atoi(m[3])
-		if e != entry {
+		if entry >= 0 && e != entry { // a negative entry counts every entry
 			continue
 		}
 		out = append(out, runRecord{comment: c, entry: e, round: r, question: strings.Contains(c.Body, questionMarker)})
@@ -229,7 +229,17 @@ type stateRun struct {
 	spent    agent.Result
 }
 
+func agentRequest(r *stateRun, task string) agent.Request {
+	return agent.Request{Agent: r.agent, Task: task, Dir: r.s.Dir}
+}
+
 func (r *stateRun) execute(ctx context.Context) error {
+	if r.agent.CanReview {
+		return r.review(ctx)
+	}
+	if !r.agent.CanOpenPR {
+		return fmt.Errorf("agent %s can neither open pull requests nor review them", r.agent.Name)
+	}
 	s, number := r.s, r.is.Number
 	base, err := s.T.DefaultBranch(ctx)
 	if err != nil {
@@ -242,6 +252,13 @@ func (r *stateRun) execute(ctx context.Context) error {
 	}
 
 	task := WorkTask(s.Repo, r.is, r.comments, branch, resumed, r.answer)
+	feedback, err := s.reviewFeedback(ctx, number)
+	if err != nil {
+		return err
+	}
+	if feedback != "" {
+		task += "\n" + feedback
+	}
 	var notes []string
 	for attempt := 1; ; attempt++ {
 		res, err := s.Runner.Run(ctx, agent.Request{Agent: r.agent, Task: task, Dir: s.Dir})

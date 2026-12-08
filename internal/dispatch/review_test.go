@@ -1,0 +1,260 @@
+package dispatch
+
+import (
+	"context"
+	"strings"
+	"testing"
+
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/project"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/tracker"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
+)
+
+func featureV3(t *testing.T) workflow.Catalog {
+	t.Helper()
+	cat, err := workflow.NewCatalog(workflow.Workflow{
+		Name: "feature", Version: 3, Board: "Feature", ClosedState: "done",
+		States: []workflow.State{
+			{ID: "todo", Label: "status/todo", Column: "Todo"},
+			{ID: "in-progress", Label: "status/in-progress", Column: "In Progress", OnEnter: &workflow.Hook{Agent: "implementer"}},
+			{ID: "in-review", Label: "status/in-review", Column: "In Review", OnEnter: &workflow.Hook{Agent: "reviewer"}},
+			{ID: "done", Label: "status/done", Column: "Done"},
+		},
+		Transitions: []workflow.Transition{
+			{From: "todo", To: "in-progress", By: []string{"human"}},
+			{From: "in-progress", To: "in-review", By: []string{"agent:implementer", "human"}},
+			{From: "in-review", To: "in-progress", By: []string{"agent:reviewer", "human"}},
+			{From: "in-review", To: "done", By: []string{"human", "event:pr_merged"}},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cat
+}
+
+// reviewSetup is ticket #4 on feature@3, starting in In Progress, with an implementer and a reviewer.
+func reviewSetup(t *testing.T, runner agent.Runner) (*tracker.Memory, *Service, *fakeWork) {
+	t.Helper()
+	work := &fakeWork{changed: [][]string{{"Makefile"}}}
+	mem, svc := workSetup(t, runner, work, nil)
+	cfg, err := agent.Load(fsys(map[string]string{
+		"agents/implementer.yaml": "name: implementer\nprompt: p.md\ntools: { allow: [Read, Edit] }\ncan: { open_pr: true }\n",
+		"agents/reviewer.yaml":    "name: reviewer\nprompt: p.md\ntools: { allow: [Read] }\ncan: { review: true }\n",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc.Agents = cfg
+	svc.States = &StateRunner{Catalog: featureV3(t), Project: project.Config{}, Work: work, Checks: svc.States.Checks}
+	ctx := context.Background()
+	if _, err := mem.CreateLabel(ctx, tracker.Label{Name: "workflow/feature@3", Exclusive: true}); err != nil {
+		t.Fatal(err)
+	}
+	mem.AddIssue(4, true, "workflow/feature@3", "status/in-progress")
+	return mem, svc, work
+}
+
+func status(mem *tracker.Memory, n int64) string {
+	is, _ := mem.GetIssue(context.Background(), n)
+	for _, l := range is.Labels {
+		if strings.HasPrefix(l, "status/") {
+			return l
+		}
+	}
+	return ""
+}
+
+func TestReviewSendsBackThenApproves(t *testing.T) {
+	ctx := context.Background()
+	runner := &scriptRunner{replies: []agent.Result{
+		{Text: "COMMIT: build: add a Makefile (#4)\n\nAdds the targets."},
+		{Text: "The `lint` target ignores BASE.\n\nVERDICT: changes"},
+		{Text: "COMMIT: build: pass BASE to lint (#4)\n\nAddressed the review."},
+		{Text: "Looks right now.\n\nVERDICT: approve"},
+	}}
+	mem, svc, work := reviewSetup(t, runner)
+
+	if ran, err := svc.RunState(ctx, 4); err != nil || !ran || status(mem, 4) != "status/in-review" {
+		t.Fatalf("implementer: %t %v, status %s", ran, err, status(mem, 4))
+	}
+	pr := mem.Pulls[0]
+
+	if ran, err := svc.RunState(ctx, 4); err != nil || !ran {
+		t.Fatalf("reviewer: %t %v", ran, err)
+	}
+	reviews, _ := mem.ListReviews(ctx, pr.Number)
+	if len(reviews) != 1 || reviews[0].State != tracker.ReviewRequestChanges || !strings.Contains(reviews[0].Body, "ignores BASE") || !strings.Contains(reviews[0].Body, "round 1 of 3") {
+		t.Fatalf("reviews = %+v", reviews)
+	}
+	if strings.Contains(reviews[0].Body, "VERDICT") {
+		t.Error("the verdict line belongs to the engine, not the review text")
+	}
+	if status(mem, 4) != "status/in-progress" {
+		t.Fatalf("after changes requested, status = %s", status(mem, 4))
+	}
+	if work.branch != pr.Head {
+		t.Fatalf("the reviewer must check out the PR branch, got %q", work.branch)
+	}
+
+	// The implementer's second round sees the review and pushes to the same pull request.
+	if ran, err := svc.RunState(ctx, 4); err != nil || !ran {
+		t.Fatalf("rework: %t %v", ran, err)
+	}
+	if !strings.Contains(runner.tasks[2], "Feedback on pull request") || !strings.Contains(runner.tasks[2], "ignores BASE") {
+		t.Fatalf("rework task misses the review:\n%s", runner.tasks[2])
+	}
+	if len(mem.Pulls) != 1 || len(work.pushed) != 2 || status(mem, 4) != "status/in-review" {
+		t.Fatalf("pulls %d, pushes %v, status %s", len(mem.Pulls), work.pushed, status(mem, 4))
+	}
+
+	if ran, err := svc.RunState(ctx, 4); err != nil || !ran {
+		t.Fatalf("second review: %t %v", ran, err)
+	}
+	reviews, _ = mem.ListReviews(ctx, pr.Number)
+	if last := reviews[len(reviews)-1]; last.State != tracker.ReviewComment || !strings.Contains(last.Body, "no blocking issue") {
+		t.Fatalf("approval review = %+v", last)
+	}
+	is, _ := mem.GetIssue(ctx, 4)
+	if status(mem, 4) != "status/in-review" || is.HasLabel("ai/working") || is.HasLabel("ai/needs-input") {
+		t.Fatalf("after approval: labels %v", is.Labels)
+	}
+	if ran, _ := svc.RunState(ctx, 4); ran {
+		t.Fatal("an approved ticket must not be reviewed again until it re-enters review")
+	}
+}
+
+func TestReviewRoundsAreCapped(t *testing.T) {
+	ctx := context.Background()
+	var replies []agent.Result
+	for i := 0; i < MaxReviewRounds; i++ {
+		replies = append(replies, agent.Result{Text: "COMMIT: x (#4)\n\nx"}, agent.Result{Text: "Still wrong.\nVERDICT: changes"})
+	}
+	runner := &scriptRunner{replies: replies}
+	mem, svc, _ := reviewSetup(t, runner)
+	for i := 0; i < 2*MaxReviewRounds; i++ {
+		if ran, err := svc.RunState(ctx, 4); err != nil || !ran {
+			t.Fatalf("run %d: %t %v", i, ran, err)
+		}
+	}
+	is, _ := mem.GetIssue(ctx, 4)
+	if status(mem, 4) != "status/in-review" || !is.HasLabel("ai/needs-input") {
+		t.Fatalf("after %d rounds: labels %v", MaxReviewRounds, is.Labels)
+	}
+	if c := lastComment(mem, 4); !strings.Contains(c, "review round 3 of 3") || !strings.Contains(c, "/ai fix") {
+		t.Fatalf("cap message = %q", c)
+	}
+	if ran, _ := svc.RunState(ctx, 4); ran {
+		t.Fatal("no agent may run once the cap is reached")
+	}
+}
+
+func TestHumanReviewRequestingChangesSendsTheTicketBack(t *testing.T) {
+	ctx := context.Background()
+	runner := &scriptRunner{replies: []agent.Result{
+		{Text: "COMMIT: x (#4)\n\nx"},
+		{Text: "Fine.\nVERDICT: approve"},
+	}}
+	mem, svc, _ := reviewSetup(t, runner)
+	_, _ = svc.RunState(ctx, 4) // implementer → In Review
+	_, _ = svc.RunState(ctx, 4) // reviewer approves
+	pr := mem.Pulls[0]
+
+	if moved, err := svc.Rework(ctx, 4); err != nil || moved {
+		t.Fatalf("no human review yet: %t %v", moved, err)
+	}
+	mem.AddReview(pr.Number, "visitor", tracker.ReviewRequestChanges, "nope") // not allowed
+	mem.AddReview(pr.Number, "ai-bot", tracker.ReviewRequestChanges, "bot")   // the harness itself
+	if moved, _ := svc.Rework(ctx, 4); moved {
+		t.Fatal("only allowed humans can send a ticket back")
+	}
+	mem.AddReview(pr.Number, "dev", tracker.ReviewRequestChanges, "Rename the target to lint-all.")
+	if moved, err := svc.Rework(ctx, 4); err != nil || !moved || status(mem, 4) != "status/in-progress" {
+		t.Fatalf("Rework = %t, %v, status %s", moved, err, status(mem, 4))
+	}
+	if c := lastComment(mem, 4); !strings.Contains(c, "@dev requested changes") {
+		t.Fatalf("comment = %q", c)
+	}
+}
+
+func TestFixFromThePullRequest(t *testing.T) {
+	ctx := context.Background()
+	runner := &scriptRunner{replies: []agent.Result{
+		{Text: "COMMIT: x (#4)\n\nx"},
+		{Text: "Fine.\nVERDICT: approve"},
+		{Text: "COMMIT: y (#4)\n\ny"},
+	}}
+	mem, svc, _ := reviewSetup(t, runner)
+	_, _ = svc.RunState(ctx, 4)
+	_, _ = svc.RunState(ctx, 4)
+	pr := mem.Pulls[0]
+
+	mem.AddComment(pr.Number, "dev", "/ai fix also add a help target")
+	if n, err := svc.HandleIssue(ctx, pr.Number); err != nil || n != 1 {
+		t.Fatalf("HandleIssue on the PR = %d, %v", n, err)
+	}
+	if status(mem, 4) != "status/in-progress" {
+		t.Fatalf("status = %s", status(mem, 4))
+	}
+	if c := lastComment(mem, pr.Number); !strings.Contains(c, "Sent ticket #4 back to **In Progress**") {
+		t.Fatalf("reply = %q", c)
+	}
+	if ran, err := svc.RunState(ctx, 4); err != nil || !ran {
+		t.Fatalf("implementer after fix: %t %v", ran, err)
+	}
+	if !strings.Contains(runner.tasks[2], "also add a help target") {
+		t.Fatalf("the fix instructions must reach the implementer:\n%s", runner.tasks[2])
+	}
+}
+
+func TestFixOutsideReviewIsExplained(t *testing.T) {
+	ctx := context.Background()
+	mem, svc, _ := reviewSetup(t, &scriptRunner{})
+	labels, _ := mem.ListLabels(ctx)
+	for _, l := range labels {
+		if l.Name == "status/todo" {
+			_ = mem.AddIssueLabels(ctx, 4, []int64{l.ID})
+		}
+	}
+	mem.AddComment(4, "dev", "/ai fix now")
+	if _, err := svc.HandleIssue(ctx, 4); err != nil {
+		t.Fatal(err)
+	}
+	if c := lastComment(mem, 4); !strings.Contains(c, "is in **Todo**") || status(mem, 4) != "status/todo" {
+		t.Fatalf("reply %q, status %s", c, status(mem, 4))
+	}
+}
+
+func TestReviewWithoutAVerdictFails(t *testing.T) {
+	ctx := context.Background()
+	runner := &scriptRunner{replies: []agent.Result{{Text: "COMMIT: x (#4)\n\nx"}, {Text: "I have thoughts."}}}
+	mem, svc, _ := reviewSetup(t, runner)
+	_, _ = svc.RunState(ctx, 4)
+	if _, err := svc.RunState(ctx, 4); err != nil {
+		t.Fatal(err)
+	}
+	is, _ := mem.GetIssue(ctx, 4)
+	if c := lastComment(mem, 4); !strings.Contains(c, "did not end with a VERDICT") || !is.HasLabel("ai/failed") {
+		t.Fatalf("comment %q, labels %v", c, is.Labels)
+	}
+}
+
+func TestLinkedIssue(t *testing.T) {
+	for _, tc := range []struct {
+		pr   tracker.PullRequest
+		want int64
+		ok   bool
+	}{
+		{tracker.PullRequest{Head: "ai/4-create-a-makefile"}, 4, true},
+		{tracker.PullRequest{Head: "ai/12"}, 12, true},
+		{tracker.PullRequest{Head: "feat/x", Body: "Some text.\n\nCloses #7"}, 7, true},
+		{tracker.PullRequest{Head: "feat/x", Body: "fixes #8"}, 8, true},
+		{tracker.PullRequest{Head: "ai/x-4", Body: "no link"}, 0, false},
+	} {
+		got, ok := LinkedIssue(tc.pr)
+		if got != tc.want || ok != tc.ok {
+			t.Errorf("LinkedIssue(%+v) = %d, %t", tc.pr, got, ok)
+		}
+	}
+}
