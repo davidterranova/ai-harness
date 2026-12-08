@@ -67,6 +67,15 @@ func TestDecide(t *testing.T) {
 			wantRef: "feature@2", wantState: "done",
 			wantAdd: []string{"status/done"}, wantRemove: []string{"status/in-review"},
 		},
+		"a closed issue loses its agent-state label": {
+			issue:   tracker.Issue{Labels: []string{"workflow/feature@2", "status/done", "ai/failed"}},
+			wantRef: "feature@2", wantState: "done",
+			wantRemove: []string{"ai/failed"},
+		},
+		"an open issue keeps its agent-state label": {
+			issue:   tracker.Issue{Open: true, Labels: []string{"workflow/feature@2", "status/in-progress", "ai/needs-input"}},
+			wantRef: "feature@2", wantState: "in-progress",
+		},
 		"a status outside the workflow goes back to the card's column": {
 			issue:   tracker.Issue{Open: true, Labels: []string{"workflow/bug@1", "status/in-review"}},
 			loc:     &Location{Board: "Bugs", Column: "In Progress"},
