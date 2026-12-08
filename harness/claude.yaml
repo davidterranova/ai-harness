@@ -1,0 +1,13 @@
+# How agents reach Claude (Q1: subscription OAuth token, created with `claude setup-token`) and the
+# defaults every agent inherits. Agents name a model by alias or by full id.
+auth:
+  mode: oauth_token
+  secret: CLAUDE_CODE_OAUTH_TOKEN   # the environment variable the job gets from the Actions secret
+models:
+  fast: claude-haiku-5-5
+  default: claude-sonnet-5-5
+  strong: claude-opus-5-5
+defaults:
+  model: default
+  max_turns: 40
+  timeout: 30m   # stays under the runners' 1h job limit

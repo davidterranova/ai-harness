@@ -1,0 +1,159 @@
+package agent
+
+import (
+	"context"
+	"os"
+	"slices"
+	"strings"
+	"testing"
+	"testing/fstest"
+	"time"
+)
+
+const claudeYAML = `
+auth: { mode: oauth_token, secret: CLAUDE_CODE_OAUTH_TOKEN }
+models: { fast: claude-haiku-5-5, default: claude-sonnet-5-5 }
+defaults: { model: default, max_turns: 40, timeout: 30m }
+`
+
+const assistantYAML = `
+name: assistant
+description: answers
+prompt: prompts/assistant.md
+model: fast
+max_turns: 5
+tools:
+  allow: [Read, "Bash(git log:*)"]
+  deny: [Edit]
+can: { comment: true }
+`
+
+func harnessFS(files map[string]string) fstest.MapFS {
+	fsys := fstest.MapFS{
+		"claude.yaml":           {Data: []byte(claudeYAML)},
+		"agents/assistant.yaml": {Data: []byte(assistantYAML)},
+		"prompts/assistant.md":  {Data: []byte("Be brief.")},
+	}
+	for name, data := range files {
+		if data == "" {
+			delete(fsys, name)
+			continue
+		}
+		fsys[name] = &fstest.MapFile{Data: []byte(data)}
+	}
+	return fsys
+}
+
+func TestLoad(t *testing.T) {
+	cfg, err := Load(harnessFS(nil))
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	a, err := cfg.Agent("assistant")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.Model != "claude-haiku-5-5" || a.MaxTurns != 5 || a.Timeout != 30*time.Minute || a.Prompt != "Be brief." || !a.CanComment {
+		t.Fatalf("agent = %+v", a)
+	}
+	if cfg.Claude.TokenEnv != "CLAUDE_CODE_OAUTH_TOKEN" || cfg.Claude.Model != "claude-sonnet-5-5" {
+		t.Fatalf("claude = %+v", cfg.Claude)
+	}
+	if _, err := cfg.Agent("nobody"); err == nil {
+		t.Fatal("unknown agent must fail")
+	}
+}
+
+func TestLoadRejects(t *testing.T) {
+	tests := map[string]struct {
+		files map[string]string
+		want  string
+	}{
+		"unknown model alias":    {map[string]string{"agents/assistant.yaml": strings.Replace(assistantYAML, "model: fast", "model: turbo", 1)}, `"turbo" is neither`},
+		"name differs from file": {map[string]string{"agents/assistant.yaml": strings.Replace(assistantYAML, "name: assistant", "name: helper", 1)}, "must match the file name"},
+		"missing prompt file":    {map[string]string{"prompts/assistant.md": ""}, "prompt:"},
+		"no allowed tools":       {map[string]string{"agents/assistant.yaml": strings.Replace(assistantYAML, `allow: [Read, "Bash(git log:*)"]`, "allow: []", 1)}, "tools.allow"},
+		"bad auth mode":          {map[string]string{"claude.yaml": strings.Replace(claudeYAML, "oauth_token", "password", 1)}, "auth.mode"},
+		"unknown field":          {map[string]string{"agents/assistant.yaml": assistantYAML + "temperature: 1\n"}, "temperature"},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			if _, err := Load(harnessFS(tc.files)); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("got %v, want error containing %q", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestArgs(t *testing.T) {
+	a := Agent{Name: "assistant", Model: "claude-haiku-5-5", MaxTurns: 5, Prompt: "Be brief.", Allow: []string{"Read", "Bash(git log:*)"}, Deny: []string{"Edit"}}
+	args := Args(Request{Agent: a, Task: "why?"})
+	if i := slices.Index(args, "--allowedTools"); i < 0 || !slices.Equal(args[i+1:i+3], []string{"Read", "Bash(git log:*)"}) {
+		t.Errorf("args %v: each allowed tool must be its own argument", args)
+	}
+	for _, pair := range [][2]string{{"-p", "why?"}, {"--model", "claude-haiku-5-5"}, {"--max-turns", "5"}, {"--output-format", "json"}, {"--disallowedTools", "Edit"}, {"--append-system-prompt", "Be brief."}} {
+		i := slices.Index(args, pair[0])
+		if i < 0 || i+1 >= len(args) || args[i+1] != pair[1] {
+			t.Errorf("args %v: want %s %q", args, pair[0], pair[1])
+		}
+	}
+}
+
+func TestParseResult(t *testing.T) {
+	res, err := ParseResult([]byte(`{"type":"result","subtype":"success","is_error":false,"num_turns":3,"duration_ms":4200,"result":"42","total_cost_usd":0.031,"usage":{"input_tokens":12,"output_tokens":7}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Text != "42" || res.Turns != 3 || res.Duration != 4200*time.Millisecond || res.CostUSD != 0.031 || res.InputTokens != 12 || res.OutputTokens != 7 {
+		t.Fatalf("result = %+v", res)
+	}
+	res, err = ParseResult([]byte(`{"subtype":"error_max_turns","is_error":true,"result":""}`))
+	if err != nil || !res.IsError || res.Text != "error_max_turns" {
+		t.Fatalf("error result = %+v, %v", res, err)
+	}
+	if _, err := ParseResult([]byte("not json")); err == nil {
+		t.Fatal("non-JSON output must fail")
+	}
+}
+
+// TestClaudeCLIIntegration runs the real claude CLI. Opt in with HARNESS_CLAUDE_IT=1; it uses the
+// local Claude login and costs a few cents.
+func TestClaudeCLIIntegration(t *testing.T) {
+	if os.Getenv("HARNESS_CLAUDE_IT") != "1" {
+		t.Skip("set HARNESS_CLAUDE_IT=1 to run against the real claude CLI")
+	}
+	a := Agent{Name: "assistant", Model: "claude-haiku-5-5", MaxTurns: 3, Timeout: 2 * time.Minute,
+		Prompt: "Answer in one short sentence.", Allow: []string{"Read", "Grep", "Glob"}, Deny: []string{"Edit", "Write"}}
+	res, err := (&ClaudeCLI{}).Run(context.Background(), Request{Agent: a, Task: "Which Go module path does go.mod declare? Read ../../go.mod.", Dir: "."})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if !strings.Contains(res.Text, "ai-harness") || res.Turns == 0 {
+		t.Fatalf("result = %+v", res)
+	}
+}
+
+// TestAssistantDefinitionIntegration runs the real harness/agents/assistant.yaml, whose tool rules
+// include Bash patterns with spaces. Opt in with HARNESS_CLAUDE_IT=1.
+func TestAssistantDefinitionIntegration(t *testing.T) {
+	if os.Getenv("HARNESS_CLAUDE_IT") != "1" {
+		t.Skip("set HARNESS_CLAUDE_IT=1 to run against the real claude CLI")
+	}
+	cfg, err := Load(os.DirFS("../../harness"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := cfg.Agent("assistant")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.Model, a.MaxTurns = "claude-haiku-5-5", 6
+	res, err := (&ClaudeCLI{}).Run(context.Background(), Request{Agent: a, Dir: "../..",
+		Task: "Run `git log -1 --format=%s go.mod` and reply with exactly the commit subject it prints, nothing else."})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if !strings.Contains(res.Text, "feat(workflow)") {
+		t.Fatalf("the assistant could not use git log; answer: %q", res.Text)
+	}
+}

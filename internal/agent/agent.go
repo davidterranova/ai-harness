@@ -1,0 +1,243 @@
+// Package agent loads Claude access settings (harness/claude.yaml) and agent definitions
+// (harness/agents/<name>.yaml), and runs an agent through a Runner.
+package agent
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"path"
+	"regexp"
+	"strings"
+	"time"
+
+	"gopkg.in/yaml.v3"
+)
+
+// ErrUnknownAgent is returned when no definition exists for an agent name.
+var ErrUnknownAgent = errors.New("unknown agent")
+
+// Claude holds how the harness reaches Claude and the defaults every agent inherits.
+type Claude struct {
+	// TokenEnv is the environment variable that carries the credential (a Gitea Actions secret).
+	TokenEnv string
+	// AuthMode is oauth_token or api_key.
+	AuthMode string
+	// Models maps aliases (fast, default, strong) to model ids.
+	Models   map[string]string
+	Model    string
+	MaxTurns int
+	Timeout  time.Duration
+}
+
+// Agent is one agent definition, with Claude defaults applied.
+type Agent struct {
+	Name        string
+	Description string
+	// Prompt is the system prompt text, read from the file the definition names.
+	Prompt   string
+	Model    string // resolved model id
+	MaxTurns int
+	Timeout  time.Duration
+	Allow    []string
+	Deny     []string
+	// Can lists what the engine lets the agent do (D5): comment, push_branch, open_pr, set_labels.
+	CanComment bool
+}
+
+// Config is the loaded harness/ directory: Claude settings and every agent.
+type Config struct {
+	Claude Claude
+	agents map[string]Agent
+}
+
+// Agent returns an agent definition by name.
+func (c Config) Agent(name string) (Agent, error) {
+	a, ok := c.agents[name]
+	if !ok {
+		return Agent{}, fmt.Errorf("%w: %q", ErrUnknownAgent, name)
+	}
+	return a, nil
+}
+
+// Names returns the agent names.
+func (c Config) Names() []string {
+	out := make([]string, 0, len(c.agents))
+	for n := range c.agents {
+		out = append(out, n)
+	}
+	return out
+}
+
+type claudeFile struct {
+	Auth struct {
+		Mode   string `yaml:"mode"`
+		Secret string `yaml:"secret"`
+	} `yaml:"auth"`
+	Models   map[string]string `yaml:"models"`
+	Defaults struct {
+		Model    string `yaml:"model"`
+		MaxTurns int    `yaml:"max_turns"`
+		Timeout  string `yaml:"timeout"`
+	} `yaml:"defaults"`
+}
+
+type agentFile struct {
+	Name        string `yaml:"name"`
+	Description string `yaml:"description"`
+	Prompt      string `yaml:"prompt"`
+	Model       string `yaml:"model"`
+	MaxTurns    int    `yaml:"max_turns"`
+	Timeout     string `yaml:"timeout"`
+	Tools       struct {
+		Allow []string `yaml:"allow"`
+		Deny  []string `yaml:"deny"`
+	} `yaml:"tools"`
+	Can struct {
+		Comment bool `yaml:"comment"`
+	} `yaml:"can"`
+}
+
+var agentName = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
+
+func decodeStrict(raw []byte, out any) error {
+	dec := yaml.NewDecoder(bytes.NewReader(raw))
+	dec.KnownFields(true)
+	return dec.Decode(out)
+}
+
+// Load reads claude.yaml and agents/*.yaml from the root of fsys (the harness/ directory).
+func Load(fsys fs.FS) (Config, error) {
+	raw, err := fs.ReadFile(fsys, "claude.yaml")
+	if err != nil {
+		return Config{}, err
+	}
+	var cf claudeFile
+	if err := decodeStrict(raw, &cf); err != nil {
+		return Config{}, fmt.Errorf("claude.yaml: %w", err)
+	}
+	claude, err := cf.toDomain()
+	if err != nil {
+		return Config{}, fmt.Errorf("claude.yaml: %w", err)
+	}
+
+	cfg := Config{Claude: claude, agents: map[string]Agent{}}
+	files, err := fs.Glob(fsys, "agents/*.yaml")
+	if err != nil {
+		return Config{}, err
+	}
+	var errs []error
+	for _, f := range files {
+		a, err := loadAgent(fsys, f, claude)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", f, err))
+			continue
+		}
+		cfg.agents[a.Name] = a
+	}
+	return cfg, errors.Join(errs...)
+}
+
+func (cf claudeFile) toDomain() (Claude, error) {
+	c := Claude{AuthMode: cf.Auth.Mode, TokenEnv: cf.Auth.Secret, Models: cf.Models, MaxTurns: cf.Defaults.MaxTurns}
+	var errs []error
+	switch c.AuthMode {
+	case "oauth_token", "api_key":
+	default:
+		errs = append(errs, fmt.Errorf("auth.mode %q must be oauth_token or api_key", c.AuthMode))
+	}
+	if c.TokenEnv == "" {
+		errs = append(errs, errors.New("auth.secret is required"))
+	}
+	model, err := resolveModel(cf.Defaults.Model, cf.Models)
+	if err != nil {
+		errs = append(errs, fmt.Errorf("defaults.model: %w", err))
+	}
+	c.Model = model
+	if c.MaxTurns < 1 {
+		errs = append(errs, errors.New("defaults.max_turns must be 1 or more"))
+	}
+	c.Timeout, err = time.ParseDuration(cf.Defaults.Timeout)
+	if err != nil || c.Timeout <= 0 {
+		errs = append(errs, fmt.Errorf("defaults.timeout %q is not a duration", cf.Defaults.Timeout))
+	}
+	return c, errors.Join(errs...)
+}
+
+// resolveModel accepts an alias from models: or a full model id.
+func resolveModel(m string, aliases map[string]string) (string, error) {
+	if id, ok := aliases[m]; ok {
+		return id, nil
+	}
+	if strings.HasPrefix(m, "claude-") {
+		return m, nil
+	}
+	return "", fmt.Errorf("%q is neither a model alias nor a claude-* model id", m)
+}
+
+func loadAgent(fsys fs.FS, file string, claude Claude) (Agent, error) {
+	raw, err := fs.ReadFile(fsys, file)
+	if err != nil {
+		return Agent{}, err
+	}
+	var af agentFile
+	if err := decodeStrict(raw, &af); err != nil {
+		return Agent{}, err
+	}
+	if !agentName.MatchString(af.Name) || af.Name+".yaml" != path.Base(file) {
+		return Agent{}, fmt.Errorf("name %q must match the file name", af.Name)
+	}
+	prompt, err := fs.ReadFile(fsys, af.Prompt)
+	if err != nil {
+		return Agent{}, fmt.Errorf("prompt: %w", err)
+	}
+	a := Agent{
+		Name: af.Name, Description: af.Description, Prompt: string(prompt),
+		Model: claude.Model, MaxTurns: claude.MaxTurns, Timeout: claude.Timeout,
+		Allow: af.Tools.Allow, Deny: af.Tools.Deny, CanComment: af.Can.Comment,
+	}
+	if af.Model != "" {
+		if a.Model, err = resolveModel(af.Model, claude.Models); err != nil {
+			return Agent{}, fmt.Errorf("model: %w", err)
+		}
+	}
+	if af.MaxTurns > 0 {
+		a.MaxTurns = af.MaxTurns
+	}
+	if af.Timeout != "" {
+		if a.Timeout, err = time.ParseDuration(af.Timeout); err != nil {
+			return Agent{}, fmt.Errorf("timeout: %w", err)
+		}
+	}
+	if len(a.Allow) == 0 {
+		return Agent{}, errors.New("tools.allow must list at least one tool")
+	}
+	return a, nil
+}
+
+// Request is one agent run.
+type Request struct {
+	Agent Agent
+	// Task is the user prompt: the question or the work, with the ticket's context.
+	Task string
+	// Dir is the working directory, a checkout of the repository.
+	Dir string
+}
+
+// Result is the outcome of a run.
+type Result struct {
+	Text         string
+	Turns        int
+	Duration     time.Duration
+	CostUSD      float64
+	InputTokens  int
+	OutputTokens int
+	IsError      bool
+}
+
+// Runner runs an agent.
+type Runner interface {
+	Run(ctx context.Context, req Request) (Result, error)
+}
