@@ -96,6 +96,7 @@ type PullRequest struct {
 	Body   string
 	URL    string
 	Open   bool
+	Author string // login of whoever opened it
 }
 
 // Label is a repository label. Exclusive labels share a scope (the part before the last "/") and
@@ -164,7 +165,8 @@ type Tracker interface {
 	CreatePullRequest(ctx context.Context, pr PullRequest) (PullRequest, error)
 	// ListReviews returns the submitted reviews of a pull request, oldest first.
 	ListReviews(ctx context.Context, number int64) ([]Review, error)
-	// CreateReview submits a review: ReviewComment or ReviewRequestChanges.
+	// CreateReview submits a review: ReviewComment or ReviewRequestChanges. Gitea refuses
+	// ReviewRequestChanges (and an approval) from the pull request's own author.
 	CreateReview(ctx context.Context, number int64, state, body string) error
 
 	ListLabels(ctx context.Context) ([]Label, error)

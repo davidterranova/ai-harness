@@ -229,6 +229,9 @@ func (m *Memory) CreatePullRequest(_ context.Context, pr PullRequest) (PullReque
 	defer m.mu.Unlock()
 	pr.Number = int64(900 + len(m.Pulls))
 	pr.Open = true
+	if pr.Author == "" {
+		pr.Author = m.Bot
+	}
 	pr.URL = fmt.Sprintf("https://git/pulls/%d", pr.Number)
 	m.Pulls = append(m.Pulls, pr)
 	// A pull request is also an issue with the same number, as in Gitea.
@@ -254,7 +257,16 @@ func (m *Memory) ListReviews(_ context.Context, number int64) ([]Review, error) 
 	return append([]Review(nil), m.Reviews[number]...), nil
 }
 
+// CreateReview refuses, as Gitea does, a review other than a comment on the bot's own pull request.
 func (m *Memory) CreateReview(_ context.Context, number int64, state, body string) error {
+	m.mu.Lock()
+	for _, pr := range m.Pulls {
+		if pr.Number == number && pr.Author == m.Bot && state != ReviewComment {
+			m.mu.Unlock()
+			return fmt.Errorf("review #%d: HTTP 422: reject your own pull is not allowed", number)
+		}
+	}
+	m.mu.Unlock()
 	m.AddReview(number, m.Bot, state, body)
 	return nil
 }

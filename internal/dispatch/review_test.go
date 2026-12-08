@@ -85,7 +85,9 @@ func TestReviewSendsBackThenApproves(t *testing.T) {
 		t.Fatalf("reviewer: %t %v", ran, err)
 	}
 	reviews, _ := mem.ListReviews(ctx, pr.Number)
-	if len(reviews) != 1 || reviews[0].State != tracker.ReviewRequestChanges || !strings.Contains(reviews[0].Body, "ignores BASE") || !strings.Contains(reviews[0].Body, "round 1 of 3") {
+	// Gitea refuses "request changes" on one's own pull request, and the bot opened this one.
+	if len(reviews) != 1 || reviews[0].State != tracker.ReviewComment || !strings.Contains(reviews[0].Body, "changes requested") ||
+		!strings.Contains(reviews[0].Body, "ignores BASE") || !strings.Contains(reviews[0].Body, "round 1 of 3") {
 		t.Fatalf("reviews = %+v", reviews)
 	}
 	if strings.Contains(reviews[0].Body, "VERDICT") {
@@ -122,6 +124,24 @@ func TestReviewSendsBackThenApproves(t *testing.T) {
 	}
 	if ran, _ := svc.RunState(ctx, 4); ran {
 		t.Fatal("an approved ticket must not be reviewed again until it re-enters review")
+	}
+}
+
+func TestReviewOfAHumansPullRequestRequestsChanges(t *testing.T) {
+	ctx := context.Background()
+	runner := &scriptRunner{replies: []agent.Result{
+		{Text: "COMMIT: x (#4)\n\nx"},
+		{Text: "Missing a test.\nVERDICT: changes"},
+	}}
+	mem, svc, _ := reviewSetup(t, runner)
+	_, _ = svc.RunState(ctx, 4) // implementer → In Review
+	mem.Pulls[0].Author = "dev"
+	if ran, err := svc.RunState(ctx, 4); err != nil || !ran {
+		t.Fatalf("reviewer: %t %v", ran, err)
+	}
+	reviews, _ := mem.ListReviews(ctx, mem.Pulls[0].Number)
+	if len(reviews) != 1 || reviews[0].State != tracker.ReviewRequestChanges || status(mem, 4) != "status/in-progress" {
+		t.Fatalf("reviews %+v, status %s", reviews, status(mem, 4))
 	}
 }
 
