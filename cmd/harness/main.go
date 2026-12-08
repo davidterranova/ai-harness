@@ -5,8 +5,12 @@
 //	harness sync-board                    create the boards and their columns
 //	harness sync-issue --issue <n>        bring one issue in line and move its card
 //	harness reconcile [--closed-since 24h] labels, boards and every recent issue
+//	harness dispatch --issue <n>          answer the pending /ai commands of an issue
 //
-// Commands that talk to Gitea read GITEA_URL, GITEA_TOKEN and GITEA_REPO (owner/name).
+// Commands that talk to Gitea read GITEA_URL, GITEA_TOKEN and GITEA_REPO (owner/name). The harness
+// directory (workflows, agents, prompts, claude.yaml) is --harness, or $HARNESS_HOME, or ./harness.
+// dispatch also reads GITHUB_RUN_ID to link the run log, and passes the environment, with the
+// Claude token, to the claude CLI.
 package main
 
 import (
@@ -18,10 +22,13 @@ import (
 	"log/slog"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"time"
 
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/boardsync"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/dispatch"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/project"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/tracker/gitea"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
@@ -35,39 +42,51 @@ func main() {
 }
 
 type options struct {
-	workflowsDir string
-	projectFile  string
+	harnessDir  string
+	projectFile string
 }
 
 func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv func(string) string) error {
 	if len(args) == 0 {
-		return errors.New("usage: harness <validate|sync-labels|sync-board|sync-issue|reconcile> [flags]")
+		return errors.New("usage: harness <validate|sync-labels|sync-board|sync-issue|reconcile|dispatch> [flags]")
 	}
 	cmd, rest := args[0], args[1:]
 	fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	var opt options
-	fs.StringVar(&opt.workflowsDir, "workflows", "harness/workflows", "workflow catalog directory")
+	defaultHarness := getenv("HARNESS_HOME")
+	if defaultHarness == "" {
+		defaultHarness = "harness"
+	}
+	fs.StringVar(&opt.harnessDir, "harness", defaultHarness, "harness directory: workflows/, agents/, prompts/, claude.yaml")
 	fs.StringVar(&opt.projectFile, "project", ".ai-harness/project.yaml", "project config file")
 	base := fs.String("base", "", "validate: git revision whose workflow files must be unchanged (D10)")
-	issue := fs.Int64("issue", 0, "sync-issue: issue number")
+	issue := fs.Int64("issue", 0, "sync-issue, dispatch: issue number")
 	closedSince := fs.Duration("closed-since", 24*time.Hour, "reconcile: also sync issues closed within this duration")
 	if err := fs.Parse(rest); err != nil {
 		return err
 	}
 	log := slog.New(slog.NewTextHandler(stderr, nil))
 
+	if cmd == "dispatch" {
+		return runDispatch(ctx, opt, *issue, stdout, log, getenv)
+	}
+
 	cat, proj, err := loadConfig(opt)
 	if cmd == "validate" {
 		if err != nil {
 			return err
 		}
+		agents, err := agent.Load(os.DirFS(opt.harnessDir))
+		if err != nil {
+			return fmt.Errorf("agents: %w", err)
+		}
 		if *base != "" {
-			if err := checkImmutable(ctx, *base, opt.workflowsDir); err != nil {
+			if err := checkImmutable(ctx, *base, filepath.Join(opt.harnessDir, "workflows")); err != nil {
 				return err
 			}
 		}
-		_, err := fmt.Fprintf(stdout, "ok: %d workflow version(s), default %s\n", len(cat.All()), proj.DefaultWorkflow)
+		_, err = fmt.Fprintf(stdout, "ok: %d workflow version(s), %d agent(s), default %s\n", len(cat.All()), len(agents.Names()), proj.DefaultWorkflow)
 		return err
 	}
 	if err != nil {
@@ -112,10 +131,67 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 	}
 }
 
-func loadConfig(opt options) (workflow.Catalog, project.Config, error) {
-	cat, err := workflow.LoadCatalog(os.DirFS(opt.workflowsDir))
+// runDispatch answers /ai commands. It needs the agents but no project config, so it also works in
+// a repository that is not onboarded yet.
+func runDispatch(ctx context.Context, opt options, issue int64, stdout io.Writer, log *slog.Logger, getenv func(string) string) error {
+	if issue <= 0 {
+		return errors.New("dispatch: --issue is required")
+	}
+	agents, err := agent.Load(os.DirFS(opt.harnessDir))
 	if err != nil {
-		return workflow.Catalog{}, project.Config{}, fmt.Errorf("workflow catalog %s: %w", opt.workflowsDir, err)
+		return fmt.Errorf("agents: %w", err)
+	}
+	if getenv(agents.Claude.TokenEnv) == "" {
+		return fmt.Errorf("dispatch: $%s is not set", agents.Claude.TokenEnv)
+	}
+	client, err := gitea.New(getenv("GITEA_URL"), getenv("GITEA_TOKEN"), getenv("GITEA_REPO"))
+	if err != nil {
+		return err
+	}
+	bot, err := client.Whoami(ctx)
+	if err != nil {
+		return err
+	}
+	dir, err := os.Getwd()
+	if err != nil {
+		return err
+	}
+	d := &dispatch.Service{
+		T: client, Agents: agents, Bot: bot, Log: log,
+		// The agent never gets the Gitea token: the engine does every write (D5).
+		Runner: &agent.ClaudeCLI{Env: envWithout(os.Environ(), "GITEA_TOKEN")},
+		Repo:   getenv("GITEA_REPO"), Dir: dir,
+		RunURL: strings.TrimRight(getenv("GITEA_URL"), "/") + "/" + getenv("GITEA_REPO") + "/actions/runs/" + getenv("GITHUB_RUN_ID"),
+	}
+	n, err := d.HandleIssue(ctx, issue)
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(stdout, "#%d: answered %d command(s)\n", issue, n)
+	return err
+}
+
+func envWithout(env []string, names ...string) []string {
+	out := make([]string, 0, len(env))
+	for _, kv := range env {
+		drop := false
+		for _, n := range names {
+			if strings.HasPrefix(kv, n+"=") {
+				drop = true
+			}
+		}
+		if !drop {
+			out = append(out, kv)
+		}
+	}
+	return out
+}
+
+func loadConfig(opt options) (workflow.Catalog, project.Config, error) {
+	dir := filepath.Join(opt.harnessDir, "workflows")
+	cat, err := workflow.LoadCatalog(os.DirFS(dir))
+	if err != nil {
+		return workflow.Catalog{}, project.Config{}, fmt.Errorf("workflow catalog %s: %w", dir, err)
 	}
 	raw, err := os.ReadFile(opt.projectFile)
 	if err != nil {
