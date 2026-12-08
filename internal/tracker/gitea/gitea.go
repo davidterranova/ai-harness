@@ -311,10 +311,14 @@ type apiPull struct {
 	Base struct {
 		Ref string `json:"ref"`
 	} `json:"base"`
+	User struct {
+		Login string `json:"login"`
+	} `json:"user"`
 }
 
 func (p apiPull) toDomain() tracker.PullRequest {
-	return tracker.PullRequest{Number: p.Number, Title: p.Title, Body: p.Body, URL: p.HTMLURL, Open: p.State == "open", Head: p.Head.Ref, Base: p.Base.Ref}
+	return tracker.PullRequest{Number: p.Number, Title: p.Title, Body: p.Body, URL: p.HTMLURL, Open: p.State == "open",
+		Head: p.Head.Ref, Base: p.Base.Ref, Author: p.User.Login}
 }
 
 func (c *Client) ListPullRequests(ctx context.Context) ([]tracker.PullRequest, error) {
