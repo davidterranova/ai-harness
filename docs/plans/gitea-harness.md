@@ -285,6 +285,8 @@ Scope:
   - `project.yaml` takes per-repository agent settings (model, extra tool rules); a workflow state's own override still wins.
   - `ai-harness` itself stays onboarded by hand: it builds the image and runs `:main`.
   - Second repository: `cqrs`, imported from GitHub into `homelab/cqrs`. Its checks use `-tags=unit`, and its golangci-lint config is v1, which lint v2 rejects, so lint is left out (a good first ticket).
+  - Result: cqrs was onboarded with one command (homelab/cqrs#1). Its first ticket, homelab/cqrs#2 (migrate the lint config to v2 and add lint to the checks), went Todo → In Progress → In Review → Done through the implementer's homelab/cqrs#3, in about 4 minutes and ~$0.12. The reviewer then failed: Gitea refuses REQUEST_CHANGES from a pull request's own author, which `ai-bot` is. Fixed in #22, released as `v0.5.1`.
+  - Onboarding a repository with `.github/workflows` disables them on Gitea, because `.gitea/workflows` takes precedence. Move them over (homelab/cqrs#4); `docs/onboarding.md` says so.
 
 **Done when:** a second, small, real repo is onboarded by following `docs/onboarding.md` alone, and one ticket there reaches Done.
 
@@ -363,7 +365,7 @@ Choose from what dogfooding reveals. File friction as issues labelled `harness/f
 | 2 | Ask the agent | 1 | `feat/gitea-harness-inc2-ask`, `fix/dispatch-authorization`, `fix/dispatch-token-check` | done | #5, #6, #7 |
 | 3 | Implementer | 2 | `feat/gitea-harness-inc3-implementer`, `fix/harness-jobs-arm64-and-reconcile-after-image` | done | #8, #9 |
 | 4 | Review, rework, done | 3 | `feat/gitea-harness-inc4-review`, `fix/reconcile-skip-when-image-rebuilds` | done | #14, #15 |
-| 5 | Onboard an external repo | 4 | `feat/gitea-harness-inc5-onboarding` | in progress | |
+| 5 | Onboard an external repo | 4 | `feat/gitea-harness-inc5-onboarding`, `fix/gitops-shallow-clone-branches`, `docs/onboarding-bot-token-command`, `chore/register-cqrs`, `fix/review-own-pull` | done | #18, #19, #20, #21, #22 |
 | 6 | Run it safely, see cost | 4 | | todo | |
 | 7 | Second workflow and a version bump | 4 | | todo | |
 
