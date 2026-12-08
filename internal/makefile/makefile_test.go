@@ -37,7 +37,7 @@ func TestTargetsRunTheStepsOfCI(t *testing.T) {
 			`docker build -f image/Dockerfile --target base -t "git.cbx95.kitesize.fr/ai-bot/harness-runner:build" .`,
 			`docker build -f image/Dockerfile --target go -t "git.cbx95.kitesize.fr/ai-bot/harness-runner:build-go" .`,
 		},
-		"smoke": {`harness validate --project /tmp/project.yaml`, `golangci-lint --version`},
+		"smoke": {`harness validate --project /tmp/project.yaml`, `golangci-lint --version && make --version`},
 	}
 	for target, want := range cases {
 		t.Run(target, func(t *testing.T) {
