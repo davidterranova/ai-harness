@@ -33,6 +33,12 @@ func Args(req Request) []string {
 		"--max-turns", strconv.Itoa(req.Agent.MaxTurns),
 		"--output-format", "json",
 		"--append-system-prompt", req.Agent.Prompt,
+		// Isolation: the run behaves the same on a runner and on a workstation. It reads the
+		// repository's own settings, but no user settings, no MCP servers (an onboarded repo's
+		// .mcp.json could otherwise give the agent tools nobody reviewed) and no skills or commands.
+		"--setting-sources", "project",
+		"--strict-mcp-config",
+		"--disable-slash-commands",
 		"--allowedTools",
 	}
 	args = append(args, req.Agent.Allow...)

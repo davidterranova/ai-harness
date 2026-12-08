@@ -43,8 +43,12 @@ type Agent struct {
 	Timeout  time.Duration
 	Allow    []string
 	Deny     []string
-	// Can lists what the engine lets the agent do (D5): comment, push_branch, open_pr, set_labels.
+	// What the engine does with the agent's work (D5). The agent itself never writes to Gitea.
 	CanComment bool
+	// CanOpenPR: the engine commits the agent's changes, pushes its branch and opens a pull request.
+	CanOpenPR bool
+	// CanReview: the engine posts the agent's verdict as a review of the ticket's pull request.
+	CanReview bool
 }
 
 // Config is the loaded harness/ directory: Claude settings and every agent.
@@ -120,6 +124,8 @@ type agentFile struct {
 	} `yaml:"tools"`
 	Can struct {
 		Comment bool `yaml:"comment"`
+		OpenPR  bool `yaml:"open_pr"`
+		Review  bool `yaml:"review"`
 	} `yaml:"can"`
 }
 
@@ -220,6 +226,10 @@ func loadAgent(fsys fs.FS, file string, claude Claude) (Agent, error) {
 		Name: af.Name, Description: af.Description, Prompt: string(prompt),
 		Model: claude.Model, MaxTurns: claude.MaxTurns, Timeout: claude.Timeout,
 		Allow: af.Tools.Allow, Deny: af.Tools.Deny, CanComment: af.Can.Comment,
+		CanOpenPR: af.Can.OpenPR, CanReview: af.Can.Review,
+	}
+	if a.CanOpenPR && a.CanReview {
+		return Agent{}, errors.New("can: an agent either opens pull requests or reviews them, not both")
 	}
 	if af.Model != "" {
 		if a.Model, err = resolveModel(af.Model, claude.Models); err != nil {
