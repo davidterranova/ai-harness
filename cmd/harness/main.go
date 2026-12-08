@@ -32,6 +32,7 @@ import (
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/dispatch"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/gitops"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/project"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/tracker"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/tracker/gitea"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
 )
@@ -200,11 +201,24 @@ func runDispatch(ctx context.Context, opt options, issue int64, stdout io.Writer
 	if err != nil {
 		return err
 	}
-	ran, err := d.RunState(ctx, issue)
+	// Commands answer where they were written; state agents work on the ticket, which for a pull
+	// request is the ticket it implements.
+	ticket, err := d.Ticket(ctx, issue)
+	if errors.Is(err, tracker.ErrNotFound) {
+		_, err = fmt.Fprintf(stdout, "#%d: answered %d command(s); not linked to a ticket\n", issue, n)
+		return err
+	}
 	if err != nil {
 		return err
 	}
-	_, err = fmt.Fprintf(stdout, "#%d: answered %d command(s), state agent ran: %t\n", issue, n, ran)
+	if _, err := d.Rework(ctx, ticket); err != nil {
+		return err
+	}
+	ran, err := d.RunState(ctx, ticket)
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(stdout, "#%d: answered %d command(s); ticket #%d, state agent ran: %t\n", issue, n, ticket, ran)
 	return err
 }
 
@@ -235,8 +249,13 @@ func checkAgentsExist(cat workflow.Catalog, agents agent.Config) error {
 	var errs []error
 	for _, w := range cat.All() {
 		for _, name := range w.Agents() {
-			if _, err := agents.Agent(name); err != nil {
+			a, err := agents.Agent(name)
+			if err != nil {
 				errs = append(errs, fmt.Errorf("workflow %s: %w", w.Ref(), err))
+				continue
+			}
+			if !a.CanOpenPR && !a.CanReview {
+				errs = append(errs, fmt.Errorf("workflow %s: agent %s runs on a state but has neither can.open_pr nor can.review", w.Ref(), name))
 			}
 		}
 	}

@@ -91,7 +91,12 @@ func TestArgs(t *testing.T) {
 	if i := slices.Index(args, "--allowedTools"); i < 0 || !slices.Equal(args[i+1:i+3], []string{"Read", "Bash(git log:*)"}) {
 		t.Errorf("args %v: each allowed tool must be its own argument", args)
 	}
-	for _, pair := range [][2]string{{"-p", "why?"}, {"--model", "claude-haiku-5-5"}, {"--max-turns", "5"}, {"--output-format", "json"}, {"--disallowedTools", "Edit"}, {"--append-system-prompt", "Be brief."}} {
+	for _, flag := range []string{"--strict-mcp-config", "--disable-slash-commands"} {
+		if !slices.Contains(args, flag) {
+			t.Errorf("args %v: missing isolation flag %s", args, flag)
+		}
+	}
+	for _, pair := range [][2]string{{"--setting-sources", "project"}, {"-p", "why?"}, {"--model", "claude-haiku-5-5"}, {"--max-turns", "5"}, {"--output-format", "json"}, {"--disallowedTools", "Edit"}, {"--append-system-prompt", "Be brief."}} {
 		i := slices.Index(args, pair[0])
 		if i < 0 || i+1 >= len(args) || args[i+1] != pair[1] {
 			t.Errorf("args %v: want %s %q", args, pair[0], pair[1])

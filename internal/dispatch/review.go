@@ -1,0 +1,293 @@
+package dispatch
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/tracker"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
+)
+
+// MaxReviewRounds bounds how often the reviewer may send a ticket back to the implementer. After
+// that, the ticket waits for a human (plan, Inc 4).
+const MaxReviewRounds = 3
+
+var (
+	verdictLine = regexp.MustCompile(`(?mi)^VERDICT:\s*(approve|changes)\b.*$`)
+	headIssue   = regexp.MustCompile(`^ai/(\d+)(?:-|$)`)
+	closesIssue = regexp.MustCompile(`(?i)\b(?:closes|fixes|resolves)\s+#(\d+)\b`)
+)
+
+// LinkedIssue returns the ticket a pull request implements: from its ai/<n>-… branch, or from a
+// "Closes #n" in its description.
+func LinkedIssue(pr tracker.PullRequest) (int64, bool) {
+	if m := headIssue.FindStringSubmatch(pr.Head); m != nil {
+		n, _ := strconv.ParseInt(m[1], 10, 64)
+		return n, true
+	}
+	if m := closesIssue.FindStringSubmatch(pr.Body); m != nil {
+		n, _ := strconv.ParseInt(m[1], 10, 64)
+		return n, true
+	}
+	return 0, false
+}
+
+// pullForIssue finds the open pull request that implements a ticket.
+func (s *Service) pullForIssue(ctx context.Context, number int64) (tracker.PullRequest, error) {
+	prs, err := s.T.ListPullRequests(ctx)
+	if err != nil {
+		return tracker.PullRequest{}, err
+	}
+	for _, pr := range prs {
+		if n, ok := LinkedIssue(pr); ok && n == number {
+			return pr, nil
+		}
+	}
+	return tracker.PullRequest{}, fmt.Errorf("pull request for #%d: %w", number, tracker.ErrNotFound)
+}
+
+// Ticket returns the ticket a number stands for: the number itself, or for a pull request the
+// ticket it implements.
+func (s *Service) Ticket(ctx context.Context, number int64) (int64, error) {
+	is, err := s.T.GetIssue(ctx, number)
+	if err != nil {
+		return 0, err
+	}
+	if !is.IsPull {
+		return number, nil
+	}
+	prs, err := s.T.ListPullRequests(ctx)
+	if err != nil {
+		return 0, err
+	}
+	for _, pr := range prs {
+		if pr.Number == number {
+			if n, ok := LinkedIssue(pr); ok {
+				return n, nil
+			}
+		}
+	}
+	return 0, fmt.Errorf("pull request #%d is not linked to a ticket: %w", number, tracker.ErrNotFound)
+}
+
+// reviewFeedback is the pull request's conversation, for an implementer round that follows a review.
+func (s *Service) reviewFeedback(ctx context.Context, number int64) (string, error) {
+	pr, err := s.pullForIssue(ctx, number)
+	if errors.Is(err, tracker.ErrNotFound) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	reviews, err := s.T.ListReviews(ctx, pr.Number)
+	if err != nil {
+		return "", err
+	}
+	comments, err := s.T.ListComments(ctx, pr.Number)
+	if err != nil {
+		return "", err
+	}
+	var parts []string
+	for _, r := range reviews {
+		if strings.TrimSpace(r.Body) == "" {
+			continue
+		}
+		parts = append(parts, fmt.Sprintf("**Review by %s (%s)**:\n%s", r.Author, r.State, truncate(r.Body, 4000)))
+	}
+	for _, c := range comments {
+		body := strings.TrimSpace(replyMarker.ReplaceAllString(c.Body, ""))
+		if body != "" {
+			parts = append(parts, fmt.Sprintf("**%s** on the pull request: %s", c.Author, truncate(body, 2000)))
+		}
+	}
+	if n := len(parts); n > 12 {
+		parts = parts[n-12:]
+	}
+	if len(parts) == 0 {
+		return "", nil
+	}
+	return fmt.Sprintf("## Feedback on pull request #%d (`%s`)\n\nAddress it on the same branch; the latest review comes last.\n\n%s\n", pr.Number, pr.Head, strings.Join(parts, "\n\n")), nil
+}
+
+// review runs a reviewing agent on the ticket's pull request and posts its verdict.
+func (r *stateRun) review(ctx context.Context) error {
+	s, number := r.s, r.is.Number
+	pr, err := s.pullForIssue(ctx, number)
+	if err != nil {
+		return fmt.Errorf("nothing to review: %w", err)
+	}
+	if _, err := s.States.Work.PrepareBranch(ctx, pr.Head, pr.Base); err != nil {
+		return err
+	}
+	res, err := s.Runner.Run(ctx, agentRequest(r, ReviewTask(s.Repo, r.is, pr)))
+	r.add(res)
+	if err != nil {
+		return err
+	}
+	if err := s.States.Work.Discard(ctx); err != nil { // a reviewer changes nothing that is kept
+		return err
+	}
+	m := verdictLine.FindStringSubmatch(res.Text)
+	if m == nil {
+		return errors.New("the reviewer did not end with a VERDICT: approve or VERDICT: changes line")
+	}
+	verdict := strings.ToLower(m[1])
+	body := strings.TrimSpace(verdictLine.ReplaceAllString(res.Text, ""))
+	rounds := len(runRecords(r.comments, s.Bot, r.agent.Name, -1)) + 1
+
+	state := tracker.ReviewComment
+	head := "🤖 **AI review: no blocking issue found.** A human still approves and merges."
+	if verdict == "changes" {
+		state = tracker.ReviewRequestChanges
+		head = fmt.Sprintf("🤖 **AI review: changes requested** (round %d of %d).", rounds, MaxReviewRounds)
+	}
+	if err := s.T.CreateReview(ctx, pr.Number, state, head+"\n\n"+body+"\n\n"+footer(r.agent, r.spent, s.RunURL)); err != nil {
+		return fmt.Errorf("post the review: %w", err)
+	}
+
+	var next string
+	switch {
+	case verdict == "approve":
+		s.setAgentLabel(ctx, number, "")
+		next = "No blocking issue found: the ticket stays in **" + r.state.Column + "** for a human to approve and merge."
+	case rounds >= MaxReviewRounds:
+		s.setAgentLabel(ctx, number, labelNeedsInput)
+		next = fmt.Sprintf("Changes requested, but this was review round %d of %d: the ticket stays in **%s** for a human. Merge it, fix it by hand, or comment `/ai fix <what to do>` for one more round.", rounds, MaxReviewRounds, r.state.Column)
+	default:
+		back := r.nextState()
+		if back == nil {
+			s.setAgentLabel(ctx, number, labelNeedsInput)
+			next = "Changes requested, but the workflow gives the reviewer no state to send the ticket back to: over to a human."
+			break
+		}
+		if err := s.setStatus(ctx, number, back.Label); err != nil {
+			return err
+		}
+		s.setAgentLabel(ctx, number, "")
+		next = "Changes requested: the ticket goes back to **" + back.Column + "** and the implementer addresses the review on the same branch."
+	}
+	summary := fmt.Sprintf("🔎 **The `%s` agent reviewed %s.**\n\n%s\n\n%s\n\n%s", r.agent.Name, pr.URL, next, footer(r.agent, r.spent, s.RunURL), r.tag)
+	return s.T.EditComment(ctx, r.claim.ID, summary)
+}
+
+// ReviewTask is the prompt of a review round.
+func ReviewTask(repo string, is tracker.Issue, pr tracker.PullRequest) string {
+	return fmt.Sprintf("Review pull request #%d of the repository %s: branch `%s` into `%s`. The branch is checked out in the current directory; see the change with `git diff origin/%s...HEAD` and `git log origin/%s..HEAD`.\n\n## Ticket #%d: %s\n\n%s\n\n## Pull request description\n\n%s\n",
+		pr.Number, repo, pr.Head, pr.Base, pr.Base, pr.Base, is.Number, is.Title, truncate(is.Body, 6000), truncate(pr.Body, 6000))
+}
+
+// Rework sends a ticket in review back to the implementer when a human asked for changes, by an
+// "/ai fix" command or a review requesting changes submitted after the ticket entered review. It
+// returns whether it moved the ticket.
+func (s *Service) Rework(ctx context.Context, number int64) (bool, error) {
+	if s.States == nil {
+		return false, nil
+	}
+	is, err := s.T.GetIssue(ctx, number)
+	if err != nil || !is.Open {
+		return false, err
+	}
+	w, state, ok := s.currentState(is)
+	if !ok {
+		return false, nil
+	}
+	back, ok := reworkTarget(w, state)
+	if !ok {
+		return false, nil
+	}
+	pr, err := s.pullForIssue(ctx, number)
+	if errors.Is(err, tracker.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	events, err := s.T.LabelEvents(ctx, number)
+	if err != nil {
+		return false, err
+	}
+	entered := entryTime(events, state.Label)
+	reviews, err := s.T.ListReviews(ctx, pr.Number)
+	if err != nil {
+		return false, err
+	}
+	for _, rv := range reviews {
+		if rv.State != tracker.ReviewRequestChanges || rv.Author == s.Bot || !rv.SubmittedAt.After(entered) {
+			continue
+		}
+		allowed, err := s.mayCommand(ctx, rv.Author)
+		if err != nil {
+			return false, err
+		}
+		if !allowed {
+			continue
+		}
+		if err := s.setStatus(ctx, number, back.Label); err != nil {
+			return false, err
+		}
+		_, err = s.T.Comment(ctx, number, fmt.Sprintf("**ai-harness**: @%s requested changes on %s; the ticket goes back to **%s** for the implementer.", rv.Author, pr.URL, back.Column))
+		return true, err
+	}
+	return false, nil
+}
+
+// reworkTarget is the state a human sends a ticket back to for more work: an earlier state of the
+// workflow that runs an agent and that the workflow lets a human move the ticket to.
+func reworkTarget(w workflow.Workflow, from workflow.State) (workflow.State, bool) {
+	for _, st := range w.States {
+		if st.ID == from.ID {
+			break // only states before the current one count as "back"
+		}
+		if st.OnEnter != nil && w.Allows(from.ID, st.ID, workflow.ActorHuman) {
+			return st, true
+		}
+	}
+	return workflow.State{}, false
+}
+
+func entryTime(events []tracker.LabelEvent, label string) (t time.Time) {
+	var id int64
+	for _, e := range events {
+		if e.Added && e.Label == label && e.ID > id {
+			id, t = e.ID, e.CreatedAt
+		}
+	}
+	return t
+}
+
+// fix handles "/ai fix <what to do>": it sends the ticket (or the ticket a pull request implements)
+// back to the implementer, whose next round reads the command with the rest of the conversation.
+func (s *Service) fix(ctx context.Context, number int64, cmd Command) error {
+	if s.States == nil {
+		return s.reply(ctx, number, cmd, "`/ai fix` needs a repository with a workflow (`.ai-harness/project.yaml`).")
+	}
+	ticket, err := s.Ticket(ctx, number)
+	if err != nil {
+		return s.reply(ctx, number, cmd, "This pull request is not linked to a ticket, so there is nothing to send back.")
+	}
+	is, err := s.T.GetIssue(ctx, ticket)
+	if err != nil {
+		return err
+	}
+	w, state, ok := s.currentState(is)
+	if !ok {
+		return s.reply(ctx, number, cmd, fmt.Sprintf("Ticket #%d has no workflow status yet.", ticket))
+	}
+	back, ok := reworkTarget(w, state)
+	if !ok {
+		return s.reply(ctx, number, cmd, fmt.Sprintf("Ticket #%d is in **%s**, which workflow `%s` does not send back to an agent. `/ai fix` works on tickets in review.", ticket, state.Column, w.Ref()))
+	}
+	if err := s.setStatus(ctx, ticket, back.Label); err != nil {
+		return err
+	}
+	where := "this ticket"
+	if ticket != number {
+		where = fmt.Sprintf("ticket #%d", ticket)
+	}
+	return s.reply(ctx, number, cmd, fmt.Sprintf("Sent %s back to **%s**: the implementer picks it up with your instructions and the review so far.", where, back.Column))
+}

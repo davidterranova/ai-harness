@@ -29,6 +29,17 @@ type Memory struct {
 	PermissionErr error
 	Events        map[int64][]LabelEvent // by issue number
 	Pulls         []PullRequest
+	Reviews       map[int64][]Review // by pull request number
+	clock         time.Time
+}
+
+// now is a strictly increasing clock, so events made one after the other in a test are ordered.
+func (m *Memory) now() time.Time {
+	if m.clock.IsZero() {
+		m.clock = time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	}
+	m.clock = m.clock.Add(time.Second)
+	return m.clock
 }
 
 type memIssue struct {
@@ -46,7 +57,7 @@ func NewMemory() *Memory {
 	return &Memory{
 		nextID: 100, issues: map[int64]*memIssue{}, labels: map[int64]Label{},
 		Comments: map[int64][]string{}, Authors: map[int64][]string{}, Bot: "ai-bot", Permissions: map[string]string{},
-		Events: map[int64][]LabelEvent{},
+		Events: map[int64][]LabelEvent{}, Reviews: map[int64][]Review{},
 	}
 }
 
@@ -64,7 +75,7 @@ func (m *Memory) AddIssue(number int64, open bool, labels ...string) Issue {
 			m.labels[l.ID] = l
 		}
 		is.Labels = append(is.Labels, name)
-		m.Events[number] = append(m.Events[number], LabelEvent{ID: m.id(), Label: name, Added: true})
+		m.Events[number] = append(m.Events[number], LabelEvent{ID: m.id(), Label: name, Added: true, CreatedAt: m.now()})
 	}
 	m.issues[number] = is
 	return is.Issue
@@ -161,13 +172,13 @@ func (m *Memory) AddIssueLabels(_ context.Context, number int64, ids []int64) er
 				if !other.Exclusive || scope(name) != scope(l.Name) {
 					kept = append(kept, name)
 				} else {
-					m.Events[number] = append(m.Events[number], LabelEvent{ID: m.id(), Label: name})
+					m.Events[number] = append(m.Events[number], LabelEvent{ID: m.id(), Label: name, CreatedAt: m.now()})
 				}
 			}
 			is.Labels = kept
 		}
 		is.Labels = append(is.Labels, l.Name)
-		m.Events[number] = append(m.Events[number], LabelEvent{ID: m.id(), Label: l.Name, Added: true})
+		m.Events[number] = append(m.Events[number], LabelEvent{ID: m.id(), Label: l.Name, Added: true, CreatedAt: m.now()})
 	}
 	is.updated = time.Now()
 	return nil
@@ -188,7 +199,7 @@ func (m *Memory) RemoveIssueLabel(_ context.Context, number, id int64) error {
 		}
 	}
 	if len(kept) != len(is.Labels) {
-		m.Events[number] = append(m.Events[number], LabelEvent{ID: m.id(), Label: l.Name})
+		m.Events[number] = append(m.Events[number], LabelEvent{ID: m.id(), Label: l.Name, CreatedAt: m.now()})
 	}
 	is.Labels = kept
 	return nil
@@ -220,7 +231,39 @@ func (m *Memory) CreatePullRequest(_ context.Context, pr PullRequest) (PullReque
 	pr.Open = true
 	pr.URL = fmt.Sprintf("https://git/pulls/%d", pr.Number)
 	m.Pulls = append(m.Pulls, pr)
+	// A pull request is also an issue with the same number, as in Gitea.
+	m.issues[pr.Number] = &memIssue{Issue: Issue{ID: m.id(), Number: pr.Number, Title: pr.Title, Body: pr.Body, Open: true, IsPull: true}, updated: time.Now()}
 	return pr, nil
+}
+
+func (m *Memory) ListPullRequests(context.Context) ([]PullRequest, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []PullRequest
+	for _, pr := range m.Pulls {
+		if pr.Open {
+			out = append(out, pr)
+		}
+	}
+	return out, nil
+}
+
+func (m *Memory) ListReviews(_ context.Context, number int64) ([]Review, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return append([]Review(nil), m.Reviews[number]...), nil
+}
+
+func (m *Memory) CreateReview(_ context.Context, number int64, state, body string) error {
+	m.AddReview(number, m.Bot, state, body)
+	return nil
+}
+
+// AddReview submits a review as the given author.
+func (m *Memory) AddReview(number int64, author, state, body string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.Reviews[number] = append(m.Reviews[number], Review{ID: m.id(), Author: author, State: state, Body: body, SubmittedAt: m.now()})
 }
 
 func (m *Memory) Comment(_ context.Context, number int64, body string) (Comment, error) {

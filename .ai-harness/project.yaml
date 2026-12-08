@@ -2,7 +2,7 @@
 workflows:
   default: feature
   enabled:
-    feature: 2   # new tickets; tickets already pinned to feature@1 keep v1 (D10)
+    feature: 3   # new tickets; tickets pinned to an older version keep its rules (D10)
 
 # Must pass before an agent's change is pushed. They run in the checkout, in the runner image's
 # Go variant (harness-runner:<tag>-go).

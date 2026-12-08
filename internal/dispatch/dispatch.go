@@ -157,8 +157,10 @@ func (s *Service) handle(ctx context.Context, number int64, cmd Command) error {
 			return s.reply(ctx, number, cmd, "Ask a question after the command, for example `/ai ask where are workflows loaded?`")
 		}
 		return s.ask(ctx, number, cmd)
+	case "fix":
+		return s.fix(ctx, number, cmd)
 	default:
-		return s.reply(ctx, number, cmd, fmt.Sprintf("`/ai %s` is not a command yet. Available: `/ai ask <question>`.", cmd.Verb))
+		return s.reply(ctx, number, cmd, fmt.Sprintf("`/ai %s` is not a command yet. Available: `/ai ask <question>`, `/ai fix <what to change>`.", cmd.Verb))
 	}
 }
 

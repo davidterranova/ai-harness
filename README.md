@@ -4,7 +4,7 @@ AI agents that work tickets on Gitea. Each repository keeps its issues and its k
 
 Workflows, agents and Claude access are defined in YAML in this repository. Other repositories are onboarded with one command and one pull request.
 
-**Status:** Inc 3 of the plan. Status labels drive the kanban board, `/ai ask` answers questions, and moving a ticket to In Progress has the implementer open a pull request.
+**Status:** Inc 4 of the plan. Status labels drive the kanban board, `/ai ask` answers questions, the implementer opens a pull request for a ticket in In Progress, and the reviewer reviews it in In Review.
 
 - The plan, with its decisions, contract and increments: [docs/plans/gitea-harness.md](docs/plans/gitea-harness.md)
 - The earlier design specs (Draft v2) and pilot records are kept under the git tags `archive/specs-draft-v2` and `archive/ft-001-inc-02`. They are a source of ideas, not requirements.
@@ -31,6 +31,15 @@ New tickets use `feature@2`. When you move one to **In Progress** (label `status
 3. commits as `ai-bot`, pushes, opens a pull request that closes the ticket, and moves the ticket to **In Review** with a report comment.
 
 If it needs a decision, it asks in a comment and the ticket gets `ai/needs-input`: reply in a comment and it resumes. To run it again, move the ticket back to Todo and then to In Progress. Tickets pinned to `workflow/feature@1` keep the old rules; relabel one `workflow/feature@2` to use the implementer. Agents never touch `.gitea/`, and only you can push to or merge into `main`.
+
+## Review and rework (Inc 4)
+
+New tickets use `feature@3`. When the implementer moves a ticket to **In Review**, the `reviewer` agent reviews the pull request (read-only: it reads, builds and tests the branch), and the engine posts its review on the pull request:
+
+- **No blocking issue:** a comment review. The ticket stays in review for you to approve and merge.
+- **Changes requested:** the ticket goes back to **In Progress**, and the implementer addresses the review on the same branch. After 3 rounds it stops and waits for you (`ai/needs-input`).
+
+You can send a ticket in review back yourself, with `/ai fix <what to change>` on the ticket or its pull request, or by submitting a review that requests changes. Merging the pull request moves the ticket to **Done**. The bot never approves or merges.
 
 Run the engine locally with `GITEA_URL`, `GITEA_TOKEN` and `GITEA_REPO=owner/name` set:
 

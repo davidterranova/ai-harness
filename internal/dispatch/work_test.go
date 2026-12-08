@@ -104,7 +104,7 @@ func workSetup(t *testing.T, runner agent.Runner, work *fakeWork, checks CheckRu
 	svc.Repo = "homelab/ai-harness"
 	svc.AllowedUsers = []string{"dev"}
 	cfg, err := agent.Load(fsys(map[string]string{
-		"agents/implementer.yaml": "name: implementer\nprompt: p.md\ntools: { allow: [Read, Edit] }\n",
+		"agents/implementer.yaml": "name: implementer\nprompt: p.md\ntools: { allow: [Read, Edit] }\ncan: { open_pr: true }\n",
 	}))
 	if err != nil {
 		t.Fatal(err)

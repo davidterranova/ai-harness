@@ -166,7 +166,7 @@ type apiIssue struct {
 }
 
 func (i apiIssue) toDomain() tracker.Issue {
-	out := tracker.Issue{ID: i.ID, Number: i.Number, Title: i.Title, Body: i.Body, Open: i.State == "open"}
+	out := tracker.Issue{ID: i.ID, Number: i.Number, Title: i.Title, Body: i.Body, Open: i.State == "open", IsPull: i.PullRequest != nil}
 	for _, l := range i.Labels {
 		out.Labels = append(out.Labels, l.Name)
 	}
@@ -261,10 +261,11 @@ func (c *Client) Permission(ctx context.Context, user string) (string, error) {
 }
 
 type apiTimelineEvent struct {
-	ID    int64  `json:"id"`
-	Type  string `json:"type"`
-	Body  string `json:"body"`
-	Label *struct {
+	ID        int64     `json:"id"`
+	Type      string    `json:"type"`
+	Body      string    `json:"body"`
+	CreatedAt time.Time `json:"created_at"`
+	Label     *struct {
 		Name string `json:"name"`
 	} `json:"label"`
 	User struct {
@@ -283,7 +284,7 @@ func (c *Client) LabelEvents(ctx context.Context, number int64) ([]tracker.Label
 			continue
 		}
 		// Gitea marks an added label with body "1" and a removed one with an empty body.
-		out = append(out, tracker.LabelEvent{ID: e.ID, Label: e.Label.Name, Added: e.Body == "1", Actor: e.User.Login})
+		out = append(out, tracker.LabelEvent{ID: e.ID, Label: e.Label.Name, Added: e.Body == "1", Actor: e.User.Login, CreatedAt: e.CreatedAt})
 	}
 	return out, nil
 }
@@ -316,17 +317,58 @@ func (p apiPull) toDomain() tracker.PullRequest {
 	return tracker.PullRequest{Number: p.Number, Title: p.Title, Body: p.Body, URL: p.HTMLURL, Open: p.State == "open", Head: p.Head.Ref, Base: p.Base.Ref}
 }
 
-func (c *Client) FindPullRequest(ctx context.Context, head string) (tracker.PullRequest, error) {
+func (c *Client) ListPullRequests(ctx context.Context) ([]tracker.PullRequest, error) {
 	raw, err := pages[apiPull](ctx, c, c.repoPath("/pulls"), url.Values{"state": {"open"}})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]tracker.PullRequest, 0, len(raw))
+	for _, p := range raw {
+		out = append(out, p.toDomain())
+	}
+	return out, nil
+}
+
+func (c *Client) FindPullRequest(ctx context.Context, head string) (tracker.PullRequest, error) {
+	all, err := c.ListPullRequests(ctx)
 	if err != nil {
 		return tracker.PullRequest{}, err
 	}
-	for _, p := range raw {
-		if p.Head.Ref == head {
-			return p.toDomain(), nil
+	for _, p := range all {
+		if p.Head == head {
+			return p, nil
 		}
 	}
 	return tracker.PullRequest{}, fmt.Errorf("pull request from %s: %w", head, tracker.ErrNotFound)
+}
+
+type apiReview struct {
+	ID          int64     `json:"id"`
+	State       string    `json:"state"`
+	Body        string    `json:"body"`
+	SubmittedAt time.Time `json:"submitted_at"`
+	User        struct {
+		Login string `json:"login"`
+	} `json:"user"`
+}
+
+func (c *Client) ListReviews(ctx context.Context, number int64) ([]tracker.Review, error) {
+	raw, err := pages[apiReview](ctx, c, c.repoPath("/pulls/%d/reviews", number), url.Values{})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]tracker.Review, 0, len(raw))
+	for _, r := range raw {
+		if r.State == "PENDING" {
+			continue
+		}
+		out = append(out, tracker.Review{ID: r.ID, Author: r.User.Login, State: r.State, Body: r.Body, SubmittedAt: r.SubmittedAt})
+	}
+	return out, nil
+}
+
+func (c *Client) CreateReview(ctx context.Context, number int64, state, body string) error {
+	return c.do(ctx, http.MethodPost, c.repoPath("/pulls/%d/reviews", number), map[string]string{"event": state, "body": body}, nil)
 }
 
 func (c *Client) CreatePullRequest(ctx context.Context, pr tracker.PullRequest) (tracker.PullRequest, error) {

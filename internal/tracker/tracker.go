@@ -23,6 +23,8 @@ type Issue struct {
 	Body   string
 	Open   bool
 	Labels []string
+	// IsPull is set when the issue is a pull request (Gitea numbers both in one sequence).
+	IsPull bool
 }
 
 // HasLabel reports whether the issue carries a label.
@@ -62,10 +64,27 @@ func CanWrite(permission string) bool {
 
 // LabelEvent is a label added to or removed from an issue, from its timeline. IDs grow over time.
 type LabelEvent struct {
-	ID    int64
-	Label string
-	Added bool
-	Actor string
+	ID        int64
+	Label     string
+	Added     bool
+	Actor     string
+	CreatedAt time.Time
+}
+
+// Review states of a pull request review.
+const (
+	ReviewComment        = "COMMENT"
+	ReviewRequestChanges = "REQUEST_CHANGES"
+	ReviewApproved       = "APPROVED"
+)
+
+// Review is a submitted pull request review.
+type Review struct {
+	ID          int64
+	Author      string
+	State       string
+	Body        string
+	SubmittedAt time.Time
 }
 
 // PullRequest is a pull request between two branches of the repository.
@@ -140,7 +159,13 @@ type Tracker interface {
 	DefaultBranch(ctx context.Context) (string, error)
 	// FindPullRequest returns the open pull request whose head is the branch, or ErrNotFound.
 	FindPullRequest(ctx context.Context, head string) (PullRequest, error)
+	// ListPullRequests returns the open pull requests.
+	ListPullRequests(ctx context.Context) ([]PullRequest, error)
 	CreatePullRequest(ctx context.Context, pr PullRequest) (PullRequest, error)
+	// ListReviews returns the submitted reviews of a pull request, oldest first.
+	ListReviews(ctx context.Context, number int64) ([]Review, error)
+	// CreateReview submits a review: ReviewComment or ReviewRequestChanges.
+	CreateReview(ctx context.Context, number int64, state, body string) error
 
 	ListLabels(ctx context.Context) ([]Label, error)
 	CreateLabel(ctx context.Context, l Label) (Label, error)
