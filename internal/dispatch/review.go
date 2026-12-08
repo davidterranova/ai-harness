@@ -140,10 +140,14 @@ func (r *stateRun) review(ctx context.Context) error {
 	body := strings.TrimSpace(verdictLine.ReplaceAllString(res.Text, ""))
 	rounds := len(runRecords(r.comments, s.Bot, r.agent.Name, -1)) + 1
 
+	// The ticket's status, not the review state, sends the work back. Gitea refuses "request changes"
+	// from a pull request's own author, which the bot is when the implementer opened it.
 	state := tracker.ReviewComment
 	head := "🤖 **AI review: no blocking issue found.** A human still approves and merges."
 	if verdict == "changes" {
-		state = tracker.ReviewRequestChanges
+		if pr.Author != s.Bot {
+			state = tracker.ReviewRequestChanges
+		}
 		head = fmt.Sprintf("🤖 **AI review: changes requested** (round %d of %d).", rounds, MaxReviewRounds)
 	}
 	if err := s.T.CreateReview(ctx, pr.Number, state, head+"\n\n"+body+"\n\n"+footer(r.agent, r.spent, s.RunURL)); err != nil {

@@ -261,7 +261,7 @@ Scope:
 
 - As built:
   - `feature@3` runs the `reviewer` on In Review. It is read-only (it reads, builds and tests the PR branch) and ends with a `VERDICT:` line.
-  - The engine posts the verdict as a PR review: a COMMENT review when nothing blocks, a REQUEST_CHANGES review otherwise. The bot never approves.
+  - The engine posts the verdict as a PR review: a COMMENT review when nothing blocks, a REQUEST_CHANGES review otherwise. The bot never approves. Gitea refuses REQUEST_CHANGES on one's own pull request (seen on homelab/cqrs#3), so on a pull request the bot opened, the "changes requested" verdict is a COMMENT review too; the ticket's status, not the review state, sends the work back.
   - On changes, the ticket goes back to In Progress, and the implementer resumes on the same branch with the PR's reviews and comments in its prompt.
   - After `MaxReviewRounds` (3) the ticket stays in review with `ai/needs-input`.
   - `/ai fix …` on the ticket or its PR, or a human review requesting changes submitted after the ticket entered review, sends it back to the latest earlier state that runs an agent.
