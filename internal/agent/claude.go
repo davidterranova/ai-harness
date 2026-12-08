@@ -43,6 +43,24 @@ func Args(req Request) []string {
 	return args
 }
 
+// CheckToken catches the usual mistakes with the Claude credential before a run: missing, or
+// copied with a line break or spaces (claude setup-token prints a long token that terminals wrap).
+// It never includes the value in its message.
+func CheckToken(name, value string) error {
+	switch {
+	case value == "":
+		return fmt.Errorf("the %s secret is not available to this repository (a user-level secret does not reach organisation repositories)", name)
+	case strings.ContainsAny(value, " \t\r\n"):
+		return fmt.Errorf("the %s secret contains spaces or line breaks (%d characters); re-enter it as one line", name, len(value))
+	}
+	return nil
+}
+
+// FailingRunner fails every run with the same error, used when runs cannot work at all.
+type FailingRunner struct{ Err error }
+
+func (f FailingRunner) Run(context.Context, Request) (Result, error) { return Result{}, f.Err }
+
 // cliResult is the JSON document `claude -p --output-format json` prints (spike F9).
 type cliResult struct {
 	Result     string  `json:"result"`

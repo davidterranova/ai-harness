@@ -141,9 +141,6 @@ func runDispatch(ctx context.Context, opt options, issue int64, stdout io.Writer
 	if err != nil {
 		return fmt.Errorf("agents: %w", err)
 	}
-	if getenv(agents.Claude.TokenEnv) == "" {
-		return fmt.Errorf("dispatch: $%s is not set", agents.Claude.TokenEnv)
-	}
 	client, err := gitea.New(getenv("GITEA_URL"), getenv("GITEA_TOKEN"), getenv("GITEA_REPO"))
 	if err != nil {
 		return err
@@ -156,10 +153,16 @@ func runDispatch(ctx context.Context, opt options, issue int64, stdout io.Writer
 	if err != nil {
 		return err
 	}
+	// The agent never gets the Gitea token: the engine does every write (D5).
+	var runner agent.Runner = &agent.ClaudeCLI{Env: envWithout(os.Environ(), "GITEA_TOKEN")}
+	if err := agent.CheckToken(agents.Claude.TokenEnv, getenv(agents.Claude.TokenEnv)); err != nil {
+		// Answer every pending command with the reason, so it shows on the issue, not only in the log.
+		log.Error("claude token rejected before any run", "error", err)
+		runner = agent.FailingRunner{Err: err}
+	}
 	d := &dispatch.Service{
 		T: client, Agents: agents, Bot: bot, Log: log,
-		// The agent never gets the Gitea token: the engine does every write (D5).
-		Runner: &agent.ClaudeCLI{Env: envWithout(os.Environ(), "GITEA_TOKEN")},
+		Runner: runner,
 		Repo:   getenv("GITEA_REPO"), Dir: dir,
 		AllowedUsers: strings.FieldsFunc(getenv("HARNESS_ALLOWED_USERS"), func(r rune) bool { return r == ',' || r == ' ' }),
 		RunURL:       strings.TrimRight(getenv("GITEA_URL"), "/") + "/" + getenv("GITEA_REPO") + "/actions/runs/" + getenv("GITHUB_RUN_ID"),
