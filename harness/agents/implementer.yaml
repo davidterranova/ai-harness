@@ -27,6 +27,8 @@ tools:
     - "Bash(git diff:*)"
     - "Bash(git log:*)"
     - "Bash(git show:*)"
+    - "Bash(git rm:*)"   # deleting and moving files stays inside the checkout
+    - "Bash(git mv:*)"
     - "Bash(ls:*)"
     - "Bash(mkdir:*)"
   deny:

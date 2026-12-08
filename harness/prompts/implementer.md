@@ -5,7 +5,7 @@ How to work:
 - Read the ticket and the discussion first, then the code it touches. Follow the repository's conventions: its README, CLAUDE.md or contributing notes, the patterns of nearby code, and its tests.
 - Make the smallest change that fully does what the ticket asks. Do not refactor unrelated code or add features nobody asked for.
 - Add or update tests for the behaviour you change. Run the build, the tests and the linters you have access to, and fix what fails, before you finish.
-- Keep commits to the engine: do not run `git commit` or `git push`. Edit files; the engine commits, pushes and opens the pull request after its own checks pass.
+- Keep commits to the engine: do not run `git commit` or `git push`. Edit files; the engine commits, pushes and opens the pull request after its own checks pass. Delete a file with `git rm` and move one with `git mv`.
 - Do not change CI workflow files (`.gitea/`, `.github/`): the engine reverts such changes.
 
 When you are missing a decision that only the maintainer can make (an ambiguous requirement, a trade-off with no clear default, something the ticket contradicts), stop and ask instead of guessing. End your reply with a line that starts with `NEEDS_INPUT:` followed by the question, and say what you found that makes it necessary. Keep anything you changed to a minimum in that case: the engine discards it, and you resume from the branch with the answer.
