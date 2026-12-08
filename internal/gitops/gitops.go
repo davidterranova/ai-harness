@@ -1,0 +1,146 @@
+// Package gitops is the engine's git: it prepares the agent's branch, inspects and commits what the
+// agent changed, and pushes. Agents never get git write access or the token (D5).
+package gitops
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sort"
+	"strings"
+)
+
+// ProtectedPrefixes are paths an agent may not change: a same-repository pull request runs CI with
+// the repository's secrets, so a changed workflow file could leak them.
+var ProtectedPrefixes = []string{".gitea/", ".github/"}
+
+// Repo is a checkout the engine works in.
+type Repo struct {
+	Dir string
+	// User and Token authenticate fetch and push through a one-off header, never stored in .git/config.
+	User, Token string
+	// AuthorName and AuthorEmail sign the commits.
+	AuthorName, AuthorEmail string
+}
+
+func (r Repo) git(ctx context.Context, args ...string) (string, error) {
+	full := args
+	if r.Token != "" {
+		auth := base64.StdEncoding.EncodeToString([]byte(r.User + ":" + r.Token))
+		full = append([]string{"-c", "http.extraHeader=Authorization: Basic " + auth}, args...)
+	}
+	cmd := exec.CommandContext(ctx, "git", full...)
+	cmd.Dir = r.Dir
+	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
+	var out, errOut bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &errOut
+	if err := cmd.Run(); err != nil {
+		// Never echo the arguments: they carry the auth header.
+		return "", fmt.Errorf("git %s: %w: %s", args[0], err, strings.TrimSpace(errOut.String()))
+	}
+	return out.String(), nil
+}
+
+// PrepareBranch checks out the branch: the remote one if it exists (a resumed or reworked run),
+// otherwise a new one from the base branch.
+func (r Repo) PrepareBranch(ctx context.Context, branch, base string) (existed bool, err error) {
+	if _, err := r.git(ctx, "fetch", "--quiet", "origin", base); err != nil {
+		return false, err
+	}
+	if _, err := r.git(ctx, "fetch", "--quiet", "origin", branch); err == nil {
+		_, err = r.git(ctx, "checkout", "--quiet", "-B", branch, "origin/"+branch)
+		return true, err
+	}
+	_, err = r.git(ctx, "checkout", "--quiet", "-B", branch, "origin/"+base)
+	return false, err
+}
+
+// Changed returns the paths changed in the working tree, including new files.
+func (r Repo) Changed(ctx context.Context) ([]string, error) {
+	out, err := r.git(ctx, "status", "--porcelain", "--untracked-files=all")
+	if err != nil {
+		return nil, err
+	}
+	var paths []string
+	for _, line := range strings.Split(out, "\n") {
+		if len(line) < 4 {
+			continue
+		}
+		p := strings.TrimSpace(line[3:])
+		if i := strings.Index(p, " -> "); i >= 0 { // rename: keep both ends
+			paths = append(paths, strings.Trim(p[:i], `"`))
+			p = p[i+4:]
+		}
+		paths = append(paths, strings.Trim(p, `"`))
+	}
+	sort.Strings(paths)
+	return paths, nil
+}
+
+// Protected returns the changed paths under a protected prefix.
+func Protected(paths []string) []string {
+	var out []string
+	for _, p := range paths {
+		for _, prefix := range ProtectedPrefixes {
+			if strings.HasPrefix(p, prefix) {
+				out = append(out, p)
+				break
+			}
+		}
+	}
+	return out
+}
+
+// Restore undoes the working-tree changes to the given paths: tracked files go back to HEAD and
+// new files are deleted.
+func (r Repo) Restore(ctx context.Context, paths []string) error {
+	for _, p := range paths {
+		if _, err := r.git(ctx, "ls-files", "--error-unmatch", "--", p); err == nil {
+			if _, err := r.git(ctx, "checkout", "--quiet", "HEAD", "--", p); err != nil {
+				return err
+			}
+			continue
+		}
+		if err := os.RemoveAll(filepath.Join(r.Dir, p)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Discard drops every uncommitted change.
+func (r Repo) Discard(ctx context.Context) error {
+	if _, err := r.git(ctx, "reset", "--quiet", "--hard"); err != nil {
+		return err
+	}
+	_, err := r.git(ctx, "clean", "--quiet", "-fd")
+	return err
+}
+
+// Commit stages everything and commits it; it returns the short hash.
+func (r Repo) Commit(ctx context.Context, message string) (string, error) {
+	if _, err := r.git(ctx, "add", "--all"); err != nil {
+		return "", err
+	}
+	if _, err := r.git(ctx, "-c", "user.name="+r.AuthorName, "-c", "user.email="+r.AuthorEmail, "commit", "--quiet", "-m", message); err != nil {
+		return "", err
+	}
+	out, err := r.git(ctx, "rev-parse", "--short=12", "HEAD")
+	return strings.TrimSpace(out), err
+}
+
+// Push pushes the current HEAD to the branch on origin.
+func (r Repo) Push(ctx context.Context, branch string) error {
+	_, err := r.git(ctx, "push", "--quiet", "origin", "HEAD:refs/heads/"+branch)
+	return err
+}
+
+// Diffstat summarises the last commit.
+func (r Repo) Diffstat(ctx context.Context) (string, error) {
+	out, err := r.git(ctx, "show", "--stat", "--format=", "HEAD")
+	return strings.TrimSpace(out), err
+}

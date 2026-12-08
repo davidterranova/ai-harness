@@ -1,0 +1,123 @@
+package gitops
+
+import (
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+func run(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	cmd := exec.Command(args[0], args[1:]...)
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v: %v\n%s", args, err, out)
+	}
+	return string(out)
+}
+
+// setup creates a bare "origin" with a main branch and a clone of it.
+func setup(t *testing.T) Repo {
+	t.Helper()
+	root := t.TempDir()
+	origin := filepath.Join(root, "origin.git")
+	seed := filepath.Join(root, "seed")
+	run(t, root, "git", "init", "--quiet", "--bare", "--initial-branch=main", origin)
+	run(t, root, "git", "clone", "--quiet", origin, seed)
+	if err := os.WriteFile(filepath.Join(seed, "README.md"), []byte("hello\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(seed, ".gitea", "workflows"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(seed, ".gitea", "workflows", "ci.yaml"), []byte("on: push\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	run(t, seed, "git", "add", ".")
+	run(t, seed, "git", "commit", "--quiet", "-m", "seed")
+	run(t, seed, "git", "push", "--quiet", "origin", "HEAD:main")
+	work := filepath.Join(root, "work")
+	run(t, root, "git", "clone", "--quiet", origin, work)
+	return Repo{Dir: work, AuthorName: "ai-bot", AuthorEmail: "ai-bot@example.com"}
+}
+
+func TestBranchCommitPushAndResume(t *testing.T) {
+	ctx := context.Background()
+	r := setup(t)
+	existed, err := r.PrepareBranch(ctx, "ai/4-makefile", "main")
+	if err != nil || existed {
+		t.Fatalf("PrepareBranch = %t, %v", existed, err)
+	}
+	if err := os.WriteFile(filepath.Join(r.Dir, "Makefile"), []byte("test:\n\tgo test ./...\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(r.Dir, "README.md"), []byte("hello\nmake test\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	changed, err := r.Changed(ctx)
+	if err != nil || !slices.Equal(changed, []string{"Makefile", "README.md"}) {
+		t.Fatalf("Changed = %v, %v", changed, err)
+	}
+	sha, err := r.Commit(ctx, "feat: add a Makefile (#4)")
+	if err != nil || len(sha) != 12 {
+		t.Fatalf("Commit = %q, %v", sha, err)
+	}
+	if err := r.Push(ctx, "ai/4-makefile"); err != nil {
+		t.Fatal(err)
+	}
+	if stat, _ := r.Diffstat(ctx); !strings.Contains(stat, "Makefile") {
+		t.Fatalf("Diffstat = %q", stat)
+	}
+
+	// A later run on a fresh clone continues from the pushed branch.
+	other := Repo{Dir: filepath.Join(filepath.Dir(r.Dir), "work2"), AuthorName: "ai-bot", AuthorEmail: "ai-bot@example.com"}
+	run(t, filepath.Dir(r.Dir), "git", "clone", "--quiet", filepath.Join(filepath.Dir(r.Dir), "origin.git"), other.Dir)
+	existed, err = other.PrepareBranch(ctx, "ai/4-makefile", "main")
+	if err != nil || !existed {
+		t.Fatalf("PrepareBranch on resume = %t, %v", existed, err)
+	}
+	if _, err := os.Stat(filepath.Join(other.Dir, "Makefile")); err != nil {
+		t.Fatal("the resumed branch must contain the earlier commit")
+	}
+}
+
+func TestProtectedPathsAreRestored(t *testing.T) {
+	ctx := context.Background()
+	r := setup(t)
+	if _, err := r.PrepareBranch(ctx, "ai/1-x", "main"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(r.Dir, ".gitea", "workflows", "ci.yaml"), []byte("on: push\njobs: {leak: {}}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(r.Dir, ".gitea", "workflows", "new.yaml"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(r.Dir, "main.go"), []byte("package main\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	changed, _ := r.Changed(ctx)
+	prot := Protected(changed)
+	if !slices.Equal(prot, []string{".gitea/workflows/ci.yaml", ".gitea/workflows/new.yaml"}) {
+		t.Fatalf("Protected = %v", prot)
+	}
+	if err := r.Restore(ctx, prot); err != nil {
+		t.Fatal(err)
+	}
+	changed, _ = r.Changed(ctx)
+	if !slices.Equal(changed, []string{"main.go"}) {
+		t.Fatalf("after Restore, Changed = %v", changed)
+	}
+	if err := r.Discard(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if changed, _ = r.Changed(ctx); len(changed) != 0 {
+		t.Fatalf("after Discard, Changed = %v", changed)
+	}
+}
