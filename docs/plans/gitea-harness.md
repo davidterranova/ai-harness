@@ -279,6 +279,13 @@ Scope:
 - `docs/onboarding.md`: prerequisites, the command, what to review in the onboarding PR, how to upgrade (image tag) and how to offboard.
 - Re-onboard `ai-harness` itself through the same command, so the project runs on the path every repo uses.
 
+- As built:
+  - Onboarding uses the operator's token. It adds `ai-bot` as a write collaborator, reports missing secrets (`[todo]`; it cannot mint tokens, see spike F5), sets `HARNESS_BOT_LOGIN` and `HARNESS_ALLOWED_USERS`, and protects the default branch if it has no rule. It then creates the labels and boards, and opens one pull request (`harness/onboarding`) with the two trigger workflows, `project.yaml` and the issue templates. Templates are embedded in the binary.
+  - Onboarded repositories pin `harness-runner:<harness version>` (`v0.5.0` first), and the `-go` variant for agents in Go repositories.
+  - `project.yaml` takes per-repository agent settings (model, extra tool rules); a workflow state's own override still wins.
+  - `ai-harness` itself stays onboarded by hand: it builds the image and runs `:main`.
+  - Second repository: `cqrs`, imported from GitHub into `homelab/cqrs`. Its checks use `-tags=unit`, and its golangci-lint config is v1, which lint v2 rejects, so lint is left out (a good first ticket).
+
 **Done when:** a second, small, real repo is onboarded by following `docs/onboarding.md` alone, and one ticket there reaches Done.
 
 ### Inc 6: Run it safely and see what it costs
