@@ -56,13 +56,15 @@ Both are best set once on the organisation (Settings › Actions › Secrets), w
 
   ```
   T=$(kubectl -n gitea exec deploy/gitea -c gitea -- gitea admin user generate-access-token \
-        --username ai-bot --token-name "homelab-actions-$(date +%Y%m%d%H%M)" \
+        --username ai-bot --token-name "homelab-actions-$(date +%s)-$RANDOM" \
         --scopes write:repository,write:issue,read:user,read:package --raw | tr -d '\r\n')
+  echo "token length: ${#T}"
   [ ${#T} -eq 40 ] && printf '{"data":"%s"}' "$T" | tea api --login "$TEA_LOGIN" -X PUT orgs/homelab/actions/secrets/AI_BOT_TOKEN -d @- && echo stored
   unset T
   ```
 
-  - The token name must be unique, hence the timestamp.
+  - The token name must be unique, even across retries a few seconds apart, hence the epoch seconds and a random suffix.
+  - `token length: 40` means the token was minted; no `stored` after it means the `tea` call failed (check `TEA_LOGIN`).
   - The length check stores the secret only if a real token came back, never an empty one.
   - A token minted by an attempt that failed afterwards stays valid but unused. Revoke it from `ai-bot`'s Settings › Applications.
 
