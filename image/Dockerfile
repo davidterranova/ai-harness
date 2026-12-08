@@ -3,7 +3,7 @@
 #
 # Two targets:
 #   base  everything an agent needs that does not build code (board sync, /ai ask)
-#   go    base plus the Go toolchain and golangci-lint, for agents working on Go repositories
+#   go    base plus the Go toolchain, golangci-lint and make, for agents working on Go repositories
 #
 # Build from the repository root: docker build -f image/Dockerfile --target base .
 
@@ -38,9 +38,12 @@ ENV HARNESS_HOME=/opt/ai-harness/harness \
 RUN (harness 2>&1 || true) | grep -q usage && claude --version
 
 FROM base AS go
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends make \
+ && rm -rf /var/lib/apt/lists/*
 COPY --from=golang:1.27-trixie /usr/local/go /usr/local/go
 COPY --from=downloads /out-lint/golangci-lint /usr/local/bin/golangci-lint
 ENV PATH=/usr/local/go/bin:/go/bin:$PATH \
     GOPATH=/go \
     GOTOOLCHAIN=local
-RUN go version && golangci-lint --version
+RUN go version && golangci-lint --version && make --version

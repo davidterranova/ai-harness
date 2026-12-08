@@ -54,7 +54,7 @@ smoke: image
 	  harness validate --project /tmp/project.yaml; \
 	  claude --version; \
 	  git --version'
-	docker run --rm "$(IMAGE):build-go" sh -ec 'go version && golangci-lint --version'
+	docker run --rm "$(IMAGE):build-go" sh -ec 'go version && golangci-lint --version && make --version'
 
 clean:
 	rm -rf bin
