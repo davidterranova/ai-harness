@@ -66,8 +66,11 @@ func (e *APIError) Error() string {
 
 // Unwrap maps a 404 to tracker.ErrNotFound so callers never see HTTP details.
 func (e *APIError) Unwrap() error {
-	if e.Status == http.StatusNotFound {
+	switch e.Status {
+	case http.StatusNotFound:
 		return tracker.ErrNotFound
+	case http.StatusForbidden:
+		return tracker.ErrForbidden
 	}
 	return nil
 }

@@ -21,6 +21,9 @@ jobs:
       GITEA_REPO: ${{ github.repository }}
       GITEA_TOKEN: ${{ secrets.AI_BOT_TOKEN }}
       CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+      # Who may command agents besides the repo owner (comma-separated). Only repo admins can set
+      # Actions variables; the bot cannot look up other users' permissions without admin rights.
+      HARNESS_ALLOWED_USERS: ${{ vars.HARNESS_ALLOWED_USERS }}
     steps:
       - name: Check out the repository
         # The token goes in a one-off header, so it is not written to .git/config where the agent

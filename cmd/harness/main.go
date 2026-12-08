@@ -161,7 +161,8 @@ func runDispatch(ctx context.Context, opt options, issue int64, stdout io.Writer
 		// The agent never gets the Gitea token: the engine does every write (D5).
 		Runner: &agent.ClaudeCLI{Env: envWithout(os.Environ(), "GITEA_TOKEN")},
 		Repo:   getenv("GITEA_REPO"), Dir: dir,
-		RunURL: strings.TrimRight(getenv("GITEA_URL"), "/") + "/" + getenv("GITEA_REPO") + "/actions/runs/" + getenv("GITHUB_RUN_ID"),
+		AllowedUsers: strings.FieldsFunc(getenv("HARNESS_ALLOWED_USERS"), func(r rune) bool { return r == ',' || r == ' ' }),
+		RunURL:       strings.TrimRight(getenv("GITEA_URL"), "/") + "/" + getenv("GITEA_REPO") + "/actions/runs/" + getenv("GITHUB_RUN_ID"),
 	}
 	n, err := d.HandleIssue(ctx, issue)
 	if err != nil {
