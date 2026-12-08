@@ -38,11 +38,28 @@ jobs:
         run: |
           mkdir -p .ai-harness
           auth=$(printf 'ai-bot:%s' "$GITEA_TOKEN" | base64 -w0)
-          git -c "http.extraHeader=Authorization: Basic $auth" clone --quiet --depth 1 "$GITEA_URL/$GITEA_REPO.git" /tmp/repo
+          git -c "http.extraHeader=Authorization: Basic $auth" clone --quiet --depth 50 "$GITEA_URL/$GITEA_REPO.git" /tmp/repo
           cp /tmp/repo/.ai-harness/project.yaml .ai-harness/project.yaml
+      - name: Leave the reconcile to the image build when the engine changed
+        # A push that changes the engine or harness/ as well as the project config ships in a new
+        # image; this job runs the previous one, which may not know the new config (runs 107, 171).
+        # image.yaml dispatches a reconcile once the new image is published.
+        if: github.event_name == 'push'
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          cd /tmp/repo
+          if ! git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            echo "Cannot see what changed; reconciling anyway."
+            exit 0
+          fi
+          if git diff --name-only "$BEFORE" HEAD | grep -qE '^(cmd|internal|harness|image)/|^go\.(mod|sum)$'; then
+            echo "The engine or harness config changed too: image.yaml reconciles with the new image."
+            echo "HARNESS_SKIP=1" >> "$GITHUB_ENV"
+          fi
       - name: Sync the ticket
         if: github.event_name == 'issues'
         run: harness sync-issue --issue "${{ github.event.issue.number }}" --sender "${{ github.event.sender.login }}"
       - name: Reconcile labels, boards and tickets
-        if: github.event_name != 'issues'
+        if: github.event_name != 'issues' && env.HARNESS_SKIP != '1'
         run: harness reconcile
