@@ -338,8 +338,8 @@ Choose from what dogfooding reveals. File friction as issues labelled `harness/f
 |---|---|---|---|---|---|
 | 0 | Platform spike (after the Gitea upgrade) | — | `feat/gitea-harness-inc0-spike` | done | #2 |
 | 1 | Labels drive the board | 0 | `feat/gitea-harness-inc1-board-sync` | done | #3 |
-| 2 | Ask the agent | 1 | `feat/gitea-harness-inc2-ask`, `fix/dispatch-authorization` | in review | #5, #6 |
-| 3 | Implementer | 2 | | todo | |
+| 2 | Ask the agent | 1 | `feat/gitea-harness-inc2-ask`, `fix/dispatch-authorization`, `fix/dispatch-token-check` | done | #5, #6, #7 |
+| 3 | Implementer | 2 | `feat/gitea-harness-inc3-implementer` | in progress | |
 | 4 | Review, rework, done | 3 | | todo | |
 | 5 | Onboard an external repo | 4 | | todo | |
 | 6 | Run it safely, see cost | 4 | | todo | |
