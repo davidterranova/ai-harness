@@ -1,0 +1,9 @@
+# Onboarded by `harness onboard` (docs/onboarding.md). One file per onboarded repository.
+repository: homelab/cqrs
+onboarded: 2026-12-08
+image: git.cbx95.kitesize.fr/ai-bot/harness-runner:v0.5.0-go
+workflows:
+  feature: 3
+maintainers: [davidterranova]
+allowed_users: [davidterranova]
+onboarding_pull_request: https://git.cbx95.kitesize.fr/homelab/cqrs/pulls/1
