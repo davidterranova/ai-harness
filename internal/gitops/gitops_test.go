@@ -122,6 +122,35 @@ func TestProtectedPathsAreRestored(t *testing.T) {
 	}
 }
 
+// The implementer may run git rm and git mv, which change the index as well as the files: a
+// protected path deleted or moved in through the index must come back too.
+func TestProtectedPathsChangedThroughTheIndexAreRestored(t *testing.T) {
+	ctx := context.Background()
+	r := setup(t)
+	if _, err := r.PrepareBranch(ctx, "ai/1-x", "main"); err != nil {
+		t.Fatal(err)
+	}
+	run(t, r.Dir, "git", "mv", "README.md", ".gitea/workflows/moved.yaml")
+	run(t, r.Dir, "git", "rm", "--quiet", ".gitea/workflows/ci.yaml")
+	changed, _ := r.Changed(ctx)
+	prot := Protected(changed)
+	if !slices.Equal(prot, []string{".gitea/workflows/ci.yaml", ".gitea/workflows/moved.yaml"}) {
+		t.Fatalf("Changed = %v, Protected = %v", changed, prot)
+	}
+	if err := r.Restore(ctx, prot); err != nil {
+		t.Fatal(err)
+	}
+	if changed, _ = r.Changed(ctx); !slices.Equal(changed, []string{"README.md"}) {
+		t.Fatalf("after Restore, Changed = %v (only the README deletion may remain)", changed)
+	}
+	if _, err := r.Commit(ctx, "x"); err != nil {
+		t.Fatal(err)
+	}
+	if files := run(t, r.Dir, "git", "ls-files"); files != ".gitea/workflows/ci.yaml\n" {
+		t.Fatalf("committed tree = %q", files)
+	}
+}
+
 // The jobs check out with a shallow clone, which is single-branch: a plain "git fetch origin
 // <branch>" then only fills FETCH_HEAD, and origin/<branch> does not exist (found on #13).
 func TestResumeFromAShallowSingleBranchClone(t *testing.T) {

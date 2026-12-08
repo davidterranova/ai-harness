@@ -104,15 +104,19 @@ func Protected(paths []string) []string {
 	return out
 }
 
-// Restore undoes the working-tree changes to the given paths: tracked files go back to HEAD and
-// new files are deleted.
+// Restore undoes the changes to the given paths, in the index as well as the working tree (the
+// implementer may run git rm and git mv): a path in HEAD goes back to its HEAD content, and any
+// other path is unstaged and deleted.
 func (r Repo) Restore(ctx context.Context, paths []string) error {
 	for _, p := range paths {
-		if _, err := r.git(ctx, "ls-files", "--error-unmatch", "--", p); err == nil {
+		if _, err := r.git(ctx, "cat-file", "-e", "HEAD:"+p); err == nil {
 			if _, err := r.git(ctx, "checkout", "--quiet", "HEAD", "--", p); err != nil {
 				return err
 			}
 			continue
+		}
+		if _, err := r.git(ctx, "rm", "--quiet", "--cached", "-r", "--ignore-unmatch", "--", p); err != nil {
+			return err
 		}
 		if err := os.RemoveAll(filepath.Join(r.Dir, p)); err != nil {
 			return err
