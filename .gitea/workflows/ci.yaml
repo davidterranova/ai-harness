@@ -1,0 +1,31 @@
+name: ci
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Format
+        run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
+      - name: Vet
+        run: go vet ./...
+      - name: Lint
+        uses: golangci/golangci-lint-action@v8
+        with:
+          version: v2.15.0
+      - name: Test
+        run: go test -race ./...
+      - name: Validate harness config (D10 against the target branch)
+        run: |
+          base="origin/${GITHUB_BASE_REF:-main}"
+          if [ "${GITHUB_EVENT_NAME}" = push ]; then base="HEAD~1"; fi
+          go run ./cmd/harness validate --base "$base"
