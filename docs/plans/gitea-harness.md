@@ -1,6 +1,6 @@
 # Plan: AI harness on Gitea
 
-Status: accepted 2026-12-08. Decisions D1–D11 are accepted. The first commit of `feat/gitea-harness`. Q1, Q2 and Q5 are still open.
+Status: accepted 2026-12-08. Decisions D1–D11 are accepted. The first commit of `feat/gitea-harness`. Q2 is still open.
 
 ## Why
 
@@ -10,8 +10,8 @@ The earlier design specs (Draft v2: PRD, workflows, agent definitions, the FT-00
 
 | Thing | State |
 |---|---|
-| Gitea | 1.27.0 on k3s, `git.cbx95.kitesize.fr`. This repository is `davidterranova/ai-harness` (private). Actions, issues, projects and packages are enabled. No workflows yet. |
-| Runners | 2 × `gitea-runner` 5.2.3, on arm64 (Raspberry Pi) nodes. `capacity: 1` each, so at most **2 jobs at the same time**. `timeout: 1h`. Docker-in-Docker, job containers not privileged. Labels: `ubuntu-latest`, `ubuntu-24.04`, `arm64`. |
+| Gitea | 28.4.0 on k3s (Helm chart `gitea-12.7.0`, upgraded 2026-12-08), `git.cbx95.kitesize.fr`. This repository is `davidterranova/ai-harness` (private). Actions, issues, projects and packages are enabled. No workflows yet. |
+| Runners | 2 × `gitea-runner` 5.2.3, on arm64 (Raspberry Pi) nodes. `capacity: 2` each (raised 2026-12-08), so at most **4 jobs at the same time**. `timeout: 1h`. Docker-in-Docker, job containers not privileged. Labels: `ubuntu-latest`, `ubuntu-24.04`, `arm64`. |
 | Project board API | **Missing in 1.27**: `/repos/{owner}/{repo}/projects` returns 404, and the instance's own swagger lists no project routes. **Present in the 28.4.0 release** (swagger checked): list projects and columns, add an issue to a column (`POST …/projects/{id}/columns/{column_id}/issues/{issue_id}`), move an issue (`POST …/projects/{id}/issues/{issue_id}/move`). The Gitea MCP server's project tools use these routes. |
 | Built-in board automation | "Project workflows" exist only in 29-dev (unreleased). Their events are item added/removed/closed/reopened, column changed, review and merge. There is **no "label added" event**. So labels → column must be done by the harness. |
 | Gitea MCP | Connected (admin user). Useful for setup and checks from a workstation. Agents on runners use the REST API instead. |
@@ -320,17 +320,17 @@ Choose from what dogfooding reveals. File friction as issues labelled `harness/f
 
 ## Open questions
 
-- **Q1. Claude access on runners:** use a subscription OAuth token (`claude setup-token`) or an Anthropic API key? This decides `claude.yaml` `auth.mode` and how cost is tracked.
+- ~~Q1. Claude access on runners?~~ Subscription OAuth token (`claude setup-token`), stored as the secret `CLAUDE_CODE_OAUTH_TOKEN`, 2026-12-08. Cost is reported in tokens.
 - **Q2.** Which repository is onboarded second (Inc 5)? Pick a small one with a test suite.
 - ~~Q3. Go for the engine (D4)?~~ Accepted with the decisions, 2026-12-08.
 - ~~Q4. What to do with the old specs?~~ Removed from the working tree and kept under the `archive/*` git tags, 2026-12-08.
-- **Q5.** Do you approve upgrading Gitea from 1.27 to 28.4 (D7)? When, and is a database and volume backup before the upgrade enough?
+- ~~Q5. Upgrade Gitea to 28.4?~~ Done, 2026-12-08: 28.4.0 is running and the project API answers.
 
 ## Status
 
 | Inc | What | Depends on | Branch | Status | PR |
 |---|---|---|---|---|---|
-| 0 | Platform spike (after the Gitea upgrade) | — | | todo | |
+| 0 | Platform spike (after the Gitea upgrade) | — | `feat/gitea-harness-inc0-spike` | in progress | |
 | 1 | Labels drive the board | 0 | | todo | |
 | 2 | Ask the agent | 1 | | todo | |
 | 3 | Implementer | 2 | | todo | |
