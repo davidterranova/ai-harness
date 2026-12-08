@@ -18,6 +18,8 @@ type Config struct {
 	DefaultWorkflow string
 	// Enabled maps each enabled workflow name to the version new tickets are pinned to.
 	Enabled map[string]int
+	// Checks are the shell commands that must pass before an agent's change is pushed.
+	Checks []string
 }
 
 // Pin returns the reference a new ticket of the named workflow is pinned to.
@@ -59,6 +61,7 @@ type fileModel struct {
 		Default string         `yaml:"default"`
 		Enabled map[string]int `yaml:"enabled"`
 	} `yaml:"workflows"`
+	Checks []string `yaml:"checks"`
 }
 
 // Decode parses project.yaml. Unknown fields are rejected.
@@ -69,5 +72,5 @@ func Decode(raw []byte) (Config, error) {
 	if err := dec.Decode(&m); err != nil {
 		return Config{}, fmt.Errorf("decode project config: %w", err)
 	}
-	return Config{DefaultWorkflow: m.Workflows.Default, Enabled: m.Workflows.Enabled}, nil
+	return Config{DefaultWorkflow: m.Workflows.Default, Enabled: m.Workflows.Enabled, Checks: m.Checks}, nil
 }

@@ -60,6 +60,25 @@ func CanWrite(permission string) bool {
 	return false
 }
 
+// LabelEvent is a label added to or removed from an issue, from its timeline. IDs grow over time.
+type LabelEvent struct {
+	ID    int64
+	Label string
+	Added bool
+	Actor string
+}
+
+// PullRequest is a pull request between two branches of the repository.
+type PullRequest struct {
+	Number int64
+	Head   string
+	Base   string
+	Title  string
+	Body   string
+	URL    string
+	Open   bool
+}
+
 // Label is a repository label. Exclusive labels share a scope (the part before the last "/") and
 // the tracker keeps at most one of them on an issue.
 type Label struct {
@@ -115,6 +134,13 @@ type Tracker interface {
 	ListComments(ctx context.Context, number int64) ([]Comment, error)
 	// Permission returns the permission level of a user on the repository (spike F3).
 	Permission(ctx context.Context, user string) (string, error)
+	// LabelEvents returns the label changes of an issue, oldest first.
+	LabelEvents(ctx context.Context, number int64) ([]LabelEvent, error)
+
+	DefaultBranch(ctx context.Context) (string, error)
+	// FindPullRequest returns the open pull request whose head is the branch, or ErrNotFound.
+	FindPullRequest(ctx context.Context, head string) (PullRequest, error)
+	CreatePullRequest(ctx context.Context, pr PullRequest) (PullRequest, error)
 
 	ListLabels(ctx context.Context) ([]Label, error)
 	CreateLabel(ctx context.Context, l Label) (Label, error)

@@ -27,6 +27,8 @@ type Memory struct {
 	Permissions map[string]string
 	// PermissionErr, when set, is returned by every Permission call (a bot without admin rights).
 	PermissionErr error
+	Events        map[int64][]LabelEvent // by issue number
+	Pulls         []PullRequest
 }
 
 type memIssue struct {
@@ -44,6 +46,7 @@ func NewMemory() *Memory {
 	return &Memory{
 		nextID: 100, issues: map[int64]*memIssue{}, labels: map[int64]Label{},
 		Comments: map[int64][]string{}, Authors: map[int64][]string{}, Bot: "ai-bot", Permissions: map[string]string{},
+		Events: map[int64][]LabelEvent{},
 	}
 }
 
@@ -61,6 +64,7 @@ func (m *Memory) AddIssue(number int64, open bool, labels ...string) Issue {
 			m.labels[l.ID] = l
 		}
 		is.Labels = append(is.Labels, name)
+		m.Events[number] = append(m.Events[number], LabelEvent{ID: m.id(), Label: name, Added: true})
 	}
 	m.issues[number] = is
 	return is.Issue
@@ -156,11 +160,14 @@ func (m *Memory) AddIssueLabels(_ context.Context, number int64, ids []int64) er
 				other, _ := m.labelByName(name)
 				if !other.Exclusive || scope(name) != scope(l.Name) {
 					kept = append(kept, name)
+				} else {
+					m.Events[number] = append(m.Events[number], LabelEvent{ID: m.id(), Label: name})
 				}
 			}
 			is.Labels = kept
 		}
 		is.Labels = append(is.Labels, l.Name)
+		m.Events[number] = append(m.Events[number], LabelEvent{ID: m.id(), Label: l.Name, Added: true})
 	}
 	is.updated = time.Now()
 	return nil
@@ -180,8 +187,40 @@ func (m *Memory) RemoveIssueLabel(_ context.Context, number, id int64) error {
 			kept = append(kept, name)
 		}
 	}
+	if len(kept) != len(is.Labels) {
+		m.Events[number] = append(m.Events[number], LabelEvent{ID: m.id(), Label: l.Name})
+	}
 	is.Labels = kept
 	return nil
+}
+
+func (m *Memory) LabelEvents(_ context.Context, number int64) ([]LabelEvent, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return append([]LabelEvent(nil), m.Events[number]...), nil
+}
+
+func (m *Memory) DefaultBranch(context.Context) (string, error) { return "main", nil }
+
+func (m *Memory) FindPullRequest(_ context.Context, head string) (PullRequest, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, pr := range m.Pulls {
+		if pr.Head == head && pr.Open {
+			return pr, nil
+		}
+	}
+	return PullRequest{}, fmt.Errorf("pull request from %s: %w", head, ErrNotFound)
+}
+
+func (m *Memory) CreatePullRequest(_ context.Context, pr PullRequest) (PullRequest, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	pr.Number = int64(900 + len(m.Pulls))
+	pr.Open = true
+	pr.URL = fmt.Sprintf("https://git/pulls/%d", pr.Number)
+	m.Pulls = append(m.Pulls, pr)
+	return pr, nil
 }
 
 func (m *Memory) Comment(_ context.Context, number int64, body string) (Comment, error) {
