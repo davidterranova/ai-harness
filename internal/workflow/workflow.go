@@ -25,6 +25,56 @@ type State struct {
 	ID     string
 	Label  string
 	Column string
+	// OnEnter is the agent run when a ticket enters the state, if any.
+	OnEnter *Hook
+}
+
+// Hook names the agent a state runs, with optional overrides of its prompt file and model.
+type Hook struct {
+	Agent  string
+	Prompt string
+	Model  string
+}
+
+// Actors that can make a transition.
+const (
+	ActorHuman = "human"
+)
+
+// AgentActor is the actor name of an agent, for example agent:implementer.
+func AgentActor(name string) string { return "agent:" + name }
+
+// EventActor is the actor name of an event, for example event:pr_merged.
+func EventActor(name string) string { return "event:" + name }
+
+// Allows reports whether the actor may move a ticket from one state to another. Staying in the
+// same state is always allowed.
+func (w Workflow) Allows(from, to, actor string) bool {
+	if from == to {
+		return true
+	}
+	for _, t := range w.Transitions {
+		if t.From != from || t.To != to {
+			continue
+		}
+		for _, b := range t.By {
+			if b == actor {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// Agents returns the agents the workflow's states run.
+func (w Workflow) Agents() []string {
+	var out []string
+	for _, s := range w.States {
+		if s.OnEnter != nil {
+			out = append(out, s.OnEnter.Agent)
+		}
+	}
+	return out
 }
 
 // Transition is a move between two states and who may make it.
@@ -125,6 +175,9 @@ func (w Workflow) Validate() error {
 			add("state %q: duplicate column %q", s.ID, s.Column)
 		}
 		columns[s.Column] = true
+		if s.OnEnter != nil && !namePattern.MatchString(s.OnEnter.Agent) {
+			add("state %q: on_enter agent %q must match %s", s.ID, s.OnEnter.Agent, namePattern)
+		}
 	}
 	if !ids[w.ClosedState] {
 		add("closed_state %q is not a state", w.ClosedState)
