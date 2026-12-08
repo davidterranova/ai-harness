@@ -259,6 +259,14 @@ Scope:
 - Merge: `pull_request: closed` with `merged` sets `status/done`. Gitea closes the issue through `Closes #n`.
 - A cap on review rounds: after N rounds (default 3) the item stops and asks the human.
 
+- As built:
+  - `feature@3` runs the `reviewer` on In Review. It is read-only (it reads, builds and tests the PR branch) and ends with a `VERDICT:` line.
+  - The engine posts the verdict as a PR review: a COMMENT review when nothing blocks, a REQUEST_CHANGES review otherwise. The bot never approves.
+  - On changes, the ticket goes back to In Progress, and the implementer resumes on the same branch with the PR's reviews and comments in its prompt.
+  - After `MaxReviewRounds` (3) the ticket stays in review with `ai/needs-input`.
+  - `/ai fix …` on the ticket or its PR, or a human review requesting changes submitted after the ticket entered review, sends it back to the latest earlier state that runs an agent.
+  - Agents run isolated: project settings only, no MCP servers, no skills or slash commands (`--setting-sources project --strict-mcp-config --disable-slash-commands`).
+
 **Done when:** one ticket goes through all four columns with at least one rework round; the board and labels agree at every step.
 
 ### Inc 5: Onboard an external repository
