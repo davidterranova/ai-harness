@@ -16,7 +16,8 @@ jobs:
     # Label changes always run (a state's agent may be due, including after the bot's own move);
     # the bot's own comments never do.
     if: github.event_name == 'issues' || github.event.sender.login != vars.HARNESS_BOT_LOGIN
-    runs-on: ubuntu-latest
+    # The runner image is built for arm64 only so far; the amd64 runner would emulate it.
+    runs-on: arm64
     timeout-minutes: 55
     container:
       image: git.cbx95.kitesize.fr/ai-bot/harness-runner:main-go

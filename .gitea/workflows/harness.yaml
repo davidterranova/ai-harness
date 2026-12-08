@@ -5,9 +5,12 @@ name: harness
 on:
   issues:
     types: [opened, reopened, closed, labeled, unlabeled]
+  # A project config change only needs a reconcile. A harness/** change ships in a new image, and
+  # image.yaml starts the reconcile once that image is published; reconciling on the push itself
+  # would run the previous image (that race left feature@2's labels missing after #8).
   push:
     branches: [main]
-    paths: ["harness/**", ".ai-harness/**"]
+    paths: [".ai-harness/**"]
   schedule:
     - cron: "*/15 * * * *"
   workflow_dispatch:
@@ -17,7 +20,8 @@ concurrency:
 
 jobs:
   board-sync:
-    runs-on: ubuntu-latest
+    # The runner image is built for arm64 only so far; the amd64 runner would emulate it.
+    runs-on: arm64
     timeout-minutes: 10
     container:
       image: git.cbx95.kitesize.fr/ai-bot/harness-runner:main
