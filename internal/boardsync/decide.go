@@ -53,6 +53,10 @@ func Decide(is tracker.Issue, loc *Location, actor string, cat workflow.Catalog,
 		if strings.HasPrefix(l, workflow.StatusPrefix) && l != d.State.Label {
 			d.RemoveLabels = append(d.RemoveLabels, l)
 		}
+		// A closed ticket has no agent at work any more: ai/failed or ai/needs-input would mislead.
+		if !is.Open && strings.HasPrefix(l, "ai/") {
+			d.RemoveLabels = append(d.RemoveLabels, l)
+		}
 	}
 	sort.Strings(d.RemoveLabels)
 	return d

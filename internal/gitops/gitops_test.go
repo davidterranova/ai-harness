@@ -121,3 +121,39 @@ func TestProtectedPathsAreRestored(t *testing.T) {
 		t.Fatalf("after Discard, Changed = %v", changed)
 	}
 }
+
+// The jobs check out with a shallow clone, which is single-branch: a plain "git fetch origin
+// <branch>" then only fills FETCH_HEAD, and origin/<branch> does not exist (found on #13).
+func TestResumeFromAShallowSingleBranchClone(t *testing.T) {
+	ctx := context.Background()
+	r := setup(t)
+	if _, err := r.PrepareBranch(ctx, "ai/13-make", "main"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(r.Dir, "Makefile"), []byte("all:\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Commit(ctx, "build: add make (#13)"); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Push(ctx, "ai/13-make"); err != nil {
+		t.Fatal(err)
+	}
+
+	root := filepath.Dir(r.Dir)
+	shallow := Repo{Dir: filepath.Join(root, "shallow"), AuthorName: "ai-bot", AuthorEmail: "ai-bot@example.com"}
+	run(t, root, "git", "clone", "--quiet", "--depth", "100", "file://"+filepath.Join(root, "origin.git"), shallow.Dir)
+	existed, err := shallow.PrepareBranch(ctx, "ai/13-make", "main")
+	if err != nil || !existed {
+		t.Fatalf("PrepareBranch on a shallow clone = %t, %v", existed, err)
+	}
+	if _, err := os.Stat(filepath.Join(shallow.Dir, "Makefile")); err != nil {
+		t.Fatal("the resumed branch must contain the earlier commit")
+	}
+	// A new branch from a base that is not the cloned branch works too.
+	other := Repo{Dir: filepath.Join(root, "shallow2"), AuthorName: "ai-bot", AuthorEmail: "ai-bot@example.com"}
+	run(t, root, "git", "clone", "--quiet", "--depth", "1", "--branch", "ai/13-make", "file://"+filepath.Join(root, "origin.git"), other.Dir)
+	if existed, err := other.PrepareBranch(ctx, "ai/14-new", "main"); err != nil || existed {
+		t.Fatalf("new branch from main on a clone of another branch = %t, %v", existed, err)
+	}
+}
