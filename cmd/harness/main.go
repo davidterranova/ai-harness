@@ -62,6 +62,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 	fs.StringVar(&opt.projectFile, "project", ".ai-harness/project.yaml", "project config file")
 	base := fs.String("base", "", "validate: git revision whose workflow files must be unchanged (D10)")
 	issue := fs.Int64("issue", 0, "sync-issue, dispatch: issue number")
+	sender := fs.String("sender", "", "sync-issue: login of the user whose change triggered the sync; changes by the harness account itself are not checked against the workflow's transitions")
 	closedSince := fs.Duration("closed-since", 24*time.Hour, "reconcile: also sync issues closed within this duration")
 	if err := fs.Parse(rest); err != nil {
 		return err
@@ -108,7 +109,17 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 		if *issue <= 0 {
 			return errors.New("sync-issue: --issue is required")
 		}
-		res, err := svc.SyncIssue(ctx, *issue, true)
+		actor := ""
+		if *sender != "" {
+			bot, err := client.Whoami(ctx)
+			if err != nil {
+				return err
+			}
+			if !strings.EqualFold(*sender, bot) {
+				actor = workflow.ActorHuman
+			}
+		}
+		res, err := svc.SyncIssue(ctx, *issue, actor, true)
 		if err != nil {
 			return err
 		}

@@ -91,7 +91,7 @@ func TestDecide(t *testing.T) {
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
-			d := Decide(tc.issue, tc.loc, cat, proj)
+			d := Decide(tc.issue, tc.loc, "", cat, proj)
 			if d.Skip != tc.wantSkip {
 				t.Fatalf("Skip = %t, notes %v", d.Skip, d.Notes)
 			}
@@ -128,7 +128,7 @@ func TestSyncIssueWalksTheBoard(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := newService(t, mem).SyncIssue(ctx, 1, true); err != nil {
+	if _, err := newService(t, mem).SyncIssue(ctx, 1, "", true); err != nil {
 		t.Fatal(err)
 	}
 	got, _ := mem.GetIssue(ctx, 1)
@@ -146,7 +146,7 @@ func TestSyncIssueWalksTheBoard(t *testing.T) {
 			_ = mem.AddIssueLabels(ctx, 1, []int64{l.ID})
 		}
 	}
-	if _, err := newService(t, mem).SyncIssue(ctx, 1, true); err != nil {
+	if _, err := newService(t, mem).SyncIssue(ctx, 1, "", true); err != nil {
 		t.Fatal(err)
 	}
 	if b, c := mem.Card(is.ID); b != "Feature" || c != "In Review" {
@@ -155,7 +155,7 @@ func TestSyncIssueWalksTheBoard(t *testing.T) {
 
 	// Closing the issue (a merged "Closes #1") lands it in Done.
 	mem.SetOpen(1, false)
-	if _, err := newService(t, mem).SyncIssue(ctx, 1, true); err != nil {
+	if _, err := newService(t, mem).SyncIssue(ctx, 1, "", true); err != nil {
 		t.Fatal(err)
 	}
 	got, _ = mem.GetIssue(ctx, 1)
@@ -171,10 +171,10 @@ func TestSyncIssueIsIdempotent(t *testing.T) {
 	ctx := context.Background()
 	mem := tracker.NewMemory()
 	mem.AddIssue(1, true, "workflow/bug")
-	if _, err := newService(t, mem).SyncIssue(ctx, 1, true); err != nil {
+	if _, err := newService(t, mem).SyncIssue(ctx, 1, "", true); err != nil {
 		t.Fatal(err)
 	}
-	res, err := newService(t, mem).SyncIssue(ctx, 1, true)
+	res, err := newService(t, mem).SyncIssue(ctx, 1, "", true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -194,7 +194,7 @@ func TestSyncIssueRevertsAnInvalidStatusWithAComment(t *testing.T) {
 	if err := newService(t, mem).SyncLabels(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := newService(t, mem).SyncIssue(ctx, 1, true); err != nil { // lands in Triage
+	if _, err := newService(t, mem).SyncIssue(ctx, 1, "", true); err != nil { // lands in Triage
 		t.Fatal(err)
 	}
 	labels, _ := mem.ListLabels(ctx)
@@ -203,7 +203,7 @@ func TestSyncIssueRevertsAnInvalidStatusWithAComment(t *testing.T) {
 			_ = mem.AddIssueLabels(ctx, 1, []int64{l.ID})
 		}
 	}
-	if _, err := newService(t, mem).SyncIssue(ctx, 1, true); err != nil {
+	if _, err := newService(t, mem).SyncIssue(ctx, 1, "", true); err != nil {
 		t.Fatal(err)
 	}
 	got, _ := mem.GetIssue(ctx, 1)
@@ -251,7 +251,7 @@ func TestSkippedIssueCommentsOnlyWhenNotified(t *testing.T) {
 	if len(mem.Comments[1]) != 0 {
 		t.Fatalf("reconcile must not repeat comments, got %v", mem.Comments[1])
 	}
-	if _, err := newService(t, mem).SyncIssue(ctx, 1, true); err != nil {
+	if _, err := newService(t, mem).SyncIssue(ctx, 1, "", true); err != nil {
 		t.Fatal(err)
 	}
 	if len(mem.Comments[1]) != 1 {
@@ -280,5 +280,66 @@ func TestSyncLabelsCreatesExclusiveLabelsOnce(t *testing.T) {
 		if !byName[name].Exclusive {
 			t.Errorf("label %q missing or not exclusive", name)
 		}
+	}
+}
+
+func TestTransitionsAreEnforcedForHumans(t *testing.T) {
+	ctx := context.Background()
+	cat, err := workflow.NewCatalog(workflow.Workflow{
+		Name: "feature", Version: 2, Board: "Feature", ClosedState: "done",
+		States: states("todo", "in-progress", "in-review", "done"),
+		Transitions: []workflow.Transition{
+			{From: "todo", To: "in-progress", By: []string{"human"}},
+			{From: "in-progress", To: "in-review", By: []string{"agent:implementer"}},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	proj := project.Config{DefaultWorkflow: "feature", Enabled: map[string]int{"feature": 2}}
+	mem := tracker.NewMemory()
+	is := mem.AddIssue(1, true)
+	svc := func() *Service { return New(mem, cat, proj, slog.New(slog.NewTextHandler(io.Discard, nil))) }
+	if err := svc().SyncLabels(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc().SyncIssue(ctx, 1, workflow.ActorHuman, true); err != nil { // Todo
+		t.Fatal(err)
+	}
+	setStatus := func(name string) {
+		labels, _ := mem.ListLabels(ctx)
+		for _, l := range labels {
+			if l.Name == name {
+				_ = mem.AddIssueLabels(ctx, 1, []int64{l.ID})
+			}
+		}
+	}
+
+	setStatus("status/in-review") // a human skipping In Progress
+	if _, err := svc().SyncIssue(ctx, 1, workflow.ActorHuman, true); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := mem.GetIssue(ctx, 1)
+	if _, c := mem.Card(is.ID); c != "Todo" || !got.HasLabel("status/todo") {
+		t.Fatalf("card %s, labels %v: the change must be reverted", c, got.Labels)
+	}
+	if len(mem.Comments[1]) != 1 || !strings.Contains(mem.Comments[1][0], "Allowed next: `status/in-progress`") {
+		t.Fatalf("comments = %v", mem.Comments[1])
+	}
+
+	setStatus("status/in-progress") // allowed
+	if _, err := svc().SyncIssue(ctx, 1, workflow.ActorHuman, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, c := mem.Card(is.ID); c != "In Progress" {
+		t.Fatalf("card in %s, want In Progress", c)
+	}
+
+	setStatus("status/in-review") // the bot's change after the agent: not checked again
+	if _, err := svc().SyncIssue(ctx, 1, "", true); err != nil {
+		t.Fatal(err)
+	}
+	if _, c := mem.Card(is.ID); c != "In Review" {
+		t.Fatalf("card in %s, want In Review", c)
 	}
 }
