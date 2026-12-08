@@ -1,0 +1,16 @@
+# Feature workflow, version 1 (Inc 1): four columns, moved by status labels. No agents yet: they
+# arrive in later versions (Inc 3 and Inc 4). A published version never changes (D10).
+name: feature
+version: 1
+board: Feature
+closed_state: done
+states:
+  - { id: todo,        label: status/todo,        column: Todo }
+  - { id: in-progress, label: status/in-progress, column: In Progress }
+  - { id: in-review,   label: status/in-review,   column: In Review }
+  - { id: done,        label: status/done,        column: Done }
+transitions:
+  - { from: todo,        to: in-progress, by: human }
+  - { from: in-progress, to: in-review,   by: human }
+  - { from: in-review,   to: in-progress, by: human }
+  - { from: in-review,   to: done,        by: [human, event:pr_merged] }

@@ -1,0 +1,159 @@
+// Package boardsync keeps tickets consistent with their workflow and keeps the boards in step with
+// the labels (D2, D9–D11). Labels are the source of truth; cards follow them.
+package boardsync
+
+import (
+	"fmt"
+	"sort"
+	"strings"
+
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/project"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/tracker"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
+)
+
+// Location is where an issue's card currently sits, if anywhere.
+type Location struct {
+	Board  string
+	Column string
+}
+
+// Decision is what an issue should look like. It is computed from the issue's current state only
+// (spike F1, F2): the event that triggered a run is never trusted.
+type Decision struct {
+	// Skip is set when the issue cannot be managed; Notes say why.
+	Skip         bool
+	Workflow     workflow.Ref
+	State        workflow.State
+	Board        string
+	AddLabels    []string
+	RemoveLabels []string
+	// Notes are explained to the humans in one comment.
+	Notes []string
+}
+
+// Decide computes the target labels and card position of one issue.
+func Decide(is tracker.Issue, loc *Location, cat workflow.Catalog, proj project.Config) Decision {
+	var d Decision
+	ref, ok := resolveWorkflow(is, cat, proj, &d)
+	if !ok {
+		d.Skip = true
+		return d
+	}
+	w, _ := cat.Get(ref)
+	d.Workflow, d.Board = ref, w.Board
+	d.State = resolveState(is, loc, w, &d)
+	if !is.HasLabel(d.State.Label) {
+		d.AddLabels = append(d.AddLabels, d.State.Label)
+	}
+	for _, l := range is.Labels {
+		if strings.HasPrefix(l, workflow.StatusPrefix) && l != d.State.Label {
+			d.RemoveLabels = append(d.RemoveLabels, l)
+		}
+	}
+	sort.Strings(d.RemoveLabels)
+	return d
+}
+
+func resolveWorkflow(is tracker.Issue, cat workflow.Catalog, proj project.Config, d *Decision) (workflow.Ref, bool) {
+	var found []string
+	for _, l := range is.Labels {
+		if strings.HasPrefix(l, workflow.LabelPrefix) {
+			found = append(found, l)
+		}
+	}
+	sort.Strings(found)
+
+	var ref workflow.Ref
+	switch {
+	case len(found) == 0:
+		ref, _ = proj.Pin(proj.DefaultWorkflow)
+	default:
+		name, version, ok := workflow.ParseLabel(found[0])
+		if !ok {
+			d.Notes = append(d.Notes, fmt.Sprintf("`%s` is not a valid workflow label. Use `workflow/<name>`, for example `%s`.", found[0], workflow.BareLabel(proj.DefaultWorkflow)))
+			return workflow.Ref{}, false
+		}
+		if version == 0 {
+			pinned, enabled := proj.Pin(name)
+			if !enabled {
+				d.Notes = append(d.Notes, fmt.Sprintf("Workflow `%s` is not enabled in this repository. Enabled: %s.", name, quoteAll(proj.EnabledNames())))
+				return workflow.Ref{}, false
+			}
+			ref = pinned
+		} else {
+			ref = workflow.Ref{Name: name, Version: version}
+		}
+		if len(found) > 1 {
+			d.Notes = append(d.Notes, fmt.Sprintf("This ticket had several workflow labels (%s); it keeps `%s`.", quoteAll(found), ref.Label()))
+		}
+	}
+	if _, ok := cat.Get(ref); !ok {
+		d.Notes = append(d.Notes, fmt.Sprintf("Workflow `%s` does not exist in the harness catalog.", ref))
+		return workflow.Ref{}, false
+	}
+	if !contains(is.Labels, ref.Label()) {
+		d.AddLabels = append(d.AddLabels, ref.Label())
+	}
+	for _, l := range found {
+		if l != ref.Label() {
+			d.RemoveLabels = append(d.RemoveLabels, l)
+		}
+	}
+	return ref, true
+}
+
+func resolveState(is tracker.Issue, loc *Location, w workflow.Workflow, d *Decision) workflow.State {
+	if !is.Open {
+		s, _ := w.StateByID(w.ClosedState)
+		return s
+	}
+	var invalid []string
+	for _, l := range is.Labels {
+		if !strings.HasPrefix(l, workflow.StatusPrefix) {
+			continue
+		}
+		if s, ok := w.StateByLabel(l); ok {
+			return s
+		}
+		invalid = append(invalid, l)
+	}
+	if len(invalid) == 0 {
+		return w.FirstState()
+	}
+	// The label is not a state of this workflow: go back to where the card is, or to the start.
+	back := w.FirstState()
+	if loc != nil && loc.Board == w.Board {
+		if s, ok := w.StateByColumn(loc.Column); ok {
+			back = s
+		}
+	}
+	d.Notes = append(d.Notes, fmt.Sprintf("%s is not a status of workflow `%s`; the ticket stays in **%s** (`%s`). Valid statuses: %s.",
+		quoteAll(invalid), w.Ref(), back.Column, back.Label, quoteAll(statusLabels(w))))
+	return back
+}
+
+func statusLabels(w workflow.Workflow) []string {
+	out := make([]string, 0, len(w.States))
+	for _, s := range w.States {
+		out = append(out, s.Label)
+	}
+	return out
+}
+
+func quoteAll(items []string) string {
+	q := make([]string, len(items))
+	for i, s := range items {
+		q[i] = "`" + s + "`"
+	}
+	return strings.Join(q, ", ")
+}
+
+func contains(list []string, s string) bool {
+	for _, x := range list {
+		if x == s {
+			return true
+		}
+	}
+	return false
+}

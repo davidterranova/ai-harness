@@ -1,0 +1,199 @@
+// Package workflow defines workflows (states, columns, transitions), their versioned references and
+// the catalog that holds every published version.
+package workflow
+
+import (
+	"errors"
+	"fmt"
+	"regexp"
+	"strconv"
+	"strings"
+)
+
+const (
+	// StatusPrefix starts every status label (D2).
+	StatusPrefix = "status/"
+	// LabelPrefix starts every workflow label (D9).
+	LabelPrefix = "workflow/"
+)
+
+// ErrInvalidRef is returned when a workflow reference cannot be parsed.
+var ErrInvalidRef = errors.New("invalid workflow reference")
+
+// State is one position of a ticket in a workflow.
+type State struct {
+	ID     string
+	Label  string
+	Column string
+}
+
+// Transition is a move between two states and who may make it.
+type Transition struct {
+	From string
+	To   string
+	By   []string
+}
+
+// Workflow is one published version of a workflow.
+type Workflow struct {
+	Name        string
+	Version     int
+	Board       string
+	ClosedState string
+	States      []State
+	Transitions []Transition
+}
+
+// Ref returns the versioned reference of the workflow.
+func (w Workflow) Ref() Ref { return Ref{Name: w.Name, Version: w.Version} }
+
+// FirstState is the state a new ticket starts in.
+func (w Workflow) FirstState() State { return w.States[0] }
+
+// StateByLabel finds the state carried by a status label.
+func (w Workflow) StateByLabel(label string) (State, bool) {
+	for _, s := range w.States {
+		if s.Label == label {
+			return s, true
+		}
+	}
+	return State{}, false
+}
+
+// StateByColumn finds the state shown in a board column.
+func (w Workflow) StateByColumn(column string) (State, bool) {
+	for _, s := range w.States {
+		if s.Column == column {
+			return s, true
+		}
+	}
+	return State{}, false
+}
+
+// StateByID finds a state by its id.
+func (w Workflow) StateByID(id string) (State, bool) {
+	for _, s := range w.States {
+		if s.ID == id {
+			return s, true
+		}
+	}
+	return State{}, false
+}
+
+var (
+	namePattern = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
+	byPattern   = regexp.MustCompile(`^(human|agent:[a-z][a-z0-9-]*|event:[a-z][a-z0-9_]*)$`)
+)
+
+// Validate checks the internal consistency of a workflow.
+func (w Workflow) Validate() error {
+	var errs []error
+	add := func(format string, args ...any) { errs = append(errs, fmt.Errorf(format, args...)) }
+
+	if !namePattern.MatchString(w.Name) {
+		add("name %q must match %s", w.Name, namePattern)
+	}
+	if w.Version < 1 {
+		add("version must be 1 or more, got %d", w.Version)
+	}
+	if strings.TrimSpace(w.Board) == "" {
+		add("board is required")
+	}
+	if len(w.States) == 0 {
+		add("at least one state is required")
+	}
+	ids, labels, columns := map[string]bool{}, map[string]bool{}, map[string]bool{}
+	for i, s := range w.States {
+		if !namePattern.MatchString(s.ID) {
+			add("state %d: id %q must match %s", i, s.ID, namePattern)
+		}
+		if ids[s.ID] {
+			add("state %q: duplicate id", s.ID)
+		}
+		ids[s.ID] = true
+		if !strings.HasPrefix(s.Label, StatusPrefix) || len(s.Label) == len(StatusPrefix) {
+			add("state %q: label %q must start with %q", s.ID, s.Label, StatusPrefix)
+		}
+		if labels[s.Label] {
+			add("state %q: duplicate label %q", s.ID, s.Label)
+		}
+		labels[s.Label] = true
+		if strings.TrimSpace(s.Column) == "" {
+			add("state %q: column is required", s.ID)
+		}
+		if columns[s.Column] {
+			add("state %q: duplicate column %q", s.ID, s.Column)
+		}
+		columns[s.Column] = true
+	}
+	if !ids[w.ClosedState] {
+		add("closed_state %q is not a state", w.ClosedState)
+	}
+	for i, t := range w.Transitions {
+		if !ids[t.From] {
+			add("transition %d: from %q is not a state", i, t.From)
+		}
+		if !ids[t.To] {
+			add("transition %d: to %q is not a state", i, t.To)
+		}
+		if len(t.By) == 0 {
+			add("transition %d: by is required", i)
+		}
+		for _, b := range t.By {
+			if !byPattern.MatchString(b) {
+				add("transition %d: by %q must be human, agent:<name> or event:<name>", i, b)
+			}
+		}
+	}
+	if len(errs) > 0 {
+		return fmt.Errorf("workflow %s: %w", w.Ref(), errors.Join(errs...))
+	}
+	return nil
+}
+
+// Ref names one version of a workflow, written name@version.
+type Ref struct {
+	Name    string
+	Version int
+}
+
+func (r Ref) String() string { return r.Name + "@" + strconv.Itoa(r.Version) }
+
+// Label is the pinned workflow label of a ticket, for example workflow/feature@2.
+func (r Ref) Label() string { return LabelPrefix + r.String() }
+
+// ParseRef parses "name@version".
+func ParseRef(s string) (Ref, error) {
+	name, version, ok := strings.Cut(s, "@")
+	if !ok || !namePattern.MatchString(name) {
+		return Ref{}, fmt.Errorf("%w: %q", ErrInvalidRef, s)
+	}
+	v, err := strconv.Atoi(version)
+	if err != nil || v < 1 {
+		return Ref{}, fmt.Errorf("%w: %q", ErrInvalidRef, s)
+	}
+	return Ref{Name: name, Version: v}, nil
+}
+
+// ParseLabel reads a workflow label. It returns the workflow name and, when the label is pinned,
+// its version (0 for a bare label such as workflow/bug set by an issue template).
+func ParseLabel(label string) (name string, version int, ok bool) {
+	rest, found := strings.CutPrefix(label, LabelPrefix)
+	if !found {
+		return "", 0, false
+	}
+	if !strings.Contains(rest, "@") {
+		if !namePattern.MatchString(rest) {
+			return "", 0, false
+		}
+		return rest, 0, true
+	}
+	ref, err := ParseRef(rest)
+	if err != nil {
+		return "", 0, false
+	}
+	return ref.Name, ref.Version, true
+}
+
+// BareLabel is the unpinned label an issue template sets, for example workflow/bug.
+func BareLabel(name string) string { return LabelPrefix + name }

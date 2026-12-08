@@ -1,6 +1,6 @@
 # Plan: AI harness on Gitea
 
-Status: accepted 2026-12-08. Decisions D1–D11 are accepted. The first commit of `feat/gitea-harness`. Q2 is still open.
+Status: accepted 2026-12-08. Decisions D1–D12 are accepted. Increments merge into `main` one by one (D12). Q2 is still open.
 
 ## Why
 
@@ -23,11 +23,12 @@ The earlier design specs (Draft v2: PRD, workflows, agent definitions, the FT-00
 | D1 | **Each ticket is a Gitea issue in the repository it changes.** The harness itself (config, agent definitions, engine, runner image) lives in `ai-harness`. | Issues, branches and PRs sit together, and "Closes #n" works natively. `ai-harness` stays the single source of how agents behave. |
 | D2 | **Labels are the source of truth for state. The harness moves board cards to match them.** Scoped, exclusive labels `status/todo`, `status/in-progress`, `status/in-review`, `status/done`. The `ai/*` agent-state labels form a second exclusive scope. | Gitea Actions fires `issues: labeled`, but moving a card on the board fires no event. Exclusive scoped labels make "one status at a time" a Gitea guarantee, the same way a column does. A `board-sync` job moves the card through the 28.4 project API whenever a status label changes, and a scheduled reconciler repairs any drift. To change state, you change the label. A card dragged by hand is moved back at the next reconcile. |
 | D7 | **Upgrade Gitea 1.27 → 28.4** as the first step of Inc 0. | 28.4 is the first release with the project board API that D2 needs. Upgrade with a backup and through the Helm chart. |
-| D8 | **Two runner pools.** Control jobs (board sync, dispatch checks) go to a light runner label `harness-control` with capacity of 4 or more. Agent runs keep the current `arm64` runners at capacity 1. | Otherwise a board move waits behind a 45-minute agent run, because both runners take one job at a time. |
+| D8 | **Two runner pools, from Inc 2.** Control jobs (board sync, dispatch checks) go to a light runner label `harness-control` with capacity of 4 or more. Agent runs keep the `arm64` runners. | Otherwise a board move waits behind a long agent run. Inc 1 runs only short board-sync jobs, so the pool comes with the first agent in Inc 2. |
 | D3 | **Thin trigger workflow per onboarded repo + engine in a container image.** Each onboarded repo has one short `.gitea/workflows/ai-harness.yaml` that runs `harness dispatch` inside `…/ai-harness/runner:<version>`. | No cross-repo reusable-workflow tricks. The harness version is pinned per repo through the image tag, and an upgrade is one tag bump. |
 | D4 | **Engine = small Go CLI (`harness`)** with commands `dispatch`, `validate`, `sync-labels`, `onboard`. | Typed config loading and validation, one static binary in the image, and the repository-pattern conventions already in use. |
 | D5 | **A dedicated bot user (`ai-bot`)** with a personal access token and TOTP enrolled, because this instance enforces 2FA (spike F5). It has write access only to onboarded repos and is **never allowed to merge** (branch protection on `main`). | Comments and pushes are attributable. Unlike the per-job token, PRs opened with this token do trigger workflows, so the reviewer can run. Loop guards are needed (see Guardrails). |
 | D6 | **A human always merges.** Merging is the release gate for now. | The simplest gate that still keeps the human in control. |
+| D12 | **Each increment merges into `main`** (decided 2026-12-08). There is no long-lived feature branch. An increment branches from `main` (or from the previous increment while that one is in review) and its PR targets `main`. | Gitea runs workflows triggered by issues from the default branch only, and every increment is usable on its own, so `ai-harness` uses the harness as soon as each increment merges. |
 | D9 | **Each ticket names its workflow and version in an exclusive `workflow/` label**, for example `workflow/feature@2` or `workflow/bug@1`. When a ticket is opened, it gets one in this order: an issue template's label (`workflow/bug`), or a bare label a human sets, or the repo's default. The harness then **pins the version**: `workflow/bug` becomes `workflow/bug@1`. | The workflow becomes part of the ticket's visible state, just like its status (D2). Pinning lets a ticket finish on the version it started with while new tickets use a newer one. |
 | D10 | **Workflow versions never change once published.** A change is a new file `workflows/<name>/v<N+1>.yaml`. A version stays in the catalog as long as any open ticket in any onboarded repo is pinned to it. | A running ticket never sees its rules change. `harness validate` blocks edits to a published version and blocks removing one that is still in use. |
 | D11 | **Each repo has its own boards: one repository project per workflow (`board:` in the workflow file).** The harness never creates user- or organisation-level projects, so a board only ever holds its own repo's issues. Versions of a workflow share the board when they keep its columns. A version that changes the columns names a new board. Status labels in a repo are the union of every enabled workflow's statuses. The engine reverts a status that isn't in the ticket's workflow. | Issues, boards, labels and permissions all stay in the repo (D1), so onboarding or offboarding one repo never touches another. Gitea only lets a repository project contain that repo's issues, which enforces the separation. Cross-repo views are read-only: Gitea's own issue dashboard and the digest of Inc 6. |
@@ -200,7 +201,6 @@ First upgrade Gitea to 28.4 (D7). Then verify the assumptions this plan rests on
 **Value:** the board always matches the status labels. A new issue lands in Todo, and changing its status label moves its card within seconds. This increment also builds the engine skeleton that every later increment uses.
 
 Scope:
-- The `harness-control` runner pool (D8).
 - `harness` Go CLI skeleton, the workflow catalog loader (`workflows/<name>/v<N>.yaml`) with `feature/v1.yaml`, and `harness validate` in CI. Validation includes the D10 rules: a published version can't be edited, and a version still in use can't be removed.
 - `.ai-harness/project.yaml` `workflows:` block (default and enabled versions). Multi-workflow support is built now, while there is still only one workflow, because adding it later would mean relabelling every ticket.
 - `harness sync-labels` creates the `status/*`, `ai/*` and `workflow/*` labels as exclusive scopes, from the union of enabled workflows. `harness sync-board` creates, in the repo itself, one repository project per `board:` with its columns. Both are idempotent and act on one repo at a time.
@@ -209,7 +209,7 @@ Scope:
   - An issue opened without a status gets the workflow's first state.
   - A status that isn't in the ticket's workflow is reverted, with a comment.
   - The issue is added to its workflow's board if it isn't on it yet, then moved to the column mapped from its status label.
-  - Closing an issue that isn't `status/done` puts back the label's column and posts a comment. State changes only through labels.
+  - Closing an issue sets its workflow's `closed_state` (`done` for `feature`), so a PR merged with `Closes #n` lands in Done. The harness never closes or reopens issues itself.
 - A scheduled reconciler (every 15 minutes) runs the same logic on every open issue. It repairs missed events and cards dragged by hand.
 
 **Done when:** creating an issue and stepping its label through the four statuses moves the card each time, within one minute; a card dragged by hand returns to its label's column within 15 minutes; running `sync-labels`, `sync-board` and the reconciler twice changes nothing the second time.
@@ -330,8 +330,8 @@ Choose from what dogfooding reveals. File friction as issues labelled `harness/f
 
 | Inc | What | Depends on | Branch | Status | PR |
 |---|---|---|---|---|---|
-| 0 | Platform spike (after the Gitea upgrade) | — | `feat/gitea-harness-inc0-spike` | in review | #2 |
-| 1 | Labels drive the board | 0 | | todo | |
+| 0 | Platform spike (after the Gitea upgrade) | — | `feat/gitea-harness-inc0-spike` | done | #2 |
+| 1 | Labels drive the board | 0 | `feat/gitea-harness-inc1-board-sync` | in review | #3 |
 | 2 | Ask the agent | 1 | | todo | |
 | 3 | Implementer | 2 | | todo | |
 | 4 | Review, rework, done | 3 | | todo | |

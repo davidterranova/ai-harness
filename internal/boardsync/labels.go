@@ -1,0 +1,77 @@
+package boardsync
+
+import (
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/project"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/tracker"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
+)
+
+const (
+	colorStatus   = "#1d76db"
+	colorWorkflow = "#5319e7"
+	colorAgent    = "#fbca04"
+	colorFailed   = "#d73a4a"
+)
+
+// agentLabels are the agent-state labels (D2): one exclusive scope.
+var agentLabels = []tracker.Label{
+	{Name: "ai/working", Color: colorAgent, Description: "An agent is working on this ticket", Exclusive: true},
+	{Name: "ai/needs-input", Color: colorAgent, Description: "An agent is waiting for an answer", Exclusive: true},
+	{Name: "ai/failed", Color: colorFailed, Description: "The last agent run failed", Exclusive: true},
+	{Name: "ai/paused", Color: colorAgent, Description: "Agents are paused on this ticket", Exclusive: true},
+}
+
+// LabelSpecs lists every label the harness manages in a repository: the status labels of every
+// version of every enabled workflow, the pinned and bare workflow labels, and the agent labels.
+func LabelSpecs(cat workflow.Catalog, proj project.Config) []tracker.Label {
+	var out []tracker.Label
+	seen := map[string]bool{}
+	add := func(l tracker.Label) {
+		if !seen[l.Name] {
+			seen[l.Name] = true
+			out = append(out, l)
+		}
+	}
+	for _, name := range proj.EnabledNames() {
+		add(tracker.Label{Name: workflow.BareLabel(name), Color: colorWorkflow, Description: "Workflow " + name + " (the harness pins the version)", Exclusive: true})
+		for _, w := range cat.Versions(name) {
+			add(tracker.Label{Name: w.Ref().Label(), Color: colorWorkflow, Description: "Workflow " + w.Ref().String(), Exclusive: true})
+			for _, s := range w.States {
+				add(tracker.Label{Name: s.Label, Color: colorStatus, Description: "Status: " + s.Column, Exclusive: true})
+			}
+		}
+	}
+	for _, l := range agentLabels {
+		add(l)
+	}
+	return out
+}
+
+// BoardSpec is a board and its columns, in order.
+type BoardSpec struct {
+	Title   string
+	Columns []string
+}
+
+// BoardSpecs lists the boards of the enabled workflows. Versions that share a board contribute
+// their columns in order of first appearance (D11).
+func BoardSpecs(cat workflow.Catalog, proj project.Config) []BoardSpec {
+	var out []BoardSpec
+	index := map[string]int{}
+	for _, name := range proj.EnabledNames() {
+		for _, w := range cat.Versions(name) {
+			i, ok := index[w.Board]
+			if !ok {
+				i = len(out)
+				index[w.Board] = i
+				out = append(out, BoardSpec{Title: w.Board})
+			}
+			for _, s := range w.States {
+				if !contains(out[i].Columns, s.Column) {
+					out[i].Columns = append(out[i].Columns, s.Column)
+				}
+			}
+		}
+	}
+	return out
+}

@@ -1,0 +1,143 @@
+package workflow
+
+import (
+	"errors"
+	"strings"
+	"testing"
+	"testing/fstest"
+)
+
+const featureV1 = `
+name: feature
+version: 1
+board: Feature
+closed_state: done
+states:
+  - { id: todo, label: status/todo, column: Todo }
+  - { id: done, label: status/done, column: Done }
+transitions:
+  - { from: todo, to: done, by: human }
+  - { from: todo, to: done, by: [human, event:pr_merged] }
+`
+
+func TestLoadCatalog(t *testing.T) {
+	cat, err := LoadCatalog(fstest.MapFS{"feature/v1.yaml": {Data: []byte(featureV1)}})
+	if err != nil {
+		t.Fatalf("LoadCatalog: %v", err)
+	}
+	w, ok := cat.Get(Ref{Name: "feature", Version: 1})
+	if !ok {
+		t.Fatal("feature@1 not in catalog")
+	}
+	if w.Board != "Feature" || w.FirstState().ID != "todo" || len(w.Transitions[1].By) != 2 {
+		t.Fatalf("unexpected workflow: %+v", w)
+	}
+}
+
+func TestLoadCatalogRejects(t *testing.T) {
+	tests := map[string]struct {
+		files fstest.MapFS
+		want  string
+	}{
+		"path and content disagree": {
+			files: fstest.MapFS{"feature/v2.yaml": {Data: []byte(featureV1)}},
+			want:  "path says feature@2",
+		},
+		"bad file name": {
+			files: fstest.MapFS{"feature/latest.yaml": {Data: []byte(featureV1)}},
+			want:  "must be named <name>/v<N>.yaml",
+		},
+		"unknown field": {
+			files: fstest.MapFS{"feature/v1.yaml": {Data: []byte(featureV1 + "colour: red\n")}},
+			want:  "field colour not found",
+		},
+		"invalid workflow": {
+			files: fstest.MapFS{"feature/v1.yaml": {Data: []byte(strings.Replace(featureV1, "closed_state: done", "closed_state: gone", 1))}},
+			want:  `closed_state "gone" is not a state`,
+		},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			_, err := LoadCatalog(tc.files)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("got %v, want error containing %q", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestValidate(t *testing.T) {
+	valid := Workflow{
+		Name: "feature", Version: 1, Board: "Feature", ClosedState: "done",
+		States:      []State{{ID: "todo", Label: "status/todo", Column: "Todo"}, {ID: "done", Label: "status/done", Column: "Done"}},
+		Transitions: []Transition{{From: "todo", To: "done", By: []string{"human"}}},
+	}
+	if err := valid.Validate(); err != nil {
+		t.Fatalf("valid workflow rejected: %v", err)
+	}
+	tests := map[string]struct {
+		mutate func(*Workflow)
+		want   string
+	}{
+		"label without status prefix": {func(w *Workflow) { w.States[0].Label = "todo" }, `must start with "status/"`},
+		"duplicate column":            {func(w *Workflow) { w.States[1].Column = "Todo" }, `duplicate column "Todo"`},
+		"duplicate id":                {func(w *Workflow) { w.States[1].ID = "todo"; w.ClosedState = "todo" }, `duplicate id`},
+		"unknown transition target":   {func(w *Workflow) { w.Transitions[0].To = "nowhere" }, `to "nowhere" is not a state`},
+		"bad actor":                   {func(w *Workflow) { w.Transitions[0].By = []string{"robot"} }, `by "robot"`},
+		"no board":                    {func(w *Workflow) { w.Board = " " }, "board is required"},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			w := valid
+			w.States = append([]State(nil), valid.States...)
+			w.Transitions = append([]Transition(nil), valid.Transitions...)
+			tc.mutate(&w)
+			if err := w.Validate(); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("got %v, want error containing %q", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestParseRefAndLabel(t *testing.T) {
+	ref, err := ParseRef("feature@2")
+	if err != nil || ref != (Ref{Name: "feature", Version: 2}) || ref.Label() != "workflow/feature@2" {
+		t.Fatalf("ParseRef: %v %v", ref, err)
+	}
+	for _, bad := range []string{"feature", "feature@0", "feature@x", "Feature@1", "@1"} {
+		if _, err := ParseRef(bad); !errors.Is(err, ErrInvalidRef) {
+			t.Errorf("ParseRef(%q) = %v, want ErrInvalidRef", bad, err)
+		}
+	}
+	tests := []struct {
+		label   string
+		name    string
+		version int
+		ok      bool
+	}{
+		{"workflow/bug", "bug", 0, true},
+		{"workflow/feature@2", "feature", 2, true},
+		{"workflow/feature@two", "", 0, false},
+		{"workflow/Bug", "", 0, false},
+		{"status/todo", "", 0, false},
+	}
+	for _, tc := range tests {
+		name, version, ok := ParseLabel(tc.label)
+		if name != tc.name || version != tc.version || ok != tc.ok {
+			t.Errorf("ParseLabel(%q) = %q %d %t", tc.label, name, version, ok)
+		}
+	}
+}
+
+func TestCheckImmutable(t *testing.T) {
+	base := map[string][]byte{"harness/workflows/feature/v1.yaml": []byte("a")}
+	if err := CheckImmutable(base, map[string][]byte{"harness/workflows/feature/v1.yaml": []byte("a"), "harness/workflows/feature/v2.yaml": []byte("b")}); err != nil {
+		t.Fatalf("adding a version must be allowed: %v", err)
+	}
+	if err := CheckImmutable(base, map[string][]byte{"harness/workflows/feature/v1.yaml": []byte("changed")}); err == nil || !strings.Contains(err.Error(), "cannot change") {
+		t.Fatalf("editing a version must fail, got %v", err)
+	}
+	if err := CheckImmutable(base, map[string][]byte{}); err == nil || !strings.Contains(err.Error(), "cannot be removed") {
+		t.Fatalf("removing a version must fail, got %v", err)
+	}
+}

@@ -1,0 +1,284 @@
+package boardsync
+
+import (
+	"context"
+	"io"
+	"log/slog"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/project"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/tracker"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
+)
+
+func states(ids ...string) []workflow.State {
+	cols := map[string]string{"todo": "Todo", "in-progress": "In Progress", "in-review": "In Review", "done": "Done", "triage": "Triage"}
+	out := make([]workflow.State, 0, len(ids))
+	for _, id := range ids {
+		out = append(out, workflow.State{ID: id, Label: "status/" + id, Column: cols[id]})
+	}
+	return out
+}
+
+func fixture(t *testing.T) (workflow.Catalog, project.Config) {
+	t.Helper()
+	cat, err := workflow.NewCatalog(
+		workflow.Workflow{Name: "feature", Version: 1, Board: "Feature", ClosedState: "done", States: states("todo", "in-progress", "in-review", "done")},
+		workflow.Workflow{Name: "feature", Version: 2, Board: "Feature", ClosedState: "done", States: states("todo", "in-progress", "in-review", "done")},
+		workflow.Workflow{Name: "bug", Version: 1, Board: "Bugs", ClosedState: "done", States: states("triage", "in-progress", "done")},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cat, project.Config{DefaultWorkflow: "feature", Enabled: map[string]int{"feature": 2, "bug": 1}}
+}
+
+func TestDecide(t *testing.T) {
+	cat, proj := fixture(t)
+	tests := map[string]struct {
+		issue      tracker.Issue
+		loc        *Location
+		wantRef    string
+		wantState  string
+		wantAdd    []string
+		wantRemove []string
+		wantSkip   bool
+		wantNote   string
+	}{
+		"new issue gets the default workflow and its first state": {
+			issue:   tracker.Issue{Open: true},
+			wantRef: "feature@2", wantState: "todo",
+			wantAdd: []string{"workflow/feature@2", "status/todo"},
+		},
+		"a bare template label is pinned to the enabled version": {
+			issue:   tracker.Issue{Open: true, Labels: []string{"workflow/bug"}},
+			wantRef: "bug@1", wantState: "triage",
+			wantAdd: []string{"workflow/bug@1", "status/triage"}, wantRemove: []string{"workflow/bug"},
+		},
+		"a ticket pinned to an older version stays on it": {
+			issue:   tracker.Issue{Open: true, Labels: []string{"workflow/feature@1", "status/in-review"}},
+			wantRef: "feature@1", wantState: "in-review",
+		},
+		"a closed issue goes to the closed state": {
+			issue:   tracker.Issue{Labels: []string{"workflow/feature@2", "status/in-review"}},
+			wantRef: "feature@2", wantState: "done",
+			wantAdd: []string{"status/done"}, wantRemove: []string{"status/in-review"},
+		},
+		"a status outside the workflow goes back to the card's column": {
+			issue:   tracker.Issue{Open: true, Labels: []string{"workflow/bug@1", "status/in-review"}},
+			loc:     &Location{Board: "Bugs", Column: "In Progress"},
+			wantRef: "bug@1", wantState: "in-progress",
+			wantAdd: []string{"status/in-progress"}, wantRemove: []string{"status/in-review"},
+			wantNote: "is not a status of workflow `bug@1`",
+		},
+		"a status outside the workflow with no card goes to the first state": {
+			issue:   tracker.Issue{Open: true, Labels: []string{"workflow/bug@1", "status/in-review"}},
+			wantRef: "bug@1", wantState: "triage",
+			wantAdd: []string{"status/triage"}, wantRemove: []string{"status/in-review"},
+			wantNote: "stays in **Triage**",
+		},
+		"a workflow that is not enabled is skipped": {
+			issue:    tracker.Issue{Open: true, Labels: []string{"workflow/research"}},
+			wantSkip: true, wantNote: "not enabled",
+		},
+		"a version missing from the catalog is skipped": {
+			issue:    tracker.Issue{Open: true, Labels: []string{"workflow/feature@9"}},
+			wantSkip: true, wantNote: "does not exist",
+		},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			d := Decide(tc.issue, tc.loc, cat, proj)
+			if d.Skip != tc.wantSkip {
+				t.Fatalf("Skip = %t, notes %v", d.Skip, d.Notes)
+			}
+			if tc.wantNote != "" && !strings.Contains(strings.Join(d.Notes, "\n"), tc.wantNote) {
+				t.Errorf("notes %v do not mention %q", d.Notes, tc.wantNote)
+			}
+			if tc.wantSkip {
+				return
+			}
+			if d.Workflow.String() != tc.wantRef || d.State.ID != tc.wantState {
+				t.Errorf("got %s / %s, want %s / %s", d.Workflow, d.State.ID, tc.wantRef, tc.wantState)
+			}
+			if !reflect.DeepEqual(d.AddLabels, tc.wantAdd) {
+				t.Errorf("AddLabels = %v, want %v", d.AddLabels, tc.wantAdd)
+			}
+			if !reflect.DeepEqual(d.RemoveLabels, tc.wantRemove) {
+				t.Errorf("RemoveLabels = %v, want %v", d.RemoveLabels, tc.wantRemove)
+			}
+		})
+	}
+}
+
+func newService(t *testing.T, mem *tracker.Memory) *Service {
+	t.Helper()
+	cat, proj := fixture(t)
+	return New(mem, cat, proj, slog.New(slog.NewTextHandler(io.Discard, nil)))
+}
+
+func TestSyncIssueWalksTheBoard(t *testing.T) {
+	ctx := context.Background()
+	mem := tracker.NewMemory()
+	is := mem.AddIssue(1, true)
+	if err := newService(t, mem).SyncLabels(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := newService(t, mem).SyncIssue(ctx, 1, true); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := mem.GetIssue(ctx, 1)
+	if !got.HasLabel("workflow/feature@2") || !got.HasLabel("status/todo") {
+		t.Fatalf("labels = %v", got.Labels)
+	}
+	if b, c := mem.Card(is.ID); b != "Feature" || c != "Todo" {
+		t.Fatalf("card at %s/%s, want Feature/Todo", b, c)
+	}
+
+	// A human sets the next status: the exclusive label replaces the old one, the card follows.
+	labels, _ := mem.ListLabels(ctx)
+	for _, l := range labels {
+		if l.Name == "status/in-review" {
+			_ = mem.AddIssueLabels(ctx, 1, []int64{l.ID})
+		}
+	}
+	if _, err := newService(t, mem).SyncIssue(ctx, 1, true); err != nil {
+		t.Fatal(err)
+	}
+	if b, c := mem.Card(is.ID); b != "Feature" || c != "In Review" {
+		t.Fatalf("card at %s/%s, want Feature/In Review", b, c)
+	}
+
+	// Closing the issue (a merged "Closes #1") lands it in Done.
+	mem.SetOpen(1, false)
+	if _, err := newService(t, mem).SyncIssue(ctx, 1, true); err != nil {
+		t.Fatal(err)
+	}
+	got, _ = mem.GetIssue(ctx, 1)
+	if b, c := mem.Card(is.ID); c != "Done" || !got.HasLabel("status/done") || got.HasLabel("status/in-review") {
+		t.Fatalf("card at %s/%s, labels %v", b, c, got.Labels)
+	}
+	if len(mem.Comments[1]) != 0 {
+		t.Fatalf("no comment expected, got %v", mem.Comments[1])
+	}
+}
+
+func TestSyncIssueIsIdempotent(t *testing.T) {
+	ctx := context.Background()
+	mem := tracker.NewMemory()
+	mem.AddIssue(1, true, "workflow/bug")
+	if _, err := newService(t, mem).SyncIssue(ctx, 1, true); err != nil {
+		t.Fatal(err)
+	}
+	res, err := newService(t, mem).SyncIssue(ctx, 1, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Changes) != 0 {
+		t.Fatalf("second sync changed %v", res.Changes)
+	}
+	boards, _ := mem.ListBoards(ctx)
+	if len(boards) != 1 || boards[0].Title != "Bugs" {
+		t.Fatalf("want only the Bugs board, created once; got %+v", boards)
+	}
+}
+
+func TestSyncIssueRevertsAnInvalidStatusWithAComment(t *testing.T) {
+	ctx := context.Background()
+	mem := tracker.NewMemory()
+	is := mem.AddIssue(1, true, "workflow/bug")
+	if err := newService(t, mem).SyncLabels(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := newService(t, mem).SyncIssue(ctx, 1, true); err != nil { // lands in Triage
+		t.Fatal(err)
+	}
+	labels, _ := mem.ListLabels(ctx)
+	for _, l := range labels {
+		if l.Name == "status/in-review" { // not a bug status
+			_ = mem.AddIssueLabels(ctx, 1, []int64{l.ID})
+		}
+	}
+	if _, err := newService(t, mem).SyncIssue(ctx, 1, true); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := mem.GetIssue(ctx, 1)
+	if !got.HasLabel("status/triage") || got.HasLabel("status/in-review") {
+		t.Fatalf("labels = %v", got.Labels)
+	}
+	if b, c := mem.Card(is.ID); b != "Bugs" || c != "Triage" {
+		t.Fatalf("card at %s/%s", b, c)
+	}
+	if len(mem.Comments[1]) != 1 || !strings.Contains(mem.Comments[1][0], "is not a status of workflow") {
+		t.Fatalf("comments = %v", mem.Comments[1])
+	}
+}
+
+func TestReconcileRepairsACardMovedByHand(t *testing.T) {
+	ctx := context.Background()
+	mem := tracker.NewMemory()
+	is := mem.AddIssue(1, true)
+	if _, _, err := newService(t, mem).Reconcile(ctx, time.Now().Add(-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	// Someone drags the card to Done without changing the label.
+	boards, _ := mem.ListBoards(ctx)
+	for _, b := range boards {
+		if b.Title == "Feature" {
+			_ = mem.MoveIssue(ctx, b.ID, is.ID, b.Column("Done").ID)
+		}
+	}
+	synced, failed, err := newService(t, mem).Reconcile(ctx, time.Now().Add(-time.Hour))
+	if err != nil || synced != 1 || failed != 0 {
+		t.Fatalf("Reconcile = %d, %d, %v", synced, failed, err)
+	}
+	if _, c := mem.Card(is.ID); c != "Todo" {
+		t.Fatalf("card in %s, want it back in Todo", c)
+	}
+}
+
+func TestSkippedIssueCommentsOnlyWhenNotified(t *testing.T) {
+	ctx := context.Background()
+	mem := tracker.NewMemory()
+	mem.AddIssue(1, true, "workflow/research")
+	if _, _, err := newService(t, mem).Reconcile(ctx, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if len(mem.Comments[1]) != 0 {
+		t.Fatalf("reconcile must not repeat comments, got %v", mem.Comments[1])
+	}
+	if _, err := newService(t, mem).SyncIssue(ctx, 1, true); err != nil {
+		t.Fatal(err)
+	}
+	if len(mem.Comments[1]) != 1 {
+		t.Fatalf("an event on the issue must explain the skip, got %v", mem.Comments[1])
+	}
+}
+
+func TestSyncLabelsCreatesExclusiveLabelsOnce(t *testing.T) {
+	ctx := context.Background()
+	mem := tracker.NewMemory()
+	mem.AddIssue(1, true, "status/todo") // exists, not exclusive yet
+	for i := 0; i < 2; i++ {
+		if err := newService(t, mem).SyncLabels(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	labels, _ := mem.ListLabels(ctx)
+	byName := map[string]tracker.Label{}
+	for _, l := range labels {
+		if _, dup := byName[l.Name]; dup {
+			t.Fatalf("label %q created twice", l.Name)
+		}
+		byName[l.Name] = l
+	}
+	for _, name := range []string{"status/todo", "status/triage", "workflow/feature", "workflow/feature@1", "workflow/feature@2", "workflow/bug@1", "ai/needs-input"} {
+		if !byName[name].Exclusive {
+			t.Errorf("label %q missing or not exclusive", name)
+		}
+	}
+}
