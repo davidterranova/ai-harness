@@ -1,0 +1,33 @@
+# Reviews the ticket's pull request when the ticket enters In Review (feature@3). Read-only: it reads
+# the change and may build and test it, and the engine posts its verdict as a pull request review
+# (never an approval: a human approves and merges, D6). "changes" sends the ticket back to the
+# implementer, at most dispatch.MaxReviewRounds times.
+name: reviewer
+description: Reviews the implementer's pull request; the engine posts the review
+prompt: prompts/reviewer.md
+model: default
+max_turns: 40
+timeout: 20m
+tools:
+  allow:
+    - Read
+    - Glob
+    - Grep
+    - "Bash(git diff:*)"
+    - "Bash(git log:*)"
+    - "Bash(git show:*)"
+    - "Bash(go build:*)"
+    - "Bash(go vet:*)"
+    - "Bash(go test:*)"
+    - "Bash(golangci-lint:*)"
+    - "Bash(ls:*)"
+  deny:
+    - "Read(//proc/**)"
+    - Edit
+    - Write
+    - NotebookEdit
+    - WebFetch
+    - WebSearch
+can:
+  comment: true
+  review: true
