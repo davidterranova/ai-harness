@@ -1,6 +1,6 @@
 # Plan: AI harness on Gitea
 
-Status: accepted 2026-12-08. Decisions D1–D11 are accepted. The first commit of `feat/gitea-harness`. Q1, Q2 and Q5 are still open.
+Status: accepted 2026-12-08. Decisions D1–D11 are accepted. The first commit of `feat/gitea-harness`. Q2 is still open.
 
 ## Why
 
@@ -10,8 +10,8 @@ The earlier design specs (Draft v2: PRD, workflows, agent definitions, the FT-00
 
 | Thing | State |
 |---|---|
-| Gitea | 1.27.0 on k3s, `git.cbx95.kitesize.fr`. This repository is `davidterranova/ai-harness` (private). Actions, issues, projects and packages are enabled. No workflows yet. |
-| Runners | 2 × `gitea-runner` 5.2.3, on arm64 (Raspberry Pi) nodes. `capacity: 1` each, so at most **2 jobs at the same time**. `timeout: 1h`. Docker-in-Docker, job containers not privileged. Labels: `ubuntu-latest`, `ubuntu-24.04`, `arm64`. |
+| Gitea | 28.4.0 on k3s (Helm chart `gitea-12.7.0`, upgraded 2026-12-08), `git.cbx95.kitesize.fr`. This repository is `davidterranova/ai-harness` (private). Actions, issues, projects and packages are enabled. No workflows yet. |
+| Runners | 2 × `gitea-runner` 5.2.3, on arm64 (Raspberry Pi) nodes. `capacity: 2` each (raised 2026-12-08), so at most **4 jobs at the same time**. `timeout: 1h`. Docker-in-Docker, job containers not privileged. Labels: `ubuntu-latest`, `ubuntu-24.04`, `arm64`. |
 | Project board API | **Missing in 1.27**: `/repos/{owner}/{repo}/projects` returns 404, and the instance's own swagger lists no project routes. **Present in the 28.4.0 release** (swagger checked): list projects and columns, add an issue to a column (`POST …/projects/{id}/columns/{column_id}/issues/{issue_id}`), move an issue (`POST …/projects/{id}/issues/{issue_id}/move`). The Gitea MCP server's project tools use these routes. |
 | Built-in board automation | "Project workflows" exist only in 29-dev (unreleased). Their events are item added/removed/closed/reopened, column changed, review and merge. There is **no "label added" event**. So labels → column must be done by the harness. |
 | Gitea MCP | Connected (admin user). Useful for setup and checks from a workstation. Agents on runners use the REST API instead. |
@@ -26,7 +26,7 @@ The earlier design specs (Draft v2: PRD, workflows, agent definitions, the FT-00
 | D8 | **Two runner pools.** Control jobs (board sync, dispatch checks) go to a light runner label `harness-control` with capacity of 4 or more. Agent runs keep the current `arm64` runners at capacity 1. | Otherwise a board move waits behind a 45-minute agent run, because both runners take one job at a time. |
 | D3 | **Thin trigger workflow per onboarded repo + engine in a container image.** Each onboarded repo has one short `.gitea/workflows/ai-harness.yaml` that runs `harness dispatch` inside `…/ai-harness/runner:<version>`. | No cross-repo reusable-workflow tricks. The harness version is pinned per repo through the image tag, and an upgrade is one tag bump. |
 | D4 | **Engine = small Go CLI (`harness`)** with commands `dispatch`, `validate`, `sync-labels`, `onboard`. | Typed config loading and validation, one static binary in the image, and the repository-pattern conventions already in use. |
-| D5 | **A dedicated bot user (`ai-bot`)** with a personal access token. It has write access only to onboarded repos and is **never allowed to merge** (branch protection on `main`). | Comments and pushes are attributable. Unlike the per-job token, PRs opened with this token do trigger workflows, so the reviewer can run. Loop guards are needed (see Guardrails). |
+| D5 | **A dedicated bot user (`ai-bot`)** with a personal access token and TOTP enrolled, because this instance enforces 2FA (spike F5). It has write access only to onboarded repos and is **never allowed to merge** (branch protection on `main`). | Comments and pushes are attributable. Unlike the per-job token, PRs opened with this token do trigger workflows, so the reviewer can run. Loop guards are needed (see Guardrails). |
 | D6 | **A human always merges.** Merging is the release gate for now. | The simplest gate that still keeps the human in control. |
 | D9 | **Each ticket names its workflow and version in an exclusive `workflow/` label**, for example `workflow/feature@2` or `workflow/bug@1`. When a ticket is opened, it gets one in this order: an issue template's label (`workflow/bug`), or a bare label a human sets, or the repo's default. The harness then **pins the version**: `workflow/bug` becomes `workflow/bug@1`. | The workflow becomes part of the ticket's visible state, just like its status (D2). Pinning lets a ticket finish on the version it started with while new tickets use a newer one. |
 | D10 | **Workflow versions never change once published.** A change is a new file `workflows/<name>/v<N+1>.yaml`. A version stays in the catalog as long as any open ticket in any onboarded repo is pinned to it. | A running ticket never sees its rules change. `harness validate` blocks edits to a published version and blocks removing one that is still in use. |
@@ -44,7 +44,7 @@ The earlier design specs (Draft v2: PRD, workflows, agent definitions, the FT-00
 - **Agents talk back through comments and labels.** Each run posts one summary comment: what was done, a link to the PR and a link to the run. An agent that needs a decision asks in a comment, sets `ai/needs-input` and stops. It does not guess.
 - **Agent-state labels:** `ai/working`, `ai/needs-input`, `ai/failed`, `ai/paused`.
 - **Several workflows per repo (D9–D11).** The issue templates "Feature" and "Bug" set `workflow/feature` or `workflow/bug`. The harness pins the version and puts the card on that workflow's board. To move a ticket to another workflow or version, change its `workflow/` label or comment `/ai migrate bug@2`. The engine accepts the change only if the ticket's current status exists in the target workflow. Otherwise it reverts the label and explains why in a comment.
-- **Runs happen on Gitea runners.** Each run is one Actions job. `harness dispatch` reads the event payload, loads config, checks that the transition is allowed, runs Claude Code headless (`claude -p`) with the agent's prompt, tools and limits, then writes the result back through the API.
+- **Runs happen on Gitea runners.** Each run is one Actions job. Gitea drops queued events for the same issue (spike F1). So `harness dispatch` uses the event only to know which ticket to look at. It then reads the ticket's current labels, comments and PRs, loads config, checks that the transition is allowed, runs Claude Code headless (`claude -p`) with the agent's prompt, tools and limits, then writes the result back through the API.
 
 ## Contract (shared by all increments)
 
@@ -191,9 +191,9 @@ First upgrade Gitea to 28.4 (D7). Then verify the assumptions this plan rests on
 | A4c | A label like `workflow/feature@2` is accepted and treated as part of the `workflow/` scope. An issue template's front matter applies its labels when the issue is created. | Create the label and an issue template, open an issue from the template |
 | A4d | A repository project accepts only that repo's issues, and the bot can manage the projects of every onboarded repo with one token | Try to add another repo's issue to a repo project through the API |
 | A5 | `concurrency:` is honoured, so one issue never has two agent runs at once | Two fast comments on the same issue |
-| A6 | A job in repo X can pull a **private** image from `ai-harness`'s container registry | Pull with the bot's credentials |
+| A6 | A job in repo X can pull a **private** image from `ai-harness`'s container registry | Moved to Inc 2, where the first image is built |
 
-**Done when:** every assumption has a result and evidence, and any "no" has turned into an amendment of this plan.
+**Done when:** every assumption has a result and evidence, and any "no" has turned into an amendment of this plan. Results: [gitea-harness-spike.md](gitea-harness-spike.md).
 
 ### Inc 1: Labels drive the board (first value, no AI yet)
 
@@ -220,7 +220,7 @@ Scope:
 
 Scope:
 - Bot user `ai-bot`, its PAT and the Claude secret, stored as user- or repo-level Actions secrets.
-- Runner image v0 (`harness` + `claude` + `git`), built and pushed by a workflow in `ai-harness`.
+- Runner image v0 (`harness` + `claude` + `git`), built and pushed by a workflow in `ai-harness`. Kept small and pulled ahead of time on the runners (spike F7). Check A6 here: a job in `harness-sandbox` pulls it.
 - `harness dispatch` skeleton: parse the event, ignore events whose sender is the bot, accept commands only from repo collaborators, load `claude.yaml` and `agents/assistant.yaml`, run Claude **read-only**, post the answer.
 - The trigger workflow in `ai-harness` itself.
 
@@ -301,7 +301,7 @@ Choose from what dogfooding reveals. File friction as issues labelled `harness/f
 
 ## Guardrails from day one
 
-- Only repo collaborators can trigger an agent. Events sent by the bot are ignored, unless a transition explicitly allows them (the reviewer on a PR the bot opened).
+- Only repo collaborators can trigger an agent. This is checked through the collaborator permission API, because payloads have no `author_association` (spike F3). Events sent by the bot are ignored, unless a transition explicitly allows them (the reviewer on a PR the bot opened).
 - The bot cannot push to `main` and cannot merge. Agents push only `ai/*` branches.
 - The engine enforces what each agent may do (`can:`), whatever the prompt says.
 - One run per issue at a time. Every run has a time limit, and every write the harness makes is a comment someone can see.
@@ -320,17 +320,17 @@ Choose from what dogfooding reveals. File friction as issues labelled `harness/f
 
 ## Open questions
 
-- **Q1. Claude access on runners:** use a subscription OAuth token (`claude setup-token`) or an Anthropic API key? This decides `claude.yaml` `auth.mode` and how cost is tracked.
+- ~~Q1. Claude access on runners?~~ Subscription OAuth token (`claude setup-token`), stored as the secret `CLAUDE_CODE_OAUTH_TOKEN`, 2026-12-08. Cost is reported in tokens.
 - **Q2.** Which repository is onboarded second (Inc 5)? Pick a small one with a test suite.
 - ~~Q3. Go for the engine (D4)?~~ Accepted with the decisions, 2026-12-08.
 - ~~Q4. What to do with the old specs?~~ Removed from the working tree and kept under the `archive/*` git tags, 2026-12-08.
-- **Q5.** Do you approve upgrading Gitea from 1.27 to 28.4 (D7)? When, and is a database and volume backup before the upgrade enough?
+- ~~Q5. Upgrade Gitea to 28.4?~~ Done, 2026-12-08: 28.4.0 is running and the project API answers.
 
 ## Status
 
 | Inc | What | Depends on | Branch | Status | PR |
 |---|---|---|---|---|---|
-| 0 | Platform spike (after the Gitea upgrade) | — | | todo | |
+| 0 | Platform spike (after the Gitea upgrade) | — | `feat/gitea-harness-inc0-spike` | in review | #2 |
 | 1 | Labels drive the board | 0 | | todo | |
 | 2 | Ask the agent | 1 | | todo | |
 | 3 | Implementer | 2 | | todo | |
