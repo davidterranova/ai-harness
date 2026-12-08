@@ -14,7 +14,7 @@ Date: 2026-12-08. Gitea 28.4.0, `gitea-runner` 5.2.3 (2 runners × capacity 2, a
 | A4c | `workflow/feature@2` labels work as an exclusive scope; issue templates apply labels | **Yes** | `workflow/feature@2` then `workflow/bug@1` leaves only `workflow/bug@1`. Issue #3, created from the Bug template in the UI, got `workflow/bug`. |
 | A4d | A repository board refuses another repo's issue | **Yes** | HTTP 404 `issue does not exist [… repo_id: 2 …]` |
 | A5 | `concurrency:` keeps one run per issue at a time | **Yes, but queued runs are dropped** (F1) | runs 4, 7, 10, 21–23, 26 cancelled |
-| A6 | A job in repo X can pull a private image from `ai-harness`'s registry | **Deferred to Inc 2**, when the first harness image exists | — |
+| A6 | A job in repo X can pull a private image from `ai-harness`'s registry | **Yes** (checked in Inc 2) | `harness-sandbox` run 90 pulled `ai-bot/harness-runner:main` with the bot's `read:package` token and ran Claude in it |
 
 ## Findings that change the design
 
