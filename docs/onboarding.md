@@ -52,15 +52,19 @@ It exits with an error while a step is `[todo]`, so you can't miss one.
 Both are best set once on the organisation (Settings › Actions › Secrets), where every repository in it sees them:
 
 - **`CLAUDE_CODE_OAUTH_TOKEN`**: the output of `claude setup-token`, on one line (108 characters, starting with `sk-ant-oat01-`).
-- **`AI_BOT_TOKEN`**: a token of `ai-bot` with the scopes `write:repository, write:issue, read:user, read:package`. To mint it in the Gitea pod and store it on the organisation without printing it:
+- **`AI_BOT_TOKEN`**: a token of `ai-bot` with the scopes `write:repository, write:issue, read:user, read:package`. To mint it in the Gitea pod and store it on the organisation without printing it, set `TEA_LOGIN` to your `tea` login name (`tea login list`) and run:
 
   ```
   T=$(kubectl -n gitea exec deploy/gitea -c gitea -- gitea admin user generate-access-token \
-        --username ai-bot --token-name homelab-actions \
+        --username ai-bot --token-name "homelab-actions-$(date +%Y%m%d%H%M)" \
         --scopes write:repository,write:issue,read:user,read:package --raw | tr -d '\r\n')
-  printf '{"data":"%s"}' "$T" | tea api --login <you> -X PUT orgs/homelab/actions/secrets/AI_BOT_TOKEN -d @-
+  [ ${#T} -eq 40 ] && printf '{"data":"%s"}' "$T" | tea api --login "$TEA_LOGIN" -X PUT orgs/homelab/actions/secrets/AI_BOT_TOKEN -d @- && echo stored
   unset T
   ```
+
+  - The token name must be unique, hence the timestamp.
+  - The length check stores the secret only if a real token came back, never an empty one.
+  - A token minted by an attempt that failed afterwards stays valid but unused. Revoke it from `ai-bot`'s Settings › Applications.
 
 ## Review and merge the onboarding pull request
 
