@@ -23,7 +23,7 @@ The earlier design specs (Draft v2: PRD, workflows, agent definitions, the FT-00
 | D1 | **Each ticket is a Gitea issue in the repository it changes.** The harness itself (config, agent definitions, engine, runner image) lives in `ai-harness`. | Issues, branches and PRs sit together, and "Closes #n" works natively. `ai-harness` stays the single source of how agents behave. |
 | D2 | **Labels are the source of truth for state. The harness moves board cards to match them.** Scoped, exclusive labels `status/todo`, `status/in-progress`, `status/in-review`, `status/done`. The `ai/*` agent-state labels form a second exclusive scope. | Gitea Actions fires `issues: labeled`, but moving a card on the board fires no event. Exclusive scoped labels make "one status at a time" a Gitea guarantee, the same way a column does. A `board-sync` job moves the card through the 28.4 project API whenever a status label changes, and a scheduled reconciler repairs any drift. To change state, you change the label. A card dragged by hand is moved back at the next reconcile. |
 | D7 | **Upgrade Gitea 1.27 → 28.4** as the first step of Inc 0. | 28.4 is the first release with the project board API that D2 needs. Upgrade with a backup and through the Helm chart. |
-| D8 | **Two runner pools, from Inc 2.** Control jobs (board sync, dispatch checks) go to a light runner label `harness-control` with capacity of 4 or more. Agent runs keep the `arm64` runners. | Otherwise a board move waits behind a long agent run. Inc 1 runs only short board-sync jobs, so the pool comes with the first agent in Inc 2. |
+| D8 | **Two runner pools, from Inc 3.** Control jobs (board sync, dispatch checks) go to a light runner label `harness-control` with capacity of 4 or more. Agent runs keep the `arm64` runners. | Otherwise a board move waits behind a long agent run. Until Inc 2, jobs are short: board sync takes seconds in the image, and an `/ai ask` takes a minute or two, on 4 runner slots. The pool comes with the implementer's long runs in Inc 3. |
 | D3 | **Thin trigger workflow per onboarded repo + engine in a container image.** Each onboarded repo has one short `.gitea/workflows/ai-harness.yaml` that runs `harness dispatch` inside `…/ai-harness/runner:<version>`. | No cross-repo reusable-workflow tricks. The harness version is pinned per repo through the image tag, and an upgrade is one tag bump. |
 | D4 | **Engine = small Go CLI (`harness`)** with commands `dispatch`, `validate`, `sync-labels`, `onboard`. | Typed config loading and validation, one static binary in the image, and the repository-pattern conventions already in use. |
 | D5 | **A dedicated bot user (`ai-bot`)** with a personal access token and TOTP enrolled, because this instance enforces 2FA (spike F5). It has write access only to onboarded repos and is **never allowed to merge** (branch protection on `main`). | Comments and pushes are attributable. Unlike the per-job token, PRs opened with this token do trigger workflows, so the reviewer can run. Loop guards are needed (see Guardrails). |
@@ -223,6 +223,11 @@ Scope:
 - Runner image v0 (`harness` + `claude` + `git`), built and pushed by a workflow in `ai-harness`. Kept small and pulled ahead of time on the runners (spike F7). Check A6 here: a job in `harness-sandbox` pulls it.
 - `harness dispatch` skeleton: parse the event, ignore events whose sender is the bot, accept commands only from repo collaborators, load `claude.yaml` and `agents/assistant.yaml`, run Claude **read-only**, post the answer.
 - The trigger workflow in `ai-harness` itself.
+- As built:
+  - The image is `git.cbx95.kitesize.fr/ai-bot/harness-runner`: under the bot's namespace, pushed with its `write:package` token, because the per-job token cannot push (the Inc 2 probe).
+  - About 550 MB unpacked, of which 315 MB is the Claude Code binary.
+  - Board sync also runs in the image now, so no job installs Go any more.
+  - `/ai` commands are handled level-triggered as well: each run answers every unanswered command on the issue. Before running an agent, it posts a reply as a claim, so two parallel runs never answer the same command twice.
 
 **Done when:** a question gets an answer comment; a comment from the bot or from a non-collaborator starts no run; a failing run posts a short error comment that links the run and sets `ai/failed`.
 
@@ -301,7 +306,8 @@ Choose from what dogfooding reveals. File friction as issues labelled `harness/f
 
 ## Guardrails from day one
 
-- Only repo collaborators can trigger an agent. This is checked through the collaborator permission API, because payloads have no `author_association` (spike F3). Events sent by the bot are ignored, unless a transition explicitly allows them (the reviewer on a PR the bot opened).
+- Only repo collaborators can trigger an agent. This is checked through the collaborator permission API, because payloads have no `author_association` (spike F3).
+- The agent process never gets the Gitea token; the engine does every write. The checkout doesn't store the token either. The only secret an agent can reach is the Claude token it runs with, and the read-only assistant is denied `Read` on `/proc` (checked against the real CLI). Events sent by the bot are ignored, unless a transition explicitly allows them (the reviewer on a PR the bot opened).
 - The bot cannot push to `main` and cannot merge. Agents push only `ai/*` branches.
 - The engine enforces what each agent may do (`can:`), whatever the prompt says.
 - One run per issue at a time. Every run has a time limit, and every write the harness makes is a comment someone can see.
