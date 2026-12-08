@@ -20,6 +20,11 @@ type Memory struct {
 	labels   map[int64]Label
 	boards   []*memBoard
 	Comments map[int64][]string // by issue number
+	// Authors maps a comment index to its author, per issue; comments added through Comment are
+	// written by Bot.
+	Authors     map[int64][]string
+	Bot         string
+	Permissions map[string]string
 }
 
 type memIssue struct {
@@ -34,7 +39,10 @@ type memBoard struct {
 
 // NewMemory returns an empty tracker.
 func NewMemory() *Memory {
-	return &Memory{nextID: 100, issues: map[int64]*memIssue{}, labels: map[int64]Label{}, Comments: map[int64][]string{}}
+	return &Memory{
+		nextID: 100, issues: map[int64]*memIssue{}, labels: map[int64]Label{},
+		Comments: map[int64][]string{}, Authors: map[int64][]string{}, Bot: "ai-bot", Permissions: map[string]string{},
+	}
 }
 
 func (m *Memory) id() int64 { m.nextID++; return m.nextID }
@@ -174,11 +182,77 @@ func (m *Memory) RemoveIssueLabel(_ context.Context, number, id int64) error {
 	return nil
 }
 
-func (m *Memory) Comment(_ context.Context, number int64, body string) error {
+func (m *Memory) Comment(_ context.Context, number int64, body string) (Comment, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.Comments[number] = append(m.Comments[number], body)
+	m.Authors[number] = append(m.Authors[number], m.Bot)
+	return Comment{ID: number*1000 + int64(len(m.Comments[number])), Author: m.Bot, Body: body}, nil
+}
+
+// commentRef finds a comment by the id ListComments gives it.
+func (m *Memory) commentRef(id int64) (number int64, index int, err error) {
+	number, index = id/1000, int(id%1000)-1
+	if index < 0 || index >= len(m.Comments[number]) {
+		return 0, 0, fmt.Errorf("comment %d: %w", id, ErrNotFound)
+	}
+	return number, index, nil
+}
+
+func (m *Memory) EditComment(_ context.Context, id int64, body string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	number, i, err := m.commentRef(id)
+	if err != nil {
+		return err
+	}
+	m.Comments[number][i] = body
 	return nil
+}
+
+// DeleteComment blanks the comment and its author, keeping the other comments' ids stable.
+func (m *Memory) DeleteComment(_ context.Context, id int64) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	number, i, err := m.commentRef(id)
+	if err != nil {
+		return err
+	}
+	m.Comments[number][i], m.Authors[number][i] = "", ""
+	return nil
+}
+
+// AddComment adds a comment written by a given author.
+func (m *Memory) AddComment(number int64, author, body string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.Comments[number] = append(m.Comments[number], body)
+	m.Authors[number] = append(m.Authors[number], author)
+}
+
+func (m *Memory) ListComments(_ context.Context, number int64) ([]Comment, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, ok := m.issues[number]; !ok {
+		return nil, fmt.Errorf("issue %d: %w", number, ErrNotFound)
+	}
+	out := make([]Comment, 0, len(m.Comments[number]))
+	for i, body := range m.Comments[number] {
+		if m.Authors[number][i] == "" { // deleted
+			continue
+		}
+		out = append(out, Comment{ID: number*1000 + int64(i) + 1, Author: m.Authors[number][i], Body: body})
+	}
+	return out, nil
+}
+
+func (m *Memory) Permission(_ context.Context, user string) (string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if p, ok := m.Permissions[user]; ok {
+		return p, nil
+	}
+	return PermissionNone, nil
 }
 
 func (m *Memory) ListLabels(context.Context) ([]Label, error) {

@@ -1,0 +1,269 @@
+// Package dispatch handles `/ai` commands written in issue comments. A run looks at the issue's
+// whole comment thread and answers every command that has no reply yet (spike F1: events
+// coalesce, so the triggering event alone is not enough). Only collaborators with write access can
+// command agents (spike F3).
+package dispatch
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"regexp"
+	"strconv"
+	"strings"
+
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/tracker"
+)
+
+// MaxPerRun bounds the commands one run answers, so a burst cannot hold a runner for long.
+const MaxPerRun = 3
+
+const (
+	labelWorking = "ai/working"
+	labelFailed  = "ai/failed"
+	agentPrefix  = "ai/"
+)
+
+var (
+	commandLine = regexp.MustCompile(`^/ai\s+([a-z][a-z-]*)\b\s*([\s\S]*)$`)
+	replyMarker = regexp.MustCompile(`<!-- ai-harness:reply-to=(\d+) -->`)
+)
+
+// Command is an `/ai <verb> <args>` comment.
+type Command struct {
+	CommentID int64
+	Author    string
+	Verb      string
+	Args      string
+}
+
+// ParseCommand reads a comment body. Only comments that start with `/ai` are commands.
+func ParseCommand(body string) (verb, args string, ok bool) {
+	m := commandLine.FindStringSubmatch(strings.TrimSpace(body))
+	if m == nil {
+		return "", "", false
+	}
+	return m[1], strings.TrimSpace(m[2]), true
+}
+
+// Marker tags a harness comment as the reply to a command comment.
+func Marker(commentID int64) string {
+	return "<!-- ai-harness:reply-to=" + strconv.FormatInt(commentID, 10) + " -->"
+}
+
+// Service answers commands on one repository.
+type Service struct {
+	T      tracker.Tracker
+	Agents agent.Config
+	Runner agent.Runner
+	// Bot is the login of the harness account; its comments are replies, never commands.
+	Bot string
+	// Repo is owner/name, Dir the checkout the agent works in, RunURL the link to this run's log.
+	Repo, Dir, RunURL string
+	Log               *slog.Logger
+}
+
+// Pending returns the commands on an issue that have no reply yet, oldest first.
+func Pending(comments []tracker.Comment, bot string) []Command {
+	answered := map[int64]bool{}
+	for _, c := range comments {
+		if c.Author != bot {
+			continue
+		}
+		for _, m := range replyMarker.FindAllStringSubmatch(c.Body, -1) {
+			id, _ := strconv.ParseInt(m[1], 10, 64)
+			answered[id] = true
+		}
+	}
+	var out []Command
+	for _, c := range comments {
+		if c.Author == bot || answered[c.ID] {
+			continue
+		}
+		if verb, args, ok := ParseCommand(c.Body); ok {
+			out = append(out, Command{CommentID: c.ID, Author: c.Author, Verb: verb, Args: args})
+		}
+	}
+	return out
+}
+
+// HandleIssue answers the pending commands of an issue. It returns how many it answered.
+func (s *Service) HandleIssue(ctx context.Context, number int64) (int, error) {
+	comments, err := s.T.ListComments(ctx, number)
+	if err != nil {
+		return 0, fmt.Errorf("list comments of #%d: %w", number, err)
+	}
+	perms := map[string]bool{}
+	handled := 0
+	for _, cmd := range Pending(comments, s.Bot) {
+		if handled == MaxPerRun {
+			s.Log.Info("command limit reached; the rest waits for the next run", "issue", number)
+			break
+		}
+		allowed, ok := perms[cmd.Author]
+		if !ok {
+			p, err := s.T.Permission(ctx, cmd.Author)
+			if err != nil {
+				return handled, fmt.Errorf("permission of %s: %w", cmd.Author, err)
+			}
+			allowed = tracker.CanWrite(p)
+			perms[cmd.Author] = allowed
+		}
+		if !allowed {
+			s.Log.Info("ignoring command from a user without write access", "issue", number, "author", cmd.Author)
+			continue
+		}
+		if err := s.handle(ctx, number, cmd); err != nil {
+			return handled, err
+		}
+		handled++
+	}
+	return handled, nil
+}
+
+func (s *Service) handle(ctx context.Context, number int64, cmd Command) error {
+	switch cmd.Verb {
+	case "ask":
+		if cmd.Args == "" {
+			return s.reply(ctx, number, cmd, "Ask a question after the command, for example `/ai ask where are workflows loaded?`")
+		}
+		return s.ask(ctx, number, cmd)
+	default:
+		return s.reply(ctx, number, cmd, fmt.Sprintf("`/ai %s` is not a command yet. Available: `/ai ask <question>`.", cmd.Verb))
+	}
+}
+
+func (s *Service) ask(ctx context.Context, number int64, cmd Command) error {
+	a, err := s.Agents.Agent("assistant")
+	if err != nil {
+		return err
+	}
+	claim, won, err := s.claim(ctx, number, cmd, a.Name)
+	if err != nil || !won {
+		return err
+	}
+	is, err := s.T.GetIssue(ctx, number)
+	if err != nil {
+		return fmt.Errorf("get issue #%d: %w", number, err)
+	}
+	comments, err := s.T.ListComments(ctx, number)
+	if err != nil {
+		return fmt.Errorf("list comments of #%d: %w", number, err)
+	}
+	s.setAgentLabel(ctx, number, labelWorking)
+	res, runErr := s.Runner.Run(ctx, agent.Request{Agent: a, Task: AskTask(s.Repo, is, comments, cmd), Dir: s.Dir})
+	if runErr != nil {
+		s.Log.Error("agent run failed", "issue", number, "agent", a.Name, "error", runErr)
+		s.setAgentLabel(ctx, number, labelFailed)
+		body := fmt.Sprintf("**ai-harness**: the `%s` agent could not answer: %s\n\n[Run log](%s). Post the command again to retry.",
+			a.Name, oneLine(runErr.Error()), s.RunURL)
+		return s.T.EditComment(ctx, claim.ID, replyBody(cmd, body))
+	}
+	s.setAgentLabel(ctx, number, "")
+	return s.T.EditComment(ctx, claim.ID, replyBody(cmd, fmt.Sprintf("%s\n\n%s", strings.TrimSpace(res.Text), footer(a, res, s.RunURL))))
+}
+
+// claim posts the placeholder reply that the answer later replaces. Two runs may see the same
+// command pending; after posting, a run re-reads the thread and keeps going only if its claim is
+// the oldest one for that command. Otherwise it deletes its claim and leaves the command to the
+// other run.
+func (s *Service) claim(ctx context.Context, number int64, cmd Command, agentName string) (tracker.Comment, bool, error) {
+	mine, err := s.T.Comment(ctx, number, replyBody(cmd, fmt.Sprintf("⏳ The `%s` agent is on it. This comment will be replaced by the answer. [Run log](%s)", agentName, s.RunURL)))
+	if err != nil {
+		return tracker.Comment{}, false, fmt.Errorf("claim command %d: %w", cmd.CommentID, err)
+	}
+	comments, err := s.T.ListComments(ctx, number)
+	if err != nil {
+		return tracker.Comment{}, false, fmt.Errorf("list comments of #%d: %w", number, err)
+	}
+	marker := Marker(cmd.CommentID)
+	for _, c := range comments {
+		if c.Author == s.Bot && c.ID < mine.ID && strings.Contains(c.Body, marker) {
+			s.Log.Info("another run claimed the command first", "issue", number, "command", cmd.CommentID)
+			return mine, false, s.T.DeleteComment(ctx, mine.ID)
+		}
+	}
+	return mine, true, nil
+}
+
+func (s *Service) reply(ctx context.Context, number int64, cmd Command, body string) error {
+	_, err := s.T.Comment(ctx, number, replyBody(cmd, body))
+	return err
+}
+
+func replyBody(cmd Command, body string) string {
+	quote := "> @" + cmd.Author + ": " + firstLine("/ai "+cmd.Verb+" "+cmd.Args)
+	return quote + "\n\n" + body + "\n\n" + Marker(cmd.CommentID)
+}
+
+// setAgentLabel puts one ai/* label on the issue, or clears them when name is empty. Label
+// problems are logged and never fail the run: the answer matters more than the badge.
+func (s *Service) setAgentLabel(ctx context.Context, number int64, name string) {
+	labels, err := s.T.ListLabels(ctx)
+	if err != nil {
+		s.Log.Warn("cannot list labels", "error", err)
+		return
+	}
+	is, err := s.T.GetIssue(ctx, number)
+	if err != nil {
+		s.Log.Warn("cannot read issue labels", "error", err)
+		return
+	}
+	for _, l := range labels {
+		switch {
+		case l.Name == name && !is.HasLabel(name):
+			if err := s.T.AddIssueLabels(ctx, number, []int64{l.ID}); err != nil {
+				s.Log.Warn("cannot add label", "label", name, "error", err)
+			}
+		case l.Name != name && strings.HasPrefix(l.Name, agentPrefix) && is.HasLabel(l.Name):
+			if err := s.T.RemoveIssueLabel(ctx, number, l.ID); err != nil {
+				s.Log.Warn("cannot remove label", "label", l.Name, "error", err)
+			}
+		}
+	}
+}
+
+// AskTask is the prompt the assistant receives: the ticket for context, then the question.
+func AskTask(repo string, is tracker.Issue, comments []tracker.Comment, cmd Command) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "You are answering a question asked on issue #%d of the repository %s. The repository is checked out in the current directory.\n\n", is.Number, repo)
+	fmt.Fprintf(&b, "## Issue #%d: %s\n\n%s\n", is.Number, is.Title, truncate(is.Body, 4000))
+	var thread []string
+	for _, c := range comments {
+		if c.ID == cmd.CommentID {
+			break
+		}
+		thread = append(thread, fmt.Sprintf("**%s**: %s", c.Author, truncate(replyMarker.ReplaceAllString(c.Body, ""), 1500)))
+	}
+	if n := len(thread); n > 10 {
+		thread = thread[n-10:]
+	}
+	if len(thread) > 0 {
+		fmt.Fprintf(&b, "\n## Earlier comments\n\n%s\n", strings.Join(thread, "\n\n"))
+	}
+	fmt.Fprintf(&b, "\n## Question from @%s\n\n%s\n", cmd.Author, cmd.Args)
+	return b.String()
+}
+
+func footer(a agent.Agent, r agent.Result, runURL string) string {
+	return fmt.Sprintf("<sub>%s · %s · %d turns · %s · %d in / %d out tokens · ~$%.2f · [run](%s)</sub>",
+		a.Name, a.Model, r.Turns, r.Duration.Round(1e9), r.InputTokens, r.OutputTokens, r.CostUSD, runURL)
+}
+
+func firstLine(s string) string {
+	s = strings.TrimSpace(s)
+	if i := strings.IndexByte(s, '\n'); i >= 0 {
+		s = s[:i] + " …"
+	}
+	return truncate(s, 200)
+}
+
+func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
+
+func truncate(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return s[:n] + " …"
+}

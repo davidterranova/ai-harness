@@ -1,0 +1,33 @@
+# Answers `/ai <command>` comments (Inc 2: `/ai ask`). Each run answers every unanswered command of
+# the issue, claiming each one first so parallel runs never answer twice; no concurrency group, so
+# Gitea never cancels a queued run (spike F1). Only collaborators with write access are served.
+name: agents
+on:
+  issue_comment:
+    types: [created]
+
+jobs:
+  dispatch:
+    if: startsWith(github.event.comment.body, '/ai') && github.event.sender.login != vars.HARNESS_BOT_LOGIN
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    container:
+      image: git.cbx95.kitesize.fr/ai-bot/harness-runner:main
+      credentials:
+        username: ai-bot
+        password: ${{ secrets.AI_BOT_TOKEN }}
+    env:
+      GITEA_URL: ${{ github.server_url }}
+      GITEA_REPO: ${{ github.repository }}
+      GITEA_TOKEN: ${{ secrets.AI_BOT_TOKEN }}
+      CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+    steps:
+      - name: Check out the repository
+        # The token goes in a one-off header, so it is not written to .git/config where the agent
+        # could read it.
+        run: |
+          auth=$(printf 'ai-bot:%s' "$GITEA_TOKEN" | base64 -w0)
+          git -c "http.extraHeader=Authorization: Basic $auth" clone --quiet --depth 100 "$GITEA_URL/$GITEA_REPO.git" /tmp/repo
+      - name: Answer the /ai commands
+        working-directory: /tmp/repo
+        run: harness dispatch --issue "${{ github.event.issue.number }}"

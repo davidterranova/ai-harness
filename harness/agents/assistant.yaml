@@ -1,0 +1,27 @@
+# Answers `/ai ask <question>` on an issue. Read-only: it may read the checkout and git history, and
+# the engine posts its answer as a comment. It cannot edit files, push or change labels.
+name: assistant
+description: Answers questions about the repository, read-only
+prompt: prompts/assistant.md
+model: default
+max_turns: 25
+timeout: 10m
+tools:
+  allow:
+    - Read
+    - Grep
+    - Glob
+    - "Bash(git log:*)"
+    - "Bash(git show:*)"
+    - "Bash(git diff:*)"
+    - "Bash(git ls-files:*)"
+    - "Bash(ls:*)"
+  deny:
+    - "Read(//proc/**)"   # the process environment holds the Claude token
+    - Edit
+    - Write
+    - NotebookEdit
+    - WebFetch
+    - WebSearch
+can:
+  comment: true

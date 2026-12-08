@@ -1,5 +1,6 @@
 # The harness trigger (D3). Issue events sync one ticket; the schedule, a config change on main or a
-# manual run reconciles everything. Runs read current state, never the event alone (spike F1).
+# manual run reconciles everything. Runs read current state, never the event alone (spike F1), so
+# coalesced runs lose nothing. Runs in the harness image: no toolchain to install.
 name: harness
 on:
   issues:
@@ -16,24 +17,28 @@ concurrency:
 
 jobs:
   board-sync:
-    # The bot's own label changes come from a sync that already placed the card.
-    if: github.event_name != 'issues' || github.event.sender.login != vars.HARNESS_BOT_LOGIN
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    container:
+      image: git.cbx95.kitesize.fr/ai-bot/harness-runner:main
+      credentials:
+        username: ai-bot
+        password: ${{ secrets.AI_BOT_TOKEN }}
     env:
       GITEA_URL: ${{ github.server_url }}
       GITEA_REPO: ${{ github.repository }}
       GITEA_TOKEN: ${{ secrets.AI_BOT_TOKEN }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
-      - name: Build
-        run: go build -o /tmp/harness ./cmd/harness
+      - name: Fetch the project config
+        # Only .ai-harness/project.yaml is needed; workflows and agents come with the image.
+        run: |
+          mkdir -p .ai-harness
+          auth=$(printf 'ai-bot:%s' "$GITEA_TOKEN" | base64 -w0)
+          git -c "http.extraHeader=Authorization: Basic $auth" clone --quiet --depth 1 "$GITEA_URL/$GITEA_REPO.git" /tmp/repo
+          cp /tmp/repo/.ai-harness/project.yaml .ai-harness/project.yaml
       - name: Sync the ticket
         if: github.event_name == 'issues'
-        run: /tmp/harness sync-issue --issue "${{ github.event.issue.number }}"
+        run: harness sync-issue --issue "${{ github.event.issue.number }}"
       - name: Reconcile labels, boards and tickets
         if: github.event_name != 'issues'
-        run: /tmp/harness reconcile
+        run: harness reconcile

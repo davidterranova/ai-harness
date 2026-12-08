@@ -1,0 +1,50 @@
+# Builds the harness runner image. Pull requests only build it; main publishes :main and :sha-<sha>,
+# a v* tag publishes that version (what onboarded repos pin, D3), and a manual run on a branch
+# publishes :dev-<branch> for testing. The image lives under the bot's namespace, which the
+# PACKAGES_TOKEN secret (ai-bot, write:package) can push to.
+name: image
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+    paths: ["cmd/**", "internal/**", "harness/**", "image/**", "go.mod", "go.sum", ".gitea/workflows/image.yaml"]
+  pull_request:
+    paths: ["cmd/**", "internal/**", "harness/**", "image/**", "go.mod", "go.sum", ".gitea/workflows/image.yaml"]
+  workflow_dispatch:
+
+env:
+  IMAGE: git.cbx95.kitesize.fr/ai-bot/harness-runner
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: docker build -f image/Dockerfile -t "$IMAGE:build" .
+      - name: Smoke test
+        run: |
+          docker run --rm "$IMAGE:build" sh -ec '
+            printf "workflows:\n  default: feature\n  enabled: { feature: 1 }\n" > /tmp/project.yaml
+            harness validate --project /tmp/project.yaml
+            claude --version
+            git --version'
+
+      - name: Push
+        if: github.event_name != 'pull_request'
+        env:
+          TOKEN: ${{ secrets.PACKAGES_TOKEN }}
+        run: |
+          echo "$TOKEN" | docker login "${IMAGE%%/*}" -u ai-bot --password-stdin
+          tags="sha-$(git rev-parse --short=12 HEAD)"
+          case "$GITHUB_REF" in
+            refs/heads/main) tags="$tags main" ;;
+            refs/tags/v*)    tags="$tags ${GITHUB_REF#refs/tags/}" ;;
+            refs/heads/*)    tags="$tags dev-$(printf '%s' "${GITHUB_REF#refs/heads/}" | tr '/' '-')" ;;
+          esac
+          for t in $tags; do
+            docker tag "$IMAGE:build" "$IMAGE:$t"
+            docker push --quiet "$IMAGE:$t"
+            echo "pushed $IMAGE:$t"
+          done
