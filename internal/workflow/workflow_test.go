@@ -141,3 +141,56 @@ func TestCheckImmutable(t *testing.T) {
 		t.Fatalf("removing a version must fail, got %v", err)
 	}
 }
+
+func TestOnEnterAndAllows(t *testing.T) {
+	const src = `
+name: feature
+version: 2
+board: Feature
+closed_state: done
+states:
+  - { id: todo, label: status/todo, column: Todo }
+  - { id: doing, label: status/doing, column: Doing, on_enter: implementer }
+  - { id: check, label: status/check, column: Check, on_enter: { agent: implementer, prompt: prompts/reproduce.md, model: strong } }
+  - { id: done, label: status/done, column: Done }
+transitions:
+  - { from: todo, to: doing, by: human }
+  - { from: doing, to: done, by: [agent:implementer, event:pr_merged] }
+`
+	w, err := Decode([]byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if h := w.States[1].OnEnter; h == nil || h.Agent != "implementer" || h.Prompt != "" {
+		t.Fatalf("scalar on_enter = %+v", h)
+	}
+	if h := w.States[2].OnEnter; h == nil || h.Agent != "implementer" || h.Prompt != "prompts/reproduce.md" || h.Model != "strong" {
+		t.Fatalf("mapping on_enter = %+v", h)
+	}
+	if w.States[0].OnEnter != nil {
+		t.Fatal("todo has no agent")
+	}
+	tests := []struct {
+		from, to, actor string
+		want            bool
+	}{
+		{"todo", "doing", ActorHuman, true},
+		{"todo", "doing", AgentActor("implementer"), false},
+		{"doing", "done", AgentActor("implementer"), true},
+		{"doing", "done", EventActor("pr_merged"), true},
+		{"doing", "done", ActorHuman, false},
+		{"todo", "done", ActorHuman, false},
+		{"done", "done", ActorHuman, true},
+	}
+	for _, tc := range tests {
+		if got := w.Allows(tc.from, tc.to, tc.actor); got != tc.want {
+			t.Errorf("Allows(%s, %s, %s) = %t", tc.from, tc.to, tc.actor, got)
+		}
+	}
+	if got := w.Agents(); len(got) != 2 || got[0] != "implementer" {
+		t.Fatalf("Agents = %v", got)
+	}
+}

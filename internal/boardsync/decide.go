@@ -32,8 +32,10 @@ type Decision struct {
 	Notes []string
 }
 
-// Decide computes the target labels and card position of one issue.
-func Decide(is tracker.Issue, loc *Location, cat workflow.Catalog, proj project.Config) Decision {
+// Decide computes the target labels and card position of one issue. actor is who made the latest
+// change (workflow.ActorHuman, or an agent or event actor); when it is empty, transitions are not
+// checked, because the change cannot be attributed (a reconcile, or the bot's own follow-up).
+func Decide(is tracker.Issue, loc *Location, actor string, cat workflow.Catalog, proj project.Config) Decision {
 	var d Decision
 	ref, ok := resolveWorkflow(is, cat, proj, &d)
 	if !ok {
@@ -43,6 +45,7 @@ func Decide(is tracker.Issue, loc *Location, cat workflow.Catalog, proj project.
 	w, _ := cat.Get(ref)
 	d.Workflow, d.Board = ref, w.Board
 	d.State = resolveState(is, loc, w, &d)
+	d.State = checkTransition(is, loc, actor, w, d.State, &d)
 	if !is.HasLabel(d.State.Label) {
 		d.AddLabels = append(d.AddLabels, d.State.Label)
 	}
@@ -131,6 +134,31 @@ func resolveState(is tracker.Issue, loc *Location, w workflow.Workflow, d *Decis
 	d.Notes = append(d.Notes, fmt.Sprintf("%s is not a status of workflow `%s`; the ticket stays in **%s** (`%s`). Valid statuses: %s.",
 		quoteAll(invalid), w.Ref(), back.Column, back.Label, quoteAll(statusLabels(w))))
 	return back
+}
+
+// checkTransition reverts a status change the workflow does not allow for the actor. The previous
+// state is where the card is: the board shows the last accepted state.
+func checkTransition(is tracker.Issue, loc *Location, actor string, w workflow.Workflow, to workflow.State, d *Decision) workflow.State {
+	if actor == "" || !is.Open || loc == nil || loc.Board != w.Board {
+		return to
+	}
+	from, ok := w.StateByColumn(loc.Column)
+	if !ok || w.Allows(from.ID, to.ID, actor) {
+		return to
+	}
+	var next []string
+	for _, s := range w.States {
+		if s.ID != from.ID && w.Allows(from.ID, s.ID, actor) {
+			next = append(next, s.Label)
+		}
+	}
+	allowed := "none"
+	if len(next) > 0 {
+		allowed = quoteAll(next)
+	}
+	d.Notes = append(d.Notes, fmt.Sprintf("Workflow `%s` does not let a %s move a ticket from **%s** to **%s**; it stays in **%s**. Allowed next: %s.",
+		w.Ref(), actor, from.Column, to.Column, from.Column, allowed))
+	return from
 }
 
 func statusLabels(w workflow.Workflow) []string {

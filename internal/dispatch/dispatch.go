@@ -65,7 +65,9 @@ type Service struct {
 	// AllowedUsers may command agents in addition to the repository owner. Set it from an Actions
 	// variable, which only repository admins can change.
 	AllowedUsers []string
-	Log          *slog.Logger
+	// States runs the agents of workflow states; nil in repositories that are not onboarded.
+	States *StateRunner
+	Log    *slog.Logger
 }
 
 // mayCommand decides whether a user may command agents: the repository owner and the allowed

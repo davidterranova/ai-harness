@@ -1,4 +1,5 @@
-# Builds the harness runner image. Pull requests only build it; main publishes :main and :sha-<sha>,
+# Builds the harness runner image, in two variants: :<tag> (base) and :<tag>-go (with the Go
+# toolchain, for agents that build Go code). Pull requests only build it; main publishes :main and :sha-<sha>,
 # a v* tag publishes that version (what onboarded repos pin, D3), and a manual run on a branch
 # publishes :dev-<branch> for testing. The image lives under the bot's namespace, which the
 # PACKAGES_TOKEN secret (ai-bot, write:package) can push to.
@@ -22,7 +23,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Build
-        run: docker build -f image/Dockerfile -t "$IMAGE:build" .
+        run: |
+          docker build -f image/Dockerfile --target base -t "$IMAGE:build" .
+          docker build -f image/Dockerfile --target go -t "$IMAGE:build-go" .
       - name: Smoke test
         run: |
           docker run --rm "$IMAGE:build" sh -ec '
@@ -30,6 +33,7 @@ jobs:
             harness validate --project /tmp/project.yaml
             claude --version
             git --version'
+          docker run --rm "$IMAGE:build-go" sh -ec 'go version && golangci-lint --version'
 
       - name: Push
         if: github.event_name != 'pull_request'
@@ -45,6 +49,8 @@ jobs:
           esac
           for t in $tags; do
             docker tag "$IMAGE:build" "$IMAGE:$t"
+            docker tag "$IMAGE:build-go" "$IMAGE:$t-go"
             docker push --quiet "$IMAGE:$t"
-            echo "pushed $IMAGE:$t"
+            docker push --quiet "$IMAGE:$t-go"
+            echo "pushed $IMAGE:$t and $IMAGE:$t-go"
           done

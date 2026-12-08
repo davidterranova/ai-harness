@@ -1,18 +1,25 @@
-# Answers `/ai <command>` comments (Inc 2: `/ai ask`). Each run answers every unanswered command of
-# the issue, claiming each one first so parallel runs never answer twice; no concurrency group, so
-# Gitea never cancels a queued run (spike F1). Only collaborators with write access are served.
+# Runs agents. On a comment, it answers the pending `/ai` commands, and a human reply to an agent's
+# question resumes that agent. On a label change, it runs the agent of the ticket's state when one
+# is due (the implementer in In Progress). Every run reads the ticket's current state and claims its
+# work in a comment first, so coalesced or parallel runs never act twice (spike F1); there is no
+# concurrency group, which would let Gitea cancel queued runs. Only the repo owner and
+# HARNESS_ALLOWED_USERS are served.
 name: agents
 on:
   issue_comment:
     types: [created]
+  issues:
+    types: [opened, reopened, labeled, unlabeled]
 
 jobs:
   dispatch:
-    if: startsWith(github.event.comment.body, '/ai') && github.event.sender.login != vars.HARNESS_BOT_LOGIN
+    # Label changes always run (a state's agent may be due, including after the bot's own move);
+    # the bot's own comments never do.
+    if: github.event_name == 'issues' || github.event.sender.login != vars.HARNESS_BOT_LOGIN
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 55
     container:
-      image: git.cbx95.kitesize.fr/ai-bot/harness-runner:main
+      image: git.cbx95.kitesize.fr/ai-bot/harness-runner:main-go
       credentials:
         username: ai-bot
         password: ${{ secrets.AI_BOT_TOKEN }}
@@ -31,6 +38,6 @@ jobs:
         run: |
           auth=$(printf 'ai-bot:%s' "$GITEA_TOKEN" | base64 -w0)
           git -c "http.extraHeader=Authorization: Basic $auth" clone --quiet --depth 100 "$GITEA_URL/$GITEA_REPO.git" /tmp/repo
-      - name: Answer the /ai commands
+      - name: Run the agents that are due
         working-directory: /tmp/repo
         run: harness dispatch --issue "${{ github.event.issue.number }}"

@@ -121,15 +121,38 @@ type fileModel struct {
 	Board       string `yaml:"board"`
 	ClosedState string `yaml:"closed_state"`
 	States      []struct {
-		ID     string `yaml:"id"`
-		Label  string `yaml:"label"`
-		Column string `yaml:"column"`
+		ID      string    `yaml:"id"`
+		Label   string    `yaml:"label"`
+		Column  string    `yaml:"column"`
+		OnEnter *hookFile `yaml:"on_enter"`
 	} `yaml:"states"`
 	Transitions []struct {
 		From string    `yaml:"from"`
 		To   string    `yaml:"to"`
 		By   oneOrMany `yaml:"by"`
 	} `yaml:"transitions"`
+}
+
+// hookFile accepts `on_enter: implementer` as well as
+// `on_enter: { agent: implementer, prompt: prompts/reproduce.md, model: strong }`.
+type hookFile struct {
+	Agent  string `yaml:"agent"`
+	Prompt string `yaml:"prompt"`
+	Model  string `yaml:"model"`
+}
+
+func (h *hookFile) UnmarshalYAML(n *yaml.Node) error {
+	if n.Kind == yaml.ScalarNode {
+		h.Agent = n.Value
+		return nil
+	}
+	type plain hookFile
+	var p plain
+	if err := n.Decode(&p); err != nil {
+		return err
+	}
+	*h = hookFile(p)
+	return nil
 }
 
 // oneOrMany accepts `by: human` as well as `by: [human, agent:reviewer]`.
@@ -158,7 +181,11 @@ func Decode(raw []byte) (Workflow, error) {
 	}
 	w := Workflow{Name: m.Name, Version: m.Version, Board: m.Board, ClosedState: m.ClosedState}
 	for _, s := range m.States {
-		w.States = append(w.States, State{ID: s.ID, Label: s.Label, Column: s.Column})
+		st := State{ID: s.ID, Label: s.Label, Column: s.Column}
+		if s.OnEnter != nil {
+			st.OnEnter = &Hook{Agent: s.OnEnter.Agent, Prompt: s.OnEnter.Prompt, Model: s.OnEnter.Model}
+		}
+		w.States = append(w.States, st)
 	}
 	for _, t := range m.Transitions {
 		w.Transitions = append(w.Transitions, Transition{From: t.From, To: t.To, By: t.By})

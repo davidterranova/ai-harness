@@ -38,7 +38,7 @@ jobs:
           cp /tmp/repo/.ai-harness/project.yaml .ai-harness/project.yaml
       - name: Sync the ticket
         if: github.event_name == 'issues'
-        run: harness sync-issue --issue "${{ github.event.issue.number }}"
+        run: harness sync-issue --issue "${{ github.event.issue.number }}" --sender "${{ github.event.sender.login }}"
       - name: Reconcile labels, boards and tickets
         if: github.event_name != 'issues'
         run: harness reconcile

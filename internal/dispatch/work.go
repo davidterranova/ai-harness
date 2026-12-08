@@ -1,0 +1,458 @@
+package dispatch
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"regexp"
+	"strconv"
+	"strings"
+
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/gitops"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/project"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/tracker"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
+)
+
+// Workspace is the engine's checkout; gitops.Repo implements it.
+type Workspace interface {
+	PrepareBranch(ctx context.Context, branch, base string) (bool, error)
+	Changed(ctx context.Context) ([]string, error)
+	Restore(ctx context.Context, paths []string) error
+	Discard(ctx context.Context) error
+	Commit(ctx context.Context, message string) (string, error)
+	Push(ctx context.Context, branch string) error
+	Diffstat(ctx context.Context) (string, error)
+}
+
+var _ Workspace = gitops.Repo{}
+
+// CheckRunner runs one project check in the checkout and returns its output.
+type CheckRunner func(ctx context.Context, dir, command string) (string, error)
+
+// StateRunner runs the agents that workflow states start (on_enter). It is set only in onboarded
+// repositories, which have a project config.
+type StateRunner struct {
+	Catalog workflow.Catalog
+	Project project.Config
+	Work    Workspace
+	Checks  CheckRunner
+}
+
+const (
+	labelNeedsInput = "ai/needs-input"
+	labelPaused     = "ai/paused"
+	// MaxAttempts bounds how often an agent may try to make the checks pass in one round.
+	MaxAttempts = 2
+)
+
+var (
+	runMarker      = regexp.MustCompile(`<!-- ai-harness:run agent=([a-z][a-z0-9-]*) entry=(\d+) round=(\d+) -->`)
+	questionMarker = "<!-- ai-harness:question -->"
+	commitLine     = regexp.MustCompile(`(?m)^COMMIT:\s*(.+)$`)
+	needsInputLine = regexp.MustCompile(`(?ms)^NEEDS_INPUT:\s*(.+)$`)
+)
+
+func runTag(agentName string, entry int64, round int) string {
+	return fmt.Sprintf("<!-- ai-harness:run agent=%s entry=%d round=%d -->", agentName, entry, round)
+}
+
+type runRecord struct {
+	comment  tracker.Comment
+	entry    int64
+	round    int
+	question bool
+}
+
+func runRecords(comments []tracker.Comment, bot, agentName string, entry int64) []runRecord {
+	var out []runRecord
+	for _, c := range comments {
+		if c.Author != bot {
+			continue
+		}
+		m := runMarker.FindStringSubmatch(c.Body)
+		if m == nil || m[1] != agentName {
+			continue
+		}
+		e, _ := strconv.ParseInt(m[2], 10, 64)
+		r, _ := strconv.Atoi(m[3])
+		if e != entry {
+			continue
+		}
+		out = append(out, runRecord{comment: c, entry: e, round: r, question: strings.Contains(c.Body, questionMarker)})
+	}
+	return out
+}
+
+// entryID identifies the ticket's current stay in a state: the timeline id of the latest time its
+// status label was added. A ticket that comes back to the state later gets a new entry, and a new run.
+func entryID(events []tracker.LabelEvent, label string) int64 {
+	var id int64
+	for _, e := range events {
+		if e.Added && e.Label == label && e.ID > id {
+			id = e.ID
+		}
+	}
+	return id
+}
+
+// due decides whether the state's agent should run now: never yet for this entry (round 1), or the
+// last run asked a question and an allowed human has answered since (the next round).
+func (s *Service) due(ctx context.Context, comments []tracker.Comment, agentName string, entry int64) (round int, answer *tracker.Comment, err error) {
+	runs := runRecords(comments, s.Bot, agentName, entry)
+	if len(runs) == 0 {
+		return 1, nil, nil
+	}
+	last := runs[len(runs)-1]
+	if !last.question {
+		return 0, nil, nil
+	}
+	for _, c := range comments {
+		if c.ID <= last.comment.ID || c.Author == s.Bot {
+			continue
+		}
+		if _, _, isCmd := ParseCommand(c.Body); isCmd {
+			continue
+		}
+		ok, err := s.mayCommand(ctx, c.Author)
+		if err != nil {
+			return 0, nil, err
+		}
+		if ok {
+			c := c
+			return last.round + 1, &c, nil
+		}
+	}
+	return 0, nil, nil
+}
+
+// RunState runs the agent the issue's current state starts, if it is due. It returns whether an
+// agent ran.
+func (s *Service) RunState(ctx context.Context, number int64) (bool, error) {
+	if s.States == nil {
+		return false, nil
+	}
+	is, err := s.T.GetIssue(ctx, number)
+	if err != nil {
+		return false, fmt.Errorf("get issue #%d: %w", number, err)
+	}
+	if !is.Open || is.HasLabel(labelPaused) {
+		return false, nil
+	}
+	w, state, ok := s.currentState(is)
+	if !ok || state.OnEnter == nil {
+		return false, nil
+	}
+	events, err := s.T.LabelEvents(ctx, number)
+	if err != nil {
+		return false, fmt.Errorf("label events of #%d: %w", number, err)
+	}
+	comments, err := s.T.ListComments(ctx, number)
+	if err != nil {
+		return false, fmt.Errorf("list comments of #%d: %w", number, err)
+	}
+	hook := state.OnEnter
+	entry := entryID(events, state.Label)
+	round, answer, err := s.due(ctx, comments, hook.Agent, entry)
+	if err != nil || round == 0 {
+		return false, err
+	}
+	a, err := s.Agents.WithOverrides(hook.Agent, hook.Prompt, hook.Model)
+	if err != nil {
+		return false, err
+	}
+	claim, won, err := s.claimRun(ctx, number, a.Name, entry, round)
+	if err != nil || !won {
+		return false, err
+	}
+	s.setAgentLabel(ctx, number, labelWorking)
+	r := &stateRun{s: s, is: is, w: w, state: state, agent: a, claim: claim, tag: runTag(a.Name, entry, round), comments: comments, answer: answer}
+	if err := r.execute(ctx); err != nil {
+		s.Log.Error("state run failed", "issue", number, "agent", a.Name, "error", err)
+		_ = s.States.Work.Discard(ctx)
+		s.setAgentLabel(ctx, number, labelFailed)
+		body := fmt.Sprintf("**ai-harness**: the `%s` agent stopped: %s\n\n[Run log](%s). Move the ticket out of **%s** and back to retry.",
+			a.Name, oneLine(err.Error()), s.RunURL, state.Column)
+		return true, s.T.EditComment(ctx, claim.ID, body+"\n\n"+r.tag)
+	}
+	return true, nil
+}
+
+func (s *Service) currentState(is tracker.Issue) (workflow.Workflow, workflow.State, bool) {
+	for _, l := range is.Labels {
+		name, version, ok := workflow.ParseLabel(l)
+		if !ok || version == 0 {
+			continue
+		}
+		w, ok := s.States.Catalog.Get(workflow.Ref{Name: name, Version: version})
+		if !ok {
+			return workflow.Workflow{}, workflow.State{}, false
+		}
+		for _, l2 := range is.Labels {
+			if st, ok := w.StateByLabel(l2); ok {
+				return w, st, true
+			}
+		}
+	}
+	return workflow.Workflow{}, workflow.State{}, false
+}
+
+func (s *Service) claimRun(ctx context.Context, number int64, agentName string, entry int64, round int) (tracker.Comment, bool, error) {
+	tag := runTag(agentName, entry, round)
+	mine, err := s.T.Comment(ctx, number, fmt.Sprintf("⏳ The `%s` agent is working on this ticket. This comment will be replaced by its report. [Run log](%s)\n\n%s", agentName, s.RunURL, tag))
+	if err != nil {
+		return tracker.Comment{}, false, fmt.Errorf("claim run: %w", err)
+	}
+	comments, err := s.T.ListComments(ctx, number)
+	if err != nil {
+		return tracker.Comment{}, false, err
+	}
+	for _, c := range comments {
+		if c.Author == s.Bot && c.ID < mine.ID && strings.Contains(c.Body, tag) {
+			return mine, false, s.T.DeleteComment(ctx, mine.ID)
+		}
+	}
+	return mine, true, nil
+}
+
+type stateRun struct {
+	s        *Service
+	is       tracker.Issue
+	w        workflow.Workflow
+	state    workflow.State
+	agent    agent.Agent
+	claim    tracker.Comment
+	tag      string
+	comments []tracker.Comment
+	answer   *tracker.Comment
+	spent    agent.Result
+}
+
+func (r *stateRun) execute(ctx context.Context) error {
+	s, number := r.s, r.is.Number
+	base, err := s.T.DefaultBranch(ctx)
+	if err != nil {
+		return err
+	}
+	branch := BranchName(number, r.is.Title)
+	resumed, err := s.States.Work.PrepareBranch(ctx, branch, base)
+	if err != nil {
+		return err
+	}
+
+	task := WorkTask(s.Repo, r.is, r.comments, branch, resumed, r.answer)
+	var notes []string
+	for attempt := 1; ; attempt++ {
+		res, err := s.Runner.Run(ctx, agent.Request{Agent: r.agent, Task: task, Dir: s.Dir})
+		r.add(res)
+		if err != nil {
+			return err
+		}
+		if q := needsInputLine.FindStringSubmatch(res.Text); q != nil {
+			return r.ask(ctx, strings.TrimSpace(q[1]))
+		}
+		changed, err := s.States.Work.Changed(ctx)
+		if err != nil {
+			return err
+		}
+		if prot := gitops.Protected(changed); len(prot) > 0 {
+			if err := s.States.Work.Restore(ctx, prot); err != nil {
+				return err
+			}
+			notes = append(notes, fmt.Sprintf("Reverted the agent's changes to %s: agents may not change CI workflows.", quoteAll(prot)))
+			if changed, err = s.States.Work.Changed(ctx); err != nil {
+				return err
+			}
+		}
+		if len(changed) == 0 {
+			return errors.New("the agent finished without changing any file and without asking a question")
+		}
+		failed, output := r.runChecks(ctx)
+		if failed == "" {
+			return r.deliver(ctx, branch, base, res.Text, notes)
+		}
+		if attempt == MaxAttempts {
+			return fmt.Errorf("the check `%s` still fails after %d attempts:\n\n```\n%s\n```", failed, attempt, tail(output, 3000))
+		}
+		task = FixTask(failed, output)
+	}
+}
+
+func (r *stateRun) add(res agent.Result) {
+	r.spent.Turns += res.Turns
+	r.spent.Duration += res.Duration
+	r.spent.CostUSD += res.CostUSD
+	r.spent.InputTokens += res.InputTokens
+	r.spent.OutputTokens += res.OutputTokens
+}
+
+func (r *stateRun) runChecks(ctx context.Context) (failed, output string) {
+	for _, c := range r.s.States.Project.Checks {
+		out, err := r.s.States.Checks(ctx, r.s.Dir, c)
+		if err != nil {
+			return c, out + "\n" + err.Error()
+		}
+	}
+	return "", ""
+}
+
+// ask posts the agent's question and waits for a human answer (the next round).
+func (r *stateRun) ask(ctx context.Context, question string) error {
+	s := r.s
+	if err := s.States.Work.Discard(ctx); err != nil {
+		return err
+	}
+	s.setAgentLabel(ctx, r.is.Number, labelNeedsInput)
+	body := fmt.Sprintf("❓ **The `%s` agent needs an answer before it can continue.**\n\n%s\n\nReply in a comment; the agent resumes with your answer.\n\n%s\n\n%s\n%s",
+		r.agent.Name, question, footer(r.agent, r.spent, s.RunURL), r.tag, questionMarker)
+	return s.T.EditComment(ctx, r.claim.ID, body)
+}
+
+func (r *stateRun) deliver(ctx context.Context, branch, base, report string, notes []string) error {
+	s, number := r.s, r.is.Number
+	title := strings.TrimSpace(r.is.Title)
+	if title == "" {
+		title = "implement the issue"
+	}
+	subject := fmt.Sprintf("feat: %s (#%d)", strings.ToLower(title[:1])+title[1:], number)
+	if m := commitLine.FindStringSubmatch(report); m != nil {
+		subject = strings.TrimSpace(m[1])
+	}
+	summary := strings.TrimSpace(commitLine.ReplaceAllString(report, ""))
+	if _, err := s.States.Work.Commit(ctx, subject+"\n\n"+summary+fmt.Sprintf("\n\nRefs #%d", number)); err != nil {
+		return err
+	}
+	if err := s.States.Work.Push(ctx, branch); err != nil {
+		return err
+	}
+	stat, _ := s.States.Work.Diffstat(ctx)
+
+	pr, err := s.T.FindPullRequest(ctx, branch)
+	if errors.Is(err, tracker.ErrNotFound) {
+		pr, err = s.T.CreatePullRequest(ctx, tracker.PullRequest{
+			Head: branch, Base: base, Title: subject,
+			Body: fmt.Sprintf("Closes #%d\n\n%s\n\n---\nOpened by the `%s` agent ([run](%s)). A human reviews and merges.", number, summary, r.agent.Name, s.RunURL),
+		})
+	}
+	if err != nil {
+		return fmt.Errorf("pull request: %w", err)
+	}
+
+	next := r.nextState()
+	if next != nil {
+		if err := s.setStatus(ctx, number, next.Label); err != nil {
+			return err
+		}
+	}
+	s.setAgentLabel(ctx, number, "")
+	var b strings.Builder
+	fmt.Fprintf(&b, "✅ **The `%s` agent opened %s** on `%s`.\n\n%s\n", r.agent.Name, pr.URL, branch, summary)
+	for _, n := range notes {
+		fmt.Fprintf(&b, "\n> ⚠️ %s\n", n)
+	}
+	if stat != "" {
+		fmt.Fprintf(&b, "\n<details><summary>Files changed</summary>\n\n```\n%s\n```\n</details>\n", stat)
+	}
+	if next != nil {
+		fmt.Fprintf(&b, "\nThe ticket moves to **%s**.\n", next.Column)
+	}
+	fmt.Fprintf(&b, "\n%s\n\n%s", footer(r.agent, r.spent, s.RunURL), r.tag)
+	return s.T.EditComment(ctx, r.claim.ID, b.String())
+}
+
+// nextState is the state the workflow lets this agent move the ticket to, if exactly one.
+func (r *stateRun) nextState() *workflow.State {
+	var found *workflow.State
+	for _, st := range r.w.States {
+		if st.ID != r.state.ID && r.w.Allows(r.state.ID, st.ID, workflow.AgentActor(r.agent.Name)) {
+			if found != nil {
+				return nil
+			}
+			st := st
+			found = &st
+		}
+	}
+	return found
+}
+
+func (s *Service) setStatus(ctx context.Context, number int64, label string) error {
+	labels, err := s.T.ListLabels(ctx)
+	if err != nil {
+		return err
+	}
+	for _, l := range labels {
+		if l.Name == label {
+			return s.T.AddIssueLabels(ctx, number, []int64{l.ID})
+		}
+	}
+	return fmt.Errorf("label %q does not exist; run harness sync-labels", label)
+}
+
+var slugUnsafe = regexp.MustCompile(`[^a-z0-9]+`)
+
+// BranchName is the agent's branch for an issue: ai/<number>-<slug of the title>.
+func BranchName(number int64, title string) string {
+	slug := strings.Trim(slugUnsafe.ReplaceAllString(strings.ToLower(title), "-"), "-")
+	if len(slug) > 40 {
+		slug = slug[:40]
+		if i := strings.LastIndex(slug, "-"); i > 20 { // end on a whole word
+			slug = slug[:i]
+		}
+		slug = strings.TrimRight(slug, "-")
+	}
+	if slug == "" {
+		return fmt.Sprintf("ai/%d", number)
+	}
+	return fmt.Sprintf("ai/%d-%s", number, slug)
+}
+
+// WorkTask is the prompt of an implementation round.
+func WorkTask(repo string, is tracker.Issue, comments []tracker.Comment, branch string, resumed bool, answer *tracker.Comment) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "Implement issue #%d of the repository %s. The repository is checked out in the current directory, on the branch `%s`.\n\n", is.Number, repo, branch)
+	if resumed {
+		b.WriteString("The branch already holds earlier work on this issue: continue from it.\n\n")
+	}
+	fmt.Fprintf(&b, "## Issue #%d: %s\n\n%s\n", is.Number, is.Title, truncate(is.Body, 6000))
+	var thread []string
+	for _, c := range comments {
+		body := strings.TrimSpace(runMarker.ReplaceAllString(replyMarker.ReplaceAllString(c.Body, ""), ""))
+		body = strings.TrimSpace(strings.ReplaceAll(body, questionMarker, ""))
+		if body == "" {
+			continue
+		}
+		thread = append(thread, fmt.Sprintf("**%s**: %s", c.Author, truncate(body, 2000)))
+	}
+	if n := len(thread); n > 15 {
+		thread = thread[n-15:]
+	}
+	if len(thread) > 0 {
+		fmt.Fprintf(&b, "\n## Discussion so far\n\n%s\n", strings.Join(thread, "\n\n"))
+	}
+	if answer != nil {
+		fmt.Fprintf(&b, "\n## Answer to your question, from @%s\n\n%s\n", answer.Author, answer.Body)
+	}
+	return b.String()
+}
+
+// FixTask is the prompt of a retry after a project check failed.
+func FixTask(check, output string) string {
+	return fmt.Sprintf("The project check `%s` failed on your change:\n\n```\n%s\n```\n\nFix the cause in the code (do not weaken or skip the check), then finish with the same report format as before.", check, tail(output, 4000))
+}
+
+func quoteAll(items []string) string {
+	q := make([]string, len(items))
+	for i, s := range items {
+		q[i] = "`" + s + "`"
+	}
+	return strings.Join(q, ", ")
+}
+
+func tail(s string, n int) string {
+	s = strings.TrimSpace(s)
+	if len(s) > n {
+		return "…" + s[len(s)-n:]
+	}
+	return s
+}

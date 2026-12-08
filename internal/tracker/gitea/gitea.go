@@ -260,6 +260,84 @@ func (c *Client) Permission(ctx context.Context, user string) (string, error) {
 	return p.Permission, nil
 }
 
+type apiTimelineEvent struct {
+	ID    int64  `json:"id"`
+	Type  string `json:"type"`
+	Body  string `json:"body"`
+	Label *struct {
+		Name string `json:"name"`
+	} `json:"label"`
+	User struct {
+		Login string `json:"login"`
+	} `json:"user"`
+}
+
+func (c *Client) LabelEvents(ctx context.Context, number int64) ([]tracker.LabelEvent, error) {
+	raw, err := pages[apiTimelineEvent](ctx, c, c.repoPath("/issues/%d/timeline", number), url.Values{})
+	if err != nil {
+		return nil, err
+	}
+	var out []tracker.LabelEvent
+	for _, e := range raw {
+		if e.Type != "label" || e.Label == nil {
+			continue
+		}
+		// Gitea marks an added label with body "1" and a removed one with an empty body.
+		out = append(out, tracker.LabelEvent{ID: e.ID, Label: e.Label.Name, Added: e.Body == "1", Actor: e.User.Login})
+	}
+	return out, nil
+}
+
+func (c *Client) DefaultBranch(ctx context.Context) (string, error) {
+	var r struct {
+		DefaultBranch string `json:"default_branch"`
+	}
+	if err := c.do(ctx, http.MethodGet, c.repoPath(""), nil, &r); err != nil {
+		return "", err
+	}
+	return r.DefaultBranch, nil
+}
+
+type apiPull struct {
+	Number  int64  `json:"number"`
+	Title   string `json:"title"`
+	Body    string `json:"body"`
+	HTMLURL string `json:"html_url"`
+	State   string `json:"state"`
+	Head    struct {
+		Ref string `json:"ref"`
+	} `json:"head"`
+	Base struct {
+		Ref string `json:"ref"`
+	} `json:"base"`
+}
+
+func (p apiPull) toDomain() tracker.PullRequest {
+	return tracker.PullRequest{Number: p.Number, Title: p.Title, Body: p.Body, URL: p.HTMLURL, Open: p.State == "open", Head: p.Head.Ref, Base: p.Base.Ref}
+}
+
+func (c *Client) FindPullRequest(ctx context.Context, head string) (tracker.PullRequest, error) {
+	raw, err := pages[apiPull](ctx, c, c.repoPath("/pulls"), url.Values{"state": {"open"}})
+	if err != nil {
+		return tracker.PullRequest{}, err
+	}
+	for _, p := range raw {
+		if p.Head.Ref == head {
+			return p.toDomain(), nil
+		}
+	}
+	return tracker.PullRequest{}, fmt.Errorf("pull request from %s: %w", head, tracker.ErrNotFound)
+}
+
+func (c *Client) CreatePullRequest(ctx context.Context, pr tracker.PullRequest) (tracker.PullRequest, error) {
+	var created apiPull
+	body := map[string]string{"head": pr.Head, "base": pr.Base, "title": pr.Title, "body": pr.Body}
+	if err := c.do(ctx, http.MethodPost, c.repoPath("/pulls"), body, &created); err != nil {
+		return tracker.PullRequest{}, err
+	}
+	return created.toDomain(), nil
+}
+
 // --- labels ---------------------------------------------------------------------------------
 
 func (c *Client) ListLabels(ctx context.Context) ([]tracker.Label, error) {

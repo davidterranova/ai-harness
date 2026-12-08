@@ -23,7 +23,7 @@ The earlier design specs (Draft v2: PRD, workflows, agent definitions, the FT-00
 | D1 | **Each ticket is a Gitea issue in the repository it changes.** The harness itself (config, agent definitions, engine, runner image) lives in `ai-harness`. | Issues, branches and PRs sit together, and "Closes #n" works natively. `ai-harness` stays the single source of how agents behave. |
 | D2 | **Labels are the source of truth for state. The harness moves board cards to match them.** Scoped, exclusive labels `status/todo`, `status/in-progress`, `status/in-review`, `status/done`. The `ai/*` agent-state labels form a second exclusive scope. | Gitea Actions fires `issues: labeled`, but moving a card on the board fires no event. Exclusive scoped labels make "one status at a time" a Gitea guarantee, the same way a column does. A `board-sync` job moves the card through the 28.4 project API whenever a status label changes, and a scheduled reconciler repairs any drift. To change state, you change the label. A card dragged by hand is moved back at the next reconcile. |
 | D7 | **Upgrade Gitea 1.27 → 28.4** as the first step of Inc 0. | 28.4 is the first release with the project board API that D2 needs. Upgrade with a backup and through the Helm chart. |
-| D8 | **Two runner pools, from Inc 3.** Control jobs (board sync, dispatch checks) go to a light runner label `harness-control` with capacity of 4 or more. Agent runs keep the `arm64` runners. | Otherwise a board move waits behind a long agent run. Until Inc 2, jobs are short: board sync takes seconds in the image, and an `/ai ask` takes a minute or two, on 4 runner slots. The pool comes with the implementer's long runs in Inc 3. |
+| D8 | **Two runner pools, when contention shows.** Control jobs (board sync, dispatch checks) go to a light runner label `harness-control` with capacity of 4 or more. Agent runs keep the `arm64` runners. | Otherwise a board move waits behind a long agent run. Today there are 4 runner slots and one user, so at most one or two implementer runs at a time; board sync still finds a free slot. Add the pool when a board move waits on agents (file it as `harness/friction`). |
 | D3 | **Thin trigger workflow per onboarded repo + engine in a container image.** Each onboarded repo has one short `.gitea/workflows/ai-harness.yaml` that runs `harness dispatch` inside `…/ai-harness/runner:<version>`. | No cross-repo reusable-workflow tricks. The harness version is pinned per repo through the image tag, and an upgrade is one tag bump. |
 | D4 | **Engine = small Go CLI (`harness`)** with commands `dispatch`, `validate`, `sync-labels`, `onboard`. | Typed config loading and validation, one static binary in the image, and the repository-pattern conventions already in use. |
 | D5 | **A dedicated bot user (`ai-bot`)** with a personal access token and TOTP enrolled, because this instance enforces 2FA (spike F5). It has write access only to onboarded repos and is **never allowed to merge** (branch protection on `main`). | Comments and pushes are attributable. Unlike the per-job token, PRs opened with this token do trigger workflows, so the reviewer can run. Loop guards are needed (see Guardrails). |
@@ -240,6 +240,12 @@ Scope:
 - `implementer` agent: create branch `ai/<n>-<slug>`, implement, run the `checks`, push, open a PR containing `Closes #n`, post a summary comment, set `status/in-review`.
 - Questions: the agent comments, sets `ai/needs-input` and stops. A reply from the owner resumes the agent with the issue thread as context.
 - Branch protection on `main`: the bot may push only `ai/*` branches.
+- As built:
+  - The agent only edits files. The engine runs the project's `checks` (one retry with the failing output), reverts changes under `.gitea/` and `.github/` (a same-repo PR runs CI with secrets), commits as `ai-bot`, pushes, opens the PR with `Closes #n`, and moves the ticket on through the workflow's agent transition.
+  - A run is due once per state entry: the timeline id of the latest time the status label was added. Each run claims its entry in a comment, so parallel runs never run twice.
+  - The agent asks with a final `NEEDS_INPUT:` line. The engine posts the question and sets `ai/needs-input`; the next reply from an allowed user starts the next round.
+  - Jobs that build Go use the image's `-go` variant (Go toolchain and golangci-lint).
+  - `main` is protected: only the owner pushes and merges.
 
 **Done when:** a small real `ai-harness` ticket reaches an open PR with green CI and no human edit to the code; one ticket goes through a question-and-answer round; the bot cannot push to `main` or merge.
 
@@ -322,6 +328,7 @@ Choose from what dogfooding reveals. File friction as issues labelled `harness/f
 | Upgrading Gitea from 1.27 to 28.4 is a jump in major version | Back up the database and data volume first; read the 28.0 breaking changes; upgrade through the Helm chart with a rollback plan |
 | Event loops caused by the bot PAT | Sender check in `dispatch` + `concurrency` per issue + a cap on review rounds |
 | Prompt injection through issue or PR text | Collaborator-only triggers, tool allowlists, no merge rights |
+| The implementer runs code it wrote (tests, builds) with the Claude token in its environment and network access | No Gitea token in the agent's environment; `.gitea/` changes reverted; a human reviews before merge. Still open: network egress limits for agent jobs, before onboarding repos with outside contributors |
 | Claude auth or quota for unattended runs | Settled in Q1; the budget caps of Inc 6 |
 
 ## Open questions
@@ -338,8 +345,8 @@ Choose from what dogfooding reveals. File friction as issues labelled `harness/f
 |---|---|---|---|---|---|
 | 0 | Platform spike (after the Gitea upgrade) | — | `feat/gitea-harness-inc0-spike` | done | #2 |
 | 1 | Labels drive the board | 0 | `feat/gitea-harness-inc1-board-sync` | done | #3 |
-| 2 | Ask the agent | 1 | `feat/gitea-harness-inc2-ask`, `fix/dispatch-authorization` | in review | #5, #6 |
-| 3 | Implementer | 2 | | todo | |
+| 2 | Ask the agent | 1 | `feat/gitea-harness-inc2-ask`, `fix/dispatch-authorization`, `fix/dispatch-token-check` | done | #5, #6, #7 |
+| 3 | Implementer | 2 | `feat/gitea-harness-inc3-implementer` | in progress | |
 | 4 | Review, rework, done | 3 | | todo | |
 | 5 | Onboard an external repo | 4 | | todo | |
 | 6 | Run it safely, see cost | 4 | | todo | |

@@ -4,7 +4,7 @@ AI agents that work tickets on Gitea. Each repository keeps its issues and its k
 
 Workflows, agents and Claude access are defined in YAML in this repository. Other repositories are onboarded with one command and one pull request.
 
-**Status:** Inc 2 of the plan. Status labels drive the kanban board, and `/ai ask` answers questions on any issue.
+**Status:** Inc 3 of the plan. Status labels drive the kanban board, `/ai ask` answers questions, and moving a ticket to In Progress has the implementer open a pull request.
 
 - The plan, with its decisions, contract and increments: [docs/plans/gitea-harness.md](docs/plans/gitea-harness.md)
 - The earlier design specs (Draft v2) and pilot records are kept under the git tags `archive/specs-draft-v2` and `archive/ft-001-inc-02`. They are a source of ideas, not requirements.
@@ -21,6 +21,16 @@ Workflows, agents and Claude access are defined in YAML in this repository. Othe
 Comment `/ai ask <question>` on any issue or pull request. The `assistant` agent reads the repository (read-only) and answers in place of a "⏳ on it" reply, usually within a minute or two. The answer ends with a footer showing the model, turns, tokens, an estimated cost and a link to the run. Only collaborators with write access can use `/ai`. If a run fails, the reply says why, links the run, and the issue gets `ai/failed`.
 
 Agents, prompts and Claude settings live in `harness/agents/`, `harness/prompts/` and `harness/claude.yaml`. Jobs run in the image built from `image/Dockerfile` (`git.cbx95.kitesize.fr/ai-bot/harness-runner`).
+
+## Implementing a ticket (Inc 3)
+
+New tickets use `feature@2`. When you move one to **In Progress** (label `status/in-progress`), the `implementer` agent:
+
+1. works on the branch `ai/<number>-<title>`;
+2. edits the code, and the engine runs the checks in `.ai-harness/project.yaml`, giving the agent one retry if a check fails;
+3. commits as `ai-bot`, pushes, opens a pull request that closes the ticket, and moves the ticket to **In Review** with a report comment.
+
+If it needs a decision, it asks in a comment and the ticket gets `ai/needs-input`: reply in a comment and it resumes. To run it again, move the ticket back to Todo and then to In Progress. Tickets pinned to `workflow/feature@1` keep the old rules; relabel one `workflow/feature@2` to use the implementer. Agents never touch `.gitea/`, and only you can push to or merge into `main`.
 
 Run the engine locally with `GITEA_URL`, `GITEA_TOKEN` and `GITEA_REPO=owner/name` set:
 

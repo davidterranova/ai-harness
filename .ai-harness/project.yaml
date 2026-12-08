@@ -2,4 +2,13 @@
 workflows:
   default: feature
   enabled:
-    feature: 1
+    feature: 2   # new tickets; tickets already pinned to feature@1 keep v1 (D10)
+
+# Must pass before an agent's change is pushed. They run in the checkout, in the runner image's
+# Go variant (harness-runner:<tag>-go).
+checks:
+  - test -z "$(gofmt -l .)"
+  - go vet ./...
+  - golangci-lint run ./...
+  - go test ./...
+  - go run ./cmd/harness validate --harness harness --base origin/main

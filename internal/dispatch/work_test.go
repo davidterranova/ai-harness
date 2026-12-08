@@ -1,0 +1,332 @@
+package dispatch
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+	"testing/fstest"
+
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/project"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/tracker"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
+)
+
+type fakeWork struct {
+	changed  [][]string // returned by successive Changed calls; the last one repeats
+	calls    int
+	branch   string
+	resumed  bool
+	commits  []string
+	pushed   []string
+	restored []string
+	discards int
+}
+
+func (f *fakeWork) PrepareBranch(_ context.Context, branch, _ string) (bool, error) {
+	f.branch = branch
+	return f.resumed, nil
+}
+
+func (f *fakeWork) Changed(context.Context) ([]string, error) {
+	i := f.calls
+	if i >= len(f.changed) {
+		i = len(f.changed) - 1
+	}
+	f.calls++
+	if i < 0 {
+		return nil, nil
+	}
+	return f.changed[i], nil
+}
+func (f *fakeWork) Restore(_ context.Context, p []string) error {
+	f.restored = append(f.restored, p...)
+	return nil
+}
+func (f *fakeWork) Discard(context.Context) error { f.discards++; return nil }
+func (f *fakeWork) Commit(_ context.Context, m string) (string, error) {
+	f.commits = append(f.commits, m)
+	return "abc123", nil
+}
+func (f *fakeWork) Push(_ context.Context, b string) error {
+	f.pushed = append(f.pushed, b)
+	return nil
+}
+func (f *fakeWork) Diffstat(context.Context) (string, error) { return " Makefile | 3 +++", nil }
+
+type scriptRunner struct {
+	replies []agent.Result
+	tasks   []string
+}
+
+func (s *scriptRunner) Run(_ context.Context, req agent.Request) (agent.Result, error) {
+	s.tasks = append(s.tasks, req.Task)
+	if len(s.tasks) > len(s.replies) {
+		return agent.Result{}, errors.New("unexpected run")
+	}
+	return s.replies[len(s.tasks)-1], nil
+}
+
+func featureV2(t *testing.T) workflow.Catalog {
+	t.Helper()
+	cat, err := workflow.NewCatalog(workflow.Workflow{
+		Name: "feature", Version: 2, Board: "Feature", ClosedState: "done",
+		States: []workflow.State{
+			{ID: "todo", Label: "status/todo", Column: "Todo"},
+			{ID: "in-progress", Label: "status/in-progress", Column: "In Progress", OnEnter: &workflow.Hook{Agent: "implementer"}},
+			{ID: "in-review", Label: "status/in-review", Column: "In Review"},
+			{ID: "done", Label: "status/done", Column: "Done"},
+		},
+		Transitions: []workflow.Transition{
+			{From: "todo", To: "in-progress", By: []string{"human"}},
+			{From: "in-progress", To: "in-review", By: []string{"agent:implementer", "human"}},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cat
+}
+
+// workSetup is a ticket in In Progress on feature@2, ready for the implementer.
+func workSetup(t *testing.T, runner agent.Runner, work *fakeWork, checks CheckRunner) (*tracker.Memory, *Service) {
+	t.Helper()
+	mem, svc := setup(t, runner)
+	ctx := context.Background()
+	for _, name := range []string{"status/todo", "status/in-progress", "status/in-review", "status/done", "workflow/feature@2"} {
+		if _, err := mem.CreateLabel(ctx, tracker.Label{Name: name, Exclusive: true}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mem.AddIssue(4, true, "workflow/feature@2", "status/in-progress")
+	mem.Permissions = map[string]string{}
+	svc.Repo = "homelab/ai-harness"
+	svc.AllowedUsers = []string{"dev"}
+	cfg, err := agent.Load(fsys(map[string]string{
+		"agents/implementer.yaml": "name: implementer\nprompt: p.md\ntools: { allow: [Read, Edit] }\n",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc.Agents = cfg
+	if checks == nil {
+		checks = func(context.Context, string, string) (string, error) { return "ok", nil }
+	}
+	svc.States = &StateRunner{Catalog: featureV2(t), Project: project.Config{Checks: []string{"go test ./..."}}, Work: work, Checks: checks}
+	return mem, svc
+}
+
+func lastComment(mem *tracker.Memory, n int64) string {
+	c := mem.Comments[n]
+	return c[len(c)-1]
+}
+
+func TestImplementerOpensAPullRequestAndMovesTheTicket(t *testing.T) {
+	ctx := context.Background()
+	runner := &scriptRunner{replies: []agent.Result{{Text: "COMMIT: build: add a Makefile (#4)\n\nAdds fmt, vet, test and validate targets.", Turns: 12}}}
+	work := &fakeWork{changed: [][]string{{"Makefile"}}}
+	mem, svc := workSetup(t, runner, work, nil)
+
+	ran, err := svc.RunState(ctx, 4)
+	if err != nil || !ran {
+		t.Fatalf("RunState = %t, %v", ran, err)
+	}
+	if work.branch != "ai/4-issue-4" || len(work.pushed) != 1 || work.pushed[0] != "ai/4-issue-4" {
+		t.Fatalf("branch %q, pushed %v", work.branch, work.pushed)
+	}
+	if len(work.commits) != 1 || !strings.HasPrefix(work.commits[0], "build: add a Makefile (#4)\n\nAdds fmt") || !strings.Contains(work.commits[0], "Refs #4") {
+		t.Fatalf("commit = %q", work.commits)
+	}
+	if len(mem.Pulls) != 1 || mem.Pulls[0].Base != "main" || !strings.HasPrefix(mem.Pulls[0].Body, "Closes #4") {
+		t.Fatalf("pulls = %+v", mem.Pulls)
+	}
+	is, _ := mem.GetIssue(ctx, 4)
+	if !is.HasLabel("status/in-review") || is.HasLabel("ai/working") {
+		t.Fatalf("labels = %v", is.Labels)
+	}
+	report := lastComment(mem, 4)
+	for _, want := range []string{"✅", mem.Pulls[0].URL, "Adds fmt, vet", "moves to **In Review**", "<!-- ai-harness:run agent=implementer"} {
+		if !strings.Contains(report, want) {
+			t.Errorf("report misses %q:\n%s", want, report)
+		}
+	}
+	if strings.Contains(report, "COMMIT:") {
+		t.Error("the COMMIT line belongs to the commit, not the report")
+	}
+
+	// Another event on the ticket does not run the agent again.
+	if ran, err := svc.RunState(ctx, 4); err != nil || ran {
+		t.Fatalf("second RunState = %t, %v", ran, err)
+	}
+}
+
+func TestQuestionWaitsForAnAllowedAnswer(t *testing.T) {
+	ctx := context.Background()
+	runner := &scriptRunner{replies: []agent.Result{
+		{Text: "I looked at the CI.\n\nNEEDS_INPUT: Should `make lint` install golangci-lint, or expect it on the PATH?"},
+		{Text: "COMMIT: build: add a Makefile (#4)\n\nDone."},
+	}}
+	work := &fakeWork{changed: [][]string{{"Makefile"}}}
+	mem, svc := workSetup(t, runner, work, nil)
+
+	if _, err := svc.RunState(ctx, 4); err != nil {
+		t.Fatal(err)
+	}
+	q := lastComment(mem, 4)
+	if !strings.Contains(q, "Should `make lint` install golangci-lint") || !strings.Contains(q, questionMarker) {
+		t.Fatalf("question comment = %q", q)
+	}
+	if is, _ := mem.GetIssue(ctx, 4); !is.HasLabel("ai/needs-input") || !is.HasLabel("status/in-progress") {
+		t.Fatalf("labels = %v", is.Labels)
+	}
+	if len(work.pushed) != 0 || work.discards != 1 {
+		t.Fatalf("a question must push nothing and drop partial changes: pushed %v, discards %d", work.pushed, work.discards)
+	}
+
+	// Nothing runs until someone allowed answers; a reader's reply does not count.
+	mem.AddComment(4, "visitor", "install it!")
+	if ran, _ := svc.RunState(ctx, 4); ran {
+		t.Fatal("a reader's reply must not resume the agent")
+	}
+	mem.AddComment(4, "dev", "Expect it on the PATH.")
+	if ran, err := svc.RunState(ctx, 4); err != nil || !ran {
+		t.Fatalf("resume = %t, %v", ran, err)
+	}
+	if !strings.Contains(runner.tasks[1], "Answer to your question, from @dev") || !strings.Contains(runner.tasks[1], "Expect it on the PATH.") {
+		t.Fatalf("round 2 task misses the answer:\n%s", runner.tasks[1])
+	}
+	if is, _ := mem.GetIssue(ctx, 4); !is.HasLabel("status/in-review") || is.HasLabel("ai/needs-input") {
+		t.Fatalf("labels after round 2 = %v", is.Labels)
+	}
+}
+
+func TestFailingCheckGetsOneRetry(t *testing.T) {
+	ctx := context.Background()
+	calls := 0
+	checks := func(context.Context, string, string) (string, error) {
+		calls++
+		if calls == 1 {
+			return "--- FAIL: TestX", errors.New("exit status 1")
+		}
+		return "ok", nil
+	}
+	runner := &scriptRunner{replies: []agent.Result{{Text: "first try"}, {Text: "COMMIT: fix: x (#4)\n\nfixed"}}}
+	work := &fakeWork{changed: [][]string{{"x.go"}}}
+	mem, svc := workSetup(t, runner, work, checks)
+	if _, err := svc.RunState(ctx, 4); err != nil {
+		t.Fatal(err)
+	}
+	if len(runner.tasks) != 2 || !strings.Contains(runner.tasks[1], "--- FAIL: TestX") || !strings.Contains(runner.tasks[1], "do not weaken or skip the check") {
+		t.Fatalf("tasks = %q", runner.tasks)
+	}
+	if len(mem.Pulls) != 1 {
+		t.Fatal("the change must be delivered once the checks pass")
+	}
+}
+
+func TestChecksThatKeepFailingStopTheRun(t *testing.T) {
+	ctx := context.Background()
+	checks := func(context.Context, string, string) (string, error) { return "boom", errors.New("exit status 1") }
+	runner := &scriptRunner{replies: []agent.Result{{Text: "a"}, {Text: "b"}}}
+	work := &fakeWork{changed: [][]string{{"x.go"}}}
+	mem, svc := workSetup(t, runner, work, checks)
+	if _, err := svc.RunState(ctx, 4); err != nil {
+		t.Fatal(err)
+	}
+	if len(work.pushed) != 0 || len(mem.Pulls) != 0 || work.discards != 1 {
+		t.Fatalf("nothing may be pushed: pushed %v, pulls %d, discards %d", work.pushed, len(mem.Pulls), work.discards)
+	}
+	if c := lastComment(mem, 4); !strings.Contains(c, "still fails after 2 attempts") || !strings.Contains(c, "[Run log]") {
+		t.Fatalf("failure report = %q", c)
+	}
+	if is, _ := mem.GetIssue(ctx, 4); !is.HasLabel("ai/failed") || !is.HasLabel("status/in-progress") {
+		t.Fatalf("labels = %v", is.Labels)
+	}
+}
+
+func TestProtectedPathsAreRevertedAndReported(t *testing.T) {
+	ctx := context.Background()
+	runner := &scriptRunner{replies: []agent.Result{{Text: "COMMIT: build: x (#4)\n\ny"}}}
+	work := &fakeWork{changed: [][]string{{".gitea/workflows/ci.yaml", "Makefile"}, {"Makefile"}}}
+	mem, svc := workSetup(t, runner, work, nil)
+	if _, err := svc.RunState(ctx, 4); err != nil {
+		t.Fatal(err)
+	}
+	if len(work.restored) != 1 || work.restored[0] != ".gitea/workflows/ci.yaml" {
+		t.Fatalf("restored = %v", work.restored)
+	}
+	if c := lastComment(mem, 4); !strings.Contains(c, "agents may not change CI workflows") {
+		t.Fatalf("report = %q", c)
+	}
+}
+
+func TestNoChangeIsAFailure(t *testing.T) {
+	runner := &scriptRunner{replies: []agent.Result{{Text: "Nothing to do."}}}
+	work := &fakeWork{changed: [][]string{{}}}
+	mem, svc := workSetup(t, runner, work, nil)
+	if _, err := svc.RunState(context.Background(), 4); err != nil {
+		t.Fatal(err)
+	}
+	if c := lastComment(mem, 4); !strings.Contains(c, "without changing any file") {
+		t.Fatalf("report = %q", c)
+	}
+}
+
+func TestStatesWithoutAnAgentDoNothing(t *testing.T) {
+	ctx := context.Background()
+	runner := &scriptRunner{}
+	mem, svc := workSetup(t, runner, &fakeWork{}, nil)
+	labels, _ := mem.ListLabels(ctx)
+	for _, l := range labels {
+		if l.Name == "status/todo" {
+			_ = mem.AddIssueLabels(ctx, 4, []int64{l.ID})
+		}
+	}
+	if ran, err := svc.RunState(ctx, 4); err != nil || ran || len(runner.tasks) != 0 {
+		t.Fatalf("RunState in Todo = %t, %v", ran, err)
+	}
+}
+
+func TestReenteringTheStateStartsANewRun(t *testing.T) {
+	ctx := context.Background()
+	runner := &scriptRunner{replies: []agent.Result{{Text: "COMMIT: a (#4)\n\nfirst"}, {Text: "COMMIT: b (#4)\n\nsecond"}}}
+	work := &fakeWork{changed: [][]string{{"Makefile"}}}
+	mem, svc := workSetup(t, runner, work, nil)
+	if _, err := svc.RunState(ctx, 4); err != nil { // → In Review
+		t.Fatal(err)
+	}
+	labels, _ := mem.ListLabels(ctx)
+	for _, l := range labels {
+		if l.Name == "status/in-progress" { // a human sends it back
+			_ = mem.AddIssueLabels(ctx, 4, []int64{l.ID})
+		}
+	}
+	if ran, err := svc.RunState(ctx, 4); err != nil || !ran || len(runner.tasks) != 2 {
+		t.Fatalf("re-entry run = %t, %v, tasks %d", ran, err, len(runner.tasks))
+	}
+}
+
+func TestBranchName(t *testing.T) {
+	for title, want := range map[string]string{
+		"Create a Makefile to track common target":             "ai/4-create-a-makefile-to-track-common-target",
+		"Fix: the `board-sync` job fails on PRs!!":             "ai/4-fix-the-board-sync-job-fails-on-prs",
+		"A very long title that keeps going on and on and on.": "ai/4-a-very-long-title-that-keeps-going-on",
+		"   ": "ai/4",
+	} {
+		if got := BranchName(4, title); got != want {
+			t.Errorf("BranchName(%q) = %q, want %q", title, got, want)
+		}
+	}
+}
+
+func fsys(extra map[string]string) fstest.MapFS {
+	m := fstest.MapFS{
+		"claude.yaml": {Data: []byte("auth: { mode: oauth_token, secret: TOKEN }\nmodels: { default: claude-sonnet-5-5 }\ndefaults: { model: default, max_turns: 5, timeout: 1m }\n")},
+		"p.md":        {Data: []byte("prompt")},
+	}
+	for k, v := range extra {
+		m[k] = &fstest.MapFile{Data: []byte(v)}
+	}
+	return m
+}

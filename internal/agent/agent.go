@@ -51,6 +51,29 @@ type Agent struct {
 type Config struct {
 	Claude Claude
 	agents map[string]Agent
+	fsys   fs.FS
+}
+
+// WithOverrides returns an agent with a workflow state's prompt file and model in place of its own
+// (an on_enter hook). Empty values keep the agent's.
+func (c Config) WithOverrides(name, promptFile, model string) (Agent, error) {
+	a, err := c.Agent(name)
+	if err != nil {
+		return Agent{}, err
+	}
+	if promptFile != "" {
+		raw, err := fs.ReadFile(c.fsys, promptFile)
+		if err != nil {
+			return Agent{}, fmt.Errorf("agent %s: prompt override: %w", name, err)
+		}
+		a.Prompt = string(raw)
+	}
+	if model != "" {
+		if a.Model, err = resolveModel(model, c.Claude.Models); err != nil {
+			return Agent{}, fmt.Errorf("agent %s: model override: %w", name, err)
+		}
+	}
+	return a, nil
 }
 
 // Agent returns an agent definition by name.
@@ -123,7 +146,7 @@ func Load(fsys fs.FS) (Config, error) {
 		return Config{}, fmt.Errorf("claude.yaml: %w", err)
 	}
 
-	cfg := Config{Claude: claude, agents: map[string]Agent{}}
+	cfg := Config{Claude: claude, agents: map[string]Agent{}, fsys: fsys}
 	files, err := fs.Glob(fsys, "agents/*.yaml")
 	if err != nil {
 		return Config{}, err

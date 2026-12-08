@@ -135,24 +135,24 @@ func (s *Service) ensureBoard(ctx context.Context, snap *snapshot, spec BoardSpe
 	return b, nil
 }
 
-// SyncIssue brings one issue in line with its workflow and moves its card. When notify is set, the
-// reasons for skipping an issue are explained in a comment; otherwise a comment is posted only when
-// something was changed.
-func (s *Service) SyncIssue(ctx context.Context, number int64, notify bool) (Result, error) {
+// SyncIssue brings one issue in line with its workflow and moves its card. actor is who made the
+// change that triggered the sync (see Decide). When notify is set, the reasons for skipping an issue
+// are explained in a comment; otherwise a comment is posted only when something was changed.
+func (s *Service) SyncIssue(ctx context.Context, number int64, actor string, notify bool) (Result, error) {
 	is, err := s.t.GetIssue(ctx, number)
 	if err != nil {
 		return Result{}, fmt.Errorf("get issue %d: %w", number, err)
 	}
-	return s.syncIssue(ctx, is, notify)
+	return s.syncIssue(ctx, is, actor, notify)
 }
 
-func (s *Service) syncIssue(ctx context.Context, is tracker.Issue, notify bool) (Result, error) {
+func (s *Service) syncIssue(ctx context.Context, is tracker.Issue, actor string, notify bool) (Result, error) {
 	res := Result{Number: is.Number}
 	snap, err := s.snapshot(ctx)
 	if err != nil {
 		return res, err
 	}
-	d := Decide(is, snap.locate(is.ID), s.cat, s.proj)
+	d := Decide(is, snap.locate(is.ID), actor, s.cat, s.proj)
 	if d.Skip {
 		res.Skipped = true
 		if notify && len(d.Notes) > 0 {
@@ -265,7 +265,7 @@ func (s *Service) Reconcile(ctx context.Context, closedSince time.Time) (synced,
 		return 0, 0, fmt.Errorf("list closed issues: %w", err)
 	}
 	for _, is := range append(open, closed...) {
-		res, err := s.syncIssue(ctx, is, false)
+		res, err := s.syncIssue(ctx, is, "", false)
 		if err != nil {
 			failed++
 			s.log.Error("sync failed", "issue", is.Number, "error", err)

@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -29,6 +30,7 @@ import (
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/boardsync"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/dispatch"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/gitops"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/project"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/tracker/gitea"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
@@ -62,6 +64,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 	fs.StringVar(&opt.projectFile, "project", ".ai-harness/project.yaml", "project config file")
 	base := fs.String("base", "", "validate: git revision whose workflow files must be unchanged (D10)")
 	issue := fs.Int64("issue", 0, "sync-issue, dispatch: issue number")
+	sender := fs.String("sender", "", "sync-issue: login of the user whose change triggered the sync; changes by the harness account itself are not checked against the workflow's transitions")
 	closedSince := fs.Duration("closed-since", 24*time.Hour, "reconcile: also sync issues closed within this duration")
 	if err := fs.Parse(rest); err != nil {
 		return err
@@ -80,6 +83,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 		agents, err := agent.Load(os.DirFS(opt.harnessDir))
 		if err != nil {
 			return fmt.Errorf("agents: %w", err)
+		}
+		if err := checkAgentsExist(cat, agents); err != nil {
+			return err
 		}
 		if *base != "" {
 			if err := checkImmutable(ctx, *base, filepath.Join(opt.harnessDir, "workflows")); err != nil {
@@ -108,7 +114,17 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 		if *issue <= 0 {
 			return errors.New("sync-issue: --issue is required")
 		}
-		res, err := svc.SyncIssue(ctx, *issue, true)
+		actor := ""
+		if *sender != "" {
+			bot, err := client.Whoami(ctx)
+			if err != nil {
+				return err
+			}
+			if !strings.EqualFold(*sender, bot) {
+				actor = workflow.ActorHuman
+			}
+		}
+		res, err := svc.SyncIssue(ctx, *issue, actor, true)
 		if err != nil {
 			return err
 		}
@@ -167,12 +183,64 @@ func runDispatch(ctx context.Context, opt options, issue int64, stdout io.Writer
 		AllowedUsers: strings.FieldsFunc(getenv("HARNESS_ALLOWED_USERS"), func(r rune) bool { return r == ',' || r == ' ' }),
 		RunURL:       strings.TrimRight(getenv("GITEA_URL"), "/") + "/" + getenv("GITEA_REPO") + "/actions/runs/" + getenv("GITHUB_RUN_ID"),
 	}
+	if _, statErr := os.Stat(opt.projectFile); statErr == nil {
+		cat, proj, err := loadConfig(opt)
+		if err != nil {
+			return err
+		}
+		d.States = &dispatch.StateRunner{
+			Catalog: cat, Project: proj, Checks: runCheck,
+			Work: gitops.Repo{
+				Dir: dir, User: bot, Token: getenv("GITEA_TOKEN"),
+				AuthorName: bot, AuthorEmail: bot + "@noreply." + hostOf(getenv("GITEA_URL")),
+			},
+		}
+	}
 	n, err := d.HandleIssue(ctx, issue)
 	if err != nil {
 		return err
 	}
-	_, err = fmt.Fprintf(stdout, "#%d: answered %d command(s)\n", issue, n)
+	ran, err := d.RunState(ctx, issue)
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(stdout, "#%d: answered %d command(s), state agent ran: %t\n", issue, n, ran)
 	return err
+}
+
+// checkTimeout bounds one project check.
+const checkTimeout = 15 * time.Minute
+
+// runCheck runs a project check with sh. The agent wrote the code it runs, so it gets no Gitea token.
+func runCheck(ctx context.Context, dir, command string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, checkTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "sh", "-c", command)
+	cmd.Dir = dir
+	cmd.Env = envWithout(os.Environ(), "GITEA_TOKEN")
+	out, err := cmd.CombinedOutput()
+	return string(out), err
+}
+
+func hostOf(serverURL string) string {
+	u, err := url.Parse(serverURL)
+	if err != nil || u.Host == "" {
+		return "localhost"
+	}
+	return u.Hostname()
+}
+
+// checkAgentsExist makes sure every agent a workflow state starts is defined.
+func checkAgentsExist(cat workflow.Catalog, agents agent.Config) error {
+	var errs []error
+	for _, w := range cat.All() {
+		for _, name := range w.Agents() {
+			if _, err := agents.Agent(name); err != nil {
+				errs = append(errs, fmt.Errorf("workflow %s: %w", w.Ref(), err))
+			}
+		}
+	}
+	return errors.Join(errs...)
 }
 
 func envWithout(env []string, names ...string) []string {
