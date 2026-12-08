@@ -4,7 +4,9 @@ AI agents that work tickets on Gitea. Each repository keeps its issues and its k
 
 Workflows, agents and Claude access are defined in YAML in this repository. Other repositories are onboarded with one command and one pull request.
 
-**Status:** Inc 4 of the plan. Status labels drive the kanban board, `/ai ask` answers questions, the implementer opens a pull request for a ticket in In Progress, and the reviewer reviews it in In Review.
+**Status:** Inc 5 of the plan. Status labels drive the kanban board, `/ai ask` answers questions, the implementer opens a pull request for a ticket in In Progress, the reviewer reviews it in In Review, and `harness onboard` brings in other repositories.
+
+**Start here:** [docs/usage.md](docs/usage.md), which covers how to work with the harness and every command. To add a repository, see [docs/onboarding.md](docs/onboarding.md).
 
 - The plan, with its decisions, contract and increments: [docs/plans/gitea-harness.md](docs/plans/gitea-harness.md)
 - The earlier design specs (Draft v2) and pilot records are kept under the git tags `archive/specs-draft-v2` and `archive/ft-001-inc-02`. They are a source of ideas, not requirements.

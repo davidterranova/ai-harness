@@ -158,7 +158,7 @@ func (s *Service) RunState(ctx context.Context, number int64) (bool, error) {
 	if err != nil || round == 0 {
 		return false, err
 	}
-	a, err := s.Agents.WithOverrides(hook.Agent, hook.Prompt, hook.Model)
+	a, err := s.agentFor(hook)
 	if err != nil {
 		return false, err
 	}
@@ -177,6 +177,29 @@ func (s *Service) RunState(ctx context.Context, number int64) (bool, error) {
 		return true, s.T.EditComment(ctx, claim.ID, body+"\n\n"+r.tag)
 	}
 	return true, nil
+}
+
+// agentFor resolves a state's agent: its definition, then the repository's settings, then the
+// state's own prompt and model overrides, which win.
+func (s *Service) agentFor(hook *workflow.Hook) (agent.Agent, error) {
+	a, err := s.Agents.WithOverrides(hook.Agent, hook.Prompt, "")
+	if err != nil {
+		return agent.Agent{}, err
+	}
+	model := hook.Model
+	if set, ok := s.States.Project.Agents[hook.Agent]; ok {
+		a.Allow = append(append([]string(nil), a.Allow...), set.Allow...)
+		a.Deny = append(append([]string(nil), a.Deny...), set.Deny...)
+		if model == "" {
+			model = set.Model
+		}
+	}
+	if model != "" {
+		if a.Model, err = s.Agents.ResolveModel(model); err != nil {
+			return agent.Agent{}, fmt.Errorf("agent %s: %w", hook.Agent, err)
+		}
+	}
+	return a, nil
 }
 
 func (s *Service) currentState(is tracker.Issue) (workflow.Workflow, workflow.State, bool) {

@@ -5,7 +5,9 @@
 //	harness sync-board                    create the boards and their columns
 //	harness sync-issue --issue <n>        bring one issue in line and move its card
 //	harness reconcile [--closed-since 24h] labels, boards and every recent issue
-//	harness dispatch --issue <n>          answer the pending /ai commands of an issue
+//	harness dispatch --issue <n>          answer /ai commands and run the agent a ticket's state needs
+//	harness onboard [flags] <owner/repo>  prepare a repository for the harness (operator's token)
+//	harness version
 //
 // Commands that talk to Gitea read GITEA_URL, GITEA_TOKEN and GITEA_REPO (owner/name). The harness
 // directory (workflows, agents, prompts, claude.yaml) is --harness, or $HARNESS_HOME, or ./harness.
@@ -51,17 +53,20 @@ type options struct {
 
 func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv func(string) string) error {
 	if len(args) == 0 {
-		return errors.New("usage: harness <validate|sync-labels|sync-board|sync-issue|reconcile|dispatch> [flags]")
+		return errors.New("usage: harness <validate|sync-labels|sync-board|sync-issue|reconcile|dispatch|onboard|version> [flags]")
 	}
 	cmd, rest := args[0], args[1:]
+	switch cmd {
+	case "version":
+		_, err := fmt.Fprintln(stdout, Version)
+		return err
+	case "onboard":
+		return runOnboard(ctx, rest, stdout, stderr, getenv)
+	}
 	fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	var opt options
-	defaultHarness := getenv("HARNESS_HOME")
-	if defaultHarness == "" {
-		defaultHarness = "harness"
-	}
-	fs.StringVar(&opt.harnessDir, "harness", defaultHarness, "harness directory: workflows/, agents/, prompts/, claude.yaml")
+	fs.StringVar(&opt.harnessDir, "harness", defaultHarnessDir(getenv), "harness directory: workflows/, agents/, prompts/, claude.yaml")
 	fs.StringVar(&opt.projectFile, "project", ".ai-harness/project.yaml", "project config file")
 	base := fs.String("base", "", "validate: git revision whose workflow files must be unchanged (D10)")
 	issue := fs.Int64("issue", 0, "sync-issue, dispatch: issue number")
@@ -87,6 +92,11 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 		}
 		if err := checkAgentsExist(cat, agents); err != nil {
 			return err
+		}
+		for name := range proj.Agents {
+			if _, err := agents.Agent(name); err != nil {
+				return fmt.Errorf("%s: agents: %w", opt.projectFile, err)
+			}
 		}
 		if *base != "" {
 			if err := checkImmutable(ctx, *base, filepath.Join(opt.harnessDir, "workflows")); err != nil {

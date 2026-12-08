@@ -1,0 +1,234 @@
+package onboard
+
+import (
+	"context"
+	"strings"
+	"testing"
+
+	"gopkg.in/yaml.v3"
+
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/project"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/tracker"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
+)
+
+type fakeForge struct {
+	*tracker.Memory
+	info        RepoInfo
+	perms       map[string]string
+	repoSecrets []string
+	orgSecrets  []string
+	vars        map[string]string
+	protected   map[string][]string
+	files       map[string]string // on the default branch
+	commits     []map[string]string
+}
+
+var _ Forge = (*fakeForge)(nil)
+
+func newFake(org bool) *fakeForge {
+	return &fakeForge{
+		Memory:    tracker.NewMemory(),
+		info:      RepoInfo{FullName: "homelab/cqrs", Owner: "homelab", OwnerIsOrg: org, DefaultBranch: "main", Private: true},
+		perms:     map[string]string{},
+		vars:      map[string]string{},
+		protected: map[string][]string{},
+		files:     map[string]string{"go.mod": "module x\n"},
+	}
+}
+
+func (f *fakeForge) RepoInfo(context.Context) (RepoInfo, error) { return f.info, nil }
+func (f *fakeForge) CollaboratorPermission(_ context.Context, u string) (string, error) {
+	if p, ok := f.perms[u]; ok {
+		return p, nil
+	}
+	return tracker.PermissionNone, nil
+}
+func (f *fakeForge) AddCollaborator(_ context.Context, u, p string) error { f.perms[u] = p; return nil }
+func (f *fakeForge) SecretNames(_ context.Context, org bool) ([]string, error) {
+	if org {
+		return f.orgSecrets, nil
+	}
+	return f.repoSecrets, nil
+}
+func (f *fakeForge) Variables(_ context.Context, org bool) (map[string]string, error) {
+	if org {
+		return map[string]string{}, nil
+	}
+	out := map[string]string{}
+	for k, v := range f.vars {
+		out[k] = v
+	}
+	return out, nil
+}
+func (f *fakeForge) SetVariable(_ context.Context, n, v string, _ bool) error {
+	f.vars[n] = v
+	return nil
+}
+func (f *fakeForge) BranchProtected(_ context.Context, b string) (bool, error) {
+	_, ok := f.protected[b]
+	return ok, nil
+}
+func (f *fakeForge) ProtectBranch(_ context.Context, b string, users []string) error {
+	f.protected[b] = users
+	return nil
+}
+func (f *fakeForge) FileContent(_ context.Context, _, path string) (string, string, error) {
+	if c, ok := f.files[path]; ok {
+		return c, "sha", nil
+	}
+	return "", "", tracker.ErrNotFound
+}
+func (f *fakeForge) CommitFiles(_ context.Context, _, _, _ string, files map[string]string) (bool, error) {
+	f.commits = append(f.commits, files)
+	return true, nil
+}
+
+func catalog(t *testing.T) workflow.Catalog {
+	t.Helper()
+	mk := func(v int) workflow.Workflow {
+		return workflow.Workflow{Name: "feature", Version: v, Board: "Feature", ClosedState: "done",
+			States: []workflow.State{{ID: "todo", Label: "status/todo", Column: "Todo"}, {ID: "done", Label: "status/done", Column: "Done"}}}
+	}
+	cat, err := workflow.NewCatalog(mk(1), mk(3), mk(2))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cat
+}
+
+func opts() Options {
+	return Options{Bot: "ai-bot", Workflows: []string{"feature"}, ImageTag: "v0.5.0", Toolchain: "go",
+		Checks: []string{`test -z "$(gofmt -l .)"`, "go test -tags=unit ./..."}}
+}
+
+func statusOf(rep Report, name string) string {
+	for _, s := range rep.Steps {
+		if s.Name == name {
+			return s.Status
+		}
+	}
+	return "missing"
+}
+
+func TestFirstOnboardingThenNothingToDo(t *testing.T) {
+	ctx := context.Background()
+	f := newFake(true)
+	f.orgSecrets = []string{"CLAUDE_CODE_OAUTH_TOKEN"}
+	rep, err := Run(ctx, f, catalog(t), opts(), "davidterranova")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.perms["ai-bot"] != "write" || f.vars["HARNESS_BOT_LOGIN"] != "ai-bot" || f.vars["HARNESS_ALLOWED_USERS"] != "davidterranova" {
+		t.Fatalf("perms %v, vars %v", f.perms, f.vars)
+	}
+	if users := f.protected["main"]; len(users) != 1 || users[0] != "davidterranova" {
+		t.Fatalf("an organisation's repo is protected for the operator: %v", f.protected)
+	}
+	if statusOf(rep, "secret AI_BOT_TOKEN") != "todo" || statusOf(rep, "secret CLAUDE_CODE_OAUTH_TOKEN") != "ok" || !rep.Pending() {
+		t.Fatalf("steps = %+v", rep.Steps)
+	}
+	if len(f.Pulls) != 1 || f.Pulls[0].Head != OnboardingBranch || rep.PullURL == "" {
+		t.Fatalf("pulls = %+v", f.Pulls)
+	}
+	files := f.commits[0]
+	for _, p := range []string{".gitea/workflows/harness.yaml", ".gitea/workflows/agents.yaml", ".ai-harness/project.yaml", ".gitea/ISSUE_TEMPLATE/feature.md"} {
+		if files[p] == "" {
+			t.Errorf("missing %s", p)
+		}
+	}
+	if !strings.Contains(files[".gitea/workflows/agents.yaml"], Image+":v0.5.0-go") || !strings.Contains(files[".gitea/workflows/harness.yaml"], Image+":v0.5.0\n") {
+		t.Error("the agents use the Go variant and board sync the base image, both pinned to v0.5.0")
+	}
+	labels, _ := f.ListLabels(ctx)
+	boards, _ := f.ListBoards(ctx)
+	if len(labels) == 0 || len(boards) != 1 || boards[0].Title != "Feature" {
+		t.Fatalf("labels %d, boards %+v", len(labels), boards)
+	}
+	if !strings.Contains(rep.Registry, "repository: homelab/cqrs") || !strings.Contains(rep.Registry, "feature: 3") {
+		t.Fatalf("registry = %s", rep.Registry)
+	}
+
+	// The operator adds the missing secret and runs it again: everything is in place.
+	f.orgSecrets = append(f.orgSecrets, "AI_BOT_TOKEN")
+	rep, err = Run(ctx, f, catalog(t), opts(), "davidterranova")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range rep.Steps {
+		if s.Status != "ok" && s.Name != "labels and boards" {
+			t.Errorf("second run changed %s: %s %s", s.Name, s.Status, s.Detail)
+		}
+	}
+	if rep.Pending() || len(f.Pulls) != 1 || len(f.commits) != 1 {
+		t.Fatalf("pending %t, pulls %d, commits %d", rep.Pending(), len(f.Pulls), len(f.commits))
+	}
+}
+
+func TestUserRepositoryIsProtectedForItsOwner(t *testing.T) {
+	f := newFake(false)
+	f.info.Owner, f.info.FullName = "alice", "alice/tool"
+	if _, err := Run(context.Background(), f, catalog(t), opts(), "davidterranova"); err != nil {
+		t.Fatal(err)
+	}
+	if users := f.protected["main"]; len(users) != 1 || users[0] != "alice" {
+		t.Fatalf("protected for %v", users)
+	}
+}
+
+func TestDryRunChangesNothing(t *testing.T) {
+	f := newFake(true)
+	o := opts()
+	o.DryRun = true
+	rep, err := Run(context.Background(), f, catalog(t), o, "davidterranova")
+	if err != nil {
+		t.Fatal(err)
+	}
+	labels, _ := f.ListLabels(context.Background())
+	if len(f.perms) != 0 || len(f.vars) != 0 || len(f.protected) != 0 || len(f.commits) != 0 || len(f.Pulls) != 0 || len(labels) != 0 {
+		t.Fatalf("dry run changed something: %+v", f)
+	}
+	if statusOf(rep, "onboarding pull request") != "dry-run" {
+		t.Fatalf("steps = %+v", rep.Steps)
+	}
+}
+
+func TestRenderedFilesAreValid(t *testing.T) {
+	cat := catalog(t)
+	o := opts()
+	proj, err := projectConfig(cat, o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files, err := Render(cat, proj, o, "trunk")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for path, content := range files {
+		if strings.HasSuffix(path, ".yaml") {
+			var v map[string]any
+			if err := yaml.Unmarshal([]byte(content), &v); err != nil {
+				t.Errorf("%s is not valid YAML: %v\n%s", path, err, content)
+			}
+		}
+	}
+	got, err := project.Decode([]byte(files[".ai-harness/project.yaml"]))
+	if err != nil || got.Enabled["feature"] != 3 || len(got.Checks) != 2 || got.Checks[0] != `test -z "$(gofmt -l .)"` {
+		t.Fatalf("project.yaml decodes to %+v, %v", got, err)
+	}
+	h := files[".gitea/workflows/harness.yaml"]
+	if !strings.Contains(h, "branches: [trunk]") || !strings.Contains(h, "${{ secrets.AI_BOT_TOKEN }}") {
+		t.Fatalf("harness.yaml:\n%s", h)
+	}
+	if tmpl := files[".gitea/ISSUE_TEMPLATE/feature.md"]; !strings.Contains(tmpl, "  - workflow/feature\n") || !strings.Contains(tmpl, "starts in Todo on the Feature board") {
+		t.Fatalf("issue template:\n%s", tmpl)
+	}
+}
+
+func TestUnknownWorkflowIsRejected(t *testing.T) {
+	o := opts()
+	o.Workflows = []string{"bug"}
+	if _, err := Run(context.Background(), newFake(true), catalog(t), o, "x"); err == nil || !strings.Contains(err.Error(), `"bug" is not in the catalog`) {
+		t.Fatalf("err = %v", err)
+	}
+}

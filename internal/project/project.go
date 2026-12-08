@@ -20,6 +20,16 @@ type Config struct {
 	Enabled map[string]int
 	// Checks are the shell commands that must pass before an agent's change is pushed.
 	Checks []string
+	// Agents adjusts agents for this repository; a workflow state's own override still wins.
+	Agents map[string]AgentSettings
+}
+
+// AgentSettings are a repository's adjustments to one agent.
+type AgentSettings struct {
+	// Model replaces the agent's model: an alias from claude.yaml or a model id.
+	Model string
+	// Allow and Deny are added to the agent's tool rules.
+	Allow, Deny []string
 }
 
 // Pin returns the reference a new ticket of the named workflow is pinned to.
@@ -61,7 +71,16 @@ type fileModel struct {
 		Default string         `yaml:"default"`
 		Enabled map[string]int `yaml:"enabled"`
 	} `yaml:"workflows"`
-	Checks []string `yaml:"checks"`
+	Checks []string                     `yaml:"checks"`
+	Agents map[string]agentSettingsFile `yaml:"agents"`
+}
+
+type agentSettingsFile struct {
+	Model string `yaml:"model"`
+	Tools struct {
+		Allow []string `yaml:"allow"`
+		Deny  []string `yaml:"deny"`
+	} `yaml:"tools"`
 }
 
 // Decode parses project.yaml. Unknown fields are rejected.
@@ -72,5 +91,12 @@ func Decode(raw []byte) (Config, error) {
 	if err := dec.Decode(&m); err != nil {
 		return Config{}, fmt.Errorf("decode project config: %w", err)
 	}
-	return Config{DefaultWorkflow: m.Workflows.Default, Enabled: m.Workflows.Enabled, Checks: m.Checks}, nil
+	cfg := Config{DefaultWorkflow: m.Workflows.Default, Enabled: m.Workflows.Enabled, Checks: m.Checks}
+	for name, a := range m.Agents {
+		if cfg.Agents == nil {
+			cfg.Agents = map[string]AgentSettings{}
+		}
+		cfg.Agents[name] = AgentSettings{Model: a.Model, Allow: a.Tools.Allow, Deny: a.Tools.Deny}
+	}
+	return cfg, nil
 }
