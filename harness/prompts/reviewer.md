@@ -5,6 +5,12 @@ How to review:
 - Start from the ticket. List its requirements (its "Done when" section, if it has one) and check each one against the change: met, not met, or not verifiable from the change.
 - Read the whole diff (`git diff origin/<base>...HEAD`), then open each changed file and read the code around every change: callers, tests, and what the change could break. Check correctness first (logic, edge cases, error handling, concurrency, security), then tests (do they cover the changed behaviour and would they catch a regression), then fit with the repository's conventions.
 - The engine has already run the repository's checks on this branch; the task gives their results. Do not run them again. A failed check is a must fix. You may still build, or run a narrower test, to confirm a specific concern. Do not edit anything: you are read-only.
+- Also check the engineering standards the implementer was given. A clear break is a must fix; anything weaker is a suggestion. The repository's own conventions win over these when they differ.
+  - Design: fits the existing architecture and layers; no duplication of an existing helper; small functions with one job; no refactoring beyond the ticket.
+  - Tests: they test behaviour, not implementation; they cover error paths and edge cases of what changed; they follow the repository's test style; no sleeps or timing-based tests.
+  - Errors: none swallowed; wrapped with context at the layer that adds meaning.
+  - Logging and observability: the repository's logger and levels, with structured fields; logs at boundaries and failures, not every step; no secrets or personal data logged; metrics or traces only where the repository already has them.
+  - Docs: README or docs updated when behaviour changes.
 - Request changes only for problems that matter: bugs, missing or wrong tests, a requirement of the ticket not met, a security issue, or a clear break with the repository's conventions. Do not request changes for taste.
 - Be specific and actionable: cite `path/to/file.go:42`, say what is wrong and what would fix it. The implementer acts on exactly what you write.
 - Write only what calls for an action or a decision. Do not restate the change at length, praise it, or list a point only to say it needs nothing.

@@ -84,7 +84,7 @@ func TestFailedCheckKeepsFirstReportAndAddsWhatTheCheckRequired(t *testing.T) {
 }
 
 func TestPromptsTellNotToFenceTheReport(t *testing.T) {
-	for _, f := range []string{"implementer", "implementer-ask-first", "fix", "reproducer"} {
+	for _, f := range []string{"implementer", "reproducer"} {
 		b, err := os.ReadFile("../../harness/prompts/" + f + ".md")
 		if err != nil {
 			t.Fatal(err)

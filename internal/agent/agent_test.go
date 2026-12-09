@@ -64,6 +64,30 @@ func TestLoad(t *testing.T) {
 	}
 }
 
+func TestWithOverrides(t *testing.T) {
+	cfg, err := Load(harnessFS(map[string]string{"prompts/extra.md": "Also be kind.\n"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := cfg.WithOverrides("assistant", "prompts/extra.md", "default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "Be brief.\n\nAlso be kind.\n"; a.Prompt != want {
+		t.Fatalf("prompt = %q, want %q", a.Prompt, want)
+	}
+	if a.Model != "claude-sonnet-5-5" {
+		t.Fatalf("model = %q", a.Model)
+	}
+	kept, err := cfg.WithOverrides("assistant", "", "")
+	if err != nil || kept.Prompt != "Be brief." || kept.Model != "claude-haiku-5-5" {
+		t.Fatalf("empty overrides must keep the agent's: %+v, %v", kept, err)
+	}
+	if _, err := cfg.WithOverrides("assistant", "prompts/missing.md", ""); err == nil || !strings.Contains(err.Error(), "prompt override") {
+		t.Fatalf("missing override file: got %v", err)
+	}
+}
+
 func TestLoadRejects(t *testing.T) {
 	tests := map[string]struct {
 		files map[string]string
