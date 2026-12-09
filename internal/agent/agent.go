@@ -52,6 +52,9 @@ type Agent struct {
 	CanOpenPR bool
 	// CanReview: the engine posts the agent's verdict as a review of the ticket's pull request.
 	CanReview bool
+	// CanReproduce: the agent writes a test that fails because of the bug; the engine runs it,
+	// requires it to fail, then commits and pushes the branch without opening a pull request.
+	CanReproduce bool
 }
 
 // Config is the loaded harness/ directory: Claude settings and every agent.
@@ -130,9 +133,10 @@ type agentFile struct {
 		Deny  []string `yaml:"deny"`
 	} `yaml:"tools"`
 	Can struct {
-		Comment bool `yaml:"comment"`
-		OpenPR  bool `yaml:"open_pr"`
-		Review  bool `yaml:"review"`
+		Comment   bool `yaml:"comment"`
+		OpenPR    bool `yaml:"open_pr"`
+		Review    bool `yaml:"review"`
+		Reproduce bool `yaml:"reproduce"`
 	} `yaml:"can"`
 }
 
@@ -236,10 +240,10 @@ func loadAgent(fsys fs.FS, file string, claude Claude) (Agent, error) {
 		Name: af.Name, Description: af.Description, Prompt: string(prompt),
 		Model: claude.Model, MaxTurns: claude.MaxTurns, Timeout: claude.Timeout,
 		Allow: af.Tools.Allow, Deny: af.Tools.Deny, CanComment: af.Can.Comment,
-		CanOpenPR: af.Can.OpenPR, CanReview: af.Can.Review,
+		CanOpenPR: af.Can.OpenPR, CanReview: af.Can.Review, CanReproduce: af.Can.Reproduce,
 	}
-	if a.CanOpenPR && a.CanReview {
-		return Agent{}, errors.New("can: an agent either opens pull requests or reviews them, not both")
+	if n := countTrue(a.CanOpenPR, a.CanReview, a.CanReproduce); n > 1 {
+		return Agent{}, errors.New("can: an agent does one of open_pr, review and reproduce, not several")
 	}
 	if af.Model != "" {
 		if a.Model, err = resolveModel(af.Model, claude.Models); err != nil {
@@ -283,4 +287,14 @@ type Result struct {
 // Runner runs an agent.
 type Runner interface {
 	Run(ctx context.Context, req Request) (Result, error)
+}
+
+func countTrue(bs ...bool) int {
+	n := 0
+	for _, b := range bs {
+		if b {
+			n++
+		}
+	}
+	return n
 }

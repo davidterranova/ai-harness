@@ -280,8 +280,8 @@ func checkAgentsExist(cat workflow.Catalog, agents agent.Config) error {
 				errs = append(errs, fmt.Errorf("workflow %s: %w", w.Ref(), err))
 				continue
 			}
-			if !a.CanOpenPR && !a.CanReview {
-				errs = append(errs, fmt.Errorf("workflow %s: agent %s runs on a state but has neither can.open_pr nor can.review", w.Ref(), name))
+			if !a.CanOpenPR && !a.CanReview && !a.CanReproduce {
+				errs = append(errs, fmt.Errorf("workflow %s: agent %s runs on a state but has none of can.open_pr, can.review and can.reproduce", w.Ref(), name))
 			}
 		}
 	}

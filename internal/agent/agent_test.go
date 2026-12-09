@@ -75,6 +75,7 @@ func TestLoadRejects(t *testing.T) {
 		"no allowed tools":       {map[string]string{"agents/assistant.yaml": strings.Replace(assistantYAML, `allow: [Read, "Bash(git log:*)"]`, "allow: []", 1)}, "tools.allow"},
 		"bad auth mode":          {map[string]string{"claude.yaml": strings.Replace(claudeYAML, "oauth_token", "password", 1)}, "auth.mode"},
 		"unknown field":          {map[string]string{"agents/assistant.yaml": assistantYAML + "temperature: 1\n"}, "temperature"},
+		"two kinds of work":      {map[string]string{"agents/assistant.yaml": strings.Replace(assistantYAML, "can: { comment: true }", "can: { open_pr: true, reproduce: true }", 1)}, "not several"},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
