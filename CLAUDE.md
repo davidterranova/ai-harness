@@ -1,0 +1,42 @@
+# CLAUDE.md
+
+Conventions of this repository that are not obvious from one file. General engineering standards are in `harness/prompts/implementer.md`; this file only adds what is specific here. Overview: [README.md](README.md).
+
+## Layout and dependencies
+
+- `cmd/harness`: the CLI (`validate`, `reconcile`, `sync-issue`, `dispatch`, `workflows`, `onboard`, `digest`, `version`). It reads the environment, builds the logger and the Gitea client, and wires the packages together. No domain logic here.
+- `internal/workflow`: workflows, versioned references, the catalog. `internal/project`: `.ai-harness/project.yaml`. `internal/agent`: `harness/claude.yaml` and agent definitions.
+- `internal/tracker`: the `Tracker` interface (issues, labels, comments, boards); `tracker/gitea` is its Gitea REST implementation; `tracker/memory.go` is the in-memory one.
+- `internal/boardsync`: keeps labels, workflow rules and boards in step. `internal/dispatch`: `/ai` commands and the agent runs. `internal/gitops`: the engine's git (agents never get git write access or the token). `internal/onboard`, `internal/digest`: those commands. `internal/version`: the engine version.
+- Imports go one way: `cmd/harness` → `dispatch`, `boardsync`, `onboard`, `digest` → `tracker`, `workflow`, `project`, `agent`, `gitops`. Domain packages talk to the tracker only through `tracker.Tracker`, never to `tracker/gitea` or Gitea directly; only `cmd/harness` imports `tracker/gitea`. Do not import `dispatch` or `cmd` from the leaf packages.
+
+## Logging
+
+`log/slog` only. The logger is created in `cmd/harness/main.go` and passed in (a `Log` or `log` field or parameter); no global logger. Log state changes and failures with structured fields (`"issue"`, `"agent"`, `"error"`), as `boardsync` and `dispatch` do. Never log tokens.
+
+## Errors
+
+Wrap with context where the layer adds meaning: `fmt.Errorf("list comments of #%d: %w", n, err)`. Use `tracker.ErrNotFound` and friends with `errors.Is`. Errors reach the user two ways: a run's failure is written to the ticket as a comment (the "⏳ on it" reply is edited, and the ticket gets `ai/failed`), and the rest are returned to `main`, which prints `harness: <err>` to stderr and exits 1, so they show in the job log.
+
+## Tests
+
+- Table-driven, in the package's `_test.go`.
+- Use the in-memory tracker (`internal/tracker/memory.go`), never a live Gitea.
+- Harness config comes from `fstest.MapFS`, not files on disk.
+- Pass `slog.New(slog.NewTextHandler(io.Discard, nil))` as the logger.
+- Real-CLI tests in `internal/agent` are opt-in (`HARNESS_CLAUDE_IT=1`, or `make test-claude-it`; needs a local Claude login). Run them when you change agent definitions, tool permissions or `harness/claude.yaml`; CI cannot.
+
+## Checks
+
+`make check` runs what CI runs (`fmt-check`, `vet`, `lint`, `test`, `validate`). Run `make fmt` before committing. `make test-race` is not part of CI; run it before pushing code with concurrency. `internal/makefile` tests that the Makefile matches CI, so change them together.
+
+## Harness rules that are easy to break
+
+- Published workflow versions are immutable (D10). Never edit `harness/workflows/<name>/v<N>.yaml`: add `v<N+1>`. `make validate` fails on a changed version.
+- A retired (removed) version number is never reused. Remove a version only when no open ticket is pinned to it (`harness workflows` lists them).
+- Keep the label set lean. Reuse the exclusive `status/*` labels instead of adding new ones; new labels belong to the `workflow/*` or `ai/*` scopes and need a reason.
+- Never edit `.gitea/` or `.github/` as the implementer; the engine reverts it.
+
+## Docs
+
+User-facing behaviour goes in [docs/usage.md](docs/usage.md), onboarding steps in [docs/onboarding.md](docs/onboarding.md). Increments and decisions (D1…) are tracked in [docs/plans/gitea-harness.md](docs/plans/gitea-harness.md).
