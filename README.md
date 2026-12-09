@@ -52,6 +52,10 @@ You can send a ticket in review back yourself, with `/ai fix <what to change>` o
 
 Open a bug with the **Bug** template: it lands in Triage on the Bugs board. Moved to Reproduce, the `reproducer` agent proves it with a failing test; you confirm, and in Fix the implementer makes that test pass and opens the pull request. New features follow `feature@4`, whose implementer asks its questions first; tickets keep the version they were pinned to, and `/ai migrate <workflow>@<version>` moves one when you want. `harness workflows` lists which versions open tickets use. See [docs/usage.md](docs/usage.md#the-bug-workflow).
 
+## Refining a ticket locally (Inc 8)
+
+`skills/refine-ticket` is a Claude Code skill that refines a ticket with you, live, using the same rules and template as the harness `refiner` agent: requirements, edge cases and how to handle each, acceptance criteria, out of scope, assumptions, and a proposed split when the ticket is too big. Point it at a Gitea issue or paste a ticket. With your confirmation it writes the refined ticket into the issue in the format the engine reads, so `/ai approve` on the ticket then creates the proposed parts. Install it with `make install-skill`, which links it into `~/.claude/skills`. `SKILL.md` is generated from `harness/prompts/refiner.md` and `skills/refine-ticket/steps.md`: run `make skill` after changing either (a test fails when it is stale).
+
 Run the engine locally with `GITEA_URL`, `GITEA_TOKEN` and `GITEA_REPO=owner/name` set:
 
 ```

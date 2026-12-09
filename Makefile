@@ -6,7 +6,7 @@ IMAGE ?= git.cbx95.kitesize.fr/ai-bot/harness-runner
 BIN   ?= bin/harness
 
 .DEFAULT_GOAL := check
-.PHONY: check fmt fmt-check vet lint test test-race test-claude-it validate build image smoke clean
+.PHONY: check fmt fmt-check vet lint test test-race test-claude-it validate build image smoke skill install-skill clean
 
 # Everything CI runs, in CI's order.
 check: fmt-check vet lint test validate
@@ -55,6 +55,18 @@ smoke: image
 	  claude --version; \
 	  git --version'
 	docker run --rm "$(IMAGE):build-go" sh -ec 'go version && golangci-lint --version && make --version'
+
+# The refine-ticket skill is generated from the refiner's prompt; a test fails when it is stale.
+skill:
+	go run ./internal/skill/gen
+
+# Links the skill into Claude Code's user skills. Replaces an earlier link, never a real directory.
+SKILLS_DIR ?= $(HOME)/.claude/skills
+install-skill:
+	@mkdir -p "$(SKILLS_DIR)"
+	@if [ -e "$(SKILLS_DIR)/refine-ticket" ] && [ ! -L "$(SKILLS_DIR)/refine-ticket" ]; then \
+	  echo "$(SKILLS_DIR)/refine-ticket exists and is not a link; remove it first" >&2; exit 1; fi
+	ln -sfn "$(CURDIR)/skills/refine-ticket" "$(SKILLS_DIR)/refine-ticket"
 
 clean:
 	rm -rf bin
