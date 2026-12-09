@@ -74,7 +74,7 @@ func setup(t *testing.T, runner agent.Runner) (*tracker.Memory, *Service) {
 	mem := tracker.NewMemory()
 	mem.Permissions["dev"] = tracker.PermissionWrite
 	mem.Permissions["owner"] = tracker.PermissionOwner
-	for _, name := range []string{"ai/working", "ai/failed", "ai/needs-input"} {
+	for _, name := range []string{"ai/working", "ai/failed", "ai/needs-input", "ai/paused"} {
 		if _, err := mem.CreateLabel(context.Background(), tracker.Label{Name: name, Exclusive: true}); err != nil {
 			t.Fatal(err)
 		}
@@ -175,7 +175,7 @@ func TestUnknownVerbAndEmptyQuestionGetHelp(t *testing.T) {
 	if len(runner.calls) != 0 {
 		t.Fatal("no agent should run")
 	}
-	if !strings.Contains(mem.Comments[7][2], "`/ai deploy` is not a command yet") || !strings.Contains(mem.Comments[7][3], "Ask a question after the command") {
+	if !strings.Contains(mem.Comments[7][2], "`/ai deploy` is not a command. Available") || !strings.Contains(mem.Comments[7][3], "Ask a question after the command") {
 		t.Fatalf("replies = %q", mem.Comments[7][2:])
 	}
 }

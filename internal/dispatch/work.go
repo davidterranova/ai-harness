@@ -169,8 +169,13 @@ func (s *Service) RunState(ctx context.Context, number int64) (bool, error) {
 	s.setAgentLabel(ctx, number, labelWorking)
 	r := &stateRun{s: s, is: is, w: w, state: state, agent: a, claim: claim, tag: runTag(a.Name, entry, round), comments: comments, answer: answer}
 	if err := r.execute(ctx); err != nil {
-		s.Log.Error("state run failed", "issue", number, "agent", a.Name, "error", err)
 		_ = s.States.Work.Discard(ctx)
+		if errors.Is(err, errStopped) {
+			body := fmt.Sprintf("⏹️ The `%s` agent was stopped (`ai/paused`): its work was discarded and nothing was pushed or posted. Remove `ai/paused` to resume.\n\n%s",
+				a.Name, footer(a, r.spent, s.RunURL))
+			return true, s.T.EditComment(ctx, claim.ID, body+"\n\n"+r.tag)
+		}
+		s.Log.Error("state run failed", "issue", number, "agent", a.Name, "error", err)
 		s.setAgentLabel(ctx, number, labelFailed)
 		body := fmt.Sprintf("**ai-harness**: the `%s` agent stopped: %s\n\n[Run log](%s). Move the ticket out of **%s** and back to retry.",
 			a.Name, oneLine(err.Error()), s.RunURL, state.Column)
@@ -289,6 +294,9 @@ func (r *stateRun) execute(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
+		if err := r.checkStopped(ctx); err != nil {
+			return err
+		}
 		if q := needsInputLine.FindStringSubmatch(res.Text); q != nil {
 			return r.ask(ctx, strings.TrimSpace(q[1]))
 		}
@@ -310,6 +318,9 @@ func (r *stateRun) execute(ctx context.Context) error {
 		}
 		failed, output := r.runChecks(ctx)
 		if failed == "" {
+			if err := r.checkStopped(ctx); err != nil { // the checks take a while
+				return err
+			}
 			return r.deliver(ctx, branch, base, res.Text, notes)
 		}
 		if attempt == MaxAttempts {
@@ -317,6 +328,21 @@ func (r *stateRun) execute(ctx context.Context) error {
 		}
 		task = FixTask(failed, output)
 	}
+}
+
+// errStopped ends a run that a human paused while it worked.
+var errStopped = errors.New("stopped: the ticket was paused")
+
+// checkStopped re-reads the ticket: a human may have paused it (`/ai stop`) while the agent worked.
+func (r *stateRun) checkStopped(ctx context.Context) error {
+	is, err := r.s.T.GetIssue(ctx, r.is.Number)
+	if err != nil {
+		return err
+	}
+	if is.HasLabel(labelPaused) {
+		return errStopped
+	}
+	return nil
 }
 
 func (r *stateRun) add(res agent.Result) {

@@ -159,9 +159,30 @@ func (s *Service) handle(ctx context.Context, number int64, cmd Command) error {
 		return s.ask(ctx, number, cmd)
 	case "fix":
 		return s.fix(ctx, number, cmd)
+	case "stop":
+		return s.stop(ctx, number, cmd)
 	default:
-		return s.reply(ctx, number, cmd, fmt.Sprintf("`/ai %s` is not a command yet. Available: `/ai ask <question>`, `/ai fix <what to change>`.", cmd.Verb))
+		return s.reply(ctx, number, cmd, fmt.Sprintf("`/ai %s` is not a command. Available: %s.", cmd.Verb, commandList))
 	}
+}
+
+// commandList is the help line of unknown commands.
+const commandList = "`/ai ask <question>`, `/ai fix <what to change>`, `/ai stop`"
+
+// stop pauses the agents of a ticket: no agent starts while it has ai/paused, and a run already
+// going stops before it pushes or posts (stateRun.checkStopped). On a pull request it pauses the
+// ticket the pull request implements.
+func (s *Service) stop(ctx context.Context, number int64, cmd Command) error {
+	ticket, err := s.Ticket(ctx, number)
+	if err != nil {
+		ticket = number
+	}
+	s.setAgentLabel(ctx, ticket, labelPaused)
+	where := "this ticket"
+	if ticket != number {
+		where = fmt.Sprintf("ticket #%d", ticket)
+	}
+	return s.reply(ctx, number, cmd, fmt.Sprintf("⏸️ Paused %s (`ai/paused`): no agent starts on it, and a run already going stops before it pushes or posts. Remove the label to resume.", where))
 }
 
 func (s *Service) ask(ctx context.Context, number int64, cmd Command) error {
@@ -227,7 +248,8 @@ func replyBody(cmd Command, body string) string {
 	return quote + "\n\n" + body + "\n\n" + Marker(cmd.CommentID)
 }
 
-// setAgentLabel puts one ai/* label on the issue, or clears them when name is empty. Label
+// setAgentLabel puts one ai/* label on the issue, or clears them when name is empty. The ai/*
+// labels are one exclusive scope, so it leaves a paused issue alone: only a human unpauses. Label
 // problems are logged and never fail the run: the answer matters more than the badge.
 func (s *Service) setAgentLabel(ctx context.Context, number int64, name string) {
 	labels, err := s.T.ListLabels(ctx)
@@ -238,6 +260,9 @@ func (s *Service) setAgentLabel(ctx context.Context, number int64, name string) 
 	is, err := s.T.GetIssue(ctx, number)
 	if err != nil {
 		s.Log.Warn("cannot read issue labels", "error", err)
+		return
+	}
+	if is.HasLabel(labelPaused) && name != labelPaused {
 		return
 	}
 	for _, l := range labels {

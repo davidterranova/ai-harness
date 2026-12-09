@@ -132,6 +132,9 @@ func (r *stateRun) review(ctx context.Context) error {
 	if err := s.States.Work.Discard(ctx); err != nil { // a reviewer changes nothing that is kept
 		return err
 	}
+	if err := r.checkStopped(ctx); err != nil {
+		return err
+	}
 	m := verdictLine.FindStringSubmatch(res.Text)
 	if m == nil {
 		return errors.New("the reviewer did not end with a VERDICT: approve or VERDICT: changes line")
