@@ -177,6 +177,46 @@ func TestImplementerOpensAPullRequestAndMovesTheTicket(t *testing.T) {
 	}
 }
 
+func TestAReplyWithoutACommitLineIsAskedAgainForItsReport(t *testing.T) {
+	ctx := context.Background()
+	runner := &scriptRunner{replies: []agent.Result{
+		{Text: "Done. The tests pass."},
+		{Text: "COMMIT: fix: handle the empty case (#4)\n\nHandles the empty case."},
+	}}
+	work := &fakeWork{changed: [][]string{{"x.go"}}}
+	_, svc := workSetup(t, runner, work, nil)
+
+	if _, err := svc.RunState(ctx, 4); err != nil {
+		t.Fatal(err)
+	}
+	if len(runner.tasks) != 2 || !strings.Contains(runner.tasks[1], "COMMIT:") {
+		t.Fatalf("the agent must be asked once more for its report, tasks = %q", runner.tasks)
+	}
+	if len(work.commits) != 1 || !strings.HasPrefix(work.commits[0], "fix: handle the empty case (#4)") {
+		t.Fatalf("commits = %q", work.commits)
+	}
+}
+
+func TestTwoRepliesWithoutACommitLineFailTheRun(t *testing.T) {
+	ctx := context.Background()
+	runner := &scriptRunner{replies: []agent.Result{{Text: "Done. The tests pass."}, {Text: "Really done."}}}
+	work := &fakeWork{changed: [][]string{{"x.go"}}}
+	mem, svc := workSetup(t, runner, work, nil)
+
+	if _, err := svc.RunState(ctx, 4); err != nil {
+		t.Fatal(err)
+	}
+	if len(work.commits) != 0 || len(work.pushed) != 0 || len(mem.Pulls) != 0 {
+		t.Fatalf("nothing may be committed: commits %q, pushed %v, pulls %d", work.commits, work.pushed, len(mem.Pulls))
+	}
+	if c := lastComment(mem, 4); !strings.Contains(c, "gave no report") {
+		t.Fatalf("failure report = %q", c)
+	}
+	if is, _ := mem.GetIssue(ctx, 4); !is.HasLabel("ai/failed") {
+		t.Fatalf("labels = %v", is.Labels)
+	}
+}
+
 func TestQuestionWaitsForAnAllowedAnswer(t *testing.T) {
 	ctx := context.Background()
 	runner := &scriptRunner{replies: []agent.Result{
