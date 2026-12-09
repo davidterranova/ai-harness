@@ -343,12 +343,30 @@ Scope:
 
 ### After Inc 7: add complexity where friction shows
 
-Choose from what dogfooding reveals. File friction as issues labelled `harness/friction`. Filed after Inc 7:
+Choose from what dogfooding reveals. File friction as issues labelled `harness/friction`.
 
-- #37 (bug): an `/ai ask` answer clears `ai/failed` and `ai/needs-input`, because the `ai/*` labels are one exclusive scope.
-- #38: moving a ticket to In Review by hand, without a pull request, fails the reviewer instead of waiting for one.
-- #39: agents cannot bring their branch up to date with the default branch; conflicts need a human.
-- #40: engine commands run locally on macOS time out reaching Gitea (Local Network privacy); the workaround is a port-forward.
+#### First friction round (released as `v0.8.0`)
+
+All of it went through the harness itself. A maintainer moved the tickets and confirmed the reproductions; agents implemented, reproduced and reviewed; a human merged.
+
+| Ticket | Friction | Fix |
+|---|---|---|
+| #37 (bug) | An `/ai ask` answer cleared `ai/failed` and `ai/needs-input`: the `ai/*` labels are one exclusive scope. | The assistant restores the label it found (#42). |
+| #38 | Moving a ticket to In Review by hand, with no pull request, failed the reviewer. | One notice instead, and the reviewer waits for `/ai retry` (#50). |
+| #39 | Agents could not bring their branch up to date; conflicts needed a human. | A resumed branch first merges the default branch. A conflict goes to the implementer, and leftover markers fail the round (#45). |
+| #40 | Engine commands run locally on macOS timed out reaching Gitea (Local Network privacy). | Documented, with a hint in the error (#52). |
+| #43 (bug) | An agent started on a status move the workflow forbids (a human's Triage → Fix on #37 skipped Reproduce and Confirm), and a late board sync judged the bot's moves as the human's. | No agent starts on a forbidden human move, and a late sync leaves the bot's moves alone (#48). |
+| #44 | Agents wasted turns on Bash commands their rules refuse (scripts, chained commands). | The prompts say how the tools work (#46). |
+| #47 | The Fix column's label could not be found: `status/in-progress` is shared. | Shared status labels name every column they serve; no new label (#53). |
+| #49 (bug) | A reply without a `COMMIT:` line became `feat: <ticket title>`, and #48 shipped that way. | The engine asks for the report again, then fails the run (#51). |
+| #54 (bug) | After a failed check, the commit described only the check's fix (#52's "apply De Morgan's law"). | The first report is kept, with a line about the check. Code fences around reports are stripped (#55). |
+
+What the round showed:
+
+- The bug workflow earned its place. Three of the four bugs came with a test from the reproducer that a human confirmed by running it on the branch. #37, which skipped reproduction through the race #43 fixed, still got a test: its reviewer asked for one.
+- The reviewer caught real gaps three times: a missing test (#37), a missing guard on the reproduce path (#39), and a prompt promising something the engine does not do (#44).
+- Most of the friction was about what agents report and how they meet their limits, not about the code they write. Reports (#49, #54) and tool rules (#44) cost more turns and more confusion than the changes themselves.
+- Still manual: confirming a reproduction (by design), and fixing a commit message once it is on a branch.
 
 The candidates from the committed specs:
 
