@@ -332,10 +332,25 @@ Scope:
   - `/ai migrate <workflow>@<version>` changes the pinned label (one exclusive scope), keeping the status; it refuses when the status is not a state of the target, and lists the target's states.
   - Removal (D10): `validate --base` still fails on a changed version but reports a removed one. `harness workflows --base` fails while an open ticket in ai-harness or a registry repository is pinned to a removed version, or when a repository cannot be read; CI runs it with the bot's token. Live: removing `feature/v3.yaml` fails on #11, removing `feature/v1.yaml` passes.
   - Released as `v0.7.0`.
+  - Live run on ai-harness, all of the done-when:
+    - #11, pinned to `feature@3`, reached Done after `feature: 4` was enabled; the new tickets were pinned to `feature@4` (#32) and `bug@1` (#31).
+    - `/ai migrate` on #33: refused to `bug@1` (Todo is not a bug state, and the reply listed bug@1's columns); moved to `feature@3`, staying in Todo.
+    - Feature #32 (engine version in the run footers) reached Done on the Feature board: implementer, PR #34, reviewer, merge; about $0.23.
+    - Bug #31 (the stale-run sweep ignored pull requests) reached Done on the Bugs board. The reproducer pushed a failing test ($0.13), which a human confirmed by running it on the branch. In Fix, the implementer made it pass and also fixed the gap the reproducer had worked around: the in-memory tracker listed pull requests as issues. Then PR #36, the reviewer, a merge; about $0.37 in all.
+    - Removing `feature/v3.yaml` failed `harness workflows --base` while #11 was open; removing `feature/v1.yaml` passed.
+  - The live run found an engine bug, fixed in #35. The reproducer wrote its `TEST:` command as Markdown code. The shell ran the backticks as a command substitution and then ran the test's output ("sh: 1: ---: not found"), and the engine took that error for a failing test. It now strips the backticks, and a command that did not run (exit 126 or 127, or killed) is not a reproduction.
+  - #36 conflicted with #34 (an import each in the same test file), and a human merged `main` into the bug branch: agents cannot bring a branch up to date yet (friction #39).
 
 ### After Inc 7: add complexity where friction shows
 
-Choose from what dogfooding reveals. File friction as issues labelled `harness/friction`. The candidates come from the committed specs:
+Choose from what dogfooding reveals. File friction as issues labelled `harness/friction`. Filed after Inc 7:
+
+- #37 (bug): an `/ai ask` answer clears `ai/failed` and `ai/needs-input`, because the `ai/*` labels are one exclusive scope.
+- #38: moving a ticket to In Review by hand, without a pull request, fails the reviewer instead of waiting for one.
+- #39: agents cannot bring their branch up to date with the default branch; conflicts need a human.
+- #40: engine commands run locally on macOS time out reaching Gitea (Local Network privacy); the workaround is a port-forward.
+
+The candidates from the committed specs:
 
 - A **Refinement** column before In Progress: a product/architect agent writes the spec and plan into the issue and the human approves with `/ai approve`, which is the first gate.
 - **More reviewers:** security analyst and QA, where QA runs the build in parallel with code review.
@@ -387,6 +402,6 @@ Choose from what dogfooding reveals. File friction as issues labelled `harness/f
 | 4 | Review, rework, done | 3 | `feat/gitea-harness-inc4-review`, `fix/reconcile-skip-when-image-rebuilds` | done | #14, #15 |
 | 5 | Onboard an external repo | 4 | `feat/gitea-harness-inc5-onboarding`, `fix/gitops-shallow-clone-branches`, `docs/onboarding-bot-token-command`, `chore/register-cqrs`, `fix/review-own-pull` | done | #18, #19, #20, #21, #22 |
 | 6 | Run it safely, see cost | 4 | `feat/gitea-harness-inc6-ops`, `feat/reviewer-runs-checks`, `fix/image-concurrent-builds` | done | #26, #25, #28 |
-| 7 | Second workflow and a version bump | 4 | `feat/gitea-harness-inc7-bug-workflow` | in review | |
+| 7 | Second workflow and a version bump | 4 | `feat/gitea-harness-inc7-bug-workflow`, `fix/reproduce-test-command` | done | #30, #35 |
 
 Inc 5, 6 and 7 can run in parallel once Inc 4 is merged.
