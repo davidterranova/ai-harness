@@ -1,0 +1,24 @@
+# Feature workflow, version 5 (Inc 8): version 4, with Refinement first. A new ticket starts in
+# Refinement, where the refiner asks its questions, then rewrites the ticket in the refinement
+# template (functional and non-functional requirements, edge cases, acceptance criteria), keeping
+# the author's request. `/ai fix <feedback>` refines it again; `/ai approve` moves it to Todo, or
+# splits it into tickets in Todo and closes it. A human may also move a clear ticket straight to
+# Todo, or send one back to Refinement. The rest is version 4. Plan: docs/plans/refinement.md.
+name: feature
+version: 5
+board: Feature
+closed_state: done
+states:
+  - { id: refinement,  label: status/refinement,  column: Refinement,  on_enter: refiner }
+  - { id: todo,        label: status/todo,        column: Todo }
+  - { id: in-progress, label: status/in-progress, column: In Progress, on_enter: { agent: implementer, prompt: prompts/implementer-ask-first.md } }
+  - { id: in-review,   label: status/in-review,   column: In Review,   on_enter: reviewer }
+  - { id: done,        label: status/done,        column: Done }
+transitions:
+  - { from: refinement,  to: todo,        by: human }   # `/ai approve`, or by hand
+  - { from: todo,        to: refinement,  by: human }   # refine it (again)
+  - { from: todo,        to: in-progress, by: human }
+  - { from: in-progress, to: todo,        by: human }
+  - { from: in-progress, to: in-review,   by: [agent:implementer, human] }
+  - { from: in-review,   to: in-progress, by: [agent:reviewer, human] }
+  - { from: in-review,   to: done,        by: [human, event:pr_merged] }

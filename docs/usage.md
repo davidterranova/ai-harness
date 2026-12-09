@@ -6,31 +6,44 @@ This is the guide to working with the ai-harness day to day: how a ticket moves,
 
 - **A ticket is a Gitea issue** in the repository it changes. Each repository has its own kanban board (Projects tab).
 - **Labels are the truth; the board follows.** A ticket's `status/*` label says where it is. Change the label and the card moves within about a minute. Drag a card instead, and it moves back at the next reconcile (every 15 minutes).
-- **States can start agents.** Entering In Progress starts the **implementer**, which opens a pull request. Entering In Review starts the **reviewer**, which reviews that pull request.
-- **You talk to the harness in comments**: `/ai ask …`, `/ai fix …`, and plain replies when an agent asks you something. **It talks back the same way**: one comment per run, edited in place from "⏳ working" to a report.
+- **States can start agents.** Entering Refinement starts the **refiner**, which turns a new ticket into a formal one. Entering In Progress starts the **implementer**, which opens a pull request. Entering In Review starts the **reviewer**, which reviews that pull request.
+- **You talk to the harness in comments**: `/ai ask …`, `/ai fix …`, `/ai approve`, and plain replies when an agent asks you something. **It talks back the same way**: one comment per run, edited in place from "⏳ working" to a report.
 - **You decide.** Agents never merge or approve, and never touch CI workflow files. Only maintainers push to and merge into the default branch.
 - **Everything runs on the Gitea Actions runners**, in the runner image, with the bot account `ai-bot` and your Claude token.
 
 ## The feature workflow
 
-New tickets use `feature@4` (the **feature** issue template, or no template):
+New tickets use `feature@5` (the **feature** issue template, or no template):
 
 ```
- Todo ──you──▶ In Progress ──implementer opens PR──▶ In Review ──you merge──▶ Done
-                   ▲                                       │
-                   └── reviewer requests changes, `/ai fix`, or your review requesting changes
+ Refinement ──/ai approve──▶ Todo ──you──▶ In Progress ──implementer opens PR──▶ In Review ──you merge──▶ Done
+   │  ▲                                        ▲                                       │
+   │  └── a reply, or /ai fix <feedback>       └── reviewer requests changes, `/ai fix`, or your review requesting changes
+   └── refiner: questions, then the refined ticket
 ```
 
 | Column | Label | What happens |
 |---|---|---|
-| Todo | `status/todo` | Nothing. New tickets land here. |
+| Refinement | `status/refinement` | New tickets land here, and the **refiner** starts (read-only). It asks its questions first, all in one comment, if it cannot refine without guessing. Then it rewrites the description in the refinement template (below) and keeps your original request, collapsed, at the bottom. Its report lists the assumptions to check. See [Refine and approve a ticket](#refine-and-approve-a-ticket). |
+| Todo | `status/todo` | Nothing. Approved tickets, and the parts of a split, wait here. |
 | In Progress | `status/in-progress` | The **implementer** works on branch `ai/<number>-<title>`. The engine runs the repository's checks (one retry if they fail), commits as `ai-bot`, pushes, opens a pull request that closes the ticket, and moves the ticket to In Review. |
 | In Review | `status/in-review` | The engine runs the checks on the pull request branch, then the **reviewer** reviews it with their results (read-only; it checks each requirement of the ticket). No blocking issue: a comment review, and the ticket waits for you. Changes needed: a review headed "changes requested", and the ticket goes back to In Progress (at most 3 rounds). Gitea refuses "request changes" from a pull request's own author, so on the bot's pull requests that review is a comment. |
 | Done | `status/done` | Merging the pull request closes the ticket, which moves it here. |
 
-**Moves a human can make:** Todo → In Progress, In Progress → Todo (stop), In Progress → In Review (skip the agent), In Review → In Progress (send back), and In Review → Done. Any other move is reverted, with a comment listing the allowed moves.
+**Moves a human can make:** Refinement → Todo (approve by hand, or skip refinement), Todo → Refinement (refine it again), Todo → In Progress, In Progress → Todo (stop), In Progress → In Review (skip the agent), In Review → In Progress (send back), and In Review → Done. Any other move is reverted, with a comment listing the allowed moves.
 
-In `feature@4` the implementer first decides whether it can do the ticket without guessing, and asks all its questions before it changes any file.
+The implementer first decides whether it can do the ticket without guessing, and asks all its questions before it changes any file.
+
+**The refinement template.** Every refined ticket has these sections, each with numbered items the implementer, the reviewer and you can cite:
+
+- **Summary**, and **Context** (the current behaviour, and where it lives in the code);
+- **Functional requirements** (FR-n, "The system shall …", one behaviour each);
+- **Non-functional requirements** (NFR-n, with thresholds), walking performance, security and privacy, reliability, compatibility and migration, observability, accessibility, internationalisation and maintainability; a category that does not apply says why;
+- **Edge cases** (EC-n: the situation, then how it is handled): invalid input, missing permission, an unavailable dependency, empty or first use, repeated or concurrent actions, interruption;
+- **Acceptance criteria** (AC-n, "Given …, when …, then …", one behaviour each, citing the FR, NFR or EC it checks);
+- **Out of scope**, and **Assumptions and open questions** (A-n, for you to confirm).
+
+A ticket too big for one pull request gets a **Proposed split**: one block per part, in the same template, created as tickets of their own when you approve.
 
 ## The bug workflow
 
@@ -56,6 +69,15 @@ Bugs use `bug@1` (the **Bug** issue template), on their own **Bugs** board. A bu
 Open an issue with the **feature** template, or with no template; it gets the repository's default workflow. Write what you want and how you'll know it's done: the implementer works from the ticket and the discussion. A good ticket is one pull request's worth of work.
 
 For a bug, use the **Bug** template: what happens, what should happen, and how to see it. It lands in Triage on the Bugs board; move it to Reproduce when you want an agent to prove it with a failing test.
+
+### Refine and approve a ticket
+
+A new feature ticket starts in Refinement. Within a few minutes the refiner either asks its questions (❓, `ai/needs-input`: reply in a plain comment) or replaces the description with the refined ticket and posts a 📝 report. Your original text stays at the bottom of the description, collapsed. Then:
+
+- **Something to change?** Comment **`/ai fix <what to change>`**: the refiner refines it again from the current version, with your instruction. You can also edit the description yourself.
+- **Right as it is?** Comment **`/ai approve`**. The ticket moves to Todo.
+- **Split proposed?** `/ai approve` creates each part as a ticket of its own, in Todo, starting with "Split from #n", and closes this ticket with links to them. Edit or delete a part in the description before approving; the engine reads what is there. Run again after a failure, it creates only the missing parts.
+- **Clear enough already?** Move it to Todo yourself (`status/todo`).
 
 ### Start the work
 
@@ -91,7 +113,8 @@ Write them at the start of a comment, on an issue or a pull request. Only the re
 | Command | Where | What it does |
 |---|---|---|
 | `/ai ask <question>` | any issue or PR | The read-only **assistant** answers from the repository's code and history, citing `file:line`. |
-| `/ai fix <what to change>` | a ticket in review, or its PR | Sends the ticket back to the implementer, which reads your instructions with the review. |
+| `/ai fix <what to change>` | a ticket in review, or its PR; a ticket in Refinement | In review: sends the ticket back to the implementer, which reads your instructions with the review. In Refinement: the refiner refines the ticket again with your instructions. |
+| `/ai approve` | a ticket in Refinement | Approves the refined ticket: moves it to Todo, or, with a proposed split, creates the parts in Todo and closes it. |
 | `/ai retry` | a ticket, or its PR | Runs the agent of the ticket's current state again, after a failure or to start over. |
 | `/ai stop` | a ticket, or its PR | Pauses the ticket (`ai/paused`): no agent starts, and a running one stops before it pushes or posts. |
 | `/ai migrate <workflow>@<version>` | a ticket, or its PR | Moves the ticket to another workflow version, keeping its status. |
@@ -103,9 +126,9 @@ Each command gets exactly one reply, even when several runs start at once. A fai
 
 | Label | Meaning | Who sets it |
 |---|---|---|
-| `status/todo`, `status/in-progress`, `status/in-review`, `status/done`; `status/triage`, `status/reproduce`, `status/confirm` for bugs | Where the ticket is. Exclusive: setting one removes the other. | you (moves), the engine (agent moves, closing) |
+| `status/refinement`, `status/todo`, `status/in-progress`, `status/in-review`, `status/done`; `status/triage`, `status/reproduce`, `status/confirm` for bugs | Where the ticket is. Exclusive: setting one removes the other. | you (moves), the engine (agent moves, closing) |
 | `workflow/feature`, `workflow/bug` | "Use this workflow", as set by the issue template. | you or the template |
-| `workflow/feature@4` | The workflow **version** the ticket follows. Pinned when the ticket is first seen, and kept until `/ai migrate`. | the engine |
+| `workflow/feature@5` | The workflow **version** the ticket follows. Pinned when the ticket is first seen, and kept until `/ai migrate`. | the engine |
 | `ai/working` | An agent is running. | the engine |
 | `ai/needs-input` | An agent asked a question, or the review round cap was reached. Reply, or `/ai fix`. | the engine |
 | `ai/failed` | The last run failed; its comment says why and links the log. | the engine |
@@ -116,12 +139,13 @@ Each command gets exactly one reply, even when several runs start at once. A fai
 
 A published workflow version never changes; changes come as a new version. Tickets keep the version they started with:
 
-| Version | In Progress | In Review |
-|---|---|---|
-| `feature@4` | implementer, asking first | reviewer |
-| `bug@1` | reproducer (Reproduce), implementer (Fix) | reviewer |
+| Version | Before the work | In Progress | In Review |
+|---|---|---|---|
+| `feature@5` | refiner (Refinement), then `/ai approve` | implementer, asking first | reviewer |
+| `feature@4` | none: tickets start in Todo | implementer, asking first | reviewer |
+| `bug@1` | reproducer (Reproduce), then you confirm | implementer (Fix) | reviewer |
 
-A repository chooses the version new tickets get (`workflows.enabled` in `.ai-harness/project.yaml`). To move a ticket to another version, comment **`/ai migrate feature@4`**. It keeps its status, so the move is refused when that status is not a state of the target; the reply lists the target's states. You can migrate between workflows too, for example a ticket filed as a feature that turns out to be a bug.
+A repository chooses the version new tickets get (`workflows.enabled` in `.ai-harness/project.yaml`). To move a ticket to another version, comment **`/ai migrate feature@5`**. It keeps its status, so the move is refused when that status is not a state of the target; the reply lists the target's states. You can migrate between workflows too, for example a ticket filed as a feature that turns out to be a bug.
 
 A version can be removed once no open ticket is pinned to it: `harness workflows` lists them, and CI fails a pull request that removes a version still in use. A removed version's number is retired: closed tickets keep its label, so `validate --base` refuses to publish that number again. `feature@1` to `feature@3` were retired after the first friction round.
 
