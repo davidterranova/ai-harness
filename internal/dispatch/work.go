@@ -496,7 +496,13 @@ func (r *stateRun) nextState() *workflow.State {
 	return found
 }
 
+// setStatus moves a ticket to the state with the given status label; status labels are exclusive.
 func (s *Service) setStatus(ctx context.Context, number int64, label string) error {
+	return s.addLabelByName(ctx, number, label)
+}
+
+// addLabelByName adds an existing label to an issue.
+func (s *Service) addLabelByName(ctx context.Context, number int64, label string) error {
 	labels, err := s.T.ListLabels(ctx)
 	if err != nil {
 		return err

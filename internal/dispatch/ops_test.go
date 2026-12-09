@@ -7,6 +7,7 @@ import (
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/tracker"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
 )
 
 // hookRunner runs a function before each scripted reply, to change the world while an agent works.
@@ -169,5 +170,44 @@ func TestTheTicketBudgetStopsTheAgent(t *testing.T) {
 	}
 	if ran, err := svc.RunState(ctx, 4); err != nil || !ran || len(runner.tasks) != 1 {
 		t.Fatalf("after raising the budget: %t, %v; agent runs %d", ran, err, len(runner.tasks))
+	}
+}
+
+func TestMigrateKeepsTheStatusOrRefuses(t *testing.T) {
+	ctx := context.Background()
+	mem, svc := workSetup(t, &scriptRunner{}, &fakeWork{}, nil)
+	cat, err := workflow.NewCatalog(append(featureV2(t).All(), bugV1(t).All()...)...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc.States.Catalog = cat
+	svc.States.Project.Enabled = map[string]int{"feature": 2, "bug": 1}
+	for _, name := range []string{"workflow/bug@1", "status/triage"} {
+		if _, err := mem.CreateLabel(ctx, tracker.Label{Name: name, Exclusive: true}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// #4 is In Progress on feature@2: bug@1 has an in-progress state (Fix), so it moves.
+	mem.AddComment(4, "dev", "/ai migrate bug@1")
+	// #5 is in Todo: bug@1 has no status/todo, so it stays.
+	mem.AddIssue(5, true, "workflow/feature@2", "status/todo")
+	mem.AddComment(5, "dev", "/ai migrate bug@1")
+	mem.AddComment(5, "dev", "/ai migrate research@1")
+	for _, n := range []int64{4, 5} {
+		if _, err := svc.HandleIssue(ctx, n); err != nil {
+			t.Fatal(err)
+		}
+	}
+	is, _ := mem.GetIssue(ctx, 4)
+	if !is.HasLabel("workflow/bug@1") || is.HasLabel("workflow/feature@2") || !is.HasLabel("status/in-progress") {
+		t.Fatalf("#4 labels %v", is.Labels)
+	}
+	if c := lastComment(mem, 4); !strings.Contains(c, "moved from `feature@2` to `bug@1`. It stays in **Fix**") {
+		t.Fatalf("#4 reply %q", c)
+	}
+	is, _ = mem.GetIssue(ctx, 5)
+	c := mem.Comments[5]
+	if !is.HasLabel("workflow/feature@2") || !strings.Contains(c[len(c)-2], "its status `status/todo` (**Todo**) is not a state there") || !strings.Contains(c[len(c)-1], "`research@1` is not a workflow version") {
+		t.Fatalf("#5 labels %v, replies %q", is.Labels, c[len(c)-2:])
 	}
 }
