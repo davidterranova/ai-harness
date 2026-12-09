@@ -7,7 +7,15 @@ import (
 	"time"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/version"
 )
+
+func TestFooterShowsTheEngineVersion(t *testing.T) {
+	got := footer(agent.Agent{Name: "assistant", Model: "m"}, agent.Result{CostUSD: 0.12}, "https://git/run/1")
+	if want := "~$0.12 · " + version.Version + " · [run](https://git/run/1)</sub>"; !strings.Contains(got, want) {
+		t.Errorf("footer = %q, want it to contain %q", got, want)
+	}
+}
 
 func TestSweepFailsRunsThatNeverReported(t *testing.T) {
 	ctx := context.Background()
@@ -48,6 +56,7 @@ func TestParseRun(t *testing.T) {
 		want RunInfo
 	}{
 		"a report":             {"✅ done\n\n" + f("implementer", 0.12), true, RunInfo{Agent: "implementer", CostUSD: 0.12}},
+		"an old footer":        {"✅ done\n\n<sub>implementer · m · 9 turns · 3s · 1 in / 2 out tokens · ~$0.12 · [run](https://git/run/1)</sub>", true, RunInfo{Agent: "implementer", CostUSD: 0.12}},
 		"a failure":            {"**ai-harness**: the `reviewer` agent stopped: boom\n\n" + f("reviewer", 0.3), true, RunInfo{Agent: "reviewer", CostUSD: 0.3, Failed: true}},
 		"a budget stop":        {"💸 **Ticket budget reached**: …\n\n" + runTag("implementer", 3, 1), true, RunInfo{Agent: "implementer", Failed: true}},
 		"a placeholder":        {"⏳ The `implementer` agent is working\n\n" + runTag("implementer", 3, 1), false, RunInfo{}},
