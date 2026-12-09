@@ -1,0 +1,31 @@
+# The weekly digest (Inc 6): one issue in this repository with, for each onboarded repository, the
+# open tickets by status, the agent runs of the week, their failures and their estimated cost, and
+# the tickets waiting for a human. It carries harness/ignore, so no workflow picks it up, and the
+# previous digest is closed. Read-only on the other repositories, with the bot's token.
+name: digest
+on:
+  schedule:
+    - cron: "0 7 * * 1"   # Mondays, 07:00 UTC
+  workflow_dispatch:
+
+jobs:
+  digest:
+    # The runner image is built for arm64 only so far.
+    runs-on: arm64
+    timeout-minutes: 10
+    container:
+      image: git.cbx95.kitesize.fr/ai-bot/harness-runner:main
+      credentials:
+        username: ai-bot
+        password: ${{ secrets.AI_BOT_TOKEN }}
+    env:
+      GITEA_URL: ${{ github.server_url }}
+      GITEA_REPO: ${{ github.repository }}
+      GITEA_TOKEN: ${{ secrets.AI_BOT_TOKEN }}
+    steps:
+      - name: Fetch the registry of onboarded repositories
+        run: |
+          auth=$(printf 'ai-bot:%s' "$GITEA_TOKEN" | base64 -w0)
+          git -c "http.extraHeader=Authorization: Basic $auth" clone --quiet --depth 1 "$GITEA_URL/$GITEA_REPO.git" /tmp/repo
+      - name: Post the digest
+        run: harness digest --registry /tmp/repo/projects

@@ -7,6 +7,7 @@
 //	harness reconcile [--closed-since 24h] [--stale-after 70m] labels, boards, every recent issue, stale runs
 //	harness dispatch --issue <n>          answer /ai commands and run the agent a ticket's state needs
 //	harness onboard [flags] <owner/repo>  prepare a repository for the harness (operator's token)
+//	harness digest [--days 7] [--dry-run] post the weekly digest of every onboarded repository
 //	harness version
 //
 // Commands that talk to Gitea read GITEA_URL, GITEA_TOKEN and GITEA_REPO (owner/name). The harness
@@ -53,7 +54,7 @@ type options struct {
 
 func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv func(string) string) error {
 	if len(args) == 0 {
-		return errors.New("usage: harness <validate|sync-labels|sync-board|sync-issue|reconcile|dispatch|onboard|version> [flags]")
+		return errors.New("usage: harness <validate|sync-labels|sync-board|sync-issue|reconcile|dispatch|onboard|digest|version> [flags]")
 	}
 	cmd, rest := args[0], args[1:]
 	switch cmd {
@@ -62,6 +63,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 		return err
 	case "onboard":
 		return runOnboard(ctx, rest, stdout, stderr, getenv)
+	case "digest":
+		return runDigest(ctx, rest, stdout, stderr, getenv)
 	}
 	fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
 	fs.SetOutput(stderr)

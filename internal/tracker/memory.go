@@ -150,6 +150,15 @@ func (m *Memory) ListIssues(_ context.Context, f ListFilter) ([]Issue, error) {
 	return out, nil
 }
 
+// SetTitle renames an issue.
+func (m *Memory) SetTitle(number int64, title string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if is, ok := m.issues[number]; ok {
+		is.Title = title
+	}
+}
+
 func (m *Memory) AddIssueLabels(_ context.Context, number int64, ids []int64) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
