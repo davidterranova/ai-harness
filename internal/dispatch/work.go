@@ -383,6 +383,13 @@ func (r *stateRun) execute(ctx context.Context) error {
 			if err := r.checkStopped(ctx); err != nil { // the checks take a while
 				return err
 			}
+			if !commitLine.MatchString(res.Text) {
+				if attempt == MaxAttempts {
+					return errors.New("the agent gave no report (a `COMMIT:` line)")
+				}
+				task = "Your last message has no `COMMIT:` line, so it is not a report. Finish with the report in the format of the task: a `COMMIT: <Conventional Commits subject>` line, then what you changed and why, how you verified it, and what the reviewer should look at."
+				continue
+			}
 			return r.deliver(ctx, branch, base, res.Text, notes)
 		}
 		if attempt == MaxAttempts {
@@ -507,14 +514,11 @@ func (r *stateRun) ask(ctx context.Context, question string) error {
 
 func (r *stateRun) deliver(ctx context.Context, branch, base, report string, notes []string) error {
 	s, number := r.s, r.is.Number
-	title := strings.TrimSpace(r.is.Title)
-	if title == "" {
-		title = "implement the issue"
+	m := commitLine.FindStringSubmatch(report)
+	if m == nil { // run never gets here without a report; never make a subject up
+		return errors.New("the agent gave no report (a `COMMIT:` line)")
 	}
-	subject := fmt.Sprintf("feat: %s (#%d)", strings.ToLower(title[:1])+title[1:], number)
-	if m := commitLine.FindStringSubmatch(report); m != nil {
-		subject = strings.TrimSpace(m[1])
-	}
+	subject := strings.TrimSpace(m[1])
 	summary := strings.TrimSpace(commitLine.ReplaceAllString(report, ""))
 	if _, err := s.States.Work.Commit(ctx, subject+"\n\n"+summary+fmt.Sprintf("\n\nRefs #%d", number)); err != nil {
 		return err
