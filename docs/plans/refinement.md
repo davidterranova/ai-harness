@@ -147,6 +147,7 @@ Each one is ticked with its evidence (a PR, a test, a live ticket) by the iterat
   - #65: `TestRefinerDefinitionIntegration` (asked to create a file, it wrote nothing), the read-only tool list of `refiner.yaml`, and the refine run, which only edits the body and its own comment and makes no commit or push (unit tests). Labels and issues stay the engine's (`can.refine` grants neither).
 - [ ] **C7** Tickets pinned to `feature@4` are unaffected, `feature/v4.yaml` is unchanged, and `make check` passes. *CI; a `feature@4` ticket moved through Todo → In Progress after the release.*
 - [ ] **C8** `make install-skill` installs `refine-ticket` into `~/.claude/skills`. On a Gitea issue it produces the same template, and with the user's confirmation it writes the body in the format `/ai approve` reads. *Live run of the skill on a ticket.*
+  - Met in #67: `make skill` generates `SKILL.md` from the refiner prompt's shared part and `skills/refine-ticket/steps.md`; `TestSkillIsUpToDate` and `TestSkillWritesTheBodyTheEngineReads` guard drift; `make install-skill` linked it and Claude Code listed the skill. Live run on a Gitea issue pending.
 - [ ] **C9** Dogfooded on at least two real ai-harness tickets, one of them split. Friction filed as `harness/friction`. *Ticket links.*
 - [ ] **C10** `docs/usage.md`, `README.md` and `gitea-harness.md` describe the refinement flow, `/ai approve` and the skill. *The docs PR.*
 
@@ -173,8 +174,8 @@ Iterations 3 and 5 can run in parallel once 2 is merged.
 | 1 | Tracker writes | `feat/refinement-1-tracker-writes` | done | #64 |
 | 2 | The refiner and its run | `feat/refinement-2-refiner` | done | #65 |
 | 3 | `/ai approve`, `/ai fix` in Refinement | `feat/refinement-3-approve` | done | #66 |
-| 4 | `feature@5` | `feat/refinement-4-feature-v5` | in review; live check after the merge | #68 |
-| 5 | Local skill | | todo | |
+| 4 | `feature@5` | `feat/refinement-4-feature-v5` | merged; live check pending | #68 |
+| 5 | Local skill | `feat/refinement-5-skill` | done | #67 |
 | 6 | Dogfood and release | | todo | |
 
 ## Branch rules
