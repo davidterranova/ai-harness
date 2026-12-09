@@ -193,7 +193,7 @@ func runDispatch(ctx context.Context, opt options, issue int64, stdout io.Writer
 		return err
 	}
 	// The agent never gets the Gitea token: the engine does every write (D5).
-	var runner agent.Runner = &agent.ClaudeCLI{Env: envWithout(os.Environ(), "GITEA_TOKEN")}
+	var runner agent.Runner = &agent.ClaudeCLI{Env: envWithout(os.Environ(), "GITEA_TOKEN"), Transcript: os.Stderr}
 	if err := agent.CheckToken(agents.Claude.TokenEnv, getenv(agents.Claude.TokenEnv)); err != nil {
 		// Answer every pending command with the reason, so it shows on the issue, not only in the log.
 		log.Error("claude token rejected before any run", "error", err)

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"strconv"
@@ -21,6 +22,9 @@ type ClaudeCLI struct {
 	Bin string
 	// Env is the environment of the child process; os.Environ() when nil.
 	Env []string
+	// Transcript receives one line per agent step (tool calls, messages, tool errors) as the run
+	// goes, for the job log; nil discards them.
+	Transcript io.Writer
 }
 
 // Args builds the command line for a request. Tools outside Allow are denied in headless mode.
@@ -31,7 +35,9 @@ func Args(req Request) []string {
 		"-p", req.Task,
 		"--model", req.Agent.Model,
 		"--max-turns", strconv.Itoa(req.Agent.MaxTurns),
-		"--output-format", "json",
+		// stream-json prints each step as it happens (for the transcript) and ends with the same
+		// result document as json; headless mode requires --verbose with it.
+		"--output-format", "stream-json", "--verbose",
 		"--append-system-prompt", req.Agent.Prompt,
 		// Isolation: the run behaves the same on a runner and on a workstation. It reads the
 		// repository's own settings, but no user settings, no MCP servers (an onboarded repo's
@@ -67,8 +73,10 @@ type FailingRunner struct{ Err error }
 
 func (f FailingRunner) Run(context.Context, Request) (Result, error) { return Result{}, f.Err }
 
-// cliResult is the JSON document `claude -p --output-format json` prints (spike F9).
+// cliResult is the result event of `claude -p --output-format stream-json`, the same document
+// `--output-format json` prints (spike F9).
 type cliResult struct {
+	Type       string  `json:"type"`
 	Result     string  `json:"result"`
 	IsError    bool    `json:"is_error"`
 	NumTurns   int     `json:"num_turns"`
@@ -81,11 +89,18 @@ type cliResult struct {
 	} `json:"usage"`
 }
 
-// ParseResult reads the CLI's JSON output.
+// ParseResult reads the CLI's output: the last result event of a stream, or a single JSON document.
 func ParseResult(out []byte) (Result, error) {
 	var r cliResult
-	if err := json.Unmarshal(bytes.TrimSpace(out), &r); err != nil {
-		return Result{}, fmt.Errorf("claude output is not JSON: %w", err)
+	found := false
+	for _, line := range bytes.Split(bytes.TrimSpace(out), []byte("\n")) {
+		var ev cliResult
+		if json.Unmarshal(line, &ev) == nil && (ev.Type == "result" || ev.Type == "") {
+			r, found = ev, true
+		}
+	}
+	if !found {
+		return Result{}, errors.New("claude output has no result event")
 	}
 	res := Result{
 		Text: r.Result, IsError: r.IsError, Turns: r.NumTurns, CostUSD: r.CostUSD,
@@ -113,6 +128,11 @@ func (c *ClaudeCLI) Run(ctx context.Context, req Request) (Result, error) {
 	}
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if c.Transcript != nil {
+		tw := &transcriptWriter{out: c.Transcript, agent: req.Agent.Name}
+		cmd.Stdout = io.MultiWriter(&stdout, tw)
+		defer tw.flush()
+	}
 	err := cmd.Run()
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		return Result{}, fmt.Errorf("agent %s timed out after %s", req.Agent.Name, req.Agent.Timeout)

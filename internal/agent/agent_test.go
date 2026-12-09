@@ -96,7 +96,7 @@ func TestArgs(t *testing.T) {
 			t.Errorf("args %v: missing isolation flag %s", args, flag)
 		}
 	}
-	for _, pair := range [][2]string{{"--setting-sources", "project"}, {"-p", "why?"}, {"--model", "claude-haiku-5-5"}, {"--max-turns", "5"}, {"--output-format", "json"}, {"--disallowedTools", "Edit"}, {"--append-system-prompt", "Be brief."}} {
+	for _, pair := range [][2]string{{"--setting-sources", "project"}, {"-p", "why?"}, {"--model", "claude-haiku-5-5"}, {"--max-turns", "5"}, {"--output-format", "stream-json"}, {"--disallowedTools", "Edit"}, {"--append-system-prompt", "Be brief."}} {
 		i := slices.Index(args, pair[0])
 		if i < 0 || i+1 >= len(args) || args[i+1] != pair[1] {
 			t.Errorf("args %v: want %s %q", args, pair[0], pair[1])
