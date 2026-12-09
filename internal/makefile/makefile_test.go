@@ -30,7 +30,7 @@ func TestTargetsRunTheStepsOfCI(t *testing.T) {
 		"lint":           {`golangci-lint run ./...`},
 		"test":           {`go test ./...`},
 		"test-race":      {`go test -race ./...`},
-		"test-claude-it": {`HARNESS_CLAUDE_IT=1 go test ./internal/agent -run Integration`},
+		"test-claude-it": {`HARNESS_CLAUDE_IT=1 go test ./internal/agent ./internal/dispatch -run Integration`},
 		"validate":       {`go run ./cmd/harness validate --base "origin/main"`},
 		"build":          {`CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o bin/harness ./cmd/harness`},
 		"image": {
