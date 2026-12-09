@@ -1,0 +1,62 @@
+package dispatch
+
+import (
+	"context"
+	"strings"
+	"testing"
+	"time"
+
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
+)
+
+func TestSweepFailsRunsThatNeverReported(t *testing.T) {
+	ctx := context.Background()
+	mem, _ := setup(t, &fakeRunner{})
+	start := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	mem.AddComment(7, "ai-bot", "✅ an earlier report\n\n"+runTag("implementer", 1, 1))
+	mem.AddComment(7, "ai-bot", "⏳ The `implementer` agent is working on this ticket. [Run log](https://git/run/9)\n\n"+runTag("implementer", 1, 2))
+	addLabel(t, mem, 7, "ai/working")
+
+	if n, err := SweepStale(ctx, mem, "ai-bot", start.Add(30*time.Minute), time.Hour); err != nil || n != 0 {
+		t.Fatalf("a run within its time is left alone: %d, %v", n, err)
+	}
+	if n, err := SweepStale(ctx, mem, "ai-bot", start.Add(2*time.Hour), time.Hour); err != nil || n != 1 {
+		t.Fatalf("SweepStale = %d, %v", n, err)
+	}
+	is, _ := mem.GetIssue(ctx, 7)
+	if !is.HasLabel("ai/failed") || is.HasLabel("ai/working") {
+		t.Fatalf("labels %v", is.Labels)
+	}
+	c := lastComment(mem, 7)
+	for _, want := range []string{"This run never reported", "[Run log](https://git/run/9)", "/ai retry", runTag("implementer", 1, 2)} {
+		if !strings.Contains(c, want) {
+			t.Errorf("comment misses %q:\n%s", want, c)
+		}
+	}
+	if !strings.HasPrefix(mem.Comments[7][0], "✅") {
+		t.Error("only the placeholder is rewritten")
+	}
+}
+
+func TestParseRun(t *testing.T) {
+	f := func(name string, cost float64) string {
+		return footer(agent.Agent{Name: name, Model: "m"}, agent.Result{CostUSD: cost}, "https://git/run/1")
+	}
+	cases := map[string]struct {
+		body string
+		ok   bool
+		want RunInfo
+	}{
+		"a report":             {"✅ done\n\n" + f("implementer", 0.12), true, RunInfo{Agent: "implementer", CostUSD: 0.12}},
+		"a failure":            {"**ai-harness**: the `reviewer` agent stopped: boom\n\n" + f("reviewer", 0.3), true, RunInfo{Agent: "reviewer", CostUSD: 0.3, Failed: true}},
+		"a budget stop":        {"💸 **Ticket budget reached**: …\n\n" + runTag("implementer", 3, 1), true, RunInfo{Agent: "implementer", Failed: true}},
+		"a placeholder":        {"⏳ The `implementer` agent is working\n\n" + runTag("implementer", 3, 1), false, RunInfo{}},
+		"a board sync comment": {"**ai-harness**\n\n- moved back", false, RunInfo{}},
+	}
+	for name, tc := range cases {
+		got, ok := ParseRun(tc.body)
+		if ok != tc.ok || (ok && got != tc.want) {
+			t.Errorf("%s: ParseRun = %+v, %t", name, got, ok)
+		}
+	}
+}

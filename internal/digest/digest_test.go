@@ -1,0 +1,101 @@
+package digest
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/tracker"
+)
+
+type fakeSource struct {
+	issues   []tracker.Issue
+	comments []tracker.Comment
+	err      error
+}
+
+func (f fakeSource) ListIssues(context.Context, tracker.ListFilter) ([]tracker.Issue, error) {
+	return f.issues, f.err
+}
+func (f fakeSource) CommentsSince(context.Context, time.Time) ([]tracker.Comment, error) {
+	return f.comments, nil
+}
+
+func foot(agent, cost string) string {
+	return "<sub>" + agent + " · claude-sonnet-5-5 · 9 turns · 2m · 1 in / 2 out tokens · ~$" + cost + " · [run](https://git/run/1)</sub>"
+}
+
+func TestCollectAndRender(t *testing.T) {
+	ctx := context.Background()
+	src := fakeSource{
+		issues: []tracker.Issue{
+			{Number: 2, Title: "Lint", Open: true, Labels: []string{"status/in-review", "workflow/feature@3"}},
+			{Number: 6, Title: "Backup", Open: true, Labels: []string{"status/in-progress", "ai/failed"}},
+			{Number: 7, Title: "Docs", Open: true, Labels: []string{"status/in-progress"}},
+		},
+		comments: []tracker.Comment{
+			{Author: "ai-bot", Body: "✅ opened #8\n\n" + foot("implementer", "0.12")},
+			{Author: "ai-bot", Body: "**ai-harness**: the `reviewer` agent stopped: 422\n\n" + foot("reviewer", "0.10")},
+			{Author: "ai-bot", Body: "⏳ The `implementer` agent is working"},
+			{Author: "dev", Body: foot("implementer", "9.00")},
+		},
+	}
+	cqrs := Collect(ctx, "homelab/cqrs", src, "ai-bot", time.Time{})
+	broken := Collect(ctx, "homelab/gone", fakeSource{err: errors.New("404 not found")}, "ai-bot", time.Time{})
+	if cqrs.Runs["implementer"].Runs != 1 || cqrs.Runs["reviewer"].Failed != 1 || cqrs.ByStatus["in-progress"] != 2 {
+		t.Fatalf("collected %+v", cqrs)
+	}
+	from, to := time.Date(2026, 12, 2, 7, 0, 0, 0, time.UTC), time.Date(2026, 12, 9, 7, 0, 0, 0, time.UTC)
+	out := Render([]Repo{cqrs, broken}, from, to, "https://git/")
+	for _, want := range []string{
+		"| homelab/cqrs | 2 in-progress · 1 in-review | 2 | 1 | ~$0.22 |",
+		"| homelab/gone | could not be read: 404 not found |",
+		"| **All** | | **2** | **1** | **~$0.22** |",
+		"- [homelab/cqrs#6](https://git/homelab/cqrs/issues/6) Backup: `ai/failed`",
+		"| implementer | 1 | 0 | ~$0.12 |",
+		"| reviewer | 1 | 1 | ~$0.10 |",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("digest misses %q:\n%s", want, out)
+		}
+	}
+	if Title(to) != "Harness digest: week of 2026-12-02" {
+		t.Errorf("Title = %q", Title(to))
+	}
+}
+
+type fakeSink struct {
+	*tracker.Memory
+	created []string
+	closed  []int64
+}
+
+func (f *fakeSink) CreateIssue(_ context.Context, title, _ string, labels []int64) (tracker.Issue, error) {
+	f.created = append(f.created, title)
+	return tracker.Issue{Number: 99, Title: title}, nil
+}
+func (f *fakeSink) CloseIssue(_ context.Context, n int64) error {
+	f.closed = append(f.closed, n)
+	return nil
+}
+
+func TestPublishClosesTheEarlierDigest(t *testing.T) {
+	ctx := context.Background()
+	sink := &fakeSink{Memory: tracker.NewMemory()}
+	if _, err := sink.CreateLabel(ctx, tracker.Label{Name: "harness/ignore"}); err != nil {
+		t.Fatal(err)
+	}
+	sink.AddIssue(5, true, "harness/ignore") // last week's digest
+	sink.AddIssue(6, true)                   // a ticket
+	sink.AddIssue(7, true, "harness/ignore") // ignored, but not a digest
+	sink.SetTitle(5, "Harness digest: week of 2026-11-25")
+	sink.SetTitle(7, "Notes")
+	if _, err := Publish(ctx, sink, "Harness digest: week of 2026-12-02", "body"); err != nil {
+		t.Fatal(err)
+	}
+	if len(sink.created) != 1 || len(sink.closed) != 1 || sink.closed[0] != 5 {
+		t.Fatalf("created %v, closed %v", sink.created, sink.closed)
+	}
+}

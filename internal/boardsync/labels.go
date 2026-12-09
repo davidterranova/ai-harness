@@ -11,7 +11,12 @@ const (
 	colorWorkflow = "#5319e7"
 	colorAgent    = "#fbca04"
 	colorFailed   = "#d73a4a"
+	colorIgnore   = "#cccccc"
 )
+
+// IgnoreLabel keeps an issue out of the harness: no workflow, no board, no agent. The weekly
+// digest issue carries it; people can use it for issues that are not tickets.
+const IgnoreLabel = "harness/ignore"
 
 // agentLabels are the agent-state labels (D2): one exclusive scope.
 var agentLabels = []tracker.Label{
@@ -44,6 +49,7 @@ func LabelSpecs(cat workflow.Catalog, proj project.Config) []tracker.Label {
 	for _, l := range agentLabels {
 		add(l)
 	}
+	add(tracker.Label{Name: IgnoreLabel, Color: colorIgnore, Description: "Not a ticket: the harness leaves this issue alone"})
 	return out
 }
 

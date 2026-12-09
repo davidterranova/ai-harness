@@ -4,9 +4,10 @@
 //	harness sync-labels                   create the managed labels
 //	harness sync-board                    create the boards and their columns
 //	harness sync-issue --issue <n>        bring one issue in line and move its card
-//	harness reconcile [--closed-since 24h] labels, boards and every recent issue
+//	harness reconcile [--closed-since 24h] [--stale-after 70m] labels, boards, every recent issue, stale runs
 //	harness dispatch --issue <n>          answer /ai commands and run the agent a ticket's state needs
 //	harness onboard [flags] <owner/repo>  prepare a repository for the harness (operator's token)
+//	harness digest [--days 7] [--dry-run] post the weekly digest of every onboarded repository
 //	harness version
 //
 // Commands that talk to Gitea read GITEA_URL, GITEA_TOKEN and GITEA_REPO (owner/name). The harness
@@ -53,7 +54,7 @@ type options struct {
 
 func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv func(string) string) error {
 	if len(args) == 0 {
-		return errors.New("usage: harness <validate|sync-labels|sync-board|sync-issue|reconcile|dispatch|onboard|version> [flags]")
+		return errors.New("usage: harness <validate|sync-labels|sync-board|sync-issue|reconcile|dispatch|onboard|digest|version> [flags]")
 	}
 	cmd, rest := args[0], args[1:]
 	switch cmd {
@@ -62,6 +63,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 		return err
 	case "onboard":
 		return runOnboard(ctx, rest, stdout, stderr, getenv)
+	case "digest":
+		return runDigest(ctx, rest, stdout, stderr, getenv)
 	}
 	fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -72,6 +75,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 	issue := fs.Int64("issue", 0, "sync-issue, dispatch: issue number")
 	sender := fs.String("sender", "", "sync-issue: login of the user whose change triggered the sync; changes by the harness account itself are not checked against the workflow's transitions")
 	closedSince := fs.Duration("closed-since", 24*time.Hour, "reconcile: also sync issues closed within this duration")
+	staleAfter := fs.Duration("stale-after", 70*time.Minute, "reconcile: fail the runs still working after this long (the agents job stops at 55 minutes)")
 	if err := fs.Parse(rest); err != nil {
 		return err
 	}
@@ -149,6 +153,17 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 		if _, err := fmt.Fprintf(stdout, "reconciled %d issue(s), %d failed\n", synced, failed); err != nil {
 			return err
 		}
+		bot, err := client.Whoami(ctx)
+		if err != nil {
+			return err
+		}
+		swept, err := dispatch.SweepStale(ctx, client, bot, time.Now(), *staleAfter)
+		if err != nil {
+			return err
+		}
+		if _, err := fmt.Fprintf(stdout, "failed %d run(s) that never reported\n", swept); err != nil {
+			return err
+		}
 		if failed > 0 {
 			return fmt.Errorf("%d issue(s) failed to sync", failed)
 		}
@@ -181,7 +196,7 @@ func runDispatch(ctx context.Context, opt options, issue int64, stdout io.Writer
 		return err
 	}
 	// The agent never gets the Gitea token: the engine does every write (D5).
-	var runner agent.Runner = &agent.ClaudeCLI{Env: envWithout(os.Environ(), "GITEA_TOKEN")}
+	var runner agent.Runner = &agent.ClaudeCLI{Env: envWithout(os.Environ(), "GITEA_TOKEN"), Transcript: os.Stderr}
 	if err := agent.CheckToken(agents.Claude.TokenEnv, getenv(agents.Claude.TokenEnv)); err != nil {
 		// Answer every pending command with the reason, so it shows on the issue, not only in the log.
 		log.Error("claude token rejected before any run", "error", err)
@@ -192,6 +207,7 @@ func runDispatch(ctx context.Context, opt options, issue int64, stdout io.Writer
 		Runner: runner,
 		Repo:   getenv("GITEA_REPO"), Dir: dir,
 		AllowedUsers: strings.FieldsFunc(getenv("HARNESS_ALLOWED_USERS"), func(r rune) bool { return r == ',' || r == ' ' }),
+		Paused:       isTrue(getenv("HARNESS_PAUSED")),
 		RunURL:       strings.TrimRight(getenv("GITEA_URL"), "/") + "/" + getenv("GITEA_REPO") + "/actions/runs/" + getenv("GITHUB_RUN_ID"),
 	}
 	if _, statErr := os.Stat(opt.projectFile); statErr == nil {
@@ -329,4 +345,13 @@ func checkImmutable(ctx context.Context, base, dir string) error {
 		}
 	}
 	return workflow.CheckImmutable(published, current)
+}
+
+// isTrue reads a boolean switch from an Actions variable: an unset variable is false.
+func isTrue(v string) bool {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "1", "true", "yes", "on":
+		return true
+	}
+	return false
 }

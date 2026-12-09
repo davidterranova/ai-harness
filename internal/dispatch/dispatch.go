@@ -67,8 +67,14 @@ type Service struct {
 	AllowedUsers []string
 	// States runs the agents of workflow states; nil in repositories that are not onboarded.
 	States *StateRunner
+	// Paused is the global kill switch (the HARNESS_PAUSED Actions variable, set on the repository
+	// or its organisation): no agent starts, and commands other than `/ai stop` are declined.
+	Paused bool
 	Log    *slog.Logger
 }
+
+// pausedReply declines a command while the harness is paused.
+const pausedReply = "⏸️ The harness is paused (the `HARNESS_PAUSED` Actions variable), so no agent starts. Post the command again once it is resumed."
 
 // mayCommand decides whether a user may command agents: the repository owner and the allowed
 // users always may. Anyone else needs write access, which only a bot with admin rights can look up
@@ -142,7 +148,13 @@ func (s *Service) HandleIssue(ctx context.Context, number int64) (int, error) {
 			s.Log.Info("ignoring command from a user without write access", "issue", number, "author", cmd.Author)
 			continue
 		}
-		if err := s.handle(ctx, number, cmd); err != nil {
+		handle := s.handle
+		if s.Paused && cmd.Verb != "stop" {
+			handle = func(ctx context.Context, number int64, cmd Command) error {
+				return s.reply(ctx, number, cmd, pausedReply)
+			}
+		}
+		if err := handle(ctx, number, cmd); err != nil {
 			return handled, err
 		}
 		handled++
@@ -159,9 +171,32 @@ func (s *Service) handle(ctx context.Context, number int64, cmd Command) error {
 		return s.ask(ctx, number, cmd)
 	case "fix":
 		return s.fix(ctx, number, cmd)
+	case "stop":
+		return s.stop(ctx, number, cmd)
+	case "retry":
+		return s.retry(ctx, number, cmd)
 	default:
-		return s.reply(ctx, number, cmd, fmt.Sprintf("`/ai %s` is not a command yet. Available: `/ai ask <question>`, `/ai fix <what to change>`.", cmd.Verb))
+		return s.reply(ctx, number, cmd, fmt.Sprintf("`/ai %s` is not a command. Available: %s.", cmd.Verb, commandList))
 	}
+}
+
+// commandList is the help line of unknown commands.
+const commandList = "`/ai ask <question>`, `/ai fix <what to change>`, `/ai retry`, `/ai stop`"
+
+// stop pauses the agents of a ticket: no agent starts while it has ai/paused, and a run already
+// going stops before it pushes or posts (stateRun.checkStopped). On a pull request it pauses the
+// ticket the pull request implements.
+func (s *Service) stop(ctx context.Context, number int64, cmd Command) error {
+	ticket, err := s.Ticket(ctx, number)
+	if err != nil {
+		ticket = number
+	}
+	s.setAgentLabel(ctx, ticket, labelPaused)
+	where := "this ticket"
+	if ticket != number {
+		where = fmt.Sprintf("ticket #%d", ticket)
+	}
+	return s.reply(ctx, number, cmd, fmt.Sprintf("⏸️ Paused %s (`ai/paused`): no agent starts on it, and a run already going stops before it pushes or posts. Remove the label to resume.", where))
 }
 
 func (s *Service) ask(ctx context.Context, number int64, cmd Command) error {
@@ -186,8 +221,8 @@ func (s *Service) ask(ctx context.Context, number int64, cmd Command) error {
 	if runErr != nil {
 		s.Log.Error("agent run failed", "issue", number, "agent", a.Name, "error", runErr)
 		s.setAgentLabel(ctx, number, labelFailed)
-		body := fmt.Sprintf("**ai-harness**: the `%s` agent could not answer: %s\n\n[Run log](%s). Post the command again to retry.",
-			a.Name, oneLine(runErr.Error()), s.RunURL)
+		body := fmt.Sprintf("**ai-harness**: the `%s` agent could not answer: %s\n\n[Run log](%s). Post the command again to retry.\n\n%s",
+			a.Name, oneLine(runErr.Error()), s.RunURL, footer(a, res, s.RunURL))
 		return s.T.EditComment(ctx, claim.ID, replyBody(cmd, body))
 	}
 	s.setAgentLabel(ctx, number, "")
@@ -227,7 +262,8 @@ func replyBody(cmd Command, body string) string {
 	return quote + "\n\n" + body + "\n\n" + Marker(cmd.CommentID)
 }
 
-// setAgentLabel puts one ai/* label on the issue, or clears them when name is empty. Label
+// setAgentLabel puts one ai/* label on the issue, or clears them when name is empty. The ai/*
+// labels are one exclusive scope, so it leaves a paused issue alone: only a human unpauses. Label
 // problems are logged and never fail the run: the answer matters more than the badge.
 func (s *Service) setAgentLabel(ctx context.Context, number int64, name string) {
 	labels, err := s.T.ListLabels(ctx)
@@ -238,6 +274,9 @@ func (s *Service) setAgentLabel(ctx context.Context, number int64, name string) 
 	is, err := s.T.GetIssue(ctx, number)
 	if err != nil {
 		s.Log.Warn("cannot read issue labels", "error", err)
+		return
+	}
+	if is.HasLabel(labelPaused) && name != labelPaused {
 		return
 	}
 	for _, l := range labels {

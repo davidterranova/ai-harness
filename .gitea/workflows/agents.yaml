@@ -36,6 +36,7 @@ jobs:
       # Who may command agents besides the repo owner (comma-separated). Only repo admins can set
       # Actions variables; the bot cannot look up other users' permissions without admin rights.
       HARNESS_ALLOWED_USERS: ${{ vars.HARNESS_ALLOWED_USERS }}
+      HARNESS_PAUSED: ${{ vars.HARNESS_PAUSED }}   # "true" stops every agent (kill switch)
     steps:
       - name: Check out the repository
         # The token goes in a one-off header, so it is not written to .git/config where the agent

@@ -50,6 +50,9 @@ const (
 var (
 	runMarker      = regexp.MustCompile(`<!-- ai-harness:run agent=([a-z][a-z0-9-]*) entry=(\d+) round=(\d+) -->`)
 	questionMarker = "<!-- ai-harness:question -->"
+	// retryMarker is on the bot's acknowledgement of `/ai retry`, on the ticket: the state's agent
+	// is due again once after it.
+	retryMarker    = "<!-- ai-harness:retry -->"
 	commitLine     = regexp.MustCompile(`(?m)^COMMIT:\s*(.+)$`)
 	needsInputLine = regexp.MustCompile(`(?ms)^NEEDS_INPUT:\s*(.+)$`)
 )
@@ -97,14 +100,20 @@ func entryID(events []tracker.LabelEvent, label string) int64 {
 	return id
 }
 
-// due decides whether the state's agent should run now: never yet for this entry (round 1), or the
-// last run asked a question and an allowed human has answered since (the next round).
+// due decides whether the state's agent should run now: never yet for this entry (round 1), a
+// retry was asked since the last run, or the last run asked a question and an allowed human has
+// answered since (the next round).
 func (s *Service) due(ctx context.Context, comments []tracker.Comment, agentName string, entry int64) (round int, answer *tracker.Comment, err error) {
 	runs := runRecords(comments, s.Bot, agentName, entry)
 	if len(runs) == 0 {
 		return 1, nil, nil
 	}
 	last := runs[len(runs)-1]
+	for _, c := range comments {
+		if c.ID > last.comment.ID && c.Author == s.Bot && strings.Contains(c.Body, retryMarker) {
+			return last.round + 1, nil, nil
+		}
+	}
 	if !last.question {
 		return 0, nil, nil
 	}
@@ -130,7 +139,7 @@ func (s *Service) due(ctx context.Context, comments []tracker.Comment, agentName
 // RunState runs the agent the issue's current state starts, if it is due. It returns whether an
 // agent ran.
 func (s *Service) RunState(ctx context.Context, number int64) (bool, error) {
-	if s.States == nil {
+	if s.States == nil || s.Paused {
 		return false, nil
 	}
 	is, err := s.T.GetIssue(ctx, number)
@@ -166,14 +175,27 @@ func (s *Service) RunState(ctx context.Context, number int64) (bool, error) {
 	if err != nil || !won {
 		return false, err
 	}
+	if budget := s.ticketBudget(); budget > 0 {
+		if spent := spentOn(comments, s.Bot); spent >= budget {
+			s.setAgentLabel(ctx, number, labelFailed)
+			body := fmt.Sprintf("💸 **Ticket budget reached**: agents have spent about $%.2f on this ticket, and its budget is $%.2f, so the `%s` agent did not start.\n\nRaise `limits.ticket_budget_usd` in `.ai-harness/project.yaml`, then comment `/ai retry`.",
+				spent, budget, a.Name)
+			return true, s.T.EditComment(ctx, claim.ID, body+"\n\n"+runTag(a.Name, entry, round))
+		}
+	}
 	s.setAgentLabel(ctx, number, labelWorking)
 	r := &stateRun{s: s, is: is, w: w, state: state, agent: a, claim: claim, tag: runTag(a.Name, entry, round), comments: comments, answer: answer}
 	if err := r.execute(ctx); err != nil {
-		s.Log.Error("state run failed", "issue", number, "agent", a.Name, "error", err)
 		_ = s.States.Work.Discard(ctx)
+		if errors.Is(err, errStopped) {
+			body := fmt.Sprintf("⏹️ The `%s` agent was stopped (`ai/paused`): its work was discarded and nothing was pushed or posted. Remove `ai/paused` to resume.\n\n%s",
+				a.Name, footer(a, r.spent, s.RunURL))
+			return true, s.T.EditComment(ctx, claim.ID, body+"\n\n"+r.tag)
+		}
+		s.Log.Error("state run failed", "issue", number, "agent", a.Name, "error", err)
 		s.setAgentLabel(ctx, number, labelFailed)
-		body := fmt.Sprintf("**ai-harness**: the `%s` agent stopped: %s\n\n[Run log](%s). Move the ticket out of **%s** and back to retry.",
-			a.Name, oneLine(err.Error()), s.RunURL, state.Column)
+		body := fmt.Sprintf("**ai-harness**: the `%s` agent stopped: %s\n\n[Run log](%s). Comment `/ai retry` to run it again.\n\n%s",
+			a.Name, oneLine(err.Error()), s.RunURL, footer(a, r.spent, s.RunURL))
 		return true, s.T.EditComment(ctx, claim.ID, body+"\n\n"+r.tag)
 	}
 	return true, nil
@@ -289,6 +311,9 @@ func (r *stateRun) execute(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
+		if err := r.checkStopped(ctx); err != nil {
+			return err
+		}
 		if q := needsInputLine.FindStringSubmatch(res.Text); q != nil {
 			return r.ask(ctx, strings.TrimSpace(q[1]))
 		}
@@ -310,6 +335,9 @@ func (r *stateRun) execute(ctx context.Context) error {
 		}
 		failed, output := r.runChecks(ctx)
 		if failed == "" {
+			if err := r.checkStopped(ctx); err != nil { // the checks take a while
+				return err
+			}
 			return r.deliver(ctx, branch, base, res.Text, notes)
 		}
 		if attempt == MaxAttempts {
@@ -317,6 +345,47 @@ func (r *stateRun) execute(ctx context.Context) error {
 		}
 		task = FixTask(failed, output)
 	}
+}
+
+// costInFooter reads the estimated cost in a run footer (see footer).
+var costInFooter = regexp.MustCompile(`· ~\$(\d+(?:\.\d+)?) · \[run\]`)
+
+// spentOn adds up the costs the bot's run footers report on a ticket, failed runs included.
+func spentOn(comments []tracker.Comment, bot string) float64 {
+	var total float64
+	for _, c := range comments {
+		if c.Author != bot {
+			continue
+		}
+		for _, m := range costInFooter.FindAllStringSubmatch(c.Body, -1) {
+			v, _ := strconv.ParseFloat(m[1], 64)
+			total += v
+		}
+	}
+	return total
+}
+
+// ticketBudget is the repository's per-ticket budget, or the harness default; 0 means no limit.
+func (s *Service) ticketBudget() float64 {
+	if b := s.States.Project.TicketBudgetUSD; b != nil {
+		return *b
+	}
+	return s.Agents.Claude.TicketBudgetUSD
+}
+
+// errStopped ends a run that a human paused while it worked.
+var errStopped = errors.New("stopped: the ticket was paused")
+
+// checkStopped re-reads the ticket: a human may have paused it (`/ai stop`) while the agent worked.
+func (r *stateRun) checkStopped(ctx context.Context) error {
+	is, err := r.s.T.GetIssue(ctx, r.is.Number)
+	if err != nil {
+		return err
+	}
+	if is.HasLabel(labelPaused) {
+		return errStopped
+	}
+	return nil
 }
 
 func (r *stateRun) add(res agent.Result) {
