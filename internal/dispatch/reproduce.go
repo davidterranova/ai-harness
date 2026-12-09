@@ -107,10 +107,11 @@ func didNotRun(err error) bool {
 func (r *stateRun) deliverReproduction(ctx context.Context, branch, report, command, output string, notes []string) error {
 	s, number := r.s, r.is.Number
 	subject := fmt.Sprintf("test: reproduce #%d", number)
+	report = unwrapFence(report)
 	if m := commitLine.FindStringSubmatch(report); m != nil {
 		subject = strings.TrimSpace(m[1])
 	}
-	summary := strings.TrimSpace(testLine.ReplaceAllString(commitLine.ReplaceAllString(report, ""), ""))
+	summary := unwrapFence(testLine.ReplaceAllString(commitLine.ReplaceAllString(report, ""), ""))
 	if _, err := s.States.Work.Commit(ctx, subject+"\n\n"+summary+fmt.Sprintf("\n\nRefs #%d", number)); err != nil {
 		return err
 	}
