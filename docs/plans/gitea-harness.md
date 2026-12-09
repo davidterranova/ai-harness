@@ -370,7 +370,7 @@ What the round showed:
 
 The candidates from the committed specs:
 
-- A **Refinement** column before In Progress: a product/architect agent writes the spec and plan into the issue and the human approves with `/ai approve`, which is the first gate.
+- A **Refinement** column before In Progress: a product/architect agent writes the spec and plan into the issue and the human approves with `/ai approve`, which is the first gate. Taken up as Inc 8.
 - **More reviewers:** security analyst and QA, where QA runs the build in parallel with code review.
 - **Complexity classes** (`size/S|M|L`) that choose model, effort and how many reviewers run.
 - A **research workflow**: one more catalog entry (D9–D11), with no engine change.
@@ -379,6 +379,17 @@ The candidates from the committed specs:
 - A central dispatcher (Gitea webhook → one service), if keeping a trigger workflow in every repo becomes a burden.
 - MCP servers per agent (Gitea, Datadog, …), and a learning loop that turns lessons into PRs on `prompts/`.
 - **Dragging a card changes state**, once Gitea 29 ships project workflows: an "item column changed" workflow sets the matching `status/*` label, so drag and label stay in step both ways. First check that a label set by a project workflow fires `issues: labeled` for Actions.
+
+### Inc 8: Ticket refinement
+
+**Value:** a ticket reaches the implementer with its functional and non-functional requirements, its edge cases and how to handle each, and acceptance criteria, all approved by a human before any code.
+
+Scope, decisions, contract and iterations: [refinement.md](refinement.md). In short:
+- `feature@5` starts with a Refinement column (`status/refinement`). The read-only `refiner` agent asks its questions in one batch, then rewrites the issue body in a formal template, keeping the original request collapsed at the bottom.
+- `/ai fix` in Refinement reruns it with feedback. `/ai approve` moves the ticket to Todo; when the refiner proposed a split, it first creates the sub-tickets in Todo and closes the original as split.
+- A local Claude Code skill, `refine-ticket`, shares the refiner's rules and template, for interactive refinement.
+
+**Done when:** every acceptance criterion of [refinement.md](refinement.md) is ticked with its evidence, or waived by David.
 
 ## Guardrails from day one
 
@@ -421,5 +432,6 @@ The candidates from the committed specs:
 | 5 | Onboard an external repo | 4 | `feat/gitea-harness-inc5-onboarding`, `fix/gitops-shallow-clone-branches`, `docs/onboarding-bot-token-command`, `chore/register-cqrs`, `fix/review-own-pull` | done | #18, #19, #20, #21, #22 |
 | 6 | Run it safely, see cost | 4 | `feat/gitea-harness-inc6-ops`, `feat/reviewer-runs-checks`, `fix/image-concurrent-builds` | done | #26, #25, #28 |
 | 7 | Second workflow and a version bump | 4 | `feat/gitea-harness-inc7-bug-workflow`, `fix/reproduce-test-command` | done | #30, #35 |
+| 8 | Ticket refinement ([plan](refinement.md)) | 7 | `docs/refinement-plan`, then one branch per iteration | in progress | |
 
 Inc 5, 6 and 7 can run in parallel once Inc 4 is merged.
