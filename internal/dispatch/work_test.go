@@ -281,6 +281,33 @@ func TestFailingCheckGetsOneRetry(t *testing.T) {
 	}
 }
 
+func TestCommitAndPullRequestAfterAFailedCheckDescribeTheWholeChange(t *testing.T) {
+	ctx := context.Background()
+	calls := 0
+	checks := func(context.Context, string, string) (string, error) {
+		calls++
+		if calls == 1 {
+			return "QF1001", errors.New("exit status 1")
+		}
+		return "ok", nil
+	}
+	runner := &scriptRunner{replies: []agent.Result{
+		{Text: "COMMIT: feat: add the hint (#4)\n\nAdds the hint to the error."},
+		{Text: "COMMIT: fix: satisfy the linter (#4)\n\nApplies De Morgan's law."},
+	}}
+	work := &fakeWork{changed: [][]string{{"x.go"}}}
+	mem, svc := workSetup(t, runner, work, checks)
+	if _, err := svc.RunState(ctx, 4); err != nil {
+		t.Fatal(err)
+	}
+	if len(work.commits) != 1 || !strings.Contains(work.commits[0], "add the hint") {
+		t.Fatalf("the commit must describe the hint: %q", work.commits)
+	}
+	if len(mem.Pulls) != 1 || !strings.Contains(mem.Pulls[0].Title+mem.Pulls[0].Body, "add the hint") {
+		t.Fatalf("the pull request must describe the hint: %+v", mem.Pulls)
+	}
+}
+
 func TestChecksThatKeepFailingStopTheRun(t *testing.T) {
 	ctx := context.Background()
 	checks := func(context.Context, string, string) (string, error) { return "boom", errors.New("exit status 1") }
