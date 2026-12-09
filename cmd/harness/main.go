@@ -9,7 +9,7 @@
 //	harness onboard [flags] <owner/repo>  prepare a repository for the harness (operator's token)
 //	harness digest [--days 7] [--dry-run] post the weekly digest of every onboarded repository
 //	harness workflows [--base <git-rev>]  open tickets per workflow version; fails if a removed one is in use
-//	harness version
+//	harness version [--json]              print the engine version; --json prints {"version":"v0.8.1"}
 //
 // Commands that talk to Gitea read GITEA_URL, GITEA_TOKEN and GITEA_REPO (owner/name). The harness
 // directory (workflows, agents, prompts, claude.yaml) is --harness, or $HARNESS_HOME, or ./harness.
@@ -60,8 +60,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 	cmd, rest := args[0], args[1:]
 	switch cmd {
 	case "version":
-		_, err := fmt.Fprintln(stdout, Version)
-		return err
+		return runVersion(rest, stdout, stderr)
 	case "onboard":
 		return runOnboard(ctx, rest, stdout, stderr, getenv)
 	case "digest":

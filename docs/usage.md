@@ -193,7 +193,7 @@ The engine is the `harness` binary (`go run ./cmd/harness …` in this repositor
 | `harness onboard [flags] <owner>/<repo>` | Prepares a repository; see [onboarding.md](onboarding.md). Uses the operator's token. |
 | `harness digest [--days 7] [--dry-run] [--bot ai-bot]` | Posts the weekly digest issue in ai-harness for every repository of the registry. `--dry-run` prints it. |
 | `harness workflows [--base <rev>]` | Lists the open tickets pinned to each workflow version, in ai-harness and every repository of the registry. With `--base`, fails if a version removed since that revision still has open tickets (CI runs it). |
-| `harness version` | The harness release that onboarded repositories pin. |
+| `harness version [--json]` | The harness release that onboarded repositories pin. With `--json`, prints one line, `{"version":"v0.8.1"}`: an object whose `version` field is the same string as the text output. Later releases may add fields; `version` stays. Unknown flags and extra arguments fail. |
 
 Run any of them in a dry or local way first: `validate`, `onboard --dry-run` and `digest --dry-run` change nothing.
 
