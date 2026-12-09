@@ -8,6 +8,7 @@ Workflows, agents and Claude access are defined in YAML in this repository. Othe
 
 **Start here:** [docs/usage.md](docs/usage.md), which covers how to work with the harness and every command. To add a repository, see [docs/onboarding.md](docs/onboarding.md).
 
+- Conventions for contributors and agents: [CLAUDE.md](CLAUDE.md)
 - The plan, with its decisions, contract and increments: [docs/plans/gitea-harness.md](docs/plans/gitea-harness.md)
 - The earlier design specs (Draft v2) and pilot records are kept under the git tags `archive/specs-draft-v2` and `archive/ft-001-inc-02`. They are a source of ideas, not requirements.
 
