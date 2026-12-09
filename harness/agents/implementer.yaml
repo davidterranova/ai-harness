@@ -1,4 +1,4 @@
-# Implements a ticket when it enters In Progress (feature@2). It only edits files and runs the
+# Implements a ticket when it enters In Progress (feature) or Fix (bug, with prompts/fix.md). It only edits files and runs the
 # toolchain: the engine runs the project checks, commits, pushes the ai/<n>-<slug> branch and opens
 # the pull request (D5). Go tools are listed because ai-harness is a Go repository; per-project tool
 # lists come with onboarding (Inc 5).

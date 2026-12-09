@@ -50,7 +50,7 @@ image:
 # Same checks as the smoke test in .gitea/workflows/image.yaml.
 smoke: image
 	docker run --rm "$(IMAGE):build" sh -ec '\
-	  printf "workflows:\n  default: feature\n  enabled: { feature: 1 }\n" > /tmp/project.yaml; \
+	  printf "workflows:\n  default: feature\n  enabled: { feature: 4 }\n" > /tmp/project.yaml; \
 	  harness validate --project /tmp/project.yaml; \
 	  claude --version; \
 	  git --version'
