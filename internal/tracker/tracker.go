@@ -145,6 +145,12 @@ type Tracker interface {
 	GetIssue(ctx context.Context, number int64) (Issue, error)
 	// ListIssues lists issues only, never pull requests.
 	ListIssues(ctx context.Context, f ListFilter) ([]Issue, error)
+	// CreateIssue opens an issue with the given labels and returns it.
+	CreateIssue(ctx context.Context, title, body string, labelIDs []int64) (Issue, error)
+	// EditIssueBody replaces the description of an issue.
+	EditIssueBody(ctx context.Context, number int64, body string) error
+	// CloseIssue closes an issue. Closing a closed issue is not an error.
+	CloseIssue(ctx context.Context, number int64) error
 	AddIssueLabels(ctx context.Context, number int64, labelIDs []int64) error
 	RemoveIssueLabel(ctx context.Context, number int64, labelID int64) error
 	Comment(ctx context.Context, number int64, body string) (Comment, error)
