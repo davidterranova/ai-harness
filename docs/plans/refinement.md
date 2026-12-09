@@ -134,22 +134,26 @@ SUBTICKET: <title>
 
 Each one is ticked with its evidence (a PR, a test, a live ticket) by the iteration that meets it.
 
-- [ ] **C1** A feature issue opened in ai-harness lands in Refinement (`workflow/feature@5`, `status/refinement`, the Refinement column of the Feature board), and the refiner runs with no human action. *Live ticket.*
-- [ ] **C2** The refined body follows the template: all sections, IDs (FR, NFR, EC, AC, A), each AC citing what it checks, and the original request collapsed at the bottom. *Parser and rewrite unit tests; live ticket.*
-  - Engine part met in #65: unit tests, and `TestRefinerReportIntegration`, where the real refiner (Sonnet, 6 turns, $0.16) refined a sample ticket into a report the engine accepts. Live ticket pending (iteration 4).
+- [x] **C1** A feature issue opened in ai-harness lands in Refinement (`workflow/feature@5`, `status/refinement`, the Refinement column of the Feature board), and the refiner runs with no human action. *Live ticket.*
+  - #69, opened 2026-12-09 21:49 UTC after #68 and the image rebuild: pinned to `feature@5`, card in Refinement (the board's first column), refiner claimed within 20 s and reported 30 s later (Opus, 8 turns, ~$0.35).
+- [x] **C2** The refined body follows the template: all sections, IDs (FR, NFR, EC, AC, A), each AC citing what it checks, and the original request collapsed at the bottom. *Parser and rewrite unit tests; live ticket.*
+  - Engine part met in #65: unit tests, and `TestRefinerReportIntegration`, where the real refiner (Sonnet, 6 turns, $0.16) refined a sample ticket into a report the engine accepts.
+  - Live: #69's body has every section, 6 FR, 3 NFR plus a line for each category that does not apply, 4 EC, 11 AC each citing what it checks, 4 assumptions, and the one-line request collapsed at the bottom; the report lists the assumptions.
 - [ ] **C3** On an ambiguous ticket, the refiner asks all its questions in one comment, sets `ai/needs-input` and leaves the body unchanged. A reply resumes it, and it then rewrites the body. *Unit test; live ticket.*
-  - Engine part met in #65 (`TestRefinerAsksBeforeRewriting`). Live ticket pending (iteration 4).
+  - Engine part met in #65 (`TestRefinerAsksBeforeRewriting`). Live ticket pending (iteration 6: #69 was clear enough to refine without questions).
 - [ ] **C4** `/ai fix <feedback>` in Refinement reruns the refiner. The body reflects the feedback and the original request is still intact. *Unit test; live ticket.*
-  - Engine part met in #66 (`TestFixInRefinementRunsTheRefinerAgain`). Live ticket pending (iteration 4).
+  - Engine part met in #66 (`TestFixInRefinementRunsTheRefinerAgain`). Live ticket pending (iteration 6, a human's `/ai fix`, for example on #69's assumption A-3).
 - [ ] **C5** `/ai approve` with no split moves the ticket to Todo. With a split, it creates each sub-ticket in Todo, pinned to the parent's version and starting with "Split from #n", then closes the parent with links. Run twice, it creates no duplicates. *Unit tests; live ticket with a split.*
   - Engine part met in #66: `TestApproveMovesARefinedTicketOn`, `TestApproveSplitsTheTicket` (a second approval of the closed ticket is refused), `TestApproveAfterAFailedSplitCreatesOnlyTheMissingParts`. Live ticket with a split pending (iterations 4 and 6).
 - [x] **C6** The refiner cannot edit files, push, change labels or create issues. *The agent definition checked against the real CLI (`HARNESS_CLAUDE_IT=1`); engine tests for `can.refine`.*
   - #65: `TestRefinerDefinitionIntegration` (asked to create a file, it wrote nothing), the read-only tool list of `refiner.yaml`, and the refine run, which only edits the body and its own comment and makes no commit or push (unit tests). Labels and issues stay the engine's (`can.refine` grants neither).
-- [ ] **C7** Tickets pinned to `feature@4` are unaffected, `feature/v4.yaml` is unchanged, and `make check` passes. *CI; a `feature@4` ticket moved through Todo → In Progress after the release.*
+- [x] **C7** Tickets pinned to `feature@4` are unaffected, `feature/v4.yaml` is unchanged, and `make check` passes. *CI; a `feature@4` ticket moved through Todo → In Progress after the release.*
+  - #68: CI green, `validate --base` passes (no published version changed); board tests keep a `feature@4` ticket's columns on the shared board and give a repository on `feature@4` none of `feature@5`'s. Live: `homelab/cqrs` (on `feature@4`, image `v0.8.1`) keeps its Feature columns unchanged. Not done: moving a `feature@4` ticket live, because ai-harness had no open one after the release.
 - [ ] **C8** `make install-skill` installs `refine-ticket` into `~/.claude/skills`. On a Gitea issue it produces the same template, and with the user's confirmation it writes the body in the format `/ai approve` reads. *Live run of the skill on a ticket.*
-  - Met in #67: `make skill` generates `SKILL.md` from the refiner prompt's shared part and `skills/refine-ticket/steps.md`; `TestSkillIsUpToDate` and `TestSkillWritesTheBodyTheEngineReads` guard drift; `make install-skill` linked it and Claude Code listed the skill. Live run on a Gitea issue pending.
+  - Met in #67: `make skill` generates `SKILL.md` from the refiner prompt's shared part and `skills/refine-ticket/steps.md`; `TestSkillIsUpToDate` and `TestSkillWritesTheBodyTheEngineReads` guard drift. `make install-skill` copies `SKILL.md` into `~/.claude/skills/refine-ticket` (here `~/Documents/development/ai/skills`, which `~/.claude/skills` links to), replacing an earlier install and refusing a directory it did not create; Claude Code lists the skill. Live run on a Gitea issue pending (iteration 6, with David).
 - [ ] **C9** Dogfooded on at least two real ai-harness tickets, one of them split. Friction filed as `harness/friction`. *Ticket links.*
-- [ ] **C10** `docs/usage.md`, `README.md` and `gitea-harness.md` describe the refinement flow, `/ai approve` and the skill. *The docs PR.*
+- [x] **C10** `docs/usage.md`, `README.md` and `gitea-harness.md` describe the refinement flow, `/ai approve` and the skill. *The docs PR.*
+  - `gitea-harness.md` Inc 8 (#63); `docs/usage.md` Refinement, the template, "Refine and approve a ticket", the commands and labels (#68); `README.md` status, `feature@5` and "Refining a ticket locally" (#68, #67). Iteration 6 adds the as-built notes.
 
 ## Iterations
 
@@ -174,9 +178,9 @@ Iterations 3 and 5 can run in parallel once 2 is merged.
 | 1 | Tracker writes | `feat/refinement-1-tracker-writes` | done | #64 |
 | 2 | The refiner and its run | `feat/refinement-2-refiner` | done | #65 |
 | 3 | `/ai approve`, `/ai fix` in Refinement | `feat/refinement-3-approve` | done | #66 |
-| 4 | `feature@5` | `feat/refinement-4-feature-v5` | merged; live check pending | #68 |
+| 4 | `feature@5` | `feat/refinement-4-feature-v5`, `docs/refinement-4-live` | done | #68 |
 | 5 | Local skill | `feat/refinement-5-skill` | done | #67 |
-| 6 | Dogfood and release | | todo | |
+| 6 | Dogfood and release | | in progress: real tickets through Refinement | |
 
 ## Branch rules
 
