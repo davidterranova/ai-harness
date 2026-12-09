@@ -1,0 +1,18 @@
+# Feature workflow, version 4 (Inc 7): version 3, with an implementer that asks its questions before
+# it changes anything (prompts/implementer-ask-first.md). On ai-harness#11 the version 3 implementer
+# asked after 27 turns of work. Tickets pinned to version 3 finish on it.
+name: feature
+version: 4
+board: Feature
+closed_state: done
+states:
+  - { id: todo,        label: status/todo,        column: Todo }
+  - { id: in-progress, label: status/in-progress, column: In Progress, on_enter: { agent: implementer, prompt: prompts/implementer-ask-first.md } }
+  - { id: in-review,   label: status/in-review,   column: In Review,   on_enter: reviewer }
+  - { id: done,        label: status/done,        column: Done }
+transitions:
+  - { from: todo,        to: in-progress, by: human }
+  - { from: in-progress, to: todo,        by: human }
+  - { from: in-progress, to: in-review,   by: [agent:implementer, human] }
+  - { from: in-review,   to: in-progress, by: [agent:reviewer, human] }
+  - { from: in-review,   to: done,        by: [human, event:pr_merged] }
