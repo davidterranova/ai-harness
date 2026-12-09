@@ -282,6 +282,9 @@ func (r *stateRun) execute(ctx context.Context) error {
 	if r.agent.CanReview {
 		return r.review(ctx)
 	}
+	if r.agent.CanReproduce {
+		return r.reproduce(ctx)
+	}
 	if !r.agent.CanOpenPR {
 		return fmt.Errorf("agent %s can neither open pull requests nor review them", r.agent.Name)
 	}
@@ -317,18 +320,9 @@ func (r *stateRun) execute(ctx context.Context) error {
 		if q := needsInputLine.FindStringSubmatch(res.Text); q != nil {
 			return r.ask(ctx, strings.TrimSpace(q[1]))
 		}
-		changed, err := s.States.Work.Changed(ctx)
+		changed, err := r.changes(ctx, &notes)
 		if err != nil {
 			return err
-		}
-		if prot := gitops.Protected(changed); len(prot) > 0 {
-			if err := s.States.Work.Restore(ctx, prot); err != nil {
-				return err
-			}
-			notes = append(notes, fmt.Sprintf("Reverted the agent's changes to %s: agents may not change CI workflows.", quoteAll(prot)))
-			if changed, err = s.States.Work.Changed(ctx); err != nil {
-				return err
-			}
 		}
 		if len(changed) == 0 {
 			return errors.New("the agent finished without changing any file and without asking a question")
@@ -371,6 +365,23 @@ func (s *Service) ticketBudget() float64 {
 		return *b
 	}
 	return s.Agents.Claude.TicketBudgetUSD
+}
+
+// changes lists the agent's changes after reverting those to protected paths, noting the revert.
+func (r *stateRun) changes(ctx context.Context, notes *[]string) ([]string, error) {
+	work := r.s.States.Work
+	changed, err := work.Changed(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if prot := gitops.Protected(changed); len(prot) > 0 {
+		if err := work.Restore(ctx, prot); err != nil {
+			return nil, err
+		}
+		*notes = append(*notes, fmt.Sprintf("Reverted the agent's changes to %s: agents may not change CI workflows.", quoteAll(prot)))
+		return work.Changed(ctx)
+	}
+	return changed, nil
 }
 
 // errStopped ends a run that a human paused while it worked.
@@ -485,7 +496,13 @@ func (r *stateRun) nextState() *workflow.State {
 	return found
 }
 
+// setStatus moves a ticket to the state with the given status label; status labels are exclusive.
 func (s *Service) setStatus(ctx context.Context, number int64, label string) error {
+	return s.addLabelByName(ctx, number, label)
+}
+
+// addLabelByName adds an existing label to an issue.
+func (s *Service) addLabelByName(ctx context.Context, number int64, label string) error {
 	labels, err := s.T.ListLabels(ctx)
 	if err != nil {
 		return err
@@ -518,8 +535,14 @@ func BranchName(number int64, title string) string {
 
 // WorkTask is the prompt of an implementation round.
 func WorkTask(repo string, is tracker.Issue, comments []tracker.Comment, branch string, resumed bool, answer *tracker.Comment) string {
+	return ticketTask("Implement", repo, is, comments, branch, resumed, answer)
+}
+
+// ticketTask is the prompt of an agent that works on a ticket's branch: what to do, the ticket,
+// its discussion and the answer to the agent's last question.
+func ticketTask(verb, repo string, is tracker.Issue, comments []tracker.Comment, branch string, resumed bool, answer *tracker.Comment) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "Implement issue #%d of the repository %s. The repository is checked out in the current directory, on the branch `%s`.\n\n", is.Number, repo, branch)
+	fmt.Fprintf(&b, "%s issue #%d of the repository %s. The repository is checked out in the current directory, on the branch `%s`.\n\n", verb, is.Number, repo, branch)
 	if resumed {
 		b.WriteString("The branch already holds earlier work on this issue: continue from it.\n\n")
 	}

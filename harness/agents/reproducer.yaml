@@ -1,0 +1,39 @@
+# Reproduces a bug when its ticket enters Reproduce (bug@1): it writes a test that fails because of
+# the bug and names the command that runs it. The engine runs that command, requires it to fail,
+# then commits and pushes the test on the ai/<n>-<slug> branch, without a pull request: a human
+# confirms the reproduction, and the implementer fixes the bug on the same branch.
+name: reproducer
+description: Proves a bug with a failing test; the engine checks it fails and pushes it
+prompt: prompts/reproducer.md
+model: default
+max_turns: 60
+timeout: 30m
+tools:
+  allow:
+    - Read
+    - Edit
+    - Write
+    - Glob
+    - Grep
+    - "Bash(go build:*)"
+    - "Bash(go test:*)"
+    - "Bash(go vet:*)"
+    - "Bash(gofmt:*)"
+    - "Bash(make:*)"
+    - "Bash(git status:*)"
+    - "Bash(git diff:*)"
+    - "Bash(git log:*)"
+    - "Bash(git show:*)"
+    - "Bash(ls:*)"
+    - "Bash(mkdir:*)"
+  deny:
+    - "Read(//proc/**)"
+    - "Bash(git push:*)"
+    - "Bash(git commit:*)"
+    - "Bash(curl:*)"
+    - "Bash(wget:*)"
+    - WebFetch
+    - WebSearch
+can:
+  comment: true
+  reproduce: true

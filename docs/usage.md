@@ -13,7 +13,7 @@ This is the guide to working with the ai-harness day to day: how a ticket moves,
 
 ## The feature workflow
 
-New tickets use `feature@3`:
+New tickets use `feature@4` (the **feature** issue template, or no template):
 
 ```
  Todo ──you──▶ In Progress ──implementer opens PR──▶ In Review ──you merge──▶ Done
@@ -30,11 +30,32 @@ New tickets use `feature@3`:
 
 **Moves a human can make:** Todo → In Progress, In Progress → Todo (stop), In Progress → In Review (skip the agent), In Review → In Progress (send back), and In Review → Done. Any other move is reverted, with a comment listing the allowed moves.
 
+In `feature@4` the implementer first decides whether it can do the ticket without guessing, and asks all its questions before it changes any file.
+
+## The bug workflow
+
+Bugs use `bug@1` (the **Bug** issue template), on their own **Bugs** board. A bug is proved before it is fixed:
+
+```
+ Triage ──you──▶ Reproduce ──reproducer pushes a failing test──▶ Confirm ──you──▶ Fix ──implementer opens PR──▶ In Review ──you merge──▶ Done
+```
+
+| Column | Label | What happens |
+|---|---|---|
+| Triage | `status/triage` | Nothing. New bugs land here. |
+| Reproduce | `status/reproduce` | The **reproducer** writes a test that fails because of the bug, and names the command that runs it. The engine runs that command and requires it to fail (one more attempt if it passes), then commits and pushes the test on `ai/<number>-<title>`, without a pull request, and moves the ticket to Confirm. Its report shows the failure. |
+| Confirm | `status/confirm` | You check that the test fails for the reason the ticket describes. Good: move it to Fix. Not good: back to Reproduce, with a comment saying why. |
+| Fix | `status/in-progress` | The **implementer**, with a fix prompt, makes the test pass on the same branch without touching the test, and opens the pull request. |
+| In Review | `status/in-review` | As for features. |
+| Done | `status/done` | Merging the pull request closes the ticket. |
+
 ## Day to day
 
 ### Create a ticket
 
 Open an issue with the **feature** template, or with no template; it gets the repository's default workflow. Write what you want and how you'll know it's done: the implementer works from the ticket and the discussion. A good ticket is one pull request's worth of work.
+
+For a bug, use the **Bug** template: what happens, what should happen, and how to see it. It lands in Triage on the Bugs board; move it to Reproduce when you want an agent to prove it with a failing test.
 
 ### Start the work
 
@@ -73,6 +94,7 @@ Write them at the start of a comment, on an issue or a pull request. Only the re
 | `/ai fix <what to change>` | a ticket in review, or its PR | Sends the ticket back to the implementer, which reads your instructions with the review. |
 | `/ai retry` | a ticket, or its PR | Runs the agent of the ticket's current state again, after a failure or to start over. |
 | `/ai stop` | a ticket, or its PR | Pauses the ticket (`ai/paused`): no agent starts, and a running one stops before it pushes or posts. |
+| `/ai migrate <workflow>@<version>` | a ticket, or its PR | Moves the ticket to another workflow version, keeping its status. |
 | *(plain reply)* | a ticket with `ai/needs-input` | Answers the agent's question; the agent resumes. |
 
 Each command gets exactly one reply, even when several runs start at once. A failed command gets a reply saying why, with the run log; post it again to retry.
@@ -81,9 +103,9 @@ Each command gets exactly one reply, even when several runs start at once. A fai
 
 | Label | Meaning | Who sets it |
 |---|---|---|
-| `status/todo`, `status/in-progress`, `status/in-review`, `status/done` | Where the ticket is. Exclusive: setting one removes the other. | you (moves), the engine (agent moves, closing) |
-| `workflow/feature` | "Use the feature workflow", as set by the issue template. | you or the template |
-| `workflow/feature@3` | The workflow **version** the ticket follows. Pinned when the ticket is first seen, and kept for its whole life. | the engine |
+| `status/todo`, `status/in-progress`, `status/in-review`, `status/done`; `status/triage`, `status/reproduce`, `status/confirm` for bugs | Where the ticket is. Exclusive: setting one removes the other. | you (moves), the engine (agent moves, closing) |
+| `workflow/feature`, `workflow/bug` | "Use this workflow", as set by the issue template. | you or the template |
+| `workflow/feature@4` | The workflow **version** the ticket follows. Pinned when the ticket is first seen, and kept until `/ai migrate`. | the engine |
 | `ai/working` | An agent is running. | the engine |
 | `ai/needs-input` | An agent asked a question, or the review round cap was reached. Reply, or `/ai fix`. | the engine |
 | `ai/failed` | The last run failed; its comment says why and links the log. | the engine |
@@ -99,8 +121,12 @@ A published workflow version never changes; changes come as a new version. Ticke
 | `feature@1` | (no agent) | (no agent) |
 | `feature@2` | implementer | (no agent) |
 | `feature@3` | implementer | reviewer |
+| `feature@4` | implementer, asking first | reviewer |
+| `bug@1` | reproducer (Reproduce), implementer (Fix) | reviewer |
 
-To move a ticket to a newer version, replace its `workflow/feature@N` label with `workflow/feature@3`. That works when its current status exists in the new version, which is the case for all three.
+A repository chooses the version new tickets get (`workflows.enabled` in `.ai-harness/project.yaml`). To move a ticket to another version, comment **`/ai migrate feature@4`**. It keeps its status, so the move is refused when that status is not a state of the target; the reply lists the target's states. You can migrate between workflows too, for example a ticket filed as a feature that turns out to be a bug.
+
+A version can be removed once no open ticket is pinned to it: `harness workflows` lists them, and CI fails a pull request that removes a version still in use.
 
 ## When something goes wrong
 
@@ -138,13 +164,14 @@ The engine is the `harness` binary (`go run ./cmd/harness …` in this repositor
 
 | Command | What it does |
 |---|---|
-| `harness validate [--base origin/main]` | Checks `harness/` (workflows, agents, prompts, `claude.yaml`) and `.ai-harness/project.yaml`. With `--base`, also fails if a published workflow version changed. CI runs it. |
+| `harness validate [--base origin/main]` | Checks `harness/` (workflows, agents, prompts and the states' prompt overrides, `claude.yaml`) and `.ai-harness/project.yaml`. With `--base`, also fails if a published workflow version changed, and lists the removed ones. CI runs it. |
 | `harness reconcile [--closed-since 24h] [--stale-after 70m]` | Labels, boards, then every open and recently closed ticket: missing labels, pinned versions, card positions. Then fails the runs still "working" after 70 minutes. |
 | `harness sync-issue --issue <n> [--sender <login>]` | Syncs one ticket. With `--sender`, a human's move is checked against the workflow. |
 | `harness sync-labels` / `harness sync-board` | Creates the labels and the boards the enabled workflows need. |
 | `harness dispatch --issue <n>` | Answers the pending `/ai` commands of an issue or PR, applies a requested rework, and runs the agent the ticket's state needs. Also needs `CLAUDE_CODE_OAUTH_TOKEN`. |
 | `harness onboard [flags] <owner>/<repo>` | Prepares a repository; see [onboarding.md](onboarding.md). Uses the operator's token. |
 | `harness digest [--days 7] [--dry-run] [--bot ai-bot]` | Posts the weekly digest issue in ai-harness for every repository of the registry. `--dry-run` prints it. |
+| `harness workflows [--base <rev>]` | Lists the open tickets pinned to each workflow version, in ai-harness and every repository of the registry. With `--base`, fails if a version removed since that revision still has open tickets (CI runs it). |
 | `harness version` | The harness release that onboarded repositories pin. |
 
 Run any of them in a dry or local way first: `validate`, `onboard --dry-run` and `digest --dry-run` change nothing.

@@ -8,6 +8,7 @@
 //	harness dispatch --issue <n>          answer /ai commands and run the agent a ticket's state needs
 //	harness onboard [flags] <owner/repo>  prepare a repository for the harness (operator's token)
 //	harness digest [--days 7] [--dry-run] post the weekly digest of every onboarded repository
+//	harness workflows [--base <git-rev>]  open tickets per workflow version; fails if a removed one is in use
 //	harness version
 //
 // Commands that talk to Gitea read GITEA_URL, GITEA_TOKEN and GITEA_REPO (owner/name). The harness
@@ -54,7 +55,7 @@ type options struct {
 
 func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv func(string) string) error {
 	if len(args) == 0 {
-		return errors.New("usage: harness <validate|sync-labels|sync-board|sync-issue|reconcile|dispatch|onboard|digest|version> [flags]")
+		return errors.New("usage: harness <validate|sync-labels|sync-board|sync-issue|reconcile|dispatch|onboard|digest|workflows|version> [flags]")
 	}
 	cmd, rest := args[0], args[1:]
 	switch cmd {
@@ -65,6 +66,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 		return runOnboard(ctx, rest, stdout, stderr, getenv)
 	case "digest":
 		return runDigest(ctx, rest, stdout, stderr, getenv)
+	case "workflows":
+		return runWorkflows(ctx, rest, stdout, stderr, getenv)
 	}
 	fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -103,8 +106,14 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 			}
 		}
 		if *base != "" {
-			if err := checkImmutable(ctx, *base, filepath.Join(opt.harnessDir, "workflows")); err != nil {
+			removed, err := checkImmutable(ctx, *base, filepath.Join(opt.harnessDir, "workflows"))
+			if err != nil {
 				return err
+			}
+			for _, p := range removed {
+				if _, err := fmt.Fprintf(stdout, "removed %s: `harness workflows --base %s` checks that no open ticket is pinned to it\n", p, *base); err != nil {
+					return err
+				}
 			}
 		}
 		_, err = fmt.Fprintf(stdout, "ok: %d workflow version(s), %d agent(s), default %s\n", len(cat.All()), len(agents.Names()), proj.DefaultWorkflow)
@@ -280,8 +289,16 @@ func checkAgentsExist(cat workflow.Catalog, agents agent.Config) error {
 				errs = append(errs, fmt.Errorf("workflow %s: %w", w.Ref(), err))
 				continue
 			}
-			if !a.CanOpenPR && !a.CanReview {
-				errs = append(errs, fmt.Errorf("workflow %s: agent %s runs on a state but has neither can.open_pr nor can.review", w.Ref(), name))
+			if !a.CanOpenPR && !a.CanReview && !a.CanReproduce {
+				errs = append(errs, fmt.Errorf("workflow %s: agent %s runs on a state but has none of can.open_pr, can.review and can.reproduce", w.Ref(), name))
+			}
+		}
+		// A state's prompt and model overrides must resolve too, or the run fails when it starts.
+		for _, st := range w.States {
+			if h := st.OnEnter; h != nil && (h.Prompt != "" || h.Model != "") {
+				if _, err := agents.WithOverrides(h.Agent, h.Prompt, h.Model); err != nil {
+					errs = append(errs, fmt.Errorf("workflow %s, state %s: %w", w.Ref(), st.ID, err))
+				}
 			}
 		}
 	}
@@ -325,10 +342,12 @@ func loadConfig(opt options) (workflow.Catalog, project.Config, error) {
 }
 
 // checkImmutable compares the workflow files of the base revision with the working tree.
-func checkImmutable(ctx context.Context, base, dir string) error {
+// checkImmutable compares the workflow files with the base revision: it fails on a changed file,
+// and returns the removed ones.
+func checkImmutable(ctx context.Context, base, dir string) ([]string, error) {
 	out, err := exec.CommandContext(ctx, "git", "ls-tree", "-r", "--name-only", base, "--", dir).Output()
 	if err != nil {
-		return fmt.Errorf("git ls-tree %s: %w", base, err)
+		return nil, fmt.Errorf("git ls-tree %s: %w", base, err)
 	}
 	published, current := map[string][]byte{}, map[string][]byte{}
 	for _, p := range strings.Fields(string(out)) {
@@ -337,7 +356,7 @@ func checkImmutable(ctx context.Context, base, dir string) error {
 		}
 		raw, err := exec.CommandContext(ctx, "git", "show", base+":"+p).Output()
 		if err != nil {
-			return fmt.Errorf("git show %s:%s: %w", base, p, err)
+			return nil, fmt.Errorf("git show %s:%s: %w", base, p, err)
 		}
 		published[p] = raw
 		if now, err := os.ReadFile(p); err == nil {

@@ -4,7 +4,15 @@ about: A [[ .Name ]] ticket. It starts in [[ (index .States 0).Column ]] on the 
 labels:
   - workflow/[[ .Name ]]
 ---
+[[ if eq .Name "bug" ]]
+## What happens
 
+## What should happen
+
+## How to see it
+<!-- The input, the command, the version: what the reproducer needs to write a failing test. -->
+[[- else ]]
 ## What and why
 
 ## Done when
+[[- end ]]

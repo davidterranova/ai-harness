@@ -175,13 +175,15 @@ func (s *Service) handle(ctx context.Context, number int64, cmd Command) error {
 		return s.stop(ctx, number, cmd)
 	case "retry":
 		return s.retry(ctx, number, cmd)
+	case "migrate":
+		return s.migrate(ctx, number, cmd)
 	default:
 		return s.reply(ctx, number, cmd, fmt.Sprintf("`/ai %s` is not a command. Available: %s.", cmd.Verb, commandList))
 	}
 }
 
 // commandList is the help line of unknown commands.
-const commandList = "`/ai ask <question>`, `/ai fix <what to change>`, `/ai retry`, `/ai stop`"
+const commandList = "`/ai ask <question>`, `/ai fix <what to change>`, `/ai retry`, `/ai stop`, `/ai migrate <workflow>@<version>`"
 
 // stop pauses the agents of a ticket: no agent starts while it has ai/paused, and a run already
 // going stops before it pushes or posts (stateRun.checkStopped). On a pull request it pauses the

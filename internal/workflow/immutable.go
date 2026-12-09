@@ -6,9 +6,11 @@ import (
 	"sort"
 )
 
-// CheckImmutable enforces D10: every workflow file published on the base revision must still exist
-// with the same content. base and current map a file path to its content.
-func CheckImmutable(base, current map[string][]byte) error {
+// CheckImmutable enforces D10: a workflow file published on the base revision never changes. It
+// may be removed, which CheckImmutable returns: removing a version is safe only once no open
+// ticket is pinned to it, which `harness workflows --base` checks across the onboarded
+// repositories. base and current map a file path to its content.
+func CheckImmutable(base, current map[string][]byte) (removed []string, err error) {
 	paths := make([]string, 0, len(base))
 	for p := range base {
 		paths = append(paths, p)
@@ -19,10 +21,10 @@ func CheckImmutable(base, current map[string][]byte) error {
 		now, ok := current[p]
 		switch {
 		case !ok:
-			errs = append(errs, fmt.Errorf("%s: a published workflow version cannot be removed here", p))
+			removed = append(removed, p)
 		case string(now) != string(base[p]):
 			errs = append(errs, fmt.Errorf("%s: a published workflow version cannot change; add a new version instead", p))
 		}
 	}
-	return errors.Join(errs...)
+	return removed, errors.Join(errs...)
 }
