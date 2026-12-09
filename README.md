@@ -26,17 +26,17 @@ Agents, prompts and Claude settings live in `harness/agents/`, `harness/prompts/
 
 ## Implementing a ticket (Inc 3)
 
-New tickets use `feature@2`. When you move one to **In Progress** (label `status/in-progress`), the `implementer` agent:
+When you move a ticket to **In Progress** (label `status/in-progress`), the `implementer` agent:
 
 1. works on the branch `ai/<number>-<title>`;
 2. edits the code, and the engine runs the checks in `.ai-harness/project.yaml`, giving the agent one retry if a check fails;
 3. commits as `ai-bot`, pushes, opens a pull request that closes the ticket, and moves the ticket to **In Review** with a report comment.
 
-If it needs a decision, it asks in a comment and the ticket gets `ai/needs-input`: reply in a comment and it resumes. To run it again, move the ticket back to Todo and then to In Progress. Tickets pinned to `workflow/feature@1` keep the old rules; relabel one `workflow/feature@2` to use the implementer. Agents never touch `.gitea/`, and only you can push to or merge into `main`.
+If it needs a decision, it asks in a comment and the ticket gets `ai/needs-input`: reply in a comment and it resumes. To run it again, move the ticket back to Todo and then to In Progress. Agents never touch `.gitea/`, and only you can push to or merge into `main`.
 
 ## Review and rework (Inc 4)
 
-New tickets use `feature@3`. When the implementer moves a ticket to **In Review**, the `reviewer` agent reviews the pull request (read-only: it reads, builds and tests the branch), and the engine posts its review on the pull request:
+When the implementer moves a ticket to **In Review**, the `reviewer` agent reviews the pull request (read-only: it reads, builds and tests the branch), and the engine posts its review on the pull request:
 
 - **No blocking issue:** a comment review. The ticket stays in review for you to approve and merge.
 - **Changes requested:** the ticket goes back to **In Progress**, and the implementer addresses the review on the same branch. After 3 rounds it stops and waits for you (`ai/needs-input`).
@@ -49,7 +49,7 @@ You can send a ticket in review back yourself, with `/ai fix <what to change>` o
 
 ## Bugs and workflow versions (Inc 7)
 
-Open a bug with the **Bug** template: it lands in Triage on the Bugs board. Moved to Reproduce, the `reproducer` agent proves it with a failing test; you confirm, and in Fix the implementer makes that test pass and opens the pull request. New features follow `feature@4`, whose implementer asks its questions first; tickets already on `feature@3` finish on it, and `/ai migrate <workflow>@<version>` moves one when you want. `harness workflows` lists which versions open tickets use. See [docs/usage.md](docs/usage.md#the-bug-workflow).
+Open a bug with the **Bug** template: it lands in Triage on the Bugs board. Moved to Reproduce, the `reproducer` agent proves it with a failing test; you confirm, and in Fix the implementer makes that test pass and opens the pull request. New features follow `feature@4`, whose implementer asks its questions first; tickets keep the version they were pinned to, and `/ai migrate <workflow>@<version>` moves one when you want. `harness workflows` lists which versions open tickets use. See [docs/usage.md](docs/usage.md#the-bug-workflow).
 
 Run the engine locally with `GITEA_URL`, `GITEA_TOKEN` and `GITEA_REPO=owner/name` set:
 

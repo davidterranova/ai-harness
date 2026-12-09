@@ -118,15 +118,12 @@ A published workflow version never changes; changes come as a new version. Ticke
 
 | Version | In Progress | In Review |
 |---|---|---|
-| `feature@1` | (no agent) | (no agent) |
-| `feature@2` | implementer | (no agent) |
-| `feature@3` | implementer | reviewer |
 | `feature@4` | implementer, asking first | reviewer |
 | `bug@1` | reproducer (Reproduce), implementer (Fix) | reviewer |
 
 A repository chooses the version new tickets get (`workflows.enabled` in `.ai-harness/project.yaml`). To move a ticket to another version, comment **`/ai migrate feature@4`**. It keeps its status, so the move is refused when that status is not a state of the target; the reply lists the target's states. You can migrate between workflows too, for example a ticket filed as a feature that turns out to be a bug.
 
-A version can be removed once no open ticket is pinned to it: `harness workflows` lists them, and CI fails a pull request that removes a version still in use.
+A version can be removed once no open ticket is pinned to it: `harness workflows` lists them, and CI fails a pull request that removes a version still in use. A removed version's number is retired: closed tickets keep its label, so `validate --base` refuses to publish that number again. `feature@1` to `feature@3` were retired after the first friction round.
 
 ## When something goes wrong
 

@@ -212,7 +212,7 @@ type Ref struct {
 
 func (r Ref) String() string { return r.Name + "@" + strconv.Itoa(r.Version) }
 
-// Label is the pinned workflow label of a ticket, for example workflow/feature@2.
+// Label is the pinned workflow label of a ticket, for example workflow/feature@4.
 func (r Ref) Label() string { return LabelPrefix + r.String() }
 
 // ParseRef parses "name@version".

@@ -374,7 +374,31 @@ func checkImmutable(ctx context.Context, base, dir string) ([]string, error) {
 			current[p] = now
 		}
 	}
-	return workflow.CheckImmutable(published, current)
+	removed, err := workflow.CheckImmutable(published, current)
+	return removed, errors.Join(err, checkNotRetired(ctx, base, dir, published))
+}
+
+// checkNotRetired fails when a workflow file is added that the base branch had at any time: a
+// retired version number is never published again, since closed tickets still carry its label.
+func checkNotRetired(ctx context.Context, base, dir string, published map[string][]byte) error {
+	files, err := filepath.Glob(filepath.Join(dir, "*", "*.yaml"))
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, p := range files {
+		if _, ok := published[p]; ok {
+			continue
+		}
+		out, err := exec.CommandContext(ctx, "git", "log", "-1", "--format=%h", base, "--", p).Output()
+		if err != nil {
+			return fmt.Errorf("git log %s -- %s: %w", base, p, err)
+		}
+		if h := strings.TrimSpace(string(out)); h != "" {
+			errs = append(errs, fmt.Errorf("%s: this version was published before (last in %s) and retired; closed tickets still carry its label, so give the new version a number never used", p, h))
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // isTrue reads a boolean switch from an Actions variable: an unset variable is false.

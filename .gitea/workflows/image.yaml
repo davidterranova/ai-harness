@@ -34,7 +34,7 @@ jobs:
       - name: Smoke test
         run: |
           docker run --rm "$LOCAL" sh -ec '
-            printf "workflows:\n  default: feature\n  enabled: { feature: 1 }\n" > /tmp/project.yaml
+            printf "workflows:\n  default: feature\n  enabled: { feature: 4 }\n" > /tmp/project.yaml
             harness validate --project /tmp/project.yaml
             claude --version
             git --version'
