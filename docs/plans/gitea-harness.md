@@ -377,7 +377,7 @@ Choose from what dogfooding reveals. File friction as issues labelled `harness/f
 | 3 | Implementer | 2 | `feat/gitea-harness-inc3-implementer`, `fix/harness-jobs-arm64-and-reconcile-after-image` | done | #8, #9 |
 | 4 | Review, rework, done | 3 | `feat/gitea-harness-inc4-review`, `fix/reconcile-skip-when-image-rebuilds` | done | #14, #15 |
 | 5 | Onboard an external repo | 4 | `feat/gitea-harness-inc5-onboarding`, `fix/gitops-shallow-clone-branches`, `docs/onboarding-bot-token-command`, `chore/register-cqrs`, `fix/review-own-pull` | done | #18, #19, #20, #21, #22 |
-| 6 | Run it safely, see cost | 4 | `feat/gitea-harness-inc6-ops` | in review | |
+| 6 | Run it safely, see cost | 4 | `feat/gitea-harness-inc6-ops`, `feat/reviewer-runs-checks` | in review | #26, #25 |
 | 7 | Second workflow and a version bump | 4 | | todo | |
 
 Inc 5, 6 and 7 can run in parallel once Inc 4 is merged.
