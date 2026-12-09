@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -95,7 +96,7 @@ func (c *Client) do(ctx context.Context, method, path string, body, out any) err
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return fmt.Errorf("gitea: %s %s: %w", method, path, err)
+		return fmt.Errorf("gitea: %s %s: %w%s", method, path, err, localNetworkHint(req.URL.Hostname(), err))
 	}
 	defer func() { _ = resp.Body.Close() }()
 	raw, err := io.ReadAll(resp.Body)
@@ -118,6 +119,20 @@ func (c *Client) do(ctx context.Context, method, path string, body, out any) err
 		}
 	}
 	return nil
+}
+
+// localNetworkHint explains a timeout reaching a private address: on macOS, a
+// freshly built binary can be blocked by the Local Network privacy check.
+func localNetworkHint(host string, err error) string {
+	var ne net.Error
+	if !errors.As(err, &ne) || !ne.Timeout() {
+		return ""
+	}
+	ip := net.ParseIP(host)
+	if ip == nil || (!ip.IsPrivate() && !ip.IsLoopback() && !ip.IsLinkLocalUnicast()) {
+		return ""
+	}
+	return " (timed out reaching a private address; on macOS this can be the Local Network privacy check: see \"Operator commands\" in docs/usage.md)"
 }
 
 // pages calls fetch with page numbers until a page comes back short.
