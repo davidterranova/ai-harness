@@ -4,7 +4,7 @@ AI agents that work tickets on Gitea. Each repository keeps its issues and its k
 
 Workflows, agents and Claude access are defined in YAML in this repository. Other repositories are onboarded with one command and one pull request.
 
-**Status:** Inc 7 of the plan: a bug workflow that reproduces a bug with a failing test before fixing it, `feature@4`, `/ai migrate`, and workflow versions that stay while tickets use them. Status labels drive the kanban board, `/ai ask` answers questions, the implementer opens a pull request for a ticket in In Progress, the reviewer reviews it in In Review, and `harness onboard` brings in other repositories (`homelab/cqrs` is the second).
+**Status:** Inc 7 of the plan is done: a bug workflow that reproduces a bug with a failing test before fixing it, `feature@4`, `/ai migrate`, and workflow versions that stay while tickets use them. Status labels drive the kanban board, `/ai ask` answers questions, the implementer opens a pull request for a ticket in In Progress, the reviewer reviews it in In Review, and `harness onboard` brings in other repositories (`homelab/cqrs` is the second).
 
 **Start here:** [docs/usage.md](docs/usage.md), which covers how to work with the harness and every command. To add a repository, see [docs/onboarding.md](docs/onboarding.md).
 
