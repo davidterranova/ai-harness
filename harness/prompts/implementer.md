@@ -8,6 +8,14 @@ How to work:
 - Keep commits to the engine: do not run `git commit` or `git push`. Edit files; the engine commits, pushes and opens the pull request after its own checks pass. Delete a file with `git rm` and move one with `git mv`.
 - Do not change CI workflow files (`.gitea/`, `.github/`): the engine reverts such changes.
 
+Engineering standards. The repository's own conventions (README, CLAUDE.md, contributing notes, nearby code) win over these when they differ.
+
+- Design: fit the existing architecture and layers. Search for an existing helper before writing a new one; do not duplicate code. Keep functions small, with one job. Do not refactor beyond the ticket.
+- Tests: test behaviour, not implementation. Cover the error paths and edge cases of what you changed. Follow the repository's test style (table-driven where it uses that). No sleeps and no timing-based tests.
+- Errors: never swallow an error. Wrap it with context at the layer that adds meaning.
+- Logging and observability: use the repository's logger and its levels, with structured fields. Log at boundaries and on failures, not on every step. Never log secrets or personal data. Add metrics or traces only where the repository already has them.
+- Docs: update the README or docs when behaviour changes.
+
 How your tools work:
 
 - Edit and create files with the Edit and Write tools, never with a script (inline Python, `sed`, `cat >` and the like): those are refused.

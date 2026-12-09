@@ -67,8 +67,8 @@ type Config struct {
 // ResolveModel turns an alias from claude.yaml or a model id into a model id.
 func (c Config) ResolveModel(m string) (string, error) { return resolveModel(m, c.Claude.Models) }
 
-// WithOverrides returns an agent with a workflow state's prompt file and model in place of its own
-// (an on_enter hook). Empty values keep the agent's.
+// WithOverrides returns an agent with a workflow state's prompt file appended to its own prompt and
+// the state's model in place of its own (an on_enter hook). Empty values keep the agent's.
 func (c Config) WithOverrides(name, promptFile, model string) (Agent, error) {
 	a, err := c.Agent(name)
 	if err != nil {
@@ -79,7 +79,7 @@ func (c Config) WithOverrides(name, promptFile, model string) (Agent, error) {
 		if err != nil {
 			return Agent{}, fmt.Errorf("agent %s: prompt override: %w", name, err)
 		}
-		a.Prompt = string(raw)
+		a.Prompt = strings.TrimRight(a.Prompt, "\n") + "\n\n" + strings.TrimSpace(string(raw)) + "\n"
 	}
 	if model != "" {
 		if a.Model, err = resolveModel(model, c.Claude.Models); err != nil {

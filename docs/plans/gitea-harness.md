@@ -136,7 +136,7 @@ commands:
   stop:  { set_labels: [ai/paused] }
 ```
 
-A second workflow, `harness/workflows/bug/v1.yaml`, reuses statuses and agents and adds what a bug needs. A state can override its agent's prompt or model, so a workflow can vary its agents without a new agent definition:
+A second workflow, `harness/workflows/bug/v1.yaml`, reuses statuses and agents and adds what a bug needs. A state can add a prompt to its agent's (appended after it) or override its model, so a workflow can vary its agents without a new agent definition:
 
 ```yaml
 name: bug
