@@ -134,12 +134,13 @@ func (m *Memory) GetIssue(_ context.Context, number int64) (Issue, error) {
 	return out, nil
 }
 
+// ListIssues, like Gitea's, never returns pull requests.
 func (m *Memory) ListIssues(_ context.Context, f ListFilter) ([]Issue, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	var out []Issue
 	for _, is := range m.issues {
-		if is.Open != f.Open || (!f.Since.IsZero() && is.updated.Before(f.Since)) {
+		if is.IsPull || is.Open != f.Open || (!f.Since.IsZero() && is.updated.Before(f.Since)) {
 			continue
 		}
 		c := is.Issue

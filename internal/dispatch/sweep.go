@@ -21,11 +21,24 @@ const claimPrefix = "⏳"
 // SweepStale fails the runs that never reported. When the runner kills a job (its time limit, a
 // lost runner), the engine cannot edit its placeholder: the issue keeps ai/working and a "working"
 // comment for good. An issue whose ai/working is older than maxAge gets ai/failed instead, and its
-// last placeholder says what happened. It returns how many issues it swept.
+// last placeholder says what happened. Open pull requests follow the same rule. It returns how many it swept.
 func SweepStale(ctx context.Context, t tracker.Tracker, bot string, now time.Time, maxAge time.Duration) (int, error) {
 	issues, err := t.ListIssues(ctx, tracker.ListFilter{Open: true})
 	if err != nil {
 		return 0, fmt.Errorf("list open issues: %w", err)
+	}
+	// ListIssues never returns pull requests: a pull request is an issue for its labels and
+	// comments, so each open one is fetched as an issue.
+	pulls, err := t.ListPullRequests(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("list open pull requests: %w", err)
+	}
+	for _, pr := range pulls {
+		is, err := t.GetIssue(ctx, pr.Number)
+		if err != nil {
+			return 0, fmt.Errorf("get pull request #%d: %w", pr.Number, err)
+		}
+		issues = append(issues, is)
 	}
 	var failedID int64
 	swept := 0

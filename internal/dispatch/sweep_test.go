@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/tracker"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/version"
 )
 
@@ -43,6 +44,29 @@ func TestSweepFailsRunsThatNeverReported(t *testing.T) {
 	}
 	if !strings.HasPrefix(mem.Comments[7][0], "✅") {
 		t.Error("only the placeholder is rewritten")
+	}
+}
+
+func TestSweepFailsRunsOnPullRequests(t *testing.T) {
+	ctx := context.Background()
+	mem, _ := setup(t, &fakeRunner{})
+	pr, err := mem.CreatePullRequest(ctx, tracker.PullRequest{Title: "feat", Head: "ai/1-x", Base: "main"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	mem.AddComment(pr.Number, "ai-bot", "⏳ The `assistant` agent is working on this ticket. [Run log](https://git/run/9)\n\n"+runTag("assistant", 1, 1))
+	addLabel(t, mem, pr.Number, "ai/working")
+
+	if n, err := SweepStale(ctx, mem, "ai-bot", start.Add(2*time.Hour), time.Hour); err != nil || n != 1 {
+		t.Fatalf("SweepStale = %d, %v", n, err)
+	}
+	is, _ := mem.GetIssue(ctx, pr.Number)
+	if !is.HasLabel("ai/failed") || is.HasLabel("ai/working") {
+		t.Fatalf("labels %v", is.Labels)
+	}
+	if c := lastComment(mem, pr.Number); !strings.Contains(c, "This run never reported") || !strings.Contains(c, runTag("assistant", 1, 1)) {
+		t.Errorf("placeholder not rewritten:\n%s", c)
 	}
 }
 
