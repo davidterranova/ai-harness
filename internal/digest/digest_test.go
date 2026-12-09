@@ -24,7 +24,7 @@ func (f fakeSource) CommentsSince(context.Context, time.Time) ([]tracker.Comment
 }
 
 func foot(agent, cost string) string {
-	return "<sub>" + agent + " · claude-sonnet-5-5 · 9 turns · 2m · 1 in / 2 out tokens · ~$" + cost + " · [run](https://git/run/1)</sub>"
+	return "<sub>" + agent + " · claude-sonnet-5-5 · 9 turns · 2m · 1 in / 2 out tokens · ~$" + cost + " · v0.7.0 · [run](https://git/run/1)</sub>"
 }
 
 func TestCollectAndRender(t *testing.T) {

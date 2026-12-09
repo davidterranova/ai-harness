@@ -3,6 +3,7 @@ package dispatch
 import (
 	"context"
 	"errors"
+	"os/exec"
 	"strings"
 	"testing"
 
@@ -136,5 +137,49 @@ func TestAReproductionThatNeverFailsIsAFailure(t *testing.T) {
 	is, _ := mem.GetIssue(ctx, 9)
 	if len(work.pushed) != 0 || !is.HasLabel("ai/failed") || !strings.Contains(lastComment(mem, 9), "does not reproduce the bug") {
 		t.Fatalf("pushed %v, labels %v, comment %q", work.pushed, is.Labels, lastComment(mem, 9))
+	}
+}
+
+func TestTheTestCommandIsRunBareAndMustRun(t *testing.T) {
+	ctx := context.Background()
+	runner := &scriptRunner{replies: []agent.Result{
+		// As agents write it: Markdown code. The shell would run the backticks as a substitution.
+		{Text: "COMMIT: test: x (#9)\n\nx\nTEST: ``missing-tool ./counter``"},
+		{Text: "COMMIT: test: x (#9)\n\nx\nTEST: `fails go test ./counter -run TestBug`"},
+	}}
+	work := &fakeWork{changed: [][]string{{"counter/counter_test.go"}}}
+	mem, svc, ran := bugSetup(t, runner, work)
+	inner := svc.States.Checks
+	svc.States.Checks = func(ctx context.Context, dir, c string) (string, error) {
+		if strings.HasPrefix(c, "missing-tool") {
+			*ran = append(*ran, c)
+			return "sh: 1: missing-tool: not found", errors.New("exit status 127")
+		}
+		return inner(ctx, dir, c)
+	}
+	if done, err := svc.RunState(ctx, 9); err != nil || !done {
+		t.Fatalf("RunState: %t %v", done, err)
+	}
+	if len(*ran) != 2 || (*ran)[0] != "missing-tool ./counter" || (*ran)[1] != "fails go test ./counter -run TestBug" {
+		t.Fatalf("commands run: %q", *ran)
+	}
+	if !strings.Contains(runner.tasks[1], "did not run") || len(work.pushed) != 1 || status(mem, 9) != "status/confirm" {
+		t.Fatalf("a command that cannot run is no reproduction: task %q, pushed %v, status %s", runner.tasks[1], work.pushed, status(mem, 9))
+	}
+}
+
+func TestDidNotRunWithARealShell(t *testing.T) {
+	for cmd, want := range map[string]bool{
+		"exit 1":                      false, // a failing test
+		"no-such-command-for-harness": true,  // 127
+		"`echo --- FAIL`":             true,  // what #31's backticks ran: "---: not found"
+	} {
+		err := exec.Command("sh", "-c", cmd).Run()
+		if err == nil || didNotRun(err) != want {
+			t.Errorf("sh -c %q: err %v, didNotRun %t, want %t", cmd, err, err != nil && didNotRun(err), want)
+		}
+	}
+	if testCommand(" ``go test ./x -run TestBug`` ") != "go test ./x -run TestBug" {
+		t.Error("testCommand must strip the Markdown backticks")
 	}
 }

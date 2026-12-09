@@ -56,16 +56,40 @@ func (r *stateRun) reproduce(ctx context.Context) error {
 			task = "Your report has no `TEST:` line. Finish with the same report, including `TEST: <the command that runs only the new test>`."
 			continue
 		}
-		command := strings.TrimSpace(m[1])
+		command := testCommand(m[1])
 		out, runErr := s.States.Checks(ctx, s.Dir, command)
-		if runErr != nil { // the test fails: the bug is reproduced
+		switch {
+		case runErr != nil && !didNotRun(runErr): // the test ran and fails: the bug is reproduced
 			return r.deliverReproduction(ctx, branch, res.Text, command, out, notes)
-		}
-		if attempt == MaxAttempts {
+		case attempt == MaxAttempts && runErr != nil:
+			return fmt.Errorf("the test command `%s` did not run (%v), so it proves nothing", command, runErr)
+		case attempt == MaxAttempts:
 			return fmt.Errorf("the test `%s` passes after %d attempts, so it does not reproduce the bug", command, attempt)
+		case runErr != nil:
+			task = fmt.Sprintf("The test command `%s` did not run (%v):\n\n```\n%s\n```\n\nThe `TEST:` line must hold the bare command, runnable by `sh -c`: no backticks, no quotes around it. Fix it, then finish with the same report.", command, runErr, tail(out, 3000))
+		default:
+			task = fmt.Sprintf("The test command `%s` passes:\n\n```\n%s\n```\n\nIt must fail because of the bug the ticket describes, not because of a compile error or a typo. Change the test, then finish with the same report.", command, tail(out, 3000))
 		}
-		task = fmt.Sprintf("The test command `%s` passes:\n\n```\n%s\n```\n\nIt must fail because of the bug the ticket describes, not because of a compile error or a typo. Change the test, then finish with the same report.", command, tail(out, 3000))
 	}
+}
+
+// testCommand reads the command of a `TEST:` line. Agents write it as Markdown code; run as is,
+// the backticks are a command substitution, and the shell then runs the test's output (homelab
+// ai-harness#31: "sh: 1: ---: not found").
+func testCommand(line string) string {
+	return strings.TrimSpace(strings.Trim(strings.TrimSpace(line), "`"))
+}
+
+// didNotRun tells a command the shell could not run (126: not executable, 127: not found) or that
+// was killed (a timeout) from one that ran and failed: only the second proves a bug.
+func didNotRun(err error) bool {
+	var exit interface{ ExitCode() int }
+	if errors.As(err, &exit) {
+		code := exit.ExitCode()
+		return code == 126 || code == 127 || code < 0
+	}
+	msg := err.Error()
+	return strings.HasSuffix(msg, "exit status 126") || strings.HasSuffix(msg, "exit status 127")
 }
 
 // deliverReproduction commits and pushes the failing test, and hands the ticket to a human.
