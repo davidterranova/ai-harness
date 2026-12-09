@@ -155,6 +155,13 @@ func TestIssueWrites(t *testing.T) {
 			reply:      `{"id":1,"number":7}`,
 		},
 		{
+			name:       "order the columns of a board",
+			call:       func(c *Client) error { return c.MoveColumns(context.Background(), 3, []int64{12, 7, 8}) },
+			wantMethod: http.MethodPost,
+			wantPath:   "/api/v1/repos/o/r/projects/3/columns/move",
+			wantBody:   `{"column_ids":[12,7,8]}`,
+		},
+		{
 			name:       "close",
 			call:       func(c *Client) error { return c.CloseIssue(context.Background(), 7) },
 			wantMethod: http.MethodPatch,
@@ -194,5 +201,31 @@ func TestNewRequiresSettings(t *testing.T) {
 	}
 	if _, err := New("https://x", "t", "repo"); err == nil {
 		t.Fatal("repo without owner must fail")
+	}
+}
+
+func TestListBoardsOrdersColumnsBySorting(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/api/v1/repos/o/r/projects" && r.URL.Query().Get("page") == "1":
+			_, _ = fmt.Fprint(w, `[{"id":3,"title":"Feature"}]`)
+		case r.URL.Path == "/api/v1/repos/o/r/projects/3/columns" && r.URL.Query().Get("page") == "1":
+			_, _ = fmt.Fprint(w, `[{"id":7,"title":"Todo","sorting":1},{"id":12,"title":"Refinement","sorting":0},{"id":10,"title":"Done","sorting":2}]`)
+		default:
+			_, _ = fmt.Fprint(w, `[]`)
+		}
+	}))
+	defer srv.Close()
+	c, _ := New(srv.URL, "secret", "o/r")
+	boards, err := c.ListBoards(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, col := range boards[0].Columns {
+		got = append(got, col.Title)
+	}
+	if strings.Join(got, ",") != "Refinement,Todo,Done" {
+		t.Fatalf("columns = %v", got)
 	}
 }

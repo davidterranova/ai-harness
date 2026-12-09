@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -459,8 +460,9 @@ type apiProject struct {
 }
 
 type apiColumn struct {
-	ID    int64  `json:"id"`
-	Title string `json:"title"`
+	ID      int64  `json:"id"`
+	Title   string `json:"title"`
+	Sorting int    `json:"sorting"`
 }
 
 func (c *Client) ListBoards(ctx context.Context) ([]tracker.Board, error) {
@@ -475,6 +477,7 @@ func (c *Client) ListBoards(ctx context.Context) ([]tracker.Board, error) {
 			return nil, err
 		}
 		b := tracker.Board{ID: p.ID, Title: p.Title}
+		sort.SliceStable(cols, func(i, j int) bool { return cols[i].Sorting < cols[j].Sorting })
 		for _, col := range cols {
 			b.Columns = append(b.Columns, tracker.Column{ID: col.ID, Title: col.Title})
 		}
@@ -498,6 +501,10 @@ func (c *Client) CreateColumn(ctx context.Context, boardID int64, title string) 
 		return tracker.Column{}, err
 	}
 	return tracker.Column{ID: col.ID, Title: col.Title}, nil
+}
+
+func (c *Client) MoveColumns(ctx context.Context, boardID int64, columnIDs []int64) error {
+	return c.do(ctx, http.MethodPost, c.repoPath("/projects/%d/columns/move", boardID), map[string][]int64{"column_ids": columnIDs}, nil)
 }
 
 func (c *Client) ColumnIssues(ctx context.Context, boardID, columnID int64) ([]int64, error) {
