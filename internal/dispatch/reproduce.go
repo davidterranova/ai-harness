@@ -27,7 +27,11 @@ func (r *stateRun) reproduce(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	task := ReproduceTask(s.Repo, r.is, r.comments, branch, resumed, r.answer)
+	merge, err := r.bringUpToDate(ctx, branch, base, resumed)
+	if err != nil {
+		return err
+	}
+	task := ReproduceTask(s.Repo, r.is, r.comments, branch, resumed, r.answer) + mergeTask(base, merge)
 	var notes []string
 	for attempt := 1; ; attempt++ {
 		res, err := s.Runner.Run(ctx, agentRequest(r, task))
@@ -47,6 +51,13 @@ func (r *stateRun) reproduce(ctx context.Context) error {
 		}
 		if len(changed) == 0 {
 			return errors.New("the agent finished without writing a test and without asking a question")
+		}
+		if left := s.States.Work.WithMarkers(merge.Conflicts); len(left) > 0 {
+			if attempt == MaxAttempts {
+				return fmt.Errorf("the merge conflicts in %s are not resolved after %d attempts", quoteAll(left), attempt)
+			}
+			task = fmt.Sprintf("These files still hold conflict markers (`<<<<<<<` or `>>>>>>>`): %s. Resolve the conflicts in them, keeping the intent of both sides, then finish with the same report format as before, including `TEST:`.", quoteAll(left))
+			continue
 		}
 		m := testLine.FindStringSubmatch(res.Text)
 		if m == nil {

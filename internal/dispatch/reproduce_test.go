@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/gitops"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/project"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/tracker"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
@@ -137,6 +138,24 @@ func TestAReproductionThatNeverFailsIsAFailure(t *testing.T) {
 	is, _ := mem.GetIssue(ctx, 9)
 	if len(work.pushed) != 0 || !is.HasLabel("ai/failed") || !strings.Contains(lastComment(mem, 9), "does not reproduce the bug") {
 		t.Fatalf("pushed %v, labels %v, comment %q", work.pushed, is.Labels, lastComment(mem, 9))
+	}
+}
+
+func TestAReproductionResolvesConflictMarkersFirst(t *testing.T) {
+	ctx := context.Background()
+	reply := agent.Result{Text: "COMMIT: test: x (#9)\n\nx\nTEST: fails go test ./counter"}
+	runner := &scriptRunner{replies: []agent.Result{reply, reply}}
+	work := &fakeWork{resumed: true, changed: [][]string{{"a.go"}}, merge: gitops.MergeResult{Conflicts: []string{"a.go"}}, markers: []string{"a.go"}}
+	mem, svc, _ := bugSetup(t, runner, work)
+	if _, err := svc.RunState(ctx, 9); err != nil {
+		t.Fatal(err)
+	}
+	// The markers are reported once: the agent is sent back before anything is committed.
+	if len(work.pushed) != 1 || len(work.commits) != 1 || status(mem, 9) != "status/confirm" {
+		t.Fatalf("pushed %v, commits %d, status %s", work.pushed, len(work.commits), status(mem, 9))
+	}
+	if len(runner.tasks) != 2 || !strings.Contains(runner.tasks[1], "still hold conflict markers") || !strings.Contains(runner.tasks[0], "## Merge conflicts") {
+		t.Errorf("tasks: %q", runner.tasks)
 	}
 }
 

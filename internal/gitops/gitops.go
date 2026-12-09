@@ -63,6 +63,66 @@ func (r Repo) PrepareBranch(ctx context.Context, branch, base string) (existed b
 	return false, err
 }
 
+// MergeResult is the outcome of merging the base branch into the agent's branch.
+type MergeResult struct {
+	// Merged is set when a clean merge commit was made.
+	Merged bool
+	// Conflicts lists the paths the merge could not combine. The merge is left in progress, with
+	// conflict markers in the working tree, for the agent to resolve; Commit then completes it.
+	Conflicts []string
+}
+
+// MergeBase merges origin/<base> into the checked-out branch, which PrepareBranch resumed. Nothing
+// happens when the branch already contains it. A merge that fails for a reason other than conflicts
+// is aborted and returned as an error.
+func (r Repo) MergeBase(ctx context.Context, branch, base string) (MergeResult, error) {
+	// A shallow clone may lack the common ancestor, and git then refuses to merge.
+	if out, _ := r.git(ctx, "rev-parse", "--is-shallow-repository"); strings.TrimSpace(out) == "true" {
+		if _, err := r.git(ctx, "fetch", "--quiet", "--unshallow", "origin", remoteRef(base), remoteRef(branch)); err != nil {
+			return MergeResult{}, err
+		}
+	}
+	if _, err := r.git(ctx, "merge-base", "--is-ancestor", "origin/"+base, "HEAD"); err == nil {
+		return MergeResult{}, nil
+	}
+	_, err := r.git(ctx, "-c", "user.name="+r.AuthorName, "-c", "user.email="+r.AuthorEmail,
+		"merge", "--quiet", "--no-edit", "origin/"+base)
+	if err == nil {
+		return MergeResult{Merged: true}, nil
+	}
+	out, derr := r.git(ctx, "diff", "--name-only", "--diff-filter=U")
+	var conflicts []string
+	for _, p := range strings.Split(out, "\n") {
+		if p = strings.TrimSpace(p); p != "" {
+			conflicts = append(conflicts, p)
+		}
+	}
+	if derr != nil || len(conflicts) == 0 {
+		_, _ = r.git(ctx, "merge", "--abort")
+		return MergeResult{}, err
+	}
+	sort.Strings(conflicts)
+	return MergeResult{Conflicts: conflicts}, nil
+}
+
+// WithMarkers returns the paths that still hold a conflict marker.
+func (r Repo) WithMarkers(paths []string) []string {
+	var out []string
+	for _, p := range paths {
+		data, err := os.ReadFile(filepath.Join(r.Dir, p))
+		if err != nil {
+			continue // deleted: resolved
+		}
+		for _, line := range strings.Split(string(data), "\n") {
+			if strings.HasPrefix(line, "<<<<<<< ") || strings.HasPrefix(line, ">>>>>>> ") {
+				out = append(out, p)
+				break
+			}
+		}
+	}
+	return out
+}
+
 // remoteRef is the refspec that fetches a branch into its remote-tracking ref.
 func remoteRef(branch string) string {
 	return "+refs/heads/" + branch + ":refs/remotes/origin/" + branch
@@ -107,10 +167,17 @@ func Protected(paths []string) []string {
 // Restore undoes the changes to the given paths, in the index as well as the working tree (the
 // implementer may run git rm and git mv): a path in HEAD goes back to its HEAD content, and any
 // other path is unstaged and deleted.
+//
+// During a merge in progress, the merged-in side is the reference: the base branch's own changes to
+// a protected path are part of the merge, not the agent's.
 func (r Repo) Restore(ctx context.Context, paths []string) error {
+	ref := "HEAD"
+	if _, err := r.git(ctx, "rev-parse", "-q", "--verify", "MERGE_HEAD"); err == nil {
+		ref = "MERGE_HEAD"
+	}
 	for _, p := range paths {
-		if _, err := r.git(ctx, "cat-file", "-e", "HEAD:"+p); err == nil {
-			if _, err := r.git(ctx, "checkout", "--quiet", "HEAD", "--", p); err != nil {
+		if _, err := r.git(ctx, "cat-file", "-e", ref+":"+p); err == nil {
+			if _, err := r.git(ctx, "checkout", "--quiet", ref, "--", p); err != nil {
 				return err
 			}
 			continue
@@ -134,8 +201,13 @@ func (r Repo) Discard(ctx context.Context) error {
 	return err
 }
 
-// Commit stages everything and commits it; it returns the short hash.
+// Commit stages everything and commits it, completing a merge in progress; it returns the short
+// hash. With nothing to commit (a clean merge already made its own commit) it returns HEAD's.
 func (r Repo) Commit(ctx context.Context, message string) (string, error) {
+	if out, err := r.git(ctx, "status", "--porcelain"); err == nil && strings.TrimSpace(out) == "" {
+		out, err := r.git(ctx, "rev-parse", "--short=12", "HEAD")
+		return strings.TrimSpace(out), err
+	}
 	if _, err := r.git(ctx, "add", "--all"); err != nil {
 		return "", err
 	}
