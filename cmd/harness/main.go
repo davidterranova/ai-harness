@@ -4,7 +4,7 @@
 //	harness sync-labels                   create the managed labels
 //	harness sync-board                    create the boards and their columns
 //	harness sync-issue --issue <n>        bring one issue in line and move its card
-//	harness reconcile [--closed-since 24h] labels, boards and every recent issue
+//	harness reconcile [--closed-since 24h] [--stale-after 70m] labels, boards, every recent issue, stale runs
 //	harness dispatch --issue <n>          answer /ai commands and run the agent a ticket's state needs
 //	harness onboard [flags] <owner/repo>  prepare a repository for the harness (operator's token)
 //	harness version
@@ -72,6 +72,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 	issue := fs.Int64("issue", 0, "sync-issue, dispatch: issue number")
 	sender := fs.String("sender", "", "sync-issue: login of the user whose change triggered the sync; changes by the harness account itself are not checked against the workflow's transitions")
 	closedSince := fs.Duration("closed-since", 24*time.Hour, "reconcile: also sync issues closed within this duration")
+	staleAfter := fs.Duration("stale-after", 70*time.Minute, "reconcile: fail the runs still working after this long (the agents job stops at 55 minutes)")
 	if err := fs.Parse(rest); err != nil {
 		return err
 	}
@@ -147,6 +148,17 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 			return err
 		}
 		if _, err := fmt.Fprintf(stdout, "reconciled %d issue(s), %d failed\n", synced, failed); err != nil {
+			return err
+		}
+		bot, err := client.Whoami(ctx)
+		if err != nil {
+			return err
+		}
+		swept, err := dispatch.SweepStale(ctx, client, bot, time.Now(), *staleAfter)
+		if err != nil {
+			return err
+		}
+		if _, err := fmt.Fprintf(stdout, "failed %d run(s) that never reported\n", swept); err != nil {
 			return err
 		}
 		if failed > 0 {
