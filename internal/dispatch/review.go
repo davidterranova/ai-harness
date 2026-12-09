@@ -75,6 +75,38 @@ func (s *Service) Ticket(ctx context.Context, number int64) (int64, error) {
 	return 0, fmt.Errorf("pull request #%d is not linked to a ticket: %w", number, tracker.ErrNotFound)
 }
 
+// nothingToReview reports whether the reviewer must not start: the ticket has no linked pull
+// request, or the engine already said so for this entry and nobody asked `/ai retry` since. It posts
+// the notice once, and touches no label: this is not a failed run.
+func (s *Service) nothingToReview(ctx context.Context, number, entry int64, comments []tracker.Comment) (bool, error) {
+	marker := fmt.Sprintf(noPRMarker, entry)
+	var noticed, retried int64 // id of the latest notice, and of the latest retry after it
+	for _, c := range comments {
+		if c.Author != s.Bot {
+			continue
+		}
+		if strings.Contains(c.Body, marker) && c.ID > noticed {
+			noticed = c.ID
+		}
+	}
+	for _, c := range comments {
+		if c.Author == s.Bot && c.ID > noticed && strings.Contains(c.Body, retryMarker) {
+			retried = c.ID
+		}
+	}
+	if noticed != 0 && retried == 0 {
+		return true, nil // said so already; `/ai retry` starts the reviewer once a pull request exists
+	}
+	if _, err := s.pullForIssue(ctx, number); err == nil {
+		return false, nil
+	} else if !errors.Is(err, tracker.ErrNotFound) {
+		return false, err
+	}
+	body := fmt.Sprintf("**ai-harness**: there is nothing to review yet: no pull request is linked to this ticket. Open one whose description says `Closes #%d` (or whose branch is `ai/%d-…`), then comment `/ai retry` to start the reviewer.\n\n%s", number, number, marker)
+	_, err := s.T.Comment(ctx, number, body)
+	return true, err
+}
+
 // reviewFeedback is the pull request's conversation, for an implementer round that follows a review.
 func (s *Service) reviewFeedback(ctx context.Context, number int64) (string, error) {
 	pr, err := s.pullForIssue(ctx, number)
