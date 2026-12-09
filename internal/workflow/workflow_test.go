@@ -131,14 +131,15 @@ func TestParseRefAndLabel(t *testing.T) {
 
 func TestCheckImmutable(t *testing.T) {
 	base := map[string][]byte{"harness/workflows/feature/v1.yaml": []byte("a")}
-	if err := CheckImmutable(base, map[string][]byte{"harness/workflows/feature/v1.yaml": []byte("a"), "harness/workflows/feature/v2.yaml": []byte("b")}); err != nil {
-		t.Fatalf("adding a version must be allowed: %v", err)
+	if removed, err := CheckImmutable(base, map[string][]byte{"harness/workflows/feature/v1.yaml": []byte("a"), "harness/workflows/feature/v2.yaml": []byte("b")}); err != nil || len(removed) != 0 {
+		t.Fatalf("adding a version must be allowed: %v, %v", removed, err)
 	}
-	if err := CheckImmutable(base, map[string][]byte{"harness/workflows/feature/v1.yaml": []byte("changed")}); err == nil || !strings.Contains(err.Error(), "cannot change") {
+	if _, err := CheckImmutable(base, map[string][]byte{"harness/workflows/feature/v1.yaml": []byte("changed")}); err == nil || !strings.Contains(err.Error(), "cannot change") {
 		t.Fatalf("editing a version must fail, got %v", err)
 	}
-	if err := CheckImmutable(base, map[string][]byte{}); err == nil || !strings.Contains(err.Error(), "cannot be removed") {
-		t.Fatalf("removing a version must fail, got %v", err)
+	// Removing is not an error here: harness workflows --base checks that no ticket is pinned to it.
+	if removed, err := CheckImmutable(base, map[string][]byte{}); err != nil || len(removed) != 1 || removed[0] != "harness/workflows/feature/v1.yaml" {
+		t.Fatalf("a removed version must be reported, got %v, %v", removed, err)
 	}
 }
 
