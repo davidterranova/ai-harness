@@ -15,7 +15,7 @@ import (
 )
 
 func states(ids ...string) []workflow.State {
-	cols := map[string]string{"todo": "Todo", "in-progress": "In Progress", "in-review": "In Review", "done": "Done", "triage": "Triage"}
+	cols := map[string]string{"refinement": "Refinement", "todo": "Todo", "in-progress": "In Progress", "in-review": "In Review", "done": "Done", "triage": "Triage"}
 	out := make([]workflow.State, 0, len(ids))
 	for _, id := range ids {
 		out = append(out, workflow.State{ID: id, Label: "status/" + id, Column: cols[id]})
@@ -395,5 +395,96 @@ func TestTransitionsAreEnforcedForHumans(t *testing.T) {
 	}
 	if _, c := mem.Card(is.ID); c != "In Review" {
 		t.Fatalf("card in %s, want In Review", c)
+	}
+}
+
+func columnTitles(t *testing.T, mem *tracker.Memory, board string) []string {
+	t.Helper()
+	boards, err := mem.ListBoards(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, b := range boards {
+		if b.Title == board {
+			var out []string
+			for _, c := range b.Columns {
+				out = append(out, c.Title)
+			}
+			return out
+		}
+	}
+	t.Fatalf("no board %q", board)
+	return nil
+}
+
+func TestSyncBoardsPutsTheNewestVersionsColumnsInItsOrder(t *testing.T) {
+	ctx := context.Background()
+	cat, err := workflow.NewCatalog(
+		workflow.Workflow{Name: "feature", Version: 4, Board: "Feature", ClosedState: "done", States: states("todo", "in-progress", "in-review", "done")},
+		workflow.Workflow{Name: "feature", Version: 5, Board: "Feature", ClosedState: "done", States: states("refinement", "todo", "in-progress", "in-review", "done")},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	mem := tracker.NewMemory()
+
+	// The board as feature@4 made it, plus a column someone added by hand.
+	v4 := project.Config{DefaultWorkflow: "feature", Enabled: map[string]int{"feature": 4}}
+	if err := New(mem, cat, v4, log).SyncBoards(ctx); err != nil {
+		t.Fatal(err)
+	}
+	boards, _ := mem.ListBoards(ctx)
+	if _, err := mem.CreateColumn(ctx, boards[0].ID, "Icebox"); err != nil {
+		t.Fatal(err)
+	}
+	if got := columnTitles(t, mem, "Feature"); !reflect.DeepEqual(got, []string{"Todo", "In Progress", "In Review", "Done", "Icebox"}) {
+		t.Fatalf("feature@4 board = %v", got)
+	}
+
+	// Enabling feature@5 adds Refinement, in front; the hand-made column stays last.
+	v5 := project.Config{DefaultWorkflow: "feature", Enabled: map[string]int{"feature": 5}}
+	want := []string{"Refinement", "Todo", "In Progress", "In Review", "Done", "Icebox"}
+	for round := 1; round <= 2; round++ {
+		if err := New(mem, cat, v5, log).SyncBoards(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if got := columnTitles(t, mem, "Feature"); !reflect.DeepEqual(got, want) {
+			t.Fatalf("round %d: board = %v, want %v", round, got, want)
+		}
+	}
+	if specs := BoardSpecs(cat, v5); len(specs) != 1 || !reflect.DeepEqual(specs[0].Columns, want[:5]) {
+		t.Fatalf("specs = %+v", specs)
+	}
+}
+
+func TestATicketMigratedAheadGetsItsColumn(t *testing.T) {
+	ctx := context.Background()
+	cat, err := workflow.NewCatalog(
+		workflow.Workflow{Name: "feature", Version: 4, Board: "Feature", ClosedState: "done", States: states("todo", "in-progress", "in-review", "done")},
+		workflow.Workflow{Name: "feature", Version: 5, Board: "Feature", ClosedState: "done", States: states("refinement", "todo", "in-progress", "in-review", "done")},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v4 := project.Config{DefaultWorkflow: "feature", Enabled: map[string]int{"feature": 4}}
+	svc := New(tracker.NewMemory(), cat, v4, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	mem := svc.t.(*tracker.Memory)
+	if err := svc.SyncLabels(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.SyncBoards(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := columnTitles(t, mem, "Feature"); !reflect.DeepEqual(got, []string{"Todo", "In Progress", "In Review", "Done"}) {
+		t.Fatalf("a repository on feature@4 does not get feature@5's columns: %v", got)
+	}
+
+	is := mem.AddIssue(1, true, "workflow/feature@5", "status/refinement")
+	if _, err := svc.SyncIssue(ctx, 1, "", true); err != nil {
+		t.Fatal(err)
+	}
+	if b, c := mem.Card(is.ID); b != "Feature" || c != "Refinement" {
+		t.Fatalf("card at %s/%s, want Feature/Refinement", b, c)
 	}
 }

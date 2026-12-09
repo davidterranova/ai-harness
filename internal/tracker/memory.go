@@ -510,6 +510,34 @@ func (m *Memory) CreateColumn(_ context.Context, boardID int64, title string) (C
 	return c, nil
 }
 
+// MoveColumns, like Gitea, wants every column of the board, each once.
+func (m *Memory) MoveColumns(_ context.Context, boardID int64, columnIDs []int64) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	b, err := m.board(boardID)
+	if err != nil {
+		return err
+	}
+	byID := map[int64]Column{}
+	for _, c := range b.Columns {
+		byID[c.ID] = c
+	}
+	if len(columnIDs) != len(b.Columns) {
+		return fmt.Errorf("move columns of board %d: %d ids for %d columns", boardID, len(columnIDs), len(b.Columns))
+	}
+	ordered := make([]Column, 0, len(columnIDs))
+	for _, id := range columnIDs {
+		c, ok := byID[id]
+		if !ok {
+			return fmt.Errorf("column %d of board %d: %w", id, boardID, ErrNotFound)
+		}
+		delete(byID, id)
+		ordered = append(ordered, c)
+	}
+	b.Columns = ordered
+	return nil
+}
+
 func (m *Memory) ColumnIssues(_ context.Context, boardID, columnID int64) ([]int64, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

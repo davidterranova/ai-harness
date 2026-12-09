@@ -184,6 +184,8 @@ type Tracker interface {
 	ListBoards(ctx context.Context) ([]Board, error)
 	CreateBoard(ctx context.Context, title string) (Board, error)
 	CreateColumn(ctx context.Context, boardID int64, title string) (Column, error)
+	// MoveColumns sets the order of a board's columns; columnIDs lists every column of the board.
+	MoveColumns(ctx context.Context, boardID int64, columnIDs []int64) error
 	// ColumnIssues returns the global ids of the issues in a column.
 	ColumnIssues(ctx context.Context, boardID, columnID int64) ([]int64, error)
 	AddToColumn(ctx context.Context, boardID, columnID, issueID int64) error
