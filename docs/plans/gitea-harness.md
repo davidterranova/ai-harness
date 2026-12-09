@@ -302,6 +302,17 @@ Scope:
 
 **Done when:** a forced failure, timeout and budget overrun each end in a clear comment and label; the kill switch stops new runs within one event.
 
+- As built:
+  - Already there from earlier increments: the run footer, per-agent timeouts (`timeout` in `claude.yaml` and each agent), `ai/paused`, and `ai/failed` clearing on success. Per-issue `concurrency` stays out: Gitea cancels queued runs of a group (spike F1), so the comment claims serialise the work instead.
+  - `/ai stop` adds `ai/paused` to the ticket (from the ticket or its pull request). A run already going checks the label after the agent and after the checks, and discards its work. The `ai/*` labels are one exclusive scope, so the engine no longer touches the agent label of a paused ticket; before, an `/ai ask` unpaused it.
+  - `/ai retry` posts an acknowledgement with a hidden retry marker on the ticket, and the state's agent is due once more after it. Failure comments point to it.
+  - Kill switch: the `HARNESS_PAUSED` Actions variable, on a repository or the organisation, reaches the engine through `agents.yaml`. No agent starts, and commands other than `/ai stop` get a reply saying so.
+  - Budget: before a state agent starts, the engine adds up the costs in the bot's run footers on the ticket, failed runs included. At or over the budget (`defaults.ticket_budget_usd`, $5; `limits.ticket_budget_usd` per repository, 0 for none) the agent does not start, and the ticket gets `ai/failed` with a comment.
+  - A job killed by the runner cannot report. The 15-minute reconcile fails the runs still working after 70 minutes (the job stops at 55) and rewrites their placeholder.
+  - Transcript: the engine reads `stream-json` and writes one line per tool call, message and tool error to the job log, which every comment links. Not an Actions artifact: the upload action needs Node, which the runner image does not have.
+  - Digest: `harness digest`, weekly from `digest.yaml`, posts one issue in ai-harness covering the registry's repositories and ai-harness. It carries the new `harness/ignore` label, which board sync skips, and closes the previous digest. Its first dry run counted 18 runs in a week, 6 failed, about $1.09.
+  - Released as `v0.6.0`. Onboarded repositories need the `HARNESS_PAUSED` line in `agents.yaml` (docs/onboarding.md, Upgrading).
+
 ### Inc 7: A second workflow and a version bump
 
 **Value:** bugs follow their own path (reproduce first, then fix), and a workflow can change without disturbing tickets already in progress.
@@ -366,7 +377,7 @@ Choose from what dogfooding reveals. File friction as issues labelled `harness/f
 | 3 | Implementer | 2 | `feat/gitea-harness-inc3-implementer`, `fix/harness-jobs-arm64-and-reconcile-after-image` | done | #8, #9 |
 | 4 | Review, rework, done | 3 | `feat/gitea-harness-inc4-review`, `fix/reconcile-skip-when-image-rebuilds` | done | #14, #15 |
 | 5 | Onboard an external repo | 4 | `feat/gitea-harness-inc5-onboarding`, `fix/gitops-shallow-clone-branches`, `docs/onboarding-bot-token-command`, `chore/register-cqrs`, `fix/review-own-pull` | done | #18, #19, #20, #21, #22 |
-| 6 | Run it safely, see cost | 4 | | todo | |
+| 6 | Run it safely, see cost | 4 | `feat/gitea-harness-inc6-ops` | in review | |
 | 7 | Second workflow and a version bump | 4 | | todo | |
 
 Inc 5, 6 and 7 can run in parallel once Inc 4 is merged.

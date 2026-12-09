@@ -39,7 +39,7 @@ Running it again is safe: each step reports `[ok]` when already in place.
 |---|---|
 | bot access | `ai-bot` becomes a **write** collaborator |
 | secrets | checks `AI_BOT_TOKEN` and `CLAUDE_CODE_OAUTH_TOKEN` at the repository or organisation level, and reports what is missing (`[todo]`); it cannot create tokens |
-| variables | `HARNESS_BOT_LOGIN`, `HARNESS_ALLOWED_USERS` on the repository |
+| variables | `HARNESS_BOT_LOGIN`, `HARNESS_ALLOWED_USERS` on the repository (`HARNESS_PAUSED`, the kill switch, is set only when needed) |
 | branch protection | if the default branch has no rule: push and merge by the maintainers only (an existing rule is left alone) |
 | labels and boards | the `status/*`, `workflow/*` and `ai/*` labels, and one board per workflow |
 | onboarding pull request | branch `harness/onboarding` with `.gitea/workflows/harness.yaml`, `.gitea/workflows/agents.yaml`, `.ai-harness/project.yaml` and `.gitea/ISSUE_TEMPLATE/<workflow>.md` |
@@ -87,6 +87,8 @@ The repository runs the image tag pinned in its two workflow files. To upgrade:
 2. change the tag in `.gitea/workflows/harness.yaml` and `agents.yaml` of the repository, by hand, or by deleting them and running `harness onboard --image-tag vX.Y.Z` again for a new onboarding pull request.
 
 New workflow versions arrive with the image. To use one, raise `workflows.enabled` in `.ai-harness/project.yaml`.
+
+Since `v0.6.0`, `agents.yaml` passes the kill switch to the engine: a repository onboarded earlier needs the line `HARNESS_PAUSED: ${{ vars.HARNESS_PAUSED }}` under `env:` when it moves to `v0.6.0`, or `HARNESS_PAUSED` has no effect there.
 
 ## Offboarding
 

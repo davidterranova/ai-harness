@@ -59,8 +59,9 @@ The implementer continues on the same branch and pushes to the same pull request
 
 ### Stop or retry
 
-- **Stop:** move the ticket back to Todo, or add `ai/paused`: while it is there, no state agent (implementer, reviewer) runs on the ticket. `/ai ask` still answers.
-- **Retry after a failure:** move the ticket out of its state and back (for example In Progress → Todo → In Progress). Every new entry into a state starts a new run.
+- **Stop one ticket:** comment `/ai stop` (or add `ai/paused`). No state agent (implementer, reviewer) starts on the ticket, and a run already going stops before it pushes or posts, discarding its work. `/ai ask` still answers. Remove `ai/paused` to resume.
+- **Stop everything:** set the Actions variable `HARNESS_PAUSED` to `true` on the repository, or on the `homelab` organisation for all repositories. From the next event, no agent starts and commands are declined with a reply. Delete the variable to resume; a ticket then needs a new event (a `/ai retry`, a label change) to start its agent.
+- **Retry after a failure:** comment `/ai retry` on the ticket or its pull request. The agent of the ticket's current state runs again, once. Moving the ticket out of its state and back still works too.
 
 ## Comment commands
 
@@ -70,6 +71,8 @@ Write them at the start of a comment, on an issue or a pull request. Only the re
 |---|---|---|
 | `/ai ask <question>` | any issue or PR | The read-only **assistant** answers from the repository's code and history, citing `file:line`. |
 | `/ai fix <what to change>` | a ticket in review, or its PR | Sends the ticket back to the implementer, which reads your instructions with the review. |
+| `/ai retry` | a ticket, or its PR | Runs the agent of the ticket's current state again, after a failure or to start over. |
+| `/ai stop` | a ticket, or its PR | Pauses the ticket (`ai/paused`): no agent starts, and a running one stops before it pushes or posts. |
 | *(plain reply)* | a ticket with `ai/needs-input` | Answers the agent's question; the agent resumes. |
 
 Each command gets exactly one reply, even when several runs start at once. A failed command gets a reply saying why, with the run log; post it again to retry.
@@ -84,7 +87,8 @@ Each command gets exactly one reply, even when several runs start at once. A fai
 | `ai/working` | An agent is running. | the engine |
 | `ai/needs-input` | An agent asked a question, or the review round cap was reached. Reply, or `/ai fix`. | the engine |
 | `ai/failed` | The last run failed; its comment says why and links the log. | the engine |
-| `ai/paused` | No state agent runs on this ticket; `/ai ask` still answers. | you |
+| `ai/paused` | No state agent runs on this ticket; `/ai ask` still answers. | you, or `/ai stop` |
+| `harness/ignore` | Not a ticket: no workflow, no board, no agent. The weekly digest carries it. | you, or the digest |
 
 ## Workflow versions
 
@@ -100,7 +104,10 @@ To move a ticket to a newer version, replace its `workflow/feature@N` label with
 
 ## When something goes wrong
 
-- **`ai/failed` on a ticket:** read the bot's comment (it names the cause) and follow its **Run log** link. Retry by moving the ticket out of its state and back.
+- **`ai/failed` on a ticket:** read the bot's comment (it names the cause) and follow its **Run log** link. The log has a transcript of the run: one line per tool call, message and tool error. Retry with `/ai retry`.
+- **"Ticket budget reached":** the agents' estimated cost on this ticket reached its budget ($5 by default). Raise `limits.ticket_budget_usd` in `.ai-harness/project.yaml` (0 means no limit), then `/ai retry`.
+- **"This run never reported":** the job was killed (its 55-minute limit, or a lost runner) before the agent finished. The reconcile, every 15 minutes, marks such runs failed after 70 minutes. `/ai retry`.
+- **"The harness is paused":** the `HARNESS_PAUSED` variable is set on the repository or the organisation.
 - **Nothing happens after a label change:** look at the repository's **Actions** tab. `harness` runs sync the board and `agents` runs run the agents. A run waits for a free runner; the image is pulled on each job.
 - **The card is in the wrong column:** the label wins. Fix the label, or wait for the reconcile (every 15 minutes, or run the `harness` workflow by hand from the Actions tab).
 - **"secret … is not available":** the repository cannot see `CLAUDE_CODE_OAUTH_TOKEN` or `AI_BOT_TOKEN`. See [onboarding.md](onboarding.md#secrets).
@@ -114,6 +121,17 @@ To move a ticket to a newer version, replace its `workflow/feature@N` label with
 - The assistant and the reviewer are **read-only**.
 - Agents run **isolated** from local configuration: the repository's own settings only, with no MCP servers and no skills.
 
+## Limits
+
+| Limit | Default | Where |
+|---|---|---|
+| Turns per run | 40 (implementer 80, assistant 25) | `max_turns` in `harness/claude.yaml` and each agent |
+| Time per run | 30m (implementer 40m, reviewer 20m, assistant 10m) | `timeout` in the same files; the job itself stops at 55 minutes |
+| Cost per ticket | $5, estimated, failed runs included | `defaults.ticket_budget_usd` in `harness/claude.yaml`; `limits.ticket_budget_usd` in a repository's `project.yaml` |
+| Review rounds | 3 | `MaxReviewRounds` in the engine |
+| Check attempts per round | 2 | `MaxAttempts` in the engine |
+| Kill switch | off | `HARNESS_PAUSED=true`, repository or organisation Actions variable |
+
 ## Operator commands
 
 The engine is the `harness` binary (`go run ./cmd/harness …` in this repository; it is also in the runner image). Commands that call Gitea read `GITEA_URL`, `GITEA_TOKEN` and `GITEA_REPO=<owner>/<name>`.
@@ -121,14 +139,15 @@ The engine is the `harness` binary (`go run ./cmd/harness …` in this repositor
 | Command | What it does |
 |---|---|
 | `harness validate [--base origin/main]` | Checks `harness/` (workflows, agents, prompts, `claude.yaml`) and `.ai-harness/project.yaml`. With `--base`, also fails if a published workflow version changed. CI runs it. |
-| `harness reconcile [--closed-since 24h]` | Labels, boards, then every open and recently closed ticket: missing labels, pinned versions, card positions. |
+| `harness reconcile [--closed-since 24h] [--stale-after 70m]` | Labels, boards, then every open and recently closed ticket: missing labels, pinned versions, card positions. Then fails the runs still "working" after 70 minutes. |
 | `harness sync-issue --issue <n> [--sender <login>]` | Syncs one ticket. With `--sender`, a human's move is checked against the workflow. |
 | `harness sync-labels` / `harness sync-board` | Creates the labels and the boards the enabled workflows need. |
 | `harness dispatch --issue <n>` | Answers the pending `/ai` commands of an issue or PR, applies a requested rework, and runs the agent the ticket's state needs. Also needs `CLAUDE_CODE_OAUTH_TOKEN`. |
 | `harness onboard [flags] <owner>/<repo>` | Prepares a repository; see [onboarding.md](onboarding.md). Uses the operator's token. |
+| `harness digest [--days 7] [--dry-run] [--bot ai-bot]` | Posts the weekly digest issue in ai-harness for every repository of the registry. `--dry-run` prints it. |
 | `harness version` | The harness release that onboarded repositories pin. |
 
-Run any of them in a dry or local way first: `validate` and `onboard --dry-run` change nothing.
+Run any of them in a dry or local way first: `validate`, `onboard --dry-run` and `digest --dry-run` change nothing.
 
 ### Makefile targets (this repository)
 
@@ -148,9 +167,12 @@ Run any of them in a dry or local way first: `validate` and `onboard --dry-run` 
 | `harness/claude.yaml` | How agents reach Claude (token secret, model aliases, defaults) |
 | `.ai-harness/project.yaml` (each repository) | Enabled workflows and versions, the checks, per-repository agent settings |
 | `.gitea/workflows/harness.yaml`, `agents.yaml` (each repository) | The triggers; they run the image version the repository pins |
+| `.gitea/workflows/digest.yaml` (ai-harness) | The weekly digest, Mondays 07:00 UTC |
 | `projects/<owner>__<repo>.yaml` | The registry of onboarded repositories |
 | `image/Dockerfile` | The runner image (`:<tag>` base, `:<tag>-go` with the Go toolchain) |
 
 ## What it costs
 
-Every agent report ends with a footer: agent, model, turns, duration, tokens and an estimated cost. With the subscription token, that cost is Claude Code's estimate, not a bill. Typical runs so far: an `/ai ask` takes about 15 s and $0.07; an implementer run, a few minutes.
+Every agent report ends with a footer: agent, model, turns, duration, tokens and an estimated cost. With the subscription token, that cost is Claude Code's estimate, not a bill. Typical runs so far: an `/ai ask` takes about 15 s and $0.07; an implementer run, a few minutes and $0.05 to $0.15.
+
+The footers add up to each ticket's budget, and to the **weekly digest**: an issue in ai-harness, every Monday, with each repository's open tickets by status, the week's runs, failures and cost, and the tickets waiting for a human. Run the `digest` workflow by hand for one now.

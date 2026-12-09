@@ -4,7 +4,7 @@ AI agents that work tickets on Gitea. Each repository keeps its issues and its k
 
 Workflows, agents and Claude access are defined in YAML in this repository. Other repositories are onboarded with one command and one pull request.
 
-**Status:** Inc 5 of the plan is done; `homelab/cqrs` is the second onboarded repository. Status labels drive the kanban board, `/ai ask` answers questions, the implementer opens a pull request for a ticket in In Progress, the reviewer reviews it in In Review, and `harness onboard` brings in other repositories.
+**Status:** Inc 6 of the plan: `/ai stop` and `/ai retry`, a kill switch, a per-ticket budget, run transcripts and a weekly digest. `homelab/cqrs` is the second onboarded repository. Status labels drive the kanban board, `/ai ask` answers questions, the implementer opens a pull request for a ticket in In Progress, the reviewer reviews it in In Review, and `harness onboard` brings in other repositories.
 
 **Start here:** [docs/usage.md](docs/usage.md), which covers how to work with the harness and every command. To add a repository, see [docs/onboarding.md](docs/onboarding.md).
 
@@ -42,6 +42,10 @@ New tickets use `feature@3`. When the implementer moves a ticket to **In Review*
 - **Changes requested:** the ticket goes back to **In Progress**, and the implementer addresses the review on the same branch. After 3 rounds it stops and waits for you (`ai/needs-input`).
 
 You can send a ticket in review back yourself, with `/ai fix <what to change>` on the ticket or its pull request, or by submitting a review that requests changes. Merging the pull request moves the ticket to **Done**. The bot never approves or merges.
+
+## Running it safely (Inc 6)
+
+`/ai stop` pauses a ticket, even mid-run, and `/ai retry` runs its agent again after a failure. Setting the Actions variable `HARNESS_PAUSED=true` on a repository or the organisation stops every agent. Agents stop on a ticket once their estimated cost there reaches its budget ($5 by default). Runs killed with their job are marked failed by the next reconcile, and every run writes a step-by-step transcript to its job log. On Mondays, the `digest` workflow posts an issue here with each repository's tickets, runs, failures and cost. See [docs/usage.md](docs/usage.md#limits).
 
 Run the engine locally with `GITEA_URL`, `GITEA_TOKEN` and `GITEA_REPO=owner/name` set:
 
