@@ -321,6 +321,7 @@ func entryTime(events []tracker.LabelEvent, label string) (t time.Time) {
 
 // fix handles "/ai fix <what to do>": it sends the ticket (or the ticket a pull request implements)
 // back to the implementer, whose next round reads the command with the rest of the conversation.
+// In refinement it runs the refiner again instead (refineAgain).
 // retry runs the ticket's current state agent again, after a failure or to start over. The
 // acknowledgement on the ticket carries retryMarker, which makes the agent due (Service.due).
 func (s *Service) retry(ctx context.Context, number int64, cmd Command) error {
@@ -372,6 +373,9 @@ func (s *Service) fix(ctx context.Context, number int64, cmd Command) error {
 	if !ok {
 		return s.reply(ctx, number, cmd, fmt.Sprintf("Ticket #%d has no workflow status yet.", ticket))
 	}
+	if s.refinerState(state) {
+		return s.refineAgain(ctx, number, ticket, is, cmd)
+	}
 	back, ok := reworkTarget(w, state)
 	if !ok {
 		return s.reply(ctx, number, cmd, fmt.Sprintf("Ticket #%d is in **%s**, which workflow `%s` does not send back to an agent. `/ai fix` works on tickets in review.", ticket, state.Column, w.Ref()))
@@ -384,4 +388,20 @@ func (s *Service) fix(ctx context.Context, number int64, cmd Command) error {
 		where = fmt.Sprintf("ticket #%d", ticket)
 	}
 	return s.reply(ctx, number, cmd, fmt.Sprintf("Sent %s back to **%s**: the implementer picks it up with your instructions and the review so far.", where, back.Column))
+}
+
+// refineAgain handles "/ai fix" on a ticket in refinement: the refiner runs again, as for
+// `/ai retry`, and reads the instruction in the discussion.
+func (s *Service) refineAgain(ctx context.Context, number, ticket int64, is tracker.Issue, cmd Command) error {
+	switch {
+	case ticket != number:
+		return s.reply(ctx, number, cmd, fmt.Sprintf("Ticket #%d is in refinement: comment `/ai fix` on the ticket itself.", ticket))
+	case strings.TrimSpace(cmd.Args) == "":
+		return s.reply(ctx, number, cmd, "Say what to change after the command, for example `/ai fix closed cards are exported too`.")
+	case is.HasLabel(labelPaused):
+		return s.reply(ctx, number, cmd, "This ticket is paused: remove `ai/paused` first.")
+	case is.HasLabel(labelWorking):
+		return s.reply(ctx, number, cmd, "The refiner is already working on this ticket; send your feedback once its report is in.")
+	}
+	return s.reply(ctx, number, cmd, "🔁 The refiner refines this ticket again with your instructions.\n\n"+retryMarker)
 }

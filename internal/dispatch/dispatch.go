@@ -172,6 +172,8 @@ func (s *Service) handle(ctx context.Context, number int64, cmd Command) error {
 		return s.ask(ctx, number, cmd)
 	case "fix":
 		return s.fix(ctx, number, cmd)
+	case "approve":
+		return s.approve(ctx, number, cmd)
 	case "stop":
 		return s.stop(ctx, number, cmd)
 	case "retry":
@@ -184,7 +186,7 @@ func (s *Service) handle(ctx context.Context, number int64, cmd Command) error {
 }
 
 // commandList is the help line of unknown commands.
-const commandList = "`/ai ask <question>`, `/ai fix <what to change>`, `/ai retry`, `/ai stop`, `/ai migrate <workflow>@<version>`"
+const commandList = "`/ai ask <question>`, `/ai fix <what to change>`, `/ai approve`, `/ai retry`, `/ai stop`, `/ai migrate <workflow>@<version>`"
 
 // stop pauses the agents of a ticket: no agent starts while it has ai/paused, and a run already
 // going stops before it pushes or posts (stateRun.checkStopped). On a pull request it pauses the

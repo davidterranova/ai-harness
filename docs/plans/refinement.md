@@ -139,7 +139,9 @@ Each one is ticked with its evidence (a PR, a test, a live ticket) by the iterat
 - [ ] **C3** On an ambiguous ticket, the refiner asks all its questions in one comment, sets `ai/needs-input` and leaves the body unchanged. A reply resumes it, and it then rewrites the body. *Unit test; live ticket.*
   - Engine part met in #65 (`TestRefinerAsksBeforeRewriting`). Live ticket pending (iteration 4).
 - [ ] **C4** `/ai fix <feedback>` in Refinement reruns the refiner. The body reflects the feedback and the original request is still intact. *Unit test; live ticket.*
+  - Engine part met in #66 (`TestFixInRefinementRunsTheRefinerAgain`). Live ticket pending (iteration 4).
 - [ ] **C5** `/ai approve` with no split moves the ticket to Todo. With a split, it creates each sub-ticket in Todo, pinned to the parent's version and starting with "Split from #n", then closes the parent with links. Run twice, it creates no duplicates. *Unit tests; live ticket with a split.*
+  - Engine part met in #66: `TestApproveMovesARefinedTicketOn`, `TestApproveSplitsTheTicket` (a second approval of the closed ticket is refused), `TestApproveAfterAFailedSplitCreatesOnlyTheMissingParts`. Live ticket with a split pending (iterations 4 and 6).
 - [x] **C6** The refiner cannot edit files, push, change labels or create issues. *The agent definition checked against the real CLI (`HARNESS_CLAUDE_IT=1`); engine tests for `can.refine`.*
   - #65: `TestRefinerDefinitionIntegration` (asked to create a file, it wrote nothing), the read-only tool list of `refiner.yaml`, and the refine run, which only edits the body and its own comment and makes no commit or push (unit tests). Labels and issues stay the engine's (`can.refine` grants neither).
 - [ ] **C7** Tickets pinned to `feature@4` are unaffected, `feature/v4.yaml` is unchanged, and `make check` passes. *CI; a `feature@4` ticket moved through Todo → In Progress after the release.*
@@ -169,7 +171,7 @@ Iterations 3 and 5 can run in parallel once 2 is merged.
 | 0 | This plan | `docs/refinement-plan` | done | #63 |
 | 1 | Tracker writes | `feat/refinement-1-tracker-writes` | done | #64 |
 | 2 | The refiner and its run | `feat/refinement-2-refiner` | done | #65 |
-| 3 | `/ai approve`, `/ai fix` in Refinement | | todo | |
+| 3 | `/ai approve`, `/ai fix` in Refinement | `feat/refinement-3-approve` | done | #66 |
 | 4 | `feature@5` | | todo | |
 | 5 | Local skill | | todo | |
 | 6 | Dogfood and release | | todo | |
