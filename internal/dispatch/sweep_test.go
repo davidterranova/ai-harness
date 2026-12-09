@@ -39,20 +39,6 @@ func TestSweepFailsRunsThatNeverReported(t *testing.T) {
 	}
 }
 
-// issuesOnly lists issues the way Gitea does: ListIssues never returns pull requests.
-type issuesOnly struct{ *tracker.Memory }
-
-func (i issuesOnly) ListIssues(ctx context.Context, f tracker.ListFilter) ([]tracker.Issue, error) {
-	all, err := i.Memory.ListIssues(ctx, f)
-	var out []tracker.Issue
-	for _, is := range all {
-		if !is.IsPull {
-			out = append(out, is)
-		}
-	}
-	return out, err
-}
-
 func TestSweepFailsRunsOnPullRequests(t *testing.T) {
 	ctx := context.Background()
 	mem, _ := setup(t, &fakeRunner{})
@@ -64,7 +50,7 @@ func TestSweepFailsRunsOnPullRequests(t *testing.T) {
 	mem.AddComment(pr.Number, "ai-bot", "⏳ The `assistant` agent is working on this ticket. [Run log](https://git/run/9)\n\n"+runTag("assistant", 1, 1))
 	addLabel(t, mem, pr.Number, "ai/working")
 
-	if n, err := SweepStale(ctx, issuesOnly{mem}, "ai-bot", start.Add(2*time.Hour), time.Hour); err != nil || n != 1 {
+	if n, err := SweepStale(ctx, mem, "ai-bot", start.Add(2*time.Hour), time.Hour); err != nil || n != 1 {
 		t.Fatalf("SweepStale = %d, %v", n, err)
 	}
 	is, _ := mem.GetIssue(ctx, pr.Number)
