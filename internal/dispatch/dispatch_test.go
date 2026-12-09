@@ -114,6 +114,48 @@ func TestAskIsAnsweredOnce(t *testing.T) {
 	}
 }
 
+func TestAskKeepsTheAgentState(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		before string
+		fail   bool
+		want   string
+	}{
+		{"failed stays", "ai/failed", false, "ai/failed"},
+		{"needs-input stays", "ai/needs-input", false, "ai/needs-input"},
+		{"no label stays none", "", false, ""},
+		{"failed run keeps needs-input", "ai/needs-input", true, "ai/needs-input"},
+		{"failed run keeps failed", "ai/failed", true, "ai/failed"},
+		{"failed run on unlabelled ticket fails it", "", true, "ai/failed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			runner := &fakeRunner{res: agent.Result{Text: "answer"}}
+			if tc.fail {
+				runner.err = errors.New("boom")
+			}
+			mem, svc := setup(t, runner)
+			if tc.before != "" {
+				svc.setAgentLabel(ctx, 7, tc.before)
+			}
+			mem.AddComment(7, "dev", "/ai ask what is left?")
+			if _, err := svc.HandleIssue(ctx, 7); err != nil {
+				t.Fatal(err)
+			}
+			is, _ := mem.GetIssue(ctx, 7)
+			var got []string
+			for _, l := range is.Labels {
+				if strings.HasPrefix(l, "ai/") {
+					got = append(got, l)
+				}
+			}
+			if tc.want == "" && len(got) != 0 || tc.want != "" && (len(got) != 1 || got[0] != tc.want) {
+				t.Errorf("ai labels = %v, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestCommandsFromReadersAreIgnored(t *testing.T) {
 	runner := &fakeRunner{}
 	mem, svc := setup(t, runner)

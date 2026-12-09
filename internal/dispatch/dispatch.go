@@ -219,16 +219,27 @@ func (s *Service) ask(ctx context.Context, number int64, cmd Command) error {
 	if err != nil {
 		return fmt.Errorf("list comments of #%d: %w", number, err)
 	}
+	// An answer leaves the ticket's agent state as it found it: failed and needs-input stay.
+	keep := ""
+	for _, l := range []string{labelFailed, labelNeedsInput} {
+		if is.HasLabel(l) {
+			keep = l
+			break
+		}
+	}
 	s.setAgentLabel(ctx, number, labelWorking)
 	res, runErr := s.Runner.Run(ctx, agent.Request{Agent: a, Task: AskTask(s.Repo, is, comments, cmd), Dir: s.Dir})
 	if runErr != nil {
 		s.Log.Error("agent run failed", "issue", number, "agent", a.Name, "error", runErr)
-		s.setAgentLabel(ctx, number, labelFailed)
+		if keep == "" {
+			keep = labelFailed
+		}
+		s.setAgentLabel(ctx, number, keep)
 		body := fmt.Sprintf("**ai-harness**: the `%s` agent could not answer: %s\n\n[Run log](%s). Post the command again to retry.\n\n%s",
 			a.Name, oneLine(runErr.Error()), s.RunURL, footer(a, res, s.RunURL))
 		return s.T.EditComment(ctx, claim.ID, replyBody(cmd, body))
 	}
-	s.setAgentLabel(ctx, number, "")
+	s.setAgentLabel(ctx, number, keep)
 	return s.T.EditComment(ctx, claim.ID, replyBody(cmd, fmt.Sprintf("%s\n\n%s", strings.TrimSpace(res.Text), footer(a, res, s.RunURL))))
 }
 
