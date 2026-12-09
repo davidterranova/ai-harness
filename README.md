@@ -4,7 +4,7 @@ AI agents that work tickets on Gitea. Each repository keeps its issues and its k
 
 Workflows, agents and Claude access are defined in YAML in this repository. Other repositories are onboarded with one command and one pull request.
 
-**Status:** Inc 6 of the plan: `/ai stop` and `/ai retry`, a kill switch, a per-ticket budget, run transcripts and a weekly digest. `homelab/cqrs` is the second onboarded repository. Status labels drive the kanban board, `/ai ask` answers questions, the implementer opens a pull request for a ticket in In Progress, the reviewer reviews it in In Review, and `harness onboard` brings in other repositories.
+**Status:** Inc 7 of the plan: a bug workflow that reproduces a bug with a failing test before fixing it, `feature@4`, `/ai migrate`, and workflow versions that stay while tickets use them. Status labels drive the kanban board, `/ai ask` answers questions, the implementer opens a pull request for a ticket in In Progress, the reviewer reviews it in In Review, and `harness onboard` brings in other repositories (`homelab/cqrs` is the second).
 
 **Start here:** [docs/usage.md](docs/usage.md), which covers how to work with the harness and every command. To add a repository, see [docs/onboarding.md](docs/onboarding.md).
 
@@ -46,6 +46,10 @@ You can send a ticket in review back yourself, with `/ai fix <what to change>` o
 ## Running it safely (Inc 6)
 
 `/ai stop` pauses a ticket, even mid-run, and `/ai retry` runs its agent again after a failure. Setting the Actions variable `HARNESS_PAUSED=true` on a repository or the organisation stops every agent. Agents stop on a ticket once their estimated cost there reaches its budget ($5 by default). Runs killed with their job are marked failed by the next reconcile, and every run writes a step-by-step transcript to its job log. On Mondays, the `digest` workflow posts an issue here with each repository's tickets, runs, failures and cost. See [docs/usage.md](docs/usage.md#limits).
+
+## Bugs and workflow versions (Inc 7)
+
+Open a bug with the **Bug** template: it lands in Triage on the Bugs board. Moved to Reproduce, the `reproducer` agent proves it with a failing test; you confirm, and in Fix the implementer makes that test pass and opens the pull request. New features follow `feature@4`, whose implementer asks its questions first; tickets already on `feature@3` finish on it, and `/ai migrate <workflow>@<version>` moves one when you want. `harness workflows` lists which versions open tickets use. See [docs/usage.md](docs/usage.md#the-bug-workflow).
 
 Run the engine locally with `GITEA_URL`, `GITEA_TOKEN` and `GITEA_REPO=owner/name` set:
 

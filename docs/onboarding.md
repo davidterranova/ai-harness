@@ -25,7 +25,7 @@ Useful flags:
 | Flag | Default | Meaning |
 |---|---|---|
 | `--check <cmd>` (repeatable) | Go: gofmt, `go vet ./...`, `go test ./...` | What must pass before an agent's change is pushed, in order. Set it to what the repository's own CI runs (build tags, test flags). |
-| `--workflows feature` | `feature` | Workflows to enable, each at its latest version; the first is the default. |
+| `--workflows feature,bug` | `feature` | Workflows to enable, each at its latest version; the first is the default. `bug` reproduces bugs with a failing test before fixing them, so it needs a repository with tests. |
 | `--toolchain go\|base\|auto` | `auto` | Image variant for agents; `auto` picks `go` when there is a `go.mod`. |
 | `--image-tag` | the engine's `harness version` | The harness release the repository pins. |
 | `--maintainers a,b` | the owner (you, for an organisation) | Who may push to and merge into the default branch. |
@@ -86,7 +86,7 @@ The repository runs the image tag pinned in its two workflow files. To upgrade:
 1. tag a release of `ai-harness` (`vX.Y.Z`), which publishes `harness-runner:vX.Y.Z` and `vX.Y.Z-go`;
 2. change the tag in `.gitea/workflows/harness.yaml` and `agents.yaml` of the repository, by hand, or by deleting them and running `harness onboard --image-tag vX.Y.Z` again for a new onboarding pull request.
 
-New workflow versions arrive with the image. To use one, raise `workflows.enabled` in `.ai-harness/project.yaml`.
+New workflow versions arrive with the image. To use one, raise `workflows.enabled` in `.ai-harness/project.yaml`. To add a workflow, such as `bug` (from `v0.7.0`), add it to `workflows.enabled` and add its issue template, `.gitea/ISSUE_TEMPLATE/bug.md`; the next reconcile creates its labels and board.
 
 Since `v0.6.0`, `agents.yaml` passes the kill switch to the engine: a repository onboarded earlier needs the line `HARNESS_PAUSED: ${{ vars.HARNESS_PAUSED }}` under `env:` when it moves to `v0.6.0`, or `HARNESS_PAUSED` has no effect there.
 

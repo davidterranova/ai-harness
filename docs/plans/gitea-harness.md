@@ -324,6 +324,15 @@ Scope:
 
 **Done when:** in one repo, a feature ticket and a bug ticket each reach Done on their own board; a ticket pinned to `feature@1` finishes on v1 after `feature: 2` is enabled, while a new ticket goes on v2; `/ai migrate` moves a ticket whose status exists in the target and refuses one whose status doesn't; removing `feature/v1.yaml` fails validation while a ticket is still pinned to it.
 
+- As built:
+  - The versions had moved on by then: the feature bump is `feature@4` over `feature@3`, and the pinned ticket is ai-harness#11 (`feature@3`, waiting for an answer).
+  - `bug@1` on the Bugs board: Triage → Reproduce → Confirm → Fix → In Review → Done. Reproducing is a new kind of agent work, `can.reproduce`: the `reproducer` writes a test and names the command that runs it (`TEST:`). The engine runs it and requires it to fail (one more attempt if it passes), then commits and pushes it without a pull request. A human confirms; in Fix the implementer, with `prompts/fix.md` as a state prompt override, makes the test pass on the same branch.
+  - `feature@4` is `feature@3` with `prompts/implementer-ask-first.md` on In Progress: questions before any change. On #11 the v3 implementer asked after 27 turns.
+  - `validate` now loads every state's prompt and model override, so a typo fails CI instead of the run.
+  - `/ai migrate <workflow>@<version>` changes the pinned label (one exclusive scope), keeping the status; it refuses when the status is not a state of the target, and lists the target's states.
+  - Removal (D10): `validate --base` still fails on a changed version but reports a removed one. `harness workflows --base` fails while an open ticket in ai-harness or a registry repository is pinned to a removed version, or when a repository cannot be read; CI runs it with the bot's token. Live: removing `feature/v3.yaml` fails on #11, removing `feature/v1.yaml` passes.
+  - Released as `v0.7.0`.
+
 ### After Inc 7: add complexity where friction shows
 
 Choose from what dogfooding reveals. File friction as issues labelled `harness/friction`. The candidates come from the committed specs:
@@ -377,7 +386,7 @@ Choose from what dogfooding reveals. File friction as issues labelled `harness/f
 | 3 | Implementer | 2 | `feat/gitea-harness-inc3-implementer`, `fix/harness-jobs-arm64-and-reconcile-after-image` | done | #8, #9 |
 | 4 | Review, rework, done | 3 | `feat/gitea-harness-inc4-review`, `fix/reconcile-skip-when-image-rebuilds` | done | #14, #15 |
 | 5 | Onboard an external repo | 4 | `feat/gitea-harness-inc5-onboarding`, `fix/gitops-shallow-clone-branches`, `docs/onboarding-bot-token-command`, `chore/register-cqrs`, `fix/review-own-pull` | done | #18, #19, #20, #21, #22 |
-| 6 | Run it safely, see cost | 4 | `feat/gitea-harness-inc6-ops`, `feat/reviewer-runs-checks` | in review | #26, #25 |
-| 7 | Second workflow and a version bump | 4 | | todo | |
+| 6 | Run it safely, see cost | 4 | `feat/gitea-harness-inc6-ops`, `feat/reviewer-runs-checks`, `fix/image-concurrent-builds` | done | #26, #25, #28 |
+| 7 | Second workflow and a version bump | 4 | `feat/gitea-harness-inc7-bug-workflow` | in review | |
 
 Inc 5, 6 and 7 can run in parallel once Inc 4 is merged.
