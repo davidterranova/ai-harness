@@ -223,6 +223,9 @@ func TestRenderedFilesAreValid(t *testing.T) {
 	if tmpl := files[".gitea/ISSUE_TEMPLATE/feature.md"]; !strings.Contains(tmpl, "  - workflow/feature\n") || !strings.Contains(tmpl, "starts in Todo on the Feature board") {
 		t.Fatalf("issue template:\n%s", tmpl)
 	}
+	if tmpl := files[".gitea/ISSUE_TEMPLATE/feature.md"]; !strings.Contains(tmpl, "## Done when") || strings.Contains(tmpl, "## What happens") {
+		t.Fatalf("a feature template asks for a feature:\n%s", tmpl)
+	}
 }
 
 func TestUnknownWorkflowIsRejected(t *testing.T) {
@@ -230,5 +233,32 @@ func TestUnknownWorkflowIsRejected(t *testing.T) {
 	o.Workflows = []string{"bug"}
 	if _, err := Run(context.Background(), newFake(true), catalog(t), o, "x"); err == nil || !strings.Contains(err.Error(), `"bug" is not in the catalog`) {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestBugTemplateAsksForTheBug(t *testing.T) {
+	bug := workflow.Workflow{Name: "bug", Version: 1, Board: "Bugs", ClosedState: "done",
+		States: []workflow.State{{ID: "triage", Label: "status/triage", Column: "Triage"}, {ID: "done", Label: "status/done", Column: "Done"}}}
+	feature := workflow.Workflow{Name: "feature", Version: 1, Board: "Feature", ClosedState: "done",
+		States: []workflow.State{{ID: "todo", Label: "status/todo", Column: "Todo"}, {ID: "done", Label: "status/done", Column: "Done"}}}
+	cat, err := workflow.NewCatalog(feature, bug)
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := opts()
+	o.Workflows = []string{"feature", "bug"}
+	proj, err := projectConfig(cat, o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files, err := Render(cat, proj, o, "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := files[".gitea/ISSUE_TEMPLATE/bug.md"]
+	for _, want := range []string{"  - workflow/bug\n", "starts in Triage on the Bugs board", "## What happens", "## How to see it"} {
+		if !strings.Contains(tmpl, want) {
+			t.Errorf("bug template misses %q:\n%s", want, tmpl)
+		}
 	}
 }
