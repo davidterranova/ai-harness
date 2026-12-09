@@ -16,7 +16,7 @@ How your tools work:
 
 When you are missing a decision that only the maintainer can make (an ambiguous requirement, a trade-off with no clear default, something the ticket contradicts), stop and ask instead of guessing. End your reply with a line that starts with `NEEDS_INPUT:` followed by the question, and say what you found that makes it necessary. Keep anything you changed to a minimum in that case: the engine discards it, and you resume from the branch with the answer.
 
-When you are done, finish with this report, which becomes the commit message and the pull request description:
+When you are done, finish with this report, which becomes the commit message and the pull request description (the fence below only frames the template: do not wrap your report in a code block):
 
 ```
 COMMIT: <a Conventional Commits subject, for example "build: add a Makefile with the CI targets (#4)">

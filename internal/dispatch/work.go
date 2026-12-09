@@ -352,6 +352,7 @@ func (r *stateRun) execute(ctx context.Context) error {
 	}
 	task += mergeTask(base, merge)
 	var notes []string
+	var first, lastFailed string
 	for attempt := 1; ; attempt++ {
 		res, err := s.Runner.Run(ctx, agent.Request{Agent: r.agent, Task: task, Dir: s.Dir})
 		r.add(res)
@@ -378,6 +379,11 @@ func (r *stateRun) execute(ctx context.Context) error {
 			task = fmt.Sprintf("These files still hold conflict markers (`<<<<<<<` or `>>>>>>>`): %s. Resolve the conflicts in them, keeping the intent of both sides, then finish with the same report format as before.", quoteAll(left))
 			continue
 		}
+		// The first report describes the whole change; reports that follow a failed check
+		// only describe the fix, so the engine keeps the first one.
+		if first == "" && commitLine.MatchString(res.Text) {
+			first = res.Text
+		}
 		failed, output := r.runChecks(ctx)
 		if failed == "" {
 			if err := r.checkStopped(ctx); err != nil { // the checks take a while
@@ -390,8 +396,12 @@ func (r *stateRun) execute(ctx context.Context) error {
 				task = "Your last message has no `COMMIT:` line, so it is not a report. Finish with the report in the format of the task: a `COMMIT: <Conventional Commits subject>` line, then what you changed and why, how you verified it, and what the reviewer should look at."
 				continue
 			}
-			return r.deliver(ctx, branch, base, res.Text, notes)
+			if first != "" && first != res.Text && lastFailed != "" {
+				return r.deliver(ctx, branch, base, first, res.Text, lastFailed, notes)
+			}
+			return r.deliver(ctx, branch, base, res.Text, "", "", notes)
 		}
+		lastFailed = failed
 		if attempt == MaxAttempts {
 			return fmt.Errorf("the check `%s` still fails after %d attempts:\n\n```\n%s\n```", failed, attempt, tail(output, 3000))
 		}
@@ -512,14 +522,19 @@ func (r *stateRun) ask(ctx context.Context, question string) error {
 	return s.T.EditComment(ctx, r.claim.ID, body)
 }
 
-func (r *stateRun) deliver(ctx context.Context, branch, base, report string, notes []string) error {
+// deliver commits and pushes the change. report is the report that describes the whole change; fix,
+// when not empty, is the later report written after the check failedCheck failed, and only adds
+// what the check required.
+func (r *stateRun) deliver(ctx context.Context, branch, base, report, fix, failedCheck string, notes []string) error {
 	s, number := r.s, r.is.Number
-	m := commitLine.FindStringSubmatch(report)
-	if m == nil { // run never gets here without a report; never make a subject up
+	subject, summary, ok := reportParts(report)
+	if !ok { // run never gets here without a report; never make a subject up
 		return errors.New("the agent gave no report (a `COMMIT:` line)")
 	}
-	subject := strings.TrimSpace(m[1])
-	summary := strings.TrimSpace(commitLine.ReplaceAllString(report, ""))
+	if fix != "" {
+		_, fixSummary, _ := reportParts(fix)
+		summary += fmt.Sprintf("\n\nThe check `%s` failed on this change and required a fix: %s", failedCheck, fixSummary)
+	}
 	if _, err := s.States.Work.Commit(ctx, subject+"\n\n"+summary+fmt.Sprintf("\n\nRefs #%d", number)); err != nil {
 		return err
 	}
@@ -646,6 +661,34 @@ func ticketTask(verb, repo string, is tracker.Issue, comments []tracker.Comment,
 		fmt.Fprintf(&b, "\n## Answer to your question, from @%s\n\n%s\n", answer.Author, answer.Body)
 	}
 	return b.String()
+}
+
+// unwrapFence removes a code fence that wraps the whole of s: agents copy the fences that frame the
+// report template in their prompt. Text with no wrapping fence comes back trimmed and unchanged.
+func unwrapFence(s string) string {
+	s = strings.TrimSpace(s)
+	lines := strings.Split(s, "\n")
+	if len(lines) < 2 || !strings.HasPrefix(lines[0], "```") || strings.TrimSpace(lines[len(lines)-1]) != "```" {
+		return s
+	}
+	inner := lines[1 : len(lines)-1]
+	for _, l := range inner {
+		if strings.HasPrefix(strings.TrimSpace(l), "```") {
+			return s // inner fences: the outer pair is not a wrapper
+		}
+	}
+	return strings.TrimSpace(strings.Join(inner, "\n"))
+}
+
+// reportParts splits a report into its subject (the COMMIT: line) and its summary, with the code
+// fence an agent may have put around the whole report, or around the summary, removed.
+func reportParts(report string) (subject, summary string, ok bool) {
+	report = unwrapFence(report)
+	m := commitLine.FindStringSubmatch(report)
+	if m == nil {
+		return "", unwrapFence(report), false
+	}
+	return strings.TrimSpace(m[1]), unwrapFence(commitLine.ReplaceAllString(report, "")), true
 }
 
 // FixTask is the prompt of a retry after a project check failed.
