@@ -20,8 +20,10 @@ COMMIT: test: <what the test proves> (#<issue number>)
 
 <where in the code it most likely comes from, if you found it, for whoever fixes it>
 
-TEST: <the command that runs only the new test, for example `go test ./internal/counter -run TestCountsEachEventOnce`>
+TEST: <the command that runs only the new test, bare, as `sh -c` will run it>
 ```
+
+For example: `TEST: go test ./internal/counter -run TestCountsEachEventOnce`. No backticks or quotes around the command on that line.
 
 Limits:
 
