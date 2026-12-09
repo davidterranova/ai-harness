@@ -202,3 +202,22 @@ func TestDidNotRunWithARealShell(t *testing.T) {
 		t.Error("testCommand must strip the Markdown backticks")
 	}
 }
+
+func TestAHumanMoveTheWorkflowDoesNotAllowStartsNoAgent(t *testing.T) {
+	ctx := context.Background()
+	runner := &scriptRunner{replies: []agent.Result{{Text: "COMMIT: fix: x (#9)\n\nx"}}}
+	work := &fakeWork{changed: [][]string{{"counter/counter.go"}}}
+	mem, svc, _ := bugSetup(t, runner, work)
+	addLabel(t, mem, 9, "status/triage")
+	// A human moves Triage to Fix, which bug@1 does not allow for a human.
+	addLabel(t, mem, 9, "status/in-progress")
+	mem.Events[9][len(mem.Events[9])-1].Actor = "dev"
+
+	ran, err := svc.RunState(ctx, 9)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ran || len(runner.tasks) != 0 || len(mem.Pulls) != 0 {
+		t.Fatalf("the implementer ran on a move the workflow forbids: ran %t, tasks %d, pulls %d", ran, len(runner.tasks), len(mem.Pulls))
+	}
+}
