@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/version"
 	"log/slog"
 	"regexp"
 	"strconv"
@@ -318,8 +319,8 @@ func AskTask(repo string, is tracker.Issue, comments []tracker.Comment, cmd Comm
 }
 
 func footer(a agent.Agent, r agent.Result, runURL string) string {
-	return fmt.Sprintf("<sub>%s · %s · %d turns · %s · %d in / %d out tokens · ~$%.2f · [run](%s)</sub>",
-		a.Name, a.Model, r.Turns, r.Duration.Round(1e9), r.InputTokens, r.OutputTokens, r.CostUSD, runURL)
+	return fmt.Sprintf("<sub>%s · %s · %d turns · %s · %d in / %d out tokens · ~$%.2f · %s · [run](%s)</sub>",
+		a.Name, a.Model, r.Turns, r.Duration.Round(1e9), r.InputTokens, r.OutputTokens, r.CostUSD, version.Version, runURL)
 }
 
 func firstLine(s string) string {

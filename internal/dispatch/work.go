@@ -342,7 +342,7 @@ func (r *stateRun) execute(ctx context.Context) error {
 }
 
 // costInFooter reads the estimated cost in a run footer (see footer).
-var costInFooter = regexp.MustCompile(`· ~\$(\d+(?:\.\d+)?) · \[run\]`)
+var costInFooter = regexp.MustCompile(`· ~\$(\d+(?:\.\d+)?)(?: · v\S+)? · \[run\]`)
 
 // spentOn adds up the costs the bot's run footers report on a ticket, failed runs included.
 func spentOn(comments []tracker.Comment, bot string) float64 {

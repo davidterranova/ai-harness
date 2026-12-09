@@ -14,7 +14,7 @@ type RunInfo struct {
 }
 
 // footerLine reads the agent and the cost of a run footer (see footer).
-var footerLine = regexp.MustCompile(`<sub>([a-z][a-z0-9-]*) · .*· ~\$(\d+(?:\.\d+)?) · \[run\]`)
+var footerLine = regexp.MustCompile(`<sub>([a-z][a-z0-9-]*) · .*· ~\$(\d+(?:\.\d+)?)(?: · v\S+)? · \[run\]`)
 
 // failureTexts start the comments of runs that did not do their job.
 var failureTexts = []string{"agent stopped:", "could not answer:", "This run never reported", "Ticket budget reached"}

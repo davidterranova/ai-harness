@@ -150,7 +150,7 @@ func TestTheTicketBudgetStopsTheAgent(t *testing.T) {
 	budget := 1.0
 	svc.States.Project.TicketBudgetUSD = &budget
 	// Earlier runs on the ticket, as their footers report them; others' comments do not count.
-	mem.AddComment(4, "ai-bot", "answer\n\n<sub>assistant · m · 2 turns · 3s · 1 in / 2 out tokens · ~$0.70 · [run](https://git/run/1)</sub>")
+	mem.AddComment(4, "ai-bot", "answer\n\n<sub>assistant · m · 2 turns · 3s · 1 in / 2 out tokens · ~$0.70 · v0.7.0 · [run](https://git/run/1)</sub>")
 	mem.AddComment(4, "ai-bot", "stopped\n\n<sub>implementer · m · 9 turns · 3s · 1 in / 2 out tokens · ~$0.40 · [run](https://git/run/2)</sub>")
 	mem.AddComment(4, "dev", "<sub>x · ~$9.00 · [run](https://x)</sub>")
 	if ran, err := svc.RunState(ctx, 4); err != nil || !ran || len(runner.tasks) != 0 {
