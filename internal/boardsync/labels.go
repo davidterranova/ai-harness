@@ -97,13 +97,21 @@ type BoardSpec struct {
 	Columns []string
 }
 
-// BoardSpecs lists the boards of the enabled workflows. Versions that share a board contribute
-// their columns in order of first appearance (D11).
+// BoardSpecs lists the boards of the enabled workflows. The versions up to the enabled one that
+// share a board contribute their columns (D11): the enabled version's, in its order, then the
+// columns only older versions have. So a column a new version adds in front (Refinement in
+// feature@5) shows in front, and a repository that has not enabled that version yet does not get
+// its columns.
 func BoardSpecs(cat workflow.Catalog, proj project.Config) []BoardSpec {
 	var out []BoardSpec
 	index := map[string]int{}
 	for _, name := range proj.EnabledNames() {
-		for _, w := range cat.Versions(name) {
+		versions := cat.Versions(name)
+		for k := len(versions) - 1; k >= 0; k-- {
+			w := versions[k]
+			if w.Version > proj.Enabled[name] {
+				continue
+			}
 			i, ok := index[w.Board]
 			if !ok {
 				i = len(out)

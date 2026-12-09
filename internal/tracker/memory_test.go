@@ -150,3 +150,44 @@ func TestMemoryEditIssueBodyAndClose(t *testing.T) {
 		})
 	}
 }
+
+func TestMemoryMoveColumns(t *testing.T) {
+	ctx := context.Background()
+	tests := []struct {
+		name    string
+		order   func(a, b, c Column) []int64
+		want    []string
+		wantErr bool
+	}{
+		{name: "reorder", order: func(a, b, c Column) []int64 { return []int64{c.ID, a.ID, b.ID} }, want: []string{"C", "A", "B"}},
+		{name: "a column missing", order: func(a, b, _ Column) []int64 { return []int64{b.ID, a.ID} }, wantErr: true},
+		{name: "an unknown column", order: func(a, b, _ Column) []int64 { return []int64{b.ID, a.ID, 999} }, wantErr: true},
+		{name: "a column twice", order: func(a, b, _ Column) []int64 { return []int64{a.ID, b.ID, a.ID} }, wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			m := NewMemory()
+			b, _ := m.CreateBoard(ctx, "Feature")
+			a, _ := m.CreateColumn(ctx, b.ID, "A")
+			bc, _ := m.CreateColumn(ctx, b.ID, "B")
+			c, _ := m.CreateColumn(ctx, b.ID, "C")
+
+			err := m.MoveColumns(ctx, b.ID, tt.order(a, bc, c))
+
+			boards, _ := m.ListBoards(ctx)
+			var got []string
+			for _, col := range boards[0].Columns {
+				got = append(got, col.Title)
+			}
+			if tt.wantErr {
+				if err == nil || !slices.Equal(got, []string{"A", "B", "C"}) {
+					t.Fatalf("err = %v, columns %v: a refused move changes nothing", err, got)
+				}
+				return
+			}
+			if err != nil || !slices.Equal(got, tt.want) {
+				t.Fatalf("err = %v, columns = %v, want %v", err, got, tt.want)
+			}
+		})
+	}
+}

@@ -111,10 +111,46 @@ func (s *Service) SyncBoards(ctx context.Context) error {
 		return err
 	}
 	for _, spec := range BoardSpecs(s.cat, s.proj) {
-		if _, err := s.ensureBoard(ctx, snap, spec); err != nil {
+		b, err := s.ensureBoard(ctx, snap, spec)
+		if err != nil {
+			return err
+		}
+		if err := s.orderColumns(ctx, b, spec); err != nil {
 			return err
 		}
 	}
+	return nil
+}
+
+// orderColumns puts a board's columns in the order of its spec; columns the spec does not name
+// keep their order, after it. Only SyncBoards orders columns: an issue sync may see the board of a
+// workflow that is no longer enabled, whose order is not the board's.
+func (s *Service) orderColumns(ctx context.Context, b *tracker.Board, spec BoardSpec) error {
+	ordered := make([]tracker.Column, 0, len(b.Columns))
+	for _, title := range spec.Columns {
+		if c := b.Column(title); c != nil {
+			ordered = append(ordered, *c)
+		}
+	}
+	for _, c := range b.Columns {
+		if !contains(spec.Columns, c.Title) {
+			ordered = append(ordered, c)
+		}
+	}
+	ids := make([]int64, len(ordered))
+	same := len(ordered) == len(b.Columns)
+	for i, c := range ordered {
+		ids[i] = c.ID
+		same = same && b.Columns[i].ID == c.ID
+	}
+	if same {
+		return nil
+	}
+	if err := s.t.MoveColumns(ctx, b.ID, ids); err != nil {
+		return fmt.Errorf("order the columns of %q: %w", b.Title, err)
+	}
+	b.Columns = ordered
+	s.log.Info("columns ordered", "board", b.Title, "columns", strings.Join(spec.Columns, ", "))
 	return nil
 }
 
@@ -224,6 +260,11 @@ func (s *Service) placeCard(ctx context.Context, snap *snapshot, is tracker.Issu
 		for _, st := range w.States {
 			spec.Columns = append(spec.Columns, st.Column)
 		}
+	}
+	// A ticket migrated to a version newer than the enabled one may sit in a column the board's
+	// spec does not have: create that column too.
+	if !contains(spec.Columns, d.State.Column) {
+		spec.Columns = append(append([]string(nil), spec.Columns...), d.State.Column)
 	}
 	board, err := s.ensureBoard(ctx, snap, spec)
 	if err != nil {
