@@ -186,3 +186,131 @@ func TestResumeFromAShallowSingleBranchClone(t *testing.T) {
 		t.Fatalf("new branch from main on a clone of another branch = %t, %v", existed, err)
 	}
 }
+
+// pushMain commits a file change to main on origin, as a merged pull request would.
+func pushMain(t *testing.T, r Repo, file, content, msg string) {
+	t.Helper()
+	seed := filepath.Join(filepath.Dir(r.Dir), "seed")
+	run(t, seed, "git", "pull", "--quiet", "origin", "main")
+	if err := os.WriteFile(filepath.Join(seed, file), []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	run(t, seed, "git", "add", ".")
+	run(t, seed, "git", "commit", "--quiet", "-m", msg)
+	run(t, seed, "git", "push", "--quiet", "origin", "HEAD:main")
+}
+
+// pushBranch creates the branch on origin with one commit that writes the file.
+func pushBranch(t *testing.T, r Repo, branch, file, content string) {
+	t.Helper()
+	ctx := context.Background()
+	if _, err := r.PrepareBranch(ctx, branch, "main"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(r.Dir, file), []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Commit(ctx, "work"); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Push(ctx, branch); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestMergeBaseCleanMerge(t *testing.T) {
+	ctx := context.Background()
+	r := setup(t)
+	pushBranch(t, r, "ai/5-x", "branch.txt", "b\n")
+	pushMain(t, r, "main.txt", "m\n", "main moves on")
+
+	existed, err := r.PrepareBranch(ctx, "ai/5-x", "main")
+	if err != nil || !existed {
+		t.Fatalf("PrepareBranch = %t, %v", existed, err)
+	}
+	res, err := r.MergeBase(ctx, "ai/5-x", "main")
+	if err != nil || !res.Merged || len(res.Conflicts) != 0 {
+		t.Fatalf("MergeBase = %+v, %v", res, err)
+	}
+	if _, err := os.Stat(filepath.Join(r.Dir, "main.txt")); err != nil {
+		t.Fatal("the merge must bring main's file in")
+	}
+	if changed, _ := r.Changed(ctx); len(changed) != 0 {
+		t.Fatalf("a clean merge is committed, got changes %v", changed)
+	}
+	// Nothing left to commit: Commit returns HEAD, and the push carries the merge.
+	if _, err := r.Commit(ctx, "unused"); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Push(ctx, "ai/5-x"); err != nil {
+		t.Fatal(err)
+	}
+	// A second merge is a no-op.
+	if res, err := r.MergeBase(ctx, "ai/5-x", "main"); err != nil || res.Merged || len(res.Conflicts) != 0 {
+		t.Fatalf("second MergeBase = %+v, %v", res, err)
+	}
+}
+
+func TestMergeBaseConflictIsLeftForTheAgent(t *testing.T) {
+	ctx := context.Background()
+	r := setup(t)
+	pushBranch(t, r, "ai/6-x", "README.md", "hello\nfrom the branch\n")
+	pushMain(t, r, "README.md", "hello\nfrom main\n", "main edits the readme")
+
+	if _, err := r.PrepareBranch(ctx, "ai/6-x", "main"); err != nil {
+		t.Fatal(err)
+	}
+	res, err := r.MergeBase(ctx, "ai/6-x", "main")
+	if err != nil || res.Merged || !slices.Equal(res.Conflicts, []string{"README.md"}) {
+		t.Fatalf("MergeBase = %+v, %v", res, err)
+	}
+	if left := r.WithMarkers(res.Conflicts); !slices.Equal(left, []string{"README.md"}) {
+		t.Fatalf("WithMarkers = %v", left)
+	}
+
+	// The agent resolves the file; Commit completes the merge.
+	if err := os.WriteFile(filepath.Join(r.Dir, "README.md"), []byte("hello\nfrom both\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if left := r.WithMarkers(res.Conflicts); len(left) != 0 {
+		t.Fatalf("WithMarkers after resolving = %v", left)
+	}
+	if _, err := r.Commit(ctx, "fix: resolve (#6)"); err != nil {
+		t.Fatal(err)
+	}
+	if parents := strings.Fields(run(t, r.Dir, "git", "rev-list", "--parents", "-n1", "HEAD")); len(parents) != 3 {
+		t.Fatalf("HEAD must be a merge commit, got %v", parents)
+	}
+	if err := r.Push(ctx, "ai/6-x"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A protected path that main changed is part of the merge: Restore must not undo it.
+func TestRestoreDuringAMergeKeepsTheBasesChange(t *testing.T) {
+	ctx := context.Background()
+	r := setup(t)
+	pushBranch(t, r, "ai/7-x", "README.md", "hello\nfrom the branch\n")
+	pushMain(t, r, "README.md", "hello\nfrom main\n", "main edits the readme")
+	seed := filepath.Join(filepath.Dir(r.Dir), "seed")
+	if err := os.WriteFile(filepath.Join(seed, ".gitea", "workflows", "ci.yaml"), []byte("on: pull_request\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	run(t, seed, "git", "commit", "--quiet", "-am", "main changes ci")
+	run(t, seed, "git", "push", "--quiet", "origin", "HEAD:main")
+
+	if _, err := r.PrepareBranch(ctx, "ai/7-x", "main"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.MergeBase(ctx, "ai/7-x", "main"); err != nil {
+		t.Fatal(err)
+	}
+	changed, _ := r.Changed(ctx)
+	if err := r.Restore(ctx, Protected(changed)); err != nil {
+		t.Fatal(err)
+	}
+	data, _ := os.ReadFile(filepath.Join(r.Dir, ".gitea", "workflows", "ci.yaml"))
+	if string(data) != "on: pull_request\n" {
+		t.Fatalf("ci.yaml = %q, want main's version", data)
+	}
+}

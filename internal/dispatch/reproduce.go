@@ -27,7 +27,11 @@ func (r *stateRun) reproduce(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	task := ReproduceTask(s.Repo, r.is, r.comments, branch, resumed, r.answer)
+	merge, err := r.bringUpToDate(ctx, branch, base, resumed)
+	if err != nil {
+		return err
+	}
+	task := ReproduceTask(s.Repo, r.is, r.comments, branch, resumed, r.answer) + mergeTask(base, merge)
 	var notes []string
 	for attempt := 1; ; attempt++ {
 		res, err := s.Runner.Run(ctx, agentRequest(r, task))

@@ -8,6 +8,7 @@ import (
 	"testing/fstest"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/gitops"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/project"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/tracker"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
@@ -22,11 +23,26 @@ type fakeWork struct {
 	pushed   []string
 	restored []string
 	discards int
+	merge    gitops.MergeResult // returned by MergeBase
+	merged   []string           // bases MergeBase was called with
+	markers  []string           // returned by WithMarkers
 }
 
 func (f *fakeWork) PrepareBranch(_ context.Context, branch, _ string) (bool, error) {
 	f.branch = branch
 	return f.resumed, nil
+}
+
+func (f *fakeWork) MergeBase(_ context.Context, branch, base string) (gitops.MergeResult, error) {
+	f.merged = append(f.merged, base)
+	return f.merge, nil
+}
+
+// WithMarkers reports the markers once: the agent's next attempt resolves them.
+func (f *fakeWork) WithMarkers([]string) []string {
+	m := f.markers
+	f.markers = nil
+	return m
 }
 
 func (f *fakeWork) Changed(context.Context) ([]string, error) {
@@ -270,6 +286,50 @@ func TestNoChangeIsAFailure(t *testing.T) {
 	}
 	if c := lastComment(mem, 4); !strings.Contains(c, "without changing any file") {
 		t.Fatalf("report = %q", c)
+	}
+}
+
+func TestResumedBranchMergesTheDefaultBranch(t *testing.T) {
+	ctx := context.Background()
+
+	// Clean merge: the agent has nothing to change and the run still delivers.
+	runner := &scriptRunner{replies: []agent.Result{{Text: "COMMIT: chore: update the branch (#4)\n\nUp to date."}}}
+	work := &fakeWork{resumed: true, changed: [][]string{{}}, merge: gitops.MergeResult{Merged: true}}
+	mem, svc := workSetup(t, runner, work, nil)
+	if _, err := svc.RunState(ctx, 4); err != nil {
+		t.Fatal(err)
+	}
+	if len(work.merged) != 1 || work.merged[0] != "main" || len(work.pushed) != 1 {
+		t.Fatalf("merged %v, pushed %v; last comment: %s", work.merged, work.pushed, lastComment(mem, 4))
+	}
+	if !strings.Contains(runner.tasks[0], "merged `main` into this branch without conflicts") {
+		t.Errorf("task: %s", runner.tasks[0])
+	}
+
+	// Conflict: the task names the files, and markers left behind send the agent back.
+	runner = &scriptRunner{replies: []agent.Result{{Text: "first"}, {Text: "COMMIT: fix: resolve (#4)\n\nResolved."}}}
+	work = &fakeWork{resumed: true, changed: [][]string{{"a.go"}}, merge: gitops.MergeResult{Conflicts: []string{"a.go"}}, markers: []string{"a.go"}}
+	_, svc = workSetup(t, runner, work, nil)
+	if _, err := svc.RunState(ctx, 4); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(runner.tasks[0], "## Merge conflicts") || !strings.Contains(runner.tasks[0], "`a.go`") {
+		t.Errorf("task: %s", runner.tasks[0])
+	}
+	if len(runner.tasks) != 2 || !strings.Contains(runner.tasks[1], "still hold conflict markers") {
+		t.Errorf("tasks: %q", runner.tasks)
+	}
+}
+
+func TestNewBranchIsNotMerged(t *testing.T) {
+	runner := &scriptRunner{replies: []agent.Result{{Text: "COMMIT: feat: x (#4)\n\nDone."}}}
+	work := &fakeWork{changed: [][]string{{"x.go"}}}
+	_, svc := workSetup(t, runner, work, nil)
+	if _, err := svc.RunState(context.Background(), 4); err != nil {
+		t.Fatal(err)
+	}
+	if len(work.merged) != 0 {
+		t.Fatalf("a new branch has nothing to merge, got %v", work.merged)
 	}
 }
 

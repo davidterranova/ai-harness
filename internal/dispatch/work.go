@@ -18,6 +18,8 @@ import (
 // Workspace is the engine's checkout; gitops.Repo implements it.
 type Workspace interface {
 	PrepareBranch(ctx context.Context, branch, base string) (bool, error)
+	MergeBase(ctx context.Context, branch, base string) (gitops.MergeResult, error)
+	WithMarkers(paths []string) []string
 	Changed(ctx context.Context) ([]string, error)
 	Restore(ctx context.Context, paths []string) error
 	Discard(ctx context.Context) error
@@ -299,6 +301,10 @@ func (r *stateRun) execute(ctx context.Context) error {
 		return err
 	}
 
+	merge, err := r.bringUpToDate(ctx, branch, base, resumed)
+	if err != nil {
+		return err
+	}
 	task := WorkTask(s.Repo, r.is, r.comments, branch, resumed, r.answer)
 	feedback, err := s.reviewFeedback(ctx, number)
 	if err != nil {
@@ -307,6 +313,7 @@ func (r *stateRun) execute(ctx context.Context) error {
 	if feedback != "" {
 		task += "\n" + feedback
 	}
+	task += mergeTask(base, merge)
 	var notes []string
 	for attempt := 1; ; attempt++ {
 		res, err := s.Runner.Run(ctx, agent.Request{Agent: r.agent, Task: task, Dir: s.Dir})
@@ -324,8 +331,15 @@ func (r *stateRun) execute(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		if len(changed) == 0 {
+		if len(changed) == 0 && !merge.Merged {
 			return errors.New("the agent finished without changing any file and without asking a question")
+		}
+		if left := s.States.Work.WithMarkers(merge.Conflicts); len(left) > 0 {
+			if attempt == MaxAttempts {
+				return fmt.Errorf("the merge conflicts in %s are not resolved after %d attempts", quoteAll(left), attempt)
+			}
+			task = fmt.Sprintf("These files still hold conflict markers (`<<<<<<<` or `>>>>>>>`): %s. Resolve the conflicts in them, keeping the intent of both sides, then finish with the same report format as before.", quoteAll(left))
+			continue
 		}
 		failed, output := r.runChecks(ctx)
 		if failed == "" {
@@ -339,6 +353,31 @@ func (r *stateRun) execute(ctx context.Context) error {
 		}
 		task = FixTask(failed, output)
 	}
+}
+
+// bringUpToDate merges the default branch into a resumed branch (rework, `/ai fix`, a fix after a
+// reproduction) so the pull request does not conflict with what was merged since. A clean merge is
+// committed as it is; a conflicting one is left for the agent to resolve.
+func (r *stateRun) bringUpToDate(ctx context.Context, branch, base string, resumed bool) (gitops.MergeResult, error) {
+	if !resumed {
+		return gitops.MergeResult{}, nil
+	}
+	res, err := r.s.States.Work.MergeBase(ctx, branch, base)
+	if err != nil {
+		return gitops.MergeResult{}, fmt.Errorf("merge %s into %s: %w", base, branch, err)
+	}
+	return res, nil
+}
+
+// mergeTask is the part of the prompt that tells the agent about the merge of the default branch.
+func mergeTask(base string, m gitops.MergeResult) string {
+	switch {
+	case len(m.Conflicts) > 0:
+		return fmt.Sprintf("\n## Merge conflicts\n\nThe engine merged `%s` into this branch and the merge conflicts in: %s.\nThe merge is in progress, with conflict markers in those files. Resolve each one, keeping the intent of both sides, and remove every marker. Do not run git commands: the engine commits the merge. Then do the rest of the task, if any.\n", base, quoteAll(m.Conflicts))
+	case m.Merged:
+		return fmt.Sprintf("\nThe engine merged `%s` into this branch without conflicts; the merge is already committed. If the task is only to bring the branch up to date, there is nothing to change: say so in your report.\n", base)
+	}
+	return ""
 }
 
 // costInFooter reads the estimated cost in a run footer (see footer).
