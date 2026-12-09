@@ -285,6 +285,47 @@ func TestReviewWithoutAVerdictFails(t *testing.T) {
 	}
 }
 
+func TestReviewWithoutAPullRequestIsNotAFailure(t *testing.T) {
+	ctx := context.Background()
+	runner := &scriptRunner{replies: []agent.Result{{Text: "Fine.\nVERDICT: approve"}}}
+	mem, svc, _ := reviewSetup(t, runner)
+	// A human moves the ticket to In Review by hand: no pull request exists.
+	mem.AddIssue(4, true, "workflow/feature@3", "status/in-review")
+
+	if ran, err := svc.RunState(ctx, 4); err != nil || ran {
+		t.Fatalf("no pull request: ran %t, err %v", ran, err)
+	}
+	is, _ := mem.GetIssue(ctx, 4)
+	if c := lastComment(mem, 4); !strings.Contains(c, "nothing to review") || !strings.Contains(c, "Closes #4") || is.HasLabel("ai/failed") || is.HasLabel("ai/working") {
+		t.Fatalf("comment %q, labels %v", c, is.Labels)
+	}
+	before, _ := mem.ListComments(ctx, 4)
+	if ran, _ := svc.RunState(ctx, 4); ran {
+		t.Fatal("the reviewer must not start without a pull request")
+	}
+	if after, _ := mem.ListComments(ctx, 4); len(after) != len(before) {
+		t.Fatal("the notice must be posted once")
+	}
+
+	// The pull request appears; nothing starts by itself, `/ai retry` does.
+	if _, err := mem.CreatePullRequest(ctx, tracker.PullRequest{Title: "x", Head: "ai/4-x", Base: "main", Body: "Closes #4"}); err != nil {
+		t.Fatal(err)
+	}
+	if ran, _ := svc.RunState(ctx, 4); ran {
+		t.Fatal("only /ai retry starts the reviewer")
+	}
+	mem.AddComment(4, "dev", "/ai retry")
+	if _, err := svc.HandleIssue(ctx, 4); err != nil {
+		t.Fatal(err)
+	}
+	if ran, err := svc.RunState(ctx, 4); err != nil || !ran {
+		t.Fatalf("retry: ran %t, err %v", ran, err)
+	}
+	if reviews, _ := mem.ListReviews(ctx, mem.Pulls[0].Number); len(reviews) != 1 {
+		t.Fatalf("reviews = %+v", reviews)
+	}
+}
+
 func TestLinkedIssue(t *testing.T) {
 	for _, tc := range []struct {
 		pr   tracker.PullRequest

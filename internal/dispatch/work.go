@@ -52,6 +52,8 @@ const (
 var (
 	runMarker      = regexp.MustCompile(`<!-- ai-harness:run agent=([a-z][a-z0-9-]*) entry=(\d+) round=(\d+) -->`)
 	questionMarker = "<!-- ai-harness:question -->"
+	// noPRMarker is on the bot's notice that a ticket entered review with no pull request.
+	noPRMarker = "<!-- ai-harness:no-pr entry=%d -->"
 	// retryMarker is on the bot's acknowledgement of `/ai retry`, on the ticket: the state's agent
 	// is due again once after it.
 	retryMarker    = "<!-- ai-harness:retry -->"
@@ -175,6 +177,11 @@ func (s *Service) RunState(ctx context.Context, number int64) (bool, error) {
 	a, err := s.agentFor(hook)
 	if err != nil {
 		return false, err
+	}
+	if a.CanReview {
+		if wait, err := s.nothingToReview(ctx, number, entry, comments); err != nil || wait {
+			return false, err
+		}
 	}
 	claim, won, err := s.claimRun(ctx, number, a.Name, entry, round)
 	if err != nil || !won {
