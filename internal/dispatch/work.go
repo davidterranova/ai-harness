@@ -163,6 +163,9 @@ func (s *Service) RunState(ctx context.Context, number int64) (bool, error) {
 	if err != nil {
 		return false, fmt.Errorf("list comments of #%d: %w", number, err)
 	}
+	if s.forbiddenHumanMove(w, state, events) {
+		return false, nil // board sync reverts the move
+	}
 	hook := state.OnEnter
 	entry := entryID(events, state.Label)
 	round, answer, err := s.due(ctx, comments, hook.Agent, entry)
@@ -201,6 +204,33 @@ func (s *Service) RunState(ctx context.Context, number int64) (bool, error) {
 		return true, s.T.EditComment(ctx, claim.ID, body+"\n\n"+r.tag)
 	}
 	return true, nil
+}
+
+// forbiddenHumanMove reports whether the latest status label was added by a human and the move
+// from the previous status is not allowed for a human. Events without an actor, or by the bot, are
+// not checked.
+func (s *Service) forbiddenHumanMove(w workflow.Workflow, state workflow.State, events []tracker.LabelEvent) bool {
+	var latest *tracker.LabelEvent
+	for i := range events {
+		e := events[i]
+		if e.Added && e.Label == state.Label && (latest == nil || e.ID > latest.ID) {
+			latest = &events[i]
+		}
+	}
+	if latest == nil || latest.Actor == "" || strings.EqualFold(latest.Actor, s.Bot) {
+		return false
+	}
+	var prev workflow.State
+	var prevID int64
+	for _, e := range events {
+		if !e.Added || e.ID >= latest.ID || e.ID <= prevID {
+			continue
+		}
+		if st, ok := w.StateByLabel(e.Label); ok && st.ID != state.ID {
+			prev, prevID = st, e.ID
+		}
+	}
+	return prevID != 0 && !w.Allows(prev.ID, state.ID, workflow.ActorHuman)
 }
 
 // agentFor resolves a state's agent: its definition, then the repository's settings, then the
