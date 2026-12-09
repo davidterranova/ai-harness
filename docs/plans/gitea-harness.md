@@ -432,6 +432,6 @@ Scope, decisions, contract and iterations: [refinement.md](refinement.md). In sh
 | 5 | Onboard an external repo | 4 | `feat/gitea-harness-inc5-onboarding`, `fix/gitops-shallow-clone-branches`, `docs/onboarding-bot-token-command`, `chore/register-cqrs`, `fix/review-own-pull` | done | #18, #19, #20, #21, #22 |
 | 6 | Run it safely, see cost | 4 | `feat/gitea-harness-inc6-ops`, `feat/reviewer-runs-checks`, `fix/image-concurrent-builds` | done | #26, #25, #28 |
 | 7 | Second workflow and a version bump | 4 | `feat/gitea-harness-inc7-bug-workflow`, `fix/reproduce-test-command` | done | #30, #35 |
-| 8 | Ticket refinement ([plan](refinement.md)) | 7 | `docs/refinement-plan`, then one branch per iteration | in progress | |
+| 8 | Ticket refinement ([plan](refinement.md)) | 7 | `docs/refinement-plan`, then one branch per iteration | in progress | #63 |
 
 Inc 5, 6 and 7 can run in parallel once Inc 4 is merged.
