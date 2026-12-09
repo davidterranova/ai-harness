@@ -124,7 +124,7 @@ func (r *stateRun) review(ctx context.Context) error {
 	if _, err := s.States.Work.PrepareBranch(ctx, pr.Head, pr.Base); err != nil {
 		return err
 	}
-	res, err := s.Runner.Run(ctx, agentRequest(r, ReviewTask(s.Repo, r.is, pr)))
+	res, err := s.Runner.Run(ctx, agentRequest(r, ReviewTask(s.Repo, r.is, pr, r.checkReport(ctx))))
 	r.add(res)
 	if err != nil {
 		return err
@@ -179,10 +179,30 @@ func (r *stateRun) review(ctx context.Context) error {
 	return s.T.EditComment(ctx, r.claim.ID, summary)
 }
 
+// checkReport runs every project check on the checked-out branch and reports each result, so the
+// reviewer judges from evidence instead of the implementer's word, and does not run them again.
+func (r *stateRun) checkReport(ctx context.Context) string {
+	checks := r.s.States.Project.Checks
+	if len(checks) == 0 {
+		return "The repository defines no checks."
+	}
+	var b strings.Builder
+	b.WriteString("The engine ran the repository's checks on this branch:\n\n")
+	for _, c := range checks {
+		out, err := r.s.States.Checks(ctx, r.s.Dir, c)
+		if err != nil {
+			fmt.Fprintf(&b, "- `%s`: **failed** (%v)\n\n```\n%s\n```\n", c, err, tail(out, 3000))
+			continue
+		}
+		fmt.Fprintf(&b, "- `%s`: passed\n", c)
+	}
+	return b.String()
+}
+
 // ReviewTask is the prompt of a review round.
-func ReviewTask(repo string, is tracker.Issue, pr tracker.PullRequest) string {
-	return fmt.Sprintf("Review pull request #%d of the repository %s: branch `%s` into `%s`. The branch is checked out in the current directory; see the change with `git diff origin/%s...HEAD` and `git log origin/%s..HEAD`.\n\n## Ticket #%d: %s\n\n%s\n\n## Pull request description\n\n%s\n",
-		pr.Number, repo, pr.Head, pr.Base, pr.Base, pr.Base, is.Number, is.Title, truncate(is.Body, 6000), truncate(pr.Body, 6000))
+func ReviewTask(repo string, is tracker.Issue, pr tracker.PullRequest, checks string) string {
+	return fmt.Sprintf("Review pull request #%d of the repository %s: branch `%s` into `%s`. The branch is checked out in the current directory; see the change with `git diff origin/%s...HEAD` and `git log origin/%s..HEAD`.\n\n## Ticket #%d: %s\n\n%s\n\n## Pull request description\n\n%s\n\n## Checks\n\n%s\n",
+		pr.Number, repo, pr.Head, pr.Base, pr.Base, pr.Base, is.Number, is.Title, truncate(is.Body, 6000), truncate(pr.Body, 6000), checks)
 }
 
 // Rework sends a ticket in review back to the implementer when a human asked for changes, by an

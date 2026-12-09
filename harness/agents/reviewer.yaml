@@ -1,5 +1,6 @@
 # Reviews the ticket's pull request when the ticket enters In Review (feature@3). Read-only: it reads
-# the change and may build and test it, and the engine posts its verdict as a pull request review
+# the change and may build and test it; the engine runs the project checks first and gives it the
+# results. The engine posts its verdict as a pull request review
 # (never an approval: a human approves and merges, D6). "changes" sends the ticket back to the
 # implementer, at most dispatch.MaxReviewRounds times.
 name: reviewer

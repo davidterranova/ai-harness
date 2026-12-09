@@ -2,6 +2,7 @@ package dispatch
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 
@@ -124,6 +125,30 @@ func TestReviewSendsBackThenApproves(t *testing.T) {
 	}
 	if ran, _ := svc.RunState(ctx, 4); ran {
 		t.Fatal("an approved ticket must not be reviewed again until it re-enters review")
+	}
+}
+
+func TestReviewerGetsTheCheckResults(t *testing.T) {
+	ctx := context.Background()
+	runner := &scriptRunner{replies: []agent.Result{
+		{Text: "COMMIT: x (#4)\n\nx"},
+		{Text: "Fine.\nVERDICT: approve"},
+	}}
+	mem, svc, _ := reviewSetup(t, runner)
+	_, _ = svc.RunState(ctx, 4) // implementer → In Review, checks not configured yet
+	svc.States.Project.Checks = []string{"go vet ./...", "go test ./..."}
+	svc.States.Checks = func(_ context.Context, _ string, c string) (string, error) {
+		if c == "go test ./..." {
+			return "--- FAIL: TestX", errors.New("exit status 1")
+		}
+		return "", nil
+	}
+	if ran, err := svc.RunState(ctx, 4); err != nil || !ran || status(mem, 4) != "status/in-review" {
+		t.Fatalf("reviewer: %t %v", ran, err)
+	}
+	task := runner.tasks[1]
+	if !strings.Contains(task, "- `go vet ./...`: passed") || !strings.Contains(task, "- `go test ./...`: **failed**") || !strings.Contains(task, "--- FAIL: TestX") {
+		t.Fatalf("review task:\n%s", task)
 	}
 }
 
