@@ -1,6 +1,8 @@
 package boardsync
 
 import (
+	"strings"
+
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/project"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/tracker"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
@@ -37,20 +39,56 @@ func LabelSpecs(cat workflow.Catalog, proj project.Config) []tracker.Label {
 			out = append(out, l)
 		}
 	}
+	// Status labels can be shared by several columns of several workflows: collect the uses first.
+	var statusOrder []string
+	uses := map[string][]statusUse{}
 	for _, name := range proj.EnabledNames() {
 		add(tracker.Label{Name: workflow.BareLabel(name), Color: colorWorkflow, Description: "Workflow " + name + " (the harness pins the version)", Exclusive: true})
 		for _, w := range cat.Versions(name) {
 			add(tracker.Label{Name: w.Ref().Label(), Color: colorWorkflow, Description: "Workflow " + w.Ref().String(), Exclusive: true})
 			for _, s := range w.States {
-				add(tracker.Label{Name: s.Label, Color: colorStatus, Description: "Status: " + s.Column, Exclusive: true})
+				if _, ok := uses[s.Label]; !ok {
+					statusOrder = append(statusOrder, s.Label)
+				}
+				u := statusUse{column: s.Column, workflow: name}
+				if !containsUse(uses[s.Label], u) {
+					uses[s.Label] = append(uses[s.Label], u)
+				}
 			}
 		}
+	}
+	for _, label := range statusOrder {
+		add(tracker.Label{Name: label, Color: colorStatus, Description: statusDescription(uses[label]), Exclusive: true})
 	}
 	for _, l := range agentLabels {
 		add(l)
 	}
 	add(tracker.Label{Name: IgnoreLabel, Color: colorIgnore, Description: "Not a ticket: the harness leaves this issue alone"})
 	return out
+}
+
+type statusUse struct{ column, workflow string }
+
+func containsUse(list []statusUse, u statusUse) bool {
+	for _, x := range list {
+		if x == u {
+			return true
+		}
+	}
+	return false
+}
+
+// statusDescription names every column that uses a status label. A label used by one column reads
+// "Status: In Progress"; a shared one names the workflows: "Status: In Progress (feature), Fix (bug)".
+func statusDescription(uses []statusUse) string {
+	if len(uses) == 1 {
+		return "Status: " + uses[0].column
+	}
+	parts := make([]string, len(uses))
+	for i, u := range uses {
+		parts[i] = u.column + " (" + u.workflow + ")"
+	}
+	return "Status: " + strings.Join(parts, ", ")
 }
 
 // BoardSpec is a board and its columns, in order.

@@ -295,6 +295,48 @@ func TestSyncLabelsCreatesExclusiveLabelsOnce(t *testing.T) {
 	}
 }
 
+func TestSharedStatusLabelNamesEveryColumnAndIsUpdated(t *testing.T) {
+	ctx := context.Background()
+	bugStates := states("triage", "in-progress", "done")
+	bugStates[1].Column = "Fix"
+	cat, err := workflow.NewCatalog(
+		workflow.Workflow{Name: "feature", Version: 1, Board: "Feature", ClosedState: "done", States: states("todo", "in-progress", "done")},
+		workflow.Workflow{Name: "feature", Version: 2, Board: "Feature", ClosedState: "done", States: states("todo", "in-progress", "done")},
+		workflow.Workflow{Name: "bug", Version: 1, Board: "Bugs", ClosedState: "done", States: bugStates},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proj := project.Config{DefaultWorkflow: "feature", Enabled: map[string]int{"feature": 2, "bug": 1}}
+	const want = "Status: Fix (bug), In Progress (feature)" // workflows in name order
+	desc := map[string]string{}
+	for _, l := range LabelSpecs(cat, proj) {
+		desc[l.Name] = l.Description
+	}
+	if desc["status/in-progress"] != want {
+		t.Errorf("shared label description = %q, want %q", desc["status/in-progress"], want)
+	}
+	if desc["status/todo"] != "Status: Todo" {
+		t.Errorf("unshared label description = %q", desc["status/todo"])
+	}
+
+	// An existing label with the old description is updated.
+	mem := tracker.NewMemory()
+	if _, err := mem.CreateLabel(ctx, tracker.Label{Name: "status/in-progress", Description: "Status: In Progress", Exclusive: true}); err != nil {
+		t.Fatal(err)
+	}
+	svc := New(mem, cat, proj, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err := svc.SyncLabels(ctx); err != nil {
+		t.Fatal(err)
+	}
+	labels, _ := mem.ListLabels(ctx)
+	for _, l := range labels {
+		if l.Name == "status/in-progress" && l.Description != want {
+			t.Errorf("stored description = %q, want %q", l.Description, want)
+		}
+	}
+}
+
 func TestTransitionsAreEnforcedForHumans(t *testing.T) {
 	ctx := context.Background()
 	cat, err := workflow.NewCatalog(workflow.Workflow{
