@@ -139,7 +139,7 @@ func (s *Service) due(ctx context.Context, comments []tracker.Comment, agentName
 // RunState runs the agent the issue's current state starts, if it is due. It returns whether an
 // agent ran.
 func (s *Service) RunState(ctx context.Context, number int64) (bool, error) {
-	if s.States == nil {
+	if s.States == nil || s.Paused {
 		return false, nil
 	}
 	is, err := s.T.GetIssue(ctx, number)

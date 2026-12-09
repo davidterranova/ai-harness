@@ -192,7 +192,7 @@ func ReviewTask(repo string, is tracker.Issue, pr tracker.PullRequest) string {
 // "/ai fix" command or a review requesting changes submitted after the ticket entered review. It
 // returns whether it moved the ticket.
 func (s *Service) Rework(ctx context.Context, number int64) (bool, error) {
-	if s.States == nil {
+	if s.States == nil || s.Paused {
 		return false, nil
 	}
 	is, err := s.T.GetIssue(ctx, number)

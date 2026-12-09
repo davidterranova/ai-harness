@@ -192,6 +192,7 @@ func runDispatch(ctx context.Context, opt options, issue int64, stdout io.Writer
 		Runner: runner,
 		Repo:   getenv("GITEA_REPO"), Dir: dir,
 		AllowedUsers: strings.FieldsFunc(getenv("HARNESS_ALLOWED_USERS"), func(r rune) bool { return r == ',' || r == ' ' }),
+		Paused:       isTrue(getenv("HARNESS_PAUSED")),
 		RunURL:       strings.TrimRight(getenv("GITEA_URL"), "/") + "/" + getenv("GITEA_REPO") + "/actions/runs/" + getenv("GITHUB_RUN_ID"),
 	}
 	if _, statErr := os.Stat(opt.projectFile); statErr == nil {
@@ -329,4 +330,13 @@ func checkImmutable(ctx context.Context, base, dir string) error {
 		}
 	}
 	return workflow.CheckImmutable(published, current)
+}
+
+// isTrue reads a boolean switch from an Actions variable: an unset variable is false.
+func isTrue(v string) bool {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "1", "true", "yes", "on":
+		return true
+	}
+	return false
 }

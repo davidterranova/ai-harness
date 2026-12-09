@@ -67,8 +67,14 @@ type Service struct {
 	AllowedUsers []string
 	// States runs the agents of workflow states; nil in repositories that are not onboarded.
 	States *StateRunner
+	// Paused is the global kill switch (the HARNESS_PAUSED Actions variable, set on the repository
+	// or its organisation): no agent starts, and commands other than `/ai stop` are declined.
+	Paused bool
 	Log    *slog.Logger
 }
+
+// pausedReply declines a command while the harness is paused.
+const pausedReply = "⏸️ The harness is paused (the `HARNESS_PAUSED` Actions variable), so no agent starts. Post the command again once it is resumed."
 
 // mayCommand decides whether a user may command agents: the repository owner and the allowed
 // users always may. Anyone else needs write access, which only a bot with admin rights can look up
@@ -142,7 +148,13 @@ func (s *Service) HandleIssue(ctx context.Context, number int64) (int, error) {
 			s.Log.Info("ignoring command from a user without write access", "issue", number, "author", cmd.Author)
 			continue
 		}
-		if err := s.handle(ctx, number, cmd); err != nil {
+		handle := s.handle
+		if s.Paused && cmd.Verb != "stop" {
+			handle = func(ctx context.Context, number int64, cmd Command) error {
+				return s.reply(ctx, number, cmd, pausedReply)
+			}
+		}
+		if err := handle(ctx, number, cmd); err != nil {
 			return handled, err
 		}
 		handled++

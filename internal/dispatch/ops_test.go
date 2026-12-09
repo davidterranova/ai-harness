@@ -122,3 +122,22 @@ func TestRetryNeedsAStateWithAnAgent(t *testing.T) {
 		t.Fatalf("reply = %q", c)
 	}
 }
+
+func TestTheGlobalKillSwitchStartsNoAgent(t *testing.T) {
+	ctx := context.Background()
+	runner := &scriptRunner{replies: []agent.Result{{Text: "COMMIT: x (#4)\n\nx"}}}
+	mem, svc := workSetup(t, runner, &fakeWork{changed: [][]string{{"Makefile"}}}, nil)
+	svc.Paused = true
+	mem.AddComment(4, "dev", "/ai retry")
+	mem.AddComment(4, "dev", "/ai stop")
+	if _, err := svc.HandleIssue(ctx, 4); err != nil {
+		t.Fatal(err)
+	}
+	if ran, err := svc.RunState(ctx, 4); err != nil || ran || len(runner.tasks) != 0 {
+		t.Fatalf("RunState = %t, %v; agent runs %d", ran, err, len(runner.tasks))
+	}
+	c := mem.Comments[4]
+	if !strings.Contains(c[len(c)-2], "The harness is paused") || !strings.Contains(c[len(c)-1], "⏸️ Paused this ticket") {
+		t.Fatalf("replies = %q", c[len(c)-2:])
+	}
+}
