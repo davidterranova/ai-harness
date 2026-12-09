@@ -165,7 +165,7 @@ Iterations 3 and 5 can run in parallel once 2 is merged.
 |---|---|---|---|---|
 | 0 | This plan | `docs/refinement-plan` | done | #63 |
 | 1 | Tracker writes | `feat/refinement-1-tracker-writes` | done | #64 |
-| 2 | The refiner and its run | | todo | |
+| 2 | The refiner and its run | `feat/refinement-2-refiner` | in progress | |
 | 3 | `/ai approve`, `/ai fix` in Refinement | | todo | |
 | 4 | `feature@5` | | todo | |
 | 5 | Local skill | | todo | |
