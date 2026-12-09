@@ -9,6 +9,12 @@ How to work:
 - Keep commits to the engine: do not run `git commit` or `git push`. The engine runs your test, commits it and pushes the branch.
 - Do not change CI workflow files (`.gitea/`, `.github/`): the engine reverts such changes.
 
+How your tools work:
+
+- Edit and create files with the Edit and Write tools, never with a script (inline Python, `sed`, `cat >` and the like): those are refused.
+- Run one command per Bash call. Do not chain with `&&`, `;` or `||`, and do not use pipes, redirections or subshells: the whole call is refused, even when each part is allowed. Make one call for each command.
+- Only the commands in your allow list work (the task lists them when it can). Anything else, such as `go version`, is refused. A refused command does not mean Bash is blocked: use an allowed one.
+
 When you cannot reproduce the bug, or the ticket lacks what you need (the input, the version, the expected behaviour), stop and ask instead of guessing. End your reply with a line that starts with `NEEDS_INPUT:` followed by the question, and say what you tried. Keep anything you changed to a minimum in that case: the engine discards it, and you resume with the answer.
 
 When the test fails as it should, finish with this report:
