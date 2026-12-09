@@ -269,6 +269,41 @@ func entryTime(events []tracker.LabelEvent, label string) (t time.Time) {
 
 // fix handles "/ai fix <what to do>": it sends the ticket (or the ticket a pull request implements)
 // back to the implementer, whose next round reads the command with the rest of the conversation.
+// retry runs the ticket's current state agent again, after a failure or to start over. The
+// acknowledgement on the ticket carries retryMarker, which makes the agent due (Service.due).
+func (s *Service) retry(ctx context.Context, number int64, cmd Command) error {
+	if s.States == nil {
+		return s.reply(ctx, number, cmd, "`/ai retry` needs a repository with a workflow (`.ai-harness/project.yaml`).")
+	}
+	ticket, err := s.Ticket(ctx, number)
+	if err != nil {
+		return s.reply(ctx, number, cmd, "This pull request is not linked to a ticket, so there is nothing to retry.")
+	}
+	is, err := s.T.GetIssue(ctx, ticket)
+	if err != nil {
+		return err
+	}
+	_, state, ok := s.currentState(is)
+	switch {
+	case !ok:
+		return s.reply(ctx, number, cmd, fmt.Sprintf("Ticket #%d has no workflow status yet, so there is nothing to retry.", ticket))
+	case state.OnEnter == nil:
+		return s.reply(ctx, number, cmd, fmt.Sprintf("No agent runs in **%s**, where ticket #%d is, so there is nothing to retry.", state.Column, ticket))
+	case is.HasLabel(labelPaused):
+		return s.reply(ctx, number, cmd, fmt.Sprintf("Ticket #%d is paused: remove `ai/paused` first.", ticket))
+	case is.HasLabel(labelWorking):
+		return s.reply(ctx, number, cmd, fmt.Sprintf("An agent is already working on ticket #%d.", ticket))
+	}
+	ack := fmt.Sprintf("🔁 Running the `%s` agent again in **%s**.", state.OnEnter.Agent, state.Column)
+	if ticket == number {
+		return s.reply(ctx, number, cmd, ack+"\n\n"+retryMarker)
+	}
+	if _, err := s.T.Comment(ctx, ticket, fmt.Sprintf("%s @%s asked for it on #%d.\n\n%s", ack, cmd.Author, number, retryMarker)); err != nil {
+		return err
+	}
+	return s.reply(ctx, number, cmd, fmt.Sprintf("🔁 Running the `%s` agent again on ticket #%d.", state.OnEnter.Agent, ticket))
+}
+
 func (s *Service) fix(ctx context.Context, number int64, cmd Command) error {
 	if s.States == nil {
 		return s.reply(ctx, number, cmd, "`/ai fix` needs a repository with a workflow (`.ai-harness/project.yaml`).")

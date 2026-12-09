@@ -50,6 +50,9 @@ const (
 var (
 	runMarker      = regexp.MustCompile(`<!-- ai-harness:run agent=([a-z][a-z0-9-]*) entry=(\d+) round=(\d+) -->`)
 	questionMarker = "<!-- ai-harness:question -->"
+	// retryMarker is on the bot's acknowledgement of `/ai retry`, on the ticket: the state's agent
+	// is due again once after it.
+	retryMarker    = "<!-- ai-harness:retry -->"
 	commitLine     = regexp.MustCompile(`(?m)^COMMIT:\s*(.+)$`)
 	needsInputLine = regexp.MustCompile(`(?ms)^NEEDS_INPUT:\s*(.+)$`)
 )
@@ -97,14 +100,20 @@ func entryID(events []tracker.LabelEvent, label string) int64 {
 	return id
 }
 
-// due decides whether the state's agent should run now: never yet for this entry (round 1), or the
-// last run asked a question and an allowed human has answered since (the next round).
+// due decides whether the state's agent should run now: never yet for this entry (round 1), a
+// retry was asked since the last run, or the last run asked a question and an allowed human has
+// answered since (the next round).
 func (s *Service) due(ctx context.Context, comments []tracker.Comment, agentName string, entry int64) (round int, answer *tracker.Comment, err error) {
 	runs := runRecords(comments, s.Bot, agentName, entry)
 	if len(runs) == 0 {
 		return 1, nil, nil
 	}
 	last := runs[len(runs)-1]
+	for _, c := range comments {
+		if c.ID > last.comment.ID && c.Author == s.Bot && strings.Contains(c.Body, retryMarker) {
+			return last.round + 1, nil, nil
+		}
+	}
 	if !last.question {
 		return 0, nil, nil
 	}
@@ -177,8 +186,8 @@ func (s *Service) RunState(ctx context.Context, number int64) (bool, error) {
 		}
 		s.Log.Error("state run failed", "issue", number, "agent", a.Name, "error", err)
 		s.setAgentLabel(ctx, number, labelFailed)
-		body := fmt.Sprintf("**ai-harness**: the `%s` agent stopped: %s\n\n[Run log](%s). Move the ticket out of **%s** and back to retry.",
-			a.Name, oneLine(err.Error()), s.RunURL, state.Column)
+		body := fmt.Sprintf("**ai-harness**: the `%s` agent stopped: %s\n\n[Run log](%s). Comment `/ai retry` to run it again.",
+			a.Name, oneLine(err.Error()), s.RunURL)
 		return true, s.T.EditComment(ctx, claim.ID, body+"\n\n"+r.tag)
 	}
 	return true, nil

@@ -74,3 +74,51 @@ func TestARunPausedWhileWorkingPushesNothing(t *testing.T) {
 		t.Fatalf("comment = %q", c)
 	}
 }
+
+func TestRetryRunsTheAgentAgainAndClearsTheFailure(t *testing.T) {
+	ctx := context.Background()
+	work := &fakeWork{changed: [][]string{{}, {"Makefile"}}} // the first run changes nothing: a failure
+	runner := &scriptRunner{replies: []agent.Result{{Text: "Done."}, {Text: "COMMIT: x (#4)\n\nx"}}}
+	mem, svc := workSetup(t, runner, work, nil)
+	if ran, err := svc.RunState(ctx, 4); err != nil || !ran {
+		t.Fatalf("first run: %t %v", ran, err)
+	}
+	is, _ := mem.GetIssue(ctx, 4)
+	if !is.HasLabel("ai/failed") || !strings.Contains(lastComment(mem, 4), "Comment `/ai retry`") {
+		t.Fatalf("labels %v, comment %q", is.Labels, lastComment(mem, 4))
+	}
+	if ran, _ := svc.RunState(ctx, 4); ran {
+		t.Fatal("a failed run must not repeat by itself")
+	}
+
+	mem.AddComment(4, "dev", "/ai retry")
+	if _, err := svc.HandleIssue(ctx, 4); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(lastComment(mem, 4), "🔁 Running the `implementer` agent again in **In Progress**") {
+		t.Fatalf("ack = %q", lastComment(mem, 4))
+	}
+	if ran, err := svc.RunState(ctx, 4); err != nil || !ran {
+		t.Fatalf("retry: %t %v", ran, err)
+	}
+	is, _ = mem.GetIssue(ctx, 4)
+	if len(mem.Pulls) != 1 || is.HasLabel("ai/failed") || !is.HasLabel("status/in-review") {
+		t.Fatalf("pulls %d, labels %v", len(mem.Pulls), is.Labels)
+	}
+	if ran, _ := svc.RunState(ctx, 4); ran {
+		t.Fatal("one retry runs the agent once")
+	}
+}
+
+func TestRetryNeedsAStateWithAnAgent(t *testing.T) {
+	ctx := context.Background()
+	mem, svc := workSetup(t, &scriptRunner{}, &fakeWork{}, nil)
+	mem.AddIssue(5, true, "workflow/feature@2", "status/todo")
+	mem.AddComment(5, "dev", "/ai retry")
+	if _, err := svc.HandleIssue(ctx, 5); err != nil {
+		t.Fatal(err)
+	}
+	if c := lastComment(mem, 5); !strings.Contains(c, "No agent runs in **Todo**") {
+		t.Fatalf("reply = %q", c)
+	}
+}
