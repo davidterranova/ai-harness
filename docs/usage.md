@@ -25,7 +25,7 @@ New tickets use `feature@3`:
 |---|---|---|
 | Todo | `status/todo` | Nothing. New tickets land here. |
 | In Progress | `status/in-progress` | The **implementer** works on branch `ai/<number>-<title>`. The engine runs the repository's checks (one retry if they fail), commits as `ai-bot`, pushes, opens a pull request that closes the ticket, and moves the ticket to In Review. |
-| In Review | `status/in-review` | The **reviewer** reviews the pull request (read-only, it may build and test). No blocking issue: a comment review, and the ticket waits for you. Changes needed: a review headed "changes requested", and the ticket goes back to In Progress (at most 3 rounds). Gitea refuses "request changes" from a pull request's own author, so on the bot's pull requests that review is a comment. |
+| In Review | `status/in-review` | The engine runs the checks on the pull request branch, then the **reviewer** reviews it with their results (read-only; it checks each requirement of the ticket). No blocking issue: a comment review, and the ticket waits for you. Changes needed: a review headed "changes requested", and the ticket goes back to In Progress (at most 3 rounds). Gitea refuses "request changes" from a pull request's own author, so on the bot's pull requests that review is a comment. |
 | Done | `status/done` | Merging the pull request closes the ticket, which moves it here. |
 
 **Moves a human can make:** Todo → In Progress, In Progress → Todo (stop), In Progress → In Review (skip the agent), In Review → In Progress (send back), and In Review → Done. Any other move is reverted, with a comment listing the allowed moves.
