@@ -1,0 +1,262 @@
+package dispatch
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"html"
+	"regexp"
+	"strings"
+
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/tracker"
+)
+
+// MaxSubtickets bounds the sub-tickets one refinement may propose: a split is for a ticket too big
+// for one pull request, not a backlog.
+const MaxSubtickets = 8
+
+// Markers around the parts of a refined body the engine reads back: the author's original request,
+// and each proposed sub-ticket (which `/ai approve` creates).
+const (
+	originalBegin  = "<!-- ai-harness:original -->"
+	originalEnd    = "<!-- /ai-harness:original -->"
+	subticketBegin = "<!-- ai-harness:subticket -->"
+	subticketEnd   = "<!-- /ai-harness:subticket -->"
+	originalOpen   = "<details><summary>Original request</summary>"
+)
+
+// templateSections are the headings every refined ticket and sub-ticket has, in this order.
+var templateSections = []string{
+	"## Summary",
+	"## Context",
+	"## Functional requirements",
+	"## Non-functional requirements",
+	"## Edge cases",
+	"## Acceptance criteria",
+	"## Out of scope",
+	"## Assumptions and open questions",
+}
+
+var (
+	summaryLine   = regexp.MustCompile(`^SUMMARY:\s*(.*)$`)
+	ticketLine    = regexp.MustCompile(`^TICKET:\s*(.*)$`)
+	subticketLine = regexp.MustCompile(`^SUBTICKET:\s*(.*)$`)
+	assumption    = regexp.MustCompile(`(?m)^\s*[-*]\s+\*\*A-\d+\*\*.*$`)
+)
+
+// subticket is one part of a proposed split.
+type subticket struct {
+	Title string
+	Body  string
+}
+
+// refinement is a refiner's report.
+type refinement struct {
+	Summary    string
+	Ticket     string
+	Subtickets []subticket
+}
+
+// parseRefinement reads a refiner's report: a SUMMARY line, a TICKET: section, then any number of
+// SUBTICKET: <title> sections, each running to the next marker line or the end.
+func parseRefinement(text string) (refinement, bool) {
+	var out refinement
+	var cur *strings.Builder
+	var subs []*strings.Builder
+	var ticket strings.Builder
+	found := false
+	for _, line := range strings.Split(unwrapFence(text), "\n") {
+		trimmed := strings.TrimRight(line, " \t\r")
+		switch {
+		case summaryLine.MatchString(trimmed) && !found:
+			out.Summary = strings.TrimSpace(summaryLine.FindStringSubmatch(trimmed)[1])
+		case ticketLine.MatchString(trimmed) && !found:
+			found = true
+			cur = &ticket
+			if rest := ticketLine.FindStringSubmatch(trimmed)[1]; rest != "" {
+				cur.WriteString(rest + "\n")
+			}
+		case subticketLine.MatchString(trimmed) && found:
+			out.Subtickets = append(out.Subtickets, subticket{Title: strings.TrimSpace(subticketLine.FindStringSubmatch(trimmed)[1])})
+			cur = &strings.Builder{}
+			subs = append(subs, cur)
+		case cur != nil:
+			cur.WriteString(line + "\n")
+		}
+	}
+	if !found {
+		return refinement{}, false
+	}
+	out.Ticket = strings.TrimSpace(ticket.String())
+	for i, b := range subs {
+		out.Subtickets[i].Body = strings.TrimSpace(b.String())
+	}
+	return out, out.Ticket != ""
+}
+
+// problems lists what keeps a refinement from being delivered, as the agent should read it.
+func (rf refinement) problems() []string {
+	var out []string
+	if miss := missingSections(rf.Ticket); len(miss) > 0 {
+		out = append(out, fmt.Sprintf("The ticket lacks the sections %s.", strings.Join(miss, ", ")))
+	}
+	for i, st := range rf.Subtickets {
+		if st.Title == "" {
+			out = append(out, fmt.Sprintf("Sub-ticket %d has no title on its `SUBTICKET:` line.", i+1))
+		}
+		if miss := missingSections(st.Body); len(miss) > 0 {
+			out = append(out, fmt.Sprintf("Sub-ticket %d lacks the sections %s.", i+1, strings.Join(miss, ", ")))
+		}
+	}
+	return out
+}
+
+// sectionHeading matches each heading of templateSections on a line of its own.
+var sectionHeading = func() []*regexp.Regexp {
+	out := make([]*regexp.Regexp, len(templateSections))
+	for i, h := range templateSections {
+		out[i] = regexp.MustCompile(`(?m)^` + regexp.QuoteMeta(h) + `\s*$`)
+	}
+	return out
+}()
+
+func missingSections(body string) []string {
+	var miss []string
+	for i, re := range sectionHeading {
+		if !re.MatchString(body) {
+			miss = append(miss, "`"+templateSections[i]+"`")
+		}
+	}
+	return miss
+}
+
+// splitBody separates an issue body into its refined part and the author's original request. A
+// body that was never refined is all original.
+func splitBody(body string) (refined, original string) {
+	start := strings.Index(body, originalBegin)
+	end := strings.Index(body, originalEnd)
+	if start < 0 || end < start {
+		return "", strings.TrimSpace(body)
+	}
+	inner := strings.TrimSpace(body[start+len(originalBegin) : end])
+	inner = strings.TrimSpace(strings.TrimPrefix(inner, originalOpen))
+	inner = strings.TrimSpace(strings.TrimSuffix(inner, "</details>"))
+	return strings.TrimSpace(body[:start]), inner
+}
+
+// refinedBody is the issue body after a refinement: the ticket, the proposed split if any, and the
+// original request, collapsed.
+func refinedBody(rf refinement, original string) string {
+	var b strings.Builder
+	b.WriteString(rf.Ticket + "\n")
+	if len(rf.Subtickets) > 0 {
+		b.WriteString("\n## Proposed split\n\nEach part becomes a ticket of its own on `/ai approve`, and this ticket is closed. Edit or delete a part before approving.\n")
+		for _, st := range rf.Subtickets {
+			fmt.Fprintf(&b, "\n%s\n<details><summary>%s</summary>\n\n%s\n\n</details>\n%s\n", subticketBegin, html.EscapeString(st.Title), st.Body, subticketEnd)
+		}
+	}
+	fmt.Fprintf(&b, "\n%s\n%s\n\n%s\n\n</details>\n%s\n", originalBegin, originalOpen, original, originalEnd)
+	return b.String()
+}
+
+// refine runs an agent that rewrites the ticket in the refinement template. The agent only reads
+// the repository; the engine replaces the issue body and keeps the ticket in its state, where a
+// human sends feedback (`/ai fix`) or approves it (`/ai approve`).
+func (r *stateRun) refine(ctx context.Context) error {
+	s := r.s
+	base, err := s.T.DefaultBranch(ctx)
+	if err != nil {
+		return err
+	}
+	// Read-only, on a fresh default branch: an earlier run may have left another branch checked out.
+	if _, err := s.States.Work.PrepareBranch(ctx, base, base); err != nil {
+		return err
+	}
+	defer func() { _ = s.States.Work.Discard(ctx) }()
+	refined, original := splitBody(r.is.Body)
+	task := RefineTask(s.Repo, r.is, r.comments, base, refined, original, r.answer)
+	for attempt := 1; ; attempt++ {
+		res, err := s.Runner.Run(ctx, agentRequest(r, task))
+		r.add(res)
+		if err != nil {
+			return err
+		}
+		if err := r.checkStopped(ctx); err != nil {
+			return err
+		}
+		if q := needsInputLine.FindStringSubmatch(res.Text); q != nil {
+			return r.ask(ctx, strings.TrimSpace(q[1]))
+		}
+		rf, ok := parseRefinement(res.Text)
+		if ok && len(rf.Subtickets) > MaxSubtickets {
+			return fmt.Errorf("the refinement proposes %d sub-tickets; at most %d are allowed", len(rf.Subtickets), MaxSubtickets)
+		}
+		var problems []string
+		if !ok {
+			problems = []string{"Your last message has no `TICKET:` section, so it is not a report."}
+		} else {
+			problems = rf.problems()
+		}
+		if len(problems) == 0 {
+			return r.deliverRefinement(ctx, rf, original)
+		}
+		if attempt == MaxAttempts {
+			return errors.New("the agent gave no usable refinement: " + strings.Join(problems, " "))
+		}
+		task = strings.Join(problems, "\n") + "\n\nFinish with the full report in the format of the task: a `SUMMARY:` line, then `TICKET:` with every section of the template, then a `SUBTICKET: <title>` section per part if you propose a split."
+	}
+}
+
+// deliverRefinement writes the refined body and replaces the run's comment with a short report.
+func (r *stateRun) deliverRefinement(ctx context.Context, rf refinement, original string) error {
+	s, number := r.s, r.is.Number
+	if err := s.T.EditIssueBody(ctx, number, refinedBody(rf, original)); err != nil {
+		return fmt.Errorf("rewrite the description of #%d: %w", number, err)
+	}
+	s.setAgentLabel(ctx, number, "")
+	var b strings.Builder
+	fmt.Fprintf(&b, "📝 **The `%s` agent refined this ticket.**", r.agent.Name)
+	if rf.Summary != "" {
+		b.WriteString(" " + rf.Summary)
+	}
+	b.WriteString("\n\nThe description now holds the refined ticket; your original request is kept, collapsed, at the bottom.\n")
+	if as := assumption.FindAllString(rf.Ticket, -1); len(as) > 0 {
+		b.WriteString("\n**Check these assumptions**, made where the ticket was silent:\n\n")
+		for _, a := range as {
+			b.WriteString(strings.TrimSpace(a) + "\n")
+		}
+	}
+	if n := len(rf.Subtickets); n > 0 {
+		fmt.Fprintf(&b, "\n**Proposed split** into %d tickets, created on approval:\n\n", n)
+		for _, st := range rf.Subtickets {
+			fmt.Fprintf(&b, "- %s\n", st.Title)
+		}
+	}
+	b.WriteString("\nNext: `/ai fix <what to change>` to refine it again, edit the description yourself, or `/ai approve` when it is right.\n")
+	fmt.Fprintf(&b, "\n%s\n\n%s", footer(r.agent, r.spent, s.RunURL), r.tag)
+	return s.T.EditComment(ctx, r.claim.ID, b.String())
+}
+
+// RefineTask is the prompt of a refinement round: the original request, the current refined
+// version if there is one, the discussion (feedback such as `/ai fix` comes through it) and the
+// answer to the agent's last question.
+func RefineTask(repo string, is tracker.Issue, comments []tracker.Comment, base, refined, original string, answer *tracker.Comment) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "Refine issue #%d of the repository %s. The repository is checked out in the current directory, on its default branch `%s`, for reading only.\n\n", is.Number, repo, base)
+	fmt.Fprintf(&b, "## Issue #%d: %s\n\n### Original request\n\n%s\n", is.Number, is.Title, orNone(truncate(original, 8000)))
+	if refined != "" {
+		fmt.Fprintf(&b, "\n### Current refined version\n\nThe ticket was refined before. Start from this version and change what the discussion asks for, such as a `/ai fix` instruction or an answer.\n\n%s\n", truncate(refined, 16000))
+	}
+	b.WriteString(discussion(comments))
+	if answer != nil {
+		fmt.Fprintf(&b, "\n## Answer to your question, from @%s\n\n%s\n", answer.Author, answer.Body)
+	}
+	return b.String()
+}
+
+func orNone(s string) string {
+	if strings.TrimSpace(s) == "" {
+		return "(empty: the author wrote only the title)"
+	}
+	return s
+}
