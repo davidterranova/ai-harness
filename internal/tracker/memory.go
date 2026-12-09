@@ -398,6 +398,18 @@ func (m *Memory) SetLabelExclusive(_ context.Context, id int64, exclusive bool) 
 	return nil
 }
 
+func (m *Memory) SetLabelDescription(_ context.Context, id int64, description string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	l, ok := m.labels[id]
+	if !ok {
+		return fmt.Errorf("label %d: %w", id, ErrNotFound)
+	}
+	l.Description = description
+	m.labels[id] = l
+	return nil
+}
+
 func (m *Memory) ListBoards(context.Context) ([]Board, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

@@ -45,7 +45,7 @@ Bugs use `bug@1` (the **Bug** issue template), on their own **Bugs** board. A bu
 | Triage | `status/triage` | Nothing. New bugs land here. |
 | Reproduce | `status/reproduce` | The **reproducer** writes a test that fails because of the bug, and names the command that runs it. The engine runs that command and requires it to fail (one more attempt if it passes), then commits and pushes the test on `ai/<number>-<title>`, without a pull request, and moves the ticket to Confirm. Its report shows the failure. |
 | Confirm | `status/confirm` | You check that the test fails for the reason the ticket describes. Good: move it to Fix. Not good: back to Reproduce, with a comment saying why. |
-| Fix | `status/in-progress` | The **implementer**, with a fix prompt, makes the test pass on the same branch without touching the test, and opens the pull request. |
+| Fix | `status/in-progress` (the same label as In Progress in the feature workflow) | The **implementer**, with a fix prompt, makes the test pass on the same branch without touching the test, and opens the pull request. |
 | In Review | `status/in-review` | As for features. |
 | Done | `status/done` | Merging the pull request closes the ticket. |
 

@@ -75,6 +75,14 @@ func (s *Service) ensureLabel(ctx context.Context, spec tracker.Label) (tracker.
 			s.labels[l.Name] = l
 			s.log.Info("label made exclusive", "label", l.Name)
 		}
+		if spec.Description != "" && l.Description != spec.Description {
+			if err := s.t.SetLabelDescription(ctx, l.ID, spec.Description); err != nil {
+				return tracker.Label{}, fmt.Errorf("update description of label %q: %w", l.Name, err)
+			}
+			l.Description = spec.Description
+			s.labels[l.Name] = l
+			s.log.Info("label description updated", "label", l.Name, "description", l.Description)
+		}
 		return l, nil
 	}
 	l, err := s.t.CreateLabel(ctx, spec)

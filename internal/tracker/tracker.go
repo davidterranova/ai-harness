@@ -172,6 +172,7 @@ type Tracker interface {
 	ListLabels(ctx context.Context) ([]Label, error)
 	CreateLabel(ctx context.Context, l Label) (Label, error)
 	SetLabelExclusive(ctx context.Context, id int64, exclusive bool) error
+	SetLabelDescription(ctx context.Context, id int64, description string) error
 
 	// ListBoards returns the open boards with their columns.
 	ListBoards(ctx context.Context) ([]Board, error)

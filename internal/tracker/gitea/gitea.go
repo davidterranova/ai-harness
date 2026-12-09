@@ -426,6 +426,10 @@ func (c *Client) SetLabelExclusive(ctx context.Context, id int64, exclusive bool
 	return c.do(ctx, http.MethodPatch, c.repoPath("/labels/%d", id), map[string]bool{"exclusive": exclusive}, nil)
 }
 
+func (c *Client) SetLabelDescription(ctx context.Context, id int64, description string) error {
+	return c.do(ctx, http.MethodPatch, c.repoPath("/labels/%d", id), map[string]string{"description": description}, nil)
+}
+
 // --- boards ---------------------------------------------------------------------------------
 
 type apiProject struct {
