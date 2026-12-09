@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -111,6 +112,79 @@ func TestMoveIssueSendsColumnID(t *testing.T) {
 	}
 	if got["column_id"] != 9 {
 		t.Fatalf("body = %v", got)
+	}
+}
+
+func TestIssueWrites(t *testing.T) {
+	tests := []struct {
+		name       string
+		call       func(c *Client) error
+		wantMethod string
+		wantPath   string
+		wantBody   string
+		reply      string
+	}{
+		{
+			name: "create an issue with labels",
+			call: func(c *Client) error {
+				is, err := c.CreateIssue(context.Background(), "Part 1", "body", []int64{4, 9})
+				if err == nil && (is.Number != 12 || !is.Open || !is.HasLabel("status/todo")) {
+					err = fmt.Errorf("created issue = %+v", is)
+				}
+				return err
+			},
+			wantMethod: http.MethodPost,
+			wantPath:   "/api/v1/repos/o/r/issues",
+			wantBody:   `{"title":"Part 1","body":"body","labels":[4,9]}`,
+			reply:      `{"id":512,"number":12,"title":"Part 1","state":"open","labels":[{"id":4,"name":"status/todo"}]}`,
+		},
+		{
+			name:       "create an issue without labels",
+			call:       func(c *Client) error { _, err := c.CreateIssue(context.Background(), "T", "", nil); return err },
+			wantMethod: http.MethodPost,
+			wantPath:   "/api/v1/repos/o/r/issues",
+			wantBody:   `{"title":"T","body":""}`,
+			reply:      `{"id":1,"number":1,"state":"open"}`,
+		},
+		{
+			name:       "edit the body",
+			call:       func(c *Client) error { return c.EditIssueBody(context.Background(), 7, "## Summary") },
+			wantMethod: http.MethodPatch,
+			wantPath:   "/api/v1/repos/o/r/issues/7",
+			wantBody:   `{"body":"## Summary"}`,
+			reply:      `{"id":1,"number":7}`,
+		},
+		{
+			name:       "close",
+			call:       func(c *Client) error { return c.CloseIssue(context.Background(), 7) },
+			wantMethod: http.MethodPatch,
+			wantPath:   "/api/v1/repos/o/r/issues/7",
+			wantBody:   `{"state":"closed"}`,
+			reply:      `{"id":1,"number":7,"state":"closed"}`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var method, path, body string
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				raw, _ := io.ReadAll(r.Body)
+				method, path, body = r.Method, r.URL.Path, string(raw)
+				w.WriteHeader(http.StatusCreated)
+				_, _ = fmt.Fprint(w, tt.reply)
+			}))
+			defer srv.Close()
+			c, _ := New(srv.URL, "secret", "o/r")
+
+			if err := tt.call(c); err != nil {
+				t.Fatal(err)
+			}
+			if method != tt.wantMethod || path != tt.wantPath {
+				t.Errorf("request = %s %s, want %s %s", method, path, tt.wantMethod, tt.wantPath)
+			}
+			if body != tt.wantBody {
+				t.Errorf("body = %s, want %s", body, tt.wantBody)
+			}
+		})
 	}
 }
 

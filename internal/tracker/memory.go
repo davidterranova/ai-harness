@@ -160,6 +160,58 @@ func (m *Memory) SetTitle(number int64, title string) {
 	}
 }
 
+// CreateIssue numbers the issue after the highest issue or pull request, as Gitea numbers both in
+// one sequence. An unknown label fails the call before anything is created.
+func (m *Memory) CreateIssue(_ context.Context, title, body string, labelIDs []int64) (Issue, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, id := range labelIDs {
+		if _, ok := m.labels[id]; !ok {
+			return Issue{}, fmt.Errorf("label %d: %w", id, ErrNotFound)
+		}
+	}
+	var number int64
+	for n := range m.issues {
+		number = max(number, n)
+	}
+	for _, pr := range m.Pulls {
+		number = max(number, pr.Number)
+	}
+	number++
+	is := &memIssue{Issue: Issue{ID: m.id(), Number: number, Title: title, Body: body, Open: true}, updated: time.Now()}
+	m.issues[number] = is
+	if err := m.addLabels(is, labelIDs); err != nil {
+		return Issue{}, err
+	}
+	out := is.Issue
+	out.Labels = append([]string(nil), is.Labels...)
+	return out, nil
+}
+
+func (m *Memory) EditIssueBody(_ context.Context, number int64, body string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	is, ok := m.issues[number]
+	if !ok {
+		return fmt.Errorf("issue %d: %w", number, ErrNotFound)
+	}
+	is.Body = body
+	is.updated = time.Now()
+	return nil
+}
+
+func (m *Memory) CloseIssue(_ context.Context, number int64) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	is, ok := m.issues[number]
+	if !ok {
+		return fmt.Errorf("issue %d: %w", number, ErrNotFound)
+	}
+	is.Open = false
+	is.updated = time.Now()
+	return nil
+}
+
 func (m *Memory) AddIssueLabels(_ context.Context, number int64, ids []int64) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -167,6 +219,13 @@ func (m *Memory) AddIssueLabels(_ context.Context, number int64, ids []int64) er
 	if !ok {
 		return fmt.Errorf("issue %d: %w", number, ErrNotFound)
 	}
+	return m.addLabels(is, ids)
+}
+
+// addLabels adds labels to an issue, dropping the other exclusive labels of their scope. The
+// caller holds m.mu.
+func (m *Memory) addLabels(is *memIssue, ids []int64) error {
+	number := is.Number
 	for _, id := range ids {
 		l, ok := m.labels[id]
 		if !ok {

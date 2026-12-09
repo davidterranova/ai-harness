@@ -217,6 +217,27 @@ func (c *Client) ListIssues(ctx context.Context, f tracker.ListFilter) ([]tracke
 	return out, nil
 }
 
+func (c *Client) CreateIssue(ctx context.Context, title, body string, labelIDs []int64) (tracker.Issue, error) {
+	in := struct {
+		Title  string  `json:"title"`
+		Body   string  `json:"body"`
+		Labels []int64 `json:"labels,omitempty"`
+	}{Title: title, Body: body, Labels: labelIDs}
+	var created apiIssue
+	if err := c.do(ctx, http.MethodPost, c.repoPath("/issues"), in, &created); err != nil {
+		return tracker.Issue{}, err
+	}
+	return created.toDomain(), nil
+}
+
+func (c *Client) EditIssueBody(ctx context.Context, number int64, body string) error {
+	return c.do(ctx, http.MethodPatch, c.repoPath("/issues/%d", number), map[string]string{"body": body}, nil)
+}
+
+func (c *Client) CloseIssue(ctx context.Context, number int64) error {
+	return c.do(ctx, http.MethodPatch, c.repoPath("/issues/%d", number), map[string]string{"state": "closed"}, nil)
+}
+
 func (c *Client) AddIssueLabels(ctx context.Context, number int64, ids []int64) error {
 	return c.do(ctx, http.MethodPost, c.repoPath("/issues/%d/labels", number), map[string]any{"labels": ids}, nil)
 }
