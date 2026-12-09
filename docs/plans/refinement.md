@@ -173,7 +173,7 @@ Iterations 3 and 5 can run in parallel once 2 is merged.
 | 2 | The refiner and its run | `feat/refinement-2-refiner` | done | #65 |
 | 3 | `/ai approve`, `/ai fix` in Refinement | `feat/refinement-3-approve` | done | #66 |
 | 4 | `feature@5` | | todo | |
-| 5 | Local skill | | todo | |
+| 5 | Local skill | `feat/refinement-5-skill` | in progress | |
 | 6 | Dogfood and release | | todo | |
 
 ## Branch rules
