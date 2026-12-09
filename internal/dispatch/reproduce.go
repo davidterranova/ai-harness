@@ -1,0 +1,111 @@
+package dispatch
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"regexp"
+	"strings"
+
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/tracker"
+)
+
+// testLine names the command that runs the reproducing test.
+var testLine = regexp.MustCompile(`(?m)^TEST:\s*(.+)$`)
+
+// reproduce runs an agent that writes a test failing because of the bug. The engine runs the test
+// the agent names, requires it to fail, then commits and pushes it on the ticket's branch. No pull
+// request yet: a human confirms the reproduction, and the fix continues on the same branch.
+func (r *stateRun) reproduce(ctx context.Context) error {
+	s, number := r.s, r.is.Number
+	base, err := s.T.DefaultBranch(ctx)
+	if err != nil {
+		return err
+	}
+	branch := BranchName(number, r.is.Title)
+	resumed, err := s.States.Work.PrepareBranch(ctx, branch, base)
+	if err != nil {
+		return err
+	}
+	task := ReproduceTask(s.Repo, r.is, r.comments, branch, resumed, r.answer)
+	var notes []string
+	for attempt := 1; ; attempt++ {
+		res, err := s.Runner.Run(ctx, agentRequest(r, task))
+		r.add(res)
+		if err != nil {
+			return err
+		}
+		if err := r.checkStopped(ctx); err != nil {
+			return err
+		}
+		if q := needsInputLine.FindStringSubmatch(res.Text); q != nil {
+			return r.ask(ctx, strings.TrimSpace(q[1]))
+		}
+		changed, err := r.changes(ctx, &notes)
+		if err != nil {
+			return err
+		}
+		if len(changed) == 0 {
+			return errors.New("the agent finished without writing a test and without asking a question")
+		}
+		m := testLine.FindStringSubmatch(res.Text)
+		if m == nil {
+			if attempt == MaxAttempts {
+				return errors.New("the agent did not name the command that runs its test (a `TEST:` line)")
+			}
+			task = "Your report has no `TEST:` line. Finish with the same report, including `TEST: <the command that runs only the new test>`."
+			continue
+		}
+		command := strings.TrimSpace(m[1])
+		out, runErr := s.States.Checks(ctx, s.Dir, command)
+		if runErr != nil { // the test fails: the bug is reproduced
+			return r.deliverReproduction(ctx, branch, res.Text, command, out, notes)
+		}
+		if attempt == MaxAttempts {
+			return fmt.Errorf("the test `%s` passes after %d attempts, so it does not reproduce the bug", command, attempt)
+		}
+		task = fmt.Sprintf("The test command `%s` passes:\n\n```\n%s\n```\n\nIt must fail because of the bug the ticket describes, not because of a compile error or a typo. Change the test, then finish with the same report.", command, tail(out, 3000))
+	}
+}
+
+// deliverReproduction commits and pushes the failing test, and hands the ticket to a human.
+func (r *stateRun) deliverReproduction(ctx context.Context, branch, report, command, output string, notes []string) error {
+	s, number := r.s, r.is.Number
+	subject := fmt.Sprintf("test: reproduce #%d", number)
+	if m := commitLine.FindStringSubmatch(report); m != nil {
+		subject = strings.TrimSpace(m[1])
+	}
+	summary := strings.TrimSpace(testLine.ReplaceAllString(commitLine.ReplaceAllString(report, ""), ""))
+	if _, err := s.States.Work.Commit(ctx, subject+"\n\n"+summary+fmt.Sprintf("\n\nRefs #%d", number)); err != nil {
+		return err
+	}
+	if err := s.States.Work.Push(ctx, branch); err != nil {
+		return err
+	}
+	stat, _ := s.States.Work.Diffstat(ctx)
+	next := r.nextState()
+	if next != nil {
+		if err := s.setStatus(ctx, number, next.Label); err != nil {
+			return err
+		}
+	}
+	s.setAgentLabel(ctx, number, "")
+	var b strings.Builder
+	fmt.Fprintf(&b, "🐞 **The `%s` agent reproduced the bug** with a failing test on `%s`.\n\n%s\n\n**Test:** `%s` fails:\n\n```\n%s\n```\n", r.agent.Name, branch, summary, command, tail(output, 1500))
+	for _, n := range notes {
+		fmt.Fprintf(&b, "\n> ⚠️ %s\n", n)
+	}
+	if stat != "" {
+		fmt.Fprintf(&b, "\n<details><summary>Files changed</summary>\n\n```\n%s\n```\n</details>\n", stat)
+	}
+	if next != nil {
+		fmt.Fprintf(&b, "\nThe ticket moves to **%s**: check that the test fails for the reason the ticket describes, then move it on to have it fixed.\n", next.Column)
+	}
+	fmt.Fprintf(&b, "\n%s\n\n%s", footer(r.agent, r.spent, s.RunURL), r.tag)
+	return s.T.EditComment(ctx, r.claim.ID, b.String())
+}
+
+// ReproduceTask is the prompt of a reproduction round.
+func ReproduceTask(repo string, is tracker.Issue, comments []tracker.Comment, branch string, resumed bool, answer *tracker.Comment) string {
+	return ticketTask("Reproduce the bug of", repo, is, comments, branch, resumed, answer)
+}
