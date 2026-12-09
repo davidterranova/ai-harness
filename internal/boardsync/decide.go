@@ -37,6 +37,10 @@ type Decision struct {
 // checked, because the change cannot be attributed (a reconcile, or the bot's own follow-up).
 func Decide(is tracker.Issue, loc *Location, actor string, cat workflow.Catalog, proj project.Config) Decision {
 	var d Decision
+	if is.HasLabel(IgnoreLabel) {
+		d.Skip = true
+		return d
+	}
 	ref, ok := resolveWorkflow(is, cat, proj, &d)
 	if !ok {
 		d.Skip = true

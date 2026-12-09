@@ -96,6 +96,9 @@ func TestDecide(t *testing.T) {
 		"a version missing from the catalog is skipped": {
 			issue:    tracker.Issue{Open: true, Labels: []string{"workflow/feature@9"}},
 			wantSkip: true, wantNote: "does not exist",
+		}, "an issue marked harness/ignore is left alone": {
+			issue:    tracker.Issue{Open: true, Labels: []string{"harness/ignore"}},
+			wantSkip: true,
 		},
 	}
 	for name, tc := range tests {
