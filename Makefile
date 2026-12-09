@@ -33,7 +33,7 @@ test-race:
 
 # Checks the agent definitions against the real claude CLI; needs a local Claude login.
 test-claude-it:
-	HARNESS_CLAUDE_IT=1 go test ./internal/agent -run Integration
+	HARNESS_CLAUDE_IT=1 go test ./internal/agent ./internal/dispatch -run Integration
 
 # BASE is the target branch; CI passes origin/<base ref>, or HEAD~1 on a push to main.
 validate:

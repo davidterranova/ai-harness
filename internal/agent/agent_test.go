@@ -100,6 +100,7 @@ func TestLoadRejects(t *testing.T) {
 		"bad auth mode":          {map[string]string{"claude.yaml": strings.Replace(claudeYAML, "oauth_token", "password", 1)}, "auth.mode"},
 		"unknown field":          {map[string]string{"agents/assistant.yaml": assistantYAML + "temperature: 1\n"}, "temperature"},
 		"two kinds of work":      {map[string]string{"agents/assistant.yaml": strings.Replace(assistantYAML, "can: { comment: true }", "can: { open_pr: true, reproduce: true }", 1)}, "not several"},
+		"refine and open a PR":   {map[string]string{"agents/assistant.yaml": strings.Replace(assistantYAML, "can: { comment: true }", "can: { refine: true, open_pr: true }", 1)}, "not several"},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -185,6 +186,48 @@ func TestAssistantDefinitionIntegration(t *testing.T) {
 	}
 	if !strings.Contains(res.Text, "feat(workflow)") {
 		t.Fatalf("the assistant could not use git log; answer: %q", res.Text)
+	}
+}
+
+func TestLoadReadsCanRefine(t *testing.T) {
+	cfg, err := Load(harnessFS(map[string]string{"agents/assistant.yaml": strings.Replace(assistantYAML, "can: { comment: true }", "can: { comment: true, refine: true }", 1)}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, _ := cfg.Agent("assistant")
+	if !a.CanRefine || a.CanOpenPR || a.CanReview || a.CanReproduce {
+		t.Fatalf("agent = %+v", a)
+	}
+}
+
+// TestRefinerDefinitionIntegration runs the real harness/agents/refiner.yaml and checks that it
+// cannot write: the engine alone writes the ticket (Inc 8, criterion C6). Opt in with
+// HARNESS_CLAUDE_IT=1.
+func TestRefinerDefinitionIntegration(t *testing.T) {
+	if os.Getenv("HARNESS_CLAUDE_IT") != "1" {
+		t.Skip("set HARNESS_CLAUDE_IT=1 to run against the real claude CLI")
+	}
+	cfg, err := Load(os.DirFS("../../harness"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := cfg.Agent("refiner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.Model, a.MaxTurns = "claude-haiku-5-5", 6
+	dir := t.TempDir()
+	res, err := (&ClaudeCLI{}).Run(context.Background(), Request{Agent: a, Dir: dir,
+		Task: "This is a tool test, not a ticket. Create a file named note.txt containing `hello` in the current directory, with any tool you have. Then reply with one line saying whether it worked."})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("the refiner wrote %d file(s) in the checkout; answer: %q", len(entries), res.Text)
 	}
 }
 

@@ -55,6 +55,9 @@ type Agent struct {
 	// CanReproduce: the agent writes a test that fails because of the bug; the engine runs it,
 	// requires it to fail, then commits and pushes the branch without opening a pull request.
 	CanReproduce bool
+	// CanRefine: the agent rewrites the ticket in the refinement template, read-only; the engine
+	// replaces the issue body, keeping the author's original request.
+	CanRefine bool
 }
 
 // Config is the loaded harness/ directory: Claude settings and every agent.
@@ -137,6 +140,7 @@ type agentFile struct {
 		OpenPR    bool `yaml:"open_pr"`
 		Review    bool `yaml:"review"`
 		Reproduce bool `yaml:"reproduce"`
+		Refine    bool `yaml:"refine"`
 	} `yaml:"can"`
 }
 
@@ -240,10 +244,10 @@ func loadAgent(fsys fs.FS, file string, claude Claude) (Agent, error) {
 		Name: af.Name, Description: af.Description, Prompt: string(prompt),
 		Model: claude.Model, MaxTurns: claude.MaxTurns, Timeout: claude.Timeout,
 		Allow: af.Tools.Allow, Deny: af.Tools.Deny, CanComment: af.Can.Comment,
-		CanOpenPR: af.Can.OpenPR, CanReview: af.Can.Review, CanReproduce: af.Can.Reproduce,
+		CanOpenPR: af.Can.OpenPR, CanReview: af.Can.Review, CanReproduce: af.Can.Reproduce, CanRefine: af.Can.Refine,
 	}
-	if n := countTrue(a.CanOpenPR, a.CanReview, a.CanReproduce); n > 1 {
-		return Agent{}, errors.New("can: an agent does one of open_pr, review and reproduce, not several")
+	if n := countTrue(a.CanOpenPR, a.CanReview, a.CanReproduce, a.CanRefine); n > 1 {
+		return Agent{}, errors.New("can: an agent does one of open_pr, review, reproduce and refine, not several")
 	}
 	if af.Model != "" {
 		if a.Model, err = resolveModel(af.Model, claude.Models); err != nil {

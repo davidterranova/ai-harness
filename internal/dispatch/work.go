@@ -318,14 +318,15 @@ func agentRequest(r *stateRun, task string) agent.Request {
 }
 
 func (r *stateRun) execute(ctx context.Context) error {
-	if r.agent.CanReview {
+	switch {
+	case r.agent.CanReview:
 		return r.review(ctx)
-	}
-	if r.agent.CanReproduce {
+	case r.agent.CanReproduce:
 		return r.reproduce(ctx)
-	}
-	if !r.agent.CanOpenPR {
-		return fmt.Errorf("agent %s can neither open pull requests nor review them", r.agent.Name)
+	case r.agent.CanRefine:
+		return r.refine(ctx)
+	case !r.agent.CanOpenPR:
+		return fmt.Errorf("agent %s has no kind of work a state can start (can.open_pr, review, reproduce or refine)", r.agent.Name)
 	}
 	s, number := r.s, r.is.Number
 	base, err := s.T.DefaultBranch(ctx)
@@ -642,6 +643,16 @@ func ticketTask(verb, repo string, is tracker.Issue, comments []tracker.Comment,
 		b.WriteString("The branch already holds earlier work on this issue: continue from it.\n\n")
 	}
 	fmt.Fprintf(&b, "## Issue #%d: %s\n\n%s\n", is.Number, is.Title, truncate(is.Body, 6000))
+	b.WriteString(discussion(comments))
+	if answer != nil {
+		fmt.Fprintf(&b, "\n## Answer to your question, from @%s\n\n%s\n", answer.Author, answer.Body)
+	}
+	return b.String()
+}
+
+// discussion is the "Discussion so far" part of a task: the last 15 comments, without the engine's
+// markers. It is empty when there is nothing to show.
+func discussion(comments []tracker.Comment) string {
 	var thread []string
 	for _, c := range comments {
 		body := strings.TrimSpace(runMarker.ReplaceAllString(replyMarker.ReplaceAllString(c.Body, ""), ""))
@@ -654,13 +665,10 @@ func ticketTask(verb, repo string, is tracker.Issue, comments []tracker.Comment,
 	if n := len(thread); n > 15 {
 		thread = thread[n-15:]
 	}
-	if len(thread) > 0 {
-		fmt.Fprintf(&b, "\n## Discussion so far\n\n%s\n", strings.Join(thread, "\n\n"))
+	if len(thread) == 0 {
+		return ""
 	}
-	if answer != nil {
-		fmt.Fprintf(&b, "\n## Answer to your question, from @%s\n\n%s\n", answer.Author, answer.Body)
-	}
-	return b.String()
+	return fmt.Sprintf("\n## Discussion so far\n\n%s\n", strings.Join(thread, "\n\n"))
 }
 
 // unwrapFence removes a code fence that wraps the whole of s: agents copy the fences that frame the
