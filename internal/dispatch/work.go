@@ -175,6 +175,14 @@ func (s *Service) RunState(ctx context.Context, number int64) (bool, error) {
 	if err != nil || !won {
 		return false, err
 	}
+	if budget := s.ticketBudget(); budget > 0 {
+		if spent := spentOn(comments, s.Bot); spent >= budget {
+			s.setAgentLabel(ctx, number, labelFailed)
+			body := fmt.Sprintf("💸 **Ticket budget reached**: agents have spent about $%.2f on this ticket, and its budget is $%.2f, so the `%s` agent did not start.\n\nRaise `limits.ticket_budget_usd` in `.ai-harness/project.yaml`, then comment `/ai retry`.",
+				spent, budget, a.Name)
+			return true, s.T.EditComment(ctx, claim.ID, body+"\n\n"+runTag(a.Name, entry, round))
+		}
+	}
 	s.setAgentLabel(ctx, number, labelWorking)
 	r := &stateRun{s: s, is: is, w: w, state: state, agent: a, claim: claim, tag: runTag(a.Name, entry, round), comments: comments, answer: answer}
 	if err := r.execute(ctx); err != nil {
@@ -186,8 +194,8 @@ func (s *Service) RunState(ctx context.Context, number int64) (bool, error) {
 		}
 		s.Log.Error("state run failed", "issue", number, "agent", a.Name, "error", err)
 		s.setAgentLabel(ctx, number, labelFailed)
-		body := fmt.Sprintf("**ai-harness**: the `%s` agent stopped: %s\n\n[Run log](%s). Comment `/ai retry` to run it again.",
-			a.Name, oneLine(err.Error()), s.RunURL)
+		body := fmt.Sprintf("**ai-harness**: the `%s` agent stopped: %s\n\n[Run log](%s). Comment `/ai retry` to run it again.\n\n%s",
+			a.Name, oneLine(err.Error()), s.RunURL, footer(a, r.spent, s.RunURL))
 		return true, s.T.EditComment(ctx, claim.ID, body+"\n\n"+r.tag)
 	}
 	return true, nil
@@ -337,6 +345,32 @@ func (r *stateRun) execute(ctx context.Context) error {
 		}
 		task = FixTask(failed, output)
 	}
+}
+
+// costInFooter reads the estimated cost in a run footer (see footer).
+var costInFooter = regexp.MustCompile(`· ~\$(\d+(?:\.\d+)?) · \[run\]`)
+
+// spentOn adds up the costs the bot's run footers report on a ticket, failed runs included.
+func spentOn(comments []tracker.Comment, bot string) float64 {
+	var total float64
+	for _, c := range comments {
+		if c.Author != bot {
+			continue
+		}
+		for _, m := range costInFooter.FindAllStringSubmatch(c.Body, -1) {
+			v, _ := strconv.ParseFloat(m[1], 64)
+			total += v
+		}
+	}
+	return total
+}
+
+// ticketBudget is the repository's per-ticket budget, or the harness default; 0 means no limit.
+func (s *Service) ticketBudget() float64 {
+	if b := s.States.Project.TicketBudgetUSD; b != nil {
+		return *b
+	}
+	return s.Agents.Claude.TicketBudgetUSD
 }
 
 // errStopped ends a run that a human paused while it worked.

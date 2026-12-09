@@ -20,3 +20,7 @@ checks:
 #     model: strong              # an alias from harness/claude.yaml, or a model id
 #     tools:
 #       allow: ["Bash(make:*)"]  # added to the agent's own allow list
+
+# Limits (optional): agents stop on a ticket once their estimated cost there reaches the budget.
+# limits:
+#   ticket_budget_usd: 5         # the harness default; 0 means no limit

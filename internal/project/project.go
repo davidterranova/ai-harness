@@ -22,6 +22,8 @@ type Config struct {
 	Checks []string
 	// Agents adjusts agents for this repository; a workflow state's own override still wins.
 	Agents map[string]AgentSettings
+	// TicketBudgetUSD replaces the harness's per-ticket budget when set; 0 means no limit.
+	TicketBudgetUSD *float64
 }
 
 // AgentSettings are a repository's adjustments to one agent.
@@ -73,6 +75,9 @@ type fileModel struct {
 	} `yaml:"workflows"`
 	Checks []string                     `yaml:"checks"`
 	Agents map[string]agentSettingsFile `yaml:"agents"`
+	Limits struct {
+		TicketBudgetUSD *float64 `yaml:"ticket_budget_usd"`
+	} `yaml:"limits"`
 }
 
 type agentSettingsFile struct {
@@ -91,7 +96,10 @@ func Decode(raw []byte) (Config, error) {
 	if err := dec.Decode(&m); err != nil {
 		return Config{}, fmt.Errorf("decode project config: %w", err)
 	}
-	cfg := Config{DefaultWorkflow: m.Workflows.Default, Enabled: m.Workflows.Enabled, Checks: m.Checks}
+	cfg := Config{DefaultWorkflow: m.Workflows.Default, Enabled: m.Workflows.Enabled, Checks: m.Checks, TicketBudgetUSD: m.Limits.TicketBudgetUSD}
+	if b := cfg.TicketBudgetUSD; b != nil && *b < 0 {
+		return Config{}, errors.New("limits.ticket_budget_usd must be 0 (no limit) or more")
+	}
 	for name, a := range m.Agents {
 		if cfg.Agents == nil {
 			cfg.Agents = map[string]AgentSettings{}

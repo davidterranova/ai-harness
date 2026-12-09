@@ -55,3 +55,18 @@ func TestDecodeRejectsUnknownFields(t *testing.T) {
 		t.Fatal("a typo in a field name must be rejected")
 	}
 }
+
+func TestTicketBudget(t *testing.T) {
+	base := "workflows: { default: feature, enabled: { feature: 1 } }\n"
+	cfg, err := Decode([]byte(base))
+	if err != nil || cfg.TicketBudgetUSD != nil {
+		t.Fatalf("no limit set: %v, %v", cfg.TicketBudgetUSD, err)
+	}
+	cfg, err = Decode([]byte(base + "limits: { ticket_budget_usd: 0 }\n"))
+	if err != nil || cfg.TicketBudgetUSD == nil || *cfg.TicketBudgetUSD != 0 {
+		t.Fatalf("0 means no limit, and must be kept apart from unset: %v, %v", cfg.TicketBudgetUSD, err)
+	}
+	if _, err = Decode([]byte(base + "limits: { ticket_budget_usd: -1 }\n")); err == nil {
+		t.Fatal("a negative budget must be rejected")
+	}
+}

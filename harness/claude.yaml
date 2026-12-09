@@ -11,3 +11,6 @@ defaults:
   model: default
   max_turns: 40
   timeout: 30m   # stays under the runners' 1h job limit
+  # Agents stop on a ticket once their estimated cost there (the sum of the run footers) reaches
+  # this; 0 means no limit. A repository can set its own in project.yaml (limits.ticket_budget_usd).
+  ticket_budget_usd: 5

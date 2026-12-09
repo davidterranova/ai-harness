@@ -30,6 +30,9 @@ type Claude struct {
 	Model    string
 	MaxTurns int
 	Timeout  time.Duration
+	// TicketBudgetUSD stops agents on a ticket once their estimated cost there reaches it; 0 means
+	// no limit. A repository's project.yaml can set its own.
+	TicketBudgetUSD float64
 }
 
 // Agent is one agent definition, with Claude defaults applied.
@@ -108,9 +111,10 @@ type claudeFile struct {
 	} `yaml:"auth"`
 	Models   map[string]string `yaml:"models"`
 	Defaults struct {
-		Model    string `yaml:"model"`
-		MaxTurns int    `yaml:"max_turns"`
-		Timeout  string `yaml:"timeout"`
+		Model           string  `yaml:"model"`
+		MaxTurns        int     `yaml:"max_turns"`
+		Timeout         string  `yaml:"timeout"`
+		TicketBudgetUSD float64 `yaml:"ticket_budget_usd"`
 	} `yaml:"defaults"`
 }
 
@@ -173,7 +177,7 @@ func Load(fsys fs.FS) (Config, error) {
 }
 
 func (cf claudeFile) toDomain() (Claude, error) {
-	c := Claude{AuthMode: cf.Auth.Mode, TokenEnv: cf.Auth.Secret, Models: cf.Models, MaxTurns: cf.Defaults.MaxTurns}
+	c := Claude{AuthMode: cf.Auth.Mode, TokenEnv: cf.Auth.Secret, Models: cf.Models, MaxTurns: cf.Defaults.MaxTurns, TicketBudgetUSD: cf.Defaults.TicketBudgetUSD}
 	var errs []error
 	switch c.AuthMode {
 	case "oauth_token", "api_key":
@@ -190,6 +194,9 @@ func (cf claudeFile) toDomain() (Claude, error) {
 	c.Model = model
 	if c.MaxTurns < 1 {
 		errs = append(errs, errors.New("defaults.max_turns must be 1 or more"))
+	}
+	if c.TicketBudgetUSD < 0 {
+		errs = append(errs, errors.New("defaults.ticket_budget_usd must be 0 (no limit) or more"))
 	}
 	c.Timeout, err = time.ParseDuration(cf.Defaults.Timeout)
 	if err != nil || c.Timeout <= 0 {

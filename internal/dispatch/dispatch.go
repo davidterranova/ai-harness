@@ -221,8 +221,8 @@ func (s *Service) ask(ctx context.Context, number int64, cmd Command) error {
 	if runErr != nil {
 		s.Log.Error("agent run failed", "issue", number, "agent", a.Name, "error", runErr)
 		s.setAgentLabel(ctx, number, labelFailed)
-		body := fmt.Sprintf("**ai-harness**: the `%s` agent could not answer: %s\n\n[Run log](%s). Post the command again to retry.",
-			a.Name, oneLine(runErr.Error()), s.RunURL)
+		body := fmt.Sprintf("**ai-harness**: the `%s` agent could not answer: %s\n\n[Run log](%s). Post the command again to retry.\n\n%s",
+			a.Name, oneLine(runErr.Error()), s.RunURL, footer(a, res, s.RunURL))
 		return s.T.EditComment(ctx, claim.ID, replyBody(cmd, body))
 	}
 	s.setAgentLabel(ctx, number, "")

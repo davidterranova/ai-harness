@@ -141,3 +141,33 @@ func TestTheGlobalKillSwitchStartsNoAgent(t *testing.T) {
 		t.Fatalf("replies = %q", c[len(c)-2:])
 	}
 }
+
+func TestTheTicketBudgetStopsTheAgent(t *testing.T) {
+	ctx := context.Background()
+	runner := &scriptRunner{replies: []agent.Result{{Text: "COMMIT: x (#4)\n\nx"}}}
+	mem, svc := workSetup(t, runner, &fakeWork{changed: [][]string{{"Makefile"}}}, nil)
+	budget := 1.0
+	svc.States.Project.TicketBudgetUSD = &budget
+	// Earlier runs on the ticket, as their footers report them; others' comments do not count.
+	mem.AddComment(4, "ai-bot", "answer\n\n<sub>assistant · m · 2 turns · 3s · 1 in / 2 out tokens · ~$0.70 · [run](https://git/run/1)</sub>")
+	mem.AddComment(4, "ai-bot", "stopped\n\n<sub>implementer · m · 9 turns · 3s · 1 in / 2 out tokens · ~$0.40 · [run](https://git/run/2)</sub>")
+	mem.AddComment(4, "dev", "<sub>x · ~$9.00 · [run](https://x)</sub>")
+	if ran, err := svc.RunState(ctx, 4); err != nil || !ran || len(runner.tasks) != 0 {
+		t.Fatalf("RunState = %t, %v; agent runs %d", ran, err, len(runner.tasks))
+	}
+	is, _ := mem.GetIssue(ctx, 4)
+	c := lastComment(mem, 4)
+	if !is.HasLabel("ai/failed") || !strings.Contains(c, "Ticket budget reached") || !strings.Contains(c, "about $1.10") || !strings.Contains(c, "budget is $1.00") {
+		t.Fatalf("labels %v, comment %q", is.Labels, c)
+	}
+
+	// The maintainer raises the budget and retries: the agent runs.
+	budget = 5
+	mem.AddComment(4, "dev", "/ai retry")
+	if _, err := svc.HandleIssue(ctx, 4); err != nil {
+		t.Fatal(err)
+	}
+	if ran, err := svc.RunState(ctx, 4); err != nil || !ran || len(runner.tasks) != 1 {
+		t.Fatalf("after raising the budget: %t, %v; agent runs %d", ran, err, len(runner.tasks))
+	}
+}
