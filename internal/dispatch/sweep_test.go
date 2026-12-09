@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
 )
 
 func TestSweepFailsRunsThatNeverReported(t *testing.T) {
@@ -33,5 +35,28 @@ func TestSweepFailsRunsThatNeverReported(t *testing.T) {
 	}
 	if !strings.HasPrefix(mem.Comments[7][0], "✅") {
 		t.Error("only the placeholder is rewritten")
+	}
+}
+
+func TestParseRun(t *testing.T) {
+	f := func(name string, cost float64) string {
+		return footer(agent.Agent{Name: name, Model: "m"}, agent.Result{CostUSD: cost}, "https://git/run/1")
+	}
+	cases := map[string]struct {
+		body string
+		ok   bool
+		want RunInfo
+	}{
+		"a report":             {"✅ done\n\n" + f("implementer", 0.12), true, RunInfo{Agent: "implementer", CostUSD: 0.12}},
+		"a failure":            {"**ai-harness**: the `reviewer` agent stopped: boom\n\n" + f("reviewer", 0.3), true, RunInfo{Agent: "reviewer", CostUSD: 0.3, Failed: true}},
+		"a budget stop":        {"💸 **Ticket budget reached**: …\n\n" + runTag("implementer", 3, 1), true, RunInfo{Agent: "implementer", Failed: true}},
+		"a placeholder":        {"⏳ The `implementer` agent is working\n\n" + runTag("implementer", 3, 1), false, RunInfo{}},
+		"a board sync comment": {"**ai-harness**\n\n- moved back", false, RunInfo{}},
+	}
+	for name, tc := range cases {
+		got, ok := ParseRun(tc.body)
+		if ok != tc.ok || (ok && got != tc.want) {
+			t.Errorf("%s: ParseRun = %+v, %t", name, got, ok)
+		}
 	}
 }
