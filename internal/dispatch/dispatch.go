@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/tracker"
@@ -346,9 +347,19 @@ func firstLine(s string) string {
 
 func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
 
+// ticketBodyLimit is how much of a ticket's body the agents that implement, reproduce or review it
+// get. The body is their specification, and cutting it drops its acceptance criteria first: it holds
+// the refined ticket (the refiner gets up to 16000 bytes of it), the original request (up to 8000)
+// and the engine's blocks, so the limit leaves room for all of them.
+const ticketBodyLimit = 32000
+
+// truncate cuts s to at most n bytes, on a rune boundary, and marks the cut.
 func truncate(s string, n int) string {
 	if len(s) <= n {
 		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
 	}
 	return s[:n] + " …"
 }
