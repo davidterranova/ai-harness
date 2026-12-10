@@ -211,6 +211,45 @@ func TestRefinerAsksBeforeRewriting(t *testing.T) {
 	}
 }
 
+const structuredQuestions = "1. **Should closed cards be exported?**\n\n   - (a) Yes: every card.\n   - (b) No: open cards only.\n\n   Suggestion: (b), the ticket speaks of open work.\n\n" +
+	"2. **What is the maximum export size?**\n\n   Suggestion: 10 000 cards."
+
+func TestRefinerKeepsTheLayoutOfStructuredQuestions(t *testing.T) {
+	ctx := context.Background()
+	runner := &scriptRunner{replies: []agent.Result{
+		{Text: "Some context.\nNEEDS_INPUT:\n" + structuredQuestions},
+		{Text: "SUMMARY: Open cards only.\n\nTICKET:\n" + ticket("answered")},
+	}}
+	mem, svc := refineSetup(t, runner, &fakeWork{})
+
+	if _, err := svc.RunState(ctx, 5); err != nil {
+		t.Fatal(err)
+	}
+	if q := lastComment(mem, 5); !strings.Contains(q, structuredQuestions) {
+		t.Fatalf("the posted question lost its layout:\n%s", q)
+	}
+
+	mem.AddComment(5, "dev", "1: (b)")
+	if ran, err := svc.RunState(ctx, 5); err != nil || !ran {
+		t.Fatalf("resume: %t %v", ran, err)
+	}
+	if !strings.Contains(runner.tasks[1], "(b) No: open cards only.") || !strings.Contains(runner.tasks[1], "2. **What is the maximum export size?**") {
+		t.Errorf("the second task misses the earlier questions:\n%s", runner.tasks[1])
+	}
+}
+
+func TestRefinerPromptStatesTheQuestionLayout(t *testing.T) {
+	b, err := os.ReadFile("../../harness/prompts/refiner.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"its own numbered item", "in bold", "nested list item", "`Suggestion:`", "not wrap it in a code block", "after the `NEEDS_INPUT:` line", "without discrete options"} {
+		if !strings.Contains(string(b), want) {
+			t.Errorf("refiner prompt lacks %q", want)
+		}
+	}
+}
+
 func TestRefinerReportsAreCheckedAgainstTheTemplate(t *testing.T) {
 	noEdgeCases := strings.Replace(ticket("x"), "## Edge cases", "## Corner cases", 1)
 	tests := []struct {
