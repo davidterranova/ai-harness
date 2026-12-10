@@ -492,3 +492,25 @@ func TestRepositoryAgentSettingsApply(t *testing.T) {
 		t.Fatalf("agentFor = %+v, %v", got, err)
 	}
 }
+
+func TestTicketAgentsGetTheWholeSpecification(t *testing.T) {
+	// A refined ticket longer than the old 6000-byte cut, with its acceptance criteria at the end.
+	body := "## Summary\n" + strings.Repeat("→ requirement text. ", 700) + "\n## Acceptance criteria\n- **AC-63** the last one"
+	is := tracker.Issue{Number: 76, Title: "Long ticket", Body: body}
+	pr := tracker.PullRequest{Number: 9, Head: "ai/76", Base: "main"}
+	tests := []struct {
+		name string
+		task string
+	}{
+		{"implementer", WorkTask("o/r", is, nil, "ai/76", false, nil)},
+		{"reproducer", ReproduceTask("o/r", is, nil, "ai/76", false, nil)},
+		{"reviewer", ReviewTask("o/r", is, pr, "")},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if !strings.Contains(tt.task, body) {
+				t.Errorf("the task does not hold the whole ticket body (%d bytes)", len(body))
+			}
+		})
+	}
+}

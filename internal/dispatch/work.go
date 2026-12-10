@@ -642,7 +642,7 @@ func ticketTask(verb, repo string, is tracker.Issue, comments []tracker.Comment,
 	if resumed {
 		b.WriteString("The branch already holds earlier work on this issue: continue from it.\n\n")
 	}
-	fmt.Fprintf(&b, "## Issue #%d: %s\n\n%s\n", is.Number, is.Title, truncate(is.Body, 6000))
+	fmt.Fprintf(&b, "## Issue #%d: %s\n\n%s\n", is.Number, is.Title, truncate(is.Body, ticketBodyLimit))
 	b.WriteString(discussion(comments))
 	if answer != nil {
 		fmt.Fprintf(&b, "\n## Answer to your question, from @%s\n\n%s\n", answer.Author, answer.Body)

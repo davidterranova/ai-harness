@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 	"testing/fstest"
+	"unicode/utf8"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/tracker"
@@ -255,5 +256,32 @@ func TestAtMostMaxPerRun(t *testing.T) {
 	}
 	if n, _ := svc.HandleIssue(context.Background(), 7); n != 2 {
 		t.Fatalf("second run answered %d, want 2", n)
+	}
+}
+
+func TestTruncate(t *testing.T) {
+	tests := []struct {
+		name string
+		s    string
+		n    int
+		want string
+	}{
+		{"short", "abc", 5, "abc"},
+		{"exact", "abcde", 5, "abcde"},
+		{"ascii", "abcdef", 3, "abc …"},
+		{"on a rune boundary", "a→b", 4, "a→ …"},
+		{"inside a rune", "a→b", 2, "a …"},
+		{"inside the first rune", "→b", 1, " …"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := truncate(tt.s, tt.n)
+			if got != tt.want {
+				t.Errorf("truncate(%q, %d) = %q, want %q", tt.s, tt.n, got, tt.want)
+			}
+			if !utf8.ValidString(got) {
+				t.Errorf("truncate(%q, %d) = %q is not valid UTF-8", tt.s, tt.n, got)
+			}
+		})
 	}
 }
