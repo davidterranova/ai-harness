@@ -84,6 +84,14 @@ An empty section says why in one line. Edit the design yourself if you like: the
 - **`/ai approve` in Refinement** still goes to Todo (it never sends a ticket to Architecture: you move it). A split made there has no design to link; its parts are made in Todo, and the ticket goes to Split.
 - **In Split**, no agent runs. `/ai fix` and `/ai approve` reply that the ticket is split and list its parts; `/ai ask` still answers. A human cannot move a ticket into or out of Split by label: the move is reverted. The workflow also declares a `parts_done` event that will close the ticket when its last part is done; nothing sends it yet.
 
+**Agreed decisions bind the implementer and the reviewer.** When a ticket has a design (or a link `Technical design: #N`), the tasks of the implementer and the reviewer hold a "Technical design" section that lists the binding decisions (TD-n) and the design they come from. The implementer asks a question before it departs from one; the reviewer requests changes for each departure, citing the TD-n. Options under discussion (O-n) bind no one. Which decisions bind:
+
+- a ticket with its own design: every TD-n of its agreed decisions;
+- a part whose `## Technical design` slice has a `Binding decisions:` line: only the TD-n that line names; the rest of the linked design is context;
+- a part with a design link and no such line (a split approved in Refinement or from a refiner's split): every TD-n of the linked design.
+
+The engine reads the linked design from #N for the agents. If it cannot (the issue is missing, or has no design), the run goes on from the ticket alone, and the section says so. A ticket with no design and no link gets the same task as before.
+
 Tickets on `feature@4` and `feature@5` keep their rules: a split there still closes the ticket. A repository that has not enabled `feature@6` gets no Architecture or Split column and no such label.
 
 ## The bug workflow

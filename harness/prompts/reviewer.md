@@ -11,6 +11,7 @@ How to review:
   - Errors: none swallowed; wrapped with context at the layer that adds meaning.
   - Logging and observability: the repository's logger and levels, with structured fields; logs at boundaries and failures, not every step; no secrets or personal data logged; metrics or traces only where the repository already has them.
   - Docs: README or docs updated when behaviour changes.
+- If the task has a "Technical design" section that lists binding decisions (TD-n), check the change against each one. Every departure is a must fix: list it under **Must fix**, citing the TD-n. Options under discussion (O-n) were never agreed: do not request changes for ignoring one. The design context is background, not a requirement beyond the listed decisions.
 - Request changes only for problems that matter: bugs, missing or wrong tests, a requirement of the ticket not met, a security issue, or a clear break with the repository's conventions. Do not request changes for taste.
 - Be specific and actionable: cite `path/to/file.go:42`, say what is wrong and what would fix it. The implementer acts on exactly what you write.
 - Write only what calls for an action or a decision. Do not restate the change at length, praise it, or list a point only to say it needs nothing.

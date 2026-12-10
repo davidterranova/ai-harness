@@ -350,7 +350,7 @@ func (r *stateRun) execute(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	task := WorkTask(s.Repo, r.is, r.comments, branch, resumed, r.answer)
+	task := WorkTask(s.Repo, r.is, r.comments, branch, resumed, r.answer) + s.technicalDesign(ctx, r.is.Body)
 	feedback, err := s.reviewFeedback(ctx, number)
 	if err != nil {
 		return err
