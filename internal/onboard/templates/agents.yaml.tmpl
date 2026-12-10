@@ -14,8 +14,9 @@ on:
 jobs:
   dispatch:
     if: github.event_name == 'issues' || github.event.sender.login != vars.HARNESS_BOT_LOGIN
-    # Releases up to v0.8.1 are arm64-only; drop this pin once onboarded repos pin a multi-arch release.
-    runs-on: arm64
+    # Agent runs build and test code: they go to the amd64 runner (the ThinkCentre), several times
+    # faster than the Pi. The image is multi-arch since v0.9.0.
+    runs-on: amd64
     timeout-minutes: 55
     container:
       image: [[ .AgentImage ]]

@@ -109,9 +109,29 @@ func (r *Report) add(name, status, format string, args ...any) {
 	r.Steps = append(r.Steps, Step{Name: name, Status: status, Detail: fmt.Sprintf(format, args...)})
 }
 
+// MultiArchSince is the first release whose runner image is built for amd64 and arm64. The
+// templates send agent runs to the amd64 runner, which cannot run an older, arm64-only image.
+const MultiArchSince = "v0.9.0"
+
+// checkImageTag refuses a release older than MultiArchSince. Tags that are not a release
+// (main, dev-<branch>) pass: they are built for both architectures.
+func checkImageTag(tag string) error {
+	var major, minor, patch int
+	if n, _ := fmt.Sscanf(tag, "v%d.%d.%d", &major, &minor, &patch); n != 3 {
+		return nil
+	}
+	if major == 0 && minor < 9 {
+		return fmt.Errorf("image tag %s is built for arm64 only and the workflows run agents on amd64: use %s or later", tag, MultiArchSince)
+	}
+	return nil
+}
+
 // Run onboards the repository the forge points at.
 func Run(ctx context.Context, f Forge, cat workflow.Catalog, opt Options, operator string) (Report, error) {
 	var rep Report
+	if err := checkImageTag(opt.ImageTag); err != nil {
+		return rep, err
+	}
 	info, err := f.RepoInfo(ctx)
 	if err != nil {
 		return rep, fmt.Errorf("read the repository: %w", err)

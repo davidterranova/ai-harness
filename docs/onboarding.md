@@ -88,6 +88,8 @@ The repository runs the image tag pinned in its two workflow files. To upgrade:
 
 New workflow versions arrive with the image. To use one, raise `workflows.enabled` in `.ai-harness/project.yaml`. To add a workflow, such as `bug` (from `v0.7.0`), add it to `workflows.enabled` and add its issue template, `.gitea/ISSUE_TEMPLATE/bug.md`; the next reconcile creates its labels and board.
 
+Since `v0.9.0`, the runner image is built for amd64 and arm64, and the workflows `harness onboard` writes send agent runs to `runs-on: amd64` (the ThinkCentre) and board sync to `runs-on: ubuntu-latest` (either runner). Earlier releases are arm64-only: `harness onboard` refuses an `--image-tag` before `v0.9.0`, and a repository onboarded earlier has `runs-on: arm64` in both workflows. Keep those lines until it pins `v0.9.0`; then change them to match, or keep them to stay on the Pi.
+
 Since `v0.6.0`, `agents.yaml` passes the kill switch to the engine: a repository onboarded earlier needs the line `HARNESS_PAUSED: ${{ vars.HARNESS_PAUSED }}` under `env:` when it moves to `v0.6.0`, or `HARNESS_PAUSED` has no effect there.
 
 ## Offboarding
