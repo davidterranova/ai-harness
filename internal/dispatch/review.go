@@ -157,7 +157,7 @@ func (r *stateRun) review(ctx context.Context) error {
 	if _, err := s.States.Work.PrepareBranch(ctx, pr.Head, pr.Base); err != nil {
 		return err
 	}
-	res, err := s.Runner.Run(ctx, agentRequest(r, ReviewTask(s.Repo, r.is, pr, r.checkReport(ctx))))
+	res, err := s.Runner.Run(ctx, agentRequest(r, ReviewTask(s.Repo, r.is, pr, r.checkReport(ctx))+s.technicalDesign(ctx, r.is.Body)))
 	r.add(res)
 	if err != nil {
 		return err
