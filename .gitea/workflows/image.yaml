@@ -90,6 +90,48 @@ jobs:
             echo "pushed $IMAGE:$t and $IMAGE:$t-go (amd64, arm64)"
           done
           docker buildx imagetools inspect "$IMAGE:$sha"
+      - name: Remove the per-architecture tags
+        # The multi-arch tags only need the per-arch manifests by digest: imagetools create pushed
+        # them as untagged versions, and Gitea's cleanup keeps an untagged manifest while an index
+        # references it. So the :*-amd64 / :*-arm64 tags can go: this run's, and leftovers older
+        # than an hour (a failed run's). A newer one may belong to a run still publishing.
+        env:
+          TOKEN: ${{ secrets.PACKAGES_TOKEN }}
+          API: ${{ github.api_url }}
+        run: |
+          owner="${IMAGE#*/}"; owner="${owner%%/*}"; name="${IMAGE##*/}"
+          sha="sha-$(git rev-parse --short=12 HEAD)"
+          cutoff=$(date -u -d '1 hour ago' +%s)
+          found=$(mktemp); prune=$(mktemp)
+          page=1
+          while :; do
+            versions=$(curl -fsS -H "Authorization: token $TOKEN" \
+              "$API/packages/$owner?type=container&q=$name&limit=50&page=$page")
+            [ "$(printf '%s' "$versions" | jq length)" -eq 0 ] && break
+            printf '%s' "$versions" | jq -r --arg name "$name" \
+              '.[] | select(.name == $name and (.version | test("-(amd64|arm64)$"))) | "\(.version) \(.created_at)"' >> "$found"
+            page=$((page + 1))
+          done
+          while read -r v created; do
+            case "$v" in "$sha"-*) echo "$v"; continue ;; esac
+            if [ "$(date -u -d "$created" +%s)" -lt "$cutoff" ]; then echo "$v"; fi
+          done < "$found" | sort -u > "$prune"
+          while read -r v; do
+            curl -fsS -X DELETE -H "Authorization: token $TOKEN" "$API/packages/$owner/container/$name/$v"
+            echo "removed $IMAGE:$v"
+          done < "$prune"
+      - name: Check the multi-arch tags still resolve
+        # Every manifest an index lists must still be fetchable by digest after the prune.
+        run: |
+          check() {
+            for d in $(docker buildx imagetools inspect --raw "$IMAGE:$1" | jq -r '.manifests[].digest'); do
+              docker buildx imagetools inspect --raw "$IMAGE@$d" >/dev/null
+            done
+            echo "$IMAGE:$1 resolves ($(docker buildx imagetools inspect --raw "$IMAGE:$1" | jq -r '[.manifests[].platform | select(.os != "unknown") | .architecture] | join(", ")'))"
+          }
+          for t in $(sh image/tags.sh) main; do
+            check "$t"; check "$t-go"
+          done
       - name: Reconcile with the new image
         if: github.ref == 'refs/heads/main'
         env:
