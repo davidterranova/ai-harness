@@ -17,8 +17,8 @@ concurrency:
 
 jobs:
   board-sync:
-    # Releases up to v0.8.1 are arm64-only; drop this pin once onboarded repos pin a multi-arch release.
-    runs-on: arm64
+    # Light and frequent: either runner (the image is multi-arch since v0.9.0).
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     container:
       image: [[ .BaseImage ]]

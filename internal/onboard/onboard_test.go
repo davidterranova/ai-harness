@@ -98,7 +98,7 @@ func catalog(t *testing.T) workflow.Catalog {
 }
 
 func opts() Options {
-	return Options{Bot: "ai-bot", Workflows: []string{"feature"}, ImageTag: "v0.5.0", Toolchain: "go",
+	return Options{Bot: "ai-bot", Workflows: []string{"feature"}, ImageTag: "v0.9.0", Toolchain: "go",
 		Checks: []string{`test -z "$(gofmt -l .)"`, "go test -tags=unit ./..."}}
 }
 
@@ -137,8 +137,11 @@ func TestFirstOnboardingThenNothingToDo(t *testing.T) {
 			t.Errorf("missing %s", p)
 		}
 	}
-	if !strings.Contains(files[".gitea/workflows/agents.yaml"], Image+":v0.5.0-go") || !strings.Contains(files[".gitea/workflows/harness.yaml"], Image+":v0.5.0\n") {
-		t.Error("the agents use the Go variant and board sync the base image, both pinned to v0.5.0")
+	if !strings.Contains(files[".gitea/workflows/agents.yaml"], Image+":v0.9.0-go") || !strings.Contains(files[".gitea/workflows/harness.yaml"], Image+":v0.9.0\n") {
+		t.Error("the agents use the Go variant and board sync the base image, both pinned to v0.9.0")
+	}
+	if !strings.Contains(files[".gitea/workflows/agents.yaml"], "runs-on: amd64\n") || !strings.Contains(files[".gitea/workflows/harness.yaml"], "runs-on: ubuntu-latest\n") {
+		t.Error("agent runs go to the amd64 runner and board sync to either runner")
 	}
 	labels, _ := f.ListLabels(ctx)
 	boards, _ := f.ListBoards(ctx)
@@ -233,6 +236,25 @@ func TestUnknownWorkflowIsRejected(t *testing.T) {
 	o.Workflows = []string{"bug"}
 	if _, err := Run(context.Background(), newFake(true), catalog(t), o, "x"); err == nil || !strings.Contains(err.Error(), `"bug" is not in the catalog`) {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+// TestArm64OnlyReleasesAreRefused checks that a release before the multi-arch image is refused,
+// since the workflows send agent runs to the amd64 runner, and that other tags pass.
+func TestArm64OnlyReleasesAreRefused(t *testing.T) {
+	cases := map[string]bool{ // tag -> refused
+		"v0.5.0": true, "v0.8.1": true,
+		"v0.9.0": false, "v0.10.0": false, "v1.0.0": false, "main": false, "dev-feat-x": false,
+	}
+	for tag, refused := range cases {
+		t.Run(tag, func(t *testing.T) {
+			o := opts()
+			o.ImageTag = tag
+			_, err := Run(context.Background(), newFake(true), catalog(t), o, "x")
+			if refused != (err != nil && strings.Contains(err.Error(), "arm64 only")) {
+				t.Errorf("Run with image tag %s: err = %v, want refused = %v", tag, err, refused)
+			}
+		})
 	}
 }
 
