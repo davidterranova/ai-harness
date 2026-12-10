@@ -18,11 +18,21 @@ const MaxSubtickets = 8
 // Markers around the parts of a refined body the engine reads back: the author's original request,
 // and each proposed sub-ticket (which `/ai approve` creates).
 const (
-	originalBegin  = "<!-- ai-harness:original -->"
-	originalEnd    = "<!-- /ai-harness:original -->"
-	subticketBegin = "<!-- ai-harness:subticket -->"
+	originalBegin = "<!-- ai-harness:original -->"
+	originalEnd   = "<!-- /ai-harness:original -->"
+	// subticketBegin starts the start marker of a part, which records who wrote it (FR-30):
+	// `<!-- ai-harness:subticket by=architect -->`. A marker without `by=` is the refiner's.
+	subticketBegin = "<!-- ai-harness:subticket"
 	subticketEnd   = "<!-- /ai-harness:subticket -->"
 	originalOpen   = "<details><summary>Original request</summary>"
+	// subticketStart is the start marker the engine writes; its argument is the author of the part.
+	subticketStart = subticketBegin + " by=%s -->"
+)
+
+// The authors of a split (FR-30).
+const (
+	authorRefiner   = "refiner"
+	authorArchitect = "architect"
 )
 
 // templateSections are the headings every refined ticket and sub-ticket has, in this order.
@@ -44,10 +54,30 @@ var (
 	assumption    = regexp.MustCompile(`(?m)^\s*[-*]\s+\*\*A-\d+\*\*.*$`)
 )
 
-// subticket is one part of a proposed split.
+// subticket is one part of a proposed split. By is who wrote it: authorArchitect, or the refiner's
+// when empty.
 type subticket struct {
 	Title string
 	Body  string
+	By    string
+}
+
+// author is who wrote the part: the refiner unless the part says it is the architect's.
+func (st subticket) author() string {
+	if st.By == authorArchitect {
+		return authorArchitect
+	}
+	return authorRefiner
+}
+
+// byArchitect reports whether a split is the architect's: it holds a part the architect wrote.
+func byArchitect(parts []subticket) bool {
+	for _, st := range parts {
+		if st.author() == authorArchitect {
+			return true
+		}
+	}
+	return false
 }
 
 // refinement is a refiner's report.
@@ -150,13 +180,54 @@ func refinedBody(rf refinement, original string) string {
 	var b strings.Builder
 	b.WriteString(rf.Ticket + "\n")
 	if len(rf.Subtickets) > 0 {
-		b.WriteString("\n## Proposed split\n\nEach part becomes a ticket of its own on `/ai approve`, and this ticket is closed. Edit or delete a part before approving.\n")
-		for _, st := range rf.Subtickets {
-			fmt.Fprintf(&b, "\n%s\n<details><summary>%s</summary>\n\n%s\n\n</details>\n%s\n", subticketBegin, html.EscapeString(st.Title), st.Body, subticketEnd)
-		}
+		b.WriteString("\n" + renderSplit(rf.Subtickets))
 	}
 	fmt.Fprintf(&b, "\n%s\n%s\n\n%s\n\n</details>\n%s\n", originalBegin, originalOpen, original, originalEnd)
 	return b.String()
+}
+
+// renderSplit is the proposed-split section of a body: its heading and one block per part, each
+// marked with its author.
+func renderSplit(parts []subticket) string {
+	var b strings.Builder
+	b.WriteString(splitHeading + "\n\nEach part becomes a ticket of its own on `/ai approve`, and this ticket is closed. Edit or delete a part before approving.\n")
+	for _, st := range parts {
+		fmt.Fprintf(&b, "\n"+subticketStart+"\n<details><summary>%s</summary>\n\n%s\n\n</details>\n%s\n", st.author(), html.EscapeString(st.Title), st.Body, subticketEnd)
+	}
+	return b.String()
+}
+
+// findSplit locates the proposed-split section of a body: from its heading to the original request.
+func findSplit(body string) (start, end int, ok bool) {
+	end = len(body)
+	if i := strings.Index(body, originalBegin); i >= 0 {
+		end = i
+	}
+	i := strings.Index(body[:end], "\n"+splitHeading)
+	if i < 0 {
+		return 0, 0, false
+	}
+	return i + 1, end, true
+}
+
+// architectSplitSection returns the proposed-split section of a body, as it is written, when the
+// architect wrote it.
+func architectSplitSection(body string) (string, bool) {
+	start, end, ok := findSplit(body)
+	if !ok || !byArchitect(parseSplit(body[start:end])) {
+		return "", false
+	}
+	return body[start:end], true
+}
+
+// replaceSplit puts a split in a body in place of the one it has, or else before the original request.
+// The rest of the body is unchanged.
+func replaceSplit(body string, parts []subticket) string {
+	start, end, ok := findSplit(body)
+	if !ok {
+		start = end // no split yet: it goes where the original request begins
+	}
+	return strings.TrimRight(body[:start], "\n") + "\n\n" + renderSplit(parts) + "\n" + body[end:]
 }
 
 // refine runs an agent that rewrites the ticket in the refinement template. The agent only reads
@@ -179,7 +250,7 @@ func (r *stateRun) refine(ctx context.Context) error {
 			if !ok {
 				return []string{"Your last message has no `TICKET:` section, so it is not a report."}, nil, nil
 			}
-			if len(rf.Subtickets) > MaxSubtickets {
+			if _, kept := architectSplitSection(r.is.Body); !kept && len(rf.Subtickets) > MaxSubtickets {
 				return nil, nil, fmt.Errorf("the refinement proposes %d sub-tickets; at most %d are allowed", len(rf.Subtickets), MaxSubtickets)
 			}
 			return rf.problems(), func() error { return r.deliverRefinement(ctx, rf, original) }, nil
@@ -236,7 +307,17 @@ func (r *stateRun) runReport(ctx context.Context, task, what, retry string, chec
 // deliverRefinement writes the refined body and replaces the run's comment with a short report.
 func (r *stateRun) deliverRefinement(ctx context.Context, rf refinement, original string) error {
 	s, number := r.s, r.is.Number
+	// An architect split is kept as it is, and the refiner's parts are dropped (A-11).
+	kept, keepSplit := architectSplitSection(r.is.Body)
+	dropped := 0
+	if keepSplit {
+		dropped, rf.Subtickets = len(rf.Subtickets), nil
+	}
 	body := refinedBody(rf, original)
+	if keepSplit {
+		at := strings.Index(body, originalBegin)
+		body = body[:at] + kept + body[at:]
+	}
 	if start, end, ok := findDesign(r.is.Body); ok {
 		body = insertDesign(body, r.is.Body[start:end])
 	}
@@ -256,7 +337,12 @@ func (r *stateRun) deliverRefinement(ctx context.Context, rf refinement, origina
 			b.WriteString(strings.TrimSpace(a) + "\n")
 		}
 	}
-	if n := len(rf.Subtickets); n > 0 {
+	switch n := len(rf.Subtickets); {
+	case keepSplit && dropped > 0:
+		fmt.Fprintf(&b, "\n**Proposed split**: the architect wrote this ticket's split, so it is kept as it is, and what this refinement proposed (%d parts) was dropped. To change the split, send the ticket back to Architecture.\n", dropped)
+	case keepSplit:
+		b.WriteString("\n**Proposed split**: the architect wrote it, and it is kept as it is. Check the assumptions above for what this refinement may change in it.\n")
+	case n > 0:
 		fmt.Fprintf(&b, "\n**Proposed split** into %d tickets, created on approval:\n\n", n)
 		for _, st := range rf.Subtickets {
 			fmt.Fprintf(&b, "- %s\n", st.Title)
@@ -276,6 +362,9 @@ func RefineTask(repo string, is tracker.Issue, comments []tracker.Comment, base,
 	fmt.Fprintf(&b, "## Issue #%d: %s\n\n### Original request\n\n%s\n", is.Number, is.Title, orNone(truncate(original, 8000)))
 	if refined != "" {
 		fmt.Fprintf(&b, "\n### Current refined version\n\nThe ticket was refined before. Start from this version and change what the discussion asks for, such as a `/ai fix` instruction or an answer.\n\n%s\n", truncate(refined, 16000))
+	}
+	if _, ok := architectSplitSection(refined); ok {
+		b.WriteString("\nThe `## Proposed split` above was written by the architect (its blocks say `by=architect`). The engine keeps it as it is and drops any `SUBTICKET:` section you write. If your changes may affect it, add an assumption (A-n) that names the part and the change.\n")
 	}
 	b.WriteString(discussion(comments))
 	if answer != nil {

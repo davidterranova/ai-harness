@@ -24,7 +24,7 @@ func command(t *testing.T, mem *tracker.Memory, svc *Service, text string) strin
 func splitBody2() string {
 	return refinedBody(refinement{
 		Ticket:     ticket("parent"),
-		Subtickets: []subticket{{"Export <open> cards", ticket("part 1")}, {"Schedule the export", ticket("part 2")}},
+		Subtickets: []subticket{{Title: "Export <open> cards", Body: ticket("part 1")}, {Title: "Schedule the export", Body: ticket("part 2")}},
 	}, originalRequest)
 }
 

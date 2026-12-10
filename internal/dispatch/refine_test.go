@@ -339,7 +339,7 @@ func TestParseRefinement(t *testing.T) {
 			name:     "sub-tickets",
 			text:     "TICKET:\n## Summary\nP.\n\nSUBTICKET: One\n## Summary\n1.\nSUBTICKET:  Two \n## Summary\n2.",
 			wantOK:   true,
-			want:     refinement{Ticket: "## Summary\nP.", Subtickets: []subticket{{"One", "## Summary\n1."}, {"Two", "## Summary\n2."}}},
+			want:     refinement{Ticket: "## Summary\nP.", Subtickets: []subticket{{Title: "One", Body: "## Summary\n1."}, {Title: "Two", Body: "## Summary\n2."}}},
 			wantSubs: 2,
 		},
 		{

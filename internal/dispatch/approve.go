@@ -18,14 +18,17 @@ import (
 const splitFromMarker = "<!-- ai-harness:split-from #%d -->"
 
 // proposedPart reads one proposed sub-ticket of a refined body (see refinedBody).
-var proposedPart = regexp.MustCompile(`(?s)` + regexp.QuoteMeta(subticketBegin) + `\s*<details><summary>(.*?)</summary>(.*?)</details>\s*` + regexp.QuoteMeta(subticketEnd))
+// Its first group is the author of the part; a marker without `by=` leaves it empty (NFR-4).
+var proposedPart = regexp.MustCompile(`(?s)` + regexp.QuoteMeta(subticketBegin) + `(?: by=(\w+))? -->\s*<details><summary>(.*?)</summary>(.*?)</details>\s*` + regexp.QuoteMeta(subticketEnd))
 
 // parseSplit returns the sub-tickets proposed in a refined body, as a human may have edited them.
-// A part whose title or body was emptied is dropped.
+// A part whose title or body was emptied is dropped. A part is the refiner's unless it says it is
+// the architect's.
 func parseSplit(body string) []subticket {
 	var out []subticket
 	for _, m := range proposedPart.FindAllStringSubmatch(body, -1) {
-		st := subticket{Title: strings.TrimSpace(html.UnescapeString(m[1])), Body: strings.TrimSpace(m[2])}
+		st := subticket{Title: strings.TrimSpace(html.UnescapeString(m[2])), Body: strings.TrimSpace(m[3])}
+		st.By = subticket{By: m[1]}.author()
 		if st.Title != "" && st.Body != "" {
 			out = append(out, st)
 		}
@@ -116,11 +119,14 @@ func (s *Service) approve(ctx context.Context, number int64, cmd Command) error 
 	if _, designed := currentDesign(is.Body); planner.CanDesign && !designed {
 		return s.reply(ctx, number, cmd, "This ticket has no design yet, so there is nothing to approve: wait for the architect's report, or `/ai retry` if it failed.")
 	}
+	parts := parseSplit(is.Body)
+	if _, architects := architectSplitSection(is.Body); !planner.CanDesign && architects {
+		return s.reply(ctx, number, cmd, "The split of this ticket was written by the architect, from a design that this refinement may have made stale, so `/ai approve` creates nothing here. Move the ticket to **Architecture** and approve it there once the design and the split are right.")
+	}
 	next, ok := approvedState(w, state)
 	if !ok {
 		return s.reply(ctx, number, cmd, fmt.Sprintf("Workflow `%s` has no single state to move an approved ticket to from **%s**.", w.Ref(), state.Column))
 	}
-	parts := parseSplit(is.Body)
 	if len(parts) == 0 {
 		if err := s.setStatus(ctx, number, next.Label); err != nil {
 			return err
