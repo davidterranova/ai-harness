@@ -406,25 +406,8 @@ func TestRefinerReportIntegration(t *testing.T) {
 	if os.Getenv("HARNESS_CLAUDE_IT") != "1" {
 		t.Skip("set HARNESS_CLAUDE_IT=1 to run against the real claude CLI")
 	}
-	cfg, err := agent.Load(os.DirFS("../../harness"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	a, err := cfg.Agent("refiner")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if a.Model, err = cfg.ResolveModel("default"); err != nil {
-		t.Fatal(err)
-	}
-	a.MaxTurns = 25
 	is := tracker.Issue{Number: 1, Title: "`harness version --json`"}
-	task := RefineTask("homelab/ai-harness", is, nil, "main", "",
-		"`harness version` prints the engine version as text. Add a `--json` flag that prints it as a JSON object instead, for scripts.", nil)
-	res, err := (&agent.ClaudeCLI{}).Run(context.Background(), agent.Request{Agent: a, Task: task, Dir: "../.."})
-	if err != nil {
-		t.Fatalf("Run: %v", err)
-	}
+	res := runRealRefiner(t, RefineTask("homelab/ai-harness", is, nil, "main", "", versionJSONRequest, nil))
 	if q := needsInputLine.FindStringSubmatch(res.Text); q != nil {
 		t.Fatalf("the refiner asked instead of refining a clear ticket: %s", q[1])
 	}
@@ -437,3 +420,29 @@ func TestRefinerReportIntegration(t *testing.T) {
 	}
 	t.Logf("%d turns, $%.2f\n%s", res.Turns, res.CostUSD, refinedBody(rf, "original"))
 }
+
+// versionJSONRequest is the small ticket the real-CLI refiner tests refine.
+const versionJSONRequest = "`harness version` prints the engine version as text. Add a `--json` flag that prints it as a JSON object instead, for scripts."
+
+// runRealRefiner runs the real refiner on task, on the default model to keep the cost to cents.
+func runRealRefiner(t *testing.T, task string) agent.Result {
+	t.Helper()
+	cfg, err := agent.Load(os.DirFS("../../harness"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := cfg.Agent("refiner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.Model, err = cfg.ResolveModel("default"); err != nil {
+		t.Fatal(err)
+	}
+	a.MaxTurns = 25
+	res, err := (&agent.ClaudeCLI{}).Run(context.Background(), agent.Request{Agent: a, Task: task, Dir: "../.."})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	return res
+}
+
