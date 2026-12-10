@@ -14,6 +14,7 @@ var (
 	// bindingLine is the line of a part's design slice that names the decisions that bind it.
 	bindingLine = regexp.MustCompile(`(?m)^\s*Binding decisions:(.*)$`)
 	decisionID  = regexp.MustCompile(`TD-\d+`)
+	// decisionRow matches single-line items only: a decision edited onto several lines is cut to its first line.
 	decisionRow = regexp.MustCompile(`(?m)^\s*[-*]\s+\*\*(TD-\d+)\*\*.*$`)
 )
 
@@ -29,7 +30,11 @@ func (s *Service) technicalDesign(ctx context.Context, body string) string {
 	if m == nil {
 		return ""
 	}
-	n, _ := strconv.ParseInt(m[1], 10, 64)
+	n, err := strconv.ParseInt(m[1], 10, 64)
+	if err != nil {
+		s.Log.Warn("technical design not read: bad issue number", "link", m[1], "error", err)
+		return unreadDesign(m[1])
+	}
 	parent, err := s.T.GetIssue(ctx, n)
 	if err != nil {
 		s.Log.Warn("technical design not read", "issue", n, "error", err)
@@ -74,8 +79,8 @@ func sliceDecisions(all, names []string) []string {
 	return out
 }
 
-func unreadDesign(n int64) string {
-	return fmt.Sprintf("\n## Technical design\n\nThis ticket links to the technical design in #%d, but the engine could not read a design from it (the issue is missing, or has no design block). Work from the ticket alone.\n", n)
+func unreadDesign(n any) string {
+	return fmt.Sprintf("\n## Technical design\n\nThis ticket links to the technical design in #%v, but the engine could not read a design from it (the issue is missing, or has no design block). Work from the ticket alone.\n", n)
 }
 
 func designTask(note string, decisions []string, design string, own bool) string {
