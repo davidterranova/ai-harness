@@ -51,6 +51,10 @@ func EventActor(name string) string { return "event:" + name }
 // split state.
 const EventSplitApproved = "split_approved"
 
+// EventPartsDone is the event the engine raises when the last part of a split ticket is done: it
+// moves the ticket from its split state to the closed state.
+const EventPartsDone = "parts_done"
+
 // Allows reports whether the actor may move a ticket from one state to another. Staying in the
 // same state is always allowed.
 func (w Workflow) Allows(from, to, actor string) bool {

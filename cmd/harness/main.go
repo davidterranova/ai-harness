@@ -135,6 +135,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 		svc.Plans = agents.Plans
 	}
 	next := &dispatch.NextActions{Catalog: cat, Plans: svc.Plans, Log: log}
+	partsDone := dispatch.PartsDone{T: client, Catalog: cat, Next: next, Log: log}
 
 	switch cmd {
 	case "sync-labels":
@@ -170,6 +171,10 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 		if err != nil {
 			return err
 		}
+		// A closed part may be the last one of a split ticket.
+		if err := partsDone.AfterClose(ctx, *issue); err != nil {
+			return err
+		}
 		_, err = fmt.Fprintf(stdout, "#%d skipped=%t changes=[%s]\n", res.Number, res.Skipped, strings.Join(res.Changes, " "))
 		return err
 	case "reconcile":
@@ -190,6 +195,10 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 		}
 		if _, err := fmt.Fprintf(stdout, "failed %d run(s) that never reported\n", swept); err != nil {
 			return err
+		}
+		// Closes the split tickets whose last part closed while no run was looking.
+		if err := partsDone.CheckOpen(ctx); err != nil {
+			return fmt.Errorf("split tickets: %w", err)
 		}
 		if failed > 0 {
 			return fmt.Errorf("%d issue(s) failed to sync", failed)
