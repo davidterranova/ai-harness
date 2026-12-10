@@ -388,6 +388,7 @@ Scope, decisions, contract and iterations: [refinement.md](refinement.md). In sh
 - `feature@5` starts with a Refinement column (`status/refinement`). The read-only `refiner` agent asks its questions in one batch, then rewrites the issue body in a formal template, keeping the original request collapsed at the bottom.
 - `/ai fix` in Refinement reruns it with feedback. `/ai approve` moves the ticket to Todo; when the refiner proposed a split, it first creates the sub-tickets in Todo and closes the original as split.
 - A local Claude Code skill, `refine-ticket`, shares the refiner's rules and template, for interactive refinement.
+- `feature@6` adds an optional Architecture step, where the read-only `architect` agent designs the feature in rounds of options and agreed decisions, and a Split state that keeps a split ticket open until its parts are done: [architecture.md](architecture.md) (#76).
 
 **Done when:** every acceptance criterion of [refinement.md](refinement.md) is ticked with its evidence, or waived by David.
 

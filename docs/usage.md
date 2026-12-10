@@ -6,14 +6,14 @@ This is the guide to working with the ai-harness day to day: how a ticket moves,
 
 - **A ticket is a Gitea issue** in the repository it changes. Each repository has its own kanban board (Projects tab).
 - **Labels are the truth; the board follows.** A ticket's `status/*` label says where it is. Change the label and the card moves within about a minute. Drag a card instead, and it moves back at the next reconcile (every 15 minutes).
-- **States can start agents.** Entering Refinement starts the **refiner**, which turns a new ticket into a formal one. Entering In Progress starts the **implementer**, which opens a pull request. Entering In Review starts the **reviewer**, which reviews that pull request.
+- **States can start agents.** Entering Refinement starts the **refiner**, which turns a new ticket into a formal one. Entering Architecture (`feature@6`, optional) starts the **architect**, which designs the feature. Entering In Progress starts the **implementer**, which opens a pull request. Entering In Review starts the **reviewer**, which reviews that pull request.
 - **You talk to the harness in comments**: `/ai ask …`, `/ai fix …`, `/ai approve`, and plain replies when an agent asks you something. **It talks back the same way**: one comment per run, edited in place from "⏳ working" to a report.
 - **You decide.** Agents never merge or approve, and never touch CI workflow files. Only maintainers push to and merge into the default branch.
 - **Everything runs on the Gitea Actions runners**, in the runner image, with the bot account `ai-bot` and your Claude token.
 
 ## The feature workflow
 
-New tickets use `feature@5` (the **feature** issue template, or no template):
+New tickets use `feature@6` in this repository (the **feature** issue template, or no template). Its core is `feature@5`, shown here; [Architecture and Split](#architecture-and-split-feature6) adds an optional design step and a state for split tickets:
 
 ```
  Refinement ──/ai approve──▶ Todo ──you──▶ In Progress ──implementer opens PR──▶ In Review ──you merge──▶ Done
@@ -44,6 +44,47 @@ The implementer first decides whether it can do the ticket without guessing, and
 - **Out of scope**, and **Assumptions and open questions** (A-n, for you to confirm).
 
 A ticket too big for one pull request gets a **Proposed split**: one block per part, in the same template, created as tickets of their own when you approve.
+
+### Architecture and Split (`feature@6`)
+
+`feature@6` is `feature@5` with two more states: an optional design step, and a place for tickets that were split.
+
+```
+ Refinement ──/ai approve──▶ Todo            (as in feature@5)
+   │  ▲
+   │  └──────────────────────────────┐
+   └──you move it──▶ Architecture ──/ai approve──▶ Todo
+                        │  ▲              │
+                        │  └ /ai fix …    └── with a split: parts in Todo, this ticket ──▶ Split (open) ──you close it──▶ Done
+                        └── architect: options, then the agreed decisions
+```
+
+| Column | Label | What happens |
+|---|---|---|
+| Architecture | `status/architecture` | You move a **refined** ticket here, and the **architect** starts (read-only, like the refiner). It designs the feature as a whole, in rounds, and keeps the design in the description. A ticket that was never refined gets a comment saying it needs refinement first, and no agent runs. |
+| Split | `status/split` | No agent. A ticket whose split was approved waits here, **open**, until its parts are done; the parts link back to it for the design. Close it yourself when they are done: it moves to Done. |
+
+**The rounds.** With no decision yet, the architect proposes **options** (O-1, O-2, …) for the whole feature, with their trade-offs against the ticket's requirements and a recommendation. You choose in a comment, for example **`/ai fix O-2, but keep the CLI flat`**. The next round records your choice as a **decision** (TD-n), citing your comment and the requirements it serves, and details it. A decision is recorded only when a comment of yours chose it, never from the architect's own recommendation. The IDs of options and decisions that did not change stay the same. If your comment chooses an option that does not exist, or two that conflict, the architect asks (❓, `ai/needs-input`) instead of recording anything.
+
+**The design template.** The design sits in the description between `ai-harness:design` markers, after the refined ticket and before the proposed split and your original request, which stay as they are. It is a `## Technical design` heading with these sections, in this order; the engine checks each one (one more attempt if one is missing, then `ai/failed` and the description is left alone):
+
+- **Options under discussion** (O-n, trade-offs, recommendation);
+- **Agreed decisions** (TD-n, rationale, the FR and NFR served, the comment that agreed it);
+- **Architecture** (components, packages, data flow, interfaces);
+- **Data and migration**, and **Test strategy**;
+- **Coverage** (each FR and NFR → the TD-n that covers it, or "not covered yet");
+- **Risks and open questions**.
+
+An empty section says why in one line. Edit the design yourself if you like: the next round starts from what is there. Remove the markers and the next round designs from scratch. After each round, the architect's report lists the options still open and the requirements not covered yet.
+
+**In Architecture:**
+
+- **`/ai fix <what to change or which option>`** runs the architect again. Without text, it asks what to change; during `ai/working` it asks you to wait; under `ai/paused`, to remove the label. On a pull request, it points you to the ticket.
+- **`/ai approve`** with no split moves the ticket to Todo, even if options are still open. With a split, it creates each part in Todo as the description writes it, each followed by `Technical design: #<this ticket>`, then moves this ticket to Split. A ticket with no design yet is not approved.
+- **`/ai approve` in Refinement** still goes to Todo (it never sends a ticket to Architecture: you move it). A split made there has no design to link; its parts are made in Todo, and the ticket goes to Split.
+- **In Split**, no agent runs. `/ai fix` and `/ai approve` reply that the ticket is split and list its parts; `/ai ask` still answers. A human cannot move a ticket into or out of Split by label: the move is reverted. The workflow also declares a `parts_done` event that will close the ticket when its last part is done; nothing sends it yet.
+
+Tickets on `feature@4` and `feature@5` keep their rules: a split there still closes the ticket. A repository that has not enabled `feature@6` gets no Architecture or Split column and no such label.
 
 ## The bug workflow
 
@@ -117,8 +158,8 @@ Write them at the start of a comment, on an issue or a pull request. Only the re
 | Command | Where | What it does |
 |---|---|---|
 | `/ai ask <question>` | any issue or PR | The read-only **assistant** answers from the repository's code and history, citing `file:line`. |
-| `/ai fix <what to change>` | a ticket in review, or its PR; a ticket in Refinement | In review: sends the ticket back to the implementer, which reads your instructions with the review. In Refinement: the refiner refines the ticket again with your instructions. |
-| `/ai approve` | a ticket in Refinement | Approves the refined ticket: moves it to Todo, or, with a proposed split, creates the parts in Todo and closes it. |
+| `/ai fix <what to change>` | a ticket in review, or its PR; a ticket in Refinement or Architecture | In review: sends the ticket back to the implementer, which reads your instructions with the review. In Refinement: the refiner refines the ticket again with your instructions. In Architecture: the architect designs it again; name the option you choose, for example `/ai fix O-2`. In Split: only lists the parts. |
+| `/ai approve` | a ticket in Refinement or Architecture | Approves the refined (or designed) ticket: moves it to Todo, or, with a proposed split, creates the parts in Todo, then closes the ticket (`feature@4`, `feature@5`) or moves it to Split, open (`feature@6`). In Split: only lists the parts. |
 | `/ai retry` | a ticket, or its PR | Runs the agent of the ticket's current state again, after a failure or to start over. |
 | `/ai stop` | a ticket, or its PR | Pauses the ticket (`ai/paused`): no agent starts, and a running one stops before it pushes or posts. |
 | `/ai migrate <workflow>@<version>` | a ticket, or its PR | Moves the ticket to another workflow version, keeping its status. |
@@ -130,9 +171,9 @@ Each command gets exactly one reply, even when several runs start at once. A fai
 
 | Label | Meaning | Who sets it |
 |---|---|---|
-| `status/refinement`, `status/todo`, `status/in-progress`, `status/in-review`, `status/done`; `status/triage`, `status/reproduce`, `status/confirm` for bugs | Where the ticket is. Exclusive: setting one removes the other. | you (moves), the engine (agent moves, closing) |
+| `status/refinement`, `status/todo`, `status/in-progress`, `status/in-review`, `status/done`; `status/architecture`, `status/split` (`feature@6`); `status/triage`, `status/reproduce`, `status/confirm` for bugs | Where the ticket is. Exclusive: setting one removes the other. | you (moves), the engine (agent moves, closing, and the move to Split) |
 | `workflow/feature`, `workflow/bug` | "Use this workflow", as set by the issue template. | you or the template |
-| `workflow/feature@5` | The workflow **version** the ticket follows. Pinned when the ticket is first seen, and kept until `/ai migrate`. | the engine |
+| `workflow/feature@6` | The workflow **version** the ticket follows. Pinned when the ticket is first seen, and kept until `/ai migrate`. | the engine |
 | `ai/working` | An agent is running. | the engine |
 | `ai/needs-input` | An agent asked a question, or the review round cap was reached. Reply, or `/ai fix`. | the engine |
 | `ai/failed` | The last run failed; its comment says why and links the log. | the engine |
@@ -145,6 +186,7 @@ A published workflow version never changes; changes come as a new version. Ticke
 
 | Version | Before the work | In Progress | In Review |
 |---|---|---|---|
+| `feature@6` | refiner (Refinement), then `/ai approve`, or the architect (Architecture) first; a split ticket waits in Split | implementer, asking first | reviewer |
 | `feature@5` | refiner (Refinement), then `/ai approve` | implementer, asking first | reviewer |
 | `feature@4` | none: tickets start in Todo | implementer, asking first | reviewer |
 | `bug@1` | reproducer (Reproduce), then you confirm | implementer (Fix) | reviewer |

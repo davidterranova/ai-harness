@@ -15,7 +15,7 @@ import (
 )
 
 func states(ids ...string) []workflow.State {
-	cols := map[string]string{"refinement": "Refinement", "todo": "Todo", "in-progress": "In Progress", "in-review": "In Review", "done": "Done", "triage": "Triage"}
+	cols := map[string]string{"refinement": "Refinement", "architecture": "Architecture", "split": "Split", "todo": "Todo", "in-progress": "In Progress", "in-review": "In Review", "done": "Done", "triage": "Triage"}
 	out := make([]workflow.State, 0, len(ids))
 	for _, id := range ids {
 		out = append(out, workflow.State{ID: id, Label: "status/" + id, Column: cols[id]})
@@ -455,6 +455,117 @@ func TestSyncBoardsPutsTheNewestVersionsColumnsInItsOrder(t *testing.T) {
 	}
 	if specs := BoardSpecs(cat, v5); len(specs) != 1 || !reflect.DeepEqual(specs[0].Columns, want[:5]) {
 		t.Fatalf("specs = %+v", specs)
+	}
+}
+
+// architectureCatalog is feature@5 and feature@6 as far as the board needs them.
+func architectureCatalog(t *testing.T) workflow.Catalog {
+	t.Helper()
+	cat, err := workflow.NewCatalog(
+		workflow.Workflow{Name: "feature", Version: 5, Board: "Feature", ClosedState: "done", States: states("refinement", "todo", "in-progress", "in-review", "done")},
+		workflow.Workflow{
+			Name: "feature", Version: 6, Board: "Feature", ClosedState: "done", SplitState: "split",
+			States: states("refinement", "architecture", "todo", "in-progress", "in-review", "split", "done"),
+			Transitions: []workflow.Transition{
+				{From: "refinement", To: "todo", By: []string{"human"}},
+				{From: "refinement", To: "split", By: []string{"event:split_approved"}},
+				{From: "split", To: "done", By: []string{"event:parts_done"}},
+			},
+		},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cat
+}
+
+func TestTheArchitectureColumnAndLabelsComeWithFeature6(t *testing.T) {
+	ctx := context.Background()
+	cat := architectureCatalog(t)
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	tests := []struct {
+		name        string
+		version     int
+		wantColumns []string
+		wantLabels  bool
+	}{
+		{name: "feature@5 only: no Architecture, no Split", version: 5, wantColumns: []string{"Refinement", "Todo", "In Progress", "In Review", "Done"}},
+		{name: "feature@6: Architecture after Refinement, Split before Done", version: 6, wantColumns: []string{"Refinement", "Architecture", "Todo", "In Progress", "In Review", "Split", "Done"}, wantLabels: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			mem := tracker.NewMemory()
+			svc := New(mem, cat, project.Config{DefaultWorkflow: "feature", Enabled: map[string]int{"feature": tt.version}}, log)
+			if err := svc.SyncLabels(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if err := svc.SyncBoards(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if got := columnTitles(t, mem, "Feature"); !reflect.DeepEqual(got, tt.wantColumns) {
+				t.Errorf("columns = %v, want %v", got, tt.wantColumns)
+			}
+			labels, _ := mem.ListLabels(ctx)
+			has := map[string]bool{}
+			for _, l := range labels {
+				has[l.Name] = true
+			}
+			for _, name := range []string{"status/architecture", "status/split", "workflow/feature@6"} {
+				if has[name] != tt.wantLabels {
+					t.Errorf("label %s exists = %t, want %t", name, has[name], tt.wantLabels)
+				}
+			}
+		})
+	}
+}
+
+func TestAHumanCannotMoveATicketIntoOrOutOfSplit(t *testing.T) {
+	ctx := context.Background()
+	cat := architectureCatalog(t)
+	proj := project.Config{DefaultWorkflow: "feature", Enabled: map[string]int{"feature": 6}}
+	mem := tracker.NewMemory()
+	svc := func() *Service { return New(mem, cat, proj, slog.New(slog.NewTextHandler(io.Discard, nil))) }
+	if err := svc().SyncLabels(ctx); err != nil {
+		t.Fatal(err)
+	}
+	is := mem.AddIssue(1, true, "workflow/feature@6", "status/refinement")
+	if _, err := svc().SyncIssue(ctx, 1, "", true); err != nil {
+		t.Fatal(err)
+	}
+	setStatus := func(name string) {
+		labels, _ := mem.ListLabels(ctx)
+		for _, l := range labels {
+			if l.Name == name {
+				_ = mem.AddIssueLabels(ctx, 1, []int64{l.ID})
+			}
+		}
+	}
+
+	setStatus("status/split") // a human, by label: only the split_approved event may
+	if _, err := svc().SyncIssue(ctx, 1, workflow.ActorHuman, true); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := mem.GetIssue(ctx, 1); !got.HasLabel("status/refinement") || got.HasLabel("status/split") {
+		t.Fatalf("a human move into Split is reverted: %v", got.Labels)
+	}
+
+	setStatus("status/split") // the engine, after `/ai approve`: not checked
+	if _, err := svc().SyncIssue(ctx, 1, "", true); err != nil {
+		t.Fatal(err)
+	}
+	if _, c := mem.Card(is.ID); c != "Split" {
+		t.Fatalf("card in %s, want Split", c)
+	}
+
+	setStatus("status/todo") // a human, out of Split
+	if _, err := svc().SyncIssue(ctx, 1, workflow.ActorHuman, true); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := mem.GetIssue(ctx, 1); !got.HasLabel("status/split") || got.HasLabel("status/todo") {
+		t.Fatalf("a human move out of Split is reverted: %v", got.Labels)
+	}
+	if _, c := mem.Card(is.ID); c != "Split" {
+		t.Fatalf("card in %s, want Split", c)
 	}
 }
 

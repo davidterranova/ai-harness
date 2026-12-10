@@ -1,0 +1,302 @@
+package dispatch
+
+import (
+	"context"
+	"fmt"
+	"regexp"
+	"strings"
+
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/tracker"
+)
+
+// Markers around the design the architect keeps in the issue body. The engine writes the block after
+// the refined ticket and before the proposed split and the original request, and leaves the rest of
+// the body as it is.
+const (
+	designBegin = "<!-- ai-harness:design -->"
+	designEnd   = "<!-- /ai-harness:design -->"
+	// splitHeading starts the proposed split of a refined body (see refinedBody).
+	splitHeading = "## Proposed split"
+	// designLimit is how much of the current design the architect's task holds (A-5).
+	designLimit = 16000
+	// unrefinedMarker is on the bot's notice that a ticket entered Architecture before it was refined.
+	unrefinedMarker = "<!-- ai-harness:unrefined entry=%d -->"
+)
+
+// designSections are the headings every design has, in this order (A-3).
+var designSections = []string{
+	"## Technical design",
+	"### Options under discussion",
+	"### Agreed decisions",
+	"### Architecture",
+	"### Data and migration",
+	"### Test strategy",
+	"### Coverage",
+	"### Risks and open questions",
+}
+
+var (
+	designLine     = regexp.MustCompile(`^DESIGN:\s*(.*)$`)
+	optionLine     = regexp.MustCompile(`(?m)^\s*[-*]\s+\*\*O-\d+\*\*.*$`)
+	notCoveredLine = regexp.MustCompile(`(?mi)^\s*[-*]\s+.*not covered yet.*$`)
+	designHeading  = func() []*regexp.Regexp {
+		out := make([]*regexp.Regexp, len(designSections))
+		for i, h := range designSections {
+			out[i] = regexp.MustCompile(`(?m)^` + regexp.QuoteMeta(h) + `\s*$`)
+		}
+		return out
+	}()
+	// anyHeading ends a design section: the next heading of level 2 or 3.
+	anyHeading = regexp.MustCompile(`(?m)^#{2,3} `)
+)
+
+// designReport is an architect's report.
+type designReport struct {
+	Summary string
+	Design  string
+}
+
+// parseDesign reads an architect's report: a SUMMARY line, then a DESIGN: section running to the end.
+func parseDesign(text string) (designReport, bool) {
+	var out designReport
+	var design strings.Builder
+	found := false
+	for _, line := range strings.Split(unwrapFence(text), "\n") {
+		trimmed := strings.TrimRight(line, " \t\r")
+		switch {
+		case found:
+			design.WriteString(line + "\n")
+		case summaryLine.MatchString(trimmed):
+			out.Summary = strings.TrimSpace(summaryLine.FindStringSubmatch(trimmed)[1])
+		case designLine.MatchString(trimmed):
+			found = true
+			if rest := designLine.FindStringSubmatch(trimmed)[1]; rest != "" {
+				design.WriteString(rest + "\n")
+			}
+		}
+	}
+	out.Design = strings.TrimSpace(design.String())
+	return out, found && out.Design != ""
+}
+
+// problems lists what keeps a design from being delivered, as the agent should read it.
+func (d designReport) problems() []string {
+	var out []string
+	var miss []string
+	for i, re := range designHeading {
+		if !re.MatchString(d.Design) {
+			miss = append(miss, "`"+designSections[i]+"`")
+		}
+	}
+	if len(miss) > 0 {
+		out = append(out, fmt.Sprintf("The design lacks the sections %s.", strings.Join(miss, ", ")))
+	}
+	for _, m := range []string{designBegin, designEnd, originalBegin, originalEnd, subticketBegin, subticketEnd} {
+		if strings.Contains(d.Design, m) {
+			out = append(out, fmt.Sprintf("The design must not contain the engine marker `%s`.", m))
+		}
+	}
+	return out
+}
+
+// designSection returns the text of one section of a design, without its heading.
+func designSection(design, heading string) string {
+	re := regexp.MustCompile(`(?m)^` + regexp.QuoteMeta(heading) + `\s*$`)
+	loc := re.FindStringIndex(design)
+	if loc == nil {
+		return ""
+	}
+	rest := design[loc[1]:]
+	if next := anyHeading.FindStringIndex(rest); next != nil {
+		rest = rest[:next[0]]
+	}
+	return rest
+}
+
+// openOptions lists the options still under discussion: the O-n items of the design.
+func openOptions(design string) []string {
+	return trimmed(optionLine.FindAllString(designSection(design, "### Options under discussion"), -1))
+}
+
+// uncoveredRequirements lists the lines of the coverage section that say "not covered yet".
+func uncoveredRequirements(design string) []string {
+	return trimmed(notCoveredLine.FindAllString(designSection(design, "### Coverage"), -1))
+}
+
+func trimmed(lines []string) []string {
+	out := make([]string, len(lines))
+	for i, l := range lines {
+		out[i] = strings.TrimSpace(l)
+	}
+	return out
+}
+
+// findDesign locates the design block of a body, markers included, before the original request.
+func findDesign(body string) (start, end int, ok bool) {
+	limit := len(body)
+	if i := strings.Index(body, originalBegin); i >= 0 {
+		limit = i
+	}
+	start = strings.Index(body[:limit], designBegin)
+	if start < 0 {
+		return 0, 0, false
+	}
+	rel := strings.Index(body[start:limit], designEnd)
+	if rel < 0 {
+		return 0, 0, false
+	}
+	return start, start + rel + len(designEnd), true
+}
+
+// currentDesign is the design text of a body, without the markers; false when there is none.
+func currentDesign(body string) (string, bool) {
+	start, end, ok := findDesign(body)
+	if !ok {
+		return "", false
+	}
+	text := strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(body[start:end], designBegin), designEnd))
+	return text, text != ""
+}
+
+// renderDesign is the design block the engine writes for a design text.
+func renderDesign(text string) string { return designBegin + "\n" + text + "\n" + designEnd }
+
+// withoutDesign removes the design block from the refined part of a body.
+func withoutDesign(refined string) string {
+	start, end, ok := findDesign(refined)
+	if !ok {
+		return refined
+	}
+	return strings.TrimSpace(strings.TrimSpace(refined[:start]) + "\n\n" + strings.TrimSpace(refined[end:]))
+}
+
+// insertDesign puts a design block in a body: in place of the one it has, or else after the refined
+// ticket and before the proposed split and the original request. The rest of the body is unchanged.
+func insertDesign(body, block string) string {
+	if start, end, ok := findDesign(body); ok {
+		return body[:start] + block + body[end:]
+	}
+	at := len(body)
+	if i := strings.Index(body, originalBegin); i >= 0 {
+		at = i
+	}
+	if i := strings.Index(body[:at], "\n"+splitHeading); i >= 0 {
+		at = i + 1
+	}
+	before := body[:at]
+	switch {
+	case before == "" || strings.HasSuffix(before, "\n\n"):
+	case strings.HasSuffix(before, "\n"):
+		before += "\n"
+	default:
+		before += "\n\n"
+	}
+	return before + block + "\n\n" + body[at:]
+}
+
+// refinedTicket is the refined ticket of a body: without the design, the split and the original
+// request. It is empty for a body that was never refined.
+func refinedTicket(body string) string {
+	refined, _ := splitBody(body)
+	refined = withoutDesign(refined)
+	if i := strings.Index(refined, "\n"+splitHeading); i >= 0 {
+		refined = refined[:i]
+	}
+	return strings.TrimSpace(refined)
+}
+
+// needsRefinement reports whether the architect must not start: the ticket was never refined. It
+// posts the notice once per entry into the state, and touches no label: this is not a failed run.
+func (s *Service) needsRefinement(ctx context.Context, is tracker.Issue, entry int64, comments []tracker.Comment) (bool, error) {
+	if refinedTicket(is.Body) != "" {
+		return false, nil
+	}
+	marker := fmt.Sprintf(unrefinedMarker, entry)
+	for _, c := range comments {
+		if c.Author == s.Bot && strings.Contains(c.Body, marker) {
+			return true, nil // said so already
+		}
+	}
+	body := fmt.Sprintf("**ai-harness**: this ticket needs refinement first, so the architect did not start: its description is not a refined ticket (it has no original request block). Move it to **Refinement**, and once the refined ticket is right, send it back to **Architecture**.\n\n%s", marker)
+	if _, err := s.T.Comment(ctx, is.Number, body); err != nil {
+		return true, fmt.Errorf("comment on #%d: %w", is.Number, err)
+	}
+	s.Log.Info("design not started: the ticket is not refined", "issue", is.Number, "agent", "architect")
+	return true, nil
+}
+
+// design runs an agent that designs the refined ticket. The agent only reads the repository; the
+// engine writes the design into the issue body and keeps the ticket in its state, where a human sends
+// feedback (`/ai fix`, which carries the option they choose) or approves it (`/ai approve`).
+func (r *stateRun) design(ctx context.Context) error {
+	base, done, err := r.readOnlyCheckout(ctx)
+	if err != nil {
+		return err
+	}
+	defer done()
+	_, original := splitBody(r.is.Body)
+	current, _ := currentDesign(r.is.Body)
+	task := DesignTask(r.s.Repo, r.is, r.comments, base, refinedTicket(r.is.Body), current, original, r.answer)
+	return r.runReport(ctx, task, "design",
+		"Finish with the full report in the format of the task: a `SUMMARY:` line, then `DESIGN:` with every section of the template, from `## Technical design` to `### Risks and open questions`.",
+		func(text string) ([]string, func() error, error) {
+			rep, ok := parseDesign(text)
+			if !ok {
+				return []string{"Your last message has no `DESIGN:` section, so it is not a report."}, nil, nil
+			}
+			return rep.problems(), func() error { return r.deliverDesign(ctx, rep) }, nil
+		})
+}
+
+// deliverDesign writes the design into the body and replaces the run's comment with a report.
+func (r *stateRun) deliverDesign(ctx context.Context, rep designReport) error {
+	s, number := r.s, r.is.Number
+	if err := s.T.EditIssueBody(ctx, number, insertDesign(r.is.Body, renderDesign(rep.Design))); err != nil {
+		return fmt.Errorf("write the design in the description of #%d: %w", number, err)
+	}
+	s.setAgentLabel(ctx, number, "")
+	var b strings.Builder
+	fmt.Fprintf(&b, "📐 **The `%s` agent designed this ticket.**", r.agent.Name)
+	if rep.Summary != "" {
+		b.WriteString(" " + rep.Summary)
+	}
+	b.WriteString("\n\nThe description now holds the technical design, after the refined ticket.\n")
+	writeList(&b, "**Options still open**", "No option is left open.", openOptions(rep.Design))
+	writeList(&b, "**Not covered yet** (functional and non-functional requirements)", "Every requirement is covered by a decision.", uncoveredRequirements(rep.Design))
+	b.WriteString("\nNext: `/ai fix <choose an option, for example O-2, or say what to change>` for another round, edit the description yourself, or `/ai approve` when the design is right.\n")
+	fmt.Fprintf(&b, "\n%s\n\n%s", footer(r.agent, r.spent, s.RunURL), r.tag)
+	if err := s.T.EditComment(ctx, r.claim.ID, b.String()); err != nil {
+		return err
+	}
+	s.Log.Info("design delivered", "issue", number, "agent", r.agent.Name, "open_options", len(openOptions(rep.Design)))
+	return nil
+}
+
+func writeList(b *strings.Builder, title, none string, items []string) {
+	if len(items) == 0 {
+		fmt.Fprintf(b, "\n%s: %s\n", title, none)
+		return
+	}
+	fmt.Fprintf(b, "\n%s:\n\n", title)
+	for _, it := range items {
+		b.WriteString(it + "\n")
+	}
+}
+
+// DesignTask is the prompt of a design round: the refined ticket, the current design if there is
+// one, the original request, the discussion (feedback such as `/ai fix` comes through it) and the
+// answer to the agent's last question.
+func DesignTask(repo string, is tracker.Issue, comments []tracker.Comment, base, refined, design, original string, answer *tracker.Comment) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "Design issue #%d of the repository %s. The repository is checked out in the current directory, on its default branch `%s`, for reading only.\n\n", is.Number, repo, base)
+	fmt.Fprintf(&b, "## Issue #%d: %s\n\n### Refined ticket\n\n%s\n", is.Number, is.Title, orNone(truncate(refined, 16000)))
+	if design != "" {
+		fmt.Fprintf(&b, "\n### Current design\n\nThe ticket was designed before; a human may have edited it. Start from this design and change what the discussion asks for, such as a `/ai fix` instruction, a chosen option or an answer.\n\n%s\n", truncate(design, designLimit))
+	}
+	fmt.Fprintf(&b, "\n### Original request\n\n%s\n", orNone(truncate(original, 8000)))
+	b.WriteString(discussion(comments))
+	if answer != nil {
+		fmt.Fprintf(&b, "\n## Answer to your question, from @%s\n\n%s\n", answer.Author, answer.Body)
+	}
+	return b.String()
+}

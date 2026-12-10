@@ -120,6 +120,7 @@ type fileModel struct {
 	Version     int    `yaml:"version"`
 	Board       string `yaml:"board"`
 	ClosedState string `yaml:"closed_state"`
+	SplitState  string `yaml:"split_state"`
 	States      []struct {
 		ID      string    `yaml:"id"`
 		Label   string    `yaml:"label"`
@@ -179,7 +180,7 @@ func Decode(raw []byte) (Workflow, error) {
 	if err := dec.Decode(&m); err != nil {
 		return Workflow{}, fmt.Errorf("decode: %w", err)
 	}
-	w := Workflow{Name: m.Name, Version: m.Version, Board: m.Board, ClosedState: m.ClosedState}
+	w := Workflow{Name: m.Name, Version: m.Version, Board: m.Board, ClosedState: m.ClosedState, SplitState: m.SplitState}
 	for _, s := range m.States {
 		st := State{ID: s.ID, Label: s.Label, Column: s.Column}
 		if s.OnEnter != nil {

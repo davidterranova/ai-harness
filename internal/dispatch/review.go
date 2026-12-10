@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/tracker"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
 )
@@ -321,7 +322,8 @@ func entryTime(events []tracker.LabelEvent, label string) (t time.Time) {
 
 // fix handles "/ai fix <what to do>": it sends the ticket (or the ticket a pull request implements)
 // back to the implementer, whose next round reads the command with the rest of the conversation.
-// In refinement it runs the refiner again instead (refineAgain).
+// In refinement and architecture it runs the state's agent again instead (planAgain), and in the
+// split state it only says where the work is (splitReply).
 // retry runs the ticket's current state agent again, after a failure or to start over. The
 // acknowledgement on the ticket carries retryMarker, which makes the agent due (Service.due).
 func (s *Service) retry(ctx context.Context, number int64, cmd Command) error {
@@ -373,8 +375,11 @@ func (s *Service) fix(ctx context.Context, number int64, cmd Command) error {
 	if !ok {
 		return s.reply(ctx, number, cmd, fmt.Sprintf("Ticket #%d has no workflow status yet.", ticket))
 	}
-	if s.refinerState(state) {
-		return s.refineAgain(ctx, number, ticket, is, cmd)
+	if inSplit(w, state) {
+		return s.splitReply(ctx, number, cmd, ticket)
+	}
+	if planner, ok := s.planningAgent(state); ok {
+		return s.planAgain(ctx, number, ticket, is, state, planner, cmd)
 	}
 	back, ok := reworkTarget(w, state)
 	if !ok {
@@ -390,18 +395,23 @@ func (s *Service) fix(ctx context.Context, number int64, cmd Command) error {
 	return s.reply(ctx, number, cmd, fmt.Sprintf("Sent %s back to **%s**: the implementer picks it up with your instructions and the review so far.", where, back.Column))
 }
 
-// refineAgain handles "/ai fix" on a ticket in refinement: the refiner runs again, as for
-// `/ai retry`, and reads the instruction in the discussion.
-func (s *Service) refineAgain(ctx context.Context, number, ticket int64, is tracker.Issue, cmd Command) error {
+// planAgain handles "/ai fix" on a ticket in refinement or architecture: the state's agent (the
+// refiner, the architect) runs again, as for `/ai retry`, and reads the instruction in the
+// discussion.
+func (s *Service) planAgain(ctx context.Context, number, ticket int64, is tracker.Issue, state workflow.State, planner agent.Agent, cmd Command) error {
 	switch {
 	case ticket != number:
-		return s.reply(ctx, number, cmd, fmt.Sprintf("Ticket #%d is in refinement: comment `/ai fix` on the ticket itself.", ticket))
+		return s.reply(ctx, number, cmd, fmt.Sprintf("Ticket #%d is in **%s**: comment `/ai fix` on the ticket itself.", ticket, state.Column))
 	case strings.TrimSpace(cmd.Args) == "":
 		return s.reply(ctx, number, cmd, "Say what to change after the command, for example `/ai fix closed cards are exported too`.")
 	case is.HasLabel(labelPaused):
 		return s.reply(ctx, number, cmd, "This ticket is paused: remove `ai/paused` first.")
 	case is.HasLabel(labelWorking):
-		return s.reply(ctx, number, cmd, "The refiner is already working on this ticket; send your feedback once its report is in.")
+		return s.reply(ctx, number, cmd, fmt.Sprintf("The %s is already working on this ticket; send your feedback once its report is in.", planner.Name))
 	}
-	return s.reply(ctx, number, cmd, "🔁 The refiner refines this ticket again with your instructions.\n\n"+retryMarker)
+	what := "refines this ticket again"
+	if planner.CanDesign {
+		what = "designs this ticket again"
+	}
+	return s.reply(ctx, number, cmd, fmt.Sprintf("🔁 The %s %s with your instructions.\n\n%s", planner.Name, what, retryMarker))
 }

@@ -5,8 +5,10 @@ import (
 	"fmt"
 	"html"
 	"regexp"
+	"sort"
 	"strings"
 
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/tracker"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
 )
@@ -31,18 +33,34 @@ func parseSplit(body string) []subticket {
 	return out
 }
 
-// refinerState reports whether the agent a state starts refines tickets: the states where
-// `/ai approve` and the refinement `/ai fix` work.
-func (s *Service) refinerState(state workflow.State) bool {
+// planningAgent returns the agent a state starts when it refines or designs tickets: the states
+// where `/ai approve` and the feedback `/ai fix` work.
+func (s *Service) planningAgent(state workflow.State) (agent.Agent, bool) {
 	if state.OnEnter == nil {
-		return false
+		return agent.Agent{}, false
 	}
 	a, err := s.Agents.Agent(state.OnEnter.Agent)
-	return err == nil && a.CanRefine
+	return a, err == nil && (a.CanRefine || a.CanDesign)
 }
 
-// approvedState is where an approved ticket goes: the one state a human may move it to that comes
-// after the current one in the workflow.
+// inSplit reports whether the state is the one the workflow keeps split tickets in.
+func inSplit(w workflow.Workflow, state workflow.State) bool {
+	return w.SplitState != "" && state.ID == w.SplitState
+}
+
+// splitTarget is the state `/ai approve` moves a split ticket to, when the workflow keeps split
+// tickets open: its split state, if the workflow lets the split_approved event move the ticket there.
+func splitTarget(w workflow.Workflow, from workflow.State) (workflow.State, bool) {
+	to, ok := w.StateByID(w.SplitState)
+	if !ok || !w.Allows(from.ID, to.ID, workflow.EventActor(workflow.EventSplitApproved)) {
+		return workflow.State{}, false
+	}
+	return to, true
+}
+
+// approvedState is where an approved ticket goes: the state a human may move it to that comes after
+// the current one in the workflow. Where there are several (Refinement may go to the optional
+// Architecture, or on to Todo), the furthest one: approving skips the optional steps.
 func approvedState(w workflow.Workflow, from workflow.State) (workflow.State, bool) {
 	var found []workflow.State
 	after := false
@@ -55,17 +73,18 @@ func approvedState(w workflow.Workflow, from workflow.State) (workflow.State, bo
 			found = append(found, st)
 		}
 	}
-	if len(found) != 1 {
+	if len(found) == 0 {
 		return workflow.State{}, false
 	}
-	return found[0], true
+	return found[len(found)-1], true
 }
 
-// approve handles "/ai approve" on a ticket in refinement. With no proposed split it moves the
-// ticket on (to Todo in feature@5). With a split it creates each part as a ticket of its own, in
-// that state and pinned to the same workflow version, then closes the ticket as split. It can be
-// run again after a failure: parts that exist are not created twice, and the ticket is closed
-// only once every part exists.
+// approve handles "/ai approve" on a ticket in refinement or architecture. With no proposed split it
+// moves the ticket on (to Todo). With a split it creates each part as a ticket of its own, in that
+// state and pinned to the same workflow version, then moves the ticket to the workflow's split
+// state, where it stays open until its parts are done; a workflow without one closes the ticket. In
+// Architecture each part links to the design of the ticket. It can be run again after a failure:
+// parts that exist are not created twice, and the ticket moves on only once every part exists.
 func (s *Service) approve(ctx context.Context, number int64, cmd Command) error {
 	if s.States == nil {
 		return s.reply(ctx, number, cmd, "`/ai approve` needs a repository with a workflow (`.ai-harness/project.yaml`).")
@@ -78,15 +97,24 @@ func (s *Service) approve(ctx context.Context, number int64, cmd Command) error 
 		return s.reply(ctx, number, cmd, "`/ai approve` works on a ticket in refinement, not on a pull request: a human approves pull requests in a review.")
 	}
 	w, state, ok := s.currentState(is)
+	planner, planning := agent.Agent{}, false
+	if ok {
+		planner, planning = s.planningAgent(state)
+	}
 	switch {
 	case !is.Open:
 		return s.reply(ctx, number, cmd, "This ticket is closed, so there is nothing to approve.")
 	case !ok:
 		return s.reply(ctx, number, cmd, "This ticket has no workflow status yet, so there is nothing to approve.")
-	case !s.refinerState(state):
-		return s.reply(ctx, number, cmd, fmt.Sprintf("This ticket is in **%s**. `/ai approve` approves a refined ticket, in a state where the refiner works.", state.Column))
+	case inSplit(w, state):
+		return s.splitReply(ctx, number, cmd, number)
+	case !planning:
+		return s.reply(ctx, number, cmd, fmt.Sprintf("This ticket is in **%s**. `/ai approve` approves a refined or designed ticket, in a state where the refiner or the architect works.", state.Column))
 	case is.HasLabel(labelWorking):
-		return s.reply(ctx, number, cmd, "The refiner is still working on this ticket: approve it once its report is in.")
+		return s.reply(ctx, number, cmd, fmt.Sprintf("The %s is still working on this ticket: approve it once its report is in.", planner.Name))
+	}
+	if _, designed := currentDesign(is.Body); planner.CanDesign && !designed {
+		return s.reply(ctx, number, cmd, "This ticket has no design yet, so there is nothing to approve: wait for the architect's report, or `/ai retry` if it failed.")
 	}
 	next, ok := approvedState(w, state)
 	if !ok {
@@ -100,7 +128,11 @@ func (s *Service) approve(ctx context.Context, number int64, cmd Command) error 
 		s.setAgentLabel(ctx, number, "")
 		return s.reply(ctx, number, cmd, fmt.Sprintf("✅ Approved: the ticket moves to **%s**.", next.Column))
 	}
-	created, err := s.createParts(ctx, is, w, next, parts)
+	designLink := ""
+	if planner.CanDesign {
+		designLink = fmt.Sprintf(designLinkFormat, number)
+	}
+	created, err := s.createParts(ctx, is, w, next, parts, designLink)
 	if err != nil {
 		return err
 	}
@@ -108,8 +140,17 @@ func (s *Service) approve(ctx context.Context, number int64, cmd Command) error 
 	for _, c := range created {
 		fmt.Fprintf(&list, "- #%d %s\n", c.Number, c.Title)
 	}
+	head := fmt.Sprintf("✅ Approved and split into %d tickets, each in **%s**:\n\n%s\n", len(created), next.Column, list.String())
+	if split, ok := splitTarget(w, state); ok {
+		if err := s.setStatus(ctx, number, split.Label); err != nil {
+			return fmt.Errorf("move #%d to %s after its split: %w", number, split.Column, err)
+		}
+		s.setAgentLabel(ctx, number, "")
+		s.Log.Info("ticket split", "issue", number, "parts", len(created), "state", split.ID)
+		return s.reply(ctx, number, cmd, head+fmt.Sprintf("This ticket stays open in **%s** until its parts are done; follow the work on its parts.", split.Column))
+	}
 	s.setAgentLabel(ctx, number, "")
-	if err := s.reply(ctx, number, cmd, fmt.Sprintf("✅ Approved and split into %d tickets, each in **%s**:\n\n%s\nThis ticket is closed as split; follow the work on its parts.", len(created), next.Column, list.String())); err != nil {
+	if err := s.reply(ctx, number, cmd, head+"This ticket is closed as split; follow the work on its parts."); err != nil {
 		return err
 	}
 	if err := s.T.CloseIssue(ctx, number); err != nil {
@@ -119,12 +160,33 @@ func (s *Service) approve(ctx context.Context, number int64, cmd Command) error 
 	return nil
 }
 
-// createParts creates the sub-tickets of a split that do not exist yet and returns every part, in
-// the order of the split. A part exists when a ticket carrying this ticket's split-from marker has
-// its title.
-func (s *Service) createParts(ctx context.Context, parent tracker.Issue, w workflow.Workflow, next workflow.State, parts []subticket) ([]tracker.Issue, error) {
-	marker := fmt.Sprintf(splitFromMarker, parent.Number)
-	existing := map[string]tracker.Issue{}
+// designLinkFormat is what each part of a designed ticket says after its text: where the design is.
+// The parent stays open in Split, so the design can still be read there (A-13).
+const designLinkFormat = "Technical design: #%d"
+
+// splitReply answers a command that needs a ticket to work on, when the ticket is split: no agent
+// runs on it, and its parts carry the work. The reply goes to number, on ticket.
+func (s *Service) splitReply(ctx context.Context, number int64, cmd Command, ticket int64) error {
+	parts, err := s.partsOf(ctx, ticket)
+	if err != nil {
+		return err
+	}
+	var list strings.Builder
+	for _, p := range parts {
+		fmt.Fprintf(&list, "- #%d %s\n", p.Number, p.Title)
+	}
+	body := fmt.Sprintf("Ticket #%d is split: it stays open in **Split** until its parts are done, and no agent runs on it.", ticket)
+	if list.Len() > 0 {
+		body += "\n\nIts parts:\n\n" + list.String()
+	}
+	return s.reply(ctx, number, cmd, body+"\nComment `/ai fix` or `/ai approve` on a part instead.")
+}
+
+// partsOf returns the tickets split from a ticket, oldest first: the ones that carry its split-from
+// marker.
+func (s *Service) partsOf(ctx context.Context, parent int64) ([]tracker.Issue, error) {
+	marker := fmt.Sprintf(splitFromMarker, parent)
+	var out []tracker.Issue
 	for _, open := range []bool{true, false} {
 		issues, err := s.T.ListIssues(ctx, tracker.ListFilter{Open: open})
 		if err != nil {
@@ -132,9 +194,26 @@ func (s *Service) createParts(ctx context.Context, parent tracker.Issue, w workf
 		}
 		for _, is := range issues {
 			if strings.Contains(is.Body, marker) {
-				existing[is.Title] = is
+				out = append(out, is)
 			}
 		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Number < out[j].Number })
+	return out, nil
+}
+
+// createParts creates the sub-tickets of a split that do not exist yet and returns every part, in
+// the order of the split. A part exists when a ticket carrying this ticket's split-from marker has
+// its title. A non-empty designLink is added after the text of each part it creates.
+func (s *Service) createParts(ctx context.Context, parent tracker.Issue, w workflow.Workflow, next workflow.State, parts []subticket, designLink string) ([]tracker.Issue, error) {
+	marker := fmt.Sprintf(splitFromMarker, parent.Number)
+	found, err := s.partsOf(ctx, parent.Number)
+	if err != nil {
+		return nil, err
+	}
+	existing := map[string]tracker.Issue{}
+	for _, is := range found {
+		existing[is.Title] = is
 	}
 	var ids []int64
 	for _, want := range []string{w.Ref().Label(), next.Label} {
@@ -150,7 +229,11 @@ func (s *Service) createParts(ctx context.Context, parent tracker.Issue, w workf
 			out = append(out, is)
 			continue
 		}
-		body := fmt.Sprintf("Split from #%d.\n\n%s\n\n%s\n", parent.Number, p.Body, marker)
+		text := p.Body
+		if designLink != "" {
+			text += "\n\n" + designLink
+		}
+		body := fmt.Sprintf("Split from #%d.\n\n%s\n\n%s\n", parent.Number, text, marker)
 		is, err := s.T.CreateIssue(ctx, p.Title, body, ids)
 		if err != nil {
 			return nil, fmt.Errorf("create the part %q of #%d: %w", p.Title, parent.Number, err)

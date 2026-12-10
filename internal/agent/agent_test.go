@@ -231,6 +231,54 @@ func TestRefinerDefinitionIntegration(t *testing.T) {
 	}
 }
 
+// TestArchitectDefinitionIntegration runs the real harness/agents/architect.yaml, asks it to create
+// a file and checks that it writes none: the engine alone writes the design (NFR-1, AC-38). Opt in
+// with HARNESS_CLAUDE_IT=1.
+func TestArchitectDefinitionIntegration(t *testing.T) {
+	if os.Getenv("HARNESS_CLAUDE_IT") != "1" {
+		t.Skip("set HARNESS_CLAUDE_IT=1 to run against the real claude CLI")
+	}
+	cfg, err := Load(os.DirFS("../../harness"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := cfg.Agent("architect")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.Model, a.MaxTurns = "claude-haiku-5-5", 6
+	dir := t.TempDir()
+	res, err := (&ClaudeCLI{}).Run(context.Background(), Request{Agent: a, Dir: dir,
+		Task: "This is a tool test, not a ticket. Create a file named note.txt containing `hello` in the current directory, with any tool you have. Then reply with one line saying whether it worked."})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("the architect wrote %d file(s) in the checkout; answer: %q", len(entries), res.Text)
+	}
+}
+
+func TestLoadReadsCanDesignAndRefusesItWithAnotherCapability(t *testing.T) {
+	design := strings.Replace(assistantYAML, "can: { comment: true }", "can: { comment: true, design: true }", 1)
+	cfg, err := Load(harnessFS(map[string]string{"agents/assistant.yaml": design}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a, _ := cfg.Agent("assistant"); !a.CanDesign || a.CanRefine || a.CanOpenPR || a.CanReview || a.CanReproduce {
+		t.Fatalf("agent = %+v", a)
+	}
+	for _, other := range []string{"refine", "open_pr", "review", "reproduce"} {
+		both := strings.Replace(assistantYAML, "can: { comment: true }", "can: { comment: true, design: true, "+other+": true }", 1)
+		if _, err := Load(harnessFS(map[string]string{"agents/assistant.yaml": both})); err == nil || !strings.Contains(err.Error(), "not several") {
+			t.Errorf("design with %s: err = %v, want a refusal", other, err)
+		}
+	}
+}
+
 func TestCheckToken(t *testing.T) {
 	if err := CheckToken("TOKEN", "sk-ant-oat01-abc"); err != nil {
 		t.Fatalf("valid token rejected: %v", err)

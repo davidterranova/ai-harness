@@ -299,8 +299,8 @@ func checkAgentsExist(cat workflow.Catalog, agents agent.Config) error {
 				errs = append(errs, fmt.Errorf("workflow %s: %w", w.Ref(), err))
 				continue
 			}
-			if !a.CanOpenPR && !a.CanReview && !a.CanReproduce && !a.CanRefine {
-				errs = append(errs, fmt.Errorf("workflow %s: agent %s runs on a state but has none of can.open_pr, can.review, can.reproduce and can.refine", w.Ref(), name))
+			if !a.CanOpenPR && !a.CanReview && !a.CanReproduce && !a.CanRefine && !a.CanDesign {
+				errs = append(errs, fmt.Errorf("workflow %s: agent %s runs on a state but has none of can.open_pr, can.review, can.reproduce, can.refine and can.design", w.Ref(), name))
 			}
 		}
 		// A state's prompt and model overrides must resolve too, or the run fails when it starts.

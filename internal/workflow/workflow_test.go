@@ -85,6 +85,8 @@ func TestValidate(t *testing.T) {
 		"unknown transition target":   {func(w *Workflow) { w.Transitions[0].To = "nowhere" }, `to "nowhere" is not a state`},
 		"bad actor":                   {func(w *Workflow) { w.Transitions[0].By = []string{"robot"} }, `by "robot"`},
 		"no board":                    {func(w *Workflow) { w.Board = " " }, "board is required"},
+		"split state unknown":         {func(w *Workflow) { w.SplitState = "nowhere" }, `split_state "nowhere" is not a state`},
+		"split state is the closed":   {func(w *Workflow) { w.SplitState = "done" }, "split_state must not be the closed_state"},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -140,6 +142,50 @@ func TestCheckImmutable(t *testing.T) {
 	// Removing is not an error here: harness workflows --base checks that no ticket is pinned to it.
 	if removed, err := CheckImmutable(base, map[string][]byte{}); err != nil || len(removed) != 1 || removed[0] != "harness/workflows/feature/v1.yaml" {
 		t.Fatalf("a removed version must be reported, got %v, %v", removed, err)
+	}
+}
+
+func TestSplitStateAndItsEvents(t *testing.T) {
+	const src = `
+name: feature
+version: 6
+board: Feature
+closed_state: done
+split_state: split
+states:
+  - { id: refinement, label: status/refinement, column: Refinement }
+  - { id: todo, label: status/todo, column: Todo }
+  - { id: split, label: status/split, column: Split }
+  - { id: done, label: status/done, column: Done }
+transitions:
+  - { from: refinement, to: todo, by: human }
+  - { from: refinement, to: split, by: event:split_approved }
+  - { from: split, to: done, by: event:parts_done }
+`
+	w, err := Decode([]byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if w.SplitState != "split" {
+		t.Fatalf("SplitState = %q", w.SplitState)
+	}
+	tests := []struct {
+		from, to, actor string
+		want            bool
+	}{
+		{"refinement", "split", EventActor(EventSplitApproved), true},
+		{"refinement", "split", ActorHuman, false}, // a human moving it by label is reverted (EC-23)
+		{"split", "todo", ActorHuman, false},
+		{"split", "done", EventActor("parts_done"), true},
+		{"split", "done", ActorHuman, false}, // closing the ticket moves it to Done, which is not a label move
+	}
+	for _, tc := range tests {
+		if got := w.Allows(tc.from, tc.to, tc.actor); got != tc.want {
+			t.Errorf("Allows(%s, %s, %s) = %t", tc.from, tc.to, tc.actor, got)
+		}
 	}
 }
 

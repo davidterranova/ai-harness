@@ -163,18 +163,50 @@ func refinedBody(rf refinement, original string) string {
 // the repository; the engine replaces the issue body and keeps the ticket in its state, where a
 // human sends feedback (`/ai fix`) or approves it (`/ai approve`).
 func (r *stateRun) refine(ctx context.Context) error {
-	s := r.s
-	base, err := s.T.DefaultBranch(ctx)
+	base, done, err := r.readOnlyCheckout(ctx)
 	if err != nil {
 		return err
 	}
-	// Read-only, on a fresh default branch: an earlier run may have left another branch checked out.
-	if _, err := s.States.Work.PrepareBranch(ctx, base, base); err != nil {
-		return err
-	}
-	defer func() { _ = s.States.Work.Discard(ctx) }()
+	defer done()
 	refined, original := splitBody(r.is.Body)
-	task := RefineTask(s.Repo, r.is, r.comments, base, refined, original, r.answer)
+	// The design block is not the refiner's to rewrite: it is shown to neither the model nor the
+	// ticket template, and put back after the new ticket (FR-19).
+	task := RefineTask(r.s.Repo, r.is, r.comments, base, withoutDesign(refined), original, r.answer)
+	return r.runReport(ctx, task, "refinement",
+		"Finish with the full report in the format of the task: a `SUMMARY:` line, then `TICKET:` with every section of the template, then a `SUBTICKET: <title>` section per part if you propose a split.",
+		func(text string) ([]string, func() error, error) {
+			rf, ok := parseRefinement(text)
+			if !ok {
+				return []string{"Your last message has no `TICKET:` section, so it is not a report."}, nil, nil
+			}
+			if len(rf.Subtickets) > MaxSubtickets {
+				return nil, nil, fmt.Errorf("the refinement proposes %d sub-tickets; at most %d are allowed", len(rf.Subtickets), MaxSubtickets)
+			}
+			return rf.problems(), func() error { return r.deliverRefinement(ctx, rf, original) }, nil
+		})
+}
+
+// readOnlyCheckout prepares a fresh checkout of the default branch for an agent that only reads, and
+// returns that branch and the function that discards the checkout. An earlier run may have left
+// another branch checked out.
+func (r *stateRun) readOnlyCheckout(ctx context.Context) (base string, done func(), err error) {
+	s := r.s
+	base, err = s.T.DefaultBranch(ctx)
+	if err != nil {
+		return "", nil, err
+	}
+	if _, err := s.States.Work.PrepareBranch(ctx, base, base); err != nil {
+		return "", nil, err
+	}
+	return base, func() { _ = s.States.Work.Discard(ctx) }, nil
+}
+
+// runReport runs the agent on task until its reply is a report the engine can deliver, with one more
+// attempt (MaxAttempts) when it is not. A reply ending in NEEDS_INPUT: posts the questions instead.
+// check reads one reply: it returns the problems that keep it from being delivered, told to the
+// agent with retry, or else the function that delivers it. what names the report in the failure.
+func (r *stateRun) runReport(ctx context.Context, task, what, retry string, check func(text string) (problems []string, deliver func() error, err error)) error {
+	s := r.s
 	for attempt := 1; ; attempt++ {
 		res, err := s.Runner.Run(ctx, agentRequest(r, task))
 		r.add(res)
@@ -187,30 +219,28 @@ func (r *stateRun) refine(ctx context.Context) error {
 		if q := needsInputLine.FindStringSubmatch(res.Text); q != nil {
 			return r.ask(ctx, strings.TrimSpace(q[1]))
 		}
-		rf, ok := parseRefinement(res.Text)
-		if ok && len(rf.Subtickets) > MaxSubtickets {
-			return fmt.Errorf("the refinement proposes %d sub-tickets; at most %d are allowed", len(rf.Subtickets), MaxSubtickets)
-		}
-		var problems []string
-		if !ok {
-			problems = []string{"Your last message has no `TICKET:` section, so it is not a report."}
-		} else {
-			problems = rf.problems()
+		problems, deliver, err := check(res.Text)
+		if err != nil {
+			return err
 		}
 		if len(problems) == 0 {
-			return r.deliverRefinement(ctx, rf, original)
+			return deliver()
 		}
 		if attempt == MaxAttempts {
-			return errors.New("the agent gave no usable refinement: " + strings.Join(problems, " "))
+			return errors.New("the agent gave no usable " + what + ": " + strings.Join(problems, " "))
 		}
-		task = strings.Join(problems, "\n") + "\n\nFinish with the full report in the format of the task: a `SUMMARY:` line, then `TICKET:` with every section of the template, then a `SUBTICKET: <title>` section per part if you propose a split."
+		task = strings.Join(problems, "\n") + "\n\n" + retry
 	}
 }
 
 // deliverRefinement writes the refined body and replaces the run's comment with a short report.
 func (r *stateRun) deliverRefinement(ctx context.Context, rf refinement, original string) error {
 	s, number := r.s, r.is.Number
-	if err := s.T.EditIssueBody(ctx, number, refinedBody(rf, original)); err != nil {
+	body := refinedBody(rf, original)
+	if start, end, ok := findDesign(r.is.Body); ok {
+		body = insertDesign(body, r.is.Body[start:end])
+	}
+	if err := s.T.EditIssueBody(ctx, number, body); err != nil {
 		return fmt.Errorf("rewrite the description of #%d: %w", number, err)
 	}
 	s.setAgentLabel(ctx, number, "")

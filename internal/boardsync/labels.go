@@ -29,7 +29,8 @@ var agentLabels = []tracker.Label{
 }
 
 // LabelSpecs lists every label the harness manages in a repository: the status labels of every
-// version of every enabled workflow, the pinned and bare workflow labels, and the agent labels.
+// version up to the enabled one of every enabled workflow, the pinned and bare workflow labels, and
+// the agent labels. A version above the enabled one adds no label.
 func LabelSpecs(cat workflow.Catalog, proj project.Config) []tracker.Label {
 	var out []tracker.Label
 	seen := map[string]bool{}
@@ -45,6 +46,9 @@ func LabelSpecs(cat workflow.Catalog, proj project.Config) []tracker.Label {
 	for _, name := range proj.EnabledNames() {
 		add(tracker.Label{Name: workflow.BareLabel(name), Color: colorWorkflow, Description: "Workflow " + name + " (the harness pins the version)", Exclusive: true})
 		for _, w := range cat.Versions(name) {
+			if w.Version > proj.Enabled[name] {
+				continue // a newer version brings its labels once it is enabled (NFR-4)
+			}
 			add(tracker.Label{Name: w.Ref().Label(), Color: colorWorkflow, Description: "Workflow " + w.Ref().String(), Exclusive: true})
 			for _, s := range w.States {
 				if _, ok := uses[s.Label]; !ok {
