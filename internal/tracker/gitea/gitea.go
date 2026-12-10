@@ -66,9 +66,14 @@ func (e *APIError) Error() string {
 	return fmt.Sprintf("gitea: %s %s: HTTP %d: %s", e.Method, e.Path, e.Status, e.Message)
 }
 
-// Unwrap maps a 404 to tracker.ErrNotFound so callers never see HTTP details.
+// Unwrap maps a 404 to tracker.ErrNotFound, and a 412 on closing an issue (Gitea's "dependencies
+// left") to tracker.ErrBlocked, so callers never see HTTP details.
 func (e *APIError) Unwrap() error {
 	switch e.Status {
+	case http.StatusPreconditionFailed:
+		if e.Method == http.MethodPatch {
+			return tracker.ErrBlocked
+		}
 	case http.StatusNotFound:
 		return tracker.ErrNotFound
 	case http.StatusForbidden:
@@ -237,6 +242,34 @@ func (c *Client) EditIssueBody(ctx context.Context, number int64, body string) e
 
 func (c *Client) CloseIssue(ctx context.Context, number int64) error {
 	return c.do(ctx, http.MethodPatch, c.repoPath("/issues/%d", number), map[string]string{"state": "closed"}, nil)
+}
+
+// AddBlockedBy posts the dependency; Gitea answers 409 when it already exists, which is a success.
+func (c *Client) AddBlockedBy(ctx context.Context, number, blocker int64) error {
+	owner, name, _ := strings.Cut(c.repo, "/")
+	in := struct {
+		Index int64  `json:"index"`
+		Owner string `json:"owner"`
+		Repo  string `json:"repo"`
+	}{Index: blocker, Owner: owner, Repo: name}
+	err := c.do(ctx, http.MethodPost, c.repoPath("/issues/%d/dependencies", number), in, nil)
+	var api *APIError
+	if errors.As(err, &api) && api.Status == http.StatusConflict {
+		return nil
+	}
+	return err
+}
+
+func (c *Client) ListBlockedBy(ctx context.Context, number int64) ([]int64, error) {
+	raw, err := pages[apiIssue](ctx, c, c.repoPath("/issues/%d/dependencies", number), url.Values{})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]int64, 0, len(raw))
+	for _, i := range raw {
+		out = append(out, i.Number)
+	}
+	return out, nil
 }
 
 func (c *Client) AddIssueLabels(ctx context.Context, number int64, ids []int64) error {

@@ -14,6 +14,9 @@ var ErrNotFound = errors.New("not found")
 // ErrForbidden is returned when the harness account may not read or do something.
 var ErrForbidden = errors.New("forbidden")
 
+// ErrBlocked is returned when closing an issue that still has an open blocking issue.
+var ErrBlocked = errors.New("blocked by an open issue")
+
 // Issue is a ticket.
 type Issue struct {
 	// ID is the global id the board endpoints use; Number is the repository-local number.
@@ -149,8 +152,14 @@ type Tracker interface {
 	CreateIssue(ctx context.Context, title, body string, labelIDs []int64) (Issue, error)
 	// EditIssueBody replaces the description of an issue.
 	EditIssueBody(ctx context.Context, number int64, body string) error
-	// CloseIssue closes an issue. Closing a closed issue is not an error.
+	// CloseIssue closes an issue. Closing a closed issue is not an error. An issue with an open
+	// blocking issue is not closed: the error is ErrBlocked.
 	CloseIssue(ctx context.Context, number int64) error
+	// AddBlockedBy marks an issue as blocked by another issue of the same repository. Marking it
+	// blocked by an issue that already blocks it is not an error.
+	AddBlockedBy(ctx context.Context, number, blocker int64) error
+	// ListBlockedBy returns the numbers of the issues that block an issue, in the order they were added.
+	ListBlockedBy(ctx context.Context, number int64) ([]int64, error)
 	AddIssueLabels(ctx context.Context, number int64, labelIDs []int64) error
 	RemoveIssueLabel(ctx context.Context, number int64, labelID int64) error
 	Comment(ctx context.Context, number int64, body string) (Comment, error)
