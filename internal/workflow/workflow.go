@@ -47,6 +47,10 @@ func AgentActor(name string) string { return "agent:" + name }
 // EventActor is the actor name of an event, for example event:pr_merged.
 func EventActor(name string) string { return "event:" + name }
 
+// EventSplitApproved is the event `/ai approve` raises when it moves a ticket to its workflow's
+// split state.
+const EventSplitApproved = "split_approved"
+
 // Allows reports whether the actor may move a ticket from one state to another. Staying in the
 // same state is always allowed.
 func (w Workflow) Allows(from, to, actor string) bool {
@@ -90,6 +94,9 @@ type Workflow struct {
 	Version     int
 	Board       string
 	ClosedState string
+	// SplitState is where a ticket stays, open, once `/ai approve` has split it into parts; empty
+	// when the workflow closes a split ticket instead.
+	SplitState  string
 	States      []State
 	Transitions []Transition
 }
@@ -181,6 +188,12 @@ func (w Workflow) Validate() error {
 	}
 	if !ids[w.ClosedState] {
 		add("closed_state %q is not a state", w.ClosedState)
+	}
+	if w.SplitState != "" && !ids[w.SplitState] {
+		add("split_state %q is not a state", w.SplitState)
+	}
+	if w.SplitState != "" && w.SplitState == w.ClosedState {
+		add("split_state must not be the closed_state")
 	}
 	for i, t := range w.Transitions {
 		if !ids[t.From] {

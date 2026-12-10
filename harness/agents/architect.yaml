@@ -1,0 +1,32 @@
+# Designs a refined feature ticket when it enters Architecture (feature@6): options for the whole
+# feature with their trade-offs, then the decisions a human agreed, detailed in the design template
+# (prompts/architect.md). Read-only, with the refiner's tools and denials: it reads the checkout of
+# the default branch and the git history. The engine writes the design into the issue body between
+# its markers and posts the report (can.design).
+# It uses the strong model: its output is short and everything after it depends on it (A-4).
+name: architect
+description: Designs a refined ticket as a whole (options, agreed decisions, architecture, test strategy); the engine writes the issue
+prompt: prompts/architect.md
+model: strong
+max_turns: 40
+timeout: 20m
+tools:
+  allow:
+    - Read
+    - Grep
+    - Glob
+    - "Bash(git log:*)"
+    - "Bash(git show:*)"
+    - "Bash(git diff:*)"
+    - "Bash(git ls-files:*)"
+    - "Bash(ls:*)"
+  deny:
+    - "Read(//proc/**)"   # the process environment holds the Claude token
+    - Edit
+    - Write
+    - NotebookEdit
+    - WebFetch
+    - WebSearch
+can:
+  comment: true
+  design: true

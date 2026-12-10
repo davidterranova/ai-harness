@@ -1,0 +1,36 @@
+# Feature workflow, version 6: version 5, with an optional Architecture step and a Split state.
+# A human sends a refined ticket to Architecture (by moving it; `/ai approve` in Refinement still
+# goes to Todo), where the architect designs the feature as a whole, in rounds of options and agreed
+# decisions, and keeps the design in the issue body. `/ai fix <feedback>` runs the architect again;
+# `/ai approve` moves the ticket to Todo, or creates the parts of a split in Todo, each linking to
+# the design. A split ticket is not closed: it waits in Split until its parts are done (a human
+# closes it; `parts_done` is declared here and sent by a later increment). The rest is version 5.
+# Plan: docs/plans/architecture.md.
+name: feature
+version: 6
+board: Feature
+closed_state: done
+split_state: split
+states:
+  - { id: refinement,  label: status/refinement,  column: Refinement,  on_enter: refiner }
+  - { id: architecture, label: status/architecture, column: Architecture, on_enter: architect }
+  - { id: todo,        label: status/todo,        column: Todo }
+  - { id: in-progress, label: status/in-progress, column: In Progress, on_enter: { agent: implementer, prompt: prompts/implementer-ask-first.md } }
+  - { id: in-review,   label: status/in-review,   column: In Review,   on_enter: reviewer }
+  - { id: split,       label: status/split,       column: Split }
+  - { id: done,        label: status/done,        column: Done }
+transitions:
+  - { from: refinement,   to: todo,         by: human }   # `/ai approve`, or by hand
+  - { from: refinement,   to: architecture, by: human }   # design it first
+  - { from: architecture, to: todo,         by: human }   # `/ai approve`, or by hand
+  - { from: architecture, to: refinement,   by: human }   # refine it again
+  - { from: todo,         to: refinement,   by: human }   # refine it (again)
+  - { from: todo,         to: architecture, by: human }   # design it (again)
+  - { from: todo,         to: in-progress,  by: human }
+  - { from: in-progress,  to: todo,         by: human }
+  - { from: in-progress,  to: in-review,    by: [agent:implementer, human] }
+  - { from: in-review,    to: in-progress,  by: [agent:reviewer, human] }
+  - { from: in-review,    to: done,         by: [human, event:pr_merged] }
+  - { from: refinement,   to: split,        by: event:split_approved }   # `/ai approve` with a split
+  - { from: architecture, to: split,        by: event:split_approved }   # `/ai approve` with a split
+  - { from: split,        to: done,         by: event:parts_done }       # declared; emitted by a later increment

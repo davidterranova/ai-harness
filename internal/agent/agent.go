@@ -58,6 +58,9 @@ type Agent struct {
 	// CanRefine: the agent rewrites the ticket in the refinement template, read-only; the engine
 	// replaces the issue body, keeping the author's original request.
 	CanRefine bool
+	// CanDesign: the agent designs a refined ticket, read-only; the engine writes the design into the
+	// issue body between the design markers.
+	CanDesign bool
 }
 
 // Config is the loaded harness/ directory: Claude settings and every agent.
@@ -141,6 +144,7 @@ type agentFile struct {
 		Review    bool `yaml:"review"`
 		Reproduce bool `yaml:"reproduce"`
 		Refine    bool `yaml:"refine"`
+		Design    bool `yaml:"design"`
 	} `yaml:"can"`
 }
 
@@ -245,9 +249,10 @@ func loadAgent(fsys fs.FS, file string, claude Claude) (Agent, error) {
 		Model: claude.Model, MaxTurns: claude.MaxTurns, Timeout: claude.Timeout,
 		Allow: af.Tools.Allow, Deny: af.Tools.Deny, CanComment: af.Can.Comment,
 		CanOpenPR: af.Can.OpenPR, CanReview: af.Can.Review, CanReproduce: af.Can.Reproduce, CanRefine: af.Can.Refine,
+		CanDesign: af.Can.Design,
 	}
-	if n := countTrue(a.CanOpenPR, a.CanReview, a.CanReproduce, a.CanRefine); n > 1 {
-		return Agent{}, errors.New("can: an agent does one of open_pr, review, reproduce and refine, not several")
+	if n := countTrue(a.CanOpenPR, a.CanReview, a.CanReproduce, a.CanRefine, a.CanDesign); n > 1 {
+		return Agent{}, errors.New("can: an agent does one of open_pr, review, reproduce, refine and design, not several")
 	}
 	if af.Model != "" {
 		if a.Model, err = resolveModel(af.Model, claude.Models); err != nil {
