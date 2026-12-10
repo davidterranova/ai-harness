@@ -180,7 +180,7 @@ Iterations 3 and 5 can run in parallel once 2 is merged.
 | 3 | `/ai approve`, `/ai fix` in Refinement | `feat/refinement-3-approve` | done | #66 |
 | 4 | `feature@5` | `feat/refinement-4-feature-v5`, `docs/refinement-4-live` | done | #68 |
 | 5 | Local skill | `feat/refinement-5-skill` | done | #67 |
-| 6 | Dogfood and release | | in progress: real tickets through Refinement | |
+| 6 | Dogfood and release | | in progress: real tickets through Refinement (#69 done, #72 in Refinement); friction #73 | |
 
 ## Branch rules
 

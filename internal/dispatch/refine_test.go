@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -406,6 +407,27 @@ func TestRefinerReportIntegration(t *testing.T) {
 	if os.Getenv("HARNESS_CLAUDE_IT") != "1" {
 		t.Skip("set HARNESS_CLAUDE_IT=1 to run against the real claude CLI")
 	}
+	is := tracker.Issue{Number: 1, Title: "`harness version --json`"}
+	res := runRealRefiner(t, RefineTask("homelab/ai-harness", is, nil, "main", "", versionJSONRequest, nil))
+	if q := needsInputLine.FindStringSubmatch(res.Text); q != nil {
+		t.Fatalf("the refiner asked instead of refining a clear ticket: %s", q[1])
+	}
+	rf, ok := parseRefinement(res.Text)
+	if !ok {
+		t.Fatalf("no TICKET section in the report:\n%s", res.Text)
+	}
+	if p := rf.problems(); len(p) > 0 {
+		t.Fatalf("report problems %v:\n%s", p, res.Text)
+	}
+	t.Logf("%d turns, $%.2f\n%s", res.Turns, res.CostUSD, refinedBody(rf, "original"))
+}
+
+// versionJSONRequest is the small ticket the real-CLI refiner tests refine.
+const versionJSONRequest = "`harness version` prints the engine version as text. Add a `--json` flag that prints it as a JSON object instead, for scripts."
+
+// runRealRefiner runs the real refiner on task, on the default model to keep the cost to cents.
+func runRealRefiner(t *testing.T, task string) agent.Result {
+	t.Helper()
 	cfg, err := agent.Load(os.DirFS("../../harness"))
 	if err != nil {
 		t.Fatal(err)
@@ -418,22 +440,41 @@ func TestRefinerReportIntegration(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.MaxTurns = 25
-	is := tracker.Issue{Number: 1, Title: "`harness version --json`"}
-	task := RefineTask("homelab/ai-harness", is, nil, "main", "",
-		"`harness version` prints the engine version as text. Add a `--json` flag that prints it as a JSON object instead, for scripts.", nil)
 	res, err := (&agent.ClaudeCLI{}).Run(context.Background(), agent.Request{Agent: a, Task: task, Dir: "../.."})
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
+	return res
+}
+
+// TestRefinerUnclearAnswerIntegration answers one of the refiner's questions with a question back
+// (#73). The refiner must not take it silently as a decision: it asks again, or it writes how it
+// read the answer as an assumption that names the question. Opt in with HARNESS_CLAUDE_IT=1.
+func TestRefinerUnclearAnswerIntegration(t *testing.T) {
+	if os.Getenv("HARNESS_CLAUDE_IT") != "1" {
+		t.Skip("set HARNESS_CLAUDE_IT=1 to run against the real claude CLI")
+	}
+	question := tracker.Comment{ID: 2, Author: "ai-bot", Body: "❓ **The `refiner` agent needs an answer before it can continue.**\n\n" +
+		"1. **Unknown flags and extra arguments.** `harness version` ignores them today.\n" +
+		"   - (a) Reject them with an error: with `--json` the output becomes a contract for scripts.\n" +
+		"   - (b) Keep ignoring them.\n\n   I would pick (a).\n" +
+		"2. **Fields.**\n   - (a) `{\"version\": \"v0.8.1\"}` only.\n   - (b) Also the commit and the build date.\n\n   I would pick (a).\n\n" +
+		questionMarker}
+	answer := tracker.Comment{ID: 3, Author: "dev", Body: "1. Wouldn't rejecting them break scripts that already call `harness version` with extra arguments?\n2. (a)"}
+	is := tracker.Issue{Number: 1, Title: "`harness version --json`"}
+	res := runRealRefiner(t, RefineTask("homelab/ai-harness", is, []tracker.Comment{question, answer}, "main", "", versionJSONRequest, &answer))
+
 	if q := needsInputLine.FindStringSubmatch(res.Text); q != nil {
-		t.Fatalf("the refiner asked instead of refining a clear ticket: %s", q[1])
+		t.Logf("asked again, %d turns, $%.2f: %s", res.Turns, res.CostUSD, q[1])
+		return
 	}
 	rf, ok := parseRefinement(res.Text)
 	if !ok {
-		t.Fatalf("no TICKET section in the report:\n%s", res.Text)
+		t.Fatalf("neither a question nor a TICKET:\n%s", res.Text)
 	}
-	if p := rf.problems(); len(p) > 0 {
-		t.Fatalf("report problems %v:\n%s", p, res.Text)
+	_, assumptions, _ := strings.Cut(rf.Ticket, "## Assumptions and open questions")
+	if !regexp.MustCompile(`(?i)\b(question|answer) 1\b`).MatchString(assumptions) {
+		t.Fatalf("the reading of answer 1 is not an assumption naming question 1:\n%s", assumptions)
 	}
-	t.Logf("%d turns, $%.2f\n%s", res.Turns, res.CostUSD, refinedBody(rf, "original"))
+	t.Logf("%d turns, $%.2f\n%s", res.Turns, res.CostUSD, assumptions)
 }

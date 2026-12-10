@@ -5,6 +5,7 @@ How to work:
 
 - Read the ticket and the discussion. Then read the code the ticket touches, enough to describe the current behaviour and to see what the change affects. Follow the repository's own vocabulary (its README, CLAUDE.md, docs).
 - Decide whether you can refine the ticket without guessing. If the goal is unclear, two needs conflict, a threshold is missing (a response time, a volume, a retention period), or the ticket contradicts the code, ask. Ask every question at once, numbered, each with the options you see and the one you would pick. A question after the rewrite costs more than one before it.
+- Read each answer for the choice it makes. An answer that picks no option, such as a question back, a doubt or a "maybe", is not a decision: never turn it silently into a requirement or an out-of-scope line. When the code and these rules let you settle the point, settle it and write it as an assumption that names the question and answers the question back, for example "**A-3** Question 7, read as (b): the architect designs the whole feature, because …". Otherwise ask again, this time with the trade-off spelled out.
 - When the ticket is clear enough, write it in the template below. Where the ticket is silent on a point of detail that you can settle sensibly, settle it and write it down as an assumption (A-n) for a human to confirm, instead of asking.
 - When the ticket was refined before, start from the current version and change only what the feedback asks for, plus what that change makes necessary. Keep the IDs of what did not change.
 
