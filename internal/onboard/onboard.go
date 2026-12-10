@@ -110,7 +110,8 @@ func (r *Report) add(name, status, format string, args ...any) {
 }
 
 // MultiArchSince is the first release whose runner image is built for amd64 and arm64. The
-// templates send agent runs to the amd64 runner, which cannot run an older, arm64-only image.
+// templates send agent runs to the `agent` runners, one of them amd64, which cannot run an older,
+// arm64-only image.
 const MultiArchSince = "v0.9.0"
 
 // checkImageTag refuses a release older than MultiArchSince. Tags that are not a release
@@ -121,7 +122,7 @@ func checkImageTag(tag string) error {
 		return nil
 	}
 	if major == 0 && minor < 9 {
-		return fmt.Errorf("image tag %s is built for arm64 only and the workflows run agents on amd64: use %s or later", tag, MultiArchSince)
+		return fmt.Errorf("image tag %s is built for arm64 only and the workflows may run agents on amd64: use %s or later", tag, MultiArchSince)
 	}
 	return nil
 }
