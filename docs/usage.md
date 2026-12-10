@@ -5,9 +5,9 @@ This is the guide to working with the ai-harness day to day: how a ticket moves,
 ## The idea in one minute
 
 - **A ticket is a Gitea issue** in the repository it changes. Each repository has its own kanban board (Projects tab).
-- **Labels are the truth; the board follows.** A ticket's `status/*` label says where it is. Change the label and the card moves within about a minute. Drag a card instead, and it moves back at the next reconcile (every 15 minutes).
+- **Commands move tickets; the board follows.** A ticket's `status/*` label says where it is. You move it by commenting a command (`/ai start`, `/ai design`, `/ai refine`, `/ai reproduce`, `/ai approve`, `/ai back`; see [Comment commands](#comment-commands)), and the card follows within about a minute. The harness keeps the label and the card in step.
 - **States can start agents.** Entering Refinement starts the **refiner**, which turns a new ticket into a formal one. Entering Architecture (`feature@6`, optional) starts the **architect**, which designs the feature. Entering In Progress starts the **implementer**, which opens a pull request. Entering In Review starts the **reviewer**, which reviews that pull request.
-- **You talk to the harness in comments**: `/ai ask …`, `/ai fix …`, `/ai approve`, and plain replies when an agent asks you something. **It talks back the same way**: one comment per run, edited in place from "⏳ working" to a report.
+- **You talk to the harness in comments**: `/ai ask …`, `/ai fix …`, `/ai approve`, the move commands, `/ai stop` and `/ai resume`, and plain replies when an agent asks you something. **It talks back the same way**: one comment per run, edited in place from "⏳ working" to a report.
 - **You decide.** Agents never merge or approve, and never touch CI workflow files. Only maintainers push to and merge into the default branch.
 - **Everything runs on the Gitea Actions runners**, in the runner image, with the bot account `ai-bot` and your Claude token.
 
@@ -16,7 +16,7 @@ This is the guide to working with the ai-harness day to day: how a ticket moves,
 New tickets use `feature@6` in this repository (the **feature** issue template, or no template). Its core is `feature@5`, shown here; [Architecture and Split](#architecture-and-split-feature6) adds an optional design step and a state for split tickets:
 
 ```
- Refinement ──/ai approve──▶ Todo ──you──▶ In Progress ──implementer opens PR──▶ In Review ──you merge──▶ Done
+ Refinement ──/ai approve──▶ Todo ──/ai start──▶ In Progress ──implementer opens PR──▶ In Review ──you merge──▶ Done
    │  ▲                                        ▲                                       │
    │  └── a reply, or /ai fix <feedback>       └── reviewer requests changes, `/ai fix`, or your review requesting changes
    └── refiner: questions, then the refined ticket
@@ -30,7 +30,7 @@ New tickets use `feature@6` in this repository (the **feature** issue template, 
 | In Review | `status/in-review` | The engine runs the checks on the pull request branch, then the **reviewer** reviews it with their results (read-only; it checks each requirement of the ticket). No blocking issue: a comment review, and the ticket waits for you. Changes needed: a review headed "changes requested", and the ticket goes back to In Progress (at most 3 rounds). Gitea refuses "request changes" from a pull request's own author, so on the bot's pull requests that review is a comment. |
 | Done | `status/done` | Merging the pull request closes the ticket, which moves it here. |
 
-**Moves a human can make:** Refinement → Todo (approve by hand, or skip refinement), Todo → Refinement (refine it again), Todo → In Progress, In Progress → Todo (stop), In Progress → In Review (skip the agent), In Review → In Progress (send back), and In Review → Done. Any other move is reverted, with a comment listing the allowed moves.
+**Moves, and the command that makes each:** Refinement → Todo (`/ai approve`), Todo → Refinement (`/ai refine`, to refine it again), Todo → In Progress (`/ai start`), In Progress → Todo (`/ai back`). In Review → In Progress is the reviewer's, or `/ai fix`; In Review → Done is the merge. A move command changes the ticket only when its workflow version allows that move from the state it is in; otherwise nothing changes, and the reply lists the commands that work there. Any other move is reverted, with a comment listing the allowed moves.
 
 The implementer first decides whether it can do the ticket without guessing, and asks all its questions before it changes any file.
 
@@ -53,16 +53,16 @@ A ticket too big for one pull request gets a **Proposed split**: one block per p
  Refinement ──/ai approve──▶ Todo            (as in feature@5)
    │  ▲
    │  └──────────────────────────────┐
-   └──you move it──▶ Architecture ──/ai approve──▶ Todo
+   └──/ai design──▶ Architecture ──/ai approve──▶ Todo
                         │  ▲              │
-                        │  └ /ai fix …    └── with a split: parts in Todo, this ticket ──▶ Split (open) ──you close it──▶ Done
+                        │  └ /ai fix …    └── with a split: parts in Todo, this ticket ──▶ Split (open) ──its parts are done──▶ Done
                         └── architect: options, then the agreed decisions
 ```
 
 | Column | Label | What happens |
 |---|---|---|
-| Architecture | `status/architecture` | You move a **refined** ticket here, and the **architect** starts (read-only, like the refiner). It designs the feature as a whole, in rounds, and keeps the design in the description. A ticket that was never refined gets a comment saying it needs refinement first, and no agent runs. |
-| Split | `status/split` | No agent. A ticket whose split was approved waits here, **open**, until its parts are done; the parts link back to it for the design. Close it yourself when they are done: it moves to Done. |
+| Architecture | `status/architecture` | `/ai design` moves a **refined** ticket here (from Refinement or Todo; `/ai refine` moves it back), and the **architect** starts (read-only, like the refiner). It designs the feature as a whole, in rounds, and keeps the design in the description. A ticket that was never refined gets a comment saying it needs refinement first, and no agent runs. |
+| Split | `status/split` | No agent. A ticket whose split was approved waits here, **open**, until its parts are done; the parts link back to it for the design. It closes on its own once they are done (see below). |
 
 **The rounds.** With no decision yet, the architect proposes **options** (O-1, O-2, …) for the whole feature, with their trade-offs against the ticket's requirements and a recommendation. You choose in a comment, for example **`/ai fix O-2, but keep the CLI flat`**. The next round records your choice as a **decision** (TD-n), citing your comment and the requirements it serves, and details it. A decision is recorded only when a comment of yours chose it, never from the architect's own recommendation. The IDs of options and decisions that did not change stay the same. If your comment chooses an option that does not exist, or two that conflict, the architect asks (❓, `ai/needs-input`) instead of recording anything.
 
@@ -85,11 +85,11 @@ Each architect part follows the refinement template, keeps the ticket's FR, NFR,
 
 **In Architecture:**
 
-- **`/ai fix <what to change or which option>`** runs the architect again. Without text, it asks what to change; during `ai/working` it asks you to wait; under `ai/paused`, to remove the label. On a pull request, it points you to the ticket.
+- **`/ai fix <what to change or which option>`** runs the architect again. Without text, it asks what to change; during `ai/working` it asks you to wait; under `ai/paused`, to `/ai resume`. On a pull request, it points you to the ticket.
 - **`/ai approve`** with no split moves the ticket to Todo, even if options are still open. With a split, it creates each part in Todo as the description writes it, each followed by `Technical design: #<this ticket>`, then moves this ticket to Split. A ticket with no design yet is not approved.
-- **`/ai approve` in Refinement** still goes to Todo (it never sends a ticket to Architecture: you move it). A split made there has no design to link; its parts are made in Todo, and the ticket goes to Split. When the split is the **architect's**, `/ai approve` in Refinement creates nothing and replies to approve in Architecture, because the split depends on a design that the refinement may have made stale.
+- **`/ai approve` in Refinement** still goes to Todo (it never sends a ticket to Architecture: use `/ai design`). A split made there has no design to link; its parts are made in Todo, and the ticket goes to Split. When the split is the **architect's**, `/ai approve` in Refinement creates nothing and replies to approve in Architecture, because the split depends on a design that the refinement may have made stale.
 - **Dependencies.** When the ticket moves to Split, the engine marks it as blocked by each part, so Gitea lists the parts in the ticket's sidebar with their state and refuses to close the ticket while one is open. Running `/ai approve` again adds no duplicate. If Gitea refuses the dependencies (for example, they are disabled in the repository settings), the split still completes, the reply says the parts are not linked as dependencies, and the engine logs a warning. `feature@4`, `feature@5` and `bug@1` add none.
-- **In Split**, no agent runs. `/ai fix` and `/ai approve` reply that the ticket is split and list its parts; `/ai ask` still answers. A human cannot move a ticket into or out of Split by label: the move is reverted.
+- **In Split**, no agent runs. `/ai fix` and `/ai approve` reply that the ticket is split and list its parts; `/ai ask` still answers. No command moves a ticket into or out of Split: the engine does it.
 - **Closing a split ticket.** When the last part of a ticket in Split closes, the ticket closes on its own (the `parts_done` event). The engine checks it when any part closes (`harness sync-issue`, run by the `closed` issue event) and on every reconcile, so a lost event does not leave the ticket stuck. It posts one comment that lists each part with its merged pull requests, says which parts were closed without a merged pull request, and shows a part that was split again as "split into #x, #y". Then it moves the ticket to Done and closes it. A part that is itself in Split counts as open until it closes; when it closes, its own parent is checked next. If a part is reopened before the last one closes, the ticket waits; a ticket that is already closed stays closed. Nothing happens for a ticket marked `harness/ignore`, for a workflow without a split state (`feature@4`, `feature@5`, `bug@1`) or for a ticket that is not in Split. If an open issue that is not a part still blocks the ticket (a dependency), the ticket stays open in Split and gets one comment that names the blocking issues; it closes on the next check after they close. Running the check again never posts a second comment.
 
 **Agreed decisions bind the implementer and the reviewer.** When a ticket has a design (or a link `Technical design: #N`), the tasks of the implementer and the reviewer hold a "Technical design" section that lists the binding decisions (TD-n) and the design they come from. The implementer asks a question before it departs from one; the reviewer requests changes for each departure, citing the TD-n. Options under discussion (O-n) bind no one. Which decisions bind:
@@ -114,7 +114,7 @@ Bugs use `bug@1` (the **Bug** issue template), on their own **Bugs** board. A bu
 |---|---|---|
 | Triage | `status/triage` | Nothing. New bugs land here. |
 | Reproduce | `status/reproduce` | The **reproducer** writes a test that fails because of the bug, and names the command that runs it. The engine runs that command and requires it to fail (one more attempt if it passes), then commits and pushes the test on `ai/<number>-<title>`, without a pull request, and moves the ticket to Confirm. Its report shows the failure. |
-| Confirm | `status/confirm` | You check that the test fails for the reason the ticket describes. Good: move it to Fix. Not good: back to Reproduce, with a comment saying why. |
+| Confirm | `status/confirm` | You check that the test fails for the reason the ticket describes. Good: `/ai approve` moves it to Fix. Not good: `/ai reproduce` sends it back to Reproduce; add a comment saying why. |
 | Fix | `status/in-progress` (the same label as In Progress in the feature workflow) | The **implementer**, with a fix prompt, makes the test pass on the same branch without touching the test, and opens the pull request. |
 | In Review | `status/in-review` | As for features. |
 | Done | `status/done` | Merging the pull request closes the ticket. |
@@ -125,7 +125,7 @@ Bugs use `bug@1` (the **Bug** issue template), on their own **Bugs** board. A bu
 
 Open an issue with the **feature** template, or with no template; it gets the repository's default workflow. Write what you want and how you'll know it's done: the implementer works from the ticket and the discussion. A good ticket is one pull request's worth of work.
 
-For a bug, use the **Bug** template: what happens, what should happen, and how to see it. It lands in Triage on the Bugs board; move it to Reproduce when you want an agent to prove it with a failing test.
+For a bug, use the **Bug** template: what happens, what should happen, and how to see it. It lands in Triage on the Bugs board; comment `/ai reproduce` when you want an agent to prove it with a failing test. `/ai back` takes a ticket in Reproduce back to Triage, and one in Fix back to Confirm.
 
 ### Refine and approve a ticket
 
@@ -138,11 +138,11 @@ Then:
 - **Something to change?** Comment **`/ai fix <what to change>`**: the refiner refines it again from the current version, with your instruction. You can also edit the description yourself.
 - **Right as it is?** Comment **`/ai approve`**. The ticket moves to Todo.
 - **Split proposed?** `/ai approve` creates each part as a ticket of its own, in Todo, starting with "Split from #n", and closes this ticket with links to them. Edit or delete a part in the description before approving; the engine reads what is there. Run again after a failure, it creates only the missing parts.
-- **Clear enough already?** Move it to Todo yourself (`status/todo`).
+- **Clear enough already?** `/ai approve` moves it to Todo as it is. To refine or design a ticket in Todo, comment `/ai refine` or `/ai design` (`feature@6`).
 
 ### Start the work
 
-Set the label `status/in-progress`. Within a few minutes:
+Comment **`/ai start`** on a ticket in Todo. It moves to In Progress, and within a few minutes:
 
 1. a "⏳ The `implementer` agent is working…" comment appears, with a link to the run;
 2. it is replaced by a ✅ report (what changed, how it was checked, the files, model, tokens and cost) and a link to the new pull request;
@@ -163,16 +163,17 @@ The implementer continues on the same branch and pushes to the same pull request
 
 ### Stop or retry
 
-- **Stop one ticket:** comment `/ai stop` (or add `ai/paused`). No state agent (implementer, reviewer) starts on the ticket, and a run already going stops before it pushes or posts, discarding its work. `/ai ask` still answers. Remove `ai/paused` to resume.
-- **Stop everything:** set the Actions variable `HARNESS_PAUSED` to `true` on the repository, or on the `homelab` organisation for all repositories. From the next event, no agent starts and commands are declined with a reply. Delete the variable to resume; a ticket then needs a new event (a `/ai retry`, a label change) to start its agent.
+- **Stop one ticket:** comment `/ai stop`. The ticket gets `ai/paused`: no state agent (implementer, reviewer) starts on it, and a run already going stops before it pushes or posts, discarding its work. `/ai ask` still answers. A move command still moves the ticket, and the reply says no agent starts until `/ai resume`.
+- **Resume it:** comment `/ai resume`. It removes the pause and starts the agent due in the ticket's current state.
+- **Stop everything:** set the Actions variable `HARNESS_PAUSED` to `true` on the repository, or on the `homelab` organisation for all repositories. From the next event, no agent starts and commands are declined with a reply. Delete the variable to resume; a ticket then needs a new event (a `/ai retry` or a move command) to start its agent.
 - **Retry after a failure:** comment `/ai retry` on the ticket or its pull request. The agent of the ticket's current state runs again, once. Moving the ticket out of its state and back still works too.
 
 ### Next possible actions
 
 You do not have to remember what to do next: the harness tells you, in a collapsed **Next possible actions** block.
 
-- **In the description**, at the very end (after your original request). It shows the ticket's state (column and label), the moves you may make from there (the column and the status label to set), the agent the state runs (its report follows in a comment), the `/ai` commands that work right now, and what each `ai/*` label on the ticket asks of you. A closed ticket says it is done and lists only `/ai ask`; a ticket in Split says it waits for its parts and that you close it when they are done.
-- **In comments**, at the end of what the harness already posts when a run ends (the report, the ❓ question, the failure, including a run the stale-run sweep failed) and of its reply to `/ai approve`, `/ai fix`, `/ai stop`, `/ai retry` and `/ai migrate`. `/ai ask` answers, replies that decline a command, and the notes about reverted moves carry no block. On a pull request, the block names the ticket it describes (`#<n>`). The harness never posts a comment only to carry the block.
+- **In the description**, at the very end (after your original request). It shows the ticket's state (column and label), the moves you may make from there (each as the command that makes it), the agent the state runs (its report follows in a comment), the `/ai` commands that work right now, and what each `ai/*` label on the ticket asks of you (`ai/paused` asks for `/ai resume`). A closed ticket says it is done and lists only `/ai ask`; a ticket in Split says it waits for its parts and closes on its own once they are done.
+- **In comments**, at the end of what the harness already posts when a run ends (the report, the ❓ question, the failure, including a run the stale-run sweep failed) and of its reply to `/ai approve`, the move commands, `/ai fix`, `/ai stop`, `/ai resume`, `/ai retry` and `/ai migrate`. `/ai ask` answers, replies that decline a command, and the notes about reverted moves carry no block. On a pull request, the block names the ticket it describes (`#<n>`). The harness never posts a comment only to carry the block.
 
 The block is rebuilt within about a minute of any change to the ticket's status label, its `ai/*` label, its workflow version, or when it is opened or closed, and by the 15-minute reconcile. It is written only when its content changes. It is built from the workflow version and the labels, so it is right for every version without anyone maintaining text.
 
@@ -186,11 +187,19 @@ Write them at the start of a comment, on an issue or a pull request. Only the re
 |---|---|---|
 | `/ai ask <question>` | any issue or PR | The read-only **assistant** answers from the repository's code and history, citing `file:line`. |
 | `/ai fix <what to change>` | a ticket in review, or its PR; a ticket in Refinement or Architecture | In review: sends the ticket back to the implementer, which reads your instructions with the review. In Refinement: the refiner refines the ticket again with your instructions. In Architecture: the architect designs it again; name the option you choose, for example `/ai fix O-2`. In Split: only lists the parts. |
-| `/ai approve` | a ticket in Refinement or Architecture | Approves the refined (or designed) ticket: moves it to Todo, or, with a proposed split, creates the parts in Todo, then closes the ticket (`feature@4`, `feature@5`) or moves it to Split, open (`feature@6`). In Split: only lists the parts. |
+| `/ai approve` | a ticket in Refinement or Architecture; a bug in Confirm | Approves the refined (or designed) ticket: moves it to Todo, or, with a proposed split, creates the parts in Todo, then closes the ticket (`feature@4`, `feature@5`) or moves it to Split, open (`feature@6`). On a bug in Confirm: moves it to Fix. In Split: only lists the parts. |
+| `/ai start` | a ticket in Todo | Moves it to In Progress; the implementer starts. |
+| `/ai design` | a ticket in Refinement or Todo (`feature@6`) | Moves it to Architecture; the architect starts (after refinement). |
+| `/ai refine` | a ticket in Todo or Architecture (`feature@5`, `feature@6`) | Moves it to Refinement; the refiner starts. |
+| `/ai reproduce` | a bug in Triage or Confirm | Moves it to Reproduce; the reproducer starts. |
+| `/ai back` | a feature in In Progress; a bug in Fix or Reproduce | Moves it back one step: In Progress → Todo, Fix → Confirm, Reproduce → Triage. |
 | `/ai retry` | a ticket, or its PR | Runs the agent of the ticket's current state again, after a failure or to start over. |
 | `/ai stop` | a ticket, or its PR | Pauses the ticket (`ai/paused`): no agent starts, and a running one stops before it pushes or posts. |
+| `/ai resume` | a ticket, or its PR | Removes the pause and starts the agent due in the ticket's current state. A ticket that is not paused is left as it is. |
 | `/ai migrate <workflow>@<version>` | a ticket, or its PR | Moves the ticket to another workflow version, keeping its status. |
 | *(plain reply)* | a ticket with `ai/needs-input` | Answers the agent's question; the agent resumes. |
+
+**The move commands** (`start`, `design`, `refine`, `reproduce`, `back`, and `approve` on a bug) work on every workflow version, and only on a ticket (on a pull request they point to its ticket). A command moves the ticket only if its pinned workflow version lets a human make that move from the current state; otherwise nothing changes and the reply lists the commands that work there. A ticket already in the target state is left as it is, and the reply says so. While an agent works (`ai/working`) a move is declined: wait, or `/ai stop` first. On a paused ticket the move is made, and the reply says no agent starts until `/ai resume`. A closed ticket, or one marked `harness/ignore`, does not move. The reply names the new state and ends with the "Next possible actions" block.
 
 Each command gets exactly one reply, even when several runs start at once. A failed command gets a reply saying why, with the run log; post it again to retry.
 
@@ -198,13 +207,13 @@ Each command gets exactly one reply, even when several runs start at once. A fai
 
 | Label | Meaning | Who sets it |
 |---|---|---|
-| `status/refinement`, `status/todo`, `status/in-progress`, `status/in-review`, `status/done`; `status/architecture`, `status/split` (`feature@6`); `status/triage`, `status/reproduce`, `status/confirm` for bugs | Where the ticket is. Exclusive: setting one removes the other. | you (moves), the engine (agent moves, closing, and the move to Split) |
+| `status/refinement`, `status/todo`, `status/in-progress`, `status/in-review`, `status/done`; `status/architecture`, `status/split` (`feature@6`); `status/triage`, `status/reproduce`, `status/confirm` for bugs | Where the ticket is. Exclusive: a ticket has one. | the move commands, the engine (agent moves, closing, and the move to Split) |
 | `workflow/feature`, `workflow/bug` | "Use this workflow", as set by the issue template. | you or the template |
 | `workflow/feature@6` | The workflow **version** the ticket follows. Pinned when the ticket is first seen, and kept until `/ai migrate`. | the engine |
 | `ai/working` | An agent is running. | the engine |
 | `ai/needs-input` | An agent asked a question, or the review round cap was reached. Reply, or `/ai fix`. | the engine |
 | `ai/failed` | The last run failed; its comment says why and links the log. | the engine |
-| `ai/paused` | No state agent runs on this ticket; `/ai ask` still answers. | you, or `/ai stop` |
+| `ai/paused` | No state agent runs on this ticket; `/ai ask` still answers. | `/ai stop` (`/ai resume` removes it) |
 | `harness/ignore` | Not a ticket: no workflow, no board, no agent. The weekly digest carries it. | you, or the digest |
 
 ## Workflow versions
@@ -228,8 +237,8 @@ A version can be removed once no open ticket is pinned to it: `harness workflows
 - **"Ticket budget reached":** the agents' estimated cost on this ticket reached its budget ($5 by default). Raise `limits.ticket_budget_usd` in `.ai-harness/project.yaml` (0 means no limit), then `/ai retry`.
 - **"This run never reported":** the job was killed (its 55-minute limit, or a lost runner) before the agent finished. The reconcile, every 15 minutes, marks such runs failed after 70 minutes. `/ai retry`.
 - **"The harness is paused":** the `HARNESS_PAUSED` variable is set on the repository or the organisation.
-- **Nothing happens after a label change:** look at the repository's **Actions** tab. `harness` runs sync the board and `agents` runs run the agents. A run waits for a free runner; the image is pulled on each job.
-- **The card is in the wrong column:** the label wins. Fix the label, or wait for the reconcile (every 15 minutes, or run the `harness` workflow by hand from the Actions tab).
+- **Nothing happens after a command:** look at the repository's **Actions** tab. `harness` runs sync the board and `agents` runs run the agents. A run waits for a free runner; the image is pulled on each job.
+- **The card is in the wrong column:** the label wins. Wait for the reconcile (every 15 minutes, or run the `harness` workflow by hand from the Actions tab).
 - **"secret … is not available":** the repository cannot see `CLAUDE_CODE_OAUTH_TOKEN` or `AI_BOT_TOKEN`. See [onboarding.md](onboarding.md#secrets).
 - **"Invalid bearer token":** the Claude token was copied with a line break. Re-enter it as one line of 108 characters starting with `sk-ant-oat01-`.
 

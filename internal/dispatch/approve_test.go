@@ -213,7 +213,7 @@ func TestFixInRefinementIsRefused(t *testing.T) {
 	}{
 		{name: "no instruction", command: "/ai fix", want: "Say what to change"},
 		{name: "while the refiner works", command: "/ai fix x", label: "ai/working", want: "already working"},
-		{name: "paused", command: "/ai fix x", label: "ai/paused", want: "remove `ai/paused` first"},
+		{name: "paused", command: "/ai fix x", label: "ai/paused", want: "`/ai resume` it first"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -206,7 +206,7 @@ func (s *Service) RunState(ctx context.Context, number int64) (bool, error) {
 	if err := r.execute(ctx); err != nil {
 		_ = s.States.Work.Discard(ctx)
 		if errors.Is(err, errStopped) {
-			body := fmt.Sprintf("⏹️ The `%s` agent was stopped (`ai/paused`): its work was discarded and nothing was pushed or posted. Remove `ai/paused` to resume.\n\n%s",
+			body := fmt.Sprintf("⏹️ The `%s` agent was stopped (`ai/paused`): its work was discarded and nothing was pushed or posted. Comment `/ai resume` to resume.\n\n%s",
 				a.Name, footer(a, r.spent, s.RunURL))
 			return true, s.finishRun(ctx, number, claim.ID, body+"\n\n"+r.tag)
 		}

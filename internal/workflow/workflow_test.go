@@ -241,3 +241,45 @@ transitions:
 		t.Fatalf("Agents = %v", got)
 	}
 }
+
+func TestMoveCommands(t *testing.T) {
+	w := Workflow{
+		States: []State{
+			{ID: "refinement"}, {ID: "todo"}, {ID: "in-progress"}, {ID: "in-review"}, {ID: "done"},
+		},
+		Transitions: []Transition{
+			{From: "refinement", To: "todo", By: []string{ActorHuman}},
+			{From: "todo", To: "refinement", By: []string{ActorHuman}},
+			{From: "todo", To: "in-progress", By: []string{ActorHuman}},
+			{From: "in-progress", To: "todo", By: []string{ActorHuman}},
+			{From: "in-progress", To: "in-review", By: []string{AgentActor("implementer"), ActorHuman}},
+			{From: "in-review", To: "done", By: []string{EventActor("pr_merged")}},
+		},
+	}
+	verbs := func(from string) string {
+		var out []string
+		for _, m := range w.MoveCommands(State{ID: from}) {
+			out = append(out, m.Verb+">"+m.To.ID)
+		}
+		return strings.Join(out, ",")
+	}
+	for from, want := range map[string]string{
+		"todo":        "refine>refinement,start>in-progress",
+		"in-progress": "back>todo", // the skip to In Review has no command
+		"refinement":  "",          // approve is not a move command here: an agent plans
+		"in-review":   "",          // only the pr_merged event moves it
+	} {
+		if got := verbs(from); got != want {
+			t.Errorf("MoveCommands(%s) = %q, want %q", from, got, want)
+		}
+	}
+	if m, ok := w.MoveFor(State{ID: "todo"}, VerbStart); !ok || m.To.ID != "in-progress" {
+		t.Errorf("MoveFor(todo, start) = %+v, %t", m, ok)
+	}
+	if _, ok := w.MoveFor(State{ID: "todo"}, VerbDesign); ok {
+		t.Error("a workflow with no Architecture has no design move")
+	}
+	if !w.MovesInto(VerbStart, State{ID: "in-progress"}) || w.MovesInto(VerbStart, State{ID: "todo"}) {
+		t.Error("MovesInto names the target of the command")
+	}
+}

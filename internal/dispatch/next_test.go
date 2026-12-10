@@ -97,7 +97,7 @@ func TestARefinementReportEndsWithTheBlockAndKeepsOneInTheDescription(t *testing
 	}
 
 	c := lastComment(mem, 5)
-	endsWithBlock(t, c, "**Refinement** (`status/refinement`)", "`/ai approve`", "**Todo**: `status/todo`")
+	endsWithBlock(t, c, "**Refinement** (`status/refinement`)", "`/ai approve`")
 	if nextLine.MatchString(c) {
 		t.Errorf("the hand-written Next line is gone:\n%s", c)
 	}
@@ -202,7 +202,7 @@ func TestCommandsThatChangeTheTicketAppendTheBlock(t *testing.T) {
 	})
 	t.Run("stop", func(t *testing.T) {
 		mem, svc := nextSetup(t, &scriptRunner{})
-		endsWithBlock(t, command(t, mem, svc, "/ai stop"), "Remove the label to resume")
+		endsWithBlock(t, command(t, mem, svc, "/ai stop"), "/ai resume")
 		if blk := descriptionBlock(t, mem, 5); !strings.Contains(blk, "`ai/paused`") {
 			t.Errorf("the description follows:\n%s", blk)
 		}

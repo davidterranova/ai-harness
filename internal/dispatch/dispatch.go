@@ -18,6 +18,7 @@ import (
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/nextactions"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/tracker"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
 )
 
 // MaxPerRun bounds the commands one run answers, so a burst cannot hold a runner for long.
@@ -176,6 +177,10 @@ func (s *Service) handle(ctx context.Context, number int64, cmd Command) error {
 		return s.fix(ctx, number, cmd)
 	case "approve":
 		return s.approve(ctx, number, cmd)
+	case workflow.VerbStart, workflow.VerbDesign, workflow.VerbRefine, workflow.VerbReproduce, workflow.VerbBack:
+		return s.move(ctx, number, cmd)
+	case "resume":
+		return s.resume(ctx, number, cmd)
 	case "stop":
 		return s.stop(ctx, number, cmd)
 	case "retry":
@@ -188,7 +193,7 @@ func (s *Service) handle(ctx context.Context, number int64, cmd Command) error {
 }
 
 // commandList is the help line of unknown commands.
-const commandList = "`/ai ask <question>`, `/ai fix <what to change>`, `/ai approve`, `/ai retry`, `/ai stop`, `/ai migrate <workflow>@<version>`"
+const commandList = "`/ai ask <question>`, `/ai fix <what to change>`, `/ai approve`, `/ai start`, `/ai design`, `/ai refine`, `/ai reproduce`, `/ai back`, `/ai retry`, `/ai stop`, `/ai resume`, `/ai migrate <workflow>@<version>`"
 
 // stop pauses the agents of a ticket: no agent starts while it has ai/paused, and a run already
 // going stops before it pushes or posts (stateRun.checkStopped). On a pull request it pauses the
@@ -203,7 +208,7 @@ func (s *Service) stop(ctx context.Context, number int64, cmd Command) error {
 	if ticket != number {
 		where = fmt.Sprintf("ticket #%d", ticket)
 	}
-	return s.replyNext(ctx, number, cmd, fmt.Sprintf("⏸️ Paused %s (`ai/paused`): no agent starts on it, and a run already going stops before it pushes or posts. Remove the label to resume.", where), ticket, false)
+	return s.replyNext(ctx, number, cmd, fmt.Sprintf("⏸️ Paused %s (`ai/paused`): no agent starts on it, and a run already going stops before it pushes or posts. Comment `/ai resume` to resume.", where), ticket, false)
 }
 
 func (s *Service) ask(ctx context.Context, number int64, cmd Command) error {
@@ -256,18 +261,31 @@ func (s *Service) claim(ctx context.Context, number int64, cmd Command, agentNam
 	if err != nil {
 		return tracker.Comment{}, false, fmt.Errorf("claim command %d: %w", cmd.CommentID, err)
 	}
+	older, err := s.olderReply(ctx, number, cmd, mine.ID)
+	if err != nil {
+		return tracker.Comment{}, false, err
+	}
+	if older {
+		s.Log.Info("another run claimed the command first", "issue", number, "command", cmd.CommentID)
+		return mine, false, s.T.DeleteComment(ctx, mine.ID)
+	}
+	return mine, true, nil
+}
+
+// olderReply reports whether the thread holds a reply to the command that is older than the one
+// with the given id.
+func (s *Service) olderReply(ctx context.Context, number int64, cmd Command, id int64) (bool, error) {
 	comments, err := s.T.ListComments(ctx, number)
 	if err != nil {
-		return tracker.Comment{}, false, fmt.Errorf("list comments of #%d: %w", number, err)
+		return false, fmt.Errorf("list comments of #%d: %w", number, err)
 	}
 	marker := Marker(cmd.CommentID)
 	for _, c := range comments {
-		if c.Author == s.Bot && c.ID < mine.ID && strings.Contains(c.Body, marker) {
-			s.Log.Info("another run claimed the command first", "issue", number, "command", cmd.CommentID)
-			return mine, false, s.T.DeleteComment(ctx, mine.ID)
+		if c.Author == s.Bot && c.ID < id && strings.Contains(c.Body, marker) {
+			return true, nil
 		}
 	}
-	return mine, true, nil
+	return false, nil
 }
 
 func (s *Service) reply(ctx context.Context, number int64, cmd Command, body string) error {
