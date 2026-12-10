@@ -154,7 +154,11 @@ func (s *Service) approve(ctx context.Context, number int64, cmd Command) error 
 		}
 		s.setAgentLabel(ctx, number, "")
 		s.Log.Info("ticket split", "issue", number, "parts", len(created), "state", split.ID)
-		return s.replyNext(ctx, number, cmd, head+fmt.Sprintf("This ticket stays open in **%s** until its parts are done; follow the work on its parts.", split.Column), number, false)
+		tail := fmt.Sprintf("This ticket stays open in **%s** until its parts are done; follow the work on its parts.", split.Column)
+		if !s.blockedByParts(ctx, number, created) {
+			tail += "\n\nThe parts are not linked to this ticket as dependencies (see the log); it can be closed before they are done."
+		}
+		return s.replyNext(ctx, number, cmd, head+tail, number, false)
 	}
 	s.setAgentLabel(ctx, number, "")
 	// The reply comes before the close, so its block is built for the closed ticket.
@@ -167,6 +171,22 @@ func (s *Service) approve(ctx context.Context, number int64, cmd Command) error 
 	s.syncNext(ctx, number)
 	s.Log.Info("ticket split", "issue", number, "parts", len(created))
 	return nil
+}
+
+// blockedByParts marks the parent as blocked by each part, so the tracker lists the parts and
+// refuses to close the parent early. It reports whether every part is linked: a refusal does not
+// fail the split, it is logged as a warning and each part is still tried.
+func (s *Service) blockedByParts(ctx context.Context, parent int64, parts []tracker.Issue) bool {
+	linked := true
+	for _, p := range parts {
+		if err := s.T.AddBlockedBy(ctx, parent, p.Number); err != nil {
+			s.Log.Warn("part not linked as a dependency", "issue", parent, "part", p.Number, "error", err)
+			linked = false
+			continue
+		}
+		s.Log.Info("part linked as a dependency", "issue", parent, "part", p.Number)
+	}
+	return linked
 }
 
 // designLinkFormat is what each part of a designed ticket says after its text: where the design is.

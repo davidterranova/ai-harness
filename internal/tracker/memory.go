@@ -31,6 +31,7 @@ type Memory struct {
 	Pulls         []PullRequest
 	Reviews       map[int64][]Review // by pull request number
 	clock         time.Time
+	blockers      map[int64][]int64 // issue number -> numbers of the issues that block it
 }
 
 // now is a strictly increasing clock, so events made one after the other in a test are ordered.
@@ -58,6 +59,7 @@ func NewMemory() *Memory {
 		nextID: 100, issues: map[int64]*memIssue{}, labels: map[int64]Label{},
 		Comments: map[int64][]string{}, Authors: map[int64][]string{}, Bot: "ai-bot", Permissions: map[string]string{},
 		Events: map[int64][]LabelEvent{}, Reviews: map[int64][]Review{},
+		blockers: map[int64][]int64{},
 	}
 }
 
@@ -207,9 +209,44 @@ func (m *Memory) CloseIssue(_ context.Context, number int64) error {
 	if !ok {
 		return fmt.Errorf("issue %d: %w", number, ErrNotFound)
 	}
+	for _, b := range m.blockers[number] {
+		if m.issues[b].Open {
+			return fmt.Errorf("close issue %d: blocked by #%d: %w", number, b, ErrBlocked)
+		}
+	}
 	is.Open = false
 	is.updated = time.Now()
 	return nil
+}
+
+// AddBlockedBy records that blocker blocks the issue; a second call for the same pair changes nothing.
+func (m *Memory) AddBlockedBy(_ context.Context, number, blocker int64) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, n := range []int64{number, blocker} {
+		if _, ok := m.issues[n]; !ok {
+			return fmt.Errorf("issue %d: %w", n, ErrNotFound)
+		}
+	}
+	if number == blocker {
+		return fmt.Errorf("issue %d cannot block itself", number)
+	}
+	for _, b := range m.blockers[number] {
+		if b == blocker {
+			return nil
+		}
+	}
+	m.blockers[number] = append(m.blockers[number], blocker)
+	return nil
+}
+
+func (m *Memory) ListBlockedBy(_ context.Context, number int64) ([]int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, ok := m.issues[number]; !ok {
+		return nil, fmt.Errorf("issue %d: %w", number, ErrNotFound)
+	}
+	return append([]int64(nil), m.blockers[number]...), nil
 }
 
 func (m *Memory) AddIssueLabels(_ context.Context, number int64, ids []int64) error {
