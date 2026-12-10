@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/nextactions"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/project"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/tracker"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
@@ -95,7 +96,14 @@ Boards are read in internal/boardsync.
 - **A-1** Columns are separated by commas, not semicolons.`, marker)
 }
 
+// body is the description of a ticket without the engine's next-actions block, which every change of
+// state rewrites, and ending in one newline; rawBody keeps the block.
 func body(t *testing.T, mem *tracker.Memory, n int64) string {
+	t.Helper()
+	return strings.TrimRight(nextactions.Strip(rawBody(t, mem, n)), "\n") + "\n"
+}
+
+func rawBody(t *testing.T, mem *tracker.Memory, n int64) string {
 	t.Helper()
 	is, err := mem.GetIssue(context.Background(), n)
 	if err != nil {
@@ -178,7 +186,7 @@ func TestRefinerAsksBeforeRewriting(t *testing.T) {
 	if _, err := svc.RunState(ctx, 5); err != nil {
 		t.Fatal(err)
 	}
-	if got := body(t, mem, 5); got != originalRequest {
+	if got := body(t, mem, 5); strings.TrimSpace(got) != originalRequest {
 		t.Fatalf("a question leaves the body alone, got:\n%s", got)
 	}
 	if is, _ := mem.GetIssue(ctx, 5); !is.HasLabel("ai/needs-input") {
@@ -249,7 +257,7 @@ func TestRefinerReportsAreCheckedAgainstTheTemplate(t *testing.T) {
 				t.Fatal(err)
 			}
 			got := body(t, mem, 5)
-			if tt.wantBody == "" && got != originalRequest {
+			if tt.wantBody == "" && strings.TrimSpace(got) != originalRequest {
 				t.Errorf("body changed:\n%s", got)
 			}
 			if tt.wantBody != "" && !strings.Contains(got, tt.wantBody) {
@@ -308,8 +316,8 @@ func TestTooManySubticketsFailTheRun(t *testing.T) {
 		t.Fatal(err)
 	}
 	is, _ := mem.GetIssue(ctx, 5)
-	if c := lastComment(mem, 5); !is.HasLabel("ai/failed") || !strings.Contains(c, "9 sub-tickets; at most 8") || body(t, mem, 5) != originalRequest {
-		t.Fatalf("labels %v, body changed: %t, comment:\n%s", is.Labels, body(t, mem, 5) != originalRequest, c)
+	if c := lastComment(mem, 5); !is.HasLabel("ai/failed") || !strings.Contains(c, "9 sub-tickets; at most 8") || strings.TrimSpace(body(t, mem, 5)) != originalRequest {
+		t.Fatalf("labels %v, body changed: %t, comment:\n%s", is.Labels, strings.TrimSpace(body(t, mem, 5)) != originalRequest, c)
 	}
 }
 

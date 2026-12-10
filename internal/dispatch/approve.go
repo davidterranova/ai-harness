@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/nextactions"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/tracker"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
 )
@@ -119,7 +120,7 @@ func (s *Service) approve(ctx context.Context, number int64, cmd Command) error 
 	if _, designed := currentDesign(is.Body); planner.CanDesign && !designed {
 		return s.reply(ctx, number, cmd, "This ticket has no design yet, so there is nothing to approve: wait for the architect's report, or `/ai retry` if it failed.")
 	}
-	parts := parseSplit(is.Body)
+	parts := parseSplit(nextactions.Strip(is.Body)) // never copy the engine's block into a part
 	if _, architects := architectSplitSection(is.Body); !planner.CanDesign && architects {
 		return s.reply(ctx, number, cmd, "The split of this ticket was written by the architect, from a design that this refinement may have made stale, so `/ai approve` creates nothing here. Move the ticket to **Architecture** and approve it there once the design and the split are right.")
 	}
@@ -132,7 +133,7 @@ func (s *Service) approve(ctx context.Context, number int64, cmd Command) error 
 			return err
 		}
 		s.setAgentLabel(ctx, number, "")
-		return s.reply(ctx, number, cmd, fmt.Sprintf("✅ Approved: the ticket moves to **%s**.", next.Column))
+		return s.replyNext(ctx, number, cmd, fmt.Sprintf("✅ Approved: the ticket moves to **%s**.", next.Column), number, false)
 	}
 	designLink := ""
 	if planner.CanDesign {
@@ -157,15 +158,17 @@ func (s *Service) approve(ctx context.Context, number int64, cmd Command) error 
 		if !s.blockedByParts(ctx, number, created) {
 			tail += "\n\nThe parts are not linked to this ticket as dependencies (see the log); it can be closed before they are done."
 		}
-		return s.reply(ctx, number, cmd, head+tail)
+		return s.replyNext(ctx, number, cmd, head+tail, number, false)
 	}
 	s.setAgentLabel(ctx, number, "")
-	if err := s.reply(ctx, number, cmd, head+"This ticket is closed as split; follow the work on its parts."); err != nil {
+	// The reply comes before the close, so its block is built for the closed ticket.
+	if err := s.replyNext(ctx, number, cmd, head+"This ticket is closed as split; follow the work on its parts.", number, true); err != nil {
 		return err
 	}
 	if err := s.T.CloseIssue(ctx, number); err != nil {
 		return fmt.Errorf("close #%d after its split: %w", number, err)
 	}
+	s.syncNext(ctx, number)
 	s.Log.Info("ticket split", "issue", number, "parts", len(created))
 	return nil
 }

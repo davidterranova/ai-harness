@@ -104,6 +104,13 @@ func (c Config) Agent(name string) (Agent, error) {
 	return a, nil
 }
 
+// Plans reports whether the named agent refines or designs tickets, the work `/ai approve` and the
+// feedback `/ai fix` apply to. An agent that is not defined does not.
+func (c Config) Plans(name string) bool {
+	a, err := c.Agent(name)
+	return err == nil && (a.CanRefine || a.CanDesign)
+}
+
 // Names returns the agent names.
 func (c Config) Names() []string {
 	out := make([]string, 0, len(c.agents))
