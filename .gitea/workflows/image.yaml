@@ -1,8 +1,13 @@
 # Builds the harness runner image, in two variants: :<tag> (base) and :<tag>-go (with the Go
-# toolchain, for agents that build Go code). Pull requests only build it; main publishes :main and :sha-<sha>,
-# a v* tag publishes that version (what onboarded repos pin, D3), and a manual run on a branch
-# publishes :dev-<branch> for testing. The image lives under the bot's namespace, which the
-# PACKAGES_TOKEN secret (ai-bot, write:package) can push to.
+# toolchain, for agents that build Go code), for linux/amd64 and linux/arm64. Pull requests only
+# build it; main publishes :main and :sha-<sha>, a v* tag publishes that version (what onboarded
+# repos pin, D3), and a manual run on a branch publishes :dev-<branch> for testing (image/tags.sh).
+# The image lives under the bot's namespace, which the PACKAGES_TOKEN secret (ai-bot,
+# write:package) can push to.
+#
+# Each architecture is built natively on a runner of that architecture, since job containers are
+# not privileged and cannot set up QEMU. Each build pushes :sha-<sha>-<arch> and
+# :sha-<sha>-go-<arch>; publish then joins them into the multi-arch tags (#12).
 name: image
 on:
   push:
@@ -21,9 +26,10 @@ env:
 
 jobs:
   build:
-    # Build where the jobs run: an image built on the amd64 runner cannot run on the arm64 ones.
-    # A multi-arch build (buildx) will lift both pins.
-    runs-on: arm64
+    strategy:
+      matrix:
+        arch: [amd64, arm64]
+    runs-on: ${{ matrix.arch }}
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
@@ -40,35 +46,50 @@ jobs:
             git --version'
           docker run --rm "$LOCAL-go" sh -ec 'go version && golangci-lint --version'
 
-      - name: Push
+      - name: Push this architecture
         if: github.event_name != 'pull_request'
+        env:
+          TOKEN: ${{ secrets.PACKAGES_TOKEN }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          echo "$TOKEN" | docker login "${IMAGE%%/*}" -u ai-bot --password-stdin
+          sha="sha-$(git rev-parse --short=12 HEAD)"
+          docker tag "$LOCAL" "$IMAGE:$sha-$ARCH"
+          docker tag "$LOCAL-go" "$IMAGE:$sha-go-$ARCH"
+          docker push --quiet "$IMAGE:$sha-$ARCH"
+          docker push --quiet "$IMAGE:$sha-go-$ARCH"
+          docker rmi "$IMAGE:$sha-$ARCH" "$IMAGE:$sha-go-$ARCH" >/dev/null
+          # The runners do not force-pull job images (F11): a job container uses the runner's
+          # local :main when it has one. Moving the local tags here keeps that copy current on
+          # every runner that builds.
+          for t in $(sh image/tags.sh); do
+            docker tag "$LOCAL" "$IMAGE:$t"
+            docker tag "$LOCAL-go" "$IMAGE:$t-go"
+          done
+          echo "pushed $IMAGE:$sha-$ARCH and $IMAGE:$sha-go-$ARCH"
+      - name: Remove the run's local tags
+        if: always()
+        run: docker rmi "$LOCAL" "$LOCAL-go" >/dev/null 2>&1 || true
+
+  publish:
+    needs: build
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Join the architectures into multi-arch tags
         env:
           TOKEN: ${{ secrets.PACKAGES_TOKEN }}
         run: |
           echo "$TOKEN" | docker login "${IMAGE%%/*}" -u ai-bot --password-stdin
-          tags="sha-$(git rev-parse --short=12 HEAD)"
-          case "$GITHUB_REF" in
-            refs/heads/main)
-              # Only the build of main's current tip moves :main; an older build finishing last
-              # would roll it back.
-              if [ "$(git ls-remote origin refs/heads/main | cut -f1)" = "$(git rev-parse HEAD)" ]; then
-                tags="$tags main"
-              else
-                echo "main has moved on since this commit: leaving :main to the newer build"
-              fi ;;
-            refs/tags/v*)    tags="$tags ${GITHUB_REF#refs/tags/}" ;;
-            refs/heads/*)    tags="$tags dev-$(printf '%s' "${GITHUB_REF#refs/heads/}" | tr '/' '-')" ;;
-          esac
-          for t in $tags; do
-            docker tag "$LOCAL" "$IMAGE:$t"
-            docker tag "$LOCAL-go" "$IMAGE:$t-go"
-            docker push --quiet "$IMAGE:$t"
-            docker push --quiet "$IMAGE:$t-go"
-            echo "pushed $IMAGE:$t and $IMAGE:$t-go"
+          sha="sha-$(git rev-parse --short=12 HEAD)"
+          for t in $(sh image/tags.sh); do
+            docker buildx imagetools create --tag "$IMAGE:$t" "$IMAGE:$sha-amd64" "$IMAGE:$sha-arm64"
+            docker buildx imagetools create --tag "$IMAGE:$t-go" "$IMAGE:$sha-go-amd64" "$IMAGE:$sha-go-arm64"
+            echo "pushed $IMAGE:$t and $IMAGE:$t-go (amd64, arm64)"
           done
-      - name: Remove the run's local tags
-        if: always()
-        run: docker rmi "$LOCAL" "$LOCAL-go" >/dev/null 2>&1 || true
+          docker buildx imagetools inspect "$IMAGE:$sha"
       - name: Reconcile with the new image
         if: github.ref == 'refs/heads/main'
         env:
