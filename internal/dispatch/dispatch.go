@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/nextactions"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/tracker"
 )
 
@@ -202,7 +203,7 @@ func (s *Service) stop(ctx context.Context, number int64, cmd Command) error {
 	if ticket != number {
 		where = fmt.Sprintf("ticket #%d", ticket)
 	}
-	return s.reply(ctx, number, cmd, fmt.Sprintf("⏸️ Paused %s (`ai/paused`): no agent starts on it, and a run already going stops before it pushes or posts. Remove the label to resume.", where))
+	return s.replyNext(ctx, number, cmd, fmt.Sprintf("⏸️ Paused %s (`ai/paused`): no agent starts on it, and a run already going stops before it pushes or posts. Remove the label to resume.", where), ticket, false)
 }
 
 func (s *Service) ask(ctx context.Context, number int64, cmd Command) error {
@@ -314,13 +315,13 @@ func (s *Service) setAgentLabel(ctx context.Context, number int64, name string) 
 func AskTask(repo string, is tracker.Issue, comments []tracker.Comment, cmd Command) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "You are answering a question asked on issue #%d of the repository %s. The repository is checked out in the current directory.\n\n", is.Number, repo)
-	fmt.Fprintf(&b, "## Issue #%d: %s\n\n%s\n", is.Number, is.Title, truncate(is.Body, 4000))
+	fmt.Fprintf(&b, "## Issue #%d: %s\n\n%s\n", is.Number, is.Title, truncate(nextactions.Strip(is.Body), 4000))
 	var thread []string
 	for _, c := range comments {
 		if c.ID == cmd.CommentID {
 			break
 		}
-		thread = append(thread, fmt.Sprintf("**%s**: %s", c.Author, truncate(replyMarker.ReplaceAllString(c.Body, ""), 1500)))
+		thread = append(thread, fmt.Sprintf("**%s**: %s", c.Author, truncate(replyMarker.ReplaceAllString(nextactions.Strip(c.Body), ""), 1500)))
 	}
 	if n := len(thread); n > 10 {
 		thread = thread[n-10:]

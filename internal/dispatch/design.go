@@ -415,9 +415,8 @@ func (r *stateRun) deliverDesign(ctx context.Context, rep designReport) error {
 	}
 	writeList(&b, "**Options still open**", "No option is left open.", openOptions(rep.Design))
 	writeList(&b, "**Not covered yet** (functional and non-functional requirements)", "Every requirement is covered by a decision.", uncoveredRequirements(rep.Design))
-	b.WriteString("\nNext: `/ai fix <choose an option, for example O-2, or say what to change>` for another round, edit the description yourself, or `/ai approve` when the design is right.\n")
 	fmt.Fprintf(&b, "\n%s\n\n%s", footer(r.agent, r.spent, s.RunURL), r.tag)
-	if err := s.T.EditComment(ctx, r.claim.ID, b.String()); err != nil {
+	if err := s.finishRun(ctx, number, r.claim.ID, b.String()); err != nil {
 		return err
 	}
 	s.Log.Info("design delivered", "issue", number, "agent", r.agent.Name, "open_options", len(openOptions(rep.Design)))

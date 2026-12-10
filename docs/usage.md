@@ -165,6 +165,17 @@ The implementer continues on the same branch and pushes to the same pull request
 - **Stop everything:** set the Actions variable `HARNESS_PAUSED` to `true` on the repository, or on the `homelab` organisation for all repositories. From the next event, no agent starts and commands are declined with a reply. Delete the variable to resume; a ticket then needs a new event (a `/ai retry`, a label change) to start its agent.
 - **Retry after a failure:** comment `/ai retry` on the ticket or its pull request. The agent of the ticket's current state runs again, once. Moving the ticket out of its state and back still works too.
 
+### Next possible actions
+
+You do not have to remember what to do next: the harness tells you, in a collapsed **Next possible actions** block.
+
+- **In the description**, at the very end (after your original request). It shows the ticket's state (column and label), the moves you may make from there (the column and the status label to set), the agent the state runs (its report follows in a comment), the `/ai` commands that work right now, and what each `ai/*` label on the ticket asks of you. A closed ticket says it is done and lists only `/ai ask`; a ticket in Split says it waits for its parts and that you close it when they are done.
+- **In comments**, at the end of what the harness already posts when a run ends (the report, the ❓ question, the failure, including a run the stale-run sweep failed) and of its reply to `/ai approve`, `/ai fix`, `/ai stop`, `/ai retry` and `/ai migrate`. `/ai ask` answers, replies that decline a command, and the notes about reverted moves carry no block. On a pull request, the block names the ticket it describes (`#<n>`). The harness never posts a comment only to carry the block.
+
+The block is rebuilt within about a minute of any change to the ticket's status label, its `ai/*` label, its workflow version, or when it is opened or closed, and by the 15-minute reconcile. It is written only when its content changes. It is built from the workflow version and the labels, so it is right for every version without anyone maintaining text.
+
+The block sits between `<!-- ai-harness:next -->` and `<!-- /ai-harness:next -->`. **Edits inside the markers are overwritten**, and a deleted block comes back at the end of the description. If the description holds a start marker with no end marker, or more than one block, the harness leaves the description alone and logs a warning until you fix the markers. Tickets with `harness/ignore`, or a workflow the harness cannot use, get no block. The agents never see it.
+
 ## Comment commands
 
 Write them at the start of a comment, on an issue or a pull request. Only the repository owner and the users in the repository variable `HARNESS_ALLOWED_USERS` are served; other comments are ignored.
