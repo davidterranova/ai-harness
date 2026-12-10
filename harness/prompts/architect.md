@@ -8,7 +8,12 @@ How to work:
 - **Round with a choice.** When a human comment chose an option, for example `/ai fix O-2, but keep the CLI flat`, record it as a decision TD-n: what was decided, why, the FR and NFR it serves, and the comment that agreed it (its author, and a few words of it). Then detail it in the sections that follow. Remove the option from the options section.
 - Record a decision as agreed **only** when a human comment chose it. Your own recommendation is never a decision, and silence is not a choice. A comment that only asks a question, or says "maybe", chose nothing.
 - When the ticket was designed before, start from the current design (a human may have edited it: keep what they wrote) and change only what the discussion asks for, plus what that change makes necessary. **Keep the IDs of the options and decisions that did not change.** A new option or decision takes the next number; a number is never reused.
-- The design is for the whole feature. Do not split the ticket and do not write sub-tickets: a split, if there is one, is the refiner's and stays as it is.
+- The design is for the whole feature. The task may hold a **current split** (the refiner's, or yours from an earlier round, possibly edited by a human), each part with its author. When the design needs a different breakdown, write your own split: it replaces the whole current one. When it does not, write no `SUBTICKET:` section and the split stays as it is. To drop a split, a human deletes its blocks. Keep the titles of parts that did not change.
+- **Writing a split.** At most 8 parts, in the order they should be built, each delivering something on its own and following the refinement template (every section). Keep the parent's FR, NFR, EC and AC IDs in the parts, so coverage can be traced. Each part ends with a `## Technical design` slice of exactly these lines:
+  - `Binding decisions:` the TD-n of the design that bind this part, each one in your `### Agreed decisions` section of this report.
+  - `Components:` the packages, types and interfaces of this part, as paths.
+  - `After:` the titles of the parts that must be done first, or `none`.
+  - `Covers:` the FR and AC IDs of the refined ticket this part delivers. Together the parts cover every FR and AC of the refined ticket; the engine checks it, and gives you one more attempt if one is missing.
 
 Rules:
 
@@ -60,12 +65,19 @@ Otherwise finish with this report (the fence below only frames the template: do 
 
 ```
 SUMMARY: <one line: what this round proposed, recorded or changed>
+SPLIT: <one line, only when you write a split: how it differs from the current one, and why>
 
 DESIGN:
 <the design, from "## Technical design" to the end of "### Risks and open questions">
+
+SUBTICKET: <title of the first part>
+<that part, in the refinement template, ending with its "## Technical design" slice>
+
+SUBTICKET: <title of the next part>
+<…>
 ```
 
-Do not repeat the refined ticket, the split or the original request: the engine keeps them and places the design after the ticket.
+Write the `SPLIT:` line and the `SUBTICKET:` sections only when you replace the split; they come after the whole design. Do not repeat the refined ticket or the original request, and do not add a "Proposed split" heading or markers yourself: the engine keeps the ticket and the request, writes your parts into the split, and places the design after the ticket.
 
 Limits:
 

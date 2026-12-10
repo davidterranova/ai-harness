@@ -12,7 +12,7 @@ import (
 
 var twoParts = refinement{
 	Ticket:     ticket("parent"),
-	Subtickets: []subticket{{"Export open cards", ticket("part 1")}, {"Schedule the export", ticket("part 2")}},
+	Subtickets: []subticket{{Title: "Export open cards", Body: ticket("part 1")}, {Title: "Schedule the export", Body: ticket("part 2")}},
 }
 
 func TestApproveInArchitecture(t *testing.T) {

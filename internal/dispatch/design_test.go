@@ -132,7 +132,7 @@ func TestArchitectWritesTheDesignAfterTheTicket(t *testing.T) {
 	mem, svc := designSetup(t, runner, "status/architecture")
 	var logs bytes.Buffer
 	svc.Log = slog.New(slog.NewTextHandler(&logs, nil))
-	split := refinement{Ticket: ticket("v1"), Subtickets: []subticket{{"Export open cards", ticket("part 1")}}}
+	split := refinement{Ticket: ticket("v1"), Subtickets: []subticket{{Title: "Export open cards", Body: ticket("part 1")}}}
 	before := refinedBody(split, originalRequest)
 	if err := mem.EditIssueBody(ctx, 5, before); err != nil {
 		t.Fatal(err)
@@ -161,13 +161,13 @@ func TestArchitectWritesTheDesignAfterTheTicket(t *testing.T) {
 			t.Errorf("report misses %q:\n%s", want, c)
 		}
 	}
-	for _, want := range []string{"### Refined ticket\n\n## Summary", "### Original request\n\n" + originalRequest} {
+	for _, want := range []string{"### Refined ticket\n\n## Summary", "### Original request\n\n" + originalRequest, "#### Export open cards (written by the refiner)"} {
 		if !strings.Contains(runner.tasks[0], want) {
 			t.Errorf("first task misses %q:\n%s", want, runner.tasks[0])
 		}
 	}
 	if strings.Contains(runner.tasks[0], "Current design") || strings.Contains(runner.tasks[0], "Proposed split") {
-		t.Errorf("the first task has no design and no split:\n%s", runner.tasks[0])
+		t.Errorf("the first task has no design, and the split is not repeated with its markup:\n%s", runner.tasks[0])
 	}
 	if l := logs.String(); !strings.Contains(l, "design delivered") || !strings.Contains(l, "issue=5") || !strings.Contains(l, "agent=architect") {
 		t.Errorf("the delivery is logged with issue and agent:\n%s", l)
@@ -445,7 +445,7 @@ func TestRefinerKeepsTheDesignBlock(t *testing.T) {
 
 func TestDesignBlockHelpers(t *testing.T) {
 	ticketOnly := refinedBody(refinement{Ticket: "## Summary\nT."}, "The request.")
-	withSplit := refinedBody(refinement{Ticket: "## Summary\nT.", Subtickets: []subticket{{"P", "## Summary\nP."}}}, "The request.")
+	withSplit := refinedBody(refinement{Ticket: "## Summary\nT.", Subtickets: []subticket{{Title: "P", Body: "## Summary\nP."}}}, "The request.")
 	block := renderDesign("## Technical design\nD.")
 	tests := []struct {
 		name string

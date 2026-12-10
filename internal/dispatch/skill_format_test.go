@@ -14,7 +14,7 @@ func TestSkillWritesTheBodyTheEngineReads(t *testing.T) {
 		t.Fatal(err)
 	}
 	steps := string(raw)
-	body := refinedBody(refinement{Ticket: "T", Subtickets: []subticket{{"P", "B"}}}, "O")
+	body := refinedBody(refinement{Ticket: "T", Subtickets: []subticket{{Title: "P", Body: "B"}}}, "O")
 	intro := strings.SplitN(strings.SplitN(body, "## Proposed split\n\n", 2)[1], "\n", 2)[0]
 	for _, want := range []string{"## Proposed split", intro, subticketBegin, "<details><summary>", subticketEnd, originalBegin, originalOpen, originalEnd} {
 		if !strings.Contains(steps, want) {
