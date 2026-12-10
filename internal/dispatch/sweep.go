@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/nextactions"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/tracker"
 )
 
@@ -22,7 +23,9 @@ const claimPrefix = "⏳"
 // lost runner), the engine cannot edit its placeholder: the issue keeps ai/working and a "working"
 // comment for good. An issue whose ai/working is older than maxAge gets ai/failed instead, and its
 // last placeholder says what happened. Open pull requests follow the same rule. It returns how many it swept.
-func SweepStale(ctx context.Context, t tracker.Tracker, bot string, now time.Time, maxAge time.Duration) (int, error) {
+// A non-nil next adds the "Next possible actions" block to the failure comment and brings the
+// description block up to date.
+func SweepStale(ctx context.Context, t tracker.Tracker, bot string, now time.Time, maxAge time.Duration, next *NextActions) (int, error) {
 	issues, err := t.ListIssues(ctx, tracker.ListFilter{Open: true})
 	if err != nil {
 		return 0, fmt.Errorf("list open issues: %w", err)
@@ -59,7 +62,7 @@ func SweepStale(ctx context.Context, t tracker.Tracker, bot string, now time.Tim
 		if since.IsZero() || now.Sub(since) < maxAge {
 			continue
 		}
-		if err := failClaim(ctx, t, bot, is.Number, since); err != nil {
+		if err := failClaim(ctx, t, bot, is.Number, since, failedBlock(next, is)); err != nil {
 			return swept, err
 		}
 		if failedID == 0 {
@@ -70,14 +73,34 @@ func SweepStale(ctx context.Context, t tracker.Tracker, bot string, now time.Tim
 		if err := t.AddIssueLabels(ctx, is.Number, []int64{failedID}); err != nil { // ai/* is exclusive: replaces ai/working
 			return swept, fmt.Errorf("label #%d: %w", is.Number, err)
 		}
+		if next != nil {
+			next.Sync(ctx, t, is.Number)
+		}
 		swept++
 	}
 	return swept, nil
 }
 
+// failedBlock is the block for an issue the sweep is about to mark ai/failed: its labels as they will
+// be, since the comment is rewritten before the label is set. It is empty without a builder.
+func failedBlock(next *NextActions, is tracker.Issue) string {
+	if next == nil {
+		return ""
+	}
+	labels := make([]string, 0, len(is.Labels)+1)
+	for _, l := range is.Labels {
+		if !strings.HasPrefix(l, agentPrefix) { // the ai/* labels are one exclusive scope
+			labels = append(labels, l)
+		}
+	}
+	is.Labels = append(labels, labelFailed)
+	block, _ := next.Block(is, 0, false)
+	return block
+}
+
 // failClaim rewrites the issue's last placeholder, keeping its hidden markers so the run or the
-// command still counts as handled.
-func failClaim(ctx context.Context, t tracker.Tracker, bot string, number int64, since time.Time) error {
+// command still counts as handled. A non-empty block is added to the comment.
+func failClaim(ctx context.Context, t tracker.Tracker, bot string, number int64, since time.Time, block string) error {
 	comments, err := t.ListComments(ctx, number)
 	if err != nil {
 		return fmt.Errorf("list comments of #%d: %w", number, err)
@@ -97,7 +120,7 @@ func failClaim(ctx context.Context, t tracker.Tracker, bot string, number int64,
 		}
 		body := fmt.Sprintf("⚠️ **This run never reported.** It has been working since %s UTC: its job most likely hit the runner's time limit or lost its runner.%s %s\n\n%s",
 			since.UTC().Format("2006-01-02 15:04"), log, next, strings.Join(hiddenMarker.FindAllString(c.Body, -1), "\n"))
-		return t.EditComment(ctx, c.ID, body)
+		return t.EditComment(ctx, c.ID, nextactions.AppendTo(body, block))
 	}
 	return nil // no placeholder: the label alone was left behind
 }

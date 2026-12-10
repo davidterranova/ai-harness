@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/nextactions"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/project"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/tracker"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
@@ -20,6 +21,9 @@ type Service struct {
 	cat  workflow.Catalog
 	proj project.Config
 	log  *slog.Logger
+	// Plans tells whether an agent refines or designs tickets (agent.Config.Plans); the block uses it
+	// to list `/ai approve` and `/ai fix`. Nil means no agent does.
+	Plans func(agent string) bool
 
 	labels map[string]tracker.Label
 	snap   *snapshot
@@ -244,7 +248,30 @@ func (s *Service) syncIssue(ctx context.Context, is tracker.Issue, actor string,
 			return res, fmt.Errorf("comment on #%d: %w", is.Number, err)
 		}
 	}
+	s.syncNextActions(ctx, is.Number, d)
 	return res, nil
+}
+
+// syncNextActions brings the "Next possible actions" block of the description up to date with the
+// state the sync settled on. It reads the issue right before writing, so a human's edit saved before
+// that read is kept, and it writes only when the block changed. A problem with the description is
+// logged and never fails the sync: the next sync or reconcile tries again.
+func (s *Service) syncNextActions(ctx context.Context, number int64, d Decision) {
+	w, ok := s.cat.Get(d.Workflow)
+	if !ok {
+		return
+	}
+	wrote, err := nextactions.Update(ctx, s.t, number, func(is tracker.Issue) (string, bool) {
+		return nextactions.Build(nextactions.Ticket{Workflow: w, State: d.State, Open: is.Open, Labels: is.Labels, Plans: s.Plans}), true
+	})
+	switch {
+	case errors.Is(err, nextactions.ErrMarkers):
+		s.log.Warn("the description has unbalanced or repeated next-actions markers; fix them by hand", "issue", number)
+	case err != nil:
+		s.log.Error("cannot update the next-actions block", "issue", number, "error", err)
+	case wrote:
+		s.log.Info("next actions updated", "issue", number, "state", d.State.ID)
+	}
 }
 
 func (s *Service) placeCard(ctx context.Context, snap *snapshot, is tracker.Issue, d Decision) (string, error) {

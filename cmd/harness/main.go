@@ -127,6 +127,14 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 		return err
 	}
 	svc := boardsync.New(client, cat, proj, log)
+	// The agents tell the next-actions block which states take `/ai approve` and `/ai fix`. Without
+	// them the block is still written, without those two commands.
+	if agents, err := agent.Load(os.DirFS(opt.harnessDir)); err != nil {
+		log.Warn("agents not loaded; the next-actions block omits /ai approve and /ai fix", "error", err)
+	} else {
+		svc.Plans = agents.Plans
+	}
+	next := &dispatch.NextActions{Catalog: cat, Plans: svc.Plans, Log: log}
 
 	switch cmd {
 	case "sync-labels":
@@ -176,7 +184,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 		if err != nil {
 			return err
 		}
-		swept, err := dispatch.SweepStale(ctx, client, bot, time.Now(), *staleAfter)
+		swept, err := dispatch.SweepStale(ctx, client, bot, time.Now(), *staleAfter, next)
 		if err != nil {
 			return err
 		}

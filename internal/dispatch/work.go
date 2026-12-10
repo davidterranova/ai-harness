@@ -10,6 +10,7 @@ import (
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/gitops"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/nextactions"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/project"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/tracker"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
@@ -197,7 +198,7 @@ func (s *Service) RunState(ctx context.Context, number int64) (bool, error) {
 			s.setAgentLabel(ctx, number, labelFailed)
 			body := fmt.Sprintf("💸 **Ticket budget reached**: agents have spent about $%.2f on this ticket, and its budget is $%.2f, so the `%s` agent did not start.\n\nRaise `limits.ticket_budget_usd` in `.ai-harness/project.yaml`, then comment `/ai retry`.",
 				spent, budget, a.Name)
-			return true, s.T.EditComment(ctx, claim.ID, body+"\n\n"+runTag(a.Name, entry, round))
+			return true, s.finishRun(ctx, number, claim.ID, body+"\n\n"+runTag(a.Name, entry, round))
 		}
 	}
 	s.setAgentLabel(ctx, number, labelWorking)
@@ -207,13 +208,13 @@ func (s *Service) RunState(ctx context.Context, number int64) (bool, error) {
 		if errors.Is(err, errStopped) {
 			body := fmt.Sprintf("⏹️ The `%s` agent was stopped (`ai/paused`): its work was discarded and nothing was pushed or posted. Remove `ai/paused` to resume.\n\n%s",
 				a.Name, footer(a, r.spent, s.RunURL))
-			return true, s.T.EditComment(ctx, claim.ID, body+"\n\n"+r.tag)
+			return true, s.finishRun(ctx, number, claim.ID, body+"\n\n"+r.tag)
 		}
 		s.Log.Error("state run failed", "issue", number, "agent", a.Name, "error", err)
 		s.setAgentLabel(ctx, number, labelFailed)
 		body := fmt.Sprintf("**ai-harness**: the `%s` agent stopped: %s\n\n[Run log](%s). Comment `/ai retry` to run it again.\n\n%s",
 			a.Name, oneLine(err.Error()), s.RunURL, footer(a, r.spent, s.RunURL))
-		return true, s.T.EditComment(ctx, claim.ID, body+"\n\n"+r.tag)
+		return true, s.finishRun(ctx, number, claim.ID, body+"\n\n"+r.tag)
 	}
 	return true, nil
 }
@@ -269,22 +270,7 @@ func (s *Service) agentFor(hook *workflow.Hook) (agent.Agent, error) {
 }
 
 func (s *Service) currentState(is tracker.Issue) (workflow.Workflow, workflow.State, bool) {
-	for _, l := range is.Labels {
-		name, version, ok := workflow.ParseLabel(l)
-		if !ok || version == 0 {
-			continue
-		}
-		w, ok := s.States.Catalog.Get(workflow.Ref{Name: name, Version: version})
-		if !ok {
-			return workflow.Workflow{}, workflow.State{}, false
-		}
-		for _, l2 := range is.Labels {
-			if st, ok := w.StateByLabel(l2); ok {
-				return w, st, true
-			}
-		}
-	}
-	return workflow.Workflow{}, workflow.State{}, false
+	return stateOf(s.States.Catalog, is)
 }
 
 func (s *Service) claimRun(ctx context.Context, number int64, agentName string, entry int64, round int) (tracker.Comment, bool, error) {
@@ -527,7 +513,7 @@ func (r *stateRun) ask(ctx context.Context, question string) error {
 	s.setAgentLabel(ctx, r.is.Number, labelNeedsInput)
 	body := fmt.Sprintf("❓ **The `%s` agent needs an answer before it can continue.**\n\n%s\n\nReply in a comment; the agent resumes with your answer.\n\n%s\n\n%s\n%s",
 		r.agent.Name, question, footer(r.agent, r.spent, s.RunURL), r.tag, questionMarker)
-	return s.T.EditComment(ctx, r.claim.ID, body)
+	return s.finishRun(ctx, r.is.Number, r.claim.ID, body)
 }
 
 // deliver commits and pushes the change. report is the report that describes the whole change; fix,
@@ -581,7 +567,7 @@ func (r *stateRun) deliver(ctx context.Context, branch, base, report, fix, faile
 		fmt.Fprintf(&b, "\nThe ticket moves to **%s**.\n", next.Column)
 	}
 	fmt.Fprintf(&b, "\n%s\n\n%s", footer(r.agent, r.spent, s.RunURL), r.tag)
-	return s.T.EditComment(ctx, r.claim.ID, b.String())
+	return s.finishRun(ctx, number, r.claim.ID, b.String())
 }
 
 // nextState is the state the workflow lets this agent move the ticket to, if exactly one.
@@ -649,7 +635,7 @@ func ticketTask(verb, repo string, is tracker.Issue, comments []tracker.Comment,
 	if resumed {
 		b.WriteString("The branch already holds earlier work on this issue: continue from it.\n\n")
 	}
-	fmt.Fprintf(&b, "## Issue #%d: %s\n\n%s\n", is.Number, is.Title, truncate(is.Body, ticketBodyLimit))
+	fmt.Fprintf(&b, "## Issue #%d: %s\n\n%s\n", is.Number, is.Title, truncate(nextactions.Strip(is.Body), ticketBodyLimit))
 	b.WriteString(discussion(comments))
 	if answer != nil {
 		fmt.Fprintf(&b, "\n## Answer to your question, from @%s\n\n%s\n", answer.Author, answer.Body)
@@ -662,7 +648,7 @@ func ticketTask(verb, repo string, is tracker.Issue, comments []tracker.Comment,
 func discussion(comments []tracker.Comment) string {
 	var thread []string
 	for _, c := range comments {
-		body := strings.TrimSpace(runMarker.ReplaceAllString(replyMarker.ReplaceAllString(c.Body, ""), ""))
+		body := strings.TrimSpace(runMarker.ReplaceAllString(replyMarker.ReplaceAllString(nextactions.Strip(c.Body), ""), ""))
 		body = strings.TrimSpace(strings.ReplaceAll(body, questionMarker, ""))
 		if body == "" {
 			continue

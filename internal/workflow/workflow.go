@@ -70,6 +70,31 @@ func (w Workflow) Allows(from, to, actor string) bool {
 	return false
 }
 
+// ReworkTarget is the state a human sends a ticket back to for more work: an earlier state of the
+// workflow that runs an agent and that the workflow lets a human move the ticket to.
+func (w Workflow) ReworkTarget(from State) (State, bool) {
+	for _, st := range w.States {
+		if st.ID == from.ID {
+			break // only states before the current one count as "back"
+		}
+		if st.OnEnter != nil && w.Allows(from.ID, st.ID, ActorHuman) {
+			return st, true
+		}
+	}
+	return State{}, false
+}
+
+// HumanMoves lists the states a human may move a ticket to from a state, in the workflow's order.
+func (w Workflow) HumanMoves(from State) []State {
+	var out []State
+	for _, st := range w.States {
+		if st.ID != from.ID && w.Allows(from.ID, st.ID, ActorHuman) {
+			out = append(out, st)
+		}
+	}
+	return out
+}
+
 // Agents returns the agents the workflow's states run.
 func (w Workflow) Agents() []string {
 	var out []string
