@@ -20,8 +20,8 @@ concurrency:
 
 jobs:
   board-sync:
-    # The runner image is built for arm64 only so far; the amd64 runner would emulate it.
-    runs-on: arm64
+    # Light and frequent: either runner (the image is multi-arch, #12).
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     container:
       image: git.cbx95.kitesize.fr/ai-bot/harness-runner:main

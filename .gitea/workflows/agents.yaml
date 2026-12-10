@@ -20,8 +20,10 @@ jobs:
     # Label changes always run (a state's agent may be due, including after the bot's own move);
     # the bot's own comments and reviews never do.
     if: github.event_name == 'issues' || github.event.sender.login != vars.HARNESS_BOT_LOGIN
-    # The runner image is built for arm64 only so far; the amd64 runner would emulate it.
-    runs-on: arm64
+    # Agent runs build and test code: they go to the amd64 runner (the ThinkCentre), several times
+    # faster than the Pi. The image is multi-arch (#12); this label is the only thing keeping them
+    # off the Pi, and they queue while the ThinkCentre is offline or its slots are full.
+    runs-on: amd64
     timeout-minutes: 55
     container:
       image: git.cbx95.kitesize.fr/ai-bot/harness-runner:main-go

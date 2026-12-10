@@ -10,8 +10,8 @@ on:
 
 jobs:
   digest:
-    # The runner image is built for arm64 only so far.
-    runs-on: arm64
+    # Light: either runner (the image is multi-arch, #12).
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     container:
       image: git.cbx95.kitesize.fr/ai-bot/harness-runner:main

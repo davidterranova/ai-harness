@@ -14,7 +14,7 @@ on:
 jobs:
   dispatch:
     if: github.event_name == 'issues' || github.event.sender.login != vars.HARNESS_BOT_LOGIN
-    # The runner image is built for arm64 only so far.
+    # Releases up to v0.8.1 are arm64-only; drop this pin once onboarded repos pin a multi-arch release.
     runs-on: arm64
     timeout-minutes: 55
     container:
