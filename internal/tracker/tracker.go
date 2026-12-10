@@ -100,6 +100,8 @@ type PullRequest struct {
 	URL    string
 	Open   bool
 	Author string // login of whoever opened it
+	// Merged is set on a pull request that was merged; such a pull request is not Open.
+	Merged bool
 }
 
 // Label is a repository label. Exclusive labels share a scope (the part before the last "/") and
@@ -177,6 +179,9 @@ type Tracker interface {
 	FindPullRequest(ctx context.Context, head string) (PullRequest, error)
 	// ListPullRequests returns the open pull requests.
 	ListPullRequests(ctx context.Context) ([]PullRequest, error)
+	// ListMergedPullRequests returns the pull requests that were merged, never an open or a
+	// closed-unmerged one.
+	ListMergedPullRequests(ctx context.Context) ([]PullRequest, error)
 	CreatePullRequest(ctx context.Context, pr PullRequest) (PullRequest, error)
 	// ListReviews returns the submitted reviews of a pull request, oldest first.
 	ListReviews(ctx context.Context, number int64) ([]Review, error)

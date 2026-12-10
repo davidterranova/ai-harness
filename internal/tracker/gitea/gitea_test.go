@@ -36,6 +36,29 @@ func TestLocalNetworkHint(t *testing.T) {
 	}
 }
 
+func TestListMergedPullRequestsKeepsOnlyMergedOnes(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/repos/o/r/pulls" || r.URL.Query().Get("state") != "closed" {
+			t.Errorf("unexpected request %s", r.URL)
+		}
+		_, _ = fmt.Fprint(w, `[{"number":3,"state":"closed","merged":true,"head":{"ref":"ai/1-x"}},{"number":4,"state":"closed","merged":false,"head":{"ref":"ai/2-y"}}]`)
+	}))
+	defer srv.Close()
+	c, err := New(srv.URL, "secret", "o/r")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	prs, err := c.ListMergedPullRequests(context.Background())
+
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(prs) != 1 || prs[0].Number != 3 || !prs[0].Merged || prs[0].Open || prs[0].Head != "ai/1-x" {
+		t.Fatalf("prs = %+v, want only #3, merged", prs)
+	}
+}
+
 func TestListIssuesPaginatesAndDropsPullRequests(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "token secret" {

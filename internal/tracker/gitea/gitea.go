@@ -375,6 +375,7 @@ type apiPull struct {
 	Body    string `json:"body"`
 	HTMLURL string `json:"html_url"`
 	State   string `json:"state"`
+	Merged  bool   `json:"merged"`
 	Head    struct {
 		Ref string `json:"ref"`
 	} `json:"head"`
@@ -388,7 +389,22 @@ type apiPull struct {
 
 func (p apiPull) toDomain() tracker.PullRequest {
 	return tracker.PullRequest{Number: p.Number, Title: p.Title, Body: p.Body, URL: p.HTMLURL, Open: p.State == "open",
-		Head: p.Head.Ref, Base: p.Base.Ref, Author: p.User.Login}
+		Head: p.Head.Ref, Base: p.Base.Ref, Author: p.User.Login, Merged: p.Merged}
+}
+
+// ListMergedPullRequests reads the closed pull requests and keeps those that were merged.
+func (c *Client) ListMergedPullRequests(ctx context.Context) ([]tracker.PullRequest, error) {
+	raw, err := pages[apiPull](ctx, c, c.repoPath("/pulls"), url.Values{"state": {"closed"}})
+	if err != nil {
+		return nil, err
+	}
+	var out []tracker.PullRequest
+	for _, p := range raw {
+		if p.Merged {
+			out = append(out, p.toDomain())
+		}
+	}
+	return out, nil
 }
 
 func (c *Client) ListPullRequests(ctx context.Context) ([]tracker.PullRequest, error) {

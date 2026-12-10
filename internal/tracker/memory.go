@@ -357,6 +357,19 @@ func (m *Memory) ListPullRequests(context.Context) ([]PullRequest, error) {
 	return out, nil
 }
 
+// ListMergedPullRequests returns the pull requests marked Merged, in the order they were added.
+func (m *Memory) ListMergedPullRequests(context.Context) ([]PullRequest, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []PullRequest
+	for _, pr := range m.Pulls {
+		if pr.Merged && !pr.Open {
+			out = append(out, pr)
+		}
+	}
+	return out, nil
+}
+
 func (m *Memory) ListReviews(_ context.Context, number int64) ([]Review, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

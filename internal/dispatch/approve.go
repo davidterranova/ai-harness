@@ -214,10 +214,15 @@ func (s *Service) splitReply(ctx context.Context, number int64, cmd Command, tic
 // partsOf returns the tickets split from a ticket, oldest first: the ones that carry its split-from
 // marker.
 func (s *Service) partsOf(ctx context.Context, parent int64) ([]tracker.Issue, error) {
+	return splitParts(ctx, s.T, parent)
+}
+
+// splitParts is partsOf for any tracker.
+func splitParts(ctx context.Context, t tracker.Tracker, parent int64) ([]tracker.Issue, error) {
 	marker := fmt.Sprintf(splitFromMarker, parent)
 	var out []tracker.Issue
 	for _, open := range []bool{true, false} {
-		issues, err := s.T.ListIssues(ctx, tracker.ListFilter{Open: open})
+		issues, err := t.ListIssues(ctx, tracker.ListFilter{Open: open})
 		if err != nil {
 			return nil, fmt.Errorf("list issues: %w", err)
 		}
