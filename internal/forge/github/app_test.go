@@ -185,6 +185,10 @@ func TestNewAuthentication(t *testing.T) {
 		"neither":                 {wantErr: true},
 		"an App without its key":  {id: "1", wantErr: true},
 		"an App key that is junk": {id: "1", key: "not a key", wantErr: true},
+		"an App id with spaces":   {id: " 1234\n", key: pemKey},
+		"an App's Client ID":      {id: "Iv23liAbCdEf", key: pemKey},
+		"an App's name":           {id: "ai-harness", key: pemKey, wantErr: true},
+		"an App id in quotes":     {id: `"1234"`, key: pemKey, wantErr: true},
 	}
 	for name, tt := range tests {
 		cfg := base

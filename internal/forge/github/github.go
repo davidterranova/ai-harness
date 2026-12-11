@@ -60,11 +60,15 @@ func New(cfg forge.Config) (*Client, error) {
 	switch {
 	case cfg.Token != "":
 	case cfg.AppID != "" && cfg.AppKey != "":
+		id := strings.TrimSpace(cfg.AppID)
+		if !validAppID(id) {
+			return nil, fmt.Errorf("github: App id %q is neither the App ID (a number, on the App's settings page) nor its Client ID (Iv…)", cfg.AppID)
+		}
 		key, err := parseKey(cfg.AppKey)
 		if err != nil {
 			return nil, err
 		}
-		a = &app{id: cfg.AppID, key: key}
+		a = &app{id: id, key: key}
 	default:
 		return nil, errors.New("github: a token, or a GitHub App's id and key, is required")
 	}

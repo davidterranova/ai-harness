@@ -34,6 +34,7 @@ func TestGitHubConformance(t *testing.T) {
 			t.Fatal(err)
 		}
 		cfg.AppID, cfg.AppKey = os.Getenv("FORGE_IT_APP_ID"), string(key)
+		t.Logf("acting as the GitHub App %q", cfg.AppID)
 		writer, _, _ = strings.Cut(repo, "/") // the App's bot is no collaborator; the owner of a personal repository is
 	}
 	c, err := New(cfg)

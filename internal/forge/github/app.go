@@ -55,6 +55,15 @@ func parseKey(pemKey string) (*rsa.PrivateKey, error) {
 	return rk, nil
 }
 
+// validAppID tells whether an id can name a GitHub App in a JWT: its App ID, a number, or its Client
+// ID, which starts with "Iv".
+func validAppID(id string) bool {
+	if _, err := strconv.ParseInt(id, 10, 64); err == nil {
+		return true
+	}
+	return strings.HasPrefix(id, "Iv") && !strings.ContainsAny(id, " \t\n\"'")
+}
+
 // issuer is the JWT's iss claim: GitHub wants the App id as a number, and takes the App's client id
 // (Iv23…) as a string.
 func (a *app) issuer() any {
