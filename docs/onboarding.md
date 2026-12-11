@@ -142,7 +142,7 @@ A repository whose code and pull requests stay on GitHub is onboarded the same w
 
 - **Secrets**, on the repository or its organisation: `AI_BOT_APP_KEY`, `CLAUDE_CODE_OAUTH_TOKEN` and `HARNESS_REGISTRY_TOKEN` (see [below](#tokens-and-secrets-on-github)). Onboarding checks they exist, never creates them, and sets the variables `AI_BOT_APP_ID` and `HARNESS_BOT_LOGIN` (the App's bot) itself.
 - **Bot access** is the App's installation: onboarding checks it and, when it is missing, gives the install link instead of adding a collaborator.
-- **Runners**: the jobs run on the self-hosted runners `harness-agent` (agent runs) and `harness-sync` (board sync), registered to GitHub from local-k3s.
+- **Runners**: the jobs run on the self-hosted runners `harness-agent` (agent runs) and `harness-sync` (board sync), on the operator's MacBook, in a Colima VM of their own: two runners per repository, registered by `local-k3s`'s `infrastructure/github/mac-runner/install.sh owner/repo` (runbook `tasks/github-mac-runner.md`). Board sync runs only while the Mac is on; the next reconcile repairs what it missed.
 - **Branch protection** is a ruleset that lets only the repository's admins push to and merge into the default branch (rulesets name roles, not users). GitHub offers rulesets on public repositories and on paid plans only: on a private repository of a free personal account, onboarding reports protection as `unavailable` and carries on. The engine has no merge call and agents never hold the token, but that second line of defence is missing there.
 - **No boards**: GitHub's boards are not supported yet, and the labels carry each ticket's state.
 - **Generated files** go under `.github/` instead of `.gitea/`.
