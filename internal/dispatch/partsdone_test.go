@@ -70,9 +70,10 @@ func addPart(t *testing.T, mem *forge.Memory, number, parent int64, open bool) {
 	ctx := context.Background()
 	mem.AddIssue(number, open, "workflow/feature@6", "status/refinement")
 	mem.SetTitle(number, fmt.Sprintf("part %d", number))
-	if err := mem.EditIssueBody(ctx, number, fmt.Sprintf("Split from #%d.\n\n"+splitFromMarker, parent, parent)); err != nil {
+	if err := mem.EditIssueBody(ctx, number, fmt.Sprintf("Split from #%d.", parent)); err != nil {
 		t.Fatal(err)
 	}
+	mem.LinkPart(number, parent)
 	if err := mem.AddBlockedBy(ctx, parent, number); err != nil {
 		t.Fatal(err)
 	}
@@ -199,14 +200,14 @@ func TestPartsDoneLeavesTheParentAlone(t *testing.T) {
 			},
 			close: 11,
 		},
-		"a closed issue without a marker": {
+		"a closed issue that is no part": {
 			setup: func(t *testing.T, mem *forge.Memory) { mem.AddIssue(11, false) },
 			close: 11,
 		},
-		"a marker naming a missing parent": {
+		"a part of a missing parent": {
 			setup: func(t *testing.T, mem *forge.Memory) {
 				mem.AddIssue(11, false)
-				_ = mem.EditIssueBody(context.Background(), 11, fmt.Sprintf(splitFromMarker, 99))
+				mem.LinkPart(11, 99)
 			},
 			close: 11,
 		},

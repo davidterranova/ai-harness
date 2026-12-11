@@ -36,6 +36,7 @@ type Memory struct {
 	Reviews  map[int64][]Review // by pull request number
 	clock    time.Time
 	blockers map[int64][]int64 // issue number -> numbers of the issues that block it
+	parents  map[int64]int64   // part number -> the ticket it was split from
 	// NoBoards makes the forge one without boards, as GitHub is to the harness for now (G7).
 	NoBoards bool
 	// commented holds when each comment was last written, by issue number and comment index. A
@@ -68,7 +69,7 @@ func NewMemory(exclusive []string) *Memory {
 		nextID: 100, exclusive: exclusive, issues: map[int64]*memIssue{}, labels: map[string]Label{},
 		Comments: map[int64][]string{}, Authors: map[int64][]string{}, Bot: "ai-bot", Permissions: map[string]string{},
 		Events: map[int64][]LabelEvent{}, Reviews: map[int64][]Review{},
-		blockers: map[int64][]int64{}, commented: map[int64][]time.Time{},
+		blockers: map[int64][]int64{}, parents: map[int64]int64{}, commented: map[int64][]time.Time{},
 	}
 }
 
@@ -714,4 +715,54 @@ func (m *Memory) AddLabelsByHand(number int64, who string, labels ...string) err
 	}
 	is.updated = time.Now()
 	return nil
+}
+
+// CreatePart creates the issue and records it as a part of parent; the link is kept natively, the way
+// GitHub's sub-issues are, not in the body.
+func (m *Memory) CreatePart(ctx context.Context, parent int64, title, body string, labels []string) (Issue, error) {
+	m.mu.Lock()
+	_, ok := m.issues[parent]
+	m.mu.Unlock()
+	if !ok {
+		return Issue{}, fmt.Errorf("parent #%d: %w", parent, ErrNotFound)
+	}
+	is, err := m.CreateIssue(ctx, title, body, labels)
+	if err != nil {
+		return Issue{}, err
+	}
+	m.LinkPart(is.Number, parent)
+	return is, nil
+}
+
+// LinkPart records an existing issue as a part of parent, as a test's setup.
+func (m *Memory) LinkPart(child, parent int64) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.parents[child] = parent
+}
+
+// ListParts returns the parts of a ticket by number, which is the order they were created in.
+func (m *Memory) ListParts(_ context.Context, parent int64) ([]Issue, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []Issue
+	for child, p := range m.parents {
+		if is, ok := m.issues[child]; ok && p == parent {
+			c := is.Issue
+			c.Labels = append([]string(nil), is.Labels...)
+			out = append(out, c)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Number < out[j].Number })
+	return out, nil
+}
+
+func (m *Memory) PartOf(_ context.Context, child int64) (int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	p, ok := m.parents[child]
+	if _, exists := m.issues[child]; !ok || !exists {
+		return 0, fmt.Errorf("issue #%d is no part: %w", child, ErrNotFound)
+	}
+	return p, nil
 }

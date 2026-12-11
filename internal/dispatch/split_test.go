@@ -48,7 +48,7 @@ func TestApproveInArchitecture(t *testing.T) {
 				if !p.Open || !p.HasLabel("workflow/feature@6") || !p.HasLabel("status/todo") {
 					t.Errorf("part %q: open %t, labels %v", title, p.Open, p.Labels)
 				}
-				if !strings.HasPrefix(p.Body, "Split from #5.\n\n## Summary") || !strings.Contains(p.Body, "\n\nTechnical design: #5\n\n"+fmt.Sprintf(splitFromMarker, 5)) {
+				if !strings.HasPrefix(p.Body, "Split from #5.\n\n## Summary") || !strings.HasSuffix(p.Body, "\n\nTechnical design: #5") {
 					t.Errorf("part %q links to the design after its text:\n%s", title, p.Body)
 				}
 				if strings.Contains(p.Body, designBegin) || strings.Contains(p.Body, "### Agreed decisions") || strings.Contains(p.Body, "**TD-1**") {
@@ -129,7 +129,7 @@ func TestApproveAfterAFailedSplitInArchitectureCreatesTheMissingParts(t *testing
 	mem, svc := designSetup(t, &scriptRunner{}, "status/architecture")
 	withDesignBlock(t, mem, twoParts, designDoc("agreed", noOptions, oneDecision, allCovered))
 	// An earlier approval created the first part, then failed before the second.
-	first, err := mem.CreateIssue(ctx, "Export open cards", "Split from #5.\n\nx\n\n"+fmt.Sprintf(splitFromMarker, 5), nil)
+	first, err := mem.CreatePart(ctx, 5, "Export open cards", "Split from #5.\n\nx", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
