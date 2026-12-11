@@ -3,7 +3,6 @@ package dispatch
 import (
 	"context"
 	"errors"
-	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -61,7 +60,7 @@ func TestApproveAgainAddsNoDuplicateDependency(t *testing.T) {
 	withDesignBlock(t, mem, twoParts, designDoc("agreed", noOptions, oneDecision, allCovered))
 	// An earlier approval made the parts and linked them, then failed before moving the parent.
 	for _, p := range twoParts.Subtickets {
-		part, err := mem.CreateIssue(ctx, p.Title, "Split from #5.\n\nx\n\n"+fmt.Sprintf(splitFromMarker, 5), nil)
+		part, err := mem.CreatePart(ctx, 5, p.Title, "Split from #5.\n\nx", nil)
 		if err != nil {
 			t.Fatal(err)
 		}

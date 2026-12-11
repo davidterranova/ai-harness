@@ -6,9 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
@@ -25,19 +23,6 @@ const (
 	// the packages apart).
 	labelIgnore = "harness/ignore"
 )
-
-// splitFromPattern reads the split-from marker (splitFromMarker) of a part.
-var splitFromPattern = regexp.MustCompile(`<!-- ai-harness:split-from #(\d+) -->`)
-
-// parentOf returns the ticket a part was split from.
-func parentOf(body string) (int64, bool) {
-	m := splitFromPattern.FindStringSubmatch(body)
-	if m == nil {
-		return 0, false
-	}
-	n, err := strconv.ParseInt(m[1], 10, 64)
-	return n, err == nil
-}
 
 // PartsDone closes a split ticket when its last part is closed. Every method is safe to run again
 // and again: a ticket gets one comment and one close.
@@ -57,8 +42,8 @@ func (p PartsDone) log() *slog.Logger {
 	return p.Log
 }
 
-// AfterClose checks the parent of a part that was closed: when the issue is closed and carries a
-// split-from marker, the parent it names is closed too if every part is done. Any other issue, and a
+// AfterClose checks the parent of a part that was closed: when the issue is closed and is a part of
+// a ticket (forge.Parts), that ticket is closed too if every part is done. Any other issue, and a
 // parent that does not exist, change nothing. A parent that closes is a part in turn, and its own
 // parent is checked next.
 func (p PartsDone) AfterClose(ctx context.Context, number int64) error {
@@ -69,9 +54,12 @@ func (p PartsDone) AfterClose(ctx context.Context, number int64) error {
 	if is.Open {
 		return nil
 	}
-	parent, ok := parentOf(is.Body)
-	if !ok {
+	parent, err := p.T.PartOf(ctx, number)
+	if errors.Is(err, forge.ErrNotFound) {
 		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("parent of #%d: %w", number, err)
 	}
 	pis, err := p.T.GetIssue(ctx, parent)
 	if errors.Is(err, forge.ErrNotFound) {
@@ -124,7 +112,7 @@ func (p PartsDone) check(ctx context.Context, is forge.Issue) error {
 	if !ok {
 		return nil
 	}
-	parts, err := splitParts(ctx, p.T, is.Number)
+	parts, err := p.T.ListParts(ctx, is.Number)
 	if err != nil {
 		return fmt.Errorf("parts of #%d: %w", is.Number, err)
 	}
@@ -173,17 +161,21 @@ func (p PartsDone) finish(ctx context.Context, is forge.Issue, w workflow.Workfl
 		p.Next.Sync(ctx, p.T, n)
 	}
 	// A closed ticket may be a part of another one.
-	if parent, ok := parentOf(is.Body); ok {
-		pis, err := p.T.GetIssue(ctx, parent)
-		if errors.Is(err, forge.ErrNotFound) {
-			return nil
-		}
-		if err != nil {
-			return fmt.Errorf("get parent #%d of #%d: %w", parent, n, err)
-		}
-		return p.check(ctx, pis)
+	parent, err := p.T.PartOf(ctx, n)
+	if errors.Is(err, forge.ErrNotFound) {
+		return nil
 	}
-	return nil
+	if err != nil {
+		return fmt.Errorf("parent of #%d: %w", n, err)
+	}
+	pis, err := p.T.GetIssue(ctx, parent)
+	if errors.Is(err, forge.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("get parent #%d of #%d: %w", parent, n, err)
+	}
+	return p.check(ctx, pis)
 }
 
 // openBlockers returns the open issues that block a ticket.
@@ -261,7 +253,7 @@ func (p PartsDone) report(ctx context.Context, parts []forge.Issue) (string, err
 	var b strings.Builder
 	fmt.Fprintf(&b, "**ai-harness**: every part of this ticket is done, so it is closed.\n\n")
 	for _, part := range parts {
-		children, err := splitParts(ctx, p.T, part.Number)
+		children, err := p.T.ListParts(ctx, part.Number)
 		if err != nil {
 			return "", fmt.Errorf("parts of #%d: %w", part.Number, err)
 		}
