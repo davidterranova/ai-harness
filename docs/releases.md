@@ -1,0 +1,31 @@
+# Release notes
+
+What each release of ai-harness requires of an onboarded repository, newest first. To upgrade, follow [Upgrading](onboarding.md#upgrading) and apply every entry between the release the repository pins and the target release. An entry that says "no change needed" was checked.
+
+A change that needs action in onboarded repositories adds an entry here, under the unreleased heading; the heading is renamed when the release is tagged.
+
+## Unreleased (next after v0.9.0)
+
+- **`runs-on: agent` for agent runs.** The workflows `harness onboard` writes send agent runs to `runs-on: agent` (the MacBook and the ThinkCentre; a repository outside the Gitea org `homelab` only gets the ThinkCentre, the Mac runner being registered to that org) and board sync to `runs-on: ubuntu-latest` (any cluster runner). A repository on the `v0.9.0` templates has `runs-on: amd64` for agent runs: change it to `agent` to use the Mac too, or keep it.
+- **`FORGE_*` variables (Inc 9).** The workflows `harness onboard` writes set `FORGE_KIND`, `FORGE_URL`, `FORGE_REPO` and `FORGE_TOKEN` instead of `GITEA_URL`, `GITEA_REPO` and `GITEA_TOKEN`. A repository onboarded earlier needs no change: the engine reads each `FORGE_*` variable, then its `GITEA_*` name, and the kind defaults to Gitea. It also strips both token names from what agents and their checks see.
+- **Workflow `feature@6`** (with the architect agent) is available with the image. Raising `workflows.enabled` to it is optional.
+
+## v0.9.0
+
+- **`runs-on` and multi-architecture images.** The runner image is built for amd64 and arm64. The workflows `harness onboard` writes use `runs-on: amd64` for agent runs and `runs-on: ubuntu-latest` for board sync. Earlier releases are arm64-only: `harness onboard` refuses an `--image-tag` before `v0.9.0`, and a repository onboarded earlier has `runs-on: arm64` in both workflows. Keep those lines until it pins `v0.9.0`; then change them to match, or keep them to stay on the Pi.
+
+## v0.8.1
+
+- **`feature@1` to `feature@3` are retired.** A repository whose `workflows.enabled` names one of them must raise it to `feature@4` or later **before** it pins `v0.8.1`. Otherwise the configuration is rejected as "not in the catalog".
+
+## v0.8.0
+
+- No change needed.
+
+## v0.7.0
+
+- **The `bug` workflow is available.** It is optional. To use it, follow [adding a workflow](onboarding.md#upgrading).
+
+## v0.6.0
+
+- **`HARNESS_PAUSED` in `agents.yaml`.** `agents.yaml` passes the kill switch to the engine: a repository onboarded earlier needs the line `HARNESS_PAUSED: ${{ vars.HARNESS_PAUSED }}` under `env:` when it moves to `v0.6.0`, or `HARNESS_PAUSED` has no effect there.

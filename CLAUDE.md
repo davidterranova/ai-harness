@@ -40,4 +40,4 @@ Wrap with context where the layer adds meaning: `fmt.Errorf("list comments of #%
 
 ## Docs
 
-User-facing behaviour goes in [docs/usage.md](docs/usage.md), onboarding steps in [docs/onboarding.md](docs/onboarding.md). Increments and decisions (D1…) are tracked in [docs/plans/gitea-harness.md](docs/plans/gitea-harness.md).
+User-facing behaviour goes in [docs/usage.md](docs/usage.md), onboarding steps in [docs/onboarding.md](docs/onboarding.md). A change that requires action in onboarded repositories (a workflow file, a variable, a retired workflow version) adds an entry to [docs/releases.md](docs/releases.md), under the unreleased heading. Increments and decisions (D1…) are tracked in [docs/plans/gitea-harness.md](docs/plans/gitea-harness.md).
