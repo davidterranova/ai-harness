@@ -6,7 +6,7 @@ Conventions of this repository that are not obvious from one file. General engin
 
 - `cmd/harness`: the CLI (`validate`, `reconcile`, `sync-issue`, `dispatch`, `workflows`, `onboard`, `digest`, `version`). It reads the environment, builds the logger and the forge client (`cmd/harness/forge.go` is the one place that picks a platform adapter), and wires the packages together. No domain logic here.
 - `internal/workflow`: workflows, versioned references, the catalog. `internal/project`: `.ai-harness/project.yaml`. `internal/agent`: `harness/claude.yaml` and agent definitions.
-- `internal/forge`: the port to a repository on a git platform, as role interfaces (`Issues`, `Comments`, `Labels`, `PullRequests`, `Access`, `Boards`), their sum `Forge`, and `Admin` for onboarding; `forge/gitea` is the Gitea REST adapter; `forge/memory.go` is the in-memory one; `forge/forgetest` is the conformance suite every adapter passes.
+- `internal/forge`: the port to a repository on a git platform, as role interfaces (`Issues`, `Comments`, `Labels`, `PullRequests`, `Access`, `Boards`), their sum `Forge`, and `Admin` for onboarding; `forge/gitea` and `forge/github` are the Gitea and GitHub REST adapters; `forge/memory.go` is the in-memory one; `forge/forgetest` is the conformance suite every adapter passes.
 - `internal/boardsync`: keeps labels, workflow rules and boards in step. `internal/dispatch`: `/ai` commands and the agent runs. `internal/gitops`: the engine's git (agents never get git write access or the token). `internal/onboard`, `internal/digest`: those commands. `internal/version`: the engine version.
 - Imports go one way: `cmd/harness` → `dispatch`, `boardsync`, `onboard`, `digest` → `forge`, `workflow`, `project`, `agent`, `gitops`. Domain packages talk to the platform only through the `forge` role interfaces, each declaring the roles it uses (`boardsync.Forge`, `dispatch.Forge`), never through `forge/gitea` or Gitea directly; only `cmd/harness` imports an adapter (a test in `internal/forge` checks it). Adapters never import a domain package. Do not import `dispatch` or `cmd` from the leaf packages.
 
@@ -24,7 +24,7 @@ Wrap with context where the layer adds meaning: `fmt.Errorf("list comments of #%
 - Use the in-memory forge (`internal/forge/memory.go`), never a live Gitea. A change to the port's contract goes into the conformance suite (`internal/forge/forgetest`) too.
 - Harness config comes from `fstest.MapFS`, not files on disk.
 - Pass `slog.New(slog.NewTextHandler(io.Discard, nil))` as the logger.
-- The forge conformance suite against a live platform is opt-in (`make test-forge-it`, with `FORGE_IT_URL`, `FORGE_IT_TOKEN` and `FORGE_IT_REPO` naming a scratch repository it writes to). Run it when you change an adapter or the port's contract.
+- The forge conformance suite against a live platform is opt-in (`make test-forge-it`, with `FORGE_IT_URL`, `FORGE_IT_TOKEN` and `FORGE_IT_REPO` naming a scratch repository it writes to, and `FORGE_IT_KIND=github` for GitHub). Run it on each platform when you change an adapter or the port's contract.
 - Real-CLI tests in `internal/agent` and `internal/dispatch` are opt-in (`HARNESS_CLAUDE_IT=1`, or `make test-claude-it`; needs a local Claude login). Run them when you change agent definitions, prompts whose report the engine parses, tool permissions or `harness/claude.yaml`; CI cannot.
 
 ## Checks

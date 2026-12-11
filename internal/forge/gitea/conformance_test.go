@@ -16,8 +16,8 @@ import (
 //	HARNESS_FORGE_IT=1 FORGE_IT_URL=https://git.example.com FORGE_IT_TOKEN=… FORGE_IT_REPO=owner/scratch \
 //	  go test ./internal/forge/gitea -run Conformance
 func TestGiteaConformance(t *testing.T) {
-	if os.Getenv("HARNESS_FORGE_IT") != "1" {
-		t.Skip("set HARNESS_FORGE_IT=1, FORGE_IT_URL, FORGE_IT_TOKEN and FORGE_IT_REPO to run against a scratch repository")
+	if os.Getenv("HARNESS_FORGE_IT") != "1" || (os.Getenv("FORGE_IT_KIND") != "" && os.Getenv("FORGE_IT_KIND") != forge.KindGitea) {
+		t.Skip("set HARNESS_FORGE_IT=1, FORGE_IT_URL, FORGE_IT_TOKEN and FORGE_IT_REPO (FORGE_IT_KIND=gitea, the default) to run against a scratch repository")
 	}
 	url, repo := os.Getenv("FORGE_IT_URL"), os.Getenv("FORGE_IT_REPO")
 	c, err := New(forge.Config{URL: url, Token: os.Getenv("FORGE_IT_TOKEN"), Repo: repo, Exclusive: forgetest.Scopes})
