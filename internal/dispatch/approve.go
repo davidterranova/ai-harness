@@ -252,14 +252,7 @@ func (s *Service) createParts(ctx context.Context, parent forge.Issue, w workflo
 	for _, is := range found {
 		existing[is.Title] = is
 	}
-	var ids []int64
-	for _, want := range []string{w.Ref().Label(), next.Label} {
-		id, err := labelID(ctx, s.T, want)
-		if err != nil {
-			return nil, fmt.Errorf("label for the parts of #%d: %w", parent.Number, err)
-		}
-		ids = append(ids, id)
-	}
+	labels := []string{w.Ref().Label(), next.Label}
 	out := make([]forge.Issue, 0, len(parts))
 	for _, p := range parts {
 		if is, ok := existing[p.Title]; ok {
@@ -271,8 +264,9 @@ func (s *Service) createParts(ctx context.Context, parent forge.Issue, w workflo
 			text += "\n\n" + designLink
 		}
 		body := fmt.Sprintf("Split from #%d.\n\n%s\n\n%s\n", parent.Number, text, marker)
-		is, err := s.T.CreateIssue(ctx, p.Title, body, ids)
+		is, err := s.T.CreateIssue(ctx, p.Title, body, labels)
 		if err != nil {
+			// An unknown label fails before the issue exists, so a rerun starts clean.
 			return nil, fmt.Errorf("create the part %q of #%d: %w", p.Title, parent.Number, err)
 		}
 		s.Log.Info("ticket part created", "issue", parent.Number, "part", is.Number)

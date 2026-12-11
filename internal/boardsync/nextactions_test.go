@@ -33,7 +33,7 @@ func setLabel(t *testing.T, mem *forge.Memory, n int64, name string) {
 	labels, _ := mem.ListLabels(ctx)
 	for _, l := range labels {
 		if l.Name == name {
-			if err := mem.AddIssueLabels(ctx, n, []int64{l.ID}); err != nil {
+			if err := mem.AddIssueLabels(ctx, n, []string{l.Name}); err != nil {
 				t.Fatal(err)
 			}
 			return
@@ -51,7 +51,7 @@ func syncOnce(t *testing.T, svc *Service, n int64) {
 
 func TestSyncWritesOneBlockAtTheEndOfTheDescription(t *testing.T) {
 	ctx := context.Background()
-	mem := forge.NewMemory()
+	mem := forge.NewMemory(workflow.ExclusiveScopes)
 	mem.AddIssue(1, true)
 	if err := mem.EditIssueBody(ctx, 1, "A request.\n\n<!-- ai-harness:original -->\nkept\n<!-- /ai-harness:original -->\n"); err != nil {
 		t.Fatal(err)
@@ -86,7 +86,7 @@ func TestSyncWritesOneBlockAtTheEndOfTheDescription(t *testing.T) {
 
 func TestSyncWritesNothingWhenTheBlockIsCurrent(t *testing.T) {
 	ctx := context.Background()
-	mem := forge.NewMemory()
+	mem := forge.NewMemory(workflow.ExclusiveScopes)
 	mem.AddIssue(1, true)
 	writes := &countingWrites{Memory: mem}
 	cat, proj := fixture(t)
@@ -109,7 +109,7 @@ func TestSyncWritesNothingWhenTheBlockIsCurrent(t *testing.T) {
 
 func TestSyncPutsADeletedBlockBack(t *testing.T) {
 	ctx := context.Background()
-	mem := forge.NewMemory()
+	mem := forge.NewMemory(workflow.ExclusiveScopes)
 	mem.AddIssue(1, true)
 	svc := newService(t, mem)
 	if err := svc.SyncLabels(ctx); err != nil {
@@ -128,7 +128,7 @@ func TestSyncPutsADeletedBlockBack(t *testing.T) {
 
 func TestSyncLeavesTheDescriptionWithUnbalancedMarkers(t *testing.T) {
 	ctx := context.Background()
-	mem := forge.NewMemory()
+	mem := forge.NewMemory(workflow.ExclusiveScopes)
 	mem.AddIssue(1, true)
 	broken := "text\n" + nextactions.Begin + "\nhalf a block"
 	if err := mem.EditIssueBody(ctx, 1, broken); err != nil {
@@ -165,7 +165,7 @@ func TestSyncSkipsTicketsItDoesNotManage(t *testing.T) {
 		"a version not in the catalog": {"workflow/feature@9"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			mem := forge.NewMemory()
+			mem := forge.NewMemory(workflow.ExclusiveScopes)
 			mem.AddIssue(1, true, labels...)
 			if err := mem.EditIssueBody(ctx, 1, "untouched"); err != nil {
 				t.Fatal(err)
@@ -180,7 +180,7 @@ func TestSyncSkipsTicketsItDoesNotManage(t *testing.T) {
 
 func TestAWriteFailureDoesNotFailTheSync(t *testing.T) {
 	ctx := context.Background()
-	mem := forge.NewMemory()
+	mem := forge.NewMemory(workflow.ExclusiveScopes)
 	mem.AddIssue(1, true)
 	var logs bytes.Buffer
 	cat, proj := fixture(t)
@@ -202,7 +202,7 @@ func TestAWriteFailureDoesNotFailTheSync(t *testing.T) {
 
 func TestTwoSyncsAtOnceLeaveOneBlock(t *testing.T) {
 	ctx := context.Background()
-	mem := forge.NewMemory()
+	mem := forge.NewMemory(workflow.ExclusiveScopes)
 	mem.AddIssue(1, true)
 	if err := newService(t, mem).SyncLabels(ctx); err != nil {
 		t.Fatal(err)
@@ -238,7 +238,7 @@ func TestTheBlockListsApproveAndFixOnlyWhenAnAgentPlans(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	mem := forge.NewMemory()
+	mem := forge.NewMemory(workflow.ExclusiveScopes)
 	mem.AddIssue(1, true, "workflow/feature@5", "status/refinement")
 	svc := New(mem, cat, project.Config{DefaultWorkflow: "feature", Enabled: map[string]int{"feature": 5}}, slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil)))
 	if err := svc.SyncLabels(ctx); err != nil {

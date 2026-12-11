@@ -41,7 +41,7 @@ func runWorkflows(ctx context.Context, args []string, stdout, stderr io.Writer, 
 	}
 	repos = append([]string{getenv("GITEA_REPO")}, repos...)
 	pins, unread, err := collectPins(ctx, repos, func(repo string) (lister, error) {
-		return gitea.New(getenv("GITEA_URL"), getenv("GITEA_TOKEN"), repo)
+		return gitea.New(getenv("GITEA_URL"), getenv("GITEA_TOKEN"), repo, workflow.ExclusiveScopes)
 	})
 	if err != nil {
 		return err

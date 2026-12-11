@@ -15,6 +15,7 @@ import (
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/digest"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge/gitea"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
 )
 
 // runDigest posts the weekly digest issue in GITEA_REPO (ai-harness), covering that repository and
@@ -36,7 +37,7 @@ func runDigest(ctx context.Context, args []string, stdout, stderr io.Writer, get
 	}
 	repos = append([]string{home}, repos...)
 
-	homeClient, err := gitea.New(getenv("GITEA_URL"), getenv("GITEA_TOKEN"), home)
+	homeClient, err := gitea.New(getenv("GITEA_URL"), getenv("GITEA_TOKEN"), home, workflow.ExclusiveScopes)
 	if err != nil {
 		return err
 	}
@@ -55,7 +56,7 @@ func runDigest(ctx context.Context, args []string, stdout, stderr io.Writer, get
 			continue
 		}
 		seen[name] = true
-		c, err := gitea.New(getenv("GITEA_URL"), getenv("GITEA_TOKEN"), name)
+		c, err := gitea.New(getenv("GITEA_URL"), getenv("GITEA_TOKEN"), name, workflow.ExclusiveScopes)
 		if err != nil {
 			return err
 		}

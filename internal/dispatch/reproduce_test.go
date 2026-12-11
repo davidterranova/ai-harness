@@ -63,7 +63,7 @@ func bugSetup(t *testing.T, runner agent.Runner, work *fakeWork) (*forge.Memory,
 	svc.States = &StateRunner{Catalog: bugV1(t), Project: project.Config{Checks: []string{"go test ./..."}}, Work: work, Checks: checks}
 	ctx := context.Background()
 	for _, name := range []string{"status/triage", "status/reproduce", "status/confirm", "workflow/bug@1"} {
-		if _, err := mem.CreateLabel(ctx, forge.Label{Name: name, Exclusive: true}); err != nil {
+		if _, err := mem.EnsureLabel(ctx, forge.LabelSpec{Name: name}); err != nil {
 			t.Fatal(err)
 		}
 	}

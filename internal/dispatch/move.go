@@ -2,9 +2,11 @@ package dispatch
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/nextactions"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
 )
@@ -113,19 +115,14 @@ func (s *Service) resume(ctx context.Context, number int64, cmd Command) error {
 
 // removeLabelByName takes an existing label off an issue.
 func (s *Service) removeLabelByName(ctx context.Context, number int64, name string) error {
-	labels, err := s.T.ListLabels(ctx)
-	if err != nil {
-		return fmt.Errorf("list labels: %w", err)
+	err := s.T.RemoveIssueLabel(ctx, number, name)
+	switch {
+	case errors.Is(err, forge.ErrNotFound):
+		return fmt.Errorf("label %q does not exist; run harness sync-labels: %w", name, err)
+	case err != nil:
+		return fmt.Errorf("remove %s from #%d: %w", name, number, err)
 	}
-	for _, l := range labels {
-		if l.Name == name {
-			if err := s.T.RemoveIssueLabel(ctx, number, l.ID); err != nil {
-				return fmt.Errorf("remove %s from #%d: %w", name, number, err)
-			}
-			return nil
-		}
-	}
-	return fmt.Errorf("label %q does not exist; run harness sync-labels", name)
+	return nil
 }
 
 // declineOnce answers a command that changed nothing, with no next-actions block.

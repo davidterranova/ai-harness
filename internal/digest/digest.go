@@ -188,23 +188,22 @@ func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
 type Sink interface {
 	ListIssues(ctx context.Context, f forge.ListFilter) ([]forge.Issue, error)
 	ListLabels(ctx context.Context) ([]forge.Label, error)
-	CreateLabel(ctx context.Context, l forge.Label) (forge.Label, error)
-	CreateIssue(ctx context.Context, title, body string, labelIDs []int64) (forge.Issue, error)
+	EnsureLabel(ctx context.Context, spec forge.LabelSpec) (forge.Label, error)
+	CreateIssue(ctx context.Context, title, body string, labels []string) (forge.Issue, error)
 	CloseIssue(ctx context.Context, number int64) error
 }
 
 // Publish opens the digest issue, marked harness/ignore so that no workflow picks it up, and
 // closes the earlier digests still open: the latest one is the only open one.
 func Publish(ctx context.Context, sink Sink, title, body string) (forge.Issue, error) {
-	label, err := ignoreLabel(ctx, sink)
-	if err != nil {
+	if err := ignoreLabel(ctx, sink); err != nil {
 		return forge.Issue{}, err
 	}
 	open, err := sink.ListIssues(ctx, forge.ListFilter{Open: true})
 	if err != nil {
 		return forge.Issue{}, err
 	}
-	is, err := sink.CreateIssue(ctx, title, body, []int64{label.ID})
+	is, err := sink.CreateIssue(ctx, title, body, []string{boardsync.IgnoreLabel})
 	if err != nil {
 		return forge.Issue{}, fmt.Errorf("create the digest issue: %w", err)
 	}
@@ -218,15 +217,17 @@ func Publish(ctx context.Context, sink Sink, title, body string) (forge.Issue, e
 	return is, nil
 }
 
-func ignoreLabel(ctx context.Context, sink Sink) (forge.Label, error) {
+// ignoreLabel creates harness/ignore when it is missing, and leaves an existing one as it is.
+func ignoreLabel(ctx context.Context, sink Sink) error {
 	labels, err := sink.ListLabels(ctx)
 	if err != nil {
-		return forge.Label{}, err
+		return err
 	}
 	for _, l := range labels {
 		if l.Name == boardsync.IgnoreLabel {
-			return l, nil
+			return nil
 		}
 	}
-	return sink.CreateLabel(ctx, forge.Label{Name: boardsync.IgnoreLabel, Color: "#cccccc", Description: "Not a ticket: the harness leaves this issue alone"})
+	_, err = sink.EnsureLabel(ctx, forge.LabelSpec{Name: boardsync.IgnoreLabel, Color: "#cccccc", Description: "Not a ticket: the harness leaves this issue alone"})
+	return err
 }

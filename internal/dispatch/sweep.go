@@ -43,7 +43,6 @@ func SweepStale(ctx context.Context, t Forge, bot string, now time.Time, maxAge 
 		}
 		issues = append(issues, is)
 	}
-	var failedID int64
 	swept := 0
 	for _, is := range issues {
 		if !is.HasLabel(labelWorking) {
@@ -65,12 +64,7 @@ func SweepStale(ctx context.Context, t Forge, bot string, now time.Time, maxAge 
 		if err := failClaim(ctx, t, bot, is.Number, since, failedBlock(next, is)); err != nil {
 			return swept, err
 		}
-		if failedID == 0 {
-			if failedID, err = labelID(ctx, t, labelFailed); err != nil {
-				return swept, err
-			}
-		}
-		if err := t.AddIssueLabels(ctx, is.Number, []int64{failedID}); err != nil { // ai/* is exclusive: replaces ai/working
+		if err := t.AddIssueLabels(ctx, is.Number, []string{labelFailed}); err != nil { // ai/* is exclusive: replaces ai/working
 			return swept, fmt.Errorf("label #%d: %w", is.Number, err)
 		}
 		if next != nil {
@@ -123,17 +117,4 @@ func failClaim(ctx context.Context, t Forge, bot string, number int64, since tim
 		return t.EditComment(ctx, c.ID, nextactions.AppendTo(body, block))
 	}
 	return nil // no placeholder: the label alone was left behind
-}
-
-func labelID(ctx context.Context, t forge.Labels, name string) (int64, error) {
-	labels, err := t.ListLabels(ctx)
-	if err != nil {
-		return 0, err
-	}
-	for _, l := range labels {
-		if l.Name == name {
-			return l.ID, nil
-		}
-	}
-	return 0, fmt.Errorf("label %s: %w", name, forge.ErrNotFound)
 }

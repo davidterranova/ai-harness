@@ -56,7 +56,7 @@ func refineSetup(t *testing.T, runner agent.Runner, work *fakeWork) (*forge.Memo
 		}}
 	ctx := context.Background()
 	for _, name := range []string{"status/refinement", "status/todo", "status/done", "workflow/feature@5"} {
-		if _, err := mem.CreateLabel(ctx, forge.Label{Name: name, Exclusive: true}); err != nil {
+		if _, err := mem.EnsureLabel(ctx, forge.LabelSpec{Name: name}); err != nil {
 			t.Fatal(err)
 		}
 	}

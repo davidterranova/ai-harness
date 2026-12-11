@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
 )
 
 type fakeSource struct {
@@ -72,7 +73,7 @@ type fakeSink struct {
 	closed  []int64
 }
 
-func (f *fakeSink) CreateIssue(_ context.Context, title, _ string, labels []int64) (forge.Issue, error) {
+func (f *fakeSink) CreateIssue(_ context.Context, title, _ string, labels []string) (forge.Issue, error) {
 	f.created = append(f.created, title)
 	return forge.Issue{Number: 99, Title: title}, nil
 }
@@ -83,8 +84,8 @@ func (f *fakeSink) CloseIssue(_ context.Context, n int64) error {
 
 func TestPublishClosesTheEarlierDigest(t *testing.T) {
 	ctx := context.Background()
-	sink := &fakeSink{Memory: forge.NewMemory()}
-	if _, err := sink.CreateLabel(ctx, forge.Label{Name: "harness/ignore"}); err != nil {
+	sink := &fakeSink{Memory: forge.NewMemory(workflow.ExclusiveScopes)}
+	if _, err := sink.EnsureLabel(ctx, forge.LabelSpec{Name: "harness/ignore"}); err != nil {
 		t.Fatal(err)
 	}
 	sink.AddIssue(5, true, "harness/ignore") // last week's digest

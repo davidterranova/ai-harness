@@ -248,7 +248,7 @@ func TestUpdate(t *testing.T) {
 	build := func(text string) func(forge.Issue) (string, bool) {
 		return func(forge.Issue) (string, bool) { return Begin + "\n" + text + "\n" + End, true }
 	}
-	mem := forge.NewMemory()
+	mem := forge.NewMemory(workflow.ExclusiveScopes)
 	mem.AddIssue(1, true)
 	if err := mem.EditIssueBody(ctx, 1, "Human text."); err != nil {
 		t.Fatal(err)

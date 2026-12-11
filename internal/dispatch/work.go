@@ -584,16 +584,11 @@ func (s *Service) setStatus(ctx context.Context, number int64, label string) err
 
 // addLabelByName adds an existing label to an issue.
 func (s *Service) addLabelByName(ctx context.Context, number int64, label string) error {
-	labels, err := s.T.ListLabels(ctx)
-	if err != nil {
-		return err
+	err := s.T.AddIssueLabels(ctx, number, []string{label})
+	if errors.Is(err, forge.ErrNotFound) {
+		return fmt.Errorf("label %q does not exist; run harness sync-labels: %w", label, err)
 	}
-	for _, l := range labels {
-		if l.Name == label {
-			return s.T.AddIssueLabels(ctx, number, []int64{l.ID})
-		}
-	}
-	return fmt.Errorf("label %q does not exist; run harness sync-labels", label)
+	return err
 }
 
 var slugUnsafe = regexp.MustCompile(`[^a-z0-9]+`)

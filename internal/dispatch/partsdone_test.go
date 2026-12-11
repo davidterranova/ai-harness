@@ -53,9 +53,9 @@ func (failingMerged) ListMergedPullRequests(context.Context) ([]forge.PullReques
 // splitFixture is parent #5 on feature@6 in Split.
 func splitFixture(t *testing.T) (*forge.Memory, PartsDone) {
 	t.Helper()
-	mem := forge.NewMemory()
+	mem := forge.NewMemory(workflow.ExclusiveScopes)
 	for _, name := range []string{"status/refinement", "status/split", "status/done", "workflow/feature@6", "workflow/feature@5"} {
-		if _, err := mem.CreateLabel(context.Background(), forge.Label{Name: name, Exclusive: strings.HasPrefix(name, "status/")}); err != nil {
+		if _, err := mem.EnsureLabel(context.Background(), forge.LabelSpec{Name: name}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -149,11 +149,7 @@ func TestNestedSplitClosesFromTheBottomUp(t *testing.T) {
 	mem, pd := splitFixture(t)
 	addPart(t, mem, 6, 5, true) // A
 	addPart(t, mem, 7, 5, true) // B, split again: it waits in Split
-	id, err := labelID(context.Background(), mem, "status/split")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := mem.AddIssueLabels(context.Background(), 7, []int64{id}); err != nil {
+	if err := mem.AddIssueLabels(context.Background(), 7, []string{"status/split"}); err != nil {
 		t.Fatal(err)
 	}
 	addPart(t, mem, 8, 7, true) // B1
@@ -304,14 +300,12 @@ func TestAnInterruptedCloseIsFinishedWithoutASecondComment(t *testing.T) {
 		},
 		"commented and moved to Done": func(t *testing.T, mem *forge.Memory) {
 			mem.AddComment(5, "ai-bot", "done\n\n"+fmt.Sprintf(partsDoneMarker, 5))
-			id, _ := labelID(context.Background(), mem, "status/done")
-			if err := mem.AddIssueLabels(context.Background(), 5, []int64{id}); err != nil {
+			if err := mem.AddIssueLabels(context.Background(), 5, []string{"status/done"}); err != nil {
 				t.Fatal(err)
 			}
 		},
 		"moved to Done only": func(t *testing.T, mem *forge.Memory) {
-			id, _ := labelID(context.Background(), mem, "status/done")
-			if err := mem.AddIssueLabels(context.Background(), 5, []int64{id}); err != nil {
+			if err := mem.AddIssueLabels(context.Background(), 5, []string{"status/done"}); err != nil {
 				t.Fatal(err)
 			}
 		},

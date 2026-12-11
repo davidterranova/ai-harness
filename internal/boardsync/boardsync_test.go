@@ -134,7 +134,7 @@ func newService(t *testing.T, mem *forge.Memory) *Service {
 
 func TestSyncIssueWalksTheBoard(t *testing.T) {
 	ctx := context.Background()
-	mem := forge.NewMemory()
+	mem := forge.NewMemory(workflow.ExclusiveScopes)
 	is := mem.AddIssue(1, true)
 	if err := newService(t, mem).SyncLabels(ctx); err != nil {
 		t.Fatal(err)
@@ -147,7 +147,7 @@ func TestSyncIssueWalksTheBoard(t *testing.T) {
 	if !got.HasLabel("workflow/feature@2") || !got.HasLabel("status/todo") {
 		t.Fatalf("labels = %v", got.Labels)
 	}
-	if b, c := mem.Card(is.ID); b != "Feature" || c != "Todo" {
+	if b, c := mem.Card(is.Number); b != "Feature" || c != "Todo" {
 		t.Fatalf("card at %s/%s, want Feature/Todo", b, c)
 	}
 
@@ -155,13 +155,13 @@ func TestSyncIssueWalksTheBoard(t *testing.T) {
 	labels, _ := mem.ListLabels(ctx)
 	for _, l := range labels {
 		if l.Name == "status/in-review" {
-			_ = mem.AddIssueLabels(ctx, 1, []int64{l.ID})
+			_ = mem.AddIssueLabels(ctx, 1, []string{l.Name})
 		}
 	}
 	if _, err := newService(t, mem).SyncIssue(ctx, 1, "", true); err != nil {
 		t.Fatal(err)
 	}
-	if b, c := mem.Card(is.ID); b != "Feature" || c != "In Review" {
+	if b, c := mem.Card(is.Number); b != "Feature" || c != "In Review" {
 		t.Fatalf("card at %s/%s, want Feature/In Review", b, c)
 	}
 
@@ -171,7 +171,7 @@ func TestSyncIssueWalksTheBoard(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, _ = mem.GetIssue(ctx, 1)
-	if b, c := mem.Card(is.ID); c != "Done" || !got.HasLabel("status/done") || got.HasLabel("status/in-review") {
+	if b, c := mem.Card(is.Number); c != "Done" || !got.HasLabel("status/done") || got.HasLabel("status/in-review") {
 		t.Fatalf("card at %s/%s, labels %v", b, c, got.Labels)
 	}
 	if len(mem.Comments[1]) != 0 {
@@ -181,7 +181,7 @@ func TestSyncIssueWalksTheBoard(t *testing.T) {
 
 func TestSyncIssueIsIdempotent(t *testing.T) {
 	ctx := context.Background()
-	mem := forge.NewMemory()
+	mem := forge.NewMemory(workflow.ExclusiveScopes)
 	mem.AddIssue(1, true, "workflow/bug")
 	if _, err := newService(t, mem).SyncIssue(ctx, 1, "", true); err != nil {
 		t.Fatal(err)
@@ -201,7 +201,7 @@ func TestSyncIssueIsIdempotent(t *testing.T) {
 
 func TestSyncIssueRevertsAnInvalidStatusWithAComment(t *testing.T) {
 	ctx := context.Background()
-	mem := forge.NewMemory()
+	mem := forge.NewMemory(workflow.ExclusiveScopes)
 	is := mem.AddIssue(1, true, "workflow/bug")
 	if err := newService(t, mem).SyncLabels(ctx); err != nil {
 		t.Fatal(err)
@@ -212,7 +212,7 @@ func TestSyncIssueRevertsAnInvalidStatusWithAComment(t *testing.T) {
 	labels, _ := mem.ListLabels(ctx)
 	for _, l := range labels {
 		if l.Name == "status/in-review" { // not a bug status
-			_ = mem.AddIssueLabels(ctx, 1, []int64{l.ID})
+			_ = mem.AddIssueLabels(ctx, 1, []string{l.Name})
 		}
 	}
 	if _, err := newService(t, mem).SyncIssue(ctx, 1, "", true); err != nil {
@@ -222,7 +222,7 @@ func TestSyncIssueRevertsAnInvalidStatusWithAComment(t *testing.T) {
 	if !got.HasLabel("status/triage") || got.HasLabel("status/in-review") {
 		t.Fatalf("labels = %v", got.Labels)
 	}
-	if b, c := mem.Card(is.ID); b != "Bugs" || c != "Triage" {
+	if b, c := mem.Card(is.Number); b != "Bugs" || c != "Triage" {
 		t.Fatalf("card at %s/%s", b, c)
 	}
 	if len(mem.Comments[1]) != 1 || !strings.Contains(mem.Comments[1][0], "is not a status of workflow") {
@@ -232,7 +232,7 @@ func TestSyncIssueRevertsAnInvalidStatusWithAComment(t *testing.T) {
 
 func TestReconcileRepairsACardMovedByHand(t *testing.T) {
 	ctx := context.Background()
-	mem := forge.NewMemory()
+	mem := forge.NewMemory(workflow.ExclusiveScopes)
 	is := mem.AddIssue(1, true)
 	if _, _, err := newService(t, mem).Reconcile(ctx, time.Now().Add(-time.Hour)); err != nil {
 		t.Fatal(err)
@@ -241,21 +241,21 @@ func TestReconcileRepairsACardMovedByHand(t *testing.T) {
 	boards, _ := mem.ListBoards(ctx)
 	for _, b := range boards {
 		if b.Title == "Feature" {
-			_ = mem.MoveIssue(ctx, b.ID, is.ID, b.Column("Done").ID)
+			_ = mem.MoveIssue(ctx, b.ID, is.Number, b.Column("Done").ID)
 		}
 	}
 	synced, failed, err := newService(t, mem).Reconcile(ctx, time.Now().Add(-time.Hour))
 	if err != nil || synced != 1 || failed != 0 {
 		t.Fatalf("Reconcile = %d, %d, %v", synced, failed, err)
 	}
-	if _, c := mem.Card(is.ID); c != "Todo" {
+	if _, c := mem.Card(is.Number); c != "Todo" {
 		t.Fatalf("card in %s, want it back in Todo", c)
 	}
 }
 
 func TestSkippedIssueCommentsOnlyWhenNotified(t *testing.T) {
 	ctx := context.Background()
-	mem := forge.NewMemory()
+	mem := forge.NewMemory(workflow.ExclusiveScopes)
 	mem.AddIssue(1, true, "workflow/research")
 	if _, _, err := newService(t, mem).Reconcile(ctx, time.Now()); err != nil {
 		t.Fatal(err)
@@ -273,7 +273,7 @@ func TestSkippedIssueCommentsOnlyWhenNotified(t *testing.T) {
 
 func TestSyncLabelsCreatesExclusiveLabelsOnce(t *testing.T) {
 	ctx := context.Background()
-	mem := forge.NewMemory()
+	mem := forge.NewMemory(workflow.ExclusiveScopes)
 	mem.AddIssue(1, true, "status/todo") // exists, not exclusive yet
 	for i := 0; i < 2; i++ {
 		if err := newService(t, mem).SyncLabels(ctx); err != nil {
@@ -321,8 +321,8 @@ func TestSharedStatusLabelNamesEveryColumnAndIsUpdated(t *testing.T) {
 	}
 
 	// An existing label with the old description is updated.
-	mem := forge.NewMemory()
-	if _, err := mem.CreateLabel(ctx, forge.Label{Name: "status/in-progress", Description: "Status: In Progress", Exclusive: true}); err != nil {
+	mem := forge.NewMemory(workflow.ExclusiveScopes)
+	if _, err := mem.EnsureLabel(ctx, forge.LabelSpec{Name: "status/in-progress", Description: "Status: In Progress"}); err != nil {
 		t.Fatal(err)
 	}
 	svc := New(mem, cat, proj, slog.New(slog.NewTextHandler(io.Discard, nil)))
@@ -351,7 +351,7 @@ func TestTransitionsAreEnforcedForHumans(t *testing.T) {
 		t.Fatal(err)
 	}
 	proj := project.Config{DefaultWorkflow: "feature", Enabled: map[string]int{"feature": 2}}
-	mem := forge.NewMemory()
+	mem := forge.NewMemory(workflow.ExclusiveScopes)
 	is := mem.AddIssue(1, true)
 	svc := func() *Service { return New(mem, cat, proj, slog.New(slog.NewTextHandler(io.Discard, nil))) }
 	if err := svc().SyncLabels(ctx); err != nil {
@@ -364,7 +364,7 @@ func TestTransitionsAreEnforcedForHumans(t *testing.T) {
 		labels, _ := mem.ListLabels(ctx)
 		for _, l := range labels {
 			if l.Name == name {
-				_ = mem.AddIssueLabels(ctx, 1, []int64{l.ID})
+				_ = mem.AddIssueLabels(ctx, 1, []string{l.Name})
 			}
 		}
 	}
@@ -374,7 +374,7 @@ func TestTransitionsAreEnforcedForHumans(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, _ := mem.GetIssue(ctx, 1)
-	if _, c := mem.Card(is.ID); c != "Todo" || !got.HasLabel("status/todo") {
+	if _, c := mem.Card(is.Number); c != "Todo" || !got.HasLabel("status/todo") {
 		t.Fatalf("card %s, labels %v: the change must be reverted", c, got.Labels)
 	}
 	if len(mem.Comments[1]) != 1 || !strings.Contains(mem.Comments[1][0], "Allowed next: `status/in-progress`") {
@@ -385,7 +385,7 @@ func TestTransitionsAreEnforcedForHumans(t *testing.T) {
 	if _, err := svc().SyncIssue(ctx, 1, workflow.ActorHuman, true); err != nil {
 		t.Fatal(err)
 	}
-	if _, c := mem.Card(is.ID); c != "In Progress" {
+	if _, c := mem.Card(is.Number); c != "In Progress" {
 		t.Fatalf("card in %s, want In Progress", c)
 	}
 
@@ -393,7 +393,7 @@ func TestTransitionsAreEnforcedForHumans(t *testing.T) {
 	if _, err := svc().SyncIssue(ctx, 1, "", true); err != nil {
 		t.Fatal(err)
 	}
-	if _, c := mem.Card(is.ID); c != "In Review" {
+	if _, c := mem.Card(is.Number); c != "In Review" {
 		t.Fatalf("card in %s, want In Review", c)
 	}
 }
@@ -427,7 +427,7 @@ func TestSyncBoardsPutsTheNewestVersionsColumnsInItsOrder(t *testing.T) {
 		t.Fatal(err)
 	}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	mem := forge.NewMemory()
+	mem := forge.NewMemory(workflow.ExclusiveScopes)
 
 	// The board as feature@4 made it, plus a column someone added by hand.
 	v4 := project.Config{DefaultWorkflow: "feature", Enabled: map[string]int{"feature": 4}}
@@ -494,7 +494,7 @@ func TestTheArchitectureColumnAndLabelsComeWithFeature6(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			mem := forge.NewMemory()
+			mem := forge.NewMemory(workflow.ExclusiveScopes)
 			svc := New(mem, cat, project.Config{DefaultWorkflow: "feature", Enabled: map[string]int{"feature": tt.version}}, log)
 			if err := svc.SyncLabels(ctx); err != nil {
 				t.Fatal(err)
@@ -523,7 +523,7 @@ func TestAHumanCannotMoveATicketIntoOrOutOfSplit(t *testing.T) {
 	ctx := context.Background()
 	cat := architectureCatalog(t)
 	proj := project.Config{DefaultWorkflow: "feature", Enabled: map[string]int{"feature": 6}}
-	mem := forge.NewMemory()
+	mem := forge.NewMemory(workflow.ExclusiveScopes)
 	svc := func() *Service { return New(mem, cat, proj, slog.New(slog.NewTextHandler(io.Discard, nil))) }
 	if err := svc().SyncLabels(ctx); err != nil {
 		t.Fatal(err)
@@ -536,7 +536,7 @@ func TestAHumanCannotMoveATicketIntoOrOutOfSplit(t *testing.T) {
 		labels, _ := mem.ListLabels(ctx)
 		for _, l := range labels {
 			if l.Name == name {
-				_ = mem.AddIssueLabels(ctx, 1, []int64{l.ID})
+				_ = mem.AddIssueLabels(ctx, 1, []string{l.Name})
 			}
 		}
 	}
@@ -553,7 +553,7 @@ func TestAHumanCannotMoveATicketIntoOrOutOfSplit(t *testing.T) {
 	if _, err := svc().SyncIssue(ctx, 1, "", true); err != nil {
 		t.Fatal(err)
 	}
-	if _, c := mem.Card(is.ID); c != "Split" {
+	if _, c := mem.Card(is.Number); c != "Split" {
 		t.Fatalf("card in %s, want Split", c)
 	}
 
@@ -564,7 +564,7 @@ func TestAHumanCannotMoveATicketIntoOrOutOfSplit(t *testing.T) {
 	if got, _ := mem.GetIssue(ctx, 1); !got.HasLabel("status/split") || got.HasLabel("status/todo") {
 		t.Fatalf("a human move out of Split is reverted: %v", got.Labels)
 	}
-	if _, c := mem.Card(is.ID); c != "Split" {
+	if _, c := mem.Card(is.Number); c != "Split" {
 		t.Fatalf("card in %s, want Split", c)
 	}
 }
@@ -579,7 +579,7 @@ func TestATicketMigratedAheadGetsItsColumn(t *testing.T) {
 		t.Fatal(err)
 	}
 	v4 := project.Config{DefaultWorkflow: "feature", Enabled: map[string]int{"feature": 4}}
-	svc := New(forge.NewMemory(), cat, v4, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	svc := New(forge.NewMemory(workflow.ExclusiveScopes), cat, v4, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	mem := svc.t.(*forge.Memory)
 	if err := svc.SyncLabels(ctx); err != nil {
 		t.Fatal(err)
@@ -595,7 +595,7 @@ func TestATicketMigratedAheadGetsItsColumn(t *testing.T) {
 	if _, err := svc.SyncIssue(ctx, 1, "", true); err != nil {
 		t.Fatal(err)
 	}
-	if b, c := mem.Card(is.ID); b != "Feature" || c != "Refinement" {
+	if b, c := mem.Card(is.Number); b != "Feature" || c != "Refinement" {
 		t.Fatalf("card at %s/%s, want Feature/Refinement", b, c)
 	}
 }

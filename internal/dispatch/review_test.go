@@ -50,7 +50,7 @@ func reviewSetup(t *testing.T, runner agent.Runner) (*forge.Memory, *Service, *f
 	svc.Agents = cfg
 	svc.States = &StateRunner{Catalog: featureV3(t), Project: project.Config{}, Work: work, Checks: svc.States.Checks}
 	ctx := context.Background()
-	if _, err := mem.CreateLabel(ctx, forge.Label{Name: "workflow/feature@3", Exclusive: true}); err != nil {
+	if _, err := mem.EnsureLabel(ctx, forge.LabelSpec{Name: "workflow/feature@3"}); err != nil {
 		t.Fatal(err)
 	}
 	mem.AddIssue(4, true, "workflow/feature@3", "status/in-progress")
@@ -259,7 +259,7 @@ func TestFixOutsideReviewIsExplained(t *testing.T) {
 	labels, _ := mem.ListLabels(ctx)
 	for _, l := range labels {
 		if l.Name == "status/todo" {
-			_ = mem.AddIssueLabels(ctx, 4, []int64{l.ID})
+			_ = mem.AddIssueLabels(ctx, 4, []string{l.Name})
 		}
 	}
 	mem.AddComment(4, "dev", "/ai fix now")

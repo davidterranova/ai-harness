@@ -28,7 +28,7 @@ func addLabel(t *testing.T, mem *forge.Memory, n int64, name string) {
 	labels, _ := mem.ListLabels(context.Background())
 	for _, l := range labels {
 		if l.Name == name {
-			if err := mem.AddIssueLabels(context.Background(), n, []int64{l.ID}); err != nil {
+			if err := mem.AddIssueLabels(context.Background(), n, []string{l.Name}); err != nil {
 				t.Fatal(err)
 			}
 			return
@@ -202,7 +202,7 @@ func TestMigrateKeepsTheStatusOrRefuses(t *testing.T) {
 	svc.States.Catalog = cat
 	svc.States.Project.Enabled = map[string]int{"feature": 2, "bug": 1}
 	for _, name := range []string{"workflow/bug@1", "status/triage"} {
-		if _, err := mem.CreateLabel(ctx, forge.Label{Name: name, Exclusive: true}); err != nil {
+		if _, err := mem.EnsureLabel(ctx, forge.LabelSpec{Name: name}); err != nil {
 			t.Fatal(err)
 		}
 	}
