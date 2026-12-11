@@ -140,8 +140,8 @@ func TestFirstOnboardingThenNothingToDo(t *testing.T) {
 	if !strings.Contains(files[".gitea/workflows/agents.yaml"], Image+":v0.9.0-go") || !strings.Contains(files[".gitea/workflows/harness.yaml"], Image+":v0.9.0\n") {
 		t.Error("the agents use the Go variant and board sync the base image, both pinned to v0.9.0")
 	}
-	if !strings.Contains(files[".gitea/workflows/agents.yaml"], "runs-on: amd64\n") || !strings.Contains(files[".gitea/workflows/harness.yaml"], "runs-on: ubuntu-latest\n") {
-		t.Error("agent runs go to the amd64 runner and board sync to either runner")
+	if !strings.Contains(files[".gitea/workflows/agents.yaml"], "runs-on: agent\n") || !strings.Contains(files[".gitea/workflows/harness.yaml"], "runs-on: ubuntu-latest\n") {
+		t.Error("agent runs go to the agent runners and board sync to either runner")
 	}
 	labels, _ := f.ListLabels(ctx)
 	boards, _ := f.ListBoards(ctx)
@@ -240,7 +240,7 @@ func TestUnknownWorkflowIsRejected(t *testing.T) {
 }
 
 // TestArm64OnlyReleasesAreRefused checks that a release before the multi-arch image is refused,
-// since the workflows send agent runs to the amd64 runner, and that other tags pass.
+// since the workflows may send agent runs to the amd64 runner, and that other tags pass.
 func TestArm64OnlyReleasesAreRefused(t *testing.T) {
 	cases := map[string]bool{ // tag -> refused
 		"v0.5.0": true, "v0.8.1": true,
