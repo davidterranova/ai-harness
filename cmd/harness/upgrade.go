@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/onboard"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/upgrade"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
@@ -27,13 +28,19 @@ func runUpgrade(ctx context.Context, args []string, stdout, stderr io.Writer, ge
 	latest := fs.Bool("latest-workflows", false, "raise each enabled workflow to its latest version")
 	registryDir := fs.String("registry", "projects", "where the registry file of the repository is")
 	dryRun := fs.Bool("dry-run", false, "report what would change without changing anything")
+	all := fs.Bool("all", false, "upgrade every repository of the registry instead of <owner>/<repository>")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	if fs.NArg() != 1 || !strings.Contains(fs.Arg(0), "/") {
-		return errors.New("usage: harness upgrade [flags] <owner>/<repository>")
+	const usage = "usage: harness upgrade [flags] <owner>/<repository>\n       harness upgrade [flags] --all"
+	switch {
+	case *all && fs.NArg() > 0:
+		return errors.New("--all takes no repository\n" + usage)
+	case *all && *toolchain != "":
+		return errors.New("--toolchain cannot be used with --all: each repository keeps its own variant")
+	case !*all && (fs.NArg() != 1 || !strings.Contains(fs.Arg(0), "/")):
+		return errors.New(usage)
 	}
-	repo := fs.Arg(0)
 
 	cat, err := workflow.LoadCatalog(os.DirFS(filepath.Join(*harnessDir, "workflows")))
 	if err != nil {
@@ -43,28 +50,86 @@ func runUpgrade(ctx context.Context, args []string, stdout, stderr io.Writer, ge
 	if err != nil {
 		return err
 	}
-	client, err := openAdmin(cfg.ForRepo(repo))
-	if err != nil {
-		return err
-	}
-	rep, err := upgrade.Run(ctx, client, cat, upgrade.Options{
+	opt := upgrade.Options{
 		Bot: *bot, ImageTag: *imageTag, Toolchain: *toolchain, LatestWorkflows: *latest, DryRun: *dryRun,
-	})
-	if err != nil {
+	}
+	one := func(ctx context.Context, repo string) (upgrade.Report, error) {
+		client, err := openAdmin(cfg.ForRepo(repo))
+		if err != nil {
+			return upgrade.Report{}, err
+		}
+		return upgradeRepo(ctx, client, cat, opt, *registryDir)
+	}
+	if *all {
+		entries, err := upgrade.ReadRegistry(os.DirFS(*registryDir))
+		if err != nil {
+			return err
+		}
+		return upgradeAll(ctx, entries, one, stdout)
+	}
+	rep, err := one(ctx, fs.Arg(0))
+	if err != nil && !rep.Opened {
 		return err
 	}
-	if *imageTag != Version {
-		rep.Steps = append(rep.Steps, upgradeStep("templates", "ok", "rendered with the templates of %s, not of %s: run the binary of the target release", Version, *imageTag))
+	printUpgrade(stdout, rep)
+	return err
+}
+
+// upgradeRepo upgrades one repository and records the pull request in its registry file. When
+// only the registry write fails, the report of the opened pull request comes back with the error.
+func upgradeRepo(ctx context.Context, client forge.Admin, cat workflow.Catalog, opt upgrade.Options, registryDir string) (upgrade.Report, error) {
+	rep, err := upgrade.Run(ctx, client, cat, opt)
+	if err != nil {
+		return rep, err
 	}
-	if rep.Opened && !*dryRun {
-		step, err := writeRegistry(*registryDir, rep)
+	if opt.ImageTag != Version {
+		rep.Steps = append(rep.Steps, upgradeStep("templates", "ok", "rendered with the templates of %s, not of %s: run the binary of the target release", Version, opt.ImageTag))
+	}
+	if rep.Opened && !opt.DryRun {
+		step, err := writeRegistry(registryDir, rep)
 		if err != nil {
-			printUpgrade(stdout, rep)
-			return err
+			return rep, err
 		}
 		rep.Steps = append(rep.Steps, step)
 	}
-	printUpgrade(stdout, rep)
+	return rep, nil
+}
+
+// upgradeAll runs one for each registry entry, in order, and goes on after a failure. It prints
+// each report and then a summary; it fails when at least one repository did.
+func upgradeAll(ctx context.Context, entries []upgrade.Entry, one func(context.Context, string) (upgrade.Report, error), stdout io.Writer) error {
+	if len(entries) == 0 {
+		_, _ = fmt.Fprintln(stdout, "no registered repository")
+		return nil
+	}
+	type result struct{ name, outcome string }
+	var results []result
+	failed := 0
+	for _, e := range entries {
+		if e.Err != nil {
+			failed++
+			results = append(results, result{e.File, fmt.Sprintf("failed: %s: %v", e.File, e.Err)})
+			continue
+		}
+		rep, err := one(ctx, e.Repo)
+		if err == nil || rep.Opened {
+			printUpgrade(stdout, rep)
+			_, _ = fmt.Fprintln(stdout)
+		}
+		if err != nil {
+			failed++
+			results = append(results, result{e.Repo, "failed: " + err.Error()})
+			continue
+		}
+		results = append(results, result{e.Repo, rep.Outcome()})
+	}
+	_, _ = fmt.Fprintln(stdout, "Summary")
+	for _, r := range results {
+		_, _ = fmt.Fprintf(stdout, "  %-30s %s\n", r.name, r.outcome)
+	}
+	if failed > 0 {
+		return fmt.Errorf("%d of %d repositories failed", failed, len(entries))
+	}
 	return nil
 }
 

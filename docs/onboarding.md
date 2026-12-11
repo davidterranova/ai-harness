@@ -106,6 +106,14 @@ Run the binary of the target release: the files are rendered from the templates 
 - `--dry-run` reports the files that would change and the versions that would be raised, and writes nothing.
 - `--registry` is the directory of the registry files. After it opens the pull request, the command sets `image` and `workflows` in `projects/<owner>__<repo>.yaml` and adds `upgrade_pull_request`; commit that file to `ai-harness`. It writes a new file when there is none.
 
+To upgrade every onboarded repository in one run, give `--all` instead of `<owner>/<repo>`:
+
+```
+harness upgrade --all [--image-tag vX.Y.Z] [--latest-workflows] [--bot ai-bot] [--registry projects] [--dry-run]
+```
+
+It reads every `*.yaml` file of the `--registry` directory, in file-name order, and runs the upgrade above for the repository named in its `repository` field; `--image-tag`, `--latest-workflows` and `--dry-run` apply to all of them. `--toolchain` is refused with `--all`, because each repository keeps its own variant. A repository that fails (a registry file without `repository`, a repository that does not exist or is not reachable with your token, one that is not onboarded) is reported and the run goes on. Each report is printed, then a summary with one outcome per repository: pull request opened (with its URL), already up to date, pull request already open, would change (dry run), or failed (with the error). The command exits 1 when at least one repository failed, 0 otherwise; with an empty or missing registry it says "no registered repository" and exits 0. Each opened pull request updates its registry file as above: commit the changed `projects/` files afterwards. After an interruption, rerun it: repositories already handled report their open pull request, and get no second one.
+
 A rerun with the same target opens no second pull request: it reports the open one. A branch left by a failed run or a closed pull request is deleted and made again from the default branch. A repository that is already up to date gets no pull request. It upgrades repositories onboarded with `v0.8.1` or later; one that pins a retired workflow version fails validation, so raise it by hand first, as the `v0.8.1` release note says. To do the same by hand:
 
 1. **Pick the target release** (`vX.Y.Z`): a tag of `ai-harness` that publishes `harness-runner:vX.Y.Z` and `vX.Y.Z-go`. [Release notes](releases.md) lists them.
