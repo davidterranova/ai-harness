@@ -12,9 +12,11 @@
 //	harness digest [--days 7] [--dry-run] post the weekly digest of every onboarded repository
 //	harness workflows [--base <git-rev>]  open tickets per workflow version; fails if a removed one is in use
 //	harness version [--json]              print the engine version; --json prints {"version":"v0.8.1"}
+//	harness clone [--depth N] <dir>       clone the job's repository with the bot's credentials, kept out of the checkout
 //
 // Commands that talk to the platform read FORGE_KIND (gitea, the default), FORGE_URL, FORGE_TOKEN
-// and FORGE_REPO (owner/name); each FORGE_* falls back to its GITEA_* name. The harness
+// and FORGE_REPO (owner/name); each FORGE_* falls back to its GITEA_* name. On GitHub, a GitHub App
+// replaces FORGE_TOKEN: FORGE_APP_ID and FORGE_APP_KEY, the engine minting its tokens. The harness
 // directory (workflows, agents, prompts, claude.yaml) is --harness, or $HARNESS_HOME, or ./harness.
 // dispatch also reads GITHUB_RUN_ID to link the run log, and passes the environment, with the
 // Claude token, to the claude CLI.
@@ -70,6 +72,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 		return runDigest(ctx, rest, stdout, stderr, getenv)
 	case "workflows":
 		return runWorkflows(ctx, rest, stdout, stderr, getenv)
+	case "clone":
+		return runClone(ctx, rest, stdout, stderr, getenv)
 	}
 	fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -257,7 +261,8 @@ func runDispatch(ctx context.Context, opt options, issue int64, stdout io.Writer
 		d.States = &dispatch.StateRunner{
 			Catalog: cat, Project: proj, Checks: runCheck,
 			Work: gitops.Repo{
-				Dir: dir, User: bot, Token: cfg.Token,
+				// Asked before each fetch and push: a GitHub App's token is renewed mid-run (G14).
+				Dir: dir, Credentials: client.GitCredentials,
 				AuthorName: bot, AuthorEmail: client.CommitEmail(bot),
 			},
 		}

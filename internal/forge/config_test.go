@@ -29,6 +29,11 @@ func TestConfigFromEnv(t *testing.T) {
 			want: Config{Kind: KindGitea, URL: "https://git.example", Token: "f", Repo: "o/new"},
 		},
 		{
+			name: "a GitHub App",
+			env:  map[string]string{"FORGE_KIND": "github", "FORGE_URL": "https://github.com", "FORGE_REPO": "o/r", "FORGE_APP_ID": " 1234 ", "FORGE_APP_KEY": "-----BEGIN RSA PRIVATE KEY-----"},
+			want: Config{Kind: KindGitHub, URL: "https://github.com", Repo: "o/r", AppID: "1234", AppKey: "-----BEGIN RSA PRIVATE KEY-----"},
+		},
+		{
 			name: "the kind is read case-insensitively",
 			env:  map[string]string{"FORGE_KIND": " Gitea "},
 			want: Config{Kind: KindGitea},
@@ -61,8 +66,9 @@ func TestConfigForRepo(t *testing.T) {
 }
 
 func TestTokenVarsCoverEveryTokenName(t *testing.T) {
-	// ConfigFromEnv reads the token from FORGE_TOKEN or GITEA_TOKEN; both must be stripped from agents.
-	for _, name := range []string{"FORGE_TOKEN", "GITEA_TOKEN"} {
+	// ConfigFromEnv reads the token from FORGE_TOKEN or GITEA_TOKEN, and the App key that mints one
+	// from FORGE_APP_KEY: all must be stripped from agents.
+	for _, name := range []string{"FORGE_TOKEN", "GITEA_TOKEN", "FORGE_APP_KEY"} {
 		found := false
 		for _, v := range TokenVars {
 			found = found || v == name

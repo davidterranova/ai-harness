@@ -246,6 +246,9 @@ type Access interface {
 	Login(ctx context.Context) (string, error)
 	// Permission returns the permission level of a user on the repository (spike F3).
 	Permission(ctx context.Context, user string) (string, error)
+	// GitCredentials returns the user and token git authenticates with over HTTPS, as the account the
+	// forge acts as. Ask again before each use: the token may be short-lived (G14).
+	GitCredentials(ctx context.Context) (user, token string, err error)
 }
 
 // Parts links a split ticket to the tickets it was split into (G8). How the link is kept is the

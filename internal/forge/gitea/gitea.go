@@ -39,6 +39,7 @@ type Client struct {
 	mu       sync.Mutex
 	labelIDs map[string]int64 // label name -> id
 	issueIDs map[int64]int64  // issue number -> global id
+	login    string           // the token's owner, once Login has run
 }
 
 // New returns a client for the repository cfg.Repo ("owner/name") on the Gitea server at cfg.URL.
@@ -81,14 +82,32 @@ func (c *Client) CommitEmail(login string) string {
 // CIDir is where Gitea Actions reads workflows and issue templates.
 func (c *Client) CIDir() string { return ".gitea" }
 
-// Login returns the login of the token's owner.
+// GitCredentials are the token's owner and the token: Gitea takes them as HTTP basic auth.
+func (c *Client) GitCredentials(ctx context.Context) (string, string, error) {
+	login, err := c.Login(ctx)
+	if err != nil {
+		return "", "", err
+	}
+	return login, c.token, nil
+}
+
+// Login returns the login of the token's owner, read once.
 func (c *Client) Login(ctx context.Context) (string, error) {
+	c.mu.Lock()
+	login := c.login
+	c.mu.Unlock()
+	if login != "" {
+		return login, nil
+	}
 	var u struct {
 		Login string `json:"login"`
 	}
 	if err := c.do(ctx, http.MethodGet, "/user", nil, &u); err != nil {
 		return "", err
 	}
+	c.mu.Lock()
+	c.login = u.Login
+	c.mu.Unlock()
 	return u.Login, nil
 }
 
