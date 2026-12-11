@@ -166,7 +166,7 @@ func (s *Service) RunState(ctx context.Context, number int64) (bool, error) {
 	if err != nil {
 		return false, fmt.Errorf("list comments of #%d: %w", number, err)
 	}
-	if s.forbiddenHumanMove(w, state, events) {
+	if s.setByPerson(state.Label, events) {
 		return false, nil // board sync reverts the move
 	}
 	hook := state.OnEnter
@@ -206,8 +206,15 @@ func (s *Service) RunState(ctx context.Context, number int64) (bool, error) {
 	if err := r.execute(ctx); err != nil {
 		_ = s.States.Work.Discard(ctx)
 		if errors.Is(err, errStopped) {
-			body := fmt.Sprintf("⏹️ The `%s` agent was stopped (`ai/paused`): its work was discarded and nothing was pushed or posted. Comment `/ai resume` to resume.\n\n%s",
-				a.Name, footer(a, r.spent, s.RunURL))
+			// A person's `ai/paused` is reverted by board sync, so there is nothing to resume: run again.
+			next := "Comment `/ai resume` to resume."
+			if fresh, err := s.T.LabelEvents(ctx, number); err != nil {
+				s.Log.Warn("cannot tell who paused the ticket", "issue", number, "error", err)
+			} else if s.setByPerson(labelPaused, fresh) {
+				next = "`ai/paused` was added by hand, and the harness removes it. Comment `/ai retry` to run the agent again."
+			}
+			body := fmt.Sprintf("⏹️ The `%s` agent was stopped (`ai/paused`): its work was discarded and nothing was pushed or posted. %s\n\n%s",
+				a.Name, next, footer(a, r.spent, s.RunURL))
 			return true, s.finishRun(ctx, number, claim.ID, body+"\n\n"+r.tag)
 		}
 		s.Log.Error("state run failed", "issue", number, "agent", a.Name, "error", err)
@@ -219,31 +226,16 @@ func (s *Service) RunState(ctx context.Context, number int64) (bool, error) {
 	return true, nil
 }
 
-// forbiddenHumanMove reports whether the latest status label was added by a human and the move
-// from the previous status is not allowed for a human. Events without an actor, or by the bot, are
-// not checked.
-func (s *Service) forbiddenHumanMove(w workflow.Workflow, state workflow.State, events []tracker.LabelEvent) bool {
+// setByPerson reports whether the latest event that added the label was a person's: not the bot's,
+// and not unattributed. Board sync reverts such a change, so no agent starts on it.
+func (s *Service) setByPerson(label string, events []tracker.LabelEvent) bool {
 	var latest *tracker.LabelEvent
 	for i := range events {
-		e := events[i]
-		if e.Added && e.Label == state.Label && (latest == nil || e.ID > latest.ID) {
+		if e := events[i]; e.Added && e.Label == label && (latest == nil || e.ID > latest.ID) {
 			latest = &events[i]
 		}
 	}
-	if latest == nil || latest.Actor == "" || strings.EqualFold(latest.Actor, s.Bot) {
-		return false
-	}
-	var prev workflow.State
-	var prevID int64
-	for _, e := range events {
-		if !e.Added || e.ID >= latest.ID || e.ID <= prevID {
-			continue
-		}
-		if st, ok := w.StateByLabel(e.Label); ok && st.ID != state.ID {
-			prev, prevID = st, e.ID
-		}
-	}
-	return prevID != 0 && !w.Allows(prev.ID, state.ID, workflow.ActorHuman)
+	return latest != nil && latest.Actor != "" && !strings.EqualFold(latest.Actor, s.Bot)
 }
 
 // agentFor resolves a state's agent: its definition, then the repository's settings, then the

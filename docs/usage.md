@@ -216,6 +216,8 @@ Each command gets exactly one reply, even when several runs start at once. A fai
 | `ai/paused` | No state agent runs on this ticket; `/ai ask` still answers. | `/ai stop` (`/ai resume` removes it) |
 | `harness/ignore` | Not a ticket: no workflow, no board, no agent. The weekly digest carries it. | you, or the digest |
 
+**A person's change to a `status/*` label or to `ai/paused` is reverted**, whoever makes it (owners and admins included). Only the harness account sets them, because every move has a command (`/ai start`, `/ai back`, `/ai stop`, `/ai resume`, …) that checks the workflow's rules, keeps the board and the agents in step, and records the move; a label set by hand skips all of that. Within about a minute the harness puts the label back as it was (adding, removing or replacing a status label alike; a ticket opened with a status label starts in the first state) and posts one comment that names the commands that apply from the restored state. No agent starts on the change, and a closed ticket stays in Done. If you add `ai/paused` while an agent runs, the harness removes it; a run that saw it first stops, and its comment says to `/ai retry`.
+
 ## Workflow versions
 
 A published workflow version never changes; changes come as a new version. Tickets keep the version they started with:

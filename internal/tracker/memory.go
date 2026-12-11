@@ -28,10 +28,13 @@ type Memory struct {
 	// PermissionErr, when set, is returned by every Permission call (a bot without admin rights).
 	PermissionErr error
 	Events        map[int64][]LabelEvent // by issue number
-	Pulls         []PullRequest
-	Reviews       map[int64][]Review // by pull request number
-	clock         time.Time
-	blockers      map[int64][]int64 // issue number -> numbers of the issues that block it
+	// Actor is who the label changes made through the Tracker methods are attributed to; empty means
+	// Bot. A test sets it to a person to simulate a change made by hand.
+	Actor    string
+	Pulls    []PullRequest
+	Reviews  map[int64][]Review // by pull request number
+	clock    time.Time
+	blockers map[int64][]int64 // issue number -> numbers of the issues that block it
 }
 
 // now is a strictly increasing clock, so events made one after the other in a test are ordered.
@@ -64,6 +67,14 @@ func NewMemory() *Memory {
 }
 
 func (m *Memory) id() int64 { m.nextID++; return m.nextID }
+
+// actor is who a label change is attributed to. The caller holds m.mu.
+func (m *Memory) actor() string {
+	if m.Actor != "" {
+		return m.Actor
+	}
+	return m.Bot
+}
 
 // AddIssue creates an issue with the given labels (created on the fly, not exclusive unless they
 // already exist as such) and returns it.
@@ -278,13 +289,13 @@ func (m *Memory) addLabels(is *memIssue, ids []int64) error {
 				if !other.Exclusive || scope(name) != scope(l.Name) {
 					kept = append(kept, name)
 				} else {
-					m.Events[number] = append(m.Events[number], LabelEvent{ID: m.id(), Label: name, CreatedAt: m.now()})
+					m.Events[number] = append(m.Events[number], LabelEvent{ID: m.id(), Label: name, Actor: m.actor(), CreatedAt: m.now()})
 				}
 			}
 			is.Labels = kept
 		}
 		is.Labels = append(is.Labels, l.Name)
-		m.Events[number] = append(m.Events[number], LabelEvent{ID: m.id(), Label: l.Name, Added: true, CreatedAt: m.now()})
+		m.Events[number] = append(m.Events[number], LabelEvent{ID: m.id(), Label: l.Name, Added: true, Actor: m.actor(), CreatedAt: m.now()})
 	}
 	is.updated = time.Now()
 	return nil
@@ -305,7 +316,7 @@ func (m *Memory) RemoveIssueLabel(_ context.Context, number, id int64) error {
 		}
 	}
 	if len(kept) != len(is.Labels) {
-		m.Events[number] = append(m.Events[number], LabelEvent{ID: m.id(), Label: l.Name, CreatedAt: m.now()})
+		m.Events[number] = append(m.Events[number], LabelEvent{ID: m.id(), Label: l.Name, Actor: m.actor(), CreatedAt: m.now()})
 	}
 	is.Labels = kept
 	return nil

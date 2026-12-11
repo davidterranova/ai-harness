@@ -21,6 +21,9 @@ type Service struct {
 	cat  workflow.Catalog
 	proj project.Config
 	log  *slog.Logger
+	// Bot is the login of the harness account. Without it, a change made by hand cannot be told from
+	// the harness's own, and none is reverted.
+	Bot string
 	// Plans tells whether an agent refines or designs tickets (agent.Config.Plans); the block uses it
 	// to list `/ai approve` and `/ai fix`. Nil means no agent does.
 	Plans func(agent string) bool
@@ -200,7 +203,19 @@ func (s *Service) syncIssue(ctx context.Context, is tracker.Issue, actor string,
 	if err != nil {
 		return res, err
 	}
-	d := Decide(is, snap.locate(is.ID), actor, s.cat, s.proj)
+	var h *History
+	if actor != "" && s.Bot != "" {
+		// A person's change to a status or ai/paused is put back, from the history rather than from
+		// the card: the history says what the harness last accepted. The transition check is not
+		// needed any more, as no person's status change is kept.
+		events, err := s.t.LabelEvents(ctx, is.Number)
+		if err != nil {
+			return res, fmt.Errorf("label events of #%d: %w", is.Number, err)
+		}
+		hist := Analyse(events, s.Bot)
+		h, actor = &hist, ""
+	}
+	d := decide(is, snap.locate(is.ID), actor, h, s.cat, s.proj)
 	if d.Skip {
 		res.Skipped = true
 		if notify && len(d.Notes) > 0 {
@@ -224,6 +239,9 @@ func (s *Service) syncIssue(ctx context.Context, is tracker.Issue, actor string,
 			return res, fmt.Errorf("add labels to #%d: %w", is.Number, err)
 		}
 	}
+	if err := s.loadLabels(ctx); err != nil {
+		return res, err
+	}
 	for _, name := range d.RemoveLabels {
 		l, ok := s.labels[name]
 		if !ok {
@@ -234,6 +252,10 @@ func (s *Service) syncIssue(ctx context.Context, is tracker.Issue, actor string,
 			return res, fmt.Errorf("remove label %q from #%d: %w", name, is.Number, err)
 		}
 		res.Changes = append(res.Changes, "-"+name)
+	}
+
+	for _, r := range d.Reverts {
+		s.log.Info("change by a person reverted", "issue", is.Number, "label", r.Label, "actor", r.Actor, "restored", r.Restored)
 	}
 
 	moved, err := s.placeCard(ctx, snap, is, d)

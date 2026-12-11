@@ -152,19 +152,11 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 			if err != nil {
 				return err
 			}
+			// The sync reads the label history to tell a person's change from the bot's, so a late
+			// run does not revert what the bot did since.
+			svc.Bot = bot
 			if !strings.EqualFold(*sender, bot) {
 				actor = workflow.ActorHuman
-				// A late run sees moves the bot made since; those are not the human's.
-				if events, err := client.LabelEvents(ctx, *issue); err == nil {
-					for i := len(events) - 1; i >= 0; i-- {
-						if e := events[i]; e.Added && strings.HasPrefix(e.Label, workflow.StatusPrefix) {
-							if strings.EqualFold(e.Actor, bot) {
-								actor = ""
-							}
-							break
-						}
-					}
-				}
 			}
 		}
 		res, err := svc.SyncIssue(ctx, *issue, actor, true)
