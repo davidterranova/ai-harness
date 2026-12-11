@@ -132,6 +132,17 @@ func TestBranchProtection(t *testing.T) {
 			wantErr:       forge.ErrUnsupported,
 		},
 	}
+	// GitHub refuses even to read a branch's rules on a plan without rulesets (seen live on a private
+	// repository of a free personal account).
+	t.Run("the plan refuses to read the rules", func(t *testing.T) {
+		c, _ := newFake(t, map[string]func(http.ResponseWriter, string){
+			"GET /branches/main":       ok(`{"protected":false}`),
+			"GET /rules/branches/main": reply(http.StatusForbidden, `{"message":"Upgrade to GitHub Pro or make this repository public to enable this feature."}`),
+		})
+		if _, err := c.BranchProtected(context.Background(), "main"); !errors.Is(err, forge.ErrUnsupported) {
+			t.Errorf("err = %v, want ErrUnsupported", err)
+		}
+	})
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			var body string

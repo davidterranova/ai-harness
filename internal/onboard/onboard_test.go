@@ -399,6 +399,12 @@ func (g *githubFake) CollaboratorPermission(_ context.Context, u string) (string
 func (g *githubFake) AddCollaborator(context.Context, string, string) error {
 	return fmt.Errorf("%w: install the GitHub App on homelab/cqrs: https://github.com/apps/ai-harness/installations/new", forge.ErrUnsupported)
 }
+func (g *githubFake) BranchProtected(ctx context.Context, b string) (bool, error) {
+	if g.noRulesets { // GitHub refuses even to read the rules on such a plan
+		return false, fmt.Errorf("%w: GitHub offers rulesets on this repository only with a paid plan or if it is public", forge.ErrUnsupported)
+	}
+	return g.fakeForge.BranchProtected(ctx, b)
+}
 func (g *githubFake) ProtectBranch(ctx context.Context, b string, users []string) error {
 	if g.noRulesets {
 		return fmt.Errorf("%w: GitHub offers rulesets on this repository only with a paid plan or if it is public", forge.ErrUnsupported)
@@ -414,6 +420,7 @@ func TestOnboardingAGitHubRepository(t *testing.T) {
 		noRulesets  bool
 		secrets     []string
 		appID       string
+		dryRun      bool
 		wantStatus  map[string]string
 		wantPending bool
 	}{
@@ -438,6 +445,11 @@ func TestOnboardingAGitHubRepository(t *testing.T) {
 			wantPending: true,
 		},
 		{
+			name: "no rulesets on the plan, in a dry run: reported, not pending", installed: true, noRulesets: true, appID: "1234", dryRun: true,
+			secrets:    []string{"AI_BOT_APP_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "HARNESS_REGISTRY_TOKEN"},
+			wantStatus: map[string]string{"branch protection": "unavailable"},
+		},
+		{
 			name: "no rulesets on the plan: reported, not pending", installed: true, noRulesets: true, appID: "1234",
 			secrets:    []string{"AI_BOT_APP_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "HARNESS_REGISTRY_TOKEN"},
 			wantStatus: map[string]string{"branch protection": "unavailable"},
@@ -448,7 +460,7 @@ func TestOnboardingAGitHubRepository(t *testing.T) {
 			f := &githubFake{fakeForge: newFake(false), installed: tt.installed, noRulesets: tt.noRulesets}
 			f.repoSecrets = tt.secrets
 			o := opts()
-			o.Bot, o.AppID = "ai-harness[bot]", tt.appID
+			o.Bot, o.AppID, o.DryRun = "ai-harness[bot]", tt.appID, tt.dryRun
 			rep, err := Run(ctx, f, catalog(t), o, "davidterranova")
 			if err != nil {
 				t.Fatal(err)
@@ -460,6 +472,9 @@ func TestOnboardingAGitHubRepository(t *testing.T) {
 			}
 			if rep.Pending() != tt.wantPending {
 				t.Errorf("pending = %t, want %t", rep.Pending(), tt.wantPending)
+			}
+			if tt.dryRun {
+				return
 			}
 			if tt.appID != "" && f.vars["AI_BOT_APP_ID"] != tt.appID {
 				t.Errorf("AI_BOT_APP_ID = %q", f.vars["AI_BOT_APP_ID"])

@@ -287,6 +287,11 @@ func variables(ctx context.Context, f forge.Admin, _ forge.RepoInfo, opt Options
 
 func protection(ctx context.Context, f forge.Admin, info forge.RepoInfo, opt Options, rep *Report) error {
 	ok, err := f.BranchProtected(ctx, info.DefaultBranch)
+	if errors.Is(err, forge.ErrUnsupported) {
+		// Nothing the operator can fix short of changing plan: reported, not pending, in a dry run too.
+		rep.add("branch protection", "unavailable", "%v; the bot could merge into %s", err, info.DefaultBranch)
+		return nil
+	}
 	if err != nil {
 		return fmt.Errorf("branch protections: %w", err)
 	}

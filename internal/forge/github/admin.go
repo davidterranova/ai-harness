@@ -147,7 +147,7 @@ func (c *Client) SetVariable(ctx context.Context, name, value string, exists boo
 }
 
 // BranchProtected reports whether a branch protection rule or an active ruleset applies to the
-// branch; either is left as it is.
+// branch; either is left as it is. ErrUnsupported means the plan has no rulesets at all.
 func (c *Client) BranchProtected(ctx context.Context, branch string) (bool, error) {
 	var b struct {
 		Protected bool `json:"protected"`
@@ -161,10 +161,25 @@ func (c *Client) BranchProtected(ctx context.Context, branch string) (bool, erro
 	var rules []struct {
 		Type string `json:"type"`
 	}
-	if err := c.do(ctx, http.MethodGet, c.repoPath("/rules/branches/%s", contentPath(branch)), nil, &rules); err != nil {
+	err := c.do(ctx, http.MethodGet, c.repoPath("/rules/branches/%s", contentPath(branch)), nil, &rules)
+	if err := planRefusal(err); err != nil {
+		return false, err
+	}
+	if err != nil {
 		return false, err
 	}
 	return len(rules) > 0, nil
+}
+
+// planRefusal turns GitHub's refusal of rulesets on this repository's plan (a private repository of
+// a free personal account: "Upgrade to GitHub Pro or make this repository public") into
+// ErrUnsupported; any other error, or none, gives nil. GitHub refuses even to read the rules there.
+func planRefusal(err error) error {
+	var api *APIError
+	if errors.As(err, &api) && (api.Status == http.StatusForbidden || api.Status == http.StatusNotFound) && strings.Contains(strings.ToLower(api.Message), "upgrade") {
+		return fmt.Errorf("%w: GitHub offers rulesets on this repository only with a paid plan or if it is public (%s)", forge.ErrUnsupported, api.Message)
+	}
+	return nil
 }
 
 // repositoryAdmin is the repository role GitHub's rulesets name admins by.
@@ -184,9 +199,8 @@ func (c *Client) ProtectBranch(ctx context.Context, branch string, _ []string) e
 		},
 	}
 	err := c.do(ctx, http.MethodPost, c.repoPath("/rulesets"), body, nil)
-	var api *APIError
-	if errors.As(err, &api) && (api.Status == http.StatusForbidden || api.Status == http.StatusNotFound) && strings.Contains(strings.ToLower(api.Message), "upgrade") {
-		return fmt.Errorf("%w: GitHub offers rulesets on this repository only with a paid plan or if it is public (%s)", forge.ErrUnsupported, api.Message)
+	if err := planRefusal(err); err != nil {
+		return err
 	}
 	return err
 }
