@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
@@ -25,22 +26,33 @@ const pageSize = 50
 
 // Client talks to one repository of a Gitea instance.
 type Client struct {
-	base  string // e.g. https://git.example.com/api/v1
-	token string
-	repo  string // owner/name
-	http  *http.Client
+	base      string // e.g. https://git.example.com/api/v1
+	token     string
+	repo      string   // owner/name
+	exclusive []string // the label scopes the domain wants exclusive
+	http      *http.Client
+
+	// The port speaks in label names and issue numbers; Gitea's API wants label ids, and its board
+	// endpoints want the issue's global id. Both are looked up once and kept for the client's life.
+	mu       sync.Mutex
+	labelIDs map[string]int64 // label name -> id
+	issueIDs map[int64]int64  // issue number -> global id
 }
 
-// New returns a client for the repository "owner/name" on the Gitea server at serverURL.
-func New(serverURL, token, repo string) (*Client, error) {
+// New returns a client for the repository "owner/name" on the Gitea server at serverURL. Labels in
+// the exclusive scopes are made exclusive (Gitea's own feature) when they are ensured.
+func New(serverURL, token, repo string, exclusive []string) (*Client, error) {
 	if serverURL == "" || token == "" || !strings.Contains(repo, "/") {
 		return nil, errors.New("gitea: server URL, token and owner/repo are required")
 	}
 	return &Client{
-		base:  strings.TrimRight(serverURL, "/") + "/api/v1",
-		token: token,
-		repo:  repo,
-		http:  &http.Client{Timeout: 30 * time.Second},
+		base:      strings.TrimRight(serverURL, "/") + "/api/v1",
+		token:     token,
+		repo:      repo,
+		exclusive: exclusive,
+		http:      &http.Client{Timeout: 30 * time.Second},
+		labelIDs:  map[string]int64{},
+		issueIDs:  map[int64]int64{},
 	}, nil
 }
 
@@ -173,7 +185,7 @@ type apiLabel struct {
 }
 
 func (l apiLabel) toDomain() forge.Label {
-	return forge.Label{ID: l.ID, Name: l.Name, Color: l.Color, Description: l.Description, Exclusive: l.Exclusive}
+	return forge.Label{Name: l.Name, Color: l.Color, Description: l.Description, Exclusive: l.Exclusive}
 }
 
 type apiIssue struct {
@@ -187,7 +199,7 @@ type apiIssue struct {
 }
 
 func (i apiIssue) toDomain() forge.Issue {
-	out := forge.Issue{ID: i.ID, Number: i.Number, Title: i.Title, Body: i.Body, Open: i.State == "open", IsPull: i.PullRequest != nil}
+	out := forge.Issue{Number: i.Number, Title: i.Title, Body: i.Body, Open: i.State == "open", IsPull: i.PullRequest != nil}
 	for _, l := range i.Labels {
 		out.Labels = append(out.Labels, l.Name)
 	}
@@ -199,7 +211,30 @@ func (c *Client) GetIssue(ctx context.Context, number int64) (forge.Issue, error
 	if err := c.do(ctx, http.MethodGet, c.repoPath("/issues/%d", number), nil, &i); err != nil {
 		return forge.Issue{}, err
 	}
+	c.rememberIssue(i)
 	return i.toDomain(), nil
+}
+
+func (c *Client) rememberIssue(i apiIssue) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.issueIDs[i.Number] = i.ID
+}
+
+// issueID returns the global id of an issue, which Gitea's board endpoints want.
+func (c *Client) issueID(ctx context.Context, number int64) (int64, error) {
+	c.mu.Lock()
+	id, ok := c.issueIDs[number]
+	c.mu.Unlock()
+	if ok {
+		return id, nil
+	}
+	if _, err := c.GetIssue(ctx, number); err != nil {
+		return 0, err
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.issueIDs[number], nil
 }
 
 func (c *Client) ListIssues(ctx context.Context, f forge.ListFilter) ([]forge.Issue, error) {
@@ -216,6 +251,7 @@ func (c *Client) ListIssues(ctx context.Context, f forge.ListFilter) ([]forge.Is
 	}
 	out := make([]forge.Issue, 0, len(raw))
 	for _, i := range raw {
+		c.rememberIssue(i)
 		if i.PullRequest == nil {
 			out = append(out, i.toDomain())
 		}
@@ -223,7 +259,11 @@ func (c *Client) ListIssues(ctx context.Context, f forge.ListFilter) ([]forge.Is
 	return out, nil
 }
 
-func (c *Client) CreateIssue(ctx context.Context, title, body string, labelIDs []int64) (forge.Issue, error) {
+func (c *Client) CreateIssue(ctx context.Context, title, body string, labels []string) (forge.Issue, error) {
+	labelIDs, err := c.labelIDsOf(ctx, labels)
+	if err != nil {
+		return forge.Issue{}, err
+	}
 	in := struct {
 		Title  string  `json:"title"`
 		Body   string  `json:"body"`
@@ -233,6 +273,7 @@ func (c *Client) CreateIssue(ctx context.Context, title, body string, labelIDs [
 	if err := c.do(ctx, http.MethodPost, c.repoPath("/issues"), in, &created); err != nil {
 		return forge.Issue{}, err
 	}
+	c.rememberIssue(created)
 	return created.toDomain(), nil
 }
 
@@ -272,12 +313,20 @@ func (c *Client) ListBlockedBy(ctx context.Context, number int64) ([]int64, erro
 	return out, nil
 }
 
-func (c *Client) AddIssueLabels(ctx context.Context, number int64, ids []int64) error {
+func (c *Client) AddIssueLabels(ctx context.Context, number int64, labels []string) error {
+	ids, err := c.labelIDsOf(ctx, labels)
+	if err != nil {
+		return err
+	}
 	return c.do(ctx, http.MethodPost, c.repoPath("/issues/%d/labels", number), map[string]any{"labels": ids}, nil)
 }
 
-func (c *Client) RemoveIssueLabel(ctx context.Context, number, id int64) error {
-	return c.do(ctx, http.MethodDelete, c.repoPath("/issues/%d/labels/%d", number, id), nil, nil)
+func (c *Client) RemoveIssueLabel(ctx context.Context, number int64, label string) error {
+	ids, err := c.labelIDsOf(ctx, []string{label})
+	if err != nil {
+		return err
+	}
+	return c.do(ctx, http.MethodDelete, c.repoPath("/issues/%d/labels/%d", number, ids[0]), nil, nil)
 }
 
 func (c *Client) Comment(ctx context.Context, number int64, body string) (forge.Comment, error) {
@@ -472,8 +521,21 @@ func (c *Client) CreatePullRequest(ctx context.Context, pr forge.PullRequest) (f
 
 // --- labels ---------------------------------------------------------------------------------
 
-func (c *Client) ListLabels(ctx context.Context) ([]forge.Label, error) {
+func (c *Client) listAPILabels(ctx context.Context) ([]apiLabel, error) {
 	raw, err := pages[apiLabel](ctx, c, c.repoPath("/labels"), url.Values{})
+	if err != nil {
+		return nil, err
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, l := range raw {
+		c.labelIDs[l.Name] = l.ID
+	}
+	return raw, nil
+}
+
+func (c *Client) ListLabels(ctx context.Context) ([]forge.Label, error) {
+	raw, err := c.listAPILabels(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -484,21 +546,77 @@ func (c *Client) ListLabels(ctx context.Context) ([]forge.Label, error) {
 	return out, nil
 }
 
-func (c *Client) CreateLabel(ctx context.Context, l forge.Label) (forge.Label, error) {
+// labelIDsOf maps label names to Gitea ids, listing the labels again when one is not known yet. A
+// label that does not exist is ErrNotFound.
+func (c *Client) labelIDsOf(ctx context.Context, names []string) ([]int64, error) {
+	lookup := func() ([]int64, string) {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		ids := make([]int64, 0, len(names))
+		for _, n := range names {
+			id, ok := c.labelIDs[n]
+			if !ok {
+				return nil, n
+			}
+			ids = append(ids, id)
+		}
+		return ids, ""
+	}
+	ids, missing := lookup()
+	if missing == "" {
+		return ids, nil
+	}
+	if _, err := c.listAPILabels(ctx); err != nil {
+		return nil, err
+	}
+	if ids, missing = lookup(); missing != "" {
+		return nil, fmt.Errorf("label %q: %w", missing, forge.ErrNotFound)
+	}
+	return ids, nil
+}
+
+// EnsureLabel creates the label, or patches its description and exclusivity. The colour is only
+// set at creation, so a colour changed by hand stays. A label in an exclusive scope is made
+// exclusive; one already exclusive is never made otherwise.
+func (c *Client) EnsureLabel(ctx context.Context, spec forge.LabelSpec) (forge.Label, error) {
+	exclusive := forge.InScopes(c.exclusive, spec.Name)
+	raw, err := c.listAPILabels(ctx)
+	if err != nil {
+		return forge.Label{}, err
+	}
+	for _, l := range raw {
+		if l.Name != spec.Name {
+			continue
+		}
+		patch := map[string]any{}
+		if spec.Description != "" && l.Description != spec.Description {
+			patch["description"] = spec.Description
+		}
+		if exclusive && !l.Exclusive {
+			patch["exclusive"] = true
+		}
+		if len(patch) == 0 {
+			return l.toDomain(), nil
+		}
+		var patched apiLabel
+		if err := c.do(ctx, http.MethodPatch, c.repoPath("/labels/%d", l.ID), patch, &patched); err != nil {
+			return forge.Label{}, err
+		}
+		return patched.toDomain(), nil
+	}
+	color := spec.Color
+	if color == "" {
+		color = "#cccccc" // Gitea requires one
+	}
 	var created apiLabel
-	in := apiLabel{Name: l.Name, Color: l.Color, Description: l.Description, Exclusive: l.Exclusive}
+	in := apiLabel{Name: spec.Name, Color: color, Description: spec.Description, Exclusive: exclusive}
 	if err := c.do(ctx, http.MethodPost, c.repoPath("/labels"), in, &created); err != nil {
 		return forge.Label{}, err
 	}
+	c.mu.Lock()
+	c.labelIDs[created.Name] = created.ID
+	c.mu.Unlock()
 	return created.toDomain(), nil
-}
-
-func (c *Client) SetLabelExclusive(ctx context.Context, id int64, exclusive bool) error {
-	return c.do(ctx, http.MethodPatch, c.repoPath("/labels/%d", id), map[string]bool{"exclusive": exclusive}, nil)
-}
-
-func (c *Client) SetLabelDescription(ctx context.Context, id int64, description string) error {
-	return c.do(ctx, http.MethodPatch, c.repoPath("/labels/%d", id), map[string]string{"description": description}, nil)
 }
 
 // --- boards ---------------------------------------------------------------------------------
@@ -525,14 +643,42 @@ func (c *Client) ListBoards(ctx context.Context) ([]forge.Board, error) {
 		if err != nil {
 			return nil, err
 		}
-		b := forge.Board{ID: p.ID, Title: p.Title}
+		b := forge.Board{ID: idString(p.ID), Title: p.Title}
 		sort.SliceStable(cols, func(i, j int) bool { return cols[i].Sorting < cols[j].Sorting })
 		for _, col := range cols {
-			b.Columns = append(b.Columns, forge.Column{ID: col.ID, Title: col.Title})
+			b.Columns = append(b.Columns, forge.Column{ID: idString(col.ID), Title: col.Title})
 		}
 		out = append(out, b)
 	}
 	return out, nil
+}
+
+// Board and column ids are Gitea's numeric ids, as strings in the port.
+func idString(id int64) string { return strconv.FormatInt(id, 10) }
+
+func parseID(kind, id string) (int64, error) {
+	n, err := strconv.ParseInt(id, 10, 64)
+	if err != nil {
+		return 0, fmt.Errorf("%s %q: %w", kind, id, forge.ErrNotFound)
+	}
+	return n, nil
+}
+
+// boardPath resolves a board id, and optionally a column id, into the path under /projects.
+func (c *Client) boardPath(boardID, columnID string, format string, args ...any) (string, error) {
+	b, err := parseID("board", boardID)
+	if err != nil {
+		return "", err
+	}
+	path := fmt.Sprintf("/projects/%d", b)
+	if columnID != "" {
+		col, err := parseID("column", columnID)
+		if err != nil {
+			return "", err
+		}
+		path += fmt.Sprintf("/columns/%d", col)
+	}
+	return c.repoPath("%s", path+fmt.Sprintf(format, args...)), nil
 }
 
 func (c *Client) CreateBoard(ctx context.Context, title string) (forge.Board, error) {
@@ -541,41 +687,88 @@ func (c *Client) CreateBoard(ctx context.Context, title string) (forge.Board, er
 	if err := c.do(ctx, http.MethodPost, c.repoPath("/projects"), body, &p); err != nil {
 		return forge.Board{}, err
 	}
-	return forge.Board{ID: p.ID, Title: p.Title}, nil
+	return forge.Board{ID: idString(p.ID), Title: p.Title}, nil
 }
 
-func (c *Client) CreateColumn(ctx context.Context, boardID int64, title string) (forge.Column, error) {
-	var col apiColumn
-	if err := c.do(ctx, http.MethodPost, c.repoPath("/projects/%d/columns", boardID), map[string]string{"title": title}, &col); err != nil {
+func (c *Client) CreateColumn(ctx context.Context, boardID, title string) (forge.Column, error) {
+	path, err := c.boardPath(boardID, "", "/columns")
+	if err != nil {
 		return forge.Column{}, err
 	}
-	return forge.Column{ID: col.ID, Title: col.Title}, nil
+	var col apiColumn
+	if err := c.do(ctx, http.MethodPost, path, map[string]string{"title": title}, &col); err != nil {
+		return forge.Column{}, err
+	}
+	return forge.Column{ID: idString(col.ID), Title: col.Title}, nil
 }
 
-func (c *Client) MoveColumns(ctx context.Context, boardID int64, columnIDs []int64) error {
-	return c.do(ctx, http.MethodPost, c.repoPath("/projects/%d/columns/move", boardID), map[string][]int64{"column_ids": columnIDs}, nil)
+func (c *Client) MoveColumns(ctx context.Context, boardID string, columnIDs []string) error {
+	path, err := c.boardPath(boardID, "", "/columns/move")
+	if err != nil {
+		return err
+	}
+	ids := make([]int64, len(columnIDs))
+	for i, id := range columnIDs {
+		if ids[i], err = parseID("column", id); err != nil {
+			return err
+		}
+	}
+	return c.do(ctx, http.MethodPost, path, map[string][]int64{"column_ids": ids}, nil)
 }
 
-func (c *Client) ColumnIssues(ctx context.Context, boardID, columnID int64) ([]int64, error) {
-	raw, err := pages[apiIssue](ctx, c, c.repoPath("/projects/%d/columns/%d/issues", boardID, columnID), url.Values{})
+func (c *Client) ColumnIssues(ctx context.Context, boardID, columnID string) ([]int64, error) {
+	path, err := c.boardPath(boardID, columnID, "/issues")
 	if err != nil {
 		return nil, err
 	}
-	ids := make([]int64, 0, len(raw))
-	for _, i := range raw {
-		ids = append(ids, i.ID)
+	raw, err := pages[apiIssue](ctx, c, path, url.Values{})
+	if err != nil {
+		return nil, err
 	}
-	return ids, nil
+	numbers := make([]int64, 0, len(raw))
+	for _, i := range raw {
+		c.rememberIssue(i)
+		numbers = append(numbers, i.Number)
+	}
+	return numbers, nil
 }
 
-func (c *Client) AddToColumn(ctx context.Context, boardID, columnID, issueID int64) error {
-	return c.do(ctx, http.MethodPost, c.repoPath("/projects/%d/columns/%d/issues/%d", boardID, columnID, issueID), nil, nil)
+func (c *Client) AddToColumn(ctx context.Context, boardID, columnID string, number int64) error {
+	id, err := c.issueID(ctx, number)
+	if err != nil {
+		return err
+	}
+	path, err := c.boardPath(boardID, columnID, "/issues/%d", id)
+	if err != nil {
+		return err
+	}
+	return c.do(ctx, http.MethodPost, path, nil, nil)
 }
 
-func (c *Client) MoveIssue(ctx context.Context, boardID, issueID, columnID int64) error {
-	return c.do(ctx, http.MethodPost, c.repoPath("/projects/%d/issues/%d/move", boardID, issueID), map[string]int64{"column_id": columnID}, nil)
+func (c *Client) MoveIssue(ctx context.Context, boardID string, number int64, columnID string) error {
+	col, err := parseID("column", columnID)
+	if err != nil {
+		return err
+	}
+	id, err := c.issueID(ctx, number)
+	if err != nil {
+		return err
+	}
+	path, err := c.boardPath(boardID, "", "/issues/%d/move", id)
+	if err != nil {
+		return err
+	}
+	return c.do(ctx, http.MethodPost, path, map[string]int64{"column_id": col}, nil)
 }
 
-func (c *Client) RemoveFromColumn(ctx context.Context, boardID, columnID, issueID int64) error {
-	return c.do(ctx, http.MethodDelete, c.repoPath("/projects/%d/columns/%d/issues/%d", boardID, columnID, issueID), nil, nil)
+func (c *Client) RemoveFromColumn(ctx context.Context, boardID, columnID string, number int64) error {
+	id, err := c.issueID(ctx, number)
+	if err != nil {
+		return err
+	}
+	path, err := c.boardPath(boardID, columnID, "/issues/%d", id)
+	if err != nil {
+		return err
+	}
+	return c.do(ctx, http.MethodDelete, path, nil, nil)
 }

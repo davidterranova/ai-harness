@@ -7,23 +7,26 @@ import (
 	"testing"
 )
 
+// testScopes are the harness's exclusive scopes (workflow.ExclusiveScopes, which forge cannot import).
+var testScopes = []string{"status", "workflow", "ai"}
+
 func TestMemoryCreateIssue(t *testing.T) {
 	ctx := context.Background()
 	tests := []struct {
 		name       string
-		setup      func(m *Memory) []int64 // returns the label ids to create the issue with
+		setup      func(m *Memory) []string // returns the labels to create the issue with
 		wantNumber int64
 		wantLabels []string
 		wantErr    error
 	}{
 		{
 			name:       "first issue of an empty tracker",
-			setup:      func(*Memory) []int64 { return nil },
+			setup:      func(*Memory) []string { return nil },
 			wantNumber: 1,
 		},
 		{
 			name: "numbered after issues and pull requests",
-			setup: func(m *Memory) []int64 {
+			setup: func(m *Memory) []string {
 				m.AddIssue(4, true)
 				m.Pulls = append(m.Pulls, PullRequest{Number: 7})
 				return nil
@@ -32,28 +35,30 @@ func TestMemoryCreateIssue(t *testing.T) {
 		},
 		{
 			name: "with labels, one exclusive label per scope",
-			setup: func(m *Memory) []int64 {
-				todo, _ := m.CreateLabel(ctx, Label{Name: "status/todo", Exclusive: true})
-				done, _ := m.CreateLabel(ctx, Label{Name: "status/done", Exclusive: true})
-				wf, _ := m.CreateLabel(ctx, Label{Name: "workflow/feature@5", Exclusive: true})
-				return []int64{todo.ID, wf.ID, done.ID}
+			setup: func(m *Memory) []string {
+				for _, name := range []string{"status/todo", "status/done", "workflow/feature@5"} {
+					if _, err := m.EnsureLabel(ctx, LabelSpec{Name: name}); err != nil {
+						t.Fatal(err)
+					}
+				}
+				return []string{"status/todo", "workflow/feature@5", "status/done"}
 			},
 			wantNumber: 1,
 			wantLabels: []string{"workflow/feature@5", "status/done"},
 		},
 		{
 			name:    "an unknown label creates nothing",
-			setup:   func(*Memory) []int64 { return []int64{999} },
+			setup:   func(*Memory) []string { return []string{"status/unknown"} },
 			wantErr: ErrNotFound,
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			m := NewMemory()
-			ids := tt.setup(m)
+			m := NewMemory(testScopes)
+			labels := tt.setup(m)
 			before, _ := m.ListIssues(ctx, ListFilter{Open: true})
 
-			is, err := m.CreateIssue(ctx, "Split part", "the body", ids)
+			is, err := m.CreateIssue(ctx, "Split part", "the body", labels)
 
 			if tt.wantErr != nil {
 				if !errors.Is(err, tt.wantErr) {
@@ -129,7 +134,7 @@ func TestMemoryEditIssueBodyAndClose(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			m := NewMemory()
+			m := NewMemory(testScopes)
 			m.AddIssue(3, true)
 
 			err := tt.do(m, tt.number)
@@ -155,18 +160,18 @@ func TestMemoryMoveColumns(t *testing.T) {
 	ctx := context.Background()
 	tests := []struct {
 		name    string
-		order   func(a, b, c Column) []int64
+		order   func(a, b, c Column) []string
 		want    []string
 		wantErr bool
 	}{
-		{name: "reorder", order: func(a, b, c Column) []int64 { return []int64{c.ID, a.ID, b.ID} }, want: []string{"C", "A", "B"}},
-		{name: "a column missing", order: func(a, b, _ Column) []int64 { return []int64{b.ID, a.ID} }, wantErr: true},
-		{name: "an unknown column", order: func(a, b, _ Column) []int64 { return []int64{b.ID, a.ID, 999} }, wantErr: true},
-		{name: "a column twice", order: func(a, b, _ Column) []int64 { return []int64{a.ID, b.ID, a.ID} }, wantErr: true},
+		{name: "reorder", order: func(a, b, c Column) []string { return []string{c.ID, a.ID, b.ID} }, want: []string{"C", "A", "B"}},
+		{name: "a column missing", order: func(a, b, _ Column) []string { return []string{b.ID, a.ID} }, wantErr: true},
+		{name: "an unknown column", order: func(a, b, _ Column) []string { return []string{b.ID, a.ID, "column-999"} }, wantErr: true},
+		{name: "a column twice", order: func(a, b, _ Column) []string { return []string{a.ID, b.ID, a.ID} }, wantErr: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			m := NewMemory()
+			m := NewMemory(testScopes)
 			b, _ := m.CreateBoard(ctx, "Feature")
 			a, _ := m.CreateColumn(ctx, b.ID, "A")
 			bc, _ := m.CreateColumn(ctx, b.ID, "B")

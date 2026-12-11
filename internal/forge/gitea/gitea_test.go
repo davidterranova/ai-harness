@@ -44,7 +44,7 @@ func TestListMergedPullRequestsKeepsOnlyMergedOnes(t *testing.T) {
 		_, _ = fmt.Fprint(w, `[{"number":3,"state":"closed","merged":true,"head":{"ref":"ai/1-x"}},{"number":4,"state":"closed","merged":false,"head":{"ref":"ai/2-y"}}]`)
 	}))
 	defer srv.Close()
-	c, err := New(srv.URL, "secret", "o/r")
+	c, err := New(srv.URL, "secret", "o/r", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,7 +86,7 @@ func TestListIssuesPaginatesAndDropsPullRequests(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c, err := New(srv.URL, "secret", "o/r")
+	c, err := New(srv.URL, "secret", "o/r", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,7 +97,7 @@ func TestListIssuesPaginatesAndDropsPullRequests(t *testing.T) {
 	if len(issues) != pageSize+3-1 {
 		t.Fatalf("got %d issues, want %d", len(issues), pageSize+2)
 	}
-	if issues[0].ID != 1001 || !issues[0].Open || !issues[0].HasLabel("status/todo") {
+	if issues[0].Number != 1 || !issues[0].Open || !issues[0].HasLabel("status/todo") {
 		t.Fatalf("first issue = %+v", issues[0])
 	}
 }
@@ -108,7 +108,7 @@ func TestNotFoundMapsToTrackerError(t *testing.T) {
 		_, _ = fmt.Fprint(w, `{"message":"not found"}`)
 	}))
 	defer srv.Close()
-	c, _ := New(srv.URL, "secret", "o/r")
+	c, _ := New(srv.URL, "secret", "o/r", nil)
 	_, err := c.GetIssue(context.Background(), 7)
 	if !errors.Is(err, forge.ErrNotFound) {
 		t.Fatalf("got %v, want forge.ErrNotFound", err)
@@ -129,8 +129,9 @@ func TestMoveIssueSendsColumnID(t *testing.T) {
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	defer srv.Close()
-	c, _ := New(srv.URL, "secret", "o/r")
-	if err := c.MoveIssue(context.Background(), 3, 42, 9); err != nil {
+	c, _ := New(srv.URL, "secret", "o/r", nil)
+	c.issueIDs[7] = 42 // issue #7's global id, as a GetIssue would have found it
+	if err := c.MoveIssue(context.Background(), "3", 7, "9"); err != nil {
 		t.Fatal(err)
 	}
 	if got["column_id"] != 9 {
@@ -150,7 +151,7 @@ func TestIssueWrites(t *testing.T) {
 		{
 			name: "create an issue with labels",
 			call: func(c *Client) error {
-				is, err := c.CreateIssue(context.Background(), "Part 1", "body", []int64{4, 9})
+				is, err := c.CreateIssue(context.Background(), "Part 1", "body", []string{"status/todo", "workflow/feature@6"})
 				if err == nil && (is.Number != 12 || !is.Open || !is.HasLabel("status/todo")) {
 					err = fmt.Errorf("created issue = %+v", is)
 				}
@@ -179,7 +180,7 @@ func TestIssueWrites(t *testing.T) {
 		},
 		{
 			name:       "order the columns of a board",
-			call:       func(c *Client) error { return c.MoveColumns(context.Background(), 3, []int64{12, 7, 8}) },
+			call:       func(c *Client) error { return c.MoveColumns(context.Background(), "3", []string{"12", "7", "8"}) },
 			wantMethod: http.MethodPost,
 			wantPath:   "/api/v1/repos/o/r/projects/3/columns/move",
 			wantBody:   `{"column_ids":[12,7,8]}`,
@@ -203,7 +204,8 @@ func TestIssueWrites(t *testing.T) {
 				_, _ = fmt.Fprint(w, tt.reply)
 			}))
 			defer srv.Close()
-			c, _ := New(srv.URL, "secret", "o/r")
+			c, _ := New(srv.URL, "secret", "o/r", nil)
+			c.labelIDs["status/todo"], c.labelIDs["workflow/feature@6"] = 4, 9
 
 			if err := tt.call(c); err != nil {
 				t.Fatal(err)
@@ -219,10 +221,10 @@ func TestIssueWrites(t *testing.T) {
 }
 
 func TestNewRequiresSettings(t *testing.T) {
-	if _, err := New("", "t", "o/r"); err == nil {
+	if _, err := New("", "t", "o/r", nil); err == nil {
 		t.Fatal("missing URL must fail")
 	}
-	if _, err := New("https://x", "t", "repo"); err == nil {
+	if _, err := New("https://x", "t", "repo", nil); err == nil {
 		t.Fatal("repo without owner must fail")
 	}
 }
@@ -239,7 +241,7 @@ func TestListBoardsOrdersColumnsBySorting(t *testing.T) {
 		}
 	}))
 	defer srv.Close()
-	c, _ := New(srv.URL, "secret", "o/r")
+	c, _ := New(srv.URL, "secret", "o/r", nil)
 	boards, err := c.ListBoards(context.Background())
 	if err != nil {
 		t.Fatal(err)

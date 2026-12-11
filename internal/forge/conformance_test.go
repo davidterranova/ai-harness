@@ -11,7 +11,7 @@ import (
 // something.
 func TestMemoryConformance(t *testing.T) {
 	forgetest.Run(t, func(*testing.T) forgetest.Fixture {
-		m := forge.NewMemory()
+		m := forge.NewMemory(forgetest.Scopes)
 		m.Permissions[m.Bot] = forge.PermissionWrite
 		return forgetest.Fixture{Forge: m, Login: m.Bot, Branch: func(*testing.T, string) {}}
 	})
