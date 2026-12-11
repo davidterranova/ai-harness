@@ -115,15 +115,24 @@ func (r *Report) add(name, status, format string, args ...any) {
 // arm64-only image.
 const MultiArchSince = "v0.9.0"
 
-// CheckImageTag refuses a release older than MultiArchSince. Tags that are not a release
-// (main, dev-<branch>) pass: they are built for both architectures.
+// ForgeSince is the first release whose engine runs the workflows these templates write: it reads
+// the FORGE_* variables and has `harness clone` and the GitHub adapter (Inc 9). An older image
+// would fail on the first step of every job.
+const ForgeSince = "v0.10.0"
+
+// CheckImageTag refuses a release older than ForgeSince, and so older than MultiArchSince too. Tags
+// that are not a release (main, dev-<branch>) pass: they are built from the code that writes the
+// templates, for both architectures.
 func CheckImageTag(tag string) error {
 	var major, minor, patch int
 	if n, _ := fmt.Sscanf(tag, "v%d.%d.%d", &major, &minor, &patch); n != 3 {
 		return nil
 	}
 	if major == 0 && minor < 9 {
-		return fmt.Errorf("image tag %s is built for arm64 only and the workflows may run agents on amd64: use %s or later", tag, MultiArchSince)
+		return fmt.Errorf("image tag %s is built for arm64 only and the workflows may run agents on amd64: use %s or later", tag, ForgeSince)
+	}
+	if major == 0 && minor < 10 {
+		return fmt.Errorf("image tag %s predates the workflows harness onboard writes (FORGE_* variables, `harness clone`): use %s or later, or main until it is released", tag, ForgeSince)
 	}
 	return nil
 }

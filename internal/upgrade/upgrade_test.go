@@ -279,8 +279,8 @@ func TestLatestWorkflowsNothingToRaiseKeepsProject(t *testing.T) {
 }
 
 func TestAlreadyUpToDate(t *testing.T) {
-	f := onboarded(t, "v0.9.0", "go")
-	rep, err := Run(context.Background(), f, catalog(t), opts("v0.9.0"))
+	f := onboarded(t, "v0.10.0", "go")
+	rep, err := Run(context.Background(), f, catalog(t), opts("v0.10.0"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -399,9 +399,10 @@ func TestRefusals(t *testing.T) {
 		}, "v0.10.0", "feature@1 is not in the catalog"},
 		{"does not parse", func(f *fakeAdmin) { f.files[ProjectFile] = "workflows: [" }, "v0.10.0", ProjectFile},
 		{"before multi-arch", func(*fakeAdmin) {}, "v0.8.1", "arm64 only"},
+		{"before the forge workflows", func(*fakeAdmin) {}, "v0.9.0", "predates the workflows"},
 		{"downgrade", func(f *fakeAdmin) {
-			f.files[".gitea/workflows/agents.yaml"] = "      image: " + onboard.Image + ":v0.10.0\n"
-		}, "v0.9.0", "downgrade"},
+			f.files[".gitea/workflows/agents.yaml"] = "      image: " + onboard.Image + ":v0.11.0\n"
+		}, "v0.10.0", "downgrade"},
 		{"bad toolchain", func(*fakeAdmin) {}, "v0.10.0", "toolchain"},
 	}
 	for _, tt := range tests {
