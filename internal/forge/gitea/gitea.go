@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -285,8 +286,18 @@ func (c *Client) CloseIssue(ctx context.Context, number int64) error {
 	return c.do(ctx, http.MethodPatch, c.repoPath("/issues/%d", number), map[string]string{"state": "closed"}, nil)
 }
 
-// AddBlockedBy posts the dependency; Gitea answers 409 when it already exists, which is a success.
+// AddBlockedBy adds the dependency unless the issue already has it. Gitea answers a duplicate with
+// an error, a 500 on 28.4 and a 409 on some versions, so the blockers are read first; when the post
+// still fails, as when another run added the same dependency meanwhile, they are read again and
+// the dependency being there is a success.
 func (c *Client) AddBlockedBy(ctx context.Context, number, blocker int64) error {
+	has := func() (bool, error) {
+		blockers, err := c.ListBlockedBy(ctx, number)
+		return slices.Contains(blockers, blocker), err
+	}
+	if ok, err := has(); err != nil || ok {
+		return err
+	}
 	owner, name, _ := strings.Cut(c.repo, "/")
 	in := struct {
 		Index int64  `json:"index"`
@@ -294,8 +305,10 @@ func (c *Client) AddBlockedBy(ctx context.Context, number, blocker int64) error 
 		Repo  string `json:"repo"`
 	}{Index: blocker, Owner: owner, Repo: name}
 	err := c.do(ctx, http.MethodPost, c.repoPath("/issues/%d/dependencies", number), in, nil)
-	var api *APIError
-	if errors.As(err, &api) && api.Status == http.StatusConflict {
+	if err == nil {
+		return nil
+	}
+	if ok, lerr := has(); lerr == nil && ok {
 		return nil
 	}
 	return err
