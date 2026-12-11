@@ -221,7 +221,7 @@ Later, if a board on GitHub is missed: Projects v2 boards in the GitHub adapter 
 | 2 | Platform-neutral types | `feat/forges-2-neutral-types` | done | #104 |
 | 3 | Platform and factory | `feat/forges-3-platform` | done | #105 |
 | 4 | Boards optional | `feat/forges-4-boards-optional` | done | #107 |
-| 5 | Parts role | `feat/forges-5-parts` | in progress | |
+| 5 | Parts role | `feat/forges-5-parts` | done | #113 |
 | 6 | GitHub adapter | | todo | |
 | 7 | GitHub onboarding | | todo | |
 | 8 | Run it on GitHub and release | | todo | |
