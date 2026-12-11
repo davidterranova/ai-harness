@@ -8,6 +8,7 @@
 //	harness dispatch --issue <n>          answer /ai commands and run the agent a ticket's state needs
 //	harness onboard [flags] <owner/repo>  prepare a repository for the harness (operator's token)
 //	harness upgrade [flags] <owner/repo>  bring an onboarded repository to a newer release with one pull request (operator's token)
+//	harness upgrade --all [flags]         the same for every repository of the registry
 //	harness digest [--days 7] [--dry-run] post the weekly digest of every onboarded repository
 //	harness workflows [--base <git-rev>]  open tickets per workflow version; fails if a removed one is in use
 //	harness version [--json]              print the engine version; --json prints {"version":"v0.8.1"}
