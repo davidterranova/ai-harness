@@ -347,6 +347,7 @@ func (c *Client) ListBlockedBy(ctx context.Context, number int64) ([]int64, erro
 	for _, i := range raw {
 		out = append(out, i.Number)
 	}
+	slices.Sort(out)
 	return out, nil
 }
 

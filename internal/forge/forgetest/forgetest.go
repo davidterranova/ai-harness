@@ -360,14 +360,15 @@ func checkComments(t *testing.T, f Fixture) {
 
 func checkBlocked(t *testing.T, f Fixture) {
 	ctx := context.Background()
-	blocked, blocker, second := newIssue(t, f), newIssue(t, f), newIssue(t, f)
+	blocked, second, blocker := newIssue(t, f), newIssue(t, f), newIssue(t, f)
+	// Added in the opposite order of their numbers: the list comes back by number all the same.
 	must(t, f.Forge.AddBlockedBy(ctx, blocked.Number, blocker.Number), "add blocked by")
 	must(t, f.Forge.AddBlockedBy(ctx, blocked.Number, second.Number), "add a second blocker")
 	must(t, f.Forge.AddBlockedBy(ctx, blocked.Number, blocker.Number), "add the same blocker again")
 	got, err := f.Forge.ListBlockedBy(ctx, blocked.Number)
 	must(t, err, "list blocked by")
-	if want := []int64{blocker.Number, second.Number}; !slices.Equal(got, want) {
-		t.Errorf("blocked by: got %v, want %v", got, want)
+	if want := []int64{second.Number, blocker.Number}; !slices.Equal(got, want) {
+		t.Errorf("blocked by: got %v, want %v, by number", got, want)
 	}
 
 	if err := f.Forge.CloseIssue(ctx, blocked.Number); !errors.Is(err, forge.ErrBlocked) {

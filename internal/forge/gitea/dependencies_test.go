@@ -81,7 +81,7 @@ func TestListBlockedBy(t *testing.T) {
 		if r.URL.Path != "/api/v1/repos/o/r/issues/5/dependencies" {
 			t.Errorf("unexpected request %s", r.URL.Path)
 		}
-		_, _ = fmt.Fprint(w, `[{"number":8},{"number":9}]`)
+		_, _ = fmt.Fprint(w, `[{"number":9},{"number":8}]`)
 	}))
 	defer srv.Close()
 	c, _ := New(forge.Config{URL: srv.URL, Token: "secret", Repo: "o/r", Exclusive: nil})

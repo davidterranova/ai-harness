@@ -3,6 +3,7 @@ package forge
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -246,7 +247,9 @@ func (m *Memory) ListBlockedBy(_ context.Context, number int64) ([]int64, error)
 	if _, ok := m.issues[number]; !ok {
 		return nil, fmt.Errorf("issue %d: %w", number, ErrNotFound)
 	}
-	return append([]int64(nil), m.blockers[number]...), nil
+	out := append([]int64(nil), m.blockers[number]...)
+	slices.Sort(out)
+	return out, nil
 }
 
 func (m *Memory) AddIssueLabels(_ context.Context, number int64, labels []string) error {
