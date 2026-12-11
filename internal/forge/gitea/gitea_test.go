@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -44,7 +45,7 @@ func TestListMergedPullRequestsKeepsOnlyMergedOnes(t *testing.T) {
 		_, _ = fmt.Fprint(w, `[{"number":3,"state":"closed","merged":true,"head":{"ref":"ai/1-x"}},{"number":4,"state":"closed","merged":false,"head":{"ref":"ai/2-y"}}]`)
 	}))
 	defer srv.Close()
-	c, err := New(srv.URL, "secret", "o/r", nil)
+	c, err := New(forge.Config{URL: srv.URL, Token: "secret", Repo: "o/r", Exclusive: nil})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,7 +87,7 @@ func TestListIssuesPaginatesAndDropsPullRequests(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c, err := New(srv.URL, "secret", "o/r", nil)
+	c, err := New(forge.Config{URL: srv.URL, Token: "secret", Repo: "o/r", Exclusive: nil})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,7 +109,7 @@ func TestNotFoundMapsToTrackerError(t *testing.T) {
 		_, _ = fmt.Fprint(w, `{"message":"not found"}`)
 	}))
 	defer srv.Close()
-	c, _ := New(srv.URL, "secret", "o/r", nil)
+	c, _ := New(forge.Config{URL: srv.URL, Token: "secret", Repo: "o/r", Exclusive: nil})
 	_, err := c.GetIssue(context.Background(), 7)
 	if !errors.Is(err, forge.ErrNotFound) {
 		t.Fatalf("got %v, want forge.ErrNotFound", err)
@@ -129,7 +130,7 @@ func TestMoveIssueSendsColumnID(t *testing.T) {
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	defer srv.Close()
-	c, _ := New(srv.URL, "secret", "o/r", nil)
+	c, _ := New(forge.Config{URL: srv.URL, Token: "secret", Repo: "o/r", Exclusive: nil})
 	c.issueIDs[7] = 42 // issue #7's global id, as a GetIssue would have found it
 	if err := c.MoveIssue(context.Background(), "3", 7, "9"); err != nil {
 		t.Fatal(err)
@@ -204,7 +205,7 @@ func TestIssueWrites(t *testing.T) {
 				_, _ = fmt.Fprint(w, tt.reply)
 			}))
 			defer srv.Close()
-			c, _ := New(srv.URL, "secret", "o/r", nil)
+			c, _ := New(forge.Config{URL: srv.URL, Token: "secret", Repo: "o/r", Exclusive: nil})
 			c.labelIDs["status/todo"], c.labelIDs["workflow/feature@6"] = 4, 9
 
 			if err := tt.call(c); err != nil {
@@ -221,10 +222,10 @@ func TestIssueWrites(t *testing.T) {
 }
 
 func TestNewRequiresSettings(t *testing.T) {
-	if _, err := New("", "t", "o/r", nil); err == nil {
+	if _, err := New(forge.Config{URL: "", Token: "t", Repo: "o/r", Exclusive: nil}); err == nil {
 		t.Fatal("missing URL must fail")
 	}
-	if _, err := New("https://x", "t", "repo", nil); err == nil {
+	if _, err := New(forge.Config{URL: "https://x", Token: "t", Repo: "repo", Exclusive: nil}); err == nil {
 		t.Fatal("repo without owner must fail")
 	}
 }
@@ -241,7 +242,7 @@ func TestListBoardsOrdersColumnsBySorting(t *testing.T) {
 		}
 	}))
 	defer srv.Close()
-	c, _ := New(srv.URL, "secret", "o/r", nil)
+	c, _ := New(forge.Config{URL: srv.URL, Token: "secret", Repo: "o/r", Exclusive: nil})
 	boards, err := c.ListBoards(context.Background())
 	if err != nil {
 		t.Fatal(err)
@@ -252,5 +253,17 @@ func TestListBoardsOrdersColumnsBySorting(t *testing.T) {
 	}
 	if strings.Join(got, ",") != "Refinement,Todo,Done" {
 		t.Fatalf("columns = %v", got)
+	}
+}
+
+func TestPlatform(t *testing.T) {
+	c, err := New(forge.Config{URL: "https://git.example.com/", Token: "t", Repo: "homelab/cqrs"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := []string{c.Kind(), c.Repo(), c.RunURL("2331"), c.CommitEmail("ai-bot"), c.CIDir()}
+	want := []string{"gitea", "homelab/cqrs", "https://git.example.com/homelab/cqrs/actions/runs/2331", "ai-bot@noreply.git.example.com", ".gitea"}
+	if !slices.Equal(got, want) {
+		t.Errorf("platform = %q, want %q", got, want)
 	}
 }

@@ -8,17 +8,14 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
-	"strings"
 	"time"
 
 	"gopkg.in/yaml.v3"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/digest"
-	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge/gitea"
-	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
 )
 
-// runDigest posts the weekly digest issue in GITEA_REPO (ai-harness), covering that repository and
+// runDigest posts the weekly digest issue in FORGE_REPO (ai-harness), covering that repository and
 // every repository of the registry, read with the bot's token.
 func runDigest(ctx context.Context, args []string, stdout, stderr io.Writer, getenv func(string) string) error {
 	fs := flag.NewFlagSet("digest", flag.ContinueOnError)
@@ -30,20 +27,24 @@ func runDigest(ctx context.Context, args []string, stdout, stderr io.Writer, get
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	home := getenv("GITEA_REPO")
+	cfg, err := forgeConfig(getenv)
+	if err != nil {
+		return err
+	}
+	home := cfg.Repo
 	repos, err := registryRepos(*registry)
 	if err != nil {
 		return err
 	}
 	repos = append([]string{home}, repos...)
 
-	homeClient, err := gitea.New(getenv("GITEA_URL"), getenv("GITEA_TOKEN"), home, workflow.ExclusiveScopes)
+	homeClient, err := openForge(cfg)
 	if err != nil {
 		return err
 	}
 	bot := *botFlag
 	if bot == "" {
-		if bot, err = homeClient.Whoami(ctx); err != nil {
+		if bot, err = homeClient.Login(ctx); err != nil {
 			return err
 		}
 	}
@@ -56,15 +57,15 @@ func runDigest(ctx context.Context, args []string, stdout, stderr io.Writer, get
 			continue
 		}
 		seen[name] = true
-		c, err := gitea.New(getenv("GITEA_URL"), getenv("GITEA_TOKEN"), name, workflow.ExclusiveScopes)
+		c, err := openForge(cfg.ForRepo(name))
 		if err != nil {
 			return err
 		}
 		collected = append(collected, digest.Collect(ctx, name, c, bot, from))
 	}
-	body := digest.Render(collected, from, to, getenv("GITEA_URL"))
+	body := digest.Render(collected, from, to, cfg.URL)
 	if runID := getenv("GITHUB_RUN_ID"); runID != "" {
-		body += fmt.Sprintf("\n<sub>Posted by `harness digest` · [run](%s/%s/actions/runs/%s)</sub>\n", strings.TrimRight(getenv("GITEA_URL"), "/"), home, runID)
+		body += fmt.Sprintf("\n<sub>Posted by `harness digest` · [run](%s)</sub>\n", homeClient.RunURL(runID))
 	}
 	title := digest.Title(to)
 	if *dryRun {

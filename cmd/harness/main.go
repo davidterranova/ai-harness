@@ -11,7 +11,8 @@
 //	harness workflows [--base <git-rev>]  open tickets per workflow version; fails if a removed one is in use
 //	harness version [--json]              print the engine version; --json prints {"version":"v0.8.1"}
 //
-// Commands that talk to Gitea read GITEA_URL, GITEA_TOKEN and GITEA_REPO (owner/name). The harness
+// Commands that talk to the platform read FORGE_KIND (gitea, the default), FORGE_URL, FORGE_TOKEN
+// and FORGE_REPO (owner/name); each FORGE_* falls back to its GITEA_* name. The harness
 // directory (workflows, agents, prompts, claude.yaml) is --harness, or $HARNESS_HOME, or ./harness.
 // dispatch also reads GITHUB_RUN_ID to link the run log, and passes the environment, with the
 // Claude token, to the claude CLI.
@@ -24,7 +25,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -35,7 +35,6 @@ import (
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/boardsync"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/dispatch"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
-	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge/gitea"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/gitops"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/project"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
@@ -122,7 +121,11 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 		return err
 	}
 
-	client, err := gitea.New(getenv("GITEA_URL"), getenv("GITEA_TOKEN"), getenv("GITEA_REPO"), workflow.ExclusiveScopes)
+	cfg, err := forgeConfig(getenv)
+	if err != nil {
+		return err
+	}
+	client, err := openForge(cfg)
 	if err != nil {
 		return err
 	}
@@ -148,7 +151,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 		}
 		actor := ""
 		if *sender != "" {
-			bot, err := client.Whoami(ctx)
+			bot, err := client.Login(ctx)
 			if err != nil {
 				return err
 			}
@@ -177,7 +180,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 		if _, err := fmt.Fprintf(stdout, "reconciled %d issue(s), %d failed\n", synced, failed); err != nil {
 			return err
 		}
-		bot, err := client.Whoami(ctx)
+		bot, err := client.Login(ctx)
 		if err != nil {
 			return err
 		}
@@ -211,11 +214,15 @@ func runDispatch(ctx context.Context, opt options, issue int64, stdout io.Writer
 	if err != nil {
 		return fmt.Errorf("agents: %w", err)
 	}
-	client, err := gitea.New(getenv("GITEA_URL"), getenv("GITEA_TOKEN"), getenv("GITEA_REPO"), workflow.ExclusiveScopes)
+	cfg, err := forgeConfig(getenv)
 	if err != nil {
 		return err
 	}
-	bot, err := client.Whoami(ctx)
+	client, err := openForge(cfg)
+	if err != nil {
+		return err
+	}
+	bot, err := client.Login(ctx)
 	if err != nil {
 		return err
 	}
@@ -223,8 +230,8 @@ func runDispatch(ctx context.Context, opt options, issue int64, stdout io.Writer
 	if err != nil {
 		return err
 	}
-	// The agent never gets the Gitea token: the engine does every write (D5).
-	var runner agent.Runner = &agent.ClaudeCLI{Env: envWithout(os.Environ(), "GITEA_TOKEN"), Transcript: os.Stderr}
+	// The agent never gets the platform token: the engine does every write (D5).
+	var runner agent.Runner = &agent.ClaudeCLI{Env: envWithout(os.Environ(), forge.TokenVars...), Transcript: os.Stderr}
 	if err := agent.CheckToken(agents.Claude.TokenEnv, getenv(agents.Claude.TokenEnv)); err != nil {
 		// Answer every pending command with the reason, so it shows on the issue, not only in the log.
 		log.Error("claude token rejected before any run", "error", err)
@@ -233,10 +240,10 @@ func runDispatch(ctx context.Context, opt options, issue int64, stdout io.Writer
 	d := &dispatch.Service{
 		T: client, Agents: agents, Bot: bot, Log: log,
 		Runner: runner,
-		Repo:   getenv("GITEA_REPO"), Dir: dir,
+		Repo:   client.Repo(), Dir: dir,
 		AllowedUsers: strings.FieldsFunc(getenv("HARNESS_ALLOWED_USERS"), func(r rune) bool { return r == ',' || r == ' ' }),
 		Paused:       isTrue(getenv("HARNESS_PAUSED")),
-		RunURL:       strings.TrimRight(getenv("GITEA_URL"), "/") + "/" + getenv("GITEA_REPO") + "/actions/runs/" + getenv("GITHUB_RUN_ID"),
+		RunURL:       client.RunURL(getenv("GITHUB_RUN_ID")),
 	}
 	if _, statErr := os.Stat(opt.projectFile); statErr == nil {
 		cat, proj, err := loadConfig(opt)
@@ -246,8 +253,8 @@ func runDispatch(ctx context.Context, opt options, issue int64, stdout io.Writer
 		d.States = &dispatch.StateRunner{
 			Catalog: cat, Project: proj, Checks: runCheck,
 			Work: gitops.Repo{
-				Dir: dir, User: bot, Token: getenv("GITEA_TOKEN"),
-				AuthorName: bot, AuthorEmail: bot + "@noreply." + hostOf(getenv("GITEA_URL")),
+				Dir: dir, User: bot, Token: cfg.Token,
+				AuthorName: bot, AuthorEmail: client.CommitEmail(bot),
 			},
 		}
 	}
@@ -279,23 +286,15 @@ func runDispatch(ctx context.Context, opt options, issue int64, stdout io.Writer
 // checkTimeout bounds one project check.
 const checkTimeout = 15 * time.Minute
 
-// runCheck runs a project check with sh. The agent wrote the code it runs, so it gets no Gitea token.
+// runCheck runs a project check with sh. The agent wrote the code it runs, so it gets no platform token.
 func runCheck(ctx context.Context, dir, command string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, checkTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "sh", "-c", command)
 	cmd.Dir = dir
-	cmd.Env = envWithout(os.Environ(), "GITEA_TOKEN")
+	cmd.Env = envWithout(os.Environ(), forge.TokenVars...)
 	out, err := cmd.CombinedOutput()
 	return string(out), err
-}
-
-func hostOf(serverURL string) string {
-	u, err := url.Parse(serverURL)
-	if err != nil || u.Host == "" {
-		return "localhost"
-	}
-	return u.Hostname()
 }
 
 // checkAgentsExist makes sure every agent a workflow state starts is defined.
