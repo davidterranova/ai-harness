@@ -36,6 +36,8 @@ type Memory struct {
 	Reviews  map[int64][]Review // by pull request number
 	clock    time.Time
 	blockers map[int64][]int64 // issue number -> numbers of the issues that block it
+	// NoBoards makes the forge one without boards, as GitHub is to the harness for now (G7).
+	NoBoards bool
 	// commented holds when each comment was last written, by issue number and comment index. A
 	// comment a test appended to Comments directly has no time, and CommentsSince never returns it.
 	commented map[int64][]time.Time
@@ -681,4 +683,35 @@ func (m *Memory) Login(context.Context) (string, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.Bot, nil
+}
+
+// Boards is the memory forge itself, unless NoBoards is set.
+func (m *Memory) Boards() (Boards, bool) {
+	if m.NoBoards {
+		return nil, false
+	}
+	return m, true
+}
+
+// AddLabelsByHand adds labels to an issue as who, the way a person does in a platform UI that does
+// not keep scopes exclusive (GitHub's): no other label is dropped. The labels must exist.
+func (m *Memory) AddLabelsByHand(number int64, who string, labels ...string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	is, ok := m.issues[number]
+	if !ok {
+		return fmt.Errorf("issue %d: %w", number, ErrNotFound)
+	}
+	for _, name := range labels {
+		if _, ok := m.labels[name]; !ok {
+			return fmt.Errorf("label %q: %w", name, ErrNotFound)
+		}
+		if is.HasLabel(name) {
+			continue
+		}
+		is.Labels = append(is.Labels, name)
+		m.Events[number] = append(m.Events[number], LabelEvent{ID: m.id(), Label: name, Added: true, Actor: who, CreatedAt: m.now()})
+	}
+	is.updated = time.Now()
+	return nil
 }

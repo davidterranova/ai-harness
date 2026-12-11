@@ -250,13 +250,22 @@ func protection(ctx context.Context, f forge.Admin, info forge.RepoInfo, opt Opt
 }
 
 func labelsAndBoards(ctx context.Context, f forge.Admin, cat workflow.Catalog, proj project.Config, opt Options, rep *Report) error {
+	_, hasBoards := f.Boards()
 	if opt.DryRun {
+		if !hasBoards {
+			rep.add("labels and boards", "dry-run", "would create %d labels; no boards on this platform", len(boardsync.LabelSpecs(cat, proj)))
+			return nil
+		}
 		rep.add("labels and boards", "dry-run", "would create %d labels and %d board(s)", len(boardsync.LabelSpecs(cat, proj)), len(boardsync.BoardSpecs(cat, proj)))
 		return nil
 	}
 	svc := boardsync.New(f, cat, proj, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err := svc.SyncLabels(ctx); err != nil {
 		return fmt.Errorf("labels: %w", err)
+	}
+	if !hasBoards {
+		rep.add("labels and boards", "done", "labels in place; no boards on this platform, the labels carry each ticket's state")
+		return nil
 	}
 	if err := svc.SyncBoards(ctx); err != nil {
 		return fmt.Errorf("boards: %w", err)

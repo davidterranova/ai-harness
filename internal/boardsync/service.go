@@ -15,18 +15,19 @@ import (
 )
 
 // Forge is what board sync needs of the repository: its issues, their comments and labels, and
-// its boards.
+// its boards when the platform has them.
 type Forge interface {
 	forge.Issues
 	forge.Comments
 	forge.Labels
-	forge.Boards
+	Boards() (forge.Boards, bool)
 }
 
 // Service applies decisions through the forge. A Service is used for one run; it caches labels
 // and the board snapshot for the run's duration.
 type Service struct {
 	t    Forge
+	b    forge.Boards // nil when the platform has no boards: labels alone carry the state (G7)
 	cat  workflow.Catalog
 	proj project.Config
 	log  *slog.Logger
@@ -43,8 +44,15 @@ type Service struct {
 
 // New returns a service for one run.
 func New(t Forge, cat workflow.Catalog, proj project.Config, log *slog.Logger) *Service {
-	return &Service{t: t, cat: cat, proj: proj, log: log}
+	s := &Service{t: t, cat: cat, proj: proj, log: log}
+	if b, ok := t.Boards(); ok {
+		s.b = b
+	}
+	return s
 }
+
+// HasBoards tells whether the platform has boards for the harness to keep in step.
+func (s *Service) HasBoards() bool { return s.b != nil }
 
 // Result describes what a sync did to one issue.
 type Result struct {
@@ -124,8 +132,12 @@ func (s *Service) specFor(name string) forge.LabelSpec {
 	return forge.LabelSpec{Name: name, Color: colorWorkflow}
 }
 
-// SyncBoards creates the boards and columns of the enabled workflows that are missing.
+// SyncBoards creates the boards and columns of the enabled workflows that are missing. Without
+// boards on the platform it does nothing.
 func (s *Service) SyncBoards(ctx context.Context) error {
+	if s.b == nil {
+		return nil
+	}
 	snap, err := s.snapshot(ctx)
 	if err != nil {
 		return err
@@ -166,7 +178,7 @@ func (s *Service) orderColumns(ctx context.Context, b *forge.Board, spec BoardSp
 	if same {
 		return nil
 	}
-	if err := s.t.MoveColumns(ctx, b.ID, ids); err != nil {
+	if err := s.b.MoveColumns(ctx, b.ID, ids); err != nil {
 		return fmt.Errorf("order the columns of %q: %w", b.Title, err)
 	}
 	b.Columns = ordered
@@ -177,7 +189,7 @@ func (s *Service) orderColumns(ctx context.Context, b *forge.Board, spec BoardSp
 func (s *Service) ensureBoard(ctx context.Context, snap *snapshot, spec BoardSpec) (*forge.Board, error) {
 	b := snap.board(spec.Title)
 	if b == nil {
-		created, err := s.t.CreateBoard(ctx, spec.Title)
+		created, err := s.b.CreateBoard(ctx, spec.Title)
 		if err != nil {
 			return nil, fmt.Errorf("create board %q: %w", spec.Title, err)
 		}
@@ -189,7 +201,7 @@ func (s *Service) ensureBoard(ctx context.Context, snap *snapshot, spec BoardSpe
 		if b.Column(title) != nil {
 			continue
 		}
-		col, err := s.t.CreateColumn(ctx, b.ID, title)
+		col, err := s.b.CreateColumn(ctx, b.ID, title)
 		if err != nil {
 			return nil, fmt.Errorf("create column %q on %q: %w", title, spec.Title, err)
 		}
@@ -200,8 +212,10 @@ func (s *Service) ensureBoard(ctx context.Context, snap *snapshot, spec BoardSpe
 }
 
 // SyncIssue brings one issue in line with its workflow and moves its card. actor is who made the
-// change that triggered the sync (see Decide). When notify is set, the reasons for skipping an issue
-// are explained in a comment; otherwise a comment is posted only when something was changed.
+// change that triggered the sync: when it is set and Bot is known, the label history is read and a
+// person's change to a status or ai/paused is put back. An empty actor (a reconcile, or the bot's
+// own follow-up) reads no history. When notify is set, the reasons for skipping an issue are
+// explained in a comment; otherwise a comment is posted only when something was changed.
 func (s *Service) SyncIssue(ctx context.Context, number int64, actor string, notify bool) (Result, error) {
 	is, err := s.t.GetIssue(ctx, number)
 	if err != nil {
@@ -219,16 +233,15 @@ func (s *Service) syncIssue(ctx context.Context, is forge.Issue, actor string, n
 	var h *History
 	if actor != "" && s.Bot != "" {
 		// A person's change to a status or ai/paused is put back, from the history rather than from
-		// the card: the history says what the harness last accepted. The transition check is not
-		// needed any more, as no person's status change is kept.
+		// the card: the history says what the harness last accepted, with or without a board.
 		events, err := s.t.LabelEvents(ctx, is.Number)
 		if err != nil {
 			return res, fmt.Errorf("label events of #%d: %w", is.Number, err)
 		}
 		hist := Analyse(events, s.Bot)
-		h, actor = &hist, ""
+		h = &hist
 	}
-	d := decide(is, snap.locate(is.Number), actor, h, s.cat, s.proj)
+	d := decide(is, snap.locate(is.Number), h, s.cat, s.proj)
 	if d.Skip {
 		res.Skipped = true
 		if notify && len(d.Notes) > 0 {
@@ -306,6 +319,9 @@ func (s *Service) syncNextActions(ctx context.Context, number int64, d Decision)
 }
 
 func (s *Service) placeCard(ctx context.Context, snap *snapshot, is forge.Issue, d Decision) (string, error) {
+	if s.b == nil {
+		return "", nil
+	}
 	var spec BoardSpec
 	for _, b := range BoardSpecs(s.cat, s.proj) {
 		if b.Title == d.Board {
@@ -337,16 +353,16 @@ func (s *Service) placeCard(ctx context.Context, snap *snapshot, is forge.Issue,
 	case onBoard && cur.boardID == board.ID && cur.columnID == target.ID:
 		return "", nil
 	case onBoard && cur.boardID == board.ID:
-		if err := s.t.MoveIssue(ctx, board.ID, is.Number, target.ID); err != nil {
+		if err := s.b.MoveIssue(ctx, board.ID, is.Number, target.ID); err != nil {
 			return "", fmt.Errorf("move #%d to %q: %w", is.Number, target.Title, err)
 		}
 	default:
 		if onBoard {
-			if err := s.t.RemoveFromColumn(ctx, cur.boardID, cur.columnID, is.Number); err != nil && !errors.Is(err, forge.ErrNotFound) {
+			if err := s.b.RemoveFromColumn(ctx, cur.boardID, cur.columnID, is.Number); err != nil && !errors.Is(err, forge.ErrNotFound) {
 				return "", fmt.Errorf("remove #%d from its old board: %w", is.Number, err)
 			}
 		}
-		if err := s.t.AddToColumn(ctx, board.ID, target.ID, is.Number); err != nil {
+		if err := s.b.AddToColumn(ctx, board.ID, target.ID, is.Number); err != nil {
 			return "", fmt.Errorf("add #%d to %q: %w", is.Number, target.Title, err)
 		}
 	}
@@ -426,11 +442,16 @@ func (s *snapshot) locate(number int64) *Location {
 	return nil
 }
 
+// snapshot reads where the issues' cards are, once per run. Without boards it is empty.
 func (s *Service) snapshot(ctx context.Context) (*snapshot, error) {
 	if s.snap != nil {
 		return s.snap, nil
 	}
-	boards, err := s.t.ListBoards(ctx)
+	if s.b == nil {
+		s.snap = &snapshot{cards: map[int64]card{}}
+		return s.snap, nil
+	}
+	boards, err := s.b.ListBoards(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("list boards: %w", err)
 	}
@@ -445,7 +466,7 @@ func (s *Service) snapshot(ctx context.Context) (*snapshot, error) {
 		}
 		snap.boards = append(snap.boards, b)
 		for _, col := range b.Columns {
-			ids, err := s.t.ColumnIssues(ctx, b.ID, col.ID)
+			ids, err := s.b.ColumnIssues(ctx, b.ID, col.ID)
 			if err != nil {
 				return nil, fmt.Errorf("list issues of %q/%q: %w", b.Title, col.Title, err)
 			}

@@ -34,16 +34,15 @@ type Decision struct {
 	Reverts []Revert
 }
 
-// Decide computes the target labels and card position of one issue. actor is who made the latest
-// change (workflow.ActorHuman, or an agent or event actor); when it is empty, transitions are not
-// checked, because the change cannot be attributed (a reconcile, or the bot's own follow-up).
-func Decide(is forge.Issue, loc *Location, actor string, cat workflow.Catalog, proj project.Config) Decision {
-	return decide(is, loc, actor, nil, cat, proj)
+// Decide computes the target labels and card position of one issue from its labels and, when it has
+// one, its card.
+func Decide(is forge.Issue, loc *Location, cat workflow.Catalog, proj project.Config) Decision {
+	return decide(is, loc, nil, cat, proj)
 }
 
 // decide is Decide with the history of the ticket's labels: a status or `ai/paused` change by a
-// person, which the history shows, is put back. A nil history reverts nothing.
-func decide(is forge.Issue, loc *Location, actor string, h *History, cat workflow.Catalog, proj project.Config) Decision {
+// person, which the history shows, is put back (#98). A nil history reverts nothing.
+func decide(is forge.Issue, loc *Location, h *History, cat workflow.Catalog, proj project.Config) Decision {
 	var d Decision
 	if is.HasLabel(IgnoreLabel) {
 		d.Skip = true
@@ -61,8 +60,7 @@ func decide(is forge.Issue, loc *Location, actor string, h *History, cat workflo
 		d.Notes = append(d.Notes, statusRevertNote(w, back, h))
 		d.Reverts = append(d.Reverts, Revert{Label: h.StatusLabel, Actor: h.StatusActor, Restored: back.Label})
 	} else {
-		d.State = resolveState(is, loc, w, &d)
-		d.State = checkTransition(is, loc, actor, w, d.State, &d)
+		d.State = resolveState(is, loc, h, w, &d)
 	}
 	restorePaused(is, h, &d)
 	if !is.HasLabel(d.State.Label) {
@@ -129,7 +127,7 @@ func resolveWorkflow(is forge.Issue, cat workflow.Catalog, proj project.Config, 
 	return ref, true
 }
 
-func resolveState(is forge.Issue, loc *Location, w workflow.Workflow, d *Decision) workflow.State {
+func resolveState(is forge.Issue, loc *Location, h *History, w workflow.Workflow, d *Decision) workflow.State {
 	if !is.Open {
 		s, _ := w.StateByID(w.ClosedState)
 		return s
@@ -147,41 +145,25 @@ func resolveState(is forge.Issue, loc *Location, w workflow.Workflow, d *Decisio
 	if len(invalid) == 0 {
 		return w.FirstState()
 	}
-	// The label is not a state of this workflow: go back to where the card is, or to the start.
+	// The label is not a state of this workflow: go back to where the card is, or, without a card (a
+	// platform without boards), to the last status the harness accepted, or to the start.
 	back := w.FirstState()
-	if loc != nil && loc.Board == w.Board {
+	switch {
+	case loc != nil && loc.Board == w.Board:
 		if s, ok := w.StateByColumn(loc.Column); ok {
 			back = s
+		}
+	case h != nil:
+		for _, l := range h.Accepted {
+			if s, ok := w.StateByLabel(l); ok {
+				back = s
+				break
+			}
 		}
 	}
 	d.Notes = append(d.Notes, fmt.Sprintf("%s is not a status of workflow `%s`; the ticket stays in **%s** (`%s`). Valid statuses: %s.",
 		quoteAll(invalid), w.Ref(), back.Column, back.Label, quoteAll(statusLabels(w))))
 	return back
-}
-
-// checkTransition reverts a status change the workflow does not allow for the actor. The previous
-// state is where the card is: the board shows the last accepted state.
-func checkTransition(is forge.Issue, loc *Location, actor string, w workflow.Workflow, to workflow.State, d *Decision) workflow.State {
-	if actor == "" || !is.Open || loc == nil || loc.Board != w.Board {
-		return to
-	}
-	from, ok := w.StateByColumn(loc.Column)
-	if !ok || w.Allows(from.ID, to.ID, actor) {
-		return to
-	}
-	var next []string
-	for _, s := range w.States {
-		if s.ID != from.ID && w.Allows(from.ID, s.ID, actor) {
-			next = append(next, s.Label)
-		}
-	}
-	allowed := "none"
-	if len(next) > 0 {
-		allowed = quoteAll(next)
-	}
-	d.Notes = append(d.Notes, fmt.Sprintf("Workflow `%s` does not let a %s move a ticket from **%s** to **%s**; it stays in **%s**. Allowed next: %s.",
-		w.Ref(), actor, from.Column, to.Column, from.Column, allowed))
-	return from
 }
 
 func statusLabels(w workflow.Workflow) []string {
