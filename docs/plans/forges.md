@@ -210,7 +210,7 @@ Later, if a board on GitHub is missed: Projects v2 boards in the GitHub adapter 
 |---|---|---|---|---|
 | 0 | This plan | `docs/forges-plan` | in review | |
 | 1 | The port's shape | `feat/forges-1-port` | done | #103 |
-| 2 | Platform-neutral types | `feat/forges-2-neutral-types` | in progress | |
+| 2 | Platform-neutral types | `feat/forges-2-neutral-types` | done | #104 |
 | 3 | Platform and factory | | todo | |
 | 4 | Boards optional | | todo | |
 | 5 | Parts role | | todo | |
