@@ -29,8 +29,29 @@ var templates embed.FS
 // Image is the runner image repository; onboarded repos pin a version tag of it (D3).
 const Image = "git.cbx95.kitesize.fr/ai-bot/harness-runner"
 
-// Secrets every onboarded repository needs, at repository or organisation level.
-var Secrets = []string{"AI_BOT_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"}
+// SecretsFor lists the secrets an onboarded repository's jobs read, at repository or organisation
+// level: on Gitea, the bot's token; on GitHub, the GitHub App's key and a read-only token of the
+// Gitea registry the image comes from (G14, G15).
+func SecretsFor(kind string) []string {
+	if kind == forge.KindGitHub {
+		return []string{"AI_BOT_APP_KEY", "CLAUDE_CODE_OAUTH_TOKEN", RegistrySecret}
+	}
+	return []string{"AI_BOT_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"}
+}
+
+// RegistrySecret holds, on GitHub, a read-only token of the Gitea registry the runner image is
+// pulled from (G15); DefaultRegistryUser is the Gitea account it belongs to.
+const (
+	RegistrySecret      = "HARNESS_REGISTRY_TOKEN"
+	DefaultRegistryUser = "ai-bot"
+)
+
+// Runners the generated jobs ask for. On Gitea, the homelab's labels; on GitHub, the self-hosted
+// runner scale sets of local-k3s (G15).
+var runners = map[string]struct{ agent, sync string }{
+	forge.KindGitea:  {agent: "agent", sync: "ubuntu-latest"},
+	forge.KindGitHub: {agent: "harness-agent", sync: "harness-sync"},
+}
 
 // OnboardingBranch carries the onboarding pull request.
 const OnboardingBranch = "harness/onboarding"
@@ -38,6 +59,12 @@ const OnboardingBranch = "harness/onboarding"
 // Options are the choices of one onboarding.
 type Options struct {
 	Bot string
+	// AppID is, on GitHub, the GitHub App the bot is: the jobs read it from the AI_BOT_APP_ID
+	// variable (G14).
+	AppID string
+	// RegistryUser is, on GitHub, the Gitea account whose read-only token (RegistrySecret) pulls
+	// the runner image; DefaultRegistryUser when empty.
+	RegistryUser string
 	// Workflows to enable; each is pinned to its latest version in the catalog.
 	Workflows []string
 	// ImageTag is the harness version the repository pins, for example v0.5.0.
@@ -54,8 +81,10 @@ type Options struct {
 
 // Step is one line of the onboarding report.
 type Step struct {
-	Name   string
-	Status string // "ok" (already in place), "done" (changed now), "todo" (needs the operator), "dry-run"
+	Name string
+	// "ok" (already in place), "done" (changed now), "todo" (needs the operator), "dry-run", or
+	// "unavailable" (the platform or the repository's plan cannot; reported, not pending)
+	Status string
 	Detail string
 }
 
@@ -86,15 +115,24 @@ func (r *Report) add(name, status, format string, args ...any) {
 // arm64-only image.
 const MultiArchSince = "v0.9.0"
 
-// CheckImageTag refuses a release older than MultiArchSince. Tags that are not a release
-// (main, dev-<branch>) pass: they are built for both architectures.
+// ForgeSince is the first release whose engine runs the workflows these templates write: it reads
+// the FORGE_* variables and has `harness clone` and the GitHub adapter (Inc 9). An older image
+// would fail on the first step of every job.
+const ForgeSince = "v0.10.0"
+
+// CheckImageTag refuses a release older than ForgeSince, and so older than MultiArchSince too. Tags
+// that are not a release (main, dev-<branch>) pass: they are built from the code that writes the
+// templates, for both architectures.
 func CheckImageTag(tag string) error {
 	var major, minor, patch int
 	if n, _ := fmt.Sscanf(tag, "v%d.%d.%d", &major, &minor, &patch); n != 3 {
 		return nil
 	}
 	if major == 0 && minor < 9 {
-		return fmt.Errorf("image tag %s is built for arm64 only and the workflows may run agents on amd64: use %s or later", tag, MultiArchSince)
+		return fmt.Errorf("image tag %s is built for arm64 only and the workflows may run agents on amd64: use %s or later", tag, ForgeSince)
+	}
+	if major == 0 && minor < 10 {
+		return fmt.Errorf("image tag %s predates the workflows harness onboard writes (FORGE_* variables, `harness clone`): use %s or later, or main until it is released", tag, ForgeSince)
 	}
 	return nil
 }
@@ -146,6 +184,10 @@ func Run(ctx context.Context, f forge.Admin, cat workflow.Catalog, opt Options, 
 
 func collaborator(ctx context.Context, f forge.Admin, _ forge.RepoInfo, opt Options, rep *Report) error {
 	p, err := f.CollaboratorPermission(ctx, opt.Bot)
+	if errors.Is(err, forge.ErrUnsupported) {
+		rep.add("bot access", "todo", "cannot check %s: %v", opt.Bot, err)
+		return nil
+	}
 	if err != nil {
 		return fmt.Errorf("permission of %s: %w", opt.Bot, err)
 	}
@@ -157,14 +199,18 @@ func collaborator(ctx context.Context, f forge.Admin, _ forge.RepoInfo, opt Opti
 		rep.add("bot access", "dry-run", "would add %s as a write collaborator (now: %s)", opt.Bot, p)
 		return nil
 	}
-	if err := f.AddCollaborator(ctx, opt.Bot, "write"); err != nil {
+	if err := f.AddCollaborator(ctx, opt.Bot, "write"); errors.Is(err, forge.ErrUnsupported) {
+		// A GitHub App is installed by hand; the error says where.
+		rep.add("bot access", "todo", "%v", err)
+		return nil
+	} else if err != nil {
 		return fmt.Errorf("add %s: %w", opt.Bot, err)
 	}
 	rep.add("bot access", "done", "added %s as a write collaborator", opt.Bot)
 	return nil
 }
 
-func secrets(ctx context.Context, f forge.Admin, info forge.RepoInfo, _ Options, rep *Report) error {
+func secrets(ctx context.Context, f forge.Admin, info forge.RepoInfo, opt Options, rep *Report) error {
 	have := map[string]string{}
 	names, err := f.SecretNames(ctx, false)
 	if err != nil {
@@ -184,17 +230,17 @@ func secrets(ctx context.Context, f forge.Admin, info forge.RepoInfo, _ Options,
 			}
 		}
 	}
-	for _, s := range Secrets {
+	for _, s := range SecretsFor(f.Kind()) {
 		if where := have[s]; where != "" {
 			rep.add("secret "+s, "ok", "set at %s level", where)
 			continue
 		}
-		rep.add("secret "+s, "todo", "missing: %s", secretHelp(s, info))
+		rep.add("secret "+s, "todo", "missing: %s", secretHelp(s, opt, info))
 	}
 	return nil
 }
 
-func secretHelp(name string, info forge.RepoInfo) string {
+func secretHelp(name string, opt Options, info forge.RepoInfo) string {
 	where := "the repository's Settings › Actions › Secrets"
 	if info.OwnerIsOrg {
 		where = fmt.Sprintf("the organisation %s's Settings › Actions › Secrets (shared by all its repositories)", info.Owner)
@@ -202,6 +248,15 @@ func secretHelp(name string, info forge.RepoInfo) string {
 	switch name {
 	case "AI_BOT_TOKEN":
 		return fmt.Sprintf("add a token of the bot (scopes write:repository, write:issue, read:user, read:package) in %s; see docs/onboarding.md", where)
+	case "AI_BOT_APP_KEY":
+		return fmt.Sprintf("add the bot App's private key (the whole .pem file) in %s; see docs/onboarding.md", where)
+	case RegistrySecret:
+		user := opt.RegistryUser
+		if user == "" {
+			user = DefaultRegistryUser
+		}
+		registry, _, _ := strings.Cut(Image, "/")
+		return fmt.Sprintf("add a read-only package token of %s on %s, the image's registry (scope read:package), in %s; see docs/onboarding.md", user, registry, where)
 	default:
 		return fmt.Sprintf("add the Claude token from `claude setup-token` (one line, 108 characters) in %s", where)
 	}
@@ -213,7 +268,16 @@ func variables(ctx context.Context, f forge.Admin, _ forge.RepoInfo, opt Options
 		return fmt.Errorf("list variables: %w", err)
 	}
 	want := map[string]string{"HARNESS_BOT_LOGIN": opt.Bot, "HARNESS_ALLOWED_USERS": strings.Join(opt.AllowedUsers, ",")}
-	for _, name := range []string{"HARNESS_BOT_LOGIN", "HARNESS_ALLOWED_USERS"} {
+	names := []string{"HARNESS_BOT_LOGIN", "HARNESS_ALLOWED_USERS"}
+	if f.Kind() == forge.KindGitHub {
+		if opt.AppID == "" {
+			rep.add("variable AI_BOT_APP_ID", "todo", "the bot App's id is unknown: pass --app-id or set FORGE_APP_ID")
+		} else {
+			want["AI_BOT_APP_ID"] = opt.AppID
+			names = append(names, "AI_BOT_APP_ID")
+		}
+	}
+	for _, name := range names {
 		cur, exists := vars[name]
 		switch {
 		case exists && cur == want[name]:
@@ -232,6 +296,11 @@ func variables(ctx context.Context, f forge.Admin, _ forge.RepoInfo, opt Options
 
 func protection(ctx context.Context, f forge.Admin, info forge.RepoInfo, opt Options, rep *Report) error {
 	ok, err := f.BranchProtected(ctx, info.DefaultBranch)
+	if errors.Is(err, forge.ErrUnsupported) {
+		// Nothing the operator can fix short of changing plan: reported, not pending, in a dry run too.
+		rep.add("branch protection", "unavailable", "%v; the bot could merge into %s", err, info.DefaultBranch)
+		return nil
+	}
 	if err != nil {
 		return fmt.Errorf("branch protections: %w", err)
 	}
@@ -241,10 +310,21 @@ func protection(ctx context.Context, f forge.Admin, info forge.RepoInfo, opt Opt
 	case opt.DryRun:
 		rep.add("branch protection", "dry-run", "would protect %s: push and merge by %s only", info.DefaultBranch, strings.Join(opt.Maintainers, ", "))
 	default:
-		if err := f.ProtectBranch(ctx, info.DefaultBranch, opt.Maintainers); err != nil {
+		err := f.ProtectBranch(ctx, info.DefaultBranch, opt.Maintainers)
+		if errors.Is(err, forge.ErrUnsupported) {
+			// Nothing the operator can fix short of changing plan: reported, not pending. The engine
+			// never merges and agents never hold the token; the protection is a second line.
+			rep.add("branch protection", "unavailable", "%v; the bot could merge into %s", err, info.DefaultBranch)
+			return nil
+		}
+		if err != nil {
 			return fmt.Errorf("protect %s: %w", info.DefaultBranch, err)
 		}
-		rep.add("branch protection", "done", "%s: push and merge by %s only; the bot pushes ai/* branches", info.DefaultBranch, strings.Join(opt.Maintainers, ", "))
+		if f.Kind() == forge.KindGitHub {
+			rep.add("branch protection", "done", "%s: a ruleset lets only the repository's admins push and merge (rulesets name roles, not users); the bot pushes ai/* branches", info.DefaultBranch)
+		} else {
+			rep.add("branch protection", "done", "%s: push and merge by %s only; the bot pushes ai/* branches", info.DefaultBranch, strings.Join(opt.Maintainers, ", "))
+		}
 	}
 	return nil
 }
@@ -358,8 +438,13 @@ func ImageTag(opt Options) string {
 
 type renderData struct {
 	Kind                  string // the platform, which the jobs pass on as FORGE_KIND
+	App                   bool   // the bot is a GitHub App, whose id and key the jobs pass on
 	BaseImage, AgentImage string
 	Bot, DefaultBranch    string
+	RunsOnAgent           string
+	RunsOnSync            string
+	RegistryUser          string
+	RegistrySecret        string
 	Project               project.Config
 	Workflows             []workflow.Workflow
 }
@@ -368,6 +453,20 @@ type renderData struct {
 func Render(p forge.Platform, cat workflow.Catalog, proj project.Config, opt Options, defaultBranch string) (map[string]string, error) {
 	ci := p.CIDir()
 	data := renderData{Kind: p.Kind(), BaseImage: Image + ":" + opt.ImageTag, AgentImage: Image + ":" + ImageTag(opt), Bot: opt.Bot, DefaultBranch: defaultBranch, Project: proj}
+	r, ok := runners[p.Kind()]
+	if !ok {
+		return nil, fmt.Errorf("no runners for a %s repository", p.Kind())
+	}
+	data.RunsOnAgent, data.RunsOnSync = r.agent, r.sync
+	// On Gitea the bot's token pulls the image too; on GitHub a Gitea registry token does (G15).
+	data.RegistryUser, data.RegistrySecret = opt.Bot, "AI_BOT_TOKEN"
+	if p.Kind() == forge.KindGitHub {
+		data.App = true
+		data.RegistryUser, data.RegistrySecret = opt.RegistryUser, RegistrySecret
+		if data.RegistryUser == "" {
+			data.RegistryUser = DefaultRegistryUser
+		}
+	}
 	for _, name := range proj.EnabledNames() {
 		ref, _ := proj.Pin(name)
 		w, _ := cat.Get(ref)

@@ -17,26 +17,31 @@ concurrency:
 
 jobs:
   board-sync:
-    # Light and frequent: either runner (the image is multi-arch since v0.9.0).
-    runs-on: ubuntu-latest
+    # Light and frequent: any runner (the image is multi-arch since v0.9.0).
+    runs-on: [[ .RunsOnSync ]]
     timeout-minutes: 10
     container:
       image: [[ .BaseImage ]]
       credentials:
-        username: [[ .Bot ]]
-        password: ${{ secrets.AI_BOT_TOKEN }}
+        username: [[ .RegistryUser ]]
+        password: ${{ secrets.[[ .RegistrySecret ]] }}
     env:
       FORGE_KIND: [[ .Kind ]]
       FORGE_URL: ${{ github.server_url }}
       FORGE_REPO: ${{ github.repository }}
+[[- if .App ]]
+      FORGE_APP_ID: ${{ vars.AI_BOT_APP_ID }}   # the App the bot is; the engine mints its tokens
+      FORGE_APP_KEY: ${{ secrets.AI_BOT_APP_KEY }}
+[[- else ]]
       FORGE_TOKEN: ${{ secrets.AI_BOT_TOKEN }}
+[[- end ]]
     steps:
       - name: Fetch the project config
-        # Only .ai-harness/project.yaml is needed; workflows and agents come with the image.
+        # Only .ai-harness/project.yaml is needed; workflows and agents come with the image. The
+        # bot's credentials go in a one-off header, never into the checkout.
         run: |
           mkdir -p .ai-harness
-          auth=$(printf '[[ .Bot ]]:%s' "$FORGE_TOKEN" | base64 -w0)
-          git -c "http.extraHeader=Authorization: Basic $auth" clone --quiet --depth 1 "$FORGE_URL/$FORGE_REPO.git" /tmp/repo
+          harness clone --depth 1 /tmp/repo
           cp /tmp/repo/.ai-harness/project.yaml .ai-harness/project.yaml
       - name: Sync the ticket
         if: github.event_name == 'issues'

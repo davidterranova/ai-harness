@@ -2,6 +2,7 @@ package onboard
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -100,7 +101,7 @@ func catalog(t *testing.T) workflow.Catalog {
 }
 
 func opts() Options {
-	return Options{Bot: "ai-bot", Workflows: []string{"feature"}, ImageTag: "v0.9.0", Toolchain: "go",
+	return Options{Bot: "ai-bot", Workflows: []string{"feature"}, ImageTag: "v0.10.0", Toolchain: "go",
 		Checks: []string{`test -z "$(gofmt -l .)"`, "go test -tags=unit ./..."}}
 }
 
@@ -139,8 +140,8 @@ func TestFirstOnboardingThenNothingToDo(t *testing.T) {
 			t.Errorf("missing %s", p)
 		}
 	}
-	if !strings.Contains(files[".gitea/workflows/agents.yaml"], Image+":v0.9.0-go") || !strings.Contains(files[".gitea/workflows/harness.yaml"], Image+":v0.9.0\n") {
-		t.Error("the agents use the Go variant and board sync the base image, both pinned to v0.9.0")
+	if !strings.Contains(files[".gitea/workflows/agents.yaml"], Image+":v0.10.0-go") || !strings.Contains(files[".gitea/workflows/harness.yaml"], Image+":v0.10.0\n") {
+		t.Error("the agents use the Go variant and board sync the base image, both pinned to v0.10.0")
 	}
 	if !strings.Contains(files[".gitea/workflows/agents.yaml"], "runs-on: agent\n") || !strings.Contains(files[".gitea/workflows/harness.yaml"], "runs-on: ubuntu-latest\n") {
 		t.Error("agent runs go to the agent runners and board sync to either runner")
@@ -243,6 +244,24 @@ func TestUnknownWorkflowIsRejected(t *testing.T) {
 
 // TestArm64OnlyReleasesAreRefused checks that a release before the multi-arch image is refused,
 // since the workflows may send agent runs to the amd64 runner, and that other tags pass.
+// TestReleasesBeforeTheForgeWorkflowsAreRefused: an image whose engine predates Inc 9 reads only
+// GITEA_* and has no `harness clone`, so it would fail on the first step of the workflows onboarding
+// writes now.
+func TestReleasesBeforeTheForgeWorkflowsAreRefused(t *testing.T) {
+	cases := map[string]bool{ // tag -> refused
+		"v0.9.0": true, "v0.9.3": true,
+		"v0.10.0": false, "v0.11.2": false, "v1.0.0": false, "main": false, "dev-feat-x": false,
+	}
+	for tag, refused := range cases {
+		o := opts()
+		o.ImageTag = tag
+		_, err := Run(context.Background(), newFake(true), catalog(t), o, "x")
+		if refused != (err != nil && strings.Contains(err.Error(), "predates the workflows")) {
+			t.Errorf("Run with image tag %s: err = %v, want refused = %v", tag, err, refused)
+		}
+	}
+}
+
 func TestArm64OnlyReleasesAreRefused(t *testing.T) {
 	cases := map[string]bool{ // tag -> refused
 		"v0.5.0": true, "v0.8.1": true,
@@ -304,10 +323,22 @@ func TestRenderFollowsThePlatform(t *testing.T) {
 		name     string
 		platform forge.Platform
 		dir      string
-		kind     string
+		want     []string // in both jobs
+		wantNot  []string
 	}{
-		{name: "gitea", platform: forge.NewMemory(workflow.ExclusiveScopes), dir: ".gitea", kind: "gitea"},
-		{name: "github", platform: githubLike{}, dir: ".github", kind: "github"},
+		{
+			name: "gitea", platform: forge.NewMemory(workflow.ExclusiveScopes), dir: ".gitea",
+			want:    []string{"FORGE_KIND: gitea\n", "FORGE_TOKEN: ${{ secrets.AI_BOT_TOKEN }}", "username: ai-bot\n", "password: ${{ secrets.AI_BOT_TOKEN }}"},
+			wantNot: []string{"FORGE_APP", "HARNESS_REGISTRY_TOKEN"},
+		},
+		{
+			name: "github", platform: githubLike{}, dir: ".github",
+			want: []string{
+				"FORGE_KIND: github\n", "FORGE_APP_ID: ${{ vars.AI_BOT_APP_ID }}", "FORGE_APP_KEY: ${{ secrets.AI_BOT_APP_KEY }}",
+				"username: ai-bot\n", "password: ${{ secrets.HARNESS_REGISTRY_TOKEN }}",
+			},
+			wantNot: []string{"FORGE_TOKEN", "AI_BOT_TOKEN", "ubuntu-latest"},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -322,12 +353,20 @@ func TestRenderFollowsThePlatform(t *testing.T) {
 			}
 			for _, job := range []string{"/workflows/harness.yaml", "/workflows/agents.yaml"} {
 				content := files[tt.dir+job]
-				if !strings.Contains(content, "FORGE_KIND: "+tt.kind+"\n") || !strings.Contains(content, `"$FORGE_URL/$FORGE_REPO.git"`) {
-					t.Errorf("%s does not set FORGE_KIND %s or clone from FORGE_*:\n%s", job, tt.kind, content)
+				for _, w := range append([]string{"harness clone --depth "}, tt.want...) {
+					if !strings.Contains(content, w) {
+						t.Errorf("%s lacks %q:\n%s", job, w, content)
+					}
 				}
-				if strings.Contains(content, "GITEA_") {
-					t.Errorf("%s still names GITEA_*:\n%s", job, content)
+				for _, w := range append([]string{"GITEA_", "base64", "extraHeader"}, tt.wantNot...) {
+					if strings.Contains(content, w) {
+						t.Errorf("%s has %q:\n%s", job, w, content)
+					}
 				}
+			}
+			runs := map[string]string{"gitea": "runs-on: agent\n", "github": "runs-on: harness-agent\n"}[tt.name]
+			if !strings.Contains(files[tt.dir+"/workflows/agents.yaml"], runs) {
+				t.Errorf("agents.yaml does not run on %q", runs)
 			}
 		})
 	}
@@ -357,4 +396,121 @@ func TestOnboardingWithoutBoards(t *testing.T) {
 	if boards, _ := f.ListBoards(ctx); len(boards) != 0 {
 		t.Errorf("boards were created: %v", boards)
 	}
+}
+
+// githubFake is a GitHub repository to onboarding: its bot is a GitHub App, installed or not, and its
+// plan may offer no rulesets.
+type githubFake struct {
+	*fakeForge
+	installed  bool
+	noRulesets bool
+}
+
+func (g *githubFake) Kind() string  { return forge.KindGitHub }
+func (g *githubFake) CIDir() string { return ".github" }
+func (g *githubFake) CollaboratorPermission(_ context.Context, u string) (string, error) {
+	if g.installed {
+		return forge.PermissionWrite, nil
+	}
+	return forge.PermissionNone, nil
+}
+func (g *githubFake) AddCollaborator(context.Context, string, string) error {
+	return fmt.Errorf("%w: install the GitHub App on homelab/cqrs: https://github.com/apps/ai-harness/installations/new", forge.ErrUnsupported)
+}
+func (g *githubFake) BranchProtected(ctx context.Context, b string) (bool, error) {
+	if g.noRulesets { // GitHub refuses even to read the rules on such a plan
+		return false, fmt.Errorf("%w: GitHub offers rulesets on this repository only with a paid plan or if it is public", forge.ErrUnsupported)
+	}
+	return g.fakeForge.BranchProtected(ctx, b)
+}
+func (g *githubFake) ProtectBranch(ctx context.Context, b string, users []string) error {
+	if g.noRulesets {
+		return fmt.Errorf("%w: GitHub offers rulesets on this repository only with a paid plan or if it is public", forge.ErrUnsupported)
+	}
+	return g.fakeForge.ProtectBranch(ctx, b, users)
+}
+
+func TestOnboardingAGitHubRepository(t *testing.T) {
+	ctx := context.Background()
+	tests := []struct {
+		name        string
+		installed   bool
+		noRulesets  bool
+		secrets     []string
+		appID       string
+		dryRun      bool
+		wantStatus  map[string]string
+		wantPending bool
+	}{
+		{
+			name: "everything in place", installed: true, appID: "1234",
+			secrets: []string{"AI_BOT_APP_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "HARNESS_REGISTRY_TOKEN"},
+			wantStatus: map[string]string{
+				"bot access": "ok", "secret AI_BOT_APP_KEY": "ok", "secret HARNESS_REGISTRY_TOKEN": "ok",
+				"variable AI_BOT_APP_ID": "done", "variable HARNESS_BOT_LOGIN": "done", "branch protection": "done",
+			},
+		},
+		{
+			name: "the App not installed, a secret missing", appID: "1234",
+			secrets:     []string{"AI_BOT_APP_KEY", "CLAUDE_CODE_OAUTH_TOKEN"},
+			wantStatus:  map[string]string{"bot access": "todo", "secret HARNESS_REGISTRY_TOKEN": "todo", "variable AI_BOT_APP_ID": "done"},
+			wantPending: true,
+		},
+		{
+			name: "no App id", installed: true,
+			secrets:     []string{"AI_BOT_APP_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "HARNESS_REGISTRY_TOKEN"},
+			wantStatus:  map[string]string{"variable AI_BOT_APP_ID": "todo"},
+			wantPending: true,
+		},
+		{
+			name: "no rulesets on the plan, in a dry run: reported, not pending", installed: true, noRulesets: true, appID: "1234", dryRun: true,
+			secrets:    []string{"AI_BOT_APP_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "HARNESS_REGISTRY_TOKEN"},
+			wantStatus: map[string]string{"branch protection": "unavailable"},
+		},
+		{
+			name: "no rulesets on the plan: reported, not pending", installed: true, noRulesets: true, appID: "1234",
+			secrets:    []string{"AI_BOT_APP_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "HARNESS_REGISTRY_TOKEN"},
+			wantStatus: map[string]string{"branch protection": "unavailable"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := &githubFake{fakeForge: newFake(false), installed: tt.installed, noRulesets: tt.noRulesets}
+			f.repoSecrets = tt.secrets
+			o := opts()
+			o.Bot, o.AppID, o.DryRun = "ai-harness[bot]", tt.appID, tt.dryRun
+			rep, err := Run(ctx, f, catalog(t), o, "davidterranova")
+			if err != nil {
+				t.Fatal(err)
+			}
+			for name, want := range tt.wantStatus {
+				if got := statusOf(rep, name); got != want {
+					t.Errorf("%s: %s, want %s (steps %+v)", name, got, want, rep.Steps)
+				}
+			}
+			if rep.Pending() != tt.wantPending {
+				t.Errorf("pending = %t, want %t", rep.Pending(), tt.wantPending)
+			}
+			if tt.dryRun {
+				return
+			}
+			if tt.appID != "" && f.vars["AI_BOT_APP_ID"] != tt.appID {
+				t.Errorf("AI_BOT_APP_ID = %q", f.vars["AI_BOT_APP_ID"])
+			}
+			if len(f.commits) != 1 {
+				t.Fatalf("commits = %d, want the onboarding pull request", len(f.commits))
+			}
+			if _, ok := f.commits[0][".github/workflows/agents.yaml"]; !ok {
+				t.Errorf("the pull request does not write .github/workflows: %v", keys(f.commits[0]))
+			}
+		})
+	}
+}
+
+func keys(m map[string]string) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	return out
 }

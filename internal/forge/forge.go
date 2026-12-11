@@ -18,6 +18,10 @@ var ErrNotFound = errors.New("not found")
 // ErrForbidden is returned when the harness account may not read or do something.
 var ErrForbidden = errors.New("forbidden")
 
+// ErrUnsupported is returned when the platform, or the repository's plan, cannot do what was asked;
+// the error's message says what to do instead (onboarding reports it to the operator).
+var ErrUnsupported = errors.New("not supported here")
+
 // ErrBlocked is returned when closing an issue that still has an open blocking issue.
 var ErrBlocked = errors.New("blocked by an open issue")
 

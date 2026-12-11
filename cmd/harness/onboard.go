@@ -29,7 +29,8 @@ func splitList(s string) []string {
 var goChecks = []string{`test -z "$(gofmt -l .)"`, "go vet ./...", "go test ./..."}
 
 // runOnboard prepares a repository for the harness. It uses the operator's FORGE_TOKEN, never the
-// bot's: it changes the repository's settings.
+// bot's: it changes the repository's settings. On GitHub, the bot is a GitHub App: with its id and
+// key, onboarding checks the App is installed and names the bot after it.
 func runOnboard(ctx context.Context, args []string, stdout, stderr io.Writer, getenv func(string) string) error {
 	fs := flag.NewFlagSet("onboard", flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -37,7 +38,10 @@ func runOnboard(ctx context.Context, args []string, stdout, stderr io.Writer, ge
 	workflows := fs.String("workflows", "feature", "workflows to enable, comma-separated; the first is the default")
 	imageTag := fs.String("image-tag", Version, "harness version the repository pins")
 	toolchain := fs.String("toolchain", "auto", "runner image variant: go, base, or auto (go when the repository has go.mod)")
-	bot := fs.String("bot", "ai-bot", "the harness bot account")
+	bot := fs.String("bot", "", "the harness bot account (default: ai-bot on Gitea, the GitHub App's <slug>[bot] on GitHub)")
+	appID := fs.String("app-id", "", "GitHub: the GitHub App's App ID (default: FORGE_APP_ID)")
+	appKeyFile := fs.String("app-key-file", "", "GitHub: the GitHub App's private key file, to check its installation (default: FORGE_APP_KEY)")
+	registryUser := fs.String("registry-user", onboard.DefaultRegistryUser, "GitHub: the Gitea account whose read-only token pulls the runner image")
 	maintainers := fs.String("maintainers", "", "users who may push to and merge into the default branch (default: the owner, or you for an organisation)")
 	allowed := fs.String("allowed-users", "", "users who may command agents (default: the maintainers)")
 	registryDir := fs.String("registry", "projects", "where to write the registry file of the repository")
@@ -60,9 +64,24 @@ func runOnboard(ctx context.Context, args []string, stdout, stderr io.Writer, ge
 	if err != nil {
 		return err
 	}
+	if *appID != "" {
+		cfg.AppID = *appID
+	}
+	if *appKeyFile != "" {
+		key, err := os.ReadFile(*appKeyFile)
+		if err != nil {
+			return err
+		}
+		cfg.AppKey = string(key)
+	}
 	client, err := openAdmin(cfg.ForRepo(repo))
 	if err != nil {
 		return err
+	}
+	if *bot == "" {
+		if *bot, err = defaultBot(ctx, client); err != nil {
+			return err
+		}
 	}
 	operator, err := client.Login(ctx)
 	if err != nil {
@@ -85,7 +104,8 @@ func runOnboard(ctx context.Context, args []string, stdout, stderr io.Writer, ge
 	}
 
 	opt := onboard.Options{
-		Bot: *bot, Workflows: splitList(*workflows), ImageTag: *imageTag, Toolchain: *toolchain, Checks: checks,
+		Bot: *bot, AppID: cfg.AppID, RegistryUser: *registryUser,
+		Workflows: splitList(*workflows), ImageTag: *imageTag, Toolchain: *toolchain, Checks: checks,
 		Maintainers: splitList(*maintainers), AllowedUsers: splitList(*allowed), DryRun: *dryRun,
 	}
 	rep, err := onboard.Run(ctx, client, cat, opt, operator)

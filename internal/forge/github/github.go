@@ -51,15 +51,14 @@ type Client struct {
 
 // New returns a client for the repository cfg.Repo on the GitHub at cfg.URL: https://github.com, or
 // a GitHub Enterprise Server's URL. It acts with cfg.Token, or, without one, as the GitHub App
-// cfg.AppID with the private key cfg.AppKey.
+// cfg.AppID with the private key cfg.AppKey. With both, it acts with the token (an operator's, for
+// onboarding) and uses the App to check its installation and name its bot.
 func New(cfg forge.Config) (*Client, error) {
 	if cfg.URL == "" || !strings.Contains(cfg.Repo, "/") {
 		return nil, errors.New("github: URL and owner/repo are required")
 	}
 	var a *app
-	switch {
-	case cfg.Token != "":
-	case cfg.AppID != "" && cfg.AppKey != "":
+	if cfg.AppID != "" || cfg.AppKey != "" {
 		id := strings.TrimSpace(cfg.AppID)
 		if !validAppID(id) {
 			return nil, fmt.Errorf("github: App id %q is neither the App ID (a number, on the App's settings page) nor its Client ID (Iv…)", cfg.AppID)
@@ -69,7 +68,8 @@ func New(cfg forge.Config) (*Client, error) {
 			return nil, err
 		}
 		a = &app{id: id, key: key}
-	default:
+	}
+	if cfg.Token == "" && a == nil {
 		return nil, errors.New("github: a token, or a GitHub App's id and key, is required")
 	}
 	web := strings.TrimRight(cfg.URL, "/")
@@ -134,7 +134,9 @@ func (c *Client) call(ctx context.Context, auth, method, path string, body, out 
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Authorization", auth)
+	if auth != "" {
+		req.Header.Set("Authorization", auth)
+	}
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("X-GitHub-Api-Version", apiVersion)
 	if body != nil {
@@ -217,7 +219,7 @@ func (c *Client) Login(ctx context.Context) (string, error) {
 		return login, nil
 	}
 	var id int64
-	if c.app != nil {
+	if c.token == "" {
 		var err error
 		if login, id, err = c.appLogin(ctx); err != nil {
 			return "", err

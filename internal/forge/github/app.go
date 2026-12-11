@@ -103,7 +103,7 @@ func (c *Client) asApp(ctx context.Context, method, path string, body, out any) 
 // authorization returns the header value of an API call: the fixed token, or the App's installation
 // token, minted when there is none or it expires soon.
 func (c *Client) authorization(ctx context.Context) (string, error) {
-	if c.app == nil {
+	if c.token != "" {
 		return "Bearer " + c.token, nil
 	}
 	token, err := c.installationToken(ctx)
@@ -160,8 +160,14 @@ func (c *Client) appLogin(ctx context.Context) (string, int64, error) {
 		c.appMu.Unlock()
 	}
 	login := slug + "[bot]"
+	// The bot's user is public: read it without the installation token, which an App not installed on
+	// the repository has none of. An operator's token is used when there is one.
+	auth := ""
+	if c.token != "" {
+		auth = "Bearer " + c.token
+	}
 	var u apiUser
-	if err := c.do(ctx, http.MethodGet, "/users/"+url.PathEscape(login), nil, &u); err != nil {
+	if err := c.call(ctx, auth, http.MethodGet, "/users/"+url.PathEscape(login), nil, &u); err != nil {
 		return "", 0, fmt.Errorf("read the App's bot %s: %w", login, err)
 	}
 	return login, u.ID, nil
