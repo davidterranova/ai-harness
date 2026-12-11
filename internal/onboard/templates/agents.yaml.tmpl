@@ -24,9 +24,10 @@ jobs:
         username: [[ .Bot ]]
         password: ${{ secrets.AI_BOT_TOKEN }}
     env:
-      GITEA_URL: ${{ github.server_url }}
-      GITEA_REPO: ${{ github.repository }}
-      GITEA_TOKEN: ${{ secrets.AI_BOT_TOKEN }}
+      FORGE_KIND: [[ .Kind ]]
+      FORGE_URL: ${{ github.server_url }}
+      FORGE_REPO: ${{ github.repository }}
+      FORGE_TOKEN: ${{ secrets.AI_BOT_TOKEN }}
       CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
       HARNESS_ALLOWED_USERS: ${{ vars.HARNESS_ALLOWED_USERS }}
       HARNESS_PAUSED: ${{ vars.HARNESS_PAUSED }}   # "true" stops every agent (kill switch)
@@ -34,8 +35,8 @@ jobs:
       - name: Check out the repository
         # The token goes in a one-off header, never into .git/config where an agent could read it.
         run: |
-          auth=$(printf '[[ .Bot ]]:%s' "$GITEA_TOKEN" | base64 -w0)
-          git -c "http.extraHeader=Authorization: Basic $auth" clone --quiet --depth 100 "$GITEA_URL/$GITEA_REPO.git" /tmp/repo
+          auth=$(printf '[[ .Bot ]]:%s' "$FORGE_TOKEN" | base64 -w0)
+          git -c "http.extraHeader=Authorization: Basic $auth" clone --quiet --depth 100 "$FORGE_URL/$FORGE_REPO.git" /tmp/repo
       - name: Run the agents that are due
         working-directory: /tmp/repo
         run: harness dispatch --issue "${{ github.event.issue.number || github.event.pull_request.number }}"
