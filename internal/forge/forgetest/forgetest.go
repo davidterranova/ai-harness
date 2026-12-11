@@ -18,8 +18,19 @@ import (
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 )
 
+// The suite's labels live in these scopes. A fixture builds its adapter with them among the
+// exclusive scopes, next to the harness's own if it likes.
+const (
+	ScopeA = "forgetest"
+	ScopeB = "forgetest-other"
+)
+
+// Scopes are the exclusive scopes the suite needs.
+var Scopes = []string{ScopeA, ScopeB}
+
 // Fixture is the repository a check runs against.
 type Fixture struct {
+	// Forge must keep Scopes exclusive.
 	Forge forge.Forge
 	// Login is the account the Forge acts as: its comments and label changes are attributed to it,
 	// and it may write to the repository.
@@ -39,6 +50,7 @@ func Run(t *testing.T, setup func(t *testing.T) Fixture) {
 		{"missing issue", checkMissingIssue},
 		{"exclusive labels", checkExclusiveLabels},
 		{"label settings", checkLabelSettings},
+		{"unknown labels", checkUnknownLabels},
 		{"label events", checkLabelEvents},
 		{"comments", checkComments},
 		{"blocked issues", checkBlocked},
@@ -63,25 +75,23 @@ func must(t *testing.T, err error, what string) {
 	}
 }
 
-func newIssue(t *testing.T, f Fixture, labels ...forge.Label) forge.Issue {
+func newIssue(t *testing.T, f Fixture, labels ...string) forge.Issue {
 	t.Helper()
-	ids := make([]int64, len(labels))
-	for i, l := range labels {
-		ids[i] = l.ID
-	}
-	is, err := f.Forge.CreateIssue(context.Background(), unique("forgetest issue"), "Created by the forge conformance suite.", ids)
+	is, err := f.Forge.CreateIssue(context.Background(), unique("forgetest issue"), "Created by the forge conformance suite.", labels)
 	must(t, err, "create issue")
 	return is
 }
 
-func newLabel(t *testing.T, f Fixture, name string, exclusive bool) forge.Label {
+// newLabel ensures a label and returns its name. exclusive says whether its scope is one of Scopes,
+// which the adapter must then report.
+func newLabel(t *testing.T, f Fixture, name string, exclusive bool) string {
 	t.Helper()
-	l, err := f.Forge.CreateLabel(context.Background(), forge.Label{Name: name, Color: "#888888", Exclusive: exclusive})
-	must(t, err, "create label "+name)
-	if l.ID == 0 || l.Name != name {
-		t.Fatalf("create label %s: got %+v", name, l)
+	l, err := f.Forge.EnsureLabel(context.Background(), forge.LabelSpec{Name: name, Color: "#888888"})
+	must(t, err, "ensure label "+name)
+	if l.Name != name || l.Exclusive != exclusive {
+		t.Fatalf("ensure label %s: got %+v, want exclusive %v", name, l, exclusive)
 	}
-	return l
+	return name
 }
 
 func labelsOf(t *testing.T, f Fixture, number int64) []string {
@@ -145,52 +155,101 @@ func checkMissingIssue(t *testing.T, f Fixture) {
 // a label of an exclusive scope drops the other labels of that scope, and only those.
 func checkExclusiveLabels(t *testing.T, f Fixture) {
 	ctx := context.Background()
-	scope := unique("forgetest")
-	a := newLabel(t, f, scope+"/a", true)
-	b := newLabel(t, f, scope+"/b", true)
-	other := newLabel(t, f, unique("forgetest-other")+"/c", true)
-	plain := newLabel(t, f, unique("forgetest-plain"), false)
+	run := unique("x")
+	a := newLabel(t, f, ScopeA+"/"+run+"-a", true)
+	b := newLabel(t, f, ScopeA+"/"+run+"-b", true)
+	other := newLabel(t, f, ScopeB+"/"+run+"-c", true)
+	plain := newLabel(t, f, "forgetest-plain/"+run, false)
 
 	is := newIssue(t, f, a, other, plain)
-	want := []string{a.Name, other.Name, plain.Name}
+	want := []string{a, other, plain}
 	slices.Sort(want)
 	if got := labelsOf(t, f, is.Number); !slices.Equal(got, want) {
 		t.Fatalf("labels at creation: got %v, want %v", got, want)
 	}
 
-	must(t, f.Forge.AddIssueLabels(ctx, is.Number, []int64{b.ID}), "add an exclusive label")
-	want = []string{b.Name, other.Name, plain.Name}
+	must(t, f.Forge.AddIssueLabels(ctx, is.Number, []string{b}), "add an exclusive label")
+	want = []string{b, other, plain}
 	slices.Sort(want)
 	if got := labelsOf(t, f, is.Number); !slices.Equal(got, want) {
-		t.Errorf("after adding %s: got %v, want %v (only %s dropped)", b.Name, got, want, a.Name)
+		t.Errorf("after adding %s: got %v, want %v (only %s dropped)", b, got, want, a)
 	}
 
-	must(t, f.Forge.AddIssueLabels(ctx, is.Number, []int64{b.ID}), "add a label the issue has")
+	must(t, f.Forge.AddIssueLabels(ctx, is.Number, []string{b}), "add a label the issue has")
 	if got := labelsOf(t, f, is.Number); !slices.Equal(got, want) {
-		t.Errorf("after adding %s again: got %v, want %v", b.Name, got, want)
+		t.Errorf("after adding %s again: got %v, want %v", b, got, want)
 	}
 
-	must(t, f.Forge.RemoveIssueLabel(ctx, is.Number, b.ID), "remove a label")
-	want = []string{other.Name, plain.Name}
+	must(t, f.Forge.RemoveIssueLabel(ctx, is.Number, b), "remove a label")
+	want = []string{other, plain}
 	slices.Sort(want)
 	if got := labelsOf(t, f, is.Number); !slices.Equal(got, want) {
-		t.Errorf("after removing %s: got %v, want %v", b.Name, got, want)
+		t.Errorf("after removing %s: got %v, want %v", b, got, want)
 	}
 }
 
+// checkLabelSettings pins EnsureLabel: it creates, then updates the description, never the colour,
+// and reports exclusivity from the scopes.
 func checkLabelSettings(t *testing.T, f Fixture) {
 	ctx := context.Background()
-	l := newLabel(t, f, unique("forgetest")+"/settings", false)
-	must(t, f.Forge.SetLabelExclusive(ctx, l.ID, true), "make a label exclusive")
-	must(t, f.Forge.SetLabelDescription(ctx, l.ID, "Set by the forge conformance suite"), "set a description")
+	scoped := ScopeA + "/" + unique("settings")
+	created, err := f.Forge.EnsureLabel(ctx, forge.LabelSpec{Name: scoped, Color: "#112233", Description: "first"})
+	must(t, err, "ensure a new label")
+	if !created.Exclusive || created.Description != "first" || !sameColor(created.Color, "#112233") {
+		t.Errorf("created label: got %+v, want exclusive, described, coloured #112233", created)
+	}
+
+	updated, err := f.Forge.EnsureLabel(ctx, forge.LabelSpec{Name: scoped, Color: "#445566", Description: "second"})
+	must(t, err, "ensure an existing label")
+	if !updated.Exclusive || updated.Description != "second" || !sameColor(updated.Color, "#112233") {
+		t.Errorf("updated label: got %+v, want the new description and the first colour", updated)
+	}
+	kept, err := f.Forge.EnsureLabel(ctx, forge.LabelSpec{Name: scoped})
+	must(t, err, "ensure with an empty spec")
+	if kept.Description != "second" {
+		t.Errorf("an empty description changed the label's: got %q", kept.Description)
+	}
+
+	plain := "forgetest-plain/" + unique("settings")
+	if l, err := f.Forge.EnsureLabel(ctx, forge.LabelSpec{Name: plain, Color: "#778899"}); err != nil || l.Exclusive {
+		t.Errorf("label outside the exclusive scopes: got %+v, %v, want not exclusive", l, err)
+	}
+
 	all, err := f.Forge.ListLabels(ctx)
 	must(t, err, "list labels")
-	i := slices.IndexFunc(all, func(x forge.Label) bool { return x.ID == l.ID })
+	i := slices.IndexFunc(all, func(x forge.Label) bool { return x.Name == scoped })
 	if i < 0 {
-		t.Fatalf("label %s is not listed", l.Name)
+		t.Fatalf("label %s is not listed", scoped)
 	}
-	if got := all[i]; got.Name != l.Name || !got.Exclusive || got.Description != "Set by the forge conformance suite" {
-		t.Errorf("listed label: got %+v, want it exclusive and described", got)
+	if got := all[i]; !got.Exclusive || got.Description != "second" {
+		t.Errorf("listed label: got %+v, want it exclusive with the second description", got)
+	}
+}
+
+// sameColor compares colours as platforms return them: any case, with or without "#".
+func sameColor(a, b string) bool {
+	return strings.EqualFold(strings.TrimPrefix(a, "#"), strings.TrimPrefix(b, "#"))
+}
+
+// checkUnknownLabels pins that a label is never created as a side effect: GitHub, for one, creates
+// a label it is asked to add.
+func checkUnknownLabels(t *testing.T, f Fixture) {
+	ctx := context.Background()
+	missing := ScopeA + "/" + unique("missing")
+	if _, err := f.Forge.CreateIssue(ctx, unique("forgetest issue"), "", []string{missing}); !errors.Is(err, forge.ErrNotFound) {
+		t.Errorf("create an issue with an unknown label: got %v, want ErrNotFound", err)
+	}
+	is := newIssue(t, f)
+	if err := f.Forge.AddIssueLabels(ctx, is.Number, []string{missing}); !errors.Is(err, forge.ErrNotFound) {
+		t.Errorf("add an unknown label: got %v, want ErrNotFound", err)
+	}
+	if err := f.Forge.RemoveIssueLabel(ctx, is.Number, missing); !errors.Is(err, forge.ErrNotFound) {
+		t.Errorf("remove an unknown label: got %v, want ErrNotFound", err)
+	}
+	all, err := f.Forge.ListLabels(ctx)
+	must(t, err, "list labels")
+	if slices.ContainsFunc(all, func(l forge.Label) bool { return l.Name == missing }) {
+		t.Errorf("label %s was created as a side effect", missing)
 	}
 }
 
@@ -198,13 +257,13 @@ func checkLabelSettings(t *testing.T, f Fixture) {
 // attributed to whoever made them.
 func checkLabelEvents(t *testing.T, f Fixture) {
 	ctx := context.Background()
-	scope := unique("forgetest")
-	a := newLabel(t, f, scope+"/a", true)
-	b := newLabel(t, f, scope+"/b", true)
+	run := unique("events")
+	a := newLabel(t, f, ScopeA+"/"+run+"-a", true)
+	b := newLabel(t, f, ScopeA+"/"+run+"-b", true)
 	is := newIssue(t, f)
-	must(t, f.Forge.AddIssueLabels(ctx, is.Number, []int64{a.ID}), "add a")
-	must(t, f.Forge.AddIssueLabels(ctx, is.Number, []int64{b.ID}), "add b")
-	must(t, f.Forge.RemoveIssueLabel(ctx, is.Number, b.ID), "remove b")
+	must(t, f.Forge.AddIssueLabels(ctx, is.Number, []string{a}), "add a")
+	must(t, f.Forge.AddIssueLabels(ctx, is.Number, []string{b}), "add b")
+	must(t, f.Forge.RemoveIssueLabel(ctx, is.Number, b), "remove b")
 
 	events, err := f.Forge.LabelEvents(ctx, is.Number)
 	must(t, err, "label events")
@@ -213,7 +272,7 @@ func checkLabelEvents(t *testing.T, f Fixture) {
 		if i > 0 && e.ID <= events[i-1].ID {
 			t.Errorf("events are not oldest first: id %d after %d", e.ID, events[i-1].ID)
 		}
-		if e.Label != a.Name && e.Label != b.Name {
+		if e.Label != a && e.Label != b {
 			continue
 		}
 		if !strings.EqualFold(e.Actor, f.Login) {
@@ -224,12 +283,12 @@ func checkLabelEvents(t *testing.T, f Fixture) {
 			sign = "+"
 		}
 		// The drop of a by the exclusive scope may or may not be an event, depending on the platform.
-		if e.Label == a.Name && !e.Added {
+		if e.Label == a && !e.Added {
 			continue
 		}
 		seq = append(seq, sign+e.Label)
 	}
-	want := []string{"+" + a.Name, "+" + b.Name, "-" + b.Name}
+	want := []string{"+" + a, "+" + b, "-" + b}
 	if !slices.Equal(seq, want) {
 		t.Errorf("label events: got %v, want %v", seq, want)
 	}
@@ -345,7 +404,7 @@ func checkBoards(t *testing.T, f Fixture) {
 
 	// A platform may add default columns to a new board; MoveColumns wants every one of them.
 	cols := listedBoard().Columns
-	order := []int64{done.ID, todo.ID}
+	order := []string{done.ID, todo.ID}
 	for _, c := range cols {
 		if c.ID != todo.ID && c.ID != done.ID {
 			order = append(order, c.ID)
@@ -367,17 +426,17 @@ func checkBoards(t *testing.T, f Fixture) {
 		t.Helper()
 		ids, err := f.Forge.ColumnIssues(ctx, board.ID, col.ID)
 		must(t, err, "column issues")
-		return slices.Contains(ids, is.ID)
+		return slices.Contains(ids, is.Number)
 	}
-	must(t, f.Forge.AddToColumn(ctx, board.ID, todo.ID, is.ID), "add to column")
+	must(t, f.Forge.AddToColumn(ctx, board.ID, todo.ID, is.Number), "add to column")
 	if !in(todo) || in(done) {
 		t.Errorf("after adding to Todo: in Todo %v, in Done %v", in(todo), in(done))
 	}
-	must(t, f.Forge.MoveIssue(ctx, board.ID, is.ID, done.ID), "move issue")
+	must(t, f.Forge.MoveIssue(ctx, board.ID, is.Number, done.ID), "move issue")
 	if in(todo) || !in(done) {
 		t.Errorf("after moving to Done: in Todo %v, in Done %v", in(todo), in(done))
 	}
-	must(t, f.Forge.RemoveFromColumn(ctx, board.ID, done.ID, is.ID), "remove from column")
+	must(t, f.Forge.RemoveFromColumn(ctx, board.ID, done.ID, is.Number), "remove from column")
 	if in(todo) || in(done) {
 		t.Errorf("after removing: in Todo %v, in Done %v", in(todo), in(done))
 	}

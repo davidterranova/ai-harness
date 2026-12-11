@@ -6,7 +6,7 @@ IMAGE ?= git.cbx95.kitesize.fr/ai-bot/harness-runner
 BIN   ?= bin/harness
 
 .DEFAULT_GOAL := check
-.PHONY: check fmt fmt-check vet lint test test-race test-claude-it validate build image smoke skill install-skill clean
+.PHONY: check fmt fmt-check vet lint test test-race test-claude-it test-forge-it validate build image smoke skill install-skill clean
 
 # Everything CI runs, in CI's order.
 check: fmt-check vet lint test validate
@@ -34,6 +34,11 @@ test-race:
 # Checks the agent definitions against the real claude CLI; needs a local Claude login.
 test-claude-it:
 	HARNESS_CLAUDE_IT=1 go test ./internal/agent ./internal/dispatch -run Integration
+
+# Runs the forge conformance suite against a real scratch repository; it writes to it. Needs
+# FORGE_IT_URL, FORGE_IT_TOKEN and FORGE_IT_REPO (owner/name).
+test-forge-it:
+	HARNESS_FORGE_IT=1 go test ./internal/forge/... -run Conformance -v
 
 # BASE is the target branch; CI passes origin/<base ref>, or HEAD~1 on a push to main.
 validate:

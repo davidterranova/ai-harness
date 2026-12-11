@@ -48,7 +48,7 @@ type revertEnv struct {
 func newRevertEnv(t *testing.T) *revertEnv {
 	t.Helper()
 	cat, proj := revertCatalog(t)
-	e := &revertEnv{t: t, mem: forge.NewMemory(), logs: &bytes.Buffer{}, cat: cat, proj: proj}
+	e := &revertEnv{t: t, mem: forge.NewMemory(workflow.ExclusiveScopes), logs: &bytes.Buffer{}, cat: cat, proj: proj}
 	if err := e.svc().SyncLabels(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -80,7 +80,7 @@ func (e *revertEnv) add(n int64, who, label string) {
 	labels, _ := e.mem.ListLabels(context.Background())
 	for _, l := range labels {
 		if l.Name == label {
-			if err := e.mem.AddIssueLabels(context.Background(), n, []int64{l.ID}); err != nil {
+			if err := e.mem.AddIssueLabels(context.Background(), n, []string{l.Name}); err != nil {
 				e.t.Fatal(err)
 			}
 			return
@@ -96,7 +96,7 @@ func (e *revertEnv) remove(n int64, who, label string) {
 	labels, _ := e.mem.ListLabels(context.Background())
 	for _, l := range labels {
 		if l.Name == label {
-			if err := e.mem.RemoveIssueLabel(context.Background(), n, l.ID); err != nil {
+			if err := e.mem.RemoveIssueLabel(context.Background(), n, l.Name); err != nil {
 				e.t.Fatal(err)
 			}
 			return
@@ -162,7 +162,7 @@ func TestAPersonsStatusChangeIsReverted(t *testing.T) {
 			if len(status) != 1 || status[0] != tc.want {
 				t.Fatalf("status labels = %v, want [%s]", status, tc.want)
 			}
-			if _, col := e.mem.Card(is.ID); col != "Todo" {
+			if _, col := e.mem.Card(is.Number); col != "Todo" {
 				t.Errorf("card in %q, want Todo", col)
 			}
 			if n := len(e.mem.Comments[1]); n != 1 || !strings.Contains(e.mem.Comments[1][0], "`/ai start`") {

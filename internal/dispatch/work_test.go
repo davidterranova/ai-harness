@@ -111,7 +111,7 @@ func workSetup(t *testing.T, runner agent.Runner, work *fakeWork, checks CheckRu
 	mem, svc := setup(t, runner)
 	ctx := context.Background()
 	for _, name := range []string{"status/todo", "status/in-progress", "status/in-review", "status/done", "workflow/feature@2"} {
-		if _, err := mem.CreateLabel(ctx, forge.Label{Name: name, Exclusive: true}); err != nil {
+		if _, err := mem.EnsureLabel(ctx, forge.LabelSpec{Name: name}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -407,7 +407,7 @@ func TestStatesWithoutAnAgentDoNothing(t *testing.T) {
 	labels, _ := mem.ListLabels(ctx)
 	for _, l := range labels {
 		if l.Name == "status/todo" {
-			_ = mem.AddIssueLabels(ctx, 4, []int64{l.ID})
+			_ = mem.AddIssueLabels(ctx, 4, []string{l.Name})
 		}
 	}
 	if ran, err := svc.RunState(ctx, 4); err != nil || ran || len(runner.tasks) != 0 {
@@ -426,7 +426,7 @@ func TestReenteringTheStateStartsANewRun(t *testing.T) {
 	labels, _ := mem.ListLabels(ctx)
 	for _, l := range labels {
 		if l.Name == "status/in-progress" { // a human sends it back
-			_ = mem.AddIssueLabels(ctx, 4, []int64{l.ID})
+			_ = mem.AddIssueLabels(ctx, 4, []string{l.Name})
 		}
 	}
 	if ran, err := svc.RunState(ctx, 4); err != nil || !ran || len(runner.tasks) != 2 {

@@ -233,11 +233,7 @@ func (p PartsDone) say(ctx context.Context, number int64, markerFormat string, b
 
 // setStatus moves a ticket to the state with the given status label; status labels are exclusive.
 func (p PartsDone) setStatus(ctx context.Context, number int64, label string) error {
-	id, err := labelID(ctx, p.T, label)
-	if err != nil {
-		return err
-	}
-	return p.T.AddIssueLabels(ctx, number, []int64{id})
+	return p.T.AddIssueLabels(ctx, number, []string{label})
 }
 
 func blockedComment(number int64, open []int64) string {

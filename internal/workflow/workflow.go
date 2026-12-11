@@ -15,7 +15,17 @@ const (
 	StatusPrefix = "status/"
 	// LabelPrefix starts every workflow label (D9).
 	LabelPrefix = "workflow/"
+	// AgentPrefix starts every agent-state label (D2).
+	AgentPrefix = "ai/"
 )
+
+// ExclusiveScopes are the label scopes a ticket holds at most one label of: its status, its workflow
+// and its agent state (D2, D9). The forge adapters are built with them and keep them exclusive.
+var ExclusiveScopes = []string{
+	strings.TrimSuffix(StatusPrefix, "/"),
+	strings.TrimSuffix(LabelPrefix, "/"),
+	strings.TrimSuffix(AgentPrefix, "/"),
+}
 
 // ErrInvalidRef is returned when a workflow reference cannot be parsed.
 var ErrInvalidRef = errors.New("invalid workflow reference")

@@ -131,12 +131,12 @@ func moveSetup(t *testing.T, ref, status string, extra ...string) (*forge.Memory
 	ctx := context.Background()
 	for _, name := range []string{"status/triage", "status/reproduce", "status/confirm", "status/refinement", "status/architecture",
 		"status/todo", "status/in-progress", "status/in-review", "status/split", "status/done"} {
-		if _, err := mem.CreateLabel(ctx, forge.Label{Name: name, Exclusive: true}); err != nil {
+		if _, err := mem.EnsureLabel(ctx, forge.LabelSpec{Name: name}); err != nil {
 			t.Fatal(err)
 		}
 	}
 	for _, name := range []string{"workflow/" + ref, "harness/ignore"} {
-		if _, err := mem.CreateLabel(ctx, forge.Label{Name: name}); err != nil {
+		if _, err := mem.EnsureLabel(ctx, forge.LabelSpec{Name: name}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -307,10 +307,10 @@ func TestMoveCommandsGiveWayToTheKillSwitch(t *testing.T) {
 	}
 }
 
-// failingLabels is a tracker whose label changes fail.
+// failingLabels is a forge whose label changes fail.
 type failingLabels struct{ *forge.Memory }
 
-func (failingLabels) AddIssueLabels(context.Context, int64, []int64) error {
+func (failingLabels) AddIssueLabels(context.Context, int64, []string) error {
 	return errors.New("gitea is down")
 }
 

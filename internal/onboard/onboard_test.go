@@ -28,7 +28,7 @@ var _ forge.Admin = (*fakeForge)(nil)
 
 func newFake(org bool) *fakeForge {
 	return &fakeForge{
-		Memory:    forge.NewMemory(),
+		Memory:    forge.NewMemory(workflow.ExclusiveScopes),
 		info:      forge.RepoInfo{FullName: "homelab/cqrs", Owner: "homelab", OwnerIsOrg: org, DefaultBranch: "main", Private: true},
 		perms:     map[string]string{},
 		vars:      map[string]string{},

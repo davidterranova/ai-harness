@@ -9,7 +9,7 @@ import (
 
 func TestMemoryBlockedBy(t *testing.T) {
 	ctx := context.Background()
-	m := NewMemory()
+	m := NewMemory(testScopes)
 	m.AddIssue(1, true)
 	m.AddIssue(2, true)
 

@@ -400,6 +400,7 @@ Scope, decisions, contract and iterations: [forges.md](forges.md). In short:
 - `internal/tracker` becomes `internal/forge`, a port for git platforms split into role interfaces, in platform-neutral terms (labels by name, boards keyed by issue number), with a `Platform` role for URLs and CI paths and one factory in `cmd/harness`. A conformance suite checks every adapter against the contract the domain relies on.
 - Exclusive label scopes are declared by the domain and kept by each adapter: natively on Gitea, on every write by the GitHub adapter.
 - Boards become optional: the last accepted status already comes from the label timeline (#98), so a repository without boards only loses the board view.
+- A `Parts` role links a split ticket to its parts: Gitea keeps today's `split-from` marker, GitHub uses native sub-issues.
 - Then a GitHub adapter, GitHub onboarding, and runners for GitHub jobs. Gitea repositories behave as before throughout.
 
 **Done when:** every acceptance criterion of [forges.md](forges.md) is ticked with its evidence, or waived by David.

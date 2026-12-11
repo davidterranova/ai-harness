@@ -122,7 +122,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 		return err
 	}
 
-	client, err := gitea.New(getenv("GITEA_URL"), getenv("GITEA_TOKEN"), getenv("GITEA_REPO"))
+	client, err := gitea.New(getenv("GITEA_URL"), getenv("GITEA_TOKEN"), getenv("GITEA_REPO"), workflow.ExclusiveScopes)
 	if err != nil {
 		return err
 	}
@@ -211,7 +211,7 @@ func runDispatch(ctx context.Context, opt options, issue int64, stdout io.Writer
 	if err != nil {
 		return fmt.Errorf("agents: %w", err)
 	}
-	client, err := gitea.New(getenv("GITEA_URL"), getenv("GITEA_TOKEN"), getenv("GITEA_REPO"))
+	client, err := gitea.New(getenv("GITEA_URL"), getenv("GITEA_TOKEN"), getenv("GITEA_REPO"), workflow.ExclusiveScopes)
 	if err != nil {
 		return err
 	}

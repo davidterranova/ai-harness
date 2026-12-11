@@ -104,7 +104,7 @@ func designSetup(t *testing.T, runner agent.Runner, status string) (*forge.Memor
 		}}
 	ctx := context.Background()
 	for _, name := range []string{"status/refinement", "status/architecture", "status/todo", "status/split", "status/done", "workflow/feature@6"} {
-		if _, err := mem.CreateLabel(ctx, forge.Label{Name: name, Exclusive: true}); err != nil {
+		if _, err := mem.EnsureLabel(ctx, forge.LabelSpec{Name: name}); err != nil {
 			t.Fatal(err)
 		}
 	}

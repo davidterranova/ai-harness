@@ -4,22 +4,23 @@ import (
 	"context"
 	"fmt"
 	"sort"
-	"strings"
 	"sync"
 	"time"
 )
 
 var _ Forge = (*Memory)(nil)
 
-// Memory is an in-memory Forge for tests. Like Gitea, it keeps at most one exclusive label per
-// scope on an issue, and an issue sits in at most one column of a board.
+// Memory is an in-memory Forge for tests. Like Gitea, each label carries its own exclusive flag,
+// which EnsureLabel sets from the exclusive scopes; an issue keeps at most one exclusive label per
+// scope, and sits in at most one column of a board.
 type Memory struct {
-	mu       sync.Mutex
-	nextID   int64
-	issues   map[int64]*memIssue // by number
-	labels   map[int64]Label
-	boards   []*memBoard
-	Comments map[int64][]string // by issue number
+	mu        sync.Mutex
+	nextID    int64
+	exclusive []string            // the exclusive scopes
+	issues    map[int64]*memIssue // by number
+	labels    map[string]Label    // by name
+	boards    []*memBoard
+	Comments  map[int64][]string // by issue number
 	// Authors maps a comment index to its author, per issue; comments added through Comment are
 	// written by Bot.
 	Authors     map[int64][]string
@@ -56,13 +57,13 @@ type memIssue struct {
 
 type memBoard struct {
 	Board
-	cards map[int64]int64 // issue id -> column id
+	cards map[int64]string // issue number -> column id
 }
 
-// NewMemory returns an empty tracker.
-func NewMemory() *Memory {
+// NewMemory returns an empty forge whose labels in the given scopes are exclusive once ensured.
+func NewMemory(exclusive []string) *Memory {
 	return &Memory{
-		nextID: 100, issues: map[int64]*memIssue{}, labels: map[int64]Label{},
+		nextID: 100, exclusive: exclusive, issues: map[int64]*memIssue{}, labels: map[string]Label{},
 		Comments: map[int64][]string{}, Authors: map[int64][]string{}, Bot: "ai-bot", Permissions: map[string]string{},
 		Events: map[int64][]LabelEvent{}, Reviews: map[int64][]Review{},
 		blockers: map[int64][]int64{}, commented: map[int64][]time.Time{},
@@ -84,11 +85,10 @@ func (m *Memory) actor() string {
 func (m *Memory) AddIssue(number int64, open bool, labels ...string) Issue {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	is := &memIssue{Issue: Issue{ID: m.id(), Number: number, Title: fmt.Sprintf("issue %d", number), Open: open}, updated: time.Now()}
+	is := &memIssue{Issue: Issue{Number: number, Title: fmt.Sprintf("issue %d", number), Open: open}, updated: time.Now()}
 	for _, name := range labels {
-		if _, ok := m.labelByName(name); !ok {
-			l := Label{ID: m.id(), Name: name}
-			m.labels[l.ID] = l
+		if _, ok := m.labels[name]; !ok {
+			m.labels[name] = Label{Name: name}
 		}
 		is.Labels = append(is.Labels, name)
 		m.Events[number] = append(m.Events[number], LabelEvent{ID: m.id(), Label: name, Added: true, CreatedAt: m.now()})
@@ -106,11 +106,11 @@ func (m *Memory) SetOpen(number int64, open bool) {
 }
 
 // Card returns the board title and column title holding an issue, or empty strings.
-func (m *Memory) Card(issueID int64) (board, column string) {
+func (m *Memory) Card(number int64) (board, column string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for _, b := range m.boards {
-		if col, ok := b.cards[issueID]; ok {
+		if col, ok := b.cards[number]; ok {
 			for _, c := range b.Columns {
 				if c.ID == col {
 					return b.Title, c.Title
@@ -119,23 +119,6 @@ func (m *Memory) Card(issueID int64) (board, column string) {
 		}
 	}
 	return "", ""
-}
-
-func (m *Memory) labelByName(name string) (Label, bool) {
-	for _, l := range m.labels {
-		if l.Name == name {
-			return l, true
-		}
-	}
-	return Label{}, false
-}
-
-func scope(name string) string {
-	i := strings.LastIndex(name, "/")
-	if i <= 0 {
-		return ""
-	}
-	return name[:i]
 }
 
 func (m *Memory) GetIssue(_ context.Context, number int64) (Issue, error) {
@@ -178,12 +161,12 @@ func (m *Memory) SetTitle(number int64, title string) {
 
 // CreateIssue numbers the issue after the highest issue or pull request, as Gitea numbers both in
 // one sequence. An unknown label fails the call before anything is created.
-func (m *Memory) CreateIssue(_ context.Context, title, body string, labelIDs []int64) (Issue, error) {
+func (m *Memory) CreateIssue(_ context.Context, title, body string, labels []string) (Issue, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	for _, id := range labelIDs {
-		if _, ok := m.labels[id]; !ok {
-			return Issue{}, fmt.Errorf("label %d: %w", id, ErrNotFound)
+	for _, name := range labels {
+		if _, ok := m.labels[name]; !ok {
+			return Issue{}, fmt.Errorf("label %q: %w", name, ErrNotFound)
 		}
 	}
 	var number int64
@@ -194,9 +177,9 @@ func (m *Memory) CreateIssue(_ context.Context, title, body string, labelIDs []i
 		number = max(number, pr.Number)
 	}
 	number++
-	is := &memIssue{Issue: Issue{ID: m.id(), Number: number, Title: title, Body: body, Open: true}, updated: time.Now()}
+	is := &memIssue{Issue: Issue{Number: number, Title: title, Body: body, Open: true}, updated: time.Now()}
 	m.issues[number] = is
-	if err := m.addLabels(is, labelIDs); err != nil {
+	if err := m.addLabels(is, labels); err != nil {
 		return Issue{}, err
 	}
 	out := is.Issue
@@ -263,33 +246,34 @@ func (m *Memory) ListBlockedBy(_ context.Context, number int64) ([]int64, error)
 	return append([]int64(nil), m.blockers[number]...), nil
 }
 
-func (m *Memory) AddIssueLabels(_ context.Context, number int64, ids []int64) error {
+func (m *Memory) AddIssueLabels(_ context.Context, number int64, labels []string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	is, ok := m.issues[number]
 	if !ok {
 		return fmt.Errorf("issue %d: %w", number, ErrNotFound)
 	}
-	return m.addLabels(is, ids)
+	return m.addLabels(is, labels)
 }
 
 // addLabels adds labels to an issue, dropping the other exclusive labels of their scope. The
 // caller holds m.mu.
-func (m *Memory) addLabels(is *memIssue, ids []int64) error {
+func (m *Memory) addLabels(is *memIssue, labels []string) error {
 	number := is.Number
-	for _, id := range ids {
-		l, ok := m.labels[id]
-		if !ok {
-			return fmt.Errorf("label %d: %w", id, ErrNotFound)
+	for _, name := range labels {
+		if _, ok := m.labels[name]; !ok {
+			return fmt.Errorf("label %q: %w", name, ErrNotFound)
 		}
+	}
+	for _, name := range labels {
+		l := m.labels[name]
 		if is.HasLabel(l.Name) {
 			continue
 		}
 		if l.Exclusive {
 			kept := is.Labels[:0]
 			for _, name := range is.Labels {
-				other, _ := m.labelByName(name)
-				if !other.Exclusive || scope(name) != scope(l.Name) {
+				if !m.labels[name].Exclusive || Scope(name) != Scope(l.Name) {
 					kept = append(kept, name)
 				} else {
 					m.Events[number] = append(m.Events[number], LabelEvent{ID: m.id(), Label: name, Actor: m.actor(), CreatedAt: m.now()})
@@ -304,14 +288,17 @@ func (m *Memory) addLabels(is *memIssue, ids []int64) error {
 	return nil
 }
 
-func (m *Memory) RemoveIssueLabel(_ context.Context, number, id int64) error {
+func (m *Memory) RemoveIssueLabel(_ context.Context, number int64, label string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	is, ok := m.issues[number]
 	if !ok {
 		return fmt.Errorf("issue %d: %w", number, ErrNotFound)
 	}
-	l := m.labels[id]
+	l, ok := m.labels[label]
+	if !ok {
+		return fmt.Errorf("label %q: %w", label, ErrNotFound)
+	}
 	kept := is.Labels[:0]
 	for _, name := range is.Labels {
 		if name != l.Name {
@@ -355,7 +342,7 @@ func (m *Memory) CreatePullRequest(_ context.Context, pr PullRequest) (PullReque
 	pr.URL = fmt.Sprintf("https://git/pulls/%d", pr.Number)
 	m.Pulls = append(m.Pulls, pr)
 	// A pull request is also an issue with the same number, as in Gitea.
-	m.issues[pr.Number] = &memIssue{Issue: Issue{ID: m.id(), Number: pr.Number, Title: pr.Title, Body: pr.Body, Open: true, IsPull: true}, updated: time.Now()}
+	m.issues[pr.Number] = &memIssue{Issue: Issue{Number: pr.Number, Title: pr.Title, Body: pr.Body, Open: true, IsPull: true}, updated: time.Now()}
 	return pr, nil
 }
 
@@ -534,39 +521,26 @@ func (m *Memory) ListLabels(context.Context) ([]Label, error) {
 	return out, nil
 }
 
-func (m *Memory) CreateLabel(_ context.Context, l Label) (Label, error) {
+// EnsureLabel creates the label or updates its description, and makes it exclusive when its scope
+// is. The colour is set at creation only. Like Gitea, it never makes a label non-exclusive.
+func (m *Memory) EnsureLabel(_ context.Context, spec LabelSpec) (Label, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if _, ok := m.labelByName(l.Name); ok {
-		return Label{}, fmt.Errorf("label %q already exists", l.Name)
+	if spec.Name == "" {
+		return Label{}, fmt.Errorf("ensure label: no name")
 	}
-	l.ID = m.id()
-	m.labels[l.ID] = l
+	l, ok := m.labels[spec.Name]
+	if !ok {
+		l = Label{Name: spec.Name, Color: spec.Color}
+	}
+	if spec.Description != "" {
+		l.Description = spec.Description
+	}
+	if InScopes(m.exclusive, spec.Name) {
+		l.Exclusive = true
+	}
+	m.labels[spec.Name] = l
 	return l, nil
-}
-
-func (m *Memory) SetLabelExclusive(_ context.Context, id int64, exclusive bool) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	l, ok := m.labels[id]
-	if !ok {
-		return fmt.Errorf("label %d: %w", id, ErrNotFound)
-	}
-	l.Exclusive = exclusive
-	m.labels[id] = l
-	return nil
-}
-
-func (m *Memory) SetLabelDescription(_ context.Context, id int64, description string) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	l, ok := m.labels[id]
-	if !ok {
-		return fmt.Errorf("label %d: %w", id, ErrNotFound)
-	}
-	l.Description = description
-	m.labels[id] = l
-	return nil
 }
 
 func (m *Memory) ListBoards(context.Context) ([]Board, error) {
@@ -584,52 +558,52 @@ func (m *Memory) ListBoards(context.Context) ([]Board, error) {
 func (m *Memory) CreateBoard(_ context.Context, title string) (Board, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	b := &memBoard{Board: Board{ID: m.id(), Title: title}, cards: map[int64]int64{}}
+	b := &memBoard{Board: Board{ID: fmt.Sprintf("board-%d", m.id()), Title: title}, cards: map[int64]string{}}
 	m.boards = append(m.boards, b)
 	return b.Board, nil
 }
 
-func (m *Memory) board(id int64) (*memBoard, error) {
+func (m *Memory) board(id string) (*memBoard, error) {
 	for _, b := range m.boards {
 		if b.ID == id {
 			return b, nil
 		}
 	}
-	return nil, fmt.Errorf("board %d: %w", id, ErrNotFound)
+	return nil, fmt.Errorf("board %s: %w", id, ErrNotFound)
 }
 
-func (m *Memory) CreateColumn(_ context.Context, boardID int64, title string) (Column, error) {
+func (m *Memory) CreateColumn(_ context.Context, boardID, title string) (Column, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	b, err := m.board(boardID)
 	if err != nil {
 		return Column{}, err
 	}
-	c := Column{ID: m.id(), Title: title}
+	c := Column{ID: fmt.Sprintf("column-%d", m.id()), Title: title}
 	b.Columns = append(b.Columns, c)
 	return c, nil
 }
 
 // MoveColumns, like Gitea, wants every column of the board, each once.
-func (m *Memory) MoveColumns(_ context.Context, boardID int64, columnIDs []int64) error {
+func (m *Memory) MoveColumns(_ context.Context, boardID string, columnIDs []string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	b, err := m.board(boardID)
 	if err != nil {
 		return err
 	}
-	byID := map[int64]Column{}
+	byID := map[string]Column{}
 	for _, c := range b.Columns {
 		byID[c.ID] = c
 	}
 	if len(columnIDs) != len(b.Columns) {
-		return fmt.Errorf("move columns of board %d: %d ids for %d columns", boardID, len(columnIDs), len(b.Columns))
+		return fmt.Errorf("move columns of board %s: %d ids for %d columns", boardID, len(columnIDs), len(b.Columns))
 	}
 	ordered := make([]Column, 0, len(columnIDs))
 	for _, id := range columnIDs {
 		c, ok := byID[id]
 		if !ok {
-			return fmt.Errorf("column %d of board %d: %w", id, boardID, ErrNotFound)
+			return fmt.Errorf("column %s of board %s: %w", id, boardID, ErrNotFound)
 		}
 		delete(byID, id)
 		ordered = append(ordered, c)
@@ -638,7 +612,7 @@ func (m *Memory) MoveColumns(_ context.Context, boardID int64, columnIDs []int64
 	return nil
 }
 
-func (m *Memory) ColumnIssues(_ context.Context, boardID, columnID int64) ([]int64, error) {
+func (m *Memory) ColumnIssues(_ context.Context, boardID, columnID string) ([]int64, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	b, err := m.board(boardID)
@@ -646,47 +620,50 @@ func (m *Memory) ColumnIssues(_ context.Context, boardID, columnID int64) ([]int
 		return nil, err
 	}
 	var out []int64
-	for issue, col := range b.cards {
+	for number, col := range b.cards {
 		if col == columnID {
-			out = append(out, issue)
+			out = append(out, number)
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i] < out[j] })
 	return out, nil
 }
 
-func (m *Memory) AddToColumn(_ context.Context, boardID, columnID, issueID int64) error {
+func (m *Memory) AddToColumn(_ context.Context, boardID, columnID string, number int64) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	b, err := m.board(boardID)
 	if err != nil {
 		return err
 	}
-	b.cards[issueID] = columnID
+	if _, ok := m.issues[number]; !ok {
+		return fmt.Errorf("issue %d: %w", number, ErrNotFound)
+	}
+	b.cards[number] = columnID
 	return nil
 }
 
-func (m *Memory) MoveIssue(_ context.Context, boardID, issueID, columnID int64) error {
+func (m *Memory) MoveIssue(_ context.Context, boardID string, number int64, columnID string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	b, err := m.board(boardID)
 	if err != nil {
 		return err
 	}
-	if _, ok := b.cards[issueID]; !ok {
-		return fmt.Errorf("issue %d on board %d: %w", issueID, boardID, ErrNotFound)
+	if _, ok := b.cards[number]; !ok {
+		return fmt.Errorf("issue %d on board %s: %w", number, boardID, ErrNotFound)
 	}
-	b.cards[issueID] = columnID
+	b.cards[number] = columnID
 	return nil
 }
 
-func (m *Memory) RemoveFromColumn(_ context.Context, boardID, _, issueID int64) error {
+func (m *Memory) RemoveFromColumn(_ context.Context, boardID, _ string, number int64) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	b, err := m.board(boardID)
 	if err != nil {
 		return err
 	}
-	delete(b.cards, issueID)
+	delete(b.cards, number)
 	return nil
 }

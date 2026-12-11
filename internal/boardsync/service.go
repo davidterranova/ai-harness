@@ -78,46 +78,50 @@ func (s *Service) loadLabels(ctx context.Context) error {
 	return nil
 }
 
-func (s *Service) ensureLabel(ctx context.Context, spec forge.Label) (forge.Label, error) {
+// ensureLabel creates a managed label that is missing, or brings an existing one in line: exclusive
+// when its scope is (workflow.ExclusiveScopes), with the spec's description. It writes only when
+// something differs, and logs what it changed.
+func (s *Service) ensureLabel(ctx context.Context, spec forge.LabelSpec) (forge.Label, error) {
 	if err := s.loadLabels(ctx); err != nil {
 		return forge.Label{}, err
 	}
-	if l, ok := s.labels[spec.Name]; ok {
-		if spec.Exclusive && !l.Exclusive {
-			if err := s.t.SetLabelExclusive(ctx, l.ID, true); err != nil {
-				return forge.Label{}, fmt.Errorf("make label %q exclusive: %w", l.Name, err)
-			}
-			l.Exclusive = true
-			s.labels[l.Name] = l
-			s.log.Info("label made exclusive", "label", l.Name)
+	l, ok := s.labels[spec.Name]
+	if !ok {
+		created, err := s.t.EnsureLabel(ctx, spec)
+		if err != nil {
+			return forge.Label{}, fmt.Errorf("create label %q: %w", spec.Name, err)
 		}
-		if spec.Description != "" && l.Description != spec.Description {
-			if err := s.t.SetLabelDescription(ctx, l.ID, spec.Description); err != nil {
-				return forge.Label{}, fmt.Errorf("update description of label %q: %w", l.Name, err)
-			}
-			l.Description = spec.Description
-			s.labels[l.Name] = l
-			s.log.Info("label description updated", "label", l.Name, "description", l.Description)
-		}
+		s.labels[created.Name] = created
+		s.log.Info("label created", "label", created.Name)
+		return created, nil
+	}
+	makeExclusive := forge.InScopes(workflow.ExclusiveScopes, spec.Name) && !l.Exclusive
+	describe := spec.Description != "" && l.Description != spec.Description
+	if !makeExclusive && !describe {
 		return l, nil
 	}
-	l, err := s.t.CreateLabel(ctx, spec)
+	updated, err := s.t.EnsureLabel(ctx, spec)
 	if err != nil {
-		return forge.Label{}, fmt.Errorf("create label %q: %w", spec.Name, err)
+		return forge.Label{}, fmt.Errorf("update label %q: %w", spec.Name, err)
 	}
-	s.labels[l.Name] = l
-	s.log.Info("label created", "label", l.Name)
-	return l, nil
+	s.labels[updated.Name] = updated
+	if makeExclusive {
+		s.log.Info("label made exclusive", "label", updated.Name)
+	}
+	if describe {
+		s.log.Info("label description updated", "label", updated.Name, "description", updated.Description)
+	}
+	return updated, nil
 }
 
-func (s *Service) specFor(name string) forge.Label {
+func (s *Service) specFor(name string) forge.LabelSpec {
 	for _, spec := range LabelSpecs(s.cat, s.proj) {
 		if spec.Name == name {
 			return spec
 		}
 	}
 	// A pinned label of a workflow that is no longer enabled: still exclusive in its scope.
-	return forge.Label{Name: name, Color: colorWorkflow, Exclusive: true}
+	return forge.LabelSpec{Name: name, Color: colorWorkflow}
 }
 
 // SyncBoards creates the boards and columns of the enabled workflows that are missing.
@@ -153,7 +157,7 @@ func (s *Service) orderColumns(ctx context.Context, b *forge.Board, spec BoardSp
 			ordered = append(ordered, c)
 		}
 	}
-	ids := make([]int64, len(ordered))
+	ids := make([]string, len(ordered))
 	same := len(ordered) == len(b.Columns)
 	for i, c := range ordered {
 		ids[i] = c.ID
@@ -224,7 +228,7 @@ func (s *Service) syncIssue(ctx context.Context, is forge.Issue, actor string, n
 		hist := Analyse(events, s.Bot)
 		h, actor = &hist, ""
 	}
-	d := decide(is, snap.locate(is.ID), actor, h, s.cat, s.proj)
+	d := decide(is, snap.locate(is.Number), actor, h, s.cat, s.proj)
 	if d.Skip {
 		res.Skipped = true
 		if notify && len(d.Notes) > 0 {
@@ -234,17 +238,14 @@ func (s *Service) syncIssue(ctx context.Context, is forge.Issue, actor string, n
 		return res, nil
 	}
 
-	var addIDs []int64
 	for _, name := range d.AddLabels {
-		l, err := s.ensureLabel(ctx, s.specFor(name))
-		if err != nil {
+		if _, err := s.ensureLabel(ctx, s.specFor(name)); err != nil {
 			return res, err
 		}
-		addIDs = append(addIDs, l.ID)
 		res.Changes = append(res.Changes, "+"+name)
 	}
-	if len(addIDs) > 0 {
-		if err := s.t.AddIssueLabels(ctx, is.Number, addIDs); err != nil {
+	if len(d.AddLabels) > 0 {
+		if err := s.t.AddIssueLabels(ctx, is.Number, d.AddLabels); err != nil {
 			return res, fmt.Errorf("add labels to #%d: %w", is.Number, err)
 		}
 	}
@@ -252,12 +253,11 @@ func (s *Service) syncIssue(ctx context.Context, is forge.Issue, actor string, n
 		return res, err
 	}
 	for _, name := range d.RemoveLabels {
-		l, ok := s.labels[name]
-		if !ok {
+		if _, ok := s.labels[name]; !ok {
 			continue
 		}
 		// Adding an exclusive label may already have removed it; a 404 is fine.
-		if err := s.t.RemoveIssueLabel(ctx, is.Number, l.ID); err != nil && !errors.Is(err, forge.ErrNotFound) {
+		if err := s.t.RemoveIssueLabel(ctx, is.Number, name); err != nil && !errors.Is(err, forge.ErrNotFound) {
 			return res, fmt.Errorf("remove label %q from #%d: %w", name, is.Number, err)
 		}
 		res.Changes = append(res.Changes, "-"+name)
@@ -332,25 +332,25 @@ func (s *Service) placeCard(ctx context.Context, snap *snapshot, is forge.Issue,
 	if target == nil {
 		return "", fmt.Errorf("board %q has no column %q", board.Title, d.State.Column)
 	}
-	cur, onBoard := snap.cards[is.ID]
+	cur, onBoard := snap.cards[is.Number]
 	switch {
 	case onBoard && cur.boardID == board.ID && cur.columnID == target.ID:
 		return "", nil
 	case onBoard && cur.boardID == board.ID:
-		if err := s.t.MoveIssue(ctx, board.ID, is.ID, target.ID); err != nil {
+		if err := s.t.MoveIssue(ctx, board.ID, is.Number, target.ID); err != nil {
 			return "", fmt.Errorf("move #%d to %q: %w", is.Number, target.Title, err)
 		}
 	default:
 		if onBoard {
-			if err := s.t.RemoveFromColumn(ctx, cur.boardID, cur.columnID, is.ID); err != nil && !errors.Is(err, forge.ErrNotFound) {
+			if err := s.t.RemoveFromColumn(ctx, cur.boardID, cur.columnID, is.Number); err != nil && !errors.Is(err, forge.ErrNotFound) {
 				return "", fmt.Errorf("remove #%d from its old board: %w", is.Number, err)
 			}
 		}
-		if err := s.t.AddToColumn(ctx, board.ID, target.ID, is.ID); err != nil {
+		if err := s.t.AddToColumn(ctx, board.ID, target.ID, is.Number); err != nil {
 			return "", fmt.Errorf("add #%d to %q: %w", is.Number, target.Title, err)
 		}
 	}
-	snap.cards[is.ID] = card{boardID: board.ID, columnID: target.ID}
+	snap.cards[is.Number] = card{boardID: board.ID, columnID: target.ID}
 	return "card → " + board.Title + "/" + target.Title, nil
 }
 
@@ -392,11 +392,11 @@ func comment(notes []string) string {
 
 // --- board snapshot -------------------------------------------------------------------------
 
-type card struct{ boardID, columnID int64 }
+type card struct{ boardID, columnID string }
 
 type snapshot struct {
 	boards []forge.Board
-	cards  map[int64]card // issue id -> position, on harness boards only
+	cards  map[int64]card // issue number -> position, on harness boards only
 }
 
 func (s *snapshot) board(title string) *forge.Board {
@@ -408,8 +408,8 @@ func (s *snapshot) board(title string) *forge.Board {
 	return nil
 }
 
-func (s *snapshot) locate(issueID int64) *Location {
-	c, ok := s.cards[issueID]
+func (s *snapshot) locate(number int64) *Location {
+	c, ok := s.cards[number]
 	if !ok {
 		return nil
 	}

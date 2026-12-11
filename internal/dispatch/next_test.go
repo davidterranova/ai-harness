@@ -240,7 +240,7 @@ func TestRetryFixAndMigrateAppendTheBlock(t *testing.T) {
 		svc.States.Catalog = migrationCatalog(t)
 		svc.States.Project.Enabled = map[string]int{"feature": 2, "bug": 1}
 		for _, name := range []string{"workflow/bug@1", "status/triage"} {
-			if _, err := mem.CreateLabel(ctx, forge.Label{Name: name, Exclusive: true}); err != nil {
+			if _, err := mem.EnsureLabel(ctx, forge.LabelSpec{Name: name}); err != nil {
 				t.Fatal(err)
 			}
 		}

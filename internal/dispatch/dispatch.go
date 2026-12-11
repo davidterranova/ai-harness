@@ -328,11 +328,11 @@ func (s *Service) setAgentLabel(ctx context.Context, number int64, name string) 
 	for _, l := range labels {
 		switch {
 		case l.Name == name && !is.HasLabel(name):
-			if err := s.T.AddIssueLabels(ctx, number, []int64{l.ID}); err != nil {
+			if err := s.T.AddIssueLabels(ctx, number, []string{l.Name}); err != nil {
 				s.Log.Warn("cannot add label", "label", name, "error", err)
 			}
 		case l.Name != name && strings.HasPrefix(l.Name, agentPrefix) && is.HasLabel(l.Name):
-			if err := s.T.RemoveIssueLabel(ctx, number, l.ID); err != nil {
+			if err := s.T.RemoveIssueLabel(ctx, number, l.Name); err != nil {
 				s.Log.Warn("cannot remove label", "label", l.Name, "error", err)
 			}
 		}

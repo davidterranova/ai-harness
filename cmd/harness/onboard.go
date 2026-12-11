@@ -57,7 +57,7 @@ func runOnboard(ctx context.Context, args []string, stdout, stderr io.Writer, ge
 	if err != nil {
 		return err
 	}
-	client, err := gitea.New(getenv("GITEA_URL"), getenv("GITEA_TOKEN"), repo)
+	client, err := gitea.New(getenv("GITEA_URL"), getenv("GITEA_TOKEN"), repo, workflow.ExclusiveScopes)
 	if err != nil {
 		return err
 	}

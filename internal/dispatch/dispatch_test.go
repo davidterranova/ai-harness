@@ -13,6 +13,7 @@ import (
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
 )
 
 func TestParseCommand(t *testing.T) {
@@ -72,11 +73,11 @@ func setup(t *testing.T, runner agent.Runner) (*forge.Memory, *Service) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	mem := forge.NewMemory()
+	mem := forge.NewMemory(workflow.ExclusiveScopes)
 	mem.Permissions["dev"] = forge.PermissionWrite
 	mem.Permissions["owner"] = forge.PermissionOwner
 	for _, name := range []string{"ai/working", "ai/failed", "ai/needs-input", "ai/paused"} {
-		if _, err := mem.CreateLabel(context.Background(), forge.Label{Name: name, Exclusive: true}); err != nil {
+		if _, err := mem.EnsureLabel(context.Background(), forge.LabelSpec{Name: name}); err != nil {
 			t.Fatal(err)
 		}
 	}

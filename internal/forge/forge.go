@@ -7,6 +7,8 @@ package forge
 import (
 	"context"
 	"errors"
+	"slices"
+	"strings"
 	"time"
 )
 
@@ -19,10 +21,8 @@ var ErrForbidden = errors.New("forbidden")
 // ErrBlocked is returned when closing an issue that still has an open blocking issue.
 var ErrBlocked = errors.New("blocked by an open issue")
 
-// Issue is a ticket.
+// Issue is a ticket, known by its repository-local number.
 type Issue struct {
-	// ID is the global id the board endpoints use; Number is the repository-local number.
-	ID     int64
 	Number int64
 	Title  string
 	Body   string
@@ -106,19 +106,41 @@ type PullRequest struct {
 	Merged bool
 }
 
-// Label is a repository label. Exclusive labels share a scope (the part before the last "/") and
-// the tracker keeps at most one of them on an issue.
+// Label is a repository label, known by its name. Exclusive tells whether the adapter keeps it the
+// only label of its scope on an issue (see Scope).
 type Label struct {
-	ID          int64
 	Name        string
 	Color       string
 	Description string
 	Exclusive   bool
 }
 
-// Board is a repository project board.
+// LabelSpec is what a label should look like. Whether it is exclusive is not part of it: the
+// adapter knows the exclusive scopes from the domain.
+type LabelSpec struct {
+	Name        string
+	Color       string
+	Description string
+}
+
+// Scope is the scope of a label: its name up to the last "/", or "" when it has none.
+func Scope(label string) string {
+	i := strings.LastIndex(label, "/")
+	if i < 0 {
+		return ""
+	}
+	return label[:i]
+}
+
+// InScopes reports whether a label belongs to one of the scopes.
+func InScopes(scopes []string, label string) bool {
+	s := Scope(label)
+	return s != "" && slices.Contains(scopes, s)
+}
+
+// Board is a repository project board. Board and column ids are opaque: each platform has its own.
 type Board struct {
-	ID      int64
+	ID      string
 	Title   string
 	Columns []Column
 }
@@ -135,7 +157,7 @@ func (b *Board) Column(title string) *Column {
 
 // Column is one column of a board.
 type Column struct {
-	ID    int64
+	ID    string
 	Title string
 }
 
@@ -152,8 +174,9 @@ type Issues interface {
 	GetIssue(ctx context.Context, number int64) (Issue, error)
 	// ListIssues lists issues only, never pull requests.
 	ListIssues(ctx context.Context, f ListFilter) ([]Issue, error)
-	// CreateIssue opens an issue with the given labels and returns it.
-	CreateIssue(ctx context.Context, title, body string, labelIDs []int64) (Issue, error)
+	// CreateIssue opens an issue with the given labels and returns it. An unknown label fails the
+	// call with ErrNotFound before anything is created.
+	CreateIssue(ctx context.Context, title, body string, labels []string) (Issue, error)
 	// EditIssueBody replaces the description of an issue.
 	EditIssueBody(ctx context.Context, number int64, body string) error
 	// CloseIssue closes an issue. Closing a closed issue is not an error. An issue with an open
@@ -178,15 +201,20 @@ type Comments interface {
 	CommentsSince(ctx context.Context, since time.Time) ([]Comment, error)
 }
 
-// Labels are the repository's labels and their changes on issues. The adapter keeps at most one
-// exclusive label per scope on an issue: adding one drops the others of its scope.
+// Labels are the repository's labels and their changes on issues, all by name. The adapter keeps
+// at most one label of an exclusive scope on an issue: adding one drops the others of its scope.
+// The domain names the exclusive scopes when it builds the adapter.
 type Labels interface {
 	ListLabels(ctx context.Context) ([]Label, error)
-	CreateLabel(ctx context.Context, l Label) (Label, error)
-	SetLabelExclusive(ctx context.Context, id int64, exclusive bool) error
-	SetLabelDescription(ctx context.Context, id int64, description string) error
-	AddIssueLabels(ctx context.Context, number int64, labelIDs []int64) error
-	RemoveIssueLabel(ctx context.Context, number int64, labelID int64) error
+	// EnsureLabel creates the label, or brings the description of an existing one in line with
+	// the spec, and makes it exclusive when its scope is. The colour is set at creation only, so a
+	// colour changed by hand stays; a spec without a description leaves the existing one alone.
+	EnsureLabel(ctx context.Context, spec LabelSpec) (Label, error)
+	// AddIssueLabels adds labels to an issue. An unknown label fails with ErrNotFound; adding a
+	// label the issue has changes nothing.
+	AddIssueLabels(ctx context.Context, number int64, labels []string) error
+	// RemoveIssueLabel removes a label from an issue: ErrNotFound when the label does not exist.
+	RemoveIssueLabel(ctx context.Context, number int64, label string) error
 	// LabelEvents returns the label changes of an issue, oldest first.
 	LabelEvents(ctx context.Context, number int64) ([]LabelEvent, error)
 }
@@ -220,14 +248,14 @@ type Boards interface {
 	// ListBoards returns the open boards with their columns.
 	ListBoards(ctx context.Context) ([]Board, error)
 	CreateBoard(ctx context.Context, title string) (Board, error)
-	CreateColumn(ctx context.Context, boardID int64, title string) (Column, error)
+	CreateColumn(ctx context.Context, boardID, title string) (Column, error)
 	// MoveColumns sets the order of a board's columns; columnIDs lists every column of the board.
-	MoveColumns(ctx context.Context, boardID int64, columnIDs []int64) error
-	// ColumnIssues returns the global ids of the issues in a column.
-	ColumnIssues(ctx context.Context, boardID, columnID int64) ([]int64, error)
-	AddToColumn(ctx context.Context, boardID, columnID, issueID int64) error
-	MoveIssue(ctx context.Context, boardID, issueID, columnID int64) error
-	RemoveFromColumn(ctx context.Context, boardID, columnID, issueID int64) error
+	MoveColumns(ctx context.Context, boardID string, columnIDs []string) error
+	// ColumnIssues returns the numbers of the issues in a column.
+	ColumnIssues(ctx context.Context, boardID, columnID string) ([]int64, error)
+	AddToColumn(ctx context.Context, boardID, columnID string, number int64) error
+	MoveIssue(ctx context.Context, boardID string, number int64, columnID string) error
+	RemoveFromColumn(ctx context.Context, boardID, columnID string, number int64) error
 }
 
 // Forge is one repository on a git platform, seen with the harness account's token. Consumers

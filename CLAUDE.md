@@ -24,6 +24,7 @@ Wrap with context where the layer adds meaning: `fmt.Errorf("list comments of #%
 - Use the in-memory forge (`internal/forge/memory.go`), never a live Gitea. A change to the port's contract goes into the conformance suite (`internal/forge/forgetest`) too.
 - Harness config comes from `fstest.MapFS`, not files on disk.
 - Pass `slog.New(slog.NewTextHandler(io.Discard, nil))` as the logger.
+- The forge conformance suite against a live platform is opt-in (`make test-forge-it`, with `FORGE_IT_URL`, `FORGE_IT_TOKEN` and `FORGE_IT_REPO` naming a scratch repository it writes to). Run it when you change an adapter or the port's contract.
 - Real-CLI tests in `internal/agent` and `internal/dispatch` are opt-in (`HARNESS_CLAUDE_IT=1`, or `make test-claude-it`; needs a local Claude login). Run them when you change agent definitions, prompts whose report the engine parses, tool permissions or `harness/claude.yaml`; CI cannot.
 
 ## Checks
