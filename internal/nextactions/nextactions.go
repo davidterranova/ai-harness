@@ -93,7 +93,7 @@ func writeDone(b *strings.Builder, t Ticket) {
 func writeOpen(b *strings.Builder, t Ticket) {
 	fmt.Fprintf(b, "%s is in **%s** (`%s`), workflow `%s`.\n", subject(t), t.State.Column, t.State.Label, t.Workflow.Ref())
 	if t.Workflow.SplitState != "" && t.State.ID == t.Workflow.SplitState {
-		b.WriteString("\nIt is split: it waits for its parts. A human closes it when they are done.\n")
+		b.WriteString("\nIt is split: it waits for its parts, and closes on its own once they are done.\n")
 	}
 	writeLabels(b, t)
 	writeMoves(b, t)
@@ -111,7 +111,7 @@ var labelAdvice = []struct{ label, text string }{
 	{LabelWorking, "an agent is working. Wait for its report in a comment, or `/ai stop` it."},
 	{LabelNeedsInput, "the agent asked a question. Answer in a plain comment (no `/ai`), or `/ai fix <instructions>`."},
 	{LabelFailed, "the last run failed. Read the failure comment, then `/ai retry`."},
-	{LabelPaused, "agents are paused on this ticket. Remove the label to resume."},
+	{LabelPaused, "agents are paused on this ticket. Comment `/ai resume` to resume."},
 }
 
 func writeLabels(b *strings.Builder, t Ticket) {
@@ -126,15 +126,20 @@ func writeLabels(b *strings.Builder, t Ticket) {
 	}
 }
 
+// writeMoves lists the moves a command makes. The engine declines them while an agent works.
 func writeMoves(b *strings.Builder, t Ticket) {
-	moves := t.Workflow.HumanMoves(t.State)
-	if len(moves) == 0 {
-		b.WriteString("\n**Move the ticket:** no move is available from here.\n")
+	moves := t.Workflow.MoveCommands(t.State)
+	switch {
+	case len(moves) == 0:
+		b.WriteString("\n**Move the ticket:** no move command (`/ai start`, `design`, `refine`, `reproduce`, `back`) applies from here.\n")
+		return
+	case t.has(LabelWorking):
+		b.WriteString("\n**Move the ticket:** wait for the agent's report, or `/ai stop` it, then comment a command.\n")
 		return
 	}
-	b.WriteString("\n**Move the ticket** (set the status label, or drag the card):\n\n")
+	b.WriteString("\n**Move the ticket** (comment the command):\n\n")
 	for _, m := range moves {
-		fmt.Fprintf(b, "- **%s**: `%s`\n", m.Column, m.Label)
+		fmt.Fprintf(b, "- `/ai %s`: move it to **%s**.\n", m.Verb, m.To.Column)
 	}
 }
 
@@ -160,6 +165,9 @@ func commands(t Ticket) []string {
 	}
 	if working || (hook != nil && !paused) {
 		out = append(out, "- `/ai stop`: pause the agents on this ticket (adds `ai/paused`).\n")
+	}
+	if paused {
+		out = append(out, "- `/ai resume`: remove `ai/paused` and start the agent due in this state.\n")
 	}
 	if !working {
 		out = append(out, "- `/ai migrate <workflow>@<version>`: follow another version of a workflow from now on.\n")

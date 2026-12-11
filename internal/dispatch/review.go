@@ -332,7 +332,7 @@ func (s *Service) retry(ctx context.Context, number int64, cmd Command) error {
 	case state.OnEnter == nil:
 		return s.reply(ctx, number, cmd, fmt.Sprintf("No agent runs in **%s**, where ticket #%d is, so there is nothing to retry.", state.Column, ticket))
 	case is.HasLabel(labelPaused):
-		return s.reply(ctx, number, cmd, fmt.Sprintf("Ticket #%d is paused: remove `ai/paused` first.", ticket))
+		return s.reply(ctx, number, cmd, fmt.Sprintf("Ticket #%d is paused: `/ai resume` it first.", ticket))
 	case is.HasLabel(labelWorking):
 		return s.reply(ctx, number, cmd, fmt.Sprintf("An agent is already working on ticket #%d.", ticket))
 	}
@@ -392,7 +392,7 @@ func (s *Service) planAgain(ctx context.Context, number, ticket int64, is tracke
 	case strings.TrimSpace(cmd.Args) == "":
 		return s.reply(ctx, number, cmd, "Say what to change after the command, for example `/ai fix closed cards are exported too`.")
 	case is.HasLabel(labelPaused):
-		return s.reply(ctx, number, cmd, "This ticket is paused: remove `ai/paused` first.")
+		return s.reply(ctx, number, cmd, "This ticket is paused: `/ai resume` it first.")
 	case is.HasLabel(labelWorking):
 		return s.reply(ctx, number, cmd, fmt.Sprintf("The %s is already working on this ticket; send your feedback once its report is in.", planner.Name))
 	}

@@ -113,6 +113,9 @@ func (s *Service) approve(ctx context.Context, number int64, cmd Command) error 
 	case inSplit(w, state):
 		return s.splitReply(ctx, number, cmd, number)
 	case !planning:
+		if _, moves := w.MoveFor(state, workflow.VerbApprove); moves {
+			return s.move(ctx, number, cmd) // a bug in Confirm: approving moves it to Fix
+		}
 		return s.reply(ctx, number, cmd, fmt.Sprintf("This ticket is in **%s**. `/ai approve` approves a refined or designed ticket, in a state where the refiner or the architect works.", state.Column))
 	case is.HasLabel(labelWorking):
 		return s.reply(ctx, number, cmd, fmt.Sprintf("The %s is still working on this ticket: approve it once its report is in.", planner.Name))
