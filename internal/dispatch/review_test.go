@@ -128,6 +128,45 @@ func TestReviewSendsBackThenApproves(t *testing.T) {
 	}
 }
 
+func TestReviewFeedbackCutsEachReviewBody(t *testing.T) {
+	tests := []struct {
+		name    string
+		size    int
+		wantCut bool
+	}{
+		{"under the limit is whole", 11000, false},
+		{"at the limit is whole", reviewBodyLimit, false},
+		{"over the limit is cut", 15000, true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			runner := &scriptRunner{replies: []agent.Result{{Text: "COMMIT: build: add a Makefile (#4)\n\nAdds the targets."}}}
+			mem, svc, _ := reviewSetup(t, runner)
+			if ran, err := svc.RunState(ctx, 4); err != nil || !ran {
+				t.Fatalf("implementer: %t %v", ran, err)
+			}
+			body := strings.Repeat("a", tc.size)
+			if err := mem.CreateReview(ctx, mem.Pulls[0].Number, forge.ReviewComment, body); err != nil {
+				t.Fatal(err)
+			}
+			got, err := svc.reviewFeedback(ctx, 4)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if whole := strings.Contains(got, body); whole == tc.wantCut {
+				t.Fatalf("whole body present = %t, want %t", whole, !tc.wantCut)
+			}
+			if tc.wantCut && !strings.Contains(got, strings.Repeat("a", reviewBodyLimit)+" …") {
+				t.Error("the body is not cut to the limit")
+			}
+			if tc.wantCut && strings.Contains(got, strings.Repeat("a", reviewBodyLimit+1)) {
+				t.Error("more than the limit was kept")
+			}
+		})
+	}
+}
+
 func TestReviewerGetsTheCheckResults(t *testing.T) {
 	ctx := context.Background()
 	runner := &scriptRunner{replies: []agent.Result{

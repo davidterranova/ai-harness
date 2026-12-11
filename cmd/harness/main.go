@@ -7,6 +7,8 @@
 //	harness reconcile [--closed-since 24h] [--stale-after 70m] labels, boards, every recent issue, stale runs
 //	harness dispatch --issue <n>          answer /ai commands and run the agent a ticket's state needs
 //	harness onboard [flags] <owner/repo>  prepare a repository for the harness (operator's token)
+//	harness upgrade [flags] <owner/repo>  bring an onboarded repository to a newer release with one pull request (operator's token)
+//	harness upgrade --all [flags]         the same for every repository of the registry
 //	harness digest [--days 7] [--dry-run] post the weekly digest of every onboarded repository
 //	harness workflows [--base <git-rev>]  open tickets per workflow version; fails if a removed one is in use
 //	harness version [--json]              print the engine version; --json prints {"version":"v0.8.1"}
@@ -54,7 +56,7 @@ type options struct {
 
 func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv func(string) string) error {
 	if len(args) == 0 {
-		return errors.New("usage: harness <validate|sync-labels|sync-board|sync-issue|reconcile|dispatch|onboard|digest|workflows|version> [flags]")
+		return errors.New("usage: harness <validate|sync-labels|sync-board|sync-issue|reconcile|dispatch|onboard|upgrade|digest|workflows|version> [flags]")
 	}
 	cmd, rest := args[0], args[1:]
 	switch cmd {
@@ -62,6 +64,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 		return runVersion(rest, stdout, stderr)
 	case "onboard":
 		return runOnboard(ctx, rest, stdout, stderr, getenv)
+	case "upgrade":
+		return runUpgrade(ctx, rest, stdout, stderr, getenv)
 	case "digest":
 		return runDigest(ctx, rest, stdout, stderr, getenv)
 	case "workflows":

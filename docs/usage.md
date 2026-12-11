@@ -27,12 +27,25 @@ New tickets use `feature@6` in this repository (the **feature** issue template, 
 | Refinement | `status/refinement` | New tickets land here, and the **refiner** starts (read-only). It asks its questions first, all in one comment, if it cannot refine without guessing. Then it rewrites the description in the refinement template (below) and keeps your original request, collapsed, at the bottom. Its report lists the assumptions to check. See [Refine and approve a ticket](#refine-and-approve-a-ticket). |
 | Todo | `status/todo` | Nothing. Approved tickets, and the parts of a split, wait here. |
 | In Progress | `status/in-progress` | The **implementer** works on branch `ai/<number>-<title>`. The engine runs the repository's checks (one retry if they fail), commits as `ai-bot`, pushes, opens a pull request that closes the ticket, and moves the ticket to In Review. |
-| In Review | `status/in-review` | The engine runs the checks on the pull request branch, then the **reviewer** reviews it with their results (read-only; it checks each requirement of the ticket). No blocking issue: a comment review, and the ticket waits for you. Changes needed: a review headed "changes requested", and the ticket goes back to In Progress (at most 3 rounds). Gitea refuses "request changes" from a pull request's own author, so on the bot's pull requests that review is a comment. |
+| In Review | `status/in-review` | The engine runs the checks on the pull request branch, then the **reviewer** reviews it with their results (read-only; it checks each requirement of the ticket). See [The review](#the-review). No blocking issue: a comment review, and the ticket waits for you. Changes needed: a review headed "changes requested", and the ticket goes back to In Progress (at most 3 rounds). Gitea refuses "request changes" from a pull request's own author, so on the bot's pull requests that review is a comment. |
 | Done | `status/done` | Merging the pull request closes the ticket, which moves it here. |
 
 **Moves, and the command that makes each:** Refinement → Todo (`/ai approve`), Todo → Refinement (`/ai refine`, to refine it again), Todo → In Progress (`/ai start`), In Progress → Todo (`/ai back`). In Review → In Progress is the reviewer's, or `/ai fix`; In Review → Done is the merge. A move command changes the ticket only when its workflow version allows that move from the state it is in; otherwise nothing changes, and the reply lists the commands that work there. Any other move is reverted, with a comment listing the allowed moves.
 
 The implementer first decides whether it can do the ticket without guessing, and asks all its questions before it changes any file.
+
+#### The review
+
+The reviewer posts one review body, in this order:
+
+1. **Change assessment**: five scores from 1 to 5, each with a one-line justification that cites evidence (`file:line`, the ticket, the engine's check results) or says "unknown": goal and impact (with the goal in one sentence), risk, dependencies (each one, and whether it is in place), critical changes and complexity (1 to 5 hunks; the score is the highest), and overall confidence (starts at 5 and is capped by blocking issues, untested risky hunks, an unclear goal, missing dependencies, unverified complex hunks, or no evidence that checks ran).
+2. **Requirements**: each requirement of the ticket marked met, not met or not verifiable.
+3. **A. Changed code**: line-level comments anchored on lines the diff adds, modifies or deletes. Findings that are not about one line (a failed check, a missing test, the PR description) go here too.
+4. **B. Outside the diff**: comments on untouched code, tagged `[affected]` (this change affects it) or `[pre-existing]` (it was already there; a follow-up ticket is suggested, and a security or data-loss one is flagged prominently). Reads "None" when empty.
+
+Every comment follows [Conventional Comments](https://conventionalcomments.org/): `**issue (blocking):** subject`, the `file:line` anchor on the next line, then the discussion. Every review has at least one `praise`; every other comment calls for an action or a decision.
+
+**The verdict** follows the findings, never the scores: `changes` if, and only if, a `(blocking)` comment is in section A or tagged `[affected]`; otherwise `approve`. A failed check, an unmet requirement and a departure from a Technical design decision (TD-n) are blocking. `[pre-existing]` findings never block. The implementer's next round gets the first 12,000 characters of each review, with blocking comments first; the pull request shows the review in full.
 
 **The refinement template.** Every refined ticket has these sections, each with numbered items the implementer, the reviewer and you can cite:
 
@@ -275,11 +288,12 @@ The engine is the `harness` binary (`go run ./cmd/harness …` in this repositor
 | `harness sync-labels` / `harness sync-board` | Creates the labels and the boards the enabled workflows need. |
 | `harness dispatch --issue <n>` | Answers the pending `/ai` commands of an issue or PR, applies a requested rework, and runs the agent the ticket's state needs. Also needs `CLAUDE_CODE_OAUTH_TOKEN`. |
 | `harness onboard [flags] <owner>/<repo>` | Prepares a repository; see [onboarding.md](onboarding.md). Uses the operator's token. |
+| `harness upgrade [flags] <owner>/<repo>`, `harness upgrade --all [flags]` | With `--all`, upgrades every repository of the registry (`--registry`, default `projects`) in file-name order, continues past failures, prints a summary with one outcome per repository and exits 1 if any failed; `--toolchain` is refused with it. For one repository: brings an onboarded repository to a newer release with one pull request on `harness/upgrade-<tag>`: re-renders the workflow files and issue templates (hand edits are overwritten), keeps `project.yaml`, then updates the registry file. Flags: `--image-tag` (default: the engine's version), `--toolchain go\|base` (default: the repository's), `--latest-workflows` (raise `workflows.enabled`), `--bot`, `--registry`, `--dry-run`. Uses the operator's token; see [Upgrading](onboarding.md#upgrading). |
 | `harness digest [--days 7] [--dry-run] [--bot ai-bot]` | Posts the weekly digest issue in ai-harness for every repository of the registry. `--dry-run` prints it. |
 | `harness workflows [--base <rev>]` | Lists the open tickets pinned to each workflow version, in ai-harness and every repository of the registry. With `--base`, fails if a version removed since that revision still has open tickets (CI runs it). |
 | `harness version [--json]` | The harness release that onboarded repositories pin. With `--json`, prints one line, `{"version":"v0.8.1"}`: an object whose `version` field is the same string as the text output. Later releases may add fields; `version` stays. Unknown flags and extra arguments fail. |
 
-Run any of them in a dry or local way first: `validate`, `onboard --dry-run` and `digest --dry-run` change nothing.
+Run any of them in a dry or local way first: `validate`, `onboard --dry-run`, `upgrade --dry-run` and `digest --dry-run` change nothing.
 
 ### Timeouts reaching Gitea from macOS
 

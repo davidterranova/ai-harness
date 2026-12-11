@@ -162,6 +162,11 @@ func (c *Client) CommitFiles(ctx context.Context, base, branch, message string, 
 	return true, c.do(ctx, http.MethodPost, c.repoPath("/contents"), body, nil)
 }
 
+// DeleteBranch deletes a branch, or returns forge.ErrNotFound when it does not exist.
+func (c *Client) DeleteBranch(ctx context.Context, branch string) error {
+	return c.do(ctx, http.MethodDelete, c.repoPath("/branches/%s", escapePath(branch)), nil, nil)
+}
+
 func escapePath(p string) string {
 	parts := strings.Split(p, "/")
 	for i, s := range parts {

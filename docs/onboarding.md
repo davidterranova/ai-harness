@@ -92,7 +92,29 @@ Then merge. Workflows triggered by issues run from the default branch only, so t
 
 ## Upgrading
 
-The repository runs the image tag pinned in its two workflow files. To upgrade:
+The repository runs the image tag pinned in its two workflow files. `harness upgrade` does the work in one pull request:
+
+```
+harness upgrade [--image-tag vX.Y.Z] [--toolchain go|base] [--latest-workflows] [--bot ai-bot] [--registry projects] [--dry-run] <owner>/<repo>
+```
+
+Run the binary of the target release: the files are rendered from the templates and the workflow catalog of the binary that runs. It uses your `FORGE_TOKEN`, as `harness onboard` does, and changes nothing but one branch, `harness/upgrade-<tag>`, and its pull request. It re-renders `harness.yaml`, `agents.yaml` and the issue template of each enabled workflow from the target release, and **overwrites hand edits in them**: the pull request says so, and you restore what you need before merging.
+
+- `--image-tag` is the target release, by default the engine's own version. It refuses a release before `v0.9.0`, and one older than the repository's current release.
+- `--toolchain` forces the image variant; by default the one `agents.yaml` uses (from `go.mod` if it cannot be read).
+- `--latest-workflows` raises every workflow in `workflows.enabled` to its latest version, changing only those numbers in `.ai-harness/project.yaml`. Without it, `project.yaml` is not touched.
+- `--dry-run` reports the files that would change and the versions that would be raised, and writes nothing.
+- `--registry` is the directory of the registry files. After it opens the pull request, the command sets `image` and `workflows` in `projects/<owner>__<repo>.yaml` and adds `upgrade_pull_request`; commit that file to `ai-harness`. It writes a new file when there is none.
+
+To upgrade every onboarded repository in one run, give `--all` instead of `<owner>/<repo>`:
+
+```
+harness upgrade --all [--image-tag vX.Y.Z] [--latest-workflows] [--bot ai-bot] [--registry projects] [--dry-run]
+```
+
+It reads every `*.yaml` file of the `--registry` directory, in file-name order, and runs the upgrade above for the repository named in its `repository` field; `--image-tag`, `--latest-workflows` and `--dry-run` apply to all of them. `--toolchain` is refused with `--all`, because each repository keeps its own variant. A repository that fails (a registry file without `repository`, a repository that does not exist or is not reachable with your token, one that is not onboarded) is reported and the run goes on. Each report is printed, then a summary with one outcome per repository: pull request opened (with its URL), already up to date, pull request already open, would change (dry run), or failed (with the error). The command exits 1 when at least one repository failed, 0 otherwise; with an empty or missing registry it says "no registered repository" and exits 0. Each opened pull request updates its registry file as above: commit the changed `projects/` files afterwards. After an interruption, rerun it: repositories already handled report their open pull request, and get no second one.
+
+A rerun with the same target opens no second pull request: it reports the open one. A branch left by a failed run or a closed pull request is deleted and made again from the default branch. A repository that is already up to date gets no pull request. It upgrades repositories onboarded with `v0.8.1` or later; one that pins a retired workflow version fails validation, so raise it by hand first, as the `v0.8.1` release note says. To do the same by hand:
 
 1. **Pick the target release** (`vX.Y.Z`): a tag of `ai-harness` that publishes `harness-runner:vX.Y.Z` and `vX.Y.Z-go`. [Release notes](releases.md) lists them.
 2. **Change the image tag** in `.gitea/workflows/harness.yaml` and `.gitea/workflows/agents.yaml` of the repository, by hand, or by deleting them and running `harness onboard --image-tag vX.Y.Z` again for a new onboarding pull request.
