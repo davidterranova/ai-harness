@@ -11,7 +11,7 @@ import (
 	"fmt"
 	"strings"
 
-	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/tracker"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
 )
 
@@ -263,7 +263,7 @@ func Strip(text string) string {
 // writes, so an edit saved before that read is kept, builds the block from the issue as read, and
 // writes only when the description changes. A pull request is left alone: it has no workflow state.
 // build returns false when the issue has no block to show. It returns whether it wrote.
-func Update(ctx context.Context, t tracker.Tracker, number int64, build func(tracker.Issue) (string, bool)) (bool, error) {
+func Update(ctx context.Context, t forge.Tracker, number int64, build func(forge.Issue) (string, bool)) (bool, error) {
 	is, err := t.GetIssue(ctx, number)
 	if err != nil {
 		return false, fmt.Errorf("read the description of #%d: %w", number, err)

@@ -8,9 +8,9 @@ import (
 	"testing/fstest"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/gitops"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/project"
-	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/tracker"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
 )
 
@@ -106,12 +106,12 @@ func featureV2(t *testing.T) workflow.Catalog {
 }
 
 // workSetup is a ticket in In Progress on feature@2, ready for the implementer.
-func workSetup(t *testing.T, runner agent.Runner, work *fakeWork, checks CheckRunner) (*tracker.Memory, *Service) {
+func workSetup(t *testing.T, runner agent.Runner, work *fakeWork, checks CheckRunner) (*forge.Memory, *Service) {
 	t.Helper()
 	mem, svc := setup(t, runner)
 	ctx := context.Background()
 	for _, name := range []string{"status/todo", "status/in-progress", "status/in-review", "status/done", "workflow/feature@2"} {
-		if _, err := mem.CreateLabel(ctx, tracker.Label{Name: name, Exclusive: true}); err != nil {
+		if _, err := mem.CreateLabel(ctx, forge.Label{Name: name, Exclusive: true}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -133,7 +133,7 @@ func workSetup(t *testing.T, runner agent.Runner, work *fakeWork, checks CheckRu
 	return mem, svc
 }
 
-func lastComment(mem *tracker.Memory, n int64) string {
+func lastComment(mem *forge.Memory, n int64) string {
 	c := mem.Comments[n]
 	return c[len(c)-1]
 }
@@ -496,8 +496,8 @@ func TestRepositoryAgentSettingsApply(t *testing.T) {
 func TestTicketAgentsGetTheWholeSpecification(t *testing.T) {
 	// A refined ticket longer than the old 6000-byte cut, with its acceptance criteria at the end.
 	body := "## Summary\n" + strings.Repeat("→ requirement text. ", 700) + "\n## Acceptance criteria\n- **AC-63** the last one"
-	is := tracker.Issue{Number: 76, Title: "Long ticket", Body: body}
-	pr := tracker.PullRequest{Number: 9, Head: "ai/76", Base: "main"}
+	is := forge.Issue{Number: 76, Title: "Long ticket", Body: body}
+	pr := forge.PullRequest{Number: 9, Head: "ai/76", Base: "main"}
 	tests := []struct {
 		name string
 		task string

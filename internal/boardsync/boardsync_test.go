@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/project"
-	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/tracker"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
 )
 
@@ -39,7 +39,7 @@ func fixture(t *testing.T) (workflow.Catalog, project.Config) {
 func TestDecide(t *testing.T) {
 	cat, proj := fixture(t)
 	tests := map[string]struct {
-		issue      tracker.Issue
+		issue      forge.Issue
 		loc        *Location
 		wantRef    string
 		wantState  string
@@ -49,55 +49,55 @@ func TestDecide(t *testing.T) {
 		wantNote   string
 	}{
 		"new issue gets the default workflow and its first state": {
-			issue:   tracker.Issue{Open: true},
+			issue:   forge.Issue{Open: true},
 			wantRef: "feature@2", wantState: "todo",
 			wantAdd: []string{"workflow/feature@2", "status/todo"},
 		},
 		"a bare template label is pinned to the enabled version": {
-			issue:   tracker.Issue{Open: true, Labels: []string{"workflow/bug"}},
+			issue:   forge.Issue{Open: true, Labels: []string{"workflow/bug"}},
 			wantRef: "bug@1", wantState: "triage",
 			wantAdd: []string{"workflow/bug@1", "status/triage"}, wantRemove: []string{"workflow/bug"},
 		},
 		"a ticket pinned to an older version stays on it": {
-			issue:   tracker.Issue{Open: true, Labels: []string{"workflow/feature@1", "status/in-review"}},
+			issue:   forge.Issue{Open: true, Labels: []string{"workflow/feature@1", "status/in-review"}},
 			wantRef: "feature@1", wantState: "in-review",
 		},
 		"a closed issue goes to the closed state": {
-			issue:   tracker.Issue{Labels: []string{"workflow/feature@2", "status/in-review"}},
+			issue:   forge.Issue{Labels: []string{"workflow/feature@2", "status/in-review"}},
 			wantRef: "feature@2", wantState: "done",
 			wantAdd: []string{"status/done"}, wantRemove: []string{"status/in-review"},
 		},
 		"a closed issue loses its agent-state label": {
-			issue:   tracker.Issue{Labels: []string{"workflow/feature@2", "status/done", "ai/failed"}},
+			issue:   forge.Issue{Labels: []string{"workflow/feature@2", "status/done", "ai/failed"}},
 			wantRef: "feature@2", wantState: "done",
 			wantRemove: []string{"ai/failed"},
 		},
 		"an open issue keeps its agent-state label": {
-			issue:   tracker.Issue{Open: true, Labels: []string{"workflow/feature@2", "status/in-progress", "ai/needs-input"}},
+			issue:   forge.Issue{Open: true, Labels: []string{"workflow/feature@2", "status/in-progress", "ai/needs-input"}},
 			wantRef: "feature@2", wantState: "in-progress",
 		},
 		"a status outside the workflow goes back to the card's column": {
-			issue:   tracker.Issue{Open: true, Labels: []string{"workflow/bug@1", "status/in-review"}},
+			issue:   forge.Issue{Open: true, Labels: []string{"workflow/bug@1", "status/in-review"}},
 			loc:     &Location{Board: "Bugs", Column: "In Progress"},
 			wantRef: "bug@1", wantState: "in-progress",
 			wantAdd: []string{"status/in-progress"}, wantRemove: []string{"status/in-review"},
 			wantNote: "is not a status of workflow `bug@1`",
 		},
 		"a status outside the workflow with no card goes to the first state": {
-			issue:   tracker.Issue{Open: true, Labels: []string{"workflow/bug@1", "status/in-review"}},
+			issue:   forge.Issue{Open: true, Labels: []string{"workflow/bug@1", "status/in-review"}},
 			wantRef: "bug@1", wantState: "triage",
 			wantAdd: []string{"status/triage"}, wantRemove: []string{"status/in-review"},
 			wantNote: "stays in **Triage**",
 		},
 		"a workflow that is not enabled is skipped": {
-			issue:    tracker.Issue{Open: true, Labels: []string{"workflow/research"}},
+			issue:    forge.Issue{Open: true, Labels: []string{"workflow/research"}},
 			wantSkip: true, wantNote: "not enabled",
 		},
 		"a version missing from the catalog is skipped": {
-			issue:    tracker.Issue{Open: true, Labels: []string{"workflow/feature@9"}},
+			issue:    forge.Issue{Open: true, Labels: []string{"workflow/feature@9"}},
 			wantSkip: true, wantNote: "does not exist",
 		}, "an issue marked harness/ignore is left alone": {
-			issue:    tracker.Issue{Open: true, Labels: []string{"harness/ignore"}},
+			issue:    forge.Issue{Open: true, Labels: []string{"harness/ignore"}},
 			wantSkip: true,
 		},
 	}
@@ -126,7 +126,7 @@ func TestDecide(t *testing.T) {
 	}
 }
 
-func newService(t *testing.T, mem *tracker.Memory) *Service {
+func newService(t *testing.T, mem *forge.Memory) *Service {
 	t.Helper()
 	cat, proj := fixture(t)
 	return New(mem, cat, proj, slog.New(slog.NewTextHandler(io.Discard, nil)))
@@ -134,7 +134,7 @@ func newService(t *testing.T, mem *tracker.Memory) *Service {
 
 func TestSyncIssueWalksTheBoard(t *testing.T) {
 	ctx := context.Background()
-	mem := tracker.NewMemory()
+	mem := forge.NewMemory()
 	is := mem.AddIssue(1, true)
 	if err := newService(t, mem).SyncLabels(ctx); err != nil {
 		t.Fatal(err)
@@ -181,7 +181,7 @@ func TestSyncIssueWalksTheBoard(t *testing.T) {
 
 func TestSyncIssueIsIdempotent(t *testing.T) {
 	ctx := context.Background()
-	mem := tracker.NewMemory()
+	mem := forge.NewMemory()
 	mem.AddIssue(1, true, "workflow/bug")
 	if _, err := newService(t, mem).SyncIssue(ctx, 1, "", true); err != nil {
 		t.Fatal(err)
@@ -201,7 +201,7 @@ func TestSyncIssueIsIdempotent(t *testing.T) {
 
 func TestSyncIssueRevertsAnInvalidStatusWithAComment(t *testing.T) {
 	ctx := context.Background()
-	mem := tracker.NewMemory()
+	mem := forge.NewMemory()
 	is := mem.AddIssue(1, true, "workflow/bug")
 	if err := newService(t, mem).SyncLabels(ctx); err != nil {
 		t.Fatal(err)
@@ -232,7 +232,7 @@ func TestSyncIssueRevertsAnInvalidStatusWithAComment(t *testing.T) {
 
 func TestReconcileRepairsACardMovedByHand(t *testing.T) {
 	ctx := context.Background()
-	mem := tracker.NewMemory()
+	mem := forge.NewMemory()
 	is := mem.AddIssue(1, true)
 	if _, _, err := newService(t, mem).Reconcile(ctx, time.Now().Add(-time.Hour)); err != nil {
 		t.Fatal(err)
@@ -255,7 +255,7 @@ func TestReconcileRepairsACardMovedByHand(t *testing.T) {
 
 func TestSkippedIssueCommentsOnlyWhenNotified(t *testing.T) {
 	ctx := context.Background()
-	mem := tracker.NewMemory()
+	mem := forge.NewMemory()
 	mem.AddIssue(1, true, "workflow/research")
 	if _, _, err := newService(t, mem).Reconcile(ctx, time.Now()); err != nil {
 		t.Fatal(err)
@@ -273,7 +273,7 @@ func TestSkippedIssueCommentsOnlyWhenNotified(t *testing.T) {
 
 func TestSyncLabelsCreatesExclusiveLabelsOnce(t *testing.T) {
 	ctx := context.Background()
-	mem := tracker.NewMemory()
+	mem := forge.NewMemory()
 	mem.AddIssue(1, true, "status/todo") // exists, not exclusive yet
 	for i := 0; i < 2; i++ {
 		if err := newService(t, mem).SyncLabels(ctx); err != nil {
@@ -281,7 +281,7 @@ func TestSyncLabelsCreatesExclusiveLabelsOnce(t *testing.T) {
 		}
 	}
 	labels, _ := mem.ListLabels(ctx)
-	byName := map[string]tracker.Label{}
+	byName := map[string]forge.Label{}
 	for _, l := range labels {
 		if _, dup := byName[l.Name]; dup {
 			t.Fatalf("label %q created twice", l.Name)
@@ -321,8 +321,8 @@ func TestSharedStatusLabelNamesEveryColumnAndIsUpdated(t *testing.T) {
 	}
 
 	// An existing label with the old description is updated.
-	mem := tracker.NewMemory()
-	if _, err := mem.CreateLabel(ctx, tracker.Label{Name: "status/in-progress", Description: "Status: In Progress", Exclusive: true}); err != nil {
+	mem := forge.NewMemory()
+	if _, err := mem.CreateLabel(ctx, forge.Label{Name: "status/in-progress", Description: "Status: In Progress", Exclusive: true}); err != nil {
 		t.Fatal(err)
 	}
 	svc := New(mem, cat, proj, slog.New(slog.NewTextHandler(io.Discard, nil)))
@@ -351,7 +351,7 @@ func TestTransitionsAreEnforcedForHumans(t *testing.T) {
 		t.Fatal(err)
 	}
 	proj := project.Config{DefaultWorkflow: "feature", Enabled: map[string]int{"feature": 2}}
-	mem := tracker.NewMemory()
+	mem := forge.NewMemory()
 	is := mem.AddIssue(1, true)
 	svc := func() *Service { return New(mem, cat, proj, slog.New(slog.NewTextHandler(io.Discard, nil))) }
 	if err := svc().SyncLabels(ctx); err != nil {
@@ -398,7 +398,7 @@ func TestTransitionsAreEnforcedForHumans(t *testing.T) {
 	}
 }
 
-func columnTitles(t *testing.T, mem *tracker.Memory, board string) []string {
+func columnTitles(t *testing.T, mem *forge.Memory, board string) []string {
 	t.Helper()
 	boards, err := mem.ListBoards(context.Background())
 	if err != nil {
@@ -427,7 +427,7 @@ func TestSyncBoardsPutsTheNewestVersionsColumnsInItsOrder(t *testing.T) {
 		t.Fatal(err)
 	}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	mem := tracker.NewMemory()
+	mem := forge.NewMemory()
 
 	// The board as feature@4 made it, plus a column someone added by hand.
 	v4 := project.Config{DefaultWorkflow: "feature", Enabled: map[string]int{"feature": 4}}
@@ -494,7 +494,7 @@ func TestTheArchitectureColumnAndLabelsComeWithFeature6(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			mem := tracker.NewMemory()
+			mem := forge.NewMemory()
 			svc := New(mem, cat, project.Config{DefaultWorkflow: "feature", Enabled: map[string]int{"feature": tt.version}}, log)
 			if err := svc.SyncLabels(ctx); err != nil {
 				t.Fatal(err)
@@ -523,7 +523,7 @@ func TestAHumanCannotMoveATicketIntoOrOutOfSplit(t *testing.T) {
 	ctx := context.Background()
 	cat := architectureCatalog(t)
 	proj := project.Config{DefaultWorkflow: "feature", Enabled: map[string]int{"feature": 6}}
-	mem := tracker.NewMemory()
+	mem := forge.NewMemory()
 	svc := func() *Service { return New(mem, cat, proj, slog.New(slog.NewTextHandler(io.Discard, nil))) }
 	if err := svc().SyncLabels(ctx); err != nil {
 		t.Fatal(err)
@@ -579,8 +579,8 @@ func TestATicketMigratedAheadGetsItsColumn(t *testing.T) {
 		t.Fatal(err)
 	}
 	v4 := project.Config{DefaultWorkflow: "feature", Enabled: map[string]int{"feature": 4}}
-	svc := New(tracker.NewMemory(), cat, v4, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	mem := svc.t.(*tracker.Memory)
+	svc := New(forge.NewMemory(), cat, v4, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	mem := svc.t.(*forge.Memory)
 	if err := svc.SyncLabels(ctx); err != nil {
 		t.Fatal(err)
 	}

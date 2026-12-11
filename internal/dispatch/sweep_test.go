@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
-	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/tracker"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/version"
 )
 
@@ -50,7 +50,7 @@ func TestSweepFailsRunsThatNeverReported(t *testing.T) {
 func TestSweepFailsRunsOnPullRequests(t *testing.T) {
 	ctx := context.Background()
 	mem, _ := setup(t, &fakeRunner{})
-	pr, err := mem.CreatePullRequest(ctx, tracker.PullRequest{Title: "feat", Head: "ai/1-x", Base: "main"})
+	pr, err := mem.CreatePullRequest(ctx, forge.PullRequest{Title: "feat", Head: "ai/1-x", Base: "main"})
 	if err != nil {
 		t.Fatal(err)
 	}

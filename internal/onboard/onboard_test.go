@@ -7,13 +7,13 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/project"
-	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/tracker"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
 )
 
 type fakeForge struct {
-	*tracker.Memory
+	*forge.Memory
 	info        RepoInfo
 	perms       map[string]string
 	repoSecrets []string
@@ -28,7 +28,7 @@ var _ Forge = (*fakeForge)(nil)
 
 func newFake(org bool) *fakeForge {
 	return &fakeForge{
-		Memory:    tracker.NewMemory(),
+		Memory:    forge.NewMemory(),
 		info:      RepoInfo{FullName: "homelab/cqrs", Owner: "homelab", OwnerIsOrg: org, DefaultBranch: "main", Private: true},
 		perms:     map[string]string{},
 		vars:      map[string]string{},
@@ -42,7 +42,7 @@ func (f *fakeForge) CollaboratorPermission(_ context.Context, u string) (string,
 	if p, ok := f.perms[u]; ok {
 		return p, nil
 	}
-	return tracker.PermissionNone, nil
+	return forge.PermissionNone, nil
 }
 func (f *fakeForge) AddCollaborator(_ context.Context, u, p string) error { f.perms[u] = p; return nil }
 func (f *fakeForge) SecretNames(_ context.Context, org bool) ([]string, error) {
@@ -77,7 +77,7 @@ func (f *fakeForge) FileContent(_ context.Context, _, path string) (string, stri
 	if c, ok := f.files[path]; ok {
 		return c, "sha", nil
 	}
-	return "", "", tracker.ErrNotFound
+	return "", "", forge.ErrNotFound
 }
 func (f *fakeForge) CommitFiles(_ context.Context, _, _, _ string, files map[string]string) (bool, error) {
 	f.commits = append(f.commits, files)

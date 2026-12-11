@@ -11,14 +11,14 @@ import (
 	"testing"
 	"time"
 
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/nextactions"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/project"
-	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/tracker"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
 )
 
 // bodyOf returns the description of an issue.
-func bodyOf(t *testing.T, mem *tracker.Memory, n int64) string {
+func bodyOf(t *testing.T, mem *forge.Memory, n int64) string {
 	t.Helper()
 	is, err := mem.GetIssue(context.Background(), n)
 	if err != nil {
@@ -27,7 +27,7 @@ func bodyOf(t *testing.T, mem *tracker.Memory, n int64) string {
 	return is.Body
 }
 
-func setLabel(t *testing.T, mem *tracker.Memory, n int64, name string) {
+func setLabel(t *testing.T, mem *forge.Memory, n int64, name string) {
 	t.Helper()
 	ctx := context.Background()
 	labels, _ := mem.ListLabels(ctx)
@@ -51,7 +51,7 @@ func syncOnce(t *testing.T, svc *Service, n int64) {
 
 func TestSyncWritesOneBlockAtTheEndOfTheDescription(t *testing.T) {
 	ctx := context.Background()
-	mem := tracker.NewMemory()
+	mem := forge.NewMemory()
 	mem.AddIssue(1, true)
 	if err := mem.EditIssueBody(ctx, 1, "A request.\n\n<!-- ai-harness:original -->\nkept\n<!-- /ai-harness:original -->\n"); err != nil {
 		t.Fatal(err)
@@ -86,7 +86,7 @@ func TestSyncWritesOneBlockAtTheEndOfTheDescription(t *testing.T) {
 
 func TestSyncWritesNothingWhenTheBlockIsCurrent(t *testing.T) {
 	ctx := context.Background()
-	mem := tracker.NewMemory()
+	mem := forge.NewMemory()
 	mem.AddIssue(1, true)
 	writes := &countingWrites{Memory: mem}
 	cat, proj := fixture(t)
@@ -109,7 +109,7 @@ func TestSyncWritesNothingWhenTheBlockIsCurrent(t *testing.T) {
 
 func TestSyncPutsADeletedBlockBack(t *testing.T) {
 	ctx := context.Background()
-	mem := tracker.NewMemory()
+	mem := forge.NewMemory()
 	mem.AddIssue(1, true)
 	svc := newService(t, mem)
 	if err := svc.SyncLabels(ctx); err != nil {
@@ -128,7 +128,7 @@ func TestSyncPutsADeletedBlockBack(t *testing.T) {
 
 func TestSyncLeavesTheDescriptionWithUnbalancedMarkers(t *testing.T) {
 	ctx := context.Background()
-	mem := tracker.NewMemory()
+	mem := forge.NewMemory()
 	mem.AddIssue(1, true)
 	broken := "text\n" + nextactions.Begin + "\nhalf a block"
 	if err := mem.EditIssueBody(ctx, 1, broken); err != nil {
@@ -165,7 +165,7 @@ func TestSyncSkipsTicketsItDoesNotManage(t *testing.T) {
 		"a version not in the catalog": {"workflow/feature@9"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			mem := tracker.NewMemory()
+			mem := forge.NewMemory()
 			mem.AddIssue(1, true, labels...)
 			if err := mem.EditIssueBody(ctx, 1, "untouched"); err != nil {
 				t.Fatal(err)
@@ -180,7 +180,7 @@ func TestSyncSkipsTicketsItDoesNotManage(t *testing.T) {
 
 func TestAWriteFailureDoesNotFailTheSync(t *testing.T) {
 	ctx := context.Background()
-	mem := tracker.NewMemory()
+	mem := forge.NewMemory()
 	mem.AddIssue(1, true)
 	var logs bytes.Buffer
 	cat, proj := fixture(t)
@@ -202,7 +202,7 @@ func TestAWriteFailureDoesNotFailTheSync(t *testing.T) {
 
 func TestTwoSyncsAtOnceLeaveOneBlock(t *testing.T) {
 	ctx := context.Background()
-	mem := tracker.NewMemory()
+	mem := forge.NewMemory()
 	mem.AddIssue(1, true)
 	if err := newService(t, mem).SyncLabels(ctx); err != nil {
 		t.Fatal(err)
@@ -238,7 +238,7 @@ func TestTheBlockListsApproveAndFixOnlyWhenAnAgentPlans(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	mem := tracker.NewMemory()
+	mem := forge.NewMemory()
 	mem.AddIssue(1, true, "workflow/feature@5", "status/refinement")
 	svc := New(mem, cat, project.Config{DefaultWorkflow: "feature", Enabled: map[string]int{"feature": 5}}, slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil)))
 	if err := svc.SyncLabels(ctx); err != nil {
@@ -256,13 +256,13 @@ func TestTheBlockListsApproveAndFixOnlyWhenAnAgentPlans(t *testing.T) {
 }
 
 // failingWrites is a tracker that cannot write a description.
-type failingWrites struct{ *tracker.Memory }
+type failingWrites struct{ *forge.Memory }
 
 func (failingWrites) EditIssueBody(context.Context, int64, string) error { return errors.New("boom") }
 
 // countingWrites counts the description writes.
 type countingWrites struct {
-	*tracker.Memory
+	*forge.Memory
 	n int
 }
 

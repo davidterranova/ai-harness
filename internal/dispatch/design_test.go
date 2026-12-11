@@ -9,8 +9,8 @@ import (
 	"testing"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/project"
-	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/tracker"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
 )
 
@@ -84,7 +84,7 @@ func designReply(summary, design string) agent.Result {
 
 // designSetup is ticket #5 on feature@6, in the given state (a status label), whose body is the
 // refined ticket with the author's request. The architect and the refiner are defined.
-func designSetup(t *testing.T, runner agent.Runner, status string) (*tracker.Memory, *Service) {
+func designSetup(t *testing.T, runner agent.Runner, status string) (*forge.Memory, *Service) {
 	t.Helper()
 	mem, svc := setup(t, runner)
 	cfg, err := agent.Load(fsys(map[string]string{
@@ -104,7 +104,7 @@ func designSetup(t *testing.T, runner agent.Runner, status string) (*tracker.Mem
 		}}
 	ctx := context.Background()
 	for _, name := range []string{"status/refinement", "status/architecture", "status/todo", "status/split", "status/done", "workflow/feature@6"} {
-		if _, err := mem.CreateLabel(ctx, tracker.Label{Name: name, Exclusive: true}); err != nil {
+		if _, err := mem.CreateLabel(ctx, forge.Label{Name: name, Exclusive: true}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -116,7 +116,7 @@ func designSetup(t *testing.T, runner agent.Runner, status string) (*tracker.Mem
 }
 
 // withDesignBlock is the body of #5 with a design in it, in front of the original request.
-func withDesignBlock(t *testing.T, mem *tracker.Memory, rf refinement, design string) string {
+func withDesignBlock(t *testing.T, mem *forge.Memory, rf refinement, design string) string {
 	t.Helper()
 	b := insertDesign(refinedBody(rf, originalRequest), renderDesign(design))
 	if err := mem.EditIssueBody(context.Background(), 5, b); err != nil {
@@ -208,7 +208,7 @@ func TestArchitectNextRoundStartsFromTheDesignAndTheChoice(t *testing.T) {
 }
 
 // command2 handles the pending commands of ticket n: the command is already posted.
-func command2(t *testing.T, mem *tracker.Memory, svc *Service, n int64) string {
+func command2(t *testing.T, mem *forge.Memory, svc *Service, n int64) string {
 	t.Helper()
 	if _, err := svc.HandleIssue(context.Background(), n); err != nil {
 		t.Fatal(err)

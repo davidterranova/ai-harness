@@ -12,8 +12,8 @@ import (
 	"strconv"
 	"strings"
 
-	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/tracker"
-	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/tracker/gitea"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge/gitea"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
 )
 
@@ -61,7 +61,7 @@ func runWorkflows(ctx context.Context, args []string, stdout, stderr io.Writer, 
 }
 
 type lister interface {
-	ListIssues(ctx context.Context, f tracker.ListFilter) ([]tracker.Issue, error)
+	ListIssues(ctx context.Context, f forge.ListFilter) ([]forge.Issue, error)
 }
 
 // collectPins reads the pinned workflow label of every open ticket. A repository that cannot be
@@ -78,7 +78,7 @@ func collectPins(ctx context.Context, repos []string, open func(string) (lister,
 		if err != nil {
 			return nil, nil, err
 		}
-		issues, err := c.ListIssues(ctx, tracker.ListFilter{Open: true})
+		issues, err := c.ListIssues(ctx, forge.ListFilter{Open: true})
 		if err != nil {
 			unread[repo] = err
 			continue

@@ -9,7 +9,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/tracker"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 )
 
 func TestAddBlockedBy(t *testing.T) {
@@ -73,7 +73,7 @@ func TestClosingABlockedIssueIsErrBlocked(t *testing.T) {
 	defer srv.Close()
 	c, _ := New(srv.URL, "secret", "o/r")
 
-	if err := c.CloseIssue(context.Background(), 5); !errors.Is(err, tracker.ErrBlocked) {
-		t.Fatalf("got %v, want tracker.ErrBlocked", err)
+	if err := c.CloseIssue(context.Background(), 5); !errors.Is(err, forge.ErrBlocked) {
+		t.Fatalf("got %v, want forge.ErrBlocked", err)
 	}
 }

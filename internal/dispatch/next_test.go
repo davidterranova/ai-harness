@@ -8,8 +8,8 @@ import (
 	"time"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/nextactions"
-	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/tracker"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
 )
 
@@ -17,7 +17,7 @@ import (
 var nextLine = regexp.MustCompile(`(?m)^Next:`)
 
 // nextSetup is refineSetup with the assistant too, so `/ai ask` works.
-func nextSetup(t *testing.T, runner agent.Runner) (*tracker.Memory, *Service) {
+func nextSetup(t *testing.T, runner agent.Runner) (*forge.Memory, *Service) {
 	t.Helper()
 	mem, svc := refineSetup(t, runner, &fakeWork{})
 	cfg, err := agent.Load(fsys(map[string]string{
@@ -41,7 +41,7 @@ func migrationCatalog(t *testing.T) workflow.Catalog {
 	return cat
 }
 
-func refined(t *testing.T, mem *tracker.Memory) {
+func refined(t *testing.T, mem *forge.Memory) {
 	t.Helper()
 	if err := mem.EditIssueBody(context.Background(), 5, refinedBody(refinement{Ticket: ticket("v1")}, originalRequest)); err != nil {
 		t.Fatal(err)
@@ -70,7 +70,7 @@ func noBlock(t *testing.T, comment string) {
 	}
 }
 
-func descriptionBlock(t *testing.T, mem *tracker.Memory, n int64) string {
+func descriptionBlock(t *testing.T, mem *forge.Memory, n int64) string {
 	t.Helper()
 	raw := rawBody(t, mem, n)
 	if strings.Count(raw, nextactions.Begin) != 1 || !strings.HasSuffix(raw, nextactions.End+"\n") {
@@ -240,7 +240,7 @@ func TestRetryFixAndMigrateAppendTheBlock(t *testing.T) {
 		svc.States.Catalog = migrationCatalog(t)
 		svc.States.Project.Enabled = map[string]int{"feature": 2, "bug": 1}
 		for _, name := range []string{"workflow/bug@1", "status/triage"} {
-			if _, err := mem.CreateLabel(ctx, tracker.Label{Name: name, Exclusive: true}); err != nil {
+			if _, err := mem.CreateLabel(ctx, forge.Label{Name: name, Exclusive: true}); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -287,7 +287,7 @@ func TestRepliesThatChangeNothingHaveNoBlock(t *testing.T) {
 func TestAReplyOnAPullRequestNamesTheTicket(t *testing.T) {
 	ctx := context.Background()
 	mem, svc := workSetup(t, &scriptRunner{}, &fakeWork{}, nil)
-	pr, err := mem.CreatePullRequest(ctx, tracker.PullRequest{Title: "feat", Head: "ai/4-x", Base: "main"})
+	pr, err := mem.CreatePullRequest(ctx, forge.PullRequest{Title: "feat", Head: "ai/4-x", Base: "main"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -326,9 +326,9 @@ func TestTheSweepAddsTheBlockToTheFailure(t *testing.T) {
 func TestAgentTasksNeverHoldTheBlock(t *testing.T) {
 	blk := nextactions.Build(nextactions.Ticket{})
 	body := "Do the thing.\n\n" + blk + "\n"
-	is := tracker.Issue{Number: 4, Title: "t", Body: body}
-	comments := []tracker.Comment{{ID: 1, Author: "ai-bot", Body: "✅ done\n\n" + blk}}
-	pr := tracker.PullRequest{Number: 9, Head: "ai/4-t", Base: "main"}
+	is := forge.Issue{Number: 4, Title: "t", Body: body}
+	comments := []forge.Comment{{ID: 1, Author: "ai-bot", Body: "✅ done\n\n" + blk}}
+	pr := forge.PullRequest{Number: 9, Head: "ai/4-t", Base: "main"}
 	tasks := map[string]string{
 		"implementer": WorkTask("o/r", is, comments, "ai/4-t", false, nil),
 		"reproducer":  ReproduceTask("o/r", is, comments, "ai/4-t", false, nil),

@@ -7,8 +7,8 @@ import (
 	"strings"
 	"time"
 
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/nextactions"
-	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/tracker"
 )
 
 var (
@@ -25,8 +25,8 @@ const claimPrefix = "⏳"
 // last placeholder says what happened. Open pull requests follow the same rule. It returns how many it swept.
 // A non-nil next adds the "Next possible actions" block to the failure comment and brings the
 // description block up to date.
-func SweepStale(ctx context.Context, t tracker.Tracker, bot string, now time.Time, maxAge time.Duration, next *NextActions) (int, error) {
-	issues, err := t.ListIssues(ctx, tracker.ListFilter{Open: true})
+func SweepStale(ctx context.Context, t forge.Tracker, bot string, now time.Time, maxAge time.Duration, next *NextActions) (int, error) {
+	issues, err := t.ListIssues(ctx, forge.ListFilter{Open: true})
 	if err != nil {
 		return 0, fmt.Errorf("list open issues: %w", err)
 	}
@@ -83,7 +83,7 @@ func SweepStale(ctx context.Context, t tracker.Tracker, bot string, now time.Tim
 
 // failedBlock is the block for an issue the sweep is about to mark ai/failed: its labels as they will
 // be, since the comment is rewritten before the label is set. It is empty without a builder.
-func failedBlock(next *NextActions, is tracker.Issue) string {
+func failedBlock(next *NextActions, is forge.Issue) string {
 	if next == nil {
 		return ""
 	}
@@ -100,7 +100,7 @@ func failedBlock(next *NextActions, is tracker.Issue) string {
 
 // failClaim rewrites the issue's last placeholder, keeping its hidden markers so the run or the
 // command still counts as handled. A non-empty block is added to the comment.
-func failClaim(ctx context.Context, t tracker.Tracker, bot string, number int64, since time.Time, block string) error {
+func failClaim(ctx context.Context, t forge.Tracker, bot string, number int64, since time.Time, block string) error {
 	comments, err := t.ListComments(ctx, number)
 	if err != nil {
 		return fmt.Errorf("list comments of #%d: %w", number, err)
@@ -125,7 +125,7 @@ func failClaim(ctx context.Context, t tracker.Tracker, bot string, number int64,
 	return nil // no placeholder: the label alone was left behind
 }
 
-func labelID(ctx context.Context, t tracker.Tracker, name string) (int64, error) {
+func labelID(ctx context.Context, t forge.Tracker, name string) (int64, error) {
 	labels, err := t.ListLabels(ctx)
 	if err != nil {
 		return 0, err
@@ -135,5 +135,5 @@ func labelID(ctx context.Context, t tracker.Tracker, name string) (int64, error)
 			return l.ID, nil
 		}
 	}
-	return 0, fmt.Errorf("label %s: %w", name, tracker.ErrNotFound)
+	return 0, fmt.Errorf("label %s: %w", name, forge.ErrNotFound)
 }

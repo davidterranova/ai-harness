@@ -5,7 +5,7 @@ import (
 	"sort"
 	"strings"
 
-	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/tracker"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
 )
 
@@ -45,11 +45,11 @@ func isPerson(actor, bot string) bool {
 }
 
 // Analyse reads the label events of a ticket (any order). bot is the login of the harness account.
-func Analyse(events []tracker.LabelEvent, bot string) History {
-	sorted := append([]tracker.LabelEvent(nil), events...)
+func Analyse(events []forge.LabelEvent, bot string) History {
+	sorted := append([]forge.LabelEvent(nil), events...)
 	sort.SliceStable(sorted, func(i, j int) bool { return sorted[i].ID < sorted[j].ID })
 	var h History
-	var latestStatus, latestPaused *tracker.LabelEvent
+	var latestStatus, latestPaused *forge.LabelEvent
 	for i := range sorted {
 		e := &sorted[i]
 		switch {
@@ -76,7 +76,7 @@ func Analyse(events []tracker.LabelEvent, bot string) History {
 
 // restoreStatus returns the state to put back when a person changed the status and the ticket's
 // labels are not that state's yet. It is the last accepted state of this workflow, or the first.
-func restoreStatus(is tracker.Issue, w workflow.Workflow, h *History) (workflow.State, bool) {
+func restoreStatus(is forge.Issue, w workflow.Workflow, h *History) (workflow.State, bool) {
 	if h == nil || !h.StatusChanged || !is.Open {
 		return workflow.State{}, false
 	}
@@ -114,7 +114,7 @@ func statusRevertNote(w workflow.Workflow, back workflow.State, h *History) stri
 }
 
 // restorePaused adds or removes `ai/paused` on the decision when a person changed it.
-func restorePaused(is tracker.Issue, h *History, d *Decision) {
+func restorePaused(is forge.Issue, h *History, d *Decision) {
 	if h == nil || !h.PausedChanged || !is.Open || is.HasLabel(PausedLabel) == h.PausedBefore {
 		return
 	}

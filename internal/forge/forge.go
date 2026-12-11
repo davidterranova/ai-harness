@@ -1,6 +1,6 @@
 // Package tracker is the port to the issue tracker: issues, labels, comments and project boards.
 // The harness logic depends on the Tracker interface only; internal/tracker/gitea implements it.
-package tracker
+package forge
 
 import (
 	"context"

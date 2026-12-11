@@ -6,8 +6,8 @@ import (
 	"io"
 	"log/slog"
 
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/nextactions"
-	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/tracker"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
 )
 
@@ -30,7 +30,7 @@ func (n NextActions) log() *slog.Logger {
 
 // stateOf is the workflow and the state a ticket is in, from its labels: the first pinned workflow
 // label that is in the catalog, and a status label of that workflow.
-func stateOf(cat workflow.Catalog, is tracker.Issue) (workflow.Workflow, workflow.State, bool) {
+func stateOf(cat workflow.Catalog, is forge.Issue) (workflow.Workflow, workflow.State, bool) {
 	for _, l := range is.Labels {
 		name, version, ok := workflow.ParseLabel(l)
 		if !ok || version == 0 {
@@ -52,7 +52,7 @@ func stateOf(cat workflow.Catalog, is tracker.Issue) (workflow.Workflow, workflo
 // Block is the block for a ticket as it is in the issue. name is the ticket's number when a reply on
 // a pull request has to name it, else 0. closed says the ticket is about to be closed. It returns
 // false when the issue is not a ticket of a workflow in the catalog.
-func (n NextActions) Block(is tracker.Issue, name int64, closed bool) (string, bool) {
+func (n NextActions) Block(is forge.Issue, name int64, closed bool) (string, bool) {
 	if is.IsPull {
 		return "", false
 	}
@@ -67,9 +67,9 @@ func (n NextActions) Block(is tracker.Issue, name int64, closed bool) (string, b
 
 // Sync brings the block of a ticket's description up to date. A problem is logged and never fails
 // the caller: a later sync or the reconcile tries again.
-func (n NextActions) Sync(ctx context.Context, t tracker.Tracker, number int64) {
+func (n NextActions) Sync(ctx context.Context, t forge.Tracker, number int64) {
 	var state string
-	wrote, err := nextactions.Update(ctx, t, number, func(is tracker.Issue) (string, bool) {
+	wrote, err := nextactions.Update(ctx, t, number, func(is forge.Issue) (string, bool) {
 		if _, st, ok := stateOf(n.Catalog, is); ok {
 			state = st.ID
 		}

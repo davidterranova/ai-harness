@@ -8,9 +8,9 @@ import (
 	"testing"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/gitops"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/project"
-	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/tracker"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
 )
 
@@ -41,7 +41,7 @@ func bugV1(t *testing.T) workflow.Catalog {
 }
 
 // bugSetup is ticket #9 on bug@1, in Reproduce; the checks fail for the command `fails`.
-func bugSetup(t *testing.T, runner agent.Runner, work *fakeWork) (*tracker.Memory, *Service, *[]string) {
+func bugSetup(t *testing.T, runner agent.Runner, work *fakeWork) (*forge.Memory, *Service, *[]string) {
 	t.Helper()
 	var ran []string
 	checks := func(_ context.Context, _ string, c string) (string, error) {
@@ -63,7 +63,7 @@ func bugSetup(t *testing.T, runner agent.Runner, work *fakeWork) (*tracker.Memor
 	svc.States = &StateRunner{Catalog: bugV1(t), Project: project.Config{Checks: []string{"go test ./..."}}, Work: work, Checks: checks}
 	ctx := context.Background()
 	for _, name := range []string{"status/triage", "status/reproduce", "status/confirm", "workflow/bug@1"} {
-		if _, err := mem.CreateLabel(ctx, tracker.Label{Name: name, Exclusive: true}); err != nil {
+		if _, err := mem.CreateLabel(ctx, forge.Label{Name: name, Exclusive: true}); err != nil {
 			t.Fatal(err)
 		}
 	}

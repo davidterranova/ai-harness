@@ -8,8 +8,8 @@ import (
 	"regexp"
 	"strings"
 
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/nextactions"
-	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/tracker"
 )
 
 // MaxSubtickets bounds the sub-tickets one refinement may propose: a split is for a ticket too big
@@ -358,7 +358,7 @@ func (r *stateRun) deliverRefinement(ctx context.Context, rf refinement, origina
 // RefineTask is the prompt of a refinement round: the original request, the current refined
 // version if there is one, the discussion (feedback such as `/ai fix` comes through it) and the
 // answer to the agent's last question.
-func RefineTask(repo string, is tracker.Issue, comments []tracker.Comment, base, refined, original string, answer *tracker.Comment) string {
+func RefineTask(repo string, is forge.Issue, comments []forge.Comment, base, refined, original string, answer *forge.Comment) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Refine issue #%d of the repository %s. The repository is checked out in the current directory, on its default branch `%s`, for reading only.\n\n", is.Number, repo, base)
 	fmt.Fprintf(&b, "## Issue #%d: %s\n\n### Original request\n\n%s\n", is.Number, is.Title, orNone(truncate(original, 8000)))

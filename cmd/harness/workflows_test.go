@@ -9,26 +9,26 @@ import (
 	"strings"
 	"testing"
 
-	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/tracker"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 )
 
 type fakeLister struct {
-	issues []tracker.Issue
+	issues []forge.Issue
 	err    error
 }
 
-func (f fakeLister) ListIssues(context.Context, tracker.ListFilter) ([]tracker.Issue, error) {
+func (f fakeLister) ListIssues(context.Context, forge.ListFilter) ([]forge.Issue, error) {
 	return f.issues, f.err
 }
 
 func TestWorkflowVersionsInUseCannotBeRemoved(t *testing.T) {
 	ctx := context.Background()
 	repos := map[string]fakeLister{
-		"homelab/ai-harness": {issues: []tracker.Issue{
+		"homelab/ai-harness": {issues: []forge.Issue{
 			{Number: 11, Labels: []string{"workflow/feature@3", "status/in-progress"}},
 			{Number: 29, Labels: []string{"harness/ignore"}},
 		}},
-		"homelab/cqrs": {issues: []tracker.Issue{{Number: 12, Labels: []string{"workflow/bug@1", "status/triage"}}}},
+		"homelab/cqrs": {issues: []forge.Issue{{Number: 12, Labels: []string{"workflow/bug@1", "status/triage"}}}},
 	}
 	open := func(r string) (lister, error) { return repos[r], nil }
 	pins, unread, err := collectPins(ctx, []string{"homelab/ai-harness", "homelab/cqrs", "homelab/cqrs"}, open)

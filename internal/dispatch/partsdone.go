@@ -11,7 +11,7 @@ import (
 	"strconv"
 	"strings"
 
-	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/tracker"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
 )
 
@@ -42,7 +42,7 @@ func parentOf(body string) (int64, bool) {
 // PartsDone closes a split ticket when its last part is closed. Every method is safe to run again
 // and again: a ticket gets one comment and one close.
 type PartsDone struct {
-	T       tracker.Tracker
+	T       forge.Tracker
 	Catalog workflow.Catalog
 	// Next, when set, brings the description block of a closed ticket up to date.
 	Next *NextActions
@@ -74,7 +74,7 @@ func (p PartsDone) AfterClose(ctx context.Context, number int64) error {
 		return nil
 	}
 	pis, err := p.T.GetIssue(ctx, parent)
-	if errors.Is(err, tracker.ErrNotFound) {
+	if errors.Is(err, forge.ErrNotFound) {
 		return nil
 	}
 	if err != nil {
@@ -87,7 +87,7 @@ func (p PartsDone) AfterClose(ctx context.Context, number int64) error {
 // next reconcile. A ticket that fails is logged and the others are still checked; the errors are
 // returned together.
 func (p PartsDone) CheckOpen(ctx context.Context) error {
-	open, err := p.T.ListIssues(ctx, tracker.ListFilter{Open: true})
+	open, err := p.T.ListIssues(ctx, forge.ListFilter{Open: true})
 	if err != nil {
 		return fmt.Errorf("list open issues: %w", err)
 	}
@@ -103,7 +103,7 @@ func (p PartsDone) CheckOpen(ctx context.Context) error {
 // splitTicket is the workflow and the state of a ticket that waits for its parts: open, in the split
 // state of its workflow, or (after a run that stopped half way) already moved to the closed state
 // and still open. Anything else is not for this check.
-func (p PartsDone) splitTicket(is tracker.Issue) (workflow.Workflow, workflow.State, bool) {
+func (p PartsDone) splitTicket(is forge.Issue) (workflow.Workflow, workflow.State, bool) {
 	if !is.Open || is.IsPull || is.HasLabel(labelIgnore) {
 		return workflow.Workflow{}, workflow.State{}, false
 	}
@@ -119,7 +119,7 @@ func (p PartsDone) splitTicket(is tracker.Issue) (workflow.Workflow, workflow.St
 
 // check closes a ticket whose parts are all closed: it comments, moves it to the closed state and
 // closes it, in that order, each step only when it is not done yet.
-func (p PartsDone) check(ctx context.Context, is tracker.Issue) error {
+func (p PartsDone) check(ctx context.Context, is forge.Issue) error {
 	w, st, ok := p.splitTicket(is)
 	if !ok {
 		return nil
@@ -143,7 +143,7 @@ func (p PartsDone) check(ctx context.Context, is tracker.Issue) error {
 	return nil
 }
 
-func (p PartsDone) finish(ctx context.Context, is tracker.Issue, w workflow.Workflow, st workflow.State, parts []tracker.Issue) error {
+func (p PartsDone) finish(ctx context.Context, is forge.Issue, w workflow.Workflow, st workflow.State, parts []forge.Issue) error {
 	n := is.Number
 	open, err := p.openBlockers(ctx, n)
 	if err != nil {
@@ -162,7 +162,7 @@ func (p PartsDone) finish(ctx context.Context, is tracker.Issue, w workflow.Work
 			return fmt.Errorf("move #%d to %s: %w", n, done.Column, err)
 		}
 	}
-	if err := p.T.CloseIssue(ctx, n); errors.Is(err, tracker.ErrBlocked) {
+	if err := p.T.CloseIssue(ctx, n); errors.Is(err, forge.ErrBlocked) {
 		p.log().Warn("split ticket not closed: the tracker refused", "issue", n, "error", err)
 		return nil
 	} else if err != nil {
@@ -175,7 +175,7 @@ func (p PartsDone) finish(ctx context.Context, is tracker.Issue, w workflow.Work
 	// A closed ticket may be a part of another one.
 	if parent, ok := parentOf(is.Body); ok {
 		pis, err := p.T.GetIssue(ctx, parent)
-		if errors.Is(err, tracker.ErrNotFound) {
+		if errors.Is(err, forge.ErrNotFound) {
 			return nil
 		}
 		if err != nil {
@@ -195,7 +195,7 @@ func (p PartsDone) openBlockers(ctx context.Context, number int64) ([]int64, err
 	var open []int64
 	for _, b := range blockers {
 		bi, err := p.T.GetIssue(ctx, b)
-		if errors.Is(err, tracker.ErrNotFound) {
+		if errors.Is(err, forge.ErrNotFound) {
 			continue
 		}
 		if err != nil {
@@ -251,7 +251,7 @@ func blockedComment(number int64, open []int64) string {
 
 // report is the comment that says how each part ended: its merged pull requests, the parts it was
 // split into, or that it was closed without a merged pull request.
-func (p PartsDone) report(ctx context.Context, parts []tracker.Issue) (string, error) {
+func (p PartsDone) report(ctx context.Context, parts []forge.Issue) (string, error) {
 	merged, err := p.T.ListMergedPullRequests(ctx)
 	if err != nil {
 		return "", fmt.Errorf("list merged pull requests: %w", err)
@@ -275,7 +275,7 @@ func (p PartsDone) report(ctx context.Context, parts []tracker.Issue) (string, e
 }
 
 // outcome says how a closed part ended.
-func outcome(children []tracker.Issue, pulls []int64) string {
+func outcome(children []forge.Issue, pulls []int64) string {
 	switch {
 	case len(children) > 0:
 		refs := make([]string, len(children))

@@ -6,7 +6,7 @@ import (
 	"testing"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
-	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/tracker"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
 )
 
@@ -23,7 +23,7 @@ func (h *hookRunner) Run(ctx context.Context, req agent.Request) (agent.Result, 
 	return h.scriptRunner.Run(ctx, req)
 }
 
-func addLabel(t *testing.T, mem *tracker.Memory, n int64, name string) {
+func addLabel(t *testing.T, mem *forge.Memory, n int64, name string) {
 	t.Helper()
 	labels, _ := mem.ListLabels(context.Background())
 	for _, l := range labels {
@@ -202,7 +202,7 @@ func TestMigrateKeepsTheStatusOrRefuses(t *testing.T) {
 	svc.States.Catalog = cat
 	svc.States.Project.Enabled = map[string]int{"feature": 2, "bug": 1}
 	for _, name := range []string{"workflow/bug@1", "status/triage"} {
-		if _, err := mem.CreateLabel(ctx, tracker.Label{Name: name, Exclusive: true}); err != nil {
+		if _, err := mem.CreateLabel(ctx, forge.Label{Name: name, Exclusive: true}); err != nil {
 			t.Fatal(err)
 		}
 	}

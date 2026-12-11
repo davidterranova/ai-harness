@@ -9,8 +9,8 @@ import (
 	"net/url"
 	"strings"
 
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/onboard"
-	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/tracker"
 )
 
 // The administration side of the client, used by onboarding with the operator's token.
@@ -114,7 +114,7 @@ func (c *Client) ProtectBranch(ctx context.Context, branch string, users []strin
 	return c.do(ctx, http.MethodPost, c.repoPath("/branch_protections"), body, nil)
 }
 
-// FileContent returns a file's content and blob sha on a branch, or tracker.ErrNotFound.
+// FileContent returns a file's content and blob sha on a branch, or forge.ErrNotFound.
 func (c *Client) FileContent(ctx context.Context, branch, path string) (string, string, error) {
 	var f struct {
 		Content string `json:"content"`
@@ -148,7 +148,7 @@ func (c *Client) CommitFiles(ctx context.Context, base, branch, message string, 
 	for _, path := range sortedKeys(files) {
 		current, sha, err := c.FileContent(ctx, base, path)
 		switch {
-		case errors.Is(err, tracker.ErrNotFound):
+		case errors.Is(err, forge.ErrNotFound):
 			ops = append(ops, op{Operation: "create", Path: path, Content: base64.StdEncoding.EncodeToString([]byte(files[path]))})
 		case err != nil:
 			return false, err

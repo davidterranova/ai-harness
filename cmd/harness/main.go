@@ -34,10 +34,10 @@ import (
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/boardsync"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/dispatch"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge/gitea"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/gitops"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/project"
-	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/tracker"
-	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/tracker/gitea"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
 )
 
@@ -258,7 +258,7 @@ func runDispatch(ctx context.Context, opt options, issue int64, stdout io.Writer
 	// Commands answer where they were written; state agents work on the ticket, which for a pull
 	// request is the ticket it implements.
 	ticket, err := d.Ticket(ctx, issue)
-	if errors.Is(err, tracker.ErrNotFound) {
+	if errors.Is(err, forge.ErrNotFound) {
 		_, err = fmt.Fprintf(stdout, "#%d: answered %d command(s); not linked to a ticket\n", issue, n)
 		return err
 	}

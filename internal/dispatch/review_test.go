@@ -7,8 +7,8 @@ import (
 	"testing"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/project"
-	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/tracker"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
 )
 
@@ -36,7 +36,7 @@ func featureV3(t *testing.T) workflow.Catalog {
 }
 
 // reviewSetup is ticket #4 on feature@3, starting in In Progress, with an implementer and a reviewer.
-func reviewSetup(t *testing.T, runner agent.Runner) (*tracker.Memory, *Service, *fakeWork) {
+func reviewSetup(t *testing.T, runner agent.Runner) (*forge.Memory, *Service, *fakeWork) {
 	t.Helper()
 	work := &fakeWork{changed: [][]string{{"Makefile"}}}
 	mem, svc := workSetup(t, runner, work, nil)
@@ -50,14 +50,14 @@ func reviewSetup(t *testing.T, runner agent.Runner) (*tracker.Memory, *Service, 
 	svc.Agents = cfg
 	svc.States = &StateRunner{Catalog: featureV3(t), Project: project.Config{}, Work: work, Checks: svc.States.Checks}
 	ctx := context.Background()
-	if _, err := mem.CreateLabel(ctx, tracker.Label{Name: "workflow/feature@3", Exclusive: true}); err != nil {
+	if _, err := mem.CreateLabel(ctx, forge.Label{Name: "workflow/feature@3", Exclusive: true}); err != nil {
 		t.Fatal(err)
 	}
 	mem.AddIssue(4, true, "workflow/feature@3", "status/in-progress")
 	return mem, svc, work
 }
 
-func status(mem *tracker.Memory, n int64) string {
+func status(mem *forge.Memory, n int64) string {
 	is, _ := mem.GetIssue(context.Background(), n)
 	for _, l := range is.Labels {
 		if strings.HasPrefix(l, "status/") {
@@ -87,7 +87,7 @@ func TestReviewSendsBackThenApproves(t *testing.T) {
 	}
 	reviews, _ := mem.ListReviews(ctx, pr.Number)
 	// Gitea refuses "request changes" on one's own pull request, and the bot opened this one.
-	if len(reviews) != 1 || reviews[0].State != tracker.ReviewComment || !strings.Contains(reviews[0].Body, "changes requested") ||
+	if len(reviews) != 1 || reviews[0].State != forge.ReviewComment || !strings.Contains(reviews[0].Body, "changes requested") ||
 		!strings.Contains(reviews[0].Body, "ignores BASE") || !strings.Contains(reviews[0].Body, "round 1 of 3") {
 		t.Fatalf("reviews = %+v", reviews)
 	}
@@ -116,7 +116,7 @@ func TestReviewSendsBackThenApproves(t *testing.T) {
 		t.Fatalf("second review: %t %v", ran, err)
 	}
 	reviews, _ = mem.ListReviews(ctx, pr.Number)
-	if last := reviews[len(reviews)-1]; last.State != tracker.ReviewComment || !strings.Contains(last.Body, "no blocking issue") {
+	if last := reviews[len(reviews)-1]; last.State != forge.ReviewComment || !strings.Contains(last.Body, "no blocking issue") {
 		t.Fatalf("approval review = %+v", last)
 	}
 	is, _ := mem.GetIssue(ctx, 4)
@@ -165,7 +165,7 @@ func TestReviewOfAHumansPullRequestRequestsChanges(t *testing.T) {
 		t.Fatalf("reviewer: %t %v", ran, err)
 	}
 	reviews, _ := mem.ListReviews(ctx, mem.Pulls[0].Number)
-	if len(reviews) != 1 || reviews[0].State != tracker.ReviewRequestChanges || status(mem, 4) != "status/in-progress" {
+	if len(reviews) != 1 || reviews[0].State != forge.ReviewRequestChanges || status(mem, 4) != "status/in-progress" {
 		t.Fatalf("reviews %+v, status %s", reviews, status(mem, 4))
 	}
 }
@@ -209,12 +209,12 @@ func TestHumanReviewRequestingChangesSendsTheTicketBack(t *testing.T) {
 	if moved, err := svc.Rework(ctx, 4); err != nil || moved {
 		t.Fatalf("no human review yet: %t %v", moved, err)
 	}
-	mem.AddReview(pr.Number, "visitor", tracker.ReviewRequestChanges, "nope") // not allowed
-	mem.AddReview(pr.Number, "ai-bot", tracker.ReviewRequestChanges, "bot")   // the harness itself
+	mem.AddReview(pr.Number, "visitor", forge.ReviewRequestChanges, "nope") // not allowed
+	mem.AddReview(pr.Number, "ai-bot", forge.ReviewRequestChanges, "bot")   // the harness itself
 	if moved, _ := svc.Rework(ctx, 4); moved {
 		t.Fatal("only allowed humans can send a ticket back")
 	}
-	mem.AddReview(pr.Number, "dev", tracker.ReviewRequestChanges, "Rename the target to lint-all.")
+	mem.AddReview(pr.Number, "dev", forge.ReviewRequestChanges, "Rename the target to lint-all.")
 	if moved, err := svc.Rework(ctx, 4); err != nil || !moved || status(mem, 4) != "status/in-progress" {
 		t.Fatalf("Rework = %t, %v, status %s", moved, err, status(mem, 4))
 	}
@@ -308,7 +308,7 @@ func TestReviewWithoutAPullRequestIsNotAFailure(t *testing.T) {
 	}
 
 	// The pull request appears; nothing starts by itself, `/ai retry` does.
-	if _, err := mem.CreatePullRequest(ctx, tracker.PullRequest{Title: "x", Head: "ai/4-x", Base: "main", Body: "Closes #4"}); err != nil {
+	if _, err := mem.CreatePullRequest(ctx, forge.PullRequest{Title: "x", Head: "ai/4-x", Base: "main", Body: "Closes #4"}); err != nil {
 		t.Fatal(err)
 	}
 	if ran, _ := svc.RunState(ctx, 4); ran {
@@ -328,15 +328,15 @@ func TestReviewWithoutAPullRequestIsNotAFailure(t *testing.T) {
 
 func TestLinkedIssue(t *testing.T) {
 	for _, tc := range []struct {
-		pr   tracker.PullRequest
+		pr   forge.PullRequest
 		want int64
 		ok   bool
 	}{
-		{tracker.PullRequest{Head: "ai/4-create-a-makefile"}, 4, true},
-		{tracker.PullRequest{Head: "ai/12"}, 12, true},
-		{tracker.PullRequest{Head: "feat/x", Body: "Some text.\n\nCloses #7"}, 7, true},
-		{tracker.PullRequest{Head: "feat/x", Body: "fixes #8"}, 8, true},
-		{tracker.PullRequest{Head: "ai/x-4", Body: "no link"}, 0, false},
+		{forge.PullRequest{Head: "ai/4-create-a-makefile"}, 4, true},
+		{forge.PullRequest{Head: "ai/12"}, 12, true},
+		{forge.PullRequest{Head: "feat/x", Body: "Some text.\n\nCloses #7"}, 7, true},
+		{forge.PullRequest{Head: "feat/x", Body: "fixes #8"}, 8, true},
+		{forge.PullRequest{Head: "ai/x-4", Body: "no link"}, 0, false},
 	} {
 		got, ok := LinkedIssue(tc.pr)
 		if got != tc.want || ok != tc.ok {

@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/project"
-	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/tracker"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
 )
 
@@ -39,7 +39,7 @@ func revertCatalog(t *testing.T) (workflow.Catalog, project.Config) {
 // revertEnv is a repository where the harness account is "ai-bot" and people are anyone else.
 type revertEnv struct {
 	t    *testing.T
-	mem  *tracker.Memory
+	mem  *forge.Memory
 	logs *bytes.Buffer
 	cat  workflow.Catalog
 	proj project.Config
@@ -48,7 +48,7 @@ type revertEnv struct {
 func newRevertEnv(t *testing.T) *revertEnv {
 	t.Helper()
 	cat, proj := revertCatalog(t)
-	e := &revertEnv{t: t, mem: tracker.NewMemory(), logs: &bytes.Buffer{}, cat: cat, proj: proj}
+	e := &revertEnv{t: t, mem: forge.NewMemory(), logs: &bytes.Buffer{}, cat: cat, proj: proj}
 	if err := e.svc().SyncLabels(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -105,7 +105,7 @@ func (e *revertEnv) remove(n int64, who, label string) {
 	e.t.Fatalf("no label %s", label)
 }
 
-func (e *revertEnv) labels(n int64) tracker.Issue {
+func (e *revertEnv) labels(n int64) forge.Issue {
 	e.t.Helper()
 	is, err := e.mem.GetIssue(context.Background(), n)
 	if err != nil {

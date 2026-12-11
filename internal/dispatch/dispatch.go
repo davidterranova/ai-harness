@@ -16,8 +16,8 @@ import (
 	"unicode/utf8"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/nextactions"
-	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/tracker"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
 )
 
@@ -59,7 +59,7 @@ func Marker(commentID int64) string {
 
 // Service answers commands on one repository.
 type Service struct {
-	T      tracker.Tracker
+	T      forge.Tracker
 	Agents agent.Config
 	Runner agent.Runner
 	// Bot is the login of the harness account; its comments are replies, never commands.
@@ -93,18 +93,18 @@ func (s *Service) mayCommand(ctx context.Context, user string) (bool, error) {
 		}
 	}
 	p, err := s.T.Permission(ctx, user)
-	if errors.Is(err, tracker.ErrForbidden) {
+	if errors.Is(err, forge.ErrForbidden) {
 		s.Log.Info("cannot look up the permission; add the user to HARNESS_ALLOWED_USERS to let them command agents", "user", user)
 		return false, nil
 	}
 	if err != nil {
 		return false, fmt.Errorf("permission of %s: %w", user, err)
 	}
-	return tracker.CanWrite(p), nil
+	return forge.CanWrite(p), nil
 }
 
 // Pending returns the commands on an issue that have no reply yet, oldest first.
-func Pending(comments []tracker.Comment, bot string) []Command {
+func Pending(comments []forge.Comment, bot string) []Command {
 	answered := map[int64]bool{}
 	for _, c := range comments {
 		if c.Author != bot {
@@ -256,14 +256,14 @@ func (s *Service) ask(ctx context.Context, number int64, cmd Command) error {
 // command pending; after posting, a run re-reads the thread and keeps going only if its claim is
 // the oldest one for that command. Otherwise it deletes its claim and leaves the command to the
 // other run.
-func (s *Service) claim(ctx context.Context, number int64, cmd Command, agentName string) (tracker.Comment, bool, error) {
+func (s *Service) claim(ctx context.Context, number int64, cmd Command, agentName string) (forge.Comment, bool, error) {
 	mine, err := s.T.Comment(ctx, number, replyBody(cmd, fmt.Sprintf("⏳ The `%s` agent is on it. This comment will be replaced by the answer. [Run log](%s)", agentName, s.RunURL)))
 	if err != nil {
-		return tracker.Comment{}, false, fmt.Errorf("claim command %d: %w", cmd.CommentID, err)
+		return forge.Comment{}, false, fmt.Errorf("claim command %d: %w", cmd.CommentID, err)
 	}
 	older, err := s.olderReply(ctx, number, cmd, mine.ID)
 	if err != nil {
-		return tracker.Comment{}, false, err
+		return forge.Comment{}, false, err
 	}
 	if older {
 		s.Log.Info("another run claimed the command first", "issue", number, "command", cmd.CommentID)
@@ -330,7 +330,7 @@ func (s *Service) setAgentLabel(ctx context.Context, number int64, name string) 
 }
 
 // AskTask is the prompt the assistant receives: the ticket for context, then the question.
-func AskTask(repo string, is tracker.Issue, comments []tracker.Comment, cmd Command) string {
+func AskTask(repo string, is forge.Issue, comments []forge.Comment, cmd Command) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "You are answering a question asked on issue #%d of the repository %s. The repository is checked out in the current directory.\n\n", is.Number, repo)
 	fmt.Fprintf(&b, "## Issue #%d: %s\n\n%s\n", is.Number, is.Title, truncate(nextactions.Strip(is.Body), 4000))

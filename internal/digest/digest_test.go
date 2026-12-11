@@ -7,19 +7,19 @@ import (
 	"testing"
 	"time"
 
-	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/tracker"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 )
 
 type fakeSource struct {
-	issues   []tracker.Issue
-	comments []tracker.Comment
+	issues   []forge.Issue
+	comments []forge.Comment
 	err      error
 }
 
-func (f fakeSource) ListIssues(context.Context, tracker.ListFilter) ([]tracker.Issue, error) {
+func (f fakeSource) ListIssues(context.Context, forge.ListFilter) ([]forge.Issue, error) {
 	return f.issues, f.err
 }
-func (f fakeSource) CommentsSince(context.Context, time.Time) ([]tracker.Comment, error) {
+func (f fakeSource) CommentsSince(context.Context, time.Time) ([]forge.Comment, error) {
 	return f.comments, nil
 }
 
@@ -30,12 +30,12 @@ func foot(agent, cost string) string {
 func TestCollectAndRender(t *testing.T) {
 	ctx := context.Background()
 	src := fakeSource{
-		issues: []tracker.Issue{
+		issues: []forge.Issue{
 			{Number: 2, Title: "Lint", Open: true, Labels: []string{"status/in-review", "workflow/feature@3"}},
 			{Number: 6, Title: "Backup", Open: true, Labels: []string{"status/in-progress", "ai/failed"}},
 			{Number: 7, Title: "Docs", Open: true, Labels: []string{"status/in-progress"}},
 		},
-		comments: []tracker.Comment{
+		comments: []forge.Comment{
 			{Author: "ai-bot", Body: "✅ opened #8\n\n" + foot("implementer", "0.12")},
 			{Author: "ai-bot", Body: "**ai-harness**: the `reviewer` agent stopped: 422\n\n" + foot("reviewer", "0.10")},
 			{Author: "ai-bot", Body: "⏳ The `implementer` agent is working"},
@@ -67,14 +67,14 @@ func TestCollectAndRender(t *testing.T) {
 }
 
 type fakeSink struct {
-	*tracker.Memory
+	*forge.Memory
 	created []string
 	closed  []int64
 }
 
-func (f *fakeSink) CreateIssue(_ context.Context, title, _ string, labels []int64) (tracker.Issue, error) {
+func (f *fakeSink) CreateIssue(_ context.Context, title, _ string, labels []int64) (forge.Issue, error) {
 	f.created = append(f.created, title)
-	return tracker.Issue{Number: 99, Title: title}, nil
+	return forge.Issue{Number: 99, Title: title}, nil
 }
 func (f *fakeSink) CloseIssue(_ context.Context, n int64) error {
 	f.closed = append(f.closed, n)
@@ -83,8 +83,8 @@ func (f *fakeSink) CloseIssue(_ context.Context, n int64) error {
 
 func TestPublishClosesTheEarlierDigest(t *testing.T) {
 	ctx := context.Background()
-	sink := &fakeSink{Memory: tracker.NewMemory()}
-	if _, err := sink.CreateLabel(ctx, tracker.Label{Name: "harness/ignore"}); err != nil {
+	sink := &fakeSink{Memory: forge.NewMemory()}
+	if _, err := sink.CreateLabel(ctx, forge.Label{Name: "harness/ignore"}); err != nil {
 		t.Fatal(err)
 	}
 	sink.AddIssue(5, true, "harness/ignore") // last week's digest

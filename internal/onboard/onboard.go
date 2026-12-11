@@ -18,8 +18,8 @@ import (
 	"time"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/boardsync"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/project"
-	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/tracker"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
 )
 
@@ -47,7 +47,7 @@ type RepoInfo struct {
 // Forge is the forge seen with the operator's token: the tracker of the repository plus the
 // administration onboarding needs. gitea.Client implements it.
 type Forge interface {
-	tracker.Tracker
+	forge.Tracker
 	RepoInfo(ctx context.Context) (RepoInfo, error)
 	CollaboratorPermission(ctx context.Context, user string) (string, error)
 	AddCollaborator(ctx context.Context, user, permission string) error
@@ -57,7 +57,7 @@ type Forge interface {
 	SetVariable(ctx context.Context, name, value string, exists bool) error
 	BranchProtected(ctx context.Context, branch string) (bool, error)
 	ProtectBranch(ctx context.Context, branch string, users []string) error
-	// FileContent returns a file's content on a branch, or tracker.ErrNotFound.
+	// FileContent returns a file's content on a branch, or forge.ErrNotFound.
 	FileContent(ctx context.Context, branch, path string) (content, sha string, err error)
 	// CommitFiles commits the files on a new branch from base; false when nothing differs.
 	CommitFiles(ctx context.Context, base, branch, message string, files map[string]string) (bool, error)
@@ -176,7 +176,7 @@ func collaborator(ctx context.Context, f Forge, _ RepoInfo, opt Options, rep *Re
 	if err != nil {
 		return fmt.Errorf("permission of %s: %w", opt.Bot, err)
 	}
-	if tracker.CanWrite(p) {
+	if forge.CanWrite(p) {
 		rep.add("bot access", "ok", "%s has %s", opt.Bot, p)
 		return nil
 	}
@@ -301,7 +301,7 @@ func pullRequest(ctx context.Context, f Forge, info RepoInfo, opt Options, files
 		rep.PullURL = pr.URL
 		rep.add("onboarding pull request", "ok", "already open: %s", pr.URL)
 		return nil
-	} else if !errors.Is(err, tracker.ErrNotFound) {
+	} else if !errors.Is(err, forge.ErrNotFound) {
 		return err
 	}
 	if opt.DryRun {
@@ -316,7 +316,7 @@ func pullRequest(ctx context.Context, f Forge, info RepoInfo, opt Options, files
 		rep.add("onboarding pull request", "ok", "the files are already on %s", info.DefaultBranch)
 		return nil
 	}
-	pr, err := f.CreatePullRequest(ctx, tracker.PullRequest{
+	pr, err := f.CreatePullRequest(ctx, forge.PullRequest{
 		Head: OnboardingBranch, Base: info.DefaultBranch, Title: "ci: onboard this repository to the ai-harness",
 		Body: onboardingBody(opt, files),
 	})

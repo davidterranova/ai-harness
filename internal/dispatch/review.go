@@ -10,8 +10,8 @@ import (
 	"time"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/nextactions"
-	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/tracker"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
 )
 
@@ -27,7 +27,7 @@ var (
 
 // LinkedIssue returns the ticket a pull request implements: from its ai/<n>-… branch, or from a
 // "Closes #n" in its description.
-func LinkedIssue(pr tracker.PullRequest) (int64, bool) {
+func LinkedIssue(pr forge.PullRequest) (int64, bool) {
 	if m := headIssue.FindStringSubmatch(pr.Head); m != nil {
 		n, _ := strconv.ParseInt(m[1], 10, 64)
 		return n, true
@@ -40,17 +40,17 @@ func LinkedIssue(pr tracker.PullRequest) (int64, bool) {
 }
 
 // pullForIssue finds the open pull request that implements a ticket.
-func (s *Service) pullForIssue(ctx context.Context, number int64) (tracker.PullRequest, error) {
+func (s *Service) pullForIssue(ctx context.Context, number int64) (forge.PullRequest, error) {
 	prs, err := s.T.ListPullRequests(ctx)
 	if err != nil {
-		return tracker.PullRequest{}, err
+		return forge.PullRequest{}, err
 	}
 	for _, pr := range prs {
 		if n, ok := LinkedIssue(pr); ok && n == number {
 			return pr, nil
 		}
 	}
-	return tracker.PullRequest{}, fmt.Errorf("pull request for #%d: %w", number, tracker.ErrNotFound)
+	return forge.PullRequest{}, fmt.Errorf("pull request for #%d: %w", number, forge.ErrNotFound)
 }
 
 // Ticket returns the ticket a number stands for: the number itself, or for a pull request the
@@ -74,13 +74,13 @@ func (s *Service) Ticket(ctx context.Context, number int64) (int64, error) {
 			}
 		}
 	}
-	return 0, fmt.Errorf("pull request #%d is not linked to a ticket: %w", number, tracker.ErrNotFound)
+	return 0, fmt.Errorf("pull request #%d is not linked to a ticket: %w", number, forge.ErrNotFound)
 }
 
 // nothingToReview reports whether the reviewer must not start: the ticket has no linked pull
 // request, or the engine already said so for this entry and nobody asked `/ai retry` since. It posts
 // the notice once, and touches no label: this is not a failed run.
-func (s *Service) nothingToReview(ctx context.Context, number, entry int64, comments []tracker.Comment) (bool, error) {
+func (s *Service) nothingToReview(ctx context.Context, number, entry int64, comments []forge.Comment) (bool, error) {
 	marker := fmt.Sprintf(noPRMarker, entry)
 	var noticed, retried int64 // id of the latest notice, and of the latest retry after it
 	for _, c := range comments {
@@ -101,7 +101,7 @@ func (s *Service) nothingToReview(ctx context.Context, number, entry int64, comm
 	}
 	if _, err := s.pullForIssue(ctx, number); err == nil {
 		return false, nil
-	} else if !errors.Is(err, tracker.ErrNotFound) {
+	} else if !errors.Is(err, forge.ErrNotFound) {
 		return false, err
 	}
 	body := fmt.Sprintf("**ai-harness**: there is nothing to review yet: no pull request is linked to this ticket. Open one whose description says `Closes #%d` (or whose branch is `ai/%d-…`), then comment `/ai retry` to start the reviewer.\n\n%s", number, number, marker)
@@ -112,7 +112,7 @@ func (s *Service) nothingToReview(ctx context.Context, number, entry int64, comm
 // reviewFeedback is the pull request's conversation, for an implementer round that follows a review.
 func (s *Service) reviewFeedback(ctx context.Context, number int64) (string, error) {
 	pr, err := s.pullForIssue(ctx, number)
-	if errors.Is(err, tracker.ErrNotFound) {
+	if errors.Is(err, forge.ErrNotFound) {
 		return "", nil
 	}
 	if err != nil {
@@ -179,11 +179,11 @@ func (r *stateRun) review(ctx context.Context) error {
 
 	// The ticket's status, not the review state, sends the work back. Gitea refuses "request changes"
 	// from a pull request's own author, which the bot is when the implementer opened it.
-	state := tracker.ReviewComment
+	state := forge.ReviewComment
 	head := "🤖 **AI review: no blocking issue found.** A human still approves and merges."
 	if verdict == "changes" {
 		if pr.Author != s.Bot {
-			state = tracker.ReviewRequestChanges
+			state = forge.ReviewRequestChanges
 		}
 		head = fmt.Sprintf("🤖 **AI review: changes requested** (round %d of %d).", rounds, MaxReviewRounds)
 	}
@@ -237,7 +237,7 @@ func (r *stateRun) checkReport(ctx context.Context) string {
 }
 
 // ReviewTask is the prompt of a review round.
-func ReviewTask(repo string, is tracker.Issue, pr tracker.PullRequest, checks string) string {
+func ReviewTask(repo string, is forge.Issue, pr forge.PullRequest, checks string) string {
 	return fmt.Sprintf("Review pull request #%d of the repository %s: branch `%s` into `%s`. The branch is checked out in the current directory; see the change with `git diff origin/%s...HEAD` and `git log origin/%s..HEAD`.\n\n## Ticket #%d: %s\n\n%s\n\n## Pull request description\n\n%s\n\n## Checks\n\n%s\n",
 		pr.Number, repo, pr.Head, pr.Base, pr.Base, pr.Base, is.Number, is.Title, truncate(nextactions.Strip(is.Body), ticketBodyLimit), truncate(pr.Body, 6000), checks)
 }
@@ -262,7 +262,7 @@ func (s *Service) Rework(ctx context.Context, number int64) (bool, error) {
 		return false, nil
 	}
 	pr, err := s.pullForIssue(ctx, number)
-	if errors.Is(err, tracker.ErrNotFound) {
+	if errors.Is(err, forge.ErrNotFound) {
 		return false, nil
 	}
 	if err != nil {
@@ -278,7 +278,7 @@ func (s *Service) Rework(ctx context.Context, number int64) (bool, error) {
 		return false, err
 	}
 	for _, rv := range reviews {
-		if rv.State != tracker.ReviewRequestChanges || rv.Author == s.Bot || !rv.SubmittedAt.After(entered) {
+		if rv.State != forge.ReviewRequestChanges || rv.Author == s.Bot || !rv.SubmittedAt.After(entered) {
 			continue
 		}
 		allowed, err := s.mayCommand(ctx, rv.Author)
@@ -297,7 +297,7 @@ func (s *Service) Rework(ctx context.Context, number int64) (bool, error) {
 	return false, nil
 }
 
-func entryTime(events []tracker.LabelEvent, label string) (t time.Time) {
+func entryTime(events []forge.LabelEvent, label string) (t time.Time) {
 	var id int64
 	for _, e := range events {
 		if e.Added && e.Label == label && e.ID > id {
@@ -385,7 +385,7 @@ func (s *Service) fix(ctx context.Context, number int64, cmd Command) error {
 // planAgain handles "/ai fix" on a ticket in refinement or architecture: the state's agent (the
 // refiner, the architect) runs again, as for `/ai retry`, and reads the instruction in the
 // discussion.
-func (s *Service) planAgain(ctx context.Context, number, ticket int64, is tracker.Issue, state workflow.State, planner agent.Agent, cmd Command) error {
+func (s *Service) planAgain(ctx context.Context, number, ticket int64, is forge.Issue, state workflow.State, planner agent.Agent, cmd Command) error {
 	switch {
 	case ticket != number:
 		return s.reply(ctx, number, cmd, fmt.Sprintf("Ticket #%d is in **%s**: comment `/ai fix` on the ticket itself.", ticket, state.Column))

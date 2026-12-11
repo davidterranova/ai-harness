@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
-	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/tracker"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 )
 
 var twoParts = refinement{
@@ -223,7 +223,7 @@ func TestFixInArchitectureIsRefused(t *testing.T) {
 func TestFixOnTheTicketsPullRequestPointsToTheTicket(t *testing.T) {
 	ctx := context.Background()
 	mem, svc := designSetup(t, &scriptRunner{}, "status/architecture")
-	pr, err := mem.CreatePullRequest(ctx, tracker.PullRequest{Title: "x", Head: "ai/5-x", Base: "main", Body: "Closes #5"})
+	pr, err := mem.CreatePullRequest(ctx, forge.PullRequest{Title: "x", Head: "ai/5-x", Base: "main", Body: "Closes #5"})
 	if err != nil {
 		t.Fatal(err)
 	}
