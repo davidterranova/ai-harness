@@ -14,10 +14,19 @@ import (
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
 )
 
-// Service applies decisions through the tracker. A Service is used for one run; it caches labels
+// Forge is what board sync needs of the repository: its issues, their comments and labels, and
+// its boards.
+type Forge interface {
+	forge.Issues
+	forge.Comments
+	forge.Labels
+	forge.Boards
+}
+
+// Service applies decisions through the forge. A Service is used for one run; it caches labels
 // and the board snapshot for the run's duration.
 type Service struct {
-	t    forge.Tracker
+	t    Forge
 	cat  workflow.Catalog
 	proj project.Config
 	log  *slog.Logger
@@ -33,7 +42,7 @@ type Service struct {
 }
 
 // New returns a service for one run.
-func New(t forge.Tracker, cat workflow.Catalog, proj project.Config, log *slog.Logger) *Service {
+func New(t Forge, cat workflow.Catalog, proj project.Config, log *slog.Logger) *Service {
 	return &Service{t: t, cat: cat, proj: proj, log: log}
 }
 

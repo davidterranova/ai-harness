@@ -42,7 +42,7 @@ func parentOf(body string) (int64, bool) {
 // PartsDone closes a split ticket when its last part is closed. Every method is safe to run again
 // and again: a ticket gets one comment and one close.
 type PartsDone struct {
-	T       forge.Tracker
+	T       Forge
 	Catalog workflow.Catalog
 	// Next, when set, brings the description block of a closed ticket up to date.
 	Next *NextActions

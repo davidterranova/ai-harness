@@ -10,16 +10,15 @@ import (
 	"strings"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
-	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/onboard"
 )
 
 // The administration side of the client, used by onboarding with the operator's token.
 
-var _ onboard.Forge = (*Client)(nil)
+var _ forge.Admin = (*Client)(nil)
 
 func (c *Client) owner() string { o, _, _ := strings.Cut(c.repo, "/"); return o }
 
-func (c *Client) RepoInfo(ctx context.Context) (onboard.RepoInfo, error) {
+func (c *Client) RepoInfo(ctx context.Context) (forge.RepoInfo, error) {
 	var r struct {
 		FullName      string `json:"full_name"`
 		DefaultBranch string `json:"default_branch"`
@@ -30,9 +29,9 @@ func (c *Client) RepoInfo(ctx context.Context) (onboard.RepoInfo, error) {
 		} `json:"owner"`
 	}
 	if err := c.do(ctx, http.MethodGet, c.repoPath(""), nil, &r); err != nil {
-		return onboard.RepoInfo{}, err
+		return forge.RepoInfo{}, err
 	}
-	return onboard.RepoInfo{
+	return forge.RepoInfo{
 		FullName: r.FullName, Owner: r.Owner.Login, OwnerIsOrg: r.Owner.Type == "Organization",
 		DefaultBranch: r.DefaultBranch, Private: r.Private,
 	}, nil

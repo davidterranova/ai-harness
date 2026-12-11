@@ -1,4 +1,4 @@
-// Package gitea implements forge.Tracker on the Gitea REST API (28.4 or later, for project boards).
+// Package gitea implements forge.Forge and forge.Admin on the Gitea REST API (28.4 or later, for project boards).
 package gitea
 
 import (
@@ -19,7 +19,7 @@ import (
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 )
 
-var _ forge.Tracker = (*Client)(nil)
+var _ forge.Forge = (*Client)(nil)
 
 const pageSize = 50
 

@@ -14,7 +14,7 @@ import (
 
 type fakeForge struct {
 	*forge.Memory
-	info        RepoInfo
+	info        forge.RepoInfo
 	perms       map[string]string
 	repoSecrets []string
 	orgSecrets  []string
@@ -24,12 +24,12 @@ type fakeForge struct {
 	commits     []map[string]string
 }
 
-var _ Forge = (*fakeForge)(nil)
+var _ forge.Admin = (*fakeForge)(nil)
 
 func newFake(org bool) *fakeForge {
 	return &fakeForge{
 		Memory:    forge.NewMemory(),
-		info:      RepoInfo{FullName: "homelab/cqrs", Owner: "homelab", OwnerIsOrg: org, DefaultBranch: "main", Private: true},
+		info:      forge.RepoInfo{FullName: "homelab/cqrs", Owner: "homelab", OwnerIsOrg: org, DefaultBranch: "main", Private: true},
 		perms:     map[string]string{},
 		vars:      map[string]string{},
 		protected: map[string][]string{},
@@ -37,7 +37,7 @@ func newFake(org bool) *fakeForge {
 	}
 }
 
-func (f *fakeForge) RepoInfo(context.Context) (RepoInfo, error) { return f.info, nil }
+func (f *fakeForge) RepoInfo(context.Context) (forge.RepoInfo, error) { return f.info, nil }
 func (f *fakeForge) CollaboratorPermission(_ context.Context, u string) (string, error) {
 	if p, ok := f.perms[u]; ok {
 		return p, nil

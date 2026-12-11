@@ -221,7 +221,7 @@ func (s *Service) partsOf(ctx context.Context, parent int64) ([]forge.Issue, err
 }
 
 // splitParts is partsOf for any tracker.
-func splitParts(ctx context.Context, t forge.Tracker, parent int64) ([]forge.Issue, error) {
+func splitParts(ctx context.Context, t forge.Issues, parent int64) ([]forge.Issue, error) {
 	marker := fmt.Sprintf(splitFromMarker, parent)
 	var out []forge.Issue
 	for _, open := range []bool{true, false} {

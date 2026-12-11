@@ -67,7 +67,7 @@ func (n NextActions) Block(is forge.Issue, name int64, closed bool) (string, boo
 
 // Sync brings the block of a ticket's description up to date. A problem is logged and never fails
 // the caller: a later sync or the reconcile tries again.
-func (n NextActions) Sync(ctx context.Context, t forge.Tracker, number int64) {
+func (n NextActions) Sync(ctx context.Context, t Forge, number int64) {
 	var state string
 	wrote, err := nextactions.Update(ctx, t, number, func(is forge.Issue) (string, bool) {
 		if _, st, ok := stateOf(n.Catalog, is); ok {

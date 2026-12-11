@@ -25,7 +25,7 @@ const claimPrefix = "⏳"
 // last placeholder says what happened. Open pull requests follow the same rule. It returns how many it swept.
 // A non-nil next adds the "Next possible actions" block to the failure comment and brings the
 // description block up to date.
-func SweepStale(ctx context.Context, t forge.Tracker, bot string, now time.Time, maxAge time.Duration, next *NextActions) (int, error) {
+func SweepStale(ctx context.Context, t Forge, bot string, now time.Time, maxAge time.Duration, next *NextActions) (int, error) {
 	issues, err := t.ListIssues(ctx, forge.ListFilter{Open: true})
 	if err != nil {
 		return 0, fmt.Errorf("list open issues: %w", err)
@@ -100,7 +100,7 @@ func failedBlock(next *NextActions, is forge.Issue) string {
 
 // failClaim rewrites the issue's last placeholder, keeping its hidden markers so the run or the
 // command still counts as handled. A non-empty block is added to the comment.
-func failClaim(ctx context.Context, t forge.Tracker, bot string, number int64, since time.Time, block string) error {
+func failClaim(ctx context.Context, t Forge, bot string, number int64, since time.Time, block string) error {
 	comments, err := t.ListComments(ctx, number)
 	if err != nil {
 		return fmt.Errorf("list comments of #%d: %w", number, err)
@@ -125,7 +125,7 @@ func failClaim(ctx context.Context, t forge.Tracker, bot string, number int64, s
 	return nil // no placeholder: the label alone was left behind
 }
 
-func labelID(ctx context.Context, t forge.Tracker, name string) (int64, error) {
+func labelID(ctx context.Context, t forge.Labels, name string) (int64, error) {
 	labels, err := t.ListLabels(ctx)
 	if err != nil {
 		return 0, err

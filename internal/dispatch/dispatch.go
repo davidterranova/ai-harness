@@ -57,9 +57,19 @@ func Marker(commentID int64) string {
 	return "<!-- ai-harness:reply-to=" + strconv.FormatInt(commentID, 10) + " -->"
 }
 
+// Forge is what dispatch needs of the repository: everything but its boards, which board sync
+// keeps.
+type Forge interface {
+	forge.Issues
+	forge.Comments
+	forge.Labels
+	forge.PullRequests
+	forge.Access
+}
+
 // Service answers commands on one repository.
 type Service struct {
-	T      forge.Tracker
+	T      Forge
 	Agents agent.Config
 	Runner agent.Runner
 	// Bot is the login of the harness account; its comments are replies, never commands.
