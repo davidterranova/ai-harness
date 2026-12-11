@@ -203,6 +203,25 @@ func TestDidNotRunWithARealShell(t *testing.T) {
 	}
 }
 
+func TestAHumanStatusChangeStartsNoAgentEvenWhenTheWorkflowAllowsIt(t *testing.T) {
+	ctx := context.Background()
+	runner := &scriptRunner{replies: []agent.Result{{Text: "COMMIT: fix: x (#9)\n\nx"}}}
+	work := &fakeWork{changed: [][]string{{"counter/counter.go"}}}
+	mem, svc, _ := bugSetup(t, runner, work)
+	addLabel(t, mem, 9, "status/triage")
+	mem.Actor = "dev"
+	addLabel(t, mem, 9, "status/reproduce")
+	mem.Actor = ""
+
+	ran, err := svc.RunState(ctx, 9)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ran || len(runner.tasks) != 0 {
+		t.Fatalf("an agent started on a person's status change: ran %t, tasks %d", ran, len(runner.tasks))
+	}
+}
+
 func TestAHumanMoveTheWorkflowDoesNotAllowStartsNoAgent(t *testing.T) {
 	ctx := context.Background()
 	runner := &scriptRunner{replies: []agent.Result{{Text: "COMMIT: fix: x (#9)\n\nx"}}}

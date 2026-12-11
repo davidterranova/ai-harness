@@ -76,6 +76,25 @@ func TestARunPausedWhileWorkingPushesNothing(t *testing.T) {
 	}
 }
 
+func TestARunPausedByHandSaysToRetry(t *testing.T) {
+	ctx := context.Background()
+	work := &fakeWork{changed: [][]string{{"Makefile"}}}
+	runner := &hookRunner{scriptRunner: scriptRunner{replies: []agent.Result{{Text: "COMMIT: x (#4)\n\nx"}}}}
+	mem, svc := workSetup(t, runner, work, nil)
+	runner.before = func() {
+		mem.Actor = "dev" // a person adds the label; board sync reverts it
+		addLabel(t, mem, 4, "ai/paused")
+		mem.Actor = ""
+	}
+	if ran, err := svc.RunState(ctx, 4); err != nil || !ran {
+		t.Fatalf("RunState = %t, %v", ran, err)
+	}
+	report, _, _ := strings.Cut(lastComment(mem, 4), "<!-- ai-harness:next -->") // the block below it is generic
+	if c := report; !strings.Contains(c, "was stopped") || !strings.Contains(c, "`/ai retry`") || strings.Contains(c, "`/ai resume`") {
+		t.Fatalf("comment = %q", c)
+	}
+}
+
 func TestRetryRunsTheAgentAgainAndClearsTheFailure(t *testing.T) {
 	ctx := context.Background()
 	work := &fakeWork{changed: [][]string{{}, {"Makefile"}}} // the first run changes nothing: a failure
