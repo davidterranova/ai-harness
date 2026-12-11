@@ -120,6 +120,35 @@ func TestNotFoundMapsToTrackerError(t *testing.T) {
 	}
 }
 
+func TestDeleteBranch(t *testing.T) {
+	tests := []struct {
+		name    string
+		status  int
+		wantErr error
+	}{
+		{"deleted", http.StatusNoContent, nil},
+		{"missing", http.StatusNotFound, forge.ErrNotFound},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var method, path string
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				method, path = r.Method, r.URL.EscapedPath()
+				w.WriteHeader(tt.status)
+			}))
+			defer srv.Close()
+			c, _ := New(forge.Config{URL: srv.URL, Token: "secret", Repo: "o/r"})
+			err := c.DeleteBranch(context.Background(), "harness/upgrade-v0.10.0")
+			if !errors.Is(err, tt.wantErr) || (tt.wantErr == nil && err != nil) {
+				t.Fatalf("err = %v, want %v", err, tt.wantErr)
+			}
+			if method != http.MethodDelete || path != "/api/v1/repos/o/r/branches/harness/upgrade-v0.10.0" {
+				t.Errorf("request = %s %s", method, path)
+			}
+		})
+	}
+}
+
 func TestMoveIssueSendsColumnID(t *testing.T) {
 	var got map[string]int64
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

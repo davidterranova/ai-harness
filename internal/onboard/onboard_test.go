@@ -84,6 +84,8 @@ func (f *fakeForge) CommitFiles(_ context.Context, _, _, _ string, files map[str
 	return true, nil
 }
 
+func (f *fakeForge) DeleteBranch(context.Context, string) error { return forge.ErrNotFound }
+
 func catalog(t *testing.T) workflow.Catalog {
 	t.Helper()
 	mk := func(v int) workflow.Workflow {

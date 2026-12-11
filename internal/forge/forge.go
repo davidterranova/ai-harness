@@ -332,4 +332,6 @@ type Admin interface {
 	FileContent(ctx context.Context, branch, path string) (content, sha string, err error)
 	// CommitFiles commits the files on a new branch from base; false when nothing differs.
 	CommitFiles(ctx context.Context, base, branch, message string, files map[string]string) (bool, error)
+	// DeleteBranch deletes a branch by name, or returns ErrNotFound when it does not exist.
+	DeleteBranch(ctx context.Context, branch string) error
 }

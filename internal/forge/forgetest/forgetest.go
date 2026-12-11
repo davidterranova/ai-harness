@@ -38,6 +38,9 @@ type Fixture struct {
 	// Branch creates a branch with a commit that the default branch lacks, so that a pull request
 	// can be opened from it. Nil skips the checks that open a pull request.
 	Branch func(t *testing.T, name string)
+	// Admin is the same repository with the operator's administration. Nil skips the checks of
+	// Admin's operations.
+	Admin forge.Admin
 }
 
 // Run checks the adapter that setup returns against the contract. setup is called once per check.
@@ -57,6 +60,7 @@ func Run(t *testing.T, setup func(t *testing.T) Fixture) {
 		{"parts", checkParts},
 		{"boards", checkBoards},
 		{"pull requests", checkPullRequests},
+		{"delete branch", checkDeleteBranch},
 		{"access", checkAccess},
 		{"platform", checkPlatform},
 	}
@@ -497,6 +501,22 @@ func checkPullRequests(t *testing.T, f Fixture) {
 		return r.State == forge.ReviewComment && strings.EqualFold(r.Author, f.Login)
 	}) {
 		t.Errorf("reviews of #%d: got %+v, want the comment review", pr.Number, reviews)
+	}
+}
+
+func checkDeleteBranch(t *testing.T, f Fixture) {
+	if f.Admin == nil || f.Branch == nil {
+		t.Skip("the fixture has no administration or cannot create branches")
+	}
+	ctx := context.Background()
+	branch := unique("forgetest-delete")
+	f.Branch(t, branch)
+	must(t, f.Admin.DeleteBranch(ctx, branch), "delete branch")
+	if err := f.Admin.DeleteBranch(ctx, branch); !errors.Is(err, forge.ErrNotFound) {
+		t.Errorf("delete a branch that is gone: got %v, want ErrNotFound", err)
+	}
+	if err := f.Admin.DeleteBranch(ctx, unique("forgetest-no-such-branch")); !errors.Is(err, forge.ErrNotFound) {
+		t.Errorf("delete a branch that never existed: got %v, want ErrNotFound", err)
 	}
 }
 
