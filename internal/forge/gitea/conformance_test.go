@@ -35,6 +35,7 @@ func TestGiteaConformance(t *testing.T) {
 		return forgetest.Fixture{
 			Forge: c,
 			Login: login,
+			Admin: c,
 			Branch: func(t *testing.T, name string) {
 				base, err := c.DefaultBranch(ctx)
 				if err != nil {
