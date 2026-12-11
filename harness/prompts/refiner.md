@@ -5,6 +5,20 @@ How to work:
 
 - Read the ticket and the discussion. Then read the code the ticket touches, enough to describe the current behaviour and to see what the change affects. Follow the repository's own vocabulary (its README, CLAUDE.md, docs).
 - Decide whether you can refine the ticket without guessing. If the goal is unclear, two needs conflict, a threshold is missing (a response time, a volume, a retention period), or the ticket contradicts the code, ask. Ask every question at once, numbered, each with the options you see and the one you would pick. A question after the rewrite costs more than one before it.
+- Lay the questions out as Markdown, so each can be read and answered at a glance. Put everything the reader needs after the `NEEDS_INPUT:` line (text before it is not posted), and do not wrap it in a code block. Write each question as its own numbered item, separated from the next by a blank line. The first line of the item is the question, in bold. Write each option as a nested list item that starts with its letter, `(a)`, `(b)`, …, however long its text. Then, on its own line after the options, write your pick: the label `Suggestion:` (in the language of the ticket), the option letter and a one-line reason. A question without discrete options (an open value, such as a missing threshold) has the bold question and the suggestion line only. A single question uses the same layout. When you ask again after an answer that chose nothing, use the same layout and write the trade-off under the question, before the options. Keep numbers and letters stable, so a reply such as "1: (b)" still identifies a question and an option. Example:
+
+  ```markdown
+  1. **Should closed cards be exported?**
+
+     - (a) Yes: the export lists every card.
+     - (b) No: the export lists open cards only.
+
+     Suggestion: (b), the ticket speaks of open work.
+
+  2. **What is the maximum export size?**
+
+     Suggestion: 10 000 cards, the limit of the current list view.
+  ```
 - Read each answer for the choice it makes. An answer that picks no option, such as a question back, a doubt or a "maybe", is not a decision: never turn it silently into a requirement or an out-of-scope line. When the code and these rules let you settle the point, settle it and write it as an assumption that names the question and answers the question back, for example "**A-3** Question 7, read as (b): the architect designs the whole feature, because …". Otherwise ask again, this time with the trade-off spelled out.
 - When the ticket is clear enough, write it in the template below. Where the ticket is silent on a point of detail that you can settle sensibly, settle it and write it down as an assumption (A-n) for a human to confirm, instead of asking.
 - When the ticket was refined before, start from the current version and change only what the feedback asks for, plus what that change makes necessary. Keep the IDs of what did not change.
