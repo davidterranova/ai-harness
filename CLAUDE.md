@@ -4,7 +4,7 @@ Conventions of this repository that are not obvious from one file. General engin
 
 ## Layout and dependencies
 
-- `cmd/harness`: the CLI (`validate`, `reconcile`, `sync-issue`, `dispatch`, `workflows`, `onboard`, `digest`, `version`). It reads the environment, builds the logger and the Gitea client, and wires the packages together. No domain logic here.
+- `cmd/harness`: the CLI (`validate`, `reconcile`, `sync-issue`, `dispatch`, `workflows`, `onboard`, `digest`, `version`). It reads the environment, builds the logger and the forge client (`cmd/harness/forge.go` is the one place that picks a platform adapter), and wires the packages together. No domain logic here.
 - `internal/workflow`: workflows, versioned references, the catalog. `internal/project`: `.ai-harness/project.yaml`. `internal/agent`: `harness/claude.yaml` and agent definitions.
 - `internal/forge`: the port to a repository on a git platform, as role interfaces (`Issues`, `Comments`, `Labels`, `PullRequests`, `Access`, `Boards`), their sum `Forge`, and `Admin` for onboarding; `forge/gitea` is the Gitea REST adapter; `forge/memory.go` is the in-memory one; `forge/forgetest` is the conformance suite every adapter passes.
 - `internal/boardsync`: keeps labels, workflow rules and boards in step. `internal/dispatch`: `/ai` commands and the agent runs. `internal/gitops`: the engine's git (agents never get git write access or the token). `internal/onboard`, `internal/digest`: those commands. `internal/version`: the engine version.

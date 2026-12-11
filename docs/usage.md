@@ -265,7 +265,7 @@ A version can be removed once no open ticket is pinned to it: `harness workflows
 
 ## Operator commands
 
-The engine is the `harness` binary (`go run ./cmd/harness …` in this repository; it is also in the runner image). Commands that call Gitea read `GITEA_URL`, `GITEA_TOKEN` and `GITEA_REPO=<owner>/<name>`.
+The engine is the `harness` binary (`go run ./cmd/harness …` in this repository; it is also in the runner image). Commands that call the platform read `FORGE_KIND` (`gitea`, the default), `FORGE_URL`, `FORGE_TOKEN` and `FORGE_REPO=<owner>/<name>`; each `FORGE_*` variable falls back to its `GITEA_*` name.
 
 | Command | What it does |
 |---|---|
@@ -286,7 +286,7 @@ Run any of them in a dry or local way first: `validate`, `onboard --dry-run` and
 Run locally on macOS, a command can time out on every call to Gitea (`dial tcp 192.168.0.132:443: i/o timeout`) while `curl` to the same address answers at once. macOS's Local Network privacy check blocks freshly built binaries (such as `go run` output) and lets system tools through. Two ways out:
 
 - Allow the terminal app, or the binary, in System Settings › Privacy & Security › Local Network, then run the command again.
-- Or go around it with a port-forward: `kubectl -n gitea port-forward svc/gitea-http 13000:3000`, and `GITEA_URL=http://localhost:13000` for the command.
+- Or go around it with a port-forward: `kubectl -n gitea port-forward svc/gitea-http 13000:3000`, and `FORGE_URL=http://localhost:13000` for the command.
 
 A request that times out reaching a private address says so in its error and points here.
 
