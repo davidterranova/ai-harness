@@ -122,16 +122,33 @@ func checkIssues(t *testing.T, f Fixture) {
 		t.Errorf("body after edit: got %q", got.Body)
 	}
 
-	if !listed(t, f, created.Number, true) || listed(t, f, created.Number, false) {
-		t.Errorf("an open issue must be listed among the open issues only")
-	}
+	eventually(t, "an open issue is listed among the open issues only", func() bool {
+		return listed(t, f, created.Number, true) && !listed(t, f, created.Number, false)
+	})
 	must(t, f.Forge.CloseIssue(ctx, created.Number), "close issue")
 	must(t, f.Forge.CloseIssue(ctx, created.Number), "close a closed issue")
 	if got, _ := f.Forge.GetIssue(ctx, created.Number); got.Open {
 		t.Errorf("closed issue is still open")
 	}
-	if listed(t, f, created.Number, true) || !listed(t, f, created.Number, false) {
-		t.Errorf("a closed issue must be listed among the closed issues only")
+	eventually(t, "a closed issue is listed among the closed issues only", func() bool {
+		return !listed(t, f, created.Number, true) && listed(t, f, created.Number, false)
+	})
+}
+
+// listLag is how long a list may trail a write (forge.Issues.ListIssues).
+const listLag = 30 * time.Second
+
+// eventually fails the check unless cond holds within listLag. It asks again every second; on a
+// platform whose lists are current at once, it returns on the first try.
+func eventually(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(listLag)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Errorf("not after %s: %s", listLag, what)
+			return
+		}
+		time.Sleep(time.Second)
 	}
 }
 
@@ -486,6 +503,10 @@ func checkPullRequests(t *testing.T, f Fixture) {
 	if slices.ContainsFunc(merged, func(p forge.PullRequest) bool { return p.Number == pr.Number }) {
 		t.Errorf("merged pull requests list the open #%d", pr.Number)
 	}
+	// An issue opened after the pull request: once the list shows it, the list has caught up with the
+	// pull request too, and its absence means it was left out, not that the list lags.
+	after := newIssue(t, f)
+	eventually(t, "the open issues list catches up", func() bool { return listed(t, f, after.Number, true) })
 	if listed(t, f, pr.Number, true) {
 		t.Errorf("the open issues list pull request #%d", pr.Number)
 	}

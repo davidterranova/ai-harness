@@ -172,7 +172,9 @@ type ListFilter struct {
 // Issues is the issue side of a repository.
 type Issues interface {
 	GetIssue(ctx context.Context, number int64) (Issue, error)
-	// ListIssues lists issues only, never pull requests.
+	// ListIssues lists issues only, never pull requests. A list may trail the latest writes by a few
+	// seconds (GitHub serves lists from replicas): the domain lists only to reconcile, and reads one
+	// issue with GetIssue when it needs it as it is now.
 	ListIssues(ctx context.Context, f ListFilter) ([]Issue, error)
 	// CreateIssue opens an issue with the given labels and returns it. An unknown label fails the
 	// call with ErrNotFound before anything is created.
