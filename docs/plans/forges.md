@@ -193,7 +193,9 @@ Each one is ticked with its evidence by the iteration that meets it.
   - Met from the suite in iteration 6 (2026-12-11): the live `exclusive labels` and `label events` checks pass on GitHub, the adapter writing the whole set in one `PUT` (Q1); `TestAddIssueLabelsWritesTheWholeSetOnce` pins the request, and fails with exclusivity disabled. A live ticket goes through it in iteration 8.
 - [ ] **C5** On a platform without boards, tickets move through their workflow as on Gitea, and a person's change to a `status/*` label, including one that leaves two of them on the ticket, is reverted to the last accepted status (#98). *Unit tests on the memory adapter without boards; live GitHub ticket.*
   - Unit tests met in iteration 4 (2026-12-11): `TestWithoutBoardsTheLabelsCarryTheWorkflow` (a new ticket, the engine's move, a person's change that leaves two status labels, a reconcile, no board created) and `TestWithoutBoardsAStrayStatusFallsBackOnTheHistory` (checked to fail with the history fallback disabled); the conformance suite runs on a memory forge without boards (`TestMemoryConformanceWithoutBoards`), and onboarding reports "no boards on this platform". Live GitHub ticket pending (iteration 8).
-- [ ] **C6** `harness onboard` prepares a GitHub repository in one command and opens one pull request with `.github/workflows/` and `.ai-harness/project.yaml`; merging it switches the harness on. *Live run.*
+- [x] **C6** `harness onboard` prepares a GitHub repository in one command and opens one pull request with `.github/workflows/` and `.ai-harness/project.yaml`; merging it switches the harness on. *Live run.*
+  - Met in iteration 7b (2026-12-11), live on `davidterranova/ai-harness-scratch`: `harness onboard` with the operator's token and the App's `--app-id` and `--app-key-file` found the App installed (bot access `ok`), the three secrets, set `HARNESS_BOT_LOGIN` to `ai-harness-cbx95[bot]`, `HARNESS_ALLOWED_USERS` and `AI_BOT_APP_ID`, created the labels (no boards), reported branch protection `unavailable` (a private repository of a free personal account has no rulesets), and opened one pull request, #42, with `.github/workflows/harness.yaml`, `agents.yaml`, `.github/ISSUE_TEMPLATE/feature.md` and `.ai-harness/project.yaml`. Merging it switched the harness on: the first `harness` run was triggered and queued for a `harness-sync` runner. That the jobs run is iteration 8's, with the runners (C7).
+  - The first dry runs found that GitHub refuses even to read a branch's rules on such a plan; onboarding now reports it as `unavailable` instead of stopping.
 - [ ] **C7** A feature ticket on a GitHub repository goes from Todo to Done with its code, branch and pull request on GitHub, implemented and reviewed by the agents and merged by a human. *Live ticket.*
 - [ ] **C8** Repositories onboarded with `GITEA_*` variables keep working without re-onboarding. *Unit test of the configuration fallback; `homelab/cqrs` after the release.*
   - Unit test met in iteration 3: `TestConfigFromEnv` (`GITEA_*` only, `FORGE_*` only, `FORGE_*` winning per variable, an unknown kind) and `TestAgentsNeverGetThePlatformToken` (both token names stripped). Live check pending the release: `ai-harness` and `homelab/cqrs` still set `GITEA_*` in their workflows.
@@ -231,7 +233,7 @@ Later, if a board on GitHub is missed: Projects v2 boards in the GitHub adapter 
 | 5 | Parts role | `feat/forges-5-parts` | done | #113 |
 | 6 | GitHub adapter | `feat/forges-6-github` | done | #118 |
 | 7a | GitHub App authentication | `feat/forges-7a-app-auth` | done | #120 |
-| 7b | GitHub onboarding | `feat/forges-7b-github-onboarding` | in progress | |
+| 7b | GitHub onboarding | `feat/forges-7b-github-onboarding` | in review | |
 | 8 | Run it on GitHub and release | | todo | |
 
 ## Branch rules
