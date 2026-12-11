@@ -6,7 +6,7 @@ Workflows, agents and Claude access are defined in YAML in this repository. Othe
 
 **Status:** Inc 8 is in progress: new feature tickets are refined first (`feature@5`, [plan](docs/plans/refinement.md)). Inc 7 of the plan is done: a bug workflow that reproduces a bug with a failing test before fixing it, `feature@4`, `/ai migrate`, and workflow versions that stay while tickets use them. Status labels drive the kanban board, `/ai ask` answers questions, the implementer opens a pull request for a ticket in In Progress, the reviewer reviews it in In Review, and `harness onboard` brings in other repositories (`homelab/cqrs` is the second).
 
-**Start here:** [docs/usage.md](docs/usage.md), which covers how to work with the harness and every command. To add a repository, see [docs/onboarding.md](docs/onboarding.md).
+**Start here:** [docs/usage.md](docs/usage.md), which covers how to work with the harness and every command. To add a repository, see [docs/onboarding.md](docs/onboarding.md). What each release requires of an onboarded repository is in [docs/releases.md](docs/releases.md).
 
 - Conventions for contributors and agents: [CLAUDE.md](CLAUDE.md)
 - The plan, with its decisions, contract and increments: [docs/plans/gitea-harness.md](docs/plans/gitea-harness.md)

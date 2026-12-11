@@ -2,6 +2,17 @@
 
 `harness onboard` prepares a Gitea repository for the harness in one command, then opens one pull request. Merging that pull request switches the harness on. How to work with it afterwards is in [usage.md](usage.md).
 
+## How a repository relates to ai-harness
+
+- **From the pinned image** (`harness-runner:<tag>`, set in the two workflow files) the repository receives the engine (the `harness` CLI), the workflow catalog and the agents. Changing the tag changes all three at once.
+- **The repository owns** `.ai-harness/project.yaml` (its checks, its settings, and `workflows.enabled`, the workflows it uses) and its code.
+- **Generated files**, written by `harness onboard` into the onboarding pull request and then the repository's to edit: `.gitea/workflows/harness.yaml` and `.gitea/workflows/agents.yaml` (the two workflows that run the engine) and `.gitea/ISSUE_TEMPLATE/<workflow>.md` (one issue template per workflow).
+- **Secrets** connecting the two: `AI_BOT_TOKEN` and `CLAUDE_CODE_OAUTH_TOKEN` (see [Secrets](#secrets)). **Variables**: `HARNESS_BOT_LOGIN`, `HARNESS_ALLOWED_USERS` and, when needed, `HARNESS_PAUSED`. The bot account is `ai-bot`.
+- **Reconcile maintains** the `status/*`, `workflow/*` and `ai/*` labels and the boards, so they follow the workflows the repository enables.
+- **The registry** is the file `projects/<owner>__<repo>.yaml` in `ai-harness` (for example `projects/homelab__cqrs.yaml`). It records the `image` and the `workflows` of each onboarded repository.
+- **Workflow versions and tickets.** A ticket stays pinned to the workflow version it started with. `workflows.enabled` only sets the version given to new tickets.
+- **Onboarding** is described [below](#before-you-start); [Upgrading](#upgrading) moves a repository to a new release, and [release notes](releases.md) say what each release requires. `ai-harness` itself runs `harness-runner:main` and is onboarded by hand: see [ai-harness itself](#ai-harness-itself).
+
 ## Before you start
 
 - **The repository is on Gitea**, ideally in the `homelab` organisation, whose secrets all its repositories share. To bring one over from GitHub, use Gitea's *New Migration* (or `POST /repos/migrate`) as a normal, non-mirror repository, so the bot can push branches to it.
@@ -83,16 +94,15 @@ Then merge. Workflows triggered by issues run from the default branch only, so t
 
 The repository runs the image tag pinned in its two workflow files. To upgrade:
 
-1. tag a release of `ai-harness` (`vX.Y.Z`), which publishes `harness-runner:vX.Y.Z` and `vX.Y.Z-go`;
-2. change the tag in `.gitea/workflows/harness.yaml` and `agents.yaml` of the repository, by hand, or by deleting them and running `harness onboard --image-tag vX.Y.Z` again for a new onboarding pull request.
+1. **Pick the target release** (`vX.Y.Z`): a tag of `ai-harness` that publishes `harness-runner:vX.Y.Z` and `vX.Y.Z-go`. [Release notes](releases.md) lists them.
+2. **Change the image tag** in `.gitea/workflows/harness.yaml` and `.gitea/workflows/agents.yaml` of the repository, by hand, or by deleting them and running `harness onboard --image-tag vX.Y.Z` again for a new onboarding pull request.
+3. **Apply the [release notes](releases.md)** of every release between the current tag and the target, including the unreleased entry if you run an image built after the last tag. Do this in the same pull request as the tag change.
+4. **Optionally raise `workflows.enabled`** in `.ai-harness/project.yaml`. New workflow versions arrive with the image; raising the version only changes what new tickets get, and tickets already open stay pinned to theirs. A version still pinned by an open ticket stays in the catalog. To add a workflow, such as `bug`, add it to `workflows.enabled` and add its issue template, `.gitea/ISSUE_TEMPLATE/bug.md`; the next reconcile creates its labels and board.
+5. **Update the registry file** `projects/<owner>__<repo>.yaml` in `ai-harness`: set `image` to the new tag and `workflows` to the new `workflows.enabled`, and commit it.
 
-New workflow versions arrive with the image. To use one, raise `workflows.enabled` in `.ai-harness/project.yaml`. To add a workflow, such as `bug` (from `v0.7.0`), add it to `workflows.enabled` and add its issue template, `.gitea/ISSUE_TEMPLATE/bug.md`; the next reconcile creates its labels and board.
+A repository that pins a release older than `v0.9.0` is arm64-only and has `runs-on: arm64` in both workflows. `harness onboard` refuses an `--image-tag` before `v0.9.0`, so move such a repository by hand, and read the `v0.9.0` `runs-on` note in the [release notes](releases.md#v090).
 
-Since `v0.9.0`, the runner image is built for amd64 and arm64. The workflows `harness onboard` writes send agent runs to `runs-on: agent` (the MacBook and the ThinkCentre; a repository outside the Gitea org `homelab` only gets the ThinkCentre, the Mac runner being registered to that org) and board sync to `runs-on: ubuntu-latest` (any cluster runner). The `v0.9.0` templates wrote `runs-on: amd64` for agent runs; change it to `agent` to use the Mac too. Earlier releases are arm64-only: `harness onboard` refuses an `--image-tag` before `v0.9.0`, and a repository onboarded earlier has `runs-on: arm64` in both workflows. Keep those lines until it pins `v0.9.0`; then change them to match, or keep them to stay on the Pi.
-
-From the release after `v0.9.x` (Inc 9), the workflows `harness onboard` writes set `FORGE_KIND`, `FORGE_URL`, `FORGE_REPO` and `FORGE_TOKEN` instead of `GITEA_URL`, `GITEA_REPO` and `GITEA_TOKEN`. A repository onboarded earlier needs no change: the engine reads each `FORGE_*` variable, then its `GITEA_*` name, and the kind defaults to Gitea. It also strips both token names from what agents and their checks see.
-
-Since `v0.6.0`, `agents.yaml` passes the kill switch to the engine: a repository onboarded earlier needs the line `HARNESS_PAUSED: ${{ vars.HARNESS_PAUSED }}` under `env:` when it moves to `v0.6.0`, or `HARNESS_PAUSED` has no effect there.
+`ai-harness` itself runs `harness-runner:main`, not a pinned tag, so these steps do not apply to it: see [ai-harness itself](#ai-harness-itself).
 
 ## Offboarding
 
