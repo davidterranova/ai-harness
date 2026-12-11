@@ -230,7 +230,7 @@ Later, if a board on GitHub is missed: Projects v2 boards in the GitHub adapter 
 | 4 | Boards optional | `feat/forges-4-boards-optional` | done | #107 |
 | 5 | Parts role | `feat/forges-5-parts` | done | #113 |
 | 6 | GitHub adapter | `feat/forges-6-github` | done | #118 |
-| 7a | GitHub App authentication | `feat/forges-7a-app-auth` | in review | |
+| 7a | GitHub App authentication | `feat/forges-7a-app-auth` | done | #120 |
 | 7b | GitHub onboarding | | todo | |
 | 8 | Run it on GitHub and release | | todo | |
 
