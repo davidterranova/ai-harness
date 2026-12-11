@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -54,12 +55,21 @@ func parseKey(pemKey string) (*rsa.PrivateKey, error) {
 	return rk, nil
 }
 
+// issuer is the JWT's iss claim: GitHub wants the App id as a number, and takes the App's client id
+// (Iv23…) as a string.
+func (a *app) issuer() any {
+	if n, err := strconv.ParseInt(a.id, 10, 64); err == nil {
+		return n
+	}
+	return a.id
+}
+
 // jwt signs the short-lived token that authenticates as the App itself (RS256). Its issued-at is a
 // minute in the past, against clock drift; GitHub allows at most ten minutes.
 func (a *app) jwt(now time.Time) (string, error) {
 	enc := base64.RawURLEncoding
 	header := enc.EncodeToString([]byte(`{"alg":"RS256","typ":"JWT"}`))
-	claims, err := json.Marshal(map[string]any{"iat": now.Add(-time.Minute).Unix(), "exp": now.Add(9 * time.Minute).Unix(), "iss": a.id})
+	claims, err := json.Marshal(map[string]any{"iat": now.Add(-time.Minute).Unix(), "exp": now.Add(9 * time.Minute).Unix(), "iss": a.issuer()})
 	if err != nil {
 		return "", err
 	}

@@ -73,8 +73,8 @@ func (f *fakeApp) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	auth := r.Header.Get("Authorization")
 	asApp := func() bool {
 		claims := verifyJWT(f.t, f.pub, strings.TrimPrefix(auth, "Bearer "))
-		if claims["iss"] != "1234" {
-			f.t.Errorf("JWT issuer = %v, want the App id 1234", claims["iss"])
+		if claims["iss"] != float64(1234) {
+			f.t.Errorf("JWT issuer = %#v, want the App id 1234 as a number (GitHub refuses a string)", claims["iss"])
 		}
 		return true
 	}
@@ -191,6 +191,21 @@ func TestNewAuthentication(t *testing.T) {
 		cfg.Token, cfg.AppID, cfg.AppKey = tt.token, tt.id, tt.key
 		if _, err := New(cfg); (err != nil) != tt.wantErr {
 			t.Errorf("%s: err = %v, wantErr %t", name, err, tt.wantErr)
+		}
+	}
+}
+
+// GitHub wants the App id as a number in iss ("'Issuer' claim ('iss') must be an Integer"), and takes
+// a client id as a string.
+func TestTheJWTIssuer(t *testing.T) {
+	key, _ := testKey(t)
+	for id, want := range map[string]any{"1234": float64(1234), "Iv23liAbCdEf": "Iv23liAbCdEf"} {
+		jwt, err := (&app{id: id, key: key}).jwt(time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := verifyJWT(t, &key.PublicKey, jwt)["iss"]; got != want {
+			t.Errorf("iss for %q = %#v, want %#v", id, got, want)
 		}
 	}
 }
