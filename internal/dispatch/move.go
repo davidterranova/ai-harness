@@ -1,0 +1,158 @@
+package dispatch
+
+import (
+	"context"
+	"fmt"
+	"strings"
+
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/nextactions"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
+)
+
+// move handles the commands that move a ticket (`/ai start`, `design`, `refine`, `reproduce`, `back`,
+// and `approve` on a bug in Confirm, which approve routes here). It moves the ticket only when its pinned workflow version lets a
+// human make the move from the state it is in, and answers once, whatever the outcome (replyOnce).
+// The agent the new state starts runs after the dispatch, like for a move by label.
+func (s *Service) move(ctx context.Context, number int64, cmd Command) error {
+	name := "`/ai " + cmd.Verb + "`"
+	if s.States == nil {
+		return s.declineOnce(ctx, number, cmd, name+" needs a repository with a workflow (`.ai-harness/project.yaml`).")
+	}
+	is, err := s.T.GetIssue(ctx, number)
+	if err != nil {
+		return fmt.Errorf("get issue #%d: %w", number, err)
+	}
+	if is.IsPull {
+		return s.declineOnce(ctx, number, cmd, s.pullMoveText(ctx, number, name))
+	}
+	switch {
+	case !is.Open:
+		return s.declineOnce(ctx, number, cmd, "This ticket is closed, so it does not move.")
+	case is.HasLabel(labelIgnore):
+		return s.declineOnce(ctx, number, cmd, "This issue is marked `harness/ignore`: no workflow applies to it, so it does not move.")
+	}
+	w, state, ok := s.currentState(is)
+	switch {
+	case !ok:
+		return s.declineOnce(ctx, number, cmd, "This ticket has no workflow status yet, so there is nothing to move.")
+	case is.HasLabel(labelWorking):
+		return s.declineOnce(ctx, number, cmd, "An agent is working on this ticket. Wait for its report, or `/ai stop` it first, then post the command again.")
+	}
+	m, ok := w.MoveFor(state, cmd.Verb)
+	if !ok {
+		return s.noMove(ctx, number, cmd, w, state)
+	}
+	if err := s.setStatus(ctx, number, m.To.Label); err != nil {
+		s.Log.Error("move by command failed", "issue", number, "from", state.ID, "to", m.To.ID, "author", cmd.Author, "error", err)
+		return s.declineOnce(ctx, number, cmd, fmt.Sprintf("The move to **%s** failed: %s\n\n[Run log](%s). Post the command again to retry.", m.To.Column, oneLine(err.Error()), s.RunURL))
+	}
+	s.setAgentLabel(ctx, number, "") // a failure or question of the old state is not the new state's
+	s.Log.Info("ticket moved by command", "issue", number, "from", state.ID, "to", m.To.ID, "author", cmd.Author)
+	body := fmt.Sprintf("✅ Moved from **%s** to **%s**.", state.Column, m.To.Column)
+	switch {
+	case is.HasLabel(labelPaused):
+		body += "\n\nThe ticket is paused (`ai/paused`): no agent starts until `/ai resume`."
+	case m.To.OnEnter != nil:
+		body += fmt.Sprintf("\n\nThe `%s` agent works in this state; its report follows in a comment.", m.To.OnEnter.Agent)
+	}
+	return s.replyNextOnce(ctx, number, cmd, body, number, false)
+}
+
+// pullMoveText points a command written on a pull request to the ticket it implements.
+func (s *Service) pullMoveText(ctx context.Context, number int64, name string) string {
+	if ticket, err := s.Ticket(ctx, number); err == nil && ticket != number {
+		return fmt.Sprintf("%s moves a ticket, not a pull request. Comment it on ticket #%d, which this pull request implements.", name, ticket)
+	}
+	return name + " moves a ticket, not a pull request, and this pull request is not linked to a ticket."
+}
+
+// noMove answers a move command that the ticket's workflow version has no move for from the state:
+// the ticket may be there already (EC-2), or the reply lists the commands that work.
+func (s *Service) noMove(ctx context.Context, number int64, cmd Command, w workflow.Workflow, state workflow.State) error {
+	if cmd.Verb != workflow.VerbBack && w.MovesInto(cmd.Verb, state) {
+		return s.replyNextOnce(ctx, number, cmd, fmt.Sprintf("This ticket is already in **%s**: nothing to move.", state.Column), number, false)
+	}
+	moves := w.MoveCommands(state)
+	if len(moves) == 0 {
+		return s.declineOnce(ctx, number, cmd, fmt.Sprintf("Workflow `%s` has no `/ai` command that moves a ticket out of **%s**.", w.Ref(), state.Column))
+	}
+	var list strings.Builder
+	for _, m := range moves {
+		fmt.Fprintf(&list, "- `/ai %s`: move it to **%s**\n", m.Verb, m.To.Column)
+	}
+	return s.declineOnce(ctx, number, cmd, fmt.Sprintf("`/ai %s` does not move a ticket out of **%s** in workflow `%s`. These do:\n\n%s", cmd.Verb, state.Column, w.Ref(), list.String()))
+}
+
+// resume handles "/ai resume": it removes ai/paused from the ticket (or the ticket a pull request
+// implements); the agent due in its state starts when the dispatch goes on to run the state.
+func (s *Service) resume(ctx context.Context, number int64, cmd Command) error {
+	if s.States == nil {
+		return s.declineOnce(ctx, number, cmd, "`/ai resume` needs a repository with a workflow (`.ai-harness/project.yaml`).")
+	}
+	ticket, err := s.Ticket(ctx, number)
+	if err != nil {
+		return s.declineOnce(ctx, number, cmd, "This pull request is not linked to a ticket, so there is nothing to resume.")
+	}
+	is, err := s.T.GetIssue(ctx, ticket)
+	if err != nil {
+		return fmt.Errorf("get issue #%d: %w", ticket, err)
+	}
+	if !is.HasLabel(labelPaused) {
+		return s.declineOnce(ctx, number, cmd, fmt.Sprintf("Ticket #%d is not paused, so there is nothing to resume.", ticket))
+	}
+	if err := s.removeLabelByName(ctx, ticket, labelPaused); err != nil {
+		return err
+	}
+	s.Log.Info("ticket resumed", "issue", ticket, "author", cmd.Author)
+	body := fmt.Sprintf("▶️ Resumed ticket #%d: `ai/paused` is removed.", ticket)
+	if _, state, ok := s.currentState(is); ok && state.OnEnter != nil && is.Open {
+		body += fmt.Sprintf("\n\nThe `%s` agent starts now if it is due in **%s**.", state.OnEnter.Agent, state.Column)
+	}
+	return s.replyNextOnce(ctx, number, cmd, body, ticket, false)
+}
+
+// removeLabelByName takes an existing label off an issue.
+func (s *Service) removeLabelByName(ctx context.Context, number int64, name string) error {
+	labels, err := s.T.ListLabels(ctx)
+	if err != nil {
+		return fmt.Errorf("list labels: %w", err)
+	}
+	for _, l := range labels {
+		if l.Name == name {
+			if err := s.T.RemoveIssueLabel(ctx, number, l.ID); err != nil {
+				return fmt.Errorf("remove %s from #%d: %w", name, number, err)
+			}
+			return nil
+		}
+	}
+	return fmt.Errorf("label %q does not exist; run harness sync-labels", name)
+}
+
+// declineOnce answers a command that changed nothing, with no next-actions block.
+func (s *Service) declineOnce(ctx context.Context, number int64, cmd Command, body string) error {
+	return s.postOnce(ctx, number, cmd, replyBody(cmd, body))
+}
+
+// replyNextOnce is replyNext with the reply kept to one: see postOnce.
+func (s *Service) replyNextOnce(ctx context.Context, number int64, cmd Command, body string, ticket int64, closed bool) error {
+	s.syncNext(ctx, ticket)
+	return s.postOnce(ctx, number, cmd, nextactions.AppendTo(replyBody(cmd, body), s.nextBlock(ctx, ticket, number, closed)))
+}
+
+// postOnce posts the reply to a command. Two runs may answer the same command at once; after
+// posting, a run re-reads the thread and deletes its reply when another one for the command is older.
+func (s *Service) postOnce(ctx context.Context, number int64, cmd Command, text string) error {
+	mine, err := s.T.Comment(ctx, number, text)
+	if err != nil {
+		return fmt.Errorf("reply to command %d: %w", cmd.CommentID, err)
+	}
+	older, err := s.olderReply(ctx, number, cmd, mine.ID)
+	if err != nil {
+		return err
+	}
+	if older {
+		s.Log.Info("another run answered the command first", "issue", number, "command", cmd.CommentID)
+		return s.T.DeleteComment(ctx, mine.ID)
+	}
+	return nil
+}

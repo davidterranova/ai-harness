@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
-	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/tracker"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/version"
 )
 
@@ -26,10 +26,10 @@ func TestSweepFailsRunsThatNeverReported(t *testing.T) {
 	mem.AddComment(7, "ai-bot", "⏳ The `implementer` agent is working on this ticket. [Run log](https://git/run/9)\n\n"+runTag("implementer", 1, 2))
 	addLabel(t, mem, 7, "ai/working")
 
-	if n, err := SweepStale(ctx, mem, "ai-bot", start.Add(30*time.Minute), time.Hour); err != nil || n != 0 {
+	if n, err := SweepStale(ctx, mem, "ai-bot", start.Add(30*time.Minute), time.Hour, nil); err != nil || n != 0 {
 		t.Fatalf("a run within its time is left alone: %d, %v", n, err)
 	}
-	if n, err := SweepStale(ctx, mem, "ai-bot", start.Add(2*time.Hour), time.Hour); err != nil || n != 1 {
+	if n, err := SweepStale(ctx, mem, "ai-bot", start.Add(2*time.Hour), time.Hour, nil); err != nil || n != 1 {
 		t.Fatalf("SweepStale = %d, %v", n, err)
 	}
 	is, _ := mem.GetIssue(ctx, 7)
@@ -50,7 +50,7 @@ func TestSweepFailsRunsThatNeverReported(t *testing.T) {
 func TestSweepFailsRunsOnPullRequests(t *testing.T) {
 	ctx := context.Background()
 	mem, _ := setup(t, &fakeRunner{})
-	pr, err := mem.CreatePullRequest(ctx, tracker.PullRequest{Title: "feat", Head: "ai/1-x", Base: "main"})
+	pr, err := mem.CreatePullRequest(ctx, forge.PullRequest{Title: "feat", Head: "ai/1-x", Base: "main"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,7 +58,7 @@ func TestSweepFailsRunsOnPullRequests(t *testing.T) {
 	mem.AddComment(pr.Number, "ai-bot", "⏳ The `assistant` agent is working on this ticket. [Run log](https://git/run/9)\n\n"+runTag("assistant", 1, 1))
 	addLabel(t, mem, pr.Number, "ai/working")
 
-	if n, err := SweepStale(ctx, mem, "ai-bot", start.Add(2*time.Hour), time.Hour); err != nil || n != 1 {
+	if n, err := SweepStale(ctx, mem, "ai-bot", start.Add(2*time.Hour), time.Hour, nil); err != nil || n != 1 {
 		t.Fatalf("SweepStale = %d, %v", n, err)
 	}
 	is, _ := mem.GetIssue(ctx, pr.Number)

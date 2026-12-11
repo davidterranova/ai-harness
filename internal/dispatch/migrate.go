@@ -61,5 +61,5 @@ func (s *Service) migrate(ctx context.Context, number int64, cmd Command) error 
 	if ticket != number {
 		where = fmt.Sprintf("Ticket #%d", ticket)
 	}
-	return s.reply(ctx, number, cmd, fmt.Sprintf("🔀 %s moved from `%s` to `%s`. It stays in **%s**, and follows `%s` from now on.", where, from.Ref(), ref, st.Column, ref))
+	return s.replyNext(ctx, number, cmd, fmt.Sprintf("🔀 %s moved from `%s` to `%s`. It stays in **%s**, and follows `%s` from now on.", where, from.Ref(), ref, st.Column, ref), ticket, false)
 }

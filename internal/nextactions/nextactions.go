@@ -1,0 +1,298 @@
+// Package nextactions builds the "Next possible actions" block: a collapsed section that tells a
+// user what they can do with a ticket in its current state. The engine keeps it at the end of the
+// ticket's description and appends it to the comments it posts when a run ends or a command changes
+// the ticket. It is built only from the ticket's workflow version, its state and its labels, so it
+// stays right for every workflow version.
+package nextactions
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
+)
+
+// The markers around the block. The engine overwrites what is between them.
+const (
+	Begin = "<!-- ai-harness:next -->"
+	End   = "<!-- /ai-harness:next -->"
+)
+
+// The ai/* labels that say what an agent is doing on a ticket.
+const (
+	LabelWorking    = "ai/working"
+	LabelNeedsInput = "ai/needs-input"
+	LabelFailed     = "ai/failed"
+	LabelPaused     = "ai/paused"
+)
+
+// ErrMarkers is returned when a text holds a start marker without its end marker, or more than one
+// block: the engine cannot tell which part of the text is its own.
+var ErrMarkers = errors.New("the next-actions markers are unbalanced or repeated")
+
+// Ticket is what the block is built from.
+type Ticket struct {
+	// Number is named in the block when it is not zero: a reply on a pull request describes the ticket
+	// the pull request implements.
+	Number   int64
+	Workflow workflow.Workflow
+	State    workflow.State
+	// Open is false for a closed ticket, which is done whatever its status label says.
+	Open bool
+	// Labels are the ticket's labels; only the ai/* ones are read.
+	Labels []string
+	// Plans tells whether an agent refines or designs tickets, which is what `/ai approve` and the
+	// feedback `/ai fix` work on. Nil means no agent does.
+	Plans func(agent string) bool
+}
+
+func (t Ticket) has(label string) bool {
+	for _, l := range t.Labels {
+		if l == label {
+			return true
+		}
+	}
+	return false
+}
+
+func (t Ticket) plans() bool {
+	return t.State.OnEnter != nil && t.Plans != nil && t.Plans(t.State.OnEnter.Agent)
+}
+
+// Build returns the block, markers included. It starts with a horizontal rule, then a collapsed
+// <details> element.
+func Build(t Ticket) string {
+	var b strings.Builder
+	b.WriteString(Begin + "\n---\n<details><summary>Next possible actions</summary>\n\n")
+	if t.Open {
+		writeOpen(&b, t)
+	} else {
+		writeDone(&b, t)
+	}
+	b.WriteString("\n</details>\n" + End)
+	return b.String()
+}
+
+func subject(t Ticket) string {
+	if t.Number > 0 {
+		return fmt.Sprintf("Ticket #%d", t.Number)
+	}
+	return "This ticket"
+}
+
+const askLine = "- `/ai ask <question>`: ask the assistant about this ticket. It answers in a comment and changes nothing.\n"
+
+func writeDone(b *strings.Builder, t Ticket) {
+	fmt.Fprintf(b, "%s is done: nothing is left to move or run.\n\n", subject(t))
+	b.WriteString("**Commands** (comment on the ticket):\n\n" + askLine)
+}
+
+func writeOpen(b *strings.Builder, t Ticket) {
+	fmt.Fprintf(b, "%s is in **%s** (`%s`), workflow `%s`.\n", subject(t), t.State.Column, t.State.Label, t.Workflow.Ref())
+	if t.Workflow.SplitState != "" && t.State.ID == t.Workflow.SplitState {
+		b.WriteString("\nIt is split: it waits for its parts, and closes on its own once they are done.\n")
+	}
+	writeLabels(b, t)
+	writeMoves(b, t)
+	if h := t.State.OnEnter; h != nil {
+		fmt.Fprintf(b, "\n**Agent:** the `%s` agent works in this state. Its report follows in a comment.\n", h.Agent)
+	}
+	b.WriteString("\n**Commands** (comment on the ticket):\n\n")
+	for _, c := range commands(t) {
+		b.WriteString(c)
+	}
+}
+
+// labelAdvice is what each ai/* label asks of the user, in the order the labels are shown.
+var labelAdvice = []struct{ label, text string }{
+	{LabelWorking, "an agent is working. Wait for its report in a comment, or `/ai stop` it."},
+	{LabelNeedsInput, "the agent asked a question. Answer in a plain comment (no `/ai`), or `/ai fix <instructions>`."},
+	{LabelFailed, "the last run failed. Read the failure comment, then `/ai retry`."},
+	{LabelPaused, "agents are paused on this ticket. Comment `/ai resume` to resume."},
+}
+
+func writeLabels(b *strings.Builder, t Ticket) {
+	var lines []string
+	for _, a := range labelAdvice {
+		if t.has(a.label) {
+			lines = append(lines, fmt.Sprintf("- `%s`: %s\n", a.label, a.text))
+		}
+	}
+	if len(lines) > 0 {
+		b.WriteString("\n**What the labels ask of you:**\n\n" + strings.Join(lines, ""))
+	}
+}
+
+// writeMoves lists the moves a command makes. The engine declines them while an agent works.
+func writeMoves(b *strings.Builder, t Ticket) {
+	moves := t.Workflow.MoveCommands(t.State)
+	switch {
+	case len(moves) == 0:
+		b.WriteString("\n**Move the ticket:** no move command (`/ai start`, `design`, `refine`, `reproduce`, `back`) applies from here.\n")
+		return
+	case t.has(LabelWorking):
+		b.WriteString("\n**Move the ticket:** wait for the agent's report, or `/ai stop` it, then comment a command.\n")
+		return
+	}
+	b.WriteString("\n**Move the ticket** (comment the command):\n\n")
+	for _, m := range moves {
+		fmt.Fprintf(b, "- `/ai %s`: move it to **%s**.\n", m.Verb, m.To.Column)
+	}
+}
+
+// commands lists the `/ai` commands the engine accepts for the ticket in its state and with its
+// labels (see the dispatch package for the rules); the ones it would decline are left out.
+func commands(t Ticket) []string {
+	working, paused := t.has(LabelWorking), t.has(LabelPaused)
+	hook := t.State.OnEnter
+	out := []string{askLine}
+	if t.plans() && !working {
+		out = append(out, "- `/ai approve`: approve the refined or designed ticket and move it on.\n")
+	}
+	back, canBack := t.Workflow.ReworkTarget(t.State)
+	switch {
+	case paused:
+	case t.plans() && !working:
+		out = append(out, fmt.Sprintf("- `/ai fix <what to change>`: the `%s` agent runs again with your feedback.\n", hook.Agent))
+	case !t.plans() && hook != nil && canBack: // a state with no agent has no work to send back
+		out = append(out, fmt.Sprintf("- `/ai fix <what to change>`: send the ticket back to **%s** with your instructions.\n", back.Column))
+	}
+	if hook != nil && !paused && !working {
+		out = append(out, fmt.Sprintf("- `/ai retry`: run the `%s` agent again.\n", hook.Agent))
+	}
+	if working || (hook != nil && !paused) {
+		out = append(out, "- `/ai stop`: pause the agents on this ticket (adds `ai/paused`).\n")
+	}
+	if paused {
+		out = append(out, "- `/ai resume`: remove `ai/paused` and start the agent due in this state.\n")
+	}
+	if !working {
+		out = append(out, "- `/ai migrate <workflow>@<version>`: follow another version of a workflow from now on.\n")
+	}
+	return out
+}
+
+// locate finds the one block of a text: where it starts and where it ends, end marker included.
+// found is false when there is none; ErrMarkers when the markers do not form exactly one block.
+func locate(text string) (start, end int, found bool, err error) {
+	begins, ends := strings.Count(text, Begin), strings.Count(text, End)
+	if begins == 0 && ends == 0 {
+		return 0, 0, false, nil
+	}
+	start, stop := strings.Index(text, Begin), strings.Index(text, End)
+	if begins != 1 || ends != 1 || stop < start {
+		return 0, 0, false, ErrMarkers
+	}
+	return start, stop + len(End), true, nil
+}
+
+// Apply puts the block at the end of a description: it replaces the block the description has, or
+// appends one. Every byte outside the block stays as it is. A block that is not last (a human wrote
+// after it) is moved to the end. It returns ErrMarkers, and no text, when the markers are unbalanced
+// or repeated.
+func Apply(body, block string) (string, error) {
+	start, end, found, err := locate(body)
+	if err != nil {
+		return "", err
+	}
+	switch {
+	case !found:
+		return appendBlock(body, block), nil
+	case strings.TrimSpace(body[end:]) == "":
+		return body[:start] + block + body[end:], nil
+	}
+	return appendBlock(body[:start]+body[end:], block), nil
+}
+
+func appendBlock(text, block string) string {
+	switch {
+	case text == "" || strings.HasSuffix(text, "\n\n"):
+	case strings.HasSuffix(text, "\n"):
+		text += "\n"
+	default:
+		text += "\n\n"
+	}
+	return text + block + "\n"
+}
+
+// Current returns the block a text holds, markers included; false when it holds none or its markers
+// are unbalanced.
+func Current(text string) (string, bool) {
+	start, end, found, err := locate(text)
+	if err != nil || !found {
+		return "", false
+	}
+	return text[start:end], true
+}
+
+// Carry puts the block that from holds at the end of to, for a body the engine rewrites from
+// scratch. When from has no block, or to cannot take one, to is returned as it is.
+func Carry(from, to string) string {
+	block, ok := Current(from)
+	if !ok {
+		return to
+	}
+	out, err := Apply(to, block)
+	if err != nil {
+		return to
+	}
+	return out
+}
+
+// Strip removes the block from a text, for what an agent reads. A text whose markers are not
+// balanced is returned as it is.
+func Strip(text string) string {
+	start, end, found, err := locate(text)
+	if err != nil || !found {
+		return text
+	}
+	before, after := strings.TrimRight(text[:start], " \t\r\n"), strings.TrimLeft(text[end:], " \t\r\n")
+	switch {
+	case after == "":
+		return before
+	case before == "":
+		return after
+	}
+	return before + "\n\n" + after
+}
+
+// Update brings the block of an issue's description up to date. It reads the issue right before it
+// writes, so an edit saved before that read is kept, builds the block from the issue as read, and
+// writes only when the description changes. A pull request is left alone: it has no workflow state.
+// build returns false when the issue has no block to show. It returns whether it wrote.
+func Update(ctx context.Context, t forge.Issues, number int64, build func(forge.Issue) (string, bool)) (bool, error) {
+	is, err := t.GetIssue(ctx, number)
+	if err != nil {
+		return false, fmt.Errorf("read the description of #%d: %w", number, err)
+	}
+	if is.IsPull {
+		return false, nil
+	}
+	block, ok := build(is)
+	if !ok {
+		return false, nil
+	}
+	body, err := Apply(is.Body, block)
+	if err != nil {
+		return false, fmt.Errorf("description of #%d: %w", number, err)
+	}
+	if body == is.Body {
+		return false, nil
+	}
+	if err := t.EditIssueBody(ctx, number, body); err != nil {
+		return false, fmt.Errorf("write the description of #%d: %w", number, err)
+	}
+	return true, nil
+}
+
+// AppendTo adds the block to the end of a comment, after its text and before any hidden marker the
+// caller adds. An empty block leaves the comment as it is.
+func AppendTo(comment, block string) string {
+	if block == "" {
+		return comment
+	}
+	return strings.TrimRight(comment, "\n") + "\n\n" + block
+}

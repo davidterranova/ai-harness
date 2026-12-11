@@ -6,6 +6,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/nextactions"
 )
 
 var (
@@ -23,6 +25,7 @@ var (
 // ticket's task does not change. A design link is read through the tracker; a link that cannot be
 // read does not fail the run: the section says so.
 func (s *Service) technicalDesign(ctx context.Context, body string) string {
+	body = nextactions.Strip(body)
 	if design, ok := currentDesign(body); ok {
 		return designTask("", agreedDecisions(design), design, true)
 	}
@@ -40,7 +43,7 @@ func (s *Service) technicalDesign(ctx context.Context, body string) string {
 		s.Log.Warn("technical design not read", "issue", n, "error", err)
 		return unreadDesign(n)
 	}
-	design, ok := currentDesign(parent.Body)
+	design, ok := currentDesign(nextactions.Strip(parent.Body))
 	if !ok {
 		s.Log.Warn("technical design not read: the issue has no design block", "issue", n)
 		return unreadDesign(n)

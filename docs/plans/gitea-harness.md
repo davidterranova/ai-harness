@@ -392,6 +392,18 @@ Scope, decisions, contract and iterations: [refinement.md](refinement.md). In sh
 
 **Done when:** every acceptance criterion of [refinement.md](refinement.md) is ticked with its evidence, or waived by David.
 
+### Inc 9: Repositories on other git platforms
+
+**Value:** a repository whose code and pull requests stay on GitHub is onboarded and worked like a Gitea one.
+
+Scope, decisions, contract and iterations: [forges.md](forges.md). In short:
+- `internal/tracker` becomes `internal/forge`, a port for git platforms split into role interfaces, in platform-neutral terms (labels by name, boards keyed by issue number), with a `Platform` role for URLs and CI paths and one factory in `cmd/harness`. A conformance suite checks every adapter against the contract the domain relies on.
+- Exclusive label scopes are declared by the domain and kept by each adapter: natively on Gitea, on every write by the GitHub adapter.
+- Boards become optional: the last accepted status already comes from the label timeline (#98), so a repository without boards only loses the board view.
+- Then a GitHub adapter, GitHub onboarding, and runners for GitHub jobs. Gitea repositories behave as before throughout.
+
+**Done when:** every acceptance criterion of [forges.md](forges.md) is ticked with its evidence, or waived by David.
+
 ## Guardrails from day one
 
 - Only the repository owner and the users in the `HARNESS_ALLOWED_USERS` Actions variable can command agents. Payloads have no `author_association` (spike F3), and a bot that isn't an admin cannot look up other users' permissions (spike F10). Only repo admins can change the variable.
@@ -434,5 +446,6 @@ Scope, decisions, contract and iterations: [refinement.md](refinement.md). In sh
 | 6 | Run it safely, see cost | 4 | `feat/gitea-harness-inc6-ops`, `feat/reviewer-runs-checks`, `fix/image-concurrent-builds` | done | #26, #25, #28 |
 | 7 | Second workflow and a version bump | 4 | `feat/gitea-harness-inc7-bug-workflow`, `fix/reproduce-test-command` | done | #30, #35 |
 | 8 | Ticket refinement ([plan](refinement.md)) | 7 | `docs/refinement-plan`, then one branch per iteration | in progress | #63 |
+| 9 | Repositories on other git platforms ([plan](forges.md)) | 4 | `docs/forges-plan`, then one branch per iteration | in progress | |
 
 Inc 5, 6 and 7 can run in parallel once Inc 4 is merged.

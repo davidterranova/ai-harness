@@ -1,4 +1,4 @@
-package tracker
+package forge
 
 import (
 	"context"
@@ -9,9 +9,9 @@ import (
 	"time"
 )
 
-var _ Tracker = (*Memory)(nil)
+var _ Forge = (*Memory)(nil)
 
-// Memory is an in-memory Tracker for tests. Like Gitea, it keeps at most one exclusive label per
+// Memory is an in-memory Forge for tests. Like Gitea, it keeps at most one exclusive label per
 // scope on an issue, and an issue sits in at most one column of a board.
 type Memory struct {
 	mu       sync.Mutex
@@ -28,9 +28,16 @@ type Memory struct {
 	// PermissionErr, when set, is returned by every Permission call (a bot without admin rights).
 	PermissionErr error
 	Events        map[int64][]LabelEvent // by issue number
-	Pulls         []PullRequest
-	Reviews       map[int64][]Review // by pull request number
-	clock         time.Time
+	// Actor is who the label changes made through the Forge methods are attributed to; empty means
+	// Bot. A test sets it to a person to simulate a change made by hand.
+	Actor    string
+	Pulls    []PullRequest
+	Reviews  map[int64][]Review // by pull request number
+	clock    time.Time
+	blockers map[int64][]int64 // issue number -> numbers of the issues that block it
+	// commented holds when each comment was last written, by issue number and comment index. A
+	// comment a test appended to Comments directly has no time, and CommentsSince never returns it.
+	commented map[int64][]time.Time
 }
 
 // now is a strictly increasing clock, so events made one after the other in a test are ordered.
@@ -58,10 +65,19 @@ func NewMemory() *Memory {
 		nextID: 100, issues: map[int64]*memIssue{}, labels: map[int64]Label{},
 		Comments: map[int64][]string{}, Authors: map[int64][]string{}, Bot: "ai-bot", Permissions: map[string]string{},
 		Events: map[int64][]LabelEvent{}, Reviews: map[int64][]Review{},
+		blockers: map[int64][]int64{}, commented: map[int64][]time.Time{},
 	}
 }
 
 func (m *Memory) id() int64 { m.nextID++; return m.nextID }
+
+// actor is who a label change is attributed to. The caller holds m.mu.
+func (m *Memory) actor() string {
+	if m.Actor != "" {
+		return m.Actor
+	}
+	return m.Bot
+}
 
 // AddIssue creates an issue with the given labels (created on the fly, not exclusive unless they
 // already exist as such) and returns it.
@@ -207,9 +223,44 @@ func (m *Memory) CloseIssue(_ context.Context, number int64) error {
 	if !ok {
 		return fmt.Errorf("issue %d: %w", number, ErrNotFound)
 	}
+	for _, b := range m.blockers[number] {
+		if m.issues[b].Open {
+			return fmt.Errorf("close issue %d: blocked by #%d: %w", number, b, ErrBlocked)
+		}
+	}
 	is.Open = false
 	is.updated = time.Now()
 	return nil
+}
+
+// AddBlockedBy records that blocker blocks the issue; a second call for the same pair changes nothing.
+func (m *Memory) AddBlockedBy(_ context.Context, number, blocker int64) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, n := range []int64{number, blocker} {
+		if _, ok := m.issues[n]; !ok {
+			return fmt.Errorf("issue %d: %w", n, ErrNotFound)
+		}
+	}
+	if number == blocker {
+		return fmt.Errorf("issue %d cannot block itself", number)
+	}
+	for _, b := range m.blockers[number] {
+		if b == blocker {
+			return nil
+		}
+	}
+	m.blockers[number] = append(m.blockers[number], blocker)
+	return nil
+}
+
+func (m *Memory) ListBlockedBy(_ context.Context, number int64) ([]int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, ok := m.issues[number]; !ok {
+		return nil, fmt.Errorf("issue %d: %w", number, ErrNotFound)
+	}
+	return append([]int64(nil), m.blockers[number]...), nil
 }
 
 func (m *Memory) AddIssueLabels(_ context.Context, number int64, ids []int64) error {
@@ -241,13 +292,13 @@ func (m *Memory) addLabels(is *memIssue, ids []int64) error {
 				if !other.Exclusive || scope(name) != scope(l.Name) {
 					kept = append(kept, name)
 				} else {
-					m.Events[number] = append(m.Events[number], LabelEvent{ID: m.id(), Label: name, CreatedAt: m.now()})
+					m.Events[number] = append(m.Events[number], LabelEvent{ID: m.id(), Label: name, Actor: m.actor(), CreatedAt: m.now()})
 				}
 			}
 			is.Labels = kept
 		}
 		is.Labels = append(is.Labels, l.Name)
-		m.Events[number] = append(m.Events[number], LabelEvent{ID: m.id(), Label: l.Name, Added: true, CreatedAt: m.now()})
+		m.Events[number] = append(m.Events[number], LabelEvent{ID: m.id(), Label: l.Name, Added: true, Actor: m.actor(), CreatedAt: m.now()})
 	}
 	is.updated = time.Now()
 	return nil
@@ -268,7 +319,7 @@ func (m *Memory) RemoveIssueLabel(_ context.Context, number, id int64) error {
 		}
 	}
 	if len(kept) != len(is.Labels) {
-		m.Events[number] = append(m.Events[number], LabelEvent{ID: m.id(), Label: l.Name, CreatedAt: m.now()})
+		m.Events[number] = append(m.Events[number], LabelEvent{ID: m.id(), Label: l.Name, Actor: m.actor(), CreatedAt: m.now()})
 	}
 	is.Labels = kept
 	return nil
@@ -320,6 +371,19 @@ func (m *Memory) ListPullRequests(context.Context) ([]PullRequest, error) {
 	return out, nil
 }
 
+// ListMergedPullRequests returns the pull requests marked Merged, in the order they were added.
+func (m *Memory) ListMergedPullRequests(context.Context) ([]PullRequest, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []PullRequest
+	for _, pr := range m.Pulls {
+		if pr.Merged && !pr.Open {
+			out = append(out, pr)
+		}
+	}
+	return out, nil
+}
+
 func (m *Memory) ListReviews(_ context.Context, number int64) ([]Review, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -352,6 +416,7 @@ func (m *Memory) Comment(_ context.Context, number int64, body string) (Comment,
 	defer m.mu.Unlock()
 	m.Comments[number] = append(m.Comments[number], body)
 	m.Authors[number] = append(m.Authors[number], m.Bot)
+	m.touchComment(number, len(m.Comments[number])-1)
 	return Comment{ID: number*1000 + int64(len(m.Comments[number])), Author: m.Bot, Body: body}, nil
 }
 
@@ -372,6 +437,7 @@ func (m *Memory) EditComment(_ context.Context, id int64, body string) error {
 		return err
 	}
 	m.Comments[number][i] = body
+	m.touchComment(number, i)
 	return nil
 }
 
@@ -393,6 +459,40 @@ func (m *Memory) AddComment(number int64, author, body string) {
 	defer m.mu.Unlock()
 	m.Comments[number] = append(m.Comments[number], body)
 	m.Authors[number] = append(m.Authors[number], author)
+	m.touchComment(number, len(m.Comments[number])-1)
+}
+
+// touchComment records that a comment was written now. Comment times use the real clock, like a
+// platform's, so CommentsSince answers for times a caller takes from time.Now. The caller holds m.mu.
+func (m *Memory) touchComment(number int64, index int) {
+	times := m.commented[number]
+	for len(times) <= index {
+		times = append(times, time.Time{})
+	}
+	times[index] = time.Now()
+	m.commented[number] = times
+}
+
+// CommentsSince returns the comments of every issue written or edited at or after since, by issue
+// number and then oldest first.
+func (m *Memory) CommentsSince(_ context.Context, since time.Time) ([]Comment, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	numbers := make([]int64, 0, len(m.Comments))
+	for n := range m.Comments {
+		numbers = append(numbers, n)
+	}
+	sort.Slice(numbers, func(i, j int) bool { return numbers[i] < numbers[j] })
+	var out []Comment
+	for _, n := range numbers {
+		for i, body := range m.Comments[n] {
+			if i >= len(m.commented[n]) || m.commented[n][i].IsZero() || m.commented[n][i].Before(since) || m.Authors[n][i] == "" {
+				continue
+			}
+			out = append(out, Comment{ID: n*1000 + int64(i) + 1, Author: m.Authors[n][i], Body: body})
+		}
+	}
+	return out, nil
 }
 
 func (m *Memory) ListComments(_ context.Context, number int64) ([]Comment, error) {

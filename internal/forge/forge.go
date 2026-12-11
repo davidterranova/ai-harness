@@ -1,6 +1,8 @@
-// Package tracker is the port to the issue tracker: issues, labels, comments and project boards.
-// The harness logic depends on the Tracker interface only; internal/tracker/gitea implements it.
-package tracker
+// Package forge is the port to a repository on a git platform: issues, comments, labels, pull
+// requests, boards and repository administration, as small role interfaces. The harness logic
+// depends on these interfaces only; internal/forge/gitea implements them for Gitea, and Memory
+// for tests.
+package forge
 
 import (
 	"context"
@@ -13,6 +15,9 @@ var ErrNotFound = errors.New("not found")
 
 // ErrForbidden is returned when the harness account may not read or do something.
 var ErrForbidden = errors.New("forbidden")
+
+// ErrBlocked is returned when closing an issue that still has an open blocking issue.
+var ErrBlocked = errors.New("blocked by an open issue")
 
 // Issue is a ticket.
 type Issue struct {
@@ -97,6 +102,8 @@ type PullRequest struct {
 	URL    string
 	Open   bool
 	Author string // login of whoever opened it
+	// Merged is set on a pull request that was merged; such a pull request is not Open.
+	Merged bool
 }
 
 // Label is a repository label. Exclusive labels share a scope (the part before the last "/") and
@@ -140,8 +147,8 @@ type ListFilter struct {
 	Since time.Time
 }
 
-// Tracker is the issue tracker of one repository.
-type Tracker interface {
+// Issues is the issue side of a repository.
+type Issues interface {
 	GetIssue(ctx context.Context, number int64) (Issue, error)
 	// ListIssues lists issues only, never pull requests.
 	ListIssues(ctx context.Context, f ListFilter) ([]Issue, error)
@@ -149,37 +156,67 @@ type Tracker interface {
 	CreateIssue(ctx context.Context, title, body string, labelIDs []int64) (Issue, error)
 	// EditIssueBody replaces the description of an issue.
 	EditIssueBody(ctx context.Context, number int64, body string) error
-	// CloseIssue closes an issue. Closing a closed issue is not an error.
+	// CloseIssue closes an issue. Closing a closed issue is not an error. An issue with an open
+	// blocking issue is not closed: the error is ErrBlocked.
 	CloseIssue(ctx context.Context, number int64) error
-	AddIssueLabels(ctx context.Context, number int64, labelIDs []int64) error
-	RemoveIssueLabel(ctx context.Context, number int64, labelID int64) error
+	// AddBlockedBy marks an issue as blocked by another issue of the same repository. Marking it
+	// blocked by an issue that already blocks it is not an error.
+	AddBlockedBy(ctx context.Context, number, blocker int64) error
+	// ListBlockedBy returns the numbers of the issues that block an issue, in the order they were added.
+	ListBlockedBy(ctx context.Context, number int64) ([]int64, error)
+}
+
+// Comments are the comments on issues and pull requests.
+type Comments interface {
 	Comment(ctx context.Context, number int64, body string) (Comment, error)
 	EditComment(ctx context.Context, id int64, body string) error
 	DeleteComment(ctx context.Context, id int64) error
 	// ListComments returns the comments of an issue, oldest first.
 	ListComments(ctx context.Context, number int64) ([]Comment, error)
-	// Permission returns the permission level of a user on the repository (spike F3).
-	Permission(ctx context.Context, user string) (string, error)
+	// CommentsSince returns the comments of every issue and pull request of the repository that
+	// were created or edited since the given time.
+	CommentsSince(ctx context.Context, since time.Time) ([]Comment, error)
+}
+
+// Labels are the repository's labels and their changes on issues. The adapter keeps at most one
+// exclusive label per scope on an issue: adding one drops the others of its scope.
+type Labels interface {
+	ListLabels(ctx context.Context) ([]Label, error)
+	CreateLabel(ctx context.Context, l Label) (Label, error)
+	SetLabelExclusive(ctx context.Context, id int64, exclusive bool) error
+	SetLabelDescription(ctx context.Context, id int64, description string) error
+	AddIssueLabels(ctx context.Context, number int64, labelIDs []int64) error
+	RemoveIssueLabel(ctx context.Context, number int64, labelID int64) error
 	// LabelEvents returns the label changes of an issue, oldest first.
 	LabelEvents(ctx context.Context, number int64) ([]LabelEvent, error)
+}
 
+// PullRequests are the repository's branches as seen through pull requests and their reviews.
+type PullRequests interface {
 	DefaultBranch(ctx context.Context) (string, error)
 	// FindPullRequest returns the open pull request whose head is the branch, or ErrNotFound.
 	FindPullRequest(ctx context.Context, head string) (PullRequest, error)
 	// ListPullRequests returns the open pull requests.
 	ListPullRequests(ctx context.Context) ([]PullRequest, error)
+	// ListMergedPullRequests returns the pull requests that were merged, never an open or a
+	// closed-unmerged one.
+	ListMergedPullRequests(ctx context.Context) ([]PullRequest, error)
 	CreatePullRequest(ctx context.Context, pr PullRequest) (PullRequest, error)
 	// ListReviews returns the submitted reviews of a pull request, oldest first.
 	ListReviews(ctx context.Context, number int64) ([]Review, error)
 	// CreateReview submits a review: ReviewComment or ReviewRequestChanges. Gitea refuses
 	// ReviewRequestChanges (and an approval) from the pull request's own author.
 	CreateReview(ctx context.Context, number int64, state, body string) error
+}
 
-	ListLabels(ctx context.Context) ([]Label, error)
-	CreateLabel(ctx context.Context, l Label) (Label, error)
-	SetLabelExclusive(ctx context.Context, id int64, exclusive bool) error
-	SetLabelDescription(ctx context.Context, id int64, description string) error
+// Access tells who may do what on the repository.
+type Access interface {
+	// Permission returns the permission level of a user on the repository (spike F3).
+	Permission(ctx context.Context, user string) (string, error)
+}
 
+// Boards are the repository's project boards. An issue sits in at most one column of a board.
+type Boards interface {
 	// ListBoards returns the open boards with their columns.
 	ListBoards(ctx context.Context) ([]Board, error)
 	CreateBoard(ctx context.Context, title string) (Board, error)
@@ -191,4 +228,43 @@ type Tracker interface {
 	AddToColumn(ctx context.Context, boardID, columnID, issueID int64) error
 	MoveIssue(ctx context.Context, boardID, issueID, columnID int64) error
 	RemoveFromColumn(ctx context.Context, boardID, columnID, issueID int64) error
+}
+
+// Forge is one repository on a git platform, seen with the harness account's token. Consumers
+// depend on the roles they use rather than on the whole of it.
+type Forge interface {
+	Issues
+	Comments
+	Labels
+	PullRequests
+	Access
+	Boards
+}
+
+// RepoInfo describes a repository.
+type RepoInfo struct {
+	FullName      string
+	Owner         string
+	OwnerIsOrg    bool
+	DefaultBranch string
+	Private       bool
+}
+
+// Admin is a repository seen with an operator's token: the Forge plus the administration that
+// onboarding needs.
+type Admin interface {
+	Forge
+	RepoInfo(ctx context.Context) (RepoInfo, error)
+	CollaboratorPermission(ctx context.Context, user string) (string, error)
+	AddCollaborator(ctx context.Context, user, permission string) error
+	// SecretNames lists the repository's secrets, or its organisation's when org is set.
+	SecretNames(ctx context.Context, org bool) ([]string, error)
+	Variables(ctx context.Context, org bool) (map[string]string, error)
+	SetVariable(ctx context.Context, name, value string, exists bool) error
+	BranchProtected(ctx context.Context, branch string) (bool, error)
+	ProtectBranch(ctx context.Context, branch string, users []string) error
+	// FileContent returns a file's content on a branch, or ErrNotFound.
+	FileContent(ctx context.Context, branch, path string) (content, sha string, err error)
+	// CommitFiles commits the files on a new branch from base; false when nothing differs.
+	CommitFiles(ctx context.Context, base, branch, message string, files map[string]string) (bool, error)
 }

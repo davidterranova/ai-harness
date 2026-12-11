@@ -13,14 +13,14 @@ import (
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/boardsync"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/dispatch"
-	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/tracker"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
 )
 
 // Source is one repository, read with the bot's token.
 type Source interface {
-	ListIssues(ctx context.Context, f tracker.ListFilter) ([]tracker.Issue, error)
-	CommentsSince(ctx context.Context, since time.Time) ([]tracker.Comment, error)
+	ListIssues(ctx context.Context, f forge.ListFilter) ([]forge.Issue, error)
+	CommentsSince(ctx context.Context, since time.Time) ([]forge.Comment, error)
 }
 
 // Repo is the digest of one repository.
@@ -51,7 +51,7 @@ var attentionLabels = []string{"ai/failed", "ai/needs-input", "ai/paused"}
 // Collect reads one repository's tickets and the bot's comments since the given time.
 func Collect(ctx context.Context, name string, src Source, bot string, since time.Time) Repo {
 	r := Repo{Name: name, ByStatus: map[string]int{}, Runs: map[string]AgentRuns{}}
-	issues, err := src.ListIssues(ctx, tracker.ListFilter{Open: true})
+	issues, err := src.ListIssues(ctx, forge.ListFilter{Open: true})
 	if err != nil {
 		r.Err = err
 		return r
@@ -186,27 +186,27 @@ func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
 
 // Sink is the repository the digest is posted to (ai-harness).
 type Sink interface {
-	ListIssues(ctx context.Context, f tracker.ListFilter) ([]tracker.Issue, error)
-	ListLabels(ctx context.Context) ([]tracker.Label, error)
-	CreateLabel(ctx context.Context, l tracker.Label) (tracker.Label, error)
-	CreateIssue(ctx context.Context, title, body string, labelIDs []int64) (tracker.Issue, error)
+	ListIssues(ctx context.Context, f forge.ListFilter) ([]forge.Issue, error)
+	ListLabels(ctx context.Context) ([]forge.Label, error)
+	CreateLabel(ctx context.Context, l forge.Label) (forge.Label, error)
+	CreateIssue(ctx context.Context, title, body string, labelIDs []int64) (forge.Issue, error)
 	CloseIssue(ctx context.Context, number int64) error
 }
 
 // Publish opens the digest issue, marked harness/ignore so that no workflow picks it up, and
 // closes the earlier digests still open: the latest one is the only open one.
-func Publish(ctx context.Context, sink Sink, title, body string) (tracker.Issue, error) {
+func Publish(ctx context.Context, sink Sink, title, body string) (forge.Issue, error) {
 	label, err := ignoreLabel(ctx, sink)
 	if err != nil {
-		return tracker.Issue{}, err
+		return forge.Issue{}, err
 	}
-	open, err := sink.ListIssues(ctx, tracker.ListFilter{Open: true})
+	open, err := sink.ListIssues(ctx, forge.ListFilter{Open: true})
 	if err != nil {
-		return tracker.Issue{}, err
+		return forge.Issue{}, err
 	}
 	is, err := sink.CreateIssue(ctx, title, body, []int64{label.ID})
 	if err != nil {
-		return tracker.Issue{}, fmt.Errorf("create the digest issue: %w", err)
+		return forge.Issue{}, fmt.Errorf("create the digest issue: %w", err)
 	}
 	for _, o := range open {
 		if o.HasLabel(boardsync.IgnoreLabel) && strings.HasPrefix(o.Title, TitlePrefix) {
@@ -218,15 +218,15 @@ func Publish(ctx context.Context, sink Sink, title, body string) (tracker.Issue,
 	return is, nil
 }
 
-func ignoreLabel(ctx context.Context, sink Sink) (tracker.Label, error) {
+func ignoreLabel(ctx context.Context, sink Sink) (forge.Label, error) {
 	labels, err := sink.ListLabels(ctx)
 	if err != nil {
-		return tracker.Label{}, err
+		return forge.Label{}, err
 	}
 	for _, l := range labels {
 		if l.Name == boardsync.IgnoreLabel {
 			return l, nil
 		}
 	}
-	return sink.CreateLabel(ctx, tracker.Label{Name: boardsync.IgnoreLabel, Color: "#cccccc", Description: "Not a ticket: the harness leaves this issue alone"})
+	return sink.CreateLabel(ctx, forge.Label{Name: boardsync.IgnoreLabel, Color: "#cccccc", Description: "Not a ticket: the harness leaves this issue alone"})
 }

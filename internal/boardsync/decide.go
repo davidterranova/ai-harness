@@ -7,8 +7,8 @@ import (
 	"sort"
 	"strings"
 
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/project"
-	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/tracker"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
 )
 
@@ -30,12 +30,20 @@ type Decision struct {
 	RemoveLabels []string
 	// Notes are explained to the humans in one comment.
 	Notes []string
+	// Reverts are the changes of a person that this decision puts back.
+	Reverts []Revert
 }
 
 // Decide computes the target labels and card position of one issue. actor is who made the latest
 // change (workflow.ActorHuman, or an agent or event actor); when it is empty, transitions are not
 // checked, because the change cannot be attributed (a reconcile, or the bot's own follow-up).
-func Decide(is tracker.Issue, loc *Location, actor string, cat workflow.Catalog, proj project.Config) Decision {
+func Decide(is forge.Issue, loc *Location, actor string, cat workflow.Catalog, proj project.Config) Decision {
+	return decide(is, loc, actor, nil, cat, proj)
+}
+
+// decide is Decide with the history of the ticket's labels: a status or `ai/paused` change by a
+// person, which the history shows, is put back. A nil history reverts nothing.
+func decide(is forge.Issue, loc *Location, actor string, h *History, cat workflow.Catalog, proj project.Config) Decision {
 	var d Decision
 	if is.HasLabel(IgnoreLabel) {
 		d.Skip = true
@@ -48,8 +56,15 @@ func Decide(is tracker.Issue, loc *Location, actor string, cat workflow.Catalog,
 	}
 	w, _ := cat.Get(ref)
 	d.Workflow, d.Board = ref, w.Board
-	d.State = resolveState(is, loc, w, &d)
-	d.State = checkTransition(is, loc, actor, w, d.State, &d)
+	if back, ok := restoreStatus(is, w, h); ok {
+		d.State = back
+		d.Notes = append(d.Notes, statusRevertNote(w, back, h))
+		d.Reverts = append(d.Reverts, Revert{Label: h.StatusLabel, Actor: h.StatusActor, Restored: back.Label})
+	} else {
+		d.State = resolveState(is, loc, w, &d)
+		d.State = checkTransition(is, loc, actor, w, d.State, &d)
+	}
+	restorePaused(is, h, &d)
 	if !is.HasLabel(d.State.Label) {
 		d.AddLabels = append(d.AddLabels, d.State.Label)
 	}
@@ -66,7 +81,7 @@ func Decide(is tracker.Issue, loc *Location, actor string, cat workflow.Catalog,
 	return d
 }
 
-func resolveWorkflow(is tracker.Issue, cat workflow.Catalog, proj project.Config, d *Decision) (workflow.Ref, bool) {
+func resolveWorkflow(is forge.Issue, cat workflow.Catalog, proj project.Config, d *Decision) (workflow.Ref, bool) {
 	var found []string
 	for _, l := range is.Labels {
 		if strings.HasPrefix(l, workflow.LabelPrefix) {
@@ -114,7 +129,7 @@ func resolveWorkflow(is tracker.Issue, cat workflow.Catalog, proj project.Config
 	return ref, true
 }
 
-func resolveState(is tracker.Issue, loc *Location, w workflow.Workflow, d *Decision) workflow.State {
+func resolveState(is forge.Issue, loc *Location, w workflow.Workflow, d *Decision) workflow.State {
 	if !is.Open {
 		s, _ := w.StateByID(w.ClosedState)
 		return s
@@ -146,7 +161,7 @@ func resolveState(is tracker.Issue, loc *Location, w workflow.Workflow, d *Decis
 
 // checkTransition reverts a status change the workflow does not allow for the actor. The previous
 // state is where the card is: the board shows the last accepted state.
-func checkTransition(is tracker.Issue, loc *Location, actor string, w workflow.Workflow, to workflow.State, d *Decision) workflow.State {
+func checkTransition(is forge.Issue, loc *Location, actor string, w workflow.Workflow, to workflow.State, d *Decision) workflow.State {
 	if actor == "" || !is.Open || loc == nil || loc.Board != w.Board {
 		return to
 	}

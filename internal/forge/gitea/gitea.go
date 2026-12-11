@@ -1,4 +1,4 @@
-// Package gitea implements tracker.Tracker on the Gitea REST API (28.4 or later, for project boards).
+// Package gitea implements forge.Forge and forge.Admin on the Gitea REST API (28.4 or later, for project boards).
 package gitea
 
 import (
@@ -16,10 +16,10 @@ import (
 	"strings"
 	"time"
 
-	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/tracker"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 )
 
-var _ tracker.Tracker = (*Client)(nil)
+var _ forge.Forge = (*Client)(nil)
 
 const pageSize = 50
 
@@ -66,13 +66,18 @@ func (e *APIError) Error() string {
 	return fmt.Sprintf("gitea: %s %s: HTTP %d: %s", e.Method, e.Path, e.Status, e.Message)
 }
 
-// Unwrap maps a 404 to tracker.ErrNotFound so callers never see HTTP details.
+// Unwrap maps a 404 to forge.ErrNotFound, and a 412 on closing an issue (Gitea's "dependencies
+// left") to forge.ErrBlocked, so callers never see HTTP details.
 func (e *APIError) Unwrap() error {
 	switch e.Status {
+	case http.StatusPreconditionFailed:
+		if e.Method == http.MethodPatch {
+			return forge.ErrBlocked
+		}
 	case http.StatusNotFound:
-		return tracker.ErrNotFound
+		return forge.ErrNotFound
 	case http.StatusForbidden:
-		return tracker.ErrForbidden
+		return forge.ErrForbidden
 	}
 	return nil
 }
@@ -167,8 +172,8 @@ type apiLabel struct {
 	Exclusive   bool   `json:"exclusive"`
 }
 
-func (l apiLabel) toDomain() tracker.Label {
-	return tracker.Label{ID: l.ID, Name: l.Name, Color: l.Color, Description: l.Description, Exclusive: l.Exclusive}
+func (l apiLabel) toDomain() forge.Label {
+	return forge.Label{ID: l.ID, Name: l.Name, Color: l.Color, Description: l.Description, Exclusive: l.Exclusive}
 }
 
 type apiIssue struct {
@@ -181,23 +186,23 @@ type apiIssue struct {
 	PullRequest *struct{}  `json:"pull_request"`
 }
 
-func (i apiIssue) toDomain() tracker.Issue {
-	out := tracker.Issue{ID: i.ID, Number: i.Number, Title: i.Title, Body: i.Body, Open: i.State == "open", IsPull: i.PullRequest != nil}
+func (i apiIssue) toDomain() forge.Issue {
+	out := forge.Issue{ID: i.ID, Number: i.Number, Title: i.Title, Body: i.Body, Open: i.State == "open", IsPull: i.PullRequest != nil}
 	for _, l := range i.Labels {
 		out.Labels = append(out.Labels, l.Name)
 	}
 	return out
 }
 
-func (c *Client) GetIssue(ctx context.Context, number int64) (tracker.Issue, error) {
+func (c *Client) GetIssue(ctx context.Context, number int64) (forge.Issue, error) {
 	var i apiIssue
 	if err := c.do(ctx, http.MethodGet, c.repoPath("/issues/%d", number), nil, &i); err != nil {
-		return tracker.Issue{}, err
+		return forge.Issue{}, err
 	}
 	return i.toDomain(), nil
 }
 
-func (c *Client) ListIssues(ctx context.Context, f tracker.ListFilter) ([]tracker.Issue, error) {
+func (c *Client) ListIssues(ctx context.Context, f forge.ListFilter) ([]forge.Issue, error) {
 	q := url.Values{"type": {"issues"}, "state": {"closed"}}
 	if f.Open {
 		q.Set("state", "open")
@@ -209,7 +214,7 @@ func (c *Client) ListIssues(ctx context.Context, f tracker.ListFilter) ([]tracke
 	if err != nil {
 		return nil, err
 	}
-	out := make([]tracker.Issue, 0, len(raw))
+	out := make([]forge.Issue, 0, len(raw))
 	for _, i := range raw {
 		if i.PullRequest == nil {
 			out = append(out, i.toDomain())
@@ -218,7 +223,7 @@ func (c *Client) ListIssues(ctx context.Context, f tracker.ListFilter) ([]tracke
 	return out, nil
 }
 
-func (c *Client) CreateIssue(ctx context.Context, title, body string, labelIDs []int64) (tracker.Issue, error) {
+func (c *Client) CreateIssue(ctx context.Context, title, body string, labelIDs []int64) (forge.Issue, error) {
 	in := struct {
 		Title  string  `json:"title"`
 		Body   string  `json:"body"`
@@ -226,7 +231,7 @@ func (c *Client) CreateIssue(ctx context.Context, title, body string, labelIDs [
 	}{Title: title, Body: body, Labels: labelIDs}
 	var created apiIssue
 	if err := c.do(ctx, http.MethodPost, c.repoPath("/issues"), in, &created); err != nil {
-		return tracker.Issue{}, err
+		return forge.Issue{}, err
 	}
 	return created.toDomain(), nil
 }
@@ -239,6 +244,34 @@ func (c *Client) CloseIssue(ctx context.Context, number int64) error {
 	return c.do(ctx, http.MethodPatch, c.repoPath("/issues/%d", number), map[string]string{"state": "closed"}, nil)
 }
 
+// AddBlockedBy posts the dependency; Gitea answers 409 when it already exists, which is a success.
+func (c *Client) AddBlockedBy(ctx context.Context, number, blocker int64) error {
+	owner, name, _ := strings.Cut(c.repo, "/")
+	in := struct {
+		Index int64  `json:"index"`
+		Owner string `json:"owner"`
+		Repo  string `json:"repo"`
+	}{Index: blocker, Owner: owner, Repo: name}
+	err := c.do(ctx, http.MethodPost, c.repoPath("/issues/%d/dependencies", number), in, nil)
+	var api *APIError
+	if errors.As(err, &api) && api.Status == http.StatusConflict {
+		return nil
+	}
+	return err
+}
+
+func (c *Client) ListBlockedBy(ctx context.Context, number int64) ([]int64, error) {
+	raw, err := pages[apiIssue](ctx, c, c.repoPath("/issues/%d/dependencies", number), url.Values{})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]int64, 0, len(raw))
+	for _, i := range raw {
+		out = append(out, i.Number)
+	}
+	return out, nil
+}
+
 func (c *Client) AddIssueLabels(ctx context.Context, number int64, ids []int64) error {
 	return c.do(ctx, http.MethodPost, c.repoPath("/issues/%d/labels", number), map[string]any{"labels": ids}, nil)
 }
@@ -247,12 +280,12 @@ func (c *Client) RemoveIssueLabel(ctx context.Context, number, id int64) error {
 	return c.do(ctx, http.MethodDelete, c.repoPath("/issues/%d/labels/%d", number, id), nil, nil)
 }
 
-func (c *Client) Comment(ctx context.Context, number int64, body string) (tracker.Comment, error) {
+func (c *Client) Comment(ctx context.Context, number int64, body string) (forge.Comment, error) {
 	var cm apiComment
 	if err := c.do(ctx, http.MethodPost, c.repoPath("/issues/%d/comments", number), map[string]string{"body": body}, &cm); err != nil {
-		return tracker.Comment{}, err
+		return forge.Comment{}, err
 	}
-	return tracker.Comment{ID: cm.ID, Author: cm.User.Login, Body: cm.Body}, nil
+	return forge.Comment{ID: cm.ID, Author: cm.User.Login, Body: cm.Body}, nil
 }
 
 func (c *Client) EditComment(ctx context.Context, id int64, body string) error {
@@ -271,14 +304,14 @@ type apiComment struct {
 	} `json:"user"`
 }
 
-func (c *Client) ListComments(ctx context.Context, number int64) ([]tracker.Comment, error) {
+func (c *Client) ListComments(ctx context.Context, number int64) ([]forge.Comment, error) {
 	raw, err := pages[apiComment](ctx, c, c.repoPath("/issues/%d/comments", number), url.Values{})
 	if err != nil {
 		return nil, err
 	}
-	out := make([]tracker.Comment, 0, len(raw))
+	out := make([]forge.Comment, 0, len(raw))
 	for _, cm := range raw {
-		out = append(out, tracker.Comment{ID: cm.ID, Author: cm.User.Login, Body: cm.Body})
+		out = append(out, forge.Comment{ID: cm.ID, Author: cm.User.Login, Body: cm.Body})
 	}
 	return out, nil
 }
@@ -288,8 +321,8 @@ func (c *Client) Permission(ctx context.Context, user string) (string, error) {
 		Permission string `json:"permission"`
 	}
 	err := c.do(ctx, http.MethodGet, c.repoPath("/collaborators/%s/permission", url.PathEscape(user)), nil, &p)
-	if errors.Is(err, tracker.ErrNotFound) {
-		return tracker.PermissionNone, nil
+	if errors.Is(err, forge.ErrNotFound) {
+		return forge.PermissionNone, nil
 	}
 	if err != nil {
 		return "", err
@@ -310,18 +343,18 @@ type apiTimelineEvent struct {
 	} `json:"user"`
 }
 
-func (c *Client) LabelEvents(ctx context.Context, number int64) ([]tracker.LabelEvent, error) {
+func (c *Client) LabelEvents(ctx context.Context, number int64) ([]forge.LabelEvent, error) {
 	raw, err := pages[apiTimelineEvent](ctx, c, c.repoPath("/issues/%d/timeline", number), url.Values{})
 	if err != nil {
 		return nil, err
 	}
-	var out []tracker.LabelEvent
+	var out []forge.LabelEvent
 	for _, e := range raw {
 		if e.Type != "label" || e.Label == nil {
 			continue
 		}
 		// Gitea marks an added label with body "1" and a removed one with an empty body.
-		out = append(out, tracker.LabelEvent{ID: e.ID, Label: e.Label.Name, Added: e.Body == "1", Actor: e.User.Login, CreatedAt: e.CreatedAt})
+		out = append(out, forge.LabelEvent{ID: e.ID, Label: e.Label.Name, Added: e.Body == "1", Actor: e.User.Login, CreatedAt: e.CreatedAt})
 	}
 	return out, nil
 }
@@ -342,6 +375,7 @@ type apiPull struct {
 	Body    string `json:"body"`
 	HTMLURL string `json:"html_url"`
 	State   string `json:"state"`
+	Merged  bool   `json:"merged"`
 	Head    struct {
 		Ref string `json:"ref"`
 	} `json:"head"`
@@ -353,34 +387,49 @@ type apiPull struct {
 	} `json:"user"`
 }
 
-func (p apiPull) toDomain() tracker.PullRequest {
-	return tracker.PullRequest{Number: p.Number, Title: p.Title, Body: p.Body, URL: p.HTMLURL, Open: p.State == "open",
-		Head: p.Head.Ref, Base: p.Base.Ref, Author: p.User.Login}
+func (p apiPull) toDomain() forge.PullRequest {
+	return forge.PullRequest{Number: p.Number, Title: p.Title, Body: p.Body, URL: p.HTMLURL, Open: p.State == "open",
+		Head: p.Head.Ref, Base: p.Base.Ref, Author: p.User.Login, Merged: p.Merged}
 }
 
-func (c *Client) ListPullRequests(ctx context.Context) ([]tracker.PullRequest, error) {
+// ListMergedPullRequests reads the closed pull requests and keeps those that were merged.
+func (c *Client) ListMergedPullRequests(ctx context.Context) ([]forge.PullRequest, error) {
+	raw, err := pages[apiPull](ctx, c, c.repoPath("/pulls"), url.Values{"state": {"closed"}})
+	if err != nil {
+		return nil, err
+	}
+	var out []forge.PullRequest
+	for _, p := range raw {
+		if p.Merged {
+			out = append(out, p.toDomain())
+		}
+	}
+	return out, nil
+}
+
+func (c *Client) ListPullRequests(ctx context.Context) ([]forge.PullRequest, error) {
 	raw, err := pages[apiPull](ctx, c, c.repoPath("/pulls"), url.Values{"state": {"open"}})
 	if err != nil {
 		return nil, err
 	}
-	out := make([]tracker.PullRequest, 0, len(raw))
+	out := make([]forge.PullRequest, 0, len(raw))
 	for _, p := range raw {
 		out = append(out, p.toDomain())
 	}
 	return out, nil
 }
 
-func (c *Client) FindPullRequest(ctx context.Context, head string) (tracker.PullRequest, error) {
+func (c *Client) FindPullRequest(ctx context.Context, head string) (forge.PullRequest, error) {
 	all, err := c.ListPullRequests(ctx)
 	if err != nil {
-		return tracker.PullRequest{}, err
+		return forge.PullRequest{}, err
 	}
 	for _, p := range all {
 		if p.Head == head {
 			return p, nil
 		}
 	}
-	return tracker.PullRequest{}, fmt.Errorf("pull request from %s: %w", head, tracker.ErrNotFound)
+	return forge.PullRequest{}, fmt.Errorf("pull request from %s: %w", head, forge.ErrNotFound)
 }
 
 type apiReview struct {
@@ -393,17 +442,17 @@ type apiReview struct {
 	} `json:"user"`
 }
 
-func (c *Client) ListReviews(ctx context.Context, number int64) ([]tracker.Review, error) {
+func (c *Client) ListReviews(ctx context.Context, number int64) ([]forge.Review, error) {
 	raw, err := pages[apiReview](ctx, c, c.repoPath("/pulls/%d/reviews", number), url.Values{})
 	if err != nil {
 		return nil, err
 	}
-	out := make([]tracker.Review, 0, len(raw))
+	out := make([]forge.Review, 0, len(raw))
 	for _, r := range raw {
 		if r.State == "PENDING" {
 			continue
 		}
-		out = append(out, tracker.Review{ID: r.ID, Author: r.User.Login, State: r.State, Body: r.Body, SubmittedAt: r.SubmittedAt})
+		out = append(out, forge.Review{ID: r.ID, Author: r.User.Login, State: r.State, Body: r.Body, SubmittedAt: r.SubmittedAt})
 	}
 	return out, nil
 }
@@ -412,34 +461,34 @@ func (c *Client) CreateReview(ctx context.Context, number int64, state, body str
 	return c.do(ctx, http.MethodPost, c.repoPath("/pulls/%d/reviews", number), map[string]string{"event": state, "body": body}, nil)
 }
 
-func (c *Client) CreatePullRequest(ctx context.Context, pr tracker.PullRequest) (tracker.PullRequest, error) {
+func (c *Client) CreatePullRequest(ctx context.Context, pr forge.PullRequest) (forge.PullRequest, error) {
 	var created apiPull
 	body := map[string]string{"head": pr.Head, "base": pr.Base, "title": pr.Title, "body": pr.Body}
 	if err := c.do(ctx, http.MethodPost, c.repoPath("/pulls"), body, &created); err != nil {
-		return tracker.PullRequest{}, err
+		return forge.PullRequest{}, err
 	}
 	return created.toDomain(), nil
 }
 
 // --- labels ---------------------------------------------------------------------------------
 
-func (c *Client) ListLabels(ctx context.Context) ([]tracker.Label, error) {
+func (c *Client) ListLabels(ctx context.Context) ([]forge.Label, error) {
 	raw, err := pages[apiLabel](ctx, c, c.repoPath("/labels"), url.Values{})
 	if err != nil {
 		return nil, err
 	}
-	out := make([]tracker.Label, 0, len(raw))
+	out := make([]forge.Label, 0, len(raw))
 	for _, l := range raw {
 		out = append(out, l.toDomain())
 	}
 	return out, nil
 }
 
-func (c *Client) CreateLabel(ctx context.Context, l tracker.Label) (tracker.Label, error) {
+func (c *Client) CreateLabel(ctx context.Context, l forge.Label) (forge.Label, error) {
 	var created apiLabel
 	in := apiLabel{Name: l.Name, Color: l.Color, Description: l.Description, Exclusive: l.Exclusive}
 	if err := c.do(ctx, http.MethodPost, c.repoPath("/labels"), in, &created); err != nil {
-		return tracker.Label{}, err
+		return forge.Label{}, err
 	}
 	return created.toDomain(), nil
 }
@@ -465,42 +514,42 @@ type apiColumn struct {
 	Sorting int    `json:"sorting"`
 }
 
-func (c *Client) ListBoards(ctx context.Context) ([]tracker.Board, error) {
+func (c *Client) ListBoards(ctx context.Context) ([]forge.Board, error) {
 	projects, err := pages[apiProject](ctx, c, c.repoPath("/projects"), url.Values{"state": {"open"}})
 	if err != nil {
 		return nil, err
 	}
-	out := make([]tracker.Board, 0, len(projects))
+	out := make([]forge.Board, 0, len(projects))
 	for _, p := range projects {
 		cols, err := pages[apiColumn](ctx, c, c.repoPath("/projects/%d/columns", p.ID), url.Values{})
 		if err != nil {
 			return nil, err
 		}
-		b := tracker.Board{ID: p.ID, Title: p.Title}
+		b := forge.Board{ID: p.ID, Title: p.Title}
 		sort.SliceStable(cols, func(i, j int) bool { return cols[i].Sorting < cols[j].Sorting })
 		for _, col := range cols {
-			b.Columns = append(b.Columns, tracker.Column{ID: col.ID, Title: col.Title})
+			b.Columns = append(b.Columns, forge.Column{ID: col.ID, Title: col.Title})
 		}
 		out = append(out, b)
 	}
 	return out, nil
 }
 
-func (c *Client) CreateBoard(ctx context.Context, title string) (tracker.Board, error) {
+func (c *Client) CreateBoard(ctx context.Context, title string) (forge.Board, error) {
 	var p apiProject
 	body := map[string]string{"title": title, "template_type": "none", "card_type": "text_only"}
 	if err := c.do(ctx, http.MethodPost, c.repoPath("/projects"), body, &p); err != nil {
-		return tracker.Board{}, err
+		return forge.Board{}, err
 	}
-	return tracker.Board{ID: p.ID, Title: p.Title}, nil
+	return forge.Board{ID: p.ID, Title: p.Title}, nil
 }
 
-func (c *Client) CreateColumn(ctx context.Context, boardID int64, title string) (tracker.Column, error) {
+func (c *Client) CreateColumn(ctx context.Context, boardID int64, title string) (forge.Column, error) {
 	var col apiColumn
 	if err := c.do(ctx, http.MethodPost, c.repoPath("/projects/%d/columns", boardID), map[string]string{"title": title}, &col); err != nil {
-		return tracker.Column{}, err
+		return forge.Column{}, err
 	}
-	return tracker.Column{ID: col.ID, Title: col.Title}, nil
+	return forge.Column{ID: col.ID, Title: col.Title}, nil
 }
 
 func (c *Client) MoveColumns(ctx context.Context, boardID int64, columnIDs []int64) error {

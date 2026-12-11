@@ -8,7 +8,8 @@ import (
 	"regexp"
 	"strings"
 
-	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/tracker"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/nextactions"
 )
 
 // MaxSubtickets bounds the sub-tickets one refinement may propose: a split is for a ticket too big
@@ -163,6 +164,7 @@ func missingSections(body string) []string {
 // splitBody separates an issue body into its refined part and the author's original request. A
 // body that was never refined is all original.
 func splitBody(body string) (refined, original string) {
+	body = nextactions.Strip(body) // the engine's block is neither refined text nor the author's request
 	start := strings.Index(body, originalBegin)
 	end := strings.Index(body, originalEnd)
 	if start < 0 || end < start {
@@ -321,6 +323,7 @@ func (r *stateRun) deliverRefinement(ctx context.Context, rf refinement, origina
 	if start, end, ok := findDesign(r.is.Body); ok {
 		body = insertDesign(body, r.is.Body[start:end])
 	}
+	body = nextactions.Carry(r.is.Body, body) // the block stays at the end of the rewritten description
 	if err := s.T.EditIssueBody(ctx, number, body); err != nil {
 		return fmt.Errorf("rewrite the description of #%d: %w", number, err)
 	}
@@ -348,15 +351,14 @@ func (r *stateRun) deliverRefinement(ctx context.Context, rf refinement, origina
 			fmt.Fprintf(&b, "- %s\n", st.Title)
 		}
 	}
-	b.WriteString("\nNext: `/ai fix <what to change>` to refine it again, edit the description yourself, or `/ai approve` when it is right.\n")
 	fmt.Fprintf(&b, "\n%s\n\n%s", footer(r.agent, r.spent, s.RunURL), r.tag)
-	return s.T.EditComment(ctx, r.claim.ID, b.String())
+	return s.finishRun(ctx, number, r.claim.ID, b.String())
 }
 
 // RefineTask is the prompt of a refinement round: the original request, the current refined
 // version if there is one, the discussion (feedback such as `/ai fix` comes through it) and the
 // answer to the agent's last question.
-func RefineTask(repo string, is tracker.Issue, comments []tracker.Comment, base, refined, original string, answer *tracker.Comment) string {
+func RefineTask(repo string, is forge.Issue, comments []forge.Comment, base, refined, original string, answer *forge.Comment) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Refine issue #%d of the repository %s. The repository is checked out in the current directory, on its default branch `%s`, for reading only.\n\n", is.Number, repo, base)
 	fmt.Fprintf(&b, "## Issue #%d: %s\n\n### Original request\n\n%s\n", is.Number, is.Title, orNone(truncate(original, 8000)))

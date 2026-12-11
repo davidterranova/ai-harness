@@ -6,7 +6,7 @@ import (
 	"testing"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
-	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/tracker"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
 )
 
@@ -23,7 +23,7 @@ func (h *hookRunner) Run(ctx context.Context, req agent.Request) (agent.Result, 
 	return h.scriptRunner.Run(ctx, req)
 }
 
-func addLabel(t *testing.T, mem *tracker.Memory, n int64, name string) {
+func addLabel(t *testing.T, mem *forge.Memory, n int64, name string) {
 	t.Helper()
 	labels, _ := mem.ListLabels(context.Background())
 	for _, l := range labels {
@@ -72,6 +72,25 @@ func TestARunPausedWhileWorkingPushesNothing(t *testing.T) {
 		t.Fatalf("pushed %v, pulls %d, labels %v", work.pushed, len(mem.Pulls), is.Labels)
 	}
 	if c := lastComment(mem, 4); !strings.Contains(c, "⏹️ The `implementer` agent was stopped") || !strings.Contains(c, "~$0.50") {
+		t.Fatalf("comment = %q", c)
+	}
+}
+
+func TestARunPausedByHandSaysToRetry(t *testing.T) {
+	ctx := context.Background()
+	work := &fakeWork{changed: [][]string{{"Makefile"}}}
+	runner := &hookRunner{scriptRunner: scriptRunner{replies: []agent.Result{{Text: "COMMIT: x (#4)\n\nx"}}}}
+	mem, svc := workSetup(t, runner, work, nil)
+	runner.before = func() {
+		mem.Actor = "dev" // a person adds the label; board sync reverts it
+		addLabel(t, mem, 4, "ai/paused")
+		mem.Actor = ""
+	}
+	if ran, err := svc.RunState(ctx, 4); err != nil || !ran {
+		t.Fatalf("RunState = %t, %v", ran, err)
+	}
+	report, _, _ := strings.Cut(lastComment(mem, 4), "<!-- ai-harness:next -->") // the block below it is generic
+	if c := report; !strings.Contains(c, "was stopped") || !strings.Contains(c, "`/ai retry`") || strings.Contains(c, "`/ai resume`") {
 		t.Fatalf("comment = %q", c)
 	}
 }
@@ -183,7 +202,7 @@ func TestMigrateKeepsTheStatusOrRefuses(t *testing.T) {
 	svc.States.Catalog = cat
 	svc.States.Project.Enabled = map[string]int{"feature": 2, "bug": 1}
 	for _, name := range []string{"workflow/bug@1", "status/triage"} {
-		if _, err := mem.CreateLabel(ctx, tracker.Label{Name: name, Exclusive: true}); err != nil {
+		if _, err := mem.CreateLabel(ctx, forge.Label{Name: name, Exclusive: true}); err != nil {
 			t.Fatal(err)
 		}
 	}

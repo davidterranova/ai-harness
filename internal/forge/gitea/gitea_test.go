@@ -12,7 +12,7 @@ import (
 	"strings"
 	"testing"
 
-	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/tracker"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 )
 
 type timeoutErr struct{}
@@ -33,6 +33,29 @@ func TestLocalNetworkHint(t *testing.T) {
 	}
 	if h := localNetworkHint("192.168.0.132", errors.New("refused")); h != "" {
 		t.Errorf("non-timeout: hint = %q", h)
+	}
+}
+
+func TestListMergedPullRequestsKeepsOnlyMergedOnes(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/repos/o/r/pulls" || r.URL.Query().Get("state") != "closed" {
+			t.Errorf("unexpected request %s", r.URL)
+		}
+		_, _ = fmt.Fprint(w, `[{"number":3,"state":"closed","merged":true,"head":{"ref":"ai/1-x"}},{"number":4,"state":"closed","merged":false,"head":{"ref":"ai/2-y"}}]`)
+	}))
+	defer srv.Close()
+	c, err := New(srv.URL, "secret", "o/r")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	prs, err := c.ListMergedPullRequests(context.Background())
+
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(prs) != 1 || prs[0].Number != 3 || !prs[0].Merged || prs[0].Open || prs[0].Head != "ai/1-x" {
+		t.Fatalf("prs = %+v, want only #3, merged", prs)
 	}
 }
 
@@ -67,7 +90,7 @@ func TestListIssuesPaginatesAndDropsPullRequests(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	issues, err := c.ListIssues(context.Background(), tracker.ListFilter{Open: true})
+	issues, err := c.ListIssues(context.Background(), forge.ListFilter{Open: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,8 +110,8 @@ func TestNotFoundMapsToTrackerError(t *testing.T) {
 	defer srv.Close()
 	c, _ := New(srv.URL, "secret", "o/r")
 	_, err := c.GetIssue(context.Background(), 7)
-	if !errors.Is(err, tracker.ErrNotFound) {
-		t.Fatalf("got %v, want tracker.ErrNotFound", err)
+	if !errors.Is(err, forge.ErrNotFound) {
+		t.Fatalf("got %v, want forge.ErrNotFound", err)
 	}
 	var apiErr *APIError
 	if !errors.As(err, &apiErr) || apiErr.Status != http.StatusNotFound {

@@ -1,0 +1,443 @@
+// Package forgetest is the conformance suite of the forge port: the contract the harness relies on,
+// checked against an adapter. Every adapter runs it: the in-memory one in CI, the platform ones
+// against a scratch repository when asked (Inc 9, G6).
+//
+// The suite only adds to the repository it is given, and names everything it creates uniquely, so
+// a live scratch repository can be reused between runs.
+package forgetest
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
+)
+
+// Fixture is the repository a check runs against.
+type Fixture struct {
+	Forge forge.Forge
+	// Login is the account the Forge acts as: its comments and label changes are attributed to it,
+	// and it may write to the repository.
+	Login string
+	// Branch creates a branch with a commit that the default branch lacks, so that a pull request
+	// can be opened from it. Nil skips the checks that open a pull request.
+	Branch func(t *testing.T, name string)
+}
+
+// Run checks the adapter that setup returns against the contract. setup is called once per check.
+func Run(t *testing.T, setup func(t *testing.T) Fixture) {
+	checks := []struct {
+		name string
+		run  func(t *testing.T, f Fixture)
+	}{
+		{"issues", checkIssues},
+		{"missing issue", checkMissingIssue},
+		{"exclusive labels", checkExclusiveLabels},
+		{"label settings", checkLabelSettings},
+		{"label events", checkLabelEvents},
+		{"comments", checkComments},
+		{"blocked issues", checkBlocked},
+		{"boards", checkBoards},
+		{"pull requests", checkPullRequests},
+		{"access", checkAccess},
+	}
+	for _, c := range checks {
+		t.Run(c.name, func(t *testing.T) { c.run(t, setup(t)) })
+	}
+}
+
+// unique returns a name no earlier run used.
+func unique(prefix string) string {
+	return fmt.Sprintf("%s-%x", prefix, time.Now().UnixNano())
+}
+
+func must(t *testing.T, err error, what string) {
+	t.Helper()
+	if err != nil {
+		t.Fatalf("%s: %v", what, err)
+	}
+}
+
+func newIssue(t *testing.T, f Fixture, labels ...forge.Label) forge.Issue {
+	t.Helper()
+	ids := make([]int64, len(labels))
+	for i, l := range labels {
+		ids[i] = l.ID
+	}
+	is, err := f.Forge.CreateIssue(context.Background(), unique("forgetest issue"), "Created by the forge conformance suite.", ids)
+	must(t, err, "create issue")
+	return is
+}
+
+func newLabel(t *testing.T, f Fixture, name string, exclusive bool) forge.Label {
+	t.Helper()
+	l, err := f.Forge.CreateLabel(context.Background(), forge.Label{Name: name, Color: "#888888", Exclusive: exclusive})
+	must(t, err, "create label "+name)
+	if l.ID == 0 || l.Name != name {
+		t.Fatalf("create label %s: got %+v", name, l)
+	}
+	return l
+}
+
+func labelsOf(t *testing.T, f Fixture, number int64) []string {
+	t.Helper()
+	is, err := f.Forge.GetIssue(context.Background(), number)
+	must(t, err, "get issue")
+	got := slices.Clone(is.Labels)
+	slices.Sort(got)
+	return got
+}
+
+func checkIssues(t *testing.T, f Fixture) {
+	ctx := context.Background()
+	created := newIssue(t, f)
+	if created.Number == 0 || !created.Open || created.IsPull {
+		t.Fatalf("created issue: got %+v, want a number, open, not a pull request", created)
+	}
+	got, err := f.Forge.GetIssue(ctx, created.Number)
+	must(t, err, "get issue")
+	if got.Title != created.Title || got.Body != created.Body || !got.Open {
+		t.Errorf("get issue: got %+v, want %+v", got, created)
+	}
+
+	must(t, f.Forge.EditIssueBody(ctx, created.Number, "Edited body."), "edit body")
+	if got, _ := f.Forge.GetIssue(ctx, created.Number); got.Body != "Edited body." {
+		t.Errorf("body after edit: got %q", got.Body)
+	}
+
+	if !listed(t, f, created.Number, true) || listed(t, f, created.Number, false) {
+		t.Errorf("an open issue must be listed among the open issues only")
+	}
+	must(t, f.Forge.CloseIssue(ctx, created.Number), "close issue")
+	must(t, f.Forge.CloseIssue(ctx, created.Number), "close a closed issue")
+	if got, _ := f.Forge.GetIssue(ctx, created.Number); got.Open {
+		t.Errorf("closed issue is still open")
+	}
+	if listed(t, f, created.Number, true) || !listed(t, f, created.Number, false) {
+		t.Errorf("a closed issue must be listed among the closed issues only")
+	}
+}
+
+func listed(t *testing.T, f Fixture, number int64, open bool) bool {
+	t.Helper()
+	all, err := f.Forge.ListIssues(context.Background(), forge.ListFilter{Open: open})
+	must(t, err, "list issues")
+	return slices.ContainsFunc(all, func(is forge.Issue) bool { return is.Number == number })
+}
+
+func checkMissingIssue(t *testing.T, f Fixture) {
+	ctx := context.Background()
+	const missing = 999_999_999
+	if _, err := f.Forge.GetIssue(ctx, missing); !errors.Is(err, forge.ErrNotFound) {
+		t.Errorf("get a missing issue: got %v, want ErrNotFound", err)
+	}
+	if _, err := f.Forge.ListComments(ctx, missing); !errors.Is(err, forge.ErrNotFound) {
+		t.Errorf("list comments of a missing issue: got %v, want ErrNotFound", err)
+	}
+}
+
+// checkExclusiveLabels pins what the engine relies on when it sets a status or an ai/* label: adding
+// a label of an exclusive scope drops the other labels of that scope, and only those.
+func checkExclusiveLabels(t *testing.T, f Fixture) {
+	ctx := context.Background()
+	scope := unique("forgetest")
+	a := newLabel(t, f, scope+"/a", true)
+	b := newLabel(t, f, scope+"/b", true)
+	other := newLabel(t, f, unique("forgetest-other")+"/c", true)
+	plain := newLabel(t, f, unique("forgetest-plain"), false)
+
+	is := newIssue(t, f, a, other, plain)
+	want := []string{a.Name, other.Name, plain.Name}
+	slices.Sort(want)
+	if got := labelsOf(t, f, is.Number); !slices.Equal(got, want) {
+		t.Fatalf("labels at creation: got %v, want %v", got, want)
+	}
+
+	must(t, f.Forge.AddIssueLabels(ctx, is.Number, []int64{b.ID}), "add an exclusive label")
+	want = []string{b.Name, other.Name, plain.Name}
+	slices.Sort(want)
+	if got := labelsOf(t, f, is.Number); !slices.Equal(got, want) {
+		t.Errorf("after adding %s: got %v, want %v (only %s dropped)", b.Name, got, want, a.Name)
+	}
+
+	must(t, f.Forge.AddIssueLabels(ctx, is.Number, []int64{b.ID}), "add a label the issue has")
+	if got := labelsOf(t, f, is.Number); !slices.Equal(got, want) {
+		t.Errorf("after adding %s again: got %v, want %v", b.Name, got, want)
+	}
+
+	must(t, f.Forge.RemoveIssueLabel(ctx, is.Number, b.ID), "remove a label")
+	want = []string{other.Name, plain.Name}
+	slices.Sort(want)
+	if got := labelsOf(t, f, is.Number); !slices.Equal(got, want) {
+		t.Errorf("after removing %s: got %v, want %v", b.Name, got, want)
+	}
+}
+
+func checkLabelSettings(t *testing.T, f Fixture) {
+	ctx := context.Background()
+	l := newLabel(t, f, unique("forgetest")+"/settings", false)
+	must(t, f.Forge.SetLabelExclusive(ctx, l.ID, true), "make a label exclusive")
+	must(t, f.Forge.SetLabelDescription(ctx, l.ID, "Set by the forge conformance suite"), "set a description")
+	all, err := f.Forge.ListLabels(ctx)
+	must(t, err, "list labels")
+	i := slices.IndexFunc(all, func(x forge.Label) bool { return x.ID == l.ID })
+	if i < 0 {
+		t.Fatalf("label %s is not listed", l.Name)
+	}
+	if got := all[i]; got.Name != l.Name || !got.Exclusive || got.Description != "Set by the forge conformance suite" {
+		t.Errorf("listed label: got %+v, want it exclusive and described", got)
+	}
+}
+
+// checkLabelEvents pins what boardsync's revert reads: label changes oldest first, with growing ids,
+// attributed to whoever made them.
+func checkLabelEvents(t *testing.T, f Fixture) {
+	ctx := context.Background()
+	scope := unique("forgetest")
+	a := newLabel(t, f, scope+"/a", true)
+	b := newLabel(t, f, scope+"/b", true)
+	is := newIssue(t, f)
+	must(t, f.Forge.AddIssueLabels(ctx, is.Number, []int64{a.ID}), "add a")
+	must(t, f.Forge.AddIssueLabels(ctx, is.Number, []int64{b.ID}), "add b")
+	must(t, f.Forge.RemoveIssueLabel(ctx, is.Number, b.ID), "remove b")
+
+	events, err := f.Forge.LabelEvents(ctx, is.Number)
+	must(t, err, "label events")
+	var seq []string
+	for i, e := range events {
+		if i > 0 && e.ID <= events[i-1].ID {
+			t.Errorf("events are not oldest first: id %d after %d", e.ID, events[i-1].ID)
+		}
+		if e.Label != a.Name && e.Label != b.Name {
+			continue
+		}
+		if !strings.EqualFold(e.Actor, f.Login) {
+			t.Errorf("event %+v: actor %q, want %q", e, e.Actor, f.Login)
+		}
+		sign := "-"
+		if e.Added {
+			sign = "+"
+		}
+		// The drop of a by the exclusive scope may or may not be an event, depending on the platform.
+		if e.Label == a.Name && !e.Added {
+			continue
+		}
+		seq = append(seq, sign+e.Label)
+	}
+	want := []string{"+" + a.Name, "+" + b.Name, "-" + b.Name}
+	if !slices.Equal(seq, want) {
+		t.Errorf("label events: got %v, want %v", seq, want)
+	}
+}
+
+func checkComments(t *testing.T, f Fixture) {
+	ctx := context.Background()
+	since := time.Now().Add(-time.Minute) // allows for a platform clock a little behind ours
+	is := newIssue(t, f)
+	first, err := f.Forge.Comment(ctx, is.Number, "first")
+	must(t, err, "comment")
+	second, err := f.Forge.Comment(ctx, is.Number, "second")
+	must(t, err, "comment")
+	if first.ID == 0 || first.ID == second.ID || first.Body != "first" || !strings.EqualFold(first.Author, f.Login) {
+		t.Fatalf("comments: got %+v and %+v", first, second)
+	}
+
+	untouched, err := f.Forge.Comment(ctx, is.Number, "untouched")
+	must(t, err, "comment")
+
+	// Platforms keep comment times to the second: leave a second on each side of editedSince, so a
+	// platform clock up to a second off ours still puts the edit after it and untouched before.
+	time.Sleep(time.Second)
+	editedSince := time.Now()
+	time.Sleep(time.Second)
+	must(t, f.Forge.EditComment(ctx, first.ID, "first, edited"), "edit comment")
+	edited, err := f.Forge.CommentsSince(ctx, editedSince)
+	must(t, err, "comments since the edit")
+	if !slices.ContainsFunc(edited, func(c forge.Comment) bool { return c.ID == first.ID && c.Body == "first, edited" }) {
+		t.Errorf("comments since %s: the comment edited after it is missing", editedSince.Format(time.RFC3339))
+	}
+	if slices.ContainsFunc(edited, func(c forge.Comment) bool { return c.ID == untouched.ID }) {
+		t.Errorf("comments since %s: a comment untouched since is listed", editedSince.Format(time.RFC3339))
+	}
+	must(t, f.Forge.DeleteComment(ctx, untouched.ID), "delete comment")
+
+	must(t, f.Forge.DeleteComment(ctx, second.ID), "delete comment")
+	list, err := f.Forge.ListComments(ctx, is.Number)
+	must(t, err, "list comments")
+	if len(list) != 1 || list[0].ID != first.ID || list[0].Body != "first, edited" {
+		t.Errorf("comments after edit and delete: got %+v", list)
+	}
+
+	third, err := f.Forge.Comment(ctx, is.Number, "third")
+	must(t, err, "comment")
+	list, _ = f.Forge.ListComments(ctx, is.Number)
+	if len(list) != 2 || list[0].ID != first.ID || list[1].ID != third.ID {
+		t.Errorf("comments are not oldest first: got %+v", list)
+	}
+
+	recent, err := f.Forge.CommentsSince(ctx, since)
+	must(t, err, "comments since")
+	for _, want := range []forge.Comment{{ID: first.ID, Body: "first, edited"}, third} {
+		if !slices.ContainsFunc(recent, func(c forge.Comment) bool { return c.ID == want.ID && c.Body == want.Body }) {
+			t.Errorf("comments since %s: %d (%q) is missing", since.Format(time.RFC3339), want.ID, want.Body)
+		}
+	}
+	if slices.ContainsFunc(recent, func(c forge.Comment) bool { return c.ID == second.ID }) {
+		t.Errorf("comments since: a deleted comment is listed")
+	}
+	later, err := f.Forge.CommentsSince(ctx, time.Now().Add(time.Hour))
+	must(t, err, "comments since a future time")
+	if slices.ContainsFunc(later, func(c forge.Comment) bool { return c.ID == first.ID || c.ID == third.ID }) {
+		t.Errorf("comments since a future time: got %+v", later)
+	}
+}
+
+func checkBlocked(t *testing.T, f Fixture) {
+	ctx := context.Background()
+	blocked, blocker, second := newIssue(t, f), newIssue(t, f), newIssue(t, f)
+	must(t, f.Forge.AddBlockedBy(ctx, blocked.Number, blocker.Number), "add blocked by")
+	must(t, f.Forge.AddBlockedBy(ctx, blocked.Number, second.Number), "add a second blocker")
+	must(t, f.Forge.AddBlockedBy(ctx, blocked.Number, blocker.Number), "add the same blocker again")
+	got, err := f.Forge.ListBlockedBy(ctx, blocked.Number)
+	must(t, err, "list blocked by")
+	if want := []int64{blocker.Number, second.Number}; !slices.Equal(got, want) {
+		t.Errorf("blocked by: got %v, want %v", got, want)
+	}
+
+	if err := f.Forge.CloseIssue(ctx, blocked.Number); !errors.Is(err, forge.ErrBlocked) {
+		t.Errorf("close a blocked issue: got %v, want ErrBlocked", err)
+	}
+	must(t, f.Forge.CloseIssue(ctx, blocker.Number), "close the first blocker")
+	if err := f.Forge.CloseIssue(ctx, blocked.Number); !errors.Is(err, forge.ErrBlocked) {
+		t.Errorf("close an issue with one open blocker left: got %v, want ErrBlocked", err)
+	}
+	must(t, f.Forge.CloseIssue(ctx, second.Number), "close the second blocker")
+	must(t, f.Forge.CloseIssue(ctx, blocked.Number), "close an issue whose blockers are closed")
+}
+
+func checkBoards(t *testing.T, f Fixture) {
+	ctx := context.Background()
+	board, err := f.Forge.CreateBoard(ctx, unique("forgetest board"))
+	must(t, err, "create board")
+	todo, err := f.Forge.CreateColumn(ctx, board.ID, "Todo")
+	must(t, err, "create column")
+	done, err := f.Forge.CreateColumn(ctx, board.ID, "Done")
+	must(t, err, "create column")
+
+	listedBoard := func() forge.Board {
+		t.Helper()
+		all, err := f.Forge.ListBoards(ctx)
+		must(t, err, "list boards")
+		i := slices.IndexFunc(all, func(b forge.Board) bool { return b.ID == board.ID })
+		if i < 0 {
+			t.Fatalf("board %q is not listed", board.Title)
+		}
+		return all[i]
+	}
+	if got := listedBoard(); got.Title != board.Title || got.Column("Todo") == nil || got.Column("Done") == nil {
+		t.Fatalf("listed board: got %+v", got)
+	}
+
+	// A platform may add default columns to a new board; MoveColumns wants every one of them.
+	cols := listedBoard().Columns
+	order := []int64{done.ID, todo.ID}
+	for _, c := range cols {
+		if c.ID != todo.ID && c.ID != done.ID {
+			order = append(order, c.ID)
+		}
+	}
+	must(t, f.Forge.MoveColumns(ctx, board.ID, order), "move columns")
+	var titles []string
+	for _, c := range listedBoard().Columns {
+		if c.ID == todo.ID || c.ID == done.ID {
+			titles = append(titles, c.Title)
+		}
+	}
+	if want := []string{"Done", "Todo"}; !slices.Equal(titles, want) {
+		t.Errorf("columns after the move: got %v, want %v", titles, want)
+	}
+
+	is := newIssue(t, f)
+	in := func(col forge.Column) bool {
+		t.Helper()
+		ids, err := f.Forge.ColumnIssues(ctx, board.ID, col.ID)
+		must(t, err, "column issues")
+		return slices.Contains(ids, is.ID)
+	}
+	must(t, f.Forge.AddToColumn(ctx, board.ID, todo.ID, is.ID), "add to column")
+	if !in(todo) || in(done) {
+		t.Errorf("after adding to Todo: in Todo %v, in Done %v", in(todo), in(done))
+	}
+	must(t, f.Forge.MoveIssue(ctx, board.ID, is.ID, done.ID), "move issue")
+	if in(todo) || !in(done) {
+		t.Errorf("after moving to Done: in Todo %v, in Done %v", in(todo), in(done))
+	}
+	must(t, f.Forge.RemoveFromColumn(ctx, board.ID, done.ID, is.ID), "remove from column")
+	if in(todo) || in(done) {
+		t.Errorf("after removing: in Todo %v, in Done %v", in(todo), in(done))
+	}
+}
+
+func checkPullRequests(t *testing.T, f Fixture) {
+	ctx := context.Background()
+	base, err := f.Forge.DefaultBranch(ctx)
+	must(t, err, "default branch")
+	if base == "" {
+		t.Fatal("default branch is empty")
+	}
+	if _, err := f.Forge.FindPullRequest(ctx, unique("forgetest-no-such-branch")); !errors.Is(err, forge.ErrNotFound) {
+		t.Errorf("find a pull request from a branch without one: got %v, want ErrNotFound", err)
+	}
+	if f.Branch == nil {
+		t.Skip("the fixture cannot create branches")
+	}
+
+	head := unique("forgetest")
+	f.Branch(t, head)
+	pr, err := f.Forge.CreatePullRequest(ctx, forge.PullRequest{Head: head, Base: base, Title: unique("forgetest pull"), Body: "Opened by the forge conformance suite."})
+	must(t, err, "create pull request")
+	if pr.Number == 0 || !pr.Open || pr.Head != head || pr.Base != base || !strings.EqualFold(pr.Author, f.Login) {
+		t.Fatalf("created pull request: got %+v", pr)
+	}
+	found, err := f.Forge.FindPullRequest(ctx, head)
+	must(t, err, "find pull request")
+	if found.Number != pr.Number {
+		t.Errorf("found pull request #%d, want #%d", found.Number, pr.Number)
+	}
+
+	open, err := f.Forge.ListPullRequests(ctx)
+	must(t, err, "list pull requests")
+	if !slices.ContainsFunc(open, func(p forge.PullRequest) bool { return p.Number == pr.Number }) {
+		t.Errorf("open pull requests miss #%d", pr.Number)
+	}
+	merged, err := f.Forge.ListMergedPullRequests(ctx)
+	must(t, err, "list merged pull requests")
+	if slices.ContainsFunc(merged, func(p forge.PullRequest) bool { return p.Number == pr.Number }) {
+		t.Errorf("merged pull requests list the open #%d", pr.Number)
+	}
+	if listed(t, f, pr.Number, true) {
+		t.Errorf("the open issues list pull request #%d", pr.Number)
+	}
+
+	must(t, f.Forge.CreateReview(ctx, pr.Number, forge.ReviewComment, "Reviewed by the forge conformance suite."), "comment review")
+	reviews, err := f.Forge.ListReviews(ctx, pr.Number)
+	must(t, err, "list reviews")
+	if !slices.ContainsFunc(reviews, func(r forge.Review) bool {
+		return r.State == forge.ReviewComment && strings.EqualFold(r.Author, f.Login)
+	}) {
+		t.Errorf("reviews of #%d: got %+v, want the comment review", pr.Number, reviews)
+	}
+}
+
+func checkAccess(t *testing.T, f Fixture) {
+	got, err := f.Forge.Permission(context.Background(), f.Login)
+	must(t, err, "permission")
+	if !forge.CanWrite(got) {
+		t.Errorf("permission of %s: got %q, want write or more", f.Login, got)
+	}
+}

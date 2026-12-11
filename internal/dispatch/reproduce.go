@@ -7,7 +7,7 @@ import (
 	"regexp"
 	"strings"
 
-	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/tracker"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 )
 
 // testLine names the command that runs the reproducing test.
@@ -138,10 +138,10 @@ func (r *stateRun) deliverReproduction(ctx context.Context, branch, report, comm
 		fmt.Fprintf(&b, "\nThe ticket moves to **%s**: check that the test fails for the reason the ticket describes, then move it on to have it fixed.\n", next.Column)
 	}
 	fmt.Fprintf(&b, "\n%s\n\n%s", footer(r.agent, r.spent, s.RunURL), r.tag)
-	return s.T.EditComment(ctx, r.claim.ID, b.String())
+	return s.finishRun(ctx, number, r.claim.ID, b.String())
 }
 
 // ReproduceTask is the prompt of a reproduction round.
-func ReproduceTask(repo string, is tracker.Issue, comments []tracker.Comment, branch string, resumed bool, answer *tracker.Comment) string {
+func ReproduceTask(repo string, is forge.Issue, comments []forge.Comment, branch string, resumed bool, answer *forge.Comment) string {
 	return ticketTask("Reproduce the bug of", repo, is, comments, branch, resumed, answer)
 }

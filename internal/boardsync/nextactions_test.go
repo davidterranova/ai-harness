@@ -1,0 +1,272 @@
+package boardsync
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"io"
+	"log/slog"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/nextactions"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/project"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
+)
+
+// bodyOf returns the description of an issue.
+func bodyOf(t *testing.T, mem *forge.Memory, n int64) string {
+	t.Helper()
+	is, err := mem.GetIssue(context.Background(), n)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return is.Body
+}
+
+func setLabel(t *testing.T, mem *forge.Memory, n int64, name string) {
+	t.Helper()
+	ctx := context.Background()
+	labels, _ := mem.ListLabels(ctx)
+	for _, l := range labels {
+		if l.Name == name {
+			if err := mem.AddIssueLabels(ctx, n, []int64{l.ID}); err != nil {
+				t.Fatal(err)
+			}
+			return
+		}
+	}
+	t.Fatalf("no label %s", name)
+}
+
+func syncOnce(t *testing.T, svc *Service, n int64) {
+	t.Helper()
+	if _, err := svc.SyncIssue(context.Background(), n, "", true); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSyncWritesOneBlockAtTheEndOfTheDescription(t *testing.T) {
+	ctx := context.Background()
+	mem := forge.NewMemory()
+	mem.AddIssue(1, true)
+	if err := mem.EditIssueBody(ctx, 1, "A request.\n\n<!-- ai-harness:original -->\nkept\n<!-- /ai-harness:original -->\n"); err != nil {
+		t.Fatal(err)
+	}
+	svc := newService(t, mem)
+	if err := svc.SyncLabels(ctx); err != nil {
+		t.Fatal(err)
+	}
+	syncOnce(t, svc, 1)
+
+	got := bodyOf(t, mem, 1)
+	if !strings.HasPrefix(got, "A request.\n\n<!-- ai-harness:original -->\nkept\n<!-- /ai-harness:original -->\n") {
+		t.Errorf("every byte outside the block is unchanged:\n%s", got)
+	}
+	if strings.Count(got, nextactions.Begin) != 1 || !strings.HasSuffix(got, nextactions.End+"\n") {
+		t.Errorf("one block at the end:\n%s", got)
+	}
+	if !strings.Contains(got, "---\n<details><summary>Next possible actions</summary>") || !strings.Contains(got, "**Todo** (`status/todo`)") {
+		t.Errorf("the block names the state:\n%s", got)
+	}
+
+	// A human moves the ticket: the block follows.
+	setLabel(t, mem, 1, "status/in-progress")
+	syncOnce(t, svc, 1)
+	if got := bodyOf(t, mem, 1); !strings.Contains(got, "**In Progress** (`status/in-progress`)") || strings.Count(got, nextactions.Begin) != 1 {
+		t.Errorf("the block describes the new state:\n%s", got)
+	}
+	if len(mem.Comments[1]) != 0 {
+		t.Errorf("no comment is posted for the block: %v", mem.Comments[1])
+	}
+}
+
+func TestSyncWritesNothingWhenTheBlockIsCurrent(t *testing.T) {
+	ctx := context.Background()
+	mem := forge.NewMemory()
+	mem.AddIssue(1, true)
+	writes := &countingWrites{Memory: mem}
+	cat, proj := fixture(t)
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	svc := New(writes, cat, proj, log)
+	if err := svc.SyncLabels(ctx); err != nil {
+		t.Fatal(err)
+	}
+	syncOnce(t, svc, 1)
+	if writes.n != 1 {
+		t.Fatalf("first sync writes the block once, wrote %d times", writes.n)
+	}
+	if _, _, err := New(writes, cat, proj, log).Reconcile(ctx, time.Now().Add(-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if writes.n != 1 {
+		t.Errorf("a reconcile of a current block writes no description, wrote %d times", writes.n)
+	}
+}
+
+func TestSyncPutsADeletedBlockBack(t *testing.T) {
+	ctx := context.Background()
+	mem := forge.NewMemory()
+	mem.AddIssue(1, true)
+	svc := newService(t, mem)
+	if err := svc.SyncLabels(ctx); err != nil {
+		t.Fatal(err)
+	}
+	syncOnce(t, svc, 1)
+	if err := mem.EditIssueBody(ctx, 1, "A human removed it."); err != nil {
+		t.Fatal(err)
+	}
+	syncOnce(t, svc, 1)
+	got := bodyOf(t, mem, 1)
+	if !strings.HasPrefix(got, "A human removed it.\n\n"+nextactions.Begin) || !strings.HasSuffix(got, nextactions.End+"\n") {
+		t.Errorf("the block is back at the end:\n%s", got)
+	}
+}
+
+func TestSyncLeavesTheDescriptionWithUnbalancedMarkers(t *testing.T) {
+	ctx := context.Background()
+	mem := forge.NewMemory()
+	mem.AddIssue(1, true)
+	broken := "text\n" + nextactions.Begin + "\nhalf a block"
+	if err := mem.EditIssueBody(ctx, 1, broken); err != nil {
+		t.Fatal(err)
+	}
+	var logs bytes.Buffer
+	cat, proj := fixture(t)
+	svc := New(mem, cat, proj, slog.New(slog.NewTextHandler(&logs, nil)))
+	if err := svc.SyncLabels(ctx); err != nil {
+		t.Fatal(err)
+	}
+	syncOnce(t, svc, 1)
+	if got := bodyOf(t, mem, 1); got != broken {
+		t.Errorf("the description is unchanged: %q", got)
+	}
+	if out := logs.String(); !strings.Contains(out, "level=WARN") || !strings.Contains(out, "issue=1") {
+		t.Errorf("a warning names the issue:\n%s", out)
+	}
+	// Once a human fixes the markers, the next sync writes the block.
+	if err := mem.EditIssueBody(ctx, 1, "text"); err != nil {
+		t.Fatal(err)
+	}
+	syncOnce(t, svc, 1)
+	if !strings.Contains(bodyOf(t, mem, 1), nextactions.Begin) {
+		t.Error("the block is written once the markers are fixed")
+	}
+}
+
+func TestSyncSkipsTicketsItDoesNotManage(t *testing.T) {
+	ctx := context.Background()
+	for name, labels := range map[string][]string{
+		"harness/ignore":               {"harness/ignore"},
+		"a workflow not enabled":       {"workflow/research"},
+		"a version not in the catalog": {"workflow/feature@9"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			mem := forge.NewMemory()
+			mem.AddIssue(1, true, labels...)
+			if err := mem.EditIssueBody(ctx, 1, "untouched"); err != nil {
+				t.Fatal(err)
+			}
+			syncOnce(t, newService(t, mem), 1)
+			if got := bodyOf(t, mem, 1); got != "untouched" {
+				t.Errorf("description = %q", got)
+			}
+		})
+	}
+}
+
+func TestAWriteFailureDoesNotFailTheSync(t *testing.T) {
+	ctx := context.Background()
+	mem := forge.NewMemory()
+	mem.AddIssue(1, true)
+	var logs bytes.Buffer
+	cat, proj := fixture(t)
+	svc := New(failingWrites{mem}, cat, proj, slog.New(slog.NewTextHandler(&logs, nil)))
+	if err := svc.SyncLabels(ctx); err != nil {
+		t.Fatal(err)
+	}
+	res, err := svc.SyncIssue(ctx, 1, "", true)
+	if err != nil {
+		t.Fatalf("the sync succeeds: %v", err)
+	}
+	if len(res.Changes) == 0 {
+		t.Error("the sync still did its work")
+	}
+	if out := logs.String(); !strings.Contains(out, "level=ERROR") || !strings.Contains(out, "issue=1") || !strings.Contains(out, "error=") {
+		t.Errorf("the failure is logged with the issue and the error:\n%s", out)
+	}
+}
+
+func TestTwoSyncsAtOnceLeaveOneBlock(t *testing.T) {
+	ctx := context.Background()
+	mem := forge.NewMemory()
+	mem.AddIssue(1, true)
+	if err := newService(t, mem).SyncLabels(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	for i := 0; i < 2; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if _, err := newService(t, mem).SyncIssue(ctx, 1, "", true); err != nil {
+				t.Error(err)
+			}
+		}()
+	}
+	wg.Wait()
+	syncOnce(t, newService(t, mem), 1)
+	if got := bodyOf(t, mem, 1); strings.Count(got, nextactions.Begin) != 1 || strings.Count(got, nextactions.End) != 1 {
+		t.Errorf("exactly one block:\n%s", got)
+	}
+}
+
+func TestTheBlockListsApproveAndFixOnlyWhenAnAgentPlans(t *testing.T) {
+	ctx := context.Background()
+	cat, err := workflow.NewCatalog(workflow.Workflow{
+		Name: "feature", Version: 5, Board: "Feature", ClosedState: "done",
+		States: []workflow.State{
+			{ID: "refinement", Label: "status/refinement", Column: "Refinement", OnEnter: &workflow.Hook{Agent: "refiner"}},
+			{ID: "todo", Label: "status/todo", Column: "Todo"},
+			{ID: "done", Label: "status/done", Column: "Done"},
+		},
+		Transitions: []workflow.Transition{{From: "refinement", To: "todo", By: []string{"human"}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mem := forge.NewMemory()
+	mem.AddIssue(1, true, "workflow/feature@5", "status/refinement")
+	svc := New(mem, cat, project.Config{DefaultWorkflow: "feature", Enabled: map[string]int{"feature": 5}}, slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil)))
+	if err := svc.SyncLabels(ctx); err != nil {
+		t.Fatal(err)
+	}
+	syncOnce(t, svc, 1)
+	if got := bodyOf(t, mem, 1); strings.Contains(got, "`/ai approve`") {
+		t.Errorf("no planner known: no approve\n%s", got)
+	}
+	svc.Plans = func(string) bool { return true }
+	syncOnce(t, svc, 1)
+	if got := bodyOf(t, mem, 1); !strings.Contains(got, "`/ai approve`") {
+		t.Errorf("a planner is known: approve is listed\n%s", got)
+	}
+}
+
+// failingWrites is a tracker that cannot write a description.
+type failingWrites struct{ *forge.Memory }
+
+func (failingWrites) EditIssueBody(context.Context, int64, string) error { return errors.New("boom") }
+
+// countingWrites counts the description writes.
+type countingWrites struct {
+	*forge.Memory
+	n int
+}
+
+func (c *countingWrites) EditIssueBody(ctx context.Context, number int64, body string) error {
+	c.n++
+	return c.Memory.EditIssueBody(ctx, number, body)
+}

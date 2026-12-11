@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
-	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/tracker"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 )
 
 const bindingDesign = "## Technical design\n\n### Options under discussion\n\n- **O-1** use a queue\n\n### Agreed decisions\n\n- **TD-1** use a table\n- **TD-2** keep the CLI flat\n\n### Architecture\n\nx\n"
@@ -161,8 +161,8 @@ func TestTasksHoldTheTechnicalDesign(t *testing.T) {
 func reviewVerdict(t *testing.T, design, change string) agent.Result {
 	t.Helper()
 	_, svc := setup(t, &fakeRunner{})
-	is := tracker.Issue{Number: 1, Title: "Render the report", Body: "Render the report as a table.\n\n" + renderDesign(design)}
-	pr := tracker.PullRequest{Number: 2, Head: "ai/1-render-the-report", Base: "main"}
+	is := forge.Issue{Number: 1, Title: "Render the report", Body: "Render the report as a table.\n\n" + renderDesign(design)}
+	pr := forge.PullRequest{Number: 2, Head: "ai/1-render-the-report", Base: "main"}
 	task := ReviewTask("homelab/ai-harness", is, pr, "") + svc.technicalDesign(context.Background(), is.Body) +
 		"\n## Change under review\n\nThe pull request holds exactly this diff (review it as given; do not look for another):\n\n```diff\n" + change + "\n```\n"
 	cfg, err := agent.Load(os.DirFS("../../harness"))

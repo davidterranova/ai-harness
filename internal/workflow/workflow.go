@@ -51,6 +51,10 @@ func EventActor(name string) string { return "event:" + name }
 // split state.
 const EventSplitApproved = "split_approved"
 
+// EventPartsDone is the event the engine raises when the last part of a split ticket is done: it
+// moves the ticket from its split state to the closed state.
+const EventPartsDone = "parts_done"
+
 // Allows reports whether the actor may move a ticket from one state to another. Staying in the
 // same state is always allowed.
 func (w Workflow) Allows(from, to, actor string) bool {
@@ -65,6 +69,98 @@ func (w Workflow) Allows(from, to, actor string) bool {
 			if b == actor {
 				return true
 			}
+		}
+	}
+	return false
+}
+
+// ReworkTarget is the state a human sends a ticket back to for more work: an earlier state of the
+// workflow that runs an agent and that the workflow lets a human move the ticket to.
+func (w Workflow) ReworkTarget(from State) (State, bool) {
+	for _, st := range w.States {
+		if st.ID == from.ID {
+			break // only states before the current one count as "back"
+		}
+		if st.OnEnter != nil && w.Allows(from.ID, st.ID, ActorHuman) {
+			return st, true
+		}
+	}
+	return State{}, false
+}
+
+// HumanMoves lists the states a human may move a ticket to from a state, in the workflow's order.
+func (w Workflow) HumanMoves(from State) []State {
+	var out []State
+	for _, st := range w.States {
+		if st.ID != from.ID && w.Allows(from.ID, st.ID, ActorHuman) {
+			out = append(out, st)
+		}
+	}
+	return out
+}
+
+// Move is a move a human makes by commenting an `/ai` command.
+type Move struct {
+	// Verb is the command, without `/ai `.
+	Verb string
+	To   State
+}
+
+// Verbs of the move commands.
+const (
+	VerbStart     = "start"
+	VerbDesign    = "design"
+	VerbRefine    = "refine"
+	VerbReproduce = "reproduce"
+	VerbApprove   = "approve"
+	VerbBack      = "back"
+)
+
+// moveVerbs names, by the ids of the states it joins, the command that makes each human move that
+// has one. It is the one place that maps transitions to commands; the skip moves and the moves into
+// or out of Split have none.
+var moveVerbs = map[[2]string]string{
+	{"todo", "in-progress"}:        VerbStart,
+	{"refinement", "architecture"}: VerbDesign,
+	{"todo", "architecture"}:       VerbDesign,
+	{"todo", "refinement"}:         VerbRefine,
+	{"architecture", "refinement"}: VerbRefine,
+	{"triage", "reproduce"}:        VerbReproduce,
+	{"confirm", "reproduce"}:       VerbReproduce,
+	{"confirm", "in-progress"}:     VerbApprove,
+	{"in-progress", "todo"}:        VerbBack,
+	{"in-progress", "confirm"}:     VerbBack,
+	{"reproduce", "triage"}:        VerbBack,
+}
+
+// MoveCommands lists the moves a human may make from a state with a command, in the workflow's
+// order. A move the workflow does not let the human actor make is not listed, whatever its name.
+func (w Workflow) MoveCommands(from State) []Move {
+	var out []Move
+	for _, to := range w.HumanMoves(from) {
+		if verb, ok := moveVerbs[[2]string{from.ID, to.ID}]; ok {
+			out = append(out, Move{Verb: verb, To: to})
+		}
+	}
+	return out
+}
+
+// MoveFor finds the move a command makes from a state.
+func (w Workflow) MoveFor(from State, verb string) (Move, bool) {
+	for _, m := range w.MoveCommands(from) {
+		if m.Verb == verb {
+			return m, true
+		}
+	}
+	return Move{}, false
+}
+
+// MovesInto reports whether a command moves tickets of this workflow into the state, from some
+// other state: a ticket already there has nothing left to do for it.
+func (w Workflow) MovesInto(verb string, to State) bool {
+	for pair, v := range moveVerbs {
+		if v == verb && pair[1] == to.ID && w.Allows(pair[0], pair[1], ActorHuman) {
+			return true
 		}
 	}
 	return false

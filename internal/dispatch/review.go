@@ -10,7 +10,8 @@ import (
 	"time"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
-	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/tracker"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/nextactions"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
 )
 
@@ -26,7 +27,7 @@ var (
 
 // LinkedIssue returns the ticket a pull request implements: from its ai/<n>-… branch, or from a
 // "Closes #n" in its description.
-func LinkedIssue(pr tracker.PullRequest) (int64, bool) {
+func LinkedIssue(pr forge.PullRequest) (int64, bool) {
 	if m := headIssue.FindStringSubmatch(pr.Head); m != nil {
 		n, _ := strconv.ParseInt(m[1], 10, 64)
 		return n, true
@@ -39,17 +40,17 @@ func LinkedIssue(pr tracker.PullRequest) (int64, bool) {
 }
 
 // pullForIssue finds the open pull request that implements a ticket.
-func (s *Service) pullForIssue(ctx context.Context, number int64) (tracker.PullRequest, error) {
+func (s *Service) pullForIssue(ctx context.Context, number int64) (forge.PullRequest, error) {
 	prs, err := s.T.ListPullRequests(ctx)
 	if err != nil {
-		return tracker.PullRequest{}, err
+		return forge.PullRequest{}, err
 	}
 	for _, pr := range prs {
 		if n, ok := LinkedIssue(pr); ok && n == number {
 			return pr, nil
 		}
 	}
-	return tracker.PullRequest{}, fmt.Errorf("pull request for #%d: %w", number, tracker.ErrNotFound)
+	return forge.PullRequest{}, fmt.Errorf("pull request for #%d: %w", number, forge.ErrNotFound)
 }
 
 // Ticket returns the ticket a number stands for: the number itself, or for a pull request the
@@ -73,13 +74,13 @@ func (s *Service) Ticket(ctx context.Context, number int64) (int64, error) {
 			}
 		}
 	}
-	return 0, fmt.Errorf("pull request #%d is not linked to a ticket: %w", number, tracker.ErrNotFound)
+	return 0, fmt.Errorf("pull request #%d is not linked to a ticket: %w", number, forge.ErrNotFound)
 }
 
 // nothingToReview reports whether the reviewer must not start: the ticket has no linked pull
 // request, or the engine already said so for this entry and nobody asked `/ai retry` since. It posts
 // the notice once, and touches no label: this is not a failed run.
-func (s *Service) nothingToReview(ctx context.Context, number, entry int64, comments []tracker.Comment) (bool, error) {
+func (s *Service) nothingToReview(ctx context.Context, number, entry int64, comments []forge.Comment) (bool, error) {
 	marker := fmt.Sprintf(noPRMarker, entry)
 	var noticed, retried int64 // id of the latest notice, and of the latest retry after it
 	for _, c := range comments {
@@ -100,7 +101,7 @@ func (s *Service) nothingToReview(ctx context.Context, number, entry int64, comm
 	}
 	if _, err := s.pullForIssue(ctx, number); err == nil {
 		return false, nil
-	} else if !errors.Is(err, tracker.ErrNotFound) {
+	} else if !errors.Is(err, forge.ErrNotFound) {
 		return false, err
 	}
 	body := fmt.Sprintf("**ai-harness**: there is nothing to review yet: no pull request is linked to this ticket. Open one whose description says `Closes #%d` (or whose branch is `ai/%d-…`), then comment `/ai retry` to start the reviewer.\n\n%s", number, number, marker)
@@ -111,7 +112,7 @@ func (s *Service) nothingToReview(ctx context.Context, number, entry int64, comm
 // reviewFeedback is the pull request's conversation, for an implementer round that follows a review.
 func (s *Service) reviewFeedback(ctx context.Context, number int64) (string, error) {
 	pr, err := s.pullForIssue(ctx, number)
-	if errors.Is(err, tracker.ErrNotFound) {
+	if errors.Is(err, forge.ErrNotFound) {
 		return "", nil
 	}
 	if err != nil {
@@ -133,7 +134,7 @@ func (s *Service) reviewFeedback(ctx context.Context, number int64) (string, err
 		parts = append(parts, fmt.Sprintf("**Review by %s (%s)**:\n%s", r.Author, r.State, truncate(r.Body, 4000)))
 	}
 	for _, c := range comments {
-		body := strings.TrimSpace(replyMarker.ReplaceAllString(c.Body, ""))
+		body := strings.TrimSpace(replyMarker.ReplaceAllString(nextactions.Strip(c.Body), ""))
 		if body != "" {
 			parts = append(parts, fmt.Sprintf("**%s** on the pull request: %s", c.Author, truncate(body, 2000)))
 		}
@@ -178,11 +179,11 @@ func (r *stateRun) review(ctx context.Context) error {
 
 	// The ticket's status, not the review state, sends the work back. Gitea refuses "request changes"
 	// from a pull request's own author, which the bot is when the implementer opened it.
-	state := tracker.ReviewComment
+	state := forge.ReviewComment
 	head := "🤖 **AI review: no blocking issue found.** A human still approves and merges."
 	if verdict == "changes" {
 		if pr.Author != s.Bot {
-			state = tracker.ReviewRequestChanges
+			state = forge.ReviewRequestChanges
 		}
 		head = fmt.Sprintf("🤖 **AI review: changes requested** (round %d of %d).", rounds, MaxReviewRounds)
 	}
@@ -212,7 +213,7 @@ func (r *stateRun) review(ctx context.Context) error {
 		next = "Changes requested: the ticket goes back to **" + back.Column + "** and the implementer addresses the review on the same branch."
 	}
 	summary := fmt.Sprintf("🔎 **The `%s` agent reviewed %s.**\n\n%s\n\n%s\n\n%s", r.agent.Name, pr.URL, next, footer(r.agent, r.spent, s.RunURL), r.tag)
-	return s.T.EditComment(ctx, r.claim.ID, summary)
+	return s.finishRun(ctx, number, r.claim.ID, summary)
 }
 
 // checkReport runs every project check on the checked-out branch and reports each result, so the
@@ -236,9 +237,9 @@ func (r *stateRun) checkReport(ctx context.Context) string {
 }
 
 // ReviewTask is the prompt of a review round.
-func ReviewTask(repo string, is tracker.Issue, pr tracker.PullRequest, checks string) string {
+func ReviewTask(repo string, is forge.Issue, pr forge.PullRequest, checks string) string {
 	return fmt.Sprintf("Review pull request #%d of the repository %s: branch `%s` into `%s`. The branch is checked out in the current directory; see the change with `git diff origin/%s...HEAD` and `git log origin/%s..HEAD`.\n\n## Ticket #%d: %s\n\n%s\n\n## Pull request description\n\n%s\n\n## Checks\n\n%s\n",
-		pr.Number, repo, pr.Head, pr.Base, pr.Base, pr.Base, is.Number, is.Title, truncate(is.Body, ticketBodyLimit), truncate(pr.Body, 6000), checks)
+		pr.Number, repo, pr.Head, pr.Base, pr.Base, pr.Base, is.Number, is.Title, truncate(nextactions.Strip(is.Body), ticketBodyLimit), truncate(pr.Body, 6000), checks)
 }
 
 // Rework sends a ticket in review back to the implementer when a human asked for changes, by an
@@ -256,12 +257,12 @@ func (s *Service) Rework(ctx context.Context, number int64) (bool, error) {
 	if !ok {
 		return false, nil
 	}
-	back, ok := reworkTarget(w, state)
+	back, ok := w.ReworkTarget(state)
 	if !ok {
 		return false, nil
 	}
 	pr, err := s.pullForIssue(ctx, number)
-	if errors.Is(err, tracker.ErrNotFound) {
+	if errors.Is(err, forge.ErrNotFound) {
 		return false, nil
 	}
 	if err != nil {
@@ -277,7 +278,7 @@ func (s *Service) Rework(ctx context.Context, number int64) (bool, error) {
 		return false, err
 	}
 	for _, rv := range reviews {
-		if rv.State != tracker.ReviewRequestChanges || rv.Author == s.Bot || !rv.SubmittedAt.After(entered) {
+		if rv.State != forge.ReviewRequestChanges || rv.Author == s.Bot || !rv.SubmittedAt.After(entered) {
 			continue
 		}
 		allowed, err := s.mayCommand(ctx, rv.Author)
@@ -296,21 +297,7 @@ func (s *Service) Rework(ctx context.Context, number int64) (bool, error) {
 	return false, nil
 }
 
-// reworkTarget is the state a human sends a ticket back to for more work: an earlier state of the
-// workflow that runs an agent and that the workflow lets a human move the ticket to.
-func reworkTarget(w workflow.Workflow, from workflow.State) (workflow.State, bool) {
-	for _, st := range w.States {
-		if st.ID == from.ID {
-			break // only states before the current one count as "back"
-		}
-		if st.OnEnter != nil && w.Allows(from.ID, st.ID, workflow.ActorHuman) {
-			return st, true
-		}
-	}
-	return workflow.State{}, false
-}
-
-func entryTime(events []tracker.LabelEvent, label string) (t time.Time) {
+func entryTime(events []forge.LabelEvent, label string) (t time.Time) {
 	var id int64
 	for _, e := range events {
 		if e.Added && e.Label == label && e.ID > id {
@@ -345,18 +332,18 @@ func (s *Service) retry(ctx context.Context, number int64, cmd Command) error {
 	case state.OnEnter == nil:
 		return s.reply(ctx, number, cmd, fmt.Sprintf("No agent runs in **%s**, where ticket #%d is, so there is nothing to retry.", state.Column, ticket))
 	case is.HasLabel(labelPaused):
-		return s.reply(ctx, number, cmd, fmt.Sprintf("Ticket #%d is paused: remove `ai/paused` first.", ticket))
+		return s.reply(ctx, number, cmd, fmt.Sprintf("Ticket #%d is paused: `/ai resume` it first.", ticket))
 	case is.HasLabel(labelWorking):
 		return s.reply(ctx, number, cmd, fmt.Sprintf("An agent is already working on ticket #%d.", ticket))
 	}
 	ack := fmt.Sprintf("🔁 Running the `%s` agent again in **%s**.", state.OnEnter.Agent, state.Column)
 	if ticket == number {
-		return s.reply(ctx, number, cmd, ack+"\n\n"+retryMarker)
+		return s.replyNext(ctx, number, cmd, ack+"\n\n"+retryMarker, ticket, false)
 	}
 	if _, err := s.T.Comment(ctx, ticket, fmt.Sprintf("%s @%s asked for it on #%d.\n\n%s", ack, cmd.Author, number, retryMarker)); err != nil {
 		return err
 	}
-	return s.reply(ctx, number, cmd, fmt.Sprintf("🔁 Running the `%s` agent again on ticket #%d.", state.OnEnter.Agent, ticket))
+	return s.replyNext(ctx, number, cmd, fmt.Sprintf("🔁 Running the `%s` agent again on ticket #%d.", state.OnEnter.Agent, ticket), ticket, false)
 }
 
 func (s *Service) fix(ctx context.Context, number int64, cmd Command) error {
@@ -381,7 +368,7 @@ func (s *Service) fix(ctx context.Context, number int64, cmd Command) error {
 	if planner, ok := s.planningAgent(state); ok {
 		return s.planAgain(ctx, number, ticket, is, state, planner, cmd)
 	}
-	back, ok := reworkTarget(w, state)
+	back, ok := w.ReworkTarget(state)
 	if !ok {
 		return s.reply(ctx, number, cmd, fmt.Sprintf("Ticket #%d is in **%s**, which workflow `%s` does not send back to an agent. `/ai fix` works on tickets in review.", ticket, state.Column, w.Ref()))
 	}
@@ -392,20 +379,20 @@ func (s *Service) fix(ctx context.Context, number int64, cmd Command) error {
 	if ticket != number {
 		where = fmt.Sprintf("ticket #%d", ticket)
 	}
-	return s.reply(ctx, number, cmd, fmt.Sprintf("Sent %s back to **%s**: the implementer picks it up with your instructions and the review so far.", where, back.Column))
+	return s.replyNext(ctx, number, cmd, fmt.Sprintf("Sent %s back to **%s**: the implementer picks it up with your instructions and the review so far.", where, back.Column), ticket, false)
 }
 
 // planAgain handles "/ai fix" on a ticket in refinement or architecture: the state's agent (the
 // refiner, the architect) runs again, as for `/ai retry`, and reads the instruction in the
 // discussion.
-func (s *Service) planAgain(ctx context.Context, number, ticket int64, is tracker.Issue, state workflow.State, planner agent.Agent, cmd Command) error {
+func (s *Service) planAgain(ctx context.Context, number, ticket int64, is forge.Issue, state workflow.State, planner agent.Agent, cmd Command) error {
 	switch {
 	case ticket != number:
 		return s.reply(ctx, number, cmd, fmt.Sprintf("Ticket #%d is in **%s**: comment `/ai fix` on the ticket itself.", ticket, state.Column))
 	case strings.TrimSpace(cmd.Args) == "":
 		return s.reply(ctx, number, cmd, "Say what to change after the command, for example `/ai fix closed cards are exported too`.")
 	case is.HasLabel(labelPaused):
-		return s.reply(ctx, number, cmd, "This ticket is paused: remove `ai/paused` first.")
+		return s.reply(ctx, number, cmd, "This ticket is paused: `/ai resume` it first.")
 	case is.HasLabel(labelWorking):
 		return s.reply(ctx, number, cmd, fmt.Sprintf("The %s is already working on this ticket; send your feedback once its report is in.", planner.Name))
 	}
@@ -413,5 +400,5 @@ func (s *Service) planAgain(ctx context.Context, number, ticket int64, is tracke
 	if planner.CanDesign {
 		what = "designs this ticket again"
 	}
-	return s.reply(ctx, number, cmd, fmt.Sprintf("🔁 The %s %s with your instructions.\n\n%s", planner.Name, what, retryMarker))
+	return s.replyNext(ctx, number, cmd, fmt.Sprintf("🔁 The %s %s with your instructions.\n\n%s", planner.Name, what, retryMarker), ticket, false)
 }

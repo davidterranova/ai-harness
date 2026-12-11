@@ -34,10 +34,10 @@ import (
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/boardsync"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/dispatch"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge/gitea"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/gitops"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/project"
-	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/tracker"
-	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/tracker/gitea"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
 )
 
@@ -127,6 +127,15 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 		return err
 	}
 	svc := boardsync.New(client, cat, proj, log)
+	// The agents tell the next-actions block which states take `/ai approve` and `/ai fix`. Without
+	// them the block is still written, without those two commands.
+	if agents, err := agent.Load(os.DirFS(opt.harnessDir)); err != nil {
+		log.Warn("agents not loaded; the next-actions block omits /ai approve and /ai fix", "error", err)
+	} else {
+		svc.Plans = agents.Plans
+	}
+	next := &dispatch.NextActions{Catalog: cat, Plans: svc.Plans, Log: log}
+	partsDone := dispatch.PartsDone{T: client, Catalog: cat, Next: next, Log: log}
 
 	switch cmd {
 	case "sync-labels":
@@ -143,23 +152,19 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 			if err != nil {
 				return err
 			}
+			// The sync reads the label history to tell a person's change from the bot's, so a late
+			// run does not revert what the bot did since.
+			svc.Bot = bot
 			if !strings.EqualFold(*sender, bot) {
 				actor = workflow.ActorHuman
-				// A late run sees moves the bot made since; those are not the human's.
-				if events, err := client.LabelEvents(ctx, *issue); err == nil {
-					for i := len(events) - 1; i >= 0; i-- {
-						if e := events[i]; e.Added && strings.HasPrefix(e.Label, workflow.StatusPrefix) {
-							if strings.EqualFold(e.Actor, bot) {
-								actor = ""
-							}
-							break
-						}
-					}
-				}
 			}
 		}
 		res, err := svc.SyncIssue(ctx, *issue, actor, true)
 		if err != nil {
+			return err
+		}
+		// A closed part may be the last one of a split ticket.
+		if err := partsDone.AfterClose(ctx, *issue); err != nil {
 			return err
 		}
 		_, err = fmt.Fprintf(stdout, "#%d skipped=%t changes=[%s]\n", res.Number, res.Skipped, strings.Join(res.Changes, " "))
@@ -176,12 +181,16 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 		if err != nil {
 			return err
 		}
-		swept, err := dispatch.SweepStale(ctx, client, bot, time.Now(), *staleAfter)
+		swept, err := dispatch.SweepStale(ctx, client, bot, time.Now(), *staleAfter, next)
 		if err != nil {
 			return err
 		}
 		if _, err := fmt.Fprintf(stdout, "failed %d run(s) that never reported\n", swept); err != nil {
 			return err
+		}
+		// Closes the split tickets whose last part closed while no run was looking.
+		if err := partsDone.CheckOpen(ctx); err != nil {
+			return fmt.Errorf("split tickets: %w", err)
 		}
 		if failed > 0 {
 			return fmt.Errorf("%d issue(s) failed to sync", failed)
@@ -249,7 +258,7 @@ func runDispatch(ctx context.Context, opt options, issue int64, stdout io.Writer
 	// Commands answer where they were written; state agents work on the ticket, which for a pull
 	// request is the ticket it implements.
 	ticket, err := d.Ticket(ctx, issue)
-	if errors.Is(err, tracker.ErrNotFound) {
+	if errors.Is(err, forge.ErrNotFound) {
 		_, err = fmt.Fprintf(stdout, "#%d: answered %d command(s); not linked to a ticket\n", issue, n)
 		return err
 	}

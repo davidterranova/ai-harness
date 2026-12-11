@@ -9,9 +9,10 @@ import (
 	"strings"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/gitops"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/nextactions"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/project"
-	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/tracker"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
 )
 
@@ -66,13 +67,13 @@ func runTag(agentName string, entry int64, round int) string {
 }
 
 type runRecord struct {
-	comment  tracker.Comment
+	comment  forge.Comment
 	entry    int64
 	round    int
 	question bool
 }
 
-func runRecords(comments []tracker.Comment, bot, agentName string, entry int64) []runRecord {
+func runRecords(comments []forge.Comment, bot, agentName string, entry int64) []runRecord {
 	var out []runRecord
 	for _, c := range comments {
 		if c.Author != bot {
@@ -94,7 +95,7 @@ func runRecords(comments []tracker.Comment, bot, agentName string, entry int64) 
 
 // entryID identifies the ticket's current stay in a state: the timeline id of the latest time its
 // status label was added. A ticket that comes back to the state later gets a new entry, and a new run.
-func entryID(events []tracker.LabelEvent, label string) int64 {
+func entryID(events []forge.LabelEvent, label string) int64 {
 	var id int64
 	for _, e := range events {
 		if e.Added && e.Label == label && e.ID > id {
@@ -107,7 +108,7 @@ func entryID(events []tracker.LabelEvent, label string) int64 {
 // due decides whether the state's agent should run now: never yet for this entry (round 1), a
 // retry was asked since the last run, or the last run asked a question and an allowed human has
 // answered since (the next round).
-func (s *Service) due(ctx context.Context, comments []tracker.Comment, agentName string, entry int64) (round int, answer *tracker.Comment, err error) {
+func (s *Service) due(ctx context.Context, comments []forge.Comment, agentName string, entry int64) (round int, answer *forge.Comment, err error) {
 	runs := runRecords(comments, s.Bot, agentName, entry)
 	if len(runs) == 0 {
 		return 1, nil, nil
@@ -165,7 +166,7 @@ func (s *Service) RunState(ctx context.Context, number int64) (bool, error) {
 	if err != nil {
 		return false, fmt.Errorf("list comments of #%d: %w", number, err)
 	}
-	if s.forbiddenHumanMove(w, state, events) {
+	if s.setByPerson(state.Label, events) {
 		return false, nil // board sync reverts the move
 	}
 	hook := state.OnEnter
@@ -197,7 +198,7 @@ func (s *Service) RunState(ctx context.Context, number int64) (bool, error) {
 			s.setAgentLabel(ctx, number, labelFailed)
 			body := fmt.Sprintf("💸 **Ticket budget reached**: agents have spent about $%.2f on this ticket, and its budget is $%.2f, so the `%s` agent did not start.\n\nRaise `limits.ticket_budget_usd` in `.ai-harness/project.yaml`, then comment `/ai retry`.",
 				spent, budget, a.Name)
-			return true, s.T.EditComment(ctx, claim.ID, body+"\n\n"+runTag(a.Name, entry, round))
+			return true, s.finishRun(ctx, number, claim.ID, body+"\n\n"+runTag(a.Name, entry, round))
 		}
 	}
 	s.setAgentLabel(ctx, number, labelWorking)
@@ -205,44 +206,36 @@ func (s *Service) RunState(ctx context.Context, number int64) (bool, error) {
 	if err := r.execute(ctx); err != nil {
 		_ = s.States.Work.Discard(ctx)
 		if errors.Is(err, errStopped) {
-			body := fmt.Sprintf("⏹️ The `%s` agent was stopped (`ai/paused`): its work was discarded and nothing was pushed or posted. Remove `ai/paused` to resume.\n\n%s",
-				a.Name, footer(a, r.spent, s.RunURL))
-			return true, s.T.EditComment(ctx, claim.ID, body+"\n\n"+r.tag)
+			// A person's `ai/paused` is reverted by board sync, so there is nothing to resume: run again.
+			next := "Comment `/ai resume` to resume."
+			if fresh, err := s.T.LabelEvents(ctx, number); err != nil {
+				s.Log.Warn("cannot tell who paused the ticket", "issue", number, "error", err)
+			} else if s.setByPerson(labelPaused, fresh) {
+				next = "`ai/paused` was added by hand, and the harness removes it. Comment `/ai retry` to run the agent again."
+			}
+			body := fmt.Sprintf("⏹️ The `%s` agent was stopped (`ai/paused`): its work was discarded and nothing was pushed or posted. %s\n\n%s",
+				a.Name, next, footer(a, r.spent, s.RunURL))
+			return true, s.finishRun(ctx, number, claim.ID, body+"\n\n"+r.tag)
 		}
 		s.Log.Error("state run failed", "issue", number, "agent", a.Name, "error", err)
 		s.setAgentLabel(ctx, number, labelFailed)
 		body := fmt.Sprintf("**ai-harness**: the `%s` agent stopped: %s\n\n[Run log](%s). Comment `/ai retry` to run it again.\n\n%s",
 			a.Name, oneLine(err.Error()), s.RunURL, footer(a, r.spent, s.RunURL))
-		return true, s.T.EditComment(ctx, claim.ID, body+"\n\n"+r.tag)
+		return true, s.finishRun(ctx, number, claim.ID, body+"\n\n"+r.tag)
 	}
 	return true, nil
 }
 
-// forbiddenHumanMove reports whether the latest status label was added by a human and the move
-// from the previous status is not allowed for a human. Events without an actor, or by the bot, are
-// not checked.
-func (s *Service) forbiddenHumanMove(w workflow.Workflow, state workflow.State, events []tracker.LabelEvent) bool {
-	var latest *tracker.LabelEvent
+// setByPerson reports whether the latest event that added the label was a person's: not the bot's,
+// and not unattributed. Board sync reverts such a change, so no agent starts on it.
+func (s *Service) setByPerson(label string, events []forge.LabelEvent) bool {
+	var latest *forge.LabelEvent
 	for i := range events {
-		e := events[i]
-		if e.Added && e.Label == state.Label && (latest == nil || e.ID > latest.ID) {
+		if e := events[i]; e.Added && e.Label == label && (latest == nil || e.ID > latest.ID) {
 			latest = &events[i]
 		}
 	}
-	if latest == nil || latest.Actor == "" || strings.EqualFold(latest.Actor, s.Bot) {
-		return false
-	}
-	var prev workflow.State
-	var prevID int64
-	for _, e := range events {
-		if !e.Added || e.ID >= latest.ID || e.ID <= prevID {
-			continue
-		}
-		if st, ok := w.StateByLabel(e.Label); ok && st.ID != state.ID {
-			prev, prevID = st, e.ID
-		}
-	}
-	return prevID != 0 && !w.Allows(prev.ID, state.ID, workflow.ActorHuman)
+	return latest != nil && latest.Actor != "" && !strings.EqualFold(latest.Actor, s.Bot)
 }
 
 // agentFor resolves a state's agent: its definition, then the repository's settings, then the
@@ -268,34 +261,19 @@ func (s *Service) agentFor(hook *workflow.Hook) (agent.Agent, error) {
 	return a, nil
 }
 
-func (s *Service) currentState(is tracker.Issue) (workflow.Workflow, workflow.State, bool) {
-	for _, l := range is.Labels {
-		name, version, ok := workflow.ParseLabel(l)
-		if !ok || version == 0 {
-			continue
-		}
-		w, ok := s.States.Catalog.Get(workflow.Ref{Name: name, Version: version})
-		if !ok {
-			return workflow.Workflow{}, workflow.State{}, false
-		}
-		for _, l2 := range is.Labels {
-			if st, ok := w.StateByLabel(l2); ok {
-				return w, st, true
-			}
-		}
-	}
-	return workflow.Workflow{}, workflow.State{}, false
+func (s *Service) currentState(is forge.Issue) (workflow.Workflow, workflow.State, bool) {
+	return stateOf(s.States.Catalog, is)
 }
 
-func (s *Service) claimRun(ctx context.Context, number int64, agentName string, entry int64, round int) (tracker.Comment, bool, error) {
+func (s *Service) claimRun(ctx context.Context, number int64, agentName string, entry int64, round int) (forge.Comment, bool, error) {
 	tag := runTag(agentName, entry, round)
 	mine, err := s.T.Comment(ctx, number, fmt.Sprintf("⏳ The `%s` agent is working on this ticket. This comment will be replaced by its report. [Run log](%s)\n\n%s", agentName, s.RunURL, tag))
 	if err != nil {
-		return tracker.Comment{}, false, fmt.Errorf("claim run: %w", err)
+		return forge.Comment{}, false, fmt.Errorf("claim run: %w", err)
 	}
 	comments, err := s.T.ListComments(ctx, number)
 	if err != nil {
-		return tracker.Comment{}, false, err
+		return forge.Comment{}, false, err
 	}
 	for _, c := range comments {
 		if c.Author == s.Bot && c.ID < mine.ID && strings.Contains(c.Body, tag) {
@@ -307,14 +285,14 @@ func (s *Service) claimRun(ctx context.Context, number int64, agentName string, 
 
 type stateRun struct {
 	s        *Service
-	is       tracker.Issue
+	is       forge.Issue
 	w        workflow.Workflow
 	state    workflow.State
 	agent    agent.Agent
-	claim    tracker.Comment
+	claim    forge.Comment
 	tag      string
-	comments []tracker.Comment
-	answer   *tracker.Comment
+	comments []forge.Comment
+	answer   *forge.Comment
 	spent    agent.Result
 }
 
@@ -446,7 +424,7 @@ func mergeTask(base string, m gitops.MergeResult) string {
 var costInFooter = regexp.MustCompile(`· ~\$(\d+(?:\.\d+)?)(?: · v\S+)? · \[run\]`)
 
 // spentOn adds up the costs the bot's run footers report on a ticket, failed runs included.
-func spentOn(comments []tracker.Comment, bot string) float64 {
+func spentOn(comments []forge.Comment, bot string) float64 {
 	var total float64
 	for _, c := range comments {
 		if c.Author != bot {
@@ -527,7 +505,7 @@ func (r *stateRun) ask(ctx context.Context, question string) error {
 	s.setAgentLabel(ctx, r.is.Number, labelNeedsInput)
 	body := fmt.Sprintf("❓ **The `%s` agent needs an answer before it can continue.**\n\n%s\n\nReply in a comment; the agent resumes with your answer.\n\n%s\n\n%s\n%s",
 		r.agent.Name, question, footer(r.agent, r.spent, s.RunURL), r.tag, questionMarker)
-	return s.T.EditComment(ctx, r.claim.ID, body)
+	return s.finishRun(ctx, r.is.Number, r.claim.ID, body)
 }
 
 // deliver commits and pushes the change. report is the report that describes the whole change; fix,
@@ -552,8 +530,8 @@ func (r *stateRun) deliver(ctx context.Context, branch, base, report, fix, faile
 	stat, _ := s.States.Work.Diffstat(ctx)
 
 	pr, err := s.T.FindPullRequest(ctx, branch)
-	if errors.Is(err, tracker.ErrNotFound) {
-		pr, err = s.T.CreatePullRequest(ctx, tracker.PullRequest{
+	if errors.Is(err, forge.ErrNotFound) {
+		pr, err = s.T.CreatePullRequest(ctx, forge.PullRequest{
 			Head: branch, Base: base, Title: subject,
 			Body: fmt.Sprintf("Closes #%d\n\n%s\n\n---\nOpened by the `%s` agent ([run](%s)). A human reviews and merges.", number, summary, r.agent.Name, s.RunURL),
 		})
@@ -581,7 +559,7 @@ func (r *stateRun) deliver(ctx context.Context, branch, base, report, fix, faile
 		fmt.Fprintf(&b, "\nThe ticket moves to **%s**.\n", next.Column)
 	}
 	fmt.Fprintf(&b, "\n%s\n\n%s", footer(r.agent, r.spent, s.RunURL), r.tag)
-	return s.T.EditComment(ctx, r.claim.ID, b.String())
+	return s.finishRun(ctx, number, r.claim.ID, b.String())
 }
 
 // nextState is the state the workflow lets this agent move the ticket to, if exactly one.
@@ -637,19 +615,19 @@ func BranchName(number int64, title string) string {
 }
 
 // WorkTask is the prompt of an implementation round.
-func WorkTask(repo string, is tracker.Issue, comments []tracker.Comment, branch string, resumed bool, answer *tracker.Comment) string {
+func WorkTask(repo string, is forge.Issue, comments []forge.Comment, branch string, resumed bool, answer *forge.Comment) string {
 	return ticketTask("Implement", repo, is, comments, branch, resumed, answer)
 }
 
 // ticketTask is the prompt of an agent that works on a ticket's branch: what to do, the ticket,
 // its discussion and the answer to the agent's last question.
-func ticketTask(verb, repo string, is tracker.Issue, comments []tracker.Comment, branch string, resumed bool, answer *tracker.Comment) string {
+func ticketTask(verb, repo string, is forge.Issue, comments []forge.Comment, branch string, resumed bool, answer *forge.Comment) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s issue #%d of the repository %s. The repository is checked out in the current directory, on the branch `%s`.\n\n", verb, is.Number, repo, branch)
 	if resumed {
 		b.WriteString("The branch already holds earlier work on this issue: continue from it.\n\n")
 	}
-	fmt.Fprintf(&b, "## Issue #%d: %s\n\n%s\n", is.Number, is.Title, truncate(is.Body, ticketBodyLimit))
+	fmt.Fprintf(&b, "## Issue #%d: %s\n\n%s\n", is.Number, is.Title, truncate(nextactions.Strip(is.Body), ticketBodyLimit))
 	b.WriteString(discussion(comments))
 	if answer != nil {
 		fmt.Fprintf(&b, "\n## Answer to your question, from @%s\n\n%s\n", answer.Author, answer.Body)
@@ -659,10 +637,10 @@ func ticketTask(verb, repo string, is tracker.Issue, comments []tracker.Comment,
 
 // discussion is the "Discussion so far" part of a task: the last 15 comments, without the engine's
 // markers. It is empty when there is nothing to show.
-func discussion(comments []tracker.Comment) string {
+func discussion(comments []forge.Comment) string {
 	var thread []string
 	for _, c := range comments {
-		body := strings.TrimSpace(runMarker.ReplaceAllString(replyMarker.ReplaceAllString(c.Body, ""), ""))
+		body := strings.TrimSpace(runMarker.ReplaceAllString(replyMarker.ReplaceAllString(nextactions.Strip(c.Body), ""), ""))
 		body = strings.TrimSpace(strings.ReplaceAll(body, questionMarker, ""))
 		if body == "" {
 			continue

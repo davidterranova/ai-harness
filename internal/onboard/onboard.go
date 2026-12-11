@@ -18,8 +18,8 @@ import (
 	"time"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/boardsync"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/project"
-	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/tracker"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
 )
 
@@ -34,34 +34,6 @@ var Secrets = []string{"AI_BOT_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"}
 
 // OnboardingBranch carries the onboarding pull request.
 const OnboardingBranch = "harness/onboarding"
-
-// RepoInfo describes the repository being onboarded.
-type RepoInfo struct {
-	FullName      string
-	Owner         string
-	OwnerIsOrg    bool
-	DefaultBranch string
-	Private       bool
-}
-
-// Forge is the forge seen with the operator's token: the tracker of the repository plus the
-// administration onboarding needs. gitea.Client implements it.
-type Forge interface {
-	tracker.Tracker
-	RepoInfo(ctx context.Context) (RepoInfo, error)
-	CollaboratorPermission(ctx context.Context, user string) (string, error)
-	AddCollaborator(ctx context.Context, user, permission string) error
-	// SecretNames lists the repository's secrets, or its organisation's when org is set.
-	SecretNames(ctx context.Context, org bool) ([]string, error)
-	Variables(ctx context.Context, org bool) (map[string]string, error)
-	SetVariable(ctx context.Context, name, value string, exists bool) error
-	BranchProtected(ctx context.Context, branch string) (bool, error)
-	ProtectBranch(ctx context.Context, branch string, users []string) error
-	// FileContent returns a file's content on a branch, or tracker.ErrNotFound.
-	FileContent(ctx context.Context, branch, path string) (content, sha string, err error)
-	// CommitFiles commits the files on a new branch from base; false when nothing differs.
-	CommitFiles(ctx context.Context, base, branch, message string, files map[string]string) (bool, error)
-}
 
 // Options are the choices of one onboarding.
 type Options struct {
@@ -89,7 +61,7 @@ type Step struct {
 
 // Report is what an onboarding did and what is left to the operator.
 type Report struct {
-	Repo     RepoInfo
+	Repo     forge.RepoInfo
 	Steps    []Step
 	PullURL  string
 	Registry string // content of projects/<owner>__<name>.yaml in ai-harness
@@ -128,7 +100,7 @@ func checkImageTag(tag string) error {
 }
 
 // Run onboards the repository the forge points at.
-func Run(ctx context.Context, f Forge, cat workflow.Catalog, opt Options, operator string) (Report, error) {
+func Run(ctx context.Context, f forge.Admin, cat workflow.Catalog, opt Options, operator string) (Report, error) {
 	var rep Report
 	if err := checkImageTag(opt.ImageTag); err != nil {
 		return rep, err
@@ -156,7 +128,7 @@ func Run(ctx context.Context, f Forge, cat workflow.Catalog, opt Options, operat
 		return rep, err
 	}
 
-	steps := []func(context.Context, Forge, RepoInfo, Options, *Report) error{collaborator, secrets, variables, protection}
+	steps := []func(context.Context, forge.Admin, forge.RepoInfo, Options, *Report) error{collaborator, secrets, variables, protection}
 	for _, step := range steps {
 		if err := step(ctx, f, info, opt, &rep); err != nil {
 			return rep, err
@@ -172,12 +144,12 @@ func Run(ctx context.Context, f Forge, cat workflow.Catalog, opt Options, operat
 	return rep, nil
 }
 
-func collaborator(ctx context.Context, f Forge, _ RepoInfo, opt Options, rep *Report) error {
+func collaborator(ctx context.Context, f forge.Admin, _ forge.RepoInfo, opt Options, rep *Report) error {
 	p, err := f.CollaboratorPermission(ctx, opt.Bot)
 	if err != nil {
 		return fmt.Errorf("permission of %s: %w", opt.Bot, err)
 	}
-	if tracker.CanWrite(p) {
+	if forge.CanWrite(p) {
 		rep.add("bot access", "ok", "%s has %s", opt.Bot, p)
 		return nil
 	}
@@ -192,7 +164,7 @@ func collaborator(ctx context.Context, f Forge, _ RepoInfo, opt Options, rep *Re
 	return nil
 }
 
-func secrets(ctx context.Context, f Forge, info RepoInfo, _ Options, rep *Report) error {
+func secrets(ctx context.Context, f forge.Admin, info forge.RepoInfo, _ Options, rep *Report) error {
 	have := map[string]string{}
 	names, err := f.SecretNames(ctx, false)
 	if err != nil {
@@ -222,7 +194,7 @@ func secrets(ctx context.Context, f Forge, info RepoInfo, _ Options, rep *Report
 	return nil
 }
 
-func secretHelp(name string, info RepoInfo) string {
+func secretHelp(name string, info forge.RepoInfo) string {
 	where := "the repository's Settings › Actions › Secrets"
 	if info.OwnerIsOrg {
 		where = fmt.Sprintf("the organisation %s's Settings › Actions › Secrets (shared by all its repositories)", info.Owner)
@@ -235,7 +207,7 @@ func secretHelp(name string, info RepoInfo) string {
 	}
 }
 
-func variables(ctx context.Context, f Forge, _ RepoInfo, opt Options, rep *Report) error {
+func variables(ctx context.Context, f forge.Admin, _ forge.RepoInfo, opt Options, rep *Report) error {
 	vars, err := f.Variables(ctx, false)
 	if err != nil {
 		return fmt.Errorf("list variables: %w", err)
@@ -258,7 +230,7 @@ func variables(ctx context.Context, f Forge, _ RepoInfo, opt Options, rep *Repor
 	return nil
 }
 
-func protection(ctx context.Context, f Forge, info RepoInfo, opt Options, rep *Report) error {
+func protection(ctx context.Context, f forge.Admin, info forge.RepoInfo, opt Options, rep *Report) error {
 	ok, err := f.BranchProtected(ctx, info.DefaultBranch)
 	if err != nil {
 		return fmt.Errorf("branch protections: %w", err)
@@ -277,7 +249,7 @@ func protection(ctx context.Context, f Forge, info RepoInfo, opt Options, rep *R
 	return nil
 }
 
-func labelsAndBoards(ctx context.Context, f Forge, cat workflow.Catalog, proj project.Config, opt Options, rep *Report) error {
+func labelsAndBoards(ctx context.Context, f forge.Admin, cat workflow.Catalog, proj project.Config, opt Options, rep *Report) error {
 	if opt.DryRun {
 		rep.add("labels and boards", "dry-run", "would create %d labels and %d board(s)", len(boardsync.LabelSpecs(cat, proj)), len(boardsync.BoardSpecs(cat, proj)))
 		return nil
@@ -297,12 +269,12 @@ func labelsAndBoards(ctx context.Context, f Forge, cat workflow.Catalog, proj pr
 	return nil
 }
 
-func pullRequest(ctx context.Context, f Forge, info RepoInfo, opt Options, files map[string]string, rep *Report) error {
+func pullRequest(ctx context.Context, f forge.Admin, info forge.RepoInfo, opt Options, files map[string]string, rep *Report) error {
 	if pr, err := f.FindPullRequest(ctx, OnboardingBranch); err == nil {
 		rep.PullURL = pr.URL
 		rep.add("onboarding pull request", "ok", "already open: %s", pr.URL)
 		return nil
-	} else if !errors.Is(err, tracker.ErrNotFound) {
+	} else if !errors.Is(err, forge.ErrNotFound) {
 		return err
 	}
 	if opt.DryRun {
@@ -317,7 +289,7 @@ func pullRequest(ctx context.Context, f Forge, info RepoInfo, opt Options, files
 		rep.add("onboarding pull request", "ok", "the files are already on %s", info.DefaultBranch)
 		return nil
 	}
-	pr, err := f.CreatePullRequest(ctx, tracker.PullRequest{
+	pr, err := f.CreatePullRequest(ctx, forge.PullRequest{
 		Head: OnboardingBranch, Base: info.DefaultBranch, Title: "ci: onboard this repository to the ai-harness",
 		Body: onboardingBody(opt, files),
 	})
@@ -424,7 +396,7 @@ func yamlString(s string) string {
 	return `"` + strings.ReplaceAll(strings.ReplaceAll(s, `\`, `\\`), `"`, `\"`) + `"`
 }
 
-func registry(info RepoInfo, opt Options, proj project.Config, pullURL string) string {
+func registry(info forge.RepoInfo, opt Options, proj project.Config, pullURL string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# Onboarded by `harness onboard` (docs/onboarding.md). One file per onboarded repository.\n")
 	fmt.Fprintf(&b, "repository: %s\nonboarded: %s\nimage: %s:%s\nworkflows:\n", info.FullName, time.Now().UTC().Format("2006-01-02"), Image, imageTag(opt))
