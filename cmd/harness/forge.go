@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
@@ -39,8 +40,8 @@ func openForge(cfg forge.Config) (forge.Forge, error) {
 	}
 }
 
-// openAdmin is openForge with the administration onboarding needs. Only Gitea has it so far:
-// onboarding a GitHub repository comes with Inc 9's iteration 7.
+// openAdmin is openForge with the administration onboarding and upgrade need, as the operator. On
+// GitHub, the App's id and key, when given, check its installation and name its bot.
 func openAdmin(cfg forge.Config) (forge.Admin, error) {
 	switch cfg.Kind {
 	case forge.KindGitea:
@@ -49,7 +50,29 @@ func openAdmin(cfg forge.Config) (forge.Admin, error) {
 			return nil, err
 		}
 		return c, nil
+	case forge.KindGitHub:
+		c, err := github.New(cfg)
+		if err != nil {
+			return nil, err
+		}
+		return c, nil
 	default:
-		return nil, fmt.Errorf("onboarding a %s repository is not supported yet", cfg.Kind)
+		return nil, fmt.Errorf("forge %q is not supported", cfg.Kind)
 	}
+}
+
+// defaultBot is the bot onboarding sets up when none is named: ai-bot on Gitea, and on GitHub the
+// bot of the GitHub App whose id and key were given.
+func defaultBot(ctx context.Context, f forge.Admin) (string, error) {
+	app, ok := f.(interface {
+		AppBot(context.Context) (string, error)
+	})
+	if f.Kind() != forge.KindGitHub || !ok {
+		return "ai-bot", nil
+	}
+	bot, err := app.AppBot(ctx)
+	if err != nil {
+		return "", fmt.Errorf("name the bot: pass --bot <slug>[bot], or the App's --app-id and --app-key-file: %w", err)
+	}
+	return bot, nil
 }

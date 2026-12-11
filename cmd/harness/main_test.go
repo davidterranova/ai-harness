@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"slices"
 	"testing"
 
@@ -54,7 +55,11 @@ func TestOpenForge(t *testing.T) {
 	if _, ok := gh.Boards(); ok {
 		t.Error("the github forge has boards")
 	}
-	if _, err := openAdmin(cfg); err == nil {
-		t.Error("onboarding a GitHub repository is not supported yet, and must say so")
+	admin, err := openAdmin(cfg)
+	if err != nil || admin.CIDir() != ".github" {
+		t.Errorf("a GitHub admin: %v", err)
+	}
+	if _, err := defaultBot(context.Background(), admin); err == nil {
+		t.Error("a GitHub bot named without the App's id and key")
 	}
 }
