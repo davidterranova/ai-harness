@@ -20,15 +20,16 @@ Most of the engine does not depend on Gitea. `dispatch`, `boardsync`, `onboard` 
 
 | # | Decision | Why |
 |---|---|---|
-| G1 | **One port for git platforms, `internal/forge`, replacing `internal/tracker`,** split into role interfaces (issues, comments, labels, pull requests, boards, admin, platform). Consumers depend on the roles they use. Only `cmd/harness` picks an adapter, through `forge.Open`. | The package already covers more than a tracker (pull requests, reviews, branches, repository admin). Small interfaces make it obvious what a second adapter must provide and what each package needs, like `digest.Source` and `digest.Sink` already do. |
+| G1 | **One port for git platforms, `internal/forge`, replacing `internal/tracker`,** split into role interfaces (issues, comments, labels, pull requests, boards, admin, platform). Consumers depend on the roles they use. Only `cmd/harness` picks an adapter (`openForge`, see G10). | The package already covers more than a tracker (pull requests, reviews, branches, repository admin). Small interfaces make it obvious what a second adapter must provide and what each package needs, like `digest.Source` and `digest.Sink` already do. |
 | G2 | **The port speaks in platform-neutral terms:** labels by name, boards keyed by issue number with opaque board and column ids, no `Issue.ID`. | GitHub addresses labels by name and Projects v2 items by node id. The domain already reasons in label names and issue numbers. |
-| G3 | **Exclusive label scopes are declared by the domain and kept by each adapter.** The domain names the scopes (`status`, `ai`, `workflow`) once; `forge.Open` hands them to the adapter. Gitea maps them to its native exclusive labels; the GitHub adapter keeps them on every write it makes. `SetLabelExclusive` leaves the port. | The contract "at most one label per exclusive scope" already belongs to the port (`tracker.go`). Keeping it there means no domain code changes per platform. |
+| G3 | **Exclusive label scopes are declared by the domain and kept by each adapter.** The domain names the scopes (`status`, `ai`, `workflow`) once; `cmd/harness` hands them to the adapter in its `forge.Config`. Gitea maps them to its native exclusive labels; the GitHub adapter keeps them on every write it makes. `SetLabelExclusive` leaves the port. | The contract "at most one label per exclusive scope" already belongs to the port (`tracker.go`). Keeping it there means no domain code changes per platform. |
 | G4 | **Gitea behaviour does not change.** Every iteration up to the GitHub adapter is a refactor that leaves Gitea repositories exactly as they are, and `GITEA_*` variables keep working for repositories onboarded before the change. | `ai-harness` and `homelab/cqrs` run on every merge (D12); an onboarded repository must not need re-onboarding. |
 | G5 | **Code, issues, pull requests and the board stay on one platform per repository.** No split such as tickets on Gitea and code on GitHub. | `forge` treats issues, pull requests, reviews and branches as one repository, and the review loop runs on `pull_request_review` events of that repository (D1). |
 | G6 | **One conformance suite for every adapter,** `internal/forge/forgetest`. It runs on the in-memory adapter in CI, and on a scratch repository of a real Gitea or GitHub when asked (`HARNESS_FORGE_IT=1`), like the real-CLI tests. | The domain's tests run on the memory adapter, so they are only as good as its likeness to the real platforms. The suite pins the contract the domain relies on (exclusivity, timeline order, pull requests kept out of issue lists, a blocked issue that cannot close, parts found from either side, not-found errors) and checks each adapter against it. |
 | G7 | **Boards only display state.** The label timeline is the record of the last accepted status (#98), so `Boards` is an optional role: a repository without boards works the same, minus the board view. | GitHub's boards (Projects v2) are organisation-level and GraphQL-only; requiring them would put the hardest part of the GitHub adapter on the critical path for a view. |
 | G8 | **A split ticket and its parts are linked through a `Parts` role, not through a marker the domain writes.** `dispatch` creates, lists and finds parts through the port. The Gitea adapter keeps today's encoding, the `split-from` marker in the part's body, so tickets split before the change keep working (G4). The GitHub adapter uses native sub-issues. The close guard does not move: `dispatch` still marks the parent blocked by each part with `AddBlockedBy`, which also stays the way to order parts (part 2 blocked by part 1) on both platforms. | The marker is a workaround for a Gitea gap, and today the domain writes it in one place and parses it in two. On GitHub, sub-issues show the breakdown and its progress on the parent and in Projects, with no board needed (G7). Keeping the guard on `AddBlockedBy` leaves the split flow and its "not linked" warning as they are. |
 | G9 | **The exclusive scopes live in `workflow.ExclusiveScopes`** (`status`, `workflow`, `ai`), next to the label prefixes, and `cmd/harness` passes them to each adapter it builds; tests pass them to `forge.NewMemory`. `EnsureLabel` sets a label's colour only when it creates it (iteration 2, 2026-12-11). | `workflow` already owns the status and workflow prefixes and is a leaf package every consumer imports. Patching colours would have overwritten colours set by hand on Gitea, against G4. |
+| G10 | **The factory lives in `cmd/harness`, not in `forge`** (iteration 3, 2026-12-11). `forge` holds `Config` and `ConfigFromEnv` (`FORGE_*`, falling back to `GITEA_*`), `TokenVars` (every name the token may have, stripped from agents) and the `Platform` role. `cmd/harness/forge.go` turns a `Config` into an adapter (`openForge`, `openAdmin`). `Platform` has no `CloneURL`: the jobs clone with `$FORGE_URL/$FORGE_REPO.git`, which both platforms serve, and no Go code clones. `Access` gains `Login`, which was Gitea's `Whoami`. | A `forge.Open` would import the adapters, which import `forge`: a cycle. The CLI is the composition root anyway, and the imports test already lets only it import an adapter. |
 
 ## Open questions
 
@@ -44,14 +45,14 @@ Each must be settled before the iteration that needs it.
 ## How it works (target)
 
 ```
- cmd/harness ── forge.Open(cfg) ──▶ forge.Forge ◀── gitea adapter   (forge/gitea)
+ cmd/harness ── openForge(cfg) ──▶ forge.Forge ◀── gitea adapter   (forge/gitea)
       │                                  ▲     ◀── github adapter  (forge/github)
       ▼                                  │     ◀── memory adapter  (forge/memory.go, tests)
  dispatch, boardsync, onboard, digest ───┘
    each depends on the roles it uses (Issues, Labels, PullRequests, …)
 ```
 
-`forge.Open` reads the platform kind, URL, token and repository from the environment (`FORGE_*`, falling back to `GITEA_*`), and the exclusive scopes from the domain. Nothing outside `cmd/harness` and the adapters names a platform.
+`forge.ConfigFromEnv` reads the platform kind, URL, token and repository from the environment (`FORGE_*`, falling back to `GITEA_*`); `cmd/harness` adds the exclusive scopes from the domain and picks the adapter (G10). Nothing outside `cmd/harness` and the adapters names a platform.
 
 ## Contract
 
@@ -97,6 +98,7 @@ type PullRequests interface {
 }
 
 type Access interface {
+	Login() (string, error)                            // the token's owner
 	Permission(user string) (string, error)
 }
 
@@ -124,7 +126,6 @@ type Parts interface {
 type Platform interface {
 	Kind() string                    // "gitea", "github"
 	Repo() string                    // owner/name
-	CloneURL() string
 	RunURL(runID string) string
 	CommitEmail(login string) string
 	CIDir() string                   // ".gitea", ".github"
@@ -174,8 +175,9 @@ Workflow templates set the `FORGE_*` names. Repositories onboarded earlier keep 
 
 Each one is ticked with its evidence by the iteration that meets it.
 
-- [ ] **C1** No package outside `cmd/harness` and `internal/forge/<adapter>` imports an adapter or names a platform. *A test over the module's imports.*
+- [x] **C1** No package outside `cmd/harness` and `internal/forge/<adapter>` imports an adapter or names a platform. *A test over the module's imports.*
   - Imports half met in iteration 1: `TestOnlyTheCLIImportsAnAdapter` (`internal/forge/imports_test.go`) fails when a package other than `cmd/harness` imports an adapter, or an adapter imports a domain package; both checked by planting such an import. Platform names left: the onboarding templates (`.gitea/`, `GITEA_*`) and the `GITEA_*` reads in `cmd/harness`, for iteration 3.
+  - Met in iteration 3 (2026-12-11): onboarding writes to the forge's `CIDir` and the templates set `FORGE_*`; `cmd/harness` reads `forge.ConfigFromEnv` and builds every client in `cmd/harness/forge.go`. `TestNoPlatformIsNamedInTheDomain` fails when a code string, an onboarding template or an agent prompt outside the port names a platform (checked by planting `https://github.com/…`, `.gitea/…` and a `GITEA_URL` template line). Allowed, with the reason in the test: `gitops.ProtectedPrefixes`, which lists every platform's CI directory, the Actions `github.*` context both platforms speak, and the `refine-ticket` skill, a local helper that works through the Gitea MCP tools (not the engine).
 - [ ] **C2** Gitea repositories behave as before: `make check` passes at every iteration, and after the release, a ticket on `ai-harness` and one on `homelab/cqrs` move through a status with their agents running. *CI; live tickets.*
 - [ ] **C3** The conformance suite passes on the memory adapter in CI, and on scratch repositories of our Gitea and of GitHub with `HARNESS_FORGE_IT=1`. *CI; the opt-in runs' output.*
   - Memory and Gitea met in iteration 2 (2026-12-11): `TestMemoryConformance` runs in CI. `make test-forge-it` against the scratch repository `davidterranova/forge-scratch` passes all 11 checks. Its first run failed `blocked issues`: Gitea 28.4 answers a duplicate dependency with a 500, not the 409 the adapter expected, so a rerun of `/ai approve` after a half-failed split would fail on `main` too. Fixed in the same PR (`fix(forge/gitea)`). GitHub pending (iteration 6).
@@ -184,6 +186,7 @@ Each one is ticked with its evidence by the iteration that meets it.
 - [ ] **C6** `harness onboard` prepares a GitHub repository in one command and opens one pull request with `.github/workflows/` and `.ai-harness/project.yaml`; merging it switches the harness on. *Live run.*
 - [ ] **C7** A feature ticket on a GitHub repository goes from Todo to Done with its code, branch and pull request on GitHub, implemented and reviewed by the agents and merged by a human. *Live ticket.*
 - [ ] **C8** Repositories onboarded with `GITEA_*` variables keep working without re-onboarding. *Unit test of the configuration fallback; `homelab/cqrs` after the release.*
+  - Unit test met in iteration 3: `TestConfigFromEnv` (`GITEA_*` only, `FORGE_*` only, `FORGE_*` winning per variable, an unknown kind) and `TestAgentsNeverGetThePlatformToken` (both token names stripped). Live check pending the release: `ai-harness` and `homelab/cqrs` still set `GITEA_*` in their workflows.
 - [ ] **C9** `docs/onboarding.md`, `docs/usage.md` and `README.md` describe GitHub repositories, and how they differ from Gitea ones. *The docs change.*
 - [ ] **C10** No domain package writes or parses the `split-from` marker. A ticket split on Gitea before the change still closes when its last part closes. On GitHub, `/ai approve` creates the parts of a split as sub-issues of the ticket. *Conformance tests for `Parts`; a unit test on a part that carries the marker from before; a live GitHub ticket.*
 
@@ -195,7 +198,7 @@ Each one is one PR into `main` (D12) that meets the full bar: tests, `make check
 |---|---|---|---|---|
 | 1 | The port's shape | `internal/tracker` → `internal/forge` (and `forge/gitea`), role interfaces, consumers on the roles they use, `forge/forgetest` run on the memory adapter, an imports test | — | Nothing but `cmd/harness` imports `forge/gitea`; boardsync, dispatch, onboard and digest name the roles they use; the conformance suite covers today's contract on memory; `make check` passes. The imports half of C1 is checked by a test |
 | 2 | Platform-neutral types | `forge` (labels by name, `EnsureLabel`, exclusive scopes from the domain, boards keyed by issue number with string ids, no `Issue.ID`), both adapters, `boardsync`, `dispatch`, `digest`, tests | 1 | The domain names no label, board or column by numeric id; `SetLabelExclusive` and `SetLabelDescription` are gone; the conformance suite passes on memory and, with `HARNESS_FORGE_IT=1`, on a scratch Gitea repository |
-| 3 | Platform and factory | `forge.Platform`, `forge.Open`, `FORGE_*` with `GITEA_*` fallback, `cmd/harness` (run URL, commit email, clone), onboarding templates by `CIDir` | 2 | `cmd/harness` builds every client through `forge.Open`; C8's unit test passes; no platform is named outside `cmd/harness` and the adapters, and C1 is ticked |
+| 3 | Platform and factory | `forge.Platform`, `forge.ConfigFromEnv` and the factory in `cmd/harness` (G10), `FORGE_*` with `GITEA_*` fallback, `cmd/harness` (run URL, commit email, clone), onboarding templates by `CIDir` | 2 | `cmd/harness` builds every client through its factory; C8's unit test passes; no platform is named outside `cmd/harness` and the adapters, and C1 is ticked |
 | 4 | Boards optional | `Forge.Boards` optional (G7); `boardsync` places no card without boards, and `resolveState` falls back on the history instead of the card; the unreachable `checkTransition` removed; tests on a memory adapter without boards | 2 | C5 passes on the memory adapter without boards, and Gitea repositories keep their boards |
 | 5 | Parts role | `forge.Parts` (G8); the Gitea and memory adapters write and read the `split-from` marker; `dispatch` (`createParts`, `partsOf`, `PartsDone.AfterClose`) on `CreatePart`, `ListParts` and `PartOf`; `forgetest` cases for parts | 1 | The domain half of C10: no domain package names the marker, a part split before the change still closes its parent, and the conformance suite covers `Parts` on memory and, with `HARNESS_FORGE_IT=1`, on a scratch Gitea repository |
 | 6 | GitHub adapter | `internal/forge/github` (REST), exclusivity as settled in Q1, blocked issues as settled in Q5, parts as native sub-issues as settled in Q6, no boards, `httptest` tests | 3, 4, 5 | The conformance suite passes on GitHub with `HARNESS_FORGE_IT=1`; C4 is ticked from the suite |
@@ -211,7 +214,7 @@ Later, if a board on GitHub is missed: Projects v2 boards in the GitHub adapter 
 | 0 | This plan | `docs/forges-plan` | in review | |
 | 1 | The port's shape | `feat/forges-1-port` | done | #103 |
 | 2 | Platform-neutral types | `feat/forges-2-neutral-types` | done | #104 |
-| 3 | Platform and factory | | todo | |
+| 3 | Platform and factory | `feat/forges-3-platform` | done | #105 |
 | 4 | Boards optional | | todo | |
 | 5 | Parts role | | todo | |
 | 6 | GitHub adapter | | todo | |

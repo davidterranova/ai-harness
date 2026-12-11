@@ -11,7 +11,6 @@ import (
 	"strings"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
-	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge/gitea"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/onboard"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
 )
@@ -29,7 +28,7 @@ func splitList(s string) []string {
 // goChecks are the default checks of a Go repository.
 var goChecks = []string{`test -z "$(gofmt -l .)"`, "go vet ./...", "go test ./..."}
 
-// runOnboard prepares a repository for the harness. It uses the operator's GITEA_TOKEN, never the
+// runOnboard prepares a repository for the harness. It uses the operator's FORGE_TOKEN, never the
 // bot's: it changes the repository's settings.
 func runOnboard(ctx context.Context, args []string, stdout, stderr io.Writer, getenv func(string) string) error {
 	fs := flag.NewFlagSet("onboard", flag.ContinueOnError)
@@ -57,11 +56,15 @@ func runOnboard(ctx context.Context, args []string, stdout, stderr io.Writer, ge
 	if err != nil {
 		return err
 	}
-	client, err := gitea.New(getenv("GITEA_URL"), getenv("GITEA_TOKEN"), repo, workflow.ExclusiveScopes)
+	cfg, err := forgeConfig(getenv)
 	if err != nil {
 		return err
 	}
-	operator, err := client.Whoami(ctx)
+	client, err := openAdmin(cfg.ForRepo(repo))
+	if err != nil {
+		return err
+	}
+	operator, err := client.Login(ctx)
 	if err != nil {
 		return err
 	}

@@ -203,7 +203,7 @@ func TestRenderedFilesAreValid(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	files, err := Render(cat, proj, o, "trunk")
+	files, err := Render(forge.NewMemory(workflow.ExclusiveScopes), cat, proj, o, "trunk")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -273,7 +273,7 @@ func TestBugTemplateAsksForTheBug(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	files, err := Render(cat, proj, o, "main")
+	files, err := Render(forge.NewMemory(workflow.ExclusiveScopes), cat, proj, o, "main")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -282,5 +282,51 @@ func TestBugTemplateAsksForTheBug(t *testing.T) {
 		if !strings.Contains(tmpl, want) {
 			t.Errorf("bug template misses %q:\n%s", want, tmpl)
 		}
+	}
+}
+
+// githubLike is a platform whose CI lives in .github, as GitHub's does.
+type githubLike struct{ forge.Platform }
+
+func (githubLike) Kind() string  { return forge.KindGitHub }
+func (githubLike) CIDir() string { return ".github" }
+
+func TestRenderFollowsThePlatform(t *testing.T) {
+	cat := catalog(t)
+	o := opts()
+	proj, err := projectConfig(cat, o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		name     string
+		platform forge.Platform
+		dir      string
+		kind     string
+	}{
+		{name: "gitea", platform: forge.NewMemory(workflow.ExclusiveScopes), dir: ".gitea", kind: "gitea"},
+		{name: "github", platform: githubLike{}, dir: ".github", kind: "github"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			files, err := Render(tt.platform, cat, proj, o, "main")
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, p := range []string{"/workflows/harness.yaml", "/workflows/agents.yaml", "/ISSUE_TEMPLATE/feature.md"} {
+				if _, ok := files[tt.dir+p]; !ok {
+					t.Errorf("no %s%s among %d files", tt.dir, p, len(files))
+				}
+			}
+			for _, job := range []string{"/workflows/harness.yaml", "/workflows/agents.yaml"} {
+				content := files[tt.dir+job]
+				if !strings.Contains(content, "FORGE_KIND: "+tt.kind+"\n") || !strings.Contains(content, `"$FORGE_URL/$FORGE_REPO.git"`) {
+					t.Errorf("%s does not set FORGE_KIND %s or clone from FORGE_*:\n%s", job, tt.kind, content)
+				}
+				if strings.Contains(content, "GITEA_") {
+					t.Errorf("%s still names GITEA_*:\n%s", job, content)
+				}
+			}
+		})
 	}
 }

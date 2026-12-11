@@ -7,7 +7,7 @@
 - **The repository is on Gitea**, ideally in the `homelab` organisation, whose secrets all its repositories share. To bring one over from GitHub, use Gitea's *New Migration* (or `POST /repos/migrate`) as a normal, non-mirror repository, so the bot can push branches to it.
 - **The bot account `ai-bot` exists**, with TOTP enrolled. This instance enforces 2FA, and Gitea treats an account without it as having no repository access (spike F5). Onboarding never creates accounts.
 - **The secrets exist**, at the repository or organisation level (see [Secrets](#secrets)).
-- **Your operator token** (`GITEA_TOKEN`) has admin rights on the repository: onboarding adds a collaborator, sets variables, and protects the default branch.
+- **Your operator token** (`FORGE_TOKEN`, or `GITEA_TOKEN`) has admin rights on the repository: onboarding adds a collaborator, sets variables, and protects the default branch.
 - **The runner image has the toolchain.** Today that's `base` or `go`; another language needs a new image variant first.
 
 ## Run it
@@ -15,7 +15,7 @@
 From an `ai-harness` checkout:
 
 ```
-export GITEA_URL=https://git.cbx95.kitesize.fr GITEA_TOKEN=<operator token>
+export FORGE_URL=https://git.cbx95.kitesize.fr FORGE_TOKEN=<operator token>
 go run ./cmd/harness onboard --dry-run homelab/cqrs     # see what would change
 go run ./cmd/harness onboard homelab/cqrs
 ```
@@ -89,6 +89,8 @@ The repository runs the image tag pinned in its two workflow files. To upgrade:
 New workflow versions arrive with the image. To use one, raise `workflows.enabled` in `.ai-harness/project.yaml`. To add a workflow, such as `bug` (from `v0.7.0`), add it to `workflows.enabled` and add its issue template, `.gitea/ISSUE_TEMPLATE/bug.md`; the next reconcile creates its labels and board.
 
 Since `v0.9.0`, the runner image is built for amd64 and arm64. The workflows `harness onboard` writes send agent runs to `runs-on: agent` (the MacBook and the ThinkCentre; a repository outside the Gitea org `homelab` only gets the ThinkCentre, the Mac runner being registered to that org) and board sync to `runs-on: ubuntu-latest` (any cluster runner). The `v0.9.0` templates wrote `runs-on: amd64` for agent runs; change it to `agent` to use the Mac too. Earlier releases are arm64-only: `harness onboard` refuses an `--image-tag` before `v0.9.0`, and a repository onboarded earlier has `runs-on: arm64` in both workflows. Keep those lines until it pins `v0.9.0`; then change them to match, or keep them to stay on the Pi.
+
+From the release after `v0.9.x` (Inc 9), the workflows `harness onboard` writes set `FORGE_KIND`, `FORGE_URL`, `FORGE_REPO` and `FORGE_TOKEN` instead of `GITEA_URL`, `GITEA_REPO` and `GITEA_TOKEN`. A repository onboarded earlier needs no change: the engine reads each `FORGE_*` variable, then its `GITEA_*` name, and the kind defaults to Gitea. It also strips both token names from what agents and their checks see.
 
 Since `v0.6.0`, `agents.yaml` passes the kill switch to the engine: a repository onboarded earlier needs the line `HARNESS_PAUSED: ${{ vars.HARNESS_PAUSED }}` under `env:` when it moves to `v0.6.0`, or `HARNESS_PAUSED` has no effect there.
 

@@ -59,7 +59,7 @@ func TestAddBlockedBy(t *testing.T) {
 				}
 			}))
 			defer srv.Close()
-			c, _ := New(srv.URL, "secret", "o/r", nil)
+			c, _ := New(forge.Config{URL: srv.URL, Token: "secret", Repo: "o/r", Exclusive: nil})
 
 			err := c.AddBlockedBy(context.Background(), 5, 8)
 
@@ -84,7 +84,7 @@ func TestListBlockedBy(t *testing.T) {
 		_, _ = fmt.Fprint(w, `[{"number":8},{"number":9}]`)
 	}))
 	defer srv.Close()
-	c, _ := New(srv.URL, "secret", "o/r", nil)
+	c, _ := New(forge.Config{URL: srv.URL, Token: "secret", Repo: "o/r", Exclusive: nil})
 
 	got, err := c.ListBlockedBy(context.Background(), 5)
 
@@ -99,7 +99,7 @@ func TestClosingABlockedIssueIsErrBlocked(t *testing.T) {
 		_, _ = fmt.Fprint(w, `{"message":"cannot close this issue because it still has open dependencies"}`)
 	}))
 	defer srv.Close()
-	c, _ := New(srv.URL, "secret", "o/r", nil)
+	c, _ := New(forge.Config{URL: srv.URL, Token: "secret", Repo: "o/r", Exclusive: nil})
 
 	if err := c.CloseIssue(context.Background(), 5); !errors.Is(err, forge.ErrBlocked) {
 		t.Fatalf("got %v, want forge.ErrBlocked", err)

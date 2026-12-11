@@ -26,16 +26,17 @@ jobs:
         username: [[ .Bot ]]
         password: ${{ secrets.AI_BOT_TOKEN }}
     env:
-      GITEA_URL: ${{ github.server_url }}
-      GITEA_REPO: ${{ github.repository }}
-      GITEA_TOKEN: ${{ secrets.AI_BOT_TOKEN }}
+      FORGE_KIND: [[ .Kind ]]
+      FORGE_URL: ${{ github.server_url }}
+      FORGE_REPO: ${{ github.repository }}
+      FORGE_TOKEN: ${{ secrets.AI_BOT_TOKEN }}
     steps:
       - name: Fetch the project config
         # Only .ai-harness/project.yaml is needed; workflows and agents come with the image.
         run: |
           mkdir -p .ai-harness
-          auth=$(printf '[[ .Bot ]]:%s' "$GITEA_TOKEN" | base64 -w0)
-          git -c "http.extraHeader=Authorization: Basic $auth" clone --quiet --depth 1 "$GITEA_URL/$GITEA_REPO.git" /tmp/repo
+          auth=$(printf '[[ .Bot ]]:%s' "$FORGE_TOKEN" | base64 -w0)
+          git -c "http.extraHeader=Authorization: Basic $auth" clone --quiet --depth 1 "$FORGE_URL/$FORGE_REPO.git" /tmp/repo
           cp /tmp/repo/.ai-harness/project.yaml .ai-harness/project.yaml
       - name: Sync the ticket
         if: github.event_name == 'issues'

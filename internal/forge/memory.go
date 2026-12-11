@@ -667,3 +667,18 @@ func (m *Memory) RemoveFromColumn(_ context.Context, boardID, _ string, number i
 	delete(b.cards, number)
 	return nil
 }
+
+// The memory forge stands in for the Gitea repository o/r at https://git, as the tests assume.
+
+func (m *Memory) Kind() string                    { return KindGitea }
+func (m *Memory) Repo() string                    { return "o/r" }
+func (m *Memory) RunURL(runID string) string      { return "https://git/o/r/actions/runs/" + runID }
+func (m *Memory) CommitEmail(login string) string { return login + "@noreply.git" }
+func (m *Memory) CIDir() string                   { return ".gitea" }
+
+// Login is Bot, the account the memory forge acts as.
+func (m *Memory) Login(context.Context) (string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.Bot, nil
+}

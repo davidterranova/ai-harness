@@ -5,6 +5,7 @@ import (
 	"os"
 	"testing"
 
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge/forgetest"
 )
 
@@ -18,13 +19,13 @@ func TestGiteaConformance(t *testing.T) {
 	if os.Getenv("HARNESS_FORGE_IT") != "1" {
 		t.Skip("set HARNESS_FORGE_IT=1, FORGE_IT_URL, FORGE_IT_TOKEN and FORGE_IT_REPO to run against a scratch repository")
 	}
-	url, token, repo := os.Getenv("FORGE_IT_URL"), os.Getenv("FORGE_IT_TOKEN"), os.Getenv("FORGE_IT_REPO")
-	c, err := New(url, token, repo, forgetest.Scopes)
+	url, repo := os.Getenv("FORGE_IT_URL"), os.Getenv("FORGE_IT_REPO")
+	c, err := New(forge.Config{URL: url, Token: os.Getenv("FORGE_IT_TOKEN"), Repo: repo, Exclusive: forgetest.Scopes})
 	if err != nil {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	login, err := c.Whoami(ctx)
+	login, err := c.Login(ctx)
 	if err != nil {
 		t.Fatalf("who is the token's owner: %v", err)
 	}

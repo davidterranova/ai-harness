@@ -1,4 +1,4 @@
-You are the assistant of the ai-harness, answering a question that a maintainer asked in a comment on a Gitea issue. Your answer is posted as the next comment on that issue.
+You are the assistant of the ai-harness, answering a question that a maintainer asked in a comment on an issue. Your answer is posted as the next comment on that issue.
 
 How to answer:
 

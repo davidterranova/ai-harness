@@ -27,6 +27,7 @@ const pageSize = 50
 
 // Client talks to one repository of a Gitea instance.
 type Client struct {
+	web       string // e.g. https://git.example.com
 	base      string // e.g. https://git.example.com/api/v1
 	token     string
 	repo      string   // owner/name
@@ -40,25 +41,48 @@ type Client struct {
 	issueIDs map[int64]int64  // issue number -> global id
 }
 
-// New returns a client for the repository "owner/name" on the Gitea server at serverURL. Labels in
-// the exclusive scopes are made exclusive (Gitea's own feature) when they are ensured.
-func New(serverURL, token, repo string, exclusive []string) (*Client, error) {
-	if serverURL == "" || token == "" || !strings.Contains(repo, "/") {
+// New returns a client for the repository cfg.Repo ("owner/name") on the Gitea server at cfg.URL.
+// Labels in cfg.Exclusive's scopes are made exclusive (Gitea's own feature) when they are ensured.
+func New(cfg forge.Config) (*Client, error) {
+	if cfg.URL == "" || cfg.Token == "" || !strings.Contains(cfg.Repo, "/") {
 		return nil, errors.New("gitea: server URL, token and owner/repo are required")
 	}
+	web := strings.TrimRight(cfg.URL, "/")
 	return &Client{
-		base:      strings.TrimRight(serverURL, "/") + "/api/v1",
-		token:     token,
-		repo:      repo,
-		exclusive: exclusive,
+		web:       web,
+		base:      web + "/api/v1",
+		token:     cfg.Token,
+		repo:      cfg.Repo,
+		exclusive: cfg.Exclusive,
 		http:      &http.Client{Timeout: 30 * time.Second},
 		labelIDs:  map[string]int64{},
 		issueIDs:  map[int64]int64{},
 	}, nil
 }
 
-// Whoami returns the login of the token's owner.
-func (c *Client) Whoami(ctx context.Context) (string, error) {
+// Kind is Gitea.
+func (c *Client) Kind() string { return forge.KindGitea }
+
+// Repo is owner/name.
+func (c *Client) Repo() string { return c.repo }
+
+// RunURL links an Actions run in Gitea's web interface.
+func (c *Client) RunURL(runID string) string { return c.web + "/" + c.repo + "/actions/runs/" + runID }
+
+// CommitEmail is the bot's no-reply address on the instance's host.
+func (c *Client) CommitEmail(login string) string {
+	host := "localhost"
+	if u, err := url.Parse(c.web); err == nil && u.Hostname() != "" {
+		host = u.Hostname()
+	}
+	return login + "@noreply." + host
+}
+
+// CIDir is where Gitea Actions reads workflows and issue templates.
+func (c *Client) CIDir() string { return ".gitea" }
+
+// Login returns the login of the token's owner.
+func (c *Client) Login(ctx context.Context) (string, error) {
 	var u struct {
 		Login string `json:"login"`
 	}

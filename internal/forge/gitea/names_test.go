@@ -91,7 +91,7 @@ func newFake(t *testing.T, f *fakeGitea) *Client {
 	f.t = t
 	srv := httptest.NewServer(f)
 	t.Cleanup(srv.Close)
-	c, err := New(srv.URL, "secret", "o/r", []string{"status", "ai"})
+	c, err := New(forge.Config{URL: srv.URL, Token: "secret", Repo: "o/r", Exclusive: []string{"status", "ai"}})
 	if err != nil {
 		t.Fatal(err)
 	}

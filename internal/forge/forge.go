@@ -237,10 +237,26 @@ type PullRequests interface {
 	CreateReview(ctx context.Context, number int64, state, body string) error
 }
 
-// Access tells who may do what on the repository.
+// Access tells who acts and who may do what on the repository.
 type Access interface {
+	// Login returns the login of the account the token belongs to.
+	Login(ctx context.Context) (string, error)
 	// Permission returns the permission level of a user on the repository (spike F3).
 	Permission(ctx context.Context, user string) (string, error)
+}
+
+// Platform is what the harness needs to know about the platform beyond its API.
+type Platform interface {
+	// Kind is the platform: KindGitea or KindGitHub.
+	Kind() string
+	// Repo is the repository, owner/name.
+	Repo() string
+	// RunURL links the log of an Actions run of the repository.
+	RunURL(runID string) string
+	// CommitEmail is the e-mail address the engine commits under as the given account.
+	CommitEmail(login string) string
+	// CIDir is the directory of the repository's CI configuration: workflows and issue templates.
+	CIDir() string
 }
 
 // Boards are the repository's project boards. An issue sits in at most one column of a board.
@@ -267,6 +283,7 @@ type Forge interface {
 	PullRequests
 	Access
 	Boards
+	Platform
 }
 
 // RepoInfo describes a repository.

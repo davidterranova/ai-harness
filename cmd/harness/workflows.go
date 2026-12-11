@@ -13,7 +13,6 @@ import (
 	"strings"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
-	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge/gitea"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
 )
 
@@ -39,9 +38,13 @@ func runWorkflows(ctx context.Context, args []string, stdout, stderr io.Writer, 
 	if err != nil {
 		return err
 	}
-	repos = append([]string{getenv("GITEA_REPO")}, repos...)
+	cfg, err := forgeConfig(getenv)
+	if err != nil {
+		return err
+	}
+	repos = append([]string{cfg.Repo}, repos...)
 	pins, unread, err := collectPins(ctx, repos, func(repo string) (lister, error) {
-		return gitea.New(getenv("GITEA_URL"), getenv("GITEA_TOKEN"), repo, workflow.ExclusiveScopes)
+		return openForge(cfg.ForRepo(repo))
 	})
 	if err != nil {
 		return err

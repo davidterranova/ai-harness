@@ -57,6 +57,7 @@ func Run(t *testing.T, setup func(t *testing.T) Fixture) {
 		{"boards", checkBoards},
 		{"pull requests", checkPullRequests},
 		{"access", checkAccess},
+		{"platform", checkPlatform},
 	}
 	for _, c := range checks {
 		t.Run(c.name, func(t *testing.T) { c.run(t, setup(t)) })
@@ -498,5 +499,28 @@ func checkAccess(t *testing.T, f Fixture) {
 	must(t, err, "permission")
 	if !forge.CanWrite(got) {
 		t.Errorf("permission of %s: got %q, want write or more", f.Login, got)
+	}
+}
+
+func checkPlatform(t *testing.T, f Fixture) {
+	login, err := f.Forge.Login(context.Background())
+	must(t, err, "login")
+	if !strings.EqualFold(login, f.Login) {
+		t.Errorf("login = %q, want %q", login, f.Login)
+	}
+	if !slices.Contains(forge.Kinds, f.Forge.Kind()) {
+		t.Errorf("kind = %q, want one of %v", f.Forge.Kind(), forge.Kinds)
+	}
+	if owner, name, ok := strings.Cut(f.Forge.Repo(), "/"); !ok || owner == "" || name == "" {
+		t.Errorf("repo = %q, want owner/name", f.Forge.Repo())
+	}
+	if dir := f.Forge.CIDir(); dir != ".gitea" && dir != ".github" {
+		t.Errorf("CI directory = %q", dir)
+	}
+	if run := f.Forge.RunURL("4242"); !strings.HasPrefix(run, "http") || !strings.HasSuffix(run, "4242") {
+		t.Errorf("run URL = %q, want an http link ending with the run id", run)
+	}
+	if email := f.Forge.CommitEmail(f.Login); !strings.Contains(email, "@") || !strings.Contains(strings.ToLower(email), strings.ToLower(f.Login)) {
+		t.Errorf("commit e-mail = %q, want an address naming %s", email, f.Login)
 	}
 }

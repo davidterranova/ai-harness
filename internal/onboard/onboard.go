@@ -123,7 +123,7 @@ func Run(ctx context.Context, f forge.Admin, cat workflow.Catalog, opt Options, 
 	if err != nil {
 		return rep, err
 	}
-	files, err := Render(cat, proj, opt, info.DefaultBranch)
+	files, err := Render(f, cat, proj, opt, info.DefaultBranch)
 	if err != nil {
 		return rep, err
 	}
@@ -347,15 +347,17 @@ func imageTag(opt Options) string {
 }
 
 type renderData struct {
+	Kind                  string // the platform, which the jobs pass on as FORGE_KIND
 	BaseImage, AgentImage string
 	Bot, DefaultBranch    string
 	Project               project.Config
 	Workflows             []workflow.Workflow
 }
 
-// Render produces the files of the onboarding pull request.
-func Render(cat workflow.Catalog, proj project.Config, opt Options, defaultBranch string) (map[string]string, error) {
-	data := renderData{BaseImage: Image + ":" + opt.ImageTag, AgentImage: Image + ":" + imageTag(opt), Bot: opt.Bot, DefaultBranch: defaultBranch, Project: proj}
+// Render produces the files of the onboarding pull request, in the platform's CI directory.
+func Render(p forge.Platform, cat workflow.Catalog, proj project.Config, opt Options, defaultBranch string) (map[string]string, error) {
+	ci := p.CIDir()
+	data := renderData{Kind: p.Kind(), BaseImage: Image + ":" + opt.ImageTag, AgentImage: Image + ":" + imageTag(opt), Bot: opt.Bot, DefaultBranch: defaultBranch, Project: proj}
 	for _, name := range proj.EnabledNames() {
 		ref, _ := proj.Pin(name)
 		w, _ := cat.Get(ref)
@@ -374,17 +376,17 @@ func Render(cat workflow.Catalog, proj project.Config, opt Options, defaultBranc
 		files[path] = b.String()
 		return nil
 	}
-	if err := render(".gitea/workflows/harness.yaml", "harness.yaml.tmpl", data); err != nil {
+	if err := render(ci+"/workflows/harness.yaml", "harness.yaml.tmpl", data); err != nil {
 		return nil, err
 	}
-	if err := render(".gitea/workflows/agents.yaml", "agents.yaml.tmpl", data); err != nil {
+	if err := render(ci+"/workflows/agents.yaml", "agents.yaml.tmpl", data); err != nil {
 		return nil, err
 	}
 	if err := render(".ai-harness/project.yaml", "project.yaml.tmpl", data); err != nil {
 		return nil, err
 	}
 	for _, w := range data.Workflows {
-		if err := render(".gitea/ISSUE_TEMPLATE/"+w.Name+".md", "issue_template.md.tmpl", w); err != nil {
+		if err := render(ci+"/ISSUE_TEMPLATE/"+w.Name+".md", "issue_template.md.tmpl", w); err != nil {
 			return nil, err
 		}
 	}
