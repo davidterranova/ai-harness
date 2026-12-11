@@ -109,6 +109,10 @@ func (s *Service) nothingToReview(ctx context.Context, number, entry int64, comm
 	return true, err
 }
 
+// reviewBodyLimit is how much of one review the implementer's next round gets. A review holds a
+// scorecard and labelled comments, and its blocking comments come first, so the cut drops the least.
+const reviewBodyLimit = 12000
+
 // reviewFeedback is the pull request's conversation, for an implementer round that follows a review.
 func (s *Service) reviewFeedback(ctx context.Context, number int64) (string, error) {
 	pr, err := s.pullForIssue(ctx, number)
@@ -131,7 +135,7 @@ func (s *Service) reviewFeedback(ctx context.Context, number int64) (string, err
 		if strings.TrimSpace(r.Body) == "" {
 			continue
 		}
-		parts = append(parts, fmt.Sprintf("**Review by %s (%s)**:\n%s", r.Author, r.State, truncate(r.Body, 4000)))
+		parts = append(parts, fmt.Sprintf("**Review by %s (%s)**:\n%s", r.Author, r.State, truncate(r.Body, reviewBodyLimit)))
 	}
 	for _, c := range comments {
 		body := strings.TrimSpace(replyMarker.ReplaceAllString(nextactions.Strip(c.Body), ""))
