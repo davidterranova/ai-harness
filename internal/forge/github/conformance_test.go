@@ -49,7 +49,7 @@ func TestGitHubConformance(t *testing.T) {
 	t.Logf("running as %s on %s/%s", login, url, repo)
 
 	forgetest.Run(t, func(*testing.T) forgetest.Fixture {
-		return forgetest.Fixture{Forge: c, Login: login, Writer: writer, Branch: func(t *testing.T, name string) { branch(t, c, name) }}
+		return forgetest.Fixture{Forge: c, Admin: c, Login: login, Writer: writer, Branch: func(t *testing.T, name string) { branch(t, c, name) }}
 	})
 }
 
