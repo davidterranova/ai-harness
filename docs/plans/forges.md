@@ -185,6 +185,7 @@ Each one is ticked with its evidence by the iteration that meets it.
   - Met in iteration 3 (2026-12-11): onboarding writes to the forge's `CIDir` and the templates set `FORGE_*`; `cmd/harness` reads `forge.ConfigFromEnv` and builds every client in `cmd/harness/forge.go`. `TestNoPlatformIsNamedInTheDomain` fails when a code string, an onboarding template or an agent prompt outside the port names a platform (checked by planting `https://github.com/…`, `.gitea/…` and a `GITEA_URL` template line). Allowed, with the reason in the test: `gitops.ProtectedPrefixes`, which lists every platform's CI directory, the Actions `github.*` context both platforms speak, and the `refine-ticket` skill, a local helper that works through the Gitea MCP tools (not the engine).
 - [ ] **C2** Gitea repositories behave as before: `make check` passes at every iteration, and after the release, a ticket on `ai-harness` and one on `homelab/cqrs` move through a status with their agents running. *CI; live tickets.*
 - [x] **C3** The conformance suite passes on the memory adapter in CI, and on scratch repositories of our Gitea and of GitHub with `HARNESS_FORGE_IT=1`. *CI; the opt-in runs' output.*
+  - GitHub as a GitHub App met in iteration 7a (2026-12-11): the same run with `FORGE_IT_APP_ID` and `FORGE_IT_APP_KEY_FILE`, the App installed on the scratch repository with Contents, Issues and Pull requests (read and write), passes every check. Its first runs failed before any check: GitHub wants the JWT's issuer as a number (fixed), and the App's name had been passed for its App ID, which the adapter now refuses up front.
   - GitHub met in iteration 6 (2026-12-11): `make test-forge-it` with `FORGE_IT_KIND=github` on the scratch repository `davidterranova/ai-harness-scratch` passes every check (boards skipped, G7). The first run failed `issues`: GitHub's issue list trails writes, see G13.
   - Rerun green in iteration 5 (2026-12-11) with the `parts` and `platform` checks, after the blocker-order fix.
   - Memory and Gitea met in iteration 2 (2026-12-11): `TestMemoryConformance` runs in CI. `make test-forge-it` against the scratch repository `davidterranova/forge-scratch` passes all 11 checks. Its first run failed `blocked issues`: Gitea 28.4 answers a duplicate dependency with a 500, not the 409 the adapter expected, so a rerun of `/ai approve` after a half-failed split would fail on `main` too. Fixed in the same PR (`fix(forge/gitea)`). GitHub pending (iteration 6).
@@ -229,7 +230,7 @@ Later, if a board on GitHub is missed: Projects v2 boards in the GitHub adapter 
 | 4 | Boards optional | `feat/forges-4-boards-optional` | done | #107 |
 | 5 | Parts role | `feat/forges-5-parts` | done | #113 |
 | 6 | GitHub adapter | `feat/forges-6-github` | done | #118 |
-| 7a | GitHub App authentication | `feat/forges-7a-app-auth` | in progress | |
+| 7a | GitHub App authentication | `feat/forges-7a-app-auth` | in review | |
 | 7b | GitHub onboarding | | todo | |
 | 8 | Run it on GitHub and release | | todo | |
 
