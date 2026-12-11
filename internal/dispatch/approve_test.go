@@ -39,7 +39,7 @@ func parts(t *testing.T, mem *forge.Memory) map[string]forge.Issue {
 			t.Fatal(err)
 		}
 		for _, is := range issues {
-			if !strings.Contains(is.Body, fmt.Sprintf(splitFromMarker, 5)) {
+			if parent, err := mem.PartOf(context.Background(), is.Number); err != nil || parent != 5 {
 				continue
 			}
 			if dup, ok := out[is.Title]; ok {
@@ -117,7 +117,7 @@ func TestApproveAfterAFailedSplitCreatesOnlyTheMissingParts(t *testing.T) {
 	mem, svc := refineSetup(t, &scriptRunner{}, &fakeWork{})
 	_ = mem.EditIssueBody(ctx, 5, splitBody2())
 	// An earlier approval created the first part, then failed before the second.
-	first, err := mem.CreateIssue(ctx, "Export <open> cards", "Split from #5.\n\nx\n\n"+fmt.Sprintf(splitFromMarker, 5), nil)
+	first, err := mem.CreatePart(ctx, 5, "Export <open> cards", "Split from #5.\n\nx", nil)
 	if err != nil {
 		t.Fatal(err)
 	}

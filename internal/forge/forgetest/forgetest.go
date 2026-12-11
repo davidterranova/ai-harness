@@ -57,6 +57,7 @@ func Run(t *testing.T, setup func(t *testing.T) Fixture) {
 		{"label events", checkLabelEvents},
 		{"comments", checkComments},
 		{"blocked issues", checkBlocked},
+		{"parts", checkParts},
 		{"boards", checkBoards},
 		{"pull requests", checkPullRequests},
 		{"delete branch", checkDeleteBranch},
@@ -363,14 +364,15 @@ func checkComments(t *testing.T, f Fixture) {
 
 func checkBlocked(t *testing.T, f Fixture) {
 	ctx := context.Background()
-	blocked, blocker, second := newIssue(t, f), newIssue(t, f), newIssue(t, f)
+	blocked, second, blocker := newIssue(t, f), newIssue(t, f), newIssue(t, f)
+	// Added in the opposite order of their numbers: the list comes back by number all the same.
 	must(t, f.Forge.AddBlockedBy(ctx, blocked.Number, blocker.Number), "add blocked by")
 	must(t, f.Forge.AddBlockedBy(ctx, blocked.Number, second.Number), "add a second blocker")
 	must(t, f.Forge.AddBlockedBy(ctx, blocked.Number, blocker.Number), "add the same blocker again")
 	got, err := f.Forge.ListBlockedBy(ctx, blocked.Number)
 	must(t, err, "list blocked by")
-	if want := []int64{blocker.Number, second.Number}; !slices.Equal(got, want) {
-		t.Errorf("blocked by: got %v, want %v", got, want)
+	if want := []int64{second.Number, blocker.Number}; !slices.Equal(got, want) {
+		t.Errorf("blocked by: got %v, want %v, by number", got, want)
 	}
 
 	if err := f.Forge.CloseIssue(ctx, blocked.Number); !errors.Is(err, forge.ErrBlocked) {
@@ -546,5 +548,66 @@ func checkPlatform(t *testing.T, f Fixture) {
 	}
 	if email := f.Forge.CommitEmail(f.Login); !strings.Contains(email, "@") || !strings.Contains(strings.ToLower(email), strings.ToLower(f.Login)) {
 		t.Errorf("commit e-mail = %q, want an address naming %s", email, f.Login)
+	}
+}
+
+// checkParts pins what a split relies on: a part is created linked, with its labels, found from its
+// parent (open or closed, in creation order) and from itself, and an unknown label creates nothing.
+func checkParts(t *testing.T, f Fixture) {
+	ctx := context.Background()
+	label := newLabel(t, f, ScopeA+"/"+unique("parts"), true)
+	parent := newIssue(t, f)
+	other := newIssue(t, f)
+
+	first, err := f.Forge.CreatePart(ctx, parent.Number, unique("forgetest part"), "Split from #parent.\n\nThe first part.", []string{label})
+	must(t, err, "create a part")
+	second, err := f.Forge.CreatePart(ctx, parent.Number, unique("forgetest part"), "The second part.", nil)
+	must(t, err, "create a second part")
+	if !first.Open || !first.HasLabel(label) {
+		t.Errorf("created part: got %+v, want it open with %s", first, label)
+	}
+	got, err := f.Forge.GetIssue(ctx, first.Number)
+	must(t, err, "get the part")
+	if !strings.HasPrefix(got.Body, "Split from #parent.\n\nThe first part.") {
+		t.Errorf("part body = %q, want it to start with the body given", got.Body)
+	}
+
+	for _, p := range []forge.Issue{first, second} {
+		if n, err := f.Forge.PartOf(ctx, p.Number); err != nil || n != parent.Number {
+			t.Errorf("part of #%d: got %d, %v, want #%d", p.Number, n, err, parent.Number)
+		}
+	}
+	for _, n := range []int64{parent.Number, other.Number} {
+		if _, err := f.Forge.PartOf(ctx, n); !errors.Is(err, forge.ErrNotFound) {
+			t.Errorf("part of #%d, no part: got %v, want ErrNotFound", n, err)
+		}
+	}
+	if _, err := f.Forge.PartOf(ctx, 999_999_999); !errors.Is(err, forge.ErrNotFound) {
+		t.Errorf("part of a missing issue: got %v, want ErrNotFound", err)
+	}
+
+	must(t, f.Forge.CloseIssue(ctx, first.Number), "close the first part")
+	numbers := func() []int64 {
+		t.Helper()
+		parts, err := f.Forge.ListParts(ctx, parent.Number)
+		must(t, err, "list parts")
+		out := make([]int64, len(parts))
+		for i, p := range parts {
+			out[i] = p.Number
+		}
+		return out
+	}
+	if want := []int64{first.Number, second.Number}; !slices.Equal(numbers(), want) {
+		t.Errorf("parts = %v, want %v (closed ones too, in creation order)", numbers(), want)
+	}
+	if parts, err := f.Forge.ListParts(ctx, other.Number); err != nil || len(parts) != 0 {
+		t.Errorf("parts of a ticket that has none: got %v, %v", parts, err)
+	}
+
+	if _, err := f.Forge.CreatePart(ctx, parent.Number, unique("forgetest part"), "x", []string{ScopeA + "/" + unique("missing")}); !errors.Is(err, forge.ErrNotFound) {
+		t.Errorf("create a part with an unknown label: got %v, want ErrNotFound", err)
+	}
+	if want := []int64{first.Number, second.Number}; !slices.Equal(numbers(), want) {
+		t.Errorf("a refused part was created: parts = %v", numbers())
 	}
 }

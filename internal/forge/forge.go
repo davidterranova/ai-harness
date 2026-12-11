@@ -185,7 +185,8 @@ type Issues interface {
 	// AddBlockedBy marks an issue as blocked by another issue of the same repository. Marking it
 	// blocked by an issue that already blocks it is not an error.
 	AddBlockedBy(ctx context.Context, number, blocker int64) error
-	// ListBlockedBy returns the numbers of the issues that block an issue, in the order they were added.
+	// ListBlockedBy returns the numbers of the issues that block an issue, by number. (Not in the
+	// order they were added: Gitea does not keep it for dependencies added in the same second.)
 	ListBlockedBy(ctx context.Context, number int64) ([]int64, error)
 }
 
@@ -245,6 +246,20 @@ type Access interface {
 	Permission(ctx context.Context, user string) (string, error)
 }
 
+// Parts links a split ticket to the tickets it was split into (G8). How the link is kept is the
+// platform's: GitHub has sub-issues, Gitea a marker in the part's body. The close guard is not part of
+// it: the domain marks the parent blocked by each part with Issues.AddBlockedBy.
+type Parts interface {
+	// CreatePart opens an issue linked as a part of parent, with the given labels. An unknown label
+	// fails with ErrNotFound before anything is created, and no part is left unlinked.
+	CreatePart(ctx context.Context, parent int64, title, body string, labels []string) (Issue, error)
+	// ListParts returns the parts of a ticket, open and closed, in the order they were created.
+	ListParts(ctx context.Context, parent int64) ([]Issue, error)
+	// PartOf returns the ticket an issue is a part of: ErrNotFound when it is no part, or does not
+	// exist.
+	PartOf(ctx context.Context, child int64) (int64, error)
+}
+
 // Platform is what the harness needs to know about the platform beyond its API.
 type Platform interface {
 	// Kind is the platform: KindGitea or KindGitHub.
@@ -284,6 +299,7 @@ type Forge interface {
 	Labels
 	PullRequests
 	Access
+	Parts
 	Platform
 	// Boards returns the repository's boards, and false when the platform has none the harness
 	// can use.

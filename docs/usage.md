@@ -27,12 +27,25 @@ New tickets use `feature@6` in this repository (the **feature** issue template, 
 | Refinement | `status/refinement` | New tickets land here, and the **refiner** starts (read-only). It asks its questions first, all in one comment, if it cannot refine without guessing. Then it rewrites the description in the refinement template (below) and keeps your original request, collapsed, at the bottom. Its report lists the assumptions to check. See [Refine and approve a ticket](#refine-and-approve-a-ticket). |
 | Todo | `status/todo` | Nothing. Approved tickets, and the parts of a split, wait here. |
 | In Progress | `status/in-progress` | The **implementer** works on branch `ai/<number>-<title>`. The engine runs the repository's checks (one retry if they fail), commits as `ai-bot`, pushes, opens a pull request that closes the ticket, and moves the ticket to In Review. |
-| In Review | `status/in-review` | The engine runs the checks on the pull request branch, then the **reviewer** reviews it with their results (read-only; it checks each requirement of the ticket). No blocking issue: a comment review, and the ticket waits for you. Changes needed: a review headed "changes requested", and the ticket goes back to In Progress (at most 3 rounds). Gitea refuses "request changes" from a pull request's own author, so on the bot's pull requests that review is a comment. |
+| In Review | `status/in-review` | The engine runs the checks on the pull request branch, then the **reviewer** reviews it with their results (read-only; it checks each requirement of the ticket). See [The review](#the-review). No blocking issue: a comment review, and the ticket waits for you. Changes needed: a review headed "changes requested", and the ticket goes back to In Progress (at most 3 rounds). Gitea refuses "request changes" from a pull request's own author, so on the bot's pull requests that review is a comment. |
 | Done | `status/done` | Merging the pull request closes the ticket, which moves it here. |
 
 **Moves, and the command that makes each:** Refinement → Todo (`/ai approve`), Todo → Refinement (`/ai refine`, to refine it again), Todo → In Progress (`/ai start`), In Progress → Todo (`/ai back`). In Review → In Progress is the reviewer's, or `/ai fix`; In Review → Done is the merge. A move command changes the ticket only when its workflow version allows that move from the state it is in; otherwise nothing changes, and the reply lists the commands that work there. Any other move is reverted, with a comment listing the allowed moves.
 
 The implementer first decides whether it can do the ticket without guessing, and asks all its questions before it changes any file.
+
+#### The review
+
+The reviewer posts one review body, in this order:
+
+1. **Change assessment**: five scores from 1 to 5, each with a one-line justification that cites evidence (`file:line`, the ticket, the engine's check results) or says "unknown": goal and impact (with the goal in one sentence), risk, dependencies (each one, and whether it is in place), critical changes and complexity (1 to 5 hunks; the score is the highest), and overall confidence (starts at 5 and is capped by blocking issues, untested risky hunks, an unclear goal, missing dependencies, unverified complex hunks, or no evidence that checks ran).
+2. **Requirements**: each requirement of the ticket marked met, not met or not verifiable.
+3. **A. Changed code**: line-level comments anchored on lines the diff adds, modifies or deletes. Findings that are not about one line (a failed check, a missing test, the PR description) go here too.
+4. **B. Outside the diff**: comments on untouched code, tagged `[affected]` (this change affects it) or `[pre-existing]` (it was already there; a follow-up ticket is suggested, and a security or data-loss one is flagged prominently). Reads "None" when empty.
+
+Every comment follows [Conventional Comments](https://conventionalcomments.org/): `**issue (blocking):** subject`, the `file:line` anchor on the next line, then the discussion. Every review has at least one `praise`; every other comment calls for an action or a decision.
+
+**The verdict** follows the findings, never the scores: `changes` if, and only if, a `(blocking)` comment is in section A or tagged `[affected]`; otherwise `approve`. A failed check, an unmet requirement and a departure from a Technical design decision (TD-n) are blocking. `[pre-existing]` findings never block. The implementer's next round gets the first 12,000 characters of each review, with blocking comments first; the pull request shows the review in full.
 
 **The refinement template.** Every refined ticket has these sections, each with numbered items the implementer, the reviewer and you can cite:
 
