@@ -158,3 +158,41 @@ func checkText(t *testing.T, path, rel string) {
 		}
 	}
 }
+
+// TestOnlyTheGiteaAdapterKnowsTheSplitMarker is the first part of C10: how a part is linked to its
+// ticket is the platform's business (forge.Parts, G8). On Gitea it is a marker in the part's body;
+// no other Go file, tests included, writes or reads it.
+func TestOnlyTheGiteaAdapterKnowsTheSplitMarker(t *testing.T) {
+	root, err := filepath.Abs(filepath.Join("..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	marker := "ai-harness:" + "split-from" // split so that this file does not name it
+	err = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			if path != root && strings.HasPrefix(d.Name(), ".") {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		rel, _ := filepath.Rel(root, path)
+		rel = filepath.ToSlash(rel)
+		if !strings.HasSuffix(rel, ".go") || strings.HasPrefix(rel, "internal/forge/gitea/") {
+			return nil
+		}
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		if strings.Contains(string(raw), marker) {
+			t.Errorf("%s names the split-from marker: only the Gitea adapter may", rel)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}

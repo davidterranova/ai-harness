@@ -65,6 +65,7 @@ type Forge interface {
 	forge.Labels
 	forge.PullRequests
 	forge.Access
+	forge.Parts
 }
 
 // Service answers commands on one repository.

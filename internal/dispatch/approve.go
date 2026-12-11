@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"html"
 	"regexp"
-	"sort"
 	"strings"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
@@ -13,10 +12,6 @@ import (
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/nextactions"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
 )
-
-// splitFromMarker is in the body of every sub-ticket `/ai approve` creates; it makes a second
-// approval skip the parts that already exist.
-const splitFromMarker = "<!-- ai-harness:split-from #%d -->"
 
 // proposedPart reads one proposed sub-ticket of a refined body (see refinedBody).
 // Its first group is the author of the part; a marker without `by=` leaves it empty (NFR-4).
@@ -214,36 +209,20 @@ func (s *Service) splitReply(ctx context.Context, number int64, cmd Command, tic
 	return s.reply(ctx, number, cmd, body+"\nComment `/ai fix` or `/ai approve` on a part instead.")
 }
 
-// partsOf returns the tickets split from a ticket, oldest first: the ones that carry its split-from
-// marker.
+// partsOf returns the tickets split from a ticket, oldest first (forge.Parts).
 func (s *Service) partsOf(ctx context.Context, parent int64) ([]forge.Issue, error) {
-	return splitParts(ctx, s.T, parent)
-}
-
-// splitParts is partsOf for any tracker.
-func splitParts(ctx context.Context, t forge.Issues, parent int64) ([]forge.Issue, error) {
-	marker := fmt.Sprintf(splitFromMarker, parent)
-	var out []forge.Issue
-	for _, open := range []bool{true, false} {
-		issues, err := t.ListIssues(ctx, forge.ListFilter{Open: open})
-		if err != nil {
-			return nil, fmt.Errorf("list issues: %w", err)
-		}
-		for _, is := range issues {
-			if strings.Contains(is.Body, marker) {
-				out = append(out, is)
-			}
-		}
+	parts, err := s.T.ListParts(ctx, parent)
+	if err != nil {
+		return nil, fmt.Errorf("list the parts of #%d: %w", parent, err)
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Number < out[j].Number })
-	return out, nil
+	return parts, nil
 }
 
 // createParts creates the sub-tickets of a split that do not exist yet and returns every part, in
-// the order of the split. A part exists when a ticket carrying this ticket's split-from marker has
-// its title. A non-empty designLink is added after the text of each part it creates.
+// the order of the split. A part exists when a part of this ticket has its title, so a second
+// approval creates only what is missing. A non-empty designLink is added after the text of each part
+// it creates.
 func (s *Service) createParts(ctx context.Context, parent forge.Issue, w workflow.Workflow, next workflow.State, parts []subticket, designLink string) ([]forge.Issue, error) {
-	marker := fmt.Sprintf(splitFromMarker, parent.Number)
 	found, err := s.partsOf(ctx, parent.Number)
 	if err != nil {
 		return nil, err
@@ -263,8 +242,8 @@ func (s *Service) createParts(ctx context.Context, parent forge.Issue, w workflo
 		if designLink != "" {
 			text += "\n\n" + designLink
 		}
-		body := fmt.Sprintf("Split from #%d.\n\n%s\n\n%s\n", parent.Number, text, marker)
-		is, err := s.T.CreateIssue(ctx, p.Title, body, labels)
+		body := fmt.Sprintf("Split from #%d.\n\n%s", parent.Number, text)
+		is, err := s.T.CreatePart(ctx, parent.Number, p.Title, body, labels)
 		if err != nil {
 			// An unknown label fails before the issue exists, so a rerun starts clean.
 			return nil, fmt.Errorf("create the part %q of #%d: %w", p.Title, parent.Number, err)
