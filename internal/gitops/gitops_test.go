@@ -314,3 +314,57 @@ func TestRestoreDuringAMergeKeepsTheBasesChange(t *testing.T) {
 		t.Fatalf("ci.yaml = %q, want main's version", data)
 	}
 }
+
+func TestCredentialsAreAskedForEachCommand(t *testing.T) {
+	tokens := []string{"first", "renewed"}
+	calls := 0
+	r := Repo{User: "ignored", Token: "ignored", Credentials: func(context.Context) (string, string, error) {
+		tok := tokens[min(calls, len(tokens)-1)]
+		calls++
+		return "x-access-token", tok, nil
+	}}
+	ctx := context.Background()
+	first, err := r.authHeader(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, _ := r.authHeader(ctx)
+	if first == second || calls != 2 {
+		t.Fatalf("headers %q then %q after %d calls: a renewed token must be used", first, second, calls)
+	}
+	if want := "http.extraHeader=Authorization: Basic eC1hY2Nlc3MtdG9rZW46Zmlyc3Q="; first != want { // x-access-token:first
+		t.Errorf("header = %q, want %q", first, want)
+	}
+
+	none, err := Repo{}.authHeader(ctx)
+	if err != nil || none != "" {
+		t.Errorf("without credentials: %q, %v", none, err)
+	}
+	failing := Repo{Credentials: func(context.Context) (string, string, error) { return "", "", os.ErrPermission }}
+	if _, err := failing.git(ctx, "status"); err == nil || !strings.Contains(err.Error(), "git credentials") {
+		t.Errorf("a failing credentials source: %v", err)
+	}
+}
+
+func TestCloneKeepsTheTokenOutOfTheCheckout(t *testing.T) {
+	work := setup(t)
+	run(t, work.Dir, "git", "commit", "--quiet", "--allow-empty", "-m", "second")
+	run(t, work.Dir, "git", "push", "--quiet", "origin", "main")
+	origin := strings.TrimSpace(run(t, work.Dir, "git", "remote", "get-url", "origin"))
+	dir := filepath.Join(t.TempDir(), "clone")
+	creds := func(context.Context) (string, string, error) { return "bot", "s3cret-token", nil }
+
+	if err := Clone(context.Background(), "file://"+origin, dir, 1, creds); err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.TrimSpace(run(t, dir, "git", "rev-list", "--count", "HEAD")); n != "1" {
+		t.Errorf("a depth-1 clone has %s commits", n)
+	}
+	config, err := os.ReadFile(filepath.Join(dir, ".git", "config"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(config), "s3cret") || strings.Contains(string(config), "extraHeader") {
+		t.Errorf(".git/config holds the credentials:\n%s", config)
+	}
+}

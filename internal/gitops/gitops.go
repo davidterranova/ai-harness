@@ -18,20 +18,44 @@ import (
 // the repository's secrets, so a changed workflow file could leak them.
 var ProtectedPrefixes = []string{".gitea/", ".github/"}
 
+// Credentials returns the user and token git authenticates with over HTTPS. It is asked before each
+// git command that may reach the remote, so a short-lived token can be renewed between them.
+type Credentials func(ctx context.Context) (user, token string, err error)
+
 // Repo is a checkout the engine works in.
 type Repo struct {
 	Dir string
-	// User and Token authenticate fetch and push through a one-off header, never stored in .git/config.
+	// Credentials authenticate fetch and push through a one-off header, never stored in .git/config.
+	// When it is nil, the fixed User and Token do, if Token is set.
+	Credentials Credentials
 	User, Token string
 	// AuthorName and AuthorEmail sign the commits.
 	AuthorName, AuthorEmail string
 }
 
+// authHeader is the one-off header git sends, or "" without credentials.
+func (r Repo) authHeader(ctx context.Context) (string, error) {
+	user, token := r.User, r.Token
+	if r.Credentials != nil {
+		var err error
+		if user, token, err = r.Credentials(ctx); err != nil {
+			return "", fmt.Errorf("git credentials: %w", err)
+		}
+	}
+	if token == "" {
+		return "", nil
+	}
+	return "http.extraHeader=Authorization: Basic " + base64.StdEncoding.EncodeToString([]byte(user+":"+token)), nil
+}
+
 func (r Repo) git(ctx context.Context, args ...string) (string, error) {
 	full := args
-	if r.Token != "" {
-		auth := base64.StdEncoding.EncodeToString([]byte(r.User + ":" + r.Token))
-		full = append([]string{"-c", "http.extraHeader=Authorization: Basic " + auth}, args...)
+	header, err := r.authHeader(ctx)
+	if err != nil {
+		return "", err
+	}
+	if header != "" {
+		full = append([]string{"-c", header}, args...)
 	}
 	cmd := exec.CommandContext(ctx, "git", full...)
 	cmd.Dir = r.Dir
@@ -228,4 +252,15 @@ func (r Repo) Push(ctx context.Context, branch string) error {
 func (r Repo) Diffstat(ctx context.Context) (string, error) {
 	out, err := r.git(ctx, "show", "--stat", "--format=", "HEAD")
 	return strings.TrimSpace(out), err
+}
+
+// Clone clones url into dir, shallow when depth is positive, authenticating through the same one-off
+// header: the token never lands in dir/.git/config, where an agent could read it.
+func Clone(ctx context.Context, url, dir string, depth int, creds Credentials) error {
+	args := []string{"clone", "--quiet"}
+	if depth > 0 {
+		args = append(args, "--depth", fmt.Sprint(depth))
+	}
+	_, err := Repo{Credentials: creds}.git(ctx, append(args, url, dir)...)
+	return err
 }

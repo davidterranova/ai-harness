@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"net/http"
 	"os"
+	"strings"
 	"testing"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
@@ -13,16 +14,30 @@ import (
 
 // TestGitHubConformance runs the conformance suite against a real GitHub repository. It is opt-in
 // and writes to that repository (issues, labels, sub-issues, dependencies, branches and a pull
-// request, all named uniquely), so point it at a scratch repository:
+// request, all named uniquely), so point it at a scratch repository. It acts with a token, or as a
+// GitHub App installed on the repository (G14):
 //
-//	HARNESS_FORGE_IT=1 FORGE_IT_KIND=github FORGE_IT_URL=https://github.com FORGE_IT_TOKEN=… \
-//	  FORGE_IT_REPO=owner/scratch go test ./internal/forge/github -run Conformance
+//	HARNESS_FORGE_IT=1 FORGE_IT_KIND=github FORGE_IT_URL=https://github.com FORGE_IT_REPO=owner/scratch \
+//	  FORGE_IT_TOKEN=…                                   # or
+//	  FORGE_IT_APP_ID=… FORGE_IT_APP_KEY_FILE=app.pem \
+//	  go test ./internal/forge/github -run Conformance
 func TestGitHubConformance(t *testing.T) {
 	if os.Getenv("HARNESS_FORGE_IT") != "1" || os.Getenv("FORGE_IT_KIND") != forge.KindGitHub {
-		t.Skip("set HARNESS_FORGE_IT=1, FORGE_IT_KIND=github, FORGE_IT_URL, FORGE_IT_TOKEN and FORGE_IT_REPO to run against a scratch repository")
+		t.Skip("set HARNESS_FORGE_IT=1, FORGE_IT_KIND=github, FORGE_IT_URL, FORGE_IT_REPO, and FORGE_IT_TOKEN or FORGE_IT_APP_ID with FORGE_IT_APP_KEY_FILE, to run against a scratch repository")
 	}
 	url, repo := os.Getenv("FORGE_IT_URL"), os.Getenv("FORGE_IT_REPO")
-	c, err := New(forge.Config{URL: url, Token: os.Getenv("FORGE_IT_TOKEN"), Repo: repo, Exclusive: forgetest.Scopes})
+	cfg := forge.Config{URL: url, Token: os.Getenv("FORGE_IT_TOKEN"), Repo: repo, Exclusive: forgetest.Scopes}
+	writer := ""
+	if file := os.Getenv("FORGE_IT_APP_KEY_FILE"); file != "" {
+		key, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg.AppID, cfg.AppKey = os.Getenv("FORGE_IT_APP_ID"), string(key)
+		t.Logf("acting as the GitHub App %q", cfg.AppID)
+		writer, _, _ = strings.Cut(repo, "/") // the App's bot is no collaborator; the owner of a personal repository is
+	}
+	c, err := New(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -34,7 +49,7 @@ func TestGitHubConformance(t *testing.T) {
 	t.Logf("running as %s on %s/%s", login, url, repo)
 
 	forgetest.Run(t, func(*testing.T) forgetest.Fixture {
-		return forgetest.Fixture{Forge: c, Login: login, Branch: func(t *testing.T, name string) { branch(t, c, name) }}
+		return forgetest.Fixture{Forge: c, Login: login, Writer: writer, Branch: func(t *testing.T, name string) { branch(t, c, name) }}
 	})
 }
 

@@ -41,6 +41,9 @@ type Fixture struct {
 	// Admin is the same repository with the operator's administration. Nil skips the checks of
 	// Admin's operations.
 	Admin forge.Admin
+	// Writer is a user with write access to the repository, for the permission check; empty means
+	// Login. A GitHub App's bot is no collaborator: it writes through its installation.
+	Writer string
 }
 
 // Run checks the adapter that setup returns against the contract. setup is called once per check.
@@ -542,10 +545,19 @@ func checkDeleteBranch(t *testing.T, f Fixture) {
 }
 
 func checkAccess(t *testing.T, f Fixture) {
-	got, err := f.Forge.Permission(context.Background(), f.Login)
+	writer := f.Writer
+	if writer == "" {
+		writer = f.Login
+	}
+	got, err := f.Forge.Permission(context.Background(), writer)
 	must(t, err, "permission")
 	if !forge.CanWrite(got) {
-		t.Errorf("permission of %s: got %q, want write or more", f.Login, got)
+		t.Errorf("permission of %s: got %q, want write or more", writer, got)
+	}
+	user, token, err := f.Forge.GitCredentials(context.Background())
+	must(t, err, "git credentials")
+	if user == "" || token == "" {
+		t.Errorf("git credentials = %q, %q: want a user and a token", user, token)
 	}
 }
 

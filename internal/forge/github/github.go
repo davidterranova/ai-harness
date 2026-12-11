@@ -28,12 +28,15 @@ const (
 	apiVersion = "2022-11-28"
 )
 
-// Client talks to one repository on GitHub.
+// Client talks to one repository on GitHub, with a fixed token or as a GitHub App (G14).
 type Client struct {
 	web       string // e.g. https://github.com
 	api       string // e.g. https://api.github.com
-	token     string
-	repo      string // owner/name
+	token     string // the fixed token; empty when the client acts as app
+	app       *app
+	appMu     sync.Mutex       // guards app's token and slug
+	now       func() time.Time // the clock the App's tokens are checked against; tests replace it
+	repo      string           // owner/name
 	exclusive []string
 	http      *http.Client
 	// linkWait is the pause before retrying to link a part; tests set it to zero.
@@ -47,10 +50,27 @@ type Client struct {
 }
 
 // New returns a client for the repository cfg.Repo on the GitHub at cfg.URL: https://github.com, or
-// a GitHub Enterprise Server's URL.
+// a GitHub Enterprise Server's URL. It acts with cfg.Token, or, without one, as the GitHub App
+// cfg.AppID with the private key cfg.AppKey.
 func New(cfg forge.Config) (*Client, error) {
-	if cfg.URL == "" || cfg.Token == "" || !strings.Contains(cfg.Repo, "/") {
-		return nil, errors.New("github: URL, token and owner/repo are required")
+	if cfg.URL == "" || !strings.Contains(cfg.Repo, "/") {
+		return nil, errors.New("github: URL and owner/repo are required")
+	}
+	var a *app
+	switch {
+	case cfg.Token != "":
+	case cfg.AppID != "" && cfg.AppKey != "":
+		id := strings.TrimSpace(cfg.AppID)
+		if !validAppID(id) {
+			return nil, fmt.Errorf("github: App id %q is neither the App ID (a number, on the App's settings page) nor its Client ID (Iv…)", cfg.AppID)
+		}
+		key, err := parseKey(cfg.AppKey)
+		if err != nil {
+			return nil, err
+		}
+		a = &app{id: id, key: key}
+	default:
+		return nil, errors.New("github: a token, or a GitHub App's id and key, is required")
 	}
 	web := strings.TrimRight(cfg.URL, "/")
 	u, err := url.Parse(web)
@@ -62,7 +82,7 @@ func New(cfg forge.Config) (*Client, error) {
 		web, api = "https://github.com", "https://api.github.com"
 	}
 	return &Client{
-		web: web, api: api, token: cfg.Token, repo: cfg.Repo, exclusive: cfg.Exclusive,
+		web: web, api: api, token: cfg.Token, app: a, now: time.Now, repo: cfg.Repo, exclusive: cfg.Exclusive,
 		http:     &http.Client{Timeout: 30 * time.Second},
 		linkWait: time.Second,
 		issueIDs: map[int64]int64{},
@@ -91,7 +111,17 @@ func (e *APIError) Unwrap() error {
 	return nil
 }
 
+// do calls the API as the client acts: with the fixed token, or the App's installation token.
 func (c *Client) do(ctx context.Context, method, path string, body, out any) error {
+	auth, err := c.authorization(ctx)
+	if err != nil {
+		return err
+	}
+	return c.call(ctx, auth, method, path, body, out)
+}
+
+// call makes one API request with the given Authorization header value.
+func (c *Client) call(ctx context.Context, auth, method, path string, body, out any) error {
 	var rd io.Reader
 	if body != nil {
 		raw, err := json.Marshal(body)
@@ -104,7 +134,7 @@ func (c *Client) do(ctx context.Context, method, path string, body, out any) err
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Authorization", "Bearer "+c.token)
+	req.Header.Set("Authorization", auth)
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("X-GitHub-Api-Version", apiVersion)
 	if body != nil {
@@ -177,19 +207,42 @@ func (c *Client) CommitEmail(login string) string {
 	return login + "@users.noreply.github.com"
 }
 
-// Login returns the login of the token's owner.
+// Login returns the login the client acts as: the token's owner, or the App's bot, <slug>[bot]. It
+// is read once.
 func (c *Client) Login(ctx context.Context) (string, error) {
-	var u struct {
-		ID    int64  `json:"id"`
-		Login string `json:"login"`
+	c.mu.Lock()
+	login := c.login
+	c.mu.Unlock()
+	if login != "" {
+		return login, nil
 	}
-	if err := c.do(ctx, http.MethodGet, "/user", nil, &u); err != nil {
-		return "", err
+	var id int64
+	if c.app != nil {
+		var err error
+		if login, id, err = c.appLogin(ctx); err != nil {
+			return "", err
+		}
+	} else {
+		var u apiUser
+		if err := c.do(ctx, http.MethodGet, "/user", nil, &u); err != nil {
+			return "", err
+		}
+		login, id = u.Login, u.ID
 	}
 	c.mu.Lock()
-	c.login, c.userID = u.Login, u.ID
+	c.login, c.userID = login, id
 	c.mu.Unlock()
-	return u.Login, nil
+	return login, nil
+}
+
+// GitCredentials are what GitHub takes over HTTPS for a token, the App's installation token
+// included: the user x-access-token and the token, renewed when it expires soon.
+func (c *Client) GitCredentials(ctx context.Context) (string, string, error) {
+	auth, err := c.authorization(ctx)
+	if err != nil {
+		return "", "", err
+	}
+	return "x-access-token", strings.TrimPrefix(auth, "Bearer "), nil
 }
 
 // Permission is the user's permission on the repository: admin, write, read or none (GitHub folds

@@ -769,3 +769,10 @@ func (m *Memory) PartOf(_ context.Context, child int64) (int64, error) {
 	}
 	return p, nil
 }
+
+// GitCredentials are Bot and a fixed token: the memory forge has no git remote.
+func (m *Memory) GitCredentials(context.Context) (string, string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.Bot, "memory-token", nil
+}
