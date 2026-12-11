@@ -43,8 +43,18 @@ func TestOpenForge(t *testing.T) {
 		t.Errorf("forge = %s %s %s", f.Kind(), f.Repo(), f.RunURL("7"))
 	}
 
-	cfg.Kind = forge.KindGitHub
-	if _, err := openForge(cfg); err == nil {
-		t.Error("a GitHub forge opened before its adapter exists")
+	cfg.Kind, cfg.URL = forge.KindGitHub, "https://github.com"
+	gh, err := openForge(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gh.Kind() != forge.KindGitHub || gh.CIDir() != ".github" || gh.RunURL("7") != "https://github.com/homelab/cqrs/actions/runs/7" {
+		t.Errorf("github forge = %s %s %s", gh.Kind(), gh.CIDir(), gh.RunURL("7"))
+	}
+	if _, ok := gh.Boards(); ok {
+		t.Error("the github forge has boards")
+	}
+	if _, err := openAdmin(cfg); err == nil {
+		t.Error("onboarding a GitHub repository is not supported yet, and must say so")
 	}
 }

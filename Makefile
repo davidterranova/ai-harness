@@ -36,7 +36,7 @@ test-claude-it:
 	HARNESS_CLAUDE_IT=1 go test ./internal/agent ./internal/dispatch -run Integration
 
 # Runs the forge conformance suite against a real scratch repository; it writes to it. Needs
-# FORGE_IT_URL, FORGE_IT_TOKEN and FORGE_IT_REPO (owner/name).
+# FORGE_IT_URL, FORGE_IT_TOKEN and FORGE_IT_REPO (owner/name); FORGE_IT_KIND=github for GitHub.
 test-forge-it:
 	HARNESS_FORGE_IT=1 go test ./internal/forge/... -run Conformance -v
 

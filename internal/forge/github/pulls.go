@@ -1,0 +1,150 @@
+package github
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
+)
+
+func (c *Client) DefaultBranch(ctx context.Context) (string, error) {
+	var r struct {
+		DefaultBranch string `json:"default_branch"`
+	}
+	if err := c.do(ctx, http.MethodGet, c.repoPath(""), nil, &r); err != nil {
+		return "", err
+	}
+	return r.DefaultBranch, nil
+}
+
+type apiPull struct {
+	Number   int64      `json:"number"`
+	Title    string     `json:"title"`
+	Body     string     `json:"body"`
+	HTMLURL  string     `json:"html_url"`
+	State    string     `json:"state"`
+	MergedAt *time.Time `json:"merged_at"`
+	User     apiUser    `json:"user"`
+	Head     struct {
+		Ref string `json:"ref"`
+	} `json:"head"`
+	Base struct {
+		Ref string `json:"ref"`
+	} `json:"base"`
+}
+
+func (p apiPull) toDomain() forge.PullRequest {
+	return forge.PullRequest{
+		Number: p.Number, Title: p.Title, Body: p.Body, URL: p.HTMLURL, Open: p.State == "open",
+		Head: p.Head.Ref, Base: p.Base.Ref, Author: p.User.Login, Merged: p.MergedAt != nil,
+	}
+}
+
+func (c *Client) pulls(ctx context.Context, q url.Values) ([]forge.PullRequest, error) {
+	raw, err := pages[apiPull](ctx, c, c.repoPath("/pulls"), q)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]forge.PullRequest, 0, len(raw))
+	for _, p := range raw {
+		out = append(out, p.toDomain())
+	}
+	return out, nil
+}
+
+// FindPullRequest returns the open pull request from a branch of the repository.
+func (c *Client) FindPullRequest(ctx context.Context, head string) (forge.PullRequest, error) {
+	owner, _, _ := strings.Cut(c.repo, "/")
+	found, err := c.pulls(ctx, url.Values{"state": {"open"}, "head": {owner + ":" + head}})
+	if err != nil {
+		return forge.PullRequest{}, err
+	}
+	for _, p := range found {
+		if p.Head == head {
+			return p, nil
+		}
+	}
+	return forge.PullRequest{}, fmt.Errorf("pull request from %s: %w", head, forge.ErrNotFound)
+}
+
+func (c *Client) ListPullRequests(ctx context.Context) ([]forge.PullRequest, error) {
+	return c.pulls(ctx, url.Values{"state": {"open"}})
+}
+
+// ListMergedPullRequests reads the closed pull requests and keeps those that were merged.
+func (c *Client) ListMergedPullRequests(ctx context.Context) ([]forge.PullRequest, error) {
+	closed, err := c.pulls(ctx, url.Values{"state": {"closed"}})
+	if err != nil {
+		return nil, err
+	}
+	var out []forge.PullRequest
+	for _, p := range closed {
+		if p.Merged {
+			out = append(out, p)
+		}
+	}
+	return out, nil
+}
+
+func (c *Client) CreatePullRequest(ctx context.Context, pr forge.PullRequest) (forge.PullRequest, error) {
+	var created apiPull
+	in := map[string]string{"title": pr.Title, "head": pr.Head, "base": pr.Base, "body": pr.Body}
+	if err := c.do(ctx, http.MethodPost, c.repoPath("/pulls"), in, &created); err != nil {
+		return forge.PullRequest{}, err
+	}
+	return created.toDomain(), nil
+}
+
+type apiReview struct {
+	ID          int64     `json:"id"`
+	User        apiUser   `json:"user"`
+	State       string    `json:"state"`
+	Body        string    `json:"body"`
+	SubmittedAt time.Time `json:"submitted_at"`
+}
+
+// reviewStates maps GitHub's review states to the port's; a pending review is not submitted.
+var reviewStates = map[string]string{
+	"COMMENTED":         forge.ReviewComment,
+	"CHANGES_REQUESTED": forge.ReviewRequestChanges,
+	"APPROVED":          forge.ReviewApproved,
+}
+
+// ListReviews returns the submitted reviews of a pull request, oldest first. Pending reviews are not
+// submitted and dismissed ones no longer count: both are left out.
+func (c *Client) ListReviews(ctx context.Context, number int64) ([]forge.Review, error) {
+	raw, err := pages[apiReview](ctx, c, c.repoPath("/pulls/%d/reviews", number), url.Values{})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]forge.Review, 0, len(raw))
+	for _, r := range raw {
+		state, ok := reviewStates[r.State]
+		if !ok {
+			continue
+		}
+		out = append(out, forge.Review{ID: r.ID, Author: r.User.Login, State: state, Body: r.Body, SubmittedAt: r.SubmittedAt})
+	}
+	return out, nil
+}
+
+// reviewEvents maps the port's review states to the events GitHub takes when one is submitted.
+var reviewEvents = map[string]string{
+	forge.ReviewComment:        "COMMENT",
+	forge.ReviewRequestChanges: "REQUEST_CHANGES",
+	forge.ReviewApproved:       "APPROVE",
+}
+
+// CreateReview submits a review. Like Gitea, GitHub refuses changes requested on, or an approval
+// of, the token owner's own pull request.
+func (c *Client) CreateReview(ctx context.Context, number int64, state, body string) error {
+	event, ok := reviewEvents[state]
+	if !ok {
+		return fmt.Errorf("review state %q: want %s, %s or %s", state, forge.ReviewComment, forge.ReviewRequestChanges, forge.ReviewApproved)
+	}
+	return c.do(ctx, http.MethodPost, c.repoPath("/pulls/%d/reviews", number), map[string]string{"event": event, "body": body}, nil)
+}
