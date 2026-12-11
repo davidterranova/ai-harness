@@ -1,6 +1,6 @@
 # Onboarding a repository
 
-`harness onboard` prepares a Gitea repository for the harness in one command, then opens one pull request. Merging that pull request switches the harness on. How to work with it afterwards is in [usage.md](usage.md).
+`harness onboard` prepares a Gitea or a GitHub repository for the harness in one command, then opens one pull request. Merging that pull request switches the harness on. How to work with it afterwards is in [usage.md](usage.md). The steps below are written for Gitea; [GitHub repositories](#github-repositories) says what differs there.
 
 ## How a repository relates to ai-harness
 
@@ -125,6 +125,27 @@ A rerun with the same target opens no second pull request: it reports the open o
 A repository that pins a release older than `v0.9.0` is arm64-only and has `runs-on: arm64` in both workflows. `harness onboard` refuses an `--image-tag` before `v0.9.0`, so move such a repository by hand, and read the `v0.9.0` `runs-on` note in the [release notes](releases.md#v090).
 
 `ai-harness` itself runs `harness-runner:main`, not a pinned tag, so these steps do not apply to it: see [ai-harness itself](#ai-harness-itself).
+
+## GitHub repositories
+
+A repository whose code and pull requests stay on GitHub is onboarded the same way, with `FORGE_KIND=github`. What differs:
+
+- **The bot is a GitHub App**, not an account. Create it once (Settings › Developer settings › GitHub Apps): Repository permissions **Contents**, **Issues** and **Pull requests** read and write, **Metadata** read, nothing else (no **Workflows**, so the bot cannot change `.github/workflows`), and no webhook. Generate a private key and note the **App ID**, the number at the top of the App's page, not its name. Install the App on each repository to onboard. Its bot is `<slug>[bot]`. The jobs pass the App's id and key to the engine, which mints and renews its tokens itself.
+- **Your operator token** is a GitHub token with admin rights on the repository. A fine-grained token needs Administration, Contents, Pull requests, Issues, Secrets (read), Variables and **Workflows** (read and write): the onboarding pull request adds files under `.github/workflows`.
+- **Run it** with the App's id and key, so onboarding can check the App is installed and name the bot after it:
+
+  ```
+  export FORGE_KIND=github FORGE_URL=https://github.com FORGE_TOKEN=<operator token>
+  go run ./cmd/harness onboard --app-id <App ID> --app-key-file <app>.private-key.pem --dry-run owner/repo
+  go run ./cmd/harness onboard --app-id <App ID> --app-key-file <app>.private-key.pem owner/repo
+  ```
+
+- **Secrets**, on the repository or its organisation: `AI_BOT_APP_KEY` (the whole `.pem` file), `CLAUDE_CODE_OAUTH_TOKEN`, and `HARNESS_REGISTRY_TOKEN`, a read-only package token (`read:package`) of `ai-bot` on the Gitea registry the runner image comes from (`--registry-user` for another account). Onboarding sets the variable `AI_BOT_APP_ID`, and `HARNESS_BOT_LOGIN` to the App's bot.
+- **Bot access** is the App's installation: onboarding checks it and, when it is missing, gives the install link instead of adding a collaborator.
+- **Runners**: the jobs run on the self-hosted runners `harness-agent` (agent runs) and `harness-sync` (board sync), registered to GitHub from local-k3s.
+- **Branch protection** is a ruleset that lets only the repository's admins push to and merge into the default branch (rulesets name roles, not users). GitHub offers rulesets on public repositories and on paid plans only: on a private repository of a free personal account, onboarding reports protection as `unavailable` and carries on. The engine has no merge call and agents never hold the token, but that second line of defence is missing there.
+- **No boards**: GitHub's boards are not supported yet, and the labels carry each ticket's state.
+- **Generated files** go under `.github/` instead of `.gitea/`.
 
 ## Offboarding
 

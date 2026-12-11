@@ -231,7 +231,7 @@ Later, if a board on GitHub is missed: Projects v2 boards in the GitHub adapter 
 | 5 | Parts role | `feat/forges-5-parts` | done | #113 |
 | 6 | GitHub adapter | `feat/forges-6-github` | done | #118 |
 | 7a | GitHub App authentication | `feat/forges-7a-app-auth` | done | #120 |
-| 7b | GitHub onboarding | | todo | |
+| 7b | GitHub onboarding | `feat/forges-7b-github-onboarding` | in progress | |
 | 8 | Run it on GitHub and release | | todo | |
 
 ## Branch rules

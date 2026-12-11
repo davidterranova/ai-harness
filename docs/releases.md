@@ -8,6 +8,7 @@ A change that needs action in onboarded repositories adds an entry here, under t
 
 - **`runs-on: agent` for agent runs.** The workflows `harness onboard` writes send agent runs to `runs-on: agent` (the MacBook and the ThinkCentre; a repository outside the Gitea org `homelab` only gets the ThinkCentre, the Mac runner being registered to that org) and board sync to `runs-on: ubuntu-latest` (any cluster runner). A repository on the `v0.9.0` templates has `runs-on: amd64` for agent runs: change it to `agent` to use the Mac too, or keep it.
 - **`FORGE_*` variables (Inc 9).** The workflows `harness onboard` writes set `FORGE_KIND`, `FORGE_URL`, `FORGE_REPO` and `FORGE_TOKEN` instead of `GITEA_URL`, `GITEA_REPO` and `GITEA_TOKEN`. A repository onboarded earlier needs no change: the engine reads each `FORGE_*` variable, then its `GITEA_*` name, and the kind defaults to Gitea. It also strips both token names from what agents and their checks see.
+- **`harness clone` in the generated workflows (Inc 9).** The workflows `harness onboard` and `harness upgrade` write clone the repository with `harness clone`, which keeps the bot's credentials out of the shell and the checkout, instead of a `git clone` step with the token in a header. No change needed: the earlier step keeps working, and `harness upgrade` brings the new one.
 - **Workflow `feature@6`** (with the architect agent) is available with the image. Raising `workflows.enabled` to it is optional.
 
 ## v0.9.0
