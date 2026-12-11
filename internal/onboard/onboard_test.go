@@ -330,3 +330,29 @@ func TestRenderFollowsThePlatform(t *testing.T) {
 		})
 	}
 }
+
+func TestOnboardingWithoutBoards(t *testing.T) {
+	ctx := context.Background()
+	f := newFake(true)
+	f.NoBoards = true
+	f.orgSecrets = []string{"AI_BOT_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"}
+	rep, err := Run(ctx, f, catalog(t), opts(), "davidterranova")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var step Step
+	for _, s := range rep.Steps {
+		if s.Name == "labels and boards" {
+			step = s
+		}
+	}
+	if step.Status != "done" || !strings.Contains(step.Detail, "no boards on this platform") {
+		t.Fatalf("labels and boards step = %+v", step)
+	}
+	if labels, _ := f.ListLabels(ctx); len(labels) == 0 {
+		t.Error("no labels were created")
+	}
+	if boards, _ := f.ListBoards(ctx); len(boards) != 0 {
+		t.Errorf("boards were created: %v", boards)
+	}
+}

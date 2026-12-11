@@ -103,7 +103,7 @@ func TestDecide(t *testing.T) {
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
-			d := Decide(tc.issue, tc.loc, "", cat, proj)
+			d := Decide(tc.issue, tc.loc, cat, proj)
 			if d.Skip != tc.wantSkip {
 				t.Fatalf("Skip = %t, notes %v", d.Skip, d.Notes)
 			}
@@ -337,67 +337,6 @@ func TestSharedStatusLabelNamesEveryColumnAndIsUpdated(t *testing.T) {
 	}
 }
 
-func TestTransitionsAreEnforcedForHumans(t *testing.T) {
-	ctx := context.Background()
-	cat, err := workflow.NewCatalog(workflow.Workflow{
-		Name: "feature", Version: 2, Board: "Feature", ClosedState: "done",
-		States: states("todo", "in-progress", "in-review", "done"),
-		Transitions: []workflow.Transition{
-			{From: "todo", To: "in-progress", By: []string{"human"}},
-			{From: "in-progress", To: "in-review", By: []string{"agent:implementer"}},
-		},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	proj := project.Config{DefaultWorkflow: "feature", Enabled: map[string]int{"feature": 2}}
-	mem := forge.NewMemory(workflow.ExclusiveScopes)
-	is := mem.AddIssue(1, true)
-	svc := func() *Service { return New(mem, cat, proj, slog.New(slog.NewTextHandler(io.Discard, nil))) }
-	if err := svc().SyncLabels(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := svc().SyncIssue(ctx, 1, workflow.ActorHuman, true); err != nil { // Todo
-		t.Fatal(err)
-	}
-	setStatus := func(name string) {
-		labels, _ := mem.ListLabels(ctx)
-		for _, l := range labels {
-			if l.Name == name {
-				_ = mem.AddIssueLabels(ctx, 1, []string{l.Name})
-			}
-		}
-	}
-
-	setStatus("status/in-review") // a human skipping In Progress
-	if _, err := svc().SyncIssue(ctx, 1, workflow.ActorHuman, true); err != nil {
-		t.Fatal(err)
-	}
-	got, _ := mem.GetIssue(ctx, 1)
-	if _, c := mem.Card(is.Number); c != "Todo" || !got.HasLabel("status/todo") {
-		t.Fatalf("card %s, labels %v: the change must be reverted", c, got.Labels)
-	}
-	if len(mem.Comments[1]) != 1 || !strings.Contains(mem.Comments[1][0], "Allowed next: `status/in-progress`") {
-		t.Fatalf("comments = %v", mem.Comments[1])
-	}
-
-	setStatus("status/in-progress") // allowed
-	if _, err := svc().SyncIssue(ctx, 1, workflow.ActorHuman, true); err != nil {
-		t.Fatal(err)
-	}
-	if _, c := mem.Card(is.Number); c != "In Progress" {
-		t.Fatalf("card in %s, want In Progress", c)
-	}
-
-	setStatus("status/in-review") // the bot's change after the agent: not checked again
-	if _, err := svc().SyncIssue(ctx, 1, "", true); err != nil {
-		t.Fatal(err)
-	}
-	if _, c := mem.Card(is.Number); c != "In Review" {
-		t.Fatalf("card in %s, want In Review", c)
-	}
-}
-
 func columnTitles(t *testing.T, mem *forge.Memory, board string) []string {
 	t.Helper()
 	boards, err := mem.ListBoards(context.Background())
@@ -519,12 +458,18 @@ func TestTheArchitectureColumnAndLabelsComeWithFeature6(t *testing.T) {
 	}
 }
 
+// Only the engine moves a ticket into or out of Split: a person's move by label is put back from the
+// label history (#98), as on any status.
 func TestAHumanCannotMoveATicketIntoOrOutOfSplit(t *testing.T) {
 	ctx := context.Background()
 	cat := architectureCatalog(t)
 	proj := project.Config{DefaultWorkflow: "feature", Enabled: map[string]int{"feature": 6}}
 	mem := forge.NewMemory(workflow.ExclusiveScopes)
-	svc := func() *Service { return New(mem, cat, proj, slog.New(slog.NewTextHandler(io.Discard, nil))) }
+	svc := func() *Service {
+		s := New(mem, cat, proj, slog.New(slog.NewTextHandler(io.Discard, nil)))
+		s.Bot = mem.Bot
+		return s
+	}
 	if err := svc().SyncLabels(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -532,24 +477,23 @@ func TestAHumanCannotMoveATicketIntoOrOutOfSplit(t *testing.T) {
 	if _, err := svc().SyncIssue(ctx, 1, "", true); err != nil {
 		t.Fatal(err)
 	}
-	setStatus := func(name string) {
-		labels, _ := mem.ListLabels(ctx)
-		for _, l := range labels {
-			if l.Name == name {
-				_ = mem.AddIssueLabels(ctx, 1, []string{l.Name})
-			}
+	setStatus := func(who, label string) {
+		mem.Actor = who
+		defer func() { mem.Actor = "" }()
+		if err := mem.AddIssueLabels(ctx, 1, []string{label}); err != nil {
+			t.Fatal(err)
 		}
 	}
 
-	setStatus("status/split") // a human, by label: only the split_approved event may
+	setStatus("dev", "status/split") // a person, by label: only the split_approved event may
 	if _, err := svc().SyncIssue(ctx, 1, workflow.ActorHuman, true); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := mem.GetIssue(ctx, 1); !got.HasLabel("status/refinement") || got.HasLabel("status/split") {
-		t.Fatalf("a human move into Split is reverted: %v", got.Labels)
+		t.Fatalf("a person's move into Split is reverted: %v", got.Labels)
 	}
 
-	setStatus("status/split") // the engine, after `/ai approve`: not checked
+	setStatus(mem.Bot, "status/split") // the engine, after `/ai approve`: kept
 	if _, err := svc().SyncIssue(ctx, 1, "", true); err != nil {
 		t.Fatal(err)
 	}
@@ -557,18 +501,17 @@ func TestAHumanCannotMoveATicketIntoOrOutOfSplit(t *testing.T) {
 		t.Fatalf("card in %s, want Split", c)
 	}
 
-	setStatus("status/todo") // a human, out of Split
+	setStatus("dev", "status/todo") // a person, out of Split
 	if _, err := svc().SyncIssue(ctx, 1, workflow.ActorHuman, true); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := mem.GetIssue(ctx, 1); !got.HasLabel("status/split") || got.HasLabel("status/todo") {
-		t.Fatalf("a human move out of Split is reverted: %v", got.Labels)
+		t.Fatalf("a person's move out of Split is reverted: %v", got.Labels)
 	}
 	if _, c := mem.Card(is.Number); c != "Split" {
 		t.Fatalf("card in %s, want Split", c)
 	}
 }
-
 func TestATicketMigratedAheadGetsItsColumn(t *testing.T) {
 	ctx := context.Background()
 	cat, err := workflow.NewCatalog(

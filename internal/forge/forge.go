@@ -259,7 +259,9 @@ type Platform interface {
 	CIDir() string
 }
 
-// Boards are the repository's project boards. An issue sits in at most one column of a board.
+// Boards are the repository's project boards. An issue sits in at most one column of a board. The
+// role is optional (G7): a platform without boards loses the board view, not the workflow, since
+// the labels and their history carry the state.
 type Boards interface {
 	// ListBoards returns the open boards with their columns.
 	ListBoards(ctx context.Context) ([]Board, error)
@@ -282,8 +284,10 @@ type Forge interface {
 	Labels
 	PullRequests
 	Access
-	Boards
 	Platform
+	// Boards returns the repository's boards, and false when the platform has none the harness
+	// can use.
+	Boards() (Boards, bool)
 }
 
 // RepoInfo describes a repository.

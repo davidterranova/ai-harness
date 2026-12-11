@@ -382,16 +382,20 @@ func checkBlocked(t *testing.T, f Fixture) {
 
 func checkBoards(t *testing.T, f Fixture) {
 	ctx := context.Background()
-	board, err := f.Forge.CreateBoard(ctx, unique("forgetest board"))
+	boards, ok := f.Forge.Boards()
+	if !ok {
+		t.Skip("the platform has no boards (G7)")
+	}
+	board, err := boards.CreateBoard(ctx, unique("forgetest board"))
 	must(t, err, "create board")
-	todo, err := f.Forge.CreateColumn(ctx, board.ID, "Todo")
+	todo, err := boards.CreateColumn(ctx, board.ID, "Todo")
 	must(t, err, "create column")
-	done, err := f.Forge.CreateColumn(ctx, board.ID, "Done")
+	done, err := boards.CreateColumn(ctx, board.ID, "Done")
 	must(t, err, "create column")
 
 	listedBoard := func() forge.Board {
 		t.Helper()
-		all, err := f.Forge.ListBoards(ctx)
+		all, err := boards.ListBoards(ctx)
 		must(t, err, "list boards")
 		i := slices.IndexFunc(all, func(b forge.Board) bool { return b.ID == board.ID })
 		if i < 0 {
@@ -411,7 +415,7 @@ func checkBoards(t *testing.T, f Fixture) {
 			order = append(order, c.ID)
 		}
 	}
-	must(t, f.Forge.MoveColumns(ctx, board.ID, order), "move columns")
+	must(t, boards.MoveColumns(ctx, board.ID, order), "move columns")
 	var titles []string
 	for _, c := range listedBoard().Columns {
 		if c.ID == todo.ID || c.ID == done.ID {
@@ -425,19 +429,19 @@ func checkBoards(t *testing.T, f Fixture) {
 	is := newIssue(t, f)
 	in := func(col forge.Column) bool {
 		t.Helper()
-		ids, err := f.Forge.ColumnIssues(ctx, board.ID, col.ID)
+		ids, err := boards.ColumnIssues(ctx, board.ID, col.ID)
 		must(t, err, "column issues")
 		return slices.Contains(ids, is.Number)
 	}
-	must(t, f.Forge.AddToColumn(ctx, board.ID, todo.ID, is.Number), "add to column")
+	must(t, boards.AddToColumn(ctx, board.ID, todo.ID, is.Number), "add to column")
 	if !in(todo) || in(done) {
 		t.Errorf("after adding to Todo: in Todo %v, in Done %v", in(todo), in(done))
 	}
-	must(t, f.Forge.MoveIssue(ctx, board.ID, is.Number, done.ID), "move issue")
+	must(t, boards.MoveIssue(ctx, board.ID, is.Number, done.ID), "move issue")
 	if in(todo) || !in(done) {
 		t.Errorf("after moving to Done: in Todo %v, in Done %v", in(todo), in(done))
 	}
-	must(t, f.Forge.RemoveFromColumn(ctx, board.ID, done.ID, is.Number), "remove from column")
+	must(t, boards.RemoveFromColumn(ctx, board.ID, done.ID, is.Number), "remove from column")
 	if in(todo) || in(done) {
 		t.Errorf("after removing: in Todo %v, in Done %v", in(todo), in(done))
 	}

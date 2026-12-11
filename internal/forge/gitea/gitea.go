@@ -690,6 +690,9 @@ func (c *Client) ListBoards(ctx context.Context) ([]forge.Board, error) {
 	return out, nil
 }
 
+// Boards are Gitea's repository projects (28.4 or later).
+func (c *Client) Boards() (forge.Boards, bool) { return c, true }
+
 // Board and column ids are Gitea's numeric ids, as strings in the port.
 func idString(id int64) string { return strconv.FormatInt(id, 10) }
 
