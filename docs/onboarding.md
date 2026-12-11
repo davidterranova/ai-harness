@@ -130,8 +130,8 @@ A repository that pins a release older than `v0.9.0` is arm64-only and has `runs
 
 A repository whose code and pull requests stay on GitHub is onboarded the same way, with `FORGE_KIND=github`. What differs:
 
-- **The bot is a GitHub App**, not an account. Create it once (Settings › Developer settings › GitHub Apps): Repository permissions **Contents**, **Issues** and **Pull requests** read and write, **Metadata** read, nothing else (no **Workflows**, so the bot cannot change `.github/workflows`), and no webhook. Generate a private key and note the **App ID**, the number at the top of the App's page, not its name. Install the App on each repository to onboard. Its bot is `<slug>[bot]`. The jobs pass the App's id and key to the engine, which mints and renews its tokens itself.
-- **Your operator token** is a GitHub token with admin rights on the repository. A fine-grained token needs Administration, Contents, Pull requests, Issues, Secrets (read), Variables and **Workflows** (read and write): the onboarding pull request adds files under `.github/workflows`.
+- **The bot is a GitHub App**, not an account: its bot is `<slug>[bot]`, and the jobs pass the App's id and key to the engine, which mints and renews its tokens itself. [Tokens and secrets on GitHub](#tokens-and-secrets-on-github) says how to create it, and every token and secret below.
+- **Your operator token** (`FORGE_TOKEN`, on your machine only) is a GitHub token with admin rights on the repository; see [below](#tokens-and-secrets-on-github).
 - **Run it** with the App's id and key, so onboarding can check the App is installed and name the bot after it:
 
   ```
@@ -140,12 +140,77 @@ A repository whose code and pull requests stay on GitHub is onboarded the same w
   go run ./cmd/harness onboard --app-id <App ID> --app-key-file <app>.private-key.pem owner/repo
   ```
 
-- **Secrets**, on the repository or its organisation: `AI_BOT_APP_KEY` (the whole `.pem` file), `CLAUDE_CODE_OAUTH_TOKEN`, and `HARNESS_REGISTRY_TOKEN`, a read-only package token (`read:package`) of `ai-bot` on the Gitea registry the runner image comes from (`--registry-user` for another account). Onboarding sets the variable `AI_BOT_APP_ID`, and `HARNESS_BOT_LOGIN` to the App's bot.
+- **Secrets**, on the repository or its organisation: `AI_BOT_APP_KEY`, `CLAUDE_CODE_OAUTH_TOKEN` and `HARNESS_REGISTRY_TOKEN` (see [below](#tokens-and-secrets-on-github)). Onboarding checks they exist, never creates them, and sets the variables `AI_BOT_APP_ID` and `HARNESS_BOT_LOGIN` (the App's bot) itself.
 - **Bot access** is the App's installation: onboarding checks it and, when it is missing, gives the install link instead of adding a collaborator.
 - **Runners**: the jobs run on the self-hosted runners `harness-agent` (agent runs) and `harness-sync` (board sync), registered to GitHub from local-k3s.
 - **Branch protection** is a ruleset that lets only the repository's admins push to and merge into the default branch (rulesets name roles, not users). GitHub offers rulesets on public repositories and on paid plans only: on a private repository of a free personal account, onboarding reports protection as `unavailable` and carries on. The engine has no merge call and agents never hold the token, but that second line of defence is missing there.
 - **No boards**: GitHub's boards are not supported yet, and the labels carry each ticket's state.
 - **Generated files** go under `.github/` instead of `.gitea/`.
+
+### Tokens and secrets on GitHub
+
+| Credential | What it is | Where it lives | Lifetime |
+|---|---|---|---|
+| The GitHub App | the bot | your account (or organisation), installed on each onboarded repository | permanent |
+| `AI_BOT_APP_ID` | the App's numeric id | Actions **variable** of the repository; onboarding sets it from `--app-id` | permanent |
+| `AI_BOT_APP_KEY` | the App's private key, which mints its tokens | Actions **secret** | until you delete the key |
+| `HARNESS_REGISTRY_TOKEN` | a read-only token of `ai-bot` on the Gitea registry the runner image comes from | Actions **secret** | until revoked |
+| `CLAUDE_CODE_OAUTH_TOKEN` | the Claude token agents run with | Actions **secret** | about a year |
+| `FORGE_TOKEN` | your own token, as the operator, for `harness onboard` and `harness upgrade` | your shell only, never stored | as short as you like |
+
+The commands below store secrets with the GitHub CLI, which reads the value from a file or a pipe and never prints it. Log it in once with `gh auth login` (an account that administers the repository). Replace `owner/repo` with the repository; for an organisation, `--org <org> --visibility all` (or `--visibility selected --repos <repo>,<repo>`) instead of `--repo` shares a secret with its repositories.
+
+**1. The GitHub App** (once per account or organisation). Settings › Developer settings › GitHub Apps › **New GitHub App**:
+
+- **GitHub App name**: for example `ai-harness`. Its slug, in the App's URL, makes the bot's login `<slug>[bot]`.
+- **Homepage URL**: anything, for example this repository's URL.
+- **Webhook**: untick **Active**. The harness reacts to Actions events, not webhooks.
+- **Repository permissions**: **Contents**, **Issues** and **Pull requests** read and write; **Metadata** read (selected automatically). Nothing else: without **Workflows** the bot cannot change `.github/workflows`.
+- **Where can this GitHub App be installed?**: **Only on this account**.
+
+Then, on the App's page:
+
+- the **App ID** at the top (a number such as `1234567`, not the App's name) is `--app-id`, which onboarding stores as `AI_BOT_APP_ID`;
+- **Install App** › your account › **Only select repositories**: add each repository you onboard. Onboarding checks the installation and gives this link when it is missing.
+
+**2. `AI_BOT_APP_KEY`.** On the App's page, **Private keys** › **Generate a private key**: the browser downloads a `.pem` file. Store the whole file as the secret:
+
+```
+gh secret set AI_BOT_APP_KEY --repo owner/repo < ~/Downloads/<app>.<date>.private-key.pem
+```
+
+Keep the file only as long as you need it for `harness onboard --app-key-file` (onboarding reads it to check the App's installation), then delete it: GitHub keeps only the public half and cannot give the key back. To rotate, generate a new key, store it the same way, then delete the old one on the App's page. An App can hold several keys at once, so the jobs never go without one.
+
+**3. `HARNESS_REGISTRY_TOKEN`.** A token of `ai-bot` with the single scope `read:package`, minted in the Gitea pod and stored on GitHub without printing it:
+
+```
+T=$(kubectl -n gitea exec deploy/gitea -c gitea -- gitea admin user generate-access-token \
+      --username ai-bot --token-name "github-registry-$(date +%s)-$RANDOM" \
+      --scopes read:package --raw | tr -d '\r\n')
+echo "token length: ${#T}"
+[ ${#T} -eq 40 ] && printf '%s' "$T" | gh secret set HARNESS_REGISTRY_TOKEN --repo owner/repo && echo stored
+unset T
+```
+
+- `token length: 40` means the token was minted; no `stored` after it means the `gh` call failed (check `gh auth status`).
+- `read:package` only lets the jobs pull the image: it cannot touch a repository, an issue or another package.
+- With `--registry-user`, mint it for that account instead of `ai-bot`. Revoke an unused one from the account's Settings › Applications.
+
+**4. `CLAUDE_CODE_OAUTH_TOKEN`.** The output of `claude setup-token` (one line, 108 characters, starting with `sk-ant-oat01-`). Run the command, then paste the token at the prompt, which does not echo it:
+
+```
+claude setup-token
+gh secret set CLAUDE_CODE_OAUTH_TOKEN --repo owner/repo
+```
+
+**5. `FORGE_TOKEN`, your operator token.** Settings › Developer settings › Personal access tokens › **Fine-grained tokens** › **Generate new token**:
+
+- **Resource owner**: the account or organisation that owns the repository.
+- **Expiration**: short; onboarding and upgrades are occasional.
+- **Repository access**: **Only select repositories**, the ones you onboard or upgrade.
+- **Repository permissions**, read and write: **Administration** (rulesets), **Contents** (the onboarding branch), **Issues** (labels), **Pull requests** (the onboarding pull request), **Variables**, and **Workflows** (the pull request adds files under `.github/workflows`); read only: **Secrets** (onboarding checks the jobs' secrets exist); **Metadata** read is selected automatically.
+
+Export it only in the shell you onboard from (`export FORGE_TOKEN=…`). The harness never stores it, and the jobs never see it: they act as the App.
 
 ## Offboarding
 
