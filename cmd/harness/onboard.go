@@ -10,9 +10,9 @@ import (
 	"path/filepath"
 	"strings"
 
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge/gitea"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/onboard"
-	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/tracker"
-	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/tracker/gitea"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
 )
 
@@ -73,7 +73,7 @@ func runOnboard(ctx context.Context, args []string, stdout, stderr io.Writer, ge
 		*toolchain = "base"
 		if _, _, err := client.FileContent(ctx, info.DefaultBranch, "go.mod"); err == nil {
 			*toolchain = "go"
-		} else if !errors.Is(err, tracker.ErrNotFound) {
+		} else if !errors.Is(err, forge.ErrNotFound) {
 			return err
 		}
 	}

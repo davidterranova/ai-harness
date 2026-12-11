@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"strings"
 
-	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/tracker"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 )
 
 // Markers around the design the architect keeps in the issue body. The engine writes the block after
@@ -337,7 +337,7 @@ func refinedTicket(body string) string {
 
 // needsRefinement reports whether the architect must not start: the ticket was never refined. It
 // posts the notice once per entry into the state, and touches no label: this is not a failed run.
-func (s *Service) needsRefinement(ctx context.Context, is tracker.Issue, entry int64, comments []tracker.Comment) (bool, error) {
+func (s *Service) needsRefinement(ctx context.Context, is forge.Issue, entry int64, comments []forge.Comment) (bool, error) {
 	if refinedTicket(is.Body) != "" {
 		return false, nil
 	}
@@ -480,7 +480,7 @@ func writeList(b *strings.Builder, title, none string, items []string) {
 // one, the original request, the discussion (feedback such as `/ai fix` comes through it) and the
 // answer to the agent's last question. split is the split the ticket holds, with the author of each
 // part (FR-25).
-func DesignTask(repo string, is tracker.Issue, comments []tracker.Comment, base, refined, design, original string, split []subticket, answer *tracker.Comment) string {
+func DesignTask(repo string, is forge.Issue, comments []forge.Comment, base, refined, design, original string, split []subticket, answer *forge.Comment) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Design issue #%d of the repository %s. The repository is checked out in the current directory, on its default branch `%s`, for reading only.\n\n", is.Number, repo, base)
 	fmt.Fprintf(&b, "## Issue #%d: %s\n\n### Refined ticket\n\n%s\n", is.Number, is.Title, orNone(truncate(refined, 16000)))

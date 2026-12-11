@@ -12,7 +12,7 @@ import (
 	"unicode/utf8"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
-	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/tracker"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 )
 
 func TestParseCommand(t *testing.T) {
@@ -37,7 +37,7 @@ func TestParseCommand(t *testing.T) {
 }
 
 func TestPending(t *testing.T) {
-	comments := []tracker.Comment{
+	comments := []forge.Comment{
 		{ID: 1, Author: "dev", Body: "/ai ask one"},
 		{ID: 2, Author: "ai-bot", Body: "answer " + Marker(1)},
 		{ID: 3, Author: "dev", Body: "just talking"},
@@ -62,7 +62,7 @@ func (f *fakeRunner) Run(_ context.Context, req agent.Request) (agent.Result, er
 	return f.res, f.err
 }
 
-func setup(t *testing.T, runner agent.Runner) (*tracker.Memory, *Service) {
+func setup(t *testing.T, runner agent.Runner) (*forge.Memory, *Service) {
 	t.Helper()
 	cfg, err := agent.Load(fstest.MapFS{
 		"claude.yaml":           {Data: []byte("auth: { mode: oauth_token, secret: TOKEN }\nmodels: { default: claude-sonnet-5-5 }\ndefaults: { model: default, max_turns: 5, timeout: 1m }\n")},
@@ -72,11 +72,11 @@ func setup(t *testing.T, runner agent.Runner) (*tracker.Memory, *Service) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	mem := tracker.NewMemory()
-	mem.Permissions["dev"] = tracker.PermissionWrite
-	mem.Permissions["owner"] = tracker.PermissionOwner
+	mem := forge.NewMemory()
+	mem.Permissions["dev"] = forge.PermissionWrite
+	mem.Permissions["owner"] = forge.PermissionOwner
 	for _, name := range []string{"ai/working", "ai/failed", "ai/needs-input", "ai/paused"} {
-		if _, err := mem.CreateLabel(context.Background(), tracker.Label{Name: name, Exclusive: true}); err != nil {
+		if _, err := mem.CreateLabel(context.Background(), forge.Label{Name: name, Exclusive: true}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -171,7 +171,7 @@ func TestAuthorizationWhenTheBotCannotLookUpPermissions(t *testing.T) {
 	ctx := context.Background()
 	runner := &fakeRunner{res: agent.Result{Text: "ok"}}
 	mem, svc := setup(t, runner)
-	mem.PermissionErr = fmt.Errorf("HTTP 403: %w", tracker.ErrForbidden) // Gitea, bot with write access only
+	mem.PermissionErr = fmt.Errorf("HTTP 403: %w", forge.ErrForbidden) // Gitea, bot with write access only
 	svc.Repo = "owner/r"
 	svc.AllowedUsers = []string{" Teammate "}
 	mem.AddComment(7, "owner", "/ai ask from the repository owner")

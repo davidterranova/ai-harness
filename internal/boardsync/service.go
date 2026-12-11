@@ -8,16 +8,25 @@ import (
 	"strings"
 	"time"
 
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/nextactions"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/project"
-	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/tracker"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
 )
 
-// Service applies decisions through the tracker. A Service is used for one run; it caches labels
+// Forge is what board sync needs of the repository: its issues, their comments and labels, and
+// its boards.
+type Forge interface {
+	forge.Issues
+	forge.Comments
+	forge.Labels
+	forge.Boards
+}
+
+// Service applies decisions through the forge. A Service is used for one run; it caches labels
 // and the board snapshot for the run's duration.
 type Service struct {
-	t    tracker.Tracker
+	t    Forge
 	cat  workflow.Catalog
 	proj project.Config
 	log  *slog.Logger
@@ -28,12 +37,12 @@ type Service struct {
 	// to list `/ai approve` and `/ai fix`. Nil means no agent does.
 	Plans func(agent string) bool
 
-	labels map[string]tracker.Label
+	labels map[string]forge.Label
 	snap   *snapshot
 }
 
 // New returns a service for one run.
-func New(t tracker.Tracker, cat workflow.Catalog, proj project.Config, log *slog.Logger) *Service {
+func New(t Forge, cat workflow.Catalog, proj project.Config, log *slog.Logger) *Service {
 	return &Service{t: t, cat: cat, proj: proj, log: log}
 }
 
@@ -62,21 +71,21 @@ func (s *Service) loadLabels(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("list labels: %w", err)
 	}
-	s.labels = map[string]tracker.Label{}
+	s.labels = map[string]forge.Label{}
 	for _, l := range all {
 		s.labels[l.Name] = l
 	}
 	return nil
 }
 
-func (s *Service) ensureLabel(ctx context.Context, spec tracker.Label) (tracker.Label, error) {
+func (s *Service) ensureLabel(ctx context.Context, spec forge.Label) (forge.Label, error) {
 	if err := s.loadLabels(ctx); err != nil {
-		return tracker.Label{}, err
+		return forge.Label{}, err
 	}
 	if l, ok := s.labels[spec.Name]; ok {
 		if spec.Exclusive && !l.Exclusive {
 			if err := s.t.SetLabelExclusive(ctx, l.ID, true); err != nil {
-				return tracker.Label{}, fmt.Errorf("make label %q exclusive: %w", l.Name, err)
+				return forge.Label{}, fmt.Errorf("make label %q exclusive: %w", l.Name, err)
 			}
 			l.Exclusive = true
 			s.labels[l.Name] = l
@@ -84,7 +93,7 @@ func (s *Service) ensureLabel(ctx context.Context, spec tracker.Label) (tracker.
 		}
 		if spec.Description != "" && l.Description != spec.Description {
 			if err := s.t.SetLabelDescription(ctx, l.ID, spec.Description); err != nil {
-				return tracker.Label{}, fmt.Errorf("update description of label %q: %w", l.Name, err)
+				return forge.Label{}, fmt.Errorf("update description of label %q: %w", l.Name, err)
 			}
 			l.Description = spec.Description
 			s.labels[l.Name] = l
@@ -94,21 +103,21 @@ func (s *Service) ensureLabel(ctx context.Context, spec tracker.Label) (tracker.
 	}
 	l, err := s.t.CreateLabel(ctx, spec)
 	if err != nil {
-		return tracker.Label{}, fmt.Errorf("create label %q: %w", spec.Name, err)
+		return forge.Label{}, fmt.Errorf("create label %q: %w", spec.Name, err)
 	}
 	s.labels[l.Name] = l
 	s.log.Info("label created", "label", l.Name)
 	return l, nil
 }
 
-func (s *Service) specFor(name string) tracker.Label {
+func (s *Service) specFor(name string) forge.Label {
 	for _, spec := range LabelSpecs(s.cat, s.proj) {
 		if spec.Name == name {
 			return spec
 		}
 	}
 	// A pinned label of a workflow that is no longer enabled: still exclusive in its scope.
-	return tracker.Label{Name: name, Color: colorWorkflow, Exclusive: true}
+	return forge.Label{Name: name, Color: colorWorkflow, Exclusive: true}
 }
 
 // SyncBoards creates the boards and columns of the enabled workflows that are missing.
@@ -132,8 +141,8 @@ func (s *Service) SyncBoards(ctx context.Context) error {
 // orderColumns puts a board's columns in the order of its spec; columns the spec does not name
 // keep their order, after it. Only SyncBoards orders columns: an issue sync may see the board of a
 // workflow that is no longer enabled, whose order is not the board's.
-func (s *Service) orderColumns(ctx context.Context, b *tracker.Board, spec BoardSpec) error {
-	ordered := make([]tracker.Column, 0, len(b.Columns))
+func (s *Service) orderColumns(ctx context.Context, b *forge.Board, spec BoardSpec) error {
+	ordered := make([]forge.Column, 0, len(b.Columns))
 	for _, title := range spec.Columns {
 		if c := b.Column(title); c != nil {
 			ordered = append(ordered, *c)
@@ -161,7 +170,7 @@ func (s *Service) orderColumns(ctx context.Context, b *tracker.Board, spec Board
 	return nil
 }
 
-func (s *Service) ensureBoard(ctx context.Context, snap *snapshot, spec BoardSpec) (*tracker.Board, error) {
+func (s *Service) ensureBoard(ctx context.Context, snap *snapshot, spec BoardSpec) (*forge.Board, error) {
 	b := snap.board(spec.Title)
 	if b == nil {
 		created, err := s.t.CreateBoard(ctx, spec.Title)
@@ -197,7 +206,7 @@ func (s *Service) SyncIssue(ctx context.Context, number int64, actor string, not
 	return s.syncIssue(ctx, is, actor, notify)
 }
 
-func (s *Service) syncIssue(ctx context.Context, is tracker.Issue, actor string, notify bool) (Result, error) {
+func (s *Service) syncIssue(ctx context.Context, is forge.Issue, actor string, notify bool) (Result, error) {
 	res := Result{Number: is.Number}
 	snap, err := s.snapshot(ctx)
 	if err != nil {
@@ -248,7 +257,7 @@ func (s *Service) syncIssue(ctx context.Context, is tracker.Issue, actor string,
 			continue
 		}
 		// Adding an exclusive label may already have removed it; a 404 is fine.
-		if err := s.t.RemoveIssueLabel(ctx, is.Number, l.ID); err != nil && !errors.Is(err, tracker.ErrNotFound) {
+		if err := s.t.RemoveIssueLabel(ctx, is.Number, l.ID); err != nil && !errors.Is(err, forge.ErrNotFound) {
 			return res, fmt.Errorf("remove label %q from #%d: %w", name, is.Number, err)
 		}
 		res.Changes = append(res.Changes, "-"+name)
@@ -283,7 +292,7 @@ func (s *Service) syncNextActions(ctx context.Context, number int64, d Decision)
 	if !ok {
 		return
 	}
-	wrote, err := nextactions.Update(ctx, s.t, number, func(is tracker.Issue) (string, bool) {
+	wrote, err := nextactions.Update(ctx, s.t, number, func(is forge.Issue) (string, bool) {
 		return nextactions.Build(nextactions.Ticket{Workflow: w, State: d.State, Open: is.Open, Labels: is.Labels, Plans: s.Plans}), true
 	})
 	switch {
@@ -296,7 +305,7 @@ func (s *Service) syncNextActions(ctx context.Context, number int64, d Decision)
 	}
 }
 
-func (s *Service) placeCard(ctx context.Context, snap *snapshot, is tracker.Issue, d Decision) (string, error) {
+func (s *Service) placeCard(ctx context.Context, snap *snapshot, is forge.Issue, d Decision) (string, error) {
 	var spec BoardSpec
 	for _, b := range BoardSpecs(s.cat, s.proj) {
 		if b.Title == d.Board {
@@ -333,7 +342,7 @@ func (s *Service) placeCard(ctx context.Context, snap *snapshot, is tracker.Issu
 		}
 	default:
 		if onBoard {
-			if err := s.t.RemoveFromColumn(ctx, cur.boardID, cur.columnID, is.ID); err != nil && !errors.Is(err, tracker.ErrNotFound) {
+			if err := s.t.RemoveFromColumn(ctx, cur.boardID, cur.columnID, is.ID); err != nil && !errors.Is(err, forge.ErrNotFound) {
 				return "", fmt.Errorf("remove #%d from its old board: %w", is.Number, err)
 			}
 		}
@@ -354,11 +363,11 @@ func (s *Service) Reconcile(ctx context.Context, closedSince time.Time) (synced,
 	if err := s.SyncBoards(ctx); err != nil {
 		return 0, 0, err
 	}
-	open, err := s.t.ListIssues(ctx, tracker.ListFilter{Open: true})
+	open, err := s.t.ListIssues(ctx, forge.ListFilter{Open: true})
 	if err != nil {
 		return 0, 0, fmt.Errorf("list open issues: %w", err)
 	}
-	closed, err := s.t.ListIssues(ctx, tracker.ListFilter{Open: false, Since: closedSince})
+	closed, err := s.t.ListIssues(ctx, forge.ListFilter{Open: false, Since: closedSince})
 	if err != nil {
 		return 0, 0, fmt.Errorf("list closed issues: %w", err)
 	}
@@ -386,11 +395,11 @@ func comment(notes []string) string {
 type card struct{ boardID, columnID int64 }
 
 type snapshot struct {
-	boards []tracker.Board
+	boards []forge.Board
 	cards  map[int64]card // issue id -> position, on harness boards only
 }
 
-func (s *snapshot) board(title string) *tracker.Board {
+func (s *snapshot) board(title string) *forge.Board {
 	for i := range s.boards {
 		if s.boards[i].Title == title {
 			return &s.boards[i]

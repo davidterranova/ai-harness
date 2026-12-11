@@ -9,8 +9,8 @@ import (
 	"strings"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/nextactions"
-	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/tracker"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
 )
 
@@ -179,7 +179,7 @@ func (s *Service) approve(ctx context.Context, number int64, cmd Command) error 
 // blockedByParts marks the parent as blocked by each part, so the tracker lists the parts and
 // refuses to close the parent early. It reports whether every part is linked: a refusal does not
 // fail the split, it is logged as a warning and each part is still tried.
-func (s *Service) blockedByParts(ctx context.Context, parent int64, parts []tracker.Issue) bool {
+func (s *Service) blockedByParts(ctx context.Context, parent int64, parts []forge.Issue) bool {
 	linked := true
 	for _, p := range parts {
 		if err := s.T.AddBlockedBy(ctx, parent, p.Number); err != nil {
@@ -216,16 +216,16 @@ func (s *Service) splitReply(ctx context.Context, number int64, cmd Command, tic
 
 // partsOf returns the tickets split from a ticket, oldest first: the ones that carry its split-from
 // marker.
-func (s *Service) partsOf(ctx context.Context, parent int64) ([]tracker.Issue, error) {
+func (s *Service) partsOf(ctx context.Context, parent int64) ([]forge.Issue, error) {
 	return splitParts(ctx, s.T, parent)
 }
 
 // splitParts is partsOf for any tracker.
-func splitParts(ctx context.Context, t tracker.Tracker, parent int64) ([]tracker.Issue, error) {
+func splitParts(ctx context.Context, t forge.Issues, parent int64) ([]forge.Issue, error) {
 	marker := fmt.Sprintf(splitFromMarker, parent)
-	var out []tracker.Issue
+	var out []forge.Issue
 	for _, open := range []bool{true, false} {
-		issues, err := t.ListIssues(ctx, tracker.ListFilter{Open: open})
+		issues, err := t.ListIssues(ctx, forge.ListFilter{Open: open})
 		if err != nil {
 			return nil, fmt.Errorf("list issues: %w", err)
 		}
@@ -242,13 +242,13 @@ func splitParts(ctx context.Context, t tracker.Tracker, parent int64) ([]tracker
 // createParts creates the sub-tickets of a split that do not exist yet and returns every part, in
 // the order of the split. A part exists when a ticket carrying this ticket's split-from marker has
 // its title. A non-empty designLink is added after the text of each part it creates.
-func (s *Service) createParts(ctx context.Context, parent tracker.Issue, w workflow.Workflow, next workflow.State, parts []subticket, designLink string) ([]tracker.Issue, error) {
+func (s *Service) createParts(ctx context.Context, parent forge.Issue, w workflow.Workflow, next workflow.State, parts []subticket, designLink string) ([]forge.Issue, error) {
 	marker := fmt.Sprintf(splitFromMarker, parent.Number)
 	found, err := s.partsOf(ctx, parent.Number)
 	if err != nil {
 		return nil, err
 	}
-	existing := map[string]tracker.Issue{}
+	existing := map[string]forge.Issue{}
 	for _, is := range found {
 		existing[is.Title] = is
 	}
@@ -260,7 +260,7 @@ func (s *Service) createParts(ctx context.Context, parent tracker.Issue, w workf
 		}
 		ids = append(ids, id)
 	}
-	out := make([]tracker.Issue, 0, len(parts))
+	out := make([]forge.Issue, 0, len(parts))
 	for _, p := range parts {
 		if is, ok := existing[p.Title]; ok {
 			out = append(out, is)

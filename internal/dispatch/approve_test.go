@@ -7,11 +7,11 @@ import (
 	"testing"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
-	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/tracker"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 )
 
 // command posts an /ai command on #5 as dev and handles it; it returns the reply.
-func command(t *testing.T, mem *tracker.Memory, svc *Service, text string) string {
+func command(t *testing.T, mem *forge.Memory, svc *Service, text string) string {
 	t.Helper()
 	mem.AddComment(5, "dev", text)
 	if n, err := svc.HandleIssue(context.Background(), 5); err != nil || n != 1 {
@@ -30,11 +30,11 @@ func splitBody2() string {
 
 // parts returns the tickets split from #5, by title. It fails the test when two parts share a
 // title: a split never creates a part twice.
-func parts(t *testing.T, mem *tracker.Memory) map[string]tracker.Issue {
+func parts(t *testing.T, mem *forge.Memory) map[string]forge.Issue {
 	t.Helper()
-	out := map[string]tracker.Issue{}
+	out := map[string]forge.Issue{}
 	for _, open := range []bool{true, false} {
-		issues, err := mem.ListIssues(context.Background(), tracker.ListFilter{Open: open})
+		issues, err := mem.ListIssues(context.Background(), forge.ListFilter{Open: open})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -139,17 +139,17 @@ func TestApproveAfterAFailedSplitCreatesOnlyTheMissingParts(t *testing.T) {
 func TestApproveIsRefusedOutsideRefinement(t *testing.T) {
 	tests := []struct {
 		name  string
-		setup func(t *testing.T, mem *tracker.Memory)
+		setup func(t *testing.T, mem *forge.Memory)
 		want  string
 	}{
 		{
 			name:  "in Todo",
-			setup: func(t *testing.T, mem *tracker.Memory) { addLabel(t, mem, 5, "status/todo") },
+			setup: func(t *testing.T, mem *forge.Memory) { addLabel(t, mem, 5, "status/todo") },
 			want:  "This ticket is in **Todo**",
 		},
 		{
 			name:  "while the refiner works",
-			setup: func(t *testing.T, mem *tracker.Memory) { addLabel(t, mem, 5, "ai/working") },
+			setup: func(t *testing.T, mem *forge.Memory) { addLabel(t, mem, 5, "ai/working") },
 			want:  "still working on this ticket",
 		},
 	}

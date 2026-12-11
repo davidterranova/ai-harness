@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/tracker"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
 )
 
@@ -239,16 +239,16 @@ func TestAppendTo(t *testing.T) {
 }
 
 // failingWrites is a tracker whose description cannot be written.
-type failingWrites struct{ *tracker.Memory }
+type failingWrites struct{ *forge.Memory }
 
 func (failingWrites) EditIssueBody(context.Context, int64, string) error { return errors.New("boom") }
 
 func TestUpdate(t *testing.T) {
 	ctx := context.Background()
-	build := func(text string) func(tracker.Issue) (string, bool) {
-		return func(tracker.Issue) (string, bool) { return Begin + "\n" + text + "\n" + End, true }
+	build := func(text string) func(forge.Issue) (string, bool) {
+		return func(forge.Issue) (string, bool) { return Begin + "\n" + text + "\n" + End, true }
 	}
-	mem := tracker.NewMemory()
+	mem := forge.NewMemory()
 	mem.AddIssue(1, true)
 	if err := mem.EditIssueBody(ctx, 1, "Human text."); err != nil {
 		t.Fatal(err)
@@ -260,7 +260,7 @@ func TestUpdate(t *testing.T) {
 	if wrote, err := Update(ctx, mem, 1, build("one")); err != nil || wrote {
 		t.Errorf("a current block is not written again: %t %v", wrote, err)
 	}
-	if wrote, err := Update(ctx, mem, 1, func(tracker.Issue) (string, bool) { return "", false }); err != nil || wrote {
+	if wrote, err := Update(ctx, mem, 1, func(forge.Issue) (string, bool) { return "", false }); err != nil || wrote {
 		t.Errorf("nothing to show writes nothing: %t %v", wrote, err)
 	}
 	// A human edit saved before the update is read is kept.
@@ -291,7 +291,7 @@ func TestUpdate(t *testing.T) {
 	}
 }
 
-func mustBody(t *testing.T, m *tracker.Memory, n int64) string {
+func mustBody(t *testing.T, m *forge.Memory, n int64) string {
 	t.Helper()
 	is, err := m.GetIssue(context.Background(), n)
 	if err != nil {

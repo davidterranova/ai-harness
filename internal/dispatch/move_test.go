@@ -8,8 +8,8 @@ import (
 	"testing/fstest"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/project"
-	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/tracker"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
 )
 
@@ -109,7 +109,7 @@ transitions:
 }
 
 // moveSetup is ticket #5 of a workflow version ("feature@6") in a status ("todo"), with extra labels.
-func moveSetup(t *testing.T, ref, status string, extra ...string) (*tracker.Memory, *Service, *scriptRunner) {
+func moveSetup(t *testing.T, ref, status string, extra ...string) (*forge.Memory, *Service, *scriptRunner) {
 	t.Helper()
 	runner := &scriptRunner{}
 	mem, svc := setup(t, runner)
@@ -131,12 +131,12 @@ func moveSetup(t *testing.T, ref, status string, extra ...string) (*tracker.Memo
 	ctx := context.Background()
 	for _, name := range []string{"status/triage", "status/reproduce", "status/confirm", "status/refinement", "status/architecture",
 		"status/todo", "status/in-progress", "status/in-review", "status/split", "status/done"} {
-		if _, err := mem.CreateLabel(ctx, tracker.Label{Name: name, Exclusive: true}); err != nil {
+		if _, err := mem.CreateLabel(ctx, forge.Label{Name: name, Exclusive: true}); err != nil {
 			t.Fatal(err)
 		}
 	}
 	for _, name := range []string{"workflow/" + ref, "harness/ignore"} {
-		if _, err := mem.CreateLabel(ctx, tracker.Label{Name: name}); err != nil {
+		if _, err := mem.CreateLabel(ctx, forge.Label{Name: name}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -145,7 +145,7 @@ func moveSetup(t *testing.T, ref, status string, extra ...string) (*tracker.Memo
 }
 
 // statusOf returns the status label of #5.
-func statusOf(t *testing.T, mem *tracker.Memory) string {
+func statusOf(t *testing.T, mem *forge.Memory) string {
 	t.Helper()
 	is, err := mem.GetIssue(context.Background(), 5)
 	if err != nil {
@@ -233,11 +233,11 @@ func TestMoveCommandsChangeNothingWhereThereIsNoMove(t *testing.T) {
 func TestMoveCommandsDeclineTickets(t *testing.T) {
 	tests := []struct {
 		name  string
-		setup func(*tracker.Memory)
+		setup func(*forge.Memory)
 		want  string
 	}{
-		{"closed", func(m *tracker.Memory) { m.SetOpen(5, false) }, "closed"},
-		{"harness/ignore", func(m *tracker.Memory) { addLabel(t, m, 5, "harness/ignore") }, "harness/ignore"},
+		{"closed", func(m *forge.Memory) { m.SetOpen(5, false) }, "closed"},
+		{"harness/ignore", func(m *forge.Memory) { addLabel(t, m, 5, "harness/ignore") }, "harness/ignore"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -268,7 +268,7 @@ func TestMoveOfAPausedTicketSaysNoAgentStartsUntilResume(t *testing.T) {
 func TestMoveCommandOnAPullRequestPointsToTheTicket(t *testing.T) {
 	ctx := context.Background()
 	mem, svc, _ := moveSetup(t, "feature@6", "todo")
-	pr, err := mem.CreatePullRequest(ctx, tracker.PullRequest{Head: "ai/5-x", Title: "x", Body: "Closes #5"})
+	pr, err := mem.CreatePullRequest(ctx, forge.PullRequest{Head: "ai/5-x", Title: "x", Body: "Closes #5"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -308,7 +308,7 @@ func TestMoveCommandsGiveWayToTheKillSwitch(t *testing.T) {
 }
 
 // failingLabels is a tracker whose label changes fail.
-type failingLabels struct{ *tracker.Memory }
+type failingLabels struct{ *forge.Memory }
 
 func (failingLabels) AddIssueLabels(context.Context, int64, []int64) error {
 	return errors.New("gitea is down")

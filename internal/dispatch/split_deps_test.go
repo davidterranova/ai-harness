@@ -8,17 +8,17 @@ import (
 	"strings"
 	"testing"
 
-	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/tracker"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 )
 
 // refusingDeps is a tracker whose dependency call fails, as when Gitea has dependencies disabled.
-type refusingDeps struct{ *tracker.Memory }
+type refusingDeps struct{ *forge.Memory }
 
 func (refusingDeps) AddBlockedBy(context.Context, int64, int64) error {
 	return errors.New("dependencies are disabled")
 }
 
-func partNumbers(t *testing.T, mem *tracker.Memory) []int64 {
+func partNumbers(t *testing.T, mem *forge.Memory) []int64 {
 	t.Helper()
 	var out []int64
 	for _, p := range parts(t, mem) {
@@ -28,7 +28,7 @@ func partNumbers(t *testing.T, mem *tracker.Memory) []int64 {
 	return out
 }
 
-func blockers(t *testing.T, mem *tracker.Memory) []int64 {
+func blockers(t *testing.T, mem *forge.Memory) []int64 {
 	t.Helper()
 	got, err := mem.ListBlockedBy(context.Background(), 5)
 	if err != nil {
@@ -50,7 +50,7 @@ func TestApproveBlocksTheParentByItsParts(t *testing.T) {
 	if strings.Contains(reply, "not linked") {
 		t.Errorf("reply = %q", reply)
 	}
-	if err := mem.CloseIssue(context.Background(), 5); !errors.Is(err, tracker.ErrBlocked) {
+	if err := mem.CloseIssue(context.Background(), 5); !errors.Is(err, forge.ErrBlocked) {
 		t.Errorf("closing the parent before its parts: %v", err)
 	}
 }

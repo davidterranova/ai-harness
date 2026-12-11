@@ -3,8 +3,8 @@ package boardsync
 import (
 	"strings"
 
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/project"
-	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/tracker"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
 )
 
@@ -21,7 +21,7 @@ const (
 const IgnoreLabel = "harness/ignore"
 
 // agentLabels are the agent-state labels (D2): one exclusive scope.
-var agentLabels = []tracker.Label{
+var agentLabels = []forge.Label{
 	{Name: "ai/working", Color: colorAgent, Description: "An agent is working on this ticket", Exclusive: true},
 	{Name: "ai/needs-input", Color: colorAgent, Description: "An agent is waiting for an answer", Exclusive: true},
 	{Name: "ai/failed", Color: colorFailed, Description: "The last agent run failed", Exclusive: true},
@@ -31,10 +31,10 @@ var agentLabels = []tracker.Label{
 // LabelSpecs lists every label the harness manages in a repository: the status labels of every
 // version up to the enabled one of every enabled workflow, the pinned and bare workflow labels, and
 // the agent labels. A version above the enabled one adds no label.
-func LabelSpecs(cat workflow.Catalog, proj project.Config) []tracker.Label {
-	var out []tracker.Label
+func LabelSpecs(cat workflow.Catalog, proj project.Config) []forge.Label {
+	var out []forge.Label
 	seen := map[string]bool{}
-	add := func(l tracker.Label) {
+	add := func(l forge.Label) {
 		if !seen[l.Name] {
 			seen[l.Name] = true
 			out = append(out, l)
@@ -44,12 +44,12 @@ func LabelSpecs(cat workflow.Catalog, proj project.Config) []tracker.Label {
 	var statusOrder []string
 	uses := map[string][]statusUse{}
 	for _, name := range proj.EnabledNames() {
-		add(tracker.Label{Name: workflow.BareLabel(name), Color: colorWorkflow, Description: "Workflow " + name + " (the harness pins the version)", Exclusive: true})
+		add(forge.Label{Name: workflow.BareLabel(name), Color: colorWorkflow, Description: "Workflow " + name + " (the harness pins the version)", Exclusive: true})
 		for _, w := range cat.Versions(name) {
 			if w.Version > proj.Enabled[name] {
 				continue // a newer version brings its labels once it is enabled (NFR-4)
 			}
-			add(tracker.Label{Name: w.Ref().Label(), Color: colorWorkflow, Description: "Workflow " + w.Ref().String(), Exclusive: true})
+			add(forge.Label{Name: w.Ref().Label(), Color: colorWorkflow, Description: "Workflow " + w.Ref().String(), Exclusive: true})
 			for _, s := range w.States {
 				if _, ok := uses[s.Label]; !ok {
 					statusOrder = append(statusOrder, s.Label)
@@ -62,12 +62,12 @@ func LabelSpecs(cat workflow.Catalog, proj project.Config) []tracker.Label {
 		}
 	}
 	for _, label := range statusOrder {
-		add(tracker.Label{Name: label, Color: colorStatus, Description: statusDescription(uses[label]), Exclusive: true})
+		add(forge.Label{Name: label, Color: colorStatus, Description: statusDescription(uses[label]), Exclusive: true})
 	}
 	for _, l := range agentLabels {
 		add(l)
 	}
-	add(tracker.Label{Name: IgnoreLabel, Color: colorIgnore, Description: "Not a ticket: the harness leaves this issue alone"})
+	add(forge.Label{Name: IgnoreLabel, Color: colorIgnore, Description: "Not a ticket: the harness leaves this issue alone"})
 	return out
 }
 

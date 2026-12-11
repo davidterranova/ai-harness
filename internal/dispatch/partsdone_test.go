@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/tracker"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
 )
 
@@ -44,18 +44,18 @@ func splitCatalog(t *testing.T) workflow.Catalog {
 }
 
 // failingMerged is a tracker that cannot list the merged pull requests.
-type failingMerged struct{ *tracker.Memory }
+type failingMerged struct{ *forge.Memory }
 
-func (failingMerged) ListMergedPullRequests(context.Context) ([]tracker.PullRequest, error) {
+func (failingMerged) ListMergedPullRequests(context.Context) ([]forge.PullRequest, error) {
 	return nil, errors.New("tracker unavailable")
 }
 
 // splitFixture is parent #5 on feature@6 in Split.
-func splitFixture(t *testing.T) (*tracker.Memory, PartsDone) {
+func splitFixture(t *testing.T) (*forge.Memory, PartsDone) {
 	t.Helper()
-	mem := tracker.NewMemory()
+	mem := forge.NewMemory()
 	for _, name := range []string{"status/refinement", "status/split", "status/done", "workflow/feature@6", "workflow/feature@5"} {
-		if _, err := mem.CreateLabel(context.Background(), tracker.Label{Name: name, Exclusive: strings.HasPrefix(name, "status/")}); err != nil {
+		if _, err := mem.CreateLabel(context.Background(), forge.Label{Name: name, Exclusive: strings.HasPrefix(name, "status/")}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -65,7 +65,7 @@ func splitFixture(t *testing.T) (*tracker.Memory, PartsDone) {
 }
 
 // addPart adds a ticket split from parent, linked as a blocker of it when blocks is set.
-func addPart(t *testing.T, mem *tracker.Memory, number, parent int64, open bool) {
+func addPart(t *testing.T, mem *forge.Memory, number, parent int64, open bool) {
 	t.Helper()
 	ctx := context.Background()
 	mem.AddIssue(number, open, "workflow/feature@6", "status/refinement")
@@ -78,11 +78,11 @@ func addPart(t *testing.T, mem *tracker.Memory, number, parent int64, open bool)
 	}
 }
 
-func mergePull(mem *tracker.Memory, pr, issue int64) {
-	mem.Pulls = append(mem.Pulls, tracker.PullRequest{Number: pr, Head: fmt.Sprintf("ai/%d-x", issue), Merged: true})
+func mergePull(mem *forge.Memory, pr, issue int64) {
+	mem.Pulls = append(mem.Pulls, forge.PullRequest{Number: pr, Head: fmt.Sprintf("ai/%d-x", issue), Merged: true})
 }
 
-func state(t *testing.T, mem *tracker.Memory, n int64) (open bool, label string) {
+func state(t *testing.T, mem *forge.Memory, n int64) (open bool, label string) {
 	t.Helper()
 	is, err := mem.GetIssue(context.Background(), n)
 	if err != nil {
@@ -96,7 +96,7 @@ func state(t *testing.T, mem *tracker.Memory, n int64) (open bool, label string)
 	return is.Open, label
 }
 
-func countWith(mem *tracker.Memory, n int64, sub string) int {
+func countWith(mem *forge.Memory, n int64, sub string) int {
 	c := 0
 	for _, body := range mem.Comments[n] {
 		if strings.Contains(body, sub) {
@@ -106,7 +106,7 @@ func countWith(mem *tracker.Memory, n int64, sub string) int {
 	return c
 }
 
-func closePart(t *testing.T, mem *tracker.Memory, pd PartsDone, n int64) error {
+func closePart(t *testing.T, mem *forge.Memory, pd PartsDone, n int64) error {
 	t.Helper()
 	mem.SetOpen(n, false)
 	return pd.AfterClose(context.Background(), n)
@@ -119,8 +119,8 @@ func TestLastPartClosesTheParent(t *testing.T) {
 	addPart(t, mem, 8, 5, true)
 	mergePull(mem, 901, 6)
 	mergePull(mem, 903, 7)
-	mergePull(mem, 902, 7)                                                                       // a part with several merged pull requests
-	mem.Pulls = append(mem.Pulls, tracker.PullRequest{Number: 904, Head: "ai/8-x", Open: false}) // closed, not merged
+	mergePull(mem, 902, 7)                                                                     // a part with several merged pull requests
+	mem.Pulls = append(mem.Pulls, forge.PullRequest{Number: 904, Head: "ai/8-x", Open: false}) // closed, not merged
 
 	if err := closePart(t, mem, pd, 7); err != nil {
 		t.Fatal(err)
@@ -185,50 +185,50 @@ func TestNestedSplitClosesFromTheBottomUp(t *testing.T) {
 
 func TestPartsDoneLeavesTheParentAlone(t *testing.T) {
 	tests := map[string]struct {
-		setup func(t *testing.T, mem *tracker.Memory)
+		setup func(t *testing.T, mem *forge.Memory)
 		// close is the part whose close is checked.
 		close int64
 	}{
 		"a workflow without a split state": {
-			setup: func(t *testing.T, mem *tracker.Memory) {
+			setup: func(t *testing.T, mem *forge.Memory) {
 				mem.AddIssue(10, true, "workflow/feature@5", "status/done")
 				addPart(t, mem, 11, 10, false)
 			},
 			close: 11,
 		},
 		"a parent marked harness/ignore": {
-			setup: func(t *testing.T, mem *tracker.Memory) {
+			setup: func(t *testing.T, mem *forge.Memory) {
 				mem.AddIssue(10, true, "workflow/feature@6", "status/split", "harness/ignore")
 				addPart(t, mem, 11, 10, false)
 			},
 			close: 11,
 		},
 		"a closed issue without a marker": {
-			setup: func(t *testing.T, mem *tracker.Memory) { mem.AddIssue(11, false) },
+			setup: func(t *testing.T, mem *forge.Memory) { mem.AddIssue(11, false) },
 			close: 11,
 		},
 		"a marker naming a missing parent": {
-			setup: func(t *testing.T, mem *tracker.Memory) {
+			setup: func(t *testing.T, mem *forge.Memory) {
 				mem.AddIssue(11, false)
 				_ = mem.EditIssueBody(context.Background(), 11, fmt.Sprintf(splitFromMarker, 99))
 			},
 			close: 11,
 		},
 		"a parent not in Split": {
-			setup: func(t *testing.T, mem *tracker.Memory) {
+			setup: func(t *testing.T, mem *forge.Memory) {
 				mem.AddIssue(10, true, "workflow/feature@6", "status/refinement")
 				addPart(t, mem, 11, 10, false)
 			},
 			close: 11,
 		},
 		"a part that is open again": {
-			setup: func(t *testing.T, mem *tracker.Memory) {
+			setup: func(t *testing.T, mem *forge.Memory) {
 				addPart(t, mem, 11, 5, true)
 			},
 			close: 11,
 		},
 		"a part reopened before the last one closes": {
-			setup: func(t *testing.T, mem *tracker.Memory) {
+			setup: func(t *testing.T, mem *forge.Memory) {
 				addPart(t, mem, 11, 5, false)
 				addPart(t, mem, 12, 5, false)
 				mem.SetOpen(11, true)
@@ -298,18 +298,18 @@ func TestCheckingAgainPostsNoSecondComment(t *testing.T) {
 }
 
 func TestAnInterruptedCloseIsFinishedWithoutASecondComment(t *testing.T) {
-	tests := map[string]func(t *testing.T, mem *tracker.Memory){
-		"commented only": func(t *testing.T, mem *tracker.Memory) {
+	tests := map[string]func(t *testing.T, mem *forge.Memory){
+		"commented only": func(t *testing.T, mem *forge.Memory) {
 			mem.AddComment(5, "ai-bot", "done\n\n"+fmt.Sprintf(partsDoneMarker, 5))
 		},
-		"commented and moved to Done": func(t *testing.T, mem *tracker.Memory) {
+		"commented and moved to Done": func(t *testing.T, mem *forge.Memory) {
 			mem.AddComment(5, "ai-bot", "done\n\n"+fmt.Sprintf(partsDoneMarker, 5))
 			id, _ := labelID(context.Background(), mem, "status/done")
 			if err := mem.AddIssueLabels(context.Background(), 5, []int64{id}); err != nil {
 				t.Fatal(err)
 			}
 		},
-		"moved to Done only": func(t *testing.T, mem *tracker.Memory) {
+		"moved to Done only": func(t *testing.T, mem *forge.Memory) {
 			id, _ := labelID(context.Background(), mem, "status/done")
 			if err := mem.AddIssueLabels(context.Background(), 5, []int64{id}); err != nil {
 				t.Fatal(err)

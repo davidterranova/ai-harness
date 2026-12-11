@@ -12,7 +12,7 @@ import (
 	"strings"
 	"testing"
 
-	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/tracker"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 )
 
 type timeoutErr struct{}
@@ -90,7 +90,7 @@ func TestListIssuesPaginatesAndDropsPullRequests(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	issues, err := c.ListIssues(context.Background(), tracker.ListFilter{Open: true})
+	issues, err := c.ListIssues(context.Background(), forge.ListFilter{Open: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,8 +110,8 @@ func TestNotFoundMapsToTrackerError(t *testing.T) {
 	defer srv.Close()
 	c, _ := New(srv.URL, "secret", "o/r")
 	_, err := c.GetIssue(context.Background(), 7)
-	if !errors.Is(err, tracker.ErrNotFound) {
-		t.Fatalf("got %v, want tracker.ErrNotFound", err)
+	if !errors.Is(err, forge.ErrNotFound) {
+		t.Fatalf("got %v, want forge.ErrNotFound", err)
 	}
 	var apiErr *APIError
 	if !errors.As(err, &apiErr) || apiErr.Status != http.StatusNotFound {

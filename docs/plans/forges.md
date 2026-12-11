@@ -162,6 +162,7 @@ Workflow templates set the `FORGE_*` names. Repositories onboarded earlier keep 
 Each one is ticked with its evidence by the iteration that meets it.
 
 - [ ] **C1** No package outside `cmd/harness` and `internal/forge/<adapter>` imports an adapter or names a platform. *A test over the module's imports.*
+  - Imports half met in iteration 1: `TestOnlyTheCLIImportsAnAdapter` (`internal/forge/imports_test.go`) fails when a package other than `cmd/harness` imports an adapter, or an adapter imports a domain package; both checked by planting such an import. Platform names left: the onboarding templates (`.gitea/`, `GITEA_*`) and the `GITEA_*` reads in `cmd/harness`, for iteration 3.
 - [ ] **C2** Gitea repositories behave as before: `make check` passes at every iteration, and after the release, a ticket on `ai-harness` and one on `homelab/cqrs` move through a status with their agents running. *CI; live tickets.*
 - [ ] **C3** The conformance suite passes on the memory adapter in CI, and on scratch repositories of our Gitea and of GitHub with `HARNESS_FORGE_IT=1`. *CI; the opt-in runs' output.*
 - [ ] **C4** On GitHub, the harness's own label writes keep at most one label per exclusive scope, and a reader never sees two. *Conformance test; live ticket.*
@@ -177,9 +178,9 @@ Each one is one PR into `main` (D12) that meets the full bar: tests, `make check
 
 | # | What | Files | Depends on | Done when |
 |---|---|---|---|---|
-| 1 | The port's shape | `internal/tracker` → `internal/forge` (and `forge/gitea`), role interfaces, consumers on the roles they use, `forge/forgetest` run on the memory adapter, an imports test | — | Nothing but `cmd/harness` imports `forge/gitea`; boardsync, dispatch, onboard and digest name the roles they use; the conformance suite covers today's contract on memory; `make check` passes. C1 is ticked |
+| 1 | The port's shape | `internal/tracker` → `internal/forge` (and `forge/gitea`), role interfaces, consumers on the roles they use, `forge/forgetest` run on the memory adapter, an imports test | — | Nothing but `cmd/harness` imports `forge/gitea`; boardsync, dispatch, onboard and digest name the roles they use; the conformance suite covers today's contract on memory; `make check` passes. The imports half of C1 is checked by a test |
 | 2 | Platform-neutral types | `forge` (labels by name, `EnsureLabel`, exclusive scopes from the domain, boards keyed by issue number with string ids, no `Issue.ID`), both adapters, `boardsync`, `dispatch`, `digest`, tests | 1 | The domain names no label, board or column by numeric id; `SetLabelExclusive` and `SetLabelDescription` are gone; the conformance suite passes on memory and, with `HARNESS_FORGE_IT=1`, on a scratch Gitea repository |
-| 3 | Platform and factory | `forge.Platform`, `forge.Open`, `FORGE_*` with `GITEA_*` fallback, `cmd/harness` (run URL, commit email, clone), onboarding templates by `CIDir` | 2 | `cmd/harness` builds every client through `forge.Open`; C8's unit test passes |
+| 3 | Platform and factory | `forge.Platform`, `forge.Open`, `FORGE_*` with `GITEA_*` fallback, `cmd/harness` (run URL, commit email, clone), onboarding templates by `CIDir` | 2 | `cmd/harness` builds every client through `forge.Open`; C8's unit test passes; no platform is named outside `cmd/harness` and the adapters, and C1 is ticked |
 | 4 | Boards optional | `Forge.Boards` optional (G7); `boardsync` places no card without boards, and `resolveState` falls back on the history instead of the card; the unreachable `checkTransition` removed; tests on a memory adapter without boards | 2 | C5 passes on the memory adapter without boards, and Gitea repositories keep their boards |
 | 5 | GitHub adapter | `internal/forge/github` (REST), exclusivity as settled in Q1, blocked issues as settled in Q5, no boards, `httptest` tests | 3, 4 | The conformance suite passes on GitHub with `HARNESS_FORGE_IT=1`; C4 is ticked from the suite |
 | 6 | GitHub onboarding | `Admin` on GitHub, `.github/` templates, bot identity (Q3), `docs/onboarding.md` | 5 | C6 from a live run |
@@ -192,7 +193,7 @@ Later, if a board on GitHub is missed: Projects v2 boards in the GitHub adapter 
 | # | What | Branch | Status | PR |
 |---|---|---|---|---|
 | 0 | This plan | `docs/forges-plan` | in review | |
-| 1 | The port's shape | | todo | |
+| 1 | The port's shape | `feat/forges-1-port` | done | #103 |
 | 2 | Platform-neutral types | | todo | |
 | 3 | Platform and factory | | todo | |
 | 4 | Boards optional | | todo | |

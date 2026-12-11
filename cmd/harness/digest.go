@@ -14,7 +14,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/digest"
-	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/tracker/gitea"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge/gitea"
 )
 
 // runDigest posts the weekly digest issue in GITEA_REPO (ai-harness), covering that repository and

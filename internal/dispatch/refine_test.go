@@ -9,9 +9,9 @@ import (
 	"testing"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/nextactions"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/project"
-	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/tracker"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
 )
 
@@ -38,7 +38,7 @@ func refineCatalog(t *testing.T) workflow.Catalog {
 const originalRequest = "Export the board as CSV, please."
 
 // refineSetup is ticket #5 on feature@5, in Refinement, whose body is the author's request.
-func refineSetup(t *testing.T, runner agent.Runner, work *fakeWork) (*tracker.Memory, *Service) {
+func refineSetup(t *testing.T, runner agent.Runner, work *fakeWork) (*forge.Memory, *Service) {
 	t.Helper()
 	mem, svc := setup(t, runner)
 	cfg, err := agent.Load(fsys(map[string]string{
@@ -56,7 +56,7 @@ func refineSetup(t *testing.T, runner agent.Runner, work *fakeWork) (*tracker.Me
 		}}
 	ctx := context.Background()
 	for _, name := range []string{"status/refinement", "status/todo", "status/done", "workflow/feature@5"} {
-		if _, err := mem.CreateLabel(ctx, tracker.Label{Name: name, Exclusive: true}); err != nil {
+		if _, err := mem.CreateLabel(ctx, forge.Label{Name: name, Exclusive: true}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -98,12 +98,12 @@ Boards are read in internal/boardsync.
 
 // body is the description of a ticket without the engine's next-actions block, which every change of
 // state rewrites, and ending in one newline; rawBody keeps the block.
-func body(t *testing.T, mem *tracker.Memory, n int64) string {
+func body(t *testing.T, mem *forge.Memory, n int64) string {
 	t.Helper()
 	return strings.TrimRight(nextactions.Strip(rawBody(t, mem, n)), "\n") + "\n"
 }
 
-func rawBody(t *testing.T, mem *tracker.Memory, n int64) string {
+func rawBody(t *testing.T, mem *forge.Memory, n int64) string {
 	t.Helper()
 	is, err := mem.GetIssue(context.Background(), n)
 	if err != nil {
@@ -454,7 +454,7 @@ func TestRefinerReportIntegration(t *testing.T) {
 	if os.Getenv("HARNESS_CLAUDE_IT") != "1" {
 		t.Skip("set HARNESS_CLAUDE_IT=1 to run against the real claude CLI")
 	}
-	is := tracker.Issue{Number: 1, Title: "`harness version --json`"}
+	is := forge.Issue{Number: 1, Title: "`harness version --json`"}
 	res := runRealRefiner(t, RefineTask("homelab/ai-harness", is, nil, "main", "", versionJSONRequest, nil))
 	if q := needsInputLine.FindStringSubmatch(res.Text); q != nil {
 		t.Fatalf("the refiner asked instead of refining a clear ticket: %s", q[1])
@@ -501,15 +501,15 @@ func TestRefinerUnclearAnswerIntegration(t *testing.T) {
 	if os.Getenv("HARNESS_CLAUDE_IT") != "1" {
 		t.Skip("set HARNESS_CLAUDE_IT=1 to run against the real claude CLI")
 	}
-	question := tracker.Comment{ID: 2, Author: "ai-bot", Body: "❓ **The `refiner` agent needs an answer before it can continue.**\n\n" +
+	question := forge.Comment{ID: 2, Author: "ai-bot", Body: "❓ **The `refiner` agent needs an answer before it can continue.**\n\n" +
 		"1. **Unknown flags and extra arguments.** `harness version` ignores them today.\n" +
 		"   - (a) Reject them with an error: with `--json` the output becomes a contract for scripts.\n" +
 		"   - (b) Keep ignoring them.\n\n   I would pick (a).\n" +
 		"2. **Fields.**\n   - (a) `{\"version\": \"v0.8.1\"}` only.\n   - (b) Also the commit and the build date.\n\n   I would pick (a).\n\n" +
 		questionMarker}
-	answer := tracker.Comment{ID: 3, Author: "dev", Body: "1. Wouldn't rejecting them break scripts that already call `harness version` with extra arguments?\n2. (a)"}
-	is := tracker.Issue{Number: 1, Title: "`harness version --json`"}
-	res := runRealRefiner(t, RefineTask("homelab/ai-harness", is, []tracker.Comment{question, answer}, "main", "", versionJSONRequest, &answer))
+	answer := forge.Comment{ID: 3, Author: "dev", Body: "1. Wouldn't rejecting them break scripts that already call `harness version` with extra arguments?\n2. (a)"}
+	is := forge.Issue{Number: 1, Title: "`harness version --json`"}
+	res := runRealRefiner(t, RefineTask("homelab/ai-harness", is, []forge.Comment{question, answer}, "main", "", versionJSONRequest, &answer))
 
 	if q := needsInputLine.FindStringSubmatch(res.Text); q != nil {
 		t.Logf("asked again, %d turns, $%.2f: %s", res.Turns, res.CostUSD, q[1])
