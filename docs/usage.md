@@ -39,7 +39,7 @@ The implementer first decides whether it can do the ticket without guessing, and
 The reviewer posts one review body, in this order:
 
 1. **Change assessment**: five scores from 1 to 5, each with a one-line justification that cites evidence (`file:line`, the ticket, the engine's check results) or says "unknown": goal and impact (with the goal in one sentence), risk, dependencies (each one, and whether it is in place), critical changes and complexity (1 to 5 hunks; the score is the highest), and overall confidence (starts at 5 and is capped by blocking issues, untested risky hunks, an unclear goal, missing dependencies, unverified complex hunks, or no evidence that checks ran).
-2. **Requirements**: each requirement of the ticket marked met, not met or not verifiable.
+2. **Requirements**: each requirement of the ticket with a coloured badge: green `met`, red `not met` (also for a partly met requirement), yellow `not verifiable`. A not met or not verifiable line keeps the reviewer's reason after the badge. The badge is a shields.io image, so a reader's browser loads it from img.shields.io; if it does not load, the alt text still shows the status.
 3. **A. Changed code**: line-level comments anchored on lines the diff adds, modifies or deletes. Findings that are not about one line (a failed check, a missing test, the PR description) go here too.
 4. **B. Outside the diff**: comments on untouched code, tagged `[affected]` (this change affects it) or `[pre-existing]` (it was already there; a follow-up ticket is suggested, and a security or data-loss one is flagged prominently). Reads "None" when empty.
 

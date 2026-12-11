@@ -64,7 +64,7 @@ Finish with this format:
 <the change assessment: the five dimensions above, each with its score and justification>
 
 **Requirements**
-- <requirement from the ticket>: met / not met (why) / not verifiable (why)
+- <requirement from the ticket>: <badge> (why, for not met and not verifiable only)
 
 **A. Changed code**
 <comments in the format above, or "None">
@@ -74,6 +74,14 @@ Finish with this format:
 
 VERDICT: changes
 ```
+
+In the Requirements section, `<badge>` is one of these three Markdown images, copied exactly (the alt text is the status):
+
+- met: `![met](https://img.shields.io/badge/-met-brightgreen)`
+- not met: `![not met](https://img.shields.io/badge/-not_met-red)`
+- not verifiable: `![not verifiable](https://img.shields.io/badge/-not_verifiable-yellow)`
+
+Each requirement is one line with exactly one badge. A requirement that is only partly met is `not met`; say in the reason what is missing. If the ticket has no requirements to check, write one line saying so, with no badge.
 
 Use `VERDICT: changes` if, and only if, there is at least one `(blocking)` comment in section A or tagged `[affected]` in section B; otherwise use `VERDICT: approve`. A `[pre-existing]` finding never changes the verdict: list it as a follow-up. The verdict line must be the last line. Never approve on behalf of the maintainer: approve only means "no blocking issue found".
 
