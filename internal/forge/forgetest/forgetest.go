@@ -88,7 +88,15 @@ func newIssue(t *testing.T, f Fixture, labels ...string) forge.Issue {
 	t.Helper()
 	is, err := f.Forge.CreateIssue(context.Background(), unique("forgetest issue"), "Created by the forge conformance suite.", labels)
 	must(t, err, "create issue")
+	closeAtEnd(t, f, is.Number)
 	return is
+}
+
+// closeAtEnd closes an issue the suite created once the test ends, whatever its outcome: the
+// scratch repository may be onboarded, and the harness adopts every open issue as a ticket.
+// Errors are ignored: an issue the test closed, or one still blocked, stays as it is.
+func closeAtEnd(t *testing.T, f Fixture, number int64) {
+	t.Cleanup(func() { _ = f.Forge.CloseIssue(context.Background(), number) })
 }
 
 // newLabel ensures a label and returns its name. exclusive says whether its scope is one of Scopes,
@@ -594,8 +602,10 @@ func checkParts(t *testing.T, f Fixture) {
 
 	first, err := f.Forge.CreatePart(ctx, parent.Number, unique("forgetest part"), "Split from #parent.\n\nThe first part.", []string{label})
 	must(t, err, "create a part")
+	closeAtEnd(t, f, first.Number)
 	second, err := f.Forge.CreatePart(ctx, parent.Number, unique("forgetest part"), "The second part.", nil)
 	must(t, err, "create a second part")
+	closeAtEnd(t, f, second.Number)
 	if !first.Open || !first.HasLabel(label) {
 		t.Errorf("created part: got %+v, want it open with %s", first, label)
 	}

@@ -413,6 +413,7 @@ Scope, decisions, contract and iterations: [forges.md](forges.md). In short:
 - The engine enforces what each agent may do (`can:`), whatever the prompt says.
 - One run per issue at a time. Every run has a time limit, and every write the harness makes is a comment someone can see.
 - Secrets reach jobs only as env vars and are never written to comments or artifacts. Note: an agent with `Bash` can read its own environment. That is acceptable for private repos with one user and must be revisited before onboarding a repo that has outside contributors.
+- On GitHub (Inc 9), the runner mounts the Docker socket into every job container, with no switch to stop it: an agent can reach its job's own `FORGE_APP_KEY` through it, as through `/proc`. Each GitHub job runs in a Colima VM of its own platform (`local-k3s` `tasks/github-mac-runner.md`), so it never sees Gitea jobs or their tokens. Accepted on the same terms as the line above, and revisited with it.
 
 ## Risks
 
