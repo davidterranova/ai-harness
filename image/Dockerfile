@@ -6,6 +6,11 @@
 #   go    base plus the Go toolchain, golangci-lint and make, for agents working on Go repositories
 #
 # Build from the repository root: docker build -f image/Dockerfile --target base .
+#
+# Layer order: the tools first (tools, tools-go), this repository's engine and config last, in both
+# targets. A merge then changes only the last few MB of each image, and a runner that pulled an
+# earlier one keeps the rest. With the harness under the tools, every merge rebuilt the Go
+# toolchain's layers too: about 86 MB to pull per merge instead of 4 (arm64, 2026-12-11).
 
 FROM golang:1.27-trixie AS engine
 WORKDIR /src
@@ -25,19 +30,17 @@ RUN apt-get update \
  && cp -L /root/.local/bin/claude /out-claude \
  && curl -fsSL --retry 3 https://raw.githubusercontent.com/golangci/golangci-lint/HEAD/install.sh | sh -s -- -b /out-lint "${GOLANGCI_LINT_VERSION}"
 
-FROM debian:trixie-slim AS base
+# What every agent needs, nothing of this repository.
+FROM debian:trixie-slim AS tools
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates git \
  && rm -rf /var/lib/apt/lists/*
 COPY --from=downloads /out-claude /usr/local/bin/claude
-COPY --from=engine /out/harness /usr/local/bin/harness
-COPY harness /opt/ai-harness/harness
-ENV HARNESS_HOME=/opt/ai-harness/harness \
-    DISABLE_AUTOUPDATER=1 \
+ENV DISABLE_AUTOUPDATER=1 \
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1
-RUN (harness 2>&1 || true) | grep -q usage && claude --version
 
-FROM base AS go
+# tools plus what an agent needs to build and check Go code.
+FROM tools AS tools-go
 RUN apt-get update \
  && apt-get install -y --no-install-recommends make \
  && rm -rf /var/lib/apt/lists/*
@@ -46,4 +49,17 @@ COPY --from=downloads /out-lint/golangci-lint /usr/local/bin/golangci-lint
 ENV PATH=/usr/local/go/bin:/go/bin:$PATH \
     GOPATH=/go \
     GOTOOLCHAIN=local
-RUN go version && golangci-lint --version && make --version
+
+# The two targets: the same engine and config on top of each.
+FROM tools AS base
+COPY --from=engine /out/harness /usr/local/bin/harness
+COPY harness /opt/ai-harness/harness
+ENV HARNESS_HOME=/opt/ai-harness/harness
+RUN (harness 2>&1 || true) | grep -q usage && claude --version
+
+FROM tools-go AS go
+COPY --from=engine /out/harness /usr/local/bin/harness
+COPY harness /opt/ai-harness/harness
+ENV HARNESS_HOME=/opt/ai-harness/harness
+RUN (harness 2>&1 || true) | grep -q usage && claude --version \
+ && go version && golangci-lint --version && make --version
