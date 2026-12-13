@@ -41,7 +41,7 @@ func TestGiteaConformance(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				files := map[string]string{"forgetest/" + name + ".txt": "Written by the forge conformance suite.\n"}
+				files := map[string]string{forgetest.BranchFile(name): forgetest.BranchFileContent}
 				if _, err := c.CommitFiles(ctx, base, name, "test: forge conformance branch "+name, files); err != nil {
 					t.Fatalf("create branch %s: %v", name, err)
 				}

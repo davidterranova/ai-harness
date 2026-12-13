@@ -40,6 +40,8 @@ type Memory struct {
 	parents  map[int64]int64   // part number -> the ticket it was split from
 	// NoBoards makes the forge one without boards, as GitHub is to the harness for now (G7).
 	NoBoards bool
+	// Files holds the repository's files, by branch then path.
+	Files map[string]map[string]string
 	// commented holds when each comment was last written, by issue number and comment index. A
 	// comment a test appended to Comments directly has no time, and CommentsSince never returns it.
 	commented map[int64][]time.Time
@@ -69,7 +71,7 @@ func NewMemory(exclusive []string) *Memory {
 	return &Memory{
 		nextID: 100, exclusive: exclusive, issues: map[int64]*memIssue{}, labels: map[string]Label{},
 		Comments: map[int64][]string{}, Authors: map[int64][]string{}, Bot: "ai-bot", Permissions: map[string]string{},
-		Events: map[int64][]LabelEvent{}, Reviews: map[int64][]Review{},
+		Events: map[int64][]LabelEvent{}, Reviews: map[int64][]Review{}, Files: map[string]map[string]string{},
 		blockers: map[int64][]int64{}, parents: map[int64]int64{}, commented: map[int64][]time.Time{},
 	}
 }
@@ -325,6 +327,26 @@ func (m *Memory) LabelEvents(_ context.Context, number int64) ([]LabelEvent, err
 }
 
 func (m *Memory) DefaultBranch(context.Context) (string, error) { return "main", nil }
+
+// SetFile writes a file on a branch.
+func (m *Memory) SetFile(branch, path, content string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.Files[branch] == nil {
+		m.Files[branch] = map[string]string{}
+	}
+	m.Files[branch][path] = content
+}
+
+func (m *Memory) FileContent(_ context.Context, branch, path string) (string, string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	content, ok := m.Files[branch][path]
+	if !ok {
+		return "", "", fmt.Errorf("%s on %s: %w", path, branch, ErrNotFound)
+	}
+	return content, BlobSHA(content), nil
+}
 
 func (m *Memory) FindPullRequest(_ context.Context, head string) (PullRequest, error) {
 	m.mu.Lock()
