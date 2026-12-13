@@ -38,7 +38,7 @@ Useful flags:
 | `--check <cmd>` (repeatable) | Go: gofmt, `go vet ./...`, `go test ./...` | What must pass before an agent's change is pushed, in order. Set it to what the repository's own CI runs (build tags, test flags). |
 | `--workflows feature,bug` | `feature` | Workflows to enable, each at its latest version; the first is the default. `bug` reproduces bugs with a failing test before fixing them, so it needs a repository with tests. |
 | `--toolchain go\|base\|auto` | `auto` | Image variant for agents; `auto` picks `go` when there is a `go.mod`. |
-| `--image-tag` | the engine's `harness version` | The harness release the repository pins. A release before `v0.10.0` is refused: its engine cannot run the workflows onboarding writes (`FORGE_*` variables, `harness clone`). Until `v0.10.0` is tagged, pass `--image-tag main`. |
+| `--image-tag` | the engine's `harness version` | The harness release the repository pins. A release before `v0.10.0` is refused: its engine cannot run the workflows onboarding writes (`FORGE_*` variables, `harness clone`). |
 | `--maintainers a,b` | the owner (you, for an organisation) | Who may push to and merge into the default branch. |
 | `--allowed-users a,b` | the maintainers | Who may command agents (`HARNESS_ALLOWED_USERS`). |
 
@@ -100,7 +100,7 @@ harness upgrade [--image-tag vX.Y.Z] [--toolchain go|base] [--latest-workflows] 
 
 Run the binary of the target release: the files are rendered from the templates and the workflow catalog of the binary that runs. It uses your `FORGE_TOKEN`, as `harness onboard` does, and changes nothing but one branch, `harness/upgrade-<tag>`, and its pull request. It re-renders `harness.yaml`, `agents.yaml` and the issue template of each enabled workflow from the target release, and **overwrites hand edits in them**: the pull request says so, and you restore what you need before merging.
 
-- `--image-tag` is the target release, by default the engine's own version. It refuses a release before `v0.10.0`, whose engine cannot run the workflows it writes, and one older than the repository's current release. Until `v0.10.0` is tagged, upgrade to `main` or wait for it.
+- `--image-tag` is the target release, by default the engine's own version. It refuses a release before `v0.10.0`, whose engine cannot run the workflows it writes, and one older than the repository's current release.
 - `--toolchain` forces the image variant; by default the one `agents.yaml` uses (from `go.mod` if it cannot be read).
 - `--latest-workflows` raises every workflow in `workflows.enabled` to its latest version, changing only those numbers in `.ai-harness/project.yaml`. Without it, `project.yaml` is not touched.
 - `--dry-run` reports the files that would change and the versions that would be raised, and writes nothing.
