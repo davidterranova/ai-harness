@@ -23,6 +23,7 @@ type Workspace interface {
 	WithMarkers(paths []string) []string
 	Changed(ctx context.Context) ([]string, error)
 	Restore(ctx context.Context, paths []string) error
+	Patch(ctx context.Context, paths []string) (string, error)
 	Discard(ctx context.Context) error
 	Commit(ctx context.Context, message string) (string, error)
 	Push(ctx context.Context, branch string) error
@@ -219,8 +220,13 @@ func (s *Service) RunState(ctx context.Context, number int64) (bool, error) {
 		}
 		s.Log.Error("state run failed", "issue", number, "agent", a.Name, "error", err)
 		s.setAgentLabel(ctx, number, labelFailed)
-		body := fmt.Sprintf("**ai-harness**: the `%s` agent stopped: %s\n\n[Run log](%s). Comment `/ai retry` to run it again.\n\n%s",
-			a.Name, oneLine(err.Error()), s.RunURL, footer(a, r.spent, s.RunURL))
+		next := fmt.Sprintf("[Run log](%s). Comment `/ai retry` to run it again.", s.RunURL)
+		var ciOnly *ciOnlyError
+		if errors.As(err, &ciOnly) {
+			next = ciOnly.details()
+		}
+		body := fmt.Sprintf("**ai-harness**: the `%s` agent stopped: %s\n\n%s\n\n%s",
+			a.Name, oneLine(err.Error()), next, footer(a, r.spent, s.RunURL))
 		return true, s.finishRun(ctx, number, claim.ID, body+"\n\n"+r.tag)
 	}
 	return true, nil
@@ -294,6 +300,7 @@ type stateRun struct {
 	comments []forge.Comment
 	answer   *forge.Comment
 	spent    agent.Result
+	ci       ciChanges // the agent's reverted changes to CI files, handed to a human
 }
 
 func agentRequest(r *stateRun, task string) agent.Request {
@@ -337,7 +344,6 @@ func (r *stateRun) execute(ctx context.Context) error {
 		task += "\n" + feedback
 	}
 	task += mergeTask(base, merge)
-	var notes []string
 	var first, lastFailed string
 	for attempt := 1; ; attempt++ {
 		res, err := s.Runner.Run(ctx, agent.Request{Agent: r.agent, Task: task, Dir: s.Dir})
@@ -351,11 +357,14 @@ func (r *stateRun) execute(ctx context.Context) error {
 		if q := needsInputLine.FindStringSubmatch(res.Text); q != nil {
 			return r.ask(ctx, strings.TrimSpace(q[1]))
 		}
-		changed, err := r.changes(ctx, &notes)
+		changed, err := r.changes(ctx)
 		if err != nil {
 			return err
 		}
 		if len(changed) == 0 && !merge.Merged {
+			if len(r.ci) > 0 {
+				return &ciOnlyError{ci: r.ci}
+			}
 			return errors.New("the agent finished without changing any file and without asking a question")
 		}
 		if left := s.States.Work.WithMarkers(merge.Conflicts); len(left) > 0 {
@@ -383,9 +392,9 @@ func (r *stateRun) execute(ctx context.Context) error {
 				continue
 			}
 			if first != "" && first != res.Text && lastFailed != "" {
-				return r.deliver(ctx, branch, base, first, res.Text, lastFailed, notes)
+				return r.deliver(ctx, branch, base, first, res.Text, lastFailed)
 			}
-			return r.deliver(ctx, branch, base, res.Text, "", "", notes)
+			return r.deliver(ctx, branch, base, res.Text, "", "")
 		}
 		lastFailed = failed
 		if attempt == MaxAttempts {
@@ -446,23 +455,6 @@ func (s *Service) ticketBudget() float64 {
 	return s.Agents.Claude.TicketBudgetUSD
 }
 
-// changes lists the agent's changes after reverting those to protected paths, noting the revert.
-func (r *stateRun) changes(ctx context.Context, notes *[]string) ([]string, error) {
-	work := r.s.States.Work
-	changed, err := work.Changed(ctx)
-	if err != nil {
-		return nil, err
-	}
-	if prot := gitops.Protected(changed); len(prot) > 0 {
-		if err := work.Restore(ctx, prot); err != nil {
-			return nil, err
-		}
-		*notes = append(*notes, fmt.Sprintf("Reverted the agent's changes to %s: agents may not change CI workflows.", quoteAll(prot)))
-		return work.Changed(ctx)
-	}
-	return changed, nil
-}
-
 // errStopped ends a run that a human paused while it worked.
 var errStopped = errors.New("stopped: the ticket was paused")
 
@@ -511,7 +503,7 @@ func (r *stateRun) ask(ctx context.Context, question string) error {
 // deliver commits and pushes the change. report is the report that describes the whole change; fix,
 // when not empty, is the later report written after the check failedCheck failed, and only adds
 // what the check required.
-func (r *stateRun) deliver(ctx context.Context, branch, base, report, fix, failedCheck string, notes []string) error {
+func (r *stateRun) deliver(ctx context.Context, branch, base, report, fix, failedCheck string) error {
 	s, number := r.s, r.is.Number
 	subject, summary, ok := reportParts(report)
 	if !ok { // run never gets here without a report; never make a subject up
@@ -529,15 +521,32 @@ func (r *stateRun) deliver(ctx context.Context, branch, base, report, fix, faile
 	}
 	stat, _ := s.States.Work.Diffstat(ctx)
 
+	handoff := ""
+	if len(r.ci) > 0 {
+		handoff = ciSection(r.ci, fmt.Sprintf("on the branch `%s`, before you merge", branch)) + "\n"
+	}
 	pr, err := s.T.FindPullRequest(ctx, branch)
+	created := false
 	if errors.Is(err, forge.ErrNotFound) {
 		pr, err = s.T.CreatePullRequest(ctx, forge.PullRequest{
 			Head: branch, Base: base, Title: subject,
-			Body: fmt.Sprintf("Closes #%d\n\n%s\n\n---\nOpened by the `%s` agent ([run](%s)). A human reviews and merges.", number, summary, r.agent.Name, s.RunURL),
+			Body: fmt.Sprintf("Closes #%d\n\n%s\n\n%s---\nOpened by the `%s` agent ([run](%s)). A human reviews and merges.", number, summary, handoff, r.agent.Name, s.RunURL),
 		})
+		created = true
 	}
 	if err != nil {
 		return fmt.Errorf("pull request: %w", err)
+	}
+	var notes []string
+	if handoff != "" {
+		at := "the description of " + pr.URL
+		if !created { // the description is the first run's: the handoff goes in a comment
+			if _, err := s.T.Comment(ctx, pr.Number, handoff+"\n"+footer(r.agent, r.spent, s.RunURL)); err != nil {
+				return fmt.Errorf("hand the CI changes over on %s: %w", pr.URL, err)
+			}
+			at = "a comment on " + pr.URL
+		}
+		notes = append(notes, ciNote(r.ci, at))
 	}
 
 	next := r.nextState()

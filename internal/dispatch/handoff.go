@@ -1,0 +1,117 @@
+package dispatch
+
+import (
+	"context"
+	"fmt"
+	"sort"
+	"strings"
+
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/gitops"
+)
+
+// Agents may not push CI workflow files (gitops.ProtectedPrefixes): a pull request from a branch of
+// the repository runs that branch's workflows with the repository's secrets, before anyone reviews
+// it. The engine reverts such changes, but hands them over: it keeps them as a patch and puts it in
+// the pull request, for a human to read and apply.
+
+// ciPatchLimit is the largest patch shown in a pull request or a comment. GitHub refuses a body over
+// 65536 characters, and the rest of the body needs room.
+const ciPatchLimit = 50000
+
+// ciChanges are the agent's reverted changes to CI files, one patch per path. A later attempt of
+// the same run replaces the patch of a path it changed again.
+type ciChanges map[string]string
+
+func (c ciChanges) paths() []string {
+	out := make([]string, 0, len(c))
+	for p := range c {
+		out = append(out, p)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func (c ciChanges) patch() string {
+	var b strings.Builder
+	for _, p := range c.paths() {
+		b.WriteString(c[p])
+	}
+	return b.String()
+}
+
+// changes lists the agent's changes after reverting those to protected paths, which it keeps in
+// r.ci for the handoff.
+func (r *stateRun) changes(ctx context.Context) ([]string, error) {
+	work := r.s.States.Work
+	changed, err := work.Changed(ctx)
+	if err != nil {
+		return nil, err
+	}
+	prot := gitops.Protected(changed)
+	if len(prot) == 0 {
+		return changed, nil
+	}
+	if r.ci == nil {
+		r.ci = ciChanges{}
+	}
+	for _, p := range prot {
+		patch, err := work.Patch(ctx, []string{p})
+		if err != nil {
+			return nil, fmt.Errorf("keep the change to %s: %w", p, err)
+		}
+		r.ci[p] = patch
+	}
+	if err := work.Restore(ctx, prot); err != nil {
+		return nil, err
+	}
+	r.s.Log.Info("reverted the agent's CI changes, kept as a patch", "issue", r.is.Number, "agent", r.agent.Name, "paths", prot)
+	return work.Changed(ctx)
+}
+
+// ciSection is the Markdown that hands the CI changes to a human: the files, why the agent could
+// not push them, the patch and how to apply it. where says where to apply it ("on the branch
+// `ai/4-x`").
+func ciSection(c ciChanges, where string) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "### CI changes for you to apply\n\nThe agent changed CI files, which agents may not push: a branch's workflows run with the repository's secrets before anyone reviews them. These changes are **not** in this diff: %s.\n\n", quoteAll(c.paths()))
+	patch := c.patch()
+	if len(patch) > ciPatchLimit {
+		fmt.Fprintf(&b, "The patch is %d KB, too large to show here. Make these changes yourself %s, or comment `/ai fix` to have the agent split the work.\n", len(patch)/1024, where)
+		return b.String()
+	}
+	fence := codeFence(patch)
+	fmt.Fprintf(&b, "Read it, then apply it yourself %s: save it as `ci.patch`, run `git apply ci.patch`, commit and push.\n\n<details><summary>Patch</summary>\n\n%sdiff\n%s%s\n\n</details>\n", where, fence, patch, fence)
+	return b.String()
+}
+
+// ciNote is the line of the run's report on the ticket that points at the handoff.
+func ciNote(c ciChanges, at string) string {
+	return fmt.Sprintf("The agent changed CI files (%s), which agents may not push. A human must apply them: the patch is in %s.", quoteAll(c.paths()), at)
+}
+
+// codeFence is a Markdown code fence longer than any run of backticks in s, so s cannot close it.
+func codeFence(s string) string {
+	longest, run := 0, 0
+	for _, ch := range s {
+		if ch == '`' {
+			run++
+			longest = max(longest, run)
+			continue
+		}
+		run = 0
+	}
+	return strings.Repeat("`", max(3, longest+1))
+}
+
+// ciOnlyError ends a run whose only changes were to CI files: there is nothing to push, so no pull
+// request to hand them over in, and the run's report carries the patch instead.
+type ciOnlyError struct{ ci ciChanges }
+
+func (e *ciOnlyError) Error() string {
+	return "the agent changed only CI files, which agents may not push, so there is nothing to open a pull request with"
+}
+
+// details is the rest of the report on the ticket.
+func (e *ciOnlyError) details() string {
+	return ciSection(e.ci, "in a pull request of your own") + "\nOnce it is merged, move the ticket on, or comment `/ai retry` if work is left for the agent."
+}

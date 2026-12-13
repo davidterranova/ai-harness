@@ -3,6 +3,7 @@ package dispatch
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -26,6 +27,7 @@ type fakeWork struct {
 	merge    gitops.MergeResult // returned by MergeBase
 	merged   []string           // bases MergeBase was called with
 	markers  []string           // returned by WithMarkers
+	patches  map[string]string  // returned by Patch for a path, instead of a stand-in
 }
 
 func (f *fakeWork) PrepareBranch(_ context.Context, branch, _ string) (bool, error) {
@@ -55,6 +57,19 @@ func (f *fakeWork) Changed(context.Context) ([]string, error) {
 		return nil, nil
 	}
 	return f.changed[i], nil
+}
+
+// Patch is a stand-in patch per path; patches, when set, replaces it.
+func (f *fakeWork) Patch(_ context.Context, p []string) (string, error) {
+	var b strings.Builder
+	for _, path := range p {
+		if patch, ok := f.patches[path]; ok {
+			b.WriteString(patch)
+			continue
+		}
+		fmt.Fprintf(&b, "diff --git a/%s b/%s\n+agent's change\n", path, path)
+	}
+	return b.String(), nil
 }
 func (f *fakeWork) Restore(_ context.Context, p []string) error {
 	f.restored = append(f.restored, p...)
@@ -328,19 +343,122 @@ func TestChecksThatKeepFailingStopTheRun(t *testing.T) {
 	}
 }
 
-func TestProtectedPathsAreRevertedAndReported(t *testing.T) {
+func TestCIChangesAreHandedOverInANewPullRequest(t *testing.T) {
 	ctx := context.Background()
 	runner := &scriptRunner{replies: []agent.Result{{Text: "COMMIT: build: x (#4)\n\ny"}}}
-	work := &fakeWork{changed: [][]string{{".gitea/workflows/ci.yaml", "Makefile"}, {"Makefile"}}}
+	work := &fakeWork{changed: [][]string{{".github/workflows/release.yaml", "Makefile"}, {"Makefile"}}}
 	mem, svc := workSetup(t, runner, work, nil)
 	if _, err := svc.RunState(ctx, 4); err != nil {
 		t.Fatal(err)
 	}
-	if len(work.restored) != 1 || work.restored[0] != ".gitea/workflows/ci.yaml" {
+	if len(work.restored) != 1 || work.restored[0] != ".github/workflows/release.yaml" {
 		t.Fatalf("restored = %v", work.restored)
 	}
-	if c := lastComment(mem, 4); !strings.Contains(c, "agents may not change CI workflows") {
+	pr, err := mem.FindPullRequest(ctx, work.branch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"### CI changes for you to apply", "`.github/workflows/release.yaml`", "diff --git a/.github/workflows/release.yaml", "git apply ci.patch", "on the branch `" + work.branch + "`"} {
+		if !strings.Contains(pr.Body, want) {
+			t.Errorf("pull request body lacks %q:\n%s", want, pr.Body)
+		}
+	}
+	if c := lastComment(mem, 4); !strings.Contains(c, "A human must apply them: the patch is in the description of "+pr.URL) {
 		t.Fatalf("report = %q", c)
+	}
+}
+
+func TestCIChangesOnAnOpenPullRequestGoInAComment(t *testing.T) {
+	ctx := context.Background()
+	runner := &scriptRunner{replies: []agent.Result{{Text: "COMMIT: build: x (#4)\n\ny"}}}
+	work := &fakeWork{resumed: true, changed: [][]string{{".github/workflows/release.yaml", "Makefile"}, {"Makefile"}}}
+	mem, svc := workSetup(t, runner, work, nil)
+	pr, err := mem.CreatePullRequest(ctx, forge.PullRequest{Head: BranchName(4, "issue 4"), Base: "main", Title: "build: x", Body: "first run"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.RunState(ctx, 4); err != nil {
+		t.Fatal(err)
+	}
+	if work.branch != pr.Head {
+		t.Fatalf("the test's pull request is on %s, the agent worked on %s", pr.Head, work.branch)
+	}
+	if c := lastComment(mem, pr.Number); !strings.Contains(c, "### CI changes for you to apply") || !strings.Contains(c, "diff --git a/.github/workflows/release.yaml") {
+		t.Fatalf("pull request comment = %q", c)
+	}
+	if c := lastComment(mem, 4); !strings.Contains(c, "the patch is in a comment on "+pr.URL) {
+		t.Fatalf("report = %q", c)
+	}
+}
+
+func TestOnlyCIChangesEndTheRunWithThePatch(t *testing.T) {
+	ctx := context.Background()
+	runner := &scriptRunner{replies: []agent.Result{{Text: "COMMIT: ci: release (#4)\n\ny"}}}
+	work := &fakeWork{changed: [][]string{{".github/workflows/release.yaml"}, {}}}
+	mem, svc := workSetup(t, runner, work, nil)
+	if _, err := svc.RunState(ctx, 4); err != nil {
+		t.Fatal(err)
+	}
+	if len(work.pushed) != 0 {
+		t.Fatalf("pushed %v with nothing to push", work.pushed)
+	}
+	c := lastComment(mem, 4)
+	for _, want := range []string{"changed only CI files", "diff --git a/.github/workflows/release.yaml", "in a pull request of your own", "/ai retry"} {
+		if !strings.Contains(c, want) {
+			t.Errorf("report lacks %q:\n%s", want, c)
+		}
+	}
+	if is, _ := mem.GetIssue(ctx, 4); !is.HasLabel("ai/failed") {
+		t.Fatalf("labels = %v", is.Labels)
+	}
+}
+
+func TestCIChangeOfALaterAttemptReplacesTheEarlierOne(t *testing.T) {
+	ctx := context.Background()
+	runner := &scriptRunner{replies: []agent.Result{{Text: "COMMIT: build: x (#4)\n\ny"}, {Text: "COMMIT: fix: lint (#4)\n\nz"}}}
+	work := &fakeWork{changed: [][]string{{".github/workflows/release.yaml", "Makefile"}, {"Makefile"}}}
+	first := true
+	checks := func(context.Context, string, string) (string, error) {
+		if first { // the first attempt fails its checks, so the agent tries again
+			first = false
+			work.changed = [][]string{{".github/workflows/release.yaml", "Makefile"}, {"Makefile"}}
+			work.calls = 0
+			work.patches = map[string]string{".github/workflows/release.yaml": "diff --git second attempt\n"}
+			return "lint failed", errors.New("exit status 1")
+		}
+		return "", nil
+	}
+	mem, svc := workSetup(t, runner, work, checks)
+	if _, err := svc.RunState(ctx, 4); err != nil {
+		t.Fatal(err)
+	}
+	pr, err := mem.FindPullRequest(ctx, work.branch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(pr.Body, "diff --git second attempt") || strings.Contains(pr.Body, "+agent's change") {
+		t.Fatalf("pull request body:\n%s", pr.Body)
+	}
+}
+
+func TestCISectionOmitsAPatchTooLargeToShow(t *testing.T) {
+	big := ciChanges{".github/workflows/x.yaml": strings.Repeat("+line\n", ciPatchLimit/6+1)}
+	got := ciSection(big, "on the branch `ai/4-x`")
+	if strings.Contains(got, "+line") || !strings.Contains(got, "too large to show here") {
+		t.Fatalf("ciSection = %q", got[:min(len(got), 400)])
+	}
+}
+
+func TestCodeFenceIsLongerThanAnyBacktickRun(t *testing.T) {
+	tests := []struct{ in, want string }{
+		{"plain", "```"},
+		{"a ``` fence", "````"},
+		{"`````", "``````"},
+	}
+	for _, tt := range tests {
+		if got := codeFence(tt.in); got != tt.want {
+			t.Errorf("codeFence(%q) = %q, want %q", tt.in, got, tt.want)
+		}
 	}
 }
 
