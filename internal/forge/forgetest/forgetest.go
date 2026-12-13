@@ -25,6 +25,12 @@ const (
 	ScopeB = "forgetest-other"
 )
 
+// BranchFileContent is the content of the file Fixture.Branch commits.
+const BranchFileContent = "Written by the forge conformance suite.\n"
+
+// BranchFile is the path of the file Fixture.Branch commits on the branch name.
+func BranchFile(name string) string { return "forgetest/" + name + ".txt" }
+
 // Scopes are the exclusive scopes the suite needs.
 var Scopes = []string{ScopeA, ScopeB}
 
@@ -36,7 +42,8 @@ type Fixture struct {
 	// and it may write to the repository.
 	Login string
 	// Branch creates a branch with a commit that the default branch lacks, so that a pull request
-	// can be opened from it. Nil skips the checks that open a pull request.
+	// can be opened from it: the commit adds BranchFile(name) with BranchFileContent. Nil skips the
+	// checks that open a pull request or read a file.
 	Branch func(t *testing.T, name string)
 	// Admin is the same repository with the operator's administration. Nil skips the checks of
 	// Admin's operations.
@@ -64,6 +71,7 @@ func Run(t *testing.T, setup func(t *testing.T) Fixture) {
 		{"boards", checkBoards},
 		{"pull requests", checkPullRequests},
 		{"delete branch", checkDeleteBranch},
+		{"files", checkFiles},
 		{"access", checkAccess},
 		{"platform", checkPlatform},
 	}
@@ -549,6 +557,31 @@ func checkDeleteBranch(t *testing.T, f Fixture) {
 	}
 	if err := f.Admin.DeleteBranch(ctx, unique("forgetest-no-such-branch")); !errors.Is(err, forge.ErrNotFound) {
 		t.Errorf("delete a branch that never existed: got %v, want ErrNotFound", err)
+	}
+}
+
+// checkFiles reads a file through the bot's Forge: its content, its git blob sha (the engine compares
+// it with the blobs of a patch), and ErrNotFound for a path the branch lacks.
+func checkFiles(t *testing.T, f Fixture) {
+	if f.Branch == nil {
+		t.Skip("the fixture cannot create branches")
+	}
+	ctx := context.Background()
+	branch := unique("forgetest-files")
+	f.Branch(t, branch)
+	content, sha, err := f.Forge.FileContent(ctx, branch, BranchFile(branch))
+	must(t, err, "read the branch's file")
+	if content != BranchFileContent {
+		t.Errorf("content = %q, want %q", content, BranchFileContent)
+	}
+	if want := forge.BlobSHA(BranchFileContent); sha != want {
+		t.Errorf("sha = %q, want the blob sha %q", sha, want)
+	}
+	if _, _, err := f.Forge.FileContent(ctx, branch, unique("forgetest/no-such-file")+".txt"); !errors.Is(err, forge.ErrNotFound) {
+		t.Errorf("read a missing file: got %v, want ErrNotFound", err)
+	}
+	if f.Admin != nil {
+		_ = f.Admin.DeleteBranch(ctx, branch) // tidy a live scratch repository; not part of the check
 	}
 }
 

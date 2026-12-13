@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -122,6 +123,8 @@ func TestProtectedPathsAreRestored(t *testing.T) {
 	}
 }
 
+var fullIndex = regexp.MustCompile(`(?m)^index [0-9a-f]{40}\.\.[0-9a-f]{40}`)
+
 // The patch of the protected paths, applied after Restore, gives back the agent's version of them:
 // the engine hands it to a human, who applies it.
 func TestPatchGivesBackTheRevertedChanges(t *testing.T) {
@@ -165,6 +168,9 @@ func TestPatchGivesBackTheRevertedChanges(t *testing.T) {
 			patch, err := r.Patch(ctx, prot)
 			if err != nil {
 				t.Fatal(err)
+			}
+			if !fullIndex.MatchString(patch) {
+				t.Errorf("the patch names no full blobs (the engine compares them):\n%s", patch)
 			}
 			if err := r.Restore(ctx, prot); err != nil {
 				t.Fatal(err)

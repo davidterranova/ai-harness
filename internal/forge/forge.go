@@ -6,8 +6,11 @@ package forge
 
 import (
 	"context"
+	"crypto/sha1"
+	"encoding/hex"
 	"errors"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -300,6 +303,19 @@ type Boards interface {
 	RemoveFromColumn(ctx context.Context, boardID, columnID string, number int64) error
 }
 
+// Files reads the repository's files through the platform, without a checkout.
+type Files interface {
+	// FileContent returns a file's content and its git blob sha (BlobSHA of the content) on a
+	// branch, or ErrNotFound when the branch has no file at that path.
+	FileContent(ctx context.Context, branch, path string) (content, sha string, err error)
+}
+
+// BlobSHA is the git object name of a file with this content, as `git hash-object` gives it.
+func BlobSHA(content string) string {
+	sum := sha1.Sum([]byte("blob " + strconv.Itoa(len(content)) + "\x00" + content))
+	return hex.EncodeToString(sum[:])
+}
+
 // Forge is one repository on a git platform, seen with the harness account's token. Consumers
 // depend on the roles they use rather than on the whole of it.
 type Forge interface {
@@ -310,6 +326,7 @@ type Forge interface {
 	Access
 	Parts
 	Platform
+	Files
 	// Boards returns the repository's boards, and false when the platform has none the harness
 	// can use.
 	Boards() (Boards, bool)
@@ -337,8 +354,6 @@ type Admin interface {
 	SetVariable(ctx context.Context, name, value string, exists bool) error
 	BranchProtected(ctx context.Context, branch string) (bool, error)
 	ProtectBranch(ctx context.Context, branch string, users []string) error
-	// FileContent returns a file's content on a branch, or ErrNotFound.
-	FileContent(ctx context.Context, branch, path string) (content, sha string, err error)
 	// CommitFiles commits the files on a new branch from base; false when nothing differs.
 	CommitFiles(ctx context.Context, base, branch, message string, files map[string]string) (bool, error)
 	// DeleteBranch deletes a branch by name, or returns ErrNotFound when it does not exist.

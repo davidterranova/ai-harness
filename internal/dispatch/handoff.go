@@ -81,6 +81,7 @@ const (
 func ciSection(c ciChanges, status, where string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "### CI changes for you to apply\n\nThe agent changed CI files, which agents may not push: a branch's workflows run with the repository's secrets before anyone reviews them. %s: %s.\n\n", status, quoteAll(c.paths()))
+	b.WriteString(handoffMarker(c) + "\n\n")
 	patch := c.patch()
 	if len(patch) > ciPatchLimit {
 		fmt.Fprintf(&b, "The patch is %d KB, too large to show here. Make these changes yourself %s, or comment `/ai fix` to have the agent split the work.\n", len(patch)/1024, where)

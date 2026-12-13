@@ -75,10 +75,10 @@ func branch(t *testing.T, c *Client, name string) {
 	}
 	file := map[string]string{
 		"message": "test: forge conformance branch " + name,
-		"content": base64.StdEncoding.EncodeToString([]byte("Written by the forge conformance suite.\n")),
+		"content": base64.StdEncoding.EncodeToString([]byte(forgetest.BranchFileContent)),
 		"branch":  name,
 	}
-	if err := c.do(ctx, http.MethodPut, c.repoPath("/contents/forgetest/%s.txt", name), file, nil); err != nil {
+	if err := c.do(ctx, http.MethodPut, c.repoPath("/contents/%s", forgetest.BranchFile(name)), file, nil); err != nil {
 		t.Fatalf("commit on %s: %v", name, err)
 	}
 }
