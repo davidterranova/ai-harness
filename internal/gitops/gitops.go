@@ -215,7 +215,7 @@ func (r Repo) Patch(ctx context.Context, paths []string) (string, error) {
 			return "", err
 		}
 	}
-	args := append([]string{"diff", "--cached", "--binary", "--no-renames", "--no-color", r.reference(ctx), "--"}, paths...)
+	args := append([]string{"diff", "--cached", "--binary", "--full-index", "--no-renames", "--no-color", r.reference(ctx), "--"}, paths...)
 	return r.git(ctx, args...)
 }
 
