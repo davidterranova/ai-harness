@@ -1,0 +1,8 @@
+# Written by `harness upgrade` (docs/onboarding.md). One file per onboarded repository.
+repository: davidterranova/ai-harness-scratch
+onboarded: 2026-12-11
+image: git.cbx95.kitesize.fr/ai-bot/harness-runner:v0.10.0-go
+workflows:
+  feature: 6
+upgrade_pull_request: https://github.com/davidterranova/ai-harness-scratch/pull/52
+onboarding_pull_request: https://github.com/davidterranova/ai-harness-scratch/pull/42
