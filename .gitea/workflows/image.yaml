@@ -6,8 +6,11 @@
 # write:package) can push to.
 #
 # Each architecture is built natively on a runner of that architecture, since job containers are
-# not privileged and cannot set up QEMU. Each build pushes :sha-<sha>-<arch> and
-# :sha-<sha>-go-<arch>; publish then joins them into the multi-arch tags (#12).
+# not privileged and cannot set up QEMU. Each build pushes :sha-<sha>-r<run>-<arch> and
+# :sha-<sha>-r<run>-go-<arch>; publish then joins them into the multi-arch tags (#12). The run id
+# keeps two runs of one commit apart: merging a release and pushing its tag start two, and when
+# they shared :sha-<sha>-<arch>, the first one's cleanup removed the second one's before it
+# published (v0.10.0, run 3179).
 name: image
 on:
   push:
@@ -23,6 +26,8 @@ env:
   # Jobs on one runner share its Docker daemon: a fixed local tag ("build") let two concurrent
   # builds tag each other's image, and :main got the older commit (the merges of #25 and #26).
   LOCAL: git.cbx95.kitesize.fr/ai-bot/harness-runner:run-${{ github.run_id }}
+  # This run's per-architecture tags start with sha-<sha>-r<RUN>-.
+  RUN: ${{ github.run_id }}
 
 jobs:
   build:
@@ -53,7 +58,7 @@ jobs:
           ARCH: ${{ matrix.arch }}
         run: |
           echo "$TOKEN" | docker login "${IMAGE%%/*}" -u ai-bot --password-stdin
-          sha="sha-$(git rev-parse --short=12 HEAD)"
+          sha="sha-$(git rev-parse --short=12 HEAD)-r$RUN"
           docker tag "$LOCAL" "$IMAGE:$sha-$ARCH"
           docker tag "$LOCAL-go" "$IMAGE:$sha-go-$ARCH"
           docker push --quiet "$IMAGE:$sha-$ARCH"
@@ -83,24 +88,25 @@ jobs:
           TOKEN: ${{ secrets.PACKAGES_TOKEN }}
         run: |
           echo "$TOKEN" | docker login "${IMAGE%%/*}" -u ai-bot --password-stdin
-          sha="sha-$(git rev-parse --short=12 HEAD)"
+          run="sha-$(git rev-parse --short=12 HEAD)-r$RUN"
           for t in $(sh image/tags.sh); do
-            docker buildx imagetools create --tag "$IMAGE:$t" "$IMAGE:$sha-amd64" "$IMAGE:$sha-arm64"
-            docker buildx imagetools create --tag "$IMAGE:$t-go" "$IMAGE:$sha-go-amd64" "$IMAGE:$sha-go-arm64"
+            docker buildx imagetools create --tag "$IMAGE:$t" "$IMAGE:$run-amd64" "$IMAGE:$run-arm64"
+            docker buildx imagetools create --tag "$IMAGE:$t-go" "$IMAGE:$run-go-amd64" "$IMAGE:$run-go-arm64"
             echo "pushed $IMAGE:$t and $IMAGE:$t-go (amd64, arm64)"
           done
-          docker buildx imagetools inspect "$IMAGE:$sha"
+          docker buildx imagetools inspect "$IMAGE:sha-$(git rev-parse --short=12 HEAD)"
       - name: Remove the per-architecture tags
         # The multi-arch tags only need the per-arch manifests by digest: imagetools create pushed
         # them as untagged versions, and Gitea's cleanup keeps an untagged manifest while an index
         # references it. So the :*-amd64 / :*-arm64 tags can go: this run's, and leftovers older
-        # than an hour (a failed run's). A newer one may belong to a run still publishing.
+        # than an hour (a failed run's). A newer one may belong to a run still publishing, even
+        # one of the same commit, so only this run's own tags (-r<RUN>-) go at once.
         env:
           TOKEN: ${{ secrets.PACKAGES_TOKEN }}
           API: ${{ github.api_url }}
         run: |
           owner="${IMAGE#*/}"; owner="${owner%%/*}"; name="${IMAGE##*/}"
-          sha="sha-$(git rev-parse --short=12 HEAD)"
+          run="sha-$(git rev-parse --short=12 HEAD)-r$RUN"
           cutoff=$(date -u -d '1 hour ago' +%s)
           found=$(mktemp); prune=$(mktemp)
           page=1
@@ -113,7 +119,7 @@ jobs:
             page=$((page + 1))
           done
           while read -r v created; do
-            case "$v" in "$sha"-*) echo "$v"; continue ;; esac
+            case "$v" in "$run"-*) echo "$v"; continue ;; esac
             if [ "$(date -u -d "$created" +%s)" -lt "$cutoff" ]; then echo "$v"; fi
           done < "$found" | sort -u > "$prune"
           while read -r v; do
