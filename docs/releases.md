@@ -4,13 +4,18 @@ What each release of ai-harness requires of an onboarded repository, newest firs
 
 A change that needs action in onboarded repositories adds an entry here, under the unreleased heading; the heading is renamed when the release is tagged.
 
-## Unreleased (next after v0.9.0)
+## Unreleased (next after v0.10.0)
+
+- No entry yet.
+
+## v0.10.0
 
 - **`runs-on: agent` for agent runs.** The workflows `harness onboard` writes send agent runs to `runs-on: agent` (the MacBook and the ThinkCentre; a repository outside the Gitea org `homelab` only gets the ThinkCentre, the Mac runner being registered to that org) and board sync to `runs-on: ubuntu-latest` (any cluster runner). A repository on the `v0.9.0` templates has `runs-on: amd64` for agent runs: change it to `agent` to use the Mac too, or keep it.
 - **`FORGE_*` variables (Inc 9).** The workflows `harness onboard` writes set `FORGE_KIND`, `FORGE_URL`, `FORGE_REPO` and `FORGE_TOKEN` instead of `GITEA_URL`, `GITEA_REPO` and `GITEA_TOKEN`. A repository onboarded earlier needs no change: the engine reads each `FORGE_*` variable, then its `GITEA_*` name, and the kind defaults to Gitea. It also strips both token names from what agents and their checks see.
-- **`harness onboard` and `harness upgrade` refuse a release before this one (Inc 9).** The workflows they write need an engine that reads `FORGE_*` and has `harness clone`, which `v0.9.0` has not. Until this release is tagged, they take `--image-tag main`. Repositories already on `v0.9.0` keep their workflows and need no change.
+- **`harness onboard` and `harness upgrade` refuse a release before this one (Inc 9).** The workflows they write need an engine that reads `FORGE_*` and has `harness clone`, which `v0.9.0` has not. Repositories already on `v0.9.0` keep their workflows and need no change.
 - **`harness clone` in the generated workflows (Inc 9).** The workflows `harness onboard` and `harness upgrade` write clone the repository with `harness clone`, which keeps the bot's credentials out of the shell and the checkout, instead of a `git clone` step with the token in a header. No change needed: the earlier step keeps working, and `harness upgrade` brings the new one.
 - **Workflow `feature@6`** (with the architect agent) is available with the image. Raising `workflows.enabled` to it is optional.
+- **CI changes are handed over as a patch.** The engine still never pushes an agent's change under `.gitea/` or `.github/`; it now puts it in the pull request as a patch for you to apply, and says on the ticket when it closes if a merged pull request's CI changes never reached the default branch ([usage](usage.md#review-and-merge)). No change needed.
 
 ## v0.9.0
 
