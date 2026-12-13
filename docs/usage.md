@@ -174,7 +174,7 @@ When the reviewer finds no blocking issue, the ticket waits in In Review. Review
 
 The implementer continues on the same branch and pushes to the same pull request.
 
-**CI changes are yours to apply.** The harness never pushes an agent's change under `.gitea/` or `.github/` (see [Guardrails](#guardrails)). When the ticket needs one, a new release workflow for example, the implementer still writes it; the engine takes it out of the commit and puts it in the pull request, under **CI changes for you to apply**, as a patch with the files it touches. It is in the description of a new pull request, and in a comment on one that was already open; the ✅ report on the ticket points to it. Read it, then apply it on the pull request's branch before you merge: save it as `ci.patch`, run `git apply ci.patch`, commit and push. A later run of the agent starts from your commit.
+**CI changes are yours to apply.** The harness never pushes an agent's change under `.gitea/` or `.github/` (see [Guardrails](#guardrails)). When the ticket needs one, a new release workflow for example, the implementer still writes it; the engine takes it out of the commit and puts it in the pull request, under **CI changes for you to apply**, as a patch with the files it touches. It is in the description of a new pull request, and in a comment on one that was already open; the ✅ report on the ticket points to it. A run that ends without a pull request (a ❓ question, or a failure) keeps the patch in its comment on the ticket instead, so it is never lost. Read it, then apply it on the pull request's branch before you merge: save it as `ci.patch`, run `git apply ci.patch`, commit and push. A later run of the agent starts from your commit.
 
 ### Stop or retry
 
