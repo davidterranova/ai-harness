@@ -122,6 +122,84 @@ func TestProtectedPathsAreRestored(t *testing.T) {
 	}
 }
 
+// The patch of the protected paths, applied after Restore, gives back the agent's version of them:
+// the engine hands it to a human, who applies it.
+func TestPatchGivesBackTheRevertedChanges(t *testing.T) {
+	tests := []struct {
+		name   string
+		change func(t *testing.T, dir string)
+		want   map[string]string // path: content after git apply; "" means deleted
+	}{
+		{
+			name: "changed, new and moved-in files",
+			change: func(t *testing.T, dir string) {
+				if err := os.WriteFile(filepath.Join(dir, ".gitea", "workflows", "ci.yaml"), []byte("on: pull_request\n"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(dir, ".gitea", "workflows", "release.yaml"), []byte("on: push\njobs: {}\n"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				run(t, dir, "git", "mv", "README.md", ".gitea/workflows/moved.yaml")
+			},
+			want: map[string]string{
+				".gitea/workflows/ci.yaml":      "on: pull_request\n",
+				".gitea/workflows/release.yaml": "on: push\njobs: {}\n",
+			},
+		},
+		{
+			name:   "deleted file",
+			change: func(t *testing.T, dir string) { run(t, dir, "git", "rm", "--quiet", ".gitea/workflows/ci.yaml") },
+			want:   map[string]string{".gitea/workflows/ci.yaml": ""},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := context.Background()
+			r := setup(t)
+			if _, err := r.PrepareBranch(ctx, "ai/1-x", "main"); err != nil {
+				t.Fatal(err)
+			}
+			tt.change(t, r.Dir)
+			changed, _ := r.Changed(ctx)
+			prot := Protected(changed)
+			patch, err := r.Patch(ctx, prot)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := r.Restore(ctx, prot); err != nil {
+				t.Fatal(err)
+			}
+			if after, _ := r.Changed(ctx); len(Protected(after)) != 0 {
+				t.Fatalf("after Restore, Changed = %v", after)
+			}
+			file := filepath.Join(t.TempDir(), "ci.patch")
+			if err := os.WriteFile(file, []byte(patch), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			run(t, r.Dir, "git", "apply", file)
+			for path, want := range tt.want {
+				data, err := os.ReadFile(filepath.Join(r.Dir, path))
+				if want == "" {
+					if !os.IsNotExist(err) {
+						t.Errorf("%s still exists after git apply", path)
+					}
+					continue
+				}
+				if string(data) != want {
+					t.Errorf("%s = %q, want %q\npatch:\n%s", path, data, want, patch)
+				}
+			}
+		})
+	}
+}
+
+func TestPatchOfNoPathIsEmpty(t *testing.T) {
+	r := setup(t)
+	if patch, err := r.Patch(context.Background(), nil); err != nil || patch != "" {
+		t.Fatalf("Patch(nil) = %q, %v", patch, err)
+	}
+}
+
 // The implementer may run git rm and git mv, which change the index as well as the files: a
 // protected path deleted or moved in through the index must come back too.
 func TestProtectedPathsChangedThroughTheIndexAreRestored(t *testing.T) {

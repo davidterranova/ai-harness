@@ -188,6 +188,37 @@ func Protected(paths []string) []string {
 	return out
 }
 
+// reference is the commit an agent's changes are measured against: HEAD, or MERGE_HEAD during a
+// merge in progress (see Restore).
+func (r Repo) reference(ctx context.Context) string {
+	if _, err := r.git(ctx, "rev-parse", "-q", "--verify", "MERGE_HEAD"); err == nil {
+		return "MERGE_HEAD"
+	}
+	return "HEAD"
+}
+
+// Patch returns the changes to the given paths, against the commit Restore brings them back to, as
+// a patch `git apply` takes: new, deleted and binary files included, renames as a deletion and an
+// addition. It stages the paths to see new files and deletions alike, so call Restore after it.
+func (r Repo) Patch(ctx context.Context, paths []string) (string, error) {
+	if len(paths) == 0 {
+		return "", nil
+	}
+	for _, p := range paths {
+		if _, err := os.Lstat(filepath.Join(r.Dir, p)); err == nil {
+			if _, err := r.git(ctx, "add", "--all", "--", p); err != nil {
+				return "", err
+			}
+			continue
+		}
+		if _, err := r.git(ctx, "rm", "--quiet", "--cached", "-r", "--ignore-unmatch", "--", p); err != nil {
+			return "", err
+		}
+	}
+	args := append([]string{"diff", "--cached", "--binary", "--no-renames", "--no-color", r.reference(ctx), "--"}, paths...)
+	return r.git(ctx, args...)
+}
+
 // Restore undoes the changes to the given paths, in the index as well as the working tree (the
 // implementer may run git rm and git mv): a path in HEAD goes back to its HEAD content, and any
 // other path is unstaged and deleted.
@@ -195,10 +226,7 @@ func Protected(paths []string) []string {
 // During a merge in progress, the merged-in side is the reference: the base branch's own changes to
 // a protected path are part of the merge, not the agent's.
 func (r Repo) Restore(ctx context.Context, paths []string) error {
-	ref := "HEAD"
-	if _, err := r.git(ctx, "rev-parse", "-q", "--verify", "MERGE_HEAD"); err == nil {
-		ref = "MERGE_HEAD"
-	}
+	ref := r.reference(ctx)
 	for _, p := range paths {
 		if _, err := r.git(ctx, "cat-file", "-e", ref+":"+p); err == nil {
 			if _, err := r.git(ctx, "checkout", "--quiet", ref, "--", p); err != nil {
