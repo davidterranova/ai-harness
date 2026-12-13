@@ -178,6 +178,14 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 		if err := partsDone.AfterClose(ctx, *issue); err != nil {
 			return err
 		}
+		// A ticket closed by a merge may lack the CI changes its pull request handed over.
+		bot, err := client.Login(ctx)
+		if err != nil {
+			return err
+		}
+		if err := (dispatch.HandoffCheck{T: client, Bot: bot, Log: log}).AfterClose(ctx, *issue); err != nil {
+			return err
+		}
 		_, err = fmt.Fprintf(stdout, "#%d skipped=%t changes=[%s]\n", res.Number, res.Skipped, strings.Join(res.Changes, " "))
 		return err
 	case "reconcile":
