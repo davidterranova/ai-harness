@@ -441,9 +441,53 @@ func TestCIChangeOfALaterAttemptReplacesTheEarlierOne(t *testing.T) {
 	}
 }
 
+// ai-harness-scratch#48: the agent wrote a workflow, a check failed, and on its next attempt the
+// agent saw the workflow gone and asked a question. Asking discarded the kept patch with the rest.
+func TestCIChangesSurviveARunThatEndsWithAQuestion(t *testing.T) {
+	ctx := context.Background()
+	runner := &scriptRunner{replies: []agent.Result{{Text: "COMMIT: ci: release (#4)\n\ny"}, {Text: "NEEDS_INPUT: should I write release.yaml again?"}}}
+	work := &fakeWork{changed: [][]string{{".github/workflows/release.yaml", "README.md"}, {"README.md"}}}
+	checks := func(context.Context, string, string) (string, error) {
+		return "make: not found", errors.New("exit status 127")
+	}
+	mem, svc := workSetup(t, runner, work, checks)
+	if _, err := svc.RunState(ctx, 4); err != nil {
+		t.Fatal(err)
+	}
+	if len(runner.tasks) != 2 || !strings.Contains(runner.tasks[1], "`.github/workflows/release.yaml` out of the working tree") || !strings.Contains(runner.tasks[1], "they are not lost") {
+		t.Fatalf("the second attempt is not told about its CI change: %q", runner.tasks)
+	}
+	if strings.Contains(runner.tasks[0], "not lost") {
+		t.Errorf("the first attempt has no CI change to be told about: %s", runner.tasks[0])
+	}
+	c := lastComment(mem, 4)
+	for _, want := range []string{"needs an answer", "### CI changes for you to apply", "The run stopped before it opened a pull request", "diff --git a/.github/workflows/release.yaml"} {
+		if !strings.Contains(c, want) {
+			t.Errorf("question lacks %q:\n%s", want, c)
+		}
+	}
+}
+
+func TestCIChangesSurviveAFailedRun(t *testing.T) {
+	ctx := context.Background()
+	runner := &scriptRunner{replies: []agent.Result{{Text: "COMMIT: ci: release (#4)\n\ny"}, {Text: "COMMIT: ci: release (#4)\n\ny"}}}
+	work := &fakeWork{changed: [][]string{{".github/workflows/release.yaml", "README.md"}, {"README.md"}}}
+	checks := func(context.Context, string, string) (string, error) { return "FAIL", errors.New("exit status 1") }
+	mem, svc := workSetup(t, runner, work, checks)
+	if _, err := svc.RunState(ctx, 4); err != nil {
+		t.Fatal(err)
+	}
+	c := lastComment(mem, 4)
+	for _, want := range []string{"still fails after", "/ai retry", "### CI changes for you to apply", "diff --git a/.github/workflows/release.yaml"} {
+		if !strings.Contains(c, want) {
+			t.Errorf("failure report lacks %q:\n%s", want, c)
+		}
+	}
+}
+
 func TestCISectionOmitsAPatchTooLargeToShow(t *testing.T) {
 	big := ciChanges{".github/workflows/x.yaml": strings.Repeat("+line\n", ciPatchLimit/6+1)}
-	got := ciSection(big, "on the branch `ai/4-x`")
+	got := ciSection(big, ciNotInDiff, "on the branch `ai/4-x`")
 	if strings.Contains(got, "+line") || !strings.Contains(got, "too large to show here") {
 		t.Fatalf("ciSection = %q", got[:min(len(got), 400)])
 	}

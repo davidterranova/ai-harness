@@ -224,6 +224,8 @@ func (s *Service) RunState(ctx context.Context, number int64) (bool, error) {
 		var ciOnly *ciOnlyError
 		if errors.As(err, &ciOnly) {
 			next = ciOnly.details()
+		} else if ci := r.ciStopped(); ci != "" {
+			next += "\n\n" + ci
 		}
 		body := fmt.Sprintf("**ai-harness**: the `%s` agent stopped: %s\n\n%s\n\n%s",
 			a.Name, oneLine(err.Error()), next, footer(a, r.spent, s.RunURL))
@@ -346,7 +348,7 @@ func (r *stateRun) execute(ctx context.Context) error {
 	task += mergeTask(base, merge)
 	var first, lastFailed string
 	for attempt := 1; ; attempt++ {
-		res, err := s.Runner.Run(ctx, agent.Request{Agent: r.agent, Task: task, Dir: s.Dir})
+		res, err := s.Runner.Run(ctx, agent.Request{Agent: r.agent, Task: task + r.ciKept(), Dir: s.Dir})
 		r.add(res)
 		if err != nil {
 			return err
@@ -495,8 +497,12 @@ func (r *stateRun) ask(ctx context.Context, question string) error {
 		return err
 	}
 	s.setAgentLabel(ctx, r.is.Number, labelNeedsInput)
-	body := fmt.Sprintf("❓ **The `%s` agent needs an answer before it can continue.**\n\n%s\n\nReply in a comment; the agent resumes with your answer.\n\n%s\n\n%s\n%s",
-		r.agent.Name, question, footer(r.agent, r.spent, s.RunURL), r.tag, questionMarker)
+	ci := r.ciStopped()
+	if ci != "" {
+		ci += "\n"
+	}
+	body := fmt.Sprintf("❓ **The `%s` agent needs an answer before it can continue.**\n\n%s\n\nReply in a comment; the agent resumes with your answer.\n\n%s%s\n\n%s\n%s",
+		r.agent.Name, question, ci, footer(r.agent, r.spent, s.RunURL), r.tag, questionMarker)
 	return s.finishRun(ctx, r.is.Number, r.claim.ID, body)
 }
 
@@ -523,7 +529,7 @@ func (r *stateRun) deliver(ctx context.Context, branch, base, report, fix, faile
 
 	handoff := ""
 	if len(r.ci) > 0 {
-		handoff = ciSection(r.ci, fmt.Sprintf("on the branch `%s`, before you merge", branch)) + "\n"
+		handoff = ciSection(r.ci, ciNotInDiff, fmt.Sprintf("on the branch `%s`, before you merge", branch)) + "\n"
 	}
 	pr, err := s.T.FindPullRequest(ctx, branch)
 	created := false

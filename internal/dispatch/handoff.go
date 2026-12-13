@@ -68,12 +68,19 @@ func (r *stateRun) changes(ctx context.Context) ([]string, error) {
 	return work.Changed(ctx)
 }
 
+// Where the CI changes of ciSection are, from the reader's point of view.
+const (
+	ciNotInDiff   = "These changes are **not** in this diff"
+	ciRunStopped  = "The run stopped before it opened a pull request, so they are kept here; the agent's next run starts without them"
+	ciNotInBranch = "They are not on the branch"
+)
+
 // ciSection is the Markdown that hands the CI changes to a human: the files, why the agent could
-// not push them, the patch and how to apply it. where says where to apply it ("on the branch
-// `ai/4-x`").
-func ciSection(c ciChanges, where string) string {
+// not push them, the patch and how to apply it. status says where the changes are (ciNotInDiff…);
+// where says where to apply them ("on the branch `ai/4-x`").
+func ciSection(c ciChanges, status, where string) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "### CI changes for you to apply\n\nThe agent changed CI files, which agents may not push: a branch's workflows run with the repository's secrets before anyone reviews them. These changes are **not** in this diff: %s.\n\n", quoteAll(c.paths()))
+	fmt.Fprintf(&b, "### CI changes for you to apply\n\nThe agent changed CI files, which agents may not push: a branch's workflows run with the repository's secrets before anyone reviews them. %s: %s.\n\n", status, quoteAll(c.paths()))
 	patch := c.patch()
 	if len(patch) > ciPatchLimit {
 		fmt.Fprintf(&b, "The patch is %d KB, too large to show here. Make these changes yourself %s, or comment `/ai fix` to have the agent split the work.\n", len(patch)/1024, where)
@@ -82,6 +89,25 @@ func ciSection(c ciChanges, where string) string {
 	fence := codeFence(patch)
 	fmt.Fprintf(&b, "Read it, then apply it yourself %s: save it as `ci.patch`, run `git apply ci.patch`, commit and push.\n\n<details><summary>Patch</summary>\n\n%sdiff\n%s%s\n\n</details>\n", where, fence, patch, fence)
 	return b.String()
+}
+
+// ciStopped is the CI section of the report of a run that ends without a pull request (a question,
+// a failure), so a kept patch is never lost; "" when there is none.
+func (r *stateRun) ciStopped() string {
+	if len(r.ci) == 0 {
+		return ""
+	}
+	return ciSection(r.ci, ciRunStopped, "on the ticket's branch once its pull request is open, or in a pull request of your own")
+}
+
+// ciKept tells the agent, on a later attempt of the run, that its CI changes were taken out of the
+// working tree on purpose; without it, the agent sees its work gone and writes it again or asks
+// (ai-harness-scratch#48). "" before any CI change.
+func (r *stateRun) ciKept() string {
+	if len(r.ci) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("\n\nNote: the engine took your changes to %s out of the working tree, as it does with every CI file, and keeps them for a human to apply: they are not lost. Do not write them again unless they must change; a new version replaces the kept one.", quoteAll(r.ci.paths()))
 }
 
 // ciNote is the line of the run's report on the ticket that points at the handoff.
@@ -113,5 +139,5 @@ func (e *ciOnlyError) Error() string {
 
 // details is the rest of the report on the ticket.
 func (e *ciOnlyError) details() string {
-	return ciSection(e.ci, "in a pull request of your own") + "\nOnce it is merged, move the ticket on, or comment `/ai retry` if work is left for the agent."
+	return ciSection(e.ci, ciNotInBranch, "in a pull request of your own") + "\nOnce it is merged, move the ticket on, or comment `/ai retry` if work is left for the agent."
 }
