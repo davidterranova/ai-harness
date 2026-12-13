@@ -32,7 +32,6 @@ func (r *stateRun) reproduce(ctx context.Context) error {
 		return err
 	}
 	task := ReproduceTask(s.Repo, r.is, r.comments, branch, resumed, r.answer) + mergeTask(base, merge)
-	var notes []string
 	for attempt := 1; ; attempt++ {
 		res, err := s.Runner.Run(ctx, agentRequest(r, task))
 		r.add(res)
@@ -45,7 +44,7 @@ func (r *stateRun) reproduce(ctx context.Context) error {
 		if q := needsInputLine.FindStringSubmatch(res.Text); q != nil {
 			return r.ask(ctx, strings.TrimSpace(q[1]))
 		}
-		changed, err := r.changes(ctx, &notes)
+		changed, err := r.changes(ctx)
 		if err != nil {
 			return err
 		}
@@ -71,7 +70,7 @@ func (r *stateRun) reproduce(ctx context.Context) error {
 		out, runErr := s.States.Checks(ctx, s.Dir, command)
 		switch {
 		case runErr != nil && !didNotRun(runErr): // the test ran and fails: the bug is reproduced
-			return r.deliverReproduction(ctx, branch, res.Text, command, out, notes)
+			return r.deliverReproduction(ctx, branch, res.Text, command, out)
 		case attempt == MaxAttempts && runErr != nil:
 			return fmt.Errorf("the test command `%s` did not run (%v), so it proves nothing", command, runErr)
 		case attempt == MaxAttempts:
@@ -104,7 +103,7 @@ func didNotRun(err error) bool {
 }
 
 // deliverReproduction commits and pushes the failing test, and hands the ticket to a human.
-func (r *stateRun) deliverReproduction(ctx context.Context, branch, report, command, output string, notes []string) error {
+func (r *stateRun) deliverReproduction(ctx context.Context, branch, report, command, output string) error {
 	s, number := r.s, r.is.Number
 	subject := fmt.Sprintf("test: reproduce #%d", number)
 	report = unwrapFence(report)
@@ -128,8 +127,8 @@ func (r *stateRun) deliverReproduction(ctx context.Context, branch, report, comm
 	s.setAgentLabel(ctx, number, "")
 	var b strings.Builder
 	fmt.Fprintf(&b, "🐞 **The `%s` agent reproduced the bug** with a failing test on `%s`.\n\n%s\n\n**Test:** `%s` fails:\n\n```\n%s\n```\n", r.agent.Name, branch, summary, command, tail(output, 1500))
-	for _, n := range notes {
-		fmt.Fprintf(&b, "\n> ⚠️ %s\n", n)
+	if len(r.ci) > 0 { // a reproduction has no pull request to hand CI changes over in
+		fmt.Fprintf(&b, "\n> ⚠️ Reverted the agent's changes to %s: agents may not change CI workflows.\n", quoteAll(r.ci.paths()))
 	}
 	if stat != "" {
 		fmt.Fprintf(&b, "\n<details><summary>Files changed</summary>\n\n```\n%s\n```\n</details>\n", stat)

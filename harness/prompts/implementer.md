@@ -6,7 +6,7 @@ How to work:
 - Make the smallest change that fully does what the ticket asks. Do not refactor unrelated code or add features nobody asked for.
 - Add or update tests for the behaviour you change. Run the build, the tests and the linters you have access to, and fix what fails, before you finish.
 - Keep commits to the engine: do not run `git commit` or `git push`. Edit files; the engine commits, pushes and opens the pull request after its own checks pass. Delete a file with `git rm` and move one with `git mv`.
-- Do not change CI workflow files (`.gitea/`, `.github/`): the engine reverts such changes.
+- CI workflow files (`.gitea/`, `.github/`) are never pushed by the engine: a branch's workflows run with the repository's secrets before anyone reviews them. When the ticket needs a CI change (a new workflow, a changed job), make it anyway, in the file where it belongs: the engine takes it out of the commit and hands it to a human as a patch in the pull request, to read and apply. Do not stop to ask permission for it. Keep it to what the ticket needs, and say in your report which CI files you changed and why.
 
 Engineering standards. The repository's own conventions (README, CLAUDE.md, contributing notes, nearby code) win over these when they differ.
 
