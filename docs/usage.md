@@ -174,6 +174,8 @@ When the reviewer finds no blocking issue, the ticket waits in In Review. Review
 
 The implementer continues on the same branch and pushes to the same pull request.
 
+**CI changes are yours to apply.** The harness never pushes an agent's change under `.gitea/` or `.github/` (see [Guardrails](#guardrails)). When the ticket needs one, a new release workflow for example, the implementer still writes it; the engine takes it out of the commit and puts it in the pull request, under **CI changes for you to apply**, as a patch with the files it touches. It is in the description of a new pull request, and in a comment on one that was already open; the ✅ report on the ticket points to it. Read it, then apply it on the pull request's branch before you merge: save it as `ci.patch`, run `git apply ci.patch`, commit and push. A later run of the agent starts from your commit.
+
 ### Stop or retry
 
 - **Stop one ticket:** comment `/ai stop`. The ticket gets `ai/paused`: no state agent (implementer, reviewer) starts on it, and a run already going stops before it pushes or posts, discarding its work. `/ai ask` still answers. A move command still moves the ticket, and the reply says no agent starts until `/ai resume`.
@@ -249,6 +251,7 @@ A version can be removed once no open ticket is pinned to it: `harness workflows
 ## When something goes wrong
 
 - **`ai/failed` on a ticket:** read the bot's comment (it names the cause) and follow its **Run log** link. The log has a transcript of the run: one line per tool call, message and tool error. Retry with `/ai retry`.
+- **"The agent changed only CI files":** the whole change was under `.gitea/` or `.github/`, so there was nothing to push and no pull request was opened (`ai/failed`). The comment holds the patch: apply it in a pull request of your own, then move the ticket on, or `/ai retry` if work is left for the agent.
 - **"Ticket budget reached":** the agents' estimated cost on this ticket reached its budget ($5 by default). Raise `limits.ticket_budget_usd` in `.ai-harness/project.yaml` (0 means no limit), then `/ai retry`.
 - **"This run never reported":** the job was killed (its 55-minute limit, or a lost runner) before the agent finished. The reconcile, every 15 minutes, marks such runs failed after 70 minutes. `/ai retry`.
 - **"The harness is paused":** the `HARNESS_PAUSED` variable is set on the repository or the organisation.
@@ -261,7 +264,7 @@ A version can be removed once no open ticket is pinned to it: `harness workflows
 
 - Agents **never merge or approve**. The default branch is protected: only maintainers push and merge, and the bot pushes `ai/*` branches.
 - Agents **never get the Gitea token**. The engine does every write; the checkout does not store the token either.
-- The implementer **cannot commit, push or reach the network**. Changes it makes under `.gitea/` or `.github/` are reverted, because a pull request from the same repository runs CI with secrets.
+- The implementer **cannot commit, push or reach the network**. Changes it makes under `.gitea/` or `.github/` are never pushed, because a pull request from the same repository runs that branch's workflows with the repository's secrets, before anyone reviews them. The engine hands them to you as a patch in the pull request instead ([Review and merge](#review-and-merge)); the reproducer's are only reverted. On GitHub, the bot's App has no **Workflows** permission, so GitHub would refuse such a push anyway.
 - The assistant and the reviewer are **read-only**.
 - Agents run **isolated** from local configuration: the repository's own settings only, with no MCP servers and no skills.
 

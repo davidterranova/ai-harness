@@ -424,7 +424,7 @@ Scope, decisions, contract and iterations: [forges.md](forges.md). In short:
 | Upgrading Gitea from 1.27 to 28.4 is a jump in major version | Back up the database and data volume first; read the 28.0 breaking changes; upgrade through the Helm chart with a rollback plan |
 | Event loops caused by the bot PAT | Sender check in `dispatch` + `concurrency` per issue + a cap on review rounds |
 | Prompt injection through issue or PR text | Collaborator-only triggers, tool allowlists, no merge rights |
-| The implementer runs code it wrote (tests, builds) with the Claude token in its environment and network access | No Gitea token in the agent's environment; `.gitea/` changes reverted; a human reviews before merge. Still open: network egress limits for agent jobs, before onboarding repos with outside contributors |
+| The implementer runs code it wrote (tests, builds) with the Claude token in its environment and network access | No Gitea token in the agent's environment; `.gitea/` and `.github/` changes never pushed (handed to a human as a patch in the pull request, 2026-12-13); a human reviews before merge. Still open: network egress limits for agent jobs, before onboarding repos with outside contributors |
 | Claude auth or quota for unattended runs | Settled in Q1; the budget caps of Inc 6 |
 
 ## Open questions
