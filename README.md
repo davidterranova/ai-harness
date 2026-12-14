@@ -46,7 +46,7 @@ You can send a ticket in review back yourself, with `/ai fix <what to change>` o
 
 ## Running it safely (Inc 6)
 
-`/ai stop` pauses a ticket, even mid-run, and `/ai retry` runs its agent again after a failure. Setting the Actions variable `HARNESS_PAUSED=true` on a repository or the organisation stops every agent. Agents stop on a ticket once their estimated cost there reaches its budget ($5 by default). Runs killed with their job are marked failed by the next reconcile, and every run writes a step-by-step transcript to its job log. On Mondays, the `digest` workflow posts an issue here with this repository's tickets, runs, failures and cost. See [docs/usage.md](docs/usage.md#limits).
+`/ai stop` pauses a ticket, even mid-run, and `/ai retry` runs its agent again after a failure. Setting the Actions variable `HARNESS_PAUSED=true` on a repository or the organisation stops every agent. Agents stop on a ticket once their estimated cost there reaches its budget ($5 by default); `/ai retry --budget <usd>` gives that ticket a higher one and runs the agent again (see below). Runs killed with their job are marked failed by the next reconcile, and every run writes a step-by-step transcript to its job log. On Mondays, the `digest` workflow posts an issue here with this repository's tickets, runs, failures and cost. See [docs/usage.md](docs/usage.md#limits).
 
 ## Choosing the model and effort
 
@@ -77,6 +77,22 @@ The flags apply to the next run of that agent only. After it, the usual settings
 5. `--model` and `--effort` on a command.
 
 A stronger model or a higher effort costs more (Fable 5.2 costs twice Opus's price per token), and counts against the ticket's budget. See [docs/usage.md](docs/usage.md#comment-commands).
+
+### Going over a ticket's budget
+
+When agents reach a ticket's budget, the next agent doesn't start and the ticket gets `ai/failed` with a "💸 Ticket budget reached" comment. To let them go on, give the ticket a new cap with `--budget`, on the same commands:
+
+```text
+/ai retry --budget 15
+/ai retry --model xstrong --effort high --budget 25
+```
+
+- The value is the ticket's new total in dollars (`15`, `7.50` or `$15`), not an amount to add. Make it more than what agents have spent on the ticket, which the "budget reached" comment shows.
+- Unlike `--model` and `--effort`, it lasts: it is the ticket's budget from then on, until another `--budget` changes it. Other tickets keep theirs.
+- The engine only accepts a new budget that a person allowed to command agents asked for. A record that doesn't match a real command, in an agent's report for example, is ignored.
+- `/ai ask` doesn't take `--budget`, since answers never stop at the budget.
+
+To raise the budget of every ticket of a repository instead, set `limits.ticket_budget_usd` in its `.ai-harness/project.yaml`. See [docs/usage.md](docs/usage.md#ticket-budget).
 
 ## Bugs and workflow versions (Inc 7)
 
