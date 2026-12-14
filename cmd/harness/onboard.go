@@ -40,11 +40,14 @@ func runOnboard(ctx context.Context, args []string, stdout, stderr io.Writer, ge
 	registryUser := fs.String("registry-user", onboard.DefaultRegistryUser, "GitHub: the Gitea account whose read-only token pulls the runner image")
 	maintainers := fs.String("maintainers", "", "users who may push to and merge into the default branch (default: the owner, or you for an organisation)")
 	allowed := fs.String("allowed-users", "", "users who may command agents (default: the maintainers)")
-	registryDir := fs.String("registry", "projects", "where to write the registry file of the repository")
+	removedFlag := removedFlags(fs, noRegistryOnboard, "registry")
 	dryRun := fs.Bool("dry-run", false, "report what would change without changing anything")
 	var checks listFlag
 	fs.Var(&checks, "check", "a check that must pass before an agent's change is pushed (repeatable; default for Go: gofmt, go vet, go test)")
 	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if err := removedFlag(); err != nil {
 		return err
 	}
 	if fs.NArg() != 1 || !strings.Contains(fs.Arg(0), "/") {
@@ -101,18 +104,6 @@ func runOnboard(ctx context.Context, args []string, stdout, stderr io.Writer, ge
 	printReport(stdout, rep)
 	if err != nil {
 		return err
-	}
-	if !*dryRun {
-		path := filepath.Join(*registryDir, strings.ReplaceAll(info.FullName, "/", "__")+".yaml")
-		if err := os.MkdirAll(*registryDir, 0o755); err != nil {
-			return err
-		}
-		if err := os.WriteFile(path, []byte(rep.Registry), 0o644); err != nil {
-			return err
-		}
-		if _, err := fmt.Fprintf(stdout, "\nRegistry: wrote %s; commit it to ai-harness.\n", path); err != nil {
-			return err
-		}
 	}
 	if rep.Pending() {
 		return errors.New("onboarding is not complete: see the steps marked todo")

@@ -13,18 +13,12 @@ import (
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
 )
 
-// Forge is ai-harness as the bot sees it: the roles the requests need.
+// Forge is ai-harness as the bot sees it: the roles the requests need. Onboarding writes nothing to
+// ai-harness but the replies (Inc 10).
 type Forge interface {
 	forge.Issues
 	forge.Comments
-	forge.PullRequests
-	forge.Files
 	forge.Platform
-}
-
-// Publisher writes a file on a branch of ai-harness, made again from base, as the bot.
-type Publisher interface {
-	Publish(ctx context.Context, base, branch, message, path, content string) error
 }
 
 // Targets are the platforms a repository can be onboarded on, with the operator's credentials for
@@ -52,9 +46,8 @@ type Event struct {
 
 // Service answers the requests of ai-harness.
 type Service struct {
-	T         Forge
-	Publisher Publisher
-	Targets   Targets
+	T       Forge
+	Targets Targets
 	// BotFor names the bot account onboarding sets up on the target.
 	BotFor  func(context.Context, forge.Admin) (string, error)
 	Catalog workflow.Catalog
@@ -170,8 +163,8 @@ func (s *Service) allowed(user string) bool {
 	return false
 }
 
-// execute runs the onboarding of the target: a dry run, then, on apply, the onboarding itself and
-// the registry pull request. The reply holds every report.
+// execute runs the onboarding of the target: a dry run, then, on apply, the onboarding itself. The
+// reply holds every report.
 func (s *Service) execute(ctx context.Context, c *call) (string, error) {
 	var parts []string
 	failed := func(err error) (string, error) {
@@ -206,14 +199,12 @@ func (s *Service) execute(ctx context.Context, c *call) (string, error) {
 	if err != nil {
 		return failed(fmt.Errorf("apply: %w", err))
 	}
-	registry, err := s.registry(ctx, c, applied)
-	if err != nil {
-		return failed(fmt.Errorf("registry: %w", err))
-	}
 	if t := todo(applied); t != "" {
 		parts = append(parts, t)
 	}
-	parts = append(parts, "### Registry\n\n"+registry)
+	if applied.PullURL != "" {
+		parts = append(parts, fmt.Sprintf("Merge %s to switch the harness on in `%s`.", applied.PullURL, applied.Repo.FullName))
+	}
 	return "applied", s.reply(ctx, c, parts...)
 }
 
@@ -244,66 +235,6 @@ func (s *Service) options(ctx context.Context, adm forge.Admin, req Request) (on
 		AppID: s.Targets.AppID(req.Platform),
 	}
 	return opt, operator, nil
-}
-
-// registry opens or updates the pull request that registers the repository in ai-harness, as the
-// bot, and returns what to tell about it. The file is built from the default branch, never from an
-// open registry branch.
-func (s *Service) registry(ctx context.Context, c *call, rep onboard.Report) (string, error) {
-	name := strings.ReplaceAll(rep.Repo.FullName, "/", "__")
-	path, branch := "projects/"+name+".yaml", "onboard/"+name
-	base, err := s.T.DefaultBranch(ctx)
-	if err != nil {
-		return "", fmt.Errorf("default branch of ai-harness: %w", err)
-	}
-	content := rep.Registry
-	existing, _, err := s.T.FileContent(ctx, base, path)
-	exists := err == nil
-	switch {
-	case exists:
-		content = MergeRegistry(existing, rep.Registry)
-	case !errors.Is(err, forge.ErrNotFound):
-		return "", fmt.Errorf("read %s on %s: %w", path, base, err)
-	}
-	if exists && content == existing {
-		return fmt.Sprintf("`%s` on `%s` is up to date: no pull request.", path, base), nil
-	}
-
-	pr, err := s.T.FindPullRequest(ctx, branch)
-	open := err == nil
-	if err != nil && !errors.Is(err, forge.ErrNotFound) {
-		return "", fmt.Errorf("find the pull request of %s: %w", branch, err)
-	}
-	if open {
-		if have, _, err := s.T.FileContent(ctx, branch, path); err == nil && have == content {
-			return fmt.Sprintf("Pull request %s already holds this file.", pr.URL), nil
-		}
-	}
-	title := "chore(projects): onboard " + rep.Repo.FullName
-	if err := s.Publisher.Publish(ctx, base, branch, title, path, content); err != nil {
-		return "", fmt.Errorf("write %s on %s: %w", path, branch, err)
-	}
-	if open {
-		return fmt.Sprintf("Updated the branch `%s` of %s.", branch, pr.URL), nil
-	}
-	pr, err = s.T.CreatePullRequest(ctx, forge.PullRequest{Head: branch, Base: base, Title: title, Body: s.registryBody(c, rep.Repo.FullName, path)})
-	if err != nil {
-		// A run that overlapped this one may have opened it first.
-		if other, ferr := s.T.FindPullRequest(ctx, branch); ferr == nil {
-			return fmt.Sprintf("Pull request %s was opened by another run.", other.URL), nil
-		}
-		return "", fmt.Errorf("open the pull request of %s: %w", branch, err)
-	}
-	return fmt.Sprintf("Opened %s: merge it to register `%s`.", pr.URL, rep.Repo.FullName), nil
-}
-
-func (s *Service) registryBody(c *call, repo, path string) string {
-	var b strings.Builder
-	fmt.Fprintf(&b, "Registers `%s` in ai-harness: `%s`.\n\nOnboarded on request #%d by @%s.", repo, path, c.ev.Issue, c.author)
-	if s.RunURL != "" {
-		fmt.Fprintf(&b, " [Run log](%s).", s.RunURL)
-	}
-	return b.String()
 }
 
 // reply posts one comment on the request: it names the author of the event and links the run's log.

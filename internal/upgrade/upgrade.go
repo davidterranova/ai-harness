@@ -55,11 +55,8 @@ type Report struct {
 	Steps []onboard.Step
 	// PullURL is the upgrade pull request, opened now or already open.
 	PullURL string
-	// Opened is set when this run opened the pull request: the registry file then follows it.
+	// Opened is set when this run opened the pull request.
 	Opened bool
-	// Image and Enabled are what the registry file records once the pull request is merged.
-	Image   string
-	Enabled map[string]int
 }
 
 func (r *Report) add(name, status, format string, args ...any) {
@@ -107,8 +104,6 @@ func Run(ctx context.Context, f forge.Admin, cat workflow.Catalog, opt Options) 
 		return rep, err
 	}
 	ropt := onboard.Options{Bot: opt.Bot, ImageTag: opt.ImageTag, Toolchain: toolchain}
-	rep.Image = onboard.Image + ":" + onboard.ImageTag(ropt)
-	rep.Enabled = proj.Enabled
 
 	files, err := onboard.Render(f, cat, proj, ropt, base)
 	if err != nil {

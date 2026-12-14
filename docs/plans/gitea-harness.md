@@ -30,7 +30,7 @@ The earlier design specs (Draft v2: PRD, workflows, agent definitions, the FT-00
 | D6 | **A human always merges.** Merging is the release gate for now. | The simplest gate that still keeps the human in control. |
 | D12 | **Each increment merges into `main`** (decided 2026-12-08). There is no long-lived feature branch. An increment branches from `main` (or from the previous increment while that one is in review) and its PR targets `main`. | Gitea runs workflows triggered by issues from the default branch only, and every increment is usable on its own, so `ai-harness` uses the harness as soon as each increment merges. |
 | D9 | **Each ticket names its workflow and version in an exclusive `workflow/` label**, for example `workflow/feature@2` or `workflow/bug@1`. When a ticket is opened, it gets one in this order: an issue template's label (`workflow/bug`), or a bare label a human sets, or the repo's default. The harness then **pins the version**: `workflow/bug` becomes `workflow/bug@1`. | The workflow becomes part of the ticket's visible state, just like its status (D2). Pinning lets a ticket finish on the version it started with while new tickets use a newer one. |
-| D10 | **Workflow versions never change once published.** A change is a new file `workflows/<name>/v<N+1>.yaml`. A version stays in the catalog as long as any open ticket in any onboarded repo is pinned to it. | A running ticket never sees its rules change. `harness validate` blocks edits to a published version and blocks removing one that is still in use. |
+| D10 | **Workflow versions never change once published.** A change is a new file `workflows/<name>/v<N+1>.yaml`. ~~A version stays in the catalog as long as any open ticket in any onboarded repo is pinned to it.~~ Amended 2026-12-14 (Inc 10, [N3](no-registry.md)): removing a version is a release note, `harness workflows --base` keeps it while an open ticket in ai-harness uses it, and `harness upgrade` refuses to move a repository to a release that drops a version an open ticket there is pinned to. | A running ticket never sees its rules change. `harness validate` blocks edits to a published version. The catalog ships in the pinned image, so a removal reaches a repository only when it upgrades, and is checked there, where its tickets are. |
 | D11 | **Each repo has its own boards: one repository project per workflow (`board:` in the workflow file).** The harness never creates user- or organisation-level projects, so a board only ever holds its own repo's issues. Versions of a workflow share the board when they keep its columns. A version that changes the columns names a new board. Status labels in a repo are the union of every enabled workflow's statuses. The engine reverts a status that isn't in the ticket's workflow. | Issues, boards, labels and permissions all stay in the repo (D1), so onboarding or offboarding one repo never touches another. Gitea only lets a repository project contain that repo's issues, which enforces the separation. Cross-repo views are read-only: Gitea's own issue dashboard and the digest of Inc 6. |
 
 ## How it works (target after Inc 4)
@@ -59,7 +59,6 @@ harness/
   workflows/<name>/v<N>.yaml  # one file per workflow version, never edited after publication (D10)
   agents/<name>.yaml          # one file per agent
   prompts/<name>.md           # agent system prompts, referenced from agents/*.yaml
-projects/<owner>__<repo>.yaml # registry of onboarded repos (written by `harness onboard`)
 templates/onboarding/         # trigger workflow + .ai-harness/project.yaml templates
 cmd/harness/, internal/       # Go engine
 image/Dockerfile              # runner image: harness + claude CLI + git; arm64 and amd64
@@ -275,7 +274,7 @@ Scope:
 
 Scope:
 - `.ai-harness/project.yaml` schema and its merge with harness defaults.
-- `harness onboard <owner>/<repo> [--workflows feature,bug]`: give `ai-bot` write access, create labels and one repository project per enabled workflow in the target repo, check that the secrets are present, set branch protection, then open a PR in the target repo with the trigger workflow, a starter `project.yaml` and one issue template per enabled workflow. Write `projects/<owner>__<repo>.yaml` in `ai-harness`.
+- `harness onboard <owner>/<repo> [--workflows feature,bug]`: give `ai-bot` write access, create labels and one repository project per enabled workflow in the target repo, check that the secrets are present, set branch protection, then open a PR in the target repo with the trigger workflow, a starter `project.yaml` and one issue template per enabled workflow. Write `projects/<owner>__<repo>.yaml` in `ai-harness` (removed in Inc 10).
 - `docs/onboarding.md`: prerequisites, the command, what to review in the onboarding PR, how to upgrade (image tag) and how to offboard.
 - Re-onboard `ai-harness` itself through the same command, so the project runs on the path every repo uses.
 
@@ -460,6 +459,6 @@ Scope, decisions, contract and iterations: [no-registry.md](no-registry.md). In 
 | 7 | Second workflow and a version bump | 4 | `feat/gitea-harness-inc7-bug-workflow`, `fix/reproduce-test-command` | done | #30, #35 |
 | 8 | Ticket refinement ([plan](refinement.md)) | 7 | `docs/refinement-plan`, then one branch per iteration | in progress | #63 |
 | 9 | Repositories on other git platforms ([plan](forges.md)) | 4 | `docs/forges-plan`, then one branch per iteration | in progress | |
-| 10 | Adopting the harness without the registry ([plan](no-registry.md)) | 5, 6 | `feat/no-registry`, then one branch per iteration | planned | |
+| 10 | Adopting the harness without the registry ([plan](no-registry.md)) | 5, 6 | `feat/no-registry`, then one branch per iteration | in progress | #157 |
 
 Inc 5, 6 and 7 can run in parallel once Inc 4 is merged.

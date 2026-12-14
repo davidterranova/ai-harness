@@ -27,3 +27,9 @@ func removedFlags(fs *flag.FlagSet, why string, names ...string) (check func() e
 
 // noRegistry is why the registry flags went (Inc 10).
 const noRegistry = "ai-harness keeps no registry of the repositories that use it; this command covers FORGE_REPO only"
+
+// noRegistryUpgrade is why `harness upgrade --all` and its --registry went (Inc 10).
+const noRegistryUpgrade = "ai-harness keeps no registry of the repositories that use it; upgrade each repository with harness upgrade <owner>/<repository>"
+
+// noRegistryOnboard is why `harness onboard --registry` went (Inc 10).
+const noRegistryOnboard = "ai-harness keeps no registry of the repositories that use it; onboarding writes nothing outside the target repository"
