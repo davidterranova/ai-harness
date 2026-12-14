@@ -216,7 +216,7 @@ func (s *Service) ownParentBranch(ctx context.Context, number int64, w workflow.
 }
 
 // wholeFeatureTask tells the reviewer that a pull request is the whole of a split ticket.
-const wholeFeatureTask = "\n## The whole feature\n\nThis pull request is the parent pull request of a split ticket: its parts were merged into the branch one by one, and each was reviewed alone. Review the feature as a whole against every functional and non-functional requirement of the ticket and every binding decision (TD-n) of its technical design, and report each one that the change does not meet.\n"
+const wholeFeatureTask = "\n## The whole feature\n\nThis pull request is the parent pull request of a split ticket: its parts were merged into the branch one by one, and each was reviewed alone. Review the feature as a whole against every functional and non-functional requirement of the ticket and every binding decision (TD-n) of its technical design, and report each one that the change does not meet.\n\nOne more rule for this review: a blocking finding that only the pull request description can fix (the description is wrong, incomplete or does not match the change) goes in section A, anchored as `[pull-request] PR description` (the scope tag first, then the anchor, in the one backtick span on the line after the label line). Any other blocking finding keeps its usual anchor.\n"
 
 // finishParent is parts done for a split ticket that has a parent branch: it drops the plan, marks the
 // pull request ready, says how the parts ended and moves the ticket to the state parts_done leads to

@@ -157,10 +157,12 @@ func (r *stateRun) review(ctx context.Context) error {
 		return err
 	}
 	task := ReviewTask(s.Repo, r.is, pr, r.checkReport(ctx)) + s.technicalDesign(ctx, r.is.Body)
+	parent := false
 	if own, ok, err := s.ownParentBranch(ctx, number, r.w); err != nil {
 		return err
 	} else if ok && own == pr.Head {
 		task += wholeFeatureTask
+		parent = true
 	}
 	res, err := s.Runner.Run(ctx, agentRequest(r, task))
 	r.add(res)
@@ -204,6 +206,12 @@ func (r *stateRun) review(ctx context.Context) error {
 		s.setAgentLabel(ctx, number, labelNeedsInput)
 		next = fmt.Sprintf("Changes requested, but this was review round %d of %d: the ticket stays in **%s** for a human. Merge it, fix it by hand, or comment `/ai fix <what to do>` for one more round.", rounds, MaxReviewRounds, r.state.Column)
 	default:
+		if parent {
+			// Findings about the parent pull request itself send the ticket back for a rework of it; code
+			// findings are told apart so that a fix part can hold them (a later part).
+			about, code := splitBlocking(body)
+			s.Log.Info("parent pull request review classified", "issue", number, "about_pull_request", len(about), "code", len(code))
+		}
 		back := r.nextState()
 		if back == nil {
 			s.setAgentLabel(ctx, number, labelNeedsInput)
