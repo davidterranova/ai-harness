@@ -90,7 +90,7 @@ Iterations 1 and 2 are independent. Iteration 3 deletes the last reader, so it c
 | # | What | Branch | Status | PR |
 |---|---|---|---|---|
 | 0 | This plan | `feat/no-registry` | in review | |
-| 1 | Upgrade checks pinned versions | | todo | |
+| 1 | Upgrade checks pinned versions | `feat/no-registry-1-upgrade-pinned` | in progress | |
 | 2 | Digest and workflows cover one repository | | todo | |
 | 3 | Nothing writes the registry; delete `projects/` | | todo | |
 
