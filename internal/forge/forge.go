@@ -274,6 +274,9 @@ type PullRequests interface {
 	// is already ready is left as it is; one that is not open is an error, and one that does not
 	// exist is ErrNotFound.
 	MarkPullRequestReady(ctx context.Context, number int64) error
+	// EditPullRequestBody replaces the description of a pull request, open or not. One that does
+	// not exist is ErrNotFound.
+	EditPullRequestBody(ctx context.Context, number int64, body string) error
 	// ClosePullRequest closes an open pull request without merging it. A pull request that is
 	// already closed is left as it is; one that does not exist is ErrNotFound.
 	ClosePullRequest(ctx context.Context, number int64) error

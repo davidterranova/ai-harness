@@ -77,6 +77,7 @@ func Run(t *testing.T, setup func(t *testing.T) Fixture) {
 		{"line comments", checkLineComments},
 		{"draft pull requests", checkDraftPullRequests},
 		{"close pull request", checkClosePullRequest},
+		{"edit pull request body", checkEditPullRequestBody},
 		{"branches", checkBranches},
 		{"delete branch", checkDeleteBranch},
 		{"files", checkFiles},
@@ -709,6 +710,38 @@ func checkClosePullRequest(t *testing.T, f Fixture) {
 	}
 	if err := f.Forge.ClosePullRequest(ctx, 987654321); !errors.Is(err, forge.ErrNotFound) {
 		t.Errorf("close an unknown pull request: got %v, want ErrNotFound", err)
+	}
+}
+
+// checkEditPullRequestBody replaces the description of a pull request: the new one is read back,
+// a closed pull request can still be edited, and an unknown one is ErrNotFound.
+func checkEditPullRequestBody(t *testing.T, f Fixture) {
+	if f.Branch == nil {
+		t.Skip("the fixture cannot create branches")
+	}
+	ctx := context.Background()
+	base, err := f.Forge.DefaultBranch(ctx)
+	must(t, err, "default branch")
+	head := unique("forgetest-body")
+	f.Branch(t, head)
+	title := unique("forgetest body")
+	pr, err := f.Forge.CreatePullRequest(ctx, forge.PullRequest{Head: head, Base: base, Title: title, Body: "Opened by the forge conformance suite."})
+	must(t, err, "create pull request")
+	closeAtEnd(t, f, pr.Number)
+
+	body := unique("Edited by the forge conformance suite.") + "\n\n## Breaking changes\n\n- one"
+	must(t, f.Forge.EditPullRequestBody(ctx, pr.Number, body), "edit the description")
+	got, err := f.Forge.FindPullRequest(ctx, head)
+	must(t, err, "find the edited pull request")
+	if got.Body != body || got.Title != title || !got.Open {
+		t.Errorf("edited pull request: got body %q, title %q, open %v; want body %q, title %q, open", got.Body, got.Title, got.Open, body, title)
+	}
+
+	must(t, f.Forge.ClosePullRequest(ctx, pr.Number), "close the pull request")
+	must(t, f.Forge.EditPullRequestBody(ctx, pr.Number, body+" (closed)"), "edit the description of a closed pull request")
+
+	if err := f.Forge.EditPullRequestBody(ctx, 987654321, "x"); !errors.Is(err, forge.ErrNotFound) {
+		t.Errorf("edit the description of an unknown pull request: got %v, want ErrNotFound", err)
 	}
 }
 

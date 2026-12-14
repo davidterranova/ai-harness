@@ -617,6 +617,13 @@ func (c *Client) MarkPullRequestReady(ctx context.Context, number int64) error {
 	return nil
 }
 
+func (c *Client) EditPullRequestBody(ctx context.Context, number int64, body string) error {
+	if err := c.do(ctx, http.MethodPatch, c.repoPath("/pulls/%d", number), map[string]string{"body": body}, nil); err != nil {
+		return fmt.Errorf("edit the description of pull request #%d: %w", number, err)
+	}
+	return nil
+}
+
 // --- labels ---------------------------------------------------------------------------------
 
 func (c *Client) listAPILabels(ctx context.Context) ([]apiLabel, error) {
