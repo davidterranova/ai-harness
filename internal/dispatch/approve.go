@@ -146,6 +146,16 @@ func (s *Service) approve(ctx context.Context, number int64, cmd Command) error 
 	if planner.CanDesign {
 		designLink = fmt.Sprintf(designLinkFormat, number)
 	}
+	var parent parentBranch
+	keeps := w.KeepsParentBranch()
+	if keeps {
+		var stop string
+		if parent, stop, err = s.approveParentBranch(ctx, is, w, state, parts); err != nil {
+			return err
+		} else if stop != "" {
+			return s.reply(ctx, number, cmd, stop)
+		}
+	}
 	created, err := s.createParts(ctx, is, w, next, parts, designLink)
 	if err != nil {
 		return err
@@ -158,6 +168,9 @@ func (s *Service) approve(ctx context.Context, number int64, cmd Command) error 
 		fmt.Fprintf(&list, "- #%d %s %s\n", c.Number, c.Title, partBadge(s.States.Catalog, c))
 	}
 	head := fmt.Sprintf("✅ Approved and split into %d tickets, each in **%s**:\n\n%s\n", len(created), next.Column, list.String())
+	if keeps {
+		head += fmt.Sprintf("Parent branch: `%s`, with the draft pull request %s. The parts merge into it.\n\n", parent.Name, parent.PR.URL)
+	}
 	if ignored := ignoredOverride(cmd); ignored != "" {
 		head += strings.TrimSpace(ignored) + "\n\n"
 	}
@@ -184,6 +197,27 @@ func (s *Service) approve(ctx context.Context, number int64, cmd Command) error 
 	s.syncNext(ctx, number)
 	s.Log.Info("ticket split", "issue", number, "parts", len(created))
 	return nil
+}
+
+// approveParentBranch makes the parent branch and the draft pull request of a split, before any part
+// exists. A failure that a person can fix (a refused push, a branch that is not ours) is not an
+// error: stop is the reply that says what failed, and nothing else is created.
+func (s *Service) approveParentBranch(ctx context.Context, is forge.Issue, w workflow.Workflow, state workflow.State, parts []subticket) (parent parentBranch, stop string, err error) {
+	base, err := s.workBase(ctx, is, w)
+	if err != nil {
+		return parentBranch{}, s.parentStop(is.Number, state, err), nil
+	}
+	parent, err = s.prepareParentBranch(ctx, is, base, parts)
+	if err != nil {
+		return parentBranch{}, s.parentStop(is.Number, state, err), nil
+	}
+	return parent, "", nil
+}
+
+// parentStop is the reply of an approval that stopped before it created any part.
+func (s *Service) parentStop(number int64, state workflow.State, cause error) string {
+	s.Log.Error("parent branch not made", "issue", number, "error", cause)
+	return fmt.Sprintf("❌ Not approved: %s.\n\nNothing was created for the parts, and the ticket stays in **%s**. Fix the cause, then comment `/ai approve` again: it goes on where it stopped.", oneLine(cause.Error()), state.Column)
 }
 
 // blockedByParts marks the parent as blocked by each part, so the tracker lists the parts and

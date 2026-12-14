@@ -91,3 +91,42 @@ func TestPublishedDefinitionsOfTheArchitect(t *testing.T) {
 		}
 	}
 }
+
+// TestPublishedFeature7 reads the real harness/ directory: feature@7 is feature@6 except that a split
+// ticket moves from Split to In Review when its parts are done, and the older versions keep their rules.
+func TestPublishedFeature7(t *testing.T) {
+	cat, err := workflow.LoadCatalog(os.DirFS("../../harness/workflows"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	v6, ok6 := cat.Get(workflow.Ref{Name: "feature", Version: 6})
+	v7, ok7 := cat.Get(workflow.Ref{Name: "feature", Version: 7})
+	if !ok6 || !ok7 {
+		t.Fatal("feature@6 and feature@7 must be published")
+	}
+	partsDone := workflow.EventActor(workflow.EventPartsDone)
+	if !v7.Allows("split", "in-review", partsDone) || v7.Allows("split", "done", partsDone) {
+		t.Error("feature@7 moves split → in-review by parts_done, and not split → done")
+	}
+	for _, tr := range v6.Transitions {
+		if tr.From == "split" && tr.To == "done" {
+			continue
+		}
+		for _, by := range tr.By {
+			if !v7.Allows(tr.From, tr.To, by) {
+				t.Errorf("feature@7 drops the feature@6 transition %s → %s by %s", tr.From, tr.To, by)
+			}
+		}
+	}
+	if len(v7.Transitions) != len(v6.Transitions) || len(v7.States) != len(v6.States) {
+		t.Errorf("feature@7 has %d states and %d transitions, feature@6 %d and %d", len(v7.States), len(v7.Transitions), len(v6.States), len(v6.Transitions))
+	}
+	for _, v := range []int{4, 5, 6} {
+		if w, _ := cat.Get(workflow.Ref{Name: "feature", Version: v}); w.KeepsParentBranch() {
+			t.Errorf("feature@%d keeps no parent branch", v)
+		}
+	}
+	if !v7.KeepsParentBranch() {
+		t.Error("feature@7 keeps a parent branch")
+	}
+}

@@ -28,6 +28,9 @@ var ErrUnsupported = errors.New("not supported here")
 // ErrBlocked is returned when closing an issue that still has an open blocking issue.
 var ErrBlocked = errors.New("blocked by an open issue")
 
+// ErrExists is returned when creating a branch whose name is taken.
+var ErrExists = errors.New("already exists")
+
 // Issue is a ticket, known by its repository-local number.
 type Issue struct {
 	Number int64
@@ -248,6 +251,9 @@ type PullRequests interface {
 	// is already ready is left as it is; one that is not open is an error, and one that does not
 	// exist is ErrNotFound.
 	MarkPullRequestReady(ctx context.Context, number int64) error
+	// ClosePullRequest closes an open pull request without merging it. A pull request that is
+	// already closed is left as it is; one that does not exist is ErrNotFound.
+	ClosePullRequest(ctx context.Context, number int64) error
 	// ListReviews returns the submitted reviews of a pull request, oldest first.
 	ListReviews(ctx context.Context, number int64) ([]Review, error)
 	// CreateReview submits a review: ReviewComment or ReviewRequestChanges. Gitea refuses
@@ -318,6 +324,21 @@ type Files interface {
 	FileContent(ctx context.Context, branch, path string) (content, sha string, err error)
 }
 
+// Branches writes to the repository's branches through the platform, without a checkout. Only the
+// engine uses it: agents get no write access (NFR-2).
+type Branches interface {
+	// BranchHead returns the commit a branch points at, or ErrNotFound when there is no such branch.
+	BranchHead(ctx context.Context, branch string) (sha string, err error)
+	// CreateBranch makes a branch from the tip of base, holding one commit that writes the files
+	// (path to content; at least one). All or nothing: no branch is left without the commit. A
+	// branch that exists is ErrExists, and a missing base is ErrNotFound.
+	CreateBranch(ctx context.Context, base, branch, message string, files map[string]string) error
+	// CommitToBranch commits to an existing branch: it writes the files and deletes the paths that
+	// exist. It reports false, and commits nothing, when that changes no file. A missing branch is
+	// ErrNotFound.
+	CommitToBranch(ctx context.Context, branch, message string, write map[string]string, remove []string) (bool, error)
+}
+
 // BlobSHA is the git object name of a file with this content, as `git hash-object` gives it.
 func BlobSHA(content string) string {
 	sum := sha1.Sum([]byte("blob " + strconv.Itoa(len(content)) + "\x00" + content))
@@ -335,6 +356,7 @@ type Forge interface {
 	Parts
 	Platform
 	Files
+	Branches
 	// Boards returns the repository's boards, and false when the platform has none the harness
 	// can use.
 	Boards() (Boards, bool)

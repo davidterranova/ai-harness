@@ -1,0 +1,131 @@
+package gitea
+
+import (
+	"context"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"net/http"
+
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
+)
+
+var _ forge.Branches = (*Client)(nil)
+
+// fileOp is one change of Gitea's "modify multiple files" call.
+type fileOp struct {
+	Operation string `json:"operation"`
+	Path      string `json:"path"`
+	Content   string `json:"content,omitempty"`
+	SHA       string `json:"sha,omitempty"`
+}
+
+// writeOps returns the operations that make the files what they are on the branch: a create or an
+// update for each file that differs, none for a file that is already as wanted.
+func (c *Client) writeOps(ctx context.Context, branch string, files map[string]string) ([]fileOp, error) {
+	var ops []fileOp
+	for _, path := range sortedKeys(files) {
+		current, sha, err := c.FileContent(ctx, branch, path)
+		encoded := base64.StdEncoding.EncodeToString([]byte(files[path]))
+		switch {
+		case errors.Is(err, forge.ErrNotFound):
+			ops = append(ops, fileOp{Operation: "create", Path: path, Content: encoded})
+		case err != nil:
+			return nil, err
+		case current != files[path]:
+			ops = append(ops, fileOp{Operation: "update", Path: path, SHA: sha, Content: encoded})
+		}
+	}
+	return ops, nil
+}
+
+// removeOps returns a delete for each of the paths that exist on the branch.
+func (c *Client) removeOps(ctx context.Context, branch string, paths []string) ([]fileOp, error) {
+	var ops []fileOp
+	for _, path := range paths {
+		_, sha, err := c.FileContent(ctx, branch, path)
+		switch {
+		case errors.Is(err, forge.ErrNotFound):
+		case err != nil:
+			return nil, err
+		default:
+			ops = append(ops, fileOp{Operation: "delete", Path: path, SHA: sha})
+		}
+	}
+	return ops, nil
+}
+
+// BranchHead returns the commit a branch points at, or forge.ErrNotFound.
+func (c *Client) BranchHead(ctx context.Context, branch string) (string, error) {
+	var b struct {
+		Commit struct {
+			ID string `json:"id"`
+		} `json:"commit"`
+	}
+	if err := c.do(ctx, http.MethodGet, c.repoPath("/branches/%s", escapePath(branch)), nil, &b); err != nil {
+		return "", fmt.Errorf("read branch %s: %w", branch, err)
+	}
+	return b.Commit.ID, nil
+}
+
+// CreateBranch makes a branch from base with one commit, in a single call: Gitea creates the branch
+// as part of the commit, so a failure leaves no branch behind.
+func (c *Client) CreateBranch(ctx context.Context, base, branch, message string, files map[string]string) error {
+	if _, err := c.BranchHead(ctx, branch); err == nil {
+		return fmt.Errorf("branch %s: %w", branch, forge.ErrExists)
+	} else if !errors.Is(err, forge.ErrNotFound) {
+		return err
+	}
+	ops, err := c.writeOps(ctx, base, files)
+	if err != nil {
+		return err
+	}
+	if len(ops) == 0 {
+		return fmt.Errorf("create branch %s: the files are already on %s", branch, base)
+	}
+	body := map[string]any{"branch": base, "new_branch": branch, "message": message, "files": ops}
+	if err := c.do(ctx, http.MethodPost, c.repoPath("/contents"), body, nil); err != nil {
+		return fmt.Errorf("create branch %s: %w", branch, err)
+	}
+	return nil
+}
+
+// CommitToBranch writes and deletes files in one commit on an existing branch; false when nothing
+// differs.
+func (c *Client) CommitToBranch(ctx context.Context, branch, message string, write map[string]string, remove []string) (bool, error) {
+	if _, err := c.BranchHead(ctx, branch); err != nil {
+		return false, err
+	}
+	ops, err := c.writeOps(ctx, branch, write)
+	if err != nil {
+		return false, err
+	}
+	deletes, err := c.removeOps(ctx, branch, remove)
+	if err != nil {
+		return false, err
+	}
+	ops = append(ops, deletes...)
+	if len(ops) == 0 {
+		return false, nil
+	}
+	body := map[string]any{"branch": branch, "message": message, "files": ops}
+	if err := c.do(ctx, http.MethodPost, c.repoPath("/contents"), body, nil); err != nil {
+		return false, fmt.Errorf("commit to %s: %w", branch, err)
+	}
+	return true, nil
+}
+
+// ClosePullRequest closes an open pull request without merging it.
+func (c *Client) ClosePullRequest(ctx context.Context, number int64) error {
+	var cur apiPull
+	if err := c.do(ctx, http.MethodGet, c.repoPath("/pulls/%d", number), nil, &cur); err != nil {
+		return fmt.Errorf("read pull request #%d: %w", number, err)
+	}
+	if cur.State != "open" {
+		return nil
+	}
+	if err := c.do(ctx, http.MethodPatch, c.repoPath("/pulls/%d", number), map[string]string{"state": "closed"}, nil); err != nil {
+		return fmt.Errorf("close pull request #%d: %w", number, err)
+	}
+	return nil
+}

@@ -99,7 +99,7 @@ func (p PartsDone) splitTicket(is forge.Issue) (workflow.Workflow, workflow.Stat
 	if !ok || w.SplitState == "" || (st.ID != w.SplitState && st.ID != w.ClosedState) {
 		return workflow.Workflow{}, workflow.State{}, false
 	}
-	if st.ID == w.SplitState && !w.Allows(st.ID, w.ClosedState, workflow.EventActor(workflow.EventPartsDone)) {
+	if _, ok := w.PartsDoneState(); st.ID == w.SplitState && !ok {
 		return workflow.Workflow{}, workflow.State{}, false
 	}
 	return w, st, true
@@ -133,6 +133,12 @@ func (p PartsDone) check(ctx context.Context, is forge.Issue) error {
 
 func (p PartsDone) finish(ctx context.Context, is forge.Issue, w workflow.Workflow, st workflow.State, parts []forge.Issue) error {
 	n := is.Number
+	if w.KeepsParentBranch() && st.ID == w.SplitState {
+		if handled, err := p.finishParent(ctx, is, w, parts); err != nil || handled {
+			return err
+		}
+		// Nothing was merged into the parent branch: there is nothing to review, so the ticket closes.
+	}
 	open, err := p.openBlockers(ctx, n)
 	if err != nil {
 		return err
@@ -141,7 +147,8 @@ func (p PartsDone) finish(ctx context.Context, is forge.Issue, w workflow.Workfl
 		p.log().Warn("split ticket not closed: open issues block it", "issue", n, "blockers", open)
 		return p.say(ctx, n, partsBlockedMarker, func() (string, error) { return blockedComment(n, open), nil })
 	}
-	if err := p.say(ctx, n, partsDoneMarker, func() (string, error) { return p.report(ctx, parts) }); err != nil {
+	lead := "every part of this ticket is done, so it is closed."
+	if err := p.say(ctx, n, partsDoneMarker, func() (string, error) { return p.report(ctx, lead, parts) }); err != nil {
 		return err
 	}
 	if st.ID != w.ClosedState {
@@ -238,20 +245,14 @@ func blockedComment(number int64, open []int64) string {
 }
 
 // report is the comment that says how each part ended: its merged pull requests, the parts it was
-// split into, or that it was closed without a merged pull request.
-func (p PartsDone) report(ctx context.Context, parts []forge.Issue) (string, error) {
-	merged, err := p.T.ListMergedPullRequests(ctx)
+// split into, or that it was closed without a merged pull request. lead is its first paragraph.
+func (p PartsDone) report(ctx context.Context, lead string, parts []forge.Issue) (string, error) {
+	pulls, err := p.mergedPulls(ctx)
 	if err != nil {
-		return "", fmt.Errorf("list merged pull requests: %w", err)
-	}
-	pulls := map[int64][]int64{}
-	for _, pr := range merged {
-		if n, ok := LinkedIssue(pr); ok {
-			pulls[n] = append(pulls[n], pr.Number)
-		}
+		return "", err
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "**ai-harness**: every part of this ticket is done, so it is closed.\n\n")
+	fmt.Fprintf(&b, "**ai-harness**: %s\n\n", lead)
 	for _, part := range parts {
 		children, err := p.T.ListParts(ctx, part.Number)
 		if err != nil {
@@ -260,6 +261,21 @@ func (p PartsDone) report(ctx context.Context, parts []forge.Issue) (string, err
 		fmt.Fprintf(&b, "- #%d %s: %s\n", part.Number, part.Title, outcome(children, pulls[part.Number]))
 	}
 	return strings.TrimRight(b.String(), "\n"), nil
+}
+
+// mergedPulls returns the numbers of the merged pull requests of each ticket, by ticket number.
+func (p PartsDone) mergedPulls(ctx context.Context) (map[int64][]int64, error) {
+	merged, err := p.T.ListMergedPullRequests(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list merged pull requests: %w", err)
+	}
+	pulls := map[int64][]int64{}
+	for _, pr := range merged {
+		if n, ok := LinkedIssue(pr); ok {
+			pulls[n] = append(pulls[n], pr.Number)
+		}
+	}
+	return pulls, nil
 }
 
 // outcome says how a closed part ended.

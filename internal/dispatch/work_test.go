@@ -19,6 +19,7 @@ type fakeWork struct {
 	changed  [][]string // returned by successive Changed calls; the last one repeats
 	calls    int
 	branch   string
+	base     string // the base PrepareBranch was called with
 	resumed  bool
 	commits  []string
 	pushed   []string
@@ -30,8 +31,8 @@ type fakeWork struct {
 	patches  map[string]string  // returned by Patch for a path, instead of a stand-in
 }
 
-func (f *fakeWork) PrepareBranch(_ context.Context, branch, _ string) (bool, error) {
-	f.branch = branch
+func (f *fakeWork) PrepareBranch(_ context.Context, branch, base string) (bool, error) {
+	f.branch, f.base = branch, base
 	return f.resumed, nil
 }
 

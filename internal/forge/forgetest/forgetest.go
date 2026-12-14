@@ -71,6 +71,8 @@ func Run(t *testing.T, setup func(t *testing.T) Fixture) {
 		{"boards", checkBoards},
 		{"pull requests", checkPullRequests},
 		{"draft pull requests", checkDraftPullRequests},
+		{"close pull request", checkClosePullRequest},
+		{"branches", checkBranches},
 		{"delete branch", checkDeleteBranch},
 		{"files", checkFiles},
 		{"access", checkAccess},
@@ -594,6 +596,102 @@ func checkDraftPullRequests(t *testing.T, f Fixture) {
 	// Unknown number: well above any the repository has.
 	if err := f.Forge.MarkPullRequestReady(ctx, 987654321); !errors.Is(err, forge.ErrNotFound) {
 		t.Errorf("mark an unknown pull request ready: got %v, want ErrNotFound", err)
+	}
+}
+
+// checkClosePullRequest closes a pull request without merging it: it is no longer open, closing it
+// again is no error, and an unknown one is ErrNotFound.
+func checkClosePullRequest(t *testing.T, f Fixture) {
+	if f.Branch == nil {
+		t.Skip("the fixture cannot create branches")
+	}
+	ctx := context.Background()
+	base, err := f.Forge.DefaultBranch(ctx)
+	must(t, err, "default branch")
+	head := unique("forgetest-close")
+	f.Branch(t, head)
+	pr, err := f.Forge.CreatePullRequest(ctx, forge.PullRequest{Head: head, Base: base, Title: unique("forgetest close"), Body: "Opened by the forge conformance suite."})
+	must(t, err, "create pull request")
+	closeAtEnd(t, f, pr.Number)
+
+	must(t, f.Forge.ClosePullRequest(ctx, pr.Number), "close the pull request")
+	if _, err := f.Forge.FindPullRequest(ctx, head); !errors.Is(err, forge.ErrNotFound) {
+		t.Errorf("find a closed pull request: got %v, want ErrNotFound", err)
+	}
+	must(t, f.Forge.ClosePullRequest(ctx, pr.Number), "close a closed pull request")
+	merged, err := f.Forge.ListMergedPullRequests(ctx)
+	must(t, err, "list merged pull requests")
+	if slices.ContainsFunc(merged, func(m forge.PullRequest) bool { return m.Number == pr.Number }) {
+		t.Errorf("pull request #%d closed unmerged is listed as merged", pr.Number)
+	}
+	if err := f.Forge.ClosePullRequest(ctx, 987654321); !errors.Is(err, forge.ErrNotFound) {
+		t.Errorf("close an unknown pull request: got %v, want ErrNotFound", err)
+	}
+}
+
+// checkBranches covers writing to branches through the port: reading a head, creating a branch with
+// one commit, committing to it (a write and a delete in one commit, none when nothing differs), and
+// what a missing or an existing branch answers.
+func checkBranches(t *testing.T, f Fixture) {
+	ctx := context.Background()
+	base, err := f.Forge.DefaultBranch(ctx)
+	must(t, err, "default branch")
+	branch := unique("forgetest-branches")
+	first, second := BranchFile(branch), BranchFile(branch+"-second")
+
+	if _, err := f.Forge.BranchHead(ctx, branch); !errors.Is(err, forge.ErrNotFound) {
+		t.Errorf("head of a missing branch: got %v, want ErrNotFound", err)
+	}
+	if _, err := f.Forge.CommitToBranch(ctx, branch, "test: nothing", map[string]string{first: "x"}, nil); !errors.Is(err, forge.ErrNotFound) {
+		t.Errorf("commit to a missing branch: got %v, want ErrNotFound", err)
+	}
+	if err := f.Forge.CreateBranch(ctx, unique("forgetest-no-such-base"), branch, "test: nothing", map[string]string{first: "x"}); !errors.Is(err, forge.ErrNotFound) {
+		t.Errorf("create a branch from a missing base: got %v, want ErrNotFound", err)
+	}
+	if _, err := f.Forge.BranchHead(ctx, branch); !errors.Is(err, forge.ErrNotFound) {
+		t.Fatalf("the failed creation left a branch: got %v", err)
+	}
+
+	must(t, f.Forge.CreateBranch(ctx, base, branch, "test: forge conformance branch "+branch, map[string]string{first: BranchFileContent}), "create branch")
+	if f.Admin != nil {
+		t.Cleanup(func() { _ = f.Admin.DeleteBranch(ctx, branch) }) // tidy a live scratch repository
+	}
+	head1, err := f.Forge.BranchHead(ctx, branch)
+	must(t, err, "head of the new branch")
+	if head1 == "" {
+		t.Error("the new branch has an empty head")
+	}
+	if content, _, err := f.Forge.FileContent(ctx, branch, first); err != nil || content != BranchFileContent {
+		t.Errorf("file of the new branch: got %q, %v", content, err)
+	}
+	if _, _, err := f.Forge.FileContent(ctx, base, first); !errors.Is(err, forge.ErrNotFound) {
+		t.Errorf("the default branch got the file: %v", err)
+	}
+	if err := f.Forge.CreateBranch(ctx, base, branch, "test: again", map[string]string{second: "y"}); !errors.Is(err, forge.ErrExists) {
+		t.Errorf("create a branch that exists: got %v, want ErrExists", err)
+	}
+
+	changed, err := f.Forge.CommitToBranch(ctx, branch, "test: write one file, delete the other", map[string]string{second: "second\n"}, []string{first})
+	must(t, err, "commit to the branch")
+	if !changed {
+		t.Error("commit to the branch: got no change, want one")
+	}
+	if _, _, err := f.Forge.FileContent(ctx, branch, first); !errors.Is(err, forge.ErrNotFound) {
+		t.Errorf("the deleted file: got %v, want ErrNotFound", err)
+	}
+	if content, _, err := f.Forge.FileContent(ctx, branch, second); err != nil || content != "second\n" {
+		t.Errorf("the written file: got %q, %v", content, err)
+	}
+	head2, err := f.Forge.BranchHead(ctx, branch)
+	must(t, err, "head after the commit")
+	if head2 == head1 {
+		t.Error("the head did not move")
+	}
+
+	changed, err = f.Forge.CommitToBranch(ctx, branch, "test: nothing to do", map[string]string{second: "second\n"}, []string{first})
+	must(t, err, "commit with nothing to change")
+	if head3, _ := f.Forge.BranchHead(ctx, branch); changed || head3 != head2 {
+		t.Errorf("commit with nothing to change: changed %v, head %q, want no change at %q", changed, head3, head2)
 	}
 }
 

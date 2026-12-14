@@ -3,6 +3,7 @@ package forge
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"sync"
@@ -40,8 +41,13 @@ type Memory struct {
 	parents  map[int64]int64   // part number -> the ticket it was split from
 	// NoBoards makes the forge one without boards, as GitHub is to the harness for now (G7).
 	NoBoards bool
-	// Files holds the repository's files, by branch then path.
+	// Files holds the repository's files, by branch then path. A branch exists when it has an entry
+	// here, and the default branch always does.
 	Files map[string]map[string]string
+	// Commits holds the message of each commit that CreateBranch and CommitToBranch made, by branch.
+	Commits map[string][]string
+	// BranchErr, when set, is returned by CreateBranch and CommitToBranch (a refused push).
+	BranchErr error
 	// commented holds when each comment was last written, by issue number and comment index. A
 	// comment a test appended to Comments directly has no time, and CommentsSince never returns it.
 	commented map[int64][]time.Time
@@ -72,6 +78,7 @@ func NewMemory(exclusive []string) *Memory {
 		nextID: 100, exclusive: exclusive, issues: map[int64]*memIssue{}, labels: map[string]Label{},
 		Comments: map[int64][]string{}, Authors: map[int64][]string{}, Bot: "ai-bot", Permissions: map[string]string{},
 		Events: map[int64][]LabelEvent{}, Reviews: map[int64][]Review{}, Files: map[string]map[string]string{},
+		Commits:  map[string][]string{},
 		blockers: map[int64][]int64{}, parents: map[int64]int64{}, commented: map[int64][]time.Time{},
 	}
 }
@@ -352,6 +359,100 @@ func (m *Memory) FileContent(_ context.Context, branch, path string) (string, st
 		return "", "", fmt.Errorf("%s on %s: %w", path, branch, ErrNotFound)
 	}
 	return content, BlobSHA(content), nil
+}
+
+// memoryTrunk is the default branch of the in-memory forge.
+const memoryTrunk = "main"
+
+// hasBranch reports whether a branch exists. The caller holds m.mu.
+func (m *Memory) hasBranch(branch string) bool {
+	return branch == memoryTrunk || m.Files[branch] != nil
+}
+
+// RemoveBranch deletes a branch, as a person would on the platform.
+func (m *Memory) RemoveBranch(branch string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.Files, branch)
+	delete(m.Commits, branch)
+}
+
+func (m *Memory) BranchHead(_ context.Context, branch string) (string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !m.hasBranch(branch) {
+		return "", fmt.Errorf("branch %s: %w", branch, ErrNotFound)
+	}
+	return fmt.Sprintf("%s@%d", branch, len(m.Commits[branch])), nil
+}
+
+func (m *Memory) CreateBranch(_ context.Context, base, branch, message string, files map[string]string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	switch {
+	case m.BranchErr != nil:
+		return m.BranchErr
+	case len(files) == 0:
+		return fmt.Errorf("create branch %s: no file to commit", branch)
+	case !m.hasBranch(base):
+		return fmt.Errorf("branch %s: %w", base, ErrNotFound)
+	case m.hasBranch(branch):
+		return fmt.Errorf("branch %s: %w", branch, ErrExists)
+	}
+	m.Files[branch] = maps.Clone(m.Files[base])
+	if m.Files[branch] == nil {
+		m.Files[branch] = map[string]string{}
+	}
+	maps.Copy(m.Files[branch], files)
+	m.Commits[branch] = append(m.Commits[branch], message)
+	return nil
+}
+
+func (m *Memory) CommitToBranch(_ context.Context, branch, message string, write map[string]string, remove []string) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.BranchErr != nil {
+		return false, m.BranchErr
+	}
+	if !m.hasBranch(branch) {
+		return false, fmt.Errorf("branch %s: %w", branch, ErrNotFound)
+	}
+	if m.Files[branch] == nil {
+		m.Files[branch] = map[string]string{}
+	}
+	changed := false
+	for path, content := range write {
+		if have, ok := m.Files[branch][path]; !ok || have != content {
+			m.Files[branch][path] = content
+			changed = true
+		}
+	}
+	for _, path := range remove {
+		if _, ok := m.Files[branch][path]; ok {
+			delete(m.Files[branch], path)
+			changed = true
+		}
+	}
+	if changed {
+		m.Commits[branch] = append(m.Commits[branch], message)
+	}
+	return changed, nil
+}
+
+func (m *Memory) ClosePullRequest(_ context.Context, number int64) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for i := range m.Pulls {
+		if m.Pulls[i].Number != number {
+			continue
+		}
+		m.Pulls[i].Open = false
+		if is, ok := m.issues[number]; ok {
+			is.Open = false
+		}
+		return nil
+	}
+	return fmt.Errorf("pull request #%d: %w", number, ErrNotFound)
 }
 
 func (m *Memory) FindPullRequest(_ context.Context, head string) (PullRequest, error) {
