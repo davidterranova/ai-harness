@@ -10,6 +10,8 @@ A change that needs action in onboarded repositories adds an entry here, under t
 
 - **Workflow `feature@7`: a split ticket gets a parent branch and a pull request.** It is available with the image, and raising `workflows.enabled` to it is optional (`feature@4` to `feature@6` and their tickets keep today's behaviour; `bug@1` is unaffected). With it, `/ai approve` on a split makes a parent branch with a plan and a draft pull request, the parts merge into that branch, and the ticket goes to In Review when its parts are done ([usage](usage.md#a-split-with-a-parent-branch-feature7)). It needs the `pull_request: closed` trigger above, and the bot needs to be able to push branches and open pull requests through the API (a branch protection rule that covers `feature/*` stops an approval).
 
+- **`/ai ask` in line comments of a pull request.** The agents workflow has a new `pull_request_review_comment: created` trigger, which starts a run when someone comments on a line of a diff ([usage](usage.md#ask-on-a-line-of-a-pull-request)). A repository without it needs to run `harness upgrade` and apply the new `agents.yaml`; until then a line command is answered only when another event starts a run on the pull request (a submitted review, a comment in the conversation). On Gitea the answer goes in the conversation, quoting the file and line; on GitHub it is a reply in the line's thread.
+
 ## v0.11.0
 
 - **Effort per agent, and model and effort per run.** Agents can set `effort` in their definition (the refiner and the architect run at `high`), and the commands that start an agent take `--model` and `--effort` for one run ([usage](usage.md#comment-commands)). No change needed.

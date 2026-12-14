@@ -146,6 +146,9 @@ func TestFirstOnboardingThenNothingToDo(t *testing.T) {
 	if !strings.Contains(files[".gitea/workflows/agents.yaml"], "runs-on: agent\n") || !strings.Contains(files[".gitea/workflows/harness.yaml"], "runs-on: ubuntu-latest\n") {
 		t.Error("agent runs go to the agent runners and board sync to either runner")
 	}
+	if !strings.Contains(files[".gitea/workflows/agents.yaml"], "pull_request_review_comment:\n    types: [created]\n") {
+		t.Error("the agents workflow does not start on a created line comment")
+	}
 	labels, _ := f.ListLabels(ctx)
 	boards, _ := f.ListBoards(ctx)
 	if len(labels) == 0 || len(boards) != 1 || boards[0].Title != "Feature" {

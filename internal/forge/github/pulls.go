@@ -33,6 +33,7 @@ type apiPull struct {
 	User     apiUser    `json:"user"`
 	Head     struct {
 		Ref string `json:"ref"`
+		SHA string `json:"sha"`
 	} `json:"head"`
 	Base struct {
 		Ref string `json:"ref"`
