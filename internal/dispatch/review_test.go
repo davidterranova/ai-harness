@@ -150,7 +150,7 @@ func TestReviewFeedbackCutsEachReviewBody(t *testing.T) {
 			if err := mem.CreateReview(ctx, mem.Pulls[0].Number, forge.ReviewComment, body); err != nil {
 				t.Fatal(err)
 			}
-			got, err := svc.reviewFeedback(ctx, 4)
+			got, err := svc.reviewFeedback(ctx, mem.Pulls[0])
 			if err != nil {
 				t.Fatal(err)
 			}
