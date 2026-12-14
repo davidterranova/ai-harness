@@ -289,8 +289,8 @@ func (r *stateRun) runReport(ctx context.Context, task, what, retry string, chec
 		if err := r.checkStopped(ctx); err != nil {
 			return err
 		}
-		if q := needsInputLine.FindStringSubmatch(res.Text); q != nil {
-			return r.ask(ctx, strings.TrimSpace(q[1]))
+		if q, ok := needsInput(res.Text); ok {
+			return r.ask(ctx, q)
 		}
 		problems, deliver, err := check(res.Text)
 		if err != nil {
