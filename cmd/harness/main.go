@@ -320,6 +320,10 @@ func runDispatch(ctx context.Context, opt options, issue int64, stdout io.Writer
 	if err != nil {
 		return err
 	}
+	// A fix part opened above starts here, not on its label event, which GitHub does not raise.
+	if err := d.RunOpened(ctx); err != nil {
+		return err
+	}
 	_, err = fmt.Fprintf(stdout, "#%d: answered %d command(s); ticket #%d, state agent ran: %t\n", issue, n, ticket, ran)
 	return err
 }

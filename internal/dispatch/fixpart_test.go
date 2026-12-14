@@ -421,3 +421,93 @@ func joinBodies(cs []forge.Comment) string {
 	}
 	return b.String()
 }
+
+const implementerReport = "COMMIT: fix: close the gaps (#6)\n\nFixed the findings.\n\nRan the tests.\n\nNothing to flag."
+
+// alwaysMarkers keeps reporting conflict markers, as an agent that never resolves them leaves.
+type alwaysMarkers struct{ *fakeWork }
+
+func (a alwaysMarkers) WithMarkers([]string) []string { return []string{"a.go"} }
+
+// AC-4, NFR-1: the job that opens the fix part starts its implementer, once, with no command.
+func TestRunOpenedStartsTheFixPartsImplementerOnce(t *testing.T) {
+	ctx := context.Background()
+	work := &fakeWork{merge: gitops.MergeResult{Merged: true}, changed: [][]string{{"a.go"}}}
+	runner := &scriptRunner{replies: []agent.Result{{Text: fixReview}, {Text: implementerReport}}}
+	mem, svc := v8Setup(t, runner, work)
+	splitParent(t, mem, parentBranchOf5)
+
+	if ran, err := svc.RunState(ctx, 5); err != nil || !ran {
+		t.Fatalf("RunState = %t, %v", ran, err)
+	}
+	part := onlyPart(t, mem)
+	if len(runner.tasks) != 1 {
+		t.Fatalf("%d runs before RunOpened, want the reviewer's only", len(runner.tasks))
+	}
+	if err := svc.RunOpened(ctx); err != nil {
+		t.Fatalf("RunOpened: %v", err)
+	}
+	if len(runner.tasks) != 2 {
+		t.Fatalf("%d runs, want the reviewer's and the implementer's", len(runner.tasks))
+	}
+	// The part's label job, which Gitea may also start, finds the run claimed.
+	if ran, err := svc.RunState(ctx, part.Number); err != nil || ran {
+		t.Errorf("the second run of the part = %t, %v; want none", ran, err)
+	}
+	// RunOpened forgets what it started.
+	if err := svc.RunOpened(ctx); err != nil || len(runner.tasks) != 2 {
+		t.Errorf("RunOpened again: %v, %d runs", err, len(runner.tasks))
+	}
+}
+
+// AC-7: a conflicting trunk leaves the parent branch alone, and the fix part's first round merges it.
+func TestAFixPartsFirstRoundMergesTheTrunkOnAConflict(t *testing.T) {
+	ctx := context.Background()
+	work := &fakeWork{merge: gitops.MergeResult{Conflicts: []string{"a.go"}}, changed: [][]string{{"a.go"}}}
+	runner := &scriptRunner{replies: []agent.Result{{Text: fixReview}, {Text: implementerReport}}}
+	mem, svc := v8Setup(t, runner, work)
+	splitParent(t, mem, parentBranchOf5)
+
+	if _, err := svc.RunState(ctx, 5); err != nil {
+		t.Fatal(err)
+	}
+	if len(work.pushed) != 0 {
+		t.Fatalf("pushed %v: the parent branch changes", work.pushed)
+	}
+	if err := svc.RunOpened(ctx); err != nil {
+		t.Fatalf("RunOpened: %v", err)
+	}
+	if want := []string{"main", "main"}; !reflect.DeepEqual(work.merged, want) {
+		t.Errorf("merged %v, want the trunk twice (the engine's try, then the part's branch)", work.merged)
+	}
+	task := runner.tasks[len(runner.tasks)-1]
+	if !strings.Contains(task, "Merge conflicts") || !strings.Contains(task, "merged `main`") || !strings.Contains(task, "`a.go`") {
+		t.Errorf("the implementer's task does not hold the conflict:\n%s", task)
+	}
+}
+
+// EC-6: conflict markers that remain after the attempts fail the fix part's run.
+func TestAFixPartFailsWhenConflictMarkersRemain(t *testing.T) {
+	ctx := context.Background()
+	fw := &fakeWork{merge: gitops.MergeResult{Conflicts: []string{"a.go"}}, changed: [][]string{{"a.go"}}}
+	replies := []agent.Result{{Text: fixReview}}
+	for i := 0; i < MaxAttempts; i++ {
+		replies = append(replies, agent.Result{Text: implementerReport})
+	}
+	runner := &scriptRunner{replies: replies}
+	mem, svc := v8Setup(t, runner, alwaysMarkers{fw})
+	splitParent(t, mem, parentBranchOf5)
+
+	if _, err := svc.RunState(ctx, 5); err != nil {
+		t.Fatal(err)
+	}
+	part := onlyPart(t, mem)
+	if err := svc.RunOpened(ctx); err != nil {
+		t.Fatalf("RunOpened: %v", err)
+	}
+	is, _ := mem.GetIssue(ctx, part.Number)
+	comments, _ := mem.ListComments(ctx, part.Number)
+	if !is.HasLabel("ai/failed") || !someComment(mem, part.Number, "not resolved") {
+		t.Errorf("labels %v: the run did not fail on the markers:\n%s", is.Labels, joinBodies(comments))
+	}
+}

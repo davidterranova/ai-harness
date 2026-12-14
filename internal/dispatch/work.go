@@ -374,6 +374,16 @@ func (r *stateRun) execute(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	mergedFrom := base
+	if !resumed && strings.Contains(r.is.Body, mergeTrunkMarker) {
+		// The trunk conflicted with the parent branch, so this fix part's first round merges it (FR-7).
+		if mergedFrom, err = s.T.DefaultBranch(ctx); err != nil {
+			return fmt.Errorf("default branch: %w", err)
+		}
+		if merge, err = s.States.Work.MergeBase(ctx, branch, mergedFrom); err != nil {
+			return fmt.Errorf("merge %s into %s: %w", mergedFrom, branch, err)
+		}
+	}
 	task := WorkTask(s.Repo, r.is, r.comments, branch, resumed, r.answer) + s.technicalDesign(ctx, r.is.Body)
 	pr, err := s.pullForIssue(ctx, number)
 	hasPR := err == nil
@@ -390,7 +400,7 @@ func (r *stateRun) execute(ctx context.Context) error {
 		}
 		task += descriptionTask(pr)
 	}
-	task += mergeTask(base, merge)
+	task += mergeTask(mergedFrom, merge)
 	var first, lastFailed, description string
 	for attempt := 1; ; attempt++ {
 		res, err := s.Runner.Run(ctx, agent.Request{Agent: r.agent, Task: task + r.ciKept(), Dir: s.Dir})
