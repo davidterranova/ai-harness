@@ -168,6 +168,27 @@ func TestCommandsFromReadersAreIgnored(t *testing.T) {
 	}
 }
 
+// An onboarding request is a harness/ignore issue and its /onboard commands are not /ai commands:
+// dispatch posts nothing and changes no label (the onboard workflow answers them).
+func TestOnboardingRequestIsLeftAlone(t *testing.T) {
+	runner := &fakeRunner{}
+	mem, svc := setup(t, runner)
+	mem.AddIssue(8, true, "harness/ignore")
+	mem.AddComment(8, "owner", "/onboard apply")
+	before, err := mem.LabelEvents(context.Background(), 8)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, err := svc.HandleIssue(context.Background(), 8)
+	if err != nil || n != 0 || len(runner.calls) != 0 || len(mem.Comments[8]) != 1 {
+		t.Fatalf("HandleIssue = %d, %v; calls %d; comments %v", n, err, len(runner.calls), mem.Comments[8])
+	}
+	after, _ := mem.LabelEvents(context.Background(), 8)
+	if len(after) != len(before) {
+		t.Fatalf("labels changed: %v -> %v", before, after)
+	}
+}
+
 func TestAuthorizationWhenTheBotCannotLookUpPermissions(t *testing.T) {
 	ctx := context.Background()
 	runner := &fakeRunner{res: agent.Result{Text: "ok"}}

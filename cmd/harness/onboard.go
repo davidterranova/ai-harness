@@ -10,7 +10,6 @@ import (
 	"path/filepath"
 	"strings"
 
-	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/onboard"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
 )
@@ -24,9 +23,6 @@ func (l *listFlag) Set(v string) error { *l = append(*l, v); return nil }
 func splitList(s string) []string {
 	return strings.FieldsFunc(s, func(r rune) bool { return r == ',' || r == ' ' })
 }
-
-// goChecks are the default checks of a Go repository.
-var goChecks = []string{`test -z "$(gofmt -l .)"`, "go vet ./...", "go test ./..."}
 
 // runOnboard prepares a repository for the harness. It uses the operator's FORGE_TOKEN, never the
 // bot's: it changes the repository's settings. On GitHub, the bot is a GitHub App: with its id and
@@ -91,17 +87,10 @@ func runOnboard(ctx context.Context, args []string, stdout, stderr io.Writer, ge
 	if err != nil {
 		return fmt.Errorf("read %s: %w", repo, err)
 	}
-	if *toolchain == "auto" {
-		*toolchain = "base"
-		if _, _, err := client.FileContent(ctx, info.DefaultBranch, "go.mod"); err == nil {
-			*toolchain = "go"
-		} else if !errors.Is(err, forge.ErrNotFound) {
-			return err
-		}
+	if *toolchain, err = onboard.ResolveToolchain(ctx, client, info.DefaultBranch, *toolchain); err != nil {
+		return err
 	}
-	if len(checks) == 0 && *toolchain == "go" {
-		checks = goChecks
-	}
+	checks = onboard.DefaultChecks(checks, *toolchain)
 
 	opt := onboard.Options{
 		Bot: *bot, AppID: cfg.AppID, RegistryUser: *registryUser,

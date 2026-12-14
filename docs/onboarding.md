@@ -1,6 +1,6 @@
 # Onboarding a repository
 
-`harness onboard` prepares a Gitea or a GitHub repository for the harness in one command, then opens one pull request. Merging that pull request switches the harness on. How to work with it afterwards is in [usage.md](usage.md). The steps below are written for Gitea; [GitHub repositories](#github-repositories) says what differs there.
+`harness onboard` prepares a Gitea or a GitHub repository for the harness in one command, then opens one pull request. Merging that pull request switches the harness on. How to work with it afterwards is in [usage.md](usage.md). There are two ways to run it: [from ai-harness](#onboarding-from-ai-harness), with an issue and two comment commands and no token on your machine, or [by hand](#run-it) from a checkout. The manual steps below are written for Gitea; [GitHub repositories](#github-repositories) says what differs there.
 
 ## How a repository relates to ai-harness
 
@@ -12,6 +12,68 @@
 - **The registry** is the file `projects/<owner>__<repo>.yaml` in `ai-harness` (for example `projects/homelab__cqrs.yaml`). It records the `image` and the `workflows` of each onboarded repository.
 - **Workflow versions and tickets.** A ticket stays pinned to the workflow version it started with. `workflows.enabled` only sets the version given to new tickets.
 - **Onboarding** is described [below](#before-you-start); [Upgrading](#upgrading) moves a repository to a new release, and [release notes](releases.md) say what each release requires. `ai-harness` itself runs `harness-runner:main` and is onboarded by hand: see [ai-harness itself](#ai-harness-itself).
+
+## Onboarding from ai-harness
+
+A maintainer onboards a Gitea or a GitHub repository from `ai-harness` alone: no local checkout, and no operator token on anyone's machine. The manual path below stays available.
+
+1. **Open a request.** New issue in `ai-harness` from the *Onboard repository* template. It carries `harness/ignore`, so no board or agent touches it. Write each answer under its `###` heading and keep the headings as they are:
+
+   | Option | Required | Meaning |
+   |---|---|---|
+   | `platform` | yes | `gitea` or `github` |
+   | `repository` | yes | `<owner>/<repo>` |
+   | `workflows` | no | Workflows to enable, comma-separated; the first is the default. Default `feature`. |
+   | `check` | no | One command per line: what must pass before an agent's change is pushed. Default for Go: gofmt, `go vet ./...`, `go test ./...`. |
+   | `toolchain` | no | `go`, `base` or `auto` (default). |
+   | `maintainers` | no | Who may push to and merge into the default branch. |
+   | `allowed-users` | no | Who may command agents. Default: the maintainers. |
+   | `image-tag` | no | The harness release the repository pins, `v0.10.0` or later. Default: the engine's version. |
+
+   They are the flags of `harness onboard` (`--workflows`, `--check`, …); an empty answer takes the same default. `--bot`, `--registry-user` and `--harness` are not options here. An option the template does not define is reported as invalid.
+2. **Read the dry run.** Opening the request posts the report as a comment: every step of the onboarding with its status, and the steps that are `[todo]` (a missing secret, a GitHub App that is not installed) with what to do. Nothing in the target changed. After editing the request, post `/onboard dry-run` for a new report.
+3. **Approve with `/onboard apply`.** A comment that starts with `/onboard apply` runs a fresh dry run on the current text of the request, then onboards the target. One reply holds the dry-run report, the apply report, the link of the onboarding pull request in the target, the `[todo]` steps that remain, and the registry pull request. A `[todo]` step does not stop the apply. Fix it, then post `/onboard apply` again: it continues where it stopped.
+4. **Merge the two pull requests**, then close the request. Review the onboarding pull request as [below](#review-and-merge-the-onboarding-pull-request). The registry pull request is opened by the bot from `onboard/<owner>__<repo>` and writes `projects/<owner>__<repo>.yaml`. When that file already exists on `main`, the pull request merges the onboarding's values into it the way `harness upgrade` does: `image`, `workflows`, `maintainers`, `allowed_users` and `onboarding_pull_request` are set, a key the file lacks is appended, `onboarded` keeps its first date, and every other line (comments, `upgrade_pull_request`) stays as it is. When `main` already holds the result, no pull request is opened.
+
+Anything else gets a reply and no run: `/onboard` with another word lists the two commands, a request with a missing or invalid option (the reply lists each problem), a request for `ai-harness` itself (onboarded [by hand](#ai-harness-itself)), and a `/onboard` comment on an issue that is not a request, such as the weekly digest.
+
+**Who may.** The owner of `ai-harness` and the users in its `HARNESS_ALLOWED_USERS` variable, for a new request and for each command, judged on the author of that event. Unlike `/ai` commands, a user with write access is not enough, because the run holds an admin token. The requester may approve their own request, and an allowed user may command a request opened by someone else. Anyone else gets a reply saying so, and nothing runs.
+
+**Reruns.** `/onboard apply` is safe to repeat. An open onboarding pull request is reported as already open, and files already merged open none. A registry pull request that is open has its branch rebuilt from `main` (changes pushed to it by hand are overwritten) and keeps its number; one closed without merging leaves its branch, which is made again with a new pull request. A run that fails (a repository that does not exist, a token without admin rights) replies with the error and the steps reported before it, and the job fails: no registry pull request is opened. A run that was interrupted after the onboarding pull request opened is finished by the next `/onboard apply`. Two runs that overlap never open a second pull request: the one that loses either reports the other's or fails with an error that a rerun clears.
+
+### Setting it up
+
+`.gitea/workflows/onboard.yaml` and `.gitea/ISSUE_TEMPLATE/onboard.md` are CI files, so a pull request from the engine hands them to a maintainer as a patch to apply (#126). Apply it once `harness-runner:main` has the `harness onboard-request` command. Then set these on `ai-harness` (Settings › Actions), which only `onboard.yaml` reads:
+
+| Name | Kind | Value |
+|---|---|---|
+| `ONBOARD_GITEA_TOKEN` | secret | A maintainer's Gitea token with admin rights on the organisations of the targets (the same as `FORGE_TOKEN` of the manual path). Used on the Gitea instance that hosts `ai-harness`. |
+| `ONBOARD_GITHUB_TOKEN` | secret | A maintainer's GitHub token with admin rights on the target repositories; see [below](#creating-onboard_github_token). |
+| `ONBOARD_GITHUB_APP_ID` | variable | The App ID of the GitHub App that is the bot (the number, not the name). |
+| `ONBOARD_GITHUB_APP_KEY` | secret | The App's private key, the whole `.pem` file; see [Tokens and secrets on GitHub](#tokens-and-secrets-on-github). |
+
+A Gitea target needs `ONBOARD_GITEA_TOKEN`; a GitHub target needs the other three. When one is missing, the reply names it (never a value) and nothing runs. `HARNESS_ALLOWED_USERS` and `HARNESS_BOT_LOGIN` of `ai-harness` are the ones the other workflows read.
+
+What keeps the credentials safe:
+
+- The job runs no agent and has no `CLAUDE_CODE_OAUTH_TOKEN`. The `ONBOARD_*` values reach the target repository only; every write to `ai-harness` (replies, the registry branch and pull request) is the bot's, with `AI_BOT_TOKEN`.
+- No expression over the issue or comment text appears in a shell step: the engine reads the request through the API.
+- The engine hides the values in every reply and log line. Still, never put a token in a request.
+- The job runs on the Gitea runners (`ubuntu-latest`) in `harness-runner:main`, and reaches the Gitea instance and `github.com`.
+- Gitea applies the template's label when it creates the issue, so a new request gets its dry run at once. If the instance adds the label in a later event instead, post `/onboard dry-run` once.
+
+#### Creating `ONBOARD_GITHUB_TOKEN`
+
+Onboarding changes the target's settings, so the token needs administration rights on a repository that, at the time of the request, may not be in the token's list yet. Two ways:
+
+- **A classic token** (Settings › Developer settings › Personal access tokens › Tokens (classic)), with the scopes `repo` and `workflow`, and `admin:org` when the target belongs to an organisation (onboarding reads the organisation's secrets). It reaches every repository its owner administers, so set a short expiry and rotate it.
+- **A fine-grained token.** A fine-grained token cannot name a repository before it exists, so before each onboarding add the target to the token's **Only select repositories** list (Settings › Developer settings › Fine-grained tokens), then post `/onboard apply`. Give it the permissions of [`FORGE_TOKEN` on GitHub](#tokens-and-secrets-on-github): read and write **Administration**, **Contents**, **Issues**, **Pull requests**, **Variables** and **Workflows**, read **Secrets**. Its resource owner is the account or organisation of the target.
+
+Store either as the `ONBOARD_GITHUB_TOKEN` secret of `ai-harness`. The GitHub App must also be installed on the target; the dry run says so with a `[todo]` step and the install link until it is.
+
+## The manual path
+
+Everything below is the manual way, from a checkout with your own token. It does the same steps as the automated path, and writes the registry file to your checkout instead of opening a pull request.
 
 ## Before you start
 
