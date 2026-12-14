@@ -73,7 +73,7 @@ harness upgrade [--image-tag vX.Y.Z] [--toolchain go|base] [--latest-workflows] 
 - [x] **AC4** `harness upgrade --all`, and `--registry` on any command, fail with a message pointing at [releases.md](../releases.md). Verified by tests in `cmd/harness`.
 - [ ] **AC5** `harness digest --dry-run` and `harness workflows` cover `FORGE_REPO` only. Verified by tests in `cmd/harness` and `internal/digest`, and by one manual `digest.yaml` run after merge. Tests done in iteration 2; the run waits for the merge into `main`.
 - [x] **AC6** D10 is amended in [gitea-harness.md](gitea-harness.md); [onboarding.md](../onboarding.md) and [usage.md](../usage.md) describe one pull request per onboarding and no registry; [releases.md](../releases.md) has an Unreleased entry for the removed flags and the upgrade check, saying no change is needed in onboarded repositories.
-- [ ] **AC7** `make check` passes on every iteration branch and on the feature branch before it merges.
+- [x] **AC7** `make check` passes on every iteration branch and on the feature branch before it merges.
 
 ## Iterations
 
@@ -92,7 +92,7 @@ Iterations 1 and 2 are independent. Iteration 3 deletes the last reader, so it c
 | 0 | This plan | `feat/no-registry` | done | #157 |
 | 1 | Upgrade checks pinned versions | `feat/no-registry-1-upgrade-pinned` | done | #158 |
 | 2 | Digest and workflows cover one repository | `feat/no-registry-2-one-repo` | done | #162 |
-| 3 | Nothing writes the registry; delete `projects/` | `feat/no-registry-3-remove` | in progress | |
+| 3 | Nothing writes the registry; delete `projects/` | `feat/no-registry-3-remove` | done | #164 |
 
 ## Branch rules
 
