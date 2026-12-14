@@ -94,7 +94,7 @@ func TestApproveSplitsTheTicket(t *testing.T) {
 			t.Errorf("part %q: open %t, labels %v", title, p.Open, p.Labels)
 		}
 	}
-	for _, want := range []string{"split into 2 tickets, each in **Todo**", fmt.Sprintf("#%d Export <open> cards", got["Export <open> cards"].Number), "closed as split"} {
+	for _, want := range []string{"split into 2 tickets, each in **Todo**", fmt.Sprintf("#%d Export <open> cards 🟡 **Todo**\n", got["Export <open> cards"].Number), "closed as split"} {
 		if !strings.Contains(reply, want) {
 			t.Errorf("reply misses %q:\n%s", want, reply)
 		}

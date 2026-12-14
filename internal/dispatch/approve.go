@@ -152,7 +152,10 @@ func (s *Service) approve(ctx context.Context, number int64, cmd Command) error 
 	}
 	var list strings.Builder
 	for _, c := range created {
-		fmt.Fprintf(&list, "- #%d %s\n", c.Number, c.Title)
+		if len(c.Labels) == 0 { // a platform may not echo the labels of a new issue
+			c.Labels = []string{w.Ref().Label(), next.Label}
+		}
+		fmt.Fprintf(&list, "- #%d %s %s\n", c.Number, c.Title, partBadge(s.States.Catalog, c))
 	}
 	head := fmt.Sprintf("✅ Approved and split into %d tickets, each in **%s**:\n\n%s\n", len(created), next.Column, list.String())
 	if ignored := ignoredOverride(cmd); ignored != "" {
