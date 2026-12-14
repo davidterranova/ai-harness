@@ -41,6 +41,8 @@ type Command struct {
 	Author    string
 	Verb      string
 	Args      string
+	// Override is the model and effort the command's flags ask for; handle reads them off Args.
+	Override Override
 }
 
 // ParseCommand reads a comment body. Only comments that start with `/ai` are commands.
@@ -179,6 +181,13 @@ func (s *Service) HandleIssue(ctx context.Context, number int64) (int, error) {
 }
 
 func (s *Service) handle(ctx context.Context, number int64, cmd Command) error {
+	if overridable[cmd.Verb] {
+		o, rest, err := s.parseOverride(cmd.Args)
+		if err != nil {
+			return s.reply(ctx, number, cmd, fmt.Sprintf("%s, so nothing was done. %s", err, flagsHelp(s.Agents.Claude.Models)))
+		}
+		cmd.Args, cmd.Override = rest, o
+	}
 	switch cmd.Verb {
 	case "ask":
 		if cmd.Args == "" {
@@ -228,6 +237,7 @@ func (s *Service) ask(ctx context.Context, number int64, cmd Command) error {
 	if err != nil {
 		return err
 	}
+	a = cmd.Override.apply(a)
 	claim, won, err := s.claim(ctx, number, cmd, a.Name)
 	if err != nil || !won {
 		return err

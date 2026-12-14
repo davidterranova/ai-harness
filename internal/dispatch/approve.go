@@ -127,11 +127,20 @@ func (s *Service) approve(ctx context.Context, number int64, cmd Command) error 
 		return s.reply(ctx, number, cmd, fmt.Sprintf("Workflow `%s` has no single state to move an approved ticket to from **%s**.", w.Ref(), state.Column))
 	}
 	if len(parts) == 0 {
+		ignored := ignoredOverride(cmd)
+		var announced int64
+		if next.OnEnter != nil {
+			if announced, err = s.announceOverride(ctx, number, cmd, next.OnEnter.Agent); err != nil {
+				return err
+			}
+			ignored = ""
+		}
 		if err := s.setStatus(ctx, number, next.Label); err != nil {
+			s.withdrawOverride(ctx, announced)
 			return err
 		}
 		s.setAgentLabel(ctx, number, "")
-		return s.replyNext(ctx, number, cmd, fmt.Sprintf("✅ Approved: the ticket moves to **%s**.", next.Column), number, false)
+		return s.replyNext(ctx, number, cmd, fmt.Sprintf("✅ Approved: the ticket moves to **%s**.%s", next.Column, ignored), number, false)
 	}
 	designLink := ""
 	if planner.CanDesign {
@@ -146,6 +155,9 @@ func (s *Service) approve(ctx context.Context, number int64, cmd Command) error 
 		fmt.Fprintf(&list, "- #%d %s\n", c.Number, c.Title)
 	}
 	head := fmt.Sprintf("✅ Approved and split into %d tickets, each in **%s**:\n\n%s\n", len(created), next.Column, list.String())
+	if ignored := ignoredOverride(cmd); ignored != "" {
+		head += strings.TrimSpace(ignored) + "\n\n"
+	}
 	if split, ok := splitTarget(w, state); ok {
 		if err := s.setStatus(ctx, number, split.Label); err != nil {
 			return fmt.Errorf("move #%d to %s after its split: %w", number, split.Column, err)

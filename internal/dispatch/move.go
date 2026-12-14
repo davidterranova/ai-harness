@@ -44,7 +44,14 @@ func (s *Service) move(ctx context.Context, number int64, cmd Command) error {
 	if !ok {
 		return s.noMove(ctx, number, cmd, w, state)
 	}
+	var announced int64
+	if m.To.OnEnter != nil {
+		if announced, err = s.announceOverride(ctx, number, cmd, m.To.OnEnter.Agent); err != nil {
+			return err
+		}
+	}
 	if err := s.setStatus(ctx, number, m.To.Label); err != nil {
+		s.withdrawOverride(ctx, announced)
 		s.Log.Error("move by command failed", "issue", number, "from", state.ID, "to", m.To.ID, "author", cmd.Author, "error", err)
 		return s.declineOnce(ctx, number, cmd, fmt.Sprintf("The move to **%s** failed: %s\n\n[Run log](%s). Post the command again to retry.", m.To.Column, oneLine(err.Error()), s.RunURL))
 	}
@@ -56,6 +63,9 @@ func (s *Service) move(ctx context.Context, number int64, cmd Command) error {
 		body += "\n\nThe ticket is paused (`ai/paused`): no agent starts until `/ai resume`."
 	case m.To.OnEnter != nil:
 		body += fmt.Sprintf("\n\nThe `%s` agent works in this state; its report follows in a comment.", m.To.OnEnter.Agent)
+	}
+	if m.To.OnEnter == nil {
+		body += ignoredOverride(cmd)
 	}
 	return s.replyNextOnce(ctx, number, cmd, body, number, false)
 }

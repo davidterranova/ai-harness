@@ -180,6 +180,10 @@ func (s *Service) RunState(ctx context.Context, number int64) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	if o, ok := pendingOverride(comments, s.Bot, a.Name); ok {
+		a = o.apply(a)
+		s.Log.Info("model and effort set by a command", "issue", number, "agent", a.Name, "model", a.Model, "effort", a.Effort)
+	}
 	if a.CanReview {
 		if wait, err := s.nothingToReview(ctx, number, entry, comments); err != nil || wait {
 			return false, err

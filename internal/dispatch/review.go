@@ -341,10 +341,11 @@ func (s *Service) retry(ctx context.Context, number int64, cmd Command) error {
 		return s.reply(ctx, number, cmd, fmt.Sprintf("An agent is already working on ticket #%d.", ticket))
 	}
 	ack := fmt.Sprintf("🔁 Running the `%s` agent again in **%s**.", state.OnEnter.Agent, state.Column)
+	note := cmd.Override.note(state.OnEnter.Agent, cmd)
 	if ticket == number {
-		return s.replyNext(ctx, number, cmd, ack+"\n\n"+retryMarker, ticket, false)
+		return s.replyNext(ctx, number, cmd, ack+"\n\n"+retryMarker+note, ticket, false)
 	}
-	if _, err := s.T.Comment(ctx, ticket, fmt.Sprintf("%s @%s asked for it on #%d.\n\n%s", ack, cmd.Author, number, retryMarker)); err != nil {
+	if _, err := s.T.Comment(ctx, ticket, fmt.Sprintf("%s @%s asked for it on #%d.\n\n%s%s", ack, cmd.Author, number, retryMarker, note)); err != nil {
 		return err
 	}
 	return s.replyNext(ctx, number, cmd, fmt.Sprintf("🔁 Running the `%s` agent again on ticket #%d.", state.OnEnter.Agent, ticket), ticket, false)
@@ -376,14 +377,23 @@ func (s *Service) fix(ctx context.Context, number int64, cmd Command) error {
 	if !ok {
 		return s.reply(ctx, number, cmd, fmt.Sprintf("Ticket #%d is in **%s**, which workflow `%s` does not send back to an agent. `/ai fix` works on tickets in review.", ticket, state.Column, w.Ref()))
 	}
+	ignored := ignoredOverride(cmd)
+	var announced int64
+	if back.OnEnter != nil {
+		if announced, err = s.announceOverride(ctx, ticket, cmd, back.OnEnter.Agent); err != nil {
+			return err
+		}
+		ignored = ""
+	}
 	if err := s.setStatus(ctx, ticket, back.Label); err != nil {
+		s.withdrawOverride(ctx, announced)
 		return err
 	}
 	where := "this ticket"
 	if ticket != number {
 		where = fmt.Sprintf("ticket #%d", ticket)
 	}
-	return s.replyNext(ctx, number, cmd, fmt.Sprintf("Sent %s back to **%s**: the implementer picks it up with your instructions and the review so far.", where, back.Column), ticket, false)
+	return s.replyNext(ctx, number, cmd, fmt.Sprintf("Sent %s back to **%s**: the implementer picks it up with your instructions and the review so far.%s", where, back.Column, ignored), ticket, false)
 }
 
 // planAgain handles "/ai fix" on a ticket in refinement or architecture: the state's agent (the
@@ -404,5 +414,5 @@ func (s *Service) planAgain(ctx context.Context, number, ticket int64, is forge.
 	if planner.CanDesign {
 		what = "designs this ticket again"
 	}
-	return s.replyNext(ctx, number, cmd, fmt.Sprintf("🔁 The %s %s with your instructions.\n\n%s", planner.Name, what, retryMarker), ticket, false)
+	return s.replyNext(ctx, number, cmd, fmt.Sprintf("🔁 The %s %s with your instructions.\n\n%s%s", planner.Name, what, retryMarker, cmd.Override.note(planner.Name, cmd)), ticket, false)
 }
