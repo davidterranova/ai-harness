@@ -1,0 +1,57 @@
+# Onboards a repository on request (docs/onboarding.md, "Onboarding from ai-harness"). A request is
+# an issue opened from the "Onboard repository" template, which carries harness/ignore. A new
+# request, or `/onboard dry-run`, posts the dry-run report; `/onboard apply` onboards the target.
+# Only the repo owner and HARNESS_ALLOWED_USERS are served.
+#
+# No agent runs here and CLAUDE_CODE_OAUTH_TOKEN is not set. This is the only workflow that reads
+# the ONBOARD_* operator credentials; they reach the target repository only. The only writes to
+# ai-harness are the bot's replies (AI_BOT_TOKEN): it keeps no registry of onboarded repositories
+# (Inc 10). Event text (title, body, comment) is never put in a shell
+# command: the engine reads it through the API, and the job passes it ids and a login in variables.
+# There is no concurrency group, which would let Gitea cancel queued runs: a rerun of
+# `/onboard apply` completes whatever an overlapping or interrupted run left.
+name: onboard
+on:
+  issues:
+    types: [opened]
+  issue_comment:
+    types: [created]
+
+jobs:
+  onboard:
+    # The bot's own report never starts a run, nor does a comment that is not an `/onboard` command
+    # or an issue that is not marked harness/ignore.
+    if: >-
+      github.event.sender.login != vars.HARNESS_BOT_LOGIN &&
+      contains(github.event.issue.labels.*.name, 'harness/ignore') &&
+      (github.event_name == 'issues' || startsWith(github.event.comment.body, '/onboard'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    container:
+      image: git.cbx95.kitesize.fr/ai-bot/harness-runner:main
+      credentials:
+        username: ai-bot
+        password: ${{ secrets.AI_BOT_TOKEN }}
+    env:
+      # ai-harness, as the bot.
+      GITEA_URL: ${{ github.server_url }}
+      GITEA_REPO: ${{ github.repository }}
+      GITEA_TOKEN: ${{ secrets.AI_BOT_TOKEN }}
+      HARNESS_ALLOWED_USERS: ${{ vars.HARNESS_ALLOWED_USERS }}
+      # The operator's credentials on the targets.
+      ONBOARD_GITEA_TOKEN: ${{ secrets.ONBOARD_GITEA_TOKEN }}
+      ONBOARD_GITHUB_TOKEN: ${{ secrets.ONBOARD_GITHUB_TOKEN }}
+      ONBOARD_GITHUB_APP_ID: ${{ vars.ONBOARD_GITHUB_APP_ID }}
+      ONBOARD_GITHUB_APP_KEY: ${{ secrets.ONBOARD_GITHUB_APP_KEY }}
+      # What started the run: ids and a login, never free text.
+      ISSUE_NUMBER: ${{ github.event.issue.number }}
+      COMMENT_ID: ${{ github.event.comment.id }}
+      OPENER: ${{ github.event.issue.user.login }}
+    steps:
+      - name: Answer the request
+        run: |
+          if [ -n "$COMMENT_ID" ]; then
+            harness onboard-request --issue "$ISSUE_NUMBER" --comment "$COMMENT_ID"
+          else
+            harness onboard-request --issue "$ISSUE_NUMBER" --opener "$OPENER"
+          fi
