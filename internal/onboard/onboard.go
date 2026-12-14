@@ -137,6 +137,33 @@ func CheckImageTag(tag string) error {
 	return nil
 }
 
+// GoChecks are the default checks of a Go repository.
+var GoChecks = []string{`test -z "$(gofmt -l .)"`, "go vet ./...", "go test ./..."}
+
+// ResolveToolchain turns "auto" into "go" when the branch has a go.mod, and "base" otherwise; any
+// other value is returned as it is.
+func ResolveToolchain(ctx context.Context, f forge.Files, branch, toolchain string) (string, error) {
+	if toolchain != "auto" {
+		return toolchain, nil
+	}
+	_, _, err := f.FileContent(ctx, branch, "go.mod")
+	switch {
+	case err == nil:
+		return "go", nil
+	case errors.Is(err, forge.ErrNotFound):
+		return "base", nil
+	}
+	return "", fmt.Errorf("look for go.mod on %s: %w", branch, err)
+}
+
+// DefaultChecks is the checks given, or GoChecks for a Go repository that gave none.
+func DefaultChecks(checks []string, toolchain string) []string {
+	if len(checks) == 0 && toolchain == "go" {
+		return GoChecks
+	}
+	return checks
+}
+
 // Run onboards the repository the forge points at.
 func Run(ctx context.Context, f forge.Admin, cat workflow.Catalog, opt Options, operator string) (Report, error) {
 	var rep Report

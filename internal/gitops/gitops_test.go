@@ -88,6 +88,33 @@ func TestBranchCommitPushAndResume(t *testing.T) {
 	}
 }
 
+// A rebuilt branch starts from the base again, whatever the remote branch held, and replaces it.
+func TestResetBranchAndForcePushReplaceTheRemoteBranch(t *testing.T) {
+	ctx := context.Background()
+	r := setup(t)
+	for i, content := range []string{"first\n", "second\n"} {
+		if err := r.ResetBranch(ctx, "onboard/x", "main"); err != nil {
+			t.Fatalf("ResetBranch #%d: %v", i, err)
+		}
+		if err := os.WriteFile(filepath.Join(r.Dir, "x.yaml"), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := r.Commit(ctx, "add x"); err != nil {
+			t.Fatal(err)
+		}
+		if err := r.ForcePush(ctx, "onboard/x"); err != nil {
+			t.Fatalf("ForcePush #%d: %v", i, err)
+		}
+	}
+	got := run(t, r.Dir, "git", "show", "origin/onboard/x:x.yaml")
+	if got != "second\n" {
+		t.Fatalf("remote branch holds %q", got)
+	}
+	if n := strings.TrimSpace(run(t, r.Dir, "git", "rev-list", "--count", "origin/main..origin/onboard/x")); n != "1" {
+		t.Fatalf("the rebuilt branch is %s commits ahead of main, want 1", n)
+	}
+}
+
 func TestProtectedPathsAreRestored(t *testing.T) {
 	ctx := context.Background()
 	r := setup(t)

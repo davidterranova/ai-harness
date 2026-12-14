@@ -87,6 +87,23 @@ func (r Repo) PrepareBranch(ctx context.Context, branch, base string) (existed b
 	return false, err
 }
 
+// ResetBranch checks out the branch as a new one from the remote base branch, whatever the remote
+// holds under that name: unlike PrepareBranch it never resumes the remote branch.
+func (r Repo) ResetBranch(ctx context.Context, branch, base string) error {
+	if _, err := r.git(ctx, "fetch", "--quiet", "origin", remoteRef(base)); err != nil {
+		return err
+	}
+	_, err := r.git(ctx, "checkout", "--quiet", "-B", branch, "origin/"+base)
+	return err
+}
+
+// ForcePush pushes the current HEAD to the branch on origin, replacing what the branch held. It is
+// for a branch the engine rebuilds from the base each time (a pull request's head stays open).
+func (r Repo) ForcePush(ctx context.Context, branch string) error {
+	_, err := r.git(ctx, "push", "--quiet", "--force", "origin", "HEAD:refs/heads/"+branch)
+	return err
+}
+
 // MergeResult is the outcome of merging the base branch into the agent's branch.
 type MergeResult struct {
 	// Merged is set when a clean merge commit was made.
