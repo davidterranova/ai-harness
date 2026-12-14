@@ -1,0 +1,103 @@
+package dispatch
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/nextactions"
+)
+
+// How much of a ticket an agent's task holds. The limits are generous: an agent that gets half of a
+// comment or of a design takes it for the whole and works from the wrong requirements (cqrs#17,
+// where a refiner's six questions were cut after the third). When something is cut anyway, the task
+// says so (clip, fitThread).
+const (
+	// ticketBodyLimit is how much of a ticket's body the agents that implement, reproduce or review
+	// it get. The body is their specification: it holds the refined ticket, the design, the split,
+	// the original request and the engine's blocks, so the limit leaves room for all of them.
+	ticketBodyLimit = 64000
+	// refinedLimit is how much of the refined ticket the refiner and the architect get.
+	refinedLimit = 32000
+	// designLimit is how much of the current design the architect's task holds (A-5), and how much
+	// of it the agents bound by it get.
+	designLimit = 32000
+	// splitLimit is how much of the current split the architect's task holds.
+	splitLimit = 32000
+	// originalLimit is how much of the author's original request the planners get.
+	originalLimit = 8000
+	// commentLimit is how much of one comment a task holds: a batch of questions or a design report
+	// fits whole.
+	commentLimit = 12000
+	// discussionLimit is how much of a ticket's thread a task holds. The oldest comments are left
+	// out first.
+	discussionLimit = 48000
+)
+
+// clip cuts s to at most n bytes, like truncate, and says after the cut that the text goes on: the
+// agent then knows it does not have all of it.
+func clip(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return fmt.Sprintf("%s\n\n_(Cut here to fit: the text is %d bytes long and only the first %d are shown.)_", truncate(s, n), len(s), n)
+}
+
+// fitThread keeps the newest entries of a thread that fit in total bytes, each cut to perEntry, in
+// their order. note is empty when nothing was left out or cut; otherwise it says what was, for the
+// top of the thread.
+func fitThread(entries []string, perEntry, total int) (kept []string, note string) {
+	size, cut, i := 0, 0, len(entries)-1
+	for ; i >= 0; i-- {
+		e := entries[i]
+		if len(e) > perEntry {
+			e = truncate(e, perEntry)
+			cut++
+		}
+		if size+len(e) > total {
+			break
+		}
+		size += len(e)
+		kept = append(kept, e)
+	}
+	slices.Reverse(kept)
+	var notes []string
+	if omitted := i + 1; omitted > 0 {
+		notes = append(notes, fmt.Sprintf("the %s left out", plural(omitted, "oldest comment is", "oldest comments are")))
+	}
+	if cut > 0 {
+		notes = append(notes, fmt.Sprintf("%s cut where it ends with \"…\"", plural(cut, "comment is", "comments are")))
+	}
+	if len(notes) > 0 {
+		note = "_To fit, " + strings.Join(notes, " and ") + "._\n\n"
+	}
+	return kept, note
+}
+
+// discussion is the "Discussion so far" part of a task: the ticket's comments, newest last, without
+// the engine's markers, as many as fit. It is empty when there is nothing to show.
+func discussion(comments []forge.Comment) string {
+	var entries []string
+	for _, c := range comments {
+		body := strings.TrimSpace(runMarker.ReplaceAllString(replyMarker.ReplaceAllString(nextactions.Strip(c.Body), ""), ""))
+		body = strings.TrimSpace(strings.ReplaceAll(body, questionMarker, ""))
+		if body == "" {
+			continue
+		}
+		entries = append(entries, fmt.Sprintf("**%s**: %s", c.Author, body))
+	}
+	thread, note := fitThread(entries, commentLimit, discussionLimit)
+	if len(thread) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("\n## Discussion so far\n\n%s%s\n", note, strings.Join(thread, "\n\n"))
+}
+
+// plural writes n with the singular or the plural phrase after it.
+func plural(n int, one, many string) string {
+	if n == 1 {
+		return "1 " + one
+	}
+	return fmt.Sprintf("%d %s", n, many)
+}

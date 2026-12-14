@@ -140,7 +140,7 @@ func (s *Service) reviewFeedback(ctx context.Context, number int64) (string, err
 	for _, c := range comments {
 		body := strings.TrimSpace(replyMarker.ReplaceAllString(nextactions.Strip(c.Body), ""))
 		if body != "" {
-			parts = append(parts, fmt.Sprintf("**%s** on the pull request: %s", c.Author, truncate(body, 2000)))
+			parts = append(parts, fmt.Sprintf("**%s** on the pull request: %s", c.Author, truncate(body, commentLimit)))
 		}
 	}
 	if n := len(parts); n > 12 {
@@ -243,7 +243,7 @@ func (r *stateRun) checkReport(ctx context.Context) string {
 // ReviewTask is the prompt of a review round.
 func ReviewTask(repo string, is forge.Issue, pr forge.PullRequest, checks string) string {
 	return fmt.Sprintf("Review pull request #%d of the repository %s: branch `%s` into `%s`. The branch is checked out in the current directory; see the change with `git diff origin/%s...HEAD` and `git log origin/%s..HEAD`.\n\n## Ticket #%d: %s\n\n%s\n\n## Pull request description\n\n%s\n\n## Checks\n\n%s\n",
-		pr.Number, repo, pr.Head, pr.Base, pr.Base, pr.Base, is.Number, is.Title, truncate(nextactions.Strip(is.Body), ticketBodyLimit), truncate(pr.Body, 6000), checks)
+		pr.Number, repo, pr.Head, pr.Base, pr.Base, pr.Base, is.Number, is.Title, clip(nextactions.Strip(is.Body), ticketBodyLimit), truncate(pr.Body, 6000), checks)
 }
 
 // Rework sends a ticket in review back to the implementer when a human asked for changes, by an
