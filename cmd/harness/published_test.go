@@ -131,6 +131,56 @@ func TestPublishedFeature7(t *testing.T) {
 	}
 }
 
+// TestPublishedFeature8 reads the real harness/ directory: feature@8 is feature@7 plus a move from
+// In Review to Split that only the engine makes (fix_part_opened); feature@4 to feature@7 have none.
+func TestPublishedFeature8(t *testing.T) {
+	cat, err := workflow.LoadCatalog(os.DirFS("../../harness/workflows"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	v7, ok7 := cat.Get(workflow.Ref{Name: "feature", Version: 7})
+	v8, ok8 := cat.Get(workflow.Ref{Name: "feature", Version: 8})
+	if !ok7 || !ok8 {
+		t.Fatal("feature@7 and feature@8 must be published")
+	}
+	event := workflow.EventActor(workflow.EventFixPartOpened)
+	if !v8.Allows("in-review", "split", event) {
+		t.Error("feature@8 moves in-review → split by fix_part_opened")
+	}
+	for _, actor := range []string{workflow.ActorHuman, workflow.AgentActor("reviewer")} {
+		if v8.Allows("in-review", "split", actor) {
+			t.Errorf("feature@8 must not let %s move in-review → split", actor)
+		}
+	}
+	if !v8.Allows("in-review", "in-progress", workflow.ActorHuman) {
+		t.Error("feature@8 keeps in-review → in-progress")
+	}
+	for _, tr := range v7.Transitions {
+		for _, by := range tr.By {
+			if !v8.Allows(tr.From, tr.To, by) {
+				t.Errorf("feature@8 drops the feature@7 transition %s → %s by %s", tr.From, tr.To, by)
+			}
+		}
+	}
+	if len(v8.Transitions) != len(v7.Transitions)+1 || len(v8.States) != len(v7.States) {
+		t.Errorf("feature@8 has %d states and %d transitions, feature@7 %d and %d", len(v8.States), len(v8.Transitions), len(v7.States), len(v7.Transitions))
+	}
+	if !v8.KeepsParentBranch() {
+		t.Error("feature@8 keeps a parent branch")
+	}
+	for v := 4; v <= 7; v++ {
+		w, _ := cat.Get(workflow.Ref{Name: "feature", Version: v})
+		review, _ := w.StateByID("in-review")
+		if _, ok := w.FixPartTarget(review); ok && v != 8 {
+			t.Errorf("feature@%d has no fix part", v)
+		}
+	}
+	review, _ := v8.StateByID("in-review")
+	if to, ok := v8.FixPartTarget(review); !ok || to.ID != "split" {
+		t.Errorf("feature@8 FixPartTarget = %q, %t", to.ID, ok)
+	}
+}
+
 // TestPublishedModelAliases reads the real harness/claude.yaml: each alias that `--model` and the
 // agent definitions name resolves to its model id.
 func TestPublishedModelAliases(t *testing.T) {
