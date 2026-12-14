@@ -42,6 +42,46 @@ func TestFooterShowsTheEffort(t *testing.T) {
 	}
 }
 
+func TestPlaceholderShowsModelAndEffort(t *testing.T) {
+	tests := map[string]struct {
+		effort string
+		want   string
+		not    string
+	}{
+		"effort":    {"high", "<sub>implementer · m · effort high</sub>", ""},
+		"no effort": {"", "<sub>implementer · m</sub>", "effort"},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			mem, svc := setup(t, &fakeRunner{})
+			mem.AddIssue(5, true)
+			a := agent.Agent{Name: "implementer", Model: "m", Effort: tc.effort}
+			if _, won, err := svc.claimRun(ctx, 5, a, 1, 1); err != nil || !won {
+				t.Fatalf("claimRun = %t, %v", won, err)
+			}
+			c := lastComment(mem, 5)
+			for _, want := range []string{tc.want, "⏳", "[Run log](", runTag("implementer", 1, 1)} {
+				if !strings.Contains(c, want) {
+					t.Errorf("placeholder misses %q:\n%s", want, c)
+				}
+			}
+			if tc.not != "" && strings.Contains(c, tc.not) {
+				t.Errorf("placeholder holds %q:\n%s", tc.not, c)
+			}
+			if _, ok := ParseRun(c); ok {
+				t.Errorf("ParseRun reads the placeholder as a report:\n%s", c)
+			}
+			if spent := spentOn([]forge.Comment{{Author: "ai-bot", Body: c}}, "ai-bot"); spent != 0 {
+				t.Errorf("spentOn = %v, want 0", spent)
+			}
+			if !strings.Contains(footer(a, agent.Result{}, "u"), modelEffort(a)) {
+				t.Error("footer and placeholder word the model differently")
+			}
+		})
+	}
+}
+
 func TestSweepFailsRunsThatNeverReported(t *testing.T) {
 	ctx := context.Background()
 	mem, _ := setup(t, &fakeRunner{})

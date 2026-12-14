@@ -157,7 +157,7 @@ Then:
 
 Comment **`/ai start`** on a ticket in Todo. It moves to In Progress, and within a few minutes:
 
-1. a "⏳ The `implementer` agent is working…" comment appears, with a link to the run;
+1. a "⏳ The `implementer` agent is working…" comment appears, with a link to the run and the model and effort the run uses (the same wording as the report's footer; an `/ai ask` reply shows them too);
 2. it is replaced by a ✅ report (what changed, how it was checked, the files, model, tokens and cost) and a link to the new pull request;
 3. the ticket moves to In Review, and the reviewer starts.
 
@@ -335,6 +335,6 @@ A request that times out reaching a private address says so in its error and poi
 
 ## What it costs
 
-Every agent report ends with a footer: agent, model, turns, duration, tokens and an estimated cost. With the subscription token, that cost is Claude Code's estimate, not a bill. Typical runs so far: an `/ai ask` takes about 15 s and $0.07; an implementer run, a few minutes and $0.05 to $0.15.
+Every agent report ends with a footer: agent, model (and effort, repeating the "⏳" comment), turns, duration, tokens and an estimated cost. With the subscription token, that cost is Claude Code's estimate, not a bill. Typical runs so far: an `/ai ask` takes about 15 s and $0.07; an implementer run, a few minutes and $0.05 to $0.15.
 
 The footers add up to each ticket's budget, and to the **weekly digest**: an issue in ai-harness, every Monday, with each repository's open tickets by status, the week's runs, failures and cost, and the tickets waiting for a human. Run the `digest` workflow by hand for one now.

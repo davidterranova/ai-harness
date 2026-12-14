@@ -92,6 +92,20 @@ func TestAskUsesTheOverride(t *testing.T) {
 	}
 }
 
+func TestAskPlaceholderShowsTheOverride(t *testing.T) {
+	ctx := context.Background()
+	mem, svc := setup(t, &fakeRunner{})
+	mem.AddIssue(5, true)
+	a := agent.Agent{Name: "assistant", Model: "claude-opus-5-5", Effort: "medium"}
+	claim, won, err := svc.claim(ctx, 5, Command{CommentID: 9, Author: "dev", Verb: "ask"}, a)
+	if err != nil || !won {
+		t.Fatalf("claim = %t, %v", won, err)
+	}
+	if !strings.Contains(claim.Body, "claude-opus-5-5 · effort medium") {
+		t.Errorf("placeholder misses the model and effort:\n%s", claim.Body)
+	}
+}
+
 // TestFixWithEffortAppliesToTheNextRunOnly follows cqrs#17: a human sends feedback to the architect
 // at a higher effort; the run after it goes back to the agent's own.
 func TestFixWithEffortAppliesToTheNextRunOnly(t *testing.T) {

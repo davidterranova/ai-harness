@@ -238,7 +238,7 @@ func (s *Service) ask(ctx context.Context, number int64, cmd Command) error {
 		return err
 	}
 	a = cmd.Override.apply(a)
-	claim, won, err := s.claim(ctx, number, cmd, a.Name)
+	claim, won, err := s.claim(ctx, number, cmd, a)
 	if err != nil || !won {
 		return err
 	}
@@ -278,8 +278,8 @@ func (s *Service) ask(ctx context.Context, number int64, cmd Command) error {
 // command pending; after posting, a run re-reads the thread and keeps going only if its claim is
 // the oldest one for that command. Otherwise it deletes its claim and leaves the command to the
 // other run.
-func (s *Service) claim(ctx context.Context, number int64, cmd Command, agentName string) (forge.Comment, bool, error) {
-	mine, err := s.T.Comment(ctx, number, replyBody(cmd, fmt.Sprintf("⏳ The `%s` agent is on it. This comment will be replaced by the answer. [Run log](%s)", agentName, s.RunURL)))
+func (s *Service) claim(ctx context.Context, number int64, cmd Command, a agent.Agent) (forge.Comment, bool, error) {
+	mine, err := s.T.Comment(ctx, number, replyBody(cmd, fmt.Sprintf("⏳ The `%s` agent is on it. This comment will be replaced by the answer. [Run log](%s)\n\n%s", a.Name, s.RunURL, placeholderLine(a))))
 	if err != nil {
 		return forge.Comment{}, false, fmt.Errorf("claim command %d: %w", cmd.CommentID, err)
 	}
@@ -370,14 +370,24 @@ func AskTask(repo string, is forge.Issue, comments []forge.Comment, cmd Command)
 	return b.String()
 }
 
+// modelEffort words the model and effort of a run the same way in the placeholder and the footer.
+func modelEffort(a agent.Agent) string {
+	if a.Effort == "" {
+		return a.Model
+	}
+	return a.Model + " · effort " + a.Effort
+}
+
+// placeholderLine is the line of a placeholder that names the run's agent, model and effort. It
+// holds no cost and no run link in the footer's form, so ParseRun and spentOn ignore it.
+func placeholderLine(a agent.Agent) string {
+	return fmt.Sprintf("<sub>%s · %s</sub>", a.Name, modelEffort(a))
+}
+
 // footer closes a run's comment with what the run used and cost. ParseRun and spentOn read it.
 func footer(a agent.Agent, r agent.Result, runURL string) string {
-	model := a.Model
-	if a.Effort != "" {
-		model += " · effort " + a.Effort
-	}
 	return fmt.Sprintf("<sub>%s · %s · %d turns · %s · %d in / %d out tokens · ~$%.2f · %s · [run](%s)</sub>",
-		a.Name, model, r.Turns, r.Duration.Round(1e9), r.InputTokens, r.OutputTokens, r.CostUSD, version.Version, runURL)
+		a.Name, modelEffort(a), r.Turns, r.Duration.Round(1e9), r.InputTokens, r.OutputTokens, r.CostUSD, version.Version, runURL)
 }
 
 func firstLine(s string) string {
