@@ -38,7 +38,7 @@ type Claude struct {
 	TokenEnv string
 	// AuthMode is oauth_token or api_key.
 	AuthMode string
-	// Models maps aliases (fast, default, strong) to model ids.
+	// Models maps aliases (fast, default, strong, xstrong) to model ids.
 	Models map[string]string
 	Model  string
 	// Effort is the default effort level; empty leaves the CLI's default.

@@ -6,6 +6,7 @@ A change that needs action in onboarded repositories adds an entry here, under t
 
 ## Unreleased (next after v0.12.0)
 
+- **A model alias for Claude Fable 5.2.** `harness/claude.yaml` adds `xstrong` (`claude-fable-5-2`), for one run (`/ai retry --model xstrong`) or as an agent's model in `project.yaml`. No agent uses it by default. It costs twice Opus's price per token, and the subscription token behind `CLAUDE_CODE_OAUTH_TOKEN` must give access to it. No change needed.
 - **ai-harness keeps no registry of the repositories that use it** ([Inc 10](plans/no-registry.md)). No change is needed in onboarded repositories, which never read it. For operators:
   - `projects/` is gone. `harness onboard` writes nothing to your checkout, and `/onboard apply` opens no registry pull request in ai-harness: onboarding is one pull request, in the target.
   - `harness upgrade --all` is removed: run `harness upgrade <owner>/<repo>` for each repository. `--registry` is removed from `onboard`, `upgrade`, `digest` and `workflows`; passing it fails with a pointer here.

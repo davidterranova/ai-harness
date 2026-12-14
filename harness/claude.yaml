@@ -7,6 +7,10 @@ models:
   fast: claude-haiku-5-5
   default: claude-sonnet-5-5
   strong: claude-opus-5-5
+  # Fable 5.2, the most capable model, at twice Opus's price per token. No agent uses it by default:
+  # ask for it on one run (`/ai retry --model xstrong`). Start at effort high; xhigh and max rarely
+  # pay for themselves on it.
+  xstrong: claude-fable-5-2
 defaults:
   model: default
   # The CLI's effort level (low, medium, high, xhigh, max); an agent can set its own. Left out, the

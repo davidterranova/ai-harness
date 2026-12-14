@@ -130,3 +130,26 @@ func TestPublishedFeature7(t *testing.T) {
 		t.Error("feature@7 keeps a parent branch")
 	}
 }
+
+// TestPublishedModelAliases reads the real harness/claude.yaml: each alias that `--model` and the
+// agent definitions name resolves to its model id.
+func TestPublishedModelAliases(t *testing.T) {
+	agents, err := agent.Load(os.DirFS("../../harness"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct{ alias, want string }{
+		{"fast", "claude-haiku-5-5"},
+		{"default", "claude-sonnet-5-5"},
+		{"strong", "claude-opus-5-5"},
+		{"xstrong", "claude-fable-5-2"},
+	}
+	for _, tc := range tests {
+		if got, err := agents.ResolveModel(tc.alias); err != nil || got != tc.want {
+			t.Errorf("ResolveModel(%q) = %q, %v; want %q", tc.alias, got, err, tc.want)
+		}
+	}
+	if n := len(agents.Claude.Models); n != len(tests) {
+		t.Errorf("claude.yaml has %d aliases, the test checks %d", n, len(tests))
+	}
+}
