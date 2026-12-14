@@ -551,6 +551,11 @@ func checkPullRequests(t *testing.T, f Fixture) {
 	}) {
 		t.Errorf("reviews of #%d: got %+v, want the comment review", pr.Number, reviews)
 	}
+	for _, r := range reviews {
+		if r.URL == "" {
+			t.Errorf("review %d of #%d has no URL", r.ID, pr.Number)
+		}
+	}
 }
 
 // checkLineComments covers listing the line comments of a pull request, and replying in a thread,

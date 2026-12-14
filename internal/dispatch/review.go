@@ -157,12 +157,18 @@ func (r *stateRun) review(ctx context.Context) error {
 		return err
 	}
 	task := ReviewTask(s.Repo, r.is, pr, r.checkReport(ctx)) + s.technicalDesign(ctx, r.is.Body)
-	parent := false
+	parent, fixable := false, false
 	if own, ok, err := s.ownParentBranch(ctx, number, r.w); err != nil {
 		return err
 	} else if ok && own == pr.Head {
 		task += wholeFeatureTask
 		parent = true
+		_, fixable = r.w.FixPartTarget(r.state)
+		if fixable {
+			if err := s.requireParentBranch(ctx, number, own); err != nil {
+				return err
+			}
+		}
 	}
 	res, err := s.Runner.Run(ctx, agentRequest(r, task))
 	r.add(res)
@@ -193,7 +199,20 @@ func (r *stateRun) review(ctx context.Context) error {
 		}
 		head = fmt.Sprintf("🤖 **AI review: changes requested** (round %d of %d).", rounds, MaxReviewRounds)
 	}
-	if err := s.T.CreateReview(ctx, pr.Number, state, head+"\n\n"+body+"\n\n"+footer(r.agent, r.spent, s.RunURL)); err != nil {
+	// A fix part holds the blocking code findings; with none, the ticket goes back as before.
+	_, code := splitBlocking(body)
+	fix := fixable && verdict == "changes" && rounds < MaxReviewRounds && len(code) > 0
+	text := head + "\n\n" + body
+	var entry int64
+	if fix {
+		events, err := s.T.LabelEvents(ctx, number)
+		if err != nil {
+			return fmt.Errorf("label events of #%d: %w", number, err)
+		}
+		entry = entryID(events, r.state.Label)
+		text += "\n\n" + fmt.Sprintf(reviewMarkerFmt, number, entry, rounds)
+	}
+	if err := s.T.CreateReview(ctx, pr.Number, state, text+"\n\n"+footer(r.agent, r.spent, s.RunURL)); err != nil {
 		return fmt.Errorf("post the review: %w", err)
 	}
 
@@ -205,6 +224,10 @@ func (r *stateRun) review(ctx context.Context) error {
 	case rounds >= MaxReviewRounds:
 		s.setAgentLabel(ctx, number, labelNeedsInput)
 		next = fmt.Sprintf("Changes requested, but this was review round %d of %d: the ticket stays in **%s** for a human. Merge it, fix it by hand, or comment `/ai fix <what to do>` for one more round.", rounds, MaxReviewRounds, r.state.Column)
+	case fix:
+		if next, err = r.openFixPart(ctx, pr, entry); err != nil {
+			return err
+		}
 	default:
 		if parent {
 			// Findings about the parent pull request itself send the ticket back for a rework of it; code
@@ -226,6 +249,30 @@ func (r *stateRun) review(ctx context.Context) error {
 	}
 	summary := fmt.Sprintf("🔎 **The `%s` agent reviewed %s.**\n\n%s\n\n%s\n\n%s", r.agent.Name, pr.URL, next, footer(r.agent, r.spent, s.RunURL), r.tag)
 	return s.finishRun(ctx, number, r.claim.ID, summary)
+}
+
+// openFixPart opens the fix part for the review just posted and moves the ticket to Split. It returns
+// the summary's line about it. When another job already claimed the round, it only says so.
+func (r *stateRun) openFixPart(ctx context.Context, pr forge.PullRequest, entry int64) (string, error) {
+	s, number := r.s, r.is.Number
+	rv, err := s.findReview(ctx, pr.Number, number, entry)
+	if err != nil {
+		return "", err
+	}
+	won, err := s.claimFixRound(ctx, number, entry, rv.ID)
+	if err != nil {
+		return "", err
+	}
+	if !won {
+		return "Changes requested: another job is already opening the fix part for this review.", nil
+	}
+	src := fixSourceOf(rv, pr)
+	part, err := s.finishFixRound(ctx, r.is, r.w, r.state, pr.Head, entry, src)
+	if err != nil {
+		return "", err
+	}
+	to, _ := r.w.FixPartTarget(r.state)
+	return fixSummary(part, len(src.Findings), to), nil
 }
 
 // checkReport runs every project check on the checked-out branch and reports each result, so the

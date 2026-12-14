@@ -194,6 +194,9 @@ func (s *Service) RunState(ctx context.Context, number int64) (bool, error) {
 	}
 	hook := state.OnEnter
 	entry := entryID(events, state.Label)
+	if claimed, ran, err := s.resumeFixRound(ctx, is, w, state, entry, comments); claimed || err != nil {
+		return ran, err
+	}
 	round, answer, err := s.due(ctx, comments, hook.Agent, entry)
 	if err != nil || round == 0 {
 		return false, err

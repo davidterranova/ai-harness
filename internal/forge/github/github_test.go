@@ -448,7 +448,7 @@ func TestGraphQLURL(t *testing.T) {
 
 func TestReviewStates(t *testing.T) {
 	c, f := newFake(t, map[string]func(http.ResponseWriter, string){
-		"GET /pulls/3/reviews": ok(`[{"id":1,"state":"COMMENTED","user":{"login":"a"}},{"id":2,"state":"CHANGES_REQUESTED","user":{"login":"b"}},` +
+		"GET /pulls/3/reviews": ok(`[{"id":1,"state":"COMMENTED","html_url":"https://github.com/o/r/pull/3#pullrequestreview-1","user":{"login":"a"}},{"id":2,"state":"CHANGES_REQUESTED","user":{"login":"b"}},` +
 			`{"id":3,"state":"APPROVED","user":{"login":"c"}},{"id":4,"state":"PENDING"},{"id":5,"state":"DISMISSED"}]`),
 		"POST /pulls/3/reviews": ok(`{}`),
 	})
@@ -463,6 +463,9 @@ func TestReviewStates(t *testing.T) {
 	}
 	if want := []string{forge.ReviewComment, forge.ReviewRequestChanges, forge.ReviewApproved}; !slices.Equal(states, want) {
 		t.Errorf("states = %v, want %v (pending and dismissed left out)", states, want)
+	}
+	if reviews[0].URL != "https://github.com/o/r/pull/3#pullrequestreview-1" {
+		t.Errorf("review URL = %q", reviews[0].URL)
 	}
 	for _, s := range []string{forge.ReviewComment, forge.ReviewRequestChanges, forge.ReviewApproved} {
 		if err := c.CreateReview(ctx, 3, s, "x"); err != nil {
