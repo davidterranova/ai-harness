@@ -45,6 +45,10 @@ type Fixture struct {
 	// can be opened from it: the commit adds BranchFile(name) with BranchFileContent. Nil skips the
 	// checks that open a pull request or read a file.
 	Branch func(t *testing.T, name string)
+	// LineComment adds a line comment, as the harness account, on a line of the file a Branch commit
+	// added to a pull request: how a platform creates one is its own (a review on Gitea, a pull
+	// request comment on GitHub), and the port has no call for it. Nil skips the line comments check.
+	LineComment func(t *testing.T, pull int64, path string, line int, body string)
 	// Admin is the same repository with the operator's administration. Nil skips the checks of
 	// Admin's operations.
 	Admin forge.Admin
@@ -70,6 +74,7 @@ func Run(t *testing.T, setup func(t *testing.T) Fixture) {
 		{"parts", checkParts},
 		{"boards", checkBoards},
 		{"pull requests", checkPullRequests},
+		{"line comments", checkLineComments},
 		{"draft pull requests", checkDraftPullRequests},
 		{"close pull request", checkClosePullRequest},
 		{"branches", checkBranches},
@@ -544,6 +549,84 @@ func checkPullRequests(t *testing.T, f Fixture) {
 		return r.State == forge.ReviewComment && strings.EqualFold(r.Author, f.Login)
 	}) {
 		t.Errorf("reviews of #%d: got %+v, want the comment review", pr.Number, reviews)
+	}
+}
+
+// checkLineComments covers listing the line comments of a pull request, and replying in a thread,
+// editing and deleting the reply. Whether the platform takes a reply in a thread is a spike (FR-9):
+// when CanReplyInThread is false the check still tries one, and reports whether it worked, so the
+// flag can be flipped. When the flag is true, the reply must work.
+func checkLineComments(t *testing.T, f Fixture) {
+	if f.Branch == nil || f.LineComment == nil {
+		t.Skip("the fixture cannot create branches or line comments")
+	}
+	ctx := context.Background()
+	base, err := f.Forge.DefaultBranch(ctx)
+	must(t, err, "default branch")
+	head := unique("forgetest-line")
+	f.Branch(t, head)
+	pr, err := f.Forge.CreatePullRequest(ctx, forge.PullRequest{Head: head, Base: base, Title: unique("forgetest line"), Body: "Opened by the forge conformance suite."})
+	must(t, err, "create pull request")
+	closeAtEnd(t, f, pr.Number)
+
+	none, err := f.Forge.ListLineComments(ctx, pr.Number)
+	must(t, err, "list the line comments of a pull request without any")
+	if len(none) != 0 {
+		t.Fatalf("line comments of a new pull request: got %+v, want none", none)
+	}
+
+	path := BranchFile(head)
+	first, second := unique("first line comment"), unique("second line comment")
+	f.LineComment(t, pr.Number, path, 1, first)
+	f.LineComment(t, pr.Number, path, 1, second)
+	listed, err := f.Forge.ListLineComments(ctx, pr.Number)
+	must(t, err, "list line comments")
+	if len(listed) != 2 || listed[0].Body != first || listed[1].Body != second || listed[0].ID >= listed[1].ID {
+		t.Fatalf("line comments: got %+v, want %q then %q, oldest first", listed, first, second)
+	}
+	root := listed[0]
+	if root.ID == 0 || !strings.EqualFold(root.Author, f.Login) || root.Path != path || root.Line != 1 || root.StartLine != 0 || root.DiffHunk == "" || root.ThreadID == 0 {
+		t.Errorf("line comment: got %+v, want an id, author %s, path %s, line 1, a diff hunk and a thread", root, f.Login, path)
+	}
+
+	reply, err := f.Forge.ReplyInThread(ctx, pr.Number, root.ThreadID, "A reply of the forge conformance suite.")
+	if err != nil {
+		if f.Forge.CanReplyInThread() {
+			t.Fatalf("reply in a thread, which the platform is said to take: %v", err)
+		}
+		t.Logf("SPIKE (FR-9): no reply in a thread (%v): the harness answers in the conversation", err)
+		return
+	}
+	if !f.Forge.CanReplyInThread() {
+		t.Logf("SPIKE (FR-9): a reply in a thread works here, though CanReplyInThread is false: if its edit and deletion pass too, make it true")
+	}
+	if reply.ID == 0 || reply.ThreadID != root.ThreadID || reply.Path != path {
+		t.Errorf("reply in a thread: got %+v, want a new comment in thread %d on %s", reply, root.ThreadID, path)
+	}
+	find := func(id int64) (forge.LineComment, bool) {
+		t.Helper()
+		all, err := f.Forge.ListLineComments(ctx, pr.Number)
+		must(t, err, "list line comments")
+		i := slices.IndexFunc(all, func(c forge.LineComment) bool { return c.ID == id })
+		if i < 0 {
+			return forge.LineComment{}, false
+		}
+		return all[i], true
+	}
+	if got, ok := find(reply.ID); !ok || got.ThreadID != root.ThreadID {
+		t.Errorf("the reply is listed as %+v (found %t), want it in thread %d", got, ok, root.ThreadID)
+	}
+	edited := unique("edited reply")
+	must(t, f.Forge.EditLineComment(ctx, reply.ID, edited), "edit the reply")
+	if got, ok := find(reply.ID); !ok || got.Body != edited {
+		t.Errorf("the edited reply: got %+v (found %t), want body %q", got, ok, edited)
+	}
+	must(t, f.Forge.DeleteLineComment(ctx, reply.ID), "delete the reply")
+	if _, ok := find(reply.ID); ok {
+		t.Errorf("the deleted reply %d is still listed", reply.ID)
+	}
+	if _, ok := find(root.ID); !ok {
+		t.Errorf("deleting the reply deleted the comment it answered")
 	}
 }
 

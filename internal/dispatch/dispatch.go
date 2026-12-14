@@ -43,6 +43,18 @@ type Command struct {
 	Args      string
 	// Override is the model and effort the command's flags ask for; handle reads them off Args.
 	Override Override
+	// Line is the line comment the command was written in; nil for a command in the conversation.
+	// CommentID is then the line comment's id, which is in a sequence of its own.
+	Line *forge.LineComment
+}
+
+// marker tags the replies to this command: a line comment's id may equal a conversation comment's,
+// so the two have different markers.
+func (c Command) marker() string {
+	if c.Line != nil {
+		return LineMarker(c.CommentID)
+	}
+	return Marker(c.CommentID)
 }
 
 // ParseCommand reads a comment body. Only comments that start with `/ai` are commands.
@@ -66,6 +78,7 @@ type Forge interface {
 	forge.Comments
 	forge.Labels
 	forge.PullRequests
+	forge.LineComments
 	forge.Access
 	forge.Parts
 	forge.Files
@@ -86,6 +99,9 @@ type Service struct {
 	AllowedUsers []string
 	// States runs the agents of workflow states; nil in repositories that are not onboarded.
 	States *StateRunner
+	// Work is the checkout `/ai ask` fetches a pull request's branch into. Unlike States it is set
+	// in every repository; when nil, States.Work is used if there is one.
+	Work Workspace
 	// Paused is the global kill switch (the HARNESS_PAUSED Actions variable, set on the repository
 	// or its organisation): no agent starts, and commands other than `/ai stop` are declined.
 	Paused bool
@@ -150,7 +166,13 @@ func (s *Service) HandleIssue(ctx context.Context, number int64) (int, error) {
 	}
 	perms := map[string]bool{}
 	handled := 0
-	for _, cmd := range Pending(comments, s.Bot) {
+	lines, err := s.pendingLines(ctx, number, comments)
+	if err != nil {
+		return 0, err
+	}
+	// The conversation's commands come first, then the line comments' ones, each oldest first: the
+	// two have ids in different sequences on GitHub, so they have no common order.
+	for _, cmd := range append(Pending(comments, s.Bot), lines...) {
 		if handled == MaxPerRun {
 			s.Log.Info("command limit reached; the rest waits for the next run", "issue", number)
 			break
@@ -168,7 +190,9 @@ func (s *Service) HandleIssue(ctx context.Context, number int64) (int, error) {
 			continue
 		}
 		handle := s.handle
-		if s.Paused && cmd.Verb != "stop" {
+		if cmd.Line != nil {
+			handle = s.handleLine
+		} else if s.Paused && cmd.Verb != "stop" {
 			handle = func(ctx context.Context, number int64, cmd Command) error {
 				return s.reply(ctx, number, cmd, pausedReply)
 			}
@@ -259,8 +283,19 @@ func (s *Service) ask(ctx context.Context, number int64, cmd Command) error {
 			break
 		}
 	}
+	pr, onPull, err := s.openPull(ctx, is)
+	if err != nil {
+		return err
+	}
 	s.setAgentLabel(ctx, number, labelWorking)
-	res, runErr := s.Runner.Run(ctx, agent.Request{Agent: a, Task: AskTask(s.Repo, is, comments, cmd), Dir: s.Dir})
+	task := AskTask(s.Repo, is, comments, cmd)
+	if onPull {
+		task = AskPullTask(s.Repo, s.pullContext(ctx, pr), comments, cmd)
+	}
+	res, runErr := s.Runner.Run(ctx, agent.Request{Agent: a, Task: task, Dir: s.Dir})
+	if onPull {
+		s.discardPull(ctx, number)
+	}
 	if runErr != nil {
 		s.Log.Error("agent run failed", "issue", number, "agent", a.Name, "error", runErr)
 		if keep == "" {
@@ -302,7 +337,7 @@ func (s *Service) olderReply(ctx context.Context, number int64, cmd Command, id 
 	if err != nil {
 		return false, fmt.Errorf("list comments of #%d: %w", number, err)
 	}
-	marker := Marker(cmd.CommentID)
+	marker := cmd.marker()
 	for _, c := range comments {
 		if c.Author == s.Bot && c.ID < id && strings.Contains(c.Body, marker) {
 			return true, nil
@@ -318,7 +353,7 @@ func (s *Service) reply(ctx context.Context, number int64, cmd Command, body str
 
 func replyBody(cmd Command, body string) string {
 	quote := "> @" + cmd.Author + ": " + firstLine("/ai "+cmd.Verb+" "+cmd.Args)
-	return quote + "\n\n" + body + "\n\n" + Marker(cmd.CommentID)
+	return quote + "\n\n" + body + "\n\n" + cmd.marker()
 }
 
 // setAgentLabel puts one ai/* label on the issue, or clears them when name is empty. The ai/*
@@ -357,18 +392,26 @@ func AskTask(repo string, is forge.Issue, comments []forge.Comment, cmd Command)
 	var b strings.Builder
 	fmt.Fprintf(&b, "You are answering a question asked on issue #%d of the repository %s. The repository is checked out in the current directory.\n\n", is.Number, repo)
 	fmt.Fprintf(&b, "## Issue #%d: %s\n\n%s\n", is.Number, is.Title, clip(nextactions.Strip(is.Body), ticketBodyLimit))
+	b.WriteString(earlierComments(comments, cmd, "Earlier comments"))
+	fmt.Fprintf(&b, "\n## Question from @%s\n\n%s\n", cmd.Author, cmd.Args)
+	return b.String()
+}
+
+// earlierComments is the part of an ask task that holds the comments before the command, as many as
+// fit. It is empty when there are none.
+func earlierComments(comments []forge.Comment, cmd Command, heading string) string {
 	var entries []string
 	for _, c := range comments {
 		if c.ID == cmd.CommentID {
 			break
 		}
-		entries = append(entries, fmt.Sprintf("**%s**: %s", c.Author, strings.TrimSpace(replyMarker.ReplaceAllString(nextactions.Strip(c.Body), ""))))
+		entries = append(entries, fmt.Sprintf("**%s**: %s", c.Author, strings.TrimSpace(stripMarkers(nextactions.Strip(c.Body)))))
 	}
-	if thread, note := fitThread(entries, commentLimit, discussionLimit); len(thread) > 0 {
-		fmt.Fprintf(&b, "\n## Earlier comments\n\n%s%s\n", note, strings.Join(thread, "\n\n"))
+	thread, note := fitThread(entries, commentLimit, discussionLimit)
+	if len(thread) == 0 {
+		return ""
 	}
-	fmt.Fprintf(&b, "\n## Question from @%s\n\n%s\n", cmd.Author, cmd.Args)
-	return b.String()
+	return fmt.Sprintf("\n## %s\n\n%s%s\n", heading, note, strings.Join(thread, "\n\n"))
 }
 
 // modelEffort words the model and effort of a run the same way in the placeholder and the footer.

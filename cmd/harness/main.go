@@ -285,19 +285,19 @@ func runDispatch(ctx context.Context, opt options, issue int64, stdout io.Writer
 		Paused:       isTrue(getenv("HARNESS_PAUSED")),
 		RunURL:       client.RunURL(getenv("GITHUB_RUN_ID")),
 	}
+	work := gitops.Repo{
+		// Asked before each fetch and push: a GitHub App's token is renewed mid-run (G14).
+		Dir: dir, Credentials: client.GitCredentials,
+		AuthorName: bot, AuthorEmail: client.CommitEmail(bot),
+	}
+	// `/ai ask` on a pull request fetches its branch, onboarded or not.
+	d.Work = work
 	if _, statErr := os.Stat(opt.projectFile); statErr == nil {
 		cat, proj, err := loadConfig(opt)
 		if err != nil {
 			return err
 		}
-		d.States = &dispatch.StateRunner{
-			Catalog: cat, Project: proj, Checks: runCheck,
-			Work: gitops.Repo{
-				// Asked before each fetch and push: a GitHub App's token is renewed mid-run (G14).
-				Dir: dir, Credentials: client.GitCredentials,
-				AuthorName: bot, AuthorEmail: client.CommitEmail(bot),
-			},
-		}
+		d.States = &dispatch.StateRunner{Catalog: cat, Project: proj, Checks: runCheck, Work: work}
 	}
 	n, err := d.HandleIssue(ctx, issue)
 	if err != nil {

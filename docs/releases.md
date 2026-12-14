@@ -4,7 +4,7 @@ What each release of ai-harness requires of an onboarded repository, newest firs
 
 A change that needs action in onboarded repositories adds an entry here, under the unreleased heading; the heading is renamed when the release is tagged.
 
-## Unreleased (next after v0.11.0)
+## Unreleased (next after v0.12.0)
 
 - **ai-harness keeps no registry of the repositories that use it** ([Inc 10](plans/no-registry.md)). No change is needed in onboarded repositories, which never read it. For operators:
   - `projects/` is gone. `harness onboard` writes nothing to your checkout, and `/onboard apply` opens no registry pull request in ai-harness: onboarding is one pull request, in the target.
@@ -13,9 +13,13 @@ A change that needs action in onboarded repositories adds an entry here, under t
   - `harness upgrade` checks the repository's open tickets first, also with `--dry-run`, and stops when one is pinned to a workflow version the target release removes ([Upgrading](onboarding.md#upgrading)). This replaces the check ai-harness CI ran across registered repositories (D10).
   - An `onboard/<owner>__<repo>` registry pull request still open in ai-harness can be closed without merging.
 
-- **Parts close when their pull request merges into a branch other than the default one.** The platform closes a ticket only when a pull request that says `Closes #n` merges into the default branch, so the engine closes a part itself (it moves to Done and its parent is checked). The workflow `harness onboard` and `harness upgrade` write has a new `pull_request: closed` trigger that runs `harness sync-pull`. A repository without it needs to run `harness upgrade` and apply the new `harness.yaml`; until then the reconcile (every 15 minutes) closes the part.
+## v0.12.0
 
+- **Parts close when their pull request merges into a branch other than the default one.** The platform closes a ticket only when a pull request that says `Closes #n` merges into the default branch, so the engine closes a part itself (it moves to Done and its parent is checked). The workflow `harness onboard` and `harness upgrade` write has a new `pull_request: closed` trigger that runs `harness sync-pull`. A repository without it needs to run `harness upgrade` and apply the new `harness.yaml`; until then the reconcile (every 15 minutes) closes the part.
 - **Workflow `feature@7`: a split ticket gets a parent branch and a pull request.** It is available with the image, and raising `workflows.enabled` to it is optional (`feature@4` to `feature@6` and their tickets keep today's behaviour; `bug@1` is unaffected). With it, `/ai approve` on a split makes a parent branch with a plan and a draft pull request, the parts merge into that branch, and the ticket goes to In Review when its parts are done ([usage](usage.md#a-split-with-a-parent-branch-feature7)). It needs the `pull_request: closed` trigger above, and the bot needs to be able to push branches and open pull requests through the API (a branch protection rule that covers `feature/*` stops an approval).
+- **`/ai ask` in line comments of a pull request.** The agents workflow has a new `pull_request_review_comment: created` trigger, which starts a run when someone comments on a line of a diff ([usage](usage.md#ask-on-a-line-of-a-pull-request)). A repository without it needs to run `harness upgrade` and apply the new `agents.yaml`; until then a line command is answered only when another event starts a run on the pull request (a submitted review, a comment in the conversation). On Gitea the answer goes in the conversation, quoting the file and line; on GitHub it is a reply in the line's thread.
+- **`/ai ask` in a pull request reads the change.** In the conversation of an open pull request, `/ai ask` runs the assistant on the pull request's head branch, with the pull request, its linked ticket and the earlier comments in the task. No change needed.
+- **Agents draw Mermaid diagrams.** The refiner, the architect and the implementer add a Mermaid diagram where it helps, and the reviewer checks the docs diagrams a change affects ([usage](usage.md)). No change needed.
 
 ## v0.11.0
 
