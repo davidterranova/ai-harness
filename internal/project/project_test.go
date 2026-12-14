@@ -70,3 +70,38 @@ func TestTicketBudget(t *testing.T) {
 		t.Fatal("a negative budget must be rejected")
 	}
 }
+
+func TestMaxTicketBudget(t *testing.T) {
+	base := "workflows: { default: feature, enabled: { feature: 1 } }\n"
+	tests := []struct {
+		name, limits string
+		want         *float64
+		wantErr      string
+	}{
+		{"unset", "", nil, ""},
+		{"a ceiling", "limits: { max_ticket_budget_usd: 30 }\n", ptr(30), ""},
+		{"no ceiling", "limits: { max_ticket_budget_usd: 0 }\n", ptr(0), ""},
+		{"a ceiling above the budget", "limits: { ticket_budget_usd: 5, max_ticket_budget_usd: 30 }\n", ptr(30), ""},
+		{"a ceiling equal to the budget", "limits: { ticket_budget_usd: 5, max_ticket_budget_usd: 5 }\n", ptr(5), ""},
+		{"negative", "limits: { max_ticket_budget_usd: -1 }\n", nil, "must be 0 (no ceiling) or more"},
+		{"below the budget", "limits: { ticket_budget_usd: 10, max_ticket_budget_usd: 5 }\n", nil, "must be at least limits.ticket_budget_usd"},
+		{"with no budget limit", "limits: { ticket_budget_usd: 0, max_ticket_budget_usd: 5 }\n", nil, "must be at least limits.ticket_budget_usd"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg, err := Decode([]byte(base + tt.limits))
+			if tt.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+					t.Fatalf("err = %v, want %q", err, tt.wantErr)
+				}
+				return
+			}
+			got := cfg.MaxTicketBudgetUSD
+			if err != nil || (got == nil) != (tt.want == nil) || (got != nil && *got != *tt.want) {
+				t.Fatalf("MaxTicketBudgetUSD = %v, %v; want %v", got, err, tt.want)
+			}
+		})
+	}
+}
+
+func ptr(v float64) *float64 { return &v }

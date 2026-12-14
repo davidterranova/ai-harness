@@ -281,6 +281,112 @@ func TestTheRaisedBudgetIsAnnouncedOnTheTicket(t *testing.T) {
 	}
 }
 
+// TestTheBudgetCeiling: `--budget` above the ceiling does nothing, the repository's ceiling replaces
+// the harness's, and a recorded budget above a ceiling lowered since counts as the ceiling.
+func TestTheBudgetCeiling(t *testing.T) {
+	ctx := context.Background()
+	f := func(v float64) *float64 { return &v }
+	tests := []struct {
+		name        string
+		harness     float64  // defaults.max_ticket_budget_usd
+		project     *float64 // limits.max_ticket_budget_usd
+		command     string
+		wantRefused bool
+		wantBudget  float64 // ticketBudget after the command
+		wantInReply string
+	}{
+		{"under the ceiling", 50, nil, "/ai retry --budget 20", false, 20, "now $20.00"},
+		{"at the ceiling", 50, nil, "/ai retry --budget 50", false, 50, "now $50.00"},
+		{"above the ceiling", 50, nil, "/ai retry --budget 80", true, 5, "$80.00 is above $50.00"},
+		{"the repository's ceiling wins", 50, f(100), "/ai retry --budget 80", false, 80, "now $80.00"},
+		{"the repository's lower ceiling", 50, f(10), "/ai retry --budget 20", true, 5, "$20.00 is above $10.00"},
+		{"no ceiling in the repository", 50, f(0), "/ai retry --budget 500", false, 500, "now $500.00"},
+		{"no ceiling anywhere", 0, nil, "/ai retry --budget 500", false, 500, "now $500.00"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			mem, svc := workSetup(t, &scriptRunner{}, &fakeWork{}, nil)
+			svc.Agents.Claude.TicketBudgetUSD = 5
+			svc.Agents.Claude.MaxTicketBudgetUSD = tt.harness
+			svc.States.Project.MaxTicketBudgetUSD = tt.project
+			postCommand(t, mem, svc, 4, "dev", tt.command)
+			reply := lastComment(mem, 4)
+			if !strings.Contains(reply, tt.wantInReply) {
+				t.Errorf("reply misses %q:\n%s", tt.wantInReply, reply)
+			}
+			if refused := !strings.Contains(reply, retryMarker); refused != tt.wantRefused {
+				t.Errorf("refused = %t, want %t:\n%s", refused, tt.wantRefused, reply)
+			}
+			if tt.wantRefused && strings.Contains(reply, "ai-harness:budget") {
+				t.Errorf("a refused command records no budget:\n%s", reply)
+			}
+			if got, err := svc.ticketBudget(ctx, 4, mustComments(t, mem, 4)); err != nil || got != tt.wantBudget {
+				t.Errorf("ticketBudget = %v, %v; want %v", got, err, tt.wantBudget)
+			}
+		})
+	}
+
+	t.Run("a budget recorded above a ceiling lowered since", func(t *testing.T) {
+		mem, svc := workSetup(t, &scriptRunner{}, &fakeWork{}, nil)
+		svc.Agents.Claude.TicketBudgetUSD = 5
+		postCommand(t, mem, svc, 4, "dev", "/ai retry --budget 40")
+		svc.States.Project.MaxTicketBudgetUSD = f(25)
+		if got, err := svc.ticketBudget(ctx, 4, mustComments(t, mem, 4)); err != nil || got != 25 {
+			t.Errorf("ticketBudget = %v, %v; want the ceiling, 25", got, err)
+		}
+	})
+}
+
+func TestBudgetCeilingFollowsTheBudget(t *testing.T) {
+	f := func(v float64) *float64 { return &v }
+	tests := []struct {
+		name             string
+		ceiling, harness float64
+		project          *float64 // limits.ticket_budget_usd
+		want             float64
+	}{
+		{"the harness ceiling", 50, 5, nil, 50},
+		{"never below the repository's budget", 50, 5, f(80), 80},
+		{"none when the budget is no limit", 50, 5, f(0), 0},
+		{"none when there is no ceiling", 0, 5, nil, 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, svc := workSetup(t, &scriptRunner{}, &fakeWork{}, nil)
+			svc.Agents.Claude.MaxTicketBudgetUSD, svc.Agents.Claude.TicketBudgetUSD = tt.ceiling, tt.harness
+			svc.States.Project.TicketBudgetUSD = tt.project
+			if got := svc.budgetCeiling(); got != tt.want {
+				t.Errorf("budgetCeiling = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestBudgetReachedSaysHowToGoOn(t *testing.T) {
+	tests := []struct {
+		name           string
+		ceiling, spent float64
+		want           []string
+	}{
+		{"no ceiling", 0, 5.20, []string{"more than $5.20", "/ai retry --budget 11"}},
+		{"under the ceiling", 50, 5.20, []string{"more than $5.20 and at most $50.00", "/ai retry --budget 11"}},
+		{"the suggestion stops at the ceiling", 8, 5.20, []string{"at most $8.00", "/ai retry --budget 8"}},
+		{"at the ceiling", 8, 8.40, []string{"cannot give a ticket more than $8.00", "raise `limits.max_ticket_budget_usd`"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, svc := workSetup(t, &scriptRunner{}, &fakeWork{}, nil)
+			svc.Agents.Claude.TicketBudgetUSD, svc.Agents.Claude.MaxTicketBudgetUSD = 5, tt.ceiling
+			got := svc.howToGoOn(tt.spent, 5)
+			for _, w := range tt.want {
+				if !strings.Contains(got, w) {
+					t.Errorf("misses %q:\n%s", w, got)
+				}
+			}
+		})
+	}
+}
+
 // postCommand posts a command on an issue or pull request and handles it.
 func postCommand(t *testing.T, mem *forge.Memory, svc *Service, number int64, author, text string) {
 	t.Helper()

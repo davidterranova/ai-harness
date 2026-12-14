@@ -228,8 +228,8 @@ func (s *Service) RunState(ctx context.Context, number int64) (bool, error) {
 	if budget > 0 {
 		if spent := spentOn(comments, s.Bot); spent >= budget {
 			s.setAgentLabel(ctx, number, labelFailed)
-			body := fmt.Sprintf("💸 **Ticket budget reached**: agents have spent about $%.2f on this ticket, and its budget is $%.2f, so the `%s` agent did not start.\n\nTo go on, give the ticket a higher budget and run the agent again: comment `/ai retry --budget <usd>` with more than $%.2f, for example `/ai retry --budget %.0f`. To raise it for every ticket, set `limits.ticket_budget_usd` in `.ai-harness/project.yaml`.",
-				spent, budget, a.Name, spent, suggestBudget(spent, budget))
+			body := fmt.Sprintf("💸 **Ticket budget reached**: agents have spent about $%.2f on this ticket, and its budget is $%.2f, so the `%s` agent did not start.\n\n%s",
+				spent, budget, a.Name, s.howToGoOn(spent, budget))
 			return true, s.finishRun(ctx, number, claim.ID, body+"\n\n"+runTag(a.Name, entry, round))
 		}
 	}
@@ -491,10 +491,7 @@ func (s *Service) ticketBudget(ctx context.Context, ticket int64, comments []for
 	if err != nil || usd > 0 {
 		return usd, err
 	}
-	if b := s.States.Project.TicketBudgetUSD; b != nil {
-		return *b, nil
-	}
-	return s.Agents.Claude.TicketBudgetUSD, nil
+	return s.baseBudget(), nil
 }
 
 // raisedBudget returns the newest budget recorded on the ticket that a person asked for, 0 if none.
@@ -517,6 +514,10 @@ func (s *Service) raisedBudget(ctx context.Context, ticket int64, comments []for
 			return 0, err
 		}
 		if ok {
+			if ceiling := s.budgetCeiling(); ceiling > 0 && usd > ceiling {
+				s.Log.Info("a budget above the ceiling counts as the ceiling", "issue", ticket, "budget", usd, "ceiling", ceiling)
+				usd = ceiling
+			}
 			return usd, nil
 		}
 		s.Log.Warn("ignoring a budget no person asked for", "issue", ticket, "budget", m[1], "command", cmd, "on", on)
@@ -553,10 +554,51 @@ func (s *Service) askedForBudget(ctx context.Context, ticket int64, comments []f
 	return false, nil
 }
 
-// suggestBudget is the budget the budget-reached comment proposes: twice the current one, and
-// at least $5 more than what agents have spent.
-func suggestBudget(spent, budget float64) float64 {
-	return math.Ceil(math.Max(2*budget, spent+5))
+// baseBudget is the budget of a ticket no command changed: the repository's, or the harness default.
+func (s *Service) baseBudget() float64 {
+	if s.States != nil && s.States.Project.TicketBudgetUSD != nil {
+		return *s.States.Project.TicketBudgetUSD
+	}
+	return s.Agents.Claude.TicketBudgetUSD
+}
+
+// budgetCeiling is the highest budget a command may give a ticket (`--budget`), 0 for no ceiling:
+// the repository's, or the harness default. It is never below the budget tickets get anyway, and
+// there is none when that budget is no limit, since a command can then only lower it.
+func (s *Service) budgetCeiling() float64 {
+	ceiling := s.Agents.Claude.MaxTicketBudgetUSD
+	if s.States != nil && s.States.Project.MaxTicketBudgetUSD != nil {
+		ceiling = *s.States.Project.MaxTicketBudgetUSD
+	}
+	base := s.baseBudget()
+	if ceiling == 0 || base == 0 {
+		return 0
+	}
+	return math.Max(ceiling, base)
+}
+
+// checkBudget refuses a `--budget` above the ceiling.
+func (s *Service) checkBudget(usd float64) error {
+	if ceiling := s.budgetCeiling(); ceiling > 0 && usd > ceiling {
+		return fmt.Errorf("`--budget`: $%.2f is above $%.2f, the most a command may give a ticket here (`limits.max_ticket_budget_usd` in `.ai-harness/project.yaml`)", usd, ceiling)
+	}
+	return nil
+}
+
+// howToGoOn is what the budget-reached comment says to do: raise the ticket's budget with a command,
+// up to the ceiling, or the ceiling itself once the ticket is at it.
+func (s *Service) howToGoOn(spent, budget float64) string {
+	suggest := math.Ceil(math.Max(2*budget, spent+5)) // twice the budget, and at least $5 over the spend
+	ceiling := s.budgetCeiling()
+	switch {
+	case ceiling > 0 && spent >= ceiling:
+		return fmt.Sprintf("A command cannot give a ticket more than $%.2f here, and agents have already spent that. To go on, raise `limits.max_ticket_budget_usd` in `.ai-harness/project.yaml`, then comment `/ai retry --budget <usd>`.", ceiling)
+	case ceiling > 0:
+		return fmt.Sprintf("To go on, give the ticket a higher budget and run the agent again: comment `/ai retry --budget <usd>` with more than $%.2f and at most $%.2f, for example `/ai retry --budget %.0f`. To raise it for every ticket, set `limits.ticket_budget_usd` in `.ai-harness/project.yaml`.",
+			spent, ceiling, math.Min(suggest, math.Floor(ceiling)))
+	}
+	return fmt.Sprintf("To go on, give the ticket a higher budget and run the agent again: comment `/ai retry --budget <usd>` with more than $%.2f, for example `/ai retry --budget %.0f`. To raise it for every ticket, set `limits.ticket_budget_usd` in `.ai-harness/project.yaml`.",
+		spent, suggest)
 }
 
 // errStopped ends a run that a human paused while it worked.

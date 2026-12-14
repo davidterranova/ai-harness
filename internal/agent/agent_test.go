@@ -103,6 +103,9 @@ func TestLoadRejects(t *testing.T) {
 		"refine and open a PR":   {map[string]string{"agents/assistant.yaml": strings.Replace(assistantYAML, "can: { comment: true }", "can: { refine: true, open_pr: true }", 1)}, "not several"},
 		"unknown agent effort":   {map[string]string{"agents/assistant.yaml": assistantYAML + "effort: extreme\n"}, `effort "extreme"`},
 		"unknown default effort": {map[string]string{"claude.yaml": strings.Replace(claudeYAML, "timeout: 30m", "timeout: 30m, effort: huge", 1)}, `defaults.effort "huge"`},
+		"negative ceiling":       {map[string]string{"claude.yaml": strings.Replace(claudeYAML, "timeout: 30m", "timeout: 30m, max_ticket_budget_usd: -1", 1)}, "defaults.max_ticket_budget_usd must be 0"},
+		"ceiling below budget":   {map[string]string{"claude.yaml": strings.Replace(claudeYAML, "timeout: 30m", "timeout: 30m, ticket_budget_usd: 5, max_ticket_budget_usd: 3", 1)}, "must be at least ticket_budget_usd"},
+		"ceiling and no limit":   {map[string]string{"claude.yaml": strings.Replace(claudeYAML, "timeout: 30m", "timeout: 30m, max_ticket_budget_usd: 50", 1)}, "must be at least ticket_budget_usd ($0.00"},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -110,6 +113,13 @@ func TestLoadRejects(t *testing.T) {
 				t.Fatalf("got %v, want error containing %q", err, tc.want)
 			}
 		})
+	}
+}
+
+func TestLoadReadsTheBudgetCeiling(t *testing.T) {
+	cfg, err := Load(harnessFS(map[string]string{"claude.yaml": strings.Replace(claudeYAML, "timeout: 30m", "timeout: 30m, ticket_budget_usd: 5, max_ticket_budget_usd: 50", 1)}))
+	if err != nil || cfg.Claude.TicketBudgetUSD != 5 || cfg.Claude.MaxTicketBudgetUSD != 50 {
+		t.Fatalf("claude = %+v, %v", cfg.Claude, err)
 	}
 }
 
