@@ -22,28 +22,27 @@ type pin struct {
 	Number int64
 }
 
-// runWorkflows reports the open tickets pinned to each workflow version, in ai-harness and every
-// repository of the registry. With --base, it also fails when a workflow version removed since that
-// revision still has open tickets: removing a version is safe only once none is pinned to it (D10).
+// runWorkflows reports the open tickets of FORGE_REPO pinned to each workflow version. With --base,
+// it also fails when a workflow version removed since that revision still has open tickets there.
+// Other repositories are protected when they upgrade: `harness upgrade` refuses a release that
+// drops a version their open tickets use (D10, Inc 10).
 func runWorkflows(ctx context.Context, args []string, stdout, stderr io.Writer, getenv func(string) string) error {
 	fs := flag.NewFlagSet("workflows", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	harnessDir := fs.String("harness", defaultHarnessDir(getenv), "harness directory")
-	registry := fs.String("registry", "projects", "directory of the onboarded repositories' registry files")
+	removedFlag := removedFlags(fs, noRegistry, "registry")
 	base := fs.String("base", "", "git revision: fail if a workflow version removed since then still has open tickets")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	repos, err := registryRepos(*registry)
-	if err != nil {
+	if err := removedFlag(); err != nil {
 		return err
 	}
 	cfg, err := forgeConfig(getenv)
 	if err != nil {
 		return err
 	}
-	repos = append([]string{cfg.Repo}, repos...)
-	pins, unread, err := collectPins(ctx, repos, func(repo string) (lister, error) {
+	pins, unread, err := collectPins(ctx, []string{cfg.Repo}, func(repo string) (lister, error) {
 		return openForge(cfg.ForRepo(repo))
 	})
 	if err != nil {

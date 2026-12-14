@@ -32,8 +32,9 @@ jobs:
           if [ "${GITHUB_EVENT_NAME}" = push ]; then base="HEAD~1"; fi
           go run ./cmd/harness validate --base "$base"
       - name: Workflow versions still in use stay (D10)
-        # validate --base lets a version be removed; this fails while an open ticket in ai-harness or
-        # an onboarded repository is still pinned to it. Reads issues with the bot's token.
+        # validate --base lets a version be removed; this fails while an open ticket in ai-harness is
+        # still pinned to it. Other repositories are checked by `harness upgrade` (Inc 10). Reads
+        # issues with the bot's token.
         env:
           GITEA_URL: ${{ github.server_url }}
           GITEA_REPO: ${{ github.repository }}
