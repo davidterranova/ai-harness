@@ -212,6 +212,7 @@ The implementer continues on the same branch and pushes to the same pull request
 - **Resume it:** comment `/ai resume`. It removes the pause and starts the agent due in the ticket's current state.
 - **Stop everything:** set the Actions variable `HARNESS_PAUSED` to `true` on the repository, or on the `homelab` organisation for all repositories. From the next event, no agent starts and commands are declined with a reply. Delete the variable to resume; a ticket then needs a new event (a `/ai retry` or a move command) to start its agent.
 - **Retry after a failure:** comment `/ai retry` on the ticket or its pull request. The agent of the ticket's current state runs again, once. Moving the ticket out of its state and back still works too.
+- **Go over the ticket's budget:** comment `/ai retry --budget <usd>`, for example `/ai retry --budget 15`. The ticket gets that new budget and the agent runs again ([Ticket budget](#ticket-budget)).
 
 ### Next possible actions
 
@@ -238,7 +239,7 @@ Write them at the start of a comment, on an issue or a pull request. Only the re
 | `/ai refine` | a ticket in Todo or Architecture (`feature@5`, `feature@6`) | Moves it to Refinement; the refiner starts. |
 | `/ai reproduce` | a bug in Triage or Confirm | Moves it to Reproduce; the reproducer starts. |
 | `/ai back` | a feature in In Progress; a bug in Fix or Reproduce | Moves it back one step: In Progress → Todo, Fix → Confirm, Reproduce → Triage. |
-| `/ai retry` | a ticket, or its PR | Runs the agent of the ticket's current state again, after a failure or to start over. |
+| `/ai retry` | a ticket, or its PR | Runs the agent of the ticket's current state again, after a failure or to start over. Takes `--model`, `--effort` and `--budget` (below). |
 | `/ai stop` | a ticket, or its PR | Pauses the ticket (`ai/paused`): no agent starts, and a running one stops before it pushes or posts. |
 | `/ai resume` | a ticket, or its PR | Removes the pause and starts the agent due in the ticket's current state. A ticket that is not paused is left as it is. |
 | `/ai migrate <workflow>@<version>` | a ticket, or its PR | Moves the ticket to another workflow version, keeping its status. |
@@ -248,7 +249,11 @@ Write them at the start of a comment, on an issue or a pull request. Only the re
 
 **Model and effort for one run.** The commands that start an agent (`ask`, `fix`, `retry`, `approve` and the move commands) take `--model` and `--effort` before the rest of the command, for example `/ai fix --effort max match NFR-2 and NFR-3` or `/ai retry --model strong --effort xhigh`. `--model` takes an alias of `harness/claude.yaml` (`fast` for Haiku, `default` for Sonnet, `strong` for Opus, `xstrong` for Fable 5.2) or a `claude-*` model id; `--effort` takes `low`, `medium`, `high`, `xhigh` or `max`. They apply to the next run of the agent the command starts, then the agent's own settings apply again; the run's footer shows the model and effort it used. A wrong flag gets a reply saying why, and the command does nothing. A command that starts no agent (`/ai approve` into Todo, a move into a state without an agent) says the flags change nothing. A stronger model or a higher effort costs more (Fable 5.2 costs twice Opus's price per token), and counts against the ticket's budget like any run.
 
-Each command gets exactly one reply, even when several runs start at once; a command that moves the ticket with `--model` or `--effort` first posts a short notice of them, so the agent of the new state reads them whichever run starts it. A failed command gets a reply saying why, with the run log; post it again to retry.
+Each command gets exactly one reply, even when several runs start at once; a command that moves the ticket with `--model`, `--effort` or `--budget` first posts a short notice of them, so the agent of the new state reads them whichever run starts it. A failed command gets a reply saying why, with the run log; post it again to retry.
+
+### Ticket budget
+
+Agents stop on a ticket once their estimated cost there, the sum of the run footers on the ticket, reaches its budget ($5 unless the repository sets another in `project.yaml`). To let them go on, give `--budget <usd>` to a command that starts a ticket's agent (`fix`, `retry`, `approve` and the move commands), for example `/ai retry --budget 15`. The value is in dollars (`15`, `7.50` or `$15`) and is the ticket's new total, not an amount to add: it must be more than what agents have already spent there, or the run stops again. Unlike `--model` and `--effort`, it stays for the rest of the ticket's life, until another `--budget` changes it. It can lower the budget too. The bot records it on the ticket ("💸 The budget of this ticket is now $15.00"), and the engine checks each record against the command it names: the command must ask for that same amount, and its author must be allowed to command agents, so a forged record, in an agent's report for example, is ignored. `/ai ask` takes no `--budget`, since answers never stop at the budget (their cost still counts toward it).
 
 ## Labels
 
@@ -284,7 +289,7 @@ A version can be removed from ai-harness once no open ticket there is pinned to 
 
 - **`ai/failed` on a ticket:** read the bot's comment (it names the cause) and follow its **Run log** link. The log has a transcript of the run: one line per tool call, message and tool error. Retry with `/ai retry`.
 - **"The agent changed only CI files":** the whole change was under `.gitea/` or `.github/`, so there was nothing to push and no pull request was opened (`ai/failed`). The comment holds the patch: apply it in a pull request of your own, then move the ticket on, or `/ai retry` if work is left for the agent.
-- **"Ticket budget reached":** the agents' estimated cost on this ticket reached its budget ($5 by default). Raise `limits.ticket_budget_usd` in `.ai-harness/project.yaml` (0 means no limit), then `/ai retry`.
+- **"Ticket budget reached":** the agents' estimated cost on this ticket reached its budget ($5 by default). To go on with this ticket only, comment `/ai retry --budget <usd>` with more than the amount spent ([Ticket budget](#ticket-budget)). To raise it for every ticket, set `limits.ticket_budget_usd` in `.ai-harness/project.yaml` (0 means no limit), then `/ai retry`.
 - **"This run never reported":** the job was killed (its 55-minute limit, or a lost runner) before the agent finished. The reconcile, every 15 minutes, marks such runs failed after 70 minutes. `/ai retry`.
 - **"The harness is paused":** the `HARNESS_PAUSED` variable is set on the repository or the organisation.
 - **Nothing happens after a command:** look at the repository's **Actions** tab. `harness` runs sync the board and `agents` runs run the agents. A run waits for a free runner; the image is pulled on each job.
@@ -307,7 +312,7 @@ A version can be removed from ai-harness once no open ticket there is pinned to 
 | Turns per run | 40 (implementer 80, assistant 25) | `max_turns` in `harness/claude.yaml` and each agent |
 | Effort per run | the CLI's default (refiner and architect `high`) | `effort` in `harness/claude.yaml` (`defaults`) and each agent: `low`, `medium`, `high`, `xhigh` or `max`; a command can change it for one run ([Comment commands](#comment-commands)) |
 | Time per run | 30m (implementer 40m, reviewer 20m, assistant 10m) | `timeout` in the same files; the job itself stops at 55 minutes |
-| Cost per ticket | $5, estimated, failed runs included | `defaults.ticket_budget_usd` in `harness/claude.yaml`; `limits.ticket_budget_usd` in a repository's `project.yaml` |
+| Cost per ticket | $5, estimated, failed runs included | `defaults.ticket_budget_usd` in `harness/claude.yaml`; `limits.ticket_budget_usd` in a repository's `project.yaml`; `--budget <usd>` on a command, for one ticket ([Ticket budget](#ticket-budget)) |
 | Review rounds | 3 | `MaxReviewRounds` in the engine |
 | Check attempts per round | 2 | `MaxAttempts` in the engine |
 | Kill switch | off | `HARNESS_PAUSED=true`, repository or organisation Actions variable |

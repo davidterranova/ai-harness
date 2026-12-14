@@ -27,6 +27,11 @@ func TestParseOverride(t *testing.T) {
 		{"unknown model", "--model turbo fix it", Override{}, "", `"turbo" is neither`},
 		{"unknown flag", "--temperature 1 fix it", Override{}, "", "`--temperature` is not a flag"},
 		{"no value", "--effort", Override{}, "", "`--effort` needs a value"},
+		{"budget", "--budget 10", Override{Budget: 10}, "", ""},
+		{"budget in dollars with effort", "--budget $7.50 --effort high match NFR-2", Override{Budget: 7.5, Effort: "high"}, "match NFR-2", ""},
+		{"zero budget", "--budget 0", Override{}, "", "more than $0"},
+		{"budget that is no amount", "--budget ten", Override{}, "", "not an amount of dollars"},
+		{"budget with three decimals", "--budget 1.234", Override{}, "", "not an amount of dollars"},
 	}
 	_, svc := setup(t, &fakeRunner{})
 	for _, tt := range tests {
@@ -172,7 +177,11 @@ func TestOverrideErrorsAndIgnoredFlags(t *testing.T) {
 		{"a wrong flag does nothing", "status/architecture", "/ai fix --effort huge match the NFRs", "status/architecture",
 			[]string{"`--effort`: effort \"huge\" must be one of", "nothing was done", "`--effort <level>`"}},
 		{"approve into a state with no agent", "status/refinement", "/ai approve --effort max", "status/todo",
-			[]string{"Approved: the ticket moves to **Todo**", "`--model` and `--effort` change nothing"}},
+			[]string{"Approved: the ticket moves to **Todo**", "its flags (`--model`, `--effort`, `--budget`) change nothing"}},
+		{"approve with a budget into a state with no agent", "status/refinement", "/ai approve --budget 20", "status/todo",
+			[]string{"Approved: the ticket moves to **Todo**", "change nothing"}},
+		{"ask refuses a budget", "status/architecture", "/ai ask --budget 20 why two options?", "status/architecture",
+			[]string{"`/ai ask` does not stop at it", "nothing was done", "`--budget <usd>`"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -183,7 +192,7 @@ func TestOverrideErrorsAndIgnoredFlags(t *testing.T) {
 					t.Errorf("reply misses %q:\n%s", want, reply)
 				}
 			}
-			if strings.Contains(reply, retryMarker) || strings.Contains(reply, "ai-harness:override") {
+			if strings.Contains(reply, retryMarker) || strings.Contains(reply, "ai-harness:override") || strings.Contains(reply, "ai-harness:budget") {
 				t.Errorf("the reply starts no run:\n%s", reply)
 			}
 			if got := statusOf(t, mem); got != tt.wantStatus {

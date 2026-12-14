@@ -109,6 +109,9 @@ func (s *Service) handleLine(ctx context.Context, number int64, cmd Command) err
 		return s.replyLine(ctx, number, cmd, fmt.Sprintf(linesOnlyAskReply, cmd.Verb))
 	}
 	o, rest, err := s.parseOverride(cmd.Args)
+	if err == nil && o.Budget > 0 {
+		err = errAskBudget
+	}
 	if err != nil {
 		return s.replyLine(ctx, number, cmd, fmt.Sprintf("%s, so nothing was done. %s", err, flagsHelp(s.Agents.Claude.Models)))
 	}
