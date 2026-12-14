@@ -24,6 +24,9 @@ type Config struct {
 	Agents map[string]AgentSettings
 	// TicketBudgetUSD replaces the harness's per-ticket budget when set; 0 means no limit.
 	TicketBudgetUSD *float64
+	// MaxTicketBudgetUSD replaces the harness's ceiling on the budget a command may give a ticket
+	// when set; 0 means no ceiling.
+	MaxTicketBudgetUSD *float64
 }
 
 // AgentSettings are a repository's adjustments to one agent.
@@ -76,7 +79,8 @@ type fileModel struct {
 	Checks []string                     `yaml:"checks"`
 	Agents map[string]agentSettingsFile `yaml:"agents"`
 	Limits struct {
-		TicketBudgetUSD *float64 `yaml:"ticket_budget_usd"`
+		TicketBudgetUSD    *float64 `yaml:"ticket_budget_usd"`
+		MaxTicketBudgetUSD *float64 `yaml:"max_ticket_budget_usd"`
 	} `yaml:"limits"`
 }
 
@@ -96,9 +100,18 @@ func Decode(raw []byte) (Config, error) {
 	if err := dec.Decode(&m); err != nil {
 		return Config{}, fmt.Errorf("decode project config: %w", err)
 	}
-	cfg := Config{DefaultWorkflow: m.Workflows.Default, Enabled: m.Workflows.Enabled, Checks: m.Checks, TicketBudgetUSD: m.Limits.TicketBudgetUSD}
+	cfg := Config{DefaultWorkflow: m.Workflows.Default, Enabled: m.Workflows.Enabled, Checks: m.Checks, TicketBudgetUSD: m.Limits.TicketBudgetUSD, MaxTicketBudgetUSD: m.Limits.MaxTicketBudgetUSD}
 	if b := cfg.TicketBudgetUSD; b != nil && *b < 0 {
 		return Config{}, errors.New("limits.ticket_budget_usd must be 0 (no limit) or more")
+	}
+	if c := cfg.MaxTicketBudgetUSD; c != nil {
+		if *c < 0 {
+			return Config{}, errors.New("limits.max_ticket_budget_usd must be 0 (no ceiling) or more")
+		}
+		// Below the harness default budget, which is not known here, the engine raises it to that budget.
+		if b := cfg.TicketBudgetUSD; b != nil && *c > 0 && (*b == 0 || *b > *c) {
+			return Config{}, fmt.Errorf("limits.max_ticket_budget_usd ($%.2f) must be at least limits.ticket_budget_usd ($%.2f, where 0 means no limit)", *c, *b)
+		}
 	}
 	for name, a := range m.Agents {
 		if cfg.Agents == nil {

@@ -32,6 +32,19 @@ func CheckEffort(e string) error {
 	return fmt.Errorf("effort %q must be one of %s", e, strings.Join(Efforts, ", "))
 }
 
+// CheckBudgetCeiling checks a ceiling on the budget a command may give a ticket against the
+// budget tickets get without one: 0 means no ceiling, and a ceiling lower than that budget would
+// refuse any raise.
+func CheckBudgetCeiling(budget, ceiling float64) error {
+	switch {
+	case ceiling < 0:
+		return errors.New("max_ticket_budget_usd must be 0 (no ceiling) or more")
+	case ceiling > 0 && (budget == 0 || budget > ceiling):
+		return fmt.Errorf("max_ticket_budget_usd ($%.2f) must be at least ticket_budget_usd ($%.2f, where 0 means no limit)", ceiling, budget)
+	}
+	return nil
+}
+
 // Claude holds how the harness reaches Claude and the defaults every agent inherits.
 type Claude struct {
 	// TokenEnv is the environment variable that carries the credential (a Gitea Actions secret).
@@ -48,6 +61,9 @@ type Claude struct {
 	// TicketBudgetUSD stops agents on a ticket once their estimated cost there reaches it; 0 means
 	// no limit. A repository's project.yaml can set its own.
 	TicketBudgetUSD float64
+	// MaxTicketBudgetUSD is the highest budget a command may give a ticket (`--budget`); 0 means no
+	// ceiling. A repository's project.yaml can set its own.
+	MaxTicketBudgetUSD float64
 }
 
 // Agent is one agent definition, with Claude defaults applied.
@@ -143,11 +159,12 @@ type claudeFile struct {
 	} `yaml:"auth"`
 	Models   map[string]string `yaml:"models"`
 	Defaults struct {
-		Model           string  `yaml:"model"`
-		Effort          string  `yaml:"effort"`
-		MaxTurns        int     `yaml:"max_turns"`
-		Timeout         string  `yaml:"timeout"`
-		TicketBudgetUSD float64 `yaml:"ticket_budget_usd"`
+		Model              string  `yaml:"model"`
+		Effort             string  `yaml:"effort"`
+		MaxTurns           int     `yaml:"max_turns"`
+		Timeout            string  `yaml:"timeout"`
+		TicketBudgetUSD    float64 `yaml:"ticket_budget_usd"`
+		MaxTicketBudgetUSD float64 `yaml:"max_ticket_budget_usd"`
 	} `yaml:"defaults"`
 }
 
@@ -214,7 +231,7 @@ func Load(fsys fs.FS) (Config, error) {
 }
 
 func (cf claudeFile) toDomain() (Claude, error) {
-	c := Claude{AuthMode: cf.Auth.Mode, TokenEnv: cf.Auth.Secret, Models: cf.Models, MaxTurns: cf.Defaults.MaxTurns, TicketBudgetUSD: cf.Defaults.TicketBudgetUSD}
+	c := Claude{AuthMode: cf.Auth.Mode, TokenEnv: cf.Auth.Secret, Models: cf.Models, MaxTurns: cf.Defaults.MaxTurns, TicketBudgetUSD: cf.Defaults.TicketBudgetUSD, MaxTicketBudgetUSD: cf.Defaults.MaxTicketBudgetUSD}
 	var errs []error
 	switch c.AuthMode {
 	case "oauth_token", "api_key":
@@ -238,6 +255,9 @@ func (cf claudeFile) toDomain() (Claude, error) {
 	}
 	if c.TicketBudgetUSD < 0 {
 		errs = append(errs, errors.New("defaults.ticket_budget_usd must be 0 (no limit) or more"))
+	}
+	if err := CheckBudgetCeiling(c.TicketBudgetUSD, c.MaxTicketBudgetUSD); err != nil {
+		errs = append(errs, fmt.Errorf("defaults.%w", err))
 	}
 	c.Timeout, err = time.ParseDuration(cf.Defaults.Timeout)
 	if err != nil || c.Timeout <= 0 {

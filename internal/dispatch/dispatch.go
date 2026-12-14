@@ -214,8 +214,12 @@ func (s *Service) handle(ctx context.Context, number int64, cmd Command) error {
 	cmd.Number = number
 	if overridable[cmd.Verb] {
 		o, rest, err := s.parseOverride(cmd.Args)
-		if err == nil && cmd.Verb == "ask" && o.Budget > 0 {
+		switch {
+		case err != nil || o.Budget == 0:
+		case cmd.Verb == "ask":
 			err = errAskBudget
+		default:
+			err = s.checkBudget(o.Budget)
 		}
 		if err != nil {
 			return s.reply(ctx, number, cmd, fmt.Sprintf("%s, so nothing was done. %s", err, flagsHelp(s.Agents.Claude.Models)))
