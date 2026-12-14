@@ -48,6 +48,36 @@ You can send a ticket in review back yourself, with `/ai fix <what to change>` o
 
 `/ai stop` pauses a ticket, even mid-run, and `/ai retry` runs its agent again after a failure. Setting the Actions variable `HARNESS_PAUSED=true` on a repository or the organisation stops every agent. Agents stop on a ticket once their estimated cost there reaches its budget ($5 by default). Runs killed with their job are marked failed by the next reconcile, and every run writes a step-by-step transcript to its job log. On Mondays, the `digest` workflow posts an issue here with this repository's tickets, runs, failures and cost. See [docs/usage.md](docs/usage.md#limits).
 
+## Choosing the model and effort
+
+Every run uses one model and one effort level, and its "⏳" comment and report footer show which. To change them for a single run, put `--model` and `--effort` before the rest of a command that starts an agent (`ask`, `fix`, `retry`, `approve` and the move commands):
+
+```text
+/ai retry --model strong
+/ai fix --model xstrong --effort high handle the empty schema name
+```
+
+`--model` takes an alias of [`harness/claude.yaml`](harness/claude.yaml) or a full `claude-*` model id:
+
+| Alias | Model | Used by |
+|---|---|---|
+| `fast` | Claude Haiku 5.5 | no agent by default |
+| `default` | Claude Sonnet 5.5 | the `assistant`, `implementer`, `reviewer` and `reproducer` |
+| `strong` | Claude Opus 5.5 | the `refiner` and the `architect` |
+| `xstrong` | Claude Fable 5.2 | no agent by default; use it on one run of a hard ticket |
+
+`--effort` takes `low`, `medium`, `high`, `xhigh` or `max`. On `xstrong`, start at `high`.
+
+The flags apply to the next run of that agent only. After it, the usual settings apply again. These are, from the weakest to the strongest:
+
+1. `defaults` in `harness/claude.yaml` (model, effort);
+2. the agent's definition, `harness/agents/<name>.yaml` (`model`, `effort`);
+3. the repository's `.ai-harness/project.yaml`, which can set an agent's model (`agents: { implementer: { model: strong } }`) but not its effort;
+4. the workflow state that starts the agent (`on_enter: { model: ... }`);
+5. `--model` and `--effort` on a command.
+
+A stronger model or a higher effort costs more (Fable 5.2 costs twice Opus's price per token), and counts against the ticket's budget. See [docs/usage.md](docs/usage.md#comment-commands).
+
 ## Bugs and workflow versions (Inc 7)
 
 Open a bug with the **Bug** template: it lands in Triage on the Bugs board. Moved to Reproduce, the `reproducer` agent proves it with a failing test; you confirm, and in Fix the implementer makes that test pass and opens the pull request. New features follow `feature@5`: they start in Refinement, where the `refiner` agent rewrites them with their requirements, edge cases and acceptance criteria, and `/ai approve` moves them to Todo or splits them (Inc 8); the implementer asks its questions first. `feature@6`, enabled in ai-harness, adds an optional Architecture step, where the `architect` agent designs the feature, and a Split state that keeps a split ticket open until its parts are done ([plan](docs/plans/architecture.md)). Tickets keep the version they were pinned to, and `/ai migrate <workflow>@<version>` moves one when you want. `harness workflows` lists which versions open tickets use. See [docs/usage.md](docs/usage.md#the-bug-workflow).
