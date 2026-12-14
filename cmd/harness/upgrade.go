@@ -52,6 +52,7 @@ func runUpgrade(ctx context.Context, args []string, stdout, stderr io.Writer, ge
 	}
 	opt := upgrade.Options{
 		Bot: *bot, ImageTag: *imageTag, Toolchain: *toolchain, LatestWorkflows: *latest, DryRun: *dryRun,
+		EngineVersion: Version,
 	}
 	one := func(ctx context.Context, repo string) (upgrade.Report, error) {
 		client, err := openAdmin(cfg.ForRepo(repo))

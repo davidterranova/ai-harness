@@ -42,6 +42,7 @@ type fakeAdmin struct {
 	deleted   []string
 	deleteErr error
 	prErr     error
+	listErr   error
 }
 
 var _ forge.Admin = (*fakeAdmin)(nil)
@@ -57,6 +58,12 @@ func (f *fakeAdmin) FileContent(_ context.Context, branch, path string) (string,
 		return c, "sha", nil
 	}
 	return "", "", forge.ErrNotFound
+}
+func (f *fakeAdmin) ListIssues(ctx context.Context, lf forge.ListFilter) ([]forge.Issue, error) {
+	if f.listErr != nil {
+		return nil, f.listErr
+	}
+	return f.Memory.ListIssues(ctx, lf)
 }
 func (f *fakeAdmin) CommitFiles(_ context.Context, _, branch, _ string, files map[string]string) (bool, error) {
 	if f.branches[branch] {
@@ -150,6 +157,15 @@ func statusOf(rep Report, name string) string {
 		}
 	}
 	return "missing"
+}
+
+func detailOf(rep Report, name string) string {
+	for _, s := range rep.Steps {
+		if s.Name == name {
+			return s.Detail
+		}
+	}
+	return ""
 }
 
 func TestUpgradeOpensOnePullRequest(t *testing.T) {
@@ -378,8 +394,10 @@ func TestDryRun(t *testing.T) {
 			if len(f.Pulls) != 0 || len(f.deleted) != 0 || len(f.commits) != 0 || rep.Opened {
 				t.Fatal("a dry run writes nothing")
 			}
-			if statusOf(rep, "files") != "dry-run" || !strings.Contains(rep.Steps[0].Detail, ".gitea/workflows/harness.yaml") ||
-				!strings.Contains(rep.Steps[1].Detail, "feature: 3 → 4") || !strings.Contains(rep.Steps[2].Detail, tt.want) {
+			if statusOf(rep, "pinned versions") != "done" || statusOf(rep, "files") != "dry-run" ||
+				!strings.Contains(detailOf(rep, "files"), ".gitea/workflows/harness.yaml") ||
+				!strings.Contains(detailOf(rep, "workflow versions"), "feature: 3 → 4") ||
+				!strings.Contains(detailOf(rep, "branch harness/upgrade-v0.10.0"), tt.want) {
 				t.Errorf("steps = %+v", rep.Steps)
 			}
 		})
@@ -463,5 +481,124 @@ func TestRaiseVersionsRefusesWhatItCannotEdit(t *testing.T) {
 	o.LatestWorkflows = true
 	if _, err := Run(context.Background(), f, catalog(t), o); err == nil || !strings.Contains(err.Error(), "raise it by hand") {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestPinnedVersions(t *testing.T) {
+	tests := []struct {
+		name       string
+		issues     func(m *forge.Memory)
+		listErr    error
+		dryRun     bool
+		engine     string
+		wantErr    []string // all in the error; none means the upgrade proceeds
+		wantDetail []string // all in the step's detail
+	}{
+		{
+			name:       "no open ticket",
+			issues:     func(*forge.Memory) {},
+			wantDetail: []string{"no open ticket is pinned"},
+		},
+		{
+			name: "every pinned version is kept",
+			issues: func(m *forge.Memory) {
+				m.AddIssue(1, true, "workflow/feature@3", "status/todo")
+				m.AddIssue(2, true, "workflow/bug@1")
+				m.AddIssue(3, true, "workflow/feature") // not pinned yet: reconcile pins it to a version the catalog has
+			},
+			wantDetail: []string{"bug@1, feature@3"},
+		},
+		{
+			name: "closed tickets do not count",
+			issues: func(m *forge.Memory) {
+				m.AddIssue(1, false, "workflow/feature@1")
+			},
+			wantDetail: []string{"no open ticket is pinned"},
+		},
+		{
+			name: "a dropped version stops the upgrade",
+			issues: func(m *forge.Memory) {
+				m.AddIssue(7, true, "workflow/feature@2", "status/in-progress")
+				m.AddIssue(4, true, "workflow/feature@3")
+				m.AddIssue(5, true, "workflow/bug@9")
+			},
+			wantErr:    []string{"v0.10.0 drops", "homelab/cqrs#5 (workflow/bug@9)", "homelab/cqrs#7 (workflow/feature@2)", "/ai migrate"},
+			wantDetail: []string{"2 open ticket(s)", "homelab/cqrs#5 (workflow/bug@9), homelab/cqrs#7"},
+		},
+		{
+			name:    "a dropped version stops a dry run too",
+			dryRun:  true,
+			issues:  func(m *forge.Memory) { m.AddIssue(7, true, "workflow/feature@2") },
+			wantErr: []string{"homelab/cqrs#7 (workflow/feature@2)"},
+		},
+		{
+			name:       "unreadable tickets stop the upgrade",
+			issues:     func(*forge.Memory) {},
+			listErr:    errors.New("boom"),
+			wantErr:    []string{"read the open tickets of homelab/cqrs", "boom"},
+			wantDetail: []string{"cannot read the open tickets"},
+		},
+		{
+			name:       "another engine's catalog is named",
+			issues:     func(*forge.Memory) {},
+			engine:     "v0.11.0",
+			wantDetail: []string{"catalog of engine v0.11.0, not of v0.10.0"},
+		},
+		{
+			name:       "the engine of the target release adds no note",
+			issues:     func(*forge.Memory) {},
+			engine:     "v0.10.0",
+			wantDetail: []string{"no open ticket is pinned"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := onboarded(t, "v0.9.0", "go")
+			tt.issues(f.Memory)
+			f.listErr = tt.listErr
+			o := opts("v0.10.0")
+			o.DryRun, o.EngineVersion = tt.dryRun, tt.engine
+			rep, err := Run(context.Background(), f, catalog(t), o)
+			detail := detailOf(rep, "pinned versions")
+			for _, s := range tt.wantDetail {
+				if !strings.Contains(detail, s) {
+					t.Errorf("detail %q misses %q", detail, s)
+				}
+			}
+			if tt.engine == "v0.10.0" && strings.Contains(detail, "catalog of engine") {
+				t.Errorf("detail %q names the engine although it is the target release", detail)
+			}
+			if len(tt.wantErr) == 0 {
+				if err != nil {
+					t.Fatal(err)
+				}
+				if statusOf(rep, "pinned versions") != "done" {
+					t.Errorf("steps = %+v", rep.Steps)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatal("the upgrade must stop")
+			}
+			for _, s := range tt.wantErr {
+				if !strings.Contains(err.Error(), s) {
+					t.Errorf("error %q misses %q", err, s)
+				}
+			}
+			if statusOf(rep, "pinned versions") != "failed" {
+				t.Errorf("steps = %+v", rep.Steps)
+			}
+			if len(f.Pulls) != 0 || len(f.deleted) != 0 || len(f.commits) != 0 || rep.Opened {
+				t.Error("a refused upgrade changes nothing")
+			}
+		})
+	}
+}
+
+func TestAlreadyUpToDateSkipsThePinnedCheck(t *testing.T) {
+	f := onboarded(t, "v0.10.0", "go")
+	f.AddIssue(1, true, "workflow/feature@2") // already stranded; this upgrade changes nothing
+	if _, err := Run(context.Background(), f, catalog(t), opts("v0.10.0")); err != nil {
+		t.Fatal(err)
 	}
 }
