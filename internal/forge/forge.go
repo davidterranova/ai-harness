@@ -59,6 +59,29 @@ type Comment struct {
 	Body   string
 }
 
+// LineComment is a comment on a pull request's diff: on a line, a range of lines or a whole file.
+// Its id is in the line comments' own sequence: on GitHub it can equal the id of a conversation
+// comment.
+type LineComment struct {
+	ID     int64
+	Author string
+	Body   string
+	// Path is the file the comment is on.
+	Path string
+	// Line is the last line of the commented range, or the line itself; 0 for a comment on the whole
+	// file. StartLine is the first line of a range, and 0 for a single line or a whole file.
+	Line, StartLine int
+	// DiffHunk is the part of the diff the comment was made on, as recorded when it was made.
+	DiffHunk string
+	// ThreadID is the id of the comment that starts the thread this one belongs to; a comment that
+	// starts a thread has its own id there.
+	ThreadID int64
+	// Outdated is set when the diff has changed since, so the line may not be what it was.
+	Outdated bool
+	// URL links the comment on the platform; it may be empty.
+	URL string
+}
+
 // Permission levels a user can have on a repository, weakest first.
 const (
 	PermissionNone  = "none"
@@ -261,6 +284,25 @@ type PullRequests interface {
 	CreateReview(ctx context.Context, number int64, state, body string) error
 }
 
+// LineComments are the comments on the lines of a pull request's diff, and the replies in their
+// threads. A comment of a review that is still pending is not visible to the harness account.
+type LineComments interface {
+	// ListLineComments returns the line comments of a pull request, oldest first.
+	ListLineComments(ctx context.Context, number int64) ([]LineComment, error)
+	// CanReplyInThread tells whether the platform's threads take a reply of the harness that can be
+	// edited and deleted afterwards. When it is false, the harness answers in the pull request's
+	// conversation, and ReplyInThread is not used (the live conformance suite still tries it, to
+	// tell whether the answer has changed).
+	CanReplyInThread() bool
+	// ReplyInThread posts a reply in the thread that threadID starts, on a pull request. A platform
+	// without thread replies returns ErrUnsupported.
+	ReplyInThread(ctx context.Context, number, threadID int64, body string) (LineComment, error)
+	// EditLineComment replaces the body of a line comment, a reply included.
+	EditLineComment(ctx context.Context, id int64, body string) error
+	// DeleteLineComment deletes a line comment, a reply included.
+	DeleteLineComment(ctx context.Context, id int64) error
+}
+
 // Access tells who acts and who may do what on the repository.
 type Access interface {
 	// Login returns the login of the account the token belongs to.
@@ -352,6 +394,7 @@ type Forge interface {
 	Comments
 	Labels
 	PullRequests
+	LineComments
 	Access
 	Parts
 	Platform

@@ -15,6 +15,8 @@ A change that needs action in onboarded repositories adds an entry here, under t
 - **`/ai ask` in a pull request reads the change.** In the conversation of an open pull request, `/ai ask` runs the assistant on the pull request's head branch, with the pull request, its linked ticket and the earlier comments in the task. No change needed.
 - **Agents draw Mermaid diagrams.** The refiner, the architect and the implementer add a Mermaid diagram where it helps, and the reviewer checks the docs diagrams a change affects ([usage](usage.md)). No change needed.
 
+- **`/ai ask` in line comments of a pull request.** The agents workflow has a new `pull_request_review_comment: created` trigger, which starts a run when someone comments on a line of a diff ([usage](usage.md#ask-on-a-line-of-a-pull-request)). A repository without it needs to run `harness upgrade` and apply the new `agents.yaml`; until then a line command is answered only when another event starts a run on the pull request (a submitted review, a comment in the conversation). On Gitea the answer goes in the conversation, quoting the file and line; on GitHub it is a reply in the line's thread.
+
 ## v0.11.0
 
 - **Effort per agent, and model and effort per run.** Agents can set `effort` in their definition (the refiner and the architect run at `high`), and the commands that start an agent take `--model` and `--effort` for one run ([usage](usage.md#comment-commands)). No change needed.

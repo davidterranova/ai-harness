@@ -33,9 +33,18 @@ type Memory struct {
 	Events        map[int64][]LabelEvent // by issue number
 	// Actor is who the label changes made through the Forge methods are attributed to; empty means
 	// Bot. A test sets it to a person to simulate a change made by hand.
-	Actor    string
-	Pulls    []PullRequest
-	Reviews  map[int64][]Review // by pull request number
+	Actor   string
+	Pulls   []PullRequest
+	Reviews map[int64][]Review // by pull request number
+	// Lines holds the line comments of each pull request, oldest first. Their ids come from a
+	// sequence of their own, like GitHub's.
+	Lines map[int64][]LineComment
+	// ThreadReplies makes the forge one whose threads take replies, as GitHub's do; Gitea's, and so
+	// by default this one's, do not (CanReplyInThread).
+	ThreadReplies bool
+	// ReplyErr, when set, is returned by ReplyInThread (a refused write).
+	ReplyErr error
+	lineID   int64
 	clock    time.Time
 	blockers map[int64][]int64 // issue number -> numbers of the issues that block it
 	parents  map[int64]int64   // part number -> the ticket it was split from
@@ -78,6 +87,7 @@ func NewMemory(exclusive []string) *Memory {
 		nextID: 100, exclusive: exclusive, issues: map[int64]*memIssue{}, labels: map[string]Label{},
 		Comments: map[int64][]string{}, Authors: map[int64][]string{}, Bot: "ai-bot", Permissions: map[string]string{},
 		Events: map[int64][]LabelEvent{}, Reviews: map[int64][]Review{}, Files: map[string]map[string]string{},
+		Lines:    map[int64][]LineComment{},
 		Commits:  map[string][]string{},
 		blockers: map[int64][]int64{}, parents: map[int64]int64{}, commented: map[int64][]time.Time{},
 	}
@@ -547,6 +557,87 @@ func (m *Memory) AddReview(number int64, author, state, body string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.Reviews[number] = append(m.Reviews[number], Review{ID: m.id(), Author: author, State: state, Body: body, SubmittedAt: m.now()})
+}
+
+// AddLineComment adds a line comment to a pull request. A zero ID takes the next one of the line
+// comments' sequence, and a zero ThreadID makes it start its own thread.
+func (m *Memory) AddLineComment(number int64, c LineComment) LineComment {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.addLine(number, c)
+}
+
+// addLine is AddLineComment for a caller that holds m.mu.
+func (m *Memory) addLine(number int64, c LineComment) LineComment {
+	if c.ID == 0 {
+		m.lineID++
+		c.ID = m.lineID
+	}
+	if c.ThreadID == 0 {
+		c.ThreadID = c.ID
+	}
+	m.Lines[number] = append(m.Lines[number], c)
+	return c
+}
+
+func (m *Memory) ListLineComments(_ context.Context, number int64) ([]LineComment, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return append([]LineComment(nil), m.Lines[number]...), nil
+}
+
+func (m *Memory) CanReplyInThread() bool { return m.ThreadReplies }
+
+// ReplyInThread adds a reply by the bot, on the file and line of the thread's first comment.
+func (m *Memory) ReplyInThread(_ context.Context, number, threadID int64, body string) (LineComment, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !m.ThreadReplies {
+		return LineComment{}, fmt.Errorf("reply in a thread: %w", ErrUnsupported)
+	}
+	if m.ReplyErr != nil {
+		return LineComment{}, m.ReplyErr
+	}
+	for _, c := range m.Lines[number] {
+		if c.ID == threadID {
+			return m.addLine(number, LineComment{Author: m.Bot, Body: body, Path: c.Path, Line: c.Line, StartLine: c.StartLine, DiffHunk: c.DiffHunk, ThreadID: threadID}), nil
+		}
+	}
+	return LineComment{}, fmt.Errorf("thread %d of #%d: %w", threadID, number, ErrNotFound)
+}
+
+// lineRef finds a line comment by id. The caller holds m.mu.
+func (m *Memory) lineRef(id int64) (number int64, index int, err error) {
+	for number, cs := range m.Lines {
+		for i, c := range cs {
+			if c.ID == id {
+				return number, i, nil
+			}
+		}
+	}
+	return 0, 0, fmt.Errorf("line comment %d: %w", id, ErrNotFound)
+}
+
+func (m *Memory) EditLineComment(_ context.Context, id int64, body string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	number, i, err := m.lineRef(id)
+	if err != nil {
+		return err
+	}
+	m.Lines[number][i].Body = body
+	return nil
+}
+
+func (m *Memory) DeleteLineComment(_ context.Context, id int64) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	number, i, err := m.lineRef(id)
+	if err != nil {
+		return err
+	}
+	m.Lines[number] = slices.Delete(m.Lines[number], i, i+1)
+	return nil
 }
 
 func (m *Memory) Comment(_ context.Context, number int64, body string) (Comment, error) {

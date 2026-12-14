@@ -10,6 +10,9 @@ on:
     types: [opened, reopened, labeled, unlabeled]
   pull_request_review:
     types: [submitted]
+  # A line comment of a pull request's diff: `/ai ask` there is answered in the line's thread.
+  pull_request_review_comment:
+    types: [created]
 
 jobs:
   dispatch:
