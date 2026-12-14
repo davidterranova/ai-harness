@@ -459,6 +459,6 @@ Scope, decisions, contract and iterations: [no-registry.md](no-registry.md). In 
 | 7 | Second workflow and a version bump | 4 | `feat/gitea-harness-inc7-bug-workflow`, `fix/reproduce-test-command` | done | #30, #35 |
 | 8 | Ticket refinement ([plan](refinement.md)) | 7 | `docs/refinement-plan`, then one branch per iteration | in progress | #63 |
 | 9 | Repositories on other git platforms ([plan](forges.md)) | 4 | `docs/forges-plan`, then one branch per iteration | in progress | |
-| 10 | Adopting the harness without the registry ([plan](no-registry.md)) | 5, 6 | `feat/no-registry`, then one branch per iteration | in progress | #157 |
+| 10 | Adopting the harness without the registry ([plan](no-registry.md)) | 5, 6 | `feat/no-registry`, then one branch per iteration | done | #157 |
 
 Inc 5, 6 and 7 can run in parallel once Inc 4 is merged.
