@@ -18,6 +18,30 @@ func TestFooterShowsTheEngineVersion(t *testing.T) {
 	}
 }
 
+func TestFooterShowsTheEffort(t *testing.T) {
+	tests := map[string]struct {
+		effort string
+		want   string
+	}{
+		"no effort": {"", "<sub>architect · m · 3 turns"},
+		"an effort": {"xhigh", "<sub>architect · m · effort xhigh · 3 turns"},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			got := footer(agent.Agent{Name: "architect", Model: "m", Effort: tc.effort}, agent.Result{Turns: 3, CostUSD: 0.5}, "https://git/run/1")
+			if !strings.Contains(got, tc.want) {
+				t.Errorf("footer = %q, want it to contain %q", got, tc.want)
+			}
+			if info, ok := ParseRun(got); !ok || info.Agent != "architect" || info.CostUSD != 0.5 {
+				t.Errorf("ParseRun(%q) = %+v, %t", got, info, ok)
+			}
+			if spent := spentOn([]forge.Comment{{Author: "ai-bot", Body: got}}, "ai-bot"); spent != 0.5 {
+				t.Errorf("spentOn = %v, want 0.5", spent)
+			}
+		})
+	}
+}
+
 func TestSweepFailsRunsThatNeverReported(t *testing.T) {
 	ctx := context.Background()
 	mem, _ := setup(t, &fakeRunner{})

@@ -2,11 +2,13 @@
 # batch, then rewrites the ticket in the refinement template (prompts/refiner.md). Read-only, like
 # the assistant: it reads the checkout of the default branch and the git history. The engine
 # replaces the issue body, keeping the author's original request, and posts the report (can.refine).
-# It uses the strong model: its output is short and everything after it depends on it (R10).
+# It uses the strong model at high effort: its output is short and everything after it depends on
+# it (R10).
 name: refiner
 description: Refines a ticket's requirements, edge cases and acceptance criteria; the engine rewrites the issue
 prompt: prompts/refiner.md
 model: strong
+effort: high
 max_turns: 40
 timeout: 20m
 tools:

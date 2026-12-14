@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"path"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -19,6 +20,18 @@ import (
 // ErrUnknownAgent is returned when no definition exists for an agent name.
 var ErrUnknownAgent = errors.New("unknown agent")
 
+// Efforts are the effort levels the Claude CLI takes (`--effort`), lowest first. An empty effort
+// leaves the CLI's default.
+var Efforts = []string{"low", "medium", "high", "xhigh", "max"}
+
+// CheckEffort accepts an empty effort (the CLI's default) or one of Efforts.
+func CheckEffort(e string) error {
+	if e == "" || slices.Contains(Efforts, e) {
+		return nil
+	}
+	return fmt.Errorf("effort %q must be one of %s", e, strings.Join(Efforts, ", "))
+}
+
 // Claude holds how the harness reaches Claude and the defaults every agent inherits.
 type Claude struct {
 	// TokenEnv is the environment variable that carries the credential (a Gitea Actions secret).
@@ -26,8 +39,10 @@ type Claude struct {
 	// AuthMode is oauth_token or api_key.
 	AuthMode string
 	// Models maps aliases (fast, default, strong) to model ids.
-	Models   map[string]string
-	Model    string
+	Models map[string]string
+	Model  string
+	// Effort is the default effort level; empty leaves the CLI's default.
+	Effort   string
 	MaxTurns int
 	Timeout  time.Duration
 	// TicketBudgetUSD stops agents on a ticket once their estimated cost there reaches it; 0 means
@@ -42,6 +57,7 @@ type Agent struct {
 	// Prompt is the system prompt text, read from the file the definition names.
 	Prompt   string
 	Model    string // resolved model id
+	Effort   string // effort level (Efforts); empty leaves the CLI's default
 	MaxTurns int
 	Timeout  time.Duration
 	Allow    []string
@@ -128,6 +144,7 @@ type claudeFile struct {
 	Models   map[string]string `yaml:"models"`
 	Defaults struct {
 		Model           string  `yaml:"model"`
+		Effort          string  `yaml:"effort"`
 		MaxTurns        int     `yaml:"max_turns"`
 		Timeout         string  `yaml:"timeout"`
 		TicketBudgetUSD float64 `yaml:"ticket_budget_usd"`
@@ -139,6 +156,7 @@ type agentFile struct {
 	Description string `yaml:"description"`
 	Prompt      string `yaml:"prompt"`
 	Model       string `yaml:"model"`
+	Effort      string `yaml:"effort"`
 	MaxTurns    int    `yaml:"max_turns"`
 	Timeout     string `yaml:"timeout"`
 	Tools       struct {
@@ -211,6 +229,10 @@ func (cf claudeFile) toDomain() (Claude, error) {
 		errs = append(errs, fmt.Errorf("defaults.model: %w", err))
 	}
 	c.Model = model
+	c.Effort = cf.Defaults.Effort
+	if err := CheckEffort(c.Effort); err != nil {
+		errs = append(errs, fmt.Errorf("defaults.%w", err))
+	}
 	if c.MaxTurns < 1 {
 		errs = append(errs, errors.New("defaults.max_turns must be 1 or more"))
 	}
@@ -253,7 +275,7 @@ func loadAgent(fsys fs.FS, file string, claude Claude) (Agent, error) {
 	}
 	a := Agent{
 		Name: af.Name, Description: af.Description, Prompt: string(prompt),
-		Model: claude.Model, MaxTurns: claude.MaxTurns, Timeout: claude.Timeout,
+		Model: claude.Model, Effort: claude.Effort, MaxTurns: claude.MaxTurns, Timeout: claude.Timeout,
 		Allow: af.Tools.Allow, Deny: af.Tools.Deny, CanComment: af.Can.Comment,
 		CanOpenPR: af.Can.OpenPR, CanReview: af.Can.Review, CanReproduce: af.Can.Reproduce, CanRefine: af.Can.Refine,
 		CanDesign: af.Can.Design,
@@ -265,6 +287,12 @@ func loadAgent(fsys fs.FS, file string, claude Claude) (Agent, error) {
 		if a.Model, err = resolveModel(af.Model, claude.Models); err != nil {
 			return Agent{}, fmt.Errorf("model: %w", err)
 		}
+	}
+	if af.Effort != "" {
+		if err := CheckEffort(af.Effort); err != nil {
+			return Agent{}, err
+		}
+		a.Effort = af.Effort
 	}
 	if af.MaxTurns > 0 {
 		a.MaxTurns = af.MaxTurns

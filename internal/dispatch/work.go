@@ -180,6 +180,10 @@ func (s *Service) RunState(ctx context.Context, number int64) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	if o, ok := pendingOverride(comments, s.Bot, a.Name); ok {
+		a = o.apply(a)
+		s.Log.Info("model and effort set by a command", "issue", number, "agent", a.Name, "model", a.Model, "effort", a.Effort)
+	}
 	if a.CanReview {
 		if wait, err := s.nothingToReview(ctx, number, entry, comments); err != nil || wait {
 			return false, err
@@ -637,33 +641,12 @@ func ticketTask(verb, repo string, is forge.Issue, comments []forge.Comment, bra
 	if resumed {
 		b.WriteString("The branch already holds earlier work on this issue: continue from it.\n\n")
 	}
-	fmt.Fprintf(&b, "## Issue #%d: %s\n\n%s\n", is.Number, is.Title, truncate(nextactions.Strip(is.Body), ticketBodyLimit))
+	fmt.Fprintf(&b, "## Issue #%d: %s\n\n%s\n", is.Number, is.Title, clip(nextactions.Strip(is.Body), ticketBodyLimit))
 	b.WriteString(discussion(comments))
 	if answer != nil {
 		fmt.Fprintf(&b, "\n## Answer to your question, from @%s\n\n%s\n", answer.Author, answer.Body)
 	}
 	return b.String()
-}
-
-// discussion is the "Discussion so far" part of a task: the last 15 comments, without the engine's
-// markers. It is empty when there is nothing to show.
-func discussion(comments []forge.Comment) string {
-	var thread []string
-	for _, c := range comments {
-		body := strings.TrimSpace(runMarker.ReplaceAllString(replyMarker.ReplaceAllString(nextactions.Strip(c.Body), ""), ""))
-		body = strings.TrimSpace(strings.ReplaceAll(body, questionMarker, ""))
-		if body == "" {
-			continue
-		}
-		thread = append(thread, fmt.Sprintf("**%s**: %s", c.Author, truncate(body, 2000)))
-	}
-	if n := len(thread); n > 15 {
-		thread = thread[n-15:]
-	}
-	if len(thread) == 0 {
-		return ""
-	}
-	return fmt.Sprintf("\n## Discussion so far\n\n%s\n", strings.Join(thread, "\n\n"))
 }
 
 // unwrapFence removes a code fence that wraps the whole of s: agents copy the fences that frame the

@@ -361,9 +361,9 @@ func (r *stateRun) deliverRefinement(ctx context.Context, rf refinement, origina
 func RefineTask(repo string, is forge.Issue, comments []forge.Comment, base, refined, original string, answer *forge.Comment) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Refine issue #%d of the repository %s. The repository is checked out in the current directory, on its default branch `%s`, for reading only.\n\n", is.Number, repo, base)
-	fmt.Fprintf(&b, "## Issue #%d: %s\n\n### Original request\n\n%s\n", is.Number, is.Title, orNone(truncate(original, 8000)))
+	fmt.Fprintf(&b, "## Issue #%d: %s\n\n### Original request\n\n%s\n", is.Number, is.Title, orNone(clip(original, originalLimit)))
 	if refined != "" {
-		fmt.Fprintf(&b, "\n### Current refined version\n\nThe ticket was refined before. Start from this version and change what the discussion asks for, such as a `/ai fix` instruction or an answer.\n\n%s\n", truncate(refined, 16000))
+		fmt.Fprintf(&b, "\n### Current refined version\n\nThe ticket was refined before. Start from this version and change what the discussion asks for, such as a `/ai fix` instruction or an answer.\n\n%s\n", clip(refined, refinedLimit))
 	}
 	if _, ok := architectSplitSection(refined); ok {
 		b.WriteString("\nThe `## Proposed split` above was written by the architect (its blocks say `by=architect`). The engine keeps it as it is and drops any `SUBTICKET:` section you write. If your changes may affect it, add an assumption (A-n) that names the part and the change.\n")

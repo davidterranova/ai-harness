@@ -19,10 +19,6 @@ const (
 	designEnd   = "<!-- /ai-harness:design -->"
 	// splitHeading starts the proposed split of a refined body (see refinedBody).
 	splitHeading = "## Proposed split"
-	// designLimit is how much of the current design the architect's task holds (A-5).
-	designLimit = 16000
-	// splitLimit is how much of the current split the architect's task holds.
-	splitLimit = 16000
 	// unrefinedMarker is on the bot's notice that a ticket entered Architecture before it was refined.
 	unrefinedMarker = "<!-- ai-harness:unrefined entry=%d -->"
 )
@@ -483,18 +479,18 @@ func writeList(b *strings.Builder, title, none string, items []string) {
 func DesignTask(repo string, is forge.Issue, comments []forge.Comment, base, refined, design, original string, split []subticket, answer *forge.Comment) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Design issue #%d of the repository %s. The repository is checked out in the current directory, on its default branch `%s`, for reading only.\n\n", is.Number, repo, base)
-	fmt.Fprintf(&b, "## Issue #%d: %s\n\n### Refined ticket\n\n%s\n", is.Number, is.Title, orNone(truncate(refined, 16000)))
+	fmt.Fprintf(&b, "## Issue #%d: %s\n\n### Refined ticket\n\n%s\n", is.Number, is.Title, orNone(clip(refined, refinedLimit)))
 	if design != "" {
-		fmt.Fprintf(&b, "\n### Current design\n\nThe ticket was designed before; a human may have edited it. Start from this design and change what the discussion asks for, such as a `/ai fix` instruction, a chosen option or an answer.\n\n%s\n", truncate(design, designLimit))
+		fmt.Fprintf(&b, "\n### Current design\n\nThe ticket was designed before; a human may have edited it. Start from this design and change what the discussion asks for, such as a `/ai fix` instruction, a chosen option or an answer.\n\n%s\n", clip(design, designLimit))
 	}
 	if len(split) > 0 {
 		var parts strings.Builder
 		for _, st := range split {
 			fmt.Fprintf(&parts, "#### %s (written by the %s)\n\n%s\n\n", st.Title, st.author(), st.Body)
 		}
-		fmt.Fprintf(&b, "\n### Current split\n\nThe ticket holds this split, with the author of each part. A human may have edited it. Write your own split with `SUBTICKET:` sections to replace it as a whole, or no `SUBTICKET:` section to leave it as it is.\n\n%s\n", truncate(strings.TrimSpace(parts.String()), splitLimit))
+		fmt.Fprintf(&b, "\n### Current split\n\nThe ticket holds this split, with the author of each part. A human may have edited it. Write your own split with `SUBTICKET:` sections to replace it as a whole, or no `SUBTICKET:` section to leave it as it is.\n\n%s\n", clip(strings.TrimSpace(parts.String()), splitLimit))
 	}
-	fmt.Fprintf(&b, "\n### Original request\n\n%s\n", orNone(truncate(original, 8000)))
+	fmt.Fprintf(&b, "\n### Original request\n\n%s\n", orNone(clip(original, originalLimit)))
 	b.WriteString(discussion(comments))
 	if answer != nil {
 		fmt.Fprintf(&b, "\n## Answer to your question, from @%s\n\n%s\n", answer.Author, answer.Body)

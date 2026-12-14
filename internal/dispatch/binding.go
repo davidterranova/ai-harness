@@ -100,6 +100,6 @@ func designTask(note string, decisions []string, design string, own bool) string
 	if !own {
 		heading = "Design context"
 	}
-	fmt.Fprintf(&b, "\n### %s%s\n\n%s\n", heading, note, truncate(design, designLimit))
+	fmt.Fprintf(&b, "\n### %s%s\n\n%s\n", heading, note, clip(design, designLimit))
 	return b.String()
 }

@@ -140,7 +140,7 @@ func (s *Service) reviewFeedback(ctx context.Context, number int64) (string, err
 	for _, c := range comments {
 		body := strings.TrimSpace(replyMarker.ReplaceAllString(nextactions.Strip(c.Body), ""))
 		if body != "" {
-			parts = append(parts, fmt.Sprintf("**%s** on the pull request: %s", c.Author, truncate(body, 2000)))
+			parts = append(parts, fmt.Sprintf("**%s** on the pull request: %s", c.Author, truncate(body, commentLimit)))
 		}
 	}
 	if n := len(parts); n > 12 {
@@ -243,7 +243,7 @@ func (r *stateRun) checkReport(ctx context.Context) string {
 // ReviewTask is the prompt of a review round.
 func ReviewTask(repo string, is forge.Issue, pr forge.PullRequest, checks string) string {
 	return fmt.Sprintf("Review pull request #%d of the repository %s: branch `%s` into `%s`. The branch is checked out in the current directory; see the change with `git diff origin/%s...HEAD` and `git log origin/%s..HEAD`.\n\n## Ticket #%d: %s\n\n%s\n\n## Pull request description\n\n%s\n\n## Checks\n\n%s\n",
-		pr.Number, repo, pr.Head, pr.Base, pr.Base, pr.Base, is.Number, is.Title, truncate(nextactions.Strip(is.Body), ticketBodyLimit), truncate(pr.Body, 6000), checks)
+		pr.Number, repo, pr.Head, pr.Base, pr.Base, pr.Base, is.Number, is.Title, clip(nextactions.Strip(is.Body), ticketBodyLimit), truncate(pr.Body, 6000), checks)
 }
 
 // Rework sends a ticket in review back to the implementer when a human asked for changes, by an
@@ -341,10 +341,11 @@ func (s *Service) retry(ctx context.Context, number int64, cmd Command) error {
 		return s.reply(ctx, number, cmd, fmt.Sprintf("An agent is already working on ticket #%d.", ticket))
 	}
 	ack := fmt.Sprintf("🔁 Running the `%s` agent again in **%s**.", state.OnEnter.Agent, state.Column)
+	note := cmd.Override.note(state.OnEnter.Agent, cmd)
 	if ticket == number {
-		return s.replyNext(ctx, number, cmd, ack+"\n\n"+retryMarker, ticket, false)
+		return s.replyNext(ctx, number, cmd, ack+"\n\n"+retryMarker+note, ticket, false)
 	}
-	if _, err := s.T.Comment(ctx, ticket, fmt.Sprintf("%s @%s asked for it on #%d.\n\n%s", ack, cmd.Author, number, retryMarker)); err != nil {
+	if _, err := s.T.Comment(ctx, ticket, fmt.Sprintf("%s @%s asked for it on #%d.\n\n%s%s", ack, cmd.Author, number, retryMarker, note)); err != nil {
 		return err
 	}
 	return s.replyNext(ctx, number, cmd, fmt.Sprintf("🔁 Running the `%s` agent again on ticket #%d.", state.OnEnter.Agent, ticket), ticket, false)
@@ -376,14 +377,23 @@ func (s *Service) fix(ctx context.Context, number int64, cmd Command) error {
 	if !ok {
 		return s.reply(ctx, number, cmd, fmt.Sprintf("Ticket #%d is in **%s**, which workflow `%s` does not send back to an agent. `/ai fix` works on tickets in review.", ticket, state.Column, w.Ref()))
 	}
+	ignored := ignoredOverride(cmd)
+	var announced int64
+	if back.OnEnter != nil {
+		if announced, err = s.announceOverride(ctx, ticket, cmd, back.OnEnter.Agent); err != nil {
+			return err
+		}
+		ignored = ""
+	}
 	if err := s.setStatus(ctx, ticket, back.Label); err != nil {
+		s.withdrawOverride(ctx, announced)
 		return err
 	}
 	where := "this ticket"
 	if ticket != number {
 		where = fmt.Sprintf("ticket #%d", ticket)
 	}
-	return s.replyNext(ctx, number, cmd, fmt.Sprintf("Sent %s back to **%s**: the implementer picks it up with your instructions and the review so far.", where, back.Column), ticket, false)
+	return s.replyNext(ctx, number, cmd, fmt.Sprintf("Sent %s back to **%s**: the implementer picks it up with your instructions and the review so far.%s", where, back.Column, ignored), ticket, false)
 }
 
 // planAgain handles "/ai fix" on a ticket in refinement or architecture: the state's agent (the
@@ -404,5 +414,5 @@ func (s *Service) planAgain(ctx context.Context, number, ticket int64, is forge.
 	if planner.CanDesign {
 		what = "designs this ticket again"
 	}
-	return s.replyNext(ctx, number, cmd, fmt.Sprintf("🔁 The %s %s with your instructions.\n\n%s", planner.Name, what, retryMarker), ticket, false)
+	return s.replyNext(ctx, number, cmd, fmt.Sprintf("🔁 The %s %s with your instructions.\n\n%s%s", planner.Name, what, retryMarker, cmd.Override.note(planner.Name, cmd)), ticket, false)
 }

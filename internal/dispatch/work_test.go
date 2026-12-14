@@ -89,10 +89,12 @@ func (f *fakeWork) Diffstat(context.Context) (string, error) { return " Makefile
 type scriptRunner struct {
 	replies []agent.Result
 	tasks   []string
+	agents  []agent.Agent // the agent of each run, as the engine resolved it
 }
 
 func (s *scriptRunner) Run(_ context.Context, req agent.Request) (agent.Result, error) {
 	s.tasks = append(s.tasks, req.Task)
+	s.agents = append(s.agents, req.Agent)
 	if len(s.tasks) > len(s.replies) {
 		return agent.Result{}, errors.New("unexpected run")
 	}

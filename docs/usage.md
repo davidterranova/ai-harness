@@ -201,7 +201,7 @@ Write them at the start of a comment, on an issue or a pull request. Only the re
 | Command | Where | What it does |
 |---|---|---|
 | `/ai ask <question>` | any issue or PR | The read-only **assistant** answers from the repository's code and history, citing `file:line`. |
-| `/ai fix <what to change>` | a ticket in review, or its PR; a ticket in Refinement or Architecture | In review: sends the ticket back to the implementer, which reads your instructions with the review. In Refinement: the refiner refines the ticket again with your instructions. In Architecture: the architect designs it again; name the option you choose, for example `/ai fix O-2`. In Split: only lists the parts. |
+| `/ai fix <what to change>` | a ticket in review, or its PR; a ticket in Refinement or Architecture | In review: sends the ticket back to the implementer, which reads your instructions with the review. In Refinement: the refiner refines the ticket again with your instructions. In Architecture: the architect designs it again; name the option you choose, for example `/ai fix O-2`, and name the requirement a design misses (`/ai fix O-1 breaks NFR-3: ...`) rather than asking for all of them. In Split: only lists the parts. Takes `--model` and `--effort` (below). |
 | `/ai approve` | a ticket in Refinement or Architecture; a bug in Confirm | Approves the refined (or designed) ticket: moves it to Todo, or, with a proposed split, creates the parts in Todo, then closes the ticket (`feature@4`, `feature@5`) or moves it to Split, open (`feature@6`). On a bug in Confirm: moves it to Fix. In Split: only lists the parts. |
 | `/ai start` | a ticket in Todo | Moves it to In Progress; the implementer starts. |
 | `/ai design` | a ticket in Refinement or Todo (`feature@6`) | Moves it to Architecture; the architect starts (after refinement). |
@@ -216,7 +216,9 @@ Write them at the start of a comment, on an issue or a pull request. Only the re
 
 **The move commands** (`start`, `design`, `refine`, `reproduce`, `back`, and `approve` on a bug) work on every workflow version, and only on a ticket (on a pull request they point to its ticket). A command moves the ticket only if its pinned workflow version lets a human make that move from the current state; otherwise nothing changes and the reply lists the commands that work there. A ticket already in the target state is left as it is, and the reply says so. While an agent works (`ai/working`) a move is declined: wait, or `/ai stop` first. On a paused ticket the move is made, and the reply says no agent starts until `/ai resume`. A closed ticket, or one marked `harness/ignore`, does not move. The reply names the new state and ends with the "Next possible actions" block.
 
-Each command gets exactly one reply, even when several runs start at once. A failed command gets a reply saying why, with the run log; post it again to retry.
+**Model and effort for one run.** The commands that start an agent (`ask`, `fix`, `retry`, `approve` and the move commands) take `--model` and `--effort` before the rest of the command, for example `/ai fix --effort max match NFR-2 and NFR-3` or `/ai retry --model strong --effort xhigh`. `--model` takes an alias of `harness/claude.yaml` (`fast`, `default`, `strong`) or a `claude-*` model id; `--effort` takes `low`, `medium`, `high`, `xhigh` or `max`. They apply to the next run of the agent the command starts, then the agent's own settings apply again; the run's footer shows the model and effort it used. A wrong flag gets a reply saying why, and the command does nothing. A command that starts no agent (`/ai approve` into Todo, a move into a state without an agent) says the flags change nothing. A higher effort costs more, and counts against the ticket's budget like any run.
+
+Each command gets exactly one reply, even when several runs start at once; a command that moves the ticket with `--model` or `--effort` first posts a short notice of them, so the agent of the new state reads them whichever run starts it. A failed command gets a reply saying why, with the run log; post it again to retry.
 
 ## Labels
 
@@ -273,6 +275,7 @@ A version can be removed once no open ticket is pinned to it: `harness workflows
 | Limit | Default | Where |
 |---|---|---|
 | Turns per run | 40 (implementer 80, assistant 25) | `max_turns` in `harness/claude.yaml` and each agent |
+| Effort per run | the CLI's default (refiner and architect `high`) | `effort` in `harness/claude.yaml` (`defaults`) and each agent: `low`, `medium`, `high`, `xhigh` or `max`; a command can change it for one run ([Comment commands](#comment-commands)) |
 | Time per run | 30m (implementer 40m, reviewer 20m, assistant 10m) | `timeout` in the same files; the job itself stops at 55 minutes |
 | Cost per ticket | $5, estimated, failed runs included | `defaults.ticket_budget_usd` in `harness/claude.yaml`; `limits.ticket_budget_usd` in a repository's `project.yaml` |
 | Review rounds | 3 | `MaxReviewRounds` in the engine |

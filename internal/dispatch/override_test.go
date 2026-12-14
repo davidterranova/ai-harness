@@ -1,0 +1,180 @@
+package dispatch
+
+import (
+	"context"
+	"strings"
+	"testing"
+
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
+)
+
+func TestParseOverride(t *testing.T) {
+	tests := []struct {
+		name     string
+		args     string
+		want     Override
+		wantRest string
+		wantErr  string
+	}{
+		{"no flags", "keep the flag flat", Override{}, "keep the flag flat", ""},
+		{"effort", "--effort max keep the flag flat", Override{Effort: "max"}, "keep the flag flat", ""},
+		{"model alias and effort", "--model default --effort=high O-2", Override{Model: "claude-sonnet-5-5", Effort: "high"}, "O-2", ""},
+		{"model id", "--model=claude-opus-5-5", Override{Model: "claude-opus-5-5"}, "", ""},
+		{"flags on their own line", "--effort xhigh\nThe export keeps closed cards.", Override{Effort: "xhigh"}, "The export keeps closed cards.", ""},
+		{"dashes that are no flag", "--- drop the separators", Override{}, "--- drop the separators", ""},
+		{"unknown effort", "--effort extreme fix it", Override{}, "", `effort "extreme" must be one of`},
+		{"unknown model", "--model turbo fix it", Override{}, "", `"turbo" is neither`},
+		{"unknown flag", "--temperature 1 fix it", Override{}, "", "`--temperature` is not a flag"},
+		{"no value", "--effort", Override{}, "", "`--effort` needs a value"},
+	}
+	_, svc := setup(t, &fakeRunner{})
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, rest, err := svc.parseOverride(tt.args)
+			if tt.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+					t.Fatalf("err = %v, want %q", err, tt.wantErr)
+				}
+				return
+			}
+			if err != nil || got != tt.want || rest != tt.wantRest {
+				t.Fatalf("parseOverride(%q) = %+v, %q, %v; want %+v, %q", tt.args, got, rest, err, tt.want, tt.wantRest)
+			}
+		})
+	}
+}
+
+func TestPendingOverride(t *testing.T) {
+	note := func(agentName, effort string) string {
+		return Override{Effort: effort}.note(agentName, Command{CommentID: 9, Author: "dev"})
+	}
+	run := "report\n\n" + runTag("architect", 1, 1)
+	tests := []struct {
+		name     string
+		comments []forge.Comment
+		want     Override
+		wantOK   bool
+	}{
+		{"none", []forge.Comment{{ID: 1, Author: "ai-bot", Body: run}}, Override{}, false},
+		{"after the last run", []forge.Comment{{ID: 1, Author: "ai-bot", Body: run}, {ID: 2, Author: "ai-bot", Body: note("architect", "max")}}, Override{Effort: "max"}, true},
+		{"used by the last run", []forge.Comment{{ID: 1, Author: "ai-bot", Body: note("architect", "max")}, {ID: 2, Author: "ai-bot", Body: run}}, Override{}, false},
+		{"the newest wins", []forge.Comment{{ID: 1, Author: "ai-bot", Body: note("architect", "max")}, {ID: 2, Author: "ai-bot", Body: note("architect", "low")}}, Override{Effort: "low"}, true},
+		{"another agent's", []forge.Comment{{ID: 1, Author: "ai-bot", Body: note("refiner", "max")}}, Override{}, false},
+		{"written by a person", []forge.Comment{{ID: 1, Author: "dev", Body: note("architect", "max")}}, Override{}, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, ok := pendingOverride(tt.comments, "ai-bot", "architect")
+			if got != tt.want || ok != tt.wantOK {
+				t.Fatalf("pendingOverride = %+v, %t; want %+v, %t", got, ok, tt.want, tt.wantOK)
+			}
+		})
+	}
+}
+
+func TestAskUsesTheOverride(t *testing.T) {
+	runner := &fakeRunner{res: agent.Result{Text: "It is in main.go."}}
+	mem, svc := setup(t, runner)
+	mem.AddIssue(5, true)
+	reply := command(t, mem, svc, "/ai ask --effort low where is main?")
+	if len(runner.calls) != 1 {
+		t.Fatalf("runs = %d, want 1", len(runner.calls))
+	}
+	if a := runner.calls[0].Agent; a.Effort != "low" || a.Model != "claude-sonnet-5-5" {
+		t.Errorf("agent = %+v, want effort low and the default model", a)
+	}
+	if !strings.Contains(runner.calls[0].Task, "## Question from @dev\n\nwhere is main?") {
+		t.Errorf("the question loses its flags:\n%s", runner.calls[0].Task)
+	}
+	if !strings.Contains(reply, "effort low") {
+		t.Errorf("the footer shows the effort: %q", reply)
+	}
+}
+
+// TestFixWithEffortAppliesToTheNextRunOnly follows cqrs#17: a human sends feedback to the architect
+// at a higher effort; the run after it goes back to the agent's own.
+func TestFixWithEffortAppliesToTheNextRunOnly(t *testing.T) {
+	ctx := context.Background()
+	doc := designDoc("v1", twoOptions, noDecisions, uncovered)
+	runner := &scriptRunner{replies: []agent.Result{designReply("Options.", doc), designReply("Again.", doc), designReply("Once more.", doc)}}
+	mem, svc := designSetup(t, runner, "status/architecture")
+
+	if _, err := svc.RunState(ctx, 5); err != nil {
+		t.Fatal(err)
+	}
+	reply := command(t, mem, svc, "/ai fix --model claude-opus-5-5 --effort max match every FR and NFR")
+	for _, want := range []string{"designs this ticket again", "The next `architect` run uses model `claude-opus-5-5` and effort `max`, as @dev asked."} {
+		if !strings.Contains(reply, want) {
+			t.Errorf("reply misses %q:\n%s", want, reply)
+		}
+	}
+	if ran, err := svc.RunState(ctx, 5); err != nil || !ran {
+		t.Fatalf("second round: %t %v", ran, err)
+	}
+	if a := runner.agents[1]; a.Model != "claude-opus-5-5" || a.Effort != "max" {
+		t.Errorf("second round agent = %s/%q, want claude-opus-5-5/max", a.Model, a.Effort)
+	}
+	if c := lastComment(mem, 5); !strings.Contains(c, "claude-opus-5-5 · effort max") {
+		t.Errorf("the report's footer shows the run's model and effort:\n%s", c)
+	}
+
+	command(t, mem, svc, "/ai retry")
+	if ran, err := svc.RunState(ctx, 5); err != nil || !ran {
+		t.Fatalf("third round: %t %v", ran, err)
+	}
+	if a := runner.agents[2]; a.Model != "claude-sonnet-5-5" || a.Effort != "" {
+		t.Errorf("third round agent = %s/%q, want the agent's own", a.Model, a.Effort)
+	}
+}
+
+func TestMoveWithEffortRecordsItBeforeTheMove(t *testing.T) {
+	ctx := context.Background()
+	mem, svc, runner := moveSetup(t, "feature@6", "todo")
+	runner.replies = []agent.Result{{Text: "COMMIT: feat: do it (#5)\n\nDone."}}
+
+	reply := command(t, mem, svc, "/ai start --effort xhigh")
+	if statusOf(t, mem) != "status/in-progress" || !strings.Contains(reply, "Moved from **Todo** to **In Progress**") {
+		t.Fatalf("the ticket moves: %s, %q", statusOf(t, mem), reply)
+	}
+	comments := mem.Comments[5]
+	notice := comments[len(comments)-2]
+	if !strings.Contains(notice, "The next `implementer` run uses effort `xhigh`") || !strings.Contains(notice, "ai-harness:override agent=implementer") {
+		t.Fatalf("the override is recorded before the reply:\n%s", notice)
+	}
+	if _, err := svc.RunState(ctx, 5); err != nil {
+		t.Fatal(err)
+	}
+	if len(runner.agents) != 1 || runner.agents[0].Effort != "xhigh" {
+		t.Fatalf("agents = %+v, want one implementer run at xhigh", runner.agents)
+	}
+}
+
+func TestOverrideErrorsAndIgnoredFlags(t *testing.T) {
+	tests := []struct {
+		name, status, command, wantStatus string
+		want                              []string
+	}{
+		{"a wrong flag does nothing", "status/architecture", "/ai fix --effort huge match the NFRs", "status/architecture",
+			[]string{"`--effort`: effort \"huge\" must be one of", "nothing was done", "`--effort <level>`"}},
+		{"approve into a state with no agent", "status/refinement", "/ai approve --effort max", "status/todo",
+			[]string{"Approved: the ticket moves to **Todo**", "`--model` and `--effort` change nothing"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			mem, svc := designSetup(t, &scriptRunner{}, tt.status)
+			reply := command(t, mem, svc, tt.command)
+			for _, want := range tt.want {
+				if !strings.Contains(reply, want) {
+					t.Errorf("reply misses %q:\n%s", want, reply)
+				}
+			}
+			if strings.Contains(reply, retryMarker) || strings.Contains(reply, "ai-harness:override") {
+				t.Errorf("the reply starts no run:\n%s", reply)
+			}
+			if got := statusOf(t, mem); got != tt.wantStatus {
+				t.Errorf("status = %s, want %s", got, tt.wantStatus)
+			}
+		})
+	}
+}

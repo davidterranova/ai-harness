@@ -101,6 +101,8 @@ func TestLoadRejects(t *testing.T) {
 		"unknown field":          {map[string]string{"agents/assistant.yaml": assistantYAML + "temperature: 1\n"}, "temperature"},
 		"two kinds of work":      {map[string]string{"agents/assistant.yaml": strings.Replace(assistantYAML, "can: { comment: true }", "can: { open_pr: true, reproduce: true }", 1)}, "not several"},
 		"refine and open a PR":   {map[string]string{"agents/assistant.yaml": strings.Replace(assistantYAML, "can: { comment: true }", "can: { refine: true, open_pr: true }", 1)}, "not several"},
+		"unknown agent effort":   {map[string]string{"agents/assistant.yaml": assistantYAML + "effort: extreme\n"}, `effort "extreme"`},
+		"unknown default effort": {map[string]string{"claude.yaml": strings.Replace(claudeYAML, "timeout: 30m", "timeout: 30m, effort: huge", 1)}, `defaults.effort "huge"`},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -108,6 +110,47 @@ func TestLoadRejects(t *testing.T) {
 				t.Fatalf("got %v, want error containing %q", err, tc.want)
 			}
 		})
+	}
+}
+
+func TestLoadReadsEffort(t *testing.T) {
+	tests := map[string]struct {
+		files map[string]string
+		want  string
+	}{
+		"no effort leaves the CLI's": {nil, ""},
+		"the default applies":        {map[string]string{"claude.yaml": strings.Replace(claudeYAML, "timeout: 30m", "timeout: 30m, effort: medium", 1)}, "medium"},
+		"the agent's wins": {map[string]string{
+			"claude.yaml":           strings.Replace(claudeYAML, "timeout: 30m", "timeout: 30m, effort: medium", 1),
+			"agents/assistant.yaml": assistantYAML + "effort: high\n",
+		}, "high"},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			cfg, err := Load(harnessFS(tc.files))
+			if err != nil {
+				t.Fatal(err)
+			}
+			a, err := cfg.Agent("assistant")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if a.Effort != tc.want {
+				t.Fatalf("effort = %q, want %q", a.Effort, tc.want)
+			}
+		})
+	}
+}
+
+func TestArgsEffort(t *testing.T) {
+	a := Agent{Name: "architect", Model: "claude-opus-5-5", MaxTurns: 5, Allow: []string{"Read"}}
+	if args := Args(Request{Agent: a}); slices.Contains(args, "--effort") {
+		t.Errorf("args %v: no effort must leave the CLI's default", args)
+	}
+	a.Effort = "xhigh"
+	args := Args(Request{Agent: a})
+	if i := slices.Index(args, "--effort"); i < 0 || i+1 >= len(args) || args[i+1] != "xhigh" {
+		t.Errorf("args %v: want --effort xhigh", args)
 	}
 }
 

@@ -41,6 +41,8 @@ type Command struct {
 	Author    string
 	Verb      string
 	Args      string
+	// Override is the model and effort the command's flags ask for; handle reads them off Args.
+	Override Override
 }
 
 // ParseCommand reads a comment body. Only comments that start with `/ai` are commands.
@@ -179,6 +181,13 @@ func (s *Service) HandleIssue(ctx context.Context, number int64) (int, error) {
 }
 
 func (s *Service) handle(ctx context.Context, number int64, cmd Command) error {
+	if overridable[cmd.Verb] {
+		o, rest, err := s.parseOverride(cmd.Args)
+		if err != nil {
+			return s.reply(ctx, number, cmd, fmt.Sprintf("%s, so nothing was done. %s", err, flagsHelp(s.Agents.Claude.Models)))
+		}
+		cmd.Args, cmd.Override = rest, o
+	}
 	switch cmd.Verb {
 	case "ask":
 		if cmd.Args == "" {
@@ -228,6 +237,7 @@ func (s *Service) ask(ctx context.Context, number int64, cmd Command) error {
 	if err != nil {
 		return err
 	}
+	a = cmd.Override.apply(a)
 	claim, won, err := s.claim(ctx, number, cmd, a.Name)
 	if err != nil || !won {
 		return err
@@ -345,27 +355,29 @@ func (s *Service) setAgentLabel(ctx context.Context, number int64, name string) 
 func AskTask(repo string, is forge.Issue, comments []forge.Comment, cmd Command) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "You are answering a question asked on issue #%d of the repository %s. The repository is checked out in the current directory.\n\n", is.Number, repo)
-	fmt.Fprintf(&b, "## Issue #%d: %s\n\n%s\n", is.Number, is.Title, truncate(nextactions.Strip(is.Body), 4000))
-	var thread []string
+	fmt.Fprintf(&b, "## Issue #%d: %s\n\n%s\n", is.Number, is.Title, clip(nextactions.Strip(is.Body), ticketBodyLimit))
+	var entries []string
 	for _, c := range comments {
 		if c.ID == cmd.CommentID {
 			break
 		}
-		thread = append(thread, fmt.Sprintf("**%s**: %s", c.Author, truncate(replyMarker.ReplaceAllString(nextactions.Strip(c.Body), ""), 1500)))
+		entries = append(entries, fmt.Sprintf("**%s**: %s", c.Author, strings.TrimSpace(replyMarker.ReplaceAllString(nextactions.Strip(c.Body), ""))))
 	}
-	if n := len(thread); n > 10 {
-		thread = thread[n-10:]
-	}
-	if len(thread) > 0 {
-		fmt.Fprintf(&b, "\n## Earlier comments\n\n%s\n", strings.Join(thread, "\n\n"))
+	if thread, note := fitThread(entries, commentLimit, discussionLimit); len(thread) > 0 {
+		fmt.Fprintf(&b, "\n## Earlier comments\n\n%s%s\n", note, strings.Join(thread, "\n\n"))
 	}
 	fmt.Fprintf(&b, "\n## Question from @%s\n\n%s\n", cmd.Author, cmd.Args)
 	return b.String()
 }
 
+// footer closes a run's comment with what the run used and cost. ParseRun and spentOn read it.
 func footer(a agent.Agent, r agent.Result, runURL string) string {
+	model := a.Model
+	if a.Effort != "" {
+		model += " · effort " + a.Effort
+	}
 	return fmt.Sprintf("<sub>%s · %s · %d turns · %s · %d in / %d out tokens · ~$%.2f · %s · [run](%s)</sub>",
-		a.Name, a.Model, r.Turns, r.Duration.Round(1e9), r.InputTokens, r.OutputTokens, r.CostUSD, version.Version, runURL)
+		a.Name, model, r.Turns, r.Duration.Round(1e9), r.InputTokens, r.OutputTokens, r.CostUSD, version.Version, runURL)
 }
 
 func firstLine(s string) string {
@@ -377,12 +389,6 @@ func firstLine(s string) string {
 }
 
 func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
-
-// ticketBodyLimit is how much of a ticket's body the agents that implement, reproduce or review it
-// get. The body is their specification, and cutting it drops its acceptance criteria first: it holds
-// the refined ticket (the refiner gets up to 16000 bytes of it), the original request (up to 8000)
-// and the engine's blocks, so the limit leaves room for all of them.
-const ticketBodyLimit = 32000
 
 // truncate cuts s to at most n bytes, on a rune boundary, and marks the cut.
 func truncate(s string, n int) string {
