@@ -32,6 +32,42 @@ func TestClip(t *testing.T) {
 	}
 }
 
+func TestClipStatesACutInsideAMermaidBlock(t *testing.T) {
+	s := "```mermaid\nflowchart LR\n" + strings.Repeat("  A --> B\n", ticketBodyLimit/10) + "```"
+	got := clip(s, ticketBodyLimit)
+	if !strings.HasSuffix(got, fmt.Sprintf("the text is %d bytes long and only the first %d are shown.)_", len(s), ticketBodyLimit)) {
+		t.Errorf("the cut note must follow the cut text, got the end %q", got[len(got)-120:])
+	}
+}
+
+func TestReviewTaskStatesACutOfThePullRequestDescription(t *testing.T) {
+	is := forge.Issue{Number: 1, Title: "t", Body: "b"}
+	tests := []struct {
+		name     string
+		size     int
+		wantNote string
+	}{
+		{"cut", 7000, "the text is 7000 bytes long and only the first 6000 are shown"},
+		{"at the limit", 6000, ""},
+		{"short", 100, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			desc := strings.Repeat("d", tt.size)
+			task := ReviewTask("o/r", is, forge.PullRequest{Number: 2, Body: desc}, "checks")
+			if tt.wantNote == "" {
+				if !strings.Contains(task, desc) || strings.Contains(task, "Cut here to fit") {
+					t.Errorf("the description must appear whole, with no cut note")
+				}
+				return
+			}
+			if !strings.Contains(task, tt.wantNote) || strings.Contains(task, desc) {
+				t.Errorf("the task must cut the description and state it (%q)", tt.wantNote)
+			}
+		})
+	}
+}
+
 func TestFitThread(t *testing.T) {
 	tests := []struct {
 		name     string
