@@ -38,6 +38,9 @@ type Options struct {
 	// LatestWorkflows raises each enabled workflow to its latest version in the catalog.
 	LatestWorkflows bool
 	DryRun          bool
+	// EngineVersion is the release of the engine running the upgrade, whose catalog is checked
+	// against the repository's open tickets; empty skips the note when it differs from ImageTag.
+	EngineVersion string
 }
 
 // Raised is a workflow version an upgrade raises.
@@ -131,6 +134,9 @@ func Run(ctx context.Context, f forge.Admin, cat workflow.Catalog, opt Options) 
 	toWrite := map[string]string{}
 	for _, p := range changed {
 		toWrite[p] = files[p]
+	}
+	if err := checkPinned(ctx, f, cat, info.FullName, opt, &rep); err != nil {
+		return rep, err
 	}
 
 	branch := BranchPrefix + opt.ImageTag
