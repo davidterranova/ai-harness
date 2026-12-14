@@ -174,15 +174,17 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 		if err != nil {
 			return err
 		}
+		bot, err := client.Login(ctx)
+		if err != nil {
+			return err
+		}
+		// The split message of the parent shows this part's state; a failure is only logged.
+		dispatch.SplitBadges{T: client, Catalog: cat, Bot: bot, Log: log}.AfterChange(ctx, *issue)
 		// A closed part may be the last one of a split ticket.
 		if err := partsDone.AfterClose(ctx, *issue); err != nil {
 			return err
 		}
 		// A ticket closed by a merge may lack the CI changes its pull request handed over.
-		bot, err := client.Login(ctx)
-		if err != nil {
-			return err
-		}
 		if err := (dispatch.HandoffCheck{T: client, Bot: bot, Log: log}).AfterClose(ctx, *issue); err != nil {
 			return err
 		}
@@ -207,6 +209,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 		if _, err := fmt.Fprintf(stdout, "failed %d run(s) that never reported\n", swept); err != nil {
 			return err
 		}
+		// Shows each part's state on the split messages of its parent; a failure is only logged.
+		dispatch.SplitBadges{T: client, Catalog: cat, Bot: bot, Log: log}.Reconcile(ctx, time.Now().Add(-*closedSince))
 		// Closes the split tickets whose last part closed while no run was looking.
 		if err := partsDone.CheckOpen(ctx); err != nil {
 			return fmt.Errorf("split tickets: %w", err)
