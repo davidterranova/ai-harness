@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -154,7 +155,31 @@ func (s *Service) finishFixRound(ctx context.Context, is forge.Issue, w workflow
 	}
 	s.setAgentLabel(ctx, n, "")
 	s.Log.Info("fix part opened", "issue", n, "part", part.Number, "round", src.Round)
+	if o := (openedPart{ticket: n, part: part.Number}); !slices.Contains(s.opened, o) {
+		s.opened = append(s.opened, o)
+	}
 	return part, nil
+}
+
+// openedPart is a fix part this job opened, with the ticket it was split from.
+type openedPart struct{ ticket, part int64 }
+
+// RunOpened starts the implementer of each fix part this job opened, one after another, in the same
+// job: on GitHub the part's label event starts no workflow, and on Gitea the job it starts may also
+// run, but claimRun lets only one run win, so the part runs once.
+func (s *Service) RunOpened(ctx context.Context) error {
+	parts := s.opened
+	s.opened = nil
+	for _, o := range parts {
+		ran, err := s.RunState(ctx, o.part)
+		if err != nil {
+			return fmt.Errorf("start the fix part #%d: %w", o.part, err)
+		}
+		if ran {
+			s.Log.Info("fix part started", "issue", o.ticket, "part", o.part)
+		}
+	}
+	return nil
 }
 
 // findFixPart finds the part this stay of the ticket in review opened, by the marker in its body.
