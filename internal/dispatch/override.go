@@ -2,6 +2,7 @@ package dispatch
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"regexp"
 	"slices"
@@ -13,12 +14,15 @@ import (
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
 )
 
-// Override is a human's model and effort for the next run of one agent, given as flags before a
-// command's arguments: `/ai fix --effort max <feedback>`, `/ai retry --model strong`. It wins over
-// the agent's definition, the repository's settings and the workflow state's.
+// Override is what a human asks of the next run of one agent, given as flags before a command's
+// arguments: `/ai fix --effort max <feedback>`, `/ai retry --model strong --budget 10`. The model and
+// effort win over the agent's definition, the repository's settings and the workflow state's, for
+// that run. The budget is the ticket's new cap, for every run after it (ticketBudget).
 type Override struct {
 	Model  string // model id, resolved from an alias; empty keeps the agent's
 	Effort string // effort level (agent.Efforts); empty keeps the agent's
+	// Budget is the ticket's new budget in US dollars; 0 keeps the current one.
+	Budget float64
 }
 
 var (
@@ -29,6 +33,11 @@ var (
 	// overrideMarker is on the bot's comment that records an override, on the ticket: the next run
 	// of the agent uses it (pendingOverride).
 	overrideMarker = regexp.MustCompile(`<!-- ai-harness:override agent=([a-z][a-z0-9-]*) cmd=(\d+) model=(\S*) effort=(\S*) -->`)
+	// budgetMarker is on the bot's comment that records a new budget for the ticket: the command
+	// comment that asked for it, and the issue or pull request it is on (ticketBudget checks it).
+	budgetMarker = regexp.MustCompile(`<!-- ai-harness:budget usd=(\d+\.\d{2}) cmd=(\d+) on=(\d+) -->`)
+	// budgetValue is a value of `--budget`: dollars, with at most two decimals and an optional `$`.
+	budgetValue = regexp.MustCompile(`^\$?(\d{1,6}(?:\.\d{1,2})?)$`)
 )
 
 // overridable are the commands that can start an agent run, so the ones that take the flags.
@@ -37,7 +46,10 @@ var overridable = map[string]bool{
 	workflow.VerbStart: true, workflow.VerbDesign: true, workflow.VerbRefine: true, workflow.VerbReproduce: true, workflow.VerbBack: true,
 }
 
-func (o Override) empty() bool { return o.Model == "" && o.Effort == "" }
+func (o Override) empty() bool { return o.Model == "" && o.Effort == "" && o.Budget == 0 }
+
+// forRun tells whether the override changes the next run itself, not only the ticket's budget.
+func (o Override) forRun() bool { return o.Model != "" || o.Effort != "" }
 
 // apply returns the agent with the override's model and effort in place of its own.
 func (o Override) apply(a agent.Agent) agent.Agent {
@@ -61,14 +73,20 @@ func (o Override) describe() string {
 	return strings.Join(parts, " and ")
 }
 
-// note is what a comment says to record the override of a command for the next run of an agent:
-// a line for humans and the marker. It is empty without an override.
+// note is what a comment on the ticket says to record the override of a command: for the next run
+// of an agent, its model and effort; for the ticket, its new budget. A line for humans and a marker
+// for each. It is empty without an override.
 func (o Override) note(agentName string, cmd Command) string {
-	if o.empty() {
-		return ""
+	var b strings.Builder
+	if o.forRun() {
+		fmt.Fprintf(&b, "\n\n🎛️ The next `%s` run uses %s, as @%s asked.\n\n<!-- ai-harness:override agent=%s cmd=%d model=%s effort=%s -->",
+			agentName, o.describe(), cmd.Author, agentName, cmd.CommentID, o.Model, o.Effort)
 	}
-	return fmt.Sprintf("\n\n🎛️ The next `%s` run uses %s, as @%s asked.\n\n<!-- ai-harness:override agent=%s cmd=%d model=%s effort=%s -->",
-		agentName, o.describe(), cmd.Author, agentName, cmd.CommentID, o.Model, o.Effort)
+	if o.Budget > 0 {
+		fmt.Fprintf(&b, "\n\n💸 The budget of this ticket is now $%.2f, as @%s asked. Agents stop on it once their estimated cost here reaches that.\n\n<!-- ai-harness:budget usd=%.2f cmd=%d on=%d -->",
+			o.Budget, cmd.Author, o.Budget, cmd.CommentID, cmd.Number)
+	}
+	return b.String()
 }
 
 // flagsHelp lists the flags, for the reply to a command that has wrong ones.
@@ -78,7 +96,7 @@ func flagsHelp(aliases map[string]string) string {
 		names = append(names, "`"+n+"`")
 	}
 	slices.Sort(names)
-	return fmt.Sprintf("Put the flags before the rest of the command: `--model <model>` takes %s or a `claude-*` model id, and `--effort <level>` takes `%s`. For example `/ai fix --effort max <what to change>`.",
+	return fmt.Sprintf("Put the flags before the rest of the command: `--model <model>` takes %s or a `claude-*` model id, `--effort <level>` takes `%s`, and `--budget <usd>` sets a new budget for the ticket, in dollars. For example `/ai fix --effort max <what to change>` or `/ai retry --budget 10`.",
 		strings.Join(names, ", "), strings.Join(agent.Efforts, "`, `"))
 }
 
@@ -107,11 +125,30 @@ func (s *Service) parseOverride(args string) (Override, string, error) {
 				return Override{}, "", fmt.Errorf("`--effort`: %w", err)
 			}
 			o.Effort = m[2]
+		case "budget":
+			usd, err := parseBudget(m[2])
+			if err != nil {
+				return Override{}, "", fmt.Errorf("`--budget`: %w", err)
+			}
+			o.Budget = usd
 		default:
 			return Override{}, "", fmt.Errorf("`--%s` is not a flag", m[1])
 		}
 		rest = rest[len(m[0]):]
 	}
+}
+
+// parseBudget reads a value of `--budget`: a positive amount of dollars, such as `10`, `7.50` or `$12`.
+func parseBudget(v string) (float64, error) {
+	m := budgetValue.FindStringSubmatch(v)
+	if m == nil {
+		return 0, fmt.Errorf("%q is not an amount of dollars, such as `10` or `7.50`", v)
+	}
+	usd, _ := strconv.ParseFloat(m[1], 64)
+	if usd <= 0 {
+		return 0, errors.New("the budget must be more than $0")
+	}
+	return usd, nil
 }
 
 // pendingOverride returns the override recorded for the next run of an agent: the newest one the
@@ -148,19 +185,25 @@ func (s *Service) announceOverride(ctx context.Context, ticket int64, cmd Comman
 	if err != nil {
 		return 0, fmt.Errorf("list comments of #%d: %w", ticket, err)
 	}
+	id := strconv.FormatInt(cmd.CommentID, 10)
 	for _, c := range comments {
 		if c.Author != s.Bot {
 			continue
 		}
 		for _, m := range overrideMarker.FindAllStringSubmatch(c.Body, -1) {
-			if m[1] == agentName && m[2] == strconv.FormatInt(cmd.CommentID, 10) {
+			if m[1] == agentName && m[2] == id {
+				return 0, nil
+			}
+		}
+		for _, m := range budgetMarker.FindAllStringSubmatch(c.Body, -1) {
+			if m[2] == id {
 				return 0, nil
 			}
 		}
 	}
 	posted, err := s.T.Comment(ctx, ticket, strings.TrimSpace(cmd.Override.note(agentName, cmd)))
 	if err != nil {
-		return 0, fmt.Errorf("record the model and effort for #%d: %w", ticket, err)
+		return 0, fmt.Errorf("record the flags of the command for #%d: %w", ticket, err)
 	}
 	return posted.ID, nil
 }
@@ -172,7 +215,7 @@ func (s *Service) withdrawOverride(ctx context.Context, id int64) {
 		return
 	}
 	if err := s.T.DeleteComment(ctx, id); err != nil {
-		s.Log.Warn("cannot withdraw the model and effort override", "comment", id, "error", err)
+		s.Log.Warn("cannot withdraw the flags of a failed command", "comment", id, "error", err)
 	}
 }
 
@@ -181,5 +224,5 @@ func ignoredOverride(cmd Command) string {
 	if cmd.Override.empty() {
 		return ""
 	}
-	return "\n\nNo agent starts from this command, so `--model` and `--effort` change nothing."
+	return "\n\nNo agent starts from this command, so its flags (`--model`, `--effort`, `--budget`) change nothing."
 }

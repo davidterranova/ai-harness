@@ -41,8 +41,10 @@ type Command struct {
 	Author    string
 	Verb      string
 	Args      string
-	// Override is the model and effort the command's flags ask for; handle reads them off Args.
+	// Override is the model, effort and budget the command's flags ask for; handle reads them off Args.
 	Override Override
+	// Number is the issue or pull request the command is on; handle sets it.
+	Number int64
 	// Line is the line comment the command was written in; nil for a command in the conversation.
 	// CommentID is then the line comment's id, which is in a sequence of its own.
 	Line *forge.LineComment
@@ -107,6 +109,9 @@ type Service struct {
 	Paused bool
 	Log    *slog.Logger
 }
+
+// errAskBudget declines `--budget` on `/ai ask`: answers never stop at the ticket budget.
+var errAskBudget = errors.New("`--budget` sets the budget a ticket's agents stop at, and `/ai ask` does not stop at it")
 
 // pausedReply declines a command while the harness is paused.
 const pausedReply = "⏸️ The harness is paused (the `HARNESS_PAUSED` Actions variable), so no agent starts. Post the command again once it is resumed."
@@ -206,8 +211,12 @@ func (s *Service) HandleIssue(ctx context.Context, number int64) (int, error) {
 }
 
 func (s *Service) handle(ctx context.Context, number int64, cmd Command) error {
+	cmd.Number = number
 	if overridable[cmd.Verb] {
 		o, rest, err := s.parseOverride(cmd.Args)
+		if err == nil && cmd.Verb == "ask" && o.Budget > 0 {
+			err = errAskBudget
+		}
 		if err != nil {
 			return s.reply(ctx, number, cmd, fmt.Sprintf("%s, so nothing was done. %s", err, flagsHelp(s.Agents.Claude.Models)))
 		}

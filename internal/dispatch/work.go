@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"regexp"
 	"strconv"
 	"strings"
@@ -215,15 +216,20 @@ func (s *Service) RunState(ctx context.Context, number int64) (bool, error) {
 			return false, err
 		}
 	}
+	// Read before the claim: a failed lookup must not leave a claimed run behind.
+	budget, err := s.ticketBudget(ctx, number, comments)
+	if err != nil {
+		return false, err
+	}
 	claim, won, err := s.claimRun(ctx, number, a, entry, round)
 	if err != nil || !won {
 		return false, err
 	}
-	if budget := s.ticketBudget(); budget > 0 {
+	if budget > 0 {
 		if spent := spentOn(comments, s.Bot); spent >= budget {
 			s.setAgentLabel(ctx, number, labelFailed)
-			body := fmt.Sprintf("💸 **Ticket budget reached**: agents have spent about $%.2f on this ticket, and its budget is $%.2f, so the `%s` agent did not start.\n\nRaise `limits.ticket_budget_usd` in `.ai-harness/project.yaml`, then comment `/ai retry`.",
-				spent, budget, a.Name)
+			body := fmt.Sprintf("💸 **Ticket budget reached**: agents have spent about $%.2f on this ticket, and its budget is $%.2f, so the `%s` agent did not start.\n\nTo go on, give the ticket a higher budget and run the agent again: comment `/ai retry --budget <usd>` with more than $%.2f, for example `/ai retry --budget %.0f`. To raise it for every ticket, set `limits.ticket_budget_usd` in `.ai-harness/project.yaml`.",
+				spent, budget, a.Name, spent, suggestBudget(spent, budget))
 			return true, s.finishRun(ctx, number, claim.ID, body+"\n\n"+runTag(a.Name, entry, round))
 		}
 	}
@@ -478,12 +484,79 @@ func spentOn(comments []forge.Comment, bot string) float64 {
 	return total
 }
 
-// ticketBudget is the repository's per-ticket budget, or the harness default; 0 means no limit.
-func (s *Service) ticketBudget() float64 {
-	if b := s.States.Project.TicketBudgetUSD; b != nil {
-		return *b
+// ticketBudget is the budget of a ticket: the newest one a person set on it with `--budget`, else
+// the repository's per-ticket budget, else the harness default; 0 means no limit.
+func (s *Service) ticketBudget(ctx context.Context, ticket int64, comments []forge.Comment) (float64, error) {
+	usd, err := s.raisedBudget(ctx, ticket, comments)
+	if err != nil || usd > 0 {
+		return usd, err
 	}
-	return s.Agents.Claude.TicketBudgetUSD
+	if b := s.States.Project.TicketBudgetUSD; b != nil {
+		return *b, nil
+	}
+	return s.Agents.Claude.TicketBudgetUSD, nil
+}
+
+// raisedBudget returns the newest budget recorded on the ticket that a person asked for, 0 if none.
+// A record counts only when the command it names says the same `--budget`, and its author may
+// command agents: the bot also posts agents' reports, which could carry a forged record.
+func (s *Service) raisedBudget(ctx context.Context, ticket int64, comments []forge.Comment) (float64, error) {
+	var records [][]string
+	for _, c := range comments {
+		if c.Author == s.Bot {
+			records = append(records, budgetMarker.FindAllStringSubmatch(c.Body, -1)...)
+		}
+	}
+	for i := len(records) - 1; i >= 0; i-- {
+		m := records[i]
+		usd, _ := strconv.ParseFloat(m[1], 64)
+		cmd, _ := strconv.ParseInt(m[2], 10, 64)
+		on, _ := strconv.ParseInt(m[3], 10, 64)
+		ok, err := s.askedForBudget(ctx, ticket, comments, on, cmd, usd)
+		if err != nil {
+			return 0, err
+		}
+		if ok {
+			return usd, nil
+		}
+		s.Log.Warn("ignoring a budget no person asked for", "issue", ticket, "budget", m[1], "command", cmd, "on", on)
+	}
+	return 0, nil
+}
+
+// askedForBudget tells whether comment cmd, on issue or pull request on, is a command by a person
+// who may command agents and whose `--budget` is usd.
+func (s *Service) askedForBudget(ctx context.Context, ticket int64, comments []forge.Comment, on, cmd int64, usd float64) (bool, error) {
+	if on != ticket {
+		var err error
+		if comments, err = s.T.ListComments(ctx, on); err != nil {
+			if errors.Is(err, forge.ErrNotFound) {
+				return false, nil
+			}
+			return false, fmt.Errorf("list comments of #%d: %w", on, err)
+		}
+	}
+	for _, c := range comments {
+		if c.ID != cmd {
+			continue
+		}
+		verb, args, ok := ParseCommand(c.Body)
+		if !ok || !overridable[verb] || strings.EqualFold(c.Author, s.Bot) {
+			return false, nil
+		}
+		o, _, err := s.parseOverride(args)
+		if err != nil || fmt.Sprintf("%.2f", o.Budget) != fmt.Sprintf("%.2f", usd) {
+			return false, nil
+		}
+		return s.mayCommand(ctx, c.Author)
+	}
+	return false, nil
+}
+
+// suggestBudget is the budget the budget-reached comment proposes: twice the current one, and
+// at least $5 more than what agents have spent.
+func suggestBudget(spent, budget float64) float64 {
+	return math.Ceil(math.Max(2*budget, spent+5))
 }
 
 // errStopped ends a run that a human paused while it worked.
