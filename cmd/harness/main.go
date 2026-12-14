@@ -59,7 +59,7 @@ type options struct {
 
 func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv func(string) string) error {
 	if len(args) == 0 {
-		return errors.New("usage: harness <validate|sync-labels|sync-board|sync-issue|reconcile|dispatch|onboard|onboard-request|upgrade|digest|workflows|version> [flags]")
+		return errors.New("usage: harness <validate|sync-labels|sync-board|sync-issue|sync-pull|reconcile|dispatch|onboard|onboard-request|upgrade|digest|workflows|version> [flags]")
 	}
 	cmd, rest := args[0], args[1:]
 	switch cmd {
@@ -85,6 +85,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 	fs.StringVar(&opt.projectFile, "project", ".ai-harness/project.yaml", "project config file")
 	base := fs.String("base", "", "validate: git revision whose workflow files must be unchanged (D10)")
 	issue := fs.Int64("issue", 0, "sync-issue, dispatch: issue number")
+	pull := fs.Int64("pull", 0, "sync-pull: pull request number")
 	sender := fs.String("sender", "", "sync-issue: login of the user whose change triggered the sync; changes by the harness account itself are not checked against the workflow's transitions")
 	closedSince := fs.Duration("closed-since", 24*time.Hour, "reconcile: also sync issues closed within this duration")
 	staleAfter := fs.Duration("stale-after", 70*time.Minute, "reconcile: fail the runs still working after this long (the agents job stops at 55 minutes)")
@@ -193,6 +194,17 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 		}
 		_, err = fmt.Fprintf(stdout, "#%d skipped=%t changes=[%s]\n", res.Number, res.Skipped, strings.Join(res.Changes, " "))
 		return err
+	case "sync-pull":
+		if *pull <= 0 {
+			return errors.New("sync-pull: --pull is required")
+		}
+		// A part whose pull request merged into a branch other than the default one is not closed by
+		// the platform.
+		if err := partsDone.AfterMerge(ctx, *pull); err != nil {
+			return err
+		}
+		_, err = fmt.Fprintf(stdout, "pull request #%d checked\n", *pull)
+		return err
 	case "reconcile":
 		synced, failed, err := svc.Reconcile(ctx, time.Now().Add(-*closedSince))
 		if err != nil {
@@ -214,9 +226,15 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 		}
 		// Shows each part's state on the split messages of its parent; a failure is only logged.
 		dispatch.SplitBadges{T: client, Catalog: cat, Bot: bot, Log: log}.Reconcile(ctx, time.Now().Add(-*closedSince))
+		// Closes the parts whose pull request merged into a branch other than the default one while no
+		// run was looking.
+		mergedErr := partsDone.CloseMerged(ctx)
 		// Closes the split tickets whose last part closed while no run was looking.
 		if err := partsDone.CheckOpen(ctx); err != nil {
-			return fmt.Errorf("split tickets: %w", err)
+			return fmt.Errorf("split tickets: %w", errors.Join(mergedErr, err))
+		}
+		if mergedErr != nil {
+			return fmt.Errorf("merged parts: %w", mergedErr)
 		}
 		if failed > 0 {
 			return fmt.Errorf("%d issue(s) failed to sync", failed)

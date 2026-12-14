@@ -226,6 +226,9 @@ func TestRenderedFilesAreValid(t *testing.T) {
 	if !strings.Contains(h, "branches: [trunk]") || !strings.Contains(h, "${{ secrets.AI_BOT_TOKEN }}") {
 		t.Fatalf("harness.yaml:\n%s", h)
 	}
+	if !strings.Contains(h, "  pull_request:\n    types: [closed]\n") || !strings.Contains(h, "harness sync-pull --pull") {
+		t.Fatalf("harness.yaml must close the parts merged into a non-default branch:\n%s", h)
+	}
 	if tmpl := files[".gitea/ISSUE_TEMPLATE/feature.md"]; !strings.Contains(tmpl, "  - workflow/feature\n") || !strings.Contains(tmpl, "starts in Todo on the Feature board") {
 		t.Fatalf("issue template:\n%s", tmpl)
 	}
