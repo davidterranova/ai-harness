@@ -123,6 +123,8 @@ type Review struct {
 	State       string
 	Body        string
 	SubmittedAt time.Time
+	// URL is the link to the review on the platform.
+	URL string
 }
 
 // PullRequest is a pull request between two branches of the repository.

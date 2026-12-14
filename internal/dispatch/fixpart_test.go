@@ -2,10 +2,16 @@ package dispatch
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"reflect"
+	"strings"
 	"testing"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/gitops"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
 )
 
 func TestParseFindings(t *testing.T) {
@@ -100,4 +106,318 @@ func TestAReviewOfOnlyPullRequestFindingsSendsTheTicketToInProgress(t *testing.T
 	if parts, err := mem.ListParts(ctx, 5); err != nil || len(parts) != 0 {
 		t.Errorf("a fix part was created: %+v, %v", parts, err)
 	}
+}
+
+// featureV8 is feature@7 plus the engine's In Review → Split move for a fix part.
+func featureV8(t *testing.T) workflow.Catalog {
+	t.Helper()
+	cat, err := workflow.NewCatalog(workflow.Workflow{
+		Name: "feature", Version: 8, Board: "Feature", ClosedState: "done", SplitState: "split",
+		States: []workflow.State{
+			{ID: "refinement", Label: "status/refinement", Column: "Refinement", OnEnter: &workflow.Hook{Agent: "refiner"}},
+			{ID: "todo", Label: "status/todo", Column: "Todo"},
+			{ID: "in-progress", Label: "status/in-progress", Column: "In Progress", OnEnter: &workflow.Hook{Agent: "implementer"}},
+			{ID: "in-review", Label: "status/in-review", Column: "In Review", OnEnter: &workflow.Hook{Agent: "reviewer"}},
+			{ID: "split", Label: "status/split", Column: "Split"},
+			{ID: "done", Label: "status/done", Column: "Done"},
+		},
+		Transitions: []workflow.Transition{
+			{From: "refinement", To: "todo", By: []string{"human"}},
+			{From: "todo", To: "in-progress", By: []string{"human"}},
+			{From: "in-progress", To: "in-review", By: []string{"agent:implementer", "human"}},
+			{From: "in-review", To: "in-progress", By: []string{"agent:reviewer", "human"}},
+			{From: "in-review", To: "done", By: []string{"human", "event:pr_merged"}},
+			{From: "in-review", To: "split", By: []string{"event:fix_part_opened"}},
+			{From: "refinement", To: "split", By: []string{"event:split_approved"}},
+			{From: "split", To: "in-review", By: []string{"event:parts_done"}},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cat
+}
+
+// v8Setup is #5 on feature@8 in In Review, with the parent branch and its pull request.
+func v8Setup(t *testing.T, runner agent.Runner, work Workspace) (*forge.Memory, *Service) {
+	t.Helper()
+	mem, svc := v7Setup(t, runner, "status/in-review", &fakeWork{})
+	svc.States.Catalog = featureV8(t)
+	svc.States.Work = work
+	ctx := context.Background()
+	if _, err := mem.EnsureLabel(ctx, forge.LabelSpec{Name: "workflow/feature@8"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := mem.AddIssueLabels(ctx, 5, []string{"workflow/feature@8"}); err != nil {
+		t.Fatal(err)
+	}
+	return mem, svc
+}
+
+const fixReview = "**issue (blocking, test):** the export drops closed cards (FR-2)\n`export.go:12`\n\nCovers TD-1 too.\n\n**issue (blocking):** the description lacks FR-3\n`[pull-request] PR description`\n\nAdd it.\n\nVERDICT: changes"
+
+func someComment(mem *forge.Memory, n int64, want string) bool {
+	comments, _ := mem.ListComments(context.Background(), n)
+	for _, c := range comments {
+		if strings.Contains(c.Body, want) {
+			return true
+		}
+	}
+	return false
+}
+
+// onlyPart returns the one part of #5, failing when there is not exactly one.
+func onlyPart(t *testing.T, mem *forge.Memory) forge.Issue {
+	t.Helper()
+	ps, err := mem.ListParts(context.Background(), 5)
+	if err != nil || len(ps) != 1 {
+		t.Fatalf("parts %+v, %v; want exactly one", ps, err)
+	}
+	return ps[0]
+}
+
+// pushHook runs a function when the engine pushes, to see what exists by then.
+type pushHook struct {
+	*fakeWork
+	onPush func(branch string)
+}
+
+func (p pushHook) Push(ctx context.Context, b string) error {
+	p.onPush(b)
+	return p.fakeWork.Push(ctx, b)
+}
+
+func TestChangesOnTheParentPullRequestOpenAFixPart(t *testing.T) {
+	ctx := context.Background()
+	work := &fakeWork{merge: gitops.MergeResult{Merged: true}}
+	partsAtPush := -1
+	var mem *forge.Memory
+	mem, svc := v8Setup(t, &scriptRunner{replies: []agent.Result{{Text: fixReview}}}, pushHook{work, func(string) {
+		ps, _ := mem.ListParts(ctx, 5)
+		partsAtPush = len(ps)
+	}})
+	pr := splitParent(t, mem, parentBranchOf5)
+
+	if ran, err := svc.RunState(ctx, 5); err != nil || !ran {
+		t.Fatalf("RunState = %t, %v", ran, err)
+	}
+
+	part := onlyPart(t, mem)
+	for _, want := range []string{"Split from #5", "the export drops closed cards", "`export.go:12`", "FR-2", "TD-1", "Review](https://git/pulls/", "`" + parentBranchOf5 + "`", "ai-harness:fix-part #5"} {
+		if !strings.Contains(part.Body, want) {
+			t.Errorf("the part body misses %q:\n%s", want, part.Body)
+		}
+	}
+	if strings.Contains(part.Body, "description lacks") || strings.Contains(part.Body, "merge-trunk") {
+		t.Errorf("the part holds a finding about the pull request, or a merge note:\n%s", part.Body)
+	}
+	if !strings.Contains(part.Title, "Review round 1 of #5") || !part.HasLabel("workflow/feature@8") || !part.HasLabel("status/in-progress") {
+		t.Errorf("part %q labels %v", part.Title, part.Labels)
+	}
+	if blockers, _ := mem.ListBlockedBy(ctx, 5); !reflect.DeepEqual(blockers, []int64{part.Number}) {
+		t.Errorf("blocked by %v, want the part", blockers)
+	}
+	if got := status(mem, 5); got != "status/split" {
+		t.Errorf("status %s, want status/split", got)
+	}
+	if is, _ := mem.GetIssue(ctx, 5); is.HasLabel("ai/working") || is.HasLabel("ai/failed") {
+		t.Errorf("labels %v", is.Labels)
+	}
+	if !someComment(mem, 5, fmt.Sprintf("fix part #%d", part.Number)) {
+		t.Error("the summary does not link the fix part")
+	}
+	if len(work.pushed) != 1 || work.pushed[0] != parentBranchOf5 || partsAtPush != 0 {
+		t.Errorf("pushed %v with %d parts at the time: the clean merge is pushed before the part exists", work.pushed, partsAtPush)
+	}
+	if !reflect.DeepEqual(work.merged, []string{"main"}) {
+		t.Errorf("merged %v", work.merged)
+	}
+	reviews, _ := mem.ListReviews(ctx, pr.Number)
+	if len(reviews) != 1 || !strings.Contains(reviews[0].Body, "ai-harness:review #5") {
+		t.Errorf("reviews %+v", reviews)
+	}
+}
+
+func TestAConflictingTrunkIsNotMergedAndTheBodySaysSo(t *testing.T) {
+	ctx := context.Background()
+	work := &fakeWork{merge: gitops.MergeResult{Conflicts: []string{"a.go"}}}
+	mem, svc := v8Setup(t, &scriptRunner{replies: []agent.Result{{Text: fixReview}}}, work)
+	splitParent(t, mem, parentBranchOf5)
+
+	if ran, err := svc.RunState(ctx, 5); err != nil || !ran {
+		t.Fatalf("RunState = %t, %v", ran, err)
+	}
+
+	part := onlyPart(t, mem)
+	if !strings.Contains(part.Body, mergeTrunkMarker) || !strings.Contains(part.Body, "`a.go`") {
+		t.Errorf("the part body does not record the conflict:\n%s", part.Body)
+	}
+	if len(work.pushed) != 0 || work.discards < 2 {
+		t.Errorf("pushed %v, discards %d: the merge is abandoned and nothing is pushed", work.pushed, work.discards)
+	}
+	if status(mem, 5) != "status/split" {
+		t.Errorf("status %s", status(mem, 5))
+	}
+}
+
+func TestNoFixPartInTheLastRound(t *testing.T) {
+	ctx := context.Background()
+	mem, svc := v8Setup(t, &scriptRunner{replies: []agent.Result{{Text: fixReview}}}, &fakeWork{})
+	splitParent(t, mem, parentBranchOf5)
+	mem.AddComment(5, "ai-bot", "old\n\n"+runTag("reviewer", 1, 1))
+	mem.AddComment(5, "ai-bot", "old\n\n"+runTag("reviewer", 1, 2))
+
+	if ran, err := svc.RunState(ctx, 5); err != nil || !ran {
+		t.Fatalf("RunState = %t, %v", ran, err)
+	}
+
+	is, _ := mem.GetIssue(ctx, 5)
+	if ps, _ := mem.ListParts(ctx, 5); len(ps) != 0 || status(mem, 5) != "status/in-review" || !is.HasLabel("ai/needs-input") {
+		t.Errorf("parts %v, status %s, labels %v", ps, status(mem, 5), is.Labels)
+	}
+}
+
+func TestChangesWithoutAFixPartKeepToday(t *testing.T) {
+	ctx := context.Background()
+	prOnly := "**issue (blocking):** the description lacks FR-2\n`[pull-request] PR description`\n\nVERDICT: changes"
+	tests := map[string]struct {
+		report string
+		setup  func(t *testing.T, mem *forge.Memory)
+	}{
+		"only findings about the pull request": {prOnly, func(t *testing.T, mem *forge.Memory) { splitParent(t, mem, parentBranchOf5) }},
+		"a ticket that owns no parent branch": {fixReview, func(t *testing.T, mem *forge.Memory) {
+			if _, err := mem.CreatePullRequest(ctx, forge.PullRequest{Head: "ai/5-x", Base: "main", Title: "t", Body: "Closes #5"}); err != nil {
+				t.Fatal(err)
+			}
+		}},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			mem, svc := v8Setup(t, &scriptRunner{replies: []agent.Result{{Text: tt.report}}}, &fakeWork{})
+			tt.setup(t, mem)
+			if ran, err := svc.RunState(ctx, 5); err != nil || !ran {
+				t.Fatalf("RunState = %t, %v", ran, err)
+			}
+			if ps, _ := mem.ListParts(ctx, 5); len(ps) != 0 || status(mem, 5) != "status/in-progress" {
+				t.Errorf("parts %v, status %s", ps, status(mem, 5))
+			}
+		})
+	}
+}
+
+func TestAMissingParentBranchFailsTheRunAndNamesIt(t *testing.T) {
+	ctx := context.Background()
+	runner := &scriptRunner{}
+	mem, svc := v8Setup(t, runner, &fakeWork{})
+	mem.AddComment(5, "ai-bot", "recorded\n\n"+strings.Replace(strings.Replace(parentBranchMarker, "%d", "5", 1), "%s", parentBranchOf5, 1))
+	if _, err := mem.CreatePullRequest(ctx, forge.PullRequest{Head: parentBranchOf5, Base: "main", Title: "t", Body: "Closes #5"}); err != nil {
+		t.Fatal(err)
+	}
+
+	if ran, err := svc.RunState(ctx, 5); err != nil || !ran {
+		t.Fatalf("RunState = %t, %v", ran, err)
+	}
+
+	is, _ := mem.GetIssue(ctx, 5)
+	if status(mem, 5) != "status/in-review" || !is.HasLabel("ai/failed") || !someComment(mem, 5, "`"+parentBranchOf5+"` of #5 is missing") {
+		t.Errorf("status %s, labels %v", status(mem, 5), is.Labels)
+	}
+	if ps, _ := mem.ListParts(ctx, 5); len(ps) != 0 {
+		t.Errorf("parts %v", ps)
+	}
+}
+
+func TestAClosedParentPullRequestGetsNoFixPart(t *testing.T) {
+	ctx := context.Background()
+	mem, svc := v8Setup(t, &scriptRunner{replies: []agent.Result{{Text: fixReview}}}, &fakeWork{})
+	pr := splitParent(t, mem, parentBranchOf5)
+	if err := mem.ClosePullRequest(ctx, pr.Number); err != nil {
+		t.Fatal(err)
+	}
+
+	_, _ = svc.RunState(ctx, 5)
+
+	if ps, _ := mem.ListParts(ctx, 5); len(ps) != 0 || status(mem, 5) != "status/in-review" {
+		t.Errorf("parts %v, status %s", ps, status(mem, 5))
+	}
+}
+
+// blockFails makes AddBlockedBy fail while fail is set.
+type blockFails struct {
+	*forge.Memory
+	fail bool
+}
+
+func (b *blockFails) AddBlockedBy(ctx context.Context, number, blocker int64) error {
+	if b.fail {
+		return errors.New("HTTP 500")
+	}
+	return b.Memory.AddBlockedBy(ctx, number, blocker)
+}
+
+func TestRetryFinishesAFixRoundWithoutAnotherPartOrReview(t *testing.T) {
+	ctx := context.Background()
+	runner := &scriptRunner{replies: []agent.Result{{Text: fixReview}}}
+	work := &fakeWork{}
+	mem, svc := v8Setup(t, runner, work)
+	pr := splitParent(t, mem, parentBranchOf5)
+	flaky := &blockFails{Memory: mem, fail: true}
+	svc.T = flaky
+
+	if ran, err := svc.RunState(ctx, 5); err != nil || !ran {
+		t.Fatalf("RunState = %t, %v", ran, err)
+	}
+	is, _ := mem.GetIssue(ctx, 5)
+	if status(mem, 5) != "status/in-review" || !is.HasLabel("ai/failed") {
+		t.Fatalf("after the failure: status %s, labels %v", status(mem, 5), is.Labels)
+	}
+	onlyPart(t, mem)
+
+	flaky.fail = false
+	command(t, mem, svc, "/ai retry")
+	if ran, err := svc.RunState(ctx, 5); err != nil || !ran {
+		t.Fatalf("RunState after the retry = %t, %v", ran, err)
+	}
+
+	part := onlyPart(t, mem)
+	if blockers, _ := mem.ListBlockedBy(ctx, 5); !reflect.DeepEqual(blockers, []int64{part.Number}) {
+		t.Errorf("blocked by %v", blockers)
+	}
+	is, _ = mem.GetIssue(ctx, 5)
+	if status(mem, 5) != "status/split" || is.HasLabel("ai/failed") {
+		t.Errorf("status %s, labels %v", status(mem, 5), is.Labels)
+	}
+	if reviews, _ := mem.ListReviews(ctx, pr.Number); len(reviews) != 1 || len(runner.tasks) != 1 {
+		t.Errorf("reviews %d, reviewer runs %d: a retry spends no review round", len(reviews), len(runner.tasks))
+	}
+	if !someComment(mem, 5, fmt.Sprintf("fix part #%d", part.Number)) {
+		t.Error("no comment links the fix part")
+	}
+	// A second job that finds the same retry resumes nothing.
+	if ran, err := svc.RunState(ctx, 5); err != nil || ran {
+		t.Errorf("the same retry resumed twice: %t, %v", ran, err)
+	}
+}
+
+func TestTheOldestClaimOfAFixRoundWins(t *testing.T) {
+	ctx := context.Background()
+	mem, svc := v8Setup(t, &scriptRunner{}, &fakeWork{})
+	mem.AddComment(5, "ai-bot", "claim\n\n"+fmt.Sprintf(fixRoundFmt, 5, 1, 76))
+
+	won, err := svc.claimFixRound(ctx, 5, 1, 77)
+	if err != nil || won {
+		t.Fatalf("claimFixRound = %t, %v; the older claim wins", won, err)
+	}
+	comments, _ := mem.ListComments(ctx, 5)
+	if n := strings.Count(joinBodies(comments), "ai-harness:fix-round"); n != 1 {
+		t.Errorf("%d claims remain, want the older one only", n)
+	}
+}
+
+func joinBodies(cs []forge.Comment) string {
+	var b strings.Builder
+	for _, c := range cs {
+		b.WriteString(c.Body + "\n")
+	}
+	return b.String()
 }
