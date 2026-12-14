@@ -15,6 +15,11 @@ Engineering standards. The repository's own conventions (README, CLAUDE.md, cont
 - Errors: never swallow an error. Wrap it with context at the layer that adds meaning.
 - Logging and observability: use the repository's logger and its levels, with structured fields. Log at boundaries and on failures, not on every step. Never log secrets or personal data. Add metrics or traces only where the repository already has them.
 - Docs: update the README or docs when behaviour changes.
+- Diagrams: add a diagram only where it eases understanding beyond the text, not by default; a change a sentence explains (a one-line fix, a rename) needs none. Draw each new diagram as Mermaid source in a ```` ```mermaid ```` fenced block, at the granularity that fits what it explains: architecture, components and their interactions, a flow or state machine, or a complex function.
+  - Add a diagram to the repository docs your change touches when the change makes one relevant.
+  - Update every diagram in the repository docs that your change makes wrong. Keep a diagram in another format (ASCII art, an image) in its format: do not convert it to Mermaid.
+  - You may put a diagram in your report, which becomes the pull request description, to explain the change. When no docs file your change touches suits a diagram, put it in the report: do not create a docs file just to hold it.
+  - Diagrams support the text and never replace it: precede each with a sentence saying what it shows. Keep each within 5,000 characters of Mermaid source (what the platform renders) and prefer several small diagrams to one large one. When you leave part of what a diagram depicts out to fit, the text next to it says what you left out.
 
 How your tools work:
 

@@ -83,6 +83,72 @@ func TestFailedCheckKeepsFirstReportAndAddsWhatTheCheckRequired(t *testing.T) {
 	}
 }
 
+const mermaidBlock = "```mermaid\nflowchart LR\n  A --> B\n```"
+
+func TestReportsKeepMermaidBlocks(t *testing.T) {
+	t.Run("refiner", func(t *testing.T) {
+		ticketText := strings.Replace(ticket("m"), "Boards are read in internal/boardsync.", "Flow:\n\n"+mermaidBlock, 1)
+		got, ok := parseRefinement("SUMMARY: s\n\nTICKET:\n" + ticketText)
+		if !ok || got.Ticket != ticketText || !strings.Contains(got.Ticket, mermaidBlock) {
+			t.Fatalf("ticket = %q, %t", got.Ticket, ok)
+		}
+	})
+	t.Run("architect", func(t *testing.T) {
+		design := "## Technical design\n\n### Architecture\n\n" + mermaidBlock + "\n\n### Risks and open questions\n- none"
+		got, ok := parseDesign("SUMMARY: s\n\nDESIGN:\n" + design)
+		if !ok || got.Design != design {
+			t.Fatalf("design = %q, %t", got.Design, ok)
+		}
+	})
+	t.Run("implementer, fenced report", func(t *testing.T) {
+		report := "COMMIT: docs: x (#4)\n\nFlow:\n\n" + mermaidBlock + "\n\nTested."
+		for _, in := range []string{report, "```\n" + report + "\n```"} {
+			subject, summary, ok := reportParts(in)
+			if !ok || subject != "docs: x (#4)" || !strings.Contains(summary, mermaidBlock) {
+				t.Errorf("reportParts(%q) = %q, %q, %t", in, subject, summary, ok)
+			}
+		}
+	})
+}
+
+func TestPromptsStateTheDiagramRules(t *testing.T) {
+	common := []string{
+		"```` ```mermaid ````",
+		"architecture, components and their interactions, a flow or state machine, or a complex function",
+		"only where it eases understanding beyond the text",
+		"5,000 characters",
+		"prefer several small diagrams to one large one",
+		"says what you left out",
+	}
+	tests := map[string][]string{
+		"refiner":   {"in the Context section"},
+		"architect": {"in the Architecture section", "in an option (O-n)"},
+		"implementer": {
+			"to the repository docs your change touches", "that your change makes wrong",
+			"do not convert it to Mermaid", "in your report", "do not create a docs file",
+		},
+		"reviewer": {
+			"makes wrong is an `issue (blocking)`", "Mermaid syntax error", "tagged `[affected]`",
+			"missing diagram", "`suggestion (non-blocking)`", "over 5,000 characters", "cut the pull request description",
+		},
+	}
+	for name, extra := range tests {
+		b, err := os.ReadFile("../../harness/prompts/" + name + ".md")
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := extra
+		if name != "reviewer" {
+			want = append(append([]string{}, common...), extra...)
+		}
+		for _, w := range want {
+			if !strings.Contains(string(b), w) {
+				t.Errorf("%s.md lacks %q", name, w)
+			}
+		}
+	}
+}
+
 func TestPromptsTellNotToFenceTheReport(t *testing.T) {
 	for _, f := range []string{"implementer", "reproducer"} {
 		b, err := os.ReadFile("../../harness/prompts/" + f + ".md")

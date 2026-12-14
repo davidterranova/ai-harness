@@ -34,6 +34,14 @@ New tickets use `feature@6` in this repository (the **feature** issue template, 
 
 The implementer first decides whether it can do the ticket without guessing, and asks all its questions before it changes any file.
 
+#### Diagrams
+
+The refiner, the architect and the implementer draw a diagram as Mermaid source in a ```` ```mermaid ```` block, only where it eases understanding beyond the text; a change a sentence explains gets none. They pick the granularity that fits: architecture, components and their interactions, a flow or state machine, or a complex function. The refiner puts it in the Context section of the refined ticket. The architect puts it in the Architecture section of the design, and in an option where it shows how the options differ. The implementer adds one to the repository docs its change touches when the change makes one relevant, and updates every docs diagram its change makes wrong (a diagram in another format, such as ASCII art or an image, stays in its format). It may also put one in its report, which becomes the pull request description; it creates no docs file just to hold a diagram.
+
+A diagram never replaces the text: each is preceded by a sentence saying what it shows. Each holds at most 5,000 characters of Mermaid source, which is what Gitea renders by default, and several small diagrams are preferred to one large one. When an agent leaves part of what a diagram depicts out to fit, the text next to it says what. When the engine cuts a text to fit a task (a ticket body, a design, a comment, or the pull request description given to the reviewer), the task says that it was cut, how long the text is and how much is shown.
+
+The reviewer checks the docs diagrams a change affects. A docs diagram the change makes wrong, or with a Mermaid syntax error the reviewer can see, is an `issue (blocking)`; when it is in a file the diff does not touch, it goes in section B, tagged `[affected]`. A missing diagram where the change makes one relevant, and a docs diagram over 5,000 characters, are a `suggestion (non-blocking)`.
+
 #### The review
 
 The reviewer posts one review body, in this order:
