@@ -8,7 +8,6 @@ import (
 	"log/slog"
 	"strings"
 	"testing"
-	"time"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
@@ -19,14 +18,13 @@ const (
 	githubSecret = "github-operator-secret-value"
 	appKey       = "-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEAsecretkeymaterial0123456789\nabcdefghijklmnopqrstuvwxyz0123456789ABCD\n-----END RSA PRIVATE KEY-----\n"
 	runURL       = "https://git/o/r/actions/runs/77"
-	registryFile = "projects/homelab__x.yaml"
-	regBranch    = "onboard/homelab__x"
 )
 
 // target is the repository to onboard: the files of its default branch, and what onboarding changed.
 type target struct {
 	*forge.Memory
 	infoErr   error
+	commitErr error             // fails the commit of the onboarding files, after the earlier steps applied
 	files     map[string]string // on the default branch
 	secrets   []string
 	vars      map[string]string
@@ -81,6 +79,9 @@ func (f *target) FileContent(_ context.Context, _, path string) (string, string,
 
 // CommitFiles reports no change when the default branch already holds every file.
 func (f *target) CommitFiles(_ context.Context, _, _, _ string, files map[string]string) (bool, error) {
+	if f.commitErr != nil {
+		return false, f.commitErr
+	}
 	same := true
 	for p, c := range files {
 		if f.files[p] != c {
@@ -98,22 +99,6 @@ func (f *target) CommitFiles(_ context.Context, _, _, _ string, files map[string
 func (f *target) untouched() bool {
 	labels, _ := f.ListLabels(context.Background())
 	return len(f.commits) == 0 && len(f.Pulls) == 0 && len(f.vars) == 0 && len(f.perms) == 0 && !f.protected && len(labels) == 0
-}
-
-// publisher stands for the git push of the bot: it writes the file on the branch of the forge.
-type publisher struct {
-	home  *forge.Memory
-	calls []string // branch of each call
-	err   error
-}
-
-func (p *publisher) Publish(_ context.Context, _, branch, _, path, content string) error {
-	p.calls = append(p.calls, branch)
-	if p.err != nil {
-		return p.err
-	}
-	p.home.SetFile(branch, path, content)
-	return nil
 }
 
 // targets are the platforms: each opens the same target, and lacks the credentials listed in missing.
@@ -138,7 +123,6 @@ func (f *targets) Secrets() []string { return []string{giteaSecret, githubSecret
 type env struct {
 	t       *testing.T
 	home    *forge.Memory // ai-harness
-	pub     *publisher
 	target  *target
 	targets *targets
 	opened  []string // "<platform> <repo>" of each target opened
@@ -152,13 +136,13 @@ func newEnv(t *testing.T) *env {
 	t.Helper()
 	home := forge.NewMemory(workflow.ExclusiveScopes)
 	home.AddIssue(5, true, "harness/ignore")
-	e := &env{t: t, home: home, pub: &publisher{home: home}, target: newTarget(), logs: &bytes.Buffer{}}
+	e := &env{t: t, home: home, target: newTarget(), logs: &bytes.Buffer{}}
 	if err := home.EditIssueBody(context.Background(), 5, "### platform\ngitea\n### repository\nhomelab/x\n### workflows\nfeature\n"); err != nil {
 		t.Fatal(err)
 	}
 	e.targets = &targets{e: e, missing: map[string][]string{}}
 	e.svc = &Service{
-		T: home, Publisher: e.pub, Bot: "ai-bot", Catalog: testCatalog(t), Targets: e.targets,
+		T: home, Bot: "ai-bot", Catalog: testCatalog(t), Targets: e.targets,
 		BotFor:       func(context.Context, forge.Admin) (string, error) { return "ai-bot", nil },
 		AllowedUsers: []string{"dev"},
 		ImageTag:     "v0.11.0",
@@ -204,14 +188,9 @@ func (e *env) lastSince(count int) string {
 	return c[count]
 }
 
-func (e *env) openPulls() int {
-	n := 0
-	for _, pr := range e.home.Pulls {
-		if pr.Open {
-			n++
-		}
-	}
-	return n
+// harnessUntouched reports whether nothing but replies was written to ai-harness (Inc 10).
+func (e *env) harnessUntouched() bool {
+	return len(e.home.Pulls) == 0 && len(e.home.Files) == 0
 }
 
 func contains(t *testing.T, text string, wants ...string) {
@@ -243,7 +222,7 @@ func TestNewRequestGetsADryRunReport(t *testing.T) {
 	if !e.target.untouched() {
 		t.Fatalf("a dry run changed the target: %+v", e.target)
 	}
-	if len(e.pub.calls) != 0 || e.openPulls() != 0 {
+	if !e.harnessUntouched() {
 		t.Fatal("a dry run touched ai-harness")
 	}
 }
@@ -261,14 +240,15 @@ func TestDryRunCommand(t *testing.T) {
 	}
 }
 
-func TestApplyReportsDryRunThenApplyAndOpensBothPullRequests(t *testing.T) {
+func TestApplyReportsDryRunThenApplyAndOpensOnePullRequest(t *testing.T) {
 	e := newEnv(t)
 	reply, err := e.say("dev", "/onboard apply")
 	if err != nil {
 		t.Fatal(err)
 	}
 	contains(t, reply, "@dev", runURL, "### Dry run", "### Apply", "Onboarding pull request: https://git/pulls/900",
-		"### Still to do", "CLAUDE_CODE_OAUTH_TOKEN", "### Registry", "Opened https://git/pulls/900")
+		"### Still to do", "CLAUDE_CODE_OAUTH_TOKEN", "Merge https://git/pulls/900 to switch the harness on in `homelab/x`.")
+	notContains(t, reply, "### Registry", "projects/")
 	if strings.Index(reply, "### Dry run") > strings.Index(reply, "### Apply") {
 		t.Error("the dry run must come first")
 	}
@@ -279,20 +259,9 @@ func TestApplyReportsDryRunThenApplyAndOpensBothPullRequests(t *testing.T) {
 	if e.target.perms["ai-bot"] != "write" || e.target.vars["HARNESS_BOT_LOGIN"] != "ai-bot" {
 		t.Fatalf("not applied: perms %v vars %v", e.target.perms, e.target.vars)
 	}
-	// The registry pull request: made by the bot, from the branch, with the onboarding's content.
-	if len(e.home.Pulls) != 1 {
-		t.Fatalf("home pulls = %+v", e.home.Pulls)
-	}
-	pr := e.home.Pulls[0]
-	if pr.Author != "ai-bot" || pr.Head != regBranch || pr.Base != "main" || !strings.Contains(pr.Body, "#5") {
-		t.Fatalf("registry pull request = %+v", pr)
-	}
-	want := "# Onboarded by `harness onboard` (docs/onboarding.md). One file per onboarded repository.\n" +
-		"repository: homelab/x\nonboarded: " + time.Now().UTC().Format("2006-01-02") + "\n" +
-		"image: git.cbx95.kitesize.fr/ai-bot/harness-runner:v0.11.0-go\nworkflows:\n  feature: 3\n" +
-		"maintainers: [operator]\nallowed_users: [operator]\nonboarding_pull_request: https://git/pulls/900\n"
-	if got := e.home.Files[regBranch][registryFile]; got != want {
-		t.Fatalf("registry file =\n%s\nwant\n%s", got, want)
+	// ai-harness keeps no record of the repository: only the reply is written there (Inc 10, N1).
+	if !e.harnessUntouched() {
+		t.Fatalf("ai-harness was written to: pulls %+v, files %v", e.home.Pulls, e.home.Files)
 	}
 }
 
@@ -321,7 +290,7 @@ func TestMissingCredentialsAreNamedAndNothingRuns(t *testing.T) {
 	}
 	contains(t, reply, "`ONBOARD_GITHUB_APP_KEY`", "`ONBOARD_GITHUB_APP_ID`", "@dev", runURL)
 	notContains(t, reply, "ONBOARD_GITEA_TOKEN", giteaSecret, githubSecret)
-	if len(e.opened) != 0 || !e.target.untouched() || len(e.pub.calls) != 0 {
+	if len(e.opened) != 0 || !e.target.untouched() || !e.harnessUntouched() {
 		t.Fatal("something reached the target")
 	}
 	// Another platform's credentials are not needed (the missing ones are per platform).
@@ -366,7 +335,7 @@ func TestWhoMayCommand(t *testing.T) {
 			}
 			contains(t, reply, "@"+tc.author, "not allowed", runURL)
 			// No operator credential is used for a user who is not allowed (AC-12).
-			if len(e.opened) != 0 || !e.target.untouched() || len(e.pub.calls) != 0 {
+			if len(e.opened) != 0 || !e.target.untouched() || !e.harnessUntouched() {
 				t.Fatal("a user who is not allowed reached the target")
 			}
 		})
@@ -510,21 +479,23 @@ func TestATargetThatFailsFailsTheJobAndTheReplyHoldsTheError(t *testing.T) {
 		t.Fatalf("Handle = %v, want the job to fail", err)
 	}
 	contains(t, reply, "### Failed", "homelab/x", "not found", "@dev", runURL)
-	if len(e.pub.calls) != 0 || len(e.home.Pulls) != 0 {
-		t.Fatal("a registry pull request was opened for a failed run")
+	if !e.harnessUntouched() {
+		t.Fatal("a failed run wrote to ai-harness")
 	}
 }
 
 func TestAFailureAfterSomeStepsKeepsThem(t *testing.T) {
 	e := newEnv(t)
-	e.pub.err = errors.New("push refused")
+	e.target.commitErr = errors.New("push refused")
 	reply, err := e.say("dev", "/onboard apply")
 	if err == nil || !strings.Contains(err.Error(), "push refused") {
 		t.Fatalf("Handle = %v", err)
 	}
-	contains(t, reply, "### Dry run", "### Apply", "Onboarding pull request: https://git/pulls/900", "### Failed", "push refused")
-	if len(e.home.Pulls) != 0 {
-		t.Fatal("a registry pull request opened although the branch was not written")
+	contains(t, reply, "### Dry run", "### Failed", "push refused")
+	notContains(t, reply, "Merge ")
+	// The steps applied before the failure stay: a rerun continues from them.
+	if e.target.perms["ai-bot"] != "write" || len(e.target.Pulls) != 0 {
+		t.Fatalf("perms %v, pulls %+v", e.target.perms, e.target.Pulls)
 	}
 }
 
@@ -535,7 +506,7 @@ func TestSecretsNeverAppearInRepliesOrLogs(t *testing.T) {
 	}
 	tests := map[string]func(*env){
 		"an error that carries the secrets":    leak,
-		"a failed registry push":               func(e *env) { e.pub.err = fmt.Errorf("remote said: %s", githubSecret) },
+		"a failed push to the target":          func(e *env) { e.target.commitErr = fmt.Errorf("remote said: %s", githubSecret) },
 		"a request that quotes a secret value": func(e *env) { e.body("### platform\ngitea\n### repository\n" + giteaSecret + "\n") },
 		"a dry run":                            func(*env) {},
 		"an apply":                             func(e *env) { e.target.vars["HARNESS_ALLOWED_USERS"] = githubSecret },
@@ -572,14 +543,14 @@ func TestRerunAfterTheOnboardingPullRequestOpened(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// No second onboarding pull request and no second registry pull request (NFR-5).
-	contains(t, reply, "already open: https://git/pulls/900", "already holds this file")
-	if len(e.target.Pulls) != 1 || e.openPulls() != 1 || len(e.pub.calls) != 1 {
-		t.Fatalf("target pulls %d, open registry pulls %d, publishes %d", len(e.target.Pulls), e.openPulls(), len(e.pub.calls))
+	// No second onboarding pull request (NFR-5).
+	contains(t, reply, "already open: https://git/pulls/900")
+	if len(e.target.Pulls) != 1 || !e.harnessUntouched() {
+		t.Fatalf("target pulls %d, ai-harness pulls %d", len(e.target.Pulls), len(e.home.Pulls))
 	}
 }
 
-func TestRerunWithAnEditedBodyUsesItAndUpdatesTheOpenRegistryBranch(t *testing.T) {
+func TestRerunWithAnEditedBodyUsesIt(t *testing.T) {
 	e := newEnv(t)
 	if _, err := e.say("dev", "/onboard apply"); err != nil {
 		t.Fatal(err)
@@ -590,11 +561,10 @@ func TestRerunWithAnEditedBodyUsesItAndUpdatesTheOpenRegistryBranch(t *testing.T
 		t.Fatal(err)
 	}
 	// The dry run of the second apply shows the edited options (EC-17).
-	contains(t, reply, `would set "alice"`, "Updated the branch `onboard/homelab__x` of https://git/pulls/900")
-	if e.openPulls() != 1 || len(e.home.Pulls) != 1 || len(e.pub.calls) != 2 {
-		t.Fatalf("home pulls %d (open %d), publishes %d", len(e.home.Pulls), e.openPulls(), len(e.pub.calls))
+	contains(t, reply, `would set "alice"`)
+	if e.target.vars["HARNESS_ALLOWED_USERS"] != "alice" {
+		t.Fatalf("vars = %v", e.target.vars)
 	}
-	contains(t, e.home.Files[regBranch][registryFile], "allowed_users: [alice]")
 }
 
 func TestRerunAfterTheOnboardingPullRequestWasMerged(t *testing.T) {
@@ -616,55 +586,7 @@ func TestRerunAfterTheOnboardingPullRequestWasMerged(t *testing.T) {
 	}
 }
 
-func TestRegistryUpToDateOpensNoPullRequest(t *testing.T) {
-	e := newEnv(t)
-	if _, err := e.say("dev", "/onboard apply"); err != nil {
-		t.Fatal(err)
-	}
-	// The registry pull request was merged: main holds the file.
-	e.home.SetFile("main", registryFile, e.home.Files[regBranch][registryFile])
-	e.home.Pulls[0].Open = false
-	reply, err := e.say("dev", "/onboard apply")
-	if err != nil {
-		t.Fatal(err)
-	}
-	contains(t, reply, "is up to date")
-	if e.openPulls() != 0 || len(e.pub.calls) != 1 || len(e.home.Pulls) != 1 {
-		t.Fatalf("a registry pull request was opened: pulls %+v, publishes %d", e.home.Pulls, len(e.pub.calls))
-	}
-}
-
-func TestExistingRegistryFileIsMergedNotReplaced(t *testing.T) {
-	e := newEnv(t)
-	e.home.SetFile("main", registryFile, "# my note\nrepository: homelab/x\nonboarded: 2026-01-05\nimage: old\nupgrade_pull_request: https://git/pulls/4\n")
-	if _, err := e.say("dev", "/onboard apply"); err != nil {
-		t.Fatal(err)
-	}
-	got := e.home.Files[regBranch][registryFile]
-	if !strings.HasPrefix(got, "# my note\nrepository: homelab/x\nonboarded: 2026-01-05\nimage: git.cbx95.kitesize.fr/ai-bot/harness-runner:v0.11.0-go\nupgrade_pull_request: https://git/pulls/4\n") {
-		t.Fatalf("registry file =\n%s", got)
-	}
-	contains(t, got, "workflows:\n  feature: 3\n", "maintainers: [operator]\n")
-}
-
-func TestClosedRegistryPullRequestWithItsBranchLeftBehind(t *testing.T) {
-	e := newEnv(t)
-	e.home.Pulls = append(e.home.Pulls, forge.PullRequest{Number: 800, Head: regBranch, Base: "main", Open: false})
-	e.home.SetFile(regBranch, registryFile, "stale\n")
-	reply, err := e.say("dev", "/onboard apply")
-	if err != nil {
-		t.Fatal(err)
-	}
-	contains(t, reply, "Opened https://git/pulls/901")
-	if e.openPulls() != 1 || len(e.pub.calls) != 1 {
-		t.Fatalf("open pulls %d, publishes %d", e.openPulls(), len(e.pub.calls))
-	}
-	if strings.Contains(e.home.Files[regBranch][registryFile], "stale") {
-		t.Fatal("the branch was not made again")
-	}
-}
-
-func TestOnboardingPullRequestOpenButNoRegistryPullRequest(t *testing.T) {
+func TestRerunAfterAnInterruptedApply(t *testing.T) {
 	e := newEnv(t)
 	// An earlier run was interrupted after the onboarding pull request opened (EC-16).
 	e.target.Pulls = append(e.target.Pulls, forge.PullRequest{Number: 3, Head: "harness/onboarding", Open: true, URL: "https://git/pulls/3"})
@@ -672,45 +594,9 @@ func TestOnboardingPullRequestOpenButNoRegistryPullRequest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	contains(t, reply, "already open: https://git/pulls/3", "Opened https://git/pulls/900")
-	contains(t, e.home.Files[regBranch][registryFile], "onboarding_pull_request: https://git/pulls/3\n")
+	contains(t, reply, "already open: https://git/pulls/3", "Merge https://git/pulls/3 to switch the harness on")
 	if len(e.target.Pulls) != 1 {
 		t.Fatal("a second onboarding pull request was opened")
-	}
-}
-
-// racing is ai-harness where another run opens the registry pull request between this run's lookup
-// and its own attempt.
-type racing struct {
-	*forge.Memory
-	finds int
-}
-
-func (r *racing) FindPullRequest(ctx context.Context, head string) (forge.PullRequest, error) {
-	r.finds++
-	if r.finds == 1 {
-		return forge.PullRequest{}, forge.ErrNotFound
-	}
-	return r.Memory.FindPullRequest(ctx, head)
-}
-
-func (r *racing) CreatePullRequest(ctx context.Context, pr forge.PullRequest) (forge.PullRequest, error) {
-	if _, err := r.Memory.CreatePullRequest(ctx, pr); err != nil { // the other run's
-		return forge.PullRequest{}, err
-	}
-	return forge.PullRequest{}, errors.New("HTTP 409: a pull request already exists for this branch")
-}
-
-func TestARunThatLosesTheRaceReportsTheExistingPullRequest(t *testing.T) {
-	e := newEnv(t)
-	e.svc.T = &racing{Memory: e.home}
-	reply, err := e.say("dev", "/onboard apply")
-	if err != nil {
-		t.Fatal(err)
-	}
-	contains(t, reply, "was opened by another run")
-	if e.openPulls() != 1 {
-		t.Fatalf("open registry pulls = %d", e.openPulls())
 	}
 }
 

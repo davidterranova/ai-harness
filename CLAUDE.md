@@ -34,7 +34,7 @@ Wrap with context where the layer adds meaning: `fmt.Errorf("list comments of #%
 ## Harness rules that are easy to break
 
 - Published workflow versions are immutable (D10). Never edit `harness/workflows/<name>/v<N>.yaml`: add `v<N+1>`. `make validate` fails on a changed version.
-- A retired (removed) version number is never reused. Remove a version only when no open ticket is pinned to it (`harness workflows` lists them).
+- A retired (removed) version number is never reused. Remove a version only when no open ticket in ai-harness is pinned to it (`harness workflows` lists them), and say so in `docs/releases.md`: other repositories meet the removal when they upgrade, and `harness upgrade` refuses it while their open tickets use the version.
 - Keep the label set lean. Reuse the exclusive `status/*` labels instead of adding new ones; new labels belong to the `workflow/*` or `ai/*` scopes and need a reason.
 - The engine never pushes an agent's change under `.gitea/` or `.github/`: it reverts it and hands it to a human as a patch in the pull request (`internal/dispatch/handoff.go`). Keep it that way; a branch's workflows run with the repository's secrets before review.
 

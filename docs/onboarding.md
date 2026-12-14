@@ -9,7 +9,7 @@
 - **Generated files**, written by `harness onboard` into the onboarding pull request and then the repository's to edit: `.gitea/workflows/harness.yaml` and `.gitea/workflows/agents.yaml` (the two workflows that run the engine) and `.gitea/ISSUE_TEMPLATE/<workflow>.md` (one issue template per workflow).
 - **Secrets** connecting the two: `AI_BOT_TOKEN` and `CLAUDE_CODE_OAUTH_TOKEN` (see [Secrets](#secrets)). **Variables**: `HARNESS_BOT_LOGIN`, `HARNESS_ALLOWED_USERS` and, when needed, `HARNESS_PAUSED`. The bot account is `ai-bot`.
 - **Reconcile maintains** the `status/*`, `workflow/*` and `ai/*` labels and the boards, so they follow the workflows the repository enables.
-- **The registry** is the file `projects/<owner>__<repo>.yaml` in `ai-harness` (for example `projects/homelab__cqrs.yaml`). It records the `image` and the `workflows` of each onboarded repository.
+- **ai-harness keeps no record of the repository.** Onboarding and upgrading change the target repository only; what it runs is in its own workflow files and `.ai-harness/project.yaml`. Anyone can onboard a repository from a release of the harness without a change to `ai-harness`.
 - **Workflow versions and tickets.** A ticket stays pinned to the workflow version it started with. `workflows.enabled` only sets the version given to new tickets.
 - **Onboarding** is described [below](#before-you-start); [Upgrading](#upgrading) moves a repository to a new release, and [release notes](releases.md) say what each release requires. `ai-harness` itself runs `harness-runner:main` and is onboarded by hand: see [ai-harness itself](#ai-harness-itself).
 
@@ -32,14 +32,14 @@ A maintainer onboards a Gitea or a GitHub repository from `ai-harness` alone: no
 
    They are the flags of `harness onboard` (`--workflows`, `--check`, …); an empty answer takes the same default. `--bot`, `--registry-user` and `--harness` are not options here. An option the template does not define is reported as invalid.
 2. **Read the dry run.** Opening the request posts the report as a comment: every step of the onboarding with its status, and the steps that are `[todo]` (a missing secret, a GitHub App that is not installed) with what to do. Nothing in the target changed. After editing the request, post `/onboard dry-run` for a new report.
-3. **Approve with `/onboard apply`.** A comment that starts with `/onboard apply` runs a fresh dry run on the current text of the request, then onboards the target. One reply holds the dry-run report, the apply report, the link of the onboarding pull request in the target, the `[todo]` steps that remain, and the registry pull request. A `[todo]` step does not stop the apply. Fix it, then post `/onboard apply` again: it continues where it stopped.
-4. **Merge the two pull requests**, then close the request. Review the onboarding pull request as [below](#review-and-merge-the-onboarding-pull-request). The registry pull request is opened by the bot from `onboard/<owner>__<repo>` and writes `projects/<owner>__<repo>.yaml`. When that file already exists on `main`, the pull request merges the onboarding's values into it the way `harness upgrade` does: `image`, `workflows`, `maintainers`, `allowed_users` and `onboarding_pull_request` are set, a key the file lacks is appended, `onboarded` keeps its first date, and every other line (comments, `upgrade_pull_request`) stays as it is. When `main` already holds the result, no pull request is opened.
+3. **Approve with `/onboard apply`.** A comment that starts with `/onboard apply` runs a fresh dry run on the current text of the request, then onboards the target. One reply holds the dry-run report, the apply report, the link of the onboarding pull request in the target, and the `[todo]` steps that remain. A `[todo]` step does not stop the apply. Fix it, then post `/onboard apply` again: it continues where it stopped.
+4. **Merge the onboarding pull request**, then close the request. Review it as [below](#review-and-merge-the-onboarding-pull-request). Nothing is written to `ai-harness` but the replies.
 
 Anything else gets a reply and no run: `/onboard` with another word lists the two commands, a request with a missing or invalid option (the reply lists each problem), a request for `ai-harness` itself (onboarded [by hand](#ai-harness-itself)), and a `/onboard` comment on an issue that is not a request, such as the weekly digest.
 
 **Who may.** The owner of `ai-harness` and the users in its `HARNESS_ALLOWED_USERS` variable, for a new request and for each command, judged on the author of that event. Unlike `/ai` commands, a user with write access is not enough, because the run holds an admin token. The requester may approve their own request, and an allowed user may command a request opened by someone else. Anyone else gets a reply saying so, and nothing runs.
 
-**Reruns.** `/onboard apply` is safe to repeat. An open onboarding pull request is reported as already open, and files already merged open none. A registry pull request that is open has its branch rebuilt from `main` (changes pushed to it by hand are overwritten) and keeps its number; one closed without merging leaves its branch, which is made again with a new pull request. A run that fails (a repository that does not exist, a token without admin rights) replies with the error and the steps reported before it, and the job fails: no registry pull request is opened. A run that was interrupted after the onboarding pull request opened is finished by the next `/onboard apply`. Two runs that overlap never open a second pull request: the one that loses either reports the other's or fails with an error that a rerun clears.
+**Reruns.** `/onboard apply` is safe to repeat. An open onboarding pull request is reported as already open, and files already merged open none. A run that fails (a repository that does not exist, a token without admin rights) replies with the error and the steps reported before it, and the job fails. A run that was interrupted after the onboarding pull request opened is finished by the next `/onboard apply`.
 
 ### Setting it up
 
@@ -56,7 +56,7 @@ A Gitea target needs `ONBOARD_GITEA_TOKEN`; a GitHub target needs the other thre
 
 What keeps the credentials safe:
 
-- The job runs no agent and has no `CLAUDE_CODE_OAUTH_TOKEN`. The `ONBOARD_*` values reach the target repository only; every write to `ai-harness` (replies, the registry branch and pull request) is the bot's, with `AI_BOT_TOKEN`.
+- The job runs no agent and has no `CLAUDE_CODE_OAUTH_TOKEN`. The `ONBOARD_*` values reach the target repository only; the only writes to `ai-harness`, the replies, are the bot's, with `AI_BOT_TOKEN`.
 - No expression over the issue or comment text appears in a shell step: the engine reads the request through the API.
 - The engine hides the values in every reply and log line. Still, never put a token in a request.
 - The job runs on the Gitea runners (`ubuntu-latest`) in `harness-runner:main`, and reaches the Gitea instance and `github.com`.
@@ -73,7 +73,7 @@ Store either as the `ONBOARD_GITHUB_TOKEN` secret of `ai-harness`. The GitHub Ap
 
 ## The manual path
 
-Everything below is the manual way, from a checkout with your own token. It does the same steps as the automated path, and writes the registry file to your checkout instead of opening a pull request.
+Everything below is the manual way, from a checkout with your own token. It does the same steps as the automated path, and writes nothing to your checkout.
 
 ## Before you start
 
@@ -116,7 +116,6 @@ Running it again is safe: each step reports `[ok]` when already in place.
 | branch protection | if the default branch has no rule: push and merge by the maintainers only (an existing rule is left alone) |
 | labels and boards | the `status/*`, `workflow/*` and `ai/*` labels, and one board per workflow |
 | onboarding pull request | branch `harness/onboarding` with `.gitea/workflows/harness.yaml`, `.gitea/workflows/agents.yaml`, `.ai-harness/project.yaml` and `.gitea/ISSUE_TEMPLATE/<workflow>.md` |
-| registry | writes `projects/<owner>__<repo>.yaml` in your `ai-harness` checkout: commit it |
 
 It exits with an error while a step is `[todo]`, so you can't miss one.
 
@@ -157,7 +156,7 @@ Then merge. Workflows triggered by issues run from the default branch only, so t
 The repository runs the image tag pinned in its two workflow files. `harness upgrade` does the work in one pull request:
 
 ```
-harness upgrade [--image-tag vX.Y.Z] [--toolchain go|base] [--latest-workflows] [--bot ai-bot] [--registry projects] [--dry-run] <owner>/<repo>
+harness upgrade [--image-tag vX.Y.Z] [--toolchain go|base] [--latest-workflows] [--bot ai-bot] [--dry-run] <owner>/<repo>
 ```
 
 Run the binary of the target release: the files are rendered from the templates and the workflow catalog of the binary that runs. It uses your `FORGE_TOKEN`, as `harness onboard` does, and changes nothing but one branch, `harness/upgrade-<tag>`, and its pull request. It re-renders `harness.yaml`, `agents.yaml` and the issue template of each enabled workflow from the target release, and **overwrites hand edits in them**: the pull request says so, and you restore what you need before merging.
@@ -166,23 +165,16 @@ Run the binary of the target release: the files are rendered from the templates 
 - `--toolchain` forces the image variant; by default the one `agents.yaml` uses (from `go.mod` if it cannot be read).
 - `--latest-workflows` raises every workflow in `workflows.enabled` to its latest version, changing only those numbers in `.ai-harness/project.yaml`. Without it, `project.yaml` is not touched.
 - `--dry-run` reports the files that would change and the versions that would be raised, and writes nothing.
-- `--registry` is the directory of the registry files. After it opens the pull request, the command sets `image` and `workflows` in `projects/<owner>__<repo>.yaml` and adds `upgrade_pull_request`; commit that file to `ai-harness`. It writes a new file when there is none.
+- **Pinned versions.** Before it writes anything, also with `--dry-run`, it reads the repository's open tickets and checks that each `workflow/<name>@<version>` they are pinned to is in the target release's catalog. A version missing from it would leave the ticket stuck: the engine no longer knows its workflow, and the next reconcile only notes that the version "does not exist in the harness catalog". When one is missing, the upgrade stops, commits nothing and lists each ticket as `<owner>/<repo>#<n> (workflow/<name>@<version>)`. Finish or close those tickets, or move each with `/ai migrate <workflow>@<version>` to a version both releases have, then run it again. It stops too when the open tickets cannot be read. The catalog checked is the binary's own, so when `--image-tag` names another release the step says so: run the binary of the target release. A repository already up to date is not checked, since nothing changes.
 
-To upgrade every onboarded repository in one run, give `--all` instead of `<owner>/<repo>`:
-
-```
-harness upgrade --all [--image-tag vX.Y.Z] [--latest-workflows] [--bot ai-bot] [--registry projects] [--dry-run]
-```
-
-It reads every `*.yaml` file of the `--registry` directory, in file-name order, and runs the upgrade above for the repository named in its `repository` field; `--image-tag`, `--latest-workflows` and `--dry-run` apply to all of them. `--toolchain` is refused with `--all`, because each repository keeps its own variant. A repository that fails (a registry file without `repository`, a repository that does not exist or is not reachable with your token, one that is not onboarded) is reported and the run goes on. Each report is printed, then a summary with one outcome per repository: pull request opened (with its URL), already up to date, pull request already open, would change (dry run), or failed (with the error). The command exits 1 when at least one repository failed, 0 otherwise; with an empty or missing registry it says "no registered repository" and exits 0. Each opened pull request updates its registry file as above: commit the changed `projects/` files afterwards. After an interruption, rerun it: repositories already handled report their open pull request, and get no second one.
+It upgrades one repository per run: `ai-harness` keeps no list of the repositories that use it, so `--all` and `--registry` were removed ([release notes](releases.md)).
 
 A rerun with the same target opens no second pull request: it reports the open one. A branch left by a failed run or a closed pull request is deleted and made again from the default branch. A repository that is already up to date gets no pull request. It upgrades repositories onboarded with `v0.8.1` or later; one that pins a retired workflow version fails validation, so raise it by hand first, as the `v0.8.1` release note says. To do the same by hand:
 
-1. **Pick the target release** (`vX.Y.Z`): a tag of `ai-harness` that publishes `harness-runner:vX.Y.Z` and `vX.Y.Z-go`. [Release notes](releases.md) lists them.
+1. **Pick the target release** (`vX.Y.Z`): a tag of `ai-harness` that publishes `harness-runner:vX.Y.Z` and `vX.Y.Z-go`. [Release notes](releases.md) lists them. Make sure no open ticket is pinned to a workflow version the target removes: the release notes say which versions a release removes, and `harness upgrade --dry-run` checks it.
 2. **Change the image tag** in `.gitea/workflows/harness.yaml` and `.gitea/workflows/agents.yaml` of the repository, by hand, or by deleting them and running `harness onboard --image-tag vX.Y.Z` again for a new onboarding pull request.
 3. **Apply the [release notes](releases.md)** of every release between the current tag and the target, including the unreleased entry if you run an image built after the last tag. Do this in the same pull request as the tag change.
-4. **Optionally raise `workflows.enabled`** in `.ai-harness/project.yaml`. New workflow versions arrive with the image; raising the version only changes what new tickets get, and tickets already open stay pinned to theirs. A version still pinned by an open ticket stays in the catalog. To add a workflow, such as `bug`, add it to `workflows.enabled` and add its issue template, `.gitea/ISSUE_TEMPLATE/bug.md`; the next reconcile creates its labels and board.
-5. **Update the registry file** `projects/<owner>__<repo>.yaml` in `ai-harness`: set `image` to the new tag and `workflows` to the new `workflows.enabled`, and commit it.
+4. **Optionally raise `workflows.enabled`** in `.ai-harness/project.yaml`. New workflow versions arrive with the image; raising the version only changes what new tickets get, and tickets already open stay pinned to theirs. A release may remove a version (its release note says so): before you move to it, finish or `/ai migrate` the open tickets pinned to that version. To add a workflow, such as `bug`, add it to `workflows.enabled` and add its issue template, `.gitea/ISSUE_TEMPLATE/bug.md`; the next reconcile creates its labels and board.
 
 A repository that pins a release older than `v0.9.0` is arm64-only and has `runs-on: arm64` in both workflows. `harness onboard` refuses an `--image-tag` before `v0.9.0`, so move such a repository by hand, and read the `v0.9.0` `runs-on` note in the [release notes](releases.md#v090).
 
@@ -276,7 +268,7 @@ Export it only in the shell you onboard from (`export FORGE_TOKEN=…`). The har
 
 ## Offboarding
 
-Delete `.gitea/workflows/harness.yaml`, `.gitea/workflows/agents.yaml` and `.ai-harness/`, remove `ai-bot` from the collaborators, and delete the registry file in `ai-harness`. Labels, boards and past comments can stay; they are inert without the workflows.
+Delete `.gitea/workflows/harness.yaml`, `.gitea/workflows/agents.yaml` and `.ai-harness/`, and remove `ai-bot` from the collaborators. Labels, boards and past comments can stay; they are inert without the workflows.
 
 ## ai-harness itself
 

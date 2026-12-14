@@ -6,7 +6,12 @@ A change that needs action in onboarded repositories adds an entry here, under t
 
 ## Unreleased (next after v0.12.0)
 
-- No entry yet.
+- **ai-harness keeps no registry of the repositories that use it** ([Inc 10](plans/no-registry.md)). No change is needed in onboarded repositories, which never read it. For operators:
+  - `projects/` is gone. `harness onboard` writes nothing to your checkout, and `/onboard apply` opens no registry pull request in ai-harness: onboarding is one pull request, in the target.
+  - `harness upgrade --all` is removed: run `harness upgrade <owner>/<repo>` for each repository. `--registry` is removed from `onboard`, `upgrade`, `digest` and `workflows`; passing it fails with a pointer here.
+  - `harness digest` and `harness workflows` cover the repository they run in (`FORGE_REPO`). The weekly digest in ai-harness reports ai-harness only; a repository that wants its own copies `.gitea/workflows/digest.yaml`.
+  - `harness upgrade` checks the repository's open tickets first, also with `--dry-run`, and stops when one is pinned to a workflow version the target release removes ([Upgrading](onboarding.md#upgrading)). This replaces the check ai-harness CI ran across registered repositories (D10).
+  - An `onboard/<owner>__<repo>` registry pull request still open in ai-harness can be closed without merging.
 
 ## v0.12.0
 

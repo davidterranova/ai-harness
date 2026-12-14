@@ -9,9 +9,8 @@
 //	harness onboard [flags] <owner/repo>  prepare a repository for the harness (operator's token)
 //	harness onboard-request --issue <n> [--comment <id> | --opener <login>]  answer an onboarding request issue (the onboard workflow; operator's ONBOARD_* credentials)
 //	harness upgrade [flags] <owner/repo>  bring an onboarded repository to a newer release with one pull request (operator's token)
-//	harness upgrade --all [flags]         the same for every repository of the registry
-//	harness digest [--days 7] [--dry-run] post the weekly digest of every onboarded repository
-//	harness workflows [--base <git-rev>]  open tickets per workflow version; fails if a removed one is in use
+//	harness digest [--days 7] [--dry-run] post the weekly digest of this repository
+//	harness workflows [--base <git-rev>]  this repository's open tickets per workflow version; fails if a removed one is in use
 //	harness version [--json]              print the engine version; --json prints {"version":"v0.8.1"}
 //	harness clone [--depth N] <dir>       clone the job's repository with the bot's credentials, kept out of the checkout
 //

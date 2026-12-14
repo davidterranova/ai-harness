@@ -15,7 +15,6 @@ import (
 	"sort"
 	"strings"
 	"text/template"
-	"time"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/boardsync"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
@@ -90,10 +89,9 @@ type Step struct {
 
 // Report is what an onboarding did and what is left to the operator.
 type Report struct {
-	Repo     forge.RepoInfo
-	Steps    []Step
-	PullURL  string
-	Registry string // content of projects/<owner>__<name>.yaml in ai-harness
+	Repo    forge.RepoInfo
+	Steps   []Step
+	PullURL string
 }
 
 // Pending reports whether the operator still has something to do.
@@ -205,7 +203,6 @@ func Run(ctx context.Context, f forge.Admin, cat workflow.Catalog, opt Options, 
 	if err := pullRequest(ctx, f, info, opt, files, &rep); err != nil {
 		return rep, err
 	}
-	rep.Registry = registry(info, opt, proj, rep.PullURL)
 	return rep, nil
 }
 
@@ -532,20 +529,6 @@ func Render(p forge.Platform, cat workflow.Catalog, proj project.Config, opt Opt
 // yamlString quotes a value for YAML (double quotes, with \ and " escaped).
 func yamlString(s string) string {
 	return `"` + strings.ReplaceAll(strings.ReplaceAll(s, `\`, `\\`), `"`, `\"`) + `"`
-}
-
-func registry(info forge.RepoInfo, opt Options, proj project.Config, pullURL string) string {
-	var b strings.Builder
-	fmt.Fprintf(&b, "# Onboarded by `harness onboard` (docs/onboarding.md). One file per onboarded repository.\n")
-	fmt.Fprintf(&b, "repository: %s\nonboarded: %s\nimage: %s:%s\nworkflows:\n", info.FullName, time.Now().UTC().Format("2006-01-02"), Image, ImageTag(opt))
-	for _, n := range proj.EnabledNames() {
-		fmt.Fprintf(&b, "  %s: %d\n", n, proj.Enabled[n])
-	}
-	fmt.Fprintf(&b, "maintainers: [%s]\nallowed_users: [%s]\n", strings.Join(opt.Maintainers, ", "), strings.Join(opt.AllowedUsers, ", "))
-	if pullURL != "" {
-		fmt.Fprintf(&b, "onboarding_pull_request: %s\n", pullURL)
-	}
-	return b.String()
 }
 
 func sortedKeys(m map[string]string) []string {

@@ -5,39 +5,30 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"os"
-	"path/filepath"
-	"sort"
 	"time"
-
-	"gopkg.in/yaml.v3"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/digest"
 )
 
-// runDigest posts the weekly digest issue in FORGE_REPO (ai-harness), covering that repository and
-// every repository of the registry, read with the bot's token.
+// runDigest posts the weekly digest issue in FORGE_REPO, covering that repository, read with the
+// bot's token.
 func runDigest(ctx context.Context, args []string, stdout, stderr io.Writer, getenv func(string) string) error {
 	fs := flag.NewFlagSet("digest", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	registry := fs.String("registry", "projects", "directory of the onboarded repositories' registry files")
+	removed := removedFlags(fs, noRegistry, "registry")
 	days := fs.Int("days", 7, "length of the period, in days, ending now")
 	dryRun := fs.Bool("dry-run", false, "print the digest instead of posting it")
 	botFlag := fs.String("bot", "", "login of the harness account whose comments report runs; the token's owner when empty")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
+	if err := removed(); err != nil {
+		return err
+	}
 	cfg, err := forgeConfig(getenv)
 	if err != nil {
 		return err
 	}
-	home := cfg.Repo
-	repos, err := registryRepos(*registry)
-	if err != nil {
-		return err
-	}
-	repos = append([]string{home}, repos...)
-
 	homeClient, err := openForge(cfg)
 	if err != nil {
 		return err
@@ -50,19 +41,7 @@ func runDigest(ctx context.Context, args []string, stdout, stderr io.Writer, get
 	}
 	to := time.Now()
 	from := to.AddDate(0, 0, -*days)
-	var collected []digest.Repo
-	seen := map[string]bool{}
-	for _, name := range repos {
-		if seen[name] {
-			continue
-		}
-		seen[name] = true
-		c, err := openForge(cfg.ForRepo(name))
-		if err != nil {
-			return err
-		}
-		collected = append(collected, digest.Collect(ctx, name, c, bot, from))
-	}
+	collected := []digest.Repo{digest.Collect(ctx, cfg.Repo, homeClient, bot, from)}
 	body := digest.Render(collected, from, to, cfg.URL)
 	if runID := getenv("GITHUB_RUN_ID"); runID != "" {
 		body += fmt.Sprintf("\n<sub>Posted by `harness digest` · [run](%s)</sub>\n", homeClient.RunURL(runID))
@@ -78,28 +57,4 @@ func runDigest(ctx context.Context, args []string, stdout, stderr io.Writer, get
 	}
 	_, err = fmt.Fprintf(stdout, "posted #%d: %s\n", is.Number, title)
 	return err
-}
-
-// registryRepos reads the repository names of the registry files (projects/<owner>__<repo>.yaml).
-func registryRepos(dir string) ([]string, error) {
-	files, err := filepath.Glob(filepath.Join(dir, "*.yaml"))
-	if err != nil {
-		return nil, err
-	}
-	sort.Strings(files)
-	var out []string
-	for _, f := range files {
-		raw, err := os.ReadFile(f)
-		if err != nil {
-			return nil, err
-		}
-		var entry struct {
-			Repository string `yaml:"repository"`
-		}
-		if err := yaml.Unmarshal(raw, &entry); err != nil || entry.Repository == "" {
-			return nil, fmt.Errorf("%s: no repository: %v", f, err)
-		}
-		out = append(out, entry.Repository)
-	}
-	return out, nil
 }

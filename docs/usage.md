@@ -278,7 +278,7 @@ A published workflow version never changes; changes come as a new version. Ticke
 
 A repository chooses the version new tickets get (`workflows.enabled` in `.ai-harness/project.yaml`). To move a ticket to another version, comment **`/ai migrate feature@5`**. It keeps its status, so the move is refused when that status is not a state of the target; the reply lists the target's states. You can migrate between workflows too, for example a ticket filed as a feature that turns out to be a bug.
 
-A version can be removed once no open ticket is pinned to it: `harness workflows` lists them, and CI fails a pull request that removes a version still in use. A removed version's number is retired: closed tickets keep its label, so `validate --base` refuses to publish that number again. `feature@1` to `feature@3` were retired after the first friction round.
+A version can be removed from ai-harness once no open ticket there is pinned to it: `harness workflows` lists them, and CI fails a pull request that removes a version still in use. Another repository meets the removal when it upgrades: `harness upgrade` stops while one of its open tickets is pinned to a version the target release removes. A removed version's number is retired: closed tickets keep its label, so `validate --base` refuses to publish that number again. `feature@1` to `feature@3` were retired after the first friction round.
 
 ## When something goes wrong
 
@@ -325,9 +325,9 @@ The engine is the `harness` binary (`go run ./cmd/harness …` in this repositor
 | `harness sync-labels` / `harness sync-board` | Creates the labels and the boards the enabled workflows need. |
 | `harness dispatch --issue <n>` | Answers the pending `/ai` commands of an issue or PR, applies a requested rework, and runs the agent the ticket's state needs. Also needs `CLAUDE_CODE_OAUTH_TOKEN`. |
 | `harness onboard [flags] <owner>/<repo>` | Prepares a repository; see [onboarding.md](onboarding.md). Uses the operator's token. |
-| `harness upgrade [flags] <owner>/<repo>`, `harness upgrade --all [flags]` | With `--all`, upgrades every repository of the registry (`--registry`, default `projects`) in file-name order, continues past failures, prints a summary with one outcome per repository and exits 1 if any failed; `--toolchain` is refused with it. For one repository: brings an onboarded repository to a newer release with one pull request on `harness/upgrade-<tag>`: re-renders the workflow files and issue templates (hand edits are overwritten), keeps `project.yaml`, then updates the registry file. Flags: `--image-tag` (default: the engine's version), `--toolchain go\|base` (default: the repository's), `--latest-workflows` (raise `workflows.enabled`), `--bot`, `--registry`, `--dry-run`. Uses the operator's token; see [Upgrading](onboarding.md#upgrading). |
-| `harness digest [--days 7] [--dry-run] [--bot ai-bot]` | Posts the weekly digest issue in ai-harness for every repository of the registry. `--dry-run` prints it. |
-| `harness workflows [--base <rev>]` | Lists the open tickets pinned to each workflow version, in ai-harness and every repository of the registry. With `--base`, fails if a version removed since that revision still has open tickets (CI runs it). |
+| `harness upgrade [flags] <owner>/<repo>` | Brings an onboarded repository to a newer release with one pull request on `harness/upgrade-<tag>`: re-renders the workflow files and issue templates (hand edits are overwritten), keeps `project.yaml`. It first checks the repository's open tickets, also in a dry run, and stops without writing anything when one is pinned to a workflow version the target release's catalog lacks, listing those tickets. Flags: `--image-tag` (default: the engine's version), `--toolchain go\|base` (default: the repository's), `--latest-workflows` (raise `workflows.enabled`), `--bot`, `--dry-run`. Uses the operator's token; see [Upgrading](onboarding.md#upgrading). |
+| `harness digest [--days 7] [--dry-run] [--bot ai-bot]` | Posts the weekly digest issue in `FORGE_REPO`, covering that repository. `--dry-run` prints it. |
+| `harness workflows [--base <rev>]` | Lists the open tickets of `FORGE_REPO` pinned to each workflow version. With `--base`, fails if a version removed since that revision still has open tickets there (ai-harness CI runs it). Other repositories are checked when they upgrade (`harness upgrade`). |
 | `harness clone [--depth N] <dir>` | Clones the job's repository (`FORGE_URL`/`FORGE_REPO`) into `<dir>` with the bot's credentials: its token, or a GitHub App's installation token minted from `FORGE_APP_ID` and `FORGE_APP_KEY`. The credentials go in a one-off header and never into the checkout, where an agent could read them. |
 | `harness version [--json]` | The harness release that onboarded repositories pin. With `--json`, prints one line, `{"version":"v0.8.1"}`: an object whose `version` field is the same string as the text output. Later releases may add fields; `version` stays. Unknown flags and extra arguments fail. |
 
@@ -361,11 +361,10 @@ A request that times out reaching a private address says so in its error and poi
 | `.ai-harness/project.yaml` (each repository) | Enabled workflows and versions, the checks, per-repository agent settings |
 | `.gitea/workflows/harness.yaml`, `agents.yaml` (each repository) | The triggers; they run the image version the repository pins |
 | `.gitea/workflows/digest.yaml` (ai-harness) | The weekly digest, Mondays 07:00 UTC |
-| `projects/<owner>__<repo>.yaml` | The registry of onboarded repositories |
 | `image/Dockerfile` | The runner image (`:<tag>` base, `:<tag>-go` with the Go toolchain) |
 
 ## What it costs
 
 Every agent report ends with a footer: agent, model (and effort, repeating the "⏳" comment), turns, duration, tokens and an estimated cost. With the subscription token, that cost is Claude Code's estimate, not a bill. Typical runs so far: an `/ai ask` takes about 15 s and $0.07; an implementer run, a few minutes and $0.05 to $0.15.
 
-The footers add up to each ticket's budget, and to the **weekly digest**: an issue in ai-harness, every Monday, with each repository's open tickets by status, the week's runs, failures and cost, and the tickets waiting for a human. Run the `digest` workflow by hand for one now.
+The footers add up to each ticket's budget, and to the **weekly digest**: an issue in ai-harness, every Monday, with its open tickets by status, the week's runs, failures and cost, and the tickets waiting for a human. Run the `digest` workflow by hand for one now. It covers ai-harness only; another repository gets its own by adding a copy of `.gitea/workflows/digest.yaml`.

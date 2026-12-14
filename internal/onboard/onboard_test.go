@@ -154,9 +154,6 @@ func TestFirstOnboardingThenNothingToDo(t *testing.T) {
 	if len(labels) == 0 || len(boards) != 1 || boards[0].Title != "Feature" {
 		t.Fatalf("labels %d, boards %+v", len(labels), boards)
 	}
-	if !strings.Contains(rep.Registry, "repository: homelab/cqrs") || !strings.Contains(rep.Registry, "feature: 3") {
-		t.Fatalf("registry = %s", rep.Registry)
-	}
 
 	// The operator adds the missing secret and runs it again: everything is in place.
 	f.orgSecrets = append(f.orgSecrets, "AI_BOT_TOKEN")
