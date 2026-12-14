@@ -86,6 +86,9 @@ type Service struct {
 	AllowedUsers []string
 	// States runs the agents of workflow states; nil in repositories that are not onboarded.
 	States *StateRunner
+	// Work is the checkout `/ai ask` fetches a pull request's branch into. Unlike States it is set
+	// in every repository; when nil, States.Work is used if there is one.
+	Work Workspace
 	// Paused is the global kill switch (the HARNESS_PAUSED Actions variable, set on the repository
 	// or its organisation): no agent starts, and commands other than `/ai stop` are declined.
 	Paused bool
@@ -259,8 +262,19 @@ func (s *Service) ask(ctx context.Context, number int64, cmd Command) error {
 			break
 		}
 	}
+	pr, onPull, err := s.openPull(ctx, is)
+	if err != nil {
+		return err
+	}
 	s.setAgentLabel(ctx, number, labelWorking)
-	res, runErr := s.Runner.Run(ctx, agent.Request{Agent: a, Task: AskTask(s.Repo, is, comments, cmd), Dir: s.Dir})
+	task := AskTask(s.Repo, is, comments, cmd)
+	if onPull {
+		task = AskPullTask(s.Repo, s.pullContext(ctx, pr), comments, cmd)
+	}
+	res, runErr := s.Runner.Run(ctx, agent.Request{Agent: a, Task: task, Dir: s.Dir})
+	if onPull {
+		s.discardPull(ctx, number)
+	}
 	if runErr != nil {
 		s.Log.Error("agent run failed", "issue", number, "agent", a.Name, "error", runErr)
 		if keep == "" {
@@ -357,6 +371,14 @@ func AskTask(repo string, is forge.Issue, comments []forge.Comment, cmd Command)
 	var b strings.Builder
 	fmt.Fprintf(&b, "You are answering a question asked on issue #%d of the repository %s. The repository is checked out in the current directory.\n\n", is.Number, repo)
 	fmt.Fprintf(&b, "## Issue #%d: %s\n\n%s\n", is.Number, is.Title, clip(nextactions.Strip(is.Body), ticketBodyLimit))
+	b.WriteString(earlierComments(comments, cmd, "Earlier comments"))
+	fmt.Fprintf(&b, "\n## Question from @%s\n\n%s\n", cmd.Author, cmd.Args)
+	return b.String()
+}
+
+// earlierComments is the part of an ask task that holds the comments before the command, as many as
+// fit. It is empty when there are none.
+func earlierComments(comments []forge.Comment, cmd Command, heading string) string {
 	var entries []string
 	for _, c := range comments {
 		if c.ID == cmd.CommentID {
@@ -364,11 +386,11 @@ func AskTask(repo string, is forge.Issue, comments []forge.Comment, cmd Command)
 		}
 		entries = append(entries, fmt.Sprintf("**%s**: %s", c.Author, strings.TrimSpace(replyMarker.ReplaceAllString(nextactions.Strip(c.Body), ""))))
 	}
-	if thread, note := fitThread(entries, commentLimit, discussionLimit); len(thread) > 0 {
-		fmt.Fprintf(&b, "\n## Earlier comments\n\n%s%s\n", note, strings.Join(thread, "\n\n"))
+	thread, note := fitThread(entries, commentLimit, discussionLimit)
+	if len(thread) == 0 {
+		return ""
 	}
-	fmt.Fprintf(&b, "\n## Question from @%s\n\n%s\n", cmd.Author, cmd.Args)
-	return b.String()
+	return fmt.Sprintf("\n## %s\n\n%s%s\n", heading, note, strings.Join(thread, "\n\n"))
 }
 
 // modelEffort words the model and effort of a run the same way in the placeholder and the footer.
