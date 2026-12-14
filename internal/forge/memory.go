@@ -507,6 +507,23 @@ func (m *Memory) MarkPullRequestReady(_ context.Context, number int64) error {
 	return fmt.Errorf("pull request #%d: %w", number, ErrNotFound)
 }
 
+func (m *Memory) EditPullRequestBody(_ context.Context, number int64, body string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for i := range m.Pulls {
+		if m.Pulls[i].Number != number {
+			continue
+		}
+		m.Pulls[i].Body = body
+		if is, ok := m.issues[number]; ok { // the pull request's issue, as in Gitea
+			is.Body = body
+			is.updated = time.Now()
+		}
+		return nil
+	}
+	return fmt.Errorf("pull request #%d: %w", number, ErrNotFound)
+}
+
 func (m *Memory) ListPullRequests(context.Context) ([]PullRequest, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

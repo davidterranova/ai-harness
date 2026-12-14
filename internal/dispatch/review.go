@@ -113,15 +113,9 @@ func (s *Service) nothingToReview(ctx context.Context, number, entry int64, comm
 // scorecard and labelled comments, and its blocking comments come first, so the cut drops the least.
 const reviewBodyLimit = 12000
 
-// reviewFeedback is the pull request's conversation, for an implementer round that follows a review.
-func (s *Service) reviewFeedback(ctx context.Context, number int64) (string, error) {
-	pr, err := s.pullForIssue(ctx, number)
-	if errors.Is(err, forge.ErrNotFound) {
-		return "", nil
-	}
-	if err != nil {
-		return "", err
-	}
+// reviewFeedback is the conversation of the ticket's pull request, for an implementer round that
+// follows a review.
+func (s *Service) reviewFeedback(ctx context.Context, pr forge.PullRequest) (string, error) {
 	reviews, err := s.T.ListReviews(ctx, pr.Number)
 	if err != nil {
 		return "", err
