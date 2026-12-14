@@ -372,15 +372,23 @@ func (r *stateRun) execute(ctx context.Context) error {
 		return err
 	}
 	task := WorkTask(s.Repo, r.is, r.comments, branch, resumed, r.answer) + s.technicalDesign(ctx, r.is.Body)
-	feedback, err := s.reviewFeedback(ctx, number)
-	if err != nil {
+	pr, err := s.pullForIssue(ctx, number)
+	hasPR := err == nil
+	if err != nil && !errors.Is(err, forge.ErrNotFound) {
 		return err
 	}
-	if feedback != "" {
-		task += "\n" + feedback
+	if hasPR { // a later round: the review to address, and the description the agent may rewrite
+		feedback, err := s.reviewFeedback(ctx, pr)
+		if err != nil {
+			return err
+		}
+		if feedback != "" {
+			task += "\n" + feedback
+		}
+		task += descriptionTask(pr)
 	}
 	task += mergeTask(base, merge)
-	var first, lastFailed string
+	var first, lastFailed, description string
 	for attempt := 1; ; attempt++ {
 		res, err := s.Runner.Run(ctx, agent.Request{Agent: r.agent, Task: task + r.ciKept(), Dir: s.Dir})
 		r.add(res)
@@ -393,6 +401,11 @@ func (r *stateRun) execute(ctx context.Context) error {
 		if q, ok := needsInput(res.Text); ok {
 			return r.ask(ctx, q)
 		}
+		var d string
+		res.Text, d = splitDescription(res.Text)
+		if d != "" && hasPR { // a first round's report is the description already
+			description = d
+		}
 		changed, err := r.changes(ctx)
 		if err != nil {
 			return err
@@ -400,6 +413,9 @@ func (r *stateRun) execute(ctx context.Context) error {
 		if len(changed) == 0 && !merge.Merged {
 			if len(r.ci) > 0 {
 				return &ciOnlyError{ci: r.ci}
+			}
+			if description != "" {
+				return r.describe(ctx, pr, res.Text, description)
 			}
 			return errors.New("the agent finished without changing any file and without asking a question")
 		}
@@ -428,9 +444,9 @@ func (r *stateRun) execute(ctx context.Context) error {
 				continue
 			}
 			if first != "" && first != res.Text && lastFailed != "" {
-				return r.deliver(ctx, branch, base, first, res.Text, lastFailed)
+				return r.deliver(ctx, branch, base, first, res.Text, lastFailed, description)
 			}
-			return r.deliver(ctx, branch, base, res.Text, "", "")
+			return r.deliver(ctx, branch, base, res.Text, "", "", description)
 		}
 		lastFailed = failed
 		if attempt == MaxAttempts {
@@ -615,8 +631,9 @@ func (r *stateRun) ask(ctx context.Context, q agentQuestion) error {
 
 // deliver commits and pushes the change. report is the report that describes the whole change; fix,
 // when not empty, is the later report written after the check failedCheck failed, and only adds
-// what the check required.
-func (r *stateRun) deliver(ctx context.Context, branch, base, report, fix, failedCheck string) error {
+// what the check required. description, when not empty, replaces the description of the pull
+// request that an earlier round opened.
+func (r *stateRun) deliver(ctx context.Context, branch, base, report, fix, failedCheck, description string) error {
 	s, number := r.s, r.is.Number
 	subject, summary, ok := reportParts(report)
 	if !ok { // run never gets here without a report; never make a subject up
@@ -650,6 +667,12 @@ func (r *stateRun) deliver(ctx context.Context, branch, base, report, fix, faile
 	if err != nil {
 		return fmt.Errorf("pull request: %w", err)
 	}
+	described := description != "" && !created
+	if described {
+		if err := s.T.EditPullRequestBody(ctx, pr.Number, withCloses(description, number)); err != nil {
+			return err
+		}
+	}
 	var notes []string
 	if handoff != "" {
 		at := "the description of " + pr.URL
@@ -671,6 +694,9 @@ func (r *stateRun) deliver(ctx context.Context, branch, base, report, fix, faile
 	s.setAgentLabel(ctx, number, "")
 	var b strings.Builder
 	fmt.Fprintf(&b, "✅ **The `%s` agent opened %s** on `%s`.\n\n%s\n", r.agent.Name, pr.URL, branch, summary)
+	if described {
+		b.WriteString("\nIt also rewrote the description of the pull request.\n")
+	}
 	for _, n := range notes {
 		fmt.Fprintf(&b, "\n> ⚠️ %s\n", n)
 	}
