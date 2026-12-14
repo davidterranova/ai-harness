@@ -46,7 +46,7 @@ You can send a ticket in review back yourself, with `/ai fix <what to change>` o
 
 ## Running it safely (Inc 6)
 
-`/ai stop` pauses a ticket, even mid-run, and `/ai retry` runs its agent again after a failure. Setting the Actions variable `HARNESS_PAUSED=true` on a repository or the organisation stops every agent. Agents stop on a ticket once their estimated cost there reaches its budget ($5 by default). Runs killed with their job are marked failed by the next reconcile, and every run writes a step-by-step transcript to its job log. On Mondays, the `digest` workflow posts an issue here with each repository's tickets, runs, failures and cost. See [docs/usage.md](docs/usage.md#limits).
+`/ai stop` pauses a ticket, even mid-run, and `/ai retry` runs its agent again after a failure. Setting the Actions variable `HARNESS_PAUSED=true` on a repository or the organisation stops every agent. Agents stop on a ticket once their estimated cost there reaches its budget ($5 by default). Runs killed with their job are marked failed by the next reconcile, and every run writes a step-by-step transcript to its job log. On Mondays, the `digest` workflow posts an issue here with this repository's tickets, runs, failures and cost. See [docs/usage.md](docs/usage.md#limits).
 
 ## Bugs and workflow versions (Inc 7)
 

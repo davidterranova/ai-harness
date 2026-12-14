@@ -69,7 +69,7 @@ harness upgrade [--image-tag vX.Y.Z] [--toolchain go|base] [--latest-workflows] 
 
 - [ ] **AC1** `projects/` does not exist, and no Go code, workflow or doc refers to it or to `--registry`. Verified by `git grep -n -e 'projects/<owner>' -e '--registry\b' -e 'registry file'`, whose only hits are in this plan, in the spike record and in `--registry-user` (the image registry's account, which stays).
 - [ ] **AC2** `harness onboard` and `/onboard apply` write nothing to ai-harness: no file in the checkout, no branch, no pull request. Verified by tests on the in-memory forge (`internal/onboard`, `internal/onboardreq`) and by one live `/onboard apply` on the scratch repository, whose reply has no Registry section.
-- [ ] **AC3** `harness upgrade` refuses when an open ticket is pinned to a version missing from the catalog, lists the tickets, and commits nothing; it proceeds when every pinned version is present, and in `--dry-run` reports the same. Verified by table-driven tests in `internal/upgrade` with the in-memory forge.
+- [x] **AC3** `harness upgrade` refuses when an open ticket is pinned to a version missing from the catalog, lists the tickets, and commits nothing; it proceeds when every pinned version is present, and in `--dry-run` reports the same. Verified by table-driven tests in `internal/upgrade` with the in-memory forge.
 - [ ] **AC4** `harness upgrade --all`, and `--registry` on any command, fail with a message pointing at [releases.md](../releases.md). Verified by tests in `cmd/harness`.
 - [ ] **AC5** `harness digest --dry-run` and `harness workflows` cover `FORGE_REPO` only. Verified by tests in `cmd/harness` and `internal/digest`, and by one manual `digest.yaml` run after merge.
 - [ ] **AC6** D10 is amended in [gitea-harness.md](gitea-harness.md); [onboarding.md](../onboarding.md) and [usage.md](../usage.md) describe one pull request per onboarding and no registry; [releases.md](../releases.md) has an Unreleased entry for the removed flags and the upgrade check, saying no change is needed in onboarded repositories.
@@ -90,8 +90,8 @@ Iterations 1 and 2 are independent. Iteration 3 deletes the last reader, so it c
 | # | What | Branch | Status | PR |
 |---|---|---|---|---|
 | 0 | This plan | `feat/no-registry` | in review | |
-| 1 | Upgrade checks pinned versions | `feat/no-registry-1-upgrade-pinned` | in progress | |
-| 2 | Digest and workflows cover one repository | | todo | |
+| 1 | Upgrade checks pinned versions | `feat/no-registry-1-upgrade-pinned` | done | #158 |
+| 2 | Digest and workflows cover one repository | `feat/no-registry-2-one-repo` | in progress | |
 | 3 | Nothing writes the registry; delete `projects/` | | todo | |
 
 ## Branch rules
