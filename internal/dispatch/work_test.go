@@ -250,6 +250,10 @@ func TestQuestionWaitsForAnAllowedAnswer(t *testing.T) {
 	if !strings.Contains(q, "Should `make lint` install golangci-lint") || !strings.Contains(q, questionMarker) {
 		t.Fatalf("question comment = %q", q)
 	}
+	// What the agent wrote before the question is kept, after it: the question may refer to it.
+	if i, j := strings.Index(q, "Should `make lint`"), strings.Index(q, "**What the agent found:**\n\nI looked at the CI."); j < 0 || j < i {
+		t.Fatalf("the question comment lost the agent's context, or put it first:\n%s", q)
+	}
 	if is, _ := mem.GetIssue(ctx, 4); !is.HasLabel("ai/needs-input") || !is.HasLabel("status/in-progress") {
 		t.Fatalf("labels = %v", is.Labels)
 	}
@@ -676,5 +680,54 @@ func TestTicketAgentsGetTheWholeSpecification(t *testing.T) {
 				t.Errorf("the task does not hold the whole ticket body (%d bytes)", len(body))
 			}
 		})
+	}
+}
+
+func TestNeedsInput(t *testing.T) {
+	long := strings.Repeat("x", questionContextLimit+10)
+	tests := []struct {
+		name, reply string
+		ok          bool
+		want        agentQuestion
+	}{
+		{name: "no question", reply: "COMMIT: feat: x (#1)\n\nDone."},
+		{name: "a question alone", reply: "NEEDS_INPUT: Which format?", ok: true, want: agentQuestion{Text: "Which format?"}},
+		{
+			name:  "context before the question",
+			reply: "I found two routes.\n\n1. Keep the job.\n2. Yes.\n3. No.\n\nNEEDS_INPUT: Which route? Please also confirm my answers to 2 and 3.",
+			ok:    true,
+			want:  agentQuestion{Text: "Which route? Please also confirm my answers to 2 and 3.", Context: "I found two routes.\n\n1. Keep the job.\n2. Yes.\n3. No."},
+		},
+		{
+			name:  "a question over several lines",
+			reply: "Context.\nNEEDS_INPUT:\n1. **First?**\n2. **Second?**\n",
+			ok:    true,
+			want:  agentQuestion{Text: "1. **First?**\n2. **Second?**", Context: "Context."},
+		},
+		{name: "the marker only at a line start", reply: "I would write NEEDS_INPUT: here, but no."},
+		{name: "a long context is kept whole here", reply: long + "\nNEEDS_INPUT: ok?", ok: true, want: agentQuestion{Text: "ok?", Context: long}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, ok := needsInput(tt.reply)
+			if ok != tt.ok || got != tt.want {
+				t.Fatalf("needsInput = %+v, %t; want %+v, %t", got, ok, tt.want, tt.ok)
+			}
+		})
+	}
+}
+
+func TestQuestionClipsALongContext(t *testing.T) {
+	ctx := context.Background()
+	long := strings.Repeat("found ", questionContextLimit)
+	runner := &scriptRunner{replies: []agent.Result{{Text: long + "\nNEEDS_INPUT: Which route?"}}}
+	mem, svc := workSetup(t, runner, &fakeWork{}, nil)
+
+	if _, err := svc.RunState(ctx, 4); err != nil {
+		t.Fatal(err)
+	}
+	q := lastComment(mem, 4)
+	if !strings.Contains(q, "Which route?") || !strings.Contains(q, "_(Cut here to fit") || len(q) > questionContextLimit+2000 {
+		t.Fatalf("question comment (%d bytes) is not clipped after the question:\n%.300s…", len(q), q)
 	}
 }

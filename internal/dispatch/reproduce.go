@@ -41,8 +41,8 @@ func (r *stateRun) reproduce(ctx context.Context) error {
 		if err := r.checkStopped(ctx); err != nil {
 			return err
 		}
-		if q := needsInputLine.FindStringSubmatch(res.Text); q != nil {
-			return r.ask(ctx, strings.TrimSpace(q[1]))
+		if q, ok := needsInput(res.Text); ok {
+			return r.ask(ctx, q)
 		}
 		changed, err := r.changes(ctx)
 		if err != nil {

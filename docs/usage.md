@@ -164,7 +164,7 @@ Comment **`/ai start`** on a ticket in Todo. It moves to In Progress, and within
 
 ### Answer a question
 
-If the implementer needs a decision, its comment becomes a ❓ question and the ticket gets `ai/needs-input`. **Reply in a plain comment** (no `/ai`); the agent resumes with your answer. Only allowed users' replies count.
+If the implementer needs a decision, its comment becomes a ❓ question and the ticket gets `ai/needs-input`. The question comes first; under **What the agent found** follows what the agent wrote before it, which the question may refer to (cut at 8 000 bytes). **Reply in a plain comment** (no `/ai`); the agent resumes with your answer. Only allowed users' replies count.
 
 ### Review and merge
 

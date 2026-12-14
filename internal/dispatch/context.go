@@ -33,6 +33,10 @@ const (
 	// discussionLimit is how much of a ticket's thread a task holds. The oldest comments are left
 	// out first.
 	discussionLimit = 48000
+	// questionContextLimit is how much of what an agent wrote before its question a ❓ comment
+	// shows. The question comes first, so the next round's task holds it whole even when this is
+	// cut (commentLimit).
+	questionContextLimit = 8000
 )
 
 // clip cuts s to at most n bytes, like truncate, and says after the cut that the text goes on: the

@@ -63,6 +63,27 @@ var (
 	needsInputLine = regexp.MustCompile(`(?ms)^NEEDS_INPUT:\s*(.+)$`)
 )
 
+// agentQuestion is what an agent's reply asks the maintainer.
+type agentQuestion struct {
+	// Text is what follows the NEEDS_INPUT: line, to the end of the reply.
+	Text string
+	// Context is what the reply says before that line: what the agent found, and often answers or
+	// options the question refers to ("confirm my answers to 2 and 3").
+	Context string
+}
+
+// needsInput returns the question an agent's reply asks, if it asks one.
+func needsInput(reply string) (agentQuestion, bool) {
+	m := needsInputLine.FindStringSubmatchIndex(reply)
+	if m == nil {
+		return agentQuestion{}, false
+	}
+	return agentQuestion{
+		Text:    strings.TrimSpace(reply[m[2]:m[3]]),
+		Context: strings.TrimSpace(reply[:m[0]]),
+	}, true
+}
+
 func runTag(agentName string, entry int64, round int) string {
 	return fmt.Sprintf("<!-- ai-harness:run agent=%s entry=%d round=%d -->", agentName, entry, round)
 }
@@ -360,8 +381,8 @@ func (r *stateRun) execute(ctx context.Context) error {
 		if err := r.checkStopped(ctx); err != nil {
 			return err
 		}
-		if q := needsInputLine.FindStringSubmatch(res.Text); q != nil {
-			return r.ask(ctx, strings.TrimSpace(q[1]))
+		if q, ok := needsInput(res.Text); ok {
+			return r.ask(ctx, q)
 		}
 		changed, err := r.changes(ctx)
 		if err != nil {
@@ -494,8 +515,9 @@ func (r *stateRun) runChecks(ctx context.Context) (failed, output string) {
 	return "", ""
 }
 
-// ask posts the agent's question and waits for a human answer (the next round).
-func (r *stateRun) ask(ctx context.Context, question string) error {
+// ask posts the agent's question and waits for a human answer (the next round). The question comes
+// first; what the agent wrote before it follows, since the question may refer to it.
+func (r *stateRun) ask(ctx context.Context, q agentQuestion) error {
 	s := r.s
 	if err := s.States.Work.Discard(ctx); err != nil {
 		return err
@@ -504,6 +526,10 @@ func (r *stateRun) ask(ctx context.Context, question string) error {
 	ci := r.ciStopped()
 	if ci != "" {
 		ci += "\n"
+	}
+	question := q.Text
+	if q.Context != "" {
+		question += "\n\n**What the agent found:**\n\n" + clip(q.Context, questionContextLimit)
 	}
 	body := fmt.Sprintf("❓ **The `%s` agent needs an answer before it can continue.**\n\n%s\n\nReply in a comment; the agent resumes with your answer.\n\n%s%s\n\n%s\n%s",
 		r.agent.Name, question, ci, footer(r.agent, r.spent, s.RunURL), r.tag, questionMarker)
