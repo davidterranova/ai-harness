@@ -3,7 +3,6 @@ package gitea
 import (
 	"context"
 	"encoding/base64"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -137,23 +136,9 @@ func (c *Client) FileContent(ctx context.Context, branch, path string) (string, 
 // CommitFiles writes files in one commit on a new branch made from base. Unchanged files are left
 // out; it returns false when nothing differed.
 func (c *Client) CommitFiles(ctx context.Context, base, branch, message string, files map[string]string) (bool, error) {
-	type op struct {
-		Operation string `json:"operation"`
-		Path      string `json:"path"`
-		Content   string `json:"content"`
-		SHA       string `json:"sha,omitempty"`
-	}
-	var ops []op
-	for _, path := range sortedKeys(files) {
-		current, sha, err := c.FileContent(ctx, base, path)
-		switch {
-		case errors.Is(err, forge.ErrNotFound):
-			ops = append(ops, op{Operation: "create", Path: path, Content: base64.StdEncoding.EncodeToString([]byte(files[path]))})
-		case err != nil:
-			return false, err
-		case current != files[path]:
-			ops = append(ops, op{Operation: "update", Path: path, SHA: sha, Content: base64.StdEncoding.EncodeToString([]byte(files[path]))})
-		}
+	ops, err := c.writeOps(ctx, base, files)
+	if err != nil {
+		return false, err
 	}
 	if len(ops) == 0 {
 		return false, nil

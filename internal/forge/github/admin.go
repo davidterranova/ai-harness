@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"sort"
 	"strings"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
@@ -240,53 +239,22 @@ func (c *Client) FileContent(ctx context.Context, branch, path string) (string, 
 // CommitFiles commits the files that differ from base in one commit on a new branch, through the
 // Git data API; false when nothing differs, and then no branch is made.
 func (c *Client) CommitFiles(ctx context.Context, base, branch, message string, files map[string]string) (bool, error) {
-	paths := make([]string, 0, len(files))
-	for p := range files {
-		paths = append(paths, p)
-	}
-	sort.Strings(paths)
-	var tree []map[string]string
-	for _, p := range paths {
-		current, _, err := c.FileContent(ctx, base, p)
-		switch {
-		case errors.Is(err, forge.ErrNotFound):
-		case err != nil:
-			return false, err
-		case current == files[p]:
-			continue
-		}
-		tree = append(tree, map[string]string{"path": p, "mode": "100644", "type": "blob", "content": files[p]})
+	tree, err := c.writeEntries(ctx, base, files)
+	if err != nil {
+		return false, err
 	}
 	if len(tree) == 0 {
 		return false, nil
 	}
-	var ref struct {
-		Object struct {
-			SHA string `json:"sha"`
-		} `json:"object"`
+	head, err := c.BranchHead(ctx, base)
+	if err != nil {
+		return false, err
 	}
-	if err := c.do(ctx, http.MethodGet, c.repoPath("/git/ref/heads/%s", contentPath(base)), nil, &ref); err != nil {
-		return false, fmt.Errorf("read %s: %w", base, err)
+	commit, err := c.commitOn(ctx, head, message, tree)
+	if err != nil {
+		return false, err
 	}
-	var parent struct {
-		Tree struct {
-			SHA string `json:"sha"`
-		} `json:"tree"`
-	}
-	if err := c.do(ctx, http.MethodGet, c.repoPath("/git/commits/%s", ref.Object.SHA), nil, &parent); err != nil {
-		return false, fmt.Errorf("read the head of %s: %w", base, err)
-	}
-	var newTree, commit struct {
-		SHA string `json:"sha"`
-	}
-	if err := c.do(ctx, http.MethodPost, c.repoPath("/git/trees"), map[string]any{"base_tree": parent.Tree.SHA, "tree": tree}, &newTree); err != nil {
-		return false, fmt.Errorf("write the tree: %w", err)
-	}
-	in := map[string]any{"message": message, "tree": newTree.SHA, "parents": []string{ref.Object.SHA}}
-	if err := c.do(ctx, http.MethodPost, c.repoPath("/git/commits"), in, &commit); err != nil {
-		return false, fmt.Errorf("write the commit: %w", err)
-	}
-	if err := c.do(ctx, http.MethodPost, c.repoPath("/git/refs"), map[string]string{"ref": "refs/heads/" + branch, "sha": commit.SHA}, nil); err != nil {
+	if err := c.do(ctx, http.MethodPost, c.repoPath("/git/refs"), map[string]string{"ref": "refs/heads/" + branch, "sha": commit}, nil); err != nil {
 		return false, fmt.Errorf("create %s: %w", branch, err)
 	}
 	return true, nil

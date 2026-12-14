@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -82,6 +83,31 @@ func (w Workflow) Allows(from, to, actor string) bool {
 		}
 	}
 	return false
+}
+
+// PartsDoneState is the state the parts_done event moves a split ticket to: the one the workflow
+// lets that event reach from its split state. False when the workflow has no split state or no such
+// transition.
+func (w Workflow) PartsDoneState() (State, bool) {
+	if w.SplitState == "" {
+		return State{}, false
+	}
+	for _, t := range w.Transitions {
+		if t.From != w.SplitState || !slices.Contains(t.By, EventActor(EventPartsDone)) {
+			continue
+		}
+		return w.StateByID(t.To)
+	}
+	return State{}, false
+}
+
+// KeepsParentBranch reports whether a split ticket of this workflow gets a branch and a pull request
+// of its own, onto which its parts merge. That is so when parts_done leads to a state other than the
+// closed one: the whole feature is reviewed and merged by a human after its parts, rather than
+// closed with the last part.
+func (w Workflow) KeepsParentBranch() bool {
+	to, ok := w.PartsDoneState()
+	return ok && to.ID != w.ClosedState
 }
 
 // ReworkTarget is the state a human sends a ticket back to for more work: an earlier state of the

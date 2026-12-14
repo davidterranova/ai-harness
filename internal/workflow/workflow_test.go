@@ -189,6 +189,34 @@ transitions:
 	}
 }
 
+func TestPartsDoneStateAndTheParentBranch(t *testing.T) {
+	states := []State{{ID: "todo", Label: "status/todo", Column: "Todo"}, {ID: "review", Label: "status/review", Column: "Review"},
+		{ID: "split", Label: "status/split", Column: "Split"}, {ID: "done", Label: "status/done", Column: "Done"}}
+	tests := map[string]struct {
+		split       string
+		transitions []Transition
+		wantState   string
+		wantBranch  bool
+	}{
+		"parts done closes the ticket":    {split: "split", transitions: []Transition{{From: "split", To: "done", By: []string{"event:parts_done"}}}, wantState: "done"},
+		"parts done sends it to review":   {split: "split", transitions: []Transition{{From: "split", To: "review", By: []string{"event:parts_done"}}}, wantState: "review", wantBranch: true},
+		"another event is not parts done": {split: "split", transitions: []Transition{{From: "split", To: "review", By: []string{"human"}}}},
+		"no split state":                  {transitions: []Transition{{From: "split", To: "review", By: []string{"event:parts_done"}}}},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			w := Workflow{Name: "feature", Version: 1, Board: "B", ClosedState: "done", SplitState: tt.split, States: states, Transitions: tt.transitions}
+			to, ok := w.PartsDoneState()
+			if got := to.ID; got != tt.wantState || ok != (tt.wantState != "") {
+				t.Errorf("PartsDoneState = %q, %t, want %q", got, ok, tt.wantState)
+			}
+			if got := w.KeepsParentBranch(); got != tt.wantBranch {
+				t.Errorf("KeepsParentBranch = %t, want %t", got, tt.wantBranch)
+			}
+		})
+	}
+}
+
 func TestOnEnterAndAllows(t *testing.T) {
 	const src = `
 name: feature

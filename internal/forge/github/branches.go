@@ -1,0 +1,171 @@
+package github
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"sort"
+	"strings"
+
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
+)
+
+var _ forge.Branches = (*Client)(nil)
+
+// treeEntry is one path of a tree written on top of a parent's: a file's content, or a nil SHA to
+// delete the path.
+type treeEntry map[string]any
+
+// BranchHead returns the commit a branch points at, or ErrNotFound.
+func (c *Client) BranchHead(ctx context.Context, branch string) (string, error) {
+	var ref struct {
+		Object struct {
+			SHA string `json:"sha"`
+		} `json:"object"`
+	}
+	if err := c.do(ctx, http.MethodGet, c.repoPath("/git/ref/heads/%s", contentPath(branch)), nil, &ref); err != nil {
+		return "", fmt.Errorf("read branch %s: %w", branch, err)
+	}
+	return ref.Object.SHA, nil
+}
+
+// writeEntries returns a tree entry for each file that differs from what the branch holds.
+func (c *Client) writeEntries(ctx context.Context, branch string, files map[string]string) ([]treeEntry, error) {
+	paths := make([]string, 0, len(files))
+	for p := range files {
+		paths = append(paths, p)
+	}
+	sort.Strings(paths)
+	var tree []treeEntry
+	for _, p := range paths {
+		current, _, err := c.FileContent(ctx, branch, p)
+		switch {
+		case errors.Is(err, forge.ErrNotFound):
+		case err != nil:
+			return nil, err
+		case current == files[p]:
+			continue
+		}
+		tree = append(tree, treeEntry{"path": p, "mode": "100644", "type": "blob", "content": files[p]})
+	}
+	return tree, nil
+}
+
+// removeEntries returns a deleting entry for each of the paths that exist on the branch.
+func (c *Client) removeEntries(ctx context.Context, branch string, paths []string) ([]treeEntry, error) {
+	var tree []treeEntry
+	for _, p := range paths {
+		_, _, err := c.FileContent(ctx, branch, p)
+		switch {
+		case errors.Is(err, forge.ErrNotFound):
+		case err != nil:
+			return nil, err
+		default:
+			tree = append(tree, treeEntry{"path": p, "mode": "100644", "type": "blob", "sha": nil})
+		}
+	}
+	return tree, nil
+}
+
+// commitOn writes a commit on top of the parent commit, with the tree entries applied to its tree,
+// and returns the new commit's sha. No ref points at it yet.
+func (c *Client) commitOn(ctx context.Context, parent, message string, tree []treeEntry) (string, error) {
+	var base struct {
+		Tree struct {
+			SHA string `json:"sha"`
+		} `json:"tree"`
+	}
+	if err := c.do(ctx, http.MethodGet, c.repoPath("/git/commits/%s", parent), nil, &base); err != nil {
+		return "", fmt.Errorf("read the commit %s: %w", parent, err)
+	}
+	var newTree, commit struct {
+		SHA string `json:"sha"`
+	}
+	if err := c.do(ctx, http.MethodPost, c.repoPath("/git/trees"), map[string]any{"base_tree": base.Tree.SHA, "tree": tree}, &newTree); err != nil {
+		return "", fmt.Errorf("write the tree: %w", err)
+	}
+	in := map[string]any{"message": message, "tree": newTree.SHA, "parents": []string{parent}}
+	if err := c.do(ctx, http.MethodPost, c.repoPath("/git/commits"), in, &commit); err != nil {
+		return "", fmt.Errorf("write the commit: %w", err)
+	}
+	return commit.SHA, nil
+}
+
+// CreateBranch makes a branch from base with one commit. The ref is made last, so a failure on the
+// way leaves no branch.
+func (c *Client) CreateBranch(ctx context.Context, base, branch, message string, files map[string]string) error {
+	if _, err := c.BranchHead(ctx, branch); err == nil {
+		return fmt.Errorf("branch %s: %w", branch, forge.ErrExists)
+	} else if !errors.Is(err, forge.ErrNotFound) {
+		return err
+	}
+	head, err := c.BranchHead(ctx, base)
+	if err != nil {
+		return err
+	}
+	tree, err := c.writeEntries(ctx, base, files)
+	if err != nil {
+		return err
+	}
+	if len(tree) == 0 {
+		return fmt.Errorf("create branch %s: the files are already on %s", branch, base)
+	}
+	commit, err := c.commitOn(ctx, head, message, tree)
+	if err != nil {
+		return err
+	}
+	err = c.do(ctx, http.MethodPost, c.repoPath("/git/refs"), map[string]string{"ref": "refs/heads/" + branch, "sha": commit}, nil)
+	var api *APIError
+	if errors.As(err, &api) && api.Status == http.StatusUnprocessableEntity && strings.Contains(api.Message, "already exists") {
+		return fmt.Errorf("branch %s: %w", branch, forge.ErrExists)
+	}
+	if err != nil {
+		return fmt.Errorf("create %s: %w", branch, err)
+	}
+	return nil
+}
+
+// CommitToBranch writes and deletes files in one commit on an existing branch, and moves the branch
+// to it as a fast-forward; false when nothing differs.
+func (c *Client) CommitToBranch(ctx context.Context, branch, message string, write map[string]string, remove []string) (bool, error) {
+	head, err := c.BranchHead(ctx, branch)
+	if err != nil {
+		return false, err
+	}
+	tree, err := c.writeEntries(ctx, branch, write)
+	if err != nil {
+		return false, err
+	}
+	deletes, err := c.removeEntries(ctx, branch, remove)
+	if err != nil {
+		return false, err
+	}
+	tree = append(tree, deletes...)
+	if len(tree) == 0 {
+		return false, nil
+	}
+	commit, err := c.commitOn(ctx, head, message, tree)
+	if err != nil {
+		return false, err
+	}
+	if err := c.do(ctx, http.MethodPatch, c.repoPath("/git/refs/heads/%s", contentPath(branch)), map[string]any{"sha": commit, "force": false}, nil); err != nil {
+		return false, fmt.Errorf("move %s to the new commit: %w", branch, err)
+	}
+	return true, nil
+}
+
+// ClosePullRequest closes an open pull request without merging it.
+func (c *Client) ClosePullRequest(ctx context.Context, number int64) error {
+	var cur apiPull
+	if err := c.do(ctx, http.MethodGet, c.repoPath("/pulls/%d", number), nil, &cur); err != nil {
+		return fmt.Errorf("read pull request #%d: %w", number, err)
+	}
+	if cur.State != "open" {
+		return nil
+	}
+	if err := c.do(ctx, http.MethodPatch, c.repoPath("/pulls/%d", number), map[string]string{"state": "closed"}, nil); err != nil {
+		return fmt.Errorf("close pull request #%d: %w", number, err)
+	}
+	return nil
+}

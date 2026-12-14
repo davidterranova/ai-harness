@@ -162,7 +162,13 @@ func (r *stateRun) review(ctx context.Context) error {
 	if _, err := s.States.Work.PrepareBranch(ctx, pr.Head, pr.Base); err != nil {
 		return err
 	}
-	res, err := s.Runner.Run(ctx, agentRequest(r, ReviewTask(s.Repo, r.is, pr, r.checkReport(ctx))+s.technicalDesign(ctx, r.is.Body)))
+	task := ReviewTask(s.Repo, r.is, pr, r.checkReport(ctx)) + s.technicalDesign(ctx, r.is.Body)
+	if own, ok, err := s.ownParentBranch(ctx, number, r.w); err != nil {
+		return err
+	} else if ok && own == pr.Head {
+		task += wholeFeatureTask
+	}
+	res, err := s.Runner.Run(ctx, agentRequest(r, task))
 	r.add(res)
 	if err != nil {
 		return err

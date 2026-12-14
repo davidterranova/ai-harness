@@ -348,11 +348,14 @@ func (r *stateRun) execute(ctx context.Context) error {
 		return fmt.Errorf("agent %s has no kind of work a state can start (can.open_pr, review, reproduce, refine or design)", r.agent.Name)
 	}
 	s, number := r.s, r.is.Number
-	base, err := s.T.DefaultBranch(ctx)
+	base, err := s.workBase(ctx, r.is, r.w)
 	if err != nil {
 		return err
 	}
-	branch := BranchName(number, r.is.Title)
+	branch, err := s.workBranch(ctx, r.is, r.w)
+	if err != nil {
+		return err
+	}
 	resumed, err := s.States.Work.PrepareBranch(ctx, branch, base)
 	if err != nil {
 		return err
@@ -431,9 +434,10 @@ func (r *stateRun) execute(ctx context.Context) error {
 	}
 }
 
-// bringUpToDate merges the default branch into a resumed branch (rework, `/ai fix`, a fix after a
-// reproduction) so the pull request does not conflict with what was merged since. A clean merge is
-// committed as it is; a conflicting one is left for the agent to resolve.
+// bringUpToDate merges the base branch (the default one, or the parent branch of a part) into a
+// resumed branch (rework, `/ai fix`, a fix after a reproduction) so the pull request does not
+// conflict with what was merged since. A clean merge is committed as it is; a conflicting one is left
+// for the agent to resolve.
 func (r *stateRun) bringUpToDate(ctx context.Context, branch, base string, resumed bool) (gitops.MergeResult, error) {
 	if !resumed {
 		return gitops.MergeResult{}, nil
@@ -639,7 +643,11 @@ func (s *Service) addLabelByName(ctx context.Context, number int64, label string
 var slugUnsafe = regexp.MustCompile(`[^a-z0-9]+`)
 
 // BranchName is the agent's branch for an issue: ai/<number>-<slug of the title>.
-func BranchName(number int64, title string) string {
+func BranchName(number int64, title string) string { return branchName("ai", number, title) }
+
+// branchName is <prefix>/<number>-<slug of the title>, or <prefix>/<number> when the title leaves no
+// slug. The slug follows the Conventional Branch rules: lowercase letters, digits and single hyphens.
+func branchName(prefix string, number int64, title string) string {
 	slug := strings.Trim(slugUnsafe.ReplaceAllString(strings.ToLower(title), "-"), "-")
 	if len(slug) > 40 {
 		slug = slug[:40]
@@ -649,9 +657,9 @@ func BranchName(number int64, title string) string {
 		slug = strings.TrimRight(slug, "-")
 	}
 	if slug == "" {
-		return fmt.Sprintf("ai/%d", number)
+		return fmt.Sprintf("%s/%d", prefix, number)
 	}
-	return fmt.Sprintf("ai/%d-%s", number, slug)
+	return fmt.Sprintf("%s/%d-%s", prefix, number, slug)
 }
 
 // WorkTask is the prompt of an implementation round.

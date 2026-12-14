@@ -1,0 +1,146 @@
+package github
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"slices"
+	"strings"
+	"testing"
+
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
+)
+
+func TestBranchHead(t *testing.T) {
+	c, _ := newFake(t, map[string]func(http.ResponseWriter, string){
+		"GET /git/ref/heads/feature/5-x": ok(`{"object":{"sha":"c0"}}`),
+	})
+	if got, err := c.BranchHead(context.Background(), "feature/5-x"); err != nil || got != "c0" {
+		t.Errorf("head = %q, %v", got, err)
+	}
+	if _, err := c.BranchHead(context.Background(), "gone"); !errors.Is(err, forge.ErrNotFound) {
+		t.Errorf("missing branch: %v, want ErrNotFound", err)
+	}
+}
+
+func TestCreateBranchWritesOneCommitThenTheRef(t *testing.T) {
+	c, f := newFake(t, map[string]func(http.ResponseWriter, string){
+		"GET /git/ref/heads/main":        ok(`{"object":{"sha":"c0"}}`),
+		"GET /git/commits/c0":            ok(`{"tree":{"sha":"t0"}}`),
+		"GET /contents/.ai-harness/p.md": reply(http.StatusNotFound, `{"message":"Not Found"}`),
+		"POST /git/trees":                reply(http.StatusCreated, `{"sha":"t1"}`),
+		"POST /git/commits":              reply(http.StatusCreated, `{"sha":"c1"}`),
+		"POST /git/refs":                 reply(http.StatusCreated, `{}`),
+	})
+	err := c.CreateBranch(context.Background(), "main", "feature/5-x", "chore: plan", map[string]string{".ai-harness/p.md": "plan\n"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		`POST /git/trees {"base_tree":"t0","tree":[{"content":"plan\n","mode":"100644","path":".ai-harness/p.md","type":"blob"}]}`,
+		`POST /git/commits {"message":"chore: plan","parents":["c0"],"tree":"t1"}`,
+		`POST /git/refs {"ref":"refs/heads/feature/5-x","sha":"c1"}`,
+	}
+	if got := f.writes(); !slices.Equal(got, want) {
+		t.Errorf("writes:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+func TestCreateBranchThatExists(t *testing.T) {
+	c, f := newFake(t, map[string]func(http.ResponseWriter, string){
+		"GET /git/ref/heads/feature/5-x": ok(`{"object":{"sha":"c9"}}`),
+	})
+	err := c.CreateBranch(context.Background(), "main", "feature/5-x", "m", map[string]string{"a": "b"})
+	if !errors.Is(err, forge.ErrExists) || len(f.writes()) != 0 {
+		t.Errorf("err = %v, writes %q: want ErrExists and nothing written", err, f.writes())
+	}
+}
+
+func TestCreateBranchLosingTheRaceIsErrExists(t *testing.T) {
+	c, _ := newFake(t, map[string]func(http.ResponseWriter, string){
+		"GET /git/ref/heads/main": ok(`{"object":{"sha":"c0"}}`),
+		"GET /git/commits/c0":     ok(`{"tree":{"sha":"t0"}}`),
+		"POST /git/trees":         reply(http.StatusCreated, `{"sha":"t1"}`),
+		"POST /git/commits":       reply(http.StatusCreated, `{"sha":"c1"}`),
+		"POST /git/refs":          reply(http.StatusUnprocessableEntity, `{"message":"Reference already exists"}`),
+	})
+	err := c.CreateBranch(context.Background(), "main", "b", "m", map[string]string{"a": "b"})
+	if !errors.Is(err, forge.ErrExists) {
+		t.Errorf("err = %v, want ErrExists", err)
+	}
+}
+
+func TestCommitToBranchWritesAndDeletesInOneCommit(t *testing.T) {
+	c, f := newFake(t, map[string]func(http.ResponseWriter, string){
+		"GET /git/ref/heads/feature/5-x":    ok(`{"object":{"sha":"c0"}}`),
+		"GET /git/commits/c0":               ok(`{"tree":{"sha":"t0"}}`),
+		"GET /contents/old.md":              ok(`{"type":"file","encoding":"base64","sha":"s1","content":"` + b64("old\n") + `"}`),
+		"GET /contents/gone.md":             reply(http.StatusNotFound, `{"message":"Not Found"}`),
+		"POST /git/trees":                   reply(http.StatusCreated, `{"sha":"t1"}`),
+		"POST /git/commits":                 reply(http.StatusCreated, `{"sha":"c1"}`),
+		"PATCH /git/refs/heads/feature/5-x": ok(`{}`),
+	})
+	changed, err := c.CommitToBranch(context.Background(), "feature/5-x", "chore: drop", nil, []string{"old.md", "gone.md"})
+	if err != nil || !changed {
+		t.Fatalf("changed %t, err %v", changed, err)
+	}
+	want := []string{
+		`POST /git/trees {"base_tree":"t0","tree":[{"mode":"100644","path":"old.md","sha":null,"type":"blob"}]}`,
+		`POST /git/commits {"message":"chore: drop","parents":["c0"],"tree":"t1"}`,
+		`PATCH /git/refs/heads/feature/5-x {"force":false,"sha":"c1"}`,
+	}
+	if got := f.writes(); !slices.Equal(got, want) {
+		t.Errorf("writes:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+func TestCommitToBranchWithNothingToChange(t *testing.T) {
+	c, f := newFake(t, map[string]func(http.ResponseWriter, string){
+		"GET /git/ref/heads/b":  ok(`{"object":{"sha":"c0"}}`),
+		"GET /contents/old.md":  reply(http.StatusNotFound, `{"message":"Not Found"}`),
+		"GET /contents/same.md": ok(`{"type":"file","content":"` + b64("x") + `"}`),
+	})
+	changed, err := c.CommitToBranch(context.Background(), "b", "m", map[string]string{"same.md": "x"}, []string{"old.md"})
+	if err != nil || changed || len(f.writes()) != 0 {
+		t.Errorf("changed %t, err %v, writes %q: want nothing", changed, err, f.writes())
+	}
+}
+
+func TestCommitToMissingBranch(t *testing.T) {
+	c, _ := newFake(t, nil)
+	if _, err := c.CommitToBranch(context.Background(), "gone", "m", map[string]string{"a": "b"}, nil); !errors.Is(err, forge.ErrNotFound) {
+		t.Errorf("err = %v, want ErrNotFound", err)
+	}
+}
+
+func TestClosePullRequest(t *testing.T) {
+	tests := map[string]struct {
+		state  string
+		status int
+		want   []string
+		err    error
+	}{
+		"open":    {state: "open", status: http.StatusOK, want: []string{`PATCH /pulls/9 {"state":"closed"}`}},
+		"closed":  {state: "closed", status: http.StatusOK},
+		"unknown": {status: http.StatusNotFound, err: forge.ErrNotFound},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			body := `{"number":9,"state":"` + tt.state + `"}`
+			if tt.status != http.StatusOK {
+				body = `{"message":"Not Found"}`
+			}
+			c, f := newFake(t, map[string]func(http.ResponseWriter, string){
+				"GET /pulls/9":   reply(tt.status, body),
+				"PATCH /pulls/9": ok(`{}`),
+			})
+			err := c.ClosePullRequest(context.Background(), 9)
+			if !errors.Is(err, tt.err) || (tt.err == nil && err != nil) {
+				t.Fatalf("err = %v, want %v", err, tt.err)
+			}
+			if got := f.writes(); !slices.Equal(got, tt.want) {
+				t.Errorf("writes = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
