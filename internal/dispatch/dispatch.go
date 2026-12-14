@@ -43,6 +43,18 @@ type Command struct {
 	Args      string
 	// Override is the model and effort the command's flags ask for; handle reads them off Args.
 	Override Override
+	// Line is the line comment the command was written in; nil for a command in the conversation.
+	// CommentID is then the line comment's id, which is in a sequence of its own.
+	Line *forge.LineComment
+}
+
+// marker tags the replies to this command: a line comment's id may equal a conversation comment's,
+// so the two have different markers.
+func (c Command) marker() string {
+	if c.Line != nil {
+		return LineMarker(c.CommentID)
+	}
+	return Marker(c.CommentID)
 }
 
 // ParseCommand reads a comment body. Only comments that start with `/ai` are commands.
@@ -66,6 +78,7 @@ type Forge interface {
 	forge.Comments
 	forge.Labels
 	forge.PullRequests
+	forge.LineComments
 	forge.Access
 	forge.Parts
 	forge.Files
@@ -153,7 +166,13 @@ func (s *Service) HandleIssue(ctx context.Context, number int64) (int, error) {
 	}
 	perms := map[string]bool{}
 	handled := 0
-	for _, cmd := range Pending(comments, s.Bot) {
+	lines, err := s.pendingLines(ctx, number, comments)
+	if err != nil {
+		return 0, err
+	}
+	// The conversation's commands come first, then the line comments' ones, each oldest first: the
+	// two have ids in different sequences on GitHub, so they have no common order.
+	for _, cmd := range append(Pending(comments, s.Bot), lines...) {
 		if handled == MaxPerRun {
 			s.Log.Info("command limit reached; the rest waits for the next run", "issue", number)
 			break
@@ -171,7 +190,9 @@ func (s *Service) HandleIssue(ctx context.Context, number int64) (int, error) {
 			continue
 		}
 		handle := s.handle
-		if s.Paused && cmd.Verb != "stop" {
+		if cmd.Line != nil {
+			handle = s.handleLine
+		} else if s.Paused && cmd.Verb != "stop" {
 			handle = func(ctx context.Context, number int64, cmd Command) error {
 				return s.reply(ctx, number, cmd, pausedReply)
 			}
@@ -316,7 +337,7 @@ func (s *Service) olderReply(ctx context.Context, number int64, cmd Command, id 
 	if err != nil {
 		return false, fmt.Errorf("list comments of #%d: %w", number, err)
 	}
-	marker := Marker(cmd.CommentID)
+	marker := cmd.marker()
 	for _, c := range comments {
 		if c.Author == s.Bot && c.ID < id && strings.Contains(c.Body, marker) {
 			return true, nil
@@ -332,7 +353,7 @@ func (s *Service) reply(ctx context.Context, number int64, cmd Command, body str
 
 func replyBody(cmd Command, body string) string {
 	quote := "> @" + cmd.Author + ": " + firstLine("/ai "+cmd.Verb+" "+cmd.Args)
-	return quote + "\n\n" + body + "\n\n" + Marker(cmd.CommentID)
+	return quote + "\n\n" + body + "\n\n" + cmd.marker()
 }
 
 // setAgentLabel puts one ai/* label on the issue, or clears them when name is empty. The ai/*
@@ -384,7 +405,7 @@ func earlierComments(comments []forge.Comment, cmd Command, heading string) stri
 		if c.ID == cmd.CommentID {
 			break
 		}
-		entries = append(entries, fmt.Sprintf("**%s**: %s", c.Author, strings.TrimSpace(replyMarker.ReplaceAllString(nextactions.Strip(c.Body), ""))))
+		entries = append(entries, fmt.Sprintf("**%s**: %s", c.Author, strings.TrimSpace(stripMarkers(nextactions.Strip(c.Body)))))
 	}
 	thread, note := fitThread(entries, commentLimit, discussionLimit)
 	if len(thread) == 0 {

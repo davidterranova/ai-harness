@@ -49,8 +49,29 @@ func TestGitHubConformance(t *testing.T) {
 	t.Logf("running as %s on %s/%s", login, url, repo)
 
 	forgetest.Run(t, func(*testing.T) forgetest.Fixture {
-		return forgetest.Fixture{Forge: c, Admin: c, Login: login, Writer: writer, Branch: func(t *testing.T, name string) { branch(t, c, name) }}
+		return forgetest.Fixture{
+			Forge: c, Admin: c, Login: login, Writer: writer,
+			Branch: func(t *testing.T, name string) { branch(t, c, name) },
+			LineComment: func(t *testing.T, pull int64, path string, line int, body string) {
+				lineComment(t, c, pull, path, line, body)
+			},
+		}
 	})
+}
+
+// lineComment comments on a line of the pull request's head commit: the adapter itself never
+// creates one (a reviewer does).
+func lineComment(t *testing.T, c *Client, pull int64, path string, line int, body string) {
+	t.Helper()
+	ctx := context.Background()
+	var pr apiPull
+	if err := c.do(ctx, http.MethodGet, c.repoPath("/pulls/%d", pull), nil, &pr); err != nil {
+		t.Fatalf("read #%d: %v", pull, err)
+	}
+	in := map[string]any{"body": body, "commit_id": pr.Head.SHA, "path": path, "line": line, "side": "RIGHT"}
+	if err := c.do(ctx, http.MethodPost, c.repoPath("/pulls/%d/comments", pull), in, nil); err != nil {
+		t.Fatalf("comment on %s:%d of #%d: %v", path, line, pull, err)
+	}
 }
 
 // branch creates a branch off the default one with one commit, through the Git refs and contents

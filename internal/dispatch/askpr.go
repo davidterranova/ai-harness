@@ -108,22 +108,28 @@ func (s *Service) discardPull(ctx context.Context, number int64) {
 // AskPullTask is the prompt the assistant receives for a question in a pull request's conversation:
 // the change, its ticket and the conversation so far, then the question.
 func AskPullTask(repo string, pa pullAsk, comments []forge.Comment, cmd Command) string {
-	pr := pa.PR
 	var b strings.Builder
-	fmt.Fprintf(&b, "You are answering a question asked in the conversation of pull request #%d of the repository %s.\n\n", pr.Number, repo)
-	fmt.Fprintf(&b, "## Pull request #%d: %s\n\nBranch `%s` into `%s`.\n\n%s\n", pr.Number, pr.Title, pr.Head, pr.Base, clip(strings.TrimSpace(pr.Body), prBodyLimit))
-	if pa.CodeReady {
-		fmt.Fprintf(&b, "\n## The change\n\nThe branch `%s` is checked out in the current directory. See the change with `git diff origin/%s...HEAD` and its commits with `git log origin/%s..HEAD`.\n", pr.Head, pr.Base, pr.Base)
-	} else {
-		fmt.Fprintf(&b, "\n## The change\n\nThe code of the change is not available: the branch `%s` could not be fetched (it may be deleted, or come from a fork). The current directory holds the base branch `%s`, not the change: do not answer from it as if it were the change. Rely on the recorded text below, and say that you cannot see the code.\n", pr.Head, pr.Base)
-	}
-	if pa.TicketNote != "" {
-		fmt.Fprintf(&b, "\n## Linked ticket\n\n%s\n", pa.TicketNote)
-	} else {
-		fmt.Fprintf(&b, "\n## Linked ticket #%d: %s\n\n%s\n", pa.Ticket.Number, pa.Ticket.Title, clip(nextactions.Strip(pa.Ticket.Body), ticketBodyLimit))
-		b.WriteString(strings.Replace(discussion(pa.Discussion), "## Discussion so far", fmt.Sprintf("## Discussion of ticket #%d (the agents' reports and the answers to their questions)", pa.Ticket.Number), 1))
-	}
+	fmt.Fprintf(&b, "You are answering a question asked in the conversation of pull request #%d of the repository %s.\n\n", pa.PR.Number, repo)
+	writePullSections(&b, pa)
 	b.WriteString(earlierComments(comments, cmd, "Earlier comments of the pull request conversation"))
 	fmt.Fprintf(&b, "\n## Question from @%s\n\n%s\n", cmd.Author, cmd.Args)
 	return b.String()
+}
+
+// writePullSections writes what every question on a pull request knows of the change: the pull
+// request, how to see its code and the linked ticket with its discussion.
+func writePullSections(b *strings.Builder, pa pullAsk) {
+	pr := pa.PR
+	fmt.Fprintf(b, "## Pull request #%d: %s\n\nBranch `%s` into `%s`.\n\n%s\n", pr.Number, pr.Title, pr.Head, pr.Base, clip(strings.TrimSpace(pr.Body), prBodyLimit))
+	if pa.CodeReady {
+		fmt.Fprintf(b, "\n## The change\n\nThe branch `%s` is checked out in the current directory. See the change with `git diff origin/%s...HEAD` and its commits with `git log origin/%s..HEAD`.\n", pr.Head, pr.Base, pr.Base)
+	} else {
+		fmt.Fprintf(b, "\n## The change\n\nThe code of the change is not available: the branch `%s` could not be fetched (it may be deleted, or come from a fork). The current directory holds the base branch `%s`, not the change: do not answer from it as if it were the change. Rely on the recorded text below, and say that you cannot see the code.\n", pr.Head, pr.Base)
+	}
+	if pa.TicketNote != "" {
+		fmt.Fprintf(b, "\n## Linked ticket\n\n%s\n", pa.TicketNote)
+	} else {
+		fmt.Fprintf(b, "\n## Linked ticket #%d: %s\n\n%s\n", pa.Ticket.Number, pa.Ticket.Title, clip(nextactions.Strip(pa.Ticket.Body), ticketBodyLimit))
+		b.WriteString(strings.Replace(discussion(pa.Discussion), "## Discussion so far", fmt.Sprintf("## Discussion of ticket #%d (the agents' reports and the answers to their questions)", pa.Ticket.Number), 1))
+	}
 }

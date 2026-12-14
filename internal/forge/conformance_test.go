@@ -13,7 +13,7 @@ func TestMemoryConformance(t *testing.T) {
 	forgetest.Run(t, func(*testing.T) forgetest.Fixture {
 		m := forge.NewMemory(forgetest.Scopes)
 		m.Permissions[m.Bot] = forge.PermissionWrite
-		return forgetest.Fixture{Forge: m, Login: m.Bot, Branch: memoryBranch(m)}
+		return forgetest.Fixture{Forge: m, Login: m.Bot, Branch: memoryBranch(m), LineComment: memoryLineComment(m)}
 	})
 }
 
@@ -21,6 +21,23 @@ func TestMemoryConformance(t *testing.T) {
 func memoryBranch(m *forge.Memory) func(*testing.T, string) {
 	return func(_ *testing.T, name string) {
 		m.SetFile(name, forgetest.BranchFile(name), forgetest.BranchFileContent)
+	}
+}
+
+// A forge whose threads take replies, like GitHub's, keeps the thread part of the contract too.
+func TestMemoryConformanceWithThreadReplies(t *testing.T) {
+	forgetest.Run(t, func(*testing.T) forgetest.Fixture {
+		m := forge.NewMemory(forgetest.Scopes)
+		m.ThreadReplies = true
+		m.Permissions[m.Bot] = forge.PermissionWrite
+		return forgetest.Fixture{Forge: m, Login: m.Bot, Branch: memoryBranch(m), LineComment: memoryLineComment(m)}
+	})
+}
+
+// memoryLineComment adds a line comment by the bot.
+func memoryLineComment(m *forge.Memory) func(*testing.T, int64, string, int, string) {
+	return func(_ *testing.T, pull int64, path string, line int, body string) {
+		m.AddLineComment(pull, forge.LineComment{Author: m.Bot, Body: body, Path: path, Line: line, DiffHunk: "@@ -0,0 +1 @@\n+" + forgetest.BranchFileContent})
 	}
 }
 

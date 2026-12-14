@@ -36,6 +36,11 @@ func TestGiteaConformance(t *testing.T) {
 			Forge: c,
 			Login: login,
 			Admin: c,
+			LineComment: func(t *testing.T, pull int64, path string, line int, body string) {
+				if _, err := c.createLineComment(ctx, pull, path, line, body); err != nil {
+					t.Fatalf("comment on a line of #%d: %v", pull, err)
+				}
+			},
 			Branch: func(t *testing.T, name string) {
 				base, err := c.DefaultBranch(ctx)
 				if err != nil {
