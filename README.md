@@ -89,6 +89,7 @@ When agents reach a ticket's budget, the next agent doesn't start and the ticket
 
 - The value is the ticket's new total in dollars (`15`, `7.50` or `$15`), not an amount to add. Make it more than what agents have spent on the ticket, which the "budget reached" comment shows.
 - Unlike `--model` and `--effort`, it lasts: it is the ticket's budget from then on, until another `--budget` changes it. Other tickets keep theirs.
+- A command can give a ticket at most $50. Above that the bot replies and does nothing. A repository can set its own ceiling with `limits.max_ticket_budget_usd` in `.ai-harness/project.yaml` (0 means no ceiling).
 - The engine only accepts a new budget that a person allowed to command agents asked for. A record that doesn't match a real command, in an agent's report for example, is ignored.
 - `/ai ask` doesn't take `--budget`, since answers never stop at the budget.
 
