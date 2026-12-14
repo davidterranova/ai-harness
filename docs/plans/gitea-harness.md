@@ -405,6 +405,17 @@ Scope, decisions, contract and iterations: [forges.md](forges.md). In short:
 
 **Done when:** every acceptance criterion of [forges.md](forges.md) is ticked with its evidence, or waived by David.
 
+### Inc 10: Adopting the harness without the registry
+
+**Value:** a team adopts the harness on its own repositories without anything changing in ai-harness: onboarding and upgrading touch the target repository only.
+
+Scope, decisions, contract and iterations: [no-registry.md](no-registry.md). In short:
+- `projects/` goes, and no command writes to ai-harness for a target: onboarding is one pull request, in the target.
+- `harness upgrade --all` goes; `harness digest` and `harness workflows` cover the repository they run in.
+- D10's guard moves to upgrade time: `harness upgrade` refuses a release whose catalog lacks a version an open ticket in the repository is pinned to.
+
+**Done when:** every acceptance criterion of [no-registry.md](no-registry.md) is ticked with its evidence, or waived by David.
+
 ## Guardrails from day one
 
 - Only the repository owner and the users in the `HARNESS_ALLOWED_USERS` Actions variable can command agents. Payloads have no `author_association` (spike F3), and a bot that isn't an admin cannot look up other users' permissions (spike F10). Only repo admins can change the variable.
@@ -449,5 +460,6 @@ Scope, decisions, contract and iterations: [forges.md](forges.md). In short:
 | 7 | Second workflow and a version bump | 4 | `feat/gitea-harness-inc7-bug-workflow`, `fix/reproduce-test-command` | done | #30, #35 |
 | 8 | Ticket refinement ([plan](refinement.md)) | 7 | `docs/refinement-plan`, then one branch per iteration | in progress | #63 |
 | 9 | Repositories on other git platforms ([plan](forges.md)) | 4 | `docs/forges-plan`, then one branch per iteration | in progress | |
+| 10 | Adopting the harness without the registry ([plan](no-registry.md)) | 5, 6 | `feat/no-registry`, then one branch per iteration | planned | |
 
 Inc 5, 6 and 7 can run in parallel once Inc 4 is merged.
