@@ -4,7 +4,11 @@ What each release of ai-harness requires of an onboarded repository, newest firs
 
 A change that needs action in onboarded repositories adds an entry here, under the unreleased heading; the heading is renamed when the release is tagged.
 
-## Unreleased (next after v0.10.0)
+## Unreleased (next after v0.11.0)
+
+- No entry yet.
+
+## v0.11.0
 
 - **Effort per agent, and model and effort per run.** Agents can set `effort` in their definition (the refiner and the architect run at `high`), and the commands that start an agent take `--model` and `--effort` for one run ([usage](usage.md#comment-commands)). No change needed.
 - **Agents get whole comments.** A comment reached an agent cut at 2000 bytes, so a refiner's long batch of questions lost its last ones. Comments now reach agents whole up to 12000 bytes, and the refined ticket and the design up to 32000. No change needed.
