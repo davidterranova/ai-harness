@@ -259,7 +259,7 @@ func (r *stateRun) openFixPart(ctx context.Context, pr forge.PullRequest, entry 
 	if err != nil {
 		return "", err
 	}
-	won, err := s.claimFixRound(ctx, number, entry, rv.ID)
+	won, err := s.claimFixRound(ctx, number, entry, sourceReview, rv.ID)
 	if err != nil {
 		return "", err
 	}
@@ -272,7 +272,7 @@ func (r *stateRun) openFixPart(ctx context.Context, pr forge.PullRequest, entry 
 		return "", err
 	}
 	to, _ := r.w.FixPartTarget(r.state)
-	return fixSummary(part, len(src.Findings), to), nil
+	return fixSummary(part, src, to), nil
 }
 
 // checkReport runs every project check on the checked-out branch and reports each result, so the
@@ -350,6 +350,17 @@ func (s *Service) Rework(ctx context.Context, number int64) (bool, error) {
 		if !allowed {
 			continue
 		}
+		parent, fixable, err := s.fixablePull(ctx, number, w, state, pr)
+		if err != nil {
+			return false, err
+		}
+		if fixable {
+			moved, err := s.reviewFixPart(ctx, is, w, state, parent, pr, entryID(events, state.Label), entered, rv)
+			if err != nil || moved {
+				return moved, err
+			}
+			continue
+		}
 		if err := s.setStatus(ctx, number, back.Label); err != nil {
 			return false, err
 		}
@@ -357,6 +368,37 @@ func (s *Service) Rework(ctx context.Context, number int64) (bool, error) {
 		return true, err
 	}
 	return false, nil
+}
+
+// reviewFixPart opens a fix part from a person's request-changes review of the parent pull request,
+// instead of sending the ticket back to In Progress. It reports whether the ticket moved. When a fix
+// round is already open for this stay in review, it does nothing for the round's own review, and says
+// once that the other review is not in it.
+func (s *Service) reviewFixPart(ctx context.Context, is forge.Issue, w workflow.Workflow, state workflow.State, parent string, pr forge.PullRequest, entry int64, entered time.Time, rv forge.Review) (bool, error) {
+	n := is.Number
+	comments, err := s.T.ListComments(ctx, n)
+	if err != nil {
+		return false, fmt.Errorf("list comments of #%d: %w", n, err)
+	}
+	if _, kind, id, open := fixRoundClaim(comments, s.Bot, n, entry); open {
+		if kind == sourceReview && id == rv.ID {
+			return false, nil // its round is open; `/ai retry` finishes it
+		}
+		return false, s.noteFixRoundOpen(ctx, n, entry, fixSource{Kind: sourceReview, ID: rv.ID, Author: rv.Author})
+	}
+	build := func() (fixSource, error) { return s.humanReviewSource(ctx, rv, pr, entered) }
+	part, src, won, err := s.openHumanFix(ctx, is, w, state, parent, entry, sourceReview, rv.ID, build)
+	switch {
+	case err != nil:
+		return false, err
+	case !won:
+		return false, s.noteFixRoundOpen(ctx, n, entry, fixSource{Kind: sourceReview, ID: rv.ID, Author: rv.Author})
+	case part.Number == 0:
+		return true, nil // the failure is on the ticket
+	}
+	to, _ := w.FixPartTarget(state)
+	_, err = s.T.Comment(ctx, n, fmt.Sprintf("**ai-harness**: @%s requested changes on %s. %s", rv.Author, pr.URL, fixSummary(part, src, to)))
+	return true, err
 }
 
 func entryTime(events []forge.LabelEvent, label string) (t time.Time) {
@@ -431,6 +473,9 @@ func (s *Service) fix(ctx context.Context, number int64, cmd Command) error {
 	if planner, ok := s.planningAgent(state); ok {
 		return s.planAgain(ctx, number, ticket, is, state, planner, cmd)
 	}
+	if handled, err := s.fixOnParent(ctx, number, cmd, is, w, state); handled || err != nil {
+		return err
+	}
 	back, ok := w.ReworkTarget(state)
 	if !ok {
 		return s.reply(ctx, number, cmd, fmt.Sprintf("Ticket #%d is in **%s**, which workflow `%s` does not send back to an agent. `/ai fix` works on tickets in review.", ticket, state.Column, w.Ref()))
@@ -452,6 +497,48 @@ func (s *Service) fix(ctx context.Context, number int64, cmd Command) error {
 		where = fmt.Sprintf("ticket #%d", ticket)
 	}
 	return s.replyNext(ctx, number, cmd, fmt.Sprintf("Sent %s back to **%s**: the implementer picks it up with your instructions and the review so far.%s", where, back.Column, ignored), ticket, false)
+}
+
+// fixOnParent handles "/ai fix <what>" on a ticket that owns its parent pull request, when the
+// workflow opens a fix part from review: the instruction becomes the part's acceptance criterion. It
+// reports whether it answered.
+func (s *Service) fixOnParent(ctx context.Context, number int64, cmd Command, is forge.Issue, w workflow.Workflow, state workflow.State) (bool, error) {
+	ticket := is.Number
+	pr, err := s.pullForIssue(ctx, ticket)
+	if errors.Is(err, forge.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	parent, fixable, err := s.fixablePull(ctx, ticket, w, state, pr)
+	if err != nil || !fixable {
+		return false, err
+	}
+	if strings.TrimSpace(cmd.Args) == "" {
+		return true, s.reply(ctx, number, cmd, "Say what to change after the command, for example `/ai fix closed cards are exported too`.")
+	}
+	events, err := s.T.LabelEvents(ctx, ticket)
+	if err != nil {
+		return true, fmt.Errorf("label events of #%d: %w", ticket, err)
+	}
+	entry := entryID(events, state.Label)
+	build := func() (fixSource, error) { return commentSource(cmd.CommentID, cmd.Author, cmd.Args, pr), nil }
+	part, src, won, err := s.openHumanFix(ctx, is, w, state, parent, entry, sourceComment, cmd.CommentID, build)
+	switch {
+	case err != nil:
+		return true, err
+	case !won:
+		text, err := s.openRoundText(ctx, ticket, entry)
+		if err != nil {
+			return true, err
+		}
+		return true, s.reply(ctx, number, cmd, text)
+	case part.Number == 0:
+		return true, s.reply(ctx, number, cmd, fmt.Sprintf("The fix round stopped; the reason is in a comment on #%d. Comment `/ai retry` there once it is fixed.", ticket))
+	}
+	to, _ := w.FixPartTarget(state)
+	return true, s.replyNext(ctx, number, cmd, fixSummary(part, src, to)+ignoredOverride(cmd), ticket, false)
 }
 
 // planAgain handles "/ai fix" on a ticket in refinement or architecture: the state's agent (the

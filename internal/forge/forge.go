@@ -80,6 +80,8 @@ type LineComment struct {
 	Outdated bool
 	// URL links the comment on the platform; it may be empty.
 	URL string
+	// CreatedAt is when the comment was made.
+	CreatedAt time.Time
 }
 
 // Permission levels a user can have on a repository, weakest first.

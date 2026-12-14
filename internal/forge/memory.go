@@ -595,6 +595,9 @@ func (m *Memory) addLine(number int64, c LineComment) LineComment {
 	if c.ThreadID == 0 {
 		c.ThreadID = c.ID
 	}
+	if c.CreatedAt.IsZero() {
+		c.CreatedAt = m.now()
+	}
 	m.Lines[number] = append(m.Lines[number], c)
 	return c
 }

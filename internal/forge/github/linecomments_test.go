@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"slices"
 	"testing"
+	"time"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 )
@@ -14,7 +15,7 @@ import (
 func TestListLineComments(t *testing.T) {
 	c, _ := newFake(t, map[string]func(http.ResponseWriter, string){
 		"GET /pulls/3/comments": ok(`[
-			{"id":10,"user":{"login":"dev"},"body":"/ai ask why?","path":"a.go","line":12,"diff_hunk":"@@ -1 +1 @@","html_url":"https://github.com/o/r/pull/3#discussion_r10"},
+			{"id":10,"user":{"login":"dev"},"body":"/ai ask why?","path":"a.go","line":12,"diff_hunk":"@@ -1 +1 @@","html_url":"https://github.com/o/r/pull/3#discussion_r10","created_at":"2026-12-01T10:00:00Z"},
 			{"id":11,"user":{"login":"ai-bot"},"body":"because","path":"a.go","line":12,"in_reply_to_id":10},
 			{"id":12,"user":{"login":"dev"},"body":"range","path":"b.go","line":9,"start_line":5},
 			{"id":13,"user":{"login":"dev"},"body":"outdated","path":"c.go","line":null,"original_line":4,"original_start_line":4},
@@ -25,7 +26,7 @@ func TestListLineComments(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []forge.LineComment{
-		{ID: 10, Author: "dev", Body: "/ai ask why?", Path: "a.go", Line: 12, DiffHunk: "@@ -1 +1 @@", ThreadID: 10, URL: "https://github.com/o/r/pull/3#discussion_r10"},
+		{ID: 10, Author: "dev", Body: "/ai ask why?", Path: "a.go", Line: 12, DiffHunk: "@@ -1 +1 @@", ThreadID: 10, URL: "https://github.com/o/r/pull/3#discussion_r10", CreatedAt: time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)},
 		{ID: 11, Author: "ai-bot", Body: "because", Path: "a.go", Line: 12, ThreadID: 10},
 		{ID: 12, Author: "dev", Body: "range", Path: "b.go", Line: 9, StartLine: 5, ThreadID: 12},
 		{ID: 13, Author: "dev", Body: "outdated", Path: "c.go", Line: 4, ThreadID: 13, Outdated: true},

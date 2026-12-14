@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/url"
+	"time"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 )
@@ -13,25 +14,26 @@ var _ forge.LineComments = (*Client)(nil)
 // apiLineComment is a pull request review comment. Its id is in a sequence of its own, apart from
 // the ids of the conversation's comments.
 type apiLineComment struct {
-	ID            int64   `json:"id"`
-	User          apiUser `json:"user"`
-	Body          string  `json:"body"`
-	Path          string  `json:"path"`
-	Line          *int    `json:"line"`
-	OriginalLine  int     `json:"original_line"`
-	StartLine     *int    `json:"start_line"`
-	OriginalStart *int    `json:"original_start_line"`
-	DiffHunk      string  `json:"diff_hunk"`
-	InReplyTo     int64   `json:"in_reply_to_id"`
-	SubjectType   string  `json:"subject_type"`
-	HTMLURL       string  `json:"html_url"`
+	ID            int64     `json:"id"`
+	User          apiUser   `json:"user"`
+	Body          string    `json:"body"`
+	Path          string    `json:"path"`
+	Line          *int      `json:"line"`
+	OriginalLine  int       `json:"original_line"`
+	StartLine     *int      `json:"start_line"`
+	OriginalStart *int      `json:"original_start_line"`
+	DiffHunk      string    `json:"diff_hunk"`
+	InReplyTo     int64     `json:"in_reply_to_id"`
+	SubjectType   string    `json:"subject_type"`
+	HTMLURL       string    `json:"html_url"`
+	CreatedAt     time.Time `json:"created_at"`
 }
 
 // toDomain reads the line as it is now, and as it was when the comment was made when the diff has
 // moved on: GitHub reports a null line then, and the comment is outdated.
 func (l apiLineComment) toDomain() forge.LineComment {
 	out := forge.LineComment{
-		ID: l.ID, Author: l.User.Login, Body: l.Body, Path: l.Path, DiffHunk: l.DiffHunk, URL: l.HTMLURL, ThreadID: l.ID,
+		ID: l.ID, Author: l.User.Login, Body: l.Body, Path: l.Path, DiffHunk: l.DiffHunk, URL: l.HTMLURL, ThreadID: l.ID, CreatedAt: l.CreatedAt,
 	}
 	if l.InReplyTo != 0 {
 		out.ThreadID = l.InReplyTo
