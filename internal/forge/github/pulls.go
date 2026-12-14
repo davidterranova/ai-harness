@@ -23,6 +23,8 @@ func (c *Client) DefaultBranch(ctx context.Context) (string, error) {
 
 type apiPull struct {
 	Number   int64      `json:"number"`
+	NodeID   string     `json:"node_id"`
+	Draft    bool       `json:"draft"`
 	Title    string     `json:"title"`
 	Body     string     `json:"body"`
 	HTMLURL  string     `json:"html_url"`
@@ -41,6 +43,7 @@ func (p apiPull) toDomain() forge.PullRequest {
 	return forge.PullRequest{
 		Number: p.Number, Title: p.Title, Body: p.Body, URL: p.HTMLURL, Open: p.State == "open",
 		Head: p.Head.Ref, Base: p.Base.Ref, Author: p.User.Login, Merged: p.MergedAt != nil,
+		Draft: p.Draft,
 	}
 }
 
@@ -92,11 +95,44 @@ func (c *Client) ListMergedPullRequests(ctx context.Context) ([]forge.PullReques
 
 func (c *Client) CreatePullRequest(ctx context.Context, pr forge.PullRequest) (forge.PullRequest, error) {
 	var created apiPull
-	in := map[string]string{"title": pr.Title, "head": pr.Head, "base": pr.Base, "body": pr.Body}
+	in := map[string]any{"title": pr.Title, "head": pr.Head, "base": pr.Base, "body": pr.Body}
+	if pr.Draft {
+		in["draft"] = true
+	}
 	if err := c.do(ctx, http.MethodPost, c.repoPath("/pulls"), in, &created); err != nil {
 		return forge.PullRequest{}, err
 	}
 	return created.toDomain(), nil
+}
+
+const markReadyMutation = `mutation($id: ID!) { markPullRequestReadyForReview(input: {pullRequestId: $id}) { pullRequest { isDraft } } }`
+
+// MarkPullRequestReady turns a draft pull request into one ready for review. The REST API cannot do
+// it, so it goes through GraphQL.
+func (c *Client) MarkPullRequestReady(ctx context.Context, number int64) error {
+	var cur apiPull
+	if err := c.do(ctx, http.MethodGet, c.repoPath("/pulls/%d", number), nil, &cur); err != nil {
+		return fmt.Errorf("read pull request #%d: %w", number, err)
+	}
+	if cur.State != "open" {
+		return fmt.Errorf("pull request #%d is not open", number)
+	}
+	if !cur.Draft {
+		return nil
+	}
+	in := map[string]any{"query": markReadyMutation, "variables": map[string]string{"id": cur.NodeID}}
+	var out struct {
+		Errors []struct {
+			Message string `json:"message"`
+		} `json:"errors"`
+	}
+	if err := c.do(ctx, http.MethodPost, c.graphqlURL(), in, &out); err != nil {
+		return fmt.Errorf("mark pull request #%d ready: %w", number, err)
+	}
+	if len(out.Errors) > 0 {
+		return fmt.Errorf("mark pull request #%d ready: graphql: %s", number, out.Errors[0].Message)
+	}
+	return nil
 }
 
 type apiReview struct {

@@ -493,9 +493,27 @@ type apiPull struct {
 	} `json:"user"`
 }
 
+// Gitea has no draft flag in its API: a pull request is a draft when its title starts with one of
+// the work-in-progress prefixes (its default ones). The adapter writes wipPrefix and hides the
+// prefix from the domain.
+const wipPrefix = "WIP: "
+
+var wipPrefixes = []string{"WIP:", "[WIP]"}
+
+// splitWIP returns the title without its work-in-progress prefix, and whether it had one.
+func splitWIP(title string) (string, bool) {
+	for _, p := range wipPrefixes {
+		if len(title) >= len(p) && strings.EqualFold(title[:len(p)], p) {
+			return strings.TrimSpace(title[len(p):]), true
+		}
+	}
+	return title, false
+}
+
 func (p apiPull) toDomain() forge.PullRequest {
-	return forge.PullRequest{Number: p.Number, Title: p.Title, Body: p.Body, URL: p.HTMLURL, Open: p.State == "open",
-		Head: p.Head.Ref, Base: p.Base.Ref, Author: p.User.Login, Merged: p.Merged}
+	title, draft := splitWIP(p.Title)
+	return forge.PullRequest{Number: p.Number, Title: title, Body: p.Body, URL: p.HTMLURL, Open: p.State == "open",
+		Head: p.Head.Ref, Base: p.Base.Ref, Author: p.User.Login, Merged: p.Merged, Draft: draft}
 }
 
 // ListMergedPullRequests reads the closed pull requests and keeps those that were merged.
@@ -569,11 +587,34 @@ func (c *Client) CreateReview(ctx context.Context, number int64, state, body str
 
 func (c *Client) CreatePullRequest(ctx context.Context, pr forge.PullRequest) (forge.PullRequest, error) {
 	var created apiPull
-	body := map[string]string{"head": pr.Head, "base": pr.Base, "title": pr.Title, "body": pr.Body}
+	title := pr.Title
+	if pr.Draft {
+		title = wipPrefix + title
+	}
+	body := map[string]string{"head": pr.Head, "base": pr.Base, "title": title, "body": pr.Body}
 	if err := c.do(ctx, http.MethodPost, c.repoPath("/pulls"), body, &created); err != nil {
 		return forge.PullRequest{}, err
 	}
 	return created.toDomain(), nil
+}
+
+// MarkPullRequestReady removes the work-in-progress prefix from the title of a draft pull request.
+func (c *Client) MarkPullRequestReady(ctx context.Context, number int64) error {
+	var cur apiPull
+	if err := c.do(ctx, http.MethodGet, c.repoPath("/pulls/%d", number), nil, &cur); err != nil {
+		return fmt.Errorf("read pull request #%d: %w", number, err)
+	}
+	if cur.State != "open" {
+		return fmt.Errorf("pull request #%d is not open", number)
+	}
+	title, draft := splitWIP(cur.Title)
+	if !draft {
+		return nil
+	}
+	if err := c.do(ctx, http.MethodPatch, c.repoPath("/pulls/%d", number), map[string]string{"title": title}, nil); err != nil {
+		return fmt.Errorf("mark pull request #%d ready: %w", number, err)
+	}
+	return nil
 }
 
 // --- labels ---------------------------------------------------------------------------------

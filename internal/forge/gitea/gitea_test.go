@@ -37,6 +37,95 @@ func TestLocalNetworkHint(t *testing.T) {
 	}
 }
 
+func TestDraftPullRequestsAreWIPTitles(t *testing.T) {
+	tests := []struct {
+		name, title, wantTitle string
+		draft                  bool
+	}{
+		{"plain", "feat: x", "feat: x", false},
+		{"WIP colon", "WIP: feat: x", "feat: x", true},
+		{"lower case", "wip: feat: x", "feat: x", true},
+		{"brackets", "[WIP] feat: x", "feat: x", true},
+		{"WIP inside", "feat: WIP x", "feat: WIP x", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			title, draft := splitWIP(tt.title)
+			if title != tt.wantTitle || draft != tt.draft {
+				t.Errorf("splitWIP(%q) = %q, %v; want %q, %v", tt.title, title, draft, tt.wantTitle, tt.draft)
+			}
+		})
+	}
+}
+
+func TestMarkPullRequestReady(t *testing.T) {
+	tests := []struct {
+		name, pull string
+		wantPatch  string
+		wantErr    string
+	}{
+		{name: "a draft loses its prefix", pull: `{"number":3,"state":"open","title":"WIP: feat: x"}`, wantPatch: `{"title":"feat: x"}`},
+		{name: "a ready one is left alone", pull: `{"number":3,"state":"open","title":"feat: x"}`},
+		{name: "a closed one is an error", pull: `{"number":3,"state":"closed","title":"WIP: x"}`, wantErr: "not open"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var patch string
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/api/v1/repos/o/r/pulls/3" {
+					http.NotFound(w, r)
+					return
+				}
+				if r.Method == http.MethodPatch {
+					raw, _ := io.ReadAll(r.Body)
+					patch = strings.TrimSpace(string(raw))
+				}
+				_, _ = fmt.Fprint(w, tt.pull)
+			}))
+			defer srv.Close()
+			c, err := New(forge.Config{URL: srv.URL, Token: "secret", Repo: "o/r"})
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			err = c.MarkPullRequestReady(context.Background(), 3)
+
+			if tt.wantErr == "" && err != nil || tt.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tt.wantErr)) {
+				t.Fatalf("err = %v, want %q", err, tt.wantErr)
+			}
+			if patch != tt.wantPatch {
+				t.Errorf("patch = %q, want %q", patch, tt.wantPatch)
+			}
+			if err := c.MarkPullRequestReady(context.Background(), 99); !errors.Is(err, forge.ErrNotFound) {
+				t.Errorf("unknown number: err = %v, want ErrNotFound", err)
+			}
+		})
+	}
+}
+
+func TestCreateDraftPullRequestPrefixesTheTitle(t *testing.T) {
+	var got string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		got = string(raw)
+		_, _ = fmt.Fprint(w, `{"number":3,"state":"open","title":"WIP: feat: x"}`)
+	}))
+	defer srv.Close()
+	c, err := New(forge.Config{URL: srv.URL, Token: "secret", Repo: "o/r"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	pr, err := c.CreatePullRequest(context.Background(), forge.PullRequest{Head: "h", Base: "b", Title: "feat: x", Draft: true})
+
+	if err != nil || !pr.Draft || pr.Title != "feat: x" {
+		t.Fatalf("pr %+v, err %v", pr, err)
+	}
+	if !strings.Contains(got, `"title":"WIP: feat: x"`) {
+		t.Errorf("request = %s, want the WIP prefix", got)
+	}
+}
+
 func TestListMergedPullRequestsKeepsOnlyMergedOnes(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/api/v1/repos/o/r/pulls" || r.URL.Query().Get("state") != "closed" {

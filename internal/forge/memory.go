@@ -219,6 +219,12 @@ func (m *Memory) CloseIssue(_ context.Context, number int64) error {
 	}
 	is.Open = false
 	is.updated = time.Now()
+	// Closing the issue of a pull request closes the pull request, as on Gitea and GitHub.
+	for i := range m.Pulls {
+		if m.Pulls[i].Number == number && !m.Pulls[i].Merged {
+			m.Pulls[i].Open = false
+		}
+	}
 	return nil
 }
 
@@ -372,6 +378,22 @@ func (m *Memory) CreatePullRequest(_ context.Context, pr PullRequest) (PullReque
 	// A pull request is also an issue with the same number, as in Gitea.
 	m.issues[pr.Number] = &memIssue{Issue: Issue{Number: pr.Number, Title: pr.Title, Body: pr.Body, Open: true, IsPull: true}, updated: time.Now()}
 	return pr, nil
+}
+
+func (m *Memory) MarkPullRequestReady(_ context.Context, number int64) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for i := range m.Pulls {
+		if m.Pulls[i].Number != number {
+			continue
+		}
+		if !m.Pulls[i].Open {
+			return fmt.Errorf("pull request #%d is not open", number)
+		}
+		m.Pulls[i].Draft = false
+		return nil
+	}
+	return fmt.Errorf("pull request #%d: %w", number, ErrNotFound)
 }
 
 func (m *Memory) ListPullRequests(context.Context) ([]PullRequest, error) {

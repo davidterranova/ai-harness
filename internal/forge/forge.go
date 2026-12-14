@@ -111,6 +111,9 @@ type PullRequest struct {
 	Author string // login of whoever opened it
 	// Merged is set on a pull request that was merged; such a pull request is not Open.
 	Merged bool
+	// Draft is set on a pull request that is not ready for review. Set on the one passed to
+	// CreatePullRequest, it opens the pull request as a draft; MarkPullRequestReady clears it.
+	Draft bool
 }
 
 // Label is a repository label, known by its name. Exclusive tells whether the adapter keeps it the
@@ -239,7 +242,12 @@ type PullRequests interface {
 	// ListMergedPullRequests returns the pull requests that were merged, never an open or a
 	// closed-unmerged one.
 	ListMergedPullRequests(ctx context.Context) ([]PullRequest, error)
+	// CreatePullRequest opens a pull request, as a draft when pr.Draft is set.
 	CreatePullRequest(ctx context.Context, pr PullRequest) (PullRequest, error)
+	// MarkPullRequestReady turns a draft pull request into one ready for review. A pull request that
+	// is already ready is left as it is; one that is not open is an error, and one that does not
+	// exist is ErrNotFound.
+	MarkPullRequestReady(ctx context.Context, number int64) error
 	// ListReviews returns the submitted reviews of a pull request, oldest first.
 	ListReviews(ctx context.Context, number int64) ([]Review, error)
 	// CreateReview submits a review: ReviewComment or ReviewRequestChanges. Gitea refuses
