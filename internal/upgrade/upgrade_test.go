@@ -219,9 +219,6 @@ func TestUpgradeOpensOnePullRequest(t *testing.T) {
 	if len(f.deleted) != 1 || f.deleted[0] != "harness/upgrade-v0.10.0" || statusOf(rep, "branch harness/upgrade-v0.10.0") != "ok" {
 		t.Errorf("only the upgrade branch may be deleted: %v", f.deleted)
 	}
-	if rep.Image != onboard.Image+":v0.10.0-go" || rep.Enabled["feature"] != 3 {
-		t.Errorf("registry data: %s %v", rep.Image, rep.Enabled)
-	}
 }
 
 func TestToolchain(t *testing.T) {
@@ -259,17 +256,13 @@ func TestLatestWorkflows(t *testing.T) {
 	f := onboarded(t, "v0.9.0", "go")
 	o := opts("v0.10.0")
 	o.LatestWorkflows = true
-	rep, err := Run(context.Background(), f, catalog(t), o)
-	if err != nil {
+	if _, err := Run(context.Background(), f, catalog(t), o); err != nil {
 		t.Fatal(err)
 	}
 	files := f.commits["harness/upgrade-v0.10.0"]
 	want := strings.Replace(customProject, "feature: 3", "feature: 4", 1)
 	if files[ProjectFile] != want {
 		t.Errorf("project.yaml:\n%s\nwant only the version changed:\n%s", files[ProjectFile], want)
-	}
-	if rep.Enabled["feature"] != 4 || rep.Enabled["bug"] != 1 {
-		t.Errorf("enabled = %v", rep.Enabled)
 	}
 	wantTemplate, _ := onboard.Render(f, catalog(t), project.Config{DefaultWorkflow: "feature", Enabled: map[string]int{"feature": 4, "bug": 1}},
 		onboard.Options{Bot: "ai-bot", ImageTag: "v0.10.0", Toolchain: "go"}, "main")

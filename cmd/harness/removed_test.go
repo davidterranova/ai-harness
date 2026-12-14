@@ -19,6 +19,7 @@ func TestRemovedRegistryFlag(t *testing.T) {
 		{"digest", runDigest, []string{"--registry", "projects", "--dry-run"}},
 		{"digest, flag last", runDigest, []string{"--dry-run", "--registry=/tmp/repo/projects"}},
 		{"workflows", runWorkflows, []string{"--registry", "projects"}},
+		{"onboard", runOnboard, []string{"--registry", "projects", "homelab/cqrs"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

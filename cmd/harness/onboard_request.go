@@ -120,11 +120,6 @@ func runOnboardRequest(ctx context.Context, args []string, stdout, stderr io.Wri
 	}
 	svc := &onboardreq.Service{
 		T: client, Bot: bot, Catalog: cat,
-		Publisher: onboardreq.GitPublisher{
-			URL:         strings.TrimSuffix(cfg.URL, "/") + "/" + cfg.Repo + ".git",
-			Credentials: client.GitCredentials,
-			AuthorName:  bot, AuthorEmail: client.CommitEmail(bot),
-		},
 		Targets:      operatorTargets{giteaURL: cfg.URL, getenv: getenv, open: openAdmin},
 		BotFor:       defaultBot,
 		AllowedUsers: splitList(getenv("HARNESS_ALLOWED_USERS")),
