@@ -9,6 +9,9 @@ models:
   strong: claude-opus-5-5
 defaults:
   model: default
+  # The CLI's effort level (low, medium, high, xhigh, max); an agent can set its own. Left out, the
+  # CLI's default applies. A human can raise or lower it for one run: `/ai fix --effort max ...`.
+  # effort: medium
   max_turns: 40
   timeout: 30m   # stays under the runners' 1h job limit
   # Agents stop on a ticket once their estimated cost there (the sum of the run footers) reaches

@@ -273,6 +273,7 @@ A version can be removed once no open ticket is pinned to it: `harness workflows
 | Limit | Default | Where |
 |---|---|---|
 | Turns per run | 40 (implementer 80, assistant 25) | `max_turns` in `harness/claude.yaml` and each agent |
+| Effort per run | the CLI's default (refiner and architect `high`) | `effort` in `harness/claude.yaml` (`defaults`) and each agent: `low`, `medium`, `high`, `xhigh` or `max`; a command can change it for one run ([Comment commands](#comment-commands)) |
 | Time per run | 30m (implementer 40m, reviewer 20m, assistant 10m) | `timeout` in the same files; the job itself stops at 55 minutes |
 | Cost per ticket | $5, estimated, failed runs included | `defaults.ticket_budget_usd` in `harness/claude.yaml`; `limits.ticket_budget_usd` in a repository's `project.yaml` |
 | Review rounds | 3 | `MaxReviewRounds` in the engine |

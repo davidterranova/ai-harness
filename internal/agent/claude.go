@@ -52,6 +52,9 @@ func Args(req Request) []string {
 		args = append(args, "--disallowedTools")
 		args = append(args, req.Agent.Deny...)
 	}
+	if req.Agent.Effort != "" {
+		args = append(args, "--effort", req.Agent.Effort)
+	}
 	return args
 }
 

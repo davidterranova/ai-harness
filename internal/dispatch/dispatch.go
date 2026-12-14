@@ -360,9 +360,14 @@ func AskTask(repo string, is forge.Issue, comments []forge.Comment, cmd Command)
 	return b.String()
 }
 
+// footer closes a run's comment with what the run used and cost. ParseRun and spentOn read it.
 func footer(a agent.Agent, r agent.Result, runURL string) string {
+	model := a.Model
+	if a.Effort != "" {
+		model += " · effort " + a.Effort
+	}
 	return fmt.Sprintf("<sub>%s · %s · %d turns · %s · %d in / %d out tokens · ~$%.2f · %s · [run](%s)</sub>",
-		a.Name, a.Model, r.Turns, r.Duration.Round(1e9), r.InputTokens, r.OutputTokens, r.CostUSD, version.Version, runURL)
+		a.Name, model, r.Turns, r.Duration.Round(1e9), r.InputTokens, r.OutputTokens, r.CostUSD, version.Version, runURL)
 }
 
 func firstLine(s string) string {
