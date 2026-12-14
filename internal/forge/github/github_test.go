@@ -378,6 +378,74 @@ func TestPartsAreSubIssues(t *testing.T) {
 	}
 }
 
+func TestMarkPullRequestReady(t *testing.T) {
+	tests := []struct {
+		name       string
+		pull       string
+		graphql    func(http.ResponseWriter, string)
+		wantWrites int
+		wantErr    string
+	}{
+		{name: "a draft goes through GraphQL", pull: `{"number":3,"state":"open","draft":true,"node_id":"PR_x"}`, graphql: ok(`{"data":{}}`), wantWrites: 1},
+		{name: "a ready one is left alone", pull: `{"number":3,"state":"open","draft":false,"node_id":"PR_x"}`},
+		{name: "a closed one is an error", pull: `{"number":3,"state":"closed","draft":true,"node_id":"PR_x"}`, wantErr: "not open"},
+		{name: "a GraphQL error is reported", pull: `{"number":3,"state":"open","draft":true,"node_id":"PR_x"}`, graphql: ok(`{"errors":[{"message":"nope"}]}`), wantWrites: 1, wantErr: "nope"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			routes := map[string]func(http.ResponseWriter, string){"GET /pulls/3": ok(tt.pull)}
+			if tt.graphql != nil {
+				routes["POST /graphql"] = tt.graphql
+			}
+			c, f := newFake(t, routes)
+
+			err := c.MarkPullRequestReady(context.Background(), 3)
+
+			if tt.wantErr == "" && err != nil || tt.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tt.wantErr)) {
+				t.Fatalf("err = %v, want %q", err, tt.wantErr)
+			}
+			writes := f.writes()
+			if len(writes) != tt.wantWrites {
+				t.Fatalf("writes = %q, want %d", writes, tt.wantWrites)
+			}
+			if tt.wantWrites > 0 && !strings.Contains(writes[0], `"id":"PR_x"`) {
+				t.Errorf("write = %q, want the pull request's node id", writes[0])
+			}
+		})
+	}
+}
+
+func TestMarkPullRequestReadyOfAnUnknownNumberIsNotFound(t *testing.T) {
+	c, _ := newFake(t, nil)
+	if err := c.MarkPullRequestReady(context.Background(), 99); !errors.Is(err, forge.ErrNotFound) {
+		t.Errorf("err = %v, want ErrNotFound", err)
+	}
+}
+
+func TestCreatePullRequestAsDraft(t *testing.T) {
+	for _, draft := range []bool{true, false} {
+		c, f := newFake(t, map[string]func(http.ResponseWriter, string){"POST /pulls": ok(fmt.Sprintf(`{"number":3,"draft":%v}`, draft))})
+		pr, err := c.CreatePullRequest(context.Background(), forge.PullRequest{Head: "h", Base: "b", Title: "t", Draft: draft})
+		if err != nil || pr.Draft != draft {
+			t.Fatalf("draft %v: pr %+v, err %v", draft, pr, err)
+		}
+		if got := strings.Contains(f.writes()[0], `"draft":true`); got != draft {
+			t.Errorf("draft %v: request %q", draft, f.writes()[0])
+		}
+	}
+}
+
+func TestGraphQLURL(t *testing.T) {
+	for api, want := range map[string]string{
+		"https://api.github.com":         "https://api.github.com/graphql",
+		"https://ghe.example.com/api/v3": "https://ghe.example.com/api/graphql",
+	} {
+		if got := (&Client{api: api}).graphqlURL(); got != want {
+			t.Errorf("graphqlURL(%s) = %s, want %s", api, got, want)
+		}
+	}
+}
+
 func TestReviewStates(t *testing.T) {
 	c, f := newFake(t, map[string]func(http.ResponseWriter, string){
 		"GET /pulls/3/reviews": ok(`[{"id":1,"state":"COMMENTED","user":{"login":"a"}},{"id":2,"state":"CHANGES_REQUESTED","user":{"login":"b"}},` +

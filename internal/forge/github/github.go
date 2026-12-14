@@ -130,7 +130,11 @@ func (c *Client) call(ctx context.Context, auth, method, path string, body, out 
 		}
 		rd = bytes.NewReader(raw)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, c.api+path, rd)
+	target := c.api + path
+	if strings.HasPrefix(path, "http://") || strings.HasPrefix(path, "https://") {
+		target = path // an absolute URL, such as GraphQL's
+	}
+	req, err := http.NewRequestWithContext(ctx, method, target, rd)
 	if err != nil {
 		return err
 	}
@@ -184,6 +188,15 @@ func pages[T any](ctx context.Context, c *Client, path string, q url.Values) ([]
 			return all, nil
 		}
 	}
+}
+
+// graphqlURL is the GraphQL endpoint: next to the REST one on github.com, and at /api/graphql, beside
+// /api/v3, on an Enterprise Server.
+func (c *Client) graphqlURL() string {
+	if base, ok := strings.CutSuffix(c.api, "/v3"); ok {
+		return base + "/graphql"
+	}
+	return c.api + "/graphql"
 }
 
 func (c *Client) repoPath(format string, args ...any) string {
