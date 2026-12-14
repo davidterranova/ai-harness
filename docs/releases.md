@@ -6,7 +6,7 @@ A change that needs action in onboarded repositories adds an entry here, under t
 
 ## Unreleased (next after v0.11.0)
 
-- No entry yet.
+- **Parts close when their pull request merges into a branch other than the default one.** The platform closes a ticket only when a pull request that says `Closes #n` merges into the default branch, so the engine closes a part itself (it moves to Done and its parent is checked). The workflow `harness onboard` and `harness upgrade` write has a new `pull_request: closed` trigger that runs `harness sync-pull`. A repository without it needs to run `harness upgrade` and apply the new `harness.yaml`; until then the reconcile (every 15 minutes) closes the part.
 
 ## v0.11.0
 

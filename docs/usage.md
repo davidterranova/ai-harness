@@ -292,6 +292,7 @@ The engine is the `harness` binary (`go run ./cmd/harness …` in this repositor
 | `harness validate [--base origin/main]` | Checks `harness/` (workflows, agents, prompts and the states' prompt overrides, `claude.yaml`) and `.ai-harness/project.yaml`. With `--base`, also fails if a published workflow version changed, and lists the removed ones. CI runs it. |
 | `harness reconcile [--closed-since 24h] [--stale-after 70m]` | Labels, boards, then every open and recently closed ticket: missing labels, pinned versions, card positions. Then fails the runs still "working" after 70 minutes. |
 | `harness sync-issue --issue <n> [--sender <login>]` | Syncs one ticket. With `--sender`, a human's move is checked against the workflow. |
+| `harness sync-pull --pull <n>` | Closes the part a merged pull request implements, when it merged into a branch other than the default one (the platform only closes a ticket on a merge into the default branch). A pull request closed without a merge, or linked to a ticket that is no part, changes nothing. The reconcile does the same for every open part. |
 | `harness sync-labels` / `harness sync-board` | Creates the labels and the boards the enabled workflows need. |
 | `harness dispatch --issue <n>` | Answers the pending `/ai` commands of an issue or PR, applies a requested rework, and runs the agent the ticket's state needs. Also needs `CLAUDE_CODE_OAUTH_TOKEN`. |
 | `harness onboard [flags] <owner>/<repo>` | Prepares a repository; see [onboarding.md](onboarding.md). Uses the operator's token. |
