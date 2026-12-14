@@ -3,6 +3,7 @@ package dispatch
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"strings"
@@ -543,6 +544,100 @@ func TestPartsDoneReportsAFailureToMarkReady(t *testing.T) {
 	}
 	if status(mem, 5) != "status/split" || countWith(mem, 5, "parts-done") != 0 {
 		t.Errorf("the ticket stays in Split with no comment: %s", status(mem, 5))
+	}
+}
+
+// fixRoundPartsDone is #5 after a first round: parts 6 and 7 were merged and reported, and the fix
+// part #8 of the next round is open, so the ticket is in Split again.
+func fixRoundPartsDone(t *testing.T) (*forge.Memory, PartsDone, forge.PullRequest) {
+	t.Helper()
+	mem, pd, pr := v7PartsDone(t)
+	mergePull(mem, 901, 6)
+	mergePull(mem, 902, 7)
+	mem.SetOpen(6, false)
+	mem.SetOpen(7, false)
+	if _, err := mem.Comment(context.Background(), 5, "first round\n\n"+fmt.Sprintf(partsDoneMarker, 5)); err != nil {
+		t.Fatal(err)
+	}
+	addPart(t, mem, 8, 5, true)
+	if err := mem.EditIssueBody(context.Background(), 8, "Split from #5.\n\n"+fmt.Sprintf(fixPartFmt, 5, 3)); err != nil {
+		t.Fatal(err)
+	}
+	return mem, pd, pr
+}
+
+func TestTheLastFixPartMovesTheParentBackToReviewWithItsOwnComment(t *testing.T) {
+	mem, pd, pr := fixRoundPartsDone(t)
+	mergePull(mem, 903, 8)
+
+	if err := closePart(t, mem, pd, 8); err != nil {
+		t.Fatal(err)
+	}
+
+	if status(mem, 5) != "status/in-review" {
+		t.Errorf("status = %s, want In Review", status(mem, 5))
+	}
+	if n := countWith(mem, 5, "parts-done #5 fix=8 -->"); n != 1 {
+		t.Fatalf("%d comments of the round in %q", n, mem.Comments[5])
+	}
+	if n := countWith(mem, 5, fmt.Sprintf(partsDoneMarker, 5)); n != 1 {
+		t.Errorf("the first round's comment changed: %d", n)
+	}
+	last := mem.Comments[5][len(mem.Comments[5])-1]
+	if !strings.Contains(last, "#8 part 8: merged #903") || strings.Contains(last, "#6 ") {
+		t.Errorf("the comment lists more or less than the round's part:\n%s", last)
+	}
+	if got := prOf(t, mem, pr.Number); got.Draft || !got.Open {
+		t.Errorf("pull request = %+v", got)
+	}
+	// Checking again posts nothing new.
+	if err := pd.CheckOpen(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if n := countWith(mem, 5, "parts-done"); n != 2 {
+		t.Errorf("%d parts-done comments, want 2", n)
+	}
+}
+
+func TestAFixPartClosedUnmergedMovesTheParentToReviewAndKeepsItsPullRequest(t *testing.T) {
+	mem, pd, pr := fixRoundPartsDone(t)
+
+	if err := closePart(t, mem, pd, 8); err != nil {
+		t.Fatal(err)
+	}
+
+	if status(mem, 5) != "status/in-review" {
+		t.Errorf("status = %s, want In Review", status(mem, 5))
+	}
+	if got := prOf(t, mem, pr.Number); !got.Open {
+		t.Error("the parent pull request was closed")
+	}
+	last := mem.Comments[5][len(mem.Comments[5])-1]
+	if !strings.Contains(last, "closed without a merged pull request") || !strings.Contains(last, "fix=8") {
+		t.Errorf("comment = %s", last)
+	}
+}
+
+func TestAFixPartSplitAgainKeepsTheParentInSplitUntilItCloses(t *testing.T) {
+	mem, pd, _ := fixRoundPartsDone(t)
+	addPart(t, mem, 9, 8, true)
+
+	if err := closePart(t, mem, pd, 9); err != nil {
+		t.Fatal(err)
+	}
+	if status(mem, 5) != "status/split" || countWith(mem, 5, "fix=8") != 0 {
+		t.Fatalf("status = %s after one of its parts closed", status(mem, 5))
+	}
+
+	mergePull(mem, 904, 9)
+	if err := closePart(t, mem, pd, 8); err != nil {
+		t.Fatal(err)
+	}
+	if status(mem, 5) != "status/in-review" || countWith(mem, 5, "fix=8") != 1 {
+		t.Errorf("status = %s, comments %q", status(mem, 5), mem.Comments[5])
+	}
+	if last := mem.Comments[5][len(mem.Comments[5])-1]; !strings.Contains(last, "split into #9") {
+		t.Errorf("comment = %s", last)
 	}
 }
 

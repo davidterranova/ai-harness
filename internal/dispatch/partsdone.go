@@ -17,6 +17,9 @@ const (
 	// partsDoneMarker tells that the parts-done comment of a ticket is posted; with it the check
 	// can run any number of times and the ticket still gets one comment.
 	partsDoneMarker = "<!-- ai-harness:parts-done #%d -->"
+	// partsDoneFixMarker is the same for a fix round: one comment for each fix part. It does not
+	// contain partsDoneMarker, so the first round's comment is told apart from it.
+	partsDoneFixMarker = "<!-- ai-harness:parts-done #%d fix=%d -->"
 	// partsBlockedMarker is the same for the comment that says an open issue blocks the close.
 	partsBlockedMarker = "<!-- ai-harness:parts-blocked #%d -->"
 	// labelIgnore keeps an issue out of the harness (boardsync.IgnoreLabel; not imported to keep
@@ -210,7 +213,11 @@ func (p PartsDone) openBlockers(ctx context.Context, number int64) ([]int64, err
 
 // say posts the comment that body builds, unless one with the marker is already on the ticket.
 func (p PartsDone) say(ctx context.Context, number int64, markerFormat string, body func() (string, error)) error {
-	marker := fmt.Sprintf(markerFormat, number)
+	return p.sayMarked(ctx, number, fmt.Sprintf(markerFormat, number), body)
+}
+
+// sayMarked is say with the marker already built.
+func (p PartsDone) sayMarked(ctx context.Context, number int64, marker string, body func() (string, error)) error {
 	comments, err := p.T.ListComments(ctx, number)
 	if err != nil {
 		return fmt.Errorf("list comments of #%d: %w", number, err)
