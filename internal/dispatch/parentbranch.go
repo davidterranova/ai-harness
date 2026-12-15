@@ -216,7 +216,7 @@ func (s *Service) ownParentBranch(ctx context.Context, number int64, w workflow.
 }
 
 // wholeFeatureTask tells the reviewer that a pull request is the whole of a split ticket.
-const wholeFeatureTask = "\n## The whole feature\n\nThis pull request is the parent pull request of a split ticket: its parts were merged into the branch one by one, and each was reviewed alone. Review the feature as a whole against every functional and non-functional requirement of the ticket and every binding decision (TD-n) of its technical design, and report each one that the change does not meet.\n"
+const wholeFeatureTask = "\n## The whole feature\n\nThis pull request is the parent pull request of a split ticket: its parts were merged into the branch one by one, and each was reviewed alone. Review the feature as a whole against every functional and non-functional requirement of the ticket and every binding decision (TD-n) of its technical design, and report each one that the change does not meet.\n\nOne more rule for this review: a blocking finding that only the pull request description can fix (the description is wrong, incomplete or does not match the change) goes in section A, anchored as `[pull-request] PR description` (the scope tag first, then the anchor, in the one backtick span on the line after the label line). Any other blocking finding keeps its usual anchor.\n"
 
 // finishParent is parts done for a split ticket that has a parent branch: it drops the plan, marks the
 // pull request ready, says how the parts ended and moves the ticket to the state parts_done leads to
@@ -265,12 +265,30 @@ func (p PartsDone) finishParent(ctx context.Context, is forge.Issue, w workflow.
 		p.log().Warn("no parent branch recorded for the split ticket", "issue", n)
 	}
 	lead := "every part of this ticket is done."
+	marker := fmt.Sprintf(partsDoneMarker, n)
+	reported := parts
+	ready := " The plan is dropped and %s is ready for review: the reviewer checks the whole feature, then a human merges it."
+	if fix, ok := newestFixPart(parts, n); ok {
+		// A fix round: the comment is for the round's part alone, under its own marker.
+		marker = fmt.Sprintf(partsDoneFixMarker, n, fix.Number)
+		reported = []forge.Issue{fix}
+		ready = " %s is ready for review again: the reviewer checks the whole feature, then a human merges it."
+		pulls, err := p.mergedPulls(ctx)
+		if err != nil {
+			return false, err
+		}
+		if len(pulls[fix.Number]) > 0 {
+			lead = fmt.Sprintf("the fix part #%d of this review round is done.", fix.Number)
+		} else {
+			lead = fmt.Sprintf("the fix part #%d of this review round was closed without a merged pull request; the parent pull request is as it was.", fix.Number)
+		}
+	}
 	if havePR {
-		lead += fmt.Sprintf(" The plan is dropped and %s is ready for review: the reviewer checks the whole feature, then a human merges it.", pr.URL)
+		lead += fmt.Sprintf(ready, pr.URL)
 	} else {
 		lead += " It has no open pull request to review."
 	}
-	if err := p.say(ctx, n, partsDoneMarker, func() (string, error) { return p.report(ctx, lead, parts) }); err != nil {
+	if err := p.sayMarked(ctx, n, marker, func() (string, error) { return p.report(ctx, lead, reported) }); err != nil {
 		return false, err
 	}
 	if err := p.setStatus(ctx, n, to.Label); err != nil {
@@ -281,6 +299,21 @@ func (p PartsDone) finishParent(ctx context.Context, is forge.Issue, w workflow.
 		p.Next.Sync(ctx, p.T, n)
 	}
 	return true, nil
+}
+
+// newestFixPart returns the part of the latest fix round of a ticket: the highest-numbered part whose
+// body carries the fix-part marker the engine wrote.
+func newestFixPart(parts []forge.Issue, number int64) (forge.Issue, bool) {
+	prefix := fmt.Sprintf(fixPartFmt, number, 0)
+	prefix = prefix[:strings.Index(prefix, "entry=")]
+	var best forge.Issue
+	found := false
+	for _, part := range parts {
+		if strings.Contains(part.Body, prefix) && (!found || part.Number > best.Number) {
+			best, found = part, true
+		}
+	}
+	return best, found
 }
 
 // anyMerged reports whether a pull request of one of the parts was merged.

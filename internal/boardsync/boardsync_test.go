@@ -512,6 +512,50 @@ func TestAHumanCannotMoveATicketIntoOrOutOfSplit(t *testing.T) {
 		t.Fatalf("card in %s, want Split", c)
 	}
 }
+
+// AC-24: on feature@8 only the engine's fix_part_opened event moves a ticket from In Review to Split;
+// a person's move by label is put back.
+func TestAHumanCannotMoveAFeature8TicketFromInReviewToSplit(t *testing.T) {
+	ctx := context.Background()
+	cat, err := workflow.NewCatalog(workflow.Workflow{
+		Name: "feature", Version: 8, Board: "Feature", ClosedState: "done", SplitState: "split",
+		States: states("refinement", "todo", "in-progress", "in-review", "split", "done"),
+		Transitions: []workflow.Transition{
+			{From: "in-review", To: "in-progress", By: []string{"human"}},
+			{From: "in-review", To: "split", By: []string{"event:fix_part_opened"}},
+			{From: "split", To: "in-review", By: []string{"event:parts_done"}},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	proj := project.Config{DefaultWorkflow: "feature", Enabled: map[string]int{"feature": 8}}
+	mem := forge.NewMemory(workflow.ExclusiveScopes)
+	svc := func() *Service {
+		s := New(mem, cat, proj, slog.New(slog.NewTextHandler(io.Discard, nil)))
+		s.Bot = mem.Bot
+		return s
+	}
+	if err := svc().SyncLabels(ctx); err != nil {
+		t.Fatal(err)
+	}
+	mem.AddIssue(1, true, "workflow/feature@8", "status/in-review")
+	if _, err := svc().SyncIssue(ctx, 1, "", true); err != nil {
+		t.Fatal(err)
+	}
+	mem.Actor = "dev"
+	if err := mem.AddIssueLabels(ctx, 1, []string{"status/split"}); err != nil {
+		t.Fatal(err)
+	}
+	mem.Actor = ""
+	if _, err := svc().SyncIssue(ctx, 1, workflow.ActorHuman, true); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := mem.GetIssue(ctx, 1); !got.HasLabel("status/in-review") || got.HasLabel("status/split") {
+		t.Fatalf("a person's move from In Review to Split is reverted: %v", got.Labels)
+	}
+}
+
 func TestATicketMigratedAheadGetsItsColumn(t *testing.T) {
 	ctx := context.Background()
 	cat, err := workflow.NewCatalog(

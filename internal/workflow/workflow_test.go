@@ -217,6 +217,36 @@ func TestPartsDoneStateAndTheParentBranch(t *testing.T) {
 	}
 }
 
+func TestFixPartTarget(t *testing.T) {
+	states := []State{{ID: "review", Label: "status/review", Column: "Review"},
+		{ID: "split", Label: "status/split", Column: "Split"}, {ID: "done", Label: "status/done", Column: "Done"}}
+	withEvent := []Transition{{From: "review", To: "split", By: []string{"event:fix_part_opened"}}}
+	byHuman := []Transition{{From: "review", To: "split", By: []string{"human"}}}
+	tests := map[string]struct {
+		transitions []Transition
+		from        string
+		want        string
+	}{
+		"the event leads from review to split": {transitions: withEvent, from: "review", want: "split"},
+		"not from another state":               {transitions: withEvent, from: "done"},
+		"another actor is not the event":       {transitions: byHuman, from: "review"},
+		"no transition":                        {from: "review"},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			w := Workflow{Name: "feature", Version: 1, Board: "B", ClosedState: "done", SplitState: "split", States: states, Transitions: tt.transitions}
+			from, _ := w.StateByID(tt.from)
+			to, ok := w.FixPartTarget(from)
+			if to.ID != tt.want || ok != (tt.want != "") {
+				t.Errorf("FixPartTarget(%s) = %q, %t, want %q", tt.from, to.ID, ok, tt.want)
+			}
+			if tt.want != "" && w.Allows(tt.from, tt.want, ActorHuman) {
+				t.Errorf("a human must not be allowed review → split")
+			}
+		})
+	}
+}
+
 func TestOnEnterAndAllows(t *testing.T) {
 	const src = `
 name: feature

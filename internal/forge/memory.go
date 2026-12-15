@@ -573,7 +573,9 @@ func (m *Memory) CreateReview(_ context.Context, number int64, state, body strin
 func (m *Memory) AddReview(number int64, author, state, body string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.Reviews[number] = append(m.Reviews[number], Review{ID: m.id(), Author: author, State: state, Body: body, SubmittedAt: m.now()})
+	id := m.id()
+	m.Reviews[number] = append(m.Reviews[number], Review{ID: id, Author: author, State: state, Body: body, SubmittedAt: m.now(),
+		URL: fmt.Sprintf("https://git/pulls/%d#pullrequestreview-%d", number, id)})
 }
 
 // AddLineComment adds a line comment to a pull request. A zero ID takes the next one of the line
@@ -592,6 +594,9 @@ func (m *Memory) addLine(number int64, c LineComment) LineComment {
 	}
 	if c.ThreadID == 0 {
 		c.ThreadID = c.ID
+	}
+	if c.CreatedAt.IsZero() {
+		c.CreatedAt = m.now()
 	}
 	m.Lines[number] = append(m.Lines[number], c)
 	return c

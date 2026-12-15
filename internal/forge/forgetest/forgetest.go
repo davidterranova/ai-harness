@@ -551,6 +551,11 @@ func checkPullRequests(t *testing.T, f Fixture) {
 	}) {
 		t.Errorf("reviews of #%d: got %+v, want the comment review", pr.Number, reviews)
 	}
+	for _, r := range reviews {
+		if r.URL == "" {
+			t.Errorf("review %d of #%d has no URL", r.ID, pr.Number)
+		}
+	}
 }
 
 // checkLineComments covers listing the line comments of a pull request, and replying in a thread,
@@ -588,6 +593,10 @@ func checkLineComments(t *testing.T, f Fixture) {
 	root := listed[0]
 	if root.ID == 0 || !strings.EqualFold(root.Author, f.Login) || root.Path != path || root.Line != 1 || root.StartLine != 0 || root.DiffHunk == "" || root.ThreadID == 0 {
 		t.Errorf("line comment: got %+v, want an id, author %s, path %s, line 1, a diff hunk and a thread", root, f.Login, path)
+	}
+
+	if root.CreatedAt.IsZero() || listed[1].CreatedAt.IsZero() {
+		t.Errorf("line comments: got created at %v and %v, want both set", root.CreatedAt, listed[1].CreatedAt)
 	}
 
 	reply, err := f.Forge.ReplyInThread(ctx, pr.Number, root.ThreadID, "A reply of the forge conformance suite.")

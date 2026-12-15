@@ -108,6 +108,9 @@ type Service struct {
 	// or its organisation): no agent starts, and commands other than `/ai stop` are declined.
 	Paused bool
 	Log    *slog.Logger
+
+	// opened holds the fix parts this job opened; RunOpened starts their implementers (TD-2).
+	opened []openedPart
 }
 
 // errAskBudget declines `--budget` on `/ai ask`: answers never stop at the ticket budget.

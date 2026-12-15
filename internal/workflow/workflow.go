@@ -66,6 +66,10 @@ const EventSplitApproved = "split_approved"
 // moves the ticket from its split state to the closed state.
 const EventPartsDone = "parts_done"
 
+// EventFixPartOpened is the event the engine raises when it opens a fix part for a ticket in review:
+// it moves the ticket back to its split state until the part is done.
+const EventFixPartOpened = "fix_part_opened"
+
 // Allows reports whether the actor may move a ticket from one state to another. Staying in the
 // same state is always allowed.
 func (w Workflow) Allows(from, to, actor string) bool {
@@ -94,6 +98,18 @@ func (w Workflow) PartsDoneState() (State, bool) {
 	}
 	for _, t := range w.Transitions {
 		if t.From != w.SplitState || !slices.Contains(t.By, EventActor(EventPartsDone)) {
+			continue
+		}
+		return w.StateByID(t.To)
+	}
+	return State{}, false
+}
+
+// FixPartTarget is the state the fix_part_opened event moves a ticket to from the given state: the one
+// the workflow lets that event reach. False when the workflow has no such transition from there.
+func (w Workflow) FixPartTarget(from State) (State, bool) {
+	for _, t := range w.Transitions {
+		if t.From != from.ID || !slices.Contains(t.By, EventActor(EventFixPartOpened)) {
 			continue
 		}
 		return w.StateByID(t.To)

@@ -80,6 +80,8 @@ type LineComment struct {
 	Outdated bool
 	// URL links the comment on the platform; it may be empty.
 	URL string
+	// CreatedAt is when the comment was made.
+	CreatedAt time.Time
 }
 
 // Permission levels a user can have on a repository, weakest first.
@@ -123,6 +125,8 @@ type Review struct {
 	State       string
 	Body        string
 	SubmittedAt time.Time
+	// URL is the link to the review on the platform.
+	URL string
 }
 
 // PullRequest is a pull request between two branches of the repository.

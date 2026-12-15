@@ -157,10 +157,18 @@ func (r *stateRun) review(ctx context.Context) error {
 		return err
 	}
 	task := ReviewTask(s.Repo, r.is, pr, r.checkReport(ctx)) + s.technicalDesign(ctx, r.is.Body)
+	parent, fixable := false, false
 	if own, ok, err := s.ownParentBranch(ctx, number, r.w); err != nil {
 		return err
 	} else if ok && own == pr.Head {
 		task += wholeFeatureTask
+		parent = true
+		_, fixable = r.w.FixPartTarget(r.state)
+		if fixable {
+			if err := s.requireParentBranch(ctx, number, own); err != nil {
+				return err
+			}
+		}
 	}
 	res, err := s.Runner.Run(ctx, agentRequest(r, task))
 	r.add(res)
@@ -191,7 +199,22 @@ func (r *stateRun) review(ctx context.Context) error {
 		}
 		head = fmt.Sprintf("🤖 **AI review: changes requested** (round %d of %d).", rounds, MaxReviewRounds)
 	}
-	if err := s.T.CreateReview(ctx, pr.Number, state, head+"\n\n"+body+"\n\n"+footer(r.agent, r.spent, s.RunURL)); err != nil {
+	// A fix part holds the blocking code findings. Without any blocking finding the engine can read, it
+	// holds the review's text whole; only when every finding it read is about the pull request does the
+	// ticket go back as before.
+	about, code := splitBlocking(body)
+	fix := fixable && verdict == "changes" && rounds < MaxReviewRounds && (len(code) > 0 || len(about) == 0)
+	text := head + "\n\n" + body
+	var entry int64
+	if fix {
+		events, err := s.T.LabelEvents(ctx, number)
+		if err != nil {
+			return fmt.Errorf("label events of #%d: %w", number, err)
+		}
+		entry = entryID(events, r.state.Label)
+		text += "\n\n" + fmt.Sprintf(reviewMarkerFmt, number, entry, rounds)
+	}
+	if err := s.T.CreateReview(ctx, pr.Number, state, text+"\n\n"+footer(r.agent, r.spent, s.RunURL)); err != nil {
 		return fmt.Errorf("post the review: %w", err)
 	}
 
@@ -203,7 +226,17 @@ func (r *stateRun) review(ctx context.Context) error {
 	case rounds >= MaxReviewRounds:
 		s.setAgentLabel(ctx, number, labelNeedsInput)
 		next = fmt.Sprintf("Changes requested, but this was review round %d of %d: the ticket stays in **%s** for a human. Merge it, fix it by hand, or comment `/ai fix <what to do>` for one more round.", rounds, MaxReviewRounds, r.state.Column)
+	case fix:
+		if next, err = r.openFixPart(ctx, pr, entry); err != nil {
+			return err
+		}
 	default:
+		if parent {
+			// This branch is the rework of the parent pull request: either every blocking finding is
+			// tagged `[pull-request]`, or the workflow has no fix part (below feature@8). The counts
+			// are logged to tell the two apart.
+			s.Log.Info("parent pull request review classified", "issue", number, "about_pull_request", len(about), "code", len(code))
+		}
 		back := r.nextState()
 		if back == nil {
 			s.setAgentLabel(ctx, number, labelNeedsInput)
@@ -218,6 +251,30 @@ func (r *stateRun) review(ctx context.Context) error {
 	}
 	summary := fmt.Sprintf("🔎 **The `%s` agent reviewed %s.**\n\n%s\n\n%s\n\n%s", r.agent.Name, pr.URL, next, footer(r.agent, r.spent, s.RunURL), r.tag)
 	return s.finishRun(ctx, number, r.claim.ID, summary)
+}
+
+// openFixPart opens the fix part for the review just posted and moves the ticket to Split. It returns
+// the summary's line about it. When another job already claimed the round, it only says so.
+func (r *stateRun) openFixPart(ctx context.Context, pr forge.PullRequest, entry int64) (string, error) {
+	s, number := r.s, r.is.Number
+	rv, err := s.findReview(ctx, pr.Number, number, entry)
+	if err != nil {
+		return "", err
+	}
+	won, err := s.claimFixRound(ctx, number, entry, sourceReview, rv.ID)
+	if err != nil {
+		return "", err
+	}
+	if !won {
+		return "Changes requested: another job is already opening the fix part for this review.", nil
+	}
+	src := fixSourceOf(rv, pr)
+	part, err := s.finishFixRound(ctx, r.is, r.w, r.state, pr.Head, entry, src)
+	if err != nil {
+		return "", err
+	}
+	to, _ := r.w.FixPartTarget(r.state)
+	return fixSummary(part, src, to), nil
 }
 
 // checkReport runs every project check on the checked-out branch and reports each result, so the
@@ -295,6 +352,17 @@ func (s *Service) Rework(ctx context.Context, number int64) (bool, error) {
 		if !allowed {
 			continue
 		}
+		parent, fixable, err := s.fixablePull(ctx, number, w, state, pr)
+		if err != nil {
+			return false, err
+		}
+		if fixable {
+			moved, err := s.reviewFixPart(ctx, is, w, state, parent, pr, entryID(events, state.Label), entered, rv)
+			if err != nil || moved {
+				return moved, err
+			}
+			continue
+		}
 		if err := s.setStatus(ctx, number, back.Label); err != nil {
 			return false, err
 		}
@@ -302,6 +370,37 @@ func (s *Service) Rework(ctx context.Context, number int64) (bool, error) {
 		return true, err
 	}
 	return false, nil
+}
+
+// reviewFixPart opens a fix part from a person's request-changes review of the parent pull request,
+// instead of sending the ticket back to In Progress. It reports whether the ticket moved. When a fix
+// round is already open for this stay in review, it does nothing for the round's own review, and says
+// once that the other review is not in it.
+func (s *Service) reviewFixPart(ctx context.Context, is forge.Issue, w workflow.Workflow, state workflow.State, parent string, pr forge.PullRequest, entry int64, entered time.Time, rv forge.Review) (bool, error) {
+	n := is.Number
+	comments, err := s.T.ListComments(ctx, n)
+	if err != nil {
+		return false, fmt.Errorf("list comments of #%d: %w", n, err)
+	}
+	if _, kind, id, open := fixRoundClaim(comments, s.Bot, n, entry); open {
+		if kind == sourceReview && id == rv.ID {
+			return false, nil // its round is open; `/ai retry` finishes it
+		}
+		return false, s.noteFixRoundOpen(ctx, n, entry, fixSource{Kind: sourceReview, ID: rv.ID, Author: rv.Author})
+	}
+	build := func() (fixSource, error) { return s.humanReviewSource(ctx, rv, pr, entered) }
+	part, src, won, err := s.openHumanFix(ctx, is, w, state, parent, entry, sourceReview, rv.ID, build)
+	switch {
+	case err != nil:
+		return false, err
+	case !won:
+		return false, s.noteFixRoundOpen(ctx, n, entry, fixSource{Kind: sourceReview, ID: rv.ID, Author: rv.Author})
+	case part.Number == 0:
+		return true, nil // the failure is on the ticket
+	}
+	to, _ := w.FixPartTarget(state)
+	_, err = s.T.Comment(ctx, n, fmt.Sprintf("**ai-harness**: @%s requested changes on %s. %s", rv.Author, pr.URL, fixSummary(part, src, to)))
+	return true, err
 }
 
 func entryTime(events []forge.LabelEvent, label string) (t time.Time) {
@@ -376,6 +475,9 @@ func (s *Service) fix(ctx context.Context, number int64, cmd Command) error {
 	if planner, ok := s.planningAgent(state); ok {
 		return s.planAgain(ctx, number, ticket, is, state, planner, cmd)
 	}
+	if handled, err := s.fixOnParent(ctx, number, cmd, is, w, state); handled || err != nil {
+		return err
+	}
 	back, ok := w.ReworkTarget(state)
 	if !ok {
 		return s.reply(ctx, number, cmd, fmt.Sprintf("Ticket #%d is in **%s**, which workflow `%s` does not send back to an agent. `/ai fix` works on tickets in review.", ticket, state.Column, w.Ref()))
@@ -397,6 +499,48 @@ func (s *Service) fix(ctx context.Context, number int64, cmd Command) error {
 		where = fmt.Sprintf("ticket #%d", ticket)
 	}
 	return s.replyNext(ctx, number, cmd, fmt.Sprintf("Sent %s back to **%s**: the implementer picks it up with your instructions and the review so far.%s", where, back.Column, ignored), ticket, false)
+}
+
+// fixOnParent handles "/ai fix <what>" on a ticket that owns its parent pull request, when the
+// workflow opens a fix part from review: the instruction becomes the part's acceptance criterion. It
+// reports whether it answered.
+func (s *Service) fixOnParent(ctx context.Context, number int64, cmd Command, is forge.Issue, w workflow.Workflow, state workflow.State) (bool, error) {
+	ticket := is.Number
+	pr, err := s.pullForIssue(ctx, ticket)
+	if errors.Is(err, forge.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	parent, fixable, err := s.fixablePull(ctx, ticket, w, state, pr)
+	if err != nil || !fixable {
+		return false, err
+	}
+	if strings.TrimSpace(cmd.Args) == "" {
+		return true, s.reply(ctx, number, cmd, "Say what to change after the command, for example `/ai fix closed cards are exported too`.")
+	}
+	events, err := s.T.LabelEvents(ctx, ticket)
+	if err != nil {
+		return true, fmt.Errorf("label events of #%d: %w", ticket, err)
+	}
+	entry := entryID(events, state.Label)
+	build := func() (fixSource, error) { return commentSource(cmd.CommentID, cmd.Author, cmd.Args, pr), nil }
+	part, src, won, err := s.openHumanFix(ctx, is, w, state, parent, entry, sourceComment, cmd.CommentID, build)
+	switch {
+	case err != nil:
+		return true, err
+	case !won:
+		text, err := s.openRoundText(ctx, ticket, entry)
+		if err != nil {
+			return true, err
+		}
+		return true, s.reply(ctx, number, cmd, text)
+	case part.Number == 0:
+		return true, s.reply(ctx, number, cmd, fmt.Sprintf("The fix round stopped; the reason is in a comment on #%d. Comment `/ai retry` there once it is fixed.", ticket))
+	}
+	to, _ := w.FixPartTarget(state)
+	return true, s.replyNext(ctx, number, cmd, fixSummary(part, src, to)+ignoredOverride(cmd), ticket, false)
 }
 
 // planAgain handles "/ai fix" on a ticket in refinement or architecture: the state's agent (the
