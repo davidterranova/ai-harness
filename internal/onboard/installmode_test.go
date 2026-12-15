@@ -82,7 +82,7 @@ func TestRenderFollowsTheRunners(t *testing.T) {
 	}{
 		{
 			name: "defaults", agentRunsOn: "ubuntu-latest", syncRunsOn: "ubuntu-latest",
-			wantAgentName: []string{"Install the harness", "Check out the repository", "Run the agents that are due"},
+			wantAgentName: []string{"Install the harness", "Check out the repository", "Run the agents that are due", "Remove the checkout"},
 		},
 		{
 			name:        "labels, containers and setup",
@@ -90,13 +90,13 @@ func TestRenderFollowsTheRunners(t *testing.T) {
 			agentRunsOn: []any{"self-hosted", "linux", "x64"}, agentCont: "golang:1.27-trixie",
 			syncRunsOn: "small", syncCont: "alpine:3",
 			setup:         "go install x@v1\n" + multi + "\n",
-			wantAgentName: []string{"Install the harness", "Set up the toolchain", "Check out the repository", "Run the agents that are due"},
+			wantAgentName: []string{"Install the harness", "Set up the toolchain", "Check out the repository", "Run the agents that are due", "Remove the checkout"},
 		},
 		{
 			name:        "a label that needs quoting",
 			runners:     project.Runners{Agent: project.Runner{RunsOn: []string{"ubuntu-24.04-arm", "gpu: yes"}}},
 			agentRunsOn: []any{"ubuntu-24.04-arm", "gpu: yes"}, syncRunsOn: "ubuntu-latest",
-			wantAgentName: []string{"Install the harness", "Check out the repository", "Run the agents that are due"},
+			wantAgentName: []string{"Install the harness", "Check out the repository", "Run the agents that are due", "Remove the checkout"},
 		},
 	}
 	for _, p := range []struct {

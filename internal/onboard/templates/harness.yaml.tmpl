@@ -44,17 +44,29 @@ jobs:
 [[ template "install_step" (installStep . false) ]]
       - name: Fetch the project config
         # Only .ai-harness/project.yaml is needed; workflows and agents come with the release. The
-        # bot's credentials go in a one-off header, never into the checkout.
+        # bot's credentials go in a one-off header, never into the checkout. A directory of this
+        # run's own: the runner may keep files between jobs.
         run: |
-          mkdir -p .ai-harness
-          harness clone --depth 1 /tmp/repo
-          cp /tmp/repo/.ai-harness/project.yaml .ai-harness/project.yaml
+          checkout="$(mktemp -d)"
+          echo "HARNESS_CHECKOUT=$checkout" >> "$GITHUB_ENV"
+          harness clone --depth 1 "$checkout"
       - name: Sync the ticket
         if: github.event_name == 'issues'
-        run: harness sync-issue --issue "${{ github.event.issue.number }}" --sender "${{ github.event.sender.login }}"
+        run: |
+          cd "$HARNESS_CHECKOUT"
+          harness sync-issue --issue "${{ github.event.issue.number }}" --sender "${{ github.event.sender.login }}"
       - name: Close the part a pull request implemented
         if: github.event_name == 'pull_request'
-        run: harness sync-pull --pull "${{ github.event.pull_request.number }}"
+        run: |
+          cd "$HARNESS_CHECKOUT"
+          harness sync-pull --pull "${{ github.event.pull_request.number }}"
       - name: Reconcile labels, boards and tickets
         if: github.event_name != 'issues' && github.event_name != 'pull_request'
-        run: harness reconcile
+        run: |
+          cd "$HARNESS_CHECKOUT"
+          harness reconcile
+      - name: Remove the checkout
+        # A runner that is not thrown away after the job keeps its files.
+        if: always()
+        run: |
+          if [ -n "${HARNESS_CHECKOUT:-}" ]; then rm -rf "$HARNESS_CHECKOUT"; fi

@@ -18,6 +18,10 @@ A change that needs action in onboarded repositories adds an entry here, under t
 
 **A rerun.** If a step fails (a token without a permission, the platform down, an upload cut short), the release or the package may be incomplete until you rerun the failed workflow run of the tag: the run of `image.yaml` for `vX.Y.Z`, which publishes the image again, then the release and the package. A rerun completes the existing release instead of making a second one and replaces each file in both places with the one it built, so each name appears once in each, and the release and the package always hold the same bytes. A failed image build publishes no release and no package: rerun the image workflow of the tag. Never push a release tag by hand: a tag on a commit whose `Version` differs publishes nothing.
 
+## Unreleased (next after v0.14.0)
+
+- **The generated workflows work on a runner that keeps its files between jobs.** In `v0.14.0` both workflows clone into the fixed path `/tmp/repo`, and the board sync writes into the job's workspace. On a self-hosted runner with no `container`, the second job fails (`destination path '/tmp/repo' already exists`), and so does the first when an earlier container job left a root-owned `.ai-harness` in the workspace (`Permission denied`). Each run now uses a temporary directory of its own and removes it at the end. **Action:** upgrade a repository that runs `v0.14.0`, with `harness upgrade`. A `/tmp/repo` left on the runner is no longer used and can be deleted.
+
 ## v0.14.0
 
 - **Onboarded repositories run on their own runners and install the harness instead of pulling our image** ([Inc 11](plans/own-runtime.md), iteration 4). No action is needed in an onboarded repository until it upgrades: its workflows keep running the image they pin, and nothing changes in them. What changes for new onboardings, and for a repository that upgrades to `v0.14.0` (see the next entry):
