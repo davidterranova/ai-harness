@@ -201,8 +201,10 @@ func TestMoveCommandsChangeNothingWhereThereIsNoMove(t *testing.T) {
 	}{
 		{name: "design from Todo of feature@5", ref: "feature@5", from: "todo", command: "/ai design",
 			want: []string{"`/ai start`", "`/ai refine`"}},
-		{name: "a state with no command", ref: "feature@6", from: "split", command: "/ai start",
+		{name: "a state with no command", ref: "feature@6", from: "split", command: "/ai design",
 			want: []string{"no `/ai` command that moves a ticket out of **Split**"}},
+		{name: "start on a split ticket with no parts", ref: "feature@6", from: "split", command: "/ai start",
+			want: []string{"it has no parts to start"}},
 		{name: "back where nothing is behind", ref: "feature@6", from: "todo", command: "/ai back",
 			want: []string{"`/ai start`"}},
 		{name: "already in the target state", ref: "feature@6", from: "in-progress", command: "/ai start",

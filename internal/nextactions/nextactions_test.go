@@ -129,7 +129,7 @@ func TestBuild(t *testing.T) {
 			want:    []string{"is done", "- `/ai ask"},
 			notWant: []string{"Move the ticket", "`/ai retry`", "`/ai stop`", "`/ai approve`", "`/ai migrate", "In Review"}},
 		{name: "a split ticket waits for its parts", raw: featureV6, state: "split", open: true,
-			want:    []string{"waits for its parts", "closes on its own once they are done", "no move command", "- `/ai ask"},
+			want:    []string{"waits for its parts", "closes on its own once they are done", "no command moves it", "- `/ai ask", "- `/ai start`: start every part still in **Todo**: each moves to **In Progress**"},
 			notWant: []string{"`/ai approve`", "`/ai fix", "`/ai retry`"}},
 		{name: "a state with no agent and no move", raw: bugV1, state: "triage", open: true,
 			want:    []string{"`/ai reproduce`: move it to **Reproduce**"},
