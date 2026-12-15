@@ -116,7 +116,8 @@ type Service struct {
 	JobTimeout time.Duration
 	Now        func() time.Time
 
-	// opened holds the fix parts this job opened; RunOpened starts their implementers (TD-2).
+	// opened holds the parts this job opened (fix parts) or moved (`/ai start` on a split ticket);
+	// RunOpened runs their state agents (TD-2).
 	opened []openedPart
 }
 

@@ -14,7 +14,8 @@ import (
 // move handles the commands that move a ticket (`/ai start`, `design`, `refine`, `reproduce`, `back`,
 // and `approve` on a bug in Confirm, which approve routes here). It moves the ticket only when its pinned workflow version lets a
 // human make the move from the state it is in, and answers once, whatever the outcome (replyOnce).
-// The agent the new state starts runs after the dispatch, like for a move by label.
+// The agent the new state starts runs after the dispatch, like for a move by label. `/ai start` on a
+// split ticket starts its parts instead (startParts).
 func (s *Service) move(ctx context.Context, number int64, cmd Command) error {
 	name := "`/ai " + cmd.Verb + "`"
 	if s.States == nil {
@@ -39,6 +40,8 @@ func (s *Service) move(ctx context.Context, number int64, cmd Command) error {
 		return s.declineOnce(ctx, number, cmd, "This ticket has no workflow status yet, so there is nothing to move.")
 	case is.HasLabel(labelWorking):
 		return s.declineOnce(ctx, number, cmd, "An agent is working on this ticket. Wait for its report, or `/ai stop` it first, then post the command again.")
+	case cmd.Verb == workflow.VerbStart && inSplit(w, state):
+		return s.startParts(ctx, number, cmd) // the ticket stays in Split; its parts move
 	}
 	m, ok := w.MoveFor(state, cmd.Verb)
 	if !ok {
