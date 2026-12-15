@@ -137,8 +137,8 @@ Iterations 1, 2 and 3 are independent. Iteration 4 needs the auth setting (1) an
 | # | What | Branch | Status | PR |
 |---|---|---|---|---|
 | 0 | This plan | `feat/own-runtime` | in review | #206 |
-| 1 | Claude credential per repository | | todo | |
-| 2 | Install script and Claude CLI pin | | todo | |
+| 1 | Claude credential per repository | `feat/own-runtime-1-claude-auth` | in progress | |
+| 2 | Install script and Claude CLI pin | `feat/own-runtime-2-install` | in progress | |
 | 3 | Audit, then make ai-harness public | | todo | |
 | 4 | Runners in `project.yaml`, install-mode workflows | | todo | |
 | 5 | Upgrade moves image-mode repositories | | todo | |
