@@ -27,6 +27,8 @@ The goal: an onboarded repository uses ai-harness only as the **provider of harn
 | O7 | **ai-harness itself is unchanged.** It keeps running in `harness-runner:main`, built by `image.yaml`, which stays in use for its own jobs (agents, onboarding requests, digest). Onboarded repositories no longer use the image. | ai-harness builds the harness and must run what it ships at every merge (D12). Moving it to install mode can come later, on its own. |
 | O8 | **Agents run with whatever isolation the repository's runner gives.** The engine still strips the forge credentials from the agent's environment (`forge.TokenVars`). The docs recommend ephemeral runners or a container for the agent job, and say that an agent's shell commands run with the runner's access. | Our image used to put every job in a container. A bare self-hosted runner is the adopter's choice, but it must be an informed one. |
 
+| O9 | **A download token, optional.** The Actions secret `HARNESS_DOWNLOAD_TOKEN` is a read-only token of the release host. When it is set, the install step sends it as `Authorization: token <value>` on the downloads of the harness release (`install.sh` itself, the archive and the checksum file), and nowhere else. It is given to the install step only, never to the job. Added at David's request on 2026-12-15. | The instance still requires sign-in until `REQUIRE_SIGNIN_VIEW` is relaxed in `local-k3s` (iteration 3), so anonymous downloads fail. The token keeps install mode working meanwhile, and stays useful for a host that is private for good. |
+
 D3 ("engine in a container image, pinned by tag") and G15 and G17 (GitHub jobs on our runners, pulling our image) are amended in iteration 6: for onboarded repositories, the pinned release is the version the install step installs, and the runners are the repository's.
 
 ## Open questions
@@ -79,6 +81,7 @@ install.sh [--claude] [--prefix DIR] VERSION
 - It downloads `harness_<VERSION>_<os>_<arch>.tar.gz` and `harness_<VERSION>_checksums.txt` from `${HARNESS_DOWNLOAD_URL:-<public release URL>}/<VERSION>/`. With `HARNESS_SHA256SUMS` set, it first checks the checksum file against it (Q1). It verifies the archive, then unpacks it into `<prefix>/ai-harness/<VERSION>/`. The default prefix is `$RUNNER_TOOL_CACHE` in a job and `~/.local/share` elsewhere. An installation already there is checked and reused.
 - In a job (`GITHUB_PATH` and `GITHUB_ENV` set), it adds `bin` to the path and sets `HARNESS_HOME`. Elsewhere, it prints the two lines to add to a shell profile.
 - With `--claude`, it installs the Claude Code CLI at the release's `cli.version` (`harness claude-version` prints it) with the official installer, and sets `DISABLE_AUTOUPDATER=1` and `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` as the image did.
+- With `HARNESS_DOWNLOAD_TOKEN` set (O9), it sends `Authorization: token <value>` on its harness downloads only, never to the Claude installer. The header goes in through a curl config on stdin or a file of mode 600, never on a command line, and the value is never printed.
 - It exits non-zero and names the file when a download or a check fails. Nothing is left on the path.
 - `release/package.sh` copies it into the release directory, `harness_<VERSION>_checksums.txt` lists it, and `publish.sh` and `upload.sh` upload it with the archives.
 
@@ -88,14 +91,15 @@ install.sh [--claude] [--prefix DIR] VERSION
 
 - `runs-on:` and `container:` come from `runners`. `container` is left out when empty. There are no `credentials:`.
 - `env:` gains `HARNESS_VERSION: vX.Y.Z` and, under Q1, `HARNESS_SHA256SUMS`. The agent job passes the one Claude secret its `claude.auth` names.
-- A first step, *Install the harness*, fetches `install.sh` from the release and runs it, with `--claude` in the agent job. In the agent job, `runners.agent.setup` follows as one step, before *Check out the repository*.
-- No generated file names `git.cbx95.kitesize.fr`, `harness-runner` or a fixed runner label.
+- A first step, *Install the harness*, fetches `install.sh` from `${HARNESS_DOWNLOAD_URL}` (default: the public release URL) and runs it, with `--claude` in the agent job. In the agent job, `runners.agent.setup` follows as one step, before *Check out the repository*.
+- `HARNESS_DOWNLOAD_TOKEN` (O9) is set in the `env:` of the install step only, never at job level, so `harness dispatch` and the agents never see it. The step sends it as a header on the `install.sh` fetch when it is not empty.
+- No generated file names `harness-runner`, a registry credential or a fixed runner label. The one mention of the host is the default of `HARNESS_DOWNLOAD_URL` in the install step, the same URL as `install.sh`'s default (a test checks they agree).
 
 ### `harness onboard` and `/onboard` requests
 
 - New flags: `--claude-auth oauth_token|api_key` (default `oauth_token`), `--runs-on-agent`, `--runs-on-sync` (default `ubuntu-latest`, comma-separated for several labels), `--agent-container`, and `--setup <cmd>` (repeatable). They are written into `project.yaml`.
 - `--toolchain` and `--registry-user` are removed. Passing either fails with a message that names the removal and links [releases.md](../releases.md), as Inc 10 did for `--registry`.
-- The `secrets` step checks the forge secret (`AI_BOT_TOKEN` on Gitea, `AI_BOT_APP_KEY` on GitHub) and the secret of the chosen `claude.auth`, and nothing else. `HARNESS_REGISTRY_TOKEN` and `RegistrySecret` go.
+- The `secrets` step checks the forge secret (`AI_BOT_TOKEN` on Gitea, `AI_BOT_APP_KEY` on GitHub) and the secret of the chosen `claude.auth`, and reports `HARNESS_DOWNLOAD_TOKEN` as optional (present, or absent with a note, never a to-do). It checks nothing else. `HARNESS_REGISTRY_TOKEN` and `RegistrySecret` go.
 - With a `go.mod` and no `--agent-container`, the dry run adds a note: the agent runner must have Go, or set `--agent-container`.
 - The request template gets the options `claude-auth`, `runs-on-agent`, `runs-on-sync`, `agent-container` and `setup`, and loses `toolchain`. `image-tag` is renamed `version`, and `image-tag` stays accepted with a note in the reply.
 
@@ -184,8 +188,8 @@ Iterations 1, 2 and 3 are independent. Iteration 4 needs the auth setting (1) an
 | 0 | This plan | `feat/own-runtime` | in review | #206 |
 | 1 | Claude credential per repository | `feat/own-runtime-1-claude-auth` | done | #207 |
 | 2 | Install script and Claude CLI pin | `feat/own-runtime-2-install` | done | #209 |
-| 3 | Audit, then make ai-harness public | `feat/own-runtime-3-audit` | in progress | #208 |
-| 4 | Runners in `project.yaml`, install-mode workflows | | todo | |
+| 3 | Audit, then make ai-harness public | `feat/own-runtime-3-audit` | done | #208 |
+| 4 | Runners in `project.yaml`, install-mode workflows | `feat/own-runtime-4-workflows` | done | #211 |
 | 5 | Upgrade moves image-mode repositories | `feat/own-runtime-5-upgrade` | in progress | #210 |
 | 6 | Release, live runs, migrations | | todo | |
 

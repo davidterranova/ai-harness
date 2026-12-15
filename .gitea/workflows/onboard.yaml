@@ -43,6 +43,9 @@ jobs:
       ONBOARD_GITHUB_TOKEN: ${{ secrets.ONBOARD_GITHUB_TOKEN }}
       ONBOARD_GITHUB_APP_ID: ${{ vars.ONBOARD_GITHUB_APP_ID }}
       ONBOARD_GITHUB_APP_KEY: ${{ secrets.ONBOARD_GITHUB_APP_KEY }}
+      # Optional: reads the release's checksum file when the release host requires sign-in and the
+      # bot's token cannot. Never reaches a target.
+      HARNESS_DOWNLOAD_TOKEN: ${{ secrets.HARNESS_DOWNLOAD_TOKEN }}
       # What started the run: ids and a login, never free text.
       ISSUE_NUMBER: ${{ github.event.issue.number }}
       COMMENT_ID: ${{ github.event.comment.id }}

@@ -77,7 +77,7 @@ func (o operatorTargets) AppID(platform string) string {
 }
 
 func (o operatorTargets) Secrets() []string {
-	return []string{o.getenv(giteaTokenVar), o.getenv(githubTokenVar), o.getenv(githubAppKeyVar)}
+	return []string{o.getenv(giteaTokenVar), o.getenv(githubTokenVar), o.getenv(githubAppKeyVar), o.getenv("HARNESS_DOWNLOAD_TOKEN")}
 }
 
 // runOnboardRequest answers an event of an onboarding request, an issue of ai-harness (the onboard
@@ -123,7 +123,8 @@ func runOnboardRequest(ctx context.Context, args []string, stdout, stderr io.Wri
 		Targets:      operatorTargets{giteaURL: cfg.URL, getenv: getenv, open: openAdmin},
 		BotFor:       defaultBot,
 		AllowedUsers: splitList(getenv("HARNESS_ALLOWED_USERS")),
-		ImageTag:     Version,
+		Version:      Version,
+		Sums:         newReleaseSums(getenv, cfg, slog.New(slog.NewTextHandler(stderr, nil))),
 		RunURL:       client.RunURL(getenv("GITHUB_RUN_ID")),
 		Log:          slog.New(slog.NewTextHandler(stderr, nil)),
 	}

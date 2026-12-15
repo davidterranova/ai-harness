@@ -28,8 +28,14 @@
 # GITHUB_ENV. Elsewhere it prints the lines to put in a shell profile on stdout (eval "$(...)"
 # works), and the log goes to stderr.
 #
-# Environment: HARNESS_DOWNLOAD_URL, HARNESS_SHA256SUMS, RUNNER_TOOL_CACHE, XDG_DATA_HOME, and for
-# --claude HARNESS_CLAUDE_INSTALLER_URL (default https://claude.ai/install.sh).
+# HARNESS_DOWNLOAD_TOKEN, when set, is a read-only token of the release host, for a host that
+# requires sign-in. It is sent as "Authorization: token <value>" on the downloads from the release
+# URL (the checksum file and the archive) and on no other request: not to the Claude installer, which
+# is another host, and the Claude installer's process does not get it either. It goes to curl in a
+# config read from stdin, so it is on no command line (ps shows those), and it is never printed.
+#
+# Environment: HARNESS_DOWNLOAD_URL, HARNESS_DOWNLOAD_TOKEN, HARNESS_SHA256SUMS, RUNNER_TOOL_CACHE,
+# XDG_DATA_HOME, and for --claude HARNESS_CLAUDE_INSTALLER_URL (default https://claude.ai/install.sh).
 set -eu
 
 log() { echo "install: $*" >&2; }
@@ -75,9 +81,27 @@ sha256() {
   fi
 }
 
+# The download token stays in a shell variable that is not exported: no child process gets it.
+token=${HARNESS_DOWNLOAD_TOKEN:-}
+unset HARNESS_DOWNLOAD_TOKEN
+case $token in
+  *[!A-Za-z0-9._~+/=-]*) die "HARNESS_DOWNLOAD_TOKEN has a character a token does not (it would not be a safe header value): check the secret" ;;
+esac
+
 # fetch URL FILE downloads a file, naming it when that fails.
 fetch() {
   curl -fsSL --retry 3 -o "$2" "$1" || die "download $1 failed"
+}
+
+# fetch_release URL FILE is fetch for the release host: with a token, it sends the Authorization
+# header. A redirect to another host does not carry it (curl drops it unless --location-trusted).
+fetch_release() {
+  if [ -z "$token" ]; then
+    fetch "$1" "$2"
+  else
+    printf 'header = "Authorization: token %s"\n' "$token" |
+      curl -fsSL --retry 3 -K - -o "$2" "$1" || die "download $1 failed"
+  fi
 }
 
 # reports DIR says whether DIR holds an install whose harness reports VERSION.
@@ -120,9 +144,9 @@ if reports "$dest" && [ -f "$dest/.checksums.txt" ] && pinned "$dest/.checksums.
   log "reusing $dest"
 else
   log "installing $version for $os/$arch into $dest"
-  fetch "$base/$version/$sums" "$tmp/$sums"
+  fetch_release "$base/$version/$sums" "$tmp/$sums"
   pinned "$tmp/$sums" || die "$sums does not match HARNESS_SHA256SUMS: refusing $base/$version/$sums"
-  fetch "$base/$version/$archive" "$tmp/$archive"
+  fetch_release "$base/$version/$archive" "$tmp/$archive"
   want=$(awk -v f="$archive" '$2 == f || $2 == "*" f { print tolower($1); exit }' "$tmp/$sums")
   [ -n "$want" ] || die "$sums has no line for $archive"
   [ "$(sha256 "$tmp/$archive")" = "$want" ] || die "$archive does not match its checksum in $sums"
