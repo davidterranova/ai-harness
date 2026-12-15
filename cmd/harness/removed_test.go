@@ -78,7 +78,7 @@ func TestVersionFlagAcceptsTheOldImageTagWithANote(t *testing.T) {
 		wantNote bool
 		wantErr  string
 	}{
-		{"neither", nil, "v0.13.0", false, ""},
+		{"neither", nil, Version, false, ""},
 		{"version", []string{"--version", "v0.14.0"}, "v0.14.0", false, ""},
 		{"image-tag", []string{"--image-tag", "v0.14.1"}, "v0.14.1", true, ""},
 		{"both, the same", []string{"--version", "v0.14.0", "--image-tag", "v0.14.0"}, "v0.14.0", true, ""},
