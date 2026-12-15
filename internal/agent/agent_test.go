@@ -117,6 +117,37 @@ func TestLoadRejects(t *testing.T) {
 	}
 }
 
+func TestLoadReadsTheCLIVersion(t *testing.T) {
+	cfg, err := Load(harnessFS(map[string]string{"claude.yaml": "cli: { version: 2.1.339 }" + claudeYAML}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v, err := cfg.CLIVersion(); err != nil || v != "2.1.339" {
+		t.Fatalf("CLIVersion = %q, %v, want 2.1.339", v, err)
+	}
+}
+
+func TestCLIVersionWhenNotPinned(t *testing.T) {
+	cfg, err := Load(harnessFS(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v, err := cfg.CLIVersion(); err == nil || !strings.Contains(err.Error(), "cli.version is not set") {
+		t.Fatalf("CLIVersion = %q, %v, want an error naming cli.version", v, err)
+	}
+}
+
+func TestLoadRejectsABadCLIVersion(t *testing.T) {
+	for _, v := range []string{`""`, "latest", "v2.1.339", "2.1", "2.1.339 --foo"} {
+		t.Run(v, func(t *testing.T) {
+			files := map[string]string{"claude.yaml": "cli: { version: " + v + " }" + claudeYAML}
+			if _, err := Load(harnessFS(files)); err == nil || !strings.Contains(err.Error(), "cli.version") {
+				t.Fatalf("got %v, want an error naming cli.version", err)
+			}
+		})
+	}
+}
+
 func TestLoadReadsTheBudgetCeiling(t *testing.T) {
 	cfg, err := Load(harnessFS(map[string]string{"claude.yaml": strings.Replace(claudeYAML, "timeout: 30m", "timeout: 30m, ticket_budget_usd: 5, max_ticket_budget_usd: 50", 1)}))
 	if err != nil || cfg.Claude.TicketBudgetUSD != 5 || cfg.Claude.MaxTicketBudgetUSD != 50 {

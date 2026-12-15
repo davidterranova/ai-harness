@@ -40,9 +40,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Build
+        # The Claude Code CLI version is pinned once, in harness/claude.yaml. The build host may
+        # not have Go, so image/claude-version.sh reads it with awk.
         run: |
-          docker build -f image/Dockerfile --target base -t "$LOCAL" .
-          docker build -f image/Dockerfile --target go -t "$LOCAL-go" .
+          claude_version=$(sh image/claude-version.sh)
+          docker build -f image/Dockerfile --target base --build-arg CLAUDE_CODE_VERSION="$claude_version" -t "$LOCAL" .
+          docker build -f image/Dockerfile --target go --build-arg CLAUDE_CODE_VERSION="$claude_version" -t "$LOCAL-go" .
       - name: Smoke test
         run: |
           docker run --rm "$LOCAL" sh -ec '

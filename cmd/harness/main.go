@@ -11,6 +11,7 @@
 //	harness upgrade [flags] <owner/repo>  bring an onboarded repository to a newer release with one pull request (operator's token)
 //	harness digest [--days 7] [--dry-run] post the weekly digest of this repository
 //	harness workflows [--base <git-rev>]  this repository's open tickets per workflow version; fails if a removed one is in use
+//	harness claude-version                print the Claude Code CLI version the catalog pins (claude.yaml)
 //	harness version [--json]              print the engine version; --json prints {"version":"v0.8.1"}
 //	harness clone [--depth N] <dir>       clone the job's repository with the bot's credentials, kept out of the checkout
 //
@@ -58,12 +59,14 @@ type options struct {
 
 func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv func(string) string) error {
 	if len(args) == 0 {
-		return errors.New("usage: harness <validate|sync-labels|sync-board|sync-issue|sync-pull|reconcile|dispatch|onboard|onboard-request|upgrade|digest|workflows|version> [flags]")
+		return errors.New("usage: harness <validate|sync-labels|sync-board|sync-issue|sync-pull|reconcile|dispatch|onboard|onboard-request|upgrade|digest|workflows|claude-version|version> [flags]")
 	}
 	cmd, rest := args[0], args[1:]
 	switch cmd {
 	case "version":
 		return runVersion(rest, stdout, stderr)
+	case "claude-version":
+		return runClaudeVersion(rest, stdout, stderr, getenv)
 	case "onboard":
 		return runOnboard(ctx, rest, stdout, stderr, getenv)
 	case "onboard-request":
@@ -108,6 +111,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 			return fmt.Errorf("agents: %w", err)
 		}
 		if err := checkAgentsExist(cat, agents); err != nil {
+			return err
+		}
+		if _, err := agents.CLIVersion(); err != nil {
 			return err
 		}
 		for name := range proj.Agents {

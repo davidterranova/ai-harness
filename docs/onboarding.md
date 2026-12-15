@@ -85,12 +85,25 @@ Everything below is the manual way, from a checkout with your own token. It does
 
 ## Getting the binary
 
-Every release publishes the `harness` binary with its catalog, for four targets: linux/amd64, linux/arm64, darwin/amd64 and darwin/arm64 (`os` is `linux` or `darwin`, `arch` is `amd64` or `arm64`). Each target is one archive, `harness_vX.Y.Z_<os>_<arch>.tar.gz`, next to a checksum file, `harness_vX.Y.Z_checksums.txt`. The same five files are in two places, at fixed URLs. The repository is private, so both take your token in the `Authorization` header (`FORGE_TOKEN`, any token that can read the repository; the package registry reads packages of `ai-bot`, which an authenticated user can read):
+Every release publishes the `harness` binary with its catalog, for four targets: linux/amd64, linux/arm64, darwin/amd64 and darwin/arm64 (`os` is `linux` or `darwin`, `arch` is `amd64` or `arm64`). Each target is one archive, `harness_vX.Y.Z_<os>_<arch>.tar.gz`, next to a checksum file, `harness_vX.Y.Z_checksums.txt`, and `install.sh`. The same six files are in two places, at fixed URLs. The repository is private, so both take your token in the `Authorization` header (`FORGE_TOKEN`, any token that can read the repository; the package registry reads packages of `ai-bot`, which an authenticated user can read):
 
 | Where | URL |
 |---|---|
 | The release page | `$FORGE_URL/homelab/ai-harness/releases/download/vX.Y.Z/<file>` (the page itself: `…/releases/tag/vX.Y.Z`, the newest: `…/releases/latest`) |
 | The package registry | `$FORGE_URL/api/packages/ai-bot/generic/harness/vX.Y.Z/<file>` |
+
+**With `install.sh`.** One command installs a release on a Linux or macOS machine, a runner or a laptop:
+
+```
+curl -fsSLO https://git.cbx95.kitesize.fr/homelab/ai-harness/releases/download/vX.Y.Z/install.sh
+sh install.sh vX.Y.Z
+```
+
+It picks the archive for the machine, downloads it with the checksum file, checks the archive against it, and unpacks it into `~/.local/share/ai-harness/vX.Y.Z/` (`--prefix DIR` changes the `~/.local/share`; in a job the default is `$RUNNER_TOOL_CACHE`). Then it prints two lines for your shell profile: `PATH` with `bin/` added, and `HARNESS_HOME`. It fails, names the file and installs nothing when a download or a check fails. An install already there is reused, so a second run downloads nothing. `--claude` also installs the Claude Code version the release pins (`harness claude-version` prints it).
+
+The script downloads without a token, so this works once `ai-harness` is public. Until then, and for a mirror, follow the manual steps below, or set `HARNESS_DOWNLOAD_URL` to the base URL of a mirror that keeps the layout `<base>/vX.Y.Z/<file>`. To guard against a host that serves a changed release, set `HARNESS_SHA256SUMS` to the SHA-256 of the release's checksum file: the script refuses a file that differs.
+
+**By hand.**
 
 ```
 export FORGE_URL=https://git.cbx95.kitesize.fr FORGE_TOKEN=<token>
@@ -103,7 +116,7 @@ done
 #   curl -fL -H "Authorization: token $FORGE_TOKEN" -O "$FORGE_URL/api/packages/ai-bot/generic/harness/$v/$f"
 ```
 
-**Verify the checksum** before you run anything. The checksum file lists the four archives and you downloaded one, so ignore the others:
+**Verify the checksum** before you run anything. The checksum file lists the four archives and `install.sh`, and you downloaded one archive, so ignore the others:
 
 ```
 sha256sum --ignore-missing -c harness_${v}_checksums.txt                       # Linux
