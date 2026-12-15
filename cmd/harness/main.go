@@ -313,19 +313,34 @@ func runDispatch(ctx context.Context, opt options, issue int64, stdout io.Writer
 	if err != nil {
 		return err
 	}
-	if _, err := d.Rework(ctx, ticket); err != nil {
-		return err
-	}
-	ran, err := d.RunState(ctx, ticket)
+	ran, err := runTicket(ctx, d, ticket)
 	if err != nil {
-		return err
-	}
-	// A fix part opened above starts here, not on its label event, which GitHub does not raise.
-	if err := d.RunOpened(ctx); err != nil {
 		return err
 	}
 	_, err = fmt.Fprintf(stdout, "#%d: answered %d command(s); ticket #%d, state agent ran: %t\n", issue, n, ticket, ran)
 	return err
+}
+
+// opener is what runTicket needs of the dispatcher: the steps a ticket goes through in one job.
+type opener interface {
+	Rework(ctx context.Context, ticket int64) (bool, error)
+	RunState(ctx context.Context, ticket int64) (bool, error)
+	RunOpened(ctx context.Context) error
+}
+
+// runTicket reworks the ticket, runs its state agent, then starts the fix parts opened so far. A part
+// opened above starts here, not on its label event, which GitHub does not raise, so RunOpened runs
+// even when Rework or RunState failed (a part may be open already); both errors are returned.
+func runTicket(ctx context.Context, d opener, ticket int64) (bool, error) {
+	var ran bool
+	_, err := d.Rework(ctx, ticket)
+	if err == nil {
+		ran, err = d.RunState(ctx, ticket)
+	}
+	if openedErr := d.RunOpened(ctx); openedErr != nil {
+		err = errors.Join(err, openedErr)
+	}
+	return ran, err
 }
 
 // checkTimeout bounds one project check.

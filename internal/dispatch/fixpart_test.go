@@ -323,6 +323,81 @@ func TestChangesWithoutAFixPartKeepToday(t *testing.T) {
 	}
 }
 
+func TestChangesTheEngineCannotReadOpenAFixPartWithTheReviewText(t *testing.T) {
+	ctx := context.Background()
+	tests := map[string]struct {
+		report string
+		want   []string // in the one criterion
+	}{
+		"a blocking finding in another format": {
+			"BLOCKING: the export drops closed cards (FR-2)\n\nVERDICT: changes",
+			[]string{"BLOCKING: the export drops closed cards (FR-2)"},
+		},
+		"an empty findings text": {"VERDICT: changes", nil},
+		"no blocking label": {
+			"**suggestion:** rename it\n`a.go:1`\n\nVERDICT: changes",
+			[]string{"**suggestion:** rename it"},
+		},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			mem, svc := v8Setup(t, &scriptRunner{replies: []agent.Result{{Text: tt.report}}}, &fakeWork{merge: gitops.MergeResult{Merged: true}})
+			splitParent(t, mem, parentBranchOf5)
+			if ran, err := svc.RunState(ctx, 5); err != nil || !ran {
+				t.Fatalf("RunState = %t, %v", ran, err)
+			}
+			part := onlyPart(t, mem)
+			_, criteria, ok := strings.Cut(part.Body, "## Acceptance criteria\n\n")
+			if !ok {
+				t.Fatalf("no criteria:\n%s", part.Body)
+			}
+			criteria, _, _ = strings.Cut(criteria, "\n\n")
+			if n := strings.Count(criteria, "\n- ") + 1; n != 1 || !strings.HasPrefix(criteria, "- ") {
+				t.Errorf("want exactly one criterion, got:\n%s", criteria)
+			}
+			for _, want := range append(tt.want, "[Review](https://git/pulls/") {
+				if !strings.Contains(criteria, want) {
+					t.Errorf("the criterion misses %q:\n%s", want, criteria)
+				}
+			}
+			if strings.Contains(criteria, "VERDICT") || strings.Contains(criteria, "changes requested") {
+				t.Errorf("the criterion holds the verdict or the heading:\n%s", criteria)
+			}
+			if got := status(mem, 5); got != "status/split" {
+				t.Errorf("status %s, want status/split", got)
+			}
+		})
+	}
+}
+
+func TestUnreadableChangesKeepTodayOutsideAFixPart(t *testing.T) {
+	ctx := context.Background()
+	const unreadable = "BLOCKING: the export drops closed cards\n\nVERDICT: changes"
+	t.Run("feature@7", func(t *testing.T) {
+		mem, svc := v7Setup(t, &scriptRunner{replies: []agent.Result{{Text: unreadable}}}, "status/in-review", &fakeWork{})
+		splitParent(t, mem, parentBranchOf5)
+		if ran, err := svc.RunState(ctx, 5); err != nil || !ran {
+			t.Fatalf("RunState = %t, %v", ran, err)
+		}
+		if ps, _ := mem.ListParts(ctx, 5); len(ps) != 0 || status(mem, 5) != "status/in-progress" {
+			t.Errorf("parts %v, status %s", ps, status(mem, 5))
+		}
+	})
+	t.Run("the last round", func(t *testing.T) {
+		mem, svc := v8Setup(t, &scriptRunner{replies: []agent.Result{{Text: unreadable}}}, &fakeWork{})
+		splitParent(t, mem, parentBranchOf5)
+		mem.AddComment(5, "ai-bot", "old\n\n"+runTag("reviewer", 1, 1))
+		mem.AddComment(5, "ai-bot", "old\n\n"+runTag("reviewer", 1, 2))
+		if ran, err := svc.RunState(ctx, 5); err != nil || !ran {
+			t.Fatalf("RunState = %t, %v", ran, err)
+		}
+		is, _ := mem.GetIssue(ctx, 5)
+		if ps, _ := mem.ListParts(ctx, 5); len(ps) != 0 || !is.HasLabel("ai/needs-input") {
+			t.Errorf("parts %v, labels %v", ps, is.Labels)
+		}
+	})
+}
+
 func TestAMissingParentBranchFailsTheRunAndNamesIt(t *testing.T) {
 	ctx := context.Background()
 	runner := &scriptRunner{}

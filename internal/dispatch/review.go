@@ -199,9 +199,11 @@ func (r *stateRun) review(ctx context.Context) error {
 		}
 		head = fmt.Sprintf("🤖 **AI review: changes requested** (round %d of %d).", rounds, MaxReviewRounds)
 	}
-	// A fix part holds the blocking code findings; with none, the ticket goes back as before.
-	_, code := splitBlocking(body)
-	fix := fixable && verdict == "changes" && rounds < MaxReviewRounds && len(code) > 0
+	// A fix part holds the blocking code findings. Without any blocking finding the engine can read, it
+	// holds the review's text whole; only when every finding it read is about the pull request does the
+	// ticket go back as before.
+	about, code := splitBlocking(body)
+	fix := fixable && verdict == "changes" && rounds < MaxReviewRounds && (len(code) > 0 || len(about) == 0)
 	text := head + "\n\n" + body
 	var entry int64
 	if fix {
@@ -233,7 +235,6 @@ func (r *stateRun) review(ctx context.Context) error {
 			// This branch is the rework of the parent pull request: either every blocking finding is
 			// tagged `[pull-request]`, or the workflow has no fix part (below feature@8). The counts
 			// are logged to tell the two apart.
-			about, code := splitBlocking(body)
 			s.Log.Info("parent pull request review classified", "issue", number, "about_pull_request", len(about), "code", len(code))
 		}
 		back := r.nextState()
