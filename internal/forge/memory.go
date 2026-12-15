@@ -30,7 +30,11 @@ type Memory struct {
 	Permissions map[string]string
 	// PermissionErr, when set, is returned by every Permission call (a bot without admin rights).
 	PermissionErr error
-	Events        map[int64][]LabelEvent // by issue number
+	// NoWorkflowPush makes CanPushWorkflows report false, and WorkflowPushErr makes it fail, as a
+	// GitHub installation without the Workflows permission, or one that cannot be read, would.
+	NoWorkflowPush  bool
+	WorkflowPushErr error
+	Events          map[int64][]LabelEvent // by issue number
 	// Actor is who the label changes made through the Forge methods are attributed to; empty means
 	// Bot. A test sets it to a person to simulate a change made by hand.
 	Actor   string
@@ -772,6 +776,15 @@ func (m *Memory) Permission(_ context.Context, user string) (string, error) {
 		return p, nil
 	}
 	return PermissionNone, nil
+}
+
+func (m *Memory) CanPushWorkflows(context.Context) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.WorkflowPushErr != nil {
+		return false, m.WorkflowPushErr
+	}
+	return !m.NoWorkflowPush, nil
 }
 
 func (m *Memory) ListLabels(context.Context) ([]Label, error) {
