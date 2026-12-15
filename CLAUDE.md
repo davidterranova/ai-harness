@@ -40,7 +40,7 @@ Wrap with context where the layer adds meaning: `fmt.Errorf("list comments of #%
 
 ## Releases
 
-Merging the `chore(release)` pull request (bumps `Version`, renames the unreleased heading of `docs/releases.md`) is the release: `.gitea/workflows/release.yaml` runs the shell scripts in `release/` (tag, check, notes and changelog, archives, publish), tested by `internal/release`. Do not push release tags by hand.
+A release is cut by running the `cut` workflow (`.gitea/workflows/cut.yaml`, `release/cut.sh`) with the version: it opens the `chore(release): vX.Y.Z` pull request that bumps `Version` and renames the unreleased heading of `docs/releases.md`, as the bot. Merging it is the release: `release.yaml` tags the merge commit (`release/tag.sh`, `AI_BOT_TOKEN`), the tag runs `image.yaml`, and its `release` job, after the runner image is published, checks the tag against `Version`, writes the notes, builds four archives (linux and darwin, amd64 and arm64) and a checksum file (`make dist`, `release/package.sh`), then publishes them as a Gitea release (`publish.sh`, `AI_BOT_TOKEN`) and in the generic package `ai-bot/harness/vX.Y.Z` (`upload.sh`, `PACKAGES_TOKEN`). The logic is in the shell scripts in `release/`, tested by `internal/release` with a fake `curl`; the workflows only call them. Do not push release tags by hand.
 
 ## Docs
 

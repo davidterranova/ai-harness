@@ -83,13 +83,63 @@ Everything below is the manual way, from a checkout with your own token. It does
 - **Your operator token** (`FORGE_TOKEN`, or `GITEA_TOKEN`) has admin rights on the repository: onboarding adds a collaborator, sets variables, and protects the default branch.
 - **The runner image has the toolchain.** Today that's `base` or `go`; another language needs a new image variant first.
 
+## Getting the binary
+
+Every release publishes the `harness` binary with its catalog, for four targets: linux/amd64, linux/arm64, darwin/amd64 and darwin/arm64 (`os` is `linux` or `darwin`, `arch` is `amd64` or `arm64`). Each target is one archive, `harness_vX.Y.Z_<os>_<arch>.tar.gz`, next to a checksum file, `harness_vX.Y.Z_checksums.txt`. The same five files are in two places, at fixed URLs. The repository is private, so both take your token in the `Authorization` header (`FORGE_TOKEN`, any token that can read the repository; the package registry reads packages of `ai-bot`, which an authenticated user can read):
+
+| Where | URL |
+|---|---|
+| The release page | `$FORGE_URL/homelab/ai-harness/releases/download/vX.Y.Z/<file>` (the page itself: `…/releases/tag/vX.Y.Z`, the newest: `…/releases/latest`) |
+| The package registry | `$FORGE_URL/api/packages/ai-bot/generic/harness/vX.Y.Z/<file>` |
+
+```
+export FORGE_URL=https://git.cbx95.kitesize.fr FORGE_TOKEN=<token>
+v=vX.Y.Z; os=linux; arch=amd64
+mkdir harness-$v && cd harness-$v
+for f in harness_${v}_${os}_${arch}.tar.gz harness_${v}_checksums.txt; do
+  curl -fL -H "Authorization: token $FORGE_TOKEN" -O "$FORGE_URL/homelab/ai-harness/releases/download/$v/$f"
+done
+# or, from the package registry:
+#   curl -fL -H "Authorization: token $FORGE_TOKEN" -O "$FORGE_URL/api/packages/ai-bot/generic/harness/$v/$f"
+```
+
+**Verify the checksum** before you run anything. The checksum file lists the four archives and you downloaded one, so ignore the others:
+
+```
+sha256sum --ignore-missing -c harness_${v}_checksums.txt                       # Linux
+grep " harness_${v}_${os}_${arch}.tar.gz\$" harness_${v}_checksums.txt | shasum -a 256 -c   # macOS
+```
+
+It prints `OK` for your archive. Then unpack it:
+
+```
+tar -xzf harness_${v}_${os}_${arch}.tar.gz
+cd harness_${v}_${os}_${arch}
+bin/harness version          # prints vX.Y.Z
+```
+
+**On macOS**, the binary is not signed or notarised, and the system quarantines what a browser downloaded. `curl` does not set the quarantine flag, but a download through a browser does, and Gatekeeper then refuses to run the binary. Clear it with:
+
+```
+xattr -d com.apple.quarantine bin/harness
+```
+
+Run `bin/harness` from the archive's top directory: it reads the `harness/` catalog next to it. **The binary uses the catalog that `--harness`, `$HARNESS_HOME` or `./harness` points to**, so a `$HARNESS_HOME` left set to an older checkout pairs the new binary with an old catalog: unset it (`unset HARNESS_HOME`) before you run the archive.
+
 ## Run it
 
-From an `ai-harness` checkout:
+With the binary of the release you want (see [Getting the binary](#getting-the-binary)), from the archive's top directory:
 
 ```
 export FORGE_URL=https://git.cbx95.kitesize.fr FORGE_TOKEN=<operator token>
-go run ./cmd/harness onboard --dry-run homelab/cqrs     # see what would change
+bin/harness onboard --dry-run homelab/cqrs     # see what would change
+bin/harness onboard homelab/cqrs
+```
+
+From an `ai-harness` checkout, run the same commands with `go run ./cmd/harness` in place of `bin/harness`:
+
+```
+go run ./cmd/harness onboard --dry-run homelab/cqrs
 go run ./cmd/harness onboard homelab/cqrs
 ```
 
@@ -167,20 +217,12 @@ Run the binary of the target release: the files are rendered from the templates 
 - `--dry-run` reports the files that would change and the versions that would be raised, and writes nothing.
 - **Pinned versions.** Before it writes anything, also with `--dry-run`, it reads the repository's open tickets and checks that each `workflow/<name>@<version>` they are pinned to is in the target release's catalog. A version missing from it would leave the ticket stuck: the engine no longer knows its workflow, and the next reconcile only notes that the version "does not exist in the harness catalog". When one is missing, the upgrade stops, commits nothing and lists each ticket as `<owner>/<repo>#<n> (workflow/<name>@<version>)`. Finish or close those tickets, or move each with `/ai migrate <workflow>@<version>` to a version both releases have, then run it again. It stops too when the open tickets cannot be read. The catalog checked is the binary's own, so when `--image-tag` names another release the step says so: run the binary of the target release. A repository already up to date is not checked, since nothing changes.
 
-**Getting the binary of the target release.** Each release has archives on the ai-harness release page (`<ai-harness URL>/releases`; `/releases/latest` is the newest), for darwin/arm64, linux/arm64 and linux/amd64:
+**Getting the binary of the target release.** Download, verify and unpack the archive of the target release as [Getting the binary](#getting-the-binary) says, then run, from the archive's top directory:
 
 ```
-v=vX.Y.Z; os=linux; arch=amd64        # os: darwin or linux; arch: arm64, or amd64 on linux
-mkdir harness-$v && cd harness-$v
-# download harness_${v}_${os}_${arch}.tar.gz and harness_${v}_checksums.txt from the release page
-sha256sum --ignore-missing -c harness_${v}_checksums.txt      # macOS: shasum -a 256 -c, after keeping only your archive's line
-tar -xzf harness_${v}_${os}_${arch}.tar.gz
-cd harness_${v}_${os}_${arch}
 export FORGE_URL=... FORGE_TOKEN=...
 bin/harness upgrade --dry-run <owner>/<repo>
 ```
-
-Run `bin/harness` from the archive's top directory: it reads the `harness/` catalog next to it. **The binary uses the catalog that `--harness`, `$HARNESS_HOME` or `./harness` points to**, so a `$HARNESS_HOME` left set to an older checkout pairs the new binary with an old catalog: unset it (`unset HARNESS_HOME`) before you run the archive.
 
 Alternatively, run the target release from its runner image, which holds the binary and its catalog (`HARNESS_HOME` is set in it):
 
@@ -211,9 +253,11 @@ A repository whose code and pull requests stay on GitHub is onboarded the same w
 
   ```
   export FORGE_KIND=github FORGE_URL=https://github.com FORGE_TOKEN=<operator token>
-  go run ./cmd/harness onboard --app-id <App ID> --app-key-file <app>.private-key.pem --dry-run owner/repo
-  go run ./cmd/harness onboard --app-id <App ID> --app-key-file <app>.private-key.pem owner/repo
+  bin/harness onboard --app-id <App ID> --app-key-file <app>.private-key.pem --dry-run owner/repo
+  bin/harness onboard --app-id <App ID> --app-key-file <app>.private-key.pem owner/repo
   ```
+
+  (`bin/harness` is the downloaded binary, [above](#getting-the-binary); from a checkout, `go run ./cmd/harness`.)
 
 - **Secrets**, on the repository or its organisation: `AI_BOT_APP_KEY`, `CLAUDE_CODE_OAUTH_TOKEN` and `HARNESS_REGISTRY_TOKEN` (see [below](#tokens-and-secrets-on-github)). Onboarding checks they exist, never creates them, and sets the variables `AI_BOT_APP_ID` and `HARNESS_BOT_LOGIN` (the App's bot) itself.
 - **Bot access** is the App's installation: onboarding checks it and, when it is missing, gives the install link instead of adding a collaborator.

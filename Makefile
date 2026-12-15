@@ -4,9 +4,11 @@
 BASE  ?= origin/main
 IMAGE ?= git.cbx95.kitesize.fr/ai-bot/harness-runner
 BIN   ?= bin/harness
+DIST  ?= dist
+VERSION ?= $(shell sed -n 's/^const Version = "\(.*\)"$$/\1/p' internal/version/version.go)
 
 .DEFAULT_GOAL := check
-.PHONY: check fmt fmt-check vet lint test test-race test-claude-it test-forge-it validate build image smoke skill install-skill clean
+.PHONY: check fmt fmt-check vet lint test test-race test-claude-it test-forge-it validate build dist image smoke skill install-skill clean
 
 # Everything CI runs, in CI's order.
 check: fmt-check vet lint test validate
@@ -48,6 +50,11 @@ validate:
 build:
 	CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o $(BIN) ./cmd/harness
 
+# The four archives and the checksum file of a release, built by the script the release job runs.
+# VERSION names them (the Version constant by default; the release job passes the tag).
+dist:
+	sh release/package.sh "$(VERSION)" "$(DIST)"
+
 image:
 	docker build -f image/Dockerfile --target base -t "$(IMAGE):build" .
 	docker build -f image/Dockerfile --target go -t "$(IMAGE):build-go" .
@@ -78,4 +85,4 @@ install-skill:
 	mkdir -p "$$dest" && cp skills/refine-ticket/SKILL.md "$$dest/SKILL.md" && echo "installed $$dest/SKILL.md"
 
 clean:
-	rm -rf bin
+	rm -rf bin dist

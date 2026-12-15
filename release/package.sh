@@ -12,7 +12,7 @@ set -eu
 
 tag=${1:?usage: package.sh TAG OUTDIR}
 out=${2:?usage: package.sh TAG OUTDIR}
-targets=${TARGETS:-"darwin/arm64 linux/arm64 linux/amd64"}
+targets=${TARGETS:-"linux/amd64 linux/arm64 darwin/amd64 darwin/arm64"}
 
 mkdir -p "$out"
 out=$(cd "$out" && pwd)

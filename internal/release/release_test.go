@@ -1,6 +1,8 @@
-// Package release tests the scripts in release/ that .gitea/workflows/release.yaml runs: the tag
-// decision, the tag check, the release notes and changelog, the archives and the publication. The
-// platform is a fake curl on PATH; git repositories are real, in temporary directories.
+// Package release tests the scripts in release/ that the release workflows run (cut.yaml,
+// release.yaml, and the release job of image.yaml): the release pull request, the tag decision, the
+// tag check, the release notes and changelog, the archives and their publication on the release page
+// and in the package registry. The platform is a fake curl on PATH; git repositories are real, in
+// temporary directories.
 package release
 
 import (
@@ -88,7 +90,9 @@ func merge(t *testing.T, dir, subject string) {
 }
 
 // fakeCurl installs a curl that records its arguments in <fake>/calls and answers from files:
-// <fake>/<METHOD><path with / ? = as _>.status and .body.
+// <fake>/<METHOD><path with / ? = & as _>.status and .body. A request to the package registry
+// ($SERVER_URL/api/packages/...) is keyed as <METHOD>_pkg_<path>. What a request sends (a
+// --data-binary @file or a -T file) is kept in <fake>/sent_<key>.
 func fakeCurl(t *testing.T) (fake string) {
 	t.Helper()
 	fake = t.TempDir()
@@ -96,15 +100,23 @@ func fakeCurl(t *testing.T) (fake string) {
 cat >/dev/null
 echo "$@" >> "$FAKE/calls"
 for a; do url=$a; done
+data=
 while [ $# -gt 0 ]; do
   case $1 in
     -X) method=$2; shift ;;
     -o) out=$2; shift ;;
-    -w|-H|--data-binary|-F) shift ;;
+    --data-binary) data=${2#@}; shift ;;
+    -T) data=$2; shift ;;
+    -w|-H|-F) shift ;;
   esac
   shift
 done
-key=$(printf '%s%s' "$method" "${url#"$API_URL/repos/$REPO"}" | tr '/?=' '___')
+case $url in
+  "$SERVER_URL/api/packages/"*) path=/pkg/${url#"$SERVER_URL/api/packages/"} ;;
+  *) path=${url#"$API_URL/repos/$REPO"} ;;
+esac
+key=$(printf '%s%s' "$method" "$path" | tr '/?=&' '____')
+if [ -n "$data" ]; then cp "$data" "$FAKE/sent_$key"; fi
 if [ -f "$FAKE/$key.body" ]; then cp "$FAKE/$key.body" "$out"; else : > "$out"; fi
 if [ -f "$FAKE/$key.status" ]; then cat "$FAKE/$key.status"; else printf 404; fi
 `)
@@ -129,11 +141,17 @@ func calls(t *testing.T, fake string) string {
 // run runs a script of release/ in dir with the fake platform and returns its output.
 func run(t *testing.T, dir, fake, script string, args ...string) (string, error) {
 	t.Helper()
+	return runEnv(t, dir, fake, nil, script, args...)
+}
+
+// runEnv is run with more environment variables, which win over the defaults.
+func runEnv(t *testing.T, dir, fake string, env []string, script string, args ...string) (string, error) {
+	t.Helper()
 	cmd := exec.Command("sh", append([]string{filepath.Join(scriptsDir(t), script)}, args...)...)
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "PATH="+filepath.Join(fake, "bin")+string(os.PathListSeparator)+os.Getenv("PATH"),
+	cmd.Env = append(append(os.Environ(), "PATH="+filepath.Join(fake, "bin")+string(os.PathListSeparator)+os.Getenv("PATH"),
 		"FAKE="+fake, "API_URL=http://forge/api/v1", "SERVER_URL=http://forge", "REPO=o/r", "TOKEN="+token,
-		"GITHUB_SHA=", "GIT_CONFIG_GLOBAL=/dev/null")
+		"GITHUB_SHA=", "GIT_CONFIG_GLOBAL=/dev/null"), env...)
 	out, err := cmd.CombinedOutput()
 	return string(out), err
 }
@@ -264,6 +282,7 @@ func TestNotes(t *testing.T) {
 			"[site](https://example.com/a)",
 			"[here](#top)",
 			"Second paragraph.",
+			"## Runner image\n\n- `forge/ai-bot/harness-runner:v0.13.0`\n- `forge/ai-bot/harness-runner:v0.13.0-go`\n",
 			"## Changes since v0.12.0",
 			"- feat(dispatch): cap the budget ([#171](http://forge/o/r/pulls/171))",
 			"- Changes requested on a parent pull request open a fix part ([#175](http://forge/o/r/pulls/175))",
@@ -272,6 +291,9 @@ func TestNotes(t *testing.T) {
 			if !strings.Contains(out, want) {
 				t.Errorf("missing %q in:\n%s", want, out)
 			}
+		}
+		if s, i, c := strings.Index(out, "Second paragraph."), strings.Index(out, "## Runner image"), strings.Index(out, "## Changes since"); s >= i || i >= c {
+			t.Errorf("want the section, then the image tags, then the changelog; at %d, %d, %d in:\n%s", s, i, c, out)
 		}
 		for _, bad := range []string{"#191", "#190", "#189", "#176", "not yet", "- old.", "## v0.13.0"} {
 			if strings.Contains(out, bad) {

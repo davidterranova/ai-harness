@@ -34,6 +34,8 @@ func TestTargetsRunTheStepsOfCI(t *testing.T) {
 		"test-forge-it":  {`HARNESS_FORGE_IT=1 go test ./internal/forge/... -run Conformance -v`},
 		"validate":       {`go run ./cmd/harness validate --base "origin/main"`},
 		"build":          {`CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o bin/harness ./cmd/harness`},
+		// The release job runs the same script, with the tag as VERSION.
+		"dist": {`sh release/package.sh "v`, `" "dist"`},
 		"image": {
 			`docker build -f image/Dockerfile --target base -t "git.cbx95.kitesize.fr/ai-bot/harness-runner:build" .`,
 			`docker build -f image/Dockerfile --target go -t "git.cbx95.kitesize.fr/ai-bot/harness-runner:build-go" .`,
@@ -66,6 +68,17 @@ func TestValidateTakesBase(t *testing.T) {
 	}
 	if !strings.Contains(out, `--base "HEAD~1"`) {
 		t.Errorf("BASE was not used:\n%s", out)
+	}
+}
+
+// TestDistTakesVersionAndDir checks that VERSION and DIST override what dist builds.
+func TestDistTakesVersionAndDir(t *testing.T) {
+	out, err := runMake(t, "-n", "dist", "VERSION=v1.2.3", "DIST=out")
+	if err != nil {
+		t.Fatalf("make -n dist: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, `sh release/package.sh "v1.2.3" "out"`) {
+		t.Errorf("VERSION and DIST were not used:\n%s", out)
 	}
 }
 
