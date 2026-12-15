@@ -50,8 +50,17 @@ jobs:
 [[- end ]]
       - name: Check out the repository
         # The bot's credentials go in a one-off header, never into .git/config where an agent could
-        # read them.
-        run: harness clone --depth 100 /tmp/repo
+        # read them. A directory of this run's own: the runner may keep files between jobs.
+        run: |
+          checkout="$(mktemp -d)"
+          echo "HARNESS_CHECKOUT=$checkout" >> "$GITHUB_ENV"
+          harness clone --depth 100 "$checkout"
       - name: Run the agents that are due
-        working-directory: /tmp/repo
-        run: harness dispatch --issue "${{ github.event.issue.number || github.event.pull_request.number }}"
+        run: |
+          cd "$HARNESS_CHECKOUT"
+          harness dispatch --issue "${{ github.event.issue.number || github.event.pull_request.number }}"
+      - name: Remove the checkout
+        # A runner that is not thrown away after the job keeps its files.
+        if: always()
+        run: |
+          if [ -n "${HARNESS_CHECKOUT:-}" ]; then rm -rf "$HARNESS_CHECKOUT"; fi
