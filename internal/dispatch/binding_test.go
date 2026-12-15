@@ -134,9 +134,13 @@ func TestTasksHoldTheTechnicalDesign(t *testing.T) {
 			}
 			is, _ := mem.GetIssue(ctx, 4)
 			pr := mem.Pulls[0]
+			checks, err := (&stateRun{s: svc}).checkReport(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
 			base := []string{
 				WorkTask(svc.Repo, is, nil, "ai/4-issue-4", false, nil),
-				ReviewTask(svc.Repo, is, pr, (&stateRun{s: svc}).checkReport(ctx)),
+				ReviewTask(svc.Repo, is, pr, checks),
 			}
 			for i, task := range runner.tasks {
 				if len(tt.want) == 0 {

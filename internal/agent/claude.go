@@ -25,7 +25,14 @@ type ClaudeCLI struct {
 	// Transcript receives one line per agent step (tool calls, messages, tool errors) as the run
 	// goes, for the job log; nil discards them.
 	Transcript io.Writer
+	// WaitDelay is how long Run waits, once the context ends, for the process's output to close
+	// before it gives up on it: a child process that outlives the killed CLI may hold the pipes
+	// open. DefaultWaitDelay when zero.
+	WaitDelay time.Duration
 }
+
+// DefaultWaitDelay is the WaitDelay of a ClaudeCLI that sets none.
+const DefaultWaitDelay = 10 * time.Second
 
 // Args builds the command line for a request. Tools outside Allow are denied in headless mode.
 // Each tool rule is its own argument: joined with commas, rules such as "Bash(git log:*)" are split
@@ -125,6 +132,10 @@ func (c *ClaudeCLI) Run(ctx context.Context, req Request) (Result, error) {
 	}
 	cmd := exec.CommandContext(ctx, bin, Args(req)...)
 	cmd.Dir = req.Dir
+	cmd.WaitDelay = c.WaitDelay
+	if cmd.WaitDelay == 0 {
+		cmd.WaitDelay = DefaultWaitDelay
+	}
 	cmd.Env = c.Env
 	if cmd.Env == nil {
 		cmd.Env = os.Environ()

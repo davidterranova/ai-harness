@@ -156,7 +156,11 @@ func (r *stateRun) review(ctx context.Context) error {
 	if _, err := s.States.Work.PrepareBranch(ctx, pr.Head, pr.Base); err != nil {
 		return err
 	}
-	task := ReviewTask(s.Repo, r.is, pr, r.checkReport(ctx)) + s.technicalDesign(ctx, r.is.Body)
+	checks, err := r.checkReport(ctx)
+	if err != nil {
+		return err
+	}
+	task := ReviewTask(s.Repo, r.is, pr, checks) + s.technicalDesign(ctx, r.is.Body)
 	parent, fixable := false, false
 	if own, ok, err := s.ownParentBranch(ctx, number, r.w); err != nil {
 		return err
@@ -170,7 +174,7 @@ func (r *stateRun) review(ctx context.Context) error {
 			}
 		}
 	}
-	res, err := s.Runner.Run(ctx, agentRequest(r, task))
+	res, err := s.runAgent(ctx, agentRequest(r, task))
 	r.add(res)
 	if err != nil {
 		return err
@@ -279,22 +283,27 @@ func (r *stateRun) openFixPart(ctx context.Context, pr forge.PullRequest, entry 
 
 // checkReport runs every project check on the checked-out branch and reports each result, so the
 // reviewer judges from evidence instead of the implementer's word, and does not run them again.
-func (r *stateRun) checkReport(ctx context.Context) string {
+// A check the job deadline stopped ends the run with a *jobDeadlineError.
+func (r *stateRun) checkReport(ctx context.Context) (string, error) {
 	checks := r.s.States.Project.Checks
 	if len(checks) == 0 {
-		return "The repository defines no checks."
+		return "The repository defines no checks.", nil
 	}
 	var b strings.Builder
 	b.WriteString("The engine ran the repository's checks on this branch:\n\n")
 	for _, c := range checks {
-		out, err := r.s.States.Checks(ctx, r.s.Dir, c)
+		out, err := r.s.runCheck(ctx, c)
+		var jd *jobDeadlineError
+		if errors.As(err, &jd) {
+			return "", err
+		}
 		if err != nil {
 			fmt.Fprintf(&b, "- `%s`: **failed** (%v)\n\n```\n%s\n```\n", c, err, tail(out, 3000))
 			continue
 		}
 		fmt.Fprintf(&b, "- `%s`: passed\n", c)
 	}
-	return b.String()
+	return b.String(), nil
 }
 
 // prBodyLimit is how much of the pull request description a review task holds.

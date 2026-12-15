@@ -5,7 +5,7 @@
 //	harness sync-board                    create the boards and their columns
 //	harness sync-issue --issue <n>        bring one issue in line and move its card
 //	harness reconcile [--closed-since 24h] [--stale-after 70m] labels, boards, every recent issue, stale runs
-//	harness dispatch --issue <n>          answer /ai commands and run the agent a ticket's state needs
+//	harness dispatch --issue <n> [--job-timeout 55m]  answer /ai commands and run the agent a ticket's state needs
 //	harness onboard [flags] <owner/repo>  prepare a repository for the harness (operator's token)
 //	harness onboard-request --issue <n> [--comment <id> | --opener <login>]  answer an onboarding request issue (the onboard workflow; operator's ONBOARD_* credentials)
 //	harness upgrade [flags] <owner/repo>  bring an onboarded repository to a newer release with one pull request (operator's token)
@@ -87,14 +87,15 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 	pull := fs.Int64("pull", 0, "sync-pull: pull request number")
 	sender := fs.String("sender", "", "sync-issue: login of the user whose change triggered the sync; changes by the harness account itself are not checked against the workflow's transitions")
 	closedSince := fs.Duration("closed-since", 24*time.Hour, "reconcile: also sync issues closed within this duration")
-	staleAfter := fs.Duration("stale-after", 70*time.Minute, "reconcile: fail the runs still working after this long (the agents job stops at 55 minutes)")
+	staleAfter := fs.Duration("stale-after", 70*time.Minute, "reconcile: fail the runs still working after this long (the agents job stops at 55 minutes, and its agents and checks stop 5 minutes before: --job-timeout of dispatch)")
+	jobTimeout := fs.Duration("job-timeout", defaultJobTimeout, "dispatch: the agents job's time limit (its timeout-minutes). No agent or check runs past this time minus a 5-minute reserve, counted from the start of the command")
 	if err := fs.Parse(rest); err != nil {
 		return err
 	}
 	log := slog.New(slog.NewTextHandler(stderr, nil))
 
 	if cmd == "dispatch" {
-		return runDispatch(ctx, opt, *issue, stdout, log, getenv)
+		return runDispatch(ctx, opt, *issue, *jobTimeout, time.Now(), stdout, log, getenv)
 	}
 
 	cat, proj, err := loadConfig(opt)
@@ -246,10 +247,15 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 
 // runDispatch answers /ai commands. It needs the agents but no project config, so it also works in
 // a repository that is not onboarded yet.
-func runDispatch(ctx context.Context, opt options, issue int64, stdout io.Writer, log *slog.Logger, getenv func(string) string) error {
+func runDispatch(ctx context.Context, opt options, issue int64, jobTimeout time.Duration, start time.Time, stdout io.Writer, log *slog.Logger, getenv func(string) string) error {
 	if issue <= 0 {
 		return errors.New("dispatch: --issue is required")
 	}
+	deadline, err := jobDeadline(start, jobTimeout)
+	if err != nil {
+		return err
+	}
+	log.Info("job deadline", "deadline", deadline.Format(time.RFC3339), "job_timeout", jobTimeout.String())
 	agents, err := agent.Load(os.DirFS(opt.harnessDir))
 	if err != nil {
 		return fmt.Errorf("agents: %w", err)
@@ -284,6 +290,7 @@ func runDispatch(ctx context.Context, opt options, issue int64, stdout io.Writer
 		AllowedUsers: strings.FieldsFunc(getenv("HARNESS_ALLOWED_USERS"), func(r rune) bool { return r == ',' || r == ' ' }),
 		Paused:       isTrue(getenv("HARNESS_PAUSED")),
 		RunURL:       client.RunURL(getenv("GITHUB_RUN_ID")),
+		Deadline:     deadline, JobTimeout: jobTimeout,
 	}
 	work := gitops.Repo{
 		// Asked before each fetch and push: a GitHub App's token is renewed mid-run (G14).
@@ -321,6 +328,19 @@ func runDispatch(ctx context.Context, opt options, issue int64, stdout io.Writer
 	return err
 }
 
+// defaultJobTimeout is the timeout-minutes of the agents job in the workflow and the onboarding template.
+const defaultJobTimeout = 55 * time.Minute
+
+// jobDeadline is when no agent or check may run any more: the start of the command plus the job's
+// time limit, less the reserve the engine needs after the last agent. A limit that leaves no time is
+// refused, not read as "no limit".
+func jobDeadline(start time.Time, jobTimeout time.Duration) (time.Time, error) {
+	if jobTimeout <= dispatch.JobReserve {
+		return time.Time{}, fmt.Errorf("dispatch: --job-timeout %s must be longer than the %s the engine keeps in reserve", jobTimeout, dispatch.JobReserve)
+	}
+	return start.Add(jobTimeout - dispatch.JobReserve), nil
+}
+
 // opener is what runTicket needs of the dispatcher: the steps a ticket goes through in one job.
 type opener interface {
 	Rework(ctx context.Context, ticket int64) (bool, error)
@@ -353,6 +373,8 @@ func runCheck(ctx context.Context, dir, command string) (string, error) {
 	cmd := exec.CommandContext(ctx, "sh", "-c", command)
 	cmd.Dir = dir
 	cmd.Env = envWithout(os.Environ(), forge.TokenVars...)
+	// A child that outlives the killed shell must not hold the engine past the deadline.
+	cmd.WaitDelay = 10 * time.Second
 	out, err := cmd.CombinedOutput()
 	return string(out), err
 }

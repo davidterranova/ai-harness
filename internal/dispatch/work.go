@@ -228,6 +228,13 @@ func (s *Service) RunState(ctx context.Context, number int64) (bool, error) {
 	if err != nil || !won {
 		return false, err
 	}
+	if s.jobOver() {
+		// Claimed first, so only one job reports on the ticket; refused before the agent starts.
+		s.logJobStop("state run not started: the job's time ran out", number, a.Name)
+		s.setAgentLabel(ctx, number, labelFailed)
+		body := fmt.Sprintf("⏱️ **The job ran out of time**: the `%s` agent did not start (job timeout %s). Comment `/ai retry` to start it.", a.Name, s.JobTimeout)
+		return true, s.finishRun(ctx, number, claim.ID, body+"\n\n"+runTag(a.Name, entry, round))
+	}
 	if budget > 0 {
 		if spent := spentOn(comments, s.Bot); spent >= budget {
 			s.setAgentLabel(ctx, number, labelFailed)
@@ -250,6 +257,13 @@ func (s *Service) RunState(ctx context.Context, number int64) (bool, error) {
 			}
 			body := fmt.Sprintf("⏹️ The `%s` agent was stopped (`ai/paused`): its work was discarded and nothing was pushed or posted. %s\n\n%s",
 				a.Name, next, footer(a, r.spent, s.RunURL))
+			return true, s.finishRun(ctx, number, claim.ID, body+"\n\n"+r.tag)
+		}
+		var jd *jobDeadlineError
+		if errors.As(err, &jd) {
+			s.logJobStop("state run stopped: the job's time ran out", number, a.Name)
+			s.setAgentLabel(ctx, number, labelFailed)
+			body := s.jobStopMessage(a.Name) + "\n\n" + footer(a, r.spent, s.RunURL)
 			return true, s.finishRun(ctx, number, claim.ID, body+"\n\n"+r.tag)
 		}
 		s.Log.Error("state run failed", "issue", number, "agent", a.Name, "error", err)
@@ -403,7 +417,7 @@ func (r *stateRun) execute(ctx context.Context) error {
 	task += mergeTask(mergedFrom, merge)
 	var first, lastFailed, description string
 	for attempt := 1; ; attempt++ {
-		res, err := s.Runner.Run(ctx, agent.Request{Agent: r.agent, Task: task + r.ciKept(), Dir: s.Dir})
+		res, err := s.runAgent(ctx, agent.Request{Agent: r.agent, Task: task + r.ciKept(), Dir: s.Dir})
 		r.add(res)
 		if err != nil {
 			return err
@@ -444,7 +458,10 @@ func (r *stateRun) execute(ctx context.Context) error {
 		if first == "" && commitLine.MatchString(res.Text) {
 			first = res.Text
 		}
-		failed, output := r.runChecks(ctx)
+		failed, output, err := r.runChecks(ctx)
+		if err != nil {
+			return err
+		}
 		if failed == "" {
 			if err := r.checkStopped(ctx); err != nil { // the checks take a while
 				return err
@@ -653,14 +670,20 @@ func (r *stateRun) add(res agent.Result) {
 	r.spent.OutputTokens += res.OutputTokens
 }
 
-func (r *stateRun) runChecks(ctx context.Context) (failed, output string) {
+// runChecks runs the project's checks and returns the first that fails. A check the job deadline
+// stopped is no failing check: it returns the *jobDeadlineError, and the run ends.
+func (r *stateRun) runChecks(ctx context.Context) (failed, output string, err error) {
 	for _, c := range r.s.States.Project.Checks {
-		out, err := r.s.States.Checks(ctx, r.s.Dir, c)
+		out, err := r.s.runCheck(ctx, c)
+		var jd *jobDeadlineError
+		if errors.As(err, &jd) {
+			return "", "", err
+		}
 		if err != nil {
-			return c, out + "\n" + err.Error()
+			return c, out + "\n" + err.Error(), nil
 		}
 	}
-	return "", ""
+	return "", "", nil
 }
 
 // ask posts the agent's question and waits for a human answer (the next round). The question comes

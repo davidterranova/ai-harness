@@ -1,0 +1,221 @@
+package dispatch
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/gitops"
+)
+
+// jobClock is a clock the tests move, so no test waits for the deadline.
+type jobClock struct{ t time.Time }
+
+func (c *jobClock) now() time.Time { return c.t }
+
+var jobStart = time.Date(2026, 1, 2, 10, 0, 0, 0, time.UTC)
+
+// withJobDeadline gives the service a 55-minute job that started at jobStart, and returns its clock.
+func withJobDeadline(svc *Service) *jobClock {
+	c := &jobClock{t: jobStart}
+	svc.Now = c.now
+	svc.JobTimeout = 55 * time.Minute
+	svc.Deadline = jobStart.Add(50 * time.Minute)
+	return c
+}
+
+// funcRunner answers each run with a function.
+type funcRunner func(ctx context.Context) error
+
+func (f funcRunner) Run(ctx context.Context, _ agent.Request) (agent.Result, error) {
+	return agent.Result{}, f(ctx)
+}
+
+func TestTheJobDeadlineStopsAnImplementerRun(t *testing.T) {
+	tests := []struct {
+		name string
+		// agentErr is what the agent call returns once the clock is moved by moveTo.
+		moveTo   time.Duration
+		agentErr error
+		want     []string
+		notWant  []string
+	}{
+		{"the deadline passes during the agent call", 51 * time.Minute, errors.New("agent implementer timed out after 40m0s"),
+			[]string{"job's time ran out", "job timeout 55m0s", "/ai retry", "discarded"}, []string{"timed out after"}},
+		{"the agent's own timeout ends first", 10 * time.Minute, errors.New("agent implementer timed out after 40m0s"),
+			[]string{"timed out after 40m0s", "/ai retry"}, []string{"job's time ran out"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := context.Background()
+			work := &fakeWork{changed: [][]string{{"x.go"}}}
+			var clock *jobClock
+			runner := funcRunner(func(rctx context.Context) error {
+				if dl, ok := rctx.Deadline(); !ok || !dl.Equal(jobStart.Add(50*time.Minute)) {
+					t.Errorf("the agent's deadline = %v, %t; want the job deadline", dl, ok)
+				}
+				clock.t = jobStart.Add(tt.moveTo)
+				return tt.agentErr
+			})
+			mem, svc := workSetup(t, runner, work, nil)
+			clock = withJobDeadline(svc)
+
+			if ran, err := svc.RunState(ctx, 4); err != nil || !ran {
+				t.Fatalf("RunState = %t, %v", ran, err)
+			}
+			if len(work.pushed) != 0 || len(work.commits) != 0 || len(mem.Pulls) != 0 {
+				t.Errorf("nothing may be pushed: %v %v %d", work.pushed, work.commits, len(mem.Pulls))
+			}
+			is, _ := mem.GetIssue(ctx, 4)
+			if !is.HasLabel("ai/failed") || is.HasLabel("ai/working") {
+				t.Errorf("labels = %v", is.Labels)
+			}
+			report := lastComment(mem, 4)
+			for _, w := range tt.want {
+				if !strings.Contains(report, w) {
+					t.Errorf("report misses %q:\n%s", w, report)
+				}
+			}
+			for _, w := range tt.notWant {
+				if strings.Contains(report, w) {
+					t.Errorf("report holds %q:\n%s", w, report)
+				}
+			}
+		})
+	}
+}
+
+func TestACheckStoppedByTheJobDeadlineIsNoFailingCheckAndMakesNoNewAttempt(t *testing.T) {
+	ctx := context.Background()
+	work := &fakeWork{changed: [][]string{{"x.go"}}}
+	runner := &scriptRunner{replies: []agent.Result{{Text: implementerReport}, {Text: implementerReport}}}
+	var clock *jobClock
+	checks := func(context.Context, string, string) (string, error) {
+		clock.t = jobStart.Add(51 * time.Minute)
+		return "", errors.New("signal: killed")
+	}
+	mem, svc := workSetup(t, runner, work, checks)
+	clock = withJobDeadline(svc)
+
+	if _, err := svc.RunState(ctx, 4); err != nil {
+		t.Fatal(err)
+	}
+	if len(runner.tasks) != 1 {
+		t.Errorf("%d attempts, want 1: a stopped check is not a failing check", len(runner.tasks))
+	}
+	if len(work.pushed) != 0 {
+		t.Errorf("pushed %v", work.pushed)
+	}
+	if c := lastComment(mem, 4); !strings.Contains(c, "job's time ran out") || strings.Contains(c, "still fails") {
+		t.Errorf("report:\n%s", c)
+	}
+	if is, _ := mem.GetIssue(ctx, 4); !is.HasLabel("ai/failed") {
+		t.Errorf("labels = %v", is.Labels)
+	}
+}
+
+func TestAStateAgentDueAfterTheDeadlineDoesNotStartAndRetryStartsIt(t *testing.T) {
+	ctx := context.Background()
+	work := &fakeWork{changed: [][]string{{"x.go"}}}
+	runner := &scriptRunner{replies: []agent.Result{{Text: implementerReport}}}
+	mem, svc := workSetup(t, runner, work, nil)
+	clock := withJobDeadline(svc)
+	clock.t = jobStart.Add(51 * time.Minute)
+
+	if ran, err := svc.RunState(ctx, 4); err != nil || !ran {
+		t.Fatalf("RunState = %t, %v", ran, err)
+	}
+	if len(runner.tasks) != 0 {
+		t.Fatalf("the agent started after the deadline")
+	}
+	if is, _ := mem.GetIssue(ctx, 4); !is.HasLabel("ai/failed") {
+		t.Errorf("labels = %v", is.Labels)
+	}
+	if c := lastComment(mem, 4); !strings.Contains(c, "ran out of time") || !strings.Contains(c, "/ai retry") {
+		t.Errorf("comment:\n%s", c)
+	}
+
+	// The next job has a full job timeout.
+	mem.AddComment(4, "dev", "/ai retry")
+	if _, err := svc.HandleIssue(ctx, 4); err != nil {
+		t.Fatal(err)
+	}
+	svc.Deadline = clock.t.Add(50 * time.Minute)
+	if _, err := svc.RunState(ctx, 4); err != nil {
+		t.Fatal(err)
+	}
+	if len(runner.tasks) != 1 {
+		t.Errorf("%d runs after /ai retry, want 1", len(runner.tasks))
+	}
+}
+
+// EC-4, EC-6, AC-15: the reviewer finishes after the deadline; its review and the fix part are
+// written, and the part is refused, not started.
+func TestAFixPartOpenedAfterTheDeadlineIsRefused(t *testing.T) {
+	ctx := context.Background()
+	work := &fakeWork{merge: gitops.MergeResult{Merged: true}, changed: [][]string{{"a.go"}}}
+	var clock *jobClock
+	script := &scriptRunner{replies: []agent.Result{{Text: fixReview}, {Text: implementerReport}}}
+	runner := &afterRunner{Runner: script, after: func() { clock.t = jobStart.Add(51 * time.Minute) }}
+	mem, svc := v8Setup(t, runner, work)
+	clock = withJobDeadline(svc)
+	splitParent(t, mem, parentBranchOf5)
+
+	if ran, err := svc.RunState(ctx, 5); err != nil || !ran {
+		t.Fatalf("RunState = %t, %v", ran, err)
+	}
+	part := onlyPart(t, mem)
+	if reviews, _ := mem.ListReviews(ctx, mem.Pulls[0].Number); len(reviews) != 1 {
+		t.Errorf("%d reviews, want the parent's review delivered after the deadline", len(reviews))
+	}
+	if err := svc.RunOpened(ctx); err != nil {
+		t.Fatalf("RunOpened: %v", err)
+	}
+	if len(script.tasks) != 1 {
+		t.Errorf("%d runs, want the reviewer's only", len(script.tasks))
+	}
+	is, _ := mem.GetIssue(ctx, part.Number)
+	if !is.HasLabel("ai/failed") || !someComment(mem, part.Number, "ran out of time") || !someComment(mem, part.Number, "/ai retry") {
+		t.Errorf("part labels %v, comments:\n%s", is.Labels, joinBodies(mustComments(t, mem, part.Number)))
+	}
+}
+
+// afterRunner runs a function once an agent call ended.
+type afterRunner struct {
+	agent.Runner
+	after func()
+}
+
+func (a *afterRunner) Run(ctx context.Context, req agent.Request) (agent.Result, error) {
+	res, err := a.Runner.Run(ctx, req)
+	a.after()
+	return res, err
+}
+
+func TestACommandAfterTheDeadlineIsAnsweredWithoutTheAgent(t *testing.T) {
+	ctx := context.Background()
+	fake := &fakeRunner{res: agent.Result{Text: "an answer"}}
+	var clock *jobClock
+	runner := &afterRunner{Runner: fake, after: func() { clock.t = jobStart.Add(51 * time.Minute) }}
+	mem, svc := setup(t, runner)
+	clock = withJobDeadline(svc)
+	mem.AddComment(7, "dev", "/ai ask first?")
+	mem.AddComment(7, "dev", "/ai ask second?")
+
+	if _, err := svc.HandleIssue(ctx, 7); err != nil {
+		t.Fatal(err)
+	}
+	if len(fake.calls) != 1 {
+		t.Fatalf("%d agent runs, want the first command's only", len(fake.calls))
+	}
+	comments := joinBodies(mustComments(t, mem, 7))
+	if !strings.Contains(comments, "an answer") {
+		t.Errorf("the answered command is gone:\n%s", comments)
+	}
+	if !strings.Contains(comments, "time ran out") || !strings.Contains(comments, "Post the command again") {
+		t.Errorf("the later command has no out-of-time reply:\n%s", comments)
+	}
+}

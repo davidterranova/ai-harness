@@ -266,6 +266,10 @@ func (s *Service) askLine(ctx context.Context, number int64, cmd Command, pr for
 	if err != nil || !won {
 		return err
 	}
+	if s.jobOver() {
+		s.logJobStop("command not started: the job's time ran out", number, a.Name)
+		return s.finishLine(ctx, number, claim, cmd, s.jobRefuseMessage(a.Name))
+	}
 	is, err := s.T.GetIssue(ctx, number)
 	if err != nil {
 		return fmt.Errorf("get issue #%d: %w", number, err)
@@ -279,7 +283,7 @@ func (s *Service) askLine(ctx context.Context, number int64, cmd Command, pr for
 	}
 	s.setAgentLabel(ctx, number, labelWorking)
 	task := AskLineTask(s.Repo, s.pullContext(ctx, pr), cmd, entries)
-	res, runErr := s.Runner.Run(ctx, agent.Request{Agent: a, Task: task, Dir: s.Dir})
+	res, runErr := s.runAgent(ctx, agent.Request{Agent: a, Task: task, Dir: s.Dir})
 	s.discardPull(ctx, number)
 	if runErr != nil {
 		s.Log.Error("agent run failed", "issue", number, "agent", a.Name, "error", runErr)
