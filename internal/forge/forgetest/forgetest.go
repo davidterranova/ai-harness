@@ -83,6 +83,7 @@ func Run(t *testing.T, setup func(t *testing.T) Fixture) {
 		{"files", checkFiles},
 		{"access", checkAccess},
 		{"platform", checkPlatform},
+		{"workflow push", checkWorkflowPush},
 	}
 	for _, c := range checks {
 		t.Run(c.name, func(t *testing.T) { c.run(t, setup(t)) })
@@ -875,6 +876,17 @@ func checkAccess(t *testing.T, f Fixture) {
 	must(t, err, "git credentials")
 	if user == "" || token == "" {
 		t.Errorf("git credentials = %q, %q: want a user and a token", user, token)
+	}
+}
+
+// checkWorkflowPush pins that the call answers, or says it cannot tell (a GitHub client without the
+// App's key); it does not pin the answer, which depends on the platform's grants. The fixture's
+// account is set up to write the repository, and an installed App that cannot be read is no failure
+// of the contract.
+func checkWorkflowPush(t *testing.T, f Fixture) {
+	_, err := f.Forge.CanPushWorkflows(context.Background())
+	if err != nil && !errors.Is(err, forge.ErrUnsupported) {
+		t.Errorf("can push workflows: %v, want an answer or ErrUnsupported", err)
 	}
 }
 

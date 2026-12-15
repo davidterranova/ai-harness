@@ -188,6 +188,43 @@ func TestBranchProtection(t *testing.T) {
 	}
 }
 
+func TestCanPushWorkflows(t *testing.T) {
+	ctx := context.Background()
+	tests := []struct {
+		name        string
+		permissions string // the installation's "permissions" member
+		want        bool
+	}{
+		{"workflows write", `{"contents":"write","workflows":"write"}`, true},
+		{"workflows read only", `{"contents":"write","workflows":"read"}`, false},
+		{"no workflows permission", `{"contents":"write"}`, false},
+		{"no permissions at all", `null`, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c, f, _ := newApp(t, true)
+			f.permissions = tt.permissions
+			got, err := c.CanPushWorkflows(ctx)
+			if err != nil || got != tt.want {
+				t.Errorf("CanPushWorkflows = %t, %v; want %t", got, err, tt.want)
+			}
+		})
+	}
+
+	t.Run("the App is not installed", func(t *testing.T) {
+		c, _, _ := newApp(t, false)
+		if _, err := c.CanPushWorkflows(ctx); !errors.Is(err, forge.ErrNotFound) {
+			t.Errorf("err = %v, want ErrNotFound", err)
+		}
+	})
+	t.Run("without the App's key", func(t *testing.T) {
+		tokenOnly, _ := newFake(t, map[string]func(http.ResponseWriter, string){})
+		if _, err := tokenOnly.CanPushWorkflows(ctx); !errors.Is(err, forge.ErrUnsupported) {
+			t.Errorf("err = %v, want ErrUnsupported", err)
+		}
+	})
+}
+
 func TestTheAppsBotAccess(t *testing.T) {
 	ctx := context.Background()
 	for _, installed := range []bool{true, false} {

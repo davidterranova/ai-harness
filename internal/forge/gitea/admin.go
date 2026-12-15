@@ -40,6 +40,9 @@ func (c *Client) CollaboratorPermission(ctx context.Context, user string) (strin
 	return c.Permission(ctx, user)
 }
 
+// CanPushWorkflows is always true: the bot's token pushes workflow files like any other.
+func (c *Client) CanPushWorkflows(context.Context) (bool, error) { return true, nil }
+
 func (c *Client) AddCollaborator(ctx context.Context, user, permission string) error {
 	return c.do(ctx, http.MethodPut, c.repoPath("/collaborators/%s", url.PathEscape(user)), map[string]string{"permission": permission}, nil)
 }

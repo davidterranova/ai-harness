@@ -61,6 +61,8 @@ type fakeApp struct {
 	pub       *rsa.PublicKey
 	installed bool
 	now       func() time.Time
+	// permissions is the "permissions" member of the installation; empty omits it.
+	permissions string
 
 	mu     sync.Mutex
 	minted int
@@ -82,6 +84,10 @@ func (f *fakeApp) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case path == "/repos/o/r/installation" && asApp():
 		if !f.installed {
 			http.Error(w, `{"message":"Not Found"}`, http.StatusNotFound)
+			return
+		}
+		if f.permissions != "" {
+			_, _ = fmt.Fprintf(w, `{"id":42,"permissions":%s}`, f.permissions)
 			return
 		}
 		_, _ = fmt.Fprint(w, `{"id":42}`)

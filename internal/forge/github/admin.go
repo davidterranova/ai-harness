@@ -70,6 +70,22 @@ func (c *Client) CollaboratorPermission(ctx context.Context, user string) (strin
 	return forge.PermissionWrite, nil
 }
 
+// CanPushWorkflows reports whether the App's installation on the repository grants Workflows write,
+// which GitHub requires to push under .github/workflows. Reading the installation needs the App's
+// id and key (ErrUnsupported without them); ErrNotFound means the App is not installed.
+func (c *Client) CanPushWorkflows(ctx context.Context) (bool, error) {
+	if c.app == nil {
+		return false, fmt.Errorf("%w: reading the installation's permissions needs the GitHub App (set FORGE_APP_ID and FORGE_APP_KEY)", forge.ErrUnsupported)
+	}
+	var inst struct {
+		Permissions map[string]string `json:"permissions"`
+	}
+	if err := c.asApp(ctx, http.MethodGet, c.repoPath("/installation"), nil, &inst); err != nil {
+		return false, fmt.Errorf("the App's installation on %s: %w", c.repo, err)
+	}
+	return inst.Permissions["workflows"] == "write", nil
+}
+
 // AddCollaborator invites a user with the permission. The App's bot cannot be invited: the App is
 // installed on the repository by hand, and the error says where.
 func (c *Client) AddCollaborator(ctx context.Context, user, permission string) error {

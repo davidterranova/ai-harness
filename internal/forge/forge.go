@@ -319,6 +319,11 @@ type Access interface {
 	// GitCredentials returns the user and token git authenticates with over HTTPS, as the account the
 	// forge acts as. Ask again before each use: the token may be short-lived (G14).
 	GitCredentials(ctx context.Context) (user, token string, err error)
+	// CanPushWorkflows reports whether the account the forge acts as may push changes under CIDir():
+	// always on Gitea; on GitHub, whether the App's installation grants Workflows write. It returns
+	// ErrUnsupported when the forge cannot tell with what it has (GitHub without the App's key), and
+	// ErrNotFound when the App is not installed on the repository.
+	CanPushWorkflows(ctx context.Context) (bool, error)
 }
 
 // Parts links a split ticket to the tickets it was split into (G8). How the link is kept is the
