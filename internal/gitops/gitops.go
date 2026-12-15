@@ -49,6 +49,11 @@ func (r Repo) authHeader(ctx context.Context) (string, error) {
 }
 
 func (r Repo) git(ctx context.Context, args ...string) (string, error) {
+	return r.gitIn(ctx, "", args...)
+}
+
+// gitIn runs git with stdin as its standard input.
+func (r Repo) gitIn(ctx context.Context, stdin string, args ...string) (string, error) {
 	full := args
 	header, err := r.authHeader(ctx)
 	if err != nil {
@@ -60,6 +65,9 @@ func (r Repo) git(ctx context.Context, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, "git", full...)
 	cmd.Dir = r.Dir
 	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
+	if stdin != "" {
+		cmd.Stdin = strings.NewReader(stdin)
+	}
 	var out, errOut bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errOut
 	if err := cmd.Run(); err != nil {
