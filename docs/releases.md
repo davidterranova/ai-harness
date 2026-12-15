@@ -18,7 +18,7 @@ A change that needs action in onboarded repositories adds an entry here, under t
 
 **A rerun.** If a step fails (a token without a permission, the platform down, an upload cut short), the release or the package may be incomplete until you rerun the failed workflow run of the tag: the run of `image.yaml` for `vX.Y.Z`, which publishes the image again, then the release and the package. A rerun completes the existing release instead of making a second one and replaces each file in both places with the one it built, so each name appears once in each, and the release and the package always hold the same bytes. A failed image build publishes no release and no package: rerun the image workflow of the tag. Never push a release tag by hand: a tag on a commit whose `Version` differs publishes nothing.
 
-## Unreleased (next after v0.13.0)
+## v0.14.0
 
 - **Onboarded repositories run on their own runners and install the harness instead of pulling our image** ([Inc 11](plans/own-runtime.md), iteration 4). No action is needed in an onboarded repository until it upgrades: its workflows keep running the image they pin, and nothing changes in them. What changes for new onboardings, and for a repository that upgrades to `v0.14.0` (see the next entry):
   - `.ai-harness/project.yaml` takes `runners` (`agent`: `runs_on`, `container`, `setup`; `sync`: `runs_on`, `container`), default `ubuntu-latest` and no container ([usage](usage.md#runners)). The generated workflows run where it says, with no fixed label and no `credentials:`.

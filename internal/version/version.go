@@ -5,4 +5,4 @@ package version
 // (git.cbx95.kitesize.fr/ai-bot/harness-runner:<Version>); the cut workflow changes it in a release pull request, and
 // merging that into main tags it and publishes the release (.gitea/workflows/cut.yaml, release.yaml, image.yaml,
 // docs/releases.md).
-const Version = "v0.13.0"
+const Version = "v0.14.0"
