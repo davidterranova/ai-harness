@@ -7,7 +7,7 @@
 - **From the pinned image** (`harness-runner:<tag>`, set in the two workflow files) the repository receives the engine (the `harness` CLI), the workflow catalog and the agents. Changing the tag changes all three at once.
 - **The repository owns** `.ai-harness/project.yaml` (its checks, its settings, and `workflows.enabled`, the workflows it uses) and its code.
 - **Generated files**, written by `harness onboard` into the onboarding pull request and then the repository's to edit: `.gitea/workflows/harness.yaml` and `.gitea/workflows/agents.yaml` (the two workflows that run the engine) and `.gitea/ISSUE_TEMPLATE/<workflow>.md` (one issue template per workflow).
-- **Secrets** connecting the two: `AI_BOT_TOKEN` and `CLAUDE_CODE_OAUTH_TOKEN` (see [Secrets](#secrets)). **Variables**: `HARNESS_BOT_LOGIN`, `HARNESS_ALLOWED_USERS` and, when needed, `HARNESS_PAUSED`. The bot account is `ai-bot`.
+- **Secrets** connecting the two: `AI_BOT_TOKEN` and the Claude credential, `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY` as the repository's `claude.auth` says (see [Secrets](#secrets)). **Variables**: `HARNESS_BOT_LOGIN`, `HARNESS_ALLOWED_USERS` and, when needed, `HARNESS_PAUSED`. The bot account is `ai-bot`.
 - **Reconcile maintains** the `status/*`, `workflow/*` and `ai/*` labels and the boards, so they follow the workflows the repository enables.
 - **ai-harness keeps no record of the repository.** Onboarding and upgrading change the target repository only; what it runs is in its own workflow files and `.ai-harness/project.yaml`. Anyone can onboard a repository from a release of the harness without a change to `ai-harness`.
 - **Workflow versions and tickets.** A ticket stays pinned to the workflow version it started with. `workflows.enabled` only sets the version given to new tickets.
@@ -153,6 +153,7 @@ Useful flags:
 | `--image-tag` | the engine's `harness version` | The harness release the repository pins. A release before `v0.10.0` is refused: its engine cannot run the workflows onboarding writes (`FORGE_*` variables, `harness clone`). |
 | `--maintainers a,b` | the owner (you, for an organisation) | Who may push to and merge into the default branch. |
 | `--allowed-users a,b` | the maintainers | Who may command agents (`HARNESS_ALLOWED_USERS`). |
+| `--claude-auth oauth_token\|api_key` | `oauth_token` | The Claude credential agents run with. It is written as `claude.auth` in `project.yaml` and decides the secret: `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY` (see [Secrets](#secrets)). |
 
 Running it again is safe: each step reports `[ok]` when already in place.
 
@@ -161,7 +162,7 @@ Running it again is safe: each step reports `[ok]` when already in place.
 | Step | Effect |
 |---|---|
 | bot access | `ai-bot` becomes a **write** collaborator |
-| secrets | checks `AI_BOT_TOKEN` and `CLAUDE_CODE_OAUTH_TOKEN` at the repository or organisation level, and reports what is missing (`[todo]`); it cannot create tokens |
+| secrets | checks `AI_BOT_TOKEN` and the Claude secret of `--claude-auth` (`CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY`) at the repository or organisation level, and reports what is missing (`[todo]`); it cannot create tokens |
 | variables | `HARNESS_BOT_LOGIN`, `HARNESS_ALLOWED_USERS` on the repository (`HARNESS_PAUSED`, the kill switch, is set only when needed) |
 | branch protection | if the default branch has no rule: push and merge by the maintainers only (an existing rule is left alone) |
 | labels and boards | the `status/*`, `workflow/*` and `ai/*` labels, and one board per workflow |
@@ -173,7 +174,11 @@ It exits with an error while a step is `[todo]`, so you can't miss one.
 
 Both are best set once on the organisation (Settings › Actions › Secrets), where every repository in it sees them:
 
-- **`CLAUDE_CODE_OAUTH_TOKEN`**: the output of `claude setup-token`, on one line (108 characters, starting with `sk-ant-oat01-`).
+- **The Claude credential**, one of two, as `--claude-auth` says (the repository's `claude.auth`). Set only the one the repository uses:
+  - `oauth_token` (the default): **`CLAUDE_CODE_OAUTH_TOKEN`**, the output of `claude setup-token`, on one line (108 characters, starting with `sk-ant-oat01-`). The agents use that subscription.
+  - `api_key`: **`ANTHROPIC_API_KEY`**, an Anthropic API key from the Console, on one line (starting with `sk-ant-api03-`). The agents bill that account.
+
+  The job passes only the chosen one to Claude. A secret of the other kind, left over from before, is not read.
 - **`AI_BOT_TOKEN`**: a token of `ai-bot` with the scopes `write:repository, write:issue, read:user, read:package`. To mint it in the Gitea pod and store it on the organisation without printing it, set `TEA_LOGIN` to your `tea` login name (`tea login list`) and run:
 
   ```
@@ -259,7 +264,7 @@ A repository whose code and pull requests stay on GitHub is onboarded the same w
 
   (`bin/harness` is the downloaded binary, [above](#getting-the-binary); from a checkout, `go run ./cmd/harness`.)
 
-- **Secrets**, on the repository or its organisation: `AI_BOT_APP_KEY`, `CLAUDE_CODE_OAUTH_TOKEN` and `HARNESS_REGISTRY_TOKEN` (see [below](#tokens-and-secrets-on-github)). Onboarding checks they exist, never creates them, and sets the variables `AI_BOT_APP_ID` and `HARNESS_BOT_LOGIN` (the App's bot) itself.
+- **Secrets**, on the repository or its organisation: `AI_BOT_APP_KEY`, the Claude credential (`CLAUDE_CODE_OAUTH_TOKEN`, or `ANTHROPIC_API_KEY` with `--claude-auth api_key`) and `HARNESS_REGISTRY_TOKEN` (see [below](#tokens-and-secrets-on-github)). Onboarding checks they exist, never creates them, and sets the variables `AI_BOT_APP_ID` and `HARNESS_BOT_LOGIN` (the App's bot) itself.
 - **Bot access** is the App's installation: onboarding checks it and, when it is missing, gives the install link instead of adding a collaborator.
 - **Runners**: the jobs run on the self-hosted runners `harness-agent` (agent runs) and `harness-sync` (board sync), on the operator's MacBook, in a Colima VM of their own: two runners per repository, registered by `local-k3s`'s `infrastructure/github/mac-runner/install.sh owner/repo` (runbook `tasks/github-mac-runner.md`). Board sync runs only while the Mac is on; the next reconcile repairs what it missed.
 - **Branch protection** is a ruleset that lets only the repository's admins push to and merge into the default branch (rulesets name roles, not users). GitHub offers rulesets on public repositories and on paid plans only: on a private repository of a free personal account, onboarding reports protection as `unavailable` and carries on. The engine has no merge call and agents never hold the token, but that second line of defence is missing there.
@@ -274,7 +279,8 @@ A repository whose code and pull requests stay on GitHub is onboarded the same w
 | `AI_BOT_APP_ID` | the App's numeric id | Actions **variable** of the repository; onboarding sets it from `--app-id` | permanent |
 | `AI_BOT_APP_KEY` | the App's private key, which mints its tokens | Actions **secret** | until you delete the key |
 | `HARNESS_REGISTRY_TOKEN` | a read-only token of `ai-bot` on the Gitea registry the runner image comes from | Actions **secret** | until revoked |
-| `CLAUDE_CODE_OAUTH_TOKEN` | the Claude token agents run with | Actions **secret** | about a year |
+| `CLAUDE_CODE_OAUTH_TOKEN` | the Claude token agents run with, for `--claude-auth oauth_token` (the default) | Actions **secret** | about a year |
+| `ANTHROPIC_API_KEY` | an Anthropic API key, instead of the token, for `--claude-auth api_key` | Actions **secret** | until revoked |
 | `FORGE_TOKEN` | your own token, as the operator, for `harness onboard` and `harness upgrade` | your shell only, never stored | as short as you like |
 
 The commands below store secrets with the GitHub CLI, which reads the value from a file or a pipe and never prints it. Log it in once with `gh auth login` (an account that administers the repository). Replace `owner/repo` with the repository; for an organisation, `--org <org> --visibility all` (or `--visibility selected --repos <repo>,<repo>`) instead of `--repo` shares a secret with its repositories.
@@ -315,11 +321,17 @@ unset T
 - `read:package` only lets the jobs pull the image: it cannot touch a repository, an issue or another package.
 - With `--registry-user`, mint it for that account instead of `ai-bot`. Revoke an unused one from the account's Settings › Applications.
 
-**4. `CLAUDE_CODE_OAUTH_TOKEN`.** The output of `claude setup-token` (one line, 108 characters, starting with `sk-ant-oat01-`). Run the command, then paste the token at the prompt, which does not echo it:
+**4. `CLAUDE_CODE_OAUTH_TOKEN`** (`--claude-auth oauth_token`, the default). The output of `claude setup-token` (one line, 108 characters, starting with `sk-ant-oat01-`). Run the command, then paste the token at the prompt, which does not echo it:
 
 ```
 claude setup-token
 gh secret set CLAUDE_CODE_OAUTH_TOKEN --repo owner/repo
+```
+
+With `--claude-auth api_key`, store an Anthropic API key (one line, starting with `sk-ant-api03-`) as `ANTHROPIC_API_KEY` instead. The command prompts for the value and does not echo it:
+
+```
+gh secret set ANTHROPIC_API_KEY --repo owner/repo
 ```
 
 **5. `FORGE_TOKEN`, your operator token.** Settings › Developer settings › Personal access tokens › **Fine-grained tokens** › **Generate new token**:
