@@ -23,7 +23,7 @@ func (timeoutErr) Timeout() bool   { return true }
 func (timeoutErr) Temporary() bool { return true }
 
 func TestLocalNetworkHint(t *testing.T) {
-	if h := localNetworkHint("192.168.0.132", timeoutErr{}); !strings.Contains(h, "docs/usage.md") {
+	if h := localNetworkHint("192.168.1.10", timeoutErr{}); !strings.Contains(h, "docs/usage.md") {
 		t.Errorf("private timeout: hint = %q", h)
 	}
 	if h := localNetworkHint("8.8.8.8", timeoutErr{}); h != "" {
@@ -32,7 +32,7 @@ func TestLocalNetworkHint(t *testing.T) {
 	if h := localNetworkHint("git.example.com", timeoutErr{}); h != "" {
 		t.Errorf("hostname: hint = %q", h)
 	}
-	if h := localNetworkHint("192.168.0.132", errors.New("refused")); h != "" {
+	if h := localNetworkHint("192.168.1.10", errors.New("refused")); h != "" {
 		t.Errorf("non-timeout: hint = %q", h)
 	}
 }

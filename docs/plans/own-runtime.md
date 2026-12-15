@@ -22,7 +22,7 @@ The goal: an onboarded repository uses ai-harness only as the **provider of harn
 | O2 | **A repository chooses its runners in `.ai-harness/project.yaml`** (`runners.agent`, `runners.sync`: labels, an optional container image, optional setup commands). The generated workflows are rendered from it, so `harness upgrade` keeps them. The default is `ubuntu-latest` for both jobs and no container. | Today the labels live only in generated files, which an upgrade overwrites. `project.yaml` is already the repository's own file and is read by every command. |
 | O3 | **A repository chooses its Claude credential in `.ai-harness/project.yaml`** (`claude.auth`): `oauth_token`, a subscription token from `claude setup-token` in the secret `CLAUDE_CODE_OAUTH_TOKEN`, or `api_key`, an Anthropic API key in `ANTHROPIC_API_KEY`. `auth.mode` in `harness/claude.yaml` stays as the default (`oauth_token`). The engine passes only the chosen credential to `claude` and strips the other, because the CLI prefers `ANTHROPIC_API_KEY` when both are set. Bedrock, Vertex and gateways are out of scope. | Billing follows the repository's owner. These two modes need no change to the model aliases, the cost estimate or the CLI flags. |
 | O4 | **The Claude Code CLI version is pinned once, in `harness/claude.yaml` (`cli.version`).** The install step reads it from the release. `image/Dockerfile` takes it as a build argument from that file, and a test checks that the two agree. | The CLI version is part of agent behaviour, like the prompts, so it ships with the catalog. Today it is only an `ARG` in the Dockerfile, which adopters no longer use. |
-| O5 | **ai-harness becomes a public repository**, so its Gitea release pages serve the archives, the checksum file and `install.sh` without a token. Before the switch, the full history is audited for secrets and for operator details that should not be public. Changing the visibility is done by David by hand. | Runners and laptops fetch releases with no credential from us. It is also the simplest way to let others read the catalog and prompts they run. |
+| O5 | **ai-harness becomes a public repository**, so its Gitea release pages serve the archives, the checksum file and `install.sh` without a token. The instance lets anonymous visitors read public repositories (`REQUIRE_SIGNIN_VIEW = expensive`, amended after the audit, iteration 3). Before the switch, the full history is audited for secrets and for operator details that should not be public. Changing the visibility is done by David by hand. | Runners and laptops fetch releases with no credential from us. It is also the simplest way to let others read the catalog and prompts they run. |
 | O6 | **Image-mode repositories are moved by `harness upgrade`.** When `project.yaml` has no `runners`, the upgrade writes them from the old workflows: their `runs-on` labels, and for the `go` image, a public Go image as the agent container plus a setup step that installs `golangci-lint` at the version the image had. It sets `claude.auth: oauth_token`. The pull request says what it moved. | `homelab/cqrs` and the scratch repositories keep running on the same machines, and no one rewrites workflow files by hand. |
 | O7 | **ai-harness itself is unchanged.** It keeps running in `harness-runner:main`, built by `image.yaml`, which stays in use for its own jobs (agents, onboarding requests, digest). Onboarded repositories no longer use the image. | ai-harness builds the harness and must run what it ships at every merge (D12). Moving it to install mode can come later, on its own. |
 | O8 | **Agents run with whatever isolation the repository's runner gives.** The engine still strips the forge credentials from the agent's environment (`forge.TokenVars`). The docs recommend ephemeral runners or a container for the agent job, and say that an agent's shell commands run with the runner's access. | Our image used to put every job in a container. A bare self-hosted runner is the adopter's choice, but it must be an informed one. |
@@ -105,6 +105,51 @@ install.sh [--claude] [--prefix DIR] VERSION
 - When `project.yaml` has no `runners`, the upgrade migrates the repository (O6) and changes `project.yaml` even without `--latest-workflows`. The report lists each moved setting.
 - The target release must be the first one with install mode or later. An older target keeps refusing, as G16 does.
 
+## Audit before going public (iteration 3, 2026-12-15)
+
+What was scanned: a mirror clone of every ref the server holds (577 commits, 136 pull request refs, 14 tags, including the `archive/*` tags and their deleted pilot records), every historical blob (1620), every commit message, the bodies of the 206 issues and pull requests and their 403 comments, and the job logs of 26 recent agent, onboarding and board-sync jobs. The tools were `gitleaks` on the history and the logs, plus a pattern scan for Anthropic, GitHub, AWS and Slack tokens, private key bodies, `token|password|secret = <long value>` assignments, and 40-hex strings that are not objects of the repository (the shape of a Gitea token).
+
+### Secrets
+
+**None found.** `gitleaks` flags two test fixtures: a `-----BEGIN RSA PRIVATE KEY-----` header with no body (`internal/forge/config_test.go`) and `githubSecret = "github-operator-secret-value"` (`internal/onboardreq/service_test.go`). Every 40-hex string in the history, the issues and the comments is a git object id: a commit, a blob in a test, or a patch's `from`/`to` in a CI handoff. The sampled job logs hold no credential. Actions masks the secrets (`***`), and the engine hides tokens. Nothing has to be revoked.
+
+The log scan is a sample. There are 4,171 Actions runs, and their logs become readable with the repository, including agent transcripts.
+
+### Blocker: the instance does not serve anonymous users
+
+`git.cbx95.kitesize.fr` requires sign-in for every page and API call: `/explore/repos` redirects to the login page, and the API answers `403 Only signed in user is allowed to call APIs`. That is Gitea's `REQUIRE_SIGNIN_VIEW`. A public repository there is still not downloadable without a token, so O5 as written does not give token-free downloads. Two more things would have to change:
+
+- the instance setting, which is managed by Flux in `local-k3s`: `REQUIRE_SIGNIN_VIEW = false`, or `expensive`, which still keeps anonymous users off the costly pages. Every public repository and user profile of the instance then becomes readable by anyone;
+- the `homelab` organisation, which is private today. A public repository in a private organisation is not visible to anonymous users.
+
+The host resolves publicly and answers on its public address, so runners outside the LAN can reach it once anonymous access is on. Only a live run from outside proves it (AC8). Every runner of every adopter would then depend on the homelab being up.
+
+### Personal and operator details that become public
+
+| What | Where | Can it be removed? |
+|---|---|---|
+| A personal email as commit author | 354 commits authored as `davidp.terranova@gmail.com`; the rest use Gitea noreply addresses | Only by rewriting history: new commit ids for every branch, tag and pull request ref, and every clone breaks. |
+| The LAN address of the Gitea host (`192.168.0.132`) | `docs/usage.md` (macOS local network note), `internal/forge/gitea/gitea_test.go`, issue #40, 81 places in history | At `main`, by replacing it with a documentation address (`192.0.2.10`). It stays in history. |
+| Homelab layout: machine names (ThinkCentre, pi5, MacBook, Colima), `local-k3s`, `kubectl` runbooks that mint the bot's token in the Gitea pod | 8 files at `main` (`docs/onboarding.md`, `docs/usage.md`, `docs/releases.md`, the plans, `.gitea/workflows/agents.yaml`, `internal/onboard/onboard.go`), hundreds of places in history and in job logs (`macbook` runner name and labels) | At `main`, by moving the runbooks to `local-k3s` and keeping a generic step here. Iteration 4 removes the runner names from `onboard.go` anyway. It stays in history. |
+| Home directory paths (`/Users/davidterranova/...`) | 76 places in history (pilot records) | No; it names the account that already owns the repository. |
+| The onboarded repositories | `homelab/cqrs`, `davidterranova/ai-harness-scratch` in the deleted `projects/` files and in issues | Low impact. |
+
+### Decisions (taken with David on 2026-12-15)
+
+David chose **A1**: ai-harness is public on our instance.
+
+- `homelab` and `homelab/ai-harness` were switched to public on 2026-12-15. Every other repository stays private.
+- Anonymous read needs `REQUIRE_SIGNIN_VIEW = expensive` in `local-k3s` (`infrastructure/gitea/gitea-helmrelease.yaml`, runbook `tasks/gitea-forge.md` item 7.4), in a pull request David merges. Until Flux applies it, the repository is visible only to signed-in users.
+- B takes the default: the personal email stays in history.
+- C: the LAN address at `main` is replaced by a generic private address (`docs/usage.md`, the Gitea adapter's test). The `kubectl` runbooks stay until David decides whether they move to `local-k3s`.
+
+The options as they were put:
+
+
+- **A. Token-free downloads.** Either (1) keep O5 and open the instance to anonymous readers (`REQUIRE_SIGNIN_VIEW` off or `expensive` in `local-k3s`, `homelab` public, then ai-harness public), or (2) amend O5: ai-harness stays private, and the release job also publishes the archives, the checksum file and `install.sh` to a public, binary-only repository on GitHub, which is reachable from any runner and independent of the homelab. Recommended: (2). It needs no change to the instance, no history rewrite, and exposes none of the details above. Its cost is a GitHub token in the release job.
+- **B. The personal email in history** (only with A1). Recommended: accept it, since a rewrite breaks every clone and pull request ref.
+- **C. Operator details at `main`** (only with A1). Recommended: replace the LAN address and move the `kubectl` runbooks to `local-k3s` in this iteration.
+
 ## Acceptance criteria
 
 - [ ] **AC1** A repository's `claude.auth` decides which credential its agents get. Verified by table-driven tests in `internal/agent` and `internal/dispatch`: only the chosen variable reaches the child environment, `CheckToken` rejects the other mode's prefix, and `project.yaml` validation rejects an unknown mode. Also verified by one live run with each mode (`oauth_token` on the Gitea scratch repository, `api_key` on the GitHub one), or waived by David for `api_key` if no key is available.
@@ -137,9 +182,9 @@ Iterations 1, 2 and 3 are independent. Iteration 4 needs the auth setting (1) an
 | # | What | Branch | Status | PR |
 |---|---|---|---|---|
 | 0 | This plan | `feat/own-runtime` | in review | #206 |
-| 1 | Claude credential per repository | `feat/own-runtime-1-claude-auth` | in progress | #207 |
-| 2 | Install script and Claude CLI pin | `feat/own-runtime-2-install` | in progress | #209 |
-| 3 | Audit, then make ai-harness public | | todo | |
+| 1 | Claude credential per repository | `feat/own-runtime-1-claude-auth` | done | #207 |
+| 2 | Install script and Claude CLI pin | `feat/own-runtime-2-install` | done | #209 |
+| 3 | Audit, then make ai-harness public | `feat/own-runtime-3-audit` | in progress | #208 |
 | 4 | Runners in `project.yaml`, install-mode workflows | | todo | |
 | 5 | Upgrade moves image-mode repositories | | todo | |
 | 6 | Release, live runs, migrations | | todo | |
