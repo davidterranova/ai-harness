@@ -38,6 +38,10 @@ Wrap with context where the layer adds meaning: `fmt.Errorf("list comments of #%
 - Keep the label set lean. Reuse the exclusive `status/*` labels instead of adding new ones; new labels belong to the `workflow/*` or `ai/*` scopes and need a reason.
 - The engine never pushes an agent's change under `.gitea/` or `.github/`: it reverts it and hands it to a human as a patch in the pull request (`internal/dispatch/handoff.go`). Keep it that way; a branch's workflows run with the repository's secrets before review.
 
+## Releases
+
+Merging the `chore(release)` pull request (bumps `Version`, renames the unreleased heading of `docs/releases.md`) is the release: `.gitea/workflows/release.yaml` runs the shell scripts in `release/` (tag, check, notes and changelog, archives, publish), tested by `internal/release`. Do not push release tags by hand.
+
 ## Docs
 
 User-facing behaviour goes in [docs/usage.md](docs/usage.md), onboarding steps in [docs/onboarding.md](docs/onboarding.md). A change that requires action in onboarded repositories (a workflow file, a variable, a retired workflow version) adds an entry to [docs/releases.md](docs/releases.md), under the unreleased heading. Increments and decisions (D1…) are tracked in [docs/plans/gitea-harness.md](docs/plans/gitea-harness.md).

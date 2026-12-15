@@ -167,6 +167,27 @@ Run the binary of the target release: the files are rendered from the templates 
 - `--dry-run` reports the files that would change and the versions that would be raised, and writes nothing.
 - **Pinned versions.** Before it writes anything, also with `--dry-run`, it reads the repository's open tickets and checks that each `workflow/<name>@<version>` they are pinned to is in the target release's catalog. A version missing from it would leave the ticket stuck: the engine no longer knows its workflow, and the next reconcile only notes that the version "does not exist in the harness catalog". When one is missing, the upgrade stops, commits nothing and lists each ticket as `<owner>/<repo>#<n> (workflow/<name>@<version>)`. Finish or close those tickets, or move each with `/ai migrate <workflow>@<version>` to a version both releases have, then run it again. It stops too when the open tickets cannot be read. The catalog checked is the binary's own, so when `--image-tag` names another release the step says so: run the binary of the target release. A repository already up to date is not checked, since nothing changes.
 
+**Getting the binary of the target release.** Each release has archives on the ai-harness release page (`<ai-harness URL>/releases`; `/releases/latest` is the newest), for darwin/arm64, linux/arm64 and linux/amd64:
+
+```
+v=vX.Y.Z; os=linux; arch=amd64        # os: darwin or linux; arch: arm64, or amd64 on linux
+mkdir harness-$v && cd harness-$v
+# download harness_${v}_${os}_${arch}.tar.gz and harness_${v}_checksums.txt from the release page
+sha256sum --ignore-missing -c harness_${v}_checksums.txt      # macOS: shasum -a 256 -c, after keeping only your archive's line
+tar -xzf harness_${v}_${os}_${arch}.tar.gz
+cd harness_${v}_${os}_${arch}
+export FORGE_URL=... FORGE_TOKEN=...
+bin/harness upgrade --dry-run <owner>/<repo>
+```
+
+Run `bin/harness` from the archive's top directory: it reads the `harness/` catalog next to it. **The binary uses the catalog that `--harness`, `$HARNESS_HOME` or `./harness` points to**, so a `$HARNESS_HOME` left set to an older checkout pairs the new binary with an old catalog: unset it (`unset HARNESS_HOME`) before you run the archive.
+
+Alternatively, run the target release from its runner image, which holds the binary and its catalog (`HARNESS_HOME` is set in it):
+
+```
+docker run --rm -e FORGE_URL -e FORGE_REPO -e FORGE_TOKEN git.cbx95.kitesize.fr/ai-bot/harness-runner:vX.Y.Z harness upgrade <owner>/<repo>
+```
+
 It upgrades one repository per run: `ai-harness` keeps no list of the repositories that use it, so `--all` and `--registry` were removed ([release notes](releases.md)).
 
 A rerun with the same target opens no second pull request: it reports the open one. A branch left by a failed run or a closed pull request is deleted and made again from the default branch. A repository that is already up to date gets no pull request. It upgrades repositories onboarded with `v0.8.1` or later; one that pins a retired workflow version fails validation, so raise it by hand first, as the `v0.8.1` release note says. To do the same by hand:
