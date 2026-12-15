@@ -136,7 +136,7 @@ Iterations 1, 2 and 3 are independent. Iteration 4 needs the auth setting (1) an
 
 | # | What | Branch | Status | PR |
 |---|---|---|---|---|
-| 0 | This plan | `feat/own-runtime` | in review | |
+| 0 | This plan | `feat/own-runtime` | in review | #206 |
 | 1 | Claude credential per repository | | todo | |
 | 2 | Install script and Claude CLI pin | | todo | |
 | 3 | Audit, then make ai-harness public | | todo | |
