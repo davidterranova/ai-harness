@@ -118,7 +118,7 @@ func TestApproveMakesTheParentBranchAndItsDraftPullRequest(t *testing.T) {
 	if err != nil || !pr.Draft || pr.Base != "main" || !strings.HasPrefix(pr.Body, "Closes #5") || !strings.Contains(pr.Body, "- Schedule the export") {
 		t.Fatalf("pull request = %+v, %v", pr, err)
 	}
-	for _, want := range []string{"`" + parentBranchOf5 + "`", pr.URL, "split into 2 tickets"} {
+	for _, want := range []string{"`" + parentBranchOf5 + "`", pr.URL, "split into 2 tickets", "or here to start every part still in **Todo** at once"} {
 		if !strings.Contains(reply, want) {
 			t.Errorf("the reply misses %q:\n%s", want, reply)
 		}

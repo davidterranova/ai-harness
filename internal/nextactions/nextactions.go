@@ -90,9 +90,24 @@ func writeDone(b *strings.Builder, t Ticket) {
 	b.WriteString("**Commands** (comment on the ticket):\n\n" + askLine)
 }
 
+func (t Ticket) split() bool {
+	return t.Workflow.SplitState != "" && t.State.ID == t.Workflow.SplitState
+}
+
+// startMove is the move `/ai start` makes in the workflow: from the first state it moves a ticket out
+// of, which is where the parts of a split wait.
+func startMove(w workflow.Workflow) (workflow.State, workflow.Move, bool) {
+	for _, st := range w.States {
+		if m, ok := w.MoveFor(st, workflow.VerbStart); ok {
+			return st, m, true
+		}
+	}
+	return workflow.State{}, workflow.Move{}, false
+}
+
 func writeOpen(b *strings.Builder, t Ticket) {
 	fmt.Fprintf(b, "%s is in **%s** (`%s`), workflow `%s`.\n", subject(t), t.State.Column, t.State.Label, t.Workflow.Ref())
-	if t.Workflow.SplitState != "" && t.State.ID == t.Workflow.SplitState {
+	if t.split() {
 		b.WriteString("\nIt is split: it waits for its parts, and closes on its own once they are done.\n")
 	}
 	writeLabels(b, t)
@@ -130,6 +145,9 @@ func writeLabels(b *strings.Builder, t Ticket) {
 func writeMoves(b *strings.Builder, t Ticket) {
 	moves := t.Workflow.MoveCommands(t.State)
 	switch {
+	case len(moves) == 0 && t.split():
+		b.WriteString("\n**Move the ticket:** no command moves it; the engine does once its parts are done.\n")
+		return
 	case len(moves) == 0:
 		b.WriteString("\n**Move the ticket:** no move command (`/ai start`, `design`, `refine`, `reproduce`, `back`) applies from here.\n")
 		return
@@ -151,6 +169,9 @@ func commands(t Ticket) []string {
 	out := []string{askLine}
 	if t.plans() && !working {
 		out = append(out, "- `/ai approve`: approve the refined or designed ticket and move it on.\n")
+	}
+	if from, m, ok := startMove(t.Workflow); ok && t.split() {
+		out = append(out, fmt.Sprintf("- `/ai start`: start every part still in **%s**: each moves to **%s**, as `/ai start` on the part would.\n", from.Column, m.To.Column))
 	}
 	back, canBack := t.Workflow.ReworkTarget(t.State)
 	switch {
