@@ -5,7 +5,8 @@
 #   base  everything an agent needs that does not build code (board sync, /ai ask)
 #   go    base plus the Go toolchain, golangci-lint and make, for agents working on Go repositories
 #
-# Build from the repository root: docker build -f image/Dockerfile --target base .
+# Build from the repository root, with the pinned CLI version (`make image` does this):
+#   docker build -f image/Dockerfile --target base --build-arg CLAUDE_CODE_VERSION="$(sh image/claude-version.sh)" .
 #
 # Layer order: the tools first (tools, tools-go), this repository's engine and config last, in both
 # targets. A merge then changes only the last few MB of each image, and a runner that pulled an
@@ -21,10 +22,12 @@ COPY internal ./internal
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/harness ./cmd/harness
 
 FROM debian:trixie-slim AS downloads
-# Pinned for reproducible agent behaviour; bump deliberately.
-ARG CLAUDE_CODE_VERSION=2.1.339
+# The Claude Code CLI version has one source, cli.version in harness/claude.yaml. Pass it with
+# --build-arg CLAUDE_CODE_VERSION="$(sh image/claude-version.sh)" (image.yaml and `make image` do).
+ARG CLAUDE_CODE_VERSION
 ARG GOLANGCI_LINT_VERSION=v2.15.0
-RUN apt-get update \
+RUN test -n "${CLAUDE_CODE_VERSION}" || { echo "pass --build-arg CLAUDE_CODE_VERSION (see image/claude-version.sh)" >&2; exit 1; } \
+ && apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates curl \
  && for i in 1 2 3; do curl -fsSL --retry 3 https://claude.ai/install.sh | bash -s "${CLAUDE_CODE_VERSION}" && break; sleep 5; done \
  && cp -L /root/.local/bin/claude /out-claude \
