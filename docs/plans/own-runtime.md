@@ -189,7 +189,7 @@ Iterations 1, 2 and 3 are independent. Iteration 4 needs the auth setting (1) an
 | 1 | Claude credential per repository | `feat/own-runtime-1-claude-auth` | done | #207 |
 | 2 | Install script and Claude CLI pin | `feat/own-runtime-2-install` | done | #209 |
 | 3 | Audit, then make ai-harness public | `feat/own-runtime-3-audit` | done | #208 |
-| 4 | Runners in `project.yaml`, install-mode workflows | `feat/own-runtime-4-workflows` | in progress | |
+| 4 | Runners in `project.yaml`, install-mode workflows | `feat/own-runtime-4-workflows` | in progress | #211 |
 | 5 | Upgrade moves image-mode repositories | | todo | |
 | 6 | Release, live runs, migrations | | todo | |
 
