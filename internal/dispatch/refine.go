@@ -281,7 +281,7 @@ func (r *stateRun) readOnlyCheckout(ctx context.Context) (base string, done func
 func (r *stateRun) runReport(ctx context.Context, task, what, retry string, check func(text string) (problems []string, deliver func() error, err error)) error {
 	s := r.s
 	for attempt := 1; ; attempt++ {
-		res, err := s.Runner.Run(ctx, agentRequest(r, task))
+		res, err := s.runAgent(ctx, agentRequest(r, task))
 		r.add(res)
 		if err != nil {
 			return err

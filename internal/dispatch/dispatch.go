@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
@@ -108,6 +109,12 @@ type Service struct {
 	// or its organisation): no agent starts, and commands other than `/ai stop` are declined.
 	Paused bool
 	Log    *slog.Logger
+	// Deadline is when the agents job's time is out (the zero time: no limit): no agent call or check
+	// runs past it, and none starts after it. JobTimeout is the job's own limit, named in reports. Now
+	// is the clock, time.Now when nil.
+	Deadline   time.Time
+	JobTimeout time.Duration
+	Now        func() time.Time
 
 	// opened holds the fix parts this job opened; RunOpened starts their implementers (TD-2).
 	opened []openedPart
@@ -283,6 +290,10 @@ func (s *Service) ask(ctx context.Context, number int64, cmd Command) error {
 	if err != nil || !won {
 		return err
 	}
+	if s.jobOver() {
+		s.logJobStop("command not started: the job's time ran out", number, a.Name)
+		return s.T.EditComment(ctx, claim.ID, replyBody(cmd, s.jobRefuseMessage(a.Name)))
+	}
 	is, err := s.T.GetIssue(ctx, number)
 	if err != nil {
 		return fmt.Errorf("get issue #%d: %w", number, err)
@@ -308,7 +319,7 @@ func (s *Service) ask(ctx context.Context, number int64, cmd Command) error {
 	if onPull {
 		task = AskPullTask(s.Repo, s.pullContext(ctx, pr), comments, cmd)
 	}
-	res, runErr := s.Runner.Run(ctx, agent.Request{Agent: a, Task: task, Dir: s.Dir})
+	res, runErr := s.runAgent(ctx, agent.Request{Agent: a, Task: task, Dir: s.Dir})
 	if onPull {
 		s.discardPull(ctx, number)
 	}

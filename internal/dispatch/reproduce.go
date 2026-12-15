@@ -33,7 +33,7 @@ func (r *stateRun) reproduce(ctx context.Context) error {
 	}
 	task := ReproduceTask(s.Repo, r.is, r.comments, branch, resumed, r.answer) + mergeTask(base, merge)
 	for attempt := 1; ; attempt++ {
-		res, err := s.Runner.Run(ctx, agentRequest(r, task))
+		res, err := s.runAgent(ctx, agentRequest(r, task))
 		r.add(res)
 		if err != nil {
 			return err
@@ -67,7 +67,11 @@ func (r *stateRun) reproduce(ctx context.Context) error {
 			continue
 		}
 		command := testCommand(m[1])
-		out, runErr := s.States.Checks(ctx, s.Dir, command)
+		out, runErr := s.runCheck(ctx, command)
+		var jd *jobDeadlineError
+		if errors.As(runErr, &jd) {
+			return runErr // the job's time ran out: no verdict on the test
+		}
 		switch {
 		case runErr != nil && !didNotRun(runErr): // the test ran and fails: the bug is reproduced
 			return r.deliverReproduction(ctx, branch, res.Text, command, out)
