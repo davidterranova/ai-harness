@@ -30,7 +30,7 @@ for spec in "$@"; do
     status=1
     continue
   fi
-  size=$(printf '%s\n' "$sizes" | awk '{ s += $1 } END { printf "%d", s }')
+  size=$(printf '%s\n' "$sizes" | awk '{ s += $1 } END { printf "%.0f", s }')
   budget=$(awk -v key="$target/$arch" '$1 == key { print $2; exit }' "$budgets")
   if [ -z "$budget" ]; then
     echo "size-check: $target/$arch is $size bytes and has no budget: add a line '$target/$arch <bytes>' to $budgets" >&2
