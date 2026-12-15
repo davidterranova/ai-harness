@@ -47,9 +47,8 @@ func CheckBudgetCeiling(budget, ceiling float64) error {
 
 // Claude holds how the harness reaches Claude and the defaults every agent inherits.
 type Claude struct {
-	// TokenEnv is the environment variable that carries the credential (a Gitea Actions secret).
-	TokenEnv string
-	// AuthMode is oauth_token or api_key.
+	// AuthMode is the default credential mode, oauth_token or api_key; a repository's project.yaml
+	// can choose its own (ResolveAuth). The mode decides the secret (SecretFor).
 	AuthMode string
 	// Models maps aliases (fast, default, strong, xstrong) to model ids.
 	Models map[string]string
@@ -64,6 +63,9 @@ type Claude struct {
 	// MaxTicketBudgetUSD is the highest budget a command may give a ticket (`--budget`); 0 means no
 	// ceiling. A repository's project.yaml can set its own.
 	MaxTicketBudgetUSD float64
+	// CLIVersion is the Claude Code CLI version the release pins (cli.version); empty when the
+	// catalog does not pin one.
+	CLIVersion string
 }
 
 // Agent is one agent definition, with Claude defaults applied.
@@ -136,6 +138,15 @@ func (c Config) Agent(name string) (Agent, error) {
 	return a, nil
 }
 
+// CLIVersion is the Claude Code CLI version this catalog pins, which the install step and the
+// runner image install. It fails when the catalog pins none.
+func (c Config) CLIVersion() (string, error) {
+	if c.Claude.CLIVersion == "" {
+		return "", errors.New("claude.yaml: cli.version is not set")
+	}
+	return c.Claude.CLIVersion, nil
+}
+
 // Plans reports whether the named agent refines or designs tickets, the work `/ai approve` and the
 // feedback `/ai fix` apply to. An agent that is not defined does not.
 func (c Config) Plans(name string) bool {
@@ -154,9 +165,13 @@ func (c Config) Names() []string {
 
 type claudeFile struct {
 	Auth struct {
-		Mode   string `yaml:"mode"`
+		Mode string `yaml:"mode"`
+		// Secret is refused: the mode decides it.
 		Secret string `yaml:"secret"`
 	} `yaml:"auth"`
+	CLI *struct {
+		Version string `yaml:"version"`
+	} `yaml:"cli"`
 	Models   map[string]string `yaml:"models"`
 	Defaults struct {
 		Model              string  `yaml:"model"`
@@ -189,6 +204,8 @@ type agentFile struct {
 		Design    bool `yaml:"design"`
 	} `yaml:"can"`
 }
+
+var cliVersion = regexp.MustCompile(`^\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$`)
 
 var agentName = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
 
@@ -231,15 +248,19 @@ func Load(fsys fs.FS) (Config, error) {
 }
 
 func (cf claudeFile) toDomain() (Claude, error) {
-	c := Claude{AuthMode: cf.Auth.Mode, TokenEnv: cf.Auth.Secret, Models: cf.Models, MaxTurns: cf.Defaults.MaxTurns, TicketBudgetUSD: cf.Defaults.TicketBudgetUSD, MaxTicketBudgetUSD: cf.Defaults.MaxTicketBudgetUSD}
+	c := Claude{AuthMode: cf.Auth.Mode, Models: cf.Models, MaxTurns: cf.Defaults.MaxTurns, TicketBudgetUSD: cf.Defaults.TicketBudgetUSD, MaxTicketBudgetUSD: cf.Defaults.MaxTicketBudgetUSD}
 	var errs []error
-	switch c.AuthMode {
-	case "oauth_token", "api_key":
-	default:
-		errs = append(errs, fmt.Errorf("auth.mode %q must be oauth_token or api_key", c.AuthMode))
+	if cf.CLI != nil {
+		c.CLIVersion = cf.CLI.Version
+		if !cliVersion.MatchString(c.CLIVersion) {
+			errs = append(errs, fmt.Errorf("cli.version %q must look like 2.1.339", c.CLIVersion))
+		}
 	}
-	if c.TokenEnv == "" {
-		errs = append(errs, errors.New("auth.secret is required"))
+	if err := CheckAuthMode(c.AuthMode); err != nil {
+		errs = append(errs, fmt.Errorf("auth.mode %w", err))
+	}
+	if cf.Auth.Secret != "" {
+		errs = append(errs, errors.New("auth.secret is not accepted: the secret follows auth.mode (oauth_token: CLAUDE_CODE_OAUTH_TOKEN, api_key: ANTHROPIC_API_KEY)"))
 	}
 	model, err := resolveModel(cf.Defaults.Model, cf.Models)
 	if err != nil {

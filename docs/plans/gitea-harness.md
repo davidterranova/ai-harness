@@ -24,7 +24,7 @@ The earlier design specs (Draft v2: PRD, workflows, agent definitions, the FT-00
 | D2 | **Labels are the source of truth for state. The harness moves board cards to match them.** Scoped, exclusive labels `status/todo`, `status/in-progress`, `status/in-review`, `status/done`. The `ai/*` agent-state labels form a second exclusive scope. | Gitea Actions fires `issues: labeled`, but moving a card on the board fires no event. Exclusive scoped labels make "one status at a time" a Gitea guarantee, the same way a column does. A `board-sync` job moves the card through the 28.4 project API whenever a status label changes, and a scheduled reconciler repairs any drift. To change state, you change the label. A card dragged by hand is moved back at the next reconcile. |
 | D7 | **Upgrade Gitea 1.27 → 28.4** as the first step of Inc 0. | 28.4 is the first release with the project board API that D2 needs. Upgrade with a backup and through the Helm chart. |
 | D8 | **Two runner pools, when contention shows.** Control jobs (board sync, dispatch checks) go to a light runner label `harness-control` with capacity of 4 or more. Agent runs go to either architecture (the runner image is multi-arch, see below). | Otherwise a board move waits behind a long agent run. Today there are 4 runner slots and one user, so at most one or two implementer runs at a time; board sync still finds a free slot. Add the pool when a board move waits on agents (file it as `harness/friction`). |
-| D3 | **Thin trigger workflow per onboarded repo + engine in a container image.** Each onboarded repo has one short `.gitea/workflows/ai-harness.yaml` that runs `harness dispatch` inside `…/ai-harness/runner:<version>`. | No cross-repo reusable-workflow tricks. The harness version is pinned per repo through the image tag, and an upgrade is one tag bump. |
+| D3 | **Thin trigger workflow per onboarded repo + engine in a container image.** Each onboarded repo has one short `.gitea/workflows/ai-harness.yaml` that runs `harness dispatch` inside `…/ai-harness/runner:<version>`. Amended 2026-12-15 (Inc 11, [O1](own-runtime.md)): onboarded repositories no longer run in the image. Their jobs install the pinned release (binary, catalog and Claude Code CLI) on their own runners, and the version is pinned by `HARNESS_VERSION` in the two workflow files. The image is kept for ai-harness itself (O7). | No cross-repo reusable-workflow tricks. The harness version is pinned per repo through the image tag, and an upgrade is one tag bump. |
 | D4 | **Engine = small Go CLI (`harness`)** with commands `dispatch`, `validate`, `sync-labels`, `onboard`. | Typed config loading and validation, one static binary in the image, and the repository-pattern conventions already in use. |
 | D5 | **A dedicated bot user (`ai-bot`)** with a personal access token and TOTP enrolled, because this instance enforces 2FA (spike F5). It has write access only to onboarded repos and is **never allowed to merge** (branch protection on `main`). | Comments and pushes are attributable. Unlike the per-job token, PRs opened with this token do trigger workflows, so the reviewer can run. Loop guards are needed (see Guardrails). |
 | D6 | **A human always merges.** Merging is the release gate for now. | The simplest gate that still keeps the human in control. |
@@ -416,6 +416,17 @@ Scope, decisions, contract and iterations: [no-registry.md](no-registry.md). In 
 
 **Done when:** every acceptance criterion of [no-registry.md](no-registry.md) is ticked with its evidence, or waived by David.
 
+### Inc 11: Repositories bring their own runners and Claude
+
+**Value:** an onboarded repository uses ai-harness only as the provider of harness capabilities. It runs them on its own runners, with its own Claude credential, and pulls new releases from the public ai-harness.
+
+Scope, decisions, contract and iterations: [own-runtime.md](own-runtime.md). In short:
+- Jobs install the pinned release (binary, catalog and Claude Code CLI) on the repository's runner. There is no image or registry credential.
+- `.ai-harness/project.yaml` names the runners (`runners`) and the Claude credential (`claude.auth`: a subscription token or an API key).
+- ai-harness becomes public, after an audit, so releases download without a token. `harness upgrade` moves image-mode repositories over.
+
+**Done when:** every acceptance criterion of [own-runtime.md](own-runtime.md) is ticked with its evidence, or waived by David.
+
 ## Guardrails from day one
 
 - Only the repository owner and the users in the `HARNESS_ALLOWED_USERS` Actions variable can command agents. Payloads have no `author_association` (spike F3), and a bot that isn't an admin cannot look up other users' permissions (spike F10). Only repo admins can change the variable.
@@ -461,5 +472,6 @@ Scope, decisions, contract and iterations: [no-registry.md](no-registry.md). In 
 | 8 | Ticket refinement ([plan](refinement.md)) | 7 | `docs/refinement-plan`, then one branch per iteration | in progress | #63 |
 | 9 | Repositories on other git platforms ([plan](forges.md)) | 4 | `docs/forges-plan`, then one branch per iteration | in progress | |
 | 10 | Adopting the harness without the registry ([plan](no-registry.md)) | 5, 6 | `feat/no-registry`, then one branch per iteration | done | #157 |
+| 11 | Repositories bring their own runners and Claude ([plan](own-runtime.md)) | 9, 10 | `feat/own-runtime`, then one branch per iteration | in progress | |
 
 Inc 5, 6 and 7 can run in parallel once Inc 4 is merged.

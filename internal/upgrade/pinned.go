@@ -42,8 +42,8 @@ func checkPinned(ctx context.Context, f forge.Issues, cat workflow.Catalog, repo
 		}
 	}
 	note := ""
-	if opt.EngineVersion != "" && strings.TrimSuffix(opt.ImageTag, "-go") != opt.EngineVersion {
-		note = fmt.Sprintf(" (checked against the catalog of engine %s, not of %s: run the engine of %s to be sure)", opt.EngineVersion, opt.ImageTag, opt.ImageTag)
+	if opt.EngineVersion != "" && strings.TrimSuffix(opt.Version, "-go") != opt.EngineVersion {
+		note = fmt.Sprintf(" (checked against the catalog of engine %s, not of %s: run the engine of %s to be sure)", opt.EngineVersion, opt.Version, opt.Version)
 	}
 	if len(missing) == 0 {
 		rep.add("pinned versions", "done", "every open ticket's workflow version is in the catalog: %s%s", refList(found), note)
@@ -54,10 +54,10 @@ func checkPinned(ctx context.Context, f forge.Issues, cat workflow.Catalog, repo
 	for i, m := range missing {
 		lines[i] = fmt.Sprintf("%s#%d (%s)", repo, m.Number, m.Ref.Label())
 	}
-	rep.add("pinned versions", "failed", "%d open ticket(s) pinned to a version %s drops: %s%s", len(missing), opt.ImageTag, strings.Join(lines, ", "), note)
+	rep.add("pinned versions", "failed", "%d open ticket(s) pinned to a version %s drops: %s%s", len(missing), opt.Version, strings.Join(lines, ", "), note)
 	return fmt.Errorf("%s drops a workflow version that open tickets are pinned to%s:\n  %s\n"+
 		"Finish or close them, or move each with `/ai migrate <workflow>@<version>` to a version %s keeps, then run the upgrade again",
-		opt.ImageTag, note, strings.Join(lines, "\n  "), opt.ImageTag)
+		opt.Version, note, strings.Join(lines, "\n  "), opt.Version)
 }
 
 // refList is the sorted versions found, or "none" when no open ticket is pinned.

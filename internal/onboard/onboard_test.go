@@ -101,9 +101,38 @@ func catalog(t *testing.T) workflow.Catalog {
 	return cat
 }
 
+// testSums is the digest the fake release has.
+const testSums = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+
+// fakeSums is a release host: it serves the checksum digest of the versions it has.
+type fakeSums struct {
+	sums  map[string]string
+	err   error
+	asked []string
+}
+
+func (f *fakeSums) SumsSHA256(_ context.Context, version string) (string, error) {
+	f.asked = append(f.asked, version)
+	if f.err != nil {
+		return "", f.err
+	}
+	if s, ok := f.sums[version]; ok {
+		return s, nil
+	}
+	return "", fmt.Errorf("GET https://dl.test/%s/harness_%s_checksums.txt: 404 Not Found", version, version)
+}
+
 func opts() Options {
-	return Options{Bot: "ai-bot", Workflows: []string{"feature"}, ImageTag: "v0.10.0", Toolchain: "go",
+	return Options{Bot: "ai-bot", Workflows: []string{"feature"}, Version: "v0.14.0",
+		Sums:   &fakeSums{sums: map[string]string{"v0.14.0": testSums}},
 		Checks: []string{`test -z "$(gofmt -l .)"`, "go test -tags=unit ./..."}}
+}
+
+// rendering is opts() for a call of Render, which takes the checksum Run has already read.
+func rendering() Options {
+	o := opts()
+	o.SumsSHA256 = testSums
+	return o
 }
 
 func statusOf(rep Report, name string) string {
@@ -141,11 +170,10 @@ func TestFirstOnboardingThenNothingToDo(t *testing.T) {
 			t.Errorf("missing %s", p)
 		}
 	}
-	if !strings.Contains(files[".gitea/workflows/agents.yaml"], Image+":v0.10.0-go") || !strings.Contains(files[".gitea/workflows/harness.yaml"], Image+":v0.10.0\n") {
-		t.Error("the agents use the Go variant and board sync the base image, both pinned to v0.10.0")
-	}
-	if !strings.Contains(files[".gitea/workflows/agents.yaml"], "runs-on: agent\n") || !strings.Contains(files[".gitea/workflows/harness.yaml"], "runs-on: ubuntu-latest\n") {
-		t.Error("agent runs go to the agent runners and board sync to either runner")
+	for _, p := range []string{".gitea/workflows/agents.yaml", ".gitea/workflows/harness.yaml"} {
+		if !strings.Contains(files[p], "HARNESS_VERSION: v0.14.0\n") || !strings.Contains(files[p], "HARNESS_SHA256SUMS: "+testSums+" ") || !strings.Contains(files[p], "runs-on: ubuntu-latest\n") {
+			t.Errorf("%s installs v0.14.0 pinned to %s and runs on the default runner:\n%s", p, testSums, files[p])
+		}
 	}
 	if !strings.Contains(files[".gitea/workflows/agents.yaml"], "pull_request_review_comment:\n    types: [created]\n") {
 		t.Error("the agents workflow does not start on a created line comment")
@@ -202,7 +230,7 @@ func TestDryRunChangesNothing(t *testing.T) {
 
 func TestRenderedFilesAreValid(t *testing.T) {
 	cat := catalog(t)
-	o := opts()
+	o := rendering()
 	proj, err := projectConfig(cat, o)
 	if err != nil {
 		t.Fatal(err)
@@ -246,40 +274,34 @@ func TestUnknownWorkflowIsRejected(t *testing.T) {
 	}
 }
 
-// TestArm64OnlyReleasesAreRefused checks that a release before the multi-arch image is refused,
-// since the workflows may send agent runs to the amd64 runner, and that other tags pass.
-// TestReleasesBeforeTheForgeWorkflowsAreRefused: an image whose engine predates Inc 9 reads only
-// GITEA_* and has no `harness clone`, so it would fail on the first step of the workflows onboarding
-// writes now.
-func TestReleasesBeforeTheForgeWorkflowsAreRefused(t *testing.T) {
-	cases := map[string]bool{ // tag -> refused
-		"v0.9.0": true, "v0.9.3": true,
-		"v0.10.0": false, "v0.11.2": false, "v1.0.0": false, "main": false, "dev-feat-x": false,
+func TestVersionsBeforeInstallModeAreRefused(t *testing.T) {
+	cases := map[string]string{ // version -> the words of the refusal, empty if accepted
+		"v0.9.0": "predates install mode", "v0.13.0": "predates install mode", "v0.13.99": "predates install mode",
+		"v0.14.0": "", "v0.14.1": "", "v0.15.0": "", "v1.0.0": "", "v0.100.0": "",
+		"main": "not a release", "dev-feat-x": "not a release", "v0.14.0-go": "not a release", "": "not a release", "v0.14": "not a release",
 	}
-	for tag, refused := range cases {
-		o := opts()
-		o.ImageTag = tag
-		_, err := Run(context.Background(), newFake(true), catalog(t), o, "x")
-		if refused != (err != nil && strings.Contains(err.Error(), "predates the workflows")) {
-			t.Errorf("Run with image tag %s: err = %v, want refused = %v", tag, err, refused)
-		}
+	for version, want := range cases {
+		t.Run(version, func(t *testing.T) {
+			err := CheckVersion(version)
+			if want == "" {
+				if err != nil {
+					t.Fatalf("CheckVersion(%q) = %v, want none", version, err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), want) {
+				t.Fatalf("CheckVersion(%q) = %v, want an error containing %q", version, err, want)
+			}
+		})
 	}
 }
 
-func TestArm64OnlyReleasesAreRefused(t *testing.T) {
-	cases := map[string]bool{ // tag -> refused
-		"v0.5.0": true, "v0.8.1": true,
-		"v0.9.0": false, "v0.10.0": false, "v1.0.0": false, "main": false, "dev-feat-x": false,
-	}
-	for tag, refused := range cases {
-		t.Run(tag, func(t *testing.T) {
-			o := opts()
-			o.ImageTag = tag
-			_, err := Run(context.Background(), newFake(true), catalog(t), o, "x")
-			if refused != (err != nil && strings.Contains(err.Error(), "arm64 only")) {
-				t.Errorf("Run with image tag %s: err = %v, want refused = %v", tag, err, refused)
-			}
-		})
+func TestRunRefusesAVersionBeforeInstallMode(t *testing.T) {
+	o := opts()
+	o.Version = "v0.13.0"
+	_, err := Run(context.Background(), newFake(true), catalog(t), o, "x")
+	if err == nil || !strings.Contains(err.Error(), "use "+InstallSince+" or later") {
+		t.Fatalf("err = %v", err)
 	}
 }
 
@@ -292,7 +314,7 @@ func TestBugTemplateAsksForTheBug(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	o := opts()
+	o := rendering()
 	o.Workflows = []string{"feature", "bug"}
 	proj, err := projectConfig(cat, o)
 	if err != nil {
@@ -318,7 +340,7 @@ func (githubLike) CIDir() string { return ".github" }
 
 func TestRenderFollowsThePlatform(t *testing.T) {
 	cat := catalog(t)
-	o := opts()
+	o := rendering()
 	proj, err := projectConfig(cat, o)
 	if err != nil {
 		t.Fatal(err)
@@ -332,16 +354,15 @@ func TestRenderFollowsThePlatform(t *testing.T) {
 	}{
 		{
 			name: "gitea", platform: forge.NewMemory(workflow.ExclusiveScopes), dir: ".gitea",
-			want:    []string{"FORGE_KIND: gitea\n", "FORGE_TOKEN: ${{ secrets.AI_BOT_TOKEN }}", "username: ai-bot\n", "password: ${{ secrets.AI_BOT_TOKEN }}"},
-			wantNot: []string{"FORGE_APP", "HARNESS_REGISTRY_TOKEN"},
+			want:    []string{"FORGE_KIND: gitea\n", "FORGE_TOKEN: ${{ secrets.AI_BOT_TOKEN }}"},
+			wantNot: []string{"FORGE_APP"},
 		},
 		{
 			name: "github", platform: githubLike{}, dir: ".github",
 			want: []string{
 				"FORGE_KIND: github\n", "FORGE_APP_ID: ${{ vars.AI_BOT_APP_ID }}", "FORGE_APP_KEY: ${{ secrets.AI_BOT_APP_KEY }}",
-				"username: ai-bot\n", "password: ${{ secrets.HARNESS_REGISTRY_TOKEN }}",
 			},
-			wantNot: []string{"FORGE_TOKEN", "AI_BOT_TOKEN", "ubuntu-latest"},
+			wantNot: []string{"FORGE_TOKEN", "AI_BOT_TOKEN"},
 		},
 	}
 	for _, tt := range tests {
@@ -368,9 +389,10 @@ func TestRenderFollowsThePlatform(t *testing.T) {
 					}
 				}
 			}
-			runs := map[string]string{"gitea": "runs-on: agent\n", "github": "runs-on: harness-agent\n"}[tt.name]
-			if !strings.Contains(files[tt.dir+"/workflows/agents.yaml"], runs) {
-				t.Errorf("agents.yaml does not run on %q", runs)
+			for _, job := range []string{"/workflows/harness.yaml", "/workflows/agents.yaml"} {
+				if !strings.Contains(files[tt.dir+job], "runs-on: ubuntu-latest\n") {
+					t.Errorf("%s does not run on the default runner on %s", job, tt.name)
+				}
 			}
 		})
 	}
@@ -460,32 +482,32 @@ func TestOnboardingAGitHubRepository(t *testing.T) {
 	}{
 		{
 			name: "everything in place", installed: true, appID: "1234",
-			secrets: []string{"AI_BOT_APP_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "HARNESS_REGISTRY_TOKEN"},
+			secrets: []string{"AI_BOT_APP_KEY", "CLAUDE_CODE_OAUTH_TOKEN"},
 			wantStatus: map[string]string{
-				"bot access": "ok", "secret AI_BOT_APP_KEY": "ok", "secret HARNESS_REGISTRY_TOKEN": "ok",
+				"bot access": "ok", "secret AI_BOT_APP_KEY": "ok", "secret HARNESS_DOWNLOAD_TOKEN": "ok",
 				"variable AI_BOT_APP_ID": "done", "variable HARNESS_BOT_LOGIN": "done", "branch protection": "done",
 			},
 		},
 		{
 			name: "the App not installed, a secret missing", appID: "1234",
 			secrets:     []string{"AI_BOT_APP_KEY", "CLAUDE_CODE_OAUTH_TOKEN"},
-			wantStatus:  map[string]string{"bot access": "todo", "secret HARNESS_REGISTRY_TOKEN": "todo", "variable AI_BOT_APP_ID": "done"},
+			wantStatus:  map[string]string{"bot access": "todo", "secret AI_BOT_APP_KEY": "ok", "variable AI_BOT_APP_ID": "done"},
 			wantPending: true,
 		},
 		{
 			name: "no App id", installed: true,
-			secrets:     []string{"AI_BOT_APP_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "HARNESS_REGISTRY_TOKEN"},
+			secrets:     []string{"AI_BOT_APP_KEY", "CLAUDE_CODE_OAUTH_TOKEN"},
 			wantStatus:  map[string]string{"variable AI_BOT_APP_ID": "todo"},
 			wantPending: true,
 		},
 		{
 			name: "no rulesets on the plan, in a dry run: reported, not pending", installed: true, noRulesets: true, appID: "1234", dryRun: true,
-			secrets:    []string{"AI_BOT_APP_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "HARNESS_REGISTRY_TOKEN"},
+			secrets:    []string{"AI_BOT_APP_KEY", "CLAUDE_CODE_OAUTH_TOKEN"},
 			wantStatus: map[string]string{"branch protection": "unavailable"},
 		},
 		{
 			name: "no rulesets on the plan: reported, not pending", installed: true, noRulesets: true, appID: "1234",
-			secrets:    []string{"AI_BOT_APP_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "HARNESS_REGISTRY_TOKEN"},
+			secrets:    []string{"AI_BOT_APP_KEY", "CLAUDE_CODE_OAUTH_TOKEN"},
 			wantStatus: map[string]string{"branch protection": "unavailable"},
 		},
 	}
@@ -525,7 +547,7 @@ func TestOnboardingAGitHubRepository(t *testing.T) {
 
 func TestOnboardingReportsTheWorkflowsPermission(t *testing.T) {
 	ctx := context.Background()
-	secrets := []string{"AI_BOT_APP_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "HARNESS_REGISTRY_TOKEN"}
+	secrets := []string{"AI_BOT_APP_KEY", "CLAUDE_CODE_OAUTH_TOKEN"}
 	tests := []struct {
 		name        string
 		installed   bool

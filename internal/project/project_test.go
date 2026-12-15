@@ -1,6 +1,7 @@
 package project
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -40,6 +41,7 @@ func TestValidateRejects(t *testing.T) {
 		"default not enabled": {Config{DefaultWorkflow: "bug", Enabled: map[string]int{"feature": 1}}, `"bug" is not enabled`},
 		"unknown version":     {Config{DefaultWorkflow: "feature", Enabled: map[string]int{"feature": 2}}, "feature@2 is not in the catalog"},
 		"nothing enabled":     {Config{DefaultWorkflow: "feature"}, "at least one workflow"},
+		"unknown claude auth": {Config{DefaultWorkflow: "feature", Enabled: map[string]int{"feature": 1}, Claude: ClaudeSettings{Auth: "password"}}, `claude.auth: "password" must be oauth_token or api_key`},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -105,3 +107,102 @@ func TestMaxTicketBudget(t *testing.T) {
 }
 
 func ptr(v float64) *float64 { return &v }
+
+func TestClaudeAuth(t *testing.T) {
+	const base = "workflows: { default: feature, enabled: { feature: 1 } }\n"
+	tests := map[string]struct {
+		yaml    string
+		want    string
+		invalid bool
+	}{
+		"absent":      {base, "", false},
+		"oauth_token": {base + "claude:\n  auth: oauth_token\n", "oauth_token", false},
+		"api_key":     {base + "claude:\n  auth: api_key\n", "api_key", false},
+		"empty":       {base + "claude: {}\n", "", false},
+		"unknown":     {base + "claude:\n  auth: bedrock\n", "bedrock", true},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			cfg, err := Decode([]byte(tc.yaml))
+			if err != nil {
+				t.Fatalf("Decode: %v", err)
+			}
+			if cfg.Claude.Auth != tc.want {
+				t.Errorf("Claude.Auth = %q, want %q", cfg.Claude.Auth, tc.want)
+			}
+			if err := cfg.Validate(catalog(t)); (err != nil) != tc.invalid {
+				t.Errorf("Validate = %v, want an error: %t", err, tc.invalid)
+			}
+		})
+	}
+}
+
+func TestDecodeRejectsUnknownClaudeFields(t *testing.T) {
+	if _, err := Decode([]byte("workflows: { default: feature, enabled: { feature: 1 } }\nclaude:\n  secret: X\n")); err == nil {
+		t.Fatal("an unknown field under claude must be rejected")
+	}
+}
+
+func TestRunners(t *testing.T) {
+	const base = "workflows: { default: feature, enabled: { feature: 1 } }\n"
+	tests := map[string]struct {
+		yaml          string
+		agent, sync   Runner // after the defaults
+		wantErr       string // in Decode or Validate
+		wantErrDecode bool
+	}{
+		"absent": {yaml: base,
+			agent: Runner{RunsOn: []string{"ubuntu-latest"}}, sync: Runner{RunsOn: []string{"ubuntu-latest"}}},
+		"empty sections": {yaml: base + "runners: { agent: {}, sync: {} }\n",
+			agent: Runner{RunsOn: []string{"ubuntu-latest"}}, sync: Runner{RunsOn: []string{"ubuntu-latest"}}},
+		"one label": {yaml: base + "runners:\n  agent:\n    runs_on: my-runner\n",
+			agent: Runner{RunsOn: []string{"my-runner"}}, sync: Runner{RunsOn: []string{"ubuntu-latest"}}},
+		"a list of labels, a container and setup": {
+			yaml:  base + "runners:\n  agent:\n    runs_on: [self-hosted, linux, x64]\n    container: golang:1.27-trixie\n    setup:\n      - go install x@v1\n      - make deps\n  sync:\n    runs_on: small\n    container: alpine:3\n",
+			agent: Runner{RunsOn: []string{"self-hosted", "linux", "x64"}, Container: "golang:1.27-trixie", Setup: []string{"go install x@v1", "make deps"}},
+			sync:  Runner{RunsOn: []string{"small"}, Container: "alpine:3"}},
+		"an empty label":         {yaml: base + "runners:\n  agent:\n    runs_on: [linux, \"\"]\n", wantErr: "runners.agent.runs_on: a label is empty"},
+		"an empty scalar label":  {yaml: base + "runners:\n  sync:\n    runs_on: \"\"\n", wantErr: "runners.sync.runs_on: a label is empty"},
+		"an empty list":          {yaml: base + "runners:\n  agent:\n    runs_on: []\n", wantErr: "at least one label", wantErrDecode: true},
+		"a map for the labels":   {yaml: base + "runners:\n  agent:\n    runs_on: {a: b}\n", wantErr: "a label or a list of labels", wantErrDecode: true},
+		"setup under sync":       {yaml: base + "runners:\n  sync:\n    setup: [make]\n", wantErr: "runners.sync.setup: setup runs in the agent job only"},
+		"an empty setup command": {yaml: base + "runners:\n  agent:\n    setup: [\" \"]\n", wantErr: "runners.agent.setup: a command is empty"},
+		"a container with space": {yaml: base + "runners:\n  agent:\n    container: golang 1.27\n", wantErr: "runners.agent.container"},
+		"an unknown key":         {yaml: base + "runners:\n  agent:\n    image: x\n", wantErr: "image", wantErrDecode: true},
+		"an unknown job":         {yaml: base + "runners:\n  review: {}\n", wantErr: "review", wantErrDecode: true},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			cfg, err := Decode([]byte(tc.yaml))
+			if tc.wantErrDecode {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("Decode = %v, want an error containing %q", err, tc.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Decode: %v", err)
+			}
+			err = cfg.Validate(catalog(t))
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("Validate = %v, want an error containing %q", err, tc.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Validate: %v", err)
+			}
+			if got := cfg.AgentRunner(); !equalRunner(got, tc.agent) {
+				t.Errorf("AgentRunner = %+v, want %+v", got, tc.agent)
+			}
+			if got := cfg.SyncRunner(); !equalRunner(got, tc.sync) {
+				t.Errorf("SyncRunner = %+v, want %+v", got, tc.sync)
+			}
+		})
+	}
+}
+
+func equalRunner(a, b Runner) bool {
+	return slices.Equal(a.RunsOn, b.RunsOn) && a.Container == b.Container && slices.Equal(a.Setup, b.Setup)
+}

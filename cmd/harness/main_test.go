@@ -2,9 +2,13 @@ package main
 
 import (
 	"context"
+	"io"
+	"log/slog"
 	"slices"
+	"strings"
 	"testing"
 
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 )
 
@@ -61,5 +65,43 @@ func TestOpenForge(t *testing.T) {
 	}
 	if _, err := defaultBot(context.Background(), admin); err == nil {
 		t.Error("a GitHub bot named without the App's id and key")
+	}
+}
+
+// The repository's claude.auth wins over the harness's default, and the runner holds the secret of
+// the mode that results.
+func TestClaudeRunnerFollowsTheProjectsAuth(t *testing.T) {
+	const oauth, apiKey = "sk-ant-oat01-a", "sk-ant-api03-a"
+	catalog := agent.Claude{AuthMode: agent.AuthOAuthToken}
+	tests := []struct {
+		name, projectAuth string
+		env               map[string]string
+		wantAuth          string // the mode the runner is built for; empty when the runs must fail
+		wantErr           string
+	}{
+		{"default mode, token set", "", map[string]string{"CLAUDE_CODE_OAUTH_TOKEN": oauth}, agent.AuthOAuthToken, ""},
+		{"project asks for an api key", "api_key", map[string]string{"ANTHROPIC_API_KEY": apiKey, "CLAUDE_CODE_OAUTH_TOKEN": oauth}, agent.AuthAPIKey, ""},
+		{"project asks for an api key, only a token is set", "api_key", map[string]string{"CLAUDE_CODE_OAUTH_TOKEN": oauth}, "", "ANTHROPIC_API_KEY secret is not available"},
+		{"default mode, an api key in the token's place", "", map[string]string{"CLAUDE_CODE_OAUTH_TOKEN": apiKey}, "", "does not start with sk-ant-oat01-"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			getenv := func(k string) string { return tc.env[k] }
+			r := claudeRunner(catalog, tc.projectAuth, []string{"GITEA_TOKEN=g"}, getenv, slog.New(slog.NewTextHandler(io.Discard, nil)))
+			if tc.wantErr != "" {
+				f, ok := r.(agent.FailingRunner)
+				if !ok || !strings.Contains(f.Err.Error(), tc.wantErr) {
+					t.Fatalf("runner = %#v, want a failing runner: %q", r, tc.wantErr)
+				}
+				return
+			}
+			cli, ok := r.(*agent.ClaudeCLI)
+			if !ok || cli.Auth != tc.wantAuth {
+				t.Fatalf("runner = %#v, want a Claude CLI with auth %s", r, tc.wantAuth)
+			}
+			if slices.Contains(cli.Env, "GITEA_TOKEN=g") {
+				t.Errorf("the platform token reaches the agent: %v", cli.Env)
+			}
+		})
 	}
 }

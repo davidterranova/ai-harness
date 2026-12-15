@@ -37,8 +37,8 @@ func TestTargetsRunTheStepsOfCI(t *testing.T) {
 		// The release job runs the same script, with the tag as VERSION.
 		"dist": {`sh release/package.sh "v`, `" "dist"`},
 		"image": {
-			`docker build -f image/Dockerfile --target base -t "git.cbx95.kitesize.fr/ai-bot/harness-runner:build" .`,
-			`docker build -f image/Dockerfile --target go -t "git.cbx95.kitesize.fr/ai-bot/harness-runner:build-go" .`,
+			`docker build -f image/Dockerfile --target base --build-arg CLAUDE_CODE_VERSION="`, `" -t "git.cbx95.kitesize.fr/ai-bot/harness-runner:build" .`,
+			`docker build -f image/Dockerfile --target go --build-arg CLAUDE_CODE_VERSION="`, `" -t "git.cbx95.kitesize.fr/ai-bot/harness-runner:build-go" .`,
 		},
 		"smoke": {`harness validate --project /tmp/project.yaml`, `golangci-lint --version && make --version`},
 		// Not CI steps: the local refine-ticket skill.

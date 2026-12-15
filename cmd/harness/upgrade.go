@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -21,11 +22,12 @@ func runUpgrade(ctx context.Context, args []string, stdout, stderr io.Writer, ge
 	fs := flag.NewFlagSet("upgrade", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	harnessDir := fs.String("harness", defaultHarnessDir(getenv), "harness directory (for the workflow catalog)")
-	imageTag := fs.String("image-tag", Version, "the release to upgrade to")
-	toolchain := fs.String("toolchain", "", "runner image variant: go or base (default: the one the repository uses)")
+	version := fs.String("version", Version, "the release to upgrade to, vX.Y.Z of "+onboard.InstallSince+" or later")
+	imageTag := fs.String("image-tag", "", "deprecated: use --version")
 	bot := fs.String("bot", "ai-bot", "the harness bot account")
 	latest := fs.Bool("latest-workflows", false, "raise each enabled workflow to its latest version")
 	removedFlag := removedFlags(fs, noRegistryUpgrade, "registry")
+	removedToolchain := removedFlags(fs, noToolchain, "toolchain")
 	all := fs.Bool("all", false, "removed: "+noRegistryUpgrade)
 	dryRun := fs.Bool("dry-run", false, "report what would change without changing anything")
 	if err := fs.Parse(args); err != nil {
@@ -34,8 +36,15 @@ func runUpgrade(ctx context.Context, args []string, stdout, stderr io.Writer, ge
 	if err := removedFlag(); err != nil {
 		return err
 	}
+	if err := removedToolchain(); err != nil {
+		return err
+	}
 	if *all {
 		return fmt.Errorf("--all was removed: %s (see docs/releases.md)", noRegistryUpgrade)
+	}
+	target, err := versionFlag(fs, *version, *imageTag, stderr)
+	if err != nil {
+		return err
 	}
 	if fs.NArg() != 1 || !strings.Contains(fs.Arg(0), "/") {
 		return errors.New("usage: harness upgrade [flags] <owner>/<repository>")
@@ -54,16 +63,16 @@ func runUpgrade(ctx context.Context, args []string, stdout, stderr io.Writer, ge
 		return err
 	}
 	opt := upgrade.Options{
-		Bot: *bot, ImageTag: *imageTag, Toolchain: *toolchain, LatestWorkflows: *latest, DryRun: *dryRun,
+		Bot: *bot, Version: target, Sums: newReleaseSums(getenv, cfg, slog.New(slog.NewTextHandler(stderr, nil))), LatestWorkflows: *latest, DryRun: *dryRun,
 		EngineVersion: Version,
 	}
 	rep, err := upgrade.Run(ctx, client, cat, opt)
 	if err != nil {
 		return err
 	}
-	if opt.ImageTag != Version {
+	if opt.Version != Version {
 		rep.Steps = append(rep.Steps, onboard.Step{Name: "templates", Status: "ok",
-			Detail: fmt.Sprintf("rendered with the templates of %s, not of %s: run the binary of the target release", Version, opt.ImageTag)})
+			Detail: fmt.Sprintf("rendered with the templates of %s, not of %s: run the binary of the target release", Version, opt.Version)})
 	}
 	printUpgrade(stdout, rep)
 	return nil

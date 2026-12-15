@@ -12,10 +12,13 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"text/template"
 
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/boardsync"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/project"
@@ -25,31 +28,34 @@ import (
 //go:embed templates/*
 var templates embed.FS
 
-// Image is the runner image repository; onboarded repos pin a version tag of it (D3).
-const Image = "git.cbx95.kitesize.fr/ai-bot/harness-runner"
+// DefaultDownloadURL is where the releases of the harness are downloaded from: the base of
+// <base>/<version>/<file>. The generated workflows and release/install.sh share it, and a test
+// checks they agree. HARNESS_DOWNLOAD_URL replaces it with a mirror that keeps the layout.
+const DefaultDownloadURL = "https://git.cbx95.kitesize.fr/homelab/ai-harness/releases/download"
 
-// SecretsFor lists the secrets an onboarded repository's jobs read, at repository or organisation
-// level: on Gitea, the bot's token; on GitHub, the GitHub App's key and a read-only token of the
-// Gitea registry the image comes from (G14, G15).
-func SecretsFor(kind string) []string {
+// DownloadTokenSecret is the optional Actions secret of a read-only token of the release host, for a
+// host that requires sign-in. The install step alone reads it.
+const DownloadTokenSecret = "HARNESS_DOWNLOAD_TOKEN"
+
+// SecretsFor lists the secrets an onboarded repository's jobs need, at repository or organisation
+// level: on Gitea, the bot's token; on GitHub, the GitHub App's key; and the Claude credential of
+// the repository's claude.auth (empty means the default, oauth_token). DownloadTokenSecret is
+// optional and not listed.
+func SecretsFor(kind, claudeAuth string) []string {
+	claude := agent.SecretFor(ResolveClaudeAuth(claudeAuth))
 	if kind == forge.KindGitHub {
-		return []string{"AI_BOT_APP_KEY", "CLAUDE_CODE_OAUTH_TOKEN", RegistrySecret}
+		return []string{"AI_BOT_APP_KEY", claude}
 	}
-	return []string{"AI_BOT_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"}
+	return []string{"AI_BOT_TOKEN", claude}
 }
 
-// RegistrySecret holds, on GitHub, a read-only token of the Gitea registry the runner image is
-// pulled from (G15); DefaultRegistryUser is the Gitea account it belongs to.
-const (
-	RegistrySecret      = "HARNESS_REGISTRY_TOKEN"
-	DefaultRegistryUser = "ai-bot"
-)
-
-// Runners the generated jobs ask for. On Gitea, the homelab's labels; on GitHub, the self-hosted
-// runner scale sets of local-k3s (G15).
-var runners = map[string]struct{ agent, sync string }{
-	forge.KindGitea:  {agent: "agent", sync: "ubuntu-latest"},
-	forge.KindGitHub: {agent: "harness-agent", sync: "harness-sync"},
+// ResolveClaudeAuth returns the credential mode of a repository that chose none: oauth_token, the
+// default of the harness's catalog.
+func ResolveClaudeAuth(mode string) string {
+	if mode == "" {
+		return agent.AuthOAuthToken
+	}
+	return mode
 }
 
 // OnboardingBranch carries the onboarding pull request.
@@ -61,17 +67,21 @@ type Options struct {
 	// AppID is, on GitHub, the GitHub App the bot is: the jobs read it from the AI_BOT_APP_ID
 	// variable (G14).
 	AppID string
-	// RegistryUser is, on GitHub, the Gitea account whose read-only token (RegistrySecret) pulls
-	// the runner image; DefaultRegistryUser when empty.
-	RegistryUser string
 	// Workflows to enable; each is pinned to its latest version in the catalog.
 	Workflows []string
-	// ImageTag is the harness version the repository pins, for example v0.5.0.
-	ImageTag string
-	// Toolchain picks the image variant: "go" (Go toolchain) or "base".
-	Toolchain string
-	// Checks must pass before an agent's change is pushed.
+	// Version is the harness release the repository installs, for example v0.14.0.
+	Version string
+	// Sums finds the checksum of the release, which Run writes into the workflows (HARNESS_SHA256SUMS).
+	Sums ReleaseSums
+	// SumsSHA256 is that checksum, when it is already known; Render reads it. Run sets it from Sums.
+	SumsSHA256 string
+	// Runners are written into project.yaml, and the workflows follow them.
+	Runners project.Runners
+	// Checks must pass before an agent's change is pushed; a Go repository that gave none gets GoChecks.
 	Checks []string
+	// ClaudeAuth is the Claude credential agents run with, oauth_token or api_key (agent.AuthModes);
+	// oauth_token when empty. It goes into project.yaml, and decides the secret the jobs read.
+	ClaudeAuth string
 	// Maintainers may push to and merge into the default branch; AllowedUsers may command agents.
 	Maintainers  []string
 	AllowedUsers []string
@@ -108,55 +118,79 @@ func (r *Report) add(name, status, format string, args ...any) {
 	r.Steps = append(r.Steps, Step{Name: name, Status: status, Detail: fmt.Sprintf(format, args...)})
 }
 
-// MultiArchSince is the first release whose runner image is built for amd64 and arm64. The
-// templates send agent runs to the `agent` runners, one of them amd64, which cannot run an older,
-// arm64-only image.
-const MultiArchSince = "v0.9.0"
+// InstallSince is the first release whose workflows are rendered for install mode: it ships
+// install.sh and `harness claude-version`, which the generated install step needs. An older release
+// has neither, and the first step of every job would fail.
+const InstallSince = "v0.14.0"
 
-// ForgeSince is the first release whose engine runs the workflows these templates write: it reads
-// the FORGE_* variables and has `harness clone` and the GitHub adapter (Inc 9). An older image
-// would fail on the first step of every job.
-const ForgeSince = "v0.10.0"
+var releaseVersion = regexp.MustCompile(`^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`)
 
-// CheckImageTag refuses a release older than ForgeSince, and so older than MultiArchSince too. Tags
-// that are not a release (main, dev-<branch>) pass: they are built from the code that writes the
-// templates, for both architectures.
-func CheckImageTag(tag string) error {
-	var major, minor, patch int
-	if n, _ := fmt.Sscanf(tag, "v%d.%d.%d", &major, &minor, &patch); n != 3 {
-		return nil
+// CheckVersion refuses a version that cannot be installed: one that is not a release (vMAJOR.MINOR.PATCH,
+// as install.sh requires) or that predates InstallSince.
+func CheckVersion(version string) error {
+	m := releaseVersion.FindStringSubmatch(version)
+	if m == nil {
+		return fmt.Errorf("version %q is not a release (vMAJOR.MINOR.PATCH): the workflows install a published release", version)
 	}
-	if major == 0 && minor < 9 {
-		return fmt.Errorf("image tag %s is built for arm64 only and the workflows may run agents on amd64: use %s or later", tag, ForgeSince)
+	var have, since [3]int
+	for i := range have {
+		have[i], _ = strconv.Atoi(m[i+1])
 	}
-	if major == 0 && minor < 10 {
-		return fmt.Errorf("image tag %s predates the workflows harness onboard writes (FORGE_* variables, `harness clone`): use %s or later, or main until it is released", tag, ForgeSince)
+	_, _ = fmt.Sscanf(InstallSince, "v%d.%d.%d", &since[0], &since[1], &since[2])
+	for i := range have {
+		if have[i] != since[i] {
+			if have[i] > since[i] {
+				return nil
+			}
+			return fmt.Errorf("version %s predates install mode, which the workflows harness onboard writes need (install.sh, `harness claude-version`): use %s or later", version, InstallSince)
+		}
 	}
 	return nil
+}
+
+// ReleaseSums finds the checksum a release's workflows pin.
+type ReleaseSums interface {
+	// SumsSHA256 returns the SHA-256, in hex, of harness_<version>_checksums.txt, read from the
+	// release host. The error names what it could not read.
+	SumsSHA256(ctx context.Context, version string) (string, error)
+}
+
+var sha256Hex = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
+// PinSums asks the finder for the release's checksum and checks its shape.
+func PinSums(ctx context.Context, sums ReleaseSums, version string) (string, error) {
+	if sums == nil {
+		return "", errors.New("no way to read the release's checksum file (Options.Sums is not set)")
+	}
+	sum, err := sums.SumsSHA256(ctx, version)
+	if err != nil {
+		return "", fmt.Errorf("pin the checksum file of %s: %w", version, err)
+	}
+	sum = strings.ToLower(strings.TrimSpace(sum))
+	if !sha256Hex.MatchString(sum) {
+		return "", fmt.Errorf("pin the checksum file of %s: %q is not a SHA-256", version, sum)
+	}
+	return sum, nil
 }
 
 // GoChecks are the default checks of a Go repository.
 var GoChecks = []string{`test -z "$(gofmt -l .)"`, "go vet ./...", "go test ./..."}
 
-// ResolveToolchain turns "auto" into "go" when the branch has a go.mod, and "base" otherwise; any
-// other value is returned as it is.
-func ResolveToolchain(ctx context.Context, f forge.Files, branch, toolchain string) (string, error) {
-	if toolchain != "auto" {
-		return toolchain, nil
-	}
+// IsGo reports whether the branch has a go.mod.
+func IsGo(ctx context.Context, f forge.Files, branch string) (bool, error) {
 	_, _, err := f.FileContent(ctx, branch, "go.mod")
 	switch {
 	case err == nil:
-		return "go", nil
+		return true, nil
 	case errors.Is(err, forge.ErrNotFound):
-		return "base", nil
+		return false, nil
 	}
-	return "", fmt.Errorf("look for go.mod on %s: %w", branch, err)
+	return false, fmt.Errorf("look for go.mod on %s: %w", branch, err)
 }
 
 // DefaultChecks is the checks given, or GoChecks for a Go repository that gave none.
-func DefaultChecks(checks []string, toolchain string) []string {
-	if len(checks) == 0 && toolchain == "go" {
+func DefaultChecks(checks []string, isGo bool) []string {
+	if len(checks) == 0 && isGo {
 		return GoChecks
 	}
 	return checks
@@ -165,7 +199,7 @@ func DefaultChecks(checks []string, toolchain string) []string {
 // Run onboards the repository the forge points at.
 func Run(ctx context.Context, f forge.Admin, cat workflow.Catalog, opt Options, operator string) (Report, error) {
 	var rep Report
-	if err := CheckImageTag(opt.ImageTag); err != nil {
+	if err := CheckVersion(opt.Version); err != nil {
 		return rep, err
 	}
 	info, err := f.RepoInfo(ctx)
@@ -182,9 +216,22 @@ func Run(ctx context.Context, f forge.Admin, cat workflow.Catalog, opt Options, 
 	if len(opt.AllowedUsers) == 0 {
 		opt.AllowedUsers = opt.Maintainers
 	}
+	isGo, err := IsGo(ctx, f, info.DefaultBranch)
+	if err != nil {
+		return rep, err
+	}
+	opt.Checks = DefaultChecks(opt.Checks, isGo)
 	proj, err := projectConfig(cat, opt)
 	if err != nil {
 		return rep, err
+	}
+	if err := runnerNote(proj, isGo, opt, &rep); err != nil {
+		return rep, err
+	}
+	if opt.SumsSHA256 == "" {
+		if opt.SumsSHA256, err = pinRelease(ctx, opt, &rep); err != nil {
+			return rep, err
+		}
 	}
 	files, err := Render(f, cat, proj, opt, info.DefaultBranch)
 	if err != nil {
@@ -204,6 +251,42 @@ func Run(ctx context.Context, f forge.Admin, cat workflow.Catalog, opt Options, 
 		return rep, err
 	}
 	return rep, nil
+}
+
+// pinRelease reads the checksum of the release and reports it. Reading changes nothing, so a dry
+// run does it too: it proves the release can be fetched.
+func pinRelease(ctx context.Context, opt Options, rep *Report) (string, error) {
+	sum, err := PinSums(ctx, opt.Sums, opt.Version)
+	if err != nil {
+		return "", err
+	}
+	if opt.DryRun {
+		rep.add("release checksum", "dry-run", "would write HARNESS_SHA256SUMS=%s into the workflows (the SHA-256 of harness_%s_checksums.txt)", sum, opt.Version)
+		return sum, nil
+	}
+	rep.add("release checksum", "ok", "HARNESS_SHA256SUMS=%s in the workflows (the SHA-256 of harness_%s_checksums.txt)", sum, opt.Version)
+	return sum, nil
+}
+
+// runnerNote tells, in a dry run, what the agent job will run on, and warns when a Go repository's
+// agent job brings no Go: the runner must have it.
+func runnerNote(proj project.Config, isGo bool, opt Options, rep *Report) error {
+	if !opt.DryRun {
+		return nil
+	}
+	agentRunner := proj.AgentRunner()
+	rep.add("agent runner", "dry-run", "the agent job runs on %s%s", strings.Join(agentRunner.RunsOn, ", "), inContainer(agentRunner.Container))
+	if isGo && agentRunner.Container == "" {
+		rep.add("agent toolchain", "dry-run", "the repository has a go.mod, and the agent job runs on the runner itself: the runner must have Go, or set --agent-container (for example golang:1.27) or --setup")
+	}
+	return nil
+}
+
+func inContainer(image string) string {
+	if image == "" {
+		return ""
+	}
+	return " in the container " + image
 }
 
 func collaborator(ctx context.Context, f forge.Admin, _ forge.RepoInfo, opt Options, rep *Report) error {
@@ -276,33 +359,34 @@ func secrets(ctx context.Context, f forge.Admin, info forge.RepoInfo, opt Option
 			}
 		}
 	}
-	for _, s := range SecretsFor(f.Kind()) {
+	for _, s := range SecretsFor(f.Kind(), opt.ClaudeAuth) {
 		if where := have[s]; where != "" {
 			rep.add("secret "+s, "ok", "set at %s level", where)
 			continue
 		}
-		rep.add("secret "+s, "todo", "missing: %s", secretHelp(s, opt, info))
+		rep.add("secret "+s, "todo", "missing: %s", secretHelp(s, info))
+	}
+	// Optional: never a to-do. Only a host that requires sign-in needs it.
+	if where := have[DownloadTokenSecret]; where != "" {
+		rep.add("secret "+DownloadTokenSecret, "ok", "set at %s level: the install step sends it on the release downloads", where)
+	} else {
+		rep.add("secret "+DownloadTokenSecret, "ok", "not set (optional): add a read-only token of the release host only if it requires sign-in; see docs/onboarding.md")
 	}
 	return nil
 }
 
-func secretHelp(name string, opt Options, info forge.RepoInfo) string {
+func secretHelp(name string, info forge.RepoInfo) string {
 	where := "the repository's Settings › Actions › Secrets"
 	if info.OwnerIsOrg {
 		where = fmt.Sprintf("the organisation %s's Settings › Actions › Secrets (shared by all its repositories)", info.Owner)
 	}
 	switch name {
 	case "AI_BOT_TOKEN":
-		return fmt.Sprintf("add a token of the bot (scopes write:repository, write:issue, read:user, read:package) in %s; see docs/onboarding.md", where)
+		return fmt.Sprintf("add a token of the bot (scopes write:repository, write:issue, read:user) in %s; see docs/onboarding.md", where)
 	case "AI_BOT_APP_KEY":
 		return fmt.Sprintf("add the bot App's private key (the whole .pem file) in %s; see docs/onboarding.md", where)
-	case RegistrySecret:
-		user := opt.RegistryUser
-		if user == "" {
-			user = DefaultRegistryUser
-		}
-		registry, _, _ := strings.Cut(Image, "/")
-		return fmt.Sprintf("add a read-only package token of %s on %s, the image's registry (scope read:package), in %s; see docs/onboarding.md", user, registry, where)
+	case agent.SecretFor(agent.AuthAPIKey):
+		return fmt.Sprintf("add an Anthropic API key (one line, starting with sk-ant-api03-) in %s", where)
 	default:
 		return fmt.Sprintf("add the Claude token from `claude setup-token` (one line, 108 characters) in %s", where)
 	}
@@ -444,7 +528,11 @@ func onboardingBody(opt Options, files map[string]string) string {
 		fmt.Fprintf(&b, "- `%s`\n", p)
 	}
 	fmt.Fprintf(&b, "\n## Review before merging\n\n- **Checks** in `.ai-harness/project.yaml`: they must pass before an agent's change is pushed. Currently: %s.\n", quoteAll(opt.Checks))
-	fmt.Fprintf(&b, "- **Harness version**: the workflows run `%s:%s`. Upgrading later means changing that tag.\n", Image, ImageTag(opt))
+	fmt.Fprintf(&b, "- **Claude credential**: agents run with the `%s` secret (`claude.auth: %s` in the same file).\n", agent.SecretFor(ResolveClaudeAuth(opt.ClaudeAuth)), ResolveClaudeAuth(opt.ClaudeAuth))
+	runner, sync := opt.projectRunners()
+	fmt.Fprintf(&b, "- **Runners**: agents run on %s%s and board sync on %s%s (`runners` in the same file). The jobs install the harness; the runners need sh, curl, tar, git and sha256sum or shasum.\n",
+		strings.Join(runner.RunsOn, ", "), inContainer(runner.Container), strings.Join(sync.RunsOn, ", "), inContainer(sync.Container))
+	fmt.Fprintf(&b, "- **Harness version**: the workflows install `%s` from its release and check it against the checksum pinned in `HARNESS_SHA256SUMS`. Upgrading later means `harness upgrade`.\n", opt.Version)
 	b.WriteString("- Merging activates the harness: issue events start runs from the default branch only.\n\n")
 	b.WriteString("Generated by `harness onboard`.")
 	return b.String()
@@ -463,7 +551,8 @@ func projectConfig(cat workflow.Catalog, opt Options) (project.Config, error) {
 	if len(opt.Workflows) == 0 {
 		return project.Config{}, errors.New("at least one workflow is required")
 	}
-	proj := project.Config{DefaultWorkflow: opt.Workflows[0], Enabled: map[string]int{}, Checks: opt.Checks}
+	proj := project.Config{DefaultWorkflow: opt.Workflows[0], Enabled: map[string]int{}, Checks: opt.Checks,
+		Claude: project.ClaudeSettings{Auth: ResolveClaudeAuth(opt.ClaudeAuth)}, Runners: opt.Runners}
 	for _, name := range opt.Workflows {
 		versions := cat.Versions(name)
 		if len(versions) == 0 {
@@ -474,45 +563,73 @@ func projectConfig(cat workflow.Catalog, opt Options) (project.Config, error) {
 	return proj, proj.Validate(cat)
 }
 
-// ImageTag is the tag of the agents' image: the release, with the "-go" suffix for the Go toolchain.
-func ImageTag(opt Options) string {
-	if opt.Toolchain == "go" {
-		return opt.ImageTag + "-go"
-	}
-	return opt.ImageTag
+// projectRunners are the runners project.yaml will name, with the defaults applied.
+func (o Options) projectRunners() (agent, sync project.Runner) {
+	c := project.Config{Runners: o.Runners}
+	return c.AgentRunner(), c.SyncRunner()
 }
 
-type renderData struct {
-	Kind                  string // the platform, which the jobs pass on as FORGE_KIND
-	App                   bool   // the bot is a GitHub App, whose id and key the jobs pass on
-	BaseImage, AgentImage string
-	Bot, DefaultBranch    string
-	RunsOnAgent           string
-	RunsOnSync            string
-	RegistryUser          string
-	RegistrySecret        string
-	Project               project.Config
-	Workflows             []workflow.Workflow
+// runnerView is a job's runner as the templates write it.
+type runnerView struct {
+	RunsOn    string // a YAML value: a label, or a flow list of them
+	Container string
+	// SetupBlock is the setup commands, indented as the lines of a `run: |` block of a step.
+	SetupBlock string
+	HasSetup   bool
 }
 
-// Render produces the files of the onboarding pull request, in the platform's CI directory.
-func Render(p forge.Platform, cat workflow.Catalog, proj project.Config, opt Options, defaultBranch string) (map[string]string, error) {
-	ci := p.CIDir()
-	data := renderData{Kind: p.Kind(), BaseImage: Image + ":" + opt.ImageTag, AgentImage: Image + ":" + ImageTag(opt), Bot: opt.Bot, DefaultBranch: defaultBranch, Project: proj}
-	r, ok := runners[p.Kind()]
-	if !ok {
-		return nil, fmt.Errorf("no runners for a %s repository", p.Kind())
-	}
-	data.RunsOnAgent, data.RunsOnSync = r.agent, r.sync
-	// On Gitea the bot's token pulls the image too; on GitHub a Gitea registry token does (G15).
-	data.RegistryUser, data.RegistrySecret = opt.Bot, "AI_BOT_TOKEN"
-	if p.Kind() == forge.KindGitHub {
-		data.App = true
-		data.RegistryUser, data.RegistrySecret = opt.RegistryUser, RegistrySecret
-		if data.RegistryUser == "" {
-			data.RegistryUser = DefaultRegistryUser
+func newRunnerView(r project.Runner) runnerView {
+	v := runnerView{RunsOn: yamlLabels(r.RunsOn), Container: r.Container, HasSetup: len(r.Setup) > 0}
+	var lines []string
+	for _, cmd := range r.Setup {
+		for _, l := range strings.Split(strings.TrimRight(cmd, "\n"), "\n") {
+			if l != "" {
+				l = setupIndent + l
+			}
+			lines = append(lines, l)
 		}
 	}
+	v.SetupBlock = strings.Join(lines, "\n")
+	return v
+}
+
+// setupIndent is the indent of the lines of the setup step's script in agents.yaml.tmpl.
+const setupIndent = "          "
+
+type renderData struct {
+	Kind           string // the platform, which the jobs pass on as FORGE_KIND
+	App            bool   // the bot is a GitHub App, whose id and key the jobs pass on
+	DefaultBranch  string
+	Agent, Sync    runnerView
+	ClaudeAuth     string // the credential mode, from project.yaml
+	ClaudeSecret   string // the secret and variable that carry it
+	Version        string // the release the jobs install
+	SumsSHA256     string // the SHA-256 of that release's checksum file
+	DownloadURL    string // the default of HARNESS_DOWNLOAD_URL
+	DownloadSecret string // the optional secret of the install step
+	Project        project.Config
+	Workflows      []workflow.Workflow
+}
+
+// Render produces the files of the onboarding pull request, in the platform's CI directory. The
+// jobs run where project.yaml's runners say and install opt.Version, whose checksum file must
+// have the digest opt.SumsSHA256.
+func Render(p forge.Platform, cat workflow.Catalog, proj project.Config, opt Options, defaultBranch string) (map[string]string, error) {
+	ci := p.CIDir()
+	claudeAuth := ResolveClaudeAuth(proj.Claude.Auth)
+	if err := agent.CheckAuthMode(claudeAuth); err != nil {
+		return nil, fmt.Errorf("claude.auth: %w", err)
+	}
+	if !releaseVersion.MatchString(opt.Version) {
+		return nil, fmt.Errorf("version %q is not a release (vMAJOR.MINOR.PATCH)", opt.Version)
+	}
+	if !sha256Hex.MatchString(opt.SumsSHA256) {
+		return nil, fmt.Errorf("the checksum of %s is not pinned: %q is not a SHA-256", opt.Version, opt.SumsSHA256)
+	}
+	data := renderData{ClaudeAuth: claudeAuth, ClaudeSecret: agent.SecretFor(claudeAuth), Kind: p.Kind(), DefaultBranch: defaultBranch, Project: proj,
+		Agent: newRunnerView(proj.AgentRunner()), Sync: newRunnerView(proj.SyncRunner()),
+		Version: opt.Version, SumsSHA256: opt.SumsSHA256, DownloadURL: DefaultDownloadURL, DownloadSecret: DownloadTokenSecret,
+		App: p.Kind() == forge.KindGitHub}
 	for _, name := range proj.EnabledNames() {
 		ref, _ := proj.Pin(name)
 		w, _ := cat.Get(ref)
@@ -520,7 +637,7 @@ func Render(p forge.Platform, cat workflow.Catalog, proj project.Config, opt Opt
 	}
 	files := map[string]string{}
 	render := func(path, tmpl string, d any) error {
-		t, err := template.New(tmpl).Delims("[[", "]]").Funcs(template.FuncMap{"yamlString": yamlString}).ParseFS(templates, "templates/"+tmpl)
+		t, err := template.New(tmpl).Delims("[[", "]]").Funcs(template.FuncMap{"yamlString": yamlString, "installStep": installStep}).ParseFS(templates, "templates/"+tmpl, "templates/install_step.tmpl")
 		if err != nil {
 			return err
 		}
@@ -548,9 +665,37 @@ func Render(p forge.Platform, cat workflow.Catalog, proj project.Config, opt Opt
 	return files, nil
 }
 
+// installData is what the install step of the workflows needs; the agent job also installs Claude.
+type installData struct {
+	DownloadURL, DownloadSecret string
+	Claude                      bool
+}
+
+func installStep(d renderData, claude bool) installData {
+	return installData{DownloadURL: d.DownloadURL, DownloadSecret: d.DownloadSecret, Claude: claude}
+}
+
+var plainLabel = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
+
+// yamlLabels writes runner labels as a YAML value: a plain label for one, a flow list for several.
+func yamlLabels(labels []string) string {
+	q := make([]string, len(labels))
+	for i, l := range labels {
+		q[i] = l
+		if !plainLabel.MatchString(l) {
+			q[i] = yamlString(l)
+		}
+	}
+	if len(q) == 1 {
+		return q[0]
+	}
+	return "[" + strings.Join(q, ", ") + "]"
+}
+
 // yamlString quotes a value for YAML (double quotes, with \ and " escaped).
 func yamlString(s string) string {
-	return `"` + strings.ReplaceAll(strings.ReplaceAll(s, `\`, `\\`), `"`, `\"`) + `"`
+	s = strings.NewReplacer(`\`, `\\`, `"`, `\"`, "\n", `\n`, "\r", `\r`, "\t", `\t`).Replace(s)
+	return `"` + s + `"`
 }
 
 func sortedKeys(m map[string]string) []string {

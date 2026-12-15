@@ -5,6 +5,8 @@ BASE  ?= origin/main
 IMAGE ?= git.cbx95.kitesize.fr/ai-bot/harness-runner
 BIN   ?= bin/harness
 DIST  ?= dist
+# The Claude Code CLI version the image installs: cli.version of harness/claude.yaml.
+CLAUDE_CODE_VERSION ?= $(shell sh image/claude-version.sh)
 VERSION ?= $(shell sed -n 's/^const Version = "\(.*\)"$$/\1/p' internal/version/version.go)
 
 .DEFAULT_GOAL := check
@@ -56,8 +58,8 @@ dist:
 	sh release/package.sh "$(VERSION)" "$(DIST)"
 
 image:
-	docker build -f image/Dockerfile --target base -t "$(IMAGE):build" .
-	docker build -f image/Dockerfile --target go -t "$(IMAGE):build-go" .
+	docker build -f image/Dockerfile --target base --build-arg CLAUDE_CODE_VERSION="$(CLAUDE_CODE_VERSION)" -t "$(IMAGE):build" .
+	docker build -f image/Dockerfile --target go --build-arg CLAUDE_CODE_VERSION="$(CLAUDE_CODE_VERSION)" -t "$(IMAGE):build-go" .
 
 # Same checks as the smoke test in .gitea/workflows/image.yaml.
 smoke: image

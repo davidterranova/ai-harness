@@ -7,11 +7,42 @@ workflows:
     [[ $name ]]: [[ $v ]]
 [[- end ]]
 
-# Must pass, in this order, before an agent's change is pushed. They run in the checkout, inside
-# the runner image ([[ .AgentImage ]]).
+# Must pass, in this order, before an agent's change is pushed. They run in the checkout, on the
+# agent runner below, so it needs the repository's toolchain.
 checks:
 [[- range .Project.Checks ]]
   - [[ yamlString . ]]
+[[- end ]]
+
+# How agents reach Claude: oauth_token (a subscription token from `claude setup-token`, in the
+# secret CLAUDE_CODE_OAUTH_TOKEN) or api_key (an Anthropic API key, in the secret ANTHROPIC_API_KEY).
+# After changing it, add the matching secret and run `harness upgrade`: it rewrites the agents workflow.
+claude:
+  auth: [[ .ClaudeAuth ]]
+
+# Where the harness jobs run. The jobs install the harness release on the runner (it needs sh, curl,
+# tar, git and sha256sum or shasum). After changing it, run `harness upgrade`: it rewrites the workflows.
+runners:
+  agent:                         # the job that runs agents (agents.yaml)
+    runs_on: [[ .Agent.RunsOn ]]   # a label, or a list of labels
+[[- if .Agent.Container ]]
+    container: [[ yamlString .Agent.Container ]]   # the image the job runs in, with the toolchain
+[[- else ]]
+    # container: golang:1.27       # an image to run the job in, with the toolchain
+[[- end ]]
+[[- if .Project.AgentRunner.Setup ]]
+    setup:                       # commands run before the agents, in order
+[[- range .Project.AgentRunner.Setup ]]
+      - [[ yamlString . ]]
+[[- end ]]
+[[- else ]]
+    # setup:                       # commands run before the agents, in order
+    #   - go install honnef.co/go/tools/cmd/staticcheck@2025.1
+[[- end ]]
+  sync:                          # the board-sync job (harness.yaml)
+    runs_on: [[ .Sync.RunsOn ]]
+[[- if .Sync.Container ]]
+    container: [[ yamlString .Sync.Container ]]
 [[- end ]]
 
 # Per-repository agent settings (optional):

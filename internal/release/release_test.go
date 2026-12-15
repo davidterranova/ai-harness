@@ -6,6 +6,7 @@
 package release
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 	"os/exec"
@@ -345,8 +346,16 @@ func TestPackage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if fields := strings.Fields(string(sums)); len(fields) != 2 || len(fields[0]) != 64 || fields[1] != name+".tar.gz" {
-		t.Errorf("checksums = %q, want \"<sha256>  %s.tar.gz\"", sums, name)
+	fields := strings.Fields(string(sums))
+	if len(fields) != 4 || len(fields[0]) != 64 || fields[1] != name+".tar.gz" || len(fields[2]) != 64 || fields[3] != "install.sh" {
+		t.Errorf("checksums = %q, want the archive %s.tar.gz, then install.sh, each with its SHA-256", sums, name)
+	}
+	installed, err := os.ReadFile(filepath.Join(out, "install.sh"))
+	if err != nil {
+		t.Fatalf("the release does not hold install.sh: %v", err)
+	}
+	if source, _ := os.ReadFile(filepath.Join(scriptsDir(t), "install.sh")); !bytes.Equal(installed, source) {
+		t.Error("the install.sh of the release is not release/install.sh")
 	}
 	if _, err := exec.LookPath("sha256sum"); err == nil {
 		check := exec.Command("sha256sum", "-c", fmt.Sprintf("harness_%s_checksums.txt", version.Version))
@@ -382,12 +391,48 @@ func TestPackage(t *testing.T) {
 			t.Errorf("harness version = %q, want %q", b, version.Version)
 		}
 	}
+
+	t.Run("install.sh installs it", func(t *testing.T) {
+		needTools(t, "awk", "mktemp", "bash")
+		m := newMachine(t)
+		served := filepath.Join(m.srv, "dl.test", "releases", version.Version)
+		files, err := os.ReadDir(out)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, f := range files {
+			b, err := os.ReadFile(filepath.Join(out, f.Name()))
+			if err != nil {
+				t.Fatal(err)
+			}
+			write(t, filepath.Join(served, f.Name()), string(b))
+		}
+		fakeClaudeInstaller(t, m, claudeInstallerBody)
+		unameS, unameM := map[string]string{"linux": "Linux", "darwin": "Darwin"}[runtime.GOOS], map[string]string{"amd64": "x86_64", "arm64": "arm64"}[runtime.GOARCH]
+		prefix := t.TempDir()
+		_, stderr, err := m.set("FAKE_OS="+unameS, "FAKE_ARCH="+unameM, "HARNESS_CLAUDE_INSTALLER_URL=http://claude.test/install.sh").
+			run("--claude", "--prefix", prefix, version.Version)
+		if err != nil {
+			t.Fatalf("install.sh: %v\n%s", err, stderr)
+		}
+		dir := filepath.Join(prefix, "ai-harness", version.Version)
+		got, err := exec.Command(filepath.Join(dir, "bin", "harness"), "version").Output()
+		if err != nil || strings.TrimSpace(string(got)) != version.Version {
+			t.Errorf("installed harness version = %q, %v, want %s", got, err, version.Version)
+		}
+		pinned := repoFile(t, "harness", "claude.yaml")
+		args, _ := os.ReadFile(filepath.Join(m.fake, "installer-args"))
+		if want := strings.TrimSpace(string(args)); !strings.Contains(pinned, "version: "+want) || want == "" {
+			t.Errorf("the Claude installer was given %q, want the version pinned in claude.yaml", args)
+		}
+	})
 }
 
 func TestPublish(t *testing.T) {
 	needTools(t, "jq")
 	dist := t.TempDir()
 	write(t, filepath.Join(dist, "a.tar.gz"), "a")
+	write(t, filepath.Join(dist, "install.sh"), "i")
 	write(t, filepath.Join(dist, "sums.txt"), "s")
 	notes := filepath.Join(t.TempDir(), "notes.md")
 	write(t, notes, "the notes\n")
@@ -398,13 +443,14 @@ func TestPublish(t *testing.T) {
 		answer(t, fake, "POST_releases", 201, `{"id":9}`)
 		answer(t, fake, "GET_releases_9_assets", 200, `[]`)
 		answer(t, fake, "POST_releases_9_assets_name_a.tar.gz", 201, `{}`)
+		answer(t, fake, "POST_releases_9_assets_name_install.sh", 201, `{}`)
 		answer(t, fake, "POST_releases_9_assets_name_sums.txt", 201, `{}`)
 		out, err := run(t, t.TempDir(), fake, "publish.sh", "v1.0.0", notes, dist)
 		if err != nil || !strings.Contains(out, "http://forge/o/r/releases/tag/v1.0.0") {
 			t.Fatalf("err = %v:\n%s", err, out)
 		}
 		got := calls(t, fake)
-		for _, want := range []string{"-X POST", "/releases/9/assets?name=a.tar.gz", "/releases/9/assets?name=sums.txt"} {
+		for _, want := range []string{"-X POST", "/releases/9/assets?name=a.tar.gz", "/releases/9/assets?name=install.sh", "/releases/9/assets?name=sums.txt"} {
 			if !strings.Contains(got, want) {
 				t.Errorf("calls miss %q:\n%s", want, got)
 			}
@@ -421,6 +467,7 @@ func TestPublish(t *testing.T) {
 		answer(t, fake, "GET_releases_7_assets", 200, `[{"id":3,"name":"a.tar.gz"},{"id":4,"name":"other"}]`)
 		answer(t, fake, "DELETE_releases_7_assets_3", 204, ``)
 		answer(t, fake, "POST_releases_7_assets_name_a.tar.gz", 201, `{}`)
+		answer(t, fake, "POST_releases_7_assets_name_install.sh", 201, `{}`)
 		answer(t, fake, "POST_releases_7_assets_name_sums.txt", 201, `{}`)
 		if out, err := run(t, t.TempDir(), fake, "publish.sh", "v1.0.0", notes, dist); err != nil {
 			t.Fatalf("err = %v:\n%s", err, out)

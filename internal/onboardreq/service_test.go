@@ -120,6 +120,13 @@ func (f *targets) AppID(platform string) string {
 }
 func (f *targets) Secrets() []string { return []string{giteaSecret, githubSecret, appKey} }
 
+// releaseSums is a release host that has every release.
+type releaseSums struct{}
+
+func (releaseSums) SumsSHA256(context.Context, string) (string, error) {
+	return "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", nil
+}
+
 type env struct {
 	t       *testing.T
 	home    *forge.Memory // ai-harness
@@ -145,7 +152,8 @@ func newEnv(t *testing.T) *env {
 		T: home, Bot: "ai-bot", Catalog: testCatalog(t), Targets: e.targets,
 		BotFor:       func(context.Context, forge.Admin) (string, error) { return "ai-bot", nil },
 		AllowedUsers: []string{"dev"},
-		ImageTag:     "v0.11.0",
+		Version:      "v0.14.0",
+		Sums:         releaseSums{},
 		RunURL:       runURL,
 		Log:          slog.New(slog.NewTextHandler(e.logs, nil)),
 	}
@@ -372,12 +380,12 @@ func TestInvalidRequestsListEveryProblemAndReachNothing(t *testing.T) {
 		body  string
 		wants []string
 	}{
-		"a missing repository and a bad toolchain": {"### platform\ngitea\n### repository\n\n### toolchain\nnode\n",
-			[]string{"`repository` is missing", "`toolchain` \"node\""}},
+		"a missing repository and a bad claude-auth": {"### platform\ngitea\n### repository\n\n### claude-auth\nnode\n",
+			[]string{"`repository` is missing", "`claude-auth`"}},
 		"an unknown option": {"### platform\ngitea\n### repository\nhomelab/x\n### bot\nmine\n",
 			[]string{"`bot` is not an option of the template"}},
-		"an old image tag": {"### platform\ngitea\n### repository\nhomelab/x\n### image-tag\nv0.9.0\n",
-			[]string{"`image-tag`"}},
+		"an old version": {"### platform\ngitea\n### repository\nhomelab/x\n### version\nv0.9.0\n",
+			[]string{"`version`"}},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -612,4 +620,54 @@ func TestRedact(t *testing.T) {
 	got := redact("a secret-token-value-123 b "+appKey, "secret-token-value-123", "", appKey)
 	notContains(t, got, "secret-token-value-123", "secretkeymaterial")
 	contains(t, got, "[redacted]", " b ")
+}
+
+func TestTheOptionsOfTheRequestReachTheTarget(t *testing.T) {
+	e := newEnv(t)
+	e.body("### platform\ngitea\n### repository\nhomelab/x\n### version\nv0.15.0\n### claude-auth\napi_key\n" +
+		"### runs-on-agent\nself-hosted, linux\n### runs-on-sync\nsmall\n### agent-container\ngolang:1.27\n### setup\ngo install x@v1\nmake deps\n")
+	reply, err := e.say("dev", "/onboard apply")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(e.target.commits) != 1 {
+		t.Fatalf("commits = %d\n%s", len(e.target.commits), reply)
+	}
+	files := e.target.commits[0]
+	contains(t, files[".gitea/workflows/agents.yaml"], "HARNESS_VERSION: v0.15.0\n", "runs-on: [self-hosted, linux]\n", `container: "golang:1.27"`,
+		"ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}", "          go install x@v1\n          make deps\n", "--claude")
+	contains(t, files[".gitea/workflows/harness.yaml"], "runs-on: small\n")
+	contains(t, files[".ai-harness/project.yaml"], "auth: api_key", "runs_on: [self-hosted, linux]", `container: "golang:1.27"`, `- "make deps"`)
+	contains(t, reply, "`[ok]` **release checksum**", "`[ok]` **secret HARNESS_DOWNLOAD_TOKEN**: not set (optional)")
+	notContains(t, reply, "Note:")
+}
+
+func TestTheOldNameOfVersionIsAcceptedWithANote(t *testing.T) {
+	e := newEnv(t)
+	e.body("### platform\ngitea\n### repository\nhomelab/x\n### image-tag\nv0.15.0\n")
+	reply, err := e.say("dev", "/onboard apply")
+	if err != nil {
+		t.Fatal(err)
+	}
+	contains(t, reply, "Note: `image-tag` is the old name of `version`", "### Apply")
+	contains(t, e.target.commits[0][".gitea/workflows/agents.yaml"], "HARNESS_VERSION: v0.15.0\n")
+}
+
+func TestAReleaseThatCannotBeFetchedFailsTheRequestNamingIt(t *testing.T) {
+	e := newEnv(t)
+	e.svc.Sums = failingSums{}
+	reply, err := e.say("dev", "/onboard dry-run")
+	if err == nil {
+		t.Fatal("the job must fail")
+	}
+	contains(t, reply, "### Failed", "https://dl.test/v0.14.0/harness_v0.14.0_checksums.txt")
+	if !e.target.untouched() {
+		t.Fatal("the target changed")
+	}
+}
+
+type failingSums struct{}
+
+func (failingSums) SumsSHA256(_ context.Context, v string) (string, error) {
+	return "", fmt.Errorf("read https://dl.test/%s/harness_%s_checksums.txt: 404 Not Found", v, v)
 }

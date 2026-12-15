@@ -4,14 +4,15 @@
 
 ## How a repository relates to ai-harness
 
-- **From the pinned image** (`harness-runner:<tag>`, set in the two workflow files) the repository receives the engine (the `harness` CLI), the workflow catalog and the agents. Changing the tag changes all three at once.
-- **The repository owns** `.ai-harness/project.yaml` (its checks, its settings, and `workflows.enabled`, the workflows it uses) and its code.
+- **From the pinned release** (`HARNESS_VERSION` in the two workflow files) the repository receives the engine (the `harness` CLI), the workflow catalog, the agents and the Claude Code version they use. Each job installs that release on the repository's own runner, checks it against the checksum pinned in `HARNESS_SHA256SUMS`, and runs it. There is no runner image and no registry credential. Changing the version changes all of it at once.
+- **The repository runs it on its own runners**, which `runners` in `.ai-harness/project.yaml` names (see [Runners](#runners)). The toolchain is the repository's too: its runner, its container image, or its setup commands.
+- **The repository owns** `.ai-harness/project.yaml` (its checks, its runners, its settings, and `workflows.enabled`, the workflows it uses) and its code.
 - **Generated files**, written by `harness onboard` into the onboarding pull request and then the repository's to edit: `.gitea/workflows/harness.yaml` and `.gitea/workflows/agents.yaml` (the two workflows that run the engine) and `.gitea/ISSUE_TEMPLATE/<workflow>.md` (one issue template per workflow).
-- **Secrets** connecting the two: `AI_BOT_TOKEN` and `CLAUDE_CODE_OAUTH_TOKEN` (see [Secrets](#secrets)). **Variables**: `HARNESS_BOT_LOGIN`, `HARNESS_ALLOWED_USERS` and, when needed, `HARNESS_PAUSED`. The bot account is `ai-bot`.
+- **Secrets** connecting the two: `AI_BOT_TOKEN` and the Claude credential, `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY` as the repository's `claude.auth` says, and, only if the release host requires sign-in, `HARNESS_DOWNLOAD_TOKEN` (see [Secrets](#secrets)). **Variables**: `HARNESS_BOT_LOGIN`, `HARNESS_ALLOWED_USERS` and, when needed, `HARNESS_PAUSED` or `HARNESS_DOWNLOAD_URL` (a mirror of the releases). The bot account is `ai-bot`.
 - **Reconcile maintains** the `status/*`, `workflow/*` and `ai/*` labels and the boards, so they follow the workflows the repository enables.
 - **ai-harness keeps no record of the repository.** Onboarding and upgrading change the target repository only; what it runs is in its own workflow files and `.ai-harness/project.yaml`. Anyone can onboard a repository from a release of the harness without a change to `ai-harness`.
 - **Workflow versions and tickets.** A ticket stays pinned to the workflow version it started with. `workflows.enabled` only sets the version given to new tickets.
-- **Onboarding** is described [below](#before-you-start); [Upgrading](#upgrading) moves a repository to a new release, and [release notes](releases.md) say what each release requires. `ai-harness` itself runs `harness-runner:main` and is onboarded by hand: see [ai-harness itself](#ai-harness-itself).
+- **Onboarding** is described [below](#before-you-start); [Upgrading](#upgrading) moves a repository to a new release, and [release notes](releases.md) say what each release requires. `ai-harness` itself still runs the runner image it builds and is onboarded by hand: see [ai-harness itself](#ai-harness-itself).
 
 ## Onboarding from ai-harness
 
@@ -25,12 +26,16 @@ A maintainer onboards a Gitea or a GitHub repository from `ai-harness` alone: no
    | `repository` | yes | `<owner>/<repo>` |
    | `workflows` | no | Workflows to enable, comma-separated; the first is the default. Default `feature`. |
    | `check` | no | One command per line: what must pass before an agent's change is pushed. Default for Go: gofmt, `go vet ./...`, `go test ./...`. |
-   | `toolchain` | no | `go`, `base` or `auto` (default). |
    | `maintainers` | no | Who may push to and merge into the default branch. |
    | `allowed-users` | no | Who may command agents. Default: the maintainers. |
-   | `image-tag` | no | The harness release the repository pins, `v0.10.0` or later. Default: the engine's version. |
+   | `version` | no | The harness release the repository installs, `v0.14.0` or later. Default: the engine's version. `image-tag`, its old name, is still accepted, and the reply notes it. |
+   | `claude-auth` | no | `oauth_token` (default) or `api_key`. |
+   | `runs-on-agent` | no | Runner labels of the agent job, comma-separated. Default `ubuntu-latest`. |
+   | `runs-on-sync` | no | Runner labels of the board-sync job, comma-separated. Default `ubuntu-latest`. |
+   | `agent-container` | no | An image the agent job runs in, with the repository's toolchain. Default: none. |
+   | `setup` | no | One command per line, run in the agent job before the agents. Default: none. |
 
-   They are the flags of `harness onboard` (`--workflows`, `--check`, …); an empty answer takes the same default. `--bot`, `--registry-user` and `--harness` are not options here. An option the template does not define is reported as invalid.
+   They are the flags of `harness onboard` (`--workflows`, `--check`, …); an empty answer takes the same default. `--bot` and `--harness` are not options here. `toolchain` was removed: a request that still has it is reported as invalid, with the options to use instead. An option the template does not define is reported as invalid.
 2. **Read the dry run.** Opening the request posts the report as a comment: every step of the onboarding with its status, and the steps that are `[todo]` (a missing secret, a GitHub App that is not installed) with what to do. Nothing in the target changed. After editing the request, post `/onboard dry-run` for a new report.
 3. **Approve with `/onboard apply`.** A comment that starts with `/onboard apply` runs a fresh dry run on the current text of the request, then onboards the target. One reply holds the dry-run report, the apply report, the link of the onboarding pull request in the target, and the `[todo]` steps that remain. A `[todo]` step does not stop the apply. Fix it, then post `/onboard apply` again: it continues where it stopped.
 4. **Merge the onboarding pull request**, then close the request. Review it as [below](#review-and-merge-the-onboarding-pull-request). Nothing is written to `ai-harness` but the replies.
@@ -43,7 +48,7 @@ Anything else gets a reply and no run: `/onboard` with another word lists the tw
 
 ### Setting it up
 
-`.gitea/workflows/onboard.yaml` and `.gitea/ISSUE_TEMPLATE/onboard.md` are CI files, so a pull request from the engine hands them to a maintainer as a patch to apply (#126). Apply it once `harness-runner:main` has the `harness onboard-request` command. Then set these on `ai-harness` (Settings › Actions), which only `onboard.yaml` reads:
+`.gitea/workflows/onboard.yaml` and `.gitea/ISSUE_TEMPLATE/onboard.md` are CI files, so a pull request from the engine hands them to a maintainer as a patch to apply (#126). Apply it once `harness-runner:main` has the `harness onboard-request` command (it also needs the options above, so wait for a build of `main` that has them). Then set these on `ai-harness` (Settings › Actions), which only `onboard.yaml` reads:
 
 | Name | Kind | Value |
 |---|---|---|
@@ -59,7 +64,7 @@ What keeps the credentials safe:
 - The job runs no agent and has no `CLAUDE_CODE_OAUTH_TOKEN`. The `ONBOARD_*` values reach the target repository only; the only writes to `ai-harness`, the replies, are the bot's, with `AI_BOT_TOKEN`.
 - No expression over the issue or comment text appears in a shell step: the engine reads the request through the API.
 - The engine hides the values in every reply and log line. Still, never put a token in a request.
-- The job runs on the Gitea runners (`ubuntu-latest`) in `harness-runner:main`, and reaches the Gitea instance and `github.com`.
+- The job runs on the Gitea runners (`ubuntu-latest`) in `harness-runner:main`, and reaches the Gitea instance and `github.com`. It reads the checksum file of the release to pin it, with the bot's token (the release host is the same instance); set the optional `HARNESS_DOWNLOAD_TOKEN` secret on `ai-harness` (`onboard.yaml` passes it to the job) if the instance does not let the bot read it.
 - Gitea applies the template's label when it creates the issue, so a new request gets its dry run at once. If the instance adds the label in a later event instead, post `/onboard dry-run` once.
 
 #### Creating `ONBOARD_GITHUB_TOKEN`
@@ -81,16 +86,59 @@ Everything below is the manual way, from a checkout with your own token. It does
 - **The bot account `ai-bot` exists**, with TOTP enrolled. This instance enforces 2FA, and Gitea treats an account without it as having no repository access (spike F5). Onboarding never creates accounts.
 - **The secrets exist**, at the repository or organisation level (see [Secrets](#secrets)).
 - **Your operator token** (`FORGE_TOKEN`, or `GITEA_TOKEN`) has admin rights on the repository: onboarding adds a collaborator, sets variables, and protects the default branch.
-- **The runner image has the toolchain.** Today that's `base` or `go`; another language needs a new image variant first.
+- **The runners can run the harness and build the repository.** See [Runners](#runners): they bring the toolchain, from the runner itself, from a container image, or from setup commands.
+
+## Runners
+
+The generated jobs run on the repository's own runners, chosen in `.ai-harness/project.yaml`:
+
+```yaml
+runners:
+  agent:                                # the job that runs agents (agents.yaml)
+    runs_on: [self-hosted, linux, x64]  # a label or a list of labels. Default: ubuntu-latest
+    container: golang:1.27-trixie       # optional: the image the job runs in, with the toolchain
+    setup:                              # optional: commands run before the agents, in order
+      - go install honnef.co/go/tools/cmd/staticcheck@2025.1
+  sync:                                 # the board-sync job (harness.yaml)
+    runs_on: ubuntu-latest
+    container: ""                       # optional
+```
+
+`harness onboard` writes the section from `--runs-on-agent`, `--runs-on-sync`, `--agent-container` and `--setup` (repeatable), and the workflows follow it. A change to `runners` takes effect when the workflows are rendered again, with `harness upgrade`. `ubuntu-latest` is a GitHub-hosted runner on GitHub, and a label of your own runners on Gitea.
+
+**What a runner needs.** Linux or macOS, on amd64 or arm64, with `sh`, `curl`, `tar`, `git`, and `sha256sum` or `shasum`. The agent job also needs the repository's toolchain. When `container` is set, the image needs the same tools, and the runner must be able to run containers. The first step of each job, *Install the harness*, downloads the release for the runner's system and architecture, checks it, and puts `harness` on the path. The agent job's install step also installs the Claude Code version the release pins. An install is kept in the runner's tool cache, so a runner that keeps its cache downloads a release once.
+
+**The toolchain** comes from one of three places:
+
+- the runner itself, as with a self-hosted runner that already has Go;
+- `agent-container`, an image with the toolchain, such as `golang:1.27-trixie`;
+- `setup`, commands that install what is missing. They run in one step before the checkout, so they cannot read the repository.
+
+For a repository with a `go.mod` and no `--agent-container`, the dry run notes that the agent runner must have Go, or that `--agent-container` should be set.
+
+**Isolation.** The agent job runs the agents and the repository's checks on the runner, with the runner's access: the files, the network, and whatever else the machine can reach. The Claude credential is in the environment of those processes, and an agent's shell commands run with it. The bot's forge credentials are removed from the agent's environment, but nothing else on the runner is hidden. Use ephemeral runners (a fresh machine or container per job), or set `container` so the agents run in a container, and do not run the agent job on a machine that holds other secrets.
 
 ## Getting the binary
 
-Every release publishes the `harness` binary with its catalog, for four targets: linux/amd64, linux/arm64, darwin/amd64 and darwin/arm64 (`os` is `linux` or `darwin`, `arch` is `amd64` or `arm64`). Each target is one archive, `harness_vX.Y.Z_<os>_<arch>.tar.gz`, next to a checksum file, `harness_vX.Y.Z_checksums.txt`. The same five files are in two places, at fixed URLs. The repository is private, so both take your token in the `Authorization` header (`FORGE_TOKEN`, any token that can read the repository; the package registry reads packages of `ai-bot`, which an authenticated user can read):
+Every release publishes the `harness` binary with its catalog, for four targets: linux/amd64, linux/arm64, darwin/amd64 and darwin/arm64 (`os` is `linux` or `darwin`, `arch` is `amd64` or `arm64`). Each target is one archive, `harness_vX.Y.Z_<os>_<arch>.tar.gz`, next to a checksum file, `harness_vX.Y.Z_checksums.txt`, and `install.sh`. The same six files are in two places, at fixed URLs. While the instance requires sign-in (`REQUIRE_SIGNIN_VIEW`), both take a token in the `Authorization` header (`FORGE_TOKEN`, any token that can read the repository; the package registry reads packages of `ai-bot`, which an authenticated user can read):
 
 | Where | URL |
 |---|---|
 | The release page | `$FORGE_URL/homelab/ai-harness/releases/download/vX.Y.Z/<file>` (the page itself: `…/releases/tag/vX.Y.Z`, the newest: `…/releases/latest`) |
 | The package registry | `$FORGE_URL/api/packages/ai-bot/generic/harness/vX.Y.Z/<file>` |
+
+**With `install.sh`.** One command installs a release on a Linux or macOS machine, a runner or a laptop:
+
+```
+curl -fsSLO https://git.cbx95.kitesize.fr/homelab/ai-harness/releases/download/vX.Y.Z/install.sh
+sh install.sh vX.Y.Z
+```
+
+It picks the archive for the machine, downloads it with the checksum file, checks the archive against it, and unpacks it into `~/.local/share/ai-harness/vX.Y.Z/` (`--prefix DIR` changes the `~/.local/share`; in a job the default is `$RUNNER_TOOL_CACHE`). Then it prints two lines for your shell profile: `PATH` with `bin/` added, and `HARNESS_HOME`. It fails, names the file and installs nothing when a download or a check fails. An install already there is reused, so a second run downloads nothing. `--claude` also installs the Claude Code version the release pins (`harness claude-version` prints it).
+
+The script downloads without a token once the instance serves anonymous readers. Before that, set `HARNESS_DOWNLOAD_TOKEN` to a read-only token: the script sends it as `Authorization: token <value>` on the downloads of the release (the checksum file and the archive), and nowhere else. It reaches `curl` through its standard input, so it is on no command line, and it is never printed. To fetch `install.sh` itself, send the same header: `curl -fsSL -H "Authorization: token $HARNESS_DOWNLOAD_TOKEN" -O …/install.sh` (the generated workflows do it for you). For a mirror, set `HARNESS_DOWNLOAD_URL` to its base URL, which keeps the layout `<base>/vX.Y.Z/<file>`. To guard against a host that serves a changed release, set `HARNESS_SHA256SUMS` to the SHA-256 of the release's checksum file: the script refuses a file that differs (the generated workflows set it).
+
+**By hand.**
 
 ```
 export FORGE_URL=https://git.cbx95.kitesize.fr FORGE_TOKEN=<token>
@@ -103,7 +151,7 @@ done
 #   curl -fL -H "Authorization: token $FORGE_TOKEN" -O "$FORGE_URL/api/packages/ai-bot/generic/harness/$v/$f"
 ```
 
-**Verify the checksum** before you run anything. The checksum file lists the four archives and you downloaded one, so ignore the others:
+**Verify the checksum** before you run anything. The checksum file lists the four archives and `install.sh`, and you downloaded one archive, so ignore the others:
 
 ```
 sha256sum --ignore-missing -c harness_${v}_checksums.txt                       # Linux
@@ -149,10 +197,16 @@ Useful flags:
 |---|---|---|
 | `--check <cmd>` (repeatable) | Go: gofmt, `go vet ./...`, `go test ./...` | What must pass before an agent's change is pushed, in order. Set it to what the repository's own CI runs (build tags, test flags). |
 | `--workflows feature,bug` | `feature` | Workflows to enable, each at its latest version; the first is the default. `bug` reproduces bugs with a failing test before fixing them, so it needs a repository with tests. |
-| `--toolchain go\|base\|auto` | `auto` | Image variant for agents; `auto` picks `go` when there is a `go.mod`. |
-| `--image-tag` | the engine's `harness version` | The harness release the repository pins. A release before `v0.10.0` is refused: its engine cannot run the workflows onboarding writes (`FORGE_*` variables, `harness clone`). |
+| `--version vX.Y.Z` | the engine's `harness version` | The harness release the repository installs. It must be a release of `v0.14.0` or later, the first with install mode: older ones have no `install.sh`. `--image-tag` is the old name, still accepted, with a deprecation note. |
+| `--runs-on-agent a,b` | `ubuntu-latest` | Runner labels of the agent job (`runners.agent.runs_on`). |
+| `--runs-on-sync a,b` | `ubuntu-latest` | Runner labels of the board-sync job (`runners.sync.runs_on`). |
+| `--agent-container <image>` | none | The image the agent job runs in, with the repository's toolchain (`runners.agent.container`). |
+| `--setup <cmd>` (repeatable) | none | A command the agent job runs before the agents (`runners.agent.setup`). |
 | `--maintainers a,b` | the owner (you, for an organisation) | Who may push to and merge into the default branch. |
 | `--allowed-users a,b` | the maintainers | Who may command agents (`HARNESS_ALLOWED_USERS`). |
+| `--claude-auth oauth_token\|api_key` | `oauth_token` | The Claude credential agents run with. It is written as `claude.auth` in `project.yaml` and decides the secret: `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY` (see [Secrets](#secrets)). |
+
+`--toolchain` and `--registry-user` were removed with the runner image. Passing either fails with a pointer to the [release notes](releases.md).
 
 Running it again is safe: each step reports `[ok]` when already in place.
 
@@ -161,11 +215,12 @@ Running it again is safe: each step reports `[ok]` when already in place.
 | Step | Effect |
 |---|---|
 | bot access | `ai-bot` becomes a **write** collaborator |
-| secrets | checks `AI_BOT_TOKEN` and `CLAUDE_CODE_OAUTH_TOKEN` at the repository or organisation level, and reports what is missing (`[todo]`); it cannot create tokens |
+| release checksum | reads `harness_<version>_checksums.txt` from the release host and pins its SHA-256 in the workflows (`HARNESS_SHA256SUMS`), so a host that serves a changed release is caught. It fails, naming the URL, when the file cannot be read. It uses `HARNESS_DOWNLOAD_TOKEN` from your environment if set, else `FORGE_TOKEN` when the release host is the forge's host. A dry run does it too |
+| secrets | checks `AI_BOT_TOKEN` and the Claude secret of `--claude-auth` (`CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY`) at the repository or organisation level, and reports what is missing (`[todo]`); it cannot create tokens. `HARNESS_DOWNLOAD_TOKEN` is optional: reported as set, or as not set with a note, never as a `[todo]` |
 | variables | `HARNESS_BOT_LOGIN`, `HARNESS_ALLOWED_USERS` on the repository (`HARNESS_PAUSED`, the kill switch, is set only when needed) |
 | branch protection | if the default branch has no rule: push and merge by the maintainers only (an existing rule is left alone) |
 | labels and boards | the `status/*`, `workflow/*` and `ai/*` labels, and one board per workflow |
-| onboarding pull request | branch `harness/onboarding` with `.gitea/workflows/harness.yaml`, `.gitea/workflows/agents.yaml`, `.ai-harness/project.yaml` and `.gitea/ISSUE_TEMPLATE/<workflow>.md` |
+| onboarding pull request | branch `harness/onboarding` with `.gitea/workflows/harness.yaml`, `.gitea/workflows/agents.yaml`, `.ai-harness/project.yaml` (with `claude` and `runners`) and `.gitea/ISSUE_TEMPLATE/<workflow>.md` |
 
 It exits with an error while a step is `[todo]`, so you can't miss one.
 
@@ -173,13 +228,17 @@ It exits with an error while a step is `[todo]`, so you can't miss one.
 
 Both are best set once on the organisation (Settings › Actions › Secrets), where every repository in it sees them:
 
-- **`CLAUDE_CODE_OAUTH_TOKEN`**: the output of `claude setup-token`, on one line (108 characters, starting with `sk-ant-oat01-`).
-- **`AI_BOT_TOKEN`**: a token of `ai-bot` with the scopes `write:repository, write:issue, read:user, read:package`. To mint it in the Gitea pod and store it on the organisation without printing it, set `TEA_LOGIN` to your `tea` login name (`tea login list`) and run:
+- **The Claude credential**, one of two, as `--claude-auth` says (the repository's `claude.auth`). Set only the one the repository uses:
+  - `oauth_token` (the default): **`CLAUDE_CODE_OAUTH_TOKEN`**, the output of `claude setup-token`, on one line (108 characters, starting with `sk-ant-oat01-`). The agents use that subscription.
+  - `api_key`: **`ANTHROPIC_API_KEY`**, an Anthropic API key from the Console, on one line (starting with `sk-ant-api03-`). The agents bill that account.
+
+  The job passes only the chosen one to Claude. A secret of the other kind, left over from before, is not read.
+- **`AI_BOT_TOKEN`**: a token of `ai-bot` with the scopes `write:repository, write:issue, read:user`. (`read:package` is no longer needed by an onboarded repository, which pulls no image; `ai-harness` itself still pulls its own.) To mint it in the Gitea pod and store it on the organisation without printing it, set `TEA_LOGIN` to your `tea` login name (`tea login list`) and run:
 
   ```
   T=$(kubectl -n gitea exec deploy/gitea -c gitea -- gitea admin user generate-access-token \
         --username ai-bot --token-name "homelab-actions-$(date +%s)-$RANDOM" \
-        --scopes write:repository,write:issue,read:user,read:package --raw | tr -d '\r\n')
+        --scopes write:repository,write:issue,read:user --raw | tr -d '\r\n')
   echo "token length: ${#T}"
   [ ${#T} -eq 40 ] && printf '{"data":"%s"}' "$T" | tea api --login "$TEA_LOGIN" -X PUT orgs/homelab/actions/secrets/AI_BOT_TOKEN -d @- && echo stored
   unset T
@@ -189,13 +248,22 @@ Both are best set once on the organisation (Settings › Actions › Secrets), w
   - `token length: 40` means the token was minted; no `stored` after it means the `tea` call failed (check `TEA_LOGIN`).
   - The length check stores the secret only if a real token came back, never an empty one.
   - A token minted by an attempt that failed afterwards stays valid but unused. Revoke it from `ai-bot`'s Settings › Applications.
+- **`HARNESS_DOWNLOAD_TOKEN`** (optional): a read-only token of the release host. Set it only while the host requires sign-in: once the instance serves anonymous readers, `install.sh` downloads with no credential and you can delete the secret. The install step sends it as `Authorization: token <value>` on the downloads of the release, and the step is the only one that sees it: not `harness dispatch`, not the agents. Any account that can read `ai-harness` will do, and it needs no more than the scope `read:repository`. To mint one in Gitea: sign in as that account, **Settings › Applications › Generate New Token**, name it `ai-harness-download`, choose the scope `read:repository` only, and copy it once. Then store it as the secret, on the repository or the organisation:
+
+  ```
+  printf 'token: '; read -rs T; echo
+  printf '{"data":"%s"}' "$T" | tea api --login "$TEA_LOGIN" -X PUT orgs/<org>/actions/secrets/HARNESS_DOWNLOAD_TOKEN -d @- && echo stored
+  unset T
+  ```
+
+  (or paste it in Settings › Actions › Secrets). On GitHub: `gh secret set HARNESS_DOWNLOAD_TOKEN --repo owner/repo`. To get the release from a mirror instead, set the variable `HARNESS_DOWNLOAD_URL`.
 
 ## Review and merge the onboarding pull request
 
 Check two things in it:
 
 - **the checks** in `.ai-harness/project.yaml`: they gate every agent change, so they must pass on the default branch today and match what the repository's own CI expects;
-- **the image tag** in the two workflows: the harness release the repository runs.
+- **the runners and the version**: `runners` in `project.yaml` (where the jobs run, and the toolchain they have) and `HARNESS_VERSION` in the two workflows (the harness release the repository installs). The runners are the repository's own, so check that they meet the [requirements](#runners) and read the isolation warning there.
 
 Then merge. Workflows triggered by issues run from the default branch only, so the harness starts working at the merge. A repository that has `.github/workflows` stops running them on Gitea once `.gitea/workflows` exists.
 
@@ -203,19 +271,36 @@ Then merge. Workflows triggered by issues run from the default branch only, so t
 
 ## Upgrading
 
-The repository runs the image tag pinned in its two workflow files. `harness upgrade` does the work in one pull request:
+The repository installs the release pinned in its two workflow files (`HARNESS_VERSION`, with `HARNESS_SHA256SUMS`). `harness upgrade` does the work in one pull request:
 
 ```
-harness upgrade [--image-tag vX.Y.Z] [--toolchain go|base] [--latest-workflows] [--bot ai-bot] [--dry-run] <owner>/<repo>
+harness upgrade [--version vX.Y.Z] [--latest-workflows] [--bot ai-bot] [--dry-run] <owner>/<repo>
 ```
 
-Run the binary of the target release: the files are rendered from the templates and the workflow catalog of the binary that runs. It uses your `FORGE_TOKEN`, as `harness onboard` does, and changes nothing but one branch, `harness/upgrade-<tag>`, and its pull request. It re-renders `harness.yaml`, `agents.yaml` and the issue template of each enabled workflow from the target release, and **overwrites hand edits in them**: the pull request says so, and you restore what you need before merging.
+**Repositories onboarded before install mode** (those whose workflows run in the `harness-runner` image, up to `v0.13.0`) are moved to install mode by the same command, and keep running on the same machines. When `project.yaml` has no `runners`, the upgrade reads the old `agents.yaml` and `harness.yaml` and writes into `project.yaml`, without regenerating it (its comments and other settings stay):
 
-- `--image-tag` is the target release, by default the engine's own version. It refuses a release before `v0.10.0`, whose engine cannot run the workflows it writes, and one older than the repository's current release.
-- `--toolchain` forces the image variant; by default the one `agents.yaml` uses (from `go.mod` if it cannot be read).
+- `runners.agent.runs_on` and `runners.sync.runs_on`: the `runs-on` labels of the `dispatch` and `board-sync` jobs, exactly as they were (a label or a list).
+- For the `go` image: `runners.agent.container: golang:1.27-trixie`, the public image the runner image took its Go toolchain from, and one `runners.agent.setup` command that downloads the golangci-lint release (`v2.15.0`, the version the image carried) and installs it. The `base` image gets no container and no setup.
+- `claude.auth: oauth_token` when the file does not set it, which is the credential the old workflows already read (`CLAUDE_CODE_OAUTH_TOKEN`).
+
+The report, also with `--dry-run`, and the pull request list each moved setting under *Moved from the runner image to install mode*. If `project.yaml` already has `runners`, they win and the old labels are not applied; the report says so. In the pull request, review:
+
+- **The labels.** They are the old ones, so the jobs land on the same machines. The runner must now provide `sh`, `curl`, `tar`, `git` and `sha256sum` (or `shasum`) itself, since the image no longer does ([Runners](#runners)); the board-sync job has no container any more.
+- **The Go container and the setup** (go repositories): the toolchain is the public `golang` image, not the runner image, so a `go` directive newer than its Go, or a check that needs a tool the image lacks (the image has `git`, `curl`, `tar`, `make`, `sha256sum` and `gcc`), fails on the next run. Add what is missing to `runners.agent.setup`. A repository on the `base` image has no container: its runner must have what the checks need.
+- **The Claude secret.** `CLAUDE_CODE_OAUTH_TOKEN` for `oauth_token`. A GitHub repository no longer needs `HARNESS_REGISTRY_TOKEN`.
+- **Hand edits** in the two workflows, which the re-render overwrites.
+
+Moving back is a revert of the pull request. Merge it only after the target release is published: the workflows download it.
+
+**To change where the jobs run**, edit `runners` in `.ai-harness/project.yaml` (see [Runners](#runners)) and run `harness upgrade` at the version the repository already has: the upgrade compares the files it renders with the repository's, not the versions, so it opens a pull request with the new `runs-on` (or container, or setup) when they differ, and says the repository is up to date when they do not.
+
+Run the binary of the target release: the files are rendered from the templates and the workflow catalog of the binary that runs. It uses your `FORGE_TOKEN`, as `harness onboard` does, and changes nothing but one branch, `harness/upgrade-<tag>`, and its pull request. It re-renders `harness.yaml`, `agents.yaml` and the issue template of each enabled workflow from the target release and from the repository's `runners`, and **overwrites hand edits in them**: the pull request says so, and you restore what you need before merging. It reads the release's checksum file to pin it in the workflows, as onboarding does.
+
+- `--version` is the target release, by default the engine's own version (`--image-tag`, its old name, still works with a deprecation note). It refuses a release before `v0.14.0`, the first with install mode, and one older than the repository's current release.
+- `--toolchain` was removed; the toolchain is the repository's own ([Runners](#runners)).
 - `--latest-workflows` raises every workflow in `workflows.enabled` to its latest version, changing only those numbers in `.ai-harness/project.yaml`. Without it, `project.yaml` is not touched.
 - `--dry-run` reports the files that would change and the versions that would be raised, and writes nothing.
-- **Pinned versions.** Before it writes anything, also with `--dry-run`, it reads the repository's open tickets and checks that each `workflow/<name>@<version>` they are pinned to is in the target release's catalog. A version missing from it would leave the ticket stuck: the engine no longer knows its workflow, and the next reconcile only notes that the version "does not exist in the harness catalog". When one is missing, the upgrade stops, commits nothing and lists each ticket as `<owner>/<repo>#<n> (workflow/<name>@<version>)`. Finish or close those tickets, or move each with `/ai migrate <workflow>@<version>` to a version both releases have, then run it again. It stops too when the open tickets cannot be read. The catalog checked is the binary's own, so when `--image-tag` names another release the step says so: run the binary of the target release. A repository already up to date is not checked, since nothing changes.
+- **Pinned versions.** Before it writes anything, also with `--dry-run`, it reads the repository's open tickets and checks that each `workflow/<name>@<version>` they are pinned to is in the target release's catalog. A version missing from it would leave the ticket stuck: the engine no longer knows its workflow, and the next reconcile only notes that the version "does not exist in the harness catalog". When one is missing, the upgrade stops, commits nothing and lists each ticket as `<owner>/<repo>#<n> (workflow/<name>@<version>)`. Finish or close those tickets, or move each with `/ai migrate <workflow>@<version>` to a version both releases have, then run it again. It stops too when the open tickets cannot be read. The catalog checked is the binary's own, so when `--version` names another release the step says so: run the binary of the target release. A repository already up to date is not checked, since nothing changes.
 
 **Getting the binary of the target release.** Download, verify and unpack the archive of the target release as [Getting the binary](#getting-the-binary) says, then run, from the archive's top directory:
 
@@ -224,24 +309,18 @@ export FORGE_URL=... FORGE_TOKEN=...
 bin/harness upgrade --dry-run <owner>/<repo>
 ```
 
-Alternatively, run the target release from its runner image, which holds the binary and its catalog (`HARNESS_HOME` is set in it):
-
-```
-docker run --rm -e FORGE_URL -e FORGE_REPO -e FORGE_TOKEN git.cbx95.kitesize.fr/ai-bot/harness-runner:vX.Y.Z harness upgrade <owner>/<repo>
-```
-
 It upgrades one repository per run: `ai-harness` keeps no list of the repositories that use it, so `--all` and `--registry` were removed ([release notes](releases.md)).
 
-A rerun with the same target opens no second pull request: it reports the open one. A branch left by a failed run or a closed pull request is deleted and made again from the default branch. A repository that is already up to date gets no pull request. It upgrades repositories onboarded with `v0.8.1` or later; one that pins a retired workflow version fails validation, so raise it by hand first, as the `v0.8.1` release note says. To do the same by hand:
+A rerun with the same target opens no second pull request: it reports the open one. A branch left by a failed run or a closed pull request is deleted and made again from the default branch. A repository that is already up to date gets no pull request. A repository that pins a retired workflow version fails validation, so raise it by hand first, as the `v0.8.1` release note says. To do the same by hand, on a repository already in install mode:
 
-1. **Pick the target release** (`vX.Y.Z`): a tag of `ai-harness` that publishes `harness-runner:vX.Y.Z` and `vX.Y.Z-go`. [Release notes](releases.md) lists them. Make sure no open ticket is pinned to a workflow version the target removes: the release notes say which versions a release removes, and `harness upgrade --dry-run` checks it.
-2. **Change the image tag** in `.gitea/workflows/harness.yaml` and `.gitea/workflows/agents.yaml` of the repository, by hand, or by deleting them and running `harness onboard --image-tag vX.Y.Z` again for a new onboarding pull request.
-3. **Apply the [release notes](releases.md)** of every release between the current tag and the target, including the unreleased entry if you run an image built after the last tag. Do this in the same pull request as the tag change.
-4. **Optionally raise `workflows.enabled`** in `.ai-harness/project.yaml`. New workflow versions arrive with the image; raising the version only changes what new tickets get, and tickets already open stay pinned to theirs. A release may remove a version (its release note says so): before you move to it, finish or `/ai migrate` the open tickets pinned to that version. To add a workflow, such as `bug`, add it to `workflows.enabled` and add its issue template, `.gitea/ISSUE_TEMPLATE/bug.md`; the next reconcile creates its labels and board.
+1. **Pick the target release** (`vX.Y.Z`): a tag of `ai-harness` with a release page. [Release notes](releases.md) lists them. Make sure no open ticket is pinned to a workflow version the target removes: the release notes say which versions a release removes, and `harness upgrade --dry-run` checks it.
+2. **Change `HARNESS_VERSION` and `HARNESS_SHA256SUMS`** in `.gitea/workflows/harness.yaml` and `.gitea/workflows/agents.yaml` of the repository: the version, and the SHA-256 of `harness_vX.Y.Z_checksums.txt` (`curl -fsSL <release URL>/vX.Y.Z/harness_vX.Y.Z_checksums.txt | sha256sum`). Or delete the two files and run `harness onboard --version vX.Y.Z` again for a new onboarding pull request.
+3. **Apply the [release notes](releases.md)** of every release between the current version and the target, including the unreleased entry if you run a build made after the last tag. Do this in the same pull request as the version change.
+4. **Optionally raise `workflows.enabled`** in `.ai-harness/project.yaml`. New workflow versions arrive with the release; raising the version only changes what new tickets get, and tickets already open stay pinned to theirs. A release may remove a version (its release note says so): before you move to it, finish or `/ai migrate` the open tickets pinned to that version. To add a workflow, such as `bug`, add it to `workflows.enabled` and add its issue template, `.gitea/ISSUE_TEMPLATE/bug.md`; the next reconcile creates its labels and board.
 
-A repository that pins a release older than `v0.9.0` is arm64-only and has `runs-on: arm64` in both workflows. `harness onboard` refuses an `--image-tag` before `v0.9.0`, so move such a repository by hand, and read the `v0.9.0` `runs-on` note in the [release notes](releases.md#v090).
+A change to `runners` in `project.yaml` takes effect only when the workflows are rendered again: edit `runners`, then run `harness upgrade`, which keeps the version when it is already the target.
 
-`ai-harness` itself runs `harness-runner:main`, not a pinned tag, so these steps do not apply to it: see [ai-harness itself](#ai-harness-itself).
+`ai-harness` itself runs `harness-runner:main`, not an installed release, so these steps do not apply to it: see [ai-harness itself](#ai-harness-itself).
 
 ## GitHub repositories
 
@@ -259,9 +338,9 @@ A repository whose code and pull requests stay on GitHub is onboarded the same w
 
   (`bin/harness` is the downloaded binary, [above](#getting-the-binary); from a checkout, `go run ./cmd/harness`.)
 
-- **Secrets**, on the repository or its organisation: `AI_BOT_APP_KEY`, `CLAUDE_CODE_OAUTH_TOKEN` and `HARNESS_REGISTRY_TOKEN` (see [below](#tokens-and-secrets-on-github)). Onboarding checks they exist, never creates them, and sets the variables `AI_BOT_APP_ID` and `HARNESS_BOT_LOGIN` (the App's bot) itself.
+- **Secrets**, on the repository or its organisation: `AI_BOT_APP_KEY` and the Claude credential (`CLAUDE_CODE_OAUTH_TOKEN`, or `ANTHROPIC_API_KEY` with `--claude-auth api_key`); see [below](#tokens-and-secrets-on-github). There is no registry token any more: the jobs pull no image. `HARNESS_DOWNLOAD_TOKEN` is optional, for a release host that requires sign-in. Onboarding checks they exist, never creates them, and sets the variables `AI_BOT_APP_ID` and `HARNESS_BOT_LOGIN` (the App's bot) itself.
 - **Bot access** is the App's installation: onboarding checks it and, when it is missing, gives the install link instead of adding a collaborator.
-- **Runners**: the jobs run on the self-hosted runners `harness-agent` (agent runs) and `harness-sync` (board sync), on the operator's MacBook, in a Colima VM of their own: two runners per repository, registered by `local-k3s`'s `infrastructure/github/mac-runner/install.sh owner/repo` (runbook `tasks/github-mac-runner.md`). Board sync runs only while the Mac is on; the next reconcile repairs what it missed.
+- **Runners** are the repository's own, chosen in `runners` of `project.yaml` ([Runners](#runners)): the default is `ubuntu-latest`, so GitHub-hosted runners work as they are, and a self-hosted runner is a label you set with `--runs-on-agent` and `--runs-on-sync`. The jobs install the harness release from the release host, which the runner must reach. A GitHub-hosted runner has Go and most toolchains; set `--agent-container` or `--setup` for the rest.
 - **Branch protection** is a ruleset that lets only the repository's admins push to and merge into the default branch (rulesets name roles, not users). GitHub offers rulesets on public repositories and on paid plans only: on a private repository of a free personal account, onboarding reports protection as `unavailable` and carries on. The engine has no merge call and agents never hold the token, but that second line of defence is missing there.
 - **No boards**: GitHub's boards are not supported yet, and the labels carry each ticket's state.
 - **Generated files** go under `.github/` instead of `.gitea/`.
@@ -273,8 +352,9 @@ A repository whose code and pull requests stay on GitHub is onboarded the same w
 | The GitHub App | the bot | your account (or organisation), installed on each onboarded repository | permanent |
 | `AI_BOT_APP_ID` | the App's numeric id | Actions **variable** of the repository; onboarding sets it from `--app-id` | permanent |
 | `AI_BOT_APP_KEY` | the App's private key, which mints its tokens | Actions **secret** | until you delete the key |
-| `HARNESS_REGISTRY_TOKEN` | a read-only token of `ai-bot` on the Gitea registry the runner image comes from | Actions **secret** | until revoked |
-| `CLAUDE_CODE_OAUTH_TOKEN` | the Claude token agents run with | Actions **secret** | about a year |
+| `HARNESS_DOWNLOAD_TOKEN` | optional: a read-only token of the release host, while it requires sign-in | Actions **secret** | until revoked |
+| `CLAUDE_CODE_OAUTH_TOKEN` | the Claude token agents run with, for `--claude-auth oauth_token` (the default) | Actions **secret** | about a year |
+| `ANTHROPIC_API_KEY` | an Anthropic API key, instead of the token, for `--claude-auth api_key` | Actions **secret** | until revoked |
 | `FORGE_TOKEN` | your own token, as the operator, for `harness onboard` and `harness upgrade` | your shell only, never stored | as short as you like |
 
 The commands below store secrets with the GitHub CLI, which reads the value from a file or a pipe and never prints it. Log it in once with `gh auth login` (an account that administers the repository). Replace `owner/repo` with the repository; for an organisation, `--org <org> --visibility all` (or `--visibility selected --repos <repo>,<repo>`) instead of `--repo` shares a secret with its repositories.
@@ -300,29 +380,20 @@ gh secret set AI_BOT_APP_KEY --repo owner/repo < ~/Downloads/<app>.<date>.privat
 
 Keep the file only as long as you need it for `harness onboard --app-key-file` (onboarding reads it to check the App's installation), then delete it: GitHub keeps only the public half and cannot give the key back. To rotate, generate a new key, store it the same way, then delete the old one on the App's page. An App can hold several keys at once, so the jobs never go without one.
 
-**3. `HARNESS_REGISTRY_TOKEN`.** A token of `ai-bot` with the single scope `read:package`, minted in the Gitea pod and stored on GitHub without printing it:
-
-```
-T=$(kubectl -n gitea exec deploy/gitea -c gitea -- gitea admin user generate-access-token \
-      --username ai-bot --token-name "github-registry-$(date +%s)-$RANDOM" \
-      --scopes read:package --raw | tr -d '\r\n')
-echo "token length: ${#T}"
-[ ${#T} -eq 40 ] && printf '%s' "$T" | gh secret set HARNESS_REGISTRY_TOKEN --repo owner/repo && echo stored
-unset T
-```
-
-- `token length: 40` means the token was minted; no `stored` after it means the `gh` call failed (check `gh auth status`).
-- `read:package` only lets the jobs pull the image: it cannot touch a repository, an issue or another package.
-- With `--registry-user`, mint it for that account instead of `ai-bot`. Revoke an unused one from the account's Settings › Applications.
-
-**4. `CLAUDE_CODE_OAUTH_TOKEN`.** The output of `claude setup-token` (one line, 108 characters, starting with `sk-ant-oat01-`). Run the command, then paste the token at the prompt, which does not echo it:
+**3. `CLAUDE_CODE_OAUTH_TOKEN`** (`--claude-auth oauth_token`, the default). The output of `claude setup-token` (one line, 108 characters, starting with `sk-ant-oat01-`). Run the command, then paste the token at the prompt, which does not echo it:
 
 ```
 claude setup-token
 gh secret set CLAUDE_CODE_OAUTH_TOKEN --repo owner/repo
 ```
 
-**5. `FORGE_TOKEN`, your operator token.** Settings › Developer settings › Personal access tokens › **Fine-grained tokens** › **Generate new token**:
+With `--claude-auth api_key`, store an Anthropic API key (one line, starting with `sk-ant-api03-`) as `ANTHROPIC_API_KEY` instead. The command prompts for the value and does not echo it:
+
+```
+gh secret set ANTHROPIC_API_KEY --repo owner/repo
+```
+
+**4. `FORGE_TOKEN`, your operator token.** (Optionally, `HARNESS_DOWNLOAD_TOKEN`, as [Secrets](#secrets) says, with `gh secret set HARNESS_DOWNLOAD_TOKEN --repo owner/repo`.) Settings › Developer settings › Personal access tokens › **Fine-grained tokens** › **Generate new token**:
 
 - **Resource owner**: the account or organisation that owns the repository.
 - **Expiration**: short; onboarding and upgrades are occasional.
@@ -338,7 +409,7 @@ Delete `.gitea/workflows/harness.yaml`, `.gitea/workflows/agents.yaml` and `.ai-
 ## ai-harness itself
 
 `ai-harness` is onboarded by hand, because it is where the harness is built:
-- its workflows run `harness-runner:main`, the latest image, so it always uses what it ships;
+- its workflows run `harness-runner:main`, the latest image, so it always uses what it ships (it does not use install mode);
 - `image.yaml` builds and publishes the image;
 - its reconcile waits for a new image after engine changes.
 
