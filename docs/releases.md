@@ -21,6 +21,7 @@ A change that needs action in onboarded repositories adds an entry here, under t
 ## Unreleased (next after v0.14.0)
 
 - **The generated workflows work on a runner that keeps its files between jobs.** In `v0.14.0` both workflows clone into the fixed path `/tmp/repo`, and the board sync writes into the job's workspace. On a self-hosted runner with no `container`, the second job fails (`destination path '/tmp/repo' already exists`), and so does the first when an earlier container job left a root-owned `.ai-harness` in the workspace (`Permission denied`). Each run now uses a temporary directory of its own and removes it at the end. **Action:** upgrade a repository that runs `v0.14.0`, with `harness upgrade`. A `/tmp/repo` left on the runner is no longer used and can be deleted.
+- **The agent job downloads the Claude Code CLI only when an agent is about to run.** In `v0.14.0` its install step downloads it on every event, most of which start no agent. The engine now installs the pinned version itself, before the first agent of the job, and gives the installer no credential. A failed install is reported on the ticket like any failed run. The generated `agents.yaml` sets `HARNESS_INSTALL_CLAUDE: "true"`; elsewhere (the runner image, a workstation) nothing changes. `harness onboard` and `harness upgrade` now refuse a `--version` before `v0.14.1`. **Action:** the same upgrade. The agent runner, or its container, needs `bash`, as it already did.
 
 ## v0.14.0
 

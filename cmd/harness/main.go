@@ -339,7 +339,9 @@ func runDispatch(ctx context.Context, opt options, issue int64, jobTimeout time.
 // claudeRunner runs agents with the Claude CLI. The agent never gets the platform token (the engine
 // does every write, D5), nor the Claude credential of the mode the repository did not choose: that
 // is the project's claude.auth, else the harness's default. A credential that is missing or of the
-// wrong kind fails every run with the reason instead.
+// wrong kind fails every run with the reason instead. With HARNESS_INSTALL_CLAUDE=true, which the
+// generated workflows set, the first agent run installs the CLI the catalog pins; without it, the
+// machine's own claude runs, as in the runner image or on a workstation.
 func claudeRunner(claude agent.Claude, projectAuth string, env []string, getenv func(string) string, log *slog.Logger) agent.Runner {
 	auth := claude.ResolveAuth(projectAuth)
 	if err := agent.CheckToken(auth, getenv(agent.SecretFor(auth))); err != nil {
@@ -347,7 +349,18 @@ func claudeRunner(claude agent.Claude, projectAuth string, env []string, getenv 
 		log.Error("claude credential rejected before any run", "auth", auth, "error", err)
 		return agent.FailingRunner{Err: err}
 	}
-	return &agent.ClaudeCLI{Env: envWithout(env, forge.TokenVars...), Auth: auth, Transcript: os.Stderr}
+	cli := &agent.ClaudeCLI{Env: envWithout(env, forge.TokenVars...), Auth: auth, Transcript: os.Stderr}
+	if getenv("HARNESS_INSTALL_CLAUDE") != "true" {
+		return cli
+	}
+	if claude.CLIVersion == "" {
+		return agent.FailingRunner{Err: errors.New("HARNESS_INSTALL_CLAUDE is true, but claude.yaml pins no cli.version to install")}
+	}
+	cli.Installer = &agent.ClaudeInstaller{
+		Version: claude.CLIVersion, URL: getenv("HARNESS_CLAUDE_INSTALLER_URL"), Home: getenv("HOME"),
+		Env: cli.Env, RetryWait: 5 * time.Second, Log: log,
+	}
+	return cli
 }
 
 // defaultJobTimeout is the timeout-minutes of the agents job in the workflow and the onboarding template.

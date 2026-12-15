@@ -127,7 +127,7 @@ func TestRenderFollowsTheRunners(t *testing.T) {
 				}
 				// The pin and the version are in both jobs' env; the install step reads them.
 				for name, j := range map[string]job{"agents": agents, "sync": sync} {
-					if j.Env["HARNESS_VERSION"] != "v0.14.0" || j.Env["HARNESS_SHA256SUMS"] != testSums {
+					if j.Env["HARNESS_VERSION"] != "v0.14.1" || j.Env["HARNESS_SHA256SUMS"] != testSums {
 						t.Errorf("%s env = %v", name, j.Env)
 					}
 					if _, ok := j.Env["HARNESS_DOWNLOAD_TOKEN"]; ok {
@@ -205,8 +205,12 @@ func TestTheInstallStepOwnsTheDownloadToken(t *testing.T) {
 		if strings.Contains(install.Run, "token $HARNESS") || strings.Contains(install.Run, "-H ") || strings.Contains(install.Run, "--header") {
 			t.Errorf("%s: the token is on a command line:\n%s", name, install.Run)
 		}
-		if got := strings.HasSuffix(strings.TrimSpace(install.Run), ` --claude "$HARNESS_VERSION"`); got != claude {
-			t.Errorf("%s: --claude = %t, want %t:\n%s", name, got, claude, install.Run)
+		// Only the agent job ever needs Claude, and the engine installs it there once an agent is due.
+		if strings.Contains(install.Run, "--claude") {
+			t.Errorf("%s: the install step installs Claude on every event:\n%s", name, install.Run)
+		}
+		if got := parseJob(t, files[name]).Env["HARNESS_INSTALL_CLAUDE"] == "true"; got != claude {
+			t.Errorf("%s: HARNESS_INSTALL_CLAUDE is set: %t, want %t", name, got, claude)
 		}
 	}
 }
@@ -257,10 +261,10 @@ func TestOnboardingPinsTheReleaseChecksum(t *testing.T) {
 		if got := statusOf(rep, "release checksum"); got != "dry-run" {
 			t.Errorf("status = %s, want dry-run: %+v", got, rep.Steps)
 		}
-		if d := stepDetail(rep, "release checksum"); !strings.Contains(d, testSums) || !strings.Contains(d, "harness_v0.14.0_checksums.txt") {
+		if d := stepDetail(rep, "release checksum"); !strings.Contains(d, testSums) || !strings.Contains(d, "harness_v0.14.1_checksums.txt") {
 			t.Errorf("detail = %q", d)
 		}
-		if asked := o.Sums.(*fakeSums).asked; !slices.Equal(asked, []string{"v0.14.0"}) {
+		if asked := o.Sums.(*fakeSums).asked; !slices.Equal(asked, []string{"v0.14.1"}) {
 			t.Errorf("asked for %v", asked)
 		}
 	})
@@ -297,7 +301,7 @@ func TestOnboardingPinsTheReleaseChecksum(t *testing.T) {
 	})
 	t.Run("what is not a digest is refused", func(t *testing.T) {
 		o := opts()
-		o.Sums = &fakeSums{sums: map[string]string{"v0.14.0": "<html>sign in</html>"}}
+		o.Sums = &fakeSums{sums: map[string]string{"v0.14.1": "<html>sign in</html>"}}
 		if _, err := Run(ctx, newFake(true), catalog(t), o, "x"); err == nil || !strings.Contains(err.Error(), "not a SHA-256") {
 			t.Fatalf("err = %v", err)
 		}

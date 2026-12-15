@@ -63,9 +63,9 @@ func TestParseJobReadsABlockListAndABareContainer(t *testing.T) {
 }
 
 func TestParseJobReadsTheVersionOfAnInstallModeJob(t *testing.T) {
-	raw := "jobs:\n  dispatch:\n    runs-on: ubuntu-latest\n    env:\n      FORGE_KIND: gitea\n      HARNESS_VERSION: v0.14.0\n"
+	raw := "jobs:\n  dispatch:\n    runs-on: ubuntu-latest\n    env:\n      FORGE_KIND: gitea\n      HARNESS_VERSION: v0.14.1\n"
 	got, err := parseJob("agents.yaml", raw, agentJob)
-	if err != nil || got.Version != "v0.14.0" || got.Image != "" {
+	if err != nil || got.Version != "v0.14.1" || got.Image != "" {
 		t.Errorf("got %+v, %v", got, err)
 	}
 }

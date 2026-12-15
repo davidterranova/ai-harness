@@ -66,7 +66,7 @@ func TestRunMovesAnImageModeRepositoryToInstallMode(t *testing.T) {
 			t.Run(name, func(t *testing.T) {
 				admin := imageModeRepository(t, tc.w, "")
 				f, ci := repositoryOf(admin), ciDirOf(admin)
-				o := opts("v0.14.0")
+				o := opts("v0.14.1")
 				o.DryRun = dry
 
 				rep, err := Run(context.Background(), admin, catalog(t), o)
@@ -102,14 +102,14 @@ func TestRunMovesAnImageModeRepositoryToInstallMode(t *testing.T) {
 				if !rep.Opened || len(f.Pulls) != 1 {
 					t.Fatalf("pulls %+v, report %+v", f.Pulls, rep)
 				}
-				files := f.commits["harness/upgrade-v0.14.0"]
+				files := f.commits["harness/upgrade-v0.14.1"]
 				agents, harness := files[ci+"/workflows/agents.yaml"], files[ci+"/workflows/harness.yaml"]
 				for name, content := range map[string]string{"agents.yaml": agents, "harness.yaml": harness} {
 					if strings.Contains(content, "harness-runner") || strings.Contains(content, "credentials:") {
 						t.Errorf("%s still runs in the runner image:\n%s", name, content)
 					}
-					if !strings.Contains(content, "HARNESS_VERSION: v0.14.0\n") {
-						t.Errorf("%s must install v0.14.0", name)
+					if !strings.Contains(content, "HARNESS_VERSION: v0.14.1\n") {
+						t.Errorf("%s must install v0.14.1", name)
 					}
 				}
 				if !strings.Contains(agents, tc.wantRuns) || !strings.Contains(harness, tc.wantSync) {
@@ -155,7 +155,7 @@ func TestRunMovesAnImageModeRepositoryToInstallMode(t *testing.T) {
 				for p, c := range files {
 					f.files[p] = c
 				}
-				again, err := Run(context.Background(), admin, catalog(t), opts("v0.14.0"))
+				again, err := Run(context.Background(), admin, catalog(t), opts("v0.14.1"))
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -183,11 +183,11 @@ func TestRunKeepsTheRunnersAProjectAlreadyHas(t *testing.T) {
 	admin := imageModeRepository(t, w, runners)
 	f := repositoryOf(admin)
 
-	rep, err := Run(context.Background(), admin, catalog(t), opts("v0.14.0"))
+	rep, err := Run(context.Background(), admin, catalog(t), opts("v0.14.1"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	files := f.commits["harness/upgrade-v0.14.0"]
+	files := f.commits["harness/upgrade-v0.14.1"]
 	agents := files[".gitea/workflows/agents.yaml"]
 	if !strings.Contains(agents, "runs-on: mine\n") || strings.Contains(agents, "container:") || strings.Contains(agents, "golangci") {
 		t.Errorf("the runners of project.yaml win over the old workflows:\n%s", agents)
@@ -205,11 +205,11 @@ func TestRunMovesAnImageModeRepositoryThatAlreadySetsClaudeAuth(t *testing.T) {
 	w := v013{Kind: "gitea", Tag: "v0.13.0", AgentRunsOn: "agent", SyncRunsOn: "ubuntu-latest"}
 	admin := imageModeRepository(t, w, "\nclaude:\n  auth: api_key\n")
 	f := repositoryOf(admin)
-	rep, err := Run(context.Background(), admin, catalog(t), opts("v0.14.0"))
+	rep, err := Run(context.Background(), admin, catalog(t), opts("v0.14.1"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	written := f.commits["harness/upgrade-v0.14.0"][ProjectFile]
+	written := f.commits["harness/upgrade-v0.14.1"][ProjectFile]
 	if strings.Count(written, "claude:") != 1 || !strings.Contains(written, "auth: api_key") || strings.Contains(written, "oauth_token") {
 		t.Errorf("claude.auth is kept:\n%s", written)
 	}
@@ -223,7 +223,7 @@ func TestRunWithAnUnparseableWorkflowNamesIt(t *testing.T) {
 	admin := imageModeRepository(t, w, "")
 	f := repositoryOf(admin)
 	f.files[".github/workflows/agents.yaml"] = "jobs: [unclosed\n"
-	_, err := Run(context.Background(), admin, catalog(t), opts("v0.14.0"))
+	_, err := Run(context.Background(), admin, catalog(t), opts("v0.14.1"))
 	if err == nil || !strings.Contains(err.Error(), ".github/workflows/agents.yaml") {
 		t.Fatalf("err = %v", err)
 	}
@@ -242,9 +242,9 @@ func TestRunAtTheSameVersionRendersWhatProjectYamlNowSays(t *testing.T) {
 			name = "dry run reports it"
 		}
 		t.Run(name, func(t *testing.T) {
-			f := onboarded(t, "v0.14.0")
+			f := onboarded(t, "v0.14.1")
 			f.files[ProjectFile] += runners
-			o := opts("v0.14.0")
+			o := opts("v0.14.1")
 			o.DryRun = dry
 
 			rep, err := Run(context.Background(), f, catalog(t), o)
@@ -264,7 +264,7 @@ func TestRunAtTheSameVersionRendersWhatProjectYamlNowSays(t *testing.T) {
 				}
 				return
 			}
-			files := f.commits["harness/upgrade-v0.14.0"]
+			files := f.commits["harness/upgrade-v0.14.1"]
 			if !strings.Contains(files[".gitea/workflows/agents.yaml"], "runs-on: [self-hosted, linux]\n") ||
 				!strings.Contains(files[".gitea/workflows/harness.yaml"], "runs-on: ubuntu-24.04\n") {
 				t.Errorf("the new runs-on is missing:\n%s\n%s", files[".gitea/workflows/agents.yaml"], files[".gitea/workflows/harness.yaml"])

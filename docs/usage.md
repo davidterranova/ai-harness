@@ -385,6 +385,7 @@ runners:
 | Budget a command may set | $50 | `defaults.max_ticket_budget_usd` in `harness/claude.yaml`; `limits.max_ticket_budget_usd` in a repository's `project.yaml`; 0 means no ceiling |
 | Review rounds | 3 | `MaxReviewRounds` in the engine |
 | Check attempts per round | 2 | `MaxAttempts` in the engine |
+| Claude Code CLI install | off; the generated `agents.yaml` sets it | `HARNESS_INSTALL_CLAUDE=true`, environment of `harness dispatch`: the first agent run installs the version `claude.yaml` pins, unless the machine has it. Without it, the `claude` on the path runs |
 | Kill switch | off | `HARNESS_PAUSED=true`, repository or organisation Actions variable |
 
 ## Operator commands
@@ -404,7 +405,7 @@ The engine is the `harness` binary: the one you [download from a release](onboar
 | `harness digest [--days 7] [--dry-run] [--bot ai-bot]` | Posts the weekly digest issue in `FORGE_REPO`, covering that repository. `--dry-run` prints it. |
 | `harness workflows [--base <rev>]` | Lists the open tickets of `FORGE_REPO` pinned to each workflow version. With `--base`, fails if a version removed since that revision still has open tickets there (ai-harness CI runs it). Other repositories are checked when they upgrade (`harness upgrade`). |
 | `harness clone [--depth N] <dir>` | Clones the job's repository (`FORGE_URL`/`FORGE_REPO`) into `<dir>` with the bot's credentials: its token, or a GitHub App's installation token minted from `FORGE_APP_ID` and `FORGE_APP_KEY`. The credentials go in a one-off header and never into the checkout, where an agent could read them. |
-| `harness claude-version [--harness <dir>]` | Prints the Claude Code CLI version the catalog pins (`cli.version` in `claude.yaml`), which `install.sh --claude` and the runner image install. Fails when the catalog pins none. |
+| `harness claude-version [--harness <dir>]` | Prints the Claude Code CLI version the catalog pins (`cli.version` in `claude.yaml`), which the agent job (`HARNESS_INSTALL_CLAUDE`), `install.sh --claude` and the runner image install. Fails when the catalog pins none. |
 | `harness version [--json]` | The harness release that onboarded repositories pin. With `--json`, prints one line, `{"version":"v0.8.1"}`: an object whose `version` field is the same string as the text output. Later releases may add fields; `version` stays. Unknown flags and extra arguments fail. |
 
 Run any of them in a dry or local way first: `validate`, `onboard --dry-run`, `upgrade --dry-run` and `digest --dry-run` change nothing.

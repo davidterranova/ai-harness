@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -20,6 +21,9 @@ var _ Runner = (*ClaudeCLI)(nil)
 type ClaudeCLI struct {
 	// Bin is the claude executable; "claude" when empty.
 	Bin string
+	// Installer, when set, provides the executable instead of Bin, installing it when the machine
+	// has none of the pinned version.
+	Installer *ClaudeInstaller
 	// Env is the environment of the child process; os.Environ() when nil.
 	Env []string
 	// Auth is the credential mode of the run. The child gets only that mode's credential (ChildEnv);
@@ -144,12 +148,19 @@ func ParseResult(out []byte) (Result, error) {
 }
 
 func (c *ClaudeCLI) Run(ctx context.Context, req Request) (Result, error) {
-	ctx, cancel := context.WithTimeout(ctx, req.Agent.Timeout)
-	defer cancel()
 	bin := c.Bin
 	if bin == "" {
 		bin = "claude"
 	}
+	if c.Installer != nil {
+		// Before the agent's own time limit starts: an install is no part of its work.
+		var err error
+		if bin, err = c.Installer.Ensure(ctx); err != nil {
+			return Result{}, err
+		}
+	}
+	ctx, cancel := context.WithTimeout(ctx, req.Agent.Timeout)
+	defer cancel()
 	cmd := exec.CommandContext(ctx, bin, Args(req)...)
 	cmd.Dir = req.Dir
 	cmd.WaitDelay = c.WaitDelay
@@ -161,6 +172,9 @@ func (c *ClaudeCLI) Run(ctx context.Context, req Request) (Result, error) {
 		cmd.Env = os.Environ()
 	}
 	cmd.Env = ChildEnv(cmd.Env, c.Auth)
+	if c.Installer != nil {
+		cmd.Env = append(slices.Clone(cmd.Env), quietCLI...)
+	}
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if c.Transcript != nil {

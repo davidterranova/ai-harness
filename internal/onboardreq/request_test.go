@@ -79,19 +79,19 @@ func TestParse(t *testing.T) {
 		},
 		"only the required options take the defaults": {
 			body: "### platform\ngitea\n### repository\nhomelab/x\n", isRequest: true,
-			want: Request{Platform: "gitea", Repo: "homelab/x", Workflows: []string{"feature"}, Version: "v0.14.0"},
+			want: Request{Platform: "gitea", Repo: "homelab/x", Workflows: []string{"feature"}, Version: "v0.14.1"},
 		},
 		"comments and empty answers are ignored": {
 			body: "<!-- fill in -->\n### platform\nGitea\n### repository\nhomelab/x\n### check\n_No response_\n### workflows\n<!-- default: feature -->\n", isRequest: true,
-			want: Request{Platform: "gitea", Repo: "homelab/x", Workflows: []string{"feature"}, Version: "v0.14.0"},
+			want: Request{Platform: "gitea", Repo: "homelab/x", Workflows: []string{"feature"}, Version: "v0.14.1"},
 		},
 		"headings with spaces and capitals": {
 			body: "### Platform\ngitea\n### Repository\nhomelab/x\n### Allowed Users\nalice\n", isRequest: true,
-			want: Request{Platform: "gitea", Repo: "homelab/x", Workflows: []string{"feature"}, Version: "v0.14.0", AllowedUsers: []string{"alice"}},
+			want: Request{Platform: "gitea", Repo: "homelab/x", Workflows: []string{"feature"}, Version: "v0.14.1", AllowedUsers: []string{"alice"}},
 		},
 		"windows line ends": {
 			body: "### platform\r\ngitea\r\n### repository\r\nhomelab/x\r\n### check\r\na\r\nb\r\n", isRequest: true,
-			want: Request{Platform: "gitea", Repo: "homelab/x", Workflows: []string{"feature"}, Version: "v0.14.0", Checks: []string{"a", "b"}},
+			want: Request{Platform: "gitea", Repo: "homelab/x", Workflows: []string{"feature"}, Version: "v0.14.1", Checks: []string{"a", "b"}},
 		},
 		"the digest is not a request": {
 			body: "## Week 12\n\n### homelab/cqrs\n\n- 3 open tickets\n", isRequest: false,
@@ -153,7 +153,7 @@ func TestParse(t *testing.T) {
 	cat := testCatalog(t)
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
-			got, problems, isRequest := Parse(tc.body, cat, "v0.14.0")
+			got, problems, isRequest := Parse(tc.body, cat, "v0.14.1")
 			if isRequest != tc.isRequest {
 				t.Fatalf("isRequest = %t", isRequest)
 			}

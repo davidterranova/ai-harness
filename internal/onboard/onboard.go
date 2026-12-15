@@ -118,10 +118,10 @@ func (r *Report) add(name, status, format string, args ...any) {
 	r.Steps = append(r.Steps, Step{Name: name, Status: status, Detail: fmt.Sprintf(format, args...)})
 }
 
-// InstallSince is the first release whose workflows are rendered for install mode: it ships
-// install.sh and `harness claude-version`, which the generated install step needs. An older release
-// has neither, and the first step of every job would fail.
-const InstallSince = "v0.14.0"
+// InstallSince is the first release the generated workflows work with: it ships install.sh, and its
+// engine installs the Claude Code CLI when an agent needs it (HARNESS_INSTALL_CLAUDE). With v0.14.0
+// the agent job would have no CLI; an older release has no install.sh either.
+const InstallSince = "v0.14.1"
 
 var releaseVersion = regexp.MustCompile(`^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`)
 
@@ -142,7 +142,7 @@ func CheckVersion(version string) error {
 			if have[i] > since[i] {
 				return nil
 			}
-			return fmt.Errorf("version %s predates install mode, which the workflows harness onboard writes need (install.sh, `harness claude-version`): use %s or later", version, InstallSince)
+			return fmt.Errorf("version %s is too old for the workflows harness onboard writes (they need its install.sh, and an engine that installs the Claude Code CLI): use %s or later", version, InstallSince)
 		}
 	}
 	return nil
@@ -637,7 +637,7 @@ func Render(p forge.Platform, cat workflow.Catalog, proj project.Config, opt Opt
 	}
 	files := map[string]string{}
 	render := func(path, tmpl string, d any) error {
-		t, err := template.New(tmpl).Delims("[[", "]]").Funcs(template.FuncMap{"yamlString": yamlString, "installStep": installStep}).ParseFS(templates, "templates/"+tmpl, "templates/install_step.tmpl")
+		t, err := template.New(tmpl).Delims("[[", "]]").Funcs(template.FuncMap{"yamlString": yamlString}).ParseFS(templates, "templates/"+tmpl, "templates/install_step.tmpl")
 		if err != nil {
 			return err
 		}
@@ -663,16 +663,6 @@ func Render(p forge.Platform, cat workflow.Catalog, proj project.Config, opt Opt
 		}
 	}
 	return files, nil
-}
-
-// installData is what the install step of the workflows needs; the agent job also installs Claude.
-type installData struct {
-	DownloadURL, DownloadSecret string
-	Claude                      bool
-}
-
-func installStep(d renderData, claude bool) installData {
-	return installData{DownloadURL: d.DownloadURL, DownloadSecret: d.DownloadSecret, Claude: claude}
 }
 
 var plainLabel = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
