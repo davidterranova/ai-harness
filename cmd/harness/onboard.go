@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/onboard"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
 )
@@ -34,6 +35,7 @@ func runOnboard(ctx context.Context, args []string, stdout, stderr io.Writer, ge
 	workflows := fs.String("workflows", "feature", "workflows to enable, comma-separated; the first is the default")
 	imageTag := fs.String("image-tag", Version, "harness version the repository pins")
 	toolchain := fs.String("toolchain", "auto", "runner image variant: go, base, or auto (go when the repository has go.mod)")
+	claudeAuth := fs.String("claude-auth", agent.AuthOAuthToken, "Claude credential the agents run with: oauth_token (CLAUDE_CODE_OAUTH_TOKEN, from `claude setup-token`) or api_key (ANTHROPIC_API_KEY)")
 	bot := fs.String("bot", "", "the harness bot account (default: ai-bot on Gitea, the GitHub App's <slug>[bot] on GitHub)")
 	appID := fs.String("app-id", "", "GitHub: the GitHub App's App ID (default: FORGE_APP_ID)")
 	appKeyFile := fs.String("app-key-file", "", "GitHub: the GitHub App's private key file, to check its installation (default: FORGE_APP_KEY)")
@@ -54,6 +56,9 @@ func runOnboard(ctx context.Context, args []string, stdout, stderr io.Writer, ge
 		return errors.New("usage: harness onboard [flags] <owner>/<repository>")
 	}
 	repo := fs.Arg(0)
+	if err := agent.CheckAuthMode(*claudeAuth); err != nil {
+		return fmt.Errorf("--claude-auth: %w", err)
+	}
 
 	cat, err := workflow.LoadCatalog(os.DirFS(filepath.Join(*harnessDir, "workflows")))
 	if err != nil {
@@ -97,7 +102,7 @@ func runOnboard(ctx context.Context, args []string, stdout, stderr io.Writer, ge
 
 	opt := onboard.Options{
 		Bot: *bot, AppID: cfg.AppID, RegistryUser: *registryUser,
-		Workflows: splitList(*workflows), ImageTag: *imageTag, Toolchain: *toolchain, Checks: checks,
+		Workflows: splitList(*workflows), ImageTag: *imageTag, Toolchain: *toolchain, Checks: checks, ClaudeAuth: *claudeAuth,
 		Maintainers: splitList(*maintainers), AllowedUsers: splitList(*allowed), DryRun: *dryRun,
 	}
 	rep, err := onboard.Run(ctx, client, cat, opt, operator)

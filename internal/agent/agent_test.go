@@ -11,7 +11,7 @@ import (
 )
 
 const claudeYAML = `
-auth: { mode: oauth_token, secret: CLAUDE_CODE_OAUTH_TOKEN }
+auth: { mode: oauth_token }
 models: { fast: claude-haiku-5-5, default: claude-sonnet-5-5 }
 defaults: { model: default, max_turns: 40, timeout: 30m }
 `
@@ -56,7 +56,7 @@ func TestLoad(t *testing.T) {
 	if a.Model != "claude-haiku-5-5" || a.MaxTurns != 5 || a.Timeout != 30*time.Minute || a.Prompt != "Be brief." || !a.CanComment {
 		t.Fatalf("agent = %+v", a)
 	}
-	if cfg.Claude.TokenEnv != "CLAUDE_CODE_OAUTH_TOKEN" || cfg.Claude.Model != "claude-sonnet-5-5" {
+	if cfg.Claude.AuthMode != "oauth_token" || cfg.Claude.Model != "claude-sonnet-5-5" {
 		t.Fatalf("claude = %+v", cfg.Claude)
 	}
 	if _, err := cfg.Agent("nobody"); err == nil {
@@ -98,6 +98,7 @@ func TestLoadRejects(t *testing.T) {
 		"missing prompt file":    {map[string]string{"prompts/assistant.md": ""}, "prompt:"},
 		"no allowed tools":       {map[string]string{"agents/assistant.yaml": strings.Replace(assistantYAML, `allow: [Read, "Bash(git log:*)"]`, "allow: []", 1)}, "tools.allow"},
 		"bad auth mode":          {map[string]string{"claude.yaml": strings.Replace(claudeYAML, "oauth_token", "password", 1)}, "auth.mode"},
+		"auth secret":            {map[string]string{"claude.yaml": strings.Replace(claudeYAML, "{ mode: oauth_token }", "{ mode: oauth_token, secret: CLAUDE_CODE_OAUTH_TOKEN }", 1)}, "auth.secret is not accepted"},
 		"unknown field":          {map[string]string{"agents/assistant.yaml": assistantYAML + "temperature: 1\n"}, "temperature"},
 		"two kinds of work":      {map[string]string{"agents/assistant.yaml": strings.Replace(assistantYAML, "can: { comment: true }", "can: { open_pr: true, reproduce: true }", 1)}, "not several"},
 		"refine and open a PR":   {map[string]string{"agents/assistant.yaml": strings.Replace(assistantYAML, "can: { comment: true }", "can: { refine: true, open_pr: true }", 1)}, "not several"},
@@ -328,25 +329,6 @@ func TestLoadReadsCanDesignAndRefusesItWithAnotherCapability(t *testing.T) {
 		both := strings.Replace(assistantYAML, "can: { comment: true }", "can: { comment: true, design: true, "+other+": true }", 1)
 		if _, err := Load(harnessFS(map[string]string{"agents/assistant.yaml": both})); err == nil || !strings.Contains(err.Error(), "not several") {
 			t.Errorf("design with %s: err = %v, want a refusal", other, err)
-		}
-	}
-}
-
-func TestCheckToken(t *testing.T) {
-	if err := CheckToken("TOKEN", "sk-ant-oat01-abc"); err != nil {
-		t.Fatalf("valid token rejected: %v", err)
-	}
-	for value, want := range map[string]string{
-		"":                     "not available to this repository",
-		"sk-ant-oat01-ab\ncd":  "spaces or line breaks",
-		"sk-ant-oat01-abcd \n": "spaces or line breaks",
-	} {
-		err := CheckToken("TOKEN", value)
-		if err == nil || !strings.Contains(err.Error(), want) {
-			t.Errorf("CheckToken(%q) = %v, want %q", value, err, want)
-		}
-		if value != "" && strings.Contains(err.Error(), "sk-ant") {
-			t.Errorf("the message must not echo the token: %v", err)
 		}
 	}
 }

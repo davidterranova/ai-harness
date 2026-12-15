@@ -40,6 +40,7 @@ func TestValidateRejects(t *testing.T) {
 		"default not enabled": {Config{DefaultWorkflow: "bug", Enabled: map[string]int{"feature": 1}}, `"bug" is not enabled`},
 		"unknown version":     {Config{DefaultWorkflow: "feature", Enabled: map[string]int{"feature": 2}}, "feature@2 is not in the catalog"},
 		"nothing enabled":     {Config{DefaultWorkflow: "feature"}, "at least one workflow"},
+		"unknown claude auth": {Config{DefaultWorkflow: "feature", Enabled: map[string]int{"feature": 1}, Claude: ClaudeSettings{Auth: "password"}}, `claude.auth: "password" must be oauth_token or api_key`},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -105,3 +106,38 @@ func TestMaxTicketBudget(t *testing.T) {
 }
 
 func ptr(v float64) *float64 { return &v }
+
+func TestClaudeAuth(t *testing.T) {
+	const base = "workflows: { default: feature, enabled: { feature: 1 } }\n"
+	tests := map[string]struct {
+		yaml    string
+		want    string
+		invalid bool
+	}{
+		"absent":      {base, "", false},
+		"oauth_token": {base + "claude:\n  auth: oauth_token\n", "oauth_token", false},
+		"api_key":     {base + "claude:\n  auth: api_key\n", "api_key", false},
+		"empty":       {base + "claude: {}\n", "", false},
+		"unknown":     {base + "claude:\n  auth: bedrock\n", "bedrock", true},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			cfg, err := Decode([]byte(tc.yaml))
+			if err != nil {
+				t.Fatalf("Decode: %v", err)
+			}
+			if cfg.Claude.Auth != tc.want {
+				t.Errorf("Claude.Auth = %q, want %q", cfg.Claude.Auth, tc.want)
+			}
+			if err := cfg.Validate(catalog(t)); (err != nil) != tc.invalid {
+				t.Errorf("Validate = %v, want an error: %t", err, tc.invalid)
+			}
+		})
+	}
+}
+
+func TestDecodeRejectsUnknownClaudeFields(t *testing.T) {
+	if _, err := Decode([]byte("workflows: { default: feature, enabled: { feature: 1 } }\nclaude:\n  secret: X\n")); err == nil {
+		t.Fatal("an unknown field under claude must be rejected")
+	}
+}

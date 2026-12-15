@@ -9,6 +9,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
 )
 
@@ -27,6 +28,15 @@ type Config struct {
 	// MaxTicketBudgetUSD replaces the harness's ceiling on the budget a command may give a ticket
 	// when set; 0 means no ceiling.
 	MaxTicketBudgetUSD *float64
+	// Claude holds how this repository's agents reach Claude.
+	Claude ClaudeSettings
+}
+
+// ClaudeSettings are a repository's choices about Claude.
+type ClaudeSettings struct {
+	// Auth is the credential the agents run with, oauth_token or api_key (agent.AuthModes); empty
+	// keeps the harness's default (agent.Claude.ResolveAuth).
+	Auth string
 }
 
 // AgentSettings are a repository's adjustments to one agent.
@@ -56,6 +66,11 @@ func (c Config) EnabledNames() []string {
 // Validate checks the configuration against the catalog.
 func (c Config) Validate(cat workflow.Catalog) error {
 	var errs []error
+	if c.Claude.Auth != "" {
+		if err := agent.CheckAuthMode(c.Claude.Auth); err != nil {
+			errs = append(errs, fmt.Errorf("claude.auth: %w", err))
+		}
+	}
 	if len(c.Enabled) == 0 {
 		errs = append(errs, errors.New("workflows.enabled: at least one workflow is required"))
 	}
@@ -82,6 +97,9 @@ type fileModel struct {
 		TicketBudgetUSD    *float64 `yaml:"ticket_budget_usd"`
 		MaxTicketBudgetUSD *float64 `yaml:"max_ticket_budget_usd"`
 	} `yaml:"limits"`
+	Claude struct {
+		Auth string `yaml:"auth"`
+	} `yaml:"claude"`
 }
 
 type agentSettingsFile struct {
@@ -100,7 +118,7 @@ func Decode(raw []byte) (Config, error) {
 	if err := dec.Decode(&m); err != nil {
 		return Config{}, fmt.Errorf("decode project config: %w", err)
 	}
-	cfg := Config{DefaultWorkflow: m.Workflows.Default, Enabled: m.Workflows.Enabled, Checks: m.Checks, TicketBudgetUSD: m.Limits.TicketBudgetUSD, MaxTicketBudgetUSD: m.Limits.MaxTicketBudgetUSD}
+	cfg := Config{DefaultWorkflow: m.Workflows.Default, Enabled: m.Workflows.Enabled, Checks: m.Checks, TicketBudgetUSD: m.Limits.TicketBudgetUSD, MaxTicketBudgetUSD: m.Limits.MaxTicketBudgetUSD, Claude: ClaudeSettings{Auth: m.Claude.Auth}}
 	if b := cfg.TicketBudgetUSD; b != nil && *b < 0 {
 		return Config{}, errors.New("limits.ticket_budget_usd must be 0 (no limit) or more")
 	}

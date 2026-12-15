@@ -66,7 +66,7 @@ func (f *fakeRunner) Run(_ context.Context, req agent.Request) (agent.Result, er
 func setup(t *testing.T, runner agent.Runner) (*forge.Memory, *Service) {
 	t.Helper()
 	cfg, err := agent.Load(fstest.MapFS{
-		"claude.yaml":           {Data: []byte("auth: { mode: oauth_token, secret: TOKEN }\nmodels: { default: claude-sonnet-5-5 }\ndefaults: { model: default, max_turns: 5, timeout: 1m }\n")},
+		"claude.yaml":           {Data: []byte("auth: { mode: oauth_token }\nmodels: { default: claude-sonnet-5-5 }\ndefaults: { model: default, max_turns: 5, timeout: 1m }\n")},
 		"agents/assistant.yaml": {Data: []byte("name: assistant\nprompt: p.md\ntools: { allow: [Read] }\ncan: { comment: true }\n")},
 		"p.md":                  {Data: []byte("prompt")},
 	})

@@ -1,8 +1,9 @@
-# How agents reach Claude (Q1: subscription OAuth token, created with `claude setup-token`) and the
-# defaults every agent inherits. Agents name a model by alias or by full id.
+# How agents reach Claude and the defaults every agent inherits. Agents name a model by alias or by
+# full id. The auth mode is the default credential, and it decides the secret the job reads:
+# oauth_token is a subscription token from `claude setup-token` (CLAUDE_CODE_OAUTH_TOKEN), api_key
+# an Anthropic API key (ANTHROPIC_API_KEY). A repository chooses its own in project.yaml (claude.auth).
 auth:
   mode: oauth_token
-  secret: CLAUDE_CODE_OAUTH_TOKEN   # the environment variable the job gets from the Actions secret
 models:
   fast: claude-haiku-5-5
   default: claude-sonnet-5-5

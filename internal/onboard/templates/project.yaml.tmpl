@@ -14,6 +14,12 @@ checks:
   - [[ yamlString . ]]
 [[- end ]]
 
+# How agents reach Claude: oauth_token (a subscription token from `claude setup-token`, in the
+# secret CLAUDE_CODE_OAUTH_TOKEN) or api_key (an Anthropic API key, in the secret ANTHROPIC_API_KEY).
+# After changing it, add the matching secret and run `harness upgrade`: it rewrites the agents workflow.
+claude:
+  auth: [[ .ClaudeAuth ]]
+
 # Per-repository agent settings (optional):
 # agents:
 #   implementer:

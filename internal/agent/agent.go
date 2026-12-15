@@ -47,9 +47,8 @@ func CheckBudgetCeiling(budget, ceiling float64) error {
 
 // Claude holds how the harness reaches Claude and the defaults every agent inherits.
 type Claude struct {
-	// TokenEnv is the environment variable that carries the credential (a Gitea Actions secret).
-	TokenEnv string
-	// AuthMode is oauth_token or api_key.
+	// AuthMode is the default credential mode, oauth_token or api_key; a repository's project.yaml
+	// can choose its own (ResolveAuth). The mode decides the secret (SecretFor).
 	AuthMode string
 	// Models maps aliases (fast, default, strong, xstrong) to model ids.
 	Models map[string]string
@@ -154,7 +153,8 @@ func (c Config) Names() []string {
 
 type claudeFile struct {
 	Auth struct {
-		Mode   string `yaml:"mode"`
+		Mode string `yaml:"mode"`
+		// Secret is refused: the mode decides it.
 		Secret string `yaml:"secret"`
 	} `yaml:"auth"`
 	Models   map[string]string `yaml:"models"`
@@ -231,15 +231,13 @@ func Load(fsys fs.FS) (Config, error) {
 }
 
 func (cf claudeFile) toDomain() (Claude, error) {
-	c := Claude{AuthMode: cf.Auth.Mode, TokenEnv: cf.Auth.Secret, Models: cf.Models, MaxTurns: cf.Defaults.MaxTurns, TicketBudgetUSD: cf.Defaults.TicketBudgetUSD, MaxTicketBudgetUSD: cf.Defaults.MaxTicketBudgetUSD}
+	c := Claude{AuthMode: cf.Auth.Mode, Models: cf.Models, MaxTurns: cf.Defaults.MaxTurns, TicketBudgetUSD: cf.Defaults.TicketBudgetUSD, MaxTicketBudgetUSD: cf.Defaults.MaxTicketBudgetUSD}
 	var errs []error
-	switch c.AuthMode {
-	case "oauth_token", "api_key":
-	default:
-		errs = append(errs, fmt.Errorf("auth.mode %q must be oauth_token or api_key", c.AuthMode))
+	if err := CheckAuthMode(c.AuthMode); err != nil {
+		errs = append(errs, fmt.Errorf("auth.mode %w", err))
 	}
-	if c.TokenEnv == "" {
-		errs = append(errs, errors.New("auth.secret is required"))
+	if cf.Auth.Secret != "" {
+		errs = append(errs, errors.New("auth.secret is not accepted: the secret follows auth.mode (oauth_token: CLAUDE_CODE_OAUTH_TOKEN, api_key: ANTHROPIC_API_KEY)"))
 	}
 	model, err := resolveModel(cf.Defaults.Model, cf.Models)
 	if err != nil {
