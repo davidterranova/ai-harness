@@ -11,6 +11,7 @@
 //	harness upgrade [flags] <owner/repo>  bring an onboarded repository to a newer release with one pull request (operator's token)
 //	harness digest [--days 7] [--dry-run] post the weekly digest of this repository
 //	harness workflows [--base <git-rev>]  this repository's open tickets per workflow version; fails if a removed one is in use
+//	harness claude-version                print the Claude Code CLI version the catalog pins (claude.yaml)
 //	harness version [--json]              print the engine version; --json prints {"version":"v0.8.1"}
 //	harness clone [--depth N] <dir>       clone the job's repository with the bot's credentials, kept out of the checkout
 //
@@ -58,12 +59,14 @@ type options struct {
 
 func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv func(string) string) error {
 	if len(args) == 0 {
-		return errors.New("usage: harness <validate|sync-labels|sync-board|sync-issue|sync-pull|reconcile|dispatch|onboard|onboard-request|upgrade|digest|workflows|version> [flags]")
+		return errors.New("usage: harness <validate|sync-labels|sync-board|sync-issue|sync-pull|reconcile|dispatch|onboard|onboard-request|upgrade|digest|workflows|claude-version|version> [flags]")
 	}
 	cmd, rest := args[0], args[1:]
 	switch cmd {
 	case "version":
 		return runVersion(rest, stdout, stderr)
+	case "claude-version":
+		return runClaudeVersion(rest, stdout, stderr, getenv)
 	case "onboard":
 		return runOnboard(ctx, rest, stdout, stderr, getenv)
 	case "onboard-request":
@@ -108,6 +111,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 			return fmt.Errorf("agents: %w", err)
 		}
 		if err := checkAgentsExist(cat, agents); err != nil {
+			return err
+		}
+		if _, err := agents.CLIVersion(); err != nil {
 			return err
 		}
 		for name := range proj.Agents {
@@ -245,8 +251,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 	}
 }
 
-// runDispatch answers /ai commands. It needs the agents but no project config, so it also works in
-// a repository that is not onboarded yet.
+// runDispatch answers /ai commands. It needs the agents but no project config (which, when there is
+// one, can choose the Claude credential), so it also works in a repository that is not onboarded yet.
 func runDispatch(ctx context.Context, opt options, issue int64, jobTimeout time.Duration, start time.Time, stdout io.Writer, log *slog.Logger, getenv func(string) string) error {
 	if issue <= 0 {
 		return errors.New("dispatch: --issue is required")
@@ -276,13 +282,19 @@ func runDispatch(ctx context.Context, opt options, issue int64, jobTimeout time.
 	if err != nil {
 		return err
 	}
-	// The agent never gets the platform token: the engine does every write (D5).
-	var runner agent.Runner = &agent.ClaudeCLI{Env: envWithout(os.Environ(), forge.TokenVars...), Transcript: os.Stderr}
-	if err := agent.CheckToken(agents.Claude.TokenEnv, getenv(agents.Claude.TokenEnv)); err != nil {
-		// Answer every pending command with the reason, so it shows on the issue, not only in the log.
-		log.Error("claude token rejected before any run", "error", err)
-		runner = agent.FailingRunner{Err: err}
+	// The project config is read first: its claude.auth decides which credential the agents get.
+	var (
+		cat       workflow.Catalog
+		proj      project.Config
+		onboarded bool
+	)
+	if _, statErr := os.Stat(opt.projectFile); statErr == nil {
+		if cat, proj, err = loadConfig(opt); err != nil {
+			return err
+		}
+		onboarded = true
 	}
+	runner := claudeRunner(agents.Claude, proj.Claude.Auth, os.Environ(), getenv, log)
 	d := &dispatch.Service{
 		T: client, Agents: agents, Bot: bot, Log: log,
 		Runner: runner,
@@ -299,11 +311,7 @@ func runDispatch(ctx context.Context, opt options, issue int64, jobTimeout time.
 	}
 	// `/ai ask` on a pull request fetches its branch, onboarded or not.
 	d.Work = work
-	if _, statErr := os.Stat(opt.projectFile); statErr == nil {
-		cat, proj, err := loadConfig(opt)
-		if err != nil {
-			return err
-		}
+	if onboarded {
 		d.States = &dispatch.StateRunner{Catalog: cat, Project: proj, Checks: runCheck, Work: work}
 	}
 	n, err := d.HandleIssue(ctx, issue)
@@ -326,6 +334,20 @@ func runDispatch(ctx context.Context, opt options, issue int64, jobTimeout time.
 	}
 	_, err = fmt.Fprintf(stdout, "#%d: answered %d command(s); ticket #%d, state agent ran: %t\n", issue, n, ticket, ran)
 	return err
+}
+
+// claudeRunner runs agents with the Claude CLI. The agent never gets the platform token (the engine
+// does every write, D5), nor the Claude credential of the mode the repository did not choose: that
+// is the project's claude.auth, else the harness's default. A credential that is missing or of the
+// wrong kind fails every run with the reason instead.
+func claudeRunner(claude agent.Claude, projectAuth string, env []string, getenv func(string) string, log *slog.Logger) agent.Runner {
+	auth := claude.ResolveAuth(projectAuth)
+	if err := agent.CheckToken(auth, getenv(agent.SecretFor(auth))); err != nil {
+		// Answer every pending command with the reason, so it shows on the issue, not only in the log.
+		log.Error("claude credential rejected before any run", "auth", auth, "error", err)
+		return agent.FailingRunner{Err: err}
+	}
+	return &agent.ClaudeCLI{Env: envWithout(env, forge.TokenVars...), Auth: auth, Transcript: os.Stderr}
 }
 
 // defaultJobTimeout is the timeout-minutes of the agents job in the workflow and the onboarding template.

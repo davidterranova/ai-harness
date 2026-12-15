@@ -138,13 +138,23 @@ func catalog(t *testing.T) workflow.Catalog {
 // onboarded is a repository onboarded with the given image tag, whose project.yaml is customProject.
 func onboarded(t *testing.T, tag, toolchain string) *fakeAdmin {
 	t.Helper()
+	return onboardedWithClaude(t, tag, toolchain, "")
+}
+
+// onboardedWithClaude is onboarded with a Claude credential mode: its agents.yaml passes that
+// mode's secret and its project.yaml says claude.auth (nothing, for the empty mode).
+func onboardedWithClaude(t *testing.T, tag, toolchain, auth string) *fakeAdmin {
+	t.Helper()
 	m := forge.NewMemory(workflow.ExclusiveScopes)
-	proj := project.Config{DefaultWorkflow: "feature", Enabled: map[string]int{"feature": 3, "bug": 1}}
+	proj := project.Config{DefaultWorkflow: "feature", Enabled: map[string]int{"feature": 3, "bug": 1}, Claude: project.ClaudeSettings{Auth: auth}}
 	files, err := onboard.Render(m, catalog(t), proj, onboard.Options{Bot: "ai-bot", ImageTag: tag, Toolchain: toolchain}, "main")
 	if err != nil {
 		t.Fatal(err)
 	}
 	files[ProjectFile] = customProject
+	if auth != "" {
+		files[ProjectFile] += "\nclaude:\n  auth: " + auth + "\n"
+	}
 	return &fakeAdmin{Memory: m, t: t, files: files, branches: map[string]bool{}, commits: map[string]map[string]string{}}
 }
 
@@ -593,5 +603,52 @@ func TestAlreadyUpToDateSkipsThePinnedCheck(t *testing.T) {
 	f.AddIssue(1, true, "workflow/feature@2") // already stranded; this upgrade changes nothing
 	if _, err := Run(context.Background(), f, catalog(t), opts("v0.10.0")); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// An upgrade re-renders agents.yaml from the repository's own project.yaml, so a repository that
+// chose api_key keeps its secret, and one that said nothing stays on the subscription token.
+func TestUpgradeKeepsTheClaudeCredentialOfTheRepository(t *testing.T) {
+	tests := []struct {
+		name, auth string
+		want, not  string
+	}{
+		{"api_key", "api_key", "      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}\n", "CLAUDE_CODE_OAUTH_TOKEN"},
+		{"oauth_token", "oauth_token", "      CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}\n", "ANTHROPIC_API_KEY"},
+		{"no claude setting", "", "      CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}\n", "ANTHROPIC_API_KEY"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			f := onboardedWithClaude(t, "v0.9.0", "go", tc.auth)
+			if _, err := Run(context.Background(), f, catalog(t), opts("v0.10.0")); err != nil {
+				t.Fatal(err)
+			}
+			got := f.commits["harness/upgrade-v0.10.0"][".gitea/workflows/agents.yaml"]
+			if !strings.Contains(got, tc.want) || strings.Contains(got, tc.not) {
+				t.Errorf("agents.yaml must pass %q and not %s:\n%s", tc.want, tc.not, got)
+			}
+			if _, ok := f.commits["harness/upgrade-v0.10.0"][ProjectFile]; ok {
+				t.Error("project.yaml is the repository's own and must not be written")
+			}
+		})
+	}
+}
+
+func TestUpgradeOfAnAPIKeyRepositoryAtTheTargetVersionChangesNothing(t *testing.T) {
+	f := onboardedWithClaude(t, "v0.10.0", "go", "api_key")
+	rep, err := Run(context.Background(), f, catalog(t), opts("v0.10.0"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(f.commits) != 0 || rep.Opened || !strings.Contains(rep.Steps[0].Detail, "already up to date") {
+		t.Fatalf("an up-to-date api_key repository must stay as it is: commits %v, steps %+v", f.commits, rep.Steps)
+	}
+}
+
+func TestUpgradeRefusesAnUnknownClaudeMode(t *testing.T) {
+	f := onboarded(t, "v0.9.0", "go")
+	f.files[ProjectFile] = customProject + "\nclaude:\n  auth: bedrock\n"
+	if _, err := Run(context.Background(), f, catalog(t), opts("v0.10.0")); err == nil || !strings.Contains(err.Error(), "claude.auth") {
+		t.Fatalf("Run = %v, want a refusal naming claude.auth", err)
 	}
 }

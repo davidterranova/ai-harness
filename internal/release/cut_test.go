@@ -12,7 +12,7 @@ import (
 )
 
 // TestPackageBuildsTheFourTargets runs package.sh with its default targets: four archives and a
-// checksum file that covers exactly them, the darwin/amd64 one holding a Mach-O x86_64 binary.
+// checksum file that covers them and install.sh, the darwin/amd64 one holding a Mach-O x86_64 binary.
 func TestPackageBuildsTheFourTargets(t *testing.T) {
 	needTools(t, "go", "tar")
 	root, err := filepath.Abs(filepath.Join("..", ".."))
@@ -33,8 +33,11 @@ func TestPackageBuildsTheFourTargets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if lines := strings.Split(strings.TrimSpace(string(sums)), "\n"); len(lines) != len(want) {
-		t.Fatalf("checksums = %q, want one line per archive %v", sums, want)
+	if lines := strings.Split(strings.TrimSpace(string(sums)), "\n"); len(lines) != len(want)+1 {
+		t.Fatalf("checksums = %q, want one line per archive %v and one for install.sh", sums, want)
+	}
+	if !strings.Contains(string(sums), "  install.sh\n") {
+		t.Errorf("the checksum file has no line for install.sh:\n%s", sums)
 	}
 	for _, name := range want {
 		if _, err := os.Stat(filepath.Join(out, name)); err != nil {
@@ -45,8 +48,8 @@ func TestPackageBuildsTheFourTargets(t *testing.T) {
 		}
 	}
 	entries, err := os.ReadDir(out)
-	if err != nil || len(entries) != len(want)+1 {
-		t.Errorf("dist holds %d files (err %v), want the archives and the checksum file only", len(entries), err)
+	if err != nil || len(entries) != len(want)+2 {
+		t.Errorf("dist holds %d files (err %v), want the archives, the checksum file and install.sh only", len(entries), err)
 	}
 	// A Mach-O header: the magic 0xfeedfacf (little endian), then the CPU type, 0x01000007 for x86_64.
 	empty := t.TempDir()
@@ -66,19 +69,21 @@ func TestUpload(t *testing.T) {
 	needTools(t)
 	dist := t.TempDir()
 	write(t, filepath.Join(dist, "a.tar.gz"), "a")
+	write(t, filepath.Join(dist, "install.sh"), "i")
 	write(t, filepath.Join(dist, "sums.txt"), "s")
 	pkg := "pkg_ai-bot_generic_harness_v1.0.0_"
 
 	t.Run("new package version", func(t *testing.T) {
 		fake := fakeCurl(t)
 		answer(t, fake, "PUT_"+pkg+"a.tar.gz", 201, `{}`)
+		answer(t, fake, "PUT_"+pkg+"install.sh", 201, `{}`)
 		answer(t, fake, "PUT_"+pkg+"sums.txt", 201, `{}`)
 		out, err := run(t, t.TempDir(), fake, "upload.sh", "v1.0.0", dist)
 		if err != nil || !strings.Contains(out, "http://forge/ai-bot/-/packages/generic/harness/v1.0.0") {
 			t.Fatalf("err = %v:\n%s", err, out)
 		}
 		got := calls(t, fake)
-		for _, want := range []string{"-X PUT", "-T " + filepath.Join(dist, "a.tar.gz"), "http://forge/api/packages/ai-bot/generic/harness/v1.0.0/sums.txt"} {
+		for _, want := range []string{"-X PUT", "-T " + filepath.Join(dist, "a.tar.gz"), "http://forge/api/packages/ai-bot/generic/harness/v1.0.0/sums.txt", "-T " + filepath.Join(dist, "install.sh"), "http://forge/api/packages/ai-bot/generic/harness/v1.0.0/install.sh"} {
 			if !strings.Contains(got, want) {
 				t.Errorf("calls miss %q:\n%s", want, got)
 			}
@@ -95,13 +100,14 @@ func TestUpload(t *testing.T) {
 		fake := fakeCurl(t)
 		answer(t, fake, "DELETE_"+pkg+"a.tar.gz", 204, ``)
 		answer(t, fake, "PUT_"+pkg+"a.tar.gz", 201, `{}`)
+		answer(t, fake, "PUT_"+pkg+"install.sh", 201, `{}`)
 		answer(t, fake, "PUT_"+pkg+"sums.txt", 201, `{}`) // sums.txt was not there: its DELETE answers 404
 		out, err := run(t, t.TempDir(), fake, "upload.sh", "v1.0.0", dist)
 		if err != nil {
 			t.Fatalf("err = %v:\n%s", err, out)
 		}
-		if got := calls(t, fake); !strings.Contains(got, "-X DELETE") || strings.Count(got, "-X PUT") != 2 {
-			t.Errorf("want a DELETE of the old file and two PUTs:\n%s", got)
+		if got := calls(t, fake); !strings.Contains(got, "-X DELETE") || strings.Count(got, "-X PUT") != 3 {
+			t.Errorf("want a DELETE of the old file and three PUTs:\n%s", got)
 		}
 	})
 

@@ -1,9 +1,10 @@
 #!/bin/sh
-# upload.sh TAG DIR puts every file of DIR in the generic package registry, at
-# $SERVER_URL/api/packages/<owner>/generic/harness/TAG/<file>. The owner is PACKAGE_OWNER (default
-# ai-bot, like the runner image). The registry answers 409 for a file that exists, so each file is
-# removed first: a rerun leaves one copy of each file, the one it built. Needs SERVER_URL and TOKEN
-# (the PACKAGES_TOKEN of ai-bot, write:package); call it only once everything is built.
+# upload.sh TAG DIR puts every file of DIR (the archives, the checksum file and install.sh) in the
+# generic package registry, at $SERVER_URL/api/packages/<owner>/generic/harness/TAG/<file>. The
+# owner is PACKAGE_OWNER (default ai-bot, like the runner image). The registry answers 409 for a
+# file that exists, so each file is removed first: a rerun leaves one copy of each file, the one it
+# built. Needs SERVER_URL and TOKEN (the PACKAGES_TOKEN of ai-bot, write:package); call it only
+# once everything is built.
 set -eu
 . "$(dirname "$0")/lib.sh"
 

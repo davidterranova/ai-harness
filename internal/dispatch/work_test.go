@@ -636,7 +636,7 @@ func TestBranchName(t *testing.T) {
 
 func fsys(extra map[string]string) fstest.MapFS {
 	m := fstest.MapFS{
-		"claude.yaml": {Data: []byte("auth: { mode: oauth_token, secret: TOKEN }\nmodels: { default: claude-sonnet-5-5 }\ndefaults: { model: default, max_turns: 5, timeout: 1m }\n")},
+		"claude.yaml": {Data: []byte("auth: { mode: oauth_token }\nmodels: { default: claude-sonnet-5-5 }\ndefaults: { model: default, max_turns: 5, timeout: 1m }\n")},
 		"p.md":        {Data: []byte("prompt")},
 	}
 	for k, v := range extra {
@@ -657,7 +657,7 @@ func TestRepositoryAgentSettingsApply(t *testing.T) {
 	runner := &captureRunner{}
 	_, svc := workSetup(t, runner, &fakeWork{changed: [][]string{{"x"}}}, nil)
 	cfg, err := agent.Load(fsys(map[string]string{
-		"claude.yaml":             "auth: { mode: oauth_token, secret: TOKEN }\nmodels: { default: claude-sonnet-5-5, strong: claude-opus-5-5 }\ndefaults: { model: default, max_turns: 5, timeout: 1m }\n",
+		"claude.yaml":             "auth: { mode: oauth_token }\nmodels: { default: claude-sonnet-5-5, strong: claude-opus-5-5 }\ndefaults: { model: default, max_turns: 5, timeout: 1m }\n",
 		"agents/implementer.yaml": "name: implementer\nprompt: p.md\ntools: { allow: [Read, Edit] }\ncan: { open_pr: true }\n",
 	}))
 	if err != nil {

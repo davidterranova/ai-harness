@@ -36,7 +36,7 @@ jobs:
 [[- else ]]
       FORGE_TOKEN: ${{ secrets.AI_BOT_TOKEN }}
 [[- end ]]
-      CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+      [[ .ClaudeSecret ]]: ${{ secrets.[[ .ClaudeSecret ]] }}
       HARNESS_ALLOWED_USERS: ${{ vars.HARNESS_ALLOWED_USERS }}
       HARNESS_PAUSED: ${{ vars.HARNESS_PAUSED }}   # "true" stops every agent (kill switch)
     steps:
