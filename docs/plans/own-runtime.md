@@ -163,7 +163,7 @@ The release is cut from `main` (`cut.yaml`, then `release.yaml` tags the merge c
 1. **David** merges #210 (iteration 5).
 2. **David** runs `make test-claude-it` with his local Claude login: `harness/claude.yaml` changed in iterations 1 and 2, and CI cannot run it.
 3. AC6, AC10 and AC11 are checked and ticked on `feat/own-runtime`. D3, G15 and G17 are amended in this iteration.
-4. **David** decides how the feature branch merges given the ordering above: see R1 below.
+4. The feature branch merges into `main` before the live checks (R1).
 
 ### B. Release `v0.14.0`
 
@@ -197,14 +197,17 @@ Run with the `v0.14.0` binary (step B2) and an operator token, never stored:
 ### E. Running with nothing from the homelab but the release (AC8, AC1 live)
 
 1. **GitHub-hosted runners.** On the GitHub scratch repository, set `runners.agent.runs_on` and `runners.sync.runs_on` to `ubuntu-latest` in `.ai-harness/project.yaml`, then `harness upgrade --version v0.14.0` re-renders the workflows (iteration 5). Merge, then `/ai ask` and a ticket to a pull request. The jobs reach the release over the internet with `HARNESS_DOWNLOAD_TOKEN`, or anonymously after C2.
-2. **A Gitea repository onboarded fresh**, which checks the onboarding path end to end: an `/onboard` request in ai-harness for the repository chosen in R2, with `runs-on-agent: agent`, `runs-on-sync: ubuntu-latest` and `claude-auth: oauth_token`. `/onboard apply`, merge, then `/ai ask` and a ticket.
-3. **`api_key`**: one run with `claude.auth: api_key` and an `ANTHROPIC_API_KEY` secret, on either scratch repository, or AC1's live `api_key` part is waived (R3).
+2. **A Gitea repository onboarded fresh**, which checks the onboarding path end to end: create `davidterranova/harness-adopter`, a small Go repository with tests (R2), then an `/onboard` request in ai-harness for it, with `runs-on-agent: agent`, `runs-on-sync: ubuntu-latest` and `claude-auth: oauth_token`. `/onboard apply`, merge, then `/ai ask` and a ticket.
+3. **`api_key`**: waived (R3). The tests of iteration 1 cover it; a live run waits for an API key.
 
 ### F. Closing
 
 Tick AC1 and AC7 to AC10 with their links, record any waiver, set this row to done, and update the README's status line. The feature branch is then complete. Fixes found in B to E ship as `v0.14.x` from `main`.
 
-### Questions for David
+### Questions for David (answered 2026-12-15)
+
+David's answers: **R1** yes, the feature branch merges before the live checks; **R2** `davidterranova/harness-adopter`; **R3** no API key, so AC1's live `api_key` run is waived.
+
 
 - **R1. How the feature branch reaches `main`.** Recommended: merge #206 once AC2 to AC6, AC10 and AC11 are ticked, with AC1 (live), AC7's download, AC8 and AC9 recorded as checks that run after the release, and fixes shipped as `v0.14.x`. The alternative is a release built from the feature branch, which the release tooling does not support: it tags `main`, and the version guard refuses anything but `vX.Y.Z`.
 - **R2. Which Gitea repository to onboard fresh for E2.** Recommended: a new small Go repository, `davidterranova/harness-adopter`. `forge-scratch` belongs to the conformance suite, whose issues would become tickets, and `harness-sandbox` holds the Inc 0 spike's workflows.
@@ -212,7 +215,7 @@ Tick AC1 and AC7 to AC10 with their links, record any waiver, set this row to do
 
 ## Acceptance criteria
 
-- [ ] **AC1** A repository's `claude.auth` decides which credential its agents get. Verified by table-driven tests in `internal/agent` and `internal/dispatch`: only the chosen variable reaches the child environment, `CheckToken` rejects the other mode's prefix, and `project.yaml` validation rejects an unknown mode. Also verified by one live run with each mode (`oauth_token` on the Gitea scratch repository, `api_key` on the GitHub one), or waived by David for `api_key` if no key is available.
+- [ ] **AC1** A repository's `claude.auth` decides which credential its agents get. Verified by table-driven tests in `internal/agent` and `internal/dispatch`: only the chosen variable reaches the child environment, `CheckToken` rejects the other mode's prefix, and `project.yaml` validation rejects an unknown mode. Also verified by one live run with each mode (`oauth_token` on the Gitea scratch repository, `api_key` on the GitHub one), or waived by David for `api_key` if no key is available. The live `api_key` run is waived by David (R3, 2026-12-15).
 - [x] **AC2** Generated workflows hold no image, registry credential or fixed runner label, and follow `runners`. Verified by render tests in `internal/onboard` across both platforms and the `runners` and `claude` settings, and by `git grep -n -e harness-runner -e HARNESS_REGISTRY_TOKEN -e RunsOnAgent internal/onboard/templates`, which returns nothing. Done in iteration 4 (#211): `internal/onboard/installmode_test.go`, and the `git grep` returns nothing.
 - [x] **AC3** `install.sh` installs a release and refuses a bad one. Verified by tests in `internal/release` with a fake `curl`: the right archive for each OS and architecture, a checksum mismatch, a `HARNESS_SHA256SUMS` mismatch, reuse of an existing install, `GITHUB_PATH` and `GITHUB_ENV` written, and `--claude` installing `cli.version`. Done in iteration 2 (#209): `internal/release/install_test.go`; the download token in iteration 4 (#211).
 - [x] **AC4** The Claude Code CLI version has one source. Verified by a test that reads `harness/claude.yaml` and `image/Dockerfile`, and by `image.yaml` passing the build argument. Done in iteration 2 (#209): `internal/release/claudepin_test.go`.
@@ -222,7 +225,7 @@ Tick AC1 and AC7 to AC10 with their links, record any waiver, set this row to do
 - [ ] **AC8** A repository runs the harness with nothing from the homelab but the public release. Verified live after the release: on GitHub, the scratch repository on `ubuntu-latest` (GitHub-hosted) with its own Claude secret, where `/ai ask` is answered and a ticket in In Progress gets a pull request; on Gitea, the scratch repository on its own runner label, with the same checks. The runs are linked here.
 - [ ] **AC9** `homelab/cqrs` and the GitHub scratch repository are moved by `harness upgrade`, and a ticket runs afterwards. Verified by the upgrade pull requests and one run on each, linked here.
 - [x] **AC10** The docs describe the new model. [onboarding.md](../onboarding.md) covers runners, the install step, the Claude modes and the runner requirements, with O8's warning. [usage.md](../usage.md) covers `claude.auth` and `runners`. [releases.md](../releases.md) has an Unreleased entry saying what an upgrade changes in an onboarded repository. [gitea-harness.md](gitea-harness.md) amends D3, and [forges.md](forges.md) amends G15 and G17. Done: `docs/onboarding.md` (runners, the install step and its requirements, both Claude modes, the download token, the isolation warning under "Isolation"), `docs/usage.md` ("Claude credential", "Runners"), the Unreleased entries of `docs/releases.md` (iterations 1, 2, 4 and 5), and the amendments of D3, G15 and G17 (iteration 6).
-- [ ] **AC11** `make check` passes on every iteration branch and on the feature branch before it merges.
+- [x] **AC11** `make check` passes on every iteration branch and on the feature branch before it merges. Done: CI (`ci / test`, which runs `make check`) passed on each iteration's pull request (#207 to #212); the feature branch's own run is on #206.
 
 ## Iterations
 
