@@ -367,7 +367,7 @@ Run any of them in a dry or local way first: `validate`, `onboard --dry-run`, `u
 
 ### Timeouts reaching Gitea from macOS
 
-Run locally on macOS, a command can time out on every call to Gitea (`dial tcp 192.168.0.132:443: i/o timeout`) while `curl` to the same address answers at once. macOS's Local Network privacy check blocks freshly built binaries (such as `go run` output) and lets system tools through. Two ways out:
+Run locally on macOS, a command can time out on every call to Gitea (`dial tcp 192.168.1.10:443: i/o timeout`) while `curl` to the same address answers at once. macOS's Local Network privacy check blocks freshly built binaries (such as `go run` output) and lets system tools through. Two ways out:
 
 - Allow the terminal app, or the binary, in System Settings › Privacy & Security › Local Network, then run the command again.
 - Or go around it with a port-forward: `kubectl -n gitea port-forward svc/gitea-http 13000:3000`, and `FORGE_URL=http://localhost:13000` for the command.
