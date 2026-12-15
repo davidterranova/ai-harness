@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strings"
+	"unicode"
 
 	"gopkg.in/yaml.v3"
 
@@ -30,6 +32,63 @@ type Config struct {
 	MaxTicketBudgetUSD *float64
 	// Claude holds how this repository's agents reach Claude.
 	Claude ClaudeSettings
+	// Runners says where the repository's harness jobs run. Unset parts take the defaults of
+	// AgentRunner and SyncRunner.
+	Runners Runners
+}
+
+// DefaultRunsOn is the runner label of a job that names none.
+const DefaultRunsOn = "ubuntu-latest"
+
+// Runners are the repository's choices about the two harness jobs: the one that runs agents
+// (agents.yaml) and board sync (harness.yaml).
+type Runners struct {
+	Agent, Sync Runner
+}
+
+// Runner is one job's runner. The zero value is a job on DefaultRunsOn, outside a container.
+type Runner struct {
+	// RunsOn are the labels of the runner, all of which it must have; empty means DefaultRunsOn.
+	RunsOn []string
+	// Container is the image the job runs in; empty runs it on the runner itself.
+	Container string
+	// Setup are shell commands run, in order, before the agents. Only the agent job has them.
+	Setup []string
+}
+
+// AgentRunner is the runner of the agent job, with the defaults applied.
+func (c Config) AgentRunner() Runner { return withDefaults(c.Runners.Agent) }
+
+// SyncRunner is the runner of the board-sync job, with the defaults applied.
+func (c Config) SyncRunner() Runner { return withDefaults(c.Runners.Sync) }
+
+func withDefaults(r Runner) Runner {
+	if len(r.RunsOn) == 0 {
+		r.RunsOn = []string{DefaultRunsOn}
+	}
+	return r
+}
+
+// labels is runs_on in the file: one label, or a list of them.
+type labels []string
+
+func (l *labels) UnmarshalYAML(n *yaml.Node) error {
+	switch n.Kind {
+	case yaml.ScalarNode:
+		*l = labels{n.Value}
+		return nil
+	case yaml.SequenceNode:
+		var ls []string
+		if err := n.Decode(&ls); err != nil {
+			return err
+		}
+		if len(ls) == 0 {
+			return errors.New("runs_on: a list needs at least one label (leave it out for " + DefaultRunsOn + ")")
+		}
+		*l = ls
+		return nil
+	}
+	return fmt.Errorf("line %d: runs_on is a label or a list of labels", n.Line)
 }
 
 // ClaudeSettings are a repository's choices about Claude.
@@ -66,6 +125,7 @@ func (c Config) EnabledNames() []string {
 // Validate checks the configuration against the catalog.
 func (c Config) Validate(cat workflow.Catalog) error {
 	var errs []error
+	errs = append(errs, c.validateRunners()...)
 	if c.Claude.Auth != "" {
 		if err := agent.CheckAuthMode(c.Claude.Auth); err != nil {
 			errs = append(errs, fmt.Errorf("claude.auth: %w", err))
@@ -86,6 +146,42 @@ func (c Config) Validate(cat workflow.Catalog) error {
 	return errors.Join(errs...)
 }
 
+func (c Config) validateRunners() []error {
+	var errs []error
+	for _, job := range []struct {
+		key    string
+		runner Runner
+	}{{"runners.agent", c.Runners.Agent}, {"runners.sync", c.Runners.Sync}} {
+		for _, l := range job.runner.RunsOn {
+			if strings.TrimSpace(l) == "" {
+				errs = append(errs, fmt.Errorf("%s.runs_on: a label is empty", job.key))
+			}
+		}
+		if strings.ContainsFunc(job.runner.Container, unicode.IsSpace) {
+			errs = append(errs, fmt.Errorf("%s.container: %q is not an image reference (it has a space)", job.key, job.runner.Container))
+		}
+		for _, cmd := range job.runner.Setup {
+			if strings.TrimSpace(cmd) == "" {
+				errs = append(errs, fmt.Errorf("%s.setup: a command is empty", job.key))
+			}
+		}
+	}
+	if len(c.Runners.Sync.Setup) > 0 {
+		errs = append(errs, errors.New("runners.sync.setup: setup runs in the agent job only; the board-sync job has none (use runners.agent.setup)"))
+	}
+	return errs
+}
+
+type runnerFile struct {
+	RunsOn    labels   `yaml:"runs_on"`
+	Container string   `yaml:"container"`
+	Setup     []string `yaml:"setup"`
+}
+
+func (r runnerFile) runner() Runner {
+	return Runner{RunsOn: r.RunsOn, Container: r.Container, Setup: r.Setup}
+}
+
 type fileModel struct {
 	Workflows struct {
 		Default string         `yaml:"default"`
@@ -100,6 +196,10 @@ type fileModel struct {
 	Claude struct {
 		Auth string `yaml:"auth"`
 	} `yaml:"claude"`
+	Runners struct {
+		Agent runnerFile `yaml:"agent"`
+		Sync  runnerFile `yaml:"sync"`
+	} `yaml:"runners"`
 }
 
 type agentSettingsFile struct {
@@ -118,7 +218,8 @@ func Decode(raw []byte) (Config, error) {
 	if err := dec.Decode(&m); err != nil {
 		return Config{}, fmt.Errorf("decode project config: %w", err)
 	}
-	cfg := Config{DefaultWorkflow: m.Workflows.Default, Enabled: m.Workflows.Enabled, Checks: m.Checks, TicketBudgetUSD: m.Limits.TicketBudgetUSD, MaxTicketBudgetUSD: m.Limits.MaxTicketBudgetUSD, Claude: ClaudeSettings{Auth: m.Claude.Auth}}
+	cfg := Config{DefaultWorkflow: m.Workflows.Default, Enabled: m.Workflows.Enabled, Checks: m.Checks, TicketBudgetUSD: m.Limits.TicketBudgetUSD, MaxTicketBudgetUSD: m.Limits.MaxTicketBudgetUSD, Claude: ClaudeSettings{Auth: m.Claude.Auth},
+		Runners: Runners{Agent: m.Runners.Agent.runner(), Sync: m.Runners.Sync.runner()}}
 	if b := cfg.TicketBudgetUSD; b != nil && *b < 0 {
 		return Config{}, errors.New("limits.ticket_budget_usd must be 0 (no limit) or more")
 	}
