@@ -408,6 +408,8 @@ func TestPackage(t *testing.T) {
 			write(t, filepath.Join(served, f.Name()), string(b))
 		}
 		fakeClaudeInstaller(t, m, claudeInstallerBody)
+		// A claude on the host's PATH at the pinned version would make install.sh skip the installer.
+		writeClaude(t, m, "0.0.0")
 		unameS, unameM := map[string]string{"linux": "Linux", "darwin": "Darwin"}[runtime.GOOS], map[string]string{"amd64": "x86_64", "arm64": "arm64"}[runtime.GOARCH]
 		prefix := t.TempDir()
 		_, stderr, err := m.set("FAKE_OS="+unameS, "FAKE_ARCH="+unameM, "HARNESS_CLAUDE_INSTALLER_URL=http://claude.test/install.sh").

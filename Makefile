@@ -10,7 +10,7 @@ CLAUDE_CODE_VERSION ?= $(shell sh image/claude-version.sh)
 VERSION ?= $(shell sed -n 's/^const Version = "\(.*\)"$$/\1/p' internal/version/version.go)
 
 .DEFAULT_GOAL := check
-.PHONY: check fmt fmt-check vet lint test test-race test-claude-it test-forge-it validate build dist image smoke skill install-skill clean
+.PHONY: check fmt fmt-check vet lint test test-race test-claude-it test-forge-it validate build dist image smoke size skill install-skill clean
 
 # Everything CI runs, in CI's order.
 check: fmt-check vet lint test validate
@@ -61,14 +61,14 @@ image:
 	docker build -f image/Dockerfile --target base --build-arg CLAUDE_CODE_VERSION="$(CLAUDE_CODE_VERSION)" -t "$(IMAGE):build" .
 	docker build -f image/Dockerfile --target go --build-arg CLAUDE_CODE_VERSION="$(CLAUDE_CODE_VERSION)" -t "$(IMAGE):build-go" .
 
-# Same checks as the smoke test in .gitea/workflows/image.yaml.
+# Same checks as the smoke test in .gitea/workflows/image.yaml: the scripts are piped into the image.
 smoke: image
-	docker run --rm "$(IMAGE):build" sh -ec '\
-	  printf "workflows:\n  default: feature\n  enabled: { feature: 4 }\n" > /tmp/project.yaml; \
-	  harness validate --project /tmp/project.yaml; \
-	  claude --version; \
-	  git --version'
-	docker run --rm "$(IMAGE):build-go" sh -ec 'go version && golangci-lint --version && make --version'
+	docker run --rm -i "$(IMAGE):build" sh -es < image/smoke-base.sh
+	cat image/smoke-base.sh image/smoke-go.sh | docker run --rm -i "$(IMAGE):build-go" sh -es
+
+# Same size check and budgets (image/size-budgets) as image.yaml, on the images `make image` builds.
+size: image
+	sh image/size-check.sh base="$(IMAGE):build" go="$(IMAGE):build-go"
 
 # The refine-ticket skill is generated from the refiner's prompt; a test fails when it is stale.
 skill:

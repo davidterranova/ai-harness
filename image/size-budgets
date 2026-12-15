@@ -1,0 +1,19 @@
+# The size budgets of the runner image: the one place they are kept. image/size-check.sh reads
+# them; .gitea/workflows/image.yaml (before the push) and `make size` run it.
+#
+# One line per target/architecture: "<target>/<arch> <bytes>". The size is the uncompressed size of
+# the image, the sum of `docker history --human=false --format '{{.Size}}'` (what `docker image ls`
+# shows with the classic image store; `docker image inspect` .Size is the compressed size under the
+# containerd store).
+#
+# Each budget is the size measured after the last deliberate change, plus a 10 % margin. A change
+# that makes an image larger on purpose (a CLI, Go or tool bump) raises its budget in the same pull
+# request, with the new measurement in the description. A new target or architecture needs a line
+# here, or the check fails.
+#
+# PROVISIONAL: 1 MB each, so that the check fails until the first build reports the real sizes.
+# Replace each value with measured size * 1.1, rounded up.
+base/amd64 1000000
+base/arm64 1000000
+go/amd64 1000000
+go/arm64 1000000
