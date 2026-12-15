@@ -333,7 +333,7 @@ func TestChangesTheEngineCannotReadOpenAFixPartWithTheReviewText(t *testing.T) {
 			"BLOCKING: the export drops closed cards (FR-2)\n\nVERDICT: changes",
 			[]string{"BLOCKING: the export drops closed cards (FR-2)"},
 		},
-		"an empty findings text": {"VERDICT: changes", nil},
+		"an empty findings text": {"VERDICT: changes", []string{"Address the changes requested in the review."}},
 		"no blocking label": {
 			"**suggestion:** rename it\n`a.go:1`\n\nVERDICT: changes",
 			[]string{"**suggestion:** rename it"},
@@ -360,7 +360,8 @@ func TestChangesTheEngineCannotReadOpenAFixPartWithTheReviewText(t *testing.T) {
 					t.Errorf("the criterion misses %q:\n%s", want, criteria)
 				}
 			}
-			if strings.Contains(criteria, "VERDICT") || strings.Contains(criteria, "changes requested") {
+			bare := strings.ReplaceAll(criteria, "Address the changes requested in the review.", "")
+			if strings.Contains(bare, "VERDICT") || strings.Contains(bare, "changes requested") {
 				t.Errorf("the criterion holds the verdict or the heading:\n%s", criteria)
 			}
 			if got := status(mem, 5); got != "status/split" {

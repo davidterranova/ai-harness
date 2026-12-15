@@ -150,7 +150,11 @@ func fixSourceOf(rv forge.Review, pr forge.PullRequest) fixSource {
 		if _, findings, ok := strings.Cut(text, "\n\n"); ok { // the first paragraph is the engine's heading
 			text = findings
 		}
-		src.Criteria = []string{criterion(clip(strings.TrimSpace(text), commentLimit), "Review", src.URL)}
+		text = strings.TrimSpace(text)
+		if text == "" {
+			text = "Address the changes requested in the review."
+		}
+		src.Criteria = []string{criterion(clip(text, commentLimit), "Review", src.URL)}
 	}
 	return src
 }
