@@ -274,18 +274,33 @@ Then merge. Workflows triggered by issues run from the default branch only, so t
 The repository installs the release pinned in its two workflow files (`HARNESS_VERSION`, with `HARNESS_SHA256SUMS`). `harness upgrade` does the work in one pull request:
 
 ```
-harness upgrade [--image-tag vX.Y.Z] [--latest-workflows] [--bot ai-bot] [--dry-run] <owner>/<repo>
+harness upgrade [--version vX.Y.Z] [--latest-workflows] [--bot ai-bot] [--dry-run] <owner>/<repo>
 ```
 
-**Repositories onboarded before install mode** (those whose workflows name `harness-runner`, up to `v0.13.0`) are moved to install mode by `harness upgrade` in a later change of Inc 11 ([plan](plans/own-runtime.md), iteration 5): it will write their `runners` into `project.yaml` from the old workflows and keep them on the same machines. Until then, do not run `harness upgrade` on one of them: it renders install-mode workflows on the default runner, `ubuntu-latest`. They keep working on their current workflows, and nothing changes in them before they upgrade.
+**Repositories onboarded before install mode** (those whose workflows run in the `harness-runner` image, up to `v0.13.0`) are moved to install mode by the same command, and keep running on the same machines. When `project.yaml` has no `runners`, the upgrade reads the old `agents.yaml` and `harness.yaml` and writes into `project.yaml`, without regenerating it (its comments and other settings stay):
+
+- `runners.agent.runs_on` and `runners.sync.runs_on`: the `runs-on` labels of the `dispatch` and `board-sync` jobs, exactly as they were (a label or a list).
+- For the `go` image: `runners.agent.container: golang:1.27-trixie`, the public image the runner image took its Go toolchain from, and one `runners.agent.setup` command that downloads the golangci-lint release (`v2.15.0`, the version the image carried) and installs it. The `base` image gets no container and no setup.
+- `claude.auth: oauth_token` when the file does not set it, which is the credential the old workflows already read (`CLAUDE_CODE_OAUTH_TOKEN`).
+
+The report, also with `--dry-run`, and the pull request list each moved setting under *Moved from the runner image to install mode*. If `project.yaml` already has `runners`, they win and the old labels are not applied; the report says so. In the pull request, review:
+
+- **The labels.** They are the old ones, so the jobs land on the same machines. The runner must now provide `sh`, `curl`, `tar`, `git` and `sha256sum` (or `shasum`) itself, since the image no longer does ([Runners](#runners)); the board-sync job has no container any more.
+- **The Go container and the setup** (go repositories): the toolchain is the public `golang` image, not the runner image, so a `go` directive newer than its Go, or a check that needs a tool the image lacks (the image has `git`, `curl`, `tar`, `make`, `sha256sum` and `gcc`), fails on the next run. Add what is missing to `runners.agent.setup`. A repository on the `base` image has no container: its runner must have what the checks need.
+- **The Claude secret.** `CLAUDE_CODE_OAUTH_TOKEN` for `oauth_token`. A GitHub repository no longer needs `HARNESS_REGISTRY_TOKEN`.
+- **Hand edits** in the two workflows, which the re-render overwrites.
+
+Moving back is a revert of the pull request. Merge it only after the target release is published: the workflows download it.
+
+**To change where the jobs run**, edit `runners` in `.ai-harness/project.yaml` (see [Runners](#runners)) and run `harness upgrade` at the version the repository already has: the upgrade compares the files it renders with the repository's, not the versions, so it opens a pull request with the new `runs-on` (or container, or setup) when they differ, and says the repository is up to date when they do not.
 
 Run the binary of the target release: the files are rendered from the templates and the workflow catalog of the binary that runs. It uses your `FORGE_TOKEN`, as `harness onboard` does, and changes nothing but one branch, `harness/upgrade-<tag>`, and its pull request. It re-renders `harness.yaml`, `agents.yaml` and the issue template of each enabled workflow from the target release and from the repository's `runners`, and **overwrites hand edits in them**: the pull request says so, and you restore what you need before merging. It reads the release's checksum file to pin it in the workflows, as onboarding does.
 
-- `--image-tag` is the target release, by default the engine's own version. It refuses a release before `v0.14.0`, the first with install mode, and one older than the repository's current release.
+- `--version` is the target release, by default the engine's own version (`--image-tag`, its old name, still works with a deprecation note). It refuses a release before `v0.14.0`, the first with install mode, and one older than the repository's current release.
 - `--toolchain` was removed; the toolchain is the repository's own ([Runners](#runners)).
 - `--latest-workflows` raises every workflow in `workflows.enabled` to its latest version, changing only those numbers in `.ai-harness/project.yaml`. Without it, `project.yaml` is not touched.
 - `--dry-run` reports the files that would change and the versions that would be raised, and writes nothing.
-- **Pinned versions.** Before it writes anything, also with `--dry-run`, it reads the repository's open tickets and checks that each `workflow/<name>@<version>` they are pinned to is in the target release's catalog. A version missing from it would leave the ticket stuck: the engine no longer knows its workflow, and the next reconcile only notes that the version "does not exist in the harness catalog". When one is missing, the upgrade stops, commits nothing and lists each ticket as `<owner>/<repo>#<n> (workflow/<name>@<version>)`. Finish or close those tickets, or move each with `/ai migrate <workflow>@<version>` to a version both releases have, then run it again. It stops too when the open tickets cannot be read. The catalog checked is the binary's own, so when `--image-tag` names another release the step says so: run the binary of the target release. A repository already up to date is not checked, since nothing changes.
+- **Pinned versions.** Before it writes anything, also with `--dry-run`, it reads the repository's open tickets and checks that each `workflow/<name>@<version>` they are pinned to is in the target release's catalog. A version missing from it would leave the ticket stuck: the engine no longer knows its workflow, and the next reconcile only notes that the version "does not exist in the harness catalog". When one is missing, the upgrade stops, commits nothing and lists each ticket as `<owner>/<repo>#<n> (workflow/<name>@<version>)`. Finish or close those tickets, or move each with `/ai migrate <workflow>@<version>` to a version both releases have, then run it again. It stops too when the open tickets cannot be read. The catalog checked is the binary's own, so when `--version` names another release the step says so: run the binary of the target release. A repository already up to date is not checked, since nothing changes.
 
 **Getting the binary of the target release.** Download, verify and unpack the archive of the target release as [Getting the binary](#getting-the-binary) says, then run, from the archive's top directory:
 
@@ -303,7 +318,7 @@ A rerun with the same target opens no second pull request: it reports the open o
 3. **Apply the [release notes](releases.md)** of every release between the current version and the target, including the unreleased entry if you run a build made after the last tag. Do this in the same pull request as the version change.
 4. **Optionally raise `workflows.enabled`** in `.ai-harness/project.yaml`. New workflow versions arrive with the release; raising the version only changes what new tickets get, and tickets already open stay pinned to theirs. A release may remove a version (its release note says so): before you move to it, finish or `/ai migrate` the open tickets pinned to that version. To add a workflow, such as `bug`, add it to `workflows.enabled` and add its issue template, `.gitea/ISSUE_TEMPLATE/bug.md`; the next reconcile creates its labels and board.
 
-A change to `runners` in `project.yaml` takes effect only when the workflows are rendered again: run `harness upgrade`, which keeps the version when it is already the target.
+A change to `runners` in `project.yaml` takes effect only when the workflows are rendered again: edit `runners`, then run `harness upgrade`, which keeps the version when it is already the target.
 
 `ai-harness` itself runs `harness-runner:main`, not an installed release, so these steps do not apply to it: see [ai-harness itself](#ai-harness-itself).
 

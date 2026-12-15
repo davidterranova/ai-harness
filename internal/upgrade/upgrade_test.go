@@ -148,8 +148,7 @@ func (f fakeSums) SumsSHA256(_ context.Context, version string) (string, error) 
 }
 
 // onboarded is a repository onboarded at the given release, whose project.yaml is customProject.
-// iteration 5: it starts from install-mode workflows. The image-mode starting points (the
-// workflows v0.13.0 renders, for the base and go images) arrive with the migration.
+// It starts from install-mode workflows; the image-mode starting points are in migrate_run_test.go.
 func onboarded(t *testing.T, tag string) *fakeAdmin {
 	t.Helper()
 	return onboardedWithClaude(t, tag, "")
@@ -172,7 +171,17 @@ func onboardedWithClaude(t *testing.T, tag, auth string) *fakeAdmin {
 	return &fakeAdmin{Memory: m, t: t, files: files, branches: map[string]bool{}, commits: map[string]map[string]string{}}
 }
 
-func opts(tag string) Options { return Options{Bot: "ai-bot", ImageTag: tag, Sums: fakeSums{}} }
+// imageModeAgents and installModeAgents are the smallest agents.yaml that says which release a
+// repository runs, in the old (runner image) and the new (install) mode.
+func imageModeAgents(tag string) string {
+	return "jobs:\n  dispatch:\n    runs-on: agent\n    container:\n      image: " + RunnerImage + ":" + tag + "\n"
+}
+
+func installModeAgents(version string) string {
+	return "jobs:\n  dispatch:\n    runs-on: agent\n    env:\n      HARNESS_VERSION: " + version + "\n"
+}
+
+func opts(tag string) Options { return Options{Bot: "ai-bot", Version: tag, Sums: fakeSums{}} }
 
 func statusOf(rep Report, name string) string {
 	for _, s := range rep.Steps {
@@ -445,16 +454,16 @@ func TestRefusals(t *testing.T) {
 		{"not a release", func(*fakeAdmin) {}, "main", "not a release"},
 		{"the checksum cannot be read", func(*fakeAdmin) {}, "v0.17.0", "404"},
 		{"downgrade", func(f *fakeAdmin) {
-			f.files[".gitea/workflows/agents.yaml"] = "      image: " + legacyImage + ":v0.16.0\n"
+			f.files[".gitea/workflows/agents.yaml"] = imageModeAgents("v0.16.0")
 		}, "v0.15.0", "downgrade"},
 		{"downgrade of an install-mode repository", func(f *fakeAdmin) {
-			f.files[".gitea/workflows/agents.yaml"] = "      HARNESS_VERSION: v0.16.0\n"
+			f.files[".gitea/workflows/agents.yaml"] = installModeAgents("v0.16.0")
 		}, "v0.15.0", "downgrade"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			f := onboarded(t, "v0.14.0")
-			f.files[".gitea/workflows/agents.yaml"] = "      image: " + legacyImage + ":v0.13.0-go\n"
+			f.files[".gitea/workflows/agents.yaml"] = imageModeAgents("v0.13.0-go")
 			tt.setup(f)
 			o := opts(tt.tag)
 			o.Sums = fakeSums{missing: map[string]bool{"v0.17.0": true}}

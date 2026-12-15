@@ -161,7 +161,7 @@ The options as they were put:
 - [ ] **AC3** `install.sh` installs a release and refuses a bad one. Verified by tests in `internal/release` with a fake `curl`: the right archive for each OS and architecture, a checksum mismatch, a `HARNESS_SHA256SUMS` mismatch, reuse of an existing install, `GITHUB_PATH` and `GITHUB_ENV` written, and `--claude` installing `cli.version`.
 - [ ] **AC4** The Claude Code CLI version has one source. Verified by a test that reads `harness/claude.yaml` and `image/Dockerfile`, and by `image.yaml` passing the build argument.
 - [ ] **AC5** Onboarding checks only the secrets the repository's settings need, writes `claude` and `runners` into `project.yaml`, and fails on `--toolchain` and `--registry-user` with a pointer to the release notes. Verified by tests in `internal/onboard`, `internal/onboardreq` and `cmd/harness`.
-- [ ] **AC6** `harness upgrade` moves an image-mode repository to install mode and keeps its runners. Verified by a test in `internal/upgrade` on the in-memory forge, starting from the workflows `v0.13.0` renders, for the `base` and `go` images on both platforms, with and without `--dry-run`.
+- [x] **AC6** `harness upgrade` moves an image-mode repository to install mode and keeps its runners. Verified by a test in `internal/upgrade` on the in-memory forge, starting from the workflows `v0.13.0` renders, for the `base` and `go` images on both platforms, with and without `--dry-run`.
 - [ ] **AC7** ai-harness is public, and a release is downloaded with no credential. Verified by the audit record in this plan (iteration 3), and by `curl -fsSLO <public URL>/<version>/install.sh` from a machine with no token.
 - [ ] **AC8** A repository runs the harness with nothing from the homelab but the public release. Verified live after the release: on GitHub, the scratch repository on `ubuntu-latest` (GitHub-hosted) with its own Claude secret, where `/ai ask` is answered and a ticket in In Progress gets a pull request; on Gitea, the scratch repository on its own runner label, with the same checks. The runs are linked here.
 - [ ] **AC9** `homelab/cqrs` and the GitHub scratch repository are moved by `harness upgrade`, and a ticket runs afterwards. Verified by the upgrade pull requests and one run on each, linked here.
@@ -189,8 +189,8 @@ Iterations 1, 2 and 3 are independent. Iteration 4 needs the auth setting (1) an
 | 1 | Claude credential per repository | `feat/own-runtime-1-claude-auth` | done | #207 |
 | 2 | Install script and Claude CLI pin | `feat/own-runtime-2-install` | done | #209 |
 | 3 | Audit, then make ai-harness public | `feat/own-runtime-3-audit` | done | #208 |
-| 4 | Runners in `project.yaml`, install-mode workflows | `feat/own-runtime-4-workflows` | in progress | #211 |
-| 5 | Upgrade moves image-mode repositories | | todo | |
+| 4 | Runners in `project.yaml`, install-mode workflows | `feat/own-runtime-4-workflows` | done | #211 |
+| 5 | Upgrade moves image-mode repositories | `feat/own-runtime-5-upgrade` | done | #210 |
 | 6 | Release, live runs, migrations | | todo | |
 
 ## Branch rules

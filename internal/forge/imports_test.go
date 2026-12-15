@@ -98,6 +98,9 @@ func TestNoPlatformIsNamedInTheDomain(t *testing.T) {
 	allowed := map[string]bool{
 		`internal/gitops/gitops.go: ".gitea/"`:  true,
 		`internal/gitops/gitops.go: ".github/"`: true,
+		// The download of golangci-lint, not the platform: the setup that gives a migrated
+		// repository the golangci-lint its runner image carried.
+		`internal/upgrade/migrate.go: "https://raw.githubusercontent.com/golangci/golangci-lint/"`: true,
 	}
 	skip := func(rel string) bool {
 		return strings.HasPrefix(rel, "internal/forge") || strings.HasPrefix(rel, "internal/skill") || !strings.HasPrefix(rel, "internal/")
