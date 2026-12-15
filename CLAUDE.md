@@ -38,6 +38,10 @@ Wrap with context where the layer adds meaning: `fmt.Errorf("list comments of #%
 - Keep the label set lean. Reuse the exclusive `status/*` labels instead of adding new ones; new labels belong to the `workflow/*` or `ai/*` scopes and need a reason.
 - The engine never pushes an agent's change under `.gitea/` or `.github/`: it reverts it and hands it to a human as a patch in the pull request (`internal/dispatch/handoff.go`). Keep it that way; a branch's workflows run with the repository's secrets before review.
 
+## Releases
+
+A release is cut by running the `cut` workflow (`.gitea/workflows/cut.yaml`, `release/cut.sh`) with the version: it opens the `chore(release): vX.Y.Z` pull request that bumps `Version` and renames the unreleased heading of `docs/releases.md`, as the bot. Merging it is the release: `release.yaml` tags the merge commit (`release/tag.sh`, `AI_BOT_TOKEN`), the tag runs `image.yaml`, and its `release` job, after the runner image is published, checks the tag against `Version`, writes the notes, builds four archives (linux and darwin, amd64 and arm64) and a checksum file (`make dist`, `release/package.sh`), then publishes them as a Gitea release (`publish.sh`, `AI_BOT_TOKEN`) and in the generic package `ai-bot/harness/vX.Y.Z` (`upload.sh`, `PACKAGES_TOKEN`). The logic is in the shell scripts in `release/`, tested by `internal/release` with a fake `curl`; the workflows only call them. Do not push release tags by hand.
+
 ## Docs
 
 User-facing behaviour goes in [docs/usage.md](docs/usage.md), onboarding steps in [docs/onboarding.md](docs/onboarding.md). A change that requires action in onboarded repositories (a workflow file, a variable, a retired workflow version) adds an entry to [docs/releases.md](docs/releases.md), under the unreleased heading. Increments and decisions (D1…) are tracked in [docs/plans/gitea-harness.md](docs/plans/gitea-harness.md).

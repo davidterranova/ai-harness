@@ -331,7 +331,7 @@ A version can be removed from ai-harness once no open ticket there is pinned to 
 
 ## Operator commands
 
-The engine is the `harness` binary (`go run ./cmd/harness …` in this repository; it is also in the runner image). Commands that call the platform read `FORGE_KIND` (`gitea`, the default), `FORGE_URL`, `FORGE_TOKEN` and `FORGE_REPO=<owner>/<name>`; each `FORGE_*` variable falls back to its `GITEA_*` name.
+The engine is the `harness` binary: the one you [download from a release](onboarding.md#getting-the-binary) (`bin/harness …`, run from the archive's top directory), `go run ./cmd/harness …` from a checkout of this repository, or the one in the runner image. The commands below are written `harness <command>`. Commands that call the platform read `FORGE_KIND` (`gitea`, the default), `FORGE_URL`, `FORGE_TOKEN` and `FORGE_REPO=<owner>/<name>`; each `FORGE_*` variable falls back to its `GITEA_*` name.
 
 | Command | What it does |
 |---|---|
