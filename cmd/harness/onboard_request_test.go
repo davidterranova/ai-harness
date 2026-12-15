@@ -72,8 +72,8 @@ func TestOperatorTargetsNameTheMissingCredentials(t *testing.T) {
 }
 
 func TestOperatorTargetsListTheirSecrets(t *testing.T) {
-	o := operatorTargets{getenv: envOf(map[string]string{"ONBOARD_GITEA_TOKEN": "a", "ONBOARD_GITHUB_TOKEN": "b", "ONBOARD_GITHUB_APP_KEY": "c"})}
-	if got := o.Secrets(); !slices.Equal(got, []string{"a", "b", "c"}) {
+	o := operatorTargets{getenv: envOf(map[string]string{"ONBOARD_GITEA_TOKEN": "a", "ONBOARD_GITHUB_TOKEN": "b", "ONBOARD_GITHUB_APP_KEY": "c", "HARNESS_DOWNLOAD_TOKEN": "d"})}
+	if got := o.Secrets(); !slices.Equal(got, []string{"a", "b", "c", "d"}) {
 		t.Fatalf("Secrets = %v", got)
 	}
 }

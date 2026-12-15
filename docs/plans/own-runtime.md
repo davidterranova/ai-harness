@@ -93,7 +93,7 @@ install.sh [--claude] [--prefix DIR] VERSION
 - `env:` gains `HARNESS_VERSION: vX.Y.Z` and, under Q1, `HARNESS_SHA256SUMS`. The agent job passes the one Claude secret its `claude.auth` names.
 - A first step, *Install the harness*, fetches `install.sh` from `${HARNESS_DOWNLOAD_URL}` (default: the public release URL) and runs it, with `--claude` in the agent job. In the agent job, `runners.agent.setup` follows as one step, before *Check out the repository*.
 - `HARNESS_DOWNLOAD_TOKEN` (O9) is set in the `env:` of the install step only, never at job level, so `harness dispatch` and the agents never see it. The step sends it as a header on the `install.sh` fetch when it is not empty.
-- No generated file names `git.cbx95.kitesize.fr`, `harness-runner` or a fixed runner label.
+- No generated file names `harness-runner`, a registry credential or a fixed runner label. The one mention of the host is the default of `HARNESS_DOWNLOAD_URL` in the install step, the same URL as `install.sh`'s default (a test checks they agree).
 
 ### `harness onboard` and `/onboard` requests
 

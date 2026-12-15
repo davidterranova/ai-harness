@@ -77,7 +77,7 @@ func (o operatorTargets) AppID(platform string) string {
 }
 
 func (o operatorTargets) Secrets() []string {
-	return []string{o.getenv(giteaTokenVar), o.getenv(githubTokenVar), o.getenv(githubAppKeyVar)}
+	return []string{o.getenv(giteaTokenVar), o.getenv(githubTokenVar), o.getenv(githubAppKeyVar), o.getenv("HARNESS_DOWNLOAD_TOKEN")}
 }
 
 // runOnboardRequest answers an event of an onboarding request, an issue of ai-harness (the onboard
