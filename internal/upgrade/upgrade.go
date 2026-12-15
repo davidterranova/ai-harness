@@ -31,16 +31,15 @@ const ReleaseNotesURL = "https://git.cbx95.kitesize.fr/homelab/ai-harness/src/br
 // Options are the choices of one upgrade.
 type Options struct {
 	Bot string
-	// ImageTag is the target release, for example v0.14.0. (It names the image of the releases
-	// before install mode; iteration 5 renames it Version, with the --version flag.)
-	ImageTag string
+	// Version is the target release, for example v0.14.0.
+	Version string
 	// Sums reads the checksum of the target release, which the re-rendered workflows pin.
 	Sums onboard.ReleaseSums
 	// LatestWorkflows raises each enabled workflow to its latest version in the catalog.
 	LatestWorkflows bool
 	DryRun          bool
 	// EngineVersion is the release of the engine running the upgrade, whose catalog is checked
-	// against the repository's open tickets; empty skips the note when it differs from ImageTag.
+	// against the repository's open tickets; empty skips the note when it differs from Version.
 	EngineVersion string
 }
 
@@ -67,7 +66,7 @@ func (r *Report) add(name, status, format string, args ...any) {
 // Run upgrades the repository the forge points at.
 func Run(ctx context.Context, f forge.Admin, cat workflow.Catalog, opt Options) (Report, error) {
 	var rep Report
-	if err := onboard.CheckVersion(opt.ImageTag); err != nil {
+	if err := onboard.CheckVersion(opt.Version); err != nil {
 		return rep, err
 	}
 	info, err := f.RepoInfo(ctx)
@@ -77,34 +76,65 @@ func Run(ctx context.Context, f forge.Admin, cat workflow.Catalog, opt Options) 
 	rep.Repo = info
 	base := info.DefaultBranch
 
-	proj, err := readProject(ctx, f, cat, base)
+	raw, err := readProjectFile(ctx, f, base)
 	if err != nil {
 		return rep, err
 	}
-	raised := map[string]int(nil)
-	var raises []Raised
-	if opt.LatestWorkflows {
-		proj, raises = raise(cat, proj)
-		raised = map[string]int{}
-		for _, r := range raises {
-			raised[r.Name] = r.To
-		}
+	proj, err := decodeProject(raw, cat)
+	if err != nil {
+		return rep, err
 	}
 
-	current, err := currentVersion(ctx, f, base)
+	// What the generated workflows say about how the repository runs now: a repository still in
+	// image mode is moved to install mode, with its runners, in the same pull request.
+	detected, err := Detect(ctx, f, base)
 	if err != nil {
 		return rep, err
 	}
-	if err := checkNotDowngrade(current, opt.ImageTag); err != nil {
+	current := detected.Version
+	if err := checkNotDowngrade(current, opt.Version); err != nil {
 		return rep, err
 	}
-	sum, err := onboard.PinSums(ctx, opt.Sums, opt.ImageTag)
+	sum, err := onboard.PinSums(ctx, opt.Sums, opt.Version)
 	if err != nil {
 		return rep, err
 	}
-	// The runners come from the repository's project.yaml (read above), defaults where it has none.
-	// iteration 5: an image-mode repository has none, and the migration writes them from its old workflows.
-	ropt := onboard.Options{Bot: opt.Bot, Version: opt.ImageTag, SumsSHA256: sum}
+
+	edited := raw
+	var raises []Raised
+	if opt.LatestWorkflows {
+		var raised map[string]int
+		proj, raises, raised = raise(cat, proj)
+		if len(raises) > 0 {
+			if edited, err = raiseVersions(edited, proj, raised); err != nil {
+				return rep, err
+			}
+		}
+	}
+	var migration []string
+	if detected.ImageMode {
+		runnersSet := HasRunners(raw, proj)
+		m := PlanMigration(detected, proj.Claude.Auth, runnersSet)
+		if edited, err = withMigration(edited, proj, m, runnersSet); err != nil {
+			return rep, err
+		}
+		migration = m.Notes
+		status := "done"
+		if opt.DryRun {
+			status = "dry-run"
+		}
+		rep.add("install mode", status, "moved from the runner image %s to install mode of %s", current, opt.Version)
+		for _, n := range m.Notes {
+			rep.add("migration", status, "%s", n)
+		}
+	}
+	if edited != raw {
+		// The workflows are rendered from the file as it will be written, so the two agree.
+		if proj, err = decodeProject(edited, cat); err != nil {
+			return rep, err
+		}
+	}
+	ropt := onboard.Options{Bot: opt.Bot, Version: opt.Version, SumsSHA256: sum}
 
 	files, err := onboard.Render(f, cat, proj, ropt, base)
 	if err != nil {
@@ -112,11 +142,7 @@ func Run(ctx context.Context, f forge.Admin, cat workflow.Catalog, opt Options) 
 	}
 	// The repository's project.yaml is its own; the template's one is never written.
 	delete(files, ProjectFile)
-	if len(raises) > 0 {
-		edited, err := raiseVersions(ctx, f, base, proj, raised)
-		if err != nil {
-			return rep, err
-		}
+	if edited != raw {
 		files[ProjectFile] = edited
 	}
 	changed, err := changedFiles(ctx, f, base, files)
@@ -135,7 +161,7 @@ func Run(ctx context.Context, f forge.Admin, cat workflow.Catalog, opt Options) 
 		return rep, err
 	}
 
-	branch := BranchPrefix + opt.ImageTag
+	branch := BranchPrefix + opt.Version
 	if pr, err := f.FindPullRequest(ctx, branch); err == nil {
 		rep.PullURL = pr.URL
 		rep.add("upgrade pull request", "ok", "already open: %s", pr.URL)
@@ -150,7 +176,7 @@ func Run(ctx context.Context, f forge.Admin, cat workflow.Catalog, opt Options) 
 	if err := deleteLeftover(ctx, f, &rep, branch); err != nil {
 		return rep, err
 	}
-	title := "ci: upgrade the ai-harness to " + opt.ImageTag
+	title := "ci: upgrade the ai-harness to " + opt.Version
 	didChange, err := f.CommitFiles(ctx, base, branch, title, toWrite)
 	if err != nil {
 		return rep, fmt.Errorf("commit the upgrade to %s: %w", branch, err)
@@ -160,7 +186,7 @@ func Run(ctx context.Context, f forge.Admin, cat workflow.Catalog, opt Options) 
 		return rep, nil
 	}
 	pr, err := f.CreatePullRequest(ctx, forge.PullRequest{
-		Head: branch, Base: base, Title: title, Body: body(current, ropt, changed, raises),
+		Head: branch, Base: base, Title: title, Body: body(current, ropt, changed, raises, migration),
 	})
 	if err != nil {
 		return rep, fmt.Errorf("open the pull request: %w", err)
@@ -205,14 +231,20 @@ func deleteLeftover(ctx context.Context, f forge.Admin, rep *Report, branch stri
 	return nil
 }
 
-func readProject(ctx context.Context, f forge.Admin, cat workflow.Catalog, base string) (project.Config, error) {
+// readProjectFile returns the text of the repository's project.yaml.
+func readProjectFile(ctx context.Context, f forge.Admin, base string) (string, error) {
 	raw, _, err := f.FileContent(ctx, base, ProjectFile)
 	if errors.Is(err, forge.ErrNotFound) {
-		return project.Config{}, fmt.Errorf("%s is not on %s: this repository is not onboarded, run `harness onboard` first", ProjectFile, base)
+		return "", fmt.Errorf("%s is not on %s: this repository is not onboarded, run `harness onboard` first", ProjectFile, base)
 	}
 	if err != nil {
-		return project.Config{}, fmt.Errorf("read %s: %w", ProjectFile, err)
+		return "", fmt.Errorf("read %s: %w", ProjectFile, err)
 	}
+	return raw, nil
+}
+
+// decodeProject parses and validates the text of a project.yaml.
+func decodeProject(raw string, cat workflow.Catalog) (project.Config, error) {
 	proj, err := project.Decode([]byte(raw))
 	if err != nil {
 		return project.Config{}, fmt.Errorf("%s: %w", ProjectFile, err)
@@ -223,12 +255,13 @@ func readProject(ctx context.Context, f forge.Admin, cat workflow.Catalog, base 
 	return proj, nil
 }
 
-// raise returns the configuration with every enabled workflow at its latest version, and the
-// versions that changed.
-func raise(cat workflow.Catalog, proj project.Config) (project.Config, []Raised) {
+// raise returns the configuration with every enabled workflow at its latest version, the
+// versions that changed, and the new version of each.
+func raise(cat workflow.Catalog, proj project.Config) (project.Config, []Raised, map[string]int) {
 	out := proj
 	out.Enabled = map[string]int{}
 	var raises []Raised
+	raised := map[string]int{}
 	for _, name := range proj.EnabledNames() {
 		from := proj.Enabled[name]
 		to := from
@@ -238,9 +271,10 @@ func raise(cat workflow.Catalog, proj project.Config) (project.Config, []Raised)
 		out.Enabled[name] = to
 		if to != from {
 			raises = append(raises, Raised{Name: name, From: from, To: to})
+			raised[name] = to
 		}
 	}
-	return out, raises
+	return out, raises, raised
 }
 
 func raisedLines(raises []Raised) []string {
@@ -258,11 +292,7 @@ var (
 
 // raiseVersions rewrites the version numbers under workflows.enabled in the repository's
 // project.yaml and nothing else, so its comments, checks, agents and limits stay as they are.
-func raiseVersions(ctx context.Context, f forge.Admin, base string, want project.Config, raised map[string]int) (string, error) {
-	raw, _, err := f.FileContent(ctx, base, ProjectFile)
-	if err != nil {
-		return "", fmt.Errorf("read %s: %w", ProjectFile, err)
-	}
+func raiseVersions(raw string, want project.Config, raised map[string]int) (string, error) {
 	lines := strings.Split(raw, "\n")
 	inEnabled, indent := false, 0
 	for i, line := range lines {
@@ -316,35 +346,6 @@ func changedFiles(ctx context.Context, f forge.Admin, base string, files map[str
 	return changed, nil
 }
 
-// legacyImage is the runner image the workflows of the releases before install mode name. It is
-// only read, to tell which release an image-mode repository runs.
-const legacyImage = "git.cbx95.kitesize.fr/ai-bot/harness-runner"
-
-var (
-	agentsImage   = regexp.MustCompile(`(?m)^\s*image:\s*` + regexp.QuoteMeta(legacyImage) + `:(\S+)`)
-	agentsVersion = regexp.MustCompile(`(?m)^\s*HARNESS_VERSION:\s*(v\S+)`)
-)
-
-// currentVersion returns the release the repository's agents.yaml runs: the version it installs, or,
-// for an image-mode repository, the tag of its runner image ("-go" suffix included). It is empty when
-// the file or the setting is missing.
-func currentVersion(ctx context.Context, f forge.Admin, base string) (string, error) {
-	path := f.CIDir() + "/workflows/agents.yaml"
-	raw, _, err := f.FileContent(ctx, base, path)
-	switch {
-	case err == nil:
-		if m := agentsVersion.FindStringSubmatch(raw); m != nil {
-			return m[1], nil
-		}
-		if m := agentsImage.FindStringSubmatch(raw); m != nil {
-			return m[1], nil
-		}
-	case !errors.Is(err, forge.ErrNotFound):
-		return "", fmt.Errorf("read %s: %w", path, err)
-	}
-	return "", nil
-}
-
 // release parses a tag such as v0.9.0 or v0.9.0-go. Other tags (main, dev-x) are not releases.
 func release(tag string) (v [3]int, ok bool) {
 	tag = strings.TrimSuffix(tag, "-go")
@@ -369,7 +370,7 @@ func checkNotDowngrade(current, target string) error {
 	return nil
 }
 
-func body(current string, opt onboard.Options, files []string, raises []Raised) string {
+func body(current string, opt onboard.Options, files []string, raises []Raised, migration []string) string {
 	from := current
 	if from == "" {
 		from = "unknown"
@@ -379,6 +380,14 @@ func body(current string, opt onboard.Options, files []string, raises []Raised) 
 	fmt.Fprintf(&b, "Upgrades this repository's harness from `%s` to `%s`.\n\n## Files\n\n", from, to)
 	for _, p := range files {
 		fmt.Fprintf(&b, "- `%s`\n", p)
+	}
+	if len(migration) > 0 {
+		b.WriteString("\n## Moved from the runner image to install mode\n\n")
+		b.WriteString("This repository ran its jobs in the `harness-runner` image. They now install the release on the runner, in the container and with the setup that `.ai-harness/project.yaml` names, and the image is no longer used. What moved:\n\n")
+		for _, n := range migration {
+			fmt.Fprintf(&b, "- %s\n", n)
+		}
+		b.WriteString("\nBefore merging, check the `runners` block and `claude.auth` of `.ai-harness/project.yaml`, that the runner has what the checks need, and that the secret of `claude.auth` (CLAUDE_CODE_OAUTH_TOKEN for `oauth_token`) is set. Moving back is a revert of this pull request.\n")
 	}
 	if len(raises) > 0 {
 		b.WriteString("\n## Workflow versions raised\n\n")

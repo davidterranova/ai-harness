@@ -191,7 +191,7 @@ The release is cut from `main` (`cut.yaml`, then `release.yaml` tags the merge c
 
 Run with the `v0.14.0` binary (step B2) and an operator token, never stored:
 
-1. `homelab/cqrs`: `harness upgrade --dry-run homelab/cqrs`, then without `--dry-run`. In its pull request, check that `runs-on: agent` is kept, the agent container is `golang:1.27-trixie`, golangci-lint is installed by `setup`, and `claude.auth` is `oauth_token`. **David** merges. Then run `/ai ask` and one small ticket through In Progress to a pull request. Both run links go in AC9.
+1. `homelab/cqrs`: `harness upgrade --dry-run homelab/cqrs`, then without `--dry-run`. In its pull request, check that `runs-on: agent` is kept, the agent container is `golang:1.27-trixie`, golangci-lint is installed by `setup`, and `claude.auth` is `oauth_token`. The setup downloads golangci-lint's install script from `raw.githubusercontent.com`: before merging, check that the `agent` runners (ThinkCentre, MacBook) reach it, for example with `curl -fsSI https://raw.githubusercontent.com/golangci/golangci-lint/v2.15.0/install.sh` from a job on each. **David** merges. Then run `/ai ask` and one small ticket through In Progress to a pull request. Both run links go in AC9.
 2. `davidterranova/ai-harness-scratch` (GitHub): `FORGE_KIND=github FORGE_URL=https://github.com harness upgrade --bot 'ai-harness-cbx95[bot]' davidterranova/ai-harness-scratch`, with a GitHub operator token in `FORGE_TOKEN`. It keeps `harness-agent` and `harness-sync`, the MacBook runners. Merge, then the same two runs. Its `HARNESS_REGISTRY_TOKEN` secret can then be deleted.
 
 ### E. Running with nothing from the homelab but the release (AC8, AC1 live)
@@ -217,11 +217,11 @@ Tick AC1 and AC7 to AC10 with their links, record any waiver, set this row to do
 - [x] **AC3** `install.sh` installs a release and refuses a bad one. Verified by tests in `internal/release` with a fake `curl`: the right archive for each OS and architecture, a checksum mismatch, a `HARNESS_SHA256SUMS` mismatch, reuse of an existing install, `GITHUB_PATH` and `GITHUB_ENV` written, and `--claude` installing `cli.version`. Done in iteration 2 (#209): `internal/release/install_test.go`; the download token in iteration 4 (#211).
 - [x] **AC4** The Claude Code CLI version has one source. Verified by a test that reads `harness/claude.yaml` and `image/Dockerfile`, and by `image.yaml` passing the build argument. Done in iteration 2 (#209): `internal/release/claudepin_test.go`.
 - [x] **AC5** Onboarding checks only the secrets the repository's settings need, writes `claude` and `runners` into `project.yaml`, and fails on `--toolchain` and `--registry-user` with a pointer to the release notes. Verified by tests in `internal/onboard`, `internal/onboardreq` and `cmd/harness`. Done in iteration 4 (#211): `internal/onboard`, `internal/onboardreq`, `cmd/harness/removed_test.go`.
-- [ ] **AC6** `harness upgrade` moves an image-mode repository to install mode and keeps its runners. Verified by a test in `internal/upgrade` on the in-memory forge, starting from the workflows `v0.13.0` renders, for the `base` and `go` images on both platforms, with and without `--dry-run`.
+- [x] **AC6** `harness upgrade` moves an image-mode repository to install mode and keeps its runners. Verified by a test in `internal/upgrade` on the in-memory forge, starting from the workflows `v0.13.0` renders, for the `base` and `go` images on both platforms, with and without `--dry-run`.
 - [ ] **AC7** ai-harness is public, and a release is downloaded with no credential. Verified by the audit record in this plan (iteration 3), and by `curl -fsSLO <public URL>/<version>/install.sh` from a machine with no token.
 - [ ] **AC8** A repository runs the harness with nothing from the homelab but the public release. Verified live after the release: on GitHub, the scratch repository on `ubuntu-latest` (GitHub-hosted) with its own Claude secret, where `/ai ask` is answered and a ticket in In Progress gets a pull request; on Gitea, the scratch repository on its own runner label, with the same checks. The runs are linked here.
 - [ ] **AC9** `homelab/cqrs` and the GitHub scratch repository are moved by `harness upgrade`, and a ticket runs afterwards. Verified by the upgrade pull requests and one run on each, linked here.
-- [ ] **AC10** The docs describe the new model. [onboarding.md](../onboarding.md) covers runners, the install step, the Claude modes and the runner requirements, with O8's warning. [usage.md](../usage.md) covers `claude.auth` and `runners`. [releases.md](../releases.md) has an Unreleased entry saying what an upgrade changes in an onboarded repository. [gitea-harness.md](gitea-harness.md) amends D3, and [forges.md](forges.md) amends G15 and G17.
+- [x] **AC10** The docs describe the new model. [onboarding.md](../onboarding.md) covers runners, the install step, the Claude modes and the runner requirements, with O8's warning. [usage.md](../usage.md) covers `claude.auth` and `runners`. [releases.md](../releases.md) has an Unreleased entry saying what an upgrade changes in an onboarded repository. [gitea-harness.md](gitea-harness.md) amends D3, and [forges.md](forges.md) amends G15 and G17. Done: `docs/onboarding.md` (runners, the install step and its requirements, both Claude modes, the download token, the isolation warning under "Isolation"), `docs/usage.md` ("Claude credential", "Runners"), the Unreleased entries of `docs/releases.md` (iterations 1, 2, 4 and 5), and the amendments of D3, G15 and G17 (iteration 6).
 - [ ] **AC11** `make check` passes on every iteration branch and on the feature branch before it merges.
 
 ## Iterations
@@ -246,8 +246,8 @@ Iterations 1, 2 and 3 are independent. Iteration 4 needs the auth setting (1) an
 | 2 | Install script and Claude CLI pin | `feat/own-runtime-2-install` | done | #209 |
 | 3 | Audit, then make ai-harness public | `feat/own-runtime-3-audit` | done | #208 |
 | 4 | Runners in `project.yaml`, install-mode workflows | `feat/own-runtime-4-workflows` | done | #211 |
-| 5 | Upgrade moves image-mode repositories | | todo | |
-| 6 | Release, live runs, migrations | `feat/own-runtime-6-release` | in progress | |
+| 5 | Upgrade moves image-mode repositories | `feat/own-runtime-5-upgrade` | done | #210 |
+| 6 | Release, live runs, migrations | `feat/own-runtime-6-release` | in progress | #212 |
 
 ## Branch rules
 
