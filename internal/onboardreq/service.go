@@ -55,8 +55,10 @@ type Service struct {
 	Bot string
 	// AllowedUsers are HARNESS_ALLOWED_USERS of ai-harness; its owner is allowed too.
 	AllowedUsers []string
-	// ImageTag is the harness version a request pins when it names none.
-	ImageTag string
+	// Version is the harness release a request installs when it names none.
+	Version string
+	// Sums reads the checksum of the release, which onboarding pins into the workflows.
+	Sums onboard.ReleaseSums
 	// RunURL links the log of the run.
 	RunURL string
 	Log    *slog.Logger
@@ -93,7 +95,7 @@ func (s *Service) Handle(ctx context.Context, ev Event) error {
 	}
 	var problems []string
 	var isRequest bool
-	c.req, problems, isRequest = Parse(issue.Body, s.Catalog, s.ImageTag)
+	c.req, problems, isRequest = Parse(issue.Body, s.Catalog, s.Version)
 	outcome, err := s.dispatch(ctx, c, issue, problems, isRequest)
 	// The request text is a user's: it is logged through the same filter as the replies.
 	log := s.Log.With("issue", ev.Issue, "repo", s.redact(c.req.Repo), "platform", s.redact(c.req.Platform),
@@ -166,7 +168,7 @@ func (s *Service) allowed(user string) bool {
 // execute runs the onboarding of the target: a dry run, then, on apply, the onboarding itself. The
 // reply holds every report.
 func (s *Service) execute(ctx context.Context, c *call) (string, error) {
-	var parts []string
+	parts := noteParts(c.req.Notes)
 	failed := func(err error) (string, error) {
 		err = fmt.Errorf("onboard %s: %w", c.req.Repo, err)
 		parts = append(parts, "### Failed\n\n"+s.redact(err.Error()))
@@ -208,6 +210,13 @@ func (s *Service) execute(ctx context.Context, c *call) (string, error) {
 	return "applied", s.reply(ctx, c, parts...)
 }
 
+func noteParts(notes []string) []string {
+	if len(notes) == 0 {
+		return nil
+	}
+	return []string{"Note: " + strings.Join(notes, " ")}
+}
+
 // options reads the target and turns the request into the options of `harness onboard`, with the
 // same defaults.
 func (s *Service) options(ctx context.Context, adm forge.Admin, req Request) (onboard.Options, string, error) {
@@ -215,22 +224,13 @@ func (s *Service) options(ctx context.Context, adm forge.Admin, req Request) (on
 	if err != nil {
 		return onboard.Options{}, "", fmt.Errorf("log in to %s: %w", req.Platform, err)
 	}
-	info, err := adm.RepoInfo(ctx)
-	if err != nil {
-		return onboard.Options{}, "", fmt.Errorf("read %s: %w", req.Repo, err)
-	}
 	bot, err := s.BotFor(ctx, adm)
 	if err != nil {
 		return onboard.Options{}, "", err
 	}
-	toolchain, err := onboard.ResolveToolchain(ctx, adm, info.DefaultBranch, req.Toolchain)
-	if err != nil {
-		return onboard.Options{}, "", err
-	}
 	opt := onboard.Options{
-		Bot: bot, RegistryUser: onboard.DefaultRegistryUser,
-		Workflows: req.Workflows, ImageTag: req.ImageTag, Toolchain: toolchain,
-		Checks:      onboard.DefaultChecks(req.Checks, toolchain),
+		Bot: bot, Workflows: req.Workflows, Version: req.Version, Sums: s.Sums,
+		Checks: req.Checks, ClaudeAuth: req.ClaudeAuth, Runners: req.Runners,
 		Maintainers: req.Maintainers, AllowedUsers: req.AllowedUsers,
 		AppID: s.Targets.AppID(req.Platform),
 	}

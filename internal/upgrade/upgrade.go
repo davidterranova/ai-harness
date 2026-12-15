@@ -31,10 +31,11 @@ const ReleaseNotesURL = "https://git.cbx95.kitesize.fr/homelab/ai-harness/src/br
 // Options are the choices of one upgrade.
 type Options struct {
 	Bot string
-	// ImageTag is the target release, for example v0.10.0.
+	// ImageTag is the target release, for example v0.14.0. (It names the image of the releases
+	// before install mode; iteration 5 renames it Version, with the --version flag.)
 	ImageTag string
-	// Toolchain forces the image variant, "go" or "base"; empty keeps the one the repository uses.
-	Toolchain string
+	// Sums reads the checksum of the target release, which the re-rendered workflows pin.
+	Sums onboard.ReleaseSums
 	// LatestWorkflows raises each enabled workflow to its latest version in the catalog.
 	LatestWorkflows bool
 	DryRun          bool
@@ -66,11 +67,8 @@ func (r *Report) add(name, status, format string, args ...any) {
 // Run upgrades the repository the forge points at.
 func Run(ctx context.Context, f forge.Admin, cat workflow.Catalog, opt Options) (Report, error) {
 	var rep Report
-	if err := onboard.CheckImageTag(opt.ImageTag); err != nil {
+	if err := onboard.CheckVersion(opt.ImageTag); err != nil {
 		return rep, err
-	}
-	if opt.Toolchain != "" && opt.Toolchain != "go" && opt.Toolchain != "base" {
-		return rep, fmt.Errorf("toolchain %q: use go or base", opt.Toolchain)
 	}
 	info, err := f.RepoInfo(ctx)
 	if err != nil {
@@ -93,17 +91,20 @@ func Run(ctx context.Context, f forge.Admin, cat workflow.Catalog, opt Options) 
 		}
 	}
 
-	current, toolchain, err := currentImage(ctx, f, base)
+	current, err := currentVersion(ctx, f, base)
 	if err != nil {
 		return rep, err
-	}
-	if opt.Toolchain != "" {
-		toolchain = opt.Toolchain
 	}
 	if err := checkNotDowngrade(current, opt.ImageTag); err != nil {
 		return rep, err
 	}
-	ropt := onboard.Options{Bot: opt.Bot, ImageTag: opt.ImageTag, Toolchain: toolchain}
+	sum, err := onboard.PinSums(ctx, opt.Sums, opt.ImageTag)
+	if err != nil {
+		return rep, err
+	}
+	// The runners come from the repository's project.yaml (read above), defaults where it has none.
+	// iteration 5: an image-mode repository has none, and the migration writes them from its old workflows.
+	ropt := onboard.Options{Bot: opt.Bot, Version: opt.ImageTag, SumsSHA256: sum}
 
 	files, err := onboard.Render(f, cat, proj, ropt, base)
 	if err != nil {
@@ -123,7 +124,7 @@ func Run(ctx context.Context, f forge.Admin, cat workflow.Catalog, opt Options) 
 		return rep, err
 	}
 	if len(changed) == 0 {
-		rep.add("upgrade", "ok", "already up to date: %s matches the %s templates", base, ropt.ImageTag)
+		rep.add("upgrade", "ok", "already up to date: %s matches the %s templates", base, ropt.Version)
 		return rep, nil
 	}
 	toWrite := map[string]string{}
@@ -155,7 +156,7 @@ func Run(ctx context.Context, f forge.Admin, cat workflow.Catalog, opt Options) 
 		return rep, fmt.Errorf("commit the upgrade to %s: %w", branch, err)
 	}
 	if !didChange {
-		rep.add("upgrade", "ok", "already up to date: %s matches the %s templates", base, ropt.ImageTag)
+		rep.add("upgrade", "ok", "already up to date: %s matches the %s templates", base, ropt.Version)
 		return rep, nil
 	}
 	pr, err := f.CreatePullRequest(ctx, forge.PullRequest{
@@ -315,33 +316,33 @@ func changedFiles(ctx context.Context, f forge.Admin, base string, files map[str
 	return changed, nil
 }
 
-var agentsImage = regexp.MustCompile(`(?m)^\s*image:\s*` + regexp.QuoteMeta(onboard.Image) + `:(\S+)`)
+// legacyImage is the runner image the workflows of the releases before install mode name. It is
+// only read, to tell which release an image-mode repository runs.
+const legacyImage = "git.cbx95.kitesize.fr/ai-bot/harness-runner"
 
-// currentImage returns the image tag the repository's agents.yaml pins and its toolchain. When the
-// file or its tag is missing, the tag is empty and the toolchain follows go.mod, as
-// `harness onboard --toolchain auto` does.
-func currentImage(ctx context.Context, f forge.Admin, base string) (tag, toolchain string, err error) {
+var (
+	agentsImage   = regexp.MustCompile(`(?m)^\s*image:\s*` + regexp.QuoteMeta(legacyImage) + `:(\S+)`)
+	agentsVersion = regexp.MustCompile(`(?m)^\s*HARNESS_VERSION:\s*(v\S+)`)
+)
+
+// currentVersion returns the release the repository's agents.yaml runs: the version it installs, or,
+// for an image-mode repository, the tag of its runner image ("-go" suffix included). It is empty when
+// the file or the setting is missing.
+func currentVersion(ctx context.Context, f forge.Admin, base string) (string, error) {
 	path := f.CIDir() + "/workflows/agents.yaml"
 	raw, _, err := f.FileContent(ctx, base, path)
 	switch {
 	case err == nil:
+		if m := agentsVersion.FindStringSubmatch(raw); m != nil {
+			return m[1], nil
+		}
 		if m := agentsImage.FindStringSubmatch(raw); m != nil {
-			if strings.HasSuffix(m[1], "-go") {
-				return m[1], "go", nil
-			}
-			return m[1], "base", nil
+			return m[1], nil
 		}
 	case !errors.Is(err, forge.ErrNotFound):
-		return "", "", fmt.Errorf("read %s: %w", path, err)
+		return "", fmt.Errorf("read %s: %w", path, err)
 	}
-	_, _, err = f.FileContent(ctx, base, "go.mod")
-	switch {
-	case err == nil:
-		return "", "go", nil
-	case errors.Is(err, forge.ErrNotFound):
-		return "", "base", nil
-	}
-	return "", "", fmt.Errorf("read go.mod: %w", err)
+	return "", nil
 }
 
 // release parses a tag such as v0.9.0 or v0.9.0-go. Other tags (main, dev-x) are not releases.
@@ -373,7 +374,7 @@ func body(current string, opt onboard.Options, files []string, raises []Raised) 
 	if from == "" {
 		from = "unknown"
 	}
-	to := onboard.ImageTag(opt)
+	to := opt.Version
 	var b strings.Builder
 	fmt.Fprintf(&b, "Upgrades this repository's harness from `%s` to `%s`.\n\n## Files\n\n", from, to)
 	for _, p := range files {
@@ -386,7 +387,7 @@ func body(current string, opt onboard.Options, files []string, raises []Raised) 
 		}
 	}
 	b.WriteString("\n## Release notes\n\nApply every entry between the two releases before merging: ")
-	b.WriteString(releaseLinks(current, opt.ImageTag))
+	b.WriteString(releaseLinks(current, opt.Version))
 	b.WriteString("\n\n## Hand edits\n\n**Hand edits in the generated files are overwritten.** If you changed a workflow file or an issue template by hand, restore that change in this pull request before merging.\n\n")
 	b.WriteString("Generated by `harness upgrade`.")
 	return b.String()

@@ -125,7 +125,9 @@ func (c Config) EnabledNames() []string {
 // Validate checks the configuration against the catalog.
 func (c Config) Validate(cat workflow.Catalog) error {
 	var errs []error
-	errs = append(errs, c.validateRunners()...)
+	if err := c.Runners.Validate(); err != nil {
+		errs = append(errs, err)
+	}
 	if c.Claude.Auth != "" {
 		if err := agent.CheckAuthMode(c.Claude.Auth); err != nil {
 			errs = append(errs, fmt.Errorf("claude.auth: %w", err))
@@ -146,12 +148,14 @@ func (c Config) Validate(cat workflow.Catalog) error {
 	return errors.Join(errs...)
 }
 
-func (c Config) validateRunners() []error {
+// Validate checks both jobs' runners: no empty label, a container that is one image reference, no
+// empty setup command, and no setup for the board-sync job.
+func (r Runners) Validate() error {
 	var errs []error
 	for _, job := range []struct {
 		key    string
 		runner Runner
-	}{{"runners.agent", c.Runners.Agent}, {"runners.sync", c.Runners.Sync}} {
+	}{{"runners.agent", r.Agent}, {"runners.sync", r.Sync}} {
 		for _, l := range job.runner.RunsOn {
 			if strings.TrimSpace(l) == "" {
 				errs = append(errs, fmt.Errorf("%s.runs_on: a label is empty", job.key))
@@ -166,10 +170,10 @@ func (c Config) validateRunners() []error {
 			}
 		}
 	}
-	if len(c.Runners.Sync.Setup) > 0 {
+	if len(r.Sync.Setup) > 0 {
 		errs = append(errs, errors.New("runners.sync.setup: setup runs in the agent job only; the board-sync job has none (use runners.agent.setup)"))
 	}
-	return errs
+	return errors.Join(errs...)
 }
 
 type runnerFile struct {

@@ -6,12 +6,14 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/onboard"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/project"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
 )
 
@@ -33,23 +35,35 @@ func runOnboard(ctx context.Context, args []string, stdout, stderr io.Writer, ge
 	fs.SetOutput(stderr)
 	harnessDir := fs.String("harness", defaultHarnessDir(getenv), "harness directory (for the workflow catalog)")
 	workflows := fs.String("workflows", "feature", "workflows to enable, comma-separated; the first is the default")
-	imageTag := fs.String("image-tag", Version, "harness version the repository pins")
-	toolchain := fs.String("toolchain", "auto", "runner image variant: go, base, or auto (go when the repository has go.mod)")
+	version := fs.String("version", Version, "harness release the repository installs, vX.Y.Z of "+onboard.InstallSince+" or later")
+	imageTag := fs.String("image-tag", "", "deprecated: use --version")
+	runsOnAgent := fs.String("runs-on-agent", "", "runner labels of the agent job, comma-separated (default "+project.DefaultRunsOn+")")
+	runsOnSync := fs.String("runs-on-sync", "", "runner labels of the board-sync job, comma-separated (default "+project.DefaultRunsOn+")")
+	agentContainer := fs.String("agent-container", "", "image the agent job runs in, with the repository's toolchain (default: none, the job runs on the runner)")
 	claudeAuth := fs.String("claude-auth", agent.AuthOAuthToken, "Claude credential the agents run with: oauth_token (CLAUDE_CODE_OAUTH_TOKEN, from `claude setup-token`) or api_key (ANTHROPIC_API_KEY)")
 	bot := fs.String("bot", "", "the harness bot account (default: ai-bot on Gitea, the GitHub App's <slug>[bot] on GitHub)")
 	appID := fs.String("app-id", "", "GitHub: the GitHub App's App ID (default: FORGE_APP_ID)")
 	appKeyFile := fs.String("app-key-file", "", "GitHub: the GitHub App's private key file, to check its installation (default: FORGE_APP_KEY)")
-	registryUser := fs.String("registry-user", onboard.DefaultRegistryUser, "GitHub: the Gitea account whose read-only token pulls the runner image")
 	maintainers := fs.String("maintainers", "", "users who may push to and merge into the default branch (default: the owner, or you for an organisation)")
 	allowed := fs.String("allowed-users", "", "users who may command agents (default: the maintainers)")
-	removedFlag := removedFlags(fs, noRegistryOnboard, "registry")
+	removedRegistry := removedFlags(fs, noRegistryOnboard, "registry")
+	removedToolchain := removedFlags(fs, noToolchain, "toolchain")
+	removedRegistryUser := removedFlags(fs, noRegistryUser, "registry-user")
 	dryRun := fs.Bool("dry-run", false, "report what would change without changing anything")
 	var checks listFlag
 	fs.Var(&checks, "check", "a check that must pass before an agent's change is pushed (repeatable; default for Go: gofmt, go vet, go test)")
+	var setup listFlag
+	fs.Var(&setup, "setup", "a command the agent job runs before the agents, such as installing a tool (repeatable)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	if err := removedFlag(); err != nil {
+	for _, removed := range []func() error{removedRegistry, removedToolchain, removedRegistryUser} {
+		if err := removed(); err != nil {
+			return err
+		}
+	}
+	releaseVersion, err := versionFlag(fs, *version, *imageTag, stderr)
+	if err != nil {
 		return err
 	}
 	if fs.NArg() != 1 || !strings.Contains(fs.Arg(0), "/") {
@@ -91,18 +105,15 @@ func runOnboard(ctx context.Context, args []string, stdout, stderr io.Writer, ge
 	if err != nil {
 		return err
 	}
-	info, err := client.RepoInfo(ctx)
-	if err != nil {
-		return fmt.Errorf("read %s: %w", repo, err)
-	}
-	if *toolchain, err = onboard.ResolveToolchain(ctx, client, info.DefaultBranch, *toolchain); err != nil {
-		return err
-	}
-	checks = onboard.DefaultChecks(checks, *toolchain)
 
 	opt := onboard.Options{
-		Bot: *bot, AppID: cfg.AppID, RegistryUser: *registryUser,
-		Workflows: splitList(*workflows), ImageTag: *imageTag, Toolchain: *toolchain, Checks: checks, ClaudeAuth: *claudeAuth,
+		Bot: *bot, AppID: cfg.AppID,
+		Workflows: splitList(*workflows), Version: releaseVersion, Checks: checks, ClaudeAuth: *claudeAuth,
+		Sums: newReleaseSums(getenv, cfg, slog.New(slog.NewTextHandler(stderr, nil))),
+		Runners: project.Runners{
+			Agent: project.Runner{RunsOn: splitList(*runsOnAgent), Container: *agentContainer, Setup: setup},
+			Sync:  project.Runner{RunsOn: splitList(*runsOnSync)},
+		},
 		Maintainers: splitList(*maintainers), AllowedUsers: splitList(*allowed), DryRun: *dryRun,
 	}
 	rep, err := onboard.Run(ctx, client, cat, opt, operator)
@@ -114,6 +125,20 @@ func runOnboard(ctx context.Context, args []string, stdout, stderr io.Writer, ge
 		return errors.New("onboarding is not complete: see the steps marked todo")
 	}
 	return nil
+}
+
+// versionFlag is the release to install: --version, or the deprecated --image-tag that said the same.
+func versionFlag(fs *flag.FlagSet, version, imageTag string, stderr io.Writer) (string, error) {
+	if imageTag == "" {
+		return version, nil
+	}
+	versionGiven := false
+	fs.Visit(func(f *flag.Flag) { versionGiven = versionGiven || f.Name == "version" })
+	if versionGiven && version != imageTag {
+		return "", fmt.Errorf("--image-tag %s and --version %s differ: --image-tag is deprecated, give --version only", imageTag, version)
+	}
+	_, _ = fmt.Fprintln(stderr, "harness: --image-tag is deprecated and will be removed: use --version")
+	return imageTag, nil
 }
 
 func printReport(w io.Writer, rep onboard.Report) {
