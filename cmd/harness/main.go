@@ -277,8 +277,9 @@ func runDispatch(ctx context.Context, opt options, issue int64, jobTimeout time.
 		return err
 	}
 	// The agent never gets the platform token: the engine does every write (D5).
-	var runner agent.Runner = &agent.ClaudeCLI{Env: envWithout(os.Environ(), forge.TokenVars...), Transcript: os.Stderr}
-	if err := agent.CheckToken(agents.Claude.TokenEnv, getenv(agents.Claude.TokenEnv)); err != nil {
+	auth := agents.Claude.ResolveAuth("")
+	var runner agent.Runner = &agent.ClaudeCLI{Env: envWithout(os.Environ(), forge.TokenVars...), Auth: auth, Transcript: os.Stderr}
+	if err := agent.CheckToken(auth, getenv(agent.SecretFor(auth))); err != nil {
 		// Answer every pending command with the reason, so it shows on the issue, not only in the log.
 		log.Error("claude token rejected before any run", "error", err)
 		runner = agent.FailingRunner{Err: err}
