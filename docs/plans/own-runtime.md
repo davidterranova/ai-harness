@@ -1,0 +1,153 @@
+# Plan: repositories bring their own runners and Claude (Inc 11)
+
+Part of [gitea-harness.md](gitea-harness.md), where Inc 11 links here. Asked for on 2026-12-15.
+
+## Why
+
+After Inc 10, ai-harness keeps no record of the repositories that use it. Running the harness still depends on ai-harness and its operator in three ways:
+
+| Coupling | Where it is today | Effect on an adopter |
+|---|---|---|
+| **Runners** | `runs-on` is fixed per platform in `internal/onboard/onboard.go` (`runners`): `agent` and `ubuntu-latest` on Gitea, and `harness-agent` and `harness-sync` on GitHub, which run on the operator's MacBook (G17). | A repository runs on our machines, or its owner has to edit generated workflows that `harness upgrade` overwrites. |
+| **The runner image** | Jobs run in `git.cbx95.kitesize.fr/ai-bot/harness-runner:<tag>[-go]`, from a private registry. Pulling it takes `AI_BOT_TOKEN` on Gitea and `HARNESS_REGISTRY_TOKEN` (a token of `ai-bot`) on GitHub (G15). The image also carries the toolchain (`base` or `go`). | An adopter needs a credential from our Gitea, and any language other than Go needs a new image variant built here. |
+| **Claude** | `CLAUDE_CODE_OAUTH_TOKEN` is written into the templates and the secrets check. The auth mode is in the catalog (`harness/claude.yaml`), so it is the same for every repository. Onboarding expects the `homelab` organisation's subscription token. | A repository cannot use an API key, and it uses our subscription unless its owner works out how to swap the secret. |
+
+The goal: an onboarded repository uses ai-harness only as the **provider of harness capabilities** (the engine, the workflow catalog, the agents and prompts, and the pinned Claude Code CLI). It runs them on **its own runners**, with **its own Claude credential**, and its jobs and its developers pull new capabilities from a **public release** of ai-harness.
+
+## Decisions (taken with David on 2026-12-15)
+
+| # | Decision | Why |
+|---|---|---|
+| O1 | **The harness is installed on the repository's runner, not run from our image.** Each job starts with an install step: it downloads the pinned release's archive for the runner's OS and architecture (binary and catalog), checks it against the release's checksum file, and, in agent jobs, installs the Claude Code CLI version that release pins. There is no image or registry credential in the generated workflows. | Any runner that can reach the release can run the harness, and the toolchain is the repository's (its runner, its container, its setup steps), so a new language needs nothing from ai-harness. Rejected: keeping the image and making the registry configurable, because the toolchain would stay tied to image variants built here. |
+| O2 | **A repository chooses its runners in `.ai-harness/project.yaml`** (`runners.agent`, `runners.sync`: labels, an optional container image, optional setup commands). The generated workflows are rendered from it, so `harness upgrade` keeps them. The default is `ubuntu-latest` for both jobs and no container. | Today the labels live only in generated files, which an upgrade overwrites. `project.yaml` is already the repository's own file and is read by every command. |
+| O3 | **A repository chooses its Claude credential in `.ai-harness/project.yaml`** (`claude.auth`): `oauth_token`, a subscription token from `claude setup-token` in the secret `CLAUDE_CODE_OAUTH_TOKEN`, or `api_key`, an Anthropic API key in `ANTHROPIC_API_KEY`. `auth.mode` in `harness/claude.yaml` stays as the default (`oauth_token`). The engine passes only the chosen credential to `claude` and strips the other, because the CLI prefers `ANTHROPIC_API_KEY` when both are set. Bedrock, Vertex and gateways are out of scope. | Billing follows the repository's owner. These two modes need no change to the model aliases, the cost estimate or the CLI flags. |
+| O4 | **The Claude Code CLI version is pinned once, in `harness/claude.yaml` (`cli.version`).** The install step reads it from the release. `image/Dockerfile` takes it as a build argument from that file, and a test checks that the two agree. | The CLI version is part of agent behaviour, like the prompts, so it ships with the catalog. Today it is only an `ARG` in the Dockerfile, which adopters no longer use. |
+| O5 | **ai-harness becomes a public repository**, so its Gitea release pages serve the archives, the checksum file and `install.sh` without a token. Before the switch, the full history is audited for secrets and for operator details that should not be public. Changing the visibility is done by David by hand. | Runners and laptops fetch releases with no credential from us. It is also the simplest way to let others read the catalog and prompts they run. |
+| O6 | **Image-mode repositories are moved by `harness upgrade`.** When `project.yaml` has no `runners`, the upgrade writes them from the old workflows: their `runs-on` labels, and for the `go` image, a public Go image as the agent container plus a setup step that installs `golangci-lint` at the version the image had. It sets `claude.auth: oauth_token`. The pull request says what it moved. | `homelab/cqrs` and the scratch repositories keep running on the same machines, and no one rewrites workflow files by hand. |
+| O7 | **ai-harness itself is unchanged.** It keeps running in `harness-runner:main`, built by `image.yaml`, which stays in use for its own jobs (agents, onboarding requests, digest). Onboarded repositories no longer use the image. | ai-harness builds the harness and must run what it ships at every merge (D12). Moving it to install mode can come later, on its own. |
+| O8 | **Agents run with whatever isolation the repository's runner gives.** The engine still strips the forge credentials from the agent's environment (`forge.TokenVars`). The docs recommend ephemeral runners or a container for the agent job, and say that an agent's shell commands run with the runner's access. | Our image used to put every job in a container. A bare self-hosted runner is the adopter's choice, but it must be an informed one. |
+
+D3 ("engine in a container image, pinned by tag") and G15 and G17 (GitHub jobs on our runners, pulling our image) are amended in iteration 6: for onboarded repositories, the pinned release is the version the install step installs, and the runners are the repository's.
+
+## Open questions
+
+Each one is settled before the iteration that needs it. The default applies unless David decides otherwise.
+
+- **Q1 (iteration 4). Integrity of the download.** The archive is checked against the checksum file, but both come from the same host. Default: when rendering the workflows, `harness onboard` and `harness upgrade` fetch the release's checksum file and write its SHA-256 into the workflows (`HARNESS_SHA256SUMS`). The install step refuses a checksum file that does not match. A host that serves a changed release is then caught, and the digest changes only with the version. Rendering fails when the release cannot be fetched.
+- **Q2 (iteration 4). Cost of installing on every board-sync job.** Board sync runs on every issue event and every 15 minutes, and each run now downloads about 10 MB. Default: no cache at first. The install step reuses `$RUNNER_TOOL_CACHE/ai-harness/<version>` when it is there, which helps self-hosted runners, and we measure before adding `actions/cache`.
+- **Q3 (iteration 4). Mirrors.** Default: the install step reads an optional Actions variable `HARNESS_DOWNLOAD_URL`, the base URL of a mirror that keeps the release layout (`<base>/<version>/<file>`). The checksum pin of Q1 still applies.
+- **Q4 (iteration 3). What the audit may find.** If the history holds a secret, the secret is revoked first. Rewriting history is a separate decision for David. Operator details in the docs (hostnames, `kubectl` runbooks, the MacBook runners) are either moved to a private runbook or kept, as David chooses, item by item.
+
+## Contract
+
+### `.ai-harness/project.yaml`
+
+Two new optional sections. When they are missing, the defaults below apply.
+
+```yaml
+claude:
+  auth: oauth_token            # or api_key. The secret: CLAUDE_CODE_OAUTH_TOKEN or ANTHROPIC_API_KEY.
+
+runners:
+  agent:                       # the job that runs agents (agents.yaml)
+    runs_on: [self-hosted, linux, x64]   # a label or a list of labels. Default: ubuntu-latest.
+    container: golang:1.27-trixie        # optional: the image the job runs in, with the toolchain
+    setup:                               # optional: commands run before the agents, in order
+      - go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0
+  sync:                        # the board-sync job (harness.yaml)
+    runs_on: ubuntu-latest
+    container: ""              # optional
+```
+
+- `project.Config` gains `Claude.Auth` and `Runners`. `Validate` rejects an unknown auth mode, an empty label, and `setup` under `sync`.
+- `claude.auth` replaces the catalog's mode for this repository's runs. The secret name follows from the mode. `auth.secret` in `harness/claude.yaml` is removed.
+- A change to `runners` takes effect only when the workflows are re-rendered (`harness upgrade`). Reconcile reports a drift between `runners` and the workflow files as a note, never as a failure.
+- **What the runner needs:** Linux or macOS on amd64 or arm64, with `sh`, `curl`, `tar`, `git`, and `sha256sum` or `shasum`. When `container` is set, the image needs the same. The agent job also needs the repository's toolchain, from `container`, from `setup`, or from the runner itself.
+
+### The engine
+
+- `agent.Claude` resolves the auth mode from the project config, then the catalog. `CheckToken` checks the prefix for the mode: `sk-ant-oat01-` for `oauth_token`, `sk-ant-api03-` for `api_key`. It never prints the value.
+- The child environment of `claude` holds only the chosen credential. `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN`, whichever is not chosen, is stripped, like `forge.TokenVars`.
+- The run footer keeps its `~$` estimate in both modes. With `api_key` it is close to what the run is billed, and with `oauth_token` it is what the run would have cost at API prices. Budgets work the same in both modes.
+
+### `install.sh`, a release asset
+
+```
+install.sh [--claude] [--prefix DIR] VERSION
+```
+
+- It downloads `harness_<VERSION>_<os>_<arch>.tar.gz` and `harness_<VERSION>_checksums.txt` from `${HARNESS_DOWNLOAD_URL:-<public release URL>}/<VERSION>/`. With `HARNESS_SHA256SUMS` set, it first checks the checksum file against it (Q1). It verifies the archive, then unpacks it into `<prefix>/ai-harness/<VERSION>/`. The default prefix is `$RUNNER_TOOL_CACHE` in a job and `~/.local/share` elsewhere. An installation already there is checked and reused.
+- In a job (`GITHUB_PATH` and `GITHUB_ENV` set), it adds `bin` to the path and sets `HARNESS_HOME`. Elsewhere, it prints the two lines to add to a shell profile.
+- With `--claude`, it installs the Claude Code CLI at the release's `cli.version` (`harness claude-version` prints it) with the official installer, and sets `DISABLE_AUTOUPDATER=1` and `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` as the image did.
+- It exits non-zero and names the file when a download or a check fails. Nothing is left on the path.
+- `release/package.sh` copies it into the release directory, `harness_<VERSION>_checksums.txt` lists it, and `publish.sh` and `upload.sh` upload it with the archives.
+
+### Generated workflows
+
+`harness.yaml` and `agents.yaml` keep their triggers, `if:` guards, concurrency and steps. What changes:
+
+- `runs-on:` and `container:` come from `runners`. `container` is left out when empty. There are no `credentials:`.
+- `env:` gains `HARNESS_VERSION: vX.Y.Z` and, under Q1, `HARNESS_SHA256SUMS`. The agent job passes the one Claude secret its `claude.auth` names.
+- A first step, *Install the harness*, fetches `install.sh` from the release and runs it, with `--claude` in the agent job. In the agent job, `runners.agent.setup` follows as one step, before *Check out the repository*.
+- No generated file names `git.cbx95.kitesize.fr`, `harness-runner` or a fixed runner label.
+
+### `harness onboard` and `/onboard` requests
+
+- New flags: `--claude-auth oauth_token|api_key` (default `oauth_token`), `--runs-on-agent`, `--runs-on-sync` (default `ubuntu-latest`, comma-separated for several labels), `--agent-container`, and `--setup <cmd>` (repeatable). They are written into `project.yaml`.
+- `--toolchain` and `--registry-user` are removed. Passing either fails with a message that names the removal and links [releases.md](../releases.md), as Inc 10 did for `--registry`.
+- The `secrets` step checks the forge secret (`AI_BOT_TOKEN` on Gitea, `AI_BOT_APP_KEY` on GitHub) and the secret of the chosen `claude.auth`, and nothing else. `HARNESS_REGISTRY_TOKEN` and `RegistrySecret` go.
+- With a `go.mod` and no `--agent-container`, the dry run adds a note: the agent runner must have Go, or set `--agent-container`.
+- The request template gets the options `claude-auth`, `runs-on-agent`, `runs-on-sync`, `agent-container` and `setup`, and loses `toolchain`. `image-tag` is renamed `version`, and `image-tag` stays accepted with a note in the reply.
+
+### `harness upgrade`
+
+- `--toolchain` is removed, like the onboarding flag. `--image-tag` is renamed `--version`, and `--image-tag` stays accepted as an alias for one release.
+- When `project.yaml` has no `runners`, the upgrade migrates the repository (O6) and changes `project.yaml` even without `--latest-workflows`. The report lists each moved setting.
+- The target release must be the first one with install mode or later. An older target keeps refusing, as G16 does.
+
+## Acceptance criteria
+
+- [ ] **AC1** A repository's `claude.auth` decides which credential its agents get. Verified by table-driven tests in `internal/agent` and `internal/dispatch`: only the chosen variable reaches the child environment, `CheckToken` rejects the other mode's prefix, and `project.yaml` validation rejects an unknown mode. Also verified by one live run with each mode (`oauth_token` on the Gitea scratch repository, `api_key` on the GitHub one), or waived by David for `api_key` if no key is available.
+- [ ] **AC2** Generated workflows hold no image, registry credential or fixed runner label, and follow `runners`. Verified by render tests in `internal/onboard` across both platforms and the `runners` and `claude` settings, and by `git grep -n -e harness-runner -e HARNESS_REGISTRY_TOKEN -e RunsOnAgent internal/onboard/templates`, which returns nothing.
+- [ ] **AC3** `install.sh` installs a release and refuses a bad one. Verified by tests in `internal/release` with a fake `curl`: the right archive for each OS and architecture, a checksum mismatch, a `HARNESS_SHA256SUMS` mismatch, reuse of an existing install, `GITHUB_PATH` and `GITHUB_ENV` written, and `--claude` installing `cli.version`.
+- [ ] **AC4** The Claude Code CLI version has one source. Verified by a test that reads `harness/claude.yaml` and `image/Dockerfile`, and by `image.yaml` passing the build argument.
+- [ ] **AC5** Onboarding checks only the secrets the repository's settings need, writes `claude` and `runners` into `project.yaml`, and fails on `--toolchain` and `--registry-user` with a pointer to the release notes. Verified by tests in `internal/onboard`, `internal/onboardreq` and `cmd/harness`.
+- [ ] **AC6** `harness upgrade` moves an image-mode repository to install mode and keeps its runners. Verified by a test in `internal/upgrade` on the in-memory forge, starting from the workflows `v0.13.0` renders, for the `base` and `go` images on both platforms, with and without `--dry-run`.
+- [ ] **AC7** ai-harness is public, and a release is downloaded with no credential. Verified by the audit record in this plan (iteration 3), and by `curl -fsSLO <public URL>/<version>/install.sh` from a machine with no token.
+- [ ] **AC8** A repository runs the harness with nothing from the homelab but the public release. Verified live after the release: on GitHub, the scratch repository on `ubuntu-latest` (GitHub-hosted) with its own Claude secret, where `/ai ask` is answered and a ticket in In Progress gets a pull request; on Gitea, the scratch repository on its own runner label, with the same checks. The runs are linked here.
+- [ ] **AC9** `homelab/cqrs` and the GitHub scratch repository are moved by `harness upgrade`, and a ticket runs afterwards. Verified by the upgrade pull requests and one run on each, linked here.
+- [ ] **AC10** The docs describe the new model. [onboarding.md](../onboarding.md) covers runners, the install step, the Claude modes and the runner requirements, with O8's warning. [usage.md](../usage.md) covers `claude.auth` and `runners`. [releases.md](../releases.md) has an Unreleased entry saying what an upgrade changes in an onboarded repository. [gitea-harness.md](gitea-harness.md) amends D3, and [forges.md](forges.md) amends G15 and G17.
+- [ ] **AC11** `make check` passes on every iteration branch and on the feature branch before it merges.
+
+## Iterations
+
+| # | What | Files | Depends on | Done when |
+|---|---|---|---|---|
+| 1 | Claude credential per repository | `internal/project`, `internal/agent` (`agent.go`, `claude.go`), `internal/dispatch`, `cmd/harness/main.go`, `harness/claude.yaml`, the `secrets` step of `internal/onboard` with `--claude-auth`, the secret in both templates (+ tests), `docs/usage.md` | — | AC1 (tests) |
+| 2 | Install script and Claude CLI pin | `release/install.sh`, `release/package.sh`, `release/publish.sh`, `release/upload.sh`, `internal/release` (+ tests), `harness/claude.yaml` (`cli.version`), `harness claude-version`, `image/Dockerfile`, `.gitea/workflows/image.yaml` (a patch for a maintainer, per D13) | — | AC3, AC4 |
+| 3 | Audit, then make ai-harness public | an audit record in this plan, fixes it calls for in the docs, then David switches the visibility | — | AC7 (the audit; the download is checked after iteration 6's release) |
+| 4 | Runners in `project.yaml`, install-mode workflows | `internal/project`, `internal/onboard` (templates, `Render`, flags, removals), `internal/onboardreq` and its request template, `cmd/harness/onboard.go` (+ tests), `docs/onboarding.md` | 1, 2 | AC2, AC5 |
+| 5 | Upgrade moves image-mode repositories | `internal/upgrade`, `cmd/harness/upgrade.go` (+ tests), `docs/onboarding.md#upgrading`, `docs/releases.md` | 4 | AC6 |
+| 6 | Release, live runs, migrations | cut the release, D3, G15 and G17 amended, the live runs and upgrade pull requests linked here | 3, 4, 5 | AC1 (live), AC7, AC8, AC9, AC10 |
+
+Iterations 1, 2 and 3 are independent. Iteration 4 needs the auth setting (1) and the install script (2). Iteration 6 needs the repository to be public (3) before a runner outside the homelab can download a release.
+
+## Status
+
+| # | What | Branch | Status | PR |
+|---|---|---|---|---|
+| 0 | This plan | `feat/own-runtime` | in review | |
+| 1 | Claude credential per repository | | todo | |
+| 2 | Install script and Claude CLI pin | | todo | |
+| 3 | Audit, then make ai-harness public | | todo | |
+| 4 | Runners in `project.yaml`, install-mode workflows | | todo | |
+| 5 | Upgrade moves image-mode repositories | | todo | |
+| 6 | Release, live runs, migrations | | todo | |
+
+## Branch rules
+
+- `feat/own-runtime` is the feature branch. Its draft pull request into `main` follows progress. Each iteration branches from it as `feat/own-runtime-<n>-<topic>` and targets it.
+- An iteration's first commit sets its Status row to `in progress` with its branch.
+- Every iteration meets the bar of [CLAUDE.md](../../CLAUDE.md): tests on the in-memory forge, `make check`, and the docs in the same change. Changes under `.gitea/` go to a maintainer as a patch (D13).
+- Until the release of iteration 6, onboarded repositories keep running their image-mode workflows: nothing here changes a repository before it upgrades.
+- The feature branch merges into `main` once every acceptance criterion is ticked or waived by David.

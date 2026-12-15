@@ -416,6 +416,17 @@ Scope, decisions, contract and iterations: [no-registry.md](no-registry.md). In 
 
 **Done when:** every acceptance criterion of [no-registry.md](no-registry.md) is ticked with its evidence, or waived by David.
 
+### Inc 11: Repositories bring their own runners and Claude
+
+**Value:** an onboarded repository uses ai-harness only as the provider of harness capabilities. It runs them on its own runners, with its own Claude credential, and pulls new releases from the public ai-harness.
+
+Scope, decisions, contract and iterations: [own-runtime.md](own-runtime.md). In short:
+- Jobs install the pinned release (binary, catalog and Claude Code CLI) on the repository's runner. There is no image or registry credential.
+- `.ai-harness/project.yaml` names the runners (`runners`) and the Claude credential (`claude.auth`: a subscription token or an API key).
+- ai-harness becomes public, after an audit, so releases download without a token. `harness upgrade` moves image-mode repositories over.
+
+**Done when:** every acceptance criterion of [own-runtime.md](own-runtime.md) is ticked with its evidence, or waived by David.
+
 ## Guardrails from day one
 
 - Only the repository owner and the users in the `HARNESS_ALLOWED_USERS` Actions variable can command agents. Payloads have no `author_association` (spike F3), and a bot that isn't an admin cannot look up other users' permissions (spike F10). Only repo admins can change the variable.
@@ -461,5 +472,6 @@ Scope, decisions, contract and iterations: [no-registry.md](no-registry.md). In 
 | 8 | Ticket refinement ([plan](refinement.md)) | 7 | `docs/refinement-plan`, then one branch per iteration | in progress | #63 |
 | 9 | Repositories on other git platforms ([plan](forges.md)) | 4 | `docs/forges-plan`, then one branch per iteration | in progress | |
 | 10 | Adopting the harness without the registry ([plan](no-registry.md)) | 5, 6 | `feat/no-registry`, then one branch per iteration | done | #157 |
+| 11 | Repositories bring their own runners and Claude ([plan](own-runtime.md)) | 9, 10 | `feat/own-runtime`, then one branch per iteration | in progress | |
 
 Inc 5, 6 and 7 can run in parallel once Inc 4 is merged.
