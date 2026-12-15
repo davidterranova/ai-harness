@@ -3,11 +3,13 @@ package dispatch
 import (
 	"context"
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/gitops"
 )
 
@@ -180,6 +182,71 @@ func TestAFixPartOpenedAfterTheDeadlineIsRefused(t *testing.T) {
 	is, _ := mem.GetIssue(ctx, part.Number)
 	if !is.HasLabel("ai/failed") || !someComment(mem, part.Number, "ran out of time") || !someComment(mem, part.Number, "/ai retry") {
 		t.Errorf("part labels %v, comments:\n%s", is.Labels, joinBodies(mustComments(t, mem, part.Number)))
+	}
+}
+
+// lateReview runs the reviewer of #5 so that it opens a fix part and ends after the job deadline.
+func lateReview(t *testing.T) (*forge.Memory, *Service, forge.Issue) {
+	t.Helper()
+	work := &fakeWork{merge: gitops.MergeResult{Merged: true}, changed: [][]string{{"a.go"}}}
+	var clock *jobClock
+	script := &scriptRunner{replies: []agent.Result{{Text: fixReview}, {Text: implementerReport}}}
+	runner := &afterRunner{Runner: script, after: func() { clock.t = jobStart.Add(51 * time.Minute) }}
+	mem, svc := v8Setup(t, runner, work)
+	clock = withJobDeadline(svc)
+	splitParent(t, mem, parentBranchOf5)
+	if ran, err := svc.RunState(context.Background(), 5); err != nil || !ran {
+		t.Fatalf("RunState = %t, %v", ran, err)
+	}
+	return mem, svc, onlyPart(t, mem)
+}
+
+// EC-5, AC-16, NFR-3: a part another job has claimed gets no comment and no label change from this job.
+func TestAFixPartClaimedByAnotherJobIsLeftAloneAfterTheDeadline(t *testing.T) {
+	ctx := context.Background()
+	mem, svc, part := lateReview(t)
+	events, err := mem.LabelEvents(ctx, part.Number)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry := entryID(events, "status/in-progress")
+	mem.AddComment(part.Number, "ai-bot", "⏳ The `implementer` agent is working on this ticket. [Run log](https://git/run/9)\n\n"+runTag("implementer", entry, 1))
+	before, _ := mem.GetIssue(ctx, part.Number)
+	commentsBefore := len(mustComments(t, mem, part.Number))
+
+	if err := svc.RunOpened(ctx); err != nil {
+		t.Fatalf("RunOpened: %v", err)
+	}
+	after, _ := mem.GetIssue(ctx, part.Number)
+	if !reflect.DeepEqual(before.Labels, after.Labels) {
+		t.Errorf("labels changed from %v to %v", before.Labels, after.Labels)
+	}
+	if got := len(mustComments(t, mem, part.Number)); got != commentsBefore {
+		t.Errorf("%d comments, want the %d from before:\n%s", got, commentsBefore, joinBodies(mustComments(t, mem, part.Number)))
+	}
+	if someComment(mem, part.Number, "ran out of time") {
+		t.Error("this job reported on a part another job claimed")
+	}
+}
+
+// EC-6, AC-17: every part reached after the deadline is refused.
+func TestEveryFixPartReachedAfterTheDeadlineIsRefused(t *testing.T) {
+	ctx := context.Background()
+	mem, svc, first := lateReview(t)
+	second, err := mem.CreatePart(ctx, 5, "second part", "body", []string{"workflow/feature@8", "status/in-progress"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc.opened = append(svc.opened, openedPart{ticket: 5, part: second.Number})
+
+	if err := svc.RunOpened(ctx); err != nil {
+		t.Fatalf("RunOpened: %v", err)
+	}
+	for _, p := range []forge.Issue{first, second} {
+		is, _ := mem.GetIssue(ctx, p.Number)
+		if !is.HasLabel("ai/failed") || !someComment(mem, p.Number, "ran out of time") || !someComment(mem, p.Number, "/ai retry") {
+			t.Errorf("part #%d: labels %v, comments:\n%s", p.Number, is.Labels, joinBodies(mustComments(t, mem, p.Number)))
+		}
 	}
 }
 
