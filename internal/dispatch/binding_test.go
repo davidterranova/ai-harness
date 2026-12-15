@@ -160,10 +160,16 @@ func TestTasksHoldTheTechnicalDesign(t *testing.T) {
 // report.
 func reviewVerdict(t *testing.T, design, change string) agent.Result {
 	t.Helper()
+	return reviewVerdictWith(t, design, change, "")
+}
+
+// reviewVerdictWith is reviewVerdict with extra text added to the task, such as wholeFeatureTask.
+func reviewVerdictWith(t *testing.T, design, change, extra string) agent.Result {
+	t.Helper()
 	_, svc := setup(t, &fakeRunner{})
 	is := forge.Issue{Number: 1, Title: "Render the report", Body: "Render the report as a table.\n\n" + renderDesign(design)}
 	pr := forge.PullRequest{Number: 2, Head: "ai/1-render-the-report", Base: "main"}
-	task := ReviewTask("homelab/ai-harness", is, pr, "") + svc.technicalDesign(context.Background(), is.Body) +
+	task := ReviewTask("homelab/ai-harness", is, pr, "") + extra + svc.technicalDesign(context.Background(), is.Body) +
 		"\n## Change under review\n\nThe pull request holds exactly this diff (review it as given; do not look for another):\n\n```diff\n" + change + "\n```\n"
 	cfg, err := agent.Load(os.DirFS("../../harness"))
 	if err != nil {
@@ -199,6 +205,22 @@ func TestReviewerRequestsChangesOnADepartureIntegration(t *testing.T) {
 		t.Fatalf("the review does not cite TD-1:\n%s", res.Text)
 	}
 	t.Logf("%d turns, $%.2f", res.Turns, res.CostUSD)
+}
+
+// TestReviewerTagsAPullRequestFindingIntegration (AC-5): on a parent pull request, a blocking finding
+// that only the description can fix is tagged `[pull-request]`, which the engine parses. Opt in with
+// HARNESS_CLAUDE_IT=1.
+func TestReviewerTagsAPullRequestFindingIntegration(t *testing.T) {
+	if os.Getenv("HARNESS_CLAUDE_IT") != "1" {
+		t.Skip("set HARNESS_CLAUDE_IT=1 to run against the real claude CLI")
+	}
+	res := reviewVerdictWith(t, bindingDesign, "--- a/report.go\n+++ b/report.go\n@@\n+// renderTable prints the report as a table.\n+func renderTable(rows []Row) string {\n+\tvar b strings.Builder\n+\tfor _, r := range rows {\n+\t\tb.WriteString(\"| \" + r.Name + \"\\n\")\n+\t}\n+\treturn b.String()\n+}\n",
+		wholeFeatureTask+"\nThe pull request description is wrong: it says the report is rendered as a bullet list, which the diff contradicts. The code itself is correct; the description is the only blocking problem.\n")
+	t.Logf("%d turns, $%.2f\n%s", res.Turns, res.CostUSD, res.Text)
+	pr, _ := splitBlocking(res.Text)
+	if len(pr) == 0 {
+		t.Fatalf("no blocking finding is tagged [pull-request]:\n%s", res.Text)
+	}
 }
 
 // TestReviewerIgnoresOptionsIntegration (AC-36): with only O-n, a change that ignores O-1 gets no

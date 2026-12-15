@@ -611,6 +611,10 @@ func parseFindings(report string) []finding {
 			}
 			continue
 		}
+		if cur != nil && strings.HasPrefix(strings.TrimSpace(lines[i]), "**") {
+			// A section heading or an undecorated label ends the finding's discussion.
+			flush()
+		}
 		if cur != nil {
 			discussion = append(discussion, lines[i])
 		}

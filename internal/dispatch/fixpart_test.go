@@ -89,6 +89,24 @@ func TestParseFindingsFields(t *testing.T) {
 	}
 }
 
+func TestParseFindingsDiscussionStopsAtASectionHeading(t *testing.T) {
+	tests := []struct {
+		name   string
+		report string
+	}{
+		{"section B after the finding", "**issue (blocking):** a bug\n`a.go:1`\n\nfix it\n\n**B. Outside the diff**\nNone\n"},
+		{"undecorated label after the finding", "**issue (blocking):** a bug\n`a.go:1`\n\nfix it\n\n**praise:** nice\n"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := parseFindings(tt.report)
+			if len(got) != 1 || got[0].Discussion != "fix it" {
+				t.Errorf("findings %+v, want one with discussion %q", got, "fix it")
+			}
+		})
+	}
+}
+
 func TestAReviewOfOnlyPullRequestFindingsSendsTheTicketToInProgress(t *testing.T) {
 	ctx := context.Background()
 	text := "**issue (blocking):** the description lacks FR-2\n`[pull-request] PR description`\n\nAdd it.\n\n**praise:** clear tests\n`a_test.go:1`\n\nVERDICT: changes"
