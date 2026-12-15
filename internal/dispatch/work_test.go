@@ -29,6 +29,15 @@ type fakeWork struct {
 	merged   []string           // bases MergeBase was called with
 	markers  []string           // returned by WithMarkers
 	patches  map[string]string  // returned by Patch for a path, instead of a stand-in
+	applies  []applyCall        // the calls of ApplyCI
+	applyErr error              // returned by ApplyCI
+	pushErr  error              // returned by Push
+}
+
+// applyCall is one call of fakeWork.ApplyCI.
+type applyCall struct {
+	patch, message, branch string
+	want                   []gitops.PathBlob
 }
 
 func (f *fakeWork) PrepareBranch(_ context.Context, branch, base string) (bool, error) {
@@ -82,8 +91,17 @@ func (f *fakeWork) Commit(_ context.Context, m string) (string, error) {
 	return "abc123", nil
 }
 func (f *fakeWork) Push(_ context.Context, b string) error {
+	if f.pushErr != nil {
+		return f.pushErr
+	}
 	f.pushed = append(f.pushed, b)
 	return nil
+}
+
+// ApplyCI records the apply of a handed-over patch (D13): agent runs must leave applies empty.
+func (f *fakeWork) ApplyCI(_ context.Context, patch, m string, want []gitops.PathBlob) (string, error) {
+	f.applies = append(f.applies, applyCall{patch: patch, message: m, want: want, branch: f.branch})
+	return "c0ffee123456", f.applyErr
 }
 func (f *fakeWork) Diffstat(context.Context) (string, error) { return " Makefile | 3 +++", nil }
 

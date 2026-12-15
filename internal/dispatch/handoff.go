@@ -2,6 +2,8 @@ package dispatch
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"sort"
 	"strings"
@@ -75,6 +77,16 @@ const (
 	ciNotInBranch = "They are not on the branch"
 )
 
+const (
+	// applyLead starts the paragraph that says how to apply a handoff; `/ai apply-ci` finds it to
+	// replace it once the patch is applied.
+	applyLead = "Read it, then apply it yourself"
+	// detailsOpen opens the block that holds the patch.
+	detailsOpen = "<details><summary>Patch</summary>\n\n"
+	// digestLen is the length of a patch's digest, in hexadecimal characters.
+	digestLen = 12
+)
+
 // ciSection is the Markdown that hands the CI changes to a human: the files, why the agent could
 // not push them, the patch and how to apply it. status says where the changes are (ciNotInDiff…);
 // where says where to apply them ("on the branch `ai/4-x`").
@@ -88,8 +100,16 @@ func ciSection(c ciChanges, status, where string) string {
 		return b.String()
 	}
 	fence := codeFence(patch)
-	fmt.Fprintf(&b, "Read it, then apply it yourself %s: save it as `ci.patch`, run `git apply ci.patch`, commit and push.\n\n<details><summary>Patch</summary>\n\n%sdiff\n%s%s\n\n</details>\n", where, fence, patch, fence)
+	fmt.Fprintf(&b, "%s %s: save it as `ci.patch`, run `git apply ci.patch`, commit and push. To apply it as is, comment `/ai apply-ci %s`.\n\n%s%sdiff\n%s%s\n\n</details>\n", applyLead, where, patchDigest(patch), detailsOpen, fence, patch, fence)
 	return b.String()
+}
+
+// patchDigest names a shown patch in `/ai apply-ci <digest>`: the first 12 hexadecimal characters of
+// its SHA-256. The command applies only a patch whose digest it was given, so what a person read is
+// what is applied.
+func patchDigest(patch string) string {
+	sum := sha256.Sum256([]byte(patch))
+	return hex.EncodeToString(sum[:])[:digestLen]
 }
 
 // ciStopped is the CI section of the report of a run that ends without a pull request (a question,

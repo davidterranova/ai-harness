@@ -28,6 +28,8 @@ type Workspace interface {
 	Discard(ctx context.Context) error
 	Commit(ctx context.Context, message string) (string, error)
 	Push(ctx context.Context, branch string) error
+	// ApplyCI is for `/ai apply-ci` alone (D13): an agent run never calls it.
+	ApplyCI(ctx context.Context, patch, message string, want []gitops.PathBlob) (string, error)
 	Diffstat(ctx context.Context) (string, error)
 }
 
