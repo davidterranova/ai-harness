@@ -22,6 +22,9 @@ type ClaudeCLI struct {
 	Bin string
 	// Env is the environment of the child process; os.Environ() when nil.
 	Env []string
+	// Auth is the credential mode of the run. The child gets only that mode's credential (ChildEnv);
+	// empty leaves Env as it is.
+	Auth string
 	// Transcript receives one line per agent step (tool calls, messages, tool errors) as the run
 	// goes, for the job log; nil discards them.
 	Transcript io.Writer
@@ -65,17 +68,34 @@ func Args(req Request) []string {
 	return args
 }
 
-// CheckToken catches the usual mistakes with the Claude credential before a run: missing, or
-// copied with a line break or spaces (claude setup-token prints a long token that terminals wrap).
-// It never includes the value in its message.
-func CheckToken(name, value string) error {
+// CheckToken catches the usual mistakes with the Claude credential of an auth mode before a run:
+// missing, copied with a line break or spaces (claude setup-token prints a long token that
+// terminals wrap), or the other mode's kind. It never includes the value in its message.
+func CheckToken(mode, value string) error {
+	spec, ok := authModes[mode]
+	if !ok {
+		return CheckAuthMode(mode)
+	}
 	switch {
 	case value == "":
-		return fmt.Errorf("the %s secret is not available to this repository (a user-level secret does not reach organisation repositories)", name)
+		return fmt.Errorf("the %s secret is not available to this repository (a user-level secret does not reach organisation repositories)", spec.secret)
 	case strings.ContainsAny(value, " \t\r\n"):
-		return fmt.Errorf("the %s secret contains spaces or line breaks (%d characters); re-enter it as one line", name, len(value))
+		return fmt.Errorf("the %s secret contains spaces or line breaks (%d characters); re-enter it as one line", spec.secret, len(value))
+	case !strings.HasPrefix(value, spec.prefix):
+		return fmt.Errorf("the %s secret does not start with %s, as a credential of claude.auth %s does%s", spec.secret, spec.prefix, mode, otherKind(mode, value))
 	}
 	return nil
+}
+
+// otherKind says which mode a credential belongs to when it is another one's, to point at the
+// likely mix-up between the secret and claude.auth.
+func otherKind(mode, value string) string {
+	for _, m := range AuthModes {
+		if m != mode && strings.HasPrefix(value, authModes[m].prefix) {
+			return fmt.Sprintf(": it looks like an %s credential, so set claude.auth to %s in .ai-harness/project.yaml or store the right secret", m, m)
+		}
+	}
+	return ""
 }
 
 // FailingRunner fails every run with the same error, used when runs cannot work at all.
@@ -140,6 +160,7 @@ func (c *ClaudeCLI) Run(ctx context.Context, req Request) (Result, error) {
 	if cmd.Env == nil {
 		cmd.Env = os.Environ()
 	}
+	cmd.Env = ChildEnv(cmd.Env, c.Auth)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if c.Transcript != nil {

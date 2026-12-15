@@ -29,3 +29,29 @@ func TestClaudeCLIReturnsAtTheDeadlineDespiteAChildHoldingTheOutput(t *testing.T
 		t.Fatalf("Run returned after %s, want it to stop at the deadline", took)
 	}
 }
+
+// The CLI the engine starts holds the credential of the repository's mode and not the other one,
+// which it would prefer (ANTHROPIC_API_KEY wins over a subscription token).
+func TestClaudeCLIChildGetsOnlyTheChosenCredential(t *testing.T) {
+	bin := filepath.Join(t.TempDir(), "claude")
+	script := "#!/bin/sh\nprintf '{\"type\":\"result\",\"result\":\"oauth=%s key=%s\"}\\n' \"${CLAUDE_CODE_OAUTH_TOKEN-unset}\" \"${ANTHROPIC_API_KEY-unset}\"\n"
+	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	env := []string{"PATH=/usr/bin:/bin", "CLAUDE_CODE_OAUTH_TOKEN=tok", "ANTHROPIC_API_KEY=key"}
+	tests := map[string]struct{ auth, want string }{
+		AuthOAuthToken: {AuthOAuthToken, "oauth=tok key=unset"},
+		AuthAPIKey:     {AuthAPIKey, "oauth=unset key=key"},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			res, err := (&ClaudeCLI{Bin: bin, Env: env, Auth: tc.auth}).Run(context.Background(), Request{Agent: Agent{Name: "x", Timeout: time.Minute}, Task: "t", Dir: t.TempDir()})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if res.Text != tc.want {
+				t.Errorf("child saw %q, want %q", res.Text, tc.want)
+			}
+		})
+	}
+}

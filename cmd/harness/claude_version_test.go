@@ -9,7 +9,7 @@ import (
 	"testing"
 )
 
-const claudeVersionFixture = "cli: { version: 9.8.7 }\nauth: { mode: oauth_token, secret: T }\nmodels: { default: claude-sonnet-5-5 }\ndefaults: { model: default, max_turns: 5, timeout: 1m }\n"
+const claudeVersionFixture = "cli: { version: 9.8.7 }\nauth: { mode: oauth_token }\nmodels: { default: claude-sonnet-5-5 }\ndefaults: { model: default, max_turns: 5, timeout: 1m }\n"
 
 func TestRunClaudeVersion(t *testing.T) {
 	pinned := t.TempDir()
