@@ -13,7 +13,7 @@ This is the guide to working with the ai-harness day to day: how a ticket moves,
 
 ## The feature workflow
 
-New tickets use `feature@7` in this repository (the **feature** issue template, or no template). Its core is `feature@5`, shown here; [Architecture and Split](#architecture-and-split-feature6) adds an optional design step and a state for split tickets, and [a split with a parent branch](#a-split-with-a-parent-branch-feature7) merges the parts into one branch that is reviewed as a whole:
+New tickets use `feature@8` in this repository (the **feature** issue template, or no template). Its core is `feature@5`, shown here; [Architecture and Split](#architecture-and-split-feature6) adds an optional design step and a state for split tickets, [a split with a parent branch](#a-split-with-a-parent-branch-feature7) merges the parts into one branch that is reviewed as a whole, and `feature@8` turns changes requested on that branch's pull request into a fix part (see Fix parts):
 
 ```
  Refinement ──/ai approve──▶ Todo ──/ai start──▶ In Progress ──implementer opens PR──▶ In Review ──you merge──▶ Done
@@ -283,6 +283,7 @@ A published workflow version never changes; changes come as a new version. Ticke
 
 | Version | Before the work | In Progress | In Review |
 |---|---|---|---|
+| `feature@8` | as `feature@7` | as `feature@7` | as `feature@7`; changes requested on the parent pull request open a fix part, and the ticket waits in Split again |
 | `feature@7` | as `feature@6`; a split ticket gets a parent branch and a draft pull request, and waits in Split | implementer, asking first; a part's pull request targets the parent branch | reviewer; once the parts are done, the parent pull request as a whole |
 | `feature@6` | refiner (Refinement), then `/ai approve`, or the architect (Architecture) first; a split ticket waits in Split | implementer, asking first | reviewer |
 | `feature@5` | refiner (Refinement), then `/ai approve` | implementer, asking first | reviewer |
