@@ -130,12 +130,18 @@ func newMachine(t *testing.T) *installEnv {
 			t.Fatal(err)
 		}
 	}
+	// A config given with -K (the way install.sh sends a header) is recorded beside the URL it was
+	// for, in $FAKE/configs, apart from the arguments in $FAKE/calls: a token must be in the first
+	// and never in the second.
 	script("curl", `echo "$*" >> "$FAKE/calls"
 for a; do url=$a; done
+cfg=
 while [ $# -gt 0 ]; do
-  case $1 in -o) out=$2; shift ;; esac
+  case $1 in -o) out=$2; shift ;; -K|--config) cfg=$2; shift ;; esac
   shift
 done
+if [ "$cfg" = "-" ]; then body=$(cat); elif [ -n "$cfg" ]; then body=$(cat "$cfg"); else body=; fi
+printf '%s\t%s\n' "$url" "$body" >> "$FAKE/configs"
 f="$FAKE_SRV/${url#*://}"
 [ -f "$f" ] || exit 22
 cp "$f" "$out"
@@ -541,6 +547,126 @@ func TestInstallUsesThePublicReleaseURLByDefault(t *testing.T) {
 	if want := "https://git.cbx95.kitesize.fr/homelab/ai-harness/releases/download/v1.2.3/harness_v1.2.3_checksums.txt"; !strings.Contains(e.calls(), want) {
 		t.Errorf("curl calls miss %s:\n%s", want, e.calls())
 	}
+}
+
+// configs is what curl was given with -K, per URL, in the order of the calls.
+func (e *installEnv) configs() string {
+	b, _ := os.ReadFile(filepath.Join(e.fake, "configs"))
+	return string(b)
+}
+
+// configOf is the -K config sent with the request for a URL, empty for none.
+func (e *installEnv) configOf(urlPart string) string {
+	var got []string
+	for _, line := range strings.Split(e.configs(), "\n") {
+		if url, cfg, _ := strings.Cut(line, "\t"); strings.Contains(url, urlPart) {
+			got = append(got, cfg)
+		}
+	}
+	return strings.Join(got, "\n")
+}
+
+func TestInstallSendsTheDownloadTokenToTheReleaseHostOnly(t *testing.T) {
+	needTools(t, "bash")
+	const secret = "s3cr3t-T0KEN.value"
+	const header = `header = "Authorization: token ` + secret + `"`
+	newRelease := func(t *testing.T) *installEnv {
+		e := newInstallEnv(t)
+		publishRelease(t, e.srv, "dl.test", instVersion, "2.5.6")
+		fakeClaudeInstaller(t, e, claudeInstallerBody+"echo \"${HARNESS_DOWNLOAD_TOKEN:-unset}\" > \"$FAKE/installer-token\"\n")
+		return e
+	}
+	run := func(e *installEnv, args ...string) (stdout, stderr string, err error) {
+		return e.set("HARNESS_CLAUDE_INSTALLER_URL=http://claude.test/install.sh").run(append(args, "--prefix", t.TempDir(), instVersion)...)
+	}
+	// noLeak checks the secret is nowhere a log, a process list or the next step could read it.
+	noLeak := func(t *testing.T, e *installEnv, stdout, stderr string) {
+		t.Helper()
+		for name, text := range map[string]string{"stdout": stdout, "stderr": stderr, "the curl arguments": e.calls()} {
+			if strings.Contains(text, secret) {
+				t.Errorf("the token is in %s:\n%s", name, text)
+			}
+		}
+	}
+
+	t.Run("goes to the checksum file and the archive", func(t *testing.T) {
+		e := newRelease(t)
+		stdout, stderr, err := e.set("HARNESS_DOWNLOAD_TOKEN="+secret).run("--prefix", t.TempDir(), instVersion)
+		if err != nil {
+			t.Fatalf("err = %v\n%s", err, stderr)
+		}
+		for _, file := range []string{"harness_v1.2.3_checksums.txt", "harness_v1.2.3_linux_amd64.tar.gz"} {
+			if got := e.configOf(file); got != header {
+				t.Errorf("the request for %s was given the config %q, want %q", file, got, header)
+			}
+		}
+		noLeak(t, e, stdout, stderr)
+	})
+	t.Run("is not sent when it is not set", func(t *testing.T) {
+		e := newRelease(t)
+		if _, stderr, err := run(e, "--claude"); err != nil {
+			t.Fatalf("err = %v\n%s", err, stderr)
+		}
+		for _, line := range strings.Split(strings.TrimSpace(e.configs()), "\n") {
+			if _, cfg, _ := strings.Cut(line, "\t"); cfg != "" {
+				t.Errorf("a request was given a config with no token set: %q", line)
+			}
+		}
+		if !strings.Contains(e.configs(), "harness_v1.2.3_checksums.txt") {
+			t.Fatalf("the release was not downloaded:\n%s", e.configs())
+		}
+	})
+	t.Run("an empty token is no token", func(t *testing.T) {
+		e := newRelease(t)
+		if _, stderr, err := e.set("HARNESS_DOWNLOAD_TOKEN=").run("--prefix", t.TempDir(), instVersion); err != nil {
+			t.Fatalf("err = %v\n%s", err, stderr)
+		}
+		if strings.Contains(e.configs(), "Authorization") {
+			t.Errorf("an empty token sent a header:\n%s", e.configs())
+		}
+	})
+	t.Run("does not go to the Claude installer, nor into its environment", func(t *testing.T) {
+		e := newRelease(t)
+		stdout, stderr, err := e.set("HARNESS_DOWNLOAD_TOKEN="+secret, "HARNESS_CLAUDE_INSTALLER_URL=http://claude.test/install.sh").run("--claude", "--prefix", t.TempDir(), instVersion)
+		if err != nil {
+			t.Fatalf("err = %v\n%s", err, stderr)
+		}
+		if got := e.configOf("claude.test"); got != "" {
+			t.Errorf("the Claude installer was downloaded with the config %q", got)
+		}
+		if b, _ := os.ReadFile(filepath.Join(e.fake, "installer-token")); strings.TrimSpace(string(b)) != "unset" {
+			t.Errorf("the Claude installer's environment has the token: %q", b)
+		}
+		noLeak(t, e, stdout, stderr)
+	})
+	t.Run("is not in the error of a failed download", func(t *testing.T) {
+		e := newRelease(t)
+		if err := os.Remove(filepath.Join(e.srv, "dl.test", "releases", instVersion, "harness_v1.2.3_linux_amd64.tar.gz")); err != nil {
+			t.Fatal(err)
+		}
+		stdout, stderr, err := e.set("HARNESS_DOWNLOAD_TOKEN="+secret).run("--prefix", t.TempDir(), instVersion)
+		if err == nil || !strings.Contains(stderr, "download http://dl.test/releases/v1.2.3/harness_v1.2.3_linux_amd64.tar.gz failed") {
+			t.Fatalf("err = %v, want the download named in:\n%s", err, stderr)
+		}
+		noLeak(t, e, stdout, stderr)
+	})
+	t.Run("is refused when it could not be a header value, without printing it", func(t *testing.T) {
+		for name, bad := range map[string]string{"a quote": `abc"def`, "a newline": "abc\ndef", "a space": "abc def", "a backslash": `abc\def`} {
+			t.Run(name, func(t *testing.T) {
+				e := newRelease(t)
+				stdout, stderr, err := e.set("HARNESS_DOWNLOAD_TOKEN="+bad).run("--prefix", t.TempDir(), instVersion)
+				if err == nil || !strings.Contains(stderr, "HARNESS_DOWNLOAD_TOKEN has a character") {
+					t.Fatalf("err = %v, want the token refused:\n%s", err, stderr)
+				}
+				if e.downloads() != 0 {
+					t.Errorf("a download started with a refused token:\n%s", e.calls())
+				}
+				if strings.Contains(stdout+stderr, "def") {
+					t.Errorf("the token is printed:\n%s%s", stdout, stderr)
+				}
+			})
+		}
+	})
 }
 
 func TestInstallAMirrorWithATrailingSlash(t *testing.T) {

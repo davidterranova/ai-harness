@@ -17,15 +17,13 @@ on:
 jobs:
   dispatch:
     if: github.event_name == 'issues' || github.event.sender.login != vars.HARNESS_BOT_LOGIN
-    # Agent runs build and test code: they go to the runners meant for it (see docs/onboarding.md),
-    # not to the Pi. The image is multi-arch since v0.9.0.
-    runs-on: [[ .RunsOnAgent ]]
+    # Agent runs build and test code: they go to the runner (and container) that project.yaml's
+    # runners.agent names. The runner needs sh, curl, tar, git and sha256sum or shasum.
+    runs-on: [[ .Agent.RunsOn ]]
     timeout-minutes: 55
-    container:
-      image: [[ .AgentImage ]]
-      credentials:
-        username: [[ .RegistryUser ]]
-        password: ${{ secrets.[[ .RegistrySecret ]] }}
+[[- if .Agent.Container ]]
+    container: [[ yamlString .Agent.Container ]]
+[[- end ]]
     env:
       FORGE_KIND: [[ .Kind ]]
       FORGE_URL: ${{ github.server_url }}
@@ -37,9 +35,19 @@ jobs:
       FORGE_TOKEN: ${{ secrets.AI_BOT_TOKEN }}
 [[- end ]]
       [[ .ClaudeSecret ]]: ${{ secrets.[[ .ClaudeSecret ]] }}
+      HARNESS_VERSION: [[ .Version ]]
+      HARNESS_SHA256SUMS: [[ .SumsSHA256 ]]   # the SHA-256 of the release's checksum file
+      HARNESS_DOWNLOAD_URL: ${{ vars.HARNESS_DOWNLOAD_URL }}   # optional: a mirror of the releases
       HARNESS_ALLOWED_USERS: ${{ vars.HARNESS_ALLOWED_USERS }}
       HARNESS_PAUSED: ${{ vars.HARNESS_PAUSED }}   # "true" stops every agent (kill switch)
     steps:
+[[ template "install_step" (installStep . true) ]]
+[[- if .Agent.HasSetup ]]
+      - name: Set up the toolchain
+        # runners.agent.setup of project.yaml, before the checkout: it cannot read the repository.
+        run: |
+[[ .Agent.SetupBlock ]]
+[[- end ]]
       - name: Check out the repository
         # The bot's credentials go in a one-off header, never into .git/config where an agent could
         # read them.

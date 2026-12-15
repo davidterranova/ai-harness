@@ -33,3 +33,10 @@ const noRegistryUpgrade = "ai-harness keeps no registry of the repositories that
 
 // noRegistryOnboard is why `harness onboard --registry` went (Inc 10).
 const noRegistryOnboard = "ai-harness keeps no registry of the repositories that use it; onboarding writes nothing outside the target repository"
+
+// noToolchain is why `harness onboard --toolchain` went (Inc 11): the harness is installed on the
+// repository's own runner, so there is no image variant.
+const noToolchain = "there is no runner image to choose a variant of: the toolchain is the repository's own, from its runner, --agent-container or --setup"
+
+// noRegistryUser is why `harness onboard --registry-user` went (Inc 11).
+const noRegistryUser = "onboarded repositories no longer pull a runner image, so they need no registry token"

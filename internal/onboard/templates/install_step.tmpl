@@ -1,0 +1,17 @@
+[[ define "install_step" ]]      - name: Install the harness
+        # Downloads the pinned release (and, for agents, the Claude Code CLI it pins), checks both
+        # against the checksums, and puts `harness` on the path. The download token, if you set one,
+        # is read-only and for this step alone: neither `harness dispatch` nor the agents get it.
+        env:
+          [[ .DownloadSecret ]]: ${{ secrets.[[ .DownloadSecret ]] }}
+        run: |
+          base="${HARNESS_DOWNLOAD_URL:-[[ .DownloadURL ]]}"
+          installer="$(mktemp)"
+          if [ -n "${[[ .DownloadSecret ]]:-}" ]; then
+            printf 'header = "Authorization: token %s"\n' "$[[ .DownloadSecret ]]" |
+              curl -fsSL --retry 3 -K - -o "$installer" "${base%/}/$HARNESS_VERSION/install.sh"
+          else
+            curl -fsSL --retry 3 -o "$installer" "${base%/}/$HARNESS_VERSION/install.sh"
+          fi
+          sh "$installer"[[ if .Claude ]] --claude[[ end ]] "$HARNESS_VERSION"
+[[- end ]]

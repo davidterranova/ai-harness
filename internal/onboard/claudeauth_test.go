@@ -19,8 +19,8 @@ func TestSecretsForFollowsThePlatformAndTheClaudeMode(t *testing.T) {
 		{forge.KindGitea, "", []string{"AI_BOT_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"}},
 		{forge.KindGitea, "oauth_token", []string{"AI_BOT_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"}},
 		{forge.KindGitea, "api_key", []string{"AI_BOT_TOKEN", "ANTHROPIC_API_KEY"}},
-		{forge.KindGitHub, "", []string{"AI_BOT_APP_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "HARNESS_REGISTRY_TOKEN"}},
-		{forge.KindGitHub, "api_key", []string{"AI_BOT_APP_KEY", "ANTHROPIC_API_KEY", "HARNESS_REGISTRY_TOKEN"}},
+		{forge.KindGitHub, "", []string{"AI_BOT_APP_KEY", "CLAUDE_CODE_OAUTH_TOKEN"}},
+		{forge.KindGitHub, "api_key", []string{"AI_BOT_APP_KEY", "ANTHROPIC_API_KEY"}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.kind+" "+tc.auth, func(t *testing.T) {
@@ -49,7 +49,7 @@ func TestRenderWritesTheClaudeModeAndItsSecret(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			o := opts()
+			o := rendering()
 			o.ClaudeAuth = tc.auth
 			proj, err := projectConfig(cat, o)
 			if err != nil {
@@ -87,7 +87,7 @@ func TestRenderFollowsTheProjectConfig(t *testing.T) {
 	for _, tc := range []struct{ auth, want string }{{"", "CLAUDE_CODE_OAUTH_TOKEN"}, {"api_key", "ANTHROPIC_API_KEY"}} {
 		proj := base
 		proj.Claude.Auth = tc.auth
-		files, err := Render(m, cat, proj, opts(), "main")
+		files, err := Render(m, cat, proj, rendering(), "main")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -97,7 +97,7 @@ func TestRenderFollowsTheProjectConfig(t *testing.T) {
 	}
 	bad := base
 	bad.Claude.Auth = "bedrock"
-	if _, err := Render(m, cat, bad, opts(), "main"); err == nil || !strings.Contains(err.Error(), "claude.auth") {
+	if _, err := Render(m, cat, bad, rendering(), "main"); err == nil || !strings.Contains(err.Error(), "claude.auth") {
 		t.Errorf("Render with claude.auth bedrock = %v, want a refusal", err)
 	}
 }

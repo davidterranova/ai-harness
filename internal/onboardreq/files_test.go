@@ -104,11 +104,11 @@ func TestOnboardIssueTemplate(t *testing.T) {
 	}
 	// Left as it is, the template is a request that names the options it defines and no other.
 	_, order := splitSections(body)
-	want := []string{optPlatform, optRepository, optWorkflows, optCheck, optToolchain, optMaintainers, optAllowedUsers, optImageTag}
+	want := []string{optPlatform, optRepository, optWorkflows, optCheck, optMaintainers, optAllowedUsers, optVersion, optClaudeAuth, optRunsOnAgent, optRunsOnSync, optAgentCont, optSetup}
 	if strings.Join(order, ",") != strings.Join(want, ",") {
 		t.Fatalf("headings = %v, want %v", order, want)
 	}
-	_, problems, isRequest := Parse(body, testCatalog(t), "v0.11.0")
+	_, problems, isRequest := Parse(body, testCatalog(t), "v0.14.0")
 	if !isRequest || len(problems) != 2 {
 		t.Fatalf("an empty template: request %t, problems %q (want the platform and the repository missing)", isRequest, problems)
 	}
