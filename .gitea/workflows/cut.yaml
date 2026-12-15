@@ -1,0 +1,35 @@
+# Cuts a release: opens the pull request "chore(release): vX.Y.Z" that bumps Version in
+# internal/version/version.go and renames the unreleased heading of docs/releases.md. Started by
+# hand, from the default branch, with the version as input. All the logic, and the refusals (a bad
+# version, one not above Version, an existing tag, an empty Unreleased section), are in
+# release/cut.sh. Merging the pull request is the release: release.yaml tags it, and the tag runs
+# image.yaml, which publishes the image, the Gitea release and the package.
+#
+# The branch and the pull request are made through the API with the bot's token (AI_BOT_TOKEN), so
+# that CI runs on the pull request; a pull request opened with the job's own token starts no run.
+name: cut
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: The version to release, vMAJOR.MINOR.PATCH, above the current Version
+        required: true
+
+jobs:
+  cut:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Open the release pull request
+        env:
+          VERSION: ${{ inputs.version }}
+          TOKEN: ${{ secrets.AI_BOT_TOKEN }}
+          API_URL: ${{ github.api_url }}
+          SERVER_URL: ${{ github.server_url }}
+          REPO: ${{ github.repository }}
+          REF_NAME: ${{ github.ref_name }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: sh release/cut.sh "$VERSION"
