@@ -2,6 +2,7 @@ package onboard
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -407,10 +408,22 @@ type githubFake struct {
 	*fakeForge
 	installed  bool
 	noRulesets bool
+	// noWorkflows is an installation without Workflows write; workflowErr a failed read of it.
+	noWorkflows bool
+	workflowErr error
 }
 
 func (g *githubFake) Kind() string  { return forge.KindGitHub }
 func (g *githubFake) CIDir() string { return ".github" }
+func (g *githubFake) CanPushWorkflows(context.Context) (bool, error) {
+	switch {
+	case !g.installed:
+		return false, fmt.Errorf("the App's installation on homelab/cqrs: %w", forge.ErrNotFound)
+	case g.workflowErr != nil:
+		return false, g.workflowErr
+	}
+	return !g.noWorkflows, nil
+}
 func (g *githubFake) CollaboratorPermission(_ context.Context, u string) (string, error) {
 	if g.installed {
 		return forge.PermissionWrite, nil
@@ -507,6 +520,65 @@ func TestOnboardingAGitHubRepository(t *testing.T) {
 				t.Errorf("the pull request does not write .github/workflows: %v", keys(f.commits[0]))
 			}
 		})
+	}
+}
+
+func TestOnboardingReportsTheWorkflowsPermission(t *testing.T) {
+	ctx := context.Background()
+	secrets := []string{"AI_BOT_APP_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "HARNESS_REGISTRY_TOKEN"}
+	tests := []struct {
+		name        string
+		installed   bool
+		noWorkflows bool
+		err         error
+		want        string // status of the step; "missing" for no line
+		wantDetail  string
+		wantPending bool
+	}{
+		{name: "granted", installed: true, want: "ok"},
+		{name: "missing or read only", installed: true, noWorkflows: true, want: "todo", wantDetail: "/ai apply-ci", wantPending: true},
+		{name: "no App key", installed: true, err: fmt.Errorf("%w: needs the GitHub App", forge.ErrUnsupported), want: "unavailable", wantDetail: "not checked"},
+		{name: "the read fails", installed: true, err: errors.New("GitHub answered 502"), want: "unavailable", wantDetail: "502"},
+		{name: "the App is not installed", want: "missing", wantPending: true}, // pending from the bot access step
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := &githubFake{fakeForge: newFake(false), installed: tt.installed, noWorkflows: tt.noWorkflows, workflowErr: tt.err}
+			f.repoSecrets = secrets
+			o := opts()
+			o.Bot, o.AppID = "ai-harness[bot]", "1234"
+			rep, err := Run(ctx, f, catalog(t), o, "davidterranova")
+			if err != nil {
+				t.Fatalf("onboarding failed because of the permission: %v", err)
+			}
+			if got := statusOf(rep, "workflows permission"); got != tt.want {
+				t.Errorf("status = %s, want %s (steps %+v)", got, tt.want, rep.Steps)
+			}
+			for _, s := range rep.Steps {
+				if s.Name == "workflows permission" && !strings.Contains(s.Detail, tt.wantDetail) {
+					t.Errorf("detail = %q, want it to mention %q", s.Detail, tt.wantDetail)
+				}
+				if s.Name == "workflows permission" && tt.want == "todo" && !strings.Contains(s.Detail, "Workflows") {
+					t.Errorf("detail = %q, want it to name the permission", s.Detail)
+				}
+			}
+			if rep.Pending() != tt.wantPending {
+				t.Errorf("pending = %t, want %t", rep.Pending(), tt.wantPending)
+			}
+		})
+	}
+}
+
+func TestOnboardingAGiteaRepositoryReportsNoWorkflowsPermission(t *testing.T) {
+	f := newFake(true)
+	f.NoWorkflowPush = true // would be a to-do on GitHub
+	f.orgSecrets = []string{"AI_BOT_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"}
+	rep, err := Run(context.Background(), f, catalog(t), opts(), "davidterranova")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := statusOf(rep, "workflows permission"); got != "missing" {
+		t.Errorf("a Gitea repository reports the Workflows permission: %s", got)
 	}
 }
 

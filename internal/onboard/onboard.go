@@ -191,7 +191,7 @@ func Run(ctx context.Context, f forge.Admin, cat workflow.Catalog, opt Options, 
 		return rep, err
 	}
 
-	steps := []func(context.Context, forge.Admin, forge.RepoInfo, Options, *Report) error{collaborator, secrets, variables, protection}
+	steps := []func(context.Context, forge.Admin, forge.RepoInfo, Options, *Report) error{collaborator, workflowPush, secrets, variables, protection}
 	for _, step := range steps {
 		if err := step(ctx, f, info, opt, &rep); err != nil {
 			return rep, err
@@ -231,6 +231,28 @@ func collaborator(ctx context.Context, f forge.Admin, _ forge.RepoInfo, opt Opti
 		return fmt.Errorf("add %s: %w", opt.Bot, err)
 	}
 	rep.add("bot access", "done", "added %s as a write collaborator", opt.Bot)
+	return nil
+}
+
+// workflowPush reports, on GitHub, whether the App may push workflow files, which `/ai apply-ci`
+// needs. It is a to-do, never a failure: a repository without the permission works, and only that
+// command refuses. A Gitea bot's token needs nothing, so nothing is reported there.
+func workflowPush(ctx context.Context, f forge.Admin, _ forge.RepoInfo, _ Options, rep *Report) error {
+	const name = "workflows permission"
+	if f.Kind() != forge.KindGitHub {
+		return nil
+	}
+	can, err := f.CanPushWorkflows(ctx)
+	switch {
+	case errors.Is(err, forge.ErrNotFound):
+		return nil // the App is not installed: the bot access step says so
+	case err != nil: // no App key (ErrUnsupported) or a failed read: not checked, onboarding goes on
+		rep.add(name, "unavailable", "not checked: %v", err)
+	case can:
+		rep.add(name, "ok", "the App has Workflows write: `/ai apply-ci` can push workflow files")
+	default:
+		rep.add(name, "todo", "the App lacks the Workflows permission (read and write), so `/ai apply-ci` cannot push workflow files until it is granted; see docs/onboarding.md")
+	}
 	return nil
 }
 
