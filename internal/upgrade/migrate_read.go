@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
-	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/project"
 )
 
 // Source is what reading a repository's migration needs: its files, and where its CI directory is.
@@ -16,23 +15,11 @@ type Source interface {
 	CIDir() string
 }
 
-// ReadMigration reads the generated workflows and project.yaml of a branch and returns what they
-// say about how the repository runs. When the workflows are in image mode, it also returns the
-// migration to install mode; otherwise (already migrated, or no workflow files) the Migration is
-// the zero value and nothing is to move. A file that cannot be parsed is an error that names it.
-func ReadMigration(ctx context.Context, f Source, branch string) (Detection, Migration, error) {
-	d, err := detect(ctx, f, branch)
-	if err != nil || !d.ImageMode {
-		return d, Migration{}, err
-	}
-	auth, err := readClaudeAuth(ctx, f, branch)
-	if err != nil {
-		return d, Migration{}, err
-	}
-	return d, PlanMigration(d, auth), nil
-}
-
-func detect(ctx context.Context, f Source, branch string) (Detection, error) {
+// Detect reads the generated workflows of a branch and says how the repository runs: whether
+// they are in image mode (to be migrated), which release and toolchain they pin, and their
+// runs-on labels. Install-mode workflows, or none, are not image mode. A file that cannot be
+// parsed is an error that names it.
+func Detect(ctx context.Context, f Source, branch string) (Detection, error) {
 	agents, err := readJob(ctx, f, branch, "agents.yaml", agentJob)
 	if err != nil {
 		return Detection{}, err
@@ -48,15 +35,17 @@ func detect(ctx context.Context, f Source, branch string) (Detection, error) {
 // the only one that ever ran in the go image.
 func detection(agents, sync jobFacts) Detection {
 	d := Detection{AgentRunsOn: agents.RunsOn, SyncRunsOn: sync.RunsOn, Toolchain: ToolchainBase}
-	for _, image := range []string{agents.Image, sync.Image} {
-		if tag, ok := runnerTag(image); ok {
-			d.ImageMode = true
-			d.Tag = tag
+	agentTag, agentImage := runnerTag(agents.Image)
+	syncTag, syncImage := runnerTag(sync.Image)
+	d.ImageMode = agentImage || syncImage
+	if agentImage && strings.HasSuffix(agentTag, "-go") {
+		d.Toolchain = ToolchainGo
+	}
+	for _, v := range []string{agents.Version, agentTag, syncTag} {
+		if v != "" {
+			d.Version = v
 			break
 		}
-	}
-	if strings.HasSuffix(d.Tag, "-go") {
-		d.Toolchain = ToolchainGo
 	}
 	return d
 }
@@ -73,19 +62,4 @@ func readJob(ctx context.Context, f Source, branch, file, job string) (jobFacts,
 		return jobFacts{}, fmt.Errorf("read %s: %w", path, err)
 	}
 	return parseJob(path, raw, job)
-}
-
-func readClaudeAuth(ctx context.Context, f Source, branch string) (string, error) {
-	raw, _, err := f.FileContent(ctx, branch, ProjectFile)
-	switch {
-	case errors.Is(err, forge.ErrNotFound):
-		return "", fmt.Errorf("%s is not on %s: this repository is not onboarded, run `harness onboard` first", ProjectFile, branch)
-	case err != nil:
-		return "", fmt.Errorf("read %s: %w", ProjectFile, err)
-	}
-	proj, err := project.Decode([]byte(raw))
-	if err != nil {
-		return "", fmt.Errorf("%s: %w", ProjectFile, err)
-	}
-	return proj.Claude.Auth, nil
 }

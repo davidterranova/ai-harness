@@ -41,25 +41,26 @@ func TestPlanMigration(t *testing.T) {
 		name       string
 		d          Detection
 		claudeAuth string
+		runnersSet bool
 		want       Migration // without Notes, checked apart
 		notes      []string  // each must appear in a note
 	}{
 		{
 			name:       "go keeps its labels and gets the Go image and golangci-lint",
-			d:          Detection{ImageMode: true, Tag: "v0.13.0-go", Toolchain: ToolchainGo, AgentRunsOn: []string{"agent"}, SyncRunsOn: []string{"ubuntu-latest"}},
+			d:          Detection{ImageMode: true, Version: "v0.13.0-go", Toolchain: ToolchainGo, AgentRunsOn: []string{"agent"}, SyncRunsOn: []string{"ubuntu-latest"}},
 			claudeAuth: "",
 			want: Migration{
 				AgentRunsOn:    []string{"agent"},
 				SyncRunsOn:     []string{"ubuntu-latest"},
 				AgentContainer: "golang:1.27-trixie",
-				AgentSetup:     []string{"go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0"},
+				AgentSetup:     []string{goLintSetup},
 				ClaudeAuth:     "oauth_token",
 			},
 			notes: []string{"runs-on agent kept", "runs-on ubuntu-latest kept", "public image golang:1.27-trixie", "golangci-lint v2.15.0", "claude.auth: oauth_token"},
 		},
 		{
 			name:       "base has no container and no setup",
-			d:          Detection{ImageMode: true, Tag: "v0.13.0", Toolchain: ToolchainBase, AgentRunsOn: []string{"harness-agent"}, SyncRunsOn: []string{"harness-sync"}},
+			d:          Detection{ImageMode: true, Version: "v0.13.0", Toolchain: ToolchainBase, AgentRunsOn: []string{"harness-agent"}, SyncRunsOn: []string{"harness-sync"}},
 			claudeAuth: "",
 			want:       Migration{AgentRunsOn: []string{"harness-agent"}, SyncRunsOn: []string{"harness-sync"}, ClaudeAuth: "oauth_token"},
 			notes:      []string{"agent container: none", "must provide what the repository's checks need"},
@@ -84,10 +85,17 @@ func TestPlanMigration(t *testing.T) {
 			want:       Migration{AgentRunsOn: []string{"a"}, ClaudeAuth: "oauth_token"},
 			notes:      []string{"harness.yaml has no runs-on to keep"},
 		},
+		{
+			name:       "runners already in project.yaml win: none is taken from the workflows",
+			d:          Detection{ImageMode: true, Version: "v0.13.0-go", Toolchain: ToolchainGo, AgentRunsOn: []string{"agent"}, SyncRunsOn: []string{"ubuntu-latest"}},
+			runnersSet: true,
+			want:       Migration{ClaudeAuth: "oauth_token"},
+			notes:      []string{"project.yaml already has them, so they win", "claude.auth: oauth_token"},
+		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			got := PlanMigration(tc.d, tc.claudeAuth)
+			got := PlanMigration(tc.d, tc.claudeAuth, tc.runnersSet)
 			notes := strings.Join(got.Notes, "\n")
 			got.Notes = nil
 			if !reflect.DeepEqual(got, tc.want) {
@@ -102,8 +110,20 @@ func TestPlanMigration(t *testing.T) {
 	}
 }
 
+// The setup runs in a `run:` block, where a failure of the download must fail the step.
+func TestGoLintSetupDownloadsThenRunsTheScriptOfItsTag(t *testing.T) {
+	const want = "curl -fsSL -o /tmp/golangci-lint-install.sh https://raw.githubusercontent.com/golangci/golangci-lint/v2.15.0/install.sh" +
+		` && sh /tmp/golangci-lint-install.sh -b "$(go env GOPATH)/bin" v2.15.0`
+	if goLintSetup != want {
+		t.Errorf("goLintSetup = %s\nwant %s", goLintSetup, want)
+	}
+	if strings.Contains(goLintSetup, "| sh") || strings.Contains(goLintSetup, "HEAD") {
+		t.Error("the setup must not pipe curl into sh, nor take the script of HEAD")
+	}
+}
+
 func TestPlanMigrationDoesNotAnnounceAnExistingClaudeAuth(t *testing.T) {
-	m := PlanMigration(Detection{ImageMode: true, Toolchain: ToolchainBase}, "api_key")
+	m := PlanMigration(Detection{ImageMode: true, Toolchain: ToolchainBase}, "api_key", false)
 	if n := strings.Join(m.Notes, "\n"); strings.Contains(n, "claude.auth") {
 		t.Errorf("notes announce a claude.auth that was already set:\n%s", n)
 	}

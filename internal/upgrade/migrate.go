@@ -19,9 +19,14 @@ const (
 	GolangCILintVersion = "v2.15.0"
 )
 
-// goLintSetup installs golangci-lint at the version of the image, which golang:* does not carry.
-// Both the install and the binary land in /go/bin, which the image has on its PATH.
-const goLintSetup = "go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@" + GolangCILintVersion
+// goLintSetup installs the release binary of golangci-lint, as image/Dockerfile does, with the
+// install script of the same tag (it checks the archive against the release's checksums). It
+// downloads to a file and runs it after `&&`, because a failure of `curl | sh` would not fail the
+// step: POSIX sh has no pipefail. The binary lands in $GOPATH/bin, which golang images have on
+// their PATH.
+const goLintSetup = "curl -fsSL -o /tmp/golangci-lint-install.sh " +
+	"https://raw.githubusercontent.com/golangci/golangci-lint/" + GolangCILintVersion + "/install.sh" +
+	` && sh /tmp/golangci-lint-install.sh -b "$(go env GOPATH)/bin" ` + GolangCILintVersion
 
 // Toolchains of the runner image.
 const (
@@ -35,9 +40,9 @@ type Detection struct {
 	// is to be migrated. It is unset for install-mode workflows, "already migrated", and for a
 	// repository with neither workflow file.
 	ImageMode bool
-	// Tag is the runner image tag the agents job pins, for example v0.13.0-go; empty when the job
-	// has none.
-	Tag string
+	// Version is the release the workflows run: the HARNESS_VERSION of an install-mode agents job,
+	// else the tag of its runner image, "-go" suffix included (v0.13.0-go); empty when neither says.
+	Version string
 	// Toolchain is ToolchainGo for a -go tag, else ToolchainBase.
 	Toolchain string
 	// AgentRunsOn and SyncRunsOn are the runs-on labels of the dispatch job of agents.yaml and of
@@ -61,27 +66,29 @@ type Migration struct {
 }
 
 // PlanMigration computes the migration of an image-mode repository. claudeAuth is the repository's
-// claude.auth, empty when it has none. It is a pure function of the detection.
-func PlanMigration(d Detection, claudeAuth string) Migration {
-	m := Migration{
-		AgentRunsOn: d.AgentRunsOn,
-		SyncRunsOn:  d.SyncRunsOn,
-		ClaudeAuth:  claudeAuth,
-	}
-	m.Notes = append(m.Notes, keptRunner("agent", "agents.yaml", d.AgentRunsOn), keptRunner("board sync", "harness.yaml", d.SyncRunsOn))
-
-	switch d.Toolchain {
-	case ToolchainGo:
-		m.AgentContainer = GoAgentContainer
-		m.AgentSetup = []string{goLintSetup}
-		m.Notes = append(m.Notes,
-			fmt.Sprintf("agent container: the Go toolchain of the runner image %s becomes the public image %s", d.Tag, GoAgentContainer),
-			fmt.Sprintf("agent setup: golangci-lint %s, which the runner image carried, is installed from source before each run", GolangCILintVersion),
-		)
+// claude.auth, empty when it has none. runnersSet says that project.yaml already has runners: they
+// win, so the migration carries none of the old workflows' runner settings. It is a pure function
+// of its arguments.
+func PlanMigration(d Detection, claudeAuth string, runnersSet bool) Migration {
+	m := Migration{ClaudeAuth: claudeAuth}
+	switch {
+	case runnersSet:
+		m.Notes = append(m.Notes, "runners: project.yaml already has them, so they win: the runs-on, container and setup of the old workflows are not applied")
 	default:
-		m.Notes = append(m.Notes, "agent container: none. The agent no longer runs in the runner image, so the agent runner must provide what the repository's checks need")
+		m.AgentRunsOn, m.SyncRunsOn = d.AgentRunsOn, d.SyncRunsOn
+		m.Notes = append(m.Notes, keptRunner("agent", "agents.yaml", d.AgentRunsOn), keptRunner("board sync", "harness.yaml", d.SyncRunsOn))
+		if d.Toolchain == ToolchainGo {
+			m.AgentContainer = GoAgentContainer
+			m.AgentSetup = []string{goLintSetup}
+			m.Notes = append(m.Notes,
+				fmt.Sprintf("agent container: the Go toolchain of the runner image %s becomes the public image %s", d.Version, GoAgentContainer),
+				fmt.Sprintf("agent setup: golangci-lint %s, which the runner image carried, is installed from its release before each run", GolangCILintVersion),
+			)
+		} else {
+			m.Notes = append(m.Notes, "agent container: none. The agent no longer runs in the runner image, so the agent runner must provide what the repository's checks need")
+		}
+		m.Notes = append(m.Notes, "board sync: the job no longer runs in the runner image either, so its runner must provide git, curl and tar")
 	}
-	m.Notes = append(m.Notes, "board sync: the job no longer runs in the runner image either, so its runner must provide git, curl and tar")
 
 	if m.ClaudeAuth == "" {
 		m.ClaudeAuth = agent.AuthOAuthToken

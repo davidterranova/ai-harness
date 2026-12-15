@@ -19,6 +19,9 @@ const (
 	syncJob  = "board-sync"
 )
 
+// versionEnv is the variable of an install-mode job that names the release it installs.
+const versionEnv = "HARNESS_VERSION"
+
 // jobFacts is what a generated workflow says about one job.
 type jobFacts struct {
 	// Found is false when the file has no such job.
@@ -27,14 +30,17 @@ type jobFacts struct {
 	RunsOn []string
 	// Image is the job's container image, empty when it runs on the runner itself.
 	Image string
+	// Version is the HARNESS_VERSION of the job's env, which install-mode workflows set.
+	Version string
 }
 
 // parseJob reads the job of a workflow file. The path only names the file in errors.
 func parseJob(path, raw, job string) (jobFacts, error) {
 	var doc struct {
 		Jobs map[string]struct {
-			RunsOn    yaml.Node `yaml:"runs-on"`
-			Container yaml.Node `yaml:"container"`
+			RunsOn    yaml.Node            `yaml:"runs-on"`
+			Container yaml.Node            `yaml:"container"`
+			Env       map[string]yaml.Node `yaml:"env"`
 		} `yaml:"jobs"`
 	}
 	if err := yaml.Unmarshal([]byte(raw), &doc); err != nil {
@@ -52,7 +58,7 @@ func parseJob(path, raw, job string) (jobFacts, error) {
 	if err != nil {
 		return jobFacts{}, fmt.Errorf("%s: container of job %s: %w", path, job, err)
 	}
-	return jobFacts{Found: true, RunsOn: runsOn, Image: image}, nil
+	return jobFacts{Found: true, RunsOn: runsOn, Image: image, Version: j.Env[versionEnv].Value}, nil
 }
 
 // labels reads a runs-on: one label, or a list of them. The group form of GitHub cannot be kept as
