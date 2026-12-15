@@ -64,6 +64,9 @@ type Claude struct {
 	// MaxTicketBudgetUSD is the highest budget a command may give a ticket (`--budget`); 0 means no
 	// ceiling. A repository's project.yaml can set its own.
 	MaxTicketBudgetUSD float64
+	// CLIVersion is the Claude Code CLI version the release pins (cli.version); empty when the
+	// catalog does not pin one.
+	CLIVersion string
 }
 
 // Agent is one agent definition, with Claude defaults applied.
@@ -136,6 +139,15 @@ func (c Config) Agent(name string) (Agent, error) {
 	return a, nil
 }
 
+// CLIVersion is the Claude Code CLI version this catalog pins, which the install step and the
+// runner image install. It fails when the catalog pins none.
+func (c Config) CLIVersion() (string, error) {
+	if c.Claude.CLIVersion == "" {
+		return "", errors.New("claude.yaml: cli.version is not set")
+	}
+	return c.Claude.CLIVersion, nil
+}
+
 // Plans reports whether the named agent refines or designs tickets, the work `/ai approve` and the
 // feedback `/ai fix` apply to. An agent that is not defined does not.
 func (c Config) Plans(name string) bool {
@@ -157,6 +169,9 @@ type claudeFile struct {
 		Mode   string `yaml:"mode"`
 		Secret string `yaml:"secret"`
 	} `yaml:"auth"`
+	CLI *struct {
+		Version string `yaml:"version"`
+	} `yaml:"cli"`
 	Models   map[string]string `yaml:"models"`
 	Defaults struct {
 		Model              string  `yaml:"model"`
@@ -189,6 +204,8 @@ type agentFile struct {
 		Design    bool `yaml:"design"`
 	} `yaml:"can"`
 }
+
+var cliVersion = regexp.MustCompile(`^\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$`)
 
 var agentName = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
 
@@ -233,6 +250,12 @@ func Load(fsys fs.FS) (Config, error) {
 func (cf claudeFile) toDomain() (Claude, error) {
 	c := Claude{AuthMode: cf.Auth.Mode, TokenEnv: cf.Auth.Secret, Models: cf.Models, MaxTurns: cf.Defaults.MaxTurns, TicketBudgetUSD: cf.Defaults.TicketBudgetUSD, MaxTicketBudgetUSD: cf.Defaults.MaxTicketBudgetUSD}
 	var errs []error
+	if cf.CLI != nil {
+		c.CLIVersion = cf.CLI.Version
+		if !cliVersion.MatchString(c.CLIVersion) {
+			errs = append(errs, fmt.Errorf("cli.version %q must look like 2.1.339", c.CLIVersion))
+		}
+	}
 	switch c.AuthMode {
 	case "oauth_token", "api_key":
 	default:

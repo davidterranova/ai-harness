@@ -3,6 +3,10 @@
 auth:
   mode: oauth_token
   secret: CLAUDE_CODE_OAUTH_TOKEN   # the environment variable the job gets from the Actions secret
+# The Claude Code CLI version every run uses, pinned here once so that agent behaviour ships with the
+# catalog: `install.sh --claude` and the runner image both take it from this file. Bump deliberately.
+cli:
+  version: 2.1.339
 models:
   fast: claude-haiku-5-5
   default: claude-sonnet-5-5
