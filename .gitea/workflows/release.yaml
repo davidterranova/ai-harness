@@ -1,0 +1,25 @@
+# Tags the merge of a release pull request: a push to main that changes Version in
+# internal/version/version.go gets the tag vX.Y.Z (release/tag.sh; nothing when the tag exists).
+# The tag is made through the API with the bot's token (AI_BOT_TOKEN): a tag made with the job's own
+# token starts no run, and this one has to start image.yaml, which publishes the image and then the
+# release and the package. See docs/releases.md.
+name: release
+on:
+  push:
+    branches: [main]
+    paths: [internal/version/version.go]
+
+jobs:
+  tag:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Tag the version
+        env:
+          TOKEN: ${{ secrets.AI_BOT_TOKEN }}
+          API_URL: ${{ github.api_url }}
+          REPO: ${{ github.repository }}
+        run: sh release/tag.sh

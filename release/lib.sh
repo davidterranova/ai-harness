@@ -1,5 +1,6 @@
 #!/bin/sh
-# Shared by the release scripts (tag.sh, check.sh, changelog.sh, notes.sh, package.sh, publish.sh),
+# Shared by the release scripts (cut.sh, tag.sh, check.sh, changelog.sh, notes.sh, package.sh,
+# publish.sh, upload.sh),
 # which run from the repository root. Source it; it sets nothing but functions and BODY.
 #
 # The platform API needs API_URL (".../api/v1"), REPO (owner/name) and TOKEN in the environment.
@@ -29,8 +30,20 @@ BODY=$(mktemp)
 # never on a command line, in a URL or in a git remote.
 api() {
   _method=$1; _path=$2; shift 2
+  call "$_method" "$API_URL/repos/$REPO$_path" "$@"
+}
+
+# call METHOD URL [curl args...] is api for any URL (the package registry is not under /repos).
+call() {
+  _method=$1; _url=$2; shift 2
   STATUS=$(printf 'header = "Authorization: token %s"\n' "$TOKEN" |
-    curl -sS -K - -X "$_method" -o "$BODY" -w '%{http_code}' "$@" "$API_URL/repos/$REPO$_path") || STATUS=000
+    curl -sS -K - -X "$_method" -o "$BODY" -w '%{http_code}' "$@" "$_url") || STATUS=000
+}
+
+# section FILE HEADING prints the body of the section whose heading line is exactly HEADING (up to
+# the next "## " heading), without leading blank lines.
+section() {
+  awk -v h="$2" '$0 == h { f = 1; next } f && /^## / { exit } f' "$1" | sed '/./,$!d'
 }
 
 # api_fail WHAT stops with what the platform answered.
