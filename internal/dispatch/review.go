@@ -230,8 +230,9 @@ func (r *stateRun) review(ctx context.Context) error {
 		}
 	default:
 		if parent {
-			// Findings about the parent pull request itself send the ticket back for a rework of it; code
-			// findings are told apart so that a fix part can hold them (a later part).
+			// This branch is the rework of the parent pull request: either every blocking finding is
+			// tagged `[pull-request]`, or the workflow has no fix part (below feature@8). The counts
+			// are logged to tell the two apart.
 			about, code := splitBlocking(body)
 			s.Log.Info("parent pull request review classified", "issue", number, "about_pull_request", len(about), "code", len(code))
 		}
