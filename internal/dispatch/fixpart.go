@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
@@ -21,7 +22,8 @@ import (
 //   - merge-trunk: in the part's body, when the trunk could not be merged into the parent branch.
 const (
 	reviewMarkerFmt  = "<!-- ai-harness:review #%d entry=%d round=%d -->"
-	fixRoundFmt      = "<!-- ai-harness:fix-round #%d entry=%d source=review:%d -->"
+	fixRoundFmt      = "<!-- ai-harness:fix-round #%d entry=%d source=%s:%d -->"
+	fixBusyFmt       = "<!-- ai-harness:fix-busy #%d entry=%d source=%s:%d -->"
 	fixResumeFmt     = "<!-- ai-harness:fix-resume #%d entry=%d retry=%d -->"
 	fixPartFmt       = "<!-- ai-harness:fix-part #%d entry=%d -->"
 	mergeTrunkMarker = "<!-- ai-harness:merge-trunk -->"
@@ -29,21 +31,111 @@ const (
 
 var (
 	reviewMarker = regexp.MustCompile(`<!-- ai-harness:review #(\d+) entry=(\d+) round=(\d+) -->`)
-	fixRoundTag  = regexp.MustCompile(`<!-- ai-harness:fix-round #(\d+) entry=(\d+) source=review:(\d+) -->`)
+	fixRoundTag  = regexp.MustCompile(`<!-- ai-harness:fix-round #(\d+) entry=(\d+) source=(review|comment):(\d+) -->`)
 )
 
-// fixSource is what a fix part is made from: a review of the parent pull request.
+// The kinds of source a fix round is claimed for: a review of the parent pull request (the AI's or a
+// person's), or a person's `/ai fix` comment.
+const (
+	sourceReview  = "review"
+	sourceComment = "comment"
+)
+
+// fixSource is what a fix part is made from: a review of the parent pull request, or a `/ai fix`.
 type fixSource struct {
-	ReviewID int64
-	Round    int
-	Findings []finding // the blocking findings about the code
-	URL      string    // the review's link, or the pull request's when the platform gives none
+	Kind     string // sourceReview or sourceComment
+	ID       int64  // the review's or the comment's id
+	Round    int    // the review round of an AI review; 0 for a person's source
+	Author   string // the person who asked; empty for an AI review
+	Findings []finding
+	// Criteria are the ready-made acceptance criteria of a person's source, each with its link.
+	Criteria []string
+	URL      string // the review's link, or the pull request's when the platform gives none
 	PullURL  string
+}
+
+// human reports whether a person made the source.
+func (src fixSource) human() bool { return src.Author != "" }
+
+// count is how many acceptance criteria the source gives.
+func (src fixSource) count() int { return len(src.Findings) + len(src.Criteria) }
+
+// title is the fix part's title.
+func (src fixSource) title(number int64) string {
+	if src.human() {
+		return fmt.Sprintf("Changes requested on #%d by @%s", number, src.Author)
+	}
+	return fmt.Sprintf("Review round %d of #%d: changes requested", src.Round, number)
+}
+
+// intro says where the part comes from.
+func (src fixSource) intro(branch string) string {
+	switch {
+	case src.Kind == sourceComment:
+		return fmt.Sprintf("@%s asked for a fix on %s. Do what the acceptance criteria say on top of the parent branch `%s`: this part's pull request targets it.", src.Author, src.PullURL, branch)
+	case src.human():
+		return fmt.Sprintf("@%s requested changes on %s. Address the acceptance criteria below on top of the parent branch `%s`: this part's pull request targets it.", src.Author, src.URL, branch)
+	}
+	return fmt.Sprintf("The review of %s (round %d) requested changes. Fix the blocking findings below on top of the parent branch `%s`: this part's pull request targets it.", src.PullURL, src.Round, branch)
+}
+
+// criterion formats text as one acceptance criterion that ends with a link.
+func criterion(text, label, link string) string {
+	return fmt.Sprintf("%s [%s](%s)", strings.ReplaceAll(strings.TrimSpace(text), "\n", "\n  "), label, link)
+}
+
+// commentSource is the source of a person's `/ai fix <what>`.
+func commentSource(id int64, author, instruction string, pr forge.PullRequest) fixSource {
+	return fixSource{
+		Kind: sourceComment, ID: id, Author: author, URL: pr.URL, PullURL: pr.URL,
+		Criteria: []string{criterion(instruction, "asked by @"+author, pr.URL)},
+	}
+}
+
+// humanReviewSource is the source of a person's request-changes review: its body, and the line
+// comments its author made on the pull request since the ticket entered review (TD-4). The line
+// comments carry no review id, so the time and the author select them; commands are left out.
+func (s *Service) humanReviewSource(ctx context.Context, rv forge.Review, pr forge.PullRequest, since time.Time) (fixSource, error) {
+	src := fixSource{Kind: sourceReview, ID: rv.ID, Author: rv.Author, URL: rv.URL, PullURL: pr.URL}
+	if src.URL == "" {
+		src.URL = pr.URL
+	}
+	if strings.TrimSpace(rv.Body) != "" {
+		src.Criteria = append(src.Criteria, criterion(rv.Body, "Review", src.URL))
+	}
+	lines, err := s.T.ListLineComments(ctx, pr.Number)
+	if err != nil {
+		return fixSource{}, fmt.Errorf("list line comments of #%d: %w", pr.Number, err)
+	}
+	for _, c := range lines {
+		if c.Author != rv.Author || !c.CreatedAt.After(since) {
+			continue
+		}
+		if _, _, isCommand := ParseCommand(c.Body); isCommand {
+			continue
+		}
+		where := fmt.Sprintf("`%s:%d`", c.Path, c.Line)
+		if c.Line == 0 {
+			where = fmt.Sprintf("`%s`", c.Path)
+		}
+		if c.Outdated {
+			where += " (outdated)"
+		}
+		link := c.URL
+		if link == "" {
+			link = src.URL
+		}
+		src.Criteria = append(src.Criteria, criterion(where+": "+c.Body, "Comment", link))
+	}
+	if len(src.Criteria) == 0 {
+		src.Criteria = []string{criterion("Address the changes requested in the review.", "Review", src.URL)}
+	}
+	return src, nil
 }
 
 // fixSourceOf reads the code findings and the round out of a review the engine posted.
 func fixSourceOf(rv forge.Review, pr forge.PullRequest) fixSource {
-	src := fixSource{ReviewID: rv.ID, URL: rv.URL, PullURL: pr.URL}
+	src := fixSource{Kind: sourceReview, ID: rv.ID, URL: rv.URL, PullURL: pr.URL}
 	if src.URL == "" {
 		src.URL = pr.URL
 	}
@@ -73,20 +165,20 @@ func (s *Service) findReview(ctx context.Context, pull, number, entry int64) (fo
 }
 
 // fixRoundClaim returns the oldest claim of a fix round for this stay of the ticket in review: the
-// claim's comment, and the review it is made from.
-func fixRoundClaim(comments []forge.Comment, bot string, number, entry int64) (claim, review int64, ok bool) {
+// claim's comment, and the source it is made from (its kind and id).
+func fixRoundClaim(comments []forge.Comment, bot string, number, entry int64) (claim int64, kind string, source int64, ok bool) {
 	for _, c := range comments {
 		if c.Author != bot || (ok && c.ID > claim) {
 			continue
 		}
 		for _, m := range fixRoundTag.FindAllStringSubmatch(c.Body, -1) {
 			if m[1] == strconv.FormatInt(number, 10) && m[2] == strconv.FormatInt(entry, 10) {
-				claim, ok = c.ID, true
-				review, _ = strconv.ParseInt(m[3], 10, 64)
+				claim, ok, kind = c.ID, true, m[3]
+				source, _ = strconv.ParseInt(m[4], 10, 64)
 			}
 		}
 	}
-	return claim, review, ok
+	return claim, kind, source, ok
 }
 
 // requireParentBranch fails, naming the branch, when the parent branch of a ticket is gone.
@@ -101,8 +193,8 @@ func (s *Service) requireParentBranch(ctx context.Context, number int64, branch 
 
 // claimFixRound records that this job opens the fix part of the round. It reports false when an older
 // claim exists: that job does the work, and this claim is withdrawn, as claimRun does.
-func (s *Service) claimFixRound(ctx context.Context, number, entry, review int64) (bool, error) {
-	mine, err := s.T.Comment(ctx, number, "**ai-harness**: opening the fix part for this review.\n\n"+fmt.Sprintf(fixRoundFmt, number, entry, review))
+func (s *Service) claimFixRound(ctx context.Context, number, entry int64, kind string, source int64) (bool, error) {
+	mine, err := s.T.Comment(ctx, number, "**ai-harness**: opening the fix part for this request.\n\n"+fmt.Sprintf(fixRoundFmt, number, entry, kind, source))
 	if err != nil {
 		return false, fmt.Errorf("claim the fix round of #%d: %w", number, err)
 	}
@@ -110,7 +202,7 @@ func (s *Service) claimFixRound(ctx context.Context, number, entry, review int64
 	if err != nil {
 		return false, fmt.Errorf("list comments of #%d: %w", number, err)
 	}
-	if id, _, ok := fixRoundClaim(comments, s.Bot, number, entry); ok && id != mine.ID {
+	if id, _, _, ok := fixRoundClaim(comments, s.Bot, number, entry); ok && id != mine.ID {
 		return false, s.T.DeleteComment(ctx, mine.ID)
 	}
 	return true, nil
@@ -142,8 +234,7 @@ func (s *Service) finishFixRound(ctx context.Context, is forge.Issue, w workflow
 			return forge.Issue{}, err
 		}
 		body := fixPartBody(is, parent, entry, src, conflicts)
-		title := fmt.Sprintf("Review round %d of #%d: changes requested", src.Round, n)
-		if part, err = s.T.CreatePart(ctx, n, title, body, []string{w.Ref().Label(), back.Label}); err != nil {
+		if part, err = s.T.CreatePart(ctx, n, src.title(n), body, []string{w.Ref().Label(), back.Label}); err != nil {
 			return forge.Issue{}, fmt.Errorf("create the fix part of #%d: %w", n, err)
 		}
 	}
@@ -154,7 +245,7 @@ func (s *Service) finishFixRound(ctx context.Context, is forge.Issue, w workflow
 		return forge.Issue{}, fmt.Errorf("move #%d to %s: %w", n, to.Column, err)
 	}
 	s.setAgentLabel(ctx, n, "")
-	s.Log.Info("fix part opened", "issue", n, "part", part.Number, "round", src.Round)
+	s.Log.Info("fix part opened", "issue", n, "part", part.Number, "round", src.Round, "source", src.Kind)
 	if o := (openedPart{ticket: n, part: part.Number}); !slices.Contains(s.opened, o) {
 		s.opened = append(s.opened, o)
 	}
@@ -233,8 +324,10 @@ func (s *Service) mergeTrunk(ctx context.Context, number int64, parent string) (
 // blocking code finding, the design link, and the markers.
 func fixPartBody(parent forge.Issue, branch string, entry int64, src fixSource, conflicts []string) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "Split from #%d.\n\nThe review of %s (round %d) requested changes. Fix the blocking findings below on top of the parent branch `%s`: this part's pull request targets it.\n\n## Acceptance criteria\n\n",
-		parent.Number, src.PullURL, src.Round, branch)
+	fmt.Fprintf(&b, "Split from #%d.\n\n%s\n\n## Acceptance criteria\n\n", parent.Number, src.intro(branch))
+	for _, c := range src.Criteria {
+		fmt.Fprintf(&b, "- %s\n", c)
+	}
 	for _, f := range src.Findings {
 		fmt.Fprintf(&b, "- %s", f.Subject)
 		if f.Anchor != "" {
@@ -264,8 +357,88 @@ func fixPartBody(parent forge.Issue, branch string, entry int64, src fixSource, 
 }
 
 // fixSummary is what the reviewer's summary says once the fix part exists.
-func fixSummary(part forge.Issue, findings int, to workflow.State) string {
-	return fmt.Sprintf("Changes requested: fix part #%d holds the %d blocking code finding(s); the ticket waits in **%s** until it is done.", part.Number, findings, to.Column)
+func fixSummary(part forge.Issue, src fixSource, to workflow.State) string {
+	if src.human() {
+		return fmt.Sprintf("Changes requested by @%s: fix part #%d holds the %d acceptance criteria; the ticket waits in **%s** until it is done.", src.Author, part.Number, src.count(), to.Column)
+	}
+	return fmt.Sprintf("Changes requested: fix part #%d holds the %d blocking code finding(s); the ticket waits in **%s** until it is done.", part.Number, src.count(), to.Column)
+}
+
+// fixablePull returns the parent branch when a request on the ticket's pull request opens a fix part:
+// the workflow has a fix_part_opened move from the state, and the ticket owns the pull request's head
+// as its parent branch.
+func (s *Service) fixablePull(ctx context.Context, number int64, w workflow.Workflow, state workflow.State, pr forge.PullRequest) (string, bool, error) {
+	if _, ok := w.FixPartTarget(state); !ok {
+		return "", false, nil
+	}
+	own, ok, err := s.ownParentBranch(ctx, number, w)
+	if err != nil || !ok || own != pr.Head {
+		return "", false, err
+	}
+	return own, true, nil
+}
+
+// openHumanFix claims the fix round of a person's request, reads the source, and finishes the round.
+// It claims first, so that a failure after it leaves a claim that `/ai retry` resumes. It reports
+// false, with no part, when an older claim for this stay in review exists: that round is the one that
+// runs. An error after the claim is already on the ticket as a failure comment (NFR-4).
+func (s *Service) openHumanFix(ctx context.Context, is forge.Issue, w workflow.Workflow, state workflow.State, parent string, entry int64, kind string, id int64, build func() (fixSource, error)) (forge.Issue, fixSource, bool, error) {
+	won, err := s.claimFixRound(ctx, is.Number, entry, kind, id)
+	if err != nil || !won {
+		return forge.Issue{}, fixSource{}, false, err
+	}
+	src, err := build()
+	if err == nil {
+		var part forge.Issue
+		if part, err = s.finishFixRound(ctx, is, w, state, parent, entry, src); err == nil {
+			return part, src, true, nil
+		}
+	}
+	return forge.Issue{}, fixSource{}, true, s.failFixRound(ctx, is.Number, err)
+}
+
+// failFixRound tells the ticket that a fix round stopped: a comment, and ai/failed (NFR-4). Comment
+// `/ai retry` finishes the round without asking for anything again.
+func (s *Service) failFixRound(ctx context.Context, number int64, cause error) error {
+	s.Log.Error("fix round failed", "issue", number, "error", cause)
+	s.setAgentLabel(ctx, number, labelFailed)
+	_, err := s.T.Comment(ctx, number, fmt.Sprintf("**ai-harness**: the fix round stopped: %s\n\n[Run log](%s). Comment `/ai retry` to run it again.", oneLine(cause.Error()), s.RunURL))
+	return err
+}
+
+// openRoundText says that a fix round is already open for this stay in review, and links its part when
+// the part exists.
+func (s *Service) openRoundText(ctx context.Context, number, entry int64) (string, error) {
+	part, found, err := s.findFixPart(ctx, number, entry)
+	if err != nil {
+		return "", err
+	}
+	text := "A fix round is already open for this stay in review"
+	if found {
+		text += fmt.Sprintf(": fix part #%d holds it", part.Number)
+	}
+	return text + ". This request is not in it; it counts in the next review, once the round is done.", nil
+}
+
+// noteFixRoundOpen posts openRoundText once for each source (a person's review that lost the claim to
+// an open round).
+func (s *Service) noteFixRoundOpen(ctx context.Context, number, entry int64, src fixSource) error {
+	tag := fmt.Sprintf(fixBusyFmt, number, entry, src.Kind, src.ID)
+	comments, err := s.T.ListComments(ctx, number)
+	if err != nil {
+		return fmt.Errorf("list comments of #%d: %w", number, err)
+	}
+	for _, c := range comments {
+		if c.Author == s.Bot && strings.Contains(c.Body, tag) {
+			return nil
+		}
+	}
+	text, err := s.openRoundText(ctx, number, entry)
+	if err != nil {
+		return err
+	}
+	_, err = s.T.Comment(ctx, number, fmt.Sprintf("**ai-harness**: @%s requested changes. %s\n\n%s", src.Author, text, tag))
+	return err
 }
 
 // resumeFixRound finishes a fix round that stopped midway, when `/ai retry` asks for it: the reviewer
@@ -277,7 +450,7 @@ func (s *Service) resumeFixRound(ctx context.Context, is forge.Issue, w workflow
 	if !ok {
 		return false, false, nil
 	}
-	claimID, reviewID, ok := fixRoundClaim(comments, s.Bot, n, entry)
+	claimID, kind, sourceID, ok := fixRoundClaim(comments, s.Bot, n, entry)
 	if !ok {
 		return false, false, nil
 	}
@@ -304,46 +477,79 @@ func (s *Service) resumeFixRound(ctx context.Context, is forge.Issue, w workflow
 			return true, false, s.T.DeleteComment(ctx, mine.ID)
 		}
 	}
-	part, count, err := s.resumeFixParts(ctx, is, w, state, entry, reviewID)
+	part, src, err := s.resumeFixParts(ctx, is, w, state, entry, kind, sourceID)
 	if err != nil {
 		s.Log.Error("fix round failed", "issue", n, "error", err)
 		s.setAgentLabel(ctx, n, labelFailed)
 		body := fmt.Sprintf("**ai-harness**: the fix round stopped: %s\n\n[Run log](%s). Comment `/ai retry` to run it again.", oneLine(err.Error()), s.RunURL)
 		return true, true, s.finishRun(ctx, n, mine.ID, body)
 	}
-	return true, true, s.finishRun(ctx, n, mine.ID, "🔎 "+fixSummary(part, count, to))
+	return true, true, s.finishRun(ctx, n, mine.ID, "🔎 "+fixSummary(part, src, to))
 }
 
-// resumeFixParts rebuilds the source of a stopped round from its review and runs the rest of it.
-func (s *Service) resumeFixParts(ctx context.Context, is forge.Issue, w workflow.Workflow, state workflow.State, entry, reviewID int64) (forge.Issue, int, error) {
+// resumeFixParts rebuilds the source of a stopped round from its review or its comment and runs the
+// rest of it.
+func (s *Service) resumeFixParts(ctx context.Context, is forge.Issue, w workflow.Workflow, state workflow.State, entry int64, kind string, id int64) (forge.Issue, fixSource, error) {
 	n := is.Number
 	pr, err := s.pullForIssue(ctx, n)
 	if err != nil {
-		return forge.Issue{}, 0, err
+		return forge.Issue{}, fixSource{}, err
 	}
-	reviews, err := s.T.ListReviews(ctx, pr.Number)
+	src, err := s.rebuildSource(ctx, n, pr, state, kind, id)
 	if err != nil {
-		return forge.Issue{}, 0, fmt.Errorf("list reviews of #%d: %w", pr.Number, err)
-	}
-	var src fixSource
-	found := false
-	for _, rv := range reviews {
-		if rv.ID == reviewID {
-			src, found = fixSourceOf(rv, pr), true
-		}
-	}
-	if !found {
-		return forge.Issue{}, 0, fmt.Errorf("review %d of #%d: %w", reviewID, pr.Number, forge.ErrNotFound)
+		return forge.Issue{}, fixSource{}, err
 	}
 	parent, ok, err := s.ownParentBranch(ctx, n, w)
 	if err != nil {
-		return forge.Issue{}, 0, err
+		return forge.Issue{}, fixSource{}, err
 	}
 	if !ok {
-		return forge.Issue{}, 0, fmt.Errorf("#%d has no parent branch recorded", n)
+		return forge.Issue{}, fixSource{}, fmt.Errorf("#%d has no parent branch recorded", n)
 	}
 	part, err := s.finishFixRound(ctx, is, w, state, parent, entry, src)
-	return part, len(src.Findings), err
+	return part, src, err
+}
+
+// rebuildSource reads again what a claimed round is made from: an AI review, a person's review (with
+// its line comments since the ticket entered review), or a `/ai fix` comment on the ticket or on its
+// pull request.
+func (s *Service) rebuildSource(ctx context.Context, ticket int64, pr forge.PullRequest, state workflow.State, kind string, id int64) (fixSource, error) {
+	if kind == sourceComment {
+		for _, number := range []int64{ticket, pr.Number} {
+			comments, err := s.T.ListComments(ctx, number)
+			if err != nil {
+				return fixSource{}, fmt.Errorf("list comments of #%d: %w", number, err)
+			}
+			for _, c := range comments {
+				if verb, args, ok := ParseCommand(c.Body); ok && c.ID == id && verb == "fix" {
+					_, rest, err := s.parseOverride(args)
+					if err != nil {
+						rest = args
+					}
+					return commentSource(id, c.Author, rest, pr), nil
+				}
+			}
+		}
+		return fixSource{}, fmt.Errorf("fix comment %d of #%d: %w", id, ticket, forge.ErrNotFound)
+	}
+	reviews, err := s.T.ListReviews(ctx, pr.Number)
+	if err != nil {
+		return fixSource{}, fmt.Errorf("list reviews of #%d: %w", pr.Number, err)
+	}
+	for _, rv := range reviews {
+		switch {
+		case rv.ID != id:
+		case rv.Author == s.Bot:
+			return fixSourceOf(rv, pr), nil
+		default:
+			events, err := s.T.LabelEvents(ctx, ticket)
+			if err != nil {
+				return fixSource{}, fmt.Errorf("label events of #%d: %w", ticket, err)
+			}
+			return s.humanReviewSource(ctx, rv, pr, entryTime(events, state.Label))
+		}
+	}
+	return fixSource{}, fmt.Errorf("review %d of #%d: %w", id, pr.Number, forge.ErrNotFound)
 }
 
 // pullRequestTag marks a finding about the parent pull request itself (its description) rather than

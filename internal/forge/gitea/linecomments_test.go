@@ -10,13 +10,14 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 )
 
 const (
 	reviewsJSON = `[{"id":1,"state":"COMMENT","user":{"login":"dev"}},{"id":2,"state":"PENDING","user":{"login":"dev"}},{"id":3,"state":"COMMENT","user":{"login":"dev"}}]`
-	review1JSON = `[{"id":30,"body":"/ai ask why?","path":"a.go","position":12,"diff_hunk":"@@ -1 +1 @@","user":{"login":"dev"},"html_url":"http://g/o/r/pulls/3#issuecomment-30"},
+	review1JSON = `[{"id":30,"body":"/ai ask why?","path":"a.go","position":12,"diff_hunk":"@@ -1 +1 @@","user":{"login":"dev"},"html_url":"http://g/o/r/pulls/3#issuecomment-30","created_at":"2026-12-01T10:00:00Z"},
 		{"id":31,"body":"old side","path":"b.go","position":-4,"user":{"login":"dev"}}]`
 	review3JSON = `[{"id":32,"body":"again","path":"a.go","position":12,"user":{"login":"dev"}},
 		{"id":33,"body":"moved","path":"c.go","position":0,"original_position":7,"commit_id":"bbb","original_commit_id":"aaa","user":{"login":"dev"}}]`
@@ -68,7 +69,7 @@ func TestListLineComments(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []forge.LineComment{
-		{ID: 30, Author: "dev", Body: "/ai ask why?", Path: "a.go", Line: 12, DiffHunk: "@@ -1 +1 @@", ThreadID: 30, URL: "http://g/o/r/pulls/3#issuecomment-30"},
+		{ID: 30, Author: "dev", Body: "/ai ask why?", Path: "a.go", Line: 12, DiffHunk: "@@ -1 +1 @@", ThreadID: 30, URL: "http://g/o/r/pulls/3#issuecomment-30", CreatedAt: time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)},
 		{ID: 31, Author: "dev", Body: "old side", Path: "b.go", Line: 4, ThreadID: 31},
 		{ID: 32, Author: "dev", Body: "again", Path: "a.go", Line: 12, ThreadID: 30},
 		{ID: 33, Author: "dev", Body: "moved", Path: "c.go", Line: 7, ThreadID: 33, Outdated: true},

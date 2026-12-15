@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"time"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 )
@@ -24,15 +25,16 @@ const canReplyInThread = false
 // apiLineComment is a Gitea pull request review comment. Its id is the one of the issue comment of
 // the same line comment, so EditComment and DeleteComment work on it.
 type apiLineComment struct {
-	ID               int64  `json:"id"`
-	Body             string `json:"body"`
-	Path             string `json:"path"`
-	DiffHunk         string `json:"diff_hunk"`
-	Position         int    `json:"position"`
-	OriginalPosition int    `json:"original_position"`
-	CommitID         string `json:"commit_id"`
-	OriginalCommitID string `json:"original_commit_id"`
-	HTMLURL          string `json:"html_url"`
+	ID               int64     `json:"id"`
+	Body             string    `json:"body"`
+	Path             string    `json:"path"`
+	DiffHunk         string    `json:"diff_hunk"`
+	Position         int       `json:"position"`
+	OriginalPosition int       `json:"original_position"`
+	CommitID         string    `json:"commit_id"`
+	OriginalCommitID string    `json:"original_commit_id"`
+	HTMLURL          string    `json:"html_url"`
+	CreatedAt        time.Time `json:"created_at"`
 	User             struct {
 		Login string `json:"login"`
 	} `json:"user"`
@@ -53,7 +55,7 @@ func (l apiLineComment) toDomain() forge.LineComment {
 	}
 	return forge.LineComment{
 		ID: l.ID, Author: l.User.Login, Body: l.Body, Path: l.Path, Line: line, DiffHunk: l.DiffHunk,
-		ThreadID: l.ID, URL: l.HTMLURL,
+		ThreadID: l.ID, URL: l.HTMLURL, CreatedAt: l.CreatedAt,
 		Outdated: l.CommitID != "" && l.OriginalCommitID != "" && l.CommitID != l.OriginalCommitID,
 	}
 }

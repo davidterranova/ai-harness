@@ -595,6 +595,10 @@ func checkLineComments(t *testing.T, f Fixture) {
 		t.Errorf("line comment: got %+v, want an id, author %s, path %s, line 1, a diff hunk and a thread", root, f.Login, path)
 	}
 
+	if root.CreatedAt.IsZero() || listed[1].CreatedAt.IsZero() {
+		t.Errorf("line comments: got created at %v and %v, want both set", root.CreatedAt, listed[1].CreatedAt)
+	}
+
 	reply, err := f.Forge.ReplyInThread(ctx, pr.Number, root.ThreadID, "A reply of the forge conformance suite.")
 	if err != nil {
 		if f.Forge.CanReplyInThread() {
