@@ -145,6 +145,17 @@ func fixSourceOf(rv forge.Review, pr forge.PullRequest) fixSource {
 		text = text[:loc[0]]
 	}
 	_, src.Findings = splitBlocking(text)
+	if len(src.Findings) == 0 {
+		// The engine read no blocking finding: the part quotes the review's findings text whole.
+		if _, findings, ok := strings.Cut(text, "\n\n"); ok { // the first paragraph is the engine's heading
+			text = findings
+		}
+		text = strings.TrimSpace(text)
+		if text == "" {
+			text = "Address the changes requested in the review."
+		}
+		src.Criteria = []string{criterion(clip(text, commentLimit), "Review", src.URL)}
+	}
 	return src
 }
 
