@@ -152,7 +152,7 @@ func newEnv(t *testing.T) *env {
 		T: home, Bot: "ai-bot", Catalog: testCatalog(t), Targets: e.targets,
 		BotFor:       func(context.Context, forge.Admin) (string, error) { return "ai-bot", nil },
 		AllowedUsers: []string{"dev"},
-		Version:      "v0.14.0",
+		Version:      "v0.14.1",
 		Sums:         releaseSums{},
 		RunURL:       runURL,
 		Log:          slog.New(slog.NewTextHandler(e.logs, nil)),
@@ -635,7 +635,7 @@ func TestTheOptionsOfTheRequestReachTheTarget(t *testing.T) {
 	}
 	files := e.target.commits[0]
 	contains(t, files[".gitea/workflows/agents.yaml"], "HARNESS_VERSION: v0.15.0\n", "runs-on: [self-hosted, linux]\n", `container: "golang:1.27"`,
-		"ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}", "          go install x@v1\n          make deps\n", "--claude")
+		"ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}", "          go install x@v1\n          make deps\n", `HARNESS_INSTALL_CLAUDE: "true"`)
 	contains(t, files[".gitea/workflows/harness.yaml"], "runs-on: small\n")
 	contains(t, files[".ai-harness/project.yaml"], "auth: api_key", "runs_on: [self-hosted, linux]", `container: "golang:1.27"`, `- "make deps"`)
 	contains(t, reply, "`[ok]` **release checksum**", "`[ok]` **secret HARNESS_DOWNLOAD_TOKEN**: not set (optional)")
@@ -660,7 +660,7 @@ func TestAReleaseThatCannotBeFetchedFailsTheRequestNamingIt(t *testing.T) {
 	if err == nil {
 		t.Fatal("the job must fail")
 	}
-	contains(t, reply, "### Failed", "https://dl.test/v0.14.0/harness_v0.14.0_checksums.txt")
+	contains(t, reply, "### Failed", "https://dl.test/v0.14.1/harness_v0.14.1_checksums.txt")
 	if !e.target.untouched() {
 		t.Fatal("the target changed")
 	}

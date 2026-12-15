@@ -28,7 +28,7 @@ A maintainer onboards a Gitea or a GitHub repository from `ai-harness` alone: no
    | `check` | no | One command per line: what must pass before an agent's change is pushed. Default for Go: gofmt, `go vet ./...`, `go test ./...`. |
    | `maintainers` | no | Who may push to and merge into the default branch. |
    | `allowed-users` | no | Who may command agents. Default: the maintainers. |
-   | `version` | no | The harness release the repository installs, `v0.14.0` or later. Default: the engine's version. `image-tag`, its old name, is still accepted, and the reply notes it. |
+   | `version` | no | The harness release the repository installs, `v0.14.1` or later. Default: the engine's version. `image-tag`, its old name, is still accepted, and the reply notes it. |
    | `claude-auth` | no | `oauth_token` (default) or `api_key`. |
    | `runs-on-agent` | no | Runner labels of the agent job, comma-separated. Default `ubuntu-latest`. |
    | `runs-on-sync` | no | Runner labels of the board-sync job, comma-separated. Default `ubuntu-latest`. |
@@ -106,7 +106,7 @@ runners:
 
 `harness onboard` writes the section from `--runs-on-agent`, `--runs-on-sync`, `--agent-container` and `--setup` (repeatable), and the workflows follow it. A change to `runners` takes effect when the workflows are rendered again, with `harness upgrade`. `ubuntu-latest` is a GitHub-hosted runner on GitHub, and a label of your own runners on Gitea.
 
-**What a runner needs.** Linux or macOS, on amd64 or arm64, with `sh`, `curl`, `tar`, `git`, and `sha256sum` or `shasum`. The agent job also needs the repository's toolchain. When `container` is set, the image needs the same tools, and the runner must be able to run containers. The first step of each job, *Install the harness*, downloads the release for the runner's system and architecture, checks it, and puts `harness` on the path. The agent job's install step also installs the Claude Code version the release pins. An install is kept in the runner's tool cache, so a runner that keeps its cache downloads a release once.
+**What a runner needs.** Linux or macOS, on amd64 or arm64, with `sh`, `curl`, `tar`, `git`, and `sha256sum` or `shasum`. The agent job also needs `bash` (the Claude Code installer runs in it) and the repository's toolchain. When `container` is set, the image needs the same tools, and the runner must be able to run containers. The first step of each job, *Install the harness*, downloads the release for the runner's system and architecture, checks it, and puts `harness` on the path. The Claude Code version the release pins is installed by the engine, in the agent job, only when an agent is about to run: most events start none, and the download is large (from 20 seconds to a few minutes). An install of the harness is kept in the runner's tool cache, so a runner that keeps its cache downloads a release once.
 
 **The toolchain** comes from one of three places:
 
@@ -197,7 +197,7 @@ Useful flags:
 |---|---|---|
 | `--check <cmd>` (repeatable) | Go: gofmt, `go vet ./...`, `go test ./...` | What must pass before an agent's change is pushed, in order. Set it to what the repository's own CI runs (build tags, test flags). |
 | `--workflows feature,bug` | `feature` | Workflows to enable, each at its latest version; the first is the default. `bug` reproduces bugs with a failing test before fixing them, so it needs a repository with tests. |
-| `--version vX.Y.Z` | the engine's `harness version` | The harness release the repository installs. It must be a release of `v0.14.0` or later, the first with install mode: older ones have no `install.sh`. `--image-tag` is the old name, still accepted, with a deprecation note. |
+| `--version vX.Y.Z` | the engine's `harness version` | The harness release the repository installs. It must be a release of `v0.14.1` or later: the generated workflows need its engine, which installs the Claude Code CLI when an agent is due. `--image-tag` is the old name, still accepted, with a deprecation note. |
 | `--runs-on-agent a,b` | `ubuntu-latest` | Runner labels of the agent job (`runners.agent.runs_on`). |
 | `--runs-on-sync a,b` | `ubuntu-latest` | Runner labels of the board-sync job (`runners.sync.runs_on`). |
 | `--agent-container <image>` | none | The image the agent job runs in, with the repository's toolchain (`runners.agent.container`). |
@@ -296,7 +296,7 @@ Moving back is a revert of the pull request. Merge it only after the target rele
 
 Run the binary of the target release: the files are rendered from the templates and the workflow catalog of the binary that runs. It uses your `FORGE_TOKEN`, as `harness onboard` does, and changes nothing but one branch, `harness/upgrade-<tag>`, and its pull request. It re-renders `harness.yaml`, `agents.yaml` and the issue template of each enabled workflow from the target release and from the repository's `runners`, and **overwrites hand edits in them**: the pull request says so, and you restore what you need before merging. It reads the release's checksum file to pin it in the workflows, as onboarding does.
 
-- `--version` is the target release, by default the engine's own version (`--image-tag`, its old name, still works with a deprecation note). It refuses a release before `v0.14.0`, the first with install mode, and one older than the repository's current release.
+- `--version` is the target release, by default the engine's own version (`--image-tag`, its old name, still works with a deprecation note). It refuses a release before `v0.14.1`, which the generated workflows do not work with, and one older than the repository's current release.
 - `--toolchain` was removed; the toolchain is the repository's own ([Runners](#runners)).
 - `--latest-workflows` raises every workflow in `workflows.enabled` to its latest version, changing only those numbers in `.ai-harness/project.yaml`. Without it, `project.yaml` is not touched.
 - `--dry-run` reports the files that would change and the versions that would be raised, and writes nothing.

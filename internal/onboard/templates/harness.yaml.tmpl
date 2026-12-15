@@ -41,7 +41,7 @@ jobs:
       FORGE_TOKEN: ${{ secrets.AI_BOT_TOKEN }}
 [[- end ]]
     steps:
-[[ template "install_step" (installStep . false) ]]
+[[ template "install_step" . ]]
       - name: Fetch the project config
         # Only .ai-harness/project.yaml is needed; workflows and agents come with the release. The
         # bot's credentials go in a one-off header, never into the checkout. A directory of this

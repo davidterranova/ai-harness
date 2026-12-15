@@ -202,7 +202,7 @@ func detailOf(rep Report, name string) string {
 }
 
 func TestUpgradeOpensOnePullRequest(t *testing.T) {
-	f := onboarded(t, "v0.14.0")
+	f := onboarded(t, "v0.14.1")
 	f.files[".gitea/workflows/harness.yaml"] = "runs-on: arm64\nGITEA_URL: x\n" // hand edits and old names
 	delete(f.files, ".gitea/ISSUE_TEMPLATE/bug.md")
 	f.files[".gitea/ISSUE_TEMPLATE/old.md"] = "not enabled"
@@ -243,7 +243,7 @@ func TestUpgradeOpensOnePullRequest(t *testing.T) {
 		}
 	}
 	body := f.Pulls[0].Body
-	for _, s := range []string{"`v0.14.0`", "`v0.15.0`", "`.gitea/workflows/harness.yaml`", "Hand edits in the generated files are overwritten", "releases.md#v0150", "releases.md#v0140"} {
+	for _, s := range []string{"`v0.14.1`", "`v0.15.0`", "`.gitea/workflows/harness.yaml`", "Hand edits in the generated files are overwritten", "releases.md#v0150", "releases.md#v0141"} {
 		if !strings.Contains(body, s) {
 			t.Errorf("body misses %q:\n%s", s, body)
 		}
@@ -271,7 +271,7 @@ func TestUpgradeKeepsTheRunnersOfTheRepository(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			f := onboarded(t, "v0.14.0")
+			f := onboarded(t, "v0.14.1")
 			f.files[ProjectFile] = tt.project
 			if _, err := Run(context.Background(), f, catalog(t), opts("v0.15.0")); err != nil {
 				t.Fatal(err)
@@ -294,7 +294,7 @@ func TestUpgradeKeepsTheRunnersOfTheRepository(t *testing.T) {
 }
 
 func TestLatestWorkflows(t *testing.T) {
-	f := onboarded(t, "v0.14.0")
+	f := onboarded(t, "v0.14.1")
 	o := opts("v0.15.0")
 	o.LatestWorkflows = true
 	if _, err := Run(context.Background(), f, catalog(t), o); err != nil {
@@ -316,7 +316,7 @@ func TestLatestWorkflows(t *testing.T) {
 }
 
 func TestLatestWorkflowsNothingToRaiseKeepsProject(t *testing.T) {
-	f := onboarded(t, "v0.14.0")
+	f := onboarded(t, "v0.14.1")
 	f.files[ProjectFile] = strings.Replace(customProject, "feature: 3", "feature: 4", 1)
 	o := opts("v0.15.0")
 	o.LatestWorkflows = true
@@ -343,7 +343,7 @@ func TestAlreadyUpToDate(t *testing.T) {
 }
 
 func TestExistingPullRequest(t *testing.T) {
-	f := onboarded(t, "v0.14.0")
+	f := onboarded(t, "v0.14.1")
 	f.branches["harness/upgrade-v0.15.0"] = true
 	pr, _ := f.Memory.CreatePullRequest(context.Background(), forge.PullRequest{Head: "harness/upgrade-v0.15.0", Base: "main"})
 	rep, err := Run(context.Background(), f, catalog(t), opts("v0.15.0"))
@@ -367,7 +367,7 @@ func TestLeftoverBranch(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			f := onboarded(t, "v0.14.0")
+			f := onboarded(t, "v0.14.1")
 			f.branches["harness/upgrade-v0.15.0"] = tt.leftover
 			f.commits["harness/upgrade-v0.15.0"] = map[string]string{"stale": "x"}
 			f.deleteErr = tt.deleteErr
@@ -389,7 +389,7 @@ func TestLeftoverBranch(t *testing.T) {
 }
 
 func TestDeleteFailureStops(t *testing.T) {
-	f := onboarded(t, "v0.14.0")
+	f := onboarded(t, "v0.14.1")
 	f.deleteErr = errors.New("403 forbidden")
 	rep, err := Run(context.Background(), f, catalog(t), opts("v0.15.0"))
 	if err == nil || !strings.Contains(err.Error(), "403 forbidden") || rep.Opened || len(f.Pulls) != 0 {
@@ -398,7 +398,7 @@ func TestDeleteFailureStops(t *testing.T) {
 }
 
 func TestPullRequestRefused(t *testing.T) {
-	f := onboarded(t, "v0.14.0")
+	f := onboarded(t, "v0.14.1")
 	f.prErr = errors.New("403 no pull requests")
 	rep, err := Run(context.Background(), f, catalog(t), opts("v0.15.0"))
 	if err == nil || !strings.Contains(err.Error(), "403 no pull requests") || rep.Opened {
@@ -417,7 +417,7 @@ func TestDryRun(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			f := onboarded(t, "v0.14.0")
+			f := onboarded(t, "v0.14.1")
 			f.branches["harness/upgrade-v0.15.0"] = tt.leftover
 			o := opts("v0.15.0")
 			o.LatestWorkflows, o.DryRun = true, true
@@ -450,7 +450,7 @@ func TestRefusals(t *testing.T) {
 			f.files[ProjectFile] = strings.Replace(customProject, "feature: 3", "feature: 1", 1)
 		}, "v0.15.0", "feature@1 is not in the catalog"},
 		{"does not parse", func(f *fakeAdmin) { f.files[ProjectFile] = "workflows: [" }, "v0.15.0", ProjectFile},
-		{"before install mode", func(*fakeAdmin) {}, "v0.13.0", "predates install mode"},
+		{"before install mode", func(*fakeAdmin) {}, "v0.13.0", "is too old"},
 		{"not a release", func(*fakeAdmin) {}, "main", "not a release"},
 		{"the checksum cannot be read", func(*fakeAdmin) {}, "v0.17.0", "404"},
 		{"downgrade", func(f *fakeAdmin) {
@@ -462,7 +462,7 @@ func TestRefusals(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			f := onboarded(t, "v0.14.0")
+			f := onboarded(t, "v0.14.1")
 			f.files[".gitea/workflows/agents.yaml"] = imageModeAgents("v0.13.0-go")
 			tt.setup(f)
 			o := opts(tt.tag)
@@ -485,10 +485,10 @@ func TestRelease(t *testing.T) {
 		v   [3]int
 	}{
 		{"v0.15.0", true, [3]int{0, 15, 0}},
-		{"v0.14.0-go", true, [3]int{0, 14, 0}},
+		{"v0.14.1-go", true, [3]int{0, 14, 1}},
 		{"main", false, [3]int{}},
 		{"dev-x", false, [3]int{}},
-		{"v0.14.0-rc1", false, [3]int{}},
+		{"v0.14.1-rc1", false, [3]int{}},
 		{"", false, [3]int{}},
 	}
 	for _, tt := range tests {
@@ -500,7 +500,7 @@ func TestRelease(t *testing.T) {
 }
 
 func TestRaiseVersionsRefusesWhatItCannotEdit(t *testing.T) {
-	f := onboarded(t, "v0.14.0")
+	f := onboarded(t, "v0.14.1")
 	f.files[ProjectFile] = "workflows:\n  default: feature\n  enabled: {feature: 3}\nchecks: []\n"
 	o := opts("v0.15.0")
 	o.LatestWorkflows = true
@@ -578,7 +578,7 @@ func TestPinnedVersions(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			f := onboarded(t, "v0.14.0")
+			f := onboarded(t, "v0.14.1")
 			tt.issues(f.Memory)
 			f.listErr = tt.listErr
 			o := opts("v0.15.0")
@@ -641,7 +641,7 @@ func TestUpgradeKeepsTheClaudeCredentialOfTheRepository(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			f := onboardedWithClaude(t, "v0.14.0", tc.auth)
+			f := onboardedWithClaude(t, "v0.14.1", tc.auth)
 			if _, err := Run(context.Background(), f, catalog(t), opts("v0.15.0")); err != nil {
 				t.Fatal(err)
 			}
@@ -668,7 +668,7 @@ func TestUpgradeOfAnAPIKeyRepositoryAtTheTargetVersionChangesNothing(t *testing.
 }
 
 func TestUpgradeRefusesAnUnknownClaudeMode(t *testing.T) {
-	f := onboarded(t, "v0.14.0")
+	f := onboarded(t, "v0.14.1")
 	f.files[ProjectFile] = customProject + "\nclaude:\n  auth: bedrock\n"
 	if _, err := Run(context.Background(), f, catalog(t), opts("v0.15.0")); err == nil || !strings.Contains(err.Error(), "claude.auth") {
 		t.Fatalf("Run = %v, want a refusal naming claude.auth", err)

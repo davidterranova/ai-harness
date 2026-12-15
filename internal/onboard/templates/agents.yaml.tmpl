@@ -18,7 +18,7 @@ jobs:
   dispatch:
     if: github.event_name == 'issues' || github.event.sender.login != vars.HARNESS_BOT_LOGIN
     # Agent runs build and test code: they go to the runner (and container) that project.yaml's
-    # runners.agent names. The runner needs sh, curl, tar, git and sha256sum or shasum.
+    # runners.agent names. The runner needs sh, bash, curl, tar, git and sha256sum or shasum.
     runs-on: [[ .Agent.RunsOn ]]
     timeout-minutes: 55
 [[- if .Agent.Container ]]
@@ -38,10 +38,11 @@ jobs:
       HARNESS_VERSION: [[ .Version ]]
       HARNESS_SHA256SUMS: [[ .SumsSHA256 ]]   # the SHA-256 of the release's checksum file
       HARNESS_DOWNLOAD_URL: ${{ vars.HARNESS_DOWNLOAD_URL }}   # optional: a mirror of the releases
+      HARNESS_INSTALL_CLAUDE: "true"   # install the Claude Code CLI the release pins when an agent is about to run
       HARNESS_ALLOWED_USERS: ${{ vars.HARNESS_ALLOWED_USERS }}
       HARNESS_PAUSED: ${{ vars.HARNESS_PAUSED }}   # "true" stops every agent (kill switch)
     steps:
-[[ template "install_step" (installStep . true) ]]
+[[ template "install_step" . ]]
 [[- if .Agent.HasSetup ]]
       - name: Set up the toolchain
         # runners.agent.setup of project.yaml, before the checkout: it cannot read the repository.

@@ -123,8 +123,8 @@ func (f *fakeSums) SumsSHA256(_ context.Context, version string) (string, error)
 }
 
 func opts() Options {
-	return Options{Bot: "ai-bot", Workflows: []string{"feature"}, Version: "v0.14.0",
-		Sums:   &fakeSums{sums: map[string]string{"v0.14.0": testSums}},
+	return Options{Bot: "ai-bot", Workflows: []string{"feature"}, Version: "v0.14.1",
+		Sums:   &fakeSums{sums: map[string]string{"v0.14.1": testSums}},
 		Checks: []string{`test -z "$(gofmt -l .)"`, "go test -tags=unit ./..."}}
 }
 
@@ -171,8 +171,8 @@ func TestFirstOnboardingThenNothingToDo(t *testing.T) {
 		}
 	}
 	for _, p := range []string{".gitea/workflows/agents.yaml", ".gitea/workflows/harness.yaml"} {
-		if !strings.Contains(files[p], "HARNESS_VERSION: v0.14.0\n") || !strings.Contains(files[p], "HARNESS_SHA256SUMS: "+testSums+" ") || !strings.Contains(files[p], "runs-on: ubuntu-latest\n") {
-			t.Errorf("%s installs v0.14.0 pinned to %s and runs on the default runner:\n%s", p, testSums, files[p])
+		if !strings.Contains(files[p], "HARNESS_VERSION: v0.14.1\n") || !strings.Contains(files[p], "HARNESS_SHA256SUMS: "+testSums+" ") || !strings.Contains(files[p], "runs-on: ubuntu-latest\n") {
+			t.Errorf("%s installs v0.14.1 pinned to %s and runs on the default runner:\n%s", p, testSums, files[p])
 		}
 	}
 	if !strings.Contains(files[".gitea/workflows/agents.yaml"], "pull_request_review_comment:\n    types: [created]\n") {
@@ -276,9 +276,9 @@ func TestUnknownWorkflowIsRejected(t *testing.T) {
 
 func TestVersionsBeforeInstallModeAreRefused(t *testing.T) {
 	cases := map[string]string{ // version -> the words of the refusal, empty if accepted
-		"v0.9.0": "predates install mode", "v0.13.0": "predates install mode", "v0.13.99": "predates install mode",
-		"v0.14.0": "", "v0.14.1": "", "v0.15.0": "", "v1.0.0": "", "v0.100.0": "",
-		"main": "not a release", "dev-feat-x": "not a release", "v0.14.0-go": "not a release", "": "not a release", "v0.14": "not a release",
+		"v0.9.0": "is too old", "v0.13.0": "is too old", "v0.13.99": "is too old", "v0.14.0": "is too old",
+		"v0.14.1": "", "v0.14.2": "", "v0.15.0": "", "v1.0.0": "", "v0.100.0": "",
+		"main": "not a release", "dev-feat-x": "not a release", "v0.14.1-go": "not a release", "": "not a release", "v0.14": "not a release",
 	}
 	for version, want := range cases {
 		t.Run(version, func(t *testing.T) {

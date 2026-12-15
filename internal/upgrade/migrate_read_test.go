@@ -91,7 +91,7 @@ func TestDetect(t *testing.T) {
 }
 
 func TestDetectOfAnInstallModeRepositoryIsNotImageMode(t *testing.T) {
-	const agents = "jobs:\n  dispatch:\n    runs-on: ubuntu-latest\n    env:\n      HARNESS_VERSION: v0.14.0\n"
+	const agents = "jobs:\n  dispatch:\n    runs-on: ubuntu-latest\n    env:\n      HARNESS_VERSION: v0.14.1\n"
 	const harness = "jobs:\n  board-sync:\n    runs-on: ubuntu-latest\n    container: golang:1.27-trixie\n"
 	for _, kind := range []string{"gitea", "github"} {
 		t.Run(kind, func(t *testing.T) {
@@ -99,7 +99,7 @@ func TestDetectOfAnInstallModeRepositoryIsNotImageMode(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			want := Detection{Version: "v0.14.0", Toolchain: ToolchainBase, AgentRunsOn: []string{"ubuntu-latest"}, SyncRunsOn: []string{"ubuntu-latest"}}
+			want := Detection{Version: "v0.14.1", Toolchain: ToolchainBase, AgentRunsOn: []string{"ubuntu-latest"}, SyncRunsOn: []string{"ubuntu-latest"}}
 			if !reflect.DeepEqual(d, want) {
 				t.Errorf("detection = %+v, want %+v", d, want)
 			}
@@ -173,7 +173,7 @@ func TestDetectionIsImageModeWhenEitherJobRunsInTheRunnerImage(t *testing.T) {
 		toolchain    string
 	}{
 		{"both installed", installed, installed, false, "", ToolchainBase},
-		{"an installed agent job names its version", jobFacts{Found: true, Version: "v0.14.0"}, installed, false, "v0.14.0", ToolchainBase},
+		{"an installed agent job names its version", jobFacts{Found: true, Version: "v0.14.1"}, installed, false, "v0.14.1", ToolchainBase},
 		{"only the agent job in the image", image, installed, true, "v0.12.0", ToolchainBase},
 		{"only the sync job in the image", installed, image, true, "v0.12.0", ToolchainBase},
 		{"another image is not the runner image", jobFacts{Found: true, Image: "golang:1.27-trixie"}, installed, false, "", ToolchainBase},

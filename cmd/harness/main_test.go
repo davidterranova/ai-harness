@@ -68,6 +68,42 @@ func TestOpenForge(t *testing.T) {
 	}
 }
 
+// Only a job that asks for it installs the CLI: the runner image and a workstation have their own.
+func TestClaudeRunnerInstallsTheCLIOnlyWhenAsked(t *testing.T) {
+	tests := []struct {
+		name, install, pin string
+		wantVersion        string // of the installer; empty when there is none
+		wantErr            string
+	}{
+		{"not asked", "", "2.1.339", "", ""},
+		{"asked", "true", "2.1.339", "2.1.339", ""},
+		{"asked, nothing pinned", "true", "", "", "pins no cli.version"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			env := map[string]string{"CLAUDE_CODE_OAUTH_TOKEN": "sk-ant-oat01-a", "HOME": "/home/x", "HARNESS_INSTALL_CLAUDE": tc.install}
+			r := claudeRunner(agent.Claude{AuthMode: agent.AuthOAuthToken, CLIVersion: tc.pin}, "", []string{"FORGE_TOKEN=g", "A=b"},
+				func(k string) string { return env[k] }, slog.New(slog.NewTextHandler(io.Discard, nil)))
+			if tc.wantErr != "" {
+				if f, ok := r.(agent.FailingRunner); !ok || !strings.Contains(f.Err.Error(), tc.wantErr) {
+					t.Fatalf("runner = %#v, want a failing runner: %q", r, tc.wantErr)
+				}
+				return
+			}
+			in := r.(*agent.ClaudeCLI).Installer
+			if tc.wantVersion == "" {
+				if in != nil {
+					t.Fatalf("installer = %+v, want none", in)
+				}
+				return
+			}
+			if in == nil || in.Version != tc.wantVersion || in.Home != "/home/x" || !slices.Equal(in.Env, []string{"A=b"}) {
+				t.Fatalf("installer = %+v, want version %s, without the platform token", in, tc.wantVersion)
+			}
+		})
+	}
+}
+
 // The repository's claude.auth wins over the harness's default, and the runner holds the secret of
 // the mode that results.
 func TestClaudeRunnerFollowsTheProjectsAuth(t *testing.T) {
