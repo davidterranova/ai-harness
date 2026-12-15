@@ -2,6 +2,7 @@ package dispatch
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"regexp"
 	"slices"
@@ -263,25 +264,29 @@ func (s *Service) finishFixRound(ctx context.Context, is forge.Issue, w workflow
 	return part, nil
 }
 
-// openedPart is a fix part this job opened, with the ticket it was split from.
+// openedPart is a part this job opened (a fix part) or moved (`/ai start` on a split ticket), with
+// the ticket it was split from.
 type openedPart struct{ ticket, part int64 }
 
-// RunOpened starts the implementer of each fix part this job opened, one after another, in the same
-// job: on GitHub the part's label event starts no workflow, and on Gitea the job it starts may also
-// run, but claimRun lets only one run win, so the part runs once.
+// RunOpened runs the state agent of each part this job opened or started, one after another, in the
+// same job: on GitHub the part's label event starts no workflow, and on Gitea the job it starts may
+// also run, but claimRun lets only one run win, so the part runs once. A part that fails does not
+// keep the next ones from starting; the errors are returned together.
 func (s *Service) RunOpened(ctx context.Context) error {
 	parts := s.opened
 	s.opened = nil
+	var errs []error
 	for _, o := range parts {
 		ran, err := s.RunState(ctx, o.part)
 		if err != nil {
-			return fmt.Errorf("start the fix part #%d: %w", o.part, err)
+			errs = append(errs, fmt.Errorf("start the part #%d: %w", o.part, err))
+			continue
 		}
 		if ran {
-			s.Log.Info("fix part started", "issue", o.ticket, "part", o.part)
+			s.Log.Info("part started", "issue", o.ticket, "part", o.part)
 		}
 	}
-	return nil
+	return errors.Join(errs...)
 }
 
 // findFixPart finds the part this stay of the ticket in review opened, by the marker in its body.
