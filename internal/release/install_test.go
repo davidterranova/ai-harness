@@ -112,9 +112,15 @@ type installEnv struct {
 	extra []string
 }
 
+// newInstallEnv is newMachine for a test that can run beside the others.
 func newInstallEnv(t *testing.T) *installEnv {
 	t.Helper()
 	t.Parallel()
+	return newMachine(t)
+}
+
+func newMachine(t *testing.T) *installEnv {
+	t.Helper()
 	needTools(t, "tar", "awk", "mktemp")
 	e := &installEnv{t: t, fake: t.TempDir(), srv: t.TempDir(), home: t.TempDir(), tmp: t.TempDir()}
 	e.bin = filepath.Join(e.fake, "bin")

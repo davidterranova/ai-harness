@@ -1,8 +1,8 @@
 #!/bin/sh
 # publish.sh TAG NOTES DIR creates the Gitea release for TAG, with NOTES as its description, and
-# attaches every file of DIR. A rerun completes the existing release instead of making a second:
-# it rewrites the description and replaces assets of the same name. Needs API_URL, REPO, TOKEN
-# and SERVER_URL; call it only once everything is built.
+# attaches every file of DIR: the archives, the checksum file and install.sh. A rerun completes the
+# existing release instead of making a second: it rewrites the description and replaces assets of
+# the same name. Needs API_URL, REPO, TOKEN and SERVER_URL; call it only once everything is built.
 set -eu
 . "$(dirname "$0")/lib.sh"
 
