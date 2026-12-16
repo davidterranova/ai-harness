@@ -112,7 +112,9 @@ runners:
 
 - the runner itself, as with a self-hosted runner that already has Go;
 - `agent-container`, an image with the toolchain, such as `golang:1.27-trixie`;
-- `setup`, commands that install what is missing. They run in one step before the checkout, so they cannot read the repository.
+- `setup`, commands that install what is missing. They run in one step before the checkout, so they cannot read the repository. They run in every agent job, also one that starts no agent.
+
+**`setup` in a container on a self-hosted GitHub runner.** GitHub mounts the same `$HOME` (`/github/home`) into every container job of the runner, while the rest of the container is new each time. An installer that keeps its state in `$HOME` and links its command elsewhere then works in the first job only: in the next one it reports the tool as already installed and does not link it again, and the checks fail with "command not found". Install outside `$HOME`, for example `UV_TOOL_DIR=/opt/uv-tools UV_TOOL_BIN_DIR=/usr/local/bin uv tool install yamllint==1.38.0`, and test the commands on two containers that share a home folder, not on one fresh container.
 
 For a repository with a `go.mod` and no `--agent-container`, the dry run notes that the agent runner must have Go, or that `--agent-container` should be set.
 
@@ -267,7 +269,7 @@ Check two things in it:
 
 Then merge. Workflows triggered by issues run from the default branch only, so the harness starts working at the merge. A repository that has `.github/workflows` stops running them on Gitea once `.gitea/workflows` exists.
 
-**First ticket:** open an issue with the *feature* template and set `status/in-progress`.
+**First ticket:** open an issue with the *feature* template. The refiner starts on its own: answer its questions if it has any, comment `/ai approve` on the refined ticket, then `/ai start` to have it implemented. Do not set a `status/*` label by hand: the harness reverts it ([usage](usage.md#comment-commands)). An issue that is not a ticket needs the `harness/ignore` label when you create it.
 
 ## Upgrading
 
