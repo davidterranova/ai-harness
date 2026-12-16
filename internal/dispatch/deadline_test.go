@@ -119,6 +119,29 @@ func TestACheckStoppedByTheJobDeadlineIsNoFailingCheckAndMakesNoNewAttempt(t *te
 	}
 }
 
+func TestARunStoppedByTheJobDeadlineKeepsTheCIPatchInItsReport(t *testing.T) {
+	ctx := context.Background()
+	work := &fakeWork{changed: [][]string{{".gitea/workflows/release.yaml", "x.go"}, {"x.go"}}}
+	runner := &scriptRunner{replies: []agent.Result{{Text: implementerReport}}}
+	var clock *jobClock
+	checks := func(context.Context, string, string) (string, error) {
+		clock.t = jobStart.Add(51 * time.Minute)
+		return "", errors.New("signal: killed")
+	}
+	mem, svc := workSetup(t, runner, work, checks)
+	clock = withJobDeadline(svc)
+
+	if _, err := svc.RunState(ctx, 4); err != nil {
+		t.Fatal(err)
+	}
+	c := lastComment(mem, 4)
+	for _, want := range []string{"job's time ran out", "### CI changes for you to apply", "diff --git a/.gitea/workflows/release.yaml"} {
+		if !strings.Contains(c, want) {
+			t.Errorf("deadline report lacks %q:\n%s", want, c)
+		}
+	}
+}
+
 func TestAStateAgentDueAfterTheDeadlineDoesNotStartAndRetryStartsIt(t *testing.T) {
 	ctx := context.Background()
 	work := &fakeWork{changed: [][]string{{"x.go"}}}
