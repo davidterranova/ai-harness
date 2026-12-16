@@ -1,7 +1,7 @@
 // Package nextactions builds the "Next possible actions" block: a collapsed section that tells a
 // user what they can do with a ticket in its current state. The engine keeps it at the end of the
-// ticket's description and appends it to the comments it posts when a run ends or a command changes
-// the ticket. It is built only from the ticket's workflow version, its state and its labels, so it
+// ticket's description and of the pull requests it opened for the ticket (pulls.go), and appends it to
+// the comments it posts when a run ends or a command changes the ticket. It is built only from the ticket's workflow version, its state and its labels, so it
 // stays right for every workflow version.
 package nextactions
 
@@ -47,6 +47,9 @@ type Ticket struct {
 	// Plans tells whether an agent refines or designs tickets, which is what `/ai approve` and the
 	// feedback `/ai fix` work on. Nil means no agent does.
 	Plans func(agent string) bool
+	// Patches are the CI patches the pull request the block is on hands over and nobody applied; only
+	// the block of a pull request has any.
+	Patches []Patch
 }
 
 func (t Ticket) has(label string) bool {
@@ -119,6 +122,7 @@ func writeOpen(b *strings.Builder, t Ticket) {
 	for _, c := range commands(t) {
 		b.WriteString(c)
 	}
+	writePatches(b, t.Patches)
 }
 
 // labelAdvice is what each ai/* label asks of the user, in the order the labels are shown.
@@ -282,7 +286,8 @@ func Strip(text string) string {
 
 // Update brings the block of an issue's description up to date. It reads the issue right before it
 // writes, so an edit saved before that read is kept, builds the block from the issue as read, and
-// writes only when the description changes. A pull request is left alone: it has no workflow state.
+// writes only when the description changes. A pull request is left alone here: it has no workflow
+// state of its own, and Pulls writes its block.
 // build returns false when the issue has no block to show. It returns whether it wrote.
 func Update(ctx context.Context, t forge.Issues, number int64, build func(forge.Issue) (string, bool)) (bool, error) {
 	is, err := t.GetIssue(ctx, number)

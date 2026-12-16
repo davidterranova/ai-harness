@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"strings"
 
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/cihandoff"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 )
 
@@ -31,8 +32,6 @@ const zeroBlob = "0000000000000000000000000000000000000000"
 var (
 	// indexLine is the blob line of a patch made with --full-index.
 	indexLine = regexp.MustCompile(`(?m)^index ([0-9a-f]{40})\.\.([0-9a-f]{40})`)
-	// handoffRe finds the handoff markers ciSection writes.
-	handoffRe = regexp.MustCompile(`<!-- ai-harness:ci-handoff (\[.*?\]) -->`)
 	// unappliedMarker is on the ticket comment that reports the CI changes of a pull request as not
 	// applied, so a ticket closed again is not told twice.
 	unappliedMarker = "<!-- ai-harness:ci-unapplied #%d -->"
@@ -60,7 +59,7 @@ func handoffMarker(c ciChanges) string {
 // handoffEntries reads the markers of a text, in order.
 func handoffEntries(text string) []ciEntry {
 	var out []ciEntry
-	for _, m := range handoffRe.FindAllStringSubmatch(text, -1) {
+	for _, m := range cihandoff.MarkerRe.FindAllStringSubmatch(text, -1) {
 		var es []ciEntry
 		if json.Unmarshal([]byte(m[1]), &es) == nil {
 			out = append(out, es...)

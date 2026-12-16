@@ -120,7 +120,7 @@ func AskPullTask(repo string, pa pullAsk, comments []forge.Comment, cmd Command)
 // request, how to see its code and the linked ticket with its discussion.
 func writePullSections(b *strings.Builder, pa pullAsk) {
 	pr := pa.PR
-	fmt.Fprintf(b, "## Pull request #%d: %s\n\nBranch `%s` into `%s`.\n\n%s\n", pr.Number, pr.Title, pr.Head, pr.Base, clip(strings.TrimSpace(pr.Body), prBodyLimit))
+	fmt.Fprintf(b, "## Pull request #%d: %s\n\nBranch `%s` into `%s`.\n\n%s\n", pr.Number, pr.Title, pr.Head, pr.Base, clip(strings.TrimSpace(nextactions.Strip(pr.Body)), prBodyLimit))
 	if pa.CodeReady {
 		fmt.Fprintf(b, "\n## The change\n\nThe branch `%s` is checked out in the current directory. See the change with `git diff origin/%s...HEAD` and its commits with `git log origin/%s..HEAD`.\n", pr.Head, pr.Base, pr.Base)
 	} else {

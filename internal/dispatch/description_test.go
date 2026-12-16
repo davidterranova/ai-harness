@@ -7,6 +7,7 @@ import (
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/nextactions"
 )
 
 func TestSplitDescription(t *testing.T) {
@@ -76,9 +77,11 @@ func TestReworkThatOnlyRewritesTheDescription(t *testing.T) {
 		}
 	}
 	want := "Closes #4\n\n## Summary\n\nNew.\n\n## Breaking changes\n\n- `New` takes a schema."
-	if got := mem.Pulls[0].Body; got != want {
-		t.Errorf("description = %q, want %q", got, want)
+	got := mem.Pulls[0].Body
+	if nextactions.Strip(got) != want {
+		t.Errorf("description = %q, want %q followed by the block", got, want)
 	}
+	endsWithBlock(t, strings.TrimSpace(got), "Ticket #4 is in **In Review**") // AC-5
 	if len(work.commits) != 0 || len(work.pushed) != 0 {
 		t.Errorf("committed %q, pushed %v: nothing changed to commit", work.commits, work.pushed)
 	}
@@ -111,7 +114,7 @@ func TestReworkWithFilesAndADescription(t *testing.T) {
 	if len(work.pushed) != 1 {
 		t.Errorf("pushed %v", work.pushed)
 	}
-	if got := mem.Pulls[0].Body; got != "Closes #4\n\nNew." {
+	if got := mem.Pulls[0].Body; nextactions.Strip(got) != "Closes #4\n\nNew." {
 		t.Errorf("description = %q", got)
 	}
 	if report := lastComment(mem, 4); !strings.Contains(report, "rewrote the description") {
@@ -125,7 +128,7 @@ func TestReworkWithoutADescriptionLeavesItAlone(t *testing.T) {
 	if _, err := svc.RunState(ctx, 4); err != nil {
 		t.Fatal(err)
 	}
-	if got := mem.Pulls[0].Body; got != "Closes #4\n\nThe old summary." {
+	if got := mem.Pulls[0].Body; nextactions.Strip(got) != "Closes #4\n\nThe old summary." {
 		t.Errorf("description = %q", got)
 	}
 	if report := lastComment(mem, 4); strings.Contains(report, "rewrote the description") {

@@ -2,12 +2,11 @@ package dispatch
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
 	"sort"
 	"strings"
 
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/cihandoff"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/gitops"
 )
 
@@ -77,15 +76,9 @@ const (
 	ciNotInBranch = "They are not on the branch"
 )
 
-const (
-	// applyLead starts the paragraph that says how to apply a handoff; `/ai apply-ci` finds it to
-	// replace it once the patch is applied.
-	applyLead = "Read it, then apply it yourself"
-	// detailsOpen opens the block that holds the patch.
-	detailsOpen = "<details><summary>Patch</summary>\n\n"
-	// digestLen is the length of a patch's digest, in hexadecimal characters.
-	digestLen = 12
-)
+// applyLead starts the paragraph that says how to apply a handoff; `/ai apply-ci` finds it to
+// replace it once the patch is applied.
+const applyLead = "Read it, then apply it yourself"
 
 // ciSection is the Markdown that hands the CI changes to a human: the files, why the agent could
 // not push them, the patch and how to apply it. status says where the changes are (ciNotInDiff…);
@@ -100,17 +93,12 @@ func ciSection(c ciChanges, status, where string) string {
 		return b.String()
 	}
 	fence := codeFence(patch)
-	fmt.Fprintf(&b, "%s %s: save it as `ci.patch`, run `git apply ci.patch`, commit and push. To apply it as is, comment `/ai apply-ci %s`.\n\n%s%sdiff\n%s%s\n\n</details>\n", applyLead, where, patchDigest(patch), detailsOpen, fence, patch, fence)
+	fmt.Fprintf(&b, "%s %s: save it as `ci.patch`, run `git apply ci.patch`, commit and push. To apply it as is, comment `/ai apply-ci %s`.\n\n%s%sdiff\n%s%s\n\n</details>\n", applyLead, where, patchDigest(patch), cihandoff.DetailsOpen, fence, patch, fence)
 	return b.String()
 }
 
-// patchDigest names a shown patch in `/ai apply-ci <digest>`: the first 12 hexadecimal characters of
-// its SHA-256. The command applies only a patch whose digest it was given, so what a person read is
-// what is applied.
-func patchDigest(patch string) string {
-	sum := sha256.Sum256([]byte(patch))
-	return hex.EncodeToString(sum[:])[:digestLen]
-}
+// patchDigest names a shown patch in `/ai apply-ci <digest>` (cihandoff.Digest).
+func patchDigest(patch string) string { return cihandoff.Digest(patch) }
 
 // ciStopped is the CI section of the report of a run that ends without a pull request (a question,
 // a failure), so a kept patch is never lost; "" when there is none.
@@ -131,9 +119,15 @@ func (r *stateRun) ciKept() string {
 	return fmt.Sprintf("\n\nNote: the engine took your changes to %s out of the working tree, as it does with every CI file, and keeps them for a human to apply: they are not lost. Do not write them again unless they must change; a new version replaces the kept one.", quoteAll(r.ci.paths()))
 }
 
-// ciNote is the line of the run's report on the ticket that points at the handoff.
+// ciNote is the line of the run's report on the ticket that points at the handoff, and says how to
+// apply it: by command when the patch is shown, by hand when it is too large to show.
 func ciNote(c ciChanges, at string) string {
-	return fmt.Sprintf("The agent changed CI files (%s), which agents may not push. A human must apply them: the patch is in %s.", quoteAll(c.paths()), at)
+	note := fmt.Sprintf("The agent changed CI files (%s), which agents may not push. A human must apply them: the patch is in %s.", quoteAll(c.paths()), at)
+	patch := c.patch()
+	if len(patch) > ciPatchLimit {
+		return note + " It is too large to apply by command: apply it by hand."
+	}
+	return note + fmt.Sprintf(" To apply it as is, comment `/ai apply-ci %s`.", patchDigest(patch))
 }
 
 // codeFence is a Markdown code fence longer than any run of backticks in s, so s cannot close it.

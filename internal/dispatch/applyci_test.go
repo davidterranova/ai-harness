@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/cihandoff"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/gitops"
 )
@@ -623,8 +624,8 @@ func TestPatchBlocksReadBackWhatCISectionWrote(t *testing.T) {
 		patchFor(ciFile, "", "run: |\n  ```\n  ````\n") + "+````\n",
 	} {
 		text := "intro\n\n" + ciSection(ciChanges{ciFile: patch}, ciNotInDiff, "here") + "\nmore\n"
-		blocks := patchBlocks(text)
-		if len(blocks) != 1 || blocks[0].patch != patch {
+		blocks := cihandoff.Blocks(text)
+		if len(blocks) != 1 || blocks[0].Patch != patch {
 			t.Errorf("patchBlocks = %+v, want %q", blocks, patch)
 		}
 	}

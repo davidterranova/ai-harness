@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/cihandoff"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/gitops"
 )
@@ -27,49 +28,11 @@ import (
 //     and merging it does not close the ticket.
 
 var (
-	digestArg = regexp.MustCompile(`^[0-9a-f]{12}$`)
-	// appliedMarker is hidden in the handoff once it is applied, so a rerun finds the commit.
-	appliedMarker   = "<!-- ai-harness:ci-applied digest=%s commit=%s -->"
-	appliedMarkerRe = regexp.MustCompile(`<!-- ai-harness:ci-applied digest=([0-9a-f]{12}) commit=([0-9a-f]+) -->`)
-	diffHeader      = regexp.MustCompile(`^diff --git a/(.+) b/(.+)$`)
+	digestArg  = regexp.MustCompile(`^[0-9a-f]{12}$`)
+	diffHeader = regexp.MustCompile(`^diff --git a/(.+) b/(.+)$`)
 )
 
-const (
-	applyUsage = "Name the handoff by its digest, the 12 hexadecimal characters in its line \"To apply it as is, comment `/ai apply-ci <digest>`\", for example `/ai apply-ci 0123456789ab`."
-	// tooLarge is in a handoff that shows no patch (handoff.go).
-	tooLarge = "too large to show here"
-)
-
-// patchBlock is a patch shown in a text, with where its block starts.
-type patchBlock struct {
-	start int
-	patch string
-}
-
-// patchBlocks finds the patches ciSection shows in a text, in order.
-func patchBlocks(text string) []patchBlock {
-	var out []patchBlock
-	for from := 0; ; {
-		i := strings.Index(text[from:], detailsOpen)
-		if i < 0 {
-			return out
-		}
-		start := from + i
-		rest := text[start+len(detailsOpen):]
-		from = start + len(detailsOpen)
-		n := len(rest) - len(strings.TrimLeft(rest, "`"))
-		if n < 3 || !strings.HasPrefix(rest[n:], "diff\n") {
-			continue
-		}
-		body := rest[n+len("diff\n"):]
-		end := strings.Index(body, rest[:n]+"\n\n</details>")
-		if end < 0 {
-			continue
-		}
-		out = append(out, patchBlock{start: start, patch: body[:end]})
-		from += n + len("diff\n") + end
-	}
-}
+const applyUsage = "Name the handoff by its digest, the 12 hexadecimal characters in its line \"To apply it as is, comment `/ai apply-ci <digest>`\", for example `/ai apply-ci 0123456789ab`."
 
 // ciSource is a text that may hold a handoff: the description of a pull request (commentID 0) or a
 // comment, written by the bot.
@@ -155,12 +118,12 @@ func (s *Service) readThread(ctx context.Context, is forge.Issue) (ciThread, boo
 // of the thread holds a handoff too large to show, which is what an unmatched digest may have meant.
 func (t ciThread) selectHandoff(digest string) (h ciHandoff, found, big bool) {
 	for _, src := range t.sources {
-		if strings.Contains(src.text, "ai-harness:ci-handoff") && strings.Contains(src.text, tooLarge) {
+		if cihandoff.HoldsTooLarge(src.text) {
 			big = true
 		}
-		for _, b := range patchBlocks(src.text) {
-			if patchDigest(b.patch) == digest {
-				h, found = ciHandoff{ciSource: src, patch: b.patch, start: b.start}, true
+		for _, b := range cihandoff.Blocks(src.text) {
+			if cihandoff.Digest(b.Patch) == digest {
+				h, found = ciHandoff{ciSource: src, patch: b.Patch, start: b.Start}, true
 			}
 		}
 	}
@@ -333,7 +296,7 @@ func (s *Service) applyHandoff(ctx context.Context, number int64, cmd Command, d
 	case !found:
 		return refuse(fmt.Sprintf("No handoff written by the harness has the digest `%s`. It is wrong, or the text that holds the patch was edited after it was read.", digest))
 	}
-	for _, m := range appliedMarkerRe.FindAllStringSubmatch(h.text, -1) {
+	for _, m := range cihandoff.AppliedRe.FindAllStringSubmatch(h.text, -1) {
 		if m[1] == digest {
 			s.Log.Info("CI handoff already applied", "issue", number, "digest", digest, "author", cmd.Author, "commit", m[2])
 			return fmt.Sprintf("The CI changes of `%s` were applied in `%s`. Nothing was written.", digest, m[2]), nil
@@ -506,6 +469,9 @@ func (s *Service) finishApply(ctx context.Context, number int64, cmd Command, di
 		return "", err
 	}
 	s.Log.Info("applied a CI handoff", "issue", number, "digest", digest, "author", cmd.Author, "branch", target.branch, "commit", commit)
+	if target.ticket != 0 {
+		s.syncNext(ctx, target.ticket) // the applied patch leaves the block of the pull request
+	}
 	if alreadyThere {
 		return fmt.Sprintf("The change is already there: `%s` holds every file as the patch leaves it (`%s`), so no commit was made.%s", target.branch, commit, link), nil
 	}
@@ -531,7 +497,7 @@ func (s *Service) markApplied(ctx context.Context, h ciHandoff, digest, commit, 
 // appliedText replaces the paragraph that says how to apply the patch whose block starts at start with
 // the line that says it was applied, and the hidden marker that holds the digest and the commit.
 func appliedText(text string, start int, digest, commit, user string) string {
-	line := fmt.Sprintf("Applied in `%s` at @%s's request.\n%s\n\n", commit, user, fmt.Sprintf(appliedMarker, digest, commit))
+	line := fmt.Sprintf("Applied in `%s` at @%s's request.\n%s\n\n", commit, user, fmt.Sprintf(cihandoff.AppliedMarker, digest, commit))
 	from := start
 	if lead := strings.LastIndex(text[:start], applyLead); lead >= 0 && !strings.Contains(text[lead:start], "</details>") {
 		from = lead

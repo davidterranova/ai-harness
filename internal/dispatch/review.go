@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
-	"strconv"
 	"strings"
 	"time"
 
@@ -21,23 +20,12 @@ const MaxReviewRounds = 3
 
 var (
 	verdictLine = regexp.MustCompile(`(?mi)^VERDICT:\s*(approve|changes)\b.*$`)
-	headIssue   = regexp.MustCompile(`^ai/(\d+)(?:-|$)`)
-	closesIssue = regexp.MustCompile(`(?i)\b(?:closes|fixes|resolves)\s+#(\d+)\b`)
+	closesIssue = nextactions.ClosesIssue
 )
 
 // LinkedIssue returns the ticket a pull request implements: from its ai/<n>-… branch, or from a
 // "Closes #n" in its description.
-func LinkedIssue(pr forge.PullRequest) (int64, bool) {
-	if m := headIssue.FindStringSubmatch(pr.Head); m != nil {
-		n, _ := strconv.ParseInt(m[1], 10, 64)
-		return n, true
-	}
-	if m := closesIssue.FindStringSubmatch(pr.Body); m != nil {
-		n, _ := strconv.ParseInt(m[1], 10, 64)
-		return n, true
-	}
-	return 0, false
-}
+func LinkedIssue(pr forge.PullRequest) (int64, bool) { return nextactions.LinkedIssue(pr) }
 
 // pullForIssue finds the open pull request that implements a ticket.
 func (s *Service) pullForIssue(ctx context.Context, number int64) (forge.PullRequest, error) {
@@ -312,7 +300,7 @@ const prBodyLimit = 6000
 // ReviewTask is the prompt of a review round.
 func ReviewTask(repo string, is forge.Issue, pr forge.PullRequest, checks string) string {
 	return fmt.Sprintf("Review pull request #%d of the repository %s: branch `%s` into `%s`. The branch is checked out in the current directory; see the change with `git diff origin/%s...HEAD` and `git log origin/%s..HEAD`.\n\n## Ticket #%d: %s\n\n%s\n\n## Pull request description\n\n%s\n\n## Checks\n\n%s\n",
-		pr.Number, repo, pr.Head, pr.Base, pr.Base, pr.Base, is.Number, is.Title, clip(nextactions.Strip(is.Body), ticketBodyLimit), clip(pr.Body, prBodyLimit), checks)
+		pr.Number, repo, pr.Head, pr.Base, pr.Base, pr.Base, is.Number, is.Title, clip(nextactions.Strip(is.Body), ticketBodyLimit), clip(nextactions.Strip(pr.Body), prBodyLimit), checks)
 }
 
 // Rework sends a ticket in review back to the implementer when a human asked for changes, by an
