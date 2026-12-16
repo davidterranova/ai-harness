@@ -362,6 +362,32 @@ func TestMergeBaseCleanMerge(t *testing.T) {
 	}
 }
 
+// A fix part's first round merges the trunk into a branch that exists only locally. In a shallow
+// clone MergeBase must not ask the remote for that branch (found on #222).
+func TestMergeBaseOfALocalOnlyBranchInAShallowClone(t *testing.T) {
+	ctx := context.Background()
+	r := setup(t)
+	pushMain(t, r, "a.txt", "a\n", "a")
+	pushMain(t, r, "b.txt", "b\n", "b")
+	pushMain(t, r, "c.txt", "c\n", "c")
+	pushBranch(t, r, "feature/1-parent", "parent.txt", "parent\n")
+	pushMain(t, r, "d.txt", "d\n", "d")
+
+	root := filepath.Dir(r.Dir)
+	shallow := Repo{Dir: filepath.Join(root, "shallow"), AuthorName: "ai-bot", AuthorEmail: "ai-bot@example.com"}
+	run(t, root, "git", "clone", "--quiet", "--depth", "2", "file://"+filepath.Join(root, "origin.git"), shallow.Dir)
+	if _, err := shallow.PrepareBranch(ctx, "ai/9-fix-part", "feature/1-parent"); err != nil {
+		t.Fatal(err)
+	}
+	res, err := shallow.MergeBase(ctx, "ai/9-fix-part", "main")
+	if err != nil {
+		t.Fatalf("MergeBase of a branch that is not on the remote = %v", err)
+	}
+	if !res.Merged {
+		t.Fatalf("MergeBase = %+v, want a clean merge", res)
+	}
+}
+
 func TestMergeBaseConflictIsLeftForTheAgent(t *testing.T) {
 	ctx := context.Background()
 	r := setup(t)
