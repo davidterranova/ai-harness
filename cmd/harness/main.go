@@ -407,6 +407,11 @@ func runCheck(ctx context.Context, dir, command string) (string, error) {
 	// A child that outlives the killed shell must not hold the engine past the deadline.
 	cmd.WaitDelay = 10 * time.Second
 	out, err := cmd.CombinedOutput()
+	// The shell exited 0 but a leftover process kept the output open past the delay: the check passed.
+	// A check stopped by its limit or the deadline has an ended context and stays an error.
+	if errors.Is(err, exec.ErrWaitDelay) && ctx.Err() == nil {
+		err = nil
+	}
 	return string(out), err
 }
 
