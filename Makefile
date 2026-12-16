@@ -10,7 +10,7 @@ CLAUDE_CODE_VERSION ?= $(shell sh image/claude-version.sh)
 VERSION ?= $(shell sed -n 's/^const Version = "\(.*\)"$$/\1/p' internal/version/version.go)
 
 .DEFAULT_GOAL := check
-.PHONY: check fmt fmt-check vet lint test test-race test-claude-it test-forge-it validate build dist image smoke size skill install-skill clean
+.PHONY: check fmt fmt-check vet lint test test-race test-claude-it test-dist-it test-forge-it validate build dist image smoke size skill install-skill clean
 
 # Everything CI runs, in CI's order.
 check: fmt-check vet lint test validate
@@ -38,6 +38,11 @@ test-race:
 # Checks the agent definitions against the real claude CLI; needs a local Claude login.
 test-claude-it:
 	HARNESS_CLAUDE_IT=1 go test ./internal/agent ./internal/dispatch -run Integration
+
+# Builds the four release targets for real (cross-compiled) and checks the archives and the
+# darwin/amd64 Mach-O header; slow, so not in `go test ./...`. CI runs it as its own step.
+test-dist-it:
+	HARNESS_DIST_IT=1 go test ./internal/release -run TestPackageBuildsTheFourTargets -v
 
 # Runs the forge conformance suite against a real scratch repository; it writes to it. Needs
 # FORGE_IT_URL, FORGE_IT_TOKEN and FORGE_IT_REPO (owner/name); FORGE_IT_KIND=github for GitHub.

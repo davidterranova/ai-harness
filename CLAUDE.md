@@ -26,6 +26,7 @@ Wrap with context where the layer adds meaning: `fmt.Errorf("list comments of #%
 - Harness config comes from `fstest.MapFS`, not files on disk.
 - Pass `slog.New(slog.NewTextHandler(io.Discard, nil))` as the logger.
 - The forge conformance suite against a live platform is opt-in (`make test-forge-it`, with `FORGE_IT_URL`, `FORGE_IT_TOKEN` and `FORGE_IT_REPO` naming a scratch repository it writes to, and `FORGE_IT_KIND=github` for GitHub; on GitHub, `FORGE_IT_APP_ID` (the App's numeric App ID, not its name) and `FORGE_IT_APP_KEY_FILE` act as a GitHub App instead of a token). Run it on each platform when you change an adapter or the port's contract.
+- The real build of the four release targets (`internal/release`, `TestPackageBuildsTheFourTargets`) is opt-in (`HARNESS_DIST_IT=1`, or `make test-dist-it`): it cross-compiles each target and checks the archives, the checksum file and the `darwin/amd64` Mach-O header. `go test ./...` checks the packaging of the four targets with a fake `go` and builds the host target only. CI runs the opt-in test as its own step; run it when you change `release/package.sh`.
 - Real-CLI tests in `internal/agent` and `internal/dispatch` are opt-in (`HARNESS_CLAUDE_IT=1`, or `make test-claude-it`; needs a local Claude login). Run them when you change agent definitions, prompts whose report the engine parses, tool permissions or `harness/claude.yaml`; CI cannot.
 
 ## Checks

@@ -427,6 +427,7 @@ A request that times out reaching a private address says so in its error and poi
 |---|---|
 | `make` / `make check` | `fmt-check`, `vet`, `lint`, `test` and `validate`: what CI and the implementer's checks run |
 | `make test-race` | Tests with the race detector (CI cannot run it on the Pis) |
+| `make test-dist-it` | The real build of the four release targets: the archives, the checksum file and the Mach-O x86_64 header of the `darwin/amd64` binary (slow; CI runs it as its own step) |
 | `make test-claude-it` | Agent definitions against the real `claude` CLI, with your local login (costs a few cents) |
 | `make build` / `make image` / `make smoke` / `make size` | The binary, the runner image, the image's smoke test, its size check against the budgets in `image/size-budgets` |
 
