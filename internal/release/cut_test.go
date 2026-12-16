@@ -1,6 +1,7 @@
 package release
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -11,45 +12,201 @@ import (
 	"testing"
 )
 
-// TestPackageBuildsTheFourTargets runs package.sh with its default targets: four archives and a
-// checksum file that covers them and install.sh, the darwin/amd64 one holding a Mach-O x86_64 binary.
-func TestPackageBuildsTheFourTargets(t *testing.T) {
-	needTools(t, "go", "tar")
+// defaultTargets are the targets package.sh builds when TARGETS is not set.
+var defaultTargets = []string{"linux/amd64", "linux/arm64", "darwin/amd64", "darwin/arm64"}
+
+// fakeGo is a go that checks it is called as package.sh must call it (go build with the release
+// flags, CGO_ENABLED=0 and an -o), records GOOS/GOARCH in $FAKE/builds and writes a stub binary.
+const fakeGo = `#!/bin/sh
+fail() { echo "fake go: $*" >&2; exit 1; }
+[ "${1:-}" = build ] || fail "want go build, got: $*"
+shift
+trim=; flags=; out=; pkg=
+while [ $# -gt 0 ]; do
+  case $1 in
+    -trimpath) trim=1 ;;
+    -ldflags=*) flags=${1#-ldflags=} ;;
+    -o) out=${2:-}; shift ;;
+    *) pkg=$1 ;;
+  esac
+  shift
+done
+[ -n "$trim" ] || fail "missing argument -trimpath"
+[ "$flags" = "-s -w" ] || fail "missing argument -ldflags=-s -w (got '$flags')"
+[ -n "$out" ] || fail "missing argument -o"
+[ "$pkg" = ./cmd/harness ] || fail "want package ./cmd/harness, got '$pkg'"
+[ "${CGO_ENABLED:-}" = 0 ] || fail "want CGO_ENABLED=0, got '${CGO_ENABLED:-}'"
+echo "${GOOS:-}/${GOARCH:-}" >> "$FAKE/builds"
+echo stub > "$out"
+`
+
+// installFakeGo writes fakeGo into a new bin directory and returns the directory and the FAKE
+// directory it records in.
+func installFakeGo(t *testing.T) (bin, fake string) {
+	t.Helper()
+	fake = t.TempDir()
+	bin = filepath.Join(fake, "bin")
+	write(t, filepath.Join(bin, "go"), fakeGo)
+	if err := os.Chmod(filepath.Join(bin, "go"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return bin, fake
+}
+
+// checkDist returns what is wrong with the output of package.sh for the targets ("os/arch"): the
+// archives, the checksum file and install.sh, and nothing else.
+func checkDist(t *testing.T, out, tag string, targets []string) (problems []string) {
+	t.Helper()
+	want := map[string]bool{"install.sh": true, "harness_" + tag + "_checksums.txt": true}
+	for _, target := range targets {
+		want["harness_"+tag+"_"+strings.Replace(target, "/", "_", 1)+".tar.gz"] = true
+	}
+	entries, err := os.ReadDir(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	have := map[string]bool{}
+	for _, e := range entries {
+		have[e.Name()] = true
+		if !want[e.Name()] {
+			problems = append(problems, "extra file "+e.Name())
+		}
+	}
+	for name := range want {
+		if !have[name] {
+			problems = append(problems, "missing file "+name)
+		}
+	}
+	sums, err := os.ReadFile(filepath.Join(out, "harness_"+tag+"_checksums.txt"))
+	if err != nil {
+		return append(problems, err.Error())
+	}
+	if lines := strings.Split(strings.TrimSpace(string(sums)), "\n"); len(lines) != len(targets)+1 {
+		problems = append(problems, fmt.Sprintf("checksums has %d lines, want one per archive and one for install.sh:\n%s", len(lines), sums))
+	}
+	for name := range want {
+		if name != "harness_"+tag+"_checksums.txt" && !strings.Contains(string(sums), "  "+name+"\n") {
+			problems = append(problems, "the checksum file has no line for "+name)
+		}
+	}
+	return problems
+}
+
+func repoRoot(t *testing.T) string {
+	t.Helper()
 	root, err := filepath.Abs(filepath.Join("..", ".."))
 	if err != nil {
 		t.Fatal(err)
 	}
+	return root
+}
+
+// TestPackageWithAFakeGo runs package.sh with its default targets and a fake go on its PATH only: it
+// checks the build calls (target, release flags) and the packaging, without compiling anything.
+func TestPackageWithAFakeGo(t *testing.T) {
+	t.Parallel()
+	needTools(t, "tar")
+	bin, fake := installFakeGo(t)
 	out := filepath.Join(t.TempDir(), "dist")
 	cmd := exec.Command("sh", filepath.Join(scriptsDir(t), "package.sh"), "v9.9.9", out)
-	cmd.Dir = root
+	cmd.Dir = repoRoot(t)
+	cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"), "FAKE="+fake)
 	if b, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("package.sh: %v\n%s", err, b)
 	}
-	var want []string
-	for _, target := range []string{"linux_amd64", "linux_arm64", "darwin_amd64", "darwin_arm64"} {
-		want = append(want, "harness_v9.9.9_"+target+".tar.gz")
-	}
-	sums, err := os.ReadFile(filepath.Join(out, "harness_v9.9.9_checksums.txt"))
+	builds, err := os.ReadFile(filepath.Join(fake, "builds"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if lines := strings.Split(strings.TrimSpace(string(sums)), "\n"); len(lines) != len(want)+1 {
-		t.Fatalf("checksums = %q, want one line per archive %v and one for install.sh", sums, want)
+	if got, want := strings.Fields(string(builds)), defaultTargets; strings.Join(got, " ") != strings.Join(want, " ") {
+		t.Errorf("builds = %v, want one for each of %v", got, want)
 	}
-	if !strings.Contains(string(sums), "  install.sh\n") {
-		t.Errorf("the checksum file has no line for install.sh:\n%s", sums)
+	if problems := checkDist(t, out, "v9.9.9", defaultTargets); len(problems) > 0 {
+		t.Errorf("dist: %s", strings.Join(problems, "; "))
 	}
-	for _, name := range want {
-		if _, err := os.Stat(filepath.Join(out, name)); err != nil {
-			t.Errorf("missing archive: %v", err)
-		}
-		if !strings.Contains(string(sums), "  "+name+"\n") {
-			t.Errorf("the checksum file has no line for %s:\n%s", name, sums)
-		}
+	installed, err := os.ReadFile(filepath.Join(out, "install.sh"))
+	if err != nil {
+		t.Fatal(err)
 	}
-	entries, err := os.ReadDir(out)
-	if err != nil || len(entries) != len(want)+2 {
-		t.Errorf("dist holds %d files (err %v), want the archives, the checksum file and install.sh only", len(entries), err)
+	if source, _ := os.ReadFile(filepath.Join(scriptsDir(t), "install.sh")); !bytes.Equal(installed, source) {
+		t.Error("the install.sh of the release is not release/install.sh")
+	}
+}
+
+// TestFakeGoRefusesABadCall checks that the fake go fails, naming the argument, when a build call
+// lacks one, so that a package.sh that drops it cannot pass.
+func TestFakeGoRefusesABadCall(t *testing.T) {
+	t.Parallel()
+	needTools(t)
+	bin, fake := installFakeGo(t)
+	cases := []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"no -o", []string{"build", "-trimpath", "-ldflags=-s -w", "./cmd/harness"}, "-o"},
+		{"no -trimpath", []string{"build", "-ldflags=-s -w", "-o", "x", "./cmd/harness"}, "-trimpath"},
+		{"no -ldflags", []string{"build", "-trimpath", "-o", "x", "./cmd/harness"}, "-ldflags"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			cmd := exec.Command(filepath.Join(bin, "go"), c.args...)
+			cmd.Dir = t.TempDir()
+			cmd.Env = append(os.Environ(), "FAKE="+fake, "CGO_ENABLED=0", "GOOS=linux", "GOARCH=amd64")
+			b, err := cmd.CombinedOutput()
+			if err == nil || !strings.Contains(string(b), "missing argument "+c.want) {
+				t.Errorf("err = %v, want the missing argument %s named:\n%s", err, c.want, b)
+			}
+		})
+	}
+	cmd := exec.Command(filepath.Join(bin, "go"), "build", "-trimpath", "-ldflags=-s -w", "-o", "x", "./cmd/harness")
+	cmd.Dir = t.TempDir()
+	cmd.Env = append(os.Environ(), "FAKE="+fake, "CGO_ENABLED=1")
+	if b, err := cmd.CombinedOutput(); err == nil || !strings.Contains(string(b), "CGO_ENABLED=0") {
+		t.Errorf("err = %v, want CGO_ENABLED=0 named:\n%s", err, b)
+	}
+}
+
+// TestCheckDistNamesAMissingArchive checks that checkDist fails, naming the archive, when package.sh
+// leaves a target out (or adds one).
+func TestCheckDistNamesAMissingArchive(t *testing.T) {
+	t.Parallel()
+	needTools(t, "tar")
+	bin, fake := installFakeGo(t)
+	out := filepath.Join(t.TempDir(), "dist")
+	cmd := exec.Command("sh", filepath.Join(scriptsDir(t), "package.sh"), "v9.9.9", out)
+	cmd.Dir = repoRoot(t)
+	cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"), "FAKE="+fake,
+		"TARGETS=linux/amd64 linux/arm64 darwin/amd64")
+	if b, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("package.sh: %v\n%s", err, b)
+	}
+	problems := strings.Join(checkDist(t, out, "v9.9.9", defaultTargets), "; ")
+	if !strings.Contains(problems, "missing file harness_v9.9.9_darwin_arm64.tar.gz") {
+		t.Errorf("problems = %q, want the missing archive named", problems)
+	}
+	problems = strings.Join(checkDist(t, out, "v9.9.9", defaultTargets[:2]), "; ")
+	if !strings.Contains(problems, "extra file harness_v9.9.9_darwin_amd64.tar.gz") {
+		t.Errorf("problems = %q, want the extra archive named", problems)
+	}
+}
+
+// TestPackageBuildsTheFourTargets runs package.sh with its default targets and the real go: four
+// archives and a checksum file that covers them and install.sh, the darwin/amd64 one holding a
+// Mach-O x86_64 binary. Four builds, three cross-compiled: opt in with HARNESS_DIST_IT=1.
+func TestPackageBuildsTheFourTargets(t *testing.T) {
+	if os.Getenv("HARNESS_DIST_IT") != "1" {
+		t.Skip("builds the four release targets for real; set HARNESS_DIST_IT=1 (make test-dist-it) to run it")
+	}
+	needTools(t, "go", "tar")
+	out := filepath.Join(t.TempDir(), "dist")
+	cmd := exec.Command("sh", filepath.Join(scriptsDir(t), "package.sh"), "v9.9.9", out)
+	cmd.Dir = repoRoot(t)
+	if b, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("package.sh: %v\n%s", err, b)
+	}
+	if problems := checkDist(t, out, "v9.9.9", defaultTargets); len(problems) > 0 {
+		t.Errorf("dist: %s", strings.Join(problems, "; "))
 	}
 	// A Mach-O header: the magic 0xfeedfacf (little endian), then the CPU type, 0x01000007 for x86_64.
 	empty := t.TempDir()

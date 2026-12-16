@@ -31,6 +31,7 @@ func TestTargetsRunTheStepsOfCI(t *testing.T) {
 		"test":           {`go test ./...`},
 		"test-race":      {`go test -race ./...`},
 		"test-claude-it": {`HARNESS_CLAUDE_IT=1 go test ./internal/agent ./internal/dispatch -run Integration`},
+		"test-dist-it":   {`HARNESS_DIST_IT=1 go test ./internal/release -run TestPackageBuildsTheFourTargets -v`},
 		"test-forge-it":  {`HARNESS_FORGE_IT=1 go test ./internal/forge/... -run Conformance -v`},
 		"validate":       {`go run ./cmd/harness validate --base "origin/main"`},
 		"build":          {`CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o bin/harness ./cmd/harness`},
