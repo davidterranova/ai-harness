@@ -6,7 +6,7 @@
 name: reviewer
 description: Reviews the implementer's pull request; the engine posts the review
 prompt: prompts/reviewer.md
-model: default
+model: strong
 max_turns: 40
 timeout: 20m
 tools:
