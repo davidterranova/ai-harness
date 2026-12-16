@@ -265,7 +265,11 @@ func (s *Service) RunState(ctx context.Context, number int64) (bool, error) {
 		if errors.As(err, &jd) {
 			s.logJobStop("state run stopped: the job's time ran out", number, a.Name)
 			s.setAgentLabel(ctx, number, labelFailed)
-			body := s.jobStopMessage(a.Name) + "\n\n" + footer(a, r.spent, s.RunURL)
+			body := s.jobStopMessage(a.Name)
+			if ci := r.ciStopped(); ci != "" {
+				body += "\n\n" + ci
+			}
+			body += "\n\n" + footer(a, r.spent, s.RunURL)
 			return true, s.finishRun(ctx, number, claim.ID, body+"\n\n"+r.tag)
 		}
 		s.Log.Error("state run failed", "issue", number, "agent", a.Name, "error", err)
