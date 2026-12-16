@@ -17,7 +17,8 @@ type RunInfo struct {
 var footerLine = regexp.MustCompile(`<sub>([a-z][a-z0-9-]*) · .*· ~\$(\d+(?:\.\d+)?)(?: · v\S+)? · \[run\]`)
 
 // failureTexts start the comments of runs that did not do their job.
-var failureTexts = []string{"agent stopped:", "could not answer:", "This run never reported", "Ticket budget reached"}
+var failureTexts = []string{"agent stopped:", "could not answer:", "This run never reported", "Ticket budget reached",
+	"agent was stopped: the job's time ran out", "The job ran out of time"}
 
 // ParseRun reads a bot comment: a run report or failure, or nothing (ok false) for other comments
 // and placeholders of runs still going.
