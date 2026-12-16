@@ -127,7 +127,13 @@ type MergeResult struct {
 func (r Repo) MergeBase(ctx context.Context, branch, base string) (MergeResult, error) {
 	// A shallow clone may lack the common ancestor, and git then refuses to merge.
 	if out, _ := r.git(ctx, "rev-parse", "--is-shallow-repository"); strings.TrimSpace(out) == "true" {
-		if _, err := r.git(ctx, "fetch", "--quiet", "--unshallow", "origin", remoteRef(base), remoteRef(branch)); err != nil {
+		refs := []string{remoteRef(base)}
+		// The branch may exist only locally (a part's first round): fetching it would fail.
+		if _, err := r.git(ctx, "ls-remote", "--exit-code", "--heads", "origin", branch); err == nil {
+			refs = append(refs, remoteRef(branch))
+		}
+		args := append([]string{"fetch", "--quiet", "--unshallow", "origin"}, refs...)
+		if _, err := r.git(ctx, args...); err != nil {
 			return MergeResult{}, err
 		}
 	}
