@@ -167,24 +167,19 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 		if *issue <= 0 {
 			return errors.New("sync-issue: --issue is required")
 		}
-		actor := ""
-		if *sender != "" {
-			bot, err := client.Login(ctx)
-			if err != nil {
-				return err
-			}
-			// The sync reads the label history to tell a person's change from the bot's, so a late
-			// run does not revert what the bot did since.
-			svc.Bot = bot
-			if !strings.EqualFold(*sender, bot) {
-				actor = workflow.ActorHuman
-			}
-		}
-		res, err := svc.SyncIssue(ctx, *issue, actor, true)
+		bot, err := client.Login(ctx)
 		if err != nil {
 			return err
 		}
-		bot, err := client.Login(ctx)
+		// The sync reads the label history to tell a person's change from the bot's, so a late run
+		// does not revert what the bot did since. The next-actions block of a pull request is written
+		// into the harness's own pull requests only.
+		svc.Bot, next.Bot = bot, bot
+		actor := ""
+		if *sender != "" && !strings.EqualFold(*sender, bot) {
+			actor = workflow.ActorHuman
+		}
+		res, err := svc.SyncIssue(ctx, *issue, actor, true)
 		if err != nil {
 			return err
 		}
@@ -212,15 +207,16 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 		_, err = fmt.Fprintf(stdout, "pull request #%d checked\n", *pull)
 		return err
 	case "reconcile":
+		bot, err := client.Login(ctx)
+		if err != nil {
+			return err
+		}
+		svc.Bot, next.Bot = bot, bot // the harness's own pull requests get the next-actions block
 		synced, failed, err := svc.Reconcile(ctx, time.Now().Add(-*closedSince))
 		if err != nil {
 			return err
 		}
 		if _, err := fmt.Fprintf(stdout, "reconciled %d issue(s), %d failed\n", synced, failed); err != nil {
-			return err
-		}
-		bot, err := client.Login(ctx)
-		if err != nil {
 			return err
 		}
 		swept, err := dispatch.SweepStale(ctx, client, bot, time.Now(), *staleAfter, next)

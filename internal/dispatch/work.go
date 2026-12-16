@@ -740,7 +740,7 @@ func (r *stateRun) deliver(ctx context.Context, branch, base, report, fix, faile
 	if errors.Is(err, forge.ErrNotFound) {
 		pr, err = s.T.CreatePullRequest(ctx, forge.PullRequest{
 			Head: branch, Base: base, Title: subject,
-			Body: fmt.Sprintf("Closes #%d\n\n%s\n\n%s---\nOpened by the `%s` agent ([run](%s)). A human reviews and merges.", number, summary, handoff, r.agent.Name, s.RunURL),
+			Body: s.withNext(ctx, number, fmt.Sprintf("Closes #%d\n\n%s\n\n%s---\nOpened by the `%s` agent ([run](%s)). A human reviews and merges.", number, summary, handoff, r.agent.Name, s.RunURL)),
 		})
 		created = true
 	}
@@ -749,7 +749,7 @@ func (r *stateRun) deliver(ctx context.Context, branch, base, report, fix, faile
 	}
 	described := description != "" && !created
 	if described {
-		if err := s.T.EditPullRequestBody(ctx, pr.Number, withCloses(description, number)); err != nil {
+		if err := s.T.EditPullRequestBody(ctx, pr.Number, s.withNext(ctx, number, withCloses(description, number))); err != nil {
 			return err
 		}
 	}

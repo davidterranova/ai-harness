@@ -20,6 +20,7 @@ type Forge interface {
 	forge.Issues
 	forge.Comments
 	forge.Labels
+	forge.PullRequests
 	Boards() (forge.Boards, bool)
 }
 
@@ -38,8 +39,9 @@ type Service struct {
 	// to list `/ai approve` and `/ai fix`. Nil means no agent does.
 	Plans func(agent string) bool
 
-	labels map[string]forge.Label
-	snap   *snapshot
+	labels     map[string]forge.Label
+	snap       *snapshot
+	pullBlocks *nextactions.Pulls
 }
 
 // New returns a service for one run.
@@ -305,8 +307,11 @@ func (s *Service) syncNextActions(ctx context.Context, number int64, d Decision)
 	if !ok {
 		return
 	}
+	var read *nextactions.Ticket
 	wrote, err := nextactions.Update(ctx, s.t, number, func(is forge.Issue) (string, bool) {
-		return nextactions.Build(nextactions.Ticket{Workflow: w, State: d.State, Open: is.Open, Labels: is.Labels, Plans: s.Plans}), true
+		t := nextactions.Ticket{Workflow: w, State: d.State, Open: is.Open, Labels: is.Labels, Plans: s.Plans}
+		read = &t
+		return nextactions.Build(t), true
 	})
 	switch {
 	case errors.Is(err, nextactions.ErrMarkers):
@@ -316,6 +321,18 @@ func (s *Service) syncNextActions(ctx context.Context, number int64, d Decision)
 	case wrote:
 		s.log.Info("next actions updated", "issue", number, "state", d.State.ID)
 	}
+	if read != nil {
+		s.pulls().Sync(ctx, number, *read)
+	}
+}
+
+// pulls is the writer of the block of pull requests; one per run, so the reconcile lists the pull
+// requests once.
+func (s *Service) pulls() *nextactions.Pulls {
+	if s.pullBlocks == nil {
+		s.pullBlocks = &nextactions.Pulls{T: s.t, Bot: s.Bot, Log: s.log}
+	}
+	return s.pullBlocks
 }
 
 func (s *Service) placeCard(ctx context.Context, snap *snapshot, is forge.Issue, d Decision) (string, error) {

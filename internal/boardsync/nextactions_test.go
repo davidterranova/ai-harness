@@ -270,3 +270,105 @@ func (c *countingWrites) EditIssueBody(ctx context.Context, number int64, body s
 	c.n++
 	return c.Memory.EditIssueBody(ctx, number, body)
 }
+
+// pullBody is the description of a pull request, read through the issue the platform keeps for it.
+func pullBody(t *testing.T, mem *forge.Memory, pr forge.PullRequest) string {
+	t.Helper()
+	return bodyOf(t, mem, pr.Number)
+}
+
+func TestSyncKeepsTheBlockOfThePullRequestsInStep(t *testing.T) {
+	ctx := context.Background()
+	newTicket := func(t *testing.T, labels ...string) (*forge.Memory, *Service, forge.PullRequest) {
+		t.Helper()
+		mem := forge.NewMemory(workflow.ExclusiveScopes)
+		mem.AddIssue(1, true, labels...)
+		svc := newService(t, mem)
+		svc.Bot = mem.Bot
+		if err := svc.SyncLabels(ctx); err != nil {
+			t.Fatal(err)
+		}
+		pr, err := mem.CreatePullRequest(ctx, forge.PullRequest{Head: "ai/1-x", Base: "main", Body: "Closes #1\n\nSummary."})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return mem, svc, pr
+	}
+
+	t.Run("it follows the status of the ticket", func(t *testing.T) {
+		mem, svc, pr := newTicket(t)
+		syncOnce(t, svc, 1)
+		if got := pullBody(t, mem, pr); !strings.HasPrefix(got, "Closes #1\n\nSummary.\n\n"+nextactions.Begin) || !strings.Contains(got, "Ticket #1 is in **Todo**") {
+			t.Fatalf("the pull request ends with the block:\n%s", got)
+		}
+		setLabel(t, mem, 1, "status/in-progress")
+		syncOnce(t, svc, 1)
+		if got := pullBody(t, mem, pr); !strings.Contains(got, "Ticket #1 is in **In Progress**") || strings.Count(got, nextactions.Begin) != 1 {
+			t.Errorf("the block follows the status:\n%s", got)
+		}
+	})
+	t.Run("a harness/ignore ticket's pull request is left alone", func(t *testing.T) {
+		mem, svc, pr := newTicket(t, "harness/ignore")
+		syncOnce(t, svc, 1)
+		if got := pullBody(t, mem, pr); got != "Closes #1\n\nSummary." {
+			t.Errorf("description = %q", got)
+		}
+	})
+	t.Run("a pull request of a person is left alone", func(t *testing.T) {
+		mem, svc, _ := newTicket(t)
+		person, err := mem.CreatePullRequest(ctx, forge.PullRequest{Head: "mine", Base: "main", Body: "Closes #1", Author: "dev"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		syncOnce(t, svc, 1)
+		if got := pullBody(t, mem, person); got != "Closes #1" {
+			t.Errorf("description = %q", got)
+		}
+	})
+	t.Run("closing the ticket rewrites the block of its merged pull request", func(t *testing.T) {
+		mem, svc, pr := newTicket(t, "status/in-progress")
+		syncOnce(t, svc, 1)
+		mem.Pulls[0].Open, mem.Pulls[0].Merged = false, true
+		mem.SetOpen(1, false)
+		syncOnce(t, svc, 1)
+		if got := pullBody(t, mem, pr); !strings.Contains(got, "Ticket #1 is done") {
+			t.Errorf("the block is the closed form:\n%s", got)
+		}
+	})
+	t.Run("a reconcile of current blocks writes no pull request", func(t *testing.T) {
+		mem, svc, pr := newTicket(t)
+		syncOnce(t, svc, 1)
+		before := pullBody(t, mem, pr)
+		if _, _, err := svc.Reconcile(ctx, time.Now().Add(-time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+		if got := pullBody(t, mem, pr); got != before {
+			t.Errorf("description changed:\n%s", got)
+		}
+	})
+	t.Run("a failure to read the pull requests does not fail the sync", func(t *testing.T) {
+		mem := forge.NewMemory(workflow.ExclusiveScopes)
+		mem.AddIssue(1, true)
+		var logs bytes.Buffer
+		cat, proj := fixture(t)
+		svc := New(noPulls{mem}, cat, proj, slog.New(slog.NewTextHandler(&logs, nil)))
+		svc.Bot = mem.Bot
+		if err := svc.SyncLabels(ctx); err != nil {
+			t.Fatal(err)
+		}
+		syncOnce(t, svc, 1)
+		if !strings.Contains(bodyOf(t, mem, 1), nextactions.Begin) {
+			t.Error("the ticket's own block is written")
+		}
+		if out := logs.String(); !strings.Contains(out, "level=ERROR") || !strings.Contains(out, "issue=1") || !strings.Contains(out, "error=") {
+			t.Errorf("the failure is logged:\n%s", out)
+		}
+	})
+}
+
+// noPulls is a forge whose pull requests cannot be listed.
+type noPulls struct{ *forge.Memory }
+
+func (noPulls) ListPullRequests(context.Context) ([]forge.PullRequest, error) {
+	return nil, errors.New("boom")
+}

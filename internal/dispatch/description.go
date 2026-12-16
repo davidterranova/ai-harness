@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/nextactions"
 )
 
 // descriptionLine starts the block of an implementer's report that rewrites the description of
@@ -38,7 +39,7 @@ The pull request already exists, so your report goes into the commit message and
 %s
 
 When the review or the ticket asks you to change this description (a missing section, a wrong summary), end your report with a line `+"`PR_DESCRIPTION:`"+` followed by the whole new description, in Markdown, after everything else. The engine replaces the description with it; keep the line `+"`Closes #%d`"+`. A change to the description alone is a complete round: you need not change a file for it. Without that line, the description stays as it is.
-`, pr.Number, quoteBlock(clip(pr.Body, descriptionLimit)), n)
+`, pr.Number, quoteBlock(clip(nextactions.Strip(pr.Body), descriptionLimit)), n)
 }
 
 // quoteBlock fences text so that Markdown in it is shown, not rendered into the prompt's structure.
@@ -60,7 +61,7 @@ func withCloses(description string, number int64) string {
 // description and moves the ticket on, as a delivered round does, with no commit to push.
 func (r *stateRun) describe(ctx context.Context, pr forge.PullRequest, report, description string) error {
 	s, number := r.s, r.is.Number
-	if err := s.T.EditPullRequestBody(ctx, pr.Number, withCloses(description, number)); err != nil {
+	if err := s.T.EditPullRequestBody(ctx, pr.Number, s.withNext(ctx, number, withCloses(description, number))); err != nil {
 		return err
 	}
 	next := r.nextState()

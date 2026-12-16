@@ -297,9 +297,8 @@ func TestAReplyOnAPullRequestNamesTheTicket(t *testing.T) {
 		t.Fatal(err)
 	}
 	endsWithBlock(t, lastComment(mem, pr.Number), "Ticket #4 is in **In Progress**", "`ai/failed`")
-	if strings.Contains(rawBody(t, mem, pr.Number), nextactions.Begin) {
-		t.Error("a pull request description gets no block")
-	}
+	// The pull request's own description ends with the ticket's block, naming the ticket (FR-1).
+	endsWithBlock(t, strings.TrimSpace(mem.Pulls[0].Body), "Ticket #4 is in **In Progress**", "`ai/failed`")
 }
 
 func TestTheSweepAddsTheBlockToTheFailure(t *testing.T) {
