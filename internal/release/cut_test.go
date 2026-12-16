@@ -110,7 +110,9 @@ func TestPackageWithAFakeGo(t *testing.T) {
 	out := filepath.Join(t.TempDir(), "dist")
 	cmd := exec.Command("sh", filepath.Join(scriptsDir(t), "package.sh"), "v9.9.9", out)
 	cmd.Dir = repoRoot(t)
-	cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"), "FAKE="+fake)
+	// A stray CGO_ENABLED or TARGETS in the caller's environment must not hide a regression or fail the test.
+	cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"), "FAKE="+fake,
+		"CGO_ENABLED=1", "TARGETS=")
 	if b, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("package.sh: %v\n%s", err, b)
 	}
@@ -202,6 +204,7 @@ func TestPackageBuildsTheFourTargets(t *testing.T) {
 	out := filepath.Join(t.TempDir(), "dist")
 	cmd := exec.Command("sh", filepath.Join(scriptsDir(t), "package.sh"), "v9.9.9", out)
 	cmd.Dir = repoRoot(t)
+	cmd.Env = append(os.Environ(), "TARGETS=")
 	if b, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("package.sh: %v\n%s", err, b)
 	}
