@@ -91,12 +91,17 @@ type Record struct {
 	Models          []Model `json:"models"`
 }
 
-// marker names the record. Agent text never holds it once Neutralise has run.
+// marker names the record. Agent text never holds it once Neutralise has run, except in the patch of
+// a CI handoff, which stays byte-exact for `/ai apply-ci`.
 const marker = "ai-harness:usage"
 
+// A record counts only where its marker starts a line: the engine always writes it on its own line
+// after the footer, and every line of a diff starts with "+", "-" or a space, so a record an agent put
+// in a CI file never parses from the patch of a handoff.
 var (
-	recordLine = regexp.MustCompile(`<!-- ` + marker + ` (\{.*?\}) -->`)
-	anyMarker  = regexp.MustCompile(`(?i)ai-harness:usage`)
+	recordLine  = regexp.MustCompile(`(?m)^<!-- ` + marker + ` (\{.*?\}) -->`)
+	recordStart = regexp.MustCompile(`(?m)^<!-- ` + marker)
+	anyMarker   = regexp.MustCompile(`(?i)ai-harness:usage`)
 )
 
 // Format writes the record as the HTML comment that goes next to a run's footer. The JSON escapes
@@ -154,7 +159,7 @@ type Run struct {
 // from the footer instead.
 var ErrMalformed = errors.New("malformed usage record")
 
-// Read reads the run a comment reports: from its last usage record, else from its last run footer
+// Read reads the run a comment reports: from its last usage record that starts a line, else from its last run footer
 // (comments written before the record existed), else from the text of a run that failed before it
 // reported (a refusal, a run that never reported). ok is false for any other comment, such as a
 // placeholder. A non-nil error says the comment's record is malformed or of an unknown version; the
@@ -166,7 +171,7 @@ func Read(body string) (run Run, ok bool, err error) {
 			return Run{Key: "run " + rec.RunID, Agent: rec.Agent, CostUSD: rec.CostUSD, Failed: rec.Outcome == Failed, Record: &rec}, true, nil
 		}
 		err = perr
-	} else if strings.Contains(body, "<!-- "+marker) {
+	} else if recordStart.MatchString(body) {
 		err = fmt.Errorf("%w: no JSON object", ErrMalformed)
 	}
 	run, ok = fallback(body)

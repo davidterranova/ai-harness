@@ -131,7 +131,12 @@ func TestRead(t *testing.T) {
 		"a record that is not JSON":      {foot("reviewer", "0.10") + "\n<!-- ai-harness:usage v=1 cost=3 -->", true, Run{Key: "footer " + foot("reviewer", "0.10"), Agent: "reviewer", CostUSD: 0.1}, true},
 		"a record without a run id":      {foot("reviewer", "0.10") + "\n<!-- ai-harness:usage {\"v\":1,\"outcome\":\"ok\"} -->", true, Run{Key: "footer " + foot("reviewer", "0.10"), Agent: "reviewer", CostUSD: 0.1}, true},
 		"a record of an unknown version": {foot("reviewer", "0.10") + "\n<!-- ai-harness:usage {\"v\":2,\"run_id\":\"1\",\"outcome\":\"ok\"} -->", true, Run{Key: "footer " + foot("reviewer", "0.10"), Agent: "reviewer", CostUSD: 0.1}, true},
-		"nothing":                        {"**ai-harness**\n\n- moved back", false, Run{}, false},
+		"a record inside a line":         {foot("reviewer", "0.10") + "\nsee <!-- ai-harness:usage {\"v\":1,\"run_id\":\"x\",\"outcome\":\"ok\",\"cost_usd\":9} -->", true, Run{Key: "footer " + foot("reviewer", "0.10"), Agent: "reviewer", CostUSD: 0.1}, false},
+		"a record on a line of a diff": {
+			"```diff\n+<!-- ai-harness:usage {\"v\":1,\"run_id\":\"x\",\"outcome\":\"ok\",\"cost_usd\":9} -->\n <!-- ai-harness:usage {nope} -->\n```\n\n" + foot("reviewer", "0.10"), true,
+			Run{Key: "footer " + foot("reviewer", "0.10"), Agent: "reviewer", CostUSD: 0.1}, false,
+		},
+		"nothing": {"**ai-harness**\n\n- moved back", false, Run{}, false},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
