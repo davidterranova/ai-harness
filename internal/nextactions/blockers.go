@@ -54,14 +54,11 @@ func StartWaits(is forge.Issue, w workflow.Workflow, st workflow.State) bool {
 
 // WaitsFor returns the open issues that keep `/ai start` from moving a part of a split ticket, and the
 // ticket it is a part of. An issue that is no part, or that `/ai start` would not move (StartWaits),
-// waits for nothing.
+// waits for nothing, and its blockers are not read: a failure to read them never holds it back. When
+// the blockers of a part cannot be read, the error comes with the parent.
 func WaitsFor(ctx context.Context, t Blockers, is forge.Issue, w workflow.Workflow, st workflow.State) (parent int64, open []int64, err error) {
 	if !StartWaits(is, w, st) {
 		return 0, nil, nil
-	}
-	open, err = OpenBlockers(ctx, t, is.Number)
-	if err != nil || len(open) == 0 {
-		return 0, nil, err
 	}
 	parent, err = t.PartOf(ctx, is.Number)
 	switch {
@@ -69,6 +66,13 @@ func WaitsFor(ctx context.Context, t Blockers, is forge.Issue, w workflow.Workfl
 		return 0, nil, nil
 	case err != nil:
 		return 0, nil, fmt.Errorf("parent of #%d: %w", is.Number, err)
+	}
+	open, err = OpenBlockers(ctx, t, is.Number)
+	if err != nil {
+		return parent, nil, err
+	}
+	if len(open) == 0 {
+		return 0, nil, nil
 	}
 	return parent, open, nil
 }

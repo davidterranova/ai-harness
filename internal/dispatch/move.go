@@ -84,7 +84,7 @@ func (s *Service) move(ctx context.Context, number int64, cmd Command) error {
 func (s *Service) startWaits(ctx context.Context, is forge.Issue, w workflow.Workflow, state workflow.State, cmd Command) (bool, error) {
 	parent, open, err := nextactions.WaitsFor(ctx, s.T, is, w, state)
 	if err != nil {
-		s.Log.Error("start refused: the blockers cannot be read", "issue", is.Number, "author", cmd.Author, "error", err)
+		s.Log.Error("start refused: the blockers cannot be read", "issue", parent, "part", is.Number, "author", cmd.Author, "error", err)
 		return true, s.declineOnce(ctx, is.Number, cmd, fmt.Sprintf("Nothing moved: the blockers of this ticket could not be read (%s).\n\n[Run log](%s). Post the command again to retry.", oneLine(err.Error()), s.RunURL))
 	}
 	if len(open) == 0 {

@@ -224,6 +224,8 @@ func TestStartOnAPartWhoseDependencyWasRemovedMovesIt(t *testing.T) {
 
 func TestStartOnAPartWhoseBlockersCannotBeReadMovesNothing(t *testing.T) {
 	mem, svc, _ := moveSetup(t, "feature@6", "split")
+	var logs strings.Builder
+	svc.Log = slog.New(slog.NewTextHandler(&logs, nil))
 	b := newPart(t, mem, "Second", "todo")
 	svc.T = blockersFail{Memory: mem, of: b}
 
@@ -234,6 +236,10 @@ func TestStartOnAPartWhoseBlockersCannotBeReadMovesNothing(t *testing.T) {
 	}
 	if !strings.Contains(reply, "Nothing moved: the blockers of this ticket could not be read") || !strings.Contains(reply, "boom") {
 		t.Errorf("reply:\n%s", reply)
+	}
+	want := fmt.Sprintf(`msg="start refused: the blockers cannot be read" issue=5 part=%d`, b)
+	if !strings.Contains(logs.String(), want) {
+		t.Errorf("log lacks %q:\n%s", want, logs.String())
 	}
 }
 
@@ -246,6 +252,17 @@ func TestStartOnATicketThatIsNoPartIgnoresItsBlockers(t *testing.T) {
 
 	if got := statusOf(t, mem); got != "status/in-progress" {
 		t.Errorf("ticket is in %s; only the parts of a split are guarded", got)
+	}
+}
+
+func TestStartOnATicketThatIsNoPartMovesWhenItsBlockersCannotBeRead(t *testing.T) {
+	mem, svc, _ := moveSetup(t, "feature@6", "todo")
+	svc.T = blockersFail{Memory: mem, of: 5}
+
+	reply := command(t, mem, svc, "/ai start")
+
+	if got := statusOf(t, mem); got != "status/in-progress" { // NFR-5: as before the guard
+		t.Errorf("ticket is in %s:\n%s", got, reply)
 	}
 }
 

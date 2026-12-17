@@ -51,7 +51,8 @@ func TestWaitsFor(t *testing.T) {
 		{name: "a part `/ai start` does not move", state: "in-progress", part: true, blockers: []int64{20}},
 		{name: "a closed part", state: "todo", closed: true, part: true, blockers: []int64{20}},
 		{name: "a ticket that is no part", state: "todo", blockers: []int64{20}},
-		{name: "blockers cannot be listed", state: "todo", part: true, fail: partsFail{blockers: true}, wantErr: true},
+		{name: "blockers cannot be listed", state: "todo", part: true, fail: partsFail{blockers: true}, wantParent: 5, wantErr: true},
+		{name: "the blockers of a ticket that is no part are not read", state: "todo", fail: partsFail{blockers: true}},
 		{name: "the parent cannot be read", state: "todo", part: true, blockers: []int64{20}, fail: partsFail{partOf: true}, wantErr: true},
 	}
 	for _, tt := range tests {
