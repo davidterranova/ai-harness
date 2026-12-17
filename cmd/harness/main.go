@@ -200,7 +200,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 			return errors.New("sync-pull: --pull is required")
 		}
 		// A part whose pull request merged into a branch other than the default one is not closed by
-		// the platform.
+		// the platform. When it merged into its ticket's parent branch, the other parts get that
+		// branch, merged in a clone of the repository of their own.
+		partsDone.Copy = mergeCopy(cloneURL(cfg), client, log)
 		if err := partsDone.AfterMerge(ctx, *pull); err != nil {
 			return err
 		}
