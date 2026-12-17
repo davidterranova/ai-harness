@@ -33,6 +33,35 @@ func TestDecodeAndValidate(t *testing.T) {
 	}
 }
 
+func TestDelegation(t *testing.T) {
+	const base = "workflows:\n  default: feature\n  enabled:\n    feature: 1\n"
+	tests := map[string]struct {
+		extra   string
+		off     bool
+		wantErr string
+	}{
+		"not set: on":       {"", false, ""},
+		"on":                {"delegation: on\n", false, ""},
+		"off":               {"delegation: off\n", true, ""},
+		"unknown value":     {"delegation: sometimes\n", false, `delegation "sometimes"`},
+		"a per-agent value": {"agents:\n  reviewer:\n    delegation: off\n", false, "field delegation not found"},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			cfg, err := Decode([]byte(base + tc.extra))
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("Decode error = %v, want %q", err, tc.wantErr)
+				}
+				return
+			}
+			if err != nil || cfg.DelegationOff != tc.off {
+				t.Fatalf("Decode = off %t, %v; want off %t", cfg.DelegationOff, err, tc.off)
+			}
+		})
+	}
+}
+
 func TestValidateRejects(t *testing.T) {
 	tests := map[string]struct {
 		cfg  Config

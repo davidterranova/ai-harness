@@ -58,13 +58,27 @@ func (s *Service) logJobStop(msg string, number int64, agentName string) {
 // runAgent runs one agent call, no longer than the job deadline; an agent's own timeout that ends
 // earlier still applies. It does not start the call once the deadline has passed.
 func (s *Service) runAgent(ctx context.Context, req agent.Request) (agent.Result, error) {
+	req.Delegation = s.delegationFor(req.Agent)
 	if s.jobOver() {
-		return agent.Result{}, &jobDeadlineError{timeout: s.JobTimeout}
+		return agent.Result{Delegation: req.Delegation}, &jobDeadlineError{timeout: s.JobTimeout}
 	}
+	s.logDelegation(req.Agent, req.Delegation)
 	ctx, cancel := s.withDeadline(ctx)
 	defer cancel()
 	res, err := s.Runner.Run(ctx, req)
+	res.Delegation = req.Delegation
 	return res, s.stopped(err)
+}
+
+// delegationFor is the subagent plan of a run of agent a, whose model is final: the workflow state's,
+// the repository's and the command's overrides are applied.
+func (s *Service) delegationFor(a agent.Agent) agent.Delegation {
+	return s.Agents.Plan(a, s.States != nil && s.States.Project.DelegationOff)
+}
+
+// logDelegation logs once per run whether it delegates, why not, and the subagents' models.
+func (s *Service) logDelegation(a agent.Agent, d agent.Delegation) {
+	s.Log.Info("delegation", "agent", a.Name, "model", a.Model, "delegation", d.On, "reason", d.Off, "m1", d.M1, "m2", d.M2)
 }
 
 // runCheck runs one project check, no longer than the job deadline; the check's own limit that ends

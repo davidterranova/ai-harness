@@ -66,6 +66,11 @@ type Claude struct {
 	// CLIVersion is the Claude Code CLI version the release pins (cli.version); empty when the
 	// catalog does not pin one.
 	CLIVersion string
+	// Delegate is whether agents delegate by default (defaults.delegation); an agent definition may
+	// turn it off.
+	Delegate bool
+	// SubagentMaxTurns is the turn limit of each subagent call (defaults.subagent_max_turns).
+	SubagentMaxTurns int
 }
 
 // Agent is one agent definition, with Claude defaults applied.
@@ -95,6 +100,14 @@ type Agent struct {
 	// CanDesign: the agent designs a refined ticket, read-only; the engine writes the design into the
 	// issue body between the design markers.
 	CanDesign bool
+	// Delegate is whether the agent delegates bulky work to subagents (see Config.Plan). When it is
+	// not, DelegateOffReason is the reason the catalog gives.
+	Delegate          bool
+	DelegateOffReason string
+	// DelegatePatches offers the agent the patching subagent (M-1) as well as the searching one.
+	DelegatePatches bool
+	// SubagentMaxTurns is the turn limit of each of the agent's subagent calls.
+	SubagentMaxTurns int
 }
 
 // Config is the loaded harness/ directory: Claude settings and every agent.
@@ -180,6 +193,8 @@ type claudeFile struct {
 		Timeout            string  `yaml:"timeout"`
 		TicketBudgetUSD    float64 `yaml:"ticket_budget_usd"`
 		MaxTicketBudgetUSD float64 `yaml:"max_ticket_budget_usd"`
+		Delegation         string  `yaml:"delegation"`
+		SubagentMaxTurns   *int    `yaml:"subagent_max_turns"`
 	} `yaml:"defaults"`
 }
 
@@ -191,7 +206,12 @@ type agentFile struct {
 	Effort      string `yaml:"effort"`
 	MaxTurns    int    `yaml:"max_turns"`
 	Timeout     string `yaml:"timeout"`
-	Tools       struct {
+	// Delegation is "on" or "off"; empty inherits defaults.delegation. Off needs DelegationReason.
+	Delegation       string `yaml:"delegation"`
+	DelegationReason string `yaml:"delegation_reason"`
+	DelegatePatches  bool   `yaml:"delegate_patches"`
+	SubagentMaxTurns *int   `yaml:"subagent_max_turns"`
+	Tools            struct {
 		Allow []string `yaml:"allow"`
 		Deny  []string `yaml:"deny"`
 	} `yaml:"tools"`
@@ -280,6 +300,12 @@ func (cf claudeFile) toDomain() (Claude, error) {
 	if err := CheckBudgetCeiling(c.TicketBudgetUSD, c.MaxTicketBudgetUSD); err != nil {
 		errs = append(errs, fmt.Errorf("defaults.%w", err))
 	}
+	if c.Delegate, err = parseDelegation(cf.Defaults.Delegation, true); err != nil {
+		errs = append(errs, fmt.Errorf("defaults.%w", err))
+	}
+	if c.SubagentMaxTurns, err = subagentTurns(cf.Defaults.SubagentMaxTurns, DefaultSubagentMaxTurns); err != nil {
+		errs = append(errs, fmt.Errorf("defaults.%w", err))
+	}
 	c.Timeout, err = time.ParseDuration(cf.Defaults.Timeout)
 	if err != nil || c.Timeout <= 0 {
 		errs = append(errs, fmt.Errorf("defaults.timeout %q is not a duration", cf.Defaults.Timeout))
@@ -346,6 +372,21 @@ func loadAgent(fsys fs.FS, file string, claude Claude) (Agent, error) {
 	if len(a.Allow) == 0 {
 		return Agent{}, errors.New("tools.allow must list at least one tool")
 	}
+	a.Delegate, a.DelegatePatches = claude.Delegate, af.DelegatePatches
+	if a.Delegate, err = parseDelegation(af.Delegation, claude.Delegate); err != nil {
+		return Agent{}, err
+	}
+	switch {
+	case !a.Delegate && af.Delegation == DelegationOff && strings.TrimSpace(af.DelegationReason) == "":
+		return Agent{}, errors.New("delegation_reason: an agent with delegation off must say why")
+	case !a.Delegate && af.Delegation == DelegationOff:
+		a.DelegateOffReason = strings.TrimSpace(af.DelegationReason)
+	case !a.Delegate:
+		a.DelegateOffReason = "defaults.delegation is off in claude.yaml"
+	}
+	if a.SubagentMaxTurns, err = subagentTurns(af.SubagentMaxTurns, claude.SubagentMaxTurns); err != nil {
+		return Agent{}, err
+	}
 	return a, nil
 }
 
@@ -356,6 +397,8 @@ type Request struct {
 	Task string
 	// Dir is the working directory, a checkout of the repository.
 	Dir string
+	// Delegation is the run's subagent plan (Config.Plan); the zero value offers no subagent.
+	Delegation Delegation
 }
 
 // Result is the outcome of a run.
@@ -367,6 +410,11 @@ type Result struct {
 	InputTokens  int
 	OutputTokens int
 	IsError      bool
+	// Models are the model ids that did work in the run, the main agent's and its subagents', as the
+	// CLI reports them; empty when it reports none. CostUSD and the tokens cover all of them.
+	Models []string
+	// Delegation is the plan the run had; the dispatcher sets it, for the footer.
+	Delegation Delegation
 }
 
 // Runner runs an agent.

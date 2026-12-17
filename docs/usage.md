@@ -182,7 +182,7 @@ Then:
 
 Comment **`/ai start`** on a ticket in Todo. It moves to In Progress, and within a few minutes:
 
-1. a "⏳ The `implementer` agent is working…" comment appears, with a link to the run and the model and effort the run uses (the same wording as the report's footer; an `/ai ask` reply shows them too);
+1. a "⏳ The `implementer` agent is working…" comment appears, with a link to the run and the model and effort the run uses, and whether it delegates ([Delegation](#delegation)); the same wording as the report's footer, and an `/ai ask` reply shows them too;
 2. it is replaced by a ✅ report (what changed, how it was checked, the files, model, tokens and cost) and a link to the new pull request;
 3. the ticket moves to In Review, and the reviewer starts.
 
@@ -333,6 +333,41 @@ A version can be removed from ai-harness once no open ticket there is pinned to 
 - The assistant and the reviewer are **read-only**.
 - Agents run **isolated** from local configuration: the repository's own settings only, with no MCP servers and no skills.
 
+## Delegation
+
+An agent works on the model its workflow gives it and stays responsible for the outcome. Wide searches, long files and build and test output would fill its context, so it hands that work to **subagents** on simpler models. Each subagent works in its own context and returns only its result. The agent briefs it, checks what it returns, asks again or does the work itself until the result meets the ticket, and keeps the design, the decisions and the check against the ticket. It keeps all its own tools, so delegating is its choice, not a rule the engine forces. Any saving in cost is a side effect.
+
+**On by default.** The agents that delegate are the refiner, the architect, the implementer, the reproducer and the reviewer. The assistant does not: its runs are short (about 15 s and $0.07), so starting a subagent would cost more than it saves.
+
+**Tiers.** The subagents' models follow from the run's final model, after the workflow state, `project.yaml` and `--model` overrides. The aliases of `harness/claude.yaml` rank `fast` < `default` < `strong` < `xstrong`. M-2 (searches, extracts, command output) is two ranks below the run's model and M-1 (mechanical patches, implementer only) one rank below, never below `fast`:
+
+| Run's model | M-1 | M-2 |
+|---|---|---|
+| `xstrong` | `strong` | `default` |
+| `strong` (refiner, architect, reviewer) | `default` | `fast` |
+| `default` (implementer, reproducer) | `fast` | `fast` |
+| `fast`, or a model id that matches no alias | delegation off for that run | |
+
+So `/ai retry --model xstrong` on a strong agent shifts the tiers for that run only. If two aliases name the same model id, the higher rank counts.
+
+**What each agent delegates, and what it keeps.** Every delegating agent can start the `harness-scout` subagent (M-2). It searches, reads files, git history and command output, and returns only what matters; it cannot edit files.
+
+| Agent | Delegates | Keeps |
+|---|---|---|
+| refiner, architect | wide searches, summaries of long files or git history | reads every file it cites; the requirements, options and decisions |
+| reviewer | build, vet, test and lint (only the failures come back), searches for callers of the changed code | reads the diff and the code it judges; the verdict |
+| implementer | searches, extracts from long files, build, test and lint (only the failures); to `harness-patcher` (M-1), only mechanical patches it specifies exactly, such as a rename or the same change at many call sites, and the patcher builds after patching | the design and every other edit; it reads the resulting diff after each delegated patch |
+| reproducer | searches and test runs | writes the failing test |
+
+**Limits and rules.** A subagent has only tools its main agent has (with the repository's additions) and is refused everything the main agent is refused: no `git push`, no `git commit`, no network, and no `Edit` or `Write` where the main agent is read-only. A change a subagent makes under `.gitea/` or `.github/` is handed over as a patch like the main agent's ([Guardrails](#guardrails)). A subagent cannot start subagents. A run uses only the subagents the harness defines, never those in the repository's `.claude/agents/` or the CLI's built-in ones; their definitions, prompts and models come from the harness. Each subagent call stops after **20 turns** (`defaults.subagent_max_turns` in `harness/claude.yaml`; an agent definition can set its own `subagent_max_turns`). A subagent that fails or stops at its limit does not fail the run: the main agent gets the outcome and carries on. The run's effort applies to the main agent only, and the run's timeout bounds everything.
+
+**Turning it off.**
+
+- In the catalog, per agent: `delegation: off` in `harness/agents/<name>.yaml`, with a `delegation_reason:` that says why (the assistant's does). It stays off whatever `project.yaml` says. `defaults.delegation` in `harness/claude.yaml` sets the default for every agent.
+- Per repository, for all its agents: `delegation: off` in `.ai-harness/project.yaml`. The setting is not offered per agent or per run.
+
+**In the footer.** A run's footer says `delegation on`, or `delegation off (<reason>)` with the reason `catalog`, `project.yaml`, `fast` (the run's model is `fast`) or `no rank` (the model matches no alias). It names every model that did work in the run, and its tokens and cost cover the main agent and its subagents, so the ticket budget and the digest count them. The "⏳" comment shows the status and the M-1 and M-2 models. The job log marks each step of a subagent (`[reviewer ↳ subagent claude-haiku-5-5]`), and `harness dispatch` logs one `delegation` entry per run with the status, the reason when it is off, and the M-1 and M-2 models. A run in which the agent delegates nothing names only its own model.
+
 ## Claude credential
 
 A repository chooses how its agents reach Claude with `claude.auth` in `.ai-harness/project.yaml`:
@@ -381,6 +416,7 @@ runners:
 |---|---|---|
 | Turns per run | 40 (implementer 80, assistant 25) | `max_turns` in `harness/claude.yaml` and each agent |
 | Effort per run | the CLI's default (refiner and architect `high`) | `effort` in `harness/claude.yaml` (`defaults`) and each agent: `low`, `medium`, `high`, `xhigh` or `max`; a command can change it for one run ([Comment commands](#comment-commands)) |
+| Turns per subagent call | 20 | `defaults.subagent_max_turns` in `harness/claude.yaml` and `subagent_max_turns` in an agent ([Delegation](#delegation)) |
 | Time per run | 30m (implementer 40m, reviewer 20m, assistant 10m) | `timeout` in the same files; the job itself stops at 55 minutes (`timeout-minutes` in the `agents` workflow) |
 | Job deadline | 50 minutes after `harness dispatch` starts | The job's 55 minutes minus a fixed 5-minute reserve: `--job-timeout` of `harness dispatch`. No agent or project check runs past it, and none starts after it. A run it stops, or that is due after it, fails with `ai/failed` and a report that the job's time ran out; `/ai retry` runs it again. A command it refuses is answered with the same reason: post it again. If you change `timeout-minutes`, pass a matching `--job-timeout` |
 | Cost per ticket | $5, estimated, failed runs included | `defaults.ticket_budget_usd` in `harness/claude.yaml`; `limits.ticket_budget_usd` in a repository's `project.yaml`; `--budget <usd>` on a command, for one ticket ([Ticket budget](#ticket-budget)) |
@@ -438,7 +474,7 @@ A request that times out reaching a private address says so in its error and poi
 | `harness/workflows/<name>/v<N>.yaml` | Workflow versions: states, columns, transitions, the agent each state starts |
 | `harness/agents/<name>.yaml`, `harness/prompts/<name>.md` | Agents: model, limits, tool rules, what the engine does with their work, and their instructions |
 | `harness/claude.yaml` | How agents reach Claude (the default credential mode, model aliases, defaults) |
-| `.ai-harness/project.yaml` (each repository) | Enabled workflows and versions, the checks, the Claude credential (`claude.auth`), the runners (`runners`), per-repository agent settings |
+| `.ai-harness/project.yaml` (each repository) | Enabled workflows and versions, the checks, the Claude credential (`claude.auth`), the runners (`runners`), delegation (`delegation`), per-repository agent settings |
 | `.gitea/workflows/harness.yaml`, `agents.yaml` (each repository) | The triggers; each job installs the release the repository pins (`HARNESS_VERSION`) on the runner `runners` names |
 | `.gitea/workflows/digest.yaml` (ai-harness) | The weekly digest, Mondays 07:00 UTC |
 | `image/Dockerfile` | The runner image (`:<tag>` base, `:<tag>-go` with the Go toolchain) |

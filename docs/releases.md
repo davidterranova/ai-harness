@@ -20,6 +20,8 @@ A change that needs action in onboarded repositories adds an entry here, under t
 
 ## Unreleased
 
+- **Agents delegate bulky work to subagents on simpler models.** The refiner, architect, implementer, reproducer and reviewer now hand wide searches, long files and build and test output to subagents, which work in their own context and return only their result; the agent stays responsible for the outcome. It is on by default, and the footer of each run says whether it was on ([usage](usage.md#delegation)). **Action:** none required. A repository that does not want it sets `delegation: off` in `.ai-harness/project.yaml`.
+
 - **The reviewer runs on Claude Opus 5.5 and blocks on every unmet requirement.** The `reviewer` agent's model goes from `default` (Sonnet 5.5) to `strong`. Its prompt now counts a requirement, edge case or acceptance criterion that no test covers, although one could, as not met, which blocks ([usage](usage.md#the-review)). Expect more change requests, and reviews that cost more: about $1 to $2.50 each in a trial on three pull requests, against $0.15 to $0.45 before. A ticket with several review rounds can reach the $5 ticket budget. **Action:** none required. To keep the former model, set `agents: { reviewer: { model: default } }` in `.ai-harness/project.yaml`; to give tickets more room, raise `limits.ticket_budget_usd` there.
 
 ## v0.14.1

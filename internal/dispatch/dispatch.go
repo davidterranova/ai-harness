@@ -11,6 +11,7 @@ import (
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/version"
 	"log/slog"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -345,7 +346,7 @@ func (s *Service) ask(ctx context.Context, number int64, cmd Command) error {
 // the oldest one for that command. Otherwise it deletes its claim and leaves the command to the
 // other run.
 func (s *Service) claim(ctx context.Context, number int64, cmd Command, a agent.Agent) (forge.Comment, bool, error) {
-	mine, err := s.T.Comment(ctx, number, replyBody(cmd, fmt.Sprintf("⏳ The `%s` agent is on it. This comment will be replaced by the answer. [Run log](%s)\n\n%s", a.Name, s.RunURL, placeholderLine(a))))
+	mine, err := s.T.Comment(ctx, number, replyBody(cmd, fmt.Sprintf("⏳ The `%s` agent is on it. This comment will be replaced by the answer. [Run log](%s)\n\n%s", a.Name, s.RunURL, s.placeholderLine(a))))
 	if err != nil {
 		return forge.Comment{}, false, fmt.Errorf("claim command %d: %w", cmd.CommentID, err)
 	}
@@ -454,14 +455,44 @@ func modelEffort(a agent.Agent) string {
 
 // placeholderLine is the line of a placeholder that names the run's agent, model and effort. It
 // holds no cost and no run link in the footer's form, so ParseRun and spentOn ignore it.
-func placeholderLine(a agent.Agent) string {
-	return fmt.Sprintf("<sub>%s · %s</sub>", a.Name, modelEffort(a))
+// It also says whether the run delegates, and to which models.
+func (s *Service) placeholderLine(a agent.Agent) string {
+	d := s.delegationFor(a)
+	line := fmt.Sprintf("%s · %s · %s", a.Name, modelEffort(a), d)
+	if d.On {
+		line += fmt.Sprintf(" (M-1 %s, M-2 %s)", d.M1, d.M2)
+	}
+	return "<sub>" + line + "</sub>"
 }
 
-// footer closes a run's comment with what the run used and cost. ParseRun and spentOn read it.
+// modelsUsed names the models that did work in the run: the agent's own first, then the others the
+// CLI reported (its subagents').
+func modelsUsed(a agent.Agent, r agent.Result) string {
+	models := []string{a.Model}
+	for _, m := range r.Models {
+		if !slices.Contains(models, m) {
+			models = append(models, m)
+		}
+	}
+	return strings.Join(models, ", ")
+}
+
+// footer closes a run's comment with what the run used and cost: the models that worked, whether it
+// delegated, and the cost and tokens of the whole run, subagents included. ParseRun and spentOn read
+// it; they depend on its start (the agent) and its end (the cost, the version and the run link).
 func footer(a agent.Agent, r agent.Result, runURL string) string {
-	return fmt.Sprintf("<sub>%s · %s · %d turns · %s · %d in / %d out tokens · ~$%.2f · %s · [run](%s)</sub>",
-		a.Name, modelEffort(a), r.Turns, r.Duration.Round(1e9), r.InputTokens, r.OutputTokens, r.CostUSD, version.Version, runURL)
+	models := modelEffort(a)
+	if used := modelsUsed(a, r); used != a.Model {
+		models = strings.Replace(models, a.Model, used, 1)
+	}
+	parts := []string{a.Name, models}
+	if d := r.Delegation.String(); d != "" {
+		parts = append(parts, d)
+	}
+	parts = append(parts, fmt.Sprintf("%d turns", r.Turns), r.Duration.Round(1e9).String(),
+		fmt.Sprintf("%d in / %d out tokens", r.InputTokens, r.OutputTokens), fmt.Sprintf("~$%.2f", r.CostUSD), version.Version,
+		fmt.Sprintf("[run](%s)", runURL))
+	return "<sub>" + strings.Join(parts, " · ") + "</sub>"
 }
 
 func firstLine(s string) string {
