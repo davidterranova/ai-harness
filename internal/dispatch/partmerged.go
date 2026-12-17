@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 )
@@ -97,8 +98,9 @@ func (p PartsDone) closePart(ctx context.Context, is forge.Issue, pr forge.PullR
 		}
 	}
 	if err := p.T.CloseIssue(ctx, n); errors.Is(err, forge.ErrBlocked) {
+		// Each reconcile tries the close again, so the part closes once its last blocker does (FR-10).
 		p.log().Warn("part not closed: the tracker refused", "issue", n, "pr", pr.Number, "branch", pr.Base, "error", err)
-		return nil
+		return p.sayPartBlocked(ctx, n, pr)
 	} else if err != nil {
 		return fmt.Errorf("close #%d: %w", n, err)
 	}
@@ -107,4 +109,24 @@ func (p PartsDone) closePart(ctx context.Context, is forge.Issue, pr forge.PullR
 		p.Next.Sync(ctx, p.T, n)
 	}
 	return p.AfterClose(ctx, n)
+}
+
+// sayPartBlocked posts, once, the comment that a merged part is not closed because open issues block
+// it, and names them (FR-9).
+func (p PartsDone) sayPartBlocked(ctx context.Context, n int64, pr forge.PullRequest) error {
+	open, err := p.openBlockers(ctx, n)
+	if err != nil {
+		return err
+	}
+	if len(open) == 0 { // the blockers closed in the meantime: the next close goes through
+		return nil
+	}
+	return p.say(ctx, n, partBlockedMarker, func() (string, error) {
+		list := make([]string, len(open))
+		for i, b := range open {
+			list[i] = fmt.Sprintf("#%d", b)
+		}
+		return fmt.Sprintf("**ai-harness**: the pull request #%d of this part is merged, but the part is not closed: the platform refused, because it is blocked by the open issues %s. It closes once they are closed, at the latest on the next check.",
+			pr.Number, strings.Join(list, ", ")), nil
+	})
 }

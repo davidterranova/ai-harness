@@ -281,6 +281,17 @@ func TestRefinerReportsAreCheckedAgainstTheTemplate(t *testing.T) {
 			replies:  []string{"TICKET:\n" + ticket("a") + "\n\nSUBTICKET: Part 1\nJust do it.", "TICKET:\n" + ticket("a") + "\n\nSUBTICKET: Part 1\nJust do it."},
 			wantFail: "Sub-ticket 1 lacks the sections",
 		},
+		{
+			name:      "a sub-ticket without its After line gets a second attempt",
+			replies:   []string{"TICKET:\n" + ticket("a") + "\n\nSUBTICKET: Part 1\n" + ticket("p"), "TICKET:\n" + ticket("fixed") + "\n\nSUBTICKET: Part 1\n" + ticket("p") + "\nAfter: none"},
+			wantBody:  "(fixed)",
+			wantRetry: "Sub-ticket 1 (\"Part 1\") has no `After:` line",
+		},
+		{
+			name:     "a cycle of After lines fails twice",
+			replies:  []string{"TICKET:\n" + ticket("a") + "\n\nSUBTICKET: A\n" + ticket("p") + "\nAfter: B\n\nSUBTICKET: B\n" + ticket("q") + "\nAfter: A", "TICKET:\n" + ticket("a") + "\n\nSUBTICKET: A\n" + ticket("p") + "\nAfter: A"},
+			wantFail: "The part \"A\" names itself",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -318,8 +329,8 @@ func TestRefinerReportsAreCheckedAgainstTheTemplate(t *testing.T) {
 func TestRefinerProposesASplit(t *testing.T) {
 	ctx := context.Background()
 	report := "SUMMARY: Two parts.\n\nTICKET:\n" + ticket("parent") +
-		"\n\nSUBTICKET: Export <open> cards\n" + ticket("part 1") +
-		"\n\nSUBTICKET: Schedule the export\n" + ticket("part 2")
+		"\n\nSUBTICKET: Export <open> cards\n" + ticket("part 1") + "\n\nAfter: none" +
+		"\n\nSUBTICKET: Schedule the export\n" + ticket("part 2") + "\n\nAfter: Export <open> cards"
 	runner := &scriptRunner{replies: []agent.Result{{Text: report}}}
 	mem, svc := refineSetup(t, runner, &fakeWork{})
 
