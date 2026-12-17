@@ -423,6 +423,112 @@ func TestMergeBaseConflictIsLeftForTheAgent(t *testing.T) {
 	}
 }
 
+// A branch that moved during a run rejects its push; MergeRemote brings the remote commits in, and
+// the next push, never forced, holds both (#255).
+func TestARejectedPushGoesThroughAfterMergeRemote(t *testing.T) {
+	tests := []struct {
+		name      string
+		other     string // what the concurrent push writes to README.md
+		conflicts []string
+	}{
+		{"clean", "", nil},
+		{"conflicting", "hello\nfrom elsewhere\n", []string{"README.md"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := context.Background()
+			r := setup(t)
+			pushBranch(t, r, "ai/8-x", "branch.txt", "b\n")
+			// The run commits its work on the branch as it was fetched.
+			if err := os.WriteFile(filepath.Join(r.Dir, "README.md"), []byte("hello\nfrom the run\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			sha, err := r.Commit(ctx, "feat: run (#8)")
+			if err != nil {
+				t.Fatal(err)
+			}
+			// Meanwhile someone else pushes to the branch.
+			root := filepath.Dir(r.Dir)
+			other := Repo{Dir: filepath.Join(root, "other"), AuthorName: "t", AuthorEmail: "t@t"}
+			run(t, root, "git", "clone", "--quiet", filepath.Join(root, "origin.git"), other.Dir)
+			file, content := "other.txt", "o\n"
+			if tt.other != "" {
+				file, content = "README.md", tt.other
+			}
+			pushBranch(t, other, "ai/8-x", file, content)
+
+			err = r.Push(ctx, "ai/8-x")
+			if err == nil || !Rejected(err) {
+				t.Fatalf("Push = %v, want a rejection", err)
+			}
+			res, err := r.MergeRemote(ctx, "ai/8-x")
+			if err != nil || !slices.Equal(res.Conflicts, tt.conflicts) || res.Merged != (tt.conflicts == nil) {
+				t.Fatalf("MergeRemote = %+v, %v", res, err)
+			}
+			if tt.conflicts != nil {
+				if err := os.WriteFile(filepath.Join(r.Dir, "README.md"), []byte("hello\nfrom both\n"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := r.Commit(ctx, "merge"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := r.Push(ctx, "ai/8-x"); err != nil {
+				t.Fatalf("second Push = %v", err)
+			}
+			run(t, r.Dir, "git", "fetch", "--quiet", "origin")
+			run(t, r.Dir, "git", "merge-base", "--is-ancestor", sha, "origin/ai/8-x")
+			run(t, other.Dir, "git", "fetch", "--quiet", "origin")
+			run(t, other.Dir, "git", "merge-base", "--is-ancestor", "HEAD", "origin/ai/8-x")
+		})
+	}
+}
+
+// A branch deleted during the run is created again by the push (#255, EC-3).
+func TestPushRecreatesADeletedBranch(t *testing.T) {
+	ctx := context.Background()
+	r := setup(t)
+	pushBranch(t, r, "ai/9-x", "branch.txt", "b\n")
+	if err := os.WriteFile(filepath.Join(r.Dir, "run.txt"), []byte("r\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	sha, err := r.Commit(ctx, "feat: run (#9)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	run(t, filepath.Join(filepath.Dir(r.Dir), "seed"), "git", "push", "--quiet", "origin", "--delete", "ai/9-x")
+	if err := r.Push(ctx, "ai/9-x"); err != nil {
+		t.Fatalf("Push = %v", err)
+	}
+	full := strings.TrimSpace(run(t, r.Dir, "git", "rev-parse", sha))
+	if got := run(t, r.Dir, "git", "ls-remote", "origin", "refs/heads/ai/9-x"); !strings.HasPrefix(got, full) {
+		t.Fatalf("remote branch = %q, want %s", got, full)
+	}
+}
+
+// A push the remote refuses (a hook, a protection, a permission) is not a moved branch.
+func TestARefusedPushIsNotRejected(t *testing.T) {
+	ctx := context.Background()
+	r := setup(t)
+	hook := filepath.Join(filepath.Dir(r.Dir), "origin.git", "hooks", "pre-receive")
+	if err := os.WriteFile(hook, []byte("#!/bin/sh\necho protected >&2\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.PrepareBranch(ctx, "ai/10-x", "main"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(r.Dir, "run.txt"), []byte("r\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Commit(ctx, "feat: run (#10)"); err != nil {
+		t.Fatal(err)
+	}
+	err := r.Push(ctx, "ai/10-x")
+	if err == nil || Rejected(err) {
+		t.Fatalf("Push = %v, want a refusal that is not a rejection", err)
+	}
+}
+
 // A protected path that main changed is part of the merge: Restore must not undo it.
 func TestRestoreDuringAMergeKeepsTheBasesChange(t *testing.T) {
 	ctx := context.Background()

@@ -128,9 +128,12 @@ func (r Repo) MergeBase(ctx context.Context, branch, base string) (MergeResult, 
 	// A shallow clone may lack the common ancestor, and git then refuses to merge.
 	if out, _ := r.git(ctx, "rev-parse", "--is-shallow-repository"); strings.TrimSpace(out) == "true" {
 		refs := []string{remoteRef(base)}
-		// The branch may exist only locally (a part's first round): fetching it would fail.
-		if _, err := r.git(ctx, "ls-remote", "--exit-code", "--heads", "origin", branch); err == nil {
-			refs = append(refs, remoteRef(branch))
+		// The branch may exist only locally (a part's first round): fetching it would fail. It is the
+		// base itself in MergeRemote, already in refs.
+		if branch != base {
+			if _, err := r.git(ctx, "ls-remote", "--exit-code", "--heads", "origin", branch); err == nil {
+				refs = append(refs, remoteRef(branch))
+			}
 		}
 		args := append([]string{"fetch", "--quiet", "--unshallow", "origin"}, refs...)
 		if _, err := r.git(ctx, args...); err != nil {
@@ -158,6 +161,26 @@ func (r Repo) MergeBase(ctx context.Context, branch, base string) (MergeResult, 
 	}
 	sort.Strings(conflicts)
 	return MergeResult{Conflicts: conflicts}, nil
+}
+
+// MergeRemote fetches the branch from origin and merges it into the checked-out HEAD, as MergeBase
+// merges a base branch: it brings in what the remote branch gained since PrepareBranch fetched it,
+// after a push was Rejected. Only origin's branch is merged.
+func (r Repo) MergeRemote(ctx context.Context, branch string) (MergeResult, error) {
+	if _, err := r.git(ctx, "fetch", "--quiet", "origin", remoteRef(branch)); err != nil {
+		return MergeResult{}, err
+	}
+	return r.MergeBase(ctx, branch, branch)
+}
+
+// Rejected reports whether a Push failed because the remote branch has commits HEAD lacks, as
+// opposed to a refusal by the remote (protection, permission).
+func Rejected(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "non-fast-forward") || strings.Contains(msg, "fetch first") || strings.Contains(msg, "[rejected]")
 }
 
 // WithMarkers returns the paths that still hold a conflict marker.

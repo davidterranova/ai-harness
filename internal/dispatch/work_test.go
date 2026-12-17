@@ -32,6 +32,12 @@ type fakeWork struct {
 	applies  []applyCall        // the calls of ApplyCI
 	applyErr error              // returned by ApplyCI
 	pushErr  error              // returned by Push
+	// pushErrs are returned by successive Push calls, before pushErr; a nil one is a push that goes
+	// through.
+	pushErrs []error
+	remote   []gitops.MergeResult // returned by successive MergeRemote calls; the last one repeats
+	remotes  int                  // the calls of MergeRemote
+	stuck    []string             // returned by every WithMarkers call: conflicts the agent never resolves
 }
 
 // applyCall is one call of fakeWork.ApplyCI.
@@ -51,7 +57,18 @@ func (f *fakeWork) MergeBase(_ context.Context, branch, base string) (gitops.Mer
 }
 
 // WithMarkers reports the markers once: the agent's next attempt resolves them.
+func (f *fakeWork) MergeRemote(context.Context, string) (gitops.MergeResult, error) {
+	f.remotes++
+	if len(f.remote) == 0 {
+		return gitops.MergeResult{Merged: true}, nil
+	}
+	return f.remote[min(f.remotes, len(f.remote))-1], nil
+}
+
 func (f *fakeWork) WithMarkers([]string) []string {
+	if f.stuck != nil {
+		return f.stuck
+	}
 	m := f.markers
 	f.markers = nil
 	return m
@@ -91,6 +108,15 @@ func (f *fakeWork) Commit(_ context.Context, m string) (string, error) {
 	return "abc123", nil
 }
 func (f *fakeWork) Push(_ context.Context, b string) error {
+	if len(f.pushErrs) > 0 {
+		err := f.pushErrs[0]
+		f.pushErrs = f.pushErrs[1:]
+		if err != nil {
+			return err
+		}
+		f.pushed = append(f.pushed, b)
+		return nil
+	}
 	if f.pushErr != nil {
 		return f.pushErr
 	}
