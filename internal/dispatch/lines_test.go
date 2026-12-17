@@ -103,7 +103,7 @@ func TestAskInALineCommentIsAnsweredInTheThread(t *testing.T) {
 	if len(lines) != 2 || lines[1].Author != "ai-bot" || lines[1].ThreadID != root.ThreadID {
 		t.Fatalf("line comments = %+v, want the answer in the thread of %d", lines, root.ID)
 	}
-	for _, want := range []string{"Because b is new.", "assistant · claude-sonnet-5-5 · 2 turns", "https://git/run/1", LineMarker(root.ID)} {
+	for _, want := range []string{"Because b is new.", "assistant · claude-sonnet-5-5 · delegation off (no rank) · 2 turns", "https://git/run/1", LineMarker(root.ID)} {
 		if !strings.Contains(lines[1].Body, want) {
 			t.Errorf("answer %q misses %q", lines[1].Body, want)
 		}

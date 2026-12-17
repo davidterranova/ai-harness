@@ -13,6 +13,9 @@ type transcriptWriter struct {
 	out   io.Writer
 	agent string
 	buf   []byte
+	// subModels holds, per subagent (its parent tool call), the model of its last event that named one,
+	// for the lines of its tool results.
+	subModels map[string]string
 }
 
 func (w *transcriptWriter) Write(p []byte) (int, error) {
@@ -37,7 +40,10 @@ func (w *transcriptWriter) flush() {
 type streamEvent struct {
 	Type    string `json:"type"`
 	Subtype string `json:"subtype"`
-	Message struct {
+	// ParentToolUseID is set on the events of a subagent: the call of the main agent that started it.
+	ParentToolUseID string `json:"parent_tool_use_id"`
+	Message         struct {
+		Model   string          `json:"model"`
 		Content json.RawMessage `json:"content"`
 	} `json:"message"`
 	NumTurns int     `json:"num_turns"`
@@ -61,29 +67,43 @@ func (w *transcriptWriter) line(raw []byte) {
 	}
 	var blocks []contentBlock
 	_ = json.Unmarshal(ev.Message.Content, &blocks)
+	who := w.agent
+	if ev.ParentToolUseID != "" {
+		// A subagent's step: marked, with its model when the event names one (a tool result does not).
+		who += " ↳ subagent"
+		if ev.Message.Model != "" {
+			who += " " + ev.Message.Model
+			if w.subModels == nil {
+				w.subModels = map[string]string{}
+			}
+			w.subModels[ev.ParentToolUseID] = ev.Message.Model
+		} else if m := w.subModels[ev.ParentToolUseID]; m != "" {
+			who += " " + m
+		}
+	}
 	switch ev.Type {
 	case "assistant":
 		for _, b := range blocks {
 			switch b.Type {
 			case "tool_use":
-				w.printf("→ %s %s", b.Name, toolSummary(b.Name, b.Input))
+				w.printf(who, "→ %s %s", b.Name, toolSummary(b.Name, b.Input))
 			case "text":
-				w.printf("says: %s", clip(b.Text, 300))
+				w.printf(who, "says: %s", clip(b.Text, 300))
 			}
 		}
 	case "user":
 		for _, b := range blocks {
 			if b.Type == "tool_result" && b.IsError {
-				w.printf("← tool error: %s", clip(string(b.Content), 300))
+				w.printf(who, "← tool error: %s", clip(string(b.Content), 300))
 			}
 		}
 	case "result":
-		w.printf("result: %s, %d turns, ~$%.2f", ev.Subtype, ev.NumTurns, ev.CostUSD)
+		w.printf(who, "result: %s, %d turns, ~$%.2f", ev.Subtype, ev.NumTurns, ev.CostUSD)
 	}
 }
 
-func (w *transcriptWriter) printf(format string, a ...any) {
-	_, _ = fmt.Fprintf(w.out, "[%s] %s\n", w.agent, fmt.Sprintf(format, a...))
+func (w *transcriptWriter) printf(who, format string, a ...any) {
+	_, _ = fmt.Fprintf(w.out, "[%s] %s\n", who, fmt.Sprintf(format, a...))
 }
 
 // toolSummary is the part of a tool call worth a log line: the command, the file or the pattern.

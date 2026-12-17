@@ -48,8 +48,8 @@ func TestPlaceholderShowsModelAndEffort(t *testing.T) {
 		want   string
 		not    string
 	}{
-		"effort":    {"high", "<sub>implementer · m · effort high</sub>", ""},
-		"no effort": {"", "<sub>implementer · m</sub>", "effort"},
+		"effort":    {"high", "<sub>implementer · m · effort high · delegation off (catalog)</sub>", ""},
+		"no effort": {"", "<sub>implementer · m · delegation off (catalog)</sub>", "effort"},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {

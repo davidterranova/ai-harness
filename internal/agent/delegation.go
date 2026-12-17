@@ -1,0 +1,275 @@
+package agent
+
+import (
+	"encoding/json"
+	"fmt"
+	"slices"
+	"strings"
+)
+
+// Delegation values of claude.yaml, an agent definition and project.yaml.
+const (
+	DelegationOn  = "on"
+	DelegationOff = "off"
+)
+
+// DefaultSubagentMaxTurns is the turn limit of a subagent call when claude.yaml sets none.
+const DefaultSubagentMaxTurns = 20
+
+// Reasons a run has delegation off, as the log and the footer give them.
+const (
+	ReasonCatalog = "catalog"
+	ReasonProject = "project.yaml"
+	ReasonFast    = "fast"
+	ReasonNoRank  = "no rank"
+)
+
+// Names of the subagents the harness defines, the only ones a run may use.
+const (
+	// SubagentScout searches, extracts and runs commands, on M-2; it cannot edit.
+	SubagentScout = "harness-scout"
+	// SubagentPatcher applies a patch the main agent specified exactly, on M-1.
+	SubagentPatcher = "harness-patcher"
+)
+
+// tiers are the claude.yaml aliases from the lowest rank to the highest.
+var tiers = []string{"fast", "default", "strong", "xstrong"}
+
+// parseDelegation reads a delegation value: "on", "off", or empty for the fallback.
+func parseDelegation(v string, fallback bool) (bool, error) {
+	switch v {
+	case "":
+		return fallback, nil
+	case DelegationOn:
+		return true, nil
+	case DelegationOff:
+		return false, nil
+	}
+	return false, fmt.Errorf("delegation %q must be %q or %q", v, DelegationOn, DelegationOff)
+}
+
+// CheckDelegation accepts an empty value (delegation stays as it is), "on" or "off".
+func CheckDelegation(v string) error {
+	_, err := parseDelegation(v, true)
+	return err
+}
+
+// subagentTurns reads a subagent turn limit: unset takes the fallback, and anything below 1 is refused.
+func subagentTurns(v *int, fallback int) (int, error) {
+	if v == nil {
+		return fallback, nil
+	}
+	if *v < 1 {
+		return 0, fmt.Errorf("subagent_max_turns must be 1 or more, not %d", *v)
+	}
+	return *v, nil
+}
+
+// Delegation is the subagent plan of one run.
+type Delegation struct {
+	// On is whether the run offers subagents.
+	On bool
+	// Off is the reason when it does not: ReasonCatalog, ReasonProject, ReasonFast or ReasonNoRank.
+	// Empty for a run whose plan was not made.
+	Off string
+	// M1 and M2 are the model ids of the patching and the searching subagent, set when On.
+	M1, M2 string
+	// Patches is whether the patching subagent is offered too.
+	Patches bool
+	// MaxTurns limits each subagent call.
+	MaxTurns int
+}
+
+// Plan decides whether a run of agent a (with its final model) delegates, and on which models.
+// projectOff is the repository's switch in project.yaml. The catalog's choice comes first, then the
+// repository's, then the model's rank: M-1 is one rank below the run's model and M-2 two, never
+// below fast, and a run on fast or on a model of no rank does not delegate.
+func (c Config) Plan(a Agent, projectOff bool) Delegation {
+	switch {
+	case !a.Delegate:
+		return Delegation{Off: ReasonCatalog}
+	case projectOff:
+		return Delegation{Off: ReasonProject}
+	}
+	rank := c.rank(a.Model)
+	switch rank {
+	case -1:
+		return Delegation{Off: ReasonNoRank}
+	case 0:
+		return Delegation{Off: ReasonFast}
+	}
+	m1, ok1 := c.Claude.Models[tiers[max(rank-1, 0)]]
+	m2, ok2 := c.Claude.Models[tiers[max(rank-2, 0)]]
+	if !ok1 || !ok2 {
+		return Delegation{Off: ReasonNoRank}
+	}
+	return Delegation{On: true, M1: m1, M2: m2, Patches: a.DelegatePatches, MaxTurns: a.SubagentMaxTurns}
+}
+
+// rank is the position of the alias a model id resolves to in tiers; -1 when it matches none. When
+// two aliases share an id the higher rank wins.
+func (c Config) rank(model string) int {
+	for i := len(tiers) - 1; i >= 0; i-- {
+		if id, ok := c.Claude.Models[tiers[i]]; ok && id == model {
+			return i
+		}
+	}
+	return -1
+}
+
+// String words the plan for the placeholder and the footer.
+func (d Delegation) String() string {
+	switch {
+	case d.On:
+		return "delegation on"
+	case d.Off != "":
+		return "delegation off (" + d.Off + ")"
+	}
+	return ""
+}
+
+// writingRules are the prefixes of tool rules that write to the checkout; the searching subagent
+// never gets them, whatever the main agent allows.
+var writingRules = []string{"Edit", "Write", "MultiEdit", "NotebookEdit", "Bash(git rm", "Bash(git mv", "Bash(mkdir", "Bash(go mod tidy", "Bash(gofmt"}
+
+// scoutDenied are rules the searching subagent is refused on top of the main agent's deny list: every
+// file-writing tool, and the allowed commands that can rewrite the checkout (`make fmt` runs `gofmt -w`,
+// `golangci-lint run --fix` fixes in place). A deny rule wins over an allow rule, so this holds even when
+// the main agent allows `Bash(make:*)` or `Bash(golangci-lint:*)`.
+var scoutDenied = []string{
+	"Edit", "Write", "MultiEdit", "NotebookEdit",
+	"Bash(gofmt:*)", "Bash(git rm:*)", "Bash(git mv:*)", "Bash(mkdir:*)", "Bash(go mod tidy:*)",
+	"Bash(make fmt:*)", "Bash(make clean:*)", "Bash(make build:*)", "Bash(make dist:*)", "Bash(make skill:*)", "Bash(make install-skill:*)",
+	"Bash(golangci-lint fmt:*)", "Bash(golangci-lint migrate:*)", "Bash(golangci-lint custom:*)",
+	"Bash(golangci-lint run --fix:*)", "Bash(golangci-lint run * --fix:*)", "Bash(golangci-lint --fix:*)",
+}
+
+func writes(rule string) bool {
+	return slices.ContainsFunc(writingRules, func(p string) bool { return strings.HasPrefix(rule, p) })
+}
+
+// broadCommands are commands whose subcommands or targets may write (`make fmt`, `make clean`,
+// `golangci-lint fmt`, or any target of a repository's Makefile): the scout never gets a main agent's rule
+// for them as it stands, only the checks of scoutChecks that rule covers.
+var broadCommands = []string{"make", "golangci-lint"}
+
+// scoutChecks are the narrow rules the scout may get in place of a broad one. The make targets are exact
+// rules, not prefixes, so that `make test fmt` matches none of them.
+var scoutChecks = []string{
+	"Bash(make check)", "Bash(make fmt-check)", "Bash(make vet)", "Bash(make lint)", "Bash(make test)", "Bash(make validate)",
+	"Bash(golangci-lint run:*)",
+}
+
+// bashCommand splits a Bash rule into its command and whether it is a prefix rule (`:*`).
+func bashCommand(rule string) (cmd string, prefix, ok bool) {
+	if !strings.HasPrefix(rule, "Bash(") || !strings.HasSuffix(rule, ")") {
+		return "", false, false
+	}
+	cmd = strings.TrimSuffix(strings.TrimPrefix(rule, "Bash("), ")")
+	cmd, prefix = strings.CutSuffix(cmd, ":*")
+	return cmd, prefix, true
+}
+
+// covers reports whether the main agent's rule allows every command the narrower rule allows.
+func covers(rule, narrow string) bool {
+	if rule == narrow {
+		return true
+	}
+	cmd, prefix, ok := bashCommand(rule)
+	ncmd, _, nok := bashCommand(narrow)
+	if !ok || !nok || !prefix {
+		return false
+	}
+	return ncmd == cmd || strings.HasPrefix(ncmd, cmd+" ")
+}
+
+// broad reports whether a rule runs one of broadCommands.
+func broad(rule string) bool {
+	cmd, _, ok := bashCommand(rule)
+	if !ok {
+		return false
+	}
+	return slices.ContainsFunc(broadCommands, func(b string) bool { return cmd == b || strings.HasPrefix(cmd, b+" ") })
+}
+
+// scoutTools are the scout's tools: the main agent's allow list without the rules that write, and with
+// each rule for a broad command replaced by the checks of scoutChecks it covers. Every rule it returns is
+// covered by one of the main agent's, so the scout never gets more than the main agent.
+func scoutTools(allow []string) []string {
+	var tools []string
+	for _, rule := range allow {
+		switch {
+		case writes(rule):
+		case broad(rule):
+			for _, c := range scoutChecks {
+				if covers(rule, c) && !slices.Contains(tools, c) {
+					tools = append(tools, c)
+				}
+			}
+		default:
+			tools = append(tools, rule)
+		}
+	}
+	return tools
+}
+
+// builtinSubagents are the CLI's own subagents, refused to every run: their models and tools are
+// not the tiers'.
+var builtinSubagents = []string{"general-purpose", "Explore", "Plan", "statusline-setup"}
+
+type subagentDef struct {
+	Description     string   `json:"description"`
+	Prompt          string   `json:"prompt"`
+	Tools           []string `json:"tools"`
+	DisallowedTools []string `json:"disallowedTools"`
+	Model           string   `json:"model"`
+	MaxTurns        int      `json:"maxTurns"`
+}
+
+const scoutPrompt = `You are a scout working for a main agent that has briefed you. Do exactly what the brief asks: search the checkout, read files, git history and command output, or run the build, test, vet and lint commands the brief names. You cannot edit files and you must not try. You may run make only for its check targets (make test, vet, lint, fmt-check, check, validate), and golangci-lint only as golangci-lint run.
+Return only what the main agent needs: file paths with line numbers, short quotes, the failing tests or errors with their messages. Do not paste whole files or full command output. If you could not finish or a command was refused, say so plainly.`
+
+const patcherPrompt = `You are a patcher working for a main agent that has specified a mechanical change exactly. Make that change and nothing else: no extra edits, no refactoring, no deviation from the brief. Then run the build the brief names and report the files you changed and any build errors.
+If the brief is unclear or the change does not fit the code as described, stop and say so instead of guessing.`
+
+// subagentArgs are the command-line parts that offer the plan's subagents: the definitions, and the
+// tool rules that allow only them. The subagents' tools are the main agent's (allow and deny, with the
+// repository's additions) and never more: the scout loses what writes, and neither may start subagents.
+func (d Delegation) subagentArgs(allow, deny []string) (agents []string, allowRules, denyRules []string) {
+	if !d.On {
+		return nil, nil, nil
+	}
+	subDeny := append(slices.Clone(deny), "Agent", "Task")
+	defs := map[string]subagentDef{
+		SubagentScout: {
+			Description:     "Searches the checkout, extracts from files, git history and command output, and runs build, test, vet and lint commands, returning only what matters. Cannot edit files.",
+			Prompt:          scoutPrompt,
+			Tools:           scoutTools(allow),
+			DisallowedTools: append(slices.Clone(subDeny), scoutDenied...),
+			Model:           d.M2,
+			MaxTurns:        d.MaxTurns,
+		},
+	}
+	allowRules = []string{"Agent(" + SubagentScout + ")"}
+	if d.Patches {
+		defs[SubagentPatcher] = subagentDef{
+			Description:     "Applies a mechanical patch the main agent has specified exactly, such as a rename or the same change at many call sites, then builds.",
+			Prompt:          patcherPrompt,
+			Tools:           slices.Clone(allow),
+			DisallowedTools: subDeny,
+			Model:           d.M1,
+			MaxTurns:        d.MaxTurns,
+		}
+		allowRules = append(allowRules, "Agent("+SubagentPatcher+")")
+	}
+	raw, err := json.Marshal(defs)
+	if err != nil {
+		// Strings, string slices and ints always marshal: a failure is a programming error, and a run
+		// must not start with a broken --agents value.
+		panic(fmt.Sprintf("marshal subagent definitions: %v", err))
+	}
+	for _, b := range builtinSubagents {
+		denyRules = append(denyRules, "Agent("+b+")")
+	}
+	return []string{"--agents", string(raw)}, allowRules, denyRules
+}

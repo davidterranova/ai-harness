@@ -8,6 +8,7 @@ prompt: prompts/implementer.md
 model: strong
 max_turns: 80
 timeout: 40m
+delegate_patches: true   # also offered the patching subagent (M-1), besides the searching one (M-2)
 tools:
   allow:
     - Read

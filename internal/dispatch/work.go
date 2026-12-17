@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -329,7 +330,7 @@ func (s *Service) currentState(is forge.Issue) (workflow.Workflow, workflow.Stat
 
 func (s *Service) claimRun(ctx context.Context, number int64, a agent.Agent, entry int64, round int) (forge.Comment, bool, error) {
 	tag := runTag(a.Name, entry, round)
-	mine, err := s.T.Comment(ctx, number, fmt.Sprintf("⏳ The `%s` agent is working on this ticket. This comment will be replaced by its report. [Run log](%s)\n\n%s\n\n%s", a.Name, s.RunURL, placeholderLine(a), tag))
+	mine, err := s.T.Comment(ctx, number, fmt.Sprintf("⏳ The `%s` agent is working on this ticket. This comment will be replaced by its report. [Run log](%s)\n\n%s\n\n%s", a.Name, s.RunURL, s.placeholderLine(a), tag))
 	if err != nil {
 		return forge.Comment{}, false, fmt.Errorf("claim run: %w", err)
 	}
@@ -674,6 +675,12 @@ func (r *stateRun) add(res agent.Result) {
 	r.spent.CostUSD += res.CostUSD
 	r.spent.InputTokens += res.InputTokens
 	r.spent.OutputTokens += res.OutputTokens
+	r.spent.Delegation = res.Delegation
+	for _, m := range res.Models {
+		if !slices.Contains(r.spent.Models, m) {
+			r.spent.Models = append(r.spent.Models, m)
+		}
+	}
 }
 
 // runChecks runs the project's checks and returns the first that fails. A check the job deadline

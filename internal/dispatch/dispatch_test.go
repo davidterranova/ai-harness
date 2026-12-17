@@ -100,7 +100,7 @@ func TestAskIsAnsweredOnce(t *testing.T) {
 		t.Fatalf("runner calls = %+v", runner.calls)
 	}
 	reply := mem.Comments[7][1]
-	for _, want := range []string{"internal/workflow/catalog.go:96", Marker(7001), "assistant · claude-sonnet-5-5 · 2 turns", "https://git/run/1"} {
+	for _, want := range []string{"internal/workflow/catalog.go:96", Marker(7001), "assistant · claude-sonnet-5-5 · delegation off (no rank) · 2 turns", "https://git/run/1"} {
 		if !strings.Contains(reply, want) {
 			t.Errorf("reply %q misses %q", reply, want)
 		}

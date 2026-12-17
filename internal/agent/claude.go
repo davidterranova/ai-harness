@@ -59,12 +59,17 @@ func Args(req Request) []string {
 		"--setting-sources", "project",
 		"--strict-mcp-config",
 		"--disable-slash-commands",
-		"--allowedTools",
 	}
+	// Subagents are the harness's own, defined here (never the repository's .claude/agents/, which
+	// the allow rules below leave unreachable) and on tools the main agent has.
+	agents, allowRules, denyRules := req.Delegation.subagentArgs(req.Agent.Allow, req.Agent.Deny)
+	args = append(args, agents...)
+	args = append(args, "--allowedTools")
 	args = append(args, req.Agent.Allow...)
-	if len(req.Agent.Deny) > 0 {
+	args = append(args, allowRules...)
+	if deny := append(slices.Clone(req.Agent.Deny), denyRules...); len(deny) > 0 {
 		args = append(args, "--disallowedTools")
-		args = append(args, req.Agent.Deny...)
+		args = append(args, deny...)
 	}
 	if req.Agent.Effort != "" {
 		args = append(args, "--effort", req.Agent.Effort)
@@ -121,6 +126,12 @@ type cliResult struct {
 		InputTokens  int `json:"input_tokens"`
 		OutputTokens int `json:"output_tokens"`
 	} `json:"usage"`
+	// ModelUsage is the usage per model id across the whole run, subagents' models included.
+	ModelUsage map[string]struct {
+		InputTokens  int     `json:"inputTokens"`
+		OutputTokens int     `json:"outputTokens"`
+		CostUSD      float64 `json:"costUSD"`
+	} `json:"modelUsage"`
 }
 
 // ParseResult reads the CLI's output: the last result event of a stream, or a single JSON document.
@@ -141,10 +152,26 @@ func ParseResult(out []byte) (Result, error) {
 		Duration:    time.Duration(r.DurationMS) * time.Millisecond,
 		InputTokens: r.Usage.InputTokens, OutputTokens: r.Usage.OutputTokens,
 	}
+	addModelUsage(&res, r)
 	if res.IsError && res.Text == "" {
 		res.Text = r.Subtype
 	}
 	return res, nil
+}
+
+// addModelUsage names the models that worked in the run and makes the cost and the tokens cover all
+// of them. The result's own totals may count the main agent only, so each figure is the larger of
+// that total and the sum the CLI reports per model.
+func addModelUsage(res *Result, r cliResult) {
+	var in, out int
+	var cost float64
+	for model, u := range r.ModelUsage {
+		res.Models = append(res.Models, model)
+		in, out, cost = in+u.InputTokens, out+u.OutputTokens, cost+u.CostUSD
+	}
+	slices.Sort(res.Models)
+	res.modelIn, res.modelCost = in, cost
+	res.InputTokens, res.OutputTokens, res.CostUSD = max(res.InputTokens, in), max(res.OutputTokens, out), max(res.CostUSD, cost)
 }
 
 func (c *ClaudeCLI) Run(ctx context.Context, req Request) (Result, error) {

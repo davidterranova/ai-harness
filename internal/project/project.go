@@ -32,6 +32,9 @@ type Config struct {
 	MaxTicketBudgetUSD *float64
 	// Claude holds how this repository's agents reach Claude.
 	Claude ClaudeSettings
+	// DelegationOff turns off subagent delegation for all of the repository's agents
+	// (`delegation: off`); it is on otherwise.
+	DelegationOff bool
 	// Runners says where the repository's harness jobs run. Unset parts take the defaults of
 	// AgentRunner and SyncRunner.
 	Runners Runners
@@ -191,9 +194,10 @@ type fileModel struct {
 		Default string         `yaml:"default"`
 		Enabled map[string]int `yaml:"enabled"`
 	} `yaml:"workflows"`
-	Checks []string                     `yaml:"checks"`
-	Agents map[string]agentSettingsFile `yaml:"agents"`
-	Limits struct {
+	Checks     []string                     `yaml:"checks"`
+	Delegation string                       `yaml:"delegation"`
+	Agents     map[string]agentSettingsFile `yaml:"agents"`
+	Limits     struct {
 		TicketBudgetUSD    *float64 `yaml:"ticket_budget_usd"`
 		MaxTicketBudgetUSD *float64 `yaml:"max_ticket_budget_usd"`
 	} `yaml:"limits"`
@@ -224,6 +228,10 @@ func Decode(raw []byte) (Config, error) {
 	}
 	cfg := Config{DefaultWorkflow: m.Workflows.Default, Enabled: m.Workflows.Enabled, Checks: m.Checks, TicketBudgetUSD: m.Limits.TicketBudgetUSD, MaxTicketBudgetUSD: m.Limits.MaxTicketBudgetUSD, Claude: ClaudeSettings{Auth: m.Claude.Auth},
 		Runners: Runners{Agent: m.Runners.Agent.runner(), Sync: m.Runners.Sync.runner()}}
+	if err := agent.CheckDelegation(m.Delegation); err != nil {
+		return Config{}, fmt.Errorf("project config: %w", err)
+	}
+	cfg.DelegationOff = m.Delegation == agent.DelegationOff
 	if b := cfg.TicketBudgetUSD; b != nil && *b < 0 {
 		return Config{}, errors.New("limits.ticket_budget_usd must be 0 (no limit) or more")
 	}
