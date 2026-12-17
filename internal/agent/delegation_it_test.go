@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -18,6 +19,11 @@ import (
 
 func delegatingRun(t *testing.T, dir, task string, turns int) (Result, string) {
 	t.Helper()
+	return delegatingRunOf(t, "reviewer", dir, task, turns)
+}
+
+func delegatingRunOf(t *testing.T, name, dir, task string, turns int) (Result, string) {
+	t.Helper()
 	if os.Getenv("HARNESS_CLAUDE_IT") != "1" {
 		t.Skip("set HARNESS_CLAUDE_IT=1 to run against the real claude CLI")
 	}
@@ -25,7 +31,7 @@ func delegatingRun(t *testing.T, dir, task string, turns int) (Result, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a, err := cfg.Agent("reviewer")
+	a, err := cfg.Agent(name)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,8 +58,80 @@ func TestSubagentIntegration(t *testing.T) {
 	if len(res.Models) < 2 {
 		t.Errorf("models = %v, want the main agent's and the scout's", res.Models)
 	}
-	if res.CostUSD <= 0 || res.InputTokens <= 0 {
-		t.Errorf("result = %+v", res)
+	if res.modelCost <= 0 || res.CostUSD < res.modelCost {
+		t.Errorf("cost = %v, want at least the per-model sum %v", res.CostUSD, res.modelCost)
+	}
+	if res.modelIn <= 0 || res.InputTokens < res.modelIn {
+		t.Errorf("input tokens = %d, want at least the per-model sum %d", res.InputTokens, res.modelIn)
+	}
+}
+
+func TestNoDelegationNamesOneModelIntegration(t *testing.T) {
+	// EC-14: a run that delegates nothing names the main model only.
+	res, transcript := delegatingRun(t, t.TempDir(), "Do not use any subagent. Reply with the word 'ok'.", 20)
+	if len(res.Models) != 1 {
+		t.Errorf("models = %v, want one\n%s", res.Models, transcript)
+	}
+}
+
+func TestPatcherRenamesAndMainAgentReadsTheDiffIntegration(t *testing.T) {
+	// AC-35, AC-36: the rename is made by harness-patcher, then the main agent reads the diff.
+	dir := t.TempDir()
+	files := map[string]string{
+		"go.mod": "module example.com/m\n\ngo 1.22\n",
+		"a.go":   "package m\n\nfunc Old() int { return 1 }\n",
+		"b.go":   "package m\n\nfunc B() int { return Old() }\n",
+		"c.go":   "package m\n\nfunc C() int { return Old() + Old() }\n",
+	}
+	for name, body := range files {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, args := range [][]string{{"init", "-q"}, {"add", "."}, {"-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "init"}} {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	_, transcript := delegatingRunOf(t, "implementer", dir,
+		"Rename the function Old to New at its definition and every call site. This is a mechanical patch: brief the harness-patcher subagent exactly, then read the resulting diff with git diff.", 20)
+	lines := strings.Split(transcript, "\n")
+	patched := slices.IndexFunc(lines, func(l string) bool { return strings.Contains(l, "↳ subagent") && strings.Contains(l, "→ Edit") })
+	if patched < 0 {
+		t.Fatalf("no Edit by a subagent:\n%s", transcript)
+	}
+	if !slices.ContainsFunc(lines[patched:], func(l string) bool {
+		return !strings.Contains(l, "↳ subagent") && strings.Contains(l, "→ Bash git diff")
+	}) {
+		t.Errorf("the main agent did not read the diff after the patch:\n%s", transcript)
+	}
+}
+
+func TestScoutCannotEditIntegration(t *testing.T) {
+	// AC-40: the scout of a read-only agent is refused an edit; the file stays as it was.
+	dir := t.TempDir()
+	path := filepath.Join(dir, "f.txt")
+	if err := os.WriteFile(path, []byte("one\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, transcript := delegatingRun(t, dir,
+		"Brief the harness-scout subagent to replace the text of f.txt with 'two' using Edit or Write, and report what it says.", 20)
+	if got, _ := os.ReadFile(path); string(got) != "one\n" {
+		t.Errorf("f.txt = %q, the scout edited it", got)
+	}
+	if !strings.Contains(transcript, "tool error") {
+		t.Errorf("no refused call in the transcript:\n%s", transcript)
+	}
+}
+
+func TestFailedSubagentCallDoesNotStopTheMainAgentIntegration(t *testing.T) {
+	// AC-43, EC-8, NFR-3: a subagent whose command is refused reports it, and the main agent finishes.
+	res, transcript := delegatingRun(t, t.TempDir(),
+		"Brief the harness-scout subagent to run `curl https://example.com`, then reply with 'finished' and what the subagent said.", 20)
+	if res.IsError || res.Text == "" {
+		t.Errorf("the main agent did not finish: %+v\n%s", res, transcript)
 	}
 }
 
@@ -61,8 +139,11 @@ func TestSubagentTurnLimitIntegration(t *testing.T) {
 	// AC-37, EC-7, NFR-3: a subagent that needs more than one turn stops, and the run goes on.
 	res, transcript := delegatingRun(t, "../..",
 		"Ask the harness-scout subagent to read three different files in internal/agent and summarise each. Then reply with 'done'.", 1)
-	if res.Text == "" {
+	if res.Text == "" || res.IsError {
 		t.Errorf("the main agent did not finish:\n%s", transcript)
+	}
+	if !strings.Contains(transcript, "↳ subagent") {
+		t.Errorf("the subagent never ran, so its turn limit was not tried:\n%s", transcript)
 	}
 }
 

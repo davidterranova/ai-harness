@@ -372,7 +372,7 @@ func loadAgent(fsys fs.FS, file string, claude Claude) (Agent, error) {
 	if len(a.Allow) == 0 {
 		return Agent{}, errors.New("tools.allow must list at least one tool")
 	}
-	a.Delegate, a.DelegatePatches = claude.Delegate, af.DelegatePatches
+	a.DelegatePatches = af.DelegatePatches
 	if a.Delegate, err = parseDelegation(af.Delegation, claude.Delegate); err != nil {
 		return Agent{}, err
 	}
@@ -415,6 +415,11 @@ type Result struct {
 	Models []string
 	// Delegation is the plan the run had; the dispatcher sets it, for the footer.
 	Delegation Delegation
+
+	// modelIn and modelCost are the input tokens and cost summed over the CLI's per-model figures, kept
+	// for the opt-in real-CLI tests to compare with the totals.
+	modelIn   int
+	modelCost float64
 }
 
 // Runner runs an agent.

@@ -132,6 +132,16 @@ func (d Delegation) String() string {
 // never gets them, whatever the main agent allows.
 var writingRules = []string{"Edit", "Write", "MultiEdit", "NotebookEdit", "Bash(git rm", "Bash(git mv", "Bash(mkdir", "Bash(go mod tidy", "Bash(gofmt"}
 
+// scoutDenied are rules the searching subagent is refused on top of the main agent's deny list: every
+// file-writing tool, and the allowed commands that can rewrite the checkout (`make fmt` runs `gofmt -w`,
+// `golangci-lint run --fix` fixes in place). A deny rule wins over an allow rule, so this holds even when
+// the main agent allows `Bash(make:*)` or `Bash(golangci-lint:*)`.
+var scoutDenied = []string{
+	"Edit", "Write", "MultiEdit", "NotebookEdit",
+	"Bash(make fmt:*)", "Bash(gofmt:*)", "Bash(git rm:*)", "Bash(git mv:*)", "Bash(mkdir:*)", "Bash(go mod tidy:*)",
+	"Bash(golangci-lint run --fix:*)", "Bash(golangci-lint run * --fix:*)", "Bash(golangci-lint --fix:*)",
+}
+
 func writes(rule string) bool {
 	return slices.ContainsFunc(writingRules, func(p string) bool { return strings.HasPrefix(rule, p) })
 }
@@ -168,7 +178,7 @@ func (d Delegation) subagentArgs(allow, deny []string) (agents []string, allowRu
 			Description:     "Searches the checkout, extracts from files, git history and command output, and runs build, test, vet and lint commands, returning only what matters. Cannot edit files.",
 			Prompt:          scoutPrompt,
 			Tools:           slices.DeleteFunc(slices.Clone(allow), writes),
-			DisallowedTools: subDeny,
+			DisallowedTools: append(slices.Clone(subDeny), scoutDenied...),
 			Model:           d.M2,
 			MaxTurns:        d.MaxTurns,
 		},

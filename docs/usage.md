@@ -344,8 +344,8 @@ An agent works on the model its workflow gives it and stays responsible for the 
 | Run's model | M-1 | M-2 |
 |---|---|---|
 | `xstrong` | `strong` | `default` |
-| `strong` (refiner, architect, reviewer) | `default` | `fast` |
-| `default` (implementer, reproducer) | `fast` | `fast` |
+| `strong` (refiner, architect, implementer, reviewer) | `default` | `fast` |
+| `default` (reproducer) | `fast` | `fast` |
 | `fast`, or a model id that matches no alias | delegation off for that run | |
 
 So `/ai retry --model xstrong` on a strong agent shifts the tiers for that run only. If two aliases name the same model id, the higher rank counts.

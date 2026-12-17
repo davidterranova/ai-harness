@@ -48,7 +48,8 @@ func TestRunAgentPlansDelegationFromTheFinalModel(t *testing.T) {
 		m1, m2     string
 	}{
 		"strong agent":                   {agent: "reviewer", on: true, m1: def, m2: fast},
-		"default agent":                  {agent: "implementer", on: true, m1: fast, m2: fast},
+		"default agent":                  {agent: "reproducer", on: true, m1: fast, m2: fast},
+		"implementer is strong":          {agent: "implementer", on: true, m1: def, m2: fast},
 		"retry --model xstrong":          {agent: "reviewer", model: xstrong, on: true, m1: strong, m2: def},
 		"retry --model fast":             {agent: "reviewer", model: fast, reason: "fast"},
 		"a model id with no alias":       {agent: "reviewer", model: "claude-unknown-1", reason: "no rank"},

@@ -170,6 +170,7 @@ func addModelUsage(res *Result, r cliResult) {
 		in, out, cost = in+u.InputTokens, out+u.OutputTokens, cost+u.CostUSD
 	}
 	slices.Sort(res.Models)
+	res.modelIn, res.modelCost = in, cost
 	res.InputTokens, res.OutputTokens, res.CostUSD = max(res.InputTokens, in), max(res.OutputTokens, out), max(res.CostUSD, cost)
 }
 

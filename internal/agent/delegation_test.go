@@ -269,6 +269,28 @@ func TestArgsOfADelegatingRun(t *testing.T) {
 		}
 	})
 
+	t.Run("the scout of the shipped agents is refused every write", func(t *testing.T) {
+		cfg, err := Load(os.DirFS("../../harness"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range []string{"implementer", "reproducer", "reviewer"} {
+			a, _ := cfg.Agent(name)
+			req := Request{Agent: a, Task: "t", Delegation: cfg.Plan(a, false)}
+			scout := subagents(t, Args(req))[SubagentScout]
+			for _, rule := range scoutDenied {
+				if !slices.Contains(scout.DisallowedTools, rule) {
+					t.Errorf("%s: scout is not refused %q", name, rule)
+				}
+			}
+			for _, rule := range a.Deny {
+				if !slices.Contains(scout.DisallowedTools, rule) {
+					t.Errorf("%s: scout is not refused %q", name, rule)
+				}
+			}
+		}
+	})
+
 	t.Run("only the harness's subagents are allowed", func(t *testing.T) {
 		args := Args(delegatingRequest(true, 20))
 		allowed := 0
@@ -357,6 +379,26 @@ func TestTranscriptMarksASubagentsSteps(t *testing.T) {
 		"[reviewer ↳ subagent haiku] → Grep foo",
 		`[reviewer ↳ subagent haiku] ← tool error: "refused"`,
 		"[reviewer] says: back",
+	}
+	if got := strings.Split(strings.TrimSpace(out.String()), "\n"); !slices.Equal(got, want) {
+		t.Fatalf("transcript:\n%s", out.String())
+	}
+}
+
+func TestTranscriptKeepsInterleavedSubagentsApart(t *testing.T) {
+	const events = `{"type":"assistant","parent_tool_use_id":"toolu_1","message":{"model":"haiku","content":[{"type":"text","text":"a"}]}}
+{"type":"assistant","parent_tool_use_id":"toolu_2","message":{"model":"sonnet","content":[{"type":"text","text":"b"}]}}
+{"type":"user","parent_tool_use_id":"toolu_1","message":{"content":[{"type":"tool_result","is_error":true,"content":"x"}]}}
+{"type":"user","parent_tool_use_id":"toolu_2","message":{"content":[{"type":"tool_result","is_error":true,"content":"y"}]}}
+`
+	var out bytes.Buffer
+	w := &transcriptWriter{out: &out, agent: "implementer"}
+	_, _ = w.Write([]byte(events))
+	want := []string{
+		"[implementer ↳ subagent haiku] says: a",
+		"[implementer ↳ subagent sonnet] says: b",
+		`[implementer ↳ subagent haiku] ← tool error: "x"`,
+		`[implementer ↳ subagent sonnet] ← tool error: "y"`,
 	}
 	if got := strings.Split(strings.TrimSpace(out.String()), "\n"); !slices.Equal(got, want) {
 		t.Fatalf("transcript:\n%s", out.String())

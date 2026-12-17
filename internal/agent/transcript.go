@@ -13,8 +13,9 @@ type transcriptWriter struct {
 	out   io.Writer
 	agent string
 	buf   []byte
-	// subModel is the model of the last subagent event that named one, for the lines of its tool results.
-	subModel string
+	// subModels holds, per subagent (its parent tool call), the model of its last event that named one,
+	// for the lines of its tool results.
+	subModels map[string]string
 }
 
 func (w *transcriptWriter) Write(p []byte) (int, error) {
@@ -72,9 +73,12 @@ func (w *transcriptWriter) line(raw []byte) {
 		who += " ↳ subagent"
 		if ev.Message.Model != "" {
 			who += " " + ev.Message.Model
-			w.subModel = ev.Message.Model
-		} else if w.subModel != "" {
-			who += " " + w.subModel
+			if w.subModels == nil {
+				w.subModels = map[string]string{}
+			}
+			w.subModels[ev.ParentToolUseID] = ev.Message.Model
+		} else if m := w.subModels[ev.ParentToolUseID]; m != "" {
+			who += " " + m
 		}
 	}
 	switch ev.Type {
