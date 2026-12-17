@@ -21,8 +21,8 @@ type fakeCopy struct {
 	mem       *forge.Memory
 	contains  map[string]bool     // the branch already holds its parent branch
 	conflicts map[string][]string // the merge into the branch conflicts in these files
-	gone      map[string]bool     // the branch was deleted from the remote before the merge
-	fetchErr  map[string]error
+	gone      map[string]bool     // the branch is deleted from the remote when it is fetched
+	fetchErr  map[string]error    // fetching this branch fails; the branch stays on the remote
 	pushErr   map[string]error
 	pushed    []string
 	discards  int
@@ -40,11 +40,18 @@ func (f *fakeCopy) open(context.Context) (MergeCopy, func(), error) {
 	return f, func() { f.closed++ }, nil
 }
 
-func (f *fakeCopy) PrepareBranch(_ context.Context, branch, _ string) (bool, error) {
-	if err := f.fetchErr[branch]; err != nil {
+// PrepareBranch behaves as gitops.Repo.PrepareBranch: only a failed fetch of the base is an error; a
+// branch that is gone, or whose fetch fails, is reported as missing.
+func (f *fakeCopy) PrepareBranch(_ context.Context, branch, base string) (bool, error) {
+	if err := f.fetchErr[base]; err != nil {
 		return false, err
 	}
-	return !f.gone[branch], nil
+	if f.gone[branch] {
+		// Deleted from the remote after the pass saw it.
+		f.mem.RemoveBranch(branch)
+		return false, nil
+	}
+	return f.fetchErr[branch] == nil, nil
 }
 
 func (f *fakeCopy) MergeBase(_ context.Context, branch, _ string) (gitops.MergeResult, error) {
@@ -326,6 +333,46 @@ func TestAConflictOnAnInnerParentBranchStopsItsSubtree(t *testing.T) {
 	}
 }
 
+// failingParts fails to list the parts of one ticket.
+type failingParts struct {
+	*forge.Memory
+	ticket int64
+}
+
+func (f failingParts) ListParts(ctx context.Context, n int64) ([]forge.Issue, error) {
+	if n == f.ticket {
+		return nil, errors.New("platform: 502")
+	}
+	return f.Memory.ListParts(ctx, n)
+}
+
+func TestAFailureInAnInnerPassIsLoggedAndReturned(t *testing.T) {
+	mem, pd, fake := mergeFixture(t)
+	inner, _, _ := splitAgain(t, mem)
+	b8 := addMergePart(t, mem, 8, 5, "status/in-progress", true)
+	var logs bytes.Buffer
+	pd.Log = slog.New(slog.NewTextHandler(&logs, nil))
+	pd.T = failingParts{mem, 7}
+	err := pd.AfterMerge(context.Background(), 901)
+	if err == nil || !strings.Contains(err.Error(), "platform: 502") {
+		t.Fatalf("AfterMerge = %v, want the inner pass's error", err)
+	}
+	if want := []string{inner, b8}; !slices.Equal(fake.pushed, want) {
+		t.Fatalf("pushed %v, want %v", fake.pushed, want)
+	}
+	var line string
+	for _, l := range strings.Split(logs.String(), "\n") {
+		if strings.Contains(l, "level=ERROR") {
+			line = l
+		}
+	}
+	for _, want := range []string{"issue=7", "branch=" + inner, "error=", "platform: 502"} {
+		if !strings.Contains(line, want) {
+			t.Errorf("error log line lacks %q: %q", want, line)
+		}
+	}
+}
+
 func TestPushOutcomes(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -387,6 +434,7 @@ func TestAPartFailureDoesNotStopTheOthers(t *testing.T) {
 		wantErr bool
 	}{
 		{"the branch was deleted before its merge", func(f *fakeCopy, b7 string) { f.gone[b7] = true }, false},
+		// The real PrepareBranch hides the failed fetch; the branch is still on the remote.
 		{"its fetch fails", func(f *fakeCopy, b7 string) { f.fetchErr[b7] = errors.New("fetch: timeout") }, true},
 	}
 	for _, tt := range tests {
@@ -398,6 +446,9 @@ func TestAPartFailureDoesNotStopTheOthers(t *testing.T) {
 			err := pd.AfterMerge(context.Background(), 901)
 			if (err != nil) != tt.wantErr {
 				t.Fatalf("AfterMerge = %v, want an error %t", err, tt.wantErr)
+			}
+			if tt.wantErr && !strings.Contains(err.Error(), b7) {
+				t.Errorf("AfterMerge = %v, want it to name %s", err, b7)
 			}
 			if !slices.Equal(fake.pushed, []string{b8}) {
 				t.Fatalf("pushed %v, want %s", fake.pushed, b8)

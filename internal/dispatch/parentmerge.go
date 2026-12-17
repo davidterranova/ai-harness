@@ -126,15 +126,7 @@ func (p PartsDone) MergeParent(ctx context.Context, ticket int64) error {
 
 // ownBranch is the parent branch recorded for a ticket of a workflow that keeps one.
 func (m *mergePass) ownBranch(ctx context.Context, number int64, w workflow.Workflow) (string, bool, error) {
-	if !w.KeepsParentBranch() {
-		return "", false, nil
-	}
-	comments, err := m.p.T.ListComments(ctx, number)
-	if err != nil {
-		return "", false, fmt.Errorf("list comments of #%d: %w", number, err)
-	}
-	branch, ok := recordedBranch(comments, m.bot, number)
-	return branch, ok, nil
+	return ownParentBranch(ctx, m.p.T, m.bot, number, w)
 }
 
 // mergedPulls returns the merged pull requests of each ticket, read once for the pass.
@@ -160,14 +152,17 @@ func (m *mergePass) tree(ctx context.Context, ticket forge.Issue, parent string)
 		return nil
 	}
 	if err != nil {
+		log.Error("parts not merged into", "branch", parent, "error", err)
 		return fmt.Errorf("read the branch %s: %w", parent, err)
 	}
 	parts, err := m.p.T.ListParts(ctx, ticket.Number)
 	if err != nil {
+		log.Error("parts not merged into", "branch", parent, "error", err)
 		return fmt.Errorf("parts of #%d: %w", ticket.Number, err)
 	}
 	pulls, err := m.mergedPulls(ctx)
 	if err != nil {
+		log.Error("parts not merged into", "branch", parent, "error", err)
 		return err
 	}
 	var errs []error
@@ -256,8 +251,17 @@ func (m *mergePass) merge(ctx context.Context, t target) (bool, error) {
 		return false, fmt.Errorf("fetch %s and %s: %w", branch, parent, err)
 	}
 	if !existed {
-		log.Info("part not merged into: its branch was deleted")
-		return false, nil
+		// PrepareBranch reports any failed fetch of the branch as a missing branch. The pass has just
+		// seen it on the remote, so only the platform saying it is gone now counts as a deletion.
+		_, err := m.p.T.BranchHead(ctx, branch)
+		switch {
+		case errors.Is(err, forge.ErrNotFound):
+			log.Info("part not merged into: its branch was deleted")
+			return false, nil
+		case err != nil:
+			return false, fmt.Errorf("fetch %s failed; read the branch: %w", branch, err)
+		}
+		return false, fmt.Errorf("fetch %s: the branch is on the remote but could not be fetched", branch)
 	}
 	res, err := c.MergeBase(ctx, branch, parent)
 	if err != nil {
