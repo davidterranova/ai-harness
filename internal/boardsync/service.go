@@ -14,13 +14,15 @@ import (
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
 )
 
-// Forge is what board sync needs of the repository: its issues, their comments and labels, and
-// its boards when the platform has them.
+// Forge is what board sync needs of the repository: its issues, their comments and labels, the
+// parts of split tickets (for what a blocked part waits for), and its boards when the platform has
+// them.
 type Forge interface {
 	forge.Issues
 	forge.Comments
 	forge.Labels
 	forge.PullRequests
+	forge.Parts
 	Boards() (forge.Boards, bool)
 }
 
@@ -310,6 +312,11 @@ func (s *Service) syncNextActions(ctx context.Context, number int64, d Decision)
 	var read *nextactions.Ticket
 	wrote, err := nextactions.Update(ctx, s.t, number, func(is forge.Issue) (string, bool) {
 		t := nextactions.Ticket{Workflow: w, State: d.State, Open: is.Open, Labels: is.Labels, Plans: s.Plans}
+		_, waits, err := nextactions.WaitsFor(ctx, s.t, is, w, d.State)
+		if err != nil {
+			s.log.Warn("cannot read the blockers for the next-actions block", "issue", number, "error", err)
+		}
+		t.WaitsFor = waits
 		read = &t
 		return nextactions.Build(t), true
 	})

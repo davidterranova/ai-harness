@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/nextactions"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
 )
 
@@ -142,7 +143,7 @@ func (p PartsDone) finish(ctx context.Context, is forge.Issue, w workflow.Workfl
 		}
 		// Nothing was merged into the parent branch: there is nothing to review, so the ticket closes.
 	}
-	open, err := p.openBlockers(ctx, n)
+	open, err := nextactions.OpenBlockers(ctx, p.T, n)
 	if err != nil {
 		return err
 	}
@@ -188,29 +189,6 @@ func (p PartsDone) finish(ctx context.Context, is forge.Issue, w workflow.Workfl
 	return p.check(ctx, pis)
 }
 
-// openBlockers returns the open issues that block a ticket.
-func (p PartsDone) openBlockers(ctx context.Context, number int64) ([]int64, error) {
-	blockers, err := p.T.ListBlockedBy(ctx, number)
-	if err != nil {
-		return nil, fmt.Errorf("list the issues blocking #%d: %w", number, err)
-	}
-	var open []int64
-	for _, b := range blockers {
-		bi, err := p.T.GetIssue(ctx, b)
-		if errors.Is(err, forge.ErrNotFound) {
-			continue
-		}
-		if err != nil {
-			return nil, fmt.Errorf("get issue #%d: %w", b, err)
-		}
-		if bi.Open {
-			open = append(open, b)
-		}
-	}
-	slices.Sort(open)
-	return open, nil
-}
-
 // say posts the comment that body builds, unless one with the marker is already on the ticket.
 func (p PartsDone) say(ctx context.Context, number int64, markerFormat string, body func() (string, error)) error {
 	return p.sayMarked(ctx, number, fmt.Sprintf(markerFormat, number), body)
@@ -243,12 +221,8 @@ func (p PartsDone) setStatus(ctx context.Context, number int64, label string) er
 }
 
 func blockedComment(number int64, open []int64) string {
-	list := make([]string, len(open))
-	for i, b := range open {
-		list[i] = fmt.Sprintf("#%d", b)
-	}
 	return fmt.Sprintf("**ai-harness**: every part of #%d is done, but it is not closed: the open issues blocking it are %s. Close them or remove the dependency; the ticket closes on the next check.",
-		number, strings.Join(list, ", "))
+		number, nextactions.Refs(open))
 }
 
 // report is the comment that says how each part ended: its merged pull requests, the parts it was

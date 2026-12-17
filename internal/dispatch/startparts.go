@@ -7,13 +7,14 @@ import (
 	"strings"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/nextactions"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
 )
 
 // startParts handles `/ai start` on a ticket in its workflow's split state: it moves each part that
 // `/ai start` moves from where it is (a part waiting in Todo) as the command on the part would, and
-// leaves the other parts as they are. The reply lists what moved and why the rest did not. A part is
-// tried even when an earlier one failed to move.
+// leaves the other parts as they are, among them the parts an open issue blocks. The reply lists what
+// moved and why the rest did not. A part is tried even when an earlier one failed to move.
 //
 // The agents of the moved parts start in this job after the dispatch (RunOpened), one after another:
 // on GitHub a part's label event starts no workflow. On Gitea each label event may start a job of its
@@ -38,7 +39,7 @@ func (s *Service) startParts(ctx context.Context, number int64, cmd Command) err
 		agents = agents || ran
 	}
 	if started.Len() == 0 {
-		return s.declineOnce(ctx, number, cmd, "No part was started: `/ai start` moves a part only from where the command on the part would move it.\n\n"+skipped.String()+ignoredOverride(cmd))
+		return s.declineOnce(ctx, number, cmd, "No part was started: `/ai start` moves a part only from where the command on the part would move it, and only once no open issue blocks it.\n\n"+skipped.String()+ignoredOverride(cmd))
 	}
 	body := "✅ Started the parts of this ticket:\n\n" + started.String()
 	if skipped.Len() > 0 {
@@ -74,6 +75,15 @@ func (s *Service) startPart(ctx context.Context, parent int64, p forge.Issue, cm
 		return fmt.Sprintf("already in **%s**.", state.Column), false, false
 	case !ok:
 		return fmt.Sprintf("in **%s**, which `/ai start` does not move a ticket out of.", state.Column), false, false
+	}
+	open, err := nextactions.OpenBlockers(ctx, s.T, p.Number)
+	if err != nil {
+		s.Log.Error("part not started: its blockers cannot be read", "issue", parent, "part", p.Number, "error", err)
+		return fmt.Sprintf("not moved: its blockers could not be read (%s).", oneLine(err.Error())), false, false
+	}
+	if len(open) > 0 {
+		s.Log.Info("part waits for its blockers", "issue", parent, "part", p.Number, "blockers", open)
+		return fmt.Sprintf("waits for %s.", nextactions.Refs(open)), false, false
 	}
 	var announced int64
 	if m.To.OnEnter != nil {

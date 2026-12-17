@@ -54,8 +54,10 @@ func stateOf(cat workflow.Catalog, is forge.Issue) (workflow.Workflow, workflow.
 
 // ticket is what the block of a ticket is built from, as the issue is. name is the ticket's number
 // when a reply on a pull request has to name it, else 0. closed says the ticket is about to be
-// closed. It returns false when the issue is not a ticket of a workflow in the catalog.
-func (n NextActions) ticket(is forge.Issue, name int64, closed bool) (nextactions.Ticket, bool) {
+// closed. It returns false when the issue is not a ticket of a workflow in the catalog. The open
+// blockers of a part that `/ai start` would move are read from t; a failure to read them is logged
+// and leaves them out.
+func (n NextActions) ticket(ctx context.Context, t Forge, is forge.Issue, name int64, closed bool) (nextactions.Ticket, bool) {
 	if is.IsPull {
 		return nextactions.Ticket{}, false
 	}
@@ -63,18 +65,26 @@ func (n NextActions) ticket(is forge.Issue, name int64, closed bool) (nextaction
 	if !ok {
 		return nextactions.Ticket{}, false
 	}
-	return nextactions.Ticket{
+	tk := nextactions.Ticket{
 		Number: name, Workflow: w, State: state, Open: is.Open && !closed, Labels: is.Labels, Plans: n.Plans,
-	}, true
+	}
+	if tk.Open {
+		_, waits, err := nextactions.WaitsFor(ctx, t, is, w, state)
+		if err != nil {
+			n.log().Warn("cannot read the blockers for the next-actions block", "issue", is.Number, "error", err)
+		}
+		tk.WaitsFor = waits
+	}
+	return tk, true
 }
 
 // Block is the block for a ticket as it is in the issue (see ticket).
-func (n NextActions) Block(is forge.Issue, name int64, closed bool) (string, bool) {
-	t, ok := n.ticket(is, name, closed)
+func (n NextActions) Block(ctx context.Context, t Forge, is forge.Issue, name int64, closed bool) (string, bool) {
+	tk, ok := n.ticket(ctx, t, is, name, closed)
 	if !ok {
 		return "", false
 	}
-	return nextactions.Build(t), true
+	return nextactions.Build(tk), true
 }
 
 // Sync brings the block of a ticket's description, and of the descriptions of its pull requests, up
@@ -86,10 +96,14 @@ func (n NextActions) Sync(ctx context.Context, t Forge, number int64) {
 		if _, st, ok := stateOf(n.Catalog, is); ok {
 			state = st.ID
 		}
-		if tk, ok := n.ticket(is, 0, false); ok && !is.HasLabel(labelIgnore) {
+		tk, ok := n.ticket(ctx, t, is, 0, false)
+		if ok && !is.HasLabel(labelIgnore) {
 			read = &tk
 		}
-		return n.Block(is, 0, false)
+		if !ok {
+			return "", false
+		}
+		return nextactions.Build(tk), true
 	})
 	switch {
 	case errors.Is(err, nextactions.ErrMarkers):
@@ -126,7 +140,7 @@ func (s *Service) withNext(ctx context.Context, ticket int64, body string) strin
 		s.Log.Error("cannot read the ticket for the next-actions block", "issue", ticket, "error", err)
 		return body
 	}
-	t, ok := n.ticket(is, 0, false)
+	t, ok := n.ticket(ctx, s.T, is, 0, false)
 	if !ok || is.HasLabel(labelIgnore) {
 		return body
 	}
@@ -164,7 +178,7 @@ func (s *Service) nextBlock(ctx context.Context, ticket, number int64, closed bo
 	if ticket != number {
 		name = ticket
 	}
-	block, _ := n.Block(is, name, closed)
+	block, _ := n.Block(ctx, s.T, is, name, closed)
 	return block
 }
 
