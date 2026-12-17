@@ -70,6 +70,7 @@ func Run(t *testing.T, setup func(t *testing.T) Fixture) {
 		{"unknown labels", checkUnknownLabels},
 		{"label events", checkLabelEvents},
 		{"comments", checkComments},
+		{"pull request comments", checkPullRequestComments},
 		{"blocked issues", checkBlocked},
 		{"parts", checkParts},
 		{"boards", checkBoards},
@@ -357,6 +358,9 @@ func checkComments(t *testing.T, f Fixture) {
 	if first.ID == 0 || first.ID == second.ID || first.Body != "first" || !strings.EqualFold(first.Author, f.Login) {
 		t.Fatalf("comments: got %+v and %+v", first, second)
 	}
+	if first.Number != is.Number || first.CreatedAt.IsZero() {
+		t.Errorf("comment on #%d: got number %d and created at %v, want #%d and a time", is.Number, first.Number, first.CreatedAt, is.Number)
+	}
 
 	untouched, err := f.Forge.Comment(ctx, is.Number, "untouched")
 	must(t, err, "comment")
@@ -375,6 +379,8 @@ func checkComments(t *testing.T, f Fixture) {
 	if slices.ContainsFunc(edited, func(c forge.Comment) bool { return c.ID == untouched.ID }) {
 		t.Errorf("comments since %s: a comment untouched since is listed", editedSince.Format(time.RFC3339))
 	}
+	// The edit leaves the creation time as it was.
+	checkCommentListed(t, "comments since the edit", edited, first)
 	must(t, f.Forge.DeleteComment(ctx, untouched.ID), "delete comment")
 
 	must(t, f.Forge.DeleteComment(ctx, second.ID), "delete comment")
@@ -383,6 +389,7 @@ func checkComments(t *testing.T, f Fixture) {
 	if len(list) != 1 || list[0].ID != first.ID || list[0].Body != "first, edited" {
 		t.Errorf("comments after edit and delete: got %+v", list)
 	}
+	checkCommentListed(t, "comments after edit and delete", list, first)
 
 	third, err := f.Forge.Comment(ctx, is.Number, "third")
 	must(t, err, "comment")
@@ -401,11 +408,56 @@ func checkComments(t *testing.T, f Fixture) {
 	if slices.ContainsFunc(recent, func(c forge.Comment) bool { return c.ID == second.ID }) {
 		t.Errorf("comments since: a deleted comment is listed")
 	}
+	checkCommentListed(t, "comments since", recent, first)
+	checkCommentListed(t, "comments since", recent, third)
 	later, err := f.Forge.CommentsSince(ctx, time.Now().Add(time.Hour))
 	must(t, err, "comments since a future time")
 	if slices.ContainsFunc(later, func(c forge.Comment) bool { return c.ID == first.ID || c.ID == third.ID }) {
 		t.Errorf("comments since a future time: got %+v", later)
 	}
+}
+
+// checkCommentListed checks that a list holds a comment with the number and creation time that
+// Comment returned for it.
+func checkCommentListed(t *testing.T, what string, list []forge.Comment, want forge.Comment) {
+	t.Helper()
+	i := slices.IndexFunc(list, func(c forge.Comment) bool { return c.ID == want.ID })
+	if i < 0 {
+		t.Errorf("%s: comment %d is missing", what, want.ID)
+		return
+	}
+	if got := list[i]; got.Number != want.Number || !got.CreatedAt.Equal(want.CreatedAt) {
+		t.Errorf("%s: comment %d has number %d and created at %v, want #%d and %v", what, want.ID, got.Number, got.CreatedAt, want.Number, want.CreatedAt)
+	}
+}
+
+// checkPullRequestComments covers the comments of a pull request's conversation: they carry the pull
+// request's number, wherever they are listed.
+func checkPullRequestComments(t *testing.T, f Fixture) {
+	if f.Branch == nil {
+		t.Skip("the fixture cannot create branches")
+	}
+	ctx := context.Background()
+	since := time.Now().Add(-time.Minute) // allows for a platform clock a little behind ours
+	base, err := f.Forge.DefaultBranch(ctx)
+	must(t, err, "default branch")
+	head := unique("forgetest-comment")
+	f.Branch(t, head)
+	pr, err := f.Forge.CreatePullRequest(ctx, forge.PullRequest{Head: head, Base: base, Title: unique("forgetest comment"), Body: "Opened by the forge conformance suite."})
+	must(t, err, "create pull request")
+	closeAtEnd(t, f, pr.Number)
+
+	made, err := f.Forge.Comment(ctx, pr.Number, "A comment of the forge conformance suite.")
+	must(t, err, "comment on the pull request")
+	if made.Number != pr.Number || made.CreatedAt.IsZero() {
+		t.Errorf("comment on pull request #%d: got number %d and created at %v, want #%d and a time", pr.Number, made.Number, made.CreatedAt, pr.Number)
+	}
+	list, err := f.Forge.ListComments(ctx, pr.Number)
+	must(t, err, "list the comments of the pull request")
+	checkCommentListed(t, "comments of the pull request", list, made)
+	recent, err := f.Forge.CommentsSince(ctx, since)
+	must(t, err, "comments since")
+	checkCommentListed(t, "comments since", recent, made)
 }
 
 func checkBlocked(t *testing.T, f Fixture) {
