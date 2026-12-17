@@ -52,11 +52,15 @@ func (i Issue) HasLabel(name string) bool {
 	return false
 }
 
-// Comment is a comment on an issue.
+// Comment is a comment on an issue or a pull request.
 type Comment struct {
 	ID     int64
 	Author string
 	Body   string
+	// Number is the number of the issue or pull request the comment is on.
+	Number int64
+	// CreatedAt is when the comment was made, in UTC; editing the comment does not change it.
+	CreatedAt time.Time
 }
 
 // LineComment is a comment on a pull request's diff: on a line, a range of lines or a whole file.
@@ -232,7 +236,9 @@ type Issues interface {
 	ListBlockedBy(ctx context.Context, number int64) ([]int64, error)
 }
 
-// Comments are the comments on issues and pull requests.
+// Comments are the comments on issues and pull requests. Every comment these calls return carries
+// the number of the issue or pull request it is on and its creation time, which an edit leaves as it
+// was.
 type Comments interface {
 	Comment(ctx context.Context, number int64, body string) (Comment, error)
 	EditComment(ctx context.Context, id int64, body string) error
