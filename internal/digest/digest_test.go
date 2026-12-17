@@ -116,6 +116,24 @@ func TestCollectCountsEachRunOnce(t *testing.T) {
 	}
 }
 
+func TestCollectWarnsOfAMalformedRecordWithItsIssueAndComment(t *testing.T) {
+	var logs strings.Builder
+	log := slog.New(slog.NewTextHandler(&logs, nil))
+	comments := []forge.Comment{
+		{ID: 31, Number: 7, Author: "ai-bot", Body: "✅ opened #8\n\n" + foot("implementer", "0.12") + "\n<!-- ai-harness:usage {not json} -->"},
+	}
+	got := Collect(context.Background(), "homelab/cqrs", fakeSource{comments: comments}, "ai-bot", time.Time{}, log)
+	if a := got.Runs["implementer"]; a.Runs != 1 || math.Abs(a.CostUSD-0.12) > 1e-9 {
+		t.Errorf("runs = %+v, want the footer's run costing 0.12", a)
+	}
+	out := logs.String()
+	for _, want := range []string{"level=WARN", "issue=7", "comment=31"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("log misses %q:\n%s", want, out)
+		}
+	}
+}
+
 type fakeSink struct {
 	*forge.Memory
 	created []string

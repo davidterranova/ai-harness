@@ -77,8 +77,7 @@ func Collect(ctx context.Context, name string, src Source, bot string, since tim
 	}
 	counter := usage.Counter{Bot: bot, Log: log}
 	for _, c := range comments {
-		// forge.Comment does not name its issue yet: 0 in the warnings.
-		info, ok := counter.Add(0, c.ID, c.Author, c.Body)
+		info, ok := counter.Add(c.Number, c.ID, c.Author, c.Body)
 		if !ok {
 			continue
 		}

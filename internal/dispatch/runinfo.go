@@ -12,6 +12,9 @@ type RunInfo struct {
 // ParseRun reads a bot comment: a run report or failure, or nothing (ok false) for other comments
 // and placeholders of runs still going. It reads the comment's usage record, else its last footer
 // (usage.Read).
+//
+// It reads one comment and does not check its author or whether another comment reports the
+// same run: to count runs, use usage.Counter, which does both.
 func ParseRun(body string) (RunInfo, bool) {
 	run, ok, _ := usage.Read(body)
 	if !ok {
