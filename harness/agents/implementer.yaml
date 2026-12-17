@@ -5,7 +5,7 @@
 name: implementer
 description: Implements a ticket on its branch; the engine checks, commits and opens the PR
 prompt: prompts/implementer.md
-model: default
+model: strong
 max_turns: 80
 timeout: 40m
 tools:
