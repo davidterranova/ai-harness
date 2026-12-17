@@ -350,7 +350,7 @@ An agent works on the model its workflow gives it and stays responsible for the 
 
 So `/ai retry --model xstrong` on a strong agent shifts the tiers for that run only. If two aliases name the same model id, the higher rank counts.
 
-**What each agent delegates, and what it keeps.** Every delegating agent can start the `harness-scout` subagent (M-2). It searches, reads files, git history and command output, and returns only what matters; it cannot edit files.
+**What each agent delegates, and what it keeps.** Every delegating agent can start the `harness-scout` subagent (M-2). It searches, reads files, git history and command output, and returns only what matters; it cannot edit files. Of its main agent's tools it loses every one that writes (`Edit`, `Write`, `gofmt`, `git rm`, `git mv`, `mkdir`, `go mod tidy`), and a broad rule such as `Bash(make:*)` or `Bash(golangci-lint:*)` becomes the checks it covers: `make check`, `make fmt-check`, `make vet`, `make lint`, `make test`, `make validate` (those exact commands) and `golangci-lint run`. The commands that rewrite files (`make fmt`, `make clean`, `golangci-lint fmt`, `--fix`, and the like) are refused to it outright.
 
 | Agent | Delegates | Keeps |
 |---|---|---|

@@ -138,12 +138,79 @@ var writingRules = []string{"Edit", "Write", "MultiEdit", "NotebookEdit", "Bash(
 // the main agent allows `Bash(make:*)` or `Bash(golangci-lint:*)`.
 var scoutDenied = []string{
 	"Edit", "Write", "MultiEdit", "NotebookEdit",
-	"Bash(make fmt:*)", "Bash(gofmt:*)", "Bash(git rm:*)", "Bash(git mv:*)", "Bash(mkdir:*)", "Bash(go mod tidy:*)",
+	"Bash(gofmt:*)", "Bash(git rm:*)", "Bash(git mv:*)", "Bash(mkdir:*)", "Bash(go mod tidy:*)",
+	"Bash(make fmt:*)", "Bash(make clean:*)", "Bash(make build:*)", "Bash(make dist:*)", "Bash(make skill:*)", "Bash(make install-skill:*)",
+	"Bash(golangci-lint fmt:*)", "Bash(golangci-lint migrate:*)", "Bash(golangci-lint custom:*)",
 	"Bash(golangci-lint run --fix:*)", "Bash(golangci-lint run * --fix:*)", "Bash(golangci-lint --fix:*)",
 }
 
 func writes(rule string) bool {
 	return slices.ContainsFunc(writingRules, func(p string) bool { return strings.HasPrefix(rule, p) })
+}
+
+// broadCommands are commands whose subcommands or targets may write (`make fmt`, `make clean`,
+// `golangci-lint fmt`, or any target of a repository's Makefile): the scout never gets a main agent's rule
+// for them as it stands, only the checks of scoutChecks that rule covers.
+var broadCommands = []string{"make", "golangci-lint"}
+
+// scoutChecks are the narrow rules the scout may get in place of a broad one. The make targets are exact
+// rules, not prefixes, so that `make test fmt` matches none of them.
+var scoutChecks = []string{
+	"Bash(make check)", "Bash(make fmt-check)", "Bash(make vet)", "Bash(make lint)", "Bash(make test)", "Bash(make validate)",
+	"Bash(golangci-lint run:*)",
+}
+
+// bashCommand splits a Bash rule into its command and whether it is a prefix rule (`:*`).
+func bashCommand(rule string) (cmd string, prefix, ok bool) {
+	if !strings.HasPrefix(rule, "Bash(") || !strings.HasSuffix(rule, ")") {
+		return "", false, false
+	}
+	cmd = strings.TrimSuffix(strings.TrimPrefix(rule, "Bash("), ")")
+	cmd, prefix = strings.CutSuffix(cmd, ":*")
+	return cmd, prefix, true
+}
+
+// covers reports whether the main agent's rule allows every command the narrower rule allows.
+func covers(rule, narrow string) bool {
+	if rule == narrow {
+		return true
+	}
+	cmd, prefix, ok := bashCommand(rule)
+	ncmd, _, nok := bashCommand(narrow)
+	if !ok || !nok || !prefix {
+		return false
+	}
+	return ncmd == cmd || strings.HasPrefix(ncmd, cmd+" ")
+}
+
+// broad reports whether a rule runs one of broadCommands.
+func broad(rule string) bool {
+	cmd, _, ok := bashCommand(rule)
+	if !ok {
+		return false
+	}
+	return slices.ContainsFunc(broadCommands, func(b string) bool { return cmd == b || strings.HasPrefix(cmd, b+" ") })
+}
+
+// scoutTools are the scout's tools: the main agent's allow list without the rules that write, and with
+// each rule for a broad command replaced by the checks of scoutChecks it covers. Every rule it returns is
+// covered by one of the main agent's, so the scout never gets more than the main agent.
+func scoutTools(allow []string) []string {
+	var tools []string
+	for _, rule := range allow {
+		switch {
+		case writes(rule):
+		case broad(rule):
+			for _, c := range scoutChecks {
+				if covers(rule, c) && !slices.Contains(tools, c) {
+					tools = append(tools, c)
+				}
+			}
+		default:
+			tools = append(tools, rule)
+		}
+	}
+	return tools
 }
 
 // builtinSubagents are the CLI's own subagents, refused to every run: their models and tools are
@@ -159,7 +226,7 @@ type subagentDef struct {
 	MaxTurns        int      `json:"maxTurns"`
 }
 
-const scoutPrompt = `You are a scout working for a main agent that has briefed you. Do exactly what the brief asks: search the checkout, read files, git history and command output, or run the build, test, vet and lint commands the brief names. You cannot edit files and you must not try.
+const scoutPrompt = `You are a scout working for a main agent that has briefed you. Do exactly what the brief asks: search the checkout, read files, git history and command output, or run the build, test, vet and lint commands the brief names. You cannot edit files and you must not try. You may run make only for its check targets (make test, vet, lint, fmt-check, check, validate), and golangci-lint only as golangci-lint run.
 Return only what the main agent needs: file paths with line numbers, short quotes, the failing tests or errors with their messages. Do not paste whole files or full command output. If you could not finish or a command was refused, say so plainly.`
 
 const patcherPrompt = `You are a patcher working for a main agent that has specified a mechanical change exactly. Make that change and nothing else: no extra edits, no refactoring, no deviation from the brief. Then run the build the brief names and report the files you changed and any build errors.
@@ -177,7 +244,7 @@ func (d Delegation) subagentArgs(allow, deny []string) (agents []string, allowRu
 		SubagentScout: {
 			Description:     "Searches the checkout, extracts from files, git history and command output, and runs build, test, vet and lint commands, returning only what matters. Cannot edit files.",
 			Prompt:          scoutPrompt,
-			Tools:           slices.DeleteFunc(slices.Clone(allow), writes),
+			Tools:           scoutTools(allow),
 			DisallowedTools: append(slices.Clone(subDeny), scoutDenied...),
 			Model:           d.M2,
 			MaxTurns:        d.MaxTurns,
@@ -195,7 +262,12 @@ func (d Delegation) subagentArgs(allow, deny []string) (agents []string, allowRu
 		}
 		allowRules = append(allowRules, "Agent("+SubagentPatcher+")")
 	}
-	raw, _ := json.Marshal(defs) // maps of strings and ints always marshal
+	raw, err := json.Marshal(defs)
+	if err != nil {
+		// Strings, string slices and ints always marshal: a failure is a programming error, and a run
+		// must not start with a broken --agents value.
+		panic(fmt.Sprintf("marshal subagent definitions: %v", err))
+	}
 	for _, b := range builtinSubagents {
 		denyRules = append(denyRules, "Agent("+b+")")
 	}

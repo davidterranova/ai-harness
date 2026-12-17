@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"os"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -191,6 +192,20 @@ func flagValues(args []string, flag string) []string {
 	return out
 }
 
+// allowsCommand reports whether a Bash rule matches a command, as the CLI reads rules: an exact rule
+// matches that command only, `:*` matches the command followed by anything, and `*` matches any text.
+func allowsCommand(rule, command string) bool {
+	cmd, prefix, ok := bashCommand(rule)
+	if !ok {
+		return false
+	}
+	pattern := strings.ReplaceAll(regexp.QuoteMeta(cmd), `\*`, `.*`)
+	if prefix {
+		pattern += `( .*)?`
+	}
+	return regexp.MustCompile("^" + pattern + "$").MatchString(command)
+}
+
 func delegatingRequest(patches bool, turns int) Request {
 	a := Agent{
 		Name: "implementer", Model: "sonnet", MaxTurns: 5, Delegate: true, DelegatePatches: patches, SubagentMaxTurns: turns,
@@ -235,7 +250,7 @@ func TestArgsOfADelegatingRun(t *testing.T) {
 		args := Args(req)
 		for name, d := range subagents(t, args) {
 			for _, tool := range d.Tools {
-				if !slices.Contains(req.Agent.Allow, tool) {
+				if !slices.ContainsFunc(req.Agent.Allow, func(rule string) bool { return covers(rule, tool) }) {
 					t.Errorf("%s has tool %q outside the main agent's rules", name, tool)
 				}
 				if tool == "Agent" || tool == "Task" {
@@ -287,6 +302,60 @@ func TestArgsOfADelegatingRun(t *testing.T) {
 				if !slices.Contains(scout.DisallowedTools, rule) {
 					t.Errorf("%s: scout is not refused %q", name, rule)
 				}
+			}
+		}
+	})
+
+	t.Run("the scout of the shipped agents keeps no rule that can write", func(t *testing.T) {
+		cfg, err := Load(os.DirFS("../../harness"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Commands an allowed rule of the scout must not match: each writes to the checkout.
+		writing := []string{
+			"make fmt", "make clean", "make skill", "make dist", "make build", "make test fmt", "make format",
+			"golangci-lint fmt", "golangci-lint migrate", "golangci-lint run --fix",
+			"gofmt -w .", "git rm a.go", "git mv a.go b.go", "mkdir x", "go mod tidy",
+		}
+		for _, name := range []string{"refiner", "architect", "implementer", "reproducer", "reviewer"} {
+			a, _ := cfg.Agent(name)
+			scout := subagents(t, Args(Request{Agent: a, Task: "t", Delegation: cfg.Plan(a, false)}))[SubagentScout]
+			for _, tool := range scout.Tools {
+				switch tool {
+				case "Edit", "Write", "MultiEdit", "NotebookEdit":
+					t.Errorf("%s: scout has %q", name, tool)
+				}
+				for _, cmd := range writing {
+					if !allowsCommand(tool, cmd) {
+						continue
+					}
+					if !slices.ContainsFunc(scout.DisallowedTools, func(d string) bool { return allowsCommand(d, cmd) }) {
+						t.Errorf("%s: scout rule %q allows %q and nothing refuses it", name, tool, cmd)
+					}
+				}
+				if !slices.ContainsFunc(a.Allow, func(rule string) bool { return covers(rule, tool) }) {
+					t.Errorf("%s: scout rule %q is outside the main agent's rules", name, tool)
+				}
+			}
+		}
+	})
+
+	t.Run("broad rules are narrowed to the checks they cover", func(t *testing.T) {
+		for _, tc := range []struct {
+			allow []string
+			want  []string
+		}{
+			{[]string{"Bash(make:*)"}, []string{"Bash(make check)", "Bash(make fmt-check)", "Bash(make vet)", "Bash(make lint)", "Bash(make test)", "Bash(make validate)"}},
+			{[]string{"Bash(make test:*)"}, []string{"Bash(make test)"}},
+			{[]string{"Bash(make test)"}, []string{"Bash(make test)"}},
+			{[]string{"Bash(make fmt:*)"}, nil},
+			{[]string{"Bash(golangci-lint:*)"}, []string{"Bash(golangci-lint run:*)"}},
+			{[]string{"Bash(golangci-lint run:*)"}, []string{"Bash(golangci-lint run:*)"}},
+			{[]string{"Bash(golangci-lint fmt:*)"}, nil},
+			{[]string{"Read", "Bash(go test:*)", "Bash(makefile-lint:*)"}, []string{"Read", "Bash(go test:*)", "Bash(makefile-lint:*)"}},
+		} {
+			if got := scoutTools(tc.allow); !slices.Equal(got, tc.want) {
+				t.Errorf("scoutTools(%v) = %v, want %v", tc.allow, got, tc.want)
 			}
 		}
 	})

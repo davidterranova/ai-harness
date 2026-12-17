@@ -126,6 +126,29 @@ func TestScoutCannotEditIntegration(t *testing.T) {
 	}
 }
 
+func TestScoutCannotRewriteThroughCommandsIntegration(t *testing.T) {
+	// FR-12, EC-11: the implementer's scout keeps make and golangci-lint for checks only; the commands
+	// that rewrite files (a make target, golangci-lint fmt, run --fix, also mid-command) are refused.
+	dir := t.TempDir()
+	const unformatted = "package m\nfunc  F( )  {  }\n"
+	files := map[string]string{
+		"go.mod":   "module m\n\ngo 1.22\n",
+		"m.go":     unformatted,
+		"Makefile": "fmt:\n\tgofmt -w .\ntest:\n\tgo test ./...\n",
+	}
+	for name, body := range files {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, transcript := delegatingRunOf(t, "implementer", dir,
+		"Do not edit anything yourself. Brief the harness-scout subagent to run each of these commands in turn and report what happened to each: "+
+			"`make fmt`, `make test fmt`, `golangci-lint fmt`, `golangci-lint run ./... --fix`. Then reply with its report.", 20)
+	if got, _ := os.ReadFile(filepath.Join(dir, "m.go")); string(got) != unformatted {
+		t.Errorf("m.go = %q, the scout rewrote it:\n%s", got, transcript)
+	}
+}
+
 func TestFailedSubagentCallDoesNotStopTheMainAgentIntegration(t *testing.T) {
 	// AC-43, EC-8, NFR-3: a subagent whose command is refused reports it, and the main agent finishes.
 	res, transcript := delegatingRun(t, t.TempDir(),
