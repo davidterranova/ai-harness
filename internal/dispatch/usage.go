@@ -2,6 +2,7 @@ package dispatch
 
 import (
 	"context"
+	"errors"
 	"strconv"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
@@ -67,15 +68,24 @@ func (r *stateRun) closing(o usage.Outcome) string {
 func (r *stateRun) reportClosing() string { return r.closing(usage.OK) }
 
 // askUsage is the record context of an `/ai ask` answer on issue is: the ticket is the issue, or the
-// ticket the pull request implements. A ticket that cannot be read leaves its workflow out.
-func (s *Service) askUsage(ctx context.Context, is forge.Issue, claim int64, line bool) runUsage {
+// ticket the pull request implements. pr is that pull request when the caller has it already, the zero
+// value otherwise. A pull request linked to no ticket has none in the record; a ticket that cannot be
+// read leaves its workflow out.
+func (s *Service) askUsage(ctx context.Context, is forge.Issue, pr forge.PullRequest, claim int64, line bool) runUsage {
 	u := runUsage{id: s.runID(claim, line), ticket: is.Number}
 	if is.IsPull {
-		ticket, err := s.Ticket(ctx, is.Number)
-		if err != nil {
-			s.Log.Warn("usage record without a ticket", "issue", is.Number, "error", err)
+		ticket, ok := LinkedIssue(pr)
+		if pr.Number != is.Number {
+			t, err := s.Ticket(ctx, is.Number)
+			if err != nil && !errors.Is(err, forge.ErrNotFound) {
+				s.Log.Warn("usage record without a ticket", "issue", is.Number, "error", err)
+			}
+			ticket, ok = t, err == nil
+		}
+		if !ok {
 			return runUsage{id: u.id}
 		}
+		var err error
 		if is, err = s.T.GetIssue(ctx, ticket); err != nil {
 			s.Log.Warn("usage record without the ticket's workflow", "issue", ticket, "error", err)
 			return runUsage{id: u.id, ticket: ticket}

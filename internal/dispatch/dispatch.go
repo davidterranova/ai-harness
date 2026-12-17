@@ -337,11 +337,11 @@ func (s *Service) ask(ctx context.Context, number int64, cmd Command) error {
 		}
 		s.setAgentLabel(ctx, number, keep)
 		body := fmt.Sprintf("**ai-harness**: the `%s` agent could not answer: %s\n\n[Run log](%s). Post the command again to retry.\n\n%s",
-			a.Name, oneLine(runErr.Error()), s.RunURL, s.closing(s.askUsage(ctx, is, claim.ID, false), a, res, usage.Failed))
+			a.Name, oneLine(runErr.Error()), s.RunURL, s.closing(s.askUsage(ctx, is, pr, claim.ID, false), a, res, usage.Failed))
 		return s.T.EditComment(ctx, claim.ID, replyBody(cmd, body))
 	}
 	s.setAgentLabel(ctx, number, keep)
-	return s.T.EditComment(ctx, claim.ID, replyBody(cmd, fmt.Sprintf("%s\n\n%s", strings.TrimSpace(res.Text), s.closing(s.askUsage(ctx, is, claim.ID, false), a, res, usage.OK))))
+	return s.T.EditComment(ctx, claim.ID, replyBody(cmd, fmt.Sprintf("%s\n\n%s", strings.TrimSpace(res.Text), s.closing(s.askUsage(ctx, is, pr, claim.ID, false), a, res, usage.OK))))
 }
 
 // claim posts the placeholder reply that the answer later replaces. Two runs may see the same

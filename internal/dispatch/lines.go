@@ -293,11 +293,11 @@ func (s *Service) askLine(ctx context.Context, number int64, cmd Command, pr for
 		}
 		s.setAgentLabel(ctx, number, keep)
 		body := fmt.Sprintf("**ai-harness**: the `%s` agent could not answer: %s\n\n[Run log](%s). Post the command again to retry.\n\n%s",
-			a.Name, oneLine(runErr.Error()), s.RunURL, s.closing(s.askUsage(ctx, is, claim.ID, claim.thread), a, res, usage.Failed))
+			a.Name, oneLine(runErr.Error()), s.RunURL, s.closing(s.askUsage(ctx, is, pr, claim.ID, claim.thread), a, res, usage.Failed))
 		return s.finishLine(ctx, number, claim, cmd, body)
 	}
 	s.setAgentLabel(ctx, number, keep)
-	if err := s.finishLine(ctx, number, claim, cmd, fmt.Sprintf("%s\n\n%s", strings.TrimSpace(res.Text), s.closing(s.askUsage(ctx, is, claim.ID, claim.thread), a, res, usage.OK))); err != nil {
+	if err := s.finishLine(ctx, number, claim, cmd, fmt.Sprintf("%s\n\n%s", strings.TrimSpace(res.Text), s.closing(s.askUsage(ctx, is, pr, claim.ID, claim.thread), a, res, usage.OK))); err != nil {
 		return err
 	}
 	s.Log.Info("answered a line command", "issue", number, "comment", cmd.CommentID, "file", cmd.Line.Path, "line", cmd.Line.Line, "agent", a.Name)

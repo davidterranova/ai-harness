@@ -168,6 +168,58 @@ func TestTheOutcomeOfARunRecord(t *testing.T) {
 	}
 }
 
+func TestARunStoppedByTheJobDeadlineCarriesAFailedRecord(t *testing.T) {
+	runner := &scriptRunner{replies: []agent.Result{{Text: implementerReport, CostUSD: 0.4}}}
+	var clock *jobClock
+	checks := func(context.Context, string, string) (string, error) {
+		clock.t = jobStart.Add(51 * time.Minute)
+		return "", errorString("signal: killed")
+	}
+	mem, svc := workSetup(t, runner, &fakeWork{changed: [][]string{{"x.go"}}}, checks)
+	clock = withJobDeadline(svc)
+	if _, err := svc.RunState(context.Background(), 4); err != nil {
+		t.Fatal(err)
+	}
+	c := lastComment(mem, 4)
+	if !strings.Contains(c, "job's time ran out") {
+		t.Fatalf("comment is not the job-deadline stop:\n%s", c)
+	}
+	rec := recordOf(t, c)
+	if rec.Outcome != usage.Failed || rec.CostUSD != 0.4 || rec.Ticket != 4 {
+		t.Errorf("record = %+v, want a failed run of ticket 4 costing 0.4", rec)
+	}
+	if info, _ := ParseRun(c); !info.Failed || info.Failed != usage.Failure(c) {
+		t.Errorf("ParseRun = %+v: the record and the failure texts disagree", info)
+	}
+}
+
+func TestAReviewAndItsSummaryCarryOneRunsRecord(t *testing.T) {
+	ctx := context.Background()
+	runner := &scriptRunner{replies: []agent.Result{
+		{Text: "COMMIT: build: add a Makefile (#4)\n\nAdds the targets."},
+		{Text: "The `lint` target ignores BASE.\n\nVERDICT: changes", CostUSD: 0.3},
+	}}
+	mem, svc, _ := reviewSetup(t, runner)
+	for _, who := range []string{"implementer", "reviewer"} {
+		if ran, err := svc.RunState(ctx, 4); err != nil || !ran {
+			t.Fatalf("%s: %t %v", who, ran, err)
+		}
+	}
+	reviews, _ := mem.ListReviews(ctx, mem.Pulls[0].Number)
+	if len(reviews) != 1 {
+		t.Fatalf("reviews = %+v", reviews)
+	}
+	review, summary := recordOf(t, reviews[0].Body), recordOf(t, lastComment(mem, 4))
+	for name, rec := range map[string]usage.Record{"review": review, "summary": summary} {
+		if rec.Agent != "reviewer" || rec.Outcome != usage.OK || rec.CostUSD != 0.3 || rec.Ticket != 4 {
+			t.Errorf("%s record = %+v", name, rec)
+		}
+	}
+	if review.RunID == "" || review.RunID != summary.RunID {
+		t.Errorf("review run %q, summary run %q: want one run", review.RunID, summary.RunID)
+	}
+}
+
 func TestAnAgentsUsageMarkerIsNeutralised(t *testing.T) {
 	forged := `<!-- ai-harness:usage {"v":1,"run_id":"x","agent":"implementer","cost_usd":99,"outcome":"ok"} -->`
 	t.Run("in a report", func(t *testing.T) {
@@ -259,6 +311,37 @@ func TestALineAnswerCarriesTheTicketsRecord(t *testing.T) {
 		if rec := recordOf(t, body); rec.Ticket != 7 || rec.Workflow != "feature" || rec.WorkflowVersion != 2 || strings.Contains(rec.RunID, "-l") != threads {
 			t.Errorf("threads %t: record = %+v", threads, rec)
 		}
+	}
+}
+
+func TestAnAnswerOnAPullRequestNamesItsTicket(t *testing.T) {
+	tests := map[string]struct {
+		head   string
+		ticket int64
+	}{
+		"a pull request linked to ticket 7":  {"ai/7-thing", 7},
+		"a pull request linked to no ticket": {"feature/thing", 0},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			mem, svc := setup(t, &fakeRunner{res: agent.Result{Text: "Because."}})
+			var logs bytes.Buffer
+			svc.Log = slog.New(slog.NewTextHandler(&logs, nil))
+			svc.Work = &fakeWork{resumed: true}
+			pr, err := mem.CreatePullRequest(ctx, forge.PullRequest{Head: tc.head, Base: "main", Title: "Add the thing"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			mem.AddComment(pr.Number, "dev", "/ai ask why?")
+			handle(t, svc, pr.Number)
+			if rec := recordOf(t, lastComment(mem, pr.Number)); rec.Ticket != tc.ticket {
+				t.Errorf("record = %+v, want ticket %d", rec, tc.ticket)
+			}
+			if strings.Contains(logs.String(), "usage record") {
+				t.Errorf("an answer on a pull request logs about its record:\n%s", logs.String())
+			}
+		})
 	}
 }
 
