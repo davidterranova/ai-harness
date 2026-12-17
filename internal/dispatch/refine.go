@@ -351,7 +351,7 @@ func (r *stateRun) deliverRefinement(ctx context.Context, rf refinement, origina
 			fmt.Fprintf(&b, "- %s\n", st.Title)
 		}
 	}
-	fmt.Fprintf(&b, "\n%s\n\n%s", footer(r.agent, r.spent, s.RunURL), r.tag)
+	fmt.Fprintf(&b, "\n%s\n\n%s", r.reportClosing(), r.tag)
 	return s.finishRun(ctx, number, r.claim.ID, b.String())
 }
 

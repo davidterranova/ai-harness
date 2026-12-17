@@ -3,11 +3,14 @@ package agent
 import (
 	"bytes"
 	"encoding/json"
+	"maps"
 	"os"
 	"regexp"
 	"slices"
 	"strings"
 	"testing"
+
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/usage"
 )
 
 var testModels = map[string]string{"fast": "haiku", "default": "sonnet", "strong": "opus", "xstrong": "fable"}
@@ -431,6 +434,42 @@ func TestParseResultCoversEveryModel(t *testing.T) {
 	res, _ = ParseResult([]byte(`{"type":"result","total_cost_usd":0.5,"usage":{"input_tokens":1,"output_tokens":1},"modelUsage":{"opus":{"inputTokens":1,"outputTokens":1,"costUSD":0.3}}}`))
 	if res.CostUSD != 0.5 {
 		t.Errorf("cost = %v, want 0.5", res.CostUSD)
+	}
+}
+
+func TestParseResultReadsTheCacheTokens(t *testing.T) {
+	tests := map[string]struct {
+		out         string
+		read, write int
+		byModel     map[string]usage.Usage
+	}{
+		"in total and per model": {
+			`{"type":"result","total_cost_usd":0.2,"usage":{"input_tokens":10,"output_tokens":5,"cache_read_input_tokens":700,"cache_creation_input_tokens":90},` +
+				`"modelUsage":{"opus":{"inputTokens":10,"outputTokens":5,"cacheReadInputTokens":600,"cacheCreationInputTokens":80,"costUSD":0.15},` +
+				`"haiku":{"inputTokens":4,"outputTokens":2,"cacheReadInputTokens":300,"cacheCreationInputTokens":20,"costUSD":0.05}}}`,
+			900, 100, map[string]usage.Usage{
+				"opus":  {InputTokens: 10, OutputTokens: 5, CacheReadTokens: 600, CacheWriteTokens: 80, CostUSD: 0.15},
+				"haiku": {InputTokens: 4, OutputTokens: 2, CacheReadTokens: 300, CacheWriteTokens: 20, CostUSD: 0.05},
+			},
+		},
+		"in total only": {
+			`{"type":"result","total_cost_usd":0.2,"usage":{"input_tokens":10,"output_tokens":5,"cache_read_input_tokens":700,"cache_creation_input_tokens":90}}`,
+			700, 90, nil,
+		},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			res, err := ParseResult([]byte(tc.out))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if res.CacheReadTokens != tc.read || res.CacheWriteTokens != tc.write {
+				t.Errorf("cache = %d read / %d write, want %d / %d", res.CacheReadTokens, res.CacheWriteTokens, tc.read, tc.write)
+			}
+			if !maps.Equal(res.ByModel, tc.byModel) {
+				t.Errorf("by model = %+v, want %+v", res.ByModel, tc.byModel)
+			}
+		})
 	}
 }
 

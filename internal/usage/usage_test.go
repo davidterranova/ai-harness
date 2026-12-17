@@ -1,0 +1,180 @@
+package usage
+
+import (
+	"bytes"
+	"errors"
+	"log/slog"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+)
+
+func fullRecord() Record {
+	return Record{
+		Version: Version, RunID: "4711-c900", Agent: "implementer", Model: "claude-sonnet-5-5", Effort: "high",
+		Turns: 12, DurationS: 93.25,
+		Usage:   Usage{InputTokens: 120, OutputTokens: 900, CacheReadTokens: 40000, CacheWriteTokens: 3000, CostUSD: 0.123456789},
+		Outcome: Failed, End: time.Date(2026, 12, 17, 21, 27, 18, 0, time.UTC),
+		Ticket: 242, Workflow: "feature", WorkflowVersion: 9,
+		Models: []Model{
+			{Model: "claude-haiku-5-5", Usage: Usage{InputTokens: 20, OutputTokens: 100, CacheReadTokens: 1000, CacheWriteTokens: 500, CostUSD: 0.003456789}},
+			{Model: "claude-sonnet-5-5", Usage: Usage{InputTokens: 100, OutputTokens: 800, CacheReadTokens: 39000, CacheWriteTokens: 2500, CostUSD: 0.12}},
+		},
+	}
+}
+
+func TestARecordReadsBackAsWritten(t *testing.T) {
+	want := fullRecord()
+	body := "✅ done\n\n<sub>implementer · … · ~$0.12 · v1.0.0 · [run](https://git/run/1)</sub>\n" + Format(want) + "\n\n<!-- ai-harness:run agent=implementer entry=1 round=1 -->"
+	run, ok, err := Read(body)
+	if !ok || err != nil || run.Record == nil {
+		t.Fatalf("Read = %+v, %t, %v", run, ok, err)
+	}
+	if !reflect.DeepEqual(*run.Record, want) {
+		t.Errorf("record = %+v\nwant     %+v", *run.Record, want)
+	}
+	if run.Key != "run 4711-c900" || run.Agent != "implementer" || run.CostUSD != 0.123456789 || !run.Failed {
+		t.Errorf("run = %+v", run)
+	}
+}
+
+func TestFormat(t *testing.T) {
+	r := fullRecord()
+	r.Agent = "a --> <b>"
+	r.End = time.Date(2026, 12, 17, 22, 27, 18, 500, time.FixedZone("CET", 3600))
+	got := Format(r)
+	if !strings.HasPrefix(got, "<!-- ai-harness:usage {") || !strings.HasSuffix(got, "} -->") || strings.Count(got, "-->") != 1 || strings.Contains(got, "\n") {
+		t.Errorf("Format = %s", got)
+	}
+	if !strings.Contains(got, `"end":"2026-12-17T21:27:18Z"`) {
+		t.Errorf("the end time is not RFC 3339 in UTC to the second: %s", got)
+	}
+	run, ok, err := Read(got)
+	if !ok || err != nil || run.Agent != r.Agent {
+		t.Errorf("Read = %+v, %t, %v", run, ok, err)
+	}
+}
+
+func TestSplit(t *testing.T) {
+	tests := map[string]struct {
+		total   Usage
+		byModel map[string]Usage
+		want    []Model
+	}{
+		"no per-model figures: all to the agent's model": {
+			Usage{InputTokens: 10, CostUSD: 0.5}, nil,
+			[]Model{{Model: "opus", Usage: Usage{InputTokens: 10, CostUSD: 0.5}}},
+		},
+		"a run that used nothing": {Usage{}, nil, []Model{{Model: "opus"}}},
+		"figures that add up to the totals": {
+			Usage{InputTokens: 30, CostUSD: 0.5},
+			map[string]Usage{"opus": {InputTokens: 10, CostUSD: 0.25}, "haiku": {InputTokens: 20, CostUSD: 0.25}},
+			[]Model{{Model: "haiku", Usage: Usage{InputTokens: 20, CostUSD: 0.25}}, {Model: "opus", Usage: Usage{InputTokens: 10, CostUSD: 0.25}}},
+		},
+		"the remainder goes to the agent's model": {
+			Usage{InputTokens: 30, CacheReadTokens: 9, CostUSD: 0.5},
+			map[string]Usage{"opus": {InputTokens: 10, CostUSD: 0.25}, "haiku": {InputTokens: 10, CacheReadTokens: 4, CostUSD: 0.125}},
+			[]Model{{Model: "haiku", Usage: Usage{InputTokens: 10, CacheReadTokens: 4, CostUSD: 0.125}}, {Model: "opus", Usage: Usage{InputTokens: 20, CacheReadTokens: 5, CostUSD: 0.375}}},
+		},
+		"the remainder to the agent's model when only a subagent reported": {
+			Usage{CostUSD: 0.5},
+			map[string]Usage{"haiku": {CostUSD: 0.25}},
+			[]Model{{Model: "haiku", Usage: Usage{CostUSD: 0.25}}, {Model: "opus", Usage: Usage{CostUSD: 0.25}}},
+		},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			if got := Split("opus", tc.total, tc.byModel); !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("Split = %+v, want %+v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestNeutralise(t *testing.T) {
+	rec := Format(fullRecord())
+	for _, text := range []string{rec, strings.ToUpper(rec), "<!--ai-harness:usage {}-->", "see " + rec + " and " + rec} {
+		got := Neutralise(text)
+		if strings.Contains(strings.ToLower(got), "ai-harness:usage") {
+			t.Errorf("Neutralise(%q) = %q", text, got)
+		}
+		if run, _, err := Read(got); run.Record != nil || err != nil {
+			t.Errorf("Read(Neutralise(%q)) = %+v, %v", text, run, err)
+		}
+	}
+	if got := Neutralise("plain text"); got != "plain text" {
+		t.Errorf("Neutralise changed plain text: %q", got)
+	}
+}
+
+func TestRead(t *testing.T) {
+	foot := func(agent, cost string) string {
+		return "<sub>" + agent + " · m · 1 turns · 1s · 1 in / 1 out tokens · ~$" + cost + " · v1.0.0 · [run](https://git/run/1)</sub>"
+	}
+	tests := map[string]struct {
+		body      string
+		ok        bool
+		want      Run
+		malformed bool
+	}{
+		"a footer of today": {"✅\n" + foot("reviewer", "0.71"), true, Run{Key: "footer " + foot("reviewer", "0.71"), Agent: "reviewer", CostUSD: 0.71}, false},
+		"a footer before the version": {
+			"<sub>implementer · claude-sonnet-5-5 · 4 turns · 1m0s · 1 in / 2 out tokens · ~$1.50 · [run](https://git/run/8)</sub>", true,
+			Run{Key: "footer <sub>implementer · claude-sonnet-5-5 · 4 turns · 1m0s · 1 in / 2 out tokens · ~$1.50 · [run](https://git/run/8)</sub>", Agent: "implementer", CostUSD: 1.5}, false,
+		},
+		"two footers: the last":          {"quoted " + foot("other", "9.00") + "\n\n" + foot("reviewer", "0.10"), true, Run{Key: "footer " + foot("reviewer", "0.10"), Agent: "reviewer", CostUSD: 0.1}, false},
+		"a failure with a footer":        {"the `reviewer` agent stopped: boom\n\n" + foot("reviewer", "0.30"), true, Run{Key: "footer " + foot("reviewer", "0.30"), Agent: "reviewer", CostUSD: 0.3, Failed: true}, false},
+		"a budget stop":                  {"💸 **Ticket budget reached**: …\n\n<!-- ai-harness:run agent=implementer entry=3 round=1 -->", true, Run{Agent: "implementer", Failed: true}, false},
+		"a placeholder":                  {"⏳ The `implementer` agent is working\n\n<sub>implementer · m · delegation off</sub>\n\n<!-- ai-harness:run agent=implementer entry=3 round=1 -->", false, Run{Agent: "implementer"}, false},
+		"a malformed record":             {foot("reviewer", "0.10") + "\n<!-- ai-harness:usage {\"v\":1, -->", true, Run{Key: "footer " + foot("reviewer", "0.10"), Agent: "reviewer", CostUSD: 0.1}, true},
+		"a record that is not JSON":      {foot("reviewer", "0.10") + "\n<!-- ai-harness:usage v=1 cost=3 -->", true, Run{Key: "footer " + foot("reviewer", "0.10"), Agent: "reviewer", CostUSD: 0.1}, true},
+		"a record without a run id":      {foot("reviewer", "0.10") + "\n<!-- ai-harness:usage {\"v\":1,\"outcome\":\"ok\"} -->", true, Run{Key: "footer " + foot("reviewer", "0.10"), Agent: "reviewer", CostUSD: 0.1}, true},
+		"a record of an unknown version": {foot("reviewer", "0.10") + "\n<!-- ai-harness:usage {\"v\":2,\"run_id\":\"1\",\"outcome\":\"ok\"} -->", true, Run{Key: "footer " + foot("reviewer", "0.10"), Agent: "reviewer", CostUSD: 0.1}, true},
+		"nothing":                        {"**ai-harness**\n\n- moved back", false, Run{}, false},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			got, ok, err := Read(tc.body)
+			if ok != tc.ok || (ok && !reflect.DeepEqual(got, tc.want)) {
+				t.Errorf("Read = %+v, %t; want %+v, %t", got, ok, tc.want, tc.ok)
+			}
+			if malformed := errors.Is(err, ErrMalformed); malformed != tc.malformed {
+				t.Errorf("err = %v, want malformed %t", err, tc.malformed)
+			}
+		})
+	}
+}
+
+func TestCounter(t *testing.T) {
+	rec := func(id string, cost float64) string {
+		return Format(Record{Version: Version, RunID: id, Agent: "implementer", Outcome: OK, Usage: Usage{CostUSD: cost}})
+	}
+	foot := "<sub>implementer · m · 1 turns · 1s · 1 in / 1 out tokens · ~$0.12 · v1.0.0 · [run](https://git/run/1)</sub>"
+	var logs bytes.Buffer
+	c := Counter{Bot: "ai-bot", Log: slog.New(slog.NewTextHandler(&logs, nil))}
+	comments := []struct {
+		id           int64
+		author, body string
+		counts       bool
+	}{
+		{1, "ai-bot", "✅\n" + foot + "\n" + rec("1-c1", 0.123), true},
+		{2, "ai-bot", "CI changes\n" + foot + "\n" + rec("1-c1", 0.123), false}, // the same run, on its pull request
+		{1, "ai-bot", "✅\n" + foot + "\n" + rec("1-c1", 0.123), false},          // read twice
+		{3, "ai-bot", "✅\n" + foot, true},                                       // an older comment
+		{4, "ai-bot", "CI changes\n" + foot, false},                             // repeats its footer
+		{5, "dev", "✅\n" + foot + "\n" + rec("2-c5", 1), false},                 // a person's
+		{6, "ai-bot", "💸 Ticket budget reached", true},
+		{7, "ai-bot", "💸 Ticket budget reached", true}, // another refusal
+		{8, "ai-bot", "board sync moved it", false},
+		{9, "ai-bot", "agent stopped: x\n<sub>implementer · m · ~$0.40 · [run](https://git/run/2)</sub>\n<!-- ai-harness:usage {nope} -->", true},
+	}
+	for _, cm := range comments {
+		if _, ok := c.Add(7, cm.id, cm.author, cm.body); ok != cm.counts {
+			t.Errorf("comment %d (%s): counted %t, want %t", cm.id, cm.author, ok, cm.counts)
+		}
+	}
+	if !strings.Contains(logs.String(), "level=WARN") || !strings.Contains(logs.String(), "issue=7") || !strings.Contains(logs.String(), "comment=9") {
+		t.Errorf("logs = %s, want a warning naming issue 7 and comment 9", logs.String())
+	}
+}

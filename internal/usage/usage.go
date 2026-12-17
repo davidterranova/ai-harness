@@ -1,0 +1,237 @@
+// Package usage writes and reads the usage record of an agent run: a hidden `ai-harness:usage` HTML
+// comment the engine puts next to the human footer of every comment, review and reply that reports a
+// run. It holds the run's unrounded cost, its tokens (cache included) and their split by model. The
+// package also reads comments written before the record existed, from their footer, and counts each
+// run once. It is a leaf: it imports no domain package.
+package usage
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"math"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// Version is the format version of the records this package writes. A record of another version is
+// read as missing.
+const Version = 1
+
+// Outcome says whether a run did its job.
+type Outcome string
+
+const (
+	OK     Outcome = "ok"
+	Failed Outcome = "failed"
+)
+
+// Usage is what a run, or one model in it, used and cost.
+type Usage struct {
+	InputTokens      int     `json:"input_tokens"`
+	OutputTokens     int     `json:"output_tokens"`
+	CacheReadTokens  int     `json:"cache_read_tokens"`
+	CacheWriteTokens int     `json:"cache_write_tokens"`
+	CostUSD          float64 `json:"cost_usd"`
+}
+
+// Add returns the sum of u and v.
+func (u Usage) Add(v Usage) Usage {
+	return Usage{
+		InputTokens: u.InputTokens + v.InputTokens, OutputTokens: u.OutputTokens + v.OutputTokens,
+		CacheReadTokens: u.CacheReadTokens + v.CacheReadTokens, CacheWriteTokens: u.CacheWriteTokens + v.CacheWriteTokens,
+		CostUSD: u.CostUSD + v.CostUSD,
+	}
+}
+
+// costEpsilon is below any cost the CLI reports: a smaller remainder is rounding noise.
+const costEpsilon = 1e-9
+
+// over returns what u has beyond v, field by field, never below 0.
+func (u Usage) over(v Usage) Usage {
+	cost := u.CostUSD - v.CostUSD
+	if cost < costEpsilon {
+		cost = 0
+	}
+	return Usage{
+		InputTokens: max(u.InputTokens-v.InputTokens, 0), OutputTokens: max(u.OutputTokens-v.OutputTokens, 0),
+		CacheReadTokens: max(u.CacheReadTokens-v.CacheReadTokens, 0), CacheWriteTokens: max(u.CacheWriteTokens-v.CacheWriteTokens, 0),
+		CostUSD: cost,
+	}
+}
+
+// Model is one model's share of a run.
+type Model struct {
+	Model string `json:"model"`
+	Usage
+}
+
+// Record is the usage record of one run.
+type Record struct {
+	Version int    `json:"v"`
+	RunID   string `json:"run_id"`
+	Agent   string `json:"agent"`
+	Model   string `json:"model"`
+	Effort  string `json:"effort,omitempty"`
+	Turns   int    `json:"turns"`
+	// DurationS is the time the agent worked, in seconds.
+	DurationS float64 `json:"duration_s"`
+	Usage
+	Outcome Outcome `json:"outcome"`
+	// End is when the run ended, in UTC, to the second.
+	End time.Time `json:"end"`
+	// Ticket is the ticket the run was for, and Workflow and WorkflowVersion its workflow; zero when
+	// not known.
+	Ticket          int64   `json:"ticket,omitempty"`
+	Workflow        string  `json:"workflow,omitempty"`
+	WorkflowVersion int     `json:"workflow_version,omitempty"`
+	Models          []Model `json:"models"`
+}
+
+// marker names the record. Agent text never holds it once Neutralise has run.
+const marker = "ai-harness:usage"
+
+var (
+	recordLine = regexp.MustCompile(`<!-- ` + marker + ` (\{.*?\}) -->`)
+	anyMarker  = regexp.MustCompile(`(?i)ai-harness:usage`)
+)
+
+// Format writes the record as the HTML comment that goes next to a run's footer. The JSON escapes
+// `<` and `>`, so the comment cannot end early.
+func Format(r Record) string {
+	r.End = r.End.UTC().Truncate(time.Second)
+	b, err := json.Marshal(r)
+	if err != nil { // a Record has only plain fields: this cannot fail
+		panic(fmt.Sprintf("usage: marshal a record: %v", err))
+	}
+	return "<!-- " + marker + " " + string(b) + " -->"
+}
+
+// Neutralise breaks every usage marker in text an agent wrote, so that only the engine's record of a
+// comment can be read. It keeps the text readable: "ai-harness:usage" becomes "ai-harness: usage".
+func Neutralise(text string) string {
+	return anyMarker.ReplaceAllStringFunc(text, func(m string) string {
+		return m[:len("ai-harness:")] + " " + m[len("ai-harness:"):]
+	})
+}
+
+// Split is the record's per-model entries: the CLI's figures for each model, with whatever the totals
+// have beyond their sum given to own, the agent's model, so that the entries add up to the totals.
+// With no per-model figures, the whole run goes to own. The entries are sorted by model.
+func Split(own string, total Usage, byModel map[string]Usage) []Model {
+	var sum Usage
+	merged := make(map[string]Usage, len(byModel)+1)
+	for m, u := range byModel {
+		sum = sum.Add(u)
+		merged[m] = u
+	}
+	if rest := total.over(sum); rest != (Usage{}) || len(merged) == 0 {
+		merged[own] = merged[own].Add(rest)
+	}
+	out := make([]Model, 0, len(merged))
+	for m, u := range merged {
+		out = append(out, Model{Model: m, Usage: u})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Model < out[j].Model })
+	return out
+}
+
+// Run is a run that a comment reports.
+type Run struct {
+	// Key tells runs apart: the run id of a record, else the footer line, else the comment.
+	Key     string
+	Agent   string
+	CostUSD float64
+	Failed  bool
+	// Record is the run's record; nil when the comment has none that can be read.
+	Record *Record
+}
+
+// ErrMalformed is returned, wrapped, by Read when a comment's record cannot be read: its run is read
+// from the footer instead.
+var ErrMalformed = errors.New("malformed usage record")
+
+// Read reads the run a comment reports: from its last usage record, else from its last run footer
+// (comments written before the record existed), else from the text of a run that failed before it
+// reported (a refusal, a run that never reported). ok is false for any other comment, such as a
+// placeholder. A non-nil error says the comment's record is malformed or of an unknown version; the
+// run returned is then the footer's.
+func Read(body string) (run Run, ok bool, err error) {
+	if ms := recordLine.FindAllStringSubmatch(body, -1); len(ms) > 0 {
+		rec, perr := parse(ms[len(ms)-1][1])
+		if perr == nil {
+			return Run{Key: "run " + rec.RunID, Agent: rec.Agent, CostUSD: rec.CostUSD, Failed: rec.Outcome == Failed, Record: &rec}, true, nil
+		}
+		err = perr
+	} else if strings.Contains(body, "<!-- "+marker) {
+		err = fmt.Errorf("%w: no JSON object", ErrMalformed)
+	}
+	run, ok = fallback(body)
+	return run, ok, err
+}
+
+func parse(doc string) (Record, error) {
+	var rec Record
+	if err := json.Unmarshal([]byte(doc), &rec); err != nil {
+		return Record{}, fmt.Errorf("%w: %v", ErrMalformed, err)
+	}
+	switch {
+	case rec.Version != Version:
+		return Record{}, fmt.Errorf("%w: unknown version %d", ErrMalformed, rec.Version)
+	case rec.RunID == "":
+		return Record{}, fmt.Errorf("%w: no run id", ErrMalformed)
+	case rec.Outcome != OK && rec.Outcome != Failed:
+		return Record{}, fmt.Errorf("%w: unknown outcome %q", ErrMalformed, rec.Outcome)
+	case math.IsNaN(rec.CostUSD) || rec.CostUSD < 0:
+		return Record{}, fmt.Errorf("%w: cost %v", ErrMalformed, rec.CostUSD)
+	}
+	return rec, nil
+}
+
+// footerLine is a run footer, as the engine writes it before and next to a record: the agent first, the
+// estimated cost, the version (since 0.14) and the run link last. It reads comments without a record.
+var footerLine = regexp.MustCompile(`<sub>([a-z][a-z0-9-]*) · .*· ~\$(\d+(?:\.\d+)?)(?: · v\S+)? · \[run\](?:\([^)\s]*\))?(?:</sub>)?`)
+
+// runTagAgent reads the agent of a run tag (`<!-- ai-harness:run agent=… -->`), which names the agent
+// of a run that failed before it reported.
+var runTagAgent = regexp.MustCompile(`<!-- ai-harness:run agent=([a-z][a-z0-9-]*) `)
+
+// failureTexts start the comments of runs that did not do their job.
+var failureTexts = []string{"agent stopped:", "could not answer:", "This run never reported", "Ticket budget reached",
+	"agent was stopped: the job's time ran out", "The job ran out of time"}
+
+// Failure reports whether a comment's text is that of a run that did not do its job. A record's
+// outcome is failed exactly for these comments.
+func Failure(body string) bool {
+	for _, t := range failureTexts {
+		if strings.Contains(body, t) {
+			return true
+		}
+	}
+	return false
+}
+
+// fallback reads a comment without a readable record: its last footer, and its failure text. A run
+// without a footer has no key: the caller keys it by its comment.
+func fallback(body string) (Run, bool) {
+	var run Run
+	found := false
+	if ms := footerLine.FindAllStringSubmatch(body, -1); len(ms) > 0 {
+		m := ms[len(ms)-1]
+		run.Key, run.Agent = "footer "+m[0], m[1]
+		run.CostUSD, _ = strconv.ParseFloat(m[2], 64)
+		found = true
+	}
+	if Failure(body) {
+		run.Failed, found = true, true
+	}
+	if run.Agent == "" {
+		if m := runTagAgent.FindStringSubmatch(body); m != nil {
+			run.Agent = m[1]
+		}
+	}
+	return run, found
+}

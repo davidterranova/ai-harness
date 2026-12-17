@@ -7,13 +7,14 @@ package digest
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"sort"
 	"strings"
 	"time"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/boardsync"
-	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/dispatch"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/usage"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
 )
 
@@ -48,8 +49,9 @@ type AgentRuns struct {
 // attentionLabels mark tickets that wait for a human.
 var attentionLabels = []string{"ai/failed", "ai/needs-input", "ai/paused"}
 
-// Collect reads one repository's tickets and the bot's comments since the given time.
-func Collect(ctx context.Context, name string, src Source, bot string, since time.Time) Repo {
+// Collect reads one repository's tickets and the bot's comments since the given time. Each run counts
+// once, however many comments report it (usage.Counter); log gets the records that cannot be read.
+func Collect(ctx context.Context, name string, src Source, bot string, since time.Time, log *slog.Logger) Repo {
 	r := Repo{Name: name, ByStatus: map[string]int{}, Runs: map[string]AgentRuns{}}
 	issues, err := src.ListIssues(ctx, forge.ListFilter{Open: true})
 	if err != nil {
@@ -73,11 +75,10 @@ func Collect(ctx context.Context, name string, src Source, bot string, since tim
 		r.Err = err
 		return r
 	}
+	counter := usage.Counter{Bot: bot, Log: log}
 	for _, c := range comments {
-		if c.Author != bot {
-			continue
-		}
-		info, ok := dispatch.ParseRun(c.Body)
+		// forge.Comment does not name its issue yet: 0 in the warnings.
+		info, ok := counter.Add(0, c.ID, c.Author, c.Body)
 		if !ok {
 			continue
 		}

@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/usage"
 )
 
 var _ Runner = (*ClaudeCLI)(nil)
@@ -123,14 +125,18 @@ type cliResult struct {
 	CostUSD    float64 `json:"total_cost_usd"`
 	Subtype    string  `json:"subtype"`
 	Usage      struct {
-		InputTokens  int `json:"input_tokens"`
-		OutputTokens int `json:"output_tokens"`
+		InputTokens      int `json:"input_tokens"`
+		OutputTokens     int `json:"output_tokens"`
+		CacheReadTokens  int `json:"cache_read_input_tokens"`
+		CacheWriteTokens int `json:"cache_creation_input_tokens"`
 	} `json:"usage"`
 	// ModelUsage is the usage per model id across the whole run, subagents' models included.
 	ModelUsage map[string]struct {
-		InputTokens  int     `json:"inputTokens"`
-		OutputTokens int     `json:"outputTokens"`
-		CostUSD      float64 `json:"costUSD"`
+		InputTokens      int     `json:"inputTokens"`
+		OutputTokens     int     `json:"outputTokens"`
+		CacheReadTokens  int     `json:"cacheReadInputTokens"`
+		CacheWriteTokens int     `json:"cacheCreationInputTokens"`
+		CostUSD          float64 `json:"costUSD"`
 	} `json:"modelUsage"`
 }
 
@@ -151,6 +157,7 @@ func ParseResult(out []byte) (Result, error) {
 		Text: r.Result, IsError: r.IsError, Turns: r.NumTurns, CostUSD: r.CostUSD,
 		Duration:    time.Duration(r.DurationMS) * time.Millisecond,
 		InputTokens: r.Usage.InputTokens, OutputTokens: r.Usage.OutputTokens,
+		CacheReadTokens: r.Usage.CacheReadTokens, CacheWriteTokens: r.Usage.CacheWriteTokens,
 	}
 	addModelUsage(&res, r)
 	if res.IsError && res.Text == "" {
@@ -159,19 +166,26 @@ func ParseResult(out []byte) (Result, error) {
 	return res, nil
 }
 
-// addModelUsage names the models that worked in the run and makes the cost and the tokens cover all
-// of them. The result's own totals may count the main agent only, so each figure is the larger of
-// that total and the sum the CLI reports per model.
+// addModelUsage names the models that worked in the run, keeps their usage, and makes the cost and
+// the tokens cover all of them. The result's own totals may count the main agent only, so each figure
+// is the larger of that total and the sum the CLI reports per model.
 func addModelUsage(res *Result, r cliResult) {
-	var in, out int
-	var cost float64
+	var sum usage.Usage
 	for model, u := range r.ModelUsage {
 		res.Models = append(res.Models, model)
-		in, out, cost = in+u.InputTokens, out+u.OutputTokens, cost+u.CostUSD
+		mu := usage.Usage{InputTokens: u.InputTokens, OutputTokens: u.OutputTokens,
+			CacheReadTokens: u.CacheReadTokens, CacheWriteTokens: u.CacheWriteTokens, CostUSD: u.CostUSD}
+		if res.ByModel == nil {
+			res.ByModel = map[string]usage.Usage{}
+		}
+		res.ByModel[model] = mu
+		sum = sum.Add(mu)
 	}
 	slices.Sort(res.Models)
-	res.modelIn, res.modelCost = in, cost
-	res.InputTokens, res.OutputTokens, res.CostUSD = max(res.InputTokens, in), max(res.OutputTokens, out), max(res.CostUSD, cost)
+	res.modelIn, res.modelCost = sum.InputTokens, sum.CostUSD
+	res.InputTokens, res.OutputTokens = max(res.InputTokens, sum.InputTokens), max(res.OutputTokens, sum.OutputTokens)
+	res.CacheReadTokens, res.CacheWriteTokens = max(res.CacheReadTokens, sum.CacheReadTokens), max(res.CacheWriteTokens, sum.CacheWriteTokens)
+	res.CostUSD = max(res.CostUSD, sum.CostUSD)
 }
 
 func (c *ClaudeCLI) Run(ctx context.Context, req Request) (Result, error) {

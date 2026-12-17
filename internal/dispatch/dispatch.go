@@ -20,6 +20,7 @@ import (
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/nextactions"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/usage"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
 )
 
@@ -98,6 +99,8 @@ type Service struct {
 	Bot string
 	// Repo is owner/name, Dir the checkout the agent works in, RunURL the link to this run's log.
 	Repo, Dir, RunURL string
+	// RunID is the id of the CI run (GITHUB_RUN_ID), which the run ids of usage records start with.
+	RunID string
 	// AllowedUsers may command agents in addition to the repository owner. Set it from an Actions
 	// variable, which only repository admins can change.
 	AllowedUsers []string
@@ -334,11 +337,11 @@ func (s *Service) ask(ctx context.Context, number int64, cmd Command) error {
 		}
 		s.setAgentLabel(ctx, number, keep)
 		body := fmt.Sprintf("**ai-harness**: the `%s` agent could not answer: %s\n\n[Run log](%s). Post the command again to retry.\n\n%s",
-			a.Name, oneLine(runErr.Error()), s.RunURL, footer(a, res, s.RunURL))
+			a.Name, oneLine(runErr.Error()), s.RunURL, s.closing(s.askUsage(ctx, is, claim.ID, false), a, res, usage.Failed))
 		return s.T.EditComment(ctx, claim.ID, replyBody(cmd, body))
 	}
 	s.setAgentLabel(ctx, number, keep)
-	return s.T.EditComment(ctx, claim.ID, replyBody(cmd, fmt.Sprintf("%s\n\n%s", strings.TrimSpace(res.Text), footer(a, res, s.RunURL))))
+	return s.T.EditComment(ctx, claim.ID, replyBody(cmd, fmt.Sprintf("%s\n\n%s", strings.TrimSpace(res.Text), s.closing(s.askUsage(ctx, is, claim.ID, false), a, res, usage.OK))))
 }
 
 // claim posts the placeholder reply that the answer later replaces. Two runs may see the same
@@ -383,7 +386,7 @@ func (s *Service) reply(ctx context.Context, number int64, cmd Command, body str
 }
 
 func replyBody(cmd Command, body string) string {
-	quote := "> @" + cmd.Author + ": " + firstLine("/ai "+cmd.Verb+" "+cmd.Args)
+	quote := "> @" + cmd.Author + ": " + usage.Neutralise(firstLine("/ai "+cmd.Verb+" "+cmd.Args))
 	return quote + "\n\n" + body + "\n\n" + cmd.marker()
 }
 
@@ -454,7 +457,8 @@ func modelEffort(a agent.Agent) string {
 }
 
 // placeholderLine is the line of a placeholder that names the run's agent, model and effort. It
-// holds no cost and no run link in the footer's form, so ParseRun and spentOn ignore it.
+// holds no cost, no run link in the footer's form and no usage record, so ParseRun and spentOn
+// ignore it.
 // It also says whether the run delegates, and to which models.
 func (s *Service) placeholderLine(a agent.Agent) string {
 	d := s.delegationFor(a)
@@ -478,8 +482,9 @@ func modelsUsed(a agent.Agent, r agent.Result) string {
 }
 
 // footer closes a run's comment with what the run used and cost: the models that worked, whether it
-// delegated, and the cost and tokens of the whole run, subagents included. ParseRun and spentOn read
-// it; they depend on its start (the agent) and its end (the cost, the version and the run link).
+// delegated, and the cost and tokens of the whole run, subagents included. The usage record follows it
+// (closing). Comments without a record are read from it (usage.Read), which depends on its start (the
+// agent) and its end (the cost, the version and the run link): keep it as it is.
 func footer(a agent.Agent, r agent.Result, runURL string) string {
 	models := modelEffort(a)
 	if used := modelsUsed(a, r); used != a.Model {

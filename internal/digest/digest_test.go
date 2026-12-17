@@ -3,11 +3,15 @@ package digest
 import (
 	"context"
 	"errors"
+	"io"
+	"log/slog"
+	"math"
 	"strings"
 	"testing"
 	"time"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/usage"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
 )
 
@@ -43,8 +47,8 @@ func TestCollectAndRender(t *testing.T) {
 			{Author: "dev", Body: foot("implementer", "9.00")},
 		},
 	}
-	cqrs := Collect(ctx, "homelab/cqrs", src, "ai-bot", time.Time{})
-	broken := Collect(ctx, "homelab/gone", fakeSource{err: errors.New("404 not found")}, "ai-bot", time.Time{})
+	cqrs := Collect(ctx, "homelab/cqrs", src, "ai-bot", time.Time{}, discard)
+	broken := Collect(ctx, "homelab/gone", fakeSource{err: errors.New("404 not found")}, "ai-bot", time.Time{}, discard)
 	if cqrs.Runs["implementer"].Runs != 1 || cqrs.Runs["reviewer"].Failed != 1 || cqrs.ByStatus["in-progress"] != 2 {
 		t.Fatalf("collected %+v", cqrs)
 	}
@@ -64,6 +68,51 @@ func TestCollectAndRender(t *testing.T) {
 	}
 	if Title(to) != "Harness digest: week of 2026-12-02" {
 		t.Errorf("Title = %q", Title(to))
+	}
+}
+
+var discard = slog.New(slog.NewTextHandler(io.Discard, nil))
+
+func TestCollectCountsEachRunOnce(t *testing.T) {
+	rec := func(id string, cost float64) string {
+		return usage.Format(usage.Record{Version: usage.Version, RunID: id, Agent: "implementer", Model: "m", Outcome: usage.OK,
+			Usage: usage.Usage{CostUSD: cost}, Models: []usage.Model{{Model: "m", Usage: usage.Usage{CostUSD: cost}}}})
+	}
+	tests := map[string]struct {
+		comments []forge.Comment
+		runs     int
+		cost     float64
+	}{
+		"a run reported on the ticket and in its CI handoff comment": {
+			[]forge.Comment{
+				{ID: 1, Author: "ai-bot", Body: "✅ opened #8\n\n" + foot("implementer", "0.12") + "\n" + rec("9-c1", 0.123)},
+				{ID: 2, Author: "ai-bot", Body: "CI changes\n" + foot("implementer", "0.12") + "\n" + rec("9-c1", 0.123)},
+			}, 1, 0.123,
+		},
+		"two runs": {
+			[]forge.Comment{
+				{ID: 1, Author: "ai-bot", Body: "✅ opened #8\n\n" + foot("implementer", "0.12") + "\n" + rec("9-c1", 0.123)},
+				{ID: 3, Author: "ai-bot", Body: "✅ updated #8\n\n" + foot("implementer", "0.12") + "\n" + rec("10-c3", 0.123)},
+			}, 2, 0.246,
+		},
+		"older comments that repeat a footer": {
+			[]forge.Comment{
+				{ID: 1, Author: "ai-bot", Body: "✅ opened #8\n\n" + foot("implementer", "0.12")},
+				{ID: 2, Author: "ai-bot", Body: "CI changes\n" + foot("implementer", "0.12")},
+			}, 1, 0.12,
+		},
+		"a person's comment with a record": {
+			[]forge.Comment{{ID: 1, Author: "dev", Body: foot("implementer", "9.00") + "\n" + rec("9-c1", 9)}}, 0, 0,
+		},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			got := Collect(context.Background(), "homelab/cqrs", fakeSource{comments: tc.comments}, "ai-bot", time.Time{}, discard)
+			a := got.Runs["implementer"]
+			if a.Runs != tc.runs || math.Abs(a.CostUSD-tc.cost) > 1e-9 {
+				t.Errorf("runs = %+v, want %d runs costing %v", a, tc.runs, tc.cost)
+			}
+		})
 	}
 }
 
