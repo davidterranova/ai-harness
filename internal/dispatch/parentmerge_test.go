@@ -506,6 +506,61 @@ func TestAnIgnoredPartKeepsItsSubtreeOut(t *testing.T) {
 	}
 }
 
+// failingPartOf fails to read the ticket a given issue is a part of.
+type failingPartOf struct {
+	*forge.Memory
+	child int64
+}
+
+func (f failingPartOf) PartOf(ctx context.Context, n int64) (int64, error) {
+	if n == f.child {
+		return 0, errors.New("platform: 502")
+	}
+	return f.Memory.PartOf(ctx, n)
+}
+
+func TestAnIgnoredTicketAboveKeepsItsTreeOut(t *testing.T) {
+	tests := []struct {
+		name       string
+		ignored    int64 // the ticket marked harness/ignore, 0 for none
+		failPartOf bool
+		wantPushed bool
+		wantErr    bool
+	}{
+		{name: "no ticket above is ignored", wantPushed: true},
+		{name: "the outer ticket is ignored", ignored: 5},
+		{name: "the ticket above cannot be read", failPartOf: true, wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			mem, pd, fake := mergeFixture(t)
+			inner, b20, b21 := splitAgain(t, mem)
+			mem.Pulls = append(mem.Pulls, forge.PullRequest{Number: 910, Head: b20, Base: inner, Merged: true})
+			if tt.ignored != 0 {
+				if err := mem.AddIssueLabels(context.Background(), tt.ignored, []string{labelIgnore}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tt.failPartOf {
+				pd.T = failingPartOf{mem, 7}
+			}
+			err := pd.AfterMerge(context.Background(), 910)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("AfterMerge = %v, want an error %t", err, tt.wantErr)
+			}
+			if tt.wantErr && !strings.Contains(err.Error(), "parent of #7") {
+				t.Errorf("AfterMerge = %v, want it to name the ticket whose parent failed", err)
+			}
+			if want := []string{b21}; tt.wantPushed != slices.Equal(fake.pushed, want) {
+				t.Fatalf("pushed %v, want %v pushed: %t", fake.pushed, want, tt.wantPushed)
+			}
+			if !tt.wantPushed && fake.opened != 0 {
+				t.Errorf("%d working cop(ies) opened, want none", fake.opened)
+			}
+		})
+	}
+}
+
 func TestAMergeIntoAnotherBranchRunsNoPass(t *testing.T) {
 	tests := []forge.PullRequest{
 		{Number: 903, Head: BranchName(6, "part 6"), Base: "main", Merged: true},
@@ -532,13 +587,15 @@ func TestThePassLogsWithItsFields(t *testing.T) {
 	addMergePart(t, mem, 7, 5, "status/in-progress", true)
 	b8 := addMergePart(t, mem, 8, 5, "status/in-progress", true)
 	addMergePart(t, mem, 9, 5, "status/in-progress", true, labelWorking)
+	b10 := addMergePart(t, mem, 10, 5, "status/in-review", true) // merged, still open
+	mem.Pulls = append(mem.Pulls, forge.PullRequest{Number: 902, Head: b10, Base: parentOf5, Merged: true})
 	fake.conflicts[b8] = []string{"a.go"}
 	var logs bytes.Buffer
 	pd.Log = slog.New(slog.NewTextHandler(&logs, nil))
 	if err := pd.AfterMerge(context.Background(), 901); err != nil {
 		t.Fatal(err)
 	}
-	for _, msg := range []string{"parent branch merged into the part's branch", "the parent branch conflicts", "an agent is working on it"} {
+	for _, msg := range []string{"parent branch merged into the part's branch", "the parent branch conflicts", "an agent is working on it", "its pull request is merged"} {
 		var line string
 		for _, l := range strings.Split(logs.String(), "\n") {
 			if strings.Contains(l, msg) {

@@ -112,6 +112,9 @@ func (p PartsDone) MergeParent(ctx context.Context, ticket int64) error {
 	if !is.Open || is.IsPull || is.HasLabel(labelIgnore) || !ok || !w.KeepsParentBranch() {
 		return nil
 	}
+	if ignored, err := p.ignoredAbove(ctx, is.Number); err != nil || ignored {
+		return err
+	}
 	pass := &mergePass{p: p}
 	defer pass.done()
 	if pass.bot, err = p.T.Login(ctx); err != nil {
@@ -122,6 +125,34 @@ func (p PartsDone) MergeParent(ctx context.Context, ticket int64) error {
 		return err
 	}
 	return pass.tree(ctx, is, branch)
+}
+
+// ignoredAbove reports whether a ticket above the given one, up to the top of its tree, is marked
+// harness/ignore: nothing in an ignored ticket's tree is merged into, whichever merge starts the pass.
+func (p PartsDone) ignoredAbove(ctx context.Context, ticket int64) (bool, error) {
+	seen := map[int64]bool{ticket: true}
+	for n := ticket; ; {
+		parent, err := p.T.PartOf(ctx, n)
+		if errors.Is(err, forge.ErrNotFound) {
+			return false, nil
+		}
+		if err != nil {
+			return false, fmt.Errorf("parent of #%d: %w", n, err)
+		}
+		if seen[parent] {
+			return false, nil
+		}
+		seen[parent] = true
+		is, err := p.T.GetIssue(ctx, parent)
+		if err != nil {
+			return false, fmt.Errorf("get issue #%d: %w", parent, err)
+		}
+		if is.HasLabel(labelIgnore) {
+			p.log().Info("parent branch not merged into the parts: a ticket above is ignored", "issue", ticket, "ignored", parent)
+			return true, nil
+		}
+		n = parent
+	}
 }
 
 // ownBranch is the parent branch recorded for a ticket of a workflow that keeps one.
@@ -171,7 +202,8 @@ func (m *mergePass) tree(ctx context.Context, ticket forge.Issue, parent string)
 			continue
 		}
 		if len(pulls[part.Number]) > 0 {
-			log.Info("part not merged into: its pull request is merged", "part", part.Number)
+			log.Info("part not merged into: its pull request is merged", "part", part.Number,
+				"branch", BranchName(part.Number, part.Title))
 			continue
 		}
 		err := m.part(ctx, ticket, part, parent, tip)
