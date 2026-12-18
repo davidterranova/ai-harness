@@ -233,6 +233,13 @@ func TestCatchUpLogsItsCounts(t *testing.T) {
 	movesOn(t, mem, parentOf5)
 	fake.conflicts[branches[1]] = []string{"a.go"}
 	addMergePart(t, mem, 9, 5, "status/in-progress", true, labelWorking)
+	// #7 merged, #8 conflicting, #9 skipped, #31 up to date; #6's pull request is merged: skipped.
+	wantCounts(t, pd, "tickets=2", "checked=3", "merged=1", "conflicting=1", "skipped=2", "failed_tickets=0")
+}
+
+// wantCounts runs the reconcile's catch-up and fails the test unless its log line gives the counts.
+func wantCounts(t *testing.T, pd PartsDone, counts ...string) {
+	t.Helper()
 	var logs bytes.Buffer
 	pd.Log = slog.New(slog.NewTextHandler(&logs, nil))
 	if err := pd.CatchUp(context.Background()); err != nil {
@@ -244,11 +251,63 @@ func TestCatchUpLogsItsCounts(t *testing.T) {
 			line = l
 		}
 	}
-	// #7 merged, #8 conflicting, #9 skipped, #31 up to date; #6's pull request is merged: skipped.
-	for _, want := range []string{"tickets=2", "checked=3", "merged=1", "conflicting=1", "skipped=2", "failed_tickets=0"} {
+	for _, want := range counts {
 		if !strings.Contains(line, want) {
 			t.Errorf("log line %q lacks %s", line, want)
 		}
+	}
+}
+
+// A part split again is reached through its parent's parts and as an open ticket: its own parts are
+// still checked once.
+func TestCatchUpGoesThroughAPartSplitAgainOnce(t *testing.T) {
+	tests := []struct {
+		name string
+		// moved changes the repository; it returns the branches that must be merged into.
+		moved  func(mem *forge.Memory, fake *fakeCopy, inner, b20, b21 string) []string
+		counts []string
+	}{
+		{
+			name:   "every part up to date",
+			moved:  func(*forge.Memory, *fakeCopy, string, string, string) []string { return nil },
+			counts: []string{"tickets=2", "checked=3", "merged=0", "conflicting=0", "skipped=1"},
+		},
+		{
+			name: "the outer parent branch moved",
+			moved: func(mem *forge.Memory, _ *fakeCopy, inner, b20, b21 string) []string {
+				mem.MergeBranch(parentOf5, BranchName(6, "part 6"))
+				return []string{inner, b20, b21}
+			},
+			counts: []string{"tickets=2", "checked=3", "merged=3", "conflicting=0", "skipped=1"},
+		},
+		{
+			// The outer merge into the part split again conflicts: its own parts still get its new tip.
+			name: "both parent branches moved and the outer merge conflicts",
+			moved: func(mem *forge.Memory, fake *fakeCopy, inner, b20, b21 string) []string {
+				mem.MergeBranch(parentOf5, BranchName(6, "part 6"))
+				fake.conflicts[inner] = []string{"a.go"}
+				mem.MergeBranch(inner, b20) // a person's push to the inner parent branch
+				return []string{b20, b21}
+			},
+			counts: []string{"tickets=2", "checked=3", "merged=2", "conflicting=1", "skipped=1"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			mem, pd, fake := mergeFixture(t)
+			inner, b20, b21 := splitAgain(t, mem)
+			mem.MergeBranch(inner, parentOf5)
+			mem.MergeBranch(b20, inner)
+			mem.MergeBranch(b21, inner)
+			want := tt.moved(mem, fake, inner, b20, b21)
+			wantCounts(t, pd, tt.counts...)
+			if !slices.Equal(fake.pushed, want) {
+				t.Fatalf("pushed %v, want %v", fake.pushed, want)
+			}
+			for _, b := range []string{b20, b21} {
+				holdsTip(t, mem, b, inner)
+			}
+		})
 	}
 }
 

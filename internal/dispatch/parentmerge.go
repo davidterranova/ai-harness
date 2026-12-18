@@ -1,10 +1,12 @@
 package dispatch
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
@@ -52,6 +54,10 @@ type mergePass struct {
 	copy  MergeCopy
 	close func()
 	n     passCounts
+	// seen is the tip of its parent branch each ticket's parts were last gone through for: the
+	// reconcile reaches a part split again both through its parent's parts and as an open ticket,
+	// and goes through its parts once for each tip.
+	seen map[int64]string
 }
 
 // passCounts counts the parts of a pass: compared with their parent branch, merged into, left with a
@@ -141,6 +147,9 @@ func (p PartsDone) CatchUp(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("list open issues: %w", err)
 	}
+	// A part is numbered after its ticket: in this order, a part split again is usually reached through
+	// its parent first, and its own parts are gone through once.
+	slices.SortFunc(open, func(a, b forge.Issue) int { return cmp.Compare(a.Number, b.Number) })
 	pass := &mergePass{p: p}
 	defer pass.done()
 	if pass.bot, err = p.T.Login(ctx); err != nil {
@@ -243,6 +252,13 @@ func (m *mergePass) tree(ctx context.Context, ticket forge.Issue, parent string)
 		log.Error("parts not merged into", "branch", parent, "error", err)
 		return fmt.Errorf("read the branch %s: %w", parent, err)
 	}
+	if last, ok := m.seen[ticket.Number]; ok && last == tip {
+		return nil // its parts were gone through for this tip earlier in the pass
+	}
+	if m.seen == nil {
+		m.seen = map[int64]string{}
+	}
+	m.seen[ticket.Number] = tip
 	parts, err := m.p.T.ListParts(ctx, ticket.Number)
 	if err != nil {
 		log.Error("parts not merged into", "branch", parent, "error", err)
