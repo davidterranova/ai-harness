@@ -232,13 +232,22 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 		dispatch.SplitBadges{T: client, Catalog: cat, Bot: bot, Log: log}.Reconcile(ctx, time.Now().Add(-*closedSince))
 		// Closes the parts whose pull request merged into a branch other than the default one while no
 		// run was looking.
-		mergedErr := partsDone.CloseMerged(ctx)
+		var partErrs []error
+		if err := partsDone.CloseMerged(ctx); err != nil {
+			partErrs = append(partErrs, fmt.Errorf("merged parts: %w", err))
+		}
+		// Merges the parent branch into the parts left behind it, whatever moved it. A working copy is
+		// cloned only when a part is behind.
+		partsDone.Copy = mergeCopy(cloneURL(cfg), client, log)
+		if err := partsDone.CatchUp(ctx); err != nil {
+			partErrs = append(partErrs, fmt.Errorf("parts behind their parent branch: %w", err))
+		}
 		// Closes the split tickets whose last part closed while no run was looking.
 		if err := partsDone.CheckOpen(ctx); err != nil {
-			return fmt.Errorf("split tickets: %w", errors.Join(mergedErr, err))
+			partErrs = append(partErrs, fmt.Errorf("split tickets: %w", err))
 		}
-		if mergedErr != nil {
-			return fmt.Errorf("merged parts: %w", mergedErr)
+		if err := errors.Join(partErrs...); err != nil {
+			return err
 		}
 		if failed > 0 {
 			return fmt.Errorf("%d issue(s) failed to sync", failed)

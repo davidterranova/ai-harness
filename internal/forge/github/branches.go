@@ -30,6 +30,26 @@ func (c *Client) BranchHead(ctx context.Context, branch string) (string, error) 
 	return ref.Object.SHA, nil
 }
 
+// BranchContains compares the branches with branch as the base: ahead_by counts the commits of other
+// that branch lacks, so none means branch holds other's tip. One commit per page is enough: only the
+// count is read.
+func (c *Client) BranchContains(ctx context.Context, branch, other string) (bool, error) {
+	if branch == other {
+		if _, err := c.BranchHead(ctx, branch); err != nil {
+			return false, err
+		}
+		return true, nil
+	}
+	var cmp struct {
+		AheadBy int `json:"ahead_by"`
+	}
+	path := c.repoPath("/compare/%s...%s?per_page=1", contentPath(branch), contentPath(other))
+	if err := c.do(ctx, http.MethodGet, path, nil, &cmp); err != nil {
+		return false, fmt.Errorf("compare %s with %s: %w", branch, other, err)
+	}
+	return cmp.AheadBy == 0, nil
+}
+
 // writeEntries returns a tree entry for each file that differs from what the branch holds.
 func (c *Client) writeEntries(ctx context.Context, branch string, files map[string]string) ([]treeEntry, error) {
 	paths := make([]string, 0, len(files))
