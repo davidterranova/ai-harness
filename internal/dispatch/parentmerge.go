@@ -11,6 +11,7 @@ import (
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/gitops"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/nextactions"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
 )
 
@@ -27,7 +28,7 @@ import (
 const parentMergeMarker = "<!-- ai-harness:parent-merge #%d %s@%s -->"
 
 // implementerAgent is the agent that works on a ticket's branch.
-const implementerAgent = "implementer"
+const implementerAgent = nextactions.Implementer
 
 // MergeCopy is the working copy the parent branch is merged in; gitops.Repo implements it.
 type MergeCopy interface {
@@ -506,8 +507,12 @@ func resolveCommand(w workflow.Workflow, st workflow.State, part forge.Issue) st
 			return "comment `/ai resume`:" + merges
 		}
 		return "comment `/ai retry`:" + merges
-	case reviewsWork(w, st):
-		cmd = "`/ai fix <what to change>`: the part goes back to its implementer, and"
+	case nextactions.ReviewsWork(w, st):
+		const resolves = "`/ai resolve-conflicts`: the implementer merges the parent branch into the part's branch and resolves the conflicts, and the part stays in review."
+		if part.HasLabel(labelPaused) {
+			return "comment `/ai resume`, then " + resolves
+		}
+		return "comment " + resolves
 	case startsWork(w, st):
 		cmd = "`/ai start`: the part moves to its implementer, and"
 	default:
@@ -522,13 +527,6 @@ func resolveCommand(w workflow.Workflow, st workflow.State, part forge.Issue) st
 // implements reports whether the implementer works in the state, on the part's branch.
 func implements(st workflow.State) bool {
 	return st.OnEnter != nil && st.OnEnter.Agent == implementerAgent
-}
-
-// reviewsWork reports whether the state's agent reviews the work and `/ai fix` sends it back to the
-// implementer.
-func reviewsWork(w workflow.Workflow, st workflow.State) bool {
-	back, ok := w.ReworkTarget(st)
-	return st.OnEnter != nil && ok && implements(back)
 }
 
 // startsWork reports whether `/ai start` moves a ticket from the state to the implementer.

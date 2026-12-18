@@ -616,6 +616,18 @@ func TestAgentRunsNeverApplyCIChanges(t *testing.T) {
 	if len(work.pushed) != 1 {
 		t.Errorf("pushed %v", work.pushed)
 	}
+
+	// `/ai resolve-conflicts` runs the implementer the same way: its CI changes are handed over too.
+	rwork := &fakeWork{merges: conflictIn(".gitea/workflows/ci.yaml", "Makefile"),
+		changed: [][]string{{".gitea/workflows/ci.yaml", ".github/workflows/release.yaml", "Makefile"}, {"Makefile"}}}
+	e := newResolveEnv(t, "status/in-review", rwork, agent.Result{Text: "Makefile: kept both targets"})
+	e.command(t, 5, "")
+	if len(rwork.restored) != 2 || len(rwork.applies) != 0 || len(rwork.pushed) != 1 {
+		t.Fatalf("resolve-conflicts: restored %v, applies %d, pushed %v", rwork.restored, len(rwork.applies), rwork.pushed)
+	}
+	if !someComment(e.mem, e.pr.Number, "diff --git a/.github/workflows/release.yaml") {
+		t.Errorf("resolve-conflicts: no handoff on the pull request: %q", e.mem.Comments[e.pr.Number])
+	}
 }
 
 func TestPatchBlocksReadBackWhatCISectionWrote(t *testing.T) {

@@ -38,7 +38,25 @@ type fakeWork struct {
 	remote   []gitops.MergeResult // returned by successive MergeRemote calls; the last one repeats
 	remotes  int                  // the calls of MergeRemote
 	stuck    []string             // returned by every WithMarkers call: conflicts the agent never resolves
+	// merges are returned by successive MergeBaseAs calls, before merge; messages are their messages.
+	merges     []gitops.MergeResult
+	messages   []string
+	edited     []string // returned by Edited
+	prepareErr error    // returned by PrepareBranch
 }
+
+func (f *fakeWork) MergeBaseAs(_ context.Context, branch, base, message string) (gitops.MergeResult, error) {
+	f.merged = append(f.merged, base)
+	f.messages = append(f.messages, message)
+	if len(f.merges) > 0 {
+		m := f.merges[0]
+		f.merges = f.merges[1:]
+		return m, nil
+	}
+	return f.merge, nil
+}
+
+func (f *fakeWork) Edited(context.Context) ([]string, error) { return f.edited, nil }
 
 // applyCall is one call of fakeWork.ApplyCI.
 type applyCall struct {
@@ -48,6 +66,9 @@ type applyCall struct {
 
 func (f *fakeWork) PrepareBranch(_ context.Context, branch, base string) (bool, error) {
 	f.branch, f.base = branch, base
+	if f.prepareErr != nil {
+		return false, f.prepareErr
+	}
 	return f.resumed, nil
 }
 

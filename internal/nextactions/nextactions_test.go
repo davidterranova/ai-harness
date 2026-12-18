@@ -134,6 +134,16 @@ func TestBuild(t *testing.T) {
 		{name: "a state with no agent and no move", raw: bugV1, state: "triage", open: true,
 			want:    []string{"`/ai reproduce`: move it to **Reproduce**"},
 			notWant: []string{"Agent:"}},
+		{name: "review offers resolve-conflicts", raw: featureV6, state: "in-review", open: true,
+			want: []string{"- `/ai resolve-conflicts [guidance]`: when the pull request conflicts with its base"}},
+		{name: "bug@1 review offers resolve-conflicts with needs-input", raw: bugV1, state: "in-review", open: true, labels: []string{LabelNeedsInput},
+			want: []string{"- `/ai resolve-conflicts"}},
+		{name: "review while an agent works offers no resolve-conflicts", raw: featureV6, state: "in-review", open: true, labels: []string{LabelWorking},
+			notWant: []string{"/ai resolve-conflicts"}},
+		{name: "a paused review offers no resolve-conflicts", raw: featureV6, state: "in-review", open: true, labels: []string{LabelPaused},
+			notWant: []string{"/ai resolve-conflicts"}},
+		{name: "in progress offers no resolve-conflicts", raw: featureV6, state: "in-progress", open: true,
+			notWant: []string{"/ai resolve-conflicts"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

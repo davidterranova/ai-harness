@@ -29,6 +29,19 @@ const (
 	LabelPaused     = "ai/paused"
 )
 
+// Implementer is the agent that works on a ticket's branch.
+const Implementer = "implementer"
+
+// ReviewsWork reports whether the state's agent reviews the work and rework goes back to the
+// implementer: where `/ai resolve-conflicts` works, and `/ai fix` sends the ticket back.
+func ReviewsWork(w workflow.Workflow, st workflow.State) bool {
+	back, ok := w.ReworkTarget(st)
+	return st.OnEnter != nil && ok && back.OnEnter != nil && back.OnEnter.Agent == Implementer
+}
+
+// resolveLine offers `/ai resolve-conflicts`; it is listed where ReviewsWork holds.
+const resolveLine = "- `/ai resolve-conflicts [guidance]`: when the pull request conflicts with its base, merge the base into its branch and have the implementer resolve the conflicts. The ticket stays here, and no review round is counted.\n"
+
 // ErrMarkers is returned when a text holds a start marker without its end marker, or more than one
 // block: the engine cannot tell which part of the text is its own.
 var ErrMarkers = errors.New("the next-actions markers are unbalanced or repeated")
@@ -190,6 +203,9 @@ func commands(t Ticket) []string {
 		out = append(out, fmt.Sprintf("- `/ai fix <what to change>`: the `%s` agent runs again with your feedback.\n", hook.Agent))
 	case !t.plans() && hook != nil && canBack: // a state with no agent has no work to send back
 		out = append(out, fmt.Sprintf("- `/ai fix <what to change>`: send the ticket back to **%s** with your instructions.\n", back.Column))
+	}
+	if ReviewsWork(t.Workflow, t.State) && !working && !paused {
+		out = append(out, resolveLine)
 	}
 	if hook != nil && !paused && !working {
 		out = append(out, fmt.Sprintf("- `/ai retry`: run the `%s` agent again.\n", hook.Agent))

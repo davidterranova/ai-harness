@@ -42,7 +42,7 @@ var (
 
 // overridable are the commands that can start an agent run, so the ones that take the flags.
 var overridable = map[string]bool{
-	"ask": true, "fix": true, "retry": true, "approve": true,
+	"ask": true, "fix": true, "retry": true, "approve": true, "resolve-conflicts": true,
 	workflow.VerbStart: true, workflow.VerbDesign: true, workflow.VerbRefine: true, workflow.VerbReproduce: true, workflow.VerbBack: true,
 }
 

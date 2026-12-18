@@ -263,13 +263,15 @@ func (s *Service) handle(ctx context.Context, number int64, cmd Command) error {
 		return s.migrate(ctx, number, cmd)
 	case "apply-ci":
 		return s.applyCI(ctx, number, cmd)
+	case "resolve-conflicts":
+		return s.resolveConflicts(ctx, number, cmd)
 	default:
 		return s.reply(ctx, number, cmd, fmt.Sprintf("`/ai %s` is not a command. Available: %s.", cmd.Verb, commandList))
 	}
 }
 
 // commandList is the help line of unknown commands.
-const commandList = "`/ai ask <question>`, `/ai fix <what to change>`, `/ai approve`, `/ai start`, `/ai design`, `/ai refine`, `/ai reproduce`, `/ai back`, `/ai retry`, `/ai stop`, `/ai resume`, `/ai migrate <workflow>@<version>`, `/ai apply-ci <digest>`"
+const commandList = "`/ai ask <question>`, `/ai fix <what to change>`, `/ai approve`, `/ai start`, `/ai design`, `/ai refine`, `/ai reproduce`, `/ai back`, `/ai retry`, `/ai stop`, `/ai resume`, `/ai migrate <workflow>@<version>`, `/ai apply-ci <digest>`, `/ai resolve-conflicts [guidance]`"
 
 // stop pauses the agents of a ticket: no agent starts while it has ai/paused, and a run already
 // going stops before it pushes or posts (stateRun.checkStopped). On a pull request it pauses the
@@ -349,7 +351,13 @@ func (s *Service) ask(ctx context.Context, number int64, cmd Command) error {
 // the oldest one for that command. Otherwise it deletes its claim and leaves the command to the
 // other run.
 func (s *Service) claim(ctx context.Context, number int64, cmd Command, a agent.Agent) (forge.Comment, bool, error) {
-	mine, err := s.T.Comment(ctx, number, replyBody(cmd, fmt.Sprintf("⏳ The `%s` agent is on it. This comment will be replaced by the answer. [Run log](%s)\n\n%s", a.Name, s.RunURL, s.placeholderLine(a))))
+	return s.claimReply(ctx, number, cmd, replyBody(cmd, fmt.Sprintf("⏳ The `%s` agent is on it. This comment will be replaced by the answer. [Run log](%s)\n\n%s", a.Name, s.RunURL, s.placeholderLine(a))))
+}
+
+// claimReply posts body, which must carry the command's marker, as the command's placeholder reply,
+// and keeps it only if it is the oldest reply to the command (see claim).
+func (s *Service) claimReply(ctx context.Context, number int64, cmd Command, body string) (forge.Comment, bool, error) {
+	mine, err := s.T.Comment(ctx, number, body)
 	if err != nil {
 		return forge.Comment{}, false, fmt.Errorf("claim command %d: %w", cmd.CommentID, err)
 	}

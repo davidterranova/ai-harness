@@ -237,17 +237,9 @@ func (s *Service) applyCI(ctx context.Context, number int64, cmd Command) error 
 	}
 	// Two runs may handle the same command: the older claim is the one that goes on, so at most one
 	// commit is made (NFR-6).
-	mine, err := s.T.Comment(ctx, number, replyBody(cmd, "⏳ Applying the CI changes… This comment will be replaced by the result. [Run log]("+s.RunURL+")"))
-	if err != nil {
-		return fmt.Errorf("claim command %d: %w", cmd.CommentID, err)
-	}
-	older, err := s.olderReply(ctx, number, cmd, mine.ID)
-	if err != nil {
+	mine, won, err := s.claimReply(ctx, number, cmd, replyBody(cmd, "⏳ Applying the CI changes… This comment will be replaced by the result. [Run log]("+s.RunURL+")"))
+	if err != nil || !won {
 		return err
-	}
-	if older {
-		s.Log.Info("another run claimed the command first", "issue", number, "command", cmd.CommentID)
-		return s.T.DeleteComment(ctx, mine.ID)
 	}
 	body, err := s.applyHandoff(ctx, number, cmd, digest)
 	if err != nil {
@@ -435,9 +427,8 @@ func (s *Service) pushPatch(ctx context.Context, work Workspace, h ciHandoff, ta
 		return "", "", err
 	}
 	if err := work.Push(ctx, target.branch); err != nil {
-		msg := strings.ToLower(err.Error())
 		switch {
-		case strings.Contains(msg, "workflows` permission") || strings.Contains(msg, "workflows permission"):
+		case workflowsDenied(err):
 			return "The App the harness acts as needs the **Workflows** permission (read and write) to push a change to a workflow file. See `docs/onboarding.md`.", "", nil
 		case gitops.Rejected(err):
 			return fmt.Sprintf("The branch `%s` moved while the patch was applied, so the push was rejected. Post the command again.", target.branch), "", nil
@@ -445,6 +436,13 @@ func (s *Service) pushPatch(ctx context.Context, work Workspace, h ciHandoff, ta
 		return "", "", fmt.Errorf("push %s: %w", target.branch, err)
 	}
 	return "", commit, nil
+}
+
+// workflowsDenied reports whether GitHub refused a push because the App lacks the Workflows
+// permission, which a push that changes a file under .github/workflows/ needs.
+func workflowsDenied(err error) bool {
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "workflows` permission") || strings.Contains(msg, "workflows permission")
 }
 
 // finishApply opens the pull request of a new branch, edits the handoff and gives the reply. It is
