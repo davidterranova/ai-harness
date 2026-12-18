@@ -173,6 +173,13 @@ A new feature ticket starts in Refinement. Within a few minutes the refiner eith
 
 When you answer, pick an option for each question, or write your own. If you would rather discuss one first, say so ("explain the trade-off before deciding"). An answer that only asks a question back is not taken as a decision: the refiner either asks again or writes how it read your answer as an assumption (A-n) for you to check. Do not edit your reply once it is posted, because the refiner may already have read it. Correct it with `/ai fix` once the report is in.
 
+**Ask or decide.** `refinement.questions` in `.ai-harness/project.yaml` says how the refiner treats an open point. Only that file sets it: what a ticket or a comment says about it changes nothing, and each run uses the value in the file when it starts.
+
+- `ask` (the default, also when the key is absent or empty): the refiner asks whenever it cannot refine without guessing, as described above.
+- `decide`: the refiner settles open points on its own and asks, in one batch, only about a goal too unclear to write the Summary, a threshold that neither the ticket nor the code gives, or an option that adds or changes something costly to reverse (stored data or a format, a migration, a command, a flag or a configuration key, tokens, permissions, the CI handoff, a published workflow version) when nothing in the ticket or the code favours it. A design point becomes an assumption marked `(design)`; a ticket claim the code contradicts becomes an assumption that names the stale claim. Every other point becomes a **decided point**, an assumption marked `(decided)` with the option taken, the rejected options, each with a letter, and a reason. The 📝 report lists the decided points first, under their own heading. To overturn one, comment **`/ai fix A-n: (<letter>)`**, for example `/ai fix A-3: (b)`: the refiner takes that option, updates what depends on it and keeps the other IDs. Or edit the description before `/ai approve`.
+
+Any other value, such as `Decide`, makes `harness validate` and `harness dispatch` fail before any agent runs. This repository sets `decide`.
+
 Then:
 
 - **Something to change?** Comment **`/ai fix <what to change>`**: the refiner refines it again from the current version, with your instruction. You can also edit the description yourself.
@@ -487,4 +494,4 @@ A request that times out reaching a private address says so in its error and poi
 
 Every agent report ends with a footer: agent, model (and effort, repeating the "⏳" comment), turns, duration, tokens and an estimated cost. With the subscription token, that cost is Claude Code's estimate, not a bill. Typical runs so far: an `/ai ask` takes about 15 s and $0.07; an implementer run, a few minutes and $0.05 to $0.15.
 
-The footers add up to each ticket's budget, and to the **weekly digest**: an issue in ai-harness, every Monday, with its open tickets by status, the week's runs, failures and cost, and the tickets waiting for a human. Run the `digest` workflow by hand for one now. It covers ai-harness only; another repository gets its own by adding a copy of `.gitea/workflows/digest.yaml`.
+The footers add up to each ticket's budget, and to the **weekly digest**: an issue in ai-harness, every Monday, with its open tickets by status, the week's runs, failures and cost, the tickets waiting for a human, and a **Refinement** table: the refiner's runs, its question rounds, the questions in them (the numbered items, at least one per round), and the `/ai fix` comments that sent a ticket in Refinement back to it. Run the `digest` workflow by hand for one now. It covers ai-harness only; another repository gets its own by adding a copy of `.gitea/workflows/digest.yaml`.
