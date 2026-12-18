@@ -1,0 +1,206 @@
+// Package stats adds up the agent runs of a repository: each ticket's spend against its budget, and
+// the runs of a period by agent, model, workflow and week. `harness stats` prints its report, and the
+// weekly digest renders from it. Collect reads the runs from the forge; Aggregate is a pure function
+// of what Collect read.
+package stats
+
+import (
+	"fmt"
+	"sort"
+	"time"
+
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/usage"
+)
+
+// NotRecorded names an agent, a model or a workflow that a run's comment does not tell.
+const NotRecorded = "(not recorded)"
+
+// Run is one agent run.
+type Run struct {
+	Agent string
+	// Workflow is the run's workflow and version (feature@6), or NotRecorded.
+	Workflow string
+	// At places the run in a period and a week: the end time of its record, else the creation time of
+	// the comment that reports it.
+	At     time.Time
+	Failed bool
+	// Usage is the run's totals, and Models their split by model. A run read from its footer has only
+	// a cost, under the model NotRecorded.
+	Usage  usage.Usage
+	Models []usage.Model
+}
+
+// Ticket is a ticket, or a pull request linked to none, with every run done for it.
+type Ticket struct {
+	Number int64
+	Title  string
+	Open   bool
+	// Pull is set for a pull request linked to no ticket: it has no budget.
+	Pull bool
+	// Budget is the ticket's budget as the budget check resolves it; 0 means no limit.
+	Budget float64
+	Runs   []Run
+}
+
+// Report is what the runs add up to.
+type Report struct {
+	// From and To bound the period, both included.
+	From, To time.Time
+	// Tickets has a row for each ticket with a run in the period, by number. Its spend, runs and
+	// failed runs are over the ticket's whole life, as the budget check counts them.
+	Tickets []TicketRow
+	// OverBudget holds the open tickets of Tickets whose spend is at or over their budget.
+	OverBudget []TicketRow
+	// The totals of the runs of the period, by key.
+	ByAgent, ByModel, ByWorkflow, ByWeek []Total
+}
+
+// Ran tells whether any agent ran in the period.
+func (r Report) Ran() bool { return len(r.ByAgent) > 0 }
+
+// TicketRow is a ticket's spend against its budget.
+type TicketRow struct {
+	Number int64
+	Title  string
+	Open   bool
+	Pull   bool
+	// SpendUSD is the unrounded cost of every run done for the ticket, failed runs included.
+	SpendUSD  float64
+	BudgetUSD float64
+	Runs      int
+	Failed    int
+}
+
+// Share is the part of its budget the ticket has spent, and false when it has no limit (a budget of
+// 0) or is a pull request.
+func (t TicketRow) Share() (float64, bool) {
+	if t.Pull || t.BudgetUSD <= 0 {
+		return 0, false
+	}
+	return t.SpendUSD / t.BudgetUSD, true
+}
+
+// OverBudget tells whether the ticket has a limit and has spent at least its budget.
+func (t TicketRow) OverBudget() bool {
+	share, ok := t.Share()
+	return ok && share >= 1
+}
+
+// State is "open" or "closed".
+func (t TicketRow) State() string {
+	if t.Open {
+		return "open"
+	}
+	return "closed"
+}
+
+// Ref names the ticket, or the pull request: #12, or PR #14.
+func (t TicketRow) Ref() string {
+	if t.Pull {
+		return fmt.Sprintf("PR #%d", t.Number)
+	}
+	return fmt.Sprintf("#%d", t.Number)
+}
+
+// BudgetText is the budget in Markdown: "$5.00", "no limit", or "none" for a pull request.
+func (t TicketRow) BudgetText() string {
+	switch {
+	case t.Pull:
+		return "none"
+	case t.BudgetUSD <= 0:
+		return "no limit"
+	}
+	return fmt.Sprintf("$%.2f", t.BudgetUSD)
+}
+
+// ShareText is the share used in Markdown: "25%", "no limit", or "—" for a pull request.
+func (t TicketRow) ShareText() string {
+	if t.Pull {
+		return "—"
+	}
+	share, ok := t.Share()
+	if !ok {
+		return "no limit"
+	}
+	return fmt.Sprintf("%.0f%%", 100*share)
+}
+
+// Total adds up runs.
+type Total struct {
+	Key          string
+	Runs, Failed int
+	usage.Usage
+}
+
+// Week is the ISO 8601 week of a time, in UTC: 2026-W51.
+func Week(t time.Time) string {
+	year, week := t.UTC().ISOWeek()
+	return fmt.Sprintf("%04d-W%02d", year, week)
+}
+
+// Aggregate adds up the runs of the tickets: a row for each ticket with a run from from to to, and
+// the totals of the runs in that period. A run with several models counts once under each of them.
+func Aggregate(tickets []Ticket, from, to time.Time) Report {
+	r := Report{From: from, To: to}
+	agents, models, workflows, weeks := totals{}, totals{}, totals{}, totals{}
+	for _, t := range tickets {
+		row := TicketRow{Number: t.Number, Title: t.Title, Open: t.Open, Pull: t.Pull, BudgetUSD: t.Budget}
+		if t.Pull {
+			row.BudgetUSD = 0
+		}
+		inPeriod := false
+		for _, run := range t.Runs {
+			row.Runs++
+			row.SpendUSD += run.Usage.CostUSD
+			if run.Failed {
+				row.Failed++
+			}
+			if run.At.Before(from) || run.At.After(to) {
+				continue
+			}
+			inPeriod = true
+			agents.add(run.Agent, run.Failed, run.Usage)
+			workflows.add(run.Workflow, run.Failed, run.Usage)
+			weeks.add(Week(run.At), run.Failed, run.Usage)
+			for _, m := range run.Models {
+				models.add(m.Model, run.Failed, m.Usage)
+			}
+		}
+		if !inPeriod {
+			continue
+		}
+		r.Tickets = append(r.Tickets, row)
+		if row.Open && row.OverBudget() {
+			r.OverBudget = append(r.OverBudget, row)
+		}
+	}
+	sort.Slice(r.Tickets, func(i, j int) bool { return r.Tickets[i].Number < r.Tickets[j].Number })
+	sort.Slice(r.OverBudget, func(i, j int) bool { return r.OverBudget[i].Number < r.OverBudget[j].Number })
+	r.ByAgent, r.ByModel, r.ByWorkflow, r.ByWeek = agents.sorted(), models.sorted(), workflows.sorted(), weeks.sorted()
+	return r
+}
+
+type totals map[string]Total
+
+func (ts totals) add(key string, failed bool, u usage.Usage) {
+	if key == "" {
+		key = NotRecorded
+	}
+	t := ts[key]
+	t.Key = key
+	t.Runs++
+	if failed {
+		t.Failed++
+	}
+	t.Usage = t.Add(u)
+	ts[key] = t
+}
+
+func (ts totals) sorted() []Total {
+	out := make([]Total, 0, len(ts))
+	for _, t := range ts {
+		out = append(out, t)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Key < out[j].Key })
+	return out
+}

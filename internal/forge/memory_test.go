@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 	"testing"
+	"time"
 )
 
 // testScopes are the harness's exclusive scopes (workflow.ExclusiveScopes, which forge cannot import).
@@ -153,6 +154,32 @@ func TestMemoryEditIssueBodyAndClose(t *testing.T) {
 				t.Fatalf("issue = %+v, want body %q, open %v", got, tt.wantBody, tt.wantOpen)
 			}
 		})
+	}
+}
+
+func TestMemoryCommentsAppendedDirectlyHaveNoTime(t *testing.T) {
+	ctx := context.Background()
+	m := NewMemory(testScopes)
+	m.AddIssue(12, true)
+	since := time.Now()
+	m.Comments[12] = append(m.Comments[12], "appended")
+	m.Authors[12] = append(m.Authors[12], "dev")
+	m.AddComment(12, "dev", "added")
+
+	recent, err := m.CommentsSince(ctx, since)
+	if err != nil {
+		t.Fatal(err)
+	}
+	list, err := m.ListComments(ctx, 12)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if len(recent) != 1 || recent[0].Body != "added" || recent[0].Number != 12 || recent[0].CreatedAt.IsZero() {
+		t.Errorf("comments since: got %+v, want only the added one, on #12 with a time", recent)
+	}
+	if len(list) != 2 || !list[0].CreatedAt.IsZero() || list[0].Number != 12 || list[1].CreatedAt.IsZero() {
+		t.Errorf("comments: got %+v, want the appended one without a time and the added one with one", list)
 	}
 }
 

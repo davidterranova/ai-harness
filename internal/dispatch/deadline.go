@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/usage"
 )
 
 // JobReserve is the time kept free at the end of the agents job, after the job deadline, for what the
@@ -56,7 +57,9 @@ func (s *Service) logJobStop(msg string, number int64, agentName string) {
 }
 
 // runAgent runs one agent call, no longer than the job deadline; an agent's own timeout that ends
-// earlier still applies. It does not start the call once the deadline has passed.
+// earlier still applies. It does not start the call once the deadline has passed. The usage markers in
+// what the agent wrote, its text and the error that may quote it, are neutralised here, before the
+// engine posts any of it: only the engine's own usage record counts (FR-7).
 func (s *Service) runAgent(ctx context.Context, req agent.Request) (agent.Result, error) {
 	req.Delegation = s.delegationFor(req.Agent)
 	if s.jobOver() {
@@ -67,8 +70,24 @@ func (s *Service) runAgent(ctx context.Context, req agent.Request) (agent.Result
 	defer cancel()
 	res, err := s.Runner.Run(ctx, req)
 	res.Delegation = req.Delegation
+	res.Text = usage.Neutralise(res.Text)
+	if err != nil {
+		if msg := usage.Neutralise(err.Error()); msg != err.Error() {
+			err = &neutralisedError{msg: msg, err: err}
+		}
+	}
 	return res, s.stopped(err)
 }
+
+// neutralisedError is an agent's error whose message quoted a usage marker: it shows the message with
+// the marker broken, and unwraps to the error.
+type neutralisedError struct {
+	msg string
+	err error
+}
+
+func (e *neutralisedError) Error() string { return e.msg }
+func (e *neutralisedError) Unwrap() error { return e.err }
 
 // delegationFor is the subagent plan of a run of agent a, whose model is final: the workflow state's,
 // the repository's and the command's overrides are applied.

@@ -10,6 +10,7 @@
 //	harness onboard-request --issue <n> [--comment <id> | --opener <login>]  answer an onboarding request issue (the onboard workflow; operator's ONBOARD_* credentials)
 //	harness upgrade [flags] <owner/repo>  bring an onboarded repository to a newer release with one pull request (operator's token)
 //	harness digest [--days 7] [--dry-run] post the weekly digest of this repository
+//	harness stats [--since YYYY-MM-DD] [--by ticket|agent|model|workflow|week] [--format md|json|csv]  print spend against budget and run totals
 //	harness workflows [--base <git-rev>]  this repository's open tickets per workflow version; fails if a removed one is in use
 //	harness claude-version                print the Claude Code CLI version the catalog pins (claude.yaml)
 //	harness version [--json]              print the engine version; --json prints {"version":"v0.8.1"}
@@ -59,7 +60,7 @@ type options struct {
 
 func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv func(string) string) error {
 	if len(args) == 0 {
-		return errors.New("usage: harness <validate|sync-labels|sync-board|sync-issue|sync-pull|reconcile|dispatch|onboard|onboard-request|upgrade|digest|workflows|claude-version|version> [flags]")
+		return errors.New("usage: harness <validate|sync-labels|sync-board|sync-issue|sync-pull|reconcile|dispatch|onboard|onboard-request|upgrade|digest|stats|workflows|claude-version|version> [flags]")
 	}
 	cmd, rest := args[0], args[1:]
 	switch cmd {
@@ -75,6 +76,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 		return runUpgrade(ctx, rest, stdout, stderr, getenv)
 	case "digest":
 		return runDigest(ctx, rest, stdout, stderr, getenv)
+	case "stats":
+		return runStats(ctx, rest, stdout, stderr, getenv)
 	case "workflows":
 		return runWorkflows(ctx, rest, stdout, stderr, getenv)
 	case "clone":
@@ -306,9 +309,10 @@ func runDispatch(ctx context.Context, opt options, issue int64, jobTimeout time.
 		T: client, Agents: agents, Bot: bot, Log: log,
 		Runner: runner,
 		Repo:   client.Repo(), Dir: dir,
-		AllowedUsers: strings.FieldsFunc(getenv("HARNESS_ALLOWED_USERS"), func(r rune) bool { return r == ',' || r == ' ' }),
+		AllowedUsers: allowedUsers(getenv),
 		Paused:       isTrue(getenv("HARNESS_PAUSED")),
 		RunURL:       client.RunURL(getenv("GITHUB_RUN_ID")),
+		RunID:        getenv("GITHUB_RUN_ID"),
 		Deadline:     deadline, JobTimeout: jobTimeout,
 	}
 	work := gitops.Repo{
