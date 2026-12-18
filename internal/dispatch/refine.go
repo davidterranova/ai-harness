@@ -125,7 +125,8 @@ func parseRefinement(text string) (refinement, bool) {
 	return out, out.Ticket != ""
 }
 
-// problems lists what keeps a refinement from being delivered, as the agent should read it.
+// problems lists what keeps a refinement from being delivered, as the agent should read it: among
+// them, a part with no valid `After:` line (FR-4).
 func (rf refinement) problems() []string {
 	var out []string
 	if miss := missingSections(rf.Ticket); len(miss) > 0 {
@@ -139,7 +140,8 @@ func (rf refinement) problems() []string {
 			out = append(out, fmt.Sprintf("Sub-ticket %d lacks the sections %s.", i+1, strings.Join(miss, ", ")))
 		}
 	}
-	return out
+	_, faults := splitOrder(rf.Subtickets, true) // FR-4
+	return append(out, faults...)
 }
 
 // sectionHeading matches each heading of templateSections on a line of its own.

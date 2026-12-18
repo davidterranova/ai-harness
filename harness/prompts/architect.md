@@ -12,7 +12,7 @@ How to work:
 - **Writing a split.** At most 8 parts, in the order they should be built, each delivering something on its own and following the refinement template (every section). Keep the parent's FR, NFR, EC and AC IDs in the parts, so coverage can be traced. Each part ends with a `## Technical design` slice of exactly these lines:
   - `Binding decisions:` the TD-n of the design that bind this part, each one in your `### Agreed decisions` section of this report.
   - `Components:` the packages, types and interfaces of this part, as paths.
-  - `After:` the titles of the parts that must be done first, or `none`.
+  - `After:` the exact titles of the other parts of this split that this part comes after, separated by `;` (never `,`), or `none`. Name a part only when this part uses code that the named part adds, and give that reason in this part's `## Context` section. A part never names itself, and the lines form no cycle. On `/ai approve`, each part is marked on the platform as blocked by the parts its line names.
   - `Covers:` the FR and AC IDs of the refined ticket this part delivers. Together the parts cover every FR and AC of the refined ticket; the engine checks it, and gives you one more attempt if one is missing.
 
 Rules:

@@ -14,8 +14,8 @@ import (
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 )
 
-// blockedBy marks issue n blocked by each of blockers.
-func blockedBy(t *testing.T, mem *forge.Memory, n int64, blockers ...int64) {
+// markBlockedBy marks issue n blocked by each of blockers.
+func markBlockedBy(t *testing.T, mem *forge.Memory, n int64, blockers ...int64) {
 	t.Helper()
 	for _, b := range blockers {
 		if err := mem.AddBlockedBy(context.Background(), n, b); err != nil {
@@ -46,32 +46,35 @@ func TestStartOnASplitTicketLeavesBlockedPartsWaiting(t *testing.T) {
 	}{
 		{
 			name: "b blocked by a (AC-14, AC-15, AC-16)", aStatus: "todo",
-			setup: func(t *testing.T, mem *forge.Memory, a, b int64) { blockedBy(t, mem, b, a) },
+			setup: func(t *testing.T, mem *forge.Memory, a, b int64) { markBlockedBy(t, mem, b, a) },
 			wantA: "status/in-progress", wantB: "status/todo",
 			reply: []string{"✅ Started the parts", "- #{a} First: moved from **Todo** to **In Progress**", "Not started:", "- #{b} Second: waits for #{a}.\n"},
 		},
 		{
 			name: "every part blocked (AC-41)", aStatus: "todo",
-			setup: func(t *testing.T, mem *forge.Memory, a, b int64) { blockedBy(t, mem, a, 20); blockedBy(t, mem, b, a) },
+			setup: func(t *testing.T, mem *forge.Memory, a, b int64) {
+				markBlockedBy(t, mem, a, 20)
+				markBlockedBy(t, mem, b, a)
+			},
 			wantA: "status/todo", wantB: "status/todo",
 			reply: []string{"No part was started", "only once no open issue blocks it", "- #{a} First: waits for #20.\n", "- #{b} Second: waits for #{a}.\n"},
 		},
 		{
 			name: "blocker outside the split (AC-42)", aStatus: "todo",
-			setup: func(t *testing.T, mem *forge.Memory, _, b int64) { blockedBy(t, mem, b, 21, 20) },
+			setup: func(t *testing.T, mem *forge.Memory, _, b int64) { markBlockedBy(t, mem, b, 21, 20) },
 			wantA: "status/in-progress", wantB: "status/todo",
 			reply: []string{"- #{b} Second: waits for #20, #21.\n"},
 		},
 		{
 			name: "deleted blocker (AC-43)", aStatus: "todo",
-			setup: func(t *testing.T, mem *forge.Memory, _, b int64) { blockedBy(t, mem, b, 20); mem.DeleteIssue(20) },
+			setup: func(t *testing.T, mem *forge.Memory, _, b int64) { markBlockedBy(t, mem, b, 20); mem.DeleteIssue(20) },
 			wantA: "status/in-progress", wantB: "status/in-progress",
 			reply: []string{"- #{b} Second: moved from **Todo** to **In Progress**"},
 		},
 		{
 			name: "one of two blockers closed (EC-19)", aStatus: "todo",
 			setup: func(t *testing.T, mem *forge.Memory, _, b int64) {
-				blockedBy(t, mem, b, 20, 21)
+				markBlockedBy(t, mem, b, 20, 21)
 				mem.SetOpen(20, false)
 			},
 			wantA: "status/in-progress", wantB: "status/todo",
@@ -79,7 +82,7 @@ func TestStartOnASplitTicketLeavesBlockedPartsWaiting(t *testing.T) {
 		},
 		{
 			name: "blocker split again (AC-53)", aStatus: "split",
-			setup: func(t *testing.T, mem *forge.Memory, a, b int64) { blockedBy(t, mem, b, a) },
+			setup: func(t *testing.T, mem *forge.Memory, a, b int64) { markBlockedBy(t, mem, b, a) },
 			wantA: "status/split", wantB: "status/todo",
 			reply: []string{"No part was started", "- #{b} Second: waits for #{a}.\n"},
 		},
@@ -120,7 +123,7 @@ func TestAPartLeftWaitingIsLogged(t *testing.T) {
 	svc.Log = slog.New(slog.NewTextHandler(&logs, nil))
 	a := newPart(t, mem, "First", "todo")
 	b := newPart(t, mem, "Second", "todo")
-	blockedBy(t, mem, b, a)
+	markBlockedBy(t, mem, b, a)
 
 	command(t, mem, svc, "/ai start")
 
@@ -153,7 +156,7 @@ func TestStartOnASplitTicketAgainStartsThePartsNowUnblocked(t *testing.T) {
 	mem, svc, _ := moveSetup(t, "feature@6", "split")
 	a := newPart(t, mem, "First", "todo")
 	b := newPart(t, mem, "Second", "todo")
-	blockedBy(t, mem, b, a)
+	markBlockedBy(t, mem, b, a)
 	command(t, mem, svc, "/ai start")
 	mem.SetOpen(a, false) // a is done
 
@@ -179,7 +182,7 @@ func TestStartOnABlockedPartRefuses(t *testing.T) {
 	b := newPart(t, mem, "Second", "todo")
 	mem.AddIssue(20, true)
 	mem.AddIssue(21, true)
-	blockedBy(t, mem, b, 20, 21)
+	markBlockedBy(t, mem, b, 20, 21)
 
 	reply := commandOn(t, mem, svc, b, "/ai start --effort high")
 
@@ -211,7 +214,7 @@ func TestStartOnAPartWhoseDependencyWasRemovedMovesIt(t *testing.T) {
 	mem, svc, _ := moveSetup(t, "feature@6", "split")
 	b := newPart(t, mem, "Second", "todo")
 	mem.AddIssue(20, true)
-	blockedBy(t, mem, b, 20)
+	markBlockedBy(t, mem, b, 20)
 	commandOn(t, mem, svc, b, "/ai start")
 	mem.RemoveBlockedBy(b, 20)
 
@@ -246,7 +249,7 @@ func TestStartOnAPartWhoseBlockersCannotBeReadMovesNothing(t *testing.T) {
 func TestStartOnATicketThatIsNoPartIgnoresItsBlockers(t *testing.T) {
 	mem, svc, _ := moveSetup(t, "feature@6", "todo")
 	mem.AddIssue(20, true)
-	blockedBy(t, mem, 5, 20)
+	markBlockedBy(t, mem, 5, 20)
 
 	command(t, mem, svc, "/ai start")
 
@@ -271,7 +274,7 @@ func TestABlockedPartMovedByHandRunsItsAgent(t *testing.T) {
 	mem, svc, runner := moveSetup(t, "feature@6", "split")
 	b := newPart(t, mem, "Second", "todo")
 	mem.AddIssue(20, true)
-	blockedBy(t, mem, b, 20)
+	markBlockedBy(t, mem, b, 20)
 	runner.replies = []agent.Result{{Text: "COMMIT: feat: x (#" + fmt.Sprint(b) + ")\n\nDid it."}}
 
 	// A card moved by hand reaches the ticket as the status label that board sync sets, as the bot.
@@ -287,7 +290,7 @@ func TestAWaitingPartStaysInTodoWhenItsDependencyIsRemovedWithoutACommand(t *tes
 	mem, svc, _ := moveSetup(t, "feature@6", "split")
 	b := newPart(t, mem, "Second", "todo")
 	mem.AddIssue(20, true)
-	blockedBy(t, mem, b, 20)
+	markBlockedBy(t, mem, b, 20)
 	command(t, mem, svc, "/ai start")
 	mem.RemoveBlockedBy(b, 20)
 
@@ -308,8 +311,8 @@ func TestTheBlockOfABlockedPartSaysWhatItWaitsFor(t *testing.T) {
 	b := newPart(t, mem, "Second", "todo")
 	started := newPart(t, mem, "Started", "in-progress")
 	mem.AddIssue(20, true)
-	blockedBy(t, mem, b, 20)
-	blockedBy(t, mem, started, 20)
+	markBlockedBy(t, mem, b, 20)
+	markBlockedBy(t, mem, started, 20)
 	n := NextActions{Catalog: svc.States.Catalog, Log: svc.Log}
 
 	for _, num := range []int64{5, b, started} {

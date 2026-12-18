@@ -82,8 +82,10 @@ func approvedState(w workflow.Workflow, from workflow.State) (workflow.State, bo
 // moves the ticket on (to Todo). With a split it creates each part as a ticket of its own, in that
 // state and pinned to the same workflow version, then moves the ticket to the workflow's split
 // state, where it stays open until its parts are done; a workflow without one closes the ticket. In
-// Architecture each part links to the design of the ticket. It can be run again after a failure:
-// parts that exist are not created twice, and the ticket moves on only once every part exists.
+// Architecture each part links to the design of the ticket. Each part is blocked by the parts its
+// `After:` line names; wrong lines refuse the approval before anything is made. It can be run again
+// after a failure: parts that exist are not created twice, and the ticket moves on only once every
+// part exists.
 func (s *Service) approve(ctx context.Context, number int64, cmd Command) error {
 	if s.States == nil {
 		return s.reply(ctx, number, cmd, "`/ai approve` needs a repository with a workflow (`.ai-harness/project.yaml`).")
@@ -142,6 +144,12 @@ func (s *Service) approve(ctx context.Context, number int64, cmd Command) error 
 		s.setAgentLabel(ctx, number, "")
 		return s.replyNext(ctx, number, cmd, fmt.Sprintf("✅ Approved: the ticket moves to **%s**.%s", next.Column, ignored), number, false)
 	}
+	// The `After:` lines are read as the description is now, a person's edits included (FR-5), and
+	// checked before anything is created (FR-6).
+	after, faults := splitOrder(parts, false)
+	if len(faults) > 0 {
+		return s.reply(ctx, number, cmd, orderStop(faults, state.Column))
+	}
 	designLink := ""
 	if planner.CanDesign {
 		designLink = fmt.Sprintf(designLinkFormat, number)
@@ -168,6 +176,9 @@ func (s *Service) approve(ctx context.Context, number int64, cmd Command) error 
 		fmt.Fprintf(&list, "- #%d %s %s\n", c.Number, c.Title, partBadge(s.States.Catalog, c, nil))
 	}
 	head := fmt.Sprintf("✅ Approved and split into %d tickets, each in **%s**:\n\n%s\n", len(created), next.Column, list.String())
+	if refused := s.blockPartsByOrder(ctx, number, created, after); len(refused) > 0 {
+		head += fmt.Sprintf("These part dependencies of the `After:` lines were not recorded (see the log): %s. Add them on the platform by hand, or comment `/ai approve` again.\n\n", strings.Join(refused, ", "))
+	}
 	if keeps {
 		head += fmt.Sprintf("Parent branch: `%s`, with the draft pull request %s. The parts merge into it.\n\n", parent.Name, parent.PR.URL)
 	}
