@@ -183,6 +183,8 @@ Iterations 3 and 5 can run in parallel once 2 is merged.
 | 5 | Local skill | `feat/refinement-5-skill` | done | #67 |
 | 6 | Dogfood and release | | in progress: real tickets through Refinement (#69 done, #72 in Refinement); friction #73 | |
 
+**Later: the challenger (#268).** With `refinement.challenge: on`, a Refinement round that delivers a refined ticket goes on in the same job: the engine writes the description, the read-only `challenger` reports at most 6 findings (`amend`, `cut`, `escalate`), the refiner applies the `amend` findings in one more run (keeping every ID, and free to decline), and the engine writes the amended ticket. The round keeps one ⏳ claim and `ai/working` to the end and posts one 📝 report with both agents' footers and a challenge marker the digest counts. Nothing after the first write marks the ticket `ai/failed`. Rounds started by `/ai fix`, question rounds and the amended ticket are not challenged ([usage](../usage.md#the-challenger)).
+
 ## Branch rules
 
 - An iteration branches from `main` as `feat/refinement-<n>-<topic>`, and its first commit sets its Status row to `in progress` with the branch name. Check this table and the open pull requests first.

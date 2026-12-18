@@ -154,8 +154,8 @@ func TestTheFormatsCarryTheSameRowsAndNumbers(t *testing.T) {
 
 // TestByPrintsOneTable: `--by` prints the table it names only (AC-2).
 func TestByPrintsOneTable(t *testing.T) {
-	headings := map[string]string{"ticket": "## Tickets", "agent": "## By agent", "model": "## By model", "workflow": "## By workflow", "week": "## By week"}
-	keys := map[string][]string{"ticket": {"tickets", "over_budget"}, "agent": {"by_agent"}, "model": {"by_model"}, "workflow": {"by_workflow"}, "week": {"by_week"}}
+	headings := map[string]string{"ticket": "## Tickets", "agent": "## By agent", "model": "## By model", "workflow": "## By workflow", "week": "## By week", "challenge": "## Challenges"}
+	keys := map[string][]string{"ticket": {"tickets", "over_budget"}, "agent": {"by_agent"}, "model": {"by_model"}, "workflow": {"by_workflow"}, "week": {"by_week"}, "challenge": {"challenges"}}
 	for _, by := range Tables {
 		t.Run(by, func(t *testing.T) {
 			md := write(t, sample(), by, "md")
@@ -194,8 +194,27 @@ func TestWithoutRunsTheTablesAreEmpty(t *testing.T) {
 			t.Errorf("json misses an empty %s:\n%s", key, out)
 		}
 	}
-	if cs := write(t, r, "", "csv"); strings.Count(cs, "table,") != 6 || len(csvTables(t, cs)) != 0 {
+	// The challenger's counts are one row of zeros, never an empty table.
+	if cs := write(t, r, "", "csv"); strings.Count(cs, "table,") != 7 || len(csvTables(t, cs)) != 1 || len(csvTables(t, cs)["challenges"]) != 1 {
 		t.Errorf("csv:\n%s", cs)
+	}
+}
+
+// TestTheFormatsCarryTheChallengeCounts: md, json and csv hold the challenger's counts (#268 AC-43).
+func TestTheFormatsCarryTheChallengeCounts(t *testing.T) {
+	r := sample()
+	r.Challenges = Challenges{Challenged: 1, Amend: 2, Cut: 1, Escalate: 0, Declined: 1, FixesAfter: 1}
+	md := write(t, r, "", "md")
+	if want := "| 1 | 2 | 1 | 0 | 1 | 1 |"; !strings.Contains(md, "## Challenges") || !strings.Contains(md, want) {
+		t.Errorf("md misses %q:\n%s", want, md)
+	}
+	_, all := decodeJSON(t, write(t, r, "challenge", "json"))
+	want := map[string]any{"challenged": 1.0, "amend": 2.0, "cut": 1.0, "escalate": 0.0, "declined": 1.0, "fixes_after_challenge": 1.0}
+	if got := fmt.Sprint(all["challenges"]); got != fmt.Sprint(want) {
+		t.Errorf("json challenges = %s, want %s", got, fmt.Sprint(want))
+	}
+	if got := csvTables(t, write(t, r, "challenge", "csv"))["challenges"]; len(got) != 1 || strings.Join(got[0], ",") != "challenges,1,2,1,0,1,1" {
+		t.Errorf("csv challenges = %v", got)
 	}
 }
 

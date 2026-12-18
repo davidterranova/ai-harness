@@ -154,7 +154,7 @@ func TestShippedCatalogDelegation(t *testing.T) {
 	if assistant.Delegate || assistant.DelegateOffReason == "" {
 		t.Errorf("assistant: delegate %t, reason %q; want off with a reason", assistant.Delegate, assistant.DelegateOffReason)
 	}
-	for _, name := range []string{"refiner", "architect", "implementer", "reproducer", "reviewer"} {
+	for _, name := range []string{"refiner", "challenger", "architect", "implementer", "reproducer", "reviewer"} {
 		a, _ := cfg.Agent(name)
 		if !a.Delegate || a.SubagentMaxTurns != 20 {
 			t.Errorf("%s: delegate %t, subagent turns %d; want on, 20", name, a.Delegate, a.SubagentMaxTurns)
@@ -320,7 +320,7 @@ func TestArgsOfADelegatingRun(t *testing.T) {
 			"golangci-lint fmt", "golangci-lint migrate", "golangci-lint run --fix",
 			"gofmt -w .", "git rm a.go", "git mv a.go b.go", "mkdir x", "go mod tidy",
 		}
-		for _, name := range []string{"refiner", "architect", "implementer", "reproducer", "reviewer"} {
+		for _, name := range []string{"refiner", "challenger", "architect", "implementer", "reproducer", "reviewer"} {
 			a, _ := cfg.Agent(name)
 			scout := subagents(t, Args(Request{Agent: a, Task: "t", Delegation: cfg.Plan(a, false)}))[SubagentScout]
 			for _, tool := range scout.Tools {
@@ -517,6 +517,7 @@ func TestPromptsTellAgentsWhatToDelegate(t *testing.T) {
 	// Each delegating agent: what it hands over, and what it keeps.
 	tests := map[string][]string{
 		"refiner":     {"harness-scout", "wide searches", "long files or git history", "Read every file you cite yourself"},
+		"challenger":  {"harness-scout", "wide searches", "long files or git history", "Read every file you cite yourself"},
 		"architect":   {"harness-scout", "wide searches", "long files or git history", "Read every file you cite yourself"},
 		"reviewer":    {"harness-scout", "build, vet, test and lint", "only the failures", "callers of the changed code", "Read the diff and the code you judge yourself"},
 		"implementer": {"harness-scout", "searches", "long files", "build, test and lint", "only the failures", "harness-patcher", "mechanical patches you specify exactly", "read the resulting diff"},

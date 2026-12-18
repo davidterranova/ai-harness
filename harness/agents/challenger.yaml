@@ -1,0 +1,30 @@
+# Challenges a refined ticket in the same Refinement job as the refiner, when the repository sets
+# refinement.challenge: on (#268). It reads the ticket as the implementer, the pull request's reviewer
+# and the operator would, and reports findings (prompts/challenger.md); the engine passes its amend
+# findings to the refiner and puts the rest in the report. Read-only, with the refiner's tool lists:
+# it writes nothing, and it has no capability, because the engine acts on its text only to build the
+# refiner's task and the report (NFR-2).
+name: challenger
+description: Challenges a refined ticket before a person reads it; the refiner applies its amend findings
+prompt: prompts/challenger.md
+model: strong
+effort: high
+max_turns: 40
+timeout: 20m
+tools:
+  allow:
+    - Read
+    - Grep
+    - Glob
+    - "Bash(git log:*)"
+    - "Bash(git show:*)"
+    - "Bash(git diff:*)"
+    - "Bash(git ls-files:*)"
+    - "Bash(ls:*)"
+  deny:
+    - "Read(//proc/**)"   # the process environment holds the Claude token
+    - Edit
+    - Write
+    - NotebookEdit
+    - WebFetch
+    - WebSearch

@@ -180,7 +180,9 @@ func (r *stateRun) review(ctx context.Context) error {
 	}
 	verdict := strings.ToLower(m[1])
 	body := strings.TrimSpace(verdictLine.ReplaceAllString(res.Text, ""))
-	rounds := len(runRecords(r.comments, s.Bot, r.agent.Name, -1)) + 1
+	// One number feeds the heading, the review marker (the fix part's title) and the stop message.
+	rounds := reviewRound(r.comments, s.Bot, number)
+	s.Log.Info("review round", "issue", number, "agent", r.agent.Name, "round", rounds)
 
 	// The ticket's status, not the review state, sends the work back. Gitea refuses "request changes"
 	// from a pull request's own author, which the bot is when the implementer opened it.
@@ -210,6 +212,14 @@ func (r *stateRun) review(ctx context.Context) error {
 	if err := s.T.CreateReview(ctx, pr.Number, state, text+"\n\n"+r.closing(usage.OK)); err != nil {
 		return fmt.Errorf("post the review: %w", err)
 	}
+	// Recorded at once, in a comment of its own: a failure later in the run keeps the round counted.
+	event := reviewEvent{Kind: reviewEventApprove}
+	if verdict == "changes" {
+		event = reviewEvent{Kind: reviewEventChanges, Round: rounds}
+	}
+	if err := s.recordReviewEvent(ctx, number, event); err != nil {
+		return err
+	}
 
 	var next string
 	switch {
@@ -218,7 +228,7 @@ func (r *stateRun) review(ctx context.Context) error {
 		next = "No blocking issue found: the ticket stays in **" + r.state.Column + "** for a human to approve and merge."
 	case rounds >= MaxReviewRounds:
 		s.setAgentLabel(ctx, number, labelNeedsInput)
-		next = fmt.Sprintf("Changes requested, but this was review round %d of %d: the ticket stays in **%s** for a human. Merge it, fix it by hand, or comment `/ai fix <what to do>` for one more round.", rounds, MaxReviewRounds, r.state.Column)
+		next = fmt.Sprintf("Changes requested, but this was review round %d of %d: the ticket stays in **%s** for a human. Merge it, fix it by hand, or comment `/ai fix <what to do>`: it opens one more fix round and starts the review count again.", rounds, MaxReviewRounds, r.state.Column)
 	case fix:
 		if next, err = r.openFixPart(ctx, pr, entry); err != nil {
 			return err
@@ -364,8 +374,10 @@ func (s *Service) Rework(ctx context.Context, number int64) (bool, error) {
 		if err := s.setStatus(ctx, number, back.Label); err != nil {
 			return false, err
 		}
+		// The ticket moved: the comment that says so is posted even when the restart record fails.
+		restartErr := s.recordReviewEvent(ctx, number, reviewEvent{Kind: reviewEventRestart, Author: rv.Author, Source: sourceReview, ID: rv.ID})
 		_, err = s.T.Comment(ctx, number, fmt.Sprintf("**ai-harness**: @%s requested changes on %s; the ticket goes back to **%s** for the implementer.", rv.Author, pr.URL, back.Column))
-		return true, err
+		return true, errors.Join(restartErr, err)
 	}
 	return false, nil
 }
@@ -396,9 +408,11 @@ func (s *Service) reviewFixPart(ctx context.Context, is forge.Issue, w workflow.
 	case part.Number == 0:
 		return true, nil // the failure is on the ticket
 	}
+	// The part is open: a person's request starts the review count again (FR-5).
+	restartErr := s.recordHumanRestart(ctx, n, src)
 	to, _ := w.FixPartTarget(state)
 	_, err = s.T.Comment(ctx, n, fmt.Sprintf("**ai-harness**: @%s requested changes on %s. %s", rv.Author, pr.URL, fixSummary(part, src, to)))
-	return true, err
+	return true, errors.Join(restartErr, err)
 }
 
 func entryTime(events []forge.LabelEvent, label string) (t time.Time) {
@@ -492,11 +506,13 @@ func (s *Service) fix(ctx context.Context, number int64, cmd Command) error {
 		s.withdrawOverride(ctx, announced)
 		return err
 	}
+	// The ticket moved: the reply that says so is posted even when the restart record fails.
+	restartErr := s.recordReviewEvent(ctx, ticket, reviewEvent{Kind: reviewEventRestart, Author: cmd.Author, Source: sourceComment, ID: cmd.CommentID})
 	where := "this ticket"
 	if ticket != number {
 		where = fmt.Sprintf("ticket #%d", ticket)
 	}
-	return s.replyNext(ctx, number, cmd, fmt.Sprintf("Sent %s back to **%s**: the implementer picks it up with your instructions and the review so far.%s", where, back.Column, ignored), ticket, false)
+	return errors.Join(restartErr, s.replyNext(ctx, number, cmd, fmt.Sprintf("Sent %s back to **%s**: the implementer picks it up with your instructions and the review so far.%s", where, back.Column, ignored), ticket, false))
 }
 
 // fixOnParent handles "/ai fix <what>" on a ticket that owns its parent pull request, when the
@@ -537,8 +553,10 @@ func (s *Service) fixOnParent(ctx context.Context, number int64, cmd Command, is
 	case part.Number == 0:
 		return true, s.reply(ctx, number, cmd, fmt.Sprintf("The fix round stopped; the reason is in a comment on #%d. Comment `/ai retry` there once it is fixed.", ticket))
 	}
+	// The part is open: a person's request starts the review count again (FR-5).
+	restartErr := s.recordHumanRestart(ctx, ticket, src)
 	to, _ := w.FixPartTarget(state)
-	return true, s.replyNext(ctx, number, cmd, fixSummary(part, src, to)+ignoredOverride(cmd), ticket, false)
+	return true, errors.Join(restartErr, s.replyNext(ctx, number, cmd, fixSummary(part, src, to)+ignoredOverride(cmd), ticket, false))
 }
 
 // planAgain handles "/ai fix" on a ticket in refinement or architecture: the state's agent (the
@@ -555,9 +573,17 @@ func (s *Service) planAgain(ctx context.Context, number, ticket int64, is forge.
 	case is.HasLabel(labelWorking):
 		return s.reply(ctx, number, cmd, fmt.Sprintf("The %s is already working on this ticket; send your feedback once its report is in.", planner.Name))
 	}
-	what := "refines this ticket again"
+	what, marker := "refines this ticket again", ""
 	if planner.CanDesign {
 		what = "designs this ticket again"
+	} else {
+		// The round this answer starts is not challenged (FR-3), and the digest counts the fix after a
+		// challenged refinement (FR-29).
+		comments, err := s.T.ListComments(ctx, number)
+		if err != nil {
+			return fmt.Errorf("list comments of #%d: %w", number, err)
+		}
+		marker = "\n" + fixMarker(lastChallenged(comments, s.Bot, planner.Name))
 	}
-	return s.replyNext(ctx, number, cmd, fmt.Sprintf("🔁 The %s %s with your instructions.\n\n%s%s", planner.Name, what, retryMarker, cmd.Override.note(planner.Name, cmd)), ticket, false)
+	return s.replyNext(ctx, number, cmd, fmt.Sprintf("🔁 The %s %s with your instructions.\n\n%s%s%s", planner.Name, what, retryMarker, marker, cmd.Override.note(planner.Name, cmd)), ticket, false)
 }

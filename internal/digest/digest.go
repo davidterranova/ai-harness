@@ -33,6 +33,8 @@ type Repo struct {
 	Attention []Ticket       // open tickets that wait for a human
 	Runs      map[string]AgentRuns
 	Refining  Refinement
+	// Challenges counts the challenger's findings in the refinements of the period.
+	Challenges Challenges
 	// Spend is the spend against budget of each ticket with a run in the period.
 	Spend []stats.TicketRow
 	Err   error // the repository could not be read
@@ -61,8 +63,10 @@ func CountRefinement(comments []forge.Comment, bot string) Refinement {
 		if c.Author != bot {
 			continue
 		}
-		if info, ok := dispatch.ParseRun(c.Body); ok && info.Agent == RefinerAgent {
-			r.Runs++
+		for _, info := range dispatch.ParseRuns(c.Body) { // a challenged report also holds the challenger's run
+			if info.Agent == RefinerAgent {
+				r.Runs++
+			}
 		}
 		if q, ok := dispatch.ParseQuestion(c.Body); ok && q.Agent == RefinerAgent {
 			r.Rounds++
@@ -70,6 +74,30 @@ func CountRefinement(comments []forge.Comment, bot string) Refinement {
 		}
 		if name, ok := dispatch.ParseRefineAgain(c.Body); ok && name == RefinerAgent {
 			r.Fixes++
+		}
+	}
+	return r
+}
+
+// Challenges adds up what the challenger found in refined tickets (stats.Challenges).
+type Challenges = stats.Challenges
+
+// CountChallenges counts the challenges in the bot's comments, from the markers the round and the
+// `/ai fix` answer write (FR-29); other authors' comments are left out. Only a challenge that ran to
+// the end counts: one skipped, failed or stopped has no findings to count. `harness stats` uses it
+// too, on the comments its runs were read from.
+func CountChallenges(comments []forge.Comment, bot string) Challenges {
+	var r Challenges
+	for _, c := range comments {
+		if c.Author != bot {
+			continue
+		}
+		if ch, ok := dispatch.ParseChallenge(c.Body); ok && ch.Challenged() {
+			r.Challenged++
+			r.Amend, r.Cut, r.Escalate, r.Declined = r.Amend+ch.Amend, r.Cut+ch.Cut, r.Escalate+ch.Escalate, r.Declined+ch.Declined
+		}
+		if challenged, ok := dispatch.ParseFixAck(c.Body); ok && challenged {
+			r.FixesAfter++
 		}
 	}
 	return r
@@ -131,13 +159,29 @@ func Collect(ctx context.Context, name string, src Source, bot string, budgets s
 		return r
 	}
 	r.Refining = CountRefinement(comments, bot)
+	r.Challenges = CountChallenges(comments, bot)
 	return r
+}
+
+// CollectStats is the aggregation of `harness stats` (stats.Collect) with the challenger's counts,
+// read from the comments of the period the runs were read from, without listing them again (FR-30).
+func CollectStats(ctx context.Context, src stats.Source, bot string, budgets stats.Budgets, since time.Time, log *slog.Logger) ([]stats.Ticket, Challenges, error) {
+	cached := &onceComments{Source: src}
+	tickets, err := stats.Collect(ctx, cached, bot, budgets, since, log)
+	if err != nil {
+		return nil, Challenges{}, err
+	}
+	comments, err := cached.CommentsSince(ctx, since)
+	if err != nil {
+		return nil, Challenges{}, fmt.Errorf("list comments since %s: %w", since.UTC().Format(time.RFC3339), err)
+	}
+	return tickets, CountChallenges(comments, bot), nil
 }
 
 // onceComments keeps the comments the first CommentsSince read, so that the refiner's counts read
 // the comments the runs were read from instead of listing them again.
 type onceComments struct {
-	Source
+	stats.Source
 	read     bool
 	since    time.Time
 	comments []forge.Comment
@@ -254,6 +298,24 @@ func renderRefinement(b *strings.Builder, repos []Repo) {
 		fmt.Fprintf(b, "| %s | %d | %d | %d | %d |\n", r.Name, r.Refining.Runs, r.Refining.Rounds, r.Refining.Questions, r.Refining.Fixes)
 	}
 	fmt.Fprintf(b, "| **All** | **%d** | **%d** | **%d** | **%d** |\n", total.Runs, total.Rounds, total.Questions, total.Fixes)
+	renderChallenges(b, repos)
+}
+
+// renderChallenges writes the challenger's counts per repository and in total, after the refiner's
+// baseline; a repository that could not be read shows its error and stays out of the total.
+func renderChallenges(b *strings.Builder, repos []Repo) {
+	b.WriteString("\n**Challenges** of refined tickets (`refinement.challenge: on`): a `/ai fix` after a challenge is what the challenger missed.\n\n")
+	b.WriteString("| Repository | " + stats.ChallengeColumns + " |\n|---|---|---|---|---|---|---|\n")
+	var total Challenges
+	for _, r := range repos {
+		if r.Err != nil {
+			fmt.Fprintf(b, "| %s | could not be read: %s | | | | | |\n", r.Name, oneLine(r.Err.Error()))
+			continue
+		}
+		total = total.Add(r.Challenges)
+		fmt.Fprintf(b, "| %s | %s |\n", r.Name, r.Challenges.Cells())
+	}
+	fmt.Fprintf(b, "| **All** | %s |\n", total.Cells())
 }
 
 func (r Repo) sum() AgentRuns {

@@ -199,7 +199,7 @@ func (c *collector) ticket(ctx context.Context, n int64, recent []item) (Ticket,
 	sort.SliceStable(items, func(i, j int) bool { return items[i].created.Before(items[j].created) })
 	wf := workflowOf(is)
 	for _, it := range items {
-		if run, ok := c.runs.Add(it.number, it.id, it.author, it.body); ok {
+		for _, run := range c.runs.Add(it.number, it.id, it.author, it.body) {
 			t.Runs = append(t.Runs, toRun(run, it.created, wf))
 		}
 	}
