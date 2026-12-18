@@ -10,6 +10,7 @@ import (
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/gitops"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/usage"
 )
 
 // callHookRunner is a scriptRunner that runs a hook after the agent call of that number (from 1):
@@ -152,6 +153,30 @@ func TestARunWhoseBranchMovedPushesAgain(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A run that ends with its commit on a kept branch is a failed run: its comment carries one usage
+// record, with the failed outcome and what the run cost, so the budget check and the digest count it.
+func TestAKeptBranchFailureCarriesAFailedRecord(t *testing.T) {
+	ctx := context.Background()
+	work := &fakeWork{changed: [][]string{{"x.go"}}, pushErrs: []error{errMoved, errMoved, errMoved, nil}}
+	runner := &callHookRunner{scriptRunner: scriptRunner{replies: []agent.Result{{Text: "COMMIT: feat: x (#4)\n\nDoes x.", CostUSD: 0.4}}}}
+	mem, svc := workSetup(t, runner, work, nil)
+
+	if ran, err := svc.RunState(ctx, 4); err != nil || !ran {
+		t.Fatalf("RunState = %t, %v", ran, err)
+	}
+	if !slices.Equal(work.pushed, []string{keptAt}) {
+		t.Fatalf("pushed %v, want the kept branch", work.pushed)
+	}
+	c := lastComment(mem, 4)
+	rec := recordOf(t, c)
+	if rec.Outcome != usage.Failed || rec.CostUSD != 0.4 || rec.Ticket != 4 {
+		t.Errorf("record = %+v, want a failed run of ticket 4 costing 0.4", rec)
+	}
+	if !usage.Failure(c) {
+		t.Errorf("the comment does not read as a failure:\n%s", c)
 	}
 }
 
