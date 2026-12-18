@@ -290,9 +290,12 @@ func (s *Service) RunState(ctx context.Context, number int64) (bool, error) {
 		s.setAgentLabel(ctx, number, labelFailed)
 		next := fmt.Sprintf("[Run log](%s). Comment `/ai retry` to run it again.", s.RunURL)
 		var ciOnly *ciOnlyError
-		if errors.As(err, &ciOnly) {
+		if agent.CannotStart(err) {
+			next = cannotStartAdvice(err, "comment `/ai retry`") + fmt.Sprintf("\n\n[Run log](%s).", s.RunURL)
+		} else if errors.As(err, &ciOnly) {
 			next = ciOnly.details()
-		} else if ci := r.ciStopped(); ci != "" {
+		}
+		if ci := r.ciStopped(); ci != "" && ciOnly == nil {
 			next += "\n\n" + ci
 		}
 		body := fmt.Sprintf("**ai-harness**: the `%s` agent stopped: %s\n\n%s\n\n%s",

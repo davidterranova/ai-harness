@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/gitops"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/usage"
 )
@@ -113,8 +114,12 @@ func (r *stateRun) failKept(ctx context.Context, err error) error {
 	if len(k.conflicts) > 0 {
 		what += fmt.Sprintf(", and merging what it gained conflicts in %s", quoteAll(k.conflicts))
 	}
-	body := fmt.Sprintf("**ai-harness**: the `%s` agent stopped: %s\n\n> ⚠️ %s. The run's commit is kept on the branch `%s`, not on `%s`, so its work is not lost. Merge `%s` into `%s` and resolve the conflicts yourself, or comment `/ai retry` to run the agent again from `%s`.\n\n[Run log](%s).",
-		r.agent.Name, oneLine(err.Error()), what, k.kept, k.branch, k.kept, k.branch, k.branch, s.RunURL)
+	next := fmt.Sprintf(", or comment `/ai retry` to run the agent again from `%s`.", k.branch)
+	if agent.CannotStart(err) {
+		next = ".\n\n" + cannotStartAdvice(err, "comment `/ai retry`")
+	}
+	body := fmt.Sprintf("**ai-harness**: the `%s` agent stopped: %s\n\n> ⚠️ %s. The run's commit is kept on the branch `%s`, not on `%s`, so its work is not lost. Merge `%s` into `%s` and resolve the conflicts yourself%s\n\n[Run log](%s).",
+		r.agent.Name, oneLine(err.Error()), what, k.kept, k.branch, k.kept, k.branch, next, s.RunURL)
 	if ci := r.ciStopped(); ci != "" {
 		body += "\n\n" + ci
 	}
