@@ -228,6 +228,12 @@ func (s *Service) RunState(ctx context.Context, number int64) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	var spent float64
+	if budget > 0 {
+		if spent, err = s.ticketSpend(ctx, number, comments); err != nil {
+			return false, fmt.Errorf("spend of #%d: %w", number, err)
+		}
+	}
 	claim, won, err := s.claimRun(ctx, number, a, entry, round)
 	if err != nil || !won {
 		return false, err
@@ -239,13 +245,11 @@ func (s *Service) RunState(ctx context.Context, number int64) (bool, error) {
 		body := fmt.Sprintf("⏱️ **The job ran out of time**: the `%s` agent did not start (job timeout %s). Comment `/ai retry` to start it.", a.Name, s.JobTimeout)
 		return true, s.finishRun(ctx, number, claim.ID, body+"\n\n"+runTag(a.Name, entry, round))
 	}
-	if budget > 0 {
-		if spent := s.spentOn(number, comments); spent >= budget {
-			s.setAgentLabel(ctx, number, labelFailed)
-			body := fmt.Sprintf("💸 **Ticket budget reached**: agents have spent about $%.2f on this ticket, and its budget is $%.2f, so the `%s` agent did not start.\n\n%s",
-				spent, budget, a.Name, s.howToGoOn(spent, budget))
-			return true, s.finishRun(ctx, number, claim.ID, body+"\n\n"+runTag(a.Name, entry, round))
-		}
+	if budget > 0 && spent >= budget {
+		s.setAgentLabel(ctx, number, labelFailed)
+		body := fmt.Sprintf("💸 **Ticket budget reached**: agents have spent about $%.2f on this ticket and its pull requests, and its budget is $%.2f, so the `%s` agent did not start.\n\n%s",
+			spent, budget, a.Name, s.howToGoOn(spent, budget))
+		return true, s.finishRun(ctx, number, claim.ID, body+"\n\n"+runTag(a.Name, entry, round))
 	}
 	s.setAgentLabel(ctx, number, labelWorking)
 	r := &stateRun{s: s, is: is, w: w, state: state, agent: a, claim: claim, tag: runTag(a.Name, entry, round), comments: comments, answer: answer}
