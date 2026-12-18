@@ -253,7 +253,7 @@ func (s *Service) RunState(ctx context.Context, number int64) (bool, error) {
 		return true, s.finishRun(ctx, number, claim.ID, body+"\n\n"+runTag(a.Name, entry, round))
 	}
 	s.setAgentLabel(ctx, number, labelWorking)
-	r := &stateRun{s: s, is: is, w: w, state: state, agent: a, claim: claim, tag: runTag(a.Name, entry, round), comments: comments, answer: answer,
+	r := &stateRun{s: s, is: is, w: w, state: state, agent: a, claim: claim, tag: runTag(a.Name, entry, round), entry: entry, comments: comments, answer: answer,
 		budget: budget, spentBefore: spent}
 	if err := r.execute(ctx); err != nil {
 		_ = s.States.Work.Discard(ctx)
@@ -369,6 +369,7 @@ type stateRun struct {
 	agent    agent.Agent
 	claim    forge.Comment
 	tag      string
+	entry    int64 // the ticket's current stay in the state (entryID)
 	comments []forge.Comment
 	answer   *forge.Comment
 	spent    agent.Result
@@ -676,25 +677,28 @@ func (r *stateRun) checkStopped(ctx context.Context) error {
 	return nil
 }
 
-func (r *stateRun) add(res agent.Result) {
-	r.spent.Turns += res.Turns
-	r.spent.Duration += res.Duration
-	r.spent.CostUSD += res.CostUSD
-	r.spent.InputTokens += res.InputTokens
-	r.spent.OutputTokens += res.OutputTokens
-	r.spent.CacheReadTokens += res.CacheReadTokens
-	r.spent.CacheWriteTokens += res.CacheWriteTokens
-	r.spent.Delegation = res.Delegation
+func (r *stateRun) add(res agent.Result) { addResult(&r.spent, res) }
+
+// addResult adds a run's figures to dst, which sums the runs of one agent.
+func addResult(dst *agent.Result, res agent.Result) {
+	dst.Turns += res.Turns
+	dst.Duration += res.Duration
+	dst.CostUSD += res.CostUSD
+	dst.InputTokens += res.InputTokens
+	dst.OutputTokens += res.OutputTokens
+	dst.CacheReadTokens += res.CacheReadTokens
+	dst.CacheWriteTokens += res.CacheWriteTokens
+	dst.Delegation = res.Delegation
 	for _, m := range res.Models {
-		if !slices.Contains(r.spent.Models, m) {
-			r.spent.Models = append(r.spent.Models, m)
+		if !slices.Contains(dst.Models, m) {
+			dst.Models = append(dst.Models, m)
 		}
 	}
 	for m, u := range res.ByModel {
-		if r.spent.ByModel == nil {
-			r.spent.ByModel = map[string]usage.Usage{}
+		if dst.ByModel == nil {
+			dst.ByModel = map[string]usage.Usage{}
 		}
-		r.spent.ByModel[m] = r.spent.ByModel[m].Add(u)
+		dst.ByModel[m] = dst.ByModel[m].Add(u)
 	}
 }
 

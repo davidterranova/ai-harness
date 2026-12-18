@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -392,6 +393,37 @@ func TestChallengeRound(t *testing.T) {
 			},
 		},
 		{
+			name: "FR-17 a challenger that asks: one more attempt",
+			replies: map[string][]agent.Result{"refiner": {firstReport}, "challenger": {
+				reply("NEEDS_INPUT: should closed cards count?", 0.1), noFindings}},
+			runs:    map[string]int{"refiner": 1, "challenger": 2},
+			outcome: ChallengeDone,
+			report:  []string{"found nothing to change"},
+			absent:  []string{questionMarker, "should closed cards count?"},
+			check: func(t *testing.T, got roundResult) {
+				if retry := got.runner.tasks("challenger")[1]; !strings.Contains(retry, "You asked a question") {
+					t.Errorf("the retry says a question is not a report:\n%s", retry)
+				}
+				if got.is.HasLabel("ai/needs-input") {
+					t.Errorf("the challenger's question is not posted: %v", got.is.Labels)
+				}
+			},
+		},
+		{
+			name: "FR-17 EC-6 a challenger that asks twice",
+			replies: map[string][]agent.Result{"refiner": {firstReport}, "challenger": {
+				reply("NEEDS_INPUT: should closed cards count?", 0.1), reply("NEEDS_INPUT: and archived ones?", 0.1)}},
+			runs:    map[string]int{"refiner": 1, "challenger": 2},
+			outcome: ChallengeFailed,
+			report:  []string{"challenge did not run: its report was unusable twice", "<sub>challenger"},
+			absent:  []string{questionMarker},
+			check: func(t *testing.T, got roundResult) {
+				if !strings.Contains(got.body, "(v1)") {
+					t.Errorf("the refined ticket stands:\n%s", got.body)
+				}
+			},
+		},
+		{
 			name:    "AC-35 EC-12 paused during the challenge",
 			replies: map[string][]agent.Result{"refiner": {firstReport}, "challenger": {amendAndCut}},
 			runs:    map[string]int{"refiner": 1, "challenger": 1},
@@ -469,6 +501,20 @@ func TestChallengeRound(t *testing.T) {
 			runs:    map[string]int{"refiner": 1, "challenger": 1},
 			outcome: ChallengeDone,
 			report:  []string{"To fit the size limit of a comment", "**F-4** cut"},
+			check: func(t *testing.T, got roundResult) {
+				if len(got.report) > maxCommentBody {
+					t.Errorf("the report is %d bytes long", len(got.report))
+				}
+			},
+		},
+		{
+			name: "EC-19 a long failure is cut, and its finding kept",
+			replies: map[string][]agent.Result{"refiner": {firstReport}, "challenger": {reply(
+				"F-1 escalate\nIDs: FR-1\nFailure: "+strings.Repeat("long failure ", 4000)+"\nProposed: FIRST\n\n"+
+					"F-2 escalate\nIDs: AC-1\nFailure: "+strings.Repeat("long failure ", 4000)+"\nProposed: SECOND\n", 0.3)}},
+			runs:    map[string]int{"refiner": 1, "challenger": 1},
+			outcome: ChallengeDone,
+			report:  []string{"To fit the size limit of a comment", "**F-1** escalate", "FIRST", "**F-2** escalate", "SECOND"},
 			check: func(t *testing.T, got roundResult) {
 				if len(got.report) > maxCommentBody {
 					t.Errorf("the report is %d bytes long", len(got.report))
@@ -615,7 +661,7 @@ func TestChallengerAgentSettings(t *testing.T) {
 				t.Errorf("AC-45: the refiner's runs use the command's effort: %q", a.Effort)
 			}
 		case "challenger":
-			if a.Effort != "high" || a.Model != "claude-sonnet-5-5" || !slicesContains(a.Deny, "Bash(rm:*)") {
+			if a.Effort != "high" || a.Model != "claude-sonnet-5-5" || !slices.Contains(a.Deny, "Bash(rm:*)") {
 				t.Errorf("AC-10 AC-45: challenger = model %q, effort %q, deny %v", a.Model, a.Effort, a.Deny)
 			}
 		}
@@ -625,13 +671,42 @@ func TestChallengerAgentSettings(t *testing.T) {
 	}
 }
 
-func slicesContains(s []string, v string) bool {
-	for _, x := range s {
-		if x == v {
-			return true
-		}
+// TestFromFix: a `/ai fix` answer marks a round only within the entry of the run it follows, as `due`
+// reads the round; a ticket that left the state before the fix round ran starts its next entry
+// challenged (FR-4, EC-4, A-5, NFR-4).
+func TestFromFix(t *testing.T) {
+	const bot = "ai-bot"
+	report := func(id, entry int64) forge.Comment {
+		return forge.Comment{ID: id, Author: bot, Body: "📝 refined\n\n" + runTag("refiner", entry, 1)}
 	}
-	return false
+	ack := func(id int64, fix bool) forge.Comment {
+		b := "🔁 again\n\n" + retryMarker
+		if fix {
+			b += "\n" + fixMarker(true)
+		}
+		return forge.Comment{ID: id, Author: bot, Body: b}
+	}
+	tests := []struct {
+		name     string
+		comments []forge.Comment
+		entry    int64
+		want     bool
+	}{
+		{name: "no run yet", comments: nil, entry: 10, want: false},
+		{name: "a fix after the run", comments: []forge.Comment{report(1, 10), ack(2, true)}, entry: 10, want: true},
+		{name: "a retry after the run", comments: []forge.Comment{report(1, 10), ack(2, false)}, entry: 10, want: false},
+		{name: "a fix and a retry: the fix wins", comments: []forge.Comment{report(1, 10), ack(2, false), ack(3, true)}, entry: 10, want: true},
+		{name: "a fix before the last run", comments: []forge.Comment{report(1, 10), ack(2, true), report(3, 10)}, entry: 10, want: false},
+		{name: "a fix left from an earlier entry", comments: []forge.Comment{report(1, 10), ack(2, true)}, entry: 20, want: false},
+		{name: "a fix written by a person", comments: []forge.Comment{report(1, 10), {ID: 2, Author: "dev", Body: retryMarker + fixMarker(true)}}, entry: 10, want: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := fromFix(tt.comments, bot, "refiner", tt.entry); got != tt.want {
+				t.Errorf("fromFix = %t, want %t", got, tt.want)
+			}
+		})
+	}
 }
 
 // TestChallengeLogs: the round logs the challenge's start and outcome with the issue, the agent and the

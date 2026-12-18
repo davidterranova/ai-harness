@@ -252,27 +252,7 @@ type challengeRound struct {
 	Question string
 }
 
-func (c *challengeRound) add(res agent.Result) {
-	c.Spent.Turns += res.Turns
-	c.Spent.Duration += res.Duration
-	c.Spent.CostUSD += res.CostUSD
-	c.Spent.InputTokens += res.InputTokens
-	c.Spent.OutputTokens += res.OutputTokens
-	c.Spent.CacheReadTokens += res.CacheReadTokens
-	c.Spent.CacheWriteTokens += res.CacheWriteTokens
-	c.Spent.Delegation = res.Delegation
-	for _, m := range res.Models {
-		if !slices.Contains(c.Spent.Models, m) {
-			c.Spent.Models = append(c.Spent.Models, m)
-		}
-	}
-	for m, u := range res.ByModel {
-		if c.Spent.ByModel == nil {
-			c.Spent.ByModel = map[string]usage.Usage{}
-		}
-		c.Spent.ByModel[m] = c.Spent.ByModel[m].Add(u)
-	}
-}
+func (c *challengeRound) add(res agent.Result) { addResult(&c.Spent, res) }
 
 // info is what the round's marker records (FR-29).
 func (c *challengeRound) info() ChallengeInfo {
@@ -360,14 +340,15 @@ type refineInput struct {
 // challenged reports whether this round is challenged: the repository asks for it and the round was
 // not started by `/ai fix`, where a person steers (FR-3, EC-4).
 func (r *stateRun) challenged() bool {
-	return r.s.States.Project.Challenges() && !fromFix(r.comments, r.s.Bot, r.agent.Name)
+	return r.s.States.Project.Challenges() && !fromFix(r.comments, r.s.Bot, r.agent.Name, r.entry)
 }
 
 // fromFix reports whether the round was started by `/ai fix`: an answer with the fix marker came after
-// the agent's last run. It wins over a `/ai retry` in the same interval (A-5); an answer written
-// before the marker existed reads as a retry (NFR-4).
-func fromFix(comments []forge.Comment, bot, agentName string) bool {
-	runs := runRecords(comments, bot, agentName, -1)
+// the agent's last run in this entry, as `due` reads it. A round that starts an entry was not started by
+// `/ai fix`, even when one was left unanswered in an earlier stay (FR-4). It wins over a `/ai retry` in
+// the same interval (A-5); an answer written before the marker existed reads as a retry (NFR-4).
+func fromFix(comments []forge.Comment, bot, agentName string, entry int64) bool {
+	runs := runRecords(comments, bot, agentName, entry)
 	if len(runs) == 0 {
 		return false
 	}
@@ -411,15 +392,17 @@ func (r *stateRun) budgetAllows(roundExtra float64) (bool, string) {
 }
 
 // editedSince reports whether the description is no longer the one the engine wrote: a person edited it.
-func (r *stateRun) editedSince(ctx context.Context, written string) (bool, error) {
+// The next-actions block is left out of the comparison; current is the description as it is now, block
+// included, for a write that carries the block on.
+func (r *stateRun) editedSince(ctx context.Context, written string) (current string, edited bool, err error) {
 	is, err := r.s.T.GetIssue(ctx, r.is.Number)
 	if err != nil {
-		return false, fmt.Errorf("get issue #%d: %w", r.is.Number, err)
+		return "", false, fmt.Errorf("get issue #%d: %w", r.is.Number, err)
 	}
 	norm := func(s string) string {
 		return strings.TrimSpace(strings.ReplaceAll(nextactions.Strip(s), "\r\n", "\n"))
 	}
-	return norm(is.Body) != norm(written), nil
+	return is.Body, norm(is.Body) != norm(written), nil
 }
 
 // challenge runs the challenger on the refined ticket the round wrote, then the refiner once more with
@@ -495,7 +478,7 @@ func (r *stateRun) amend(ctx context.Context, cr *challengeRound, first writtenR
 	if ok, why := r.budgetAllows(cr.Spent.CostUSD); !ok {
 		return decideAll("the refiner did not run again: " + why) // EC-8
 	}
-	if edited, err := r.editedSince(ctx, first.Body); err != nil || edited {
+	if _, edited, err := r.editedSince(ctx, first.Body); err != nil || edited {
 		if err != nil {
 			return decideAll("the refiner did not run again: " + runFailure(err))
 		}
@@ -553,13 +536,15 @@ func (r *stateRun) amend(ctx context.Context, cr *challengeRound, first writtenR
 		return decideAll("the refiner's run with the findings did not finish: " + runFailure(err))
 	}
 	// A person's edit during the run is kept: the amended ticket is not written over it.
-	if edited, err := r.editedSince(ctx, first.Body); err != nil || edited {
-		if err != nil {
-			return decideAll("the amended ticket was not written: " + runFailure(err))
-		}
+	current, edited, err := r.editedSince(ctx, first.Body)
+	if err != nil {
+		return decideAll("the amended ticket was not written: " + runFailure(err))
+	}
+	if edited {
 		return decideAll("the description was edited during the refiner's run, so the amended ticket was not written and your edit is kept")
 	}
-	second, err := r.writeRefinement(ctx, amended, in.original, first.Body)
+	// The current body carries the next-actions block as it is now, which may have changed in the round.
+	second, err := r.writeRefinement(ctx, amended, in.original, current)
 	if err != nil {
 		return decideAll("the amended ticket was not written: " + runFailure(err))
 	}
@@ -753,7 +738,7 @@ func (c *challengeRound) report(cut, drop int) (string, int) {
 	if len(decide) > 0 {
 		b.WriteString("\n**For you to decide**: none of these is in the description. To apply one, comment `/ai fix` with what you want, for example `/ai fix apply F-n`.\n\n")
 		for _, f := range decide {
-			fmt.Fprintf(&b, "- **F-%d** %s (%s): %s\n", f.N, f.Kind, f.where(), oneLine(f.Failure))
+			fmt.Fprintf(&b, "- **F-%d** %s (%s): %s\n", f.N, f.Kind, f.where(), cutText(oneLine(f.Failure), cut))
 			if f.Reason != "" {
 				fmt.Fprintf(&b, "  _Not applied: %s._\n", strings.TrimRight(f.Reason, ". "))
 			}
