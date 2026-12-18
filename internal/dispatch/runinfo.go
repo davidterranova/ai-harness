@@ -15,6 +15,8 @@ type RunInfo struct {
 //
 // It reads one comment and does not check its author or whether another comment reports the
 // same run: to count runs, use usage.Counter, which does both.
+//
+// Only tests still use it: the budget check and the digest read runs with usage.Counter.
 func ParseRun(body string) (RunInfo, bool) {
 	run, ok, _ := usage.Read(body)
 	if !ok {

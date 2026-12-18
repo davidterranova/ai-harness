@@ -131,6 +131,8 @@ func (sp *spend) addComments(issue int64, comments []forge.Comment) {
 }
 
 // spentOn adds up the costs of the runs reported in a ticket's own comments, each run once.
+//
+// Only tests still use it: the budget check reads a ticket's pull requests too (ticketSpend).
 func (s *Service) spentOn(ticket int64, comments []forge.Comment) float64 {
 	sp := s.newSpend()
 	sp.addComments(ticket, comments)

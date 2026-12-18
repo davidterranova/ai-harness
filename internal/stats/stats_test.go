@@ -397,17 +397,60 @@ func TestCollectListsTheLineCommentsOfOpenPullRequestsOnly(t *testing.T) {
 	}
 }
 
-// TestCollectKeepsTheRunsOfADeletedTicket:a ticket that is gone keeps the runs of the period.
+// TestCollectKeepsTheRunsOfADeletedTicket: a ticket that is gone keeps the runs of the period reported
+// on its pull requests.
 func TestCollectKeepsTheRunsOfADeletedTicket(t *testing.T) {
 	ctx := context.Background()
 	mem := forge.NewMemory(workflow.ExclusiveScopes)
-	mem.AddIssue(4, true)
-	mem.AddComment(4, "ai-bot", report(rec("r1", 40, time.Now(), 1))) // the record names #40, which is gone
+	pr, err := mem.CreatePullRequest(ctx, forge.PullRequest{Title: "x", Head: "ai/40-x", Base: "main"}) // #40 is gone
+	if err != nil {
+		t.Fatal(err)
+	}
+	mem.AddComment(pr.Number, "ai-bot", report(rec("r1", 40, time.Now(), 1)))
 	tickets, err := Collect(ctx, mem, "ai-bot", budgets{}, time.Now().Add(-time.Hour), discard)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(tickets) != 1 || tickets[0].Number != 40 || len(tickets[0].Runs) != 1 || tickets[0].Open {
 		t.Errorf("tickets %+v", tickets)
+	}
+}
+
+// TestCollectSkipsTheRunsOfAPullRequestClosedWithoutMerging: a run reported on a pull request closed
+// without merging does not count for the ticket its record names, as in the budget check (EC-12, A-5).
+func TestCollectSkipsTheRunsOfAPullRequestClosedWithoutMerging(t *testing.T) {
+	ctx := context.Background()
+	now := time.Now().UTC()
+	mem := forge.NewMemory(workflow.ExclusiveScopes)
+	closedRun := func(ticket int64, head, id string) {
+		pr, err := mem.CreatePullRequest(ctx, forge.PullRequest{Title: "x", Head: head, Base: "main"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		mem.AddComment(pr.Number, "ai-bot", report(rec(id, ticket, now, 1)))
+		for i := range mem.Pulls {
+			if mem.Pulls[i].Number == pr.Number {
+				mem.Pulls[i].Open, mem.Pulls[i].Merged = false, false
+			}
+		}
+	}
+	// #4 has a run in its comments, and one on its pull request closed without merging.
+	mem.AddIssue(4, true)
+	mem.AddComment(4, "ai-bot", report(rec("r4", 4, now, 1)))
+	closedRun(4, "ai/4-x", "r4-closed")
+	// #5's only run is on its pull request closed without merging.
+	mem.AddIssue(5, true)
+	closedRun(5, "ai/5-x", "r5-closed")
+
+	tickets, err := Collect(ctx, mem, "ai-bot", budgets{}, now.Add(-time.Hour), discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[int64]int{}
+	for _, tk := range tickets {
+		got[tk.Number] = len(tk.Runs)
+	}
+	if got[4] != 1 || got[5] != 0 {
+		t.Errorf("runs by ticket %v, want #4's own run only and none for #5", got)
 	}
 }

@@ -169,7 +169,9 @@ type item struct {
 }
 
 // ticket reads ticket n, its budget and every run done for it. recent are the items of the period
-// that named it: those on an issue or pull request it does not read otherwise still count.
+// that named it: those on the ticket or one of its pull requests that it does not read otherwise (a
+// ticket not found) still count. An item on another issue or pull request, a pull request closed
+// without merging for one, does not: the budget check does not count it either (EC-12, A-5).
 func (c *collector) ticket(ctx context.Context, n int64, recent []item) (Ticket, error) {
 	is, err := c.src.GetIssue(ctx, n)
 	missing := errors.Is(err, forge.ErrNotFound)
@@ -190,7 +192,7 @@ func (c *collector) ticket(ctx context.Context, n int64, recent []item) (Ticket,
 		}
 	}
 	for _, rc := range recent {
-		if !slices.Contains(read, rc.number) {
+		if c.counts(n, rc.number) && !slices.Contains(read, rc.number) {
 			items = append(items, rc)
 		}
 	}
@@ -202,6 +204,12 @@ func (c *collector) ticket(ctx context.Context, n int64, recent []item) (Ticket,
 		}
 	}
 	return t, nil
+}
+
+// counts tells whether a run reported on issue or pull request number counts for ticket n: it is on
+// the ticket itself or on one of its open or merged pull requests.
+func (c *collector) counts(n, number int64) bool {
+	return number == n || slices.Contains(c.links.pullsOf[n], number)
 }
 
 // wholeLife reads what may report the runs done for an issue: its comments and, for a ticket, those of
