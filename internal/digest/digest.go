@@ -1,7 +1,8 @@
 // Package digest builds the weekly report of the harness: for each onboarded repository, its open
-// tickets by status, the agent runs of the period, their failures and their estimated cost, and the
-// tickets waiting for a human. It is the read-only, cross-repository view (D11); tickets and boards
-// stay in their repositories.
+// tickets by status, the agent runs of the period, their failures and their estimated cost, the
+// tickets waiting for a human, and the spend against budget of each ticket with a run in the period.
+// The runs come from the aggregation of `harness stats` (internal/stats). It is the read-only,
+// cross-repository view (D11); tickets and boards stay in their repositories.
 package digest
 
 import (
@@ -14,14 +15,14 @@ import (
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/boardsync"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
-	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/usage"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/stats"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
 )
 
 // Source is one repository, read with the bot's token.
 type Source interface {
+	stats.Source
 	ListIssues(ctx context.Context, f forge.ListFilter) ([]forge.Issue, error)
-	CommentsSince(ctx context.Context, since time.Time) ([]forge.Comment, error)
 }
 
 // Repo is the digest of one repository.
@@ -30,7 +31,9 @@ type Repo struct {
 	ByStatus  map[string]int // open tickets per status label, without the status/ prefix
 	Attention []Ticket       // open tickets that wait for a human
 	Runs      map[string]AgentRuns
-	Err       error // the repository could not be read
+	// Spend is the spend against budget of each ticket with a run in the period.
+	Spend []stats.TicketRow
+	Err   error // the repository could not be read
 }
 
 // Ticket is an open ticket that needs a human.
@@ -49,9 +52,11 @@ type AgentRuns struct {
 // attentionLabels mark tickets that wait for a human.
 var attentionLabels = []string{"ai/failed", "ai/needs-input", "ai/paused"}
 
-// Collect reads one repository's tickets and the bot's comments since the given time. Each run counts
-// once, however many comments report it (usage.Counter); log gets the records that cannot be read.
-func Collect(ctx context.Context, name string, src Source, bot string, since time.Time, log *slog.Logger) Repo {
+// Collect reads one repository's tickets, and its runs from since to to with the aggregation of
+// `harness stats` (stats.Collect): each run counts once, however many comments report it, and each
+// ticket with a run in the period gets its spend against its budget. log gets the records that cannot
+// be read.
+func Collect(ctx context.Context, name string, src Source, bot string, budgets stats.Budgets, since, to time.Time, log *slog.Logger) Repo {
 	r := Repo{Name: name, ByStatus: map[string]int{}, Runs: map[string]AgentRuns{}}
 	issues, err := src.ListIssues(ctx, forge.ListFilter{Open: true})
 	if err != nil {
@@ -70,29 +75,16 @@ func Collect(ctx context.Context, name string, src Source, bot string, since tim
 			}
 		}
 	}
-	comments, err := src.CommentsSince(ctx, since)
+	tickets, err := stats.Collect(ctx, src, bot, budgets, since, log)
 	if err != nil {
 		r.Err = err
 		return r
 	}
-	counter := usage.Counter{Bot: bot, Log: log}
-	for _, c := range comments {
-		info, ok := counter.Add(c.Number, c.ID, c.Author, c.Body)
-		if !ok {
-			continue
-		}
-		agent := info.Agent
-		if agent == "" {
-			agent = "(not recorded)"
-		}
-		a := r.Runs[agent]
-		a.Runs++
-		a.CostUSD += info.CostUSD
-		if info.Failed {
-			a.Failed++
-		}
-		r.Runs[agent] = a
+	report := stats.Aggregate(tickets, since, to)
+	for _, a := range report.ByAgent {
+		r.Runs[a.Key] = AgentRuns{Runs: a.Runs, Failed: a.Failed, CostUSD: a.CostUSD}
 	}
+	r.Spend = report.Tickets
 	return r
 }
 
@@ -144,14 +136,38 @@ func Render(repos []Repo, from, to time.Time, serverURL string) string {
 	}
 	if len(agents) == 0 {
 		b.WriteString("No agent ran.\n")
-		return b.String()
+	} else {
+		b.WriteString("| Agent | Runs | Failed | Cost |\n|---|---|---|---|\n")
+		for _, name := range sortedKeys(agents) {
+			a := agents[name]
+			fmt.Fprintf(&b, "| %s | %d | %d | ~$%.2f |\n", name, a.Runs, a.Failed, a.CostUSD)
+		}
 	}
-	b.WriteString("| Agent | Runs | Failed | Cost |\n|---|---|---|---|\n")
-	for _, name := range sortedKeys(agents) {
-		a := agents[name]
-		fmt.Fprintf(&b, "| %s | %d | %d | ~$%.2f |\n", name, a.Runs, a.Failed, a.CostUSD)
-	}
+	renderSpend(&b, repos, serverURL)
 	return b.String()
+}
+
+// renderSpend writes the spend against budget of each ticket with a run in the period, over the
+// ticket's whole life.
+func renderSpend(b *strings.Builder, repos []Repo, serverURL string) {
+	b.WriteString("\n## Spend against budget\n\n")
+	ran := false
+	for _, r := range repos {
+		ran = ran || len(r.Spend) > 0
+	}
+	if !ran {
+		b.WriteString("No ticket had a run.\n")
+		return
+	}
+	b.WriteString("Each ticket with a run in the period, with what agents spent on it and its pull requests over its whole life. A pull request linked to no ticket has no budget.\n\n")
+	b.WriteString("| Ticket | State | Spend | Budget | Used |\n|---|---|---|---|---|\n")
+	for _, r := range repos {
+		for _, t := range r.Spend {
+			// The platforms send /issues/<n> of a pull request on to the pull request.
+			fmt.Fprintf(b, "| [%s %s](%s/%s/issues/%d) %s | %s | ~$%.2f | %s | %s |\n", r.Name, t.Ref(), strings.TrimRight(serverURL, "/"), r.Name, t.Number,
+				oneLine(strings.ReplaceAll(t.Title, "|", `\|`)), t.State(), t.SpendUSD, t.BudgetText(), t.ShareText())
+		}
+	}
 }
 
 func (r Repo) sum() AgentRuns {

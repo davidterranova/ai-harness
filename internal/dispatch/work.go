@@ -534,6 +534,12 @@ func (s *Service) ticketBudget(ctx context.Context, ticket int64, comments []for
 	return s.baseBudget(), nil
 }
 
+// TicketBudget is the budget of a ticket whose comments are given, as the budget check resolves it
+// (0 means no limit): `harness stats` and the digest report spend against it.
+func (s *Service) TicketBudget(ctx context.Context, ticket int64, comments []forge.Comment) (float64, error) {
+	return s.ticketBudget(ctx, ticket, comments)
+}
+
 // raisedBudget returns the newest budget recorded on the ticket that a person asked for, 0 if none.
 // A record counts only when the command it names says the same `--budget`, and its author may
 // command agents: the bot also posts agents' reports, which could carry a forged record.
