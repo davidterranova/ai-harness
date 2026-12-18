@@ -13,3 +13,8 @@ checks:
   - golangci-lint run ./...
   - go test ./...
   - go run ./cmd/harness validate --harness harness --base origin/main
+
+# The refiner decides open points on its own, and asks only about an unclear goal, a missing
+# threshold or a costly option nothing favours (docs/usage.md).
+refinement:
+  questions: decide

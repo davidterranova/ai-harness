@@ -11,6 +11,7 @@ import (
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/nextactions"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/usage"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
 )
 
@@ -206,7 +207,7 @@ func (r *stateRun) review(ctx context.Context) error {
 		entry = entryID(events, r.state.Label)
 		text += "\n\n" + fmt.Sprintf(reviewMarkerFmt, number, entry, rounds)
 	}
-	if err := s.T.CreateReview(ctx, pr.Number, state, text+"\n\n"+footer(r.agent, r.spent, s.RunURL)); err != nil {
+	if err := s.T.CreateReview(ctx, pr.Number, state, text+"\n\n"+r.closing(usage.OK)); err != nil {
 		return fmt.Errorf("post the review: %w", err)
 	}
 
@@ -241,7 +242,7 @@ func (r *stateRun) review(ctx context.Context) error {
 		s.setAgentLabel(ctx, number, "")
 		next = "Changes requested: the ticket goes back to **" + back.Column + "** and the implementer addresses the review on the same branch."
 	}
-	summary := fmt.Sprintf("🔎 **The `%s` agent reviewed %s.**\n\n%s\n\n%s\n\n%s", r.agent.Name, pr.URL, next, footer(r.agent, r.spent, s.RunURL), r.tag)
+	summary := fmt.Sprintf("🔎 **The `%s` agent reviewed %s.**\n\n%s\n\n%s\n\n%s", r.agent.Name, pr.URL, next, r.closing(usage.OK), r.tag)
 	return s.finishRun(ctx, number, r.claim.ID, summary)
 }
 

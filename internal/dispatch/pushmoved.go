@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/gitops"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/usage"
 )
 
 // A run fetches its branch at the start and pushes at the end. When someone pushes to the branch in
@@ -117,6 +118,6 @@ func (r *stateRun) failKept(ctx context.Context, err error) error {
 	if ci := r.ciStopped(); ci != "" {
 		body += "\n\n" + ci
 	}
-	body += "\n\n" + footer(r.agent, r.spent, s.RunURL)
+	body += "\n\n" + r.closing(usage.Failed)
 	return s.finishRun(ctx, number, r.claim.ID, body+"\n\n"+r.tag)
 }

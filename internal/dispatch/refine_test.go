@@ -192,8 +192,12 @@ func TestRefinerAsksBeforeRewriting(t *testing.T) {
 	if is, _ := mem.GetIssue(ctx, 5); !is.HasLabel("ai/needs-input") {
 		t.Fatalf("labels = %v", is.Labels)
 	}
-	if q := lastComment(mem, 5); !strings.Contains(q, "Should closed cards be exported?") || !strings.Contains(q, questionMarker) {
+	q := lastComment(mem, 5)
+	if !strings.Contains(q, "Should closed cards be exported?") || !strings.Contains(q, questionMarker) {
 		t.Fatalf("question = %q", q)
+	}
+	if info, ok := ParseQuestion(q); !ok || info != (QuestionInfo{Agent: "refiner", Questions: 1}) {
+		t.Errorf("ParseQuestion = %+v, %t; the digest counts one refiner question", info, ok)
 	}
 
 	mem.AddComment(5, "dev", "(b), open cards only.")
@@ -485,12 +489,21 @@ const versionJSONRequest = "`harness version` prints the engine version as text.
 // runRealRefiner runs the real refiner on task, on the default model to keep the cost to cents.
 func runRealRefiner(t *testing.T, task string) agent.Result {
 	t.Helper()
+	return runRealRefinerIn(t, project.QuestionsAsk, task)
+}
+
+// runRealRefinerIn is runRealRefiner in a repository whose refinement.questions is questions.
+func runRealRefinerIn(t *testing.T, questions, task string) agent.Result {
+	t.Helper()
 	cfg, err := agent.Load(os.DirFS("../../harness"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	a, err := cfg.Agent("refiner")
 	if err != nil {
+		t.Fatal(err)
+	}
+	if a, err = questionsMode(cfg, a, project.Config{Refinement: project.RefinementSettings{Questions: questions}}); err != nil {
 		t.Fatal(err)
 	}
 	if a.Model, err = cfg.ResolveModel("default"); err != nil {

@@ -157,7 +157,7 @@ func TestParseRunReadsFootersFromBeforeDelegation(t *testing.T) {
 	}
 	newer := footer(agent.Agent{Name: "reviewer", Model: "opus"}, agent.Result{CostUSD: 0.9, Models: []string{"haiku"}, Delegation: agent.Delegation{On: true}}, "https://git/run/1")
 	comments := commentsBy("ai-bot", old, older, newer)
-	if got := spentOn(comments, "ai-bot"); got < 3.11-1e-9 || got > 3.11+1e-9 {
+	if got := botService().spentOn(1, comments); got < 3.11-1e-9 || got > 3.11+1e-9 {
 		t.Errorf("spentOn = %v, want 0.71 + 1.50 + 0.90 (the new footer's whole-run cost)", got)
 	}
 }

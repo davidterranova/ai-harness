@@ -1,0 +1,210 @@
+package stats
+
+import (
+	"bytes"
+	"encoding/csv"
+	"encoding/json"
+	"fmt"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/usage"
+)
+
+var (
+	from = time.Date(2026, 12, 11, 7, 0, 0, 0, time.UTC)
+	to   = time.Date(2026, 12, 18, 7, 0, 0, 0, time.UTC)
+)
+
+func sample() Report {
+	return Report{
+		From: from, To: to,
+		Tickets: []TicketRow{
+			{Number: 4, Title: "Lint, then | format", Open: true, SpendUSD: 5.004, BudgetUSD: 5, Runs: 3, Failed: 1},
+			{Number: 7, Title: "Docs", SpendUSD: 3.25, Runs: 1},
+			{Number: 902, Title: "Bump", Open: true, Pull: true, SpendUSD: 0.126, Runs: 1},
+		},
+		OverBudget: []TicketRow{{Number: 4, Title: "Lint, then | format", Open: true, SpendUSD: 5.004, BudgetUSD: 5, Runs: 3, Failed: 1}},
+		ByAgent: []Total{
+			{Key: "implementer", Runs: 3, Failed: 1, Usage: usage.Usage{InputTokens: 11, OutputTokens: 20, CacheReadTokens: 5, CacheWriteTokens: 2, CostUSD: 1.23456}},
+			{Key: "reviewer", Runs: 1, Usage: usage.Usage{CostUSD: 0.5}},
+		},
+		ByModel:    []Total{{Key: "opus", Runs: 4, Failed: 1, Usage: usage.Usage{CostUSD: 1.73456}}},
+		ByWorkflow: []Total{{Key: "feature@6", Runs: 4, Failed: 1, Usage: usage.Usage{CostUSD: 1.73456}}},
+		ByWeek:     []Total{{Key: "2026-W51", Runs: 4, Failed: 1, Usage: usage.Usage{CostUSD: 1.73456}}},
+	}
+}
+
+func write(t *testing.T, r Report, by, format string) string {
+	t.Helper()
+	var b bytes.Buffer
+	if err := Write(&b, "homelab/cqrs", r, by, format); err != nil {
+		t.Fatal(err)
+	}
+	return b.String()
+}
+
+type jsonDoc map[string][]map[string]any
+
+func decodeJSON(t *testing.T, out string) (jsonDoc, map[string]any) {
+	t.Helper()
+	var all map[string]any
+	if err := json.Unmarshal([]byte(out), &all); err != nil {
+		t.Fatalf("%v:\n%s", err, out)
+	}
+	tables := jsonDoc{}
+	for k, v := range all {
+		rows, ok := v.([]any)
+		if !ok {
+			continue
+		}
+		tables[k] = []map[string]any{}
+		for _, row := range rows {
+			tables[k] = append(tables[k], row.(map[string]any))
+		}
+	}
+	return tables, all
+}
+
+// csvTables reads the CSV blocks by table, without their header rows.
+func csvTables(t *testing.T, out string) map[string][][]string {
+	t.Helper()
+	rd := csv.NewReader(strings.NewReader(out))
+	rd.FieldsPerRecord = -1
+	records, err := rd.ReadAll()
+	if err != nil {
+		t.Fatalf("%v:\n%s", err, out)
+	}
+	tables := map[string][][]string{}
+	for _, rec := range records {
+		if rec[0] == "table" {
+			continue
+		}
+		tables[rec[0]] = append(tables[rec[0]], rec)
+	}
+	return tables
+}
+
+// TestTheFormatsCarryTheSameRowsAndNumbers: md, json and csv hold the same rows, md rounding costs
+// to cents (AC-7).
+func TestTheFormatsCarryTheSameRowsAndNumbers(t *testing.T) {
+	r := sample()
+	md := write(t, r, "", "md")
+	js, _ := decodeJSON(t, write(t, r, "", "json"))
+	cs := csvTables(t, write(t, r, "", "csv"))
+
+	for _, table := range []struct {
+		name string
+		rows []TicketRow
+	}{{"tickets", r.Tickets}, {"over_budget", r.OverBudget}} {
+		if len(js[table.name]) != len(table.rows) || len(cs[table.name]) != len(table.rows) {
+			t.Fatalf("%s: %d json rows, %d csv rows, want %d", table.name, len(js[table.name]), len(cs[table.name]), len(table.rows))
+		}
+		for i, row := range table.rows {
+			j, c := js[table.name][i], cs[table.name][i]
+			if j["number"].(float64) != float64(row.Number) || c[1] != strconv.FormatInt(row.Number, 10) || j["title"] != row.Title || c[3] != row.Title {
+				t.Errorf("%s row %d: json %v, csv %v", table.name, i, j, c)
+			}
+			if j["spend_usd"].(float64) != row.SpendUSD || c[5] != strconv.FormatFloat(row.SpendUSD, 'f', -1, 64) {
+				t.Errorf("%s row %d spend: json %v, csv %v, want %v unrounded", table.name, i, j["spend_usd"], c[5], row.SpendUSD)
+			}
+			if j["runs"].(float64) != float64(row.Runs) || c[8] != strconv.Itoa(row.Runs) || j["failed"].(float64) != float64(row.Failed) || c[9] != strconv.Itoa(row.Failed) {
+				t.Errorf("%s row %d runs: json %v, csv %v", table.name, i, j, c)
+			}
+			if !strings.Contains(md, fmt.Sprintf("| %s | %s | ", row.Ref(), cell(row.Title))) || !strings.Contains(md, fmt.Sprintf("~$%.2f | %s | %s |", row.SpendUSD, row.BudgetText(), row.ShareText())) {
+				t.Errorf("md misses the %s row of %s:\n%s", table.name, row.Ref(), md)
+			}
+		}
+	}
+	// A pull request has no budget; a budget of 0 is no limit, with no share.
+	if pull := js["tickets"][2]; pull["kind"] != "pull" || pull["budget_usd"] != nil || pull["share"] != nil || cs["tickets"][2][6] != "" {
+		t.Errorf("pull request row: json %v, csv %v", pull, cs["tickets"][2])
+	}
+	if free := js["tickets"][1]; free["budget_usd"].(float64) != 0 || free["share"] != nil || cs["tickets"][1][7] != "" {
+		t.Errorf("no-limit row: json %v, csv %v", free, cs["tickets"][1])
+	}
+
+	for name, rows := range map[string][]Total{"by_agent": r.ByAgent, "by_model": r.ByModel, "by_workflow": r.ByWorkflow, "by_week": r.ByWeek} {
+		if len(js[name]) != len(rows) || len(cs[name]) != len(rows) {
+			t.Fatalf("%s: %d json rows, %d csv rows, want %d", name, len(js[name]), len(cs[name]), len(rows))
+		}
+		for i, row := range rows {
+			j, c := js[name][i], cs[name][i]
+			want := []string{name, row.Key, strconv.Itoa(row.Runs), strconv.Itoa(row.Failed), strconv.Itoa(row.InputTokens), strconv.Itoa(row.OutputTokens),
+				strconv.Itoa(row.CacheReadTokens), strconv.Itoa(row.CacheWriteTokens), strconv.FormatFloat(row.CostUSD, 'f', -1, 64)}
+			if strings.Join(c, ",") != strings.Join(want, ",") {
+				t.Errorf("%s csv row %v, want %v", name, c, want)
+			}
+			if j["key"] != row.Key || j["runs"].(float64) != float64(row.Runs) || j["cache_write_tokens"].(float64) != float64(row.CacheWriteTokens) || j["cost_usd"].(float64) != row.CostUSD {
+				t.Errorf("%s json row %v, want %+v", name, j, row)
+			}
+			if mdRow := fmt.Sprintf("| %s | %d | %d | %d | %d | %d | %d | ~$%.2f |", row.Key, row.Runs, row.Failed, row.InputTokens, row.OutputTokens, row.CacheReadTokens, row.CacheWriteTokens, row.CostUSD); !strings.Contains(md, mdRow) {
+				t.Errorf("md misses %q:\n%s", mdRow, md)
+			}
+		}
+	}
+	for _, want := range []string{"# Agent runs in homelab/cqrs from 2026-12-11 07:00 to 2026-12-18 07:00 (UTC)", `| #4 | Lint, then \| format | open | ~$5.00 | $5.00 | 100% | 3 | 1 |`, "| PR #902 | Bump | open | ~$0.13 | none | — | 1 | 0 |", "| #7 | Docs | closed | ~$3.25 | no limit | no limit | 1 | 0 |"} {
+		if !strings.Contains(md, want) {
+			t.Errorf("md misses %q:\n%s", want, md)
+		}
+	}
+}
+
+// TestByPrintsOneTable: `--by` prints the table it names only (AC-2).
+func TestByPrintsOneTable(t *testing.T) {
+	headings := map[string]string{"ticket": "## Tickets", "agent": "## By agent", "model": "## By model", "workflow": "## By workflow", "week": "## By week"}
+	keys := map[string][]string{"ticket": {"tickets", "over_budget"}, "agent": {"by_agent"}, "model": {"by_model"}, "workflow": {"by_workflow"}, "week": {"by_week"}}
+	for _, by := range Tables {
+		t.Run(by, func(t *testing.T) {
+			md := write(t, sample(), by, "md")
+			_, all := decodeJSON(t, write(t, sample(), by, "json"))
+			cs := csvTables(t, write(t, sample(), by, "csv"))
+			for other, h := range headings {
+				if strings.Contains(md, h) != (other == by) {
+					t.Errorf("md with --by %s, heading %q:\n%s", by, h, md)
+				}
+				for _, k := range keys[other] {
+					if _, ok := all[k]; ok != (other == by) {
+						t.Errorf("json with --by %s, key %q present %t", by, k, ok)
+					}
+					if _, ok := cs[k]; ok != (other == by) {
+						t.Errorf("csv with --by %s, table %q present %t", by, k, ok)
+					}
+				}
+			}
+		})
+	}
+}
+
+// TestWithoutRunsTheTablesAreEmpty: no run in the period prints empty tables, and md says no agent
+// ran (AC-13).
+func TestWithoutRunsTheTablesAreEmpty(t *testing.T) {
+	r := Aggregate(nil, from, to)
+	md := write(t, r, "", "md")
+	for _, want := range []string{"No agent ran in this period.", "## Tickets\n\n| Ticket | Title | State | Spend | Budget | Used | Runs | Failed |\n|---|---|---|---|---|---|---|---|\n\n", "## By week\n\n| Week |"} {
+		if !strings.Contains(md, want) {
+			t.Errorf("md misses %q:\n%s", want, md)
+		}
+	}
+	out := write(t, r, "", "json")
+	for _, key := range []string{"tickets", "over_budget", "by_agent", "by_model", "by_workflow", "by_week"} {
+		if !strings.Contains(out, `"`+key+`": []`) {
+			t.Errorf("json misses an empty %s:\n%s", key, out)
+		}
+	}
+	if cs := write(t, r, "", "csv"); strings.Count(cs, "table,") != 6 || len(csvTables(t, cs)) != 0 {
+		t.Errorf("csv:\n%s", cs)
+	}
+}
+
+func TestWriteRefusesAnUnknownTableOrFormat(t *testing.T) {
+	tests := []struct{ by, format, flag string }{{"day", "md", "--by"}, {"", "xml", "--format"}}
+	for _, tt := range tests {
+		err := Write(&bytes.Buffer{}, "homelab/cqrs", sample(), tt.by, tt.format)
+		if err == nil || !strings.HasPrefix(err.Error(), tt.flag+":") {
+			t.Errorf("Write(%q, %q) = %v, want an error naming %s", tt.by, tt.format, err, tt.flag)
+		}
+	}
+}
