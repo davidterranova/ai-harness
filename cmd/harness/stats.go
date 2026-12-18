@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/digest"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/dispatch"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/stats"
@@ -96,11 +97,13 @@ func runStats(ctx context.Context, args []string, stdout, stderr io.Writer, gete
 	if err != nil {
 		return err
 	}
-	tickets, err := stats.Collect(ctx, client, bot, budgets, f.since, log)
+	tickets, challenges, err := digest.CollectStats(ctx, client, bot, budgets, f.since, log)
 	if err != nil {
 		return err
 	}
-	return stats.Write(stdout, cfg.Repo, stats.Aggregate(tickets, f.since, now), f.by, f.format)
+	report := stats.Aggregate(tickets, f.since, now)
+	report.Challenges = challenges
+	return stats.Write(stdout, cfg.Repo, report, f.by, f.format)
 }
 
 // botLogin is the login given, else the token's owner.

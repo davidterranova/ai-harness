@@ -1,6 +1,7 @@
 package project
 
 import (
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -98,6 +99,61 @@ func TestRefinementQuestions(t *testing.T) {
 				t.Errorf("Decides() = %t for %q", cfg.Decides(), tc.want)
 			}
 		})
+	}
+}
+
+// TestRefinementChallenge holds FR-1 and FR-2: refinement.challenge is off or on, missing means off,
+// and any other value fails with an error that names the key and both values (AC-1, AC-2, EC-1).
+func TestRefinementChallenge(t *testing.T) {
+	const base = "workflows:\n  default: feature\n  enabled:\n    feature: 1\n"
+	tests := map[string]struct {
+		extra   string
+		want    bool
+		wantErr string
+	}{
+		"not set: off":         {"", false, ""},
+		"refinement only":      {"refinement:\n  questions: decide\n", false, ""},
+		"empty value: off":     {"refinement:\n  challenge:\n", false, ""},
+		"off":                  {"refinement:\n  challenge: off\n", false, ""},
+		"on":                   {"refinement:\n  challenge: on\n", true, ""},
+		"quoted on":            {"refinement:\n  challenge: \"on\"\n", true, ""},
+		"with questions":       {"refinement:\n  questions: ask\n  challenge: on\n", true, ""},
+		"yes":                  {"refinement:\n  challenge: yes\n", false, `refinement.challenge: "yes" must be off or on`},
+		"true":                 {"refinement:\n  challenge: true\n", false, `refinement.challenge: "true" must be off or on`},
+		"empty string":         {"refinement:\n  challenge: \"\"\n", false, `refinement.challenge: "" must be off or on`},
+		"capitalised":          {"refinement:\n  challenge: On\n", false, `refinement.challenge: "On" must be off or on`},
+		"a mapping":            {"refinement:\n  challenge: {mode: on}\n", false, "refinement.challenge must be off or on"},
+		"misplaced at the top": {"challenge: on\n", false, "field challenge not found"},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			cfg, err := Decode([]byte(base + tc.extra))
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("Decode error = %v, want %q", err, tc.wantErr)
+				}
+				return
+			}
+			if err != nil || cfg.Challenges() != tc.want || cfg.Refinement.Challenge != tc.want {
+				t.Fatalf("Decode = %t, %v; want %t", cfg.Challenges(), err, tc.want)
+			}
+		})
+	}
+}
+
+// TestThisRepositoryChallenges holds FR-31: the harness's own project.yaml turns the challenge on
+// (AC-46).
+func TestThisRepositoryChallenges(t *testing.T) {
+	raw, err := os.ReadFile("../../.ai-harness/project.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Decode(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.Challenges() {
+		t.Error("refinement.challenge is not on in .ai-harness/project.yaml")
 	}
 }
 

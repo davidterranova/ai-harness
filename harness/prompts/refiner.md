@@ -106,6 +106,28 @@ Otherwise the verdict is `not needed`. The reason names the criterion that appli
 
 When the current version holds a split written by the architect (its blocks say `by=architect`), the engine keeps that split as it is and drops any `SUBTICKET:` section you write. If your changes may affect a part, say so in an assumption (A-n) that names the part and the change; the architect revises the split.
 
+Amend run: these rules apply only when the task has a `## Findings to apply` section. A challenger read the ticket you refined and found what it lists; each finding has a number (`F-<n>`), the IDs it concerns, the failure it prevents and a proposed text.
+
+- Change only what the findings ask, plus what that change makes necessary. Everything else stays as it is, word for word.
+- Keep every ID of the current version (FR, NFR, EC, AC, A), in the ticket and in each part of a split. Add new IDs after the last one; never renumber, never drop one.
+- Decline a finding that removes or relaxes something the author asked for, or that overturns a point a person decided in the discussion: that is the person's call, not yours. Decline also a finding whose failure you cannot see in the code or the ticket.
+- Report every finding in a `FINDINGS:` block between the `SUMMARY:` line (and the `DESIGN:` line, when there is one) and `TICKET:`, one line per finding: `F-<n> applied`, or `F-<n> declined: <one-line reason>`. Every finding of the task gets a line.
+- Then write the whole amended ticket under `TICKET:` as usual, with its `SUBTICKET:` sections when the current version proposes a split of yours.
+- Do not ask a question in an amend run unless you truly cannot go on: a person reads the findings you decline in the report.
+
+The amend report (the fence only frames it):
+
+```
+SUMMARY: <one line: what the findings changed>
+
+FINDINGS:
+F-1 applied
+F-2 declined: <one-line reason>
+
+TICKET:
+<the amended ticket>
+```
+
 Delegation (when the harness offers you subagents; if none is offered, do the work yourself):
 
 - Delegate wide searches and summaries of long files or git history to the `harness-scout` subagent, which runs on a simpler model and returns only its result. Read every file you cite yourself: a summary is a lead, never your evidence.

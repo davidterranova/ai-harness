@@ -175,11 +175,73 @@ func TestCounter(t *testing.T) {
 		{9, "ai-bot", "agent stopped: x\n<sub>implementer · m · ~$0.40 · [run](https://git/run/2)</sub>\n<!-- ai-harness:usage {nope} -->", true},
 	}
 	for _, cm := range comments {
-		if _, ok := c.Add(7, cm.id, cm.author, cm.body); ok != cm.counts {
+		if ok := len(c.Add(7, cm.id, cm.author, cm.body)) > 0; ok != cm.counts {
 			t.Errorf("comment %d (%s): counted %t, want %t", cm.id, cm.author, ok, cm.counts)
 		}
 	}
 	if !strings.Contains(logs.String(), "level=WARN") || !strings.Contains(logs.String(), "issue=7") || !strings.Contains(logs.String(), "comment=9") {
 		t.Errorf("logs = %s, want a warning naming issue 7 and comment 9", logs.String())
+	}
+}
+
+// A challenged refinement report holds the refiner's footer and record, then the challenger's: both
+// runs count, each with its cost and outcome, and once each (FR-27, FR-28).
+func TestReadAllReadsEveryRunOfAComment(t *testing.T) {
+	rec := func(id, agent string, cost float64, out Outcome) string {
+		return Format(Record{Version: Version, RunID: id, Agent: agent, Outcome: out, Usage: Usage{CostUSD: cost}})
+	}
+	foot := func(agent, cost string) string {
+		return "<sub>" + agent + " · m · 1 turns · 1s · 1 in / 1 out tokens · ~$" + cost + " · v1.0.0 · [run](https://git/run/1)</sub>"
+	}
+	type run struct {
+		agent  string
+		cost   float64
+		failed bool
+	}
+	tests := map[string]struct {
+		body      string
+		want      []run
+		malformed bool
+	}{
+		"two records": {
+			body: "📝 refined\n" + foot("refiner", "1.50") + "\n" + rec("9-c1", "refiner", 1.5, OK) + "\n" + foot("challenger", "0.70") + "\n" + rec("9-c1-challenger", "challenger", 0.7, Failed),
+			want: []run{{"refiner", 1.5, false}, {"challenger", 0.7, true}},
+		},
+		"two footers, no record: the last, as Read": {
+			body: "📝 refined\n" + foot("refiner", "1.50") + "\n" + foot("challenger", "0.70"),
+			want: []run{{"challenger", 0.7, false}},
+		},
+		"one footer, as Read": {
+			body: "agent stopped: x\n" + foot("implementer", "0.40"),
+			want: []run{{"implementer", 0.4, true}},
+		},
+		"a malformed record next to a good one": {
+			body:      foot("refiner", "1.50") + "\n" + rec("9-c1", "refiner", 1.5, OK) + "\n<!-- ai-harness:usage {nope} -->",
+			want:      []run{{"refiner", 1.5, false}},
+			malformed: true,
+		},
+		"no run": {body: "board sync moved it"},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			runs, err := ReadAll(tc.body)
+			var got []run
+			for _, r := range runs {
+				got = append(got, run{r.Agent, r.CostUSD, r.Failed})
+			}
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("ReadAll = %+v, want %+v", got, tc.want)
+			}
+			if errors.Is(err, ErrMalformed) != tc.malformed {
+				t.Errorf("err = %v, want malformed %t", err, tc.malformed)
+			}
+			c := Counter{Bot: "ai-bot"}
+			if n := len(c.Add(1, 1, "ai-bot", tc.body)); n != len(tc.want) {
+				t.Errorf("Counter.Add counted %d runs, want %d", n, len(tc.want))
+			}
+			if n := len(c.Add(1, 1, "ai-bot", tc.body)); n != 0 {
+				t.Errorf("Counter.Add counted %d runs again", n)
+			}
+		})
 	}
 }

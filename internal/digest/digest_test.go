@@ -94,6 +94,71 @@ func TestRenderWithoutRuns(t *testing.T) {
 
 var discard = slog.New(slog.NewTextHandler(io.Discard, nil))
 
+// challengedReport is a refinement report of a challenged round, as the round writes it (#268): the
+// refiner's footer and record, the challenger's when it ran, then the challenge marker.
+func challengedReport(run, marker string, challenger bool, challengerOutcome usage.Outcome) string {
+	rec := func(id, agent string, cost float64, out usage.Outcome) string {
+		return usage.Format(usage.Record{Version: usage.Version, RunID: id, Agent: agent, Model: "m", Outcome: out,
+			Usage: usage.Usage{CostUSD: cost}, Models: []usage.Model{{Model: "m", Usage: usage.Usage{CostUSD: cost}}}})
+	}
+	body := "📝 **The `refiner` agent refined this ticket.**\n\n**For you to decide**:\n\n- F-2 cut: quoted text with agent stopped: in it\n\n" +
+		foot("refiner", "1.50") + "\n" + rec(run, "refiner", 1.5, usage.OK)
+	if challenger {
+		body += "\n" + foot("challenger", "0.70") + "\n" + rec(run+"-challenger", "challenger", 0.7, challengerOutcome)
+	}
+	return body + "\n" + marker + "\n<!-- ai-harness:run agent=refiner -->"
+}
+
+// TestChallengedRefinementsAreCounted: a challenged report counts one refiner run and one challenger
+// run with their own costs; a failed challenge fails the challenger's run only; the markers give the
+// findings and the `/ai fix` after a challenged refinement, in the digest and in `harness stats`
+// (#268 AC-39 to AC-43).
+func TestChallengedRefinementsAreCounted(t *testing.T) {
+	ctx := context.Background()
+	mem := forge.NewMemory(workflow.ExclusiveScopes)
+	mem.AddIssue(4, true, "status/refinement")
+	mem.AddIssue(5, true, "status/refinement")
+	mem.AddComment(4, "ai-bot", challengedReport("9-c1", "<!-- ai-harness:challenge outcome=done amend=2 cut=1 escalate=0 applied=1 declined=1 -->", true, usage.OK))
+	mem.AddComment(4, "ai-bot", "> @dev: /ai fix more\n\n🔁 The refiner refines this ticket again with your instructions.\n\n<!-- ai-harness:retry -->\n<!-- ai-harness:fix challenged=yes -->")
+	mem.AddComment(5, "ai-bot", challengedReport("10-c2", "<!-- ai-harness:challenge outcome=failed amend=0 cut=0 escalate=0 applied=0 declined=0 -->", true, usage.Failed))
+	// A skipped challenge is not a run, and an acknowledgement after an unchallenged one is not counted.
+	mem.AddComment(5, "ai-bot", challengedReport("11-c3", "<!-- ai-harness:challenge outcome=skipped amend=0 cut=0 escalate=0 applied=0 declined=0 -->", false, ""))
+	mem.AddComment(5, "ai-bot", "🔁 The refiner refines this ticket again with your instructions.\n\n<!-- ai-harness:retry -->\n<!-- ai-harness:fix challenged=no -->")
+	// A person's comment that quotes a marker counts for nothing.
+	mem.AddComment(5, "dev", "<!-- ai-harness:challenge outcome=done amend=5 cut=0 escalate=0 applied=0 declined=0 -->")
+	from, to := period()
+
+	r := Collect(ctx, "homelab/cqrs", mem, "ai-bot", budgets{}, from, to, discard)
+	if r.Err != nil {
+		t.Fatal(r.Err)
+	}
+	if got := r.Runs["refiner"]; got.Runs != 3 || got.Failed != 0 || math.Abs(got.CostUSD-4.5) > 1e-9 {
+		t.Errorf("refiner runs = %+v, want 3 runs, none failed, $4.50 (AC-39, AC-40)", got)
+	}
+	if got := r.Runs["challenger"]; got.Runs != 2 || got.Failed != 1 || math.Abs(got.CostUSD-1.4) > 1e-9 {
+		t.Errorf("challenger runs = %+v, want 2 runs, 1 failed, $1.40 (AC-39, AC-40)", got)
+	}
+	if r.Refining.Runs != 3 {
+		t.Errorf("refinement baseline counts %d refiner runs, want 3", r.Refining.Runs)
+	}
+	want := Challenges{Challenged: 1, Amend: 2, Cut: 1, Declined: 1, FixesAfter: 1}
+	if r.Challenges != want {
+		t.Errorf("challenges = %+v, want %+v (AC-41, AC-42)", r.Challenges, want)
+	}
+	out := Render([]Repo{r, {Name: "homelab/gone", Err: errors.New("404 not found")}}, from, to, "https://git")
+	for _, line := range []string{"| homelab/cqrs | 1 | 2 | 1 | 0 | 1 | 1 |", "| **All** | 1 | 2 | 1 | 0 | 1 | 1 |", "| homelab/gone | could not be read: 404 not found | | | | | |"} {
+		if !strings.Contains(out, line) {
+			t.Errorf("digest misses %q:\n%s", line, out)
+		}
+	}
+
+	// `harness stats` counts the same, from the same comments (AC-43).
+	tickets, got, err := CollectStats(ctx, mem, "ai-bot", budgets{}, from, discard)
+	if err != nil || got != want || len(tickets) != 2 {
+		t.Errorf("CollectStats = %d tickets, %+v, %v; want 2, %+v", len(tickets), got, err, want)
+	}
+}
+
 func TestCollectCountsEachRunOnce(t *testing.T) {
 	rec := func(id string, cost float64) string {
 		return usage.Format(usage.Record{Version: usage.Version, RunID: id, Agent: "implementer", Model: "m", Outcome: usage.OK,
@@ -291,8 +356,8 @@ func TestRenderRefinement(t *testing.T) {
 			t.Errorf("digest misses %q:\n%s", want, out)
 		}
 	}
-	if got := strings.Count(out, "| homelab/gone | could not be read: 404 not found |"); got != 2 {
-		t.Errorf("the unreadable repository shows its error in %d tables, want 2:\n%s", got, out)
+	if got := strings.Count(out, "| homelab/gone | could not be read: 404 not found |"); got != 3 {
+		t.Errorf("the unreadable repository shows its error in %d tables, want 3 (activity, refinement, challenges):\n%s", got, out)
 	}
 }
 

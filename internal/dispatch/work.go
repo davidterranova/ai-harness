@@ -253,7 +253,8 @@ func (s *Service) RunState(ctx context.Context, number int64) (bool, error) {
 		return true, s.finishRun(ctx, number, claim.ID, body+"\n\n"+runTag(a.Name, entry, round))
 	}
 	s.setAgentLabel(ctx, number, labelWorking)
-	r := &stateRun{s: s, is: is, w: w, state: state, agent: a, claim: claim, tag: runTag(a.Name, entry, round), comments: comments, answer: answer}
+	r := &stateRun{s: s, is: is, w: w, state: state, agent: a, claim: claim, tag: runTag(a.Name, entry, round), entry: entry, comments: comments, answer: answer,
+		budget: budget, spentBefore: spent}
 	if err := r.execute(ctx); err != nil {
 		_ = s.States.Work.Discard(ctx)
 		if r.kept != nil { // whatever stopped the run, its commit is on a branch of its own
@@ -313,12 +314,17 @@ func (s *Service) setByPerson(label string, events []forge.LabelEvent) bool {
 // agentFor resolves a state's agent: its definition, then the repository's settings, then the
 // state's own prompt and model overrides, which win.
 func (s *Service) agentFor(hook *workflow.Hook) (agent.Agent, error) {
-	a, err := s.Agents.WithOverrides(hook.Agent, hook.Prompt, "")
+	return s.agentNamed(hook.Agent, hook.Prompt, hook.Model)
+}
+
+// agentNamed resolves an agent by name: its definition, then the repository's settings
+// (agents.<name> in project.yaml), then the given prompt and model, which win when not empty.
+func (s *Service) agentNamed(name, prompt, model string) (agent.Agent, error) {
+	a, err := s.Agents.WithOverrides(name, prompt, "")
 	if err != nil {
 		return agent.Agent{}, err
 	}
-	model := hook.Model
-	if set, ok := s.States.Project.Agents[hook.Agent]; ok {
+	if set, ok := s.States.Project.Agents[name]; ok {
 		a.Allow = append(append([]string(nil), a.Allow...), set.Allow...)
 		a.Deny = append(append([]string(nil), a.Deny...), set.Deny...)
 		if model == "" {
@@ -327,7 +333,7 @@ func (s *Service) agentFor(hook *workflow.Hook) (agent.Agent, error) {
 	}
 	if model != "" {
 		if a.Model, err = s.Agents.ResolveModel(model); err != nil {
-			return agent.Agent{}, fmt.Errorf("agent %s: %w", hook.Agent, err)
+			return agent.Agent{}, fmt.Errorf("agent %s: %w", name, err)
 		}
 	}
 	return a, nil
@@ -363,11 +369,15 @@ type stateRun struct {
 	agent    agent.Agent
 	claim    forge.Comment
 	tag      string
+	entry    int64 // the ticket's current stay in the state (entryID)
 	comments []forge.Comment
 	answer   *forge.Comment
 	spent    agent.Result
 	ci       ciChanges // the agent's reverted changes to CI files, handed to a human
 	kept     *keptWork // the run's commit, pushed to a branch of its own when its branch moved
+	// budget is the ticket's budget (0: none), and spentBefore what was spent on it before the run;
+	// a later run of the same round starts only while the spend stays below the budget (FR-25).
+	budget, spentBefore float64
 }
 
 func agentRequest(r *stateRun, task string) agent.Request {
@@ -667,25 +677,28 @@ func (r *stateRun) checkStopped(ctx context.Context) error {
 	return nil
 }
 
-func (r *stateRun) add(res agent.Result) {
-	r.spent.Turns += res.Turns
-	r.spent.Duration += res.Duration
-	r.spent.CostUSD += res.CostUSD
-	r.spent.InputTokens += res.InputTokens
-	r.spent.OutputTokens += res.OutputTokens
-	r.spent.CacheReadTokens += res.CacheReadTokens
-	r.spent.CacheWriteTokens += res.CacheWriteTokens
-	r.spent.Delegation = res.Delegation
+func (r *stateRun) add(res agent.Result) { addResult(&r.spent, res) }
+
+// addResult adds a run's figures to dst, which sums the runs of one agent.
+func addResult(dst *agent.Result, res agent.Result) {
+	dst.Turns += res.Turns
+	dst.Duration += res.Duration
+	dst.CostUSD += res.CostUSD
+	dst.InputTokens += res.InputTokens
+	dst.OutputTokens += res.OutputTokens
+	dst.CacheReadTokens += res.CacheReadTokens
+	dst.CacheWriteTokens += res.CacheWriteTokens
+	dst.Delegation = res.Delegation
 	for _, m := range res.Models {
-		if !slices.Contains(r.spent.Models, m) {
-			r.spent.Models = append(r.spent.Models, m)
+		if !slices.Contains(dst.Models, m) {
+			dst.Models = append(dst.Models, m)
 		}
 	}
 	for m, u := range res.ByModel {
-		if r.spent.ByModel == nil {
-			r.spent.ByModel = map[string]usage.Usage{}
+		if dst.ByModel == nil {
+			dst.ByModel = map[string]usage.Usage{}
 		}
-		r.spent.ByModel[m] = r.spent.ByModel[m].Add(u)
+		dst.ByModel[m] = dst.ByModel[m].Add(u)
 	}
 }
 

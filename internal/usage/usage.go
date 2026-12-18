@@ -178,6 +178,36 @@ func Read(body string) (run Run, ok bool, err error) {
 	return run, ok, err
 }
 
+// ReadAll reads every run a comment reports: one per usage record that starts a line, in their
+// order, else the one run Read reads (comments without a readable record: the last footer, or the
+// run that failed before it reported). A refinement report that the challenger read reports two
+// runs, the refiner's and the challenger's, each with its record. It returns no run for any other
+// comment. A non-nil error says a record is malformed or of an unknown version; the comment's other
+// records still count, and when none can be read its run is read as Read does.
+func ReadAll(body string) ([]Run, error) {
+	var runs []Run
+	var err error
+	for _, m := range recordLine.FindAllStringSubmatch(body, -1) {
+		rec, perr := parse(m[1])
+		if perr != nil {
+			err = perr
+			continue
+		}
+		runs = append(runs, Run{Key: "run " + rec.RunID, Agent: rec.Agent, CostUSD: rec.CostUSD, Failed: rec.Outcome == Failed, Record: &rec})
+	}
+	if len(runs) > 0 {
+		return runs, err
+	}
+	if err == nil && recordStart.MatchString(body) {
+		err = fmt.Errorf("%w: no JSON object", ErrMalformed)
+	}
+	// Without a record, exactly as Read: the last footer, as before records existed.
+	if run, ok := fallback(body); ok {
+		runs = append(runs, run)
+	}
+	return runs, err
+}
+
 func parse(doc string) (Record, error) {
 	var rec Record
 	if err := json.Unmarshal([]byte(doc), &rec); err != nil {
