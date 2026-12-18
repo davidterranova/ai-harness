@@ -458,19 +458,29 @@ func TestRefinerReportIntegration(t *testing.T) {
 	if os.Getenv("HARNESS_CLAUDE_IT") != "1" {
 		t.Skip("set HARNESS_CLAUDE_IT=1 to run against the real claude CLI")
 	}
-	is := forge.Issue{Number: 1, Title: "`harness version --json`"}
-	res := runRealRefiner(t, RefineTask("homelab/ai-harness", is, nil, "main", "", versionJSONRequest, nil))
-	if q := needsInputLine.FindStringSubmatch(res.Text); q != nil {
-		t.Fatalf("the refiner asked instead of refining a clear ticket: %s", q[1])
+	for _, tt := range []struct {
+		name    string
+		verdict verdictTask
+	}{
+		{name: "feature@8: no verdict asked"},
+		{name: "feature@9: a design verdict", verdict: verdictTask{Ask: true}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			is := forge.Issue{Number: 1, Title: "`harness version --json`"}
+			res := runRealRefiner(t, RefineTask("homelab/ai-harness", is, nil, "main", "", versionJSONRequest, nil, tt.verdict))
+			if q := needsInputLine.FindStringSubmatch(res.Text); q != nil {
+				t.Fatalf("the refiner asked instead of refining a clear ticket: %s", q[1])
+			}
+			rf, ok := parseRefinement(res.Text)
+			if !ok {
+				t.Fatalf("no TICKET section in the report:\n%s", res.Text)
+			}
+			if p := rf.problems(tt.verdict.Ask); len(p) > 0 {
+				t.Fatalf("report problems %v:\n%s", p, res.Text)
+			}
+			t.Logf("%d turns, $%.2f\n%s", res.Turns, res.CostUSD, refinedBody(rf, "original"))
+		})
 	}
-	rf, ok := parseRefinement(res.Text)
-	if !ok {
-		t.Fatalf("no TICKET section in the report:\n%s", res.Text)
-	}
-	if p := rf.problems(); len(p) > 0 {
-		t.Fatalf("report problems %v:\n%s", p, res.Text)
-	}
-	t.Logf("%d turns, $%.2f\n%s", res.Turns, res.CostUSD, refinedBody(rf, "original"))
 }
 
 // versionJSONRequest is the small ticket the real-CLI refiner tests refine.
@@ -522,7 +532,7 @@ func TestRefinerUnclearAnswerIntegration(t *testing.T) {
 		questionMarker}
 	answer := forge.Comment{ID: 3, Author: "dev", Body: "1. Wouldn't rejecting them break scripts that already call `harness version` with extra arguments?\n2. (a)"}
 	is := forge.Issue{Number: 1, Title: "`harness version --json`"}
-	res := runRealRefiner(t, RefineTask("homelab/ai-harness", is, []forge.Comment{question, answer}, "main", "", versionJSONRequest, &answer))
+	res := runRealRefiner(t, RefineTask("homelab/ai-harness", is, []forge.Comment{question, answer}, "main", "", versionJSONRequest, &answer, verdictTask{}))
 
 	if q := needsInputLine.FindStringSubmatch(res.Text); q != nil {
 		t.Logf("asked again, %d turns, $%.2f: %s", res.Turns, res.CostUSD, q[1])

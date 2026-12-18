@@ -174,7 +174,7 @@ func TestRefinerDecideModeIntegration(t *testing.T) {
 		t.Skip("set HARNESS_CLAUDE_IT=1 to run against the real claude CLI")
 	}
 	is := forge.Issue{Number: 1, Title: "Sort `harness workflows`"}
-	res := runRealRefinerIn(t, project.QuestionsDecide, RefineTask("homelab/ai-harness", is, nil, "main", "", conflictingRequest, nil))
+	res := runRealRefinerIn(t, project.QuestionsDecide, RefineTask("homelab/ai-harness", is, nil, "main", "", conflictingRequest, nil, verdictTask{}))
 	if q := needsInputLine.FindStringSubmatch(res.Text); q != nil {
 		t.Fatalf("the refiner asked instead of deciding: %s", q[1])
 	}
@@ -196,7 +196,7 @@ func TestRefinerAskModeIntegration(t *testing.T) {
 		t.Skip("set HARNESS_CLAUDE_IT=1 to run against the real claude CLI")
 	}
 	is := forge.Issue{Number: 1, Title: "Sort `harness workflows`"}
-	res := runRealRefinerIn(t, project.QuestionsAsk, RefineTask("homelab/ai-harness", is, nil, "main", "", conflictingRequest, nil))
+	res := runRealRefinerIn(t, project.QuestionsAsk, RefineTask("homelab/ai-harness", is, nil, "main", "", conflictingRequest, nil, verdictTask{}))
 	q := needsInputLine.FindStringSubmatch(res.Text)
 	if q == nil {
 		t.Fatalf("the refiner did not ask about the conflicting needs:\n%s", res.Text)
