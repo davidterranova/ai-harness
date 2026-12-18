@@ -260,7 +260,7 @@ func TestAReviewAndItsSummaryCarryOneRunsRecord(t *testing.T) {
 	if len(reviews) != 1 {
 		t.Fatalf("reviews = %+v", reviews)
 	}
-	review, summary := recordOf(t, reviews[0].Body), recordOf(t, lastComment(mem, 4))
+	review, summary := recordOf(t, reviews[0].Body), recordOf(t, lastReport(mem, 4))
 	for name, rec := range map[string]usage.Record{"review": review, "summary": summary} {
 		if rec.Agent != "reviewer" || rec.Outcome != usage.OK || rec.CostUSD != 0.3 || rec.Ticket != 4 {
 			t.Errorf("%s record = %+v", name, rec)

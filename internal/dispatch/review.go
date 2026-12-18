@@ -180,7 +180,9 @@ func (r *stateRun) review(ctx context.Context) error {
 	}
 	verdict := strings.ToLower(m[1])
 	body := strings.TrimSpace(verdictLine.ReplaceAllString(res.Text, ""))
-	rounds := len(runRecords(r.comments, s.Bot, r.agent.Name, -1)) + 1
+	// One number feeds the heading, the review marker (the fix part's title) and the stop message.
+	rounds := reviewRound(r.comments, s.Bot, number)
+	s.Log.Info("review round", "issue", number, "agent", r.agent.Name, "round", rounds)
 
 	// The ticket's status, not the review state, sends the work back. Gitea refuses "request changes"
 	// from a pull request's own author, which the bot is when the implementer opened it.
@@ -210,6 +212,14 @@ func (r *stateRun) review(ctx context.Context) error {
 	if err := s.T.CreateReview(ctx, pr.Number, state, text+"\n\n"+r.closing(usage.OK)); err != nil {
 		return fmt.Errorf("post the review: %w", err)
 	}
+	// Recorded at once, in a comment of its own: a failure later in the run keeps the round counted.
+	event := reviewEvent{Kind: reviewEventApprove}
+	if verdict == "changes" {
+		event = reviewEvent{Kind: reviewEventChanges, Round: rounds}
+	}
+	if err := s.recordReviewEvent(ctx, number, event); err != nil {
+		return err
+	}
 
 	var next string
 	switch {
@@ -218,7 +228,7 @@ func (r *stateRun) review(ctx context.Context) error {
 		next = "No blocking issue found: the ticket stays in **" + r.state.Column + "** for a human to approve and merge."
 	case rounds >= MaxReviewRounds:
 		s.setAgentLabel(ctx, number, labelNeedsInput)
-		next = fmt.Sprintf("Changes requested, but this was review round %d of %d: the ticket stays in **%s** for a human. Merge it, fix it by hand, or comment `/ai fix <what to do>` for one more round.", rounds, MaxReviewRounds, r.state.Column)
+		next = fmt.Sprintf("Changes requested, but this was review round %d of %d: the ticket stays in **%s** for a human. Merge it, fix it by hand, or comment `/ai fix <what to do>`: it opens one more fix round and starts the review count again.", rounds, MaxReviewRounds, r.state.Column)
 	case fix:
 		if next, err = r.openFixPart(ctx, pr, entry); err != nil {
 			return err
@@ -364,6 +374,9 @@ func (s *Service) Rework(ctx context.Context, number int64) (bool, error) {
 		if err := s.setStatus(ctx, number, back.Label); err != nil {
 			return false, err
 		}
+		if err := s.recordReviewEvent(ctx, number, reviewEvent{Kind: reviewEventRestart, Author: rv.Author, Source: sourceReview, ID: rv.ID}); err != nil {
+			return true, err
+		}
 		_, err = s.T.Comment(ctx, number, fmt.Sprintf("**ai-harness**: @%s requested changes on %s; the ticket goes back to **%s** for the implementer.", rv.Author, pr.URL, back.Column))
 		return true, err
 	}
@@ -490,6 +503,9 @@ func (s *Service) fix(ctx context.Context, number int64, cmd Command) error {
 	}
 	if err := s.setStatus(ctx, ticket, back.Label); err != nil {
 		s.withdrawOverride(ctx, announced)
+		return err
+	}
+	if err := s.recordReviewEvent(ctx, ticket, reviewEvent{Kind: reviewEventRestart, Author: cmd.Author, Source: sourceComment, ID: cmd.CommentID}); err != nil {
 		return err
 	}
 	where := "this ticket"

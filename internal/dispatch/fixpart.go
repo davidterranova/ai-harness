@@ -407,10 +407,21 @@ func (s *Service) openHumanFix(ctx context.Context, is forge.Issue, w workflow.W
 	if err == nil {
 		var part forge.Issue
 		if part, err = s.finishFixRound(ctx, is, w, state, parent, entry, src); err == nil {
-			return part, src, true, nil
+			// The part is open: a person's request starts the review count again. A failure to record it
+			// leaves the part as it is and reaches the job log.
+			return part, src, true, s.recordHumanRestart(ctx, is.Number, src)
 		}
 	}
 	return forge.Issue{}, fixSource{}, true, s.failFixRound(ctx, is.Number, err)
+}
+
+// recordHumanRestart records that a person's request opened a fix round, which starts the review count
+// again. The AI review's own fix round records nothing.
+func (s *Service) recordHumanRestart(ctx context.Context, ticket int64, src fixSource) error {
+	if !src.human() {
+		return nil
+	}
+	return s.recordReviewEvent(ctx, ticket, reviewEvent{Kind: reviewEventRestart, Author: src.Author, Source: src.Kind, ID: src.ID})
 }
 
 // failFixRound tells the ticket that a fix round stopped: a comment, and ai/failed (NFR-4). Comment
@@ -499,6 +510,9 @@ func (s *Service) resumeFixRound(ctx context.Context, is forge.Issue, w workflow
 		s.setAgentLabel(ctx, n, labelFailed)
 		body := fmt.Sprintf("**ai-harness**: the fix round stopped: %s\n\n[Run log](%s). Comment `/ai retry` to run it again.", oneLine(err.Error()), s.RunURL)
 		return true, true, s.finishRun(ctx, n, mine.ID, body)
+	}
+	if err := s.recordHumanRestart(ctx, n, src); err != nil {
+		return true, true, err
 	}
 	return true, true, s.finishRun(ctx, n, mine.ID, "🔎 "+fixSummary(part, src, to))
 }
