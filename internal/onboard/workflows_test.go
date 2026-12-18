@@ -47,8 +47,9 @@ func TestAgentsWorkflowsStartOnALineComment(t *testing.T) {
 }
 
 // The rendered agents workflow runs on a closed issue and a closed pull request, on Gitea and GitHub
-// (AC-24), even when the bot closed or merged it, and its checkout is the default branch's, never the
-// closed pull request's head (AC-37).
+// (AC-24), even when the bot closed or merged it. Its definition comes from the base branch
+// (pull_request_target) and its checkout is the default branch's, never the closed pull request's
+// head (AC-37).
 func TestAgentsWorkflowRunsOnAClosedIssueAndPullRequest(t *testing.T) {
 	cat := catalog(t)
 	o := rendering()
@@ -83,10 +84,15 @@ func TestAgentsWorkflowRunsOnAClosedIssueAndPullRequest(t *testing.T) {
 			if got := doc.On["issues"].Types; !slices.Contains(got, "closed") {
 				t.Errorf("issues types = %v, want closed among them", got)
 			}
-			if got := doc.On["pull_request"].Types; !slices.Equal(got, []string{"closed"}) {
-				t.Errorf("pull_request types = %v, want [closed]", got)
+			// pull_request_target: the platform reads the workflow from the base branch, so a pull
+			// request that edits it cannot run its own copy with the secrets (AC-37).
+			if got := doc.On["pull_request_target"].Types; !slices.Equal(got, []string{"closed"}) {
+				t.Errorf("pull_request_target types = %v, want [closed]", got)
 			}
-			if cond := doc.Jobs["dispatch"].If; !strings.Contains(cond, "github.event_name == 'pull_request'") {
+			if _, ok := doc.On["pull_request"]; ok {
+				t.Errorf("the workflow runs on pull_request, which reads it from the pull request's own version")
+			}
+			if cond := doc.Jobs["dispatch"].If; !strings.Contains(cond, "github.event_name == 'pull_request_target'") {
 				t.Errorf("the job skips a pull request the bot merged: if: %s", cond)
 			}
 			if !strings.Contains(src, `harness clone --depth 100 "$checkout"`) {

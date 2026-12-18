@@ -10,9 +10,10 @@ on:
     types: [created]
   issues:
     types: [opened, reopened, closed, labeled, unlabeled]
-  # The engine and the checkout come from the release and the default branch, never from the pull
-  # request's head.
-  pull_request:
+  # pull_request_target, not pull_request: the platform reads this file from the base branch, not
+  # from the closed pull request, so a pull request that edits it cannot run its own copy with the
+  # secrets. The engine and the checkout come from the release and the default branch.
+  pull_request_target:
     types: [closed]
   pull_request_review:
     types: [submitted]
@@ -24,7 +25,7 @@ jobs:
   dispatch:
     # Issue events and closed pull requests always run (a part may be due, including after the bot's
     # own move or merge); the bot's own comments and reviews never do.
-    if: github.event_name == 'issues' || github.event_name == 'pull_request' || github.event.sender.login != vars.HARNESS_BOT_LOGIN
+    if: github.event_name == 'issues' || github.event_name == 'pull_request_target' || github.event.sender.login != vars.HARNESS_BOT_LOGIN
     # Agent runs build and test code: they go to the runner (and container) that project.yaml's
     # runners.agent names. The runner needs sh, bash, curl, tar, git and sha256sum or shasum.
     runs-on: [[ .Agent.RunsOn ]]
