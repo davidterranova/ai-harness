@@ -68,10 +68,12 @@ func Collect(ctx context.Context, src Source, bot string, budgets Budgets, since
 type links struct {
 	ticketOf map[int64]int64   // pull request -> ticket
 	pullsOf  map[int64][]int64 // ticket -> its pull requests
-	pulls    []int64           // every open and merged pull request, linked or not
+	open     []int64           // every open pull request, linked or not
 }
 
 // readLinks reads the open and merged pull requests; a closed, unmerged one is not listed by the port.
+// Both are linked to their tickets, but only the open ones are kept in open: the listing of every
+// merged pull request's line comments would grow with the repository's history (NFR-1).
 func readLinks(ctx context.Context, src Source) (links, error) {
 	open, err := src.ListPullRequests(ctx)
 	if err != nil {
@@ -82,10 +84,12 @@ func readLinks(ctx context.Context, src Source) (links, error) {
 		return links{}, fmt.Errorf("list merged pull requests: %w", err)
 	}
 	l := links{ticketOf: map[int64]int64{}, pullsOf: map[int64][]int64{}}
-	for _, pr := range append(open, merged...) {
-		if !slices.Contains(l.pulls, pr.Number) {
-			l.pulls = append(l.pulls, pr.Number)
+	for _, pr := range open {
+		if !slices.Contains(l.open, pr.Number) {
+			l.open = append(l.open, pr.Number)
 		}
+	}
+	for _, pr := range append(open, merged...) {
 		if n, ok := nextactions.LinkedIssue(pr); ok && !slices.Contains(l.pullsOf[n], pr.Number) {
 			l.ticketOf[pr.Number] = n
 			l.pullsOf[n] = append(l.pullsOf[n], pr.Number)
@@ -95,15 +99,17 @@ func readLinks(ctx context.Context, src Source) (links, error) {
 }
 
 // recentItems reads what may report a run of the period: the comments written or edited since then
-// and, because that listing has no line comments, the line comments of the open and merged pull
-// requests, where an /ai ask on a diff line reports its run on a platform whose threads take replies.
+// and, because that listing has no line comments, the line comments of the open pull requests, where
+// an /ai ask on a diff line reports its run on a platform whose threads take replies. A merged pull
+// request's line threads are not listed here (NFR-1): a run in one is found by its ticket's whole-life
+// read, when the ticket has another run in the period.
 func recentItems(ctx context.Context, src Source, since time.Time, l links) ([]item, error) {
 	comments, err := src.CommentsSince(ctx, since)
 	if err != nil {
 		return nil, fmt.Errorf("list comments since %s: %w", since.UTC().Format(time.RFC3339), err)
 	}
 	items := commentItems(comments)
-	for _, p := range l.pulls {
+	for _, p := range l.open {
 		lines, err := src.ListLineComments(ctx, p)
 		if err != nil {
 			return nil, fmt.Errorf("list line comments of pull request #%d: %w", p, err)
