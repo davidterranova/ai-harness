@@ -79,6 +79,8 @@ Otherwise finish with this report (the fence below only frames the template: do 
 ```
 SUMMARY: <one line: what the refinement changed or settled>
 
+DESIGN: <required or not needed> — <one-line reason>
+
 TICKET:
 <the refined ticket, from "## Summary" to the end of "## Assumptions and open questions">
 
@@ -90,6 +92,17 @@ SUBTICKET: <title of the next part>
 ```
 
 Write `SUBTICKET:` sections only when you propose a split, at most 8. Do not repeat the original request, and do not add a "Proposed split" section yourself: the engine adds both to the ticket.
+
+Write the `DESIGN:` line only when the task asks for a design verdict. Then put the line `DESIGN: required — <reason>` or `DESIGN: not needed — <reason>` between `SUMMARY:` and `TICKET:`, with a one-line reason; write nothing about it in the ticket itself. The verdict says whether the architect should design the ticket before it is built: on `/ai approve`, a ticket judged required goes to Architecture. The verdict is `required` when the ticket does any of these:
+
+- it changes a port or interface contract, or crosses package boundaries;
+- it adds stored data, a format or a migration;
+- it adds a workflow version, state or label;
+- it touches a security surface (tokens, permissions, the CI handoff);
+- it has more than one viable approach, with different trade-offs against an NFR;
+- it needs a split whose parts depend on each other.
+
+Otherwise the verdict is `not needed`. The reason names the criterion that applies, or says why none does. Judge again on each refinement, even when the description holds a verdict a person edited: yours replaces it, so when you change it, say why in the reason.
 
 When the current version holds a split written by the architect (its blocks say `by=architect`), the engine keeps that split as it is and drops any `SUBTICKET:` section you write. If your changes may affect a part, say so in an assumption (A-n) that names the part and the change; the architect revises the split.
 

@@ -81,15 +81,19 @@ func byArchitect(parts []subticket) bool {
 	return false
 }
 
-// refinement is a refiner's report.
+// refinement is a refiner's report. Verdict is its design verdict, nil when it gave none, and
+// VerdictProblem what is wrong with the verdict line it gave.
 type refinement struct {
-	Summary    string
-	Ticket     string
-	Subtickets []subticket
+	Summary        string
+	Ticket         string
+	Subtickets     []subticket
+	Verdict        *designVerdict
+	VerdictProblem string
 }
 
-// parseRefinement reads a refiner's report: a SUMMARY line, a TICKET: section, then any number of
-// SUBTICKET: <title> sections, each running to the next marker line or the end.
+// parseRefinement reads a refiner's report: a SUMMARY line, an optional DESIGN: verdict line, a
+// TICKET: section, then any number of SUBTICKET: <title> sections, each running to the next marker
+// line or the end. A DESIGN: line after TICKET: is ticket text.
 func parseRefinement(text string) (refinement, bool) {
 	var out refinement
 	var cur *strings.Builder
@@ -101,6 +105,9 @@ func parseRefinement(text string) (refinement, bool) {
 		switch {
 		case summaryLine.MatchString(trimmed) && !found:
 			out.Summary = strings.TrimSpace(summaryLine.FindStringSubmatch(trimmed)[1])
+		case designLine.MatchString(trimmed) && !found && out.Verdict == nil:
+			v, problem := parseVerdictLine(designLine.FindStringSubmatch(trimmed)[1])
+			out.Verdict, out.VerdictProblem = &v, problem
 		case ticketLine.MatchString(trimmed) && !found:
 			found = true
 			cur = &ticket
@@ -126,10 +133,23 @@ func parseRefinement(text string) (refinement, bool) {
 }
 
 // problems lists what keeps a refinement from being delivered, as the agent should read it.
-func (rf refinement) problems() []string {
+// askVerdict is whether the task asked for a design verdict.
+func (rf refinement) problems(askVerdict bool) []string {
 	var out []string
+	switch {
+	case !askVerdict:
+	case rf.Verdict == nil:
+		out = append(out, fmt.Sprintf("The report has no design verdict: put the line %s between `SUMMARY:` and `TICKET:`.", verdictLineHelp))
+	case rf.VerdictProblem != "":
+		out = append(out, rf.VerdictProblem)
+	}
 	if miss := missingSections(rf.Ticket); len(miss) > 0 {
 		out = append(out, fmt.Sprintf("The ticket lacks the sections %s.", strings.Join(miss, ", ")))
+	}
+	for _, m := range []string{verdictBegin, verdictEnd} {
+		if strings.Contains(rf.Ticket, m) {
+			out = append(out, fmt.Sprintf("The ticket must not contain the engine marker `%s`: give the verdict on the `DESIGN:` line only.", m))
+		}
 	}
 	for i, st := range rf.Subtickets {
 		if st.Title == "" {
@@ -176,11 +196,14 @@ func splitBody(body string) (refined, original string) {
 	return strings.TrimSpace(body[:start]), inner
 }
 
-// refinedBody is the issue body after a refinement: the ticket, the proposed split if any, and the
-// original request, collapsed.
+// refinedBody is the issue body after a refinement: the ticket, the design verdict if any, the
+// proposed split if any, and the original request, collapsed.
 func refinedBody(rf refinement, original string) string {
 	var b strings.Builder
 	b.WriteString(rf.Ticket + "\n")
+	if rf.Verdict != nil {
+		b.WriteString("\n" + renderVerdict(*rf.Verdict) + "\n")
+	}
 	if len(rf.Subtickets) > 0 {
 		b.WriteString("\n" + renderSplit(rf.Subtickets))
 	}
@@ -242,20 +265,37 @@ func (r *stateRun) refine(ctx context.Context) error {
 	}
 	defer done()
 	refined, original := splitBody(r.is.Body)
-	// The design block is not the refiner's to rewrite: it is shown to neither the model nor the
-	// ticket template, and put back after the new ticket (FR-19).
-	task := RefineTask(r.s.Repo, r.is, r.comments, base, withoutDesign(refined), original, r.answer)
-	return r.runReport(ctx, task, "refinement",
-		"Finish with the full report in the format of the task: a `SUMMARY:` line, then `TICKET:` with every section of the template, then a `SUBTICKET: <title>` section per part if you propose a split.",
+	// The design verdict is asked for only on a workflow version where it routes the approval.
+	verdict := verdictTask{}
+	var previous *designVerdict
+	if _, ask := r.w.DesignRequiredTarget(r.state); ask {
+		verdict.Ask = true
+		verdict.Current, _ = verdictText(r.is.Body)
+		if v, ok := currentVerdict(r.is.Body); ok {
+			previous = &v
+		}
+	}
+	// The design block and the verdict block are not the refiner's to rewrite: they are shown to
+	// neither the model nor the ticket template. The design is put back after the new ticket (FR-19),
+	// and the verdict is the one of the report.
+	task := RefineTask(r.s.Repo, r.is, r.comments, base, withoutVerdict(withoutDesign(refined)), original, r.answer, verdict)
+	retry := "Finish with the full report in the format of the task: a `SUMMARY:` line, then `TICKET:` with every section of the template, then a `SUBTICKET: <title>` section per part if you propose a split."
+	if verdict.Ask {
+		retry = "Finish with the full report in the format of the task: a `SUMMARY:` line, a `DESIGN:` line with your verdict and its reason, then `TICKET:` with every section of the template, then a `SUBTICKET: <title>` section per part if you propose a split."
+	}
+	return r.runReport(ctx, task, "refinement", retry,
 		func(text string) ([]string, func() error, error) {
 			rf, ok := parseRefinement(text)
 			if !ok {
 				return []string{"Your last message has no `TICKET:` section, so it is not a report."}, nil, nil
 			}
+			if !verdict.Ask { // feature@8 and earlier: a verdict is neither asked for nor written
+				rf.Verdict, rf.VerdictProblem = nil, ""
+			}
 			if _, kept := architectSplitSection(r.is.Body); !kept && len(rf.Subtickets) > MaxSubtickets {
 				return nil, nil, fmt.Errorf("the refinement proposes %d sub-tickets; at most %d are allowed", len(rf.Subtickets), MaxSubtickets)
 			}
-			return rf.problems(), func() error { return r.deliverRefinement(ctx, rf, original) }, nil
+			return rf.problems(verdict.Ask), func() error { return r.deliverRefinement(ctx, rf, original, previous) }, nil
 		})
 }
 
@@ -307,7 +347,8 @@ func (r *stateRun) runReport(ctx context.Context, task, what, retry string, chec
 }
 
 // deliverRefinement writes the refined body and replaces the run's comment with a short report.
-func (r *stateRun) deliverRefinement(ctx context.Context, rf refinement, original string) error {
+// previous is the design verdict the description held before the run, nil when none.
+func (r *stateRun) deliverRefinement(ctx context.Context, rf refinement, original string, previous *designVerdict) error {
 	s, number := r.s, r.is.Number
 	// An architect split is kept as it is, and the refiner's parts are dropped (A-11).
 	kept, keepSplit := architectSplitSection(r.is.Body)
@@ -334,6 +375,9 @@ func (r *stateRun) deliverRefinement(ctx context.Context, rf refinement, origina
 		b.WriteString(" " + rf.Summary)
 	}
 	b.WriteString("\n\nThe description now holds the refined ticket; your original request is kept, collapsed, at the bottom.\n")
+	if rf.Verdict != nil {
+		writeVerdictReport(&b, *rf.Verdict, previous)
+	}
 	if as := assumption.FindAllString(rf.Ticket, -1); len(as) > 0 {
 		b.WriteString("\n**Check these assumptions**, made where the ticket was silent:\n\n")
 		for _, a := range as {
@@ -357,8 +401,9 @@ func (r *stateRun) deliverRefinement(ctx context.Context, rf refinement, origina
 
 // RefineTask is the prompt of a refinement round: the original request, the current refined
 // version if there is one, the discussion (feedback such as `/ai fix` comes through it) and the
-// answer to the agent's last question.
-func RefineTask(repo string, is forge.Issue, comments []forge.Comment, base, refined, original string, answer *forge.Comment) string {
+// answer to the agent's last question. verdict says whether to ask for a design verdict, and shows
+// the one the description holds.
+func RefineTask(repo string, is forge.Issue, comments []forge.Comment, base, refined, original string, answer *forge.Comment, verdict verdictTask) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Refine issue #%d of the repository %s. The repository is checked out in the current directory, on its default branch `%s`, for reading only.\n\n", is.Number, repo, base)
 	fmt.Fprintf(&b, "## Issue #%d: %s\n\n### Original request\n\n%s\n", is.Number, is.Title, orNone(clip(original, originalLimit)))
@@ -368,6 +413,7 @@ func RefineTask(repo string, is forge.Issue, comments []forge.Comment, base, ref
 	if _, ok := architectSplitSection(refined); ok {
 		b.WriteString("\nThe `## Proposed split` above was written by the architect (its blocks say `by=architect`). The engine keeps it as it is and drops any `SUBTICKET:` section you write. If your changes may affect it, add an assumption (A-n) that names the part and the change.\n")
 	}
+	writeVerdictTask(&b, verdict)
 	b.WriteString(discussion(comments))
 	if answer != nil {
 		fmt.Fprintf(&b, "\n## Answer to your question, from @%s\n\n%s\n", answer.Author, answer.Body)

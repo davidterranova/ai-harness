@@ -247,6 +247,34 @@ func TestFixPartTarget(t *testing.T) {
 	}
 }
 
+func TestDesignRequiredTarget(t *testing.T) {
+	states := []State{{ID: "refinement", Label: "status/refinement", Column: "Refinement"},
+		{ID: "architecture", Label: "status/architecture", Column: "Architecture"}, {ID: "done", Label: "status/done", Column: "Done"}}
+	human := Transition{From: "refinement", To: "architecture", By: []string{"human"}}
+	event := Transition{From: "refinement", To: "architecture", By: []string{"event:design_required"}}
+	tests := map[string]struct {
+		transitions []Transition
+		from        string
+		want        string
+	}{
+		"the event leads from refinement to architecture": {transitions: []Transition{human, event}, from: "refinement", want: "architecture"},
+		"not from another state":                          {transitions: []Transition{human, event}, from: "done"},
+		"a human move alone is not the event":             {transitions: []Transition{human}, from: "refinement"},
+		"another event is not this one":                   {transitions: []Transition{{From: "refinement", To: "architecture", By: []string{"event:split_approved"}}}, from: "refinement"},
+		"no transition":                                   {from: "refinement"},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			w := Workflow{Name: "feature", Version: 1, Board: "B", ClosedState: "done", States: states, Transitions: tt.transitions}
+			from, _ := w.StateByID(tt.from)
+			to, ok := w.DesignRequiredTarget(from)
+			if to.ID != tt.want || ok != (tt.want != "") {
+				t.Errorf("DesignRequiredTarget(%s) = %q, %t, want %q", tt.from, to.ID, ok, tt.want)
+			}
+		})
+	}
+}
+
 func TestOnEnterAndAllows(t *testing.T) {
 	const src = `
 name: feature

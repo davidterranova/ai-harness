@@ -1,0 +1,35 @@
+# Feature workflow, version 9: version 8, plus a move from Refinement to Architecture that the engine
+# makes (`design_required`): the refiner judges whether a ticket needs a technical design, and
+# `/ai approve` in Refinement sends a ticket judged "required" to Architecture, where the architect
+# starts. Every other ticket still goes to Todo. The human move `refinement → architecture` stays.
+# The rest is version 8.
+name: feature
+version: 9
+board: Feature
+closed_state: done
+split_state: split
+states:
+  - { id: refinement,  label: status/refinement,  column: Refinement,  on_enter: refiner }
+  - { id: architecture, label: status/architecture, column: Architecture, on_enter: architect }
+  - { id: todo,        label: status/todo,        column: Todo }
+  - { id: in-progress, label: status/in-progress, column: In Progress, on_enter: { agent: implementer, prompt: prompts/implementer-ask-first.md } }
+  - { id: in-review,   label: status/in-review,   column: In Review,   on_enter: reviewer }
+  - { id: split,       label: status/split,       column: Split }
+  - { id: done,        label: status/done,        column: Done }
+transitions:
+  - { from: refinement,   to: todo,         by: human }   # `/ai approve`, or by hand
+  - { from: refinement,   to: architecture, by: human }   # design it first
+  - { from: architecture, to: todo,         by: human }   # `/ai approve`, or by hand
+  - { from: architecture, to: refinement,   by: human }   # refine it again
+  - { from: todo,         to: refinement,   by: human }   # refine it (again)
+  - { from: todo,         to: architecture, by: human }   # design it (again)
+  - { from: todo,         to: in-progress,  by: human }
+  - { from: in-progress,  to: todo,         by: human }
+  - { from: in-progress,  to: in-review,    by: [agent:implementer, human] }
+  - { from: in-review,    to: in-progress,  by: [agent:reviewer, human] }
+  - { from: in-review,    to: done,         by: [human, event:pr_merged] }
+  - { from: refinement,   to: split,        by: event:split_approved }   # `/ai approve` with a split
+  - { from: architecture, to: split,        by: event:split_approved }   # `/ai approve` with a split
+  - { from: split,        to: in-review,    by: event:parts_done }       # the whole feature is reviewed
+  - { from: in-review,    to: split,        by: event:fix_part_opened }  # a review asked for changes: a fix part
+  - { from: refinement,   to: architecture, by: event:design_required }  # `/ai approve` with a "required" design verdict
