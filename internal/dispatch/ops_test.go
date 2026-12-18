@@ -405,7 +405,7 @@ func TestBudgetReachedSaysHowToGoOn(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			_, svc := workSetup(t, &scriptRunner{}, &fakeWork{}, nil)
 			svc.Agents.Claude.TicketBudgetUSD, svc.Agents.Claude.MaxTicketBudgetUSD = 5, tt.ceiling
-			got := svc.howToGoOn(tt.spent, 5)
+			got := svc.howToGoOn("retry", tt.spent, 5)
 			for _, w := range tt.want {
 				if !strings.Contains(got, w) {
 					t.Errorf("misses %q:\n%s", w, got)
