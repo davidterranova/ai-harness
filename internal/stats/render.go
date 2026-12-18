@@ -11,9 +11,12 @@ import (
 	"time"
 )
 
-// Tables are the tables `--by` selects: the tickets (with those at or over budget), and the totals by
-// agent, model, workflow and week.
-var Tables = []string{"ticket", "agent", "model", "workflow", "week"}
+// Tables are the tables `--by` selects: the tickets (with those at or over budget), the totals by
+// agent, model, workflow and week, and the challenger's counts.
+var Tables = []string{"ticket", "agent", "model", "workflow", "week", "challenge"}
+
+// withChallenges tells whether the selection by shows the challenger's counts.
+func withChallenges(by string) bool { return by == "" || by == "challenge" }
 
 // Formats are the output formats: Markdown rounds costs to cents, JSON and CSV keep them unrounded.
 var Formats = []string{"md", "json", "csv"}
@@ -101,6 +104,10 @@ func writeMarkdown(w io.Writer, repo string, r Report, by string) error {
 			fmt.Fprintf(&b, "| %s | %d | %d | %d | %d | %d | %d | ~$%.2f |\n", cell(t.Key), t.Runs, t.Failed, t.InputTokens, t.OutputTokens, t.CacheReadTokens, t.CacheWriteTokens, t.CostUSD)
 		}
 	}
+	if withChallenges(by) {
+		b.WriteString("\n## Challenges\n\nThe refinements of the period that the challenger read (`refinement.challenge: on`), their findings, and the `/ai fix` comments that followed a challenged refinement: what the challenger missed.\n\n")
+		fmt.Fprintf(&b, "| %s |\n|---|---|---|---|---|---|\n| %s |\n", ChallengeColumns, r.Challenges.Cells())
+	}
 	_, err := io.WriteString(w, b.String())
 	return err
 }
@@ -164,16 +171,20 @@ func totalsJSON(rows []Total) *[]totalJSON {
 
 func writeJSON(w io.Writer, repo string, r Report, by string) error {
 	doc := struct {
-		Repo       string        `json:"repo"`
-		From       string        `json:"from"`
-		To         string        `json:"to"`
-		Tickets    *[]ticketJSON `json:"tickets,omitempty"`
-		OverBudget *[]ticketJSON `json:"over_budget,omitempty"`
-		ByAgent    *[]totalJSON  `json:"by_agent,omitempty"`
-		ByModel    *[]totalJSON  `json:"by_model,omitempty"`
-		ByWorkflow *[]totalJSON  `json:"by_workflow,omitempty"`
-		ByWeek     *[]totalJSON  `json:"by_week,omitempty"`
+		Repo       string          `json:"repo"`
+		From       string          `json:"from"`
+		To         string          `json:"to"`
+		Tickets    *[]ticketJSON   `json:"tickets,omitempty"`
+		OverBudget *[]ticketJSON   `json:"over_budget,omitempty"`
+		ByAgent    *[]totalJSON    `json:"by_agent,omitempty"`
+		ByModel    *[]totalJSON    `json:"by_model,omitempty"`
+		ByWorkflow *[]totalJSON    `json:"by_workflow,omitempty"`
+		ByWeek     *[]totalJSON    `json:"by_week,omitempty"`
+		Challenges *challengesJSON `json:"challenges,omitempty"`
 	}{Repo: repo, From: r.From.UTC().Format(time.RFC3339), To: r.To.UTC().Format(time.RFC3339)}
+	if withChallenges(by) {
+		doc.Challenges = r.Challenges.json()
+	}
 	if by == "" || by == "ticket" {
 		doc.Tickets, doc.OverBudget = ticketsJSON(r.Tickets), ticketsJSON(r.OverBudget)
 	}
@@ -210,6 +221,9 @@ func writeCSV(w io.Writer, r Report, by string) error {
 				strconv.Itoa(t.CacheReadTokens), strconv.Itoa(t.CacheWriteTokens), number(t.CostUSD)})
 		}
 		blocks = append(blocks, block)
+	}
+	if withChallenges(by) {
+		blocks = append(blocks, r.Challenges.csv())
 	}
 	for i, block := range blocks {
 		if i > 0 {

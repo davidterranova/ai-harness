@@ -16,5 +16,8 @@ checks:
 
 # The refiner decides open points on its own, and asks only about an unclear goal, a missing
 # threshold or a costly option nothing favours (docs/usage.md).
+# A challenger reads each refined ticket in the same job, and the refiner applies its amend findings
+# (docs/usage.md).
 refinement:
   questions: decide
+  challenge: on

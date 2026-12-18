@@ -53,6 +53,9 @@ type Report struct {
 	OverBudget []TicketRow
 	// The totals of the runs of the period, by key.
 	ByAgent, ByModel, ByWorkflow, ByWeek []Total
+	// Challenges counts the challenges of the refinements reported in the period; Aggregate leaves
+	// it zero, and the caller that reads the comments' markers fills it.
+	Challenges Challenges
 }
 
 // Ran tells whether any agent ran in the period.

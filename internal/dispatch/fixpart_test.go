@@ -282,8 +282,7 @@ func TestNoFixPartInTheLastRound(t *testing.T) {
 	ctx := context.Background()
 	mem, svc := v8Setup(t, &scriptRunner{replies: []agent.Result{{Text: fixReview}}}, &fakeWork{})
 	splitParent(t, mem, parentBranchOf5)
-	mem.AddComment(5, "ai-bot", "old\n\n"+runTag("reviewer", 1, 1))
-	mem.AddComment(5, "ai-bot", "old\n\n"+runTag("reviewer", 1, 2))
+	countedRounds(mem, 5, 2)
 
 	if ran, err := svc.RunState(ctx, 5); err != nil || !ran {
 		t.Fatalf("RunState = %t, %v", ran, err)
@@ -387,8 +386,7 @@ func TestUnreadableChangesKeepTodayOutsideAFixPart(t *testing.T) {
 	t.Run("the last round", func(t *testing.T) {
 		mem, svc := v8Setup(t, &scriptRunner{replies: []agent.Result{{Text: unreadable}}}, &fakeWork{})
 		splitParent(t, mem, parentBranchOf5)
-		mem.AddComment(5, "ai-bot", "old\n\n"+runTag("reviewer", 1, 1))
-		mem.AddComment(5, "ai-bot", "old\n\n"+runTag("reviewer", 1, 2))
+		countedRounds(mem, 5, 2)
 		if ran, err := svc.RunState(ctx, 5); err != nil || !ran {
 			t.Fatalf("RunState = %t, %v", ran, err)
 		}

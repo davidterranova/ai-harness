@@ -260,7 +260,7 @@ func TestAReviewAndItsSummaryCarryOneRunsRecord(t *testing.T) {
 	if len(reviews) != 1 {
 		t.Fatalf("reviews = %+v", reviews)
 	}
-	review, summary := recordOf(t, reviews[0].Body), recordOf(t, lastComment(mem, 4))
+	review, summary := recordOf(t, reviews[0].Body), recordOf(t, lastReport(mem, 4))
 	for name, rec := range map[string]usage.Record{"review": review, "summary": summary} {
 		if rec.Agent != "reviewer" || rec.Outcome != usage.OK || rec.CostUSD != 0.3 || rec.Ticket != 4 {
 			t.Errorf("%s record = %+v", name, rec)
@@ -442,9 +442,7 @@ func TestABudgetStopCountsAsOneFailedRunCostingNothing(t *testing.T) {
 	c := usage.Counter{Bot: "ai-bot"}
 	n := 0
 	for _, cm := range []forge.Comment{{ID: 1, Author: "ai-bot", Body: body}, {ID: 2, Author: "ai-bot", Body: body}} {
-		if _, ok := c.Add(3, cm.ID, cm.Author, cm.Body); ok {
-			n++
-		}
+		n += len(c.Add(3, cm.ID, cm.Author, cm.Body))
 	}
 	if n != 2 {
 		t.Errorf("two budget stops count as %d runs, want 2", n)

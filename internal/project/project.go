@@ -55,10 +55,48 @@ const (
 type RefinementSettings struct {
 	// Questions is QuestionsAsk or QuestionsDecide; Decode turns an empty value into QuestionsAsk.
 	Questions string
+	// Challenge is whether a challenger reads each refined ticket in the same job
+	// (refinement.challenge: on); a missing key is off.
+	Challenge bool
 }
 
 // Decides reports whether the refiner decides open points on its own (refinement.questions: decide).
 func (c Config) Decides() bool { return c.Refinement.Questions == QuestionsDecide }
+
+// Challenges reports whether a challenger reads each refined ticket (refinement.challenge: on).
+func (c Config) Challenges() bool { return c.Refinement.Challenge }
+
+// The values of refinement.challenge.
+const (
+	ChallengeOff = "off"
+	ChallengeOn  = "on"
+)
+
+// challengeMode is refinement.challenge in the file: a scalar, matched exactly by Decode. yaml.v3
+// reads an unquoted on, yes or true into it as that word, so the check is on the text.
+type challengeMode string
+
+func (c *challengeMode) UnmarshalYAML(n *yaml.Node) error {
+	if n.Kind != yaml.ScalarNode {
+		return fmt.Errorf("line %d: refinement.challenge must be %s or %s", n.Line, ChallengeOff, ChallengeOn)
+	}
+	*c = challengeMode(n.Value)
+	return nil
+}
+
+// checkChallenge reads refinement.challenge: missing means off, and only off and on pass.
+func checkChallenge(v *challengeMode) (bool, error) {
+	if v == nil {
+		return false, nil
+	}
+	switch *v {
+	case ChallengeOff:
+		return false, nil
+	case ChallengeOn:
+		return true, nil
+	}
+	return false, fmt.Errorf("refinement.challenge: %q must be %s or %s", string(*v), ChallengeOff, ChallengeOn)
+}
 
 // questionsMode is refinement.questions in the file: a scalar, matched exactly by Decode.
 type questionsMode string
@@ -251,7 +289,8 @@ type fileModel struct {
 		Sync  runnerFile `yaml:"sync"`
 	} `yaml:"runners"`
 	Refinement struct {
-		Questions questionsMode `yaml:"questions"`
+		Questions questionsMode  `yaml:"questions"`
+		Challenge *challengeMode `yaml:"challenge"`
 	} `yaml:"refinement"`
 }
 
@@ -282,6 +321,9 @@ func Decode(raw []byte) (Config, error) {
 		return Config{}, fmt.Errorf("project config: %w", err)
 	}
 	cfg.Refinement.Questions = questions
+	if cfg.Refinement.Challenge, err = checkChallenge(m.Refinement.Challenge); err != nil {
+		return Config{}, fmt.Errorf("project config: %w", err)
+	}
 	if b := cfg.TicketBudgetUSD; b != nil && *b < 0 {
 		return Config{}, errors.New("limits.ticket_budget_usd must be 0 (no limit) or more")
 	}

@@ -15,29 +15,31 @@ type Counter struct {
 	seen map[string]bool
 }
 
-// Add reads a comment on the given issue or pull request (0 when not known). It returns the run the
-// comment reports, and false when the comment reports none, is not the bot's, or reports a run
-// already counted.
-func (c *Counter) Add(issue, comment int64, author, body string) (Run, bool) {
+// Add reads a comment on the given issue or pull request (0 when not known). It returns the runs the
+// comment reports (ReadAll) that were not counted yet: none when the comment reports none, is not
+// the bot's, or reports only runs already counted. A refinement report that was challenged reports
+// two runs.
+func (c *Counter) Add(issue, comment int64, author, body string) []Run {
 	if author != c.Bot {
-		return Run{}, false
+		return nil
 	}
-	run, ok, err := Read(body)
+	runs, err := ReadAll(body)
 	if err != nil && c.Log != nil {
 		c.Log.Warn("reading the run from its footer: the usage record cannot be read", "issue", issue, "comment", comment, "error", err)
 	}
-	if !ok {
-		return Run{}, false
+	var out []Run
+	for _, run := range runs {
+		if run.Key == "" { // a run that failed before it reported has no footer: its comment is the run
+			run.Key = "comment " + strconv.FormatInt(issue, 10) + "/" + strconv.FormatInt(comment, 10)
+		}
+		if c.seen == nil {
+			c.seen = map[string]bool{}
+		}
+		if c.seen[run.Key] {
+			continue
+		}
+		c.seen[run.Key] = true
+		out = append(out, run)
 	}
-	if run.Key == "" { // a run that failed before it reported has no footer: its comment is the run
-		run.Key = "comment " + strconv.FormatInt(issue, 10) + "/" + strconv.FormatInt(comment, 10)
-	}
-	if c.seen == nil {
-		c.seen = map[string]bool{}
-	}
-	if c.seen[run.Key] {
-		return Run{}, false
-	}
-	c.seen[run.Key] = true
-	return run, true
+	return out
 }

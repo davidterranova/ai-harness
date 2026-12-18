@@ -386,7 +386,7 @@ func (s *Service) reply(ctx context.Context, number int64, cmd Command, body str
 }
 
 func replyBody(cmd Command, body string) string {
-	quote := "> @" + cmd.Author + ": " + usage.Neutralise(firstLine("/ai "+cmd.Verb+" "+cmd.Args))
+	quote := "> @" + cmd.Author + ": " + neutralise(firstLine("/ai "+cmd.Verb+" "+cmd.Args))
 	return quote + "\n\n" + body + "\n\n" + cmd.marker()
 }
 

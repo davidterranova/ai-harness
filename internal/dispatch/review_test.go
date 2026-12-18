@@ -226,7 +226,7 @@ func TestReviewRoundsAreCapped(t *testing.T) {
 	if status(mem, 4) != "status/in-review" || !is.HasLabel("ai/needs-input") {
 		t.Fatalf("after %d rounds: labels %v", MaxReviewRounds, is.Labels)
 	}
-	if c := lastComment(mem, 4); !strings.Contains(c, "review round 3 of 3") || !strings.Contains(c, "/ai fix") {
+	if c := lastReport(mem, 4); !strings.Contains(c, "review round 3 of 3") || !strings.Contains(c, "/ai fix") {
 		t.Fatalf("cap message = %q", c)
 	}
 	if ran, _ := svc.RunState(ctx, 4); ran {
