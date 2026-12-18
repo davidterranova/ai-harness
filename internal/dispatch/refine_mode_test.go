@@ -231,6 +231,8 @@ func TestTheHarnessHasTheDecideRules(t *testing.T) {
 	for _, want := range []string{
 		"`refinement.questions: decide`", "Summary", "threshold", "costly to reverse", "published workflow version",
 		"(design)", "stale claim", "**A-n** (decided)", "Rejected:", "Reason:", "`/ai fix A-n: (<letter>)`", "ask which point or option was meant",
+		"settle them in the rewrite after the answer", "keep every other ID", "Apply it without a question",
+		"an assumption that names that part", "keep its IDs",
 	} {
 		if !strings.Contains(rules, want) {
 			t.Errorf("the decide rules lack %q", want)
