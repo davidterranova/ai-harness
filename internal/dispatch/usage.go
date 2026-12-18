@@ -118,7 +118,7 @@ func (s *Service) newSpend() *spend { return &spend{runs: usage.Counter{Bot: s.B
 
 // add counts the run a comment, review or line comment on issue reports, if any.
 func (sp *spend) add(issue, id int64, author, body string) {
-	if run, ok := sp.runs.Add(issue, id, author, body); ok {
+	for _, run := range sp.runs.Add(issue, id, author, body) {
 		sp.total += run.CostUSD
 	}
 }

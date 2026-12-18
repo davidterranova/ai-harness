@@ -1,7 +1,9 @@
 package dispatch
 
 import (
+	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/usage"
@@ -29,6 +31,25 @@ func ParseRun(body string) (RunInfo, bool) {
 		return RunInfo{}, false
 	}
 	return RunInfo{Agent: run.Agent, CostUSD: run.CostUSD, Failed: run.Failed}, true
+}
+
+// ParseRuns reads every run a bot comment reports (usage.ReadAll): one per usage record, else the one
+// run ParseRun reads, so that a challenged refinement report gives the refiner's run and the
+// challenger's (FR-28). A record says whether its run failed; for a report with a challenge marker
+// whose record cannot be read, the marker says it (the refiner never, the challenger when the
+// challenge failed), because its text quotes findings and is not scanned for failures.
+func ParseRuns(body string) []RunInfo {
+	runs, _ := usage.ReadAll(body)
+	ch, challenged := ParseChallenge(body)
+	out := make([]RunInfo, 0, len(runs))
+	for _, run := range runs {
+		info := RunInfo{Agent: run.Agent, CostUSD: run.CostUSD, Failed: run.Failed}
+		if challenged && run.Record == nil {
+			info.Failed = run.Agent == "challenger" && ch.Outcome == ChallengeFailed
+		}
+		out = append(out, info)
+	}
+	return out
 }
 
 // QuestionInfo is what one of the bot's question comments (see ask) says: the agent that asked
@@ -72,6 +93,77 @@ func ParseQuestion(body string) (QuestionInfo, bool) {
 	}
 	info.Questions = max(info.Questions, 1)
 	return info, true
+}
+
+// The outcomes of a challenge, as its marker records them (FR-29).
+const (
+	// ChallengeDone: the challenger ran and gave a usable report.
+	ChallengeDone = "done"
+	// ChallengeSkipped: the challenge did not start, for the ticket's budget. It is not a run.
+	ChallengeSkipped = "skipped"
+	// ChallengeFailed: the challenger failed, timed out or was unusable twice: one failed run.
+	ChallengeFailed = "failed"
+	// ChallengeStopped: a person paused the ticket during the round: a run that did not fail.
+	ChallengeStopped = "stopped"
+)
+
+// ChallengeInfo is what the challenge marker of a refinement report says: the challenge's outcome,
+// its findings by kind, and how many the refiner applied and declined.
+type ChallengeInfo struct {
+	Outcome              string
+	Amend, Cut, Escalate int
+	Applied, Declined    int
+}
+
+// Findings is the number of findings of every kind.
+func (c ChallengeInfo) Findings() int { return c.Amend + c.Cut + c.Escalate }
+
+// challengeMarkerRe reads the marker challengeMarker writes. It must start a line, as the engine
+// writes it, so that an agent's quoted text never counts.
+var challengeMarkerRe = regexp.MustCompile(`(?m)^<!-- ai-harness:challenge outcome=(done|skipped|failed|stopped) amend=(\d+) cut=(\d+) escalate=(\d+) applied=(\d+) declined=(\d+) -->`)
+
+// challengeMarker is the hidden line a challenged refinement report carries (FR-29).
+func challengeMarker(c ChallengeInfo) string {
+	return fmt.Sprintf("<!-- ai-harness:challenge outcome=%s amend=%d cut=%d escalate=%d applied=%d declined=%d -->",
+		c.Outcome, c.Amend, c.Cut, c.Escalate, c.Applied, c.Declined)
+}
+
+// ParseChallenge reads the challenge marker of a bot comment, or nothing (ok false) for a comment
+// without one, such as a refinement report of a round that was not challenged.
+func ParseChallenge(body string) (ChallengeInfo, bool) {
+	m := challengeMarkerRe.FindStringSubmatch(body)
+	if m == nil {
+		return ChallengeInfo{}, false
+	}
+	n := func(i int) int { v, _ := strconv.Atoi(m[i]); return v }
+	return ChallengeInfo{Outcome: m[1], Amend: n(2), Cut: n(3), Escalate: n(4), Applied: n(5), Declined: n(6)}, true
+}
+
+// Challenged reports whether the challenger ran to the end on the refinement (outcome done).
+func (c ChallengeInfo) Challenged() bool { return c.Outcome == ChallengeDone }
+
+// fixMarkerRe reads the marker fixMarker writes on the answer to `/ai fix` in Refinement.
+var fixMarkerRe = regexp.MustCompile(`(?m)^<!-- ai-harness:fix challenged=(yes|no) -->`)
+
+// fixMarker is the hidden line of the answer to `/ai fix` when the refiner refines again (FR-6): it
+// tells that round from a `/ai retry` one, and records whether the latest refinement report of the
+// ticket was challenged (FR-29).
+func fixMarker(challenged bool) string {
+	v := "no"
+	if challenged {
+		v = "yes"
+	}
+	return "<!-- ai-harness:fix challenged=" + v + " -->"
+}
+
+// ParseFixAck reads the answer to an `/ai fix` in Refinement: ok is false for any other comment,
+// including an answer posted before the marker existed (it reads as a retry, NFR-4).
+func ParseFixAck(body string) (challenged, ok bool) {
+	m := fixMarkerRe.FindStringSubmatch(body)
+	if m == nil {
+		return false, false
+	}
+	return m[1] == "yes", true
 }
 
 // refineAgainLine is the engine's answer to `/ai fix` on a ticket in refinement (see planAgain).

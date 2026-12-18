@@ -305,7 +305,9 @@ func (r *stateRun) refine(ctx context.Context) error {
 			if _, kept := architectSplitSection(r.is.Body); !kept && len(rf.Subtickets) > MaxSubtickets {
 				return nil, nil, fmt.Errorf("the refinement proposes %d sub-tickets; at most %d are allowed", len(rf.Subtickets), MaxSubtickets)
 			}
-			return rf.problems(verdict.Ask), func() error { return r.deliverRefinement(ctx, rf, original, previous) }, nil
+			return rf.problems(verdict.Ask), func() error {
+				return r.deliverRefinement(ctx, rf, previous, refineInput{base: base, original: original, verdict: verdict})
+			}, nil
 		})
 }
 
@@ -347,39 +349,40 @@ func (r *stateRun) readOnlyCheckout(ctx context.Context) (base string, done func
 // check reads one reply: it returns the problems that keep it from being delivered, told to the
 // agent with retry, or else the function that delivers it. what names the report in the failure.
 func (r *stateRun) runReport(ctx context.Context, task, what, retry string, check func(text string) (problems []string, deliver func() error, err error)) error {
-	s := r.s
-	for attempt := 1; ; attempt++ {
-		res, err := s.runAgent(ctx, agentRequest(r, task))
-		r.add(res)
-		if err != nil {
-			return err
-		}
-		if err := r.checkStopped(ctx); err != nil {
-			return err
-		}
-		if q, ok := needsInput(res.Text); ok {
-			return r.ask(ctx, q)
-		}
-		problems, deliver, err := check(res.Text)
-		if err != nil {
-			return err
-		}
-		if len(problems) == 0 {
-			return deliver()
-		}
-		if attempt == MaxAttempts {
-			return errors.New("the agent gave no usable " + what + ": " + strings.Join(problems, " "))
-		}
-		task = strings.Join(problems, "\n") + "\n\n" + retry
+	var deliver func() error
+	_, err := r.attempts(ctx, r.agent, task, retry, r.add, false, func(text string, _ bool) ([]string, error) {
+		problems, d, err := check(text)
+		deliver = d
+		return problems, err
+	})
+	var q *questionError
+	var u *unusableError
+	switch {
+	case errors.As(err, &q):
+		return r.ask(ctx, q.q)
+	case errors.As(err, &u):
+		return errors.New("the agent gave no usable " + what + ": " + strings.Join(u.problems, " "))
+	case err != nil:
+		return err
 	}
+	return deliver()
 }
 
-// deliverRefinement writes the refined body and replaces the run's comment with a short report.
-// previous is the design verdict the description held before the run, nil when none.
-func (r *stateRun) deliverRefinement(ctx context.Context, rf refinement, original string, previous *designVerdict) error {
-	s, number := r.s, r.is.Number
+// writtenRefinement is a refinement as the engine wrote it in the description: Body is the
+// description, and Refinement the report with the parts it kept.
+type writtenRefinement struct {
+	Body       string
+	Refinement refinement
+	KeepSplit  bool
+	Dropped    int
+}
+
+// writeRefinement writes the refined body in the description, whose current text is current, and
+// returns what it wrote (FR-7).
+func (r *stateRun) writeRefinement(ctx context.Context, rf refinement, original, current string) (writtenRefinement, error) {
+	number := r.is.Number
 	// An architect split is kept as it is, and the refiner's parts are dropped (A-11).
-	kept, keepSplit := architectSplitSection(r.is.Body)
+	kept, keepSplit := architectSplitSection(current)
 	dropped := 0
 	if keepSplit {
 		dropped, rf.Subtickets = len(rf.Subtickets), nil
@@ -389,14 +392,39 @@ func (r *stateRun) deliverRefinement(ctx context.Context, rf refinement, origina
 		at := strings.Index(body, originalBegin)
 		body = body[:at] + kept + body[at:]
 	}
-	if start, end, ok := findDesign(r.is.Body); ok {
-		body = insertDesign(body, r.is.Body[start:end])
+	if start, end, ok := findDesign(current); ok {
+		body = insertDesign(body, current[start:end])
 	}
-	body = nextactions.Carry(r.is.Body, body) // the block stays at the end of the rewritten description
-	if err := s.T.EditIssueBody(ctx, number, body); err != nil {
-		return fmt.Errorf("rewrite the description of #%d: %w", number, err)
+	body = nextactions.Carry(current, body) // the block stays at the end of the rewritten description
+	if err := r.s.T.EditIssueBody(ctx, number, body); err != nil {
+		return writtenRefinement{}, fmt.Errorf("rewrite the description of #%d: %w", number, err)
 	}
+	return writtenRefinement{Body: body, Refinement: rf, KeepSplit: keepSplit, Dropped: dropped}, nil
+}
+
+// deliverRefinement writes the refined body, challenges it when the round is challenged, and replaces
+// the run's comment with one report. previous is the design verdict the description held before the
+// run, nil when none. ai/working stays on until the report is posted (FR-8).
+func (r *stateRun) deliverRefinement(ctx context.Context, rf refinement, previous *designVerdict, in refineInput) error {
+	s, number := r.s, r.is.Number
+	w, err := r.writeRefinement(ctx, rf, in.original, r.is.Body)
+	if err != nil {
+		return err
+	}
+	if !r.challenged() {
+		report := r.refinementReport(w, previous)
+		s.setAgentLabel(ctx, number, "")
+		return s.finishRun(ctx, number, r.claim.ID, fmt.Sprintf("%s\n%s\n\n%s", report, r.reportClosing(), r.tag))
+	}
+	cr, final := r.challenge(ctx, w, in)
+	body := cr.fitReport(r.refinementReport(final, previous), fmt.Sprintf("\n%s\n\n%s", cr.closing(r), r.tag))
 	s.setAgentLabel(ctx, number, "")
+	return s.finishRun(ctx, number, r.claim.ID, body)
+}
+
+// refinementReport is the 📝 report of a written refinement, without its footer.
+func (r *stateRun) refinementReport(w writtenRefinement, previous *designVerdict) string {
+	s, rf, keepSplit, dropped := r.s, w.Refinement, w.KeepSplit, w.Dropped
 	var b strings.Builder
 	fmt.Fprintf(&b, "📝 **The `%s` agent refined this ticket.**", r.agent.Name)
 	if rf.Summary != "" {
@@ -418,8 +446,7 @@ func (r *stateRun) deliverRefinement(ctx context.Context, rf refinement, origina
 			fmt.Fprintf(&b, "- %s\n", st.Title)
 		}
 	}
-	fmt.Fprintf(&b, "\n%s\n\n%s", r.reportClosing(), r.tag)
-	return s.finishRun(ctx, number, r.claim.ID, b.String())
+	return b.String()
 }
 
 // assumptionsReport is the part of a refinement report that lists the ticket's assumptions. In
