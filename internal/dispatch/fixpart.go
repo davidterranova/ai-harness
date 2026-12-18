@@ -170,13 +170,17 @@ func fixSourceOf(rv forge.Review, pr forge.PullRequest) fixSource {
 }
 
 // findReview returns the newest review of the pull request that the engine posted for this stay of
-// the ticket in review.
+// the ticket in review. Only the engine's own reviews count: a person's review that carries a copied
+// marker would otherwise become the fix part's criteria (NFR-1).
 func (s *Service) findReview(ctx context.Context, pull, number, entry int64) (forge.Review, error) {
 	reviews, err := s.T.ListReviews(ctx, pull)
 	if err != nil {
 		return forge.Review{}, fmt.Errorf("list reviews of #%d: %w", pull, err)
 	}
 	for i := len(reviews) - 1; i >= 0; i-- {
+		if reviews[i].Author != s.Bot {
+			continue
+		}
 		m := reviewMarker.FindStringSubmatch(reviews[i].Body)
 		if m != nil && m[1] == strconv.FormatInt(number, 10) && m[2] == strconv.FormatInt(entry, 10) {
 			return reviews[i], nil
