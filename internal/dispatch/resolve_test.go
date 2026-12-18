@@ -252,6 +252,17 @@ func TestResolveConflictsOutcomes(t *testing.T) {
 		{name: "the job's time is out", work: &fakeWork{merges: conflictIn("a.go")},
 			arrange: func(e *resolveEnv) { e.svc.Deadline = time.Now().Add(-time.Minute) },
 			want:    []string{"The job ran out of time", "did not start", "Post `/ai resolve-conflicts` again"}, notWant: []string{"/ai retry"}},
+		{name: "the job's time runs out during the run", label: labelNeedsInput, work: &fakeWork{merges: conflictIn("a.go"), changed: [][]string{{"a.go"}}},
+			arrange: func(e *resolveEnv) { // the deadline passes while the agent works: the checks are refused
+				e.hooked(func() { e.svc.Deadline = time.Now().Add(-time.Minute) }, agent.Result{Text: resolution, Turns: 3, CostUSD: 0.4})
+			},
+			agents: 1,
+			want:   []string{"The job ran out of time", "the `implementer` agent was stopped", "nothing was pushed", "Post `/ai resolve-conflicts` again", "outcome\":\"failed"}, notWant: []string{"/ai retry"}},
+		{name: "an engine error after the agent's run", work: &fakeWork{merges: conflictIn("a.go"), changed: [][]string{{"a.go"}}, commitErr: errors.New("git commit: index.lock exists")},
+			replies: []string{resolution}, agents: 1,
+			want: []string{"`/ai resolve-conflicts` failed:** git commit: index.lock exists", "`ai/5-x` is as it was", "Post `/ai resolve-conflicts` again"}, notWant: []string{"/ai retry"}},
+		{name: "the push of a clean merge fails for another reason", work: &fakeWork{merges: []gitops.MergeResult{{Merged: true}}, pushErr: errors.New("git push: could not resolve host")},
+			want: []string{"`/ai resolve-conflicts` failed:** push ai/5-x: git push: could not resolve host", "Post `/ai resolve-conflicts` again"}, notWant: []string{"refused", "/ai retry"}},
 		{name: "the branch moves during the agent's run", work: &fakeWork{merges: conflictIn("a.go"), changed: [][]string{{"a.go"}}, pushErrs: []error{errMoved, nil}},
 			replies: []string{resolution}, pushed: []string{"ai/5-x"}, agents: 1, want: []string{"✅ **Merged"},
 			check: func(t *testing.T, e *resolveEnv) {

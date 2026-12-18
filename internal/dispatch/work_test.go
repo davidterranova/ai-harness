@@ -43,6 +43,7 @@ type fakeWork struct {
 	messages   []string
 	edited     []string // returned by Edited
 	prepareErr error    // returned by PrepareBranch
+	commitErr  error    // returned by Commit
 }
 
 func (f *fakeWork) MergeBaseAs(_ context.Context, branch, base, message string) (gitops.MergeResult, error) {
@@ -125,6 +126,9 @@ func (f *fakeWork) Restore(_ context.Context, p []string) error {
 }
 func (f *fakeWork) Discard(context.Context) error { f.discards++; return nil }
 func (f *fakeWork) Commit(_ context.Context, m string) (string, error) {
+	if f.commitErr != nil {
+		return "", f.commitErr
+	}
 	f.commits = append(f.commits, m)
 	return "abc123", nil
 }

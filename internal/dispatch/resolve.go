@@ -268,8 +268,10 @@ func (rr *resolveRun) merge(ctx context.Context) error {
 		switch {
 		case err == nil:
 			return rr.end(ctx, resolveClean, fmt.Sprintf("✅ Merged `%s` into `%s` in `%s`, without conflicts and with no agent run. The ticket stays in **%s**, and no review round is counted.", base, head, sha, rr.run.state.Column))
-		case !gitops.Rejected(err):
+		case errors.Is(err, gitops.ErrPushRefused) || workflowsDenied(err):
 			return rr.refused(ctx, err)
+		case !gitops.Rejected(err):
+			return rr.fail(ctx, fmt.Errorf("push %s: %w", head, err))
 		case push == maxPushes:
 			return rr.end(ctx, resolveFailed, fmt.Sprintf("❌ `%s` kept moving: the push of the merge was rejected %d times. Nothing was pushed. Post `/ai resolve-conflicts` again.", head, push))
 		}
