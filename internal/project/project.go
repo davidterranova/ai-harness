@@ -30,6 +30,12 @@ type Config struct {
 	// MaxTicketBudgetUSD replaces the harness's ceiling on the budget a command may give a ticket
 	// when set; 0 means no ceiling.
 	MaxTicketBudgetUSD *float64
+	// ReviewRounds replaces the engine's review round cap when set: how many reviews that request
+	// changes the reviewer may post before the ticket stops for a human.
+	ReviewRounds *int
+	// MaxReviewRounds replaces the engine's ceiling on the review rounds one command may grant when
+	// set. It is the ceiling of a grant, not the cap.
+	MaxReviewRounds *int
 	// Claude holds how this repository's agents reach Claude.
 	Claude ClaudeSettings
 	// DelegationOff turns off subagent delegation for all of the repository's agents
@@ -280,6 +286,10 @@ type fileModel struct {
 	Limits     struct {
 		TicketBudgetUSD    *float64 `yaml:"ticket_budget_usd"`
 		MaxTicketBudgetUSD *float64 `yaml:"max_ticket_budget_usd"`
+		// The round keys are read as nodes: decoded straight into an int, 2.5 or three would fail
+		// with a yaml error that names neither key.
+		ReviewRounds    yaml.Node `yaml:"review_rounds"`
+		MaxReviewRounds yaml.Node `yaml:"max_review_rounds"`
 	} `yaml:"limits"`
 	Claude struct {
 		Auth string `yaml:"auth"`
@@ -292,6 +302,24 @@ type fileModel struct {
 		Questions questionsMode  `yaml:"questions"`
 		Challenge *challengeMode `yaml:"challenge"`
 	} `yaml:"refinement"`
+}
+
+// checkRounds reads a round key of limits: missing or empty is nil, as for the budget keys, and only
+// a whole number of 1 or more passes. The two round keys are checked apart: neither bounds the other.
+func checkRounds(key string, n yaml.Node) (*int, error) {
+	if n.Kind == 0 || n.ShortTag() == "!!null" { // a zero Node: the key is missing
+		return nil, nil
+	}
+	bad := fmt.Errorf("limits.%s: must be a whole number of 1 or more", key)
+	if n.Kind != yaml.ScalarNode {
+		return nil, bad
+	}
+	bad = fmt.Errorf("limits.%s: must be a whole number of 1 or more, not %q", key, n.Value)
+	var v int
+	if n.ShortTag() != "!!int" || n.Decode(&v) != nil || v < 1 {
+		return nil, bad
+	}
+	return &v, nil
 }
 
 type agentSettingsFile struct {
@@ -335,6 +363,12 @@ func Decode(raw []byte) (Config, error) {
 		if b := cfg.TicketBudgetUSD; b != nil && *c > 0 && (*b == 0 || *b > *c) {
 			return Config{}, fmt.Errorf("limits.max_ticket_budget_usd ($%.2f) must be at least limits.ticket_budget_usd ($%.2f, where 0 means no limit)", *c, *b)
 		}
+	}
+	if cfg.ReviewRounds, err = checkRounds("review_rounds", m.Limits.ReviewRounds); err != nil {
+		return Config{}, fmt.Errorf("project config: %w", err)
+	}
+	if cfg.MaxReviewRounds, err = checkRounds("max_review_rounds", m.Limits.MaxReviewRounds); err != nil {
+		return Config{}, fmt.Errorf("project config: %w", err)
 	}
 	for name, a := range m.Agents {
 		if cfg.Agents == nil {

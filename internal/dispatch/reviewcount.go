@@ -16,7 +16,7 @@ import (
 // The review count: a review round is a reviewer run that posted a `changes` review. The count starts
 // again after the reviewer's approval and after a fix round a person opened (or a person's request that
 // sent the ticket back). The engine records each of these events in a comment of its own on the ticket,
-// and reviewRound reads them back. A record counts only when the whole comment is one the engine wrote,
+// and reviewCount reads them back. A record counts only when the whole comment is one the engine wrote,
 // so agent text and quoted person text, which always sit inside the engine's headings and quotes, can
 // never forge one.
 const (
@@ -44,6 +44,7 @@ var (
 type reviewEvent struct {
 	Kind   string // reviewEventChanges, reviewEventApprove or reviewEventRestart
 	Round  int    // the round shown, for a changes event
+	Cap    int    // the cap in force, the n of "round r of n", for a changes event
 	Author string // the person who asked, for a restart
 	Source string // sourceReview or sourceComment, for a restart
 	ID     int64  // the review's or the comment's id, for a restart
@@ -53,7 +54,7 @@ type reviewEvent struct {
 func reviewCountBody(ticket int64, e reviewEvent) string {
 	switch e.Kind {
 	case reviewEventChanges:
-		return fmt.Sprintf(reviewCountChangesFmt, e.Round, MaxReviewRounds, ticket, e.Round)
+		return fmt.Sprintf(reviewCountChangesFmt, e.Round, e.Cap, ticket, e.Round)
 	case reviewEventApprove:
 		return fmt.Sprintf(reviewCountApproveFmt, ticket)
 	}
@@ -91,22 +92,31 @@ func reviewRecord(c forge.Comment, bot string, ticket int64) string {
 	return ""
 }
 
-// reviewRound is the round of the next review of the ticket: the changes records since the latest
-// approval or restart, plus this one, never above MaxReviewRounds. Comments without a record (refusals,
+// reviewState is where the ticket stands in the review count.
+type reviewState struct {
+	Count int // the changes records since the latest approval or restart
+	Cap   int // the cap in force
+}
+
+// Round is the round of the next review: this one after the counted ones, never above the cap.
+func (st reviewState) Round() int { return min(st.Count+1, st.Cap) }
+
+// reviewCount reads the ticket's review count: the changes records since the latest approval or
+// restart, and the cap in force, which is the repository's cap. Comments without a record (refusals,
 // failures, pauses, runs without a verdict, comments of older versions) add nothing.
-func reviewRound(comments []forge.Comment, bot string, ticket int64) int {
+func (s *Service) reviewCount(comments []forge.Comment, ticket int64) reviewState {
 	sorted := slices.Clone(comments)
 	slices.SortFunc(sorted, func(a, b forge.Comment) int { return cmp.Compare(a.ID, b.ID) })
 	count := 0
 	for _, c := range sorted {
-		switch reviewRecord(c, bot, ticket) {
+		switch reviewRecord(c, s.Bot, ticket) {
 		case reviewEventChanges:
 			count++
 		case reviewEventApprove, reviewEventRestart:
 			count = 0
 		}
 	}
-	return min(count+1, MaxReviewRounds)
+	return reviewState{Count: count, Cap: s.reviewRounds()}
 }
 
 // neutralise breaks the engine's markers that count, the usage record and the review count, in text an

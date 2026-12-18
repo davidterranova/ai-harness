@@ -232,6 +232,72 @@ func TestMaxTicketBudget(t *testing.T) {
 
 func ptr(v float64) *float64 { return &v }
 
+// TestReviewRounds holds FR-1 to FR-3 of #302: both round keys are optional whole numbers of 1 or
+// more, checked apart from each other, and any other value fails with an error naming the key (AC-5).
+func TestReviewRounds(t *testing.T) {
+	base := "workflows: { default: feature, enabled: { feature: 1 } }\n"
+	tests := []struct {
+		name, limits string
+		rounds, max  int // 0: unset
+		wantErr      string
+	}{
+		{"unset", "", 0, 0, ""},
+		{"empty values", "limits:\n  review_rounds:\n  max_review_rounds:\n", 0, 0, ""},
+		{"a cap of 1", "limits: { review_rounds: 1 }\n", 1, 0, ""},
+		{"a cap of 5", "limits: { review_rounds: 5 }\n", 5, 0, ""},
+		{"a ceiling of 1", "limits: { max_review_rounds: 1 }\n", 0, 1, ""},
+		{"a ceiling of 5", "limits: { max_review_rounds: 5 }\n", 0, 5, ""},
+		{"a ceiling below the cap", "limits: { review_rounds: 5, max_review_rounds: 1 }\n", 5, 1, ""},
+		{"with the budget keys", "limits: { ticket_budget_usd: 5, max_ticket_budget_usd: 30, review_rounds: 4, max_review_rounds: 2 }\n", 4, 2, ""},
+	}
+	for _, key := range []string{"review_rounds", "max_review_rounds"} {
+		for _, bad := range []struct{ name, value, shown string }{
+			{"0", "0", `, not "0"`},
+			{"negative", "-1", `, not "-1"`},
+			{"fractional", "2.5", `, not "2.5"`},
+			{"a word", "three", `, not "three"`},
+			{"a quoted number", `"3"`, `, not "3"`},
+			{"a boolean", "true", `, not "true"`},
+			{"too large", "99999999999999999999", `, not "99999999999999999999"`},
+			{"a list", "[3]", ""},
+			{"a mapping", "{n: 3}", ""},
+		} {
+			tests = append(tests, struct {
+				name, limits string
+				rounds, max  int
+				wantErr      string
+			}{
+				name:    key + " " + bad.name,
+				limits:  "limits: { " + key + ": " + bad.value + " }\n",
+				wantErr: "limits." + key + ": must be a whole number of 1 or more" + bad.shown,
+			})
+		}
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg, err := Decode([]byte(base + tt.limits))
+			if tt.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+					t.Fatalf("err = %v, want %q", err, tt.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, c := range []struct {
+				key  string
+				got  *int
+				want int
+			}{{"ReviewRounds", cfg.ReviewRounds, tt.rounds}, {"MaxReviewRounds", cfg.MaxReviewRounds, tt.max}} {
+				if (c.got == nil) != (c.want == 0) || (c.got != nil && *c.got != c.want) {
+					t.Errorf("%s = %v, want %d (0: unset)", c.key, c.got, c.want)
+				}
+			}
+		})
+	}
+}
+
 func TestClaudeAuth(t *testing.T) {
 	const base = "workflows: { default: feature, enabled: { feature: 1 } }\n"
 	tests := map[string]struct {

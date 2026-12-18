@@ -15,10 +15,6 @@ import (
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
 )
 
-// MaxReviewRounds bounds how often the reviewer may send a ticket back to the implementer. After
-// that, the ticket waits for a human (plan, Inc 4).
-const MaxReviewRounds = 3
-
 var (
 	verdictLine = regexp.MustCompile(`(?mi)^VERDICT:\s*(approve|changes)\b.*$`)
 	closesIssue = nextactions.ClosesIssue
@@ -180,8 +176,10 @@ func (r *stateRun) review(ctx context.Context) error {
 	}
 	verdict := strings.ToLower(m[1])
 	body := strings.TrimSpace(verdictLine.ReplaceAllString(res.Text, ""))
-	// One number feeds the heading, the review marker (the fix part's title) and the stop message.
-	rounds := reviewRound(r.comments, s.Bot, number)
+	// One number feeds the heading, the review marker (the fix part's title) and the stop message, and
+	// the cap in force bounds them all (plan, Inc 4: after the cap the ticket waits for a human).
+	st := s.reviewCount(r.comments, number)
+	rounds, roundCap := st.Round(), st.Cap
 	s.Log.Info("review round", "issue", number, "agent", r.agent.Name, "round", rounds)
 
 	// The ticket's status, not the review state, sends the work back. Gitea refuses "request changes"
@@ -192,13 +190,13 @@ func (r *stateRun) review(ctx context.Context) error {
 		if pr.Author != s.Bot {
 			state = forge.ReviewRequestChanges
 		}
-		head = fmt.Sprintf("🤖 **AI review: changes requested** (round %d of %d).", rounds, MaxReviewRounds)
+		head = fmt.Sprintf("🤖 **AI review: changes requested** (round %d of %d).", rounds, roundCap)
 	}
 	// A fix part holds the blocking code findings. Without any blocking finding the engine can read, it
 	// holds the review's text whole; only when every finding it read is about the pull request does the
 	// ticket go back as before.
 	about, code := splitBlocking(body)
-	fix := fixable && verdict == "changes" && rounds < MaxReviewRounds && (len(code) > 0 || len(about) == 0)
+	fix := fixable && verdict == "changes" && rounds < roundCap && (len(code) > 0 || len(about) == 0)
 	text := head + "\n\n" + body
 	var entry int64
 	if fix {
@@ -215,7 +213,7 @@ func (r *stateRun) review(ctx context.Context) error {
 	// Recorded at once, in a comment of its own: a failure later in the run keeps the round counted.
 	event := reviewEvent{Kind: reviewEventApprove}
 	if verdict == "changes" {
-		event = reviewEvent{Kind: reviewEventChanges, Round: rounds}
+		event = reviewEvent{Kind: reviewEventChanges, Round: rounds, Cap: roundCap}
 	}
 	if err := s.recordReviewEvent(ctx, number, event); err != nil {
 		return err
@@ -226,9 +224,9 @@ func (r *stateRun) review(ctx context.Context) error {
 	case verdict == "approve":
 		s.setAgentLabel(ctx, number, "")
 		next = "No blocking issue found: the ticket stays in **" + r.state.Column + "** for a human to approve and merge."
-	case rounds >= MaxReviewRounds:
+	case rounds >= roundCap:
 		s.setAgentLabel(ctx, number, labelNeedsInput)
-		next = fmt.Sprintf("Changes requested, but this was review round %d of %d: the ticket stays in **%s** for a human. Merge it, fix it by hand, or comment `/ai fix <what to do>`: it opens one more fix round and starts the review count again.", rounds, MaxReviewRounds, r.state.Column)
+		next = fmt.Sprintf("Changes requested, but this was review round %d of %d: the ticket stays in **%s** for a human. Merge it, fix it by hand, or comment `/ai fix <what to do>`: it opens one more fix round and starts the review count again.", rounds, roundCap, r.state.Column)
 	case fix:
 		if next, err = r.openFixPart(ctx, pr, entry); err != nil {
 			return err
