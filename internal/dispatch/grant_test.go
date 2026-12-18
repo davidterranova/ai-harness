@@ -290,15 +290,20 @@ func TestAGrantIsRefused(t *testing.T) {
 		want    []string
 		logged  bool // the refusal is logged with the rounds
 	}{
-		{"zero rounds", stoppedWithoutFixParts, nil, "/ai retry --rounds 0", []string{"`--rounds`: \"0\" is not a positive whole number of rounds", "nothing was done"}, false},
-		{"rounds in words", stoppedWithFixParts, nil, "/ai retry --rounds two", []string{"not a positive whole number"}, false},
-		{"no value", stoppedWithoutFixParts, nil, "/ai retry --rounds", []string{"`--rounds` needs a value"}, false},
+		{"zero rounds", stoppedWithoutFixParts, nil, "/ai retry --rounds 0", []string{"`--rounds`: \"0\" is not a positive whole number of rounds", "nothing was done"}, true},
+		{"negative rounds", stoppedWithoutFixParts, nil, "/ai retry --rounds -1", []string{"not a positive whole number"}, true},
+		{"a fraction of rounds", stoppedWithFixParts, nil, "/ai retry --rounds 2.5", []string{"not a positive whole number"}, true},
+		{"rounds in words", stoppedWithFixParts, nil, "/ai retry --rounds two", []string{"not a positive whole number"}, true},
+		{"no value", stoppedWithoutFixParts, nil, "/ai retry --rounds", []string{"`--rounds` needs a value"}, true},
 		{"above the default ceiling", stoppedWithoutFixParts, nil, "/ai retry --rounds 6", []string{"6 is above 5", "`limits.max_review_rounds`", "nothing was done"}, true},
 		{"above a ceiling the project sets", stoppedWithFixParts, func(_ *testing.T, _ *forge.Memory, svc *Service, _ forge.PullRequest) {
 			svc.States.Project.MaxReviewRounds = ptrInt(3)
 		}, "/ai retry --rounds 4", []string{"4 is above 3", "`limits.max_review_rounds`"}, true},
-		{"with an invalid model", stoppedWithoutFixParts, nil, "/ai retry --rounds 2 --model nope", []string{`"nope" is neither`, "nothing was done"}, false},
+		{"with an invalid model", stoppedWithoutFixParts, nil, "/ai retry --rounds 2 --model nope", []string{`"nope" is neither`, "nothing was done"}, true},
 		{"on /ai fix", stoppedWithoutFixParts, nil, "/ai fix --rounds 2 keep closed cards", []string{"only `/ai retry` takes `--rounds`", "nothing was done"}, true},
+		{"on /ai fix, with an invalid value", stoppedWithFixParts, nil, "/ai fix --rounds 0 x", []string{"only `/ai retry` takes `--rounds`", "nothing was done"}, true},
+		{"on /ai approve, with an invalid value", stoppedWithoutFixParts, nil, "/ai approve --rounds two", []string{"only `/ai retry` takes `--rounds`"}, true},
+		{"on /ai ask, with an invalid value", stoppedWithoutFixParts, nil, "/ai ask --rounds two why?", []string{"only `/ai retry` takes `--rounds`"}, true},
 		{"on /ai approve", stoppedWithFixParts, nil, "/ai approve --rounds 2", []string{"only `/ai retry` takes `--rounds`"}, true},
 		{"on a move", stoppedWithoutFixParts, nil, "/ai back --rounds 2", []string{"only `/ai retry` takes `--rounds`"}, true},
 		{"on /ai ask", stoppedWithoutFixParts, nil, "/ai ask --rounds 2 why?", []string{"only `/ai retry` takes `--rounds`"}, true},

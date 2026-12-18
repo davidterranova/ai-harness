@@ -156,16 +156,7 @@ func (s *Service) mayCommand(ctx context.Context, user string) (bool, error) {
 
 // Pending returns the commands on an issue that have no reply yet, oldest first.
 func Pending(comments []forge.Comment, bot string) []Command {
-	answered := map[int64]bool{}
-	for _, c := range comments {
-		if c.Author != bot {
-			continue
-		}
-		for _, m := range replyMarker.FindAllStringSubmatch(c.Body, -1) {
-			id, _ := strconv.ParseInt(m[1], 10, 64)
-			answered[id] = true
-		}
-	}
+	answered := repliedTo(comments, bot)
 	var out []Command
 	for _, c := range comments {
 		if c.Author == bot || answered[c.ID] {
@@ -173,6 +164,21 @@ func Pending(comments []forge.Comment, bot string) []Command {
 		}
 		if verb, args, ok := ParseCommand(c.Body); ok {
 			out = append(out, Command{CommentID: c.ID, Author: c.Author, Verb: verb, Args: args})
+		}
+	}
+	return out
+}
+
+// repliedTo returns the ids of the comments the bot replied to among comments.
+func repliedTo(comments []forge.Comment, bot string) map[int64]bool {
+	out := map[int64]bool{}
+	for _, c := range comments {
+		if c.Author != bot {
+			continue
+		}
+		for _, m := range replyMarker.FindAllStringSubmatch(c.Body, -1) {
+			id, _ := strconv.ParseInt(m[1], 10, 64)
+			out[id] = true
 		}
 	}
 	return out
@@ -227,8 +233,9 @@ func (s *Service) HandleIssue(ctx context.Context, number int64) (int, error) {
 
 func (s *Service) handle(ctx context.Context, number int64, cmd Command) error {
 	cmd.Number = number
-	if rounds, ok := roundsFlagIn(cmd.Args); ok && !overridable[cmd.Verb] {
-		// The commands that take no flags would ignore it and act (FR-8).
+	if rounds, ok := roundsFlagIn(cmd.Args); ok && cmd.Verb != "retry" {
+		// Only /ai retry takes it, whatever its value (FR-8): the commands that take no flags would
+		// ignore it and act, and the others would refuse its value with another reason.
 		s.Log.Info("review rounds refused", "issue", number, "rounds", rounds, "author", cmd.Author, "reason", errRoundsRetryOnly.Error())
 		return s.reply(ctx, number, cmd, fmt.Sprintf("%s, so nothing was done. %s", errRoundsRetryOnly, flagsHelp(s.Agents.Claude.Models)))
 	}
@@ -236,8 +243,6 @@ func (s *Service) handle(ctx context.Context, number int64, cmd Command) error {
 		o, rest, err := s.parseOverride(cmd.Args)
 		switch {
 		case err != nil:
-		case o.Rounds > 0 && cmd.Verb != "retry":
-			err = errRoundsRetryOnly
 		case o.Rounds > s.grantCeiling():
 			err = fmt.Errorf("`--rounds`: %d is above %d, the most review rounds a command may grant here (`limits.max_review_rounds` in `.ai-harness/project.yaml`)", o.Rounds, s.grantCeiling())
 		case o.Budget == 0:
@@ -249,6 +254,9 @@ func (s *Service) handle(ctx context.Context, number int64, cmd Command) error {
 		if err != nil {
 			if o.Rounds > 0 {
 				s.Log.Info("review rounds refused", "issue", number, "rounds", o.Rounds, "author", cmd.Author, "reason", err.Error())
+			} else if rounds, ok := roundsFlagIn(cmd.Args); ok {
+				// The flag parser refused the command, so only the raw value is known (NFR-6).
+				s.Log.Info("review rounds refused", "issue", number, "rounds", rounds, "author", cmd.Author, "reason", err.Error())
 			}
 			return s.reply(ctx, number, cmd, fmt.Sprintf("%s, so nothing was done. %s", err, flagsHelp(s.Agents.Claude.Models)))
 		}

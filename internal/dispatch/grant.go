@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strconv"
 	"strings"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
@@ -151,18 +150,7 @@ func (s *Service) answered(ctx context.Context, number, ticket int64, comments [
 			return false, fmt.Errorf("list comments of #%d: %w", number, err)
 		}
 	}
-	want := strconv.FormatInt(cmd, 10)
-	for _, c := range comments {
-		if c.Author != s.Bot {
-			continue
-		}
-		for _, m := range replyMarker.FindAllStringSubmatch(c.Body, -1) {
-			if m[1] == want {
-				return true, nil
-			}
-		}
-	}
-	return false, nil
+	return repliedTo(comments, s.Bot)[cmd], nil
 }
 
 // grantRecordOf returns the comment of the grant record a command left on the ticket, if any.
