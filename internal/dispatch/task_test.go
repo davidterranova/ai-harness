@@ -1,12 +1,17 @@
 package dispatch
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"fmt"
+	"log/slog"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 )
 
 // FR-2, FR-6: a task of fixed sections fits whole under the limit, byte for byte as String(), and is
@@ -54,6 +59,159 @@ func TestFitOfFixedSections(t *testing.T) {
 	}
 }
 
+// AC-5, AC-6, AC-7, FR-3, FR-4, FR-5: a task over the limit is cut in the order of the ranks (A-1),
+// whatever the order of its sections, each part down to nothing before the next; a note at the top
+// names what was cut or left out, the fixed sections stay whole, and the result is within the limit.
+func TestFitCutsInTheOrderOfTheRanks(t *testing.T) {
+	instructions := "Do it.\n"
+	answer := "\n## Answer\n\n" + strings.Repeat("A", 500) + "\n"
+	merge := "\n## Merge conflicts\n\nIn `a.go`.\n"
+	tk := task{
+		fixed(instructionsPart, "", instructions),
+		clipped(ticketBodyPart, rankTicketBody, "## Ticket\n\n", strings.Repeat("b", 2000), noLimit, "\n"),
+		threadOf(discussionPart, rankDiscussion, "\n## Discussion\n\n", []string{strings.Repeat("x", 1000), strings.Repeat("y", 1000), strings.Repeat("z", 1000)}, 1000, noLimit, "\n"),
+		fixed(answerPart, answerShorten, answer),
+		clipped(designPart, rankDesign, "\n### Design\n\n", strings.Repeat("D", 2000), noLimit, "\n"),
+		fixed(mergePart, "", merge),
+	}
+	full := len(tk.String())
+	tests := []struct {
+		name     string
+		limit    int
+		wantNote string
+		gone     []string // text the cut must have removed
+		kept     []string // text the cut must have kept
+		wantErr  bool
+	}{
+		{name: "the discussion is cut first", limit: full - 500,
+			wantNote: "(cut: the discussion)", gone: []string{strings.Repeat("x", 1000)},
+			kept: []string{strings.Repeat("z", 1000), strings.Repeat("D", 2000), strings.Repeat("b", 2000)}},
+		{name: "then left out, and the design is cut", limit: full - 3500,
+			wantNote: "(cut: the technical design; left out: the discussion)", gone: []string{strings.Repeat("z", 1000), strings.Repeat("D", 2000)},
+			kept: []string{"Left out to fit the task: the discussion.", strings.Repeat("b", 2000)}},
+		{name: "the ticket body comes last", limit: full - 6000,
+			wantNote: "(cut: the ticket's description; left out: the discussion, the technical design)", gone: []string{strings.Repeat("b", 2000)},
+			kept: []string{"Left out to fit the task: the technical design.", "## Ticket\n\n" + strings.Repeat("b", 100)}},
+		{name: "too large once every part is left out", limit: full - 7000, wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			text, cut, err := tk.fit(tt.limit)
+			if tt.wantErr {
+				var big *taskTooLargeError
+				if !errors.As(err, &big) || big.part != answerPart || big.shorten != answerShorten || big.size != full {
+					t.Fatalf("fit error = %#v, want the answer, the largest fixed section", err)
+				}
+				return
+			}
+			if err != nil || !cut {
+				t.Fatalf("fit = cut %t, %v", cut, err)
+			}
+			if len(text) > tt.limit {
+				t.Errorf("the task is %d bytes, over the limit of %d", len(text), tt.limit)
+			}
+			if !strings.HasPrefix(text, "_Note: this task was shortened to fit the limit of") || !strings.Contains(text, tt.wantNote) {
+				t.Errorf("the note does not say %q:\n%.300s", tt.wantNote, text)
+			}
+			for _, w := range append([]string{instructions, answer, merge}, tt.kept...) {
+				if !strings.Contains(text, w) {
+					t.Errorf("the task lost %.60q", w)
+				}
+			}
+			for _, w := range tt.gone {
+				if strings.Contains(text, w) {
+					t.Errorf("the task still holds %.60q", w)
+				}
+			}
+		})
+	}
+}
+
+// AC-19, EC-7: a cut whose byte limit falls inside a multi-byte character keeps to the boundary before
+// it.
+func TestFitKeepsToRuneBoundaries(t *testing.T) {
+	tk := task{
+		fixed(instructionsPart, "", "Do it.\n"),
+		clipped(ticketBodyPart, rankTicketBody, "", strings.Repeat("é", 1000), noLimit, "\n"),
+		threadOf(discussionPart, rankDiscussion, "\n## Discussion\n\n", []string{strings.Repeat("ü", 600)}, 1001, noLimit, "\n"),
+	}
+	for limit := 900; limit < 1000; limit++ {
+		text, cut, err := tk.fit(limit)
+		if err != nil || !cut {
+			t.Fatalf("fit(%d) = cut %t, %v", limit, cut, err)
+		}
+		if !utf8.ValidString(text) || len(text) > limit {
+			t.Fatalf("fit(%d) = %d bytes, valid UTF-8 %t", limit, len(text), utf8.ValidString(text))
+		}
+	}
+	// The discussion's only entry, cut to its per-entry limit inside a character, is valid too.
+	if s := tk.String(); !utf8.ValidString(s) {
+		t.Fatal("String() is not valid UTF-8")
+	}
+}
+
+// AC-4, AC-5, AC-6, AC-7, AC-8, EC-2: an implementer round over the limit because of its discussion
+// and its review feedback is cut to fit, in the order of A-1, and starts: the discussion is left out,
+// the oldest reviews go, the answer, the instructions and the description stay whole, and a warning is
+// logged.
+func TestAnImplementerRoundOverTheLimitIsCutToFit(t *testing.T) {
+	ctx := context.Background()
+	runner := &scriptRunner{replies: []agent.Result{
+		{Text: "NEEDS_INPUT: Which table?"},
+		{Text: "COMMIT: build: add the table (#4)\n\nAdds it."},
+	}}
+	mem, svc, _ := reviewSetup(t, runner)
+	if err := mem.EditIssueBody(ctx, 4, "Ticket.\n"+strings.Repeat("b", 70000)); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 10 {
+		mem.AddComment(4, "dev", fmt.Sprintf("comment %02d %s", i, strings.Repeat("c", 12000)))
+	}
+	if _, err := svc.RunState(ctx, 4); err != nil {
+		t.Fatal(err)
+	}
+	answer := "Use the table. " + strings.Repeat("a", 60000)
+	mem.AddComment(4, "dev", answer)
+	is, _ := mem.GetIssue(ctx, 4)
+	description := strings.Repeat("d", 40000)
+	pr, err := mem.CreatePullRequest(ctx, forge.PullRequest{Head: BranchName(4, is.Title), Base: "main", Title: "Add the table", Body: "Closes #4\n\n" + description})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range 12 {
+		if err := mem.CreateReview(ctx, pr.Number, forge.ReviewComment, fmt.Sprintf("review %02d %s", i, strings.Repeat("r", 15000))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var logs bytes.Buffer
+	svc.Log = slog.New(slog.NewTextHandler(&logs, nil))
+
+	if ran, err := svc.RunState(ctx, 4); err != nil || !ran {
+		t.Fatalf("RunState = %t, %v", ran, err)
+	}
+	if len(runner.tasks) != 2 {
+		t.Fatalf("the runner ran %d times, want 2", len(runner.tasks))
+	}
+	got := runner.tasks[1]
+	if len(got) > taskLimit {
+		t.Errorf("the task is %d bytes, over the limit of %d", len(got), taskLimit)
+	}
+	if note := "(cut: the review feedback; left out: the discussion)"; !strings.HasPrefix(got, "_Note: this task was shortened to fit the limit of 256000 bytes") || !strings.Contains(got, note) {
+		t.Errorf("the note does not say %q:\n%.300s", note, got)
+	}
+	for _, w := range []string{"Implement issue #4 of the repository", "## Answer to your question, from @dev\n\n" + answer + "\n",
+		"Closes #4\n\n" + strings.Repeat("d", descriptionLimit-len("Closes #4\n\n")) + " …", "followed by the whole new description",
+		"Ticket.\n" + strings.Repeat("b", ticketBodyLimit-len("Ticket.\n")) + " …", "review 11 ", "Left out to fit the task: the discussion."} {
+		if !strings.Contains(got, w) {
+			t.Errorf("the task lost %.60q", w)
+		}
+	}
+	wantNot(t, got, "review 00 ", "comment 09 ")
+	if l := logs.String(); !strings.Contains(l, `level=WARN msg="task cut to fit" issue=4 agent=implementer size=`) || !strings.Contains(l, "limit=256000") {
+		t.Errorf("no warning of the cut in the log:\n%s", l)
+	}
+}
+
 func TestTaskAndLeavesTheTaskAsItIs(t *testing.T) {
 	base := make(task, 1, 4) // room to append in place: and must not use it
 	base[0] = fixed("a", "", "A")
@@ -94,9 +252,9 @@ func TestCannotStartAdviceForATaskTooLarge(t *testing.T) {
 	}
 }
 
-// AC-9, AC-10, EC-3, FR-9, FR-10, FR-12: an answer over the task limit keeps the state's agent from
-// starting: the runner is not called, the ticket gets ai/failed, and the comment says why and how to
-// start again.
+// AC-9, AC-10, AC-11, EC-3, FR-9, FR-10, FR-12: an answer over the task limit keeps the state's agent
+// from starting: the runner is not called, the ticket gets ai/failed, and the comment names the
+// answer, says a retry fails the same way until it is shortened, and how to start again.
 func TestAStateRunWhoseTaskIsOverTheLimitDoesNotStart(t *testing.T) {
 	ctx := context.Background()
 	runner := &scriptRunner{replies: []agent.Result{
@@ -118,7 +276,8 @@ func TestAStateRunWhoseTaskIsOverTheLimitDoesNotStart(t *testing.T) {
 		t.Errorf("labels = %v", is.Labels)
 	}
 	c := lastComment(mem, 4)
-	for _, w := range []string{"the task is too large", "its task is too large", "A retry fails the same way until " + ticketPart + " is shortened", ticketShorten, "comment `/ai retry` to run the agent again"} {
+	for _, w := range []string{"the task is too large", "its task is too large", "A retry fails the same way until the answer to the agent's question is shortened",
+		"To do so, edit your answer to the agent's question, then comment `/ai retry` to run the agent again."} {
 		if !strings.Contains(c, w) {
 			t.Errorf("report misses %q:\n%s", w, c)
 		}

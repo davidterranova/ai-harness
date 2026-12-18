@@ -146,5 +146,5 @@ func (r *stateRun) deliverReproduction(ctx context.Context, branch, report, comm
 
 // ReproduceTask is the prompt of a reproduction round.
 func ReproduceTask(repo string, is forge.Issue, comments []forge.Comment, branch string, resumed bool, answer *forge.Comment) string {
-	return ticketTask("Reproduce the bug of", repo, is, comments, branch, resumed, answer)
+	return ticketTask("Reproduce the bug of", repo, is, comments, branch, resumed, answer).String()
 }

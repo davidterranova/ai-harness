@@ -150,10 +150,11 @@ func TestReviewFeedbackCutsEachReviewBody(t *testing.T) {
 			if err := mem.CreateReview(ctx, mem.Pulls[0].Number, forge.ReviewComment, body); err != nil {
 				t.Fatal(err)
 			}
-			got, err := svc.reviewFeedback(ctx, mem.Pulls[0])
+			feedback, err := svc.reviewFeedback(ctx, mem.Pulls[0])
 			if err != nil {
 				t.Fatal(err)
 			}
+			got := task{feedback}.String()
 			if whole := strings.Contains(got, body); whole == tc.wantCut {
 				t.Fatalf("whole body present = %t, want %t", whole, !tc.wantCut)
 			}
