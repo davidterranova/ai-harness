@@ -19,8 +19,8 @@ func TestAgentsWorkflowsStartOnALineComment(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// This repository's own .gitea/workflows/agents.yaml is not checked here: the engine never
-	// pushes a CI file, so a human applies that change from the pull request's patch.
+	// This repository's own .gitea/workflows/agents.yaml is not checked here: it does not run on line
+	// comments. Its close triggers are checked in TestAgentsWorkflowRunsOnAClosedIssueAndPullRequest.
 	for name, src := range map[string]string{"the onboarding template": string(tmpl)} {
 		t.Run(name, func(t *testing.T) {
 			// The template's [[ ]] actions sit on their own lines or in values, so a render with empty
@@ -70,31 +70,7 @@ func TestAgentsWorkflowRunsOnAClosedIssueAndPullRequest(t *testing.T) {
 				t.Fatal(err)
 			}
 			src := files[p.dir+"/workflows/agents.yaml"]
-			var doc struct {
-				On map[string]struct {
-					Types []string `yaml:"types"`
-				} `yaml:"on"`
-				Jobs map[string]struct {
-					If string `yaml:"if"`
-				} `yaml:"jobs"`
-			}
-			if err := yaml.Unmarshal([]byte(src), &doc); err != nil {
-				t.Fatal(err)
-			}
-			if got := doc.On["issues"].Types; !slices.Contains(got, "closed") {
-				t.Errorf("issues types = %v, want closed among them", got)
-			}
-			// pull_request_target: the platform reads the workflow from the base branch, so a pull
-			// request that edits it cannot run its own copy with the secrets (AC-37).
-			if got := doc.On["pull_request_target"].Types; !slices.Equal(got, []string{"closed"}) {
-				t.Errorf("pull_request_target types = %v, want [closed]", got)
-			}
-			if _, ok := doc.On["pull_request"]; ok {
-				t.Errorf("the workflow runs on pull_request, which reads it from the pull request's own version")
-			}
-			if cond := doc.Jobs["dispatch"].If; !strings.Contains(cond, "github.event_name == 'pull_request_target'") {
-				t.Errorf("the job skips a pull request the bot merged: if: %s", cond)
-			}
+			checkCloseTriggers(t, src)
 			if !strings.Contains(src, `harness clone --depth 100 "$checkout"`) {
 				t.Errorf("the checkout is not the default branch's clone:\n%s", src)
 			}
@@ -104,6 +80,48 @@ func TestAgentsWorkflowRunsOnAClosedIssueAndPullRequest(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// This repository's own agents workflow runs on a closed issue and a closed pull request too
+// (FR-20, AC-25), so its waiting parts start on their own. Its checkout is its own (git clone of the
+// default branch), so only the triggers and the job condition are checked here.
+func TestOwnAgentsWorkflowRunsOnAClosedIssueAndPullRequest(t *testing.T) {
+	src, err := os.ReadFile("../../.gitea/workflows/agents.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkCloseTriggers(t, string(src))
+}
+
+// checkCloseTriggers checks that an agents workflow runs on a closed issue and, through
+// pull_request_target only, on a closed pull request, and that its job does not skip the latter.
+func checkCloseTriggers(t *testing.T, src string) {
+	t.Helper()
+	var doc struct {
+		On map[string]struct {
+			Types []string `yaml:"types"`
+		} `yaml:"on"`
+		Jobs map[string]struct {
+			If string `yaml:"if"`
+		} `yaml:"jobs"`
+	}
+	if err := yaml.Unmarshal([]byte(src), &doc); err != nil {
+		t.Fatal(err)
+	}
+	if got := doc.On["issues"].Types; !slices.Contains(got, "closed") {
+		t.Errorf("issues types = %v, want closed among them", got)
+	}
+	// pull_request_target: the platform reads the workflow from the base branch, so a pull
+	// request that edits it cannot run its own copy with the secrets (AC-37).
+	if got := doc.On["pull_request_target"].Types; !slices.Equal(got, []string{"closed"}) {
+		t.Errorf("pull_request_target types = %v, want [closed]", got)
+	}
+	if _, ok := doc.On["pull_request"]; ok {
+		t.Errorf("the workflow runs on pull_request, which reads it from the pull request's own version")
+	}
+	if cond := doc.Jobs["dispatch"].If; !strings.Contains(cond, "github.event_name == 'pull_request_target'") {
+		t.Errorf("the job skips a pull request the bot merged: if: %s", cond)
 	}
 }
 

@@ -38,6 +38,9 @@ type PartsDone struct {
 	Catalog workflow.Catalog
 	// Next, when set, brings the description block of a closed ticket up to date.
 	Next *NextActions
+	// Copy, when set, gets the working copy the parent branch of a split ticket is merged in, the
+	// first time a part needs that merge. Without it, a merged part is only closed.
+	Copy OpenCopy
 	// Log may be nil.
 	Log *slog.Logger
 }
