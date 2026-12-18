@@ -1,6 +1,6 @@
 // Package digest builds the weekly report of the harness: for each onboarded repository, its open
 // tickets by status, the agent runs of the period, their failures and their estimated cost, and the
-// tickets waiting for a human. It is the read-only, cross-repository view (D11); tickets and boards
+// tickets waiting for a human, and the refiner's activity. It is the read-only, cross-repository view (D11); tickets and boards
 // stay in their repositories.
 package digest
 
@@ -29,7 +29,45 @@ type Repo struct {
 	ByStatus  map[string]int // open tickets per status label, without the status/ prefix
 	Attention []Ticket       // open tickets that wait for a human
 	Runs      map[string]AgentRuns
+	Refining  Refinement
 	Err       error // the repository could not be read
+}
+
+// RefinerAgent names the agent whose activity Refinement counts.
+const RefinerAgent = "refiner"
+
+// Refinement adds up the refiner's activity: the baseline for judging how often it asks.
+type Refinement struct {
+	Runs      int // run reports and failures of the refiner
+	Rounds    int // question rounds the refiner asked
+	Questions int // the questions in those rounds
+	Fixes     int // `/ai fix` comments that sent a ticket in Refinement back to the refiner
+}
+
+func (r Refinement) add(o Refinement) Refinement {
+	return Refinement{Runs: r.Runs + o.Runs, Rounds: r.Rounds + o.Rounds, Questions: r.Questions + o.Questions, Fixes: r.Fixes + o.Fixes}
+}
+
+// CountRefinement counts the refiner's activity in the bot's comments; other authors' comments
+// are left out.
+func CountRefinement(comments []forge.Comment, bot string) Refinement {
+	var r Refinement
+	for _, c := range comments {
+		if c.Author != bot {
+			continue
+		}
+		if info, ok := dispatch.ParseRun(c.Body); ok && info.Agent == RefinerAgent {
+			r.Runs++
+		}
+		if q, ok := dispatch.ParseQuestion(c.Body); ok && q.Agent == RefinerAgent {
+			r.Rounds++
+			r.Questions += q.Questions
+		}
+		if name, ok := dispatch.ParseRefineAgain(c.Body); ok && name == RefinerAgent {
+			r.Fixes++
+		}
+	}
+	return r
 }
 
 // Ticket is an open ticket that needs a human.
@@ -93,6 +131,7 @@ func Collect(ctx context.Context, name string, src Source, bot string, since tim
 		}
 		r.Runs[agent] = a
 	}
+	r.Refining = CountRefinement(comments, bot)
 	return r
 }
 
@@ -134,6 +173,8 @@ func Render(repos []Repo, from, to time.Time, serverURL string) string {
 		b.WriteString("Nothing: no open ticket is failed, waiting for an answer or paused.\n")
 	}
 
+	renderRefinement(&b, repos)
+
 	b.WriteString("\n## Runs by agent\n\n")
 	agents := map[string]AgentRuns{}
 	for _, r := range repos {
@@ -152,6 +193,23 @@ func Render(repos []Repo, from, to time.Time, serverURL string) string {
 		fmt.Fprintf(&b, "| %s | %d | %d | ~$%.2f |\n", name, a.Runs, a.Failed, a.CostUSD)
 	}
 	return b.String()
+}
+
+// renderRefinement writes the refiner's activity per repository and in total; a repository that
+// could not be read shows its error and stays out of the total.
+func renderRefinement(b *strings.Builder, repos []Repo) {
+	b.WriteString("\n## Refinement\n\n")
+	b.WriteString("| Repository | Refiner runs | Question rounds | Questions | Refinement fixes |\n|---|---|---|---|---|\n")
+	var total Refinement
+	for _, r := range repos {
+		if r.Err != nil {
+			fmt.Fprintf(b, "| %s | could not be read: %s | | | |\n", r.Name, oneLine(r.Err.Error()))
+			continue
+		}
+		total = total.add(r.Refining)
+		fmt.Fprintf(b, "| %s | %d | %d | %d | %d |\n", r.Name, r.Refining.Runs, r.Refining.Rounds, r.Refining.Questions, r.Refining.Fixes)
+	}
+	fmt.Fprintf(b, "| **All** | **%d** | **%d** | **%d** | **%d** |\n", total.Runs, total.Rounds, total.Questions, total.Fixes)
 }
 
 func (r Repo) sum() AgentRuns {
