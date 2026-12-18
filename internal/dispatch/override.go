@@ -34,6 +34,8 @@ var (
 	overrideFlag = regexp.MustCompile(`^--([a-z][a-z-]*)(?:=|\s+)(\S+)(?:\s+|$)`)
 	// flagStart is an argument that looks like a flag but is not one overrideFlag reads.
 	flagStart = regexp.MustCompile(`^--[a-z]`)
+	// roundsFlagStart is a `--rounds` without a value.
+	roundsFlagStart = regexp.MustCompile(`^--rounds(?:=|\s|$)`)
 	// overrideMarker is on the bot's comment that records an override, on the ticket: the next run
 	// of the agent uses it (pendingOverride).
 	overrideMarker = regexp.MustCompile(`<!-- ai-harness:override agent=([a-z][a-z0-9-]*) cmd=(\d+) model=(\S*) effort=(\S*) -->`)
@@ -155,6 +157,22 @@ func (s *Service) parseOverride(args string) (Override, string, error) {
 			o.Rounds, _ = strconv.Atoi(m[2])
 		default:
 			return Override{}, "", fmt.Errorf("`--%s` is not a flag", m[1])
+		}
+		rest = rest[len(m[0]):]
+	}
+}
+
+// roundsFlagIn returns the value of a `--rounds` among the flags at the start of a command's
+// arguments, and whether they have one, for the commands that take no flags.
+func roundsFlagIn(args string) (string, bool) {
+	rest := args
+	for {
+		m := overrideFlag.FindStringSubmatch(rest)
+		if m == nil {
+			return "", roundsFlagStart.MatchString(rest)
+		}
+		if m[1] == "rounds" {
+			return m[2], true
 		}
 		rest = rest[len(m[0]):]
 	}

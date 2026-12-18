@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"testing"
 
@@ -88,6 +89,18 @@ func countOf(t *testing.T, svc *Service, mem *forge.Memory) reviewState {
 		t.Fatal(err)
 	}
 	return st
+}
+
+// labelsOf is #5's labels, sorted.
+func labelsOf(t *testing.T, mem *forge.Memory) string {
+	t.Helper()
+	is, err := mem.GetIssue(context.Background(), 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	labels := slices.Clone(is.Labels)
+	slices.Sort(labels)
+	return strings.Join(labels, ",")
 }
 
 // markersOn counts the bot's comments on #5 that hold a marker.
@@ -289,6 +302,15 @@ func TestAGrantIsRefused(t *testing.T) {
 		{"on /ai approve", stoppedWithFixParts, nil, "/ai approve --rounds 2", []string{"only `/ai retry` takes `--rounds`"}, true},
 		{"on a move", stoppedWithoutFixParts, nil, "/ai back --rounds 2", []string{"only `/ai retry` takes `--rounds`"}, true},
 		{"on /ai ask", stoppedWithoutFixParts, nil, "/ai ask --rounds 2 why?", []string{"only `/ai retry` takes `--rounds`"}, true},
+		{"on /ai stop", stoppedWithFixParts, nil, "/ai stop --rounds 2", []string{"only `/ai retry` takes `--rounds`", "nothing was done"}, true},
+		{"on /ai resume", stoppedWithoutFixParts, func(t *testing.T, mem *forge.Memory, _ *Service, _ forge.PullRequest) {
+			if err := mem.AddIssueLabels(context.Background(), 5, []string{labelPaused}); err != nil {
+				t.Fatal(err)
+			}
+		}, "/ai resume --rounds 2", []string{"only `/ai retry` takes `--rounds`", "nothing was done"}, true},
+		{"on /ai migrate", stoppedWithoutFixParts, nil, "/ai migrate --rounds 2 feature@8", []string{"only `/ai retry` takes `--rounds`"}, true},
+		{"on /ai apply-ci, after another flag", stoppedWithoutFixParts, nil, "/ai apply-ci --model strong --rounds=2 abc", []string{"only `/ai retry` takes `--rounds`"}, true},
+		{"on /ai stop, with no value", stoppedWithoutFixParts, nil, "/ai stop --rounds", []string{"only `/ai retry` takes `--rounds`"}, true},
 		{"an unknown flag lists --rounds in the help", stoppedWithoutFixParts, nil, "/ai retry --frobnicate 2", []string{"`--frobnicate` is not a flag", "`--rounds <n>`"}, false},
 		{"paused", stoppedWithoutFixParts, func(t *testing.T, mem *forge.Memory, _ *Service, _ forge.PullRequest) {
 			if err := mem.AddIssueLabels(context.Background(), 5, []string{labelPaused}); err != nil {
@@ -342,6 +364,7 @@ func TestAGrantIsRefused(t *testing.T) {
 			var logs bytes.Buffer
 			svc.Log = slog.New(slog.NewTextHandler(&logs, nil))
 			statusBefore, partsBefore, runsBefore := status(mem, 5), partTitles(t, mem), len(runner.tasks)
+			labelsBefore := labelsOf(t, mem)
 			budgets, overrides := markersOn(mem, "ai-harness:budget"), markersOn(mem, "ai-harness:override")
 
 			reply := commandOn(t, mem, svc, 5, tt.command)
@@ -359,6 +382,9 @@ func TestAGrantIsRefused(t *testing.T) {
 			}
 			if status(mem, 5) != statusBefore || partTitles(t, mem) != partsBefore || len(runner.tasks) != runsBefore {
 				t.Errorf("something was done: status %s, parts %q, runs %d", status(mem, 5), partTitles(t, mem), len(runner.tasks))
+			}
+			if labels := labelsOf(t, mem); labels != labelsBefore {
+				t.Errorf("labels %s, want %s", labels, labelsBefore)
 			}
 			if tt.logged {
 				for _, field := range []string{`msg="review rounds refused"`, "issue=", "rounds=", "author=dev"} {
@@ -550,17 +576,26 @@ func TestTheSameGrantProcessedAgain(t *testing.T) {
 		name    string
 		stop    stopped
 		working bool // the ticket has ai/working when the command is processed again
+		back    bool // the ticket is back in review, a new stay, when the command is processed again
 	}{
-		{"fix parts", stoppedWithFixParts, false},
-		{"no fix parts", stoppedWithoutFixParts, false},
-		{"fix parts, an agent working", stoppedWithFixParts, true},
-		{"no fix parts, the implementer working", stoppedWithoutFixParts, true},
+		{"fix parts", stoppedWithFixParts, false, false},
+		{"no fix parts", stoppedWithoutFixParts, false, false},
+		{"fix parts, an agent working", stoppedWithFixParts, true, false},
+		{"no fix parts, the implementer working", stoppedWithoutFixParts, true, false},
+		{"fix parts, back in review", stoppedWithFixParts, false, true},
+		{"no fix parts, back in review", stoppedWithoutFixParts, false, true},
+		{"no fix parts, back in review with the reviewer working", stoppedWithoutFixParts, true, true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			ctx := context.Background()
 			mem, svc, _, _ := tt.stop(t)
 			command(t, mem, svc, "/ai retry --rounds 2")
+			if tt.back {
+				if err := mem.AddIssueLabels(ctx, 5, []string{"status/in-review"}); err != nil {
+					t.Fatal(err)
+				}
+			}
 			if tt.working {
 				if err := mem.AddIssueLabels(ctx, 5, []string{labelWorking}); err != nil {
 					t.Fatal(err)
@@ -595,6 +630,49 @@ func TestTheSameGrantProcessedAgain(t *testing.T) {
 			}
 			if c := lastComment(mem, 5); !strings.Contains(c, "granted") || strings.Contains(c, "nothing was done") {
 				t.Errorf("the reply to the command processed again:\n%s", c)
+			}
+			if st := countOf(t, svc, mem); st.Cap != 2 || st.Count != 0 {
+				t.Errorf("the count after the command processed again: %+v", st)
+			}
+		})
+	}
+}
+
+// EC-14, AC-29: a job whose grant lost a race but could not delete its record, processed again: the
+// record goes, and the reply is that of FR-9, not a grant.
+func TestALostGrantProcessedAgain(t *testing.T) {
+	for name, stop := range map[string]stopped{"fix parts": stoppedWithFixParts, "no fix parts": stoppedWithoutFixParts} {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			mem, svc, _, _ := stop(t)
+			mem.AddComment(5, "owner", "/ai retry --rounds 2")
+			comments, _ := mem.ListComments(ctx, 5)
+			first := comments[len(comments)-1].ID
+			mem.AddComment(5, "dev", "/ai retry --rounds 3")
+			comments, _ = mem.ListComments(ctx, 5)
+			second := comments[len(comments)-1].ID
+			mem.AddComment(5, mem.Bot, reviewCountBody(5, reviewEvent{Kind: reviewEventGrant, Author: "owner", Rounds: 2, Cmd: first, On: 5}))
+			mem.AddComment(5, mem.Bot, reviewCountBody(5, reviewEvent{Kind: reviewEventGrant, Author: "dev", Rounds: 3, Cmd: second, On: 5}))
+			statusBefore, partsBefore := status(mem, 5), partTitles(t, mem)
+
+			if err := svc.handle(ctx, 5, Command{CommentID: second, Author: "dev", Verb: "retry", Args: "--rounds 3"}); err != nil {
+				t.Fatal(err)
+			}
+			if c := lastComment(mem, 5); !strings.Contains(c, "not stopped at the review round cap") || strings.Contains(c, "granted") {
+				t.Errorf("the reply:\n%s", c)
+			}
+			comments, _ = mem.ListComments(ctx, 5)
+			if _, ok := grantRecordOf(comments, mem.Bot, 5, second); ok {
+				t.Error("the lost grant's record is still there")
+			}
+			if _, ok := grantRecordOf(comments, mem.Bot, 5, first); !ok {
+				t.Error("the winning grant's record is gone")
+			}
+			if status(mem, 5) != statusBefore || partTitles(t, mem) != partsBefore {
+				t.Errorf("something was done: status %s, parts %q", status(mem, 5), partTitles(t, mem))
+			}
+			if st := countOf(t, svc, mem); st.Cap != 2 {
+				t.Errorf("the cap in force is %d, want the first grant's 2", st.Cap)
 			}
 		})
 	}

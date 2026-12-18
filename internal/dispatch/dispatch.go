@@ -227,6 +227,11 @@ func (s *Service) HandleIssue(ctx context.Context, number int64) (int, error) {
 
 func (s *Service) handle(ctx context.Context, number int64, cmd Command) error {
 	cmd.Number = number
+	if rounds, ok := roundsFlagIn(cmd.Args); ok && !overridable[cmd.Verb] {
+		// The commands that take no flags would ignore it and act (FR-8).
+		s.Log.Info("review rounds refused", "issue", number, "rounds", rounds, "author", cmd.Author, "reason", errRoundsRetryOnly.Error())
+		return s.reply(ctx, number, cmd, fmt.Sprintf("%s, so nothing was done. %s", errRoundsRetryOnly, flagsHelp(s.Agents.Claude.Models)))
+	}
 	if overridable[cmd.Verb] {
 		o, rest, err := s.parseOverride(cmd.Args)
 		switch {

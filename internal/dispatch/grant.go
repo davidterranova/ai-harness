@@ -50,7 +50,8 @@ func (s *Service) grant(ctx context.Context, number int64, cmd Command, is forge
 	}
 	// A run of this command that recorded the grant goes on from it, whatever the ticket's labels:
 	// the implementer the grant started may be working by now (NFR-3).
-	grantID, recorded := grantRecordOf(comments, s.Bot, ticket, cmd.CommentID)
+	record, recorded := grantRecordOf(comments, s.Bot, ticket, cmd.CommentID)
+	grantID := record.ID
 	switch {
 	case recorded:
 	case is.HasLabel(labelPaused):
@@ -62,15 +63,26 @@ func (s *Service) grant(ctx context.Context, number int64, cmd Command, is forge
 	if err != nil {
 		return err
 	}
-	if recorded && !reviewer {
-		// An earlier run of this command acted on the grant already: the ticket left review.
-		return s.replyNext(ctx, number, cmd, fmt.Sprintf("%s The ticket is in **%s**.", grantedText(cmd, ticket, number), state.Column), ticket, false)
-	}
 	events, err := s.T.LabelEvents(ctx, ticket)
 	if err != nil {
 		return fmt.Errorf("label events of #%d: %w", ticket, err)
 	}
 	entry := entryID(events, state.Label)
+	if recorded {
+		if _, lost := grantBefore(comments, s.Bot, ticket, grantID); lost {
+			// The record of a race this command lost, which an earlier run could not delete: it does
+			// not count (EC-14), so it goes, and the reply is the loser's.
+			if err := s.T.DeleteComment(ctx, grantID); err != nil {
+				return fmt.Errorf("withdraw the grant of #%d: %w", ticket, err)
+			}
+			return s.refuseGrant(ctx, number, ticket, cmd, "another grant came first", notStoppedText(ticket))
+		}
+		if !reviewer || leftReviewSince(comments, s.Bot, state.OnEnter.Agent, grantID, entry) {
+			// An earlier run of this command acted on the grant already: the ticket left review since,
+			// and may even be back. Only the reply is missing (FR-15).
+			return s.replyNext(ctx, number, cmd, fmt.Sprintf("%s The ticket is in **%s**.", grantedText(cmd, ticket, number), state.Column), ticket, false)
+		}
+	}
 	if !recorded {
 		stopped := false
 		if reviewer {
@@ -153,14 +165,28 @@ func (s *Service) answered(ctx context.Context, number, ticket int64, comments [
 	return false, nil
 }
 
-// grantRecordOf returns the grant record a command left on the ticket, if any.
-func grantRecordOf(comments []forge.Comment, bot string, ticket, cmd int64) (int64, bool) {
+// grantRecordOf returns the comment of the grant record a command left on the ticket, if any.
+func grantRecordOf(comments []forge.Comment, bot string, ticket, cmd int64) (forge.Comment, bool) {
 	for _, c := range comments {
 		if e, ok := reviewRecord(c, bot, ticket); ok && e.Kind == reviewEventGrant && e.Cmd == cmd {
-			return c.ID, true
+			return c, true
 		}
 	}
-	return 0, false
+	return forge.Comment{}, false
+}
+
+// leftReviewSince reports whether the ticket left the stay in review a grant record was written in:
+// the reviewer's newest run before the record, the one that stopped at the cap, is of another stay
+// than the current one. A grant moves the ticket when it acts, so a ticket back in review since has
+// had the grant acted on.
+func leftReviewSince(comments []forge.Comment, bot, reviewer string, record, entry int64) bool {
+	stay := int64(-1)
+	for _, r := range runRecords(comments, bot, reviewer, -1) {
+		if r.comment.ID < record {
+			stay = r.entry
+		}
+	}
+	return stay >= 0 && stay != entry
 }
 
 // stoppedAtCap reports whether the ticket stopped at the review round cap and nobody acted on the
