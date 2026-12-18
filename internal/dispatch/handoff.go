@@ -60,6 +60,10 @@ func (r *stateRun) changes(ctx context.Context) ([]string, error) {
 		if err != nil {
 			return nil, fmt.Errorf("keep the change to %s: %w", p, err)
 		}
+		if patch == "" {
+			// During a merge, a CI file the merged-in branch changed and the agent did not: not the agent's.
+			continue
+		}
 		r.ci[p] = patch
 	}
 	if err := work.Restore(ctx, prot); err != nil {
