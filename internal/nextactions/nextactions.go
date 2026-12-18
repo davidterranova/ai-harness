@@ -50,6 +50,9 @@ type Ticket struct {
 	// Patches are the CI patches the pull request the block is on hands over and nobody applied; only
 	// the block of a pull request has any.
 	Patches []Patch
+	// WaitsFor are the open issues that keep `/ai start` from moving the ticket, a part of a split
+	// ticket (see WaitsFor). Empty when none does.
+	WaitsFor []int64
 }
 
 func (t Ticket) has(label string) bool {
@@ -113,6 +116,9 @@ func writeOpen(b *strings.Builder, t Ticket) {
 	if t.split() {
 		b.WriteString("\nIt is split: it waits for its parts, and closes on its own once they are done.\n")
 	}
+	if len(t.WaitsFor) > 0 {
+		fmt.Fprintf(b, "\n⏳ It waits for %s, the open issues that block it: `/ai start` moves it only once they are closed or the dependency is removed.\n", Refs(t.WaitsFor))
+	}
 	writeLabels(b, t)
 	writeMoves(b, t)
 	if h := t.State.OnEnter; h != nil {
@@ -175,7 +181,7 @@ func commands(t Ticket) []string {
 		out = append(out, "- `/ai approve`: approve the refined or designed ticket and move it on.\n")
 	}
 	if from, m, ok := startMove(t.Workflow); ok && t.split() {
-		out = append(out, fmt.Sprintf("- `/ai start`: start every part still in **%s**: each moves to **%s**, as `/ai start` on the part would.\n", from.Column, m.To.Column))
+		out = append(out, fmt.Sprintf("- `/ai start`: start every part still in **%s** that no open issue blocks: each moves to **%s**, as `/ai start` on the part would. A blocked part waits until its blockers are closed or the dependency is removed.\n", from.Column, m.To.Column))
 	}
 	back, canBack := t.Workflow.ReworkTarget(t.State)
 	switch {

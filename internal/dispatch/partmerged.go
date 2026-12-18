@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/nextactions"
 )
 
 // The platform closes a ticket when a pull request that says "Closes #n" merges into the default
@@ -114,7 +115,7 @@ func (p PartsDone) closePart(ctx context.Context, is forge.Issue, pr forge.PullR
 // sayPartBlocked posts, once, the comment that a merged part is not closed because open issues block
 // it, and names them (FR-9).
 func (p PartsDone) sayPartBlocked(ctx context.Context, n int64, pr forge.PullRequest) error {
-	open, err := p.openBlockers(ctx, n)
+	open, err := nextactions.OpenBlockers(ctx, p.T, n)
 	if err != nil {
 		return err
 	}

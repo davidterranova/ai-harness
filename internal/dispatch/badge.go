@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/nextactions"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
 )
 
@@ -30,12 +31,13 @@ var (
 	// partLine is a line of a split message that names a part: "- #8 title [badge]".
 	partLine = regexp.MustCompile(`^- #(\d+)(\s.*)?$`)
 	// badgeSuffix is a badge at the end of a line, as partBadge writes it.
-	badgeSuffix = regexp.MustCompile(` (?:🟡|✅|⚫) \*\*[^*]+\*\*(?: (?:⚙️ agent working|❓ waiting for input|❌ run failed|⏸️ paused))?$`)
+	badgeSuffix = regexp.MustCompile(` (?:🟡|✅|⚫) \*\*[^*]+\*\*(?: (?:⚙️ agent working|❓ waiting for input|❌ run failed|⏸️ paused))?(?: ⏳ waits for #\d+(?:, #\d+)*)?$`)
 )
 
 // partBadge is the Markdown badge of a part: an emoji and its column in bold, then the agent's state
-// of an open part. A closed part is Done in its workflow's closed state, Closed otherwise.
-func partBadge(cat workflow.Catalog, is forge.Issue) string {
+// of an open part, then the open issues it waits for (FR-16). A closed part is Done in its workflow's
+// closed state, Closed otherwise.
+func partBadge(cat workflow.Catalog, is forge.Issue, waits []int64) string {
 	w, st, ok := stateOf(cat, is)
 	if !is.Open {
 		if ok && st.ID == w.ClosedState {
@@ -50,10 +52,29 @@ func partBadge(cat workflow.Catalog, is forge.Issue) string {
 	badge := "🟡 **" + column + "**"
 	for _, a := range agentStates {
 		if is.HasLabel(a.label) {
-			return badge + " " + a.text
+			badge += " " + a.text
+			break
 		}
 	}
+	if len(waits) > 0 {
+		badge += " ⏳ waits for " + nextactions.Refs(waits)
+	}
 	return badge
+}
+
+// waitsFor returns the open issues a part waits for: those that block it while it is open in a state
+// that `/ai start` moves it out of. A failure is logged, and the badge shows no wait.
+func (b SplitBadges) waitsFor(ctx context.Context, parent int64, p forge.Issue) []int64 {
+	w, st, ok := stateOf(b.Catalog, p)
+	if !ok || !nextactions.StartWaits(p, w, st) {
+		return nil
+	}
+	open, err := nextactions.OpenBlockers(ctx, b.T, p.Number)
+	if err != nil {
+		b.log().Warn("cannot read the blockers for the split badges", "issue", parent, "part", p.Number, "error", err)
+		return nil
+	}
+	return open
 }
 
 // withBadges sets the badge of each line of a split message that names one of the parts, and keeps
@@ -180,7 +201,7 @@ func (b SplitBadges) refresh(ctx context.Context, part, parent int64) {
 	}
 	badges := make(map[int64]string, len(parts))
 	for _, p := range parts {
-		badges[p.Number] = partBadge(b.Catalog, p)
+		badges[p.Number] = partBadge(b.Catalog, p, b.waitsFor(ctx, parent, p))
 	}
 	for _, c := range messages {
 		body := withBadges(c.Body, badges)

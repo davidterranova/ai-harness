@@ -173,7 +173,7 @@ func (s *Service) approve(ctx context.Context, number int64, cmd Command) error 
 		if len(c.Labels) == 0 { // a platform may not echo the labels of a new issue
 			c.Labels = []string{w.Ref().Label(), next.Label}
 		}
-		fmt.Fprintf(&list, "- #%d %s %s\n", c.Number, c.Title, partBadge(s.States.Catalog, c))
+		fmt.Fprintf(&list, "- #%d %s %s\n", c.Number, c.Title, partBadge(s.States.Catalog, c, nil))
 	}
 	head := fmt.Sprintf("✅ Approved and split into %d tickets, each in **%s**:\n\n%s\n", len(created), next.Column, list.String())
 	if refused := s.blockPartsByOrder(ctx, number, created, after); len(refused) > 0 {
@@ -193,7 +193,7 @@ func (s *Service) approve(ctx context.Context, number int64, cmd Command) error 
 		s.Log.Info("ticket split", "issue", number, "parts", len(created), "state", split.ID)
 		tail := fmt.Sprintf("This ticket stays open in **%s** until its parts are done; follow the work on its parts.", split.Column)
 		if _, ok := w.MoveFor(next, workflow.VerbStart); ok {
-			tail += fmt.Sprintf(" Comment `/ai start` on a part to start it, or here to start every part still in **%s** at once.", next.Column)
+			tail += fmt.Sprintf(" Comment `/ai start` on a part to start it, or here to start at once every part still in **%s** that no open issue blocks.", next.Column)
 		}
 		if !s.blockedByParts(ctx, number, created) {
 			tail += "\n\nThe parts are not linked to this ticket as dependencies (see the log); it can be closed before they are done."
