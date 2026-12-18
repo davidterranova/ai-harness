@@ -70,6 +70,10 @@ const EventPartsDone = "parts_done"
 // it moves the ticket back to its split state until the part is done.
 const EventFixPartOpened = "fix_part_opened"
 
+// EventDesignRequired is the event `/ai approve` raises when it sends a refined ticket that the
+// refiner judged to need a technical design to the state where the architect works.
+const EventDesignRequired = "design_required"
+
 // Allows reports whether the actor may move a ticket from one state to another. Staying in the
 // same state is always allowed.
 func (w Workflow) Allows(from, to, actor string) bool {
@@ -108,8 +112,20 @@ func (w Workflow) PartsDoneState() (State, bool) {
 // FixPartTarget is the state the fix_part_opened event moves a ticket to from the given state: the one
 // the workflow lets that event reach. False when the workflow has no such transition from there.
 func (w Workflow) FixPartTarget(from State) (State, bool) {
+	return w.eventTarget(from, EventFixPartOpened)
+}
+
+// DesignRequiredTarget is the state the design_required event moves a ticket to from the given
+// state: the one the workflow lets that event reach. False when the workflow has no such transition
+// from there, which turns the refiner's design verdict off (feature@8 and earlier).
+func (w Workflow) DesignRequiredTarget(from State) (State, bool) {
+	return w.eventTarget(from, EventDesignRequired)
+}
+
+// eventTarget is the state the named event moves a ticket to from the given state.
+func (w Workflow) eventTarget(from State, event string) (State, bool) {
 	for _, t := range w.Transitions {
-		if t.From != from.ID || !slices.Contains(t.By, EventActor(EventFixPartOpened)) {
+		if t.From != from.ID || !slices.Contains(t.By, EventActor(event)) {
 			continue
 		}
 		return w.StateByID(t.To)

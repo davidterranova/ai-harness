@@ -120,6 +120,14 @@ func (s *Service) approve(ctx context.Context, number int64, cmd Command) error 
 	if _, designed := currentDesign(is.Body); planner.CanDesign && !designed {
 		return s.reply(ctx, number, cmd, "This ticket has no design yet, so there is nothing to approve: wait for the architect's report, or `/ai retry` if it failed.")
 	}
+	// On a workflow version with the design_required move, the refiner's verdict routes the approval:
+	// "required" sends the ticket to the architect, before any part of a split is created.
+	verdict, hasVerdict := designVerdict{}, false
+	if to, gated := w.DesignRequiredTarget(state); gated {
+		if verdict, hasVerdict = currentVerdict(is.Body); hasVerdict && verdict.required() {
+			return s.approveToDesign(ctx, cmd, is, w, state, to, verdict)
+		}
+	}
 	parts := parseSplit(nextactions.Strip(is.Body)) // never copy the engine's block into a part
 	if _, architects := architectSplitSection(is.Body); !planner.CanDesign && architects {
 		return s.reply(ctx, number, cmd, "The split of this ticket was written by the architect, from a design that this refinement may have made stale, so `/ai approve` creates nothing here. Move the ticket to **Architecture** and approve it there once the design and the split are right.")
@@ -142,7 +150,7 @@ func (s *Service) approve(ctx context.Context, number int64, cmd Command) error 
 			return err
 		}
 		s.setAgentLabel(ctx, number, "")
-		return s.replyNext(ctx, number, cmd, fmt.Sprintf("✅ Approved: the ticket moves to **%s**.%s", next.Column, ignored), number, false)
+		return s.replyNext(ctx, number, cmd, fmt.Sprintf("✅ Approved: the ticket moves to **%s**.%s%s", next.Column, ignored, approvalVerdictNote(verdict, hasVerdict, false)), number, false)
 	}
 	// The `After:` lines are read as the description is now, a person's edits included (FR-5), and
 	// checked before anything is created (FR-6).
@@ -185,6 +193,9 @@ func (s *Service) approve(ctx context.Context, number int64, cmd Command) error 
 	if ignored := ignoredOverride(cmd); ignored != "" {
 		head += strings.TrimSpace(ignored) + "\n\n"
 	}
+	if note := approvalVerdictNote(verdict, hasVerdict, true); note != "" {
+		head += strings.TrimSpace(note) + "\n\n"
+	}
 	if split, ok := splitTarget(w, state); ok {
 		if err := s.setStatus(ctx, number, split.Label); err != nil {
 			return fmt.Errorf("move #%d to %s after its split: %w", number, split.Column, err)
@@ -211,6 +222,28 @@ func (s *Service) approve(ctx context.Context, number int64, cmd Command) error 
 	s.syncNext(ctx, number)
 	s.Log.Info("ticket split", "issue", number, "parts", len(created))
 	return nil
+}
+
+// approveToDesign approves a refined ticket whose design verdict is "required": it moves the ticket
+// from Refinement to the state where the architect works (to), with the design_required event, and
+// creates no part of a proposed split, which stays in the description for the architect. The reply
+// gives the refiner's reason, and how to skip the design now or on a later approval.
+func (s *Service) approveToDesign(ctx context.Context, cmd Command, is forge.Issue, w workflow.Workflow, from, to workflow.State, v designVerdict) error {
+	lead := fmt.Sprintf("✅ Approved, and sent to **%s**: the refiner judged that this ticket needs a technical design.", to.Column)
+	if v.Reason != "" {
+		lead += " Reason: " + v.Reason
+	}
+	edit := "set the design verdict in the description to `not needed`, or delete its block"
+	tail := ""
+	// A person's move by label is reverted, so the way back is the move command, while paused.
+	if back, ok := w.MoveFor(to, workflow.VerbRefine); ok && back.To.ID == from.ID {
+		tail += fmt.Sprintf("\n\nTo skip the design now: `/ai stop`, then `/ai %s` to bring the ticket back to **%s** (no agent starts while it is paused), %s, `/ai approve`, and `/ai resume` once it has moved on.", back.Verb, from.Column, edit)
+	}
+	tail += fmt.Sprintf("\n\nTo skip it on a later approval in **%s**: %s before `/ai approve`.", from.Column, edit)
+	if len(currentSplit(is.Body)) > 0 {
+		tail += fmt.Sprintf("\n\nThe proposed split stays in the description for the architect; its parts are created on `/ai approve` in **%s**.", to.Column)
+	}
+	return s.moveTicket(ctx, cmd, is, stateMove{From: from, To: to, Event: workflow.EventDesignRequired, Lead: lead, Tail: tail})
 }
 
 // approveParentBranch makes the parent branch and the draft pull request of a split, before any part

@@ -121,7 +121,7 @@ func (d designReport) designProblems() []string {
 }
 
 // engineMarkers are what the engine writes into a body and reads back: the agent must not write them.
-var engineMarkers = []string{designBegin, designEnd, originalBegin, originalEnd, subticketBegin, subticketEnd}
+var engineMarkers = []string{designBegin, designEnd, verdictBegin, verdictEnd, originalBegin, originalEnd, subticketBegin, subticketEnd}
 
 // splitProblems lists what keeps the architect's split from being delivered (FR-28, FR-29): each part
 // follows the template and ends with its technical design slice; the parts cover every FR and AC of
@@ -324,11 +324,11 @@ func insertDesign(body, block string) string {
 	return before + block + "\n\n" + body[at:]
 }
 
-// refinedTicket is the refined ticket of a body: without the design, the split and the original
-// request. It is empty for a body that was never refined.
+// refinedTicket is the refined ticket of a body: without the design verdict, the design, the split
+// and the original request. It is empty for a body that was never refined.
 func refinedTicket(body string) string {
 	refined, _ := splitBody(body)
-	refined = withoutDesign(refined)
+	refined = withoutVerdict(withoutDesign(refined))
 	if i := strings.Index(refined, "\n"+splitHeading); i >= 0 {
 		refined = refined[:i]
 	}

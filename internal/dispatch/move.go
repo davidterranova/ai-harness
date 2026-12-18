@@ -52,20 +52,43 @@ func (s *Service) move(ctx context.Context, number int64, cmd Command) error {
 			return err
 		}
 	}
+	return s.moveTicket(ctx, cmd, is, stateMove{From: state, To: m.To,
+		Lead: fmt.Sprintf("✅ Moved from **%s** to **%s**.", state.Column, m.To.Column)})
+}
+
+// stateMove is a move of a ticket by command: from and to which state, by which event (empty for a
+// person's move), and the reply, whose lead comes before the note on the agent and tail after it.
+type stateMove struct {
+	From, To   workflow.State
+	Event      string
+	Lead, Tail string
+}
+
+// moveTicket moves a ticket by command and answers once (replyNextOnce). It announces a run
+// override for the agent the new state starts, sets the status, clears the agent label of the old
+// state and logs the move. The reply says whether an agent starts, or that the ticket is paused.
+// The agent runs after the dispatch, like for a move by label.
+func (s *Service) moveTicket(ctx context.Context, cmd Command, is forge.Issue, m stateMove) error {
+	number := is.Number
 	var announced int64
 	if m.To.OnEnter != nil {
+		var err error
 		if announced, err = s.announceOverride(ctx, number, cmd, m.To.OnEnter.Agent); err != nil {
 			return err
 		}
 	}
+	fields := []any{"issue", number, "from", m.From.ID, "to", m.To.ID, "author", cmd.Author}
+	if m.Event != "" {
+		fields = append(fields, "event", m.Event)
+	}
 	if err := s.setStatus(ctx, number, m.To.Label); err != nil {
 		s.withdrawOverride(ctx, announced)
-		s.Log.Error("move by command failed", "issue", number, "from", state.ID, "to", m.To.ID, "author", cmd.Author, "error", err)
+		s.Log.Error("move by command failed", append(fields, "error", err)...)
 		return s.declineOnce(ctx, number, cmd, fmt.Sprintf("The move to **%s** failed: %s\n\n[Run log](%s). Post the command again to retry.", m.To.Column, oneLine(err.Error()), s.RunURL))
 	}
 	s.setAgentLabel(ctx, number, "") // a failure or question of the old state is not the new state's
-	s.Log.Info("ticket moved by command", "issue", number, "from", state.ID, "to", m.To.ID, "author", cmd.Author)
-	body := fmt.Sprintf("✅ Moved from **%s** to **%s**.", state.Column, m.To.Column)
+	s.Log.Info("ticket moved by command", fields...)
+	body := m.Lead
 	switch {
 	case is.HasLabel(labelPaused):
 		body += "\n\nThe ticket is paused (`ai/paused`): no agent starts until `/ai resume`."
@@ -75,7 +98,7 @@ func (s *Service) move(ctx context.Context, number int64, cmd Command) error {
 	if m.To.OnEnter == nil {
 		body += ignoredOverride(cmd)
 	}
-	return s.replyNextOnce(ctx, number, cmd, body, number, false)
+	return s.replyNextOnce(ctx, number, cmd, body+m.Tail, number, false)
 }
 
 // startWaits refuses `/ai start` on a part of a split ticket that an open issue blocks, or whose

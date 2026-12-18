@@ -136,9 +136,9 @@ func TestReportsCheckTheAfterLines(t *testing.T) {
 		problems []string
 		want     string
 	}{
-		{name: "a refiner part with no After line (AC-4)", problems: refinement{Ticket: ticket("t"), Subtickets: orderedParts(map[string]string{"B": "A"}, "A", "B")}.problems(), want: "Sub-ticket 1 (\"A\") has no `After:` line"},
-		{name: "a refiner part naming an unknown title (AC-5)", problems: refinement{Ticket: ticket("t"), Subtickets: orderedParts(map[string]string{"A": "none", "B": "C"}, "A", "B")}.problems(), want: "names \"C\""},
-		{name: "a refiner cycle (AC-5)", problems: refinement{Ticket: ticket("t"), Subtickets: orderedParts(map[string]string{"A": "B", "B": "A"}, "A", "B")}.problems(), want: "form a cycle"},
+		{name: "a refiner part with no After line (AC-4)", problems: refinement{Ticket: ticket("t"), Subtickets: orderedParts(map[string]string{"B": "A"}, "A", "B")}.problems(false), want: "Sub-ticket 1 (\"A\") has no `After:` line"},
+		{name: "a refiner part naming an unknown title (AC-5)", problems: refinement{Ticket: ticket("t"), Subtickets: orderedParts(map[string]string{"A": "none", "B": "C"}, "A", "B")}.problems(false), want: "names \"C\""},
+		{name: "a refiner cycle (AC-5)", problems: refinement{Ticket: ticket("t"), Subtickets: orderedParts(map[string]string{"A": "B", "B": "A"}, "A", "B")}.problems(false), want: "form a cycle"},
 		{name: "an architect part with no After line (AC-4)", problems: designReport{SplitWhy: "w", Design: "d", Subtickets: []subticket{{Title: "A", Body: strings.Replace(archBody("p", "", allCovers), "- After: none\n", "", 1)}}}.splitProblems(""), want: "lacks the line `After:`"},
 		{name: "an architect line separated by , (AC-5)", problems: designReport{SplitWhy: "w", Subtickets: arch("none", "Export open cards, Other")}.splitProblems(""), want: "names \"Export open cards, Other\""},
 		{name: "an architect cycle (AC-5)", problems: designReport{SplitWhy: "w", Subtickets: arch("Handle empty boards", "Export open cards")}.splitProblems(""), want: "form a cycle"},
@@ -151,7 +151,7 @@ func TestReportsCheckTheAfterLines(t *testing.T) {
 		})
 	}
 	t.Run("valid lines are no problem", func(t *testing.T) {
-		if p := (refinement{Ticket: ticket("t"), Subtickets: orderedParts(map[string]string{"A": "none", "B": "A"}, "A", "B")}).problems(); len(p) > 0 {
+		if p := (refinement{Ticket: ticket("t"), Subtickets: orderedParts(map[string]string{"A": "none", "B": "A"}, "A", "B")}).problems(false); len(p) > 0 {
 			t.Errorf("refiner problems %q", p)
 		}
 		if p := (designReport{SplitWhy: "w", Design: designDoc("d", noOptions, oneDecision, allCovered), Subtickets: arch("none", "Export open cards")}).splitProblems(""); len(p) > 0 {
@@ -407,12 +407,12 @@ func TestRefinerAfterLinesIntegration(t *testing.T) {
 		t.Skip("set HARNESS_CLAUDE_IT=1 to run against the real claude CLI")
 	}
 	is := forge.Issue{Number: 1, Title: "JSON output for `harness version` and `harness workflows`"}
-	res := runRealAgent(t, "refiner", RefineTask("homelab/ai-harness", is, nil, "main", "", jsonFlagsRequest, nil))
+	res := runRealAgent(t, "refiner", RefineTask("homelab/ai-harness", is, nil, "main", "", jsonFlagsRequest, nil, verdictTask{}))
 	rf, ok := parseRefinement(res.Text)
 	if !ok {
 		t.Fatalf("no TICKET section in the report:\n%s", res.Text)
 	}
-	if p := rf.problems(); len(p) > 0 {
+	if p := rf.problems(false); len(p) > 0 {
 		t.Fatalf("report problems %v:\n%s", p, res.Text)
 	}
 	checkAfterLines(t, rf.Subtickets, res.Text)
