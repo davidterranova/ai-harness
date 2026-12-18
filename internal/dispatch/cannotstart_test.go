@@ -214,22 +214,47 @@ func TestAnAskThatCannotStartSaysARetryFailsTheSameWay(t *testing.T) {
 	}
 }
 
-// AC-13, NFR-5: `/ai resolve-conflicts` carries the honest message, and logs the failure as an error.
+// AC-13, NFR-5: `/ai resolve-conflicts` carries the honest message, and logs the failure as an error,
+// whether nothing was pushed or its merge is kept on a branch of its own.
 func TestAResolveConflictsThatCannotStartSaysARetryFailsTheSameWay(t *testing.T) {
-	e := newResolveEnv(t, "status/in-review", &fakeWork{merges: conflictIn("a.go")})
-	e.svc.Runner = funcRunner(func(context.Context) error { return errE2BIG })
-	var logs bytes.Buffer
-	e.svc.Log = slog.New(slog.NewTextHandler(&logs, nil))
-
-	report := nextactions.Strip(e.report(t, e.command(t, 5, "")))
-	wantHonest(t, report)
-	for _, w := range []string{"`/ai resolve-conflicts` failed:**", "`ai/5-x` is as it was", "post `/ai resolve-conflicts` again to run the agent again", "merge `main` into `ai/5-x` by hand"} {
-		if !strings.Contains(report, w) {
-			t.Errorf("report misses %q:\n%s", w, report)
-		}
+	tests := []struct {
+		name    string
+		work    *fakeWork
+		runner  agent.Runner
+		want    []string
+		notWant []string
+	}{
+		{name: "nothing pushed", work: &fakeWork{merges: conflictIn("a.go")},
+			runner:  funcRunner(func(context.Context) error { return errE2BIG }),
+			want:    []string{"`ai/5-x` is as it was", "merge `main` into `ai/5-x` by hand"},
+			notWant: []string{"<guidance>"}},
+		{name: "the merge is kept", // the branch moves, and the agent cannot start to resolve what it gained
+			work: &fakeWork{merges: conflictIn("a.go"), changed: [][]string{{"a.go"}}, pushErrs: []error{errMoved, nil}, remote: []gitops.MergeResult{{Conflicts: []string{"b.go"}}}},
+			runner: &callHookRunner{
+				scriptRunner: scriptRunner{replies: []agent.Result{{Text: resolution}, {}}},
+				on:           map[int]func() error{2: func() error { return errE2BIG }},
+			},
+			want:    []string{"kept on the branch `ai/5-x-kept-abc123`", "Merge `ai/5-x-kept-abc123` into `ai/5-x` by hand.\n\n"},
+			notWant: []string{"by hand, or post `/ai resolve-conflicts` again"}},
 	}
-	wantNot(t, report, "/ai retry", "<guidance>")
-	if l := logs.String(); !strings.Contains(l, "level=ERROR") || !strings.Contains(l, "agent cannot start") || !strings.Contains(l, "issue=5") || !strings.Contains(l, "agent=implementer") || !strings.Contains(l, "error=") {
-		t.Errorf("no error log with issue, agent and error:\n%s", l)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newResolveEnv(t, "status/in-review", tt.work)
+			e.svc.Runner = tt.runner
+			var logs bytes.Buffer
+			e.svc.Log = slog.New(slog.NewTextHandler(&logs, nil))
+
+			report := nextactions.Strip(e.report(t, e.command(t, 5, "")))
+			wantHonest(t, report)
+			for _, w := range append(tt.want, "`/ai resolve-conflicts` failed:**", "post `/ai resolve-conflicts` again to run the agent again") {
+				if !strings.Contains(report, w) {
+					t.Errorf("report misses %q:\n%s", w, report)
+				}
+			}
+			wantNot(t, report, append(tt.notWant, "/ai retry")...)
+			if l := logs.String(); !strings.Contains(l, "level=ERROR") || !strings.Contains(l, "agent cannot start") || !strings.Contains(l, "issue=5") || !strings.Contains(l, "agent=implementer") || !strings.Contains(l, "error=") {
+				t.Errorf("no error log with issue, agent and error:\n%s", l)
+			}
+		})
 	}
 }

@@ -458,8 +458,13 @@ func (rr *resolveRun) failRun(ctx context.Context, err error) error {
 		if len(k.conflicts) > 0 {
 			what += fmt.Sprintf(", and merging what it gained conflicts in %s", quoteAll(k.conflicts))
 		}
-		return rr.end(ctx, resolveFailed, fmt.Sprintf("❌ **`/ai resolve-conflicts` failed:** %s\n\n> ⚠️ %s. The merge of `%s`, with the conflicts in %s resolved, is kept on the branch `%s`, not on `%s`, so it is not lost. Merge `%s` into `%s` by hand, or post `/ai resolve-conflicts` again.",
-			oneLine(err.Error()), what, base, quoteAll(rr.conflicts), k.kept, k.branch, k.kept, k.branch))
+		next := ", or post `/ai resolve-conflicts` again."
+		if agent.CannotStart(err) {
+			s.Log.Error("resolve-conflicts failed: the agent cannot start, its merge is kept", "issue", r.is.Number, "agent", r.agent.Name, "branch", k.kept, "error", err)
+			next = ".\n\n" + cannotStartAdvice(err, "post `/ai resolve-conflicts` again")
+		}
+		return rr.end(ctx, resolveFailed, fmt.Sprintf("❌ **`/ai resolve-conflicts` failed:** %s\n\n> ⚠️ %s. The merge of `%s`, with the conflicts in %s resolved, is kept on the branch `%s`, not on `%s`, so it is not lost. Merge `%s` into `%s` by hand%s",
+			oneLine(err.Error()), what, base, quoteAll(rr.conflicts), k.kept, k.branch, k.kept, k.branch, next))
 	case errors.Is(err, errStopped):
 		return rr.end(ctx, resolveStopped, fmt.Sprintf("⏹️ `/ai resolve-conflicts` was stopped (`ai/paused`): the agent's work was discarded, and nothing was pushed or posted. `%s` is as it was. Comment `/ai resume`, then post `/ai resolve-conflicts` again.", head))
 	case errors.As(err, &jd):
