@@ -232,15 +232,16 @@ Return only what the main agent needs: file paths with line numbers, short quote
 const patcherPrompt = `You are a patcher working for a main agent that has specified a mechanical change exactly. Make that change and nothing else: no extra edits, no refactoring, no deviation from the brief. Then run the build the brief names and report the files you changed and any build errors.
 If the brief is unclear or the change does not fit the code as described, stop and say so instead of guessing.`
 
-// subagentArgs are the command-line parts that offer the plan's subagents: the definitions, and the
-// tool rules that allow only them. The subagents' tools are the main agent's (allow and deny, with the
-// repository's additions) and never more: the scout loses what writes, and neither may start subagents.
-func (d Delegation) subagentArgs(allow, deny []string) (agents []string, allowRules, denyRules []string) {
+// subagentArgs are what offers the plan's subagents: the definitions as JSON (for the file of
+// --agents), and the tool rules that allow only them. The subagents' tools are the main agent's (allow
+// and deny, with the repository's additions) and never more: the scout loses what writes, and neither
+// may start subagents. A run without delegation gets no JSON and no rules.
+func (d Delegation) subagentArgs(allow, deny []string) (defs string, allowRules, denyRules []string) {
 	if !d.On {
-		return nil, nil, nil
+		return "", nil, nil
 	}
 	subDeny := append(slices.Clone(deny), "Agent", "Task")
-	defs := map[string]subagentDef{
+	subagents := map[string]subagentDef{
 		SubagentScout: {
 			Description:     "Searches the checkout, extracts from files, git history and command output, and runs build, test, vet and lint commands, returning only what matters. Cannot edit files.",
 			Prompt:          scoutPrompt,
@@ -252,7 +253,7 @@ func (d Delegation) subagentArgs(allow, deny []string) (agents []string, allowRu
 	}
 	allowRules = []string{"Agent(" + SubagentScout + ")"}
 	if d.Patches {
-		defs[SubagentPatcher] = subagentDef{
+		subagents[SubagentPatcher] = subagentDef{
 			Description:     "Applies a mechanical patch the main agent has specified exactly, such as a rename or the same change at many call sites, then builds.",
 			Prompt:          patcherPrompt,
 			Tools:           slices.Clone(allow),
@@ -262,14 +263,14 @@ func (d Delegation) subagentArgs(allow, deny []string) (agents []string, allowRu
 		}
 		allowRules = append(allowRules, "Agent("+SubagentPatcher+")")
 	}
-	raw, err := json.Marshal(defs)
+	raw, err := json.Marshal(subagents)
 	if err != nil {
 		// Strings, string slices and ints always marshal: a failure is a programming error, and a run
-		// must not start with a broken --agents value.
+		// must not start with a broken --agents file.
 		panic(fmt.Sprintf("marshal subagent definitions: %v", err))
 	}
 	for _, b := range builtinSubagents {
 		denyRules = append(denyRules, "Agent("+b+")")
 	}
-	return []string{"--agents", string(raw)}, allowRules, denyRules
+	return string(raw), allowRules, denyRules
 }
