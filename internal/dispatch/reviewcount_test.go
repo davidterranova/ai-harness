@@ -122,6 +122,7 @@ func TestReviewCountBodiesReadBack(t *testing.T) {
 		{Kind: reviewEventApprove},
 		{Kind: reviewEventRestart, Author: "dev", Source: sourceComment, ID: 12},
 		{Kind: reviewEventRestart, Author: "a.b-c_d", Source: sourceReview, ID: 34},
+		{Kind: reviewEventRestart, Author: "some-app[bot]", Source: sourceComment, ID: 56},
 	} {
 		c := forge.Comment{ID: 1, Author: "ai-bot", Body: reviewCountBody(4, e)}
 		if got := reviewRecord(c, "ai-bot", 4); got != e.Kind {
@@ -481,6 +482,55 @@ func TestAChangesReviewCountsWhenTheRunFailsAfterIt(t *testing.T) {
 	comments, _ = mem.ListComments(ctx, 5)
 	if got := reviewRound(comments, mem.Bot, 5); got != 2 || len(runner.tasks) != 1 {
 		t.Errorf("after the retry: next round %d, reviewer runs %d; want 2 and 1", got, len(runner.tasks))
+	}
+}
+
+// FR-5, EC-4: a person's fix round that stopped midway starts the count again once `/ai retry`
+// finishes it, and only then.
+func TestAPersonsFixRoundFinishedByRetryStartsTheCountAgain(t *testing.T) {
+	ctx := context.Background()
+	runner := &scriptRunner{replies: []agent.Result{{Text: fixReview}}}
+	mem, svc := v8Setup(t, runner, &fakeWork{})
+	pr := splitParent(t, mem, parentBranchOf5)
+	countedRounds(mem, 5, 2)
+	flaky := &blockFails{Memory: mem, fail: true}
+	svc.T = flaky
+
+	if reply := command(t, mem, svc, "/ai fix export closed cards too"); !strings.Contains(reply, "The fix round stopped") {
+		t.Fatalf("reply %q", reply)
+	}
+	restarts := func() int {
+		comments, _ := mem.ListComments(ctx, 5)
+		n := 0
+		for _, c := range comments {
+			if reviewRecord(c, mem.Bot, 5) == reviewEventRestart {
+				n++
+			}
+		}
+		return n
+	}
+	if got := restarts(); got != 0 {
+		t.Fatalf("a stopped fix round recorded %d restarts, want 0", got)
+	}
+
+	flaky.fail = false
+	command(t, mem, svc, "/ai retry")
+	if ran, err := svc.RunState(ctx, 5); err != nil || !ran {
+		t.Fatalf("RunState after the retry = %t, %v", ran, err)
+	}
+	if got := restarts(); got != 1 {
+		t.Fatalf("the finished fix round recorded %d restarts, want 1", got)
+	}
+	if len(runner.tasks) != 0 {
+		t.Fatalf("the reviewer ran %d times to finish the round", len(runner.tasks))
+	}
+
+	backInReview(t, mem)
+	if ran, err := svc.RunState(ctx, 5); err != nil || !ran {
+		t.Fatalf("reviewer: %t %v", ran, err)
+	}
+	if body := lastReview(t, mem, pr.Number); !strings.Contains(body, "round 1 of 3") {
+		t.Errorf("review misses %q:\n%s", "round 1 of 3", body)
 	}
 }
 

@@ -374,11 +374,10 @@ func (s *Service) Rework(ctx context.Context, number int64) (bool, error) {
 		if err := s.setStatus(ctx, number, back.Label); err != nil {
 			return false, err
 		}
-		if err := s.recordReviewEvent(ctx, number, reviewEvent{Kind: reviewEventRestart, Author: rv.Author, Source: sourceReview, ID: rv.ID}); err != nil {
-			return true, err
-		}
+		// The ticket moved: the comment that says so is posted even when the restart record fails.
+		restartErr := s.recordReviewEvent(ctx, number, reviewEvent{Kind: reviewEventRestart, Author: rv.Author, Source: sourceReview, ID: rv.ID})
 		_, err = s.T.Comment(ctx, number, fmt.Sprintf("**ai-harness**: @%s requested changes on %s; the ticket goes back to **%s** for the implementer.", rv.Author, pr.URL, back.Column))
-		return true, err
+		return true, errors.Join(restartErr, err)
 	}
 	return false, nil
 }
@@ -409,9 +408,11 @@ func (s *Service) reviewFixPart(ctx context.Context, is forge.Issue, w workflow.
 	case part.Number == 0:
 		return true, nil // the failure is on the ticket
 	}
+	// The part is open: a person's request starts the review count again (FR-5).
+	restartErr := s.recordHumanRestart(ctx, n, src)
 	to, _ := w.FixPartTarget(state)
 	_, err = s.T.Comment(ctx, n, fmt.Sprintf("**ai-harness**: @%s requested changes on %s. %s", rv.Author, pr.URL, fixSummary(part, src, to)))
-	return true, err
+	return true, errors.Join(restartErr, err)
 }
 
 func entryTime(events []forge.LabelEvent, label string) (t time.Time) {
@@ -505,14 +506,13 @@ func (s *Service) fix(ctx context.Context, number int64, cmd Command) error {
 		s.withdrawOverride(ctx, announced)
 		return err
 	}
-	if err := s.recordReviewEvent(ctx, ticket, reviewEvent{Kind: reviewEventRestart, Author: cmd.Author, Source: sourceComment, ID: cmd.CommentID}); err != nil {
-		return err
-	}
+	// The ticket moved: the reply that says so is posted even when the restart record fails.
+	restartErr := s.recordReviewEvent(ctx, ticket, reviewEvent{Kind: reviewEventRestart, Author: cmd.Author, Source: sourceComment, ID: cmd.CommentID})
 	where := "this ticket"
 	if ticket != number {
 		where = fmt.Sprintf("ticket #%d", ticket)
 	}
-	return s.replyNext(ctx, number, cmd, fmt.Sprintf("Sent %s back to **%s**: the implementer picks it up with your instructions and the review so far.%s", where, back.Column, ignored), ticket, false)
+	return errors.Join(restartErr, s.replyNext(ctx, number, cmd, fmt.Sprintf("Sent %s back to **%s**: the implementer picks it up with your instructions and the review so far.%s", where, back.Column, ignored), ticket, false))
 }
 
 // fixOnParent handles "/ai fix <what>" on a ticket that owns its parent pull request, when the
@@ -553,8 +553,10 @@ func (s *Service) fixOnParent(ctx context.Context, number int64, cmd Command, is
 	case part.Number == 0:
 		return true, s.reply(ctx, number, cmd, fmt.Sprintf("The fix round stopped; the reason is in a comment on #%d. Comment `/ai retry` there once it is fixed.", ticket))
 	}
+	// The part is open: a person's request starts the review count again (FR-5).
+	restartErr := s.recordHumanRestart(ctx, ticket, src)
 	to, _ := w.FixPartTarget(state)
-	return true, s.replyNext(ctx, number, cmd, fixSummary(part, src, to)+ignoredOverride(cmd), ticket, false)
+	return true, errors.Join(restartErr, s.replyNext(ctx, number, cmd, fixSummary(part, src, to)+ignoredOverride(cmd), ticket, false))
 }
 
 // planAgain handles "/ai fix" on a ticket in refinement or architecture: the state's agent (the

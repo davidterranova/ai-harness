@@ -35,7 +35,7 @@ var (
 	reviewCountTag = regexp.MustCompile(`\A\*\*ai-harness\*\*: (?:` +
 		`review round \d+ of \d+ counted\.\n\n<!-- ai-harness:review-count #(\d+) event=changes round=\d+ -->` +
 		`|the reviewer approved; the review count starts again\.\n\n<!-- ai-harness:review-count #(\d+) event=approve -->` +
-		`|@[A-Za-z0-9_.-]+ opened a fix round; the review count starts again\.\n\n<!-- ai-harness:review-count #(\d+) event=restart source=(?:review|comment):\d+ -->` +
+		`|@\S+ opened a fix round; the review count starts again\.\n\n<!-- ai-harness:review-count #(\d+) event=restart source=(?:review|comment):\d+ -->` +
 		`)\z`)
 	anyReviewCount = regexp.MustCompile(`(?i)ai-harness:review-count`)
 )
