@@ -571,9 +571,17 @@ func (s *Service) planAgain(ctx context.Context, number, ticket int64, is forge.
 	case is.HasLabel(labelWorking):
 		return s.reply(ctx, number, cmd, fmt.Sprintf("The %s is already working on this ticket; send your feedback once its report is in.", planner.Name))
 	}
-	what := "refines this ticket again"
+	what, marker := "refines this ticket again", ""
 	if planner.CanDesign {
 		what = "designs this ticket again"
+	} else {
+		// The round this answer starts is not challenged (FR-3), and the digest counts the fix after a
+		// challenged refinement (FR-29).
+		comments, err := s.T.ListComments(ctx, number)
+		if err != nil {
+			return fmt.Errorf("list comments of #%d: %w", number, err)
+		}
+		marker = "\n" + fixMarker(lastChallenged(comments, s.Bot, planner.Name))
 	}
-	return s.replyNext(ctx, number, cmd, fmt.Sprintf("🔁 The %s %s with your instructions.\n\n%s%s", planner.Name, what, retryMarker, cmd.Override.note(planner.Name, cmd)), ticket, false)
+	return s.replyNext(ctx, number, cmd, fmt.Sprintf("🔁 The %s %s with your instructions.\n\n%s%s%s", planner.Name, what, retryMarker, marker, cmd.Override.note(planner.Name, cmd)), ticket, false)
 }

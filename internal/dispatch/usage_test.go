@@ -442,9 +442,7 @@ func TestABudgetStopCountsAsOneFailedRunCostingNothing(t *testing.T) {
 	c := usage.Counter{Bot: "ai-bot"}
 	n := 0
 	for _, cm := range []forge.Comment{{ID: 1, Author: "ai-bot", Body: body}, {ID: 2, Author: "ai-bot", Body: body}} {
-		if _, ok := c.Add(3, cm.ID, cm.Author, cm.Body); ok {
-			n++
-		}
+		n += len(c.Add(3, cm.ID, cm.Author, cm.Body))
 	}
 	if n != 2 {
 		t.Errorf("two budget stops count as %d runs, want 2", n)
