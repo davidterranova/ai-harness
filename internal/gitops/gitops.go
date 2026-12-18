@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -324,9 +325,26 @@ func (r Repo) Commit(ctx context.Context, message string) (string, error) {
 	return strings.TrimSpace(out), err
 }
 
-// Push pushes the current HEAD to the branch on origin.
+var (
+	// ErrBranchMoved is a push git refused because the remote branch holds commits HEAD lacks.
+	ErrBranchMoved = errors.New("the remote branch moved")
+	// ErrPushRefused is a push the remote refused for a reason of its own: a protected branch, or on
+	// GitHub a workflow file the token may not change. The error's text gives the reason.
+	ErrPushRefused = errors.New("the remote refused the push")
+)
+
+// Push pushes the current HEAD to the branch on origin, never forced. A push that git or the remote
+// rejects is an ErrBranchMoved or an ErrPushRefused.
 func (r Repo) Push(ctx context.Context, branch string) error {
 	_, err := r.git(ctx, "push", "--quiet", "origin", "HEAD:refs/heads/"+branch)
+	switch {
+	case err == nil:
+		return nil
+	case strings.Contains(err.Error(), "[rejected]"):
+		return fmt.Errorf("%w: %w", ErrBranchMoved, err)
+	case strings.Contains(err.Error(), "[remote rejected]"):
+		return fmt.Errorf("%w: %w", ErrPushRefused, err)
+	}
 	return err
 }
 

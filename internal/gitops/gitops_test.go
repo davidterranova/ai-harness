@@ -2,6 +2,7 @@ package gitops
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -586,6 +587,127 @@ func TestCredentialsAreAskedForEachCommand(t *testing.T) {
 	failing := Repo{Credentials: func(context.Context) (string, string, error) { return "", "", os.ErrPermission }}
 	if _, err := failing.git(ctx, "status"); err == nil || !strings.Contains(err.Error(), "git credentials") {
 		t.Errorf("a failing credentials source: %v", err)
+	}
+}
+
+func TestPushTellsAMovedBranchFromARefusal(t *testing.T) {
+	ctx := context.Background()
+	r := setup(t)
+	pushBranch(t, r, "ai/7-x", "branch.txt", "b\n")
+	root := filepath.Dir(r.Dir)
+	other := Repo{Dir: filepath.Join(root, "other"), AuthorName: "ai-bot", AuthorEmail: "ai-bot@example.com"}
+	run(t, root, "git", "clone", "--quiet", filepath.Join(root, "origin.git"), other.Dir)
+	if _, err := other.PrepareBranch(ctx, "ai/7-x", "main"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(other.Dir, "other.txt"), []byte("o\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := other.Commit(ctx, "other"); err != nil {
+		t.Fatal(err)
+	}
+	if err := other.Push(ctx, "ai/7-x"); err != nil {
+		t.Fatal(err)
+	}
+
+	// r's copy of the branch lacks other's commit: git rejects the push, it is never forced.
+	if err := os.WriteFile(filepath.Join(r.Dir, "mine.txt"), []byte("m\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Commit(ctx, "mine"); err != nil {
+		t.Fatal(err)
+	}
+	err := r.Push(ctx, "ai/7-x")
+	if !errors.Is(err, ErrBranchMoved) || errors.Is(err, ErrPushRefused) {
+		t.Fatalf("push of a moved branch = %v, want ErrBranchMoved", err)
+	}
+
+	// The remote's own hook refuses any push.
+	hook := filepath.Join(root, "origin.git", "hooks", "pre-receive")
+	if err := os.WriteFile(hook, []byte("#!/bin/sh\necho protected branch >&2\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(other.Dir, "more.txt"), []byte("x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := other.Commit(ctx, "more"); err != nil {
+		t.Fatal(err)
+	}
+	err = other.Push(ctx, "ai/7-x")
+	if !errors.Is(err, ErrPushRefused) || errors.Is(err, ErrBranchMoved) {
+		t.Fatalf("push refused by the remote = %v, want ErrPushRefused", err)
+	}
+	if !strings.Contains(err.Error(), "protected branch") {
+		t.Errorf("the refusal must keep the remote's reason: %v", err)
+	}
+}
+
+// The board-sync job merges a parent branch into the parts' branches in a depth-1 clone that holds
+// neither (#256), the inner parent branch first, then a part of it.
+func TestMergeParentBranchesInADepthOneClone(t *testing.T) {
+	ctx := context.Background()
+	r := setup(t)
+	pushBranch(t, r, "feature/1-outer", "plan.txt", "outer\n")
+	if _, err := r.PrepareBranch(ctx, "feature/2-inner", "feature/1-outer"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(r.Dir, "inner.txt"), []byte("inner\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Commit(ctx, "inner"); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Push(ctx, "feature/2-inner"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.PrepareBranch(ctx, "ai/3-part", "feature/2-inner"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(r.Dir, "part.txt"), []byte("part\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Commit(ctx, "part"); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Push(ctx, "ai/3-part"); err != nil {
+		t.Fatal(err)
+	}
+	// Another part merges into the outer branch.
+	if _, err := r.PrepareBranch(ctx, "feature/1-outer", "main"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(r.Dir, "merged.txt"), []byte("merged\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Commit(ctx, "a part merged"); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Push(ctx, "feature/1-outer"); err != nil {
+		t.Fatal(err)
+	}
+
+	root := filepath.Dir(r.Dir)
+	copyDir := filepath.Join(root, "copy")
+	if err := Clone(ctx, "file://"+filepath.Join(root, "origin.git"), copyDir, 1, nil); err != nil {
+		t.Fatal(err)
+	}
+	c := Repo{Dir: copyDir, AuthorName: "ai-bot", AuthorEmail: "ai-bot@example.com"}
+	for _, step := range []struct{ branch, parent string }{{"feature/2-inner", "feature/1-outer"}, {"ai/3-part", "feature/2-inner"}} {
+		existed, err := c.PrepareBranch(ctx, step.branch, step.parent)
+		if err != nil || !existed {
+			t.Fatalf("PrepareBranch(%s) = %t, %v", step.branch, existed, err)
+		}
+		res, err := c.MergeBase(ctx, step.branch, step.parent)
+		if err != nil || !res.Merged {
+			t.Fatalf("MergeBase(%s, %s) = %+v, %v", step.branch, step.parent, res, err)
+		}
+		if err := c.Push(ctx, step.branch); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run(t, r.Dir, "git", "fetch", "--quiet", "origin")
+	for _, file := range []string{"merged.txt", "inner.txt", "part.txt"} {
+		run(t, r.Dir, "git", "cat-file", "-e", "origin/ai/3-part:"+file)
 	}
 }
 
