@@ -3,6 +3,8 @@ package dispatch
 import (
 	"context"
 	"errors"
+	"fmt"
+	"slices"
 	"strconv"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
@@ -106,14 +108,92 @@ func workflowOf(is forge.Issue) workflow.Ref {
 	return workflow.Ref{}
 }
 
-// spentOn adds up the costs of the runs reported on a ticket, failed runs included, each run once.
+// spend adds up the unrounded costs of runs, failed runs included, each run once (usage.Counter).
+type spend struct {
+	runs  usage.Counter
+	total float64
+}
+
+func (s *Service) newSpend() *spend { return &spend{runs: usage.Counter{Bot: s.Bot, Log: s.Log}} }
+
+// add counts the run a comment, review or line comment on issue reports, if any.
+func (sp *spend) add(issue, id int64, author, body string) {
+	if run, ok := sp.runs.Add(issue, id, author, body); ok {
+		sp.total += run.CostUSD
+	}
+}
+
+// addComments counts the runs reported in the comments of issue.
+func (sp *spend) addComments(issue int64, comments []forge.Comment) {
+	for _, c := range comments {
+		sp.add(issue, c.ID, c.Author, c.Body)
+	}
+}
+
+// spentOn adds up the costs of the runs reported in a ticket's own comments, each run once.
 func (s *Service) spentOn(ticket int64, comments []forge.Comment) float64 {
-	c := usage.Counter{Bot: s.Bot, Log: s.Log}
-	var total float64
-	for _, cm := range comments {
-		if run, ok := c.Add(ticket, cm.ID, cm.Author, cm.Body); ok {
-			total += run.CostUSD
+	sp := s.newSpend()
+	sp.addComments(ticket, comments)
+	return sp.total
+}
+
+// ticketSpend adds up the costs of every run done for a ticket, each once: the runs reported in its
+// comments, and in the conversation, the reviews and the line threads of each open or merged pull
+// request linked to it. A closed, unmerged pull request is not read: the port cannot list it.
+func (s *Service) ticketSpend(ctx context.Context, ticket int64, comments []forge.Comment) (float64, error) {
+	sp := s.newSpend()
+	sp.addComments(ticket, comments)
+	pulls, err := s.linkedPulls(ctx, ticket)
+	if err != nil {
+		return 0, err
+	}
+	for _, n := range pulls {
+		if err := s.addPullSpend(ctx, sp, n); err != nil {
+			return 0, err
 		}
 	}
-	return total
+	return sp.total, nil
+}
+
+// linkedPulls returns the numbers of the open and merged pull requests linked to a ticket.
+func (s *Service) linkedPulls(ctx context.Context, ticket int64) ([]int64, error) {
+	open, err := s.T.ListPullRequests(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list open pull requests: %w", err)
+	}
+	merged, err := s.T.ListMergedPullRequests(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list merged pull requests: %w", err)
+	}
+	var out []int64
+	for _, pr := range append(open, merged...) {
+		if n, ok := LinkedIssue(pr); ok && n == ticket && !slices.Contains(out, pr.Number) {
+			out = append(out, pr.Number)
+		}
+	}
+	return out, nil
+}
+
+// addPullSpend counts the runs reported in a pull request's conversation, reviews and line threads.
+func (s *Service) addPullSpend(ctx context.Context, sp *spend, pull int64) error {
+	comments, err := s.T.ListComments(ctx, pull)
+	if err != nil {
+		return fmt.Errorf("list comments of pull request #%d: %w", pull, err)
+	}
+	sp.addComments(pull, comments)
+	reviews, err := s.T.ListReviews(ctx, pull)
+	if err != nil {
+		return fmt.Errorf("list reviews of pull request #%d: %w", pull, err)
+	}
+	for _, r := range reviews {
+		sp.add(pull, r.ID, r.Author, r.Body)
+	}
+	lines, err := s.T.ListLineComments(ctx, pull)
+	if err != nil {
+		return fmt.Errorf("list line comments of pull request #%d: %w", pull, err)
+	}
+	for _, l := range lines {
+		sp.add(pull, l.ID, l.Author, l.Body)
+	}
+	return nil
 }
