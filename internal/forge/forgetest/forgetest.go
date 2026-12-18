@@ -80,6 +80,7 @@ func Run(t *testing.T, setup func(t *testing.T) Fixture) {
 		{"close pull request", checkClosePullRequest},
 		{"edit pull request body", checkEditPullRequestBody},
 		{"branches", checkBranches},
+		{"branch contains", checkBranchContains},
 		{"delete branch", checkDeleteBranch},
 		{"files", checkFiles},
 		{"access", checkAccess},
@@ -870,6 +871,47 @@ func checkBranches(t *testing.T, f Fixture) {
 	must(t, err, "commit with nothing to change")
 	if head3, _ := f.Forge.BranchHead(ctx, branch); changed || head3 != head2 {
 		t.Errorf("commit with nothing to change: changed %v, head %q, want no change at %q", changed, head3, head2)
+	}
+}
+
+// checkBranchContains covers telling whether a branch holds another's tip: a branch made from another
+// holds it until the other moves on, never the reverse, and a missing branch is ErrNotFound.
+func checkBranchContains(t *testing.T, f Fixture) {
+	ctx := context.Background()
+	base, err := f.Forge.DefaultBranch(ctx)
+	must(t, err, "default branch")
+	parent, child := unique("forgetest-contains-parent"), unique("forgetest-contains-child")
+	for _, b := range []struct{ from, branch string }{{base, parent}, {parent, child}} {
+		must(t, f.Forge.CreateBranch(ctx, b.from, b.branch, "test: forge conformance branch "+b.branch, map[string]string{BranchFile(b.branch): BranchFileContent}), "create branch "+b.branch)
+		if f.Admin != nil {
+			branch := b.branch
+			t.Cleanup(func() { _ = f.Admin.DeleteBranch(ctx, branch) }) // tidy a live scratch repository
+		}
+	}
+	contains := func(branch, other string, want bool) {
+		t.Helper()
+		got, err := f.Forge.BranchContains(ctx, branch, other)
+		if err != nil || got != want {
+			t.Errorf("%s contains %s: got %t, %v; want %t", branch, other, got, err, want)
+		}
+	}
+	contains(child, parent, true)
+	contains(child, base, true)
+	contains(parent, parent, true)
+	contains(parent, child, false)
+	contains(base, parent, false)
+
+	_, err = f.Forge.CommitToBranch(ctx, parent, "test: the parent moves on", map[string]string{BranchFile(parent + "-moved"): BranchFileContent}, nil)
+	must(t, err, "commit to the parent branch")
+	contains(child, parent, false)
+	contains(parent, base, true)
+
+	missing := unique("forgetest-no-such-branch")
+	if _, err := f.Forge.BranchContains(ctx, missing, parent); !errors.Is(err, forge.ErrNotFound) {
+		t.Errorf("a missing branch contains another: got %v, want ErrNotFound", err)
+	}
+	if _, err := f.Forge.BranchContains(ctx, parent, missing); !errors.Is(err, forge.ErrNotFound) {
+		t.Errorf("a branch contains a missing one: got %v, want ErrNotFound", err)
 	}
 }
 

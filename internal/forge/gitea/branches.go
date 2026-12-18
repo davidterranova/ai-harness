@@ -68,6 +68,26 @@ func (c *Client) BranchHead(ctx context.Context, branch string) (string, error) 
 	return b.Commit.ID, nil
 }
 
+// BranchContains compares the branches with branch as the base: the commits Gitea counts are those of
+// other that branch lacks, so none means branch holds other's tip. The commits' files and signatures
+// are not asked for.
+func (c *Client) BranchContains(ctx context.Context, branch, other string) (bool, error) {
+	if branch == other {
+		if _, err := c.BranchHead(ctx, branch); err != nil {
+			return false, err
+		}
+		return true, nil
+	}
+	var cmp struct {
+		TotalCommits int `json:"total_commits"`
+	}
+	path := c.repoPath("/compare/%s...%s?files=false&verification=false", escapePath(branch), escapePath(other))
+	if err := c.do(ctx, http.MethodGet, path, nil, &cmp); err != nil {
+		return false, fmt.Errorf("compare %s with %s: %w", branch, other, err)
+	}
+	return cmp.TotalCommits == 0, nil
+}
+
 // CreateBranch makes a branch from base with one commit, in a single call: Gitea creates the branch
 // as part of the commit, so a failure leaves no branch behind.
 func (c *Client) CreateBranch(ctx context.Context, base, branch, message string, files map[string]string) error {

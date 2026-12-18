@@ -389,6 +389,10 @@ type Files interface {
 type Branches interface {
 	// BranchHead returns the commit a branch points at, or ErrNotFound when there is no such branch.
 	BranchHead(ctx context.Context, branch string) (sha string, err error)
+	// BranchContains reports whether branch holds the tip of other: every commit of other is in
+	// branch's history, as after other was merged into it. A branch holds itself. A missing branch,
+	// either one, is ErrNotFound.
+	BranchContains(ctx context.Context, branch, other string) (bool, error)
 	// CreateBranch makes a branch from the tip of base, holding one commit that writes the files
 	// (path to content; at least one). All or nothing: no branch is left without the commit. A
 	// branch that exists is ErrExists, and a missing base is ErrNotFound.

@@ -6,7 +6,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"strings"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/gitops"
 )
@@ -33,8 +32,7 @@ func runClone(ctx context.Context, args []string, stdout, stderr io.Writer, gete
 	if err != nil {
 		return err
 	}
-	url := strings.TrimRight(cfg.URL, "/") + "/" + cfg.Repo + ".git"
-	if err := gitops.Clone(ctx, url, fs.Arg(0), *depth, client.GitCredentials); err != nil {
+	if err := gitops.Clone(ctx, cloneURL(cfg), fs.Arg(0), *depth, client.GitCredentials); err != nil {
 		return fmt.Errorf("clone %s: %w", cfg.Repo, err)
 	}
 	_, err = fmt.Fprintf(stdout, "cloned %s into %s\n", cfg.Repo, fs.Arg(0))
