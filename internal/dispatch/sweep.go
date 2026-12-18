@@ -61,7 +61,7 @@ func SweepStale(ctx context.Context, t Forge, bot string, now time.Time, maxAge 
 		if since.IsZero() || now.Sub(since) < maxAge {
 			continue
 		}
-		if err := failClaim(ctx, t, bot, is.Number, since, failedBlock(next, is)); err != nil {
+		if err := failClaim(ctx, t, bot, is.Number, since, failedBlock(ctx, t, next, is)); err != nil {
 			return swept, err
 		}
 		if err := t.AddIssueLabels(ctx, is.Number, []string{labelFailed}); err != nil { // ai/* is exclusive: replaces ai/working
@@ -77,7 +77,7 @@ func SweepStale(ctx context.Context, t Forge, bot string, now time.Time, maxAge 
 
 // failedBlock is the block for an issue the sweep is about to mark ai/failed: its labels as they will
 // be, since the comment is rewritten before the label is set. It is empty without a builder.
-func failedBlock(next *NextActions, is forge.Issue) string {
+func failedBlock(ctx context.Context, t Forge, next *NextActions, is forge.Issue) string {
 	if next == nil {
 		return ""
 	}
@@ -88,7 +88,7 @@ func failedBlock(next *NextActions, is forge.Issue) string {
 		}
 	}
 	is.Labels = append(labels, labelFailed)
-	block, _ := next.Block(is, 0, false)
+	block, _ := next.Block(ctx, t, is, 0, false)
 	return block
 }
 

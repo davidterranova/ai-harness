@@ -47,6 +47,11 @@ func (s *Service) move(ctx context.Context, number int64, cmd Command) error {
 	if !ok {
 		return s.noMove(ctx, number, cmd, w, state)
 	}
+	if cmd.Verb == workflow.VerbStart {
+		if waits, err := s.startWaits(ctx, is, w, state, cmd); waits || err != nil {
+			return err
+		}
+	}
 	return s.moveTicket(ctx, cmd, is, stateMove{From: state, To: m.To,
 		Lead: fmt.Sprintf("✅ Moved from **%s** to **%s**.", state.Column, m.To.Column)})
 }
@@ -94,6 +99,25 @@ func (s *Service) moveTicket(ctx context.Context, cmd Command, is forge.Issue, m
 		body += ignoredOverride(cmd)
 	}
 	return s.replyNextOnce(ctx, number, cmd, body+m.Tail, number, false)
+}
+
+// startWaits refuses `/ai start` on a part of a split ticket that an open issue blocks, or whose
+// blockers cannot be read: the part stays where it is. It returns true when it answered the command.
+// Only the command is guarded: a card moved by hand moves as before.
+func (s *Service) startWaits(ctx context.Context, is forge.Issue, w workflow.Workflow, state workflow.State, cmd Command) (bool, error) {
+	parent, open, err := nextactions.WaitsFor(ctx, s.T, is, w, state)
+	if err != nil {
+		s.Log.Error("start refused: the blockers cannot be read", "issue", parent, "part", is.Number, "author", cmd.Author, "error", err)
+		return true, s.declineOnce(ctx, is.Number, cmd, fmt.Sprintf("Nothing moved: the blockers of this ticket could not be read (%s).\n\n[Run log](%s). Post the command again to retry.", oneLine(err.Error()), s.RunURL))
+	}
+	if len(open) == 0 {
+		return false, nil
+	}
+	s.Log.Info("start refused: open issues block the part", "issue", parent, "part", is.Number, "blockers", open, "author", cmd.Author)
+	return true, s.declineOnce(ctx, is.Number, cmd, fmt.Sprintf(
+		"⏳ This part of #%d waits for %s, the open issues that block it, so it stays in **%s**.\n\n"+
+			"It starts on `/ai start` once they are closed. To start it anyway, remove the dependency on the platform, then comment `/ai start` again.%s",
+		parent, nextactions.Refs(open), state.Column, ignoredOverride(cmd)))
 }
 
 // pullMoveText points a command written on a pull request to the ticket it implements.

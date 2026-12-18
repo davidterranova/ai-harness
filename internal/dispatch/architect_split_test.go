@@ -190,7 +190,7 @@ func TestRefinerKeepsAnArchitectSplit(t *testing.T) {
 		report      string
 		wantComment string
 	}{
-		{name: "parts over it are dropped", report: "SUMMARY: Reworded.\n\nTICKET:\n" + ticket("v2") + "\n\nSUBTICKET: Mine\n" + ticket("mine"), wantComment: "what this refinement proposed (1 parts) was dropped"},
+		{name: "parts over it are dropped", report: "SUMMARY: Reworded.\n\nTICKET:\n" + ticket("v2") + "\n\nSUBTICKET: Mine\n" + ticket("mine") + "\nAfter: none", wantComment: "what this refinement proposed (1 parts) was dropped"},
 		{name: "no parts", report: "SUMMARY: Reworded.\n\nTICKET:\n" + ticket("v2"), wantComment: "the architect wrote it, and it is kept as it is"},
 	}
 	for _, tt := range tests {
@@ -229,7 +229,7 @@ func TestRefinerKeepsAnArchitectSplit(t *testing.T) {
 
 func TestRefinerSplitIsMarkedByRefiner(t *testing.T) {
 	ctx := context.Background()
-	runner := &scriptRunner{replies: []agent.Result{{Text: "TICKET:\n" + ticket("v1") + "\n\nSUBTICKET: One\n" + ticket("p")}}}
+	runner := &scriptRunner{replies: []agent.Result{{Text: "TICKET:\n" + ticket("v1") + "\n\nSUBTICKET: One\n" + ticket("p") + "\nAfter: none"}}}
 	mem, svc := designSetup(t, runner, "status/refinement")
 	if _, err := svc.RunState(ctx, 5); err != nil {
 		t.Fatal(err)

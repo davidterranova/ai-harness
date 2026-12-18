@@ -82,8 +82,10 @@ func approvedState(w workflow.Workflow, from workflow.State) (workflow.State, bo
 // moves the ticket on (to Todo). With a split it creates each part as a ticket of its own, in that
 // state and pinned to the same workflow version, then moves the ticket to the workflow's split
 // state, where it stays open until its parts are done; a workflow without one closes the ticket. In
-// Architecture each part links to the design of the ticket. It can be run again after a failure:
-// parts that exist are not created twice, and the ticket moves on only once every part exists.
+// Architecture each part links to the design of the ticket. Each part is blocked by the parts its
+// `After:` line names; wrong lines refuse the approval before anything is made. It can be run again
+// after a failure: parts that exist are not created twice, and the ticket moves on only once every
+// part exists.
 func (s *Service) approve(ctx context.Context, number int64, cmd Command) error {
 	if s.States == nil {
 		return s.reply(ctx, number, cmd, "`/ai approve` needs a repository with a workflow (`.ai-harness/project.yaml`).")
@@ -106,7 +108,7 @@ func (s *Service) approve(ctx context.Context, number int64, cmd Command) error 
 	case !ok:
 		return s.reply(ctx, number, cmd, "This ticket has no workflow status yet, so there is nothing to approve.")
 	case inSplit(w, state):
-		return s.splitReply(ctx, number, cmd, number)
+		return s.approveInSplit(ctx, cmd, is, state)
 	case !planning:
 		if _, moves := w.MoveFor(state, workflow.VerbApprove); moves {
 			return s.move(ctx, number, cmd) // a bug in Confirm: approving moves it to Fix
@@ -150,6 +152,12 @@ func (s *Service) approve(ctx context.Context, number int64, cmd Command) error 
 		s.setAgentLabel(ctx, number, "")
 		return s.replyNext(ctx, number, cmd, fmt.Sprintf("✅ Approved: the ticket moves to **%s**.%s%s", next.Column, ignored, approvalVerdictNote(verdict, hasVerdict, false)), number, false)
 	}
+	// The `After:` lines are read as the description is now, a person's edits included (FR-5), and
+	// checked before anything is created (FR-6).
+	after, faults := splitOrder(parts, false)
+	if len(faults) > 0 {
+		return s.reply(ctx, number, cmd, orderStop(faults, state.Column))
+	}
 	designLink := ""
 	if planner.CanDesign {
 		designLink = fmt.Sprintf(designLinkFormat, number)
@@ -173,9 +181,12 @@ func (s *Service) approve(ctx context.Context, number int64, cmd Command) error 
 		if len(c.Labels) == 0 { // a platform may not echo the labels of a new issue
 			c.Labels = []string{w.Ref().Label(), next.Label}
 		}
-		fmt.Fprintf(&list, "- #%d %s %s\n", c.Number, c.Title, partBadge(s.States.Catalog, c))
+		fmt.Fprintf(&list, "- #%d %s %s\n", c.Number, c.Title, partBadge(s.States.Catalog, c, nil))
 	}
 	head := fmt.Sprintf("✅ Approved and split into %d tickets, each in **%s**:\n\n%s\n", len(created), next.Column, list.String())
+	if refused := s.blockPartsByOrder(ctx, number, created, after); len(refused) > 0 {
+		head += fmt.Sprintf("These part dependencies of the `After:` lines were not recorded (see the log): %s. Add them on the platform by hand, or comment `/ai approve` again.\n\n", strings.Join(refused, ", "))
+	}
 	if keeps {
 		head += fmt.Sprintf("Parent branch: `%s`, with the draft pull request %s. The parts merge into it.\n\n", parent.Name, parent.PR.URL)
 	}
@@ -193,7 +204,7 @@ func (s *Service) approve(ctx context.Context, number int64, cmd Command) error 
 		s.Log.Info("ticket split", "issue", number, "parts", len(created), "state", split.ID)
 		tail := fmt.Sprintf("This ticket stays open in **%s** until its parts are done; follow the work on its parts.", split.Column)
 		if _, ok := w.MoveFor(next, workflow.VerbStart); ok {
-			tail += fmt.Sprintf(" Comment `/ai start` on a part to start it, or here to start every part still in **%s** at once.", next.Column)
+			tail += fmt.Sprintf(" Comment `/ai start` on a part to start it, or here to start at once every part still in **%s** that no open issue blocks.", next.Column)
 		}
 		if !s.blockedByParts(ctx, number, created) {
 			tail += "\n\nThe parts are not linked to this ticket as dependencies (see the log); it can be closed before they are done."
@@ -276,9 +287,59 @@ func (s *Service) blockedByParts(ctx context.Context, parent int64, parts []forg
 // The parent stays open in Split, so the design can still be read there (A-13).
 const designLinkFormat = "Technical design: #%d"
 
+// approveInSplit handles "/ai approve" on a ticket already in Split: it creates nothing, but adds the
+// part dependencies that the `After:` lines of the description name and the platform does not have
+// yet (FR-8, EC-6), so a person who extended a line after the split need not move the ticket back.
+// Wrong lines are refused as on a first approval. A part of the description that has no ticket is
+// left out of the dependencies.
+func (s *Service) approveInSplit(ctx context.Context, cmd Command, is forge.Issue, state workflow.State) error {
+	parts := parseSplit(nextactions.Strip(is.Body))
+	after, faults := splitOrder(parts, false)
+	if len(faults) > 0 {
+		return s.reply(ctx, is.Number, cmd, orderStop(faults, state.Column))
+	}
+	existing, err := s.partsOf(ctx, is.Number)
+	if err != nil {
+		return err
+	}
+	tickets, after := partTickets(parts, existing, after)
+	note := ""
+	if refused := s.blockPartsByOrder(ctx, is.Number, tickets, after); len(refused) > 0 {
+		note = fmt.Sprintf("These part dependencies of the `After:` lines were not recorded (see the log): %s. Add them on the platform by hand, or comment `/ai approve` again.\n", strings.Join(refused, ", "))
+	}
+	return s.splitReply(ctx, is.Number, cmd, is.Number, note)
+}
+
+// partTickets maps the parts of a split to their tickets by title, in the order of the split, and
+// keeps the edges of after (see splitOrder) whose two parts both have a ticket. A part with no
+// ticket stays in the slice with number 0, and no edge reaches it.
+func partTickets(parts []subticket, existing []forge.Issue, after [][]int) ([]forge.Issue, [][]int) {
+	byTitle := map[string]forge.Issue{}
+	for _, is := range existing {
+		byTitle[is.Title] = is
+	}
+	tickets := make([]forge.Issue, len(parts))
+	for i, p := range parts {
+		tickets[i] = byTitle[p.Title]
+	}
+	kept := make([][]int, len(after))
+	for i, deps := range after {
+		if tickets[i].Number == 0 {
+			continue
+		}
+		for _, j := range deps {
+			if tickets[j].Number != 0 {
+				kept[i] = append(kept[i], j)
+			}
+		}
+	}
+	return tickets, kept
+}
+
 // splitReply answers a command that needs a ticket to work on, when the ticket is split: no agent
-// runs on it, and its parts carry the work. The reply goes to number, on ticket.
-func (s *Service) splitReply(ctx context.Context, number int64, cmd Command, ticket int64) error {
+// runs on it, and its parts carry the work. The reply goes to number, on ticket. A non-empty note
+// comes after the list of parts.
+func (s *Service) splitReply(ctx context.Context, number int64, cmd Command, ticket int64, note string) error {
 	parts, err := s.partsOf(ctx, ticket)
 	if err != nil {
 		return err
@@ -290,6 +351,9 @@ func (s *Service) splitReply(ctx context.Context, number int64, cmd Command, tic
 	body := fmt.Sprintf("Ticket #%d is split: it stays open in **Split** until its parts are done, and no agent runs on it.", ticket)
 	if list.Len() > 0 {
 		body += "\n\nIts parts:\n\n" + list.String()
+	}
+	if note != "" {
+		body += "\n" + note
 	}
 	return s.reply(ctx, number, cmd, body+fmt.Sprintf("\nComment `/ai fix` or `/ai approve` on a part instead. `/ai start` on #%d starts every part that waits to be started.", ticket))
 }

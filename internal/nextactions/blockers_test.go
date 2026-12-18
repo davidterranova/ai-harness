@@ -1,0 +1,113 @@
+package nextactions
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"strings"
+	"testing"
+
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
+)
+
+// partsFail is a forge whose ListBlockedBy or PartOf fails.
+type partsFail struct {
+	*forge.Memory
+	blockers, partOf bool
+}
+
+func (f partsFail) ListBlockedBy(ctx context.Context, n int64) ([]int64, error) {
+	if f.blockers {
+		return nil, errors.New("boom")
+	}
+	return f.Memory.ListBlockedBy(ctx, n)
+}
+
+func (f partsFail) PartOf(ctx context.Context, n int64) (int64, error) {
+	if f.partOf {
+		return 0, errors.New("boom")
+	}
+	return f.Memory.PartOf(ctx, n)
+}
+
+func TestWaitsFor(t *testing.T) {
+	ctx := context.Background()
+	w := decode(t, featureV6)
+	tests := []struct {
+		name       string
+		state      string
+		closed     bool
+		part       bool
+		blockers   []int64
+		fail       partsFail
+		want       []int64
+		wantParent int64
+		wantErr    bool
+	}{
+		{name: "a part in Todo waits for its open blockers", state: "todo", part: true, blockers: []int64{21, 20, 30, 40}, want: []int64{20, 21}, wantParent: 5},
+		{name: "a part with no blocker", state: "todo", part: true},
+		{name: "a part whose blockers are closed or deleted", state: "todo", part: true, blockers: []int64{30, 40}},
+		{name: "a part `/ai start` does not move", state: "in-progress", part: true, blockers: []int64{20}},
+		{name: "a closed part", state: "todo", closed: true, part: true, blockers: []int64{20}},
+		{name: "a ticket that is no part", state: "todo", blockers: []int64{20}},
+		{name: "blockers cannot be listed", state: "todo", part: true, fail: partsFail{blockers: true}, wantParent: 5, wantErr: true},
+		{name: "the blockers of a ticket that is no part are not read", state: "todo", fail: partsFail{blockers: true}},
+		{name: "the parent cannot be read", state: "todo", part: true, blockers: []int64{20}, fail: partsFail{partOf: true}, wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			mem := forge.NewMemory(workflow.ExclusiveScopes)
+			mem.AddIssue(5, true)
+			is := mem.AddIssue(8, !tt.closed)
+			for _, n := range []int64{20, 21, 40} {
+				mem.AddIssue(n, true)
+			}
+			mem.AddIssue(30, false)
+			if tt.part {
+				mem.LinkPart(8, 5)
+			}
+			for _, b := range tt.blockers {
+				if err := mem.AddBlockedBy(ctx, 8, b); err != nil {
+					t.Fatal(err)
+				}
+			}
+			mem.DeleteIssue(40)
+			st, _ := w.StateByID(tt.state)
+			f := tt.fail
+			f.Memory = mem
+
+			parent, got, err := WaitsFor(ctx, f, is, w, st)
+
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("err = %v, want an error: %t", err, tt.wantErr)
+			}
+			if !slices.Equal(got, tt.want) || parent != tt.wantParent {
+				t.Errorf("WaitsFor = #%d, %v; want #%d, %v", parent, got, tt.wantParent, tt.want)
+			}
+		})
+	}
+}
+
+func TestBuildSaysWhatAPartWaitsFor(t *testing.T) {
+	w := decode(t, featureV6)
+	st, _ := w.StateByID("todo")
+	waits := "⏳ It waits for #3, #4, the open issues that block it: `/ai start` moves it only once they are closed or the dependency is removed."
+	if got := Build(Ticket{Workflow: w, State: st, Open: true, WaitsFor: []int64{3, 4}}); !strings.Contains(got, waits) {
+		t.Errorf("block misses %q:\n%s", waits, got)
+	}
+	if got := Build(Ticket{Workflow: w, State: st, Open: true}); strings.Contains(got, "⏳") {
+		t.Errorf("a ticket that waits for nothing says it waits:\n%s", got)
+	}
+}
+
+func TestRefs(t *testing.T) {
+	for _, tt := range []struct {
+		in   []int64
+		want string
+	}{{nil, ""}, {[]int64{3}, "#3"}, {[]int64{3, 12}, "#3, #12"}} {
+		if got := Refs(tt.in); got != tt.want {
+			t.Errorf("Refs(%v) = %q, want %q", tt.in, got, tt.want)
+		}
+	}
+}

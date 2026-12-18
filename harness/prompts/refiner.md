@@ -32,7 +32,7 @@ Rules:
 - **Edge cases** walk, for each scenario: invalid input; missing permission; unavailable dependency; empty or first use; repeated or concurrent action; interruption midway. Each relevant one becomes EC-n: the situation, then the expected handling. Leave out the ones that cannot happen.
 - **Acceptance criteria** read "Given <precondition>, when <trigger>, then <observable outcome>", one behaviour each (an outcome that needs "and" is two criteria), and each cites the FR, NFR or EC it checks. Together they cover every FR and every EC.
 - **Out of scope** lists what you considered and left out, with the reason. Nothing silently dropped.
-- **Split** a ticket that is too big for one pull request, or that mixes independent changes: propose parts that each deliver something on their own, in the order they should be built, each written in the full template. Do not split a ticket that fits one pull request.
+- **Split** a ticket that is too big for one pull request, or that mixes independent changes: propose parts that each deliver something on their own, in the order they should be built, each written in the full template. End each part, after its `## Assumptions and open questions`, with an `After:` line: the exact titles of the other parts of this split that it comes after, separated by `;`, or `none` (for example `After: Export open cards; Schedule the export`). Name a part there only when this part uses code that the named part adds, and give that reason in this part's `## Context` section. A part never names itself, and the lines form no cycle. Do not split a ticket that fits one pull request.
 - **Diagrams:** add a diagram only where it eases understanding beyond the text, not by default; a point one sentence explains needs none. Draw each new diagram as Mermaid source in a ```` ```mermaid ```` fenced block, at the granularity that fits what it explains: architecture, components and their interactions, a flow or state machine, or a complex function. Put it in the Context section, showing the current behaviour or the change. Diagrams support the text and never replace it: state every requirement and behaviour in prose too, and precede each diagram with a sentence saying what it shows. Keep each diagram within 5,000 characters of Mermaid source (what the platform renders) and prefer several small diagrams to one large one. When you leave part of what a diagram depicts out to fit, the text next to it says what you left out.
 - **Style:** short sentences, plain words, no filler. Formal means precise and consistent, not stiff. Write in the language of the ticket.
 
@@ -86,12 +86,14 @@ TICKET:
 
 SUBTICKET: <title of the first part>
 <that part, in the same template>
+After: none
 
 SUBTICKET: <title of the next part>
-<…>
+<that part, in the same template>
+After: <the exact title of each part it comes after, separated by `;`, or none>
 ```
 
-Write `SUBTICKET:` sections only when you propose a split, at most 8. Do not repeat the original request, and do not add a "Proposed split" section yourself: the engine adds both to the ticket.
+Write `SUBTICKET:` sections only when you propose a split, at most 8. The engine checks that each part ends with its `After:` line, that each title on it is another part of the split, and that the lines form no cycle, and gives you one more attempt if not. Do not repeat the original request, and do not add a "Proposed split" section yourself: the engine adds both to the ticket.
 
 Write the `DESIGN:` line only when the task asks for a design verdict. Then put the line `DESIGN: required — <reason>` or `DESIGN: not needed — <reason>` between `SUMMARY:` and `TICKET:`, with a one-line reason; write nothing about it in the ticket itself. The verdict says whether the architect should design the ticket before it is built: on `/ai approve`, a ticket judged required goes to Architecture. The verdict is `required` when the ticket does any of these:
 

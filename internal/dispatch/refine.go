@@ -137,8 +137,9 @@ func parseRefinement(text string) (refinement, bool) {
 	return out, out.Ticket != ""
 }
 
-// problems lists what keeps a refinement from being delivered, as the agent should read it.
-// askVerdict is whether the task asked for a design verdict.
+// problems lists what keeps a refinement from being delivered, as the agent should read it: among
+// them, a part with no valid `After:` line (FR-4). askVerdict is whether the task asked for a
+// design verdict.
 func (rf refinement) problems(askVerdict bool) []string {
 	var out []string
 	switch {
@@ -164,7 +165,8 @@ func (rf refinement) problems(askVerdict bool) []string {
 			out = append(out, fmt.Sprintf("Sub-ticket %d lacks the sections %s.", i+1, strings.Join(miss, ", ")))
 		}
 	}
-	return out
+	_, faults := splitOrder(rf.Subtickets, true) // FR-4
+	return append(out, faults...)
 }
 
 // sectionHeading matches each heading of templateSections on a line of its own.

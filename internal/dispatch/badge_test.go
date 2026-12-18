@@ -37,24 +37,27 @@ func TestPartBadge(t *testing.T) {
 		name   string
 		open   bool
 		labels []string
+		waits  []int64
 		want   string
 	}{
-		{"todo", true, []string{"workflow/feature@6", "status/todo"}, "🟡 **Todo**"},
-		{"split", true, []string{"workflow/feature@6", "status/split"}, "🟡 **Split**"},
-		{"failed", true, []string{"workflow/feature@6", "status/in-progress", "ai/failed"}, "🟡 **In Progress** ❌ run failed"},
-		{"needs input", true, []string{"workflow/feature@6", "status/in-progress", "ai/needs-input"}, "🟡 **In Progress** ❓ waiting for input"},
-		{"working", true, []string{"workflow/feature@6", "status/in-progress", "ai/working"}, "🟡 **In Progress** ⚙️ agent working"},
-		{"paused", true, []string{"workflow/feature@6", "status/in-progress", "ai/paused"}, "🟡 **In Progress** ⏸️ paused"},
-		{"closed in done", false, []string{"workflow/feature@6", "status/done"}, "✅ **Done**"},
-		{"closed in todo", false, []string{"workflow/feature@6", "status/todo"}, "⚫ **Closed**"},
-		{"closed without state", false, nil, "⚫ **Closed**"},
-		{"no status label", true, []string{"workflow/feature@6"}, "🟡 **Open**"},
-		{"unknown workflow version", true, []string{"workflow/feature@9", "status/todo"}, "🟡 **Open**"},
-		{"no status, failed", true, nil, "🟡 **Open**"},
+		{"todo", true, []string{"workflow/feature@6", "status/todo"}, nil, "🟡 **Todo**"},
+		{"todo, waits", true, []string{"workflow/feature@6", "status/todo"}, []int64{3, 4}, "🟡 **Todo** ⏳ waits for #3, #4"},
+		{"paused, waits", true, []string{"workflow/feature@6", "status/todo", "ai/paused"}, []int64{3}, "🟡 **Todo** ⏸️ paused ⏳ waits for #3"},
+		{"split", true, []string{"workflow/feature@6", "status/split"}, nil, "🟡 **Split**"},
+		{"failed", true, []string{"workflow/feature@6", "status/in-progress", "ai/failed"}, nil, "🟡 **In Progress** ❌ run failed"},
+		{"needs input", true, []string{"workflow/feature@6", "status/in-progress", "ai/needs-input"}, nil, "🟡 **In Progress** ❓ waiting for input"},
+		{"working", true, []string{"workflow/feature@6", "status/in-progress", "ai/working"}, nil, "🟡 **In Progress** ⚙️ agent working"},
+		{"paused", true, []string{"workflow/feature@6", "status/in-progress", "ai/paused"}, nil, "🟡 **In Progress** ⏸️ paused"},
+		{"closed in done", false, []string{"workflow/feature@6", "status/done"}, nil, "✅ **Done**"},
+		{"closed in todo", false, []string{"workflow/feature@6", "status/todo"}, []int64{3}, "⚫ **Closed**"},
+		{"closed without state", false, nil, nil, "⚫ **Closed**"},
+		{"no status label", true, []string{"workflow/feature@6"}, nil, "🟡 **Open**"},
+		{"unknown workflow version", true, []string{"workflow/feature@9", "status/todo"}, nil, "🟡 **Open**"},
+		{"no status, failed", true, nil, nil, "🟡 **Open**"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := partBadge(cat, forge.Issue{Open: tt.open, Labels: tt.labels}); got != tt.want {
+			if got := partBadge(cat, forge.Issue{Open: tt.open, Labels: tt.labels}, tt.waits); got != tt.want {
 				t.Errorf("badge = %q, want %q", got, tt.want)
 			}
 		})
@@ -70,6 +73,7 @@ func TestWithBadges(t *testing.T) {
 		{"adds a badge", "- #8 Export cards\n", "- #8 Export cards 🟡 **In Progress** ❌ run failed\n"},
 		{"replaces a badge", "- #8 Export cards 🟡 **Todo**\n", "- #8 Export cards 🟡 **In Progress** ❌ run failed\n"},
 		{"replaces a badge with a state", "- #9 Pay ❌ x 🟡 **Todo** ⚙️ agent working\n", "- #9 Pay ❌ x ✅ **Done**\n"},
+		{"replaces a badge with a wait", "- #9 Pay 🟡 **Todo** ⏸️ paused ⏳ waits for #3, #12\n", "- #9 Pay ✅ **Done**\n"},
 		{"unknown part untouched", "- #99 note\n", "- #99 note\n"},
 		{"other text untouched", "- not a part\n#8 text\n- #80 x\n", "- not a part\n#8 text\n- #80 x\n"},
 		{"crlf", "- #8 A\r\n", "- #8 A 🟡 **In Progress** ❌ run failed\r\n"},
@@ -121,6 +125,76 @@ func TestRefreshOnPartChange(t *testing.T) {
 	b.AfterChange(ctx, 8)
 	if got := mem.Comments[5][0]; !strings.Contains(got, "- #8 Export cards ⚫ **Closed**\n") || strings.Count(got, "Todo") != 2 {
 		t.Errorf("comment = %q", got)
+	}
+}
+
+// blockedFixture is badgeFixture with #9 blocked by the open issues #3 and #4.
+func blockedFixture(t *testing.T) (*forge.Memory, SplitBadges) {
+	t.Helper()
+	mem, b := badgeFixture(t, oldSplit)
+	mem.AddIssue(3, true)
+	mem.AddIssue(4, true)
+	for _, n := range []int64{3, 4} {
+		if err := mem.AddBlockedBy(context.Background(), 9, n); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return mem, b
+}
+
+func TestTheBadgeOfABlockedPartSaysWhatItWaitsFor(t *testing.T) {
+	ctx := context.Background()
+	mem, b := blockedFixture(t)
+
+	b.AfterChange(ctx, 8)
+	if got := mem.Comments[5][0]; !strings.Contains(got, "- #9 Import cards 🟡 **Todo** ⏳ waits for #3, #4\n") || !strings.Contains(got, "- #8 Export cards 🟡 **Todo**\n") { // AC-20
+		t.Fatalf("comment = %q", got)
+	}
+
+	mem.SetOpen(3, false)
+	b.Reconcile(ctx, time.Now().Add(-time.Hour))
+	if got := mem.Comments[5][0]; !strings.Contains(got, "- #9 Import cards 🟡 **Todo** ⏳ waits for #4\n") { // AC-49
+		t.Errorf("after #3 closed, comment = %q", got)
+	}
+	if got := statusOfIssue(t, mem, 9); got != "status/todo" {
+		t.Errorf("part #9 moved to %s", got)
+	}
+
+	mem.AddIssue(9, true, "workflow/feature@6", "status/in-progress") // moved by hand: `/ai start` no longer moves it
+	b.AfterChange(ctx, 9)
+	if got := mem.Comments[5][0]; !strings.Contains(got, "- #9 Import cards 🟡 **In Progress**\n") { // A-11
+		t.Errorf("a part out of Todo still waits: %q", got)
+	}
+}
+
+// blockersFail is a forge that cannot list the blockers of issue of, or of any issue when of is 0.
+type blockersFail struct {
+	*forge.Memory
+	of int64
+}
+
+func (f blockersFail) ListBlockedBy(ctx context.Context, number int64) ([]int64, error) {
+	if f.of == 0 || f.of == number {
+		return nil, errors.New("boom")
+	}
+	return f.Memory.ListBlockedBy(ctx, number)
+}
+
+func TestABadgeWhoseBlockersCannotBeReadShowsNoWait(t *testing.T) {
+	mem, b := blockedFixture(t)
+	var logs strings.Builder
+	b.Log = slog.New(slog.NewTextHandler(&logs, nil))
+	b.T = blockersFail{Memory: mem}
+
+	b.AfterChange(context.Background(), 9)
+
+	if got := mem.Comments[5][0]; !strings.Contains(got, "- #9 Import cards 🟡 **Todo**\n") {
+		t.Errorf("comment = %q", got)
+	}
+	for _, want := range []string{"level=WARN", "issue=5", "part=9", "boom"} {
+		if !strings.Contains(logs.String(), want) {
+			t.Errorf("log lacks %q: %s", want, logs.String())
+		}
 	}
 }
 

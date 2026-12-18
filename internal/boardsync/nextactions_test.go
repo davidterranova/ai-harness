@@ -366,6 +366,73 @@ func TestSyncKeepsTheBlockOfThePullRequestsInStep(t *testing.T) {
 	})
 }
 
+// noBlockers is a forge whose dependencies cannot be listed.
+type noBlockers struct{ *forge.Memory }
+
+func (noBlockers) ListBlockedBy(context.Context, int64) ([]int64, error) {
+	return nil, errors.New("boom")
+}
+
+func TestTheBlockOfABlockedPartSaysWhatItWaitsFor(t *testing.T) {
+	ctx := context.Background()
+	cat, err := workflow.NewCatalog(workflow.Workflow{
+		Name: "feature", Version: 1, Board: "Feature", ClosedState: "done", States: states("todo", "in-progress", "done"),
+		Transitions: []workflow.Transition{{From: "todo", To: "in-progress", By: []string{"human"}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	proj := project.Config{DefaultWorkflow: "feature", Enabled: map[string]int{"feature": 1}}
+	waits := "⏳ It waits for #20, the open issues that block it"
+	tests := []struct {
+		name    string
+		part    bool
+		failing bool
+		want    bool
+		log     string
+	}{
+		{name: "a part (AC-21)", part: true, want: true},
+		{name: "a ticket that is no part", part: false},
+		{name: "a part whose blockers cannot be read", part: true, failing: true, log: "cannot read the blockers"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			mem := forge.NewMemory(workflow.ExclusiveScopes)
+			mem.AddIssue(5, true)
+			mem.AddIssue(8, true, "workflow/feature@1", "status/todo")
+			mem.AddIssue(20, true)
+			if tt.part {
+				mem.LinkPart(8, 5)
+			}
+			if err := mem.AddBlockedBy(ctx, 8, 20); err != nil {
+				t.Fatal(err)
+			}
+			var logs bytes.Buffer
+			var f Forge = mem
+			if tt.failing {
+				f = noBlockers{mem}
+			}
+			svc := New(f, cat, proj, slog.New(slog.NewTextHandler(&logs, nil)))
+			if err := svc.SyncLabels(ctx); err != nil {
+				t.Fatal(err)
+			}
+
+			syncOnce(t, svc, 8)
+
+			body := bodyOf(t, mem, 8)
+			if got := strings.Contains(body, waits); got != tt.want {
+				t.Errorf("the block says it waits: %t, want %t:\n%s", got, tt.want, body)
+			}
+			if !strings.Contains(body, "**Todo** (`status/todo`)") {
+				t.Errorf("the block is written:\n%s", body)
+			}
+			if tt.log != "" && (!strings.Contains(logs.String(), tt.log) || !strings.Contains(logs.String(), "issue=8")) {
+				t.Errorf("log lacks %q:\n%s", tt.log, logs.String())
+			}
+		})
+	}
+}
+
 // noPulls is a forge whose pull requests cannot be listed.
 type noPulls struct{ *forge.Memory }
 

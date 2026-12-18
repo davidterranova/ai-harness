@@ -278,6 +278,21 @@ func (m *Memory) AddBlockedBy(_ context.Context, number, blocker int64) error {
 	return nil
 }
 
+// RemoveBlockedBy removes a dependency, as a person does on the platform.
+func (m *Memory) RemoveBlockedBy(number, blocker int64) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.blockers[number] = slices.DeleteFunc(m.blockers[number], func(b int64) bool { return b == blocker })
+}
+
+// DeleteIssue removes an issue, and keeps the dependencies that name it: a blocker can disappear
+// between the listing of the dependencies and its read.
+func (m *Memory) DeleteIssue(number int64) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.issues, number)
+}
+
 func (m *Memory) ListBlockedBy(_ context.Context, number int64) ([]int64, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

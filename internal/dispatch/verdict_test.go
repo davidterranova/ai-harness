@@ -309,7 +309,7 @@ func TestRefinerWritesTheVerdictBeforeTheDesignAndTheSplit(t *testing.T) {
 		t.Run(splitBy, func(t *testing.T) {
 			ctx := context.Background()
 			report := refinerReport("not needed — one package", "v2")
-			report.Text += "\n\nSUBTICKET: Export <open> cards\n" + ticket("part 1")
+			report.Text += "\n\nSUBTICKET: Export <open> cards\n" + ticket("part 1") + "\nAfter: none"
 			runner := &scriptRunner{replies: []agent.Result{report}}
 			mem, svc := verdictSetup(t, runner, 9, verdictTicketBody(requiredLine, splitBy, true))
 

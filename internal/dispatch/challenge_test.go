@@ -105,7 +105,7 @@ var (
 	noFindings   = reply("I read the code.\n\nFINDINGS: none", 0.25)
 	amendAndCut  = reply(block(1, "amend", "", "EC-1", "- **EC-2** A board with only closed cards → the header only.")+block(2, "cut", "", "NFR-1", "DROP-NFR-1 the 2 s bound."), 0.25)
 	amendApplied = reply(challengedReport("v2", "FINDINGS:\nF-1 applied\n\n", "\n- **EC-2** A board with only closed cards → the header only."), 0.5)
-	splitReport  = reply(challengedReport("v1", "", "\n\nSUBTICKET: Export\n"+ticket("p1")+"\n\nSUBTICKET: Import\n"+ticket("p2")), 0.5)
+	splitReport  = reply(challengedReport("v1", "", "\n\nSUBTICKET: Export\n"+ticket("p1")+"\n\nAfter: none\n\nSUBTICKET: Import\n"+ticket("p2")+"\n\nAfter: Export"), 0.5)
 	garbage      = reply("I looked around and all seems fine.", 0.1)
 )
 
