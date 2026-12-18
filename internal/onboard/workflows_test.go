@@ -7,6 +7,9 @@ import (
 	"testing"
 
 	"gopkg.in/yaml.v3"
+
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
 )
 
 // The onboarding template starts a dispatch run for the pull request when a line comment is
@@ -38,6 +41,61 @@ func TestAgentsWorkflowsStartOnALineComment(t *testing.T) {
 			}
 			if !strings.Contains(src, "github.event.sender.login != vars.HARNESS_BOT_LOGIN") {
 				t.Error("the bot's own comments are not left out")
+			}
+		})
+	}
+}
+
+// The rendered agents workflow runs on a closed issue and a closed pull request, on Gitea and GitHub
+// (AC-24), even when the bot closed or merged it, and its checkout is the default branch's, never the
+// closed pull request's head (AC-37).
+func TestAgentsWorkflowRunsOnAClosedIssueAndPullRequest(t *testing.T) {
+	cat := catalog(t)
+	o := rendering()
+	proj, err := projectConfig(cat, o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, p := range map[string]struct {
+		platform forge.Platform
+		dir      string
+	}{
+		"gitea":  {forge.NewMemory(workflow.ExclusiveScopes), ".gitea"},
+		"github": {githubLike{}, ".github"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			files, err := Render(p.platform, cat, proj, o, "main")
+			if err != nil {
+				t.Fatal(err)
+			}
+			src := files[p.dir+"/workflows/agents.yaml"]
+			var doc struct {
+				On map[string]struct {
+					Types []string `yaml:"types"`
+				} `yaml:"on"`
+				Jobs map[string]struct {
+					If string `yaml:"if"`
+				} `yaml:"jobs"`
+			}
+			if err := yaml.Unmarshal([]byte(src), &doc); err != nil {
+				t.Fatal(err)
+			}
+			if got := doc.On["issues"].Types; !slices.Contains(got, "closed") {
+				t.Errorf("issues types = %v, want closed among them", got)
+			}
+			if got := doc.On["pull_request"].Types; !slices.Equal(got, []string{"closed"}) {
+				t.Errorf("pull_request types = %v, want [closed]", got)
+			}
+			if cond := doc.Jobs["dispatch"].If; !strings.Contains(cond, "github.event_name == 'pull_request'") {
+				t.Errorf("the job skips a pull request the bot merged: if: %s", cond)
+			}
+			if !strings.Contains(src, `harness clone --depth 100 "$checkout"`) {
+				t.Errorf("the checkout is not the default branch's clone:\n%s", src)
+			}
+			for _, head := range []string{"head_ref", "pull_request.head", "github.sha", "github.ref"} {
+				if strings.Contains(src, head) {
+					t.Errorf("the workflow names %s, the closed pull request's head:\n%s", head, src)
+				}
 			}
 		})
 	}
