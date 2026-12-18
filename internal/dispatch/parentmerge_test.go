@@ -24,6 +24,7 @@ type fakeCopy struct {
 	gone      map[string]bool     // the branch is deleted from the remote when it is fetched
 	fetchErr  map[string]error    // fetching this branch fails; the branch stays on the remote
 	pushErr   map[string]error
+	base      map[string]string // the parent branch prepared with each branch
 	pushed    []string
 	discards  int
 	opened    int
@@ -32,7 +33,7 @@ type fakeCopy struct {
 
 func newFakeCopy(mem *forge.Memory) *fakeCopy {
 	return &fakeCopy{mem: mem, contains: map[string]bool{}, conflicts: map[string][]string{}, gone: map[string]bool{},
-		fetchErr: map[string]error{}, pushErr: map[string]error{}}
+		fetchErr: map[string]error{}, pushErr: map[string]error{}, base: map[string]string{}}
 }
 
 func (f *fakeCopy) open(context.Context) (MergeCopy, func(), error) {
@@ -46,6 +47,7 @@ func (f *fakeCopy) PrepareBranch(_ context.Context, branch, base string) (bool, 
 	if err := f.fetchErr[base]; err != nil {
 		return false, err
 	}
+	f.base[branch] = base
 	if f.gone[branch] {
 		// Deleted from the remote after the pass saw it.
 		f.mem.RemoveBranch(branch)
@@ -72,10 +74,8 @@ func (f *fakeCopy) Push(_ context.Context, branch string) error {
 	}
 	f.pushed = append(f.pushed, branch)
 	f.contains[branch] = true
-	// The pushed merge is a new tip of the branch.
-	if _, err := f.mem.CommitToBranch(context.Background(), branch, "Merge", map[string]string{"merge": fmt.Sprint(len(f.pushed))}, nil); err != nil {
-		return err
-	}
+	// The pushed merge is a new tip of the branch, which holds the parent branch's.
+	f.mem.MergeBranch(branch, f.base[branch])
 	return nil
 }
 
@@ -181,14 +181,33 @@ func TestAPartWithAnAILabelIsMergedInto(t *testing.T) {
 }
 
 func TestAPartThatHoldsTheTipCostsNothing(t *testing.T) {
-	mem, pd, fake := mergeFixture(t)
-	b7 := addMergePart(t, mem, 7, 5, "status/in-progress", true)
-	fake.contains[b7] = true
-	if err := pd.AfterMerge(context.Background(), 901); err != nil {
-		t.Fatal(err)
+	tests := []struct {
+		name     string
+		platform bool // the platform tells the branch holds the tip
+		wantCopy bool
+	}{
+		{name: "told by the platform", platform: true},
+		// The platform's answer is older than the fetch: the working copy finds nothing to merge.
+		{name: "found in the working copy", wantCopy: true},
 	}
-	if len(fake.pushed) != 0 || fake.discards != 0 || len(mem.Comments[7]) != 0 {
-		t.Fatalf("pushed %v, discards %d, comments %v: want nothing", fake.pushed, fake.discards, mem.Comments[7])
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			mem, pd, fake := mergeFixture(t)
+			b7 := addMergePart(t, mem, 7, 5, "status/in-progress", true)
+			fake.contains[b7] = true
+			if tt.platform {
+				mem.MergeBranch(b7, parentOf5)
+			}
+			if err := pd.AfterMerge(context.Background(), 901); err != nil {
+				t.Fatal(err)
+			}
+			if len(fake.pushed) != 0 || fake.discards != 0 || len(mem.Comments[7]) != 0 {
+				t.Fatalf("pushed %v, discards %d, comments %v: want nothing", fake.pushed, fake.discards, mem.Comments[7])
+			}
+			if (fake.opened > 0) != tt.wantCopy {
+				t.Errorf("%d working cop(ies) opened, want one %t", fake.opened, tt.wantCopy)
+			}
+		})
 	}
 }
 

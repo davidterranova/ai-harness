@@ -70,6 +70,40 @@ func TestBranchHead(t *testing.T) {
 	}
 }
 
+func TestBranchContains(t *testing.T) {
+	tests := []struct {
+		name          string
+		branch, other string
+		want          bool
+		wantErr       error
+	}{
+		{name: "holds the tip", branch: "feature/7-y", other: "feature/5-x", want: true},
+		{name: "behind", branch: "feature/8-z", other: "feature/5-x"},
+		{name: "itself", branch: "feature/5-x", other: "feature/5-x", want: true},
+		{name: "a missing branch", branch: "gone", other: "feature/5-x", wantErr: forge.ErrNotFound},
+		{name: "itself, missing", branch: "gone", other: "gone", wantErr: forge.ErrNotFound},
+	}
+	c, f := newGiteaFake(t, map[string]func(http.ResponseWriter){
+		"GET /branches/feature/5-x":              jsonReply(http.StatusOK, `{"commit":{"id":"c0"}}`),
+		"GET /compare/feature/7-y...feature/5-x": jsonReply(http.StatusOK, `{"total_commits":0,"commits":[]}`),
+		"GET /compare/feature/8-z...feature/5-x": jsonReply(http.StatusOK, `{"total_commits":2,"commits":[{},{}]}`),
+	})
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := c.BranchContains(context.Background(), tt.branch, tt.other)
+			if !errors.Is(err, tt.wantErr) || (tt.wantErr == nil && err != nil) {
+				t.Fatalf("err = %v, want %v", err, tt.wantErr)
+			}
+			if got != tt.want {
+				t.Errorf("contains = %t, want %t", got, tt.want)
+			}
+		})
+	}
+	if len(f.writes) != 0 {
+		t.Errorf("writes %q, want none", f.writes)
+	}
+}
+
 func TestCreateBranchCommitsOnANewBranch(t *testing.T) {
 	c, f := newGiteaFake(t, map[string]func(http.ResponseWriter){
 		"POST /contents": jsonReply(http.StatusCreated, `{}`),

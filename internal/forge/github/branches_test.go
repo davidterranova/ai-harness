@@ -23,6 +23,40 @@ func TestBranchHead(t *testing.T) {
 	}
 }
 
+func TestBranchContains(t *testing.T) {
+	tests := []struct {
+		name          string
+		branch, other string
+		want          bool
+		wantErr       error
+	}{
+		{name: "holds the tip", branch: "feature/7-y", other: "feature/5-x", want: true},
+		{name: "behind", branch: "feature/8-z", other: "feature/5-x"},
+		{name: "itself", branch: "feature/5-x", other: "feature/5-x", want: true},
+		{name: "a missing branch", branch: "gone", other: "feature/5-x", wantErr: forge.ErrNotFound},
+		{name: "itself, missing", branch: "gone", other: "gone", wantErr: forge.ErrNotFound},
+	}
+	c, f := newFake(t, map[string]func(http.ResponseWriter, string){
+		"GET /git/ref/heads/feature/5-x":         ok(`{"object":{"sha":"c0"}}`),
+		"GET /compare/feature/7-y...feature/5-x": ok(`{"status":"behind","ahead_by":0,"behind_by":3}`),
+		"GET /compare/feature/8-z...feature/5-x": ok(`{"status":"diverged","ahead_by":2,"behind_by":1}`),
+	})
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := c.BranchContains(context.Background(), tt.branch, tt.other)
+			if !errors.Is(err, tt.wantErr) || (tt.wantErr == nil && err != nil) {
+				t.Fatalf("err = %v, want %v", err, tt.wantErr)
+			}
+			if got != tt.want {
+				t.Errorf("contains = %t, want %t", got, tt.want)
+			}
+		})
+	}
+	if w := f.writes(); len(w) != 0 {
+		t.Errorf("writes %q, want none", w)
+	}
+}
+
 func TestCreateBranchWritesOneCommitThenTheRef(t *testing.T) {
 	c, f := newFake(t, map[string]func(http.ResponseWriter, string){
 		"GET /git/ref/heads/main":        ok(`{"object":{"sha":"c0"}}`),
