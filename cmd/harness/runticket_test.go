@@ -5,6 +5,8 @@ import (
 	"errors"
 	"slices"
 	"testing"
+
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 )
 
 type fakeOpener struct {
@@ -25,6 +27,66 @@ func (f *fakeOpener) RunState(context.Context, int64) (bool, error) {
 func (f *fakeOpener) RunOpened(context.Context) error {
 	f.calls = append(f.calls, "opened")
 	return f.opened
+}
+
+// fakeIssueRunner adds AfterClose and Ticket to fakeOpener.
+type fakeIssueRunner struct {
+	fakeOpener
+	closed, ticketErr error
+	ticket            int64
+}
+
+func (f *fakeIssueRunner) AfterClose(context.Context, int64) error {
+	f.calls = append(f.calls, "after-close")
+	return f.closed
+}
+
+func (f *fakeIssueRunner) Ticket(context.Context, int64) (int64, error) {
+	f.calls = append(f.calls, "ticket")
+	return f.ticket, f.ticketErr
+}
+
+func TestRunIssueStartsTheMovedPartsWithOrWithoutATicket(t *testing.T) {
+	errClosed, errTicket := errors.New("after close failed"), errors.New("ticket failed")
+	tests := map[string]struct {
+		f          fakeIssueRunner
+		calls      []string
+		errs       []error
+		wantTicket int64
+	}{
+		"linked to a ticket": {fakeIssueRunner{ticket: 5}, []string{"after-close", "ticket", "rework", "state", "opened"}, nil, 5},
+		"a closed pull request linked to no open ticket": {
+			fakeIssueRunner{ticketErr: forge.ErrNotFound}, []string{"after-close", "ticket", "opened"}, nil, 0,
+		},
+		"the ticket cannot be read": {
+			fakeIssueRunner{ticketErr: errTicket}, []string{"after-close", "ticket", "opened"}, []error{errTicket}, 0,
+		},
+		"after close fails": {
+			fakeIssueRunner{closed: errClosed, ticket: 5}, []string{"after-close", "ticket", "rework", "state", "opened"}, []error{errClosed}, 5,
+		},
+		"after close fails, no ticket": {
+			fakeIssueRunner{closed: errClosed, ticketErr: forge.ErrNotFound}, []string{"after-close", "ticket", "opened"}, []error{errClosed}, 0,
+		},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			ticket, _, err := runIssue(context.Background(), &tt.f, 901)
+			if !slices.Equal(tt.f.calls, tt.calls) {
+				t.Errorf("calls %v, want %v", tt.f.calls, tt.calls)
+			}
+			if ticket != tt.wantTicket {
+				t.Errorf("ticket %d, want %d", ticket, tt.wantTicket)
+			}
+			if len(tt.errs) == 0 && err != nil {
+				t.Errorf("error %v", err)
+			}
+			for _, want := range tt.errs {
+				if !errors.Is(err, want) {
+					t.Errorf("error %v does not hold %v", err, want)
+				}
+			}
+		})
+	}
 }
 
 func TestRunTicketStartsOpenedPartsEvenWhenAStepFails(t *testing.T) {

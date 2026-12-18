@@ -314,22 +314,41 @@ func runDispatch(ctx context.Context, opt options, issue int64, jobTimeout time.
 	if err != nil {
 		return err
 	}
-	// Commands answer where they were written; state agents work on the ticket, which for a pull
-	// request is the ticket it implements.
-	ticket, err := d.Ticket(ctx, issue)
-	if errors.Is(err, forge.ErrNotFound) {
+	ticket, ran, err := runIssue(ctx, d, issue)
+	if err != nil {
+		return err
+	}
+	if ticket == 0 {
 		_, err = fmt.Fprintf(stdout, "#%d: answered %d command(s); not linked to a ticket\n", issue, n)
-		return err
-	}
-	if err != nil {
-		return err
-	}
-	ran, err := runTicket(ctx, d, ticket)
-	if err != nil {
 		return err
 	}
 	_, err = fmt.Fprintf(stdout, "#%d: answered %d command(s); ticket #%d, state agent ran: %t\n", issue, n, ticket, ran)
 	return err
+}
+
+// issueRunner is what runIssue needs of the dispatcher.
+type issueRunner interface {
+	opener
+	AfterClose(ctx context.Context, number int64) error
+	Ticket(ctx context.Context, number int64) (int64, error)
+}
+
+// runIssue does what follows the commands of an issue or pull request. On a closed one, AfterClose
+// closes a merged part and moves the waiting parts the close unblocks. Then the ticket's steps run
+// (runTicket); state agents work on the ticket, which for a pull request is the ticket it implements.
+// The agents of the parts moved so far run even when there is no ticket or a step failed. It returns
+// the ticket, 0 when the issue is linked to none, and whether its state agent ran.
+func runIssue(ctx context.Context, d issueRunner, issue int64) (int64, bool, error) {
+	closedErr := d.AfterClose(ctx, issue)
+	ticket, err := d.Ticket(ctx, issue)
+	switch {
+	case errors.Is(err, forge.ErrNotFound):
+		return 0, false, errors.Join(closedErr, d.RunOpened(ctx))
+	case err != nil:
+		return 0, false, errors.Join(closedErr, err, d.RunOpened(ctx))
+	}
+	ran, err := runTicket(ctx, d, ticket)
+	return ticket, ran, errors.Join(closedErr, err)
 }
 
 // claudeRunner runs agents with the Claude CLI. The agent never gets the platform token (the engine
