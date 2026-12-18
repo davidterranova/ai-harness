@@ -287,6 +287,15 @@ func TestAWaitingPartThatDoesNotStartStaysInPlace(t *testing.T) {
 			wantB: "status/todo",
 		},
 		{
+			name: "the harness is paused (HARNESS_PAUSED)",
+			close: func(t *testing.T, mem *forge.Memory, svc *Service, a, _ int64) int64 {
+				svc.Paused = true
+				return closeMergedPull(t, mem, a, "ai/5-parent")
+			},
+			wantB:   "status/todo",
+			wantLog: `msg="waiting part left in place: the harness is paused" issue=5 part={b} blockers=[{a}]`,
+		},
+		{
 			name: "the job deadline has passed (AC-50)",
 			close: func(t *testing.T, mem *forge.Memory, svc *Service, a, _ int64) int64 {
 				withJobDeadline(svc).t = jobStart.Add(51 * time.Minute)

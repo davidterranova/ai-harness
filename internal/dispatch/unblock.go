@@ -200,6 +200,10 @@ func (s *Service) startIfUnblocked(ctx context.Context, split, part, record, clo
 			"**ai-harness**: this part waited for %s, which closed without a merged pull request, so it did not start on its own. Comment `/ai start` on it to start it.",
 			nextactions.Refs(unmerged)))
 	}
+	if s.Paused { // HARNESS_PAUSED: a move now would leave the part with no agent; `/ai start` starts it later
+		s.Log.Warn("waiting part left in place: the harness is paused", "issue", split, "part", part, "blockers", done)
+		return nil
+	}
 	if s.jobOver() {
 		s.Log.Warn("waiting part not started: the job deadline has passed", "issue", split, "part", part, "blockers", done)
 		return nil
