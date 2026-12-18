@@ -1,0 +1,278 @@
+package stats
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"slices"
+	"sort"
+	"time"
+
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/nextactions"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/usage"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
+)
+
+// Source is the repository, read with the bot's token.
+type Source interface {
+	GetIssue(ctx context.Context, number int64) (forge.Issue, error)
+	ListComments(ctx context.Context, number int64) ([]forge.Comment, error)
+	CommentsSince(ctx context.Context, since time.Time) ([]forge.Comment, error)
+	ListPullRequests(ctx context.Context) ([]forge.PullRequest, error)
+	ListMergedPullRequests(ctx context.Context) ([]forge.PullRequest, error)
+	ListReviews(ctx context.Context, number int64) ([]forge.Review, error)
+	ListLineComments(ctx context.Context, number int64) ([]forge.LineComment, error)
+}
+
+// Budgets resolves a ticket's budget as the budget check does, from the ticket's comments; 0 means no
+// limit.
+type Budgets interface {
+	TicketBudget(ctx context.Context, ticket int64, comments []forge.Comment) (float64, error)
+}
+
+// Collect reads the tickets with a run since the given time, and every run done for each of them over
+// its whole life: in its comments, and in the conversation, the reviews and the line threads of its
+// open and merged pull requests, as the budget check reads them. A pull request linked to no ticket
+// is a ticket of its own, without a budget. Each run counts once (usage.Counter); log gets the records
+// that cannot be read.
+func Collect(ctx context.Context, src Source, bot string, budgets Budgets, since time.Time, log *slog.Logger) ([]Ticket, error) {
+	links, err := readLinks(ctx, src)
+	if err != nil {
+		return nil, err
+	}
+	recent, err := src.CommentsSince(ctx, since)
+	if err != nil {
+		return nil, fmt.Errorf("list comments since %s: %w", since.UTC().Format(time.RFC3339), err)
+	}
+	found := discover(recent, bot, since, links)
+	owners := make([]int64, 0, len(found))
+	for n := range found {
+		owners = append(owners, n)
+	}
+	slices.Sort(owners)
+	c := collector{src: src, budgets: budgets, links: links, log: log, runs: usage.Counter{Bot: bot, Log: log}}
+	out := make([]Ticket, 0, len(owners))
+	for _, n := range owners {
+		t, err := c.ticket(ctx, n, found[n])
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, t)
+	}
+	return out, nil
+}
+
+// links ties pull requests to the tickets they implement (nextactions.LinkedIssue).
+type links struct {
+	ticketOf map[int64]int64   // pull request -> ticket
+	pullsOf  map[int64][]int64 // ticket -> its pull requests
+}
+
+// readLinks reads the open and merged pull requests; a closed, unmerged one is not listed by the port.
+func readLinks(ctx context.Context, src Source) (links, error) {
+	open, err := src.ListPullRequests(ctx)
+	if err != nil {
+		return links{}, fmt.Errorf("list open pull requests: %w", err)
+	}
+	merged, err := src.ListMergedPullRequests(ctx)
+	if err != nil {
+		return links{}, fmt.Errorf("list merged pull requests: %w", err)
+	}
+	l := links{ticketOf: map[int64]int64{}, pullsOf: map[int64][]int64{}}
+	for _, pr := range append(open, merged...) {
+		if n, ok := nextactions.LinkedIssue(pr); ok && !slices.Contains(l.pullsOf[n], pr.Number) {
+			l.ticketOf[pr.Number] = n
+			l.pullsOf[n] = append(l.pullsOf[n], pr.Number)
+		}
+	}
+	return l, nil
+}
+
+// discover finds the runs of the period among the comments written or edited since then, by the
+// ticket they were done for: the one their record names, else the one their pull request is linked
+// to, else the issue or pull request they are on.
+func discover(comments []forge.Comment, bot string, since time.Time, l links) map[int64][]forge.Comment {
+	found := map[int64][]forge.Comment{}
+	for _, c := range comments {
+		if c.Author != bot {
+			continue
+		}
+		run, ok, _ := usage.Read(c.Body) // a malformed record is logged when the run is counted
+		if !ok || runTime(run, c.CreatedAt).Before(since) {
+			continue
+		}
+		owner := c.Number
+		if t, ok := l.ticketOf[c.Number]; ok {
+			owner = t
+		}
+		if run.Record != nil && run.Record.Ticket != 0 {
+			owner = run.Record.Ticket
+		}
+		found[owner] = append(found[owner], c)
+	}
+	return found
+}
+
+// runTime is the end time of a run's record, else the creation time of the comment that reports it.
+func runTime(run usage.Run, created time.Time) time.Time {
+	if run.Record != nil && !run.Record.End.IsZero() {
+		return run.Record.End
+	}
+	return created
+}
+
+// collector reads the whole-life runs of tickets, counting each run once across all of them.
+type collector struct {
+	src     Source
+	budgets Budgets
+	links   links
+	log     *slog.Logger
+	runs    usage.Counter
+}
+
+// item is a comment, review or line comment that may report a run.
+type item struct {
+	number, id   int64
+	author, body string
+	created      time.Time
+}
+
+// ticket reads ticket n, its budget and every run done for it. recent are the comments of the period
+// that named it: those on an issue or pull request it does not read otherwise still count.
+func (c *collector) ticket(ctx context.Context, n int64, recent []forge.Comment) (Ticket, error) {
+	is, err := c.src.GetIssue(ctx, n)
+	missing := errors.Is(err, forge.ErrNotFound)
+	if err != nil && !missing {
+		return Ticket{}, fmt.Errorf("read #%d: %w", n, err)
+	}
+	if missing { // deleted, or moved to another repository
+		c.log.Warn("ticket not found: counting its runs of the period only", "issue", n, "error", err)
+		is = forge.Issue{Number: n, Title: "(not found)"}
+	}
+	t := Ticket{Number: n, Title: is.Title, Open: is.Open, Pull: is.IsPull}
+	var items []item
+	var read []int64
+	if !missing {
+		var err error
+		if items, read, t.Budget, err = c.wholeLife(ctx, is); err != nil {
+			return Ticket{}, err
+		}
+	}
+	for _, rc := range recent {
+		if !slices.Contains(read, rc.Number) {
+			items = append(items, commentItems([]forge.Comment{rc})...)
+		}
+	}
+	sort.SliceStable(items, func(i, j int) bool { return items[i].created.Before(items[j].created) })
+	wf := workflowOf(is)
+	for _, it := range items {
+		if run, ok := c.runs.Add(it.number, it.id, it.author, it.body); ok {
+			t.Runs = append(t.Runs, toRun(run, it.created, wf))
+		}
+	}
+	return t, nil
+}
+
+// wholeLife reads what may report the runs done for an issue: its comments and, for a ticket, those of
+// its pull requests, or for a pull request its own reviews and line comments. It returns them with
+// the numbers it read and the ticket's budget (0 for a pull request).
+func (c *collector) wholeLife(ctx context.Context, is forge.Issue) (items []item, read []int64, budget float64, err error) {
+	comments, err := c.src.ListComments(ctx, is.Number)
+	if err != nil {
+		return nil, nil, 0, fmt.Errorf("list comments of #%d: %w", is.Number, err)
+	}
+	items, read = commentItems(comments), []int64{is.Number}
+	pulls := c.links.pullsOf[is.Number]
+	if is.IsPull {
+		pulls = []int64{is.Number}
+	} else if budget, err = c.budgets.TicketBudget(ctx, is.Number, comments); err != nil {
+		return nil, nil, 0, fmt.Errorf("budget of #%d: %w", is.Number, err)
+	}
+	for _, p := range pulls {
+		more, err := c.pullItems(ctx, p, p != is.Number)
+		if err != nil {
+			return nil, nil, 0, err
+		}
+		items, read = append(items, more...), append(read, p)
+	}
+	return items, read, budget, nil
+}
+
+// pullItems reads a pull request's reviews and line comments, and its conversation when withComments
+// is set.
+func (c *collector) pullItems(ctx context.Context, pull int64, withComments bool) ([]item, error) {
+	var items []item
+	if withComments {
+		comments, err := c.src.ListComments(ctx, pull)
+		if err != nil {
+			return nil, fmt.Errorf("list comments of pull request #%d: %w", pull, err)
+		}
+		items = commentItems(comments)
+	}
+	reviews, err := c.src.ListReviews(ctx, pull)
+	if err != nil {
+		return nil, fmt.Errorf("list reviews of pull request #%d: %w", pull, err)
+	}
+	for _, r := range reviews {
+		items = append(items, item{number: pull, id: r.ID, author: r.Author, body: r.Body, created: r.SubmittedAt})
+	}
+	lines, err := c.src.ListLineComments(ctx, pull)
+	if err != nil {
+		return nil, fmt.Errorf("list line comments of pull request #%d: %w", pull, err)
+	}
+	for _, l := range lines {
+		items = append(items, item{number: pull, id: l.ID, author: l.Author, body: l.Body, created: l.CreatedAt})
+	}
+	return items, nil
+}
+
+func commentItems(comments []forge.Comment) []item {
+	out := make([]item, 0, len(comments))
+	for _, c := range comments {
+		out = append(out, item{number: c.Number, id: c.ID, author: c.Author, body: c.Body, created: c.CreatedAt})
+	}
+	return out
+}
+
+// workflowOf is the workflow a ticket's label pins, or NotRecorded.
+func workflowOf(is forge.Issue) string {
+	for _, l := range is.Labels {
+		if name, version, ok := workflow.ParseLabel(l); ok {
+			return workflow.Ref{Name: name, Version: version}.String()
+		}
+	}
+	return NotRecorded
+}
+
+// toRun is the run a comment created at the given time reports. A run without a record, or whose
+// record names no workflow, takes the ticket's workflow.
+func toRun(r usage.Run, created time.Time, ticketWorkflow string) Run {
+	out := Run{Agent: r.Agent, Workflow: ticketWorkflow, At: runTime(r, created), Failed: r.Failed}
+	if out.Agent == "" {
+		out.Agent = NotRecorded
+	}
+	rec := r.Record
+	if rec == nil {
+		out.Usage = usage.Usage{CostUSD: r.CostUSD}
+		out.Models = []usage.Model{{Model: NotRecorded, Usage: out.Usage}}
+		return out
+	}
+	out.Usage = rec.Usage
+	if rec.Workflow != "" {
+		out.Workflow = rec.Workflow
+		if rec.WorkflowVersion > 0 {
+			out.Workflow = workflow.Ref{Name: rec.Workflow, Version: rec.WorkflowVersion}.String()
+		}
+	}
+	out.Models = rec.Models
+	if len(out.Models) == 0 {
+		model := rec.Model
+		if model == "" {
+			model = NotRecorded
+		}
+		out.Models = []usage.Model{{Model: model, Usage: rec.Usage}}
+	}
+	return out
+}

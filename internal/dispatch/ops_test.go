@@ -281,6 +281,34 @@ func TestTheRaisedBudgetIsAnnouncedOnTheTicket(t *testing.T) {
 	}
 }
 
+// TestTicketBudgetIsTheBudgetCheckBudget: `harness stats` and the digest get the budget the check uses.
+func TestTicketBudgetIsTheBudgetCheckBudget(t *testing.T) {
+	ctx := context.Background()
+	f := func(v float64) *float64 { return &v }
+	tests := []struct {
+		name    string
+		project *float64
+		command string
+		want    float64
+	}{
+		{"the harness default", nil, "", 0},
+		{"the repository's budget", f(7), "", 7},
+		{"a verified --budget", f(7), "/ai retry --budget 20", 20},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			mem, svc := workSetup(t, &scriptRunner{}, &fakeWork{}, nil)
+			svc.States.Project.TicketBudgetUSD = tt.project
+			if tt.command != "" {
+				postCommand(t, mem, svc, 4, "dev", tt.command)
+			}
+			if got, err := svc.TicketBudget(ctx, 4, mustComments(t, mem, 4)); err != nil || got != tt.want {
+				t.Errorf("TicketBudget = %v, %v; want %v", got, err, tt.want)
+			}
+		})
+	}
+}
+
 // TestTheBudgetCeiling: `--budget` above the ceiling does nothing, the repository's ceiling replaces
 // the harness's, and a recorded budget above a ceiling lowered since counts as the ceiling.
 func TestTheBudgetCeiling(t *testing.T) {

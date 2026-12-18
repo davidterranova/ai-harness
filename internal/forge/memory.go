@@ -736,6 +736,14 @@ func (m *Memory) AddComment(number int64, author, body string) {
 	m.addComment(number, author, body)
 }
 
+// SetCreated sets when the comment at an index of an issue's comments was created, as for a comment
+// made before the test started; when it was last written stays as it was.
+func (m *Memory) SetCreated(number int64, index int, at time.Time) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	stamp(m.created, number, index, at.UTC())
+}
+
 // touchComment records that a comment was written now. Comment times use the real clock, like a
 // platform's, so CommentsSince answers for times a caller takes from time.Now. The caller holds m.mu.
 func (m *Memory) touchComment(number int64, index int) {
