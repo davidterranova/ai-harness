@@ -22,6 +22,9 @@ const (
 	partsDoneFixMarker = "<!-- ai-harness:parts-done #%d fix=%d -->"
 	// partsBlockedMarker is the same for the comment that says an open issue blocks the close.
 	partsBlockedMarker = "<!-- ai-harness:parts-blocked #%d -->"
+	// partBlockedMarker is the same for the comment on a merged part that open issues keep from
+	// closing (FR-9).
+	partBlockedMarker = "<!-- ai-harness:part-blocked #%d -->"
 	// labelIgnore keeps an issue out of the harness (boardsync.IgnoreLabel; not imported to keep
 	// the packages apart).
 	labelIgnore = "harness/ignore"

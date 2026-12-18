@@ -421,7 +421,7 @@ func TestRefinerKeepsTheDesignBlock(t *testing.T) {
 	ctx := context.Background()
 	design := designDoc("kept", twoOptions, noDecisions, uncovered)
 	runner := &scriptRunner{replies: []agent.Result{
-		{Text: "SUMMARY: Reworded.\n\nTICKET:\n" + ticket("v2") + "\n\nSUBTICKET: Export open cards\n" + ticket("part 1")},
+		{Text: "SUMMARY: Reworded.\n\nTICKET:\n" + ticket("v2") + "\n\nSUBTICKET: Export open cards\n" + ticket("part 1") + "\n\nAfter: none"},
 	}}
 	mem, svc := designSetup(t, runner, "status/refinement")
 	withDesignBlock(t, mem, refinement{Ticket: ticket("v1")}, design)

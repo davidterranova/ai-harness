@@ -125,7 +125,8 @@ var engineMarkers = []string{designBegin, designEnd, originalBegin, originalEnd,
 
 // splitProblems lists what keeps the architect's split from being delivered (FR-28, FR-29): each part
 // follows the template and ends with its technical design slice; the parts cover every FR and AC of
-// the refined ticket; and every decision a part names is agreed in this report's design.
+// the refined ticket; every decision a part names is agreed in this report's design; and the `After:`
+// lines name other parts of the split and form no cycle (FR-4).
 func (d designReport) splitProblems(refined string) []string {
 	if len(d.Subtickets) == 0 {
 		return nil
@@ -168,6 +169,9 @@ func (d designReport) splitProblems(refined string) []string {
 			covered[id] = true
 		}
 	}
+	// A missing `After:` line is told above, with the other lines of the slice (FR-4).
+	_, faults := splitOrder(d.Subtickets, false)
+	out = append(out, faults...)
 	var uncited []string
 	for id := range idSet(reqDefinition, refined) {
 		if !covered[id] {
