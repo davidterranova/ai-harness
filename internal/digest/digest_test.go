@@ -175,6 +175,127 @@ func TestARunsReadFailureRendersCouldNotBeRead(t *testing.T) {
 	}
 }
 
+// question is a question round as the engine posts it (dispatch.ask).
+func question(agent, text, found string) string {
+	if found != "" {
+		text += "\n\n**What the agent found:**\n\n" + found
+	}
+	return "❓ **The `" + agent + "` agent needs an answer before it can continue.**\n\n" + text +
+		"\n\nReply in a comment; the agent resumes with your answer.\n\n" + foot(agent, "0.05") +
+		"\n\n<!-- ai-harness:run agent=" + agent + " entry=1 round=1 -->\n<!-- ai-harness:question -->"
+}
+
+// refineAgain is the engine's answer to `/ai fix` in Refinement (dispatch.planAgain).
+func refineAgain(agent, what string) string {
+	return "> @dev: /ai fix closed cards too\n\n🔁 The " + agent + " " + what + " this ticket again with your instructions.\n\n<!-- ai-harness:retry -->"
+}
+
+const (
+	fourQuestions  = "1. **Export closed cards?**\n\n   - (a) Yes\n   - (b) No\n\n   Suggestion: (b).\n\n2. **Size?**\n\n   Suggestion: 10.\n\n3. **Format?**\n\n4. **Where?**"
+	threeQuestions = "1. **A?**\n\n2. **B?**\n\n3. **C?**\n\n```\n4. not a question\n```"
+)
+
+func TestCountRefinement(t *testing.T) {
+	bot := func(body string) forge.Comment { return forge.Comment{Author: "ai-bot", Body: body} }
+	tests := []struct {
+		name     string
+		comments []forge.Comment
+		want     Refinement
+	}{
+		{"no activity", nil, Refinement{}},
+		{"three runs", []forge.Comment{
+			bot("✅ refined\n\n" + foot("refiner", "0.10")),
+			bot("**ai-harness**: the `refiner` agent stopped: 422\n\n" + foot("refiner", "0.10")),
+			bot("✅ refined again\n\n" + foot("refiner", "0.10")),
+			bot("✅ opened #8\n\n" + foot("implementer", "0.12")),
+		}, Refinement{Runs: 3}},
+		{"two rounds of 4 and 3 questions", []forge.Comment{
+			bot(question("refiner", fourQuestions, "")),
+			bot(question("refiner", threeQuestions, "1. the code\n2. the docs")),
+		}, Refinement{Runs: 2, Rounds: 2, Questions: 7}},
+		{"a question without a numbered item counts one", []forge.Comment{
+			bot(question("refiner", "**Should closed cards be exported?**", "")),
+		}, Refinement{Runs: 1, Rounds: 1, Questions: 1}},
+		{"other agents' questions are left out", []forge.Comment{
+			bot(question("implementer", fourQuestions, "")),
+		}, Refinement{}},
+		{"two refinement fixes", []forge.Comment{
+			bot(refineAgain("refiner", "refines")),
+			bot(refineAgain("refiner", "refines")),
+			bot(refineAgain("architect", "designs")),
+			bot("> @dev: /ai retry\n\n🔁 Running the `refiner` agent again in **Refinement**.\n\n<!-- ai-harness:retry -->"),
+		}, Refinement{Fixes: 2}},
+		{"other authors are left out", []forge.Comment{
+			{Author: "dev", Body: question("refiner", fourQuestions, "")},
+			{Author: "dev", Body: refineAgain("refiner", "refines")},
+		}, Refinement{}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := CountRefinement(tt.comments, "ai-bot"); got != tt.want {
+				t.Errorf("CountRefinement = %+v, want %+v", got, tt.want)
+			}
+		})
+	}
+}
+
+// countingComments counts the times Collect lists the comments of the period.
+type countingComments struct {
+	*forge.Memory
+	calls int
+}
+
+func (c *countingComments) CommentsSince(ctx context.Context, since time.Time) ([]forge.Comment, error) {
+	c.calls++
+	return c.Memory.CommentsSince(ctx, since)
+}
+
+func TestRenderRefinement(t *testing.T) {
+	ctx := context.Background()
+	repo := func(comments ...string) *forge.Memory {
+		mem := forge.NewMemory(workflow.ExclusiveScopes)
+		mem.AddIssue(3, true, "status/refinement")
+		for _, c := range comments {
+			mem.AddComment(3, "ai-bot", c)
+		}
+		return mem
+	}
+	cqrs := &countingComments{Memory: repo(
+		"✅ refined\n\n"+foot("refiner", "0.10"),
+		question("refiner", fourQuestions, ""),
+		question("refiner", threeQuestions, ""),
+		refineAgain("refiner", "refines"),
+		refineAgain("refiner", "refines"),
+	)}
+	board := repo(question("refiner", "**Why?**", ""))
+	from, to := period()
+
+	repos := []Repo{
+		Collect(ctx, "homelab/cqrs", cqrs, "ai-bot", budgets{}, from, to, discard),
+		Collect(ctx, "homelab/board", board, "ai-bot", budgets{}, from, to, discard),
+		Collect(ctx, "homelab/quiet", repo(), "ai-bot", budgets{}, from, to, discard),
+		Collect(ctx, "homelab/gone", failingIssues{repo()}, "ai-bot", budgets{}, from, to, discard),
+	}
+	if cqrs.calls != 1 {
+		t.Errorf("Collect listed the comments %d times, want 1: the counts read the comments already read", cqrs.calls)
+	}
+	out := Render(repos, from, to, "https://git/")
+	for _, want := range []string{
+		"## Refinement\n\n| Repository | Refiner runs | Question rounds | Questions | Refinement fixes |",
+		"| homelab/cqrs | 3 | 2 | 7 | 2 |",
+		"| homelab/board | 1 | 1 | 1 | 0 |",
+		"| homelab/quiet | 0 | 0 | 0 | 0 |",
+		"| **All** | **4** | **3** | **8** | **2** |",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("digest misses %q:\n%s", want, out)
+		}
+	}
+	if got := strings.Count(out, "| homelab/gone | could not be read: 404 not found |"); got != 2 {
+		t.Errorf("the unreadable repository shows its error in %d tables, want 2:\n%s", got, out)
+	}
+}
+
 type fakeSink struct {
 	*forge.Memory
 	created []string
