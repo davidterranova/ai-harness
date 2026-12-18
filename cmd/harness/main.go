@@ -298,6 +298,7 @@ func runDispatch(ctx context.Context, opt options, issue int64, jobTimeout time.
 		AllowedUsers: strings.FieldsFunc(getenv("HARNESS_ALLOWED_USERS"), func(r rune) bool { return r == ',' || r == ' ' }),
 		Paused:       isTrue(getenv("HARNESS_PAUSED")),
 		RunURL:       client.RunURL(getenv("GITHUB_RUN_ID")),
+		RunID:        getenv("GITHUB_RUN_ID"),
 		Deadline:     deadline, JobTimeout: jobTimeout,
 	}
 	work := gitops.Repo{

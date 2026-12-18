@@ -5,6 +5,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"log/slog"
 	"time"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/digest"
@@ -41,7 +42,8 @@ func runDigest(ctx context.Context, args []string, stdout, stderr io.Writer, get
 	}
 	to := time.Now()
 	from := to.AddDate(0, 0, -*days)
-	collected := []digest.Repo{digest.Collect(ctx, cfg.Repo, homeClient, bot, from)}
+	log := slog.New(slog.NewTextHandler(stderr, nil))
+	collected := []digest.Repo{digest.Collect(ctx, cfg.Repo, homeClient, bot, from, log)}
 	body := digest.Render(collected, from, to, cfg.URL)
 	if runID := getenv("GITHUB_RUN_ID"); runID != "" {
 		body += fmt.Sprintf("\n<sub>Posted by `harness digest` · [run](%s)</sub>\n", homeClient.RunURL(runID))
