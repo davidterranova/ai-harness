@@ -31,9 +31,9 @@ func (r *stateRun) reproduce(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	task := ReproduceTask(s.Repo, r.is, r.comments, branch, resumed, r.answer) + mergeTask(base, merge)
+	t := ticketTaskOf(ReproduceTask(s.Repo, r.is, r.comments, branch, resumed, r.answer) + mergeTask(base, merge))
 	for attempt := 1; ; attempt++ {
-		res, err := s.runAgent(ctx, agentRequest(r, task))
+		res, err := s.runAgent(ctx, number, r.agent, t)
 		r.add(res)
 		if err != nil {
 			return err
@@ -55,7 +55,7 @@ func (r *stateRun) reproduce(ctx context.Context) error {
 			if attempt == MaxAttempts {
 				return fmt.Errorf("the merge conflicts in %s are not resolved after %d attempts", quoteAll(left), attempt)
 			}
-			task = fmt.Sprintf("These files still hold conflict markers (`<<<<<<<` or `>>>>>>>`): %s. Resolve the conflicts in them, keeping the intent of both sides, then finish with the same report format as before, including `TEST:`.", quoteAll(left))
+			t = fixedTask(followUpPart, fmt.Sprintf("These files still hold conflict markers (`<<<<<<<` or `>>>>>>>`): %s. Resolve the conflicts in them, keeping the intent of both sides, then finish with the same report format as before, including `TEST:`.", quoteAll(left)))
 			continue
 		}
 		m := testLine.FindStringSubmatch(res.Text)
@@ -63,7 +63,7 @@ func (r *stateRun) reproduce(ctx context.Context) error {
 			if attempt == MaxAttempts {
 				return errors.New("the agent did not name the command that runs its test (a `TEST:` line)")
 			}
-			task = "Your report has no `TEST:` line. Finish with the same report, including `TEST: <the command that runs only the new test>`."
+			t = fixedTask(followUpPart, "Your report has no `TEST:` line. Finish with the same report, including `TEST: <the command that runs only the new test>`.")
 			continue
 		}
 		command := testCommand(m[1])
@@ -80,9 +80,9 @@ func (r *stateRun) reproduce(ctx context.Context) error {
 		case attempt == MaxAttempts:
 			return fmt.Errorf("the test `%s` passes after %d attempts, so it does not reproduce the bug", command, attempt)
 		case runErr != nil:
-			task = fmt.Sprintf("The test command `%s` did not run (%v):\n\n```\n%s\n```\n\nThe `TEST:` line must hold the bare command, runnable by `sh -c`: no backticks, no quotes around it. Fix it, then finish with the same report.", command, runErr, tail(out, 3000))
+			t = fixedTask(followUpPart, fmt.Sprintf("The test command `%s` did not run (%v):\n\n```\n%s\n```\n\nThe `TEST:` line must hold the bare command, runnable by `sh -c`: no backticks, no quotes around it. Fix it, then finish with the same report.", command, runErr, tail(out, 3000)))
 		default:
-			task = fmt.Sprintf("The test command `%s` passes:\n\n```\n%s\n```\n\nIt must fail because of the bug the ticket describes, not because of a compile error or a typo. Change the test, then finish with the same report.", command, tail(out, 3000))
+			t = fixedTask(followUpPart, fmt.Sprintf("The test command `%s` passes:\n\n```\n%s\n```\n\nIt must fail because of the bug the ticket describes, not because of a compile error or a typo. Change the test, then finish with the same report.", command, tail(out, 3000)))
 		}
 	}
 }

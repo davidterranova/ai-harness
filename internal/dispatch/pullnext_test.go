@@ -114,7 +114,7 @@ func TestApplyCIUpdatesTheBlockOfThePullRequest(t *testing.T) {
 	ctx := context.Background()
 	t.Run("an applied patch leaves the block", func(t *testing.T) {
 		e := newApplyEnv(t)
-		pr := e.botPull(t, "Closes #4\n\n"+section(e.ci, ciNotInDiff))
+		pr := e.botPull(t, "Closes #4\n\n"+ciSectionAt(e.ci, ciNotInDiff))
 		e.svc.syncNext(ctx, 4)
 		if blk := blockOf(t, e.mem.Pulls[0].Body); !strings.Contains(blk, "`/ai apply-ci "+e.digest+"`") {
 			t.Fatalf("the patch is listed before:\n%s", blk)
@@ -130,7 +130,7 @@ func TestApplyCIUpdatesTheBlockOfThePullRequest(t *testing.T) {
 	})
 	t.Run("a declined command leaves the description as it is", func(t *testing.T) {
 		e := newApplyEnv(t)
-		pr := e.botPull(t, "Closes #4\n\n"+section(e.ci, ciNotInDiff))
+		pr := e.botPull(t, "Closes #4\n\n"+ciSectionAt(e.ci, ciNotInDiff))
 		e.svc.syncNext(ctx, 4)
 		before := e.mem.Pulls[0].Body
 		e.command(t, pr.Number, "0123456789ab")
