@@ -267,6 +267,8 @@ Check two things in it:
 - **the checks** in `.ai-harness/project.yaml`: they gate every agent change, so they must pass on the default branch today and match what the repository's own CI expects;
 - **the runners and the version**: `runners` in `project.yaml` (where the jobs run, and the toolchain they have) and `HARNESS_VERSION` in the two workflows (the harness release the repository installs). The runners are the repository's own, so check that they meet the [requirements](#runners) and read the isolation warning there.
 
+Two settings of `project.yaml` are optional, and onboarding does not write them: `delegation: off` turns off delegation to subagents ([usage](usage.md#delegation)), and `refinement.questions` says whether the refiner asks its questions (`ask`, the default) or decides open points on its own (`decide`) ([usage](usage.md#refine-and-approve-a-ticket)). Add them before or after the merge.
+
 Then merge. Workflows triggered by issues run from the default branch only, so the harness starts working at the merge. A repository that has `.github/workflows` stops running them on Gitea once `.gitea/workflows` exists.
 
 **First ticket:** open an issue with the *feature* template. The refiner starts on its own: answer its questions if it has any, comment `/ai approve` on the refined ticket, then `/ai start` to have it implemented. Do not set a `status/*` label by hand: the harness reverts it ([usage](usage.md#comment-commands)). An issue that is not a ticket needs the `harness/ignore` label when you create it.

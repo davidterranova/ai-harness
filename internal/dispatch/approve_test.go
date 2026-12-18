@@ -190,6 +190,9 @@ func TestFixInRefinementRunsTheRefinerAgain(t *testing.T) {
 	if !strings.Contains(reply, "refines this ticket again") || !strings.Contains(reply, retryMarker) {
 		t.Fatalf("reply = %q", reply)
 	}
+	if name, ok := ParseRefineAgain(reply); !ok || name != "refiner" {
+		t.Errorf("ParseRefineAgain = %q, %t; the digest counts a refinement fix", name, ok)
+	}
 	if is, _ := mem.GetIssue(ctx, 5); !is.HasLabel("status/refinement") {
 		t.Fatalf("the ticket stays in Refinement: %v", is.Labels)
 	}

@@ -130,17 +130,26 @@ func (c Config) WithOverrides(name, promptFile, model string) (Agent, error) {
 		return Agent{}, err
 	}
 	if promptFile != "" {
-		raw, err := fs.ReadFile(c.fsys, promptFile)
-		if err != nil {
+		if a, err = c.AppendPrompt(a, promptFile); err != nil {
 			return Agent{}, fmt.Errorf("agent %s: prompt override: %w", name, err)
 		}
-		a.Prompt = strings.TrimRight(a.Prompt, "\n") + "\n\n" + strings.TrimSpace(string(raw)) + "\n"
 	}
 	if model != "" {
 		if a.Model, err = resolveModel(model, c.Claude.Models); err != nil {
 			return Agent{}, fmt.Errorf("agent %s: model override: %w", name, err)
 		}
 	}
+	return a, nil
+}
+
+// AppendPrompt returns the agent with a prompt file of the harness directory appended to its system
+// prompt.
+func (c Config) AppendPrompt(a Agent, promptFile string) (Agent, error) {
+	raw, err := fs.ReadFile(c.fsys, promptFile)
+	if err != nil {
+		return Agent{}, err
+	}
+	a.Prompt = strings.TrimRight(a.Prompt, "\n") + "\n\n" + strings.TrimSpace(string(raw)) + "\n"
 	return a, nil
 }
 

@@ -126,6 +126,7 @@ SUBTICKET: <title>
 |---|---|
 | `harness/agents/refiner.yaml` | The agent: read-only tools as for `assistant`, `can: { comment: true, refine: true }`, `model: strong`, `timeout: 20m` |
 | `harness/prompts/refiner.md` | The board prompt: the shared part between `<!-- shared:begin -->` and `<!-- shared:end -->` (role, rules, template), then the report format and how tools work |
+| `harness/prompts/refiner-decide.md` | The rules of `refinement.questions: decide`, appended to the refiner's system prompt after `refiner.md` when the project sets it (#272); the skill does not get them |
 | `harness/workflows/feature/v5.yaml` | `feature@5` (R3) |
 | `skills/refine-ticket/SKILL.md` | The local skill, generated from the shared part of `refiner.md` plus the interactive steps (`make skill`). A test fails when it is out of date |
 | `internal/dispatch/refine.go`, `approve.go` | The refine run and `/ai approve` |
