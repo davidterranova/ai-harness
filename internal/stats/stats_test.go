@@ -320,7 +320,84 @@ func TestCollectReturnsReadFailures(t *testing.T) {
 	}
 }
 
-// TestCollectKeepsTheRunsOfADeletedTicket: a ticket that is gone keeps the runs of the period.
+// lineReads records the pull requests whose line comments are listed.
+type lineReads struct {
+	*forge.Memory
+	read []int64
+}
+
+func (l *lineReads) ListLineComments(ctx context.Context, n int64) ([]forge.LineComment, error) {
+	l.read = append(l.read, n)
+	return l.Memory.ListLineComments(ctx, n)
+}
+
+// TestCollectListsTheLineCommentsOfOpenPullRequestsOnly: the search for the runs of the period lists
+// the line comments of the open pull requests, never those of a merged one (NFR-1); a run in a merged
+// pull request's line thread still counts through its ticket's whole-life read, when the ticket had
+// another run in the period.
+func TestCollectListsTheLineCommentsOfOpenPullRequestsOnly(t *testing.T) {
+	ctx := context.Background()
+	now := time.Now().UTC()
+	since := now.Add(-time.Hour)
+	mem := forge.NewMemory(workflow.ExclusiveScopes)
+	mem.ThreadReplies = true
+	lineRun := func(ticket int64, head, id string, merged bool) int64 {
+		pr, err := mem.CreatePullRequest(ctx, forge.PullRequest{Title: "x", Head: head, Base: "main"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		thread := mem.AddLineComment(pr.Number, forge.LineComment{Author: "dev", Body: "/ai ask why?", Path: "a.go", Line: 3})
+		r := rec(id, ticket, now, 1)
+		r.Agent = "assistant"
+		if _, err := mem.ReplyInThread(ctx, pr.Number, thread.ID, report(r)); err != nil {
+			t.Fatal(err)
+		}
+		if merged {
+			for i := range mem.Pulls {
+				if mem.Pulls[i].Number == pr.Number {
+					mem.Pulls[i].Open, mem.Pulls[i].Merged = false, true
+				}
+			}
+		}
+		return pr.Number
+	}
+	// #4 has a run in its comments and one in a line thread of its merged pull request.
+	mem.AddIssue(4, true)
+	mem.AddComment(4, "ai-bot", report(rec("r4", 4, now, 1)))
+	merged4 := lineRun(4, "ai/4-x", "r4-line", true)
+	// #5's only run is in a line thread of its merged pull request: it is not found.
+	mem.AddIssue(5, true)
+	merged5 := lineRun(5, "ai/5-x", "r5-line", true)
+	// #6's only run is in a line thread of its open pull request.
+	mem.AddIssue(6, true)
+	open6 := lineRun(6, "ai/6-x", "r6-line", false)
+
+	src := &lineReads{Memory: mem}
+	l, err := readLinks(ctx, src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := recentItems(ctx, src, since, l); err != nil {
+		t.Fatal(err)
+	}
+	if len(src.read) != 1 || src.read[0] != open6 {
+		t.Errorf("recentItems listed the line comments of %v, want #%d only (not merged #%d, #%d)", src.read, open6, merged4, merged5)
+	}
+
+	tickets, err := Collect(ctx, &lineReads{Memory: mem}, "ai-bot", budgets{}, since, discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[int64]int{}
+	for _, tk := range tickets {
+		got[tk.Number] = len(tk.Runs)
+	}
+	if want := map[int64]int{4: 2, 6: 1}; len(got) != len(want) || got[4] != want[4] || got[6] != want[6] {
+		t.Errorf("runs by ticket %v, want %v", got, want)
+	}
+}
+
+// TestCollectKeepsTheRunsOfADeletedTicket:a ticket that is gone keeps the runs of the period.
 func TestCollectKeepsTheRunsOfADeletedTicket(t *testing.T) {
 	ctx := context.Background()
 	mem := forge.NewMemory(workflow.ExclusiveScopes)

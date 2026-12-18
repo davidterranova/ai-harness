@@ -22,6 +22,8 @@ jobs:
       GITEA_URL: ${{ github.server_url }}
       GITEA_REPO: ${{ github.repository }}
       GITEA_TOKEN: ${{ secrets.AI_BOT_TOKEN }}
+      # A --budget counts only when an allowed user gave it, as in the budget check (FR-22, FR-26).
+      HARNESS_ALLOWED_USERS: ${{ vars.HARNESS_ALLOWED_USERS }}
     steps:
       - name: Post the digest
         run: harness digest
