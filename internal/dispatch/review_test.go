@@ -212,19 +212,19 @@ func TestReviewOfAHumansPullRequestRequestsChanges(t *testing.T) {
 func TestReviewRoundsAreCapped(t *testing.T) {
 	ctx := context.Background()
 	var replies []agent.Result
-	for i := 0; i < MaxReviewRounds; i++ {
+	for i := 0; i < DefaultReviewRounds; i++ {
 		replies = append(replies, agent.Result{Text: "COMMIT: x (#4)\n\nx"}, agent.Result{Text: "Still wrong.\nVERDICT: changes"})
 	}
 	runner := &scriptRunner{replies: replies}
 	mem, svc, _ := reviewSetup(t, runner)
-	for i := 0; i < 2*MaxReviewRounds; i++ {
+	for i := 0; i < 2*DefaultReviewRounds; i++ {
 		if ran, err := svc.RunState(ctx, 4); err != nil || !ran {
 			t.Fatalf("run %d: %t %v", i, ran, err)
 		}
 	}
 	is, _ := mem.GetIssue(ctx, 4)
 	if status(mem, 4) != "status/in-review" || !is.HasLabel("ai/needs-input") {
-		t.Fatalf("after %d rounds: labels %v", MaxReviewRounds, is.Labels)
+		t.Fatalf("after %d rounds: labels %v", DefaultReviewRounds, is.Labels)
 	}
 	if c := lastReport(mem, 4); !strings.Contains(c, "review round 3 of 3") || !strings.Contains(c, "/ai fix") {
 		t.Fatalf("cap message = %q", c)

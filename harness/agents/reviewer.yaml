@@ -2,7 +2,8 @@
 # the change and may build and test it; the engine runs the project checks first and gives it the
 # results. The engine posts its verdict as a pull request review
 # (never an approval: a human approves and merges, D6). "changes" sends the ticket back to the
-# implementer, at most dispatch.MaxReviewRounds times.
+# implementer, at most the review round cap times: limits.review_rounds in the repository's
+# project.yaml, else dispatch.DefaultReviewRounds.
 name: reviewer
 description: Reviews the implementer's pull request; the engine posts the review
 prompt: prompts/reviewer.md
