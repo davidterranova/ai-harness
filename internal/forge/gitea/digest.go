@@ -2,6 +2,7 @@ package gitea
 
 import (
 	"context"
+	"fmt"
 	"net/url"
 	"time"
 
@@ -19,7 +20,11 @@ func (c *Client) CommentsSince(ctx context.Context, since time.Time) ([]forge.Co
 	}
 	out := make([]forge.Comment, 0, len(raw))
 	for _, cm := range raw {
-		out = append(out, forge.Comment{ID: cm.ID, Author: cm.User.Login, Body: cm.Body})
+		number, err := cm.number()
+		if err != nil {
+			return nil, fmt.Errorf("comments since %s: %w", since.UTC().Format(time.RFC3339), err)
+		}
+		out = append(out, cm.toDomain(number))
 	}
 	return out, nil
 }

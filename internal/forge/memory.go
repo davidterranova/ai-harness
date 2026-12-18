@@ -68,6 +68,9 @@ type Memory struct {
 	// commented holds when each comment was last written, by issue number and comment index. A
 	// comment a test appended to Comments directly has no time, and CommentsSince never returns it.
 	commented map[int64][]time.Time
+	// created holds when each comment was created, in UTC, the same way; a comment a test appended
+	// directly has a zero creation time.
+	created map[int64][]time.Time
 }
 
 // now is a strictly increasing clock, so events made one after the other in a test are ordered.
@@ -98,6 +101,7 @@ func NewMemory(exclusive []string) *Memory {
 		Lines:   map[int64][]LineComment{},
 		Commits: map[string][]string{}, holds: map[string]map[string]int{},
 		blockers: map[int64][]int64{}, parents: map[int64]int64{}, commented: map[int64][]time.Time{},
+		created: map[int64][]time.Time{},
 	}
 }
 
@@ -713,10 +717,27 @@ func (m *Memory) DeleteLineComment(_ context.Context, id int64) error {
 func (m *Memory) Comment(_ context.Context, number int64, body string) (Comment, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	return m.addComment(number, m.Bot, body), nil
+}
+
+// addComment appends a comment and records that it was created and written now. The caller holds
+// m.mu.
+func (m *Memory) addComment(number int64, author, body string) Comment {
 	m.Comments[number] = append(m.Comments[number], body)
-	m.Authors[number] = append(m.Authors[number], m.Bot)
-	m.touchComment(number, len(m.Comments[number])-1)
-	return Comment{ID: number*1000 + int64(len(m.Comments[number])), Author: m.Bot, Body: body}, nil
+	m.Authors[number] = append(m.Authors[number], author)
+	i := len(m.Comments[number]) - 1
+	m.touchComment(number, i)
+	stamp(m.created, number, i, m.commented[number][i].UTC())
+	return m.comment(number, i)
+}
+
+// comment returns the comment at an index of an issue's comments. The caller holds m.mu.
+func (m *Memory) comment(number int64, index int) Comment {
+	c := Comment{ID: number*1000 + int64(index) + 1, Author: m.Authors[number][index], Body: m.Comments[number][index], Number: number}
+	if index < len(m.created[number]) {
+		c.CreatedAt = m.created[number][index]
+	}
+	return c
 }
 
 // commentRef finds a comment by the id ListComments gives it.
@@ -756,20 +777,32 @@ func (m *Memory) DeleteComment(_ context.Context, id int64) error {
 func (m *Memory) AddComment(number int64, author, body string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.Comments[number] = append(m.Comments[number], body)
-	m.Authors[number] = append(m.Authors[number], author)
-	m.touchComment(number, len(m.Comments[number])-1)
+	m.addComment(number, author, body)
+}
+
+// SetCreated sets when the comment at an index of an issue's comments was created, as for a comment
+// made before the test started; when it was last written stays as it was.
+func (m *Memory) SetCreated(number int64, index int, at time.Time) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	stamp(m.created, number, index, at.UTC())
 }
 
 // touchComment records that a comment was written now. Comment times use the real clock, like a
 // platform's, so CommentsSince answers for times a caller takes from time.Now. The caller holds m.mu.
 func (m *Memory) touchComment(number int64, index int) {
-	times := m.commented[number]
-	for len(times) <= index {
-		times = append(times, time.Time{})
+	stamp(m.commented, number, index, time.Now())
+}
+
+// stamp sets the time of the comment at an index of an issue's comments, filling the times of
+// earlier comments without one with zeros.
+func stamp(times map[int64][]time.Time, number int64, index int, at time.Time) {
+	ts := times[number]
+	for len(ts) <= index {
+		ts = append(ts, time.Time{})
 	}
-	times[index] = time.Now()
-	m.commented[number] = times
+	ts[index] = at
+	times[number] = ts
 }
 
 // CommentsSince returns the comments of every issue written or edited at or after since, by issue
@@ -784,11 +817,11 @@ func (m *Memory) CommentsSince(_ context.Context, since time.Time) ([]Comment, e
 	sort.Slice(numbers, func(i, j int) bool { return numbers[i] < numbers[j] })
 	var out []Comment
 	for _, n := range numbers {
-		for i, body := range m.Comments[n] {
+		for i := range m.Comments[n] {
 			if i >= len(m.commented[n]) || m.commented[n][i].IsZero() || m.commented[n][i].Before(since) || m.Authors[n][i] == "" {
 				continue
 			}
-			out = append(out, Comment{ID: n*1000 + int64(i) + 1, Author: m.Authors[n][i], Body: body})
+			out = append(out, m.comment(n, i))
 		}
 	}
 	return out, nil
@@ -801,11 +834,11 @@ func (m *Memory) ListComments(_ context.Context, number int64) ([]Comment, error
 		return nil, fmt.Errorf("issue %d: %w", number, ErrNotFound)
 	}
 	out := make([]Comment, 0, len(m.Comments[number]))
-	for i, body := range m.Comments[number] {
+	for i := range m.Comments[number] {
 		if m.Authors[number][i] == "" { // deleted
 			continue
 		}
-		out = append(out, Comment{ID: number*1000 + int64(i) + 1, Author: m.Authors[number][i], Body: body})
+		out = append(out, m.comment(number, i))
 	}
 	return out, nil
 }

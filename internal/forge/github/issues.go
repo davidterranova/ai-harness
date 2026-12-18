@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
+	"strings"
 	"time"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
@@ -234,10 +236,25 @@ type apiComment struct {
 	ID   int64   `json:"id"`
 	Body string  `json:"body"`
 	User apiUser `json:"user"`
+	// IssueURL is the API link of the issue the comment is on, a pull request's too.
+	IssueURL  string    `json:"issue_url"`
+	CreatedAt time.Time `json:"created_at"`
 }
 
-func (cm apiComment) toDomain() forge.Comment {
-	return forge.Comment{ID: cm.ID, Author: cm.User.Login, Body: cm.Body}
+// toDomain converts a comment on the issue or pull request number.
+func (cm apiComment) toDomain(number int64) forge.Comment {
+	return forge.Comment{ID: cm.ID, Author: cm.User.Login, Body: cm.Body, Number: number, CreatedAt: cm.CreatedAt.UTC()}
+}
+
+// number reads the number of the issue or pull request a comment is on from its issue link, for the
+// repository-wide list whose items do not come under an issue.
+func (cm apiComment) number() (int64, error) {
+	if i := strings.LastIndex(cm.IssueURL, "/"); i >= 0 {
+		if n, err := strconv.ParseInt(cm.IssueURL[i+1:], 10, 64); err == nil {
+			return n, nil
+		}
+	}
+	return 0, fmt.Errorf("comment %d: no issue number in %q", cm.ID, cm.IssueURL)
 }
 
 func (c *Client) Comment(ctx context.Context, number int64, body string) (forge.Comment, error) {
@@ -245,7 +262,7 @@ func (c *Client) Comment(ctx context.Context, number int64, body string) (forge.
 	if err := c.do(ctx, http.MethodPost, c.repoPath("/issues/%d/comments", number), map[string]string{"body": body}, &cm); err != nil {
 		return forge.Comment{}, err
 	}
-	return cm.toDomain(), nil
+	return cm.toDomain(number), nil
 }
 
 func (c *Client) EditComment(ctx context.Context, id int64, body string) error {
@@ -263,7 +280,7 @@ func (c *Client) ListComments(ctx context.Context, number int64) ([]forge.Commen
 	}
 	out := make([]forge.Comment, 0, len(raw))
 	for _, cm := range raw {
-		out = append(out, cm.toDomain())
+		out = append(out, cm.toDomain(number))
 	}
 	return out, nil
 }
@@ -278,7 +295,11 @@ func (c *Client) CommentsSince(ctx context.Context, since time.Time) ([]forge.Co
 	}
 	out := make([]forge.Comment, 0, len(raw))
 	for _, cm := range raw {
-		out = append(out, cm.toDomain())
+		number, err := cm.number()
+		if err != nil {
+			return nil, fmt.Errorf("comments since %s: %w", since.UTC().Format(time.RFC3339), err)
+		}
+		out = append(out, cm.toDomain(number))
 	}
 	return out, nil
 }

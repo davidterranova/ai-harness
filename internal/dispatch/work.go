@@ -15,6 +15,7 @@ import (
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/gitops"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/nextactions"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/project"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/usage"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
 )
 
@@ -228,6 +229,12 @@ func (s *Service) RunState(ctx context.Context, number int64) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	var spent float64
+	if budget > 0 {
+		if spent, err = s.ticketSpend(ctx, number, comments); err != nil {
+			return false, fmt.Errorf("spend of #%d: %w", number, err)
+		}
+	}
 	claim, won, err := s.claimRun(ctx, number, a, entry, round)
 	if err != nil || !won {
 		return false, err
@@ -239,13 +246,11 @@ func (s *Service) RunState(ctx context.Context, number int64) (bool, error) {
 		body := fmt.Sprintf("⏱️ **The job ran out of time**: the `%s` agent did not start (job timeout %s). Comment `/ai retry` to start it.", a.Name, s.JobTimeout)
 		return true, s.finishRun(ctx, number, claim.ID, body+"\n\n"+runTag(a.Name, entry, round))
 	}
-	if budget > 0 {
-		if spent := spentOn(comments, s.Bot); spent >= budget {
-			s.setAgentLabel(ctx, number, labelFailed)
-			body := fmt.Sprintf("💸 **Ticket budget reached**: agents have spent about $%.2f on this ticket, and its budget is $%.2f, so the `%s` agent did not start.\n\n%s",
-				spent, budget, a.Name, s.howToGoOn(spent, budget))
-			return true, s.finishRun(ctx, number, claim.ID, body+"\n\n"+runTag(a.Name, entry, round))
-		}
+	if budget > 0 && spent >= budget {
+		s.setAgentLabel(ctx, number, labelFailed)
+		body := fmt.Sprintf("💸 **Ticket budget reached**: agents have spent about $%.2f on this ticket and its pull requests, and its budget is $%.2f, so the `%s` agent did not start.\n\n%s",
+			spent, budget, a.Name, s.howToGoOn(spent, budget))
+		return true, s.finishRun(ctx, number, claim.ID, body+"\n\n"+runTag(a.Name, entry, round))
 	}
 	s.setAgentLabel(ctx, number, labelWorking)
 	r := &stateRun{s: s, is: is, w: w, state: state, agent: a, claim: claim, tag: runTag(a.Name, entry, round), comments: comments, answer: answer}
@@ -263,7 +268,7 @@ func (s *Service) RunState(ctx context.Context, number int64) (bool, error) {
 				next = "`ai/paused` was added by hand, and the harness removes it. Comment `/ai retry` to run the agent again."
 			}
 			body := fmt.Sprintf("⏹️ The `%s` agent was stopped (`ai/paused`): its work was discarded and nothing was pushed or posted. %s\n\n%s",
-				a.Name, next, footer(a, r.spent, s.RunURL))
+				a.Name, next, r.closing(usage.OK))
 			return true, s.finishRun(ctx, number, claim.ID, body+"\n\n"+r.tag)
 		}
 		var jd *jobDeadlineError
@@ -274,7 +279,7 @@ func (s *Service) RunState(ctx context.Context, number int64) (bool, error) {
 			if ci := r.ciStopped(); ci != "" {
 				body += "\n\n" + ci
 			}
-			body += "\n\n" + footer(a, r.spent, s.RunURL)
+			body += "\n\n" + r.closing(usage.Failed)
 			return true, s.finishRun(ctx, number, claim.ID, body+"\n\n"+r.tag)
 		}
 		s.Log.Error("state run failed", "issue", number, "agent", a.Name, "error", err)
@@ -287,7 +292,7 @@ func (s *Service) RunState(ctx context.Context, number int64) (bool, error) {
 			next += "\n\n" + ci
 		}
 		body := fmt.Sprintf("**ai-harness**: the `%s` agent stopped: %s\n\n%s\n\n%s",
-			a.Name, oneLine(err.Error()), next, footer(a, r.spent, s.RunURL))
+			a.Name, oneLine(err.Error()), next, r.closing(usage.Failed))
 		return true, s.finishRun(ctx, number, claim.ID, body+"\n\n"+r.tag)
 	}
 	return true, nil
@@ -524,24 +529,6 @@ func mergeTask(base string, m gitops.MergeResult) string {
 	return ""
 }
 
-// costInFooter reads the estimated cost in a run footer (see footer).
-var costInFooter = regexp.MustCompile(`· ~\$(\d+(?:\.\d+)?)(?: · v\S+)? · \[run\]`)
-
-// spentOn adds up the costs the bot's run footers report on a ticket, failed runs included.
-func spentOn(comments []forge.Comment, bot string) float64 {
-	var total float64
-	for _, c := range comments {
-		if c.Author != bot {
-			continue
-		}
-		for _, m := range costInFooter.FindAllStringSubmatch(c.Body, -1) {
-			v, _ := strconv.ParseFloat(m[1], 64)
-			total += v
-		}
-	}
-	return total
-}
-
 // ticketBudget is the budget of a ticket: the newest one a person set on it with `--budget`, else
 // the repository's per-ticket budget, else the harness default; 0 means no limit.
 func (s *Service) ticketBudget(ctx context.Context, ticket int64, comments []forge.Comment) (float64, error) {
@@ -550,6 +537,12 @@ func (s *Service) ticketBudget(ctx context.Context, ticket int64, comments []for
 		return usd, err
 	}
 	return s.baseBudget(), nil
+}
+
+// TicketBudget is the budget of a ticket whose comments are given, as the budget check resolves it
+// (0 means no limit): `harness stats` and the digest report spend against it.
+func (s *Service) TicketBudget(ctx context.Context, ticket int64, comments []forge.Comment) (float64, error) {
+	return s.ticketBudget(ctx, ticket, comments)
 }
 
 // raisedBudget returns the newest budget recorded on the ticket that a person asked for, 0 if none.
@@ -680,11 +673,19 @@ func (r *stateRun) add(res agent.Result) {
 	r.spent.CostUSD += res.CostUSD
 	r.spent.InputTokens += res.InputTokens
 	r.spent.OutputTokens += res.OutputTokens
+	r.spent.CacheReadTokens += res.CacheReadTokens
+	r.spent.CacheWriteTokens += res.CacheWriteTokens
 	r.spent.Delegation = res.Delegation
 	for _, m := range res.Models {
 		if !slices.Contains(r.spent.Models, m) {
 			r.spent.Models = append(r.spent.Models, m)
 		}
+	}
+	for m, u := range res.ByModel {
+		if r.spent.ByModel == nil {
+			r.spent.ByModel = map[string]usage.Usage{}
+		}
+		r.spent.ByModel[m] = r.spent.ByModel[m].Add(u)
 	}
 }
 
@@ -721,7 +722,7 @@ func (r *stateRun) ask(ctx context.Context, q agentQuestion) error {
 		question += "\n\n**What the agent found:**\n\n" + clip(q.Context, questionContextLimit)
 	}
 	body := fmt.Sprintf("❓ **The `%s` agent needs an answer before it can continue.**\n\n%s\n\nReply in a comment; the agent resumes with your answer.\n\n%s%s\n\n%s\n%s",
-		r.agent.Name, question, ci, footer(r.agent, r.spent, s.RunURL), r.tag, questionMarker)
+		r.agent.Name, question, ci, r.closing(usage.OK), r.tag, questionMarker)
 	return s.finishRun(ctx, r.is.Number, r.claim.ID, body)
 }
 
@@ -774,7 +775,7 @@ func (r *stateRun) deliver(ctx context.Context, branch, base, report, fix, faile
 	if handoff != "" {
 		at := "the description of " + pr.URL
 		if !created { // the description is the first run's: the handoff goes in a comment
-			if _, err := s.T.Comment(ctx, pr.Number, handoff+"\n"+footer(r.agent, r.spent, s.RunURL)); err != nil {
+			if _, err := s.T.Comment(ctx, pr.Number, handoff+"\n"+r.closing(usage.OK)); err != nil {
 				return fmt.Errorf("hand the CI changes over on %s: %w", pr.URL, err)
 			}
 			at = "a comment on " + pr.URL
@@ -803,7 +804,7 @@ func (r *stateRun) deliver(ctx context.Context, branch, base, report, fix, faile
 	if next != nil {
 		fmt.Fprintf(&b, "\nThe ticket moves to **%s**.\n", next.Column)
 	}
-	fmt.Fprintf(&b, "\n%s\n\n%s", footer(r.agent, r.spent, s.RunURL), r.tag)
+	fmt.Fprintf(&b, "\n%s\n\n%s", r.closing(usage.OK), r.tag)
 	return s.finishRun(ctx, number, r.claim.ID, b.String())
 }
 

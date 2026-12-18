@@ -35,7 +35,7 @@ func TestFooterShowsTheEffort(t *testing.T) {
 			if info, ok := ParseRun(got); !ok || info.Agent != "architect" || info.CostUSD != 0.5 {
 				t.Errorf("ParseRun(%q) = %+v, %t", got, info, ok)
 			}
-			if spent := spentOn([]forge.Comment{{Author: "ai-bot", Body: got}}, "ai-bot"); spent != 0.5 {
+			if spent := botService().spentOn(1, []forge.Comment{{Author: "ai-bot", Body: got}}); spent != 0.5 {
 				t.Errorf("spentOn = %v, want 0.5", spent)
 			}
 		})
@@ -72,7 +72,7 @@ func TestPlaceholderShowsModelAndEffort(t *testing.T) {
 			if _, ok := ParseRun(c); ok {
 				t.Errorf("ParseRun reads the placeholder as a report:\n%s", c)
 			}
-			if spent := spentOn([]forge.Comment{{Author: "ai-bot", Body: c}}, "ai-bot"); spent != 0 {
+			if spent := botService().spentOn(5, []forge.Comment{{Author: "ai-bot", Body: c}}); spent != 0 {
 				t.Errorf("spentOn = %v, want 0", spent)
 			}
 			if !strings.Contains(footer(a, agent.Result{}, "u"), modelEffort(a)) {

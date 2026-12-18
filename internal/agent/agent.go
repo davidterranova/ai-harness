@@ -15,6 +15,8 @@ import (
 	"time"
 
 	"gopkg.in/yaml.v3"
+
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/usage"
 )
 
 // ErrUnknownAgent is returned when no definition exists for an agent name.
@@ -419,9 +421,15 @@ type Result struct {
 	InputTokens  int
 	OutputTokens int
 	IsError      bool
+	// CacheReadTokens and CacheWriteTokens are the input tokens read from and written to the prompt
+	// cache, of all models.
+	CacheReadTokens  int
+	CacheWriteTokens int
 	// Models are the model ids that did work in the run, the main agent's and its subagents', as the
 	// CLI reports them; empty when it reports none. CostUSD and the tokens cover all of them.
 	Models []string
+	// ByModel is the CLI's usage per model id, for the usage record; nil when it reports none.
+	ByModel map[string]usage.Usage
 	// Delegation is the plan the run had; the dispatcher sets it, for the footer.
 	Delegation Delegation
 
