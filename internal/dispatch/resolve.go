@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/gitops"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/nextactions"
@@ -466,6 +467,10 @@ func (rr *resolveRun) failRun(ctx context.Context, err error) error {
 		return rr.end(ctx, resolveFailed, fmt.Sprintf("⏱️ **The job ran out of time** (job timeout %s): the `%s` agent was stopped, its work was discarded, and nothing was pushed. `%s` is as it was. Post `/ai resolve-conflicts` again.", s.JobTimeout, r.agent.Name, head))
 	case errors.Is(err, gitops.ErrPushRefused) || workflowsDenied(err):
 		return rr.refused(ctx, err)
+	case agent.CannotStart(err):
+		s.Log.Error("resolve-conflicts failed: the agent cannot start", "issue", r.is.Number, "agent", r.agent.Name, "error", err)
+		return rr.end(ctx, resolveFailed, fmt.Sprintf("❌ **`/ai resolve-conflicts` failed:** %s\n\nNothing was pushed: `%s` is as it was. You can merge `%s` into `%s` by hand.\n\n%s\n\n[Run log](%s).",
+			oneLine(err.Error()), head, base, head, cannotStartAdvice(err, "post `/ai resolve-conflicts` again"), s.RunURL))
 	}
 	return rr.end(ctx, resolveFailed, fmt.Sprintf("❌ **`/ai resolve-conflicts` failed:** %s\n\nNothing was pushed: `%s` is as it was. Post `/ai resolve-conflicts <guidance>` again, with what the agent should do differently after the command, or merge `%s` into `%s` by hand. [Run log](%s).",
 		err.Error(), head, base, head, s.RunURL))

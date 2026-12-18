@@ -292,8 +292,8 @@ func (s *Service) askLine(ctx context.Context, number int64, cmd Command, pr for
 			keep = labelFailed
 		}
 		s.setAgentLabel(ctx, number, keep)
-		body := fmt.Sprintf("**ai-harness**: the `%s` agent could not answer: %s\n\n[Run log](%s). Post the command again to retry.\n\n%s",
-			a.Name, oneLine(runErr.Error()), s.RunURL, s.closing(s.askUsage(ctx, is, pr, claim.ID, claim.thread), a, res, usage.Failed))
+		body := fmt.Sprintf("**ai-harness**: the `%s` agent could not answer: %s\n\n%s\n\n%s",
+			a.Name, oneLine(runErr.Error()), askRetryLine(runErr, s.RunURL), s.closing(s.askUsage(ctx, is, pr, claim.ID, claim.thread), a, res, usage.Failed))
 		return s.finishLine(ctx, number, claim, cmd, body)
 	}
 	s.setAgentLabel(ctx, number, keep)
