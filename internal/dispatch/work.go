@@ -210,7 +210,11 @@ func (s *Service) RunState(ctx context.Context, number int64) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	if o, ok := pendingOverride(is.Body, comments, s.Bot, a.Name); ok {
+	o, ok, err := s.pendingOverride(ctx, is, comments, a.Name)
+	if err != nil {
+		return false, err
+	}
+	if ok {
 		a = o.apply(a)
 		s.Log.Info("model and effort set by a command", "issue", number, "agent", a.Name, "model", a.Model, "effort", a.Effort)
 	}

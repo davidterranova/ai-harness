@@ -543,13 +543,29 @@ func TestAGrantRecordInAnAgentsReportIsIgnored(t *testing.T) {
 	}
 }
 
-// FR-15, NFR-3, EC-13, AC-27: the same command processed again records one grant and acts once.
+// FR-15, NFR-3, EC-13, AC-27: the same command processed again records one grant and acts once, also
+// when the implementer the grant started is working by the time the reply is posted.
 func TestTheSameGrantProcessedAgain(t *testing.T) {
-	for name, stop := range map[string]stopped{"fix parts": stoppedWithFixParts, "no fix parts": stoppedWithoutFixParts} {
-		t.Run(name, func(t *testing.T) {
+	tests := []struct {
+		name    string
+		stop    stopped
+		working bool // the ticket has ai/working when the command is processed again
+	}{
+		{"fix parts", stoppedWithFixParts, false},
+		{"no fix parts", stoppedWithoutFixParts, false},
+		{"fix parts, an agent working", stoppedWithFixParts, true},
+		{"no fix parts, the implementer working", stoppedWithoutFixParts, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
 			ctx := context.Background()
-			mem, svc, _, _ := stop(t)
+			mem, svc, _, _ := tt.stop(t)
 			command(t, mem, svc, "/ai retry --rounds 2")
+			if tt.working {
+				if err := mem.AddIssueLabels(ctx, 5, []string{labelWorking}); err != nil {
+					t.Fatal(err)
+				}
+			}
 			statusAfter, partsAfter, comments := status(mem, 5), partTitles(t, mem), len(mem.Comments[5])
 			if n, err := svc.HandleIssue(ctx, 5); err != nil || n != 0 {
 				t.Fatalf("handled again: %d, %v", n, err)
@@ -577,7 +593,36 @@ func TestTheSameGrantProcessedAgain(t *testing.T) {
 			if len(mem.Comments[5]) != comments+1 {
 				t.Errorf("comments %d, want %d (the reply only)", len(mem.Comments[5]), comments+1)
 			}
+			if c := lastComment(mem, 5); !strings.Contains(c, "granted") || strings.Contains(c, "nothing was done") {
+				t.Errorf("the reply to the command processed again:\n%s", c)
+			}
 		})
+	}
+}
+
+// NFR-3: a job that recorded the grant and stopped, then the pull request closed: the next job cannot
+// act on the grant, so it withdraws the record before it replies that none was granted.
+func TestARecordedGrantThatCannotActIsWithdrawn(t *testing.T) {
+	ctx := context.Background()
+	mem, svc, _, pr := stoppedWithoutFixParts(t)
+	mem.AddComment(5, "dev", "/ai retry --rounds 2")
+	comments, _ := mem.ListComments(ctx, 5)
+	cmd := comments[len(comments)-1].ID
+	mem.AddComment(5, mem.Bot, reviewCountBody(5, reviewEvent{Kind: reviewEventGrant, Author: "dev", Rounds: 2, Cmd: cmd, On: 5}))
+	if err := mem.ClosePullRequest(ctx, pr.Number); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := svc.HandleIssue(ctx, 5); err != nil || n != 1 {
+		t.Fatalf("HandleIssue = %d, %v", n, err)
+	}
+	if c := lastComment(mem, 5); !strings.Contains(c, "no open pull request to fix") || !strings.Contains(c, "No review rounds were granted") {
+		t.Errorf("reply:\n%s", c)
+	}
+	if n := recordsOf(mem, reviewEventGrant); n != 0 {
+		t.Errorf("grant records %d, want the record withdrawn", n)
+	}
+	if st := countOf(t, svc, mem); !st.stopped() || st.Cap != 3 {
+		t.Errorf("the count after the withdrawn grant: %+v", st)
 	}
 }
 
@@ -668,6 +713,39 @@ func TestOfTwoGrantsAtOnceOneActs(t *testing.T) {
 				t.Errorf("the cap in force is %d, want the first grant's 2", st.Cap)
 			}
 		})
+	}
+}
+
+// rivalRound claims a person's fix round for the ticket's stay in review just after this job posts its
+// grant, as a concurrent `/ai fix` would.
+type rivalRound struct {
+	*forge.Memory
+	done bool
+}
+
+func (r *rivalRound) Comment(ctx context.Context, number int64, body string) (forge.Comment, error) {
+	c, err := r.Memory.Comment(ctx, number, body)
+	if err == nil && !r.done && strings.Contains(body, "event=grant") {
+		r.done = true
+		events, _ := r.LabelEvents(ctx, number)
+		r.AddComment(number, r.Bot, "claim\n\n"+fmt.Sprintf(fixRoundFmt, number, entryID(events, "status/in-review"), sourceComment, 1))
+	}
+	return c, err
+}
+
+// A grant that loses its fix round to another request leaves neither a grant nor its budget.
+func TestAGrantThatLosesItsFixRoundLeavesNoBudget(t *testing.T) {
+	mem, svc, _, _ := stoppedWithFixParts(t)
+	svc.T = &rivalRound{Memory: mem}
+	reply := command(t, mem, svc, "/ai retry --rounds 2 --budget 15")
+	if !strings.Contains(reply, "not stopped at the review round cap") {
+		t.Fatalf("reply:\n%s", reply)
+	}
+	if g, b := recordsOf(mem, reviewEventGrant), markersOn(mem, "ai-harness:budget"); g != 0 || b != 0 {
+		t.Errorf("grant records %d, budget records %d; want none", g, b)
+	}
+	if len(mustParts(t, mem)) != 0 {
+		t.Errorf("parts %q, want none", partTitles(t, mem))
 	}
 }
 

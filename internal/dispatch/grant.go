@@ -41,12 +41,6 @@ type grantPlan struct {
 // is the issue or pull request the command is on; is is the ticket.
 func (s *Service) grant(ctx context.Context, number int64, cmd Command, is forge.Issue, w workflow.Workflow, state workflow.State) error {
 	ticket := is.Number
-	switch {
-	case is.HasLabel(labelPaused):
-		return s.refuseGrant(ctx, number, ticket, cmd, "paused", fmt.Sprintf("Ticket #%d is paused: `/ai resume` it first. Nothing was done.", ticket))
-	case is.HasLabel(labelWorking):
-		return s.refuseGrant(ctx, number, ticket, cmd, "an agent is working", fmt.Sprintf("An agent is already working on ticket #%d, so nothing was done.", ticket))
-	}
 	comments, err := s.T.ListComments(ctx, ticket)
 	if err != nil {
 		return fmt.Errorf("list comments of #%d: %w", ticket, err)
@@ -54,7 +48,16 @@ func (s *Service) grant(ctx context.Context, number int64, cmd Command, is forge
 	if done, err := s.answered(ctx, number, ticket, comments, cmd.CommentID); err != nil || done {
 		return err
 	}
+	// A run of this command that recorded the grant goes on from it, whatever the ticket's labels:
+	// the implementer the grant started may be working by now (NFR-3).
 	grantID, recorded := grantRecordOf(comments, s.Bot, ticket, cmd.CommentID)
+	switch {
+	case recorded:
+	case is.HasLabel(labelPaused):
+		return s.refuseGrant(ctx, number, ticket, cmd, "paused", fmt.Sprintf("Ticket #%d is paused: `/ai resume` it first. Nothing was done.", ticket))
+	case is.HasLabel(labelWorking):
+		return s.refuseGrant(ctx, number, ticket, cmd, "an agent is working", fmt.Sprintf("An agent is already working on ticket #%d, so nothing was done.", ticket))
+	}
 	reviewer, err := s.reviewsIn(state)
 	if err != nil {
 		return err
@@ -84,6 +87,13 @@ func (s *Service) grant(ctx context.Context, number int64, cmd Command, is forge
 		return err
 	}
 	if why != "" {
+		if recorded {
+			// An earlier run recorded the grant but did not act on it: a grant nothing acts on must not
+			// count, so it goes before the reply says none was granted.
+			if err := s.T.DeleteComment(ctx, grantID); err != nil {
+				return fmt.Errorf("withdraw the grant of #%d: %w", ticket, err)
+			}
+		}
 		return s.refuseGrant(ctx, number, ticket, cmd, why, why+" No review rounds were granted.")
 	}
 	if !recorded {
@@ -321,9 +331,6 @@ func (s *Service) grantBudget(ctx context.Context, ticket int64, cmd Command) (i
 // retry` finishes the round (EC-16).
 func (s *Service) grantFixPart(ctx context.Context, number int64, cmd Command, is forge.Issue, w workflow.Workflow, state workflow.State, plan grantPlan, grantID int64) error {
 	ticket := is.Number
-	if _, err := s.grantBudget(ctx, ticket, cmd); err != nil {
-		return err
-	}
 	comments, err := s.T.ListComments(ctx, ticket)
 	if err != nil {
 		return fmt.Errorf("list comments of #%d: %w", ticket, err)
@@ -341,9 +348,13 @@ func (s *Service) grantFixPart(ctx context.Context, number int64, cmd Command, i
 			return s.lostToFixRound(ctx, number, ticket, cmd, grantID)
 		}
 	}
+	// Recorded once the round is this grant's, so a grant that lost to another round leaves no budget.
+	if _, err := s.grantBudget(ctx, ticket, cmd); err != nil {
+		return err
+	}
 	src := fixSourceOf(plan.review, plan.pr)
 	if plan.back.OnEnter != nil {
-		src.Override = partOverrideMarker(cmd, plan.back.OnEnter.Agent)
+		src.Override = partOverrideMarker(cmd, number, plan.back.OnEnter.Agent)
 	}
 	part, err := s.finishFixRound(ctx, is, w, state, plan.parent, plan.entry, src)
 	if err != nil {

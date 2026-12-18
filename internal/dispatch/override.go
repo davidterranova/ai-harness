@@ -47,6 +47,11 @@ var (
 	// partOverrideStart is where the engine's own markers start in a fix part's body: an override
 	// written after it is the engine's, not text quoted from a review.
 	partOverrideStart = "<!-- ai-harness:fix-part #"
+	// fixPartTag is the part's own marker, which names its parent and the parent's stay in review.
+	fixPartTag = regexp.MustCompile(`\A<!-- ai-harness:fix-part #(\d+) entry=(\d+) -->`)
+	// partOverrideTag is the override a grant of review rounds writes in a fix part's body: the
+	// command comment that asked for it, and the issue or pull request it is on (partOverride checks it).
+	partOverrideTag = regexp.MustCompile(`<!-- ai-harness:override agent=([a-z][a-z0-9-]*) cmd=(\d+) on=(\d+) model=(\S*) effort=(\S*) -->`)
 )
 
 // errRoundsRetryOnly declines `--rounds` on any command but `/ai retry`.
@@ -168,22 +173,19 @@ func parseBudget(v string) (float64, error) {
 	return usd, nil
 }
 
-// pendingOverride returns the override recorded for the next run of an agent: the newest one the
-// bot wrote on the ticket since the agent's last run. A run uses it up, failed or not. Before the
+// pendingOverride returns the override recorded for the next run of an agent on issue is: the newest
+// one the bot wrote on it since the agent's last run. A run uses it up, failed or not. Before the
 // agent's first run on the issue, a fix part's body also counts, as the oldest record: a grant of
 // review rounds puts its `--model` and `--effort` there (partOverride).
-func pendingOverride(body string, comments []forge.Comment, bot, agentName string) (Override, bool) {
+func (s *Service) pendingOverride(ctx context.Context, is forge.Issue, comments []forge.Comment, agentName string) (Override, bool, error) {
 	var since int64
-	if runs := runRecords(comments, bot, agentName, -1); len(runs) > 0 {
+	if runs := runRecords(comments, s.Bot, agentName, -1); len(runs) > 0 {
 		since = runs[len(runs)-1].comment.ID
 	}
 	var found Override
 	ok := false
-	if since == 0 {
-		found, ok = partOverride(body, agentName)
-	}
 	for _, c := range comments {
-		if c.Author != bot || c.ID <= since {
+		if c.Author != s.Bot || c.ID <= since {
 			continue
 		}
 		for _, m := range overrideMarker.FindAllStringSubmatch(c.Body, -1) {
@@ -192,34 +194,67 @@ func pendingOverride(body string, comments []forge.Comment, bot, agentName strin
 			}
 		}
 	}
-	return found, ok
+	if ok || since != 0 {
+		return found, ok, nil
+	}
+	return s.partOverride(ctx, is, agentName)
 }
 
-// partOverride reads the override the engine wrote in a fix part's body for an agent: only after the
-// part's own marker, which follows every text the body quotes from a review, so a review cannot set it.
-func partOverride(body, agentName string) (Override, bool) {
-	i := strings.LastIndex(body, partOverrideStart)
+// partOverride reads the override the engine wrote in a fix part's body for an agent. Anyone who can
+// write an issue body can write the marker, so it counts only when all of these hold (NFR-2):
+//   - it follows the part's own marker, which follows every text the body quotes from a review;
+//   - the issue is the fix part that marker names: the parent's part for that stay in review;
+//   - the command it names is `/ai retry --rounds` with the same model and effort, by a person who may
+//     command agents (askedFor).
+func (s *Service) partOverride(ctx context.Context, is forge.Issue, agentName string) (Override, bool, error) {
+	i := strings.LastIndex(is.Body, partOverrideStart)
 	if i < 0 {
-		return Override{}, false
+		return Override{}, false, nil
 	}
-	var found Override
-	ok := false
-	for _, m := range overrideMarker.FindAllStringSubmatch(body[i:], -1) {
-		if m[1] == agentName {
-			found, ok = Override{Model: m[3], Effort: m[4]}, true
+	tail := is.Body[i:]
+	part := fixPartTag.FindStringSubmatch(tail)
+	var m []string
+	for _, x := range partOverrideTag.FindAllStringSubmatch(tail, -1) {
+		if x[1] == agentName {
+			m = x
 		}
 	}
-	return found, ok
+	if part == nil || m == nil {
+		return Override{}, false, nil
+	}
+	parent, _ := strconv.ParseInt(part[1], 10, 64)
+	entry, _ := strconv.ParseInt(part[2], 10, 64)
+	cmd, _ := strconv.ParseInt(m[2], 10, 64)
+	on, _ := strconv.ParseInt(m[3], 10, 64)
+	o := Override{Model: m[4], Effort: m[5]}
+	found, ok, err := s.findFixPart(ctx, parent, entry)
+	if err != nil && !errors.Is(err, forge.ErrNotFound) {
+		return Override{}, false, fmt.Errorf("the fix part of #%d: %w", parent, err)
+	}
+	trusted := ok && found.Number == is.Number
+	if trusted {
+		// on is the parent or its pull request, never the part, so askedFor reads its comments.
+		if trusted, err = s.askedFor(ctx, is.Number, nil, on, cmd, func(verb string, a Override) bool {
+			return verb == "retry" && a.Rounds > 0 && a.Model == o.Model && a.Effort == o.Effort
+		}); err != nil {
+			return Override{}, false, err
+		}
+	}
+	if !trusted {
+		s.Log.Warn("ignoring a model and effort in an issue body that no grant asked for", "issue", is.Number, "agent", agentName, "command", cmd, "on", on)
+		return Override{}, false, nil
+	}
+	return o, true, nil
 }
 
 // partOverrideMarker is the override a fix part's body carries for the first run of its agent, ""
-// when the command gave no `--model` or `--effort`.
-func partOverrideMarker(cmd Command, agentName string) string {
+// when the command gave no `--model` or `--effort`. on is the issue or pull request the command is on.
+func partOverrideMarker(cmd Command, on int64, agentName string) string {
 	o := cmd.Override
 	if !o.forRun() {
 		return ""
 	}
-	return fmt.Sprintf("<!-- ai-harness:override agent=%s cmd=%d model=%s effort=%s -->", agentName, cmd.CommentID, o.Model, o.Effort)
+	return fmt.Sprintf("<!-- ai-harness:override agent=%s cmd=%d on=%d model=%s effort=%s -->", agentName, cmd.CommentID, on, o.Model, o.Effort)
 }
 
 // announceOverride records a command's override on the ticket for the next run of an agent, before
