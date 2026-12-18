@@ -413,6 +413,16 @@ func (s *Service) openHumanFix(ctx context.Context, is forge.Issue, w workflow.W
 	return forge.Issue{}, fixSource{}, true, s.failFixRound(ctx, is.Number, err)
 }
 
+// recordHumanRestart records that a person's request opened a fix round, which starts the review count
+// again. The AI review's own fix round records nothing. Callers still post their reply to the person
+// when it fails, and return its error after, so the job log shows it.
+func (s *Service) recordHumanRestart(ctx context.Context, ticket int64, src fixSource) error {
+	if !src.human() {
+		return nil
+	}
+	return s.recordReviewEvent(ctx, ticket, reviewEvent{Kind: reviewEventRestart, Author: src.Author, Source: src.Kind, ID: src.ID})
+}
+
 // failFixRound tells the ticket that a fix round stopped: a comment, and ai/failed (NFR-4). Comment
 // `/ai retry` finishes the round without asking for anything again.
 func (s *Service) failFixRound(ctx context.Context, number int64, cause error) error {
@@ -500,7 +510,8 @@ func (s *Service) resumeFixRound(ctx context.Context, is forge.Issue, w workflow
 		body := fmt.Sprintf("**ai-harness**: the fix round stopped: %s\n\n[Run log](%s). Comment `/ai retry` to run it again.", oneLine(err.Error()), s.RunURL)
 		return true, true, s.finishRun(ctx, n, mine.ID, body)
 	}
-	return true, true, s.finishRun(ctx, n, mine.ID, "🔎 "+fixSummary(part, src, to))
+	restartErr := s.recordHumanRestart(ctx, n, src)
+	return true, true, errors.Join(restartErr, s.finishRun(ctx, n, mine.ID, "🔎 "+fixSummary(part, src, to)))
 }
 
 // resumeFixParts rebuilds the source of a stopped round from its review or its comment and runs the

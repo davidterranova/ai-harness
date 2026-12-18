@@ -40,7 +40,7 @@ If it needs a decision, it asks in a comment and the ticket gets `ai/needs-input
 When the implementer moves a ticket to **In Review**, the `reviewer` agent reviews the pull request (read-only: it reads, builds and tests the branch), and the engine posts its review on the pull request:
 
 - **No blocking issue:** a comment review. The ticket stays in review for you to approve and merge.
-- **Changes requested:** the ticket goes back to **In Progress**, and the implementer addresses the review on the same branch. After 3 rounds it stops and waits for you (`ai/needs-input`).
+- **Changes requested:** the ticket goes back to **In Progress**, and the implementer addresses the review on the same branch. Only a review that requests changes counts as a round, and an approval or a fix round you open starts the count again. Round 3 posts its review and stops for you (`ai/needs-input`); see [The review](docs/usage.md#the-review).
 
 You can send a ticket in review back yourself, with `/ai fix <what to change>` on the ticket or its pull request, or by submitting a review that requests changes. Merging the pull request moves the ticket to **Done**. The bot never approves or merges.
 
