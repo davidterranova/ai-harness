@@ -1,11 +1,10 @@
 package dispatch
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
-	"slices"
+	"strconv"
 	"strings"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
@@ -68,7 +67,11 @@ func (s *Service) grant(ctx context.Context, number int64, cmd Command, is forge
 	}
 	entry := entryID(events, state.Label)
 	if recorded {
-		if _, lost := grantBefore(comments, s.Bot, ticket, grantID); lost {
+		_, lost, err := s.grantLostTo(ctx, ticket, comments, grantID)
+		if err != nil {
+			return err
+		}
+		if lost {
 			// The record of a race this command lost, which an earlier run could not delete: it does
 			// not count (EC-14), so it goes, and the reply is the loser's.
 			if err := s.T.DeleteComment(ctx, grantID); err != nil {
@@ -276,8 +279,8 @@ func (s *Service) capReview(ctx context.Context, pr forge.PullRequest, ticket, e
 	return forge.Review{}, false, nil
 }
 
-// recordGrant writes the grant on the ticket, then reads the ticket again: when an older grant came
-// after the stop, this command lost a race to it, and withdraws its record (EC-14). A loser to a run
+// recordGrant writes the grant on the ticket, then reads the ticket again: when an older grant that
+// counts came after the stop, this command lost a race to it, and withdraws its record (EC-14). A loser to a run
 // of the same command says nothing; a loser to another command gets the reply of FR-9.
 func (s *Service) recordGrant(ctx context.Context, number, ticket int64, cmd Command) (int64, bool, error) {
 	e := reviewEvent{Kind: reviewEventGrant, Author: cmd.Author, Rounds: cmd.Override.Rounds, Cmd: cmd.CommentID, On: number}
@@ -289,8 +292,11 @@ func (s *Service) recordGrant(ctx context.Context, number, ticket int64, cmd Com
 	if err != nil {
 		return 0, false, fmt.Errorf("list comments of #%d: %w", ticket, err)
 	}
-	rival, ok := grantBefore(fresh, s.Bot, ticket, mine.ID)
-	if !ok {
+	rival, lost, err := s.grantLostTo(ctx, ticket, fresh, mine.ID)
+	if err != nil {
+		return 0, false, err
+	}
+	if !lost {
 		return mine.ID, true, nil
 	}
 	if err := s.T.DeleteComment(ctx, mine.ID); err != nil {
@@ -302,27 +308,15 @@ func (s *Service) recordGrant(ctx context.Context, number, ticket int64, cmd Com
 	return 0, false, s.refuseGrant(ctx, number, ticket, cmd, "another grant came first", notStoppedText(ticket))
 }
 
-// grantBefore returns the oldest grant record after the latest other record of the review count,
-// among the records older than comment mine.
-func grantBefore(comments []forge.Comment, bot string, ticket, mine int64) (reviewEvent, bool) {
-	sorted := slices.Clone(comments)
-	slices.SortFunc(sorted, func(a, b forge.Comment) int { return cmp.Compare(a.ID, b.ID) })
-	var rival reviewEvent
-	found := false
-	for _, c := range sorted {
-		if c.ID >= mine {
-			break
-		}
-		e, ok := reviewRecord(c, bot, ticket)
-		switch {
-		case !ok:
-		case e.Kind != reviewEventGrant:
-			found = false
-		case !found:
-			rival, found = e, true
-		}
+// grantLostTo returns the grant that the grant record mine lost a race to: the latest event that
+// counted before mine, when it is a grant. It decides by the rule of reviewCount, where a grant right
+// after a counted grant does not count, so a grant record the count ignores is no rival (FR-13).
+func (s *Service) grantLostTo(ctx context.Context, ticket int64, comments []forge.Comment, mine int64) (reviewEvent, bool, error) {
+	st, err := s.reviewCountBefore(ctx, ticket, comments, mine)
+	if err != nil {
+		return reviewEvent{}, false, err
 	}
-	return rival, found
+	return st.Last, st.Last.Kind == reviewEventGrant, nil
 }
 
 // withdrawGrant deletes a grant record when the command could not act on it (EC-17).
@@ -330,6 +324,38 @@ func (s *Service) withdrawGrant(ctx context.Context, ticket, id int64) {
 	if err := s.T.DeleteComment(ctx, id); err != nil {
 		s.Log.Warn("cannot withdraw the grant of a failed command", "issue", ticket, "comment", id, "error", err)
 	}
+}
+
+// withdrawNotesOf deletes the bot's notes of a command's flags on the ticket (`--budget`, `--model`,
+// `--effort`), whichever run of the command posted them, when the command could not act (EC-17).
+func (s *Service) withdrawNotesOf(ctx context.Context, ticket, cmd int64) {
+	comments, err := s.T.ListComments(ctx, ticket)
+	if err != nil {
+		s.Log.Warn("cannot withdraw the flags of a failed command", "issue", ticket, "command", cmd, "error", err)
+		return
+	}
+	id := strconv.FormatInt(cmd, 10)
+	for _, c := range comments {
+		if c.Author != s.Bot || !namesCommand(c.Body, id) {
+			continue
+		}
+		s.withdrawOverride(ctx, c.ID)
+	}
+}
+
+// namesCommand reports whether a comment holds an override or budget note of command id.
+func namesCommand(body, id string) bool {
+	for _, m := range overrideMarker.FindAllStringSubmatch(body, -1) {
+		if m[2] == id {
+			return true
+		}
+	}
+	for _, m := range budgetMarker.FindAllStringSubmatch(body, -1) {
+		if m[2] == id {
+			return true
+		}
+	}
+	return false
 }
 
 // grantBudget records the command's `--budget` on the ticket, alone in its comment (FR-16): the grant
@@ -392,12 +418,11 @@ func (s *Service) lostToFixRound(ctx context.Context, number, ticket int64, cmd 
 // posted at the cap (FR-12), with the command's flags for its next run (FR-16, FR-17). When the move
 // fails, the grant and the flags are withdrawn, and the reply says so (EC-17).
 func (s *Service) grantSendBack(ctx context.Context, number int64, cmd Command, ticket int64, plan grantPlan, grantID int64) error {
-	var announced int64
 	var err error
 	if plan.back.OnEnter != nil {
-		announced, err = s.announceOverride(ctx, ticket, cmd, plan.back.OnEnter.Agent)
+		_, err = s.announceOverride(ctx, ticket, cmd, plan.back.OnEnter.Agent)
 	} else {
-		announced, err = s.grantBudget(ctx, ticket, cmd)
+		_, err = s.grantBudget(ctx, ticket, cmd)
 	}
 	if err == nil {
 		if err = s.setStatus(ctx, ticket, plan.back.Label); err != nil {
@@ -405,7 +430,8 @@ func (s *Service) grantSendBack(ctx context.Context, number int64, cmd Command, 
 		}
 	}
 	if err != nil {
-		s.withdrawOverride(ctx, announced)
+		// Also the notes an earlier run of this command posted, which announceOverride did not post again.
+		s.withdrawNotesOf(ctx, ticket, cmd.CommentID)
 		s.withdrawGrant(ctx, ticket, grantID)
 		s.Log.Error("review rounds not granted: the command failed", "issue", ticket, "rounds", cmd.Override.Rounds, "author", cmd.Author, "error", err)
 		text := fmt.Sprintf("The command failed: %s. No review rounds were granted; post the command again.", oneLine(err.Error()))

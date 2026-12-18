@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"math"
 	"regexp"
 	"slices"
 	"strconv"
@@ -140,10 +141,19 @@ func (st reviewState) stopped() bool { return st.Last.Kind == reviewEventChanges
 // when the event before it is not a grant: two grants in a row are a race of two commands (the second
 // one withdraws itself).
 func (s *Service) reviewCount(ctx context.Context, ticket int64, comments []forge.Comment) (reviewState, error) {
+	return s.reviewCountBefore(ctx, ticket, comments, math.MaxInt64)
+}
+
+// reviewCountBefore is reviewCount over the records older than comment before, as the count stood
+// when that comment was posted. The commands that grants name are looked up among all the comments.
+func (s *Service) reviewCountBefore(ctx context.Context, ticket int64, comments []forge.Comment, before int64) (reviewState, error) {
 	sorted := slices.Clone(comments)
 	slices.SortFunc(sorted, func(a, b forge.Comment) int { return cmp.Compare(a.ID, b.ID) })
 	st := reviewState{Cap: s.reviewRounds()}
 	for _, c := range sorted {
+		if c.ID >= before {
+			break
+		}
 		e, ok := reviewRecord(c, s.Bot, ticket)
 		if !ok {
 			continue

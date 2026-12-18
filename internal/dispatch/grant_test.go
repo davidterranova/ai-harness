@@ -799,6 +799,52 @@ func TestOfTwoGrantsAtOnceOneActs(t *testing.T) {
 	}
 }
 
+// FR-13, NFR-1, EC-14: a grant record the count ignores, right after the stop, is no rival: a later
+// grant by an allowed person is recorded and acts.
+func TestAnIgnoredGrantIsNoRival(t *testing.T) {
+	tests := []struct {
+		name    string
+		stop    stopped
+		command string // the command the ignored record names, "" for none
+	}{
+		{"fix parts, names no command", stoppedWithFixParts, ""},
+		{"no fix parts, names no command", stoppedWithoutFixParts, ""},
+		{"fix parts, names a comment of the bot", stoppedWithFixParts, "/ai retry --rounds 2"},
+		{"no fix parts, names a comment of the bot", stoppedWithoutFixParts, "/ai retry --rounds 2"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := context.Background()
+			mem, svc, runner, _ := tt.stop(t)
+			named := int64(999999)
+			if tt.command != "" {
+				// The bot's comment: no person asked, and it is no pending command of its own.
+				mem.AddComment(5, mem.Bot, tt.command)
+				comments, _ := mem.ListComments(ctx, 5)
+				named = comments[len(comments)-1].ID
+			}
+			mem.AddComment(5, mem.Bot, reviewCountBody(5, reviewEvent{Kind: reviewEventGrant, Author: "dev", Rounds: 2, Cmd: named, On: 5}))
+			if st := countOf(t, svc, mem); !st.stopped() {
+				t.Fatalf("the ignored grant counted: %+v", st)
+			}
+
+			reply := command(t, mem, svc, "/ai retry --rounds 2")
+			if !strings.Contains(reply, "granted") || strings.Contains(reply, "not stopped at the review round cap") {
+				t.Fatalf("reply:\n%s", reply)
+			}
+			if recordsOf(mem, reviewEventGrant) != 2 || status(mem, 5) == "status/in-review" {
+				t.Errorf("grants %d, status %s", recordsOf(mem, reviewEventGrant), status(mem, 5))
+			}
+			if st := countOf(t, svc, mem); st.Last.Kind != reviewEventGrant || st.Last.Cmd == named || st.Cap != 2 {
+				t.Errorf("the count after the grant: %+v", st)
+			}
+			if len(runner.tasks) != 1 {
+				t.Errorf("the reviewer ran again: %d runs", len(runner.tasks))
+			}
+		})
+	}
+}
+
 // rivalRound claims a person's fix round for the ticket's stay in review just after this job posts its
 // grant, as a concurrent `/ai fix` would.
 type rivalRound struct {
@@ -929,6 +975,39 @@ func TestAGrantWhoseMoveFails(t *testing.T) {
 		if !strings.Contains(logs.String(), field) {
 			t.Errorf("log misses %s:\n%s", field, logs.String())
 		}
+	}
+}
+
+// EC-17, NFR-3: an earlier run of the command recorded the grant and its flags, then stopped; the move
+// of the next run fails: the earlier run's flags go with the grant.
+func TestAGrantWhoseMoveFailsOnARerun(t *testing.T) {
+	ctx := context.Background()
+	mem, svc, _, _ := stoppedWithoutFixParts(t)
+	args := "--rounds 2 --budget 20 --effort max"
+	mem.AddComment(5, "dev", "/ai retry "+args)
+	comments, _ := mem.ListComments(ctx, 5)
+	id := comments[len(comments)-1].ID
+	mem.AddComment(5, mem.Bot, reviewCountBody(5, reviewEvent{Kind: reviewEventGrant, Author: "dev", Rounds: 2, Cmd: id, On: 5}))
+	o, _, err := svc.parseOverride(args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.announceOverride(ctx, 5, Command{CommentID: id, Author: "dev", Verb: "retry", Args: args, Override: o}, "implementer"); err != nil {
+		t.Fatal(err)
+	}
+	if markersOn(mem, "ai-harness:budget") != 1 || markersOn(mem, "ai-harness:override") != 1 {
+		t.Fatalf("the earlier run's notes: %v", mem.Comments[5])
+	}
+
+	svc.T = &labelsFail{Memory: mem, label: "status/in-progress"}
+	if _, err := svc.HandleIssue(ctx, 5); err == nil {
+		t.Fatal("no error")
+	}
+	if reply := lastComment(mem, 5); !strings.Contains(reply, "No review rounds were granted") {
+		t.Errorf("reply:\n%s", reply)
+	}
+	if recordsOf(mem, reviewEventGrant) != 0 || markersOn(mem, "ai-harness:budget") != 0 || markersOn(mem, "ai-harness:override") != 0 {
+		t.Errorf("a record stayed: %v", mem.Comments[5])
 	}
 }
 
