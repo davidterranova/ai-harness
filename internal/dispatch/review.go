@@ -178,7 +178,10 @@ func (r *stateRun) review(ctx context.Context) error {
 	body := strings.TrimSpace(verdictLine.ReplaceAllString(res.Text, ""))
 	// One number feeds the heading, the review marker (the fix part's title) and the stop message, and
 	// the cap in force bounds them all (plan, Inc 4: after the cap the ticket waits for a human).
-	st := s.reviewCount(r.comments, number)
+	st, err := s.reviewCount(ctx, number, r.comments)
+	if err != nil {
+		return err
+	}
 	rounds, roundCap := st.Round(), st.Cap
 	s.Log.Info("review round", "issue", number, "agent", r.agent.Name, "round", rounds)
 
@@ -199,7 +202,9 @@ func (r *stateRun) review(ctx context.Context) error {
 	fix := fixable && verdict == "changes" && rounds < roundCap && (len(code) > 0 || len(about) == 0)
 	text := head + "\n\n" + body
 	var entry int64
-	if fix {
+	if verdict == "changes" {
+		// Every review that requests changes carries the marker, the one at the cap included: a grant of
+		// more rounds (`/ai retry --rounds`) acts on that review (findReview).
 		events, err := s.T.LabelEvents(ctx, number)
 		if err != nil {
 			return fmt.Errorf("label events of #%d: %w", number, err)
@@ -215,7 +220,7 @@ func (r *stateRun) review(ctx context.Context) error {
 	if verdict == "changes" {
 		event = reviewEvent{Kind: reviewEventChanges, Round: rounds, Cap: roundCap}
 	}
-	if err := s.recordReviewEvent(ctx, number, event); err != nil {
+	if _, err := s.recordReviewEvent(ctx, number, event); err != nil {
 		return err
 	}
 
@@ -373,7 +378,7 @@ func (s *Service) Rework(ctx context.Context, number int64) (bool, error) {
 			return false, err
 		}
 		// The ticket moved: the comment that says so is posted even when the restart record fails.
-		restartErr := s.recordReviewEvent(ctx, number, reviewEvent{Kind: reviewEventRestart, Author: rv.Author, Source: sourceReview, ID: rv.ID})
+		_, restartErr := s.recordReviewEvent(ctx, number, reviewEvent{Kind: reviewEventRestart, Author: rv.Author, Source: sourceReview, ID: rv.ID})
 		_, err = s.T.Comment(ctx, number, fmt.Sprintf("**ai-harness**: @%s requested changes on %s; the ticket goes back to **%s** for the implementer.", rv.Author, pr.URL, back.Column))
 		return true, errors.Join(restartErr, err)
 	}
@@ -441,10 +446,12 @@ func (s *Service) retry(ctx context.Context, number int64, cmd Command) error {
 	if err != nil {
 		return err
 	}
-	_, state, ok := s.currentState(is)
+	w, state, ok := s.currentState(is)
 	switch {
 	case !ok:
 		return s.reply(ctx, number, cmd, fmt.Sprintf("Ticket #%d has no workflow status yet, so there is nothing to retry.", ticket))
+	case cmd.Override.Rounds > 0:
+		return s.grant(ctx, number, cmd, is, w, state)
 	case state.OnEnter == nil:
 		return s.reply(ctx, number, cmd, fmt.Sprintf("No agent runs in **%s**, where ticket #%d is, so there is nothing to retry.", state.Column, ticket))
 	case is.HasLabel(labelPaused):
@@ -505,7 +512,7 @@ func (s *Service) fix(ctx context.Context, number int64, cmd Command) error {
 		return err
 	}
 	// The ticket moved: the reply that says so is posted even when the restart record fails.
-	restartErr := s.recordReviewEvent(ctx, ticket, reviewEvent{Kind: reviewEventRestart, Author: cmd.Author, Source: sourceComment, ID: cmd.CommentID})
+	_, restartErr := s.recordReviewEvent(ctx, ticket, reviewEvent{Kind: reviewEventRestart, Author: cmd.Author, Source: sourceComment, ID: cmd.CommentID})
 	where := "this ticket"
 	if ticket != number {
 		where = fmt.Sprintf("ticket #%d", ticket)

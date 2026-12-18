@@ -23,6 +23,10 @@ type Override struct {
 	Effort string // effort level (agent.Efforts); empty keeps the agent's
 	// Budget is the ticket's new budget in US dollars; 0 keeps the current one.
 	Budget float64
+	// Rounds is the review rounds `/ai retry --rounds <n>` grants a ticket stopped at the review round
+	// cap; 0 grants none. The grant is a review count record of its own (grant.go), so the override's
+	// note, empty and forRun leave it out.
+	Rounds int
 }
 
 var (
@@ -38,7 +42,15 @@ var (
 	budgetMarker = regexp.MustCompile(`<!-- ai-harness:budget usd=(\d+\.\d{2}) cmd=(\d+) on=(\d+) -->`)
 	// budgetValue is a value of `--budget`: dollars, with at most two decimals and an optional `$`.
 	budgetValue = regexp.MustCompile(`^\$?(\d{1,6}(?:\.\d{1,2})?)$`)
+	// roundsValue is a value of `--rounds`: a positive whole number.
+	roundsValue = regexp.MustCompile(`^[1-9][0-9]{0,2}$`)
+	// partOverrideStart is where the engine's own markers start in a fix part's body: an override
+	// written after it is the engine's, not text quoted from a review.
+	partOverrideStart = "<!-- ai-harness:fix-part #"
 )
+
+// errRoundsRetryOnly declines `--rounds` on any command but `/ai retry`.
+var errRoundsRetryOnly = errors.New("only `/ai retry` takes `--rounds`: it grants a ticket stopped at the review round cap more rounds")
 
 // overridable are the commands that can start an agent run, so the ones that take the flags.
 var overridable = map[string]bool{
@@ -96,7 +108,7 @@ func flagsHelp(aliases map[string]string) string {
 		names = append(names, "`"+n+"`")
 	}
 	slices.Sort(names)
-	return fmt.Sprintf("Put the flags before the rest of the command: `--model <model>` takes %s or a `claude-*` model id, `--effort <level>` takes `%s`, and `--budget <usd>` sets a new budget for the ticket, in dollars. For example `/ai fix --effort max <what to change>` or `/ai retry --budget 10`.",
+	return fmt.Sprintf("Put the flags before the rest of the command: `--model <model>` takes %s or a `claude-*` model id, `--effort <level>` takes `%s`, `--budget <usd>` sets a new budget for the ticket, in dollars, and `--rounds <n>`, on `/ai retry` only, grants a ticket stopped at the review round cap n more review rounds. For example `/ai fix --effort max <what to change>`, `/ai retry --budget 10` or `/ai retry --rounds 2`.",
 		strings.Join(names, ", "), strings.Join(agent.Efforts, "`, `"))
 }
 
@@ -131,6 +143,11 @@ func (s *Service) parseOverride(args string) (Override, string, error) {
 				return Override{}, "", fmt.Errorf("`--budget`: %w", err)
 			}
 			o.Budget = usd
+		case "rounds":
+			if !roundsValue.MatchString(m[2]) {
+				return Override{}, "", fmt.Errorf("`--rounds`: %q is not a positive whole number of rounds, such as `2`", m[2])
+			}
+			o.Rounds, _ = strconv.Atoi(m[2])
 		default:
 			return Override{}, "", fmt.Errorf("`--%s` is not a flag", m[1])
 		}
@@ -152,14 +169,19 @@ func parseBudget(v string) (float64, error) {
 }
 
 // pendingOverride returns the override recorded for the next run of an agent: the newest one the
-// bot wrote on the ticket since the agent's last run. A run uses it up, failed or not.
-func pendingOverride(comments []forge.Comment, bot, agentName string) (Override, bool) {
+// bot wrote on the ticket since the agent's last run. A run uses it up, failed or not. Before the
+// agent's first run on the issue, a fix part's body also counts, as the oldest record: a grant of
+// review rounds puts its `--model` and `--effort` there (partOverride).
+func pendingOverride(body string, comments []forge.Comment, bot, agentName string) (Override, bool) {
 	var since int64
 	if runs := runRecords(comments, bot, agentName, -1); len(runs) > 0 {
 		since = runs[len(runs)-1].comment.ID
 	}
 	var found Override
 	ok := false
+	if since == 0 {
+		found, ok = partOverride(body, agentName)
+	}
 	for _, c := range comments {
 		if c.Author != bot || c.ID <= since {
 			continue
@@ -171,6 +193,33 @@ func pendingOverride(comments []forge.Comment, bot, agentName string) (Override,
 		}
 	}
 	return found, ok
+}
+
+// partOverride reads the override the engine wrote in a fix part's body for an agent: only after the
+// part's own marker, which follows every text the body quotes from a review, so a review cannot set it.
+func partOverride(body, agentName string) (Override, bool) {
+	i := strings.LastIndex(body, partOverrideStart)
+	if i < 0 {
+		return Override{}, false
+	}
+	var found Override
+	ok := false
+	for _, m := range overrideMarker.FindAllStringSubmatch(body[i:], -1) {
+		if m[1] == agentName {
+			found, ok = Override{Model: m[3], Effort: m[4]}, true
+		}
+	}
+	return found, ok
+}
+
+// partOverrideMarker is the override a fix part's body carries for the first run of its agent, ""
+// when the command gave no `--model` or `--effort`.
+func partOverrideMarker(cmd Command, agentName string) string {
+	o := cmd.Override
+	if !o.forRun() {
+		return ""
+	}
+	return fmt.Sprintf("<!-- ai-harness:override agent=%s cmd=%d model=%s effort=%s -->", agentName, cmd.CommentID, o.Model, o.Effort)
 }
 
 // announceOverride records a command's override on the ticket for the next run of an agent, before

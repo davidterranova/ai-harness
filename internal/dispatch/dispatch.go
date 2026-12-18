@@ -230,13 +230,21 @@ func (s *Service) handle(ctx context.Context, number int64, cmd Command) error {
 	if overridable[cmd.Verb] {
 		o, rest, err := s.parseOverride(cmd.Args)
 		switch {
-		case err != nil || o.Budget == 0:
+		case err != nil:
+		case o.Rounds > 0 && cmd.Verb != "retry":
+			err = errRoundsRetryOnly
+		case o.Rounds > s.grantCeiling():
+			err = fmt.Errorf("`--rounds`: %d is above %d, the most review rounds a command may grant here (`limits.max_review_rounds` in `.ai-harness/project.yaml`)", o.Rounds, s.grantCeiling())
+		case o.Budget == 0:
 		case cmd.Verb == "ask":
 			err = errAskBudget
 		default:
 			err = s.checkBudget(o.Budget)
 		}
 		if err != nil {
+			if o.Rounds > 0 {
+				s.Log.Info("review rounds refused", "issue", number, "rounds", o.Rounds, "author", cmd.Author, "reason", err.Error())
+			}
 			return s.reply(ctx, number, cmd, fmt.Sprintf("%s, so nothing was done. %s", err, flagsHelp(s.Agents.Claude.Models)))
 		}
 		cmd.Args, cmd.Override = rest, o

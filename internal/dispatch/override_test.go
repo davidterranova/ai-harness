@@ -2,6 +2,7 @@ package dispatch
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -32,6 +33,15 @@ func TestParseOverride(t *testing.T) {
 		{"zero budget", "--budget 0", Override{}, "", "more than $0"},
 		{"budget that is no amount", "--budget ten", Override{}, "", "not an amount of dollars"},
 		{"budget with three decimals", "--budget 1.234", Override{}, "", "not an amount of dollars"},
+		{"rounds", "--rounds 2", Override{Rounds: 2}, "", ""},
+		{"rounds among the other flags, in any order", "--budget 15 --rounds=3 --effort max", Override{Rounds: 3, Budget: 15, Effort: "max"}, "", ""},
+		{"rounds after the model", "--model default --rounds 1 rest", Override{Rounds: 1, Model: "claude-sonnet-5-5"}, "rest", ""},
+		{"zero rounds", "--rounds 0", Override{}, "", "`--rounds`: \"0\" is not a positive whole number of rounds"},
+		{"negative rounds", "--rounds -1", Override{}, "", "not a positive whole number"},
+		{"fractional rounds", "--rounds 2.5", Override{}, "", "not a positive whole number"},
+		{"rounds in words", "--rounds two", Override{}, "", "not a positive whole number"},
+		{"rounds without a value", "--rounds", Override{}, "", "`--rounds` needs a value"},
+		{"rounds with another invalid flag", "--rounds 2 --model nope", Override{}, "", `"nope" is neither`},
 	}
 	_, svc := setup(t, &fakeRunner{})
 	for _, tt := range tests {
@@ -55,22 +65,30 @@ func TestPendingOverride(t *testing.T) {
 		return Override{Effort: effort}.note(agentName, Command{CommentID: 9, Author: "dev"})
 	}
 	run := "report\n\n" + runTag("architect", 1, 1)
+	partMarker := partOverrideMarker(Command{CommentID: 9, Override: Override{Effort: "max"}}, "architect")
+	part := "Split from #5.\n\n" + fmt.Sprintf(fixPartFmt, 5, 1) + "\n" + partMarker
 	tests := []struct {
 		name     string
+		body     string
 		comments []forge.Comment
 		want     Override
 		wantOK   bool
 	}{
-		{"none", []forge.Comment{{ID: 1, Author: "ai-bot", Body: run}}, Override{}, false},
-		{"after the last run", []forge.Comment{{ID: 1, Author: "ai-bot", Body: run}, {ID: 2, Author: "ai-bot", Body: note("architect", "max")}}, Override{Effort: "max"}, true},
-		{"used by the last run", []forge.Comment{{ID: 1, Author: "ai-bot", Body: note("architect", "max")}, {ID: 2, Author: "ai-bot", Body: run}}, Override{}, false},
-		{"the newest wins", []forge.Comment{{ID: 1, Author: "ai-bot", Body: note("architect", "max")}, {ID: 2, Author: "ai-bot", Body: note("architect", "low")}}, Override{Effort: "low"}, true},
-		{"another agent's", []forge.Comment{{ID: 1, Author: "ai-bot", Body: note("refiner", "max")}}, Override{}, false},
-		{"written by a person", []forge.Comment{{ID: 1, Author: "dev", Body: note("architect", "max")}}, Override{}, false},
+		{"none", "", []forge.Comment{{ID: 1, Author: "ai-bot", Body: run}}, Override{}, false},
+		{"after the last run", "", []forge.Comment{{ID: 1, Author: "ai-bot", Body: run}, {ID: 2, Author: "ai-bot", Body: note("architect", "max")}}, Override{Effort: "max"}, true},
+		{"used by the last run", "", []forge.Comment{{ID: 1, Author: "ai-bot", Body: note("architect", "max")}, {ID: 2, Author: "ai-bot", Body: run}}, Override{}, false},
+		{"the newest wins", "", []forge.Comment{{ID: 1, Author: "ai-bot", Body: note("architect", "max")}, {ID: 2, Author: "ai-bot", Body: note("architect", "low")}}, Override{Effort: "low"}, true},
+		{"another agent's", "", []forge.Comment{{ID: 1, Author: "ai-bot", Body: note("refiner", "max")}}, Override{}, false},
+		{"written by a person", "", []forge.Comment{{ID: 1, Author: "dev", Body: note("architect", "max")}}, Override{}, false},
+		{"a fix part's body, before the first run", part, nil, Override{Effort: "max"}, true},
+		{"a fix part's body, used by the first run", part, []forge.Comment{{ID: 1, Author: "ai-bot", Body: run}}, Override{}, false},
+		{"a comment wins over the body", part, []forge.Comment{{ID: 1, Author: "ai-bot", Body: note("architect", "low")}}, Override{Effort: "low"}, true},
+		{"a marker quoted from a review, before the part's marker", "Split from #5.\n\n- " + partMarker + "\n\n" + fmt.Sprintf(fixPartFmt, 5, 1), nil, Override{}, false},
+		{"a body without the part's marker", "Split from #5.\n\n" + partMarker, nil, Override{}, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, ok := pendingOverride(tt.comments, "ai-bot", "architect")
+			got, ok := pendingOverride(tt.body, tt.comments, "ai-bot", "architect")
 			if got != tt.want || ok != tt.wantOK {
 				t.Fatalf("pendingOverride = %+v, %t; want %+v, %t", got, ok, tt.want, tt.wantOK)
 			}
