@@ -1,0 +1,201 @@
+package dispatch
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strconv"
+
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/usage"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
+)
+
+// runUsage is what a run's usage record says beyond the agent's figures: which run it is, and the
+// ticket it was for.
+type runUsage struct {
+	id       string
+	ticket   int64
+	workflow workflow.Ref
+}
+
+// runID names a run: the CI run that did it and the "⏳" comment it claimed, which only one job
+// holds. Every comment of the run carries it; another run has another claim. A claim in a line thread
+// is in a sequence of its own, so its id is marked.
+func (s *Service) runID(claim int64, line bool) string {
+	ci := s.RunID
+	if ci == "" {
+		ci = "local"
+	}
+	kind := "c"
+	if line {
+		kind = "l"
+	}
+	return ci + "-" + kind + strconv.FormatInt(claim, 10)
+}
+
+// closing ends a run's comment, review or reply: the human footer, then the usage record.
+func (s *Service) closing(u runUsage, a agent.Agent, r agent.Result, o usage.Outcome) string {
+	return footer(a, r, s.RunURL) + "\n" + usage.Format(s.record(u, a, r, o))
+}
+
+// record is the usage record of a run of agent a that used r.
+func (s *Service) record(u runUsage, a agent.Agent, r agent.Result, o usage.Outcome) usage.Record {
+	total := usage.Usage{InputTokens: r.InputTokens, OutputTokens: r.OutputTokens,
+		CacheReadTokens: r.CacheReadTokens, CacheWriteTokens: r.CacheWriteTokens, CostUSD: r.CostUSD}
+	return usage.Record{
+		Version: usage.Version, RunID: u.id,
+		Agent: a.Name, Model: a.Model, Effort: a.Effort,
+		Turns: r.Turns, DurationS: r.Duration.Seconds(),
+		Usage:   total,
+		Outcome: o, End: s.now(),
+		Ticket: u.ticket, Workflow: u.workflow.Name, WorkflowVersion: u.workflow.Version,
+		Models: usage.Split(a.Model, total, r.ByModel),
+	}
+}
+
+// usageContext is the record context of a state run.
+func (r *stateRun) usageContext() runUsage {
+	return runUsage{id: r.s.runID(r.claim.ID, false), ticket: r.is.Number, workflow: r.w.Ref()}
+}
+
+// closing ends a comment of the state run with what it spent so far.
+func (r *stateRun) closing(o usage.Outcome) string {
+	return r.s.closing(r.usageContext(), r.agent, r.spent, o)
+}
+
+// reportClosing ends the report of a state run that did its job.
+func (r *stateRun) reportClosing() string { return r.closing(usage.OK) }
+
+// askUsage is the record context of an `/ai ask` answer on issue is: the ticket is the issue, or the
+// ticket the pull request implements. pr is that pull request when the caller has it already, the zero
+// value otherwise. A pull request linked to no ticket has none in the record; a ticket that cannot be
+// read leaves its workflow out.
+func (s *Service) askUsage(ctx context.Context, is forge.Issue, pr forge.PullRequest, claim int64, line bool) runUsage {
+	u := runUsage{id: s.runID(claim, line), ticket: is.Number}
+	if is.IsPull {
+		ticket, ok := LinkedIssue(pr)
+		if pr.Number != is.Number {
+			t, err := s.Ticket(ctx, is.Number)
+			if err != nil && !errors.Is(err, forge.ErrNotFound) {
+				s.Log.Warn("usage record without a ticket", "issue", is.Number, "error", err)
+			}
+			ticket, ok = t, err == nil
+		}
+		if !ok {
+			return runUsage{id: u.id}
+		}
+		var err error
+		if is, err = s.T.GetIssue(ctx, ticket); err != nil {
+			s.Log.Warn("usage record without the ticket's workflow", "issue", ticket, "error", err)
+			return runUsage{id: u.id, ticket: ticket}
+		}
+		u.ticket = ticket
+	}
+	u.workflow = workflowOf(is)
+	return u
+}
+
+// workflowOf is the workflow a ticket's label pins, the zero Ref when none.
+func workflowOf(is forge.Issue) workflow.Ref {
+	for _, l := range is.Labels {
+		if name, version, ok := workflow.ParseLabel(l); ok {
+			return workflow.Ref{Name: name, Version: version}
+		}
+	}
+	return workflow.Ref{}
+}
+
+// spend adds up the unrounded costs of runs, failed runs included, each run once (usage.Counter).
+type spend struct {
+	runs  usage.Counter
+	total float64
+}
+
+func (s *Service) newSpend() *spend { return &spend{runs: usage.Counter{Bot: s.Bot, Log: s.Log}} }
+
+// add counts the run a comment, review or line comment on issue reports, if any.
+func (sp *spend) add(issue, id int64, author, body string) {
+	if run, ok := sp.runs.Add(issue, id, author, body); ok {
+		sp.total += run.CostUSD
+	}
+}
+
+// addComments counts the runs reported in the comments of issue.
+func (sp *spend) addComments(issue int64, comments []forge.Comment) {
+	for _, c := range comments {
+		sp.add(issue, c.ID, c.Author, c.Body)
+	}
+}
+
+// spentOn adds up the costs of the runs reported in a ticket's own comments, each run once.
+//
+// Only tests still use it: the budget check reads a ticket's pull requests too (ticketSpend).
+func (s *Service) spentOn(ticket int64, comments []forge.Comment) float64 {
+	sp := s.newSpend()
+	sp.addComments(ticket, comments)
+	return sp.total
+}
+
+// ticketSpend adds up the costs of every run done for a ticket, each once: the runs reported in its
+// comments, and in the conversation, the reviews and the line threads of each open or merged pull
+// request linked to it. A closed, unmerged pull request is not read: the port cannot list it.
+func (s *Service) ticketSpend(ctx context.Context, ticket int64, comments []forge.Comment) (float64, error) {
+	sp := s.newSpend()
+	sp.addComments(ticket, comments)
+	pulls, err := s.linkedPulls(ctx, ticket)
+	if err != nil {
+		return 0, err
+	}
+	for _, n := range pulls {
+		if err := s.addPullSpend(ctx, sp, n); err != nil {
+			return 0, err
+		}
+	}
+	return sp.total, nil
+}
+
+// linkedPulls returns the numbers of the open and merged pull requests linked to a ticket.
+func (s *Service) linkedPulls(ctx context.Context, ticket int64) ([]int64, error) {
+	open, err := s.T.ListPullRequests(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list open pull requests: %w", err)
+	}
+	merged, err := s.T.ListMergedPullRequests(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list merged pull requests: %w", err)
+	}
+	var out []int64
+	for _, pr := range append(open, merged...) {
+		if n, ok := LinkedIssue(pr); ok && n == ticket && !slices.Contains(out, pr.Number) {
+			out = append(out, pr.Number)
+		}
+	}
+	return out, nil
+}
+
+// addPullSpend counts the runs reported in a pull request's conversation, reviews and line threads.
+func (s *Service) addPullSpend(ctx context.Context, sp *spend, pull int64) error {
+	comments, err := s.T.ListComments(ctx, pull)
+	if err != nil {
+		return fmt.Errorf("list comments of pull request #%d: %w", pull, err)
+	}
+	sp.addComments(pull, comments)
+	reviews, err := s.T.ListReviews(ctx, pull)
+	if err != nil {
+		return fmt.Errorf("list reviews of pull request #%d: %w", pull, err)
+	}
+	for _, r := range reviews {
+		sp.add(pull, r.ID, r.Author, r.Body)
+	}
+	lines, err := s.T.ListLineComments(ctx, pull)
+	if err != nil {
+		return fmt.Errorf("list line comments of pull request #%d: %w", pull, err)
+	}
+	for _, l := range lines {
+		sp.add(pull, l.ID, l.Author, l.Body)
+	}
+	return nil
+}

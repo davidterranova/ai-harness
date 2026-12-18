@@ -391,7 +391,7 @@ func (c *Client) Comment(ctx context.Context, number int64, body string) (forge.
 	if err := c.do(ctx, http.MethodPost, c.repoPath("/issues/%d/comments", number), map[string]string{"body": body}, &cm); err != nil {
 		return forge.Comment{}, err
 	}
-	return forge.Comment{ID: cm.ID, Author: cm.User.Login, Body: cm.Body}, nil
+	return cm.toDomain(number), nil
 }
 
 func (c *Client) EditComment(ctx context.Context, id int64, body string) error {
@@ -408,6 +408,28 @@ type apiComment struct {
 	User struct {
 		Login string `json:"login"`
 	} `json:"user"`
+	// Gitea fills IssueURL for a comment on an issue and PullURL for one on a pull request.
+	IssueURL  string    `json:"issue_url"`
+	PullURL   string    `json:"pull_request_url"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+// toDomain converts a comment on the issue or pull request number.
+func (cm apiComment) toDomain(number int64) forge.Comment {
+	return forge.Comment{ID: cm.ID, Author: cm.User.Login, Body: cm.Body, Number: number, CreatedAt: cm.CreatedAt.UTC()}
+}
+
+// number reads the number of the issue or pull request a comment is on from its API links, for the
+// repository-wide list whose items do not come under an issue.
+func (cm apiComment) number() (int64, error) {
+	for _, link := range []string{cm.IssueURL, cm.PullURL} {
+		if i := strings.LastIndex(link, "/"); i >= 0 {
+			if n, err := strconv.ParseInt(link[i+1:], 10, 64); err == nil {
+				return n, nil
+			}
+		}
+	}
+	return 0, fmt.Errorf("comment %d: no issue or pull request number in %q or %q", cm.ID, cm.IssueURL, cm.PullURL)
 }
 
 func (c *Client) ListComments(ctx context.Context, number int64) ([]forge.Comment, error) {
@@ -417,7 +439,7 @@ func (c *Client) ListComments(ctx context.Context, number int64) ([]forge.Commen
 	}
 	out := make([]forge.Comment, 0, len(raw))
 	for _, cm := range raw {
-		out = append(out, forge.Comment{ID: cm.ID, Author: cm.User.Login, Body: cm.Body})
+		out = append(out, cm.toDomain(number))
 	}
 	return out, nil
 }

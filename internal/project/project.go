@@ -38,6 +38,48 @@ type Config struct {
 	// Runners says where the repository's harness jobs run. Unset parts take the defaults of
 	// AgentRunner and SyncRunner.
 	Runners Runners
+	// Refinement holds how the repository's refiner treats open points.
+	Refinement RefinementSettings
+}
+
+// The values of refinement.questions.
+const (
+	// QuestionsAsk: the refiner asks whenever it cannot refine without guessing (the default).
+	QuestionsAsk = "ask"
+	// QuestionsDecide: the refiner decides open points on its own, and asks only about an unclear
+	// goal, a missing threshold or a costly option nothing favours.
+	QuestionsDecide = "decide"
+)
+
+// RefinementSettings are a repository's choices about the refiner.
+type RefinementSettings struct {
+	// Questions is QuestionsAsk or QuestionsDecide; Decode turns an empty value into QuestionsAsk.
+	Questions string
+}
+
+// Decides reports whether the refiner decides open points on its own (refinement.questions: decide).
+func (c Config) Decides() bool { return c.Refinement.Questions == QuestionsDecide }
+
+// questionsMode is refinement.questions in the file: a scalar, matched exactly by Decode.
+type questionsMode string
+
+func (q *questionsMode) UnmarshalYAML(n *yaml.Node) error {
+	if n.Kind != yaml.ScalarNode {
+		return fmt.Errorf("line %d: refinement.questions must be %s or %s", n.Line, QuestionsAsk, QuestionsDecide)
+	}
+	*q = questionsMode(n.Value)
+	return nil
+}
+
+// checkQuestions reads refinement.questions: empty means QuestionsAsk, and only the two values pass.
+func checkQuestions(v questionsMode) (string, error) {
+	switch v {
+	case "":
+		return QuestionsAsk, nil
+	case QuestionsAsk, QuestionsDecide:
+		return string(v), nil
+	}
+	return "", fmt.Errorf("refinement.questions: %q must be %s or %s", string(v), QuestionsAsk, QuestionsDecide)
 }
 
 // DefaultRunsOn is the runner label of a job that names none.
@@ -208,6 +250,9 @@ type fileModel struct {
 		Agent runnerFile `yaml:"agent"`
 		Sync  runnerFile `yaml:"sync"`
 	} `yaml:"runners"`
+	Refinement struct {
+		Questions questionsMode `yaml:"questions"`
+	} `yaml:"refinement"`
 }
 
 type agentSettingsFile struct {
@@ -232,6 +277,11 @@ func Decode(raw []byte) (Config, error) {
 		return Config{}, fmt.Errorf("project config: %w", err)
 	}
 	cfg.DelegationOff = m.Delegation == agent.DelegationOff
+	questions, err := checkQuestions(m.Refinement.Questions)
+	if err != nil {
+		return Config{}, fmt.Errorf("project config: %w", err)
+	}
+	cfg.Refinement.Questions = questions
 	if b := cfg.TicketBudgetUSD; b != nil && *b < 0 {
 		return Config{}, errors.New("limits.ticket_budget_usd must be 0 (no limit) or more")
 	}
