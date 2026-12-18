@@ -59,6 +59,10 @@ type Memory struct {
 	Files map[string]map[string]string
 	// Commits holds the message of each commit that CreateBranch and CommitToBranch made, by branch.
 	Commits map[string][]string
+	// holds records, for each branch, how many commits of other branches its history holds: a branch
+	// holds its base when it is created, and what MergeBranch merges into it. A branch made with
+	// SetFile holds nothing.
+	holds map[string]map[string]int
 	// BranchErr, when set, is returned by CreateBranch and CommitToBranch (a refused push).
 	BranchErr error
 	// commented holds when each comment was last written, by issue number and comment index. A
@@ -91,8 +95,8 @@ func NewMemory(exclusive []string) *Memory {
 		nextID: 100, exclusive: exclusive, issues: map[int64]*memIssue{}, labels: map[string]Label{},
 		Comments: map[int64][]string{}, Authors: map[int64][]string{}, Bot: "ai-bot", Permissions: map[string]string{},
 		Events: map[int64][]LabelEvent{}, Reviews: map[int64][]Review{}, Files: map[string]map[string]string{},
-		Lines:    map[int64][]LineComment{},
-		Commits:  map[string][]string{},
+		Lines:   map[int64][]LineComment{},
+		Commits: map[string][]string{}, holds: map[string]map[string]int{},
 		blockers: map[int64][]int64{}, parents: map[int64]int64{}, commented: map[int64][]time.Time{},
 	}
 }
@@ -404,6 +408,7 @@ func (m *Memory) RemoveBranch(branch string) {
 	defer m.mu.Unlock()
 	delete(m.Files, branch)
 	delete(m.Commits, branch)
+	delete(m.holds, branch)
 }
 
 func (m *Memory) BranchHead(_ context.Context, branch string) (string, error) {
@@ -413,6 +418,44 @@ func (m *Memory) BranchHead(_ context.Context, branch string) (string, error) {
 		return "", fmt.Errorf("branch %s: %w", branch, ErrNotFound)
 	}
 	return fmt.Sprintf("%s@%d", branch, len(m.Commits[branch])), nil
+}
+
+func (m *Memory) BranchContains(_ context.Context, branch, other string) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, b := range []string{branch, other} {
+		if !m.hasBranch(b) {
+			return false, fmt.Errorf("branch %s: %w", b, ErrNotFound)
+		}
+	}
+	if branch == other {
+		return true, nil
+	}
+	n, ok := m.holds[branch][other]
+	return ok && n >= len(m.Commits[other]), nil
+}
+
+// MergeBranch merges other into branch, as a push of a merge would: branch gets a merge commit and
+// holds the tip of other, and what other holds.
+func (m *Memory) MergeBranch(branch, other string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.hold(branch, other)
+	m.Commits[branch] = append(m.Commits[branch], "Merge "+other)
+	if m.Files[branch] == nil && branch != memoryTrunk {
+		m.Files[branch] = map[string]string{}
+	}
+}
+
+// hold records that branch holds the tip of other, and what other holds. The caller holds m.mu.
+func (m *Memory) hold(branch, other string) {
+	if m.holds[branch] == nil {
+		m.holds[branch] = map[string]int{}
+	}
+	for b, n := range m.holds[other] {
+		m.holds[branch][b] = max(m.holds[branch][b], n)
+	}
+	m.holds[branch][other] = len(m.Commits[other])
 }
 
 func (m *Memory) CreateBranch(_ context.Context, base, branch, message string, files map[string]string) error {
@@ -433,6 +476,7 @@ func (m *Memory) CreateBranch(_ context.Context, base, branch, message string, f
 		m.Files[branch] = map[string]string{}
 	}
 	maps.Copy(m.Files[branch], files)
+	m.hold(branch, base)
 	m.Commits[branch] = append(m.Commits[branch], message)
 	return nil
 }

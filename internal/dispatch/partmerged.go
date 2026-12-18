@@ -16,8 +16,10 @@ import (
 // parent is checked). Both are safe to run again and again.
 
 // AfterMerge closes the part that the pull request with the given number implements, when that pull
-// request was merged into a branch other than the default one. A pull request that was closed
-// without a merge, one that is not merged yet, or one linked to no part, change nothing.
+// request was merged into a branch other than the default one. When it merged into the parent branch
+// of the part's ticket, that branch is then merged into the other parts' branches (MergeParent). A
+// pull request that was closed without a merge, one that is not merged yet, or one linked to no part,
+// change nothing.
 func (p PartsDone) AfterMerge(ctx context.Context, pull int64) error {
 	merged, err := p.T.ListMergedPullRequests(ctx)
 	if err != nil {
@@ -29,7 +31,12 @@ func (p PartsDone) AfterMerge(ctx context.Context, pull int64) error {
 	}
 	for _, pr := range merged {
 		if pr.Number == pull {
-			return p.closeMerged(ctx, pr, trunk)
+			// The other parts get the merge even when the close failed: they no longer wait for it.
+			closeErr := p.closeMerged(ctx, pr, trunk)
+			if err := p.mergeAfter(ctx, pr, trunk); err != nil {
+				return errors.Join(closeErr, fmt.Errorf("merge the parent branch %s into the other parts: %w", pr.Base, err))
+			}
+			return closeErr
 		}
 	}
 	return nil
