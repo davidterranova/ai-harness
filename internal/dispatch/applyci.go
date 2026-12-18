@@ -439,7 +439,7 @@ func (s *Service) pushPatch(ctx context.Context, work Workspace, h ciHandoff, ta
 		switch {
 		case strings.Contains(msg, "workflows` permission") || strings.Contains(msg, "workflows permission"):
 			return "The App the harness acts as needs the **Workflows** permission (read and write) to push a change to a workflow file. See `docs/onboarding.md`.", "", nil
-		case strings.Contains(msg, "non-fast-forward") || strings.Contains(msg, "fetch first") || strings.Contains(msg, "[rejected]"):
+		case gitops.Rejected(err):
 			return fmt.Sprintf("The branch `%s` moved while the patch was applied, so the push was rejected. Post the command again.", target.branch), "", nil
 		}
 		return "", "", fmt.Errorf("push %s: %w", target.branch, err)

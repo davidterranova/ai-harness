@@ -22,6 +22,7 @@ import (
 type Workspace interface {
 	PrepareBranch(ctx context.Context, branch, base string) (bool, error)
 	MergeBase(ctx context.Context, branch, base string) (gitops.MergeResult, error)
+	MergeRemote(ctx context.Context, branch string) (gitops.MergeResult, error)
 	WithMarkers(paths []string) []string
 	Changed(ctx context.Context) ([]string, error)
 	Restore(ctx context.Context, paths []string) error
@@ -250,6 +251,9 @@ func (s *Service) RunState(ctx context.Context, number int64) (bool, error) {
 	r := &stateRun{s: s, is: is, w: w, state: state, agent: a, claim: claim, tag: runTag(a.Name, entry, round), comments: comments, answer: answer}
 	if err := r.execute(ctx); err != nil {
 		_ = s.States.Work.Discard(ctx)
+		if r.kept != nil { // whatever stopped the run, its commit is on a branch of its own
+			return true, r.failKept(ctx, err)
+		}
 		if errors.Is(err, errStopped) {
 			// A person's `ai/paused` is reverted by board sync, so there is nothing to resume: run again.
 			next := "Comment `/ai resume` to resume."
@@ -358,6 +362,7 @@ type stateRun struct {
 	answer   *forge.Comment
 	spent    agent.Result
 	ci       ciChanges // the agent's reverted changes to CI files, handed to a human
+	kept     *keptWork // the run's commit, pushed to a branch of its own when its branch moved
 }
 
 func agentRequest(r *stateRun, task string) agent.Request {
@@ -734,13 +739,14 @@ func (r *stateRun) deliver(ctx context.Context, branch, base, report, fix, faile
 		_, fixSummary, _ := reportParts(fix)
 		summary += fmt.Sprintf("\n\nThe check `%s` failed on this change and required a fix: %s", failedCheck, fixSummary)
 	}
-	if _, err := s.States.Work.Commit(ctx, subject+"\n\n"+summary+fmt.Sprintf("\n\nRefs #%d", number)); err != nil {
+	sha, err := s.States.Work.Commit(ctx, subject+"\n\n"+summary+fmt.Sprintf("\n\nRefs #%d", number))
+	if err != nil {
 		return err
 	}
-	if err := s.States.Work.Push(ctx, branch); err != nil {
+	stat, _ := s.States.Work.Diffstat(ctx) // before push: a merge of the moved branch may follow
+	if err := r.push(ctx, branch, sha); err != nil {
 		return err
 	}
-	stat, _ := s.States.Work.Diffstat(ctx)
 
 	handoff := ""
 	if len(r.ci) > 0 {

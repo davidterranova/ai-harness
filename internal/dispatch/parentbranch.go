@@ -204,14 +204,19 @@ func (s *Service) workBranch(ctx context.Context, is forge.Issue, w workflow.Wor
 
 // ownParentBranch is the parent branch recorded for a ticket of a workflow that keeps one.
 func (s *Service) ownParentBranch(ctx context.Context, number int64, w workflow.Workflow) (string, bool, error) {
+	return ownParentBranch(ctx, s.T, s.Bot, number, w)
+}
+
+// ownParentBranch is the parent branch that the bot recorded on a ticket of a workflow that keeps one.
+func ownParentBranch(ctx context.Context, comments forge.Comments, bot string, number int64, w workflow.Workflow) (string, bool, error) {
 	if !w.KeepsParentBranch() {
 		return "", false, nil
 	}
-	comments, err := s.T.ListComments(ctx, number)
+	list, err := comments.ListComments(ctx, number)
 	if err != nil {
 		return "", false, fmt.Errorf("list comments of #%d: %w", number, err)
 	}
-	branch, ok := recordedBranch(comments, s.Bot, number)
+	branch, ok := recordedBranch(list, bot, number)
 	return branch, ok, nil
 }
 
