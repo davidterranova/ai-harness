@@ -96,6 +96,28 @@ func TestCollectAndAggregate(t *testing.T) {
 	// A person's comment never counts.
 	mem.AddIssue(12, true)
 	mem.AddComment(12, "dev", report(rec("r12", 12, now, 7)))
+	// #13's only run of the period is an /ai ask answered in a line thread of its pull request, on a
+	// platform whose threads take replies: the listing of recent comments has no line comments. So is
+	// the only run of a pull request linked to no ticket.
+	mem.ThreadReplies = true
+	mem.AddIssue(13, true)
+	lineRun := func(head string, r usage.Record) int64 {
+		pr, err := mem.CreatePullRequest(ctx, forge.PullRequest{Title: "Docs", Head: head, Base: "main"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		thread := mem.AddLineComment(pr.Number, forge.LineComment{Author: "dev", Body: "/ai ask why?", Path: "a.go", Line: 3})
+		if _, err := mem.ReplyInThread(ctx, pr.Number, thread.ID, report(r)); err != nil {
+			t.Fatal(err)
+		}
+		return pr.Number
+	}
+	r13 := rec("r13", 13, now, 0.75)
+	r13.Agent = "assistant"
+	lineRun("ai/13-docs", r13)
+	r14 := rec("r14", 0, now, 0.5)
+	r14.Agent = "assistant"
+	pr14 := lineRun("docs/typo", r14)
 
 	tickets, err := Collect(ctx, mem, "ai-bot", budgets{5: 1, 6: 1, 7: 0}, since, discard)
 	if err != nil {
@@ -110,7 +132,9 @@ func TestCollectAndAggregate(t *testing.T) {
 		{Number: 7, Title: "issue 7", Open: true, SpendUSD: 3, Runs: 1},
 		{Number: 10, Title: "issue 10", Open: true, SpendUSD: 0.12, BudgetUSD: 5, Runs: 1},
 		{Number: 11, Title: "issue 11", Open: true, SpendUSD: 0.5, BudgetUSD: 5, Runs: 1},
+		{Number: 13, Title: "issue 13", Open: true, SpendUSD: 0.75, BudgetUSD: 5, Runs: 1},
 		{Number: pr9.Number, Title: "Bump", Open: true, Pull: true, SpendUSD: 0.25, Runs: 1},
+		{Number: pr14, Title: "Docs", Open: true, Pull: true, SpendUSD: 0.5, Runs: 1},
 	}
 	if len(r.Tickets) != len(wantRows) {
 		t.Fatalf("rows %+v", r.Tickets)
@@ -131,7 +155,7 @@ func TestCollectAndAggregate(t *testing.T) {
 	if got := r.Tickets[3].ShareText(); got != "no limit" {
 		t.Errorf("share of #7 = %q (AC-12)", got)
 	}
-	if got := r.Tickets[6]; got.BudgetText() != "none" || got.Ref() != "PR #"+strconv.FormatInt(pr9.Number, 10) {
+	if got := r.Tickets[7]; got.BudgetText() != "none" || got.Ref() != "PR #"+strconv.FormatInt(pr9.Number, 10) {
 		t.Errorf("pull request row %+v: budget %q", got, got.BudgetText())
 	}
 
@@ -145,15 +169,15 @@ func TestCollectAndAggregate(t *testing.T) {
 	}{
 		{"agent", "implementer", 6, 0, 1 + 1 + 2 + 3 + 0.12 + 0.5, usage.Usage{InputTokens: 11, OutputTokens: 20, CacheReadTokens: 5, CacheWriteTokens: 2}},
 		{"agent", "reviewer", 1, 1, 0.5, usage.Usage{}},
-		{"agent", "assistant", 1, 0, 0.25, usage.Usage{}},
+		{"agent", "assistant", 3, 0, 0.25 + 0.75 + 0.5, usage.Usage{}},
 		{"model", "haiku", 1, 0, 0.4, usage.Usage{InputTokens: 1}},
-		{"model", "opus", 7, 1, 0.6 + 0.5 + 1 + 2 + 3 + 0.25 + 0.5, usage.Usage{InputTokens: 10, OutputTokens: 20, CacheReadTokens: 5, CacheWriteTokens: 2}},
+		{"model", "opus", 9, 1, 0.6 + 0.5 + 1 + 2 + 3 + 0.25 + 0.5 + 0.75 + 0.5, usage.Usage{InputTokens: 10, OutputTokens: 20, CacheReadTokens: 5, CacheWriteTokens: 2}},
 		{"model", NotRecorded, 1, 0, 0.12, usage.Usage{}},
 		// The review's record names no workflow: it takes the ticket's label.
 		{"workflow", "feature@6", 2, 1, 1.5, usage.Usage{InputTokens: 11, OutputTokens: 20, CacheReadTokens: 5, CacheWriteTokens: 2}},
 		{"workflow", "bug@1", 1, 0, 0.12, usage.Usage{}},
-		{"workflow", NotRecorded, 5, 0, 1 + 2 + 3 + 0.25 + 0.5, usage.Usage{}},
-		{"week", Week(now), 8, 1, 8.37, usage.Usage{InputTokens: 11, OutputTokens: 20, CacheReadTokens: 5, CacheWriteTokens: 2}},
+		{"workflow", NotRecorded, 7, 0, 1 + 2 + 3 + 0.25 + 0.5 + 0.75 + 0.5, usage.Usage{}},
+		{"week", Week(now), 10, 1, 8.37 + 0.75 + 0.5, usage.Usage{InputTokens: 11, OutputTokens: 20, CacheReadTokens: 5, CacheWriteTokens: 2}},
 	} {
 		var got *Total
 		for i := range totals[want.table] {
@@ -259,6 +283,13 @@ func (f failing) ListReviews(ctx context.Context, n int64) ([]forge.Review, erro
 	return f.Memory.ListReviews(ctx, n)
 }
 
+func (f failing) ListLineComments(ctx context.Context, n int64) ([]forge.LineComment, error) {
+	if f.fail == "lines" {
+		return nil, errRead
+	}
+	return f.Memory.ListLineComments(ctx, n)
+}
+
 // budgetFails cannot resolve a budget.
 type budgetFails struct{}
 
@@ -271,7 +302,7 @@ func TestCollectReturnsReadFailures(t *testing.T) {
 	tests := []struct {
 		fail    string
 		budgets Budgets
-	}{{"pulls", budgets{}}, {"since", budgets{}}, {"reviews", budgets{}}, {"", budgetFails{}}}
+	}{{"pulls", budgets{}}, {"since", budgets{}}, {"reviews", budgets{}}, {"lines", budgets{}}, {"", budgetFails{}}}
 	for _, tt := range tests {
 		t.Run(tt.fail, func(t *testing.T) {
 			ctx := context.Background()
