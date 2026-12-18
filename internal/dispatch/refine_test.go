@@ -192,8 +192,12 @@ func TestRefinerAsksBeforeRewriting(t *testing.T) {
 	if is, _ := mem.GetIssue(ctx, 5); !is.HasLabel("ai/needs-input") {
 		t.Fatalf("labels = %v", is.Labels)
 	}
-	if q := lastComment(mem, 5); !strings.Contains(q, "Should closed cards be exported?") || !strings.Contains(q, questionMarker) {
+	q := lastComment(mem, 5)
+	if !strings.Contains(q, "Should closed cards be exported?") || !strings.Contains(q, questionMarker) {
 		t.Fatalf("question = %q", q)
+	}
+	if info, ok := ParseQuestion(q); !ok || info != (QuestionInfo{Agent: "refiner", Questions: 1}) {
+		t.Errorf("ParseQuestion = %+v, %t; the digest counts one refiner question", info, ok)
 	}
 
 	mem.AddComment(5, "dev", "(b), open cards only.")
