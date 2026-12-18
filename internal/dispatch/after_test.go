@@ -255,20 +255,70 @@ func TestApproveAgainAddsTheMissingPartDependencies(t *testing.T) {
 	mem, svc := v7Setup(t, &scriptRunner{}, "status/refinement", &fakeWork{})
 	orderedSplit(t, mem, map[string]string{"B": "A"}, "A", "B", "C")
 	command(t, mem, svc, "/ai approve")
-	// A person extends the line (AC-40) and moves the ticket back to approve again.
+	if status(mem, 5) != "status/split" {
+		t.Fatalf("status = %s, want status/split", status(mem, 5))
+	}
+	// A person extends the line (AC-40) and approves again, the ticket still in Split.
 	orderedSplit(t, mem, map[string]string{"B": "A", "C": "B"}, "A", "B", "C")
-	addLabel(t, mem, 5, "status/refinement")
 
 	reply := command(t, mem, svc, "/ai approve")
 
-	if !strings.Contains(reply, "split into 3 tickets") {
-		t.Fatalf("reply = %q", reply)
+	if !strings.Contains(reply, "is split") || strings.Contains(reply, "not recorded") || len(parts(t, mem)) != 3 {
+		t.Fatalf("reply = %q, parts %v", reply, parts(t, mem))
 	}
 	if got := blockedBy(t, mem, "B"); !slices.Equal(got, []string{"A"}) { // once (AC-11)
 		t.Errorf("B is blocked by %q", got)
 	}
 	if got := blockedBy(t, mem, "C"); !slices.Equal(got, []string{"B"}) {
 		t.Errorf("C is blocked by %q", got)
+	}
+}
+
+func TestApproveInSplit(t *testing.T) {
+	tests := []struct {
+		name   string
+		lines  map[string]string
+		titles []string
+		refuse bool
+		want   []string
+		absent []string
+		deps   map[string][]string
+	}{
+		{name: "wrong lines are refused", lines: map[string]string{"B": "A", "C": "Exprot"}, titles: []string{"A", "B", "C"}, want: []string{"Not approved", "\"C\" names \"Exprot\"", "stays in **Split**"}, deps: map[string][]string{"B": {"A"}, "C": nil}},
+		{name: "a refused dependency is named", lines: map[string]string{"B": "A", "C": "B"}, titles: []string{"A", "B", "C"}, refuse: true, want: []string{"is split", "were not recorded (see the log)"}, deps: map[string][]string{"B": {"A"}, "C": nil}},
+		{name: "a part with no ticket is left out", lines: map[string]string{"B": "A", "D": "C"}, titles: []string{"A", "B", "C", "D"}, want: []string{"is split"}, absent: []string{"not recorded"}, deps: map[string][]string{"B": {"A"}, "C": nil}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			mem, svc := v7Setup(t, &scriptRunner{}, "status/refinement", &fakeWork{})
+			orderedSplit(t, mem, map[string]string{"B": "A"}, "A", "B", "C")
+			command(t, mem, svc, "/ai approve")
+			if tt.refuse {
+				svc.T = refusingDeps{mem}
+			}
+			orderedSplit(t, mem, tt.lines, tt.titles...)
+
+			reply := command(t, mem, svc, "/ai approve")
+
+			for _, w := range tt.want {
+				if !strings.Contains(reply, w) {
+					t.Errorf("the reply misses %q:\n%s", w, reply)
+				}
+			}
+			for _, a := range tt.absent {
+				if strings.Contains(reply, a) {
+					t.Errorf("the reply has %q:\n%s", a, reply)
+				}
+			}
+			if len(parts(t, mem)) != 3 || status(mem, 5) != "status/split" {
+				t.Errorf("parts %v, status %s: nothing is created and the ticket stays in Split", parts(t, mem), status(mem, 5))
+			}
+			for title, want := range tt.deps {
+				if got := blockedBy(t, mem, title); !slices.Equal(got, want) {
+					t.Errorf("%s is blocked by %q, want %q", title, got, want)
+				}
+			}
+		})
 	}
 }
 

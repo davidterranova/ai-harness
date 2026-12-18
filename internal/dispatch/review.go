@@ -468,7 +468,7 @@ func (s *Service) fix(ctx context.Context, number int64, cmd Command) error {
 		return s.reply(ctx, number, cmd, fmt.Sprintf("Ticket #%d has no workflow status yet.", ticket))
 	}
 	if inSplit(w, state) {
-		return s.splitReply(ctx, number, cmd, ticket)
+		return s.splitReply(ctx, number, cmd, ticket, "")
 	}
 	if planner, ok := s.planningAgent(state); ok {
 		return s.planAgain(ctx, number, ticket, is, state, planner, cmd)
