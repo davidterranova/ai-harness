@@ -9,9 +9,11 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/usage"
@@ -43,18 +45,33 @@ type ClaudeCLI struct {
 // DefaultWaitDelay is the WaitDelay of a ClaudeCLI that sets none.
 const DefaultWaitDelay = 10 * time.Second
 
-// Args builds the command line for a request. Tools outside Allow are denied in headless mode.
-// Each tool rule is its own argument: joined with commas, rules such as "Bash(git log:*)" are split
-// on their spaces and never match.
-func Args(req Request) []string {
+// MaxArgLen is the longest single argument Linux accepts (MAX_ARG_STRLEN): a longer one makes exec
+// fail with E2BIG. Run refuses a command line with a longer argument before it starts anything.
+const MaxArgLen = 131072
+
+// InputFiles are the paths of the temporary files that hold what would otherwise grow the command
+// line with the agent's definition.
+type InputFiles struct {
+	// Prompt holds the agent's prompt, for --append-system-prompt-file.
+	Prompt string
+	// Agents holds the subagent definitions (JSON), for --agents; used only when the run delegates.
+	Agents string
+}
+
+// Args builds the command line for a request. The task is not on it: Run sends it on stdin, which
+// `claude -p` reads when it has no prompt argument. The prompt and the subagent definitions are in
+// the files of in. Tools outside Allow are denied in headless mode. Each tool rule is its own
+// argument: joined with commas, rules such as "Bash(git log:*)" are split on their spaces and never
+// match.
+func Args(req Request, in InputFiles) []string {
 	args := []string{
-		"-p", req.Task,
+		"-p",
 		"--model", req.Agent.Model,
 		"--max-turns", strconv.Itoa(req.Agent.MaxTurns),
 		// stream-json prints each step as it happens (for the transcript) and ends with the same
 		// result document as json; headless mode requires --verbose with it.
 		"--output-format", "stream-json", "--verbose",
-		"--append-system-prompt", req.Agent.Prompt,
+		"--append-system-prompt-file", in.Prompt,
 		// Isolation: the run behaves the same on a runner and on a workstation. It reads the
 		// repository's own settings, but no user settings, no MCP servers (an onboarded repo's
 		// .mcp.json could otherwise give the agent tools nobody reviewed) and no skills or commands.
@@ -63,9 +80,12 @@ func Args(req Request) []string {
 		"--disable-slash-commands",
 	}
 	// Subagents are the harness's own, defined here (never the repository's .claude/agents/, which
-	// the allow rules below leave unreachable) and on tools the main agent has.
-	agents, allowRules, denyRules := req.Delegation.subagentArgs(req.Agent.Allow, req.Agent.Deny)
-	args = append(args, agents...)
+	// the allow rules below leave unreachable) and on tools the main agent has. With --print, --agents
+	// takes the path of a file that holds the definitions.
+	defs, allowRules, denyRules := req.Delegation.subagentArgs(req.Agent.Allow, req.Agent.Deny)
+	if defs != "" {
+		args = append(args, "--agents", in.Agents)
+	}
 	args = append(args, "--allowedTools")
 	args = append(args, req.Agent.Allow...)
 	args = append(args, allowRules...)
@@ -200,10 +220,22 @@ func (c *ClaudeCLI) Run(ctx context.Context, req Request) (Result, error) {
 			return Result{}, err
 		}
 	}
+	in, remove, err := writeInputFiles(req)
+	if err != nil {
+		return Result{}, err
+	}
+	defer remove()
+	args := Args(req, in)
+	if err := checkArgs(args); err != nil {
+		return Result{}, err
+	}
 	ctx, cancel := context.WithTimeout(ctx, req.Agent.Timeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, bin, Args(req)...)
+	cmd := exec.CommandContext(ctx, bin, args...)
 	cmd.Dir = req.Dir
+	// A process that exits before it reads all of its input is no failure of its own: os/exec ignores
+	// the broken pipe, and the outcome comes from the output and the context as for any run.
+	cmd.Stdin = strings.NewReader(req.Task)
 	cmd.WaitDelay = c.WaitDelay
 	if cmd.WaitDelay == 0 {
 		cmd.WaitDelay = DefaultWaitDelay
@@ -223,7 +255,11 @@ func (c *ClaudeCLI) Run(ctx context.Context, req Request) (Result, error) {
 		cmd.Stdout = io.MultiWriter(&stdout, tw)
 		defer tw.flush()
 	}
-	err := cmd.Run()
+	err = cmd.Run()
+	if errors.Is(err, syscall.E2BIG) {
+		// The arguments and the environment together are too large, though no argument is alone.
+		return Result{}, &StartError{Reason: "the command line and the environment of claude are too large", Err: err}
+	}
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		return Result{}, fmt.Errorf("agent %s timed out after %s", req.Agent.Name, req.Agent.Timeout)
 	}
@@ -238,6 +274,80 @@ func (c *ClaudeCLI) Run(ctx context.Context, req Request) (Result, error) {
 		return res, fmt.Errorf("agent %s stopped: %s", req.Agent.Name, res.Text)
 	}
 	return res, nil
+}
+
+// checkArgs refuses a command line with an argument over MaxArgLen, which exec would refuse with
+// E2BIG. The task, the prompt and the subagent definitions are not arguments, so this is a safety net
+// for what is left (tool rules, for one). It names the argument by its position, never its content.
+func checkArgs(args []string) error {
+	for i, a := range args {
+		if len(a) > MaxArgLen {
+			return &StartError{Reason: fmt.Sprintf("argument %d of the claude command line is %d bytes, over the limit of %d", i+1, len(a), MaxArgLen)}
+		}
+	}
+	return nil
+}
+
+// writeInputFiles writes the agent's prompt and, when the run delegates, the subagent definitions,
+// each to a new temporary file outside the checkout. os.CreateTemp makes them with mode 0600. remove
+// deletes them: the caller defers it, whatever the outcome.
+func writeInputFiles(req Request) (in InputFiles, remove func(), err error) {
+	var paths []string
+	remove = func() {
+		for _, p := range paths {
+			// A file left behind lies in the temporary directory, outside the checkout, readable by
+			// its owner only; the run's outcome does not depend on it.
+			_ = os.Remove(p)
+		}
+	}
+	dir, err := inputDir(os.TempDir(), req.Dir)
+	if err != nil {
+		return InputFiles{}, remove, err
+	}
+	if in.Prompt, err = writeTemp(dir, req.Agent.Prompt); err != nil {
+		return InputFiles{}, remove, fmt.Errorf("write the prompt of agent %s to a temporary file: %w", req.Agent.Name, err)
+	}
+	paths = append(paths, in.Prompt)
+	if defs, _, _ := req.Delegation.subagentArgs(req.Agent.Allow, req.Agent.Deny); defs != "" {
+		if in.Agents, err = writeTemp(dir, defs); err != nil {
+			remove()
+			return InputFiles{}, func() {}, fmt.Errorf("write the subagents of agent %s to a temporary file: %w", req.Agent.Name, err)
+		}
+		paths = append(paths, in.Agents)
+	}
+	return in, remove, nil
+}
+
+// inputDir is where the input files go: the temporary directory tmp, or /tmp when tmp is the
+// checkout dir or lies under it (a runner may set TMPDIR inside the checkout).
+func inputDir(tmp, dir string) (string, error) {
+	tmp, err := filepath.Abs(tmp)
+	if err != nil {
+		return "", fmt.Errorf("locate the temporary directory: %w", err)
+	}
+	checkout, err := filepath.Abs(dir)
+	if err != nil {
+		return "", fmt.Errorf("locate the checkout: %w", err)
+	}
+	rel, err := filepath.Rel(checkout, tmp)
+	if err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "/tmp", nil
+	}
+	return tmp, nil
+}
+
+// writeTemp writes content to a new file in dir and returns its path; on failure, no file is left.
+func writeTemp(dir, content string) (string, error) {
+	f, err := os.CreateTemp(dir, "ai-harness-*")
+	if err != nil {
+		return "", err
+	}
+	_, werr := f.WriteString(content)
+	if err := errors.Join(werr, f.Close()); err != nil {
+		_ = os.Remove(f.Name())
+		return "", err
+	}
+	return f.Name(), nil
 }
 
 func tail(s string, n int) string {
