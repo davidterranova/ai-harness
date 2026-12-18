@@ -2,10 +2,16 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"io"
+	"log/slog"
 	"strings"
 	"testing"
 	"time"
+
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/stats"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
 )
 
 func TestStatsFlags(t *testing.T) {
@@ -45,6 +51,65 @@ func TestStatsFlags(t *testing.T) {
 			}
 			if err != nil || got != tt.want {
 				t.Errorf("flags %+v, %v; want %+v", got, err, tt.want)
+			}
+		})
+	}
+}
+
+// TestBudgetResolver: the budgets of `harness stats` and the digest come from the repository's
+// project.yaml, else claude.yaml (AC-14), and a `--budget` counts when its author is the owner or in
+// HARNESS_ALLOWED_USERS, read from the environment (AC-6).
+func TestBudgetResolver(t *testing.T) {
+	ctx := context.Background()
+	tests := []struct {
+		name    string
+		project string // project.yaml on the default branch, "" for none
+		command string // a command by "maintainer" on #4 that the bot recorded, "" for none
+		allowed string // HARNESS_ALLOWED_USERS
+		want    float64
+		warn    bool
+	}{
+		{"the harness default, with a warning", "", "", "", 5, true},
+		{"the repository's budget", "limits:\n  ticket_budget_usd: 7\n", "", "", 7, false},
+		{"a --budget by an allowed user", "limits:\n  ticket_budget_usd: 7\n", "/ai retry --budget 20", "dev, maintainer", 20, false},
+		{"a --budget by a user who is not allowed", "limits:\n  ticket_budget_usd: 7\n", "/ai retry --budget 20", "", 7, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			mem := forge.NewMemory(workflow.ExclusiveScopes)
+			mem.PermissionErr = forge.ErrForbidden // the bot cannot look up permissions (spike F10)
+			mem.AddIssue(4, true)
+			if tt.project != "" {
+				mem.SetFile("main", stats.ProjectFile, tt.project)
+			}
+			if tt.command != "" {
+				mem.AddComment(4, "maintainer", tt.command)
+				cmds, err := mem.ListComments(ctx, 4)
+				if err != nil {
+					t.Fatal(err)
+				}
+				mem.AddComment(4, "ai-bot", fmt.Sprintf("ok\n\n<!-- ai-harness:budget usd=20.00 cmd=%d on=4 -->", cmds[0].ID))
+			}
+			getenv := func(k string) string {
+				if k == "HARNESS_ALLOWED_USERS" {
+					return tt.allowed
+				}
+				return ""
+			}
+			var logs strings.Builder
+			svc, err := budgetResolver(ctx, mem, "ai-bot", "../../harness", getenv, slog.New(slog.NewTextHandler(&logs, nil)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			comments, err := mem.ListComments(ctx, 4)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got, err := svc.TicketBudget(ctx, 4, comments); err != nil || got != tt.want {
+				t.Errorf("TicketBudget = %v, %v; want %v", got, err, tt.want)
+			}
+			if warned := strings.Contains(logs.String(), "level=WARN"); warned != tt.warn {
+				t.Errorf("warned = %t, want %t:\n%s", warned, tt.warn, logs.String())
 			}
 		})
 	}

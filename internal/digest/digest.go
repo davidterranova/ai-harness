@@ -1,8 +1,8 @@
 // Package digest builds the weekly report of the harness: for each onboarded repository, its open
 // tickets by status, the agent runs of the period, their failures and their estimated cost, the
 // tickets waiting for a human, and the spend against budget of each ticket with a run in the period.
-// The runs come from the aggregation of `harness stats` (internal/stats). It is the read-only, cross-repository view (D11); tickets and boards
-// stay in their repositories.
+// The runs come from the aggregation of `harness stats` (internal/stats). It is the read-only,
+// cross-repository view (D11); tickets and boards stay in their repositories.
 package digest
 
 import (

@@ -506,4 +506,6 @@ A run belongs to the period, and to a week, by the end time in its record, or, w
 | `--bot` | the token's owner | The harness account whose comments report runs. |
 | `--harness` | `$HARNESS_HOME`, else `./harness` | The harness directory, whose `claude.yaml` gives the default budget. |
 
+A `--budget` counts only when the budget check would trust it: given by the repository owner or by a user in `HARNESS_ALLOWED_USERS`. `harness stats` and `harness digest` read that variable from the environment, so set it as the agents' workflow does (the `digest` workflow passes the repository variable); without it, a budget an allowed user raised is ignored with a log line, and the ticket shows the base budget.
+
 A missing or invalid `project.yaml` gives a warning on standard error, and the harness default budget applies. An invalid flag, or a read the token is not allowed, fails with `harness: <error>` and exit status 1.
