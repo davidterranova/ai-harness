@@ -1,0 +1,204 @@
+package dispatch
+
+import (
+	"fmt"
+	"regexp"
+	"strings"
+)
+
+// Markers around the refiner's design verdict in the issue body. The engine writes the block after
+// the refined ticket and before the design and the proposed split; a person may edit or delete it.
+const (
+	verdictBegin = "<!-- ai-harness:design-verdict -->"
+	verdictEnd   = "<!-- /ai-harness:design-verdict -->"
+)
+
+// The two values of a verdict the refiner may give.
+const (
+	verdictRequired  = "required"
+	verdictNotNeeded = "not needed"
+)
+
+// designVerdict is the refiner's judgement of whether a ticket needs a technical design, with its
+// reason. Value is as written: a person may have typed another one.
+type designVerdict struct {
+	Value  string
+	Reason string
+}
+
+// required reports whether the verdict sends the ticket to Architecture on approval: only the value
+// "required", whatever its case and surrounding spaces.
+func (v designVerdict) required() bool {
+	return strings.EqualFold(strings.TrimSpace(v.Value), verdictRequired)
+}
+
+// notNeeded reports whether the verdict is "not needed".
+func (v designVerdict) notNeeded() bool {
+	return strings.EqualFold(strings.TrimSpace(v.Value), verdictNotNeeded)
+}
+
+// normalised is the value to compare and show: one of the two values in lower case, or the value as
+// written.
+func (v designVerdict) normalised() string {
+	switch {
+	case v.required():
+		return verdictRequired
+	case v.notNeeded():
+		return verdictNotNeeded
+	}
+	return strings.TrimSpace(v.Value)
+}
+
+// verdictReport reads what follows `DESIGN:` on the refiner's verdict line: the value, an optional
+// separator, then the reason. Bold or code marks around the value are ignored.
+var verdictReport = regexp.MustCompile(`(?i)^[\s*_` + "`" + `]*(required|not needed)\b[*_` + "`" + `]*\s*(?:[—–:\-.,;]+\s*)?(.*)$`)
+
+// verdictLineHelp is how the agent is told the form of the line.
+const verdictLineHelp = "`DESIGN: required — <reason>` or `DESIGN: not needed — <reason>`"
+
+// parseVerdictLine reads the text after `DESIGN:` in a refiner's report. problem says what is wrong
+// with it, as the agent should read it; it is empty when the verdict is usable.
+func parseVerdictLine(rest string) (v designVerdict, problem string) {
+	m := verdictReport.FindStringSubmatch(strings.TrimSpace(rest))
+	if m == nil {
+		return designVerdict{}, fmt.Sprintf("The `DESIGN:` line must give the verdict `required` or `not needed`, then a one-line reason: %s.", verdictLineHelp)
+	}
+	v = designVerdict{Value: strings.ToLower(m[1]), Reason: strings.TrimSpace(m[2])}
+	if v.Reason == "" {
+		return v, fmt.Sprintf("The `DESIGN:` line has no reason: %s.", verdictLineHelp)
+	}
+	return v, ""
+}
+
+// renderVerdict is the verdict block the engine writes in a body.
+func renderVerdict(v designVerdict) string {
+	return fmt.Sprintf("%s\n**Design:** %s. %s\n%s", verdictBegin, v.normalised(), v.Reason, verdictEnd)
+}
+
+// findVerdict locates the verdict block of a body, markers included, before the original request.
+func findVerdict(body string) (start, end int, ok bool) {
+	limit := len(body)
+	if i := strings.Index(body, originalBegin); i >= 0 {
+		limit = i
+	}
+	start = strings.Index(body[:limit], verdictBegin)
+	if start < 0 {
+		return 0, 0, false
+	}
+	rel := strings.Index(body[start:limit], verdictEnd)
+	if rel < 0 {
+		return 0, 0, false
+	}
+	return start, start + rel + len(verdictEnd), true
+}
+
+// verdictText is the text of the verdict block of a body, as written, without the markers; false
+// when there is none or it is empty.
+func verdictText(body string) (string, bool) {
+	start, end, ok := findVerdict(body)
+	if !ok {
+		return "", false
+	}
+	text := strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(body[start:end], verdictBegin), verdictEnd))
+	return text, text != ""
+}
+
+var (
+	// verdictBlockLine reads the line of a verdict block that names it, as a person may have edited
+	// it: `**Design:** required. <reason>`, bold and a list mark optional.
+	verdictBlockLine = regexp.MustCompile(`(?i)^(?:[-*]\s+)?\**\s*design\s*\**\s*:\s*\**\s*(.*)$`)
+	// verdictValueEnd ends the value of a verdict in a block; the reason follows.
+	verdictValueEnd = regexp.MustCompile(`[.,;:—–]|\s-\s`)
+)
+
+// currentVerdict is the verdict of a body, read leniently, as a person may have edited it: the first
+// line of the block that says `Design:`, or else its first line. The value runs to the first `.`,
+// `,`, `;`, `:` or dash, and the reason is the rest. False when there is no block, or it is empty.
+func currentVerdict(body string) (designVerdict, bool) {
+	text, ok := verdictText(body)
+	if !ok {
+		return designVerdict{}, false
+	}
+	var line string
+	for _, l := range strings.Split(text, "\n") {
+		l = strings.TrimSpace(l)
+		if m := verdictBlockLine.FindStringSubmatch(l); m != nil {
+			line = m[1]
+			break
+		}
+		if line == "" {
+			line = l
+		}
+	}
+	value, reason := line, ""
+	if loc := verdictValueEnd.FindStringIndex(line); loc != nil {
+		value, reason = line[:loc[0]], line[loc[1]:]
+	}
+	value = strings.Trim(strings.TrimSpace(value), "*_`\"")
+	if value == "" {
+		return designVerdict{}, false
+	}
+	return designVerdict{Value: value, Reason: strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(reason), "—–-:.,; "))}, true
+}
+
+// withoutVerdict removes the verdict block from a text.
+func withoutVerdict(text string) string {
+	start, end, ok := findVerdict(text)
+	if !ok {
+		return text
+	}
+	return strings.TrimSpace(strings.TrimSpace(text[:start]) + "\n\n" + strings.TrimSpace(text[end:]))
+}
+
+// verdictTask is what the refiner's task says about the design verdict: whether to give one (on a
+// workflow version that has the design_required move), and the block now in the description.
+type verdictTask struct {
+	Ask     bool
+	Current string
+}
+
+// writeVerdictTask adds the design verdict section to a refiner's task, when it asks for one.
+func writeVerdictTask(b *strings.Builder, v verdictTask) {
+	if !v.Ask {
+		return
+	}
+	b.WriteString("\n### Design verdict\n\nJudge whether this ticket needs a technical design by the architect before it is built, by the design criteria of your instructions. Give the verdict on a `DESIGN:` line between `SUMMARY:` and `TICKET:`: " + verdictLineHelp + ", with a one-line reason. On `/ai approve`, a ticket judged `required` goes to Architecture, where the architect designs it; any other goes on as it does today.\n\n")
+	if v.Current == "" {
+		b.WriteString("The description holds no verdict yet.\n")
+		return
+	}
+	fmt.Fprintf(b, "The verdict in the description now, as a person may have edited it:\n\n%s\n\nJudge again: your verdict replaces it. If you change it, say why in its reason.\n", v.Current)
+}
+
+// writeVerdictReport adds the verdict to the refiner's report comment: the verdict and its reason,
+// how it changed from the one the description had (previous, nil when none), and for "required",
+// the edit that skips the design on approval.
+func writeVerdictReport(b *strings.Builder, v designVerdict, previous *designVerdict) {
+	fmt.Fprintf(b, "\n**Design verdict:** %s. %s\n", v.normalised(), v.Reason)
+	if previous != nil && !strings.EqualFold(previous.normalised(), v.normalised()) {
+		fmt.Fprintf(b, "\nThe verdict changed from %q to %q: %s\n", previous.normalised(), v.normalised(), v.Reason)
+	}
+	if v.required() {
+		b.WriteString("\n`/ai approve` sends this ticket to **Architecture**, where the architect designs it. To skip the design on approval, set the verdict in the description to `not needed`, or delete its block, before `/ai approve`.\n")
+	}
+}
+
+// approvalVerdictNote is what an approval that did not go to Architecture says about the verdict
+// (v, has): nothing when there is none. split tells whether the ticket was split into parts.
+func approvalVerdictNote(v designVerdict, has, split bool) string {
+	if !has {
+		return ""
+	}
+	design := "`/ai design` sends the ticket to **Architecture**"
+	if split {
+		design = "`/ai design` on a part sends that part to **Architecture**"
+	}
+	if v.notNeeded() {
+		reason := ""
+		if v.Reason != "" {
+			reason = " (" + strings.TrimRight(v.Reason, ".") + ")"
+		}
+		return fmt.Sprintf("\n\nThe refiner judged that no design is needed%s. %s anyway.", reason, design)
+	}
+	return fmt.Sprintf("\n\nThe design verdict reads %q, which is not `required`, so the ticket did not go to **Architecture**. %s.", strings.TrimSpace(v.Value), design)
+}

@@ -181,6 +181,52 @@ func TestPublishedFeature8(t *testing.T) {
 	}
 }
 
+// TestPublishedFeature9 reads the real harness/ directory: feature@9 is feature@8 plus a move from
+// Refinement to Architecture by the design_required event; feature@4 to feature@8 have none.
+func TestPublishedFeature9(t *testing.T) {
+	cat, err := workflow.LoadCatalog(os.DirFS("../../harness/workflows"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	v8, ok8 := cat.Get(workflow.Ref{Name: "feature", Version: 8})
+	v9, ok9 := cat.Get(workflow.Ref{Name: "feature", Version: 9})
+	if !ok8 || !ok9 {
+		t.Fatal("feature@8 and feature@9 must be published")
+	}
+	if !v9.Allows("refinement", "architecture", workflow.EventActor(workflow.EventDesignRequired)) {
+		t.Error("feature@9 moves refinement → architecture by design_required")
+	}
+	if !v9.Allows("refinement", "architecture", workflow.ActorHuman) || !v9.Allows("architecture", "todo", workflow.ActorHuman) {
+		t.Error("feature@9 keeps the human moves refinement → architecture and architecture → todo")
+	}
+	for _, tr := range v8.Transitions {
+		for _, by := range tr.By {
+			if !v9.Allows(tr.From, tr.To, by) {
+				t.Errorf("feature@9 drops the feature@8 transition %s → %s by %s", tr.From, tr.To, by)
+			}
+		}
+	}
+	if len(v9.Transitions) != len(v8.Transitions)+1 || len(v9.States) != len(v8.States) {
+		t.Errorf("feature@9 has %d states and %d transitions, feature@8 %d and %d", len(v9.States), len(v9.Transitions), len(v8.States), len(v8.Transitions))
+	}
+	for i, st := range v8.States {
+		if got := v9.States[i]; got.ID != st.ID || got.Label != st.Label || got.Column != st.Column {
+			t.Errorf("feature@9 state %d = %+v, feature@8 %+v", i, v9.States[i], st)
+		}
+	}
+	for v := 4; v <= 8; v++ {
+		w, _ := cat.Get(workflow.Ref{Name: "feature", Version: v})
+		refinement, _ := w.StateByID("refinement")
+		if _, ok := w.DesignRequiredTarget(refinement); ok {
+			t.Errorf("feature@%d has no design_required move", v)
+		}
+	}
+	refinement, _ := v9.StateByID("refinement")
+	if to, ok := v9.DesignRequiredTarget(refinement); !ok || to.ID != "architecture" {
+		t.Errorf("feature@9 DesignRequiredTarget = %q, %t", to.ID, ok)
+	}
+}
+
 // TestPublishedModelAliases reads the real harness/claude.yaml: each alias that `--model` and the
 // agent definitions name resolves to its model id.
 func TestPublishedModelAliases(t *testing.T) {
