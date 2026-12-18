@@ -62,6 +62,45 @@ func TestDelegation(t *testing.T) {
 	}
 }
 
+func TestRefinementQuestions(t *testing.T) {
+	const base = "workflows:\n  default: feature\n  enabled:\n    feature: 1\n"
+	tests := map[string]struct {
+		extra   string
+		want    string
+		wantErr string
+	}{
+		"not set: ask":         {"", QuestionsAsk, ""},
+		"refinement only":      {"refinement:\n", QuestionsAsk, ""},
+		"empty refinement":     {"refinement: {}\n", QuestionsAsk, ""},
+		"empty value":          {"refinement:\n  questions:\n", QuestionsAsk, ""},
+		"empty string":         {"refinement:\n  questions: \"\"\n", QuestionsAsk, ""},
+		"ask":                  {"refinement:\n  questions: ask\n", QuestionsAsk, ""},
+		"decide":               {"refinement:\n  questions: decide\n", QuestionsDecide, ""},
+		"capitalised":          {"refinement:\n  questions: Decide\n", "", `refinement.questions: "Decide" must be ask or decide`},
+		"yes":                  {"refinement:\n  questions: yes\n", "", `refinement.questions: "yes" must be ask or decide`},
+		"a list":               {"refinement:\n  questions: [ask, decide]\n", "", "refinement.questions must be ask or decide"},
+		"unknown key":          {"refinement:\n  mode: decide\n", "", "field mode not found"},
+		"misplaced at the top": {"questions: decide\n", "", "field questions not found"},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			cfg, err := Decode([]byte(base + tc.extra))
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("Decode error = %v, want %q", err, tc.wantErr)
+				}
+				return
+			}
+			if err != nil || cfg.Refinement.Questions != tc.want {
+				t.Fatalf("Decode = %q, %v; want %q", cfg.Refinement.Questions, err, tc.want)
+			}
+			if cfg.Decides() != (tc.want == QuestionsDecide) {
+				t.Errorf("Decides() = %t for %q", cfg.Decides(), tc.want)
+			}
+		})
+	}
+}
+
 func TestValidateRejects(t *testing.T) {
 	tests := map[string]struct {
 		cfg  Config
