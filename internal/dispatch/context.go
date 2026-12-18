@@ -14,6 +14,11 @@ import (
 // where a refiner's six questions were cut after the third). When something is cut anyway, the task
 // says so (clip, fitThread).
 const (
+	// taskLimit is the most bytes an agent's task holds, whatever its parts (NFR-1). 256 000 bytes
+	// are about 65 000 to 75 000 tokens, a third of a 200 000-token context window, which leaves the
+	// agent room to work: chosen by the maintainer on #309. Service.runAgent fits every task to it, and
+	// does not start an agent whose task is over it once every part that can be cut is.
+	taskLimit = 256000
 	// ticketBodyLimit is how much of a ticket's body the agents that implement, reproduce or review
 	// it get. The body is their specification: it holds the refined ticket, the design, the split,
 	// the original request and the engine's blocks, so the limit leaves room for all of them.

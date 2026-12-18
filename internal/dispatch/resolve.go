@@ -308,8 +308,8 @@ func (rr *resolveRun) resolve(ctx context.Context) error {
 		}
 	}
 	rr.ranAgent = true
-	task := resolveTask(s.Repo, base, head, rr.conflicts, rr.cmd)
-	out, err := r.resolveAndCheck(ctx, task, gitops.MergeResult{Conflicts: rr.conflicts}, false)
+	t := task{fixed("the conflicts and your guidance", "shorten the guidance after the command", resolveTask(s.Repo, base, head, rr.conflicts, rr.cmd))}
+	out, err := r.resolveAndCheck(ctx, t, gitops.MergeResult{Conflicts: rr.conflicts}, false)
 	if err != nil {
 		return rr.failRun(ctx, err)
 	}

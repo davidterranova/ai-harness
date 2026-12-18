@@ -163,7 +163,7 @@ func (r *stateRun) review(ctx context.Context) error {
 			}
 		}
 	}
-	res, err := s.runAgent(ctx, agentRequest(r, task))
+	res, err := s.runAgent(ctx, number, r.agent, ticketTaskOf(task))
 	r.add(res)
 	if err != nil {
 		return err

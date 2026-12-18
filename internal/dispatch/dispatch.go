@@ -324,11 +324,11 @@ func (s *Service) ask(ctx context.Context, number int64, cmd Command) error {
 		return err
 	}
 	s.setAgentLabel(ctx, number, labelWorking)
-	task := AskTask(s.Repo, is, comments, cmd)
+	text := AskTask(s.Repo, is, comments, cmd)
 	if onPull {
-		task = AskPullTask(s.Repo, s.pullContext(ctx, pr), comments, cmd)
+		text = AskPullTask(s.Repo, s.pullContext(ctx, pr), comments, cmd)
 	}
-	res, runErr := s.runAgent(ctx, agent.Request{Agent: a, Task: task, Dir: s.Dir})
+	res, runErr := s.runAgent(ctx, number, a, task{fixed(askPart, askShorten, text)})
 	if onPull {
 		s.discardPull(ctx, number)
 	}

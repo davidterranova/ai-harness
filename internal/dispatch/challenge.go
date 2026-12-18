@@ -300,10 +300,10 @@ func (e *unusableError) Error() string { return "no usable report: " + strings.J
 // (MaxAttempts) when it is not. check gets whether the attempt is the last. A reply that ends with
 // NEEDS_INPUT: is a *questionError, or, when askIsProblem, a problem told to the agent like the
 // others. add gets each run's figures.
-func (r *stateRun) attempts(ctx context.Context, a agent.Agent, task, retry string, add func(agent.Result), askIsProblem bool, check func(text string, last bool) ([]string, error)) (string, error) {
+func (r *stateRun) attempts(ctx context.Context, a agent.Agent, t task, retry string, add func(agent.Result), askIsProblem bool, check func(text string, last bool) ([]string, error)) (string, error) {
 	s := r.s
 	for attempt := 1; ; attempt++ {
-		res, err := s.runAgent(ctx, agent.Request{Agent: a, Task: task, Dir: s.Dir})
+		res, err := s.runAgent(ctx, r.is.Number, a, t)
 		add(res)
 		if err != nil {
 			return "", err
@@ -326,7 +326,7 @@ func (r *stateRun) attempts(ctx context.Context, a agent.Agent, task, retry stri
 		if attempt == MaxAttempts {
 			return "", &unusableError{problems: problems}
 		}
-		task = strings.Join(problems, "\n") + "\n\n" + retry
+		t = fixedTask(followUpPart, strings.Join(problems, "\n")+"\n\n"+retry)
 	}
 }
 
@@ -429,7 +429,7 @@ func (r *stateRun) challenge(ctx context.Context, first writtenRefinement, in re
 	task := ChallengeTask(s.Repo, r.is, r.comments, in.base, view, in.original, hasPrinciples(s.Dir))
 	s.Log.Info("challenge started", "issue", n, "agent", ch.Name)
 	var found []*challengeFinding
-	_, err = r.attempts(ctx, ch, task, challengeRetry, cr.add, true, func(text string, _ bool) ([]string, error) {
+	_, err = r.attempts(ctx, ch, ticketTaskOf(task), challengeRetry, cr.add, true, func(text string, _ bool) ([]string, error) {
 		var problems []string
 		found, problems = parseChallenge(text, ids)
 		return problems, nil
@@ -497,7 +497,7 @@ func (r *stateRun) amend(ctx context.Context, cr *challengeRound, first writtenR
 	s.Log.Info("amend run started", "issue", n, "agent", r.agent.Name, "amend", len(amends))
 	var amended refinement
 	var mentions map[int]amendMention
-	_, err := r.attempts(ctx, r.agent, task, retry, r.add, false, func(text string, last bool) ([]string, error) {
+	_, err := r.attempts(ctx, r.agent, ticketTaskOf(task), retry, r.add, false, func(text string, last bool) ([]string, error) {
 		rf, ok := parseRefinement(text)
 		if !ok {
 			return []string{"Your last message has no `TICKET:` section, so it is not a report."}, nil
