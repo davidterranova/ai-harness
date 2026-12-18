@@ -475,12 +475,21 @@ const versionJSONRequest = "`harness version` prints the engine version as text.
 // runRealRefiner runs the real refiner on task, on the default model to keep the cost to cents.
 func runRealRefiner(t *testing.T, task string) agent.Result {
 	t.Helper()
+	return runRealRefinerIn(t, project.QuestionsAsk, task)
+}
+
+// runRealRefinerIn is runRealRefiner in a repository whose refinement.questions is questions.
+func runRealRefinerIn(t *testing.T, questions, task string) agent.Result {
+	t.Helper()
 	cfg, err := agent.Load(os.DirFS("../../harness"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	a, err := cfg.Agent("refiner")
 	if err != nil {
+		t.Fatal(err)
+	}
+	if a, err = questionsMode(cfg, a, project.Config{Refinement: project.RefinementSettings{Questions: questions}}); err != nil {
 		t.Fatal(err)
 	}
 	if a.Model, err = cfg.ResolveModel("default"); err != nil {
