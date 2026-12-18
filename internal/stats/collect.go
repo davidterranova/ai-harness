@@ -42,9 +42,9 @@ func Collect(ctx context.Context, src Source, bot string, budgets Budgets, since
 	if err != nil {
 		return nil, err
 	}
-	recent, err := src.CommentsSince(ctx, since)
+	recent, err := recentItems(ctx, src, since, links)
 	if err != nil {
-		return nil, fmt.Errorf("list comments since %s: %w", since.UTC().Format(time.RFC3339), err)
+		return nil, err
 	}
 	found := discover(recent, bot, since, links)
 	owners := make([]int64, 0, len(found))
@@ -68,6 +68,7 @@ func Collect(ctx context.Context, src Source, bot string, budgets Budgets, since
 type links struct {
 	ticketOf map[int64]int64   // pull request -> ticket
 	pullsOf  map[int64][]int64 // ticket -> its pull requests
+	pulls    []int64           // every open and merged pull request, linked or not
 }
 
 // readLinks reads the open and merged pull requests; a closed, unmerged one is not listed by the port.
@@ -82,6 +83,9 @@ func readLinks(ctx context.Context, src Source) (links, error) {
 	}
 	l := links{ticketOf: map[int64]int64{}, pullsOf: map[int64][]int64{}}
 	for _, pr := range append(open, merged...) {
+		if !slices.Contains(l.pulls, pr.Number) {
+			l.pulls = append(l.pulls, pr.Number)
+		}
 		if n, ok := nextactions.LinkedIssue(pr); ok && !slices.Contains(l.pullsOf[n], pr.Number) {
 			l.ticketOf[pr.Number] = n
 			l.pullsOf[n] = append(l.pullsOf[n], pr.Number)
@@ -90,21 +94,40 @@ func readLinks(ctx context.Context, src Source) (links, error) {
 	return l, nil
 }
 
-// discover finds the runs of the period among the comments written or edited since then, by the
-// ticket they were done for: the one their record names, else the one their pull request is linked
-// to, else the issue or pull request they are on.
-func discover(comments []forge.Comment, bot string, since time.Time, l links) map[int64][]forge.Comment {
-	found := map[int64][]forge.Comment{}
-	for _, c := range comments {
-		if c.Author != bot {
+// recentItems reads what may report a run of the period: the comments written or edited since then
+// and, because that listing has no line comments, the line comments of the open and merged pull
+// requests, where an /ai ask on a diff line reports its run on a platform whose threads take replies.
+func recentItems(ctx context.Context, src Source, since time.Time, l links) ([]item, error) {
+	comments, err := src.CommentsSince(ctx, since)
+	if err != nil {
+		return nil, fmt.Errorf("list comments since %s: %w", since.UTC().Format(time.RFC3339), err)
+	}
+	items := commentItems(comments)
+	for _, p := range l.pulls {
+		lines, err := src.ListLineComments(ctx, p)
+		if err != nil {
+			return nil, fmt.Errorf("list line comments of pull request #%d: %w", p, err)
+		}
+		items = append(items, lineItems(p, lines)...)
+	}
+	return items, nil
+}
+
+// discover finds the runs of the period among the given items, by the ticket they were done for: the
+// one their record names, else the one their pull request is linked to, else the issue or pull
+// request they are on.
+func discover(items []item, bot string, since time.Time, l links) map[int64][]item {
+	found := map[int64][]item{}
+	for _, c := range items {
+		if c.author != bot {
 			continue
 		}
-		run, ok, _ := usage.Read(c.Body) // a malformed record is logged when the run is counted
-		if !ok || runTime(run, c.CreatedAt).Before(since) {
+		run, ok, _ := usage.Read(c.body) // a malformed record is logged when the run is counted
+		if !ok || runTime(run, c.created).Before(since) {
 			continue
 		}
-		owner := c.Number
-		if t, ok := l.ticketOf[c.Number]; ok {
+		owner := c.number
+		if t, ok := l.ticketOf[c.number]; ok {
 			owner = t
 		}
 		if run.Record != nil && run.Record.Ticket != 0 {
@@ -139,9 +162,9 @@ type item struct {
 	created      time.Time
 }
 
-// ticket reads ticket n, its budget and every run done for it. recent are the comments of the period
+// ticket reads ticket n, its budget and every run done for it. recent are the items of the period
 // that named it: those on an issue or pull request it does not read otherwise still count.
-func (c *collector) ticket(ctx context.Context, n int64, recent []forge.Comment) (Ticket, error) {
+func (c *collector) ticket(ctx context.Context, n int64, recent []item) (Ticket, error) {
 	is, err := c.src.GetIssue(ctx, n)
 	missing := errors.Is(err, forge.ErrNotFound)
 	if err != nil && !missing {
@@ -161,8 +184,8 @@ func (c *collector) ticket(ctx context.Context, n int64, recent []forge.Comment)
 		}
 	}
 	for _, rc := range recent {
-		if !slices.Contains(read, rc.Number) {
-			items = append(items, commentItems([]forge.Comment{rc})...)
+		if !slices.Contains(read, rc.number) {
+			items = append(items, rc)
 		}
 	}
 	sort.SliceStable(items, func(i, j int) bool { return items[i].created.Before(items[j].created) })
@@ -222,10 +245,15 @@ func (c *collector) pullItems(ctx context.Context, pull int64, withComments bool
 	if err != nil {
 		return nil, fmt.Errorf("list line comments of pull request #%d: %w", pull, err)
 	}
+	return append(items, lineItems(pull, lines)...), nil
+}
+
+func lineItems(pull int64, lines []forge.LineComment) []item {
+	out := make([]item, 0, len(lines))
 	for _, l := range lines {
-		items = append(items, item{number: pull, id: l.ID, author: l.Author, body: l.Body, created: l.CreatedAt})
+		out = append(out, item{number: pull, id: l.ID, author: l.Author, body: l.Body, created: l.CreatedAt})
 	}
-	return items, nil
+	return out
 }
 
 func commentItems(comments []forge.Comment) []item {
