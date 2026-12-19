@@ -76,7 +76,7 @@ func setup(t *testing.T, runner agent.Runner) (*forge.Memory, *Service) {
 	mem := forge.NewMemory(workflow.ExclusiveScopes)
 	mem.Permissions["dev"] = forge.PermissionWrite
 	mem.Permissions["owner"] = forge.PermissionOwner
-	for _, name := range []string{"ai/working", "ai/failed", "ai/needs-input", "ai/paused"} {
+	for _, name := range []string{"ai/working", "ai/failed", "ai/needs-input", "ai/paused", "ai/deferred"} {
 		if _, err := mem.EnsureLabel(context.Background(), forge.LabelSpec{Name: name}); err != nil {
 			t.Fatal(err)
 		}

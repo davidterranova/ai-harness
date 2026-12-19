@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
@@ -293,13 +294,23 @@ func (s *Service) askLine(ctx context.Context, number int64, cmd Command, pr for
 	res, runErr := s.runAgent(ctx, number, a, AskLineTask(s.Repo, s.pullContext(ctx, pr), cmd, entries))
 	s.discardPull(ctx, number)
 	if runErr != nil {
-		s.Log.Error("agent run failed", "issue", number, "agent", a.Name, "error", runErr)
-		if keep == "" {
-			keep = labelFailed
+		body := ""
+		if lim, ok := agent.UsageLimit(runErr); ok {
+			// A line's question is not deferred: the person posts it again after the reset (FR-22).
+			s.Log.Warn("line command stopped by the usage limit", "issue", number, "agent", a.Name, "until", lim.ResetAt.UTC().Format(time.RFC3339), "gated", lim.Gated)
+			body = limitReply(a.Name, cmd.Verb, lim, false)
+			if limitSpent(lim, res) {
+				body += "\n\n" + s.closing(s.askUsage(ctx, is, pr, claim.ID, claim.thread), a, res, usage.Failed)
+			}
+		} else {
+			s.Log.Error("agent run failed", "issue", number, "agent", a.Name, "error", runErr)
+			if keep == "" {
+				keep = labelFailed
+			}
+			body = fmt.Sprintf("**ai-harness**: the `%s` agent could not answer: %s\n\n%s\n\n%s",
+				a.Name, oneLine(runErr.Error()), askRetryLine(runErr, s.RunURL), s.closing(s.askUsage(ctx, is, pr, claim.ID, claim.thread), a, res, usage.Failed))
 		}
 		s.setAgentLabel(ctx, number, keep)
-		body := fmt.Sprintf("**ai-harness**: the `%s` agent could not answer: %s\n\n%s\n\n%s",
-			a.Name, oneLine(runErr.Error()), askRetryLine(runErr, s.RunURL), s.closing(s.askUsage(ctx, is, pr, claim.ID, claim.thread), a, res, usage.Failed))
 		if err := s.finishLine(ctx, number, claim, cmd, body); err != nil {
 			return err
 		}

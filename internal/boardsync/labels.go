@@ -26,6 +26,7 @@ var agentLabels = []forge.LabelSpec{
 	{Name: "ai/needs-input", Color: colorAgent, Description: "An agent is waiting for an answer"},
 	{Name: "ai/failed", Color: colorFailed, Description: "The last agent run failed"},
 	{Name: "ai/paused", Color: colorAgent, Description: "Agents are paused on this ticket"},
+	{Name: "ai/deferred", Color: colorAgent, Description: "An agent run waits for the usage limit to reset"},
 }
 
 // LabelSpecs lists every label the harness manages in a repository: the status labels of every

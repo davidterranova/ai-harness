@@ -596,6 +596,10 @@ func (r *stateRun) amend(ctx context.Context, cr *challengeRound, first writtenR
 func runFailure(err error) string {
 	var jd *jobDeadlineError
 	var u *unusableError
+	if lim, ok := agent.UsageLimit(err); ok {
+		// The challenge is not deferred (A-9): the round ends without it, and the note gives the reset.
+		return "the challenger reached the usage limit, which " + resetClause(lim)
+	}
 	switch {
 	case errors.As(err, &jd):
 		return "the job's time ran out"

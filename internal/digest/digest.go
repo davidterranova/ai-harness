@@ -110,10 +110,16 @@ type Ticket struct {
 	Label  string
 }
 
-// AgentRuns adds up one agent's runs.
+// AgentRuns adds up one agent's runs. Deferred counts the runs the usage limit stopped and that run
+// again after it resets, apart from Failed.
 type AgentRuns struct {
-	Runs, Failed int
-	CostUSD      float64
+	Runs, Failed, Deferred int
+	CostUSD                float64
+}
+
+// add returns the sum of a and b.
+func (a AgentRuns) add(b AgentRuns) AgentRuns {
+	return AgentRuns{Runs: a.Runs + b.Runs, Failed: a.Failed + b.Failed, Deferred: a.Deferred + b.Deferred, CostUSD: a.CostUSD + b.CostUSD}
 }
 
 // attentionLabels mark tickets that wait for a human.
@@ -150,7 +156,7 @@ func Collect(ctx context.Context, name string, src Source, bot string, budgets s
 	}
 	report := stats.Aggregate(tickets, since, to)
 	for _, a := range report.ByAgent {
-		r.Runs[a.Key] = AgentRuns{Runs: a.Runs, Failed: a.Failed, CostUSD: a.CostUSD}
+		r.Runs[a.Key] = AgentRuns{Runs: a.Runs, Failed: a.Failed, Deferred: a.Deferred, CostUSD: a.CostUSD}
 	}
 	r.Spend = report.Tickets
 	comments, err := cached.CommentsSince(ctx, since)
@@ -212,18 +218,18 @@ func Render(repos []Repo, from, to time.Time, serverURL string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Agent activity from %s to %s (UTC), for every onboarded repository. Costs are Claude Code's estimates.\n\n",
 		from.UTC().Format("2006-01-02 15:04"), to.UTC().Format("2006-01-02 15:04"))
-	b.WriteString("| Repository | Open tickets | Runs | Failed | Cost |\n|---|---|---|---|---|\n")
+	b.WriteString("| Repository | Open tickets | Runs | Failed | Deferred | Cost |\n|---|---|---|---|---|---|\n")
 	var total AgentRuns
 	for _, r := range repos {
 		if r.Err != nil {
-			fmt.Fprintf(&b, "| %s | could not be read: %s | | | |\n", r.Name, oneLine(r.Err.Error()))
+			fmt.Fprintf(&b, "| %s | could not be read: %s | | | | |\n", r.Name, oneLine(r.Err.Error()))
 			continue
 		}
 		sum := r.sum()
-		total.Runs, total.Failed, total.CostUSD = total.Runs+sum.Runs, total.Failed+sum.Failed, total.CostUSD+sum.CostUSD
-		fmt.Fprintf(&b, "| %s | %s | %d | %d | ~$%.2f |\n", r.Name, r.statuses(), sum.Runs, sum.Failed, sum.CostUSD)
+		total = total.add(sum)
+		fmt.Fprintf(&b, "| %s | %s | %d | %d | %d | ~$%.2f |\n", r.Name, r.statuses(), sum.Runs, sum.Failed, sum.Deferred, sum.CostUSD)
 	}
-	fmt.Fprintf(&b, "| **All** | | **%d** | **%d** | **~$%.2f** |\n", total.Runs, total.Failed, total.CostUSD)
+	fmt.Fprintf(&b, "| **All** | | **%d** | **%d** | **%d** | **~$%.2f** |\n", total.Runs, total.Failed, total.Deferred, total.CostUSD)
 
 	b.WriteString("\n## Waiting for a human\n\n")
 	any := false
@@ -243,17 +249,16 @@ func Render(repos []Repo, from, to time.Time, serverURL string) string {
 	agents := map[string]AgentRuns{}
 	for _, r := range repos {
 		for name, a := range r.Runs {
-			t := agents[name]
-			agents[name] = AgentRuns{Runs: t.Runs + a.Runs, Failed: t.Failed + a.Failed, CostUSD: t.CostUSD + a.CostUSD}
+			agents[name] = agents[name].add(a)
 		}
 	}
 	if len(agents) == 0 {
 		b.WriteString("No agent ran.\n")
 	} else {
-		b.WriteString("| Agent | Runs | Failed | Cost |\n|---|---|---|---|\n")
+		b.WriteString("| Agent | Runs | Failed | Deferred | Cost |\n|---|---|---|---|---|\n")
 		for _, name := range sortedKeys(agents) {
 			a := agents[name]
-			fmt.Fprintf(&b, "| %s | %d | %d | ~$%.2f |\n", name, a.Runs, a.Failed, a.CostUSD)
+			fmt.Fprintf(&b, "| %s | %d | %d | %d | ~$%.2f |\n", name, a.Runs, a.Failed, a.Deferred, a.CostUSD)
 		}
 	}
 	renderSpend(&b, repos, serverURL)
@@ -321,7 +326,7 @@ func renderChallenges(b *strings.Builder, repos []Repo) {
 func (r Repo) sum() AgentRuns {
 	var s AgentRuns
 	for _, a := range r.Runs {
-		s.Runs, s.Failed, s.CostUSD = s.Runs+a.Runs, s.Failed+a.Failed, s.CostUSD+a.CostUSD
+		s = s.add(a)
 	}
 	return s
 }

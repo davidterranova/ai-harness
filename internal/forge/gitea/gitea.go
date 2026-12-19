@@ -289,6 +289,9 @@ func (c *Client) ListIssues(ctx context.Context, f forge.ListFilter) ([]forge.Is
 	if !f.Since.IsZero() {
 		q.Set("since", f.Since.UTC().Format(time.RFC3339))
 	}
+	if f.Label != "" {
+		q.Set("labels", f.Label)
+	}
 	raw, err := pages[apiIssue](ctx, c, c.repoPath("/issues"), q)
 	if err != nil {
 		return nil, err
@@ -296,8 +299,12 @@ func (c *Client) ListIssues(ctx context.Context, f forge.ListFilter) ([]forge.Is
 	out := make([]forge.Issue, 0, len(raw))
 	for _, i := range raw {
 		c.rememberIssue(i)
-		if i.PullRequest == nil {
-			out = append(out, i.toDomain())
+		if i.PullRequest != nil {
+			continue
+		}
+		// Gitea discards a label it does not know and then filters nothing: keep the filter's word.
+		if is := i.toDomain(); f.Label == "" || is.HasLabel(f.Label) {
+			out = append(out, is)
 		}
 	}
 	return out, nil

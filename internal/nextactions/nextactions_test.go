@@ -119,6 +119,8 @@ func TestBuild(t *testing.T) {
 			want: []string{"Answer in a plain comment (no `/ai`)"}},
 		{name: "failed lists retry", raw: featureV6, state: "in-progress", open: true, labels: []string{LabelFailed},
 			want: []string{"Read the failure comment, then `/ai retry`", "- `/ai retry`"}},
+		{name: "deferred says it runs again by itself, and lists retry and stop", raw: featureV6, state: "in-progress", open: true, labels: []string{LabelDeferred},
+			want: []string{"`ai/deferred`: the agent waits for the usage limit to reset", "- `/ai retry`", "- `/ai stop`"}},
 		{name: "paused says how to resume and drops fix and retry", raw: featureV6, state: "refinement", open: true, labels: []string{LabelPaused},
 			want:    []string{"`ai/paused`: agents are paused on this ticket. Comment `/ai resume` to resume", "- `/ai resume`", "`/ai ask", "`/ai approve`"},
 			notWant: []string{"- `/ai retry`", "- `/ai fix", "- `/ai stop`"}},
@@ -169,7 +171,7 @@ func TestBuildCoversEveryStateOfEveryWorkflow(t *testing.T) {
 	for _, raw := range []string{featureV6, bugV1} {
 		w := decode(t, raw)
 		for _, st := range w.States {
-			for _, labels := range [][]string{nil, {LabelWorking}, {LabelNeedsInput}, {LabelFailed}, {LabelPaused}} {
+			for _, labels := range [][]string{nil, {LabelWorking}, {LabelNeedsInput}, {LabelFailed}, {LabelPaused}, {LabelDeferred}} {
 				got := Build(Ticket{Workflow: w, State: st, Open: true, Labels: labels, Plans: planner})
 				if !strings.Contains(got, st.Column) || !strings.Contains(got, "/ai ask") {
 					t.Errorf("%s %s %v:\n%s", w.Ref(), st.ID, labels, got)

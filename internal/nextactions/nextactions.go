@@ -30,6 +30,7 @@ const (
 	LabelNeedsInput = "ai/needs-input"
 	LabelFailed     = "ai/failed"
 	LabelPaused     = "ai/paused"
+	LabelDeferred   = "ai/deferred"
 )
 
 // Implementer is the agent that works on a ticket's branch.
@@ -155,6 +156,7 @@ var labelAdvice = []struct{ label, text string }{
 	{LabelWorking, "an agent is working. Wait for its report in a comment, or `/ai stop` it."},
 	{LabelNeedsInput, "the agent asked a question. Answer in a plain comment (no `/ai`), or `/ai fix <instructions>`."},
 	{LabelFailed, "the last run failed. Read the failure comment, then `/ai retry`."},
+	{LabelDeferred, "the agent waits for the usage limit to reset, and runs again by itself after it. `/ai retry` runs it now, `/ai stop` cancels it."},
 	{LabelPaused, "agents are paused on this ticket. Comment `/ai resume` to resume."},
 }
 

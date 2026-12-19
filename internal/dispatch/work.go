@@ -137,8 +137,8 @@ func entryID(events []forge.LabelEvent, label string) int64 {
 }
 
 // due decides whether the state's agent should run now: never yet for this entry (round 1), a
-// retry was asked since the last run, or the last run asked a question and an allowed human has
-// answered since (the next round).
+// retry was asked since the last run, the last run was deferred and the usage limit has reset since,
+// or the last run asked a question and an allowed human has answered since (the next round).
 func (s *Service) due(ctx context.Context, comments []forge.Comment, agentName string, entry int64) (round int, answer *forge.Comment, err error) {
 	runs := runRecords(comments, s.Bot, agentName, entry)
 	if len(runs) == 0 {
@@ -149,6 +149,10 @@ func (s *Service) due(ctx context.Context, comments []forge.Comment, agentName s
 		if c.ID > last.comment.ID && c.Author == s.Bot && strings.Contains(c.Body, retryMarker) {
 			return last.round + 1, nil, nil
 		}
+	}
+	if d, ok := parseDeferral(last.comment); ok && d.kind == deferralState && !d.until.After(s.now()) {
+		// The last run was deferred and the usage limit has reset since: it runs again, once.
+		return last.round + 1, nil, nil
 	}
 	if !last.question {
 		return 0, nil, nil
@@ -290,6 +294,9 @@ func (s *Service) RunState(ctx context.Context, number int64) (bool, error) {
 			body += "\n\n" + r.closing(usage.Failed)
 			return true, s.finishRun(ctx, number, claim.ID, body+"\n\n"+r.tag)
 		}
+		if lim, ok := agent.UsageLimit(err); ok {
+			return true, r.deferRun(ctx, lim)
+		}
 		s.Log.Error("state run failed", "issue", number, "agent", a.Name, "error", err)
 		s.setAgentLabel(ctx, number, labelFailed)
 		next := fmt.Sprintf("[Run log](%s). Comment `/ai retry` to run it again.", s.RunURL)
@@ -307,6 +314,25 @@ func (s *Service) RunState(ctx context.Context, number int64) (bool, error) {
 		return true, s.finishRun(ctx, number, claim.ID, body+"\n\n"+r.tag)
 	}
 	return true, nil
+}
+
+// deferRun ends a state run that the usage limit stopped, or that the gate held: the ticket gets
+// ai/deferred, and the claim becomes the deferral comment, with the run tag and the deferral marker,
+// so the run is due again once the limit resets (due). A run that spent something, which a held run
+// before its first attempt has not, records it with the reset time.
+func (r *stateRun) deferRun(ctx context.Context, lim *agent.UsageLimitError) error {
+	s, number := r.s, r.is.Number
+	body := s.deferralBody(r.agent.Name, lim)
+	if ci := r.ciStopped(); ci != "" {
+		body += "\n\n" + ci
+	}
+	if !lim.Gated || r.spent.Turns > 0 || r.spent.CostUSD > 0 {
+		body += "\n\n" + r.deferredClosing(lim.ResetAt)
+	}
+	body += "\n\n" + r.tag + "\n" + deferralMarker(lim, deferralState, 0)
+	s.supersedeCommand(ctx, number)
+	s.deferTicket(ctx, number, lim)
+	return s.finishRun(ctx, number, r.claim.ID, body)
 }
 
 // setByPerson reports whether the latest event that added the label was a person's: not the bot's,

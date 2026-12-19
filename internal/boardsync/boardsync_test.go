@@ -72,6 +72,11 @@ func TestDecide(t *testing.T) {
 			wantRef: "feature@2", wantState: "done",
 			wantRemove: []string{"ai/failed"},
 		},
+		"a closed issue loses its deferral": {
+			issue:   forge.Issue{Labels: []string{"workflow/feature@2", "status/done", "ai/deferred"}},
+			wantRef: "feature@2", wantState: "done",
+			wantRemove: []string{"ai/deferred"},
+		},
 		"an open issue keeps its agent-state label": {
 			issue:   forge.Issue{Open: true, Labels: []string{"workflow/feature@2", "status/in-progress", "ai/needs-input"}},
 			wantRef: "feature@2", wantState: "in-progress",

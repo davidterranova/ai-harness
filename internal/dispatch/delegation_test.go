@@ -21,7 +21,8 @@ func shippedService(t *testing.T, runner agent.Runner, projectOff bool) (*Servic
 		t.Fatal(err)
 	}
 	var logs bytes.Buffer
-	svc := &Service{Agents: cfg, Runner: runner, Dir: "/w", RunURL: "https://git/run/1",
+	// The forge is empty: runAgent reads it only for the deferred tickets, and there are none.
+	svc := &Service{T: forge.NewMemory(nil), Agents: cfg, Runner: runner, Dir: "/w", RunURL: "https://git/run/1",
 		States: &StateRunner{Project: project.Config{DelegationOff: projectOff}},
 		Log:    slog.New(slog.NewTextHandler(&logs, nil))}
 	return svc, &logs
