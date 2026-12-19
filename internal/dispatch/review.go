@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -114,21 +115,32 @@ func (s *Service) reviewFeedback(ctx context.Context, pr forge.PullRequest) (sec
 	if err != nil {
 		return section{}, err
 	}
-	var parts []string
+	type entry struct {
+		at   time.Time
+		text string
+	}
+	var entries []entry
 	for _, r := range reviews {
 		if strings.TrimSpace(r.Body) == "" {
 			continue
 		}
-		parts = append(parts, fmt.Sprintf("**Review by %s (%s)**:\n%s", r.Author, r.State, truncate(r.Body, reviewBodyLimit)))
+		entries = append(entries, entry{r.SubmittedAt, fmt.Sprintf("**Review by %s (%s)**:\n%s", r.Author, r.State, truncate(r.Body, reviewBodyLimit))})
 	}
 	for _, c := range comments {
 		body := strings.TrimSpace(replyMarker.ReplaceAllString(nextactions.Strip(c.Body), ""))
 		if body != "" {
-			parts = append(parts, fmt.Sprintf("**%s** on the pull request: %s", c.Author, truncate(body, commentLimit)))
+			entries = append(entries, entry{c.CreatedAt, fmt.Sprintf("**%s** on the pull request: %s", c.Author, truncate(body, commentLimit))})
 		}
 	}
-	if n := len(parts); n > 12 {
-		parts = parts[n-12:]
+	// Oldest first, so the 12-entry cap and a cut of the thread both drop the oldest entries, and
+	// the latest review comes last. Stable, so entries at the same time keep reviews before comments.
+	slices.SortStableFunc(entries, func(a, b entry) int { return a.at.Compare(b.at) })
+	if n := len(entries); n > 12 {
+		entries = entries[n-12:]
+	}
+	parts := make([]string, len(entries))
+	for i, e := range entries {
+		parts[i] = e.text
 	}
 	head := fmt.Sprintf("\n## Feedback on pull request #%d (`%s`)\n\nAddress it on the same branch; the latest review comes last.\n\n", pr.Number, pr.Head)
 	return threadOf(reviewFeedbackPart, rankReviewFeedback, head, parts, noLimit, noLimit, "\n"), nil

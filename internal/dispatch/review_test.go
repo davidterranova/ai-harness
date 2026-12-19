@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
@@ -165,6 +166,54 @@ func TestReviewFeedbackCutsEachReviewBody(t *testing.T) {
 				t.Error("more than the limit was kept")
 			}
 		})
+	}
+}
+
+// The review feedback is one thread in time order, reviews and pull request comments mixed, so a cut
+// drops the oldest entries, not the latest review (FR-3, AC-7).
+func TestReviewFeedbackIsInTimeOrder(t *testing.T) {
+	ctx := context.Background()
+	runner := &scriptRunner{replies: []agent.Result{{Text: "COMMIT: build: add a Makefile (#4)\n\nAdds the targets."}}}
+	mem, svc, _ := reviewSetup(t, runner)
+	if ran, err := svc.RunState(ctx, 4); err != nil || !ran {
+		t.Fatalf("implementer: %t %v", ran, err)
+	}
+	pr := mem.Pulls[0]
+	r1, c1, r2 := strings.Repeat("1", 1000), strings.Repeat("2", 1000), strings.Repeat("3", 1000)
+	// The memory forge stamps reviews from its own clock and comments with the real time, so the
+	// reviews are given times on either side of the comment.
+	comment, err := mem.Comment(ctx, pr.Number, "older comment "+c1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mem.Reviews[pr.Number] = append(mem.Reviews[pr.Number],
+		forge.Review{ID: 1, Author: "dev", State: forge.ReviewComment, Body: "older review " + r1, SubmittedAt: comment.CreatedAt.Add(-time.Minute)},
+		forge.Review{ID: 2, Author: "dev", State: forge.ReviewComment, Body: "latest review " + r2, SubmittedAt: comment.CreatedAt.Add(time.Minute)},
+	)
+	feedback, err := svc.reviewFeedback(ctx, pr)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	uncut := task{feedback}.String()
+	i1, i2, i3 := strings.Index(uncut, r1), strings.Index(uncut, c1), strings.Index(uncut, r2)
+	if i1 < 0 || i2 < 0 || i3 < 0 || i1 > i2 || i2 > i3 {
+		t.Fatalf("want the older review, the older comment, then the latest review, got them at %d, %d, %d:\n%s", i1, i2, i3, uncut)
+	}
+
+	limit := len(uncut) - 1500 // room for the newest entry only
+	got, cut, err := task{feedback}.fit(limit)
+	if err != nil || !cut {
+		t.Fatalf("fit: cut %t, %v", cut, err)
+	}
+	if len(got) > limit {
+		t.Errorf("the cut feedback is %d bytes, over %d", len(got), limit)
+	}
+	if !strings.Contains(got, "latest review "+r2) {
+		t.Errorf("the latest review must survive the cut:\n%s", got)
+	}
+	if strings.Contains(got, c1) || strings.Contains(got, r1) {
+		t.Errorf("the older entries must go first:\n%s", got)
 	}
 }
 
