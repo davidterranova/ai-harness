@@ -352,7 +352,7 @@ func (r *stateRun) readOnlyCheckout(ctx context.Context) (base string, done func
 // agent with retry, or else the function that delivers it. what names the report in the failure.
 func (r *stateRun) runReport(ctx context.Context, t task, what, retry string, check func(text string) (problems []string, deliver func() error, err error)) error {
 	var deliver func() error
-	_, err := r.attempts(ctx, r.agent, t, retry, r.add, false, func(text string, _ bool) ([]string, error) {
+	_, err := r.attempts(ctx, r.agent, r.resumeGate(), t, retry, r.add, false, func(text string, _ bool) ([]string, error) {
 		problems, d, err := check(text)
 		deliver = d
 		return problems, err

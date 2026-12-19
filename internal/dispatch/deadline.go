@@ -2,6 +2,7 @@ package dispatch
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -66,7 +67,16 @@ func (s *Service) logJobStop(msg string, number int64, agentName string) {
 // While a ticket of the repository, this one included, waits for the usage limit to reset, the call
 // does not start either: it returns an *agent.UsageLimitError with Gated set and the latest reset time
 // (held).
-func (s *Service) runAgent(ctx context.Context, issue int64, a agent.Agent, t task) (agent.Result, error) {
+//
+// With resume set, the first call is a check-retry resume of that session, and the same task runs
+// fresh when the resume fails (FR-3, FR-4). A call that stops at its turn limit is resumed once per
+// run, when the gate g allows it (FR-5 to FR-11, TD-1). Every call runs in s.Dir, where the CLI keeps
+// its sessions. The result holds the totals of every call, a segment for each call that resumed, and
+// the latest call's text and session, also with an error.
+func (s *Service) runAgent(ctx context.Context, issue int64, a agent.Agent, t task, g *resumeGate, resume string) (agent.Result, error) {
+	if g == nil {
+		g = &resumeGate{}
+	}
 	req := agent.Request{Agent: a, Dir: s.Dir, Delegation: s.delegationFor(a)}
 	if s.jobOver() {
 		return agent.Result{Delegation: req.Delegation}, &jobDeadlineError{timeout: s.JobTimeout}
@@ -85,17 +95,13 @@ func (s *Service) runAgent(ctx context.Context, issue int64, a agent.Agent, t ta
 		return agent.Result{Delegation: req.Delegation}, &agent.UsageLimitError{Agent: a.Name, ResetAt: until, Gated: true}
 	}
 	s.logDelegation(req.Agent, req.Delegation)
-	ctx, cancel := s.withDeadline(ctx)
-	defer cancel()
-	res, err := s.Runner.Run(ctx, req)
-	res.Delegation = req.Delegation
-	res.Text = neutralise(res.Text)
-	if err != nil {
-		if msg := neutralise(err.Error()); msg != err.Error() {
-			err = &neutralisedError{msg: msg, err: err}
-		}
+	run := &agentCalls{s: s, issue: issue, req: req, gate: g}
+	err = run.first(ctx, resume)
+	var tl *agent.TurnLimitError
+	if errors.As(err, &tl) {
+		err = run.afterTurnLimit(ctx, err)
 	}
-	return res, s.stopped(err)
+	return run.out, s.stopped(err)
 }
 
 // neutralisedError is an agent's error whose message quoted a usage marker: it shows the message with

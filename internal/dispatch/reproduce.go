@@ -33,7 +33,7 @@ func (r *stateRun) reproduce(ctx context.Context) error {
 	}
 	t := ReproduceTask(s.Repo, r.is, r.comments, branch, resumed, r.answer).and(fixed(mergePart, "", mergeTask(base, merge)))
 	for attempt := 1; ; attempt++ {
-		res, err := s.runAgent(ctx, number, r.agent, t)
+		res, err := s.runAgent(ctx, number, r.agent, t, r.resumeGate(), "") // no session resume on its retries (out of scope)
 		r.add(res)
 		if err != nil {
 			return err

@@ -300,12 +300,19 @@ func (e *unusableError) Error() string { return "no usable report: " + strings.J
 // attempts runs agent a on task until its reply is a report check accepts, with one more attempt
 // (MaxAttempts) when it is not. check gets whether the attempt is the last. A reply that ends with
 // NEEDS_INPUT: is a *questionError, or, when askIsProblem, a problem told to the agent like the
-// others. add gets each run's figures.
-func (r *stateRun) attempts(ctx context.Context, a agent.Agent, t task, retry string, add func(agent.Result), askIsProblem bool, check func(text string, last bool) ([]string, error)) (string, error) {
+// others. add gets each run's figures. g is the gate of agent a. The retry resumes the latest call's
+// session, and runs cold without one (TD-3, FR-4).
+func (r *stateRun) attempts(ctx context.Context, a agent.Agent, g *resumeGate, t task, retry string, add func(agent.Result), askIsProblem bool, check func(text string, last bool) ([]string, error)) (string, error) {
 	s := r.s
+	session := ""
 	for attempt := 1; ; attempt++ {
-		res, err := s.runAgent(ctx, r.is.Number, a, t)
+		resume := ""
+		if attempt > 1 {
+			resume = s.retrySession(r.is.Number, a.Name, session)
+		}
+		res, err := s.runAgent(ctx, r.is.Number, a, t, g, resume)
 		add(res)
+		session = res.SessionID
 		if err != nil {
 			return "", err
 		}
@@ -434,6 +441,7 @@ func (r *stateRun) editedSince(ctx context.Context, written string) (current str
 func (r *stateRun) challenge(ctx context.Context, first writtenRefinement, in refineInput) (*challengeRound, writtenRefinement) {
 	s, n := r.s, r.is.Number
 	cr := &challengeRound{Agent: agent.Agent{Name: challengerAgent}}
+	r.cr = cr // the gates count the challenge's spend
 	ok, why := r.budgetAllows(0)
 	if ok {
 		why = r.notRisky(first)
@@ -456,7 +464,7 @@ func (r *stateRun) challenge(ctx context.Context, first writtenRefinement, in re
 	t := ChallengeTask(s.Repo, r.is, r.comments, in.base, view, in.original, hasPrinciples(s.Dir))
 	s.Log.Info("challenge started", "issue", n, "agent", ch.Name)
 	var found []*challengeFinding
-	_, err = r.attempts(ctx, ch, t, challengeRetry, cr.add, true, func(text string, _ bool) ([]string, error) {
+	_, err = r.attempts(ctx, ch, r.newGate(), t, challengeRetry, cr.add, true, func(text string, _ bool) ([]string, error) {
 		var problems []string
 		found, problems = parseChallenge(text, ids)
 		return problems, nil
@@ -524,7 +532,7 @@ func (r *stateRun) amend(ctx context.Context, cr *challengeRound, first writtenR
 	s.Log.Info("amend run started", "issue", n, "agent", r.agent.Name, "amend", len(amends))
 	var amended refinement
 	var mentions map[int]amendMention
-	_, err := r.attempts(ctx, r.agent, t, retry, r.add, false, func(text string, last bool) ([]string, error) {
+	_, err := r.attempts(ctx, r.agent, r.resumeGate(), t, retry, r.add, false, func(text string, last bool) ([]string, error) {
 		rf, ok := parseRefinement(text)
 		if !ok {
 			return []string{"Your last message has no `TICKET:` section, so it is not a report."}, nil

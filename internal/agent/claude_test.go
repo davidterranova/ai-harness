@@ -14,14 +14,16 @@ import (
 	"time"
 )
 
-// fakeClaude writes a claude script that runs body after it has recorded, in rec, the path, the
-// `ls -l` line and a copy of the files of --append-system-prompt-file (prompt.*) and --agents
-// (agents.*).
+// fakeClaude writes a claude script that runs body after it has recorded, in rec, its arguments one
+// per line (argv), its working directory (cwd), and the path, the `ls -l` line and a copy of the files
+// of --append-system-prompt-file (prompt.*) and --agents (agents.*).
 func fakeClaude(t *testing.T, rec, body string) string {
 	t.Helper()
 	bin := filepath.Join(t.TempDir(), "claude")
 	script := fmt.Sprintf(`#!/bin/sh
 rec='%s'
+printf '%%s\n' "$@" > "$rec/argv"
+pwd > "$rec/cwd"
 while [ $# -gt 0 ]; do
   case "$1" in
     --append-system-prompt-file) n=prompt ;;
