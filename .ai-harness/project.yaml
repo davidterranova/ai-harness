@@ -21,3 +21,9 @@ checks:
 refinement:
   questions: decide
   challenge: on
+
+# The harness default of $5 (harness/claude.yaml) stopped too many of this repository's tickets,
+# which were then raised by hand with `/ai retry --budget <usd>`. A `--budget` on a ticket still
+# wins over this; the ceiling stays the harness's $50 (docs/usage.md#ticket-budget).
+limits:
+  ticket_budget_usd: 20
