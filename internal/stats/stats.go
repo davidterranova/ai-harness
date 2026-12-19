@@ -24,6 +24,9 @@ type Run struct {
 	// the comment that reports it.
 	At     time.Time
 	Failed bool
+	// Deferred is set for a run the usage limit stopped and that runs again after it resets: it
+	// counts apart from the failed runs, and its spend counts as any run's.
+	Deferred bool
 	// Usage is the run's totals, and Models their split by model. A run read from its footer has only
 	// a cost, under the model NotRecorded.
 	Usage  usage.Usage
@@ -67,11 +70,13 @@ type TicketRow struct {
 	Title  string
 	Open   bool
 	Pull   bool
-	// SpendUSD is the unrounded cost of every run done for the ticket, failed runs included.
+	// SpendUSD is the unrounded cost of every run done for the ticket, failed and deferred runs
+	// included.
 	SpendUSD  float64
 	BudgetUSD float64
 	Runs      int
 	Failed    int
+	Deferred  int
 }
 
 // Share is the part of its budget the ticket has spent, and false when it has no limit (a budget of
@@ -130,8 +135,8 @@ func (t TicketRow) ShareText() string {
 
 // Total adds up runs.
 type Total struct {
-	Key          string
-	Runs, Failed int
+	Key                    string
+	Runs, Failed, Deferred int
 	usage.Usage
 }
 
@@ -158,15 +163,18 @@ func Aggregate(tickets []Ticket, from, to time.Time) Report {
 			if run.Failed {
 				row.Failed++
 			}
+			if run.Deferred {
+				row.Deferred++
+			}
 			if run.At.Before(from) || run.At.After(to) {
 				continue
 			}
 			inPeriod = true
-			agents.add(run.Agent, run.Failed, run.Usage)
-			workflows.add(run.Workflow, run.Failed, run.Usage)
-			weeks.add(Week(run.At), run.Failed, run.Usage)
+			agents.add(run.Agent, run, run.Usage)
+			workflows.add(run.Workflow, run, run.Usage)
+			weeks.add(Week(run.At), run, run.Usage)
 			for _, m := range run.Models {
-				models.add(m.Model, run.Failed, m.Usage)
+				models.add(m.Model, run, m.Usage)
 			}
 		}
 		if !inPeriod {
@@ -185,15 +193,19 @@ func Aggregate(tickets []Ticket, from, to time.Time) Report {
 
 type totals map[string]Total
 
-func (ts totals) add(key string, failed bool, u usage.Usage) {
+// add counts run under key, with u, the run's usage or its share of one model.
+func (ts totals) add(key string, run Run, u usage.Usage) {
 	if key == "" {
 		key = NotRecorded
 	}
 	t := ts[key]
 	t.Key = key
 	t.Runs++
-	if failed {
+	if run.Failed {
 		t.Failed++
+	}
+	if run.Deferred {
+		t.Deferred++
 	}
 	t.Usage = t.Add(u)
 	ts[key] = t

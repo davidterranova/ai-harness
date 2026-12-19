@@ -22,13 +22,13 @@ func sample() Report {
 	return Report{
 		From: from, To: to,
 		Tickets: []TicketRow{
-			{Number: 4, Title: "Lint, then | format", Open: true, SpendUSD: 5.004, BudgetUSD: 5, Runs: 3, Failed: 1},
+			{Number: 4, Title: "Lint, then | format", Open: true, SpendUSD: 5.004, BudgetUSD: 5, Runs: 3, Failed: 1, Deferred: 1},
 			{Number: 7, Title: "Docs", SpendUSD: 3.25, Runs: 1},
 			{Number: 902, Title: "Bump", Open: true, Pull: true, SpendUSD: 0.126, Runs: 1},
 		},
-		OverBudget: []TicketRow{{Number: 4, Title: "Lint, then | format", Open: true, SpendUSD: 5.004, BudgetUSD: 5, Runs: 3, Failed: 1}},
+		OverBudget: []TicketRow{{Number: 4, Title: "Lint, then | format", Open: true, SpendUSD: 5.004, BudgetUSD: 5, Runs: 3, Failed: 1, Deferred: 1}},
 		ByAgent: []Total{
-			{Key: "implementer", Runs: 3, Failed: 1, Usage: usage.Usage{InputTokens: 11, OutputTokens: 20, CacheReadTokens: 5, CacheWriteTokens: 2, CostUSD: 1.23456}},
+			{Key: "implementer", Runs: 3, Failed: 1, Deferred: 1, Usage: usage.Usage{InputTokens: 11, OutputTokens: 20, CacheReadTokens: 5, CacheWriteTokens: 2, CostUSD: 1.23456}},
 			{Key: "reviewer", Runs: 1, Usage: usage.Usage{CostUSD: 0.5}},
 		},
 		ByModel:    []Total{{Key: "opus", Runs: 4, Failed: 1, Usage: usage.Usage{CostUSD: 1.73456}}},
@@ -110,7 +110,8 @@ func TestTheFormatsCarryTheSameRowsAndNumbers(t *testing.T) {
 			if j["spend_usd"].(float64) != row.SpendUSD || c[5] != strconv.FormatFloat(row.SpendUSD, 'f', -1, 64) {
 				t.Errorf("%s row %d spend: json %v, csv %v, want %v unrounded", table.name, i, j["spend_usd"], c[5], row.SpendUSD)
 			}
-			if j["runs"].(float64) != float64(row.Runs) || c[8] != strconv.Itoa(row.Runs) || j["failed"].(float64) != float64(row.Failed) || c[9] != strconv.Itoa(row.Failed) {
+			if j["runs"].(float64) != float64(row.Runs) || c[8] != strconv.Itoa(row.Runs) || j["failed"].(float64) != float64(row.Failed) || c[9] != strconv.Itoa(row.Failed) ||
+				j["deferred"].(float64) != float64(row.Deferred) || c[10] != strconv.Itoa(row.Deferred) {
 				t.Errorf("%s row %d runs: json %v, csv %v", table.name, i, j, c)
 			}
 			if !strings.Contains(md, fmt.Sprintf("| %s | %s | ", row.Ref(), cell(row.Title))) || !strings.Contains(md, fmt.Sprintf("~$%.2f | %s | %s |", row.SpendUSD, row.BudgetText(), row.ShareText())) {
@@ -133,19 +134,20 @@ func TestTheFormatsCarryTheSameRowsAndNumbers(t *testing.T) {
 		for i, row := range rows {
 			j, c := js[name][i], cs[name][i]
 			want := []string{name, row.Key, strconv.Itoa(row.Runs), strconv.Itoa(row.Failed), strconv.Itoa(row.InputTokens), strconv.Itoa(row.OutputTokens),
-				strconv.Itoa(row.CacheReadTokens), strconv.Itoa(row.CacheWriteTokens), strconv.FormatFloat(row.CostUSD, 'f', -1, 64)}
+				strconv.Itoa(row.CacheReadTokens), strconv.Itoa(row.CacheWriteTokens), strconv.FormatFloat(row.CostUSD, 'f', -1, 64), strconv.Itoa(row.Deferred)}
 			if strings.Join(c, ",") != strings.Join(want, ",") {
 				t.Errorf("%s csv row %v, want %v", name, c, want)
 			}
-			if j["key"] != row.Key || j["runs"].(float64) != float64(row.Runs) || j["cache_write_tokens"].(float64) != float64(row.CacheWriteTokens) || j["cost_usd"].(float64) != row.CostUSD {
+			if j["key"] != row.Key || j["runs"].(float64) != float64(row.Runs) || j["cache_write_tokens"].(float64) != float64(row.CacheWriteTokens) || j["cost_usd"].(float64) != row.CostUSD ||
+				j["deferred"].(float64) != float64(row.Deferred) {
 				t.Errorf("%s json row %v, want %+v", name, j, row)
 			}
-			if mdRow := fmt.Sprintf("| %s | %d | %d | %d | %d | %d | %d | ~$%.2f |", row.Key, row.Runs, row.Failed, row.InputTokens, row.OutputTokens, row.CacheReadTokens, row.CacheWriteTokens, row.CostUSD); !strings.Contains(md, mdRow) {
+			if mdRow := fmt.Sprintf("| %s | %d | %d | %d | %d | %d | %d | %d | ~$%.2f |", row.Key, row.Runs, row.Failed, row.Deferred, row.InputTokens, row.OutputTokens, row.CacheReadTokens, row.CacheWriteTokens, row.CostUSD); !strings.Contains(md, mdRow) {
 				t.Errorf("md misses %q:\n%s", mdRow, md)
 			}
 		}
 	}
-	for _, want := range []string{"# Agent runs in homelab/cqrs from 2026-12-11 07:00 to 2026-12-18 07:00 (UTC)", `| #4 | Lint, then \| format | open | ~$5.00 | $5.00 | 100% | 3 | 1 |`, "| PR #902 | Bump | open | ~$0.13 | none | — | 1 | 0 |", "| #7 | Docs | closed | ~$3.25 | no limit | no limit | 1 | 0 |"} {
+	for _, want := range []string{"# Agent runs in homelab/cqrs from 2026-12-11 07:00 to 2026-12-18 07:00 (UTC)", `| #4 | Lint, then \| format | open | ~$5.00 | $5.00 | 100% | 3 | 1 | 1 |`, "| PR #902 | Bump | open | ~$0.13 | none | — | 1 | 0 | 0 |", "| #7 | Docs | closed | ~$3.25 | no limit | no limit | 1 | 0 | 0 |"} {
 		if !strings.Contains(md, want) {
 			t.Errorf("md misses %q:\n%s", want, md)
 		}
@@ -183,7 +185,7 @@ func TestByPrintsOneTable(t *testing.T) {
 func TestWithoutRunsTheTablesAreEmpty(t *testing.T) {
 	r := Aggregate(nil, from, to)
 	md := write(t, r, "", "md")
-	for _, want := range []string{"No agent ran in this period.", "## Tickets\n\n| Ticket | Title | State | Spend | Budget | Used | Runs | Failed |\n|---|---|---|---|---|---|---|---|\n\n", "## By week\n\n| Week |"} {
+	for _, want := range []string{"No agent ran in this period.", "## Tickets\n\n| Ticket | Title | State | Spend | Budget | Used | Runs | Failed | Deferred |\n|---|---|---|---|---|---|---|---|---|\n\n", "## By week\n\n| Week |"} {
 		if !strings.Contains(md, want) {
 			t.Errorf("md misses %q:\n%s", want, md)
 		}
