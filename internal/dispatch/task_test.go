@@ -345,8 +345,8 @@ func TestTheStateAgentsTasksAreUnchangedUnderTheLimit(t *testing.T) {
 				"\n### Original request\n\nOriginal.\n" + discussion(comments) + answerText},
 		{"architect, a first round", DesignTask("o/r", is, nil, "main", "", "", "", nil, nil),
 			designHead + empty + "\n\n### Original request\n\n" + empty + "\n"},
-		{"reviewer", ReviewTask("o/r", is, pr, "All passed."),
-			"Review pull request #9 of the repository o/r: branch `ai/3-export` into `main`. The branch is checked out in the current directory; see the change with `git diff origin/main...HEAD` and `git log origin/main..HEAD`.\n\n## Ticket #3: Export\n\nTicket body.\n\n## Pull request description\n\nCloses #3\n\nAdds it.\n\n## Checks\n\nAll passed.\n"},
+		{"reviewer", ReviewTask("o/r", is, pr, "All passed.", firstRound),
+			"This is review round 1 of 3.\n\nReview pull request #9 of the repository o/r: branch `ai/3-export` into `main`. The branch is checked out in the current directory; see the change with `git diff origin/main...HEAD` and `git log origin/main..HEAD`.\n\n## Ticket #3: Export\n\nTicket body.\n\n## Pull request description\n\nCloses #3\n\nAdds it.\n\n## Checks\n\nAll passed.\n"},
 		{"reproducer", ReproduceTask("o/r", is, comments, "ai/3-export", true, answer),
 			"Reproduce the bug of issue #3 of the repository o/r. The repository is checked out in the current directory, on the branch `ai/3-export`.\n\nThe branch already holds earlier work on this issue: continue from it.\n\n## Issue #3: Export\n\nTicket body.\n" + discussion(comments) + answerText},
 	}
@@ -379,7 +379,7 @@ func TestTheStateAgentsTasksAreCutInTheOrderOfTheRanks(t *testing.T) {
 	checks := "The engine ran the repository's checks on this branch:\n\n- `make check`: **failed**\n\n```\n" + strings.Repeat("e", 5000) + "\n```\n"
 	pr := forge.PullRequest{Number: 9, Head: "ai/3-export", Base: "main", Body: strings.Repeat("d", 5000)}
 	decisions := []string{"- **TD-1** Keep the table in memory."}
-	review := ReviewTask("o/r", is, pr, checks).and(designTask("", decisions, design, true)...).and(fixed(wholeFeaturePart, "", wholeFeatureTask))
+	review := ReviewTask("o/r", is, pr, checks, firstRound).and(designTask("", decisions, design, true)...).and(fixed(wholeFeaturePart, "", wholeFeatureTask))
 	tests := []struct {
 		name string
 		tk   task

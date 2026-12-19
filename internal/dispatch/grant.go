@@ -21,7 +21,7 @@ const (
 	// version: a ticket that stopped before the review count was recorded is told apart by it.
 	legacyStopPhrase = "Changes requested, but this was review round"
 	// changesHeading starts every review of the engine that requested changes.
-	changesHeading = "🤖 **AI review: changes requested**"
+	changesHeading = aiReviewHeading + " changes requested**"
 )
 
 // grantPlan is what a grant does once it is recorded.

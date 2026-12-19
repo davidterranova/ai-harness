@@ -783,3 +783,116 @@ func TestCloneKeepsTheTokenOutOfTheCheckout(t *testing.T) {
 		t.Errorf(".git/config holds the credentials:\n%s", config)
 	}
 }
+
+func TestHeadCommitIsTheFullHash(t *testing.T) {
+	r := setup(t)
+	got, err := r.HeadCommit(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := strings.TrimSpace(run(t, r.Dir, "git", "rev-parse", "HEAD"))
+	if got != want || !IsCommitHash(got) {
+		t.Fatalf("HeadCommit = %q, want %q", got, want)
+	}
+}
+
+// Ancestry tells a commit HEAD contains from one a rebase dropped and from one the checkout lacks, and
+// fetches the history a shallow clone lacks first (EC-2, EC-3).
+func TestAncestry(t *testing.T) {
+	ctx := context.Background()
+	tests := []struct {
+		name    string
+		prepare func(t *testing.T, r Repo) (Repo, string) // the checkout to ask, and the commit
+		want    Ancestry
+	}{
+		{"a parent commit", func(t *testing.T, r Repo) (Repo, string) {
+			pushBranch(t, r, "ai/7-x", "a.txt", "a\n")
+			parent := strings.TrimSpace(run(t, r.Dir, "git", "rev-parse", "HEAD"))
+			if err := os.WriteFile(filepath.Join(r.Dir, "b.txt"), []byte("b\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := r.Commit(ctx, "more"); err != nil {
+				t.Fatal(err)
+			}
+			return r, parent
+		}, Ancestor},
+		{"HEAD itself", func(t *testing.T, r Repo) (Repo, string) {
+			pushBranch(t, r, "ai/7-x", "a.txt", "a\n")
+			return r, strings.TrimSpace(run(t, r.Dir, "git", "rev-parse", "HEAD"))
+		}, Ancestor},
+		{"a commit a force-push dropped", func(t *testing.T, r Repo) (Repo, string) {
+			pushBranch(t, r, "ai/7-x", "a.txt", "a\n")
+			dropped := strings.TrimSpace(run(t, r.Dir, "git", "rev-parse", "HEAD"))
+			if err := r.ResetBranch(ctx, "ai/7-x", "main"); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(r.Dir, "c.txt"), []byte("c\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := r.Commit(ctx, "rebuilt"); err != nil {
+				t.Fatal(err)
+			}
+			if err := r.ForcePush(ctx, "ai/7-x"); err != nil {
+				t.Fatal(err)
+			}
+			return r, dropped
+		}, NotAncestor},
+		{"an unknown commit", func(t *testing.T, r Repo) (Repo, string) {
+			pushBranch(t, r, "ai/7-x", "a.txt", "a\n")
+			return r, strings.Repeat("ab", 20)
+		}, Missing},
+		{"a commit beyond the depth of a shallow clone", func(t *testing.T, r Repo) (Repo, string) {
+			pushBranch(t, r, "ai/7-x", "a.txt", "a\n")
+			old := strings.TrimSpace(run(t, r.Dir, "git", "rev-parse", "HEAD"))
+			for _, f := range []string{"b.txt", "c.txt"} {
+				if err := os.WriteFile(filepath.Join(r.Dir, f), []byte(f+"\n"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := r.Commit(ctx, f); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := r.Push(ctx, "ai/7-x"); err != nil {
+				t.Fatal(err)
+			}
+			root := filepath.Dir(r.Dir)
+			shallow := Repo{Dir: filepath.Join(root, "shallow"), AuthorName: "ai-bot", AuthorEmail: "ai-bot@example.com"}
+			run(t, root, "git", "clone", "--quiet", "--depth", "1", "--branch", "ai/7-x", "file://"+filepath.Join(root, "origin.git"), shallow.Dir)
+			if _, err := shallow.PrepareBranch(ctx, "ai/7-x", "main"); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := shallow.git(ctx, "cat-file", "-e", old+"^{commit}"); err == nil {
+				t.Fatal("the shallow clone already holds the commit")
+			}
+			return shallow, old
+		}, Ancestor},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r, commit := tt.prepare(t, setup(t))
+			got, err := r.Ancestry(ctx, "ai/7-x", "main", commit)
+			if err != nil || got != tt.want {
+				t.Fatalf("Ancestry = %v, %v; want %v", got, err, tt.want)
+			}
+		})
+	}
+}
+
+// A value that is not a full hash never reaches git: it could be read as an option (NFR-3).
+func TestAncestryRefusesAValueThatIsNotAHash(t *testing.T) {
+	for _, commit := range []string{"xyz", "--all", "", strings.Repeat("a", 39), strings.Repeat("g", 40), "HEAD~1"} {
+		t.Run(commit, func(t *testing.T) {
+			calls := 0
+			r := Repo{Dir: t.TempDir(), Credentials: func(context.Context) (string, string, error) {
+				calls++
+				return "", "", nil
+			}}
+			if _, err := r.Ancestry(context.Background(), "ai/7-x", "main", commit); err == nil {
+				t.Fatal("no error")
+			}
+			if calls != 0 {
+				t.Errorf("%d git calls, want none", calls)
+			}
+		})
+	}
+}

@@ -337,7 +337,7 @@ func TestAgentTasksNeverHoldTheBlock(t *testing.T) {
 	tasks := map[string]string{
 		"implementer": WorkTask("o/r", is, comments, "ai/4-t", false, nil).String(),
 		"reproducer":  ReproduceTask("o/r", is, comments, "ai/4-t", false, nil).String(),
-		"reviewer":    ReviewTask("o/r", is, pr, "checks").String(),
+		"reviewer":    ReviewTask("o/r", is, pr, "checks", firstRound).String(),
 		"assistant":   AskTask("o/r", is, comments, Command{CommentID: 2, Author: "dev", Args: "why?"}).String(),
 	}
 	for name, task := range tasks {

@@ -44,6 +44,32 @@ type fakeWork struct {
 	edited     []string // returned by Edited
 	prepareErr error    // returned by PrepareBranch
 	commitErr  error    // returned by Commit
+	// head is returned by HeadCommit (defaultHead when empty), headErr with it.
+	head    string
+	headErr error
+	// ancestry and ancestryErr are returned by Ancestry (gitops.Ancestor when zero); ancestors are
+	// the commits it was asked about.
+	ancestry    gitops.Ancestry
+	ancestryErr error
+	ancestors   []string
+}
+
+// defaultHead is the commit fakeWork's HEAD is at unless the test sets another.
+const defaultHead = "0123456789abcdef0123456789abcdef01234567"
+
+func (f *fakeWork) HeadCommit(context.Context) (string, error) {
+	if f.head == "" {
+		return defaultHead, f.headErr
+	}
+	return f.head, f.headErr
+}
+
+func (f *fakeWork) Ancestry(_ context.Context, _, _, commit string) (gitops.Ancestry, error) {
+	f.ancestors = append(f.ancestors, commit)
+	if f.ancestry == 0 && f.ancestryErr == nil {
+		return gitops.Ancestor, nil
+	}
+	return f.ancestry, f.ancestryErr
 }
 
 func (f *fakeWork) MergeBaseAs(_ context.Context, branch, base, message string) (gitops.MergeResult, error) {
@@ -747,7 +773,7 @@ func TestTicketAgentsGetTheWholeSpecification(t *testing.T) {
 	}{
 		{"implementer", WorkTask("o/r", is, nil, "ai/76", false, nil).String()},
 		{"reproducer", ReproduceTask("o/r", is, nil, "ai/76", false, nil).String()},
-		{"reviewer", ReviewTask("o/r", is, pr, "").String()},
+		{"reviewer", ReviewTask("o/r", is, pr, "", firstRound).String()},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

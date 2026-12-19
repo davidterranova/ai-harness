@@ -135,19 +135,8 @@ func (r Repo) MergeBase(ctx context.Context, branch, base string) (MergeResult, 
 // message given there.
 func (r Repo) MergeBaseAs(ctx context.Context, branch, base, message string) (MergeResult, error) {
 	// A shallow clone may lack the common ancestor, and git then refuses to merge.
-	if out, _ := r.git(ctx, "rev-parse", "--is-shallow-repository"); strings.TrimSpace(out) == "true" {
-		refs := []string{remoteRef(base)}
-		// The branch may exist only locally (a part's first round): fetching it would fail. It is the
-		// base itself in MergeRemote, already in refs.
-		if branch != base {
-			if _, err := r.git(ctx, "ls-remote", "--exit-code", "--heads", "origin", branch); err == nil {
-				refs = append(refs, remoteRef(branch))
-			}
-		}
-		args := append([]string{"fetch", "--quiet", "--unshallow", "origin"}, refs...)
-		if _, err := r.git(ctx, args...); err != nil {
-			return MergeResult{}, err
-		}
+	if err := r.unshallow(ctx, branch, base); err != nil {
+		return MergeResult{}, err
 	}
 	if _, err := r.git(ctx, "merge-base", "--is-ancestor", "origin/"+base, "HEAD"); err == nil {
 		return MergeResult{}, nil
@@ -173,6 +162,94 @@ func (r Repo) MergeBaseAs(ctx context.Context, branch, base, message string) (Me
 	}
 	sort.Strings(conflicts)
 	return MergeResult{Conflicts: conflicts}, nil
+}
+
+// unshallow fetches the whole history of the base and the branch when the checkout is a shallow clone,
+// and does nothing otherwise.
+func (r Repo) unshallow(ctx context.Context, branch, base string) error {
+	if out, _ := r.git(ctx, "rev-parse", "--is-shallow-repository"); strings.TrimSpace(out) != "true" {
+		return nil
+	}
+	refs := []string{remoteRef(base)}
+	// The branch may exist only locally (a part's first round): fetching it would fail. It is the
+	// base itself in MergeRemote, already in refs.
+	if branch != base {
+		if _, err := r.git(ctx, "ls-remote", "--exit-code", "--heads", "origin", branch); err == nil {
+			refs = append(refs, remoteRef(branch))
+		}
+	}
+	args := append([]string{"fetch", "--quiet", "--unshallow", "origin"}, refs...)
+	_, err := r.git(ctx, args...)
+	return err
+}
+
+// HeadCommit returns the full hash of the checked-out HEAD.
+func (r Repo) HeadCommit(ctx context.Context) (string, error) {
+	out, err := r.git(ctx, "rev-parse", "--verify", "HEAD")
+	return strings.TrimSpace(out), err
+}
+
+// Ancestry is how a commit stands to the checked-out HEAD.
+type Ancestry int
+
+const (
+	// Ancestor is a commit HEAD contains.
+	Ancestor Ancestry = iota + 1
+	// NotAncestor is a commit the checkout holds but HEAD does not contain (a rebased branch).
+	NotAncestor
+	// Missing is a commit the checkout does not hold, even after fetching the whole history.
+	Missing
+)
+
+// String names the outcome, for logs and tests.
+func (a Ancestry) String() string {
+	switch a {
+	case Ancestor:
+		return "ancestor"
+	case NotAncestor:
+		return "not an ancestor"
+	case Missing:
+		return "missing"
+	}
+	return fmt.Sprintf("Ancestry(%d)", int(a))
+}
+
+// IsCommitHash reports whether s is a full commit hash: 40 (SHA-1) or 64 (SHA-256) hexadecimal
+// characters, so that it can never be read as an option or a revision expression.
+func IsCommitHash(s string) bool {
+	if len(s) != 40 && len(s) != 64 {
+		return false
+	}
+	for _, c := range s {
+		if !strings.ContainsRune("0123456789abcdefABCDEF", c) {
+			return false
+		}
+	}
+	return true
+}
+
+// Ancestry reports whether the commit is an ancestor of the checked-out HEAD, the branch checked out
+// from origin's branch onto base. A shallow clone first fetches the whole history of the base and the
+// branch, as MergeBaseAs does. A commit that is not a full hash is refused without a git call.
+func (r Repo) Ancestry(ctx context.Context, branch, base, commit string) (Ancestry, error) {
+	if !IsCommitHash(commit) {
+		return 0, fmt.Errorf("not a full commit hash: %q", commit)
+	}
+	if err := r.unshallow(ctx, branch, base); err != nil {
+		return 0, err
+	}
+	if _, err := r.git(ctx, "cat-file", "-e", commit+"^{commit}"); err != nil {
+		return Missing, nil
+	}
+	_, err := r.git(ctx, "merge-base", "--is-ancestor", commit, "HEAD")
+	var exit *exec.ExitError
+	switch {
+	case err == nil:
+		return Ancestor, nil
+	case errors.As(err, &exit) && exit.ExitCode() == 1:
+		return NotAncestor, nil
+	}
+	return 0, err
 }
 
 // MergeRemote fetches the branch from origin and merges it into the checked-out HEAD, as MergeBase

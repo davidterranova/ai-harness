@@ -13,6 +13,9 @@ import (
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
 )
 
+// firstRound is the round of a ticket's first review under the default cap: no previous review.
+var firstRound = reviewRound{Round: 1, Cap: DefaultReviewRounds, Mode: modeFull, Reason: reasonNoPrevious, Head: defaultHead}
+
 func featureV3(t *testing.T) workflow.Catalog {
 	t.Helper()
 	cat, err := workflow.NewCatalog(workflow.Workflow{
