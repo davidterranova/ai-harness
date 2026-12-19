@@ -280,14 +280,16 @@ func (src *runSource) issueComments(ctx context.Context, issue int64) ([]forge.C
 	return c, nil
 }
 
-// pullItems returns a pull request's conversation, reviews and line comments, read once.
+// pullItems returns a pull request's conversation, reviews and line comments, read once. Its
+// conversation is read through issueComments, so a budget record that names the pull request does not
+// read it again.
 func (src *runSource) pullItems(ctx context.Context, pull int64) ([]reportedItem, error) {
 	if items, ok := src.pulls[pull]; ok {
 		return items, nil
 	}
-	comments, err := src.s.T.ListComments(ctx, pull)
+	comments, err := src.issueComments(ctx, pull)
 	if err != nil {
-		return nil, fmt.Errorf("list comments of pull request #%d: %w", pull, err)
+		return nil, err
 	}
 	items := make([]reportedItem, 0, len(comments))
 	for _, c := range comments {

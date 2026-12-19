@@ -152,7 +152,7 @@ func (src *runSource) figures(ctx context.Context, ticket int64) (costFigures, e
 	if err := src.addTicket(ctx, f.own, ticket, comments); err != nil {
 		return costFigures{}, err
 	}
-	if f.budget, err = src.s.ticketBudget(ctx, ticket, comments); err != nil {
+	if f.budget, err = src.s.ticketBudgetFrom(ctx, ticket, comments, src.issueComments); err != nil {
 		return costFigures{}, fmt.Errorf("budget of #%d: %w", ticket, err)
 	}
 	parts, err := src.partsOf(ctx, ticket, comments)

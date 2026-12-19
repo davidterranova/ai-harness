@@ -421,6 +421,61 @@ func TestARunOnAMergedPullRequestRefreshesItsClosedTicket(t *testing.T) {
 	}
 }
 
+// TestALineAskRefreshesItsTicketsSection: an `/ai ask` answered on a line of a pull request, or the
+// failure posted in its place, is counted in the linked ticket's section (AC-10, FR-8).
+func TestALineAskRefreshesItsTicketsSection(t *testing.T) {
+	tests := []struct {
+		name    string
+		threads bool
+		err     error
+		want    string
+	}{
+		{"answered in the thread", true, nil, "in 1 run, none failed."},
+		{"answered in the conversation", false, nil, "in 1 run, none failed."},
+		{"the answer failed", true, errors.New("boom"), "in 1 run, 1 failed."},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			runner := &fakeRunner{res: agent.Result{Text: "Because b is new.", CostUSD: 0.3}, err: tt.err}
+			mem, svc, pr := linePull(t, runner, tt.threads)
+			svc.States = &StateRunner{Catalog: featureV2(t)}
+			addLine(mem, pr, "dev", "/ai ask why b?")
+
+			if n := handle(t, svc, pr); n != 1 {
+				t.Fatalf("answered %d, want 1", n)
+			}
+			sec := sectionOf(t, mem, 7)
+			if !strings.Contains(sec, "| assistant | 1 | $0.30 |") || !strings.Contains(sec, tt.want) {
+				t.Errorf("the ticket's section does not count the answer's run:\n%s", rawBody(t, mem, 7))
+			}
+		})
+	}
+}
+
+// TestABudgetRaisedOnAPullRequestIsReadOnce: a budget record that names a linked pull request is
+// checked against that pull request's comments read for the spend, not read again (NFR-1).
+func TestABudgetRaisedOnAPullRequestIsReadOnce(t *testing.T) {
+	ctx := context.Background()
+	mem, svc, f, _ := costSetup(t)
+	pr := openPull(t, mem, "ai/4-x", "")
+	mem.AddComment(pr, "dev", "/ai retry --budget 8")
+	comments, err := mem.ListComments(ctx, pr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := comments[len(comments)-1].ID
+	mem.AddComment(4, "ai-bot", fmt.Sprintf("report\n\n<!-- ai-harness:budget usd=8.00 cmd=%d on=%d -->", cmd, pr))
+	mem.AddComment(pr, "ai-bot", agentRun("r1", "implementer", 2, false))
+
+	svc.RefreshCost(ctx, pr)
+	if sec := sectionOf(t, mem, 4); !strings.Contains(sec, "**Budget:** $8.00, 25% used.") {
+		t.Errorf("the section misses the raised budget:\n%s", rawBody(t, mem, 4))
+	}
+	if got := f.calls[fmt.Sprintf("comments #%d", pr)]; got != 1 {
+		t.Errorf("the pull request's comments were read %d times, want 1", got)
+	}
+}
+
 // TestAStateRunRefreshesTheCostSection: the report of a state run is followed by the section, and a
 // failed write changes nothing for the run (AC-1, AC-24, AC-46).
 func TestAStateRunRefreshesTheCostSection(t *testing.T) {

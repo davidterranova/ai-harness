@@ -46,10 +46,15 @@ func ApplyCost(body, section string) (string, error) {
 	}
 	if found {
 		rest := body[end:]
-		if inPlace(rest) {
+		if inPlace(body[:start], rest) {
 			return body[:start] + section + rest, nil
 		}
-		body = body[:start] + trimOneBlank(rest)
+		if strings.TrimLeft(rest, " \t\r\n") == "" {
+			// the section was last, below the block: the block becomes last again
+			body = strings.TrimRight(body[:start], " \t\r\n") + "\n"
+		} else {
+			body = body[:start] + trimOneBlank(rest)
+		}
 	}
 	next, _, hasNext, _ := locate(body)
 	if !hasNext {
@@ -58,11 +63,19 @@ func ApplyCost(body, section string) (string, error) {
 	return body[:next] + section + "\n\n" + body[next:], nil
 }
 
-// inPlace reports whether what follows a cost section says it is where it belongs: directly above
-// the next-actions block, or last when there is no block.
-func inPlace(rest string) bool {
+// inPlace reports whether a cost section, with the text before and after it, is where it belongs:
+// directly above the next-actions block, or last when the description has no block. A section last
+// in a description whose block comes before it is not in place.
+func inPlace(before, rest string) bool {
 	after := strings.TrimLeft(rest, " \t\r\n")
-	return after == "" || strings.HasPrefix(after, Begin)
+	if strings.HasPrefix(after, Begin) {
+		return true
+	}
+	if after != "" {
+		return false
+	}
+	_, _, blockBefore, _ := locate(before)
+	return !blockBefore
 }
 
 // trimOneBlank removes the line break and the blank line ApplyCost puts after a section.
