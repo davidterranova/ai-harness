@@ -33,12 +33,12 @@ Track progress in this table. ☐ not done, ☑ done (merged on the default bran
 | Done | # | Item | Impact | Size | Depends on | Issue |
 |---|---|---|---|---|---|---|
 | ☑ | 1 | A repository overrides `claude.yaml` in `project.yaml`; ai-harness sets its budget to $20 | Friction: high | M | – | #324 (PR #325) |
-| ☑ | 2 | Defer runs stopped by the usage limit, instead of failing them | Friction: high, waste: $13 | M | – | #338 (PRs #348, #350, #349, #351, #353) |
+| ☑ | 2 | Defer runs stopped by the usage limit, instead of failing them | Friction: high, waste: $13 | M | – | #338 (parts' PRs #348, #350, #349, #351, #353; to main: PR #342) |
 | ☑ | 3 | Pass the task on stdin | Stuck tickets | XS | – | #309 (PR #310) |
 | ☐ | 4 | Decide by default: architect and implementer | Friction: high | M | – |  |
 | ☐ | 5 | An involvement level, set in `project.yaml` and per ticket | Autonomy | L | 4 |  |
 | ☐ | 6 | Backlog before Refinement (`feature@10`) | Cost, control | M | 5 (soft) |  |
-| ☐ | 7 | Resume the session on a check retry and after max turns | Cost, quality | M | – |  |
+| ☐ | 7 | Resume the session on a check retry and after max turns | Cost, quality | M | – | #362 |
 | ☐ | 8 | Tell agents their limits | Quality, waste | S | – |  |
 | ☐ | 9 | A round-aware reviewer, and a scorecard only for a person | Cost (33% of spend) | S | – |  |
 | ☐ | 10 | Delegation off by default; trim its prompt text | Cost, simplicity | S | – |  |
@@ -105,7 +105,7 @@ The budget can already be set per repository (`limits.ticket_budget_usd`, `limit
 
 ### 2. Defer runs stopped by the usage limit, instead of failing them
 
-**Status: done** in #338 (PRs #348, #350, #349, #351, #353), built in five parts: the forge's label filter (#343), `deferred_until` in the usage record with the deferred runs counted apart in `harness stats` and the digest (#344), the usage limit recognised in the agent runner under `claude.auth: oauth_token` (#345), state runs and fix rounds deferred with `ai/deferred`, the gate in `runAgent` and the wake in `harness reconcile` (#346), and deferred commands with `/ai retry`, `/ai resume` and the docs (#347). It departs from the proposal below in six places. **Resume path:** no schedule and no `--resume-deferred`; the reconcile removes `ai/deferred` after the reset, and the ticket's job runs the deferred run through the paths that already make a run due (`due`, `resumeFixRound`, and a resume step for commands at the end of `HandleIssue`). **Usage record:** no `deferred` outcome; the outcome stays `failed` and the new optional field `deferred_until` marks the run, so older readers keep working. **PR exception:** `/ai ask` on a pull request, and a command on a ticket that already waits for a reset, are answered with the reset time and a request to post again, not deferred. **Challenger and kept work:** a challenger that stops on the limit is a failed challenge whose note gives the reset time, and a run whose work was kept on a branch of its own fails with the reset time in its message; neither is deferred. **`api_key`:** the engine adds no retry; the Claude CLI retries rate-limit errors itself (`CLAUDE_CODE_MAX_RETRIES`). **Claim comment:** a resumed command claims its run in a new comment (`deferred-resume`, the oldest claim wins) that the deferral comment links to, instead of replacing the deferral comment, which keeps its record.
+**Status: done** in #338 (parts' PRs #348, #350, #349, #351, #353, into the parent branch; merged into main by PR #342 after three review fix rounds), built in five parts: the forge's label filter (#343), `deferred_until` in the usage record with the deferred runs counted apart in `harness stats` and the digest (#344), the usage limit recognised in the agent runner under `claude.auth: oauth_token` (#345), state runs and fix rounds deferred with `ai/deferred`, the gate in `runAgent` and the wake in `harness reconcile` (#346), and deferred commands with `/ai retry`, `/ai resume` and the docs (#347). It departs from the proposal below in six places. **Resume path:** no schedule and no `--resume-deferred`; the reconcile removes `ai/deferred` after the reset, and the ticket's job runs the deferred run through the paths that already make a run due (`due`, `resumeFixRound`, and a resume step for commands at the end of `HandleIssue`). **Usage record:** no `deferred` outcome; the outcome stays `failed` and the new optional field `deferred_until` marks the run, so older readers keep working. **PR exception:** `/ai ask` on a pull request, and a command on a ticket that already waits for a reset, are answered with the reset time and a request to post again, not deferred. **Challenger and kept work:** a challenger that stops on the limit is a failed challenge whose note gives the reset time, and a run whose work was kept on a branch of its own fails with the reset time in its message; neither is deferred. **`api_key`:** the engine adds no retry; the Claude CLI retries rate-limit errors itself (`CLAUDE_CODE_MAX_RETRIES`). **Claim comment:** a resumed command claims its run in a new comment (`deferred-resume`, the oldest claim wins) that the deferral comment links to, instead of replacing the deferral comment, which keeps its record.
 
 **Issue:** #338.
 
@@ -257,6 +257,10 @@ Nothing says "this ticket can go straight to a PR", and nothing says "I want to 
 **Problem.** When a project check fails, the second attempt (`internal/dispatch/work.go:446`, `MaxAttempts = 2`) is a fresh `claude -p` that gets only `FixTask(failed, output)`. It has none of the first run's context, re-reads the code, and has no idea what it changed or why. A run that stops at max turns loses all its work.
 
 **Evidence.** #268: an implementer run stopped at 81 turns, $8.55, nothing kept. Check retries never showed up as review blockers (the loop works), but each pays for a cold start.
+
+**More evidence (2026-12-19).** Building item 2 lost two more implementer runs at the 80-turn limit, $15.33 with nothing pushed: #338 (run 10728, 81 turns, $8.80) had written all its code and passed the existing tests; #347 (run 10988, 81 turns, $6.53) had written its code and tests and was running `go test ./...`, with only the docs and the report left. Both were started again from zero. As a stopgap, ai-harness raised `agents.implementer.max_turns` to 120 in its `project.yaml` (PR #352): a run that reaches the limit still loses everything. Item 2's deferred runs also start over after the reset; resuming them across jobs needs the session to outlive the job, which this item leaves out.
+
+**Issue:** #362. It resumes once after the turn limit for every agent, with half the agent's `max_turns`, and leaves resuming across jobs out of scope.
 
 **Proposal.**
 - Keep the CLI session id of each run (the stream-json result carries it).
@@ -585,8 +589,8 @@ The blog: prefer general tools with simple interfaces, and keep narrow ones only
 
 ## Suggested order
 
-1. This week: #4 (#1, #2, #3, #12 and #13 are done).
-2. Then #7, #8, #9, #10, #11: cheaper, better runs.
+1. This week: #7, then #4 (#1, #2, #3, #12 and #13 are done). #7 moved ahead of #4 on 2026-12-19: the 80-turn limit lost $15.33 of finished work while building #2 (see #7's evidence).
+2. Then #8, #9, #10, #11: cheaper, better runs.
 3. Then #14 and #15, so the effect of everything above is measured. Then #16, which every later model or prompt change goes through.
 4. Then #5 and #6, published together as `feature@10` and `bug@2`. Then #17, #18 and #19.
 5. #20 when the rest has settled.
