@@ -1,0 +1,567 @@
+# Harness improvements: plan from the December 2026 evaluation
+
+An evaluation of the harness (workflow graph, agents, prompts, engine) against four goals:
+
+- features done at the best price/quality ratio;
+- autonomous by design: agents ask only when a person must decide, and a person can tune their involvement with arguments;
+- no unnecessary request to a person, and the process moves on by itself when all is well;
+- merging stays manual.
+
+It also compares the harness with [Unhobbling agent harnesses](https://claude.dev/blog/unhobbling-agent-harnesses/) (Dec 2026). Each item below has enough context to write an issue: the problem and its evidence, the proposal, where it lands in the code, acceptance criteria, the effect on onboarded repositories, and its size. The items are sorted by impact: first what removes the most friction for a person, then what lowers the cost of runs or raises their quality, then what makes the harness improve itself.
+
+## Evidence
+
+The evidence comes from the usage records and footers of 30 `workflow/feature@8/9` tickets on homelab/ai-harness (#216 to #307, runs from 2026-12-15 to 2026-12-18), 151 runs in all. Only 57 runs carry a usage record; the others give the rounded footer cost. It is one repository and four days of dense activity: read the numbers as indications, not measurements.
+
+| Fact | Value |
+|---|---|
+| Total spend | $195.57: implementer 50%, reviewer 33%, refiner + architect + challenger 17% |
+| Tickets that hit the $5 budget | 9 of 30 (237, 240, 242, 245, 249, 263, 268, 293, 303), nearly every ticket with more than one review round |
+| Human comments | 106, of which 87 commands. `/ai retry` 30 (18 with `--budget`), `/ai start` 19, `/ai approve` 17, `/ai fix` 10 |
+| Budget raises | 21% of all commands; #268 had 4 raises, #303 had 3 |
+| Failed runs | 14, $24.47 (12.5% of spend). The 5-hour usage limit: 6 runs, $13.05. Max turns: 1 run, $8.55 (#268, 81 turns). `fork/exec claude: argument list too long`: 1 run (#303, still `ai/failed`) |
+| Reviewer `changes` reviews | 28. Of the ~27 classified: ~12 real bugs, 6 missing tests, 3–4 a CI patch not applied, 2 ticket wording, 3 sandbox limits; 0 failing checks, 0 blocking docs nits |
+| Refiner question rounds | 8 rounds, 31 questions; in about 6 of the 8 the person took the refiner's suggestions wholly or almost wholly |
+| Implementer `NEEDS_INPUT` | 12 runs. 6: a part started before its dependency merged (addressed by #249). 3: the architect left an option open, and the person chose its recommendation each time. 2: real conflicts, both settled with the agent's recommendation |
+| Delegation | "on" in 105 runs; 1 of the 57 recorded runs used a subagent ($0.03 of Haiku) |
+| Model change | Implementer and reviewer moved from Sonnet to Opus around Dec 17. Reviewer median $0.17 → $1.08 (about 6×), with no measure of the effect on quality |
+
+## Overview
+
+Track progress in this table. ☐ not done, ☑ done (merged on the default branch). When you open an issue for an item, put its number in the Issue column; when it is merged, swap ☐ for ☑ and add the pull request. (Markdown task lists, `- [ ]`, do not render inside a table, hence the ballot-box characters.)
+
+| Done | # | Item | Impact | Size | Depends on | Issue |
+|---|---|---|---|---|---|---|
+| ☑ | 1 | A repository overrides `claude.yaml` in `project.yaml`; ai-harness sets its budget to $20 | Friction: high | M | – | #324 (PR #325) |
+| ☐ | 2 | Defer runs stopped by the usage limit, instead of failing them | Friction: high, waste: $13 | M | – |  |
+| ☑ | 3 | Pass the task on stdin | Stuck tickets | XS | – | #309 (PR #310) |
+| ☐ | 4 | Decide by default: architect and implementer | Friction: high | M | – |  |
+| ☐ | 5 | An involvement level, set in `project.yaml` and per ticket | Autonomy | L | 4 |  |
+| ☐ | 6 | Backlog before Refinement (`feature@10`) | Cost, control | M | 5 (soft) |  |
+| ☐ | 7 | Resume the session on a check retry and after max turns | Cost, quality | M | – |  |
+| ☐ | 8 | Tell agents their limits | Quality, waste | S | – |  |
+| ☐ | 9 | A round-aware reviewer, and a scorecard only for a person | Cost (33% of spend) | S | – |  |
+| ☐ | 10 | Delegation off by default; trim its prompt text | Cost, simplicity | S | – |  |
+| ☐ | 11 | Trim the refinement template and the prompt rituals | Cost, readability | S | – |  |
+| ☐ | 12 | Run the challenger only on risky tickets | Cost | XS | – |  |
+| ☐ | 13 | An explicit effort for every agent | Predictability | XS | – |  |
+| ☐ | 14 | Outcome signals in the digest and `harness stats` | Self-improvement | M | – |  |
+| ☐ | 15 | A `PROBLEM:` line: agents report harness problems | Self-improvement | S | 14 (soft) |  |
+| ☐ | 16 | `harness eval`: replay closed tickets with a candidate configuration | Self-improvement, cost | L | – |  |
+| ☐ | 17 | Model by ticket size: Sonnet for small tickets | Cost | S | 16 |  |
+| ☐ | 18 | A weekly retro agent that proposes one harness change | Self-improvement | M | 14, 15 |  |
+| ☐ | 19 | The completion loop inside the session (Stop hook) | Cost, quality | M | 7 |  |
+| ☐ | 20 | Credential out of the agent's reach, sandbox, general Bash | Unhobbling, onboarding | XL | – |  |
+
+Sizes: XS under an hour, S a day or less, M a few days, L a week, XL more.
+
+---
+
+## Tier 1: remove friction for a person
+
+### 1. A repository overrides `claude.yaml` in `project.yaml`; ai-harness sets its budget to $20
+
+**Status: done** in #324 (PR #325), split into #326 (ai-harness's budget, $20) and #327 (`claude.models`, `claude.defaults` and the `agents.<name>` run settings in `project.yaml`, applied once per job by `agent.Config.ForRepo`).
+
+**Decision (2026-12-19).** The budget is the repository's choice, not a harness-wide rule. The harness default stays at $5; ai-harness sets its own budget in `.ai-harness/project.yaml`. More generally, a repository can override any key of `harness/claude.yaml` in its `project.yaml`. This replaces the first version of this item, which raised `defaults.ticket_budget_usd` to 20 for every repository.
+
+**Problem.** The $5 default stops agents on nearly every ticket that needs a review round. A person then answers with `/ai retry --budget <usd>`: 18 of 87 commands, 21%. The stop protects nothing: the person always raised it. The agent does not see the budget, so it is not the blog's "undersized budget" anti-pattern, which makes an agent stop early. Here it is pure human friction.
+
+The budget can already be set per repository (`limits.ticket_budget_usd`, `limits.max_ticket_budget_usd`), but the rest of `harness/claude.yaml` cannot. A repository can set only `claude.auth`, `delegation: off`, and `agents.<name>.model` and `.tools`. Turns, timeout, effort, the model aliases, the default model and subagent turns are rules the harness imposes on every onboarded repository.
+
+**Evidence.** 9 of 30 tickets hit the budget. Tickets with review rounds cost $8–15 (#237 $8.41, #293 $9.23, #263 $15.08). Outliers ran to $22–33 (#303, #268).
+
+**Proposal.**
+- `claude.models` and `claude.defaults` in `project.yaml` take the keys of `harness/claude.yaml`:
+  - `models` is merged with the harness aliases, adding or replacing one;
+  - `defaults` takes `model`, `effort`, `max_turns`, `timeout` and `subagent_max_turns`.
+- `agents.<name>` also takes `effort`, `max_turns`, `timeout` and `subagent_max_turns`.
+- Order, weakest first:
+  1. `claude.yaml` defaults;
+  2. `claude.defaults` in `project.yaml`;
+  3. the agent's definition;
+  4. `agents.<name>` in `project.yaml`;
+  5. the workflow state's override;
+  6. `--model` / `--effort` on a command.
+- Keys that keep one home: the budget stays under `limits.*`, and delegation under the top-level `delegation`. Under `claude.defaults` they are refused, with an error that names the right key.
+- Not overridable: `cli.version`, `auth.secret`, an agent's prompt, the tools it denies and its capabilities. Tool rules can still only be added.
+- The values pass the same checks as `claude.yaml`, in `harness validate` and when the engine loads the configuration.
+- ai-harness's `.ai-harness/project.yaml` sets `limits.ticket_budget_usd: 20`.
+- Revisit that value once #14 gives the cost distribution per ticket over a month.
+
+**Where.** `internal/project` (keys, checks), `internal/agent` (merging the repository's settings into the catalog), `internal/dispatch/work.go` (`agentNamed`), `cmd/harness` (validate), `.ai-harness/project.yaml`, `docs/usage.md` (Limits, a section on repository settings), `docs/onboarding.md` (optional settings), `docs/releases.md`.
+
+**Onboarded repositories.** Nothing changes unless a repository sets the new keys. An older engine refuses them, so the release note says to set them only once every engine that reads the repository's `project.yaml` runs the release.
+
+**Acceptance.**
+- `claude.defaults.effort: medium` applies to agents whose definition sets no effort. The refiner stays at `high`.
+- `agents.implementer.max_turns: 120` applies to the implementer only.
+- `claude.models.strong` set to another `claude-*` id moves every agent on `strong` to it.
+- A refused key or an invalid value fails with an error that names the key.
+- A `project.yaml` without the new keys gives the same agents as before. A table-driven test checks the order.
+- A ticket on ai-harness with no `--budget` runs until $20; other repositories keep $5.
+
+**Size.** M.
+
+### 2. Defer runs stopped by the usage limit, instead of failing them
+
+**Problem.** With `auth.mode: oauth_token`, a run that meets the subscription's 5-hour usage limit fails. The ticket gets `ai/failed` and a person must `/ai retry` after the reset. Runs that had made progress lose it.
+
+**Evidence.** 6 of the 14 failed runs, $13.05 lost: #307 (implementer, $5.81 after 102 turns), #268 (implementer $6.83, then again at $0), #303 (reviewer), #263, #220. The engine has no handling for it today (no match for "usage limit" in `internal/`).
+
+**Proposal.**
+- Recognise the CLI's usage-limit result (error subtype or message, and the reset time when the CLI gives it) in `internal/agent/claude.go`, and return a typed error (`agent.ErrUsageLimit` with `ResetAt`).
+- In dispatch: do not mark `ai/failed`. Edit the "⏳" comment to "paused until <reset time> (usage limit)", and leave a hidden marker `<!-- ai-harness:deferred until=<RFC3339> agent=<name> -->`.
+- Before starting any run, skip it when a deferral is pending, so the next jobs don't hit the limit again.
+- Resume deferred runs once the reset has passed. Two options:
+  - Preferred: a scheduled trigger of the agents workflow (cron every 30 min) that runs `harness dispatch --resume-deferred`.
+  - Or: the sweep (`internal/dispatch/sweep.go`) resumes them on the next job.
+- With item 7, resume the CLI session instead of starting over.
+
+**Where.** `internal/agent/claude.go` (result parsing), `internal/dispatch/work.go` (failure path), `internal/dispatch/sweep.go` or a new `deferred.go`, `cmd/harness` (flag), `.gitea/workflows/agents.yaml` (schedule).
+
+**Onboarded repositories.** A CI change (the schedule) for onboarded repositories: a `docs/releases.md` entry. The engine cannot push it itself (D13); it goes through `/ai apply-ci`, or each repository edits its copy.
+
+**Acceptance.**
+- A run that meets the usage limit leaves the ticket without `ai/failed`, with a comment giving the reset time.
+- No agent starts on that repository before the reset.
+- After the reset, the run starts again with no command from a person.
+- The usage record marks the run `deferred`, not `failed`, and the digest counts it apart.
+- With `auth.mode: api_key`, a rate-limit error is retried with backoff in the same job.
+
+**Size.** M.
+
+### 3. Pass the task on stdin
+
+**Status: done** in #309 (PR #310). `internal/agent/claude.go` sends the task on stdin, the agent prompt goes in a file (`--append-system-prompt-file`), and every task is bounded to 256 000 bytes and cut in a set order (#313–#316). #303, the ticket that failed with this error, has since been merged (PR #306).
+
+**Problem.** The task goes on the command line (`-p <task>`, `internal/agent/claude.go:51`). After a few review rounds it exceeds the OS argument limit, and the run fails before Claude starts.
+
+**Evidence.** #303: `fork/exec claude: argument list too long`, and the ticket is still `ai/failed`.
+
+**Proposal.** Run `claude -p` with the task on stdin (the CLI reads the prompt from stdin in print mode), and keep `--append-system-prompt` for the agent prompt. Add a test with a task over 2 MiB using the fake CLI of the agent tests.
+
+**Where.** `internal/agent/claude.go` (`Args`, `Run`), its tests; an opt-in real-CLI test (`HARNESS_CLAUDE_IT=1`).
+
+**Acceptance.**
+- A task of any size up to the context limit reaches the agent.
+- `/ai retry` on #303 runs.
+
+**Size.** XS.
+
+### 4. Decide by default: architect and implementer
+
+**Problem.** Only the refiner has a decide mode (`refinement.questions: decide`, `harness/prompts/refiner-decide.md`). Two agents still stop for decisions a person then hands back to them:
+- The architect may never record its own recommendation as a decision ("Your own recommendation is never a decision", `harness/prompts/architect.md`). Every designed ticket therefore costs two architect rounds and a person's pick, and when a design leaves an option open, the implementer asks again.
+- The implementer asks before it starts (`harness/prompts/implementer-ask-first.md`), after the ticket was refined, maybe challenged, approved and maybe designed.
+
+**Evidence.**
+- 3 of the 12 implementer questions were an architect's open option; each time the person picked the recommendation (#293, part of #294 and #268).
+- Both real conflicts (#263, #278) were settled with the agent's recommendation.
+- In about 6 of the 8 refiner question rounds, the person took the suggestions. Many replies read "go with your suggestions", "(a)", "O-2".
+
+**Proposal.** One question policy for every agent, taken from `refiner-decide.md`:
+- Ask only about a goal too unclear to state, a threshold neither the ticket nor the code gives, or a choice that is costly to reverse and that nothing in the ticket or the code favours. Costly to reverse means stored data or a format, a migration, a command, a flag or a configuration key, tokens, permissions, the CI handoff, a published workflow version.
+- Settle everything else and record it in a form a person can overturn by letter or ID:
+  - **Architect.** When no person chose an option, record the recommended one as `TD-n (decided)`, with the rejected options kept under their O-n IDs. `/ai fix TD-n: O-2` swaps it. Ask only under the policy above.
+  - **Implementer.** Replace "ask first" with "decide and record". Settle an open point, list it in the report under "Decisions taken" (`D-n`: the point, the option, the rejected ones, the reason), and the reviewer and the person see it in the PR. A binding TD-n is still never overturned without asking.
+  - **Reproducer.** Unchanged: it asks only when it cannot reproduce.
+- The engine lists decided points first in the report, as it does for the refiner, so a person reviews them at a glance.
+- Settings: generalise `refinement.questions` to a `questions: ask|decide` key for every agent, and keep `refinement.questions` as an alias. Item 5 replaces both with the involvement level.
+
+**Where.** `harness/prompts/architect.md` (+ `architect-decide.md`), `implementer.md`, `implementer-ask-first.md` (replaced by `implementer-decide.md`), `internal/project` (key), `internal/dispatch/design.go` (`/ai fix TD-n: O-m`), the report builders, `docs/usage.md`.
+
+**Workflow versions.** `on_enter` of `in-progress` names `prompts/implementer-ask-first.md` in `feature@6..9`: a published version is immutable, so the prompt choice must be made by the engine from the setting, not by a new prompt path in the workflow. If a new prompt path is needed, publish `feature@10` (with item 6).
+
+**Acceptance.**
+- In decide mode, an architect round with no human choice writes a complete design, with decided TD-n and their alternatives, and no `NEEDS_INPUT`.
+- `/ai fix TD-2: O-3` takes O-3, updates what depends on it, and keeps every other ID.
+- The implementer asks only under the policy above; its report has a "Decisions taken" section the reviewer checks.
+- The digest counts questions per agent (#14) so the effect shows.
+
+**Size.** M.
+
+### 5. An involvement level, set in `project.yaml` and per ticket
+
+**Problem.** Today a person's involvement is scattered:
+- one repository-wide key for the refiner (`refinement.questions`);
+- human gates at every move (approve, then start);
+- a bug-flow Confirm gate even when the engine has already proven the test fails.
+
+Nothing says "this ticket can go straight to a PR", and nothing says "I want to steer this one closely".
+
+**Evidence.** `/ai start` is the second most used command (19): a second gesture right after `/ai approve` (17) that adds no decision.
+
+**Proposal.**
+- One key, `autonomy: guided | standard | auto`, in `.ai-harness/project.yaml` (default `standard`).
+- A per-ticket override from a command flag, for example `/ai refine --autonomy auto` or `/ai approve --autonomy guided`. It is recorded and checked like a `--budget` record: only from a person allowed to command agents, and never from text in the ticket or an agent's report.
+
+| | guided | standard (default) | auto |
+|---|---|---|---|
+| Questions (all agents) | ask | decide (#4) | decide (#4) |
+| Refinement → next state | `/ai approve` | `/ai approve` | automatic when the design verdict is "not needed" and the round has no `cut`, no `escalate` and no question; otherwise `/ai approve` |
+| Architecture → Todo | `/ai approve` | `/ai approve` | automatic when the design has no open risk for a person |
+| Todo → In Progress | `/ai start` | `/ai start`, or `/ai approve --start` | automatic |
+| Bug: Confirm → Fix | person | person | automatic once the engine has seen the test fail |
+| Review → Done | person merges | person merges | person merges |
+
+- Add `--start` to `/ai approve` (every level): approve and start in one command. On a split, it starts every part that nothing blocks, as `/ai start` on the split ticket does.
+- In `auto`, the engine-made moves need new `event:` transitions (`event:auto_approved`, `event:auto_started`), hence a new workflow version (`feature@10`, `bug@2`).
+- Merge stays manual at every level.
+
+**Where.** `internal/project` (key, compatibility with `refinement.questions`), `internal/dispatch/approve.go`, `move.go`, `reproduce.go`, a record like the budget record (`internal/dispatch/override.go`), `harness/workflows/feature/v10.yaml`, `bug/v2.yaml`, `internal/nextactions`, `docs/usage.md`, `docs/releases.md`.
+
+**Acceptance.**
+- `auto` on a ticket with a "not needed" verdict and a clean refinement round goes from Refinement to a PR in review with no human command.
+- `guided` asks every question and never moves a ticket by itself.
+- A forged autonomy record (in an agent's report, or from a user not allowed) is ignored.
+- `/ai approve --start` approves and starts in one command.
+
+**Size.** L. **Depends on** #4.
+
+### 6. Backlog before Refinement (`feature@10`)
+
+**Problem.** Every new issue starts the refiner on Opus at high effort, about $1–2, even for an idea nobody will build. The person cannot file a ticket without starting work.
+
+**Proposal.**
+- Publish `feature@10`:
+  - new tickets land in **Backlog**, with no agent;
+  - `/ai refine` moves a ticket to Refinement, and `/ai design` moves it to Architecture (refined first if it never was);
+  - Todo → Backlog by `/ai back`.
+- Reuse an existing status label for Backlog rather than adding one, as the bug workflow reuses `status/in-progress` for Fix: `status/triage`, column "Backlog". The rest is `feature@9`.
+- A repository that wants today's behaviour keeps `feature@9`, or sets `autonomy: auto` (#5), under which a new ticket starts in Refinement.
+
+**Where.** `harness/workflows/feature/v10.yaml`, `internal/boardsync` (board column), the new-issue handling in `internal/dispatch`, `docs/usage.md`, `docs/releases.md` (upgrade note; `.ai-harness/project.yaml` of this repository enables `feature: 10`).
+
+**Acceptance.**
+- A new feature issue on `feature@10` sits in Backlog with no run.
+- `/ai refine` starts the refiner; `/ai design` on a ticket never refined starts the refiner, then the architect after approval.
+- `feature@9` tickets keep their rules.
+
+**Size.** M. **Depends on** #5 for the `auto` exception (can ship without it).
+
+---
+
+## Tier 2: lower the cost of runs and raise their quality
+
+### 7. Resume the session on a check retry and after max turns
+
+**Problem.** When a project check fails, the second attempt (`internal/dispatch/work.go:446`, `MaxAttempts = 2`) is a fresh `claude -p` that gets only `FixTask(failed, output)`. It has none of the first run's context, re-reads the code, and has no idea what it changed or why. A run that stops at max turns loses all its work.
+
+**Evidence.** #268: an implementer run stopped at 81 turns, $8.55, nothing kept. Check retries never showed up as review blockers (the loop works), but each pays for a cold start.
+
+**Proposal.**
+- Keep the CLI session id of each run (the stream-json result carries it).
+- On a check retry, a conflict-marker retry or a missing `COMMIT:` line: run `claude -p --resume <session>` with the fix message, in the same job, while the prompt cache is warm.
+- On max turns: resume once with a raised turn limit and the message "you reached the turn limit: finish, or report what is left", within the job deadline and the budget.
+- The usage record keeps one run id per resumed segment, so the digest counts each once.
+
+**Where.** `internal/agent/claude.go` (`--resume`, session id in `Result`), `internal/dispatch/work.go`, `internal/usage` (segments), the agent tests with the fake CLI; an opt-in real-CLI test.
+
+**Acceptance.**
+- A failed check is fixed in the same session; the task of the retry holds only the failure.
+- A max-turns stop is resumed once and either delivers or fails with what it did.
+- Cost per retry drops (cache reads), visible in the records.
+
+**Size.** M.
+
+### 8. Tell agents their limits
+
+**Problem.** An agent does not know its turn limit, its time limit, or the job deadline. The blog calls this "hidden resource signals": Claude cannot pace itself against a limit it cannot see. Implementers ran 80–102 turns and hit max turns or the usage limit mid-way.
+
+**Proposal.**
+- Add a short "Limits of this run" block to every task: turns, timeout, the time the job deadline leaves, and the ticket's budget left (dollars).
+- Give the real values only. No countdown theatrics, no warnings to hurry.
+- One line in each prompt, under "How your tools work": what happens at each limit (the engine stops the run; nothing is pushed).
+
+**Where.** The task builders in `internal/dispatch` (`context.go`), `harness/prompts/*.md` (one line each).
+
+**Acceptance.** Every task holds the four values. A test checks the block for each agent.
+
+**Size.** S.
+
+### 9. A round-aware reviewer, and a scorecard only for a person
+
+**Problem.** The reviewer is 33% of spend.
+- **Round 2 and later start from zero.** It re-reviews the whole change from scratch: the prompt has nothing for a second round.
+- **Every review carries human-facing rituals:** a 5-dimension scorecard that by its own rule "never decides the verdict", at least one praise, and a badge for every requirement. That holds even when the only reader is the implementer agent.
+
+**Evidence.**
+- Its `changes` reviews mostly found real bugs (~12 of ~27) or missing tests (6): it is worth keeping on a strong model.
+- Its median run is $1.08 on Opus, against $0.17 on Sonnet.
+
+**Proposal.**
+- **Later rounds.** The task gives the previous review's blocking findings and the diff since that review. The reviewer:
+  1. checks each previous blocking finding: resolved or not;
+  2. reviews the new diff;
+  3. re-checks only the requirements the new diff touches, listing the others as "unchanged since round r".
+- **Agent-facing reviews** (verdict `changes` in rounds 1 and 2): section A and the blocking requirements only, with no scorecard and no mandatory praise.
+- **The review a person reads** (an approval, or round 3): the full format, with the scorecard, the requirements and the praise.
+
+**Where.** `harness/prompts/reviewer.md`, `internal/dispatch/review.go` (task: previous findings, diff since the last reviewed commit), `docs/usage.md` (The review).
+
+**Acceptance.**
+- A round 2 review lists each round 1 blocking finding as resolved or open.
+- A `changes` review in rounds 1–2 has no scorecard.
+- Approvals keep the full format.
+- Reviewer cost per round 2+ drops (records).
+
+**Size.** S.
+
+### 10. Delegation off by default; trim its prompt text
+
+**Problem.** Delegation is on by default, with two subagents (`harness-scout`, `harness-patcher`) and a "Delegation" section in five prompts. Opus 5.5 almost never uses it. The definitions and the prompt text are paid for on every run.
+
+**Evidence.** 1 of 57 recorded runs used a subagent ($0.03). The blog: offer a subagent, don't mandate one; avoid fixed roles.
+
+**Proposal.**
+- Set `defaults.delegation: off` in `harness/claude.yaml`.
+- Remove the "Delegation" sections from `refiner.md`, `architect.md`, `challenger.md` and `reviewer.md`.
+- Keep `harness-scout` offered to the implementer only (`delegation: on` in `implementer.yaml`), for long test output, with one sentence in its prompt.
+- Retire `harness-patcher` (`delegate_patches`).
+- Keep the tier code: it costs nothing when off.
+- Revisit with #16 data.
+
+**Where.** `harness/claude.yaml`, `harness/agents/*.yaml`, `harness/prompts/*.md`, `internal/agent/delegation.go` (patcher), `docs/usage.md` (Delegation), `docs/releases.md`.
+
+**Acceptance.**
+- Footers show `delegation off (catalog)` except for the implementer.
+- No prompt mentions subagents except the implementer's.
+- The real-CLI tests pass.
+
+**Size.** S.
+
+### 11. Trim the refinement template and the prompt rituals
+
+**Problem.** The templates ask for exhaustive walks whatever the ticket:
+- the refiner writes all eight NFR categories, each "not applicable" one with its reason (accessibility, i18n on a Go CLI);
+- it walks six edge-case classes per scenario.
+
+The resulting tickets are long, and every later run (challenger, architect, implementer, each reviewer round) reads them again. The tool paragraph ("one command per Bash call, no pipes…") is repeated in every prompt. This is the blog's "fixed process guidance" and "verification ritual" pattern.
+
+**Proposal.**
+- **Refiner.**
+  - NFRs: list only the categories that apply. Drop the "not applicable" lines, or keep one line naming the skipped categories.
+  - Edge cases: keep the classes as a checklist to think with, not as sections to fill.
+  - Keep the IDs, the Given/When/Then and the traceability: those carry value downstream.
+- **Reviewer.** Covered by #9.
+- **Tool paragraph.** Check whether the pinned CLI (2.1.339) still refuses a compound command whose parts each match an allow rule. If not, drop the paragraph; if so, keep it in one shared include rather than in five copies.
+- **Run the audit.** Run the blog's `/claude-api prompt-audit` on `harness/prompts`, and fold in its findings that #16 confirms.
+
+**Where.** `harness/prompts/refiner.md` (inside the `shared:` block: `make skill` regenerates `skills/refine-ticket`), the other prompts, `docs/usage.md` (The refinement template).
+
+**Acceptance.**
+- A refined ticket lists only the NFR categories that apply.
+- The skill is regenerated.
+- The digest shows refined-ticket length or refiner output tokens going down, with no rise in `/ai fix` after refinement.
+
+**Size.** S.
+
+### 12. Run the challenger only on risky tickets
+
+**Problem.** With `refinement.challenge: on`, each refinement round costs up to three Opus runs at high effort before a person reads it: the refiner, the challenger, and the refiner again to apply the amends. The blog finds intermediate review steps add cost without accuracy, and puts review at the final completion check.
+
+**Evidence.** Too little data: one challenge (#307: 5 amends applied, $1.95 plus the amend run).
+
+**Proposal.**
+- Replace `refinement.challenge: on|off` with `on | risky | off`. `risky` (new default when on) challenges a ticket only when the refiner's design verdict is "required" or the ticket has a split.
+- Decide whether to keep it from the digest's "`/ai fix` after a challenged refinement" count (#14), compared with unchallenged rounds, after a month.
+
+**Where.** `internal/project`, `internal/dispatch/challenge.go`, `docs/usage.md` (The challenger).
+
+**Acceptance.** With `risky`, a ticket with a "not needed" verdict and no split is not challenged, and the report says why in its one-line challenge status.
+
+**Size.** XS.
+
+### 13. An explicit effort for every agent
+
+**Problem.** The implementer, reviewer, reproducer and assistant have no `effort` set: they take the CLI's default. A CLI upgrade (pinned in `harness/claude.yaml`) can change it silently, and with it the cost.
+
+**Proposal.**
+- Set `effort` in each agent definition. Start from the current CLI default, so nothing changes, and write it down.
+- Mention effort in the CLI-bump checklist.
+- Tune each agent with #16, not by hand.
+
+**Where.** `harness/agents/*.yaml`, `harness/claude.yaml` comments.
+
+**Acceptance.** Every agent definition names its effort; footers show it on every run.
+
+**Size.** XS.
+
+---
+
+## Tier 3: make the harness improve itself
+
+### 14. Outcome signals in the digest and `harness stats`
+
+**Problem.** The harness records cost well (usage records, `harness stats`, the weekly digest with its Refinement and Challenges tables), but not whether a run's output was good. Without outcome signals, nothing tells a prompt or model change that helped from one that hurt.
+
+**Proposal.** Add per agent and per week:
+- **Questions answered with the agent's suggestion.** The share of question replies that only pick the agent's suggested option. The engine knows each question's suggestion; it reads the reply's letters. This measures unnecessary questions; today it is close to 100%.
+- **Budget raises** (`--budget` records) and budget stops.
+- **Blocking findings by class.** A short class tag on each `issue (blocking)` in the reviewer's output: `bug`, `test`, `requirement`, `check`, `design`, `ci-handoff`, `sandbox`.
+- **Human commits** on an `ai/*` branch before merge, and whether a person edited the PR.
+- **PRs closed without merging**, and reverts of merged agent commits (a `Revert "…(#n)"` commit on the default branch).
+- **Deferred and failed runs by cause** (with #2).
+- **Time from approve to merge**, and the person's commands per ticket.
+
+**Where.** `internal/stats`, `internal/digest`, `internal/usage` (fields in the record where the engine knows them at run time), `harness/prompts/reviewer.md` (class tag), `docs/usage.md` (Statistics).
+
+**Acceptance.**
+- `harness stats --by agent` gives each signal.
+- The digest has an "Outcomes" table.
+- Records written before the change still parse.
+
+**Size.** M.
+
+### 15. A `PROBLEM:` line: agents report harness problems
+
+**Problem.** An agent that meets a problem with its environment or task has no channel for it: no Docker (#216), timings it cannot measure (#231), a fix part that did not carry the review text (#295). It either asks a person, fails, or works around it silently. The blog recommends exactly this tool for unattended harnesses: the reports reveal harness problems.
+
+**Proposal.**
+- Any agent may end its reply with `PROBLEM: <one line>` lines, before or after its report: a missing tool, a refused command it needed, missing context in the task, a broken premise.
+- The engine strips them from the posted text and stores them in the usage record (`problems: [...]`).
+- The digest lists them grouped, with links to the runs.
+- A problem never fails a run.
+
+**Where.** `harness/prompts/*.md` (one line each, in "Limits"), the report parsers in `internal/dispatch`, `internal/usage`, `internal/digest`.
+
+**Acceptance.** A run that writes `PROBLEM: go version is refused` has it in its record and in the next digest, and not in the ticket comment.
+
+**Size.** S. **Depends on** #14 (soft: the digest section).
+
+### 16. `harness eval`: replay closed tickets with a candidate configuration
+
+**Problem.** Every model, effort or prompt change so far was decided by judgement. For example, the move of the implementer and reviewer to Opus raised reviewer cost about 6×, and its effect on quality is unknown. The blog: run evals before and after each harness change and compare score and cost.
+
+**Proposal.** `harness eval --tickets 237,263,293,… --agent reviewer --model default --effort high`:
+- For each closed ticket, check out the commit the original run saw, rebuild the original task from the ticket's history, and run the agent with the candidate configuration in a scratch directory.
+- Never post or push anything.
+- Score against what happened:
+  - **Reviewer:** did it find the blocking findings the original review found (by class and location), and did it raise new ones that a person confirmed?
+  - **Implementer:** do the project checks pass, and does the diff touch the files the merged PR touched? Optionally, the reviewer's verdict on the result.
+  - **Refiner:** question count, and the share that the person answered with the suggestion.
+- Report cost, turns and score per ticket and in total, as Markdown or JSON.
+- Keep a frozen eval set of 15–25 tickets in `harness/eval/` (ids and expectations).
+- Run it opt-in (`make eval`), before every prompt, model, effort or CLI-version change.
+
+**Where.** `cmd/harness` (`eval`), a new `internal/eval`, reusing `internal/dispatch` task builders and `internal/agent`; `harness/eval/set.yaml`; `docs/usage.md` (Operator commands).
+
+**Acceptance.**
+- `harness eval` on 5 tickets with the reviewer on `default` and on `strong` gives a cost and a finding-recall per configuration.
+- Nothing is written to the forge.
+
+**Size.** L.
+
+### 17. Model by ticket size: Sonnet for small tickets
+
+**Problem.** The implementer runs on Opus for every ticket: median $0.70, p90 $4.82. Small tickets (a flag, a message, a doc) do not need it. On Sonnet in Dec 15–16 the median implementer run was $0.38.
+
+**Proposal.**
+- The refiner adds `SIZE: small|medium|large — <reason>` next to its design verdict (criteria: files touched, new types, contracts, tests to write).
+- The implementer and reviewer models follow the size: small → `default` at high effort; medium and large → `strong`.
+- `--model` and the involvement level (#5) still override.
+- Turn it on only once #16 shows Sonnet's quality on small tickets is enough.
+
+**Where.** `harness/prompts/refiner.md`, the refine report parser, `internal/dispatch` (model choice), `harness/agents/*.yaml` (a `model_by_size` map), `docs/usage.md`.
+
+**Acceptance.**
+- A ticket refined "small" runs the implementer on `default` and the footer says why.
+- A person can force `strong` with `--model`.
+
+**Size.** S. **Depends on** #16.
+
+### 18. A weekly retro agent that proposes one harness change
+
+**Problem.** The digest reports, but nobody acts on it until a person reads it closely. Recurring friction becomes a ticket only when a person notices it.
+
+**Proposal.**
+- A `retro` agent (read-only, strong model) runs in the digest job after the digest is posted. Its inputs:
+  - the week's digest, including the outcome signals of #14;
+  - the `PROBLEM:` lines (#15);
+  - the failed and deferred runs with their errors;
+  - the questions answered with the agent's suggestion;
+  - the `/ai fix` comments after refinement and review;
+  - the harness prompts and configuration.
+- It opens **at most one** issue in ai-harness: the single change with the best expected effect, with its evidence (ticket numbers, counts) and a way to check it with `harness eval` (#16).
+- The issue follows the normal flow: refinement, approval, PR, and a person merges.
+- The agent never edits a prompt, the catalog or `principles.md` itself. When the `/ai fix` comments show a recurring preference, it may propose a `principles.md` line in its issue.
+- With no change worth proposing, it opens nothing and says so in the digest.
+
+**Where.** `harness/agents/retro.yaml`, `harness/prompts/retro.md`, `internal/digest` (run the agent, open the issue with the bot), `.gitea/workflows/digest.yaml` (unchanged trigger), `docs/usage.md`.
+
+**Acceptance.**
+- A digest week with recurring friction yields one issue with evidence and an eval plan.
+- A quiet week yields none.
+- The issue is labelled like any new feature ticket.
+
+**Size.** M. **Depends on** #14, #15.
+
+### 19. The completion loop inside the session (Stop hook)
+
+**Problem.** Today the engine checks after the agent finishes and starts a second run on failure (#7 makes it a resume). The blog's model is a completion check inside the session: the agent cannot stop until its completion criteria pass, with bounded retries. `/goal` is the CLI's way, but `--disable-slash-commands` turns it off.
+
+**Proposal.**
+- For the implementer and the reproducer, pass a settings file (`--settings`) with a Stop hook. The hook runs the repository's checks (for the reproducer: the `TEST:` command must fail) and, on failure, returns the failing check's output to the agent as the reason not to stop, at most N times (N = 2).
+- The engine's own checks stay as the backstop before any push.
+- Keep the hook script in the harness, not in the repository, so a repository cannot change it.
+
+**Where.** `internal/agent/claude.go` (settings file, hook script path), a small `harness check-hook` subcommand the hook calls, `internal/dispatch/work.go` (the outer loop becomes a backstop), the real-CLI tests.
+
+**Acceptance.**
+- An implementer run whose first attempt fails `go vet` fixes it in the same session, and the engine's checks pass on the first try.
+- After N failures, the run stops and the engine reports the failing check as today.
+
+**Size.** M. **Depends on** #7.
+
+---
+
+## Tier 4: unhobble the tools
+
+### 20. Credential out of the agent's reach, sandbox, general Bash
+
+**Problem.** The Claude credential sits in the agent's process environment, so the harness must deny `Read(//proc/**)` and keep Bash to a narrow allowlist (`go test:*`, `git log:*`…). Hence:
+- no pipes, no `go version`, no `go doc`;
+- one command per call;
+- a paragraph in every prompt about refused commands;
+- a per-language tool list for every onboarded repository.
+
+The blog: prefer general tools with simple interfaces, and keep narrow ones only where they enforce a boundary. Here the boundary that matters is: no token, no network, no push.
+
+**Proposal.**
+- Move the credential out of the agent's reach. For example, the CLI talks to Anthropic through a local proxy that adds the credential, or it uses a credential helper that the sandboxed Bash cannot reach.
+- Run Bash in Claude Code's sandbox, or in a container with no network but the proxy, the checkout as the only writable path, and no token in its environment.
+- Then allow `Bash` broadly. Keep these denials:
+  - `git push` and `git commit` (the engine commits);
+  - network tools;
+  - writes outside the checkout.
+- `.gitea/` and `.github/` changes stay handed off (D13).
+- Drop the tool paragraph from the prompts.
+- Onboarding no longer needs a per-language allowlist.
+
+**Where.** The runner image (`image/`), `internal/agent/claude.go`, `harness/agents/*.yaml`, `docs/onboarding.md`, a security review of the result, the real-CLI tests.
+
+**Acceptance.**
+- An agent can run `go version | head -1`.
+- It cannot read the credential (a test tries `env`, `/proc/*/environ`, the proxy's config) and cannot reach the network except the proxy.
+- The guardrail tests (`TestAgentRunsNeverApplyCIChanges`, and the others) still pass.
+
+**Size.** XL.
+
+---
+
+## Decisions this plan does not change
+
+- **The review stays automatic.** An explicit `/ai review` step between implementation and review would add a gesture with no decision. The reviewer is the best-value agent: most of its change requests were real bugs or missing tests. `/ai retry` already runs it again.
+- **`/ai fix` keeps its name.** A `/ai refactor` command would suggest restructuring code rather than addressing a review.
+- **Merging stays manual** at every involvement level. Agents never approve or merge (D6).
+- **The regex-parsed report lines** (`COMMIT:`, `NEEDS_INPUT:`, `VERDICT:`, `SUBTICKET:`, `F-n`) stay. The sample had no parse errors.
+- **The engine owns every write, and agents never get the forge token.**
+
+## Suggested order
+
+1. This week: #13, #12 (#1 and #3 are done). Then #2 and #4.
+2. Then #7, #8, #9, #10, #11: cheaper, better runs.
+3. Then #14 and #15, so the effect of everything above is measured. Then #16, which every later model or prompt change goes through.
+4. Then #5 and #6, published together as `feature@10` and `bug@2`. Then #17, #18 and #19.
+5. #20 when the rest has settled.
