@@ -10,7 +10,8 @@ import (
 
 // The cut ranks of the sections that may be shortened, in the order of A-1: fit shortens the lowest
 // rank first, and goes on to the next only once a section of that rank is left out. A fixed section
-// has no rank (0).
+// has no rank (0). rankRefined, rankSplit and rankOriginal have no section in the implementer's round:
+// the builders of the other state agents use them (part 5 of #309).
 const (
 	rankDiscussion = iota + 1
 	rankReviewFeedback

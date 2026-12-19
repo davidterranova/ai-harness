@@ -123,6 +123,11 @@ func (r *stateRun) ciKept() string {
 	return fmt.Sprintf("\n\nNote: the engine took your changes to %s out of the working tree, as it does with every CI file, and keeps them for a human to apply: they are not lost. Do not write them again unless they must change; a new version replaces the kept one.", quoteAll(r.ci.paths()))
 }
 
+// withCIKept is t with the note of ciKept after it, as a fixed section: fit never cuts it (FR-5).
+func (r *stateRun) withCIKept(t task) task {
+	return t.and(fixed(ciKeptPart, "", r.ciKept()))
+}
+
 // ciNote is the line of the run's report on the ticket that points at the handoff, and says how to
 // apply it: by command when the patch is shown, by hand when it is too large to show.
 func ciNote(c ciChanges, at string) string {

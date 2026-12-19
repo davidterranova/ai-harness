@@ -490,7 +490,7 @@ func (r *stateRun) resolveAndCheck(ctx context.Context, t task, merge gitops.Mer
 	s := r.s
 	var out attemptOutcome
 	for attempt := 1; ; attempt++ {
-		res, err := s.runAgent(ctx, r.is.Number, r.agent, t.and(fixed(ciKeptPart, "", r.ciKept())))
+		res, err := s.runAgent(ctx, r.is.Number, r.agent, r.withCIKept(t))
 		r.add(res)
 		if err != nil {
 			return out, err

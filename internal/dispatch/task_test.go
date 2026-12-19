@@ -12,6 +12,7 @@ import (
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/gitops"
 )
 
 // FR-2, FR-6: a task of fixed sections fits whole under the limit, byte for byte as String(), and is
@@ -209,6 +210,101 @@ func TestAnImplementerRoundOverTheLimitIsCutToFit(t *testing.T) {
 	wantNot(t, got, "review 00 ", "comment 09 ")
 	if l := logs.String(); !strings.Contains(l, `level=WARN msg="task cut to fit" issue=4 agent=implementer size=`) || !strings.Contains(l, "limit=256000") {
 		t.Errorf("no warning of the cut in the log:\n%s", l)
+	}
+}
+
+// AC-6, FR-5: an implementer round over the limit because of its answer is cut to fit, and what is
+// never cut stays whole: the binding decisions while the design text is cut, the merge section of a
+// merge with conflicts, and the note on a kept CI change at the next attempt.
+func TestAnImplementerRoundCutToFitKeepsItsFixedParts(t *testing.T) {
+	ctx := context.Background()
+	runner := &scriptRunner{replies: []agent.Result{
+		{Text: "NEEDS_INPUT: Which table?"},
+		{Text: "COMMIT: build: add the table (#4)\n\nAdds it."},
+		{Text: "COMMIT: build: add the table (#4)\n\nFixes the check."},
+	}}
+	work := &fakeWork{}
+	failed := false
+	checks := func(context.Context, string, string) (string, error) {
+		if !failed { // the round's first attempt fails its check, so the next attempt is told of its CI change
+			failed = true
+			return "lint failed", errors.New("exit status 1")
+		}
+		return "ok", nil
+	}
+	mem, svc := workSetup(t, runner, work, checks)
+	design := "### Agreed decisions\n\n- **TD-1** Keep the table in memory.\n\n### Architecture\n\n" + strings.Repeat("D", 40000)
+	if err := mem.EditIssueBody(ctx, 4, "Ticket.\n"+strings.Repeat("b", 70000)+"\n\n"+renderDesign(design)); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 6 {
+		mem.AddComment(4, "dev", fmt.Sprintf("comment %02d %s", i, strings.Repeat("c", 12000)))
+	}
+	if _, err := svc.RunState(ctx, 4); err != nil {
+		t.Fatal(err)
+	}
+	answer := "Use the table. " + strings.Repeat("a", 180000)
+	mem.AddComment(4, "dev", answer)
+	work.resumed = true
+	work.merge = gitops.MergeResult{Conflicts: []string{"store.go"}}
+	work.changed = [][]string{{".github/workflows/ci.yaml", "store.go"}, {"store.go"}}
+	work.calls = 0
+	var logs bytes.Buffer
+	svc.Log = slog.New(slog.NewTextHandler(&logs, nil))
+
+	if ran, err := svc.RunState(ctx, 4); err != nil || !ran {
+		t.Fatalf("RunState = %t, %v", ran, err)
+	}
+	if len(runner.tasks) != 3 {
+		t.Fatalf("the runner ran %d times, want 3", len(runner.tasks))
+	}
+	got := runner.tasks[1]
+	if len(got) > taskLimit {
+		t.Errorf("the task is %d bytes, over the limit of %d", len(got), taskLimit)
+	}
+	if note := "(cut: the technical design; left out: the discussion)"; !strings.Contains(got, note) {
+		t.Errorf("the note does not say %q:\n%.300s", note, got)
+	}
+	decisions := "\n## Technical design\n\nBinding decisions (agreed, so binding; a departure from one needs a question first):\n\n- **TD-1** Keep the table in memory.\n\nOptions under discussion (O-n) are not binding.\n"
+	merge := mergeTask(work.base, work.merge)
+	if !strings.Contains(merge, "## Merge conflicts") {
+		t.Fatalf("the merge section has no conflicts: %q", merge)
+	}
+	for _, w := range []string{"Implement issue #4 of the repository", answer, decisions, merge, "\n### Design\n\n### Agreed decisions"} {
+		if !strings.Contains(got, w) {
+			t.Errorf("the task lost %.80q", w)
+		}
+	}
+	wantNot(t, got, strings.Repeat("D", 30000))
+	if !strings.Contains(logs.String(), `msg="task cut to fit" issue=4 agent=implementer`) {
+		t.Errorf("no warning of the cut in the log:\n%s", logs.String())
+	}
+	if kept := "Note: the engine took your changes to `.github/workflows/ci.yaml` out of the working tree"; !strings.Contains(runner.tasks[2], kept) {
+		t.Errorf("the next attempt is not told about its CI change:\n%.300s", runner.tasks[2])
+	}
+}
+
+// FR-5: the note on the kept CI changes, added to the task at each attempt, is never cut: the parts
+// that can be are cut or left out first, and a task still too large names its largest fixed part.
+func TestTheNoteOnKeptCIChangesIsNeverCut(t *testing.T) {
+	r := &stateRun{ci: ciChanges{".github/workflows/ci.yaml": "diff --git a/.github/workflows/ci.yaml\n"}}
+	kept := r.ciKept()
+	tk := r.withCIKept(task{
+		fixed(instructionsPart, "", "Do it.\n"),
+		threadOf(discussionPart, rankDiscussion, "\n## Discussion\n\n", []string{strings.Repeat("x", 1000), strings.Repeat("y", 1000)}, 1000, noLimit, "\n"),
+		clipped(ticketBodyPart, rankTicketBody, "## Ticket\n\n", strings.Repeat("b", 1000), noLimit, "\n"),
+	})
+	full := len(tk.String())
+	text, cut, err := tk.fit(full - 1500)
+	if err != nil || !cut {
+		t.Fatalf("fit = cut %t, %v", cut, err)
+	}
+	if !strings.Contains(text, kept) || !strings.Contains(text, "left out: the discussion") {
+		t.Errorf("the cut task lost the note on the kept CI changes, or kept the discussion:\n%s", text)
+	}
+	var big *taskTooLargeError
+	if _, _, err := tk.fit(len(kept) - 1); !errors.As(err, &big) || big.part != ciKeptPart {
+		t.Errorf("fit error = %#v, want the note on the kept CI changes, the largest fixed part", err)
 	}
 }
 
