@@ -208,6 +208,9 @@ func TestTheFormatsCarryTheChallengeCounts(t *testing.T) {
 	if want := "| 1 | 2 | 1 | 0 | 1 | 1 |"; !strings.Contains(md, "## Challenges") || !strings.Contains(md, want) {
 		t.Errorf("md misses %q:\n%s", want, md)
 	}
+	if want := "(`refinement.challenge: on` or `risky`)"; !strings.Contains(md, want) {
+		t.Errorf("#334 AC-32: md misses %q:\n%s", want, md)
+	}
 	_, all := decodeJSON(t, write(t, r, "challenge", "json"))
 	want := map[string]any{"challenged": 1.0, "amend": 2.0, "cut": 1.0, "escalate": 0.0, "declined": 1.0, "fixes_after_challenge": 1.0}
 	if got := fmt.Sprint(all["challenges"]); got != fmt.Sprint(want) {

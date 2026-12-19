@@ -65,22 +65,38 @@ const (
 type RefinementSettings struct {
 	// Questions is QuestionsAsk or QuestionsDecide; Decode turns an empty value into QuestionsAsk.
 	Questions string
-	// Challenge is whether a challenger reads each refined ticket in the same job
-	// (refinement.challenge: on); a missing key is off.
-	Challenge bool
+	// Challenge is which refined tickets a challenger reads in the same job (refinement.challenge);
+	// Decode turns a missing key into ChallengeOff.
+	Challenge ChallengeMode
 }
 
 // Decides reports whether the refiner decides open points on its own (refinement.questions: decide).
 func (c Config) Decides() bool { return c.Refinement.Questions == QuestionsDecide }
 
-// Challenges reports whether a challenger reads each refined ticket (refinement.challenge: on).
-func (c Config) Challenges() bool { return c.Refinement.Challenge }
+// ChallengeMode is a value of refinement.challenge.
+type ChallengeMode string
 
 // The values of refinement.challenge.
 const (
-	ChallengeOff = "off"
-	ChallengeOn  = "on"
+	// ChallengeOff: no round is challenged (also a missing key).
+	ChallengeOff ChallengeMode = "off"
+	// ChallengeRisky: a round is challenged only when its refined ticket is risky: the refiner's
+	// design verdict is required, or the description holds a proposed split.
+	ChallengeRisky ChallengeMode = "risky"
+	// ChallengeOn: every round is challenged.
+	ChallengeOn ChallengeMode = "on"
 )
+
+// Challenges is the repository's refinement.challenge, ChallengeOff when it is not set.
+func (c Config) Challenges() ChallengeMode {
+	if c.Refinement.Challenge == "" {
+		return ChallengeOff
+	}
+	return c.Refinement.Challenge
+}
+
+// challengeValues words the accepted values of refinement.challenge for an error.
+var challengeValues = fmt.Sprintf("%s, %s or %s", ChallengeOff, ChallengeRisky, ChallengeOn)
 
 // challengeMode is refinement.challenge in the file: a scalar, matched exactly by Decode. yaml.v3
 // reads an unquoted on, yes or true into it as that word, so the check is on the text.
@@ -88,24 +104,22 @@ type challengeMode string
 
 func (c *challengeMode) UnmarshalYAML(n *yaml.Node) error {
 	if n.Kind != yaml.ScalarNode {
-		return fmt.Errorf("line %d: refinement.challenge must be %s or %s", n.Line, ChallengeOff, ChallengeOn)
+		return fmt.Errorf("line %d: refinement.challenge must be %s", n.Line, challengeValues)
 	}
 	*c = challengeMode(n.Value)
 	return nil
 }
 
-// checkChallenge reads refinement.challenge: missing means off, and only off and on pass.
-func checkChallenge(v *challengeMode) (bool, error) {
+// checkChallenge reads refinement.challenge: missing means off, and only off, risky and on pass.
+func checkChallenge(v *challengeMode) (ChallengeMode, error) {
 	if v == nil {
-		return false, nil
+		return ChallengeOff, nil
 	}
-	switch *v {
-	case ChallengeOff:
-		return false, nil
-	case ChallengeOn:
-		return true, nil
+	switch m := ChallengeMode(*v); m {
+	case ChallengeOff, ChallengeRisky, ChallengeOn:
+		return m, nil
 	}
-	return false, fmt.Errorf("refinement.challenge: %q must be %s or %s", string(*v), ChallengeOff, ChallengeOn)
+	return "", fmt.Errorf("refinement.challenge: %q must be %s", string(*v), challengeValues)
 }
 
 // questionsMode is refinement.questions in the file: a scalar, matched exactly by Decode.

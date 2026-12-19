@@ -102,28 +102,34 @@ func TestRefinementQuestions(t *testing.T) {
 	}
 }
 
-// TestRefinementChallenge holds FR-1 and FR-2: refinement.challenge is off or on, missing means off,
-// and any other value fails with an error that names the key and both values (AC-1, AC-2, EC-1).
+// TestRefinementChallenge holds FR-1 to FR-3 of #334: refinement.challenge is off, risky or on, missing
+// means off, and any other value, or a value that is not a scalar, fails with an error that names the
+// key and the three values (AC-1 to AC-3, EC-8).
 func TestRefinementChallenge(t *testing.T) {
 	const base = "workflows:\n  default: feature\n  enabled:\n    feature: 1\n"
+	const values = "must be off, risky or on"
 	tests := map[string]struct {
 		extra   string
-		want    bool
+		want    ChallengeMode
 		wantErr string
 	}{
-		"not set: off":         {"", false, ""},
-		"refinement only":      {"refinement:\n  questions: decide\n", false, ""},
-		"empty value: off":     {"refinement:\n  challenge:\n", false, ""},
-		"off":                  {"refinement:\n  challenge: off\n", false, ""},
-		"on":                   {"refinement:\n  challenge: on\n", true, ""},
-		"quoted on":            {"refinement:\n  challenge: \"on\"\n", true, ""},
-		"with questions":       {"refinement:\n  questions: ask\n  challenge: on\n", true, ""},
-		"yes":                  {"refinement:\n  challenge: yes\n", false, `refinement.challenge: "yes" must be off or on`},
-		"true":                 {"refinement:\n  challenge: true\n", false, `refinement.challenge: "true" must be off or on`},
-		"empty string":         {"refinement:\n  challenge: \"\"\n", false, `refinement.challenge: "" must be off or on`},
-		"capitalised":          {"refinement:\n  challenge: On\n", false, `refinement.challenge: "On" must be off or on`},
-		"a mapping":            {"refinement:\n  challenge: {mode: on}\n", false, "refinement.challenge must be off or on"},
-		"misplaced at the top": {"challenge: on\n", false, "field challenge not found"},
+		"not set: off":         {"", ChallengeOff, ""},
+		"refinement only":      {"refinement:\n  questions: decide\n", ChallengeOff, ""},
+		"empty value: off":     {"refinement:\n  challenge:\n", ChallengeOff, ""},
+		"off":                  {"refinement:\n  challenge: off\n", ChallengeOff, ""},
+		"risky":                {"refinement:\n  challenge: risky\n", ChallengeRisky, ""},
+		"quoted risky":         {"refinement:\n  challenge: \"risky\"\n", ChallengeRisky, ""},
+		"on":                   {"refinement:\n  challenge: on\n", ChallengeOn, ""},
+		"quoted on":            {"refinement:\n  challenge: \"on\"\n", ChallengeOn, ""},
+		"with questions":       {"refinement:\n  questions: ask\n  challenge: on\n", ChallengeOn, ""},
+		"yes":                  {"refinement:\n  challenge: yes\n", "", `refinement.challenge: "yes" ` + values},
+		"true":                 {"refinement:\n  challenge: true\n", "", `refinement.challenge: "true" ` + values},
+		"empty string":         {"refinement:\n  challenge: \"\"\n", "", `refinement.challenge: "" ` + values},
+		"capitalised":          {"refinement:\n  challenge: On\n", "", `refinement.challenge: "On" ` + values},
+		"capitalised risky":    {"refinement:\n  challenge: Risky\n", "", `refinement.challenge: "Risky" ` + values},
+		"a mapping":            {"refinement:\n  challenge: {mode: on}\n", "", "refinement.challenge " + values},
+		"a list":               {"refinement:\n  challenge: [risky, on]\n", "", "refinement.challenge " + values},
+		"misplaced at the top": {"challenge: on\n", "", "field challenge not found"},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -134,15 +140,22 @@ func TestRefinementChallenge(t *testing.T) {
 				}
 				return
 			}
-			if err != nil || cfg.Challenges() != tc.want || cfg.Refinement.Challenge != tc.want {
-				t.Fatalf("Decode = %t, %v; want %t", cfg.Challenges(), err, tc.want)
+			if err != nil || cfg.Challenges() != tc.want {
+				t.Fatalf("Decode = %q, %v; want %q", cfg.Challenges(), err, tc.want)
 			}
 		})
 	}
 }
 
-// TestThisRepositoryChallenges holds FR-31: the harness's own project.yaml turns the challenge on
-// (AC-46).
+// TestChallengesOfAZeroConfig: a Config built without Decode challenges no round.
+func TestChallengesOfAZeroConfig(t *testing.T) {
+	if got := (Config{}).Challenges(); got != ChallengeOff {
+		t.Errorf("Challenges = %q, want %q", got, ChallengeOff)
+	}
+}
+
+// TestThisRepositoryChallenges holds FR-31: the harness's own project.yaml turns the challenge on, for
+// every round or for the risky ones (AC-46; #334 AC-27).
 func TestThisRepositoryChallenges(t *testing.T) {
 	raw, err := os.ReadFile("../../.ai-harness/project.yaml")
 	if err != nil {
@@ -152,8 +165,8 @@ func TestThisRepositoryChallenges(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !cfg.Challenges() {
-		t.Error("refinement.challenge is not on in .ai-harness/project.yaml")
+	if m := cfg.Challenges(); m != ChallengeOn && m != ChallengeRisky {
+		t.Errorf("refinement.challenge is %q in .ai-harness/project.yaml, want on or risky", m)
 	}
 }
 

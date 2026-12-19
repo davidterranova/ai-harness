@@ -304,7 +304,7 @@ func renderRefinement(b *strings.Builder, repos []Repo) {
 // renderChallenges writes the challenger's counts per repository and in total, after the refiner's
 // baseline; a repository that could not be read shows its error and stays out of the total.
 func renderChallenges(b *strings.Builder, repos []Repo) {
-	b.WriteString("\n**Challenges** of refined tickets (`refinement.challenge: on`): a `/ai fix` after a challenge is what the challenger missed.\n\n")
+	b.WriteString("\n**Challenges** of refined tickets (`refinement.challenge: on` or `risky`): a `/ai fix` after a challenge is what the challenger missed.\n\n")
 	b.WriteString("| Repository | " + stats.ChallengeColumns + " |\n|---|---|---|---|---|---|---|\n")
 	var total Challenges
 	for _, r := range repos {

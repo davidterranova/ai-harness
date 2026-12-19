@@ -224,7 +224,13 @@ Any other value, such as `Decide`, makes `harness validate` and `harness dispatc
 
 #### The challenger
 
-With **`refinement.challenge: on`** in `.ai-harness/project.yaml` (`off` is the default, also when the key is absent), a second agent, the **challenger**, reads each refined ticket before you do, in the same job. Any other value, such as `yes` or `true`, makes `harness validate` and `harness dispatch` fail. This repository sets `on`.
+With **`refinement.challenge`** in `.ai-harness/project.yaml`, a second agent, the **challenger**, reads a refined ticket before you do, in the same job. The key takes three values:
+
+- **`off`** (the default, also when the key is absent): no refined ticket is challenged.
+- **`risky`**: only a risky refined ticket is challenged. A round is risky when the refiner's report for that round gives the design verdict `required`, or when the description the round wrote holds a proposed split: the refiner's own, or an architect's split that is kept. A verdict you edited in the description counts from the next round on. On a workflow version that asks for no design verdict (`feature@8` and earlier, `bug@1`), only a split makes a round risky. A round that is not risky ends in the usual 📝 report with the line "🔎 The challenge was skipped: the design verdict is `not needed` and the ticket proposes no split." (or "… the workflow version `feature@8` asks for no design verdict and the ticket proposes no split."), and no challenger runs or costs anything.
+- **`on`**: every refined ticket is challenged.
+
+Any other value, such as `yes`, `true` or `Risky`, makes `harness validate` and `harness dispatch` fail. This repository uses `risky`; it moves there from `on` in a change of its own, once the published `:main` images accept the value, because the jobs a merge starts still run the previous image.
 
 The challenger has its own prompt and a fresh context. It gets the original request, the refined ticket with its proposed split, the discussion (without the "What the agent found" notes of the refiner's questions) and a read-only checkout of the default branch; it never gets the design block. It reads the ticket as the implementer, the pull request's reviewer and the operator would, and looks for an action run twice or two at once, a difference between Gitea and GitHub, an effect on onboarded repositories or on an upgrade, a claim the code or the git history contradicts, an acceptance criterion that cannot be checked, a requirement that costs much for what the goal needs, and a constraint stricter than the goal needs. It runs on the `strong` model at high effort with the refiner's read-only tools; a repository can change its model and tools under `agents: { challenger: … }`, like any agent's. It never edits a file or the ticket.
 
@@ -238,10 +244,11 @@ The round still ends in one 📝 report. After the usual refinement report, it l
 
 When it runs, and when it does not:
 
-- It runs after the refiner delivers a refined ticket: on a new ticket, after `/ai refine`, after `/ai retry` and after your answer to a question. It does not run after a question round, nor after `/ai fix`, because you are steering then (also when a `/ai retry` came after the `/ai fix`).
+- It runs after the refiner delivers a refined ticket: on a new ticket, after `/ai refine`, after `/ai retry` and after your answer to a question (with `risky`, only when the ticket is risky). It does not run after a question round, nor after `/ai fix`, because you are steering then (also when a `/ai retry` came after the `/ai fix`); such a round's report has no challenge line.
 - The description holds the first refined ticket before the challenger starts, and `ai/working` stays on until the report is posted, so `/ai fix` and `/ai retry` wait for the round.
 - The amended ticket is not challenged again: a round has at most one challenger run and one more refiner run.
-- Each run starts only while the ticket's spend is below its budget. Otherwise the report says the challenge, or the amend run, was skipped for the budget, and the `amend` findings go under "For you to decide".
+- Each run starts only while the ticket's spend is below its budget. Otherwise the report says the challenge, or the amend run, was skipped for the budget, and the `amend` findings go under "For you to decide". With `risky`, the budget is checked first: a round with no budget left says it was skipped for the budget, risky or not.
+- A skipped challenge, for the budget or with `risky`, is not a run: the digest and `harness stats` count no challenger run and no challenged refinement for it, and a `/ai fix` after it is not counted as a fix after a challenge.
 - If the challenger fails, times out or gives no usable report twice, or if the refiner's amend run fails, asks a question or drops an ID, the first refined ticket stands, the report says why, and the ticket is **not** marked `ai/failed`. If you edit the description while the round runs, your edit stays and the `amend` findings go under "For you to decide". If you pause the ticket (`/ai stop`), the description keeps the last version the engine wrote.
 
 **Principles.** If the repository has a non-empty `.ai-harness/principles.md` on its default branch, the challenger is told to read it and cites it in the findings that rest on it. People write it: the repository's standing preferences, such as "no new syntax when an existing mechanism works". The harness never writes it.

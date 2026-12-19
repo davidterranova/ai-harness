@@ -43,7 +43,7 @@ Track progress in this table. ☐ not done, ☑ done (merged on the default bran
 | ☐ | 9 | A round-aware reviewer, and a scorecard only for a person | Cost (33% of spend) | S | – |  |
 | ☐ | 10 | Delegation off by default; trim its prompt text | Cost, simplicity | S | – |  |
 | ☐ | 11 | Trim the refinement template and the prompt rituals | Cost, readability | S | – |  |
-| ☐ | 12 | Run the challenger only on risky tickets | Cost | XS | – | #334 |
+| ☑ | 12 | Run the challenger only on risky tickets | Cost | XS | – | #334 |
 | ☑ | 13 | An explicit effort for every agent | Predictability | XS | – | #331 (PR #333) |
 | ☐ | 14 | Outcome signals in the digest and `harness stats` | Self-improvement | M | – |  |
 | ☐ | 15 | A `PROBLEM:` line: agents report harness problems | Self-improvement | S | 14 (soft) |  |
@@ -358,6 +358,8 @@ The resulting tickets are long, and every later run (challenger, architect, impl
 **Size.** S.
 
 ### 12. Run the challenger only on risky tickets
+
+**Status: done** in #334. `refinement.challenge` takes `off | risky | on` (`project.ChallengeMode`). The proposal below said to make `risky` what `on` means; instead `on` keeps a challenge on every round, a missing key stays `off`, and `risky` is a third value a repository chooses. Under `risky`, `stateRun.notRisky` (`internal/dispatch/challenge.go`) skips the challenge of a round whose refiner report gives no `required` verdict and whose written description holds no split, after the budget check, with the `outcome=skipped` marker and a reason line. ai-harness switches its `project.yaml` to `risky` in a change of its own, once the published `:main` images accept the value.
 
 **Problem.** With `refinement.challenge: on`, each refinement round costs up to three Opus runs at high effort before a person reads it: the refiner, the challenger, and the refiner again to apply the amends. The blog finds intermediate review steps add cost without accuracy, and puts review at the final completion check.
 
