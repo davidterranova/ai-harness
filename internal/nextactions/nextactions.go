@@ -53,6 +53,9 @@ type Ticket struct {
 	// WaitsFor are the open issues that keep `/ai start` from moving the ticket, a part of a split
 	// ticket (see WaitsFor). Empty when none does.
 	WaitsFor []int64
+	// ReviewStop is set while the ticket is stopped at the review round cap: the block then lists the
+	// command that grants more rounds (FillReviewStop). Nil otherwise.
+	ReviewStop *ReviewStop
 }
 
 func (t Ticket) has(label string) bool {
@@ -139,12 +142,21 @@ var labelAdvice = []struct{ label, text string }{
 	{LabelPaused, "agents are paused on this ticket. Comment `/ai resume` to resume."},
 }
 
+// reviewStopAdvice is what ai/needs-input asks of the user on a ticket stopped at the review round
+// cap, in place of an answer to a question.
+const reviewStopAdvice = "the review round cap was reached. Use `/ai retry --rounds` below, merge the pull request, fix it by hand, or `/ai fix <what to do>`."
+
 func writeLabels(b *strings.Builder, t Ticket) {
 	var lines []string
 	for _, a := range labelAdvice {
-		if t.has(a.label) {
-			lines = append(lines, fmt.Sprintf("- `%s`: %s\n", a.label, a.text))
+		if !t.has(a.label) {
+			continue
 		}
+		text := a.text
+		if a.label == LabelNeedsInput && t.ReviewStop != nil {
+			text = reviewStopAdvice
+		}
+		lines = append(lines, fmt.Sprintf("- `%s`: %s\n", a.label, text))
 	}
 	if len(lines) > 0 {
 		b.WriteString("\n**What the labels ask of you:**\n\n" + strings.Join(lines, ""))
@@ -193,6 +205,9 @@ func commands(t Ticket) []string {
 	}
 	if hook != nil && !paused && !working {
 		out = append(out, fmt.Sprintf("- `/ai retry`: run the `%s` agent again.\n", hook.Agent))
+		if stop := t.ReviewStop; stop != nil {
+			out = append(out, reviewStopLine(*stop))
+		}
 	}
 	if working || (hook != nil && !paused) {
 		out = append(out, "- `/ai stop`: pause the agents on this ticket (adds `ai/paused`).\n")

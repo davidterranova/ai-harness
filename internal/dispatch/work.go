@@ -91,7 +91,7 @@ func needsInput(reply string) (agentQuestion, bool) {
 }
 
 func runTag(agentName string, entry int64, round int) string {
-	return fmt.Sprintf("<!-- ai-harness:run agent=%s entry=%d round=%d -->", agentName, entry, round)
+	return fmt.Sprintf("%sagent=%s entry=%d round=%d -->", nextactions.RunTagPrefix, agentName, entry, round)
 }
 
 type runRecord struct {
@@ -657,17 +657,26 @@ func (s *Service) checkBudget(usd float64) error {
 // howToGoOn is what the budget-reached comment says to do: raise the ticket's budget with a command,
 // up to the ceiling, or the ceiling itself once the ticket is at it.
 func (s *Service) howToGoOn(spent, budget float64) string {
-	suggest := math.Ceil(math.Max(2*budget, spent+5)) // twice the budget, and at least $5 over the spend
 	ceiling := s.budgetCeiling()
 	switch {
 	case ceiling > 0 && spent >= ceiling:
 		return fmt.Sprintf("A command cannot give a ticket more than $%.2f here, and agents have already spent that. To go on, raise `limits.max_ticket_budget_usd` in `.ai-harness/project.yaml`, then comment `/ai retry --budget <usd>`.", ceiling)
 	case ceiling > 0:
 		return fmt.Sprintf("To go on, give the ticket a higher budget and run the agent again: comment `/ai retry --budget <usd>` with more than $%.2f and at most $%.2f, for example `/ai retry --budget %.0f`. To raise it for every ticket, set `limits.ticket_budget_usd` in `.ai-harness/project.yaml`.",
-			spent, ceiling, math.Min(suggest, math.Floor(ceiling)))
+			spent, ceiling, s.suggestedBudget(spent, budget))
 	}
 	return fmt.Sprintf("To go on, give the ticket a higher budget and run the agent again: comment `/ai retry --budget <usd>` with more than $%.2f, for example `/ai retry --budget %.0f`. To raise it for every ticket, set `limits.ticket_budget_usd` in `.ai-harness/project.yaml`.",
-		spent, suggest)
+		spent, s.suggestedBudget(spent, budget))
+}
+
+// suggestedBudget is the budget the engine suggests for a ticket with no better estimate: twice the
+// budget, and at least $5 over the spend, in whole dollars, at most the ceiling.
+func (s *Service) suggestedBudget(spent, budget float64) float64 {
+	suggest := math.Ceil(math.Max(2*budget, spent+5))
+	if ceiling := s.budgetCeiling(); ceiling > 0 {
+		return math.Min(suggest, math.Floor(ceiling))
+	}
+	return suggest
 }
 
 // errStopped ends a run that a human paused while it worked.

@@ -55,8 +55,8 @@ func stateOf(cat workflow.Catalog, is forge.Issue) (workflow.Workflow, workflow.
 // ticket is what the block of a ticket is built from, as the issue is. name is the ticket's number
 // when a reply on a pull request has to name it, else 0. closed says the ticket is about to be
 // closed. It returns false when the issue is not a ticket of a workflow in the catalog. The open
-// blockers of a part that `/ai start` would move are read from t; a failure to read them is logged
-// and leaves them out.
+// blockers of a part that `/ai start` would move, and the stop at the review round cap that the
+// ticket's comments record, are read from t; a failure to read them is logged and leaves them out.
 func (n NextActions) ticket(ctx context.Context, t Forge, is forge.Issue, name int64, closed bool) (nextactions.Ticket, bool) {
 	if is.IsPull {
 		return nextactions.Ticket{}, false
@@ -74,6 +74,9 @@ func (n NextActions) ticket(ctx context.Context, t Forge, is forge.Issue, name i
 			n.log().Warn("cannot read the blockers for the next-actions block", "issue", is.Number, "error", err)
 		}
 		tk.WaitsFor = waits
+		if err := nextactions.FillReviewStop(ctx, t, &tk, is.Number, n.Bot); err != nil {
+			n.log().Warn("cannot read the review stop for the next-actions block", "issue", is.Number, "error", err)
+		}
 	}
 	return tk, true
 }
