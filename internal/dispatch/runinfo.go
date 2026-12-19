@@ -38,8 +38,8 @@ func ParseRun(body string) (RunInfo, bool) {
 
 // ParseRuns reads every run a bot comment reports (usage.ReadAll): one per usage record, else the one
 // run ParseRun reads, so that a challenged refinement report gives the refiner's run and the
-// challenger's (FR-28), and a resumed run one more per segment, marked Segment. A record says whether its run failed; for a report with a challenge marker
-// whose record cannot be read, the marker says it (the refiner never, the challenger when the
+// challenger's (FR-28), and a resumed run one more per segment, marked Segment. A record says
+// whether its run failed; for a report with a challenge marker whose record cannot be read, the marker says it (the refiner never, the challenger when the
 // challenge failed), because its text quotes findings and is not scanned for failures.
 func ParseRuns(body string) []RunInfo {
 	runs, _ := usage.ReadAll(body)

@@ -63,6 +63,10 @@ func TestARunOfTwoSegmentsCarriesARecordPerSegment(t *testing.T) {
 	if !strings.HasPrefix(body, f+"\n") {
 		t.Errorf("the closing does not start with the footer:\n%s", body)
 	}
+	// NFR-4: a reader without the records still reads the run from the resumed footer (usage.footerLine).
+	if run, ok, err := usage.Read(f); err != nil || !ok || run.Record != nil || run.Agent != "implementer" || !near(run.CostUSD, 10.65) {
+		t.Errorf("usage.Read(footer) = %+v, %v, %v, want the implementer's run of $10.65 from the footer alone", run, ok, err)
+	}
 	if run, ok, _ := usage.Read(body); !ok || run.Record == nil || run.Record.RunID != "77-c3" {
 		t.Errorf("usage.Read = %+v, want the run's own record", run)
 	}
