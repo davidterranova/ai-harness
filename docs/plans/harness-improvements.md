@@ -33,7 +33,7 @@ Track progress in this table. ☐ not done, ☑ done (merged on the default bran
 | Done | # | Item | Impact | Size | Depends on | Issue |
 |---|---|---|---|---|---|---|
 | ☑ | 1 | A repository overrides `claude.yaml` in `project.yaml`; ai-harness sets its budget to $20 | Friction: high | M | – | #324 (PR #325) |
-| ☐ | 2 | Defer runs stopped by the usage limit, instead of failing them | Friction: high, waste: $13 | M | – |  |
+| ☐ | 2 | Defer runs stopped by the usage limit, instead of failing them | Friction: high, waste: $13 | M | – | #338 |
 | ☑ | 3 | Pass the task on stdin | Stuck tickets | XS | – | #309 (PR #310) |
 | ☐ | 4 | Decide by default: architect and implementer | Friction: high | M | – |  |
 | ☐ | 5 | An involvement level, set in `project.yaml` and per ticket | Autonomy | L | 4 |  |
@@ -43,7 +43,7 @@ Track progress in this table. ☐ not done, ☑ done (merged on the default bran
 | ☐ | 9 | A round-aware reviewer, and a scorecard only for a person | Cost (33% of spend) | S | – |  |
 | ☐ | 10 | Delegation off by default; trim its prompt text | Cost, simplicity | S | – |  |
 | ☐ | 11 | Trim the refinement template and the prompt rituals | Cost, readability | S | – |  |
-| ☑ | 12 | Run the challenger only on risky tickets | Cost | XS | – | #334 |
+| ☑ | 12 | Run the challenger only on risky tickets | Cost | XS | – | #334 (PR #336) |
 | ☑ | 13 | An explicit effort for every agent | Predictability | XS | – | #331 (PR #333) |
 | ☐ | 14 | Outcome signals in the digest and `harness stats` | Self-improvement | M | – |  |
 | ☐ | 15 | A `PROBLEM:` line: agents report harness problems | Self-improvement | S | 14 (soft) |  |
@@ -108,6 +108,8 @@ The budget can already be set per repository (`limits.ticket_budget_usd`, `limit
 **Problem.** With `auth.mode: oauth_token`, a run that meets the subscription's 5-hour usage limit fails. The ticket gets `ai/failed` and a person must `/ai retry` after the reset. Runs that had made progress lose it.
 
 **Evidence.** 6 of the 14 failed runs, $13.05 lost: #307 (implementer, $5.81 after 102 turns), #268 (implementer $6.83, then again at $0), #303 (reviewer), #263, #220. The engine has no handling for it today (no match for "usage limit" in `internal/`).
+
+**Issue:** #338. It adds an open question: resume from the reconcile that `harness.yaml` already runs every 15 minutes, which needs no CI change in onboarded repositories, rather than from a new schedule in `agents.yaml`. It also notes that a new `deferred` outcome in the usage record would break older readers, which accept only `ok` and `failed`.
 
 **Proposal.**
 - Recognise the CLI's usage-limit result (error subtype or message, and the reset time when the CLI gives it) in `internal/agent/claude.go`, and return a typed error (`agent.ErrUsageLimit` with `ResetAt`).
@@ -359,7 +361,7 @@ The resulting tickets are long, and every later run (challenger, architect, impl
 
 ### 12. Run the challenger only on risky tickets
 
-**Status: done** in #334. `refinement.challenge` takes `off | risky | on` (`project.ChallengeMode`). The proposal below said to make `risky` what `on` means; instead `on` keeps a challenge on every round, a missing key stays `off`, and `risky` is a third value a repository chooses. Under `risky`, `stateRun.notRisky` (`internal/dispatch/challenge.go`) skips the challenge of a round whose refiner report gives no `required` verdict and whose written description holds no split, after the budget check, with the `outcome=skipped` marker and a reason line. ai-harness switches its `project.yaml` to `risky` in a change of its own, once the published `:main` images accept the value.
+**Status: done** in #334 (PR #336). `refinement.challenge` takes `off | risky | on` (`project.ChallengeMode`). The proposal below said to make `risky` what `on` means; instead `on` keeps a challenge on every round, a missing key stays `off`, and `risky` is a third value a repository chooses. Under `risky`, `stateRun.notRisky` (`internal/dispatch/challenge.go`) skips the challenge of a round whose refiner report gives no `required` verdict and whose written description holds no split, after the budget check, with the `outcome=skipped` marker and a reason line. ai-harness switches its `project.yaml` to `risky` in a change of its own, once the published `:main` images accept the value: not done yet, `.ai-harness/project.yaml` still sets `challenge: on`.
 
 **Problem.** With `refinement.challenge: on`, each refinement round costs up to three Opus runs at high effort before a person reads it: the refiner, the challenger, and the refiner again to apply the amends. The blog finds intermediate review steps add cost without accuracy, and puts review at the final completion check.
 
@@ -577,7 +579,7 @@ The blog: prefer general tools with simple interfaces, and keep narrow ones only
 
 ## Suggested order
 
-1. This week: #12 (#1, #3 and #13 are done). Then #2 and #4.
+1. This week: #2, then #4 (#1, #3, #12 and #13 are done).
 2. Then #7, #8, #9, #10, #11: cheaper, better runs.
 3. Then #14 and #15, so the effect of everything above is measured. Then #16, which every later model or prompt change goes through.
 4. Then #5 and #6, published together as `feature@10` and `bug@2`. Then #17, #18 and #19.
