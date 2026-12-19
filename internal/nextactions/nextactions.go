@@ -3,6 +3,9 @@
 // ticket's description and of the pull requests it opened for the ticket (pulls.go), and appends it to
 // the comments it posts when a run ends or a command changes the ticket. It is built only from the ticket's workflow version, its state and its labels, so it
 // stays right for every workflow version.
+//
+// The package also places, carries and strips the cost section the engine keeps directly above the
+// block in a ticket's description (cost.go); the dispatch package computes its content.
 package nextactions
 
 import (
@@ -290,35 +293,33 @@ func Current(text string) (string, bool) {
 	return text[start:end], true
 }
 
-// Carry puts the block that from holds at the end of to, for a body the engine rewrites from
-// scratch. When from has no block, or to cannot take one, to is returned as it is.
+// Carry puts the block that from holds at the end of to, and the cost section that from holds
+// directly above it, for a body the engine rewrites from scratch. What from does not hold, or to
+// cannot take, is left out, and to is otherwise returned as it is.
 func Carry(from, to string) string {
-	block, ok := Current(from)
-	if !ok {
-		return to
+	if block, ok := Current(from); ok {
+		if out, err := Apply(to, block); err == nil {
+			to = out
+		}
 	}
-	out, err := Apply(to, block)
-	if err != nil {
-		return to
+	if section, ok := CurrentCost(from); ok {
+		if out, err := ApplyCost(to, section); err == nil {
+			to = out
+		}
 	}
-	return out
+	return to
 }
 
-// Strip removes the block from a text, for what an agent reads. A text whose markers are not
-// balanced is returned as it is.
+// Strip removes the block and the cost section from a text, for what an agent reads and what the
+// engine reads as ticket text. A text whose markers of one kind are not balanced keeps that part as
+// it is.
 func Strip(text string) string {
+	text = stripCost(text)
 	start, end, found, err := locate(text)
 	if err != nil || !found {
 		return text
 	}
-	before, after := strings.TrimRight(text[:start], " \t\r\n"), strings.TrimLeft(text[end:], " \t\r\n")
-	switch {
-	case after == "":
-		return before
-	case before == "":
-		return after
-	}
-	return before + "\n\n" + after
+	return join(text[:start], text[end:])
 }
 
 // Update brings the block of an issue's description up to date. It reads the issue right before it

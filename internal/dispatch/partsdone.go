@@ -38,6 +38,9 @@ type PartsDone struct {
 	Catalog workflow.Catalog
 	// Next, when set, brings the description block of a closed ticket up to date.
 	Next *NextActions
+	// Cost, when set, refreshes the cost section of a split ticket that closed, then of its parents
+	// (Service.RefreshCost). It logs its own failures.
+	Cost func(ctx context.Context, number int64)
 	// Copy, when set, gets the working copy the parent branch of a split ticket is merged in, the
 	// first time a part needs that merge. Without it, a merged part is only closed.
 	Copy OpenCopy
@@ -176,6 +179,9 @@ func (p PartsDone) finish(ctx context.Context, is forge.Issue, w workflow.Workfl
 	p.log().Info("split ticket closed", "issue", n, "parts", len(parts))
 	if p.Next != nil {
 		p.Next.Sync(ctx, p.T, n)
+	}
+	if p.Cost != nil {
+		p.Cost(ctx, n)
 	}
 	// A closed ticket may be a part of another one.
 	parent, err := p.T.PartOf(ctx, n)

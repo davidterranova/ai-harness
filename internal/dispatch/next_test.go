@@ -258,8 +258,13 @@ func TestRepliesThatChangeNothingHaveNoBlock(t *testing.T) {
 		before := rawBody(t, mem, 5)
 		reply := command(t, mem, svc, "/ai ask what is this?")
 		noBlock(t, reply)
-		if !strings.Contains(reply, "It is a CSV export.") || rawBody(t, mem, 5) != before {
-			t.Errorf("the answer is plain and the description untouched:\n%s", reply)
+		// The answer reports a run, so the description gains its cost section, and nothing else.
+		after := rawBody(t, mem, 5)
+		if !strings.Contains(reply, "It is a CSV export.") || nextactions.Strip(after) != nextactions.Strip(before) || strings.Contains(after, nextactions.Begin) {
+			t.Errorf("the answer is plain and the description untouched but for its cost section:\n%s\n---\n%s", reply, after)
+		}
+		if !strings.Contains(after, nextactions.CostBegin) {
+			t.Errorf("the answer's run is counted in the cost section:\n%s", after)
 		}
 	})
 	t.Run("an approve declined while the agent works", func(t *testing.T) {
@@ -324,7 +329,8 @@ func TestTheSweepAddsTheBlockToTheFailure(t *testing.T) {
 
 func TestAgentTasksNeverHoldTheBlock(t *testing.T) {
 	blk := nextactions.Build(nextactions.Ticket{})
-	body := "Do the thing.\n\n" + blk + "\n"
+	// The cost section sits above the block, and is left out too (AC-17).
+	body := "Do the thing.\n\n" + costSection(costFigures{own: &spend{total: 2, count: 1}}) + "\n\n" + blk + "\n"
 	is := forge.Issue{Number: 4, Title: "t", Body: body}
 	comments := []forge.Comment{{ID: 1, Author: "ai-bot", Body: "✅ done\n\n" + blk}}
 	pr := forge.PullRequest{Number: 9, Head: "ai/4-t", Base: "main"}
@@ -337,6 +343,9 @@ func TestAgentTasksNeverHoldTheBlock(t *testing.T) {
 	for name, task := range tasks {
 		if strings.Contains(task, nextactions.Begin) || strings.Contains(task, "Next possible actions") {
 			t.Errorf("%s task holds the block:\n%s", name, task)
+		}
+		if strings.Contains(task, nextactions.CostBegin) || strings.Contains(task, "Cost so far") {
+			t.Errorf("%s task holds the cost section:\n%s", name, task)
 		}
 		if !strings.Contains(task, "Do the thing.") {
 			t.Errorf("%s task lost the ticket:\n%s", name, task)

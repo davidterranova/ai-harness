@@ -158,13 +158,20 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 	svc := boardsync.New(client, cat, proj, log)
 	// The agents tell the next-actions block which states take `/ai approve` and `/ai fix`. Without
 	// them the block is still written, without those two commands.
-	if agents, err := agent.Load(os.DirFS(opt.harnessDir)); err != nil {
-		log.Warn("agents not loaded; the next-actions block omits /ai approve and /ai fix", "error", err)
+	agents, agentsErr := agent.Load(os.DirFS(opt.harnessDir))
+	if agentsErr != nil {
+		log.Warn("agents not loaded; the next-actions block omits /ai approve and /ai fix", "error", agentsErr)
 	} else {
 		svc.Plans = agents.Plans
 	}
 	next := &dispatch.NextActions{Catalog: cat, Plans: svc.Plans, Log: log}
 	partsDone := dispatch.PartsDone{T: client, Catalog: cat, Next: next, Log: log}
+	// A split ticket that a sync closes gets its cost section refreshed; the reconcile refreshes none.
+	// The budgets come from the agents' config, so without it there is no refresh.
+	var costs func(context.Context, int64)
+	if agentsErr == nil {
+		costs = costRefresher(client, agents, cat, proj, getenv, log)
+	}
 
 	switch cmd {
 	case "sync-labels":
@@ -194,6 +201,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 		// The split message of the parent shows this part's state; a failure is only logged.
 		dispatch.SplitBadges{T: client, Catalog: cat, Bot: bot, Log: log}.AfterChange(ctx, *issue)
 		// A closed part may be the last one of a split ticket.
+		partsDone.Cost = costs
 		if err := partsDone.AfterClose(ctx, *issue); err != nil {
 			return err
 		}
@@ -211,6 +219,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 		// the platform. When it merged into its ticket's parent branch, the other parts get that
 		// branch, merged in a clone of the repository of their own.
 		partsDone.Copy = mergeCopy(cloneURL(cfg), client, log)
+		partsDone.Cost = costs
 		if err := partsDone.AfterMerge(ctx, *pull); err != nil {
 			return err
 		}

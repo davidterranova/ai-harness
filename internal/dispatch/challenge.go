@@ -413,8 +413,8 @@ func (r *stateRun) budgetAllows(roundExtra float64) (bool, string) {
 }
 
 // editedSince reports whether the description is no longer the one the engine wrote: a person edited it.
-// The next-actions block is left out of the comparison; current is the description as it is now, block
-// included, for a write that carries the block on.
+// The next-actions block and the cost section are left out of the comparison; current is the
+// description as it is now, both included, for a write that carries them on.
 func (r *stateRun) editedSince(ctx context.Context, written string) (current string, edited bool, err error) {
 	is, err := r.s.T.GetIssue(ctx, r.is.Number)
 	if err != nil {

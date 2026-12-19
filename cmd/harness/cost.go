@@ -1,0 +1,31 @@
+package main
+
+import (
+	"context"
+	"log/slog"
+
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/dispatch"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/project"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
+)
+
+// costRefresher refreshes the cost section of a ticket and of its parents outside a dispatch job, for
+// a split ticket that a sync closes. It resolves budgets as the budget check does, and asks for the
+// bot's login only when it runs: most syncs close no split ticket. A failure is logged.
+func costRefresher(client forge.Forge, agents agent.Config, cat workflow.Catalog, proj project.Config, getenv func(string) string, log *slog.Logger) func(context.Context, int64) {
+	return func(ctx context.Context, number int64) {
+		bot, err := client.Login(ctx)
+		if err != nil {
+			log.Error("cannot refresh the cost section", "issue", number, "error", err)
+			return
+		}
+		svc := &dispatch.Service{
+			T: client, Agents: agents, Bot: bot, Log: log, Repo: client.Repo(),
+			AllowedUsers: allowedUsers(getenv),
+			States:       &dispatch.StateRunner{Catalog: cat, Project: proj},
+		}
+		svc.RefreshCost(ctx, number)
+	}
+}
