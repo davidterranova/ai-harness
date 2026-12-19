@@ -29,3 +29,11 @@ refinement:
 # wins over this; the ceiling stays the harness's $50 (docs/usage.md#ticket-budget).
 limits:
   ticket_budget_usd: 20
+
+# The implementer's own limit of 80 turns (harness/agents/implementer.yaml) stopped #338 and its
+# part #347 at 81 turns each, with the work done but the docs and the report not reached, and
+# nothing pushed. 120 turns is about 20 minutes at that pace, inside the implementer's 40-minute
+# timeout; the ticket budget still caps the cost (docs/usage.md#claude-settings-per-repository).
+agents:
+  implementer:
+    max_turns: 120
