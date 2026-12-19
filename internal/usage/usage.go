@@ -89,7 +89,15 @@ type Record struct {
 	Workflow        string  `json:"workflow,omitempty"`
 	WorkflowVersion int     `json:"workflow_version,omitempty"`
 	Models          []Model `json:"models"`
+	// DeferredUntil is set on the record of a run the usage limit stopped and that runs again after
+	// it resets: when it resets. Its outcome stays failed, so that a reader of version 1 that does
+	// not know the field counts the run as failed; Read reads it as deferred.
+	DeferredUntil time.Time `json:"deferred_until,omitzero"`
 }
+
+// DeferredMarker starts the marker of a comment whose run waits for the usage limit to reset. Read
+// reads a comment that holds it, and whose record cannot be read, as a deferred run from its footer.
+const DeferredMarker = "<!-- ai-harness:deferred "
 
 // marker names the record. Agent text never holds it once Neutralise has run, except in the patch of
 // a CI handoff, which stays byte-exact for `/ai apply-ci`.
@@ -108,6 +116,9 @@ var (
 // `<` and `>`, so the comment cannot end early.
 func Format(r Record) string {
 	r.End = r.End.UTC().Truncate(time.Second)
+	if !r.DeferredUntil.IsZero() {
+		r.DeferredUntil = r.DeferredUntil.UTC().Truncate(time.Second)
+	}
 	b, err := json.Marshal(r)
 	if err != nil { // a Record has only plain fields: this cannot fail
 		panic(fmt.Sprintf("usage: marshal a record: %v", err))
@@ -154,7 +165,10 @@ type Run struct {
 	Key     string
 	Agent   string
 	CostUSD float64
-	Failed  bool
+	// Failed is set for a run that did not do its job, and Deferred for one the usage limit stopped
+	// and that runs again after it resets; never both.
+	Failed   bool
+	Deferred bool
 	// Record is the run's record; nil when the comment has none that can be read.
 	Record *Record
 }
@@ -172,7 +186,7 @@ func Read(body string) (run Run, ok bool, err error) {
 	if ms := recordLine.FindAllStringSubmatch(body, -1); len(ms) > 0 {
 		rec, perr := parse(ms[len(ms)-1][1])
 		if perr == nil {
-			return Run{Key: "run " + rec.RunID, Agent: rec.Agent, CostUSD: rec.CostUSD, Failed: rec.Outcome == Failed, Record: &rec}, true, nil
+			return recordRun(rec), true, nil
 		}
 		err = perr
 	} else if recordStart.MatchString(body) {
@@ -197,7 +211,7 @@ func ReadAll(body string) ([]Run, error) {
 			err = perr
 			continue
 		}
-		runs = append(runs, Run{Key: "run " + rec.RunID, Agent: rec.Agent, CostUSD: rec.CostUSD, Failed: rec.Outcome == Failed, Record: &rec})
+		runs = append(runs, recordRun(rec))
 	}
 	if len(runs) > 0 {
 		return runs, err
@@ -210,6 +224,14 @@ func ReadAll(body string) ([]Run, error) {
 		runs = append(runs, run)
 	}
 	return runs, err
+}
+
+// recordRun is the run a readable record reports. A record with a reset time is deferred, whatever
+// its outcome, and then not failed.
+func recordRun(rec Record) Run {
+	deferred := !rec.DeferredUntil.IsZero()
+	return Run{Key: "run " + rec.RunID, Agent: rec.Agent, CostUSD: rec.CostUSD,
+		Failed: rec.Outcome == Failed && !deferred, Deferred: deferred, Record: &rec}
 }
 
 func parse(doc string) (Record, error) {
@@ -254,7 +276,8 @@ func Failure(body string) bool {
 }
 
 // fallback reads a comment without a readable record: its last footer, and its failure text. A run
-// without a footer has no key: the caller keys it by its comment.
+// without a footer has no key: the caller keys it by its comment. A run whose comment holds the
+// deferral marker is deferred, not failed.
 func fallback(body string) (Run, bool) {
 	var run Run
 	found := false
@@ -266,6 +289,9 @@ func fallback(body string) (Run, bool) {
 	}
 	if Failure(body) {
 		run.Failed, found = true, true
+	}
+	if found && strings.Contains(body, DeferredMarker) {
+		run.Failed, run.Deferred = false, true
 	}
 	if run.Agent == "" {
 		if m := runTagAgent.FindStringSubmatch(body); m != nil {

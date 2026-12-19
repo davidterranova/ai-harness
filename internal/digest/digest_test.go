@@ -59,12 +59,12 @@ func TestCollectAndRender(t *testing.T) {
 	}
 	out := Render([]Repo{cqrs, broken}, from, to, "https://git/")
 	for _, want := range []string{
-		"| homelab/cqrs | 2 in-progress · 1 in-review | 2 | 1 | ~$0.22 |",
-		"| homelab/gone | could not be read: 404 not found |",
-		"| **All** | | **2** | **1** | **~$0.22** |",
+		"| homelab/cqrs | 2 in-progress · 1 in-review | 2 | 1 | 0 | ~$0.22 |",
+		"| homelab/gone | could not be read: 404 not found | | | | |\n",
+		"| **All** | | **2** | **1** | **0** | **~$0.22** |",
 		"- [homelab/cqrs#6](https://git/homelab/cqrs/issues/6) Backup: `ai/failed`",
-		"| implementer | 1 | 0 | ~$0.12 |",
-		"| reviewer | 1 | 1 | ~$0.10 |",
+		"| implementer | 1 | 0 | 0 | ~$0.12 |",
+		"| reviewer | 1 | 1 | 0 | ~$0.10 |",
 		// Spend against budget, for each ticket with a run (AC-9).
 		"## Spend against budget",
 		"| [homelab/cqrs #2](https://git/homelab/cqrs/issues/2) Lint | open | ~$0.12 | $5.00 | 2% |",
@@ -79,6 +79,42 @@ func TestCollectAndRender(t *testing.T) {
 	}
 	if end := time.Date(2026, 12, 9, 7, 0, 0, 0, time.UTC); Title(end) != "Harness digest: week of 2026-12-02" {
 		t.Errorf("Title = %q", Title(end))
+	}
+}
+
+// TestDeferredRunsCountApartFromFailedOnes: a deferred run and a failed run on a ticket are 1
+// deferred and 1 failed, and the deferred run's cost counts in the spend (#344 AC-36, AC-29).
+func TestDeferredRunsCountApartFromFailedOnes(t *testing.T) {
+	ctx := context.Background()
+	mem := forge.NewMemory(workflow.ExclusiveScopes)
+	mem.AddIssue(4, true, "status/in-progress")
+	mem.SetTitle(4, "Lint")
+	rec := func(id string, cost float64, deferredUntil time.Time) string {
+		return usage.Format(usage.Record{Version: usage.Version, RunID: id, Agent: "implementer", Model: "m", Outcome: usage.Failed,
+			End: time.Now(), Ticket: 4, Usage: usage.Usage{CostUSD: cost}, DeferredUntil: deferredUntil})
+	}
+	mem.AddComment(4, "ai-bot", "⏳ waits for the usage limit\n\n"+foot("implementer", "5.81")+"\n"+rec("1-c1", 5.81, time.Now().Add(3*time.Hour)))
+	mem.AddComment(4, "ai-bot", "the `implementer` agent stopped: 422\n\n"+foot("implementer", "0.40")+"\n"+rec("2-c2", 0.4, time.Time{}))
+	from, to := period()
+	r := Collect(ctx, "homelab/cqrs", mem, "ai-bot", budgets{}, from, to, discard)
+	if r.Err != nil {
+		t.Fatal(r.Err)
+	}
+	if got := r.Runs["implementer"]; got.Runs != 2 || got.Failed != 1 || got.Deferred != 1 || math.Abs(got.CostUSD-6.21) > 1e-9 {
+		t.Errorf("implementer runs = %+v, want 2 runs, 1 failed, 1 deferred, $6.21", got)
+	}
+	out := Render([]Repo{r}, from, to, "https://git")
+	for _, want := range []string{
+		"| Repository | Open tickets | Runs | Failed | Deferred | Cost |",
+		"| homelab/cqrs | 1 in-progress | 2 | 1 | 1 | ~$6.21 |",
+		"| **All** | | **2** | **1** | **1** | **~$6.21** |",
+		"| Agent | Runs | Failed | Deferred | Cost |",
+		"| implementer | 2 | 1 | 1 | ~$6.21 |",
+		"| [homelab/cqrs #4](https://git/homelab/cqrs/issues/4) Lint | open | ~$6.21 | $5.00 | 124% |",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("digest misses %q:\n%s", want, out)
+		}
 	}
 }
 
