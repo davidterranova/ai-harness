@@ -174,7 +174,8 @@ func (m *Memory) ListIssues(_ context.Context, f ListFilter) ([]Issue, error) {
 	defer m.mu.Unlock()
 	var out []Issue
 	for _, is := range m.issues {
-		if is.IsPull || is.Open != f.Open || (!f.Since.IsZero() && is.updated.Before(f.Since)) {
+		if is.IsPull || is.Open != f.Open || (!f.Since.IsZero() && is.updated.Before(f.Since)) ||
+			(f.Label != "" && !is.HasLabel(f.Label)) {
 			continue
 		}
 		c := is.Issue
