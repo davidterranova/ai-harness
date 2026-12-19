@@ -192,6 +192,50 @@ func TestListIssuesPaginatesAndDropsPullRequests(t *testing.T) {
 	}
 }
 
+func TestListIssuesFiltersByLabel(t *testing.T) {
+	tests := []struct {
+		name      string
+		label     string
+		wantQuery string
+		want      []int64
+	}{
+		{name: "no label filters nothing", want: []int64{1, 2}},
+		{name: "a label with a slash is asked as is", label: "ai/deferred", wantQuery: "ai/deferred", want: []int64{1}},
+		// Gitea discards a label it does not know, and answers with every issue.
+		{name: "an unknown label lists nothing", label: "ai/missing", wantQuery: "ai/missing"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var query string
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				query = r.URL.Query().Get("labels")
+				_, _ = fmt.Fprint(w, `[{"id":1001,"number":1,"state":"open","labels":[{"name":"ai/deferred"}]},{"id":1002,"number":2,"state":"open","labels":[]}]`)
+			}))
+			defer srv.Close()
+			c, err := New(forge.Config{URL: srv.URL, Token: "secret", Repo: "o/r"})
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			issues, err := c.ListIssues(context.Background(), forge.ListFilter{Open: true, Label: tt.label})
+
+			if err != nil {
+				t.Fatal(err)
+			}
+			if query != tt.wantQuery {
+				t.Errorf("labels query = %q, want %q", query, tt.wantQuery)
+			}
+			var got []int64
+			for _, is := range issues {
+				got = append(got, is.Number)
+			}
+			if !slices.Equal(got, tt.want) {
+				t.Errorf("issues = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestNotFoundMapsToTrackerError(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNotFound)
