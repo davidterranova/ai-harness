@@ -233,6 +233,29 @@ func (s *Service) gate(ctx context.Context) (time.Time, bool) {
 	return s.gateUntil, s.gateUntil.After(s.now())
 }
 
+// held returns the reset time the run of an agent on ticket issue waits for, and whether it must wait:
+// the gate's, or the ticket's own pending deferral. The gate's listing misses the ticket's own deferral,
+// since the run's path set ai/working, which removed ai/deferred, before the run reached the gate
+// (FR-10, EC-8): its comments are read too. A run `/ai retry` asked for is never held (FR-11). A ticket
+// whose comments cannot be read is logged and its run is not held for it: the gate fails open.
+func (s *Service) held(ctx context.Context, issue int64) (time.Time, bool) {
+	if s.retried[issue] {
+		return time.Time{}, false
+	}
+	if until, held := s.gate(ctx); held {
+		return until, true
+	}
+	comments, err := s.T.ListComments(ctx, issue)
+	if err != nil {
+		s.Log.Warn("cannot read the ticket's deferral; the run is not held for it", "issue", issue, "error", err)
+		return s.gateUntil, false
+	}
+	if d, ok := pendingDeferral(comments, s.Bot, issue, anyStay); ok && d.until.After(s.gateUntil) {
+		s.gateUntil = d.until // the ticket's label may be gone: the job's later runs wait as well
+	}
+	return s.gateUntil, s.gateUntil.After(s.now())
+}
+
 // latestDeferral is the latest reset time of the pending deferrals of the open tickets labelled
 // ai/deferred, the zero time when none: one listing, and one comment read per such ticket. A ticket
 // whose comments cannot be read is logged and skipped.

@@ -260,6 +260,98 @@ func TestTheGateHoldsRunsWhileAnotherTicketIsDeferred(t *testing.T) {
 	}
 }
 
+// FR-10, EC-8: the agent of a ticket that moved during its deferral starts no earlier than the reset,
+// though the run took the ticket's ai/deferred off before the gate listed the deferred tickets; the
+// held run is deferred again, so the ticket keeps its label.
+func TestAStateRunAfterAMoveDuringTheDeferralWaitsForTheReset(t *testing.T) {
+	ctx := context.Background()
+	e := newDeferEnv(t)
+	e.deferUntil(4, at(16, 50))
+	// The ticket goes back to Todo, then into In Progress again: a new stay, whose agent is due.
+	for _, move := range [][2]string{{"status/in-progress", "status/todo"}, {"status/todo", "status/in-progress"}} {
+		if err := e.mem.RemoveIssueLabel(ctx, 4, move[0]); err != nil {
+			t.Fatal(err)
+		}
+		if err := e.mem.AddIssueLabels(ctx, 4, []string{move[1]}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	runner := &limitRunner{steps: []limitStep{{res: agent.Result{Text: "NEEDS_INPUT: which target?"}}}}
+
+	if !e.run(4, runner) {
+		t.Fatal("the new stay's agent was not due")
+	}
+
+	body := lastComment(e.mem, 4)
+	if runner.calls != 0 || !e.has(4, labelDeferred) || e.has(4, labelWorking) {
+		t.Fatalf("calls %d, labels %v", runner.calls, e.labels(4))
+	}
+	if !strings.Contains(body, "until=2026-12-24T16:50:00Z agent=implementer kind=state") || usage.HasRecord(body) {
+		t.Errorf("the held run's comment:\n%s", body)
+	}
+}
+
+// failComments fails the comment reads of one issue.
+type failComments struct {
+	*forge.Memory
+	issue int64
+}
+
+func (f *failComments) ListComments(ctx context.Context, n int64) ([]forge.Comment, error) {
+	if n == f.issue {
+		return nil, errors.New("HTTP 500")
+	}
+	return f.Memory.ListComments(ctx, n)
+}
+
+// FR-10, EC-21: runAgent holds the run of a ticket on the ticket's own pending deferral, which the
+// gate's listing misses once ai/working replaced ai/deferred; `/ai retry` and an expired deferral let
+// it start, and so does a ticket whose comments cannot be read (the gate fails open).
+func TestRunAgentCountsTheTicketsOwnDeferral(t *testing.T) {
+	tests := map[string]struct {
+		now     time.Time
+		retried bool
+		failOn  int64
+		calls   int
+	}{
+		"before the reset":          {now: at(16, 0)},
+		"after the reset":           {now: at(16, 51), calls: 1},
+		"retried":                   {now: at(16, 0), retried: true, calls: 1},
+		"comments that cannot load": {now: at(16, 0), failOn: 4, calls: 1},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			e := newDeferEnv(t)
+			e.deferUntil(4, at(16, 50))
+			e.base.setAgentLabel(ctx, 4, labelWorking) // as every path does before it runs the agent
+			e.clock.now = tc.now
+			runner := &limitRunner{steps: []limitStep{{res: agent.Result{Text: "Done."}}}}
+			svc := e.job(runner)
+			svc.T = &failComments{Memory: e.mem, issue: tc.failOn}
+			if tc.retried {
+				svc.retried = map[int64]bool{4: true}
+			}
+
+			_, err := svc.runAgent(ctx, 4, agent.Agent{Name: "implementer"}, fixedTask("t", "t"))
+
+			if runner.calls != tc.calls {
+				t.Fatalf("the CLI started %d times, want %d", runner.calls, tc.calls)
+			}
+			lim, held := agent.UsageLimit(err)
+			if held != (tc.calls == 0) || (held && (!lim.Gated || !lim.ResetAt.Equal(at(16, 50)))) {
+				t.Fatalf("runAgent = %v", err)
+			}
+			if held {
+				// The job's later runs, on any ticket, wait as well.
+				if _, err := svc.runAgent(ctx, 9, agent.Agent{Name: "implementer"}, fixedTask("t", "t")); runner.calls != 0 || err == nil {
+					t.Errorf("a later run of the job started: %v", err)
+				}
+			}
+		})
+	}
+}
+
 // AC-6, AC-19, AC-31, AC-24, AC-57, EC-3, EC-12: the reconcile wakes a deferral once its reset time has
 // passed, and a label with no pending deferral; it leaves a paused ticket alone.
 func TestWakeDeferredRemovesTheLabelOnceTheResetHasPassed(t *testing.T) {

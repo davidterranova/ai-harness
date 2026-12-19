@@ -70,21 +70,23 @@ func TestAskOnAnIssueStoppedByTheUsageLimit(t *testing.T) {
 		wantLabel string
 		deferred  bool
 		record    bool
+		calls     int // how many times the CLI started
 	}{
 		"deferred": {
 			want:      []string{"`assistant` agent was paused by the usage limit until 2026-12-24 16:50 UTC", "`/ai retry` to run it now", Marker(7001), "kind=command verb=ask on=7 comment=7001 entry=0 label=none -->"},
-			wantLabel: labelDeferred, deferred: true, record: true,
+			wantLabel: labelDeferred, deferred: true, record: true, calls: 1,
 		},
 		"deferred, needs-input kept in the marker": {
-			label: labelNeedsInput, want: []string{"label=ai/needs-input -->"}, wantLabel: labelDeferred, deferred: true, record: true,
+			label: labelNeedsInput, want: []string{"label=ai/needs-input -->"}, wantLabel: labelDeferred, deferred: true, record: true, calls: 1,
 		},
 		"held by the gate: no record": {
-			gated: true, want: []string{"kind=command verb=ask"}, wantLabel: labelDeferred, deferred: true,
+			gated: true, want: []string{"kind=command verb=ask"}, wantLabel: labelDeferred, deferred: true, calls: 1,
 		},
-		"a pending deferral already: answered with the reset time": {
-			label: labelFailed, waiting: true,
+		// FR-10: the gate counts the issue's own deferral, though `ai/working` replaced its `ai/deferred`.
+		"a pending deferral already: held, answered with the reset time": {
+			label: labelDeferred, waiting: true,
 			want:      []string{"could not answer: it reached the usage limit", "It resets at 2026-12-24 16:50 UTC", "Post `/ai ask` again after that time", "already has a run waiting"},
-			wantLabel: labelFailed, record: true,
+			wantLabel: labelDeferred,
 		},
 	}
 	for name, tc := range tests {
@@ -122,8 +124,11 @@ func TestAskOnAnIssueStoppedByTheUsageLimit(t *testing.T) {
 				t.Errorf("%d pending deferrals, want 1", n)
 			}
 			run, ok, _ := usage.Read(body)
-			if ok != tc.record || (ok && run.Deferred != tc.deferred) {
+			if usage.HasRecord(body) != tc.record || (tc.record && (!ok || run.Deferred != tc.deferred)) {
 				t.Errorf("record = %+v, %t", run, ok)
+			}
+			if len(runner.calls) != tc.calls {
+				t.Errorf("the CLI started %d times, want %d", len(runner.calls), tc.calls)
 			}
 		})
 	}
@@ -354,6 +359,35 @@ func TestResolveConflictsStoppedByTheUsageLimitIsDeferred(t *testing.T) {
 				t.Errorf("%d pending deferrals after the merge", n)
 			}
 		})
+	}
+}
+
+// FR-10, TD-2: `/ai resolve-conflicts` on a ticket that waits for a reset does not start the CLI, though
+// the command took the ticket's ai/deferred off before the gate listed the deferred tickets: it is
+// answered with the reset time, and the ticket keeps its label and its one pending deferral.
+func TestResolveConflictsOnADeferredTicketWaitsForTheReset(t *testing.T) {
+	e, runner, _ := resolveDeferEnv(t, labelDeferred, resolved)
+	e.mem.AddComment(5, "ai-bot", "🕓 Deferred\n\n"+commandDeferralMarker(limitAt("assistant"), Command{Verb: "ask", Number: 5, CommentID: 1}, 0, ""))
+
+	id := e.command(t, 5, "")
+
+	if runner.calls != 0 || len(e.work.pushed) != 0 {
+		t.Fatalf("the CLI started %d times, pushed %v", runner.calls, e.work.pushed)
+	}
+	report := e.report(t, id)
+	for _, want := range []string{"It resets at 2026-12-24 16:50 UTC", "Post `/ai resolve-conflicts` again after that time", "already has a run waiting"} {
+		if !strings.Contains(report, want) {
+			t.Errorf("the report misses %q:\n%s", want, report)
+		}
+	}
+	if usage.HasRecord(report) {
+		t.Errorf("the held run left a record:\n%s", report)
+	}
+	if is := e.labels(t); !is.HasLabel(labelDeferred) || is.HasLabel(labelWorking) || is.HasLabel(labelFailed) {
+		t.Errorf("labels = %v, want ai/deferred", is.Labels)
+	}
+	if n := pendingCount(t, e.mem, 5); n != 1 {
+		t.Errorf("%d pending deferrals, want 1", n)
 	}
 }
 
