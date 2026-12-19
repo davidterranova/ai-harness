@@ -377,12 +377,31 @@ func (c *Client) ListBlockedBy(ctx context.Context, number int64) ([]int64, erro
 	return out, nil
 }
 
+// AddIssueLabels adds the labels to the issue. Gitea sometimes answers the post with a 500 after it
+// has stored the labels (seen when an exclusive scope swaps the old label out), so when the post
+// fails the issue is read again and every label being there is a success.
 func (c *Client) AddIssueLabels(ctx context.Context, number int64, labels []string) error {
 	ids, err := c.labelIDsOf(ctx, labels)
 	if err != nil {
 		return err
 	}
-	return c.do(ctx, http.MethodPost, c.repoPath("/issues/%d/labels", number), map[string]any{"labels": ids}, nil)
+	err = c.do(ctx, http.MethodPost, c.repoPath("/issues/%d/labels", number), map[string]any{"labels": ids}, nil)
+	if err == nil {
+		return nil
+	}
+	if is, gerr := c.GetIssue(ctx, number); gerr == nil && hasAllLabels(is, labels) {
+		return nil
+	}
+	return err
+}
+
+func hasAllLabels(is forge.Issue, labels []string) bool {
+	for _, l := range labels {
+		if !is.HasLabel(l) {
+			return false
+		}
+	}
+	return true
 }
 
 func (c *Client) RemoveIssueLabel(ctx context.Context, number int64, label string) error {
