@@ -37,7 +37,7 @@ Track progress in this table. ☐ not done, ☑ done (merged on the default bran
 | ☑ | 3 | Pass the task on stdin | Stuck tickets | XS | – | #309 (PR #310) |
 | ☐ | 4 | Decide by default: architect and implementer | Friction: high | M | – | #373 |
 | ☐ | 5 | An involvement level, set in `project.yaml` and per ticket | Autonomy | L | 4 |  |
-| ☐ | 6 | Backlog before Refinement (`feature@10`) | Cost, control | M | 5 (soft) |  |
+| ☐ | 6 | Backlog before Refinement: the board of `feature@10` | Cost, control | M | 5 (soft) |  |
 | ☑ | 7 | Resume the session on a check retry and after max turns | Cost, quality | M | – | #362 (parts' PRs #369, #370, #371; to main: PR #364) |
 | ☐ | 8 | Tell agents their limits | Quality, waste | S | – |  |
 | ☐ | 9 | A round-aware reviewer, and a scorecard only for a person | Cost (33% of spend) | S | – |  |
@@ -231,23 +231,62 @@ Nothing says "this ticket can go straight to a PR", and nothing says "I want to 
 
 **Size.** L. **Depends on** #4.
 
-### 6. Backlog before Refinement (`feature@10`)
+### 6. Backlog before Refinement: the board of `feature@10`
 
-**Problem.** Every new issue starts the refiner on Opus at high effort, about $1–2, even for an idea nobody will build. The person cannot file a ticket without starting work.
+**Problem.** Every new issue starts the refiner on Opus at high effort, about $1–2, even for an idea nobody will build. The person cannot file a ticket without starting work. The Feature board also differs from the flow agreed in the evaluation (2026-12-18, from the flowchart a person proposed): a ticket enters at Refinement, and no column holds an idea that is filed but not yet wanted.
+
+**The agreed board.**
+
+```mermaid
+flowchart LR
+  BL[Backlog] -->|/ai refine| RF[Refinement]
+  BL -.->|/ai design: refiner first if never refined| AR[Architecture]
+  RF -->|/ai design| AR
+  AR -->|/ai refine| RF
+  RF -->|/ai approve| TD[Todo]
+  AR -->|/ai approve| TD
+  RF -->|/ai approve with a split| SP[Split]
+  AR -->|/ai approve with a split| SP
+  TD -->|/ai back| BL
+  TD -->|/ai start| IP[In Progress]
+  IP -->|implementer| IR[In Review]
+  IR -->|reviewer, or /ai fix| IP
+  SP -->|parts done| IR
+  IR -->|merge, by a person| DN[Done]
+```
+
+| Column, in board order | Label | Agent on entry | In the proposed flowchart |
+|---|---|---|---|
+| Backlog | `status/triage` (shared with the bug workflow's Triage) | none | Backlog |
+| Refinement | `status/refinement` | refiner | Refinement - product |
+| Architecture | `status/architecture` | architect | Technical design - architecture |
+| Todo | `status/todo` | none | the second Backlog (approved, ready to start) |
+| In Progress | `status/in-progress` | implementer | Implementation |
+| In Review | `status/in-review` | reviewer | Review |
+| Split | `status/split` | none | Split |
+| Done | `status/done` | none | Done |
+
+Where the board departs from the flowchart, on purpose:
+- **Approved tickets go to Todo, not back to Backlog.** One column for unrefined ideas and approved tickets would need another label to tell them apart, and would offer `/ai start` on ideas nobody refined.
+- **In Progress → In Review stays automatic, and In Review → In Progress stays `/ai fix`**, not `/ai review` and `/ai refactor` (see [Decisions this plan does not change](#decisions-this-plan-does-not-change)).
+- **The column names stay those of `feature@9`.** Versions that share a board contribute their columns (D11, `boardsync.BoardSpecs`) and the harness never deletes a column, so renaming them (Technical design, Implementation, Review) would leave the old columns on the Feature board for as long as `feature@9` tickets are open, and change every doc and reply that names a column. Decide this when writing the issue; recommendation: keep the names.
 
 **Proposal.**
-- Publish `feature@10`:
+- Publish `feature@10`, with the states in the table's order:
   - new tickets land in **Backlog**, with no agent;
   - `/ai refine` moves a ticket to Refinement, and `/ai design` moves it to Architecture (refined first if it never was);
   - Todo → Backlog by `/ai back`.
 - Reuse an existing status label for Backlog rather than adding one, as the bug workflow reuses `status/in-progress` for Fix: `status/triage`, column "Backlog". The rest is `feature@9`.
+- Board order needs no new code: `SyncBoards` already orders a board's columns as the enabled version lists its states, then the columns only older versions have.
 - A repository that wants today's behaviour keeps `feature@9`, or sets `autonomy: auto` (#5), under which a new ticket starts in Refinement.
 
-**Where.** `harness/workflows/feature/v10.yaml`, `internal/boardsync` (board column), the new-issue handling in `internal/dispatch`, `docs/usage.md`, `docs/releases.md` (upgrade note; `.ai-harness/project.yaml` of this repository enables `feature: 10`).
+**Where.** `harness/workflows/feature/v10.yaml`, `internal/boardsync` (a test of the Feature board's columns and of the shared `status/triage` description), the new-issue handling in `internal/dispatch`, `docs/usage.md` (the feature diagram and the column table), `docs/releases.md` (upgrade note; `.ai-harness/project.yaml` of this repository enables `feature: 10`).
 
 **Acceptance.**
 - A new feature issue on `feature@10` sits in Backlog with no run.
 - `/ai refine` starts the refiner; `/ai design` on a ticket never refined starts the refiner, then the architect after approval.
+- `/ai back` in Todo moves a ticket to Backlog, and no agent starts.
+- The Feature board of a repository on `feature@10` shows the columns in the table's order, Backlog first; no column is removed while `feature@9` tickets are open.
 - `feature@9` tickets keep their rules.
 
 **Size.** M. **Depends on** #5 for the `auto` exception (can ship without it).
