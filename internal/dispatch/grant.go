@@ -283,7 +283,10 @@ func (s *Service) capReview(ctx context.Context, pr forge.PullRequest, ticket, e
 // counts came after the stop, this command lost a race to it, and withdraws its record (EC-14). A loser to a run
 // of the same command says nothing; a loser to another command gets the reply of FR-9.
 func (s *Service) recordGrant(ctx context.Context, number, ticket int64, cmd Command) (int64, bool, error) {
-	e := reviewEvent{Kind: reviewEventGrant, Author: cmd.Author, Rounds: cmd.Override.Rounds, Cmd: cmd.CommentID, On: number}
+	// The model id is the one the engine resolved now: a fix part the grant opens trusts the id in its
+	// body by this record, whatever the aliases are when it runs (partOverride).
+	e := reviewEvent{Kind: reviewEventGrant, Author: cmd.Author, Rounds: cmd.Override.Rounds, Cmd: cmd.CommentID, On: number,
+		Model: cmd.Override.Model, Effort: cmd.Override.Effort, Flags: true}
 	mine, err := s.recordReviewEvent(ctx, ticket, e)
 	if err != nil {
 		return 0, false, err

@@ -327,26 +327,10 @@ func (s *Service) agentFor(hook *workflow.Hook) (agent.Agent, error) {
 	return s.agentNamed(hook.Agent, hook.Prompt, hook.Model)
 }
 
-// agentNamed resolves an agent by name: its definition, then the repository's settings
-// (agents.<name> in project.yaml), then the given prompt and model, which win when not empty.
+// agentNamed resolves an agent by name: as s.Agents holds it, with the repository's settings already
+// applied (agent.Config.ForRepo), then the given prompt and model, which win when not empty.
 func (s *Service) agentNamed(name, prompt, model string) (agent.Agent, error) {
-	a, err := s.Agents.WithOverrides(name, prompt, "")
-	if err != nil {
-		return agent.Agent{}, err
-	}
-	if set, ok := s.States.Project.Agents[name]; ok {
-		a.Allow = append(append([]string(nil), a.Allow...), set.Allow...)
-		a.Deny = append(append([]string(nil), a.Deny...), set.Deny...)
-		if model == "" {
-			model = set.Model
-		}
-	}
-	if model != "" {
-		if a.Model, err = s.Agents.ResolveModel(model); err != nil {
-			return agent.Agent{}, fmt.Errorf("agent %s: %w", name, err)
-		}
-	}
-	return a, nil
+	return s.Agents.WithOverrides(name, prompt, model)
 }
 
 func (s *Service) currentState(is forge.Issue) (workflow.Workflow, workflow.State, bool) {
@@ -633,7 +617,8 @@ func (s *Service) raisedBudget(ctx context.Context, ticket int64, comments []for
 // askedFor tells whether comment cmd, on issue or pull request on, is a command by a person who may
 // command agents, whose verb takes flags and whose flags match: the check behind a record the bot
 // wrote for a command (a budget, a grant of review rounds), since the bot also posts agents' reports,
-// which could carry a forged record.
+// which could carry a forged record. match gets the flags as written (readFlags): a `--model` alias
+// is not resolved, since the aliases may have changed since the command was read.
 func (s *Service) askedFor(ctx context.Context, ticket int64, comments []forge.Comment, on, cmd int64, match func(verb string, o Override) bool) (bool, error) {
 	if on != ticket {
 		var err error
@@ -652,7 +637,7 @@ func (s *Service) askedFor(ctx context.Context, ticket int64, comments []forge.C
 		if !ok || !overridable[verb] || strings.EqualFold(c.Author, s.Bot) {
 			return false, nil
 		}
-		o, _, err := s.parseOverride(args)
+		o, _, err := readFlags(args)
 		if err != nil || !match(verb, o) {
 			return false, nil
 		}

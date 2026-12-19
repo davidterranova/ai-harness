@@ -220,8 +220,10 @@ func TestReviewCountBodiesReadBack(t *testing.T) {
 		{Kind: reviewEventRestart, Author: "dev", Source: sourceComment, ID: 12},
 		{Kind: reviewEventRestart, Author: "a.b-c_d", Source: sourceReview, ID: 34},
 		{Kind: reviewEventRestart, Author: "some-app[bot]", Source: sourceComment, ID: 56},
-		{Kind: reviewEventGrant, Author: "dev", Rounds: 2, Cmd: 6900, On: 41},
-		{Kind: reviewEventGrant, Author: "a.b-c_d", Rounds: 1, Cmd: 7, On: 4},
+		{Kind: reviewEventGrant, Author: "dev", Rounds: 2, Cmd: 6900, On: 41, Flags: true},
+		{Kind: reviewEventGrant, Author: "a.b-c_d", Rounds: 1, Cmd: 7, On: 4, Flags: true},
+		{Kind: reviewEventGrant, Author: "dev", Rounds: 2, Cmd: 8, On: 4, Model: "claude-opus-5-5", Effort: "max", Flags: true},
+		{Kind: reviewEventGrant, Author: "dev", Rounds: 2, Cmd: 8, On: 4, Effort: "low", Flags: true},
 	} {
 		c := forge.Comment{ID: 1, Author: "ai-bot", Body: reviewCountBody(4, e)}
 		got, ok := reviewRecord(c, "ai-bot", 4)
@@ -237,9 +239,14 @@ func TestReviewCountBodiesReadBack(t *testing.T) {
 // FR-10, TD-2: the grant record names the person, the rounds and the command, says "round" for one.
 func TestTheGrantRecordReads(t *testing.T) {
 	two := reviewCountBody(4, reviewEvent{Kind: reviewEventGrant, Author: "alice", Rounds: 2, Cmd: 6900, On: 41})
-	want := "**ai-harness**: @alice granted 2 more review rounds by a command on #41; the review count starts again.\n\n<!-- ai-harness:review-count #4 event=grant rounds=2 cmd=6900 on=41 -->"
+	want := "**ai-harness**: @alice granted 2 more review rounds by a command on #41; the review count starts again.\n\n<!-- ai-harness:review-count #4 event=grant rounds=2 cmd=6900 on=41 model= effort= -->"
 	if two != want {
 		t.Errorf("record:\n%s\nwant:\n%s", two, want)
+	}
+	// A record of an engine before the model and effort were recorded still reads, without them.
+	legacy := strings.Replace(want, " model= effort=", "", 1)
+	if e, ok := reviewRecord(forge.Comment{ID: 1, Author: "ai-bot", Body: legacy}, "ai-bot", 4); !ok || e.Kind != reviewEventGrant || e.Flags || e.Rounds != 2 || e.Cmd != 6900 || e.On != 41 {
+		t.Errorf("legacy record read as %+v, %t", e, ok)
 	}
 	if one := reviewCountBody(4, reviewEvent{Kind: reviewEventGrant, Author: "alice", Rounds: 1, Cmd: 1, On: 4}); !strings.Contains(one, "1 more review round by") {
 		t.Errorf("record of one round: %s", one)

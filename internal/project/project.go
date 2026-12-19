@@ -5,8 +5,12 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
+	"time"
 	"unicode"
 
 	"gopkg.in/yaml.v3"
@@ -185,14 +189,31 @@ type ClaudeSettings struct {
 	// Auth is the credential the agents run with, oauth_token or api_key (agent.AuthModes); empty
 	// keeps the harness's default (agent.Claude.ResolveAuth).
 	Auth string
+	// Models add model aliases, or replace claude.yaml's of the same name (claude.models).
+	Models map[string]string
+	// Defaults replace claude.yaml's defaults for this repository's agents (claude.defaults).
+	Defaults agent.Settings
 }
 
 // AgentSettings are a repository's adjustments to one agent.
 type AgentSettings struct {
-	// Model replaces the agent's model: an alias from claude.yaml or a model id.
-	Model string
+	// Settings replace the agent definition's: a model (an alias or a model id), an effort, turn
+	// limits and a time limit.
+	agent.Settings
 	// Allow and Deny are added to the agent's tool rules.
 	Allow, Deny []string
+}
+
+// Repo is what the repository changes of the harness's Claude settings, for agent.Config.ForRepo.
+func (c Config) Repo() agent.RepoSettings {
+	r := agent.RepoSettings{Models: c.Claude.Models, Defaults: c.Claude.Defaults}
+	for name, a := range c.Agents {
+		if r.Agents == nil {
+			r.Agents = map[string]agent.RepoAgent{}
+		}
+		r.Agents[name] = agent.RepoAgent{Settings: a.Settings, Allow: a.Allow, Deny: a.Deny}
+	}
+	return r
 }
 
 // Pin returns the reference a new ticket of the named workflow is pinned to.
@@ -291,8 +312,19 @@ type fileModel struct {
 		ReviewRounds    yaml.Node `yaml:"review_rounds"`
 		MaxReviewRounds yaml.Node `yaml:"max_review_rounds"`
 	} `yaml:"limits"`
+	// The keys of claude are read as nodes, so that a value of the wrong type is refused with its key,
+	// and cli is declared only to be refused with the reason.
 	Claude struct {
-		Auth string `yaml:"auth"`
+		Auth     yaml.Node            `yaml:"auth"`
+		CLI      yaml.Node            `yaml:"cli"`
+		Models   map[string]yaml.Node `yaml:"models"`
+		Defaults struct {
+			Run settingsFile `yaml:",inline"`
+			// Declared only to be refused with the key to use.
+			TicketBudgetUSD    yaml.Node `yaml:"ticket_budget_usd"`
+			MaxTicketBudgetUSD yaml.Node `yaml:"max_ticket_budget_usd"`
+			Delegation         yaml.Node `yaml:"delegation"`
+		} `yaml:"defaults"`
 	} `yaml:"claude"`
 	Runners struct {
 		Agent runnerFile `yaml:"agent"`
@@ -323,11 +355,161 @@ func checkRounds(key string, n yaml.Node) (*int, error) {
 }
 
 type agentSettingsFile struct {
-	Model string `yaml:"model"`
+	Run   settingsFile `yaml:",inline"`
 	Tools struct {
 		Allow []string `yaml:"allow"`
 		Deny  []string `yaml:"deny"`
 	} `yaml:"tools"`
+}
+
+// settingsFile are the run settings of claude.defaults and agents.<name>, read as nodes.
+type settingsFile struct {
+	Model            yaml.Node `yaml:"model"`
+	Effort           yaml.Node `yaml:"effort"`
+	MaxTurns         yaml.Node `yaml:"max_turns"`
+	Timeout          yaml.Node `yaml:"timeout"`
+	SubagentMaxTurns yaml.Node `yaml:"subagent_max_turns"`
+}
+
+// isSet reports whether a key is given a value: a missing key is a zero Node, and null counts as
+// missing, as for the budget keys.
+func isSet(n yaml.Node) bool { return n.Kind != 0 && n.ShortTag() != "!!null" }
+
+// word reads a string value of key; ok is false when the key is not set.
+func word(key string, n yaml.Node) (v string, ok bool, err error) {
+	if !isSet(n) {
+		return "", false, nil
+	}
+	if n.Kind != yaml.ScalarNode || n.ShortTag() != "!!str" {
+		return "", false, fmt.Errorf("%s: must be a word, not %s", key, describe(n))
+	}
+	return n.Value, true, nil
+}
+
+// describe words a node for an error: its text, or its kind.
+func describe(n yaml.Node) string {
+	switch n.Kind {
+	case yaml.ScalarNode:
+		return strconv.Quote(n.Value)
+	case yaml.MappingNode:
+		return "a mapping"
+	case yaml.SequenceNode:
+		return "a list"
+	}
+	return "this value"
+}
+
+// turns reads a turn limit: a whole number of 1 or more.
+func turns(key string, n yaml.Node) (int, error) {
+	if !isSet(n) {
+		return 0, nil
+	}
+	var v int
+	if n.Kind != yaml.ScalarNode || n.ShortTag() != "!!int" || n.Decode(&v) != nil {
+		return 0, fmt.Errorf("%s: must be a whole number of 1 or more, not %s", key, describe(n))
+	}
+	if err := agent.CheckTurns(v); err != nil {
+		return 0, fmt.Errorf("%s %w", key, err)
+	}
+	return v, nil
+}
+
+// readSettings reads the run settings at key (claude.defaults or agents.<name>), with the value rules
+// of claude.yaml (agent.Settings.Check).
+func readSettings(key string, f settingsFile) (agent.Settings, error) {
+	var s agent.Settings
+	var errs []error
+	if v, ok, err := word(key+".model", f.Model); err != nil {
+		errs = append(errs, err)
+	} else if ok {
+		if err := agent.CheckModelRef(v); err != nil {
+			errs = append(errs, fmt.Errorf("%s.model: %w", key, err))
+		}
+		s.Model = v
+	}
+	if v, ok, err := word(key+".effort", f.Effort); err != nil {
+		errs = append(errs, err)
+	} else if ok {
+		if err := agent.CheckEffort(v); err != nil || v == "" {
+			errs = append(errs, fmt.Errorf("%s.effort: %q must be one of %s", key, v, strings.Join(agent.Efforts, ", ")))
+		}
+		s.Effort = v
+	}
+	var err error
+	if s.MaxTurns, err = turns(key+".max_turns", f.MaxTurns); err != nil {
+		errs = append(errs, err)
+	}
+	if s.SubagentMaxTurns, err = turns(key+".subagent_max_turns", f.SubagentMaxTurns); err != nil {
+		errs = append(errs, err)
+	}
+	if v, ok, err := word(key+".timeout", f.Timeout); err != nil {
+		errs = append(errs, fmt.Errorf("%s: must be a duration such as 30m, not %s", key+".timeout", describe(f.Timeout)))
+	} else if ok {
+		d, perr := time.ParseDuration(v)
+		switch {
+		case perr != nil:
+			errs = append(errs, fmt.Errorf("%s.timeout: must be a duration such as 30m, not %q", key, v))
+		case agent.CheckTimeout(d) != nil:
+			errs = append(errs, fmt.Errorf("%s.timeout %w", key, agent.CheckTimeout(d)))
+		default:
+			s.Timeout = d
+		}
+	}
+	return s, errors.Join(errs...)
+}
+
+// readClaude reads the claude key: auth (the mode only), models and defaults. It refuses what a
+// repository cannot change, with the reason or the key to use.
+func readClaude(m fileModel) (ClaudeSettings, error) {
+	var c ClaudeSettings
+	var errs []error
+	if a := m.Claude.Auth; isSet(a) {
+		if a.Kind != yaml.ScalarNode {
+			errs = append(errs, errors.New("claude.auth takes the mode only (oauth_token or api_key); the secret follows the mode"))
+		} else {
+			c.Auth = a.Value
+		}
+	}
+	if isSet(m.Claude.CLI) {
+		errs = append(errs, errors.New("claude.cli is not accepted: the harness catalog pins the Claude Code CLI version (cli.version in harness/claude.yaml)"))
+	}
+	for _, name := range slices.Sorted(maps.Keys(m.Claude.Models)) {
+		key := "claude.models." + name
+		v, _, err := word(key, m.Claude.Models[name])
+		if err == nil {
+			err = agent.CheckAlias(name, v)
+			if err != nil {
+				err = fmt.Errorf("%s: %w", key, err)
+			}
+		}
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		if c.Models == nil {
+			c.Models = map[string]string{}
+		}
+		c.Models[name] = v
+	}
+	d := m.Claude.Defaults
+	for _, refused := range []struct {
+		n   yaml.Node
+		key string
+		use string
+	}{
+		{d.TicketBudgetUSD, "ticket_budget_usd", "limits.ticket_budget_usd"},
+		{d.MaxTicketBudgetUSD, "max_ticket_budget_usd", "limits.max_ticket_budget_usd"},
+		{d.Delegation, "delegation", "the top-level delegation"},
+	} {
+		if isSet(refused.n) {
+			errs = append(errs, fmt.Errorf("claude.defaults.%s is not accepted: use %s", refused.key, refused.use))
+		}
+	}
+	var err error
+	if c.Defaults, err = readSettings("claude.defaults", d.Run); err != nil {
+		errs = append(errs, err)
+	}
+	return c, errors.Join(errs...)
 }
 
 // Decode parses project.yaml. Unknown fields are rejected.
@@ -338,8 +520,13 @@ func Decode(raw []byte) (Config, error) {
 	if err := dec.Decode(&m); err != nil {
 		return Config{}, fmt.Errorf("decode project config: %w", err)
 	}
-	cfg := Config{DefaultWorkflow: m.Workflows.Default, Enabled: m.Workflows.Enabled, Checks: m.Checks, TicketBudgetUSD: m.Limits.TicketBudgetUSD, MaxTicketBudgetUSD: m.Limits.MaxTicketBudgetUSD, Claude: ClaudeSettings{Auth: m.Claude.Auth},
+	cfg := Config{DefaultWorkflow: m.Workflows.Default, Enabled: m.Workflows.Enabled, Checks: m.Checks, TicketBudgetUSD: m.Limits.TicketBudgetUSD, MaxTicketBudgetUSD: m.Limits.MaxTicketBudgetUSD,
 		Runners: Runners{Agent: m.Runners.Agent.runner(), Sync: m.Runners.Sync.runner()}}
+	claude, err := readClaude(m)
+	if err != nil {
+		return Config{}, fmt.Errorf("project config: %w", err)
+	}
+	cfg.Claude = claude
 	if err := agent.CheckDelegation(m.Delegation); err != nil {
 		return Config{}, fmt.Errorf("project config: %w", err)
 	}
@@ -370,11 +557,21 @@ func Decode(raw []byte) (Config, error) {
 	if cfg.MaxReviewRounds, err = checkRounds("max_review_rounds", m.Limits.MaxReviewRounds); err != nil {
 		return Config{}, fmt.Errorf("project config: %w", err)
 	}
-	for name, a := range m.Agents {
+	var errs []error
+	for _, name := range slices.Sorted(maps.Keys(m.Agents)) {
+		a := m.Agents[name]
+		run, err := readSettings("agents."+name, a.Run)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
 		if cfg.Agents == nil {
 			cfg.Agents = map[string]AgentSettings{}
 		}
-		cfg.Agents[name] = AgentSettings{Model: a.Model, Allow: a.Tools.Allow, Deny: a.Tools.Deny}
+		cfg.Agents[name] = AgentSettings{Settings: run, Allow: a.Tools.Allow, Deny: a.Tools.Deny}
+	}
+	if err := errors.Join(errs...); err != nil {
+		return Config{}, fmt.Errorf("project config: %w", err)
 	}
 	return cfg, nil
 }
