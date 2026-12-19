@@ -67,12 +67,17 @@ type InputFiles struct {
 // `claude -p` reads when it has no prompt argument. The prompt and the subagent definitions are in
 // the files of in. Tools outside Allow are denied in headless mode. Each tool rule is its own
 // argument: joined with commas, rules such as "Bash(git log:*)" are split on their spaces and never
-// match.
+// match. A resume (req.Resume) adds only --resume and takes its --max-turns from req.MaxTurns when it
+// is set: every other argument is the first call's, so a resume never widens what the agent may do.
 func Args(req Request, in InputFiles) []string {
+	maxTurns := req.Agent.MaxTurns
+	if req.MaxTurns > 0 {
+		maxTurns = req.MaxTurns
+	}
 	args := []string{
 		"-p",
 		"--model", req.Agent.Model,
-		"--max-turns", strconv.Itoa(req.Agent.MaxTurns),
+		"--max-turns", strconv.Itoa(maxTurns),
 		// stream-json prints each step as it happens (for the transcript) and ends with the same
 		// result document as json; headless mode requires --verbose with it.
 		"--output-format", "stream-json", "--verbose",
@@ -100,6 +105,9 @@ func Args(req Request, in InputFiles) []string {
 	}
 	if req.Agent.Effort != "" {
 		args = append(args, "--effort", req.Agent.Effort)
+	}
+	if req.Resume != "" {
+		args = append(args, "--resume", req.Resume)
 	}
 	return args
 }
@@ -149,7 +157,9 @@ type cliResult struct {
 	DurationMS int64   `json:"duration_ms"`
 	CostUSD    float64 `json:"total_cost_usd"`
 	Subtype    string  `json:"subtype"`
-	Usage      struct {
+	// SessionID is the CLI's session, on the result event and on the system/init event.
+	SessionID string `json:"session_id"`
+	Usage     struct {
 		InputTokens      int `json:"input_tokens"`
 		OutputTokens     int `json:"output_tokens"`
 		CacheReadTokens  int `json:"cache_read_input_tokens"`
@@ -168,11 +178,13 @@ type cliResult struct {
 }
 
 // ParseResult reads the CLI's output: the last result event of a stream, or a single JSON document.
-// It keeps the last rate_limit_event before that result whose status is not "allowed". Lines that are
-// not JSON are skipped.
+// It keeps the last rate_limit_event before that result whose status is not "allowed", and the
+// session id of the result, else of the system/init event, when it is a UUID. Lines that are not JSON
+// are skipped.
 func ParseResult(out []byte) (Result, error) {
 	var r cliResult
 	var limit, limitAtResult *rateLimitInfo
+	var initSession string
 	found := false
 	for _, line := range bytes.Split(bytes.TrimSpace(out), []byte("\n")) {
 		var ev cliResult
@@ -184,6 +196,10 @@ func ParseResult(out []byte) (Result, error) {
 			if ev.RateLimit != nil && ev.RateLimit.Status != rateLimitAllowed {
 				limit = ev.RateLimit
 			}
+		case "system":
+			if ev.Subtype == "init" {
+				initSession = ev.SessionID
+			}
 		case "result", "":
 			r, found, limitAtResult = ev, true, limit
 		}
@@ -191,12 +207,19 @@ func ParseResult(out []byte) (Result, error) {
 	if !found {
 		return Result{}, errors.New("claude output has no result event")
 	}
+	session := r.SessionID
+	if session == "" {
+		session = initSession
+	}
+	if !ValidSessionID(session) {
+		session = ""
+	}
 	res := Result{
 		Text: r.Result, IsError: r.IsError, Turns: r.NumTurns, CostUSD: r.CostUSD,
 		Duration:    time.Duration(r.DurationMS) * time.Millisecond,
 		InputTokens: r.Usage.InputTokens, OutputTokens: r.Usage.OutputTokens,
 		CacheReadTokens: r.Usage.CacheReadTokens, CacheWriteTokens: r.Usage.CacheWriteTokens,
-		rateLimit: limitAtResult,
+		SessionID: session, subtype: r.Subtype, rateLimit: limitAtResult,
 	}
 	addModelUsage(&res, r)
 	if res.IsError && res.Text == "" {
@@ -228,6 +251,9 @@ func addModelUsage(res *Result, r cliResult) {
 }
 
 func (c *ClaudeCLI) Run(ctx context.Context, req Request) (Result, error) {
+	if req.Resume != "" && !ValidSessionID(req.Resume) {
+		return Result{}, &ResumeError{Agent: req.Agent.Name, Reason: "the session id is not a UUID"}
+	}
 	bin := c.Bin
 	if bin == "" {
 		bin = "claude"
@@ -284,21 +310,28 @@ func (c *ClaudeCLI) Run(ctx context.Context, req Request) (Result, error) {
 	}
 	res, parseErr := ParseResult(stdout.Bytes())
 	if parseErr != nil {
+		if req.Resume != "" {
+			return Result{}, &ResumeError{Agent: req.Agent.Name, Reason: resumeReason("no result event", req.Resume, err, stderr.String())}
+		}
 		if err != nil {
 			return Result{}, fmt.Errorf("claude: %w: %s", err, tail(stderr.String(), 500))
 		}
 		return Result{}, parseErr
 	}
 	if res.IsError {
-		return res, c.runError(req.Agent.Name, res)
+		return res, c.runError(req, res, stderr.String())
 	}
 	return res, nil
 }
 
-// runError is the error of a result that reports one: a *UsageLimitError for a stop on the usage
-// limit of a subscription (claude.auth oauth_token only; with an API key the CLI retries rate-limit
-// errors itself), else "agent <name> stopped: <text>".
-func (c *ClaudeCLI) runError(name string, res Result) error {
+// runError is the error of a result that reports one, checked in this order:
+//   - a *UsageLimitError for a stop on the usage limit of a subscription (claude.auth oauth_token
+//     only; with an API key the CLI retries rate-limit errors itself);
+//   - a *TurnLimitError for a stop at the turn limit;
+//   - a *ResumeError for a resume whose call did no turn (an unknown session, for one);
+//   - else "agent <name> stopped: <text>".
+func (c *ClaudeCLI) runError(req Request, res Result, stderr string) error {
+	name := req.Agent.Name
 	if c.Auth == AuthOAuthToken {
 		now := c.Now
 		if now == nil {
@@ -307,6 +340,12 @@ func (c *ClaudeCLI) runError(name string, res Result) error {
 		if lim, ok := usageLimit(name, res, now()); ok {
 			return lim
 		}
+	}
+	if res.subtype == subtypeMaxTurns {
+		return &TurnLimitError{Agent: name, Result: res}
+	}
+	if req.Resume != "" && res.Turns == 0 {
+		return &ResumeError{Agent: name, Reason: resumeReason(res.Text, req.Resume, nil, stderr)}
 	}
 	return fmt.Errorf("agent %s stopped: %s", name, res.Text)
 }
