@@ -14,6 +14,7 @@ import (
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/nextactions"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/project"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/usage"
 )
 
@@ -337,10 +338,30 @@ type refineInput struct {
 	verdict  verdictTask
 }
 
-// challenged reports whether this round is challenged: the repository asks for it and the round was
-// not started by `/ai fix`, where a person steers (FR-3, EC-4).
+// challenged reports whether this round is challenged: the repository asks for it (on or risky) and
+// the round was not started by `/ai fix`, where a person steers (FR-3, EC-4). Under risky, a challenged
+// round whose ticket is not risky is skipped, with notRisky's reason.
 func (r *stateRun) challenged() bool {
-	return r.s.States.Project.Challenges() && !fromFix(r.comments, r.s.Bot, r.agent.Name, r.entry)
+	return r.s.States.Project.Challenges() != project.ChallengeOff && !fromFix(r.comments, r.s.Bot, r.agent.Name, r.entry)
+}
+
+// notRisky is why refinement.challenge: risky skips the challenge of the refinement the round wrote,
+// "" when the round is to be challenged (#334 FR-4, FR-7). A round is risky when the refiner's report
+// for this round gives the design verdict required, or the written description holds a proposed split:
+// the refiner's, or an architect split that is kept. The verdict a person left in the description
+// does not count (EC-2).
+func (r *stateRun) notRisky(w writtenRefinement) string {
+	if r.s.States.Project.Challenges() != project.ChallengeRisky {
+		return ""
+	}
+	rf := w.Refinement
+	if w.KeepSplit || len(rf.Subtickets) > 0 || rf.Verdict != nil && rf.Verdict.required() {
+		return ""
+	}
+	if rf.Verdict == nil {
+		return fmt.Sprintf("the workflow version `%s` asks for no design verdict and the ticket proposes no split", r.w.Ref())
+	}
+	return "the design verdict is `not needed` and the ticket proposes no split"
 }
 
 // fromFix reports whether the round was started by `/ai fix`: an answer with the fix marker came after
@@ -407,11 +428,17 @@ func (r *stateRun) editedSince(ctx context.Context, written string) (current str
 
 // challenge runs the challenger on the refined ticket the round wrote, then the refiner once more with
 // the amend findings, and returns what the round did and the description it ends with. It never fails:
-// after the first write, the refinement stands whatever happens (NFR-3).
+// after the first write, the refinement stands whatever happens (NFR-3). The challenge is skipped,
+// with no run, when the budget does not allow it, or else when the ticket is not risky under
+// refinement.challenge: risky (notRisky); the budget's reason wins (#334 A-2).
 func (r *stateRun) challenge(ctx context.Context, first writtenRefinement, in refineInput) (*challengeRound, writtenRefinement) {
 	s, n := r.s, r.is.Number
 	cr := &challengeRound{Agent: agent.Agent{Name: challengerAgent}}
-	if ok, why := r.budgetAllows(0); !ok {
+	ok, why := r.budgetAllows(0)
+	if ok {
+		why = r.notRisky(first)
+	}
+	if why != "" {
 		cr.Outcome, cr.Reason = ChallengeSkipped, why
 		s.Log.Info("challenge skipped", "issue", n, "agent", challengerAgent, "reason", why)
 		return cr, first

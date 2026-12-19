@@ -271,7 +271,7 @@ These settings of `project.yaml` are optional, and onboarding does not write the
 
 - `delegation: off` turns off delegation to subagents ([usage](usage.md#delegation)).
 - `refinement.questions` says whether the refiner asks its questions (`ask`, the default) or decides open points on its own (`decide`) ([usage](usage.md#refine-and-approve-a-ticket)).
-- `refinement.challenge` says whether a challenger reviews each refined ticket in the same job (`off`, the default, or `on`) ([usage](usage.md#the-challenger)).
+- `refinement.challenge` says whether a challenger reviews each refined ticket in the same job (`off`, the default; `risky`, only a ticket whose design verdict is `required` or that has a proposed split; or `on`, every ticket) ([usage](usage.md#the-challenger)).
 - `claude.models` adds model aliases, or replaces `harness/claude.yaml`'s, for this repository only ([usage](usage.md#claude-settings-per-repository)).
 - `claude.defaults` replaces `harness/claude.yaml`'s `model`, `effort`, `max_turns`, `timeout` and `subagent_max_turns` defaults, below every agent definition.
 - `agents.<name>` changes one agent: its `model`, `effort`, `max_turns`, `timeout` and `subagent_max_turns`, over its definition, and `tools.allow` and `tools.deny`, added to its rules.

@@ -99,7 +99,8 @@ func ParseQuestion(body string) (QuestionInfo, bool) {
 const (
 	// ChallengeDone: the challenger ran and gave a usable report.
 	ChallengeDone = "done"
-	// ChallengeSkipped: the challenge did not start, for the ticket's budget. It is not a run.
+	// ChallengeSkipped: the challenge did not start, for the ticket's budget, or because the ticket is
+	// not risky under refinement.challenge: risky. It is not a run.
 	ChallengeSkipped = "skipped"
 	// ChallengeFailed: the challenger failed, timed out or was unusable twice: one failed run.
 	ChallengeFailed = "failed"

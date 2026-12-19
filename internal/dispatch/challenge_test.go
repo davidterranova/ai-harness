@@ -72,7 +72,10 @@ func challengeSetup(t *testing.T, runner agent.Runner, on bool) (*forge.Memory, 
 		t.Fatal(err)
 	}
 	svc.Agents = cfg
-	svc.States.Project.Refinement.Challenge = on
+	svc.States.Project.Refinement.Challenge = project.ChallengeOff
+	if on {
+		svc.States.Project.Refinement.Challenge = project.ChallengeOn
+	}
 	svc.Dir = t.TempDir()
 	for _, name := range []string{"ai/working", "ai/paused", "ai/failed", "ai/needs-input"} {
 		if _, err := mem.EnsureLabel(context.Background(), forge.LabelSpec{Name: name}); err != nil {

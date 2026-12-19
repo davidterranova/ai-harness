@@ -105,7 +105,7 @@ func writeMarkdown(w io.Writer, repo string, r Report, by string) error {
 		}
 	}
 	if withChallenges(by) {
-		b.WriteString("\n## Challenges\n\nThe refinements of the period that the challenger read (`refinement.challenge: on`), their findings, and the `/ai fix` comments that followed a challenged refinement: what the challenger missed.\n\n")
+		b.WriteString("\n## Challenges\n\nThe refinements of the period that the challenger read (`refinement.challenge: on` or `risky`), their findings, and the `/ai fix` comments that followed a challenged refinement: what the challenger missed.\n\n")
 		fmt.Fprintf(&b, "| %s |\n|---|---|---|---|---|---|\n| %s |\n", ChallengeColumns, r.Challenges.Cells())
 	}
 	_, err := io.WriteString(w, b.String())

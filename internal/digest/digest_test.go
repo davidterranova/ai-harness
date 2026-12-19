@@ -146,7 +146,7 @@ func TestChallengedRefinementsAreCounted(t *testing.T) {
 		t.Errorf("challenges = %+v, want %+v (AC-41, AC-42)", r.Challenges, want)
 	}
 	out := Render([]Repo{r, {Name: "homelab/gone", Err: errors.New("404 not found")}}, from, to, "https://git")
-	for _, line := range []string{"| homelab/cqrs | 1 | 2 | 1 | 0 | 1 | 1 |", "| **All** | 1 | 2 | 1 | 0 | 1 | 1 |", "| homelab/gone | could not be read: 404 not found | | | | | |"} {
+	for _, line := range []string{"(`refinement.challenge: on` or `risky`)", "| homelab/cqrs | 1 | 2 | 1 | 0 | 1 | 1 |", "| **All** | 1 | 2 | 1 | 0 | 1 | 1 |", "| homelab/gone | could not be read: 404 not found | | | | | |"} {
 		if !strings.Contains(out, line) {
 			t.Errorf("digest misses %q:\n%s", line, out)
 		}
