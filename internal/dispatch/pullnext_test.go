@@ -179,7 +179,7 @@ func TestAgentsNeverReadTheBlockOfAPullRequest(t *testing.T) {
 	tasks := map[string]string{
 		"implementer": task{descriptionTask(pr)}.String(),
 		"reviewer":    ReviewTask("o/r", is, pr, "checks").String(),
-		"assistant":   AskPullTask("o/r", pullAsk{PR: pr}, nil, Command{CommentID: 2, Author: "dev", Args: "why?"}),
+		"assistant":   AskPullTask("o/r", pullAsk{PR: pr}, nil, Command{CommentID: 2, Author: "dev", Args: "why?"}).String(),
 	}
 	for name, task := range tasks {
 		if strings.Contains(task, nextactions.Begin) || strings.Contains(task, "Next possible actions") {

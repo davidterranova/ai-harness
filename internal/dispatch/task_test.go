@@ -594,3 +594,129 @@ func TestAnAskWhoseTaskIsOverTheLimitDoesNotStart(t *testing.T) {
 		t.Errorf("labels = %v", is.Labels)
 	}
 }
+
+// FR-3, FR-4, FR-5, NFR-5: `/ai ask` with a 200 000-byte question, a long body and a long thread
+// runs with a task within the limit: the question is whole, and the thread is left out before the
+// body is cut.
+func TestAnAskOverTheLimitIsCutToFit(t *testing.T) {
+	ctx := context.Background()
+	runner := &fakeRunner{res: agent.Result{Text: "Because."}}
+	mem, svc := setup(t, runner)
+	var logs bytes.Buffer
+	svc.Log = slog.New(slog.NewTextHandler(&logs, nil))
+	body := "Ticket.\n" + strings.Repeat("b", 70000)
+	if err := mem.EditIssueBody(ctx, 7, body); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 6 {
+		mem.AddComment(7, "dev", fmt.Sprintf("comment %02d %s", i, strings.Repeat("c", 12000)))
+	}
+	question := strings.Repeat("why ", 50000)
+	mem.AddComment(7, "dev", "/ai ask "+question+"?")
+	if _, err := svc.HandleIssue(ctx, 7); err != nil {
+		t.Fatal(err)
+	}
+	if len(runner.calls) != 1 {
+		t.Fatalf("the runner ran %d times, want 1", len(runner.calls))
+	}
+	got := runner.calls[0].Task
+	if len(got) > taskLimit {
+		t.Errorf("the task is %d bytes, over the limit of %d", len(got), taskLimit)
+	}
+	if note := "(cut: the ticket's description; left out: the earlier comments)"; !strings.HasPrefix(got, "_Note: this task was shortened to fit the limit of 256000 bytes") || !strings.Contains(got, note) {
+		t.Errorf("the note does not say %q:\n%.300s", note, got)
+	}
+	for _, w := range []string{"You are answering a question asked on issue #7", "\n## Question from @dev\n\n" + question + "?\n",
+		"## Issue #7: ", "Ticket.\nbbb", "Left out to fit the task: the earlier comments."} {
+		if !strings.Contains(got, w) {
+			t.Errorf("the task lost %.60q", w)
+		}
+	}
+	wantNot(t, got, "comment 05 ", strings.Repeat("b", 60000))
+	if l := logs.String(); !strings.Contains(l, `level=WARN msg="task cut to fit" issue=7 agent=assistant`) {
+		t.Errorf("no warning of the cut in the log:\n%s", l)
+	}
+	if reply := mem.Comments[7][len(mem.Comments[7])-1]; !strings.Contains(reply, "Because.") {
+		t.Errorf("the answer is not posted:\n%.300s", reply)
+	}
+}
+
+// FR-3, FR-4, FR-5, TD-4: the tasks of `/ai ask` on a pull request and on a line are cut in the order
+// of A-1, the line's thread with the discussions; the question and the diff hunk are never cut, and a
+// task too large once all else is cut names the question.
+func TestTheTasksOfAskOnAPullRequestAreCutInTheOrderOfA1(t *testing.T) {
+	long := func(prefix string, n int) []string {
+		var out []string
+		for i := range n {
+			out = append(out, fmt.Sprintf("%s %02d %s", prefix, i, strings.Repeat("c", commentLimit)))
+		}
+		return out
+	}
+	var discussion, conversation []forge.Comment
+	for i, e := range long("ticket", 6) {
+		discussion = append(discussion, forge.Comment{ID: int64(i + 1), Author: "dev", Body: e})
+	}
+	for i, e := range long("pr", 6) {
+		conversation = append(conversation, forge.Comment{ID: int64(i + 1), Author: "dev", Body: e})
+	}
+	pa := pullAsk{
+		PR:         forge.PullRequest{Number: 9, Title: "T", Head: "ai/7-t", Base: "main", Body: "Closes #7\n\n" + strings.Repeat("d", 10000)},
+		Ticket:     forge.Issue{Number: 7, Title: "t", Body: "Ticket.\n" + strings.Repeat("b", 70000)},
+		Discussion: discussion,
+		CodeReady:  true,
+	}
+	question := strings.Repeat("why ", 50000)
+	line := forge.LineComment{Path: "a.go", Line: 5, DiffHunk: strings.Repeat("h", commentLimit+500)}
+	lineCmd := Command{CommentID: 99, Author: "dev", Args: question, Line: &line}
+	tests := []struct {
+		name  string
+		task  task
+		limit int
+		note  string
+		want  []string
+		gone  []string
+	}{
+		{
+			name: "a pull request", task: AskPullTask("o/r", pa, conversation, Command{CommentID: 99, Author: "dev", Args: question}), limit: taskLimit,
+			note: "(cut: the linked ticket's description; left out: the description of the pull request, the discussion of the linked ticket, the earlier comments)",
+			want: []string{"## Pull request #9: T", "## Linked ticket #7: t\n\nTicket.\nbbb", "Left out to fit the task: the discussion of the linked ticket."},
+			gone: []string{"ticket 05 ", "pr 05 ", "Closes #7"},
+		},
+		{
+			name: "a line", task: AskLineTask("o/r", pa, lineCmd, long("**dev**: line", 6)), limit: taskLimit,
+			note: "(cut: the linked ticket's description; left out: the description of the pull request, the discussion of the linked ticket, the earlier comments of the line's thread)",
+			want: []string{commentedLine(line), "Left out to fit the task: the earlier comments of the line's thread."},
+			gone: []string{"ticket 05 ", "line 05 ", "Closes #7"},
+		},
+		{
+			name: "a line with less to cut", task: AskLineTask("o/r", pa, lineCmd, long("**dev**: line", 6)), limit: taskLimit + 70000,
+			note: "(left out: the discussion of the linked ticket)",
+			want: []string{commentedLine(line), "Closes #7", "Ticket.\n" + strings.Repeat("b", ticketBodyLimit-len("Ticket.\n")) + " …", "line 05 "},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, cut, err := tt.task.fit(tt.limit)
+			if err != nil || !cut {
+				t.Fatalf("fit = cut %t, %v", cut, err)
+			}
+			if len(got) > tt.limit {
+				t.Errorf("the task is %d bytes, over the limit of %d", len(got), tt.limit)
+			}
+			if !strings.Contains(got, tt.note) {
+				t.Errorf("the note does not say %q:\n%.400s", tt.note, got)
+			}
+			for _, w := range append(tt.want, "\n## Question from @dev\n\n"+question+"\n") {
+				if !strings.Contains(got, w) {
+					t.Errorf("the task lost %.60q", w)
+				}
+			}
+			wantNot(t, got, tt.gone...)
+		})
+	}
+
+	var big *taskTooLargeError
+	if _, _, err := AskLineTask("o/r", pa, lineCmd, nil).fit(len(question)); !errors.As(err, &big) || big.part != questionPart || big.shorten != questionShorten {
+		t.Errorf("fit error = %#v, want the question, the largest fixed part", err)
+	}
+}

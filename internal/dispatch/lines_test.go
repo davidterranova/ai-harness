@@ -430,7 +430,7 @@ func TestAskLineTask(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			task := AskLineTask("o/r", pa, Command{CommentID: 9, Author: "dev", Args: "why?", Line: &tt.line}, tt.thread)
+			task := AskLineTask("o/r", pa, Command{CommentID: 9, Author: "dev", Args: "why?", Line: &tt.line}, tt.thread).String()
 			for _, w := range tt.want {
 				if !strings.Contains(task, w) {
 					t.Errorf("task misses %q:\n%s", w, task)

@@ -235,9 +235,14 @@ func (e *taskTooLargeError) Is(target error) bool { return target == agent.ErrCa
 
 // The parts of a task, as the failure advice and the cut note name them.
 const (
-	// askPart is the task of `/ai ask`, on a ticket, a pull request or a line.
-	askPart    = "your question and what it is asked on"
-	askShorten = "shorten your question"
+	// The parts of the task of `/ai ask`, on a ticket, a pull request or a line.
+	questionPart         = "your question"
+	questionShorten      = "shorten your question"
+	earlierCommentsPart  = "the earlier comments"
+	linkedTicketBodyPart = "the linked ticket's description"
+	linkedDiscussionPart = "the discussion of the linked ticket"
+	commentedLinePart    = "the commented line and its diff hunk"
+	lineThreadPart       = "the earlier comments of the line's thread"
 	// followUpPart is what the engine tells the agent after an attempt: a failed check, a missing
 	// report line, the files still in conflict.
 	followUpPart = "the engine's follow-up"
