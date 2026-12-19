@@ -189,11 +189,14 @@ func (d designReport) splitProblems(refined string) []string {
 var sliceLines = []string{"Binding decisions", "Components", "After", "Covers"}
 
 var (
-	splitWhyLine  = regexp.MustCompile(`^SPLIT:\s*(.*)$`)
-	tdDefinition  = regexp.MustCompile(`\*\*(TD-\d+)\*\*`)
-	tdRef         = regexp.MustCompile(`\bTD-\d+\b`)
-	reqDefinition = regexp.MustCompile(`\*\*((?:FR|AC)-\d+)\*\*`)
-	reqRef        = regexp.MustCompile(`\b(?:FR|AC)-\d+\b`)
+	splitWhyLine = regexp.MustCompile(`^SPLIT:\s*(.*)$`)
+	tdDefinition = regexp.MustCompile(`\*\*(TD-\d+)\*\*`)
+	tdRef        = regexp.MustCompile(`\bTD-\d+\b`)
+	optionRef    = regexp.MustCompile(`\b(O-\d+)\b`)
+	// decidedDecision is the first line of a TD-n item the architect marked `(decided)`.
+	decidedDecision = regexp.MustCompile(`(?m)^\s*[-*]\s+\*\*TD-\d+\*\*\s*\(decided\).*$`)
+	reqDefinition   = regexp.MustCompile(`\*\*((?:FR|AC)-\d+)\*\*`)
+	reqRef          = regexp.MustCompile(`\b(?:FR|AC)-\d+\b`)
 )
 
 // idSet returns the IDs that def (whose first group is the ID) defines in text.
@@ -243,9 +246,23 @@ func designSection(design, heading string) string {
 	return rest
 }
 
-// openOptions lists the options still under discussion: the O-n items of the design.
+// openOptions lists the options still under discussion: the O-n items of the design that the text of
+// `### Agreed decisions` does not name, on any line of any decision (FR-10 of #373).
 func openOptions(design string) []string {
-	return trimmed(optionLine.FindAllString(designSection(design, "### Options under discussion"), -1))
+	settled := idSet(optionRef, designSection(design, "### Agreed decisions"))
+	var out []string
+	for _, l := range trimmed(optionLine.FindAllString(designSection(design, "### Options under discussion"), -1)) {
+		if id := optionRef.FindStringSubmatch(l); id == nil || !settled[id[1]] {
+			out = append(out, l)
+		}
+	}
+	return out
+}
+
+// decidedDecisions lists the first line of each agreed decision the architect decided on its own,
+// marked `(decided)` (FR-9 of #373).
+func decidedDecisions(design string) []string {
+	return trimmed(decidedDecision.FindAllString(designSection(design, "### Agreed decisions"), -1))
 }
 
 // uncoveredRequirements lists the lines of the coverage section that say "not covered yet".
@@ -412,6 +429,9 @@ func (r *stateRun) deliverDesign(ctx context.Context, rep designReport) error {
 	b.WriteString("\n\nThe description now holds the technical design, after the refined ticket.\n")
 	if len(rep.Subtickets) > 0 {
 		writeSplitChange(&b, before, rep.Subtickets, rep.SplitWhy)
+	}
+	if decided := decidedDecisions(rep.Design); len(decided) > 0 {
+		writeList(&b, "**Decided by the architect**, where no person chose. To overturn one, comment `/ai fix TD-n: O-m` with the option you want", "", decided)
 	}
 	writeList(&b, "**Options still open**", "No option is left open.", openOptions(rep.Design))
 	writeList(&b, "**Not covered yet** (functional and non-functional requirements)", "Every requirement is covered by a decision.", uncoveredRequirements(rep.Design))

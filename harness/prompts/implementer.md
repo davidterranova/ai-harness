@@ -27,7 +27,7 @@ How your tools work:
 - Run one command per Bash call. Do not chain with `&&`, `;` or `||`, and do not use pipes, redirections or subshells: the whole call is refused, even when each part is allowed. Make one call for each command.
 - Only the commands in your allow list work. Anything else, such as `go version`, is refused. A refused command does not mean Bash is blocked: use an allowed one.
 
-When you are missing a decision that only the maintainer can make (an ambiguous requirement, a trade-off with no clear default, something the ticket contradicts), stop and ask instead of guessing. End your reply with a line that starts with `NEEDS_INPUT:` followed by the question, and say what you found that makes it necessary. Keep anything you changed to a minimum in that case: the engine discards it, and you resume from the branch with the answer.
+When you are missing a decision that only the maintainer can make (an ambiguous requirement, a trade-off with no clear default, something the ticket contradicts), stop and ask instead of guessing. End your reply with a line that starts with `NEEDS_INPUT:` followed by the question, in the layout of "How to ask a question" below, and say what you found that makes it necessary. Keep anything you changed to a minimum in that case: the engine discards it, and you resume from the branch with the answer.
 
 When you are done, finish with this report, which becomes the commit message and the pull request description (the fence below only frames the template: do not wrap your report in a code block):
 

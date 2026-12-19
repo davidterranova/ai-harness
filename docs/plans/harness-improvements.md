@@ -35,7 +35,7 @@ Track progress in this table. ☐ not done, ☑ done (merged on the default bran
 | ☑ | 1 | A repository overrides `claude.yaml` in `project.yaml`; ai-harness sets its budget to $20 | Friction: high | M | – | #324 (PR #325) |
 | ☑ | 2 | Defer runs stopped by the usage limit, instead of failing them | Friction: high, waste: $13 | M | – | #338 (parts' PRs #348, #350, #349, #351, #353; to main: PR #342) |
 | ☑ | 3 | Pass the task on stdin | Stuck tickets | XS | – | #309 (PR #310) |
-| ☐ | 4 | Decide by default: architect and implementer | Friction: high | M | – | #373 |
+| ☑ | 4 | Decide by default: architect and implementer | Friction: high | M | – | #373 (PR #375) |
 | ☐ | 5 | An involvement level, set in `project.yaml` and per ticket | Autonomy | L | 4 |  |
 | ☐ | 6 | Backlog before Refinement: the board of `feature@10` | Cost, control | M | 5 (soft) |  |
 | ☑ | 7 | Resume the session on a check retry and after max turns | Cost, quality | M | – | #362 (parts' PRs #369, #370, #371; to main: PR #364) |
@@ -159,7 +159,15 @@ The issue added an open question: resume from the reconcile that `harness.yaml` 
 
 ### 4. Decide by default: architect and implementer
 
+**Status: done** in #373 (PR #375). A top-level `questions: ask|decide` key of `project.yaml` (`project.Config.Questions`, `Decides()`) sets the question policy of the refiner, the architect and the implementer; the default stays `ask`. `Service.agentFor` applies it whenever it resolves a state's agent (`internal/dispatch/questions.go`): under `decide` it swaps `prompts/implementer-ask-first.md` for `prompts/implementer-decide.md` (so In Progress on `feature@4..9`, its review fix rounds and `/ai resolve-conflicts`, with no new workflow version), appends `prompts/architect-decide.md` to the architect and `prompts/refiner-decide.md` to the refiner, and under either setting appends `prompts/questions.md`, the question layout and how to read `ok`, to the architect and the implementer. The 📐 report lists `(decided)` TD-n first and no longer lists an option a decision names; `/ai fix TD-n: O-m` in Architecture is checked against the design and refused, at no cost, when it names an unknown ID; the question comment of the refiner, the architect and the implementer ends with "Reply `ok` to take every recommendation.", and a plain `ok` reaches the agent with a note that it took every recommendation; the reviewer checks each D-n. It departs from the proposal below in four places. **Alias:** `refinement.questions` is not an alias of `questions`: it keeps covering the refiner alone, so a repository that opted in for its refiner sees no change in its architect and implementer, and both keys must agree when both are set. **This repository:** ai-harness keeps `refinement.questions: decide` in this change, so only its refiner decides; it switches to a top-level `questions: decide` in a change of its own, once the published `:main` images accept the key, as for `refinement.challenge` in item 12. **Digest:** the count of questions per agent stays with item 14. **Where:** "ask first" is swapped on `feature@4..9`, not only `feature@6..9`, and `bug@1` Fix keeps `prompts/fix.md`, gaining only the question layout.
+
 **Issue:** #373.
+
+**Decision (2026-12-19).** Refinement (decided by the refiner under `refinement.questions: decide`): two set keys must hold the same value (A-1); the `ok` line goes on the questions of the refiner, the architect and the implementer only (A-4); a plain `ok` is the whole reply, in any case, with one trailing `.` or `!` (A-5); the implementer decides on `feature@4..9`, not in `bug@1` Fix (A-6); `/ai fix TD-n: O-m` takes any agreed TD-n and any O-n the design names, under either setting (A-7), and records the swap as a person's choice (A-8); the engine does not refuse a design with an open option or a report without "Decisions taken" (A-10); a later round's decisions go in its own report (A-11); a D-n is overturned with `/ai fix` in review (A-12); a D-n against the policy is a `question (blocking)` of the reviewer (A-13).
+
+**Decision (2026-12-19).** F-5 (b), chosen by a person's `ok` to the implementer's question: `refinement.questions` covers the refiner only, and only the top-level `questions` reaches the architect and the implementer. This replaces A-2, and changes A-3, EC-18, AC-3 and AC-4 accordingly.
+
+**Decision (2026-12-19).** O-1 of the design, chosen the same way: the engine picks the rules in `Service.agentFor`, and one shared `prompts/questions.md` holds the question layout; the refiner keeps its own layout (`Suggestion:`) in the shared part of `refiner.md`, so the refine-ticket skill does not change.
 
 **Problem.** Only the refiner has a decide mode (`refinement.questions: decide`, `harness/prompts/refiner-decide.md`). Two agents still stop for decisions a person then hands back to them:
 - The architect may never record its own recommendation as a decision ("Your own recommendation is never a decision", `harness/prompts/architect.md`). Every designed ticket therefore costs two architect rounds and a person's pick, and when a design leaves an option open, the implementer asks again.
@@ -664,8 +672,7 @@ The blog: prefer general tools with simple interfaces, and keep narrow ones only
 
 ## Suggested order
 
-1. This week: #4, tracked in #373 (#1, #2, #3, #7, #12 and #13 are done). #7 moved ahead of #4 on 2026-12-19, since the 80-turn limit lost $15.33 of finished work while building #2 (see #7's evidence), and is done in #362.
-2. Then #8, #9, #10, #11: cheaper, better runs.
-3. Then #14 and #15, so the effect of everything above is measured. Then #16, which every later model or prompt change goes through.
-4. Then #5 and #6, published together as `feature@10` and `bug@2`. Then #17, #18 and #19.
-5. #20 when the rest has settled.
+1. Next: #8, #9, #10, #11: cheaper, better runs (#1, #2, #3, #4, #7, #12 and #13 are done; #4 in #373).
+2. Then #14 and #15, so the effect of everything above is measured. Then #16, which every later model or prompt change goes through.
+3. Then #5 and #6, published together as `feature@10` and `bug@2`. Then #17, #18 and #19.
+4. #20 when the rest has settled.

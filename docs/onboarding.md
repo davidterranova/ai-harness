@@ -270,7 +270,8 @@ Check two things in it:
 These settings of `project.yaml` are optional, and onboarding does not write them. Add them before or after the merge:
 
 - `delegation: off` turns off delegation to subagents ([usage](usage.md#delegation)).
-- `refinement.questions` says whether the refiner asks its questions (`ask`, the default) or decides open points on its own (`decide`) ([usage](usage.md#refine-and-approve-a-ticket)).
+- `questions` says whether the refiner, the architect and the implementer ask their questions (`ask`, the default) or decide open points on their own and record them (`decide`) ([usage](usage.md#ask-or-decide)). The engine of the release that adds it, or a later one, must run every job that reads the file, the runner image included: an older engine refuses the key ("field questions not found").
+- `refinement.questions` says the same for the refiner alone. When both keys are set, they must hold the same value.
 - `refinement.challenge` says whether a challenger reviews each refined ticket in the same job (`off`, the default; `risky`, only a ticket whose design verdict is `required` or that has a proposed split; or `on`, every ticket) ([usage](usage.md#the-challenger)).
 - `claude.models` adds model aliases, or replaces `harness/claude.yaml`'s, for this repository only ([usage](usage.md#claude-settings-per-repository)).
 - `claude.defaults` replaces `harness/claude.yaml`'s `model`, `effort`, `max_turns`, `timeout` and `subagent_max_turns` defaults, below every agent definition.

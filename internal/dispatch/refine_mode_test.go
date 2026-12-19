@@ -72,20 +72,17 @@ func TestRefinerFailsWithoutTheDecideRules(t *testing.T) {
 	runner := &scriptRunner{}
 	mem, svc := modeSetup(t, runner, project.QuestionsDecide, false)
 
-	if ran, err := svc.RunState(ctx, 5); err != nil || !ran {
-		t.Fatalf("refiner: %t %v", ran, err)
+	// The agent is resolved with its rules before any claim, as for a missing prompt override: the
+	// error reaches the job log.
+	ran, err := svc.RunState(ctx, 5)
+	if err == nil || ran || !strings.Contains(err.Error(), "question rules") || !strings.Contains(err.Error(), decidePrompt) {
+		t.Fatalf("RunState = %t, %v; want an error that names the question rules and %s", ran, err, decidePrompt)
 	}
 	if len(runner.tasks) != 0 {
 		t.Fatalf("the agent ran without the decide rules")
 	}
-	if is, _ := mem.GetIssue(ctx, 5); !is.HasLabel(labelFailed) {
-		t.Errorf("labels = %v, want %s", is.Labels, labelFailed)
-	}
 	if got := body(t, mem, 5); strings.TrimSpace(got) != originalRequest {
 		t.Errorf("a failed run leaves the description alone:\n%s", got)
-	}
-	if c := lastComment(mem, 5); !strings.Contains(c, "refinement.questions decide") {
-		t.Errorf("the failure does not name the setting:\n%s", c)
 	}
 }
 
@@ -109,7 +106,7 @@ func TestRefinementReportListsDecidedPointsFirst(t *testing.T) {
 	}{
 		"decide: decided points first, with how to overturn them": {
 			project.QuestionsDecide, withPoints(decided1, design, other, decided4),
-			[]string{decidedHeading, "`/ai fix A-n: (<letter>)`", "edit the description before `/ai approve`", decided1, decided4, checkHeading, design, other},
+			[]string{decidedHeading, "(`questions: decide`", "`/ai fix A-n: (<letter>)`", "edit the description before `/ai approve`", decided1, decided4, checkHeading, design, other},
 			nil,
 		},
 		"decide: only decided points": {
@@ -216,11 +213,11 @@ func TestTheHarnessHasTheDecideRules(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ask, err := questionsMode(cfg, base, project.Config{Refinement: project.RefinementSettings{Questions: project.QuestionsAsk}})
+	ask, err := withQuestionRules(cfg, base, project.Config{Refinement: project.RefinementSettings{Questions: project.QuestionsAsk}})
 	if err != nil || ask.Prompt != base.Prompt {
 		t.Fatalf("ask mode changed the refiner's prompt (%v)", err)
 	}
-	decide, err := questionsMode(cfg, base, project.Config{Refinement: project.RefinementSettings{Questions: project.QuestionsDecide}})
+	decide, err := withQuestionRules(cfg, base, project.Config{Refinement: project.RefinementSettings{Questions: project.QuestionsDecide}})
 	if err != nil {
 		t.Fatal(err)
 	}

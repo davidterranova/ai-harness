@@ -514,7 +514,7 @@ func runRealRefinerIn(t *testing.T, questions, task string) agent.Result {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if a, err = questionsMode(cfg, a, project.Config{Refinement: project.RefinementSettings{Questions: questions}}); err != nil {
+	if a, err = withQuestionRules(cfg, a, project.Config{Refinement: project.RefinementSettings{Questions: questions}}); err != nil {
 		t.Fatal(err)
 	}
 	if a.Model, err = cfg.ResolveModel("default"); err != nil {
