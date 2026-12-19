@@ -31,7 +31,7 @@ func (r *stateRun) reproduce(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	t := ticketTaskOf(ReproduceTask(s.Repo, r.is, r.comments, branch, resumed, r.answer) + mergeTask(base, merge))
+	t := ReproduceTask(s.Repo, r.is, r.comments, branch, resumed, r.answer).and(fixed(mergePart, "", mergeTask(base, merge)))
 	for attempt := 1; ; attempt++ {
 		res, err := s.runAgent(ctx, number, r.agent, t)
 		r.add(res)
@@ -144,7 +144,7 @@ func (r *stateRun) deliverReproduction(ctx context.Context, branch, report, comm
 	return s.finishRun(ctx, number, r.claim.ID, b.String())
 }
 
-// ReproduceTask is the prompt of a reproduction round.
-func ReproduceTask(repo string, is forge.Issue, comments []forge.Comment, branch string, resumed bool, answer *forge.Comment) string {
-	return ticketTask("Reproduce the bug of", repo, is, comments, branch, resumed, answer).String()
+// ReproduceTask is the prompt of a reproduction round, cut like the implementer's (ticketTask).
+func ReproduceTask(repo string, is forge.Issue, comments []forge.Comment, branch string, resumed bool, answer *forge.Comment) task {
+	return ticketTask("Reproduce the bug of", repo, is, comments, branch, resumed, answer)
 }

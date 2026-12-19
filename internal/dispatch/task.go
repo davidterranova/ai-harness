@@ -6,12 +6,13 @@ import (
 	"strings"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 )
 
 // The cut ranks of the sections that may be shortened, in the order of A-1: fit shortens the lowest
 // rank first, and goes on to the next only once a section of that rank is left out. A fixed section
 // has no rank (0). rankRefined, rankSplit and rankOriginal have no section in the implementer's round:
-// the builders of the other state agents use them (part 5 of #309).
+// the refiner's, the challenger's and the architect's tasks use them.
 const (
 	rankDiscussion = iota + 1
 	rankReviewFeedback
@@ -234,10 +235,6 @@ func (e *taskTooLargeError) Is(target error) bool { return target == agent.ErrCa
 
 // The parts of a task, as the failure advice and the cut note name them.
 const (
-	// ticketPart is the task of a state's agent, built from the ticket, while its builder returns it
-	// as one fixed section.
-	ticketPart    = "the ticket (its description, its discussion and the answer to the agent's question)"
-	ticketShorten = "shorten the ticket's description or your answer to the agent's question"
 	// The parts of the task of `/ai ask`, on a ticket, a pull request or a line.
 	questionPart         = "your question"
 	questionShorten      = "shorten your question"
@@ -262,9 +259,23 @@ const (
 	reviewFeedbackPart = "the review feedback"
 	descriptionPart    = "the description of the pull request"
 	mergePart          = "the merge section"
+	// The parts of the other state agents' tasks.
+	refinedPart      = "the refined ticket"
+	splitPart        = "the split"
+	originalPart     = "the original request"
+	verdictPart      = "the design verdict"
+	verdictShorten   = "shorten the design verdict in the ticket's description"
+	reportPart       = "the report format"
+	checksPart       = "the checks report"
+	findingsPart     = "the challenge's findings"
+	wholeFeaturePart = "the note on the whole feature"
 )
 
-// ticketTaskOf wraps the task of a state's agent, built from the ticket, as one fixed section.
-func ticketTaskOf(text string) task {
-	return task{fixed(ticketPart, ticketShorten, text)}
+// answerSection is the answer to the agent's last question, a fixed section a person shortens by
+// editing it; nothing when there is no answer.
+func answerSection(answer *forge.Comment) task {
+	if answer == nil {
+		return nil
+	}
+	return task{fixed(answerPart, answerShorten, fmt.Sprintf("\n## Answer to your question, from @%s\n\n%s\n", answer.Author, answer.Body))}
 }
