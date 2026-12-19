@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
@@ -43,17 +44,64 @@ func (s *Service) closing(u runUsage, a agent.Agent, r agent.Result, o usage.Out
 }
 
 // closingUntil is closing for a run that resumes once the usage limit resets at until; the zero time
-// for any other run. Only a run that resumes records it (TD-3).
+// for any other run. Only a run that resumes records it (TD-3). Every record of the run carries the
+// outcome and the reset time.
 func (s *Service) closingUntil(u runUsage, a agent.Agent, r agent.Result, o usage.Outcome, until time.Time) string {
-	rec := s.record(u, a, r, o)
-	rec.DeferredUntil = until
-	return footer(a, r, s.RunURL) + "\n" + usage.Format(rec)
+	recs := s.records(u, a, r, o)
+	lines := make([]string, 0, len(recs))
+	for _, rec := range recs {
+		rec.DeferredUntil = until
+		lines = append(lines, usage.Format(rec))
+	}
+	return footer(a, r, s.RunURL) + "\n" + strings.Join(lines, "\n")
+}
+
+// records are the usage records of a run of agent a that used r, in run order: the run's own, under
+// its id, with what r's totals have beyond its resumed segments, then one per segment, under
+// "<id>-r<n>", with that segment's figures and its resume kind (TD-4).
+func (s *Service) records(u runUsage, a agent.Agent, r agent.Result, o usage.Outcome) []usage.Record {
+	base := r
+	for _, seg := range r.Segments {
+		base = without(base, seg)
+	}
+	out := []usage.Record{s.record(u, a, base, o)}
+	for i, seg := range r.Segments {
+		su := u
+		su.id = u.id + "-r" + strconv.Itoa(i+1)
+		rec := s.record(su, a, seg, o)
+		rec.Resume = string(seg.Resume)
+		out = append(out, rec)
+	}
+	return out
+}
+
+// without returns r's figures beyond seg's: turns, duration, tokens, cost and the usage of each model,
+// each clamped at 0.
+func without(r, seg agent.Result) agent.Result {
+	rest := totalsOf(r).Over(totalsOf(seg))
+	out := agent.Result{
+		Turns: max(r.Turns-seg.Turns, 0), Duration: max(r.Duration-seg.Duration, 0),
+		InputTokens: rest.InputTokens, OutputTokens: rest.OutputTokens,
+		CacheReadTokens: rest.CacheReadTokens, CacheWriteTokens: rest.CacheWriteTokens, CostUSD: rest.CostUSD,
+	}
+	for m, u := range r.ByModel {
+		if out.ByModel == nil {
+			out.ByModel = map[string]usage.Usage{}
+		}
+		out.ByModel[m] = u.Over(seg.ByModel[m])
+	}
+	return out
+}
+
+// totalsOf is a result's tokens and cost.
+func totalsOf(r agent.Result) usage.Usage {
+	return usage.Usage{InputTokens: r.InputTokens, OutputTokens: r.OutputTokens,
+		CacheReadTokens: r.CacheReadTokens, CacheWriteTokens: r.CacheWriteTokens, CostUSD: r.CostUSD}
 }
 
 // record is the usage record of a run of agent a that used r.
 func (s *Service) record(u runUsage, a agent.Agent, r agent.Result, o usage.Outcome) usage.Record {
-	total := usage.Usage{InputTokens: r.InputTokens, OutputTokens: r.OutputTokens,
-		CacheReadTokens: r.CacheReadTokens, CacheWriteTokens: r.CacheWriteTokens, CostUSD: r.CostUSD}
+	total := totalsOf(r)
 	return usage.Record{
 		Version: usage.Version, RunID: u.id,
 		Agent: a.Name, Model: a.Model, Effort: a.Effort,
@@ -129,8 +177,11 @@ type spend struct {
 	runs    usage.Counter
 	total   float64
 	byAgent map[string]agentSpend
-	// count is the number of counted runs, failed the number of those that failed.
+	// count is the number of counted runs, failed the number of those that failed. A resumed run
+	// counts once, however many records its segments have.
 	count, failed int
+	// costed holds the groups (usage.Run.Group) already counted as runs that carry a cost.
+	costed map[string]bool
 }
 
 // agentSpend is what the counted runs of one agent cost.
@@ -142,21 +193,25 @@ type agentSpend struct {
 
 func (s *Service) newSpend() *spend { return &spend{runs: usage.Counter{Bot: s.Bot, Log: s.Log}} }
 
-// add counts the run a comment, review or line comment on issue reports, if any.
+// add counts the run a comment, review or line comment on issue reports, if any: the cost of each of
+// its records, and the run itself once (usage.Run.Continues).
 func (sp *spend) add(issue, id int64, author, body string) {
 	for _, run := range sp.runs.Add(issue, id, author, body) {
 		sp.total += run.CostUSD
-		sp.count++
-		if run.Failed {
-			sp.failed++
-		}
 		if sp.byAgent == nil {
-			sp.byAgent = map[string]agentSpend{}
+			sp.byAgent, sp.costed = map[string]agentSpend{}, map[string]bool{}
 		}
 		a := sp.byAgent[run.Agent]
 		a.cost += run.CostUSD
-		a.runs++
-		if run.CostUSD > 0 {
+		if !run.Continues {
+			sp.count++
+			if run.Failed {
+				sp.failed++
+			}
+			a.runs++
+		}
+		if run.CostUSD > 0 && !sp.costed[run.Group] {
+			sp.costed[run.Group] = true
 			a.costed++
 		}
 		sp.byAgent[run.Agent] = a

@@ -27,6 +27,9 @@ type Run struct {
 	// Deferred is set for a run the usage limit stopped and that runs again after it resets: it
 	// counts apart from the failed runs, and its spend counts as any run's.
 	Deferred bool
+	// Continues is set for a record of a run already counted: a resumed segment of it, or its own
+	// record met after a segment (usage.Run.Continues). Its usage counts; it is not another run.
+	Continues bool
 	// Usage is the run's totals, and Models their split by model. A run read from its footer has only
 	// a cost, under the model NotRecorded.
 	Usage  usage.Usage
@@ -147,7 +150,8 @@ func Week(t time.Time) string {
 }
 
 // Aggregate adds up the runs of the tickets: a row for each ticket with a run from from to to, and
-// the totals of the runs in that period. A run with several models counts once under each of them.
+// the totals of the runs in that period. A run with several models counts once under each of them. A
+// record that continues a run (Run.Continues) adds its usage but is not another run.
 func Aggregate(tickets []Ticket, from, to time.Time) Report {
 	r := Report{From: from, To: to}
 	agents, models, workflows, weeks := totals{}, totals{}, totals{}, totals{}
@@ -158,13 +162,15 @@ func Aggregate(tickets []Ticket, from, to time.Time) Report {
 		}
 		inPeriod := false
 		for _, run := range t.Runs {
-			row.Runs++
 			row.SpendUSD += run.Usage.CostUSD
-			if run.Failed {
-				row.Failed++
-			}
-			if run.Deferred {
-				row.Deferred++
+			if !run.Continues {
+				row.Runs++
+				if run.Failed {
+					row.Failed++
+				}
+				if run.Deferred {
+					row.Deferred++
+				}
 			}
 			if run.At.Before(from) || run.At.After(to) {
 				continue
@@ -200,12 +206,14 @@ func (ts totals) add(key string, run Run, u usage.Usage) {
 	}
 	t := ts[key]
 	t.Key = key
-	t.Runs++
-	if run.Failed {
-		t.Failed++
-	}
-	if run.Deferred {
-		t.Deferred++
+	if !run.Continues {
+		t.Runs++
+		if run.Failed {
+			t.Failed++
+		}
+		if run.Deferred {
+			t.Deferred++
+		}
 	}
 	t.Usage = t.Add(u)
 	ts[key] = t

@@ -50,8 +50,8 @@ func (u Usage) Add(v Usage) Usage {
 // costEpsilon is below any cost the CLI reports: a smaller remainder is rounding noise.
 const costEpsilon = 1e-9
 
-// over returns what u has beyond v, field by field, never below 0.
-func (u Usage) over(v Usage) Usage {
+// Over returns what u has beyond v, field by field, never below 0.
+func (u Usage) Over(v Usage) Usage {
 	cost := u.CostUSD - v.CostUSD
 	if cost < costEpsilon {
 		cost = 0
@@ -93,6 +93,22 @@ type Record struct {
 	// it resets: when it resets. Its outcome stays failed, so that a reader of version 1 that does
 	// not know the field counts the run as failed; Read reads it as deferred.
 	DeferredUntil time.Time `json:"deferred_until,omitzero"`
+	// Resume is set on the record of a resumed segment of a run, whose run id is the run's with a
+	// "-r<n>" suffix: why the segment resumed ("turn_limit" or "check_retry"). The record holds only
+	// that segment's figures; the run's own record holds the rest.
+	Resume string `json:"resume,omitempty"`
+}
+
+// segmentID reads the run id of a resumed segment: "<run>-r<n>", n from 1.
+var segmentID = regexp.MustCompile(`^(.+)-r[1-9][0-9]*$`)
+
+// SegmentOf returns the run a resumed segment's run id belongs to, with its one trailing "-r<n>"
+// removed, and true; for any other run id, the id itself and false.
+func SegmentOf(runID string) (run string, ok bool) {
+	if m := segmentID.FindStringSubmatch(runID); m != nil {
+		return m[1], true
+	}
+	return runID, false
 }
 
 // DeferredMarker starts the marker of a comment whose run waits for the usage limit to reset. Read
@@ -148,7 +164,7 @@ func Split(own string, total Usage, byModel map[string]Usage) []Model {
 		sum = sum.Add(u)
 		merged[m] = u
 	}
-	if rest := total.over(sum); rest != (Usage{}) || len(merged) == 0 {
+	if rest := total.Over(sum); rest != (Usage{}) || len(merged) == 0 {
 		merged[own] = merged[own].Add(rest)
 	}
 	out := make([]Model, 0, len(merged))
@@ -162,9 +178,16 @@ func Split(own string, total Usage, byModel map[string]Usage) []Model {
 // Run is a run that a comment reports.
 type Run struct {
 	// Key tells runs apart: the run id of a record, else the footer line, else the comment.
-	Key     string
-	Agent   string
-	CostUSD float64
+	Key string
+	// Group is the run a record belongs to: Key without the "-r<n>" suffix of a resumed segment's run
+	// id, else Key. Every segment of a run, and its own record, share it.
+	Group string
+	// Continues is set by Counter on a record whose Group it has returned already: a segment of a run
+	// already counted, or the run's own record met after a segment of it. Its cost counts, but it is
+	// not another run.
+	Continues bool
+	Agent     string
+	CostUSD   float64
 	// Failed is set for a run that did not do its job, and Deferred for one the usage limit stopped
 	// and that runs again after it resets; never both.
 	Failed   bool
@@ -173,22 +196,33 @@ type Run struct {
 	Record *Record
 }
 
+// Segment tells whether the run is a resumed segment of another: its record's run id has the "-r<n>"
+// suffix.
+func (r Run) Segment() bool { return r.Group != "" && r.Group != r.Key }
+
 // ErrMalformed is returned, wrapped, by Read when a comment's record cannot be read: its run is read
 // from the footer instead.
 var ErrMalformed = errors.New("malformed usage record")
 
-// Read reads the run a comment reports: from its last usage record that starts a line, else from its last run footer
+// Read reads the run a comment reports: from its last usage record that starts a line and is not a
+// resumed segment's (the first record when all are), else from its last run footer
 // (comments written before the record existed), else from the text of a run that failed before it
 // reported (a refusal, a run that never reported). ok is false for any other comment, such as a
 // placeholder. A non-nil error says the comment's record is malformed or of an unknown version; the
 // run returned is then the footer's.
 func Read(body string) (run Run, ok bool, err error) {
 	if ms := recordLine.FindAllStringSubmatch(body, -1); len(ms) > 0 {
-		rec, perr := parse(ms[len(ms)-1][1])
-		if perr == nil {
+		for i := len(ms) - 1; i >= 0; i-- {
+			rec, perr := parse(ms[i][1])
+			if perr != nil {
+				err = perr
+				break
+			}
+			if _, segment := SegmentOf(rec.RunID); segment && i > 0 {
+				continue
+			}
 			return recordRun(rec), true, nil
 		}
-		err = perr
 	} else if recordStart.MatchString(body) {
 		err = fmt.Errorf("%w: no JSON object", ErrMalformed)
 	}
@@ -199,7 +233,8 @@ func Read(body string) (run Run, ok bool, err error) {
 // ReadAll reads every run a comment reports: one per usage record that starts a line, in their
 // order, else the one run Read reads (comments without a readable record: the last footer, or the
 // run that failed before it reported). A refinement report that the challenger read reports two
-// runs, the refiner's and the challenger's, each with its record. It returns no run for any other
+// runs, the refiner's and the challenger's, each with its record; a resumed run reports one more
+// record per resumed segment, in the same Group. It returns no run for any other
 // comment. A non-nil error says a record is malformed or of an unknown version; the comment's other
 // records still count, and when none can be read its run is read as Read does.
 func ReadAll(body string) ([]Run, error) {
@@ -230,7 +265,8 @@ func ReadAll(body string) ([]Run, error) {
 // its outcome, and then not failed.
 func recordRun(rec Record) Run {
 	deferred := !rec.DeferredUntil.IsZero()
-	return Run{Key: "run " + rec.RunID, Agent: rec.Agent, CostUSD: rec.CostUSD,
+	group, _ := SegmentOf(rec.RunID)
+	return Run{Key: "run " + rec.RunID, Group: "run " + group, Agent: rec.Agent, CostUSD: rec.CostUSD,
 		Failed: rec.Outcome == Failed && !deferred, Deferred: deferred, Record: &rec}
 }
 

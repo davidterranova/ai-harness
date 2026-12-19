@@ -291,7 +291,7 @@ func workflowOf(is forge.Issue) string {
 // toRun is the run a comment created at the given time reports. A run without a record, or whose
 // record names no workflow, takes the ticket's workflow.
 func toRun(r usage.Run, created time.Time, ticketWorkflow string) Run {
-	out := Run{Agent: r.Agent, Workflow: ticketWorkflow, At: runTime(r, created), Failed: r.Failed, Deferred: r.Deferred}
+	out := Run{Agent: r.Agent, Workflow: ticketWorkflow, At: runTime(r, created), Failed: r.Failed, Deferred: r.Deferred, Continues: r.Continues}
 	if out.Agent == "" {
 		out.Agent = NotRecorded
 	}
