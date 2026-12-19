@@ -123,6 +123,10 @@ type Service struct {
 	// opened holds the parts this job opened (fix parts) or moved (`/ai start` on a split ticket);
 	// RunOpened runs their state agents (TD-2).
 	opened []openedPart
+	// gateRead is set once the gate has read the repository's deferred tickets, and gateUntil is the
+	// latest pending reset time it knows of: no agent starts before it (gate).
+	gateRead  bool
+	gateUntil time.Time
 }
 
 // errAskBudget declines `--budget` on `/ai ask`: answers never stop at the ticket budget.

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
+	"time"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
@@ -38,7 +39,15 @@ func (s *Service) runID(claim int64, line bool) string {
 
 // closing ends a run's comment, review or reply: the human footer, then the usage record.
 func (s *Service) closing(u runUsage, a agent.Agent, r agent.Result, o usage.Outcome) string {
-	return footer(a, r, s.RunURL) + "\n" + usage.Format(s.record(u, a, r, o))
+	return s.closingUntil(u, a, r, o, time.Time{})
+}
+
+// closingUntil is closing for a run that resumes once the usage limit resets at until; the zero time
+// for any other run. Only a run that resumes records it (TD-3).
+func (s *Service) closingUntil(u runUsage, a agent.Agent, r agent.Result, o usage.Outcome, until time.Time) string {
+	rec := s.record(u, a, r, o)
+	rec.DeferredUntil = until
+	return footer(a, r, s.RunURL) + "\n" + usage.Format(rec)
 }
 
 // record is the usage record of a run of agent a that used r.
@@ -64,6 +73,12 @@ func (r *stateRun) usageContext() runUsage {
 // closing ends a comment of the state run with what it spent so far.
 func (r *stateRun) closing(o usage.Outcome) string {
 	return r.s.closing(r.usageContext(), r.agent, r.spent, o)
+}
+
+// deferredClosing ends the comment of a state run the usage limit stopped, which resumes after until:
+// what every attempt spent, as a failed run with its reset time (EC-16).
+func (r *stateRun) deferredClosing(until time.Time) string {
+	return r.s.closingUntil(r.usageContext(), r.agent, r.spent, usage.Failed, until)
 }
 
 // reportClosing ends the report of a state run that did its job.

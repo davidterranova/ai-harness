@@ -35,6 +35,9 @@ func (s *Service) jobOver() bool {
 // stopped turns the error of an agent call or a check that failed after the job deadline into a
 // *jobDeadlineError. An error before the deadline, such as an agent's own timeout, stays as it is.
 func (s *Service) stopped(err error) error {
+	if _, limited := agent.UsageLimit(err); limited {
+		return err // the run is deferred, whatever the clock says
+	}
 	if err != nil && s.jobOver() {
 		return &jobDeadlineError{timeout: s.JobTimeout}
 	}
@@ -60,6 +63,8 @@ func (s *Service) logJobStop(msg string, number int64, agentName string) {
 // passed, nor when t does not fit in taskLimit (a *taskTooLargeError, so no agent cost is spent). The
 // usage and review count markers in what the agent wrote, its text and the error that may quote it,
 // are neutralised here, before the engine posts any of it: only the engine's own records count (FR-7).
+// While a ticket of the repository waits for the usage limit to reset, the call does not start either:
+// it returns an *agent.UsageLimitError with Gated set and the latest reset time (gate).
 func (s *Service) runAgent(ctx context.Context, issue int64, a agent.Agent, t task) (agent.Result, error) {
 	req := agent.Request{Agent: a, Dir: s.Dir, Delegation: s.delegationFor(a)}
 	if s.jobOver() {
@@ -73,6 +78,11 @@ func (s *Service) runAgent(ctx context.Context, issue int64, a agent.Agent, t ta
 		s.Log.Warn("task cut to fit", "issue", issue, "agent", a.Name, "size", len(t.String()), "limit", taskLimit)
 	}
 	req.Task = text
+	if until, held := s.gate(ctx); held {
+		// Another ticket's run waits for the usage limit to reset: this one waits as long, at no cost.
+		s.Log.Warn("run held until the usage limit resets", "issue", issue, "agent", a.Name, "until", until.UTC().Format(time.RFC3339))
+		return agent.Result{Delegation: req.Delegation}, &agent.UsageLimitError{Agent: a.Name, ResetAt: until, Gated: true}
+	}
 	s.logDelegation(req.Agent, req.Delegation)
 	ctx, cancel := s.withDeadline(ctx)
 	defer cancel()

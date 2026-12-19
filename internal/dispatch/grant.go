@@ -401,7 +401,7 @@ func (s *Service) grantFixPart(ctx context.Context, number int64, cmd Command, i
 	}
 	part, err := s.finishFixRound(ctx, is, w, state, plan.parent, plan.entry, src)
 	if err != nil {
-		failErr := s.failFixRound(ctx, ticket, err)
+		failErr := s.failFixRound(ctx, ticket, plan.entry, err)
 		text := fmt.Sprintf("%s But the fix round stopped; the reason is in a comment on #%d. Comment `/ai retry` there once it is fixed: it finishes the round, and the grant holds.", grantedText(cmd, ticket, number), ticket)
 		return errors.Join(failErr, s.replyNext(ctx, number, cmd, text, ticket, false))
 	}
