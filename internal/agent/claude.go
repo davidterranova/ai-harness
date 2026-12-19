@@ -45,8 +45,11 @@ type ClaudeCLI struct {
 // DefaultWaitDelay is the WaitDelay of a ClaudeCLI that sets none.
 const DefaultWaitDelay = 10 * time.Second
 
-// MaxArgLen is the longest single argument Linux accepts (MAX_ARG_STRLEN): a longer one makes exec
-// fail with E2BIG. Run refuses a command line with a longer argument before it starts anything.
+// MaxArgLen is the longest single argument Linux accepts on a kernel with 4 KiB pages
+// (MAX_ARG_STRLEN, which is 32 pages): a longer one makes exec fail with E2BIG there. It is the
+// lowest limit Linux uses; kernels with larger pages (16 KiB on the Pi 5) accept more. Run refuses
+// a command line with a longer argument before it starts anything, so the check is conservative,
+// never too lax.
 const MaxArgLen = 131072
 
 // InputFiles are the paths of the temporary files that hold what would otherwise grow the command

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -103,36 +104,46 @@ func (s *Service) nothingToReview(ctx context.Context, number, entry int64, comm
 const reviewBodyLimit = 12000
 
 // reviewFeedback is the conversation of the ticket's pull request, for an implementer round that
-// follows a review.
-func (s *Service) reviewFeedback(ctx context.Context, pr forge.PullRequest) (string, error) {
+// follows a review: its latest 12 entries, each cut, as a thread section that fit shortens second
+// (A-1), oldest entries first. It renders as nothing when there is no entry.
+func (s *Service) reviewFeedback(ctx context.Context, pr forge.PullRequest) (section, error) {
 	reviews, err := s.T.ListReviews(ctx, pr.Number)
 	if err != nil {
-		return "", err
+		return section{}, err
 	}
 	comments, err := s.T.ListComments(ctx, pr.Number)
 	if err != nil {
-		return "", err
+		return section{}, err
 	}
-	var parts []string
+	type entry struct {
+		at   time.Time
+		text string
+	}
+	var entries []entry
 	for _, r := range reviews {
 		if strings.TrimSpace(r.Body) == "" {
 			continue
 		}
-		parts = append(parts, fmt.Sprintf("**Review by %s (%s)**:\n%s", r.Author, r.State, truncate(r.Body, reviewBodyLimit)))
+		entries = append(entries, entry{r.SubmittedAt, fmt.Sprintf("**Review by %s (%s)**:\n%s", r.Author, r.State, truncate(r.Body, reviewBodyLimit))})
 	}
 	for _, c := range comments {
 		body := strings.TrimSpace(replyMarker.ReplaceAllString(nextactions.Strip(c.Body), ""))
 		if body != "" {
-			parts = append(parts, fmt.Sprintf("**%s** on the pull request: %s", c.Author, truncate(body, commentLimit)))
+			entries = append(entries, entry{c.CreatedAt, fmt.Sprintf("**%s** on the pull request: %s", c.Author, truncate(body, commentLimit))})
 		}
 	}
-	if n := len(parts); n > 12 {
-		parts = parts[n-12:]
+	// Oldest first, so the 12-entry cap and a cut of the thread both drop the oldest entries, and
+	// the latest review comes last. Stable, so entries at the same time keep reviews before comments.
+	slices.SortStableFunc(entries, func(a, b entry) int { return a.at.Compare(b.at) })
+	if n := len(entries); n > 12 {
+		entries = entries[n-12:]
 	}
-	if len(parts) == 0 {
-		return "", nil
+	parts := make([]string, len(entries))
+	for i, e := range entries {
+		parts[i] = e.text
 	}
-	return fmt.Sprintf("## Feedback on pull request #%d (`%s`)\n\nAddress it on the same branch; the latest review comes last.\n\n%s\n", pr.Number, pr.Head, strings.Join(parts, "\n\n")), nil
+	head := fmt.Sprintf("\n## Feedback on pull request #%d (`%s`)\n\nAddress it on the same branch; the latest review comes last.\n\n", pr.Number, pr.Head)
+	return threadOf(reviewFeedbackPart, rankReviewFeedback, head, parts, noLimit, noLimit, "\n"), nil
 }
 
 // review runs a reviewing agent on the ticket's pull request and posts its verdict.
@@ -149,7 +160,7 @@ func (r *stateRun) review(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	task := ReviewTask(s.Repo, r.is, pr, checks) + s.technicalDesign(ctx, r.is.Body)
+	task := ReviewTask(s.Repo, r.is, pr, checks) + s.technicalDesign(ctx, r.is.Body).String()
 	parent, fixable := false, false
 	if own, ok, err := s.ownParentBranch(ctx, number, r.w); err != nil {
 		return err

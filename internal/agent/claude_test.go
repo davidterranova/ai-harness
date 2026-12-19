@@ -182,7 +182,9 @@ func TestClaudeCLIReportsE2BIGAsAStartError(t *testing.T) {
 		t.Skip("MAX_ARG_STRLEN is Linux's")
 	}
 	bin := fakeClaude(t, t.TempDir(), printResult)
-	env := []string{"PATH=/usr/bin:/bin", "BIG=" + strings.Repeat("x", MaxArgLen)}
+	// MAX_ARG_STRLEN is 32 pages, so it is over MaxArgLen on kernels with pages over 4 KiB (16 KiB
+	// on the Pi 5): size the variable from the kernel's own limit, not from MaxArgLen.
+	env := []string{"PATH=/usr/bin:/bin", "BIG=" + strings.Repeat("x", 32*os.Getpagesize()+1)}
 	_, err := (&ClaudeCLI{Bin: bin, Env: env}).Run(context.Background(), Request{Agent: Agent{Name: "x", Timeout: time.Minute}, Task: "t", Dir: t.TempDir()})
 	var se *StartError
 	if !errors.As(err, &se) || !errors.Is(err, syscall.E2BIG) || !CannotStart(err) {

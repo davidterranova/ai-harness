@@ -72,7 +72,7 @@ func TestTechnicalDesign(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			got := svc.technicalDesign(ctx, tt.body)
+			got := svc.technicalDesign(ctx, tt.body).String()
 			if len(tt.want) == 0 && got != "" {
 				t.Fatalf("section = %q, want none", got)
 			}
@@ -92,7 +92,7 @@ func TestTechnicalDesign(t *testing.T) {
 
 func TestTechnicalDesignBadLinkNumberDoesNotFail(t *testing.T) {
 	_, svc := setup(t, &fakeRunner{})
-	got := svc.technicalDesign(context.Background(), "Part.\n\nTechnical design: #99999999999999999999")
+	got := svc.technicalDesign(context.Background(), "Part.\n\nTechnical design: #99999999999999999999").String()
 	if !strings.Contains(got, "could not read a design from it") {
 		t.Fatalf("section = %q", got)
 	}
@@ -139,7 +139,7 @@ func TestTasksHoldTheTechnicalDesign(t *testing.T) {
 				t.Fatal(err)
 			}
 			base := []string{
-				WorkTask(svc.Repo, is, nil, "ai/4-issue-4", false, nil),
+				WorkTask(svc.Repo, is, nil, "ai/4-issue-4", false, nil).String(),
 				ReviewTask(svc.Repo, is, pr, checks),
 			}
 			for i, task := range runner.tasks {
@@ -173,7 +173,7 @@ func reviewVerdictWith(t *testing.T, design, change, extra string) agent.Result 
 	_, svc := setup(t, &fakeRunner{})
 	is := forge.Issue{Number: 1, Title: "Render the report", Body: "Render the report as a table.\n\n" + renderDesign(design)}
 	pr := forge.PullRequest{Number: 2, Head: "ai/1-render-the-report", Base: "main"}
-	task := ReviewTask("homelab/ai-harness", is, pr, "") + extra + svc.technicalDesign(context.Background(), is.Body) +
+	task := ReviewTask("homelab/ai-harness", is, pr, "") + extra + svc.technicalDesign(context.Background(), is.Body).String() +
 		"\n## Change under review\n\nThe pull request holds exactly this diff (review it as given; do not look for another):\n\n```diff\n" + change + "\n```\n"
 	cfg, err := agent.Load(os.DirFS("../../harness"))
 	if err != nil {
@@ -254,7 +254,7 @@ func TestTechnicalDesignHoldsLinkedDesign(t *testing.T) {
 	if err := mem.EditIssueBody(ctx, 20, "Parent.\n\n"+renderDesign(bindingDesign)); err != nil {
 		t.Fatal(err)
 	}
-	got := svc.technicalDesign(ctx, "Part.\n\nTechnical design: #20")
+	got := svc.technicalDesign(ctx, "Part.\n\nTechnical design: #20").String()
 	if !strings.Contains(got, strings.TrimSpace(bindingDesign)) {
 		t.Errorf("section lacks the linked design:\n%s", got)
 	}

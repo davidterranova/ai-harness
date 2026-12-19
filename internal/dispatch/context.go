@@ -87,6 +87,11 @@ func fitThread(entries []string, perEntry, total int) (kept []string, note strin
 // discussion is the "Discussion so far" part of a task: the ticket's comments, newest last, without
 // the engine's markers, as many as fit. It is empty when there is nothing to show.
 func discussion(comments []forge.Comment) string {
+	return task{discussionSection(comments)}.String()
+}
+
+// discussionSection is the discussion as a thread section, which fit shortens first (A-1).
+func discussionSection(comments []forge.Comment) section {
 	var entries []string
 	for _, c := range comments {
 		body := strings.TrimSpace(runMarker.ReplaceAllString(replyMarker.ReplaceAllString(nextactions.Strip(c.Body), ""), ""))
@@ -96,11 +101,7 @@ func discussion(comments []forge.Comment) string {
 		}
 		entries = append(entries, fmt.Sprintf("**%s**: %s", c.Author, body))
 	}
-	thread, note := fitThread(entries, commentLimit, discussionLimit)
-	if len(thread) == 0 {
-		return ""
-	}
-	return fmt.Sprintf("\n## Discussion so far\n\n%s%s\n", note, strings.Join(thread, "\n\n"))
+	return threadOf(discussionPart, rankDiscussion, "\n## Discussion so far\n\n", entries, commentLimit, discussionLimit, "\n")
 }
 
 // plural writes n with the singular or the plural phrase after it.

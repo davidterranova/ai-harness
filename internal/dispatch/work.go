@@ -427,7 +427,7 @@ func (r *stateRun) execute(ctx context.Context) error {
 			return fmt.Errorf("merge %s into %s: %w", mergedFrom, branch, err)
 		}
 	}
-	task := WorkTask(s.Repo, r.is, r.comments, branch, resumed, r.answer) + s.technicalDesign(ctx, r.is.Body)
+	t := WorkTask(s.Repo, r.is, r.comments, branch, resumed, r.answer).and(s.technicalDesign(ctx, r.is.Body)...)
 	pr, err := s.pullForIssue(ctx, number)
 	hasPR := err == nil
 	if err != nil && !errors.Is(err, forge.ErrNotFound) {
@@ -438,13 +438,10 @@ func (r *stateRun) execute(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		if feedback != "" {
-			task += "\n" + feedback
-		}
-		task += descriptionTask(pr)
+		t = t.and(feedback, descriptionTask(pr))
 	}
-	task += mergeTask(mergedFrom, merge)
-	out, err := r.resolveAndCheck(ctx, ticketTaskOf(task), merge, true)
+	t = t.and(fixed(mergePart, "", mergeTask(mergedFrom, merge)))
+	out, err := r.resolveAndCheck(ctx, t, merge, true)
 	switch {
 	case err != nil:
 		return err
@@ -493,7 +490,7 @@ func (r *stateRun) resolveAndCheck(ctx context.Context, t task, merge gitops.Mer
 	s := r.s
 	var out attemptOutcome
 	for attempt := 1; ; attempt++ {
-		res, err := s.runAgent(ctx, r.is.Number, r.agent, t.and(fixed(ciKeptPart, "", r.ciKept())))
+		res, err := s.runAgent(ctx, r.is.Number, r.agent, r.withCIKept(t))
 		r.add(res)
 		if err != nil {
 			return out, err
@@ -915,24 +912,27 @@ func branchName(prefix string, number int64, title string) string {
 }
 
 // WorkTask is the prompt of an implementation round.
-func WorkTask(repo string, is forge.Issue, comments []forge.Comment, branch string, resumed bool, answer *forge.Comment) string {
+func WorkTask(repo string, is forge.Issue, comments []forge.Comment, branch string, resumed bool, answer *forge.Comment) task {
 	return ticketTask("Implement", repo, is, comments, branch, resumed, answer)
 }
 
-// ticketTask is the prompt of an agent that works on a ticket's branch: what to do, the ticket,
-// its discussion and the answer to the agent's last question.
-func ticketTask(verb, repo string, is forge.Issue, comments []forge.Comment, branch string, resumed bool, answer *forge.Comment) string {
-	var b strings.Builder
-	fmt.Fprintf(&b, "%s issue #%d of the repository %s. The repository is checked out in the current directory, on the branch `%s`.\n\n", verb, is.Number, repo, branch)
+// ticketTask is the prompt of an agent that works on a ticket's branch: what to do and the answer to
+// the agent's last question, which are never cut, and the ticket and its discussion, which fit cuts
+// at their ranks (A-1).
+func ticketTask(verb, repo string, is forge.Issue, comments []forge.Comment, branch string, resumed bool, answer *forge.Comment) task {
+	instructions := fmt.Sprintf("%s issue #%d of the repository %s. The repository is checked out in the current directory, on the branch `%s`.\n\n", verb, is.Number, repo, branch)
 	if resumed {
-		b.WriteString("The branch already holds earlier work on this issue: continue from it.\n\n")
+		instructions += "The branch already holds earlier work on this issue: continue from it.\n\n"
 	}
-	fmt.Fprintf(&b, "## Issue #%d: %s\n\n%s\n", is.Number, is.Title, clip(nextactions.Strip(is.Body), ticketBodyLimit))
-	b.WriteString(discussion(comments))
+	t := task{
+		fixed(instructionsPart, "", instructions),
+		clipped(ticketBodyPart, rankTicketBody, fmt.Sprintf("## Issue #%d: %s\n\n", is.Number, is.Title), nextactions.Strip(is.Body), ticketBodyLimit, "\n"),
+		discussionSection(comments),
+	}
 	if answer != nil {
-		fmt.Fprintf(&b, "\n## Answer to your question, from @%s\n\n%s\n", answer.Author, answer.Body)
+		t = append(t, fixed(answerPart, answerShorten, fmt.Sprintf("\n## Answer to your question, from @%s\n\n%s\n", answer.Author, answer.Body)))
 	}
-	return b.String()
+	return t
 }
 
 // unwrapFence removes a code fence that wraps the whole of s: agents copy the fences that frame the
