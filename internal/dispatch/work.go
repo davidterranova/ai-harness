@@ -94,7 +94,7 @@ func needsInput(reply string) (agentQuestion, bool) {
 }
 
 func runTag(agentName string, entry int64, round int) string {
-	return fmt.Sprintf("<!-- ai-harness:run agent=%s entry=%d round=%d -->", agentName, entry, round)
+	return fmt.Sprintf("%sagent=%s entry=%d round=%d -->", nextactions.RunTagPrefix, agentName, entry, round)
 }
 
 type runRecord struct {
@@ -213,7 +213,11 @@ func (s *Service) RunState(ctx context.Context, number int64) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	if o, ok := pendingOverride(comments, s.Bot, a.Name); ok {
+	o, ok, err := s.pendingOverride(ctx, is, comments, a.Name)
+	if err != nil {
+		return false, err
+	}
+	if ok {
 		a = o.apply(a)
 		s.Log.Info("model and effort set by a command", "issue", number, "agent", a.Name, "model", a.Model, "effort", a.Effort)
 	}
@@ -608,7 +612,9 @@ func (s *Service) raisedBudget(ctx context.Context, ticket int64, comments []for
 		usd, _ := strconv.ParseFloat(m[1], 64)
 		cmd, _ := strconv.ParseInt(m[2], 10, 64)
 		on, _ := strconv.ParseInt(m[3], 10, 64)
-		ok, err := s.askedForBudget(ctx, ticket, comments, on, cmd, usd)
+		ok, err := s.askedFor(ctx, ticket, comments, on, cmd, func(_ string, o Override) bool {
+			return fmt.Sprintf("%.2f", o.Budget) == fmt.Sprintf("%.2f", usd)
+		})
 		if err != nil {
 			return 0, err
 		}
@@ -624,9 +630,11 @@ func (s *Service) raisedBudget(ctx context.Context, ticket int64, comments []for
 	return 0, nil
 }
 
-// askedForBudget tells whether comment cmd, on issue or pull request on, is a command by a person
-// who may command agents and whose `--budget` is usd.
-func (s *Service) askedForBudget(ctx context.Context, ticket int64, comments []forge.Comment, on, cmd int64, usd float64) (bool, error) {
+// askedFor tells whether comment cmd, on issue or pull request on, is a command by a person who may
+// command agents, whose verb takes flags and whose flags match: the check behind a record the bot
+// wrote for a command (a budget, a grant of review rounds), since the bot also posts agents' reports,
+// which could carry a forged record.
+func (s *Service) askedFor(ctx context.Context, ticket int64, comments []forge.Comment, on, cmd int64, match func(verb string, o Override) bool) (bool, error) {
 	if on != ticket {
 		var err error
 		if comments, err = s.T.ListComments(ctx, on); err != nil {
@@ -645,7 +653,7 @@ func (s *Service) askedForBudget(ctx context.Context, ticket int64, comments []f
 			return false, nil
 		}
 		o, _, err := s.parseOverride(args)
-		if err != nil || fmt.Sprintf("%.2f", o.Budget) != fmt.Sprintf("%.2f", usd) {
+		if err != nil || !match(verb, o) {
 			return false, nil
 		}
 		return s.mayCommand(ctx, c.Author)
@@ -688,17 +696,26 @@ func (s *Service) checkBudget(usd float64) error {
 // up to the ceiling, or the ceiling itself once the ticket is at it. verb is the command that runs the
 // agent again (`retry`, `resolve-conflicts`).
 func (s *Service) howToGoOn(verb string, spent, budget float64) string {
-	suggest := math.Ceil(math.Max(2*budget, spent+5)) // twice the budget, and at least $5 over the spend
 	ceiling := s.budgetCeiling()
 	switch {
 	case ceiling > 0 && spent >= ceiling:
 		return fmt.Sprintf("A command cannot give a ticket more than $%.2f here, and agents have already spent that. To go on, raise `limits.max_ticket_budget_usd` in `.ai-harness/project.yaml`, then comment `/ai %s --budget <usd>`.", ceiling, verb)
 	case ceiling > 0:
 		return fmt.Sprintf("To go on, give the ticket a higher budget and run the agent again: comment `/ai %s --budget <usd>` with more than $%.2f and at most $%.2f, for example `/ai %s --budget %.0f`. To raise it for every ticket, set `limits.ticket_budget_usd` in `.ai-harness/project.yaml`.",
-			verb, spent, ceiling, verb, math.Min(suggest, math.Floor(ceiling)))
+			verb, spent, ceiling, verb, s.suggestedBudget(spent, budget))
 	}
 	return fmt.Sprintf("To go on, give the ticket a higher budget and run the agent again: comment `/ai %s --budget <usd>` with more than $%.2f, for example `/ai %s --budget %.0f`. To raise it for every ticket, set `limits.ticket_budget_usd` in `.ai-harness/project.yaml`.",
-		verb, spent, verb, suggest)
+		verb, spent, verb, s.suggestedBudget(spent, budget))
+}
+
+// suggestedBudget is the budget the engine suggests for a ticket with no better estimate: twice the
+// budget, and at least $5 over the spend, in whole dollars, at most the ceiling.
+func (s *Service) suggestedBudget(spent, budget float64) float64 {
+	suggest := math.Ceil(math.Max(2*budget, spent+5))
+	if ceiling := s.budgetCeiling(); ceiling > 0 {
+		return math.Min(suggest, math.Floor(ceiling))
+	}
+	return suggest
 }
 
 // errStopped ends a run that a human paused while it worked.

@@ -16,10 +16,6 @@ import (
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
 )
 
-// MaxReviewRounds bounds how often the reviewer may send a ticket back to the implementer. After
-// that, the ticket waits for a human (plan, Inc 4).
-const MaxReviewRounds = 3
-
 var (
 	verdictLine = regexp.MustCompile(`(?mi)^VERDICT:\s*(approve|changes)\b.*$`)
 	closesIssue = nextactions.ClosesIssue
@@ -191,8 +187,13 @@ func (r *stateRun) review(ctx context.Context) error {
 	}
 	verdict := strings.ToLower(m[1])
 	body := strings.TrimSpace(verdictLine.ReplaceAllString(res.Text, ""))
-	// One number feeds the heading, the review marker (the fix part's title) and the stop message.
-	rounds := reviewRound(r.comments, s.Bot, number)
+	// One number feeds the heading, the review marker (the fix part's title) and the stop message, and
+	// the cap in force bounds them all (plan, Inc 4: after the cap the ticket waits for a human).
+	st, err := s.reviewCount(ctx, number, r.comments)
+	if err != nil {
+		return err
+	}
+	rounds, roundCap := st.Round(), st.Cap
 	s.Log.Info("review round", "issue", number, "agent", r.agent.Name, "round", rounds)
 
 	// The ticket's status, not the review state, sends the work back. Gitea refuses "request changes"
@@ -203,16 +204,18 @@ func (r *stateRun) review(ctx context.Context) error {
 		if pr.Author != s.Bot {
 			state = forge.ReviewRequestChanges
 		}
-		head = fmt.Sprintf("🤖 **AI review: changes requested** (round %d of %d).", rounds, MaxReviewRounds)
+		head = fmt.Sprintf("🤖 **AI review: changes requested** (round %d of %d).", rounds, roundCap)
 	}
 	// A fix part holds the blocking code findings. Without any blocking finding the engine can read, it
 	// holds the review's text whole; only when every finding it read is about the pull request does the
 	// ticket go back as before.
 	about, code := splitBlocking(body)
-	fix := fixable && verdict == "changes" && rounds < MaxReviewRounds && (len(code) > 0 || len(about) == 0)
+	fix := fixable && verdict == "changes" && rounds < roundCap && (len(code) > 0 || len(about) == 0)
 	text := head + "\n\n" + body
 	var entry int64
-	if fix {
+	if verdict == "changes" {
+		// Every review that requests changes carries the marker, the one at the cap included: a grant of
+		// more rounds (`/ai retry --rounds`) acts on that review (findReview).
 		events, err := s.T.LabelEvents(ctx, number)
 		if err != nil {
 			return fmt.Errorf("label events of #%d: %w", number, err)
@@ -226,20 +229,22 @@ func (r *stateRun) review(ctx context.Context) error {
 	// Recorded at once, in a comment of its own: a failure later in the run keeps the round counted.
 	event := reviewEvent{Kind: reviewEventApprove}
 	if verdict == "changes" {
-		event = reviewEvent{Kind: reviewEventChanges, Round: rounds}
+		event = reviewEvent{Kind: reviewEventChanges, Round: rounds, Cap: roundCap}
 	}
-	if err := s.recordReviewEvent(ctx, number, event); err != nil {
+	if _, err := s.recordReviewEvent(ctx, number, event); err != nil {
 		return err
 	}
 
-	var next string
+	var next, stopMarker string
 	switch {
 	case verdict == "approve":
 		s.setAgentLabel(ctx, number, "")
 		next = "No blocking issue found: the ticket stays in **" + r.state.Column + "** for a human to approve and merge."
-	case rounds >= MaxReviewRounds:
+	case rounds >= roundCap:
 		s.setAgentLabel(ctx, number, labelNeedsInput)
-		next = fmt.Sprintf("Changes requested, but this was review round %d of %d: the ticket stays in **%s** for a human. Merge it, fix it by hand, or comment `/ai fix <what to do>`: it opens one more fix round and starts the review count again.", rounds, MaxReviewRounds, r.state.Column)
+		hint := r.stopHint(ctx)
+		next = stopMessage(rounds, roundCap, r.state.Column, hint)
+		stopMarker = hint.Marker(number, entry)
 	case fix:
 		if next, err = r.openFixPart(ctx, pr, entry); err != nil {
 			return err
@@ -264,7 +269,42 @@ func (r *stateRun) review(ctx context.Context) error {
 		next = "Changes requested: the ticket goes back to **" + back.Column + "** and the implementer addresses the review on the same branch."
 	}
 	summary := fmt.Sprintf("🔎 **The `%s` agent reviewed %s.**\n\n%s\n\n%s\n\n%s", r.agent.Name, pr.URL, next, r.closing(usage.OK), r.tag)
+	if stopMarker != "" {
+		// The block of the ticket and of its pull requests reads the stop from the run comment, so the
+		// comment holds the marker before finishRun builds them.
+		summary += "\n" + stopMarker
+		if err := s.T.EditComment(ctx, r.claim.ID, summary); err != nil {
+			return fmt.Errorf("record the stop at the review round cap on #%d: %w", number, err)
+		}
+	}
 	return s.finishRun(ctx, number, r.claim.ID, summary)
+}
+
+// stopHint is what the stop at the cap suggests: k more rounds, and a budget when the ticket is close
+// to its own. A spend that cannot be read is logged and leaves the budget out: the hint only chooses
+// what the message suggests.
+func (r *stateRun) stopHint(ctx context.Context) nextactions.ReviewStop {
+	s, k := r.s, r.s.suggestedRounds()
+	if r.budget <= 0 {
+		return nextactions.ReviewStop{Rounds: k}
+	}
+	sp, err := s.spendOf(ctx, r.is.Number, r.comments)
+	if err != nil {
+		s.Log.Warn("cannot read the spend for the hint of the stop at the review round cap", "issue", r.is.Number, "error", err)
+		return nextactions.ReviewStop{Rounds: k}
+	}
+	return s.roundsHint(r.budget, sp, k)
+}
+
+// stopMessage is the line of the reviewer's report when the round at the cap requested changes. It
+// keeps legacyStopPhrase, which a grant looks for on a ticket that has no review count record.
+func stopMessage(round, roundCap int, column string, hint nextactions.ReviewStop) string {
+	msg := fmt.Sprintf("%s %d of %d: the ticket stays in **%s** for a human. To have the implementer fix this review's findings without a new review, comment `%s`: the reviewer and the implementer then go on for up to %s.",
+		legacyStopPhrase, round, roundCap, column, hint.Command(), plural(hint.Rounds, "more round", "more rounds"))
+	if hint.RaiseCeiling {
+		msg += " " + nextactions.RaiseCeilingAdvice
+	}
+	return msg + " Or merge it, fix it by hand, or comment `/ai fix <what to do>`: it opens one more fix round and starts the review count again."
 }
 
 // openFixPart opens the fix part for the review just posted and moves the ticket to Split. It returns
@@ -391,7 +431,7 @@ func (s *Service) Rework(ctx context.Context, number int64) (bool, error) {
 			return false, err
 		}
 		// The ticket moved: the comment that says so is posted even when the restart record fails.
-		restartErr := s.recordReviewEvent(ctx, number, reviewEvent{Kind: reviewEventRestart, Author: rv.Author, Source: sourceReview, ID: rv.ID})
+		_, restartErr := s.recordReviewEvent(ctx, number, reviewEvent{Kind: reviewEventRestart, Author: rv.Author, Source: sourceReview, ID: rv.ID})
 		_, err = s.T.Comment(ctx, number, fmt.Sprintf("**ai-harness**: @%s requested changes on %s; the ticket goes back to **%s** for the implementer.", rv.Author, pr.URL, back.Column))
 		return true, errors.Join(restartErr, err)
 	}
@@ -459,10 +499,12 @@ func (s *Service) retry(ctx context.Context, number int64, cmd Command) error {
 	if err != nil {
 		return err
 	}
-	_, state, ok := s.currentState(is)
+	w, state, ok := s.currentState(is)
 	switch {
 	case !ok:
 		return s.reply(ctx, number, cmd, fmt.Sprintf("Ticket #%d has no workflow status yet, so there is nothing to retry.", ticket))
+	case cmd.Override.Rounds > 0:
+		return s.grant(ctx, number, cmd, is, w, state)
 	case state.OnEnter == nil:
 		return s.reply(ctx, number, cmd, fmt.Sprintf("No agent runs in **%s**, where ticket #%d is, so there is nothing to retry.", state.Column, ticket))
 	case is.HasLabel(labelPaused):
@@ -523,7 +565,7 @@ func (s *Service) fix(ctx context.Context, number int64, cmd Command) error {
 		return err
 	}
 	// The ticket moved: the reply that says so is posted even when the restart record fails.
-	restartErr := s.recordReviewEvent(ctx, ticket, reviewEvent{Kind: reviewEventRestart, Author: cmd.Author, Source: sourceComment, ID: cmd.CommentID})
+	_, restartErr := s.recordReviewEvent(ctx, ticket, reviewEvent{Kind: reviewEventRestart, Author: cmd.Author, Source: sourceComment, ID: cmd.CommentID})
 	where := "this ticket"
 	if ticket != number {
 		where = fmt.Sprintf("ticket #%d", ticket)

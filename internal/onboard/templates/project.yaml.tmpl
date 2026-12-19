@@ -56,3 +56,5 @@ runners:
 # limits:
 #   ticket_budget_usd: 5         # the harness default; 0 means no limit
 #   max_ticket_budget_usd: 50    # the most `/ai retry --budget <usd>` may give a ticket; 0 means no ceiling
+#   review_rounds: 3             # the review round cap: reviews that request changes before the ticket stops for a human
+#   max_review_rounds: 5         # the most review rounds `/ai retry --rounds <n>` may grant; the ceiling of a grant, not the cap

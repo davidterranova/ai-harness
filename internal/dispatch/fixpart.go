@@ -33,6 +33,8 @@ const (
 var (
 	reviewMarker = regexp.MustCompile(`<!-- ai-harness:review #(\d+) entry=(\d+) round=(\d+) -->`)
 	fixRoundTag  = regexp.MustCompile(`<!-- ai-harness:fix-round #(\d+) entry=(\d+) source=(review|comment):(\d+) -->`)
+	// headingRound is the round in the heading of an AI review that requested changes.
+	headingRound = regexp.MustCompile(`\A🤖 \*\*AI review: changes requested\*\* \(round (\d+) of \d+\)`)
 )
 
 // The kinds of source a fix round is claimed for: a review of the parent pull request (the AI's or a
@@ -53,6 +55,9 @@ type fixSource struct {
 	Criteria []string
 	URL      string // the review's link, or the pull request's when the platform gives none
 	PullURL  string
+	// Override is the marker of the `--model` and `--effort` the part's first implementer run takes
+	// (partOverrideMarker), from a grant of review rounds; "" for none.
+	Override string
 }
 
 // human reports whether a person made the source.
@@ -144,6 +149,10 @@ func fixSourceOf(rv forge.Review, pr forge.PullRequest) fixSource {
 	if loc := reviewMarker.FindStringSubmatchIndex(text); loc != nil {
 		src.Round, _ = strconv.Atoi(text[loc[6]:loc[7]])
 		text = text[:loc[0]]
+	} else if m := headingRound.FindStringSubmatch(text); m != nil {
+		// A review posted before every review that requests changes carried the marker: the round is
+		// in its heading.
+		src.Round, _ = strconv.Atoi(m[1])
 	}
 	_, src.Findings = splitBlocking(text)
 	if len(src.Findings) == 0 {
@@ -161,13 +170,17 @@ func fixSourceOf(rv forge.Review, pr forge.PullRequest) fixSource {
 }
 
 // findReview returns the newest review of the pull request that the engine posted for this stay of
-// the ticket in review.
+// the ticket in review. Only the engine's own reviews count: a person's review that carries a copied
+// marker would otherwise become the fix part's criteria (NFR-1).
 func (s *Service) findReview(ctx context.Context, pull, number, entry int64) (forge.Review, error) {
 	reviews, err := s.T.ListReviews(ctx, pull)
 	if err != nil {
 		return forge.Review{}, fmt.Errorf("list reviews of #%d: %w", pull, err)
 	}
 	for i := len(reviews) - 1; i >= 0; i-- {
+		if reviews[i].Author != s.Bot {
+			continue
+		}
 		m := reviewMarker.FindStringSubmatch(reviews[i].Body)
 		if m != nil && m[1] == strconv.FormatInt(number, 10) && m[2] == strconv.FormatInt(entry, 10) {
 			return reviews[i], nil
@@ -369,6 +382,9 @@ func fixPartBody(parent forge.Issue, branch string, entry int64, src fixSource, 
 	if len(conflicts) > 0 {
 		b.WriteString("\n" + mergeTrunkMarker)
 	}
+	if src.Override != "" {
+		b.WriteString("\n" + src.Override)
+	}
 	return b.String()
 }
 
@@ -420,7 +436,8 @@ func (s *Service) recordHumanRestart(ctx context.Context, ticket int64, src fixS
 	if !src.human() {
 		return nil
 	}
-	return s.recordReviewEvent(ctx, ticket, reviewEvent{Kind: reviewEventRestart, Author: src.Author, Source: src.Kind, ID: src.ID})
+	_, err := s.recordReviewEvent(ctx, ticket, reviewEvent{Kind: reviewEventRestart, Author: src.Author, Source: src.Kind, ID: src.ID})
+	return err
 }
 
 // failFixRound tells the ticket that a fix round stopped: a comment, and ai/failed (NFR-4). Comment

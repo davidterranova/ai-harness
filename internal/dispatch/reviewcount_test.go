@@ -11,12 +11,21 @@ import (
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/project"
 )
 
-// countedRounds writes n changes records on the ticket, as n reviews that requested changes leave.
+// countedRounds writes n changes records on the ticket, as n reviews that requested changes leave
+// under the default cap.
 func countedRounds(mem *forge.Memory, ticket int64, n int) {
 	for i := 1; i <= n; i++ {
-		mem.AddComment(ticket, mem.Bot, reviewCountBody(ticket, reviewEvent{Kind: reviewEventChanges, Round: i}))
+		mem.AddComment(ticket, mem.Bot, reviewCountBody(ticket, reviewEvent{Kind: reviewEventChanges, Round: i, Cap: DefaultReviewRounds}))
+	}
+}
+
+// withReviewRounds sets limits.review_rounds of the service's project; 0 leaves it unset.
+func withReviewRounds(svc *Service, n int) {
+	if n > 0 {
+		svc.States.Project.ReviewRounds = &n
 	}
 }
 
@@ -51,7 +60,9 @@ func lastReview(t *testing.T, mem *forge.Memory, pull int64) string {
 func TestReviewRound(t *testing.T) {
 	const bot, ticket = "ai-bot", int64(4)
 	rec := func(e reviewEvent) string { return reviewCountBody(ticket, e) }
-	changes := func(r int) string { return rec(reviewEvent{Kind: reviewEventChanges, Round: r}) }
+	changes := func(r int) string {
+		return rec(reviewEvent{Kind: reviewEventChanges, Round: r, Cap: DefaultReviewRounds})
+	}
 	approve := rec(reviewEvent{Kind: reviewEventApprove})
 	restart := rec(reviewEvent{Kind: reviewEventRestart, Author: "dev", Source: sourceComment, ID: 9})
 	tests := []struct {
@@ -73,7 +84,10 @@ func TestReviewRound(t *testing.T) {
 		{"two changes records", []forge.Comment{{ID: 1, Author: bot, Body: changes(1)}, {ID: 2, Author: bot, Body: changes(2)}}, 3},
 		{"never above the cap", []forge.Comment{
 			{ID: 1, Author: bot, Body: changes(1)}, {ID: 2, Author: bot, Body: changes(2)}, {ID: 3, Author: bot, Body: changes(3)}, {ID: 4, Author: bot, Body: changes(3)},
-		}, MaxReviewRounds},
+		}, DefaultReviewRounds},
+		{"records written under another cap count all the same", []forge.Comment{
+			{ID: 1, Author: bot, Body: rec(reviewEvent{Kind: reviewEventChanges, Round: 1, Cap: 5})},
+		}, 2},
 		{"an approval starts again", []forge.Comment{{ID: 1, Author: bot, Body: changes(1)}, {ID: 2, Author: bot, Body: approve}}, 1},
 		{"changes after an approval count", []forge.Comment{
 			{ID: 1, Author: bot, Body: changes(1)}, {ID: 2, Author: bot, Body: approve}, {ID: 3, Author: bot, Body: changes(1)},
@@ -107,27 +121,211 @@ func TestReviewRound(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := reviewRound(tt.comments, bot, ticket); got != tt.want {
-				t.Errorf("reviewRound = %d, want %d", got, tt.want)
+			svc := &Service{Bot: bot, States: &StateRunner{}}
+			st, err := svc.reviewCount(context.Background(), ticket, tt.comments)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := st.Round(); got != tt.want {
+				t.Errorf("round = %d, want %d", got, tt.want)
 			}
 		})
 	}
 }
 
+// FR-1, FR-4 of #302: the cap in force is limits.review_rounds, else DefaultReviewRounds, and it
+// bounds the round.
+func TestTheCapInForceComesFromTheProject(t *testing.T) {
+	const bot, ticket = "ai-bot", int64(4)
+	counted := func(n int) []forge.Comment {
+		var cs []forge.Comment
+		for i := 1; i <= n; i++ {
+			cs = append(cs, forge.Comment{ID: int64(i), Author: bot, Body: reviewCountBody(ticket, reviewEvent{Kind: reviewEventChanges, Round: i, Cap: 3})})
+		}
+		return cs
+	}
+	tests := []struct {
+		name       string
+		rounds     int // limits.review_rounds; 0 leaves it unset
+		comments   []forge.Comment
+		cap, round int
+	}{
+		{"unset, nothing counted", 0, nil, DefaultReviewRounds, 1},
+		{"unset, at the cap", 0, counted(4), DefaultReviewRounds, DefaultReviewRounds},
+		{"1, nothing counted", 1, nil, 1, 1},
+		{"2, above the cap", 2, counted(4), 2, 2},
+		{"5, after three counted rounds", 5, counted(3), 5, 4},
+		{"5, at the cap", 5, counted(6), 5, 5},
+		{"5, after an approval", 5, append(counted(4), forge.Comment{ID: 9, Author: bot, Body: reviewCountBody(ticket, reviewEvent{Kind: reviewEventApprove})}), 5, 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			svc := &Service{Bot: bot, States: &StateRunner{}}
+			withReviewRounds(svc, tt.rounds)
+			st, err := svc.reviewCount(context.Background(), ticket, tt.comments)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if st.Cap != tt.cap || st.Round() != tt.round {
+				t.Errorf("cap %d, round %d; want %d, %d", st.Cap, st.Round(), tt.cap, tt.round)
+			}
+		})
+	}
+}
+
+// FR-2 of #302: the ceiling of a grant is limits.max_review_rounds, else DefaultMaxGrantedRounds, and
+// it has nothing to do with the cap.
+func TestTheGrantCeilingComesFromTheProject(t *testing.T) {
+	tests := []struct {
+		name            string
+		svc             *Service
+		ceiling, rounds int
+	}{
+		{"no project", &Service{}, DefaultMaxGrantedRounds, DefaultReviewRounds},
+		{"unset", &Service{States: &StateRunner{}}, DefaultMaxGrantedRounds, DefaultReviewRounds},
+		{"set, the cap unset", &Service{States: &StateRunner{Project: project.Config{MaxReviewRounds: ptrInt(2)}}}, 2, DefaultReviewRounds},
+		{"both set, the ceiling below the cap", &Service{States: &StateRunner{Project: project.Config{ReviewRounds: ptrInt(6), MaxReviewRounds: ptrInt(1)}}}, 1, 6},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := tt.svc.grantCeiling(); got != tt.ceiling {
+				t.Errorf("grantCeiling = %d, want %d", got, tt.ceiling)
+			}
+			if got := tt.svc.reviewRounds(); got != tt.rounds {
+				t.Errorf("reviewRounds = %d, want %d", got, tt.rounds)
+			}
+		})
+	}
+}
+
+func ptrInt(n int) *int { return &n }
+
+// nextRound is the round of the ticket's next review.
+func nextRound(t *testing.T, svc *Service, comments []forge.Comment, ticket int64) int {
+	t.Helper()
+	st, err := svc.reviewCount(context.Background(), ticket, comments)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return st.Round()
+}
+
 // Every record the writer makes is read back as its own kind.
 func TestReviewCountBodiesReadBack(t *testing.T) {
 	for _, e := range []reviewEvent{
-		{Kind: reviewEventChanges, Round: 1},
-		{Kind: reviewEventChanges, Round: MaxReviewRounds},
+		{Kind: reviewEventChanges, Round: 1, Cap: DefaultReviewRounds},
+		{Kind: reviewEventChanges, Round: DefaultReviewRounds, Cap: DefaultReviewRounds},
+		{Kind: reviewEventChanges, Round: 12, Cap: 12},
 		{Kind: reviewEventApprove},
 		{Kind: reviewEventRestart, Author: "dev", Source: sourceComment, ID: 12},
 		{Kind: reviewEventRestart, Author: "a.b-c_d", Source: sourceReview, ID: 34},
 		{Kind: reviewEventRestart, Author: "some-app[bot]", Source: sourceComment, ID: 56},
+		{Kind: reviewEventGrant, Author: "dev", Rounds: 2, Cmd: 6900, On: 41},
+		{Kind: reviewEventGrant, Author: "a.b-c_d", Rounds: 1, Cmd: 7, On: 4},
 	} {
 		c := forge.Comment{ID: 1, Author: "ai-bot", Body: reviewCountBody(4, e)}
-		if got := reviewRecord(c, "ai-bot", 4); got != e.Kind {
-			t.Errorf("reviewRecord(%q) = %q, want %q", c.Body, got, e.Kind)
+		got, ok := reviewRecord(c, "ai-bot", 4)
+		if !ok || got.Kind != e.Kind {
+			t.Errorf("reviewRecord(%q) = %+v, %t, want %q", c.Body, got, ok, e.Kind)
 		}
+		if e.Kind == reviewEventGrant && got != e {
+			t.Errorf("grant read back as %+v, want %+v", got, e)
+		}
+	}
+}
+
+// FR-10, TD-2: the grant record names the person, the rounds and the command, says "round" for one.
+func TestTheGrantRecordReads(t *testing.T) {
+	two := reviewCountBody(4, reviewEvent{Kind: reviewEventGrant, Author: "alice", Rounds: 2, Cmd: 6900, On: 41})
+	want := "**ai-harness**: @alice granted 2 more review rounds by a command on #41; the review count starts again.\n\n<!-- ai-harness:review-count #4 event=grant rounds=2 cmd=6900 on=41 -->"
+	if two != want {
+		t.Errorf("record:\n%s\nwant:\n%s", two, want)
+	}
+	if one := reviewCountBody(4, reviewEvent{Kind: reviewEventGrant, Author: "alice", Rounds: 1, Cmd: 1, On: 4}); !strings.Contains(one, "1 more review round by") {
+		t.Errorf("record of one round: %s", one)
+	}
+	for name, c := range map[string]forge.Comment{
+		"quoted":           {ID: 1, Author: "ai-bot", Body: "> " + two},
+		"inside a report":  {ID: 1, Author: "ai-bot", Body: "report\n\n" + two},
+		"neutralised":      {ID: 1, Author: "ai-bot", Body: neutralise(two)},
+		"by a person":      {ID: 1, Author: "dev", Body: two},
+		"of another issue": {ID: 1, Author: "ai-bot", Body: reviewCountBody(7, reviewEvent{Kind: reviewEventGrant, Author: "alice", Rounds: 2, Cmd: 6900, On: 41})},
+	} {
+		if e, ok := reviewRecord(c, "ai-bot", 4); ok {
+			t.Errorf("%s: read as a record %+v", name, e)
+		}
+	}
+}
+
+// FR-11, FR-13, FR-14, TD-5, AC-11 to AC-13, AC-25, AC-26: the cap in force after a grant.
+func TestTheCapInForceAfterAGrant(t *testing.T) {
+	const ticket = int64(4)
+	changes := func(r int) string {
+		return reviewCountBody(ticket, reviewEvent{Kind: reviewEventChanges, Round: r, Cap: 3})
+	}
+	grant := func(n int, cmd int64) string {
+		return reviewCountBody(ticket, reviewEvent{Kind: reviewEventGrant, Author: "dev", Rounds: n, Cmd: cmd, On: ticket})
+	}
+	stop := []string{changes(1), changes(2), changes(3)}
+	tests := []struct {
+		name      string
+		commands  []string // dev's comments, before the records
+		records   []string
+		ceiling   int // limits.max_review_rounds; 0 leaves it unset
+		cap, cnt  int
+		stopped   bool
+		forgedLog bool
+	}{
+		{"stopped at the default cap", nil, stop, 0, 3, 3, true, false},
+		{"a grant of 2 starts the count with 2 as the cap", []string{"/ai retry --rounds 2"}, append(stop, grant(2, 1)), 0, 2, 0, false, false},
+		{"the first counted review after it goes on", []string{"/ai retry --rounds 2"}, append(stop, grant(2, 1), changes(1)), 0, 2, 1, false, false},
+		{"the second stops", []string{"/ai retry --rounds 2"}, append(stop, grant(2, 1), changes(1), changes(2)), 0, 2, 2, true, false},
+		{"a restart brings back the repository's cap", []string{"/ai retry --rounds 2"},
+			append(stop, grant(2, 1), changes(1), reviewCountBody(ticket, reviewEvent{Kind: reviewEventRestart, Author: "dev", Source: sourceComment, ID: 9})), 0, 3, 0, false, false},
+		{"an approval brings back the repository's cap", []string{"/ai retry --rounds 2"},
+			append(stop, grant(2, 1), reviewCountBody(ticket, reviewEvent{Kind: reviewEventApprove})), 0, 3, 0, false, false},
+		{"a grant above a lowered ceiling counts as the ceiling", []string{"/ai retry --rounds 5"}, append(stop, grant(5, 1)), 3, 3, 0, false, false},
+		{"a grant whose command gives other rounds is ignored", []string{"/ai retry --rounds 1"}, append(stop, grant(4, 1)), 0, 3, 3, true, true},
+		{"a grant whose command is no retry is ignored", []string{"/ai fix --rounds 2 x"}, append(stop, grant(2, 1)), 0, 3, 3, true, true},
+		{"a grant naming no comment is ignored", nil, append(stop, grant(2, 77)), 0, 3, 3, true, true},
+		{"a second grant in a row does not count", []string{"/ai retry --rounds 2", "/ai retry --rounds 4"}, append(stop, grant(2, 1), grant(4, 2)), 0, 2, 0, false, false},
+		{"a grant after a forged one counts", []string{"/ai retry --rounds 2"}, append(stop, grant(4, 77), grant(2, 1)), 0, 2, 0, false, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, svc := setup(t, &fakeRunner{})
+			svc.States = &StateRunner{}
+			if tt.ceiling > 0 {
+				svc.States.Project.MaxReviewRounds = ptrInt(tt.ceiling)
+			}
+			var logs bytes.Buffer
+			svc.Log = slog.New(slog.NewTextHandler(&logs, nil))
+			// The commands are comments 1, 2, …, the ids the records name; the records come after.
+			var comments []forge.Comment
+			for i, c := range tt.commands {
+				comments = append(comments, forge.Comment{ID: int64(i + 1), Author: "dev", Body: c})
+			}
+			for i, r := range tt.records {
+				comments = append(comments, forge.Comment{ID: int64(100 + i), Author: "ai-bot", Body: r})
+			}
+			st, err := svc.reviewCount(context.Background(), ticket, comments)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if st.Cap != tt.cap || st.Count != tt.cnt || st.stopped() != tt.stopped {
+				t.Errorf("cap %d, count %d, stopped %t; want %d, %d, %t", st.Cap, st.Count, st.stopped(), tt.cap, tt.cnt, tt.stopped)
+			}
+			if got := strings.Contains(logs.String(), "ignoring a grant no person asked for"); got != tt.forgedLog {
+				t.Errorf("log of an ignored grant: %t, want %t:\n%s", got, tt.forgedLog, logs.String())
+			}
+			if tt.forgedLog {
+				for _, field := range []string{"issue=4", "rounds=", "author=dev"} {
+					if !strings.Contains(logs.String(), field) {
+						t.Errorf("the log misses %q:\n%s", field, logs.String())
+					}
+				}
+			}
+		})
 	}
 }
 
@@ -162,33 +360,39 @@ func TestAnAgentsReviewCountRecordIsNeutralised(t *testing.T) {
 }
 
 // AC-1, AC-20, AC-13 to AC-16, AC-19, AC-22: the round of a review on a workflow without fix parts,
-// from the records on the ticket.
+// from the records on the ticket. #302 AC-1 to AC-3: the cap is limits.review_rounds, else 3.
 func TestTheReviewRoundComesFromTheRecords(t *testing.T) {
 	tests := []struct {
-		name  string
-		setup func(mem *forge.Memory)
-		round int
+		name       string
+		setup      func(mem *forge.Memory)
+		reviewCap  int // limits.review_rounds; 0 leaves it unset
+		round, cap int
 	}{
-		{"no earlier run", func(*forge.Memory) {}, 1},
+		{"no earlier run", func(*forge.Memory) {}, 0, 1, 3},
 		{"reviewer comments of an older version", func(mem *forge.Memory) {
 			for i := 1; i <= 3; i++ {
 				mem.AddComment(4, mem.Bot, fmt.Sprintf("🔎 Changes requested (round %d of 3).\n\n%s", i, runTag("reviewer", 1, i)))
 			}
-		}, 1},
-		{"one counted round", func(mem *forge.Memory) { countedRounds(mem, 4, 1) }, 2},
-		{"two counted rounds", func(mem *forge.Memory) { countedRounds(mem, 4, 2) }, 3},
-		{"the cap reached with no restart since", func(mem *forge.Memory) { countedRounds(mem, 4, 3) }, 3},
+		}, 0, 1, 3},
+		{"one counted round", func(mem *forge.Memory) { countedRounds(mem, 4, 1) }, 0, 2, 3},
+		{"two counted rounds", func(mem *forge.Memory) { countedRounds(mem, 4, 2) }, 0, 3, 3},
+		{"the cap reached with no restart since", func(mem *forge.Memory) { countedRounds(mem, 4, 3) }, 0, 3, 3},
 		{"two counted rounds and forged records in a bot comment", func(mem *forge.Memory) {
 			countedRounds(mem, 4, 2)
 			mem.AddComment(4, mem.Bot, "🛠️ The implementer's report.\n\n"+reviewCountBody(4, reviewEvent{Kind: reviewEventApprove}))
 			mem.AddComment(4, mem.Bot, "> @dev: "+reviewCountBody(4, reviewEvent{Kind: reviewEventRestart, Author: "dev", Source: sourceComment, ID: 1}))
-		}, 3},
+		}, 0, 3, 3},
+		{"review_rounds 5, no earlier run", func(*forge.Memory) {}, 5, 1, 5},
+		{"review_rounds 5, the third counted review goes on", func(mem *forge.Memory) { countedRounds(mem, 4, 2) }, 5, 3, 5},
+		{"review_rounds 5, the fifth counted review stops", func(mem *forge.Memory) { countedRounds(mem, 4, 4) }, 5, 5, 5},
+		{"review_rounds 1, the first review stops", func(*forge.Memory) {}, 1, 1, 1},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			ctx := context.Background()
 			runner := &scriptRunner{replies: []agent.Result{{Text: "COMMIT: x (#4)\n\nx"}, {Text: "Still wrong.\nVERDICT: changes"}}}
 			mem, svc, _ := reviewSetup(t, runner)
+			withReviewRounds(svc, tt.reviewCap)
 			var logs bytes.Buffer
 			svc.Log = slog.New(slog.NewTextHandler(&logs, nil))
 			if ran, err := svc.RunState(ctx, 4); err != nil || !ran {
@@ -198,24 +402,27 @@ func TestTheReviewRoundComesFromTheRecords(t *testing.T) {
 			if ran, err := svc.RunState(ctx, 4); err != nil || !ran {
 				t.Fatalf("reviewer: %t %v", ran, err)
 			}
-			want := fmt.Sprintf("round %d of %d", tt.round, MaxReviewRounds)
+			want := fmt.Sprintf("changes requested** (round %d of %d)", tt.round, tt.cap)
 			if body := lastReview(t, mem, mem.Pulls[0].Number); !strings.Contains(body, want) {
 				t.Errorf("review heading misses %q:\n%s", want, body)
 			}
 			if !strings.Contains(logs.String(), fmt.Sprintf(`msg="review round" issue=4 agent=reviewer round=%d`, tt.round)) {
 				t.Errorf("no round in the log:\n%s", logs.String())
 			}
-			if !strings.Contains(lastComment(mem, 4), fmt.Sprintf("review round %d of %d counted.", tt.round, MaxReviewRounds)) {
+			if !strings.Contains(lastComment(mem, 4), fmt.Sprintf("review round %d of %d counted.", tt.round, tt.cap)) {
 				t.Errorf("the review is not recorded: %q", lastComment(mem, 4))
 			}
 			is, _ := mem.GetIssue(ctx, 4)
-			atCap := tt.round == MaxReviewRounds
+			atCap := tt.round == tt.cap
 			if atCap != (status(mem, 4) == "status/in-review" && is.HasLabel("ai/needs-input")) {
 				t.Errorf("round %d: status %s, labels %v", tt.round, status(mem, 4), is.Labels)
 			}
+			if !atCap && status(mem, 4) != "status/in-progress" {
+				t.Errorf("round %d of %d: the loop did not go on, status %s", tt.round, tt.cap, status(mem, 4))
+			}
 			if atCap {
 				report := lastReport(mem, 4)
-				for _, w := range []string{"review round 3 of 3", "`/ai fix <what to do>`", "starts the review count again"} {
+				for _, w := range []string{fmt.Sprintf("review round %d of %d", tt.round, tt.cap), "`/ai fix <what to do>`", "starts the review count again"} {
 					if !strings.Contains(report, w) {
 						t.Errorf("the stop message misses %q:\n%s", w, report)
 					}
@@ -453,6 +660,47 @@ func TestTheFixPartTitleCarriesTheRound(t *testing.T) {
 	}
 }
 
+// #302 AC-1 to AC-3 on a workflow with fix parts: the third counted review stops at the default cap,
+// and opens a fix part titled with its round under limits.review_rounds: 5.
+func TestTheCapFromTheProjectOnAWorkflowWithFixParts(t *testing.T) {
+	tests := []struct {
+		name      string
+		reviewCap int // limits.review_rounds; 0 leaves it unset
+		counted   int
+		heading   string
+		part      string // the fix part's title; "" when the ticket stops
+	}{
+		{"unset: the third review stops", 0, 2, "(round 3 of 3)", ""},
+		{"5: the third review goes on", 5, 2, "(round 3 of 5)", "Review round 3 of #5: changes requested"},
+		{"5: the fifth review stops", 5, 4, "(round 5 of 5)", ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := context.Background()
+			mem, svc := v8Setup(t, &scriptRunner{replies: []agent.Result{{Text: fixReview}}}, &fakeWork{})
+			withReviewRounds(svc, tt.reviewCap)
+			pr := splitParent(t, mem, parentBranchOf5)
+			countedRounds(mem, 5, tt.counted)
+			if ran, err := svc.RunState(ctx, 5); err != nil || !ran {
+				t.Fatalf("reviewer: %t %v", ran, err)
+			}
+			if body := lastReview(t, mem, pr.Number); !strings.Contains(body, tt.heading) {
+				t.Errorf("review heading misses %q:\n%s", tt.heading, body)
+			}
+			is, _ := mem.GetIssue(ctx, 5)
+			if tt.part == "" {
+				if !is.HasLabel("ai/needs-input") || partTitles(t, mem) != "" {
+					t.Errorf("did not stop: labels %v, parts %q", is.Labels, partTitles(t, mem))
+				}
+				return
+			}
+			if is.HasLabel("ai/needs-input") || !partTitled(mem, tt.part) {
+				t.Errorf("did not go on: labels %v, parts %q", is.Labels, partTitles(t, mem))
+			}
+		})
+	}
+}
+
 // AC-5, EC-4: a review that requested changes counts once even when the run fails after it, and
 // `/ai retry` finishes the fix round without spending a round.
 func TestAChangesReviewCountsWhenTheRunFailsAfterIt(t *testing.T) {
@@ -470,7 +718,7 @@ func TestAChangesReviewCountsWhenTheRunFailsAfterIt(t *testing.T) {
 		t.Fatalf("labels %v", is.Labels)
 	}
 	comments, _ := mem.ListComments(ctx, 5)
-	if got := reviewRound(comments, mem.Bot, 5); got != 2 {
+	if got := nextRound(t, svc, comments, 5); got != 2 {
 		t.Errorf("after the failed run, the next round is %d, want 2", got)
 	}
 
@@ -480,7 +728,7 @@ func TestAChangesReviewCountsWhenTheRunFailsAfterIt(t *testing.T) {
 		t.Fatalf("RunState after the retry = %t, %v", ran, err)
 	}
 	comments, _ = mem.ListComments(ctx, 5)
-	if got := reviewRound(comments, mem.Bot, 5); got != 2 || len(runner.tasks) != 1 {
+	if got := nextRound(t, svc, comments, 5); got != 2 || len(runner.tasks) != 1 {
 		t.Errorf("after the retry: next round %d, reviewer runs %d; want 2 and 1", got, len(runner.tasks))
 	}
 }
@@ -503,7 +751,7 @@ func TestAPersonsFixRoundFinishedByRetryStartsTheCountAgain(t *testing.T) {
 		comments, _ := mem.ListComments(ctx, 5)
 		n := 0
 		for _, c := range comments {
-			if reviewRecord(c, mem.Bot, 5) == reviewEventRestart {
+			if e, ok := reviewRecord(c, mem.Bot, 5); ok && e.Kind == reviewEventRestart {
 				n++
 			}
 		}

@@ -439,3 +439,68 @@ type noPulls struct{ *forge.Memory }
 func (noPulls) ListPullRequests(context.Context) ([]forge.PullRequest, error) {
 	return nil, errors.New("boom")
 }
+
+// noComments is a forge whose comments cannot be listed.
+type noComments struct{ *forge.Memory }
+
+func (noComments) ListComments(context.Context, int64) ([]forge.Comment, error) {
+	return nil, errors.New("boom")
+}
+
+// FR-25, FR-26, NFR-4: a label sync of a ticket stopped at the review round cap keeps the command the
+// reviewer's run comment records in the blocks of the ticket and of its pull request.
+func TestSyncListsTheCommandOfAStopAtTheCap(t *testing.T) {
+	const command = "`/ai retry --rounds 2 --budget 13`"
+	tests := []struct {
+		name     string
+		labels   []string
+		failRead bool
+		want     bool
+		log      string
+	}{
+		{"stopped at the cap", []string{"ai/needs-input"}, false, true, ""},
+		{"no longer waiting for a person", nil, false, false, ""},
+		{"the comments cannot be read", []string{"ai/needs-input"}, true, false, "cannot read the review stop"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := context.Background()
+			cat, err := workflow.NewCatalog(workflow.Workflow{Name: "feature", Version: 2, Board: "Feature", ClosedState: "done", States: []workflow.State{
+				{ID: "todo", Label: "status/todo", Column: "Todo"},
+				{ID: "in-review", Label: "status/in-review", Column: "In Review", OnEnter: &workflow.Hook{Agent: "reviewer"}},
+				{ID: "done", Label: "status/done", Column: "Done"},
+			}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			mem := forge.NewMemory(workflow.ExclusiveScopes)
+			mem.AddIssue(1, true, append([]string{"workflow/feature@2", "status/in-review"}, tt.labels...)...)
+			var f Forge = mem
+			if tt.failRead {
+				f = noComments{mem}
+			}
+			var logs bytes.Buffer
+			svc := New(f, cat, project.Config{DefaultWorkflow: "feature", Enabled: map[string]int{"feature": 2}}, slog.New(slog.NewTextHandler(&logs, nil)))
+			svc.Bot = mem.Bot
+			if err := svc.SyncLabels(ctx); err != nil {
+				t.Fatal(err)
+			}
+			pr, err := mem.CreatePullRequest(ctx, forge.PullRequest{Head: "ai/1-x", Base: "main", Body: "Closes #1"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			mem.AddComment(1, mem.Bot, "🔎 Changes requested, but this was review round 3 of 3.\n\n<!-- ai-harness:run agent=reviewer entry=3 round=3 -->\n"+
+				nextactions.ReviewStop{Rounds: 2, BudgetUSD: 13}.Marker(1, 3))
+			syncOnce(t, svc, 1)
+
+			for where, body := range map[string]string{"ticket": bodyOf(t, mem, 1), "pull request": pullBody(t, mem, pr)} {
+				if got := strings.Contains(body, command) && strings.Contains(body, "the review round cap was reached"); got != tt.want {
+					t.Errorf("the block of the %s lists the command: %t, want %t:\n%s", where, got, tt.want, body)
+				}
+			}
+			if tt.log != "" && (!strings.Contains(logs.String(), tt.log) || !strings.Contains(logs.String(), "issue=1")) {
+				t.Errorf("log lacks %q:\n%s", tt.log, logs.String())
+			}
+		})
+	}
+}
