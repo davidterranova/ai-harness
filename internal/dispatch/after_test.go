@@ -457,7 +457,7 @@ func TestRefinerAfterLinesIntegration(t *testing.T) {
 		t.Skip("set HARNESS_CLAUDE_IT=1 to run against the real claude CLI")
 	}
 	is := forge.Issue{Number: 1, Title: "JSON output for `harness version` and `harness workflows`"}
-	res := runRealAgent(t, "refiner", RefineTask("homelab/ai-harness", is, nil, "main", "", jsonFlagsRequest, nil, verdictTask{}))
+	res := runRealAgent(t, "refiner", RefineTask("homelab/ai-harness", is, nil, "main", "", jsonFlagsRequest, nil, verdictTask{}).String())
 	rf, ok := parseRefinement(res.Text)
 	if !ok {
 		t.Fatalf("no TICKET section in the report:\n%s", res.Text)
@@ -484,7 +484,7 @@ func TestArchitectAfterLinesIntegration(t *testing.T) {
 	}
 	is := forge.Issue{Number: 1, Title: "JSON output for `harness version` and `harness workflows`"}
 	fix := forge.Comment{ID: 2, Author: "dev", Body: "/ai fix Split this into two parts: first `harness version --json`, which adds the `writeJSON` helper of TD-1, then `harness workflows --json`, which uses it."}
-	res := runRealAgent(t, "architect", DesignTask("homelab/ai-harness", is, []forge.Comment{fix}, "main", jsonFlagsRefined, jsonFlagsDesign, jsonFlagsRequest, nil, nil))
+	res := runRealAgent(t, "architect", DesignTask("homelab/ai-harness", is, []forge.Comment{fix}, "main", jsonFlagsRefined, jsonFlagsDesign, jsonFlagsRequest, nil, nil).String())
 	rep, ok := parseDesign(res.Text)
 	if !ok {
 		t.Fatalf("no DESIGN section in the report:\n%s", res.Text)

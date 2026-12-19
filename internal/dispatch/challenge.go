@@ -426,10 +426,10 @@ func (r *stateRun) challenge(ctx context.Context, first writtenRefinement, in re
 	refined, _ := splitBody(first.Body)
 	view := withoutVerdict(withoutDesign(refined))
 	ids := readIDs(view)
-	task := ChallengeTask(s.Repo, r.is, r.comments, in.base, view, in.original, hasPrinciples(s.Dir))
+	t := ChallengeTask(s.Repo, r.is, r.comments, in.base, view, in.original, hasPrinciples(s.Dir))
 	s.Log.Info("challenge started", "issue", n, "agent", ch.Name)
 	var found []*challengeFinding
-	_, err = r.attempts(ctx, ch, ticketTaskOf(task), challengeRetry, cr.add, true, func(text string, _ bool) ([]string, error) {
+	_, err = r.attempts(ctx, ch, t, challengeRetry, cr.add, true, func(text string, _ bool) ([]string, error) {
 		var problems []string
 		found, problems = parseChallenge(text, ids)
 		return problems, nil
@@ -492,12 +492,12 @@ func (r *stateRun) amend(ctx context.Context, cr *challengeRound, first writtenR
 	}
 	is := r.is
 	is.Body = first.Body
-	task := RefineTask(s.Repo, is, r.comments, in.base, view, in.original, nil, verdict) + amendTask(amends)
+	t := RefineTask(s.Repo, is, r.comments, in.base, view, in.original, nil, verdict).and(fixed(findingsPart, "", amendTask(amends)))
 	retry := amendRetry(verdict.Ask)
 	s.Log.Info("amend run started", "issue", n, "agent", r.agent.Name, "amend", len(amends))
 	var amended refinement
 	var mentions map[int]amendMention
-	_, err := r.attempts(ctx, r.agent, ticketTaskOf(task), retry, r.add, false, func(text string, last bool) ([]string, error) {
+	_, err := r.attempts(ctx, r.agent, t, retry, r.add, false, func(text string, last bool) ([]string, error) {
 		rf, ok := parseRefinement(text)
 		if !ok {
 			return []string{"Your last message has no `TICKET:` section, so it is not a report."}, nil
@@ -680,18 +680,22 @@ func hasPrinciples(dir string) bool {
 
 // ChallengeTask is the challenger's prompt: the original request, the refined ticket with its split
 // (without the design block), the discussion without the refiner's own notes, and the principles file
-// when the repository has one (FR-11, FR-12). It never holds the refiner's session.
-func ChallengeTask(repo string, is forge.Issue, comments []forge.Comment, base, refined, original string, principles bool) string {
-	var b strings.Builder
-	fmt.Fprintf(&b, "Challenge the refined ticket of issue #%d of the repository %s before a person reads it. The repository is checked out in the current directory, on its default branch `%s`, for reading only.\n\n", is.Number, repo, base)
-	fmt.Fprintf(&b, "## Issue #%d: %s\n\n### Original request\n\n%s\n", is.Number, is.Title, orNone(clip(original, originalLimit)))
-	fmt.Fprintf(&b, "\n### Refined ticket\n\n%s\n", clip(refined, refinedLimit))
-	if principles {
-		fmt.Fprintf(&b, "\n### Principles\n\nThe repository states its standing preferences in `%s`. Read it, and cite it in each finding that rests on it.\n", principlesFile)
+// when the repository has one (FR-11, FR-12). It never holds the refiner's session. The discussion,
+// the refined ticket and the original request are cut in the order of A-1; the instructions and the
+// report format never are.
+func ChallengeTask(repo string, is forge.Issue, comments []forge.Comment, base, refined, original string, principles bool) task {
+	t := task{
+		fixed(instructionsPart, "", fmt.Sprintf("Challenge the refined ticket of issue #%d of the repository %s before a person reads it. The repository is checked out in the current directory, on its default branch `%s`, for reading only.\n\n", is.Number, repo, base)),
+		originalSection(fmt.Sprintf("## Issue #%d: %s\n\n### Original request\n\n", is.Number, is.Title), original),
+		clipped(refinedPart, rankRefined, "\n### Refined ticket\n\n", refined, refinedLimit, "\n"),
 	}
-	b.WriteString(discussion(challengeDiscussion(comments)))
-	b.WriteString("\n## Your report\n\nEnd with the line `FINDINGS: none`, or with 1 to 6 findings, each in this form:\n\n```\nF-<n> <amend|cut|escalate>\nPart: <title of the part>   (only for a finding on a part of the proposed split; `Part: ticket` for the ticket itself when it has a split)\nIDs: <ID, …>   (or Summary, Context, Out of scope)\nFailure: <the failure it prevents, with the code path or the sentence of the ticket that shows it>\nProposed: <the text to put in the ticket>\n```\n")
-	return b.String()
+	if principles {
+		t = append(t, fixed(instructionsPart, "", fmt.Sprintf("\n### Principles\n\nThe repository states its standing preferences in `%s`. Read it, and cite it in each finding that rests on it.\n", principlesFile)))
+	}
+	return append(t,
+		discussionSection(challengeDiscussion(comments)),
+		fixed(reportPart, "", "\n## Your report\n\nEnd with the line `FINDINGS: none`, or with 1 to 6 findings, each in this form:\n\n```\nF-<n> <amend|cut|escalate>\nPart: <title of the part>   (only for a finding on a part of the proposed split; `Part: ticket` for the ticket itself when it has a split)\nIDs: <ID, …>   (or Summary, Context, Out of scope)\nFailure: <the failure it prevents, with the code path or the sentence of the ticket that shows it>\nProposed: <the text to put in the ticket>\n```\n"),
+	)
 }
 
 // challengeDiscussion is the comments of the ticket without what the refiner wrote before its

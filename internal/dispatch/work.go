@@ -929,10 +929,7 @@ func ticketTask(verb, repo string, is forge.Issue, comments []forge.Comment, bra
 		clipped(ticketBodyPart, rankTicketBody, fmt.Sprintf("## Issue #%d: %s\n\n", is.Number, is.Title), nextactions.Strip(is.Body), ticketBodyLimit, "\n"),
 		discussionSection(comments),
 	}
-	if answer != nil {
-		t = append(t, fixed(answerPart, answerShorten, fmt.Sprintf("\n## Answer to your question, from @%s\n\n%s\n", answer.Author, answer.Body)))
-	}
-	return t
+	return t.and(answerSection(answer)...)
 }
 
 // unwrapFence removes a code fence that wraps the whole of s: agents copy the fences that frame the

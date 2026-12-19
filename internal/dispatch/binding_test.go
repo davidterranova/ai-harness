@@ -140,7 +140,7 @@ func TestTasksHoldTheTechnicalDesign(t *testing.T) {
 			}
 			base := []string{
 				WorkTask(svc.Repo, is, nil, "ai/4-issue-4", false, nil).String(),
-				ReviewTask(svc.Repo, is, pr, checks),
+				ReviewTask(svc.Repo, is, pr, checks).String(),
 			}
 			for i, task := range runner.tasks {
 				if len(tt.want) == 0 {
@@ -173,7 +173,7 @@ func reviewVerdictWith(t *testing.T, design, change, extra string) agent.Result 
 	_, svc := setup(t, &fakeRunner{})
 	is := forge.Issue{Number: 1, Title: "Render the report", Body: "Render the report as a table.\n\n" + renderDesign(design)}
 	pr := forge.PullRequest{Number: 2, Head: "ai/1-render-the-report", Base: "main"}
-	task := ReviewTask("homelab/ai-harness", is, pr, "") + extra + svc.technicalDesign(context.Background(), is.Body).String() +
+	task := ReviewTask("homelab/ai-harness", is, pr, "").String() + extra + svc.technicalDesign(context.Background(), is.Body).String() +
 		"\n## Change under review\n\nThe pull request holds exactly this diff (review it as given; do not look for another):\n\n```diff\n" + change + "\n```\n"
 	cfg, err := agent.Load(os.DirFS("../../harness"))
 	if err != nil {
