@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -99,36 +100,46 @@ func (s *Service) nothingToReview(ctx context.Context, number, entry int64, comm
 const reviewBodyLimit = 12000
 
 // reviewFeedback is the conversation of the ticket's pull request, for an implementer round that
-// follows a review.
-func (s *Service) reviewFeedback(ctx context.Context, pr forge.PullRequest) (string, error) {
+// follows a review: its latest 12 entries, each cut, as a thread section that fit shortens second
+// (A-1), oldest entries first. It renders as nothing when there is no entry.
+func (s *Service) reviewFeedback(ctx context.Context, pr forge.PullRequest) (section, error) {
 	reviews, err := s.T.ListReviews(ctx, pr.Number)
 	if err != nil {
-		return "", err
+		return section{}, err
 	}
 	comments, err := s.T.ListComments(ctx, pr.Number)
 	if err != nil {
-		return "", err
+		return section{}, err
 	}
-	var parts []string
+	type entry struct {
+		at   time.Time
+		text string
+	}
+	var entries []entry
 	for _, r := range reviews {
 		if strings.TrimSpace(r.Body) == "" {
 			continue
 		}
-		parts = append(parts, fmt.Sprintf("**Review by %s (%s)**:\n%s", r.Author, r.State, truncate(r.Body, reviewBodyLimit)))
+		entries = append(entries, entry{r.SubmittedAt, fmt.Sprintf("**Review by %s (%s)**:\n%s", r.Author, r.State, truncate(r.Body, reviewBodyLimit))})
 	}
 	for _, c := range comments {
 		body := strings.TrimSpace(replyMarker.ReplaceAllString(nextactions.Strip(c.Body), ""))
 		if body != "" {
-			parts = append(parts, fmt.Sprintf("**%s** on the pull request: %s", c.Author, truncate(body, commentLimit)))
+			entries = append(entries, entry{c.CreatedAt, fmt.Sprintf("**%s** on the pull request: %s", c.Author, truncate(body, commentLimit))})
 		}
 	}
-	if n := len(parts); n > 12 {
-		parts = parts[n-12:]
+	// Oldest first, so the 12-entry cap and a cut of the thread both drop the oldest entries, and
+	// the latest review comes last. Stable, so entries at the same time keep reviews before comments.
+	slices.SortStableFunc(entries, func(a, b entry) int { return a.at.Compare(b.at) })
+	if n := len(entries); n > 12 {
+		entries = entries[n-12:]
 	}
-	if len(parts) == 0 {
-		return "", nil
+	parts := make([]string, len(entries))
+	for i, e := range entries {
+		parts[i] = e.text
 	}
-	return fmt.Sprintf("## Feedback on pull request #%d (`%s`)\n\nAddress it on the same branch; the latest review comes last.\n\n%s\n", pr.Number, pr.Head, strings.Join(parts, "\n\n")), nil
+	head := fmt.Sprintf("\n## Feedback on pull request #%d (`%s`)\n\nAddress it on the same branch; the latest review comes last.\n\n", pr.Number, pr.Head)
+	return threadOf(reviewFeedbackPart, rankReviewFeedback, head, parts, noLimit, noLimit, "\n"), nil
 }
 
 // review runs a reviewing agent on the ticket's pull request and posts its verdict.
@@ -145,12 +156,12 @@ func (r *stateRun) review(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	task := ReviewTask(s.Repo, r.is, pr, checks) + s.technicalDesign(ctx, r.is.Body)
+	t := ReviewTask(s.Repo, r.is, pr, checks).and(s.technicalDesign(ctx, r.is.Body)...)
 	parent, fixable := false, false
 	if own, ok, err := s.ownParentBranch(ctx, number, r.w); err != nil {
 		return err
 	} else if ok && own == pr.Head {
-		task += wholeFeatureTask
+		t = t.and(fixed(wholeFeaturePart, "", wholeFeatureTask))
 		parent = true
 		_, fixable = r.w.FixPartTarget(r.state)
 		if fixable {
@@ -159,7 +170,7 @@ func (r *stateRun) review(ctx context.Context) error {
 			}
 		}
 	}
-	res, err := s.runAgent(ctx, agentRequest(r, task))
+	res, err := s.runAgent(ctx, number, r.agent, t)
 	r.add(res)
 	if err != nil {
 		return err
@@ -348,10 +359,15 @@ func (r *stateRun) checkReport(ctx context.Context) (string, error) {
 // prBodyLimit is how much of the pull request description a review task holds.
 const prBodyLimit = 6000
 
-// ReviewTask is the prompt of a review round.
-func ReviewTask(repo string, is forge.Issue, pr forge.PullRequest, checks string) string {
-	return fmt.Sprintf("Review pull request #%d of the repository %s: branch `%s` into `%s`. The branch is checked out in the current directory; see the change with `git diff origin/%s...HEAD` and `git log origin/%s..HEAD`.\n\n## Ticket #%d: %s\n\n%s\n\n## Pull request description\n\n%s\n\n## Checks\n\n%s\n",
-		pr.Number, repo, pr.Head, pr.Base, pr.Base, pr.Base, is.Number, is.Title, clip(nextactions.Strip(is.Body), ticketBodyLimit), clip(nextactions.Strip(pr.Body), prBodyLimit), checks)
+// ReviewTask is the prompt of a review round. The pull request description and the ticket body are
+// cut in the order of A-1; the instructions and the checks report never are.
+func ReviewTask(repo string, is forge.Issue, pr forge.PullRequest, checks string) task {
+	return task{
+		fixed(instructionsPart, "", fmt.Sprintf("Review pull request #%d of the repository %s: branch `%s` into `%s`. The branch is checked out in the current directory; see the change with `git diff origin/%s...HEAD` and `git log origin/%s..HEAD`.\n\n", pr.Number, repo, pr.Head, pr.Base, pr.Base, pr.Base)),
+		clipped(ticketBodyPart, rankTicketBody, fmt.Sprintf("## Ticket #%d: %s\n\n", is.Number, is.Title), nextactions.Strip(is.Body), ticketBodyLimit, "\n\n"),
+		clipped(descriptionPart, rankDescription, "## Pull request description\n\n", nextactions.Strip(pr.Body), prBodyLimit, "\n\n"),
+		fixed(checksPart, "", "## Checks\n\n"+checks+"\n"),
+	}
 }
 
 // Rework sends a ticket in review back to the implementer when a human asked for changes, by an

@@ -55,15 +55,24 @@ func (s *Service) logJobStop(msg string, number int64, agentName string) {
 	s.Log.Warn(msg, "issue", number, "agent", agentName, "deadline", s.Deadline.Format(time.RFC3339), "job_timeout", s.JobTimeout.String())
 }
 
-// runAgent runs one agent call, no longer than the job deadline; an agent's own timeout that ends
-// earlier still applies. It does not start the call once the deadline has passed. The usage and review
-// count markers in what the agent wrote, its text and the error that may quote it, are neutralised
-// here, before the engine posts any of it: only the engine's own records count (FR-7).
-func (s *Service) runAgent(ctx context.Context, req agent.Request) (agent.Result, error) {
-	req.Delegation = s.delegationFor(req.Agent)
+// runAgent runs agent a on task t for the ticket issue, no longer than the job deadline; an agent's
+// own timeout that ends earlier still applies. It does not start the call once the deadline has
+// passed, nor when t does not fit in taskLimit (a *taskTooLargeError, so no agent cost is spent). The
+// usage and review count markers in what the agent wrote, its text and the error that may quote it,
+// are neutralised here, before the engine posts any of it: only the engine's own records count (FR-7).
+func (s *Service) runAgent(ctx context.Context, issue int64, a agent.Agent, t task) (agent.Result, error) {
+	req := agent.Request{Agent: a, Dir: s.Dir, Delegation: s.delegationFor(a)}
 	if s.jobOver() {
 		return agent.Result{Delegation: req.Delegation}, &jobDeadlineError{timeout: s.JobTimeout}
 	}
+	text, cut, err := t.fit(taskLimit)
+	if err != nil {
+		return agent.Result{Delegation: req.Delegation}, err
+	}
+	if cut {
+		s.Log.Warn("task cut to fit", "issue", issue, "agent", a.Name, "size", len(t.String()), "limit", taskLimit)
+	}
+	req.Task = text
 	s.logDelegation(req.Agent, req.Delegation)
 	ctx, cancel := s.withDeadline(ctx)
 	defer cancel()

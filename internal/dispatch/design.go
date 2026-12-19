@@ -479,25 +479,25 @@ func writeList(b *strings.Builder, title, none string, items []string) {
 // DesignTask is the prompt of a design round: the refined ticket, the current design if there is
 // one, the original request, the discussion (feedback such as `/ai fix` comes through it) and the
 // answer to the agent's last question. split is the split the ticket holds, with the author of each
-// part (FR-25).
-func DesignTask(repo string, is forge.Issue, comments []forge.Comment, base, refined, design, original string, split []subticket, answer *forge.Comment) string {
-	var b strings.Builder
-	fmt.Fprintf(&b, "Design issue #%d of the repository %s. The repository is checked out in the current directory, on its default branch `%s`, for reading only.\n\n", is.Number, repo, base)
-	fmt.Fprintf(&b, "## Issue #%d: %s\n\n### Refined ticket\n\n%s\n", is.Number, is.Title, orNone(clip(refined, refinedLimit)))
+// part (FR-25). The discussion, the design, the refined ticket, the split and the original request are
+// cut in the order of A-1; the instructions and the answer never are.
+func DesignTask(repo string, is forge.Issue, comments []forge.Comment, base, refined, design, original string, split []subticket, answer *forge.Comment) task {
+	ticket := clipped(refinedPart, rankRefined, fmt.Sprintf("## Issue #%d: %s\n\n### Refined ticket\n\n", is.Number, is.Title), refined, refinedLimit, "\n")
+	ticket.wrap = orNone
+	t := task{
+		fixed(instructionsPart, "", fmt.Sprintf("Design issue #%d of the repository %s. The repository is checked out in the current directory, on its default branch `%s`, for reading only.\n\n", is.Number, repo, base)),
+		ticket,
+	}
 	if design != "" {
-		fmt.Fprintf(&b, "\n### Current design\n\nThe ticket was designed before; a human may have edited it. Start from this design and change what the discussion asks for, such as a `/ai fix` instruction, a chosen option or an answer.\n\n%s\n", clip(design, designLimit))
+		t = append(t, clipped(designPart, rankDesign, "\n### Current design\n\nThe ticket was designed before; a human may have edited it. Start from this design and change what the discussion asks for, such as a `/ai fix` instruction, a chosen option or an answer.\n\n", design, designLimit, "\n"))
 	}
 	if len(split) > 0 {
 		var parts strings.Builder
 		for _, st := range split {
 			fmt.Fprintf(&parts, "#### %s (written by the %s)\n\n%s\n\n", st.Title, st.author(), st.Body)
 		}
-		fmt.Fprintf(&b, "\n### Current split\n\nThe ticket holds this split, with the author of each part. A human may have edited it. Write your own split with `SUBTICKET:` sections to replace it as a whole, or no `SUBTICKET:` section to leave it as it is.\n\n%s\n", clip(strings.TrimSpace(parts.String()), splitLimit))
+		t = append(t, clipped(splitPart, rankSplit, "\n### Current split\n\nThe ticket holds this split, with the author of each part. A human may have edited it. Write your own split with `SUBTICKET:` sections to replace it as a whole, or no `SUBTICKET:` section to leave it as it is.\n\n", strings.TrimSpace(parts.String()), splitLimit, "\n"))
 	}
-	fmt.Fprintf(&b, "\n### Original request\n\n%s\n", orNone(clip(original, originalLimit)))
-	b.WriteString(discussion(comments))
-	if answer != nil {
-		fmt.Fprintf(&b, "\n## Answer to your question, from @%s\n\n%s\n", answer.Author, answer.Body)
-	}
-	return b.String()
+	t = append(t, originalSection("\n### Original request\n\n", original), discussionSection(comments))
+	return t.and(answerSection(answer)...)
 }

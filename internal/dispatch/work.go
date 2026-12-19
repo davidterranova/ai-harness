@@ -23,9 +23,12 @@ import (
 type Workspace interface {
 	PrepareBranch(ctx context.Context, branch, base string) (bool, error)
 	MergeBase(ctx context.Context, branch, base string) (gitops.MergeResult, error)
+	MergeBaseAs(ctx context.Context, branch, base, message string) (gitops.MergeResult, error)
 	MergeRemote(ctx context.Context, branch string) (gitops.MergeResult, error)
 	WithMarkers(paths []string) []string
 	Changed(ctx context.Context) ([]string, error)
+	// Edited lists the paths edited after a merge in progress: unstaged and untracked ones.
+	Edited(ctx context.Context) ([]string, error)
 	Restore(ctx context.Context, paths []string) error
 	Patch(ctx context.Context, paths []string) (string, error)
 	Discard(ctx context.Context) error
@@ -253,7 +256,7 @@ func (s *Service) RunState(ctx context.Context, number int64) (bool, error) {
 	if budget > 0 && spent >= budget {
 		s.setAgentLabel(ctx, number, labelFailed)
 		body := fmt.Sprintf("💸 **Ticket budget reached**: agents have spent about $%.2f on this ticket and its pull requests, and its budget is $%.2f, so the `%s` agent did not start.\n\n%s",
-			spent, budget, a.Name, s.howToGoOn(spent, budget))
+			spent, budget, a.Name, s.howToGoOn("retry", spent, budget))
 		return true, s.finishRun(ctx, number, claim.ID, body+"\n\n"+runTag(a.Name, entry, round))
 	}
 	s.setAgentLabel(ctx, number, labelWorking)
@@ -291,9 +294,12 @@ func (s *Service) RunState(ctx context.Context, number int64) (bool, error) {
 		s.setAgentLabel(ctx, number, labelFailed)
 		next := fmt.Sprintf("[Run log](%s). Comment `/ai retry` to run it again.", s.RunURL)
 		var ciOnly *ciOnlyError
-		if errors.As(err, &ciOnly) {
+		if agent.CannotStart(err) {
+			next = cannotStartAdvice(err, "comment `/ai retry`") + fmt.Sprintf("\n\n[Run log](%s).", s.RunURL)
+		} else if errors.As(err, &ciOnly) {
 			next = ciOnly.details()
-		} else if ci := r.ciStopped(); ci != "" {
+		}
+		if ci := r.ciStopped(); ci != "" && ciOnly == nil {
 			next += "\n\n" + ci
 		}
 		body := fmt.Sprintf("**ai-harness**: the `%s` agent stopped: %s\n\n%s\n\n%s",
@@ -384,10 +390,6 @@ type stateRun struct {
 	budget, spentBefore float64
 }
 
-func agentRequest(r *stateRun, task string) agent.Request {
-	return agent.Request{Agent: r.agent, Task: task, Dir: r.s.Dir}
-}
-
 func (r *stateRun) execute(ctx context.Context) error {
 	switch {
 	case r.agent.CanReview:
@@ -429,7 +431,7 @@ func (r *stateRun) execute(ctx context.Context) error {
 			return fmt.Errorf("merge %s into %s: %w", mergedFrom, branch, err)
 		}
 	}
-	task := WorkTask(s.Repo, r.is, r.comments, branch, resumed, r.answer) + s.technicalDesign(ctx, r.is.Body)
+	t := WorkTask(s.Repo, r.is, r.comments, branch, resumed, r.answer).and(s.technicalDesign(ctx, r.is.Body)...)
 	pr, err := s.pullForIssue(ctx, number)
 	hasPR := err == nil
 	if err != nil && !errors.Is(err, forge.ErrNotFound) {
@@ -440,80 +442,116 @@ func (r *stateRun) execute(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		if feedback != "" {
-			task += "\n" + feedback
-		}
-		task += descriptionTask(pr)
+		t = t.and(feedback, descriptionTask(pr))
 	}
-	task += mergeTask(mergedFrom, merge)
-	var first, lastFailed, description string
+	t = t.and(fixed(mergePart, "", mergeTask(mergedFrom, merge)))
+	out, err := r.resolveAndCheck(ctx, t, merge, true)
+	switch {
+	case err != nil:
+		return err
+	case out.question != nil:
+		return r.ask(ctx, *out.question)
+	case out.noChange:
+		if len(r.ci) > 0 {
+			return &ciOnlyError{ci: r.ci}
+		}
+		if out.description != "" && hasPR { // a first round's report is the description already
+			return r.describe(ctx, pr, out.text, out.description)
+		}
+		return errors.New("the agent finished without changing any file and without asking a question")
+	}
+	description := ""
+	if hasPR {
+		description = out.description
+	}
+	if out.first != "" && out.first != out.text && out.lastFailed != "" {
+		return r.deliver(ctx, branch, base, out.first, out.text, out.lastFailed, description)
+	}
+	return r.deliver(ctx, branch, base, out.text, "", "", description)
+}
+
+// attemptOutcome is how the agent's attempts at a task ended, when no error ended them.
+type attemptOutcome struct {
+	// question is the agent's question (NEEDS_INPUT:); nothing else is set with it.
+	question *agentQuestion
+	// noChange is set when the agent changed no file, outside a merge.
+	noChange bool
+	// text is the last reply, without its PR_DESCRIPTION: section; description is that section.
+	text, description string
+	// first is the first reply that passed the marker check (with a report line when one is needed):
+	// it describes the whole change, and later replies only the fix a failed check required.
+	first string
+	// lastFailed is the check that failed on an earlier attempt, if any.
+	lastFailed string
+}
+
+// resolveAndCheck runs the agent on the task until no conflict marker of the merge is left and every
+// project check passes, at most MaxAttempts times: the loop the implementer's state run and
+// `/ai resolve-conflicts` share. The agent's changes to CI files are reverted and kept (changes). With
+// needReport, a reply without a `COMMIT:` line costs an attempt. The note on the kept CI changes is
+// added to t at each attempt.
+func (r *stateRun) resolveAndCheck(ctx context.Context, t task, merge gitops.MergeResult, needReport bool) (attemptOutcome, error) {
+	s := r.s
+	var out attemptOutcome
 	for attempt := 1; ; attempt++ {
-		res, err := s.runAgent(ctx, agent.Request{Agent: r.agent, Task: task + r.ciKept(), Dir: s.Dir})
+		res, err := s.runAgent(ctx, r.is.Number, r.agent, r.withCIKept(t))
 		r.add(res)
 		if err != nil {
-			return err
+			return out, err
 		}
 		if err := r.checkStopped(ctx); err != nil {
-			return err
+			return out, err
 		}
 		if q, ok := needsInput(res.Text); ok {
-			return r.ask(ctx, q)
+			return attemptOutcome{question: &q}, nil
 		}
 		var d string
 		res.Text, d = splitDescription(res.Text)
-		if d != "" && hasPR { // a first round's report is the description already
-			description = d
+		if d != "" {
+			out.description = d
 		}
+		out.text = res.Text
 		changed, err := r.changes(ctx)
 		if err != nil {
-			return err
+			return out, err
 		}
-		if len(changed) == 0 && !merge.Merged {
-			if len(r.ci) > 0 {
-				return &ciOnlyError{ci: r.ci}
-			}
-			if description != "" {
-				return r.describe(ctx, pr, res.Text, description)
-			}
-			return errors.New("the agent finished without changing any file and without asking a question")
+		if len(changed) == 0 && !merge.Merged && len(merge.Conflicts) == 0 {
+			out.noChange = true
+			return out, nil
 		}
 		if left := s.States.Work.WithMarkers(merge.Conflicts); len(left) > 0 {
 			if attempt == MaxAttempts {
-				return fmt.Errorf("the merge conflicts in %s are not resolved after %d attempts", quoteAll(left), attempt)
+				return out, fmt.Errorf("the merge conflicts in %s are not resolved after %d attempts", quoteAll(left), attempt)
 			}
-			task = fmt.Sprintf("These files still hold conflict markers (`<<<<<<<` or `>>>>>>>`): %s. Resolve the conflicts in them, keeping the intent of both sides, then finish with the same report format as before.", quoteAll(left))
+			t = fixedTask(followUpPart, fmt.Sprintf("These files still hold conflict markers (`<<<<<<<` or `>>>>>>>`): %s. Resolve the conflicts in them, keeping the intent of both sides, then finish with the same report format as before.", quoteAll(left)))
 			continue
 		}
-		// The first report describes the whole change; reports that follow a failed check
-		// only describe the fix, so the engine keeps the first one.
-		if first == "" && commitLine.MatchString(res.Text) {
-			first = res.Text
+		reported := !needReport || commitLine.MatchString(res.Text)
+		if out.first == "" && reported {
+			out.first = res.Text
 		}
 		failed, output, err := r.runChecks(ctx)
 		if err != nil {
-			return err
+			return out, err
 		}
 		if failed == "" {
 			if err := r.checkStopped(ctx); err != nil { // the checks take a while
-				return err
+				return out, err
 			}
-			if !commitLine.MatchString(res.Text) {
+			if !reported {
 				if attempt == MaxAttempts {
-					return errors.New("the agent gave no report (a `COMMIT:` line)")
+					return out, errors.New("the agent gave no report (a `COMMIT:` line)")
 				}
-				task = "Your last message has no `COMMIT:` line, so it is not a report. Finish with the report in the format of the task: a `COMMIT: <Conventional Commits subject>` line, then what you changed and why, how you verified it, and what the reviewer should look at."
+				t = fixedTask(followUpPart, "Your last message has no `COMMIT:` line, so it is not a report. Finish with the report in the format of the task: a `COMMIT: <Conventional Commits subject>` line, then what you changed and why, how you verified it, and what the reviewer should look at.")
 				continue
 			}
-			if first != "" && first != res.Text && lastFailed != "" {
-				return r.deliver(ctx, branch, base, first, res.Text, lastFailed, description)
-			}
-			return r.deliver(ctx, branch, base, res.Text, "", "", description)
+			return out, nil
 		}
-		lastFailed = failed
+		out.lastFailed = failed
 		if attempt == MaxAttempts {
-			return fmt.Errorf("the check `%s` still fails after %d attempts:\n\n```\n%s\n```", failed, attempt, tail(output, 3000))
+			return out, fmt.Errorf("the check `%s` still fails after %d attempts:\n\n```\n%s\n```", failed, attempt, tail(output, 3000))
 		}
-		task = FixTask(failed, output)
+		t = fixedTask(followUpPart, FixTask(failed, output))
 	}
 }
 
@@ -655,18 +693,19 @@ func (s *Service) checkBudget(usd float64) error {
 }
 
 // howToGoOn is what the budget-reached comment says to do: raise the ticket's budget with a command,
-// up to the ceiling, or the ceiling itself once the ticket is at it.
-func (s *Service) howToGoOn(spent, budget float64) string {
+// up to the ceiling, or the ceiling itself once the ticket is at it. verb is the command that runs the
+// agent again (`retry`, `resolve-conflicts`).
+func (s *Service) howToGoOn(verb string, spent, budget float64) string {
 	ceiling := s.budgetCeiling()
 	switch {
 	case ceiling > 0 && spent >= ceiling:
-		return fmt.Sprintf("A command cannot give a ticket more than $%.2f here, and agents have already spent that. To go on, raise `limits.max_ticket_budget_usd` in `.ai-harness/project.yaml`, then comment `/ai retry --budget <usd>`.", ceiling)
+		return fmt.Sprintf("A command cannot give a ticket more than $%.2f here, and agents have already spent that. To go on, raise `limits.max_ticket_budget_usd` in `.ai-harness/project.yaml`, then comment `/ai %s --budget <usd>`.", ceiling, verb)
 	case ceiling > 0:
-		return fmt.Sprintf("To go on, give the ticket a higher budget and run the agent again: comment `/ai retry --budget <usd>` with more than $%.2f and at most $%.2f, for example `/ai retry --budget %.0f`. To raise it for every ticket, set `limits.ticket_budget_usd` in `.ai-harness/project.yaml`.",
-			spent, ceiling, s.suggestedBudget(spent, budget))
+		return fmt.Sprintf("To go on, give the ticket a higher budget and run the agent again: comment `/ai %s --budget <usd>` with more than $%.2f and at most $%.2f, for example `/ai %s --budget %.0f`. To raise it for every ticket, set `limits.ticket_budget_usd` in `.ai-harness/project.yaml`.",
+			verb, spent, ceiling, verb, s.suggestedBudget(spent, budget))
 	}
-	return fmt.Sprintf("To go on, give the ticket a higher budget and run the agent again: comment `/ai retry --budget <usd>` with more than $%.2f, for example `/ai retry --budget %.0f`. To raise it for every ticket, set `limits.ticket_budget_usd` in `.ai-harness/project.yaml`.",
-		spent, s.suggestedBudget(spent, budget))
+	return fmt.Sprintf("To go on, give the ticket a higher budget and run the agent again: comment `/ai %s --budget <usd>` with more than $%.2f, for example `/ai %s --budget %.0f`. To raise it for every ticket, set `limits.ticket_budget_usd` in `.ai-harness/project.yaml`.",
+		verb, spent, verb, s.suggestedBudget(spent, budget))
 }
 
 // suggestedBudget is the budget the engine suggests for a ticket with no better estimate: twice the
@@ -890,24 +929,24 @@ func branchName(prefix string, number int64, title string) string {
 }
 
 // WorkTask is the prompt of an implementation round.
-func WorkTask(repo string, is forge.Issue, comments []forge.Comment, branch string, resumed bool, answer *forge.Comment) string {
+func WorkTask(repo string, is forge.Issue, comments []forge.Comment, branch string, resumed bool, answer *forge.Comment) task {
 	return ticketTask("Implement", repo, is, comments, branch, resumed, answer)
 }
 
-// ticketTask is the prompt of an agent that works on a ticket's branch: what to do, the ticket,
-// its discussion and the answer to the agent's last question.
-func ticketTask(verb, repo string, is forge.Issue, comments []forge.Comment, branch string, resumed bool, answer *forge.Comment) string {
-	var b strings.Builder
-	fmt.Fprintf(&b, "%s issue #%d of the repository %s. The repository is checked out in the current directory, on the branch `%s`.\n\n", verb, is.Number, repo, branch)
+// ticketTask is the prompt of an agent that works on a ticket's branch: what to do and the answer to
+// the agent's last question, which are never cut, and the ticket and its discussion, which fit cuts
+// at their ranks (A-1).
+func ticketTask(verb, repo string, is forge.Issue, comments []forge.Comment, branch string, resumed bool, answer *forge.Comment) task {
+	instructions := fmt.Sprintf("%s issue #%d of the repository %s. The repository is checked out in the current directory, on the branch `%s`.\n\n", verb, is.Number, repo, branch)
 	if resumed {
-		b.WriteString("The branch already holds earlier work on this issue: continue from it.\n\n")
+		instructions += "The branch already holds earlier work on this issue: continue from it.\n\n"
 	}
-	fmt.Fprintf(&b, "## Issue #%d: %s\n\n%s\n", is.Number, is.Title, clip(nextactions.Strip(is.Body), ticketBodyLimit))
-	b.WriteString(discussion(comments))
-	if answer != nil {
-		fmt.Fprintf(&b, "\n## Answer to your question, from @%s\n\n%s\n", answer.Author, answer.Body)
+	t := task{
+		fixed(instructionsPart, "", instructions),
+		clipped(ticketBodyPart, rankTicketBody, fmt.Sprintf("## Issue #%d: %s\n\n", is.Number, is.Title), nextactions.Strip(is.Body), ticketBodyLimit, "\n"),
+		discussionSection(comments),
 	}
-	return b.String()
+	return t.and(answerSection(answer)...)
 }
 
 // unwrapFence removes a code fence that wraps the whole of s: agents copy the fences that frame the

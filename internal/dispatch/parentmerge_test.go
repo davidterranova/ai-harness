@@ -282,8 +282,8 @@ func TestResolveCommandFollowsTheState(t *testing.T) {
 		{"in-progress", []string{labelFailed}, "`/ai retry`"},
 		{"in-progress", []string{labelNeedsInput}, "answer the implementer's question"},
 		{"in-progress", []string{labelPaused}, "`/ai resume`"},
-		{"in-review", nil, "`/ai fix <what to change>`"},
-		{"in-review", []string{labelPaused}, "`/ai resume`, then `/ai fix"},
+		{"in-review", nil, "comment `/ai resolve-conflicts`: the implementer merges the parent branch"},
+		{"in-review", []string{labelPaused}, "`/ai resume`, then `/ai resolve-conflicts`"},
 		{"todo", nil, "`/ai start`"},
 		{"todo", []string{labelPaused}, "`/ai resume`, then `/ai start`"},
 		{"split", nil, ""},
@@ -302,6 +302,9 @@ func TestResolveCommandFollowsTheState(t *testing.T) {
 			}
 			if !strings.Contains(got, tt.want) {
 				t.Fatalf("command = %q, want %q", got, tt.want)
+			}
+			if tt.status == "in-review" && strings.Contains(got, "/ai fix") {
+				t.Fatalf("a conflict in review is resolved without a fix round: %q", got)
 			}
 		})
 	}

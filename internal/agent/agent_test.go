@@ -186,11 +186,11 @@ func TestLoadReadsEffort(t *testing.T) {
 
 func TestArgsEffort(t *testing.T) {
 	a := Agent{Name: "architect", Model: "claude-opus-5-5", MaxTurns: 5, Allow: []string{"Read"}}
-	if args := Args(Request{Agent: a}); slices.Contains(args, "--effort") {
+	if args := Args(Request{Agent: a}, InputFiles{}); slices.Contains(args, "--effort") {
 		t.Errorf("args %v: no effort must leave the CLI's default", args)
 	}
 	a.Effort = "xhigh"
-	args := Args(Request{Agent: a})
+	args := Args(Request{Agent: a}, InputFiles{})
 	if i := slices.Index(args, "--effort"); i < 0 || i+1 >= len(args) || args[i+1] != "xhigh" {
 		t.Errorf("args %v: want --effort xhigh", args)
 	}
@@ -198,7 +198,7 @@ func TestArgsEffort(t *testing.T) {
 
 func TestArgs(t *testing.T) {
 	a := Agent{Name: "assistant", Model: "claude-haiku-5-5", MaxTurns: 5, Prompt: "Be brief.", Allow: []string{"Read", "Bash(git log:*)"}, Deny: []string{"Edit"}}
-	args := Args(Request{Agent: a, Task: "why?"})
+	args := Args(Request{Agent: a, Task: "why?"}, InputFiles{Prompt: "/tmp/prompt", Agents: "/tmp/agents"})
 	if i := slices.Index(args, "--allowedTools"); i < 0 || !slices.Equal(args[i+1:i+3], []string{"Read", "Bash(git log:*)"}) {
 		t.Errorf("args %v: each allowed tool must be its own argument", args)
 	}
@@ -207,11 +207,24 @@ func TestArgs(t *testing.T) {
 			t.Errorf("args %v: missing isolation flag %s", args, flag)
 		}
 	}
-	for _, pair := range [][2]string{{"--setting-sources", "project"}, {"-p", "why?"}, {"--model", "claude-haiku-5-5"}, {"--max-turns", "5"}, {"--output-format", "stream-json"}, {"--disallowedTools", "Edit"}, {"--append-system-prompt", "Be brief."}} {
+	for _, pair := range [][2]string{{"--setting-sources", "project"}, {"--model", "claude-haiku-5-5"}, {"--max-turns", "5"}, {"--output-format", "stream-json"}, {"--disallowedTools", "Edit"}, {"--append-system-prompt-file", "/tmp/prompt"}} {
 		i := slices.Index(args, pair[0])
 		if i < 0 || i+1 >= len(args) || args[i+1] != pair[1] {
 			t.Errorf("args %v: want %s %q", args, pair[0], pair[1])
 		}
+	}
+	// The task goes on stdin, and the prompt in its file: neither is an argument (AC-1, AC-15).
+	if slices.Contains(args, "why?") || slices.Contains(args, "Be brief.") {
+		t.Errorf("args %v: the task and the prompt must not be arguments", args)
+	}
+	if i := slices.Index(args, "-p"); i < 0 || i+1 >= len(args) || !strings.HasPrefix(args[i+1], "--") {
+		t.Errorf("args %v: -p must be followed by a flag, not the task", args)
+	}
+	if slices.Contains(args, "--append-system-prompt") {
+		t.Errorf("args %v: the prompt must go in --append-system-prompt-file", args)
+	}
+	if slices.Contains(args, "--agents") {
+		t.Errorf("args %v: a run without delegation has no --agents", args)
 	}
 }
 
@@ -246,6 +259,30 @@ func TestClaudeCLIIntegration(t *testing.T) {
 	}
 	if !strings.Contains(res.Text, "ai-harness") || res.Turns == 0 {
 		t.Fatalf("result = %+v", res)
+	}
+}
+
+// TestClaudeCLIInputChannelsIntegration checks the channels the CLI gets its inputs on: the task on
+// stdin (longer than any argument may be), and the prompt in --append-system-prompt-file, a flag
+// the CLI's help does not list on its own, so a pin bump must run this. Opt in with
+// HARNESS_CLAUDE_IT=1.
+func TestClaudeCLIInputChannelsIntegration(t *testing.T) {
+	if os.Getenv("HARNESS_CLAUDE_IT") != "1" {
+		t.Skip("set HARNESS_CLAUDE_IT=1 to run against the real claude CLI")
+	}
+	a := Agent{Name: "assistant", Model: "claude-haiku-5-5", MaxTurns: 2, Timeout: 3 * time.Minute,
+		Prompt: "End every reply with the word PAPAYA in capitals.", Allow: []string{"Read"}, Deny: []string{"Edit", "Write"}}
+	padding := strings.Repeat("This line is padding; ignore it.\n", MaxArgLen/len("This line is padding; ignore it.\n")+100)
+	task := padding + "\nThe secret number is 7316. Reply with the secret number only."
+	res, err := (&ClaudeCLI{}).Run(context.Background(), Request{Agent: a, Task: task, Dir: t.TempDir()})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if !strings.Contains(res.Text, "7316") {
+		t.Errorf("the task did not reach the CLI on stdin; answer: %q", res.Text)
+	}
+	if !strings.Contains(res.Text, "PAPAYA") {
+		t.Errorf("the prompt file was not read; answer: %q", res.Text)
 	}
 }
 

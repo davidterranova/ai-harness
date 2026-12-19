@@ -14,6 +14,11 @@ import (
 // where a refiner's six questions were cut after the third). When something is cut anyway, the task
 // says so (clip, fitThread).
 const (
+	// taskLimit is the most bytes an agent's task holds, whatever its parts (NFR-1). 256 000 bytes
+	// are about 65 000 to 75 000 tokens, a third of a 200 000-token context window, which leaves the
+	// agent room to work: chosen by the maintainer on #309. Service.runAgent fits every task to it, and
+	// does not start an agent whose task is over it once every part that can be cut is.
+	taskLimit = 256000
 	// ticketBodyLimit is how much of a ticket's body the agents that implement, reproduce or review
 	// it get. The body is their specification: it holds the refined ticket, the design, the split,
 	// the original request and the engine's blocks, so the limit leaves room for all of them.
@@ -82,6 +87,11 @@ func fitThread(entries []string, perEntry, total int) (kept []string, note strin
 // discussion is the "Discussion so far" part of a task: the ticket's comments, newest last, without
 // the engine's markers, as many as fit. It is empty when there is nothing to show.
 func discussion(comments []forge.Comment) string {
+	return task{discussionSection(comments)}.String()
+}
+
+// discussionSection is the discussion as a thread section, which fit shortens first (A-1).
+func discussionSection(comments []forge.Comment) section {
 	var entries []string
 	for _, c := range comments {
 		body := strings.TrimSpace(runMarker.ReplaceAllString(replyMarker.ReplaceAllString(nextactions.Strip(c.Body), ""), ""))
@@ -91,11 +101,7 @@ func discussion(comments []forge.Comment) string {
 		}
 		entries = append(entries, fmt.Sprintf("**%s**: %s", c.Author, body))
 	}
-	thread, note := fitThread(entries, commentLimit, discussionLimit)
-	if len(thread) == 0 {
-		return ""
-	}
-	return fmt.Sprintf("\n## Discussion so far\n\n%s%s\n", note, strings.Join(thread, "\n\n"))
+	return threadOf(discussionPart, rankDiscussion, "\n## Discussion so far\n\n", entries, commentLimit, discussionLimit, "\n")
 }
 
 // plural writes n with the singular or the plural phrase after it.

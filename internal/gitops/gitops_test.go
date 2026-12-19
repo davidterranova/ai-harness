@@ -424,6 +424,56 @@ func TestMergeBaseConflictIsLeftForTheAgent(t *testing.T) {
 	}
 }
 
+func TestMergeBaseAsWritesTheMessageOfACleanMerge(t *testing.T) {
+	ctx := context.Background()
+	r := setup(t)
+	pushBranch(t, r, "ai/5-x", "branch.txt", "b\n")
+	pushMain(t, r, "main.txt", "m\n", "main moves on")
+	if _, err := r.PrepareBranch(ctx, "ai/5-x", "main"); err != nil {
+		t.Fatal(err)
+	}
+	res, err := r.MergeBaseAs(ctx, "ai/5-x", "main", "Merge main into ai/5-x\n\nRefs #5")
+	if err != nil || !res.Merged {
+		t.Fatalf("MergeBaseAs = %+v, %v", res, err)
+	}
+	if msg := run(t, r.Dir, "git", "log", "-1", "--format=%B"); !strings.HasPrefix(msg, "Merge main into ai/5-x\n\nRefs #5") {
+		t.Fatalf("message = %q", msg)
+	}
+}
+
+// Edited lists what changed after the merge, not what the merge brought in.
+func TestEditedDuringAMergeListsOnlyTheEditsAfterIt(t *testing.T) {
+	ctx := context.Background()
+	r := setup(t)
+	pushBranch(t, r, "ai/6-x", "README.md", "hello\nfrom the branch\n")
+	pushMain(t, r, "README.md", "hello\nfrom main\n", "main edits the readme")
+	pushMain(t, r, "brought.txt", "from main\n", "main adds a file")
+	if _, err := r.PrepareBranch(ctx, "ai/6-x", "main"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.MergeBase(ctx, "ai/6-x", "main"); err != nil {
+		t.Fatal(err)
+	}
+	for file, content := range map[string]string{"README.md": "hello\nfrom both\n", "new.txt": "new\n", "brought.txt": "edited\n"} {
+		if err := os.WriteFile(filepath.Join(r.Dir, file), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := r.Edited(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"README.md", "brought.txt", "new.txt"}; !slices.Equal(got, want) {
+		t.Fatalf("Edited = %v, want %v", got, want)
+	}
+	if err := os.WriteFile(filepath.Join(r.Dir, "brought.txt"), []byte("from main\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := r.Edited(ctx); slices.Contains(got, "brought.txt") {
+		t.Fatalf("a file the merge brought in and nobody edited is listed: %v", got)
+	}
+}
+
 // A branch that moved during a run rejects its push; MergeRemote brings the remote commits in, and
 // the next push, never forced, holds both (#255).
 func TestARejectedPushGoesThroughAfterMergeRemote(t *testing.T) {

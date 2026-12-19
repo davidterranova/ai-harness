@@ -28,18 +28,23 @@ func splitDescription(report string) (rest, description string) {
 }
 
 // descriptionTask is the part of a later round's prompt that shows the description of the pull
-// request and says how to rewrite it: an agent can change files, but not the pull request.
-func descriptionTask(pr forge.PullRequest) string {
+// request and says how to rewrite it: an agent can change files, but not the pull request. The
+// description is cut at rankDescription (A-1); what to do with it never is.
+func descriptionTask(pr forge.PullRequest) section {
 	n, _ := LinkedIssue(pr)
-	return fmt.Sprintf(`
+	head := fmt.Sprintf(`
 ## Description of pull request #%d
 
 The pull request already exists, so your report goes into the commit message and the ticket, not into its description. Its description is now:
 
-%s
+`, pr.Number)
+	tail := fmt.Sprintf(`
 
 When the review or the ticket asks you to change this description (a missing section, a wrong summary), end your report with a line `+"`PR_DESCRIPTION:`"+` followed by the whole new description, in Markdown, after everything else. The engine replaces the description with it; keep the line `+"`Closes #%d`"+`. A change to the description alone is a complete round: you need not change a file for it. Without that line, the description stays as it is.
-`, pr.Number, quoteBlock(clip(nextactions.Strip(pr.Body), descriptionLimit)), n)
+`, n)
+	s := clipped(descriptionPart, rankDescription, head, nextactions.Strip(pr.Body), descriptionLimit, tail)
+	s.wrap = quoteBlock
+	return s
 }
 
 // quoteBlock fences text so that Markdown in it is shown, not rendered into the prompt's structure.

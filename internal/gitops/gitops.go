@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -126,6 +127,13 @@ type MergeResult struct {
 // happens when the branch already contains it. A merge that fails for a reason other than conflicts
 // is aborted and returned as an error.
 func (r Repo) MergeBase(ctx context.Context, branch, base string) (MergeResult, error) {
+	return r.MergeBaseAs(ctx, branch, base, "")
+}
+
+// MergeBaseAs is MergeBase with the message of a clean merge's commit; an empty message keeps git's
+// own ("Merge remote-tracking branch …"). A conflicting merge is committed later, by Commit, with the
+// message given there.
+func (r Repo) MergeBaseAs(ctx context.Context, branch, base, message string) (MergeResult, error) {
 	// A shallow clone may lack the common ancestor, and git then refuses to merge.
 	if out, _ := r.git(ctx, "rev-parse", "--is-shallow-repository"); strings.TrimSpace(out) == "true" {
 		refs := []string{remoteRef(base)}
@@ -144,8 +152,11 @@ func (r Repo) MergeBase(ctx context.Context, branch, base string) (MergeResult, 
 	if _, err := r.git(ctx, "merge-base", "--is-ancestor", "origin/"+base, "HEAD"); err == nil {
 		return MergeResult{}, nil
 	}
-	_, err := r.git(ctx, "-c", "user.name="+r.AuthorName, "-c", "user.email="+r.AuthorEmail,
-		"merge", "--quiet", "--no-edit", "origin/"+base)
+	args := []string{"-c", "user.name=" + r.AuthorName, "-c", "user.email=" + r.AuthorEmail, "merge", "--quiet", "--no-edit"}
+	if message != "" {
+		args = append(args, "-m", message)
+	}
+	_, err := r.git(ctx, append(args, "origin/"+base)...)
 	if err == nil {
 		return MergeResult{Merged: true}, nil
 	}
@@ -224,6 +235,28 @@ func (r Repo) Changed(ctx context.Context) ([]string, error) {
 			p = p[i+4:]
 		}
 		paths = append(paths, strings.Trim(p, `"`))
+	}
+	sort.Strings(paths)
+	return paths, nil
+}
+
+// Edited returns the paths whose working tree differs from the index, and the untracked files. During
+// a merge in progress, what the merge brought in is staged and what was edited after it is not, so
+// these are the edits made after the merge. Unmerged paths are listed too.
+func (r Repo) Edited(ctx context.Context) ([]string, error) {
+	changed, err := r.git(ctx, "diff", "--name-only", "--no-renames")
+	if err != nil {
+		return nil, err
+	}
+	untracked, err := r.git(ctx, "ls-files", "--others", "--exclude-standard")
+	if err != nil {
+		return nil, err
+	}
+	var paths []string
+	for _, p := range strings.Split(changed+"\n"+untracked, "\n") {
+		if p = strings.TrimSpace(p); p != "" && !slices.Contains(paths, p) {
+			paths = append(paths, p)
+		}
 	}
 	sort.Strings(paths)
 	return paths, nil

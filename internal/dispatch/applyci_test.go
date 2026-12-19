@@ -64,7 +64,7 @@ func (e *applyEnv) written() string {
 	return fmt.Sprintf("%d applies, %d pushes, %d pulls", len(e.work.applies), len(e.work.pushed), len(e.mem.Pulls))
 }
 
-func section(ci ciChanges, status string) string {
+func ciSectionAt(ci ciChanges, status string) string {
 	return ciSection(ci, status, "somewhere")
 }
 
@@ -75,12 +75,12 @@ func TestCISectionOffersTheCommand(t *testing.T) {
 		t.Fatalf("digest %q is not 12 hexadecimal characters", digest)
 	}
 	for _, status := range []string{ciNotInDiff, ciRunStopped, ciNotInBranch} {
-		if got := section(ci, status); !strings.Contains(got, "To apply it as is, comment `/ai apply-ci "+digest+"`") {
+		if got := ciSectionAt(ci, status); !strings.Contains(got, "To apply it as is, comment `/ai apply-ci "+digest+"`") {
 			t.Errorf("%s: no command line:\n%s", status, got)
 		}
 	}
 	big := ciChanges{ciFile: strings.Repeat("+line\n", ciPatchLimit/6+1)}
-	if got := section(big, ciNotInDiff); strings.Contains(got, "/ai apply-ci") || !strings.Contains(got, "Make these changes yourself") {
+	if got := ciSectionAt(big, ciNotInDiff); strings.Contains(got, "/ai apply-ci") || !strings.Contains(got, "Make these changes yourself") {
 		t.Errorf("a patch over the limit shows a command or no hand instructions:\n%s", got[:300])
 	}
 }
@@ -98,7 +98,7 @@ func TestApplyCIApplies(t *testing.T) {
 		{
 			name: "PR description, command on the PR",
 			arrange: func(t *testing.T, e *applyEnv) (int64, func() string) {
-				pr := e.botPull(t, "Closes #4\n\n"+section(e.ci, ciNotInDiff))
+				pr := e.botPull(t, "Closes #4\n\n"+ciSectionAt(e.ci, ciNotInDiff))
 				return pr.Number, func() string { return e.mem.Pulls[0].Body }
 			},
 			branch: ciHead,
@@ -107,7 +107,7 @@ func TestApplyCIApplies(t *testing.T) {
 			name: "bot comment on the PR",
 			arrange: func(t *testing.T, e *applyEnv) (int64, func() string) {
 				pr := e.botPull(t, "Closes #4\n\nfirst run")
-				if _, err := e.mem.Comment(ctx, pr.Number, section(e.ci, ciNotInDiff)); err != nil {
+				if _, err := e.mem.Comment(ctx, pr.Number, ciSectionAt(e.ci, ciNotInDiff)); err != nil {
 					t.Fatal(err)
 				}
 				return pr.Number, func() string { return e.mem.Comments[pr.Number][0] }
@@ -118,7 +118,7 @@ func TestApplyCIApplies(t *testing.T) {
 			name: "stopped run on the ticket, which has an open bot PR",
 			arrange: func(t *testing.T, e *applyEnv) (int64, func() string) {
 				e.botPull(t, "Closes #4")
-				if _, err := e.mem.Comment(ctx, 4, "❓ question\n\n"+section(e.ci, ciRunStopped)); err != nil {
+				if _, err := e.mem.Comment(ctx, 4, "❓ question\n\n"+ciSectionAt(e.ci, ciRunStopped)); err != nil {
 					t.Fatal(err)
 				}
 				return 4, func() string { return e.mem.Comments[4][0] }
@@ -129,7 +129,7 @@ func TestApplyCIApplies(t *testing.T) {
 			name: "stopped run on the ticket, command on its PR",
 			arrange: func(t *testing.T, e *applyEnv) (int64, func() string) {
 				pr := e.botPull(t, "Closes #4")
-				if _, err := e.mem.Comment(ctx, 4, "❓ question\n\n"+section(e.ci, ciRunStopped)); err != nil {
+				if _, err := e.mem.Comment(ctx, 4, "❓ question\n\n"+ciSectionAt(e.ci, ciRunStopped)); err != nil {
 					t.Fatal(err)
 				}
 				return pr.Number, func() string { return e.mem.Comments[4][0] }
@@ -140,7 +140,7 @@ func TestApplyCIApplies(t *testing.T) {
 			name: "CI-only run on the ticket",
 			arrange: func(t *testing.T, e *applyEnv) (int64, func() string) {
 				e.mem.SetFile("main", ciFile, ciBefore)
-				if _, err := e.mem.Comment(ctx, 4, "❌ failed\n\n"+section(e.ci, ciNotInBranch)); err != nil {
+				if _, err := e.mem.Comment(ctx, 4, "❌ failed\n\n"+ciSectionAt(e.ci, ciNotInBranch)); err != nil {
 					t.Fatal(err)
 				}
 				return 4, func() string { return e.mem.Comments[4][0] }
@@ -151,7 +151,7 @@ func TestApplyCIApplies(t *testing.T) {
 			name: "stopped run on a ticket with no open PR",
 			arrange: func(t *testing.T, e *applyEnv) (int64, func() string) {
 				e.mem.SetFile("main", ciFile, ciBefore)
-				if _, err := e.mem.Comment(ctx, 4, "❓ question\n\n"+section(e.ci, ciRunStopped)); err != nil {
+				if _, err := e.mem.Comment(ctx, 4, "❓ question\n\n"+ciSectionAt(e.ci, ciRunStopped)); err != nil {
 					t.Fatal(err)
 				}
 				return 4, func() string { return e.mem.Comments[4][0] }
@@ -248,44 +248,44 @@ func TestApplyCIRefuses(t *testing.T) {
 		{"not a digest", func(t *testing.T, e *applyEnv) (int64, string) { return 4, "xyz" }, "Name the handoff by its digest"},
 		{"too short a digest", func(t *testing.T, e *applyEnv) (int64, string) { return 4, "0123456789a" }, "Name the handoff by its digest"},
 		{"a digest no handoff has", func(t *testing.T, e *applyEnv) (int64, string) {
-			e.botPull(t, "Closes #4\n\n"+section(e.ci, ciNotInDiff))
+			e.botPull(t, "Closes #4\n\n"+ciSectionAt(e.ci, ciNotInDiff))
 			return 4, "0123456789ab"
 		}, "No handoff written by the harness has the digest"},
 		{"the text was edited after it was read", func(t *testing.T, e *applyEnv) (int64, string) {
-			e.botPull(t, "Closes #4\n\n"+strings.Replace(section(e.ci, ciNotInDiff), "+++ b/"+ciFile+"\n", "+++ b/"+ciFile+"\n+edited\n", 1))
+			e.botPull(t, "Closes #4\n\n"+strings.Replace(ciSectionAt(e.ci, ciNotInDiff), "+++ b/"+ciFile+"\n", "+++ b/"+ciFile+"\n+edited\n", 1))
 			return 4, e.digest
 		}, "No handoff written by the harness has the digest"},
 		{"a patch written by a person", func(t *testing.T, e *applyEnv) (int64, string) {
 			e.botPull(t, "Closes #4")
-			e.mem.AddComment(4, "dev", section(e.ci, ciRunStopped))
+			e.mem.AddComment(4, "dev", ciSectionAt(e.ci, ciRunStopped))
 			return 4, e.digest
 		}, "No handoff written by the harness has the digest"},
 		{"the description of a PR a person opened", func(t *testing.T, e *applyEnv) (int64, string) {
-			pr := e.botPull(t, "Closes #4\n\n"+section(e.ci, ciNotInDiff))
+			pr := e.botPull(t, "Closes #4\n\n"+ciSectionAt(e.ci, ciNotInDiff))
 			e.mem.Pulls[0].Author = "dev"
 			return pr.Number, e.digest
 		}, "No handoff written by the harness has the digest"},
 		{"a handoff too large to show", func(t *testing.T, e *applyEnv) (int64, string) {
-			if _, err := e.mem.Comment(ctx, 4, section(big, ciNotInBranch)); err != nil {
+			if _, err := e.mem.Comment(ctx, 4, ciSectionAt(big, ciNotInBranch)); err != nil {
 				t.Fatal(err)
 			}
 			return 4, e.digest
 		}, "apply it by hand"},
 		{"a closed pull request", func(t *testing.T, e *applyEnv) (int64, string) {
-			pr := e.botPull(t, "Closes #4\n\n"+section(e.ci, ciNotInDiff))
+			pr := e.botPull(t, "Closes #4\n\n"+ciSectionAt(e.ci, ciNotInDiff))
 			if err := e.mem.ClosePullRequest(ctx, pr.Number); err != nil {
 				t.Fatal(err)
 			}
 			return pr.Number, e.digest
 		}, "is closed"},
 		{"a merged pull request", func(t *testing.T, e *applyEnv) (int64, string) {
-			pr := e.botPull(t, "Closes #4\n\n"+section(e.ci, ciNotInDiff))
+			pr := e.botPull(t, "Closes #4\n\n"+ciSectionAt(e.ci, ciNotInDiff))
 			e.mem.Pulls[0].Open, e.mem.Pulls[0].Merged = false, true
 			return pr.Number, e.digest
 		}, "is not open"},
 		{"a closed ticket", func(t *testing.T, e *applyEnv) (int64, string) {
 			e.mem.SetFile("main", ciFile, ciBefore)
-			if _, err := e.mem.Comment(ctx, 4, section(e.ci, ciNotInBranch)); err != nil {
+			if _, err := e.mem.Comment(ctx, 4, ciSectionAt(e.ci, ciNotInBranch)); err != nil {
 				t.Fatal(err)
 			}
 			e.mem.SetOpen(4, false)
@@ -294,46 +294,46 @@ func TestApplyCIRefuses(t *testing.T) {
 		{"a pull request opened by a person", func(t *testing.T, e *applyEnv) (int64, string) {
 			pr := e.botPull(t, "Closes #4")
 			e.mem.Pulls[0].Author = "dev"
-			if _, err := e.mem.Comment(ctx, pr.Number, section(e.ci, ciNotInDiff)); err != nil {
+			if _, err := e.mem.Comment(ctx, pr.Number, ciSectionAt(e.ci, ciNotInDiff)); err != nil {
 				t.Fatal(err)
 			}
 			return pr.Number, e.digest
 		}, "was not opened by the harness account"},
 		{"a ticket with an agent at work", func(t *testing.T, e *applyEnv) (int64, string) {
-			e.botPull(t, "Closes #4\n\n"+section(e.ci, ciNotInDiff))
+			e.botPull(t, "Closes #4\n\n"+ciSectionAt(e.ci, ciNotInDiff))
 			if err := e.mem.AddIssueLabels(ctx, 4, []string{"ai/working"}); err != nil {
 				t.Fatal(err)
 			}
 			return 4, e.digest
 		}, "Post the command again once the run ends"},
 		{"a path that is not what the agent started from", func(t *testing.T, e *applyEnv) (int64, string) {
-			pr := e.botPull(t, "Closes #4\n\n"+section(e.ci, ciNotInDiff))
+			pr := e.botPull(t, "Closes #4\n\n"+ciSectionAt(e.ci, ciNotInDiff))
 			e.mem.SetFile(ciHead, ciFile, otherFiles)
 			return pr.Number, e.digest
 		}, "`" + ciFile + "` on `" + ciHead + "` no longer match"},
 		{"a path outside the protected prefixes", func(t *testing.T, e *applyEnv) (int64, string) {
 			e.ci = ciChanges{"main.go": patchFor("main.go", "a\n", "b\n")}
 			e.digest = patchDigest(e.ci.patch())
-			pr := e.botPull(t, "Closes #4\n\n"+section(e.ci, ciNotInDiff))
+			pr := e.botPull(t, "Closes #4\n\n"+ciSectionAt(e.ci, ciNotInDiff))
 			return pr.Number, e.digest
 		}, "not under"},
 		{"a path that climbs out of the protected prefix", func(t *testing.T, e *applyEnv) (int64, string) {
 			p := ".gitea/../main.go"
 			e.ci = ciChanges{p: patchFor(p, "a\n", "b\n")}
 			e.digest = patchDigest(e.ci.patch())
-			pr := e.botPull(t, "Closes #4\n\n"+section(e.ci, ciNotInDiff))
+			pr := e.botPull(t, "Closes #4\n\n"+ciSectionAt(e.ci, ciNotInDiff))
 			return pr.Number, e.digest
 		}, "not under"},
 		{"a renamed path", func(t *testing.T, e *applyEnv) (int64, string) {
 			e.ci = ciChanges{ciFile: "diff --git a/" + ciFile + " b/" + ciFile + "\nsimilarity index 90%\nrename from README.md\nrename to " + ciFile + "\n"}
 			e.digest = patchDigest(e.ci.patch())
-			pr := e.botPull(t, "Closes #4\n\n"+section(e.ci, ciNotInDiff))
+			pr := e.botPull(t, "Closes #4\n\n"+ciSectionAt(e.ci, ciNotInDiff))
 			return pr.Number, e.digest
 		}, "renamed or copied"},
 		{"a new branch that does not hold the patch", func(t *testing.T, e *applyEnv) (int64, string) {
 			e.mem.SetFile("main", ciFile, ciBefore)
 			e.mem.SetFile("ai-ci/4-"+e.digest, ciFile, otherFiles)
-			if _, err := e.mem.Comment(ctx, 4, section(e.ci, ciNotInBranch)); err != nil {
+			if _, err := e.mem.Comment(ctx, 4, ciSectionAt(e.ci, ciNotInBranch)); err != nil {
 				t.Fatal(err)
 			}
 			return 4, e.digest
@@ -386,7 +386,7 @@ func TestApplyCIFailsOnTheWay(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			e := newApplyEnv(t)
-			pr := e.botPull(t, "Closes #4\n\n"+section(e.ci, ciNotInDiff))
+			pr := e.botPull(t, "Closes #4\n\n"+ciSectionAt(e.ci, ciNotInDiff))
 			e.work.applyErr, e.work.pushErr = tt.applyErr, tt.pushErr
 			e.command(t, pr.Number, e.digest)
 
@@ -410,7 +410,7 @@ func TestApplyCICompletesAnAppliedChange(t *testing.T) {
 	ctx := context.Background()
 	t.Run("a PR head already at the new blob", func(t *testing.T) {
 		e := newApplyEnv(t)
-		pr := e.botPull(t, "Closes #4\n\n"+section(e.ci, ciNotInDiff))
+		pr := e.botPull(t, "Closes #4\n\n"+ciSectionAt(e.ci, ciNotInDiff))
 		e.mem.SetFile(ciHead, ciFile, ciAfter)
 		e.command(t, pr.Number, e.digest)
 		if len(e.work.applies) != 0 || len(e.work.pushed) != 0 {
@@ -423,7 +423,7 @@ func TestApplyCICompletesAnAppliedChange(t *testing.T) {
 	t.Run("a new branch without its pull request", func(t *testing.T) {
 		e := newApplyEnv(t)
 		e.mem.SetFile("ai-ci/4-"+e.digest, ciFile, ciAfter)
-		if _, err := e.mem.Comment(ctx, 4, section(e.ci, ciNotInBranch)); err != nil {
+		if _, err := e.mem.Comment(ctx, 4, ciSectionAt(e.ci, ciNotInBranch)); err != nil {
 			t.Fatal(err)
 		}
 		e.command(t, 4, e.digest)
@@ -440,7 +440,7 @@ func TestApplyCICompletesAnAppliedChange(t *testing.T) {
 		if _, err := e.mem.CreatePullRequest(ctx, forge.PullRequest{Head: "ai-ci/4-" + e.digest, Base: "main", Title: "ci"}); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := e.mem.Comment(ctx, 4, section(e.ci, ciNotInBranch)); err != nil {
+		if _, err := e.mem.Comment(ctx, 4, ciSectionAt(e.ci, ciNotInBranch)); err != nil {
 			t.Fatal(err)
 		}
 		e.command(t, 4, e.digest)
@@ -459,7 +459,7 @@ func TestApplyCISkipsTheBlobChecksOfAModeOnlyPath(t *testing.T) {
 		script: "diff --git a/" + script + " b/" + script + "\nold mode 100644\nnew mode 100755\n",
 	}
 	e.digest = patchDigest(e.ci.patch())
-	pr := e.botPull(t, "Closes #4\n\n"+section(e.ci, ciNotInDiff))
+	pr := e.botPull(t, "Closes #4\n\n"+ciSectionAt(e.ci, ciNotInDiff))
 	e.command(t, pr.Number, e.digest)
 	if len(e.work.applies) != 1 || len(e.work.applies[0].want) != 1 || e.work.applies[0].want[0].Path != ciFile {
 		t.Fatalf("applies = %+v", e.work.applies)
@@ -474,7 +474,7 @@ func TestApplyCIUsesTheNewestHandoffWithTheDigest(t *testing.T) {
 	e.botPull(t, "Closes #4")
 	// An older report of a stopped run points at the PR; the newest one, of a CI-only run, at a new PR.
 	for _, status := range []string{ciRunStopped, ciNotInBranch} {
-		if _, err := e.mem.Comment(ctx, 4, section(e.ci, status)); err != nil {
+		if _, err := e.mem.Comment(ctx, 4, ciSectionAt(e.ci, status)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -491,7 +491,7 @@ func TestApplyCIUsesTheNewestHandoffWithTheDigest(t *testing.T) {
 func TestApplyCITwoRunsWriteOnce(t *testing.T) {
 	ctx := context.Background()
 	e := newApplyEnv(t)
-	pr := e.botPull(t, "Closes #4\n\n"+section(e.ci, ciNotInDiff))
+	pr := e.botPull(t, "Closes #4\n\n"+ciSectionAt(e.ci, ciNotInDiff))
 	cmd := Command{CommentID: 55, Author: "dev", Verb: "apply-ci", Args: e.digest, Number: pr.Number}
 	e.mem.AddComment(pr.Number, "ai-bot", "⏳ older claim "+cmd.marker())
 	if err := e.svc.applyCI(ctx, pr.Number, cmd); err != nil {
@@ -508,7 +508,7 @@ func TestApplyCITwoRunsWriteOnce(t *testing.T) {
 // A forge that fails midway leaves the command pending: the claim is withdrawn, so a rerun does it.
 func TestApplyCIFailureLeavesTheCommandPending(t *testing.T) {
 	e := newApplyEnv(t)
-	pr := e.botPull(t, "Closes #4\n\n"+section(e.ci, ciNotInDiff))
+	pr := e.botPull(t, "Closes #4\n\n"+ciSectionAt(e.ci, ciNotInDiff))
 	e.work.pushErr = errors.New("git push: exit status 128: the remote hung up")
 	e.mem.AddComment(pr.Number, "dev", "/ai apply-ci "+e.digest)
 	if _, err := e.svc.HandleIssue(context.Background(), pr.Number); err == nil || !strings.Contains(err.Error(), "remote hung up") {
@@ -539,7 +539,7 @@ func TestApplyCICommandGates(t *testing.T) {
 	ctx := context.Background()
 	t.Run("a commenter without write access is ignored", func(t *testing.T) {
 		e := newApplyEnv(t)
-		pr := e.botPull(t, "Closes #4\n\n"+section(e.ci, ciNotInDiff))
+		pr := e.botPull(t, "Closes #4\n\n"+ciSectionAt(e.ci, ciNotInDiff))
 		e.mem.AddComment(pr.Number, "stranger", "/ai apply-ci "+e.digest)
 		n, err := e.svc.HandleIssue(ctx, pr.Number)
 		if err != nil || n != 0 {
@@ -551,7 +551,7 @@ func TestApplyCICommandGates(t *testing.T) {
 	})
 	t.Run("a paused harness declines it", func(t *testing.T) {
 		e := newApplyEnv(t)
-		pr := e.botPull(t, "Closes #4\n\n"+section(e.ci, ciNotInDiff))
+		pr := e.botPull(t, "Closes #4\n\n"+ciSectionAt(e.ci, ciNotInDiff))
 		e.svc.Paused = true
 		e.command(t, pr.Number, e.digest)
 		if e.written() != "0 applies, 0 pushes, 1 pulls" || !strings.Contains(lastComment(e.mem, pr.Number), "The harness is paused") {
@@ -560,7 +560,7 @@ func TestApplyCICommandGates(t *testing.T) {
 	})
 	t.Run("a line comment says only ask works", func(t *testing.T) {
 		e := newApplyEnv(t)
-		pr := e.botPull(t, "Closes #4\n\n"+section(e.ci, ciNotInDiff))
+		pr := e.botPull(t, "Closes #4\n\n"+ciSectionAt(e.ci, ciNotInDiff))
 		e.mem.AddLineComment(pr.Number, forge.LineComment{Author: "dev", Body: "/ai apply-ci " + e.digest, Path: "main.go", Line: 1})
 		if _, err := e.svc.HandleIssue(ctx, pr.Number); err != nil {
 			t.Fatal(err)
@@ -615,6 +615,18 @@ func TestAgentRunsNeverApplyCIChanges(t *testing.T) {
 	}
 	if len(work.pushed) != 1 {
 		t.Errorf("pushed %v", work.pushed)
+	}
+
+	// `/ai resolve-conflicts` runs the implementer the same way: its CI changes are handed over too.
+	rwork := &fakeWork{merges: conflictIn(".gitea/workflows/ci.yaml", "Makefile"),
+		changed: [][]string{{".gitea/workflows/ci.yaml", ".github/workflows/release.yaml", "Makefile"}, {"Makefile"}}}
+	e := newResolveEnv(t, "status/in-review", rwork, agent.Result{Text: "Makefile: kept both targets"})
+	e.command(t, 5, "")
+	if len(rwork.restored) != 2 || len(rwork.applies) != 0 || len(rwork.pushed) != 1 {
+		t.Fatalf("resolve-conflicts: restored %v, applies %d, pushed %v", rwork.restored, len(rwork.applies), rwork.pushed)
+	}
+	if !someComment(e.mem, e.pr.Number, "diff --git a/.github/workflows/release.yaml") {
+		t.Errorf("resolve-conflicts: no handoff on the pull request: %q", e.mem.Comments[e.pr.Number])
 	}
 }
 

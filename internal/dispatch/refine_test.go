@@ -478,7 +478,7 @@ func TestRefinerReportIntegration(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			is := forge.Issue{Number: 1, Title: "`harness version --json`"}
-			res := runRealRefiner(t, RefineTask("homelab/ai-harness", is, nil, "main", "", versionJSONRequest, nil, tt.verdict))
+			res := runRealRefiner(t, RefineTask("homelab/ai-harness", is, nil, "main", "", versionJSONRequest, nil, tt.verdict).String())
 			if q := needsInputLine.FindStringSubmatch(res.Text); q != nil {
 				t.Fatalf("the refiner asked instead of refining a clear ticket: %s", q[1])
 			}
@@ -543,7 +543,7 @@ func TestRefinerUnclearAnswerIntegration(t *testing.T) {
 		questionMarker}
 	answer := forge.Comment{ID: 3, Author: "dev", Body: "1. Wouldn't rejecting them break scripts that already call `harness version` with extra arguments?\n2. (a)"}
 	is := forge.Issue{Number: 1, Title: "`harness version --json`"}
-	res := runRealRefiner(t, RefineTask("homelab/ai-harness", is, []forge.Comment{question, answer}, "main", "", versionJSONRequest, &answer, verdictTask{}))
+	res := runRealRefiner(t, RefineTask("homelab/ai-harness", is, []forge.Comment{question, answer}, "main", "", versionJSONRequest, &answer, verdictTask{}).String())
 
 	if q := needsInputLine.FindStringSubmatch(res.Text); q != nil {
 		t.Logf("asked again, %d turns, $%.2f: %s", res.Turns, res.CostUSD, q[1])
