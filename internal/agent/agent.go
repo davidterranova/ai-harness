@@ -668,6 +668,12 @@ type Request struct {
 	Dir string
 	// Delegation is the run's subagent plan (Config.Plan); the zero value offers no subagent.
 	Delegation Delegation
+	// Resume, when set, runs the call as a resume of that CLI session (`claude -p --resume <id>`), in
+	// Dir, where the CLI stores its sessions. It must be a UUID (ValidSessionID): Run refuses any other
+	// with a *ResumeError and starts nothing.
+	Resume string
+	// MaxTurns is the call's turn limit; 0 means the agent's own (Agent.MaxTurns).
+	MaxTurns int
 }
 
 // Result is the outcome of a run.
@@ -690,6 +696,12 @@ type Result struct {
 	ByModel map[string]usage.Usage
 	// Delegation is the plan the run had; the dispatcher sets it, for the footer.
 	Delegation Delegation
+	// SessionID is the CLI's session of the call, which Request.Resume can resume; empty when the
+	// stream gives none or gives one that is not a UUID.
+	SessionID string
+
+	// subtype is the result event's subtype ("success", "error_max_turns", …).
+	subtype string
 
 	// modelIn and modelCost are the input tokens and cost summed over the CLI's per-model figures, kept
 	// for the opt-in real-CLI tests to compare with the totals.
