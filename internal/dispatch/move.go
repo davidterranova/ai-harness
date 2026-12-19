@@ -174,7 +174,11 @@ func (s *Service) resume(ctx context.Context, number int64, cmd Command) error {
 	if err != nil {
 		return fmt.Errorf("list comments of #%d: %w", ticket, err)
 	}
-	if d, ok := pendingDeferral(comments, s.Bot, ticket); ok && d.until.After(s.now()) && is.Open {
+	entry, err := s.stateEntry(ctx, is)
+	if err != nil {
+		return err
+	}
+	if d, ok := pendingDeferral(comments, s.Bot, ticket, entry); ok && d.until.After(s.now()) && is.Open {
 		// The deferred run still waits for the reset (EC-7): the reconcile wakes it then.
 		s.setAgentLabel(ctx, ticket, labelDeferred)
 		s.Log.Info("resumed ticket waits for the usage limit to reset", "issue", ticket, "agent", d.agent, "until", d.until.UTC().Format(time.RFC3339))

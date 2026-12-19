@@ -518,7 +518,7 @@ func (s *Service) resumeFixRound(ctx context.Context, is forge.Issue, w workflow
 		}
 	}
 	// A round the usage limit stopped is taken up once the limit has reset, as after a retry marker.
-	if d, ok := pendingDeferral(comments, s.Bot, n); ok && d.kind == deferralFix && d.entry == entry &&
+	if d, ok := pendingDeferral(comments, s.Bot, n, entry); ok && d.kind == deferralFix &&
 		d.comment.ID > claimID && d.comment.ID > retry && !d.until.After(s.now()) {
 		retry = d.comment.ID
 	}
