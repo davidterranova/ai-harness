@@ -69,6 +69,7 @@ func newDeferEnv(t *testing.T) *deferEnv {
 func (e *deferEnv) job(runner agent.Runner) *Service {
 	svc := *e.base
 	svc.Runner = runner
+	svc.undeferred = nil
 	return &svc
 }
 
@@ -260,6 +261,75 @@ func TestTheGateHoldsRunsWhileAnotherTicketIsDeferred(t *testing.T) {
 	}
 }
 
+// AC-48, NFR-2: across a state run with a two-attempt check-fix loop, the gate makes one filtered
+// listing and reads no comments when no ticket is deferred. Only a ticket the job took ai/deferred off
+// is read, once. The reads are compared with those of the same run on a retried ticket, which the gate
+// skips.
+func TestTheGateReadsNothingMoreWithoutADeferredTicket(t *testing.T) {
+	tests := map[string]struct {
+		deferred bool // #4 has a deferral whose reset has passed, and still carries ai/deferred
+		extra    int  // the gate's comment reads of #4
+	}{
+		"no deferred ticket":                {},
+		"the ticket's own expired deferral": {deferred: true, extra: 1},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			run := func(retried bool) (*countingForge, int) {
+				e := newDeferEnv(t)
+				if tc.deferred {
+					e.deferUntil(4, at(16, 50))
+					e.clock.now = at(16, 51)
+				}
+				failed := false
+				e.base.States.Checks = func(context.Context, string, string) (string, error) {
+					if failed {
+						return "ok", nil
+					}
+					failed = true
+					return "FAIL", errors.New("exit 1")
+				}
+				runner := &limitRunner{steps: []limitStep{{res: agent.Result{Text: "COMMIT: build: add a Makefile (#4)\n\nDone."}}}}
+				counting := &countingForge{Memory: e.mem, reads: map[int64]int{}}
+				svc := e.job(runner)
+				svc.T = counting
+				if retried {
+					svc.retried = map[int64]bool{4: true}
+				}
+				if ran, err := svc.RunState(context.Background(), 4); err != nil || !ran {
+					t.Fatalf("RunState = %t, %v", ran, err)
+				}
+				return counting, runner.calls
+			}
+			base, baseCalls := run(true)
+			got, calls := run(false)
+
+			if calls != 2 || baseCalls != 2 {
+				t.Fatalf("the CLI started %d and %d times, want 2 attempts", calls, baseCalls)
+			}
+			if got.filtered != 1 || base.filtered != 0 {
+				t.Errorf("%d filtered listings, want 1", got.filtered)
+			}
+			issues := map[int64]bool{4: true}
+			for n := range got.reads {
+				issues[n] = true
+			}
+			for n := range base.reads {
+				issues[n] = true
+			}
+			for n := range issues {
+				want := base.reads[n]
+				if n == 4 {
+					want += tc.extra
+				}
+				if got.reads[n] != want {
+					t.Errorf("#%d: %d comment reads, want %d", n, got.reads[n], want)
+				}
+			}
+		})
+	}
+}
+
 // FR-10, EC-8: the agent of a ticket that moved during its deferral starts no earlier than the reset,
 // though the run took the ticket's ai/deferred off before the gate listed the deferred tickets; the
 // held run is deferred again, so the ticket keeps its label.
@@ -324,11 +394,11 @@ func TestRunAgentCountsTheTicketsOwnDeferral(t *testing.T) {
 			ctx := context.Background()
 			e := newDeferEnv(t)
 			e.deferUntil(4, at(16, 50))
-			e.base.setAgentLabel(ctx, 4, labelWorking) // as every path does before it runs the agent
 			e.clock.now = tc.now
 			runner := &limitRunner{steps: []limitStep{{res: agent.Result{Text: "Done."}}}}
 			svc := e.job(runner)
 			svc.T = &failComments{Memory: e.mem, issue: tc.failOn}
+			svc.setAgentLabel(ctx, 4, labelWorking) // as every path does before it runs the agent
 			if tc.retried {
 				svc.retried = map[int64]bool{4: true}
 			}

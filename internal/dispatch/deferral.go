@@ -233,25 +233,37 @@ func (s *Service) gate(ctx context.Context) (time.Time, bool) {
 	return s.gateUntil, s.gateUntil.After(s.now())
 }
 
+// noteUndeferred records that this job took ai/deferred off ticket number, so the gate's listing may
+// miss its pending deferral (held).
+func (s *Service) noteUndeferred(number int64) {
+	if s.undeferred == nil {
+		s.undeferred = map[int64]bool{}
+	}
+	s.undeferred[number] = true
+}
+
 // held returns the reset time the run of an agent on ticket issue waits for, and whether it must wait:
-// the gate's, or the ticket's own pending deferral. The gate's listing misses the ticket's own deferral,
-// since the run's path set ai/working, which removed ai/deferred, before the run reached the gate
-// (FR-10, EC-8): its comments are read too. A run `/ai retry` asked for is never held (FR-11). A ticket
-// whose comments cannot be read is logged and its run is not held for it: the gate fails open.
+// the gate's, or the ticket's own pending deferral. The gate's listing misses the ticket's own deferral
+// when the run's path set ai/working, which removed ai/deferred, before the run reached the gate
+// (FR-10, EC-8): the comments of a ticket this job took ai/deferred off are read too, once per job, and
+// no other ticket's, so a job with no deferred ticket reads nothing more (NFR-2). A run `/ai retry`
+// asked for is never held (FR-11). A ticket whose comments cannot be read is logged and its run is not
+// held for it: the gate fails open.
 func (s *Service) held(ctx context.Context, issue int64) (time.Time, bool) {
 	if s.retried[issue] {
 		return time.Time{}, false
 	}
-	if until, held := s.gate(ctx); held {
-		return until, true
+	if until, held := s.gate(ctx); held || !s.undeferred[issue] {
+		return until, held
 	}
+	delete(s.undeferred, issue) // read once: a deferral this job writes reaches the gate in deferTicket
 	comments, err := s.T.ListComments(ctx, issue)
 	if err != nil {
 		s.Log.Warn("cannot read the ticket's deferral; the run is not held for it", "issue", issue, "error", err)
 		return s.gateUntil, false
 	}
 	if d, ok := pendingDeferral(comments, s.Bot, issue, anyStay); ok && d.until.After(s.gateUntil) {
-		s.gateUntil = d.until // the ticket's label may be gone: the job's later runs wait as well
+		s.gateUntil = d.until // the ticket's label is gone: the job's later runs wait as well
 	}
 	return s.gateUntil, s.gateUntil.After(s.now())
 }
@@ -423,27 +435,15 @@ func (s *Service) editDeferral(ctx context.Context, d deferral, supersede bool, 
 	return s.T.EditComment(ctx, d.comment.ID, nextactions.Carry(body, nextactions.Strip(body)+"\n\n"+note))
 }
 
-// hasCommandDeferral reports whether the bot deferred a command among comments.
-func hasCommandDeferral(comments []forge.Comment, bot string) bool {
-	for _, c := range comments {
-		if d, ok := parseDeferral(c); ok && c.Author == bot && d.kind == deferralCommand {
-			return true
-		}
-	}
-	return false
-}
-
 // resumeCommands runs again the deferred commands that are due in this job (FR-13): the one of issue
-// number, whose comments are given, and the ones of the tickets `/ai retry` asked for (TD-5). Nothing
-// runs while the harness is paused (EC-11).
+// number, read from its comments, which are given, and the ones of the tickets `/ai retry` asked for
+// (TD-5), whose comments are read. A ticket with no due command deferral costs no call (NFR-2).
+// Nothing runs while the harness is paused (EC-11).
 func (s *Service) resumeCommands(ctx context.Context, number int64, comments []forge.Comment) error {
 	if s.Paused {
 		return nil
 	}
-	var tickets []int64
-	if s.retried[number] || hasCommandDeferral(comments, s.Bot) {
-		tickets = append(tickets, number)
-	}
+	tickets := []int64{number}
 	for t := range s.retried {
 		if t != number {
 			tickets = append(tickets, t)
@@ -452,11 +452,22 @@ func (s *Service) resumeCommands(ctx context.Context, number int64, comments []f
 	slices.Sort(tickets)
 	var errs []error
 	for _, t := range tickets {
-		if err := s.resumeCommand(ctx, t); err != nil {
+		if err := s.resumeCommand(ctx, t, number, comments); err != nil {
 			errs = append(errs, fmt.Errorf("resume the deferred command of #%d: %w", t, err))
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// dueCommand returns the pending command deferral of ticket among its comments, if it is due: its reset
+// time has passed, or `/ai retry` asked for it in this job.
+func (s *Service) dueCommand(ticket int64, comments []forge.Comment) (deferral, bool) {
+	// Any stay: deferredCommand retires a command deferral whose ticket moved.
+	d, ok := pendingDeferral(comments, s.Bot, ticket, anyStay)
+	if !ok || d.kind != deferralCommand || (d.until.After(s.now()) && !s.retried[ticket]) {
+		return deferral{}, false
+	}
+	return d, true
 }
 
 // resumeCommand runs the pending command deferral of a ticket once, when the usage limit has reset or
@@ -465,14 +476,21 @@ func (s *Service) resumeCommands(ctx context.Context, number int64, comments []f
 // (FR-29), and links the claim from the deferral comment, unless the claim was withdrawn. A ticket that moved since, or a command
 // gone or no longer allowed, does not run (FR-15): its deferral is retired with a note. A command gone
 // or no longer allowed still puts back its label; a ticket that moved keeps the labels of its new state.
-func (s *Service) resumeCommand(ctx context.Context, ticket int64) error {
+// The comments of issue known, read when the job started, are given: a ticket with no due command
+// deferral among them is not read again (NFR-2). Since the commands this job handled may have changed
+// the deferral (a fix round deferred since supersedes it), the ticket is read again before it runs.
+func (s *Service) resumeCommand(ctx context.Context, ticket, known int64, knownComments []forge.Comment) error {
+	if ticket == known {
+		if _, due := s.dueCommand(ticket, knownComments); !due {
+			return nil
+		}
+	}
 	comments, err := s.T.ListComments(ctx, ticket)
 	if err != nil {
 		return fmt.Errorf("list comments of #%d: %w", ticket, err)
 	}
-	// Any stay: deferredCommand retires a command deferral whose ticket moved.
-	d, ok := pendingDeferral(comments, s.Bot, ticket, anyStay)
-	if !ok || d.kind != deferralCommand || (d.until.After(s.now()) && !s.retried[ticket]) {
+	d, ok := s.dueCommand(ticket, comments)
+	if !ok {
 		return nil
 	}
 	is, err := s.T.GetIssue(ctx, ticket)

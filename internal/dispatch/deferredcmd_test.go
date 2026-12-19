@@ -225,11 +225,12 @@ func TestADeferredAskIsAnsweredOnceAfterTheReset(t *testing.T) {
 				t.Fatalf("no deferral: %q", mem.Comments[7])
 			}
 
-			// Before the reset, another event on the issue runs nothing.
+			// Before the reset, another event on the issue runs nothing, and reads the issue's comments
+			// once, as any job does (NFR-2).
 			c.now = at(16, 30)
-			job := func() *Service { j := *svc; j.gateRead, j.gateUntil = false, time.Time{}; return &j }
-			if _, err := job().HandleIssue(ctx, 7); err != nil || runner.calls != 1 {
-				t.Fatalf("before the reset: calls %d, %v", runner.calls, err)
+			job := func() *Service { j := *svc; j.gateRead, j.gateUntil, j.undeferred = false, time.Time{}, nil; return &j }
+			if reads, err := commentReads(ctx, mem, job(), 7); err != nil || runner.calls != 1 || reads != 1 {
+				t.Fatalf("before the reset: calls %d, %d comment reads, %v", runner.calls, reads, err)
 			}
 
 			// After the reset, the reconcile wakes it and the issue's job answers it once.
@@ -275,8 +276,21 @@ func TestADeferredAskIsAnsweredOnceAfterTheReset(t *testing.T) {
 			if n := pendingCount(t, mem, 7); n != 0 {
 				t.Errorf("%d pending deferrals after the answer", n)
 			}
+			// NFR-2: once resumed, the old deferral costs a later job no other read.
+			if reads, err := commentReads(ctx, mem, job(), 7); err != nil || reads != 1 || runner.calls != tc.calls {
+				t.Errorf("a later job: %d comment reads, want 1; calls %d; %v", reads, runner.calls, err)
+			}
 		})
 	}
+}
+
+// commentReads runs the job of issue n on mem with no new command, and returns how many times it read
+// the issue's comments.
+func commentReads(ctx context.Context, mem *forge.Memory, j *Service, n int64) (int, error) {
+	counting := &countingForge{Memory: mem, reads: map[int64]int{}}
+	j.T = counting
+	_, err := j.HandleIssue(ctx, n)
+	return counting.reads[n], err
 }
 
 // resolveDeferEnv is the resolve env with a conflict the implementer resolves, a settable clock, and
@@ -298,7 +312,7 @@ func resolveDeferEnv(t *testing.T, label string, then ...limitStep) (*resolveEnv
 // job is a new dispatch job of the env: a Service whose gate has read nothing.
 func (e *resolveEnv) job() *Service {
 	j := *e.svc
-	j.gateRead, j.gateUntil, j.retried = false, time.Time{}, nil
+	j.gateRead, j.gateUntil, j.retried, j.undeferred = false, time.Time{}, nil, nil
 	return &j
 }
 
@@ -739,7 +753,7 @@ func TestRetryRunsADeferredAskWithoutAWorkflow(t *testing.T) {
 			}
 			mem.AddComment(7, "dev", "/ai retry")
 			j := *svc
-			j.gateRead, j.gateUntil = false, time.Time{}
+			j.gateRead, j.gateUntil, j.undeferred = false, time.Time{}, nil
 			if _, err := j.HandleIssue(ctx, 7); err != nil {
 				t.Fatal(err)
 			}
