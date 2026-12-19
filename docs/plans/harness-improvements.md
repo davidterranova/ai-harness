@@ -41,7 +41,7 @@ Track progress in this table. ☐ not done, ☑ done (merged on the default bran
 | ☑ | 7 | Resume the session on a check retry and after max turns | Cost, quality | M | – | #362 (parts' PRs #369, #370, #371; to main: PR #364) |
 | ☐ | 8 | Tell agents their limits | Quality, waste | S | – |  |
 | ☐ | 9 | A round-aware reviewer, and a scorecard only for a person | Cost (33% of spend) | S | – |  |
-| ☐ | 10 | Delegation off by default; trim its prompt text | Cost, simplicity | S | – |  |
+| ☑ | 10 | Delegation off by default; trim its prompt text | Cost, simplicity | S | – | #379 |
 | ☐ | 11 | Trim the refinement template and the prompt rituals | Cost, readability | S | – |  |
 | ☑ | 12 | Run the challenger only on risky tickets | Cost | XS | – | #334 (PR #336) |
 | ☑ | 13 | An explicit effort for every agent | Predictability | XS | – | #331 (PR #333) |

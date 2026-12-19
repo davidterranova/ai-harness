@@ -24,13 +24,9 @@ const (
 	ReasonNoRank  = "no rank"
 )
 
-// Names of the subagents the harness defines, the only ones a run may use.
-const (
-	// SubagentScout searches, extracts and runs commands, on M-2; it cannot edit.
-	SubagentScout = "harness-scout"
-	// SubagentPatcher applies a patch the main agent specified exactly, on M-1.
-	SubagentPatcher = "harness-patcher"
-)
+// SubagentScout is the one subagent the harness defines, the only one a run may use: it searches,
+// extracts and runs commands, on M-2, and cannot edit.
+const SubagentScout = "harness-scout"
 
 // tiers are the claude.yaml aliases from the lowest rank to the highest.
 var tiers = []string{"fast", "default", "strong", "xstrong"}
@@ -72,18 +68,16 @@ type Delegation struct {
 	// Off is the reason when it does not: ReasonCatalog, ReasonProject, ReasonFast or ReasonNoRank.
 	// Empty for a run whose plan was not made.
 	Off string
-	// M1 and M2 are the model ids of the patching and the searching subagent, set when On.
-	M1, M2 string
-	// Patches is whether the patching subagent is offered too.
-	Patches bool
+	// M2 is the model id of the searching subagent, set when On.
+	M2 string
 	// MaxTurns limits each subagent call.
 	MaxTurns int
 }
 
 // Plan decides whether a run of agent a (with its final model) delegates, and on which models.
 // projectOff is the repository's switch in project.yaml. The catalog's choice comes first, then the
-// repository's, then the model's rank: M-1 is one rank below the run's model and M-2 two, never
-// below fast, and a run on fast or on a model of no rank does not delegate.
+// repository's, then the model's rank: M-2 is two ranks below the run's model, never below fast,
+// and a run on fast or on a model of no rank does not delegate.
 func (c Config) Plan(a Agent, projectOff bool) Delegation {
 	switch {
 	case !a.Delegate:
@@ -98,12 +92,11 @@ func (c Config) Plan(a Agent, projectOff bool) Delegation {
 	case 0:
 		return Delegation{Off: ReasonFast}
 	}
-	m1, ok1 := c.Claude.Models[tiers[max(rank-1, 0)]]
-	m2, ok2 := c.Claude.Models[tiers[max(rank-2, 0)]]
-	if !ok1 || !ok2 {
+	m2, ok := c.Claude.Models[tiers[max(rank-2, 0)]]
+	if !ok {
 		return Delegation{Off: ReasonNoRank}
 	}
-	return Delegation{On: true, M1: m1, M2: m2, Patches: a.DelegatePatches, MaxTurns: a.SubagentMaxTurns}
+	return Delegation{On: true, M2: m2, MaxTurns: a.SubagentMaxTurns}
 }
 
 // rank is the position of the alias a model id resolves to in tiers; -1 when it matches none. When
@@ -229,13 +222,10 @@ type subagentDef struct {
 const scoutPrompt = `You are a scout working for a main agent that has briefed you. Do exactly what the brief asks: search the checkout, read files, git history and command output, or run the build, test, vet and lint commands the brief names. You cannot edit files and you must not try. You may run make only for its check targets (make test, vet, lint, fmt-check, check, validate), and golangci-lint only as golangci-lint run.
 Return only what the main agent needs: file paths with line numbers, short quotes, the failing tests or errors with their messages. Do not paste whole files or full command output. If you could not finish or a command was refused, say so plainly.`
 
-const patcherPrompt = `You are a patcher working for a main agent that has specified a mechanical change exactly. Make that change and nothing else: no extra edits, no refactoring, no deviation from the brief. Then run the build the brief names and report the files you changed and any build errors.
-If the brief is unclear or the change does not fit the code as described, stop and say so instead of guessing.`
-
-// subagentArgs are what offers the plan's subagents: the definitions as JSON (for the file of
-// --agents), and the tool rules that allow only them. The subagents' tools are the main agent's (allow
-// and deny, with the repository's additions) and never more: the scout loses what writes, and neither
-// may start subagents. A run without delegation gets no JSON and no rules.
+// subagentArgs are what offers the plan's scout: its definition as JSON (for the file of --agents),
+// and the tool rule that allows only it. The scout's tools are the main agent's (allow and deny, with
+// the repository's additions) and never more: it loses what writes, and may not start subagents. A
+// run without delegation gets no JSON and no rules.
 func (d Delegation) subagentArgs(allow, deny []string) (defs string, allowRules, denyRules []string) {
 	if !d.On {
 		return "", nil, nil
@@ -252,17 +242,6 @@ func (d Delegation) subagentArgs(allow, deny []string) (defs string, allowRules,
 		},
 	}
 	allowRules = []string{"Agent(" + SubagentScout + ")"}
-	if d.Patches {
-		subagents[SubagentPatcher] = subagentDef{
-			Description:     "Applies a mechanical patch the main agent has specified exactly, such as a rename or the same change at many call sites, then builds.",
-			Prompt:          patcherPrompt,
-			Tools:           slices.Clone(allow),
-			DisallowedTools: subDeny,
-			Model:           d.M1,
-			MaxTurns:        d.MaxTurns,
-		}
-		allowRules = append(allowRules, "Agent("+SubagentPatcher+")")
-	}
 	raw, err := json.Marshal(subagents)
 	if err != nil {
 		// Strings, string slices and ints always marshal: a failure is a programming error, and a run

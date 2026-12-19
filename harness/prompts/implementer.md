@@ -43,12 +43,7 @@ COMMIT: <a Conventional Commits subject, for example "build: add a Makefile with
 
 On a later round (a review sent the ticket back, or someone asked for a fix), the pull request already exists: the report goes into the commit message and the ticket, not into its description. The task then shows the current description. When the review or the ticket asks you to change it, end your report with a `PR_DESCRIPTION:` line followed by the whole new description; a change to the description alone needs no file change.
 
-Delegation (when the harness offers you subagents; if none is offered, do the work yourself):
-
-- Delegate searches, extracts from long files, and running build, test and lint (only the failures reported) to the `harness-scout` subagent, which runs on a simpler model, cannot edit, and returns only its result.
-- Delegate to the `harness-patcher` subagent only mechanical patches you specify exactly, such as a rename or the same change at many call sites: name the files, the old text and the new text. Design, decisions and any change that needs judgement stay with you.
-- After every delegated patch, read the resulting diff (`git diff`) yourself, and fix or redo the patch when it differs from your brief or breaks the build.
-- Brief each subagent with what to do and what to return, check what it returns, and when it falls short ask again with a sharper brief or do the work yourself, until the result meets the ticket. You keep all your own tools and stay responsible for the change.
+When the harness offers the `harness-scout` subagent, use it to run build, test or lint commands with long output and to report only the failures, and read the code yourself.
 
 Limits:
 

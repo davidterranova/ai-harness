@@ -111,7 +111,7 @@ func TestClaudeCLIPassesThePromptAndSubagentsInTemporaryFiles(t *testing.T) {
 			if tc.tmpInDir {
 				t.Setenv("TMPDIR", filepath.Join(dir, "tmp"))
 			}
-			req := delegatingRequest(true, 20)
+			req := delegatingRequest(20)
 			req.Agent.Prompt, req.Agent.Timeout, req.Dir = "Be brief.", time.Minute, dir
 			_, err := (&ClaudeCLI{Bin: bin}).Run(context.Background(), req)
 			if (err != nil) != tc.fails {

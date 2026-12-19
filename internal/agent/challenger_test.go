@@ -38,8 +38,8 @@ func TestShippedChallenger(t *testing.T) {
 	if c.CanComment || c.CanOpenPR || c.CanReview || c.CanReproduce || c.CanRefine || c.CanDesign {
 		t.Errorf("the challenger has a capability: %+v", c)
 	}
-	if !c.Delegate {
-		t.Error("the challenger does not delegate")
+	if c.Delegate {
+		t.Error("the challenger delegates; only the implementer does")
 	}
 	for _, tool := range []string{"Edit", "Write", "MultiEdit", "NotebookEdit", "WebFetch", "WebSearch", "Read(//proc/**)"} {
 		if slices.Contains(c.Allow, tool) {

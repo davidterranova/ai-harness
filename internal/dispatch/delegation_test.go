@@ -38,7 +38,7 @@ func commentsBy(author string, bodies ...string) []forge.Comment {
 
 func TestRunAgentPlansDelegationFromTheFinalModel(t *testing.T) {
 	const (
-		fast, def, strong, xstrong = "claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5", "claude-fable-5-2"
+		fast, def, xstrong = "claude-haiku-5-5", "claude-sonnet-5-5", "claude-fable-5-2"
 	)
 	tests := map[string]struct {
 		agent      string
@@ -46,17 +46,19 @@ func TestRunAgentPlansDelegationFromTheFinalModel(t *testing.T) {
 		projectOff bool
 		on         bool
 		reason     string
-		m1, m2     string
+		m2         string
 	}{
-		"strong agent":                   {agent: "reviewer", on: true, m1: def, m2: fast},
-		"default agent":                  {agent: "reproducer", on: true, m1: fast, m2: fast},
-		"implementer is strong":          {agent: "implementer", on: true, m1: def, m2: fast},
-		"retry --model xstrong":          {agent: "reviewer", model: xstrong, on: true, m1: strong, m2: def},
-		"retry --model fast":             {agent: "reviewer", model: fast, reason: "fast"},
-		"a model id with no alias":       {agent: "reviewer", model: "claude-unknown-1", reason: "no rank"},
-		"project.yaml turns it off":      {agent: "implementer", projectOff: true, reason: "project.yaml"},
-		"the catalog turns it off":       {agent: "assistant", reason: "catalog"},
-		"the catalog beats project.yaml": {agent: "assistant", projectOff: true, reason: "catalog"},
+		"implementer is strong":                 {agent: "implementer", on: true, m2: fast},
+		"implementer, retry --model xstrong":    {agent: "implementer", model: xstrong, on: true, m2: def},
+		"implementer, retry --model default":    {agent: "implementer", model: def, on: true, m2: fast},
+		"implementer, retry --model fast":       {agent: "implementer", model: fast, reason: "fast"},
+		"implementer, a model id with no alias": {agent: "implementer", model: "claude-unknown-1", reason: "no rank"},
+		"project.yaml turns it off":             {agent: "implementer", projectOff: true, reason: "project.yaml"},
+		"the reviewer does not delegate":        {agent: "reviewer", reason: "catalog"},
+		"nor the reproducer":                    {agent: "reproducer", reason: "catalog"},
+		"reviewer, retry --model xstrong":       {agent: "reviewer", model: xstrong, reason: "catalog"},
+		"the catalog turns it off":              {agent: "assistant", reason: "catalog"},
+		"the catalog beats project.yaml":        {agent: "assistant", projectOff: true, reason: "catalog"},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -74,20 +76,30 @@ func TestRunAgentPlansDelegationFromTheFinalModel(t *testing.T) {
 				t.Fatal(err)
 			}
 			got := runner.calls[0].Delegation
-			if got.On != tc.on || got.Off != tc.reason || got.M1 != tc.m1 || got.M2 != tc.m2 {
+			if got.On != tc.on || got.Off != tc.reason || got.M2 != tc.m2 {
 				t.Fatalf("delegation = %+v", got)
 			}
 			if res.Delegation != got {
 				t.Errorf("result delegation = %+v, want the run's %+v", res.Delegation, got)
 			}
-			// One structured log entry per run.
+			wantFooter := "delegation on"
+			if !tc.on {
+				wantFooter = "delegation off (" + tc.reason + ")"
+			}
+			if f := footer(a, res, "https://git/run/1"); !strings.Contains(f, " · "+wantFooter+" · ") {
+				t.Errorf("footer misses %q:\n%s", wantFooter, f)
+			}
+			// One structured log entry per run, which names M-2 only.
 			if n := strings.Count(logs.String(), "msg=delegation"); n != 1 {
 				t.Fatalf("%d delegation log entries:\n%s", n, logs)
 			}
-			for _, want := range []string{"agent=" + tc.agent, "m1=" + strings.TrimSpace(tc.m1), "m2=" + strings.TrimSpace(tc.m2)} {
+			for _, want := range []string{"agent=" + tc.agent, "m2=" + strings.TrimSpace(tc.m2)} {
 				if !strings.Contains(logs.String(), want) {
 					t.Errorf("log misses %q:\n%s", want, logs)
 				}
+			}
+			if strings.Contains(logs.String(), " m1=") {
+				t.Errorf("log names M-1:\n%s", logs)
 			}
 			if tc.reason != "" && !strings.Contains(logs.String(), `reason="`+tc.reason+`"`) && !strings.Contains(logs.String(), "reason="+tc.reason) {
 				t.Errorf("log misses the reason %q:\n%s", tc.reason, logs)
@@ -148,29 +160,34 @@ func TestFooterSaysWhetherAndWhatDelegated(t *testing.T) {
 func TestParseRunReadsFootersFromBeforeDelegation(t *testing.T) {
 	old := "<sub>reviewer · claude-opus-5-5 · effort high · 12 turns · 3m1s · 120 in / 900 out tokens · ~$0.71 · v0.14.1 · [run](https://git/run/9)</sub>"
 	older := "<sub>implementer · claude-sonnet-5-5 · 4 turns · 1m0s · 1 in / 2 out tokens · ~$1.50 · [run](https://git/run/8)</sub>"
+	// A footer of a release where every agent delegated, with its subagent's model.
+	delegated := "<sub>reviewer · claude-opus-5-5, claude-haiku-5-5 · effort high · delegation on · 9 turns · 2m0s · 50 in / 400 out tokens · ~$0.40 · v0.14.1 · [run](https://git/run/7)</sub>"
 	for body, want := range map[string]RunInfo{
-		old:   {Agent: "reviewer", CostUSD: 0.71},
-		older: {Agent: "implementer", CostUSD: 1.50},
+		old:       {Agent: "reviewer", CostUSD: 0.71},
+		older:     {Agent: "implementer", CostUSD: 1.50},
+		delegated: {Agent: "reviewer", CostUSD: 0.40},
 	} {
 		if got, ok := ParseRun(body); !ok || got != want {
 			t.Errorf("ParseRun(%q) = %+v, %t, want %+v", body, got, ok, want)
 		}
 	}
-	newer := footer(agent.Agent{Name: "reviewer", Model: "opus"}, agent.Result{CostUSD: 0.9, Models: []string{"haiku"}, Delegation: agent.Delegation{On: true}}, "https://git/run/1")
-	comments := commentsBy("ai-bot", old, older, newer)
-	if got := botService().spentOn(1, comments); got < 3.11-1e-9 || got > 3.11+1e-9 {
-		t.Errorf("spentOn = %v, want 0.71 + 1.50 + 0.90 (the new footer's whole-run cost)", got)
+	newer := footer(agent.Agent{Name: "reviewer", Model: "opus"}, agent.Result{CostUSD: 0.9, Models: []string{"haiku"}, Delegation: agent.Delegation{Off: agent.ReasonCatalog}}, "https://git/run/1")
+	comments := commentsBy("ai-bot", old, older, delegated, newer)
+	if got := botService().spentOn(1, comments); got < 3.51-1e-9 || got > 3.51+1e-9 {
+		t.Errorf("spentOn = %v, want 0.71 + 1.50 + 0.40 + 0.90 (the new footer's whole-run cost)", got)
 	}
 }
 
 func TestPlaceholderSaysWhetherTheRunDelegates(t *testing.T) {
 	svc, _ := shippedService(t, &fakeRunner{}, false)
-	reviewer, _ := svc.Agents.Agent("reviewer")
-	if got := svc.placeholderLine(reviewer); !strings.Contains(got, "delegation on (M-1 claude-sonnet-5-5, M-2 claude-haiku-5-5)") {
+	implementer, _ := svc.Agents.Agent("implementer")
+	if got := svc.placeholderLine(implementer); !strings.Contains(got, "delegation on (M-2 claude-haiku-5-5)") || strings.Contains(got, "M-1") {
 		t.Errorf("placeholder = %s", got)
 	}
-	assistant, _ := svc.Agents.Agent("assistant")
-	if got := svc.placeholderLine(assistant); !strings.Contains(got, "delegation off (catalog)") {
-		t.Errorf("placeholder = %s", got)
+	for _, name := range []string{"refiner", "challenger", "architect", "reproducer", "reviewer", "assistant"} {
+		a, _ := svc.Agents.Agent(name)
+		if got := svc.placeholderLine(a); !strings.Contains(got, "delegation off (catalog)") {
+			t.Errorf("%s: placeholder = %s", name, got)
+		}
 	}
 }

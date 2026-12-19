@@ -572,12 +572,12 @@ func modelEffort(a agent.Agent) string {
 // placeholderLine is the line of a placeholder that names the run's agent, model and effort. It
 // holds no cost, no run link in the footer's form and no usage record, so ParseRun and spentOn
 // ignore it.
-// It also says whether the run delegates, and to which models.
+// It also says whether the run delegates, and to which model.
 func (s *Service) placeholderLine(a agent.Agent) string {
 	d := s.delegationFor(a)
 	line := fmt.Sprintf("%s · %s · %s", a.Name, modelEffort(a), d)
 	if d.On {
-		line += fmt.Sprintf(" (M-1 %s, M-2 %s)", d.M1, d.M2)
+		line += fmt.Sprintf(" (M-2 %s)", d.M2)
 	}
 	return "<sub>" + line + "</sub>"
 }
