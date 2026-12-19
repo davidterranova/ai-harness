@@ -122,7 +122,11 @@ func TestReviewRound(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			svc := &Service{Bot: bot, States: &StateRunner{}}
-			if got := svc.reviewCount(tt.comments, ticket).Round(); got != tt.want {
+			st, err := svc.reviewCount(context.Background(), ticket, tt.comments)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := st.Round(); got != tt.want {
 				t.Errorf("round = %d, want %d", got, tt.want)
 			}
 		})
@@ -158,7 +162,10 @@ func TestTheCapInForceComesFromTheProject(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			svc := &Service{Bot: bot, States: &StateRunner{}}
 			withReviewRounds(svc, tt.rounds)
-			st := svc.reviewCount(tt.comments, ticket)
+			st, err := svc.reviewCount(context.Background(), ticket, tt.comments)
+			if err != nil {
+				t.Fatal(err)
+			}
 			if st.Cap != tt.cap || st.Round() != tt.round {
 				t.Errorf("cap %d, round %d; want %d, %d", st.Cap, st.Round(), tt.cap, tt.round)
 			}
@@ -193,6 +200,16 @@ func TestTheGrantCeilingComesFromTheProject(t *testing.T) {
 
 func ptrInt(n int) *int { return &n }
 
+// nextRound is the round of the ticket's next review.
+func nextRound(t *testing.T, svc *Service, comments []forge.Comment, ticket int64) int {
+	t.Helper()
+	st, err := svc.reviewCount(context.Background(), ticket, comments)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return st.Round()
+}
+
 // Every record the writer makes is read back as its own kind.
 func TestReviewCountBodiesReadBack(t *testing.T) {
 	for _, e := range []reviewEvent{
@@ -203,11 +220,112 @@ func TestReviewCountBodiesReadBack(t *testing.T) {
 		{Kind: reviewEventRestart, Author: "dev", Source: sourceComment, ID: 12},
 		{Kind: reviewEventRestart, Author: "a.b-c_d", Source: sourceReview, ID: 34},
 		{Kind: reviewEventRestart, Author: "some-app[bot]", Source: sourceComment, ID: 56},
+		{Kind: reviewEventGrant, Author: "dev", Rounds: 2, Cmd: 6900, On: 41},
+		{Kind: reviewEventGrant, Author: "a.b-c_d", Rounds: 1, Cmd: 7, On: 4},
 	} {
 		c := forge.Comment{ID: 1, Author: "ai-bot", Body: reviewCountBody(4, e)}
-		if got := reviewRecord(c, "ai-bot", 4); got != e.Kind {
-			t.Errorf("reviewRecord(%q) = %q, want %q", c.Body, got, e.Kind)
+		got, ok := reviewRecord(c, "ai-bot", 4)
+		if !ok || got.Kind != e.Kind {
+			t.Errorf("reviewRecord(%q) = %+v, %t, want %q", c.Body, got, ok, e.Kind)
 		}
+		if e.Kind == reviewEventGrant && got != e {
+			t.Errorf("grant read back as %+v, want %+v", got, e)
+		}
+	}
+}
+
+// FR-10, TD-2: the grant record names the person, the rounds and the command, says "round" for one.
+func TestTheGrantRecordReads(t *testing.T) {
+	two := reviewCountBody(4, reviewEvent{Kind: reviewEventGrant, Author: "alice", Rounds: 2, Cmd: 6900, On: 41})
+	want := "**ai-harness**: @alice granted 2 more review rounds by a command on #41; the review count starts again.\n\n<!-- ai-harness:review-count #4 event=grant rounds=2 cmd=6900 on=41 -->"
+	if two != want {
+		t.Errorf("record:\n%s\nwant:\n%s", two, want)
+	}
+	if one := reviewCountBody(4, reviewEvent{Kind: reviewEventGrant, Author: "alice", Rounds: 1, Cmd: 1, On: 4}); !strings.Contains(one, "1 more review round by") {
+		t.Errorf("record of one round: %s", one)
+	}
+	for name, c := range map[string]forge.Comment{
+		"quoted":           {ID: 1, Author: "ai-bot", Body: "> " + two},
+		"inside a report":  {ID: 1, Author: "ai-bot", Body: "report\n\n" + two},
+		"neutralised":      {ID: 1, Author: "ai-bot", Body: neutralise(two)},
+		"by a person":      {ID: 1, Author: "dev", Body: two},
+		"of another issue": {ID: 1, Author: "ai-bot", Body: reviewCountBody(7, reviewEvent{Kind: reviewEventGrant, Author: "alice", Rounds: 2, Cmd: 6900, On: 41})},
+	} {
+		if e, ok := reviewRecord(c, "ai-bot", 4); ok {
+			t.Errorf("%s: read as a record %+v", name, e)
+		}
+	}
+}
+
+// FR-11, FR-13, FR-14, TD-5, AC-11 to AC-13, AC-25, AC-26: the cap in force after a grant.
+func TestTheCapInForceAfterAGrant(t *testing.T) {
+	const ticket = int64(4)
+	changes := func(r int) string {
+		return reviewCountBody(ticket, reviewEvent{Kind: reviewEventChanges, Round: r, Cap: 3})
+	}
+	grant := func(n int, cmd int64) string {
+		return reviewCountBody(ticket, reviewEvent{Kind: reviewEventGrant, Author: "dev", Rounds: n, Cmd: cmd, On: ticket})
+	}
+	stop := []string{changes(1), changes(2), changes(3)}
+	tests := []struct {
+		name      string
+		commands  []string // dev's comments, before the records
+		records   []string
+		ceiling   int // limits.max_review_rounds; 0 leaves it unset
+		cap, cnt  int
+		stopped   bool
+		forgedLog bool
+	}{
+		{"stopped at the default cap", nil, stop, 0, 3, 3, true, false},
+		{"a grant of 2 starts the count with 2 as the cap", []string{"/ai retry --rounds 2"}, append(stop, grant(2, 1)), 0, 2, 0, false, false},
+		{"the first counted review after it goes on", []string{"/ai retry --rounds 2"}, append(stop, grant(2, 1), changes(1)), 0, 2, 1, false, false},
+		{"the second stops", []string{"/ai retry --rounds 2"}, append(stop, grant(2, 1), changes(1), changes(2)), 0, 2, 2, true, false},
+		{"a restart brings back the repository's cap", []string{"/ai retry --rounds 2"},
+			append(stop, grant(2, 1), changes(1), reviewCountBody(ticket, reviewEvent{Kind: reviewEventRestart, Author: "dev", Source: sourceComment, ID: 9})), 0, 3, 0, false, false},
+		{"an approval brings back the repository's cap", []string{"/ai retry --rounds 2"},
+			append(stop, grant(2, 1), reviewCountBody(ticket, reviewEvent{Kind: reviewEventApprove})), 0, 3, 0, false, false},
+		{"a grant above a lowered ceiling counts as the ceiling", []string{"/ai retry --rounds 5"}, append(stop, grant(5, 1)), 3, 3, 0, false, false},
+		{"a grant whose command gives other rounds is ignored", []string{"/ai retry --rounds 1"}, append(stop, grant(4, 1)), 0, 3, 3, true, true},
+		{"a grant whose command is no retry is ignored", []string{"/ai fix --rounds 2 x"}, append(stop, grant(2, 1)), 0, 3, 3, true, true},
+		{"a grant naming no comment is ignored", nil, append(stop, grant(2, 77)), 0, 3, 3, true, true},
+		{"a second grant in a row does not count", []string{"/ai retry --rounds 2", "/ai retry --rounds 4"}, append(stop, grant(2, 1), grant(4, 2)), 0, 2, 0, false, false},
+		{"a grant after a forged one counts", []string{"/ai retry --rounds 2"}, append(stop, grant(4, 77), grant(2, 1)), 0, 2, 0, false, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, svc := setup(t, &fakeRunner{})
+			svc.States = &StateRunner{}
+			if tt.ceiling > 0 {
+				svc.States.Project.MaxReviewRounds = ptrInt(tt.ceiling)
+			}
+			var logs bytes.Buffer
+			svc.Log = slog.New(slog.NewTextHandler(&logs, nil))
+			// The commands are comments 1, 2, …, the ids the records name; the records come after.
+			var comments []forge.Comment
+			for i, c := range tt.commands {
+				comments = append(comments, forge.Comment{ID: int64(i + 1), Author: "dev", Body: c})
+			}
+			for i, r := range tt.records {
+				comments = append(comments, forge.Comment{ID: int64(100 + i), Author: "ai-bot", Body: r})
+			}
+			st, err := svc.reviewCount(context.Background(), ticket, comments)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if st.Cap != tt.cap || st.Count != tt.cnt || st.stopped() != tt.stopped {
+				t.Errorf("cap %d, count %d, stopped %t; want %d, %d, %t", st.Cap, st.Count, st.stopped(), tt.cap, tt.cnt, tt.stopped)
+			}
+			if got := strings.Contains(logs.String(), "ignoring a grant no person asked for"); got != tt.forgedLog {
+				t.Errorf("log of an ignored grant: %t, want %t:\n%s", got, tt.forgedLog, logs.String())
+			}
+			if tt.forgedLog {
+				for _, field := range []string{"issue=4", "rounds=", "author=dev"} {
+					if !strings.Contains(logs.String(), field) {
+						t.Errorf("the log misses %q:\n%s", field, logs.String())
+					}
+				}
+			}
+		})
 	}
 }
 
@@ -600,7 +718,7 @@ func TestAChangesReviewCountsWhenTheRunFailsAfterIt(t *testing.T) {
 		t.Fatalf("labels %v", is.Labels)
 	}
 	comments, _ := mem.ListComments(ctx, 5)
-	if got := svc.reviewCount(comments, 5).Round(); got != 2 {
+	if got := nextRound(t, svc, comments, 5); got != 2 {
 		t.Errorf("after the failed run, the next round is %d, want 2", got)
 	}
 
@@ -610,7 +728,7 @@ func TestAChangesReviewCountsWhenTheRunFailsAfterIt(t *testing.T) {
 		t.Fatalf("RunState after the retry = %t, %v", ran, err)
 	}
 	comments, _ = mem.ListComments(ctx, 5)
-	if got := svc.reviewCount(comments, 5).Round(); got != 2 || len(runner.tasks) != 1 {
+	if got := nextRound(t, svc, comments, 5); got != 2 || len(runner.tasks) != 1 {
 		t.Errorf("after the retry: next round %d, reviewer runs %d; want 2 and 1", got, len(runner.tasks))
 	}
 }
@@ -633,7 +751,7 @@ func TestAPersonsFixRoundFinishedByRetryStartsTheCountAgain(t *testing.T) {
 		comments, _ := mem.ListComments(ctx, 5)
 		n := 0
 		for _, c := range comments {
-			if reviewRecord(c, mem.Bot, 5) == reviewEventRestart {
+			if e, ok := reviewRecord(c, mem.Bot, 5); ok && e.Kind == reviewEventRestart {
 				n++
 			}
 		}

@@ -210,7 +210,11 @@ func (s *Service) RunState(ctx context.Context, number int64) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	if o, ok := pendingOverride(comments, s.Bot, a.Name); ok {
+	o, ok, err := s.pendingOverride(ctx, is, comments, a.Name)
+	if err != nil {
+		return false, err
+	}
+	if ok {
 		a = o.apply(a)
 		s.Log.Info("model and effort set by a command", "issue", number, "agent", a.Name, "model", a.Model, "effort", a.Effort)
 	}
@@ -570,7 +574,9 @@ func (s *Service) raisedBudget(ctx context.Context, ticket int64, comments []for
 		usd, _ := strconv.ParseFloat(m[1], 64)
 		cmd, _ := strconv.ParseInt(m[2], 10, 64)
 		on, _ := strconv.ParseInt(m[3], 10, 64)
-		ok, err := s.askedForBudget(ctx, ticket, comments, on, cmd, usd)
+		ok, err := s.askedFor(ctx, ticket, comments, on, cmd, func(_ string, o Override) bool {
+			return fmt.Sprintf("%.2f", o.Budget) == fmt.Sprintf("%.2f", usd)
+		})
 		if err != nil {
 			return 0, err
 		}
@@ -586,9 +592,11 @@ func (s *Service) raisedBudget(ctx context.Context, ticket int64, comments []for
 	return 0, nil
 }
 
-// askedForBudget tells whether comment cmd, on issue or pull request on, is a command by a person
-// who may command agents and whose `--budget` is usd.
-func (s *Service) askedForBudget(ctx context.Context, ticket int64, comments []forge.Comment, on, cmd int64, usd float64) (bool, error) {
+// askedFor tells whether comment cmd, on issue or pull request on, is a command by a person who may
+// command agents, whose verb takes flags and whose flags match: the check behind a record the bot
+// wrote for a command (a budget, a grant of review rounds), since the bot also posts agents' reports,
+// which could carry a forged record.
+func (s *Service) askedFor(ctx context.Context, ticket int64, comments []forge.Comment, on, cmd int64, match func(verb string, o Override) bool) (bool, error) {
 	if on != ticket {
 		var err error
 		if comments, err = s.T.ListComments(ctx, on); err != nil {
@@ -607,7 +615,7 @@ func (s *Service) askedForBudget(ctx context.Context, ticket int64, comments []f
 			return false, nil
 		}
 		o, _, err := s.parseOverride(args)
-		if err != nil || fmt.Sprintf("%.2f", o.Budget) != fmt.Sprintf("%.2f", usd) {
+		if err != nil || !match(verb, o) {
 			return false, nil
 		}
 		return s.mayCommand(ctx, c.Author)

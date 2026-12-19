@@ -109,8 +109,15 @@ func (s *Service) handleLine(ctx context.Context, number int64, cmd Command) err
 	if cmd.Verb != "ask" {
 		return s.replyLine(ctx, number, cmd, fmt.Sprintf(linesOnlyAskReply, cmd.Verb))
 	}
+	if rounds, ok := roundsFlagIn(cmd.Args); ok {
+		// Only /ai retry takes it, whatever its value (FR-8).
+		s.Log.Info("review rounds refused", "issue", number, "rounds", rounds, "author", cmd.Author, "reason", errRoundsRetryOnly.Error())
+		return s.replyLine(ctx, number, cmd, fmt.Sprintf("%s, so nothing was done. %s", errRoundsRetryOnly, flagsHelp(s.Agents.Claude.Models)))
+	}
 	o, rest, err := s.parseOverride(cmd.Args)
-	if err == nil && o.Budget > 0 {
+	switch {
+	case err != nil:
+	case o.Budget > 0:
 		err = errAskBudget
 	}
 	if err != nil {
