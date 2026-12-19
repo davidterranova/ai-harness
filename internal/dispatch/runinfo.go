@@ -14,6 +14,9 @@ type RunInfo struct {
 	Agent   string
 	CostUSD float64
 	Failed  bool
+	// Segment is set for the record of a resumed segment of a run ("<run>-r<n>"): its cost is the
+	// segment's, but it is not another run.
+	Segment bool
 }
 
 // ParseRun reads a bot comment: a run report or failure, or nothing (ok false) for other comments
@@ -35,7 +38,7 @@ func ParseRun(body string) (RunInfo, bool) {
 
 // ParseRuns reads every run a bot comment reports (usage.ReadAll): one per usage record, else the one
 // run ParseRun reads, so that a challenged refinement report gives the refiner's run and the
-// challenger's (FR-28). A record says whether its run failed; for a report with a challenge marker
+// challenger's (FR-28), and a resumed run one more per segment, marked Segment. A record says whether its run failed; for a report with a challenge marker
 // whose record cannot be read, the marker says it (the refiner never, the challenger when the
 // challenge failed), because its text quotes findings and is not scanned for failures.
 func ParseRuns(body string) []RunInfo {
@@ -43,7 +46,7 @@ func ParseRuns(body string) []RunInfo {
 	ch, challenged := ParseChallenge(body)
 	out := make([]RunInfo, 0, len(runs))
 	for _, run := range runs {
-		info := RunInfo{Agent: run.Agent, CostUSD: run.CostUSD, Failed: run.Failed}
+		info := RunInfo{Agent: run.Agent, CostUSD: run.CostUSD, Failed: run.Failed, Segment: run.Segment()}
 		if challenged && run.Record == nil {
 			info.Failed = run.Agent == "challenger" && ch.Outcome == ChallengeFailed
 		}

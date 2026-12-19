@@ -670,6 +670,16 @@ type Request struct {
 	Delegation Delegation
 }
 
+// ResumeKind says why a call resumed the session of an earlier one; empty for a fresh call.
+type ResumeKind string
+
+const (
+	// ResumeTurnLimit resumes a run its turn limit stopped.
+	ResumeTurnLimit ResumeKind = "turn_limit"
+	// ResumeCheckRetry resumes a run whose result failed the engine's checks, to retry it.
+	ResumeCheckRetry ResumeKind = "check_retry"
+)
+
 // Result is the outcome of a run.
 type Result struct {
 	Text         string
@@ -690,6 +700,12 @@ type Result struct {
 	ByModel map[string]usage.Usage
 	// Delegation is the plan the run had; the dispatcher sets it, for the footer.
 	Delegation Delegation
+	// Resume is set on the result of a call that resumed a session: why it resumed.
+	Resume ResumeKind
+	// Segments are the figures of each resumed call this result includes, in run order, each with its
+	// Resume kind. The figures above stay the totals of every call; each segment gets a usage record
+	// of its own.
+	Segments []Result
 
 	// modelIn and modelCost are the input tokens and cost summed over the CLI's per-model figures, kept
 	// for the opt-in real-CLI tests to compare with the totals.

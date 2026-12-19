@@ -64,7 +64,7 @@ func CountRefinement(comments []forge.Comment, bot string) Refinement {
 			continue
 		}
 		for _, info := range dispatch.ParseRuns(c.Body) { // a challenged report also holds the challenger's run
-			if info.Agent == RefinerAgent {
+			if info.Agent == RefinerAgent && !info.Segment { // a resumed run is one run
 				r.Runs++
 			}
 		}

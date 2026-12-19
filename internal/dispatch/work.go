@@ -764,8 +764,10 @@ func (r *stateRun) checkStopped(ctx context.Context) error {
 
 func (r *stateRun) add(res agent.Result) { addResult(&r.spent, res) }
 
-// addResult adds a run's figures to dst, which sums the runs of one agent.
+// addResult adds a run's figures to dst, which sums the runs of one agent, and its resumed segments
+// to dst's, in run order.
 func addResult(dst *agent.Result, res agent.Result) {
+	dst.Segments = append(dst.Segments, res.Segments...)
 	dst.Turns += res.Turns
 	dst.Duration += res.Duration
 	dst.CostUSD += res.CostUSD
