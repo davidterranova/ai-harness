@@ -404,8 +404,11 @@ func (s *Service) answer(ctx context.Context, number int64, cmd Command, a agent
 func (s *Service) askLimited(ctx context.Context, is forge.Issue, pr forge.PullRequest, cmd Command, a agent.Agent, claim int64, res agent.Result, lim *agent.UsageLimitError, keep string) error {
 	number := is.Number
 	u := s.askUsage(ctx, is, pr, claim, false)
+	waiting := false
 	if !is.IsPull {
-		if entry, ok := s.commandDeferral(ctx, is); ok {
+		entry, ok, w := s.commandDeferral(ctx, is)
+		waiting = w
+		if ok {
 			body := s.deferralBody(a.Name, lim)
 			if limitSpent(lim, res) {
 				body += "\n\n" + s.closingUntil(u, a, res, usage.Failed, lim.ResetAt)
@@ -416,7 +419,7 @@ func (s *Service) askLimited(ctx context.Context, is forge.Issue, pr forge.PullR
 	}
 	s.Log.Warn("command stopped by the usage limit", "issue", number, "agent", a.Name, "until", lim.ResetAt.UTC().Format(time.RFC3339), "gated", lim.Gated)
 	s.setAgentLabel(ctx, number, keep)
-	body := limitReply(a.Name, cmd.Verb, lim, !is.IsPull)
+	body := limitReply(a.Name, cmd.Verb, lim, waiting)
 	if limitSpent(lim, res) {
 		body += "\n\n" + s.closing(u, a, res, usage.Failed)
 	}

@@ -553,11 +553,17 @@ func (s *Service) retryDeferred(ctx context.Context, number int64, is forge.Issu
 	s.Log.Info("deferred run retried before the reset", "issue", ticket, "agent", d.agent, "kind", d.kind, "until", d.until.UTC().Format(time.RFC3339), "author", cmd.Author)
 	ack := fmt.Sprintf("🔁 Running the deferred `%s` run now, without waiting for the usage limit to reset.", d.agent)
 	marker := retryMarker
+	o := cmd.Override
 	if d.kind == deferralCommand {
 		ack = fmt.Sprintf("🔁 Running the deferred `/ai %s` now, without waiting for the usage limit to reset.", d.verb)
 		marker = "" // the command runs again, not the state's agent (TD-5)
+		if o.forRun() {
+			// The command runs with its own flags (deferredCommand): record no override for the agent.
+			ack += " It keeps its own flags: `--model` and `--effort` of this `/ai retry` do not apply to it."
+			o.Model, o.Effort = "", ""
+		}
 	}
-	note := cmd.Override.note(d.agent, cmd)
+	note := o.note(d.agent, cmd)
 	if ticket == number {
 		return true, s.replyNext(ctx, number, cmd, strings.TrimSpace(ack+"\n\n"+marker+note), ticket, false)
 	}

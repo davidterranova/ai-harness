@@ -84,6 +84,10 @@ func (s *Service) resolveClaimed(ctx context.Context, number int64, cmd Command,
 	}
 	if why != "" {
 		s.Log.Info("refused /ai resolve-conflicts", "issue", number, "author", cmd.Author, "reason", why)
+		if restore != nil {
+			// The wake took ai/deferred off the ticket, which holds the claim: the command ends here.
+			s.setAgentLabel(ctx, mine.Number, *restore)
+		}
 		return s.T.EditComment(ctx, mine.ID, replyBody(cmd, why))
 	}
 	return rr.execute(ctx)
@@ -505,10 +509,10 @@ func (rr *resolveRun) failRun(ctx context.Context, err error) error {
 // already waits for a reset, the report asks to post the command again after it instead (TD-2).
 func (rr *resolveRun) deferRun(ctx context.Context, lim *agent.UsageLimitError) error {
 	r, s, n := rr.run, rr.run.s, rr.run.is.Number
-	entry, ok := s.commandDeferral(ctx, r.is)
+	entry, ok, waiting := s.commandDeferral(ctx, r.is)
 	if !ok {
 		rr.ranAgent = limitSpent(lim, r.spent)
-		return rr.end(ctx, resolveFailed, limitReply(r.agent.Name, resolveVerb, lim, true))
+		return rr.end(ctx, resolveFailed, limitReply(r.agent.Name, resolveVerb, lim, waiting))
 	}
 	if err := s.States.Work.Discard(ctx); err != nil {
 		s.Log.Error("cannot reset the working tree after /ai resolve-conflicts", "issue", n, "error", err)

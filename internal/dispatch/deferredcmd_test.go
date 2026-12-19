@@ -367,6 +367,74 @@ func TestADeferredCommandDoesNotRunOnATicketThatMoved(t *testing.T) {
 	}
 }
 
+// FR-29: a deferred `/ai resolve-conflicts` that ends after the reset without running (refused, or its
+// deferral retired) puts back the label of its marker; a ticket that moved keeps the labels of its new
+// state.
+func TestADeferredCommandThatDoesNotRunPutsBackItsLabel(t *testing.T) {
+	tests := map[string]struct {
+		before    func(t *testing.T, e *resolveEnv, cmd int64)
+		want      string // in the bot's comment that ends the command
+		wantLabel bool   // ai/needs-input is back
+	}{
+		"the pull request was closed": {
+			before: func(t *testing.T, e *resolveEnv, _ int64) {
+				if err := e.mem.ClosePullRequest(context.Background(), e.pr.Number); err != nil {
+					t.Fatal(err)
+				}
+			},
+			want: "deferred-resume deferral=", wantLabel: true,
+		},
+		"the command was deleted": {
+			before: func(t *testing.T, e *resolveEnv, cmd int64) {
+				if err := e.mem.DeleteComment(context.Background(), cmd); err != nil {
+					t.Fatal(err)
+				}
+			},
+			want: "its comment was deleted or changed", wantLabel: true,
+		},
+		"the ticket moved": {
+			before: func(t *testing.T, e *resolveEnv, _ int64) {
+				ctx := context.Background()
+				if err := e.mem.RemoveIssueLabel(ctx, 5, "status/in-review"); err != nil {
+					t.Fatal(err)
+				}
+				addLabel(t, e.mem, 5, "status/in-progress")
+				addLabel(t, e.mem, 5, "status/in-review")
+			},
+			want: whyMoved,
+		},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			e, runner, c := resolveDeferEnv(t, labelNeedsInput, resolved)
+			id := e.command(t, 5, "")
+			tc.before(t, e, id)
+
+			c.now = at(17, 0)
+			if woke, err := WakeDeferred(ctx, e.mem, "ai-bot", c.now, slog.New(slog.NewTextHandler(io.Discard, nil))); err != nil || woke != 1 {
+				t.Fatalf("WakeDeferred = %d, %v", woke, err)
+			}
+			if _, err := e.job().HandleIssue(ctx, 5); err != nil {
+				t.Fatal(err)
+			}
+			if runner.calls != 1 || len(e.work.pushed) != 0 {
+				t.Errorf("calls %d, pushed %v: want no run after the reset", runner.calls, e.work.pushed)
+			}
+			if withBot(e.mem, 5, tc.want) == "" {
+				t.Errorf("no comment holds %q: %q", tc.want, e.mem.Comments[5])
+			}
+			is := e.labels(t)
+			if is.HasLabel(labelNeedsInput) != tc.wantLabel || is.HasLabel(labelDeferred) || is.HasLabel(labelFailed) {
+				t.Errorf("labels = %v, want ai/needs-input back: %t", is.Labels, tc.wantLabel)
+			}
+			if n := pendingCount(t, e.mem, 5); n != 0 {
+				t.Errorf("%d pending deferrals", n)
+			}
+		})
+	}
+}
+
 // TD-2: a command stopped on a ticket that already waits for a reset is answered, not deferred again;
 // a state run deferred while a command deferral is pending supersedes it.
 func TestOnePendingDeferralPerTicket(t *testing.T) {
@@ -441,27 +509,43 @@ func TestRetryRunsADeferredStateRunNow(t *testing.T) {
 }
 
 // TD-5, FR-11: `/ai retry` on a ticket whose deferral is a command runs that command now, not the
-// state's agent.
+// state's agent. The command keeps its own flags: the retry's `--model` and `--effort` record no
+// override, and its reply says so.
 func TestRetryRunsADeferredCommandNow(t *testing.T) {
-	ctx := context.Background()
-	e, runner, _ := resolveDeferEnv(t, "", resolved)
-	id := e.command(t, 5, "")
-	e.mem.AddComment(5, "dev", "/ai retry")
-	if _, err := e.job().HandleIssue(ctx, 5); err != nil {
-		t.Fatal(err)
+	tests := map[string]struct {
+		args      string
+		flagsNote bool
+	}{
+		"no flags":         {},
+		"with --effort":    {args: " --effort max", flagsNote: true},
+		"with --budget 30": {args: " --budget 30"},
 	}
-	if runner.calls != 2 || len(e.work.pushed) != 1 {
-		t.Fatalf("calls %d, pushed %v: want the merge now", runner.calls, e.work.pushed)
-	}
-	ack := withBot(e.mem, 5, "🔁")
-	if !strings.Contains(ack, "deferred `/ai resolve-conflicts` now") || strings.Contains(ack, retryMarker) {
-		t.Errorf("the retry's reply:\n%s", ack)
-	}
-	if merged := withBot(e.mem, 5, "✅ **Merged"); !strings.Contains(merged, Marker(id)) {
-		t.Errorf("no merge report:\n%s", merged)
-	}
-	if e.labels(t).HasLabel(labelDeferred) {
-		t.Errorf("labels = %v", e.labels(t).Labels)
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			e, runner, _ := resolveDeferEnv(t, "", resolved)
+			id := e.command(t, 5, "")
+			e.mem.AddComment(5, "dev", "/ai retry"+tc.args)
+			if _, err := e.job().HandleIssue(ctx, 5); err != nil {
+				t.Fatal(err)
+			}
+			if runner.calls != 2 || len(e.work.pushed) != 1 {
+				t.Fatalf("calls %d, pushed %v: want the merge now", runner.calls, e.work.pushed)
+			}
+			ack := withBot(e.mem, 5, "🔁")
+			if !strings.Contains(ack, "deferred `/ai resolve-conflicts` now") || strings.Contains(ack, retryMarker) {
+				t.Errorf("the retry's reply:\n%s", ack)
+			}
+			if strings.Contains(ack, "do not apply to it") != tc.flagsNote || strings.Contains(ack, "ai-harness:override") {
+				t.Errorf("the retry's reply about its flags:\n%s", ack)
+			}
+			if merged := withBot(e.mem, 5, "✅ **Merged"); !strings.Contains(merged, Marker(id)) {
+				t.Errorf("no merge report:\n%s", merged)
+			}
+			if e.labels(t).HasLabel(labelDeferred) {
+				t.Errorf("labels = %v", e.labels(t).Labels)
+			}
+		})
 	}
 }
 

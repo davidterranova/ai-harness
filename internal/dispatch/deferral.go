@@ -329,23 +329,24 @@ func (s *Service) stateEntry(ctx context.Context, is forge.Issue) (int64, error)
 
 // commandDeferral decides whether a command the usage limit stopped on ticket may be deferred: not
 // when the ticket already has a pending deferral (TD-2), nor when the ticket cannot be read, for one
-// pending deferral per ticket (NFR-5). It returns the ticket's stay in its state, for the marker.
-func (s *Service) commandDeferral(ctx context.Context, is forge.Issue) (entry int64, ok bool) {
+// pending deferral per ticket (NFR-5). It returns the ticket's stay in its state, for the marker, and
+// waiting when it may not because a deferral is pending (not because the ticket cannot be read).
+func (s *Service) commandDeferral(ctx context.Context, is forge.Issue) (entry int64, ok, waiting bool) {
 	comments, err := s.T.ListComments(ctx, is.Number)
 	if err != nil {
 		s.Log.Error("cannot read the ticket to defer a command; it is answered instead", "issue", is.Number, "error", err)
-		return 0, false
+		return 0, false, false
 	}
 	if d, pending := pendingDeferral(comments, s.Bot, is.Number); pending {
 		s.Log.Info("command not deferred: the ticket already has a pending deferral", "issue", is.Number, "deferral", d.comment.ID)
-		return 0, false
+		return 0, false, true
 	}
 	entry, err = s.stateEntry(ctx, is)
 	if err != nil {
 		s.Log.Error("cannot read the ticket to defer a command; it is answered instead", "issue", is.Number, "error", err)
-		return 0, false
+		return 0, false, false
 	}
-	return entry, true
+	return entry, true, false
 }
 
 // supersedeCommand marks the pending command deferral of a ticket, if it has one, superseded by a
@@ -421,7 +422,8 @@ func (s *Service) resumeCommands(ctx context.Context, number int64, comments []f
 // `/ai retry` asked for it: it checks the command and its author again, claims the run in a new
 // comment (TD-4; the oldest claim wins), links that claim from the deferral comment, and runs the
 // command, which puts back the label the marker names (FR-29). A ticket that moved since, or a command
-// gone or no longer allowed, does not run (FR-15): its deferral is retired with a note.
+// gone or no longer allowed, does not run (FR-15): its deferral is retired with a note. A command gone
+// or no longer allowed still puts back its label; a ticket that moved keeps the labels of its new state.
 func (s *Service) resumeCommand(ctx context.Context, ticket int64) error {
 	comments, err := s.T.ListComments(ctx, ticket)
 	if err != nil {
@@ -444,6 +446,11 @@ func (s *Service) resumeCommand(ctx context.Context, ticket int64) error {
 	}
 	if why != "" {
 		s.Log.Info("deferred command not run", "issue", ticket, "deferral", d.comment.ID, "verb", d.verb, "reason", why)
+		if why != whyMoved {
+			// The command ends here: put back its label (FR-29). A ticket that moved keeps the labels of
+			// its new state, whose run may be under way.
+			s.setAgentLabel(ctx, ticket, d.label)
+		}
 		return s.editDeferral(ctx, d, true, fmt.Sprintf("⏭️ This command does not start again: %s. Post `/ai %s` again if it still applies.", why, d.verb))
 	}
 	var a agent.Agent
@@ -470,6 +477,9 @@ func (s *Service) resumeCommand(ctx context.Context, ticket int64) error {
 	return s.resolveClaimed(ctx, cmd.Number, cmd, claim, &label)
 }
 
+// whyMoved is why a deferred command does not run when its ticket left the stay it was deferred in.
+const whyMoved = "the ticket moved since it was deferred"
+
 // deferredCommand reads the command of a command deferral again from the issue it was written on,
 // with its flags, and checks that it may still run: the ticket is in the same stay in its state, the
 // comment is still that command, and its author may still command agents. why says why not.
@@ -479,7 +489,7 @@ func (s *Service) deferredCommand(ctx context.Context, is forge.Issue, d deferra
 		return Command{}, "", err
 	}
 	if entry != d.entry {
-		return Command{}, "the ticket moved since it was deferred", nil
+		return Command{}, whyMoved, nil
 	}
 	if d.on != is.Number {
 		if comments, err = s.T.ListComments(ctx, d.on); err != nil {
