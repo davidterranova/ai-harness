@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/onboard"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/project"
@@ -41,6 +42,9 @@ type Options struct {
 	// EngineVersion is the release of the engine running the upgrade, whose catalog is checked
 	// against the repository's open tickets; empty skips the note when it differs from Version.
 	EngineVersion string
+	// Agents are the agents of the target harness: the model references of the repository's
+	// project.yaml must resolve against its aliases. Nil skips the check.
+	Agents *agent.Config
 }
 
 // Raised is a workflow version an upgrade raises.
@@ -83,6 +87,13 @@ func Run(ctx context.Context, f forge.Admin, cat workflow.Catalog, opt Options) 
 	proj, err := decodeProject(raw, cat)
 	if err != nil {
 		return rep, err
+	}
+	if opt.Agents != nil {
+		// An alias the target harness no longer has would fail every job of the repository after the
+		// upgrade, so it stops the upgrade before any branch or pull request.
+		if _, err := opt.Agents.ForRepo(proj.Repo()); err != nil {
+			return rep, fmt.Errorf("%s: %w", ProjectFile, err)
+		}
 	}
 
 	// What the generated workflows say about how the repository runs now: a repository still in

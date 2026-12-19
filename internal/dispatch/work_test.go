@@ -714,8 +714,8 @@ func TestRepositoryAgentSettingsApply(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc.Agents = cfg
-	svc.States.Project.Agents = map[string]project.AgentSettings{"implementer": {Model: "strong", Allow: []string{"Bash(make:*)"}, Deny: []string{"Bash(rm:*)"}}}
+	svc.States.Project.Agents = map[string]project.AgentSettings{"implementer": {Settings: agent.Settings{Model: "strong"}, Allow: []string{"Bash(make:*)"}, Deny: []string{"Bash(rm:*)"}}}
+	svc.Agents = forRepo(t, cfg, svc.States.Project)
 	if _, err := svc.RunState(ctx, 4); err != nil {
 		t.Fatal(err)
 	}

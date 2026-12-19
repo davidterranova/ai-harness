@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/onboard"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/upgrade"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
@@ -21,7 +22,7 @@ import (
 func runUpgrade(ctx context.Context, args []string, stdout, stderr io.Writer, getenv func(string) string) error {
 	fs := flag.NewFlagSet("upgrade", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	harnessDir := fs.String("harness", defaultHarnessDir(getenv), "harness directory (for the workflow catalog)")
+	harnessDir := fs.String("harness", defaultHarnessDir(getenv), "harness directory of the target release (its workflow catalog, claude.yaml, agents and prompts)")
 	version := fs.String("version", Version, "the release to upgrade to, vX.Y.Z of "+onboard.InstallSince+" or later")
 	imageTag := fs.String("image-tag", "", "deprecated: use --version")
 	bot := fs.String("bot", "ai-bot", "the harness bot account")
@@ -54,6 +55,10 @@ func runUpgrade(ctx context.Context, args []string, stdout, stderr io.Writer, ge
 	if err != nil {
 		return err
 	}
+	agents, err := agent.Load(os.DirFS(*harnessDir))
+	if err != nil {
+		return fmt.Errorf("agents: %w", err)
+	}
 	cfg, err := forgeConfig(getenv)
 	if err != nil {
 		return err
@@ -64,7 +69,7 @@ func runUpgrade(ctx context.Context, args []string, stdout, stderr io.Writer, ge
 	}
 	opt := upgrade.Options{
 		Bot: *bot, Version: target, Sums: newReleaseSums(getenv, cfg, slog.New(slog.NewTextHandler(stderr, nil))), LatestWorkflows: *latest, DryRun: *dryRun,
-		EngineVersion: Version,
+		EngineVersion: Version, Agents: &agents,
 	}
 	rep, err := upgrade.Run(ctx, client, cat, opt)
 	if err != nil {

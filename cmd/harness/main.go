@@ -31,9 +31,11 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -113,16 +115,19 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 		if err != nil {
 			return fmt.Errorf("agents: %w", err)
 		}
+		for _, name := range slices.Sorted(maps.Keys(proj.Agents)) {
+			if _, err := agents.Agent(name); err != nil {
+				return fmt.Errorf("%s: agents: %w", opt.projectFile, err)
+			}
+		}
+		if agents, err = forRepo(agents, proj, opt.projectFile); err != nil {
+			return err
+		}
 		if err := checkAgentsExist(cat, agents); err != nil {
 			return err
 		}
 		if _, err := agents.CLIVersion(); err != nil {
 			return err
-		}
-		for name := range proj.Agents {
-			if _, err := agents.Agent(name); err != nil {
-				return fmt.Errorf("%s: agents: %w", opt.projectFile, err)
-			}
 		}
 		if *base != "" {
 			removed, err := checkImmutable(ctx, *base, filepath.Join(opt.harnessDir, "workflows"))
@@ -276,6 +281,23 @@ func runDispatch(ctx context.Context, opt options, issue int64, jobTimeout time.
 	if err != nil {
 		return fmt.Errorf("agents: %w", err)
 	}
+	// The project config is read first: its claude.auth decides which credential the agents get, and
+	// a value it sets that is invalid, or a model it names that resolves to nothing, ends the job here,
+	// before any run.
+	var (
+		cat       workflow.Catalog
+		proj      project.Config
+		onboarded bool
+	)
+	if _, statErr := os.Stat(opt.projectFile); statErr == nil {
+		if cat, proj, err = loadConfig(opt); err != nil {
+			return err
+		}
+		if agents, err = forRepo(agents, proj, opt.projectFile); err != nil {
+			return err
+		}
+		onboarded = true
+	}
 	cfg, err := forgeConfig(getenv)
 	if err != nil {
 		return err
@@ -291,18 +313,6 @@ func runDispatch(ctx context.Context, opt options, issue int64, jobTimeout time.
 	dir, err := os.Getwd()
 	if err != nil {
 		return err
-	}
-	// The project config is read first: its claude.auth decides which credential the agents get.
-	var (
-		cat       workflow.Catalog
-		proj      project.Config
-		onboarded bool
-	)
-	if _, statErr := os.Stat(opt.projectFile); statErr == nil {
-		if cat, proj, err = loadConfig(opt); err != nil {
-			return err
-		}
-		onboarded = true
 	}
 	runner := claudeRunner(agents.Claude, proj.Claude.Auth, os.Environ(), getenv, log)
 	d := &dispatch.Service{
@@ -489,6 +499,16 @@ func envWithout(env []string, names ...string) []string {
 		}
 	}
 	return out
+}
+
+// forRepo applies the repository's project.yaml to the harness's agents (agent.Config.ForRepo); its
+// errors name the file and the key.
+func forRepo(agents agent.Config, proj project.Config, projectFile string) (agent.Config, error) {
+	merged, err := agents.ForRepo(proj.Repo())
+	if err != nil {
+		return agent.Config{}, fmt.Errorf("%s: %w", projectFile, err)
+	}
+	return merged, nil
 }
 
 func loadConfig(opt options) (workflow.Catalog, project.Config, error) {

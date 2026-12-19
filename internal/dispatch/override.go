@@ -119,9 +119,22 @@ func flagsHelp(aliases map[string]string) string {
 		strings.Join(names, ", "), strings.Join(agent.Efforts, "`, `"))
 }
 
-// parseOverride reads the flags at the start of a command's arguments, and returns the override and
-// the rest of the arguments.
+// parseOverride reads the flags at the start of a command's arguments, and returns the override, its
+// `--model` resolved to a model id, and the rest of the arguments.
 func (s *Service) parseOverride(args string) (Override, string, error) {
+	o, rest, err := readFlags(args)
+	if err != nil || o.Model == "" {
+		return o, rest, err
+	}
+	if o.Model, err = s.Agents.ResolveModel(o.Model); err != nil {
+		return Override{}, "", fmt.Errorf("`--model`: %w", err)
+	}
+	return o, rest, nil
+}
+
+// readFlags reads the flags at the start of a command's arguments as parseOverride does, but leaves
+// `--model` as written: an alias or a model id.
+func readFlags(args string) (Override, string, error) {
 	var o Override
 	rest := args
 	for {
@@ -134,11 +147,7 @@ func (s *Service) parseOverride(args string) (Override, string, error) {
 		}
 		switch m[1] {
 		case "model":
-			id, err := s.Agents.ResolveModel(m[2])
-			if err != nil {
-				return Override{}, "", fmt.Errorf("`--model`: %w", err)
-			}
-			o.Model = id
+			o.Model = m[2]
 		case "effort":
 			if err := agent.CheckEffort(m[2]); err != nil {
 				return Override{}, "", fmt.Errorf("`--effort`: %w", err)
@@ -222,8 +231,13 @@ func (s *Service) pendingOverride(ctx context.Context, is forge.Issue, comments 
 // write an issue body can write the marker, so it counts only when all of these hold (NFR-2):
 //   - it follows the part's own marker, which follows every text the body quotes from a review;
 //   - the issue is the fix part that marker names: the parent's part for that stay in review;
-//   - the command it names is `/ai retry --rounds` with the same model and effort, by a person who may
-//     command agents (askedFor).
+//   - the parent's grant record of the command it names holds the same model id and effort: the ones
+//     the engine resolved when it read the command, whatever the aliases are now (grantFlagsMatch);
+//   - the command is `/ai retry --rounds` with the same effort and a `--model` if and only if the
+//     record has a model, by a person who may command agents (askedFor).
+//
+// A grant record of an engine that did not record the flags falls back to resolving the command's
+// `--model` again, which must give the body's model id.
 func (s *Service) partOverride(ctx context.Context, is forge.Issue, agentName string) (Override, bool, error) {
 	i := strings.LastIndex(is.Body, partOverrideStart)
 	if i < 0 {
@@ -251,10 +265,25 @@ func (s *Service) partOverride(ctx context.Context, is forge.Issue, agentName st
 	}
 	trusted := ok && found.Number == is.Number
 	if trusted {
+		recorded, has, err := s.grantFlags(ctx, parent, cmd, on)
+		if err != nil {
+			return Override{}, false, err
+		}
+		match := func(verb string, a Override) bool {
+			if verb != "retry" || a.Rounds < 1 || a.Effort != o.Effort {
+				return false
+			}
+			if has { // the record holds the id the engine resolved when it read the command
+				return recorded == o && (a.Model != "") == (o.Model != "")
+			}
+			if a.Model == "" {
+				return o.Model == ""
+			}
+			id, err := s.Agents.ResolveModel(a.Model)
+			return err == nil && id == o.Model
+		}
 		// on is the parent or its pull request, never the part, so askedFor reads its comments.
-		if trusted, err = s.askedFor(ctx, is.Number, nil, on, cmd, func(verb string, a Override) bool {
-			return verb == "retry" && a.Rounds > 0 && a.Model == o.Model && a.Effort == o.Effort
-		}); err != nil {
+		if trusted, err = s.askedFor(ctx, is.Number, nil, on, cmd, match); err != nil {
 			return Override{}, false, err
 		}
 	}
@@ -263,6 +292,25 @@ func (s *Service) partOverride(ctx context.Context, is forge.Issue, agentName st
 		return Override{}, false, nil
 	}
 	return o, true, nil
+}
+
+// grantFlags returns the model and effort the parent's grant record of command cmd, on issue or pull
+// request on, holds: the first such record of the engine. has is false when there is none, or when an
+// engine that did not record them wrote it.
+func (s *Service) grantFlags(ctx context.Context, parent, cmd, on int64) (Override, bool, error) {
+	comments, err := s.T.ListComments(ctx, parent)
+	if err != nil {
+		if errors.Is(err, forge.ErrNotFound) {
+			return Override{}, false, nil
+		}
+		return Override{}, false, fmt.Errorf("list comments of #%d: %w", parent, err)
+	}
+	for _, c := range comments {
+		if e, ok := reviewRecord(c, s.Bot, parent); ok && e.Kind == reviewEventGrant && e.Cmd == cmd && e.On == on {
+			return Override{Model: e.Model, Effort: e.Effort}, e.Flags, nil
+		}
+	}
+	return Override{}, false, nil
 }
 
 // partOverrideMarker is the override a fix part's body carries for the first run of its agent, ""
