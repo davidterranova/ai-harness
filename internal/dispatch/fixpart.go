@@ -518,15 +518,23 @@ func (s *Service) resumeFixRound(ctx context.Context, is forge.Issue, w workflow
 		}
 	}
 	// A round the usage limit stopped is taken up once the limit has reset, as after a retry marker.
-	if d, ok := pendingDeferral(comments, s.Bot, n, entry); ok && d.kind == deferralFix &&
-		d.comment.ID > claimID && d.comment.ID > retry && !d.until.After(s.now()) {
+	d, deferred := pendingDeferral(comments, s.Bot, n, entry)
+	deferred = deferred && d.kind == deferralFix && d.comment.ID > claimID
+	if deferred && d.comment.ID > retry && !d.until.After(s.now()) {
 		retry = d.comment.ID
 	}
 	if retry == 0 {
 		return true, false, nil
 	}
 	tag := fmt.Sprintf(fixResumeFmt, n, entry, retry)
-	mine, err := s.T.Comment(ctx, n, "🔁 Finishing the fix round of this review.\n\n"+tag)
+	// The claim retires the pending deferral it takes up, whichever comment set retry: a later
+	// retry marker (`/ai retry` before the reset) runs the deferred round too. Every body of the
+	// claim keeps these tags, so the deferral stays retired once the resume ends.
+	tags := tag
+	if deferred && d.comment.ID != retry {
+		tags += "\n" + fmt.Sprintf(fixResumeFmt, n, entry, d.comment.ID)
+	}
+	mine, err := s.T.Comment(ctx, n, "🔁 Finishing the fix round of this review.\n\n"+tags)
 	if err != nil {
 		return true, false, fmt.Errorf("claim the resume of the fix round of #%d: %w", n, err)
 	}
@@ -544,16 +552,16 @@ func (s *Service) resumeFixRound(ctx context.Context, is forge.Issue, w workflow
 		// The claim keeps its tag, so this resume is not run again before the reset.
 		s.supersedeCommand(ctx, n)
 		s.deferTicket(ctx, n, lim)
-		return true, true, s.finishRun(ctx, n, mine.ID, s.fixDeferralBody(lim, entry)+"\n"+tag)
+		return true, true, s.finishRun(ctx, n, mine.ID, s.fixDeferralBody(lim, entry)+"\n"+tags)
 	}
 	if err != nil {
 		s.Log.Error("fix round failed", "issue", n, "error", err)
 		s.setAgentLabel(ctx, n, labelFailed)
-		body := fmt.Sprintf("**ai-harness**: the fix round stopped: %s\n\n[Run log](%s). Comment `/ai retry` to run it again.", oneLine(err.Error()), s.RunURL)
+		body := fmt.Sprintf("**ai-harness**: the fix round stopped: %s\n\n[Run log](%s). Comment `/ai retry` to run it again.\n\n%s", oneLine(err.Error()), s.RunURL, tags)
 		return true, true, s.finishRun(ctx, n, mine.ID, body)
 	}
 	restartErr := s.recordHumanRestart(ctx, n, src)
-	return true, true, errors.Join(restartErr, s.finishRun(ctx, n, mine.ID, "🔎 "+fixSummary(part, src, to)))
+	return true, true, errors.Join(restartErr, s.finishRun(ctx, n, mine.ID, "🔎 "+fixSummary(part, src, to)+"\n\n"+tags))
 }
 
 // resumeFixParts rebuilds the source of a stopped round from its review or its comment and runs the

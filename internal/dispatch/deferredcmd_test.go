@@ -601,6 +601,41 @@ func TestRetryRunsADeferredStateRunNow(t *testing.T) {
 	}
 }
 
+// AC-18, FR-11, NFR-5: `/ai retry` before the reset finishes a deferred fix round in that job and
+// retires its deferral, though the retry marker, not the deferral, names the resume; a round that
+// stops again is deferred anew, with one pending deferral.
+func TestRetryRunsADeferredFixRoundNow(t *testing.T) {
+	for name, again := range map[string]bool{"it answers": false, "it stops again": true} {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			mem, svc, _ := humanSetup(t)
+			svc.Now = (&clock{now: at(16, 0)}).Now
+			flaky := &limitBlock{Memory: mem, err: &agent.UsageLimitError{Agent: "reviewer", ResetAt: at(16, 50)}}
+			svc.T = flaky
+			command(t, mem, svc, "/ai fix handle closed cards")
+			if n := pendingCount(t, mem, 5); n != 1 {
+				t.Fatalf("%d pending deferrals after the stop, want 1", n)
+			}
+
+			flaky.err = nil
+			if again {
+				flaky.err = &agent.UsageLimitError{Agent: "reviewer", ResetAt: at(17, 30)}
+			}
+			command(t, mem, svc, "/ai retry")
+			if ran, err := svc.RunState(ctx, 5); err != nil || !ran {
+				t.Fatalf("RunState = %t, %v", ran, err)
+			}
+
+			if n := pendingCount(t, mem, 5); n != map[bool]int{false: 0, true: 1}[again] {
+				t.Errorf("%d pending deferrals, comments:\n%v", n, mem.Comments[5])
+			}
+			if is, _ := mem.GetIssue(ctx, 5); is.HasLabel(labelDeferred) != again {
+				t.Errorf("labels = %v", is.Labels)
+			}
+		})
+	}
+}
+
 // TD-5, FR-11: `/ai retry` on a ticket whose deferral is a command runs that command now, not the
 // state's agent. The command keeps its own flags: the retry's `--model` and `--effort` record no
 // override, and its reply says so.
