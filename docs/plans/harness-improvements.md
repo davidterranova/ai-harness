@@ -44,7 +44,7 @@ Track progress in this table. ☐ not done, ☑ done (merged on the default bran
 | ☐ | 10 | Delegation off by default; trim its prompt text | Cost, simplicity | S | – |  |
 | ☐ | 11 | Trim the refinement template and the prompt rituals | Cost, readability | S | – |  |
 | ☐ | 12 | Run the challenger only on risky tickets | Cost | XS | – |  |
-| ☐ | 13 | An explicit effort for every agent | Predictability | XS | – |  |
+| ☐ | 13 | An explicit effort for every agent | Predictability | XS | – | #331 |
 | ☐ | 14 | Outcome signals in the digest and `harness stats` | Self-improvement | M | – |  |
 | ☐ | 15 | A `PROBLEM:` line: agents report harness problems | Self-improvement | S | 14 (soft) |  |
 | ☐ | 16 | `harness eval`: replay closed tickets with a candidate configuration | Self-improvement, cost | L | – |  |
@@ -377,14 +377,23 @@ The resulting tickets are long, and every later run (challenger, architect, impl
 
 **Problem.** The implementer, reviewer, reproducer and assistant have no `effort` set: they take the CLI's default. A CLI upgrade (pinned in `harness/claude.yaml`) can change it silently, and with it the cost.
 
+**Issue:** #331.
+
+**Decision (2026-12-19).** Set `defaults.effort` in `harness/claude.yaml`, not `effort` in each agent definition. Since #1 (#324), `claude.defaults.effort` in a repository's `project.yaml` reaches only the agents whose definition sets no effort. An effort in every definition would cut that lever off.
+
 **Proposal.**
-- Set `effort` in each agent definition. Start from the current CLI default, so nothing changes, and write it down.
-- Mention effort in the CLI-bump checklist.
+- Set `defaults.effort` in `harness/claude.yaml` to the pinned CLI's current default, so nothing changes. Find it from the CLI, and write the value and its source in the comment.
+- The implementer, reviewer, reproducer and assistant keep no `effort` of their own and inherit it.
+- If the CLI's default differs by model, set `effort` only in the definitions whose model's default differs, with the reason.
+- Mention effort in the `cli.version` comment, the CLI-bump checklist.
 - Tune each agent with #16, not by hand.
 
-**Where.** `harness/agents/*.yaml`, `harness/claude.yaml` comments.
+**Where.** `harness/claude.yaml`, a catalog test, `docs/usage.md` (Limits), `docs/releases.md`.
 
-**Acceptance.** Every agent definition names its effort; footers show it on every run.
+**Acceptance.**
+- Every run's "⏳" line, footer and usage record name an effort.
+- A test checks that every shipped agent resolves to a non-empty effort.
+- `claude.defaults.effort` in a repository still reaches the four agents.
 
 **Size.** XS.
 
