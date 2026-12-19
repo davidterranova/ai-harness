@@ -4,7 +4,7 @@
 //	harness sync-labels                   create the managed labels
 //	harness sync-board                    create the boards and their columns
 //	harness sync-issue --issue <n>        bring one issue in line and move its card
-//	harness reconcile [--closed-since 24h] [--stale-after 70m] labels, boards, every recent issue, stale runs
+//	harness reconcile [--closed-since 24h] [--stale-after 70m] labels, boards, every recent issue, deferred runs, stale runs
 //	harness dispatch --issue <n> [--job-timeout 55m]  answer /ai commands and run the agent a ticket's state needs
 //	harness onboard [flags] <owner/repo>  prepare a repository for the harness (operator's token)
 //	harness onboard-request --issue <n> [--comment <id> | --opener <login>]  answer an onboarding request issue (the onboard workflow; operator's ONBOARD_* credentials)
@@ -38,6 +38,9 @@ import (
 	"slices"
 	"strings"
 	"time"
+	// The reset time of the usage limit names a zone (FR-3), which must load where the runner has no
+	// zone database.
+	_ "time/tzdata"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/boardsync"
@@ -238,9 +241,19 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 		if _, err := fmt.Fprintf(stdout, "reconciled %d issue(s), %d failed\n", synced, failed); err != nil {
 			return err
 		}
+		// Before the sweep, so a failed sweep holds back no wake. A ticket that cannot be woken does not
+		// keep the others, nor the rest of the reconcile, from running.
+		var partErrs []error
+		woke, err := dispatch.WakeDeferred(ctx, client, bot, time.Now(), log)
+		if err != nil {
+			partErrs = append(partErrs, fmt.Errorf("deferred runs: %w", err))
+		}
+		if _, err := fmt.Fprintf(stdout, "woke %d deferred run(s)\n", woke); err != nil {
+			return err
+		}
 		swept, err := dispatch.SweepStale(ctx, client, bot, time.Now(), *staleAfter, next)
 		if err != nil {
-			return err
+			return errors.Join(append(partErrs, err)...)
 		}
 		if _, err := fmt.Fprintf(stdout, "failed %d run(s) that never reported\n", swept); err != nil {
 			return err
@@ -249,7 +262,6 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 		dispatch.SplitBadges{T: client, Catalog: cat, Bot: bot, Log: log}.Reconcile(ctx, time.Now().Add(-*closedSince))
 		// Closes the parts whose pull request merged into a branch other than the default one while no
 		// run was looking.
-		var partErrs []error
 		if err := partsDone.CloseMerged(ctx); err != nil {
 			partErrs = append(partErrs, fmt.Errorf("merged parts: %w", err))
 		}

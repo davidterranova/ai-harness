@@ -25,13 +25,14 @@ var agentStates = []struct{ label, text string }{
 	{labelNeedsInput, "❓ waiting for input"},
 	{labelFailed, "❌ run failed"},
 	{labelPaused, "⏸️ paused"},
+	{labelDeferred, "⏳ deferred"},
 }
 
 var (
 	// partLine is a line of a split message that names a part: "- #8 title [badge]".
 	partLine = regexp.MustCompile(`^- #(\d+)(\s.*)?$`)
 	// badgeSuffix is a badge at the end of a line, as partBadge writes it.
-	badgeSuffix = regexp.MustCompile(` (?:🟡|✅|⚫) \*\*[^*]+\*\*(?: (?:⚙️ agent working|❓ waiting for input|❌ run failed|⏸️ paused))?(?: ⏳ waits for #\d+(?:, #\d+)*)?$`)
+	badgeSuffix = regexp.MustCompile(` (?:🟡|✅|⚫) \*\*[^*]+\*\*(?: (?:⚙️ agent working|❓ waiting for input|❌ run failed|⏸️ paused|⏳ deferred))?(?: ⏳ waits for #\d+(?:, #\d+)*)?$`)
 )
 
 // partBadge is the Markdown badge of a part: an emoji and its column in bold, then the agent's state
