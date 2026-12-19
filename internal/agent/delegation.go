@@ -59,8 +59,8 @@ func subagentTurns(v *int, fallback int) (int, error) {
 	if v == nil {
 		return fallback, nil
 	}
-	if *v < 1 {
-		return 0, fmt.Errorf("subagent_max_turns must be 1 or more, not %d", *v)
+	if err := CheckTurns(*v); err != nil {
+		return 0, fmt.Errorf("subagent_max_turns %w", err)
 	}
 	return *v, nil
 }

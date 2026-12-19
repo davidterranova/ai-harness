@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"path"
 	"regexp"
 	"slices"
@@ -32,6 +33,68 @@ func CheckEffort(e string) error {
 		return nil
 	}
 	return fmt.Errorf("effort %q must be one of %s", e, strings.Join(Efforts, ", "))
+}
+
+var (
+	// modelID is the form of a model id: one word, so that the override marker, the footer and the usage
+	// record read it whole.
+	modelID = regexp.MustCompile(`^claude-[A-Za-z0-9._-]+$`)
+	// aliasName is the form of a model alias: one word, which `--model` reads.
+	aliasName = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
+)
+
+// CheckModelID accepts a model id: `claude-` followed by letters, digits, `.`, `_` or `-`.
+func CheckModelID(id string) error {
+	if modelID.MatchString(id) {
+		return nil
+	}
+	return fmt.Errorf("%q is not a model id (claude- followed by letters, digits, ., _ or -)", id)
+}
+
+// CheckAliasName accepts the name of a model alias: a lowercase letter, then lowercase letters, digits
+// or hyphens, and not `claude-…`, which would hide the model id of that name (aliases are tried first).
+func CheckAliasName(name string) error {
+	if aliasName.MatchString(name) && !strings.HasPrefix(name, "claude-") {
+		return nil
+	}
+	return fmt.Errorf("%q is not an alias name (a lowercase letter, then lowercase letters, digits or hyphens, not starting with claude-)", name)
+}
+
+// CheckAlias accepts one entry of a models map: its name (CheckAliasName) and the model id it maps to
+// (CheckModelID), never another alias.
+func CheckAlias(name, id string) error {
+	if err := CheckAliasName(name); err != nil {
+		return err
+	}
+	if err := CheckModelID(id); err != nil {
+		return fmt.Errorf("an alias maps to a model id: %w", err)
+	}
+	return nil
+}
+
+// CheckModelRef accepts what may name a model where an alias is allowed: a model id, or a word that
+// can be an alias name. Whether the alias exists is known only once the aliases are merged.
+func CheckModelRef(m string) error {
+	if CheckModelID(m) == nil || CheckAliasName(m) == nil {
+		return nil
+	}
+	return fmt.Errorf("%q is neither a model alias nor a claude-* model id", m)
+}
+
+// CheckTurns accepts a turn limit (max_turns, subagent_max_turns): 1 or more.
+func CheckTurns(n int) error {
+	if n >= 1 {
+		return nil
+	}
+	return fmt.Errorf("must be 1 or more, not %d", n)
+}
+
+// CheckTimeout accepts a run's time limit: a positive duration.
+func CheckTimeout(d time.Duration) error {
+	if d > 0 {
+		return nil
+	}
+	return fmt.Errorf("must be a positive duration, not %s", d)
 }
 
 // CheckBudgetCeiling checks a ceiling on the budget a command may give a ticket against the
@@ -112,14 +175,186 @@ type Agent struct {
 	SubagentMaxTurns int
 }
 
-// Config is the loaded harness/ directory: Claude settings and every agent.
+// Config is the loaded harness/ directory: Claude settings and every agent. After ForRepo, they are a
+// repository's: its aliases, defaults and agent settings applied.
 type Config struct {
 	Claude Claude
 	agents map[string]Agent
 	fsys   fs.FS
+	// base is claude.yaml's settings, before any repository's; defaultModel is its defaults.model as
+	// written, and defs every agent definition as written. ForRepo builds from them.
+	base         Claude
+	defaultModel string
+	defs         map[string]definition
 }
 
-// ResolveModel turns an alias from claude.yaml or a model id into a model id.
+// definition is one agent definition as written, with its file name and its prompt's text.
+type definition struct {
+	file   string
+	af     agentFile
+	prompt string
+}
+
+// Settings are the run settings one level of a repository's configuration may set
+// (`claude.defaults`, `agents.<name>` in project.yaml). A zero value leaves the level below.
+type Settings struct {
+	// Model is an alias or a model id, as written.
+	Model            string
+	Effort           string
+	MaxTurns         int
+	SubagentMaxTurns int
+	Timeout          time.Duration
+}
+
+// RepoAgent is a repository's settings for one agent: Settings, and tool rules added to the
+// definition's.
+type RepoAgent struct {
+	Settings
+	Allow, Deny []string
+}
+
+// RepoSettings are what a repository's project.yaml may change of the harness's Claude settings.
+type RepoSettings struct {
+	// Models adds aliases, or replaces claude.yaml's of the same name.
+	Models map[string]string
+	// Defaults replace claude.yaml's defaults, below every agent definition.
+	Defaults Settings
+	// Agents are applied over each named agent's definition.
+	Agents map[string]RepoAgent
+}
+
+// Check applies the value rules of claude.yaml to a repository's settings, and names the key of each
+// value it refuses.
+func (r RepoSettings) Check() error {
+	var errs []error
+	for _, name := range slices.Sorted(maps.Keys(r.Models)) {
+		if err := CheckAlias(name, r.Models[name]); err != nil {
+			errs = append(errs, fmt.Errorf("claude.models.%s: %w", name, err))
+		}
+	}
+	errs = append(errs, r.Defaults.Check("claude.defaults"))
+	for _, name := range slices.Sorted(maps.Keys(r.Agents)) {
+		errs = append(errs, r.Agents[name].Check("agents."+name))
+	}
+	return errors.Join(errs...)
+}
+
+// Check applies the value rules to the values that are set; key is where they are, for the errors.
+func (s Settings) Check(key string) error {
+	var errs []error
+	if s.Model != "" {
+		if err := CheckModelRef(s.Model); err != nil {
+			errs = append(errs, fmt.Errorf("%s.model: %w", key, err))
+		}
+	}
+	if s.Effort != "" {
+		if err := CheckEffort(s.Effort); err != nil {
+			errs = append(errs, fmt.Errorf("%s.%w", key, err))
+		}
+	}
+	if s.MaxTurns != 0 {
+		if err := CheckTurns(s.MaxTurns); err != nil {
+			errs = append(errs, fmt.Errorf("%s.max_turns %w", key, err))
+		}
+	}
+	if s.SubagentMaxTurns != 0 {
+		if err := CheckTurns(s.SubagentMaxTurns); err != nil {
+			errs = append(errs, fmt.Errorf("%s.subagent_max_turns %w", key, err))
+		}
+	}
+	if s.Timeout != 0 {
+		if err := CheckTimeout(s.Timeout); err != nil {
+			errs = append(errs, fmt.Errorf("%s.timeout %w", key, err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// ForRepo returns the configuration with a repository's settings applied, from weakest to strongest:
+// claude.yaml's defaults, the repository's claude.defaults, the agent's definition, then the
+// repository's agents.<name>. Every model reference resolves against claude.yaml's aliases with the
+// repository's added or in their place, and so do the readers of the result (ResolveModel,
+// WithOverrides, Plan). Settings for an agent the catalog lacks are skipped. The errors name the key.
+func (c Config) ForRepo(r RepoSettings) (Config, error) {
+	if err := r.Check(); err != nil {
+		return Config{}, err
+	}
+	claude := c.base
+	claude.Models = maps.Clone(c.base.Models)
+	if claude.Models == nil {
+		claude.Models = map[string]string{}
+	}
+	maps.Copy(claude.Models, r.Models)
+	ref, key := c.defaultModel, "defaults.model of claude.yaml"
+	if r.Defaults.Model != "" {
+		ref, key = r.Defaults.Model, "claude.defaults.model"
+	}
+	var err error
+	if claude.Model, err = resolveModel(ref, claude.Models); err != nil {
+		return Config{}, fmt.Errorf("%s: %w", key, err)
+	}
+	if d := r.Defaults; d.Effort != "" {
+		claude.Effort = d.Effort
+	}
+	if d := r.Defaults; d.MaxTurns != 0 {
+		claude.MaxTurns = d.MaxTurns
+	}
+	if d := r.Defaults; d.SubagentMaxTurns != 0 {
+		claude.SubagentMaxTurns = d.SubagentMaxTurns
+	}
+	if d := r.Defaults; d.Timeout != 0 {
+		claude.Timeout = d.Timeout
+	}
+	out := Config{Claude: claude, agents: map[string]Agent{}, fsys: c.fsys, base: c.base, defaultModel: c.defaultModel, defs: c.defs}
+	var errs []error
+	for _, name := range slices.Sorted(maps.Keys(c.defs)) {
+		d := c.defs[name]
+		a, err := build(d, claude)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", d.file, err))
+			continue
+		}
+		if set, ok := r.Agents[name]; ok {
+			if a, err = set.apply(a, claude.Models); err != nil {
+				errs = append(errs, fmt.Errorf("agents.%s.%w", name, err))
+				continue
+			}
+		}
+		out.agents[name] = a
+	}
+	if err := errors.Join(errs...); err != nil {
+		return Config{}, err
+	}
+	return out, nil
+}
+
+// apply returns the agent with the repository's settings over its definition's, its tool rules added.
+func (set RepoAgent) apply(a Agent, aliases map[string]string) (Agent, error) {
+	if set.Model != "" {
+		id, err := resolveModel(set.Model, aliases)
+		if err != nil {
+			return Agent{}, fmt.Errorf("model: %w", err)
+		}
+		a.Model = id
+	}
+	if set.Effort != "" {
+		a.Effort = set.Effort
+	}
+	if set.MaxTurns != 0 {
+		a.MaxTurns = set.MaxTurns
+	}
+	if set.SubagentMaxTurns != 0 {
+		a.SubagentMaxTurns = set.SubagentMaxTurns
+	}
+	if set.Timeout != 0 {
+		a.Timeout = set.Timeout
+	}
+	a.Allow = append(slices.Clone(a.Allow), set.Allow...)
+	a.Deny = append(slices.Clone(a.Deny), set.Deny...)
+	return a, nil
+}
+
+// ResolveModel turns a model alias or a model id into a model id.
 func (c Config) ResolveModel(m string) (string, error) { return resolveModel(m, c.Claude.Models) }
 
 // WithOverrides returns an agent with a workflow state's prompt file appended to its own prompt and
@@ -261,19 +496,22 @@ func Load(fsys fs.FS) (Config, error) {
 		return Config{}, fmt.Errorf("claude.yaml: %w", err)
 	}
 
-	cfg := Config{Claude: claude, agents: map[string]Agent{}, fsys: fsys}
+	cfg := Config{Claude: claude, agents: map[string]Agent{}, fsys: fsys, base: claude, defaultModel: cf.Defaults.Model, defs: map[string]definition{}}
 	files, err := fs.Glob(fsys, "agents/*.yaml")
 	if err != nil {
 		return Config{}, err
 	}
 	var errs []error
 	for _, f := range files {
-		a, err := loadAgent(fsys, f, claude)
-		if err != nil {
-			errs = append(errs, fmt.Errorf("%s: %w", f, err))
-			continue
+		d, err := readDefinition(fsys, f)
+		if err == nil {
+			var a Agent
+			if a, err = build(d, claude); err == nil {
+				cfg.defs[a.Name], cfg.agents[a.Name] = d, a
+				continue
+			}
 		}
-		cfg.agents[a.Name] = a
+		errs = append(errs, fmt.Errorf("%s: %w", f, err))
 	}
 	return cfg, errors.Join(errs...)
 }
@@ -281,6 +519,11 @@ func Load(fsys fs.FS) (Config, error) {
 func (cf claudeFile) toDomain() (Claude, error) {
 	c := Claude{AuthMode: cf.Auth.Mode, Models: cf.Models, MaxTurns: cf.Defaults.MaxTurns, TicketBudgetUSD: cf.Defaults.TicketBudgetUSD, MaxTicketBudgetUSD: cf.Defaults.MaxTicketBudgetUSD}
 	var errs []error
+	for _, name := range slices.Sorted(maps.Keys(cf.Models)) {
+		if err := CheckAlias(name, cf.Models[name]); err != nil {
+			errs = append(errs, fmt.Errorf("models.%s: %w", name, err))
+		}
+	}
 	if cf.CLI != nil {
 		c.CLIVersion = cf.CLI.Version
 		if !cliVersion.MatchString(c.CLIVersion) {
@@ -302,8 +545,8 @@ func (cf claudeFile) toDomain() (Claude, error) {
 	if err := CheckEffort(c.Effort); err != nil {
 		errs = append(errs, fmt.Errorf("defaults.%w", err))
 	}
-	if c.MaxTurns < 1 {
-		errs = append(errs, errors.New("defaults.max_turns must be 1 or more"))
+	if err := CheckTurns(c.MaxTurns); err != nil {
+		errs = append(errs, fmt.Errorf("defaults.max_turns %w", err))
 	}
 	if c.TicketBudgetUSD < 0 {
 		errs = append(errs, errors.New("defaults.ticket_budget_usd must be 0 (no limit) or more"))
@@ -318,41 +561,50 @@ func (cf claudeFile) toDomain() (Claude, error) {
 		errs = append(errs, fmt.Errorf("defaults.%w", err))
 	}
 	c.Timeout, err = time.ParseDuration(cf.Defaults.Timeout)
-	if err != nil || c.Timeout <= 0 {
-		errs = append(errs, fmt.Errorf("defaults.timeout %q is not a duration", cf.Defaults.Timeout))
+	if err != nil || CheckTimeout(c.Timeout) != nil {
+		errs = append(errs, fmt.Errorf("defaults.timeout %q is not a positive duration", cf.Defaults.Timeout))
 	}
 	return c, errors.Join(errs...)
 }
 
-// resolveModel accepts an alias from models: or a full model id.
+// resolveModel accepts an alias from models: or a model id (CheckModelID).
 func resolveModel(m string, aliases map[string]string) (string, error) {
 	if id, ok := aliases[m]; ok {
 		return id, nil
 	}
-	if strings.HasPrefix(m, "claude-") {
+	if CheckModelID(m) == nil {
 		return m, nil
 	}
 	return "", fmt.Errorf("%q is neither a model alias nor a claude-* model id", m)
 }
 
-func loadAgent(fsys fs.FS, file string, claude Claude) (Agent, error) {
+// readDefinition reads an agent definition as written, and its prompt.
+func readDefinition(fsys fs.FS, file string) (definition, error) {
 	raw, err := fs.ReadFile(fsys, file)
 	if err != nil {
-		return Agent{}, err
+		return definition{}, err
 	}
 	var af agentFile
 	if err := decodeStrict(raw, &af); err != nil {
-		return Agent{}, err
+		return definition{}, err
 	}
 	if !agentName.MatchString(af.Name) || af.Name+".yaml" != path.Base(file) {
-		return Agent{}, fmt.Errorf("name %q must match the file name", af.Name)
+		return definition{}, fmt.Errorf("name %q must match the file name", af.Name)
 	}
 	prompt, err := fs.ReadFile(fsys, af.Prompt)
 	if err != nil {
-		return Agent{}, fmt.Errorf("prompt: %w", err)
+		return definition{}, fmt.Errorf("prompt: %w", err)
 	}
+	return definition{file: file, af: af, prompt: string(prompt)}, nil
+}
+
+// build makes an agent from its definition over the defaults of claude, whose aliases its model
+// resolves against.
+func build(d definition, claude Claude) (Agent, error) {
+	af := d.af
+	var err error
 	a := Agent{
-		Name: af.Name, Description: af.Description, Prompt: string(prompt),
+		Name: af.Name, Description: af.Description, Prompt: d.prompt,
 		Model: claude.Model, Effort: claude.Effort, MaxTurns: claude.MaxTurns, Timeout: claude.Timeout,
 		Allow: af.Tools.Allow, Deny: af.Tools.Deny, CanComment: af.Can.Comment,
 		CanOpenPR: af.Can.OpenPR, CanReview: af.Can.Review, CanReproduce: af.Can.Reproduce, CanRefine: af.Can.Refine,
@@ -372,12 +624,18 @@ func loadAgent(fsys fs.FS, file string, claude Claude) (Agent, error) {
 		}
 		a.Effort = af.Effort
 	}
-	if af.MaxTurns > 0 {
+	if af.MaxTurns != 0 {
+		if err := CheckTurns(af.MaxTurns); err != nil {
+			return Agent{}, fmt.Errorf("max_turns %w", err)
+		}
 		a.MaxTurns = af.MaxTurns
 	}
 	if af.Timeout != "" {
 		if a.Timeout, err = time.ParseDuration(af.Timeout); err != nil {
 			return Agent{}, fmt.Errorf("timeout: %w", err)
+		}
+		if err := CheckTimeout(a.Timeout); err != nil {
+			return Agent{}, fmt.Errorf("timeout %w", err)
 		}
 	}
 	if len(a.Allow) == 0 {

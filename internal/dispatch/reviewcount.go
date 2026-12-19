@@ -30,18 +30,19 @@ const (
 	reviewCountChangesFmt = "**ai-harness**: review round %d of %d counted.\n\n<!-- ai-harness:review-count #%d event=changes round=%d -->"
 	reviewCountApproveFmt = "**ai-harness**: the reviewer approved; the review count starts again.\n\n<!-- ai-harness:review-count #%d event=approve -->"
 	reviewCountRestartFmt = "**ai-harness**: @%s opened a fix round; the review count starts again.\n\n<!-- ai-harness:review-count #%d event=restart source=%s:%d -->"
-	reviewCountGrantFmt   = "**ai-harness**: @%s granted %d more review %s by a command on #%d; the review count starts again.\n\n<!-- ai-harness:review-count #%d event=grant rounds=%d cmd=%d on=%d -->"
+	reviewCountGrantFmt   = "**ai-harness**: @%s granted %d more review %s by a command on #%d; the review count starts again.\n\n<!-- ai-harness:review-count #%d event=grant rounds=%d cmd=%d on=%d model=%s effort=%s -->"
 )
 
 var (
 	// reviewCountTag matches a whole record comment. Its groups are the ticket of a changes, an approve
 	// and a restart record, in that order, then the author, the ticket, the rounds, the command and the
-	// issue it is on of a grant record.
+	// issue it is on of a grant record, and its model and effort, which a record of an engine before
+	// them lacks.
 	reviewCountTag = regexp.MustCompile(`\A\*\*ai-harness\*\*: (?:` +
 		`review round \d+ of \d+ counted\.\n\n<!-- ai-harness:review-count #(\d+) event=changes round=\d+ -->` +
 		`|the reviewer approved; the review count starts again\.\n\n<!-- ai-harness:review-count #(\d+) event=approve -->` +
 		`|@\S+ opened a fix round; the review count starts again\.\n\n<!-- ai-harness:review-count #(\d+) event=restart source=(?:review|comment):\d+ -->` +
-		`|@(\S+) granted \d+ more review rounds? by a command on #\d+; the review count starts again\.\n\n<!-- ai-harness:review-count #(\d+) event=grant rounds=(\d+) cmd=(\d+) on=(\d+) -->` +
+		`|@(\S+) granted \d+ more review rounds? by a command on #\d+; the review count starts again\.\n\n<!-- ai-harness:review-count #(\d+) event=grant rounds=(\d+) cmd=(\d+) on=(\d+)( model=(\S*) effort=(\S*))? -->` +
 		`)\z`)
 	// anyReviewCount finds the markers of the review count and of a stop at the cap, which only the
 	// engine writes.
@@ -59,6 +60,11 @@ type reviewEvent struct {
 	Rounds int    // the rounds granted, for a grant
 	Cmd    int64  // the command comment that asked for a grant
 	On     int64  // the issue or pull request the command is on, for a grant
+	// Model and Effort are the command's `--model` (the model id it resolved to when the engine read
+	// it) and `--effort`, for a grant; Flags is whether the record holds them, which a record of an
+	// engine before them does not.
+	Model, Effort string
+	Flags         bool
 }
 
 // reviewCountBody is the comment that records an event on the ticket.
@@ -69,7 +75,7 @@ func reviewCountBody(ticket int64, e reviewEvent) string {
 	case reviewEventApprove:
 		return fmt.Sprintf(reviewCountApproveFmt, ticket)
 	case reviewEventGrant:
-		return fmt.Sprintf(reviewCountGrantFmt, e.Author, e.Rounds, roundsWord(e.Rounds), e.On, ticket, e.Rounds, e.Cmd, e.On)
+		return fmt.Sprintf(reviewCountGrantFmt, e.Author, e.Rounds, roundsWord(e.Rounds), e.On, ticket, e.Rounds, e.Cmd, e.On, e.Model, e.Effort)
 	}
 	return fmt.Sprintf(reviewCountRestartFmt, e.Author, ticket, e.Source, e.ID)
 }
@@ -115,6 +121,7 @@ func reviewRecord(c forge.Comment, bot string, ticket int64) (reviewEvent, bool)
 	e.Rounds, _ = strconv.Atoi(m[6])
 	e.Cmd, _ = strconv.ParseInt(m[7], 10, 64)
 	e.On, _ = strconv.ParseInt(m[8], 10, 64)
+	e.Flags, e.Model, e.Effort = m[9] != "", m[10], m[11]
 	return e, true
 }
 

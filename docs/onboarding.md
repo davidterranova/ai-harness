@@ -267,7 +267,14 @@ Check two things in it:
 - **the checks** in `.ai-harness/project.yaml`: they gate every agent change, so they must pass on the default branch today and match what the repository's own CI expects;
 - **the runners and the version**: `runners` in `project.yaml` (where the jobs run, and the toolchain they have) and `HARNESS_VERSION` in the two workflows (the harness release the repository installs). The runners are the repository's own, so check that they meet the [requirements](#runners) and read the isolation warning there.
 
-Three settings of `project.yaml` are optional, and onboarding does not write them: `delegation: off` turns off delegation to subagents ([usage](usage.md#delegation)); `refinement.questions` says whether the refiner asks its questions (`ask`, the default) or decides open points on its own (`decide`) ([usage](usage.md#refine-and-approve-a-ticket)); and `refinement.challenge` says whether a challenger reviews each refined ticket in the same job (`off`, the default, or `on`) ([usage](usage.md#the-challenger)). Add them before or after the merge.
+These settings of `project.yaml` are optional, and onboarding does not write them. Add them before or after the merge:
+
+- `delegation: off` turns off delegation to subagents ([usage](usage.md#delegation)).
+- `refinement.questions` says whether the refiner asks its questions (`ask`, the default) or decides open points on its own (`decide`) ([usage](usage.md#refine-and-approve-a-ticket)).
+- `refinement.challenge` says whether a challenger reviews each refined ticket in the same job (`off`, the default, or `on`) ([usage](usage.md#the-challenger)).
+- `claude.models` adds model aliases, or replaces `harness/claude.yaml`'s, for this repository only ([usage](usage.md#claude-settings-per-repository)).
+- `claude.defaults` replaces `harness/claude.yaml`'s `model`, `effort`, `max_turns`, `timeout` and `subagent_max_turns` defaults, below every agent definition.
+- `agents.<name>` changes one agent: its `model`, `effort`, `max_turns`, `timeout` and `subagent_max_turns`, over its definition, and `tools.allow` and `tools.deny`, added to its rules.
 
 Then merge. Workflows triggered by issues run from the default branch only, so the harness starts working at the merge. A repository that has `.github/workflows` stops running them on Gitea once `.gitea/workflows` exists.
 
@@ -298,7 +305,7 @@ Moving back is a revert of the pull request. Merge it only after the target rele
 
 **To change where the jobs run**, edit `runners` in `.ai-harness/project.yaml` (see [Runners](#runners)) and run `harness upgrade` at the version the repository already has: the upgrade compares the files it renders with the repository's, not the versions, so it opens a pull request with the new `runs-on` (or container, or setup) when they differ, and says the repository is up to date when they do not.
 
-Run the binary of the target release: the files are rendered from the templates and the workflow catalog of the binary that runs. It uses your `FORGE_TOKEN`, as `harness onboard` does, and changes nothing but one branch, `harness/upgrade-<tag>`, and its pull request. It re-renders `harness.yaml`, `agents.yaml` and the issue template of each enabled workflow from the target release and from the repository's `runners`, and **overwrites hand edits in them**: the pull request says so, and you restore what you need before merging. It reads the release's checksum file to pin it in the workflows, as onboarding does.
+Run the binary of the target release: the files are rendered from the templates and the workflow catalog of the binary that runs. Point `--harness` at the target release's whole harness directory (workflows, `claude.yaml`, agents and prompts): the upgrade stops, naming the key, when a model the repository's `project.yaml` names (`claude.defaults.model`, `agents.<name>.model`) is not an alias of that release nor a model id. It uses your `FORGE_TOKEN`, as `harness onboard` does, and changes nothing but one branch, `harness/upgrade-<tag>`, and its pull request. It re-renders `harness.yaml`, `agents.yaml` and the issue template of each enabled workflow from the target release and from the repository's `runners`, and **overwrites hand edits in them**: the pull request says so, and you restore what you need before merging. It reads the release's checksum file to pin it in the workflows, as onboarding does.
 
 - `--version` is the target release, by default the engine's own version (`--image-tag`, its old name, still works with a deprecation note). It refuses a release before `v0.14.1`, which the generated workflows do not work with, and one older than the repository's current release.
 - `--toolchain` was removed; the toolchain is the repository's own ([Runners](#runners)).

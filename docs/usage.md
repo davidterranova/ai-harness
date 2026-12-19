@@ -433,7 +433,7 @@ An agent works on the model its workflow gives it and stays responsible for the 
 
 **On by default.** The agents that delegate are the refiner, the architect, the implementer, the reproducer and the reviewer. The assistant does not: its runs are short (about 15 s and $0.07), so starting a subagent would cost more than it saves.
 
-**Tiers.** The subagents' models follow from the run's final model, after the workflow state, `project.yaml` and `--model` overrides. The aliases of `harness/claude.yaml` rank `fast` < `default` < `strong` < `xstrong`. M-2 (searches, extracts, command output) is two ranks below the run's model and M-1 (mechanical patches, implementer only) one rank below, never below `fast`:
+**Tiers.** The subagents' models follow from the run's final model, after the workflow state, `project.yaml` and `--model` overrides. The aliases of `harness/claude.yaml`, with a repository's `claude.models` in their place ([Claude settings per repository](#claude-settings-per-repository)), rank `fast` < `default` < `strong` < `xstrong`. M-2 (searches, extracts, command output) is two ranks below the run's model and M-1 (mechanical patches, implementer only) one rank below, never below `fast`:
 
 | Run's model | M-1 | M-2 |
 |---|---|---|
@@ -480,6 +480,63 @@ The setting is optional. Left out, the harness's default applies (`auth.mode` in
 
 `harness onboard --claude-auth api_key` writes the setting and the matching workflow. To change it later, edit `claude.auth`, add the new secret, and run `harness upgrade`: it rewrites `agents.yaml` to pass the secret of the mode in `project.yaml`. Bedrock, Vertex and gateways are not supported.
 
+`claude.auth` takes the mode only: a mapping such as `{ mode: api_key, secret: … }` is refused, because the secret follows the mode.
+
+## Claude settings per repository
+
+`harness/claude.yaml` sets the model aliases and the run defaults of every onboarded repository. A repository can change them for its own tickets only, in `.ai-harness/project.yaml`. Every key is optional:
+
+```yaml
+claude:
+  models:                  # add an alias, or replace claude.yaml's of the same name
+    strong: claude-opus-5-5
+    huge: claude-fable-5-2
+  defaults:                # replace claude.yaml's defaults, below every agent definition
+    model: default
+    effort: medium
+    max_turns: 40
+    timeout: 30m
+    subagent_max_turns: 20
+agents:
+  implementer:             # one agent: over its definition
+    model: huge
+    effort: high
+    max_turns: 120
+    timeout: 45m
+    subagent_max_turns: 30
+    tools: { allow: ["Bash(make:*)"], deny: ["Bash(rm:*)"] }   # added to the definition's rules
+```
+
+**The order.** Each setting of a run takes the value of the strongest level that sets it. A level that leaves a key out keeps the value of the level below. From the weakest to the strongest:
+
+1. `defaults` in `harness/claude.yaml`;
+2. `claude.defaults` in `project.yaml`;
+3. the agent's definition, `harness/agents/<name>.yaml`;
+4. `agents.<name>` in `project.yaml`;
+5. the workflow state's `on_enter` (the model only);
+6. the command's `--model` or `--effort`, for one run ([Comment commands](#comment-commands)).
+
+`max_turns`, `timeout` and `subagent_max_turns` stop at level 4: neither a state nor a command sets them.
+
+Every shipped agent sets its own `model`, `max_turns` and `timeout`, so `claude.defaults.model`, `claude.defaults.max_turns` and `claude.defaults.timeout` change none of them: use `agents.<name>` for those. `claude.defaults.effort` reaches the agents whose definition sets no effort (the assistant, the reviewer, the implementer and the reproducer), and `claude.defaults.subagent_max_turns` reaches them all.
+
+**Aliases.** Every model reference resolves against `claude.yaml`'s aliases with `claude.models` added or in their place: `claude.defaults.model`, an agent's `model` (in its definition or under `agents.<name>`), a workflow state's `model` and `--model`. So `claude.models.strong` changes the model of every agent on `strong`, of a state that names `strong`, and of `/ai retry --model strong`, and the footer shows that id. The flag help of a command with a wrong flag lists the merged aliases. Delegation ranks a run by `fast`, `default`, `strong` and `xstrong` as the repository sets them, and picks its subagents' models from them ([Delegation](#delegation)). A run on an alias outside those four (`huge` above) has no rank and runs without delegation (`delegation off (no rank)`). `claude.models` adds and replaces only; it cannot remove an alias.
+
+An override a command recorded keeps the model id it resolved when the engine read the command, and a fix part opened by `/ai retry --rounds <n> --model …` keeps the id the grant recorded, even if `claude.models` changes before the run.
+
+**What is refused.** `harness validate`, `harness dispatch` (before any agent starts) and every command that reads `project.yaml` refuse, naming the key:
+
+- an `effort` outside `low`, `medium`, `high`, `xhigh`, `max`;
+- a `max_turns` or `subagent_max_turns` that is not a whole number of 1 or more (`0`, `2.5`, `many`);
+- a `timeout` that is not a positive duration (`0s`, `-5m`, `40`);
+- an alias name that is not a lowercase letter followed by lowercase letters, digits or hyphens, or that starts with `claude-`;
+- an alias value that is not a model id: `claude-` followed by letters, digits, `.`, `_` or `-` (not another alias, not empty, no space);
+- `claude.defaults.ticket_budget_usd`, `claude.defaults.max_ticket_budget_usd` and `claude.defaults.delegation` (use `limits.ticket_budget_usd`, `limits.max_ticket_budget_usd` and the top-level `delegation`), and `claude.cli` (the harness catalog pins the Claude Code CLI version).
+
+A model reference that is neither an alias nor a model id (`agents.implementer.model: huge` with no alias `huge`) is refused by `harness validate`, by `harness dispatch` before any agent starts, and by `harness upgrade` against the target release's aliases. An agent name the harness does not have under `agents.<name>` is refused by `harness validate`.
+
+The agent's prompt, its deny rules, its `can:` capabilities, the CLI version and the auth secret stay out of reach: `agents.<name>.tools` only adds rules. The engine reads the `project.yaml` of the job's checkout, so a change on an agent's branch takes effect once it is merged. An older engine refuses the new keys as unknown ([releases](releases.md)).
+
 ## Runners
 
 A repository says where its two harness jobs run with `runners` in `.ai-harness/project.yaml`. The section is optional; each part left out takes the default.
@@ -508,10 +565,10 @@ runners:
 
 | Limit | Default | Where |
 |---|---|---|
-| Turns per run | 40 (implementer 80, assistant 25) | `max_turns` in `harness/claude.yaml` and each agent |
-| Effort per run | the CLI's default (refiner and architect `high`) | `effort` in `harness/claude.yaml` (`defaults`) and each agent: `low`, `medium`, `high`, `xhigh` or `max`; a command can change it for one run ([Comment commands](#comment-commands)) |
-| Turns per subagent call | 20 | `defaults.subagent_max_turns` in `harness/claude.yaml` and `subagent_max_turns` in an agent ([Delegation](#delegation)) |
-| Time per run | 30m (implementer 40m, reviewer 20m, assistant 10m) | `timeout` in the same files; the job itself stops at 55 minutes (`timeout-minutes` in the `agents` workflow) |
+| Turns per run | 40 (implementer 80, assistant 25) | `max_turns` in `harness/claude.yaml` and each agent; `claude.defaults.max_turns` and `agents.<name>.max_turns` in a repository's `project.yaml` ([order](#claude-settings-per-repository)) |
+| Effort per run | the CLI's default (refiner, architect and challenger `high`) | `effort` in `harness/claude.yaml` (`defaults`) and each agent: `low`, `medium`, `high`, `xhigh` or `max`; `claude.defaults.effort` and `agents.<name>.effort` in a repository's `project.yaml`; a command can change it for one run ([Comment commands](#comment-commands)) |
+| Turns per subagent call | 20 | `defaults.subagent_max_turns` in `harness/claude.yaml` and `subagent_max_turns` in an agent ([Delegation](#delegation)); `claude.defaults.subagent_max_turns` and `agents.<name>.subagent_max_turns` in a repository's `project.yaml` |
+| Time per run | 30m (implementer 40m, reviewer 20m, assistant 10m) | `timeout` in the same files; `claude.defaults.timeout` and `agents.<name>.timeout` in a repository's `project.yaml`. A longer `timeout` does not outlast the job: the job deadline below still stops the run, with "the job's time ran out", and the job itself stops at 55 minutes (`timeout-minutes` in the `agents` workflow) |
 | Job deadline | 50 minutes after `harness dispatch` starts | The job's 55 minutes minus a fixed 5-minute reserve: `--job-timeout` of `harness dispatch`. No agent or project check runs past it, and none starts after it. A run it stops, or that is due after it, fails with `ai/failed` and a report that the job's time ran out; `/ai retry` runs it again. A command it refuses is answered with the same reason: post it again. If you change `timeout-minutes`, pass a matching `--job-timeout` |
 | Cost per ticket | $5, estimated, failed runs included | `defaults.ticket_budget_usd` in `harness/claude.yaml`; `limits.ticket_budget_usd` in a repository's `project.yaml`; `--budget <usd>` on a command, for one ticket ([Ticket budget](#ticket-budget)) |
 | Budget a command may set | $50 | `defaults.max_ticket_budget_usd` in `harness/claude.yaml`; `limits.max_ticket_budget_usd` in a repository's `project.yaml`; 0 means no ceiling |
@@ -534,7 +591,7 @@ The engine is the `harness` binary: the one you [download from a release](onboar
 | `harness sync-labels` / `harness sync-board` | Creates the labels and the boards the enabled workflows need. |
 | `harness dispatch --issue <n> [--job-timeout 55m]` | Answers the pending `/ai` commands of an issue or PR, applies a requested rework, and runs the agent the ticket's state needs. On a closed issue or PR, it first closes a part whose PR merged into a branch other than the default one, then starts the parts that `/ai start` left waiting and that the close unblocked, each with its agent. Also needs the Claude secret of the repository's `claude.auth` (`CLAUDE_CODE_OAUTH_TOKEN` by default). `--job-timeout` is the agents job's time limit (default 55m, its `timeout-minutes`); the job deadline is that, less a 5-minute reserve, counted from the start of the command. A value of 5m or less is refused. |
 | `harness onboard [flags] <owner>/<repo>` | Prepares a repository; see [onboarding.md](onboarding.md). Uses the operator's token. Flags include `--version`, `--runs-on-agent`, `--runs-on-sync`, `--agent-container`, `--setup` and `--claude-auth` ([Runners](#runners)). `--toolchain` and `--registry-user` were removed. |
-| `harness upgrade [flags] <owner>/<repo>` | Brings an onboarded repository to a newer release with one pull request on `harness/upgrade-<tag>`: re-renders the workflow files and issue templates from `project.yaml` (hand edits are overwritten), keeps `project.yaml` (adds the `runners` and `claude.auth` of a repository still in the runner image, and, with `--latest-workflows`, raises the versions). A repository already at the target version gets a pull request when its workflows no longer match `project.yaml`. It first checks the repository's open tickets, also in a dry run, and stops without writing anything when one is pinned to a workflow version the target release's catalog lacks, listing those tickets. Flags: `--version` (default: the engine's version; `--image-tag` is its deprecated old name), `--latest-workflows` (raise `workflows.enabled`), `--bot`, `--dry-run`. Uses the operator's token; see [Upgrading](onboarding.md#upgrading). |
+| `harness upgrade [flags] <owner>/<repo>` | Brings an onboarded repository to a newer release with one pull request on `harness/upgrade-<tag>`: re-renders the workflow files and issue templates from `project.yaml` (hand edits are overwritten), keeps `project.yaml` (adds the `runners` and `claude.auth` of a repository still in the runner image, and, with `--latest-workflows`, raises the versions). A repository already at the target version gets a pull request when its workflows no longer match `project.yaml`. It first checks the repository's open tickets, also in a dry run, and stops without writing anything when one is pinned to a workflow version the target release's catalog lacks, listing those tickets. It also stops, naming the key, when a model the repository's `project.yaml` names (`claude.defaults.model`, `agents.<name>.model`) is neither an alias of the target release nor a model id; `--harness` must therefore hold the target release's `claude.yaml`, agents and prompts as well as its workflows. Flags: `--version` (default: the engine's version; `--image-tag` is its deprecated old name), `--latest-workflows` (raise `workflows.enabled`), `--bot`, `--dry-run`. Uses the operator's token; see [Upgrading](onboarding.md#upgrading). |
 | `harness digest [--days 7] [--dry-run] [--bot ai-bot] [--harness <dir>]` | Posts the weekly digest issue in `FORGE_REPO`, covering that repository. `--dry-run` prints it. Reads the default ticket budget from `claude.yaml` in the harness directory. |
 | `harness stats [--since <date>] [--by <table>] [--format <md, json or csv>] [--bot ai-bot] [--harness <dir>]` | Prints the spend against budget of each ticket of `FORGE_REPO` with a run in the period, the runs of the period by agent, model, workflow and week, and the challenger's counts, with the bot's token ([Statistics](#statistics)). |
 | `harness workflows [--base <rev>]` | Lists the open tickets of `FORGE_REPO` pinned to each workflow version. With `--base`, fails if a version removed since that revision still has open tickets there (ai-harness CI runs it). Other repositories are checked when they upgrade (`harness upgrade`). |
@@ -570,7 +627,7 @@ A request that times out reaching a private address says so in its error and poi
 | `harness/workflows/<name>/v<N>.yaml` | Workflow versions: states, columns, transitions, the agent each state starts |
 | `harness/agents/<name>.yaml`, `harness/prompts/<name>.md` | Agents: model, limits, tool rules, what the engine does with their work, and their instructions |
 | `harness/claude.yaml` | How agents reach Claude (the default credential mode, model aliases, defaults) |
-| `.ai-harness/project.yaml` (each repository) | Enabled workflows and versions, the checks, the Claude credential (`claude.auth`), the runners (`runners`), delegation (`delegation`), per-repository agent settings |
+| `.ai-harness/project.yaml` (each repository) | Enabled workflows and versions, the checks, the Claude credential (`claude.auth`), the runners (`runners`), delegation (`delegation`), model aliases and run defaults (`claude.models`, `claude.defaults`), per-repository agent settings (`agents.<name>`) |
 | `.gitea/workflows/harness.yaml`, `agents.yaml` (each repository) | The triggers; each job installs the release the repository pins (`HARNESS_VERSION`) on the runner `runners` names |
 | `.gitea/workflows/digest.yaml` (ai-harness) | The weekly digest, Mondays 07:00 UTC |
 | `image/Dockerfile` | The runner image (`:<tag>` base, `:<tag>-go` with the Go toolchain) |

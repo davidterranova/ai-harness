@@ -649,7 +649,8 @@ func TestChallengerAgentSettings(t *testing.T) {
 	ctx := context.Background()
 	runner := &roleRunner{replies: map[string][]agent.Result{"refiner": {firstReport, amendApplied}, "challenger": {amendAndCut}}}
 	mem, svc := challengeSetup(t, runner, true)
-	svc.States.Project.Agents = map[string]project.AgentSettings{"challenger": {Model: "default", Deny: []string{"Bash(rm:*)"}}}
+	svc.States.Project.Agents = map[string]project.AgentSettings{"challenger": {Settings: agent.Settings{Model: "default"}, Deny: []string{"Bash(rm:*)"}}}
+	svc.Agents = forRepo(t, svc.Agents, svc.States.Project)
 	mem.AddComment(5, "ai-bot", "🎛️ The next `refiner` run uses effort max.\n\n<!-- ai-harness:override agent=refiner cmd=1 model= effort=max -->")
 	if ran, err := svc.RunState(ctx, 5); err != nil || !ran {
 		t.Fatalf("RunState = %t, %v", ran, err)
