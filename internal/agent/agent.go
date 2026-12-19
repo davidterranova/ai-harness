@@ -695,6 +695,9 @@ type Result struct {
 	// for the opt-in real-CLI tests to compare with the totals.
 	modelIn   int
 	modelCost float64
+	// rateLimit is the last rate_limit_event before the result whose status is not "allowed"; nil when
+	// there is none.
+	rateLimit *rateLimitInfo
 }
 
 // Runner runs an agent.

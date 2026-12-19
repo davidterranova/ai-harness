@@ -40,6 +40,8 @@ type ClaudeCLI struct {
 	// before it gives up on it: a child process that outlives the killed CLI may hold the pipes
 	// open. DefaultWaitDelay when zero.
 	WaitDelay time.Duration
+	// Now gives the end of a run, from which a usage limit's reset time is read; time.Now when nil.
+	Now func() time.Time
 }
 
 // DefaultWaitDelay is the WaitDelay of a ClaudeCLI that sets none.
@@ -161,16 +163,29 @@ type cliResult struct {
 		CacheWriteTokens int     `json:"cacheCreationInputTokens"`
 		CostUSD          float64 `json:"costUSD"`
 	} `json:"modelUsage"`
+	// RateLimit is the payload of a rate_limit_event.
+	RateLimit *rateLimitInfo `json:"rate_limit_info"`
 }
 
 // ParseResult reads the CLI's output: the last result event of a stream, or a single JSON document.
+// It keeps the last rate_limit_event before that result whose status is not "allowed". Lines that are
+// not JSON are skipped.
 func ParseResult(out []byte) (Result, error) {
 	var r cliResult
+	var limit, limitAtResult *rateLimitInfo
 	found := false
 	for _, line := range bytes.Split(bytes.TrimSpace(out), []byte("\n")) {
 		var ev cliResult
-		if json.Unmarshal(line, &ev) == nil && (ev.Type == "result" || ev.Type == "") {
-			r, found = ev, true
+		if json.Unmarshal(line, &ev) != nil {
+			continue
+		}
+		switch ev.Type {
+		case "rate_limit_event":
+			if ev.RateLimit != nil && ev.RateLimit.Status != rateLimitAllowed {
+				limit = ev.RateLimit
+			}
+		case "result", "":
+			r, found, limitAtResult = ev, true, limit
 		}
 	}
 	if !found {
@@ -181,6 +196,7 @@ func ParseResult(out []byte) (Result, error) {
 		Duration:    time.Duration(r.DurationMS) * time.Millisecond,
 		InputTokens: r.Usage.InputTokens, OutputTokens: r.Usage.OutputTokens,
 		CacheReadTokens: r.Usage.CacheReadTokens, CacheWriteTokens: r.Usage.CacheWriteTokens,
+		rateLimit: limitAtResult,
 	}
 	addModelUsage(&res, r)
 	if res.IsError && res.Text == "" {
@@ -274,9 +290,25 @@ func (c *ClaudeCLI) Run(ctx context.Context, req Request) (Result, error) {
 		return Result{}, parseErr
 	}
 	if res.IsError {
-		return res, fmt.Errorf("agent %s stopped: %s", req.Agent.Name, res.Text)
+		return res, c.runError(req.Agent.Name, res)
 	}
 	return res, nil
+}
+
+// runError is the error of a result that reports one: a *UsageLimitError for a stop on the usage
+// limit of a subscription (claude.auth oauth_token only; with an API key the CLI retries rate-limit
+// errors itself), else "agent <name> stopped: <text>".
+func (c *ClaudeCLI) runError(name string, res Result) error {
+	if c.Auth == AuthOAuthToken {
+		now := c.Now
+		if now == nil {
+			now = time.Now
+		}
+		if lim, ok := usageLimit(name, res, now()); ok {
+			return lim
+		}
+	}
+	return fmt.Errorf("agent %s stopped: %s", name, res.Text)
 }
 
 // checkArgs refuses a command line with an argument over MaxArgLen, which exec would refuse with
