@@ -74,6 +74,74 @@ func TestAStateRunReportCarriesItsUsageRecord(t *testing.T) {
 	}
 }
 
+// TestTheRecordNamesTheRunsEffort holds #331 (FR-6, NFR-3): an agent that sets no effort of its own
+// runs at claude.yaml's defaults.effort, and its usage record and footer name it (the "⏳" line is
+// TestPlaceholderShowsModelAndEffort's).
+func TestTheRecordNamesTheRunsEffort(t *testing.T) {
+	const claudeYAML = "auth: { mode: oauth_token }\nmodels: { default: claude-sonnet-5-5 }\ndefaults: { model: default, effort: medium, max_turns: 5, timeout: 1m }\n"
+	tests := map[string]struct {
+		run    func(t *testing.T) string // the posted report
+		agent  string
+		effort string
+	}{
+		"a state run": {
+			agent: "implementer", effort: "medium",
+			run: func(t *testing.T) string {
+				runner := &scriptRunner{replies: []agent.Result{{Text: "COMMIT: build: x (#4)\n\ny", CostUSD: 0.1}}}
+				mem, svc := workSetup(t, runner, &fakeWork{changed: [][]string{{"Makefile"}}}, nil)
+				cfg, err := agent.Load(fsys(map[string]string{
+					"claude.yaml":             claudeYAML,
+					"agents/implementer.yaml": "name: implementer\nprompt: p.md\ntools: { allow: [Read, Edit] }\ncan: { open_pr: true }\n",
+				}))
+				if err != nil {
+					t.Fatal(err)
+				}
+				svc.Agents = cfg
+				if ran, err := svc.RunState(context.Background(), 4); err != nil || !ran {
+					t.Fatalf("RunState = %t, %v", ran, err)
+				}
+				return lastComment(mem, 4)
+			},
+		},
+		"an ask": {
+			agent: "assistant", effort: "medium",
+			run: func(t *testing.T) string {
+				mem, svc := setup(t, &fakeRunner{res: agent.Result{Text: "In main.go.", CostUSD: 0.1}})
+				cfg, err := agent.Load(fsys(map[string]string{
+					"claude.yaml":           claudeYAML,
+					"agents/assistant.yaml": "name: assistant\nprompt: p.md\ntools: { allow: [Read] }\ncan: { comment: true }\n",
+				}))
+				if err != nil {
+					t.Fatal(err)
+				}
+				svc.Agents = cfg
+				mem.AddIssue(5, true)
+				return command(t, mem, svc, "/ai ask where is main?")
+			},
+		},
+		"a command's effort": {
+			agent: "assistant", effort: "low",
+			run: func(t *testing.T) string {
+				mem, svc := setup(t, &fakeRunner{res: agent.Result{Text: "In main.go.", CostUSD: 0.1}})
+				mem.AddIssue(5, true)
+				return command(t, mem, svc, "/ai ask --effort low where is main?")
+			},
+		},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			body := tt.run(t)
+			rec := recordOf(t, body)
+			if rec.Agent != tt.agent || rec.Effort != tt.effort {
+				t.Errorf("record agent %q, effort %q; want %q, %q", rec.Agent, rec.Effort, tt.agent, tt.effort)
+			}
+			if want := " · effort " + tt.effort + " · "; !strings.Contains(body, want) {
+				t.Errorf("the footer misses %q:\n%s", want, body)
+			}
+		})
+	}
+}
+
 func TestAStateRunRecordSumsItsInvocations(t *testing.T) {
 	ctx := context.Background()
 	first := agent.Result{Text: "done", CostUSD: 0.1, InputTokens: 10, CacheReadTokens: 5,
