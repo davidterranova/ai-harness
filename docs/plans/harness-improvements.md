@@ -44,7 +44,7 @@ Track progress in this table. ☐ not done, ☑ done (merged on the default bran
 | ☐ | 10 | Delegation off by default; trim its prompt text | Cost, simplicity | S | – |  |
 | ☐ | 11 | Trim the refinement template and the prompt rituals | Cost, readability | S | – |  |
 | ☐ | 12 | Run the challenger only on risky tickets | Cost | XS | – |  |
-| ☐ | 13 | An explicit effort for every agent | Predictability | XS | – | #331 |
+| ☑ | 13 | An explicit effort for every agent | Predictability | XS | – | #331 |
 | ☐ | 14 | Outcome signals in the digest and `harness stats` | Self-improvement | M | – |  |
 | ☐ | 15 | A `PROBLEM:` line: agents report harness problems | Self-improvement | S | 14 (soft) |  |
 | ☐ | 16 | `harness eval`: replay closed tickets with a candidate configuration | Self-improvement, cost | L | – |  |
@@ -375,6 +375,8 @@ The resulting tickets are long, and every later run (challenger, architect, impl
 
 ### 13. An explicit effort for every agent
 
+**Status: done** in #331. `harness/claude.yaml` sets `defaults.effort: medium`, the default of the pinned CLI 2.1.339 for every model alias (a real run, `output_config.effort` of its requests, OAuth, 2026-12-19). The four definitions keep no `effort`, and `TestShippedAgentsNameAnEffort` (`internal/agent`) fails when a shipped agent resolves to none.
+
 **Problem.** The implementer, reviewer, reproducer and assistant have no `effort` set: they take the CLI's default. A CLI upgrade (pinned in `harness/claude.yaml`) can change it silently, and with it the cost.
 
 **Issue:** #331.
@@ -569,7 +571,7 @@ The blog: prefer general tools with simple interfaces, and keep narrow ones only
 
 ## Suggested order
 
-1. This week: #13, #12 (#1 and #3 are done). Then #2 and #4.
+1. This week: #12 (#1, #3 and #13 are done). Then #2 and #4.
 2. Then #7, #8, #9, #10, #11: cheaper, better runs.
 3. Then #14 and #15, so the effect of everything above is measured. Then #16, which every later model or prompt change goes through.
 4. Then #5 and #6, published together as `feature@10` and `bug@2`. Then #17, #18 and #19.

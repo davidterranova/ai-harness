@@ -5,7 +5,10 @@
 auth:
   mode: oauth_token
 # The Claude Code CLI version every run uses, pinned here once so that agent behaviour ships with the
-# catalog: `install.sh --claude` and the runner image both take it from this file. Bump deliberately.
+# catalog: `install.sh --claude` and the runner image both take it from this file. Bump deliberately:
+# a bump includes checking the new CLI's default effort for each alias below (and keeping
+# defaults.effort equal to it, or saying why not) and the effort values it accepts (`claude --help`,
+# --effort), which CheckEffort and the docs list.
 cli:
   version: 2.1.339
 models:
@@ -18,9 +21,13 @@ models:
   xstrong: claude-fable-5-2
 defaults:
   model: default
-  # The CLI's effort level (low, medium, high, xhigh, max); an agent can set its own. Left out, the
-  # CLI's default applies. A human can raise or lower it for one run: `/ai fix --effort max ...`.
-  # effort: medium
+  # The CLI's effort level (low, medium, high, xhigh, max); an agent can set its own. A human can
+  # raise or lower it for one run: `/ai fix --effort max ...`. medium is what CLI 2.1.339 uses when
+  # it gets no --effort, for every alias above: real run of CLI 2.1.339, output_config.effort of the
+  # requests, every alias, OAuth, 2026-12-19. Naming it keeps runs from following the CLI's default
+  # silently, whether a CLI bump or an organization's per-model default changes it. Every agent
+  # must resolve to an effort (TestShippedAgentsNameAnEffort).
+  effort: medium
   max_turns: 40
   timeout: 30m   # stays under the runners' 1h job limit
   # Main agents hand bulky, low-value work (searches, long files, build and test output) to
