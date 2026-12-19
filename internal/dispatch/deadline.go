@@ -78,7 +78,7 @@ func (s *Service) runAgent(ctx context.Context, issue int64, a agent.Agent, t ta
 		s.Log.Warn("task cut to fit", "issue", issue, "agent", a.Name, "size", len(t.String()), "limit", taskLimit)
 	}
 	req.Task = text
-	if until, held := s.gate(ctx); held {
+	if until, held := s.gate(ctx); held && !s.retried[issue] {
 		// Another ticket's run waits for the usage limit to reset: this one waits as long, at no cost.
 		s.Log.Warn("run held until the usage limit resets", "issue", issue, "agent", a.Name, "until", until.UTC().Format(time.RFC3339))
 		return agent.Result{Delegation: req.Delegation}, &agent.UsageLimitError{Agent: a.Name, ResetAt: until, Gated: true}

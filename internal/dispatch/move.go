@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/nextactions"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
@@ -146,7 +148,8 @@ func (s *Service) noMove(ctx context.Context, number int64, cmd Command, w workf
 }
 
 // resume handles "/ai resume": it removes ai/paused from the ticket (or the ticket a pull request
-// implements); the agent due in its state starts when the dispatch goes on to run the state.
+// implements); the agent due in its state starts when the dispatch goes on to run the state. A ticket
+// whose deferred run still waits for the usage limit to reset gets ai/deferred back instead (EC-7).
 func (s *Service) resume(ctx context.Context, number int64, cmd Command) error {
 	if s.States == nil {
 		return s.declineOnce(ctx, number, cmd, "`/ai resume` needs a repository with a workflow (`.ai-harness/project.yaml`).")
@@ -167,7 +170,16 @@ func (s *Service) resume(ctx context.Context, number int64, cmd Command) error {
 	}
 	s.Log.Info("ticket resumed", "issue", ticket, "author", cmd.Author)
 	body := fmt.Sprintf("▶️ Resumed ticket #%d: `ai/paused` is removed.", ticket)
-	if _, state, ok := s.currentState(is); ok && state.OnEnter != nil && is.Open {
+	comments, err := s.T.ListComments(ctx, ticket)
+	if err != nil {
+		return fmt.Errorf("list comments of #%d: %w", ticket, err)
+	}
+	if d, ok := pendingDeferral(comments, s.Bot, ticket); ok && d.until.After(s.now()) && is.Open {
+		// The deferred run still waits for the reset (EC-7): the reconcile wakes it then.
+		s.setAgentLabel(ctx, ticket, labelDeferred)
+		s.Log.Info("resumed ticket waits for the usage limit to reset", "issue", ticket, "agent", d.agent, "until", d.until.UTC().Format(time.RFC3339))
+		body += fmt.Sprintf("\n\nIts deferred `%s` run waits for the usage limit to reset at %s: the ticket has `ai/deferred` again, and the run starts by itself after that time. Comment `/ai retry` to run it now.", d.agent, agent.FormatReset(d.until))
+	} else if _, state, ok := s.currentState(is); ok && state.OnEnter != nil && is.Open {
 		body += fmt.Sprintf("\n\nThe `%s` agent starts now if it is due in **%s**.", state.OnEnter.Agent, state.Column)
 	}
 	return s.replyNextOnce(ctx, number, cmd, body, ticket, false)

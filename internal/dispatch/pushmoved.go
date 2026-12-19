@@ -118,6 +118,10 @@ func (r *stateRun) failKept(ctx context.Context, err error) error {
 	if agent.CannotStart(err) {
 		next = ".\n\n" + cannotStartAdvice(err, "comment `/ai retry`")
 	}
+	if lim, ok := agent.UsageLimit(err); ok {
+		// A run with kept work is not deferred (A-10): a person merges the kept branch first.
+		next += fmt.Sprintf("\n\nThe agent stopped on the usage limit, which %s: an agent run before then stops on it again.", resetClause(lim))
+	}
 	body := fmt.Sprintf("**ai-harness**: the `%s` agent stopped: %s\n\n> ⚠️ %s. The run's commit is kept on the branch `%s`, not on `%s`, so its work is not lost. Merge `%s` into `%s` and resolve the conflicts yourself%s\n\n[Run log](%s).",
 		r.agent.Name, oneLine(err.Error()), what, k.kept, k.branch, k.kept, k.branch, next, s.RunURL)
 	if ci := r.ciStopped(); ci != "" {

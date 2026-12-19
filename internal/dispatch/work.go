@@ -330,6 +330,7 @@ func (r *stateRun) deferRun(ctx context.Context, lim *agent.UsageLimitError) err
 		body += "\n\n" + r.deferredClosing(lim.ResetAt)
 	}
 	body += "\n\n" + r.tag + "\n" + deferralMarker(lim, deferralState, 0)
+	s.supersedeCommand(ctx, number)
 	s.deferTicket(ctx, number, lim)
 	return s.finishRun(ctx, number, r.claim.ID, body)
 }
