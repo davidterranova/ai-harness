@@ -106,7 +106,7 @@ func TestRefinementReportListsDecidedPointsFirst(t *testing.T) {
 	}{
 		"decide: decided points first, with how to overturn them": {
 			project.QuestionsDecide, withPoints(decided1, design, other, decided4),
-			[]string{decidedHeading, "`/ai fix A-n: (<letter>)`", "edit the description before `/ai approve`", decided1, decided4, checkHeading, design, other},
+			[]string{decidedHeading, "(`questions: decide`", "`/ai fix A-n: (<letter>)`", "edit the description before `/ai approve`", decided1, decided4, checkHeading, design, other},
 			nil,
 		},
 		"decide: only decided points": {

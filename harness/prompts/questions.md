@@ -15,7 +15,7 @@ How to ask a question. This applies on top of everything above, under either que
 
      Recommendation: 10 000 cards, the limit of the current list view.
   ```
-- Do not write a line about replying `ok`: the engine adds it to the question comment.
+- Do not write a line about replying `ok`: the engine adds it to the question comment. When the task says the answer comes with `/ai resolve-conflicts <answer>`, a plain `ok` does not apply, and the engine adds no such line.
 - Write the label `Recommendation:` and the reply word `ok` in English, whatever the language of the ticket; write the rest in the language of the ticket.
 
 How to read the answer:

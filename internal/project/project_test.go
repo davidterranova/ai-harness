@@ -132,6 +132,9 @@ func TestThisRepositoryQuestions(t *testing.T) {
 	if !cfg.RefinerDecides() {
 		t.Errorf("the refiner's questions setting is %q in .ai-harness/project.yaml, want decide", cfg.Refinement.Questions)
 	}
+	if cfg.Decides() {
+		t.Errorf("the questions setting of the architect and the implementer is %q in .ai-harness/project.yaml, want ask", cfg.Questions)
+	}
 }
 
 // TestRefinementChallenge holds FR-1 to FR-3 of #334: refinement.challenge is off, risky or on, missing
