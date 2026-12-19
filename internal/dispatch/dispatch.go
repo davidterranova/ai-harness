@@ -134,6 +134,9 @@ type Service struct {
 	// latest pending reset time it knows of: no agent starts before it (gate).
 	gateRead  bool
 	gateUntil time.Time
+	// undeferred holds the tickets this job took ai/deferred off (setAgentLabel), whose deferral the
+	// gate's listing may miss: held reads each one's comments once, and no other ticket's (NFR-2).
+	undeferred map[int64]bool
 	// retried holds the tickets whose deferred run `/ai retry` asked for in this job: their runs pass
 	// the gate (FR-11), and a deferred command of theirs runs now (resumeCommands).
 	retried map[int64]bool
@@ -519,6 +522,8 @@ func (s *Service) setAgentLabel(ctx context.Context, number int64, name string) 
 		case l.Name != name && strings.HasPrefix(l.Name, agentPrefix) && is.HasLabel(l.Name):
 			if err := s.T.RemoveIssueLabel(ctx, number, l.Name); err != nil {
 				s.Log.Warn("cannot remove label", "label", l.Name, "error", err)
+			} else if l.Name == labelDeferred {
+				s.noteUndeferred(number)
 			}
 		}
 	}
