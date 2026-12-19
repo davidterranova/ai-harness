@@ -108,10 +108,19 @@ func workflowOf(is forge.Issue) workflow.Ref {
 	return workflow.Ref{}
 }
 
-// spend adds up the unrounded costs of runs, failed runs included, each run once (usage.Counter).
+// spend adds up the unrounded costs of runs, failed runs included, each run once (usage.Counter), in
+// total and by agent.
 type spend struct {
-	runs  usage.Counter
-	total float64
+	runs    usage.Counter
+	total   float64
+	byAgent map[string]agentSpend
+}
+
+// agentSpend is what the counted runs of one agent cost.
+type agentSpend struct {
+	cost float64
+	// runs counts the agent's runs; costed, those that carry a cost.
+	runs, costed int
 }
 
 func (s *Service) newSpend() *spend { return &spend{runs: usage.Counter{Bot: s.Bot, Log: s.Log}} }
@@ -120,6 +129,16 @@ func (s *Service) newSpend() *spend { return &spend{runs: usage.Counter{Bot: s.B
 func (sp *spend) add(issue, id int64, author, body string) {
 	for _, run := range sp.runs.Add(issue, id, author, body) {
 		sp.total += run.CostUSD
+		if sp.byAgent == nil {
+			sp.byAgent = map[string]agentSpend{}
+		}
+		a := sp.byAgent[run.Agent]
+		a.cost += run.CostUSD
+		a.runs++
+		if run.CostUSD > 0 {
+			a.costed++
+		}
+		sp.byAgent[run.Agent] = a
 	}
 }
 
@@ -143,18 +162,51 @@ func (s *Service) spentOn(ticket int64, comments []forge.Comment) float64 {
 // comments, and in the conversation, the reviews and the line threads of each open or merged pull
 // request linked to it. A closed, unmerged pull request is not read: the port cannot list it.
 func (s *Service) ticketSpend(ctx context.Context, ticket int64, comments []forge.Comment) (float64, error) {
+	sp, err := s.spendOf(ctx, ticket, comments)
+	if err != nil {
+		return 0, err
+	}
+	return sp.total, nil
+}
+
+// spendOf counts the runs ticketSpend adds up, with what each agent's runs cost.
+func (s *Service) spendOf(ctx context.Context, ticket int64, comments []forge.Comment) (*spend, error) {
 	sp := s.newSpend()
 	sp.addComments(ticket, comments)
 	pulls, err := s.linkedPulls(ctx, ticket)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
 	for _, n := range pulls {
 		if err := s.addPullSpend(ctx, sp, n); err != nil {
-			return 0, err
+			return nil, err
 		}
 	}
-	return sp.total, nil
+	return sp, nil
+}
+
+// roundCost estimates what one review round costs a ticket: what its reviewer and implementer runs
+// cost, divided by its reviewer runs. ok is false when no counted reviewer run carries a cost. The
+// kind of an agent comes from its definition; an agent no longer defined counts as neither.
+func (s *Service) roundCost(sp *spend) (usd float64, ok bool) {
+	var cost float64
+	var reviews, costed int
+	for name, a := range sp.byAgent {
+		def, err := s.Agents.Agent(name)
+		switch {
+		case err != nil:
+		case def.CanReview:
+			cost += a.cost
+			reviews += a.runs
+			costed += a.costed
+		case def.CanOpenPR:
+			cost += a.cost
+		}
+	}
+	if costed == 0 {
+		return 0, false
+	}
+	return cost / float64(reviews), true
 }
 
 // linkedPulls returns the numbers of the open and merged pull requests linked to a ticket.

@@ -224,14 +224,16 @@ func (r *stateRun) review(ctx context.Context) error {
 		return err
 	}
 
-	var next string
+	var next, stopMarker string
 	switch {
 	case verdict == "approve":
 		s.setAgentLabel(ctx, number, "")
 		next = "No blocking issue found: the ticket stays in **" + r.state.Column + "** for a human to approve and merge."
 	case rounds >= roundCap:
 		s.setAgentLabel(ctx, number, labelNeedsInput)
-		next = fmt.Sprintf("Changes requested, but this was review round %d of %d: the ticket stays in **%s** for a human. Merge it, fix it by hand, or comment `/ai fix <what to do>`: it opens one more fix round and starts the review count again.", rounds, roundCap, r.state.Column)
+		hint := r.stopHint(ctx)
+		next = stopMessage(rounds, roundCap, r.state.Column, hint)
+		stopMarker = hint.Marker(number, entry)
 	case fix:
 		if next, err = r.openFixPart(ctx, pr, entry); err != nil {
 			return err
@@ -256,7 +258,42 @@ func (r *stateRun) review(ctx context.Context) error {
 		next = "Changes requested: the ticket goes back to **" + back.Column + "** and the implementer addresses the review on the same branch."
 	}
 	summary := fmt.Sprintf("🔎 **The `%s` agent reviewed %s.**\n\n%s\n\n%s\n\n%s", r.agent.Name, pr.URL, next, r.closing(usage.OK), r.tag)
+	if stopMarker != "" {
+		// The block of the ticket and of its pull requests reads the stop from the run comment, so the
+		// comment holds the marker before finishRun builds them.
+		summary += "\n" + stopMarker
+		if err := s.T.EditComment(ctx, r.claim.ID, summary); err != nil {
+			return fmt.Errorf("record the stop at the review round cap on #%d: %w", number, err)
+		}
+	}
 	return s.finishRun(ctx, number, r.claim.ID, summary)
+}
+
+// stopHint is what the stop at the cap suggests: k more rounds, and a budget when the ticket is close
+// to its own. A spend that cannot be read is logged and leaves the budget out: the hint only chooses
+// what the message suggests.
+func (r *stateRun) stopHint(ctx context.Context) nextactions.ReviewStop {
+	s, k := r.s, r.s.suggestedRounds()
+	if r.budget <= 0 {
+		return nextactions.ReviewStop{Rounds: k}
+	}
+	sp, err := s.spendOf(ctx, r.is.Number, r.comments)
+	if err != nil {
+		s.Log.Warn("cannot read the spend for the hint of the stop at the review round cap", "issue", r.is.Number, "error", err)
+		return nextactions.ReviewStop{Rounds: k}
+	}
+	return s.roundsHint(r.budget, sp, k)
+}
+
+// stopMessage is the line of the reviewer's report when the round at the cap requested changes. It
+// keeps legacyStopPhrase, which a grant looks for on a ticket that has no review count record.
+func stopMessage(round, roundCap int, column string, hint nextactions.ReviewStop) string {
+	msg := fmt.Sprintf("%s %d of %d: the ticket stays in **%s** for a human. To have the implementer fix this review's findings without a new review, comment `%s`: the reviewer and the implementer then go on for up to %s.",
+		legacyStopPhrase, round, roundCap, column, hint.Command(), plural(hint.Rounds, "more round", "more rounds"))
+	if hint.RaiseCeiling {
+		msg += " " + nextactions.RaiseCeilingAdvice
+	}
+	return msg + " Or merge it, fix it by hand, or comment `/ai fix <what to do>`: it opens one more fix round and starts the review count again."
 }
 
 // openFixPart opens the fix part for the review just posted and moves the ticket to Split. It returns

@@ -43,7 +43,9 @@ var (
 		`|@\S+ opened a fix round; the review count starts again\.\n\n<!-- ai-harness:review-count #(\d+) event=restart source=(?:review|comment):\d+ -->` +
 		`|@(\S+) granted \d+ more review rounds? by a command on #\d+; the review count starts again\.\n\n<!-- ai-harness:review-count #(\d+) event=grant rounds=(\d+) cmd=(\d+) on=(\d+) -->` +
 		`)\z`)
-	anyReviewCount = regexp.MustCompile(`(?i)ai-harness:review-count`)
+	// anyReviewCount finds the markers of the review count and of a stop at the cap, which only the
+	// engine writes.
+	anyReviewCount = regexp.MustCompile(`(?i)ai-harness:review-(?:count|stop)`)
 )
 
 // reviewEvent is one event of the review count.
@@ -206,7 +208,8 @@ func (s *Service) grantedCap(ticket int64, n int) int {
 	return n
 }
 
-// neutralise breaks the engine's markers that count, the usage record and the review count, in text an
+// neutralise breaks the engine's markers that count, the usage record, the review count and the stop at
+// the cap, in text an
 // agent or a person wrote, before the engine posts it. It keeps the text readable: "ai-harness:usage"
 // becomes "ai-harness: usage".
 func neutralise(text string) string {

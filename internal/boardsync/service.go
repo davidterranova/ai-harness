@@ -317,6 +317,9 @@ func (s *Service) syncNextActions(ctx context.Context, number int64, d Decision)
 			s.log.Warn("cannot read the blockers for the next-actions block", "issue", number, "error", err)
 		}
 		t.WaitsFor = waits
+		if err := nextactions.FillReviewStop(ctx, s.t, &t, number, s.Bot); err != nil {
+			s.log.Warn("cannot read the review stop for the next-actions block", "issue", number, "error", err)
+		}
 		read = &t
 		return nextactions.Build(t), true
 	})
