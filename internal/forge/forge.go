@@ -211,14 +211,19 @@ type ListFilter struct {
 	Open bool
 	// Since keeps only issues updated at or after this time, when not zero.
 	Since time.Time
+	// Label keeps only issues that carry this one label, when not empty. A label that does not
+	// exist lists nothing.
+	Label string
 }
 
 // Issues is the issue side of a repository.
 type Issues interface {
 	GetIssue(ctx context.Context, number int64) (Issue, error)
 	// ListIssues lists issues only, never pull requests. A list may trail the latest writes by a few
-	// seconds (GitHub serves lists from replicas): the domain lists only to reconcile, and reads one
-	// issue with GetIssue when it needs it as it is now.
+	// seconds (GitHub serves lists from replicas). The domain lists for two uses only: to reconcile,
+	// and for the usage-limit gate, which lists the open tickets that carry ai/deferred and may miss
+	// a label set a few seconds earlier. It reads one issue with GetIssue when it needs it as it is
+	// now.
 	ListIssues(ctx context.Context, f ListFilter) ([]Issue, error)
 	// CreateIssue opens an issue with the given labels and returns it. An unknown label fails the
 	// call with ErrNotFound before anything is created.
