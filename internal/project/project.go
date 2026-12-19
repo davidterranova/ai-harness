@@ -48,30 +48,40 @@ type Config struct {
 	// Runners says where the repository's harness jobs run. Unset parts take the defaults of
 	// AgentRunner and SyncRunner.
 	Runners Runners
+	// Questions is the question policy of the refiner, the architect and the implementer (the
+	// top-level questions key): QuestionsAsk or QuestionsDecide; Decode turns a missing or empty key
+	// into QuestionsAsk.
+	Questions string
 	// Refinement holds how the repository's refiner treats open points.
 	Refinement RefinementSettings
 }
 
-// The values of refinement.questions.
+// The values of questions and refinement.questions.
 const (
-	// QuestionsAsk: the refiner asks whenever it cannot refine without guessing (the default).
+	// QuestionsAsk: an agent asks whenever it cannot go on without guessing (the default).
 	QuestionsAsk = "ask"
-	// QuestionsDecide: the refiner decides open points on its own, and asks only about an unclear
-	// goal, a missing threshold or a costly option nothing favours.
+	// QuestionsDecide: an agent decides open points on its own, records them, and asks only about an
+	// unclear goal, a missing threshold or a costly option nothing favours.
 	QuestionsDecide = "decide"
 )
 
 // RefinementSettings are a repository's choices about the refiner.
 type RefinementSettings struct {
-	// Questions is QuestionsAsk or QuestionsDecide; Decode turns an empty value into QuestionsAsk.
+	// Questions is the refiner's policy: refinement.questions when it is set, else the top-level
+	// questions. Decode turns a missing or empty value into QuestionsAsk.
 	Questions string
 	// Challenge is which refined tickets a challenger reads in the same job (refinement.challenge);
 	// Decode turns a missing key into ChallengeOff.
 	Challenge ChallengeMode
 }
 
-// Decides reports whether the refiner decides open points on its own (refinement.questions: decide).
-func (c Config) Decides() bool { return c.Refinement.Questions == QuestionsDecide }
+// Decides reports whether the architect and the implementer decide open points on their own (the
+// top-level questions: decide). refinement.questions does not reach them.
+func (c Config) Decides() bool { return c.Questions == QuestionsDecide }
+
+// RefinerDecides reports whether the refiner decides open points on its own: refinement.questions:
+// decide, or the top-level questions: decide.
+func (c Config) RefinerDecides() bool { return c.Refinement.Questions == QuestionsDecide }
 
 // ChallengeMode is a value of refinement.challenge.
 type ChallengeMode string
@@ -122,26 +132,45 @@ func checkChallenge(v *challengeMode) (ChallengeMode, error) {
 	return "", fmt.Errorf("refinement.challenge: %q must be %s", string(*v), challengeValues)
 }
 
-// questionsMode is refinement.questions in the file: a scalar, matched exactly by Decode.
-type questionsMode string
-
-func (q *questionsMode) UnmarshalYAML(n *yaml.Node) error {
-	if n.Kind != yaml.ScalarNode {
-		return fmt.Errorf("line %d: refinement.questions must be %s or %s", n.Line, QuestionsAsk, QuestionsDecide)
+// checkQuestions reads one question key (questions or refinement.questions): missing, null or empty
+// is not set (ok false), and only ask and decide pass, matched exactly.
+func checkQuestions(key string, n yaml.Node) (v string, ok bool, err error) {
+	bad := fmt.Errorf("%s: must be %s or %s, not %s", key, QuestionsAsk, QuestionsDecide, describe(n))
+	if isSet(n) && n.Kind != yaml.ScalarNode {
+		return "", false, bad
 	}
-	*q = questionsMode(n.Value)
-	return nil
+	if v, ok, err = word(key, n); err != nil {
+		return "", false, bad
+	}
+	switch {
+	case !ok || v == "":
+		return "", false, nil
+	case v == QuestionsAsk, v == QuestionsDecide:
+		return v, true, nil
+	}
+	return "", false, fmt.Errorf("%s: %q must be %s or %s", key, v, QuestionsAsk, QuestionsDecide)
 }
 
-// checkQuestions reads refinement.questions: empty means QuestionsAsk, and only the two values pass.
-func checkQuestions(v questionsMode) (string, error) {
-	switch v {
-	case "":
-		return QuestionsAsk, nil
-	case QuestionsAsk, QuestionsDecide:
-		return string(v), nil
+// readQuestions reads both question keys: the top-level policy, and the refiner's, which is
+// refinement.questions when set, else the top-level one. Two set keys must agree.
+func readQuestions(top, refinement yaml.Node) (all, refiner string, err error) {
+	t, tok, terr := checkQuestions("questions", top)
+	r, rok, rerr := checkQuestions("refinement.questions", refinement)
+	if err := errors.Join(terr, rerr); err != nil {
+		return "", "", err
 	}
-	return "", fmt.Errorf("refinement.questions: %q must be %s or %s", string(v), QuestionsAsk, QuestionsDecide)
+	if tok && rok && t != r {
+		return "", "", fmt.Errorf("questions (%q) and refinement.questions (%q) differ: set one key, or the same value in both", t, r)
+	}
+	all = QuestionsAsk
+	if tok {
+		all = t
+	}
+	refiner = all
+	if rok {
+		refiner = r
+	}
+	return all, refiner, nil
 }
 
 // DefaultRunsOn is the runner label of a job that names none.
@@ -344,8 +373,10 @@ type fileModel struct {
 		Agent runnerFile `yaml:"agent"`
 		Sync  runnerFile `yaml:"sync"`
 	} `yaml:"runners"`
+	// The question keys are read as nodes, so that a list or a mapping is refused with its key.
+	Questions  yaml.Node `yaml:"questions"`
 	Refinement struct {
-		Questions questionsMode  `yaml:"questions"`
+		Questions yaml.Node      `yaml:"questions"`
 		Challenge *challengeMode `yaml:"challenge"`
 	} `yaml:"refinement"`
 }
@@ -545,11 +576,9 @@ func Decode(raw []byte) (Config, error) {
 		return Config{}, fmt.Errorf("project config: %w", err)
 	}
 	cfg.DelegationOff = m.Delegation == agent.DelegationOff
-	questions, err := checkQuestions(m.Refinement.Questions)
-	if err != nil {
+	if cfg.Questions, cfg.Refinement.Questions, err = readQuestions(m.Questions, m.Refinement.Questions); err != nil {
 		return Config{}, fmt.Errorf("project config: %w", err)
 	}
-	cfg.Refinement.Questions = questions
 	if cfg.Refinement.Challenge, err = checkChallenge(m.Refinement.Challenge); err != nil {
 		return Config{}, fmt.Errorf("project config: %w", err)
 	}

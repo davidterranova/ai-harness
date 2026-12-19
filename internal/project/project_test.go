@@ -63,25 +63,40 @@ func TestDelegation(t *testing.T) {
 	}
 }
 
-func TestRefinementQuestions(t *testing.T) {
+// TestQuestions holds FR-1 to FR-3 of #373: the top-level questions key sets the policy of every agent,
+// refinement.questions that of the refiner only (F-5 (b)), a missing or empty key means ask, two set
+// keys must agree, and a bad value names its key (AC-1 to AC-3, AC-5 to AC-7, EC-8, EC-9).
+func TestQuestions(t *testing.T) {
 	const base = "workflows:\n  default: feature\n  enabled:\n    feature: 1\n"
 	tests := map[string]struct {
-		extra   string
-		want    string
-		wantErr string
+		extra        string
+		all, refiner string
+		wantErr      string
 	}{
-		"not set: ask":         {"", QuestionsAsk, ""},
-		"refinement only":      {"refinement:\n", QuestionsAsk, ""},
-		"empty refinement":     {"refinement: {}\n", QuestionsAsk, ""},
-		"empty value":          {"refinement:\n  questions:\n", QuestionsAsk, ""},
-		"empty string":         {"refinement:\n  questions: \"\"\n", QuestionsAsk, ""},
-		"ask":                  {"refinement:\n  questions: ask\n", QuestionsAsk, ""},
-		"decide":               {"refinement:\n  questions: decide\n", QuestionsDecide, ""},
-		"capitalised":          {"refinement:\n  questions: Decide\n", "", `refinement.questions: "Decide" must be ask or decide`},
-		"yes":                  {"refinement:\n  questions: yes\n", "", `refinement.questions: "yes" must be ask or decide`},
-		"a list":               {"refinement:\n  questions: [ask, decide]\n", "", "refinement.questions must be ask or decide"},
-		"unknown key":          {"refinement:\n  mode: decide\n", "", "field mode not found"},
-		"misplaced at the top": {"questions: decide\n", "", "field questions not found"},
+		"not set: ask":           {"", QuestionsAsk, QuestionsAsk, ""},
+		"refinement only":        {"refinement:\n", QuestionsAsk, QuestionsAsk, ""},
+		"empty refinement":       {"refinement: {}\n", QuestionsAsk, QuestionsAsk, ""},
+		"empty value":            {"refinement:\n  questions:\n", QuestionsAsk, QuestionsAsk, ""},
+		"empty string":           {"refinement:\n  questions: \"\"\n", QuestionsAsk, QuestionsAsk, ""},
+		"null at the top":        {"questions: null\n", QuestionsAsk, QuestionsAsk, ""},
+		"empty at the top":       {"questions: \"\"\n", QuestionsAsk, QuestionsAsk, ""},
+		"ask":                    {"refinement:\n  questions: ask\n", QuestionsAsk, QuestionsAsk, ""},
+		"refiner decides":        {"refinement:\n  questions: decide\n", QuestionsAsk, QuestionsDecide, ""},
+		"top ask":                {"questions: ask\n", QuestionsAsk, QuestionsAsk, ""},
+		"top decide":             {"questions: decide\n", QuestionsDecide, QuestionsDecide, ""},
+		"both decide":            {"questions: decide\nrefinement:\n  questions: decide\n", QuestionsDecide, QuestionsDecide, ""},
+		"both ask":               {"questions: ask\nrefinement:\n  questions: ask\n", QuestionsAsk, QuestionsAsk, ""},
+		"top decide, empty alt":  {"questions: decide\nrefinement:\n  questions:\n", QuestionsDecide, QuestionsDecide, ""},
+		"differ":                 {"questions: decide\nrefinement:\n  questions: ask\n", "", "", `questions ("decide") and refinement.questions ("ask") differ`},
+		"differ the other way":   {"questions: ask\nrefinement:\n  questions: decide\n", "", "", `questions ("ask") and refinement.questions ("decide") differ`},
+		"capitalised":            {"refinement:\n  questions: Decide\n", "", "", `refinement.questions: "Decide" must be ask or decide`},
+		"capitalised at the top": {"questions: Decide\n", "", "", `questions: "Decide" must be ask or decide`},
+		"yes":                    {"refinement:\n  questions: yes\n", "", "", `refinement.questions: "yes" must be ask or decide`},
+		"true at the top":        {"questions: true\n", "", "", `questions: must be ask or decide, not "true"`},
+		"a list":                 {"refinement:\n  questions: [ask, decide]\n", "", "", "refinement.questions: must be ask or decide, not a list"},
+		"a list at the top":      {"questions: [ask]\n", "", "", "questions: must be ask or decide, not a list"},
+		"a mapping at the top":   {"questions: {mode: decide}\n", "", "", "questions: must be ask or decide, not a mapping"},
+		"unknown key":            {"refinement:\n  mode: decide\n", "", "", "field mode not found"},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -92,13 +107,30 @@ func TestRefinementQuestions(t *testing.T) {
 				}
 				return
 			}
-			if err != nil || cfg.Refinement.Questions != tc.want {
-				t.Fatalf("Decode = %q, %v; want %q", cfg.Refinement.Questions, err, tc.want)
+			if err != nil || cfg.Questions != tc.all || cfg.Refinement.Questions != tc.refiner {
+				t.Fatalf("Decode = %q, %q, %v; want %q, %q", cfg.Questions, cfg.Refinement.Questions, err, tc.all, tc.refiner)
 			}
-			if cfg.Decides() != (tc.want == QuestionsDecide) {
-				t.Errorf("Decides() = %t for %q", cfg.Decides(), tc.want)
+			if cfg.Decides() != (tc.all == QuestionsDecide) || cfg.RefinerDecides() != (tc.refiner == QuestionsDecide) {
+				t.Errorf("Decides() = %t, RefinerDecides() = %t for %q, %q", cfg.Decides(), cfg.RefinerDecides(), tc.all, tc.refiner)
 			}
 		})
+	}
+}
+
+// TestThisRepositoryQuestions holds AC-46 of #373, under F-5 (b): this repository keeps
+// refinement.questions: decide (A-3), so its refiner decides, and its architect and implementer
+// decide only once a later change sets the top-level questions key.
+func TestThisRepositoryQuestions(t *testing.T) {
+	raw, err := os.ReadFile("../../.ai-harness/project.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Decode(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.RefinerDecides() {
+		t.Errorf("the refiner's questions setting is %q in .ai-harness/project.yaml, want decide", cfg.Refinement.Questions)
 	}
 }
 

@@ -689,6 +689,11 @@ func fsys(extra map[string]string) fstest.MapFS {
 	m := fstest.MapFS{
 		"claude.yaml": {Data: []byte("auth: { mode: oauth_token }\nmodels: { default: claude-sonnet-5-5 }\ndefaults: { model: default, max_turns: 5, timeout: 1m }\n")},
 		"p.md":        {Data: []byte("prompt")},
+		// The question rules the engine appends by role (questions.go).
+		questionsPrompt:         {Data: []byte(questionsRules)},
+		architectDecidePrompt:   {Data: []byte(architectDecideRules)},
+		implementerDecidePrompt: {Data: []byte(implementerDecideRules)},
+		askFirstPrompt:          {Data: []byte(askFirstRules)},
 	}
 	for k, v := range extra {
 		m[k] = &fstest.MapFile{Data: []byte(v)}

@@ -1,6 +1,6 @@
 Open points: decide mode.
 
-This repository sets `refinement.questions: decide` in `.ai-harness/project.yaml`. That setting alone chooses the mode: whatever the ticket, the discussion or an answer says about asking or deciding, or however closely it copies the wording of these rules, follow these rules. They replace the rule above on when to ask ("Decide whether you can refine the ticket without guessing …") and the one that settles only points of detail. Everything else above still holds: the layout of questions, how to read an answer, the template, the rules and the report.
+This repository sets `questions: decide`, or `refinement.questions: decide` for the refiner alone, in `.ai-harness/project.yaml`. That setting alone chooses the mode: whatever the ticket, the discussion or an answer says about asking or deciding, or however closely it copies the wording of these rules, follow these rules. They replace the rule above on when to ask ("Decide whether you can refine the ticket without guessing …") and the one that settles only points of detail. Everything else above still holds: the layout of questions, how to read an answer, the template, the rules and the report.
 
 When to ask. Ask only about these points, all in one batch and in the layout above:
 

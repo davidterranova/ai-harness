@@ -213,6 +213,7 @@ func (s *Service) RunState(ctx context.Context, number int64) (bool, error) {
 	if err != nil || round == 0 {
 		return false, err
 	}
+	answer = withOKNote(comments, s.Bot, answer)
 	a, err := s.agentFor(hook)
 	if err != nil {
 		return false, err
@@ -345,12 +346,6 @@ func (s *Service) setByPerson(label string, events []forge.LabelEvent) bool {
 		}
 	}
 	return latest != nil && latest.Actor != "" && !strings.EqualFold(latest.Actor, s.Bot)
-}
-
-// agentFor resolves a state's agent: its definition, then the repository's settings, then the
-// state's own prompt and model overrides, which win.
-func (s *Service) agentFor(hook *workflow.Hook) (agent.Agent, error) {
-	return s.agentNamed(hook.Agent, hook.Prompt, hook.Model)
 }
 
 // agentNamed resolves an agent by name: as s.Agents holds it, with the repository's settings already
@@ -832,8 +827,13 @@ func (r *stateRun) ask(ctx context.Context, q agentQuestion) error {
 	if q.Context != "" {
 		question += "\n\n**What the agent found:**\n\n" + clip(q.Context, questionContextLimit)
 	}
-	body := fmt.Sprintf("❓ **The `%s` agent needs an answer before it can continue.**\n\n%s\n\nReply in a comment; the agent resumes with your answer.\n\n%s%s\n\n%s\n%s",
-		r.agent.Name, question, ci, r.closing(usage.OK), r.tag, questionMarker)
+	// The ok line follows the instruction, which questionEnds and challengeDiscussion cut at.
+	reply := "Reply in a comment; the agent resumes with your answer."
+	if offersOK(r.agent) {
+		reply += "\n" + okLine
+	}
+	body := fmt.Sprintf("❓ **The `%s` agent needs an answer before it can continue.**\n\n%s\n\n%s\n\n%s%s\n\n%s\n%s",
+		r.agent.Name, question, reply, ci, r.closing(usage.OK), r.tag, questionMarker)
 	return s.finishRun(ctx, r.is.Number, r.claim.ID, body)
 }
 

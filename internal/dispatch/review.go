@@ -696,6 +696,12 @@ func (s *Service) planAgain(ctx context.Context, number, ticket int64, is forge.
 	}
 	what, marker := "refines this ticket again", ""
 	if planner.CanDesign {
+		// `/ai fix TD-n: O-m` must name a decision and an option of the current design (FR-12 of #373);
+		// refused, it starts no run.
+		if why := designSwapRefusal(is.Body, cmd.Args); why != "" {
+			s.Log.Info("refused /ai fix TD-n: O-m", "issue", ticket, "author", cmd.Author, "reason", why)
+			return s.reply(ctx, number, cmd, why)
+		}
 		what = "designs this ticket again"
 	} else {
 		// The round this answer starts is not challenged (FR-3), and the digest counts the fix after a

@@ -8,10 +8,8 @@ import (
 	"regexp"
 	"strings"
 
-	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/nextactions"
-	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/project"
 )
 
 // MaxSubtickets bounds the sub-tickets one refinement may propose: a split is for a ticket too big
@@ -271,11 +269,8 @@ func (r *stateRun) refine(ctx context.Context) error {
 		return err
 	}
 	defer done()
-	// The mode comes from the project config alone, and its rules go into the system prompt, never
-	// into the task that holds the ticket and the discussion.
-	if r.agent, err = questionsMode(r.s.Agents, r.agent, r.s.States.Project); err != nil {
-		return err
-	}
+	// The decide rules come from the project config alone, in the system prompt (agentFor), never in
+	// the task that holds the ticket and the discussion.
 	refined, original := splitBody(r.is.Body)
 	// The design verdict is asked for only on a workflow version where it routes the approval.
 	verdict := verdictTask{}
@@ -311,24 +306,6 @@ func (r *stateRun) refine(ctx context.Context) error {
 				return r.deliverRefinement(ctx, rf, previous, refineInput{base: base, original: original, verdict: verdict})
 			}, nil
 		})
-}
-
-// decidePrompt is the prompt file of the harness directory that holds the refiner's rules for
-// `refinement.questions: decide`. It is appended after the refiner's own prompt, past the part the
-// refine-ticket skill shares, so the skill keeps asking.
-const decidePrompt = "prompts/refiner-decide.md"
-
-// questionsMode returns the refining agent with the rules of the project's refinement.questions:
-// unchanged for ask, the decide rules appended to its system prompt for decide.
-func questionsMode(agents agent.Config, a agent.Agent, proj project.Config) (agent.Agent, error) {
-	if !proj.Decides() {
-		return a, nil
-	}
-	out, err := agents.AppendPrompt(a, decidePrompt)
-	if err != nil {
-		return agent.Agent{}, fmt.Errorf("refinement.questions %s: %w", project.QuestionsDecide, err)
-	}
-	return out, nil
 }
 
 // readOnlyCheckout prepares a fresh checkout of the default branch for an agent that only reads, and
@@ -436,7 +413,7 @@ func (r *stateRun) refinementReport(w writtenRefinement, previous *designVerdict
 	if rf.Verdict != nil {
 		writeVerdictReport(&b, *rf.Verdict, previous)
 	}
-	b.WriteString(assumptionsReport(rf.Ticket, s.States.Project.Decides()))
+	b.WriteString(assumptionsReport(rf.Ticket, s.States.Project.RefinerDecides()))
 	switch n := len(rf.Subtickets); {
 	case keepSplit && dropped > 0:
 		fmt.Fprintf(&b, "\n**Proposed split**: the architect wrote this ticket's split, so it is kept as it is, and what this refinement proposed (%d parts) was dropped. To change the split, send the ticket back to Architecture.\n", dropped)
@@ -466,7 +443,7 @@ func assumptionsReport(ticket string, decides bool) string {
 	}
 	var b strings.Builder
 	if len(decided) > 0 {
-		b.WriteString("\n**Decided points**, settled by the refiner (`refinement.questions: decide`). To overturn one, comment `/ai fix A-n: (<letter>)` with the option you want, or edit the description before `/ai approve`:\n\n")
+		b.WriteString("\n**Decided points**, settled by the refiner (`questions: decide` or `refinement.questions: decide`). To overturn one, comment `/ai fix A-n: (<letter>)` with the option you want, or edit the description before `/ai approve`:\n\n")
 		for _, a := range decided {
 			b.WriteString(a + "\n")
 		}
