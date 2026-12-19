@@ -740,9 +740,9 @@ func TestTicketAgentsGetTheWholeSpecification(t *testing.T) {
 		name string
 		task string
 	}{
-		{"implementer", WorkTask("o/r", is, nil, "ai/76", false, nil)},
-		{"reproducer", ReproduceTask("o/r", is, nil, "ai/76", false, nil)},
-		{"reviewer", ReviewTask("o/r", is, pr, "")},
+		{"implementer", WorkTask("o/r", is, nil, "ai/76", false, nil).String()},
+		{"reproducer", ReproduceTask("o/r", is, nil, "ai/76", false, nil).String()},
+		{"reviewer", ReviewTask("o/r", is, pr, "").String()},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

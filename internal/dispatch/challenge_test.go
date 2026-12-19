@@ -757,7 +757,7 @@ func TestChallengeTask(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			task := ChallengeTask("o/r", is, comments, "main", ticket("v1"), originalRequest, hasPrinciples(dir))
+			task := ChallengeTask("o/r", is, comments, "main", ticket("v1"), originalRequest, hasPrinciples(dir)).String()
 			if got := strings.Contains(task, principlesFile); got != tt.want {
 				t.Errorf("names %s: %t, want %t", principlesFile, got, tt.want)
 			}
@@ -792,7 +792,7 @@ func TestChallengerReportIntegration(t *testing.T) {
 	}
 	a.MaxTurns = 25
 	view := ticket("v1")
-	task := ChallengeTask("homelab/ai-harness", forge.Issue{Number: 1, Title: "Export the board as CSV"}, nil, "main", view, originalRequest, false)
+	task := ChallengeTask("homelab/ai-harness", forge.Issue{Number: 1, Title: "Export the board as CSV"}, nil, "main", view, originalRequest, false).String()
 	res, err := (&agent.ClaudeCLI{}).Run(context.Background(), agent.Request{Agent: a, Task: task, Dir: "../.."})
 	if err != nil {
 		t.Fatalf("Run: %v", err)
@@ -813,7 +813,7 @@ func TestRefinerAmendReportIntegration(t *testing.T) {
 	first := ticket("v1")
 	f := &challengeFinding{N: 1, Kind: kindAmend, IDs: []string{"EC-1"}, Failure: "A board whose cards are all closed is not covered: EC-1 covers an empty board only.",
 		Proposed: "- **EC-2** A board whose cards are all closed → a CSV with the header row only."}
-	task := RefineTask("homelab/ai-harness", forge.Issue{Number: 1, Title: "Export the board as CSV"}, nil, "main", first, originalRequest, nil, verdictTask{}) + amendTask([]*challengeFinding{f})
+	task := RefineTask("homelab/ai-harness", forge.Issue{Number: 1, Title: "Export the board as CSV"}, nil, "main", first, originalRequest, nil, verdictTask{}).String() + amendTask([]*challengeFinding{f})
 	res := runRealRefiner(t, task)
 	rf, ok := parseRefinement(res.Text)
 	if !ok {

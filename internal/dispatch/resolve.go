@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/gitops"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/nextactions"
@@ -307,8 +308,8 @@ func (rr *resolveRun) resolve(ctx context.Context) error {
 		}
 	}
 	rr.ranAgent = true
-	task := resolveTask(s.Repo, base, head, rr.conflicts, rr.cmd)
-	out, err := r.resolveAndCheck(ctx, task, gitops.MergeResult{Conflicts: rr.conflicts}, false)
+	t := task{fixed("the conflicts and your guidance", "shorten the guidance after the command", resolveTask(s.Repo, base, head, rr.conflicts, rr.cmd))}
+	out, err := r.resolveAndCheck(ctx, t, gitops.MergeResult{Conflicts: rr.conflicts}, false)
 	if err != nil {
 		return rr.failRun(ctx, err)
 	}
@@ -457,8 +458,13 @@ func (rr *resolveRun) failRun(ctx context.Context, err error) error {
 		if len(k.conflicts) > 0 {
 			what += fmt.Sprintf(", and merging what it gained conflicts in %s", quoteAll(k.conflicts))
 		}
-		return rr.end(ctx, resolveFailed, fmt.Sprintf("❌ **`/ai resolve-conflicts` failed:** %s\n\n> ⚠️ %s. The merge of `%s`, with the conflicts in %s resolved, is kept on the branch `%s`, not on `%s`, so it is not lost. Merge `%s` into `%s` by hand, or post `/ai resolve-conflicts` again.",
-			oneLine(err.Error()), what, base, quoteAll(rr.conflicts), k.kept, k.branch, k.kept, k.branch))
+		next := ", or post `/ai resolve-conflicts` again."
+		if agent.CannotStart(err) {
+			s.Log.Error("resolve-conflicts failed: the agent cannot start, its merge is kept", "issue", r.is.Number, "agent", r.agent.Name, "branch", k.kept, "error", err)
+			next = ".\n\n" + cannotStartAdvice(err, "post `/ai resolve-conflicts` again")
+		}
+		return rr.end(ctx, resolveFailed, fmt.Sprintf("❌ **`/ai resolve-conflicts` failed:** %s\n\n> ⚠️ %s. The merge of `%s`, with the conflicts in %s resolved, is kept on the branch `%s`, not on `%s`, so it is not lost. Merge `%s` into `%s` by hand%s",
+			oneLine(err.Error()), what, base, quoteAll(rr.conflicts), k.kept, k.branch, k.kept, k.branch, next))
 	case errors.Is(err, errStopped):
 		return rr.end(ctx, resolveStopped, fmt.Sprintf("⏹️ `/ai resolve-conflicts` was stopped (`ai/paused`): the agent's work was discarded, and nothing was pushed or posted. `%s` is as it was. Comment `/ai resume`, then post `/ai resolve-conflicts` again.", head))
 	case errors.As(err, &jd):
@@ -466,6 +472,10 @@ func (rr *resolveRun) failRun(ctx context.Context, err error) error {
 		return rr.end(ctx, resolveFailed, fmt.Sprintf("⏱️ **The job ran out of time** (job timeout %s): the `%s` agent was stopped, its work was discarded, and nothing was pushed. `%s` is as it was. Post `/ai resolve-conflicts` again.", s.JobTimeout, r.agent.Name, head))
 	case errors.Is(err, gitops.ErrPushRefused) || workflowsDenied(err):
 		return rr.refused(ctx, err)
+	case agent.CannotStart(err):
+		s.Log.Error("resolve-conflicts failed: the agent cannot start", "issue", r.is.Number, "agent", r.agent.Name, "error", err)
+		return rr.end(ctx, resolveFailed, fmt.Sprintf("❌ **`/ai resolve-conflicts` failed:** %s\n\nNothing was pushed: `%s` is as it was. You can merge `%s` into `%s` by hand.\n\n%s\n\n[Run log](%s).",
+			oneLine(err.Error()), head, base, head, cannotStartAdvice(err, "post `/ai resolve-conflicts` again"), s.RunURL))
 	}
 	return rr.end(ctx, resolveFailed, fmt.Sprintf("❌ **`/ai resolve-conflicts` failed:** %s\n\nNothing was pushed: `%s` is as it was. Post `/ai resolve-conflicts <guidance>` again, with what the agent should do differently after the command, or merge `%s` into `%s` by hand. [Run log](%s).",
 		err.Error(), head, base, head, s.RunURL))

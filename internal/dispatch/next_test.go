@@ -329,10 +329,10 @@ func TestAgentTasksNeverHoldTheBlock(t *testing.T) {
 	comments := []forge.Comment{{ID: 1, Author: "ai-bot", Body: "✅ done\n\n" + blk}}
 	pr := forge.PullRequest{Number: 9, Head: "ai/4-t", Base: "main"}
 	tasks := map[string]string{
-		"implementer": WorkTask("o/r", is, comments, "ai/4-t", false, nil),
-		"reproducer":  ReproduceTask("o/r", is, comments, "ai/4-t", false, nil),
-		"reviewer":    ReviewTask("o/r", is, pr, "checks"),
-		"assistant":   AskTask("o/r", is, comments, Command{CommentID: 2, Author: "dev", Args: "why?"}),
+		"implementer": WorkTask("o/r", is, comments, "ai/4-t", false, nil).String(),
+		"reproducer":  ReproduceTask("o/r", is, comments, "ai/4-t", false, nil).String(),
+		"reviewer":    ReviewTask("o/r", is, pr, "checks").String(),
+		"assistant":   AskTask("o/r", is, comments, Command{CommentID: 2, Author: "dev", Args: "why?"}).String(),
 	}
 	for name, task := range tasks {
 		if strings.Contains(task, nextactions.Begin) || strings.Contains(task, "Next possible actions") {

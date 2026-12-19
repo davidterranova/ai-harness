@@ -157,17 +157,19 @@ type verdictTask struct {
 	Current string
 }
 
-// writeVerdictTask adds the design verdict section to a refiner's task, when it asks for one.
-func writeVerdictTask(b *strings.Builder, v verdictTask) {
+// verdictSection is the design verdict section of a refiner's task, when it asks for one: a fixed
+// section, since it holds what to do with the verdict; nothing when it does not ask.
+func verdictSection(v verdictTask) task {
 	if !v.Ask {
-		return
+		return nil
 	}
-	b.WriteString("\n### Design verdict\n\nJudge whether this ticket needs a technical design by the architect before it is built, by the design criteria of your instructions. Give the verdict on a `DESIGN:` line between `SUMMARY:` and `TICKET:`: " + verdictLineHelp + ", with a one-line reason. On `/ai approve`, a ticket judged `required` goes to Architecture, where the architect designs it; any other goes on as it does today.\n\n")
+	text := "\n### Design verdict\n\nJudge whether this ticket needs a technical design by the architect before it is built, by the design criteria of your instructions. Give the verdict on a `DESIGN:` line between `SUMMARY:` and `TICKET:`: " + verdictLineHelp + ", with a one-line reason. On `/ai approve`, a ticket judged `required` goes to Architecture, where the architect designs it; any other goes on as it does today.\n\n"
 	if v.Current == "" {
-		b.WriteString("The description holds no verdict yet.\n")
-		return
+		text += "The description holds no verdict yet.\n"
+	} else {
+		text += fmt.Sprintf("The verdict in the description now, as a person may have edited it:\n\n%s\n\nJudge again: your verdict replaces it. If you change it, say why in its reason.\n", v.Current)
 	}
-	fmt.Fprintf(b, "The verdict in the description now, as a person may have edited it:\n\n%s\n\nJudge again: your verdict replaces it. If you change it, say why in its reason.\n", v.Current)
+	return task{fixed(verdictPart, verdictShorten, text)}
 }
 
 // writeVerdictReport adds the verdict to the refiner's report comment: the verdict and its reason,

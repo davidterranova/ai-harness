@@ -290,9 +290,12 @@ func (s *Service) RunState(ctx context.Context, number int64) (bool, error) {
 		s.setAgentLabel(ctx, number, labelFailed)
 		next := fmt.Sprintf("[Run log](%s). Comment `/ai retry` to run it again.", s.RunURL)
 		var ciOnly *ciOnlyError
-		if errors.As(err, &ciOnly) {
+		if agent.CannotStart(err) {
+			next = cannotStartAdvice(err, "comment `/ai retry`") + fmt.Sprintf("\n\n[Run log](%s).", s.RunURL)
+		} else if errors.As(err, &ciOnly) {
 			next = ciOnly.details()
-		} else if ci := r.ciStopped(); ci != "" {
+		}
+		if ci := r.ciStopped(); ci != "" && ciOnly == nil {
 			next += "\n\n" + ci
 		}
 		body := fmt.Sprintf("**ai-harness**: the `%s` agent stopped: %s\n\n%s\n\n%s",
@@ -383,10 +386,6 @@ type stateRun struct {
 	budget, spentBefore float64
 }
 
-func agentRequest(r *stateRun, task string) agent.Request {
-	return agent.Request{Agent: r.agent, Task: task, Dir: r.s.Dir}
-}
-
 func (r *stateRun) execute(ctx context.Context) error {
 	switch {
 	case r.agent.CanReview:
@@ -428,7 +427,7 @@ func (r *stateRun) execute(ctx context.Context) error {
 			return fmt.Errorf("merge %s into %s: %w", mergedFrom, branch, err)
 		}
 	}
-	task := WorkTask(s.Repo, r.is, r.comments, branch, resumed, r.answer) + s.technicalDesign(ctx, r.is.Body)
+	t := WorkTask(s.Repo, r.is, r.comments, branch, resumed, r.answer).and(s.technicalDesign(ctx, r.is.Body)...)
 	pr, err := s.pullForIssue(ctx, number)
 	hasPR := err == nil
 	if err != nil && !errors.Is(err, forge.ErrNotFound) {
@@ -439,13 +438,10 @@ func (r *stateRun) execute(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		if feedback != "" {
-			task += "\n" + feedback
-		}
-		task += descriptionTask(pr)
+		t = t.and(feedback, descriptionTask(pr))
 	}
-	task += mergeTask(mergedFrom, merge)
-	out, err := r.resolveAndCheck(ctx, task, merge, true)
+	t = t.and(fixed(mergePart, "", mergeTask(mergedFrom, merge)))
+	out, err := r.resolveAndCheck(ctx, t, merge, true)
 	switch {
 	case err != nil:
 		return err
@@ -488,12 +484,13 @@ type attemptOutcome struct {
 // resolveAndCheck runs the agent on the task until no conflict marker of the merge is left and every
 // project check passes, at most MaxAttempts times: the loop the implementer's state run and
 // `/ai resolve-conflicts` share. The agent's changes to CI files are reverted and kept (changes). With
-// needReport, a reply without a `COMMIT:` line costs an attempt.
-func (r *stateRun) resolveAndCheck(ctx context.Context, task string, merge gitops.MergeResult, needReport bool) (attemptOutcome, error) {
+// needReport, a reply without a `COMMIT:` line costs an attempt. The note on the kept CI changes is
+// added to t at each attempt.
+func (r *stateRun) resolveAndCheck(ctx context.Context, t task, merge gitops.MergeResult, needReport bool) (attemptOutcome, error) {
 	s := r.s
 	var out attemptOutcome
 	for attempt := 1; ; attempt++ {
-		res, err := s.runAgent(ctx, agent.Request{Agent: r.agent, Task: task + r.ciKept(), Dir: s.Dir})
+		res, err := s.runAgent(ctx, r.is.Number, r.agent, r.withCIKept(t))
 		r.add(res)
 		if err != nil {
 			return out, err
@@ -522,7 +519,7 @@ func (r *stateRun) resolveAndCheck(ctx context.Context, task string, merge gitop
 			if attempt == MaxAttempts {
 				return out, fmt.Errorf("the merge conflicts in %s are not resolved after %d attempts", quoteAll(left), attempt)
 			}
-			task = fmt.Sprintf("These files still hold conflict markers (`<<<<<<<` or `>>>>>>>`): %s. Resolve the conflicts in them, keeping the intent of both sides, then finish with the same report format as before.", quoteAll(left))
+			t = fixedTask(followUpPart, fmt.Sprintf("These files still hold conflict markers (`<<<<<<<` or `>>>>>>>`): %s. Resolve the conflicts in them, keeping the intent of both sides, then finish with the same report format as before.", quoteAll(left)))
 			continue
 		}
 		reported := !needReport || commitLine.MatchString(res.Text)
@@ -541,7 +538,7 @@ func (r *stateRun) resolveAndCheck(ctx context.Context, task string, merge gitop
 				if attempt == MaxAttempts {
 					return out, errors.New("the agent gave no report (a `COMMIT:` line)")
 				}
-				task = "Your last message has no `COMMIT:` line, so it is not a report. Finish with the report in the format of the task: a `COMMIT: <Conventional Commits subject>` line, then what you changed and why, how you verified it, and what the reviewer should look at."
+				t = fixedTask(followUpPart, "Your last message has no `COMMIT:` line, so it is not a report. Finish with the report in the format of the task: a `COMMIT: <Conventional Commits subject>` line, then what you changed and why, how you verified it, and what the reviewer should look at.")
 				continue
 			}
 			return out, nil
@@ -550,7 +547,7 @@ func (r *stateRun) resolveAndCheck(ctx context.Context, task string, merge gitop
 		if attempt == MaxAttempts {
 			return out, fmt.Errorf("the check `%s` still fails after %d attempts:\n\n```\n%s\n```", failed, attempt, tail(output, 3000))
 		}
-		task = FixTask(failed, output)
+		t = fixedTask(followUpPart, FixTask(failed, output))
 	}
 }
 
@@ -915,24 +912,24 @@ func branchName(prefix string, number int64, title string) string {
 }
 
 // WorkTask is the prompt of an implementation round.
-func WorkTask(repo string, is forge.Issue, comments []forge.Comment, branch string, resumed bool, answer *forge.Comment) string {
+func WorkTask(repo string, is forge.Issue, comments []forge.Comment, branch string, resumed bool, answer *forge.Comment) task {
 	return ticketTask("Implement", repo, is, comments, branch, resumed, answer)
 }
 
-// ticketTask is the prompt of an agent that works on a ticket's branch: what to do, the ticket,
-// its discussion and the answer to the agent's last question.
-func ticketTask(verb, repo string, is forge.Issue, comments []forge.Comment, branch string, resumed bool, answer *forge.Comment) string {
-	var b strings.Builder
-	fmt.Fprintf(&b, "%s issue #%d of the repository %s. The repository is checked out in the current directory, on the branch `%s`.\n\n", verb, is.Number, repo, branch)
+// ticketTask is the prompt of an agent that works on a ticket's branch: what to do and the answer to
+// the agent's last question, which are never cut, and the ticket and its discussion, which fit cuts
+// at their ranks (A-1).
+func ticketTask(verb, repo string, is forge.Issue, comments []forge.Comment, branch string, resumed bool, answer *forge.Comment) task {
+	instructions := fmt.Sprintf("%s issue #%d of the repository %s. The repository is checked out in the current directory, on the branch `%s`.\n\n", verb, is.Number, repo, branch)
 	if resumed {
-		b.WriteString("The branch already holds earlier work on this issue: continue from it.\n\n")
+		instructions += "The branch already holds earlier work on this issue: continue from it.\n\n"
 	}
-	fmt.Fprintf(&b, "## Issue #%d: %s\n\n%s\n", is.Number, is.Title, clip(nextactions.Strip(is.Body), ticketBodyLimit))
-	b.WriteString(discussion(comments))
-	if answer != nil {
-		fmt.Fprintf(&b, "\n## Answer to your question, from @%s\n\n%s\n", answer.Author, answer.Body)
+	t := task{
+		fixed(instructionsPart, "", instructions),
+		clipped(ticketBodyPart, rankTicketBody, fmt.Sprintf("## Issue #%d: %s\n\n", is.Number, is.Title), nextactions.Strip(is.Body), ticketBodyLimit, "\n"),
+		discussionSection(comments),
 	}
-	return b.String()
+	return t.and(answerSection(answer)...)
 }
 
 // unwrapFence removes a code fence that wraps the whole of s: agents copy the fences that frame the

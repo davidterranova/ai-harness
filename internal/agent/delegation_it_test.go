@@ -66,6 +66,15 @@ func TestSubagentIntegration(t *testing.T) {
 	}
 }
 
+func TestSubagentsFileIntegration(t *testing.T) {
+	// FR-7: the CLI reads the subagent definitions from the file of --agents.
+	res, transcript := delegatingRun(t, t.TempDir(),
+		"Do not use any tool or subagent. Reply with the names of the custom subagents you could call, on one line.", 20)
+	if !strings.Contains(res.Text, SubagentScout) {
+		t.Errorf("the subagents of the --agents file are not offered; answer: %q\n%s", res.Text, transcript)
+	}
+}
+
 func TestNoDelegationNamesOneModelIntegration(t *testing.T) {
 	// EC-14: a run that delegates nothing names the main model only.
 	res, transcript := delegatingRun(t, t.TempDir(), "Do not use any subagent. Reply with the word 'ok'.", 20)

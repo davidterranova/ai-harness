@@ -158,7 +158,7 @@ func TestAskOnMergedPullRequestIsAnsweredAsAnIssue(t *testing.T) {
 	}
 	is, _ := mem.GetIssue(ctx, pr.Number)
 	cmd := Command{CommentID: pr.Number*1000 + 1, Author: "dev", Args: "what happened?"}
-	if want := AskTask("o/r", is, []forge.Comment{{ID: cmd.CommentID}}, cmd); runner.calls[0].Task != want {
+	if want := AskTask("o/r", is, []forge.Comment{{ID: cmd.CommentID}}, cmd).String(); runner.calls[0].Task != want {
 		t.Errorf("task = %q, want the issue task %q", runner.calls[0].Task, want)
 	}
 	if work.branch != "" || work.discards != 0 {
@@ -188,7 +188,7 @@ func TestAskPullTaskLimitsTheTicketDiscussion(t *testing.T) {
 		comments = append(comments, forge.Comment{ID: int64(i), Author: "dev", Body: big})
 	}
 	pa := pullAsk{PR: forge.PullRequest{Number: 9, Head: "h", Base: "main"}, Ticket: forge.Issue{Number: 7, Title: "t"}, Discussion: comments, CodeReady: true}
-	task := AskPullTask("o/r", pa, nil, Command{CommentID: 99, Author: "dev", Args: "q?"})
+	task := AskPullTask("o/r", pa, nil, Command{CommentID: 99, Author: "dev", Args: "q?"}).String()
 	if !strings.Contains(task, "oldest comments are left out") {
 		t.Errorf("task does not say comments were left out")
 	}

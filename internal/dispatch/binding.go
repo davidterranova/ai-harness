@@ -23,15 +23,16 @@ var (
 // technicalDesign is the "Technical design" section of the implementer's and the reviewer's tasks
 // (A-18, A-19, A-20). It is empty for a ticket with no design block and no design link, so that
 // ticket's task does not change. A design link is read through the tracker; a link that cannot be
-// read does not fail the run: the section says so.
-func (s *Service) technicalDesign(ctx context.Context, body string) string {
+// read does not fail the run: the section says so. The binding decisions are never cut; the design
+// text is cut at its rank (A-1).
+func (s *Service) technicalDesign(ctx context.Context, body string) task {
 	body = nextactions.Strip(body)
 	if design, ok := currentDesign(body); ok {
 		return designTask("", agreedDecisions(design), design, true)
 	}
 	m := designLinkLine.FindStringSubmatch(body)
 	if m == nil {
-		return ""
+		return nil
 	}
 	n, err := strconv.ParseInt(m[1], 10, 64)
 	if err != nil {
@@ -82,11 +83,12 @@ func sliceDecisions(all, names []string) []string {
 	return out
 }
 
-func unreadDesign(n any) string {
-	return fmt.Sprintf("\n## Technical design\n\nThis ticket links to the technical design in #%v, but the engine could not read a design from it (the issue is missing, or has no design block). Work from the ticket alone.\n", n)
+func unreadDesign(n any) task {
+	return fixedTask(designPart, fmt.Sprintf("\n## Technical design\n\nThis ticket links to the technical design in #%v, but the engine could not read a design from it (the issue is missing, or has no design block). Work from the ticket alone.\n", n))
 }
 
-func designTask(note string, decisions []string, design string, own bool) string {
+// designTask is the binding decisions, a fixed section, and the design, cut at rankDesign.
+func designTask(note string, decisions []string, design string, own bool) task {
 	var b strings.Builder
 	b.WriteString("\n## Technical design\n\n")
 	if len(decisions) == 0 {
@@ -100,6 +102,8 @@ func designTask(note string, decisions []string, design string, own bool) string
 	if !own {
 		heading = "Design context"
 	}
-	fmt.Fprintf(&b, "\n### %s%s\n\n%s\n", heading, note, clip(design, designLimit))
-	return b.String()
+	return task{
+		fixed(decisionsPart, "", b.String()),
+		clipped(designPart, rankDesign, fmt.Sprintf("\n### %s%s\n\n", heading, note), design, designLimit, "\n"),
+	}
 }

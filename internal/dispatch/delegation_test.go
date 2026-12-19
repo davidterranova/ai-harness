@@ -68,7 +68,7 @@ func TestRunAgentPlansDelegationFromTheFinalModel(t *testing.T) {
 			if tc.model != "" {
 				a = Override{Model: tc.model}.apply(a)
 			}
-			res, err := svc.runAgent(context.Background(), agent.Request{Agent: a, Task: "t"})
+			res, err := svc.runAgent(context.Background(), 1, a, fixedTask("t", "t"))
 			if err != nil {
 				t.Fatal(err)
 			}

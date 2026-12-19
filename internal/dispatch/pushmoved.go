@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/gitops"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/usage"
 )
@@ -58,9 +59,9 @@ func (r *stateRun) push(ctx context.Context, branch, sha string) error {
 // agent's changes to CI files are reverted and handed over, as always (D13).
 func (r *stateRun) resolveMoved(ctx context.Context, branch string, conflicts []string) error {
 	s, work := r.s, r.s.States.Work
-	task := movedTask(branch, conflicts)
+	t := fixedTask("the conflicts of the merge", movedTask(branch, conflicts))
 	for attempt := 1; ; attempt++ {
-		res, err := s.runAgent(ctx, agentRequest(r, task+r.ciKept()))
+		res, err := s.runAgent(ctx, r.is.Number, r.agent, t.and(fixed(ciKeptPart, "", r.ciKept())))
 		r.add(res)
 		if err != nil {
 			return err
@@ -78,7 +79,7 @@ func (r *stateRun) resolveMoved(ctx context.Context, branch string, conflicts []
 		if attempt == MaxAttempts {
 			return fmt.Errorf("the conflicts of the merge of what the branch `%s` gained during the run are not resolved after %d attempts: %s still hold markers", branch, attempt, quoteAll(left))
 		}
-		task = fmt.Sprintf("These files still hold conflict markers (`<<<<<<<` or `>>>>>>>`): %s. Resolve the conflicts in them, keeping the intent of both sides, then finish with a short summary of how you resolved them.", quoteAll(left))
+		t = fixedTask(followUpPart, fmt.Sprintf("These files still hold conflict markers (`<<<<<<<` or `>>>>>>>`): %s. Resolve the conflicts in them, keeping the intent of both sides, then finish with a short summary of how you resolved them.", quoteAll(left)))
 	}
 	if _, err := work.Commit(ctx, fmt.Sprintf("Merge the commits %s gained during the run\n\nRefs #%d", branch, r.is.Number)); err != nil {
 		return fmt.Errorf("commit the merge of %s: %w", branch, err)
@@ -113,8 +114,12 @@ func (r *stateRun) failKept(ctx context.Context, err error) error {
 	if len(k.conflicts) > 0 {
 		what += fmt.Sprintf(", and merging what it gained conflicts in %s", quoteAll(k.conflicts))
 	}
-	body := fmt.Sprintf("**ai-harness**: the `%s` agent stopped: %s\n\n> ⚠️ %s. The run's commit is kept on the branch `%s`, not on `%s`, so its work is not lost. Merge `%s` into `%s` and resolve the conflicts yourself, or comment `/ai retry` to run the agent again from `%s`.\n\n[Run log](%s).",
-		r.agent.Name, oneLine(err.Error()), what, k.kept, k.branch, k.kept, k.branch, k.branch, s.RunURL)
+	next := fmt.Sprintf(", or comment `/ai retry` to run the agent again from `%s`.", k.branch)
+	if agent.CannotStart(err) {
+		next = ".\n\n" + cannotStartAdvice(err, "comment `/ai retry`")
+	}
+	body := fmt.Sprintf("**ai-harness**: the `%s` agent stopped: %s\n\n> ⚠️ %s. The run's commit is kept on the branch `%s`, not on `%s`, so its work is not lost. Merge `%s` into `%s` and resolve the conflicts yourself%s\n\n[Run log](%s).",
+		r.agent.Name, oneLine(err.Error()), what, k.kept, k.branch, k.kept, k.branch, next, s.RunURL)
 	if ci := r.ciStopped(); ci != "" {
 		body += "\n\n" + ci
 	}

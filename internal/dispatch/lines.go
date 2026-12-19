@@ -283,8 +283,7 @@ func (s *Service) askLine(ctx context.Context, number int64, cmd Command, pr for
 		}
 	}
 	s.setAgentLabel(ctx, number, labelWorking)
-	task := AskLineTask(s.Repo, s.pullContext(ctx, pr), cmd, entries)
-	res, runErr := s.runAgent(ctx, agent.Request{Agent: a, Task: task, Dir: s.Dir})
+	res, runErr := s.runAgent(ctx, number, a, AskLineTask(s.Repo, s.pullContext(ctx, pr), cmd, entries))
 	s.discardPull(ctx, number)
 	if runErr != nil {
 		s.Log.Error("agent run failed", "issue", number, "agent", a.Name, "error", runErr)
@@ -292,8 +291,8 @@ func (s *Service) askLine(ctx context.Context, number int64, cmd Command, pr for
 			keep = labelFailed
 		}
 		s.setAgentLabel(ctx, number, keep)
-		body := fmt.Sprintf("**ai-harness**: the `%s` agent could not answer: %s\n\n[Run log](%s). Post the command again to retry.\n\n%s",
-			a.Name, oneLine(runErr.Error()), s.RunURL, s.closing(s.askUsage(ctx, is, pr, claim.ID, claim.thread), a, res, usage.Failed))
+		body := fmt.Sprintf("**ai-harness**: the `%s` agent could not answer: %s\n\n%s\n\n%s",
+			a.Name, oneLine(runErr.Error()), askRetryLine(runErr, s.RunURL), s.closing(s.askUsage(ctx, is, pr, claim.ID, claim.thread), a, res, usage.Failed))
 		return s.finishLine(ctx, number, claim, cmd, body)
 	}
 	s.setAgentLabel(ctx, number, keep)
@@ -340,12 +339,21 @@ func (s *Service) threadEntries(ctx context.Context, number int64, cmd Command) 
 
 // AskLineTask is the prompt the assistant receives for a question in a line comment: the change
 // and its ticket as for a question in the conversation, then the file, line and diff hunk of the
-// comment and the earlier comments of its thread, then the question.
-func AskLineTask(repo string, pa pullAsk, cmd Command, thread []string) string {
-	l := *cmd.Line
+// comment and the earlier comments of its thread, then the question. Over the task limit, the thread
+// is cut first, with the discussions, then the pull request's description, then the linked ticket's
+// body (A-1); the question and the diff hunk are never cut (TD-4).
+func AskLineTask(repo string, pa pullAsk, cmd Command, thread []string) task {
+	t := task{fixed(instructionsPart, "", fmt.Sprintf("You are answering a question asked in a line comment on the diff of pull request #%d of the repository %s.\n\n", pa.PR.Number, repo))}
+	return append(t.and(pullSections(pa)...),
+		fixed(commentedLinePart, "", commentedLine(*cmd.Line)),
+		threadOf(lineThreadPart, rankDiscussion, "\n## Earlier comments of this thread\n\n", thread, commentLimit, discussionLimit, "\n"),
+		questionSection(cmd))
+}
+
+// commentedLine is the part of a line question that says where the comment is, with its diff hunk:
+// a fixed section (TD-4), at most commentLimit of hunk.
+func commentedLine(l forge.LineComment) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "You are answering a question asked in a line comment on the diff of pull request #%d of the repository %s.\n\n", pa.PR.Number, repo)
-	writePullSections(&b, pa)
 	fmt.Fprintf(&b, "\n## The commented line\n\nThe comment is on %s", lineLocation(l))
 	if l.Line == 0 {
 		b.WriteString(" (the whole file, no line)")
@@ -359,10 +367,5 @@ func AskLineTask(repo string, pa pullAsk, cmd Command, thread []string) string {
 		fence := codeFence(hunk)
 		fmt.Fprintf(&b, "\nThe diff hunk recorded with the comment:\n\n%sdiff\n%s\n%s\n", fence, hunk, fence)
 	}
-	kept, note := fitThread(thread, commentLimit, discussionLimit)
-	if len(kept) > 0 {
-		fmt.Fprintf(&b, "\n## Earlier comments of this thread\n\n%s%s\n", note, strings.Join(kept, "\n\n"))
-	}
-	fmt.Fprintf(&b, "\n## Question from @%s\n\n%s\n", cmd.Author, cmd.Args)
 	return b.String()
 }

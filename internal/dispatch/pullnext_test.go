@@ -114,7 +114,7 @@ func TestApplyCIUpdatesTheBlockOfThePullRequest(t *testing.T) {
 	ctx := context.Background()
 	t.Run("an applied patch leaves the block", func(t *testing.T) {
 		e := newApplyEnv(t)
-		pr := e.botPull(t, "Closes #4\n\n"+section(e.ci, ciNotInDiff))
+		pr := e.botPull(t, "Closes #4\n\n"+ciSectionAt(e.ci, ciNotInDiff))
 		e.svc.syncNext(ctx, 4)
 		if blk := blockOf(t, e.mem.Pulls[0].Body); !strings.Contains(blk, "`/ai apply-ci "+e.digest+"`") {
 			t.Fatalf("the patch is listed before:\n%s", blk)
@@ -130,7 +130,7 @@ func TestApplyCIUpdatesTheBlockOfThePullRequest(t *testing.T) {
 	})
 	t.Run("a declined command leaves the description as it is", func(t *testing.T) {
 		e := newApplyEnv(t)
-		pr := e.botPull(t, "Closes #4\n\n"+section(e.ci, ciNotInDiff))
+		pr := e.botPull(t, "Closes #4\n\n"+ciSectionAt(e.ci, ciNotInDiff))
 		e.svc.syncNext(ctx, 4)
 		before := e.mem.Pulls[0].Body
 		e.command(t, pr.Number, "0123456789ab")
@@ -177,9 +177,9 @@ func TestAgentsNeverReadTheBlockOfAPullRequest(t *testing.T) {
 	pr := forge.PullRequest{Number: 9, Head: "ai/4-t", Base: "main", Body: "Closes #4\n\nA summary.\n\n" + blk + "\n"}
 	is := forge.Issue{Number: 4, Title: "t", Body: "Do the thing."}
 	tasks := map[string]string{
-		"implementer": descriptionTask(pr),
-		"reviewer":    ReviewTask("o/r", is, pr, "checks"),
-		"assistant":   AskPullTask("o/r", pullAsk{PR: pr}, nil, Command{CommentID: 2, Author: "dev", Args: "why?"}),
+		"implementer": task{descriptionTask(pr)}.String(),
+		"reviewer":    ReviewTask("o/r", is, pr, "checks").String(),
+		"assistant":   AskPullTask("o/r", pullAsk{PR: pr}, nil, Command{CommentID: 2, Author: "dev", Args: "why?"}).String(),
 	}
 	for name, task := range tasks {
 		if strings.Contains(task, nextactions.Begin) || strings.Contains(task, "Next possible actions") {
