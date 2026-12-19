@@ -398,6 +398,10 @@ type stateRun struct {
 	// budget is the ticket's budget (0: none), and spentBefore what was spent on it before the run;
 	// a later run of the same round starts only while the spend stays below the budget (FR-25).
 	budget, spentBefore float64
+	// gate decides on the turn-limit resume of the run's agent (resumeGate); cr is the round's
+	// challenge once it starts, whose spend the gates count.
+	gate *resumeGate
+	cr   *challengeRound
 }
 
 func (r *stateRun) execute(ctx context.Context) error {
@@ -499,13 +503,20 @@ type attemptOutcome struct {
 // project check passes, at most MaxAttempts times: the loop the implementer's state run and
 // `/ai resolve-conflicts` share. The agent's changes to CI files are reverted and kept (changes). With
 // needReport, a reply without a `COMMIT:` line costs an attempt. The note on the kept CI changes is
-// added to t at each attempt.
+// added to t at each attempt. An attempt after the first resumes the latest call's session, and runs
+// cold without one (FR-3, FR-4).
 func (r *stateRun) resolveAndCheck(ctx context.Context, t task, merge gitops.MergeResult, needReport bool) (attemptOutcome, error) {
 	s := r.s
 	var out attemptOutcome
+	session := ""
 	for attempt := 1; ; attempt++ {
-		res, err := s.runAgent(ctx, r.is.Number, r.agent, r.withCIKept(t))
+		resume := ""
+		if attempt > 1 {
+			resume = s.retrySession(r.is.Number, r.agent.Name, session)
+		}
+		res, err := s.runAgent(ctx, r.is.Number, r.agent, r.withCIKept(t), r.resumeGate(), resume)
 		r.add(res)
+		session = res.SessionID
 		if err != nil {
 			return out, err
 		}

@@ -383,7 +383,8 @@ func (s *Service) answer(ctx context.Context, number int64, cmd Command, a agent
 	if onPull {
 		t = AskPullTask(s.Repo, s.pullContext(ctx, pr), comments, cmd)
 	}
-	res, runErr := s.runAgent(ctx, number, a, t)
+	g := s.commandGate(func(ctx context.Context) int64 { return s.askUsage(ctx, is, pr, claim.ID, false).ticket })
+	res, runErr := s.runAgent(ctx, number, a, t, g, "")
 	if onPull {
 		s.discardPull(ctx, number)
 	}

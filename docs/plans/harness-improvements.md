@@ -38,7 +38,7 @@ Track progress in this table. ☐ not done, ☑ done (merged on the default bran
 | ☐ | 4 | Decide by default: architect and implementer | Friction: high | M | – |  |
 | ☐ | 5 | An involvement level, set in `project.yaml` and per ticket | Autonomy | L | 4 |  |
 | ☐ | 6 | Backlog before Refinement (`feature@10`) | Cost, control | M | 5 (soft) |  |
-| ☐ | 7 | Resume the session on a check retry and after max turns | Cost, quality | M | – | #362 |
+| ☑ | 7 | Resume the session on a check retry and after max turns | Cost, quality | M | – | #362 (PR #<pr>) |
 | ☐ | 8 | Tell agents their limits | Quality, waste | S | – |  |
 | ☐ | 9 | A round-aware reviewer, and a scorecard only for a person | Cost (33% of spend) | S | – |  |
 | ☐ | 10 | Delegation off by default; trim its prompt text | Cost, simplicity | S | – |  |
@@ -254,6 +254,8 @@ Nothing says "this ticket can go straight to a PR", and nothing says "I want to 
 
 ### 7. Resume the session on a check retry and after max turns
 
+**Status: done** in #362 (PR #<pr>), built in three parts: the agent contract (#365, PR #369: `Result.SessionID`, `Request.Resume` and `Request.MaxTurns`, `*TurnLimitError` and `*ResumeError`), the per-segment usage records and the readers that count a resumed run once (#366, PR #370), and the resumes in `Service.runAgent` with the docs (#367, PR #<pr>). A run of any agent that stops at its turn limit is resumed once with half its `max_turns`, rounded up, when it has a session id, the ticket's spend is below its budget, the ticket is not paused and the job deadline is far enough. The second attempt of `resolveAndCheck` and of `stateRun.attempts` resumes the latest call's session, and falls back cold. It departs from the proposal below in three places. **Reserve:** a turn-limit resume needs at least 5 minutes left before the job deadline (`ResumeReserve`), not only time left. **Report retry:** the report retry of the refiner, the architect, the refiner's amend run and the challenger resumes too, not only the implementer's check retry. **Message:** the resumed segment gets "Your run stopped at its turn limit. You have <N> more turns: continue the task where you left off and finish it. Only if you cannot finish in <N> turns, report what is left.", since with the proposed "finish, or report what is left" the measured model only reported.
+
 **Problem.** When a project check fails, the second attempt (`internal/dispatch/work.go:446`, `MaxAttempts = 2`) is a fresh `claude -p` that gets only `FixTask(failed, output)`. It has none of the first run's context, re-reads the code, and has no idea what it changed or why. A run that stops at max turns loses all its work.
 
 **Evidence.** #268: an implementer run stopped at 81 turns, $8.55, nothing kept. Check retries never showed up as review blockers (the loop works), but each pays for a cold start.
@@ -261,6 +263,36 @@ Nothing says "this ticket can go straight to a PR", and nothing says "I want to 
 **More evidence (2026-12-19).** Building item 2 lost two more implementer runs at the 80-turn limit, $15.33 with nothing pushed: #338 (run 10728, 81 turns, $8.80) had written all its code and passed the existing tests; #347 (run 10988, 81 turns, $6.53) had written its code and tests and was running `go test ./...`, with only the docs and the report left. Both were started again from zero. As a stopgap, ai-harness raised `agents.implementer.max_turns` to 120 in its `project.yaml` (PR #352): a run that reaches the limit still loses everything. Item 2's deferred runs also start over after the reset; resuming them across jobs needs the session to outlive the job, which this item leaves out.
 
 **Issue:** #362. It resumes once after the turn limit for every agent, with half the agent's `max_turns`, and leaves resuming across jobs out of scope.
+
+**Decision (2026-12-19).** A-2: the resumed segment's turn limit is half of `max_turns`, rounded up, so at least one turn is left.
+
+**Decision (2026-12-19).** A-4: every turn-limit resume checks the ticket's budget, `/ai ask` and line threads included, which read the budget and the spend only at a turn-limit stop.
+
+**Decision (2026-12-19).** A-5: at most one turn-limit resume per run, which is not an attempt of `MaxAttempts`; check-retry resumes stay within `MaxAttempts`, so a failed check after a turn-limit resume is still fixed in the same session.
+
+**Decision (2026-12-19).** A-6: a resumed run counts as one run in `harness stats`, the digest and `roundCost`, and each segment's cost counts once.
+
+**Decision (2026-12-19).** A-7: every segment's record carries the run's final outcome, and its reset time when the run is deferred.
+
+**Decision (2026-12-19).** A-9: a resumed run has one footer, with the totals of all segments and a `resumed ×<n>` part before the turn count.
+
+**Decision (2026-12-19).** A-10: only a UUID is accepted as a session id, since an id starting with `-` would read as a flag.
+
+**Decision (2026-12-19).** A-11: a resumed segment gets the agent's full `timeout`, bounded by the job deadline, as any call.
+
+**Decision (2026-12-19).** TD-1: the turn-limit resume, the check-retry resume and its cold fallback live in `Service.runAgent`, the one place every run starts, with a resume gate per run (`resumeGate`) that knows the budget, the spend, the pause and whether the run used its resume; `internal/agent` only reads the session id, runs `--resume` and returns typed errors.
+
+**Decision (2026-12-19).** TD-2: a turn-limit resume needs at least 5 minutes left before the job deadline (`ResumeReserve`); with less, or once the deadline has passed, no resume runs and the failure names the job deadline. This replaces A-3.
+
+**Decision (2026-12-19).** TD-3: the report retry of `stateRun.attempts` (refiner, architect, the refiner's amend run, challenger) resumes the session of the latest call too, with today's retry task and the same cold fallback. The reproducer and `resolveMoved` stay out. This replaces A-8.
+
+**Decision (2026-12-19).** TD-4: a segment's record carries the optional field `"resume":"turn_limit"|"check_retry"` besides the `-r<n>` suffix of its run id; records stay `"v": 1`. This settles A-12.
+
+**Decision (2026-12-19).** TD-5: measured on the CLI: `--max-turns`, `num_turns` and the cost count per call; a resume of an unknown session ends with `error_during_execution` and no turn, which is a failed resume; sessions are stored per working directory, so a resume runs in the same checkout. This settles A-13 and A-14.
+
+**Decision (2026-12-19).** TD-6: the resumed segment's message asks the agent to go on ("continue the task where you left off and finish it"), and to report what is left only if it cannot finish in its turns.
+
+**Decision (2026-12-19).** TD-7: the item is built in three parts, the agent contract, the per-segment records and the resumes in dispatch with the docs, the third after the other two.
 
 **Proposal.**
 - Keep the CLI session id of each run (the stream-json result carries it).
@@ -589,7 +621,7 @@ The blog: prefer general tools with simple interfaces, and keep narrow ones only
 
 ## Suggested order
 
-1. This week: #7, then #4 (#1, #2, #3, #12 and #13 are done). #7 moved ahead of #4 on 2026-12-19: the 80-turn limit lost $15.33 of finished work while building #2 (see #7's evidence).
+1. This week: #4 (#1, #2, #3, #7, #12 and #13 are done). #7 moved ahead of #4 on 2026-12-19, since the 80-turn limit lost $15.33 of finished work while building #2 (see #7's evidence), and is done in #362.
 2. Then #8, #9, #10, #11: cheaper, better runs.
 3. Then #14 and #15, so the effect of everything above is measured. Then #16, which every later model or prompt change goes through.
 4. Then #5 and #6, published together as `feature@10` and `bug@2`. Then #17, #18 and #19.
