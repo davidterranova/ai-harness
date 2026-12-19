@@ -178,7 +178,7 @@ func TestAgentsNeverReadTheBlockOfAPullRequest(t *testing.T) {
 	is := forge.Issue{Number: 4, Title: "t", Body: "Do the thing."}
 	tasks := map[string]string{
 		"implementer": task{descriptionTask(pr)}.String(),
-		"reviewer":    ReviewTask("o/r", is, pr, "checks"),
+		"reviewer":    ReviewTask("o/r", is, pr, "checks").String(),
 		"assistant":   AskPullTask("o/r", pullAsk{PR: pr}, nil, Command{CommentID: 2, Author: "dev", Args: "why?"}),
 	}
 	for name, task := range tasks {

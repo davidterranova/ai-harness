@@ -160,12 +160,12 @@ func (r *stateRun) review(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	task := ReviewTask(s.Repo, r.is, pr, checks) + s.technicalDesign(ctx, r.is.Body).String()
+	t := ReviewTask(s.Repo, r.is, pr, checks).and(s.technicalDesign(ctx, r.is.Body)...)
 	parent, fixable := false, false
 	if own, ok, err := s.ownParentBranch(ctx, number, r.w); err != nil {
 		return err
 	} else if ok && own == pr.Head {
-		task += wholeFeatureTask
+		t = t.and(fixed(wholeFeaturePart, "", wholeFeatureTask))
 		parent = true
 		_, fixable = r.w.FixPartTarget(r.state)
 		if fixable {
@@ -174,7 +174,7 @@ func (r *stateRun) review(ctx context.Context) error {
 			}
 		}
 	}
-	res, err := s.runAgent(ctx, number, r.agent, ticketTaskOf(task))
+	res, err := s.runAgent(ctx, number, r.agent, t)
 	r.add(res)
 	if err != nil {
 		return err
@@ -319,10 +319,15 @@ func (r *stateRun) checkReport(ctx context.Context) (string, error) {
 // prBodyLimit is how much of the pull request description a review task holds.
 const prBodyLimit = 6000
 
-// ReviewTask is the prompt of a review round.
-func ReviewTask(repo string, is forge.Issue, pr forge.PullRequest, checks string) string {
-	return fmt.Sprintf("Review pull request #%d of the repository %s: branch `%s` into `%s`. The branch is checked out in the current directory; see the change with `git diff origin/%s...HEAD` and `git log origin/%s..HEAD`.\n\n## Ticket #%d: %s\n\n%s\n\n## Pull request description\n\n%s\n\n## Checks\n\n%s\n",
-		pr.Number, repo, pr.Head, pr.Base, pr.Base, pr.Base, is.Number, is.Title, clip(nextactions.Strip(is.Body), ticketBodyLimit), clip(nextactions.Strip(pr.Body), prBodyLimit), checks)
+// ReviewTask is the prompt of a review round. The pull request description and the ticket body are
+// cut in the order of A-1; the instructions and the checks report never are.
+func ReviewTask(repo string, is forge.Issue, pr forge.PullRequest, checks string) task {
+	return task{
+		fixed(instructionsPart, "", fmt.Sprintf("Review pull request #%d of the repository %s: branch `%s` into `%s`. The branch is checked out in the current directory; see the change with `git diff origin/%s...HEAD` and `git log origin/%s..HEAD`.\n\n", pr.Number, repo, pr.Head, pr.Base, pr.Base, pr.Base)),
+		clipped(ticketBodyPart, rankTicketBody, fmt.Sprintf("## Ticket #%d: %s\n\n", is.Number, is.Title), nextactions.Strip(is.Body), ticketBodyLimit, "\n\n"),
+		clipped(descriptionPart, rankDescription, "## Pull request description\n\n", nextactions.Strip(pr.Body), prBodyLimit, "\n\n"),
+		fixed(checksPart, "", "## Checks\n\n"+checks+"\n"),
+	}
 }
 
 // Rework sends a ticket in review back to the implementer when a human asked for changes, by an

@@ -350,9 +350,9 @@ func (r *stateRun) readOnlyCheckout(ctx context.Context) (base string, done func
 // attempt (MaxAttempts) when it is not. A reply ending in NEEDS_INPUT: posts the questions instead.
 // check reads one reply: it returns the problems that keep it from being delivered, told to the
 // agent with retry, or else the function that delivers it. what names the report in the failure.
-func (r *stateRun) runReport(ctx context.Context, task, what, retry string, check func(text string) (problems []string, deliver func() error, err error)) error {
+func (r *stateRun) runReport(ctx context.Context, t task, what, retry string, check func(text string) (problems []string, deliver func() error, err error)) error {
 	var deliver func() error
-	_, err := r.attempts(ctx, r.agent, ticketTaskOf(task), retry, r.add, false, func(text string, _ bool) ([]string, error) {
+	_, err := r.attempts(ctx, r.agent, t, retry, r.add, false, func(text string, _ bool) ([]string, error) {
 		problems, d, err := check(text)
 		deliver = d
 		return problems, err
@@ -483,23 +483,30 @@ func assumptionsReport(ticket string, decides bool) string {
 // RefineTask is the prompt of a refinement round: the original request, the current refined
 // version if there is one, the discussion (feedback such as `/ai fix` comes through it) and the
 // answer to the agent's last question. verdict says whether to ask for a design verdict, and shows
-// the one the description holds.
-func RefineTask(repo string, is forge.Issue, comments []forge.Comment, base, refined, original string, answer *forge.Comment, verdict verdictTask) string {
-	var b strings.Builder
-	fmt.Fprintf(&b, "Refine issue #%d of the repository %s. The repository is checked out in the current directory, on its default branch `%s`, for reading only.\n\n", is.Number, repo, base)
-	fmt.Fprintf(&b, "## Issue #%d: %s\n\n### Original request\n\n%s\n", is.Number, is.Title, orNone(clip(original, originalLimit)))
+// the one the description holds. The discussion, the refined version and the original request are
+// cut in the order of A-1; the instructions, the verdict and the answer never are.
+func RefineTask(repo string, is forge.Issue, comments []forge.Comment, base, refined, original string, answer *forge.Comment, verdict verdictTask) task {
+	t := task{
+		fixed(instructionsPart, "", fmt.Sprintf("Refine issue #%d of the repository %s. The repository is checked out in the current directory, on its default branch `%s`, for reading only.\n\n", is.Number, repo, base)),
+		originalSection(fmt.Sprintf("## Issue #%d: %s\n\n### Original request\n\n", is.Number, is.Title), original),
+	}
 	if refined != "" {
-		fmt.Fprintf(&b, "\n### Current refined version\n\nThe ticket was refined before. Start from this version and change what the discussion asks for, such as a `/ai fix` instruction or an answer.\n\n%s\n", clip(refined, refinedLimit))
+		t = append(t, clipped(refinedPart, rankRefined, "\n### Current refined version\n\nThe ticket was refined before. Start from this version and change what the discussion asks for, such as a `/ai fix` instruction or an answer.\n\n", refined, refinedLimit, "\n"))
 	}
 	if _, ok := architectSplitSection(refined); ok {
-		b.WriteString("\nThe `## Proposed split` above was written by the architect (its blocks say `by=architect`). The engine keeps it as it is and drops any `SUBTICKET:` section you write. If your changes may affect it, add an assumption (A-n) that names the part and the change.\n")
+		t = append(t, fixed(instructionsPart, "", "\nThe `## Proposed split` above was written by the architect (its blocks say `by=architect`). The engine keeps it as it is and drops any `SUBTICKET:` section you write. If your changes may affect it, add an assumption (A-n) that names the part and the change.\n"))
 	}
-	writeVerdictTask(&b, verdict)
-	b.WriteString(discussion(comments))
-	if answer != nil {
-		fmt.Fprintf(&b, "\n## Answer to your question, from @%s\n\n%s\n", answer.Author, answer.Body)
-	}
-	return b.String()
+	t = t.and(verdictSection(verdict)...)
+	t = append(t, discussionSection(comments))
+	return t.and(answerSection(answer)...)
+}
+
+// originalSection is the original request after head, cut at rankOriginal (A-1), or a line saying
+// it is empty.
+func originalSection(head, original string) section {
+	s := clipped(originalPart, rankOriginal, head, original, originalLimit, "\n")
+	s.wrap = orNone
+	return s
 }
 
 func orNone(s string) string {
