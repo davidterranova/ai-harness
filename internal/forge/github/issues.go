@@ -74,6 +74,9 @@ func (c *Client) ListIssues(ctx context.Context, f forge.ListFilter) ([]forge.Is
 	if !f.Since.IsZero() {
 		q.Set("since", f.Since.UTC().Format(time.RFC3339))
 	}
+	if f.Label != "" {
+		q.Set("labels", f.Label)
+	}
 	raw, err := pages[apiIssue](ctx, c, c.repoPath("/issues"), q)
 	if err != nil {
 		return nil, err
@@ -81,7 +84,7 @@ func (c *Client) ListIssues(ctx context.Context, f forge.ListFilter) ([]forge.Is
 	out := make([]forge.Issue, 0, len(raw))
 	for _, i := range raw {
 		is := c.issue(i)
-		if !is.IsPull {
+		if !is.IsPull && (f.Label == "" || is.HasLabel(f.Label)) {
 			out = append(out, is)
 		}
 	}

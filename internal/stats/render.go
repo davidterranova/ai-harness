@@ -84,12 +84,12 @@ func writeMarkdown(w io.Writer, repo string, r Report, by string) error {
 	if !r.Ran() {
 		b.WriteString("No agent ran in this period.\n\n")
 	}
-	b.WriteString("Costs are Claude Code's estimates, rounded to cents. A ticket's spend, runs and failed runs are over its whole life; the totals count the runs of the period, and a run with several models counts under each.\n")
+	b.WriteString("Costs are Claude Code's estimates, rounded to cents. A ticket's spend, runs, failed and deferred runs are over its whole life; the totals count the runs of the period, and a run with several models counts under each. A deferred run is one the usage limit stopped and that runs again after it resets.\n")
 	if by == "" || by == "ticket" {
 		b.WriteString("\n## Tickets\n\n")
-		b.WriteString("| Ticket | Title | State | Spend | Budget | Used | Runs | Failed |\n|---|---|---|---|---|---|---|---|\n")
+		b.WriteString("| Ticket | Title | State | Spend | Budget | Used | Runs | Failed | Deferred |\n|---|---|---|---|---|---|---|---|---|\n")
 		for _, t := range r.Tickets {
-			fmt.Fprintf(&b, "| %s | %s | %s | ~$%.2f | %s | %s | %d | %d |\n", t.Ref(), cell(t.Title), t.State(), t.SpendUSD, t.BudgetText(), t.ShareText(), t.Runs, t.Failed)
+			fmt.Fprintf(&b, "| %s | %s | %s | ~$%.2f | %s | %s | %d | %d | %d |\n", t.Ref(), cell(t.Title), t.State(), t.SpendUSD, t.BudgetText(), t.ShareText(), t.Runs, t.Failed, t.Deferred)
 		}
 		b.WriteString("\n## Open tickets at or over budget\n\n")
 		b.WriteString("| Ticket | Title | Spend | Budget | Used |\n|---|---|---|---|---|\n")
@@ -99,9 +99,9 @@ func writeMarkdown(w io.Writer, repo string, r Report, by string) error {
 	}
 	for _, tt := range r.totalTables(by) {
 		fmt.Fprintf(&b, "\n## %s\n\n", tt.title)
-		fmt.Fprintf(&b, "| %s | Runs | Failed | Input tokens | Output tokens | Cache read tokens | Cache write tokens | Cost |\n|---|---|---|---|---|---|---|---|\n", tt.column)
+		fmt.Fprintf(&b, "| %s | Runs | Failed | Deferred | Input tokens | Output tokens | Cache read tokens | Cache write tokens | Cost |\n|---|---|---|---|---|---|---|---|---|\n", tt.column)
 		for _, t := range tt.rows {
-			fmt.Fprintf(&b, "| %s | %d | %d | %d | %d | %d | %d | ~$%.2f |\n", cell(t.Key), t.Runs, t.Failed, t.InputTokens, t.OutputTokens, t.CacheReadTokens, t.CacheWriteTokens, t.CostUSD)
+			fmt.Fprintf(&b, "| %s | %d | %d | %d | %d | %d | %d | %d | ~$%.2f |\n", cell(t.Key), t.Runs, t.Failed, t.Deferred, t.InputTokens, t.OutputTokens, t.CacheReadTokens, t.CacheWriteTokens, t.CostUSD)
 		}
 	}
 	if withChallenges(by) {
@@ -129,6 +129,9 @@ type ticketJSON struct {
 	Share  *float64 `json:"share"`
 	Runs   int      `json:"runs"`
 	Failed int      `json:"failed"`
+	// A new field goes after every existing one, here and in totalJSON: scripts read the JSON and
+	// CSV outputs, whose columns follow these fields.
+	Deferred int `json:"deferred"`
 }
 
 type totalJSON struct {
@@ -140,12 +143,13 @@ type totalJSON struct {
 	CacheReadTokens  int     `json:"cache_read_tokens"`
 	CacheWriteTokens int     `json:"cache_write_tokens"`
 	CostUSD          float64 `json:"cost_usd"`
+	Deferred         int     `json:"deferred"`
 }
 
 func ticketsJSON(rows []TicketRow) *[]ticketJSON {
 	out := make([]ticketJSON, 0, len(rows))
 	for _, t := range rows {
-		j := ticketJSON{Number: t.Number, Kind: "ticket", Title: t.Title, State: t.State(), SpendUSD: t.SpendUSD, Runs: t.Runs, Failed: t.Failed}
+		j := ticketJSON{Number: t.Number, Kind: "ticket", Title: t.Title, State: t.State(), SpendUSD: t.SpendUSD, Runs: t.Runs, Failed: t.Failed, Deferred: t.Deferred}
 		if t.Pull {
 			j.Kind = "pull"
 		} else {
@@ -164,7 +168,7 @@ func totalsJSON(rows []Total) *[]totalJSON {
 	out := make([]totalJSON, 0, len(rows))
 	for _, t := range rows {
 		out = append(out, totalJSON{Key: t.Key, Runs: t.Runs, Failed: t.Failed, InputTokens: t.InputTokens, OutputTokens: t.OutputTokens,
-			CacheReadTokens: t.CacheReadTokens, CacheWriteTokens: t.CacheWriteTokens, CostUSD: t.CostUSD})
+			CacheReadTokens: t.CacheReadTokens, CacheWriteTokens: t.CacheWriteTokens, CostUSD: t.CostUSD, Deferred: t.Deferred})
 	}
 	return &out
 }
@@ -215,10 +219,11 @@ func writeCSV(w io.Writer, r Report, by string) error {
 		blocks = append(blocks, ticketsCSV("tickets", r.Tickets), ticketsCSV("over_budget", r.OverBudget))
 	}
 	for _, tt := range r.totalTables(by) {
-		block := [][]string{{"table", "key", "runs", "failed", "input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens", "cost_usd"}}
+		// A new column goes after every existing one: scripts read them by position.
+		block := [][]string{{"table", "key", "runs", "failed", "input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens", "cost_usd", "deferred"}}
 		for _, t := range tt.rows {
 			block = append(block, []string{tt.name, t.Key, strconv.Itoa(t.Runs), strconv.Itoa(t.Failed), strconv.Itoa(t.InputTokens), strconv.Itoa(t.OutputTokens),
-				strconv.Itoa(t.CacheReadTokens), strconv.Itoa(t.CacheWriteTokens), number(t.CostUSD)})
+				strconv.Itoa(t.CacheReadTokens), strconv.Itoa(t.CacheWriteTokens), number(t.CostUSD), strconv.Itoa(t.Deferred)})
 		}
 		blocks = append(blocks, block)
 	}
@@ -240,7 +245,7 @@ func writeCSV(w io.Writer, r Report, by string) error {
 }
 
 func ticketsCSV(name string, rows []TicketRow) [][]string {
-	out := [][]string{{"table", "number", "kind", "title", "state", "spend_usd", "budget_usd", "share", "runs", "failed"}}
+	out := [][]string{{"table", "number", "kind", "title", "state", "spend_usd", "budget_usd", "share", "runs", "failed", "deferred"}}
 	for _, j := range *ticketsJSON(rows) {
 		budget, share := "", ""
 		if j.BudgetUSD != nil {
@@ -249,7 +254,7 @@ func ticketsCSV(name string, rows []TicketRow) [][]string {
 		if j.Share != nil {
 			share = number(*j.Share)
 		}
-		out = append(out, []string{name, strconv.FormatInt(j.Number, 10), j.Kind, j.Title, j.State, number(j.SpendUSD), budget, share, strconv.Itoa(j.Runs), strconv.Itoa(j.Failed)})
+		out = append(out, []string{name, strconv.FormatInt(j.Number, 10), j.Kind, j.Title, j.State, number(j.SpendUSD), budget, share, strconv.Itoa(j.Runs), strconv.Itoa(j.Failed), strconv.Itoa(j.Deferred)})
 	}
 	return out
 }

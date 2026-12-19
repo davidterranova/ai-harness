@@ -1,0 +1,162 @@
+package stats
+
+import (
+	"bytes"
+	"context"
+	"encoding/csv"
+	"encoding/json"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/usage"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
+)
+
+// deferredAndFailed reads a ticket with one deferred run of $5.81 and one failed run of $0.40, and a
+// ticket whose deferred run is read from its footer, its record being malformed.
+func deferredAndFailed(t *testing.T) Report {
+	t.Helper()
+	ctx := context.Background()
+	now := time.Now().UTC()
+	mem := forge.NewMemory(workflow.ExclusiveScopes)
+	mem.AddIssue(4, true)
+	deferred := rec("r1", 4, now, 5.81)
+	deferred.Outcome, deferred.DeferredUntil = usage.Failed, now.Add(3*time.Hour)
+	mem.AddComment(4, "ai-bot", "⏳ waits for the usage limit\n\n"+usage.Format(deferred)+"\n"+usage.DeferredMarker+"until=x agent=implementer kind=state -->")
+	failed := rec("r2", 4, now, 0.4)
+	failed.Outcome = usage.Failed
+	mem.AddComment(4, "ai-bot", "agent stopped: x\n\n"+usage.Format(failed))
+	mem.AddIssue(5, true)
+	mem.AddComment(5, "ai-bot", "⏳ waits\n\n<sub>implementer · m · 1 turns · 1s · 1 in / 1 out tokens · ~$1.25 · v1.0.0 · [run](https://git/run/1)</sub>\n"+
+		"<!-- ai-harness:usage {nope} -->\n"+usage.DeferredMarker+"until=x agent=implementer kind=state -->")
+
+	tickets, err := Collect(ctx, mem, "ai-bot", budgets{}, now.Add(-time.Hour), discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return Aggregate(tickets, now.Add(-time.Hour), now.Add(time.Hour))
+}
+
+// A deferred run counts apart from the failed runs, and its spend counts against the ticket's budget
+// (AC-29, FR-19, FR-20).
+func TestADeferredRunCountsApartAndSpends(t *testing.T) {
+	r := deferredAndFailed(t)
+	want := []TicketRow{
+		{Number: 4, Title: "issue 4", Open: true, SpendUSD: 5.81 + 0.4, BudgetUSD: 5, Runs: 2, Failed: 1, Deferred: 1},
+		{Number: 5, Title: "issue 5", Open: true, SpendUSD: 1.25, BudgetUSD: 5, Runs: 1, Deferred: 1},
+	}
+	if len(r.Tickets) != len(want) {
+		t.Fatalf("rows %+v", r.Tickets)
+	}
+	for i, w := range want {
+		got := r.Tickets[i]
+		if !near(got.SpendUSD, w.SpendUSD) {
+			t.Errorf("#%d spend %v, want %v", w.Number, got.SpendUSD, w.SpendUSD)
+		}
+		got.SpendUSD = w.SpendUSD
+		if got != w {
+			t.Errorf("row %+v, want %+v", got, w)
+		}
+	}
+	for name, totals := range map[string][]Total{"agent": r.ByAgent, "model": r.ByModel, "workflow": r.ByWorkflow, "week": r.ByWeek} {
+		runs, failed, deferred := 0, 0, 0
+		for _, tt := range totals {
+			runs, failed, deferred = runs+tt.Runs, failed+tt.Failed, deferred+tt.Deferred
+		}
+		if runs != 3 || failed != 1 || deferred != 2 {
+			t.Errorf("by %s: %d runs, %d failed, %d deferred; want 3, 1, 2: %+v", name, runs, failed, deferred, totals)
+		}
+	}
+}
+
+// Each output of `harness stats` reports the deferred runs next to the failed ones (AC-37).
+func TestEveryOutputReportsTheDeferredRuns(t *testing.T) {
+	r := deferredAndFailed(t)
+	md := write(t, r, "", "md")
+	for _, want := range []string{
+		"| Ticket | Title | State | Spend | Budget | Used | Runs | Failed | Deferred |",
+		"| #4 | issue 4 | open | ~$6.21 | $5.00 | 124% | 2 | 1 | 1 |",
+		"| Agent | Runs | Failed | Deferred | Input tokens |",
+		"| implementer | 3 | 1 | 2 | 0 |",
+	} {
+		if !strings.Contains(md, want) {
+			t.Errorf("md misses %q:\n%s", want, md)
+		}
+	}
+	js, _ := decodeJSON(t, write(t, r, "", "json"))
+	if got := js["tickets"][0]; got["failed"] != 1.0 || got["deferred"] != 1.0 {
+		t.Errorf("json ticket %v, want 1 failed and 1 deferred", got)
+	}
+	if got := js["by_agent"][0]; got["failed"] != 1.0 || got["deferred"] != 2.0 {
+		t.Errorf("json by_agent %v, want 1 failed and 2 deferred", got)
+	}
+	cs := csvTables(t, write(t, r, "", "csv"))
+	if got := cs["tickets"][0]; got[9] != "1" || got[10] != "1" {
+		t.Errorf("csv ticket %v, want 1 failed and 1 deferred", got)
+	}
+	if got := cs["by_agent"][0]; got[3] != "1" || got[9] != "2" {
+		t.Errorf("csv by_agent %v, want 1 failed and 2 deferred", got)
+	}
+}
+
+// The JSON fields and CSV columns of the base of #344 keep their names and positions; deferred comes
+// after them (AC-38, NFR-7). Do not update the base lists.
+func TestTheExistingFieldsAndColumnsKeepTheirPlace(t *testing.T) {
+	baseTicket := []string{"number", "kind", "title", "state", "spend_usd", "budget_usd", "share", "runs", "failed"}
+	baseTotal := []string{"key", "runs", "failed", "input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens", "cost_usd"}
+	baseTicketCSV := append([]string{"table"}, baseTicket...)
+	baseTotalCSV := append([]string{"table"}, baseTotal...)
+	tests := map[string]struct {
+		got, base []string
+	}{
+		"json ticket": {jsonKeys(t, ticketJSON{}), baseTicket},
+		"json total":  {jsonKeys(t, totalJSON{}), baseTotal},
+		"csv ticket":  {csvHeader(t, "ticket"), baseTicketCSV},
+		"csv total":   {csvHeader(t, "agent"), baseTotalCSV},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			if want := append(slices.Clone(tc.base), "deferred"); !slices.Equal(tc.got, want) {
+				t.Errorf("got %v, want %v", tc.got, want)
+			}
+		})
+	}
+}
+
+// jsonKeys is the keys of v's JSON object, in order.
+func jsonKeys(t *testing.T, v any) []string {
+	t.Helper()
+	b, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dec := json.NewDecoder(bytes.NewReader(b))
+	if _, err := dec.Token(); err != nil { // {
+		t.Fatal(err)
+	}
+	var keys []string
+	for dec.More() {
+		k, err := dec.Token()
+		if err != nil {
+			t.Fatal(err)
+		}
+		keys = append(keys, k.(string))
+		if _, err := dec.Token(); err != nil { // a scalar or null value
+			t.Fatal(err)
+		}
+	}
+	return keys
+}
+
+// csvHeader is the header row of the first CSV table that by selects.
+func csvHeader(t *testing.T, by string) []string {
+	t.Helper()
+	rec, err := csv.NewReader(strings.NewReader(write(t, sample(), by, "csv"))).Read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return rec
+}

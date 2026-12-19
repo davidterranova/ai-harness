@@ -64,6 +64,7 @@ func Run(t *testing.T, setup func(t *testing.T) Fixture) {
 		run  func(t *testing.T, f Fixture)
 	}{
 		{"issues", checkIssues},
+		{"label filter", checkLabelFilter},
 		{"missing issue", checkMissingIssue},
 		{"exclusive labels", checkExclusiveLabels},
 		{"label settings", checkLabelSettings},
@@ -192,6 +193,45 @@ func listed(t *testing.T, f Fixture, number int64, open bool) bool {
 	all, err := f.Forge.ListIssues(context.Background(), forge.ListFilter{Open: open})
 	must(t, err, "list issues")
 	return slices.ContainsFunc(all, func(is forge.Issue) bool { return is.Number == number })
+}
+
+// checkLabelFilter pins what the usage-limit gate relies on: a list filtered by one label, whose
+// name holds a "/" as ai/deferred does, returns exactly the issues of the asked state that carry it,
+// and a label that does not exist lists nothing.
+func checkLabelFilter(t *testing.T, f Fixture) {
+	ctx := context.Background()
+	run := unique("filter")
+	label := newLabel(t, f, "forgetest-plain/"+run, false)
+	other := newLabel(t, f, "forgetest-plain/"+run+"-other", false)
+	first, second := newIssue(t, f, label), newIssue(t, f, other, label)
+	newIssue(t, f, other)
+	closed := newIssue(t, f, label)
+	must(t, f.Forge.CloseIssue(ctx, closed.Number), "close issue")
+
+	numbers := func(filter forge.ListFilter) []int64 {
+		t.Helper()
+		all, err := f.Forge.ListIssues(ctx, filter)
+		must(t, err, "list issues by label")
+		var out []int64
+		for _, is := range all {
+			if !is.HasLabel(filter.Label) {
+				t.Errorf("list by %s: #%d has labels %v", filter.Label, is.Number, is.Labels)
+			}
+			out = append(out, is.Number)
+		}
+		slices.Sort(out)
+		return out
+	}
+	want := []int64{first.Number, second.Number}
+	eventually(t, "the open issues listed by label are those that carry it", func() bool {
+		return slices.Equal(numbers(forge.ListFilter{Open: true, Label: label}), want)
+	})
+	eventually(t, "the closed issues listed by label are those that carry it", func() bool {
+		return slices.Equal(numbers(forge.ListFilter{Label: label}), []int64{closed.Number})
+	})
+	if got := numbers(forge.ListFilter{Open: true, Label: "forgetest-plain/" + unique("missing")}); len(got) != 0 {
+		t.Errorf("list by a label that does not exist: got %v, want none", got)
+	}
 }
 
 func checkMissingIssue(t *testing.T, f Fixture) {
