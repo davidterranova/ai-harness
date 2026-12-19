@@ -324,11 +324,11 @@ func (s *Service) ask(ctx context.Context, number int64, cmd Command) error {
 		return err
 	}
 	s.setAgentLabel(ctx, number, labelWorking)
-	text := AskTask(s.Repo, is, comments, cmd)
+	t := AskTask(s.Repo, is, comments, cmd)
 	if onPull {
-		text = AskPullTask(s.Repo, s.pullContext(ctx, pr), comments, cmd)
+		t = AskPullTask(s.Repo, s.pullContext(ctx, pr), comments, cmd)
 	}
-	res, runErr := s.runAgent(ctx, number, a, task{fixed(askPart, askShorten, text)})
+	res, runErr := s.runAgent(ctx, number, a, t)
 	if onPull {
 		s.discardPull(ctx, number)
 	}
@@ -429,19 +429,21 @@ func (s *Service) setAgentLabel(ctx context.Context, number int64, name string) 
 	}
 }
 
-// AskTask is the prompt the assistant receives: the ticket for context, then the question.
-func AskTask(repo string, is forge.Issue, comments []forge.Comment, cmd Command) string {
-	var b strings.Builder
-	fmt.Fprintf(&b, "You are answering a question asked on issue #%d of the repository %s. The repository is checked out in the current directory.\n\n", is.Number, repo)
-	fmt.Fprintf(&b, "## Issue #%d: %s\n\n%s\n", is.Number, is.Title, clip(nextactions.Strip(is.Body), ticketBodyLimit))
-	b.WriteString(earlierComments(comments, cmd, "Earlier comments"))
-	fmt.Fprintf(&b, "\n## Question from @%s\n\n%s\n", cmd.Author, cmd.Args)
-	return b.String()
+// AskTask is the prompt the assistant receives: the ticket for context, then the question. Over the
+// task limit, the earlier comments are cut first, then the ticket's body (A-1); the question is never
+// cut.
+func AskTask(repo string, is forge.Issue, comments []forge.Comment, cmd Command) task {
+	return task{
+		fixed(instructionsPart, "", fmt.Sprintf("You are answering a question asked on issue #%d of the repository %s. The repository is checked out in the current directory.\n\n", is.Number, repo)),
+		clipped(ticketBodyPart, rankTicketBody, fmt.Sprintf("## Issue #%d: %s\n\n", is.Number, is.Title), nextactions.Strip(is.Body), ticketBodyLimit, "\n"),
+		earlierComments(comments, cmd, "Earlier comments"),
+		questionSection(cmd),
+	}
 }
 
 // earlierComments is the part of an ask task that holds the comments before the command, as many as
-// fit. It is empty when there are none.
-func earlierComments(comments []forge.Comment, cmd Command, heading string) string {
+// fit: a thread section, which fit shortens first (A-1). It renders as nothing when there are none.
+func earlierComments(comments []forge.Comment, cmd Command, heading string) section {
 	var entries []string
 	for _, c := range comments {
 		if c.ID == cmd.CommentID {
@@ -449,11 +451,13 @@ func earlierComments(comments []forge.Comment, cmd Command, heading string) stri
 		}
 		entries = append(entries, fmt.Sprintf("**%s**: %s", c.Author, strings.TrimSpace(stripMarkers(nextactions.Strip(c.Body)))))
 	}
-	thread, note := fitThread(entries, commentLimit, discussionLimit)
-	if len(thread) == 0 {
-		return ""
-	}
-	return fmt.Sprintf("\n## %s\n\n%s%s\n", heading, note, strings.Join(thread, "\n\n"))
+	return threadOf(earlierCommentsPart, rankDiscussion, fmt.Sprintf("\n## %s\n\n", heading), entries, commentLimit, discussionLimit, "\n")
+}
+
+// questionSection is the question of an `/ai ask`, which is never cut (FR-5): a question too large
+// for the task is refused, and the reply says to ask a shorter one (EC-3).
+func questionSection(cmd Command) section {
+	return fixed(questionPart, questionShorten, fmt.Sprintf("\n## Question from @%s\n\n%s\n", cmd.Author, cmd.Args))
 }
 
 // modelEffort words the model and effort of a run the same way in the placeholder and the footer.
