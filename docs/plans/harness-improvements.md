@@ -35,10 +35,10 @@ Track progress in this table. ☐ not done, ☑ done (merged on the default bran
 | ☑ | 1 | A repository overrides `claude.yaml` in `project.yaml`; ai-harness sets its budget to $20 | Friction: high | M | – | #324 (PR #325) |
 | ☑ | 2 | Defer runs stopped by the usage limit, instead of failing them | Friction: high, waste: $13 | M | – | #338 (parts' PRs #348, #350, #349, #351, #353; to main: PR #342) |
 | ☑ | 3 | Pass the task on stdin | Stuck tickets | XS | – | #309 (PR #310) |
-| ☐ | 4 | Decide by default: architect and implementer | Friction: high | M | – |  |
+| ☐ | 4 | Decide by default: architect and implementer | Friction: high | M | – | #373 |
 | ☐ | 5 | An involvement level, set in `project.yaml` and per ticket | Autonomy | L | 4 |  |
 | ☐ | 6 | Backlog before Refinement (`feature@10`) | Cost, control | M | 5 (soft) |  |
-| ☑ | 7 | Resume the session on a check retry and after max turns | Cost, quality | M | – | #362 (PR #<pr>) |
+| ☑ | 7 | Resume the session on a check retry and after max turns | Cost, quality | M | – | #362 (parts' PRs #369, #370, #371; to main: PR #364) |
 | ☐ | 8 | Tell agents their limits | Quality, waste | S | – |  |
 | ☐ | 9 | A round-aware reviewer, and a scorecard only for a person | Cost (33% of spend) | S | – |  |
 | ☐ | 10 | Delegation off by default; trim its prompt text | Cost, simplicity | S | – |  |
@@ -159,11 +159,14 @@ The issue added an open question: resume from the reconcile that `harness.yaml` 
 
 ### 4. Decide by default: architect and implementer
 
+**Issue:** #373.
+
 **Problem.** Only the refiner has a decide mode (`refinement.questions: decide`, `harness/prompts/refiner-decide.md`). Two agents still stop for decisions a person then hands back to them:
 - The architect may never record its own recommendation as a decision ("Your own recommendation is never a decision", `harness/prompts/architect.md`). Every designed ticket therefore costs two architect rounds and a person's pick, and when a design leaves an option open, the implementer asks again.
 - The implementer asks before it starts (`harness/prompts/implementer-ask-first.md`), after the ticket was refined, maybe challenged, approved and maybe designed.
 
 **Evidence.**
+- #362 (2026-12-19): the architect's first round recorded no decision and recommended O-1. After `/ai approve`, the implementer stopped before any change with 7 questions ($0.51). 4 of them came with no recommendation, and 3 repeated points the architect had left to a person (O-1, F-4, F-5). Answering them took `/ai back`, a comment and a second architect round ($1.29).
 - 3 of the 12 implementer questions were an architect's open option; each time the person picked the recommendation (#293, part of #294 and #268).
 - Both real conflicts (#263, #278) were settled with the agent's recommendation.
 - In about 6 of the 8 refiner question rounds, the person took the suggestions. Many replies read "go with your suggestions", "(a)", "O-2".
@@ -174,6 +177,7 @@ The issue added an open question: resume from the reconcile that `harness.yaml` 
   - **Architect.** When no person chose an option, record the recommended one as `TD-n (decided)`, with the rejected options kept under their O-n IDs. `/ai fix TD-n: O-2` swaps it. Ask only under the policy above.
   - **Implementer.** Replace "ask first" with "decide and record". Settle an open point, list it in the report under "Decisions taken" (`D-n`: the point, the option, the rejected ones, the reason), and the reviewer and the person see it in the PR. A binding TD-n is still never overturned without asking.
   - **Reproducer.** Unchanged: it asks only when it cannot reproduce.
+  - **Every question that is still asked** gives lettered options and the agent's recommendation, and ends with "Reply `ok` to take every recommendation". The engine reads `ok` as that answer. On #362, 4 of the implementer's 7 questions had no recommendation.
 - The engine lists decided points first in the report, as it does for the refiner, so a person reviews them at a glance.
 - Settings: generalise `refinement.questions` to a `questions: ask|decide` key for every agent, and keep `refinement.questions` as an alias. Item 5 replaces both with the involvement level.
 
@@ -254,7 +258,7 @@ Nothing says "this ticket can go straight to a PR", and nothing says "I want to 
 
 ### 7. Resume the session on a check retry and after max turns
 
-**Status: done** in #362 (PR #<pr>), built in three parts: the agent contract (#365, PR #369: `Result.SessionID`, `Request.Resume` and `Request.MaxTurns`, `*TurnLimitError` and `*ResumeError`), the per-segment usage records and the readers that count a resumed run once (#366, PR #370), and the resumes in `Service.runAgent` with the docs (#367, PR #<pr>). A run of any agent that stops at its turn limit is resumed once with half its `max_turns`, rounded up, when it has a session id, the ticket's spend is below its budget, the ticket is not paused and the job deadline is far enough. The second attempt of `resolveAndCheck` and of `stateRun.attempts` resumes the latest call's session, and falls back cold. It departs from the proposal below in three places. **Reserve:** a turn-limit resume needs at least 5 minutes left before the job deadline (`ResumeReserve`), not only time left. **Report retry:** the report retry of the refiner, the architect, the refiner's amend run and the challenger resumes too, not only the implementer's check retry. **Message:** the resumed segment gets "Your run stopped at its turn limit. You have <N> more turns: continue the task where you left off and finish it. Only if you cannot finish in <N> turns, report what is left.", since with the proposed "finish, or report what is left" the measured model only reported.
+**Status: done** in #362 (parts' PRs #369, #370, #371, into the parent branch; merged into main by PR #364), built in three parts: the agent contract (#365, PR #369: `Result.SessionID`, `Request.Resume` and `Request.MaxTurns`, `*TurnLimitError` and `*ResumeError`), the per-segment usage records and the readers that count a resumed run once (#366, PR #370), and the resumes in `Service.runAgent` with the docs (#367, PR #371). A run of any agent that stops at its turn limit is resumed once with half its `max_turns`, rounded up, when it has a session id, the ticket's spend is below its budget, the ticket is not paused and the job deadline is far enough. The second attempt of `resolveAndCheck` and of `stateRun.attempts` resumes the latest call's session, and falls back cold. It departs from the proposal below in three places. **Reserve:** a turn-limit resume needs at least 5 minutes left before the job deadline (`ResumeReserve`), not only time left. **Report retry:** the report retry of the refiner, the architect, the refiner's amend run and the challenger resumes too, not only the implementer's check retry. **Message:** the resumed segment gets "Your run stopped at its turn limit. You have <N> more turns: continue the task where you left off and finish it. Only if you cannot finish in <N> turns, report what is left.", since with the proposed "finish, or report what is left" the measured model only reported.
 
 **Problem.** When a project check fails, the second attempt (`internal/dispatch/work.go:446`, `MaxAttempts = 2`) is a fresh `claude -p` that gets only `FixTask(failed, output)`. It has none of the first run's context, re-reads the code, and has no idea what it changed or why. A run that stops at max turns loses all its work.
 
@@ -621,7 +625,7 @@ The blog: prefer general tools with simple interfaces, and keep narrow ones only
 
 ## Suggested order
 
-1. This week: #4 (#1, #2, #3, #7, #12 and #13 are done). #7 moved ahead of #4 on 2026-12-19, since the 80-turn limit lost $15.33 of finished work while building #2 (see #7's evidence), and is done in #362.
+1. This week: #4, tracked in #373 (#1, #2, #3, #7, #12 and #13 are done). #7 moved ahead of #4 on 2026-12-19, since the 80-turn limit lost $15.33 of finished work while building #2 (see #7's evidence), and is done in #362.
 2. Then #8, #9, #10, #11: cheaper, better runs.
 3. Then #14 and #15, so the effect of everything above is measured. Then #16, which every later model or prompt change goes through.
 4. Then #5 and #6, published together as `feature@10` and `bug@2`. Then #17, #18 and #19.
