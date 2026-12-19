@@ -547,7 +547,12 @@ func (s *Service) retryDeferred(ctx context.Context, number int64, is forge.Issu
 	if err != nil {
 		return false, fmt.Errorf("list comments of #%d: %w", ticket, err)
 	}
-	d, ok := pendingDeferral(comments, s.Bot, ticket)
+	entry, err := s.stateEntry(ctx, is)
+	if err != nil {
+		return false, err
+	}
+	// A state run or fix round deferred in an earlier stay never runs again (EC-8): not pending.
+	d, ok := pendingDeferral(comments, s.Bot, ticket, entry)
 	if !ok {
 		return false, nil
 	}

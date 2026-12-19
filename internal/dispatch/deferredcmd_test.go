@@ -485,10 +485,87 @@ func TestOnePendingDeferralPerTicket(t *testing.T) {
 			t.Errorf("%d pending deferrals, want 1", n)
 		}
 		comments, _ := e.mem.ListComments(context.Background(), 4)
-		if p, ok := pendingDeferral(comments, "ai-bot", 4); !ok || p.kind != deferralState {
+		if p, ok := pendingDeferral(comments, "ai-bot", 4, anyStay); !ok || p.kind != deferralState {
 			t.Errorf("pending = %+v, %t; want the state run's", p, ok)
 		}
 	})
+	t.Run("a state run of a stay the ticket left does not hold a command", func(t *testing.T) {
+		ctx := context.Background()
+		e := newDeferEnv(t)
+		cfg, err := agent.Load(fsys(map[string]string{
+			"agents/implementer.yaml": "name: implementer\nprompt: p.md\ntools: { allow: [Read, Edit] }\ncan: { open_pr: true }\n",
+			"agents/assistant.yaml":   "name: assistant\nprompt: p.md\ntools: { allow: [Read] }\ncan: { comment: true }\n",
+		}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		e.base.Agents = cfg
+		e.deferUntil(4, at(16, 50))
+		moveTo(t, e.mem, 4, "status/in-progress", "status/todo")
+		e.clock.now = at(17, 0)
+		if woke, err := e.wake(e.clock.now); err != nil || woke != 1 {
+			t.Fatalf("wake = %d, %v", woke, err)
+		}
+		e.mem.AddComment(4, "dev", "/ai ask what is left?")
+		lim := limitAt("assistant")
+		lim.ResetAt = at(21, 0)
+		if _, err := e.job(&fakeRunner{res: agent.Result{Turns: 2, CostUSD: 0.25}, err: lim}).HandleIssue(ctx, 4); err != nil {
+			t.Fatal(err)
+		}
+		body := withBot(e.mem, 4, Marker(lastID(e.mem, 4, "dev")))
+		if !strings.Contains(body, "kind=command verb=ask") || strings.Contains(body, "already has a run waiting") {
+			t.Errorf("the ask is not deferred:\n%s", body)
+		}
+		if !e.has(4, labelDeferred) {
+			t.Errorf("labels = %v", e.labels(4))
+		}
+	})
+}
+
+// moveTo moves ticket n from one status label to another.
+func moveTo(t *testing.T, mem *forge.Memory, n int64, from, to string) {
+	t.Helper()
+	if err := mem.RemoveIssueLabel(context.Background(), n, from); err != nil {
+		t.Fatal(err)
+	}
+	addLabel(t, mem, n, to)
+}
+
+// EC-8: `/ai retry` on a ticket that left the stay its state run was deferred in, for a state with no
+// agent, is answered as on any ticket there: the deferral is retired, nothing is said to run.
+func TestRetryAfterADeferredTicketMovedToAStateWithNoAgent(t *testing.T) {
+	tests := map[string]struct {
+		now  time.Time
+		wake bool
+	}{
+		"after the reset and the wake": {now: at(17, 0), wake: true},
+		"before the reset":             {now: at(16, 30)},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			e := newDeferEnv(t)
+			e.deferUntil(4, at(16, 50))
+			moveTo(t, e.mem, 4, "status/in-progress", "status/todo")
+			e.clock.now = tc.now
+			if tc.wake {
+				if woke, err := e.wake(tc.now); err != nil || woke != 1 {
+					t.Fatalf("wake = %d, %v", woke, err)
+				}
+			}
+			e.mem.AddComment(4, "dev", "/ai retry")
+			runner := &limitRunner{steps: []limitStep{{res: agent.Result{Turns: 1}}}}
+			if _, err := e.job(runner).HandleIssue(ctx, 4); err != nil {
+				t.Fatal(err)
+			}
+			if c := lastComment(e.mem, 4); !strings.Contains(c, "No agent runs in **Todo**") || strings.Contains(c, "deferred") {
+				t.Errorf("reply = %q", c)
+			}
+			if runner.calls != 0 {
+				t.Errorf("the agent ran %d times", runner.calls)
+			}
+		})
+	}
 }
 
 // AC-17, AC-18, EC-6, FR-11: `/ai retry` before the reset runs the deferred run in that job, past the

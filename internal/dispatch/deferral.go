@@ -52,7 +52,7 @@ type deferral struct {
 	until   time.Time
 	agent   string
 	kind    string
-	entry   int64 // the stay in review of a fix round, the ticket's stay in its state of a command; 0 for a state run
+	entry   int64 // the ticket's stay in its state: the stay in review of a fix round, the one of the run tag of a state run
 	unknown bool
 	// The command of a command deferral: its verb, the issue or pull request it was written on, the
 	// id of its comment, the ai/* label it puts back ("" for none), and whether a later deferral of the
@@ -93,6 +93,12 @@ func parseDeferral(c forge.Comment) (deferral, bool) {
 	d.on, _ = strconv.ParseInt(m[5], 10, 64)
 	d.cmdComment, _ = strconv.ParseInt(m[6], 10, 64)
 	d.entry, _ = strconv.ParseInt(m[7], 10, 64)
+	if d.kind == deferralState {
+		// A state run's stay is in its run tag, next to the marker.
+		if r := runMarker.FindStringSubmatch(c.Body); r != nil {
+			d.entry, _ = strconv.ParseInt(r[2], 10, 64)
+		}
+	}
 	if d.label == noLabel {
 		d.label = ""
 	}
@@ -116,10 +122,17 @@ func commandDeferralMarker(lim *agent.UsageLimitError, cmd Command, entry int64,
 	return b.String()
 }
 
+// anyStay, as the entry of pendingDeferral, counts the state and fix deferrals of every stay of the
+// ticket: the gate and the wake, which do not read the ticket's state. A deferral of an earlier stay
+// still holds the gate until its reset, which the limit warrants, and no longer after it.
+const anyStay = -1
+
 // pendingDeferral returns the pending deferral of ticket number, whose comments are given: the
 // newest one the bot wrote that no later run took up. A state run's is pending while its comment is
 // the latest run record of its agent and entry; a fix round's while no fix-resume claim names it.
-func pendingDeferral(comments []forge.Comment, bot string, number int64) (deferral, bool) {
+// Both count only while their stay is entry, the ticket's current one (stateEntry), or for any stay
+// with anyStay: a ticket that left the stay never runs them again (EC-8), so they are retired.
+func pendingDeferral(comments []forge.Comment, bot string, number, entry int64) (deferral, bool) {
 	var found deferral
 	ok := false
 	for _, c := range comments {
@@ -127,12 +140,18 @@ func pendingDeferral(comments []forge.Comment, bot string, number int64) (deferr
 			continue
 		}
 		d, is := parseDeferral(c)
-		if !is || !deferralPending(comments, bot, number, d) {
+		if !is || !d.ofStay(entry) || !deferralPending(comments, bot, number, d) {
 			continue
 		}
 		found, ok = d, true
 	}
 	return found, ok
+}
+
+// ofStay reports whether deferral d belongs to the ticket's stay entry (any stay for anyStay). A
+// command deferral belongs to every stay: resumeCommand retires it when the ticket moved (whyMoved).
+func (d deferral) ofStay(entry int64) bool {
+	return d.kind == deferralCommand || entry == anyStay || d.entry == entry
 }
 
 // deferralPending reports whether no later run took deferral d up.
@@ -229,7 +248,7 @@ func latestDeferral(ctx context.Context, t Forge, bot string, log *slog.Logger) 
 			log.Warn("cannot read a deferred ticket for the gate", "issue", is.Number, "error", err)
 			continue
 		}
-		if d, ok := pendingDeferral(comments, bot, is.Number); ok && d.until.After(latest) {
+		if d, ok := pendingDeferral(comments, bot, is.Number, anyStay); ok && d.until.After(latest) {
 			latest = d.until
 		}
 	}
@@ -255,7 +274,7 @@ func WakeDeferred(ctx context.Context, t Forge, bot string, now time.Time, log *
 			errs = append(errs, fmt.Errorf("list comments of #%d: %w", is.Number, err))
 			continue
 		}
-		d, pending := pendingDeferral(comments, bot, is.Number)
+		d, pending := pendingDeferral(comments, bot, is.Number, anyStay)
 		if pending && d.until.After(now) {
 			continue
 		}
@@ -333,18 +352,16 @@ func (s *Service) stateEntry(ctx context.Context, is forge.Issue) (int64, error)
 // waiting when it may not because a deferral is pending (not because the ticket cannot be read).
 func (s *Service) commandDeferral(ctx context.Context, is forge.Issue) (entry int64, ok, waiting bool) {
 	comments, err := s.T.ListComments(ctx, is.Number)
+	if err == nil {
+		entry, err = s.stateEntry(ctx, is)
+	}
 	if err != nil {
 		s.Log.Error("cannot read the ticket to defer a command; it is answered instead", "issue", is.Number, "error", err)
 		return 0, false, false
 	}
-	if d, pending := pendingDeferral(comments, s.Bot, is.Number); pending {
+	if d, pending := pendingDeferral(comments, s.Bot, is.Number, entry); pending {
 		s.Log.Info("command not deferred: the ticket already has a pending deferral", "issue", is.Number, "deferral", d.comment.ID)
 		return 0, false, true
-	}
-	entry, err = s.stateEntry(ctx, is)
-	if err != nil {
-		s.Log.Error("cannot read the ticket to defer a command; it is answered instead", "issue", is.Number, "error", err)
-		return 0, false, false
 	}
 	return entry, true, false
 }
@@ -359,7 +376,8 @@ func (s *Service) supersedeCommand(ctx context.Context, number int64) {
 		s.Log.Warn("cannot read the ticket's deferred command", "issue", number, "error", err)
 		return
 	}
-	d, ok := pendingDeferral(comments, s.Bot, number)
+	// Only a command deferral is looked for: with one pending per ticket, it is the newest pending one.
+	d, ok := pendingDeferral(comments, s.Bot, number, anyStay)
 	if !ok || d.kind != deferralCommand {
 		return
 	}
@@ -429,7 +447,8 @@ func (s *Service) resumeCommand(ctx context.Context, ticket int64) error {
 	if err != nil {
 		return fmt.Errorf("list comments of #%d: %w", ticket, err)
 	}
-	d, ok := pendingDeferral(comments, s.Bot, ticket)
+	// Any stay: deferredCommand retires a command deferral whose ticket moved.
+	d, ok := pendingDeferral(comments, s.Bot, ticket, anyStay)
 	if !ok || d.kind != deferralCommand || (d.until.After(s.now()) && !s.retried[ticket]) {
 		return nil
 	}
