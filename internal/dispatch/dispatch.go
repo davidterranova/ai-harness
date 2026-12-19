@@ -51,15 +51,22 @@ type Command struct {
 	// Line is the line comment the command was written in; nil for a command in the conversation.
 	// CommentID is then the line comment's id, which is in a sequence of its own.
 	Line *forge.LineComment
+	// resume is the tag of the claim of a deferred command run again (resumeTagFmt), "" otherwise. The
+	// replies of that run carry it after the command's marker, so it stays through their edits.
+	resume string
 }
 
 // marker tags the replies to this command: a line comment's id may equal a conversation comment's,
-// so the two have different markers.
+// so the two have different markers. A deferred command run again adds its resume tag.
 func (c Command) marker() string {
+	m := Marker(c.CommentID)
 	if c.Line != nil {
-		return LineMarker(c.CommentID)
+		m = LineMarker(c.CommentID)
 	}
-	return Marker(c.CommentID)
+	if c.resume != "" {
+		m += "\n" + c.resume
+	}
+	return m
 }
 
 // ParseCommand reads a comment body. Only comments that start with `/ai` are commands.
@@ -127,6 +134,9 @@ type Service struct {
 	// latest pending reset time it knows of: no agent starts before it (gate).
 	gateRead  bool
 	gateUntil time.Time
+	// retried holds the tickets whose deferred run `/ai retry` asked for in this job: their runs pass
+	// the gate (FR-11), and a deferred command of theirs runs now (resumeCommands).
+	retried map[int64]bool
 }
 
 // errAskBudget declines `--budget` on `/ai ask`: answers never stop at the ticket budget.
@@ -188,7 +198,9 @@ func repliedTo(comments []forge.Comment, bot string) map[int64]bool {
 	return out
 }
 
-// HandleIssue answers the pending commands of an issue. It returns how many it answered.
+// HandleIssue answers the pending commands of an issue, then runs again the deferred command that is
+// due on it, or on a ticket `/ai retry` asked for (resumeCommands). It returns how many commands it
+// answered.
 func (s *Service) HandleIssue(ctx context.Context, number int64) (int, error) {
 	comments, err := s.T.ListComments(ctx, number)
 	if err != nil {
@@ -232,7 +244,7 @@ func (s *Service) HandleIssue(ctx context.Context, number int64) (int, error) {
 		}
 		handled++
 	}
-	return handled, nil
+	return handled, s.resumeCommands(ctx, number, comments)
 }
 
 func (s *Service) handle(ctx context.Context, number int64, cmd Command) error {
@@ -324,6 +336,13 @@ func (s *Service) ask(ctx context.Context, number int64, cmd Command) error {
 	if err != nil || !won {
 		return err
 	}
+	return s.answer(ctx, number, cmd, a, claim, nil)
+}
+
+// answer runs agent a on the `/ai ask` cmd on issue or pull request number, whose claim is posted, and
+// replaces the claim with the answer. The issue's ai/* label is put back: restore when it is set (a
+// deferred command run again, FR-29), else the failed or needs-input label the issue has now.
+func (s *Service) answer(ctx context.Context, number int64, cmd Command, a agent.Agent, claim forge.Comment, restore *string) error {
 	if s.jobOver() {
 		s.logJobStop("command not started: the job's time ran out", number, a.Name)
 		return s.T.EditComment(ctx, claim.ID, replyBody(cmd, s.jobRefuseMessage(a.Name)))
@@ -336,13 +355,16 @@ func (s *Service) ask(ctx context.Context, number int64, cmd Command) error {
 	if err != nil {
 		return fmt.Errorf("list comments of #%d: %w", number, err)
 	}
-	// An answer leaves the ticket's agent state as it found it: failed and needs-input stay.
+	// An answer leaves the ticket's agent state as it found it: failed, needs-input and deferred stay.
 	keep := ""
-	for _, l := range []string{labelFailed, labelNeedsInput} {
+	for _, l := range []string{labelFailed, labelNeedsInput, labelDeferred} {
 		if is.HasLabel(l) {
 			keep = l
 			break
 		}
+	}
+	if restore != nil {
+		keep = *restore
 	}
 	pr, onPull, err := s.openPull(ctx, is)
 	if err != nil {
@@ -357,6 +379,9 @@ func (s *Service) ask(ctx context.Context, number int64, cmd Command) error {
 	if onPull {
 		s.discardPull(ctx, number)
 	}
+	if lim, ok := agent.UsageLimit(runErr); ok {
+		return s.askLimited(ctx, is, pr, cmd, a, claim.ID, res, lim, keep)
+	}
 	if runErr != nil {
 		s.Log.Error("agent run failed", "issue", number, "agent", a.Name, "error", runErr)
 		if keep == "" {
@@ -369,6 +394,33 @@ func (s *Service) ask(ctx context.Context, number int64, cmd Command) error {
 	}
 	s.setAgentLabel(ctx, number, keep)
 	return s.postAnswer(ctx, number, claim.ID, replyBody(cmd, fmt.Sprintf("%s\n\n%s", strings.TrimSpace(res.Text), s.closing(s.askUsage(ctx, is, pr, claim.ID, false), a, res, usage.OK))))
+}
+
+// askLimited ends an `/ai ask` the usage limit stopped, or the gate held, and puts back the label keep.
+// On an issue with no pending deferral it is deferred (FR-6): the issue gets ai/deferred, and the
+// reply carries the deferral marker, so the question is answered once the limit resets. On a pull
+// request, or an issue that already waits for a reset (TD-2), the reply gives the reset time and asks
+// to post the question again after it (FR-22). Only the deferral records the reset time (TD-3).
+func (s *Service) askLimited(ctx context.Context, is forge.Issue, pr forge.PullRequest, cmd Command, a agent.Agent, claim int64, res agent.Result, lim *agent.UsageLimitError, keep string) error {
+	number := is.Number
+	u := s.askUsage(ctx, is, pr, claim, false)
+	if !is.IsPull {
+		if entry, ok := s.commandDeferral(ctx, is); ok {
+			body := s.deferralBody(a.Name, lim)
+			if limitSpent(lim, res) {
+				body += "\n\n" + s.closingUntil(u, a, res, usage.Failed, lim.ResetAt)
+			}
+			s.deferTicket(ctx, number, lim)
+			return s.postAnswer(ctx, number, claim, replyBody(cmd, body)+"\n"+commandDeferralMarker(lim, cmd, entry, keep))
+		}
+	}
+	s.Log.Warn("command stopped by the usage limit", "issue", number, "agent", a.Name, "until", lim.ResetAt.UTC().Format(time.RFC3339), "gated", lim.Gated)
+	s.setAgentLabel(ctx, number, keep)
+	body := limitReply(a.Name, cmd.Verb, lim, !is.IsPull)
+	if limitSpent(lim, res) {
+		body += "\n\n" + s.closing(u, a, res, usage.Failed)
+	}
+	return s.postAnswer(ctx, number, claim, replyBody(cmd, body))
 }
 
 // postAnswer replaces the claim of an `/ai ask` on issue or pull request number with its answer,

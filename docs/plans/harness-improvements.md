@@ -33,7 +33,7 @@ Track progress in this table. ☐ not done, ☑ done (merged on the default bran
 | Done | # | Item | Impact | Size | Depends on | Issue |
 |---|---|---|---|---|---|---|
 | ☑ | 1 | A repository overrides `claude.yaml` in `project.yaml`; ai-harness sets its budget to $20 | Friction: high | M | – | #324 (PR #325) |
-| ☐ | 2 | Defer runs stopped by the usage limit, instead of failing them | Friction: high, waste: $13 | M | – | #338 |
+| ☑ | 2 | Defer runs stopped by the usage limit, instead of failing them | Friction: high, waste: $13 | M | – | #338 (PRs #348, #350, #349, #351, #347's) |
 | ☑ | 3 | Pass the task on stdin | Stuck tickets | XS | – | #309 (PR #310) |
 | ☐ | 4 | Decide by default: architect and implementer | Friction: high | M | – |  |
 | ☐ | 5 | An involvement level, set in `project.yaml` and per ticket | Autonomy | L | 4 |  |
@@ -105,11 +105,17 @@ The budget can already be set per repository (`limits.ticket_budget_usd`, `limit
 
 ### 2. Defer runs stopped by the usage limit, instead of failing them
 
+**Status: done** in #338 (PRs #348, #350, #349, #351, #347's), built in five parts: the forge's label filter (#343), `deferred_until` in the usage record with the deferred runs counted apart in `harness stats` and the digest (#344), the usage limit recognised in the agent runner under `claude.auth: oauth_token` (#345), state runs and fix rounds deferred with `ai/deferred`, the gate in `runAgent` and the wake in `harness reconcile` (#346), and deferred commands with `/ai retry`, `/ai resume` and the docs (#347). It departs from the proposal below in six places. **Resume path:** no schedule and no `--resume-deferred`; the reconcile removes `ai/deferred` after the reset, and the ticket's job runs the deferred run through the paths that already make a run due (`due`, `resumeFixRound`, and a resume step for commands at the end of `HandleIssue`). **Usage record:** no `deferred` outcome; the outcome stays `failed` and the new optional field `deferred_until` marks the run, so older readers keep working. **PR exception:** `/ai ask` on a pull request, and a command on a ticket that already waits for a reset, are answered with the reset time and a request to post again, not deferred. **Challenger and kept work:** a challenger that stops on the limit is a failed challenge whose note gives the reset time, and a run whose work was kept on a branch of its own fails with the reset time in its message; neither is deferred. **`api_key`:** the engine adds no retry; the Claude CLI retries rate-limit errors itself (`CLAUDE_CODE_MAX_RETRIES`). **Claim comment:** a resumed command claims its run in a new comment (`deferred-resume`, the oldest claim wins) that the deferral comment links to, instead of replacing the deferral comment, which keeps its record.
+
+**Issue:** #338.
+
+**Decision (2026-12-19).** Resume option (a) of A-1: from the reconcile that `harness.yaml` already runs every 15 minutes, which needs no CI change in onboarded repositories. With O-1, the deferral is a run outcome: the gate sits in `Service.runAgent`, a run the gate holds and a real stop return the same typed error, and `/ai resolve-conflicts` written on a pull request is deferred on its ticket and resumed from the ticket's job.
+
 **Problem.** With `auth.mode: oauth_token`, a run that meets the subscription's 5-hour usage limit fails. The ticket gets `ai/failed` and a person must `/ai retry` after the reset. Runs that had made progress lose it.
 
 **Evidence.** 6 of the 14 failed runs, $13.05 lost: #307 (implementer, $5.81 after 102 turns), #268 (implementer $6.83, then again at $0), #303 (reviewer), #263, #220. The engine has no handling for it today (no match for "usage limit" in `internal/`).
 
-**Issue:** #338. It adds an open question: resume from the reconcile that `harness.yaml` already runs every 15 minutes, which needs no CI change in onboarded repositories, rather than from a new schedule in `agents.yaml`. It also notes that a new `deferred` outcome in the usage record would break older readers, which accept only `ok` and `failed`.
+The issue added an open question: resume from the reconcile that `harness.yaml` already runs every 15 minutes, which needs no CI change in onboarded repositories, rather than from a new schedule in `agents.yaml`. It also noted that a new `deferred` outcome in the usage record would break older readers, which accept only `ok` and `failed`.
 
 **Proposal.**
 - Recognise the CLI's usage-limit result (error subtype or message, and the reset time when the CLI gives it) in `internal/agent/claude.go`, and return a typed error (`agent.ErrUsageLimit` with `ResetAt`).
@@ -579,7 +585,7 @@ The blog: prefer general tools with simple interfaces, and keep narrow ones only
 
 ## Suggested order
 
-1. This week: #2, then #4 (#1, #3, #12 and #13 are done).
+1. This week: #4 (#1, #2, #3, #12 and #13 are done).
 2. Then #7, #8, #9, #10, #11: cheaper, better runs.
 3. Then #14 and #15, so the effect of everything above is measured. Then #16, which every later model or prompt change goes through.
 4. Then #5 and #6, published together as `feature@10` and `bug@2`. Then #17, #18 and #19.

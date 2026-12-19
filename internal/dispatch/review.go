@@ -505,6 +505,11 @@ func (s *Service) retry(ctx context.Context, number int64, cmd Command) error {
 		return s.reply(ctx, number, cmd, fmt.Sprintf("Ticket #%d has no workflow status yet, so there is nothing to retry.", ticket))
 	case cmd.Override.Rounds > 0:
 		return s.grant(ctx, number, cmd, is, w, state)
+	}
+	if handled, err := s.retryDeferred(ctx, number, is, cmd); handled || err != nil {
+		return err
+	}
+	switch {
 	case state.OnEnter == nil:
 		return s.reply(ctx, number, cmd, fmt.Sprintf("No agent runs in **%s**, where ticket #%d is, so there is nothing to retry.", state.Column, ticket))
 	case is.HasLabel(labelPaused):
@@ -521,6 +526,45 @@ func (s *Service) retry(ctx context.Context, number int64, cmd Command) error {
 		return err
 	}
 	return s.replyNext(ctx, number, cmd, fmt.Sprintf("🔁 Running the `%s` agent again on ticket #%d.", state.OnEnter.Agent, ticket), ticket, false)
+}
+
+// retryDeferred handles `/ai retry` on a ticket with a pending deferral (FR-11): the ticket's runs in
+// this job pass the gate, and the deferred run starts now. A state run or fix round is made due by the
+// retry marker; a deferred command runs again at the end of HandleIssue, not the state agent (TD-5).
+// If the run stops on the limit again, it is deferred anew (EC-6). It reports whether the ticket had
+// a pending deferral.
+func (s *Service) retryDeferred(ctx context.Context, number int64, is forge.Issue, cmd Command) (bool, error) {
+	ticket := is.Number
+	comments, err := s.T.ListComments(ctx, ticket)
+	if err != nil {
+		return false, fmt.Errorf("list comments of #%d: %w", ticket, err)
+	}
+	d, ok := pendingDeferral(comments, s.Bot, ticket)
+	if !ok {
+		return false, nil
+	}
+	if is.HasLabel(labelPaused) {
+		return true, s.reply(ctx, number, cmd, fmt.Sprintf("Ticket #%d is paused: `/ai resume` it first.", ticket))
+	}
+	if s.retried == nil {
+		s.retried = map[int64]bool{}
+	}
+	s.retried[ticket] = true
+	s.Log.Info("deferred run retried before the reset", "issue", ticket, "agent", d.agent, "kind", d.kind, "until", d.until.UTC().Format(time.RFC3339), "author", cmd.Author)
+	ack := fmt.Sprintf("🔁 Running the deferred `%s` run now, without waiting for the usage limit to reset.", d.agent)
+	marker := retryMarker
+	if d.kind == deferralCommand {
+		ack = fmt.Sprintf("🔁 Running the deferred `/ai %s` now, without waiting for the usage limit to reset.", d.verb)
+		marker = "" // the command runs again, not the state's agent (TD-5)
+	}
+	note := cmd.Override.note(d.agent, cmd)
+	if ticket == number {
+		return true, s.replyNext(ctx, number, cmd, strings.TrimSpace(ack+"\n\n"+marker+note), ticket, false)
+	}
+	if _, err := s.T.Comment(ctx, ticket, strings.TrimSpace(fmt.Sprintf("%s @%s asked for it on #%d.\n\n%s%s", ack, cmd.Author, number, marker, note))); err != nil {
+		return true, err
+	}
+	return true, s.replyNext(ctx, number, cmd, fmt.Sprintf("🔁 Running the deferred run of ticket #%d now.", ticket), ticket, false)
 }
 
 func (s *Service) fix(ctx context.Context, number int64, cmd Command) error {

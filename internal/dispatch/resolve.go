@@ -58,9 +58,22 @@ func (s *Service) resolveConflicts(ctx context.Context, number int64, cmd Comman
 	if err != nil || !won {
 		return err
 	}
+	return s.resolveClaimed(ctx, number, cmd, mine, nil)
+}
+
+// resolveClaimed runs `/ai resolve-conflicts` written on issue or pull request number, whose claim mine
+// is posted. restore is set for a deferred command run again (resumeCommand): its claim is on the
+// ticket already, and the command puts back that label when it ends (FR-29).
+func (s *Service) resolveClaimed(ctx context.Context, number int64, cmd Command, mine forge.Comment, restore *string) error {
 	rr, why, err := s.resolveTarget(ctx, number, cmd)
 	if err == nil && why == "" {
+		if restore != nil {
+			rr.onPull = false // the claim is the report's placeholder, on the ticket
+		}
 		err = rr.start(ctx, mine)
+		if restore != nil {
+			rr.label = *restore
+		}
 	}
 	if err != nil {
 		// Leave the command pending, so a later run completes it, as `/ai apply-ci` does.
@@ -168,7 +181,7 @@ func wrongStateReply(is forge.Issue, column string, implemented, startable, spli
 func (rr *resolveRun) start(ctx context.Context, claim forge.Comment) error {
 	r, s := rr.run, rr.run.s
 	placeholder := fmt.Sprintf("%s The `%s` agent's `/ai resolve-conflicts` brings `%s` up to date with `%s` (pull request #%d), as @%s asked. This comment will be replaced by the report. [Run log](%s)\n\n%s\n\n%s",
-		claimPrefix, r.agent.Name, rr.pr.Head, rr.pr.Base, rr.pr.Number, rr.cmd.Author, s.RunURL, s.placeholderLine(r.agent), Marker(rr.cmd.CommentID))
+		claimPrefix, r.agent.Name, rr.pr.Head, rr.pr.Base, rr.pr.Number, rr.cmd.Author, s.RunURL, s.placeholderLine(r.agent), rr.cmd.marker())
 	if rr.onPull {
 		c, err := s.T.Comment(ctx, r.is.Number, placeholder)
 		if err != nil {
@@ -181,7 +194,7 @@ func (rr *resolveRun) start(ctx context.Context, claim forge.Comment) error {
 		}
 		r.claim = claim
 	}
-	for _, l := range []string{labelFailed, labelNeedsInput} {
+	for _, l := range []string{labelFailed, labelNeedsInput, labelDeferred} {
 		if r.is.HasLabel(l) {
 			rr.label = l
 			break
@@ -465,6 +478,11 @@ func (rr *resolveRun) failRun(ctx context.Context, err error) error {
 		}
 		return rr.end(ctx, resolveFailed, fmt.Sprintf("❌ **`/ai resolve-conflicts` failed:** %s\n\n> ⚠️ %s. The merge of `%s`, with the conflicts in %s resolved, is kept on the branch `%s`, not on `%s`, so it is not lost. Merge `%s` into `%s` by hand%s",
 			oneLine(err.Error()), what, base, quoteAll(rr.conflicts), k.kept, k.branch, k.kept, k.branch, next))
+	}
+	if lim, ok := agent.UsageLimit(err); ok {
+		return rr.deferRun(ctx, lim)
+	}
+	switch {
 	case errors.Is(err, errStopped):
 		return rr.end(ctx, resolveStopped, fmt.Sprintf("⏹️ `/ai resolve-conflicts` was stopped (`ai/paused`): the agent's work was discarded, and nothing was pushed or posted. `%s` is as it was. Comment `/ai resume`, then post `/ai resolve-conflicts` again.", head))
 	case errors.As(err, &jd):
@@ -479,6 +497,32 @@ func (rr *resolveRun) failRun(ctx context.Context, err error) error {
 	}
 	return rr.end(ctx, resolveFailed, fmt.Sprintf("❌ **`/ai resolve-conflicts` failed:** %s\n\nNothing was pushed: `%s` is as it was. Post `/ai resolve-conflicts <guidance>` again, with what the agent should do differently after the command, or merge `%s` into `%s` by hand. [Run log](%s).",
 		err.Error(), head, base, head, s.RunURL))
+}
+
+// deferRun ends a run the usage limit stopped, or the gate held (FR-6): nothing was pushed, the ticket
+// gets ai/deferred, and the report becomes the deferral comment, whose marker names the command and the
+// label it puts back, so the command runs again once the limit resets (resumeCommand). On a ticket that
+// already waits for a reset, the report asks to post the command again after it instead (TD-2).
+func (rr *resolveRun) deferRun(ctx context.Context, lim *agent.UsageLimitError) error {
+	r, s, n := rr.run, rr.run.s, rr.run.is.Number
+	entry, ok := s.commandDeferral(ctx, r.is)
+	if !ok {
+		rr.ranAgent = limitSpent(lim, r.spent)
+		return rr.end(ctx, resolveFailed, limitReply(r.agent.Name, resolveVerb, lim, true))
+	}
+	if err := s.States.Work.Discard(ctx); err != nil {
+		s.Log.Error("cannot reset the working tree after /ai resolve-conflicts", "issue", n, "error", err)
+	}
+	s.Log.Warn("resolve-conflicts", "issue", n, "branch", rr.pr.Head, "base", rr.pr.Base, "conflicts", rr.conflicts, "outcome", "deferred")
+	body := s.deferralBody(r.agent.Name, lim) + fmt.Sprintf("\n\nNothing was pushed: `%s` is as it was.", rr.pr.Head)
+	if len(r.ci) > 0 {
+		body += "\n\n" + ciSection(r.ci, "The command stopped before it pushed, so they are kept here", fmt.Sprintf("on the branch `%s`", rr.pr.Head))
+	}
+	if limitSpent(lim, r.spent) {
+		body += "\n\n" + r.deferredClosing(lim.ResetAt)
+	}
+	s.deferTicket(ctx, n, lim)
+	return s.finishRun(ctx, n, r.claim.ID, replyBody(rr.cmd, body)+"\n"+commandDeferralMarker(lim, rr.cmd, entry, rr.label))
 }
 
 // refused ends a run whose push the platform refused (EC-10): protection, or on GitHub a workflow

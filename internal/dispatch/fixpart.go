@@ -447,6 +447,7 @@ func (s *Service) recordHumanRestart(ctx context.Context, ticket int64, src fixS
 // limit resets.
 func (s *Service) failFixRound(ctx context.Context, number, entry int64, cause error) error {
 	if lim, ok := agent.UsageLimit(cause); ok {
+		s.supersedeCommand(ctx, number)
 		s.deferTicket(ctx, number, lim)
 		_, err := s.T.Comment(ctx, number, s.fixDeferralBody(lim, entry))
 		return err
@@ -541,6 +542,7 @@ func (s *Service) resumeFixRound(ctx context.Context, is forge.Issue, w workflow
 	part, src, err := s.resumeFixParts(ctx, is, w, state, entry, kind, sourceID)
 	if lim, ok := agent.UsageLimit(err); ok {
 		// The claim keeps its tag, so this resume is not run again before the reset.
+		s.supersedeCommand(ctx, n)
 		s.deferTicket(ctx, n, lim)
 		return true, true, s.finishRun(ctx, n, mine.ID, s.fixDeferralBody(lim, entry)+"\n"+tag)
 	}
