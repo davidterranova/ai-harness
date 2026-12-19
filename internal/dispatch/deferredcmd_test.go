@@ -190,71 +190,87 @@ func TestAskOnAPullRequestStoppedByTheUsageLimit(t *testing.T) {
 	}
 }
 
-// AC-60, AC-62, FR-13, TD-4, NFR-5: a deferred `/ai ask` on an issue is answered once after the reset,
-// in a new claim comment the deferral links to, and the issue gets its label back.
+// AC-60, AC-62, FR-13, FR-29, TD-4, NFR-5: a deferred `/ai ask` on an issue is answered once after the
+// reset, in a new claim comment the deferral links to, and the issue gets its label back, also when the
+// job's time runs out before the answer starts.
 func TestADeferredAskIsAnsweredOnceAfterTheReset(t *testing.T) {
-	ctx := context.Background()
-	runner := &limitRunner{steps: []limitStep{
-		{res: agent.Result{Turns: 2, CostUSD: 0.25}, err: limitAt("assistant")},
-		{res: agent.Result{Text: "Two things are left.", Turns: 3}},
-	}}
-	mem, svc, c := askEnv(t, runner, labelNeedsInput)
-	mem.AddComment(7, "dev", "/ai ask what is left?")
-	cmdID := lastID(mem, 7, "dev")
-	if _, err := svc.HandleIssue(ctx, 7); err != nil {
-		t.Fatal(err)
+	tests := map[string]struct {
+		jobOver bool // the resuming job's deadline has passed
+		calls   int
+		reply   string // what the claim of the resumed run holds in the end
+	}{
+		"answered":                     {calls: 2, reply: "Two things are left."},
+		"the job's time ran out first": {jobOver: true, calls: 1, reply: "job's time ran out"},
 	}
-	deferral := withBot(mem, 7, "kind=command")
-	if deferral == "" {
-		t.Fatalf("no deferral: %q", mem.Comments[7])
-	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			runner := &limitRunner{steps: []limitStep{
+				{res: agent.Result{Turns: 2, CostUSD: 0.25}, err: limitAt("assistant")},
+				{res: agent.Result{Text: "Two things are left.", Turns: 3}},
+			}}
+			mem, svc, c := askEnv(t, runner, labelNeedsInput)
+			mem.AddComment(7, "dev", "/ai ask what is left?")
+			cmdID := lastID(mem, 7, "dev")
+			if _, err := svc.HandleIssue(ctx, 7); err != nil {
+				t.Fatal(err)
+			}
+			deferral := withBot(mem, 7, "kind=command")
+			if deferral == "" {
+				t.Fatalf("no deferral: %q", mem.Comments[7])
+			}
 
-	// Before the reset, another event on the issue runs nothing.
-	c.now = at(16, 30)
-	job := func() *Service { j := *svc; j.gateRead, j.gateUntil = false, time.Time{}; return &j }
-	if _, err := job().HandleIssue(ctx, 7); err != nil || runner.calls != 1 {
-		t.Fatalf("before the reset: calls %d, %v", runner.calls, err)
-	}
+			// Before the reset, another event on the issue runs nothing.
+			c.now = at(16, 30)
+			job := func() *Service { j := *svc; j.gateRead, j.gateUntil = false, time.Time{}; return &j }
+			if _, err := job().HandleIssue(ctx, 7); err != nil || runner.calls != 1 {
+				t.Fatalf("before the reset: calls %d, %v", runner.calls, err)
+			}
 
-	// After the reset, the reconcile wakes it and the issue's job answers it once.
-	c.now = at(17, 0)
-	if woke, err := WakeDeferred(ctx, mem, "ai-bot", c.now, slog.New(slog.NewTextHandler(io.Discard, nil))); err != nil || woke != 1 {
-		t.Fatalf("WakeDeferred = %d, %v", woke, err)
-	}
-	if _, err := job().HandleIssue(ctx, 7); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := job().HandleIssue(ctx, 7); err != nil {
-		t.Fatal(err)
-	}
-	if runner.calls != 2 {
-		t.Fatalf("the agent ran %d times, want 2", runner.calls)
-	}
-	comments, _ := mem.ListComments(ctx, 7)
-	var answers []forge.Comment
-	for _, x := range comments {
-		if x.Author == "ai-bot" && strings.Contains(x.Body, "Two things are left.") {
-			answers = append(answers, x)
-		}
-	}
-	if len(answers) != 1 {
-		t.Fatalf("%d answers, want 1: %q", len(answers), mem.Comments[7])
-	}
-	first := withBot(mem, 7, "kind=command")
-	for _, want := range []string{Marker(cmdID), "<!-- ai-harness:deferred-resume deferral="} {
-		if !strings.Contains(answers[0].Body, want) {
-			t.Errorf("the answer misses %q:\n%s", want, answers[0].Body)
-		}
-	}
-	if !strings.Contains(first, "#issuecomment-") || !usage.HasRecord(first) {
-		t.Errorf("the deferral comment does not link the claim or lost its record:\n%s", first)
-	}
-	is, _ := mem.GetIssue(ctx, 7)
-	if !is.HasLabel(labelNeedsInput) || is.HasLabel(labelDeferred) || is.HasLabel(labelWorking) {
-		t.Errorf("labels = %v, want ai/needs-input", is.Labels)
-	}
-	if n := pendingCount(t, mem, 7); n != 0 {
-		t.Errorf("%d pending deferrals after the answer", n)
+			// After the reset, the reconcile wakes it and the issue's job answers it once.
+			c.now = at(17, 0)
+			if woke, err := WakeDeferred(ctx, mem, "ai-bot", c.now, slog.New(slog.NewTextHandler(io.Discard, nil))); err != nil || woke != 1 {
+				t.Fatalf("WakeDeferred = %d, %v", woke, err)
+			}
+			for range 2 {
+				j := job()
+				if tc.jobOver {
+					j.Deadline = at(16, 59)
+				}
+				if _, err := j.HandleIssue(ctx, 7); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if runner.calls != tc.calls {
+				t.Fatalf("the agent ran %d times, want %d", runner.calls, tc.calls)
+			}
+			comments, _ := mem.ListComments(ctx, 7)
+			var replies []forge.Comment
+			for _, x := range comments {
+				if x.Author == "ai-bot" && strings.Contains(x.Body, "<!-- ai-harness:deferred-resume deferral=") {
+					replies = append(replies, x)
+				}
+			}
+			if len(replies) != 1 {
+				t.Fatalf("%d resumed runs, want 1: %q", len(replies), mem.Comments[7])
+			}
+			for _, want := range []string{Marker(cmdID), tc.reply} {
+				if !strings.Contains(replies[0].Body, want) {
+					t.Errorf("the reply misses %q:\n%s", want, replies[0].Body)
+				}
+			}
+			first := withBot(mem, 7, "kind=command")
+			if !strings.Contains(first, fmt.Sprintf("#issuecomment-%d", replies[0].ID)) || !usage.HasRecord(first) {
+				t.Errorf("the deferral comment does not link the claim or lost its record:\n%s", first)
+			}
+			is, _ := mem.GetIssue(ctx, 7)
+			if !is.HasLabel(labelNeedsInput) || is.HasLabel(labelDeferred) || is.HasLabel(labelWorking) {
+				t.Errorf("labels = %v, want ai/needs-input", is.Labels)
+			}
+			if n := pendingCount(t, mem, 7); n != 0 {
+				t.Errorf("%d pending deferrals after the answer", n)
+			}
+		})
 	}
 }
 
@@ -544,6 +560,58 @@ func TestRetryRunsADeferredCommandNow(t *testing.T) {
 			}
 			if e.labels(t).HasLabel(labelDeferred) {
 				t.Errorf("labels = %v", e.labels(t).Labels)
+			}
+		})
+	}
+}
+
+// FR-11, TD-5: `/ai retry` runs a deferred `/ai ask` now on an issue with no workflow status, in a
+// repository the harness is not onboarded in, as the deferral comment offers. Without a deferral it
+// still needs a workflow.
+func TestRetryRunsADeferredAskWithoutAWorkflow(t *testing.T) {
+	tests := map[string]struct {
+		deferred bool
+		calls    int
+		reply    string
+	}{
+		"deferred ask: answered now": {deferred: true, calls: 2, reply: "deferred `/ai ask` now"},
+		"nothing deferred":           {calls: 0, reply: "needs a repository with a workflow"},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			runner := &limitRunner{steps: []limitStep{
+				{res: agent.Result{Turns: 2, CostUSD: 0.25}, err: limitAt("assistant")},
+				{res: agent.Result{Text: "Two things are left.", Turns: 3}},
+			}}
+			mem, svc, _ := askEnv(t, runner, labelNeedsInput)
+			if tc.deferred {
+				mem.AddComment(7, "dev", "/ai ask what is left?")
+				if _, err := svc.HandleIssue(ctx, 7); err != nil {
+					t.Fatal(err)
+				}
+			}
+			mem.AddComment(7, "dev", "/ai retry")
+			j := *svc
+			j.gateRead, j.gateUntil = false, time.Time{}
+			if _, err := j.HandleIssue(ctx, 7); err != nil {
+				t.Fatal(err)
+			}
+			if runner.calls != tc.calls {
+				t.Fatalf("the agent ran %d times, want %d", runner.calls, tc.calls)
+			}
+			if withBot(mem, 7, tc.reply) == "" {
+				t.Errorf("no reply holds %q: %q", tc.reply, mem.Comments[7])
+			}
+			if tc.deferred && withBot(mem, 7, "Two things are left.") == "" {
+				t.Errorf("no answer: %q", mem.Comments[7])
+			}
+			is, _ := mem.GetIssue(ctx, 7)
+			if !is.HasLabel(labelNeedsInput) || is.HasLabel(labelDeferred) {
+				t.Errorf("labels = %v, want ai/needs-input", is.Labels)
+			}
+			if n := pendingCount(t, mem, 7); n != 0 {
+				t.Errorf("%d pending deferrals", n)
 			}
 		})
 	}

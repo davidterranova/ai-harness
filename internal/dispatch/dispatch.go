@@ -345,6 +345,11 @@ func (s *Service) ask(ctx context.Context, number int64, cmd Command) error {
 func (s *Service) answer(ctx context.Context, number int64, cmd Command, a agent.Agent, claim forge.Comment, restore *string) error {
 	if s.jobOver() {
 		s.logJobStop("command not started: the job's time ran out", number, a.Name)
+		if restore != nil {
+			// A deferred question run again: its claim used up the deferral, and the wake took ai/deferred
+			// off the issue, so the command ends here and puts back its label (FR-29).
+			s.setAgentLabel(ctx, number, *restore)
+		}
 		return s.T.EditComment(ctx, claim.ID, replyBody(cmd, s.jobRefuseMessage(a.Name)))
 	}
 	is, err := s.T.GetIssue(ctx, number)

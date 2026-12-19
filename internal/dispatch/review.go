@@ -488,16 +488,27 @@ func entryTime(events []forge.LabelEvent, label string) (t time.Time) {
 // retry runs the ticket's current state agent again, after a failure or to start over. The
 // acknowledgement on the ticket carries retryMarker, which makes the agent due (Service.due).
 func (s *Service) retry(ctx context.Context, number int64, cmd Command) error {
-	if s.States == nil {
-		return s.reply(ctx, number, cmd, "`/ai retry` needs a repository with a workflow (`.ai-harness/project.yaml`).")
-	}
+	const noWorkflow = "`/ai retry` needs a repository with a workflow (`.ai-harness/project.yaml`)."
 	ticket, err := s.Ticket(ctx, number)
 	if err != nil {
+		if s.States == nil {
+			return s.reply(ctx, number, cmd, noWorkflow)
+		}
 		return s.reply(ctx, number, cmd, "This pull request is not linked to a ticket, so there is nothing to retry.")
 	}
 	is, err := s.T.GetIssue(ctx, ticket)
 	if err != nil {
 		return err
+	}
+	// A deferred run needs no workflow status: an `/ai ask` on an issue is deferred in any repository,
+	// and its deferral comment offers `/ai retry` (FR-11). `--rounds` is a grant of the state, below.
+	if cmd.Override.Rounds == 0 {
+		if handled, err := s.retryDeferred(ctx, number, is, cmd); handled || err != nil {
+			return err
+		}
+	}
+	if s.States == nil {
+		return s.reply(ctx, number, cmd, noWorkflow)
 	}
 	w, state, ok := s.currentState(is)
 	switch {
@@ -505,9 +516,6 @@ func (s *Service) retry(ctx context.Context, number int64, cmd Command) error {
 		return s.reply(ctx, number, cmd, fmt.Sprintf("Ticket #%d has no workflow status yet, so there is nothing to retry.", ticket))
 	case cmd.Override.Rounds > 0:
 		return s.grant(ctx, number, cmd, is, w, state)
-	}
-	if handled, err := s.retryDeferred(ctx, number, is, cmd); handled || err != nil {
-		return err
 	}
 	switch {
 	case state.OnEnter == nil:

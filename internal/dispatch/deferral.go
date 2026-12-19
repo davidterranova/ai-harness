@@ -420,8 +420,8 @@ func (s *Service) resumeCommands(ctx context.Context, number int64, comments []f
 
 // resumeCommand runs the pending command deferral of a ticket once, when the usage limit has reset or
 // `/ai retry` asked for it: it checks the command and its author again, claims the run in a new
-// comment (TD-4; the oldest claim wins), links that claim from the deferral comment, and runs the
-// command, which puts back the label the marker names (FR-29). A ticket that moved since, or a command
+// comment (TD-4; the oldest claim wins), runs the command, which puts back the label the marker names
+// (FR-29), and links the claim from the deferral comment, unless the claim was withdrawn. A ticket that moved since, or a command
 // gone or no longer allowed, does not run (FR-15): its deferral is retired with a note. A command gone
 // or no longer allowed still puts back its label; a ticket that moved keeps the labels of its new state.
 func (s *Service) resumeCommand(ctx context.Context, ticket int64) error {
@@ -467,14 +467,18 @@ func (s *Service) resumeCommand(ctx context.Context, ticket int64) error {
 		return err
 	}
 	s.Log.Info("deferred command resumed", "issue", ticket, "deferral", d.comment.ID, "verb", cmd.Verb, "claim", claim.ID, "retry", s.retried[ticket])
-	if err := s.editDeferral(ctx, d, false, fmt.Sprintf("▶️ This command runs again in [a new comment](#issuecomment-%d).", claim.ID)); err != nil {
-		s.Log.Warn("cannot link the deferral to its run", "issue", ticket, "deferral", d.comment.ID, "error", err)
-	}
 	label := d.label
 	if cmd.Verb == "ask" {
-		return s.answer(ctx, ticket, cmd, a, claim, &label)
+		err = s.answer(ctx, ticket, cmd, a, claim, &label)
+	} else if err = s.resolveClaimed(ctx, cmd.Number, cmd, claim, &label); err != nil {
+		// resolveClaimed withdrew the claim on a forge error, so the deferral is pending again: link nothing.
+		return err
 	}
-	return s.resolveClaimed(ctx, cmd.Number, cmd, claim, &label)
+	// The deferral links its claim once the run is over, so it never links a claim that was withdrawn.
+	if lerr := s.editDeferral(ctx, d, false, fmt.Sprintf("▶️ This command ran again in [a new comment](#issuecomment-%d).", claim.ID)); lerr != nil {
+		s.Log.Warn("cannot link the deferral to its run", "issue", ticket, "deferral", d.comment.ID, "error", lerr)
+	}
+	return err
 }
 
 // whyMoved is why a deferred command does not run when its ticket left the stay it was deferred in.
