@@ -158,7 +158,7 @@ func TestAskOnMergedPullRequestIsAnsweredAsAnIssue(t *testing.T) {
 	}
 	is, _ := mem.GetIssue(ctx, pr.Number)
 	cmd := Command{CommentID: pr.Number*1000 + 1, Author: "dev", Args: "what happened?"}
-	if want := AskTask("o/r", is, []forge.Comment{{ID: cmd.CommentID}}, cmd).String(); runner.calls[0].Task != want {
+	if want := AskTask("o/r", is, []forge.Comment{{ID: cmd.CommentID}}, cmd).String(); withoutLimits(runner.calls[0].Task) != want {
 		t.Errorf("task = %q, want the issue task %q", runner.calls[0].Task, want)
 	}
 	if work.branch != "" || work.discards != 0 {

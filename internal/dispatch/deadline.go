@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
@@ -61,7 +62,8 @@ func (s *Service) logJobStop(msg string, number int64, agentName string) {
 
 // runAgent runs agent a on task t for the ticket issue, no longer than the job deadline; an agent's
 // own timeout that ends earlier still applies. It does not start the call once the deadline has
-// passed, nor when t does not fit in taskLimit (a *taskTooLargeError, so no agent cost is spent). The
+// passed, nor when t does not fit in taskLimit (a *taskTooLargeError, so no agent cost is spent); t
+// ends with the fixed "Limits of this run" section (limitsSection), measured here. The
 // usage and review count markers in what the agent wrote, its text and the error that may quote it,
 // are neutralised here, before the engine posts any of it: only the engine's own records count (FR-7).
 // While a ticket of the repository, this one included, waits for the usage limit to reset, the call
@@ -80,6 +82,9 @@ func (s *Service) runAgent(ctx context.Context, issue int64, a agent.Agent, t ta
 	req := agent.Request{Agent: a, Dir: s.Dir, Delegation: s.delegationFor(a)}
 	if s.jobOver() {
 		return agent.Result{Delegation: req.Delegation}, &jobDeadlineError{timeout: s.JobTimeout}
+	}
+	if limits := s.limitsSection(a); limits != "" {
+		t = t.and(fixed(limitsPart, "", limits))
 	}
 	text, cut, err := t.fit(taskLimit)
 	if err != nil {
@@ -102,6 +107,53 @@ func (s *Service) runAgent(ctx context.Context, issue int64, a agent.Agent, t ta
 		err = run.afterTurnLimit(ctx, err)
 	}
 	return run.out, s.stopped(err)
+}
+
+// limitsSection is the "Limits of this run" section of a call of agent a, whose settings are final:
+// its turn limit, and the time it has, the smaller of its timeout and the time left before the job
+// deadline, measured now and named by the limit it is. A value the engine does not know (0) is left
+// out; with neither known, the section is empty. It holds the values only: no budget, no advice.
+func (s *Service) limitsSection(a agent.Agent) string {
+	var lines []string
+	if a.MaxTurns > 0 {
+		lines = append(lines, fmt.Sprintf("- Turns: %d.", a.MaxTurns))
+	}
+	if !s.Deadline.IsZero() {
+		if left := s.Deadline.Sub(s.now()); a.Timeout <= 0 || left < a.Timeout {
+			lines = append(lines, fmt.Sprintf("- Time: %s, until the job deadline.", approxMinutes(left)))
+		} else {
+			lines = append(lines, fmt.Sprintf("- Time: %s, the call's timeout.", minutes(a.Timeout)))
+		}
+	} else if a.Timeout > 0 {
+		lines = append(lines, fmt.Sprintf("- Time: %s, the call's timeout.", minutes(a.Timeout)))
+	}
+	if len(lines) == 0 {
+		return ""
+	}
+	return "\n\n## Limits of this run\n\n" + strings.Join(lines, "\n") + "\n"
+}
+
+// minutes writes d in whole minutes, rounded down, with hours from 60 minutes on ("45 min",
+// "1 h 20 min"), and "less than 1 min" below one minute.
+func minutes(d time.Duration) string {
+	m := int(d / time.Minute)
+	switch {
+	case m < 1:
+		return "less than 1 min"
+	case m < 60:
+		return fmt.Sprintf("%d min", m)
+	case m%60 == 0:
+		return fmt.Sprintf("%d h", m/60)
+	}
+	return fmt.Sprintf("%d h %d min", m/60, m%60)
+}
+
+// approxMinutes is minutes for a time that moves, such as the time to the job deadline: "about 25 min".
+func approxMinutes(d time.Duration) string {
+	if d < time.Minute {
+		return minutes(d)
+	}
+	return "about " + minutes(d)
 }
 
 // neutralisedError is an agent's error whose message quoted a usage marker: it shows the message with

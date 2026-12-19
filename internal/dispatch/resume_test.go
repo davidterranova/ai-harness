@@ -277,7 +277,7 @@ func TestRunAgentResumesOnceAfterTheTurnLimit(t *testing.T) {
 			name: "AC-4: a check retry resumes the session", maxTurns: 80, resume: sess1,
 			steps: func(*env) []runStep { return []runStep{finished("Fixed.", sess1, 5, 1)} },
 			check: func(t *testing.T, res agent.Result, err error, reqs []agent.Request) {
-				if err != nil || len(reqs) != 1 || reqs[0].Resume != sess1 || reqs[0].MaxTurns != 0 || reqs[0].Task != "the follow-up" {
+				if err != nil || len(reqs) != 1 || reqs[0].Resume != sess1 || reqs[0].MaxTurns != 0 || withoutLimits(reqs[0].Task) != "the follow-up" {
 					t.Fatalf("err %v, requests %+v", err, reqs)
 				}
 				if len(res.Segments) != 1 || res.Segments[0].Resume != agent.ResumeCheckRetry || res.SessionID != sess1 {
