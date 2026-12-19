@@ -43,8 +43,8 @@ Track progress in this table. ☐ not done, ☑ done (merged on the default bran
 | ☐ | 9 | A round-aware reviewer, and a scorecard only for a person | Cost (33% of spend) | S | – |  |
 | ☐ | 10 | Delegation off by default; trim its prompt text | Cost, simplicity | S | – |  |
 | ☐ | 11 | Trim the refinement template and the prompt rituals | Cost, readability | S | – |  |
-| ☐ | 12 | Run the challenger only on risky tickets | Cost | XS | – |  |
-| ☑ | 13 | An explicit effort for every agent | Predictability | XS | – | #331 |
+| ☐ | 12 | Run the challenger only on risky tickets | Cost | XS | – | #334 |
+| ☑ | 13 | An explicit effort for every agent | Predictability | XS | – | #331 (PR #333) |
 | ☐ | 14 | Outcome signals in the digest and `harness stats` | Self-improvement | M | – |  |
 | ☐ | 15 | A `PROBLEM:` line: agents report harness problems | Self-improvement | S | 14 (soft) |  |
 | ☐ | 16 | `harness eval`: replay closed tickets with a candidate configuration | Self-improvement, cost | L | – |  |
@@ -363,8 +363,12 @@ The resulting tickets are long, and every later run (challenger, architect, impl
 
 **Evidence.** Too little data: one challenge (#307: 5 amends applied, $1.95 plus the amend run).
 
+**Issue:** #334.
+
+**Decision (2026-12-19).** `on` keeps its meaning, a challenge on every round, so no repository that sets it sees a change on upgrade. `risky` is a value a repository chooses; ai-harness sets it. A round is risky when the refiner's design verdict is `required` or the ticket has a split, the refiner's or a kept architect split. On a workflow version with no design verdict, only a split counts.
+
 **Proposal.**
-- Replace `refinement.challenge: on|off` with `on | risky | off`. `risky` (new default when on) challenges a ticket only when the refiner's design verdict is "required" or the ticket has a split.
+- Replace `refinement.challenge: on|off` with `on | risky | off`. `risky` challenges a ticket only when the refiner's design verdict is "required" or the ticket has a split.
 - Decide whether to keep it from the digest's "`/ai fix` after a challenged refinement" count (#14), compared with unchallenged rounds, after a month.
 
 **Where.** `internal/project`, `internal/dispatch/challenge.go`, `docs/usage.md` (The challenger).
@@ -375,7 +379,7 @@ The resulting tickets are long, and every later run (challenger, architect, impl
 
 ### 13. An explicit effort for every agent
 
-**Status: done** in #331. `harness/claude.yaml` sets `defaults.effort: medium`, the default of the pinned CLI 2.1.339 for every model alias (a real run, `output_config.effort` of its requests, OAuth, 2026-12-19). The four definitions keep no `effort`, and `TestShippedAgentsNameAnEffort` (`internal/agent`) fails when a shipped agent resolves to none.
+**Status: done** in #331 (PR #333). `harness/claude.yaml` sets `defaults.effort: medium`, the default of the pinned CLI 2.1.339 for every model alias (a real run, `output_config.effort` of its requests, OAuth, 2026-12-19). The four definitions keep no `effort`, and `TestShippedAgentsNameAnEffort` (`internal/agent`) fails when a shipped agent resolves to none.
 
 **Problem.** The implementer, reviewer, reproducer and assistant have no `effort` set: they take the CLI's default. A CLI upgrade (pinned in `harness/claude.yaml`) can change it silently, and with it the cost.
 
