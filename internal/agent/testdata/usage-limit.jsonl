@@ -1,0 +1,10 @@
+# A stream of `claude -p --output-format stream-json` that ends on the usage limit of a subscription.
+# ParseResult skips the lines that are not JSON, such as these comments.
+#
+# REAL (CLI 2.1.352): the event every run emits while the limit allows it. Its other fields are left out.
+{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","resetsAt":1797699600,"rateLimitType":"five_hour"}}
+# BUILT: the event at the limit has never been seen. The status "rejected" is a guess; any status other
+# than "allowed" counts. Its resetsAt (2026-12-19 18:00 UTC) differs from the text's on purpose.
+{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":1797703200,"rateLimitType":"five_hour"}}
+# REAL (CLI 2.1.339, the #307 stop): subtype, is_error and the result text. The other fields are built.
+{"type":"result","subtype":"success","is_error":true,"result":"You've hit your 5-hour limit · resets 4:50pm (UTC)","num_turns":1,"duration_ms":1200,"total_cost_usd":0,"usage":{"input_tokens":0,"output_tokens":0}}
