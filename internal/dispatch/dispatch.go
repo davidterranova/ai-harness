@@ -383,7 +383,8 @@ func (s *Service) answer(ctx context.Context, number int64, cmd Command, a agent
 	if onPull {
 		t = AskPullTask(s.Repo, s.pullContext(ctx, pr), comments, cmd)
 	}
-	res, runErr := s.runAgent(ctx, number, a, t)
+	g := s.commandGate(func(ctx context.Context) int64 { return s.askUsage(ctx, is, pr, claim.ID, false).ticket })
+	res, runErr := s.runAgent(ctx, number, a, t, g, "")
 	if onPull {
 		s.discardPull(ctx, number)
 	}
@@ -594,7 +595,8 @@ func modelsUsed(a agent.Agent, r agent.Result) string {
 }
 
 // footer closes a run's comment with what the run used and cost: the models that worked, whether it
-// delegated, and the cost and tokens of the whole run, subagents included. The usage record follows it
+// delegated, how many times it resumed, and the cost and tokens of the whole run, every segment and
+// subagent included. The usage records follow it
 // (closing). Comments without a record are read from it (usage.Read), which depends on its start (the
 // agent) and its end (the cost, the version and the run link): keep it as it is.
 func footer(a agent.Agent, r agent.Result, runURL string) string {
@@ -605,6 +607,9 @@ func footer(a agent.Agent, r agent.Result, runURL string) string {
 	parts := []string{a.Name, models}
 	if d := r.Delegation.String(); d != "" {
 		parts = append(parts, d)
+	}
+	if n := len(r.Segments); n > 0 {
+		parts = append(parts, fmt.Sprintf("resumed ×%d", n))
 	}
 	parts = append(parts, fmt.Sprintf("%d turns", r.Turns), r.Duration.Round(1e9).String(),
 		fmt.Sprintf("%d in / %d out tokens", r.InputTokens, r.OutputTokens), fmt.Sprintf("~$%.2f", r.CostUSD), version.Version,

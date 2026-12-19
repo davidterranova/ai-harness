@@ -170,7 +170,7 @@ func (r *stateRun) review(ctx context.Context) error {
 			}
 		}
 	}
-	res, err := s.runAgent(ctx, number, r.agent, t)
+	res, err := s.runAgent(ctx, number, r.agent, t, r.resumeGate(), "")
 	r.add(res)
 	if err != nil {
 		return err

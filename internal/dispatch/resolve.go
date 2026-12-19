@@ -323,6 +323,7 @@ func (rr *resolveRun) resolve(ctx context.Context) error {
 			return rr.end(ctx, resolveBudget, fmt.Sprintf("💸 **Ticket budget reached**: agents have spent about $%.2f on this ticket and its pull requests, and its budget is $%.2f, so the `%s` agent did not start. %s\n\n%s",
 				spent, budget, r.agent.Name, abandoned, s.howToGoOn(resolveVerb, spent, budget)))
 		}
+		r.budget, r.spentBefore = budget, spent // for the turn-limit resume (resumeGate)
 	}
 	rr.ranAgent = true
 	t := task{fixed("the conflicts and your guidance", "shorten the guidance after the command", resolveTask(s.Repo, base, head, rr.conflicts, rr.cmd))}

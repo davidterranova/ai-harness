@@ -61,7 +61,7 @@ func (r *stateRun) resolveMoved(ctx context.Context, branch string, conflicts []
 	s, work := r.s, r.s.States.Work
 	t := fixedTask("the conflicts of the merge", movedTask(branch, conflicts))
 	for attempt := 1; ; attempt++ {
-		res, err := s.runAgent(ctx, r.is.Number, r.agent, t.and(fixed(ciKeptPart, "", r.ciKept())))
+		res, err := s.runAgent(ctx, r.is.Number, r.agent, t.and(fixed(ciKeptPart, "", r.ciKept())), r.resumeGate(), "") // no session resume on its retries (out of scope)
 		r.add(res)
 		if err != nil {
 			return err

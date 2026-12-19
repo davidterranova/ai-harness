@@ -145,6 +145,20 @@ func challengedReport(run, marker string, challenger bool, challengerOutcome usa
 	return body + "\n" + marker + "\n<!-- ai-harness:run agent=refiner -->"
 }
 
+// resumedChallengedReport is a challenged refinement report whose refiner run and challenger run were
+// each resumed after the turn limit: each has its record and one segment's.
+func resumedChallengedReport() string {
+	rec := func(id, agent, resume string, cost float64) string {
+		return usage.Format(usage.Record{Version: usage.Version, RunID: id, Agent: agent, Model: "m", Outcome: usage.OK,
+			Usage: usage.Usage{CostUSD: cost}, Resume: resume})
+	}
+	return "📝 **The `refiner` agent refined this ticket.**\n\n" +
+		"<sub>refiner · m · resumed ×1 · 1 turns · 1s · 1 in / 1 out tokens · ~$2.00 · v1.0.0 · [run](https://git/run/1)</sub>\n" +
+		rec("9-c1", "refiner", "", 1.5) + "\n" + rec("9-c1-r1", "refiner", "turn_limit", 0.5) + "\n" +
+		foot("challenger", "0.70") + "\n" + rec("9-c1-challenger", "challenger", "", 0.5) + "\n" + rec("9-c1-challenger-r1", "challenger", "turn_limit", 0.2) +
+		"\n<!-- ai-harness:challenge outcome=done amend=0 cut=0 escalate=0 applied=0 declined=0 -->\n<!-- ai-harness:run agent=refiner -->"
+}
+
 // TestChallengedRefinementsAreCounted: a challenged report counts one refiner run and one challenger
 // run with their own costs; a failed challenge fails the challenger's run only; the markers give the
 // findings and the `/ai fix` after a challenged refinement, in the digest and in `harness stats`
@@ -330,6 +344,12 @@ func TestCountRefinement(t *testing.T) {
 			{Author: "dev", Body: question("refiner", fourQuestions, "")},
 			{Author: "dev", Body: refineAgain("refiner", "refines")},
 		}, Refinement{}},
+		// AC-50: the refiner resumed after its turn limit, then challenged; and a report with no
+		// segment suffix (EC-8).
+		{"a resumed refiner run counts once", []forge.Comment{
+			bot(resumedChallengedReport()),
+			bot("✅ refined\n\n" + foot("refiner", "0.10") + "\n" + usage.Format(usage.Record{Version: usage.Version, RunID: "9-c2", Agent: "refiner", Outcome: usage.OK})),
+		}, Refinement{Runs: 2}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

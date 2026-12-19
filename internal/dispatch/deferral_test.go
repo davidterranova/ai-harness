@@ -403,7 +403,7 @@ func TestRunAgentCountsTheTicketsOwnDeferral(t *testing.T) {
 				svc.retried = map[int64]bool{4: true}
 			}
 
-			_, err := svc.runAgent(ctx, 4, agent.Agent{Name: "implementer"}, fixedTask("t", "t"))
+			_, err := svc.runAgent(ctx, 4, agent.Agent{Name: "implementer"}, fixedTask("t", "t"), &resumeGate{}, "")
 
 			if runner.calls != tc.calls {
 				t.Fatalf("the CLI started %d times, want %d", runner.calls, tc.calls)
@@ -414,7 +414,7 @@ func TestRunAgentCountsTheTicketsOwnDeferral(t *testing.T) {
 			}
 			if held {
 				// The job's later runs, on any ticket, wait as well.
-				if _, err := svc.runAgent(ctx, 9, agent.Agent{Name: "implementer"}, fixedTask("t", "t")); runner.calls != 0 || err == nil {
+				if _, err := svc.runAgent(ctx, 9, agent.Agent{Name: "implementer"}, fixedTask("t", "t"), &resumeGate{}, ""); runner.calls != 0 || err == nil {
 					t.Errorf("a later run of the job started: %v", err)
 				}
 			}
@@ -598,7 +598,7 @@ func TestAnAgentsDeferralMarkerIsNeutralised(t *testing.T) {
 	marker := "<!-- ai-harness:deferred until=2026-12-24T16:50:00Z agent=implementer kind=state -->"
 	runner := &limitRunner{steps: []limitStep{{res: agent.Result{Text: "Done.\n\n" + marker}}}}
 
-	res, err := e.job(runner).runAgent(context.Background(), 4, agent.Agent{Name: "implementer"}, fixedTask("t", "t"))
+	res, err := e.job(runner).runAgent(context.Background(), 4, agent.Agent{Name: "implementer"}, fixedTask("t", "t"), &resumeGate{}, "")
 
 	if err != nil {
 		t.Fatal(err)

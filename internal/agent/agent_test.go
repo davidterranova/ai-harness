@@ -2,7 +2,9 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -259,6 +261,57 @@ func TestClaudeCLIIntegration(t *testing.T) {
 	}
 	if !strings.Contains(res.Text, "ai-harness") || res.Turns == 0 {
 		t.Fatalf("result = %+v", res)
+	}
+}
+
+// TestClaudeCLIResumeIntegration checks the CLI facts the resume relies on (TD-5) with the pinned CLI:
+// a call stopped at its turn limit gives a session id; `-p --resume <id>` with stream-json resumes it
+// in the same directory; the resumed call's --max-turns, num_turns and cost count for that call alone;
+// and a resume of an unknown session is a *ResumeError. Opt in with HARNESS_CLAUDE_IT=1.
+func TestClaudeCLIResumeIntegration(t *testing.T) {
+	if os.Getenv("HARNESS_CLAUDE_IT") != "1" {
+		t.Skip("set HARNESS_CLAUDE_IT=1 to run against the real claude CLI")
+	}
+	dir := t.TempDir()
+	for _, f := range []string{"a.txt", "b.txt", "c.txt", "d.txt"} {
+		if err := os.WriteFile(filepath.Join(dir, f), []byte("The word of "+f+" is ok.\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a := Agent{Name: "assistant", Model: "claude-haiku-5-5", MaxTurns: 2, Timeout: 3 * time.Minute,
+		Prompt: "Follow the task exactly.", Allow: []string{"Read"}, Deny: []string{"Edit", "Write", "Bash"}}
+	cli := &ClaudeCLI{}
+	first, err := cli.Run(context.Background(), Request{Agent: a, Dir: dir,
+		Task: "Read a.txt, then b.txt, then c.txt, then d.txt, one file per turn, never two at once. Then reply with the four words."})
+	var tl *TurnLimitError
+	if !errors.As(err, &tl) {
+		t.Fatalf("first call: %v (%+v), want a TurnLimitError at 2 turns", err, first)
+	}
+	if first.SessionID == "" {
+		t.Fatalf("first call: no session id in the stream: %+v", first)
+	}
+	// One turn: were --max-turns or num_turns counted for the session, the resume would stop at once
+	// with error_max_turns, or report the first call's turns too.
+	resumed, err := cli.Run(context.Background(), Request{Agent: a, Dir: dir, Resume: first.SessionID, MaxTurns: 1,
+		Task: "Stop reading files. Reply with the single word done, with no tool."})
+	if err != nil {
+		t.Fatalf("resumed call: %v (%+v)", err, resumed)
+	}
+	if resumed.Turns != 1 {
+		t.Errorf("resumed call: num_turns = %d, want 1, the call's own (first call: %d)", resumed.Turns, first.Turns)
+	}
+	// The resumed call made one model request against the first call's two or more, from a cached
+	// prompt: a cost that counted the session would be at least the first call's.
+	if resumed.CostUSD <= 0 || resumed.CostUSD >= first.CostUSD {
+		t.Errorf("resumed call cost $%v, first call $%v: want a positive cost below the first call's", resumed.CostUSD, first.CostUSD)
+	}
+	unknown, err := cli.Run(context.Background(), Request{Agent: a, Dir: dir, Resume: "00000000-0000-4000-8000-000000000000", Task: "Reply ok."})
+	var re *ResumeError
+	if !errors.As(err, &re) {
+		t.Fatalf("resume of an unknown session: %v (%+v), want a ResumeError", err, unknown)
+	}
+	if unknown.Turns != 0 || unknown.CostUSD != 0 {
+		t.Errorf("resume of an unknown session: %+v, want no turn and no cost", unknown)
 	}
 }
 

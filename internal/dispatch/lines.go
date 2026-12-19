@@ -291,7 +291,8 @@ func (s *Service) askLine(ctx context.Context, number int64, cmd Command, pr for
 		}
 	}
 	s.setAgentLabel(ctx, number, labelWorking)
-	res, runErr := s.runAgent(ctx, number, a, AskLineTask(s.Repo, s.pullContext(ctx, pr), cmd, entries))
+	g := s.commandGate(func(ctx context.Context) int64 { return s.askUsage(ctx, is, pr, claim.ID, claim.thread).ticket })
+	res, runErr := s.runAgent(ctx, number, a, AskLineTask(s.Repo, s.pullContext(ctx, pr), cmd, entries), g, "")
 	s.discardPull(ctx, number)
 	if runErr != nil {
 		body := ""
