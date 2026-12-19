@@ -8,6 +8,7 @@ import (
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/nextactions"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/usage"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
 )
 
@@ -195,8 +196,22 @@ func (s *Service) replyNext(ctx context.Context, number int64, cmd Command, body
 }
 
 // finishRun replaces the claim comment of a run on a ticket with its final text and the block for
-// the state the run left the ticket in. The description block is brought up to date too.
+// the state the run left the ticket in. The description block is brought up to date too, and, once
+// the text that reports the run's cost is posted, the cost section.
 func (s *Service) finishRun(ctx context.Context, ticket, commentID int64, body string) error {
 	s.syncNext(ctx, ticket)
-	return s.T.EditComment(ctx, commentID, nextactions.AppendTo(body, s.nextBlock(ctx, ticket, ticket, false)))
+	if err := s.T.EditComment(ctx, commentID, nextactions.AppendTo(body, s.nextBlock(ctx, ticket, ticket, false))); err != nil {
+		return err
+	}
+	s.afterReport(ctx, ticket, body)
+	return nil
+}
+
+// afterReport refreshes the cost section of the ticket of issue or pull request number once a text
+// was posted there, when that text reports a run's cost (a usage record). A refusal that started no
+// agent reports none, and changes nothing.
+func (s *Service) afterReport(ctx context.Context, number int64, posted string) {
+	if usage.HasRecord(posted) {
+		s.RefreshCost(ctx, number)
+	}
 }

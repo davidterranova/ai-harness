@@ -115,6 +115,10 @@ func Format(r Record) string {
 	return "<!-- " + marker + " " + string(b) + " -->"
 }
 
+// HasRecord reports whether a text holds a usage record that starts a line, readable or not: the
+// text reports a run's cost.
+func HasRecord(text string) bool { return recordStart.MatchString(text) }
+
 // Neutralise breaks every usage marker in text an agent wrote, so that only the engine's record of a
 // comment can be read. It keeps the text readable: "ai-harness:usage" becomes "ai-harness: usage".
 func Neutralise(text string) string {

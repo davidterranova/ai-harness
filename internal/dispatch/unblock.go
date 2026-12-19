@@ -111,7 +111,7 @@ func (s *Service) closeMergedPart(ctx context.Context, pull int64, merged *merge
 		return 0, false, fmt.Errorf("default branch: %w", err)
 	}
 	next, _ := s.next()
-	pd := PartsDone{T: s.T, Catalog: s.States.Catalog, Next: &next, Log: s.Log}
+	pd := PartsDone{T: s.T, Catalog: s.States.Catalog, Next: &next, Cost: s.RefreshCost, Log: s.Log}
 	if err := pd.closeMerged(ctx, pulls[i], trunk); err != nil {
 		return 0, false, err
 	}

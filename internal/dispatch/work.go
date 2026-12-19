@@ -568,7 +568,16 @@ func mergeTask(base string, m gitops.MergeResult) string {
 // ticketBudget is the budget of a ticket: the newest one a person set on it with `--budget`, else
 // the repository's per-ticket budget, else the harness default; 0 means no limit.
 func (s *Service) ticketBudget(ctx context.Context, ticket int64, comments []forge.Comment) (float64, error) {
-	usd, err := s.raisedBudget(ctx, ticket, comments)
+	return s.ticketBudgetFrom(ctx, ticket, comments, nil)
+}
+
+// commentReader reads the comments of an issue or pull request; nil reads them from the forge.
+type commentReader func(ctx context.Context, number int64) ([]forge.Comment, error)
+
+// ticketBudgetFrom is ticketBudget, reading the comments of another issue or pull request that a
+// budget record names with read: the cost section reads them through its cache, once.
+func (s *Service) ticketBudgetFrom(ctx context.Context, ticket int64, comments []forge.Comment, read commentReader) (float64, error) {
+	usd, err := s.raisedBudget(ctx, ticket, comments, read)
 	if err != nil || usd > 0 {
 		return usd, err
 	}
@@ -584,7 +593,7 @@ func (s *Service) TicketBudget(ctx context.Context, ticket int64, comments []for
 // raisedBudget returns the newest budget recorded on the ticket that a person asked for, 0 if none.
 // A record counts only when the command it names says the same `--budget`, and its author may
 // command agents: the bot also posts agents' reports, which could carry a forged record.
-func (s *Service) raisedBudget(ctx context.Context, ticket int64, comments []forge.Comment) (float64, error) {
+func (s *Service) raisedBudget(ctx context.Context, ticket int64, comments []forge.Comment, read commentReader) (float64, error) {
 	var records [][]string
 	for _, c := range comments {
 		if c.Author == s.Bot {
@@ -596,7 +605,7 @@ func (s *Service) raisedBudget(ctx context.Context, ticket int64, comments []for
 		usd, _ := strconv.ParseFloat(m[1], 64)
 		cmd, _ := strconv.ParseInt(m[2], 10, 64)
 		on, _ := strconv.ParseInt(m[3], 10, 64)
-		ok, err := s.askedFor(ctx, ticket, comments, on, cmd, func(_ string, o Override) bool {
+		ok, err := s.askedForFrom(ctx, ticket, comments, read, on, cmd, func(_ string, o Override) bool {
 			return fmt.Sprintf("%.2f", o.Budget) == fmt.Sprintf("%.2f", usd)
 		})
 		if err != nil {
@@ -620,9 +629,18 @@ func (s *Service) raisedBudget(ctx context.Context, ticket int64, comments []for
 // which could carry a forged record. match gets the flags as written (readFlags): a `--model` alias
 // is not resolved, since the aliases may have changed since the command was read.
 func (s *Service) askedFor(ctx context.Context, ticket int64, comments []forge.Comment, on, cmd int64, match func(verb string, o Override) bool) (bool, error) {
+	return s.askedForFrom(ctx, ticket, comments, nil, on, cmd, match)
+}
+
+// askedForFrom is askedFor, reading the comments of on, when it is not the ticket, with read (nil
+// reads them from the forge).
+func (s *Service) askedForFrom(ctx context.Context, ticket int64, comments []forge.Comment, read commentReader, on, cmd int64, match func(verb string, o Override) bool) (bool, error) {
+	if read == nil {
+		read = s.T.ListComments
+	}
 	if on != ticket {
 		var err error
-		if comments, err = s.T.ListComments(ctx, on); err != nil {
+		if comments, err = read(ctx, on); err != nil {
 			if errors.Is(err, forge.ErrNotFound) {
 				return false, nil
 			}

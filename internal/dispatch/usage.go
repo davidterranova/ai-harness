@@ -114,6 +114,8 @@ type spend struct {
 	runs    usage.Counter
 	total   float64
 	byAgent map[string]agentSpend
+	// count is the number of counted runs, failed the number of those that failed.
+	count, failed int
 }
 
 // agentSpend is what the counted runs of one agent cost.
@@ -129,6 +131,10 @@ func (s *Service) newSpend() *spend { return &spend{runs: usage.Counter{Bot: s.B
 func (sp *spend) add(issue, id int64, author, body string) {
 	for _, run := range sp.runs.Add(issue, id, author, body) {
 		sp.total += run.CostUSD
+		sp.count++
+		if run.Failed {
+			sp.failed++
+		}
 		if sp.byAgent == nil {
 			sp.byAgent = map[string]agentSpend{}
 		}
@@ -172,15 +178,8 @@ func (s *Service) ticketSpend(ctx context.Context, ticket int64, comments []forg
 // spendOf counts the runs ticketSpend adds up, with what each agent's runs cost.
 func (s *Service) spendOf(ctx context.Context, ticket int64, comments []forge.Comment) (*spend, error) {
 	sp := s.newSpend()
-	sp.addComments(ticket, comments)
-	pulls, err := s.linkedPulls(ctx, ticket)
-	if err != nil {
+	if err := s.newRunSource().addTicket(ctx, sp, ticket, comments); err != nil {
 		return nil, err
-	}
-	for _, n := range pulls {
-		if err := s.addPullSpend(ctx, sp, n); err != nil {
-			return nil, err
-		}
 	}
 	return sp, nil
 }
@@ -209,45 +208,128 @@ func (s *Service) roundCost(sp *spend) (usd float64, ok bool) {
 	return cost / float64(reviews), true
 }
 
-// linkedPulls returns the numbers of the open and merged pull requests linked to a ticket.
-func (s *Service) linkedPulls(ctx context.Context, ticket int64) ([]int64, error) {
-	open, err := s.T.ListPullRequests(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("list open pull requests: %w", err)
-	}
-	merged, err := s.T.ListMergedPullRequests(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("list merged pull requests: %w", err)
-	}
-	var out []int64
-	for _, pr := range append(open, merged...) {
-		if n, ok := LinkedIssue(pr); ok && n == ticket && !slices.Contains(out, pr.Number) {
-			out = append(out, pr.Number)
-		}
-	}
-	return out, nil
+// runSource reads what the runs done for tickets are reported in, each thing once however many
+// tickets it counts for: the open and merged pull requests, the comments of each issue, the
+// conversation, reviews and line threads of each pull request, and the parts of each split ticket.
+type runSource struct {
+	s *Service
+	// listed is set once the pull requests are listed: linked holds the open and merged pull
+	// requests of each ticket, in that order, and ticketOf the ticket of each of them.
+	listed   bool
+	linked   map[int64][]int64
+	ticketOf map[int64]int64
+	comments map[int64][]forge.Comment
+	pulls    map[int64][]reportedItem
+	parts    map[int64][]forge.Issue
 }
 
-// addPullSpend counts the runs reported in a pull request's conversation, reviews and line threads.
-func (s *Service) addPullSpend(ctx context.Context, sp *spend, pull int64) error {
-	comments, err := s.T.ListComments(ctx, pull)
-	if err != nil {
-		return fmt.Errorf("list comments of pull request #%d: %w", pull, err)
+// reportedItem is a comment, review or line comment of a pull request.
+type reportedItem struct {
+	id           int64
+	author, body string
+}
+
+func (s *Service) newRunSource() *runSource {
+	return &runSource{s: s, comments: map[int64][]forge.Comment{}, pulls: map[int64][]reportedItem{}, parts: map[int64][]forge.Issue{}}
+}
+
+// list lists the open and merged pull requests, once.
+func (src *runSource) list(ctx context.Context) error {
+	if src.listed {
+		return nil
 	}
-	sp.addComments(pull, comments)
-	reviews, err := s.T.ListReviews(ctx, pull)
+	open, err := src.s.T.ListPullRequests(ctx)
 	if err != nil {
-		return fmt.Errorf("list reviews of pull request #%d: %w", pull, err)
+		return fmt.Errorf("list open pull requests: %w", err)
+	}
+	merged, err := src.s.T.ListMergedPullRequests(ctx)
+	if err != nil {
+		return fmt.Errorf("list merged pull requests: %w", err)
+	}
+	src.linked, src.ticketOf = map[int64][]int64{}, map[int64]int64{}
+	for _, pr := range append(open, merged...) {
+		n, ok := LinkedIssue(pr)
+		if !ok || slices.Contains(src.linked[n], pr.Number) {
+			continue
+		}
+		src.linked[n] = append(src.linked[n], pr.Number)
+		src.ticketOf[pr.Number] = n
+	}
+	src.listed = true
+	return nil
+}
+
+// linkedPulls returns the numbers of the open and merged pull requests linked to a ticket.
+func (src *runSource) linkedPulls(ctx context.Context, ticket int64) ([]int64, error) {
+	if err := src.list(ctx); err != nil {
+		return nil, err
+	}
+	return src.linked[ticket], nil
+}
+
+// issueComments returns the comments of an issue, read once.
+func (src *runSource) issueComments(ctx context.Context, issue int64) ([]forge.Comment, error) {
+	if c, ok := src.comments[issue]; ok {
+		return c, nil
+	}
+	c, err := src.s.T.ListComments(ctx, issue)
+	if err != nil {
+		return nil, fmt.Errorf("list comments of #%d: %w", issue, err)
+	}
+	src.comments[issue] = c
+	return c, nil
+}
+
+// pullItems returns a pull request's conversation, reviews and line comments, read once. Its
+// conversation is read through issueComments, so a budget record that names the pull request does not
+// read it again.
+func (src *runSource) pullItems(ctx context.Context, pull int64) ([]reportedItem, error) {
+	if items, ok := src.pulls[pull]; ok {
+		return items, nil
+	}
+	comments, err := src.issueComments(ctx, pull)
+	if err != nil {
+		return nil, err
+	}
+	items := make([]reportedItem, 0, len(comments))
+	for _, c := range comments {
+		items = append(items, reportedItem{c.ID, c.Author, c.Body})
+	}
+	reviews, err := src.s.T.ListReviews(ctx, pull)
+	if err != nil {
+		return nil, fmt.Errorf("list reviews of pull request #%d: %w", pull, err)
 	}
 	for _, r := range reviews {
-		sp.add(pull, r.ID, r.Author, r.Body)
+		items = append(items, reportedItem{r.ID, r.Author, r.Body})
 	}
-	lines, err := s.T.ListLineComments(ctx, pull)
+	lines, err := src.s.T.ListLineComments(ctx, pull)
 	if err != nil {
-		return fmt.Errorf("list line comments of pull request #%d: %w", pull, err)
+		return nil, fmt.Errorf("list line comments of pull request #%d: %w", pull, err)
 	}
 	for _, l := range lines {
-		sp.add(pull, l.ID, l.Author, l.Body)
+		items = append(items, reportedItem{l.ID, l.Author, l.Body})
+	}
+	src.pulls[pull] = items
+	return items, nil
+}
+
+// addTicket counts the runs done for a ticket whose comments are given: those reported in its
+// comments, and in the conversation, the reviews and the line threads of each open or merged pull
+// request linked to it. A closed, unmerged pull request is not read: the port cannot list it.
+func (src *runSource) addTicket(ctx context.Context, sp *spend, ticket int64, comments []forge.Comment) error {
+	sp.addComments(ticket, comments)
+	pulls, err := src.linkedPulls(ctx, ticket)
+	if err != nil {
+		return err
+	}
+	for _, n := range pulls {
+		items, err := src.pullItems(ctx, n)
+		if err != nil {
+			return err
+		}
+		for _, it := range items {
+			sp.add(n, it.id, it.author, it.body)
+		}
 	}
 	return nil
 }
