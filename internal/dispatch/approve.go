@@ -88,14 +88,14 @@ func approvedState(w workflow.Workflow, from workflow.State) (workflow.State, bo
 // part exists.
 func (s *Service) approve(ctx context.Context, number int64, cmd Command) error {
 	if s.States == nil {
-		return s.reply(ctx, number, cmd, "`/ai approve` needs a repository with a workflow (`.ai-harness/project.yaml`).")
+		return s.refuse(ctx, number, cmd, "`/ai approve` needs a repository with a workflow (`.ai-harness/project.yaml`).")
 	}
 	is, err := s.T.GetIssue(ctx, number)
 	if err != nil {
 		return fmt.Errorf("get issue #%d: %w", number, err)
 	}
 	if is.IsPull {
-		return s.reply(ctx, number, cmd, "`/ai approve` works on a ticket in refinement, not on a pull request: a human approves pull requests in a review.")
+		return s.refuse(ctx, number, cmd, "`/ai approve` works on a ticket in refinement, not on a pull request: a human approves pull requests in a review.")
 	}
 	w, state, ok := s.currentState(is)
 	planner, planning := agent.Agent{}, false
@@ -104,21 +104,21 @@ func (s *Service) approve(ctx context.Context, number int64, cmd Command) error 
 	}
 	switch {
 	case !is.Open:
-		return s.reply(ctx, number, cmd, "This ticket is closed, so there is nothing to approve.")
+		return s.refuse(ctx, number, cmd, "This ticket is closed, so there is nothing to approve.")
 	case !ok:
-		return s.reply(ctx, number, cmd, "This ticket has no workflow status yet, so there is nothing to approve.")
+		return s.refuse(ctx, number, cmd, "This ticket has no workflow status yet, so there is nothing to approve.")
 	case inSplit(w, state):
 		return s.approveInSplit(ctx, cmd, is, state)
 	case !planning:
 		if _, moves := w.MoveFor(state, workflow.VerbApprove); moves {
 			return s.move(ctx, number, cmd) // a bug in Confirm: approving moves it to Fix
 		}
-		return s.reply(ctx, number, cmd, fmt.Sprintf("This ticket is in **%s**. `/ai approve` approves a refined or designed ticket, in a state where the refiner or the architect works.", state.Column))
+		return s.refuse(ctx, number, cmd, fmt.Sprintf("This ticket is in **%s**. `/ai approve` approves a refined or designed ticket, in a state where the refiner or the architect works.", state.Column))
 	case is.HasLabel(labelWorking):
-		return s.reply(ctx, number, cmd, fmt.Sprintf("The %s is still working on this ticket: approve it once its report is in.", planner.Name))
+		return s.refuse(ctx, number, cmd, fmt.Sprintf("The %s is still working on this ticket: approve it once its report is in.", planner.Name))
 	}
 	if _, designed := currentDesign(is.Body); planner.CanDesign && !designed {
-		return s.reply(ctx, number, cmd, "This ticket has no design yet, so there is nothing to approve: wait for the architect's report, or `/ai retry` if it failed.")
+		return s.refuse(ctx, number, cmd, "This ticket has no design yet, so there is nothing to approve: wait for the architect's report, or `/ai retry` if it failed.")
 	}
 	// On a workflow version with the design_required move, the refiner's verdict routes the approval:
 	// "required" sends the ticket to the architect, before any part of a split is created.
@@ -130,11 +130,11 @@ func (s *Service) approve(ctx context.Context, number int64, cmd Command) error 
 	}
 	parts := parseSplit(nextactions.Strip(is.Body)) // never copy the engine's block into a part
 	if _, architects := architectSplitSection(is.Body); !planner.CanDesign && architects {
-		return s.reply(ctx, number, cmd, "The split of this ticket was written by the architect, from a design that this refinement may have made stale, so `/ai approve` creates nothing here. Move the ticket to **Architecture** and approve it there once the design and the split are right.")
+		return s.refuse(ctx, number, cmd, "The split of this ticket was written by the architect, from a design that this refinement may have made stale, so `/ai approve` creates nothing here. Move the ticket to **Architecture** and approve it there once the design and the split are right.")
 	}
 	next, ok := approvedState(w, state)
 	if !ok {
-		return s.reply(ctx, number, cmd, fmt.Sprintf("Workflow `%s` has no single state to move an approved ticket to from **%s**.", w.Ref(), state.Column))
+		return s.refuse(ctx, number, cmd, fmt.Sprintf("Workflow `%s` has no single state to move an approved ticket to from **%s**.", w.Ref(), state.Column))
 	}
 	if len(parts) == 0 {
 		ignored := ignoredOverride(cmd)
@@ -156,7 +156,7 @@ func (s *Service) approve(ctx context.Context, number int64, cmd Command) error 
 	// checked before anything is created (FR-6).
 	after, faults := splitOrder(parts, false)
 	if len(faults) > 0 {
-		return s.reply(ctx, number, cmd, orderStop(faults, state.Column))
+		return s.refuse(ctx, number, cmd, orderStop(faults, state.Column))
 	}
 	designLink := ""
 	if planner.CanDesign {
@@ -169,7 +169,7 @@ func (s *Service) approve(ctx context.Context, number int64, cmd Command) error 
 		if parent, stop, err = s.approveParentBranch(ctx, is, w, state, parts); err != nil {
 			return err
 		} else if stop != "" {
-			return s.reply(ctx, number, cmd, stop)
+			return s.refuse(ctx, number, cmd, stop)
 		}
 	}
 	created, err := s.createParts(ctx, is, w, next, parts, designLink)
@@ -296,7 +296,7 @@ func (s *Service) approveInSplit(ctx context.Context, cmd Command, is forge.Issu
 	parts := parseSplit(nextactions.Strip(is.Body))
 	after, faults := splitOrder(parts, false)
 	if len(faults) > 0 {
-		return s.reply(ctx, is.Number, cmd, orderStop(faults, state.Column))
+		return s.refuse(ctx, is.Number, cmd, orderStop(faults, state.Column))
 	}
 	existing, err := s.partsOf(ctx, is.Number)
 	if err != nil {
@@ -355,7 +355,7 @@ func (s *Service) splitReply(ctx context.Context, number int64, cmd Command, tic
 	if note != "" {
 		body += "\n" + note
 	}
-	return s.reply(ctx, number, cmd, body+fmt.Sprintf("\nComment `/ai fix` or `/ai approve` on a part instead. `/ai start` on #%d starts every part that waits to be started.", ticket))
+	return s.refuse(ctx, number, cmd, body+fmt.Sprintf("\nComment `/ai fix` or `/ai approve` on a part instead. `/ai start` on #%d starts every part that waits to be started.", ticket))
 }
 
 // partsOf returns the tickets split from a ticket, oldest first (forge.Parts).

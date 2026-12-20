@@ -263,23 +263,28 @@ func (c *collector) wholeLife(ctx context.Context, is forge.Issue, t *Ticket) (i
 		if t.Budget, err = c.budgets.TicketBudget(ctx, is.Number, comments); err != nil {
 			return nil, nil, fmt.Errorf("budget of #%d: %w", is.Number, err)
 		}
-		if c.signals != nil {
-			if t.Events, err = c.signals.Events(ctx, is.Number, comments); err != nil {
-				return nil, nil, fmt.Errorf("outcomes of #%d: %w", is.Number, err)
-			}
-		}
 	}
+	whole := Items{Comments: comments}
 	for _, p := range pulls {
-		more, reviews, err := c.pullItems(ctx, p, p != is.Number)
+		pr, err := c.pullItems(ctx, p, p != is.Number)
 		if err != nil {
 			return nil, nil, err
 		}
-		items, read = append(items, more...), append(read, p)
+		items, read = append(items, pr.items...), append(read, p)
+		whole.PullComments = append(whole.PullComments, pr.comments...)
+		whole.Lines = append(whole.Lines, pr.lines...)
 		if !is.IsPull && c.signals != nil {
-			if err := c.findings(is.Number, p, reviews, t); err != nil {
+			if err := c.findings(is.Number, p, pr.reviews, t); err != nil {
 				return nil, nil, err
 			}
 		}
+	}
+	if !is.IsPull && c.signals != nil {
+		events, err := c.signals.Events(ctx, is.Number, whole)
+		if err != nil {
+			return nil, nil, fmt.Errorf("outcomes of #%d: %w", is.Number, err)
+		}
+		t.Events = append(events, t.Events...)
 	}
 	return items, read, nil
 }
@@ -296,29 +301,39 @@ func (c *collector) findings(ticket, pull int64, reviews []forge.Review, t *Tick
 	return nil
 }
 
+// pullRead is what pullItems read of a pull request: the items that may report a run, and the
+// comments, reviews and line comments themselves, whose outcomes the events count.
+type pullRead struct {
+	items    []item
+	comments []forge.Comment
+	reviews  []forge.Review
+	lines    []forge.LineComment
+}
+
 // pullItems reads a pull request's reviews and line comments, and its conversation when withComments
-// is set. It also returns the reviews themselves, whose findings the outcomes count.
-func (c *collector) pullItems(ctx context.Context, pull int64, withComments bool) ([]item, []forge.Review, error) {
-	var items []item
+// is set.
+func (c *collector) pullItems(ctx context.Context, pull int64, withComments bool) (pullRead, error) {
+	var out pullRead
 	if withComments {
 		comments, err := c.src.ListComments(ctx, pull)
 		if err != nil {
-			return nil, nil, fmt.Errorf("list comments of pull request #%d: %w", pull, err)
+			return pullRead{}, fmt.Errorf("list comments of pull request #%d: %w", pull, err)
 		}
-		items = commentItems(comments)
+		out.comments, out.items = comments, commentItems(comments)
 	}
 	reviews, err := c.src.ListReviews(ctx, pull)
 	if err != nil {
-		return nil, nil, fmt.Errorf("list reviews of pull request #%d: %w", pull, err)
+		return pullRead{}, fmt.Errorf("list reviews of pull request #%d: %w", pull, err)
 	}
+	out.reviews = reviews
 	for _, r := range reviews {
-		items = append(items, item{number: pull, id: r.ID, author: r.Author, body: r.Body, created: r.SubmittedAt})
+		out.items = append(out.items, item{number: pull, id: r.ID, author: r.Author, body: r.Body, created: r.SubmittedAt})
 	}
-	lines, err := c.src.ListLineComments(ctx, pull)
-	if err != nil {
-		return nil, nil, fmt.Errorf("list line comments of pull request #%d: %w", pull, err)
+	if out.lines, err = c.src.ListLineComments(ctx, pull); err != nil {
+		return pullRead{}, fmt.Errorf("list line comments of pull request #%d: %w", pull, err)
 	}
-	return append(items, lineItems(pull, lines)...), reviews, nil
+	out.items = append(out.items, lineItems(pull, out.lines)...)
+	return out, nil
 }
 
 func lineItems(pull int64, lines []forge.LineComment) []item {

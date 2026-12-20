@@ -163,7 +163,8 @@ type approvals struct{}
 
 func (approvals) HasEvent(body string) bool { return strings.Contains(body, "record") }
 
-func (approvals) Events(_ context.Context, _ int64, comments []forge.Comment) ([]stats.Event, error) {
+func (approvals) Events(_ context.Context, _ int64, items stats.Items) ([]stats.Event, error) {
+	comments := items.Comments
 	if len(comments) == 0 {
 		return nil, nil
 	}

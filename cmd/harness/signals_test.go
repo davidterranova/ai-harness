@@ -27,7 +27,7 @@ func TestSignalsMapTheEnginesOutcomes(t *testing.T) {
 		{ID: 3, Author: "ai-bot", Body: approve},
 		{ID: 4, Author: "ai-bot", Body: "stopped\n\n" + nextactions.ReviewStop{Rounds: 2}.Marker(4, 1) + "\n<!-- ai-harness:run agent=reviewer entry=1 round=3 -->"},
 	}
-	events, err := g.Events(context.Background(), 4, comments)
+	events, err := g.Events(context.Background(), 4, stats.Items{Comments: comments})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -44,6 +44,44 @@ func TestSignalsMapTheEnginesOutcomes(t *testing.T) {
 	}
 	if !g.HasEvent(approve) || g.HasEvent("✅ done") {
 		t.Error("HasEvent does not tell a record from another comment")
+	}
+}
+
+// TestSignalsCountCommandsEndToEnd: on the in-memory forge, a ticket whose only outcome is the engine's
+// refusal of a command is read (O-4), the reply to a command in a line thread of its pull request
+// counts, and each command counts once, by the verb of the engine's quote (FR-8, FR-9, AC-10).
+func TestSignalsCountCommandsEndToEnd(t *testing.T) {
+	ctx := context.Background()
+	mem := forge.NewMemory(workflow.ExclusiveScopes)
+	mem.Permissions["dev"] = forge.PermissionWrite
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	svc := &dispatch.Service{T: mem, Bot: "ai-bot", Log: log, Repo: "homelab/cqrs", States: &dispatch.StateRunner{}}
+	start := time.Now().UTC().Add(-time.Hour)
+	mem.AddIssue(5, true)
+	mem.AddComment(5, "dev", "/ai foo")
+	if _, err := svc.HandleIssue(ctx, 5); err != nil {
+		t.Fatal(err)
+	}
+	pr, err := mem.CreatePullRequest(ctx, forge.PullRequest{Head: "ai/5-x", Base: "main", Title: "x", Body: "Closes #5"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := mem.AddLineComment(pr.Number, forge.LineComment{Author: "dev", Body: "/ai fix this", Path: "a.go", Line: 3})
+	mem.AddLineComment(pr.Number, forge.LineComment{Author: "ai-bot", Path: "a.go", Line: 3, CreatedAt: time.Now().UTC(),
+		Body: "> @dev: /ai fix this\n\nOnly `/ai ask` works in a line comment.\n\n<!-- ai-harness:refused -->\n\n" + dispatch.LineMarker(cmd.ID)})
+	mem.AddComment(pr.Number, "dev", "/ai retry text "+dispatch.Marker(99)) // a person's: no command counts
+
+	tickets, err := stats.CollectWith(ctx, mem, "ai-bot", svc, signals{svc}, start, log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(tickets) != 1 || tickets[0].Number != 5 {
+		t.Fatalf("tickets %+v, want #5", tickets)
+	}
+	got := stats.Aggregate(tickets, start, time.Now().UTC().Add(time.Hour)).Outcomes.Total
+	want := map[string]int{dispatch.UnknownVerb: 1, "fix": 1}
+	if !reflect.DeepEqual(got.CommandsByVerb, want) || !reflect.DeepEqual(got.RefusedByVerb, want) || got.CommandTickets != 1 {
+		t.Errorf("commands %v, refused %v, tickets %d; want %v refused, 1 ticket", got.CommandsByVerb, got.RefusedByVerb, got.CommandTickets, want)
 	}
 }
 
