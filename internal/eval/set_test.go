@@ -25,6 +25,9 @@ func TestDecodeSet(t *testing.T) {
 		{"implementer round 2", "version: 1\ntickets:\n  - {id: 1, runs: [{agent: implementer, round: 2}]}\n", "first implementer run"},
 		{"duplicate run", "version: 1\ntickets:\n  - {id: 1, runs: [{agent: reviewer, round: 1}, {agent: reviewer, round: 1}]}\n", "reviewer round 1 is listed twice"},
 		{"not yaml", "version: [", "parse"},
+		{"sizes", "version: 1\ntickets:\n  - {id: 1, size: small, runs: [{agent: reviewer, round: 1}]}\n  - {id: 2, size: medium, runs: [{agent: reviewer, round: 1}]}\n  - {id: 3, size: large, designed: true, runs: [{agent: reviewer, round: 1}]}\n", ""},
+		{"size tiny", "version: 1\ntickets:\n  - {id: 7, size: tiny, runs: [{agent: reviewer, round: 1}]}\n", `ticket #7: size "tiny" (want small, medium, large)`},
+		{"size in capitals", "version: 1\ntickets:\n  - {id: 8, size: Small, runs: [{agent: reviewer, round: 1}]}\n", `ticket #8: size "Small"`},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -57,6 +60,9 @@ func TestRepositorySet(t *testing.T) {
 	for _, tk := range s.Tickets {
 		if tk.Designed {
 			designed++
+		}
+		if tk.Size == "" { // AC-31: every ticket has a size, so each run reaches a cell
+			t.Errorf("ticket #%d has no size", tk.ID)
 		}
 		for _, r := range tk.Runs {
 			runs[r.Agent]++

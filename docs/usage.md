@@ -185,6 +185,32 @@ On `feature@9`, the refiner also judges, in the run it already makes, whether th
 
 A ticket migrated to `feature@9` has no verdict until its next refinement, so `/ai approve` moves it as before. Tickets on `feature@8` and earlier get no verdict: one typed into their description is ignored, and dropped at their next refinement.
 
+### Model by ticket size
+
+Whenever the refiner gives a design verdict, it also gives the ticket's size, on a `SIZE: small|medium|large — <reason>` line of its report:
+
+- **small**: one package, no new exported type, no change to a port, a stored format or a workflow, and few tests;
+- **large**: it crosses package boundaries, adds or changes a port, a stored format or a workflow, or needs tests in several packages;
+- **medium**: anything else.
+
+The engine writes the size into the verdict block, on its own line after the design line (`**Size:** small. <reason>`), and the refiner's report states it. A report with no `SIZE:` line before `TICKET:`, another value, or no reason gets one more attempt, as for the `DESIGN:` line. You may edit the line: each run reads the block as it stands when it starts, the line that says `Size:` (bold and a list mark optional), its value compared without case; any value other than the three means the ticket has no size. The next refinement shows the block as you left it, and its size replaces yours.
+
+**The map.** An agent that opens a pull request or reviews (the implementer and the reviewer) may choose its model by the ticket's size and whether its description holds a design, with `model_by_size` in its definition (`harness/agents/<name>.yaml`):
+
+```yaml
+model_by_size:
+  small: {model: default, effort: high}
+  medium_designed: {model: default, effort: high}
+```
+
+The keys are `small`, `medium`, `large`, `small_designed`, `medium_designed` and `large_designed`. Each cell needs a `model` (an alias of `harness/claude.yaml`, or of the repository's `claude.models`, or a `claude-*` id) and may set an `effort`; without one, the agent's effort stays. `harness validate` refuses an unknown key, a cell without a model, an unknown alias, an invalid effort and a map on any other agent. A designed ticket takes only its `<size>_designed` cell, never the `<size>` one; a ticket with no size, or whose cell is not listed, keeps the agent's model. **The shipped definitions list no cell**: every run uses the model it used before. Split parts and bug tickets have no verdict block, so no size, unless a part is refined (`/ai refine`). A fix part takes the size and the design of its parent.
+
+**The order**, weakest first: `harness/claude.yaml`'s defaults, the repository's `claude.defaults`, the agent's definition, the repository's `agents.<name>`, then the cell, then the workflow state's model, then a command's `--model` and `--effort`. A repository that sets `agents.<name>.model` or `agents.<name>.effort` in `project.yaml` turns that agent's map off. A state's model or a `--model` replaces only the cell's model: the run keeps the cell's effort. The map applies to the runs a ticket's state starts (the first run, `/ai retry`, review and fix rounds, a deferred run), not to `/ai resolve-conflicts`, nor to the candidate runs of `harness eval`.
+
+**The footer.** When a cell chose the run's model, the footer says so after the model and effort: `claude-sonnet-5-5 · effort high (size small)`, or `(size medium, designed)`. A command's `--model` takes the note away, even one that names the cell's model; an `--effort` alone keeps it. The usage record of every implementer and reviewer run on a ticket with a size keeps `size`, `designed` and `size_cell` (whether a cell chose the model), so runs can be compared by cell.
+
+**Turning a cell on.** Turn a cell on only once eval backs it. `harness/eval/set.yaml` gives each ticket a `size` (`small`, `medium` or `large`; `harness validate` refuses any other value), and the eval report totals the runs by cell, in Markdown (rows after `Undesigned`, in the order above) and in JSON (`totals.cells.<cell>`). A run counts in a cell when its ticket has a size in the set, designed when its description holds a design block, as for the Designed and Undesigned totals; a ticket with no size counts only in those, and a cell no run reaches shows 0 runs and `n/a`. Run `harness eval --agent <implementer|reviewer> --model default` and the same with `--model strong`, compare the two reports' totals for the cell (recall, and for the implementer the files and the checks, against the cost), and if `default` holds up, add the cell to the definition.
+
 ### A split with a parent branch (`feature@7`)
 
 `feature@7` is `feature@6`, except that a split ticket does not close with its last part: the feature is reviewed as a whole, then a human merges it (`split → in-review` by `parts_done`, instead of `split → done`). `feature@4` to `feature@6` and their parts keep their rules.

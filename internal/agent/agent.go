@@ -171,6 +171,9 @@ type Agent struct {
 	DelegateOffReason string
 	// SubagentMaxTurns is the turn limit of each of the agent's subagent calls.
 	SubagentMaxTurns int
+	// BySize are the cells of the definition's `model_by_size`, keyed by Cells, their models resolved;
+	// nil when it has none, or when the repository sets the agent's model or effort (Sized).
+	BySize map[string]Cell
 }
 
 // Config is the loaded harness/ directory: Claude settings and every agent. After ForRepo, they are a
@@ -327,7 +330,11 @@ func (c Config) ForRepo(r RepoSettings) (Config, error) {
 }
 
 // apply returns the agent with the repository's settings over its definition's, its tool rules added.
+// A model or an effort the repository sets turns the definition's `model_by_size` off.
 func (set RepoAgent) apply(a Agent, aliases map[string]string) (Agent, error) {
+	if set.Model != "" || set.Effort != "" {
+		a.BySize = nil
+	}
 	if set.Model != "" {
 		id, err := resolveModel(set.Model, aliases)
 		if err != nil {
@@ -454,7 +461,9 @@ type agentFile struct {
 	Delegation       string `yaml:"delegation"`
 	DelegationReason string `yaml:"delegation_reason"`
 	SubagentMaxTurns *int   `yaml:"subagent_max_turns"`
-	Tools            struct {
+	// ModelBySize chooses the model by the ticket's size and design (Cells).
+	ModelBySize map[string]cellFile `yaml:"model_by_size"`
+	Tools       struct {
 		Allow []string `yaml:"allow"`
 		Deny  []string `yaml:"deny"`
 	} `yaml:"tools"`
@@ -650,6 +659,9 @@ func build(d definition, claude Claude) (Agent, error) {
 		a.DelegateOffReason = "defaults.delegation is off in claude.yaml"
 	}
 	if a.SubagentMaxTurns, err = subagentTurns(af.SubagentMaxTurns, claude.SubagentMaxTurns); err != nil {
+		return Agent{}, err
+	}
+	if a.BySize, err = buildCells(af.ModelBySize, a, claude.Models); err != nil {
 		return Agent{}, err
 	}
 	return a, nil

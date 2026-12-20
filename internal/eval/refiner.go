@@ -39,7 +39,7 @@ func (Refiner) Originals(ctx context.Context, src Source, t Ticket) ([]Original,
 		if err != nil {
 			return nil, nil, err
 		}
-		o := Original{Ticket: t.ID, Round: run.Round, Designed: t.Designed, HasDesign: dispatch.HasDesign(f.Ticket.Body),
+		o := Original{Ticket: t.ID, Round: run.Round, Designed: t.Designed, Size: t.Size, HasDesign: dispatch.HasDesign(f.Ticket.Body),
 			Spec: dispatch.ReplaySpec{Ticket: t.ID, Agent: AgentRefiner, Round: run.Round}}
 		if !f.Found {
 			o.Skip = "no refinement that asked or refined"
