@@ -35,6 +35,7 @@ func TestStatsFlags(t *testing.T) {
 			statsFlags{since: time.Date(2026, 12, 1, 8, 0, 0, 0, time.UTC), format: "json", bot: "ai-bot", harnessDir: "h"}, ""},
 		{"today", []string{"--since", "2026-12-18"}, statsFlags{since: time.Date(2026, 12, 18, 0, 0, 0, 0, time.UTC), format: "md", harnessDir: "/opt/harness"}, ""},
 		{"an unknown format (AC-15)", []string{"--format", "xml"}, statsFlags{}, "--format:"},
+		{"the outcome table", []string{"--by", "outcome"}, statsFlags{since: now.AddDate(0, 0, -7), by: "outcome", format: "md", harnessDir: "/opt/harness"}, ""},
 		{"an unknown table", []string{"--by", "day"}, statsFlags{}, "--by:"},
 		{"a since that is no time", []string{"--since", "last week"}, statsFlags{}, "--since:"},
 		{"a since in the future", []string{"--since", "2026-12-19"}, statsFlags{}, "--since:"},

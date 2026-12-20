@@ -192,6 +192,8 @@ type Run struct {
 	// and that runs again after it resets; never both.
 	Failed   bool
 	Deferred bool
+	// Cause is why a failed run failed, when the comment tells it; empty otherwise.
+	Cause Cause
 	// Record is the run's record; nil when the comment has none that can be read.
 	Record *Record
 }
@@ -297,8 +299,18 @@ var footerLine = regexp.MustCompile(`<sub>([a-z][a-z0-9-]*) · .*· ~\$(\d+(?:\.
 var runTagAgent = regexp.MustCompile(`<!-- ai-harness:run agent=([a-z][a-z0-9-]*) `)
 
 // failureTexts start the comments of runs that did not do their job.
-var failureTexts = []string{"agent stopped:", "could not answer:", "This run never reported", "Ticket budget reached",
+var failureTexts = []string{"agent stopped:", "could not answer:", "This run never reported", budgetText,
 	"agent was stopped: the job's time ran out", "The job ran out of time"}
+
+// Cause is why a run failed.
+type Cause string
+
+// CauseBudget is a run refused before it started, because the ticket had spent its budget. It is only
+// read from the refusal's text ("Ticket budget reached"), never written in a record.
+const CauseBudget Cause = "budget"
+
+// budgetText is the failure text of a run refused at the ticket's budget.
+const budgetText = "Ticket budget reached"
 
 // Failure reports whether a comment's text is that of a run that did not do its job. A record's
 // outcome is failed exactly for these comments.
@@ -325,9 +337,12 @@ func fallback(body string) (Run, bool) {
 	}
 	if Failure(body) {
 		run.Failed, found = true, true
+		if strings.Contains(body, budgetText) {
+			run.Cause = CauseBudget
+		}
 	}
 	if found && strings.Contains(body, DeferredMarker) {
-		run.Failed, run.Deferred = false, true
+		run.Failed, run.Deferred, run.Cause = false, true, ""
 	}
 	if run.Agent == "" {
 		if m := runTagAgent.FindStringSubmatch(body); m != nil {

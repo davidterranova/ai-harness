@@ -12,11 +12,14 @@ import (
 )
 
 // Tables are the tables `--by` selects: the tickets (with those at or over budget), the totals by
-// agent, model, workflow and week, and the challenger's counts.
-var Tables = []string{"ticket", "agent", "model", "workflow", "week", "challenge"}
+// agent, model, workflow and week, the challenger's counts, and the outcomes.
+var Tables = []string{"ticket", "agent", "model", "workflow", "week", "challenge", "outcome"}
 
 // withChallenges tells whether the selection by shows the challenger's counts.
 func withChallenges(by string) bool { return by == "" || by == "challenge" }
+
+// withOutcomes tells whether the selection by shows the outcome table.
+func withOutcomes(by string) bool { return by == "" || by == "outcome" }
 
 // Formats are the output formats: Markdown rounds costs to cents, JSON and CSV keep them unrounded.
 var Formats = []string{"md", "json", "csv"}
@@ -108,6 +111,9 @@ func writeMarkdown(w io.Writer, repo string, r Report, by string) error {
 		b.WriteString("\n## Challenges\n\nThe refinements of the period that the challenger read (`refinement.challenge: on` or `risky`), their findings, and the `/ai fix` comments that followed a challenged refinement: what the challenger missed.\n\n")
 		fmt.Fprintf(&b, "| %s |\n|---|---|---|---|---|---|\n| %s |\n", ChallengeColumns, r.Challenges.Cells())
 	}
+	if withOutcomes(by) {
+		r.Outcomes.markdown(&b)
+	}
 	_, err := io.WriteString(w, b.String())
 	return err
 }
@@ -185,9 +191,13 @@ func writeJSON(w io.Writer, repo string, r Report, by string) error {
 		ByWorkflow *[]totalJSON    `json:"by_workflow,omitempty"`
 		ByWeek     *[]totalJSON    `json:"by_week,omitempty"`
 		Challenges *challengesJSON `json:"challenges,omitempty"`
+		Outcomes   *outcomesJSON   `json:"outcomes,omitempty"`
 	}{Repo: repo, From: r.From.UTC().Format(time.RFC3339), To: r.To.UTC().Format(time.RFC3339)}
 	if withChallenges(by) {
 		doc.Challenges = r.Challenges.json()
+	}
+	if withOutcomes(by) {
+		doc.Outcomes = r.Outcomes.json()
 	}
 	if by == "" || by == "ticket" {
 		doc.Tickets, doc.OverBudget = ticketsJSON(r.Tickets), ticketsJSON(r.OverBudget)
@@ -229,6 +239,9 @@ func writeCSV(w io.Writer, r Report, by string) error {
 	}
 	if withChallenges(by) {
 		blocks = append(blocks, r.Challenges.csv())
+	}
+	if withOutcomes(by) {
+		blocks = append(blocks, r.Outcomes.csv())
 	}
 	for i, block := range blocks {
 		if i > 0 {
