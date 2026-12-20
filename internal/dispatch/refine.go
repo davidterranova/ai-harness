@@ -241,17 +241,55 @@ func renderSplit(parts []subticket) string {
 	return b.String()
 }
 
-// findSplit locates the proposed-split section of a body: from its heading to the original request.
+// findSplit locates the proposed-split section of a body: from its heading to the original request, or
+// to the design block when that comes after the split. A heading inside the design block is not the
+// split's (#446), and when the text before the parts holds the heading more than once (a section that
+// quotes it), the split's is the last one before its first part.
 func findSplit(body string) (start, end int, ok bool) {
 	end = len(body)
 	if i := strings.Index(body, originalBegin); i >= 0 {
 		end = i
 	}
-	i := strings.Index(body[:end], "\n"+splitHeading)
-	if i < 0 {
+	dStart, dEnd, hasDesign := findDesign(body)
+	outside := func(i int) bool { return !hasDesign || i < dStart || i >= dEnd }
+	firstPart := end
+	for from := 0; from < end; {
+		i := strings.Index(body[from:end], subticketBegin)
+		if i < 0 {
+			break
+		}
+		if outside(from + i) {
+			firstPart = from + i
+			break
+		}
+		from += i + len(subticketBegin)
+	}
+	start = -1
+	for from := 0; from < end; {
+		i := strings.Index(body[from:end], "\n"+splitHeading)
+		if i < 0 {
+			break
+		}
+		at := from + i + 1
+		from = at + len(splitHeading)
+		if !outside(at) {
+			continue
+		}
+		if start >= 0 && at > firstPart {
+			break // a heading inside a part
+		}
+		start = at
+		if firstPart == end {
+			break // no part to anchor to: the first heading is the split's
+		}
+	}
+	if start < 0 {
 		return 0, 0, false
 	}
-	return i + 1, end, true
+	if hasDesign && dStart > start && dStart < end {
+		end = dStart
+	}
+	return start, end, true
 }
 
 // architectSplitSection returns the proposed-split section of a body, as it is written, when the
@@ -416,7 +454,12 @@ func (r *stateRun) writeRefinement(ctx context.Context, rf refinement, original,
 // run, nil when none. ai/working stays on until the report is posted (FR-8).
 func (r *stateRun) deliverRefinement(ctx context.Context, rf refinement, previous *designVerdict, in refineInput) error {
 	s, number := r.s, r.is.Number
-	w, err := r.writeRefinement(ctx, rf, in.original, r.is.Body)
+	// The description is read right before it is written, so a write made during the run is kept (#446).
+	current, err := s.T.GetIssue(ctx, number)
+	if err != nil {
+		return fmt.Errorf("read the description of #%d before writing the refinement: %w", number, err)
+	}
+	w, err := r.writeRefinement(ctx, rf, in.original, current.Body)
 	if err != nil {
 		return err
 	}

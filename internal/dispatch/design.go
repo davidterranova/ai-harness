@@ -333,8 +333,8 @@ func insertDesign(body, block string) string {
 	if i := strings.Index(body, originalBegin); i >= 0 {
 		at = i
 	}
-	if i := strings.Index(body[:at], "\n"+splitHeading); i >= 0 {
-		at = i + 1
+	if start, _, ok := findSplit(body); ok {
+		at = start
 	}
 	before := body[:at]
 	switch {
@@ -352,8 +352,8 @@ func insertDesign(body, block string) string {
 func refinedTicket(body string) string {
 	refined, _ := splitBody(body)
 	refined = withoutVerdict(withoutDesign(refined))
-	if i := strings.Index(refined, "\n"+splitHeading); i >= 0 {
-		refined = refined[:i]
+	if start, _, ok := findSplit(refined); ok {
+		refined = refined[:start]
 	}
 	return strings.TrimSpace(refined)
 }
@@ -418,17 +418,28 @@ func currentSplit(body string) []subticket {
 // and replaces the run's comment with a report. Without a split in the report, the split is unchanged.
 func (r *stateRun) deliverDesign(ctx context.Context, rep designReport) error {
 	s, number := r.s, r.is.Number
-	body := insertDesign(r.is.Body, renderDesign(rep.Design))
-	before := currentSplit(r.is.Body)
+	// The description is read right before it is written, so a write made during the run is kept.
+	current, err := s.T.GetIssue(ctx, number)
+	if err != nil {
+		return fmt.Errorf("read the description of #%d before writing the design: %w", number, err)
+	}
+	body := insertDesign(current.Body, renderDesign(rep.Design))
+	before := currentSplit(current.Body)
 	if len(rep.Subtickets) > 0 {
 		body = replaceSplit(body, rep.Subtickets)
+	}
+	if got, _ := currentDesign(body); got != rep.Design {
+		return fmt.Errorf("the design was not written in the description of #%d: the description the engine built holds no design block, or another one; the description is unchanged, and `/ai retry` writes the design again", number)
 	}
 	if err := s.T.EditIssueBody(ctx, number, body); err != nil {
 		return fmt.Errorf("write the design in the description of #%d: %w", number, err)
 	}
+	if err := s.designWritten(ctx, number); err != nil {
+		return err
+	}
 	s.setAgentLabel(ctx, number, "")
 	var b strings.Builder
-	fmt.Fprintf(&b, "📐 **The `%s` agent designed this ticket.**", r.agent.Name)
+	fmt.Fprintf(&b, "📐 **The `%s`"+designedReport, r.agent.Name)
 	if rep.Summary != "" {
 		b.WriteString(" " + rep.Summary)
 	}
@@ -448,6 +459,38 @@ func (r *stateRun) deliverDesign(ctx context.Context, rep designReport) error {
 		return err
 	}
 	s.Log.Info("design delivered", "issue", number, "agent", r.agent.Name, "open_options", len(openOptions(rep.Design)))
+	return nil
+}
+
+// designedReport is in the report of an architect round that delivered a design.
+const designedReport = " agent designed this ticket.**"
+
+// refuseUndesigned refuses `/ai approve` on a ticket whose description holds no design. It tells a
+// ticket never designed apart from one whose last architect report delivered a design that the
+// description no longer holds (#446).
+func (s *Service) refuseUndesigned(ctx context.Context, cmd Command, number int64) error {
+	comments, err := s.T.ListComments(ctx, number)
+	if err != nil {
+		return fmt.Errorf("list comments of #%d: %w", number, err)
+	}
+	for _, c := range comments {
+		if c.Author == s.Bot && strings.Contains(c.Body, "📐 **The `") && strings.Contains(c.Body, designedReport) {
+			return s.refuse(ctx, number, cmd, "The design is missing from the description: the architect's last report delivered one, but the description holds no design block, so there is nothing to approve. `/ai retry` writes the design again.")
+		}
+	}
+	return s.refuse(ctx, number, cmd, "This ticket has no design yet, so there is nothing to approve: wait for the architect's report, or `/ai retry` if it failed.")
+}
+
+// designWritten reads the description back after the design was written, and fails when it holds no
+// design block: a run never reports a design the description lost (#446).
+func (s *Service) designWritten(ctx context.Context, number int64) error {
+	is, err := s.T.GetIssue(ctx, number)
+	if err != nil {
+		return fmt.Errorf("read the description of #%d back after writing the design: %w", number, err)
+	}
+	if !HasDesign(is.Body) {
+		return fmt.Errorf("the design is missing from the description of #%d right after the engine wrote it; `/ai retry` writes it again", number)
+	}
 	return nil
 }
 

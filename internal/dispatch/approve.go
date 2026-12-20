@@ -97,7 +97,7 @@ func (s *Service) approve(ctx context.Context, number int64, cmd Command) error 
 		return s.refuse(ctx, number, cmd, fmt.Sprintf("The %s is still working on this ticket: approve it once its report is in.", planner.Name))
 	}
 	if _, designed := currentDesign(is.Body); planner.CanDesign && !designed {
-		return s.refuse(ctx, number, cmd, "This ticket has no design yet, so there is nothing to approve: wait for the architect's report, or `/ai retry` if it failed.")
+		return s.refuseUndesigned(ctx, cmd, number)
 	}
 	// On a workflow version with the design_required move, the refiner's verdict routes the approval:
 	// "required" sends the ticket to the architect, before any part of a split is created.
