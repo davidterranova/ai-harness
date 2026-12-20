@@ -84,17 +84,7 @@ func ParseQuestion(body string) (QuestionInfo, bool) {
 			question = question[:i]
 		}
 	}
-	fence := false
-	for _, line := range strings.Split(question, "\n") {
-		if strings.HasPrefix(strings.TrimSpace(line), "```") {
-			fence = !fence
-			continue
-		}
-		if !fence && numberedItem.MatchString(line) {
-			info.Questions++
-		}
-	}
-	info.Questions = max(info.Questions, 1)
+	info.Questions = max(len(questionItems(question)), 1)
 	return info, true
 }
 

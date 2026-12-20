@@ -13,7 +13,7 @@ import (
 // A replay rebuilds the request an agent run made, so that `harness eval` can run it again with a
 // candidate configuration (#394, O-1). The Service it runs on reads the ticket's history as it was
 // before the run (a read-only view the eval builds), and Dir and States.Work are a scratch checkout of
-// the commit the run saw. Only the review path replays for now.
+// the commit the run saw. The review path and the first refinement replay (#403).
 
 // ReplaySpec names the run to rebuild: the ticket, the agent of the state that ran, and its round.
 type ReplaySpec struct {
@@ -32,11 +32,12 @@ type Replay struct {
 }
 
 // ErrReplayUnsupported is a replay of an agent this version cannot rebuild.
-var ErrReplayUnsupported = errors.New("only the reviewer's runs can be replayed")
+var ErrReplayUnsupported = errors.New("only the reviewer's runs and the first refinement can be replayed")
 
 // ReplayRequest rebuilds the request of the run spec names with the code a real run uses: the state
 // of the ticket's pinned workflow version whose agent spec names, with its prompt override, and the
-// task gathered as the real run gathers it (gatherReview), ending with its limits section and fitted.
+// task gathered as the real run gathers it (gatherReview, gatherRefine), ending with its limits section
+// and fitted. A refiner replays its first refinement only (spec.Round 0 or 1).
 // It writes nothing to the forge, runs no agent, and checks out nothing: the checkout is the
 // caller's. It does run the repository's checks in Dir, as the real run does (FR-7), so the caller
 // must keep tokens out of that environment.
@@ -56,35 +57,68 @@ func (s *Service) ReplayRequest(ctx context.Context, spec ReplaySpec) (Replay, e
 	if err != nil {
 		return Replay{}, err
 	}
-	if !a.CanReview {
+	if !a.CanReview && !a.CanRefine {
 		return Replay{}, fmt.Errorf("replay #%d with %s: %w", spec.Ticket, a.Name, ErrReplayUnsupported)
+	}
+	if a.CanRefine && spec.Round > 1 {
+		// The forge keeps no history of the description: only the first refinement, which started from
+		// the author's request, can be rebuilt as it was.
+		return Replay{}, fmt.Errorf("replay #%d: refinement %d: only the first refinement replays: %w", spec.Ticket, spec.Round, ErrReplayUnsupported)
 	}
 	comments, err := s.T.ListComments(ctx, is.Number)
 	if err != nil {
 		return Replay{}, fmt.Errorf("list comments of #%d: %w", is.Number, err)
 	}
-	pr, err := s.pullForIssue(ctx, is.Number)
-	if err != nil {
-		return Replay{}, fmt.Errorf("nothing to review: %w", err)
-	}
-	reviewed, err := s.States.Work.HeadCommit(ctx)
-	if err != nil {
-		return Replay{}, fmt.Errorf("read the commit under review: %w", err)
-	}
 	r := &stateRun{s: s, is: is, w: w, state: state, agent: a, comments: comments}
-	in, err := r.gatherReview(ctx, pr, reviewed)
+	var t task
+	if a.CanRefine {
+		t, err = r.replayRefine(ctx)
+	} else {
+		t, err = r.replayReview(ctx, spec)
+	}
 	if err != nil {
 		return Replay{}, err
 	}
-	if spec.Round > 0 && in.round != spec.Round {
-		return Replay{}, fmt.Errorf("replay #%d: the history before the run gives round %d, not %d", spec.Ticket, in.round, spec.Round)
-	}
-	text, _, _, err := s.fitTask(in.task, a)
+	text, _, _, err := s.fitTask(t, a)
 	if err != nil {
 		return Replay{}, err
 	}
 	req := agent.Request{Agent: a, Dir: s.Dir, Delegation: s.delegationFor(a), Task: text}
 	return Replay{Request: req, CurrentText: true}, nil
+}
+
+// replayReview gathers a review round's task as the real review does, with the commit under review
+// checked out in States.Work, and checks that the history before the run gives spec's round.
+func (r *stateRun) replayReview(ctx context.Context, spec ReplaySpec) (task, error) {
+	s := r.s
+	pr, err := s.pullForIssue(ctx, r.is.Number)
+	if err != nil {
+		return nil, fmt.Errorf("nothing to review: %w", err)
+	}
+	reviewed, err := s.States.Work.HeadCommit(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("read the commit under review: %w", err)
+	}
+	in, err := r.gatherReview(ctx, pr, reviewed)
+	if err != nil {
+		return nil, err
+	}
+	if spec.Round > 0 && in.round != spec.Round {
+		return nil, fmt.Errorf("replay #%d: the history before the run gives round %d, not %d", spec.Ticket, in.round, spec.Round)
+	}
+	return in.task, nil
+}
+
+// replayRefine gathers a first refinement's task as the real refine does. Before the first refinement
+// the description was the author's request, which a refined description keeps collapsed (splitBody):
+// the replay reads the ticket with that request as its description. The first round has no answer.
+func (r *stateRun) replayRefine(ctx context.Context) (task, error) {
+	base, err := r.s.T.DefaultBranch(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("default branch: %w", err)
+	}
+	_, r.is.Body = splitBody(r.is.Body)
+	return r.gatherRefine(base).task, nil
 }
 
 // replayState is the state of the ticket's pinned workflow version that the agent runs in: the first
