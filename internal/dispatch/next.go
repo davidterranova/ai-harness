@@ -199,6 +199,14 @@ func (s *Service) replyNext(ctx context.Context, number int64, cmd Command, body
 // the state the run left the ticket in. The description block is brought up to date too, and, once
 // the text that reports the run's cost is posted, the cost section.
 func (s *Service) finishRun(ctx context.Context, ticket, commentID int64, body string) error {
+	// A claim the sweep rewrote is another run's now: a job whose runner came back too late leaves it
+	// as the sweep wrote it (FR-16). A failed read does not hold the report back.
+	if lost, err := s.claimSwept(ctx, ticket, commentID); err != nil {
+		s.Log.Warn("cannot tell whether the run was marked lost", "issue", ticket, "error", err)
+	} else if lost {
+		s.Log.Warn("run marked lost: its report is not posted", "issue", ticket, "run", s.RunID)
+		return nil
+	}
 	s.syncNext(ctx, ticket)
 	if err := s.T.EditComment(ctx, commentID, nextactions.AppendTo(body, s.nextBlock(ctx, ticket, ticket, false))); err != nil {
 		return err

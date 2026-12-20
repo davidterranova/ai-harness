@@ -251,11 +251,12 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 		if _, err := fmt.Fprintf(stdout, "woke %d deferred run(s)\n", woke); err != nil {
 			return err
 		}
-		swept, err := dispatch.SweepStale(ctx, client, bot, time.Now(), *staleAfter, next)
+		// A ticket that cannot be swept does not keep the others from it; its error is returned at the end.
+		swept, err := dispatch.Sweep{T: client, Bot: bot, Catalog: cat, Next: next, Log: log}.Run(ctx, time.Now(), *staleAfter)
 		if err != nil {
-			return errors.Join(append(partErrs, err)...)
+			partErrs = append(partErrs, fmt.Errorf("sweep: %w", err))
 		}
-		if _, err := fmt.Fprintf(stdout, "failed %d run(s) that never reported\n", swept); err != nil {
+		if err := printSweep(stdout, swept); err != nil {
 			return err
 		}
 		// Shows each part's state on the split messages of its parent; a failure is only logged.
@@ -602,6 +603,13 @@ func checkNotRetired(ctx context.Context, base, dir string, published map[string
 }
 
 // isTrue reads a boolean switch from an Actions variable: an unset variable is false.
+// printSweep writes what the sweep did: the runs the age rule failed, and the lost runs it re-ran or
+// failed.
+func printSweep(w io.Writer, r dispatch.SweepResult) error {
+	_, err := fmt.Fprintf(w, "failed %d run(s) that never reported\nre-ran %d lost run(s)\nfailed %d lost run(s)\n", r.Stale, r.LostRerun, r.LostFailed)
+	return err
+}
+
 func isTrue(v string) bool {
 	switch strings.ToLower(strings.TrimSpace(v)) {
 	case "1", "true", "yes", "on":
