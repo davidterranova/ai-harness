@@ -52,6 +52,9 @@ func (Reviewer) Originals(ctx context.Context, src Source, t Ticket) ([]Original
 			continue
 		}
 		rec := h.Reviews[i]
+		if n := countRound(h.Reviews, run.Round); n > 1 {
+			o.Flags = append(o.Flags, fmt.Sprintf("%d reviews of round %d: the first, on #%d, is replayed", n, run.Round, rec.Pull.Number))
+		}
 		readCost(&o, rec)
 		o.Checkout = CheckoutSpec{Pull: rec.Pull.Number, Base: rec.Pull.Base, Head: rec.Head, Submitted: rec.Submitted, Started: o.Cutoff}
 		truth, unparsed := confirmed(rec)
@@ -60,6 +63,18 @@ func (Reviewer) Originals(ctx context.Context, src Source, t Ticket) ([]Original
 		out = append(out, o)
 	}
 	return out, counts, nil
+}
+
+// countRound counts the reviews of a round: more than one when the ticket has several reviewed pull
+// requests.
+func countRound(rs []dispatch.ReviewRecord, round int) int {
+	n := 0
+	for _, r := range rs {
+		if r.Round == round {
+			n++
+		}
+	}
+	return n
 }
 
 // readCost reads the original run's model, effort, cost and turns from its review's usage records: the

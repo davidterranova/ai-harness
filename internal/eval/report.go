@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 )
 
@@ -47,16 +48,19 @@ type Side struct {
 
 // RunLine is one run of the report.
 type RunLine struct {
-	Ticket    int64
-	Round     int
-	Designed  bool
-	Original  Side
-	Candidate Side
-	Estimate  float64
-	Outcome   string
-	Reason    string
-	Score     *Score
-	Flags     []string
+	Ticket int64
+	Round  int
+	// Designed is whether the ticket's description holds a design block (FR-14): it picks the totals'
+	// group. SetDesigned is what the set says; a difference is flagged.
+	Designed    bool
+	SetDesigned bool
+	Original    Side
+	Candidate   Side
+	Estimate    float64
+	Outcome     string
+	Reason      string
+	Score       *Score
+	Flags       []string
 }
 
 // Total is the sum of a group of runs.
@@ -132,10 +136,23 @@ func (r Report) Notes() []string {
 	if r.Replayed {
 		notes = append(notes, "The checks were run again on the scratch checkout: the candidate saw a fresh checks report, not the original one.")
 	}
+	if r.zeroSubstitute() {
+		notes = append(notes, "No original run of the selection has a readable cost: the substituted estimates are $0, so --max-usd cannot stop those runs.")
+	}
 	if n := r.Counts[CountFailedOriginals]; n > 0 {
 		notes = append(notes, fmt.Sprintf("At least %d failed original %s run(s) were left out: they posted no review to score against.", n, r.Agent))
 	}
 	return notes
+}
+
+// zeroSubstitute reports whether an estimate was substituted with no known cost to take (EC-12).
+func (r Report) zeroSubstitute() bool {
+	for _, l := range r.Runs {
+		if l.Estimate == 0 && slices.Contains(l.Flags, FlagSubstituted) {
+			return true
+		}
+	}
+	return false
 }
 
 // Write prints the report in the format.
@@ -277,6 +294,7 @@ type jsonRun struct {
 	Ticket      int64      `json:"ticket"`
 	Round       int        `json:"round"`
 	Designed    bool       `json:"designed"`
+	SetDesigned bool       `json:"set_designed"`
 	Original    Side       `json:"original"`
 	Candidate   Side       `json:"candidate"`
 	EstimateUSD float64    `json:"estimate_usd"`
@@ -309,7 +327,7 @@ func (r Report) writeJSON(w io.Writer) error {
 		out.Notes = []string{}
 	}
 	for _, l := range r.Runs {
-		j := jsonRun{Ticket: l.Ticket, Round: l.Round, Designed: l.Designed, Original: l.Original, Candidate: l.Candidate,
+		j := jsonRun{Ticket: l.Ticket, Round: l.Round, Designed: l.Designed, SetDesigned: l.SetDesigned, Original: l.Original, Candidate: l.Candidate,
 			EstimateUSD: l.Estimate, Outcome: l.Outcome, Reason: l.Reason, NewFindings: []string{}, Flags: l.Flags}
 		if j.Flags == nil {
 			j.Flags = []string{}

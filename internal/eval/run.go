@@ -106,10 +106,12 @@ func Evaluate(ctx context.Context, o Options) (Report, error) {
 		xs, counts, err := o.Scorer.Originals(ctx, &hist, t)
 		if err != nil {
 			// EC-13: a forge error skips the ticket's runs, with the error.
-			o.Log.Warn("eval run skipped", "issue", t.ID, "agent", agentName, "error", err)
 			for _, r := range t.Runs {
 				if r.Agent == agentName {
-					rep.Runs = append(rep.Runs, RunLine{Ticket: t.ID, Round: r.Round, Designed: t.Designed, Outcome: OutcomeSkipped, Reason: err.Error()})
+					o.Log.Info("eval run started", "issue", t.ID, "agent", agentName, "round", r.Round)
+					o.Log.Warn("eval run skipped", "issue", t.ID, "agent", agentName, "round", r.Round, "error", err)
+					// The description could not be read: the set's value is all there is.
+					rep.Runs = append(rep.Runs, RunLine{Ticket: t.ID, Round: r.Round, Designed: t.Designed, SetDesigned: t.Designed, Outcome: OutcomeSkipped, Reason: err.Error()})
 				}
 			}
 			continue
@@ -136,7 +138,8 @@ func Evaluate(ctx context.Context, o Options) (Report, error) {
 		switch {
 		case orig.Skip != "":
 			line.Outcome, line.Reason = OutcomeSkipped, orig.Skip
-			o.Log.Info("eval run skipped", "issue", orig.Ticket, "agent", agentName, "round", orig.Round, "error", orig.Skip)
+			o.Log.Info("eval run started", "issue", orig.Ticket, "agent", agentName, "round", orig.Round)
+			o.Log.Warn("eval run skipped", "issue", orig.Ticket, "agent", agentName, "round", orig.Round, "error", orig.Skip)
 		case stopped || !guard.Allows(orig.Estimate()):
 			stopped = true
 			line.Outcome = OutcomeNotRun
@@ -264,6 +267,7 @@ func (o Options) replay(ctx context.Context, orig Original, line *RunLine, rep *
 		line.Outcome, line.Reason = OutcomeSkipped, reason
 		o.Log.Warn("eval run skipped", "issue", orig.Ticket, "agent", name, "round", orig.Round, "error", err)
 	}
+	o.Log.Info("eval run started", "issue", orig.Ticket, "agent", name, "round", orig.Round, "model", o.Model, "effort", o.Effort)
 	spec := orig.Checkout
 	spec.URL, spec.Creds = o.Checkout.URL, o.Checkout.Creds
 	sc, cleanup, err := o.Prepare(ctx, spec)
@@ -299,7 +303,6 @@ func (o Options) replay(ctx context.Context, orig Original, line *RunLine, rep *
 		req.Agent.Effort = o.Effort
 	}
 	line.Candidate.Model, line.Candidate.Effort = req.Agent.Model, req.Agent.Effort
-	o.Log.Info("eval run started", "issue", orig.Ticket, "agent", name, "round", orig.Round, "model", req.Agent.Model, "effort", req.Agent.Effort)
 	res, runErr := o.Runner.Run(ctx, req)
 	line.Candidate.Turns = res.Turns
 	if res.CostUSD > 0 || res.Turns > 0 {
@@ -320,16 +323,19 @@ func (o Options) replay(ctx context.Context, orig Original, line *RunLine, rep *
 	}
 	sc2 := o.Scorer.Score(orig, res, runErr)
 	line.Score = &sc2
+	fields := []any{"issue", orig.Ticket, "agent", name, "round", orig.Round, "model", req.Agent.Model, "effort", req.Agent.Effort,
+		"outcome", line.Outcome, "cost_usd", res.CostUSD, "turns", res.Turns}
 	if runErr != nil {
-		o.Log.Warn("eval run ended", "issue", orig.Ticket, "agent", name, "round", orig.Round, "outcome", line.Outcome, "error", runErr)
+		o.Log.Warn("eval run ended", append(fields, "error", runErr)...)
 		return
 	}
-	o.Log.Info("eval run ended", "issue", orig.Ticket, "agent", name, "round", orig.Round, "outcome", line.Outcome, "cost_usd", res.CostUSD, "turns", res.Turns)
+	o.Log.Info("eval run ended", fields...)
 }
 
-// newLine is a run's report line before it runs.
+// newLine is a run's report line before it runs. The ticket counts as designed when its description
+// holds a design block (FR-14); the set's value only raises the mismatch flag.
 func newLine(orig Original, o Options) RunLine {
-	l := RunLine{Ticket: orig.Ticket, Round: orig.Round, Designed: orig.Designed,
+	l := RunLine{Ticket: orig.Ticket, Round: orig.Round, Designed: orig.HasDesign, SetDesigned: orig.Designed,
 		Original: Side{Model: orig.Model, Effort: orig.Effort, CostUSD: orig.CostUSD, CostKnown: orig.CostKnown, Turns: orig.Turns, Resumed: orig.Resumed},
 		Estimate: orig.Estimate(), Candidate: Side{Model: o.Model, Effort: o.Effort}}
 	if orig.Resumed > 0 {
@@ -338,9 +344,10 @@ func newLine(orig Original, o Options) RunLine {
 	if orig.Substituted {
 		l.Flags = append(l.Flags, FlagSubstituted)
 	}
-	if orig.Skip == "" && orig.Designed != orig.HasDesign {
+	if orig.Designed != orig.HasDesign {
 		l.Flags = append(l.Flags, FlagDesignMismatch)
 	}
+	l.Flags = append(l.Flags, orig.Flags...)
 	return l
 }
 

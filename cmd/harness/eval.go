@@ -112,6 +112,17 @@ func loadEvalConfig(f evalFlags) (evalConfig, error) {
 	return c, nil
 }
 
+// evalRunner is the eval's runner: claudeRunner's, so its environment holds no forge token (NFR-1). It
+// refuses when claudeRunner gives a FailingRunner (a credential rejected) and the eval would run an
+// agent: every run would fail and count its estimate.
+func evalRunner(claude agent.Claude, projectAuth string, env []string, getenv func(string) string, log *slog.Logger, dryRun bool) (agent.Runner, error) {
+	runner := claudeRunner(claude, projectAuth, env, getenv, log)
+	if fr, ok := runner.(agent.FailingRunner); ok && !dryRun {
+		return nil, fmt.Errorf("eval: no run can start: %w", fr.Err)
+	}
+	return runner, nil
+}
+
 // runEval replays the runs of an agent with a candidate configuration and prints the report (#410).
 // It exits 0 once the report is printed, whatever the runs' outcomes, and 1 on a refusal, an
 // interruption or an error before any run (A-11).
@@ -144,9 +155,9 @@ func runEval(ctx context.Context, args []string, stdout, stderr io.Writer, geten
 	if err != nil {
 		return fmt.Errorf("project.yaml: %w", err)
 	}
-	runner := claudeRunner(agents.Claude, proj.Claude.Auth, os.Environ(), getenv, log)
-	if fr, ok := runner.(agent.FailingRunner); ok && !f.dryRun {
-		return fmt.Errorf("eval: no run can start: %w", fr.Err)
+	runner, err := evalRunner(agents.Claude, proj.Claude.Auth, os.Environ(), getenv, log, f.dryRun)
+	if err != nil {
+		return err
 	}
 	// Evaluate gives the service its read-only views: it never sees the client itself.
 	svc := &dispatch.Service{

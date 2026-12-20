@@ -21,6 +21,7 @@ type fakeScorer struct {
 	cost     map[int64]float64
 	skip     map[int64]string
 	failRead map[int64]bool
+	checkout CheckoutSpec
 }
 
 func (fakeScorer) Agent() string { return AgentReviewer }
@@ -33,7 +34,7 @@ func (f fakeScorer) Originals(_ context.Context, _ Source, t Ticket) ([]Original
 	for _, r := range t.Runs {
 		c, known := f.cost[t.ID]
 		out = append(out, Original{Ticket: t.ID, Round: r.Round, Designed: t.Designed, HasDesign: t.Designed,
-			CostUSD: c, CostKnown: known, Skip: f.skip[t.ID], Spec: dispatch.ReplaySpec{Ticket: t.ID, Agent: AgentReviewer, Round: r.Round}})
+			CostUSD: c, CostKnown: known, Skip: f.skip[t.ID], Checkout: f.checkout, Spec: dispatch.ReplaySpec{Ticket: t.ID, Agent: AgentReviewer, Round: r.Round}})
 	}
 	return out, map[string]int{CountFailedOriginals: 1}, nil
 }
@@ -236,12 +237,19 @@ func TestEvaluateSkipsAndFailsWithoutStopping(t *testing.T) {
 	if snapshot(t, mem) != before {
 		t.Error("the eval changed the forge")
 	}
+	// AC-23: each run has a start record, then an end or a skip record; the failed and the skipped ones
+	// carry the error.
 	out := logs.String()
+	for _, issue := range []string{"1", "2", "3", "5"} {
+		if !strings.Contains(out, `msg="eval run started" issue=`+issue+` agent=reviewer round=1`) {
+			t.Errorf("no start record for #%s:\n%s", issue, out)
+		}
+	}
 	for _, w := range []string{
-		`msg="eval run started" issue=1 agent=reviewer`, `msg="eval run ended" issue=1 agent=reviewer`,
-		`msg="eval run ended" issue=2 agent=reviewer round=1 outcome=failed error="max turns reached"`,
+		`msg="eval run ended" issue=1 agent=reviewer round=1 model=claude-a effort="" outcome=ok cost_usd=1 turns=1` + "\n",
+		`msg="eval run ended" issue=2 agent=reviewer round=1 model=claude-a effort="" outcome=failed cost_usd=0.5 turns=9 error="max turns reached"`,
 		`msg="eval run skipped" issue=3 agent=reviewer round=1 error="fetch refs/pull/404/head: commit not found"`,
-		`msg="eval run skipped" issue=5 agent=reviewer error="list reviews: forge down"`,
+		`msg="eval run skipped" issue=5 agent=reviewer round=1 error="list reviews: forge down"`,
 	} {
 		if !strings.Contains(out, w) {
 			t.Errorf("log misses %q:\n%s", w, out)

@@ -40,10 +40,15 @@ func TestEvalRefusesBadFlags(t *testing.T) {
 }
 
 // AC-22, NFR-1: runEval builds its runner with claudeRunner, whose environment holds no forge token.
+// (That no token reaches the scratch directory is held by TestNoTokenReachesTheScratchDirectory in
+// internal/eval, with the real Prepare.)
 func TestEvalRunnerHasNoForgeToken(t *testing.T) {
 	env := []string{"FORGE_TOKEN=secret-a", "GITEA_TOKEN=secret-b", "FORGE_APP_KEY=secret-c", "PATH=/bin"}
 	vars := map[string]string{"CLAUDE_CODE_OAUTH_TOKEN": "sk-ant-oat01-a"}
-	r := claudeRunner(agent.Claude{AuthMode: agent.AuthOAuthToken}, "", env, func(k string) string { return vars[k] }, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	r, err := evalRunner(agent.Claude{AuthMode: agent.AuthOAuthToken}, "", env, func(k string) string { return vars[k] }, slog.New(slog.NewTextHandler(io.Discard, nil)), false)
+	if err != nil {
+		t.Fatal(err)
+	}
 	cli, ok := r.(*agent.ClaudeCLI)
 	if !ok {
 		t.Fatalf("runner = %#v", r)
@@ -52,5 +57,19 @@ func TestEvalRunnerHasNoForgeToken(t *testing.T) {
 		if strings.Contains(kv, "secret-") {
 			t.Errorf("the runner's environment holds %s", kv)
 		}
+	}
+}
+
+// A rejected Claude credential refuses the eval before any run, since every run would fail and count
+// its estimate; a dry run, which runs no agent, goes on.
+func TestEvalRunnerRefusesARejectedCredential(t *testing.T) {
+	none := func(string) string { return "" }
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	claude := agent.Claude{AuthMode: agent.AuthOAuthToken}
+	if _, err := evalRunner(claude, "", nil, none, log, false); err == nil || !strings.Contains(err.Error(), "no run can start") {
+		t.Errorf("err = %v, want a refusal", err)
+	}
+	if r, err := evalRunner(claude, "", nil, none, log, true); err != nil || r == nil {
+		t.Errorf("dry run: runner %v, err %v", r, err)
 	}
 }

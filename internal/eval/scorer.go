@@ -31,8 +31,9 @@ type Source interface {
 type Original struct {
 	Ticket   int64
 	Round    int
-	Designed bool // as the set says
-	// HasDesign says whether the description holds a design block now (FR-14).
+	Designed bool // as the set says: only compared with HasDesign, for the mismatch flag
+	// HasDesign says whether the description holds a design block now (FR-14): the report groups the
+	// run by it.
 	HasDesign bool
 	// Skip is the reason the run cannot be replayed, "" when it can.
 	Skip string
@@ -44,6 +45,8 @@ type Original struct {
 	Resumed       int // resumed segments summed into the cost and the turns (EC-15)
 	// Substituted is set when the cost was unknown and the estimate is the highest known one (EC-12).
 	Substituted bool
+	// Flags are the scorer's own flags for the report line, such as an ambiguous round.
+	Flags []string
 
 	Spec dispatch.ReplaySpec
 	// Checkout is the commit to check out (without the URL and the credentials), and Cutoff the start
