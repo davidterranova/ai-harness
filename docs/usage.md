@@ -185,6 +185,44 @@ On `feature@9`, the refiner also judges, in the run it already makes, whether th
 
 A ticket migrated to `feature@9` has no verdict until its next refinement, so `/ai approve` moves it as before. Tickets on `feature@8` and earlier get no verdict: one typed into their description is ignored, and dropped at their next refinement.
 
+### Backlog (`feature@10`)
+
+`feature@10` is `feature@9` with a **Backlog** column first, for tickets that are filed but not wanted yet. A new ticket waits there, and no agent runs until a person sends it on, so filing an idea costs nothing. A repository opts in with `feature: 10` under `workflows.enabled` in `.ai-harness/project.yaml`; this repository still uses `feature@9`.
+
+| Column | Label | What happens |
+|---|---|---|
+| Backlog | `status/triage` | Nothing. New tickets wait here. `/ai refine` sends one to Refinement, `/ai design` to Architecture. |
+| Refinement, Architecture, Todo, In Progress, In Review, Split, Done | as in `feature@9` | As in `feature@9`. |
+
+`status/triage` is shared with Triage of the bug workflow: its description names both uses.
+
+The diagram shows the moves of `feature@10` that people make with commands. It leaves out the moves made by hand on the board, the moves back from Architecture and Todo to Refinement (`/ai refine`), and the `auto_approved` and `auto_started` moves, which `feature@10` publishes for the coming involvement level but no engine makes yet.
+
+```mermaid
+flowchart LR
+  BL[Backlog] -->|/ai refine| RF[Refinement]
+  BL -->|/ai design: refined before| AR[Architecture]
+  BL -.->|/ai design: never refined, then /ai approve| RF
+  RF -->|/ai design| AR
+  RF -->|/ai approve| TD[Todo]
+  AR -->|/ai approve| TD
+  RF -->|/ai approve with a split| SP[Split]
+  AR -->|/ai approve with a split| SP
+  TD -->|/ai back| BL
+  TD -->|/ai start| IP[In Progress]
+  IP -->|implementer| IR[In Review]
+  IR -->|reviewer, or /ai fix| IP
+  SP -->|parts done| IR
+  IR -->|merge, by a person| DN[Done]
+```
+
+The commands in Backlog and Todo:
+
+- **`/ai refine`** in Backlog moves the ticket to Refinement, where the refiner starts (on a paused ticket, once `/ai resume` is posted).
+- **`/ai design`** in Backlog moves a refined ticket to Architecture, where the architect starts; a proposed split stays in the description for the architect. A ticket never refined (its description holds no refinement by the engine) goes to Refinement first, and the reply says so. The reply records the request, and `/ai approve` in that stay in Refinement then sends the ticket to Architecture (by `design_required`), whatever the refiner's design verdict, also after questions and answers. The request counts only for the stay it started: after `/ai refine` from Architecture, approval follows the verdict again.
+- **`/ai back`** in Todo moves the ticket back to Backlog, and no agent runs. A part of a split moved back stays there when `/ai start` is posted on the split ticket.
+- `/ai start` and `/ai approve` in Backlog are refused, nothing moves, and the reply lists `/ai refine` and `/ai design`.
+
 ### A split with a parent branch (`feature@7`)
 
 `feature@7` is `feature@6`, except that a split ticket does not close with its last part: the feature is reviewed as a whole, then a human merges it (`split → in-review` by `parts_done`, instead of `split → done`). `feature@4` to `feature@6` and their parts keep their rules.

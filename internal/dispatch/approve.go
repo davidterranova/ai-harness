@@ -113,7 +113,7 @@ func (s *Service) approve(ctx context.Context, number int64, cmd Command) error 
 		if _, moves := w.MoveFor(state, workflow.VerbApprove); moves {
 			return s.move(ctx, number, cmd) // a bug in Confirm: approving moves it to Fix
 		}
-		return s.refuse(ctx, number, cmd, fmt.Sprintf("This ticket is in **%s**. `/ai approve` approves a refined or designed ticket, in a state where the refiner or the architect works.", state.Column))
+		return s.refuse(ctx, number, cmd, fmt.Sprintf("This ticket is in **%s**. `/ai approve` approves a refined or designed ticket, in a state where the refiner or the architect works.", state.Column)+moveList(w, state, " These commands move it on:"))
 	case is.HasLabel(labelWorking):
 		return s.refuse(ctx, number, cmd, fmt.Sprintf("The %s is still working on this ticket: approve it once its report is in.", planner.Name))
 	}
@@ -124,6 +124,12 @@ func (s *Service) approve(ctx context.Context, number int64, cmd Command) error 
 	// "required" sends the ticket to the architect, before any part of a split is created.
 	verdict, hasVerdict := designVerdict{}, false
 	if to, gated := w.DesignRequiredTarget(state); gated {
+		// `/ai design` on a ticket never refined sent it here: it goes to design, whatever the verdict.
+		if requested, err := s.designRequested(ctx, is); err != nil {
+			return err
+		} else if requested {
+			return s.approveRequestedDesign(ctx, cmd, is, w, state, to)
+		}
 		if verdict, hasVerdict = currentVerdict(is.Body); hasVerdict && verdict.required() {
 			return s.approveToDesign(ctx, cmd, is, w, state, to, verdict)
 		}
@@ -240,9 +246,7 @@ func (s *Service) approveToDesign(ctx context.Context, cmd Command, is forge.Iss
 		tail += fmt.Sprintf("\n\nTo skip the design now: `/ai stop`, then `/ai %s` to bring the ticket back to **%s** (no agent starts while it is paused), %s, `/ai approve`, and `/ai resume` once it has moved on.", back.Verb, from.Column, edit)
 	}
 	tail += fmt.Sprintf("\n\nTo skip it on a later approval in **%s**: %s before `/ai approve`.", from.Column, edit)
-	if len(currentSplit(is.Body)) > 0 {
-		tail += fmt.Sprintf("\n\nThe proposed split stays in the description for the architect; its parts are created on `/ai approve` in **%s**.", to.Column)
-	}
+	tail += splitStaysNote(is.Body, to)
 	return s.moveTicket(ctx, cmd, is, stateMove{From: from, To: to, Event: workflow.EventDesignRequired, Lead: lead, Tail: tail})
 }
 

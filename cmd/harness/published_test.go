@@ -227,6 +227,56 @@ func TestPublishedFeature9(t *testing.T) {
 	}
 }
 
+// TestPublishedFeature10 reads the real harness/ directory: feature@10 is feature@9 with Backlog
+// first, the moves out of and back to Backlog, and the moves of the `auto` involvement level (AC-8).
+func TestPublishedFeature10(t *testing.T) {
+	cat, err := workflow.LoadCatalog(os.DirFS("../../harness/workflows"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	v9, ok9 := cat.Get(workflow.Ref{Name: "feature", Version: 9})
+	v10, ok10 := cat.Get(workflow.Ref{Name: "feature", Version: 10})
+	if !ok9 || !ok10 {
+		t.Fatal("feature@9 and feature@10 must be published")
+	}
+	if first := v10.FirstState(); first.ID != "backlog" || first.Label != "status/triage" || first.Column != "Backlog" || first.OnEnter != nil {
+		t.Errorf("feature@10 first state = %+v, want Backlog (status/triage) with no agent", first)
+	}
+	if len(v10.States) != len(v9.States)+1 {
+		t.Fatalf("feature@10 has %d states, feature@9 %d", len(v10.States), len(v9.States))
+	}
+	for i, st := range v9.States {
+		got := v10.States[i+1]
+		if got.ID != st.ID || got.Label != st.Label || got.Column != st.Column || (got.OnEnter == nil) != (st.OnEnter == nil) ||
+			(got.OnEnter != nil && *got.OnEnter != *st.OnEnter) {
+			t.Errorf("feature@10 state %d = %+v, feature@9 %+v", i+1, got, st)
+		}
+	}
+	for _, tr := range v9.Transitions {
+		for _, by := range tr.By {
+			if !v10.Allows(tr.From, tr.To, by) {
+				t.Errorf("feature@10 drops the feature@9 transition %s → %s by %s", tr.From, tr.To, by)
+			}
+		}
+	}
+	added := []struct{ from, to, by string }{
+		{"backlog", "refinement", workflow.ActorHuman},
+		{"backlog", "architecture", workflow.ActorHuman},
+		{"todo", "backlog", workflow.ActorHuman},
+		{"refinement", "todo", workflow.EventActor(workflow.EventAutoApproved)},
+		{"architecture", "todo", workflow.EventActor(workflow.EventAutoApproved)},
+		{"todo", "in-progress", workflow.EventActor(workflow.EventAutoStarted)},
+	}
+	for _, a := range added {
+		if !v10.Allows(a.from, a.to, a.by) {
+			t.Errorf("feature@10 does not allow %s → %s by %s", a.from, a.to, a.by)
+		}
+		if v9.Allows(a.from, a.to, a.by) {
+			t.Errorf("feature@9 allows %s → %s by %s", a.from, a.to, a.by)
+		}
+	}
+}
+
 // TestPublishedModelAliases reads the real harness/claude.yaml: each alias that `--model` and the
 // agent definitions name resolves to its model id.
 func TestPublishedModelAliases(t *testing.T) {
