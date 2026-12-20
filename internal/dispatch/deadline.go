@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/gitops"
 )
 
 // JobReserve is the time kept free at the end of the agents job, after the job deadline, for what the
@@ -99,13 +100,68 @@ func (s *Service) runAgent(ctx context.Context, issue int64, a agent.Agent, t ta
 		return agent.Result{Delegation: req.Delegation}, &agent.UsageLimitError{Agent: a.Name, ResetAt: until, Gated: true}
 	}
 	s.logDelegation(req.Agent, req.Delegation)
+	guard, err := s.recordCheckout(ctx)
+	if err != nil {
+		return agent.Result{Delegation: req.Delegation}, err
+	}
 	run := &agentCalls{s: s, issue: issue, req: req, gate: g}
 	err = run.first(ctx, resume)
 	var tl *agent.TurnLimitError
 	if errors.As(err, &tl) {
 		err = run.afterTurnLimit(ctx, err)
 	}
+	if gerr := s.afterCall(ctx, guard, a); gerr != nil {
+		s.Log.Error("agent run changed the checkout's git state", "issue", issue, "agent", a.Name, "error", gerr)
+		return run.out, gerr
+	}
 	return run.out, s.stopped(err)
+}
+
+// guardedWork is the git checkout of the job's agent calls, which the engine guards around each call
+// (#445): Work, else States.Work. ok is false for a checkout that is not a gitops.Repo (a test's fake).
+func (s *Service) guardedWork() (repo gitops.Repo, ok bool) {
+	w := s.Work
+	if w == nil && s.States != nil {
+		w = s.States.Work
+	}
+	repo, ok = w.(gitops.Repo)
+	return repo, ok
+}
+
+// recordCheckout records the checkout's .git control files and git state before an agent call; nil
+// when the checkout is not one the engine guards.
+func (s *Service) recordCheckout(ctx context.Context) (*gitops.Guard, error) {
+	repo, ok := s.guardedWork()
+	if !ok {
+		return nil, nil
+	}
+	g, err := repo.Record(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("record the checkout before the agent run: %w", err)
+	}
+	return g, nil
+}
+
+// afterCall runs once the agent call has ended, on every outcome, and once no process of the call is
+// left (the runner reaps them): it puts back the .git control files the agent may have written (FR-11),
+// fails the run with a *gitops.StateChangedError when the agent changed the git state (FR-10), and drops
+// every change in the checkout of an agent that does not deliver, so nothing it wrote reaches a commit
+// (FR-9). An agent delivers when the engine commits its changes: it opens pull requests or reproduces.
+func (s *Service) afterCall(ctx context.Context, g *gitops.Guard, a agent.Agent) error {
+	if g == nil {
+		return nil
+	}
+	repo, _ := s.guardedWork()
+	if err := g.After(ctx, repo); err != nil {
+		return err
+	}
+	if a.CanOpenPR || a.CanReproduce {
+		return nil
+	}
+	if err := repo.Discard(ctx); err != nil {
+		return fmt.Errorf("discard what agent %s changed in the checkout: %w", a.Name, err)
+	}
+	return nil
 }
 
 // fitTask is the text a call of agent a gets for task t: t ending with the "Limits of this run" section,
@@ -215,7 +271,11 @@ func (e *neutralisedError) Unwrap() error { return e.err }
 // delegationFor is the subagent plan of a run of agent a, whose model is final: the workflow state's,
 // the repository's and the command's overrides are applied.
 func (s *Service) delegationFor(a agent.Agent) agent.Delegation {
-	return s.Agents.Plan(a, s.States != nil && s.States.Project.DelegationOff)
+	d := s.Agents.Plan(a, s.States != nil && s.States.Project.DelegationOff)
+	if d.On && s.States != nil {
+		d.Checks = slices.Clone(s.States.Project.Checks) // the scout may run them (#445, FR-6)
+	}
+	return d
 }
 
 // logDelegation logs once per run whether it delegates, why not, and the scout's model.

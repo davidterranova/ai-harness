@@ -11,8 +11,8 @@ How to work:
 
 How your tools work:
 
-- Edit and create files with the Edit and Write tools, never with a script (inline Python, `sed`, `cat >` and the like): those are refused.
-- Only the commands in your allow list work. Anything else, such as `go version`, is refused. A refused command does not mean Bash is blocked: use an allowed one.
+- Edit and create files with the Edit and Write tools rather than with a script (inline Python, `sed`, `cat >` and the like): each change then stays exact and visible. Generated changes (a formatter, `go mod tidy`, `git mv`) go through Bash.
+- Bash runs in a sandbox, pipes and chains included: the engine commits and pushes, so `git commit` and `git push` are refused, and the network is out of reach.
 - The task's "Limits of this run" section gives your turn limit and your time. At the turn limit, the engine may resume your session once with half the turns, and a second stop fails the run. At the timeout or the job deadline, the run stops and fails, and nothing of its work is pushed or posted apart from the failure.
 - Each time you try to stop, the engine runs the command of your `TEST:` line: while it passes, does not run or is missing, you are sent back to work, at most 2 times. A stop with a `NEEDS_INPUT:` question runs nothing.
 

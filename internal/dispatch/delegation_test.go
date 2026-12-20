@@ -5,6 +5,7 @@ import (
 	"context"
 	"log/slog"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -79,7 +80,7 @@ func TestRunAgentPlansDelegationFromTheFinalModel(t *testing.T) {
 			if got.On != tc.on || got.Off != tc.reason || got.M2 != tc.m2 {
 				t.Fatalf("delegation = %+v", got)
 			}
-			if res.Delegation != got {
+			if !reflect.DeepEqual(res.Delegation, got) {
 				t.Errorf("result delegation = %+v, want the run's %+v", res.Delegation, got)
 			}
 			wantFooter := "delegation on"

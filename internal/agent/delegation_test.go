@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"maps"
 	"os"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -64,7 +65,7 @@ func TestPlan(t *testing.T) {
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
-			if got := planConfig().Plan(tc.agent, tc.projectOff); got != tc.want {
+			if got := planConfig().Plan(tc.agent, tc.projectOff); !reflect.DeepEqual(got, tc.want) {
 				t.Fatalf("Plan = %+v, want %+v", got, tc.want)
 			}
 		})
@@ -326,7 +327,7 @@ func TestArgsOfADelegatingRun(t *testing.T) {
 				t.Errorf("scout has %q", tool)
 			}
 		}
-		if !slices.Contains(scout.Tools, "Bash(go test:*)") || !slices.Contains(scout.Tools, "Read") {
+		if !slices.Contains(scout.Tools, "Bash(make test)") || !slices.Contains(scout.Tools, "Read") {
 			t.Errorf("scout tools = %v, want the read and run tools kept", scout.Tools)
 		}
 	})
@@ -355,6 +356,7 @@ func TestArgsOfADelegatingRun(t *testing.T) {
 			"make fmt", "make clean", "make skill", "make dist", "make build", "make test fmt", "make format",
 			"golangci-lint fmt", "golangci-lint migrate", "golangci-lint run --fix",
 			"gofmt -w .", "git rm a.go", "git mv a.go b.go", "mkdir x", "go mod tidy",
+			"touch x", "sed -i s/a/b/ README.md", "git commit -m x", "git push", "rm -f x", // #445, AC-10
 		}
 		a, _ := cfg.Agent("implementer")
 		scout := subagents(t, Request{Agent: a, Task: "t", Delegation: cfg.Plan(a, false)})[SubagentScout]
@@ -380,22 +382,61 @@ func TestArgsOfADelegatingRun(t *testing.T) {
 		}
 	})
 
-	t.Run("broad rules are narrowed to the checks they cover", func(t *testing.T) {
-		for _, tc := range []struct {
-			allow []string
-			want  []string
+	t.Run("the scout gets a closed list, covered by the main agent's rules", func(t *testing.T) {
+		checks := []string{`test -z "$(gofmt -l .)"`, "go vet ./...", "golangci-lint run ./...", "go test ./...", "make lint"}
+		general := slices.Concat([]string{"Read", "Glob", "Grep"}, scoutReads, scoutChecks, []string{"Bash(go vet:*)", "Bash(go test:*)"})
+		for name, tc := range map[string]struct {
+			allow, checks, want []string
 		}{
-			{[]string{"Bash(make:*)"}, []string{"Bash(make check)", "Bash(make fmt-check)", "Bash(make vet)", "Bash(make lint)", "Bash(make test)", "Bash(make validate)"}},
-			{[]string{"Bash(make test:*)"}, []string{"Bash(make test)"}},
-			{[]string{"Bash(make test)"}, []string{"Bash(make test)"}},
-			{[]string{"Bash(make fmt:*)"}, nil},
-			{[]string{"Bash(golangci-lint:*)"}, []string{"Bash(golangci-lint run:*)"}},
-			{[]string{"Bash(golangci-lint run:*)"}, []string{"Bash(golangci-lint run:*)"}},
-			{[]string{"Bash(golangci-lint fmt:*)"}, nil},
-			{[]string{"Read", "Bash(go test:*)", "Bash(makefile-lint:*)"}, []string{"Read", "Bash(go test:*)", "Bash(makefile-lint:*)"}},
+			"general Bash: reads, check targets and the repository's checks": {
+				[]string{"Read", "Edit", "Write", "Glob", "Grep", "Bash"}, checks, general,
+			},
+			"general Bash without checks": {
+				[]string{"Read", "Bash"}, nil, slices.Concat([]string{"Read"}, scoutReads, scoutChecks),
+			},
+			"a broad make rule gives the check targets only": {
+				[]string{"Bash(make:*)"}, nil, []string{"Bash(make check)", "Bash(make fmt-check)", "Bash(make vet)", "Bash(make lint)", "Bash(make test)", "Bash(make validate)"},
+			},
+			"a rule the main agent lacks is not given": {
+				[]string{"Read", "Bash(go test:*)", "Bash(makefile-lint:*)"}, checks, []string{"Read", "Bash(go test:*)"},
+			},
+			"a write rule is never given": {
+				[]string{"Bash(make fmt:*)", "Bash(golangci-lint fmt:*)", "Bash(gofmt:*)"}, nil, nil,
+			},
 		} {
-			if got := scoutTools(tc.allow); !slices.Equal(got, tc.want) {
-				t.Errorf("scoutTools(%v) = %v, want %v", tc.allow, got, tc.want)
+			t.Run(name, func(t *testing.T) {
+				got := scoutTools(tc.allow, tc.checks)
+				if !slices.Equal(got, tc.want) {
+					t.Errorf("scoutTools(%v, %v) = %v, want %v", tc.allow, tc.checks, got, tc.want)
+				}
+				if slices.Contains(got, GeneralBash) {
+					t.Error("the scout got general Bash")
+				}
+			})
+		}
+	})
+
+	t.Run("a rule for each check of the repository", func(t *testing.T) {
+		for _, tc := range []struct {
+			check, want string
+		}{
+			{"go test ./...", "Bash(go test:*)"},
+			{"golangci-lint run ./...", "Bash(golangci-lint run:*)"},
+			{"go run ./cmd/harness validate --harness harness", "Bash(go run:*)"},
+			{"make lint", "Bash(make lint)"},
+			{"make test fmt", "Bash(make test fmt)"},
+			{"pytest -q", "Bash(pytest -q)"},
+			{"cargo clippy -- -D warnings", "Bash(cargo clippy:*)"},
+			{`test -z "$(gofmt -l .)"`, ""},
+			{"make lint && rm -rf x", ""},
+			{"  ", ""},
+		} {
+			got, ok := checkRule(tc.check)
+			if !ok {
+				got = ""
+			}
+			if got != tc.want {
+				t.Errorf("checkRule(%q) = %q, want %q", tc.check, got, tc.want)
 			}
 		}
 	})

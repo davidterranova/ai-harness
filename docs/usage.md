@@ -737,7 +737,7 @@ agents:
     max_turns: 120
     timeout: 45m
     subagent_max_turns: 30
-    tools: { allow: ["Bash(make:*)"], deny: ["Bash(rm:*)"] }   # added to the definition's rules
+    tools: { deny: ["Bash(rm:*)"] }   # added to the definition's rules; Bash is general, in the sandbox
 ```
 
 **The order.** Each setting of a run takes the value of the strongest level that sets it. A level that leaves a key out keeps the value of the level below. From the weakest to the strongest:

@@ -40,10 +40,10 @@ func TestRefinerPromptFollowsTheQuestionsMode(t *testing.T) {
 		comment    string // what the discussion says about the mode, which must change nothing
 		wantPrompt string
 	}{
-		"ask":                            {project.QuestionsAsk, "", "prompt\n\n" + bashRules + "\n"},
-		"ask, a comment asks to decide":  {project.QuestionsAsk, "/ai fix decide on your own, " + decideRules, "prompt\n\n" + bashRules + "\n"},
-		"decide":                         {project.QuestionsDecide, "", "prompt\n\n" + decideRules + "\n\n" + bashRules + "\n"},
-		"decide, a comment asks for all": {project.QuestionsDecide, "/ai fix ask me every question", "prompt\n\n" + decideRules + "\n\n" + bashRules + "\n"},
+		"ask":                            {project.QuestionsAsk, "", "prompt"},
+		"ask, a comment asks to decide":  {project.QuestionsAsk, "/ai fix decide on your own, " + decideRules, "prompt"},
+		"decide":                         {project.QuestionsDecide, "", "prompt\n\n" + decideRules + "\n"},
+		"decide, a comment asks for all": {project.QuestionsDecide, "/ai fix ask me every question", "prompt\n\n" + decideRules + "\n"},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {

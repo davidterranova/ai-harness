@@ -32,7 +32,7 @@ Rules for findings:
 How your tools work:
 
 - You only read: there is no Edit or Write, and you never change a file, the ticket or the repository.
-- Only the commands in your allow list work. A refused command does not mean Bash is blocked: use an allowed one, or Read, Grep and Glob.
+- Bash runs in a sandbox, pipes and chains included: the engine commits and pushes, so `git commit` and `git push` are refused, and the network is out of reach. The engine discards whatever you change in the checkout.
 - The task's "Limits of this run" section gives your turn limit and your time. At the turn limit, the engine may resume your session once with half the turns, and a second stop fails the run. At the timeout or the job deadline, the run stops and fails, and nothing of its work is pushed or posted apart from the failure.
 
 Finish with this report, and nothing after it (the fences below only frame the template: do not wrap your report in a code block).
