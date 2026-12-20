@@ -152,7 +152,8 @@ func (r Report) Notes() []string {
 	if r.CurrentText {
 		notes = append(notes, "The descriptions and comments were read as they are now: an edit made after a run is in its replayed task.")
 	}
-	if r.Replayed && r.Agent != AgentImplementer { // the implementer's task holds no checks report
+	// The implementer's task holds no checks report, and a refinement runs no check.
+	if r.Replayed && r.Agent != AgentImplementer && r.Agent != AgentRefiner {
 		notes = append(notes, "The checks were run again on the scratch checkout: the candidate saw a fresh checks report, not the original one.")
 	}
 	if r.zeroSubstitute() {
@@ -224,6 +225,9 @@ func (l RunLine) score() string {
 	if s := l.Score; s.Files != nil || s.Checks != nil {
 		return s.implementer()
 	}
+	if q := l.Score.Questions; q != nil {
+		return fmt.Sprintf("questions %d → %d, matched %s", q.Original, q.Candidate, ratio(l.Score.Num, l.Score.Den))
+	}
 	return ratio(l.Score.Num, l.Score.Den)
 }
 
@@ -238,6 +242,44 @@ func (s Score) implementer() string {
 		parts = append(parts, "checks: "+s.Checks.String())
 	}
 	return strings.Join(parts, "; ")
+}
+
+// scoreName is the name of the totals' score: the refiner's matched questions, else the recall.
+func (r Report) scoreName() string {
+	if r.Agent == AgentRefiner {
+		return "Matched questions"
+	}
+	return "Recall"
+}
+
+// matchedQuestions lists, for each scored refinement, which of the original round's questions the
+// candidate's match (FR-4).
+func (r Report) matchedQuestions() []string {
+	var out []string
+	for _, l := range r.Runs {
+		if l.Score == nil || l.Score.Questions == nil {
+			continue
+		}
+		q := l.Score.Questions
+		line := fmt.Sprintf("- #%d: the original asked %d, the candidate %d", l.Ticket, q.Original, q.Candidate)
+		switch {
+		case l.Score.Den == 0:
+			line += "; match n/a"
+		case len(q.Matched) == 0:
+			line += "; none of the original's matched"
+		default:
+			line += "; matched:"
+		}
+		out = append(out, line)
+		for _, n := range q.Matched {
+			text := ""
+			if n-1 < len(q.Questions) {
+				text = ": " + oneLine(q.Questions[n-1])
+			}
+			out = append(out, fmt.Sprintf("  - question %d%s", n, text))
+		}
+	}
+	return out
 }
 
 func (l RunLine) candidateCost() string {
@@ -275,7 +317,7 @@ func (r Report) Markdown() string {
 	if impl {
 		b.WriteString("\n## Totals\n\n| Group | Runs | Original cost | Original turns | Estimate | Candidate cost | Candidate turns | Files recall | Files precision | Checks passed |\n|---|---|---|---|---|---|---|---|---|---|\n")
 	} else {
-		b.WriteString("\n## Totals\n\n| Group | Runs | Original cost | Original turns | Estimate | Candidate cost | Candidate turns | Recall |\n|---|---|---|---|---|---|---|---|\n")
+		fmt.Fprintf(&b, "\n## Totals\n\n| Group | Runs | Original cost | Original turns | Estimate | Candidate cost | Candidate turns | %s |\n|---|---|---|---|---|---|---|---|\n", r.scoreName())
 	}
 	for _, g := range []struct {
 		name string
@@ -301,6 +343,9 @@ func (r Report) Markdown() string {
 	}
 	if len(news) > 0 {
 		b.WriteString("\n## New findings (unscored)\n\n" + strings.Join(news, "\n") + "\n")
+	}
+	if qs := r.matchedQuestions(); len(qs) > 0 {
+		b.WriteString("\n## Questions\n\n" + strings.Join(qs, "\n") + "\n")
 	}
 	if n := r.Counts[CountUnparsed]; n > 0 {
 		fmt.Fprintf(&b, "\n%d **Previous findings** line(s) could not be read or tied to an original finding: their findings count as unconfirmed.\n", n)
@@ -329,11 +374,12 @@ func yesNo(v bool) string {
 }
 
 type jsonScore struct {
-	Num     int           `json:"num"`
-	Den     int           `json:"den"`
-	Display string        `json:"display"`
-	Files   *FileOverlap  `json:"files,omitempty"`
-	Checks  *CheckOutcome `json:"checks,omitempty"`
+	Num       int            `json:"num"`
+	Den       int            `json:"den"`
+	Display   string         `json:"display"`
+	Files     *FileOverlap   `json:"files,omitempty"`
+	Checks    *CheckOutcome  `json:"checks,omitempty"`
+	Questions *QuestionScore `json:"questions,omitempty"`
 }
 
 type jsonRun struct {
@@ -379,7 +425,11 @@ func (r Report) writeJSON(w io.Writer) error {
 			j.Flags = []string{}
 		}
 		if l.Score != nil {
-			j.Score = &jsonScore{Num: l.Score.Num, Den: l.Score.Den, Display: l.score(), Files: l.Score.Files, Checks: l.Score.Checks}
+			display := ratio(l.Score.Num, l.Score.Den)
+			if l.Score.Files != nil || l.Score.Checks != nil {
+				display = l.Score.implementer()
+			}
+			j.Score = &jsonScore{Num: l.Score.Num, Den: l.Score.Den, Display: display, Files: l.Score.Files, Checks: l.Score.Checks, Questions: l.Score.Questions}
 			if l.Score.New != nil {
 				j.NewFindings = l.Score.New
 			}

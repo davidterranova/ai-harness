@@ -35,6 +35,7 @@ type Attempt struct {
 type Source interface {
 	ReviewHistory(ctx context.Context, ticket int64) (dispatch.ReviewHistory, error)
 	WorkHistory(ctx context.Context, ticket int64, agentName string) (dispatch.WorkHistory, error)
+	FirstRefinement(ctx context.Context, ticket int64, agentName string) (dispatch.FirstRefinement, error)
 }
 
 // Original is an original run to replay, with the fields every agent shares.
@@ -80,6 +81,8 @@ type Score struct {
 	// Files and Checks are the implementer's (#402): Num and Den are then the recall of Files.
 	Files  *FileOverlap
 	Checks *CheckOutcome
+	// Questions is the refiner's question score, nil for the other agents.
+	Questions *QuestionScore
 }
 
 // FileOverlap is how the files a candidate changed overlap with those the merged pull request changed
@@ -113,7 +116,7 @@ func (c CheckOutcome) String() string {
 }
 
 // Scorers are the agents `harness eval --agent` takes.
-var Scorers = map[string]Scorer{AgentReviewer: Reviewer{}, AgentImplementer: Implementer{}}
+var Scorers = map[string]Scorer{AgentReviewer: Reviewer{}, AgentRefiner: Refiner{}, AgentImplementer: Implementer{}}
 
 // ScorerFor returns the scorer of an agent, false when the eval does not support it.
 func ScorerFor(name string) (Scorer, bool) {

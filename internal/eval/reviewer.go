@@ -76,12 +76,18 @@ func countRound(rs []dispatch.ReviewRecord, round int) int {
 	return n
 }
 
-// readCost reads the original run's model, effort, cost and turns from the usage records its comment
-// or review carries: the agent's own record and its resumed segments, summed (EC-15, #402 EC-1).
-// Without a record, the footer gives the cost only (A-12). It also sets the cutoff: the run's start,
-// else posted (the review's submission, the run comment's creation).
+// readCost reads the original run's cost from the usage records its comment or review carries
+// (readRuns), with the cutoff posted (the review's submission, the run comment's creation) unless the
+// run's start is earlier.
 func readCost(o *Original, runs []usage.Run, agentName string, posted time.Time) {
 	o.Cutoff = posted
+	readRuns(o, runs, agentName)
+}
+
+// readRuns reads the original run's model, effort, cost and turns from the usage records of its
+// comment or review: the agent's own record and its resumed segments, summed (EC-15, #402 EC-1).
+// Without a record, the footer gives the cost only (A-12). The run's start moves the cutoff earlier.
+func readRuns(o *Original, runs []usage.Run, agentName string) {
 	var own *usage.Run
 	for i, r := range runs {
 		if r.Agent == agentName && !r.Segment() {

@@ -128,6 +128,56 @@ func TestReplayRequestMatchesTheRealWork(t *testing.T) {
 	}
 }
 
+// threeQuestions is a refiner's reply that asks three questions in the question layout.
+const threeQuestions = "I read the board code.\n\nNEEDS_INPUT:\n1. **Which separator does the CSV use (A-1)?**\n\n   - (a) Comma.\n   - (b) Semicolon.\n\n   Recommendation: (a).\n\n" +
+	"2. **Are closed cards exported?**\n\n   Recommendation: no.\n\n3. **Does the file start with a header row?**\n\n   Recommendation: yes.\n"
+
+// #403, FR-2: a replay of a first refinement, on the history before the run and after the ticket was
+// refined, builds the task the real run built: the original request, as its description then was,
+// and the discussion before the run.
+func TestReplayRequestMatchesTheRealFirstRefinement(t *testing.T) {
+	ctx := context.Background()
+	runner := &scriptRunner{replies: []agent.Result{
+		{Text: threeQuestions},
+		{Text: "SUMMARY: Settled.\n\nTICKET:\n" + ticket("v1")},
+	}}
+	mem, svc := refineSetup(t, runner, &fakeWork{})
+	mem.AddComment(5, "dev", "The finance team reads it in a spreadsheet.")
+	before := asOf{Memory: mem, lastComment: lastCommentID(t, mem, 5)}
+	if ran, err := svc.RunState(ctx, 5); err != nil || !ran {
+		t.Fatalf("refiner asks: %t %v", ran, err)
+	}
+	real := runner.tasks[0]
+	mem.AddComment(5, "dev", "ok")
+	if ran, err := svc.RunState(ctx, 5); err != nil || !ran {
+		t.Fatalf("refiner refines: %t %v", ran, err)
+	}
+	if !strings.Contains(rawBody(t, mem, 5), originalBegin) {
+		t.Fatalf("the ticket was not refined:\n%s", rawBody(t, mem, 5))
+	}
+
+	replay := *svc
+	replay.T = before
+	got, err := replay.ReplayRequest(ctx, ReplaySpec{Ticket: 5, Agent: "refiner", Round: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Request.Task != real {
+		t.Errorf("replayed task differs from the real one\n--- real\n%s\n--- replay\n%s", real, got.Request.Task)
+	}
+	if !got.CurrentText || got.Request.Agent.Name != "refiner" || got.Request.Dir != svc.Dir {
+		t.Errorf("replay = %+v", got)
+	}
+	if len(runner.tasks) != 2 {
+		t.Errorf("a replay runs no agent; runner got %d tasks", len(runner.tasks))
+	}
+
+	// EC-1: a later refinement cannot be rebuilt.
+	if _, err := replay.ReplayRequest(ctx, ReplaySpec{Ticket: 5, Agent: "refiner", Round: 2}); !errors.Is(err, ErrReplayUnsupported) || !strings.Contains(err.Error(), "only the first refinement") {
+		t.Errorf("replay of refinement 2: %v", err)
+	}
+}
+
 func TestReplayRequestRefuses(t *testing.T) {
 	ctx := context.Background()
 	_, svc, _ := reviewSetup(t, &scriptRunner{})

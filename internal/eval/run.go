@@ -235,6 +235,10 @@ func (o Options) selection(ctx context.Context, agentName string) ([]Ticket, err
 	}
 	var kept []Ticket
 	for _, t := range picked {
+		if r, ok := laterRefinement(t, agentName); ok { // EC-1
+			reasons = append(reasons, fmt.Sprintf("#%d: refiner round %d is not the ticket's first refinement: only the first replays, since the forge keeps no history of the description", t.ID, r.Round))
+			continue
+		}
 		is, err := o.Forge.GetIssue(ctx, t.ID)
 		switch {
 		case err != nil:
@@ -252,6 +256,20 @@ func (o Options) selection(ctx context.Context, agentName string) ([]Ticket, err
 		return nil, &RefusalError{Reasons: []string{fmt.Sprintf("the set lists no %s run", agentName)}}
 	}
 	return kept, nil
+}
+
+// laterRefinement returns a refiner run of the ticket past the first refinement, when the eval is the
+// refiner's. LoadSet refuses such a set; this holds for a set built otherwise.
+func laterRefinement(t Ticket, agentName string) (Run, bool) {
+	if agentName != AgentRefiner {
+		return Run{}, false
+	}
+	for _, r := range t.Runs {
+		if r.Agent == AgentRefiner && r.Round != 1 {
+			return r, true
+		}
+	}
+	return Run{}, false
 }
 
 // substitute gives each original without a readable cost the highest known cost of the selection

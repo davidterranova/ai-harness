@@ -14,7 +14,8 @@ import (
 // A replay rebuilds the request an agent run made, so that `harness eval` can run it again with a
 // candidate configuration (#394, O-1). The Service it runs on reads the ticket's history as it was
 // before the run (a read-only view the eval builds), and Dir and States.Work are a scratch checkout of
-// the commit the run saw. The review path replays, and the implementer's first run.
+// the commit the run saw. The review path, the first refinement (#403) and the implementer's first run
+// (#402) replay.
 
 // ReplaySpec names the run to rebuild: the ticket, the agent of the state that ran, and its round.
 type ReplaySpec struct {
@@ -33,11 +34,12 @@ type Replay struct {
 }
 
 // ErrReplayUnsupported is a replay of an agent this version cannot rebuild.
-var ErrReplayUnsupported = errors.New("only the reviewer's and the implementer's runs can be replayed")
+var ErrReplayUnsupported = errors.New("only the reviewer's runs, the first refinement and the implementer's first run can be replayed")
 
 // ReplayRequest rebuilds the request of the run spec names with the code a real run uses: the state
 // of the ticket's pinned workflow version whose agent spec names, with its prompt override, and the
-// task gathered as the real run gathers it (gatherReview), ending with its limits section and fitted.
+// task gathered as the real run gathers it (gatherReview, gatherRefine, gatherWork), ending with its limits section
+// and fitted. A refiner replays its first refinement only (spec.Round 0 or 1).
 // It writes nothing to the forge, runs no agent, and checks out nothing: the checkout is the
 // caller's. It does run the repository's checks in Dir, as the real run does (FR-7), so the caller
 // must keep tokens out of that environment.
@@ -57,6 +59,11 @@ func (s *Service) ReplayRequest(ctx context.Context, spec ReplaySpec) (Replay, e
 	if err != nil {
 		return Replay{}, err
 	}
+	if a.CanRefine && spec.Round > 1 {
+		// The forge keeps no history of the description: only the first refinement, which started from
+		// the author's request, can be rebuilt as it was.
+		return Replay{}, fmt.Errorf("replay #%d: refinement %d: only the first refinement replays: %w", spec.Ticket, spec.Round, ErrReplayUnsupported)
+	}
 	comments, err := s.T.ListComments(ctx, is.Number)
 	if err != nil {
 		return Replay{}, fmt.Errorf("list comments of #%d: %w", is.Number, err)
@@ -65,6 +72,8 @@ func (s *Service) ReplayRequest(ctx context.Context, spec ReplaySpec) (Replay, e
 	switch {
 	case a.CanReview:
 		return r.replayReview(ctx, spec)
+	case a.CanRefine:
+		return r.replayRefine(ctx)
 	case a.CanOpenPR && !a.CanReproduce && !a.CanRefine && !a.CanDesign:
 		return r.replayWork(ctx, spec)
 	}
@@ -134,6 +143,19 @@ func (r *stateRun) replayOf(t task) (Replay, error) {
 	}
 	req := agent.Request{Agent: a, Dir: s.Dir, Delegation: s.delegationFor(a), Task: text}
 	return Replay{Request: req, CurrentText: true}, nil
+}
+
+// replayRefine rebuilds a first refinement's request as the real refine does. Before the first
+// refinement the description was the author's request, which a refined description keeps collapsed
+// (splitBody): the replay reads the ticket with that request as its description. The first round has
+// no answer.
+func (r *stateRun) replayRefine(ctx context.Context) (Replay, error) {
+	base, err := r.s.T.DefaultBranch(ctx)
+	if err != nil {
+		return Replay{}, fmt.Errorf("default branch: %w", err)
+	}
+	_, r.is.Body = splitBody(r.is.Body)
+	return r.replayOf(r.gatherRefine(base).task)
 }
 
 // replayState is the state of the ticket's pinned workflow version that the agent runs in: the first
