@@ -45,6 +45,20 @@ type ClaudeCLI struct {
 	// HookExe is the absolute path of the harness executable a call's Stop hook runs (`check-hook`);
 	// a request with a StopHook fails to start without it.
 	HookExe string
+	// HookSandbox is the job's sandbox, written into each Stop hook's configuration; without it, the
+	// hook runs no check (#448).
+	HookSandbox *HookSandbox
+	// Proxy, when set, is the credential proxy of the job (TD-3): the child gets its URL as
+	// ANTHROPIC_BASE_URL and its nonce in place of the credential, never the credential itself.
+	Proxy *ProxyCredential
+}
+
+// ProxyCredential is what the claude process gets of the credential proxy.
+type ProxyCredential struct {
+	// BaseURL is the proxy's URL, on loopback in the engine's network namespace.
+	BaseURL string
+	// Nonce is the per-run value the proxy swaps for the credential.
+	Nonce string
 }
 
 // DefaultWaitDelay is the WaitDelay of a ClaudeCLI that sets none.
@@ -72,8 +86,53 @@ type InputFiles struct {
 // whatever the agent's definition and the repository's tool rules say: a deny rule wins over an
 // allow rule. A pending wakeup or cron job keeps the CLI alive after the agent's report, until it
 // fires, and the engine reads the output only once the CLI exits; nothing resumes an agent on a
-// schedule anyway.
-var engineDenied = []string{"ScheduleWakeup", "CronCreate"}
+// schedule anyway. The checkout's Claude settings are not the agent's to write (TD-4), and the file
+// tools never read the Claude configuration of home, which may hold the credential, nor the engine's
+// files of a call, which lie in ai-harness-* directories of the temporary directory (FR-5, FR-12).
+var engineDenied = []string{
+	"ScheduleWakeup", "CronCreate",
+	"Edit(.claude/**)", "Write(.claude/**)",
+	// The engine's git reads the forge's URL from .git/config and must not run the checkout's hooks (TD-7).
+	"Edit(.git/config)", "Write(.git/config)", "Edit(.git/hooks/**)", "Write(.git/hooks/**)",
+	"Read(~/.claude/**)", "Grep(~/.claude/**)", "Glob(~/.claude/**)",
+	"Read(~/.config/claude/**)", "Grep(~/.config/claude/**)", "Glob(~/.config/claude/**)",
+	"Read(//tmp/ai-harness-*/**)", "Grep(//tmp/ai-harness-*/**)", "Glob(//tmp/ai-harness-*/**)",
+	"Read(//proc/**)", "Grep(//proc/**)",
+}
+
+// refusedSettingsFiles are the checkout's Claude settings the engine reads before each call (TD-4).
+var refusedSettingsFiles = []string{".claude/settings.json", ".claude/settings.local.json"}
+
+// CheckRepoSettings refuses a call whose checkout's Claude settings hold a key that could run a
+// command outside the sandbox, pass it an environment or change it (TD-4, EC-4): hooks, statusLine,
+// a key ending in Helper, env or sandbox. The refusal names the file and the key. A file that is
+// missing is fine; one that is not a JSON object is refused too, since the CLI would read it.
+func CheckRepoSettings(dir string) error {
+	for _, name := range refusedSettingsFiles {
+		b, err := os.ReadFile(filepath.Join(dir, name))
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return &StartError{Reason: "read the checkout's Claude settings " + name, Err: err}
+		}
+		var keys map[string]json.RawMessage
+		if err := json.Unmarshal(b, &keys); err != nil {
+			return &StartError{Reason: fmt.Sprintf("the checkout's Claude settings %s are not a JSON object", name)}
+		}
+		var refused []string
+		for k := range keys {
+			if k == "hooks" || k == "statusLine" || k == "env" || k == "sandbox" || strings.HasSuffix(k, "Helper") {
+				refused = append(refused, k)
+			}
+		}
+		if len(refused) > 0 {
+			slices.Sort(refused)
+			return &StartError{Reason: fmt.Sprintf("the checkout's Claude settings %s set %s, which the engine refuses: remove it from the repository", name, strings.Join(refused, ", "))}
+		}
+	}
+	return nil
+}
 
 // Args builds the command line for a request. The task is not on it: Run sends it on stdin, which
 // `claude -p` reads when it has no prompt argument. The prompt and the subagent definitions are in
@@ -284,6 +343,10 @@ func (c *ClaudeCLI) Run(ctx context.Context, req Request) (Result, error) {
 			return Result{}, err
 		}
 	}
+	// Before each call, a resume included: a call never runs with settings that escape the sandbox (TD-4).
+	if err := CheckRepoSettings(req.Dir); err != nil {
+		return Result{}, err
+	}
 	in, remove, err := writeInputFiles(req)
 	if err != nil {
 		return Result{}, err
@@ -291,20 +354,21 @@ func (c *ClaudeCLI) Run(ctx context.Context, req Request) (Result, error) {
 	defer remove()
 	ctx, cancel := context.WithTimeout(ctx, req.Agent.Timeout)
 	defer cancel()
-	// Each call gets its own hook files, a resume included, so its count of blocks starts at 0 (FR-4).
-	hook, err := writeHookFiles(ctx, req, c.HookExe)
+	// Each call gets its own hook files, a resume included, so its count of blocks starts at 0 (FR-4),
+	// and the shell prefix of the job's sandbox (TD-1).
+	hook, err := writeHookFiles(ctx, req, c.HookExe, c.HookSandbox)
 	if err != nil {
 		return Result{}, err
 	}
 	defer hook.remove()
 	in.Settings = hook.settingsPath()
-	res, err := c.run(ctx, bin, req, in)
+	res, err := c.run(ctx, bin, req, in, hook.tmpDir())
 	res.StopHook = hook.outcome()
 	return res, err
 }
 
 // run runs the CLI once with the input files in, within ctx, the call's own context.
-func (c *ClaudeCLI) run(ctx context.Context, bin string, req Request, in InputFiles) (Result, error) {
+func (c *ClaudeCLI) run(ctx context.Context, bin string, req Request, in InputFiles, tmp string) (Result, error) {
 	args := Args(req, in)
 	if err := checkArgs(args); err != nil {
 		return Result{}, err
@@ -323,6 +387,14 @@ func (c *ClaudeCLI) run(ctx context.Context, bin string, req Request, in InputFi
 		cmd.Env = os.Environ()
 	}
 	cmd.Env = ChildEnv(cmd.Env, c.Auth)
+	if c.Proxy != nil {
+		cmd.Env = ProxiedEnv(cmd.Env, c.Auth, *c.Proxy)
+	}
+	if tmp != "" {
+		// The CLI's own temporary directory is the sandbox's, so the working-directory file each
+		// command writes lands where the CLI reads it (FR-25).
+		cmd.Env = append(slices.Clone(cmd.Env), "TMPDIR="+tmp, "CLAUDE_CODE_TMPDIR="+tmp)
+	}
 	if c.Installer != nil {
 		cmd.Env = append(slices.Clone(cmd.Env), quietCLI...)
 	}

@@ -640,6 +640,32 @@ A version can be removed from ai-harness once no open ticket there is pinned to 
 - The implementer **cannot commit, push or reach the network**. Changes it makes under `.gitea/` or `.github/` are never pushed, because a pull request from the same repository runs that branch's workflows with the repository's secrets, before anyone reviews them. The engine hands them to you as a patch in the pull request instead ([Review and merge](#review-and-merge)); the reproducer's are only reverted. Only a person's `/ai apply-ci <digest>` makes the engine push such a patch, and only the one that person read. On GitHub, the bot's App has no **Workflows** permission unless you grant it, so GitHub would refuse such a push anyway.
 - The assistant and the reviewer are **read-only**.
 - Agents run **isolated** from local configuration: the repository's own settings only, with no MCP servers and no skills.
+- Agent Bash and the project's checks run in **the sandbox** ([The sandbox](#the-sandbox)): no credential, no network but an allowlist, and writes to the checkout only.
+
+## The sandbox
+
+Every shell command an agent runs (its Bash tool, its subagents' included) and every command of the check runner (the project's checks, the reviewer's checks, the reproducer's `TEST:` command, the Stop hook's checks and `harness eval`'s scoring) runs in one engine sandbox: `bwrap` (bubblewrap) with `harness sandbox-exec` inside it. One policy covers them all, settled once at the job's start from the `.ai-harness/project.yaml` the engine loaded, never from the checkout during a run.
+
+What the boundary holds:
+
+- **No credential.** The command's environment is built from an allowlist (`PATH`, `HOME`, the locale, the Go variables, `CI` and a few more), so the forge token, the App key, `CLAUDE_CODE_OAUTH_TOKEN` and `ANTHROPIC_API_KEY` are not in it. The `claude` process itself holds only a per-run nonce: it reaches Anthropic through a credential proxy of the engine, outside the sandbox, which swaps the nonce for the real credential (both `claude.auth` modes). The command runs in its own user and PID namespaces, so it cannot read the engine's `/proc/<pid>/environ`, and the engine's run directory, `~/.claude`, `~/.config/claude` and the host's temporary directory are hidden behind empty mounts.
+- **Network through an allowlist only.** The command has its own network namespace with loopback only. HTTP and HTTPS go through the engine's egress proxy, which allows `proxy.golang.org` and `sum.golang.org`, plus the repository's `sandbox.allow_domains`, and refuses everything else: other hosts, IP addresses and redirects off the list. A raw connection, `git ls-remote` of the forge and Unix sockets (a Docker socket included) fail.
+- **Writes to the checkout only**, plus the call's own temporary directory and the toolchain caches (`go env GOCACHE`, `go env GOMODCACHE`, the user cache directory). The rest of the file system is read-only, and so are `.claude/`, `.git/config` and `.git/hooks` in the checkout.
+
+A repository adds hosts its checks need (a package registry, a toolchain download) under `sandbox.allow_domains`. The list only adds to the defaults. An entry is an exact domain or a `*.domain` pattern; a URL, a port, an IP address, an empty entry and a bare `*` are refused by `harness validate` and `harness dispatch`, naming the entry (`sandbox.allow_domains[2]`):
+
+```yaml
+sandbox:
+  allow_domains:
+    - registry.npmjs.org
+    - "*.pythonhosted.org"
+```
+
+**The checkout's Claude settings.** Before each call, a resume included, the engine reads `.claude/settings.json` and `.claude/settings.local.json` of the checkout and refuses the call when either sets `hooks`, `statusLine`, `env`, `sandbox` or a key ending in `Helper` (such as `apiKeyHelper`): those would run a command outside the sandbox or change it. The refusal names the file and the key; remove the key from the repository. Other keys, the permissions included, are read as before.
+
+**Where it runs.** Agents need a **Linux** runner with `bwrap` and user namespaces allowed. Before the first agent call of a job, the engine probes the sandbox (the OS, `bwrap`, a `bwrap` run of `true` with the real policy's namespaces and mounts). When the probe fails, no agent starts and no check runs: the run fails with `ai/failed` and a comment that names the cause and the fix. On macOS, Windows or a runner without `bwrap`, every agent run fails this way; [Runners](onboarding.md#runners) says what each kind of runner needs. On a Mac, `make in-image RUN=test-claude-it` or `RUN=eval` runs those targets in the runner image instead ([Makefile targets](#makefile-targets-this-repository)).
+
+What it does not cover: the job's own steps (the install, the checkout, `runners.agent.setup`), which run before the engine and outside the sandbox; files the runner itself can read, on a runner with no container; the toolchain caches the commands share within a job; and, on a runner that mounts the Docker socket into the job container, that socket outside the sandbox.
 
 ## Delegation
 
@@ -766,7 +792,7 @@ runners:
 | `runners.agent.container`, `runners.sync.container` | The image the job runs in. | none: the job runs on the runner |
 | `runners.agent.setup` | Shell commands, run in order, in one step before the checkout. The board-sync job has no `setup`, and `validate` rejects one. | none |
 
-`runners` is read when the workflow files are rendered, by `harness onboard` and `harness upgrade`, so a change takes effect when the workflows are rendered again. The runner needs Linux or macOS on amd64 or arm64, with `sh`, `curl`, `tar`, `git`, and `sha256sum` or `shasum`, plus the toolchain the checks need: see [Runners](onboarding.md#runners), which also says what isolation to give the agent job.
+`runners` is read when the workflow files are rendered, by `harness onboard` and `harness upgrade`, so a change takes effect when the workflows are rendered again. The agent job's runner needs Linux on amd64 or arm64, with `sh`, `curl`, `tar`, `git`, `sha256sum` or `shasum`, `bwrap` and user namespaces allowed ([The sandbox](#the-sandbox)), plus the toolchain the checks need; the board-sync job's runner may also be macOS, and needs no `bwrap`. See [Runners](onboarding.md#runners), which also says what each kind of runner needs for the sandbox and what isolation to give the agent job.
 
 ## Limits
 
@@ -825,8 +851,10 @@ A request that times out reaching a private address says so in its error and poi
 | `make` / `make check` | `fmt-check`, `vet`, `lint`, `test` and `validate`: what CI and the implementer's checks run |
 | `make test-race` | Tests with the race detector (CI cannot run it on the Pis) |
 | `make test-dist-it` | The real build of the four release targets: the archives, the checksum file and the Mach-O x86_64 header of the `darwin/amd64` binary (slow; CI runs it as its own step) |
-| `make test-claude-it` | Agent definitions against the real `claude` CLI, with your local login (costs a few cents) |
+| `make test-claude-it` | Agent definitions against the real `claude` CLI, with your local login (costs a few cents). The sandbox checks of agent Bash (`TestSandboxedCallIntegration`, `TestSandboxedStopHookIntegration`) need Linux with `bwrap`, so on a Mac use `make in-image RUN=test-claude-it`. They run once for each auth mode whose variable is set (`CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_API_KEY`), so set both to cover both |
 | `make eval EVAL_ARGS="--agent reviewer --dry-run"` | `harness eval` with `EVAL_ARGS`: needs the `FORGE_*` variables and your local Claude login, and costs what its runs cost; CI never runs it |
+| `make in-image RUN=test-claude-it` / `RUN=eval` | That target in the `go` runner image (`IN_IMAGE`, `harness-runner:main-go` by default), under the local Docker or Colima, with the sandbox: how a Mac runs them, since agents need Linux. The container gets the `privileged:` options of `internal/sandbox/container-options` and a copy of the checkout. Set `CLAUDE_CODE_OAUTH_TOKEN` (or `ANTHROPIC_API_KEY`), and for `eval` the `FORGE_*` variables and `EVAL_ARGS`: they are passed by name, never by value, and with no credential it fails naming the variable. Log in to the registry first (`docker login git.cbx95.kitesize.fr`) |
+| `make test-sandbox-it` | The real sandbox (bwrap, the egress proxy, the seccomp filter) through the check runner; needs Linux with `bwrap`, user namespaces and the network |
 | `make build` / `make image` / `make smoke` / `make size` | The binary, the runner image, the image's smoke test, its size check against the budgets in `image/size-budgets` |
 
 ## Where things live

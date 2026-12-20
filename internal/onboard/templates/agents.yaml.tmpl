@@ -27,10 +27,17 @@ jobs:
     # own move or merge); the bot's own comments and reviews never do.
     if: github.event_name == 'issues' || github.event_name == 'pull_request_target' || github.event.sender.login != vars.HARNESS_BOT_LOGIN
     # Agent runs build and test code: they go to the runner (and container) that project.yaml's
-    # runners.agent names. The runner needs sh, bash, curl, tar, git and sha256sum or shasum.
+    # runners.agent names. The runner needs Linux, sh, bash, curl, tar, git, sha256sum or shasum,
+    # and bwrap (bubblewrap) with user namespaces allowed: agents run in the engine's sandbox.
     runs-on: [[ .Agent.RunsOn ]]
     timeout-minutes: 55
-[[- if .Agent.Container ]]
+[[- if .Agent.ContainerOptions ]]
+    # The options let the engine's sandbox (bwrap) start in the job container on a hosted Ubuntu
+    # runner, without --privileged (internal/sandbox/container-options of ai-harness).
+    container:
+      image: [[ yamlString .Agent.Container ]]
+      options: [[ yamlString .Agent.ContainerOptions ]]
+[[- else if .Agent.Container ]]
     container: [[ yamlString .Agent.Container ]]
 [[- end ]]
     env:
@@ -52,6 +59,15 @@ jobs:
       HARNESS_PAUSED: ${{ vars.HARNESS_PAUSED }}   # "true" stops every agent (kill switch)
     steps:
 [[ template "install_step" . ]]
+[[- if .Agent.InstallSandbox ]]
+      - name: Install the sandbox
+        # The engine runs agent Bash and the checks in bwrap, which a hosted Ubuntu runner lacks. Installing it is enough there: no kernel setting is changed.
+        run: |
+          if ! command -v bwrap > /dev/null 2>&1; then
+            sudo apt-get update -q
+            sudo apt-get install -y -q bubblewrap
+          fi
+[[- end ]]
 [[- if .Agent.HasSetup ]]
       - name: Set up the toolchain
         # runners.agent.setup of project.yaml, before the checkout: it cannot read the repository.

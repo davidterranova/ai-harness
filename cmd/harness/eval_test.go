@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/sandbox"
 )
 
 // AC-10, EC-6: an unsupported agent, an invalid effort and an unknown model are refused before the
@@ -47,7 +48,7 @@ func TestEvalRefusesBadFlags(t *testing.T) {
 func TestEvalRunnerHasNoForgeToken(t *testing.T) {
 	env := []string{"FORGE_TOKEN=secret-a", "GITEA_TOKEN=secret-b", "FORGE_APP_KEY=secret-c", "PATH=/bin"}
 	vars := map[string]string{"CLAUDE_CODE_OAUTH_TOKEN": "sk-ant-oat01-a"}
-	r, err := evalRunner(agent.Claude{AuthMode: agent.AuthOAuthToken}, "", env, func(k string) string { return vars[k] }, slog.New(slog.NewTextHandler(io.Discard, nil)), false)
+	r, err := evalRunner(agent.Claude{AuthMode: agent.AuthOAuthToken}, "", env, func(k string) string { return vars[k] }, slog.New(slog.NewTextHandler(io.Discard, nil)), false, func() *jobSandbox { sb, _ := testSandbox(t); return sb }())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,10 +69,22 @@ func TestEvalRunnerRefusesARejectedCredential(t *testing.T) {
 	none := func(string) string { return "" }
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	claude := agent.Claude{AuthMode: agent.AuthOAuthToken}
-	if _, err := evalRunner(claude, "", nil, none, log, false); err == nil || !strings.Contains(err.Error(), "no run can start") {
+	sb, _ := testSandbox(t)
+	if _, err := evalRunner(claude, "", nil, none, log, false, sb); err == nil || !strings.Contains(err.Error(), "no run can start") {
 		t.Errorf("err = %v, want a refusal", err)
 	}
-	if r, err := evalRunner(claude, "", nil, none, log, true); err != nil || r == nil {
+	if r, err := evalRunner(claude, "", nil, none, log, true, sb); err != nil || r == nil {
 		t.Errorf("dry run: runner %v, err %v", r, err)
+	}
+}
+
+// #448 TD-9, AC-16: a sandbox that cannot start refuses the eval before any run.
+func TestEvalRunnerRefusesWithoutASandbox(t *testing.T) {
+	vars := map[string]string{"CLAUDE_CODE_OAUTH_TOKEN": "sk-ant-oat01-a"}
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	sb := &jobSandbox{Err: &sandbox.Error{Cause: "agents need a Linux runner", Fix: "x"}}
+	_, err := evalRunner(agent.Claude{AuthMode: agent.AuthOAuthToken}, "", nil, func(k string) string { return vars[k] }, log, false, sb)
+	if err == nil || !strings.Contains(err.Error(), "agents need a Linux runner") {
+		t.Errorf("err = %v, want the sandbox's cause", err)
 	}
 }

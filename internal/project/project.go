@@ -16,6 +16,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/sandbox"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
 )
 
@@ -57,6 +58,14 @@ type Config struct {
 	// Autonomy is the repository's involvement level (the top-level autonomy key); Decode turns a
 	// missing or empty key into AutonomyStandard. A ticket's own level may replace it (dispatch).
 	Autonomy Autonomy
+	// Sandbox holds the repository's additions to the sandbox's policy.
+	Sandbox SandboxSettings
+}
+
+// SandboxSettings are the repository's additions to the sandbox (the sandbox key).
+type SandboxSettings struct {
+	// AllowDomains are added to sandbox.DefaultDomains: exact domains or "*.domain" patterns.
+	AllowDomains []string
 }
 
 // Autonomy is an involvement level: how closely a person steers a repository or a ticket.
@@ -547,6 +556,9 @@ type fileModel struct {
 		Questions yaml.Node      `yaml:"questions"`
 		Challenge *challengeMode `yaml:"challenge"`
 	} `yaml:"refinement"`
+	Sandbox struct {
+		AllowDomains []string `yaml:"allow_domains"`
+	} `yaml:"sandbox"`
 }
 
 // checkRounds reads a round key of limits: missing or empty is nil, as for the budget keys, and only
@@ -772,6 +784,10 @@ func Decode(raw []byte) (Config, error) {
 		return Config{}, fmt.Errorf("project config: %w", err)
 	}
 	var errs []error
+	for i, d := range m.Sandbox.AllowDomains {
+		errs = append(errs, sandbox.ValidateDomain(fmt.Sprintf("sandbox.allow_domains[%d]", i), d))
+	}
+	cfg.Sandbox.AllowDomains = m.Sandbox.AllowDomains
 	for _, name := range slices.Sorted(maps.Keys(m.Agents)) {
 		a := m.Agents[name]
 		run, err := readSettings("agents."+name, a.Run)

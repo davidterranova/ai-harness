@@ -1,0 +1,390 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"time"
+
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/credproxy"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/dispatch"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/sandbox"
+)
+
+// runSandboxExec is `harness sandbox-exec --socket <proxy socket> -- <command…>`, which bwrap runs
+// inside the sandbox (TD-1). It makes itself non-dumpable, starts the bridge from sandbox.ProxyAddr to
+// the egress proxy's socket, then runs the command under the seccomp filter (`--filtered`, a second
+// sandbox-exec that execs the command) and exits with its status.
+func runSandboxExec(ctx context.Context, args []string, stderr io.Writer) error {
+	fs := flag.NewFlagSet("sandbox-exec", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	socket := fs.String("socket", "", "the egress proxy's Unix socket")
+	filtered := fs.Bool("filtered", false, "internal: exec the command under the seccomp filter")
+	config := fs.String("sandbox", "", "the call's sandbox configuration: run the command in a new sandbox (the shell prefix)")
+	dir := fs.String("dir", "", "with --sandbox: the checkout")
+	tmp := fs.String("tmp", "", "with --sandbox: the call's temporary directory")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	argv := fs.Args()
+	if len(argv) == 0 {
+		return errors.New("sandbox-exec: no command")
+	}
+	if *config != "" {
+		err := runShellPrefix(ctx, *config, *dir, *tmp, argv, os.Stdin, os.Stdout, os.Stderr)
+		var exit *exec.ExitError
+		if errors.As(err, &exit) {
+			os.Exit(exit.ExitCode())
+		}
+		return err
+	}
+	if *filtered {
+		path, err := exec.LookPath(argv[0])
+		if err != nil {
+			return fmt.Errorf("sandbox-exec: %w", err)
+		}
+		return fmt.Errorf("sandbox-exec: %w", sandbox.ExecFiltered(append([]string{path}, argv[1:]...), os.Environ()))
+	}
+	if err := sandbox.SetNotDumpable(); err != nil {
+		return fmt.Errorf("sandbox-exec: %w", err)
+	}
+	ln, err := net.Listen("tcp", sandbox.ProxyAddr)
+	if err != nil {
+		return fmt.Errorf("sandbox-exec: start the bridge to the egress proxy: %w", err)
+	}
+	defer func() { _ = ln.Close() }()
+	go bridge(ln, *socket)
+	exe, err := os.Executable()
+	if err != nil {
+		return fmt.Errorf("sandbox-exec: %w", err)
+	}
+	cmd := exec.CommandContext(ctx, exe, append([]string{"sandbox-exec", "--filtered", "--"}, argv...)...)
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	err = cmd.Run()
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		os.Exit(exit.ExitCode())
+	}
+	return err
+}
+
+// runShellPrefix is the shell prefix of agent Bash (TD-1): the CLI runs `harness sandbox-exec --sandbox
+// <file> --dir <checkout> --tmp <tmp> -- <command>`, the command as one shell string (FR-24), for the
+// main agent's, the subagents' and the hooks' commands. It runs `bash -c <command>` in the job's sandbox
+// and returns its error: an *exec.ExitError carries its status, which runSandboxExec exits with. A
+// configuration it cannot read fails the command: nothing runs outside the sandbox (NFR-4).
+//
+// The one exception is the call's own Stop hook (TD-1's hook handling): a command equal, byte for
+// byte, to the hook command the engine wrote in the configuration, which the sandbox cannot write,
+// runs `harness check-hook` with that configuration in this process, not through a shell. check-hook
+// needs the policy and the hook state the sandbox hides or keeps read-only, and runs its checks in the
+// sandbox itself. Any other command, a hook command with anything added included, runs in the sandbox.
+func runShellPrefix(ctx context.Context, config, dir, tmp string, argv []string, stdin io.Reader, stdout, stderr io.Writer) error {
+	cfg, err := agent.ReadHookSandbox(config)
+	if err != nil {
+		return fmt.Errorf("sandbox-exec: %w", err)
+	}
+	command := strings.Join(argv, " ")
+	if cfg.HookCommand != "" && cfg.HookConfig != "" && command == cfg.HookCommand {
+		return runCheckHook(ctx, []string{"--config", cfg.HookConfig}, stdin, stdout, stderr)
+	}
+	sb, err := hookJobSandbox(cfg)
+	if err != nil {
+		return fmt.Errorf("sandbox-exec: %w", err)
+	}
+	if sb == nil || dir == "" || tmp == "" {
+		return errors.New("sandbox-exec: the sandbox configuration names no policy, checkout or temporary directory")
+	}
+	cmd := sandbox.Command(ctx, sb.spec(dir, tmp, []string{"bash", "-c", command}))
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, stdout, stderr
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("sandbox-exec: %w", err)
+	}
+	return nil
+}
+
+// bridge forwards each connection on ln to the egress proxy's Unix socket. A socket that cannot be
+// reached closes the connection: the command's request fails.
+func bridge(ln net.Listener, socket string) {
+	for {
+		c, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		go func() {
+			defer func() { _ = c.Close() }()
+			if socket == "" {
+				return
+			}
+			up, err := net.Dial("unix", socket)
+			if err != nil {
+				return
+			}
+			defer func() { _ = up.Close() }()
+			done := make(chan struct{}, 2)
+			go func() { _, _ = io.Copy(up, c); done <- struct{}{} }()
+			go func() { _, _ = io.Copy(c, up); done <- struct{}{} }()
+			<-done
+		}()
+	}
+}
+
+// jobSandbox is the sandbox of one job: its policy, settled once from the project.yaml the engine
+// loaded (TD-8), the engine's run directory with the policy file and the proxy's socket, and the
+// probe's outcome. Err set means the sandbox cannot start: no check runs, and no agent starts.
+type jobSandbox struct {
+	Policy     sandbox.Policy
+	RunDir     string
+	PolicyFile string
+	Socket     string
+	Bwrap      string
+	Exe        string
+	Caches     []string
+	Home       string
+	// HostTmp is the engine's temporary directory at the job's start, hidden in the sandbox.
+	HostTmp string
+	Err     error
+	// Cred is the job's credential proxy, started by sandboxedRunner (TD-3); nil before.
+	Cred *credproxy.Proxy
+}
+
+// spec is the sandbox.Spec of one command in dir, with tmp as its temporary directory.
+func (sb *jobSandbox) spec(dir, tmp string, args []string) sandbox.Spec {
+	return sandbox.Spec{
+		Bwrap: sb.Bwrap, Exe: sb.Exe, Policy: sb.Policy, Env: os.Environ(),
+		Dir: dir, Tmp: tmp, Caches: sb.Caches, Socket: sb.Socket,
+		Hidden: sandbox.HiddenPaths(sb.HostTmp, sb.RunDir, sb.Home), Args: args,
+	}
+}
+
+// startSandbox sets the job's sandbox up: the run directory, the policy file, the egress proxy, and
+// the probe (TD-9). It never fails: a sandbox that cannot start is returned with Err set, logged with
+// the issue. stop ends the proxy and removes the run directory.
+func startSandbox(ctx context.Context, extraDomains []string, sys sandbox.System, issue int64, log *slog.Logger) (sb *jobSandbox, stop func()) {
+	sb = &jobSandbox{Policy: sandbox.NewPolicy(extraDomains), Home: os.Getenv("HOME"), HostTmp: os.TempDir()}
+	stop = func() {}
+	// The credential proxy sandboxedRunner starts ends with the job too.
+	defer func() {
+		s := stop
+		stop = func() {
+			if sb.Cred != nil {
+				_ = sb.Cred.Close()
+			}
+			s()
+		}
+	}()
+	fail := func(err error) (*jobSandbox, func()) {
+		sb.Err = err
+		// The run that fails on it logs the agent too ("state run failed").
+		log.Error("the sandbox cannot start; no agent or check runs", "issue", issue, "error", err)
+		return sb, stop
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return fail(&sandbox.Error{Cause: "the harness executable is not found: " + err.Error(), Fix: "Run harness from a path it can resolve."})
+	}
+	sb.Exe = exe
+	dir, err := os.MkdirTemp("", "ai-harness-run-*") // mode 0700
+	if err != nil {
+		return fail(fmt.Errorf("make the engine's run directory: %w", err))
+	}
+	sb.RunDir = dir
+	stop = func() { _ = os.RemoveAll(dir) }
+	sb.PolicyFile = filepath.Join(dir, "policy.json")
+	if err := sb.Policy.WriteFile(sb.PolicyFile); err != nil {
+		return fail(err)
+	}
+	sb.Caches = toolchainCaches(ctx)
+	probeTmp, err := os.MkdirTemp(dir, "probe-*")
+	if err != nil {
+		return fail(fmt.Errorf("make the probe's directory: %w", err))
+	}
+	cwd, err := os.Getwd()
+	if err != nil {
+		return fail(err)
+	}
+	if sb.Bwrap, err = sandbox.Probe(ctx, sys, sb.spec(cwd, probeTmp, nil)); err != nil {
+		return fail(err)
+	}
+	proxy := &sandbox.Proxy{Policy: sb.Policy, Log: log}
+	sb.Socket = filepath.Join(dir, "proxy.sock")
+	if err := proxy.Listen(sb.Socket); err != nil {
+		return fail(err)
+	}
+	stop = func() {
+		_ = proxy.Close()
+		_ = os.RemoveAll(dir)
+	}
+	return sb, stop
+}
+
+// toolchainCaches are the writable caches, resolved outside the sandbox: the Go build and module
+// caches and the checksum database's state ($GOPATH/pkg/sumdb, FR-23) when go is installed, and the
+// user cache directory. Each is created if missing.
+func toolchainCaches(ctx context.Context) []string {
+	var caches []string
+	if out, err := exec.CommandContext(ctx, "go", "env", "GOCACHE", "GOMODCACHE", "GOPATH").Output(); err == nil {
+		caches = append(caches, goCaches(strings.Split(strings.TrimSpace(string(out)), "\n"))...)
+	}
+	if d, err := os.UserCacheDir(); err == nil {
+		caches = append(caches, d)
+	}
+	var out []string
+	for _, c := range caches {
+		if c != "" && os.MkdirAll(c, 0o700) == nil {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// goCaches are the writable Go paths of `go env GOCACHE GOMODCACHE GOPATH`, one per line: the two
+// caches, and the sumdb directory under the first entry of GOPATH, where go keeps the checksum
+// database's state.
+func goCaches(lines []string) []string {
+	var out []string
+	for i, l := range lines {
+		l = strings.TrimSpace(l)
+		if l == "" {
+			continue
+		}
+		if i == 2 {
+			first, _, _ := strings.Cut(l, string(os.PathListSeparator))
+			l = filepath.Join(first, "pkg", "sumdb")
+		}
+		out = append(out, l)
+	}
+	return out
+}
+
+// sandboxStartError is the error an agent run gets when the sandbox cannot start: a StartError, so
+// the run fails before any turn, with the cause and the fix, and a retry does not loop (TD-9).
+func sandboxStartError(err error) error {
+	return &agent.StartError{Reason: "the sandbox cannot start", Err: err}
+}
+
+// sandboxedRunner is the runner of a job whose agents run checks (dispatch, eval): when the job's
+// sandbox cannot start, every run fails before any turn with its cause and fix, and no agent process
+// starts (TD-9). Otherwise the Stop hooks of runner's calls get the job's sandbox.
+func sandboxedRunner(runner agent.Runner, sb *jobSandbox) agent.Runner {
+	switch {
+	case sb == nil:
+		return agent.FailingRunner{Err: sandboxStartError(errors.New("no sandbox policy"))}
+	case sb.Err != nil:
+		return agent.FailingRunner{Err: sandboxStartError(sb.Err)}
+	}
+	if cli, ok := runner.(*agent.ClaudeCLI); ok {
+		cli.HookSandbox = sb.hookSandbox()
+		if err := sb.proxyCredential(cli); err != nil {
+			return agent.FailingRunner{Err: sandboxStartError(err)}
+		}
+	}
+	return runner
+}
+
+// credUpstream is where the credential proxy forwards; a variable for tests.
+var credUpstream = credproxy.DefaultUpstream
+
+// proxyCredential starts the job's credential proxy with the credential of cli's mode, and gives cli
+// the proxy's URL and nonce in its place (TD-3), in both auth modes. A runner whose environment holds
+// no credential is left as it is: claudeRunner refused a missing one already.
+func (sb *jobSandbox) proxyCredential(cli *agent.ClaudeCLI) error {
+	env := cli.Env
+	if env == nil {
+		env = os.Environ()
+	}
+	cred := agent.Credential(env, cli.Auth)
+	if cred == "" {
+		return nil
+	}
+	if sb.Cred == nil {
+		p, err := credproxy.Start(credUpstream, cred, cli.Auth == agent.AuthOAuthToken)
+		if err != nil {
+			return err
+		}
+		sb.Cred = p
+	}
+	cli.Proxy = &agent.ProxyCredential{BaseURL: sb.Cred.URL, Nonce: sb.Cred.Nonce}
+	return nil
+}
+
+// newCheckRunner is the one check runner (FR-13): the engine's checks, the reviewer's check report,
+// the reproducer's TEST: command, the eval's scoring and the Stop hook's checks run through it. Each
+// command runs in the sandbox, with a temporary directory of its own; when the sandbox cannot start,
+// it returns that error and runs nothing (NFR-4). The sandbox runs in a process group of its own,
+// killed whole when the check is stopped.
+func newCheckRunner(sb *jobSandbox) dispatch.CheckRunner {
+	return func(ctx context.Context, dir, command string) (string, error) {
+		if sb == nil {
+			return "", sandboxStartError(errors.New("no sandbox policy"))
+		}
+		if sb.Err != nil {
+			return "", sandboxStartError(sb.Err)
+		}
+		ctx, cancel := context.WithTimeout(ctx, checkTimeout)
+		defer cancel()
+		tmp, err := os.MkdirTemp(sb.RunDir, "check-*")
+		if err != nil {
+			return "", fmt.Errorf("make the check's temporary directory: %w", err)
+		}
+		defer func() { _ = os.RemoveAll(tmp) }()
+		abs, err := filepath.Abs(dir)
+		if err != nil {
+			return "", err
+		}
+		cmd := sandbox.Command(ctx, sb.spec(abs, tmp, []string{"sh", "-c", command}))
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+		cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+		// A child that outlives the killed sandbox must not hold the engine past the deadline.
+		cmd.WaitDelay = 10 * time.Second
+		out, err := cmd.CombinedOutput()
+		// The command exited 0 but a leftover process kept the output open past the delay: the check
+		// passed. A check stopped by its limit or the deadline has an ended context and stays an error.
+		if errors.Is(err, exec.ErrWaitDelay) && ctx.Err() == nil {
+			err = nil
+		}
+		return string(out), err
+	}
+}
+
+// hookSandbox is what the hook configuration says of the job's sandbox.
+func (sb *jobSandbox) hookSandbox() *agent.HookSandbox {
+	if sb == nil || sb.Err != nil {
+		return nil
+	}
+	return &agent.HookSandbox{Policy: sb.PolicyFile, Socket: sb.Socket, RunDir: sb.RunDir, Bwrap: sb.Bwrap, Caches: sb.Caches, HostTmp: sb.HostTmp}
+}
+
+// hookJobSandbox is the sandbox of `harness check-hook` and of the shell prefix, from its configuration
+// only: never from .ai-harness/project.yaml in the checkout, nor from the process's TMPDIR. Nil when the
+// configuration names no policy; an error when it names no host temporary directory to hide.
+func hookJobSandbox(cfg *agent.HookSandbox) (*jobSandbox, error) {
+	if cfg == nil || cfg.Policy == "" {
+		return nil, nil
+	}
+	if cfg.HostTmp == "" {
+		return nil, errors.New("the sandbox configuration names no host temporary directory to hide")
+	}
+	p, err := sandbox.ReadPolicy(cfg.Policy)
+	if err != nil {
+		return nil, err
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return nil, err
+	}
+	return &jobSandbox{
+		Policy: p, RunDir: cfg.RunDir, PolicyFile: cfg.Policy, Socket: cfg.Socket, Bwrap: cfg.Bwrap,
+		Exe: exe, Caches: cfg.Caches, Home: os.Getenv("HOME"), HostTmp: cfg.HostTmp,
+	}, nil
+}

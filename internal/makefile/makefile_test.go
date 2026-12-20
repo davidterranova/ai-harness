@@ -31,10 +31,12 @@ func TestTargetsRunTheStepsOfCI(t *testing.T) {
 		"test":           {`go test ./...`},
 		"test-race":      {`go test -race ./...`},
 		"test-claude-it": {`HARNESS_CLAUDE_IT=1 go test ./internal/agent ./internal/dispatch -run Integration`},
-		"test-dist-it":   {`HARNESS_DIST_IT=1 go test ./internal/release -run TestPackageBuildsTheFourTargets -v`},
-		"test-forge-it":  {`HARNESS_FORGE_IT=1 go test ./internal/forge/... -run Conformance -v`},
-		"validate":       {`go run ./cmd/harness validate --base "origin/main"`},
-		"build":          {`CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o bin/harness ./cmd/harness`},
+		// Opt-in: CI runs it once the image ships bwrap (#444 part 3).
+		"test-sandbox-it": {`HARNESS_SANDBOX_IT=1 go test ./cmd/harness -run SandboxIntegration -v`},
+		"test-dist-it":    {`HARNESS_DIST_IT=1 go test ./internal/release -run TestPackageBuildsTheFourTargets -v`},
+		"test-forge-it":   {`HARNESS_FORGE_IT=1 go test ./internal/forge/... -run Conformance -v`},
+		"validate":        {`go run ./cmd/harness validate --base "origin/main"`},
+		"build":           {`CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o bin/harness ./cmd/harness`},
 		// The release job runs the same script, with the tag as VERSION.
 		"dist": {`sh release/package.sh "v`, `" "dist"`},
 		"image": {
@@ -94,6 +96,99 @@ func TestDistTakesVersionAndDir(t *testing.T) {
 	}
 	if !strings.Contains(out, `sh release/package.sh "v1.2.3" "out"`) {
 		t.Errorf("VERSION and DIST were not used:\n%s", out)
+	}
+}
+
+// containerOptions is the `privileged:` set of internal/sandbox/container-options, the one file of the
+// agent job's container options (NFR-7 of #444).
+func containerOptions(t *testing.T) string {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join("..", "..", "internal", "sandbox", "container-options"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, l := range strings.Split(string(b), "\n") {
+		if v, ok := strings.CutPrefix(l, "privileged:"); ok {
+			return strings.TrimSpace(v)
+		}
+	}
+	t.Fatal("container-options has no privileged: line")
+	return ""
+}
+
+// AC-31, FR-21: `make in-image` runs the target in the go runner image with the container options of
+// the one file, and passes the credential by name, never its value.
+func TestInImageRunsTheTargetInTheImage(t *testing.T) {
+	const secret = "sk-ant-oat01-not-a-real-token"
+	t.Setenv("CLAUDE_CODE_OAUTH_TOKEN", secret)
+	opts := containerOptions(t)
+	for _, run := range []string{"test-claude-it", "eval"} {
+		t.Run(run, func(t *testing.T) {
+			out, err := runMake(t, "-n", "in-image", "RUN="+run)
+			if err != nil {
+				t.Fatalf("make -n in-image: %v\n%s", err, out)
+			}
+			for _, w := range []string{
+				`docker run --rm ` + opts + ` `,
+				`-e CLAUDE_CODE_OAUTH_TOKEN -e ANTHROPIC_API_KEY `,
+				`"git.cbx95.kitesize.fr/ai-bot/harness-runner:main-go"`,
+				`make "$1"' sh "` + run + `"`,
+			} {
+				if !strings.Contains(out, w) {
+					t.Errorf("make -n in-image does not run %q:\n%s", w, out)
+				}
+			}
+			if strings.Contains(out, secret) {
+				t.Errorf("make in-image puts the credential's value on a command line:\n%s", out)
+			}
+		})
+	}
+	// The options are read from the file, not written in the Makefile.
+	mk, err := os.ReadFile(filepath.Join("..", "..", "Makefile"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(mk), opts) || !strings.Contains(string(mk), "internal/sandbox/container-options") {
+		t.Errorf("the Makefile does not read the container options from internal/sandbox/container-options")
+	}
+}
+
+// AC-32, EC-15: with no credential variable, `make in-image` fails before it starts anything and names
+// the variable; it refuses a target other than the two it runs, and has no unsandboxed variant.
+func TestInImageRefuses(t *testing.T) {
+	tests := []struct {
+		name string
+		env  map[string]string
+		run  string
+		want string
+	}{
+		{"no credential", nil, "test-claude-it", "CLAUDE_CODE_OAUTH_TOKEN is not set"},
+		{"empty credential", map[string]string{"CLAUDE_CODE_OAUTH_TOKEN": "", "ANTHROPIC_API_KEY": ""}, "eval", "CLAUDE_CODE_OAUTH_TOKEN is not set"},
+		{"another target", map[string]string{"CLAUDE_CODE_OAUTH_TOKEN": "sk-ant-oat01-x"}, "test", "set RUN=test-claude-it or RUN=eval"},
+		{"no target", map[string]string{"CLAUDE_CODE_OAUTH_TOKEN": "sk-ant-oat01-x"}, "", "set RUN=test-claude-it or RUN=eval"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			for _, v := range []string{"CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY"} {
+				t.Setenv(v, "") // restored after the test
+				if err := os.Unsetenv(v); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for k, v := range tt.env {
+				t.Setenv(k, v)
+			}
+			out, err := runMake(t, "in-image", "RUN="+tt.run)
+			if err == nil {
+				t.Fatalf("make in-image succeeded:\n%s", out)
+			}
+			if !strings.Contains(out, tt.want) {
+				t.Errorf("make in-image says %q, want %q", out, tt.want)
+			}
+			if strings.Contains(out, "docker run") || strings.Contains(out, "sk-ant-") {
+				t.Errorf("make in-image went on or printed a value:\n%s", out)
+			}
+		})
 	}
 }
 

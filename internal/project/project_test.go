@@ -63,6 +63,40 @@ func TestDelegation(t *testing.T) {
 	}
 }
 
+// #448 FR-10, EC-7, AC-10: sandbox.allow_domains adds domains; an invalid entry is refused with its key
+// and index.
+func TestSandboxAllowDomains(t *testing.T) {
+	const base = "workflows:\n  default: feature\n  enabled:\n    feature: 1\n"
+	tests := map[string]struct {
+		extra   string
+		want    []string
+		wantErr string
+	}{
+		"not set":          {"", nil, ""},
+		"domains":          {"sandbox:\n  allow_domains: [registry.npmjs.org, '*.example.com']\n", []string{"registry.npmjs.org", "*.example.com"}, ""},
+		"a URL":            {"sandbox:\n  allow_domains: [a.example.com, b.example.com, 'https://x.example.com']\n", nil, "sandbox.allow_domains[2]"},
+		"an empty string":  {"sandbox:\n  allow_domains: ['']\n", nil, "sandbox.allow_domains[0]"},
+		"a bare star":      {"sandbox:\n  allow_domains: ['*']\n", nil, "sandbox.allow_domains[0]"},
+		"an IP":            {"sandbox:\n  allow_domains: [10.0.0.1]\n", nil, "sandbox.allow_domains[0]"},
+		"a port":           {"sandbox:\n  allow_domains: ['x.example.com:8080']\n", nil, "sandbox.allow_domains[0]"},
+		"an unknown field": {"sandbox:\n  deny_domains: [x.example.com]\n", nil, "field deny_domains not found"},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			cfg, err := Decode([]byte(base + tc.extra))
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("Decode error = %v, want %q", err, tc.wantErr)
+				}
+				return
+			}
+			if err != nil || !slices.Equal(cfg.Sandbox.AllowDomains, tc.want) {
+				t.Fatalf("Decode = %q, %v; want %q", cfg.Sandbox.AllowDomains, err, tc.want)
+			}
+		})
+	}
+}
+
 // TestQuestions holds FR-1 to FR-3 of #373: the top-level questions key sets the policy of every agent,
 // refinement.questions that of the refiner only (F-5 (b)), a missing or empty key means ask, two set
 // keys must agree, and a bad value names its key (AC-1 to AC-3, AC-5 to AC-7, EC-8, EC-9).

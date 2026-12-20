@@ -14,6 +14,7 @@ import (
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/project"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/sandbox"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
 )
 
@@ -116,8 +117,13 @@ func TestRenderFollowsTheRunners(t *testing.T) {
 				if !equalAny(sync.RunsOn, tc.syncRunsOn) || !equalAny(sync.Container, tc.syncCont) {
 					t.Errorf("sync runs on %v in %v, want %v in %v", sync.RunsOn, sync.Container, tc.syncRunsOn, tc.syncCont)
 				}
-				if got := agents.stepNames(); !slices.Equal(got, tc.wantAgentName) {
-					t.Errorf("agent steps = %v, want %v", got, tc.wantAgentName)
+				wantSteps := tc.wantAgentName
+				if p.name == "github" && tc.name == "defaults" {
+					// A GitHub-hosted Ubuntu runner with no container installs the sandbox (TD-5).
+					wantSteps = slices.Insert(slices.Clone(wantSteps), 1, "Install the sandbox")
+				}
+				if got := agents.stepNames(); !slices.Equal(got, wantSteps) {
+					t.Errorf("agent steps = %v, want %v", got, wantSteps)
 				}
 				if got := sync.stepNames()[0]; got != "Install the harness" {
 					t.Errorf("the first step of board sync is %q", got)
@@ -180,6 +186,79 @@ func equalAny(a, b any) bool {
 
 func equalRunner(a, b project.Runner) bool {
 	return slices.Equal(a.RunsOn, b.RunsOn) && a.Container == b.Container && slices.Equal(a.Setup, b.Setup)
+}
+
+// AC-26, FR-18, EC-17: on a GitHub-hosted Ubuntu runner, the agent job installs bubblewrap and changes
+// no kernel setting; in a job container there, it runs the container with the three unconfined options
+// of internal/sandbox/container-options (O-9). Elsewhere it adds neither.
+func TestTheAgentJobGetsWhatTheSandboxNeeds(t *testing.T) {
+	unconfined, err := sandbox.ContainerOptions(sandbox.Unconfined)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gitea := forge.NewMemory(workflow.ExclusiveScopes)
+	tests := []struct {
+		name    string
+		p       forge.Platform
+		runner  project.Runner
+		install bool
+		options string // the container's options; "" for a plain image or no container
+	}{
+		{"github default runner", githubLike{}, project.Runner{}, true, ""},
+		{"github ubuntu-24.04-arm", githubLike{}, project.Runner{RunsOn: []string{"ubuntu-24.04-arm"}}, true, ""},
+		{"github default runner with a job container", githubLike{}, project.Runner{Container: "golang:1.27-trixie"}, false, unconfined},
+		{"github self-hosted", githubLike{}, project.Runner{RunsOn: []string{"self-hosted", "linux"}}, false, ""},
+		{"github self-hosted with a job container", githubLike{}, project.Runner{RunsOn: []string{"self-hosted"}, Container: "golang:1.27-trixie"}, false, ""},
+		{"gitea ubuntu-latest", gitea, project.Runner{}, false, ""},
+		{"gitea ubuntu-latest with a job container", gitea, project.Runner{Container: "golang:1.27-trixie"}, false, ""},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			files := renderWith(t, tc.p, project.Runners{Agent: tc.runner})
+			raw := files[tc.p.CIDir()+"/workflows/agents.yaml"]
+			agents := parseJob(t, raw)
+			var install *step
+			for i, s := range agents.Steps {
+				if s.Name == "Install the sandbox" {
+					install = &agents.Steps[i]
+				}
+			}
+			if (install != nil) != tc.install {
+				t.Fatalf("an Install the sandbox step: %t, want %t\n%s", install != nil, tc.install, raw)
+			}
+			if install != nil {
+				if !strings.Contains(install.Run, "apt-get install -y -q bubblewrap") {
+					t.Errorf("the step does not install bubblewrap:\n%s", install.Run)
+				}
+				if names := agents.stepNames(); names[1] != "Install the sandbox" {
+					t.Errorf("the sandbox is installed after %v", names)
+				}
+			}
+			// TD-5 as decided after S-2: no kernel setting changes, in any rendering.
+			if strings.Contains(raw, "sysctl") {
+				t.Errorf("agents.yaml changes a kernel setting:\n%s", raw)
+			}
+			switch c := agents.Container.(type) {
+			case map[string]any:
+				if tc.options == "" || c["image"] != tc.runner.Container || c["options"] != tc.options {
+					t.Errorf("container = %v, want the image %q with the options %q", c, tc.runner.Container, tc.options)
+				}
+			case string:
+				if tc.options != "" || c != tc.runner.Container {
+					t.Errorf("container = %q, want %q with the options %q", c, tc.runner.Container, tc.options)
+				}
+			case nil:
+				if tc.runner.Container != "" {
+					t.Errorf("no container, want %q", tc.runner.Container)
+				}
+			default:
+				t.Errorf("container = %#v", c)
+			}
+			if tc.options == "" && strings.Contains(raw, "--security-opt") {
+				t.Errorf("container options where none are due:\n%s", raw)
+			}
+		})
+	}
 }
 
 func TestTheInstallStepOwnsTheDownloadToken(t *testing.T) {

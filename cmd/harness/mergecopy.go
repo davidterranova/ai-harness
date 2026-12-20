@@ -40,7 +40,7 @@ func mergeCopy(url string, client forge.Forge, log *slog.Logger) dispatch.OpenCo
 			remove()
 			return nil, nil, fmt.Errorf("clone the repository: %w", err)
 		}
-		repo := gitops.Repo{Dir: dir, Credentials: client.GitCredentials, AuthorName: bot, AuthorEmail: client.CommitEmail(bot)}
+		repo := gitops.Repo{Dir: dir, ForgeURL: url, Credentials: client.GitCredentials, AuthorName: bot, AuthorEmail: client.CommitEmail(bot)}
 		return repo, remove, nil
 	}
 }
