@@ -48,10 +48,11 @@ Track progress in this table. ☐ not done, ☑ done (merged on the default bran
 | ☐ | 14 | Outcome signals in the digest and `harness stats` | Self-improvement | M | – |  |
 | ☐ | 15 | A `PROBLEM:` line: agents report harness problems | Self-improvement | S | 14 (soft) |  |
 | ☐ | 16 | `harness eval`: replay closed tickets with a candidate configuration | Self-improvement, cost | L | – |  |
-| ☐ | 17 | Model by ticket size: Sonnet for small tickets | Cost | S | 16 |  |
+| ☐ | 17 | Model by ticket size and design: Sonnet where the work allows it | Cost | S | 16, 21 (soft) |  |
 | ☐ | 18 | A weekly retro agent that proposes one harness change | Self-improvement | M | 14, 15 |  |
 | ☐ | 19 | The completion loop inside the session (Stop hook) | Cost, quality | M | 7 |  |
 | ☐ | 20 | Credential out of the agent's reach, sandbox, general Bash | Unhobbling, onboarding | XL | – |  |
+| ☐ | 21 | The design's altitude: decisions bind contracts, paths are a map | Quality | XS | – |  |
 
 Sizes: XS under an hour, S a day or less, M a few days, L a week, XL more.
 
@@ -502,6 +503,24 @@ The resulting tickets are long, and every later run (challenger, architect, impl
 
 **Size.** XS.
 
+### 21. The design's altitude: decisions bind contracts, paths are a map
+
+**Problem.** The architect names "the packages, types and interfaces to change or add, as paths" (`harness/prompts/architect.md`), and its designs come out explicit down to the files. Only the TD-n bind: the implementer follows them (`implementer-decide.md`, `implementer-ask-first.md`) and the reviewer treats the rest of the design as background (`reviewer.md`). But a TD-n worded as "edit file X" makes the file list binding, and the reviewer then blocks any departure from it. A design is written from a read-only reading of the code, so some of its details are wrong; its paths go stale as the parts of a split land; and an implementer, more so a cheaper one (#17), may follow a wrong plan rather than question it. Raised in #17's discussion (2026-12-20).
+
+**Proposal.**
+- First, check the TD-n of about five recent designs for file-level wording, to size the problem.
+- Architect: a TD-n states a contract: an interface or signature that crosses a package, a data format, an invariant, a behaviour, the test strategy. It never makes a file or a function's location an obligation unless the location is the decision (a layering rule, a leaf package). The paths in "Architecture" are a starting map.
+- Implementer (both prompts): departing from the non-binding parts of the design needs no question. Record it as a D-n marked `(departs from the design)`, with the reason. A binding TD-n still needs a question.
+- Reviewer: unchanged.
+
+**Where.** `harness/prompts/architect.md`, `implementer-decide.md`, `implementer-ask-first.md`, `docs/usage.md` (the design).
+
+**Acceptance.**
+- A new design's TD-n state contracts, not file edits.
+- An implementer that puts a change in another file than the Architecture section names records a D-n, and the reviewer raises no blocking finding for it.
+
+**Size.** XS.
+
 ---
 
 ## Tier 3: make the harness improve itself
@@ -518,6 +537,7 @@ The resulting tickets are long, and every later run (challenger, architect, impl
 - **PRs closed without merging**, and reverts of merged agent commits (a `Revert "…(#n)"` commit on the default branch).
 - **Deferred and failed runs by cause** (with #2).
 - **Time from approve to merge**, and the person's commands per ticket.
+- **Departures from a design.** On a designed ticket, the implementer's D-n marked as departing from the design's non-binding parts (#21 adds the mark), and the reviewer's blocking findings that cite a TD-n. Many departures say the design is too detailed or wrong; none at all, on a cheaper implementer (#17), may say it follows a wrong plan without question.
 
 **Where.** `internal/stats`, `internal/digest`, `internal/usage` (fields in the record where the engine knows them at run time), `harness/prompts/reviewer.md` (class tag), `docs/usage.md` (Statistics).
 
@@ -556,34 +576,44 @@ The resulting tickets are long, and every later run (challenger, architect, impl
   - **Implementer:** do the project checks pass, and does the diff touch the files the merged PR touched? Optionally, the reviewer's verdict on the result.
   - **Refiner:** question count, and the share that the person answered with the suggestion.
 - Report cost, turns and score per ticket and in total, as Markdown or JSON.
-- Keep a frozen eval set of 15–25 tickets in `harness/eval/` (ids and expectations).
+- Keep a frozen eval set of 15–25 tickets in `harness/eval/` (ids and expectations). Include designed tickets (those that went through Architecture), marked as such, so that a configuration is scored separately on tickets with and without a design (#17).
 - Run it opt-in (`make eval`), before every prompt, model, effort or CLI-version change.
 
 **Where.** `cmd/harness` (`eval`), a new `internal/eval`, reusing `internal/dispatch` task builders and `internal/agent`; `harness/eval/set.yaml`; `docs/usage.md` (Operator commands).
 
 **Acceptance.**
 - `harness eval` on 5 tickets with the reviewer on `default` and on `strong` gives a cost and a finding-recall per configuration.
+- The report gives score and cost separately for designed and undesigned tickets.
 - Nothing is written to the forge.
 
 **Size.** L.
 
-### 17. Model by ticket size: Sonnet for small tickets
+### 17. Model by ticket size and design: Sonnet where the work allows it
 
 **Problem.** The implementer runs on Opus for every ticket: median $0.70, p90 $4.82. Small tickets (a flag, a message, a doc) do not need it. On Sonnet in Dec 15–16 the median implementer run was $0.38.
 
+**Discussion (2026-12-20): does a design make a cheaper implementer enough?** The architect's designs are explicit, down to the packages, types and files to change. The question raised: once an architect has run, most of the thinking is done, so should the implementer run on a cheaper model, or should the architect stay more abstract, or should nothing change? The conclusion, for now: keep the implementer on `strong`, treat "has a design" as a second input to this item next to the size, and decide it with #16 rather than by judgement. The reasons:
+- **Designed tickets are the hard ones.** Under `feature@9` the architect runs only when the refiner judges a design `required`. Lowering the model because a ticket was designed would put the riskiest tickets on the weaker model.
+- **A design settles decisions, not execution.** The implementer's turns go to reading code, writing tests and fixing failed checks. The reviewer's `changes` reviews found ~12 real bugs and 6 missing tests out of ~27 (Evidence): implementation quality, which a good plan does not remove.
+- **Review rounds cost more than the switch saves.** Sonnet saves about $0.32 per implementer run at the median. One extra review round costs an implementer re-run plus an Opus review (median $1.08), and nearly every ticket that hit the $5 budget had more than one round.
+- **The planner/executor pattern fits a mechanical executor.** A strong model plans and a cheaper one edits (Aider's architect/editor mode, Claude Code's `opusplan`). It pays when the plan is near edit-level and the executor's job is mechanical. Our implementer also tests, debugs and fits the code to the repository's conventions. The mechanical part already goes to a cheaper model: the `harness-patcher` subagent (M-1).
+- **Nothing measures it yet.** The move of the implementer and reviewer to Opus was not measured either (Evidence). This is one more model question waiting on #14 and #16, which raised their place in the suggested order.
+- **The altitude of the design is a separate question.** A detailed design is useful as long as only its decisions bind. That is #21; a cheaper implementer makes it matter more, since a weaker model is more likely to follow a wrong plan.
+
 **Proposal.**
 - The refiner adds `SIZE: small|medium|large — <reason>` next to its design verdict (criteria: files touched, new types, contracts, tests to write).
-- The implementer and reviewer models follow the size: small → `default` at high effort; medium and large → `strong`.
+- The implementer and reviewer models follow the size and whether the ticket has a design. Starting hypothesis, to be confirmed or refuted by #16: small → `default` at high effort; medium with a design → `default` at high effort if #16 shows the same check pass rate and review rounds as `strong`; large, and medium without a design → `strong`.
 - `--model` and the involvement level (#5) still override.
-- Turn it on only once #16 shows Sonnet's quality on small tickets is enough.
+- Turn it on only once #16 shows Sonnet's quality is enough on each cell it is turned on for.
 
-**Where.** `harness/prompts/refiner.md`, the refine report parser, `internal/dispatch` (model choice), `harness/agents/*.yaml` (a `model_by_size` map), `docs/usage.md`.
+**Where.** `harness/prompts/refiner.md`, the refine report parser, `internal/dispatch` (model choice, reading whether the issue holds a design block), `harness/agents/*.yaml` (a `model_by_size` map, with the design as a key), `docs/usage.md`.
 
 **Acceptance.**
 - A ticket refined "small" runs the implementer on `default` and the footer says why.
+- A designed ticket follows its cell of the map, and the footer says the design counted.
 - A person can force `strong` with `--model`.
 
-**Size.** S. **Depends on** #16.
+**Size.** S. **Depends on** #16, and #21 (soft) before a designed ticket runs on `default`.
 
 ### 18. A weekly retro agent that proposes one harness change
 
@@ -674,7 +704,7 @@ The blog: prefer general tools with simple interfaces, and keep narrow ones only
 
 ## Suggested order
 
-1. Next: #8, #9, #10, #11: cheaper, better runs (#1, #2, #3, #4, #7, #12 and #13 are done; #4 in #373).
-2. Then #14 and #15, so the effect of everything above is measured. Then #16, which every later model or prompt change goes through.
+1. Next: #8, #9, #10, #11 and #21: cheaper, better runs (#1, #2, #3, #4, #7, #12 and #13 are done; #4 in #373).
+2. Then #14 and #16, so the effect of everything above is measured and every later model or prompt change goes through an eval. Then #15. (Raised on 2026-12-20, ahead of #15: the open model questions, the unmeasured move to Opus and whether a designed ticket needs `strong` (#17), all wait on them.)
 3. Then #5 and #6, published together as `feature@10` and `bug@2`. Then #17, #18 and #19.
 4. #20 when the rest has settled.
