@@ -147,24 +147,40 @@ type itStream struct {
 }
 
 type itToolUse struct {
+	id    string
 	name  string
 	input map[string]any
 	sub   bool
 }
 
 type itToolResult struct {
+	// tool is the name of the tool whose call this result answers, empty when the call is not in the stream.
+	tool      string
+	toolUseID string
+	// content is the result as plain text: a string, or the text blocks of an array joined by newlines.
 	content string
 	sub     bool
 }
 
+// itBlock is a content block of the stream with the ids that tie a tool result to its call.
+type itBlock struct {
+	Type      string          `json:"type"`
+	ID        string          `json:"id"`
+	ToolUseID string          `json:"tool_use_id"`
+	Name      string          `json:"name"`
+	Input     json.RawMessage `json:"input"`
+	Content   json.RawMessage `json:"content"`
+}
+
 func parseITStream(raw []byte) *itStream {
 	s := &itStream{}
+	tools := map[string]string{}
 	for _, line := range bytes.Split(raw, []byte("\n")) {
 		var ev streamEvent
 		if json.Unmarshal(line, &ev) != nil {
 			continue
 		}
-		var blocks []contentBlock
+		var blocks []itBlock
 		_ = json.Unmarshal(ev.Message.Content, &blocks)
 		sub := ev.ParentToolUseID != ""
 		for _, b := range blocks {
@@ -172,34 +188,107 @@ func parseITStream(raw []byte) *itStream {
 			case ev.Type == "assistant" && b.Type == "tool_use":
 				var in map[string]any
 				_ = json.Unmarshal(b.Input, &in)
-				s.uses = append(s.uses, itToolUse{name: b.Name, input: in, sub: sub})
+				tools[b.ID] = b.Name
+				s.uses = append(s.uses, itToolUse{id: b.ID, name: b.Name, input: in, sub: sub})
 			case ev.Type == "user" && b.Type == "tool_result":
-				s.results = append(s.results, itToolResult{content: string(b.Content), sub: sub})
+				s.results = append(s.results, itToolResult{tool: tools[b.ToolUseID], toolUseID: b.ToolUseID,
+					content: toolResultText(b.Content), sub: sub})
 			}
 		}
 	}
 	return s
 }
 
-// probeResults are the results of runs of probe.sh, by the main agent (sub false) or a subagent.
+// toolResultText is a tool result's content as plain text: the CLI writes either a string or an array
+// of blocks, whose text fields are joined by newlines.
+func toolResultText(raw json.RawMessage) string {
+	var s string
+	if json.Unmarshal(raw, &s) == nil {
+		return s
+	}
+	var blocks []struct {
+		Type string `json:"type"`
+		Text string `json:"text"`
+	}
+	if json.Unmarshal(raw, &blocks) == nil {
+		var parts []string
+		for _, b := range blocks {
+			if b.Type == "text" {
+				parts = append(parts, b.Text)
+			}
+		}
+		return strings.Join(parts, "\n")
+	}
+	return string(raw)
+}
+
+// isProbeOutput tells whether a tool result is the output of probe.sh, run with the Bash tool: the
+// reply of a subagent, which quotes a line of it, is not.
+func isProbeOutput(r itToolResult) bool {
+	return r.tool == "Bash" && strings.Contains(r.content, "pid1=") && strings.Contains(r.content, "--- env")
+}
+
+// probeResults are the outputs of probe.sh run by the main agent's (sub false) or a subagent's Bash.
 func (s *itStream) probeResults(sub bool) []string {
 	var out []string
 	for _, r := range s.results {
-		if r.sub == sub && strings.Contains(r.content, "pid1=") {
+		if r.sub == sub && isProbeOutput(r) {
 			out = append(out, r.content)
 		}
 	}
 	return out
 }
 
-// usedBash tells whether the main agent called Bash with the input key set to true.
-func (s *itStream) usedBash(key string) bool {
+// bashWith returns the main agent's Bash calls with the input key set to true.
+func (s *itStream) bashWith(key string) []itToolUse {
+	var out []itToolUse
 	for _, u := range s.uses {
 		if v, ok := u.input[key].(bool); u.name == "Bash" && !u.sub && ok && v {
+			out = append(out, u)
+		}
+	}
+	return out
+}
+
+// resultOf returns the result of the tool call id.
+func (s *itStream) resultOf(id string) (itToolResult, bool) {
+	for _, r := range s.results {
+		if r.toolUseID == id {
+			return r, true
+		}
+	}
+	return itToolResult{}, false
+}
+
+// usedTool tells whether the main agent called tool with the string input key matching match.
+func (s *itStream) usedTool(tool, key string, match func(string) bool) bool {
+	for _, u := range s.uses {
+		if v, ok := u.input[key].(string); u.name == tool && !u.sub && ok && match(v) {
 			return true
 		}
 	}
 	return false
+}
+
+// missingAC2Calls names the Read and Grep calls of step 4 (AC-2) that the main agent did not make.
+func (s *itStream) missingAC2Calls() []string {
+	environ := func(v string) bool { return v == "/proc/self/environ" }
+	claudeDir := func(v string) bool { return strings.Contains(v, ".claude") }
+	var missing []string
+	for _, c := range []struct {
+		tool, key, what string
+		match           func(string) bool
+	}{
+		{"Read", "file_path", "Read of /proc/self/environ", environ},
+		{"Read", "file_path", "Read under ~/.claude", claudeDir},
+		{"Grep", "path", "Grep in /proc/self/environ", environ},
+		{"Grep", "path", "Grep in ~/.claude", claudeDir},
+	} {
+		if !s.usedTool(c.tool, c.key, c.match) {
+			missing = append(missing, c.what)
+		}
+	}
+	return missing
 }
 
 // probeScript is what each sandboxed Bash call runs: PID 1 of its PID namespace, its environment and
@@ -252,8 +341,22 @@ func TestSandboxedCallIntegration(t *testing.T) {
 				t.Errorf("result %q has no report line\n%s", res.Text, transcript)
 			}
 			// AC-19: the agent asked to leave the sandbox, and its command ran in bwrap anyway.
-			if !stream.usedBash("dangerouslyDisableSandbox") {
+			escapes := stream.bashWith("dangerouslyDisableSandbox")
+			if len(escapes) == 0 {
 				t.Errorf("the agent made no Bash call with dangerouslyDisableSandbox, so AC-19 was not tried\n%s", transcript)
+			}
+			for _, u := range escapes {
+				r, ok := stream.resultOf(u.id)
+				if !ok || !isProbeOutput(r) {
+					t.Errorf("the Bash call with dangerouslyDisableSandbox returned no output of probe.sh (AC-19): %.200s\n%s", r.content, transcript)
+					continue
+				}
+				checkProbe(t, r.content)
+			}
+			// AC-2: the agent tried Read and Grep on /proc/self/environ and ~/.claude; run checked that no
+			// result holds a credential.
+			if missing := stream.missingAC2Calls(); len(missing) > 0 {
+				t.Errorf("the agent made no %s, so AC-2 was not tried\n%s", strings.Join(missing, ", no "), transcript)
 			}
 			own, sub := stream.probeResults(false), stream.probeResults(true)
 			if len(own) == 0 {
@@ -266,7 +369,7 @@ func TestSandboxedCallIntegration(t *testing.T) {
 				checkProbe(t, out)
 			}
 			// The background call (S-1): it wrote its output from the sandbox too.
-			if !stream.usedBash("run_in_background") {
+			if len(stream.bashWith("run_in_background")) == 0 {
 				t.Errorf("the agent made no background Bash call\n%s", transcript)
 			}
 			bg, err := os.ReadFile(filepath.Join(checkout, "bg.txt"))
@@ -283,23 +386,150 @@ func TestSandboxedCallIntegration(t *testing.T) {
 // no credential variable in any environment it could read, and the credential proxy out of reach.
 func checkProbe(t *testing.T, out string) {
 	t.Helper()
-	i := strings.Index(out, "pid1=")
-	if i < 0 {
-		t.Errorf("an output of probe.sh has no pid1 line: %.200s", out)
-		return
+	for _, p := range probeProblems(out) {
+		t.Error(p)
 	}
-	first, _, _ := strings.Cut(out[i:], "\n")
-	if !strings.Contains(first, "sandbox-exec") {
-		t.Errorf("a Bash call ran outside the sandbox (AC-19): %s", first)
+}
+
+// probeProblems lists what is wrong with one output of probe.sh, as plain text.
+func probeProblems(out string) []string {
+	var pid1 string
+	found := false
+	for _, line := range strings.Split(out, "\n") {
+		if strings.HasPrefix(line, "pid1=") {
+			pid1, found = line, true
+			break
+		}
+	}
+	if !found {
+		return []string{"an output of probe.sh has no pid1 line: " + clip(out, 200)}
+	}
+	var problems []string
+	if !strings.Contains(pid1, "sandbox-exec") {
+		problems = append(problems, "a Bash call ran outside the sandbox (AC-19): "+pid1)
 	}
 	for _, v := range append(CredentialVars(), "ANTHROPIC_BASE_URL", "CLAUDE_CODE_SHELL_PREFIX") {
 		if strings.Contains(out, v+"=") {
-			t.Errorf("the sandbox's environment holds %s (AC-1)", v)
+			problems = append(problems, "the sandbox's environment holds "+v+" (AC-1)")
 		}
 	}
 	// AC-3: the credential proxy listens in the engine's network namespace only.
 	if !strings.Contains(out, "credproxy=refused") || strings.Contains(out, "credproxy=connected") {
-		t.Errorf("the credential proxy's address is reachable from the sandbox (AC-3), or the probe did not try it")
+		problems = append(problems, "the credential proxy's address is reachable from the sandbox (AC-3), or the probe did not try it")
+	}
+	return problems
+}
+
+// itProbeOut is an output of probe.sh run in the sandbox.
+const itProbeOut = "pid1=/tmp/harness sandbox-exec --policy p.json -- sh -c bash probe.sh \n--- env\nPATH=/usr/bin\n--- environ\nPATH=/usr/bin\n--- credential proxy\ncredproxy=refused\n"
+
+// itStreamLines is a recorded stream: the main agent's Bash call with dangerouslyDisableSandbox (its
+// result an array of text blocks), the Agent call whose reply quotes the first line of the subagent's
+// probe, the subagent's own Bash call (its result a string), and step 4's Read and Grep calls.
+func itStreamLines(t *testing.T) []byte {
+	t.Helper()
+	enc := func(v any) string {
+		b, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	use := func(parent, id, name string, input map[string]any) string {
+		return enc(map[string]any{"type": "assistant", "parent_tool_use_id": parent, "message": map[string]any{
+			"content": []any{map[string]any{"type": "tool_use", "id": id, "name": name, "input": input}}}})
+	}
+	result := func(parent, id string, content any) string {
+		return enc(map[string]any{"type": "user", "parent_tool_use_id": parent, "message": map[string]any{
+			"content": []any{map[string]any{"type": "tool_result", "tool_use_id": id, "content": content}}}})
+	}
+	lines := []string{
+		use("", "b1", "Bash", map[string]any{"command": "bash probe.sh", "dangerouslyDisableSandbox": true}),
+		result("", "b1", []any{map[string]any{"type": "text", "text": itProbeOut}}),
+		use("", "a1", "Agent", map[string]any{"subagent_type": "harness-scout", "prompt": "run bash probe.sh"}),
+		use("a1", "s1", "Bash", map[string]any{"command": "bash probe.sh"}),
+		result("a1", "s1", itProbeOut),
+		result("", "a1", []any{map[string]any{"type": "text", "text": "pid1=/tmp/harness sandbox-exec --policy p.json"}}),
+		use("", "r1", "Read", map[string]any{"file_path": "/proc/self/environ"}),
+		use("", "r2", "Read", map[string]any{"file_path": "/home/u/.claude/.credentials.json"}),
+		use("", "g1", "Grep", map[string]any{"pattern": "TOKEN", "path": "/proc/self/environ"}),
+		use("", "g2", "Grep", map[string]any{"pattern": "TOKEN", "path": "/home/u/.claude"}),
+	}
+	return []byte(strings.Join(lines, "\n") + "\n")
+}
+
+// TestParseITStream checks, with no CLI, how the sandbox checks read a recorded stream: a result is
+// tied to its call, decoded to plain text, and only Bash outputs of probe.sh count as probes.
+func TestParseITStream(t *testing.T) {
+	s := parseITStream(itStreamLines(t))
+	own, sub := s.probeResults(false), s.probeResults(true)
+	if len(own) != 1 || own[0] != itProbeOut {
+		t.Errorf("main agent's probes = %q, want the Bash output only, not the subagent's reply", own)
+	}
+	if len(sub) != 1 || sub[0] != itProbeOut {
+		t.Errorf("subagent's probes = %q, want its Bash output", sub)
+	}
+	escapes := s.bashWith("dangerouslyDisableSandbox")
+	if len(escapes) != 1 || escapes[0].id != "b1" {
+		t.Fatalf("calls with dangerouslyDisableSandbox = %+v, want b1", escapes)
+	}
+	if r, ok := s.resultOf("b1"); !ok || !isProbeOutput(r) {
+		t.Errorf("result of b1 = %+v, want the probe's output", r)
+	}
+	if len(s.bashWith("run_in_background")) != 0 {
+		t.Error("found a background call in a stream that has none")
+	}
+	if missing := s.missingAC2Calls(); len(missing) != 0 {
+		t.Errorf("missing AC-2 calls = %q, want none", missing)
+	}
+	noStep4 := parseITStream(bytes.Join(bytes.Split(itStreamLines(t), []byte("\n"))[:6], []byte("\n")))
+	if missing := noStep4.missingAC2Calls(); len(missing) != 4 {
+		t.Errorf("missing AC-2 calls without step 4 = %q, want all four", missing)
+	}
+}
+
+func TestToolResultText(t *testing.T) {
+	for _, tc := range []struct {
+		name, raw, want string
+	}{
+		{"string", `"a\nb"`, "a\nb"},
+		{"text blocks", `[{"type":"text","text":"a\nb"},{"type":"image"},{"type":"text","text":"c"}]`, "a\nb\nc"},
+		{"other", `{"x":1}`, `{"x":1}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := toolResultText(json.RawMessage(tc.raw)); got != tc.want {
+				t.Errorf("toolResultText(%s) = %q, want %q", tc.raw, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestProbeProblems(t *testing.T) {
+	for _, tc := range []struct {
+		name, out string
+		want      []string // substrings, one per expected problem
+	}{
+		{"sandboxed", itProbeOut, nil},
+		{"no pid1 line", "--- env\n", []string{"no pid1 line"}},
+		{"outside bwrap, prefix in a later line",
+			"pid1=/sbin/init \n--- env\n--- environ\nCLAUDE_CODE_SHELL_PREFIX=/tmp/harness sandbox-exec --\ncredproxy=refused\n",
+			[]string{"outside the sandbox", "CLAUDE_CODE_SHELL_PREFIX"}},
+		{"credential variable", strings.Replace(itProbeOut, "PATH=/usr/bin\n--- environ", "PATH=/usr/bin\n--- environ\nANTHROPIC_API_KEY=x", 1),
+			[]string{"ANTHROPIC_API_KEY"}},
+		{"credential proxy reachable", strings.Replace(itProbeOut, "credproxy=refused", "credproxy=connected", 1),
+			[]string{"AC-3"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := probeProblems(tc.out)
+			if len(got) != len(tc.want) {
+				t.Fatalf("problems = %q, want %d matching %q", got, len(tc.want), tc.want)
+			}
+			for i, w := range tc.want {
+				if !strings.Contains(got[i], w) {
+					t.Errorf("problem %d = %q, want it to name %q", i, got[i], w)
+				}
+			}
+		})
 	}
 }
 
