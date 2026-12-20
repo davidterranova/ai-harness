@@ -408,6 +408,52 @@ type Branches interface {
 	CommitToBranch(ctx context.Context, branch, message string, write map[string]string, remove []string) (bool, error)
 }
 
+// Statuses of an Actions run, normalised across platforms.
+const (
+	RunQueued     = "queued"
+	RunInProgress = "in_progress"
+	RunCompleted  = "completed"
+)
+
+// Common conclusions of a completed Actions run. A platform may give others; they are kept lowercased.
+const (
+	RunSuccess   = "success"
+	RunFailure   = "failure"
+	RunCancelled = "cancelled"
+)
+
+// Run is the status of an Actions run of the repository.
+type Run struct {
+	ID int64
+	// Status is RunQueued, RunInProgress or RunCompleted.
+	Status string
+	// Conclusion is the platform's word for how a completed run ended, lowercased; empty until then.
+	Conclusion string
+}
+
+// Ended reports whether the run has completed, whatever its conclusion.
+func (r Run) Ended() bool { return r.Status == RunCompleted }
+
+// Runs reads the repository's Actions runs.
+type Runs interface {
+	// Run returns the status of the run with this id (GITHUB_RUN_ID): ErrNotFound for an unknown
+	// run, ErrForbidden when the account may not read runs.
+	Run(ctx context.Context, id int64) (Run, error)
+}
+
+// RunStatus normalises a platform's run status: GitHub's requested, waiting and pending, and Gitea's
+// waiting and blocked, are queued; running is in progress; any other unknown word stays queued, so it
+// is never taken for an ended run.
+func RunStatus(status string) string {
+	switch strings.ToLower(status) {
+	case "completed", "success", "failure", "cancelled", "skipped":
+		return RunCompleted
+	case "in_progress", "running":
+		return RunInProgress
+	}
+	return RunQueued
+}
+
 // BlobSHA is the git object name of a file with this content, as `git hash-object` gives it.
 func BlobSHA(content string) string {
 	sum := sha1.Sum([]byte("blob " + strconv.Itoa(len(content)) + "\x00" + content))
@@ -427,6 +473,7 @@ type Forge interface {
 	Platform
 	Files
 	Branches
+	Runs
 	// Boards returns the repository's boards, and false when the platform has none the harness
 	// can use.
 	Boards() (Boards, bool)

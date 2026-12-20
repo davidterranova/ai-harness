@@ -269,23 +269,8 @@ func (r *stateRun) refine(ctx context.Context) error {
 		return err
 	}
 	defer done()
-	// The decide rules come from the project config alone, in the system prompt (agentFor), never in
-	// the task that holds the ticket and the discussion.
-	refined, original := splitBody(r.is.Body)
-	// The design verdict is asked for only on a workflow version where it routes the approval.
-	verdict := verdictTask{}
-	var previous *designVerdict
-	if _, ask := r.w.DesignRequiredTarget(r.state); ask {
-		verdict.Ask = true
-		verdict.Current, _ = verdictText(r.is.Body)
-		if v, ok := currentVerdict(r.is.Body); ok {
-			previous = &v
-		}
-	}
-	// The design block and the verdict block are not the refiner's to rewrite: they are shown to
-	// neither the model nor the ticket template. The design is put back after the new ticket (FR-19),
-	// and the verdict is the one of the report.
-	task := RefineTask(r.s.Repo, r.is, r.comments, base, withoutVerdict(withoutDesign(refined)), original, r.answer, verdict)
+	in := r.gatherRefine(base)
+	task, original, verdict, previous := in.task, in.original, in.verdict, in.previous
 	retry := "Finish with the full report in the format of the task: a `SUMMARY:` line, then `TICKET:` with every section of the template, then a `SUBTICKET: <title>` section per part if you propose a split."
 	if verdict.Ask {
 		retry = "Finish with the full report in the format of the task: a `SUMMARY:` line, a `DESIGN:` line with your verdict and its reason, then `TICKET:` with every section of the template, then a `SUBTICKET: <title>` section per part if you propose a split."
@@ -306,6 +291,37 @@ func (r *stateRun) refine(ctx context.Context) error {
 				return r.deliverRefinement(ctx, rf, previous, refineInput{base: base, original: original, verdict: verdict})
 			}, nil
 		})
+}
+
+// refineInputs is what a refinement round is built from: its task, the author's original request, the
+// design verdict it asks for, and the verdict the description held before the run (nil when none).
+type refineInputs struct {
+	task     task
+	original string
+	verdict  verdictTask
+	previous *designVerdict
+}
+
+// gatherRefine gathers a refinement round's inputs, with base the default branch checked out. The real
+// run and a replay (Service.ReplayRequest) both build their task here, so they match (FR-7).
+func (r *stateRun) gatherRefine(base string) refineInputs {
+	// The decide rules come from the project config alone, in the system prompt (agentFor), never in
+	// the task that holds the ticket and the discussion.
+	refined, original := splitBody(r.is.Body)
+	// The design verdict is asked for only on a workflow version where it routes the approval.
+	in := refineInputs{original: original}
+	if _, ask := r.w.DesignRequiredTarget(r.state); ask {
+		in.verdict.Ask = true
+		in.verdict.Current, _ = verdictText(r.is.Body)
+		if v, ok := currentVerdict(r.is.Body); ok {
+			in.previous = &v
+		}
+	}
+	// The design block and the verdict block are not the refiner's to rewrite: they are shown to
+	// neither the model nor the ticket template. The design is put back after the new ticket (FR-19),
+	// and the verdict is the one of the report.
+	in.task = RefineTask(r.s.Repo, r.is, r.comments, base, withoutVerdict(withoutDesign(refined)), original, r.answer, in.verdict)
+	return in
 }
 
 // readOnlyCheckout prepares a fresh checkout of the default branch for an agent that only reads, and
@@ -340,7 +356,7 @@ func (r *stateRun) runReport(ctx context.Context, t task, what, retry string, ch
 	case errors.As(err, &q):
 		return r.ask(ctx, q.q)
 	case errors.As(err, &u):
-		return errors.New("the agent gave no usable " + what + ": " + strings.Join(u.problems, " "))
+		return &reportError{"the agent gave no usable " + what + ": " + strings.Join(u.problems, " ")}
 	case err != nil:
 		return err
 	}

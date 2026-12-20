@@ -71,6 +71,29 @@ type Memory struct {
 	// created holds when each comment was created, in UTC, the same way; a comment a test appended
 	// directly has a zero creation time.
 	created map[int64][]time.Time
+	// runs holds the Actions runs SetRun seeded, by id.
+	runs map[int64]Run
+}
+
+// SetRun seeds an Actions run; a run that was not seeded is ErrNotFound.
+func (m *Memory) SetRun(r Run) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.runs == nil {
+		m.runs = map[int64]Run{}
+	}
+	m.runs[r.ID] = r
+}
+
+// Run returns a seeded Actions run, or ErrNotFound.
+func (m *Memory) Run(_ context.Context, id int64) (Run, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	r, ok := m.runs[id]
+	if !ok {
+		return Run{}, ErrNotFound
+	}
+	return r, nil
 }
 
 // now is a strictly increasing clock, so events made one after the other in a test are ordered.

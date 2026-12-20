@@ -31,7 +31,7 @@ func LineMarker(lineCommentID int64) string {
 
 // stripMarkers removes the reply markers, of conversation and of line commands, from a comment.
 func stripMarkers(s string) string {
-	return strings.TrimSpace(lineReplyMarker.ReplaceAllString(replyMarker.ReplaceAllString(s, ""), ""))
+	return strings.TrimSpace(lineReplyMarker.ReplaceAllString(replyMarker.ReplaceAllString(stripRefused(s), ""), ""))
 }
 
 const (
@@ -94,7 +94,7 @@ func (s *Service) handleLine(ctx context.Context, number int64, cmd Command) err
 	l := *cmd.Line
 	s.Log.Info("handling a line command", "issue", number, "comment", l.ID, "file", l.Path, "line", l.Line, "verb", cmd.Verb)
 	if s.Paused {
-		return s.replyLine(ctx, number, cmd, pausedReply)
+		return s.refuseLine(ctx, number, cmd, pausedReply)
 	}
 	is, err := s.T.GetIssue(ctx, number)
 	if err != nil {
@@ -105,15 +105,15 @@ func (s *Service) handleLine(ctx context.Context, number int64, cmd Command) err
 		return err
 	}
 	if !open {
-		return s.replyLine(ctx, number, cmd, linesClosedReply)
+		return s.refuseLine(ctx, number, cmd, linesClosedReply)
 	}
 	if cmd.Verb != "ask" {
-		return s.replyLine(ctx, number, cmd, fmt.Sprintf(linesOnlyAskReply, cmd.Verb))
+		return s.refuseLine(ctx, number, cmd, fmt.Sprintf(linesOnlyAskReply, cmd.Verb))
 	}
 	if rounds, ok := roundsFlagIn(cmd.Args); ok {
 		// Only /ai retry takes it, whatever its value (FR-8).
 		s.Log.Info("review rounds refused", "issue", number, "rounds", rounds, "author", cmd.Author, "reason", errRoundsRetryOnly.Error())
-		return s.replyLine(ctx, number, cmd, fmt.Sprintf("%s, so nothing was done. %s", errRoundsRetryOnly, flagsHelp(s.Agents.Claude.Models)))
+		return s.refuseLine(ctx, number, cmd, fmt.Sprintf("%s, so nothing was done. %s", errRoundsRetryOnly, flagsHelp(s.Agents.Claude.Models)))
 	}
 	o, rest, err := s.parseOverride(cmd.Args)
 	switch {
@@ -122,11 +122,11 @@ func (s *Service) handleLine(ctx context.Context, number int64, cmd Command) err
 		err = errAskBudget
 	}
 	if err != nil {
-		return s.replyLine(ctx, number, cmd, fmt.Sprintf("%s, so nothing was done. %s", err, flagsHelp(s.Agents.Claude.Models)))
+		return s.refuseLine(ctx, number, cmd, fmt.Sprintf("%s, so nothing was done. %s", err, flagsHelp(s.Agents.Claude.Models)))
 	}
 	cmd.Args, cmd.Override = rest, o
 	if cmd.Args == "" {
-		return s.replyLine(ctx, number, cmd, "Ask a question after the command, for example `/ai ask why is this line needed?`")
+		return s.refuseLine(ctx, number, cmd, "Ask a question after the command, for example `/ai ask why is this line needed?`")
 	}
 	return s.askLine(ctx, number, cmd, pr)
 }
@@ -186,11 +186,6 @@ func (s *Service) postLine(ctx context.Context, number int64, cmd Command, body 
 	}
 	s.Log.Info("posted the reply to a line command", "issue", number, "comment", cmd.CommentID, "file", cmd.Line.Path, "line", cmd.Line.Line, "way", way)
 	return lineReply{ID: id, thread: thread}, nil
-}
-
-func (s *Service) replyLine(ctx context.Context, number int64, cmd Command, body string) error {
-	_, err := s.postLine(ctx, number, cmd, body)
-	return err
 }
 
 func (s *Service) editLine(ctx context.Context, r lineReply, cmd Command, body string) error {
@@ -277,7 +272,7 @@ func (s *Service) askLine(ctx context.Context, number int64, cmd Command, pr for
 	}
 	if s.jobOver() {
 		s.logJobStop("command not started: the job's time ran out", number, a.Name)
-		return s.finishLine(ctx, number, claim, cmd, s.jobRefuseMessage(a.Name))
+		return s.finishLine(ctx, number, claim, cmd, refusal(s.jobRefuseMessage(a.Name)))
 	}
 	is, err := s.T.GetIssue(ctx, number)
 	if err != nil {
@@ -301,7 +296,7 @@ func (s *Service) askLine(ctx context.Context, number int64, cmd Command, pr for
 			s.Log.Warn("line command stopped by the usage limit", "issue", number, "agent", a.Name, "until", lim.ResetAt.UTC().Format(time.RFC3339), "gated", lim.Gated)
 			body = limitReply(a.Name, cmd.Verb, lim, false)
 			if limitSpent(lim, res) {
-				body += "\n\n" + s.closing(s.askUsage(ctx, is, pr, claim.ID, claim.thread), a, res, usage.Failed)
+				body += "\n\n" + s.closing(s.askUsage(ctx, is, pr, claim.ID, claim.thread).failedWith(runErr), a, res, usage.Failed)
 			}
 		} else {
 			s.Log.Error("agent run failed", "issue", number, "agent", a.Name, "error", runErr)
@@ -309,7 +304,7 @@ func (s *Service) askLine(ctx context.Context, number int64, cmd Command, pr for
 				keep = labelFailed
 			}
 			body = fmt.Sprintf("**ai-harness**: the `%s` agent could not answer: %s\n\n%s\n\n%s",
-				a.Name, oneLine(runErr.Error()), askRetryLine(runErr, s.RunURL), s.closing(s.askUsage(ctx, is, pr, claim.ID, claim.thread), a, res, usage.Failed))
+				a.Name, oneLine(runErr.Error()), askRetryLine(runErr, s.RunURL), s.closing(s.askUsage(ctx, is, pr, claim.ID, claim.thread).failedWith(runErr), a, res, usage.Failed))
 		}
 		s.setAgentLabel(ctx, number, keep)
 		if err := s.finishLine(ctx, number, claim, cmd, body); err != nil {

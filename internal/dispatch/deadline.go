@@ -72,7 +72,8 @@ func (s *Service) logJobStop(msg string, number int64, agentName string) {
 //
 // With resume set, the first call is a check-retry resume of that session, and the same task runs
 // fresh when the resume fails (FR-3, FR-4). A call that stops at its turn limit is resumed once per
-// run, when the gate g allows it (FR-5 to FR-11, TD-1). Every call runs in s.Dir, where the CLI keeps
+// run, when the gate g allows it (FR-5 to FR-11, TD-1), with a task that ends with the resumed
+// segment's own section (agentCalls.resumeTask). Every call runs in s.Dir, where the CLI keeps
 // its sessions. The result holds the totals of every call, a segment for each call that resumed, and
 // the latest call's text and session, also with an error.
 func (s *Service) runAgent(ctx context.Context, issue int64, a agent.Agent, t task, g *resumeGate, resume string) (agent.Result, error) {
@@ -83,15 +84,12 @@ func (s *Service) runAgent(ctx context.Context, issue int64, a agent.Agent, t ta
 	if s.jobOver() {
 		return agent.Result{Delegation: req.Delegation}, &jobDeadlineError{timeout: s.JobTimeout}
 	}
-	if limits := s.limitsSection(a); limits != "" {
-		t = t.and(fixed(limitsPart, "", limits))
-	}
-	text, cut, err := t.fit(taskLimit)
+	text, size, cut, err := s.fitTask(t, a)
 	if err != nil {
 		return agent.Result{Delegation: req.Delegation}, err
 	}
 	if cut {
-		s.Log.Warn("task cut to fit", "issue", issue, "agent", a.Name, "size", len(t.String()), "limit", taskLimit)
+		s.Log.Warn("task cut to fit", "issue", issue, "agent", a.Name, "size", size, "limit", taskLimit)
 	}
 	req.Task = text
 	if until, held := s.held(ctx, issue); held {
@@ -107,6 +105,14 @@ func (s *Service) runAgent(ctx context.Context, issue int64, a agent.Agent, t ta
 		err = run.afterTurnLimit(ctx, err)
 	}
 	return run.out, s.stopped(err)
+}
+
+// fitTask is the text a call of agent a gets for task t: t ending with the "Limits of this run" section,
+// fitted to taskLimit. It returns the size before the cut, and whether it cut.
+func (s *Service) fitTask(t task, a agent.Agent) (text string, size int, cut bool, err error) {
+	t = s.withLimits(t, a)
+	text, cut, err = t.fit(taskLimit)
+	return text, len(t.String()), cut, err
 }
 
 // limitsSection is the "Limits of this run" section of a call of agent a, whose settings are final:
@@ -131,6 +137,15 @@ func (s *Service) limitsSection(a agent.Agent) string {
 		return ""
 	}
 	return "\n\n## Limits of this run\n\n" + strings.Join(lines, "\n") + "\n"
+}
+
+// withLimits is t ending with the "Limits of this run" section of a call of agent a, as a fixed part
+// that fit never cuts; t as it is when the section is empty.
+func (s *Service) withLimits(t task, a agent.Agent) task {
+	if limits := s.limitsSection(a); limits != "" {
+		t = t.and(fixed(limitsPart, "", limits))
+	}
+	return t
 }
 
 // minutes writes d in whole minutes, rounded down, with hours from 60 minutes on ("45 min",

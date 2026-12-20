@@ -97,7 +97,7 @@ func runStats(ctx context.Context, args []string, stdout, stderr io.Writer, gete
 	if err != nil {
 		return err
 	}
-	tickets, challenges, err := digest.CollectStats(ctx, client, bot, budgets, f.since, log)
+	tickets, challenges, err := digest.CollectStats(ctx, client, bot, budgets, signals{budgets}, f.since, log)
 	if err != nil {
 		return err
 	}

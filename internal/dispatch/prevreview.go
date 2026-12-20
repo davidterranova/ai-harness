@@ -3,6 +3,7 @@ package dispatch
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -195,11 +196,7 @@ func previousReviewSection(p priorReview) section {
 		for i, f := range p.Blocking {
 			fmt.Fprintf(&b, "%d. %s", i+1, f.Subject)
 			if f.Anchor != "" {
-				anchor := f.Anchor
-				if f.Tag != "" {
-					anchor = "[" + f.Tag + "] " + anchor
-				}
-				fmt.Fprintf(&b, " (`%s`)", anchor)
+				fmt.Fprintf(&b, " (`%s`)", f.TaggedAnchor())
 			}
 			if len(f.IDs) > 0 {
 				fmt.Fprintf(&b, "; cites %s", strings.Join(f.IDs, ", "))
@@ -214,4 +211,46 @@ func previousReviewSection(p priorReview) section {
 		tail = "\n\nThe previous review has no readable Requirements section: check every requirement.\n\n"
 	}
 	return clipped(previousReviewPart, rankPreviousReview, head, strings.TrimSpace(b.String()), reviewBodyLimit, tail)
+}
+
+// PreviousFinding is one line of a later round's **Previous findings** section: the reviewer's
+// verdict on a blocking finding of round Round, which previousReviewSection listed. Anchor is as the
+// task listed it, scope tag included (Finding.TaggedAnchor); "" when the line gives none.
+type PreviousFinding struct {
+	Round           int
+	Subject, Anchor string
+	Resolved        bool
+}
+
+// previousFindingLine reads "- round p: <subject> (`<anchor>`): resolved|open", the line form
+// harness/prompts/reviewer.md asks for; the anchor is optional, as the task leaves out an empty one.
+var previousFindingLine = regexp.MustCompile("(?i)^[-*]\\s+round\\s+(\\d+):\\s+(.+?)(?:\\s+\\(`([^`]*)`\\))?:\\s*(resolved|open)\\W*$")
+
+// ParsePreviousFindings reads the list lines under the line **Previous findings** of a review, up to
+// the next bold line. It returns the lines it read, and how many list lines of the section it could
+// not read (EC-8).
+func ParsePreviousFindings(text string) (lines []PreviousFinding, unparsed int) {
+	in := false
+	for _, line := range strings.Split(text, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if !in {
+			in = trimmed == "**Previous findings**" || trimmed == "**Previous findings:**"
+			continue
+		}
+		if strings.HasPrefix(trimmed, "**") || strings.HasPrefix(trimmed, "#") {
+			break
+		}
+		if !strings.HasPrefix(trimmed, "- ") && !strings.HasPrefix(trimmed, "* ") {
+			continue
+		}
+		m := previousFindingLine.FindStringSubmatch(trimmed)
+		if m == nil {
+			unparsed++
+			continue
+		}
+		round, _ := strconv.Atoi(m[1])
+		lines = append(lines, PreviousFinding{Round: round, Subject: strings.TrimSpace(m[2]), Anchor: strings.TrimSpace(m[3]),
+			Resolved: strings.EqualFold(m[4], "resolved")})
+	}
+	return lines, unparsed
 }

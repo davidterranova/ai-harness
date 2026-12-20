@@ -127,7 +127,7 @@ func (s *Service) grant(ctx context.Context, number int64, cmd Command, is forge
 // refuseGrant answers a grant that does nothing, and logs why.
 func (s *Service) refuseGrant(ctx context.Context, number, ticket int64, cmd Command, why, text string) error {
 	s.Log.Info("review rounds refused", "issue", ticket, "rounds", cmd.Override.Rounds, "author", cmd.Author, "reason", why)
-	return s.reply(ctx, number, cmd, text)
+	return s.refuse(ctx, number, cmd, text)
 }
 
 // notStoppedText is the reply to a grant on a ticket that is not stopped at the review round cap (FR-9).
@@ -438,7 +438,7 @@ func (s *Service) grantSendBack(ctx context.Context, number int64, cmd Command, 
 		s.withdrawGrant(ctx, ticket, grantID)
 		s.Log.Error("review rounds not granted: the command failed", "issue", ticket, "rounds", cmd.Override.Rounds, "author", cmd.Author, "error", err)
 		text := fmt.Sprintf("The command failed: %s. No review rounds were granted; post the command again.", oneLine(err.Error()))
-		return errors.Join(err, s.reply(ctx, number, cmd, text))
+		return errors.Join(err, s.refuse(ctx, number, cmd, text))
 	}
 	s.setAgentLabel(ctx, ticket, "")
 	where := "The ticket"

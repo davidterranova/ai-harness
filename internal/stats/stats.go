@@ -30,6 +30,8 @@ type Run struct {
 	// Continues is set for a record of a run already counted: a resumed segment of it, or its own
 	// record met after a segment (usage.Run.Continues). Its usage counts; it is not another run.
 	Continues bool
+	// Cause is why a failed run failed, when its comment tells it (usage.Run.Cause).
+	Cause usage.Cause
 	// Usage is the run's totals, and Models their split by model. A run read from its footer has only
 	// a cost, under the model NotRecorded.
 	Usage  usage.Usage
@@ -46,6 +48,8 @@ type Ticket struct {
 	// Budget is the ticket's budget as the budget check resolves it; 0 means no limit.
 	Budget float64
 	Runs   []Run
+	// Events are the outcomes the engine recorded on the ticket over its whole life (Signals).
+	Events []Event
 }
 
 // Report is what the runs add up to.
@@ -62,6 +66,9 @@ type Report struct {
 	// Challenges counts the challenges of the refinements reported in the period; Aggregate leaves
 	// it zero, and the caller that reads the comments' markers fills it.
 	Challenges Challenges
+	// Outcomes adds up the outcome events and the runs refused at the budget of the period, on every
+	// ticket read, with a run in the period or not.
+	Outcomes Outcomes
 }
 
 // Ran tells whether any agent ran in the period.
@@ -194,6 +201,7 @@ func Aggregate(tickets []Ticket, from, to time.Time) Report {
 	sort.Slice(r.Tickets, func(i, j int) bool { return r.Tickets[i].Number < r.Tickets[j].Number })
 	sort.Slice(r.OverBudget, func(i, j int) bool { return r.OverBudget[i].Number < r.OverBudget[j].Number })
 	r.ByAgent, r.ByModel, r.ByWorkflow, r.ByWeek = agents.sorted(), models.sorted(), workflows.sorted(), weeks.sorted()
+	r.Outcomes = outcomes(tickets, from, to)
 	return r
 }
 

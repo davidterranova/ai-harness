@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 )
 
 const limitsHeading = "\n\n## Limits of this run\n\n"
@@ -153,15 +154,16 @@ func TestTheLimitsSectionIsNeverCut(t *testing.T) {
 	})
 }
 
-// AC-13, AC-14, EC-6, EC-7: a check retry's follow-up holds the section, measured at its call; a
-// turn-limit resume's task is TD-6's message alone.
+// AC-13, AC-14, EC-6, EC-7 of #378, AC-7 and EC-6 of #384: a check retry's follow-up holds the
+// section, measured at its call; the turn-limit resume of that check retry holds the section of its
+// own segment, measured when the resume starts.
 func TestFollowUpCallsAndTheLimitsSection(t *testing.T) {
-	runner := &stepRunner{steps: []runStep{
-		finished("Done.", sess1, 3, 1),
-		atTurnLimit("implementer", sess1, 80, 1), finished("Fixed.", sess1, 3, 1),
-	}}
+	runner := &stepRunner{}
 	_, svc := setup(t, runner)
 	clock := withJobDeadline(svc) // 50 minutes to the deadline
+	stop := atTurnLimit("implementer", sess1, 80, 1)
+	stop.do = func() { clock.t = jobStart.Add(30 * time.Minute) } // the check retry ran 7 min 30 s
+	runner.steps = []runStep{finished("Done.", sess1, 3, 1), stop, finished("Fixed.", sess1, 3, 1)}
 	a := agent.Agent{Name: "implementer", MaxTurns: 80, Timeout: 40 * time.Minute}
 	ctx := context.Background()
 	gate := &resumeGate{}
@@ -178,7 +180,7 @@ func TestFollowUpCallsAndTheLimitsSection(t *testing.T) {
 	for i, want := range []string{
 		"Implement." + limitsHeading + "- Turns: 80.\n- Time: 40 min, the call's timeout.\n",
 		"A check failed." + limitsHeading + "- Turns: 80.\n- Time: about 27 min, until the job deadline.\n",
-		turnLimitMessage(40),
+		turnLimitMessage(40) + limitsHeading + "- Turns: 40.\n- Time: about 20 min, until the job deadline.\n",
 	} {
 		if got := runner.reqs[i].Task; got != want {
 			t.Errorf("call %d: task = %q, want %q", i+1, got, want)
@@ -223,12 +225,185 @@ func TestTheChallengerIsToldItsLimits(t *testing.T) {
 	}
 }
 
-// AC-18, NFR-1: building the section reads nothing from the forge: it works without one.
+// AC-1 to AC-4, AC-6 of #384: the task of a turn-limit resume is TD-6's message, unchanged, followed by
+// the section of the resumed segment: half the turns, and the time measured when the resume starts.
+func TestTheTurnLimitResumeIsToldItsLimits(t *testing.T) {
+	tests := []struct {
+		name    string
+		timeout time.Duration
+		left    time.Duration // the time to the job deadline when the resume starts; 0: no deadline
+		gate    *resumeGate
+		want    string // the resume's task, "" for no resume
+	}{
+		{name: "AC-1, EC-1: no job deadline", timeout: 40 * time.Minute,
+			want: turnLimitMessage(40) + limitsHeading + "- Turns: 40.\n- Time: 40 min, the call's timeout.\n"},
+		{name: "AC-2, EC-2: the job deadline comes first", timeout: 40 * time.Minute, left: 25 * time.Minute,
+			want: turnLimitMessage(40) + limitsHeading + "- Turns: 40.\n- Time: about 25 min, until the job deadline.\n"},
+		{name: "the timeout comes first", timeout: 40 * time.Minute, left: 45 * time.Minute,
+			want: turnLimitMessage(40) + limitsHeading + "- Turns: 40.\n- Time: 40 min, the call's timeout.\n"},
+		{name: "AC-6, EC-5: no timeout and no job deadline",
+			want: turnLimitMessage(40) + limitsHeading + "- Turns: 40.\n"},
+		{name: "AC-4, EC-3: a refused resume makes no call", timeout: 40 * time.Minute,
+			gate: &resumeGate{budget: func(context.Context) (float64, float64, error) { return 1, 2, nil }}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			runner := &stepRunner{}
+			_, svc := setup(t, runner)
+			stop := atTurnLimit("implementer", sess1, 80, 1)
+			if tt.left > 0 {
+				clock := withJobDeadline(svc)
+				stop.do = func() { clock.t = svc.Deadline.Add(-tt.left) } // the first call took the rest
+			}
+			runner.steps = []runStep{stop, finished("Done.", sess1, 3, 1)}
+			a := agent.Agent{Name: "implementer", MaxTurns: 80, Timeout: tt.timeout}
+			_, err := svc.runAgent(context.Background(), 4, a, fixedTask(instructionsPart, "Implement."), tt.gate, "")
+			if tt.want == "" {
+				if err == nil || len(runner.reqs) != 1 {
+					t.Errorf("err %v, %d calls; want the stop and no resume", err, len(runner.reqs))
+				}
+				return
+			}
+			if err != nil || len(runner.reqs) != 2 {
+				t.Fatalf("err %v, %d calls; want a resume", err, len(runner.reqs))
+			}
+			if got := runner.reqs[1].Task; got != tt.want {
+				t.Errorf("resume task = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+// AC-3, FR-5 of #384: the resume of a state run on a ticket with a budget is told no dollar amount.
+func TestTheTurnLimitResumeGivesNoBudget(t *testing.T) {
+	runner := &stepRunner{steps: []runStep{atTurnLimit("implementer", sess1, 5, 1), finished(implementerReport, sess1, 3, 0.5)}}
+	_, svc := workSetup(t, runner, &fakeWork{changed: [][]string{{"x.go"}}}, nil)
+	budget := 5.0
+	svc.States.Project.TicketBudgetUSD = &budget
+	if ran, err := svc.RunState(context.Background(), 4); err != nil || !ran {
+		t.Fatalf("RunState = %t, %v", ran, err)
+	}
+	if len(runner.reqs) != 2 {
+		t.Fatalf("%d calls, want 2", len(runner.reqs))
+	}
+	task := runner.reqs[1].Task
+	limits := limitsOf(task)
+	if !strings.HasPrefix(task, turnLimitMessage(3)) || !strings.Contains(limits, "- Turns: 3.") ||
+		strings.Contains(limits, "$") || strings.Contains(limits, "budget") {
+		t.Errorf("resume task = %q; want TD-6's message, then the turns and no budget", task)
+	}
+}
+
+// AC-5, EC-4 of #384: the resume's section is a fixed part: fit never cuts it, and its bytes count, so
+// a resume task over the limit fails to fit (afterTurnLimit then fails the run as not resumed).
+func TestTheTurnLimitResumeSectionIsNeverCut(t *testing.T) {
+	_, svc := setup(t, &stepRunner{})
+	r := &agentCalls{s: svc, req: agent.Request{Agent: agent.Agent{Name: "implementer", MaxTurns: 80, Timeout: 40 * time.Minute}}}
+	want := turnLimitMessage(40) + limitsHeading + "- Turns: 40.\n- Time: 40 min, the call's timeout.\n"
+	if got, cut, err := r.resumeTask(40).fit(len(want)); err != nil || cut || got != want {
+		t.Errorf("fit at its size = %q, %t, %v; want %q whole", got, cut, err, want)
+	}
+	var tooLarge *taskTooLargeError
+	if _, _, err := r.resumeTask(40).fit(len(want) - 1); !errors.As(err, &tooLarge) {
+		t.Errorf("fit one byte short: err %v; want a *taskTooLargeError", err)
+	}
+}
+
+// stopOnce stops the first call of agent name at its turn limit, and passes every other call on.
+type stopOnce struct {
+	inner   agent.Runner
+	name    string
+	stopped bool
+	reqs    []agent.Request
+}
+
+func (r *stopOnce) Run(ctx context.Context, req agent.Request) (agent.Result, error) {
+	r.reqs = append(r.reqs, req)
+	if req.Agent.Name == r.name && !r.stopped {
+		r.stopped = true
+		s := atTurnLimit(r.name, sess1, req.Agent.MaxTurns, 0.1)
+		return s.res, s.err
+	}
+	return r.inner.Run(ctx, req)
+}
+
+// AC-8, EC-7 of #384: the challenger, under its own resume gate, is resumed with the same section.
+func TestTheChallengerResumeIsToldItsLimits(t *testing.T) {
+	runner := &stopOnce{name: "challenger", inner: &roleRunner{replies: map[string][]agent.Result{"refiner": {firstReport}, "challenger": {noFindings}}}}
+	_, svc := challengeSetup(t, runner, true)
+	if ran, err := svc.RunState(context.Background(), 5); err != nil || !ran {
+		t.Fatalf("RunState = %t, %v", ran, err)
+	}
+	var tasks []string
+	for _, req := range runner.reqs {
+		if req.Agent.Name == "challenger" {
+			tasks = append(tasks, req.Task)
+		}
+	}
+	want := turnLimitMessage(3) + limitsHeading + "- Turns: 3.\n- Time: 1 min, the call's timeout.\n"
+	if len(tasks) != 2 || tasks[1] != want {
+		t.Errorf("challenger tasks = %q; want two, the second %q", tasks, want)
+	}
+}
+
+// AC-9, AC-10 of #384: `/ai ask`, run through the command handler, ends its task with the assistant's
+// section, with the shipped settings.
+func TestAnAskIsToldItsLimits(t *testing.T) {
+	cfg, err := agent.Load(os.DirFS("../../harness"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := limitsHeading + "- Turns: 25.\n- Time: 10 min, the call's timeout.\n"
+	tests := []struct {
+		name string
+		pull bool // the ticket has an open pull request
+		onPR bool // the question is asked on that pull request
+	}{
+		{name: "AC-9: a ticket with no open pull request"},
+		{name: "AC-10: a ticket with an open pull request", pull: true},
+		{name: "AC-10: the open pull request", pull: true, onPR: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := context.Background()
+			runner := &fakeRunner{res: agent.Result{Text: "Because."}}
+			mem, svc := setup(t, runner)
+			svc.Agents = cfg
+			svc.Work = &fakeWork{resumed: true}
+			number := int64(7)
+			if tt.pull {
+				pr, err := mem.CreatePullRequest(ctx, forge.PullRequest{Head: "ai/7-thing", Base: "main", Title: "Add the thing"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if tt.onPR {
+					number = pr.Number
+				}
+			}
+			mem.AddComment(number, "dev", "/ai ask why?")
+			handle(t, svc, number)
+			if len(runner.calls) != 1 || !strings.HasSuffix(runner.calls[0].Task, want) {
+				t.Fatalf("%d calls; want one whose task ends with %q", len(runner.calls), want)
+			}
+			if !strings.Contains(lastComment(mem, number), "Because.") {
+				t.Errorf("answer:\n%s", lastComment(mem, number))
+			}
+		})
+	}
+}
+
+// AC-18, NFR-1 of #378, AC-11 of #384: building the section, of a call or of a resumed segment, reads
+// nothing from the forge: it works without one.
 func TestTheLimitsSectionMakesNoForgeCall(t *testing.T) {
 	svc := &Service{Deadline: jobStart.Add(time.Hour), Now: func() time.Time { return jobStart }}
-	got := svc.limitsSection(agent.Agent{Name: "assistant", MaxTurns: 25, Timeout: 10 * time.Minute})
+	a := agent.Agent{Name: "assistant", MaxTurns: 25, Timeout: 10 * time.Minute}
+	got := svc.limitsSection(a)
 	if want := limitsHeading + "- Turns: 25.\n- Time: 10 min, the call's timeout.\n"; got != want {
 		t.Errorf("section = %q, want %q", got, want)
+	}
+	r := &agentCalls{s: svc, req: agent.Request{Agent: a}}
+	if got, want := r.resumeTask(13).String(), turnLimitMessage(13)+limitsHeading+"- Turns: 13.\n- Time: 10 min, the call's timeout.\n"; got != want {
+		t.Errorf("resume task = %q, want %q", got, want)
 	}
 }
 

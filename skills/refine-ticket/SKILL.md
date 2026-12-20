@@ -34,9 +34,9 @@ Rules:
 - **Trace or ask.** Every requirement comes from the ticket, the discussion, an answer, or the code as it is. Anything else is an assumption (A-n) or a question, never a requirement.
 - **Requirements say what, not how.** Name a technical solution only where the existing code makes it the obvious one; otherwise describe the behaviour and leave the design to the implementer.
 - **Functional requirements** are numbered FR-1, FR-2, … and each reads "The system shall …" with one behaviour.
-- **Non-functional requirements** walk these categories: performance, security and privacy, reliability, compatibility and migration, observability, accessibility, internationalisation, maintainability. Each applicable one becomes NFR-n with its threshold and unit when there is one. Each category that does not apply gets one line saying why. A threshold neither the ticket nor the code gives is a question, never a number you choose.
-- **Edge cases** walk, for each scenario: invalid input; missing permission; unavailable dependency; empty or first use; repeated or concurrent action; interruption midway. Each relevant one becomes EC-n: the situation, then the expected handling. Leave out the ones that cannot happen.
-- **Acceptance criteria** read "Given <precondition>, when <trigger>, then <observable outcome>", one behaviour each (an outcome that needs "and" is two criteria), and each cites the FR, NFR or EC it checks. Together they cover every FR and every EC.
+- **Non-functional requirements** walk these categories: performance, security and privacy, reliability, compatibility and migration, observability, accessibility, internationalisation, maintainability. Only the categories that apply become NFR-n, each with its threshold and unit when there is one. Name the categories that do not apply on one line, without reasons (`Not applicable: accessibility, internationalisation.`). A threshold neither the ticket nor the code gives is a question, never a number you choose.
+- **Edge cases:** consider, for each scenario, this checklist: invalid input; missing permission; unavailable dependency; empty or first use; repeated or concurrent action; interruption midway. Write an EC-n only for a situation the code can meet: the situation, then the expected handling. Leave out the ones that cannot happen.
+- **Acceptance criteria** read "Given <precondition>, when <trigger>, then <observable outcome>". They check behaviour; they do not restate it. Each cites the FRs, NFRs and ECs it checks, and one criterion may cite several when one scenario checks them all. Every FR and every EC is cited by at least one criterion. Do not write a criterion that would only reword one FR or EC, adding no precondition and no observable outcome: cover that FR or EC in a criterion that checks it together with others. Keep one observable outcome per criterion where the outcomes are independent (independent outcomes joined by "and" are two criteria).
 - **Out of scope** lists what you considered and left out, with the reason. Nothing silently dropped.
 - **Split** a ticket that is too big for one pull request, or that mixes independent changes: propose parts that each deliver something on their own, in the order they should be built, each written in the full template. End each part, after its `## Assumptions and open questions`, with an `After:` line: the exact titles of the other parts of this split that it comes after, separated by `;`, or `none` (for example `After: Export open cards; Schedule the export`). Name a part there only when this part uses code that the named part adds, and give that reason in this part's `## Context` section. A part never names itself, and the lines form no cycle. Do not split a ticket that fits one pull request.
 - **Diagrams:** add a diagram only where it eases understanding beyond the text, not by default; a point one sentence explains needs none. Draw each new diagram as Mermaid source in a ```` ```mermaid ```` fenced block, at the granularity that fits what it explains: architecture, components and their interactions, a flow or state machine, or a complex function. Put it in the Context section, showing the current behaviour or the change. Diagrams support the text and never replace it: state every requirement and behaviour in prose too, and precede each diagram with a sentence saying what it shows. Keep each diagram within 5,000 characters of Mermaid source (what the platform renders) and prefer several small diagrams to one large one. When you leave part of what a diagram depicts out to fit, the text next to it says what you left out.
@@ -56,13 +56,13 @@ The template (every section is present; one that is empty says why in one line):
 
 ## Non-functional requirements
 - **NFR-1** (<category>) <requirement, with a threshold and its unit when there is one>.
-- <Category>: not applicable, <reason>.
+- Not applicable: <the categories that do not apply, without reasons>.
 
 ## Edge cases
 - **EC-1** <situation> → <expected handling>.
 
 ## Acceptance criteria
-- **AC-1** Given <precondition>, when <trigger>, then <observable outcome>. (FR-1)
+- **AC-1** Given <precondition>, when <trigger>, then <observable outcome>. (FR-1, EC-1)
 
 ## Out of scope
 - <What was considered and left out, and why.>

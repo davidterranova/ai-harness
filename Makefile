@@ -10,7 +10,7 @@ CLAUDE_CODE_VERSION ?= $(shell sh image/claude-version.sh)
 VERSION ?= $(shell sed -n 's/^const Version = "\(.*\)"$$/\1/p' internal/version/version.go)
 
 .DEFAULT_GOAL := check
-.PHONY: check fmt fmt-check vet lint test test-race test-claude-it test-dist-it test-forge-it validate build dist image smoke size skill install-skill clean
+.PHONY: check fmt fmt-check vet lint test test-race test-claude-it eval test-dist-it test-forge-it validate build dist image smoke size skill install-skill clean
 
 # Everything CI runs, in CI's order.
 check: fmt-check vet lint test validate
@@ -38,6 +38,12 @@ test-race:
 # Checks the agent definitions against the real claude CLI; needs a local Claude login.
 test-claude-it:
 	HARNESS_CLAUDE_IT=1 go test ./internal/agent ./internal/dispatch -run Integration
+
+# Replays the agent runs of harness/eval/set.yaml with a candidate configuration (`harness eval`).
+# It costs money: CI never runs it. Needs the FORGE_* variables and a local Claude login, for
+# example EVAL_ARGS="--agent reviewer --model strong --dry-run".
+eval:
+	go run ./cmd/harness eval $(EVAL_ARGS)
 
 # Builds the four release targets for real (cross-compiled) and checks the archives and the
 # darwin/amd64 Mach-O header; slow, so not in `go test ./...`. CI runs it as its own step.

@@ -155,6 +155,10 @@ func (s *Service) due(ctx context.Context, comments []forge.Comment, agentName s
 			return last.round + 1, nil, nil
 		}
 	}
+	if lostMarker.MatchString(last.comment.Body) {
+		// The sweep found the last run's job ended without a report (a lost runner): it runs again, once.
+		return last.round + 1, nil, nil
+	}
 	if d, ok := parseDeferral(last.comment); ok && d.kind == deferralState && !d.until.After(s.now()) {
 		// The last run was deferred and the usage limit has reset since: it runs again, once.
 		return last.round + 1, nil, nil
@@ -274,6 +278,12 @@ func (s *Service) RunState(ctx context.Context, number int64) (bool, error) {
 		budget: budget, spentBefore: spent}
 	if err := r.execute(ctx); err != nil {
 		_ = s.States.Work.Discard(ctx)
+		if errors.Is(err, errLost) || r.markedLost(ctx) {
+			// The sweep took this run for lost and handed the ticket to a re-run, or failed it: this
+			// job's runner came back too late, and leaves the claim and the labels as they are (FR-16).
+			s.logLost(number, a.Name)
+			return true, nil
+		}
 		if r.kept != nil { // whatever stopped the run, its commit is on a branch of its own
 			return true, r.failKept(ctx, err)
 		}
@@ -297,7 +307,7 @@ func (s *Service) RunState(ctx context.Context, number int64) (bool, error) {
 			if ci := r.ciStopped(); ci != "" {
 				body += "\n\n" + ci
 			}
-			body += "\n\n" + r.closing(usage.Failed)
+			body += "\n\n" + r.failedClosing(err)
 			return true, s.finishRun(ctx, number, claim.ID, body+"\n\n"+r.tag)
 		}
 		if lim, ok := agent.UsageLimit(err); ok {
@@ -316,7 +326,7 @@ func (s *Service) RunState(ctx context.Context, number int64) (bool, error) {
 			next += "\n\n" + ci
 		}
 		body := fmt.Sprintf("**ai-harness**: the `%s` agent stopped: %s\n\n%s\n\n%s",
-			a.Name, oneLine(err.Error()), next, r.closing(usage.Failed))
+			a.Name, oneLine(err.Error()), next, r.failedClosing(err))
 		return true, s.finishRun(ctx, number, claim.ID, body+"\n\n"+r.tag)
 	}
 	return true, nil
@@ -354,9 +364,14 @@ func (s *Service) setByPerson(label string, events []forge.LabelEvent) bool {
 }
 
 // agentNamed resolves an agent by name: as s.Agents holds it, with the repository's settings already
-// applied (agent.Config.ForRepo), then the given prompt and model, which win when not empty.
+// applied (agent.Config.ForRepo), then the given prompt and model, which win when not empty, then the
+// rule on compound Bash commands (withBashRules).
 func (s *Service) agentNamed(name, prompt, model string) (agent.Agent, error) {
-	return s.Agents.WithOverrides(name, prompt, model)
+	a, err := s.Agents.WithOverrides(name, prompt, model)
+	if err != nil {
+		return agent.Agent{}, err
+	}
+	return withBashRules(s.Agents, a)
 }
 
 func (s *Service) currentState(is forge.Issue) (workflow.Workflow, workflow.State, bool) {
@@ -417,7 +432,7 @@ func (r *stateRun) execute(ctx context.Context) error {
 	case !r.agent.CanOpenPR:
 		return fmt.Errorf("agent %s has no kind of work a state can start (can.open_pr, review, reproduce, refine or design)", r.agent.Name)
 	}
-	s, number := r.s, r.is.Number
+	s := r.s
 	base, err := s.workBase(ctx, r.is, r.w)
 	if err != nil {
 		return err
@@ -445,21 +460,12 @@ func (r *stateRun) execute(ctx context.Context) error {
 			return fmt.Errorf("merge %s into %s: %w", mergedFrom, branch, err)
 		}
 	}
-	t := WorkTask(s.Repo, r.is, r.comments, branch, resumed, r.answer).and(s.technicalDesign(ctx, r.is.Body)...)
-	pr, err := s.pullForIssue(ctx, number)
-	hasPR := err == nil
-	if err != nil && !errors.Is(err, forge.ErrNotFound) {
+	in, err := r.gatherWork(ctx, branch, resumed, true, mergedFrom, merge)
+	if err != nil {
 		return err
 	}
-	if hasPR { // a later round: the review to address, and the description the agent may rewrite
-		feedback, err := s.reviewFeedback(ctx, pr)
-		if err != nil {
-			return err
-		}
-		t = t.and(feedback, descriptionTask(pr))
-	}
-	t = t.and(fixed(mergePart, "", mergeTask(mergedFrom, merge)))
-	out, err := r.resolveAndCheck(ctx, t, merge, true)
+	pr, hasPR := in.pr, in.hasPR
+	out, err := r.resolveAndCheck(ctx, in.task, merge, true)
 	switch {
 	case err != nil:
 		return err
@@ -472,7 +478,7 @@ func (r *stateRun) execute(ctx context.Context) error {
 		if out.description != "" && hasPR { // a first round's report is the description already
 			return r.describe(ctx, pr, out.text, out.description)
 		}
-		return errors.New("the agent finished without changing any file and without asking a question")
+		return &reportError{"the agent finished without changing any file and without asking a question"}
 	}
 	description := ""
 	if hasPR {
@@ -482,6 +488,40 @@ func (r *stateRun) execute(ctx context.Context) error {
 		return r.deliver(ctx, branch, base, out.first, out.text, out.lastFailed, description)
 	}
 	return r.deliver(ctx, branch, base, out.text, "", "", description)
+}
+
+// workInputs is what an implementation round's task is built from: the task, and the ticket's pull
+// request when it has one (a later round).
+type workInputs struct {
+	task  task
+	pr    forge.PullRequest
+	hasPR bool
+}
+
+// gatherWork builds the task of an implementation round on branch, as the real run and a replay
+// (ReplayRequest) both do: the ticket and its discussion with the answer to the last question, the
+// technical design, the review to address and the description of the pull request when the ticket has
+// one and lookupPR is set, and the merge of mergedFrom. A replay of a first run sets no lookupPR: the
+// pull request it opened is merged by now, and would otherwise read as a later round's.
+func (r *stateRun) gatherWork(ctx context.Context, branch string, resumed, lookupPR bool, mergedFrom string, merge gitops.MergeResult) (workInputs, error) {
+	s := r.s
+	in := workInputs{task: WorkTask(s.Repo, r.is, r.comments, branch, resumed, r.answer).and(s.technicalDesign(ctx, r.is.Body)...)}
+	if lookupPR {
+		pr, err := s.pullForIssue(ctx, r.is.Number)
+		if err != nil && !errors.Is(err, forge.ErrNotFound) {
+			return workInputs{}, err
+		}
+		in.pr, in.hasPR = pr, err == nil
+	}
+	if in.hasPR { // a later round: the review to address, and the description the agent may rewrite
+		feedback, err := s.reviewFeedback(ctx, in.pr)
+		if err != nil {
+			return workInputs{}, err
+		}
+		in.task = in.task.and(feedback, descriptionTask(in.pr))
+	}
+	in.task = in.task.and(fixed(mergePart, "", mergeTask(mergedFrom, merge)))
+	return in, nil
 }
 
 // attemptOutcome is how the agent's attempts at a task ended, when no error ended them.
@@ -561,7 +601,7 @@ func (r *stateRun) resolveAndCheck(ctx context.Context, t task, merge gitops.Mer
 			}
 			if !reported {
 				if attempt == MaxAttempts {
-					return out, errors.New("the agent gave no report (a `COMMIT:` line)")
+					return out, &reportError{"the agent gave no report (a `COMMIT:` line)"}
 				}
 				t = fixedTask(followUpPart, "Your last message has no `COMMIT:` line, so it is not a report. Finish with the report in the format of the task: a `COMMIT: <Conventional Commits subject>` line, then what you changed and why, how you verified it, and what the reviewer should look at.")
 				continue
@@ -570,7 +610,7 @@ func (r *stateRun) resolveAndCheck(ctx context.Context, t task, merge gitops.Mer
 		}
 		out.lastFailed = failed
 		if attempt == MaxAttempts {
-			return out, fmt.Errorf("the check `%s` still fails after %d attempts:\n\n```\n%s\n```", failed, attempt, tail(output, 3000))
+			return out, &checksError{fmt.Sprintf("the check `%s` still fails after %d attempts:\n\n```\n%s\n```", failed, attempt, tail(output, 3000))}
 		}
 		t = fixedTask(followUpPart, FixTask(failed, output))
 	}
@@ -631,33 +671,71 @@ func (s *Service) TicketBudget(ctx context.Context, ticket int64, comments []for
 // A record counts only when the command it names says the same `--budget`, and its author may
 // command agents: the bot also posts agents' reports, which could carry a forged record.
 func (s *Service) raisedBudget(ctx context.Context, ticket int64, comments []forge.Comment, read commentReader) (float64, error) {
-	var records [][]string
-	for _, c := range comments {
-		if c.Author == s.Bot {
-			records = append(records, budgetMarker.FindAllStringSubmatch(c.Body, -1)...)
-		}
-	}
+	records := s.budgetRecords(comments)
 	for i := len(records) - 1; i >= 0; i-- {
-		m := records[i]
-		usd, _ := strconv.ParseFloat(m[1], 64)
-		cmd, _ := strconv.ParseInt(m[2], 10, 64)
-		on, _ := strconv.ParseInt(m[3], 10, 64)
-		ok, err := s.askedForFrom(ctx, ticket, comments, read, on, cmd, func(_ string, o Override) bool {
-			return fmt.Sprintf("%.2f", o.Budget) == fmt.Sprintf("%.2f", usd)
-		})
+		usd, ok, err := s.acceptedBudget(ctx, ticket, comments, read, records[i])
 		if err != nil {
 			return 0, err
 		}
-		if ok {
-			if ceiling := s.budgetCeiling(); ceiling > 0 && usd > ceiling {
-				s.Log.Info("a budget above the ceiling counts as the ceiling", "issue", ticket, "budget", usd, "ceiling", ceiling)
-				usd = ceiling
-			}
-			return usd, nil
+		if !ok {
+			s.ignoredBudget(ticket, records[i])
+			continue
 		}
-		s.Log.Warn("ignoring a budget no person asked for", "issue", ticket, "budget", m[1], "command", cmd, "on", on)
+		if usd < records[i].usd {
+			s.Log.Info("a budget above the ceiling counts as the ceiling", "issue", ticket, "budget", records[i].usd, "ceiling", usd)
+		}
+		return usd, nil
 	}
 	return 0, nil
+}
+
+// ignoredBudget logs a budget record the budget check does not accept.
+func (s *Service) ignoredBudget(ticket int64, r budgetRecord) {
+	s.Log.Warn("ignoring a budget no person asked for", "issue", ticket, "budget", r.raw, "command", r.cmd, "on", r.on)
+}
+
+// budgetRecord is a budget record the bot wrote on a ticket, in the comment that holds it.
+type budgetRecord struct {
+	comment forge.Comment
+	usd     float64
+	raw     string // the usd as written
+	cmd, on int64
+}
+
+// budgetRecords are the budget records of the bot's comments, oldest first.
+func (s *Service) budgetRecords(comments []forge.Comment) []budgetRecord {
+	var out []budgetRecord
+	for _, c := range comments {
+		if c.Author != s.Bot {
+			continue
+		}
+		for _, m := range budgetMarker.FindAllStringSubmatch(c.Body, -1) {
+			r := budgetRecord{comment: c, raw: m[1]}
+			r.usd, _ = strconv.ParseFloat(m[1], 64)
+			r.cmd, _ = strconv.ParseInt(m[2], 10, 64)
+			r.on, _ = strconv.ParseInt(m[3], 10, 64)
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// acceptedBudget tells whether the budget check accepts a budget record, and the budget it sets: at
+// most the ceiling. A record counts only when the command it names says the same `--budget`, and its
+// author may command agents. It logs nothing: its callers log what they ignore, so that a record read
+// by both the budget check and BudgetRaises is logged once.
+func (s *Service) acceptedBudget(ctx context.Context, ticket int64, comments []forge.Comment, read commentReader, r budgetRecord) (float64, bool, error) {
+	ok, err := s.askedForFrom(ctx, ticket, comments, read, r.on, r.cmd, func(_ string, o Override) bool {
+		return fmt.Sprintf("%.2f", o.Budget) == fmt.Sprintf("%.2f", r.usd)
+	})
+	if err != nil || !ok {
+		return 0, false, err
+	}
+	usd := r.usd
+	if ceiling := s.budgetCeiling(); ceiling > 0 && usd > ceiling {
+		usd = ceiling
+	}
+	return usd, true, nil
 }
 
 // askedFor tells whether comment cmd, on issue or pull request on, is a command by a person who may
@@ -761,7 +839,12 @@ func (s *Service) suggestedBudget(spent, budget float64) float64 {
 // errStopped ends a run that a human paused while it worked.
 var errStopped = errors.New("stopped: the ticket was paused")
 
-// checkStopped re-reads the ticket: a human may have paused it (`/ai stop`) while the agent worked.
+// errLost ends a run whose claim the sweep rewrote while it worked: its job was reported ended (a
+// lost runner), and the ticket is another run's now.
+var errLost = errors.New("stopped: the sweep marked this run lost")
+
+// checkStopped re-reads the ticket: a human may have paused it (`/ai stop`) while the agent worked,
+// or the sweep may have marked the run lost, when its runner went away and came back.
 func (r *stateRun) checkStopped(ctx context.Context) error {
 	is, err := r.s.T.GetIssue(ctx, r.is.Number)
 	if err != nil {
@@ -770,7 +853,46 @@ func (r *stateRun) checkStopped(ctx context.Context) error {
 	if is.HasLabel(labelPaused) {
 		return errStopped
 	}
+	lost, err := r.s.claimSwept(ctx, r.is.Number, r.claim.ID)
+	if err != nil {
+		return err
+	}
+	if lost {
+		return errLost
+	}
 	return nil
+}
+
+// markedLost reports whether the sweep rewrote the run's claim; a failed read counts as not.
+func (r *stateRun) markedLost(ctx context.Context) bool {
+	lost, err := r.s.claimSwept(ctx, r.is.Number, r.claim.ID)
+	if err != nil {
+		r.s.Log.Warn("cannot tell whether the run was marked lost", "issue", r.is.Number, "agent", r.agent.Name, "error", err)
+	}
+	return lost
+}
+
+// claimSwept reports whether the sweep rewrote the claim comment: it carries the loss marker, or the
+// sweep's "never reported" text. A claim id of 0 is none.
+func (s *Service) claimSwept(ctx context.Context, number, claimID int64) (bool, error) {
+	if claimID == 0 {
+		return false, nil
+	}
+	comments, err := s.T.ListComments(ctx, number)
+	if err != nil {
+		return false, fmt.Errorf("list comments of #%d: %w", number, err)
+	}
+	for _, c := range comments {
+		if c.ID == claimID {
+			return sweptClaim(c.Body), nil
+		}
+	}
+	return false, nil
+}
+
+// logLost logs that a run stopped because the sweep had marked it lost.
+func (s *Service) logLost(number int64, agentName string) {
+	s.Log.Warn("run marked lost: stopping without a report", "issue", number, "agent", agentName, "run", s.RunID)
 }
 
 func (r *stateRun) add(res agent.Result) { addResult(&r.spent, res) }
@@ -803,8 +925,16 @@ func addResult(dst *agent.Result, res agent.Result) {
 // runChecks runs the project's checks and returns the first that fails. A check the job deadline
 // stopped is no failing check: it returns the *jobDeadlineError, and the run ends.
 func (r *stateRun) runChecks(ctx context.Context) (failed, output string, err error) {
-	for _, c := range r.s.States.Project.Checks {
-		out, err := r.s.runCheck(ctx, c)
+	return r.s.RunChecks(ctx)
+}
+
+// RunChecks runs the project's checks in Dir, in their order, and returns the first that fails with
+// its output, "" when every one passes: what a run of the implementer does after the agent, and what
+// `harness eval` scores a replayed change by. A check the job deadline stopped is no failing check:
+// it returns the *jobDeadlineError.
+func (s *Service) RunChecks(ctx context.Context) (failed, output string, err error) {
+	for _, c := range s.States.Project.Checks {
+		out, err := s.runCheck(ctx, c)
 		var jd *jobDeadlineError
 		if errors.As(err, &jd) {
 			return "", "", err
@@ -850,7 +980,7 @@ func (r *stateRun) deliver(ctx context.Context, branch, base, report, fix, faile
 	s, number := r.s, r.is.Number
 	subject, summary, ok := reportParts(report)
 	if !ok { // run never gets here without a report; never make a subject up
-		return errors.New("the agent gave no report (a `COMMIT:` line)")
+		return &reportError{"the agent gave no report (a `COMMIT:` line)"}
 	}
 	if fix != "" {
 		_, fixSummary, _ := reportParts(fix)

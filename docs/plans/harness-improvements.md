@@ -39,7 +39,7 @@ Track progress in this table. ☐ not done, ☑ done (merged on the default bran
 | ☐ | 5 | An involvement level, set in `project.yaml` and per ticket | Autonomy | L | 4 |  |
 | ☐ | 6 | Backlog before Refinement: the board of `feature@10` | Cost, control | M | 5 (soft) |  |
 | ☑ | 7 | Resume the session on a check retry and after max turns | Cost, quality | M | – | #362 (parts' PRs #369, #370, #371; to main: PR #364) |
-| ☐ | 8 | Tell agents their limits | Quality, waste | S | – |  |
+| ☑ | 8 | Tell agents their limits | Quality, waste | S | – | #378 (PR #380), #384 |
 | ☑ | 9 | A round-aware reviewer, and a scorecard only for a person | Cost (33% of spend) | S | – | #377 (PR #382) |
 | ☑ | 10 | Delegation off by default; trim its prompt text | Cost, simplicity | S | – | #379 (PR #381) |
 | ☐ | 11 | Trim the refinement template and the prompt rituals | Cost, readability | S | – |  |
@@ -365,6 +365,8 @@ Where the board departs from the flowchart, on purpose:
 
 **Problem.** An agent does not know its turn limit, its time limit, or the job deadline. The blog calls this "hidden resource signals": Claude cannot pace itself against a limit it cannot see. Implementers ran 80–102 turns and hit max turns or the usage limit mid-way.
 
+**Decision (2026-12-20).** The ticket budget stays out of the task, unlike the proposal below. The engine checks the budget only before a run starts or resumes, and never stops a run partway on it, so an agent has nothing to pace against; and an agent that sees a small budget tends to stop early (the blog's "undersized budget"). The section gives the call's turns and its time (the smaller of the agent's timeout and the time left before the job deadline) only. #378 added it to every call `runAgent` starts and the line to each prompt; #384 added it to the task of a turn-limit resume, with that segment's turns and time.
+
 **Proposal.**
 - Add a short "Limits of this run" block to every task: turns, timeout, the time the job deadline leaves, and the ticket's budget left (dollars).
 - Give the real values only. No countdown theatrics, no warnings to hurry.
@@ -520,6 +522,8 @@ The resulting tickets are long, and every later run (challenger, architect, impl
 - An implementer that puts a change in another file than the Architecture section names records a D-n, and the reviewer raises no blocking finding for it.
 
 **Size.** XS.
+
+**Status: done** in #389 (PR #392). `architect.md` has a TD-n state a contract and bind a location only when the location is the decision, with the reason, and calls the paths of the Architecture section and of `Components:` a starting map. Both implementer prompts depart from the map without a question and mark each departure `(departs from the design)`: a D-n under decide, a list line of the report under ask. `TestPromptsBindContractsNotPaths` holds the phrases; `TestImplementerDepartsFromTheMapIntegration` holds a real departure. The three recent designs (#338, #362, #377) sized it: 6 of their 18 TD-n named a file, path or function, and no blocking review finding in their 12 pull requests cited a TD-n for where code was put.
 
 ---
 
@@ -704,7 +708,7 @@ The blog: prefer general tools with simple interfaces, and keep narrow ones only
 
 ## Suggested order
 
-1. Next: #8, #11 and #21: cheaper, better runs (#1, #2, #3, #4, #7, #9, #10, #12 and #13 are done; what #8 still lacks after #378 is #384).
+1. Next: #11: cheaper, better runs (#1, #2, #3, #4, #7, #8, #9, #10, #12, #13 and #21 are done; #4 in #373, #21 in #389).
 2. Then #14 and #16, so the effect of everything above is measured and every later model or prompt change goes through an eval. Then #15. (Raised on 2026-12-20, ahead of #15: the open model questions, the unmeasured move to Opus and whether a designed ticket needs `strong` (#17), all wait on them.)
 3. Then #5 and #6, published together as `feature@10` and `bug@2`. Then #17, #18 and #19.
 4. #20 when the rest has settled.

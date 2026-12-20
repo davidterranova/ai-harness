@@ -190,6 +190,13 @@ func TestReviewerWritesTheShortFormatBelowTheCapIntegration(t *testing.T) {
 	if !ok || strings.Contains(reqs, metBadge) {
 		t.Errorf("the Requirements list holds a met line:\n%s", reqs)
 	}
+	// FR-1 of #398: every blocking finding carries one class from the set.
+	about, code := splitBlocking(res.Text)
+	for _, f := range append(about, code...) {
+		if f.Class == "" {
+			t.Errorf("a blocking finding has no class: %q", f.Subject)
+		}
+	}
 }
 
 // AC-12, AC-18: an approval in round 2 of 3 is in the full format, and a requirement the new commits do

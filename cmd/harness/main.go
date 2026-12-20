@@ -1,6 +1,6 @@
 // Command harness is the AI harness engine. Inc 1 commands:
 //
-//	harness validate [--base <git-rev>]   check the workflow catalog and the project config
+//	harness validate [--base <git-rev>]   check the workflow catalog, the project config and the eval set (eval/set.yaml)
 //	harness sync-labels                   create the managed labels
 //	harness sync-board                    create the boards and their columns
 //	harness sync-issue --issue <n>        bring one issue in line and move its card
@@ -45,6 +45,7 @@ import (
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/boardsync"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/dispatch"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/eval"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/gitops"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/project"
@@ -65,7 +66,7 @@ type options struct {
 
 func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv func(string) string) error {
 	if len(args) == 0 {
-		return errors.New("usage: harness <validate|sync-labels|sync-board|sync-issue|sync-pull|reconcile|dispatch|onboard|onboard-request|upgrade|digest|stats|workflows|claude-version|version> [flags]")
+		return errors.New("usage: harness <validate|sync-labels|sync-board|sync-issue|sync-pull|reconcile|dispatch|onboard|onboard-request|upgrade|digest|stats|eval|workflows|claude-version|version> [flags]")
 	}
 	cmd, rest := args[0], args[1:]
 	switch cmd {
@@ -87,6 +88,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 		return runWorkflows(ctx, rest, stdout, stderr, getenv)
 	case "clone":
 		return runClone(ctx, rest, stdout, stderr, getenv)
+	case "eval":
+		return runEval(ctx, rest, stdout, stderr, getenv)
 	}
 	fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -130,6 +133,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 			return err
 		}
 		if _, err := agents.CLIVersion(); err != nil {
+			return err
+		}
+		if _, _, err := eval.LoadSet(os.DirFS(opt.harnessDir)); err != nil {
 			return err
 		}
 		if *base != "" {
@@ -251,11 +257,12 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 		if _, err := fmt.Fprintf(stdout, "woke %d deferred run(s)\n", woke); err != nil {
 			return err
 		}
-		swept, err := dispatch.SweepStale(ctx, client, bot, time.Now(), *staleAfter, next)
+		// A ticket that cannot be swept does not keep the others from it; its error is returned at the end.
+		swept, err := dispatch.Sweep{T: client, Bot: bot, Catalog: cat, Next: next, Log: log}.Run(ctx, time.Now(), *staleAfter)
 		if err != nil {
-			return errors.Join(append(partErrs, err)...)
+			partErrs = append(partErrs, fmt.Errorf("sweep: %w", err))
 		}
-		if _, err := fmt.Fprintf(stdout, "failed %d run(s) that never reported\n", swept); err != nil {
+		if err := printSweep(stdout, swept); err != nil {
 			return err
 		}
 		// Shows each part's state on the split messages of its parent; a failure is only logged.
@@ -599,6 +606,13 @@ func checkNotRetired(ctx context.Context, base, dir string, published map[string
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// printSweep writes what the sweep did: the runs the age rule failed, and the lost runs it re-ran or
+// failed.
+func printSweep(w io.Writer, r dispatch.SweepResult) error {
+	_, err := fmt.Fprintf(w, "failed %d run(s) that never reported\nre-ran %d lost run(s)\nfailed %d lost run(s)\n", r.Stale, r.LostRerun, r.LostFailed)
+	return err
 }
 
 // isTrue reads a boolean switch from an Actions variable: an unset variable is false.
