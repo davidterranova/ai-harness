@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -71,8 +72,11 @@ func (s *Service) repoLevel() project.Autonomy {
 	return s.States.Project.Level()
 }
 
-// ticketAutonomy is a ticket's involvement level (FR-6 of #430): the newest record the bot wrote on
-// it whose command a person asked for, else the repository's autonomy. comments are the ticket's;
+// ticketAutonomy is a ticket's involvement level (FR-6 of #430): of the records the bot wrote on it
+// whose command a person asked for, the one whose command is newest, else the repository's
+// autonomy. The command orders them, not the record's comment: a bot comment that repeats an older
+// record (an agent's report copying it) then only restates a command a later one overrides (NFR-1).
+// A part's inherited record names its parent's command, older than any command on the part. comments are the ticket's;
 // nil reads them. A record counts only when (FR-5, NFR-1):
 //   - its level is a level;
 //   - it is on the ticket, or on a part of the ticket it names (FR-7): on is the ticket or one of the
@@ -88,10 +92,9 @@ func (s *Service) ticketAutonomy(ctx context.Context, ticket int64, comments []f
 			return nextactions.Autonomy{}, fmt.Errorf("list comments of #%d: %w", ticket, err)
 		}
 	}
-	records := s.autonomyRecords(comments)
+	records := byNewestCommand(s.autonomyRecords(comments))
 	var above []int64 // the tickets above this one, read once
-	for i := len(records) - 1; i >= 0; i-- {
-		r := records[i]
+	for _, r := range records {
 		ok, verb, err := s.acceptedAutonomy(ctx, ticket, comments, r, &above)
 		if err != nil {
 			return nextactions.Autonomy{}, err
@@ -103,6 +106,21 @@ func (s *Service) ticketAutonomy(ctx context.Context, ticket int64, comments []f
 		return nextactions.Autonomy{Level: string(r.level), Command: r.cmd, On: r.on, Verb: verb}, nil
 	}
 	return nextactions.Autonomy{Level: string(s.repoLevel())}, nil
+}
+
+// byNewestCommand orders level records by the command they name, newest first (comment IDs grow
+// with time), each record once: a repeated one is checked, and logged, once.
+func byNewestCommand(records []autonomyRecord) []autonomyRecord {
+	seen := map[autonomyRecord]bool{}
+	out := make([]autonomyRecord, 0, len(records))
+	for i := len(records) - 1; i >= 0; i-- {
+		if r := records[i]; !seen[r] {
+			seen[r] = true
+			out = append(out, r)
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].cmd > out[j].cmd })
+	return out
 }
 
 // acceptedAutonomy tells whether a level record counts (see ticketAutonomy), and the verb of its

@@ -47,6 +47,13 @@ func TestTicketAutonomyTrustsOnlyRecordsAPersonAskedFor(t *testing.T) {
 			{5, "dev", "/ai start --autonomy guided"},
 			{5, "ai-bot", "record guided %d 5"},
 		}, want: "guided", wantCommand: true},
+		"a bot comment that repeats an older record (AC-17)": {steps: []step{
+			{5, "dev", "/ai refine --autonomy auto"},
+			{5, "ai-bot", "record auto %d 5"},
+			{5, "dev", "/ai start --autonomy guided"},
+			{5, "ai-bot", "record guided %d 5"},
+			{5, "ai-bot", "record auto {first} 5"}, // an agent's report copying the first record
+		}, want: "guided", wantCommand: true},
 		"a marker in a person's comment (AC-17)": {steps: []step{
 			{5, "dev", "/ai refine --autonomy auto"},
 			{5, "dev", "record auto %d 5"},
@@ -88,9 +95,9 @@ func TestTicketAutonomyTrustsOnlyRecordsAPersonAskedFor(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			var prev int64
+			var prev, first int64
 			for _, s := range tc.steps {
-				body := s.body
+				body := strings.ReplaceAll(s.body, "{first}", fmt.Sprint(first))
 				if strings.Contains(body, "%d") {
 					body = fmt.Sprintf(body, prev)
 				}
@@ -101,6 +108,9 @@ func TestTicketAutonomyTrustsOnlyRecordsAPersonAskedFor(t *testing.T) {
 				}
 				mem.AddComment(s.on, s.author, body)
 				prev = lastCommentID(t, mem, s.on)
+				if first == 0 {
+					first = prev
+				}
 			}
 			got, err := svc.TicketAutonomy(ctx, 5)
 			if err != nil || got.Level != tc.want || (got.Command != 0) != tc.wantCommand {
