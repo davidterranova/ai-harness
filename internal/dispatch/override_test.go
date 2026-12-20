@@ -42,6 +42,13 @@ func TestParseOverride(t *testing.T) {
 		{"rounds in words", "--rounds two", Override{}, "", "not a positive whole number"},
 		{"rounds without a value", "--rounds", Override{}, "", "`--rounds` needs a value"},
 		{"rounds with another invalid flag", "--rounds 2 --model nope", Override{}, "", `"nope" is neither`},
+		{"start", "--start", Override{Start: true}, "", ""},
+		{"start before a flag with a value", "--start --effort max", Override{Start: true, Effort: "max"}, "", ""},
+		{"start after the other flags", "--effort max --budget 10 --start rest", Override{Start: true, Effort: "max", Budget: 10}, "rest", ""},
+		{"start with a value", "--start=yes", Override{}, "", "`--start` takes no value"},
+		{"a flag whose value is start", "--effort --start", Override{}, "", "`--effort` needs a value"},
+		{"start with a wrong budget (EC-7 of #428)", "--budget abc --start", Override{}, "", "not an amount of dollars"},
+		{"a word that starts like start", "--starts now", Override{}, "", "`--starts` is not a flag"},
 	}
 	_, svc := setup(t, &fakeRunner{})
 	for _, tt := range tests {

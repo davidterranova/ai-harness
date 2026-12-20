@@ -74,6 +74,16 @@ const EventFixPartOpened = "fix_part_opened"
 // refiner judged to need a technical design to the state where the architect works.
 const EventDesignRequired = "design_required"
 
+// EventAutoApproved is the event of an approval the engine makes itself, to Todo, under the `auto`
+// involvement level, once a round ends cleanly (feature@10: Refinement and Architecture to Todo;
+// bug@2: Confirm to Fix). No published move by it leads to the closed state or out of review.
+const EventAutoApproved = "auto_approved"
+
+// EventAutoStarted is the event of a start the engine makes itself, from Todo, under the `auto`
+// involvement level, after the blocker check of `/ai start` (feature@10: Todo to In Progress). No
+// published move by it leads to the closed state or out of review.
+const EventAutoStarted = "auto_started"
+
 // Allows reports whether the actor may move a ticket from one state to another. Staying in the
 // same state is always allowed.
 func (w Workflow) Allows(from, to, actor string) bool {
@@ -120,6 +130,33 @@ func (w Workflow) FixPartTarget(from State) (State, bool) {
 // from there, which turns the refiner's design verdict off (feature@8 and earlier).
 func (w Workflow) DesignRequiredTarget(from State) (State, bool) {
 	return w.eventTarget(from, EventDesignRequired)
+}
+
+// ApprovedState is where `/ai approve` moves a ticket with no split: the state a human may move it to
+// that comes after the current one in the workflow. Where there are several (Refinement may go to the
+// optional Architecture, or on to Todo), the furthest one: approving skips the optional steps.
+func (w Workflow) ApprovedState(from State) (State, bool) {
+	var found []State
+	after := false
+	for _, st := range w.States {
+		if st.ID == from.ID {
+			after = true
+			continue
+		}
+		if after && st.ID != w.ClosedState && w.Allows(from.ID, st.ID, ActorHuman) {
+			found = append(found, st)
+		}
+	}
+	if len(found) == 0 {
+		return State{}, false
+	}
+	return found[len(found)-1], true
+}
+
+// EventTarget is the state the named event moves a ticket to from the given state, such as the
+// engine's own moves under the `auto` involvement level (EventAutoApproved, EventAutoStarted).
+func (w Workflow) EventTarget(from State, event string) (State, bool) {
+	return w.eventTarget(from, event)
 }
 
 // eventTarget is the state the named event moves a ticket to from the given state.
@@ -199,6 +236,9 @@ var moveVerbs = map[[2]string]string{
 	{"in-progress", "todo"}:        VerbBack,
 	{"in-progress", "confirm"}:     VerbBack,
 	{"reproduce", "triage"}:        VerbBack,
+	{"backlog", "refinement"}:      VerbRefine,
+	{"backlog", "architecture"}:    VerbDesign,
+	{"todo", "backlog"}:            VerbBack,
 }
 
 // MoveCommands lists the moves a human may make from a state with a command, in the workflow's
@@ -270,6 +310,18 @@ func (w Workflow) Ref() Ref { return Ref{Name: w.Name, Version: w.Version} }
 
 // FirstState is the state a new ticket starts in.
 func (w Workflow) FirstState() State { return w.States[0] }
+
+// EntryState is the state a new ticket enters: with skip set (the `auto` involvement level), the state
+// `/ai refine` moves the first state to when the first state starts no agent; else the first state.
+func (w Workflow) EntryState(skip bool) State {
+	first := w.FirstState()
+	if skip && first.OnEnter == nil {
+		if m, ok := w.MoveFor(first, VerbRefine); ok {
+			return m.To
+		}
+	}
+	return first
+}
 
 // StateByLabel finds the state carried by a status label.
 func (w Workflow) StateByLabel(label string) (State, bool) {

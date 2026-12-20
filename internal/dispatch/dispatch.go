@@ -127,6 +127,10 @@ type Service struct {
 	Deadline   time.Time
 	JobTimeout time.Duration
 	Now        func() time.Time
+	// LabelJobs tells whether the platform starts a job for the bot's label changes (Gitea does,
+	// GitHub does not). It only words the note of an agent that an engine-made move did not start in
+	// this job (TD-1, A-16): that job runs it, or a person comments `/ai retry`.
+	LabelJobs bool
 
 	// opened holds the parts this job opened (fix parts) or moved (`/ai start` on a split ticket);
 	// RunOpened runs their state agents (TD-2).
@@ -265,6 +269,16 @@ func (s *Service) handle(ctx context.Context, number int64, cmd Command) error {
 		s.Log.Info("review rounds refused", "issue", number, "rounds", rounds, "author", cmd.Author, "reason", errRoundsRetryOnly.Error())
 		return s.refuse(ctx, number, cmd, fmt.Sprintf("%s, so nothing was done. %s", errRoundsRetryOnly, flagsHelp(s.Agents.Claude.Models)))
 	}
+	if startFlagIn(cmd.Args) && cmd.Verb != "approve" {
+		// Likewise for `--start`, which only /ai approve takes (A-3 of #428).
+		s.Log.Info("start flag refused", "issue", number, "verb", cmd.Verb, "author", cmd.Author)
+		return s.refuse(ctx, number, cmd, fmt.Sprintf("%s, so nothing was done. %s", errStartApproveOnly, flagsHelp(s.Agents.Claude.Models)))
+	}
+	if autonomyFlagIn(cmd.Args) && !autonomyVerbs[cmd.Verb] {
+		// Likewise for `--autonomy` (FR-19 of #430).
+		s.Log.Info("involvement level refused", "issue", number, "verb", cmd.Verb, "author", cmd.Author)
+		return s.refuse(ctx, number, cmd, fmt.Sprintf("%s, so nothing was done. %s", errAutonomyVerbs, flagsHelp(s.Agents.Claude.Models)))
+	}
 	if overridable[cmd.Verb] {
 		o, rest, err := s.parseOverride(cmd.Args)
 		switch {
@@ -287,6 +301,11 @@ func (s *Service) handle(ctx context.Context, number int64, cmd Command) error {
 			return s.refuse(ctx, number, cmd, fmt.Sprintf("%s, so nothing was done. %s", err, flagsHelp(s.Agents.Claude.Models)))
 		}
 		cmd.Args, cmd.Override = rest, o
+	}
+	if cmd.Override.Autonomy != "" {
+		if refused, err := s.setAutonomy(ctx, number, cmd); err != nil || refused {
+			return err
+		}
 	}
 	switch cmd.Verb {
 	case "ask":

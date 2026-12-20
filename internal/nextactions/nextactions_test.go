@@ -64,6 +64,24 @@ transitions:
   - { from: in-review,   to: done,        by: [human, event:pr_merged] }
 `
 
+// featureDesignGated is featureV6 with the design_required move of feature@9.
+const featureDesignGated = featureV6 + "  - { from: refinement,   to: architecture, by: event:design_required }\n"
+
+// noStart is a workflow whose approved state has no `/ai start` move.
+const noStart = `
+name: plain
+version: 1
+board: Plain
+closed_state: done
+states:
+  - { id: refinement, label: status/refinement, column: Refinement, on_enter: refiner }
+  - { id: todo,       label: status/todo,       column: Todo }
+  - { id: done,       label: status/done,       column: Done }
+transitions:
+  - { from: refinement, to: todo, by: human }
+  - { from: todo,       to: done, by: human }
+`
+
 func decode(t *testing.T, raw string) workflow.Workflow {
 	t.Helper()
 	w, err := workflow.Decode([]byte(raw))
@@ -146,6 +164,20 @@ func TestBuild(t *testing.T) {
 			notWant: []string{"/ai resolve-conflicts"}},
 		{name: "in progress offers no resolve-conflicts", raw: featureV6, state: "in-progress", open: true,
 			notWant: []string{"/ai resolve-conflicts"}},
+		{name: "Refinement offers approve --start (AC-5 of #428)", raw: featureV6, state: "refinement", open: true,
+			want:    []string{"- `/ai approve --start`: approve the ticket and start it at once: it moves to **Todo**, then to **In Progress**, as `/ai start` would. A split starts every part that no open issue blocks.\n"},
+			notWant: []string{"design verdict"}},
+		{name: "Architecture offers approve --start (AC-5 of #428)", raw: featureV6, state: "architecture", open: true,
+			want: []string{"- `/ai approve --start`: approve the ticket and start it at once: it moves to **Todo**, then to **In Progress**"}},
+		{name: "Refinement with a design verdict says where a required one goes", raw: featureDesignGated, state: "refinement", open: true,
+			want: []string{"- `/ai approve --start`:", "A `required` design verdict sends the ticket to **Architecture** instead, unstarted."}},
+		{name: "no approve --start when the approved state has no start move (FR-6 of #428)", raw: noStart, state: "refinement", open: true,
+			want:    []string{"- `/ai approve`:"},
+			notWant: []string{"--start"}},
+		{name: "no approve --start while the refiner works", raw: featureV6, state: "refinement", open: true, labels: []string{LabelWorking},
+			notWant: []string{"--start"}},
+		{name: "bug@1 Confirm offers no approve --start", raw: bugV1, state: "confirm", open: true,
+			notWant: []string{"--start"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -178,6 +210,37 @@ func TestBuildCoversEveryStateOfEveryWorkflow(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// TestBuildNamesTheLevel holds FR-18 of #430 (AC-15): the block names the ticket's level, and
+// whether a command or the repository set it; without a level it names none.
+func TestBuildNamesTheLevel(t *testing.T) {
+	w := decode(t, featureV6)
+	st, _ := w.StateByID("todo")
+	tests := map[string]struct {
+		level      *Autonomy
+		has, lacks []string
+	}{
+		"set by a command (AC-15)": {&Autonomy{Level: "auto", Command: 41, On: 5, Verb: "refine"},
+			[]string{"**Involvement level:** `auto`", "`/ai refine --autonomy auto`", "comment 41 on #5"}, []string{"repository's"}},
+		"the repository's": {&Autonomy{Level: "standard"}, []string{"**Involvement level:** `standard`, the repository's"}, []string{"--autonomy"}},
+		"none":             {nil, nil, []string{"Involvement level"}},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			got := Build(Ticket{Workflow: w, State: st, Open: true, Autonomy: tc.level})
+			for _, want := range tc.has {
+				if !strings.Contains(got, want) {
+					t.Errorf("the block lacks %q:\n%s", want, got)
+				}
+			}
+			for _, unwanted := range tc.lacks {
+				if strings.Contains(got, unwanted) {
+					t.Errorf("the block holds %q:\n%s", unwanted, got)
+				}
+			}
+		})
 	}
 }
 

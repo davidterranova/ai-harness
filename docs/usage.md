@@ -185,6 +185,44 @@ On `feature@9`, the refiner also judges, in the run it already makes, whether th
 
 A ticket migrated to `feature@9` has no verdict until its next refinement, so `/ai approve` moves it as before. Tickets on `feature@8` and earlier get no verdict: one typed into their description is ignored, and dropped at their next refinement.
 
+### Backlog (`feature@10`)
+
+`feature@10` is `feature@9` with a **Backlog** column first, for tickets that are filed but not wanted yet. A new ticket waits there, and no agent runs until a person sends it on, so filing an idea costs nothing. A repository opts in with `feature: 10` under `workflows.enabled` in `.ai-harness/project.yaml`; this repository still uses `feature@9`.
+
+| Column | Label | What happens |
+|---|---|---|
+| Backlog | `status/triage` | Nothing. New tickets wait here. `/ai refine` sends one to Refinement, `/ai design` to Architecture. |
+| Refinement, Architecture, Todo, In Progress, In Review, Split, Done | as in `feature@9` | As in `feature@9`. |
+
+`status/triage` is shared with Triage of the bug workflow: its description names both uses.
+
+The diagram shows the moves of `feature@10` that people make with commands. It leaves out the moves made by hand on the board, the moves back from Architecture and Todo to Refinement (`/ai refine`), and the `auto_approved` and `auto_started` moves, which the engine makes by itself under `autonomy: auto` ([Involvement level](#involvement-level)).
+
+```mermaid
+flowchart LR
+  BL[Backlog] -->|/ai refine| RF[Refinement]
+  BL -->|/ai design: refined before| AR[Architecture]
+  BL -.->|/ai design: never refined, then /ai approve| RF
+  RF -->|/ai design| AR
+  RF -->|/ai approve| TD[Todo]
+  AR -->|/ai approve| TD
+  RF -->|/ai approve with a split| SP[Split]
+  AR -->|/ai approve with a split| SP
+  TD -->|/ai back| BL
+  TD -->|/ai start| IP[In Progress]
+  IP -->|implementer| IR[In Review]
+  IR -->|reviewer, or /ai fix| IP
+  SP -->|parts done| IR
+  IR -->|merge, by a person| DN[Done]
+```
+
+The commands in Backlog and Todo:
+
+- **`/ai refine`** in Backlog moves the ticket to Refinement, where the refiner starts (on a paused ticket, once `/ai resume` is posted).
+- **`/ai design`** in Backlog moves a refined ticket to Architecture, where the architect starts; a proposed split stays in the description for the architect. A ticket never refined (its description holds no refinement by the engine) goes to Refinement first, and the reply says so. The reply records the request, and `/ai approve` in that stay in Refinement then sends the ticket to Architecture (by `design_required`), whatever the refiner's design verdict, also after questions and answers. The request counts only for the stay it started: after `/ai refine` from Architecture, approval follows the verdict again.
+- **`/ai back`** in Todo moves the ticket back to Backlog, and no agent runs. A part of a split moved back stays there when `/ai start` is posted on the split ticket.
+- `/ai start` and `/ai approve` in Backlog are refused, nothing moves, and the reply lists `/ai refine` and `/ai design`.
+
 ### Model by ticket size
 
 Whenever the refiner gives a design verdict, it also gives the ticket's size, on a `SIZE: small|medium|large — <reason>` line of its report:
@@ -228,7 +266,7 @@ The engine writes the branch, the plan and the pull request through the platform
 
 ## The bug workflow
 
-Bugs use `bug@1` (the **Bug** issue template), on their own **Bugs** board. A bug is proved before it is fixed:
+Bugs use `bug@1` or `bug@2` (the **Bug** issue template), on their own **Bugs** board. `bug@2` is `bug@1` plus one move the engine makes under the `auto` [involvement level](#involvement-level): Confirm → Fix, once the engine has seen the reproducing test fail. At the other levels the two versions behave the same. A bug is proved before it is fixed:
 
 ```
  Triage ──you──▶ Reproduce ──reproducer pushes a failing test──▶ Confirm ──you──▶ Fix ──implementer opens PR──▶ In Review ──you merge──▶ Done
@@ -264,7 +302,7 @@ The **question policy** says how the refiner, the architect and the implementer 
 - **`questions`**, at the top level, covers the three agents;
 - **`refinement.questions`** covers the refiner alone. It is older than `questions`, and it keeps meaning what it meant: a repository that sets only it has its refiner decide, and its architect and implementer ask.
 
-Each takes `ask` (the default, also when the key is absent or empty) or `decide`. When both are set they must hold the same value. Any other value, such as `Decide` or a list, or two keys that differ, makes `harness validate` and `harness dispatch` fail before any agent runs, with an error that names the key or keys. Only that file sets the policy: what a ticket, a comment or an answer says about asking or deciding changes nothing, and each run uses the file as it is when the run starts. This repository sets `refinement.questions: decide`, so its refiner decides.
+Each takes `ask` (the default, also when the key is absent or empty) or `decide`. When both are set they must hold the same value. Any other value, such as `Decide` or a list, or two keys that differ, makes `harness validate` and `harness dispatch` fail before any agent runs, with an error that names the key or keys. Only that file, and a ticket's [involvement level](#involvement-level), set the policy: what a ticket, a comment or an answer says about asking or deciding changes nothing, and each run uses the file as it is when the run starts. This repository sets `refinement.questions: decide`, so its refiner decides.
 
 - **`ask`**: an agent asks whenever it cannot go on without guessing, as described above. The architect records a decision only when a person chose it, and the implementer asks every question before it changes a file.
 - **`decide`**: an agent settles open points on its own, records them in a form you can overturn by ID, and asks, in one batch, only about a goal too unclear to state, a threshold that neither the ticket nor the code gives, or an option that adds or changes something costly to reverse (stored data or a format, a migration, a command, a flag or a configuration key, tokens, permissions, the CI handoff, a published workflow version) when nothing in the ticket or the code favours it. A choice about tokens, permissions or the CI handoff is always asked. The reproducer, the reviewer, the challenger and the assistant are not concerned.
@@ -273,6 +311,33 @@ Each takes `ask` (the default, also when the key is absent or empty) or `decide`
   - **The implementer** (In Progress on `feature@4` to `feature@9`, its review fix rounds, and `/ai resolve-conflicts`) gets "decide and record" in place of "ask first": the engine swaps the prompt `prompts/implementer-ask-first.md`, which those workflow versions name, for `prompts/implementer-decide.md` when it starts the agent, so no workflow version changes. It follows every binding TD-n, `(decided)` ones included, and asks before departing from one, citing it. It settles every other point, the options a design left open included, and ends its report with a **Decisions taken** section: one line per decision D-n with the point, the option taken and the rejected options, each with a letter, and a reason, or `Decisions taken: None`. A departure from the starting map of a design (anything outside the binding TD-n) is not asked: it is a D-n marked `(departs from the design)`, such as `- **D-3** (departs from the design) where Farewell lives: (a) in package greet. Rejected: (b) internal/farewell, as the design named. Reason: the package does not exist.`, unless it changes a contract a binding TD-n states or settles a point the policy says to ask about. Under `ask`, the implementer states each such departure in its report on a list line that starts with the same mark, with the point, what it did and the reason. The mark is always written in English. The report becomes the commit message and, in the first round, the pull request description, so you and the reviewer see the list there; a later round lists its new decisions in its own report, numbered after the last D-n. To overturn one, comment `/ai fix D-2: (b)` in review. The reviewer checks each D-n against the ticket's requirements and binding decisions, and asks you to confirm (`question (blocking)`) a D-n that settled a point the policy says to ask about. `bug@1` Fix keeps the rules of `prompts/fix.md`.
 
 **How questions look.** Under either setting, the refiner, the architect and the implementer ask each question as a numbered item with lettered options, `(a)`, `(b)`, …, and their recommendation (the refiner labels it `Suggestion:`); a question about an open value, such as a threshold, has the recommendation only. Their question comment ends with **"Reply `ok` to take every recommendation."** A reply that is just `ok` (any case, with spaces and one trailing `.` or `!`: `OK`, `ok.`, ` Ok! `) takes them all: the agent's next task says so, as long as no other comment of a person follows yours before the run starts. Any other reply is passed as written: `ok, but 3: (b)` takes your override for question 3 and the recommendation for every other, and `ok?` or "ok for 1 and 2" are read for what they say. The reproducer's questions and the question of `/ai resolve-conflicts` (answered with `/ai resolve-conflicts <answer>`) have no `ok` line.
+
+#### Involvement level
+
+The **involvement level** says how closely a person steers a repository or a ticket. It takes three values:
+
+- **`guided`**: the refiner, the architect and the implementer ask (`ask`), whatever `questions` and `refinement.questions` say.
+- **`standard`** (the default): they follow `questions` and `refinement.questions`, as described above.
+- **`auto`**: they decide (`decide`), whatever those keys say.
+
+The repository's level is the top-level key **`autonomy`** of `.ai-harness/project.yaml`. A missing or empty key means `standard`, so a repository without it behaves as before. Any other value, `autonomy: guided` with `questions: decide` or `refinement.questions: decide`, and `autonomy: auto` with `questions: ask` or `refinement.questions: ask`, make `harness validate` and `harness dispatch` fail, with an error that names the keys.
+
+A ticket can have a level of its own: put **`--autonomy <level>`** among the flags of `/ai refine`, `/ai approve` or `/ai start`, for example `/ai approve --autonomy guided` or `/ai refine --autonomy auto --effort high`. Before the command acts, the bot records the level on the ticket in a comment (🎚️, with a hidden `<!-- ai-harness:autonomy level=… cmd=… on=… -->` marker). The record stays even if the command then moves nothing. The ticket's level is the record of its newest command, else the repository's: records are ordered by the command they name, not by when the bot wrote them, so a copy of an older record, in an agent's report for example, does not undo a later command. Only a record the bot wrote counts, and only when the command it names is on that ticket, by a person who may command agents, and carries `--autonomy` with the same level. A marker in the description, in a person's comment or in an agent's report is ignored, and the log names the command it points to. A wrong level (`--autonomy max`), `--autonomy` on any other command, and `--autonomy` on a pull request are refused, and nothing is done. When `/ai approve` splits a ticket whose level comes from a command, each part gets a record of that command when it is created, so it keeps the parent's level. A part of a ticket at the repository's level gets no record, and follows the repository's `autonomy`, including later changes to it.
+
+The [next-actions block](#next-possible-actions) names the ticket's level, and whether it comes from the repository or from a command.
+
+**Engine-made moves under `auto`.** Under `guided` and `standard` the engine makes no move by itself. Under `auto`, read when the round ends (so a `--autonomy guided` on your latest command stops them), it moves a ticket on once a round ends cleanly, on a workflow version that has the move (`feature@10`, `bug@2`; on `feature@9` or `bug@1` the ticket waits for you as before, and the log names the missing event):
+
+- **Refinement → Todo** (`event:auto_approved`) after a refiner round whose design verdict is `not needed`, that asked no question and proposes no split, and whose challenge was not due (`refinement.challenge: off`, a round of `/ai fix`, or a round that is not risky under `risky`) or ran to its end and left no `cut` or `escalate` finding and no `amend` finding the refiner did not apply. A ticket that `/ai design` sent there, never refined, stays for your `/ai approve`.
+- **Architecture → Todo** (`event:auto_approved`) after an architect round that asked no question, whose "Risks and open questions" holds no list item, whose Coverage has no "not covered yet" line, that leaves no option of "Options under discussion" undecided, and that proposes no split (the architect's, or one the description holds).
+- **Todo → In Progress** (`event:auto_started`) when the ticket entered Todo by an approval (yours or the engine's) and no open issue blocks it, as `/ai start` checks. A ticket you send back to Todo (`/ai back`, or by hand) is not started again. Your `/ai approve` of a split starts every part nothing blocks, as `/ai approve --start` does.
+- **Confirm → Fix** on `bug@2` (`event:auto_approved`), when the engine itself saw the reproducing test fail. A bug you move to Confirm stays there.
+
+The engine never merges a pull request nor moves a ticket to Done, at any level. It moves nothing when the ticket is paused (`ai/paused`), closed, or no longer in the state the round ran in, nor after a round that failed, was stopped or ran out of time. Each move is noted in the round's report (or in the reply to your approval), with a 🤖 line that says what moved and why, and how to steer: `/ai stop`, or `--autonomy guided` on your next command. When a condition holds the ticket, the 🤖 line names it, and `/ai approve` moves it on. When a move fails, the note names the command that makes it (`/ai approve` or `/ai start`). A hidden `<!-- ai-harness:auto-move … -->` marker keeps a second run of the same round from moving the ticket again.
+
+The agent of the state the ticket enters starts in the same job only when the job has at least that agent's `timeout` left, besides the 5 minutes the engine keeps in reserve, so no run is cut off partway. Otherwise the note says it did not start in this job: on Gitea, the job that the bot's label change starts runs it; on GitHub, comment `/ai retry` to start it. A ticket whose budget is reached stops there, as usual.
+
+**A new issue under `auto`.** Under the repository's `autonomy: auto` (a new issue has no record of its own), a new issue whose workflow version starts in a state with no agent that `/ai refine` leaves, as `feature@10`'s Backlog, is placed straight in **Refinement**, and the refiner starts in the job of the `opened` event, with no command from you. The board sync places it there too, by the same rule, and only one refiner round runs. A 🤖 comment says the issue was placed by the engine, from which state to which and why, and how to steer, whichever of the two placed it; it is posted once. Any other new issue goes to its version's first state, as before: a `bug` in Triage, a `feature@9` issue in Refinement. When the job has less than the refiner's `timeout` left, a 🤖 comment also says the refiner did not start in this job, worded as above.
 
 #### The challenger
 
@@ -308,7 +373,7 @@ When it runs, and when it does not:
 Then:
 
 - **Something to change?** Comment **`/ai fix <what to change>`**: the refiner refines it again from the current version, with your instruction. You can also edit the description yourself.
-- **Right as it is?** Comment **`/ai approve`**. The ticket moves to Todo; on `feature@9`, to Architecture when the refiner's design verdict is "required" (see [The design verdict](#the-design-verdict-feature9)). Edit or delete the verdict before approving to skip the design; `/ai design` gets one anyway.
+- **Right as it is?** Comment **`/ai approve`**, or **`/ai approve --start`** to start it at once ([Approve and start](#approve-and-start)). The ticket moves to Todo; on `feature@9`, to Architecture when the refiner's design verdict is "required" (see [The design verdict](#the-design-verdict-feature9)). Edit or delete the verdict before approving to skip the design; `/ai design` gets one anyway.
 - **Split proposed?** `/ai approve` creates each part as a ticket of its own, in Todo, starting with "Split from #n", and closes this ticket with links to them. Edit or delete a part in the description before approving; the engine reads what is there. Run again after a failure, it creates only the missing parts.
 - **Clear enough already?** `/ai approve` moves it to Todo as it is. To refine or design a ticket in Todo, comment `/ai refine` or `/ai design` (`feature@6`).
 
@@ -465,7 +530,7 @@ Write them at the start of a comment, on an issue or a pull request. Only the re
 |---|---|---|
 | `/ai ask <question>` | any issue or PR | The read-only **assistant** answers from the repository's code and history, citing `file:line`. In the conversation of an **open pull request** it sees the change: the PR's head branch is checked out, and the task holds the PR's title, branches and description, the commands for its diff and commits against the base, the earlier comments of the conversation, and the linked ticket (from an `ai/<n>-…` branch or `Closes #n`) with its description and discussion, which holds the agents' reports and your answers to their questions. It explains why something was done only from that recorded text and says when none of it records the intent. If the branch cannot be fetched (deleted, or from a fork) the answer says it cannot see the code; if no ticket is linked, or it cannot be read, the task says so. On a merged or closed PR it answers as on an issue. In a **line comment** of an open PR's diff it also gets the file, line and diff hunk ([ask on a line](#ask-on-a-line-of-a-pull-request)). |
 | `/ai fix <what to change>` | a ticket in review, or its PR; a ticket in Refinement or Architecture | In review: sends the ticket back to the implementer, which reads your instructions with the review. On a `feature@8` ticket that owns a parent branch, it opens a fix part from your instruction instead (see Fix parts), and so does a person's request-changes review of the parent pull request. In Refinement: the refiner refines the ticket again with your instructions. In Architecture: the architect designs it again; name the option you choose, for example `/ai fix O-2`, and name the requirement a design misses (`/ai fix O-1 breaks NFR-3: ...`) rather than asking for all of them. `/ai fix TD-n: O-m` has decision TD-n take option O-m; it is refused, with the design's IDs and no run, when the design does not define them (see [Architecture](#architecture-and-split-feature6)). In Split: only lists the parts. Takes `--model` and `--effort` (below). |
-| `/ai approve` | a ticket in Refinement or Architecture; a bug in Confirm | Approves the refined (or designed) ticket: moves it to Todo (on `feature@9`, a ticket in Refinement whose design verdict is "required" goes to Architecture instead, and the architect starts), or, with a proposed split, creates the parts in Todo, then closes the ticket (`feature@4`, `feature@5`) or moves it to Split, open (`feature@6`; on `feature@7` it first makes the parent branch and its draft pull request). On a bug in Confirm: moves it to Fix. In Split: only lists the parts. |
+| `/ai approve` | a ticket in Refinement or Architecture; a bug in Confirm | Approves the refined (or designed) ticket: moves it to Todo (on `feature@9`, a ticket in Refinement whose design verdict is "required" goes to Architecture instead, and the architect starts), or, with a proposed split, creates the parts in Todo, then closes the ticket (`feature@4`, `feature@5`) or moves it to Split, open (`feature@6`; on `feature@7` it first makes the parent branch and its draft pull request). On a bug in Confirm: moves it to Fix. In Split: only lists the parts. With `--start`, also starts what it approved, as `/ai start` would ([Approve and start](#approve-and-start)). |
 | `/ai start` | a ticket in Todo; a ticket in Split | Moves it to In Progress; the implementer starts. In Split: starts every part still in Todo that no open issue blocks, each as `/ai start` on the part would, and the ticket stays in Split (see Architecture and Split). On a part that an open issue blocks: moves nothing and names the blockers. |
 | `/ai design` | a ticket in Refinement or Todo (`feature@6`) | Moves it to Architecture; the architect starts (after refinement). |
 | `/ai refine` | a ticket in Todo or Architecture (`feature@5`, `feature@6`) | Moves it to Refinement; the refiner starts. |
@@ -481,11 +546,27 @@ Write them at the start of a comment, on an issue or a pull request. Only the re
 
 **The move commands** (`start`, `design`, `refine`, `reproduce`, `back`, and `approve` on a bug) work on every workflow version, and only on a ticket (on a pull request they point to its ticket). A command moves the ticket only if its pinned workflow version lets a human make that move from the current state; otherwise nothing changes and the reply lists the commands that work there. A ticket already in the target state is left as it is, and the reply says so. While an agent works (`ai/working`) a move is declined: wait, or `/ai stop` first. On a paused ticket the move is made, and the reply says no agent starts until `/ai resume`. A closed ticket, or one marked `harness/ignore`, does not move. The reply names the new state and ends with the "Next possible actions" block.
 
-**Model and effort for one run.** The commands that start an agent (`ask`, `fix`, `retry`, `approve`, `resolve-conflicts` and the move commands) take `--model` and `--effort` before the rest of the command, for example `/ai fix --effort max match NFR-2 and NFR-3` or `/ai retry --model strong --effort xhigh`. `--model` takes an alias of `harness/claude.yaml` (`fast` for Haiku, `default` for Sonnet, `strong` for Opus, `xstrong` for Fable 5.2) or a `claude-*` model id; `--effort` takes `low`, `medium`, `high`, `xhigh` or `max`. They apply to the next run of the agent the command starts, then the agent's own settings apply again; the run's footer shows the model and effort it used. A wrong flag gets a reply saying why, and the command does nothing. A command that starts no agent (`/ai approve` into Todo, a move into a state without an agent) says the flags change nothing. A stronger model or a higher effort costs more (Fable 5.2 costs twice Opus's price per token), and counts against the ticket's budget like any run.
+**Model and effort for one run.** The commands that start an agent (`ask`, `fix`, `retry`, `approve`, `resolve-conflicts` and the move commands) take `--model` and `--effort` before the rest of the command, for example `/ai fix --effort max match NFR-2 and NFR-3` or `/ai retry --model strong --effort xhigh`. `--model` takes an alias of `harness/claude.yaml` (`fast` for Haiku, `default` for Sonnet, `strong` for Opus, `xstrong` for Fable 5.2) or a `claude-*` model id; `--effort` takes `low`, `medium`, `high`, `xhigh` or `max`. They apply to the next run of the agent the command starts, then the agent's own settings apply again; the run's footer shows the model and effort it used. A wrong flag gets a reply saying why, and the command does nothing. A command that starts no agent (`/ai approve` into Todo, a move into a state without an agent) says the flags change nothing; with `/ai approve --start`, they apply to the agent of the state the start moves to. A stronger model or a higher effort costs more (Fable 5.2 costs twice Opus's price per token), and counts against the ticket's budget like any run.
+
+**Involvement level.** `/ai refine`, `/ai approve` and `/ai start` take `--autonomy <level>` (`guided`, `standard` or `auto`), which sets the ticket's [involvement level](#involvement-level). Any other command with it gets a reply saying so, and does nothing.
 
 **More review rounds.** Only `/ai retry` takes `--rounds <n>`, a whole number of 1 or more and at most `limits.max_review_rounds` (5 by default), among its other flags in any order, for example `/ai retry --rounds 2 --budget 15 --effort max`. Any other command with `--rounds`, `/ai ask` included, gets a reply saying so, and does nothing. A wrong value, a value above the ceiling or another wrong flag in the same command gets a reply saying why, and nothing is done. The grant is refused, with nothing done, on a ticket that is not stopped at the cap (in another state, below the cap, or after a grant, a person's `/ai fix` or a request-changes review already acted on the review at the cap), on a paused ticket, while an agent works, without an open pull request, or where no state takes the fix. If two grants are posted at once, one acts and the other gets the "not stopped at the cap" reply. If the fix part cannot be made, the ticket gets a failure comment and `ai/failed`, the grant stays, and `/ai retry` finishes the round; the part's first run then uses the implementer's own model and effort (use `/ai retry --model …` on the part). If the move to the implementer fails, the grant is withdrawn and the reply says to post the command again.
 
 Each command gets exactly one reply, even when several runs start at once; a command that moves the ticket with `--model`, `--effort` or `--budget` first posts a short notice of them, so the agent of the new state reads them whichever run starts it. A failed command gets a reply saying why, with the run log; post it again to retry.
+
+### Approve and start
+
+`/ai approve --start` approves the ticket as `/ai approve` does, then starts it in the same command, as `/ai start` would; it works on every workflow version. `--start` takes no value and goes anywhere among the other flags, for example `/ai approve --effort max --start`. Any other command with `--start` gets a reply saying so, and does nothing; a wrong flag in the same command refuses it, and nothing moves. One reply says what was approved, what was started, and what was not and why:
+
+- **A single ticket** approved to Todo moves on to In Progress, and the implementer starts. `--model` and `--effort` apply to the implementer's run; `--budget` sets the ticket's budget, as on `/ai start`. A paused ticket moves on, and no agent starts until `/ai resume`.
+- **A part that an open issue blocks** stays in Todo, and the reply names its blockers. So does a ticket whose blockers cannot be read.
+- **A split** creates the parts, then starts every part that nothing blocks, as `/ai start` on the split ticket does; a part that comes after another one (its `After:` line) stays in Todo until its blockers are closed.
+- **A `required` design verdict** sends the ticket to Architecture, where the architect starts, and nothing is started. The reply says so; once the design is in, `/ai approve --start` there approves and starts it.
+- **A bug in Confirm** moves to Fix, as `/ai approve` does; the implementer starts there anyway.
+- **No `/ai start` move** out of the approved state in the ticket's workflow version: the ticket is approved, and the reply says there is nothing to start.
+- **The start fails** after the approval: the ticket stays approved in Todo, and the reply says to comment `/ai start`.
+
+The "Next possible actions" block of a ticket in Refinement or Architecture lists `/ai approve --start` where the approved state has a `/ai start` move.
 
 ### Ticket budget
 
@@ -525,6 +606,7 @@ A published workflow version never changes; changes come as a new version. Ticke
 | `feature@6` | refiner (Refinement), then `/ai approve`, or the architect (Architecture) first; a split ticket waits in Split | implementer, asking first | reviewer |
 | `feature@5` | refiner (Refinement), then `/ai approve` | implementer, asking first | reviewer |
 | `feature@4` | none: tickets start in Todo | implementer, asking first | reviewer |
+| `bug@2` | as `bug@1`; under `autonomy: auto` the engine confirms a test it saw fail | implementer (Fix) | reviewer |
 | `bug@1` | reproducer (Reproduce), then you confirm | implementer (Fix) | reviewer |
 
 "Asking first" becomes "deciding and recording" under `questions: decide` ([Ask or decide](#ask-or-decide)): the engine picks the implementer's rules from the setting when the run starts, so the versions themselves do not change.

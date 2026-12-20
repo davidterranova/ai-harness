@@ -54,6 +54,95 @@ type Config struct {
 	Questions string
 	// Refinement holds how the repository's refiner treats open points.
 	Refinement RefinementSettings
+	// Autonomy is the repository's involvement level (the top-level autonomy key); Decode turns a
+	// missing or empty key into AutonomyStandard. A ticket's own level may replace it (dispatch).
+	Autonomy Autonomy
+}
+
+// Autonomy is an involvement level: how closely a person steers a repository or a ticket.
+type Autonomy string
+
+// The values of autonomy.
+const (
+	// AutonomyGuided: the refiner, the architect and the implementer ask, whatever questions says.
+	AutonomyGuided Autonomy = "guided"
+	// AutonomyStandard: they follow questions and refinement.questions (also a missing key).
+	AutonomyStandard Autonomy = "standard"
+	// AutonomyAuto: they decide, whatever questions says.
+	AutonomyAuto Autonomy = "auto"
+)
+
+// Autonomies are the levels, in the order help texts name them.
+var Autonomies = []Autonomy{AutonomyGuided, AutonomyStandard, AutonomyAuto}
+
+// autonomyValues words the accepted levels for an error.
+var autonomyValues = fmt.Sprintf("%s, %s or %s", AutonomyGuided, AutonomyStandard, AutonomyAuto)
+
+// ParseAutonomy reads a level, matched exactly.
+func ParseAutonomy(v string) (Autonomy, error) {
+	if l := Autonomy(v); slices.Contains(Autonomies, l) {
+		return l, nil
+	}
+	return "", fmt.Errorf("%q is not a level: use %s", v, autonomyValues)
+}
+
+// Level is the repository's involvement level, AutonomyStandard when it is not set.
+func (c Config) Level() Autonomy {
+	if c.Autonomy == "" {
+		return AutonomyStandard
+	}
+	return c.Autonomy
+}
+
+// Policy is the question policy the agents of a ticket follow.
+type Policy struct {
+	// Decides: the architect and the implementer decide open points on their own.
+	Decides bool
+	// RefinerDecides: the refiner decides open points on its own.
+	RefinerDecides bool
+}
+
+// PolicyAt is the question policy at a level: guided asks, auto decides, and standard (or an empty
+// level) follows questions and refinement.questions.
+func (c Config) PolicyAt(level Autonomy) Policy {
+	switch level {
+	case AutonomyGuided:
+		return Policy{}
+	case AutonomyAuto:
+		return Policy{Decides: true, RefinerDecides: true}
+	}
+	return Policy{Decides: c.Decides(), RefinerDecides: c.RefinerDecides()}
+}
+
+// checkAutonomy reads the autonomy key: missing or empty is standard, and only the levels pass. A
+// level that contradicts a question key that is set is refused, naming both keys: guided with decide,
+// auto with ask.
+func checkAutonomy(n, top, refinement yaml.Node) (Autonomy, error) {
+	v, ok, err := word("autonomy", n)
+	if err != nil {
+		return "", fmt.Errorf("autonomy: must be %s, not %s", autonomyValues, describe(n))
+	}
+	if !ok || v == "" {
+		return AutonomyStandard, nil
+	}
+	level, err := ParseAutonomy(v)
+	if err != nil {
+		return "", fmt.Errorf("autonomy: %q must be %s", v, autonomyValues)
+	}
+	contradicts := map[Autonomy]string{AutonomyGuided: QuestionsDecide, AutonomyAuto: QuestionsAsk}[level]
+	if contradicts == "" {
+		return level, nil
+	}
+	var errs []error
+	for _, k := range []struct {
+		key string
+		n   yaml.Node
+	}{{"questions", top}, {"refinement.questions", refinement}} {
+		if q, set, _ := checkQuestions(k.key, k.n); set && q == contradicts {
+			errs = append(errs, fmt.Errorf("autonomy (%q) and %s (%q) contradict: %s sets the question policy itself, so remove %s or use autonomy: standard", level, k.key, q, level, k.key))
+		}
+	}
+	return level, errors.Join(errs...)
 }
 
 // The values of questions and refinement.questions.
@@ -265,6 +354,83 @@ func (c Config) Pin(name string) (workflow.Ref, bool) {
 	return workflow.Ref{Name: name, Version: v}, ok
 }
 
+// WorkflowChoice is the workflow version an issue's labels choose (WorkflowFor).
+type WorkflowChoice struct {
+	Ref workflow.Ref
+	// Found are the workflow labels the issue carries, sorted.
+	Found []string
+	// Problem says why no version applies, "" when Ref does.
+	Problem string
+}
+
+// WorkflowFor chooses the workflow version of an issue from its labels: the first workflow label,
+// pinned by this configuration when it names no version, else the default workflow's pin. The board
+// sync and the dispatch's placement of a new issue both choose by it (FR-9 of #438).
+func (c Config) WorkflowFor(labels []string, cat workflow.Catalog) WorkflowChoice {
+	var ch WorkflowChoice
+	for _, l := range labels {
+		if strings.HasPrefix(l, workflow.LabelPrefix) {
+			ch.Found = append(ch.Found, l)
+		}
+	}
+	sort.Strings(ch.Found)
+	if len(ch.Found) == 0 {
+		ch.Ref, _ = c.Pin(c.DefaultWorkflow)
+	} else {
+		name, version, ok := workflow.ParseLabel(ch.Found[0])
+		switch {
+		case !ok:
+			ch.Problem = fmt.Sprintf("`%s` is not a valid workflow label. Use `workflow/<name>`, for example `%s`.", ch.Found[0], workflow.BareLabel(c.DefaultWorkflow))
+			return ch
+		case version == 0:
+			pinned, enabled := c.Pin(name)
+			if !enabled {
+				quoted := make([]string, 0, len(c.Enabled))
+				for _, n := range c.EnabledNames() {
+					quoted = append(quoted, "`"+n+"`")
+				}
+				ch.Problem = fmt.Sprintf("Workflow `%s` is not enabled in this repository. Enabled: %s.", name, strings.Join(quoted, ", "))
+				return ch
+			}
+			ch.Ref = pinned
+		default:
+			ch.Ref = workflow.Ref{Name: name, Version: version}
+		}
+	}
+	if _, ok := cat.Get(ch.Ref); !ok {
+		ch.Problem = fmt.Sprintf("Workflow `%s` does not exist in the harness catalog.", ch.Ref)
+	}
+	return ch
+}
+
+// EntryState is the state a new issue of workflow w enters (FR-9 of #438): under `autonomy: auto`,
+// the state `/ai refine` moves the first state to, when the first state has no agent; else the first
+// state. The repository's key alone counts: a new issue has no record (A-7).
+func (c Config) EntryState(w workflow.Workflow) workflow.State {
+	return w.EntryState(c.Autonomy == AutonomyAuto)
+}
+
+// SteerLine says how a person steers the engine-made moves (FR-17 of #438).
+const SteerLine = "To steer: `/ai stop` pauses the ticket, or add `--autonomy guided` to your next `/ai refine`, `/ai approve` or `/ai start` so the engine moves it no more."
+
+// PlacementMarker is the marker of the engine's placement of a new issue of workflow w in entry
+// (FR-9, FR-17 of #438), in the bot's comment about it: the board sync and the dispatch both place a
+// new issue, and the one that finds it already posted adds no second note (NFR-3).
+func PlacementMarker(w workflow.Workflow, entry workflow.State) string {
+	return fmt.Sprintf("<!-- ai-harness:auto-move event=placed from=%s to=%s entry=0 round=0 -->", w.FirstState().ID, entry.ID)
+}
+
+// PlacementNote is the note on the engine's placement of a new issue of workflow w in entry, which the
+// board sync and the dispatch both post (FR-17 of #438): what moved, why, how to steer, and the marker.
+func PlacementNote(w workflow.Workflow, entry workflow.State) string {
+	what := ""
+	if entry.OnEnter != nil {
+		what = fmt.Sprintf(", where the `%s` agent works on it", entry.OnEnter.Agent)
+	}
+	return fmt.Sprintf("🤖 **Placed by the engine** (`autonomy: auto`): this new issue went from **%s** straight to **%s**%s, because the repository's involvement level is `auto`. %s %s",
+		w.FirstState().Column, entry.Column, what, SteerLine, PlacementMarker(w, entry))
+}
+
 // EnabledNames returns the enabled workflow names, sorted.
 func (c Config) EnabledNames() []string {
 	names := make([]string, 0, len(c.Enabled))
@@ -373,8 +539,10 @@ type fileModel struct {
 		Agent runnerFile `yaml:"agent"`
 		Sync  runnerFile `yaml:"sync"`
 	} `yaml:"runners"`
-	// The question keys are read as nodes, so that a list or a mapping is refused with its key.
+	// The question keys and autonomy are read as nodes, so that a list or a mapping is refused with
+	// its key.
 	Questions  yaml.Node `yaml:"questions"`
+	Autonomy   yaml.Node `yaml:"autonomy"`
 	Refinement struct {
 		Questions yaml.Node      `yaml:"questions"`
 		Challenge *challengeMode `yaml:"challenge"`
@@ -577,6 +745,9 @@ func Decode(raw []byte) (Config, error) {
 	}
 	cfg.DelegationOff = m.Delegation == agent.DelegationOff
 	if cfg.Questions, cfg.Refinement.Questions, err = readQuestions(m.Questions, m.Refinement.Questions); err != nil {
+		return Config{}, fmt.Errorf("project config: %w", err)
+	}
+	if cfg.Autonomy, err = checkAutonomy(m.Autonomy, m.Questions, m.Refinement.Questions); err != nil {
 		return Config{}, fmt.Errorf("project config: %w", err)
 	}
 	if cfg.Refinement.Challenge, err = checkChallenge(m.Refinement.Challenge); err != nil {

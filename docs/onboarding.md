@@ -198,7 +198,7 @@ Useful flags:
 | Flag | Default | Meaning |
 |---|---|---|
 | `--check <cmd>` (repeatable) | Go: gofmt, `go vet ./...`, `go test ./...` | What must pass before an agent's change is pushed, in order. Set it to what the repository's own CI runs (build tags, test flags). |
-| `--workflows feature,bug` | `feature` | Workflows to enable, each at its latest version; the first is the default. `bug` reproduces bugs with a failing test before fixing them, so it needs a repository with tests. |
+| `--workflows feature,bug` | `feature` | Workflows to enable, each at its latest version; the first is the default. `bug` reproduces bugs with a failing test before fixing them, so it needs a repository with tests; its latest version, `bug@2`, also lets the engine move a bug from Confirm to Fix by itself under `autonomy: auto` ([usage](usage.md#involvement-level)). |
 | `--version vX.Y.Z` | the engine's `harness version` | The harness release the repository installs. It must be a release of `v0.14.1` or later: the generated workflows need its engine, which installs the Claude Code CLI when an agent is due. `--image-tag` is the old name, still accepted, with a deprecation note. |
 | `--runs-on-agent a,b` | `ubuntu-latest` | Runner labels of the agent job (`runners.agent.runs_on`). |
 | `--runs-on-sync a,b` | `ubuntu-latest` | Runner labels of the board-sync job (`runners.sync.runs_on`). |
@@ -272,6 +272,7 @@ These settings of `project.yaml` are optional, and onboarding does not write the
 - `delegation: off` turns off the implementer's `harness-scout` subagent, the only delegation the harness offers; it is off for every other agent already ([usage](usage.md#delegation)).
 - `questions` says whether the refiner, the architect and the implementer ask their questions (`ask`, the default) or decide open points on their own and record them (`decide`) ([usage](usage.md#ask-or-decide)). The engine of the release that adds it, or a later one, must run every job that reads the file, the runner image included: an older engine refuses the key ("field questions not found").
 - `refinement.questions` says the same for the refiner alone. When both keys are set, they must hold the same value.
+- `autonomy` is the repository's involvement level: `guided` (the agents ask), `standard` (the default: they follow `questions` and `refinement.questions`) or `auto` (they decide). `guided` with a `decide` question key, and `auto` with an `ask` one, are refused. A ticket can set its own level with `--autonomy` on `/ai refine`, `/ai approve` or `/ai start` ([usage](usage.md#involvement-level)). Set it only once every engine that reads the file runs the release that adds it, the runner image included: an older engine refuses the key ("field autonomy not found").
 - `refinement.challenge` says whether a challenger reviews each refined ticket in the same job (`off`, the default; `risky`, only a ticket whose design verdict is `required` or that has a proposed split; or `on`, every ticket) ([usage](usage.md#the-challenger)).
 - `claude.models` adds model aliases, or replaces `harness/claude.yaml`'s, for this repository only ([usage](usage.md#claude-settings-per-repository)).
 - `claude.defaults` replaces `harness/claude.yaml`'s `model`, `effort`, `max_turns`, `timeout` and `subagent_max_turns` defaults, below every agent definition.

@@ -85,7 +85,7 @@ func TestQuestionRulesOfTheHarness(t *testing.T) {
 			if !ok || st.OnEnter == nil {
 				t.Fatalf("%s has no state %s with an agent", tc.ref, tc.state)
 			}
-			a, err := questionRules(agents, st.OnEnter, tc.proj)
+			a, err := questionRules(agents, st.OnEnter, tc.proj.PolicyAt(project.AutonomyStandard))
 			if err != nil {
 				t.Fatal(err)
 			}

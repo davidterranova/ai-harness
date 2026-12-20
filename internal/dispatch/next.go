@@ -23,6 +23,9 @@ type NextActions struct {
 	Bot string
 	// Log may be nil.
 	Log *slog.Logger
+	// Autonomy reads a ticket's involvement level for the block (Service.TicketAutonomy); nil leaves
+	// it out.
+	Autonomy func(ctx context.Context, ticket int64) (nextactions.Autonomy, error)
 }
 
 func (n NextActions) log() *slog.Logger {
@@ -78,8 +81,23 @@ func (n NextActions) ticket(ctx context.Context, t Forge, is forge.Issue, name i
 		if err := nextactions.FillReviewStop(ctx, t, &tk, is.Number, n.Bot); err != nil {
 			n.log().Warn("cannot read the review stop for the next-actions block", "issue", is.Number, "error", err)
 		}
+		tk.Autonomy = readAutonomy(ctx, n.Autonomy, is.Number, n.log())
 	}
 	return tk, true
+}
+
+// readAutonomy is a ticket's involvement level for its block, nil when read is nil or fails (which is
+// logged: the block is then written without it).
+func readAutonomy(ctx context.Context, read func(context.Context, int64) (nextactions.Autonomy, error), ticket int64, log *slog.Logger) *nextactions.Autonomy {
+	if read == nil {
+		return nil
+	}
+	a, err := read(ctx, ticket)
+	if err != nil {
+		log.Warn("cannot read the involvement level for the next-actions block", "issue", ticket, "error", err)
+		return nil
+	}
+	return &a
 }
 
 // Block is the block for a ticket as it is in the issue (see ticket).
@@ -128,7 +146,7 @@ func (s *Service) next() (NextActions, bool) {
 	if s.States == nil {
 		return NextActions{}, false
 	}
-	return NextActions{Catalog: s.States.Catalog, Plans: s.Agents.Plans, Bot: s.Bot, Log: s.Log}, true
+	return NextActions{Catalog: s.States.Catalog, Plans: s.Agents.Plans, Bot: s.Bot, Log: s.Log, Autonomy: s.TicketAutonomy}, true
 }
 
 // withNext ends the description of a pull request the engine writes with the block of the ticket it

@@ -180,7 +180,7 @@ func resolveSized(t *testing.T, cfg agent.Config, name, body string, ov sizeOver
 	mem.AddIssue(9, true)
 	is, _ := mem.GetIssue(context.Background(), 9)
 	is.Body = body
-	a, z, err := svc.stateAgent(context.Background(), is, &workflow.Hook{Agent: name, Model: ov.state})
+	a, z, err := svc.stateAgent(context.Background(), is, &workflow.Hook{Agent: name, Model: ov.state}, svc.repoPolicy())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -297,12 +297,12 @@ func TestFixPartTakesItsParentsSize(t *testing.T) {
 	}
 	hook := &workflow.Hook{Agent: "implementer"}
 	part := forge.Issue{Number: 21, Body: "<!-- ai-harness:fix-part #20 entry=3 -->\nFix it."}
-	a, z, err := svc.stateAgent(ctx, part, hook)
+	a, z, err := svc.stateAgent(ctx, part, hook, svc.repoPolicy())
 	if err != nil || !z.Chose || a.Model != "claude-sonnet-5-5" || z.note() != "(size small)" {
 		t.Fatalf("fix part: %s, %+v, %v", a.Model, z, err)
 	}
 	orphan := forge.Issue{Number: 22, Body: "<!-- ai-harness:fix-part #404 entry=3 -->\nFix it."}
-	a, z, err = svc.stateAgent(ctx, orphan, hook)
+	a, z, err = svc.stateAgent(ctx, orphan, hook, svc.repoPolicy())
 	if err != nil || z.Size != "" || a.Model != "claude-agent-1" {
 		t.Fatalf("orphan fix part: %s, %+v, %v", a.Model, z, err)
 	}
@@ -311,7 +311,7 @@ func TestFixPartTakesItsParentsSize(t *testing.T) {
 	}
 	// AC-19, EC-8, EC-9: a split part or a bug ticket has no verdict block, so the agent keeps its model.
 	for _, body := range []string{"A part of a split.\n" + sizeTestDesign, "## Steps to reproduce\nx\n"} {
-		if a, z, _ := svc.stateAgent(ctx, forge.Issue{Number: 23, Body: body}, hook); a.Model != "claude-agent-1" || z.Size != "" {
+		if a, z, _ := svc.stateAgent(ctx, forge.Issue{Number: 23, Body: body}, hook, svc.repoPolicy()); a.Model != "claude-agent-1" || z.Size != "" {
 			t.Errorf("body %q: %s, %+v", body, a.Model, z)
 		}
 	}
@@ -374,7 +374,7 @@ func TestReplayAndResolveConflictsIgnoreTheCell(t *testing.T) {
 			t.Fatal(err)
 		}
 		is, _ := mem.GetIssue(ctx, 4)
-		if _, z, err := svc.stateAgent(ctx, is, &workflow.Hook{Agent: "implementer"}); err != nil || !z.Chose {
+		if _, z, err := svc.stateAgent(ctx, is, &workflow.Hook{Agent: "implementer"}, svc.repoPolicy()); err != nil || !z.Chose {
 			t.Fatalf("a state run must use the cell here: %+v, %v", z, err)
 		}
 		got, err := svc.ReplayRequest(ctx, ReplaySpec{Ticket: 4, Agent: "implementer", Round: 1})

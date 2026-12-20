@@ -48,7 +48,7 @@ func TestBashRuleReachesTheSixAgentsOnce(t *testing.T) {
 	svc := &Service{Agents: agents}
 	hook := func(name, prompt string) func() (agent.Agent, error) {
 		return func() (agent.Agent, error) {
-			return questionRules(agents, &workflow.Hook{Agent: name, Prompt: prompt}, project.Config{})
+			return questionRules(agents, &workflow.Hook{Agent: name, Prompt: prompt}, project.Policy{})
 		}
 	}
 	named := func(name string) func() (agent.Agent, error) {
@@ -100,7 +100,7 @@ func TestMissingBashPromptNamesTheFile(t *testing.T) {
 		fails   bool
 	}{
 		"the reviewer, through a hook": {func() (agent.Agent, error) {
-			return questionRules(agents, &workflow.Hook{Agent: "reviewer"}, project.Config{})
+			return questionRules(agents, &workflow.Hook{Agent: "reviewer"}, project.Policy{})
 		}, true},
 		"the challenger, through agentNamed": {func() (agent.Agent, error) { return svc.agentNamed(challengerAgent, "", "") }, true},
 		"the assistant":                      {func() (agent.Agent, error) { return svc.agentNamed("assistant", "", "") }, false},

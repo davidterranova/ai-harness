@@ -7,6 +7,7 @@ import (
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/project"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
 )
 
@@ -67,13 +68,13 @@ func (s *Service) ticketSizing(ctx context.Context, is forge.Issue) sizing {
 
 // stateAgent resolves the agent a state's hook runs for the ticket is, and what its size chose, in
 // this order (FR-12): the definition and the repository's settings (agentFor, without the state's
-// model); for an agent that opens a pull request or reviews, the cell of the ticket's size and design
-// (agent.Agent.Sized); then the state's model. A command's `--model` and `--effort` come after it
-// (pendingOverride).
-func (s *Service) stateAgent(ctx context.Context, is forge.Issue, hook *workflow.Hook) (agent.Agent, sizing, error) {
+// model, with the ticket's question policy); for an agent that opens a pull request or reviews, the
+// cell of the ticket's size and design (agent.Agent.Sized); then the state's model. A command's
+// `--model` and `--effort` come after it (pendingOverride).
+func (s *Service) stateAgent(ctx context.Context, is forge.Issue, hook *workflow.Hook, policy project.Policy) (agent.Agent, sizing, error) {
 	h := *hook
 	h.Model = ""
-	a, err := s.agentFor(&h)
+	a, err := s.agentFor(&h, policy)
 	if err != nil {
 		return agent.Agent{}, sizing{}, err
 	}

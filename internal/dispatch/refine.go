@@ -421,19 +421,42 @@ func (r *stateRun) deliverRefinement(ctx context.Context, rf refinement, previou
 		return err
 	}
 	if !r.challenged() {
-		report := r.refinementReport(w, previous)
+		report := r.refinementReport(w, previous) + r.refineMove(ctx, w, nil, false)
 		s.setAgentLabel(ctx, number, "")
 		return s.finishRun(ctx, number, r.claim.ID, fmt.Sprintf("%s\n%s\n\n%s", report, r.reportClosing(), r.tag))
 	}
 	cr, final := r.challenge(ctx, w, in)
-	body := cr.fitReport(r.refinementReport(final, previous), fmt.Sprintf("\n%s\n\n%s", cr.closing(r), r.tag))
+	// Under refinement.challenge: risky, a round that is not risky was not due a challenge (FR-10).
+	note := r.refineMove(ctx, final, cr, r.notRisky(w) == "")
+	body := fitChallengedReport(cr, r.refinementReport(final, previous), note, cr.closing(r), r.tag)
 	s.setAgentLabel(ctx, number, "")
 	return s.finishRun(ctx, number, r.claim.ID, body)
 }
 
+// fitChallengedReport is the report of a challenged refiner round, fitted to the limit: the move note and
+// its markers go in the tail with the closing and the run tag, which fitReport never cuts (FR-17, NFR-3).
+func fitChallengedReport(cr *challengeRound, report, note, closing, tag string) string {
+	return cr.fitReport(report, note+fmt.Sprintf("\n%s\n\n%s", closing, tag))
+}
+
+// refineMove makes the engine-made move of a refinement round under `auto` (FR-10) and returns its
+// note for the report. A ticket that `/ai design` sent here, never refined, is held (A-5).
+func (r *stateRun) refineMove(ctx context.Context, w writtenRefinement, cr *challengeRound, due bool) string {
+	return r.s.advance(ctx, r.is.Number, r.w, r.state, moveKey{entry: r.entry, round: r.round}, func() []string {
+		holds := refineHolds(w, cr, due)
+		switch requested, err := r.s.designRequested(ctx, r.is); {
+		case err != nil:
+			holds = append(holds, "the engine could not tell whether `/ai design` sent the ticket here: "+oneLine(err.Error()))
+		case requested:
+			holds = append(holds, "`/ai design` sent the ticket here, never refined: `/ai approve` sends it to the architect")
+		}
+		return holds
+	})
+}
+
 // refinementReport is the 📝 report of a written refinement, without its footer.
 func (r *stateRun) refinementReport(w writtenRefinement, previous *designVerdict) string {
-	s, rf, keepSplit, dropped := r.s, w.Refinement, w.KeepSplit, w.Dropped
+	rf, keepSplit, dropped := w.Refinement, w.KeepSplit, w.Dropped
 	var b strings.Builder
 	fmt.Fprintf(&b, "📝 **The `%s` agent refined this ticket.**", r.agent.Name)
 	if rf.Summary != "" {
@@ -443,7 +466,7 @@ func (r *stateRun) refinementReport(w writtenRefinement, previous *designVerdict
 	if rf.Verdict != nil {
 		writeVerdictReport(&b, *rf.Verdict, rf.Size, previous)
 	}
-	b.WriteString(assumptionsReport(rf.Ticket, s.States.Project.RefinerDecides()))
+	b.WriteString(assumptionsReport(rf.Ticket, r.policy.RefinerDecides))
 	switch n := len(rf.Subtickets); {
 	case keepSplit && dropped > 0:
 		fmt.Fprintf(&b, "\n**Proposed split**: the architect wrote this ticket's split, so it is kept as it is, and what this refinement proposed (%d parts) was dropped. To change the split, send the ticket back to Architecture.\n", dropped)

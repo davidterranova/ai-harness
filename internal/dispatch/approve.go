@@ -57,27 +57,6 @@ func splitTarget(w workflow.Workflow, from workflow.State) (workflow.State, bool
 	return to, true
 }
 
-// approvedState is where an approved ticket goes: the state a human may move it to that comes after
-// the current one in the workflow. Where there are several (Refinement may go to the optional
-// Architecture, or on to Todo), the furthest one: approving skips the optional steps.
-func approvedState(w workflow.Workflow, from workflow.State) (workflow.State, bool) {
-	var found []workflow.State
-	after := false
-	for _, st := range w.States {
-		if st.ID == from.ID {
-			after = true
-			continue
-		}
-		if after && st.ID != w.ClosedState && w.Allows(from.ID, st.ID, workflow.ActorHuman) {
-			found = append(found, st)
-		}
-	}
-	if len(found) == 0 {
-		return workflow.State{}, false
-	}
-	return found[len(found)-1], true
-}
-
 // approve handles "/ai approve" on a ticket in refinement or architecture. With no proposed split it
 // moves the ticket on (to Todo). With a split it creates each part as a ticket of its own, in that
 // state and pinned to the same workflow version, then moves the ticket to the workflow's split
@@ -113,7 +92,7 @@ func (s *Service) approve(ctx context.Context, number int64, cmd Command) error 
 		if _, moves := w.MoveFor(state, workflow.VerbApprove); moves {
 			return s.move(ctx, number, cmd) // a bug in Confirm: approving moves it to Fix
 		}
-		return s.refuse(ctx, number, cmd, fmt.Sprintf("This ticket is in **%s**. `/ai approve` approves a refined or designed ticket, in a state where the refiner or the architect works.", state.Column))
+		return s.refuse(ctx, number, cmd, fmt.Sprintf("This ticket is in **%s**. `/ai approve` approves a refined or designed ticket, in a state where the refiner or the architect works.", state.Column)+moveList(w, state, " These commands move it on:"))
 	case is.HasLabel(labelWorking):
 		return s.refuse(ctx, number, cmd, fmt.Sprintf("The %s is still working on this ticket: approve it once its report is in.", planner.Name))
 	}
@@ -124,6 +103,12 @@ func (s *Service) approve(ctx context.Context, number int64, cmd Command) error 
 	// "required" sends the ticket to the architect, before any part of a split is created.
 	verdict, hasVerdict := designVerdict{}, false
 	if to, gated := w.DesignRequiredTarget(state); gated {
+		// `/ai design` on a ticket never refined sent it here: it goes to design, whatever the verdict.
+		if requested, err := s.designRequested(ctx, is); err != nil {
+			return err
+		} else if requested {
+			return s.approveRequestedDesign(ctx, cmd, is, w, state, to)
+		}
 		if verdict, hasVerdict = currentVerdict(is.Body); hasVerdict && verdict.required() {
 			return s.approveToDesign(ctx, cmd, is, w, state, to, verdict)
 		}
@@ -132,11 +117,14 @@ func (s *Service) approve(ctx context.Context, number int64, cmd Command) error 
 	if _, architects := architectSplitSection(is.Body); !planner.CanDesign && architects {
 		return s.refuse(ctx, number, cmd, "The split of this ticket was written by the architect, from a design that this refinement may have made stale, so `/ai approve` creates nothing here. Move the ticket to **Architecture** and approve it there once the design and the split are right.")
 	}
-	next, ok := approvedState(w, state)
+	next, ok := w.ApprovedState(state)
 	if !ok {
 		return s.refuse(ctx, number, cmd, fmt.Sprintf("Workflow `%s` has no single state to move an approved ticket to from **%s**.", w.Ref(), state.Column))
 	}
 	if len(parts) == 0 {
+		if m, starts := w.MoveFor(next, workflow.VerbStart); starts && cmd.Override.Start {
+			return s.approveAndStart(ctx, cmd, is, w, next, m, approvalVerdictNote(verdict, hasVerdict, false))
+		}
 		ignored := ignoredOverride(cmd)
 		var announced int64
 		if next.OnEnter != nil {
@@ -150,7 +138,8 @@ func (s *Service) approve(ctx context.Context, number int64, cmd Command) error 
 			return err
 		}
 		s.setAgentLabel(ctx, number, "")
-		return s.replyNext(ctx, number, cmd, fmt.Sprintf("✅ Approved: the ticket moves to **%s**.%s%s", next.Column, ignored, approvalVerdictNote(verdict, hasVerdict, false)), number, false)
+		started := s.approvalStart(ctx, number, w, next, cmd)
+		return s.replyNext(ctx, number, cmd, fmt.Sprintf("✅ Approved: the ticket moves to **%s**.%s%s%s%s", next.Column, nothingToStart(cmd, w, next), ignored, approvalVerdictNote(verdict, hasVerdict, false), started), number, false)
 	}
 	// The `After:` lines are read as the description is now, a person's edits included (FR-5), and
 	// checked before anything is created (FR-6).
@@ -177,11 +166,11 @@ func (s *Service) approve(ctx context.Context, number int64, cmd Command) error 
 		return err
 	}
 	var list strings.Builder
-	for _, c := range created {
+	for i, c := range created {
 		if len(c.Labels) == 0 { // a platform may not echo the labels of a new issue
-			c.Labels = []string{w.Ref().Label(), next.Label}
+			created[i].Labels = []string{w.Ref().Label(), next.Label}
 		}
-		fmt.Fprintf(&list, "- #%d %s %s\n", c.Number, c.Title, partBadge(s.States.Catalog, c, nil))
+		fmt.Fprintf(&list, "- #%d %s %s\n", c.Number, c.Title, partBadge(s.States.Catalog, created[i], nil))
 	}
 	head := fmt.Sprintf("✅ Approved and split into %d tickets, each in **%s**:\n\n%s\n", len(created), next.Column, list.String())
 	if refused := s.blockPartsByOrder(ctx, number, created, after); len(refused) > 0 {
@@ -190,7 +179,26 @@ func (s *Service) approve(ctx context.Context, number int64, cmd Command) error 
 	if keeps {
 		head += fmt.Sprintf("Parent branch: `%s`, with the draft pull request %s. The parts merge into it.\n\n", parent.Name, parent.PR.URL)
 	}
-	if ignored := ignoredOverride(cmd); ignored != "" {
+	agents, waiting := false, ""
+	auto := false
+	if !cmd.Override.Start {
+		// FR-12 of #438: under `auto`, a person's approval of a split starts its parts as `--start` does.
+		if auto, err = s.isAuto(ctx, number); err != nil {
+			s.Log.Error("parts not started by the engine: the involvement level cannot be read", "issue", number, "error", err)
+		}
+	}
+	if cmd.Override.Start || auto {
+		// After the part dependencies, so a part that comes after another one waits for it (FR-3 of #428).
+		var started string
+		queued := len(s.opened)
+		started, agents, waiting = s.startApprovedParts(ctx, number, created, cmd, w, next)
+		if auto {
+			s.engineQueued(queued)
+			started = "🤖 **Parts started by the engine** (`autonomy: auto`), as `/ai approve --start` starts them. " + steerLine + "\n\n" + started
+		}
+		head += started
+	}
+	if ignored := ignoredOverride(cmd); ignored != "" && !agents {
 		head += strings.TrimSpace(ignored) + "\n\n"
 	}
 	if note := approvalVerdictNote(verdict, hasVerdict, true); note != "" {
@@ -209,11 +217,11 @@ func (s *Service) approve(ctx context.Context, number int64, cmd Command) error 
 		if !s.blockedByParts(ctx, number, created) {
 			tail += "\n\nThe parts are not linked to this ticket as dependencies (see the log); it can be closed before they are done."
 		}
-		return s.replyNext(ctx, number, cmd, head+tail, number, false)
+		return s.replyNext(ctx, number, cmd, head+tail+waiting, number, false)
 	}
 	s.setAgentLabel(ctx, number, "")
 	// The reply comes before the close, so its block is built for the closed ticket.
-	if err := s.replyNext(ctx, number, cmd, head+"This ticket is closed as split; follow the work on its parts.", number, true); err != nil {
+	if err := s.replyNext(ctx, number, cmd, head+"This ticket is closed as split; follow the work on its parts."+waiting, number, true); err != nil {
 		return err
 	}
 	if err := s.T.CloseIssue(ctx, number); err != nil {
@@ -240,8 +248,9 @@ func (s *Service) approveToDesign(ctx context.Context, cmd Command, is forge.Iss
 		tail += fmt.Sprintf("\n\nTo skip the design now: `/ai stop`, then `/ai %s` to bring the ticket back to **%s** (no agent starts while it is paused), %s, `/ai approve`, and `/ai resume` once it has moved on.", back.Verb, from.Column, edit)
 	}
 	tail += fmt.Sprintf("\n\nTo skip it on a later approval in **%s**: %s before `/ai approve`.", from.Column, edit)
-	if len(currentSplit(is.Body)) > 0 {
-		tail += fmt.Sprintf("\n\nThe proposed split stays in the description for the architect; its parts are created on `/ai approve` in **%s**.", to.Column)
+	tail += splitStaysNote(is.Body, to)
+	if cmd.Override.Start { // A-1 of #428: the approval stands, and nothing can start from here
+		tail += fmt.Sprintf("\n\nNot started (`--start`): the ticket goes to **%s** first. Once the architect's design is in, `/ai approve --start` there approves and starts it.", to.Column)
 	}
 	return s.moveTicket(ctx, cmd, is, stateMove{From: from, To: to, Event: workflow.EventDesignRequired, Lead: lead, Tail: tail})
 }
@@ -382,10 +391,18 @@ func (s *Service) createParts(ctx context.Context, parent forge.Issue, w workflo
 	}
 	labels := []string{w.Ref().Label(), next.Label}
 	out := make([]forge.Issue, 0, len(parts))
+	var level *nextactions.Autonomy // the parent's, read once a part is created
 	for _, p := range parts {
 		if is, ok := existing[p.Title]; ok {
 			out = append(out, is)
 			continue
+		}
+		if level == nil {
+			l, err := s.ticketAutonomy(ctx, parent.Number, nil)
+			if err != nil {
+				return nil, err
+			}
+			level = &l
 		}
 		text := p.Body
 		if designLink != "" {
@@ -398,6 +415,7 @@ func (s *Service) createParts(ctx context.Context, parent forge.Issue, w workflo
 			return nil, fmt.Errorf("create the part %q of #%d: %w", p.Title, parent.Number, err)
 		}
 		s.Log.Info("ticket part created", "issue", parent.Number, "part", is.Number)
+		s.inheritAutonomy(ctx, is.Number, *level)
 		out = append(out, is)
 	}
 	return out, nil

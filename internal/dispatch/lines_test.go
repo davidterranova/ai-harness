@@ -225,6 +225,7 @@ func TestOtherCommandsAndSpecialCasesInALineComment(t *testing.T) {
 		{name: "a bad flag", body: "/ai ask --model nope why?", want: "nothing was done"},
 		{name: "rounds", body: "/ai ask --rounds 2 why?", want: "only `/ai retry` takes `--rounds`"},
 		{name: "rounds with an invalid value", body: "/ai ask --rounds two why?", want: "only `/ai retry` takes `--rounds`"},
+		{name: "start (AC-6 of #428)", body: "/ai ask --start why?", want: "only `/ai approve` takes `--start`"},
 		{name: "no command", body: "looks fine to me", noReply: true},
 	}
 	for _, tt := range tests {

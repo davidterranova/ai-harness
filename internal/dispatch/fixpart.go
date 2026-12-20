@@ -292,26 +292,49 @@ func (s *Service) finishFixRound(ctx context.Context, is forge.Issue, w workflow
 
 // openedPart is a part this job opened (a fix part) or moved (`/ai start` on a split ticket), with
 // the ticket it was split from.
-type openedPart struct{ ticket, part int64 }
+// A ticket the engine moved under `auto` (#438) is queued as its own part, with engine set: its run
+// starts only while the job has the agent's time (startGate, TD-1).
+type openedPart struct {
+	ticket, part int64
+	engine       bool
+}
 
-// RunOpened runs the state agent of each part this job opened or started, one after another, in the
-// same job: on GitHub the part's label event starts no workflow, and on Gitea the job it starts may
-// also run, but claimRun lets only one run win, so the part runs once. A part that fails does not
-// keep the next ones from starting; the errors are returned together.
+// maxRunPasses bounds the passes of RunOpened: each run it starts may queue the next state's run.
+const maxRunPasses = 10
+
+// RunOpened runs the state agent of each part this job opened or started, and of each ticket the
+// engine moved, one after another, in the same job: on GitHub the part's label event starts no
+// workflow, and on Gitea the job it starts may also run, but claimRun lets only one run win, so the
+// part runs once. A run it starts may queue another (an engine-made move at the end of a round), which
+// runs after it. A part that fails does not keep the next ones from starting; the errors are returned
+// together.
 func (s *Service) RunOpened(ctx context.Context) error {
-	parts := s.opened
-	s.opened = nil
 	var errs []error
-	for _, o := range parts {
-		ran, err := s.RunState(ctx, o.part)
-		if err != nil {
-			errs = append(errs, fmt.Errorf("start the part #%d: %w", o.part, err))
-			continue
-		}
-		if ran {
-			s.Log.Info("part started", "issue", o.ticket, "part", o.part)
+	for pass := 0; len(s.opened) > 0 && pass < maxRunPasses; pass++ {
+		parts := s.opened
+		s.opened = nil
+		for _, o := range parts {
+			if o.engine && !s.startGate(ctx, o.part) {
+				continue
+			}
+			ran, err := s.RunState(ctx, o.part)
+			if err != nil {
+				errs = append(errs, fmt.Errorf("start the part #%d: %w", o.part, err))
+				continue
+			}
+			if ran {
+				s.Log.Info("part started", "issue", o.ticket, "part", o.part)
+			}
 		}
 	}
+	if len(s.opened) > 0 {
+		left := make([]int64, 0, len(s.opened))
+		for _, o := range s.opened {
+			left = append(left, o.part)
+		}
+		s.Log.Warn("queued runs not started: too many runs chained in one job", "issues", left, "passes", maxRunPasses)
+	}
+	s.opened = nil
 	return errors.Join(errs...)
 }
 

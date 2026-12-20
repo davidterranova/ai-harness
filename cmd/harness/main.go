@@ -203,6 +203,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 		// does not revert what the bot did since. The next-actions block of a pull request is written
 		// into the harness's own pull requests only.
 		svc.Bot, next.Bot = bot, bot
+		svc.Autonomy = levelReader(client, cat, proj, bot, getenv, log)
+		next.Autonomy = svc.Autonomy
 		actor := ""
 		if *sender != "" && !strings.EqualFold(*sender, bot) {
 			actor = workflow.ActorHuman
@@ -244,6 +246,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 			return err
 		}
 		svc.Bot, next.Bot = bot, bot // the harness's own pull requests get the next-actions block
+		svc.Autonomy = levelReader(client, cat, proj, bot, getenv, log)
+		next.Autonomy = svc.Autonomy
 		synced, failed, err := svc.Reconcile(ctx, time.Now().Add(-*closedSince))
 		if err != nil {
 			return err
@@ -356,6 +360,7 @@ func runDispatch(ctx context.Context, opt options, issue int64, jobTimeout time.
 		RunURL:       client.RunURL(getenv("GITHUB_RUN_ID")),
 		RunID:        getenv("GITHUB_RUN_ID"),
 		Deadline:     deadline, JobTimeout: jobTimeout,
+		LabelJobs: startsLabelJobs(client.Kind()),
 	}
 	work := gitops.Repo{
 		// Asked before each fetch and push: a GitHub App's token is renewed mid-run (G14).

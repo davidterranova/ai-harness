@@ -275,6 +275,34 @@ func TestDesignRequiredTarget(t *testing.T) {
 	}
 }
 
+func TestApprovedState(t *testing.T) {
+	states := []State{{ID: "refinement", Label: "status/refinement", Column: "Refinement"},
+		{ID: "architecture", Label: "status/architecture", Column: "Architecture"}, {ID: "todo", Label: "status/todo", Column: "Todo"},
+		{ID: "in-progress", Label: "status/in-progress", Column: "In Progress"}, {ID: "done", Label: "status/done", Column: "Done"}}
+	human := func(from, to string) Transition { return Transition{From: from, To: to, By: []string{"human"}} }
+	tests := map[string]struct {
+		transitions []Transition
+		from        string
+		want        string
+	}{
+		"Refinement skips the optional Architecture": {transitions: []Transition{human("refinement", "architecture"), human("refinement", "todo")}, from: "refinement", want: "todo"},
+		"Architecture goes on to Todo":               {transitions: []Transition{human("architecture", "refinement"), human("architecture", "todo")}, from: "architecture", want: "todo"},
+		"an earlier state is no approval":            {transitions: []Transition{human("todo", "refinement")}, from: "todo"},
+		"the closed state is no approval":            {transitions: []Transition{human("todo", "done")}, from: "todo"},
+		"an event's move is no approval":             {transitions: []Transition{{From: "refinement", To: "todo", By: []string{"event:design_required"}}}, from: "refinement"},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			w := Workflow{Name: "feature", Version: 1, Board: "B", ClosedState: "done", States: states, Transitions: tt.transitions}
+			from, _ := w.StateByID(tt.from)
+			to, ok := w.ApprovedState(from)
+			if to.ID != tt.want || ok != (tt.want != "") {
+				t.Errorf("ApprovedState(%s) = %q, %t, want %q", tt.from, to.ID, ok, tt.want)
+			}
+		})
+	}
+}
+
 func TestOnEnterAndAllows(t *testing.T) {
 	const src = `
 name: feature
@@ -367,5 +395,41 @@ func TestMoveCommands(t *testing.T) {
 	}
 	if !w.MovesInto(VerbStart, State{ID: "in-progress"}) || w.MovesInto(VerbStart, State{ID: "todo"}) {
 		t.Error("MovesInto names the target of the command")
+	}
+}
+
+// The moves of a Backlog state (feature@10): `/ai refine` and `/ai design` out of it, `/ai back` to it
+// from Todo. The moves the engine makes by event have no command.
+func TestMoveCommandsWithBacklog(t *testing.T) {
+	w := Workflow{
+		States: []State{{ID: "backlog"}, {ID: "refinement"}, {ID: "architecture"}, {ID: "todo"}, {ID: "in-progress"}},
+		Transitions: []Transition{
+			{From: "backlog", To: "refinement", By: []string{ActorHuman}},
+			{From: "backlog", To: "architecture", By: []string{ActorHuman}},
+			{From: "todo", To: "backlog", By: []string{ActorHuman}},
+			{From: "refinement", To: "todo", By: []string{ActorHuman, EventActor(EventAutoApproved)}},
+			{From: "todo", To: "refinement", By: []string{ActorHuman}},
+			{From: "todo", To: "in-progress", By: []string{ActorHuman, EventActor(EventAutoStarted)}},
+		},
+	}
+	tests := []struct {
+		from string
+		want string
+	}{
+		{"backlog", "refine>refinement,design>architecture"},
+		{"todo", "back>backlog,refine>refinement,start>in-progress"},
+		{"refinement", ""},
+	}
+	for _, tt := range tests {
+		var got []string
+		for _, m := range w.MoveCommands(State{ID: tt.from}) {
+			got = append(got, m.Verb+">"+m.To.ID)
+		}
+		if strings.Join(got, ",") != tt.want {
+			t.Errorf("MoveCommands(%s) = %q, want %q", tt.from, strings.Join(got, ","), tt.want)
+		}
+	}
+	if !w.MovesInto(VerbBack, State{ID: "backlog"}) {
+		t.Error("`/ai back` moves a ticket into Backlog")
 	}
 }

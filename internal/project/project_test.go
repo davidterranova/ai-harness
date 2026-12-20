@@ -117,6 +117,81 @@ func TestQuestions(t *testing.T) {
 	}
 }
 
+// TestAutonomy holds FR-1 to FR-3 of #430: autonomy is guided, standard or auto, missing or empty
+// means standard, any other value names the key and the levels, and a level that contradicts a set
+// question key names both keys (AC-1 to AC-3).
+func TestAutonomy(t *testing.T) {
+	const base = "workflows:\n  default: feature\n  enabled:\n    feature: 1\n"
+	tests := map[string]struct {
+		extra   string
+		want    Autonomy
+		wantErr []string
+	}{
+		"not set: standard (AC-1)":       {"", AutonomyStandard, nil},
+		"empty":                          {"autonomy: \"\"\n", AutonomyStandard, nil},
+		"null":                           {"autonomy: null\n", AutonomyStandard, nil},
+		"guided":                         {"autonomy: guided\n", AutonomyGuided, nil},
+		"standard":                       {"autonomy: standard\n", AutonomyStandard, nil},
+		"auto (AC-1)":                    {"autonomy: auto\n", AutonomyAuto, nil},
+		"standard with decide":           {"autonomy: standard\nquestions: decide\n", AutonomyStandard, nil},
+		"guided with ask":                {"autonomy: guided\nquestions: ask\nrefinement:\n  questions: ask\n", AutonomyGuided, nil},
+		"auto with decide":               {"autonomy: auto\nrefinement:\n  questions: decide\n", AutonomyAuto, nil},
+		"a word that is no level (AC-2)": {"autonomy: sometimes\n", "", []string{"autonomy", `"sometimes"`, "guided, standard or auto"}},
+		"capitalised":                    {"autonomy: Auto\n", "", []string{"autonomy", "guided, standard or auto"}},
+		"a list":                         {"autonomy: [auto]\n", "", []string{"autonomy", "not a list"}},
+		"guided and refinement decide (AC-3)": {"autonomy: guided\nrefinement:\n  questions: decide\n", "",
+			[]string{"autonomy", "refinement.questions", "decide"}},
+		"guided and questions decide": {"autonomy: guided\nquestions: decide\n", "", []string{"autonomy", "questions (\"decide\")"}},
+		"auto and questions ask":      {"autonomy: auto\nquestions: ask\n", "", []string{"autonomy", "questions (\"ask\")"}},
+		"auto and refinement ask":     {"autonomy: auto\nrefinement:\n  questions: ask\n", "", []string{"autonomy", "refinement.questions (\"ask\")"}},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			cfg, err := Decode([]byte(base + tc.extra))
+			if tc.wantErr != nil {
+				if err == nil {
+					t.Fatalf("Decode = %q, want an error", cfg.Autonomy)
+				}
+				for _, w := range tc.wantErr {
+					if !strings.Contains(err.Error(), w) {
+						t.Errorf("Decode error = %v, want it to name %q", err, w)
+					}
+				}
+				return
+			}
+			if err != nil || cfg.Level() != tc.want {
+				t.Fatalf("Decode = %q, %v; want %q", cfg.Level(), err, tc.want)
+			}
+		})
+	}
+}
+
+// TestPolicyAt holds FR-8 of #430: guided asks and auto decides whatever the question keys say, and
+// standard follows them.
+func TestPolicyAt(t *testing.T) {
+	decide := Config{Questions: QuestionsDecide, Refinement: RefinementSettings{Questions: QuestionsDecide}}
+	refiner := Config{Questions: QuestionsAsk, Refinement: RefinementSettings{Questions: QuestionsDecide}}
+	tests := map[string]struct {
+		cfg   Config
+		level Autonomy
+		want  Policy
+	}{
+		"guided under decide (EC-10)": {decide, AutonomyGuided, Policy{}},
+		"auto under ask":              {Config{}, AutonomyAuto, Policy{Decides: true, RefinerDecides: true}},
+		"standard under decide":       {decide, AutonomyStandard, Policy{Decides: true, RefinerDecides: true}},
+		"standard, refiner decides":   {refiner, AutonomyStandard, Policy{RefinerDecides: true}},
+		"no level is standard":        {refiner, "", Policy{RefinerDecides: true}},
+		"standard under ask":          {Config{}, AutonomyStandard, Policy{}},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			if got := tc.cfg.PolicyAt(tc.level); got != tc.want {
+				t.Errorf("PolicyAt(%q) = %+v, want %+v", tc.level, got, tc.want)
+			}
+		})
+	}
+}
+
 // TestThisRepositoryQuestions holds AC-46 of #373, under F-5 (b): this repository keeps
 // refinement.questions: decide (A-3), so its refiner decides, and its architect and implementer
 // decide only once a later change sets the top-level questions key.

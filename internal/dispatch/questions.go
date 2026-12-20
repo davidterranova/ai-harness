@@ -33,22 +33,19 @@ const (
 const okLine = "Reply `ok` to take every recommendation."
 
 // agentFor resolves a state's agent: its definition, then the repository's settings, then the
-// state's own prompt and model overrides, which win, and the question policy of the project.
-func (s *Service) agentFor(hook *workflow.Hook) (agent.Agent, error) {
-	var proj project.Config
-	if s.States != nil {
-		proj = s.States.Project
-	}
-	return questionRules(s.Agents, hook, proj)
+// state's own prompt and model overrides, which win, and a question policy: the ticket's
+// (ticketPolicy), or the repository's for an agent that works on no ticket (repoPolicy).
+func (s *Service) agentFor(hook *workflow.Hook, policy project.Policy) (agent.Agent, error) {
+	return questionRules(s.Agents, hook, policy)
 }
 
-// questionRules resolves a hook's agent with the rules of the project's question setting: under
-// decide, the implementer's ask-first prompt is swapped for the decide rules (feature@4..9 name it,
-// and published versions are immutable). Then withQuestionRules adds what the agent's role needs, and
-// withBashRules the rule on compound Bash commands.
-func questionRules(agents agent.Config, hook *workflow.Hook, proj project.Config) (agent.Agent, error) {
+// questionRules resolves a hook's agent with the rules of a question policy: under decide, the
+// implementer's ask-first prompt is swapped for the decide rules (feature@4..9 name it, and published
+// versions are immutable). Then withQuestionRules adds what the agent's role needs, and withBashRules
+// the rule on compound Bash commands.
+func questionRules(agents agent.Config, hook *workflow.Hook, proj project.Policy) (agent.Agent, error) {
 	prompt := hook.Prompt
-	if proj.Decides() && prompt == askFirstPrompt {
+	if proj.Decides && prompt == askFirstPrompt {
 		prompt = implementerDecidePrompt
 	}
 	a, err := agents.WithOverrides(hook.Agent, prompt, hook.Model)
@@ -64,16 +61,16 @@ func questionRules(agents agent.Config, hook *workflow.Hook, proj project.Config
 // withQuestionRules appends the question rules of an agent's role: the layout of a question to the
 // architect and the implementer, and the decide rules to the architect (questions: decide) and to the
 // refiner (refinement.questions or questions: decide). Other agents are unchanged.
-func withQuestionRules(agents agent.Config, a agent.Agent, proj project.Config) (agent.Agent, error) {
+func withQuestionRules(agents agent.Config, a agent.Agent, proj project.Policy) (agent.Agent, error) {
 	var files []string
 	switch {
 	case a.CanDesign:
 		files = append(files, questionsPrompt)
-		if proj.Decides() {
+		if proj.Decides {
 			files = append(files, architectDecidePrompt)
 		}
 	case a.CanRefine:
-		if proj.RefinerDecides() {
+		if proj.RefinerDecides {
 			files = append(files, decidePrompt)
 		}
 	case implementsWork(a):

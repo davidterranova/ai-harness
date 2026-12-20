@@ -213,11 +213,11 @@ func TestTheHarnessHasTheDecideRules(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ask, err := withQuestionRules(cfg, base, project.Config{Refinement: project.RefinementSettings{Questions: project.QuestionsAsk}})
+	ask, err := withQuestionRules(cfg, base, project.Config{Refinement: project.RefinementSettings{Questions: project.QuestionsAsk}}.PolicyAt(project.AutonomyStandard))
 	if err != nil || ask.Prompt != base.Prompt {
 		t.Fatalf("ask mode changed the refiner's prompt (%v)", err)
 	}
-	decide, err := withQuestionRules(cfg, base, project.Config{Refinement: project.RefinementSettings{Questions: project.QuestionsDecide}})
+	decide, err := withQuestionRules(cfg, base, project.Config{Refinement: project.RefinementSettings{Questions: project.QuestionsDecide}}.PolicyAt(project.AutonomyStandard))
 	if err != nil {
 		t.Fatal(err)
 	}
