@@ -6,6 +6,8 @@ import (
 	"io"
 	"slices"
 	"strings"
+
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
 )
 
 // The formats `--format` takes.
@@ -54,13 +56,16 @@ type RunLine struct {
 	// group. SetDesigned is what the set says; a difference is flagged.
 	Designed    bool
 	SetDesigned bool
-	Original    Side
-	Candidate   Side
-	Estimate    float64
-	Outcome     string
-	Reason      string
-	Score       *Score
-	Flags       []string
+	// Size is the ticket's size as the set gives it, empty when none; with Designed, it picks the
+	// run's cell in the totals.
+	Size      string
+	Original  Side
+	Candidate Side
+	Estimate  float64
+	Outcome   string
+	Reason    string
+	Score     *Score
+	Flags     []string
 }
 
 // Total is the sum of a group of runs.
@@ -82,28 +87,43 @@ type Total struct {
 	ChecksPassed int `json:"checks_passed,omitempty"`
 }
 
-// Totals are the totals of all runs, of designed tickets and of undesigned ones (FR-12, FR-14).
+// Totals are the totals of all runs, of designed tickets and of undesigned ones (FR-12, FR-14), and
+// of each cell of a `model_by_size` map (agent.Cells), every cell always present.
 type Totals struct {
-	All        Total `json:"all"`
-	Designed   Total `json:"designed"`
-	Undesigned Total `json:"undesigned"`
+	All        Total            `json:"all"`
+	Designed   Total            `json:"designed"`
+	Undesigned Total            `json:"undesigned"`
+	Cells      map[string]Total `json:"cells"`
 }
 
 // Totals sums the runs. A run not run, skipped or n/a adds nothing to the recall; the costs are those
-// of the runs that ran (and, in a dry run, the estimates).
+// of the runs that ran (and, in a dry run, the estimates). A run counts in a cell only when its ticket
+// has a size in the set: the cell of that size, designed when its description holds a design block.
 func (r Report) Totals() Totals {
-	var t Totals
+	t := Totals{Cells: map[string]Total{}}
+	cells := map[string]*Total{}
+	for _, c := range agent.Cells {
+		cells[c] = &Total{}
+	}
 	for _, l := range r.Runs {
 		group := &t.Undesigned
 		if l.Designed {
 			group = &t.Designed
 		}
-		for _, g := range []*Total{&t.All, group} {
+		groups := []*Total{&t.All, group}
+		if cell, ok := cells[agent.CellName(l.Size, l.Designed)]; ok && agent.IsSize(l.Size) {
+			groups = append(groups, cell)
+		}
+		for _, g := range groups {
 			g.add(l)
 		}
 	}
 	for _, g := range []*Total{&t.All, &t.Designed, &t.Undesigned} {
 		g.Display = ratio(g.Num, g.Den)
+	}
+	for c, g := range cells {
+		g.Display = ratio(g.Num, g.Den)
+		t.Cells[c] = *g
 	}
 	return t
 }
@@ -319,10 +339,15 @@ func (r Report) Markdown() string {
 	} else {
 		fmt.Fprintf(&b, "\n## Totals\n\n| Group | Runs | Original cost | Original turns | Estimate | Candidate cost | Candidate turns | %s |\n|---|---|---|---|---|---|---|---|\n", r.scoreName())
 	}
-	for _, g := range []struct {
+	type group struct {
 		name string
 		t    Total
-	}{{"All", t.All}, {"Designed", t.Designed}, {"Undesigned", t.Undesigned}} {
+	}
+	groups := []group{{"All", t.All}, {"Designed", t.Designed}, {"Undesigned", t.Undesigned}}
+	for _, c := range agent.Cells {
+		groups = append(groups, group{c, t.Cells[c]})
+	}
+	for _, g := range groups {
 		fmt.Fprintf(&b, "| %s | %d | %s | %d | %s | %s | %d | %s |", g.name, g.t.Runs, usd(g.t.OriginalUSD), g.t.OriginalTurns, usd(g.t.EstimateUSD), usd(g.t.CandidateUSD), g.t.CandTurns, g.t.Display)
 		if impl {
 			fmt.Fprintf(&b, " %s | %d of %d |", ratio(g.t.PrecisionNum, g.t.PrecisionDen), g.t.ChecksPassed, g.t.ChecksRan)

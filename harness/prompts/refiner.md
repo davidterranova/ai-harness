@@ -84,6 +84,8 @@ SUMMARY: <one line: what the refinement changed or settled>
 
 DESIGN: <required or not needed> — <one-line reason>
 
+SIZE: <small, medium or large> — <one-line reason>
+
 TICKET:
 <the refined ticket, from "## Summary" to the end of "## Assumptions and open questions">
 
@@ -109,6 +111,14 @@ Write the `DESIGN:` line only when the task asks for a design verdict. Then put 
 
 Otherwise the verdict is `not needed`. The reason names the criterion that applies, or says why none does. Judge again on each refinement, even when the description holds a verdict a person edited: yours replaces it, so when you change it, say why in the reason.
 
+Write the `SIZE:` line whenever you write the `DESIGN:` line, after it and before `TICKET:`: `SIZE: small — <reason>`, `SIZE: medium — <reason>` or `SIZE: large — <reason>`, with a one-line reason; write nothing about it in the ticket itself. Judge the size by the files the change touches, the new types, the contracts it changes and the tests to write:
+
+- `small`: one package, no new exported type, no change to a port, a stored format or a workflow, and few tests;
+- `large`: it crosses package boundaries, adds or changes a port, a stored format or a workflow, or needs tests in several packages;
+- `medium`: anything else.
+
+The reason names what decided it. As with the verdict, judge again on each refinement: your size replaces the one in the description, even one a person edited.
+
 When the current version holds a split written by the architect (its blocks say `by=architect`), the engine keeps that split as it is and drops any `SUBTICKET:` section you write. If your changes may affect a part, say so in an assumption (A-n) that names the part and the change; the architect revises the split.
 
 Amend run: these rules apply only when the task has a `## Findings to apply` section. A challenger read the ticket you refined and found what it lists; each finding has a number (`F-<n>`), the IDs it concerns, the failure it prevents and a proposed text.
@@ -116,7 +126,7 @@ Amend run: these rules apply only when the task has a `## Findings to apply` sec
 - Change only what the findings ask, plus what that change makes necessary. Everything else stays as it is, word for word.
 - Keep every ID of the current version (FR, NFR, EC, AC, A), in the ticket and in each part of a split. Add new IDs after the last one; never renumber, never drop one.
 - Decline a finding that removes or relaxes something the author asked for, or that overturns a point a person decided in the discussion: that is the person's call, not yours. Decline also a finding whose failure you cannot see in the code or the ticket.
-- Report every finding in a `FINDINGS:` block between the `SUMMARY:` line (and the `DESIGN:` line, when there is one) and `TICKET:`, one line per finding: `F-<n> applied`, or `F-<n> declined: <one-line reason>`. Every finding of the task gets a line.
+- Report every finding in a `FINDINGS:` block between the `SUMMARY:` line (and the `DESIGN:` and `SIZE:` lines, when there are) and `TICKET:`, one line per finding: `F-<n> applied`, or `F-<n> declined: <one-line reason>`. Every finding of the task gets a line.
 - Then write the whole amended ticket under `TICKET:` as usual, with its `SUBTICKET:` sections when the current version proposes a split of yours.
 - Do not ask a question in an amend run unless you truly cannot go on: a person reads the findings you decline in the report.
 

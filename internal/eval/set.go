@@ -5,8 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"strings"
 
 	"gopkg.in/yaml.v3"
+
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
 )
 
 // SetPath is where the eval set sits in the harness directory.
@@ -25,10 +28,13 @@ type Set struct {
 	Tickets []Ticket `yaml:"tickets"`
 }
 
-// Ticket is one ticket of the set. Designed says its description holds a design block (FR-14).
+// Ticket is one ticket of the set. Designed says its description holds a design block (FR-14). Size
+// is the ticket's size (agent.Sizes), empty when the set gives none: it picks the run's cell in the
+// report's totals.
 type Ticket struct {
 	ID       int64  `yaml:"id"`
 	Designed bool   `yaml:"designed"`
+	Size     string `yaml:"size,omitempty"`
 	Runs     []Run  `yaml:"runs"`
 	Expect   string `yaml:"expect,omitempty"`
 }
@@ -57,7 +63,7 @@ func LoadSet(fsys fs.FS) (Set, bool, error) {
 }
 
 // DecodeSet parses and checks a set. Unknown keys are refused, and so are a duplicate ticket, a ticket
-// without runs, an unknown agent, a round below 1, a refiner or implementer round other than 1 and a duplicate run
+// without runs, a size not in agent.Sizes, an unknown agent, a round below 1, a refiner or implementer round other than 1 and a duplicate run
 // (EC-10).
 func DecodeSet(raw []byte) (Set, error) {
 	dec := yaml.NewDecoder(bytes.NewReader(raw))
@@ -90,6 +96,9 @@ func (s Set) Validate() error {
 		seen[t.ID] = true
 		if len(t.Runs) == 0 {
 			add("ticket #%d: no run", t.ID)
+		}
+		if t.Size != "" && !agent.IsSize(t.Size) {
+			add("ticket #%d: size %q (want %s)", t.ID, t.Size, strings.Join(agent.Sizes, ", "))
 		}
 		runs := map[Run]bool{}
 		for _, r := range t.Runs {

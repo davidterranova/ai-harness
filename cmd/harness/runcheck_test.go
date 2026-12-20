@@ -92,13 +92,67 @@ func TestRunCheckKillsItsProcessGroupWhenStopped(t *testing.T) {
 	if perr != nil {
 		t.Fatal(perr)
 	}
-	// The output closed when the background process exited: it is gone, or a zombie no one reaped yet.
+	// The output closed when the background process closed its files on its way out: it is gone, a
+	// zombie no one reaped yet, or still exiting (the kernel closes a process's files before it marks
+	// it a zombie, so a slow machine can show it running then, with the flag that it is exiting).
 	stat, serr := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
 	if serr == nil {
-		fields := strings.Fields(string(stat))
-		if len(fields) > 2 && fields[2] != "Z" && fields[2] != "X" {
-			t.Errorf("the background process %d of the check is still running (state %s)", pid, fields[2])
+		if state, exiting, ok := procExiting(string(stat)); !ok {
+			t.Errorf("cannot read /proc/%d/stat: %q", pid, stat)
+		} else if !exiting {
+			t.Errorf("the background process %d of the check is still running (state %s)", pid, state)
 		}
+	}
+}
+
+// pfExiting is the kernel's PF_EXITING flag of a process: set once it has started to exit.
+const pfExiting = 0x4
+
+// procExiting reads a /proc/<pid>/stat line: the process's state, and whether it is dead or exiting.
+// The fields after the command name, which may hold spaces, start after its last ')'.
+func procExiting(stat string) (state string, exiting, ok bool) {
+	i := strings.LastIndexByte(stat, ')')
+	if i < 0 {
+		return "", false, false
+	}
+	// state ppid pgrp session tty_nr tpgid flags ...
+	fields := strings.Fields(stat[i+1:])
+	if len(fields) < 7 {
+		return "", false, false
+	}
+	flags, err := strconv.ParseUint(fields[6], 10, 64)
+	if err != nil {
+		return "", false, false
+	}
+	state = fields[0]
+	return state, state == "Z" || state == "X" || flags&pfExiting != 0, true
+}
+
+// procExiting tells a dead or exiting process from a running one, whatever its command name.
+func TestProcExiting(t *testing.T) {
+	tests := []struct {
+		name          string
+		stat          string
+		state         string
+		exiting, isOK bool
+	}{
+		{"running", "42 (sleep) R 1 42 42 0 -1 4194304 90 0", "R", false, true},
+		{"sleeping", "42 (sleep) S 1 42 42 0 -1 4194560 90 0", "S", false, true},
+		{"running but exiting", "42 (sleep) R 1 42 42 0 -1 4194308 90 0", "R", true, true},
+		{"zombie", "42 (sleep) Z 1 42 42 0 -1 4227084 90 0", "Z", true, true},
+		{"dead", "42 (sleep) X 1 42 42 0 -1 4194304 90 0", "X", true, true},
+		{"a name with spaces and a parenthesis", "42 (a b) c) R 1 42 42 0 -1 4 90 0", "R", true, true},
+		{"no name", "42 sleep R", "", false, false},
+		{"too short", "42 (sleep) R 1", "", false, false},
+		{"flags not a number", "42 (sleep) R 1 42 42 0 -1 x 90 0", "", false, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			state, exiting, ok := procExiting(tt.stat)
+			if state != tt.state || exiting != tt.exiting || ok != tt.isOK {
+				t.Errorf("procExiting = %q, %v, %v; want %q, %v, %v", state, exiting, ok, tt.state, tt.exiting, tt.isOK)
+			}
+		})
 	}
 }
 
