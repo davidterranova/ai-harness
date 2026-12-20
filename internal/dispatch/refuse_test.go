@@ -13,8 +13,8 @@ import (
 
 // TestEveryRefusalWritesTheMarker: each way the engine refuses a command (an unknown verb, the paused
 // harness, declineOnce, refuseGrant, a flag it refuses, a line command, and the refusals that replace a
-// claim or keep the next-actions block) writes the refusal marker, and a command it acts on does not
-// (O-6, FR-8, EC-6).
+// claim or keep the next-actions block) writes the refusal marker, and a command it acts on does not,
+// an /ai fix whose claimed round then stopped included (O-6, FR-8, EC-6).
 func TestEveryRefusalWritesTheMarker(t *testing.T) {
 	ctx := context.Background()
 	conversation := func(prepare func(*forge.Memory, *Service), body string, number int64) func(*testing.T) string {
@@ -95,6 +95,16 @@ func TestEveryRefusalWritesTheMarker(t *testing.T) {
 			return lines[len(lines)-1].Body
 		}, true},
 		{"a command acted on", conversation(none, "/ai stop", 7), false},
+		{"an /ai fix whose claimed round stopped", func(t *testing.T) string {
+			mem, svc := v8Setup(t, &scriptRunner{}, &fakeWork{})
+			splitParent(t, mem, parentBranchOf5)
+			svc.T = &blockFails{Memory: mem, fail: true}
+			reply := command(t, mem, svc, "/ai fix export closed cards too")
+			if !strings.Contains(reply, "The fix round stopped") {
+				t.Fatalf("reply %q", reply)
+			}
+			return reply
+		}, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

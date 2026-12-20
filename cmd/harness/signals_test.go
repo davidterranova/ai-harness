@@ -49,7 +49,8 @@ func TestSignalsMapTheEnginesOutcomes(t *testing.T) {
 
 // TestSignalsCountCommandsEndToEnd: on the in-memory forge, a ticket whose only outcome is the engine's
 // refusal of a command is read (O-4), the reply to a command in a line thread of its pull request
-// counts, and each command counts once, by the verb of the engine's quote (FR-8, FR-9, AC-10).
+// counts, a refused command on a pull request linked to no ticket counts, and each command counts once,
+// by the verb of the engine's quote (FR-8, FR-9, AC-10).
 func TestSignalsCountCommandsEndToEnd(t *testing.T) {
 	ctx := context.Background()
 	mem := forge.NewMemory(workflow.ExclusiveScopes)
@@ -71,17 +72,31 @@ func TestSignalsCountCommandsEndToEnd(t *testing.T) {
 		Body: "> @dev: /ai fix this\n\nOnly `/ai ask` works in a line comment.\n\n<!-- ai-harness:refused -->\n\n" + dispatch.LineMarker(cmd.ID)})
 	mem.AddComment(pr.Number, "dev", "/ai retry text "+dispatch.Marker(99)) // a person's: no command counts
 
+	// A pull request linked to no ticket is a ticket of its own: its refused command counts too.
+	unlinked, err := mem.CreatePullRequest(ctx, forge.PullRequest{Head: "dev/y", Base: "main", Title: "y", Body: "A change of my own."})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mem.AddComment(unlinked.Number, "dev", "/ai retry")
+	if _, err := svc.HandleIssue(ctx, unlinked.Number); err != nil {
+		t.Fatal(err)
+	}
+
 	tickets, err := stats.CollectWith(ctx, mem, "ai-bot", svc, signals{svc}, start, log)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(tickets) != 1 || tickets[0].Number != 5 {
-		t.Fatalf("tickets %+v, want #5", tickets)
+	var numbers []int64
+	for _, tk := range tickets {
+		numbers = append(numbers, tk.Number)
+	}
+	if !reflect.DeepEqual(numbers, []int64{5, unlinked.Number}) {
+		t.Fatalf("tickets %v, want #5 and #%d", numbers, unlinked.Number)
 	}
 	got := stats.Aggregate(tickets, start, time.Now().UTC().Add(time.Hour)).Outcomes.Total
-	want := map[string]int{dispatch.UnknownVerb: 1, "fix": 1}
-	if !reflect.DeepEqual(got.CommandsByVerb, want) || !reflect.DeepEqual(got.RefusedByVerb, want) || got.CommandTickets != 1 {
-		t.Errorf("commands %v, refused %v, tickets %d; want %v refused, 1 ticket", got.CommandsByVerb, got.RefusedByVerb, got.CommandTickets, want)
+	want := map[string]int{dispatch.UnknownVerb: 1, "fix": 1, "retry": 1}
+	if !reflect.DeepEqual(got.CommandsByVerb, want) || !reflect.DeepEqual(got.RefusedByVerb, want) || got.CommandTickets != 2 {
+		t.Errorf("commands %v, refused %v, tickets %d; want %v refused, 2 tickets", got.CommandsByVerb, got.RefusedByVerb, got.CommandTickets, want)
 	}
 }
 

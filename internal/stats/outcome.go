@@ -28,7 +28,8 @@ type Signals interface {
 
 // Items is what Collect read of a ticket over its whole life: its own comments, where the engine
 // records most outcomes, and the conversations and line comments of its pull requests, where it
-// replies to the commands written there.
+// replies to the commands written there. For a pull request linked to no ticket, Comments is empty and
+// PullComments and Lines are its own.
 type Items struct {
 	Comments     []forge.Comment
 	PullComments []forge.Comment
