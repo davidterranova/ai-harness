@@ -398,7 +398,7 @@ Every agent is told its limits, so it can plan to finish inside them. The task o
 - **Turns** is the agent's `max_turns`, with the repository's and the state's settings applied.
 - **Time** is the smaller of the agent's `timeout` and the time left before the job deadline, measured when the call starts, and says which of the two it is: "40 min, the call's timeout" or "about 35 min, until the job deadline". It is written in whole minutes, rounded down, with hours from 60 minutes on ("1 h 20 min"), and "less than 1 min" below one minute.
 
-A value the engine does not know (0) is left out, and a call that knows neither gets no section. The section gives no budget or spend, and no advice. The task of a turn-limit resume is the message above alone, since it gives the turns left. Each agent's prompt says, in one line, what happens at each limit: the turn limit may lead to one resume with half the turns, and a second stop fails the run; at the timeout or the job deadline, the run stops and fails, and nothing of its work is pushed or posted apart from the failure.
+A value the engine does not know (0) is left out, and a call that knows neither gets no section. The section gives no budget or spend, and no advice. The task of a turn-limit resume is the message above, unchanged, followed by the section of the resumed segment: its turns (half the agent's `max_turns`, rounded up) and its time, measured when the resume starts. Each agent's prompt says, in one line, what happens at each limit: the turn limit may lead to one resume with half the turns, and a second stop fails the run; at the timeout or the job deadline, the run stops and fails, and nothing of its work is pushed or posted apart from the failure.
 
 ### Next possible actions
 

@@ -240,7 +240,7 @@ func (r *agentCalls) afterTurnLimit(ctx context.Context, stop error) error {
 	}
 	req := r.req
 	req.Resume, req.MaxTurns = r.out.SessionID, resumeTurns(r.req.Agent.MaxTurns)
-	text, _, err := fixedTask(followUpPart, turnLimitMessage(req.MaxTurns)).fit(taskLimit)
+	text, _, err := r.resumeTask(req.MaxTurns).fit(taskLimit)
 	if err != nil {
 		return notResumed(stop, err.Error())
 	}
@@ -262,6 +262,14 @@ func (r *agentCalls) afterTurnLimit(ctx context.Context, stop error) error {
 		return r.again(err)
 	}
 	return err
+}
+
+// resumeTask is the task of a turn-limit resume with turns turns: TD-6's message, then the segment's
+// "Limits of this run" section, measured now, as a fixed part that fit never cuts (#384).
+func (r *agentCalls) resumeTask(turns int) task {
+	a := r.req.Agent
+	a.MaxTurns = turns
+	return r.s.withLimits(fixedTask(followUpPart, turnLimitMessage(turns)), a)
 }
 
 // again is the failure of a turn-limit stop after the run's one resume, with each segment's figures.

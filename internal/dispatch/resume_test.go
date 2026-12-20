@@ -85,7 +85,7 @@ func TestRunAgentResumesOnceAfterTheTurnLimit(t *testing.T) {
 					t.Fatalf("err %v, %d calls", err, len(reqs))
 				}
 				r := reqs[1]
-				if r.Resume != sess1 || r.MaxTurns != 40 || r.Dir != "/w" || r.Task != turnLimitMessage(40) {
+				if r.Resume != sess1 || r.MaxTurns != 40 || r.Dir != "/w" || r.Task != turnLimitMessage(40)+limitsHeading+"- Turns: 40.\n" {
 					t.Errorf("resume request = %+v", r)
 				}
 				if !strings.Contains(r.Task, "You have 40 more turns") || !strings.Contains(r.Task, "cannot finish in 40 turns") {
@@ -114,7 +114,7 @@ func TestRunAgentResumesOnceAfterTheTurnLimit(t *testing.T) {
 				return []runStep{atTurnLimit("implementer", sess1, 1, 1), finished("Done.", sess1, 1, 1)}
 			},
 			check: func(t *testing.T, _ agent.Result, err error, reqs []agent.Request) {
-				if err != nil || len(reqs) != 2 || reqs[1].MaxTurns != 1 || reqs[1].Task != turnLimitMessage(1) {
+				if err != nil || len(reqs) != 2 || reqs[1].MaxTurns != 1 || reqs[1].Task != turnLimitMessage(1)+limitsHeading+"- Turns: 1.\n" {
 					t.Errorf("err %v, requests %+v", err, reqs)
 				}
 			},
