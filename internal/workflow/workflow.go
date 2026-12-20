@@ -130,6 +130,27 @@ func (w Workflow) DesignRequiredTarget(from State) (State, bool) {
 	return w.eventTarget(from, EventDesignRequired)
 }
 
+// ApprovedState is where `/ai approve` moves a ticket with no split: the state a human may move it to
+// that comes after the current one in the workflow. Where there are several (Refinement may go to the
+// optional Architecture, or on to Todo), the furthest one: approving skips the optional steps.
+func (w Workflow) ApprovedState(from State) (State, bool) {
+	var found []State
+	after := false
+	for _, st := range w.States {
+		if st.ID == from.ID {
+			after = true
+			continue
+		}
+		if after && st.ID != w.ClosedState && w.Allows(from.ID, st.ID, ActorHuman) {
+			found = append(found, st)
+		}
+	}
+	if len(found) == 0 {
+		return State{}, false
+	}
+	return found[len(found)-1], true
+}
+
 // eventTarget is the state the named event moves a ticket to from the given state.
 func (w Workflow) eventTarget(from State, event string) (State, bool) {
 	for _, t := range w.Transitions {

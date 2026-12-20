@@ -64,6 +64,24 @@ transitions:
   - { from: in-review,   to: done,        by: [human, event:pr_merged] }
 `
 
+// featureDesignGated is featureV6 with the design_required move of feature@9.
+const featureDesignGated = featureV6 + "  - { from: refinement,   to: architecture, by: event:design_required }\n"
+
+// noStart is a workflow whose approved state has no `/ai start` move.
+const noStart = `
+name: plain
+version: 1
+board: Plain
+closed_state: done
+states:
+  - { id: refinement, label: status/refinement, column: Refinement, on_enter: refiner }
+  - { id: todo,       label: status/todo,       column: Todo }
+  - { id: done,       label: status/done,       column: Done }
+transitions:
+  - { from: refinement, to: todo, by: human }
+  - { from: todo,       to: done, by: human }
+`
+
 func decode(t *testing.T, raw string) workflow.Workflow {
 	t.Helper()
 	w, err := workflow.Decode([]byte(raw))
@@ -146,6 +164,20 @@ func TestBuild(t *testing.T) {
 			notWant: []string{"/ai resolve-conflicts"}},
 		{name: "in progress offers no resolve-conflicts", raw: featureV6, state: "in-progress", open: true,
 			notWant: []string{"/ai resolve-conflicts"}},
+		{name: "Refinement offers approve --start (AC-5 of #428)", raw: featureV6, state: "refinement", open: true,
+			want:    []string{"- `/ai approve --start`: approve the ticket and start it at once: it moves to **Todo**, then to **In Progress**, as `/ai start` would. A split starts every part that no open issue blocks.\n"},
+			notWant: []string{"design verdict"}},
+		{name: "Architecture offers approve --start (AC-5 of #428)", raw: featureV6, state: "architecture", open: true,
+			want: []string{"- `/ai approve --start`: approve the ticket and start it at once: it moves to **Todo**, then to **In Progress**"}},
+		{name: "Refinement with a design verdict says where a required one goes", raw: featureDesignGated, state: "refinement", open: true,
+			want: []string{"- `/ai approve --start`:", "A `required` design verdict sends the ticket to **Architecture** instead, unstarted."}},
+		{name: "no approve --start when the approved state has no start move (FR-6 of #428)", raw: noStart, state: "refinement", open: true,
+			want:    []string{"- `/ai approve`:"},
+			notWant: []string{"--start"}},
+		{name: "no approve --start while the refiner works", raw: featureV6, state: "refinement", open: true, labels: []string{LabelWorking},
+			notWant: []string{"--start"}},
+		{name: "bug@1 Confirm offers no approve --start", raw: bugV1, state: "confirm", open: true,
+			notWant: []string{"--start"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
