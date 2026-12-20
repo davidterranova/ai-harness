@@ -5,6 +5,9 @@ claude --version
 go version
 golangci-lint --version
 make --version
+# The engine's sandbox. Only its presence: the smoke test's container is not run with the options of
+# internal/sandbox/container-options, so bwrap cannot create its namespaces here.
+bwrap --version
 tar --version > /dev/null
 printf 'x' | sha256sum > /dev/null
 # The Go toolchain builds, vets, formats and tests a module, as the checks do.

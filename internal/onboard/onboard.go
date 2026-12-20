@@ -22,6 +22,7 @@ import (
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/boardsync"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/project"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/sandbox"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
 )
 
@@ -576,6 +577,35 @@ type runnerView struct {
 	// SetupBlock is the setup commands, indented as the lines of a `run: |` block of a step.
 	SetupBlock string
 	HasSetup   bool
+	// InstallSandbox has the agent job install bubblewrap on the runner, with no kernel setting
+	// changed: a GitHub-hosted Ubuntu runner with no container (TD-5 as decided after S-2).
+	InstallSandbox bool
+	// ContainerOptions are the docker options of the job container: the unconfined set of
+	// internal/sandbox/container-options on a GitHub-hosted Ubuntu runner (O-9, EC-17), else none.
+	ContainerOptions string
+}
+
+// githubHosted matches the label of a GitHub-hosted Ubuntu runner, the one runner S-2 measured.
+var githubHosted = regexp.MustCompile(`^ubuntu-(latest|[0-9]+\.[0-9]+)(-arm)?$`)
+
+// withSandbox fills in what the agent job of kind needs for the sandbox to start on r. Only a
+// GitHub-hosted Ubuntu runner is known: on it, the job installs bubblewrap, or, in a job container,
+// runs it with the options S-2 measured. Anywhere else the runner or its image provides bwrap and user
+// namespaces (docs/onboarding.md), and the probe fails closed, naming the fix, when they lack.
+func (v runnerView) withSandbox(kind string, r project.Runner) (runnerView, error) {
+	if kind != forge.KindGitHub || len(r.RunsOn) != 1 || !githubHosted.MatchString(r.RunsOn[0]) {
+		return v, nil
+	}
+	if r.Container == "" {
+		v.InstallSandbox = true
+		return v, nil
+	}
+	opts, err := sandbox.ContainerOptions(sandbox.Unconfined)
+	if err != nil {
+		return v, fmt.Errorf("the agent job's container options: %w", err)
+	}
+	v.ContainerOptions = opts
+	return v, nil
 }
 
 func newRunnerView(r project.Runner) runnerView {
@@ -630,6 +660,10 @@ func Render(p forge.Platform, cat workflow.Catalog, proj project.Config, opt Opt
 		Agent: newRunnerView(proj.AgentRunner()), Sync: newRunnerView(proj.SyncRunner()),
 		Version: opt.Version, SumsSHA256: opt.SumsSHA256, DownloadURL: DefaultDownloadURL, DownloadSecret: DownloadTokenSecret,
 		App: p.Kind() == forge.KindGitHub}
+	var err error
+	if data.Agent, err = data.Agent.withSandbox(p.Kind(), proj.AgentRunner()); err != nil {
+		return nil, err
+	}
 	for _, name := range proj.EnabledNames() {
 		ref, _ := proj.Pin(name)
 		w, _ := cat.Get(ref)

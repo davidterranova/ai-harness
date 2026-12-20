@@ -106,7 +106,7 @@ runners:
 
 `harness onboard` writes the section from `--runs-on-agent`, `--runs-on-sync`, `--agent-container` and `--setup` (repeatable), and the workflows follow it. A change to `runners` takes effect when the workflows are rendered again, with `harness upgrade`. `ubuntu-latest` is a GitHub-hosted runner on GitHub, and a label of your own runners on Gitea.
 
-**What a runner needs.** Linux or macOS, on amd64 or arm64, with `sh`, `curl`, `tar`, `git`, and `sha256sum` or `shasum`. The agent job also needs `bash` (the Claude Code installer runs in it) and the repository's toolchain. When `container` is set, the image needs the same tools, and the runner must be able to run containers. The first step of each job, *Install the harness*, downloads the release for the runner's system and architecture, checks it, and puts `harness` on the path. The Claude Code version the release pins is installed by the engine, in the agent job, only when an agent is about to run: most events start none, and the download is large (from 20 seconds to a few minutes). An install of the harness is kept in the runner's tool cache, so a runner that keeps its cache downloads a release once.
+**What a runner needs.** On amd64 or arm64, `sh`, `curl`, `tar`, `git`, and `sha256sum` or `shasum`. The board-sync job runs on Linux or macOS. The agent job runs on **Linux only**, and also needs `bash` (the Claude Code installer runs in it), the repository's toolchain, and the sandbox's prerequisites: `bwrap` (the `bubblewrap` package) and user namespaces that `bwrap` may create ([The sandbox](usage.md#the-sandbox), and [below](#the-sandbox-on-the-agent-runner)). When `container` is set, the image needs the same tools, and the runner must be able to run containers. The first step of each job, *Install the harness*, downloads the release for the runner's system and architecture, checks it, and puts `harness` on the path. The Claude Code version the release pins is installed by the engine, in the agent job, only when an agent is about to run: most events start none, and the download is large (from 20 seconds to a few minutes). An install of the harness is kept in the runner's tool cache, so a runner that keeps its cache downloads a release once.
 
 **The toolchain** comes from one of three places:
 
@@ -118,7 +118,21 @@ runners:
 
 For a repository with a `go.mod` and no `--agent-container`, the dry run notes that the agent runner must have Go, or that `--agent-container` should be set.
 
-**Isolation.** The agent job runs the agents and the repository's checks on the runner, with the runner's access: the files, the network, and whatever else the machine can reach. The Claude credential is in the environment of those processes, and an agent's shell commands run with it. The bot's forge credentials are removed from the agent's environment, but nothing else on the runner is hidden. Use ephemeral runners (a fresh machine or container per job), or set `container` so the agents run in a container, and do not run the agent job on a machine that holds other secrets.
+**Isolation.** The engine runs agent Bash and the repository's checks in its sandbox: without the credentials, with the network limited to an allowlist (`sandbox.allow_domains`) and with writes limited to the checkout ([The sandbox](usage.md#the-sandbox)). The job's own steps (the install, the checkout, `setup`) run outside it, with the runner's access, and so does the engine itself. On a runner with no container, a sandboxed command can still read the runner's files that are not hidden. Use ephemeral runners (a fresh machine or container per job), or set `container`, and do not run the agent job on a machine that holds other secrets.
+
+### The sandbox on the agent runner
+
+The probe at the start of each agent job checks that `bwrap` can start; when it cannot, the run fails with `ai/failed` and a comment that names the cause and the fix, and no agent runs. What each kind of runner needs:
+
+| Agent runner | What to do |
+|---|---|
+| GitHub-hosted Ubuntu (`ubuntu-latest`, the default on GitHub), no container | Nothing: `harness onboard` and `harness upgrade` render an *Install the sandbox* step that installs `bubblewrap` with `apt-get` and changes no kernel setting. |
+| GitHub-hosted Ubuntu with `runners.agent.container` | `harness onboard` and `harness upgrade` run the container with `--security-opt seccomp=unconfined --security-opt apparmor=unconfined --security-opt systempaths=unconfined` (the `unconfined:` line of `internal/sandbox/container-options` in ai-harness), which lets `bwrap` start without `--privileged`. The setup runs inside the container, so **add the `bubblewrap` install to `runners.agent.setup`** for the image, for example `apt-get update && apt-get install -y bubblewrap` on a Debian-based image such as `golang:1.27-trixie` (it runs as root there). |
+| Self-hosted runner, no container | Install `bubblewrap` on the machine, or in `runners.agent.setup`. Allow unprivileged user namespaces: on Ubuntu 24.04 and later, `kernel.apparmor_restrict_unprivileged_userns=0` or an AppArmor profile for `/usr/bin/bwrap`; elsewhere, a `user.max_user_namespaces` above 0. |
+| Self-hosted runner with a job container | `bubblewrap` in the image or in `runners.agent.setup`. The container must be allowed to create user namespaces: the three `unconfined` options above on a host that allows them, or `--privileged` in a VM with Ubuntu's `restrict_userns` (Colima's default VM, a Kata VM), where the three options get `bwrap` its namespaces but not loopback. The templates write neither for a self-hosted runner, so add the options to the job's `container:` by hand (on Gitea, an act_runner drops them unless its config has `container.privileged: true`), and re-add them after each `harness upgrade`. |
+| macOS or Windows | Not supported for the agent job: move `runners.agent.runs_on` to a Linux runner. The board-sync job may stay on macOS. |
+
+The options are kept in one file, `internal/sandbox/container-options` of ai-harness: the onboarding templates render it, ai-harness's own `agents.yaml` copies its `privileged:` line, and `make in-image` reads it.
 
 ## Getting the binary
 
@@ -353,7 +367,7 @@ A repository whose code and pull requests stay on GitHub is onboarded the same w
 
 - **Secrets**, on the repository or its organisation: `AI_BOT_APP_KEY` and the Claude credential (`CLAUDE_CODE_OAUTH_TOKEN`, or `ANTHROPIC_API_KEY` with `--claude-auth api_key`); see [below](#tokens-and-secrets-on-github). There is no registry token any more: the jobs pull no image. `HARNESS_DOWNLOAD_TOKEN` is optional, for a release host that requires sign-in. Onboarding checks they exist, never creates them, and sets the variables `AI_BOT_APP_ID` and `HARNESS_BOT_LOGIN` (the App's bot) itself.
 - **Bot access** is the App's installation: onboarding checks it and, when it is missing, gives the install link instead of adding a collaborator.
-- **Runners** are the repository's own, chosen in `runners` of `project.yaml` ([Runners](#runners)): the default is `ubuntu-latest`, so GitHub-hosted runners work as they are, and a self-hosted runner is a label you set with `--runs-on-agent` and `--runs-on-sync`. The jobs install the harness release from the release host, which the runner must reach. A GitHub-hosted runner has Go and most toolchains; set `--agent-container` or `--setup` for the rest.
+- **Runners** are the repository's own, chosen in `runners` of `project.yaml` ([Runners](#runners)): the default is `ubuntu-latest`, so GitHub-hosted runners work as they are (the agent job installs `bubblewrap` itself; with a job container, add it to `runners.agent.setup`, see [The sandbox on the agent runner](#the-sandbox-on-the-agent-runner)), and a self-hosted runner is a label you set with `--runs-on-agent` and `--runs-on-sync`. The jobs install the harness release from the release host, which the runner must reach. A GitHub-hosted runner has Go and most toolchains; set `--agent-container` or `--setup` for the rest.
 - **Branch protection** is a ruleset that lets only the repository's admins push to and merge into the default branch (rulesets name roles, not users). GitHub offers rulesets on public repositories and on paid plans only: on a private repository of a free personal account, onboarding reports protection as `unavailable` and carries on. The engine has no merge call and agents never hold the token, but that second line of defence is missing there.
 - **No boards**: GitHub's boards are not supported yet, and the labels carry each ticket's state.
 - **Generated files** go under `.github/` instead of `.gitea/`.
@@ -424,6 +438,7 @@ Delete `.gitea/workflows/harness.yaml`, `.gitea/workflows/agents.yaml` and `.ai-
 `ai-harness` is onboarded by hand, because it is where the harness is built:
 - its workflows run `harness-runner:main`, the latest image, so it always uses what it ships (it does not use install mode);
 - `image.yaml` builds and publishes the image;
-- its reconcile waits for a new image after engine changes.
+- its reconcile waits for a new image after engine changes;
+- its agents job runs `harness-runner:main-go`, which ships `bubblewrap`, with `--privileged` (the `privileged:` line of `internal/sandbox/container-options`): both `agent` runners run job containers in a VM with Ubuntu's `restrict_userns` (Colima on the MacBook) or in a Kata VM (the ThinkCentre), where only that lets `bwrap` start. Their act_runner config must have `container.privileged: true`, or the option is dropped and every agent run fails at the probe.
 
 `harness onboard --dry-run homelab/ai-harness` still checks its secrets, variables, protection, labels and boards.

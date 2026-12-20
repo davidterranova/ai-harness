@@ -10,7 +10,7 @@ CLAUDE_CODE_VERSION ?= $(shell sh image/claude-version.sh)
 VERSION ?= $(shell sed -n 's/^const Version = "\(.*\)"$$/\1/p' internal/version/version.go)
 
 .DEFAULT_GOAL := check
-.PHONY: check fmt fmt-check vet lint test test-race test-claude-it test-sandbox-it eval test-dist-it test-forge-it validate build dist image smoke size skill install-skill clean
+.PHONY: check fmt fmt-check vet lint test test-race test-claude-it test-sandbox-it eval in-image test-dist-it test-forge-it validate build dist image smoke size skill install-skill clean
 
 # Everything CI runs, in CI's order.
 check: fmt-check vet lint test validate
@@ -49,6 +49,25 @@ test-sandbox-it:
 # example EVAL_ARGS="--agent reviewer --model strong --dry-run".
 eval:
 	go run ./cmd/harness eval $(EVAL_ARGS)
+
+# Runs RUN (test-claude-it or eval) in the go runner image, under the local Docker or Colima: agents
+# need Linux and bwrap (TD-6 of #444), so this is how a Mac runs them. The container gets the options
+# of the `privileged:` line of internal/sandbox/container-options, as ai-harness's agents job does, and
+# the credential by name only (-e NAME, never a value). It works on a copy of the checkout. There is no
+# unsandboxed variant. Pull the image first: docker login git.cbx95.kitesize.fr.
+IN_IMAGE ?= $(IMAGE):main-go
+CONTAINER_OPTIONS_FILE := internal/sandbox/container-options
+IN_IMAGE_OPTIONS = $(shell sed -n 's/^privileged:[[:space:]]*//p' $(CONTAINER_OPTIONS_FILE))
+in-image:
+	@case "$(RUN)" in test-claude-it|eval) ;; *) echo "make in-image: set RUN=test-claude-it or RUN=eval" >&2; exit 1 ;; esac
+	@if [ -z "$${CLAUDE_CODE_OAUTH_TOKEN:-}" ] && [ -z "$${ANTHROPIC_API_KEY:-}" ]; then \
+	  echo "make in-image: CLAUDE_CODE_OAUTH_TOKEN is not set (or ANTHROPIC_API_KEY): set it, it is passed to the container by name" >&2; exit 1; fi
+	@test -n "$(IN_IMAGE_OPTIONS)" || { echo "make in-image: $(CONTAINER_OPTIONS_FILE) has no privileged: line" >&2; exit 1; }
+	docker run --rm $(IN_IMAGE_OPTIONS) \
+	  -e CLAUDE_CODE_OAUTH_TOKEN -e ANTHROPIC_API_KEY \
+	  -e FORGE_KIND -e FORGE_URL -e FORGE_REPO -e FORGE_TOKEN -e FORGE_APP_ID -e FORGE_APP_KEY -e EVAL_ARGS \
+	  -v "$(CURDIR)":/src:ro "$(IN_IMAGE)" \
+	  sh -ec 'cp -R /src /work && cd /work && make "$$1"' sh "$(RUN)"
 
 # Builds the four release targets for real (cross-compiled) and checks the archives and the
 # darwin/amd64 Mach-O header; slow, so not in `go test ./...`. CI runs it as its own step.

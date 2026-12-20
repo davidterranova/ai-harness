@@ -81,6 +81,7 @@ var userNSMarks = []string{
 	"Creating new namespace failed",
 	"user namespace",
 	"Operation not permitted",
+	"RTM_NEWADDR", // loopback refused in a container: the same remedies
 }
 
 func classify(out []byte, err error) *Error {
@@ -94,12 +95,27 @@ func classify(out []byte, err error) *Error {
 	}
 	for _, m := range userNSMarks {
 		if strings.Contains(msg, m) {
-			return &Error{
-				Cause: "the runner denies user namespaces (bwrap: " + msg + ")",
-				Fix: "Allow unprivileged user namespaces on the runner: set kernel.apparmor_restrict_unprivileged_userns=0 (Ubuntu 24.04), " +
-					"a user.max_user_namespaces above 0, or, in a job container, the seccomp or AppArmor option that allows them.",
-			}
+			return &Error{Cause: "the runner denies user namespaces (bwrap: " + msg + ")", Fix: userNSFix()}
 		}
 	}
 	return &Error{Cause: "bwrap failed: " + msg, Fix: "Check that bwrap can create its namespaces on the runner."}
+}
+
+// userNSFix names the remedies of denied user namespaces (EC-17): the unconfined options of
+// container-options for a job container on GitHub's ubuntu-latest, --privileged for one in a VM with Ubuntu's restrict_userns,
+// and the host settings for a runner with no container.
+func userNSFix() string {
+	return "In a job container on a hosted ubuntu-latest runner, run it with " + optionsOrFile(Unconfined) +
+		" (`harness upgrade` writes them there). In a job container in a VM with Ubuntu's restrict_userns (Colima, Kata), run it with " +
+		optionsOrFile(Privileged) + " (an act_runner needs container.privileged: true first). With no container, allow unprivileged user namespaces on the runner: " +
+		"kernel.apparmor_restrict_unprivileged_userns=0 (Ubuntu 24.04) or a user.max_user_namespaces above 0."
+}
+
+// optionsOrFile is the named set of container-options, or a pointer to the file when it cannot be read.
+func optionsOrFile(name string) string {
+	opts, err := ContainerOptions(name)
+	if err != nil {
+		return "the " + name + " options of internal/sandbox/container-options in ai-harness"
+	}
+	return opts
 }
