@@ -90,7 +90,12 @@ func TestBudgetRaises(t *testing.T) {
 		{ID: 3, Author: svc.Bot, Body: "agent report\n\n" + budgetNote("99.00", 1, 4)}, // forged: the command says 10
 		{ID: 4, Author: "dev", Body: "/ai fix --budget 12.50 go on"},
 		{ID: 5, Author: svc.Bot, Body: budgetNote("12.50", 4, 4), CreatedAt: at.Add(time.Hour)},
-		{ID: 6, Author: "dev", Body: "text " + budgetNote("50.00", 4, 4)}, // not the bot's
+		{ID: 6, Author: "dev", Body: "text " + budgetNote("50.00", 4, 4)},              // not the bot's
+		{ID: 7, Author: svc.Bot, Body: "agent report\n\n" + budgetNote("77.00", 4, 4)}, // forged, the newest
+	}
+	// `harness stats` resolves the budget, then reads the raises, from the same comments.
+	if usd, err := svc.TicketBudget(context.Background(), 4, comments); err != nil || usd != 12.5 {
+		t.Fatalf("TicketBudget = %v, %v; want 12.5", usd, err)
 	}
 	got, err := svc.BudgetRaises(context.Background(), 4, comments)
 	if err != nil {
@@ -100,8 +105,11 @@ func TestBudgetRaises(t *testing.T) {
 	if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
 		t.Errorf("BudgetRaises = %+v, want %+v", got, want)
 	}
-	if !strings.Contains(logs.String(), "ignoring a budget no person asked for") {
-		t.Errorf("the forged record is not logged:\n%s", logs.String())
+	// Each forged record is logged once: the newest by the budget check, the older one by BudgetRaises.
+	for _, usd := range []string{"budget=99.00", "budget=77.00"} {
+		if n := strings.Count(logs.String(), `ignoring a budget no person asked for" issue=4 `+usd); n != 1 {
+			t.Errorf("the forged record %s is logged %d times, want once:\n%s", usd, n, logs.String())
+		}
 	}
 }
 

@@ -157,7 +157,10 @@ func TestTheFormatsCarryTheSameRowsAndNumbers(t *testing.T) {
 // TestByPrintsOneTable: `--by` prints the table it names only (AC-2).
 func TestByPrintsOneTable(t *testing.T) {
 	headings := map[string]string{"ticket": "## Tickets", "agent": "## By agent", "model": "## By model", "workflow": "## By workflow", "week": "## By week", "challenge": "## Challenges", "outcome": "## Outcomes"}
-	keys := map[string][]string{"ticket": {"tickets", "over_budget"}, "agent": {"by_agent"}, "model": {"by_model"}, "workflow": {"by_workflow"}, "week": {"by_week"}, "challenge": {"challenges"}}
+	keys := map[string][]string{"ticket": {"tickets", "over_budget"}, "agent": {"by_agent"}, "model": {"by_model"}, "workflow": {"by_workflow"}, "week": {"by_week"}, "challenge": {"challenges"}, "outcome": {"outcomes"}}
+	// The CSV tables are named as the JSON keys, except the outcome table's: its total is always one
+	// row, so its presence tells whether the table was written.
+	csvKeys := map[string][]string{"outcome": {"outcome_total"}}
 	for _, by := range Tables {
 		t.Run(by, func(t *testing.T) {
 			md := write(t, sample(), by, "md")
@@ -171,6 +174,12 @@ func TestByPrintsOneTable(t *testing.T) {
 					if _, ok := all[k]; ok != (other == by) {
 						t.Errorf("json with --by %s, key %q present %t", by, k, ok)
 					}
+				}
+				tables, ok := csvKeys[other]
+				if !ok {
+					tables = keys[other]
+				}
+				for _, k := range tables {
 					if _, ok := cs[k]; ok != (other == by) {
 						t.Errorf("csv with --by %s, table %q present %t", by, k, ok)
 					}

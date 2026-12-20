@@ -6,6 +6,7 @@ import (
 	"io"
 	"log/slog"
 	"math"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -149,6 +150,67 @@ func TestRenderOutcomes(t *testing.T) {
 		if !strings.Contains(out, want) {
 			t.Errorf("digest misses %q:\n%s", want, out)
 		}
+	}
+}
+
+// approvals is a stats.Signals that reports one approval for each ticket it reads, at the time of the
+// ticket's newest comment, and names an outcome in a comment that says "record".
+type approvals struct{}
+
+func (approvals) HasEvent(body string) bool { return strings.Contains(body, "record") }
+
+func (approvals) Events(_ context.Context, _ int64, comments []forge.Comment) ([]stats.Event, error) {
+	if len(comments) == 0 {
+		return nil, nil
+	}
+	return []stats.Event{{Kind: stats.EventReviewApprove, Agent: "reviewer", At: comments[len(comments)-1].CreatedAt}}, nil
+}
+
+// TestCollectReadsTheOutcomesOfSignals: Collect and CollectStats pass their signals to the
+// collection, for a ticket with a run and for one a bot comment names with an outcome, and the digest
+// renders the counts in its Outcomes table (FR-3, AC-4, O-4).
+func TestCollectReadsTheOutcomesOfSignals(t *testing.T) {
+	ctx := context.Background()
+	mem := forge.NewMemory(workflow.ExclusiveScopes)
+	mem.AddIssue(2, true, "status/in-review")
+	mem.AddComment(2, "ai-bot", "✅ opened #8\n\n"+foot("implementer", "0.12"))
+	mem.AddIssue(3, true, "status/in-review")
+	mem.AddComment(3, "ai-bot", "record")
+	from, to := period()
+	tests := []struct {
+		name    string
+		signals stats.Signals
+		want    int
+	}{
+		{"with signals", approvals{}, 2},
+		{"without signals", nil, 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r := Collect(ctx, "homelab/cqrs", mem, "ai-bot", budgets{}, tt.signals, from, to, discard)
+			if r.Err != nil {
+				t.Fatal(r.Err)
+			}
+			if r.Outcomes.Approvals != tt.want {
+				t.Errorf("digest approvals = %d, want %d", r.Outcomes.Approvals, tt.want)
+			}
+			row := "| homelab/cqrs | 0 | 0 | 0 | 0 | ~$0.00 | 0 | 0 | " + strconv.Itoa(tt.want) + " | 0 | 0 | 0 | 0 | 0 |"
+			if out := Render([]Repo{r}, from, to, "https://git"); !strings.Contains(out, "## Outcomes") || !strings.Contains(out, row) {
+				t.Errorf("digest misses %q:\n%s", row, out)
+			}
+
+			tickets, _, err := CollectStats(ctx, mem, "ai-bot", budgets{}, tt.signals, from, discard)
+			if err != nil {
+				t.Fatal(err)
+			}
+			events := 0
+			for _, tk := range tickets {
+				events += len(tk.Events)
+			}
+			if events != tt.want {
+				t.Errorf("CollectStats tickets %+v carry %d events, want %d", tickets, events, tt.want)
+			}
+		})
 	}
 }
 

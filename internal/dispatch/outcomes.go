@@ -128,9 +128,15 @@ type BudgetRaise struct {
 }
 
 // BudgetRaises reads the budget records of a ticket that the budget check accepts (raisedBudget),
-// oldest first, logging the ones it ignores. The budget before the first one is the base budget.
+// oldest first. The budget before the first one is the base budget.
+//
+// It logs the records it ignores that are older than the newest accepted one only: the budget check
+// (TicketBudget), which `harness stats` and the digest run on the same comments, reads from the newest
+// record back to the first it accepts and logs the ones it ignores on the way, so each ignored record
+// is logged once.
 func (s *Service) BudgetRaises(ctx context.Context, ticket int64, comments []forge.Comment) ([]BudgetRaise, error) {
 	var out []BudgetRaise
+	var ignored []budgetRecord
 	before := s.baseBudget()
 	for _, r := range s.budgetRecords(comments) {
 		usd, ok, err := s.acceptedBudget(ctx, ticket, comments, nil, r)
@@ -138,8 +144,13 @@ func (s *Service) BudgetRaises(ctx context.Context, ticket int64, comments []for
 			return nil, err
 		}
 		if !ok {
+			ignored = append(ignored, r)
 			continue
 		}
+		for _, i := range ignored {
+			s.ignoredBudget(ticket, i)
+		}
+		ignored = nil
 		raise := BudgetRaise{At: r.comment.CreatedAt, USD: usd}
 		if before > 0 {
 			raise.AddedUSD = usd - before

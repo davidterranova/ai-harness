@@ -639,11 +639,24 @@ func (s *Service) raisedBudget(ctx context.Context, ticket int64, comments []for
 	records := s.budgetRecords(comments)
 	for i := len(records) - 1; i >= 0; i-- {
 		usd, ok, err := s.acceptedBudget(ctx, ticket, comments, read, records[i])
-		if err != nil || ok {
-			return usd, err
+		if err != nil {
+			return 0, err
 		}
+		if !ok {
+			s.ignoredBudget(ticket, records[i])
+			continue
+		}
+		if usd < records[i].usd {
+			s.Log.Info("a budget above the ceiling counts as the ceiling", "issue", ticket, "budget", records[i].usd, "ceiling", usd)
+		}
+		return usd, nil
 	}
 	return 0, nil
+}
+
+// ignoredBudget logs a budget record the budget check does not accept.
+func (s *Service) ignoredBudget(ticket int64, r budgetRecord) {
+	s.Log.Warn("ignoring a budget no person asked for", "issue", ticket, "budget", r.raw, "command", r.cmd, "on", r.on)
 }
 
 // budgetRecord is a budget record the bot wrote on a ticket, in the comment that holds it.
@@ -674,21 +687,17 @@ func (s *Service) budgetRecords(comments []forge.Comment) []budgetRecord {
 
 // acceptedBudget tells whether the budget check accepts a budget record, and the budget it sets: at
 // most the ceiling. A record counts only when the command it names says the same `--budget`, and its
-// author may command agents; one that does not is logged and ignored.
+// author may command agents. It logs nothing: its callers log what they ignore, so that a record read
+// by both the budget check and BudgetRaises is logged once.
 func (s *Service) acceptedBudget(ctx context.Context, ticket int64, comments []forge.Comment, read commentReader, r budgetRecord) (float64, bool, error) {
 	ok, err := s.askedForFrom(ctx, ticket, comments, read, r.on, r.cmd, func(_ string, o Override) bool {
 		return fmt.Sprintf("%.2f", o.Budget) == fmt.Sprintf("%.2f", r.usd)
 	})
-	if err != nil {
+	if err != nil || !ok {
 		return 0, false, err
-	}
-	if !ok {
-		s.Log.Warn("ignoring a budget no person asked for", "issue", ticket, "budget", r.raw, "command", r.cmd, "on", r.on)
-		return 0, false, nil
 	}
 	usd := r.usd
 	if ceiling := s.budgetCeiling(); ceiling > 0 && usd > ceiling {
-		s.Log.Info("a budget above the ceiling counts as the ceiling", "issue", ticket, "budget", usd, "ceiling", ceiling)
 		usd = ceiling
 	}
 	return usd, true, nil
