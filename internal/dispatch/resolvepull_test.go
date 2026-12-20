@@ -103,8 +103,17 @@ func TestResolveConflictsOnAPullRequestOfItsOwn(t *testing.T) {
 			},
 			replies: []string{resolution}, pushed: []string{"docs/x"}, agents: 1, want: []string{"✅ **Merged"},
 			check: func(t *testing.T, e *resolveEnv, pull int64, _ string) {
-				if !someComment(e.mem, pull, "<!-- ai-harness:budget usd=30.00") {
-					t.Error("the budget is not recorded on the pull request")
+				var note string
+				for _, c := range e.mem.Comments[pull] {
+					if strings.Contains(c, "<!-- ai-harness:budget usd=30.00") {
+						note = c
+					}
+				}
+				if note == "" {
+					t.Fatal("the budget is not recorded on the pull request")
+				}
+				if !strings.Contains(note, "The budget of this pull request is now $30.00") || strings.Contains(note, "ticket") {
+					t.Errorf("budget note names a ticket (FR-9):\n%s", note)
 				}
 			}},
 		{name: "a usage limit (AC-16)", work: &fakeWork{merges: conflictIn("a.go"), changed: [][]string{{"a.go"}}},

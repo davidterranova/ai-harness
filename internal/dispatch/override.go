@@ -96,14 +96,20 @@ func (o Override) describe() string {
 // of an agent, its model and effort; for the ticket, its new budget. A line for humans and a marker
 // for each. It is empty without an override.
 func (o Override) note(agentName string, cmd Command) string {
+	return o.noteFor(agentName, cmd, "ticket")
+}
+
+// noteFor is note on what noun names: "ticket", or "pull request" for a command that runs in a pull
+// request's own context, whose replies name no ticket (FR-9 of #420). The markers do not change.
+func (o Override) noteFor(agentName string, cmd Command, noun string) string {
 	var b strings.Builder
 	if o.forRun() {
 		fmt.Fprintf(&b, "\n\n🎛️ The next `%s` run uses %s, as @%s asked.\n\n<!-- ai-harness:override agent=%s cmd=%d model=%s effort=%s -->",
 			agentName, o.describe(), cmd.Author, agentName, cmd.CommentID, o.Model, o.Effort)
 	}
 	if o.Budget > 0 {
-		fmt.Fprintf(&b, "\n\n💸 The budget of this ticket is now $%.2f, as @%s asked. Agents stop on it once their estimated cost here reaches that.\n\n<!-- ai-harness:budget usd=%.2f cmd=%d on=%d -->",
-			o.Budget, cmd.Author, o.Budget, cmd.CommentID, cmd.Number)
+		fmt.Fprintf(&b, "\n\n💸 The budget of this %s is now $%.2f, as @%s asked. Agents stop on it once their estimated cost here reaches that.\n\n<!-- ai-harness:budget usd=%.2f cmd=%d on=%d -->",
+			noun, o.Budget, cmd.Author, o.Budget, cmd.CommentID, cmd.Number)
 	}
 	return b.String()
 }
@@ -328,6 +334,11 @@ func partOverrideMarker(cmd Command, on int64, agentName string) string {
 // run the agent before the command's reply is posted. It returns the comment it posted, 0 when it
 // posted none, for withdrawOverride. A second run of the same command posts nothing new.
 func (s *Service) announceOverride(ctx context.Context, ticket int64, cmd Command, agentName string) (int64, error) {
+	return s.announceOverrideFor(ctx, ticket, cmd, agentName, "ticket")
+}
+
+// announceOverrideFor is announceOverride with the note's noun (noteFor).
+func (s *Service) announceOverrideFor(ctx context.Context, ticket int64, cmd Command, agentName, noun string) (int64, error) {
 	if cmd.Override.empty() {
 		return 0, nil
 	}
@@ -351,7 +362,7 @@ func (s *Service) announceOverride(ctx context.Context, ticket int64, cmd Comman
 			}
 		}
 	}
-	posted, err := s.T.Comment(ctx, ticket, strings.TrimSpace(cmd.Override.note(agentName, cmd)))
+	posted, err := s.T.Comment(ctx, ticket, strings.TrimSpace(cmd.Override.noteFor(agentName, cmd, noun)))
 	if err != nil {
 		return 0, fmt.Errorf("record the flags of the command for #%d: %w", ticket, err)
 	}

@@ -377,7 +377,11 @@ func (rr *resolveRun) execute(ctx context.Context) error {
 	if rr.cmd.Override.Budget > 0 {
 		c := rr.cmd
 		c.Override = Override{Budget: c.Override.Budget}
-		if _, err := s.announceOverride(ctx, r.is.Number, c, r.agent.Name); err != nil {
+		noun := "ticket"
+		if rr.own {
+			noun = "pull request"
+		}
+		if _, err := s.announceOverrideFor(ctx, r.is.Number, c, r.agent.Name, noun); err != nil {
 			return rr.fail(ctx, err)
 		}
 	}
