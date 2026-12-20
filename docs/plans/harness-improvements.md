@@ -36,23 +36,23 @@ Track progress in this table. ☐ not done, ☑ done (merged on the default bran
 | ☑ | 2 | Defer runs stopped by the usage limit, instead of failing them | Friction: high, waste: $13 | M | – | #338 (parts' PRs #348, #350, #349, #351, #353; to main: PR #342) |
 | ☑ | 3 | Pass the task on stdin | Stuck tickets | XS | – | #309 (PR #310) |
 | ☑ | 4 | Decide by default: architect and implementer | Friction: high | M | – | #373 (PR #375) |
-| ☐ | 5 | An involvement level, set in `project.yaml` and per ticket | Autonomy | L | 4 |  |
-| ☐ | 6 | Backlog before Refinement: the board of `feature@10` | Cost, control | M | 5 (soft) |  |
+| ☐ | 5 | An involvement level, set in `project.yaml` and per ticket | Autonomy | L | 4 | #422 (with #6) |
+| ☐ | 6 | Backlog before Refinement: the board of `feature@10` | Cost, control | M | 5 (soft) | #422 (with #5) |
 | ☑ | 7 | Resume the session on a check retry and after max turns | Cost, quality | M | – | #362 (parts' PRs #369, #370, #371; to main: PR #364) |
 | ☑ | 8 | Tell agents their limits | Quality, waste | S | – | #378 (PR #380), #384 |
 | ☑ | 9 | A round-aware reviewer, and a scorecard only for a person | Cost (33% of spend) | S | – | #377 (PR #382) |
 | ☑ | 10 | Delegation off by default; trim its prompt text | Cost, simplicity | S | – | #379 (PR #381) |
-| ☐ | 11 | Trim the refinement template and the prompt rituals | Cost, readability | S | – |  |
+| ☑ | 11 | Trim the refinement template and the prompt rituals | Cost, readability | S | – | #388 (PR #391) |
 | ☑ | 12 | Run the challenger only on risky tickets | Cost | XS | – | #334 (PR #336) |
 | ☑ | 13 | An explicit effort for every agent | Predictability | XS | – | #331 (PR #333) |
-| ☐ | 14 | Outcome signals in the digest and `harness stats` | Self-improvement | M | – |  |
-| ☐ | 15 | A `PROBLEM:` line: agents report harness problems | Self-improvement | S | 14 (soft) |  |
-| ☐ | 16 | `harness eval`: replay closed tickets with a candidate configuration | Self-improvement, cost | L | – |  |
+| ☑ | 14 | Outcome signals in the digest and `harness stats` | Self-improvement | M | – | #390 (parts' PRs #399, #405, #404; to main: PR #395) |
+| ☐ | 15 | A `PROBLEM:` line: agents report harness problems | Self-improvement | S | 14 (soft) | #421 |
+| ☑ | 16 | `harness eval`: replay closed tickets with a candidate configuration | Self-improvement, cost | L | – | #394 (parts' PRs #406, #413, #415, #414; to main: PR #400) |
 | ☐ | 17 | Model by ticket size and design: Sonnet where the work allows it | Cost | S | 16, 21 (soft) |  |
 | ☐ | 18 | A weekly retro agent that proposes one harness change | Self-improvement | M | 14, 15 |  |
-| ☐ | 19 | The completion loop inside the session (Stop hook) | Cost, quality | M | 7 |  |
+| ☐ | 19 | The completion loop inside the session (Stop hook) | Cost, quality | M | 7 | #423 |
 | ☐ | 20 | Credential out of the agent's reach, sandbox, general Bash | Unhobbling, onboarding | XL | – |  |
-| ☐ | 21 | The design's altitude: decisions bind contracts, paths are a map | Quality | XS | – |  |
+| ☑ | 21 | The design's altitude: decisions bind contracts, paths are a map | Quality | XS | – | #389 (PR #392) |
 
 Sizes: XS under an hour, S a day or less, M a few days, L a week, XL more.
 
@@ -433,6 +433,8 @@ Where the board departs from the flowchart, on purpose:
 
 ### 11. Trim the refinement template and the prompt rituals
 
+**Status: done** in #388 (PR #391). The refiner lists only the NFR categories that apply and names the others on one line, without reasons. Its acceptance criteria check behaviour instead of restating an FR or an EC. The Bash rule (one command per call, no chaining, pipes or redirections) is written once, in `prompts/bash.md`, which the engine appends to every agent's prompt. The skill is regenerated. Still to check, from the digest: whether refined tickets got shorter with no rise in `/ai fix` after refinement.
+
 **Problem.** The templates ask for exhaustive walks whatever the ticket:
 - the refiner writes all eight NFR categories, each "not applicable" one with its reason (accessibility, i18n on a Go CLI);
 - it walks six edge-case classes per scenario.
@@ -531,6 +533,8 @@ The resulting tickets are long, and every later run (challenger, architect, impl
 
 ### 14. Outcome signals in the digest and `harness stats`
 
+**Status: done** in #390 (parts' PRs #399, #405, #404, into the parent branch; merged into main by PR #395 after two review fix rounds, #408 and #411), built in three parts: the Outcomes table of `harness stats --by outcome` and the digest, per agent and per ISO week (#396: question rounds, questions and `ok` rounds; budget raises and the dollars added; runs refused at the budget; review rounds, approvals, fix rounds and grants; a person's commands by verb, refused ones included), the cause of a failed run in the usage record (`cause`) and the failed runs by cause (#397), and a class tag on each blocking review finding, counted by class (#398). It departs from the proposal below by leaving out four signals: human commits on an `ai/*` branch and edits of the pull request, pull requests closed without merging and reverts of agent commits, the time from approve to merge, and departures from a design. Take them up when the retro agent (#18) or a model question (#17) needs them.
+
 **Problem.** The harness records cost well (usage records, `harness stats`, the weekly digest with its Refinement and Challenges tables), but not whether a run's output was good. Without outcome signals, nothing tells a prompt or model change that helped from one that hurt.
 
 **Proposal.** Add per agent and per week:
@@ -569,6 +573,8 @@ The resulting tickets are long, and every later run (challenger, architect, impl
 **Size.** S. **Depends on** #14 (soft: the digest section).
 
 ### 16. `harness eval`: replay closed tickets with a candidate configuration
+
+**Status: done** in #394 (parts' PRs #406, #413, #415, #414, into the parent branch; merged into main by PR #400 after a review fix round, #418). `harness eval --agent reviewer|refiner|implementer` (and `make eval`) replays the original runs of one agent on the closed tickets of `harness/eval/set.yaml` with a candidate `--model` and `--effort`, in a scratch directory, with no forge token, and never writes to the forge. The reviewer is scored by its recall of the original's confirmed blocking findings, the refiner by its first round's questions against the original's, the implementer by the project checks on its change and its files against the merged pull request's. The report gives cost, turns and score per run, with totals for designed and undesigned tickets. `--dry-run` estimates the cost from the original runs, and `--max-usd` caps it. It departs from the proposal below in two places: the implementer is not scored by a reviewer's verdict, and the refiner's score has no share of questions answered with the suggestion (the Outcomes table of #14 gives it from live tickets).
 
 **Problem.** Every model, effort or prompt change so far was decided by judgement. For example, the move of the implementer and reviewer to Opus raised reviewer cost about 6×, and its effect on quality is unknown. The blog: run evals before and after each harness change and compare score and cost.
 
@@ -708,7 +714,6 @@ The blog: prefer general tools with simple interfaces, and keep narrow ones only
 
 ## Suggested order
 
-1. Next: #11: cheaper, better runs (#1, #2, #3, #4, #7, #8, #9, #10, #12, #13 and #21 are done; #4 in #373, #21 in #389).
-2. Then #14 and #16, so the effect of everything above is measured and every later model or prompt change goes through an eval. Then #15. (Raised on 2026-12-20, ahead of #15: the open model questions, the unmeasured move to Opus and whether a designed ticket needs `strong` (#17), all wait on them.)
-3. Then #5 and #6, published together as `feature@10` and `bug@2`. Then #17, #18 and #19.
-4. #20 when the rest has settled.
+1. Next: #15 (#421), then #5 and #6, published together as `feature@10` and `bug@2` (#422). #19 (#423) can run beside them. #1 to #4, #7 to #14, #16 and #21 are done.
+2. Then #17, once a `harness eval` run compares `default` and `strong` on the eval set, and #18, once #15 is done.
+3. #20 when the rest has settled.
