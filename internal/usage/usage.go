@@ -97,6 +97,10 @@ type Record struct {
 	// "-r<n>" suffix: why the segment resumed ("turn_limit" or "check_retry"). The record holds only
 	// that segment's figures; the run's own record holds the rest.
 	Resume string `json:"resume,omitempty"`
+	// Cause is why a failed run failed, one of the causes Causes lists; empty on a run that did its
+	// job, a deferred run, and a record written before the field existed. Every record of a resumed run
+	// carries the run's cause. A reader counts a value it does not know as not recorded (KnownCause).
+	Cause Cause `json:"cause,omitempty"`
 }
 
 // segmentID reads the run id of a resumed segment: "<run>-r<n>", n from 1.
@@ -192,6 +196,8 @@ type Run struct {
 	// and that runs again after it resets; never both.
 	Failed   bool
 	Deferred bool
+	// Cause is why a failed run failed, when the comment tells it; empty otherwise.
+	Cause Cause
 	// Record is the run's record; nil when the comment has none that can be read.
 	Record *Record
 }
@@ -266,8 +272,12 @@ func ReadAll(body string) ([]Run, error) {
 func recordRun(rec Record) Run {
 	deferred := !rec.DeferredUntil.IsZero()
 	group, _ := SegmentOf(rec.RunID)
-	return Run{Key: "run " + rec.RunID, Group: "run " + group, Agent: rec.Agent, CostUSD: rec.CostUSD,
+	run := Run{Key: "run " + rec.RunID, Group: "run " + group, Agent: rec.Agent, CostUSD: rec.CostUSD,
 		Failed: rec.Outcome == Failed && !deferred, Deferred: deferred, Record: &rec}
+	if run.Failed && KnownCause(rec.Cause) {
+		run.Cause = rec.Cause
+	}
+	return run
 }
 
 func parse(doc string) (Record, error) {
@@ -297,8 +307,54 @@ var footerLine = regexp.MustCompile(`<sub>([a-z][a-z0-9-]*) · .*· ~\$(\d+(?:\.
 var runTagAgent = regexp.MustCompile(`<!-- ai-harness:run agent=([a-z][a-z0-9-]*) `)
 
 // failureTexts start the comments of runs that did not do their job.
-var failureTexts = []string{"agent stopped:", "could not answer:", "This run never reported", "Ticket budget reached",
-	"agent was stopped: the job's time ran out", "The job ran out of time"}
+var failureTexts = []string{"agent stopped:", "could not answer:", "This run never reported", budgetText,
+	"agent was stopped: the job's time ran out", jobDeadlineText}
+
+// Cause is why a run failed.
+type Cause string
+
+// The causes the engine writes in the record of a failed run.
+const (
+	// CauseTurnLimit: the agent's call stopped at its turn limit, after any resume.
+	CauseTurnLimit Cause = "turn_limit"
+	// CauseTimeout: the agent's call ran out of its own time (the agent's timeout).
+	CauseTimeout Cause = "timeout"
+	// CauseJobDeadline: the job's time ran out, during the run or before it started.
+	CauseJobDeadline Cause = "job_deadline"
+	// CauseChecks: a project check still failed after the last attempt.
+	CauseChecks Cause = "checks"
+	// CauseReport: the agent's report could not be used (a missing `COMMIT:`, `VERDICT:` or `TEST:`
+	// line, an unusable report, or a run that changed nothing and asked nothing).
+	CauseReport Cause = "report"
+	// CauseCannotStart: the agent could not start (a missing CLI, login or tool).
+	CauseCannotStart Cause = "cannot_start"
+	// CauseOther: any other failure.
+	CauseOther Cause = "other"
+)
+
+// CauseBudget is a run refused before it started, because the ticket had spent its budget. It is only
+// read from the refusal's text ("Ticket budget reached"), never written in a record.
+const CauseBudget Cause = "budget"
+
+// Causes are the causes a failed run can have, in the order readers show them.
+var Causes = []Cause{CauseTurnLimit, CauseTimeout, CauseJobDeadline, CauseChecks, CauseReport, CauseCannotStart, CauseOther, CauseBudget}
+
+// KnownCause tells whether c is one of Causes.
+func KnownCause(c Cause) bool {
+	for _, k := range Causes {
+		if c == k {
+			return true
+		}
+	}
+	return false
+}
+
+// budgetText is the failure text of a run refused at the ticket's budget, and jobDeadlineText that of
+// a run refused because the job's time ran out before it started.
+const (
+	budgetText      = "Ticket budget reached"
+	jobDeadlineText = "The job ran out of time"
+)
 
 // Failure reports whether a comment's text is that of a run that did not do its job. A record's
 // outcome is failed exactly for these comments.
@@ -325,9 +381,15 @@ func fallback(body string) (Run, bool) {
 	}
 	if Failure(body) {
 		run.Failed, found = true, true
+		switch {
+		case strings.Contains(body, budgetText):
+			run.Cause = CauseBudget
+		case strings.Contains(body, jobDeadlineText):
+			run.Cause = CauseJobDeadline
+		}
 	}
 	if found && strings.Contains(body, DeferredMarker) {
-		run.Failed, run.Deferred = false, true
+		run.Failed, run.Deferred, run.Cause = false, true, ""
 	}
 	if run.Agent == "" {
 		if m := runTagAgent.FindStringSubmatch(body); m != nil {

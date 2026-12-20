@@ -659,7 +659,8 @@ const pullRequestTag = "pull-request"
 type finding struct {
 	Label      string   // issue, suggestion, …
 	Blocking   bool     // the decorations hold the exact token "blocking"
-	Subject    string   // the one-sentence subject after the label
+	Subject    string   // the one-sentence subject after the label, without its class tag
+	Class      string   // the class tag that opens the subject (findingClasses), or "" when it has none
 	Anchor     string   // path:line or "PR description", without its scope tag
 	Tag        string   // the scope tag of the anchor: pull-request, affected, pre-existing, or ""
 	Discussion string   // the text after the anchor
@@ -675,7 +676,27 @@ var (
 	// anchorLine is the line after the label line: `[tag] anchor`.
 	anchorLine = regexp.MustCompile("^\\s*`(?:\\[([A-Za-z-]+)\\]\\s*)?([^`]*)`\\s*$")
 	citedID    = regexp.MustCompile(`\b(?:FR|NFR|EC|AC|TD)-\d+\b`)
+	// classTag is a bracket tag that opens a subject: [bug] the export drops closed cards.
+	classTag = regexp.MustCompile(`^\[([A-Za-z-]+)\]\s*`)
 )
+
+// findingClasses are the classes the reviewer gives a blocking finding, as a tag that opens its
+// subject (harness/prompts/reviewer.md). The class is a separate axis from the topic decoration.
+var findingClasses = []string{"bug", "test", "requirement", "check", "design", "ci-handoff", "sandbox"}
+
+// splitClass takes the class tag off a subject. A tag outside findingClasses, or a second class tag
+// after the first, gives no class and leaves the subject as written.
+func splitClass(subject string) (class, rest string) {
+	m := classTag.FindStringSubmatch(subject)
+	if m == nil || !slices.Contains(findingClasses, strings.ToLower(m[1])) {
+		return "", subject
+	}
+	rest = subject[len(m[0]):]
+	if n := classTag.FindStringSubmatch(rest); n != nil && slices.Contains(findingClasses, strings.ToLower(n[1])) {
+		return "", subject // two classes: none is readable
+	}
+	return strings.ToLower(m[1]), rest
+}
 
 // parseFindings reads the Conventional Comments of a review report. A finding that cannot be read is
 // not returned as blocking about the pull request: callers treat any blocking finding without the
@@ -697,7 +718,8 @@ func parseFindings(report string) []finding {
 	for i := 0; i < len(lines); i++ {
 		if m := findingHead.FindStringSubmatch(lines[i]); m != nil {
 			flush()
-			cur = &finding{Label: strings.ToLower(m[1]), Subject: strings.TrimSpace(m[3]), Blocking: hasDecoration(m[2], "blocking")}
+			cur = &finding{Label: strings.ToLower(m[1]), Blocking: hasDecoration(m[2], "blocking")}
+			cur.Class, cur.Subject = splitClass(strings.TrimSpace(m[3]))
 			if i+1 < len(lines) {
 				if a := anchorLine.FindStringSubmatch(lines[i+1]); a != nil {
 					cur.Tag, cur.Anchor = strings.ToLower(a[1]), strings.TrimSpace(a[2])

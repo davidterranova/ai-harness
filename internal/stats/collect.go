@@ -38,6 +38,14 @@ type Budgets interface {
 // is a ticket of its own, without a budget. Each run counts once (usage.Counter); log gets the records
 // that cannot be read.
 func Collect(ctx context.Context, src Source, bot string, budgets Budgets, since time.Time, log *slog.Logger) ([]Ticket, error) {
+	return CollectWith(ctx, src, bot, budgets, nil, since, log)
+}
+
+// CollectWith is Collect, with the outcome events of each ticket it reads (Signals; nil reads none).
+// It also reads the tickets that a comment of the bot in the period names with an outcome record
+// (Signals.HasEvent), after the others, so that their runs never move from a ticket Collect reads
+// anyway: those tickets have no run in the period, so no row of the tables of runs.
+func CollectWith(ctx context.Context, src Source, bot string, budgets Budgets, signals Signals, since time.Time, log *slog.Logger) ([]Ticket, error) {
 	links, err := readLinks(ctx, src)
 	if err != nil {
 		return nil, err
@@ -52,7 +60,8 @@ func Collect(ctx context.Context, src Source, bot string, budgets Budgets, since
 		owners = append(owners, n)
 	}
 	slices.Sort(owners)
-	c := collector{src: src, budgets: budgets, links: links, log: log, runs: usage.Counter{Bot: bot, Log: log}}
+	owners = append(owners, withEvents(recent, bot, since, links, signals, found)...)
+	c := collector{src: src, budgets: budgets, signals: signals, links: links, log: log, runs: usage.Counter{Bot: bot, Log: log}}
 	out := make([]Ticket, 0, len(owners))
 	for _, n := range owners {
 		t, err := c.ticket(ctx, n, found[n])
@@ -144,6 +153,29 @@ func discover(items []item, bot string, since time.Time, l links) map[int64][]it
 	return found
 }
 
+// withEvents are the tickets, not in found, that a comment of the bot written since then names with an
+// outcome record: the issue it is on, or the ticket its pull request is linked to. Sorted.
+func withEvents(items []item, bot string, since time.Time, l links, signals Signals, found map[int64][]item) []int64 {
+	if signals == nil {
+		return nil
+	}
+	var out []int64
+	for _, c := range items {
+		if c.author != bot || c.created.Before(since) || !signals.HasEvent(c.body) {
+			continue
+		}
+		owner := c.number
+		if t, ok := l.ticketOf[c.number]; ok {
+			owner = t
+		}
+		if _, ok := found[owner]; !ok && !slices.Contains(out, owner) {
+			out = append(out, owner)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
 // runTime is the end time of a run's record, else the creation time of the comment that reports it.
 func runTime(run usage.Run, created time.Time) time.Time {
 	if run.Record != nil && !run.Record.End.IsZero() {
@@ -156,6 +188,7 @@ func runTime(run usage.Run, created time.Time) time.Time {
 type collector struct {
 	src     Source
 	budgets Budgets
+	signals Signals
 	links   links
 	log     *slog.Logger
 	runs    usage.Counter
@@ -187,7 +220,7 @@ func (c *collector) ticket(ctx context.Context, n int64, recent []item) (Ticket,
 	var read []int64
 	if !missing {
 		var err error
-		if items, read, t.Budget, err = c.wholeLife(ctx, is); err != nil {
+		if items, read, err = c.wholeLife(ctx, is, &t); err != nil {
 			return Ticket{}, err
 		}
 	}
@@ -214,52 +247,99 @@ func (c *collector) counts(n, number int64) bool {
 
 // wholeLife reads what may report the runs done for an issue: its comments and, for a ticket, those of
 // its pull requests, or for a pull request its own reviews and line comments. It returns them with
-// the numbers it read and the ticket's budget (0 for a pull request).
-func (c *collector) wholeLife(ctx context.Context, is forge.Issue) (items []item, read []int64, budget float64, err error) {
+// the numbers it read, and sets the ticket's budget (none for a pull request) and outcome events
+// (read from a ticket's own comments, where the engine records them, from the reviews of its pull
+// requests, for their blocking findings, and for a pull request linked to no ticket, from the replies
+// to the commands in its conversation and line comments).
+func (c *collector) wholeLife(ctx context.Context, is forge.Issue, t *Ticket) (items []item, read []int64, err error) {
 	comments, err := c.src.ListComments(ctx, is.Number)
 	if err != nil {
-		return nil, nil, 0, fmt.Errorf("list comments of #%d: %w", is.Number, err)
+		return nil, nil, fmt.Errorf("list comments of #%d: %w", is.Number, err)
 	}
 	items, read = commentItems(comments), []int64{is.Number}
 	pulls := c.links.pullsOf[is.Number]
 	if is.IsPull {
 		pulls = []int64{is.Number}
-	} else if budget, err = c.budgets.TicketBudget(ctx, is.Number, comments); err != nil {
-		return nil, nil, 0, fmt.Errorf("budget of #%d: %w", is.Number, err)
+	} else {
+		if t.Budget, err = c.budgets.TicketBudget(ctx, is.Number, comments); err != nil {
+			return nil, nil, fmt.Errorf("budget of #%d: %w", is.Number, err)
+		}
+	}
+	whole := Items{Comments: comments}
+	if is.IsPull {
+		// A pull request read as a ticket of its own is linked to no ticket: its conversation holds
+		// replies to commands only, not a ticket's records (FR-8, FR-9).
+		whole = Items{PullComments: comments}
 	}
 	for _, p := range pulls {
-		more, err := c.pullItems(ctx, p, p != is.Number)
+		pr, err := c.pullItems(ctx, p, p != is.Number)
 		if err != nil {
-			return nil, nil, 0, err
+			return nil, nil, err
 		}
-		items, read = append(items, more...), append(read, p)
+		items, read = append(items, pr.items...), append(read, p)
+		whole.PullComments = append(whole.PullComments, pr.comments...)
+		whole.Lines = append(whole.Lines, pr.lines...)
+		if !is.IsPull && c.signals != nil {
+			if err := c.findings(is.Number, p, pr.reviews, t); err != nil {
+				return nil, nil, err
+			}
+		}
 	}
-	return items, read, budget, nil
+	if c.signals != nil {
+		events, err := c.signals.Events(ctx, is.Number, whole)
+		if err != nil {
+			return nil, nil, fmt.Errorf("outcomes of #%d: %w", is.Number, err)
+		}
+		t.Events = append(events, t.Events...)
+	}
+	return items, read, nil
+}
+
+// findings adds to the ticket's events the blocking findings of the reviews of its pull request pull.
+func (c *collector) findings(ticket, pull int64, reviews []forge.Review, t *Ticket) error {
+	for _, r := range reviews {
+		events, err := c.signals.Findings(ticket, r)
+		if err != nil {
+			return fmt.Errorf("findings of review %d on pull request #%d: %w", r.ID, pull, err)
+		}
+		t.Events = append(t.Events, events...)
+	}
+	return nil
+}
+
+// pullRead is what pullItems read of a pull request: the items that may report a run, and the
+// comments, reviews and line comments themselves, whose outcomes the events count.
+type pullRead struct {
+	items    []item
+	comments []forge.Comment
+	reviews  []forge.Review
+	lines    []forge.LineComment
 }
 
 // pullItems reads a pull request's reviews and line comments, and its conversation when withComments
 // is set.
-func (c *collector) pullItems(ctx context.Context, pull int64, withComments bool) ([]item, error) {
-	var items []item
+func (c *collector) pullItems(ctx context.Context, pull int64, withComments bool) (pullRead, error) {
+	var out pullRead
 	if withComments {
 		comments, err := c.src.ListComments(ctx, pull)
 		if err != nil {
-			return nil, fmt.Errorf("list comments of pull request #%d: %w", pull, err)
+			return pullRead{}, fmt.Errorf("list comments of pull request #%d: %w", pull, err)
 		}
-		items = commentItems(comments)
+		out.comments, out.items = comments, commentItems(comments)
 	}
 	reviews, err := c.src.ListReviews(ctx, pull)
 	if err != nil {
-		return nil, fmt.Errorf("list reviews of pull request #%d: %w", pull, err)
+		return pullRead{}, fmt.Errorf("list reviews of pull request #%d: %w", pull, err)
 	}
+	out.reviews = reviews
 	for _, r := range reviews {
-		items = append(items, item{number: pull, id: r.ID, author: r.Author, body: r.Body, created: r.SubmittedAt})
+		out.items = append(out.items, item{number: pull, id: r.ID, author: r.Author, body: r.Body, created: r.SubmittedAt})
 	}
-	lines, err := c.src.ListLineComments(ctx, pull)
-	if err != nil {
-		return nil, fmt.Errorf("list line comments of pull request #%d: %w", pull, err)
+	if out.lines, err = c.src.ListLineComments(ctx, pull); err != nil {
+		return pullRead{}, fmt.Errorf("list line comments of pull request #%d: %w", pull, err)
 	}
-	return append(items, lineItems(pull, lines)...), nil
+	out.items = append(out.items, lineItems(pull, out.lines)...)
+	return out, nil
 }
 
 func lineItems(pull int64, lines []forge.LineComment) []item {
@@ -291,7 +371,7 @@ func workflowOf(is forge.Issue) string {
 // toRun is the run a comment created at the given time reports. A run without a record, or whose
 // record names no workflow, takes the ticket's workflow.
 func toRun(r usage.Run, created time.Time, ticketWorkflow string) Run {
-	out := Run{Agent: r.Agent, Workflow: ticketWorkflow, At: runTime(r, created), Failed: r.Failed, Deferred: r.Deferred, Continues: r.Continues}
+	out := Run{Agent: r.Agent, Workflow: ticketWorkflow, At: runTime(r, created), Failed: r.Failed, Deferred: r.Deferred, Continues: r.Continues, Cause: r.Cause}
 	if out.Agent == "" {
 		out.Agent = NotRecorded
 	}

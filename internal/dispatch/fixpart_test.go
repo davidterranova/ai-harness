@@ -89,6 +89,51 @@ func TestParseFindingsFields(t *testing.T) {
 	}
 }
 
+// TestParseFindingsReadsTheClass: a class tag from the set opens the subject and is taken off it; a
+// tag outside the set, two classes, or none leave the subject as written and give no class (FR-2,
+// EC-2, NFR-2).
+func TestParseFindingsReadsTheClass(t *testing.T) {
+	tests := []struct {
+		name, head, wantClass, wantSubject string
+	}{
+		{"a class", "**issue (blocking, test):** [test] no test covers FR-1", "test", "no test covers FR-1"},
+		{"an upper-case class", "**issue (blocking):** [CI-Handoff] the patch is stale", "ci-handoff", "the patch is stale"},
+		{"no class", "**issue (blocking):** the export drops closed cards", "", "the export drops closed cards"},
+		{"a tag outside the set", "**issue (blocking):** [security] the token is logged", "", "[security] the token is logged"},
+		{"two classes", "**issue (blocking):** [bug] [test] the export drops closed cards", "", "[bug] [test] the export drops closed cards"},
+		{"a tag in the middle", "**issue (blocking):** the [bug] tag is late", "", "the [bug] tag is late"},
+		{"a non-blocking finding with a class", "**suggestion (non-blocking):** [design] split it", "design", "split it"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := parseFindings(tt.head + "\n`a.go:1`\n\nfix it\n")
+			if len(got) != 1 || got[0].Class != tt.wantClass || got[0].Subject != tt.wantSubject {
+				t.Errorf("findings %+v, want class %q and subject %q", got, tt.wantClass, tt.wantSubject)
+			}
+		})
+	}
+}
+
+// TestAReviewBeforeTheClassReadsTheSameFindings: a review written before the class reads the same
+// blocking findings, subjects and anchors for the fix part (NFR-1, AC-7).
+func TestAReviewBeforeTheClassReadsTheSameFindings(t *testing.T) {
+	old := "**A. Changed code**\n" +
+		"**issue (blocking, test):** an empty report prints nothing (FR-3)\n`report.go:6`\n\nReturn \"No rows\".\n\n" +
+		"**issue (blocking):** the description misses FR-2\n`[pull-request] PR description`\n\nAdd it.\n\n" +
+		"**B. Outside the diff**\n" +
+		"**issue (non-blocking):** old bug\n`[pre-existing] c.go:3`\n"
+	about, code := splitBlocking(old)
+	if len(about) != 1 || len(code) != 1 {
+		t.Fatalf("pull-request %+v, code %+v", about, code)
+	}
+	if code[0].Subject != "an empty report prints nothing (FR-3)" || code[0].Anchor != "report.go:6" || code[0].Class != "" {
+		t.Errorf("code finding %+v", code[0])
+	}
+	if about[0].Subject != "the description misses FR-2" || about[0].Class != "" {
+		t.Errorf("pull-request finding %+v", about[0])
+	}
+}
+
 func TestParseFindingsDiscussionStopsAtASectionHeading(t *testing.T) {
 	tests := []struct {
 		name   string

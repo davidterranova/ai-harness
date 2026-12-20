@@ -1,0 +1,77 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"slices"
+
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/dispatch"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/stats"
+)
+
+// signals fills stats.Signals with the readers of the dispatch package, which run the engine's trust
+// checks, so that stats never imports dispatch.
+type signals struct{ s *dispatch.Service }
+
+// reviewKinds maps the review outcomes of dispatch to the events of stats.
+var reviewKinds = map[string]stats.EventKind{
+	dispatch.ReviewChanges: stats.EventReviewChanges,
+	dispatch.ReviewApprove: stats.EventReviewApprove,
+	dispatch.ReviewRestart: stats.EventReviewRestart,
+	dispatch.ReviewGrant:   stats.EventReviewGrant,
+	dispatch.ReviewStop:    stats.EventReviewStop,
+}
+
+func (g signals) HasEvent(body string) bool { return dispatch.HasOutcome(body) }
+
+func (g signals) Events(ctx context.Context, ticket int64, items stats.Items) ([]stats.Event, error) {
+	comments := items.Comments
+	var out []stats.Event
+	for _, q := range dispatch.QuestionRounds(comments, g.s.Bot) {
+		out = append(out, stats.Event{Kind: stats.EventQuestion, Agent: q.Agent, At: q.At, Count: q.Questions, OK: q.OK})
+	}
+	raises, err := g.s.BudgetRaises(ctx, ticket, comments)
+	if err != nil {
+		return nil, fmt.Errorf("budget raises: %w", err)
+	}
+	for _, r := range raises {
+		out = append(out, stats.Event{Kind: stats.EventBudgetRaise, Agent: stats.NoAgent, At: r.At, USD: r.AddedUSD})
+	}
+	reviews, err := g.s.ReviewOutcomes(ctx, ticket, comments)
+	if err != nil {
+		return nil, fmt.Errorf("review count: %w", err)
+	}
+	for _, r := range reviews {
+		out = append(out, stats.Event{Kind: reviewKinds[r.Kind], Agent: r.Agent, At: r.At, Count: r.Rounds})
+	}
+	for _, c := range dispatch.CommandReplies(replyItems(items), g.s.Bot) {
+		out = append(out, stats.Event{Kind: stats.EventCommand, Agent: stats.NoAgent, At: c.At, Verb: c.Verb, Refused: c.Refused})
+	}
+	return out, nil
+}
+
+// replyItems are the comments of a ticket and of its pull requests, and the line comments of these,
+// where the engine replies to commands.
+func replyItems(items stats.Items) []dispatch.ReplyItem {
+	var out []dispatch.ReplyItem
+	for _, c := range append(slices.Clone(items.Comments), items.PullComments...) {
+		out = append(out, dispatch.ReplyItem{ID: c.ID, Author: c.Author, Body: c.Body, At: c.CreatedAt})
+	}
+	for _, l := range items.Lines {
+		out = append(out, dispatch.ReplyItem{ID: l.ID, Author: l.Author, Body: l.Body, At: l.CreatedAt})
+	}
+	return out
+}
+
+func (g signals) Findings(ticket int64, review forge.Review) ([]stats.Event, error) {
+	classes, ok, err := g.s.BlockingClasses(ticket, review)
+	if err != nil || !ok {
+		return nil, err
+	}
+	out := make([]stats.Event, 0, len(classes))
+	for _, c := range classes {
+		out = append(out, stats.Event{Kind: stats.EventFinding, Agent: dispatch.ReviewerAgent, At: review.SubmittedAt, Class: c})
+	}
+	return out, nil
+}

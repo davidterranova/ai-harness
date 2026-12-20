@@ -156,6 +156,12 @@ func (s *Service) reviewCount(ctx context.Context, ticket int64, comments []forg
 // reviewCountBefore is reviewCount over the records older than comment before, as the count stood
 // when that comment was posted. The commands that grants name are looked up among all the comments.
 func (s *Service) reviewCountBefore(ctx context.Context, ticket int64, comments []forge.Comment, before int64) (reviewState, error) {
+	return s.walkReviewCount(ctx, ticket, comments, before, nil)
+}
+
+// walkReviewCount is reviewCountBefore, calling visit, when not nil, with each record that counts and
+// the comment that holds it, oldest first.
+func (s *Service) walkReviewCount(ctx context.Context, ticket int64, comments []forge.Comment, before int64, visit func(forge.Comment, reviewEvent)) (reviewState, error) {
 	sorted := slices.Clone(comments)
 	slices.SortFunc(sorted, func(a, b forge.Comment) int { return cmp.Compare(a.ID, b.ID) })
 	st := reviewState{Cap: s.reviewRounds()}
@@ -184,6 +190,9 @@ func (s *Service) reviewCountBefore(ctx context.Context, ticket int64, comments 
 			st.Count, st.Cap = 0, s.grantedCap(ticket, e.Rounds)
 		}
 		st.Last = e
+		if visit != nil {
+			visit(c, e)
+		}
 	}
 	return st, nil
 }
@@ -216,11 +225,11 @@ func (s *Service) grantedCap(ticket int64, n int) int {
 }
 
 // neutralise breaks the engine's markers that count, the usage record, the review count, the stop at
-// the cap and the deferral, in text an agent or a person wrote, before the engine posts it. It keeps
-// the text readable: "ai-harness:usage" becomes "ai-harness: usage".
+// the cap, the deferral and the refusal, in text an agent or a person wrote, before the engine posts
+// it. It keeps the text readable: "ai-harness:usage" becomes "ai-harness: usage".
 func neutralise(text string) string {
 	text = usage.Neutralise(text)
-	for _, re := range []*regexp.Regexp{anyReviewCount, anyDeferral} {
+	for _, re := range []*regexp.Regexp{anyReviewCount, anyDeferral, anyRefused} {
 		text = re.ReplaceAllStringFunc(text, func(m string) string {
 			return m[:len("ai-harness:")] + " " + m[len("ai-harness:"):]
 		})

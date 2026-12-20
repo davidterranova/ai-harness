@@ -15,12 +15,19 @@ import (
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
 )
 
-// runUsage is what a run's usage record says beyond the agent's figures: which run it is, and the
-// ticket it was for.
+// runUsage is what a run's usage record says beyond the agent's figures: which run it is, the
+// ticket it was for, and, for a failed run, why it failed (causeOf).
 type runUsage struct {
 	id       string
 	ticket   int64
 	workflow workflow.Ref
+	cause    usage.Cause
+}
+
+// failedWith returns u with the cause of a run that failed with err.
+func (u runUsage) failedWith(err error) runUsage {
+	u.cause = causeOf(err)
+	return u
 }
 
 // runID names a run: the CI run that did it and the "⏳" comment it claimed, which only one job
@@ -45,12 +52,15 @@ func (s *Service) closing(u runUsage, a agent.Agent, r agent.Result, o usage.Out
 
 // closingUntil is closing for a run that resumes once the usage limit resets at until; the zero time
 // for any other run. Only a run that resumes records it (TD-3). Every record of the run carries the
-// outcome and the reset time.
+// outcome and the reset time; a deferred run has no cause.
 func (s *Service) closingUntil(u runUsage, a agent.Agent, r agent.Result, o usage.Outcome, until time.Time) string {
 	recs := s.records(u, a, r, o)
 	lines := make([]string, 0, len(recs))
 	for _, rec := range recs {
 		rec.DeferredUntil = until
+		if !until.IsZero() {
+			rec.Cause = ""
+		}
 		lines = append(lines, usage.Format(rec))
 	}
 	return footer(a, r, s.RunURL) + "\n" + strings.Join(lines, "\n")
@@ -99,10 +109,19 @@ func totalsOf(r agent.Result) usage.Usage {
 		CacheReadTokens: r.CacheReadTokens, CacheWriteTokens: r.CacheWriteTokens, CostUSD: r.CostUSD}
 }
 
-// record is the usage record of a run of agent a that used r.
+// record is the usage record of a run of agent a that used r. Only a failed run carries u's cause,
+// and a failed run without one carries usage.CauseOther.
 func (s *Service) record(u runUsage, a agent.Agent, r agent.Result, o usage.Outcome) usage.Record {
 	total := totalsOf(r)
+	var cause usage.Cause
+	if o == usage.Failed {
+		cause = u.cause
+		if cause == "" {
+			cause = usage.CauseOther
+		}
+	}
 	return usage.Record{
+		Cause:   cause,
 		Version: usage.Version, RunID: u.id,
 		Agent: a.Name, Model: a.Model, Effort: a.Effort,
 		Turns: r.Turns, DurationS: r.Duration.Seconds(),
@@ -121,6 +140,11 @@ func (r *stateRun) usageContext() runUsage {
 // closing ends a comment of the state run with what it spent so far.
 func (r *stateRun) closing(o usage.Outcome) string {
 	return r.s.closing(r.usageContext(), r.agent, r.spent, o)
+}
+
+// failedClosing ends the comment of a state run that failed with err: its records carry the cause.
+func (r *stateRun) failedClosing(err error) string {
+	return r.s.closing(r.usageContext().failedWith(err), r.agent, r.spent, usage.Failed)
 }
 
 // deferredClosing ends the comment of a state run the usage limit stopped, which resumes after until:

@@ -35,6 +35,8 @@ type Repo struct {
 	Refining  Refinement
 	// Challenges counts the challenger's findings in the refinements of the period.
 	Challenges Challenges
+	// Outcomes adds up the outcomes of the period (stats.Outcomes.Total).
+	Outcomes stats.Outcome
 	// Spend is the spend against budget of each ticket with a run in the period.
 	Spend []stats.TicketRow
 	Err   error // the repository could not be read
@@ -128,8 +130,9 @@ var attentionLabels = []string{"ai/failed", "ai/needs-input", "ai/paused"}
 // Collect reads one repository's tickets, and its runs from since to to with the aggregation of
 // `harness stats` (stats.Collect): each run counts once, however many comments report it, and each
 // ticket with a run in the period gets its spend against its budget. The refiner's activity is
-// counted in the same comments of the period. log gets the records that cannot be read.
-func Collect(ctx context.Context, name string, src Source, bot string, budgets stats.Budgets, since, to time.Time, log *slog.Logger) Repo {
+// counted in the same comments of the period, and the outcomes with signals (stats.CollectWith). log
+// gets the records that cannot be read.
+func Collect(ctx context.Context, name string, src Source, bot string, budgets stats.Budgets, signals stats.Signals, since, to time.Time, log *slog.Logger) Repo {
 	r := Repo{Name: name, ByStatus: map[string]int{}, Runs: map[string]AgentRuns{}}
 	issues, err := src.ListIssues(ctx, forge.ListFilter{Open: true})
 	if err != nil {
@@ -149,7 +152,7 @@ func Collect(ctx context.Context, name string, src Source, bot string, budgets s
 		}
 	}
 	cached := &onceComments{Source: src}
-	tickets, err := stats.Collect(ctx, cached, bot, budgets, since, log)
+	tickets, err := stats.CollectWith(ctx, cached, bot, budgets, signals, since, log)
 	if err != nil {
 		r.Err = err
 		return r
@@ -159,6 +162,7 @@ func Collect(ctx context.Context, name string, src Source, bot string, budgets s
 		r.Runs[a.Key] = AgentRuns{Runs: a.Runs, Failed: a.Failed, Deferred: a.Deferred, CostUSD: a.CostUSD}
 	}
 	r.Spend = report.Tickets
+	r.Outcomes = report.Outcomes.Total
 	comments, err := cached.CommentsSince(ctx, since)
 	if err != nil {
 		r.Err = fmt.Errorf("list comments since %s: %w", since.UTC().Format(time.RFC3339), err)
@@ -170,10 +174,11 @@ func Collect(ctx context.Context, name string, src Source, bot string, budgets s
 }
 
 // CollectStats is the aggregation of `harness stats` (stats.Collect) with the challenger's counts,
-// read from the comments of the period the runs were read from, without listing them again (FR-30).
-func CollectStats(ctx context.Context, src stats.Source, bot string, budgets stats.Budgets, since time.Time, log *slog.Logger) ([]stats.Ticket, Challenges, error) {
+// read from the comments of the period the runs were read from, without listing them again (FR-30),
+// and the outcome events of signals (stats.CollectWith).
+func CollectStats(ctx context.Context, src stats.Source, bot string, budgets stats.Budgets, signals stats.Signals, since time.Time, log *slog.Logger) ([]stats.Ticket, Challenges, error) {
 	cached := &onceComments{Source: src}
-	tickets, err := stats.Collect(ctx, cached, bot, budgets, since, log)
+	tickets, err := stats.CollectWith(ctx, cached, bot, budgets, signals, since, log)
 	if err != nil {
 		return nil, Challenges{}, err
 	}
@@ -244,6 +249,7 @@ func Render(repos []Repo, from, to time.Time, serverURL string) string {
 	}
 
 	renderRefinement(&b, repos)
+	renderOutcomes(&b, repos)
 
 	b.WriteString("\n## Runs by agent\n\n")
 	agents := map[string]AgentRuns{}
@@ -319,6 +325,23 @@ func renderChallenges(b *strings.Builder, repos []Repo) {
 		}
 		total = total.Add(r.Challenges)
 		fmt.Fprintf(b, "| %s | %s |\n", r.Name, r.Challenges.Cells())
+	}
+	fmt.Fprintf(b, "| **All** | %s |\n", total.Cells())
+}
+
+// renderOutcomes writes the outcomes per repository and in total; a repository that could not be read
+// shows its error and stays out of the total.
+func renderOutcomes(b *strings.Builder, repos []Repo) {
+	b.WriteString("\n## Outcomes\n\nQuestion rounds and the ones a plain `ok` answered, budget raises and runs refused at the budget, the review count, the blocking findings of the reviewer's reviews by class, and the failed runs by cause, as the engine recorded them (see `harness stats --by outcome`).\n\n")
+	b.WriteString("| Repository | " + stats.OutcomeColumns + " |\n|---|" + strings.Repeat("---|", strings.Count(stats.OutcomeColumns, "|")+1) + "\n")
+	var total stats.Outcome
+	for _, r := range repos {
+		if r.Err != nil {
+			fmt.Fprintf(b, "| %s | could not be read: %s |%s\n", r.Name, oneLine(r.Err.Error()), strings.Repeat(" |", strings.Count(stats.OutcomeColumns, "|")))
+			continue
+		}
+		total = total.Add(r.Outcomes)
+		fmt.Fprintf(b, "| %s | %s |\n", r.Name, r.Outcomes.Cells())
 	}
 	fmt.Fprintf(b, "| **All** | %s |\n", total.Cells())
 }

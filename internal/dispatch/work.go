@@ -307,7 +307,7 @@ func (s *Service) RunState(ctx context.Context, number int64) (bool, error) {
 			if ci := r.ciStopped(); ci != "" {
 				body += "\n\n" + ci
 			}
-			body += "\n\n" + r.closing(usage.Failed)
+			body += "\n\n" + r.failedClosing(err)
 			return true, s.finishRun(ctx, number, claim.ID, body+"\n\n"+r.tag)
 		}
 		if lim, ok := agent.UsageLimit(err); ok {
@@ -326,7 +326,7 @@ func (s *Service) RunState(ctx context.Context, number int64) (bool, error) {
 			next += "\n\n" + ci
 		}
 		body := fmt.Sprintf("**ai-harness**: the `%s` agent stopped: %s\n\n%s\n\n%s",
-			a.Name, oneLine(err.Error()), next, r.closing(usage.Failed))
+			a.Name, oneLine(err.Error()), next, r.failedClosing(err))
 		return true, s.finishRun(ctx, number, claim.ID, body+"\n\n"+r.tag)
 	}
 	return true, nil
@@ -487,7 +487,7 @@ func (r *stateRun) execute(ctx context.Context) error {
 		if out.description != "" && hasPR { // a first round's report is the description already
 			return r.describe(ctx, pr, out.text, out.description)
 		}
-		return errors.New("the agent finished without changing any file and without asking a question")
+		return &reportError{"the agent finished without changing any file and without asking a question"}
 	}
 	description := ""
 	if hasPR {
@@ -576,7 +576,7 @@ func (r *stateRun) resolveAndCheck(ctx context.Context, t task, merge gitops.Mer
 			}
 			if !reported {
 				if attempt == MaxAttempts {
-					return out, errors.New("the agent gave no report (a `COMMIT:` line)")
+					return out, &reportError{"the agent gave no report (a `COMMIT:` line)"}
 				}
 				t = fixedTask(followUpPart, "Your last message has no `COMMIT:` line, so it is not a report. Finish with the report in the format of the task: a `COMMIT: <Conventional Commits subject>` line, then what you changed and why, how you verified it, and what the reviewer should look at.")
 				continue
@@ -585,7 +585,7 @@ func (r *stateRun) resolveAndCheck(ctx context.Context, t task, merge gitops.Mer
 		}
 		out.lastFailed = failed
 		if attempt == MaxAttempts {
-			return out, fmt.Errorf("the check `%s` still fails after %d attempts:\n\n```\n%s\n```", failed, attempt, tail(output, 3000))
+			return out, &checksError{fmt.Sprintf("the check `%s` still fails after %d attempts:\n\n```\n%s\n```", failed, attempt, tail(output, 3000))}
 		}
 		t = fixedTask(followUpPart, FixTask(failed, output))
 	}
@@ -646,33 +646,71 @@ func (s *Service) TicketBudget(ctx context.Context, ticket int64, comments []for
 // A record counts only when the command it names says the same `--budget`, and its author may
 // command agents: the bot also posts agents' reports, which could carry a forged record.
 func (s *Service) raisedBudget(ctx context.Context, ticket int64, comments []forge.Comment, read commentReader) (float64, error) {
-	var records [][]string
-	for _, c := range comments {
-		if c.Author == s.Bot {
-			records = append(records, budgetMarker.FindAllStringSubmatch(c.Body, -1)...)
-		}
-	}
+	records := s.budgetRecords(comments)
 	for i := len(records) - 1; i >= 0; i-- {
-		m := records[i]
-		usd, _ := strconv.ParseFloat(m[1], 64)
-		cmd, _ := strconv.ParseInt(m[2], 10, 64)
-		on, _ := strconv.ParseInt(m[3], 10, 64)
-		ok, err := s.askedForFrom(ctx, ticket, comments, read, on, cmd, func(_ string, o Override) bool {
-			return fmt.Sprintf("%.2f", o.Budget) == fmt.Sprintf("%.2f", usd)
-		})
+		usd, ok, err := s.acceptedBudget(ctx, ticket, comments, read, records[i])
 		if err != nil {
 			return 0, err
 		}
-		if ok {
-			if ceiling := s.budgetCeiling(); ceiling > 0 && usd > ceiling {
-				s.Log.Info("a budget above the ceiling counts as the ceiling", "issue", ticket, "budget", usd, "ceiling", ceiling)
-				usd = ceiling
-			}
-			return usd, nil
+		if !ok {
+			s.ignoredBudget(ticket, records[i])
+			continue
 		}
-		s.Log.Warn("ignoring a budget no person asked for", "issue", ticket, "budget", m[1], "command", cmd, "on", on)
+		if usd < records[i].usd {
+			s.Log.Info("a budget above the ceiling counts as the ceiling", "issue", ticket, "budget", records[i].usd, "ceiling", usd)
+		}
+		return usd, nil
 	}
 	return 0, nil
+}
+
+// ignoredBudget logs a budget record the budget check does not accept.
+func (s *Service) ignoredBudget(ticket int64, r budgetRecord) {
+	s.Log.Warn("ignoring a budget no person asked for", "issue", ticket, "budget", r.raw, "command", r.cmd, "on", r.on)
+}
+
+// budgetRecord is a budget record the bot wrote on a ticket, in the comment that holds it.
+type budgetRecord struct {
+	comment forge.Comment
+	usd     float64
+	raw     string // the usd as written
+	cmd, on int64
+}
+
+// budgetRecords are the budget records of the bot's comments, oldest first.
+func (s *Service) budgetRecords(comments []forge.Comment) []budgetRecord {
+	var out []budgetRecord
+	for _, c := range comments {
+		if c.Author != s.Bot {
+			continue
+		}
+		for _, m := range budgetMarker.FindAllStringSubmatch(c.Body, -1) {
+			r := budgetRecord{comment: c, raw: m[1]}
+			r.usd, _ = strconv.ParseFloat(m[1], 64)
+			r.cmd, _ = strconv.ParseInt(m[2], 10, 64)
+			r.on, _ = strconv.ParseInt(m[3], 10, 64)
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// acceptedBudget tells whether the budget check accepts a budget record, and the budget it sets: at
+// most the ceiling. A record counts only when the command it names says the same `--budget`, and its
+// author may command agents. It logs nothing: its callers log what they ignore, so that a record read
+// by both the budget check and BudgetRaises is logged once.
+func (s *Service) acceptedBudget(ctx context.Context, ticket int64, comments []forge.Comment, read commentReader, r budgetRecord) (float64, bool, error) {
+	ok, err := s.askedForFrom(ctx, ticket, comments, read, r.on, r.cmd, func(_ string, o Override) bool {
+		return fmt.Sprintf("%.2f", o.Budget) == fmt.Sprintf("%.2f", r.usd)
+	})
+	if err != nil || !ok {
+		return 0, false, err
+	}
+	usd := r.usd
+	if ceiling := s.budgetCeiling(); ceiling > 0 && usd > ceiling {
+		usd = ceiling
+	}
+	return usd, true, nil
 }
 
 // askedFor tells whether comment cmd, on issue or pull request on, is a command by a person who may
@@ -909,7 +947,7 @@ func (r *stateRun) deliver(ctx context.Context, branch, base, report, fix, faile
 	s, number := r.s, r.is.Number
 	subject, summary, ok := reportParts(report)
 	if !ok { // run never gets here without a report; never make a subject up
-		return errors.New("the agent gave no report (a `COMMIT:` line)")
+		return &reportError{"the agent gave no report (a `COMMIT:` line)"}
 	}
 	if fix != "" {
 		_, fixSummary, _ := reportParts(fix)
