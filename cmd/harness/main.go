@@ -602,7 +602,6 @@ func checkNotRetired(ctx context.Context, base, dir string, published map[string
 	return errors.Join(errs...)
 }
 
-// isTrue reads a boolean switch from an Actions variable: an unset variable is false.
 // printSweep writes what the sweep did: the runs the age rule failed, and the lost runs it re-ran or
 // failed.
 func printSweep(w io.Writer, r dispatch.SweepResult) error {
@@ -610,6 +609,7 @@ func printSweep(w io.Writer, r dispatch.SweepResult) error {
 	return err
 }
 
+// isTrue reads a boolean switch from an Actions variable: an unset variable is false.
 func isTrue(v string) bool {
 	switch strings.ToLower(strings.TrimSpace(v)) {
 	case "1", "true", "yes", "on":

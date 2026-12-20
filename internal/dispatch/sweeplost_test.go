@@ -1,12 +1,14 @@
 package dispatch
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -61,15 +63,56 @@ func TestSweepHandlesLostRuns(t *testing.T) {
 		want     SweepResult
 		labels   []string // the ai/* labels after the sweep
 		last     []string // what the claim it rewrote says
+		first    []string // what the first comment says
 		same     bool     // the comments are unchanged
+		logs     []string // what the log holds
 	}{
 		{
-			name:     "a first loss is run again (AC-1)",
+			name:     "a first loss is run again (AC-1, AC-3)",
 			comments: []func(e *lostEnv) string{func(e *lostEnv) string { return claimBody("12", runTag("implementer", e.entry, 1)) }},
 			runs:     []forge.Run{failed(12)},
 			age:      20 * time.Minute,
 			want:     SweepResult{LostRerun: 1},
 			last:     []string{"This run's job ended without a report: its runner was lost. Running it again once.", "cost was not recorded", "<!-- ai-harness:lost run=12 -->", "round=1 -->", "[Run log]("},
+			logs:     []string{`msg="lost run: its job ended without a report" issue=4 agent=implementer run=12 conclusion=failure`, `msg="lost run handled" issue=4 agent=implementer run=12 outcome=re-run`},
+		},
+		{
+			name: "a first loss beside a lost run of an earlier stay is run again",
+			comments: []func(e *lostEnv) string{
+				func(e *lostEnv) string { return claimBody("11", runTag("implementer", e.entry+999, 1)) },
+				func(e *lostEnv) string { return claimBody("12", runTag("implementer", e.entry, 1)) },
+			},
+			runs:  []forge.Run{failed(11), failed(12)},
+			age:   20 * time.Minute,
+			want:  SweepResult{LostRerun: 1, LostFailed: 1},
+			last:  []string{"Running it again once.", "<!-- ai-harness:lost run=12 -->"},
+			first: []string{"This run never reported", "Comment `/ai retry` to run it again."},
+			logs:  []string{"run=11 outcome=failed", "run=12 outcome=re-run"},
+		},
+		{
+			name: "a superseded claim of the stay fails beside a running one",
+			comments: []func(e *lostEnv) string{
+				func(e *lostEnv) string { return claimBody("11", runTag("implementer", e.entry, 1)) },
+				func(e *lostEnv) string { return claimBody("12", runTag("implementer", e.entry, 2)) },
+			},
+			runs:   []forge.Run{failed(11), {ID: 12, Status: forge.RunInProgress}},
+			age:    20 * time.Minute,
+			want:   SweepResult{LostFailed: 1},
+			labels: []string{labelWorking},
+			first:  []string{"This run never reported", "round=1 -->"},
+		},
+		{
+			name: "a first loss beside an aged claim with no run id fails (FR-13)",
+			comments: []func(e *lostEnv) string{
+				func(e *lostEnv) string { return claimBody("12", runTag("implementer", e.entry, 1)) },
+				func(*lostEnv) string { return askClaim("") },
+			},
+			runs:   []forge.Run{failed(12)},
+			age:    71 * time.Minute,
+			want:   SweepResult{Stale: 1, LostFailed: 1},
+			labels: []string{labelFailed},
+			last:   []string{"It has been working since", "Post the command again to retry."},
+			first:  []string{"This run never reported", "Comment `/ai retry` to run it again."},
 		},
 		{
 			name:     "a cancelled run is lost too (AC-18)",
@@ -92,6 +135,7 @@ func TestSweepHandlesLostRuns(t *testing.T) {
 			want:   SweepResult{LostFailed: 1},
 			labels: []string{labelFailed},
 			last:   []string{"This run never reported", "ended without a report", "cost was not recorded", "Comment `/ai retry` to run it again.", "round=2 -->"},
+			logs:   []string{`msg="lost run handled" issue=4 agent=implementer run=12 outcome=failed`},
 		},
 		{
 			name: "a loss after a person's retry is a first loss (AC-5)",
@@ -169,6 +213,7 @@ func TestSweepHandlesLostRuns(t *testing.T) {
 			age:      20 * time.Minute,
 			labels:   []string{labelWorking},
 			same:     true,
+			logs:     []string{`level=WARN msg="cannot read the run's status: the age rule applies" issue=4 run=404 error=`},
 		},
 		{
 			name: "a lost ask beside a running state run keeps ai/working (AC-24)",
@@ -195,11 +240,24 @@ func TestSweepHandlesLostRuns(t *testing.T) {
 			}
 			addLabel(t, e.mem, 4, labelWorking)
 			before := append([]string(nil), e.mem.Comments[4]...)
+			var logs bytes.Buffer
+			w := e.sweep()
+			w.Log = slog.New(slog.NewTextHandler(&logs, nil))
 
-			got, err := e.sweep().Run(ctx, e.start.Add(tt.age), 70*time.Minute)
+			got, err := w.Run(ctx, e.start.Add(tt.age), 70*time.Minute)
 
 			if err != nil || got != tt.want {
 				t.Fatalf("Run = %+v, %v; want %+v", got, err, tt.want)
+			}
+			for _, want := range tt.logs { // FR-14
+				if !strings.Contains(logs.String(), want) {
+					t.Errorf("log misses %s:\n%s", want, logs.String())
+				}
+			}
+			for _, want := range tt.first {
+				if c := e.mem.Comments[4][0]; !strings.Contains(c, want) {
+					t.Errorf("first comment misses %q:\n%s", want, c)
+				}
 			}
 			is, _ := e.mem.GetIssue(ctx, 4)
 			var ai []string
@@ -401,4 +459,109 @@ func TestARunMarkedLostStopsWithoutAReport(t *testing.T) {
 	if is, _ := mem.GetIssue(ctx, 4); !is.HasLabel(labelWorking) || is.HasLabel(labelFailed) || !is.HasLabel("status/in-progress") {
 		t.Errorf("labels %v", is.Labels)
 	}
+}
+
+// AC-15, at once: two sweeps of the same lost run write one loss marker, and one job runs the agent
+// again. Their counts may both say re-run; the harness-reconcile concurrency group keeps two
+// reconciles apart in practice.
+func TestTwoSweepsAtOnceRunALostRunAgainOnce(t *testing.T) {
+	ctx := context.Background()
+	e := newLostEnv(t)
+	e.mem.AddComment(4, "ai-bot", claimBody("12", runTag("implementer", e.entry, 1)))
+	e.mem.SetRun(failed(12))
+	addLabel(t, e.mem, 4, labelWorking)
+
+	var wg sync.WaitGroup
+	errs := make([]error, 2)
+	for i := range errs {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			_, errs[i] = e.sweep().Run(ctx, e.start.Add(20*time.Minute), 70*time.Minute)
+		}(i)
+	}
+	wg.Wait()
+	if err := errors.Join(errs...); err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(e.mem.Comments[4][0], "ai-harness:lost run="); n != 1 {
+		t.Fatalf("loss markers = %d:\n%s", n, e.mem.Comments[4][0])
+	}
+	for i := 0; i < 2; i++ {
+		if ran, err := e.svc.RunState(ctx, 4); err != nil || ran != (i == 0) {
+			t.Fatalf("job %d: RunState = %t, %v", i+1, ran, err)
+		}
+	}
+	if len(e.run.tasks) != 1 {
+		t.Errorf("agent runs = %d, want 1", len(e.run.tasks))
+	}
+}
+
+// AC-12: the reviewer's run is lost during its fix round. The job after the sweep finishes the round
+// once, and the reviewer does not run again.
+func TestALostReviewerRunFinishesItsFixRound(t *testing.T) {
+	ctx := context.Background()
+	runner := &scriptRunner{replies: []agent.Result{{Text: fixReview}}}
+	mem, svc := v8Setup(t, runner, &fakeWork{})
+	pr := splitParent(t, mem, parentBranchOf5)
+	flaky := &blockFails{Memory: mem, fail: true}
+	svc.T = flaky
+	if ran, err := svc.RunState(ctx, 5); err != nil || !ran {
+		t.Fatalf("RunState = %t, %v", ran, err)
+	}
+	onlyPart(t, mem)
+
+	// Make the reviewer's run record what a lost job leaves: its "⏳" claim, linking an ended run.
+	claim := -1
+	for i, c := range mem.Comments[5] {
+		if m := runMarker.FindStringSubmatch(c); m != nil && m[1] == "reviewer" {
+			claim = i
+		}
+	}
+	if claim < 0 {
+		t.Fatalf("no reviewer run record:\n%s", strings.Join(mem.Comments[5], "\n---\n"))
+	}
+	mem.Comments[5][claim] = "⏳ The `reviewer` agent is working on this ticket. [Run log](https://git/homelab/ai-harness/actions/runs/12)\n\n" + runMarker.FindString(mem.Comments[5][claim])
+	mem.SetRun(failed(12))
+	addLabel(t, mem, 5, labelWorking)
+
+	got, err := Sweep{T: mem, Bot: "ai-bot", Catalog: svc.States.Catalog, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}.Run(ctx, time.Now(), 70*time.Minute)
+	if err != nil || got != (SweepResult{LostRerun: 1}) {
+		t.Fatalf("sweep = %+v, %v", got, err)
+	}
+	if is, _ := mem.GetIssue(ctx, 5); is.HasLabel(labelWorking) || is.HasLabel(labelFailed) {
+		t.Fatalf("labels after the sweep %v", is.Labels)
+	}
+
+	flaky.fail = false
+	if ran, err := svc.RunState(ctx, 5); err != nil || !ran {
+		t.Fatalf("RunState after the sweep = %t, %v", ran, err)
+	}
+	part := onlyPart(t, mem)
+	if blockers, _ := mem.ListBlockedBy(ctx, 5); len(blockers) != 1 || blockers[0] != part.Number {
+		t.Errorf("blocked by %v", blockers)
+	}
+	if reviews, _ := mem.ListReviews(ctx, pr.Number); len(reviews) != 1 || len(runner.tasks) != 1 {
+		t.Errorf("reviews %d, reviewer runs %d: the re-run spends no review round", len(reviews), len(runner.tasks))
+	}
+	if n := countComments(mem, 5, "ai-harness:fix-resume #5 "); n != 1 {
+		t.Errorf("fix round resumed %d times", n)
+	}
+	// The next job resumes nothing (the resume's tag).
+	if ran, err := svc.RunState(ctx, 5); err != nil || ran {
+		t.Errorf("the lost run resumed twice: %t, %v", ran, err)
+	}
+	if n := countComments(mem, 5, "ai-harness:fix-resume #5 "); n != 1 || len(runner.tasks) != 1 {
+		t.Errorf("resumes %d, reviewer runs %d", n, len(runner.tasks))
+	}
+}
+
+func countComments(mem *forge.Memory, n int64, sub string) int {
+	count := 0
+	for _, c := range mem.Comments[n] {
+		if strings.Contains(c, sub) {
+			count++
+		}
+	}
+	return count
 }

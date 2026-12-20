@@ -283,7 +283,7 @@ func (w Sweep) handleLost(ctx context.Context, is forge.Issue, lost []runClaim, 
 		agent   string
 	}
 	var acts []act
-	failState, rerun := false, false
+	rerun := false
 	for _, c := range lost {
 		now, ok := byID[c.comment.ID]
 		if !ok || !w.isClaim(now) {
@@ -297,25 +297,33 @@ func (w Sweep) handleLost(ctx context.Context, is forge.Issue, lost []runClaim, 
 			switch {
 			case e != entry:
 				a.outcome = lostFailState
+			case !w.latestRecord(fresh, now, m[1], e):
+				a.outcome = lostFailState // a later run of the stay superseded it: due never reads it
 			case w.secondLoss(fresh, now, m[1], e):
 				a.outcome = lostFailState
 			default:
 				a.outcome = lostRerun
 			}
 		}
-		switch a.outcome {
-		case lostRerun:
+		if a.outcome == lostRerun {
 			rerun = true
-		case lostFailState:
-			failState = true
 		}
 		acts = append(acts, a)
 	}
 	if len(acts) == 0 {
 		return nil
 	}
+	// The labels are decided before any claim is written, so a claim never says it runs again on a
+	// ticket that gets ai/failed. A re-run releases ai/working whatever else failed beside it.
 	keep := others && !aged
-	toFailed := !keep && (failState || !rerun)
+	toFailed := !keep && (others || !rerun)
+	if toFailed {
+		for i := range acts {
+			if acts[i].outcome == lostRerun {
+				acts[i].outcome = lostFailState
+			}
+		}
+	}
 	block := ""
 	if toFailed {
 		block = failedBlock(ctx, w.T, w.Next, is)
@@ -360,6 +368,13 @@ func (w Sweep) handleLost(ctx context.Context, is forge.Issue, lost []runClaim, 
 		return nil
 	}
 	return w.release(ctx, is.Number)
+}
+
+// latestRecord reports whether a claim is the latest run record of its agent and stay, the only one
+// due reads.
+func (w Sweep) latestRecord(comments []forge.Comment, claim forge.Comment, agentName string, entry int64) bool {
+	runs := runRecords(comments, w.Bot, agentName, entry)
+	return len(runs) > 0 && runs[len(runs)-1].comment.ID == claim.ID
 }
 
 // secondLoss reports whether the run record before a lost claim, for the same agent and stay, was
