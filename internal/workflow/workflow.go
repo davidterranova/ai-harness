@@ -74,6 +74,14 @@ const EventFixPartOpened = "fix_part_opened"
 // refiner judged to need a technical design to the state where the architect works.
 const EventDesignRequired = "design_required"
 
+// EventAutoApproved is the event of an approval the engine makes itself, to Todo, under the `auto`
+// involvement level. feature@10 publishes its moves; no engine makes them yet.
+const EventAutoApproved = "auto_approved"
+
+// EventAutoStarted is the event of a start the engine makes itself, from Todo, under the `auto`
+// involvement level. feature@10 publishes its move; no engine makes it yet.
+const EventAutoStarted = "auto_started"
+
 // Allows reports whether the actor may move a ticket from one state to another. Staying in the
 // same state is always allowed.
 func (w Workflow) Allows(from, to, actor string) bool {
@@ -220,6 +228,9 @@ var moveVerbs = map[[2]string]string{
 	{"in-progress", "todo"}:        VerbBack,
 	{"in-progress", "confirm"}:     VerbBack,
 	{"reproduce", "triage"}:        VerbBack,
+	{"backlog", "refinement"}:      VerbRefine,
+	{"backlog", "architecture"}:    VerbDesign,
+	{"todo", "backlog"}:            VerbBack,
 }
 
 // MoveCommands lists the moves a human may make from a state with a command, in the workflow's

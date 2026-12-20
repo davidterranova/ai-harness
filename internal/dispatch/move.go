@@ -49,6 +49,11 @@ func (s *Service) move(ctx context.Context, number int64, cmd Command) error {
 	if !ok {
 		return s.noMove(ctx, number, cmd, w, state)
 	}
+	if cmd.Verb == workflow.VerbDesign {
+		if refine, ok := designFirst(w, state, m, is.Body); ok {
+			return s.requestDesign(ctx, cmd, is, state, refine, m.To)
+		}
+	}
 	if cmd.Verb == workflow.VerbStart {
 		if waits, err := s.startWaits(ctx, is, w, state, cmd); waits || err != nil {
 			return err
@@ -64,6 +69,9 @@ type stateMove struct {
 	From, To   workflow.State
 	Event      string
 	Lead, Tail string
+	// Record, when set, is a record the reply holds for the ticket's new stay, given its entry
+	// (entryID) once the ticket has moved, or 0 when the stay cannot be read.
+	Record func(entry int64) string
 }
 
 // moveTicket moves a ticket by command and answers once (replyNextOnce). It announces a run
@@ -100,7 +108,25 @@ func (s *Service) moveTicket(ctx context.Context, cmd Command, is forge.Issue, m
 	if m.To.OnEnter == nil {
 		body += ignoredOverride(cmd)
 	}
-	return s.replyNextOnce(ctx, number, cmd, body+m.Tail, number, false)
+	body += m.Tail
+	if m.Record != nil {
+		body += s.stayRecord(ctx, number, m)
+	}
+	return s.replyNextOnce(ctx, number, cmd, body, number, false)
+}
+
+// stayRecord is the record of m for the stay the ticket has just started (stateMove.Record). When the
+// stay cannot be read, the failure is logged and Record gets entry 0.
+func (s *Service) stayRecord(ctx context.Context, number int64, m stateMove) string {
+	events, err := s.T.LabelEvents(ctx, number)
+	entry := int64(0)
+	if err == nil {
+		entry = entryID(events, m.To.Label)
+	}
+	if entry == 0 {
+		s.Log.Error("move by command not recorded: the new stay cannot be read", "issue", number, "to", m.To.ID, "error", err)
+	}
+	return m.Record(entry)
 }
 
 // startWaits refuses `/ai start` on a part of a split ticket that an open issue blocks, or whose
@@ -136,15 +162,25 @@ func (s *Service) noMove(ctx context.Context, number int64, cmd Command, w workf
 	if cmd.Verb != workflow.VerbBack && w.MovesInto(cmd.Verb, state) {
 		return s.replyNextOnce(ctx, number, cmd, refusal(fmt.Sprintf("This ticket is already in **%s**: nothing to move.", state.Column)), number, false)
 	}
-	moves := w.MoveCommands(state)
-	if len(moves) == 0 {
+	if len(w.MoveCommands(state)) == 0 {
 		return s.declineOnce(ctx, number, cmd, fmt.Sprintf("Workflow `%s` has no `/ai` command that moves a ticket out of **%s**.", w.Ref(), state.Column))
 	}
+	return s.declineOnce(ctx, number, cmd, fmt.Sprintf("`/ai %s` does not move a ticket out of **%s** in workflow `%s`.", cmd.Verb, state.Column, w.Ref())+moveList(w, state, " These do:"))
+}
+
+// moveList lists, after lead, the commands that move a ticket out of a state, for a refusal: empty
+// when there are none.
+func moveList(w workflow.Workflow, state workflow.State, lead string) string {
+	moves := w.MoveCommands(state)
+	if len(moves) == 0 {
+		return ""
+	}
 	var list strings.Builder
+	list.WriteString(lead + "\n\n")
 	for _, m := range moves {
 		fmt.Fprintf(&list, "- `/ai %s`: move it to **%s**\n", m.Verb, m.To.Column)
 	}
-	return s.declineOnce(ctx, number, cmd, fmt.Sprintf("`/ai %s` does not move a ticket out of **%s** in workflow `%s`. These do:\n\n%s", cmd.Verb, state.Column, w.Ref(), list.String()))
+	return list.String()
 }
 
 // resume handles "/ai resume": it removes ai/paused from the ticket (or the ticket a pull request
