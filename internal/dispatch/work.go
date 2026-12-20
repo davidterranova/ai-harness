@@ -814,16 +814,22 @@ func (s *Service) checkBudget(usd float64) error {
 // up to the ceiling, or the ceiling itself once the ticket is at it. verb is the command that runs the
 // agent again (`retry`, `resolve-conflicts`).
 func (s *Service) howToGoOn(verb string, spent, budget float64) string {
+	return s.howToGoOnFor("ticket", verb, spent, budget)
+}
+
+// howToGoOnFor is howToGoOn for what the budget is of: "ticket", or "pull request" for one linked to
+// no ticket.
+func (s *Service) howToGoOnFor(noun, verb string, spent, budget float64) string {
 	ceiling := s.budgetCeiling()
 	switch {
 	case ceiling > 0 && spent >= ceiling:
-		return fmt.Sprintf("A command cannot give a ticket more than $%.2f here, and agents have already spent that. To go on, raise `limits.max_ticket_budget_usd` in `.ai-harness/project.yaml`, then comment `/ai %s --budget <usd>`.", ceiling, verb)
+		return fmt.Sprintf("A command cannot give a %s more than $%.2f here, and agents have already spent that. To go on, raise `limits.max_ticket_budget_usd` in `.ai-harness/project.yaml`, then comment `/ai %s --budget <usd>`.", noun, ceiling, verb)
 	case ceiling > 0:
-		return fmt.Sprintf("To go on, give the ticket a higher budget and run the agent again: comment `/ai %s --budget <usd>` with more than $%.2f and at most $%.2f, for example `/ai %s --budget %.0f`. To raise it for every ticket, set `limits.ticket_budget_usd` in `.ai-harness/project.yaml`.",
-			verb, spent, ceiling, verb, s.suggestedBudget(spent, budget))
+		return fmt.Sprintf("To go on, give the %s a higher budget and run the agent again: comment `/ai %s --budget <usd>` with more than $%.2f and at most $%.2f, for example `/ai %s --budget %.0f`. To raise it for every ticket, set `limits.ticket_budget_usd` in `.ai-harness/project.yaml`.",
+			noun, verb, spent, ceiling, verb, s.suggestedBudget(spent, budget))
 	}
-	return fmt.Sprintf("To go on, give the ticket a higher budget and run the agent again: comment `/ai %s --budget <usd>` with more than $%.2f, for example `/ai %s --budget %.0f`. To raise it for every ticket, set `limits.ticket_budget_usd` in `.ai-harness/project.yaml`.",
-		verb, spent, verb, s.suggestedBudget(spent, budget))
+	return fmt.Sprintf("To go on, give the %s a higher budget and run the agent again: comment `/ai %s --budget <usd>` with more than $%.2f, for example `/ai %s --budget %.0f`. To raise it for every ticket, set `limits.ticket_budget_usd` in `.ai-harness/project.yaml`.",
+		noun, verb, spent, verb, s.suggestedBudget(spent, budget))
 }
 
 // suggestedBudget is the budget the engine suggests for a ticket with no better estimate: twice the

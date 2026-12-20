@@ -13,7 +13,8 @@ func TestMemoryConformance(t *testing.T) {
 	forgetest.Run(t, func(*testing.T) forgetest.Fixture {
 		m := forge.NewMemory(forgetest.Scopes)
 		m.Permissions[m.Bot] = forge.PermissionWrite
-		return forgetest.Fixture{Forge: m, Login: m.Bot, Branch: memoryBranch(m), LineComment: memoryLineComment(m), Runs: memoryRuns(m)}
+		fork := m.AddForkPullRequest(forge.PullRequest{Head: "forgetest-fork", Base: "main", Title: "from a fork", Author: "someone"}, "someone/fork")
+		return forgetest.Fixture{Forge: m, Login: m.Bot, Branch: memoryBranch(m), LineComment: memoryLineComment(m), Runs: memoryRuns(m), ForkPull: &fork}
 	})
 }
 

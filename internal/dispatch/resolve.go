@@ -13,6 +13,7 @@ import (
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/gitops"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/nextactions"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/usage"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
 )
 
 // `/ai resolve-conflicts [guidance]` brings the pull request of a ticket in review up to date with its
@@ -24,6 +25,11 @@ import (
 //
 // The run is reported on the ticket, in a placeholder with the command's reply marker and no run tag,
 // so a lost job is swept with "Post the command again" (failClaim).
+//
+// A pull request linked to no ticket is a context of its own (#420, resolveRun.own): the command's
+// reply on it is the placeholder and the report, its own labels and budget guard the run, and no text
+// names a ticket or a state. The engine pushes only to a head in the repository that is not its
+// default branch, and on a pull request a person opened, only for its author or a writer.
 
 const resolveVerb = "resolve-conflicts"
 
@@ -45,7 +51,11 @@ type resolveRun struct {
 	run    *stateRun
 	cmd    Command
 	pr     forge.PullRequest
-	onPull bool // the command was written on the pull request
+	onPull bool // the command was written on the pull request of a ticket, and is reported on the ticket
+	// own is set for a pull request linked to no ticket, which is the run's context of its own (#420):
+	// run.is is the pull request, with no workflow and no state, the report is the command's reply,
+	// and nothing names a ticket.
+	own bool
 	// label is the ai/* label the ticket had before the command, put back when it ends (FR-16).
 	label     string
 	conflicts []string
@@ -85,7 +95,11 @@ func (s *Service) resolveClaimed(ctx context.Context, number int64, cmd Command,
 		return fmt.Errorf("resolve the conflicts of #%d: %w", number, err)
 	}
 	if why != "" {
-		s.Log.Info("refused /ai resolve-conflicts", "issue", number, "author", cmd.Author, "reason", why)
+		attrs := []any{"issue", number, "author", cmd.Author, "reason", why}
+		if rr != nil && rr.pr.Number != 0 {
+			attrs = append(attrs, "pull", rr.pr.Number)
+		}
+		s.Log.Info("refused /ai resolve-conflicts", attrs...)
 		if restore != nil {
 			// The wake took ai/deferred off the ticket, which holds the claim: the command ends here.
 			s.setAgentLabel(ctx, mine.Number, *restore)
@@ -115,42 +129,44 @@ func (s *Service) resolveTarget(ctx context.Context, number int64, cmd Command) 
 		if !open {
 			return nil, fmt.Sprintf("Pull request #%d is not open: there is nothing to bring up to date.", number), nil
 		}
+		if why, err := s.resolvablePull(ctx, p, cmd); why != "" || err != nil {
+			return &resolveRun{pr: p}, why, err
+		}
 		ticket, linked := LinkedIssue(p)
 		if !linked {
-			return nil, fmt.Sprintf("Pull request #%d is not linked to a ticket (its branch is not `ai/<n>-…` and its description has no `Closes #<n>`), so `/ai resolve-conflicts` has no ticket to work for.", number), nil
+			return s.ownPullTarget(ctx, is, p, cmd)
 		}
 		if is, err = s.T.GetIssue(ctx, ticket); err != nil {
 			return nil, "", fmt.Errorf("get issue #%d: %w", ticket, err)
 		}
 		pr = p
 	}
+	// refused carries the pull request, when known, for the refusal's log.
+	refused := &resolveRun{pr: pr}
 	if !is.Open {
-		return nil, fmt.Sprintf("Ticket #%d is closed: there is nothing to bring up to date.", is.Number), nil
+		return refused, fmt.Sprintf("Ticket #%d is closed: there is nothing to bring up to date.", is.Number), nil
 	}
 	w, st, ok := s.currentState(is)
 	if !ok {
-		return nil, fmt.Sprintf("Ticket #%d has no workflow state the harness knows, so `/ai resolve-conflicts` does not run on it.", is.Number), nil
+		return refused, fmt.Sprintf("Ticket #%d has no workflow state the harness knows, so `/ai resolve-conflicts` does not run on it.", is.Number), nil
 	}
 	if !nextactions.ReviewsWork(w, st) {
-		return nil, wrongStateReply(is, st.Column, implements(st), startsWork(w, st), inSplit(w, st)), nil
+		return refused, wrongStateReply(is, st.Column, implements(st), startsWork(w, st), inSplit(w, st)), nil
 	}
 	switch {
 	case is.HasLabel(labelWorking):
-		return nil, fmt.Sprintf("An agent is working on ticket #%d. Post `/ai resolve-conflicts` again once its report is in.", is.Number), nil
+		return refused, fmt.Sprintf("An agent is working on ticket #%d. Post `/ai resolve-conflicts` again once its report is in.", is.Number), nil
 	case is.HasLabel(labelPaused):
-		return nil, fmt.Sprintf("Ticket #%d is paused: `/ai resume` it first.", is.Number), nil
+		return refused, fmt.Sprintf("Ticket #%d is paused: `/ai resume` it first.", is.Number), nil
 	}
 	if !onPull {
-		pr, err = s.pullForIssue(ctx, is.Number)
-		if errors.Is(err, forge.ErrNotFound) {
-			return nil, fmt.Sprintf("Ticket #%d has no open pull request: there is nothing to bring up to date.", is.Number), nil
+		var why string
+		if pr, why, err = s.ticketPull(ctx, is.Number); why != "" || err != nil {
+			return nil, why, err
 		}
-		if err != nil {
-			return nil, "", err
+		if why, err := s.resolvablePull(ctx, pr, cmd); why != "" || err != nil {
+			return &resolveRun{pr: pr}, why, err
 		}
-	}
-	if !s.isBot(pr.Author) {
-		return nil, fmt.Sprintf("Pull request #%d was not opened by the harness account: `/ai resolve-conflicts` works on the harness's pull requests only. Merge `%s` into `%s` by hand.", pr.Number, pr.Base, pr.Head), nil
 	}
 	back, _ := w.ReworkTarget(st)
 	a, err := s.agentFor(back.OnEnter)
@@ -165,6 +181,102 @@ func (s *Service) resolveTarget(ctx context.Context, number int64, cmd Command) 
 	// record, so a recorded override would be taken up by the next state run (pendingOverride).
 	r := &stateRun{s: s, is: is, w: w, state: st, agent: cmd.Override.apply(a), comments: comments}
 	return &resolveRun{run: r, cmd: cmd, pr: pr, onPull: onPull}, "", nil
+}
+
+// resolvablePull checks that the engine may push to a pull request's head (#420): a branch of the
+// repository that is not its default branch, and, on a pull request the harness did not open, a
+// command from its author or from a user with write access. why is the refusal.
+func (s *Service) resolvablePull(ctx context.Context, pr forge.PullRequest, cmd Command) (why string, err error) {
+	byHand := fmt.Sprintf("Merge `%s` into `%s` by hand.", pr.Base, pr.Head)
+	switch {
+	case pr.Fork && pr.HeadRepo != "":
+		return fmt.Sprintf("The branch `%s` of pull request #%d is in the fork `%s`, and the harness pushes only to branches of this repository. %s", pr.Head, pr.Number, pr.HeadRepo, byHand), nil
+	case pr.Fork:
+		return fmt.Sprintf("The branch `%s` of pull request #%d is in a fork that no longer exists, and the harness pushes only to branches of this repository. %s", pr.Head, pr.Number, byHand), nil
+	}
+	trunk, err := s.T.DefaultBranch(ctx)
+	if err != nil {
+		return "", fmt.Errorf("default branch: %w", err)
+	}
+	if pr.Head == trunk {
+		return fmt.Sprintf("The branch of pull request #%d is `%s`, the repository's default branch: `/ai resolve-conflicts` does not push a merge onto it. %s", pr.Number, trunk, byHand), nil
+	}
+	if s.isBot(pr.Author) || strings.EqualFold(cmd.Author, pr.Author) {
+		return "", nil
+	}
+	ok, err := s.mayWrite(ctx, cmd.Author)
+	if err != nil || ok {
+		return "", err
+	}
+	return fmt.Sprintf("Pull request #%d was opened by @%s: on a pull request the harness did not open, `/ai resolve-conflicts` takes the command from its author or from a user with write access to the repository, and the harness cannot see that @%s has it.", pr.Number, pr.Author, cmd.Author), nil
+}
+
+// ticketPull is the pull request the command brings up to date when it is posted on a ticket
+// (FR-16): the open ai/<n>-… pull request the harness opened, else the one open linked pull request.
+// why refuses none, or several with no harness's one among them.
+func (s *Service) ticketPull(ctx context.Context, ticket int64) (pr forge.PullRequest, why string, err error) {
+	prs, err := s.T.ListPullRequests(ctx)
+	if err != nil {
+		return forge.PullRequest{}, "", fmt.Errorf("list open pull requests: %w", err)
+	}
+	var linked []forge.PullRequest
+	for _, p := range prs {
+		if n, ok := LinkedIssue(p); !ok || n != ticket {
+			continue
+		}
+		if s.isBot(p.Author) && strings.HasPrefix(p.Head, fmt.Sprintf("ai/%d-", ticket)) && !p.Fork {
+			return p, "", nil
+		}
+		linked = append(linked, p)
+	}
+	switch len(linked) {
+	case 0:
+		return forge.PullRequest{}, fmt.Sprintf("Ticket #%d has no open pull request: there is nothing to bring up to date.", ticket), nil
+	case 1:
+		return linked[0], "", nil
+	}
+	names := make([]string, len(linked))
+	for i, p := range linked {
+		names[i] = fmt.Sprintf("#%d", p.Number)
+	}
+	return forge.PullRequest{}, fmt.Sprintf("Ticket #%d has %d open pull requests (%s) and none is the harness's `ai/%d-…` one. Post `/ai resolve-conflicts` on the pull request to bring up to date.", ticket, len(linked), strings.Join(names, ", "), ticket), nil
+}
+
+// ownPullTarget checks a pull request linked to no ticket, which is the command's context of its own
+// (FR-3, FR-4): its ai/* labels decline the command as a ticket's do.
+func (s *Service) ownPullTarget(ctx context.Context, is forge.Issue, pr forge.PullRequest, cmd Command) (*resolveRun, string, error) {
+	switch {
+	case is.HasLabel(labelWorking):
+		return &resolveRun{pr: pr}, fmt.Sprintf("An agent is working on pull request #%d. Post `/ai resolve-conflicts` again once its report is in.", pr.Number), nil
+	case is.HasLabel(labelPaused):
+		return &resolveRun{pr: pr}, fmt.Sprintf("Pull request #%d is paused: `/ai resume` it first.", pr.Number), nil
+	}
+	a, err := s.pullAgent()
+	if err != nil {
+		return nil, "", err
+	}
+	comments, err := s.T.ListComments(ctx, is.Number)
+	if err != nil {
+		return nil, "", fmt.Errorf("list comments of #%d: %w", is.Number, err)
+	}
+	r := &stateRun{s: s, is: is, agent: cmd.Override.apply(a), comments: comments}
+	return &resolveRun{run: r, cmd: cmd, pr: pr, own: true}, "", nil
+}
+
+// pullAgent is the agent that resolves a pull request linked to no ticket (A-3): the implementer with
+// the hook of the state that the first review state whose rework goes to the implementer sends work
+// back to, in the pinned version of the default workflow; else the implementer as configured.
+func (s *Service) pullAgent() (agent.Agent, error) {
+	ref, _ := s.States.Project.Pin(s.States.Project.DefaultWorkflow)
+	if w, ok := s.States.Catalog.Get(ref); ok {
+		for _, st := range w.States {
+			if nextactions.ReviewsWork(w, st) {
+				back, _ := w.ReworkTarget(st)
+				return s.agentFor(back.OnEnter)
+			}
+		}
+	}
+	return s.agentFor(&workflow.Hook{Agent: nextactions.Implementer})
 }
 
 // wrongStateReply says which step applies to a ticket in a state the command does not run in (FR-4).
@@ -231,6 +343,34 @@ func issueCommentURL(prURL string, issue, comment int64) string {
 	return ""
 }
 
+// stays is the sentence of a report that says the ticket did not move; none in the pull request's
+// own context, which has no ticket and no state (FR-9).
+func (rr *resolveRun) stays() string {
+	if rr.own {
+		return ""
+	}
+	return fmt.Sprintf(" The ticket stays in **%s**, and no review round is counted.", rr.run.state.Column)
+}
+
+// logAttrs are the fields of the run's logs: the pull request, and the ticket in its context (NFR-4).
+func (rr *resolveRun) logAttrs(more ...any) []any {
+	attrs := []any{"pull", rr.pr.Number}
+	if !rr.own {
+		attrs = []any{"issue", rr.run.is.Number}
+	}
+	attrs = append(attrs, more...)
+	if !rr.own {
+		attrs = append(attrs, "pull", rr.pr.Number)
+	}
+	return attrs
+}
+
+// ciSection is the handoff of the run's CI changes, applied by hand on a pull request the harness
+// did not open (FR-13).
+func (rr *resolveRun) ciSection(status, where string) string {
+	return ciSectionFor(rr.run.ci, status, where, rr.run.s.isBot(rr.pr.Author))
+}
+
 // execute records the budget the command asked for, then merges.
 func (rr *resolveRun) execute(ctx context.Context) error {
 	r, s := rr.run, rr.run.s
@@ -287,7 +427,7 @@ func (rr *resolveRun) merge(ctx context.Context) error {
 		err = work.Push(ctx, head)
 		switch {
 		case err == nil:
-			return rr.end(ctx, resolveClean, fmt.Sprintf("✅ Merged `%s` into `%s` in `%s`, without conflicts and with no agent run. The ticket stays in **%s**, and no review round is counted.", base, head, sha, rr.run.state.Column))
+			return rr.end(ctx, resolveClean, fmt.Sprintf("✅ Merged `%s` into `%s` in `%s`, without conflicts and with no agent run.%s", base, head, sha, rr.stays()))
 		case errors.Is(err, gitops.ErrPushRefused) || workflowsDenied(err):
 			return rr.refused(ctx, err)
 		case !gitops.Rejected(err):
@@ -295,7 +435,7 @@ func (rr *resolveRun) merge(ctx context.Context) error {
 		case push == maxPushes:
 			return rr.end(ctx, resolveFailed, fmt.Sprintf("❌ `%s` kept moving: the push of the merge was rejected %d times. Nothing was pushed. Post `/ai resolve-conflicts` again.", head, push))
 		}
-		s.Log.Warn("push rejected: the branch moved, merging its base into the new tip", "issue", rr.run.is.Number, "branch", head, "base", base, "attempt", push, "error", err)
+		s.Log.Warn("push rejected: the branch moved, merging its base into the new tip", rr.logAttrs("branch", head, "base", base, "attempt", push, "error", err)...)
 	}
 }
 
@@ -317,11 +457,15 @@ func (rr *resolveRun) resolve(ctx context.Context) error {
 		return rr.fail(ctx, err)
 	}
 	if budget > 0 {
-		spent, err := s.ticketSpend(ctx, n, comments)
+		spent, err := rr.spend(ctx, comments)
 		if err != nil {
 			return rr.fail(ctx, fmt.Errorf("spend of #%d: %w", n, err))
 		}
-		if spent >= budget {
+		switch {
+		case spent >= budget && rr.own:
+			return rr.end(ctx, resolveBudget, fmt.Sprintf("💸 **Budget reached**: agents have spent about $%.2f on this pull request, and its budget is $%.2f, so the `%s` agent did not start. %s\n\n%s",
+				spent, budget, r.agent.Name, abandoned, s.howToGoOnFor("pull request", resolveVerb, spent, budget)))
+		case spent >= budget:
 			return rr.end(ctx, resolveBudget, fmt.Sprintf("💸 **Ticket budget reached**: agents have spent about $%.2f on this ticket and its pull requests, and its budget is $%.2f, so the `%s` agent did not start. %s\n\n%s",
 				spent, budget, r.agent.Name, abandoned, s.howToGoOn(resolveVerb, spent, budget)))
 		}
@@ -355,12 +499,13 @@ func (rr *resolveRun) resolve(ctx context.Context) error {
 	}
 	note := ""
 	if len(r.ci) > 0 {
-		handoff := ciSection(r.ci, ciNotInDiff, fmt.Sprintf("on the branch `%s`, before you merge", head))
+		byCommand := s.isBot(rr.pr.Author)
+		handoff := rr.ciSection(ciNotInDiff, fmt.Sprintf("on the branch `%s`, before you merge", head))
 		if _, err := s.T.Comment(ctx, rr.pr.Number, handoff+"\n\n"+r.closing(usage.OK)); err != nil {
-			s.Log.Error("cannot hand the CI changes over", "issue", n, "pull", rr.pr.Number, "error", err)
-			note = ciNote(r.ci, "the report below, since the comment on "+rr.pr.URL+" failed") + "\n\n" + handoff
+			s.Log.Error("cannot hand the CI changes over", rr.logAttrs("error", err)...)
+			note = ciNoteFor(r.ci, "the report below, since the comment on "+rr.pr.URL+" failed", byCommand) + "\n\n" + handoff
 		} else {
-			note = ciNote(r.ci, "a comment on "+rr.pr.URL)
+			note = ciNoteFor(r.ci, "a comment on "+rr.pr.URL, byCommand)
 		}
 	}
 	return rr.end(ctx, resolveResolved, rr.report(sha, out, other, note))
@@ -405,8 +550,8 @@ func resolutions(report string, conflicts []string) (map[string]string, string) 
 func (rr *resolveRun) report(sha string, out attemptOutcome, other []string, ciNote string) string {
 	r, s := rr.run, rr.run.s
 	var b strings.Builder
-	fmt.Fprintf(&b, "✅ **Merged `%s` into `%s`** (pull request #%d) in `%s`, with the conflicts resolved by the `%s` agent. The ticket stays in **%s**, and no review round is counted.\n\n",
-		rr.pr.Base, rr.pr.Head, rr.pr.Number, sha, r.agent.Name, r.state.Column)
+	fmt.Fprintf(&b, "✅ **Merged `%s` into `%s`** (pull request #%d) in `%s`, with the conflicts resolved by the `%s` agent.%s\n\n",
+		rr.pr.Base, rr.pr.Head, rr.pr.Number, sha, r.agent.Name, rr.stays())
 	first := out.first
 	if first == "" {
 		first = out.text
@@ -481,13 +626,17 @@ func (rr *resolveRun) failRun(ctx context.Context, err error) error {
 		}
 		next := ", or post `/ai resolve-conflicts` again."
 		if agent.CannotStart(err) {
-			s.Log.Error("resolve-conflicts failed: the agent cannot start, its merge is kept", "issue", r.is.Number, "agent", r.agent.Name, "branch", k.kept, "error", err)
+			s.Log.Error("resolve-conflicts failed: the agent cannot start, its merge is kept", rr.logAttrs("agent", r.agent.Name, "branch", k.kept, "error", err)...)
 			next = ".\n\n" + cannotStartAdvice(err, "post `/ai resolve-conflicts` again")
 		}
 		return rr.end(ctx, resolveFailed, fmt.Sprintf("❌ **`/ai resolve-conflicts` failed:** %s\n\n> ⚠️ %s. The merge of `%s`, with the conflicts in %s resolved, is kept on the branch `%s`, not on `%s`, so it is not lost. Merge `%s` into `%s` by hand%s",
 			oneLine(err.Error()), what, base, quoteAll(rr.conflicts), k.kept, k.branch, k.kept, k.branch, next))
 	}
 	if lim, ok := agent.UsageLimit(err); ok {
+		if rr.own { // no deferral: it is tied to a ticket's stay in a state (FR-12, A-6)
+			rr.ranAgent = limitSpent(lim, r.spent)
+			return rr.end(ctx, resolveFailed, limitReply(r.agent.Name, resolveVerb, lim, false)+fmt.Sprintf(" Nothing was pushed: `%s` is as it was.", head))
+		}
 		return rr.deferRun(ctx, lim)
 	}
 	switch {
@@ -499,7 +648,7 @@ func (rr *resolveRun) failRun(ctx context.Context, err error) error {
 	case errors.Is(err, gitops.ErrPushRefused) || workflowsDenied(err):
 		return rr.refused(ctx, err)
 	case agent.CannotStart(err):
-		s.Log.Error("resolve-conflicts failed: the agent cannot start", "issue", r.is.Number, "agent", r.agent.Name, "error", err)
+		s.Log.Error("resolve-conflicts failed: the agent cannot start", rr.logAttrs("agent", r.agent.Name, "error", err)...)
 		return rr.end(ctx, resolveFailed, fmt.Sprintf("❌ **`/ai resolve-conflicts` failed:** %s\n\nNothing was pushed: `%s` is as it was. You can merge `%s` into `%s` by hand.\n\n%s\n\n[Run log](%s).",
 			oneLine(err.Error()), head, base, head, cannotStartAdvice(err, "post `/ai resolve-conflicts` again"), s.RunURL))
 	}
@@ -521,10 +670,10 @@ func (rr *resolveRun) deferRun(ctx context.Context, lim *agent.UsageLimitError) 
 	if err := s.States.Work.Discard(ctx); err != nil {
 		s.Log.Error("cannot reset the working tree after /ai resolve-conflicts", "issue", n, "error", err)
 	}
-	s.Log.Warn("resolve-conflicts", "issue", n, "branch", rr.pr.Head, "base", rr.pr.Base, "conflicts", rr.conflicts, "outcome", "deferred")
+	s.Log.Warn("resolve-conflicts", rr.logAttrs("branch", rr.pr.Head, "base", rr.pr.Base, "conflicts", rr.conflicts, "outcome", "deferred")...)
 	body := s.deferralBody(r.agent.Name, lim) + fmt.Sprintf("\n\nNothing was pushed: `%s` is as it was.", rr.pr.Head)
 	if len(r.ci) > 0 {
-		body += "\n\n" + ciSection(r.ci, "The command stopped before it pushed, so they are kept here", fmt.Sprintf("on the branch `%s`", rr.pr.Head))
+		body += "\n\n" + rr.ciSection("The command stopped before it pushed, so they are kept here", fmt.Sprintf("on the branch `%s`", rr.pr.Head))
 	}
 	if limitSpent(lim, r.spent) {
 		body += "\n\n" + r.deferredClosing(lim.ResetAt)
@@ -556,18 +705,18 @@ func (rr *resolveRun) fail(ctx context.Context, err error) error {
 func (rr *resolveRun) end(ctx context.Context, outcome, text string) error {
 	r, s, n := rr.run, rr.run.s, rr.run.is.Number
 	if err := s.States.Work.Discard(ctx); err != nil {
-		s.Log.Error("cannot reset the working tree after /ai resolve-conflicts", "issue", n, "error", err)
+		s.Log.Error("cannot reset the working tree after /ai resolve-conflicts", rr.logAttrs("error", err)...)
 	}
 	level := slog.LevelInfo
 	ok := outcome == resolveUpToDate || outcome == resolveClean || outcome == resolveResolved
 	if !ok {
 		level = slog.LevelWarn
 	}
-	s.Log.Log(ctx, level, "resolve-conflicts", "issue", n, "branch", rr.pr.Head, "base", rr.pr.Base, "conflicts", rr.conflicts, "outcome", outcome)
+	s.Log.Log(ctx, level, "resolve-conflicts", rr.logAttrs("branch", rr.pr.Head, "base", rr.pr.Base, "conflicts", rr.conflicts, "outcome", outcome)...)
 	s.setAgentLabel(ctx, n, rr.label)
 	body := text
 	if !ok && len(r.ci) > 0 {
-		body += "\n\n" + ciSection(r.ci, "The command stopped before it pushed, so they are kept here", fmt.Sprintf("on the branch `%s`", rr.pr.Head))
+		body += "\n\n" + rr.ciSection("The command stopped before it pushed, so they are kept here", fmt.Sprintf("on the branch `%s`", rr.pr.Head))
 	}
 	if rr.ranAgent {
 		if outcome == resolveFailed {
@@ -576,5 +725,30 @@ func (rr *resolveRun) end(ctx context.Context, outcome, text string) error {
 			body += "\n\n" + r.closing(usage.OK)
 		}
 	}
+	if rr.own {
+		return s.finishOwn(ctx, n, r.claim.ID, replyBody(rr.cmd, body))
+	}
 	return s.finishRun(ctx, n, r.claim.ID, replyBody(rr.cmd, body))
+}
+
+// finishOwn replaces the claim of a run on a pull request linked to no ticket with its report: there
+// is no ticket, so no next possible actions block and no cost section (FR-8). A claim the sweep
+// rewrote is left as it is, as finishRun does.
+func (s *Service) finishOwn(ctx context.Context, pull, commentID int64, body string) error {
+	if lost, err := s.claimSwept(ctx, pull, commentID); err != nil {
+		s.Log.Warn("cannot tell whether the run was marked lost", "pull", pull, "error", err)
+	} else if lost {
+		s.Log.Warn("run marked lost: its report is not posted", "pull", pull, "run", s.RunID)
+		return nil
+	}
+	return s.T.EditComment(ctx, commentID, body)
+}
+
+// spend is what the runs done for the run's context spent: the ticket and its pull requests, or the
+// pull request of its own (FR-6).
+func (rr *resolveRun) spend(ctx context.Context, comments []forge.Comment) (float64, error) {
+	if rr.own {
+		return rr.run.s.pullSpend(ctx, rr.pr.Number)
+	}
+	return rr.run.s.ticketSpend(ctx, rr.run.is.Number, comments)
 }

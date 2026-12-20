@@ -531,14 +531,34 @@ type apiPull struct {
 	State   string `json:"state"`
 	Merged  bool   `json:"merged"`
 	Head    struct {
-		Ref string `json:"ref"`
+		Ref    string       `json:"ref"`
+		RepoID int64        `json:"repo_id"`
+		Repo   *apiPullRepo `json:"repo"`
 	} `json:"head"`
 	Base struct {
-		Ref string `json:"ref"`
+		Ref    string `json:"ref"`
+		RepoID int64  `json:"repo_id"`
 	} `json:"base"`
 	User struct {
 		Login string `json:"login"`
 	} `json:"user"`
+}
+
+// apiPullRepo is the repository a pull request's head is in; null for a deleted fork.
+type apiPullRepo struct {
+	FullName string `json:"full_name"`
+}
+
+// fork tells whether the head is in another repository than the base, or in one Gitea no longer
+// returns, and names it when it can.
+func (p apiPull) fork() (bool, string) {
+	switch {
+	case p.Head.Repo == nil:
+		return true, ""
+	case p.Head.RepoID != p.Base.RepoID:
+		return true, p.Head.Repo.FullName
+	}
+	return false, ""
 }
 
 // Gitea has no draft flag in its API: a pull request is a draft when its title starts with one of
@@ -560,8 +580,10 @@ func splitWIP(title string) (string, bool) {
 
 func (p apiPull) toDomain() forge.PullRequest {
 	title, draft := splitWIP(p.Title)
+	fork, headRepo := p.fork()
 	return forge.PullRequest{Number: p.Number, Title: title, Body: p.Body, URL: p.HTMLURL, Open: p.State == "open",
-		Head: p.Head.Ref, Base: p.Base.Ref, Author: p.User.Login, Merged: p.Merged, Draft: draft}
+		Head: p.Head.Ref, Base: p.Base.Ref, Author: p.User.Login, Merged: p.Merged, Draft: draft,
+		Fork: fork, HeadRepo: headRepo}
 }
 
 // ListMergedPullRequests reads the closed pull requests and keeps those that were merged.
@@ -597,7 +619,7 @@ func (c *Client) FindPullRequest(ctx context.Context, head string) (forge.PullRe
 		return forge.PullRequest{}, err
 	}
 	for _, p := range all {
-		if p.Head == head {
+		if p.Head == head && !p.Fork { // a fork's branch of the same name is not the repository's
 			return p, nil
 		}
 	}

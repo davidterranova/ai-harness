@@ -38,6 +38,27 @@ func report(r usage.Record) string { return "✅ done\n\n" + usage.Format(r) }
 
 func near(a, b float64) bool { return math.Abs(a-b) < 1e-9 }
 
+// The run of `/ai resolve-conflicts` on a pull request linked to no ticket records the pull request as
+// its ticket and no workflow: it counts for the pull request, as a ticket of its own (#420, AC-4).
+func TestCollectCountsAResolveRunOnAPullRequestOfItsOwn(t *testing.T) {
+	ctx := context.Background()
+	now := time.Now().UTC()
+	mem := forge.NewMemory(workflow.ExclusiveScopes)
+	pr, err := mem.CreatePullRequest(ctx, forge.PullRequest{Title: "Docs", Head: "docs/x", Base: "main", Author: "alice"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mem.AddComment(pr.Number, "ai-bot", report(rec("r1", pr.Number, now, 0.48)))
+	tickets, err := Collect(ctx, mem, "ai-bot", budgets{}, now.Add(-time.Hour), discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := Aggregate(tickets, now.Add(-time.Hour), now.Add(time.Hour)).Tickets
+	if len(rows) != 1 || rows[0].Number != pr.Number || !rows[0].Pull || !near(rows[0].SpendUSD, 0.48) || rows[0].Runs != 1 {
+		t.Errorf("rows %+v, want pull request #%d with $0.48 in one run", rows, pr.Number)
+	}
+}
+
 // TestCollectAndAggregate reads a repository with runs in and before the period.
 func TestCollectAndAggregate(t *testing.T) {
 	ctx := context.Background()

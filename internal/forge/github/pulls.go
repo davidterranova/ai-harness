@@ -32,20 +32,35 @@ type apiPull struct {
 	MergedAt *time.Time `json:"merged_at"`
 	User     apiUser    `json:"user"`
 	Head     struct {
-		Ref string `json:"ref"`
-		SHA string `json:"sha"`
+		Ref  string   `json:"ref"`
+		SHA  string   `json:"sha"`
+		Repo *apiRepo `json:"repo"`
 	} `json:"head"`
 	Base struct {
-		Ref string `json:"ref"`
+		Ref  string   `json:"ref"`
+		Repo *apiRepo `json:"repo"`
 	} `json:"base"`
 }
 
+// apiRepo is the repository a pull request's head or base is in; null for a deleted fork.
+type apiRepo struct {
+	ID       int64  `json:"id"`
+	FullName string `json:"full_name"`
+}
+
 func (p apiPull) toDomain() forge.PullRequest {
-	return forge.PullRequest{
+	out := forge.PullRequest{
 		Number: p.Number, Title: p.Title, Body: p.Body, URL: p.HTMLURL, Open: p.State == "open",
 		Head: p.Head.Ref, Base: p.Base.Ref, Author: p.User.Login, Merged: p.MergedAt != nil,
 		Draft: p.Draft,
 	}
+	switch head := p.Head.Repo; {
+	case head == nil:
+		out.Fork = true
+	case p.Base.Repo == nil || head.ID != p.Base.Repo.ID:
+		out.Fork, out.HeadRepo = true, head.FullName
+	}
+	return out
 }
 
 func (c *Client) pulls(ctx context.Context, q url.Values) ([]forge.PullRequest, error) {
@@ -68,7 +83,7 @@ func (c *Client) FindPullRequest(ctx context.Context, head string) (forge.PullRe
 		return forge.PullRequest{}, err
 	}
 	for _, p := range found {
-		if p.Head == head {
+		if p.Head == head && !p.Fork {
 			return p, nil
 		}
 	}

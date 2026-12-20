@@ -560,7 +560,7 @@ func (m *Memory) FindPullRequest(_ context.Context, head string) (PullRequest, e
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for _, pr := range m.Pulls {
-		if pr.Head == head && pr.Open {
+		if pr.Head == head && pr.Open && !pr.Fork {
 			return pr, nil
 		}
 	}
@@ -568,6 +568,18 @@ func (m *Memory) FindPullRequest(_ context.Context, head string) (PullRequest, e
 }
 
 func (m *Memory) CreatePullRequest(_ context.Context, pr PullRequest) (PullRequest, error) {
+	pr.Fork, pr.HeadRepo = false, "" // a pull request created through the port is from the repository
+	return m.addPull(pr), nil
+}
+
+// AddForkPullRequest adds an open pull request, and its issue, whose head branch is in the repository
+// headRepo, "" for a fork the platform no longer returns.
+func (m *Memory) AddForkPullRequest(pr PullRequest, headRepo string) PullRequest {
+	pr.Fork, pr.HeadRepo = true, headRepo
+	return m.addPull(pr)
+}
+
+func (m *Memory) addPull(pr PullRequest) PullRequest {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	pr.Number = int64(900 + len(m.Pulls))
@@ -579,7 +591,7 @@ func (m *Memory) CreatePullRequest(_ context.Context, pr PullRequest) (PullReque
 	m.Pulls = append(m.Pulls, pr)
 	// A pull request is also an issue with the same number, as in Gitea.
 	m.issues[pr.Number] = &memIssue{Issue: Issue{Number: pr.Number, Title: pr.Title, Body: pr.Body, Open: true, IsPull: true}, updated: time.Now()}
-	return pr, nil
+	return pr
 }
 
 func (m *Memory) MarkPullRequestReady(_ context.Context, number int64) error {
