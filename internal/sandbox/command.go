@@ -1,0 +1,158 @@
+package sandbox
+
+import (
+	"context"
+	"errors"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+)
+
+// ReadOnlyPath is a path of the checkout a command cannot write, whether or not it exists.
+type ReadOnlyPath struct {
+	// Name is the path relative to the checkout.
+	Name string
+	// Dir tells whether it is a directory; it sets what covers it when it is missing.
+	Dir bool
+}
+
+// ReadOnlyInCheckout are the paths of the checkout a command cannot write (FR-11): the Claude
+// settings, and the git configuration and hooks the engine's own git would run.
+var ReadOnlyInCheckout = []ReadOnlyPath{{".claude", true}, {".git/config", false}, {".git/hooks", true}}
+
+// Bwrap is the name of the bubblewrap executable, looked up on PATH.
+const Bwrap = "bwrap"
+
+// Spec is one sandboxed command.
+type Spec struct {
+	// Bwrap is the path of bwrap.
+	Bwrap string
+	// Exe is the harness executable, run inside as `sandbox-exec`; it is bound read-only.
+	Exe string
+	// Policy gives the environment allowlist.
+	Policy Policy
+	// Env is the engine's environment, filtered through Policy.Env.
+	Env []string
+	// Dir is the checkout: writable, the command's working directory.
+	Dir string
+	// Tmp is the call's own temporary directory: writable, TMPDIR.
+	Tmp string
+	// Caches are the toolchain caches the engine resolved outside the sandbox: writable.
+	Caches []string
+	// Hidden are covered by an empty tmpfs: the engine's run directory, the Claude configuration and
+	// the host's temporary directory (HiddenPaths).
+	Hidden []string
+	// Socket is the egress proxy's Unix socket, the one socket bound in.
+	Socket string
+	// Args is the command and its arguments.
+	Args []string
+}
+
+// HiddenPaths are the paths covered by an empty tmpfs for a job: the engine's run directory, the
+// Claude configuration of home, and the host's temporary directory (over which the call's own
+// temporary directory is bound).
+func HiddenPaths(runDir, home string) []string {
+	h := []string{os.TempDir(), runDir}
+	if home != "" {
+		h = append(h, filepath.Join(home, ".claude"), filepath.Join(home, ".config", "claude"))
+	}
+	return h
+}
+
+// BwrapArgs is the bwrap argument list of spec, without bwrap itself. The order matters: the root is bound
+// read-only, the hidden paths get a tmpfs, then the writable paths, then the read-only paths of the
+// checkout, then the socket and the harness executable are bound over them.
+func (s Spec) BwrapArgs() []string {
+	a := []string{
+		"--unshare-user", "--unshare-pid", "--unshare-ipc", "--unshare-net", "--unshare-uts", "--unshare-cgroup-try",
+		"--die-with-parent", "--new-session",
+		"--ro-bind", "/", "/",
+		"--proc", "/proc", "--dev", "/dev",
+	}
+	for _, h := range s.Hidden {
+		a = append(a, "--tmpfs", h)
+	}
+	for _, w := range append([]string{s.Dir, s.Tmp}, s.Caches...) {
+		if w != "" {
+			a = append(a, "--bind", w, w)
+		}
+	}
+	a = append(a, readOnlyArgs(s.Dir)...)
+	if s.Socket != "" {
+		a = append(a, "--bind", s.Socket, s.Socket)
+	}
+	if s.Exe != "" {
+		a = append(a, "--ro-bind", s.Exe, s.Exe)
+	}
+	a = append(a, "--clearenv")
+	for _, kv := range FilterEnv(s.Env, s.Policy.Env) {
+		k, v, _ := strings.Cut(kv, "=")
+		a = append(a, "--setenv", k, v)
+	}
+	proxy := "http://" + ProxyAddr
+	a = append(a,
+		"--setenv", "HTTPS_PROXY", proxy, "--setenv", "HTTP_PROXY", proxy,
+		"--setenv", "https_proxy", proxy, "--setenv", "http_proxy", proxy,
+		"--setenv", "NO_PROXY", "", "--setenv", "no_proxy", "",
+		"--setenv", "TMPDIR", s.Tmp,
+		"--chdir", s.Dir,
+		"--", s.Exe, "sandbox-exec", "--socket", s.Socket, "--",
+	)
+	return append(a, s.Args...)
+}
+
+// readOnlyArgs makes each path of ReadOnlyInCheckout read-only, existing or not (FR-11): an existing one
+// is bound read-only over itself, so bwrap fails, and the command with it, when it cannot be; a missing
+// directory gets an empty read-only tmpfs, and a missing file /dev/null, so a command cannot create it
+// in the writable checkout. A path under a missing parent is skipped when the parent is not a
+// directory: nothing can be created under it, and a checkout with no .git directory gets none.
+func readOnlyArgs(dir string) []string {
+	var a []string
+	for _, r := range ReadOnlyInCheckout {
+		p := filepath.Join(dir, r.Name)
+		if parent := filepath.Dir(p); parent != filepath.Clean(dir) {
+			if st, err := os.Stat(parent); err != nil || !st.IsDir() {
+				continue
+			}
+		}
+		_, err := os.Lstat(p)
+		switch {
+		case err == nil || !errors.Is(err, fs.ErrNotExist):
+			a = append(a, "--ro-bind", p, p)
+		case r.Dir:
+			a = append(a, "--tmpfs", p, "--remount-ro", p)
+		default:
+			a = append(a, "--ro-bind", os.DevNull, p)
+		}
+	}
+	return a
+}
+
+// Command is the exec.Cmd of spec: bwrap, which runs `harness sandbox-exec` inside.
+func Command(ctx context.Context, spec Spec) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, spec.Bwrap, spec.BwrapArgs()...)
+	cmd.Dir = spec.Dir
+	// bwrap itself gets no credential either: --clearenv covers the command, this covers bwrap.
+	cmd.Env = FilterEnv(spec.Env, []string{"PATH"})
+	return cmd
+}
+
+// FilterEnv keeps the variables of env named in allowed.
+func FilterEnv(env, allowed []string) []string {
+	var out []string
+	for _, kv := range env {
+		k, _, ok := strings.Cut(kv, "=")
+		if !ok {
+			continue
+		}
+		for _, n := range allowed {
+			if k == n {
+				out = append(out, kv)
+				break
+			}
+		}
+	}
+	return out
+}

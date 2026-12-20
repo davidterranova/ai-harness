@@ -48,7 +48,8 @@ func TestRunCheckHasNoToken(t *testing.T) {
 			t.Fatalf("%s is not among the variables a check must not see", name)
 		}
 	}
-	out, err := runCheck(context.Background(), t.TempDir(), "env")
+	sb, _ := testSandbox(t)
+	out, err := newCheckRunner(sb)(context.Background(), t.TempDir(), "env")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,7 +65,8 @@ func TestRunCheckPassesWhenItLeavesABackgroundProcess(t *testing.T) {
 	if testing.Short() {
 		t.Skip("waits out the 10 second wait delay")
 	}
-	out, err := runCheck(context.Background(), t.TempDir(), "sleep 14 & echo passed; exit 0")
+	sb, _ := testSandbox(t)
+	out, err := newCheckRunner(sb)(context.Background(), t.TempDir(), "sleep 14 & echo passed; exit 0")
 	if err != nil {
 		t.Fatalf("err = %v, want nil for a command that exited 0 (out %q)", err, out)
 	}
@@ -80,7 +82,8 @@ func TestRunCheckKillsItsProcessGroupWhenStopped(t *testing.T) {
 	pidFile := filepath.Join(dir, "pid")
 	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
 	defer cancel()
-	_, err := runCheck(ctx, dir, "sleep 60 & echo $! > "+pidFile+"; wait")
+	sb, _ := testSandbox(t)
+	_, err := newCheckRunner(sb)(ctx, dir, "sleep 60 & echo $! > "+pidFile+"; wait")
 	if err == nil {
 		t.Fatal("a check its context stopped passed")
 	}
@@ -160,12 +163,19 @@ func TestProcExiting(t *testing.T) {
 // directory; it returns the configuration's path and the state's.
 func writeHookConfig(t *testing.T, mode string, checks []string, callEnd time.Time) (string, string) {
 	t.Helper()
+	sb, _ := testSandbox(t)
+	return writeHookConfigWith(t, mode, checks, callEnd, sb.hookSandbox())
+}
+
+// writeHookConfigWith is writeHookConfig with the sandbox the configuration names, nil for none.
+func writeHookConfigWith(t *testing.T, mode string, checks []string, callEnd time.Time, sb *agent.HookSandbox) (string, string) {
+	t.Helper()
 	dir := t.TempDir()
 	state := filepath.Join(dir, "state.json")
 	if err := agent.WriteHookState(state, agent.HookOutcome{}); err != nil {
 		t.Fatal(err)
 	}
-	cfg := agent.HookConfig{V: agent.HookConfigVersion, Mode: mode, Checks: checks, Dir: t.TempDir(), CallEnd: callEnd, State: state}
+	cfg := agent.HookConfig{V: agent.HookConfigVersion, Mode: mode, Checks: checks, Dir: t.TempDir(), CallEnd: callEnd, State: state, Sandbox: sb}
 	b, err := json.Marshal(cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -214,6 +224,8 @@ func TestCheckHookCommand(t *testing.T) {
 	if err := os.WriteFile(failingState, []byte("{"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	// #448 FR-13: a configuration that names no sandbox policy runs no check.
+	noPolicy, _ := writeHookConfigWith(t, agent.HookChecks, []string{"touch " + marker + "; exit 1"}, time.Time{}, nil)
 	tests := []struct {
 		name  string
 		args  []string
@@ -225,6 +237,7 @@ func TestCheckHookCommand(t *testing.T) {
 		{"a configuration that is gone", []string{"--config", filepath.Join(t.TempDir(), "hook.json")}, stopEvent("x"), "read the hook configuration"},
 		{"AC-13: an unreadable state", []string{"--config", failing}, stopEvent("COMMIT: x"), "parse the hook state"},
 		{"an input that is not JSON", []string{"--config", passing}, "nope", "parse the stop hook's input"},
+		{"#448: no sandbox policy", []string{"--config", noPolicy}, stopEvent("COMMIT: x"), "names no sandbox policy"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -239,7 +252,7 @@ func TestCheckHookCommand(t *testing.T) {
 		})
 	}
 	if _, err := os.Stat(marker); err == nil {
-		t.Error("a check ran though the hook could not read its state")
+		t.Error("a check ran though the hook could not read its state or had no sandbox policy")
 	}
 }
 
