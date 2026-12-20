@@ -222,6 +222,64 @@ func TestADesignLostByTheWriteFailsTheRun(t *testing.T) {
 	}
 }
 
+// A description the engine built without the reported design is never written: the run fails, with a
+// comment, and the description is unchanged (#446).
+func TestABuiltBodyWithoutTheReportedDesignIsNotWritten(t *testing.T) {
+	ctx := context.Background()
+	design := designDoc("v1", noOptions, oneDecision, allCovered)
+	runner := &scriptRunner{replies: []agent.Result{designReply("Designed.", design)}}
+	mem, svc := designSetup(t, runner, "status/architecture")
+	// A design block cut short: its opening marker is left without the closing one, so the block
+	// insertDesign adds closes the stray one, and the design the body holds is not the reported one.
+	start := refinedBody(refinement{Ticket: ticket("v1")}, originalRequest)
+	at := strings.Index(start, originalBegin)
+	start = start[:at] + designBegin + "\nA design cut short.\n\n" + start[at:]
+	if err := mem.EditIssueBody(ctx, 5, start); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := svc.RunState(ctx, 5); err != nil {
+		t.Fatal(err)
+	}
+
+	// The cost section and the next-actions block that the failure adds are not the design's write.
+	if got := nextactions.Strip(rawBody(t, mem, 5)); strings.TrimSpace(got) != strings.TrimSpace(start) {
+		t.Errorf("the description is unchanged:\n%s", got)
+	}
+	is, _ := mem.GetIssue(ctx, 5)
+	c := lastComment(mem, 5)
+	if !is.HasLabel("ai/failed") || !strings.Contains(c, "the design was not written in the description") || !strings.Contains(c, "/ai retry") || strings.Contains(c, "designed this ticket") {
+		t.Fatalf("the run fails and says why: labels %v\n%s", is.Labels, c)
+	}
+}
+
+// A refinement keeps what another job wrote in the description while the refiner ran (#446).
+func TestRefinementKeepsAWriteMadeDuringTheRun(t *testing.T) {
+	ctx := context.Background()
+	design := designDoc("written during the run", twoOptions, noDecisions, uncovered)
+	var mem *forge.Memory
+	runner := &hookRunner{scriptRunner: scriptRunner{replies: []agent.Result{{Text: "SUMMARY: Reworded.\n\nTICKET:\n" + ticket("v2")}}}}
+	runner.before = func() {
+		is, err := mem.GetIssue(ctx, 5)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := mem.EditIssueBody(ctx, 5, insertDesign(is.Body, renderDesign(design))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mem, svc := designSetup(t, runner, "status/refinement")
+
+	if ran, err := svc.RunState(ctx, 5); err != nil || !ran {
+		t.Fatalf("refiner: %t %v", ran, err)
+	}
+
+	got := rawBody(t, mem, 5)
+	if d, ok := currentDesign(got); !ok || d != design || !strings.Contains(got, "(v2)") {
+		t.Fatalf("the refined ticket is written and the design written during the run is kept:\n%s", got)
+	}
+}
+
 // `/ai approve` tells a ticket never designed apart from one whose description lost its design (#446).
 func TestApproveTellsNoDesignFromALostDesign(t *testing.T) {
 	tests := []struct {

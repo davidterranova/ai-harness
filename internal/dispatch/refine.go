@@ -454,7 +454,12 @@ func (r *stateRun) writeRefinement(ctx context.Context, rf refinement, original,
 // run, nil when none. ai/working stays on until the report is posted (FR-8).
 func (r *stateRun) deliverRefinement(ctx context.Context, rf refinement, previous *designVerdict, in refineInput) error {
 	s, number := r.s, r.is.Number
-	w, err := r.writeRefinement(ctx, rf, in.original, r.is.Body)
+	// The description is read right before it is written, so a write made during the run is kept (#446).
+	current, err := s.T.GetIssue(ctx, number)
+	if err != nil {
+		return fmt.Errorf("read the description of #%d before writing the refinement: %w", number, err)
+	}
+	w, err := r.writeRefinement(ctx, rf, in.original, current.Body)
 	if err != nil {
 		return err
 	}
