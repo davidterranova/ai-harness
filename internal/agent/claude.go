@@ -42,6 +42,9 @@ type ClaudeCLI struct {
 	WaitDelay time.Duration
 	// Now gives the end of a run, from which a usage limit's reset time is read; time.Now when nil.
 	Now func() time.Time
+	// HookExe is the absolute path of the harness executable a call's Stop hook runs (`check-hook`);
+	// a request with a StopHook fails to start without it.
+	HookExe string
 }
 
 // DefaultWaitDelay is the WaitDelay of a ClaudeCLI that sets none.
@@ -61,6 +64,8 @@ type InputFiles struct {
 	Prompt string
 	// Agents holds the subagent definitions (JSON), for --agents; used only when the run delegates.
 	Agents string
+	// Settings holds the call's Stop hook (#423), for --settings; empty when the call has none.
+	Settings string
 }
 
 // engineDenied are the tools the engine refuses to every run, the main agent's and each subagent's,
@@ -114,6 +119,11 @@ func Args(req Request, in InputFiles) []string {
 	args = append(args, engineDenied...)
 	if req.Agent.Effort != "" {
 		args = append(args, "--effort", req.Agent.Effort)
+	}
+	// The Stop hook's settings come from a file the engine wrote outside the checkout, on top of the
+	// repository's own settings (#423).
+	if in.Settings != "" {
+		args = append(args, "--settings", in.Settings)
 	}
 	if req.Resume != "" {
 		args = append(args, "--resume", req.Resume)
@@ -279,12 +289,26 @@ func (c *ClaudeCLI) Run(ctx context.Context, req Request) (Result, error) {
 		return Result{}, err
 	}
 	defer remove()
+	ctx, cancel := context.WithTimeout(ctx, req.Agent.Timeout)
+	defer cancel()
+	// Each call gets its own hook files, a resume included, so its count of blocks starts at 0 (FR-4).
+	hook, err := writeHookFiles(ctx, req, c.HookExe)
+	if err != nil {
+		return Result{}, err
+	}
+	defer hook.remove()
+	in.Settings = hook.settingsPath()
+	res, err := c.run(ctx, bin, req, in)
+	res.StopHook = hook.outcome()
+	return res, err
+}
+
+// run runs the CLI once with the input files in, within ctx, the call's own context.
+func (c *ClaudeCLI) run(ctx context.Context, bin string, req Request, in InputFiles) (Result, error) {
 	args := Args(req, in)
 	if err := checkArgs(args); err != nil {
 		return Result{}, err
 	}
-	ctx, cancel := context.WithTimeout(ctx, req.Agent.Timeout)
-	defer cancel()
 	cmd := exec.CommandContext(ctx, bin, args...)
 	cmd.Dir = req.Dir
 	// A process that exits before it reads all of its input is no failure of its own: os/exec ignores
@@ -309,7 +333,7 @@ func (c *ClaudeCLI) Run(ctx context.Context, req Request) (Result, error) {
 		cmd.Stdout = io.MultiWriter(&stdout, tw)
 		defer tw.flush()
 	}
-	err = cmd.Run()
+	err := cmd.Run()
 	if errors.Is(err, syscall.E2BIG) {
 		// The arguments and the environment together are too large, though no argument is alone.
 		return Result{}, &StartError{Reason: "the command line and the environment of claude are too large", Err: err}

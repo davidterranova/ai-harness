@@ -670,6 +670,9 @@ type Request struct {
 	Resume string
 	// MaxTurns is the call's turn limit; 0 means the agent's own (Agent.MaxTurns).
 	MaxTurns int
+	// StopHook, when set, gives the call a Stop hook that runs `harness check-hook` each time the agent
+	// tries to stop (#423); nil gives none.
+	StopHook *StopHook
 }
 
 // ResumeKind says why a call resumed the session of an earlier one; empty for a fresh call.
@@ -711,6 +714,9 @@ type Result struct {
 	// SessionID is the CLI's session of the call, which Request.Resume can resume; empty when the
 	// stream gives none or gives one that is not a UUID.
 	SessionID string
+	// StopHook is what the call's Stop hook did, read back from its state after the call; nil for a
+	// call without a hook.
+	StopHook *HookOutcome
 	// Problems are the harness problems the reply reported on `PROBLEM:` lines, distinct, in reply
 	// order, at most five; the dispatcher fills them when it takes the lines out of Text.
 	Problems []string

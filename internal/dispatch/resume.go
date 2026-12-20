@@ -166,6 +166,9 @@ func (r *agentCalls) call(ctx context.Context, req agent.Request, kind agent.Res
 	ctx, cancel := r.s.withDeadline(ctx)
 	defer cancel()
 	res, err := r.s.Runner.Run(ctx, req)
+	if h := res.StopHook; h != nil {
+		r.s.Log.Info("stop hook", "issue", r.issue, "agent", req.Agent.Name, "blocks", h.Blocks, "reasons", h.Reasons)
+	}
 	res.Delegation = req.Delegation
 	res.Text = neutralise(res.Text)
 	res.Text, res.Problems = ExtractProblems(res.Text)

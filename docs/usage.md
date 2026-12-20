@@ -26,7 +26,7 @@ New tickets use `feature@9` in this repository (the **feature** issue template, 
 |---|---|---|
 | Refinement | `status/refinement` | New tickets land here, and the **refiner** starts (read-only). It asks its questions first, all in one comment, if it cannot refine without guessing. Then it rewrites the description in the refinement template (below) and keeps your original request, collapsed, at the bottom. Its report lists the assumptions to check. See [Refine and approve a ticket](#refine-and-approve-a-ticket). |
 | Todo | `status/todo` | Nothing. Approved tickets, and the parts of a split, wait here. |
-| In Progress | `status/in-progress` | The **implementer** works on branch `ai/<number>-<title>`. The engine runs the repository's checks (one retry if they fail), commits as `ai-bot`, pushes, opens a pull request that closes the ticket, and moves the ticket to In Review. |
+| In Progress | `status/in-progress` | The **implementer** works on branch `ai/<number>-<title>`. Each time it tries to stop, the repository's checks run, and a failing one sends it back to work, at most 2 times per call ([the check at stop](#the-turn-limit-and-retries)). The engine then runs the checks again (one retry if they fail), commits as `ai-bot`, pushes, opens a pull request that closes the ticket, and moves the ticket to In Review. |
 | In Review | `status/in-review` | The engine runs the checks on the pull request branch, then the **reviewer** reviews it with their results (read-only; it checks each requirement of the ticket). See [The review](#the-review). No blocking issue: a comment review, and the ticket waits for you. Changes needed: a review headed "changes requested", and the ticket goes back to In Progress (at most 3 [review rounds](#the-review) by default, `limits.review_rounds`: the last round posts its review and stops for you). Gitea refuses "request changes" from a pull request's own author, so on the bot's pull requests that review is a comment. |
 | Done | `status/done` | Merging the pull request closes the ticket, which moves it here. |
 
@@ -390,6 +390,18 @@ An agent's run goes on in the same Claude session (`claude -p --resume`) in two 
 
 A resumed run's footer says `resumed ×<n>`, and it has a usage record for each resumed call ([What it costs](#what-it-costs)). A run deferred by the usage limit, or run again with `/ai retry`, starts a fresh session.
 
+**The check at stop.** Inside each call, before any of the retries above, the agent learns whether its work passes. The engine gives the CLI a settings file (`--settings`) with a Stop hook that runs `harness check-hook` each time the agent tries to stop:
+
+- **The implementer** (In Progress, its fix rounds, the bug flow's Fix, `/ai resolve-conflicts`, and the replay of `harness eval`) runs the project's checks, in order, up to the first that fails. A failing check blocks the stop: the agent reads the check's name and the last 4,000 characters of its output, and goes on in the same session. A repository with no check gets no hook.
+- **The reproducer** runs the command of its `TEST:` line, which must fail. A report with no `TEST:` line, a command that does not run (exit 126 or 127, or killed) or a command that passes blocks the stop, with the reason and the output.
+- **The bound.** The hook blocks at most 2 times per call, counted in its own state, not by the agent; the third stop is allowed. Each call starts at 0, a check retry and a turn-limit resume included. A stop whose message holds a `NEEDS_INPUT:` question runs nothing.
+- **The time.** The hook's checks run inside the call, so their time counts against the agent's `timeout` and the job deadline. A check stops at the engine's per-check limit (15 minutes), at the job deadline, or 1 minute before the call's end, and a check stopped that way allows the stop: the agent's change then reaches the engine's checks instead of being lost to the timeout.
+- **The turns.** After a block, the agent works on in the same call: its turns count against the same `--max-turns`, and a call that reaches it is resumed as above. The opt-in real-CLI test (`HARNESS_CLAUDE_IT=1`, `TestStopHookIntegration`) checks this with the pinned CLI.
+- **The backstop.** The engine never trusts the hook in place of its own checks, since the agent can write in the checkout: after every call it runs the checks (or the `TEST:` command) as above, with the same retry and the same failure report. With a passing hook, the checks therefore run twice. When the hook does not run (a repository whose `.claude/settings.json` sets `disableAllHooks`) or fails (its reason goes to its standard error, and the stop is allowed), the engine's checks decide alone.
+- **Isolation.** The hook's files (the settings, the configuration with the engine's check list, the state) lie outside the checkout, readable by their owner only, and are removed after the call: a change to the checkout's `.ai-harness/project.yaml` does not change what the hook runs. The checks, in the hook and in the engine's own step, run without the forge token and without the Claude credential (`CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_API_KEY`), and a stopped check is killed with every process it started.
+
+The job log has one `stop hook` entry per call with a hook, with the number of blocks and the checks or `TEST:` outcomes that caused them.
+
 Every agent is told its limits, so it can plan to finish inside them. The task of each of its calls, a check or report retry's follow-up included, ends with a "Limits of this run" section that is never cut to fit the task's size:
 
 ```markdown
@@ -401,6 +413,8 @@ Every agent is told its limits, so it can plan to finish inside them. The task o
 
 - **Turns** is the agent's `max_turns`, with the repository's and the state's settings applied.
 - **Time** is the smaller of the agent's `timeout` and the time left before the job deadline, measured when the call starts, and says which of the two it is: "40 min, the call's timeout" or "about 35 min, until the job deadline". It is written in whole minutes, rounded down, with hours from 60 minutes on ("1 h 20 min"), and "less than 1 min" below one minute.
+
+- **At stop**, only in a call with a Stop hook (see [the check at stop](#the-turn-limit-and-retries)), says that the project's checks, or the reproducer's `TEST:` command, run each time the agent tries to stop, at most 2 times, and that their time counts against the time above. It is the one line of the section that is not a value.
 
 A value the engine does not know (0) is left out, and a call that knows neither gets no section. The section gives no budget or spend, and no advice. The task of a turn-limit resume is the message above, unchanged, followed by the section of the resumed segment: its turns (half the agent's `max_turns`, rounded up) and its time, measured when the resume starts. Each agent's prompt says, in one line, what happens at each limit: the turn limit may lead to one resume with half the turns, and a second stop fails the run; at the timeout or the job deadline, the run stops and fails, and nothing of its work is pushed or posted apart from the failure.
 
