@@ -152,11 +152,35 @@ func (r *stateRun) review(ctx context.Context) error {
 	if _, err := s.States.Work.PrepareBranch(ctx, pr.Head, pr.Base); err != nil {
 		return err
 	}
+	// The commit checked out is the one the review looks at, even when the branch moves during the run.
+	reviewed, err := s.States.Work.HeadCommit(ctx)
+	if err != nil {
+		return fmt.Errorf("read the commit under review: %w", err)
+	}
 	checks, err := r.checkReport(ctx)
 	if err != nil {
 		return err
 	}
-	t := ReviewTask(s.Repo, r.is, pr, checks).and(s.technicalDesign(ctx, r.is.Body)...)
+	// One number feeds the task, the heading, the review marker (the fix part's title) and the stop
+	// message, and the cap in force bounds them all (plan, Inc 4: after the cap the ticket waits for a
+	// human). It is read before the run, so the task and the heading cannot differ (A-12).
+	st, err := s.reviewCount(ctx, number, r.comments)
+	if err != nil {
+		return err
+	}
+	rounds, roundCap := st.Round(), st.Cap
+	rr := reviewRound{Round: rounds, Cap: roundCap, Head: reviewed}
+	prev, found, err := s.previousReview(ctx, pr, number)
+	if err != nil {
+		return err
+	}
+	var prevID int64
+	if found {
+		rr.Prev, prevID = &prev, prev.ID
+	}
+	rr.Mode, rr.Reason = s.roundMode(ctx, number, pr, rr.Prev, reviewed)
+	s.Log.Info("review round", "issue", number, "agent", r.agent.Name, "round", rounds, "cap", roundCap, "mode", rr.Mode, "reason", rr.Reason, "previous_review", prevID)
+	t := ReviewTask(s.Repo, r.is, pr, checks, rr).and(s.technicalDesign(ctx, r.is.Body)...)
 	parent, fixable := false, false
 	if own, ok, err := s.ownParentBranch(ctx, number, r.w); err != nil {
 		return err
@@ -187,24 +211,16 @@ func (r *stateRun) review(ctx context.Context) error {
 	}
 	verdict := strings.ToLower(m[1])
 	body := strings.TrimSpace(verdictLine.ReplaceAllString(res.Text, ""))
-	// One number feeds the heading, the review marker (the fix part's title) and the stop message, and
-	// the cap in force bounds them all (plan, Inc 4: after the cap the ticket waits for a human).
-	st, err := s.reviewCount(ctx, number, r.comments)
-	if err != nil {
-		return err
-	}
-	rounds, roundCap := st.Round(), st.Cap
-	s.Log.Info("review round", "issue", number, "agent", r.agent.Name, "round", rounds)
 
 	// The ticket's status, not the review state, sends the work back. Gitea refuses "request changes"
 	// from a pull request's own author, which the bot is when the implementer opened it.
 	state := forge.ReviewComment
-	head := "🤖 **AI review: no blocking issue found.** A human still approves and merges."
+	head := approveHeading
 	if verdict == "changes" {
 		if pr.Author != s.Bot {
 			state = forge.ReviewRequestChanges
 		}
-		head = fmt.Sprintf("🤖 **AI review: changes requested** (round %d of %d).", rounds, roundCap)
+		head = fmt.Sprintf("%s (round %d of %d).", changesHeading, rounds, roundCap)
 	}
 	// A fix part holds the blocking code findings. Without any blocking finding the engine can read, it
 	// holds the review's text whole; only when every finding it read is about the pull request does the
@@ -221,7 +237,7 @@ func (r *stateRun) review(ctx context.Context) error {
 			return fmt.Errorf("label events of #%d: %w", number, err)
 		}
 		entry = entryID(events, r.state.Label)
-		text += "\n\n" + fmt.Sprintf(reviewMarkerFmt, number, entry, rounds)
+		text += "\n\n" + fmt.Sprintf(reviewMarkerFmt, number, entry, rounds, reviewed)
 	}
 	if err := s.T.CreateReview(ctx, pr.Number, state, text+"\n\n"+r.closing(usage.OK)); err != nil {
 		return fmt.Errorf("post the review: %w", err)
@@ -359,15 +375,24 @@ func (r *stateRun) checkReport(ctx context.Context) (string, error) {
 // prBodyLimit is how much of the pull request description a review task holds.
 const prBodyLimit = 6000
 
-// ReviewTask is the prompt of a review round. The pull request description and the ticket body are
-// cut in the order of A-1; the instructions and the checks report never are.
-func ReviewTask(repo string, is forge.Issue, pr forge.PullRequest, checks string) task {
-	return task{
-		fixed(instructionsPart, "", fmt.Sprintf("Review pull request #%d of the repository %s: branch `%s` into `%s`. The branch is checked out in the current directory; see the change with `git diff origin/%s...HEAD` and `git log origin/%s..HEAD`.\n\n", pr.Number, repo, pr.Head, pr.Base, pr.Base, pr.Base)),
+// approveHeading starts the review of an approval.
+const approveHeading = aiReviewHeading + " no blocking issue found.** A human still approves and merges."
+
+// ReviewTask is the prompt of a review round: the round and its cap (FR-1), where to see the change,
+// and in a later round the previous review (FR-6). The pull request description, the previous review
+// and the ticket body are cut in the order of A-1; the instructions and the checks report never are.
+func ReviewTask(repo string, is forge.Issue, pr forge.PullRequest, checks string, rr reviewRound) task {
+	t := task{
+		fixed(instructionsPart, "", fmt.Sprintf("This is review round %d of %d.\n\nReview pull request #%d of the repository %s: branch `%s` into `%s`. The branch is checked out in the current directory; %s\n\n",
+			rr.Round, rr.Cap, pr.Number, repo, pr.Head, pr.Base, changeInstructions(pr, rr))),
 		clipped(ticketBodyPart, rankTicketBody, fmt.Sprintf("## Ticket #%d: %s\n\n", is.Number, is.Title), nextactions.Strip(is.Body), ticketBodyLimit, "\n\n"),
 		clipped(descriptionPart, rankDescription, "## Pull request description\n\n", nextactions.Strip(pr.Body), prBodyLimit, "\n\n"),
 		fixed(checksPart, "", "## Checks\n\n"+checks+"\n"),
 	}
+	if rr.Prev != nil {
+		t = t.and(previousReviewSection(*rr.Prev))
+	}
+	return t
 }
 
 // Rework sends a ticket in review back to the implementer when a human asked for changes, by an

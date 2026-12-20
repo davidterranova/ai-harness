@@ -37,6 +37,11 @@ type Workspace interface {
 	// ApplyCI is for `/ai apply-ci` alone (D13): an agent run never calls it.
 	ApplyCI(ctx context.Context, patch, message string, want []gitops.PathBlob) (string, error)
 	Diffstat(ctx context.Context) (string, error)
+	// HeadCommit is the full hash of the checked-out HEAD: the commit a review looked at.
+	HeadCommit(ctx context.Context) (string, error)
+	// Ancestry tells whether a commit is an ancestor of HEAD, fetching the history a shallow checkout
+	// lacks first.
+	Ancestry(ctx context.Context, branch, base, commit string) (gitops.Ancestry, error)
 }
 
 var _ Workspace = gitops.Repo{}

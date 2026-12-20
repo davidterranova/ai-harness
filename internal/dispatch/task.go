@@ -18,6 +18,7 @@ const (
 	rankReviewFeedback
 	rankDescription
 	rankDesign
+	rankPreviousReview
 	rankRefined
 	rankSplit
 	rankOriginal
@@ -271,6 +272,8 @@ const (
 	checksPart       = "the checks report"
 	findingsPart     = "the challenge's findings"
 	wholeFeaturePart = "the note on the whole feature"
+	// previousReviewPart is the previous review in a later review round.
+	previousReviewPart = "the previous review"
 )
 
 // answerSection is the answer to the agent's last question, a fixed section a person shortens by

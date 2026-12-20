@@ -173,7 +173,7 @@ func TestAGrantActsOnTheReviewAtTheCap(t *testing.T) {
 				t.Fatal(err)
 			}
 			for _, task := range runner.tasks[1:] {
-				if strings.HasPrefix(task, "Review pull request") {
+				if strings.Contains(task, "Review pull request #") {
 					t.Errorf("the reviewer ran after the grant")
 				}
 			}

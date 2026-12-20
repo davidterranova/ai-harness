@@ -54,7 +54,7 @@ func TestReviewTaskStatesACutOfThePullRequestDescription(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			desc := strings.Repeat("d", tt.size)
-			task := ReviewTask("o/r", is, forge.PullRequest{Number: 2, Body: desc}, "checks").String()
+			task := ReviewTask("o/r", is, forge.PullRequest{Number: 2, Body: desc}, "checks", firstRound).String()
 			if tt.wantNote == "" {
 				if !strings.Contains(task, desc) || strings.Contains(task, "Cut here to fit") {
 					t.Errorf("the description must appear whole, with no cut note")

@@ -12,6 +12,7 @@ import (
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/gitops"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
 )
 
@@ -23,7 +24,7 @@ import (
 //   - fix-part: in the part's body, so the part of the round is found again;
 //   - merge-trunk: in the part's body, when the trunk could not be merged into the parent branch.
 const (
-	reviewMarkerFmt  = "<!-- ai-harness:review #%d entry=%d round=%d -->"
+	reviewMarkerFmt  = "<!-- ai-harness:review #%d entry=%d round=%d head=%s -->"
 	fixRoundFmt      = "<!-- ai-harness:fix-round #%d entry=%d source=%s:%d -->"
 	fixBusyFmt       = "<!-- ai-harness:fix-busy #%d entry=%d source=%s:%d -->"
 	fixResumeFmt     = "<!-- ai-harness:fix-resume #%d entry=%d retry=%d -->"
@@ -32,11 +33,22 @@ const (
 )
 
 var (
-	reviewMarker = regexp.MustCompile(`<!-- ai-harness:review #(\d+) entry=(\d+) round=(\d+) -->`)
+	// reviewMarker reads both forms of the review marker: the commit the review looked at (head=, group
+	// 4) is missing from a review posted before the engine recorded it.
+	reviewMarker = regexp.MustCompile(`<!-- ai-harness:review #(\d+) entry=(\d+) round=(\d+)(?: head=(\S+))? -->`)
 	fixRoundTag  = regexp.MustCompile(`<!-- ai-harness:fix-round #(\d+) entry=(\d+) source=(review|comment):(\d+) -->`)
 	// headingRound is the round in the heading of an AI review that requested changes.
 	headingRound = regexp.MustCompile(`\A🤖 \*\*AI review: changes requested\*\* \(round (\d+) of \d+\)`)
 )
+
+// reviewedCommit is the commit a review marker records, in lower case, or "" when the value is not a
+// full commit hash: such a value counts as no recorded commit (EC-4) and never reaches git.
+func reviewedCommit(value string) string {
+	if !gitops.IsCommitHash(value) {
+		return ""
+	}
+	return strings.ToLower(value)
+}
 
 // The kinds of source a fix round is claimed for: a review of the parent pull request (the AI's or a
 // person's), or a person's `/ai fix` comment.

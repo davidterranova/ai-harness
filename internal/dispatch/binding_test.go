@@ -140,7 +140,7 @@ func TestTasksHoldTheTechnicalDesign(t *testing.T) {
 			}
 			base := []string{
 				WorkTask(svc.Repo, is, nil, "ai/4-issue-4", false, nil).String(),
-				ReviewTask(svc.Repo, is, pr, checks).String(),
+				ReviewTask(svc.Repo, is, pr, checks, firstRound).String(),
 			}
 			for i, task := range runner.tasks {
 				if len(tt.want) == 0 {
@@ -170,11 +170,18 @@ func reviewVerdict(t *testing.T, design, change string) agent.Result {
 // reviewVerdictWith is reviewVerdict with extra text added to the task, such as wholeFeatureTask.
 func reviewVerdictWith(t *testing.T, design, change, extra string) agent.Result {
 	t.Helper()
-	_, svc := setup(t, &fakeRunner{})
 	is := forge.Issue{Number: 1, Title: "Render the report", Body: "Render the report as a table.\n\n" + renderDesign(design)}
+	return reviewRoundVerdict(t, is, firstRound, extra+
+		"\n## Change under review\n\nThe pull request holds exactly this diff (review it as given; do not look for another):\n\n```diff\n"+change+"\n```\n")
+}
+
+// reviewRoundVerdict runs the real reviewer on the ticket in the given round, with the changes it
+// reviews described inline in extra, and returns its report.
+func reviewRoundVerdict(t *testing.T, is forge.Issue, rr reviewRound, extra string) agent.Result {
+	t.Helper()
+	_, svc := setup(t, &fakeRunner{})
 	pr := forge.PullRequest{Number: 2, Head: "ai/1-render-the-report", Base: "main"}
-	task := ReviewTask("homelab/ai-harness", is, pr, "").String() + extra + svc.technicalDesign(context.Background(), is.Body).String() +
-		"\n## Change under review\n\nThe pull request holds exactly this diff (review it as given; do not look for another):\n\n```diff\n" + change + "\n```\n"
+	task := ReviewTask("homelab/ai-harness", is, pr, "", rr).String() + svc.technicalDesign(context.Background(), is.Body).String() + extra
 	cfg, err := agent.Load(os.DirFS("../../harness"))
 	if err != nil {
 		t.Fatal(err)
