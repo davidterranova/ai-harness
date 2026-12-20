@@ -62,6 +62,19 @@ func TestEveryRefusalWritesTheMarker(t *testing.T) {
 			e.command(t, 4, "0123456789ab")
 			return lastComment(e.mem, 4)
 		}, true},
+		{"an /ai apply-ci whose handoff is already applied", func(t *testing.T) string {
+			e := newApplyEnv(t)
+			e.mem.SetFile("main", ciFile, ciBefore)
+			if _, err := e.mem.Comment(ctx, 4, "❌ failed\n\n"+ciSectionAt(e.ci, ciNotInBranch)); err != nil {
+				t.Fatal(err)
+			}
+			e.command(t, 4, e.digest)
+			if first := lastComment(e.mem, 4); strings.Contains(first, refusedTag) {
+				t.Errorf("the apply itself is marked refused:\n%s", first)
+			}
+			e.command(t, 4, e.digest)
+			return lastComment(e.mem, 4)
+		}, true},
 		{"an /ai resolve-conflicts without a workflow", conversation(none, "/ai resolve-conflicts", 7), true},
 		{"a move to the state the ticket is in", func(t *testing.T) string {
 			mem, svc, _ := moveSetup(t, "feature@6", "in-progress")

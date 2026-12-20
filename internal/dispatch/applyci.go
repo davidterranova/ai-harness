@@ -291,7 +291,7 @@ func (s *Service) applyHandoff(ctx context.Context, number int64, cmd Command, d
 	for _, m := range cihandoff.AppliedRe.FindAllStringSubmatch(h.text, -1) {
 		if m[1] == digest {
 			s.Log.Info("CI handoff already applied", "issue", number, "digest", digest, "author", cmd.Author, "commit", m[2])
-			return fmt.Sprintf("The CI changes of `%s` were applied in `%s`. Nothing was written.", digest, m[2]), nil
+			return refusal(fmt.Sprintf("The CI changes of `%s` were applied in `%s`. Nothing was written.", digest, m[2])), nil
 		}
 	}
 	changes, err := parseHandoffPatch(h.patch)
