@@ -697,7 +697,9 @@ func (s *Service) fixOnParent(ctx context.Context, number int64, cmd Command, is
 		}
 		return true, s.refuse(ctx, number, cmd, text)
 	case part.Number == 0:
-		return true, s.refuse(ctx, number, cmd, fmt.Sprintf("The fix round stopped; the reason is in a comment on #%d. Comment `/ai retry` there once it is fixed.", ticket))
+		// The command claimed the round, which failed or was deferred to run later: it was acted on, so
+		// the reply carries no refusal marker (FR-8).
+		return true, s.replyNext(ctx, number, cmd, fmt.Sprintf("The fix round stopped; the reason is in a comment on #%d. Comment `/ai retry` there once it is fixed.", ticket), ticket, false)
 	}
 	// The part is open: a person's request starts the review count again (FR-5).
 	restartErr := s.recordHumanRestart(ctx, ticket, src)

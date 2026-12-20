@@ -248,8 +248,9 @@ func (c *collector) counts(n, number int64) bool {
 // wholeLife reads what may report the runs done for an issue: its comments and, for a ticket, those of
 // its pull requests, or for a pull request its own reviews and line comments. It returns them with
 // the numbers it read, and sets the ticket's budget (none for a pull request) and outcome events
-// (read from a ticket's own comments, where the engine records them, and from the reviews of its pull
-// requests, for their blocking findings).
+// (read from a ticket's own comments, where the engine records them, from the reviews of its pull
+// requests, for their blocking findings, and for a pull request linked to no ticket, from the replies
+// to the commands in its conversation and line comments).
 func (c *collector) wholeLife(ctx context.Context, is forge.Issue, t *Ticket) (items []item, read []int64, err error) {
 	comments, err := c.src.ListComments(ctx, is.Number)
 	if err != nil {
@@ -265,6 +266,11 @@ func (c *collector) wholeLife(ctx context.Context, is forge.Issue, t *Ticket) (i
 		}
 	}
 	whole := Items{Comments: comments}
+	if is.IsPull {
+		// A pull request read as a ticket of its own is linked to no ticket: its conversation holds
+		// replies to commands only, not a ticket's records (FR-8, FR-9).
+		whole = Items{PullComments: comments}
+	}
 	for _, p := range pulls {
 		pr, err := c.pullItems(ctx, p, p != is.Number)
 		if err != nil {
@@ -279,7 +285,7 @@ func (c *collector) wholeLife(ctx context.Context, is forge.Issue, t *Ticket) (i
 			}
 		}
 	}
-	if !is.IsPull && c.signals != nil {
+	if c.signals != nil {
 		events, err := c.signals.Events(ctx, is.Number, whole)
 		if err != nil {
 			return nil, nil, fmt.Errorf("outcomes of #%d: %w", is.Number, err)
