@@ -66,7 +66,7 @@ type options struct {
 
 func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv func(string) string) error {
 	if len(args) == 0 {
-		return errors.New("usage: harness <validate|sync-labels|sync-board|sync-issue|sync-pull|reconcile|dispatch|onboard|onboard-request|upgrade|digest|stats|workflows|claude-version|version> [flags]")
+		return errors.New("usage: harness <validate|sync-labels|sync-board|sync-issue|sync-pull|reconcile|dispatch|onboard|onboard-request|upgrade|digest|stats|eval|workflows|claude-version|version> [flags]")
 	}
 	cmd, rest := args[0], args[1:]
 	switch cmd {
@@ -88,6 +88,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 		return runWorkflows(ctx, rest, stdout, stderr, getenv)
 	case "clone":
 		return runClone(ctx, rest, stdout, stderr, getenv)
+	case "eval":
+		return runEval(ctx, rest, stdout, stderr, getenv)
 	}
 	fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
 	fs.SetOutput(stderr)
