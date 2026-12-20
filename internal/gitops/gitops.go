@@ -14,6 +14,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 )
 
 // ProtectedPrefixes are paths an agent may not change: a same-repository pull request runs CI with
@@ -462,6 +463,51 @@ func (r Repo) Push(ctx context.Context, branch string) error {
 func (r Repo) Diffstat(ctx context.Context) (string, error) {
 	out, err := r.git(ctx, "show", "--stat", "--format=", "HEAD")
 	return strings.TrimSpace(out), err
+}
+
+// ErrNoCommit is a commit the checkout does not hold, or a ref with no commit before a time.
+var ErrNoCommit = errors.New("no such commit")
+
+// FetchRef fetches remoteRef from origin into localRef, replacing what localRef held, such as a pull
+// request's refs/pull/<n>/head, which a clone does not fetch.
+func (r Repo) FetchRef(ctx context.Context, remoteRef, localRef string) error {
+	_, err := r.git(ctx, "fetch", "--quiet", "origin", "+"+remoteRef+":"+localRef)
+	return err
+}
+
+// LastCommitBefore is the last commit of ref committed before t, following only first parents when
+// firstParent is set (a base branch's own history). It wraps ErrNoCommit when there is none.
+func (r Repo) LastCommitBefore(ctx context.Context, ref string, t time.Time, firstParent bool) (string, error) {
+	args := []string{"rev-list", "-1"}
+	if firstParent {
+		args = append(args, "--first-parent")
+	}
+	args = append(args, fmt.Sprintf("--before=@%d", t.Unix()), ref, "--")
+	out, err := r.git(ctx, args...)
+	if err != nil {
+		return "", err
+	}
+	commit := strings.TrimSpace(out)
+	if commit == "" {
+		return "", fmt.Errorf("last commit of %s before %s: %w", ref, t.UTC().Format(time.RFC3339), ErrNoCommit)
+	}
+	return commit, nil
+}
+
+// CheckoutDetached checks out the commit with a detached HEAD. A commit the checkout does not hold
+// wraps ErrNoCommit.
+func (r Repo) CheckoutDetached(ctx context.Context, commit string) error {
+	if _, err := r.git(ctx, "cat-file", "-e", commit+"^{commit}"); err != nil {
+		return fmt.Errorf("commit %s: %w", commit, ErrNoCommit)
+	}
+	_, err := r.git(ctx, "checkout", "--quiet", "--detach", commit)
+	return err
+}
+
+// SetRef points ref at the commit.
+func (r Repo) SetRef(ctx context.Context, ref, commit string) error {
+	_, err := r.git(ctx, "update-ref", ref, commit)
+	return err
 }
 
 // Clone clones url into dir, shallow when depth is positive, authenticating through the same one-off

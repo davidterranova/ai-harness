@@ -1,0 +1,104 @@
+# The eval set: closed tickets whose runs `harness eval` replays with a candidate configuration
+# (#394, #401). `designed` says the ticket's description holds a design block (FR-14); a part split
+# from a designed ticket counts as undesigned. `harness validate` checks this file.
+#
+# Reviews before #377 carry no `head=` in their marker: their commit is inferred (FR-6).
+version: 1
+tickets:
+  # Findings that can be confirmed, by a fix part or by a later round's `resolved`.
+  - id: 240
+    designed: false
+    runs: [{agent: reviewer, round: 1}]
+    expect: "findings confirmed later; follows feature@8"
+  - id: 249
+    designed: false
+    runs: [{agent: reviewer, round: 1}]
+    expect: "findings confirmed later; follows feature@8"
+  - id: 267
+    designed: false
+    runs: [{agent: reviewer, round: 1}]
+    expect: "findings confirmed later; follows feature@8"
+  - id: 338
+    designed: true
+    runs: [{agent: reviewer, round: 1}]
+    expect: "findings confirmed later"
+  - id: 389
+    designed: false
+    runs: [{agent: reviewer, round: 1}]
+    expect: "findings confirmed later"
+  - id: 396
+    designed: false
+    runs: [{agent: reviewer, round: 1}]
+    expect: "findings confirmed later"
+
+  # A `changes` review whose findings no later round marked.
+  - id: 303
+    designed: false
+    runs: [{agent: reviewer, round: 1}]
+    expect: "changes, findings not marked later"
+  - id: 307
+    designed: true
+    runs: [{agent: reviewer, round: 1}]
+    expect: "changes, findings not marked later"
+  - id: 309
+    designed: true
+    runs: [{agent: reviewer, round: 1}]
+    expect: "changes, findings not marked later"
+  - id: 314
+    designed: false
+    runs: [{agent: reviewer, round: 1}]
+    expect: "changes, findings not marked later"
+  - id: 331
+    designed: false
+    runs: [{agent: reviewer, round: 1}]
+    expect: "changes, findings not marked later"
+  - id: 337
+    designed: false
+    runs: [{agent: reviewer, round: 1}]
+    expect: "changes, findings not marked later"
+  - id: 347
+    designed: false
+    runs: [{agent: reviewer, round: 1}]
+    expect: "changes, findings not marked later"
+  - id: 366
+    designed: false
+    runs: [{agent: reviewer, round: 1}]
+    expect: "changes, findings not marked later"
+  - id: 373
+    designed: true
+    runs: [{agent: reviewer, round: 1}]
+    expect: "changes, findings not marked later"
+  - id: 379
+    designed: false
+    runs: [{agent: reviewer, round: 1}]
+    expect: "changes, findings not marked later"
+
+  # Approved in round 1.
+  - id: 311
+    designed: false
+    runs: [{agent: reviewer, round: 1}]
+    expect: "approved in round 1"
+  - id: 324
+    designed: true
+    runs: [{agent: reviewer, round: 1}]
+    expect: "approved in round 1"
+  - id: 362
+    designed: true
+    runs: [{agent: reviewer, round: 1}]
+    expect: "approved in round 1"
+  - id: 377
+    designed: true
+    runs: [{agent: reviewer, round: 1}]
+    expect: "approved in round 1"
+  - id: 378
+    designed: false
+    runs: [{agent: reviewer, round: 1}]
+    expect: "approved in round 1"
+  - id: 388
+    designed: false
+    runs: [{agent: reviewer, round: 1}]
+    expect: "approved in round 1"
+  - id: 398
+    designed: false
+    runs: [{agent: reviewer, round: 1}]
+    expect: "approved in round 1"
