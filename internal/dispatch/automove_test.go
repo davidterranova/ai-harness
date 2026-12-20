@@ -111,7 +111,7 @@ func autoSetup(t *testing.T, runner agent.Runner, ref, status, body string, leve
 	return mem, svc
 }
 
-const cleanRefinement = "SUMMARY: Settled the format.\nDESIGN: not needed — one package changes\nTICKET:\n"
+const cleanRefinement = "SUMMARY: Settled the format.\nDESIGN: not needed — one package changes\nSIZE: small — one package\nTICKET:\n"
 
 // AC-8, AC-13, AC-20, AC-24, AC-34, FR-15: a refiner round under each level and version.
 func TestRefinementMovesOnUnderAuto(t *testing.T) {
@@ -129,7 +129,7 @@ func TestRefinementMovesOnUnderAuto(t *testing.T) {
 		"auto, record says guided": {ref: "feature@10", level: project.AutonomyAuto, record: true, report: cleanRefinement + ticket("v1"), want: "status/refinement"},
 		"auto on feature@9":        {ref: "feature@9", level: project.AutonomyAuto, report: cleanRefinement + ticket("v1"), want: "status/refinement"},
 		"auto, verdict required": {ref: "feature@10", level: project.AutonomyAuto, want: "status/refinement", note: "the design verdict is `required`",
-			report: "SUMMARY: s\nDESIGN: required — a new port\nTICKET:\n" + ticket("v1")},
+			report: "SUMMARY: s\nDESIGN: required — a new port\nSIZE: large — a new port\nTICKET:\n" + ticket("v1")},
 		// A missing verdict and a split are held by refineHolds (TestRefineHolds).
 	}
 	for name, tt := range tests {

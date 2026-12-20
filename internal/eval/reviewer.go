@@ -42,7 +42,7 @@ func (Reviewer) Originals(ctx context.Context, src Source, t Ticket) ([]Original
 		if run.Agent != AgentReviewer {
 			continue
 		}
-		o := Original{Ticket: t.ID, Round: run.Round, Designed: t.Designed, HasDesign: designed,
+		o := Original{Ticket: t.ID, Round: run.Round, Designed: t.Designed, HasDesign: designed, Size: t.Size,
 			Spec: dispatch.ReplaySpec{Ticket: t.ID, Agent: AgentReviewer, Round: run.Round}}
 		i := slices.IndexFunc(h.Reviews, func(r dispatch.ReviewRecord) bool { return r.Round == run.Round })
 		if i < 0 {

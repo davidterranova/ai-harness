@@ -692,7 +692,7 @@ const challengeRetry = "Finish with your report in the format of the task: the l
 func amendRetry(verdict bool) string {
 	d := ""
 	if verdict {
-		d = " a `DESIGN:` line with your verdict and its reason,"
+		d = " a `DESIGN:` line with your verdict and its reason, a `SIZE:` line with the ticket's size and its reason,"
 	}
 	return "Finish with the full report in the format of the task: a `SUMMARY:` line," + d + " a `FINDINGS:` block with one line per finding (`F-<n> applied` or `F-<n> declined: <reason>`), then `TICKET:` with every section of the template and every ID of the current version, then a `SUBTICKET: <title>` section per part of the split."
 }
@@ -702,7 +702,7 @@ func amendRetry(verdict bool) string {
 func amendTask(amends []*challengeFinding) string {
 	var b strings.Builder
 	b.WriteString("\n## Findings to apply\n\nA challenger read the current refined version above and made the findings below. Apply each one you agree with, and change nothing else but what that change makes necessary. Keep every ID. Decline a finding that removes or relaxes what the author asked for, or that overturns what a person decided in the discussion.\n\n")
-	b.WriteString("In your report, put a `FINDINGS:` block between the `SUMMARY:` line (and the `DESIGN:` line, if any) and `TICKET:`, with one line per finding: `F-<n> applied`, or `F-<n> declined: <one-line reason>`.\n")
+	b.WriteString("In your report, put a `FINDINGS:` block between the `SUMMARY:` line (and the `DESIGN:` and `SIZE:` lines, if any) and `TICKET:`, with one line per finding: `F-<n> applied`, or `F-<n> declined: <one-line reason>`.\n")
 	for _, f := range amends {
 		fmt.Fprintf(&b, "\n### F-%d (%s)\n\n", f.N, strings.Join(f.IDs, ", "))
 		if p := strings.TrimSpace(f.Part); p != "" && !strings.EqualFold(p, "ticket") {

@@ -2,8 +2,9 @@
 # agent until a person sends it on: `/ai refine` to Refinement, `/ai design` to Architecture (a
 # ticket never refined goes to Refinement first, and its approval sends it to Architecture).
 # `/ai back` sends a ticket in Todo back to Backlog. It also publishes the moves that the engine makes
-# under the `auto` involvement level (`auto_approved`, `auto_started`), which this release does not
-# make yet. The rest is version 9.
+# by itself under the `auto` involvement level once a round ends cleanly: Refinement and Architecture
+# to Todo (`auto_approved`), then Todo to In Progress (`auto_started`). None leads to Done. The rest is
+# version 9.
 name: feature
 version: 10
 board: Feature

@@ -215,11 +215,12 @@ func TestParseRefinementReadsTheVerdictBeforeTheTicket(t *testing.T) {
 	}
 }
 
-// refinerReport is a refiner's report with the given DESIGN: line (none when empty).
+// refinerReport is a refiner's report with the given DESIGN: line, and a SIZE: line (neither when
+// empty).
 func refinerReport(design, marker string) agent.Result {
 	text := "SUMMARY: Settled it.\n\n"
 	if design != "" {
-		text += "DESIGN: " + design + "\n\n"
+		text += "DESIGN: " + design + "\n\nSIZE: medium — two files in one package\n\n"
 	}
 	return agent.Result{Text: text + "TICKET:\n" + ticket(marker)}
 }
@@ -258,10 +259,10 @@ func TestRefinerGivesADesignVerdictOnFeature9Only(t *testing.T) {
 			if !tt.ask {
 				return
 			}
-			if !strings.Contains(task, "The description holds no verdict yet.") {
+			if !strings.Contains(task, "The description holds no verdict and no size yet.") {
 				t.Errorf("task says there is no verdict yet:\n%s", task)
 			}
-			if !strings.Contains(got, verdictBlock("**Design:** required. it adds a workflow version")) {
+			if !strings.Contains(got, verdictBlock("**Design:** required. it adds a workflow version\n**Size:** medium. two files in one package")) {
 				t.Errorf("verdict block:\n%s", got)
 			}
 			if strings.Index(got, "(v1)") > strings.Index(got, verdictBegin) || strings.Index(got, verdictEnd) > strings.Index(got, originalBegin) {
@@ -288,7 +289,7 @@ func TestRefinerReplacesTheVerdictAndSaysItChanged(t *testing.T) {
 		t.Fatalf("refiner: %t %v", ran, err)
 	}
 	task := runner.tasks[0]
-	if !strings.Contains(task, "as a person may have edited it:\n\n"+edited) {
+	if !strings.Contains(task, "as a person may have edited them:\n\n"+edited) {
 		t.Errorf("task misses the current verdict:\n%s", task)
 	}
 	if strings.Contains(task, verdictBegin) || strings.Count(task, "Small, says @dev.") != 1 {

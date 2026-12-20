@@ -3,7 +3,7 @@ workflows:
   default: feature
   enabled:
     feature: 9   # new tickets; tickets pinned to an older version keep its rules (D10)
-    bug: 2       # bug@1 plus Confirm → Fix by the engine under `autonomy: auto`, which this repository does not set
+    bug: 1
 
 # Must pass before an agent's change is pushed. They run in the checkout, in the runner image's
 # Go variant (harness-runner:<tag>-go).

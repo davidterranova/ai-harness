@@ -8,6 +8,14 @@ name: reviewer
 description: Reviews the implementer's pull request; the engine posts the review
 prompt: prompts/reviewer.md
 model: strong
+# model_by_size chooses the model by the ticket's size (the refiner's SIZE: line) and design, cell by
+# cell: small, medium, large, and the same with _designed. None is on. The plan's starting hypothesis:
+# small -> {model: default, effort: high}; medium_designed -> {model: default, effort: high} if eval
+# agrees; large, and medium without a design -> strong (no cell). Turn a cell on only once the cell's
+# totals in a `harness eval --agent reviewer` report with --model default hold up against one with
+# --model strong (docs/usage.md, "Model by ticket size").
+# model_by_size:
+#   small: {model: default, effort: high}
 max_turns: 40
 timeout: 20m
 tools:

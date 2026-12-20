@@ -377,6 +377,48 @@ func TestReviewWithoutAVerdictFails(t *testing.T) {
 	}
 }
 
+// FR-9, AC-6 of #422: under `autonomy: auto`, on a version that publishes the engine's `auto_*`
+// moves, a reviewer's approval merges nothing: the pull request stays open and the ticket in review.
+func TestReviewApprovalUnderAutoMergesNothing(t *testing.T) {
+	ctx := context.Background()
+	runner := &scriptRunner{replies: []agent.Result{
+		{Text: "COMMIT: build: add a Makefile (#4)\n\nAdds the targets."},
+		{Text: "Fine.\n\nVERDICT: approve"},
+	}}
+	mem, svc, _ := reviewSetup(t, runner)
+	w, _ := featureV3(t).Get(workflow.Ref{Name: "feature", Version: 3})
+	w.Transitions = append(w.Transitions, workflow.Transition{From: "todo", To: "in-progress", By: []string{workflow.EventActor(workflow.EventAutoStarted)}})
+	cat, err := workflow.NewCatalog(w)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc.States.Catalog = cat
+	svc.States.Project = project.Config{Autonomy: project.AutonomyAuto}
+
+	if ran, err := svc.RunState(ctx, 4); err != nil || !ran || status(mem, 4) != "status/in-review" {
+		t.Fatalf("implementer: %t %v, status %s", ran, err, status(mem, 4))
+	}
+	if ran, err := svc.RunState(ctx, 4); err != nil || !ran {
+		t.Fatalf("reviewer: %t %v", ran, err)
+	}
+	if len(mem.Pulls) != 1 {
+		t.Fatalf("pulls = %+v", mem.Pulls)
+	}
+	if pr := mem.Pulls[0]; !pr.Open || pr.Merged {
+		t.Errorf("after the approval, the pull request is open %t, merged %t; want open and not merged", pr.Open, pr.Merged)
+	}
+	is, _ := mem.GetIssue(ctx, 4)
+	if status(mem, 4) != "status/in-review" || !is.Open {
+		t.Errorf("after the approval, status %s, open %t; want status/in-review, open", status(mem, 4), is.Open)
+	}
+	if c := lastComment(mem, 4); strings.Contains(c, "ai-harness:auto-move") {
+		t.Errorf("the approval made an engine move:\n%s", c)
+	}
+	if len(svc.opened) != 0 {
+		t.Errorf("the approval queued %v", svc.opened)
+	}
+}
+
 func TestReviewWithoutAPullRequestIsNotAFailure(t *testing.T) {
 	ctx := context.Background()
 	runner := &scriptRunner{replies: []agent.Result{{Text: "Fine.\nVERDICT: approve"}}}

@@ -34,13 +34,20 @@ func sample() Report {
 		ByModel:    []Total{{Key: "opus", Runs: 4, Failed: 1, Usage: usage.Usage{CostUSD: 1.73456}}},
 		ByWorkflow: []Total{{Key: "feature@6", Runs: 4, Failed: 1, Usage: usage.Usage{CostUSD: 1.73456}}},
 		ByWeek:     []Total{{Key: "2026-W51", Runs: 4, Failed: 1, Usage: usage.Usage{CostUSD: 1.73456}}},
+		Problems: []Problem{
+			{Text: "go version is refused", Runs: 2, Agents: []string{"implementer", "reviewer"},
+				Places: []Place{{Number: 4, Comment: 31}, {Number: 902, URL: "https://git/pulls/902#pullrequestreview-7"}}},
+			{Text: "docker is missing", Runs: 1, Agents: []string{"implementer"}, Places: []Place{{Number: 7, Comment: 40}}},
+		},
 	}
 }
+
+const server = "https://git.example/"
 
 func write(t *testing.T, r Report, by, format string) string {
 	t.Helper()
 	var b bytes.Buffer
-	if err := Write(&b, "homelab/cqrs", r, by, format); err != nil {
+	if err := Write(&b, server, "homelab/cqrs", r, by, format); err != nil {
 		t.Fatal(err)
 	}
 	return b.String()
@@ -156,8 +163,8 @@ func TestTheFormatsCarryTheSameRowsAndNumbers(t *testing.T) {
 
 // TestByPrintsOneTable: `--by` prints the table it names only (AC-2).
 func TestByPrintsOneTable(t *testing.T) {
-	headings := map[string]string{"ticket": "## Tickets", "agent": "## By agent", "model": "## By model", "workflow": "## By workflow", "week": "## By week", "challenge": "## Challenges", "outcome": "## Outcomes"}
-	keys := map[string][]string{"ticket": {"tickets", "over_budget"}, "agent": {"by_agent"}, "model": {"by_model"}, "workflow": {"by_workflow"}, "week": {"by_week"}, "challenge": {"challenges"}, "outcome": {"outcomes"}}
+	headings := map[string]string{"ticket": "## Tickets", "agent": "## By agent", "model": "## By model", "workflow": "## By workflow", "week": "## By week", "challenge": "## Challenges", "outcome": "## Outcomes", "problem": "## Problems"}
+	keys := map[string][]string{"ticket": {"tickets", "over_budget"}, "agent": {"by_agent"}, "model": {"by_model"}, "workflow": {"by_workflow"}, "week": {"by_week"}, "challenge": {"challenges"}, "outcome": {"outcomes"}, "problem": {"problems"}}
 	// The CSV tables are named as the JSON keys, except the outcome table's: its total is always one
 	// row, so its presence tells whether the table was written.
 	csvKeys := map[string][]string{"outcome": {"outcome_total"}}
@@ -200,13 +207,17 @@ func TestWithoutRunsTheTablesAreEmpty(t *testing.T) {
 		}
 	}
 	out := write(t, r, "", "json")
-	for _, key := range []string{"tickets", "over_budget", "by_agent", "by_model", "by_workflow", "by_week"} {
+	for _, key := range []string{"tickets", "over_budget", "by_agent", "by_model", "by_workflow", "by_week", "problems"} {
 		if !strings.Contains(out, `"`+key+`": []`) {
 			t.Errorf("json misses an empty %s:\n%s", key, out)
 		}
 	}
+	// AC-9: the Problems section says no run reported one.
+	if !strings.Contains(md, "## Problems") || !strings.Contains(md, NoProblems) {
+		t.Errorf("md misses the empty Problems section:\n%s", md)
+	}
 	// The challenger's counts and the outcome total are one row of zeros, never an empty table.
-	if cs := write(t, r, "", "csv"); strings.Count(cs, "table,") != 8 || len(csvTables(t, cs)) != 2 || len(csvTables(t, cs)["challenges"]) != 1 || len(csvTables(t, cs)["outcome_total"]) != 1 {
+	if cs := write(t, r, "", "csv"); strings.Count(cs, "table,") != 9 || len(csvTables(t, cs)) != 2 || len(csvTables(t, cs)["challenges"]) != 1 || len(csvTables(t, cs)["outcome_total"]) != 1 {
 		t.Errorf("csv:\n%s", cs)
 	}
 }
@@ -235,7 +246,7 @@ func TestTheFormatsCarryTheChallengeCounts(t *testing.T) {
 func TestWriteRefusesAnUnknownTableOrFormat(t *testing.T) {
 	tests := []struct{ by, format, flag string }{{"day", "md", "--by"}, {"", "xml", "--format"}}
 	for _, tt := range tests {
-		err := Write(&bytes.Buffer{}, "homelab/cqrs", sample(), tt.by, tt.format)
+		err := Write(&bytes.Buffer{}, server, "homelab/cqrs", sample(), tt.by, tt.format)
 		if err == nil || !strings.HasPrefix(err.Error(), tt.flag+":") {
 			t.Errorf("Write(%q, %q) = %v, want an error naming %s", tt.by, tt.format, err, tt.flag)
 		}

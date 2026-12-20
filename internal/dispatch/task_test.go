@@ -318,7 +318,8 @@ func TestTheStateAgentsTasksAreUnchangedUnderTheLimit(t *testing.T) {
 	split := []subticket{{Title: "Part one", Body: "One."}, {Title: "Part two", Body: "Two.", By: authorArchitect}}
 	refineHead := "Refine issue #3 of the repository o/r. The repository is checked out in the current directory, on its default branch `main`, for reading only.\n\n## Issue #3: Export\n\n### Original request\n\n"
 	refinedVersion := "\n### Current refined version\n\nThe ticket was refined before. Start from this version and change what the discussion asks for, such as a `/ai fix` instruction or an answer.\n\nRefined.\n"
-	verdict := "\n### Design verdict\n\nJudge whether this ticket needs a technical design by the architect before it is built, by the design criteria of your instructions. Give the verdict on a `DESIGN:` line between `SUMMARY:` and `TICKET:`: " + verdictLineHelp + ", with a one-line reason. On `/ai approve`, a ticket judged `required` goes to Architecture, where the architect designs it; any other goes on as it does today.\n\n"
+	verdict := "\n### Design verdict\n\nJudge whether this ticket needs a technical design by the architect before it is built, by the design criteria of your instructions. Give the verdict on a `DESIGN:` line between `SUMMARY:` and `TICKET:`: " + verdictLineHelp + ", with a one-line reason. On `/ai approve`, a ticket judged `required` goes to Architecture, where the architect designs it; any other goes on as it does today.\n\n" +
+		"Judge the ticket's size too, by the size criteria of your instructions, and give it on a `SIZE:` line between `SUMMARY:` and `TICKET:`: " + sizeLineHelp + ", with a one-line reason.\n\n"
 	answerText := "\n## Answer to your question, from @dev\n\nYes.\n"
 	challengeHead := "Challenge the refined ticket of issue #3 of the repository o/r before a person reads it. The repository is checked out in the current directory, on its default branch `main`, for reading only.\n\n## Issue #3: Export\n\n### Original request\n\n"
 	challengeReport := "\n## Your report\n\nEnd with the line `FINDINGS: none`, or with 1 to 6 findings, each in this form:\n\n```\nF-<n> <amend|cut|escalate>\nPart: <title of the part>   (only for a finding on a part of the proposed split; `Part: ticket` for the ticket itself when it has a split)\nIDs: <ID, …>   (or Summary, Context, Out of scope)\nFailure: <the failure it prevents, with the code path or the sentence of the ticket that shows it>\nProposed: <the text to put in the ticket>\n```\n"
@@ -330,9 +331,9 @@ func TestTheStateAgentsTasksAreUnchangedUnderTheLimit(t *testing.T) {
 		want string
 	}{
 		{"refiner, everything", RefineTask("o/r", is, comments, "main", "Refined.", "Original.", answer, verdictTask{Ask: true, Current: "Verdict."}),
-			refineHead + "Original.\n" + refinedVersion + verdict + "The verdict in the description now, as a person may have edited it:\n\nVerdict.\n\nJudge again: your verdict replaces it. If you change it, say why in its reason.\n" + discussion(comments) + answerText},
+			refineHead + "Original.\n" + refinedVersion + verdict + "The verdict and the size in the description now, as a person may have edited them:\n\nVerdict.\n\nJudge again: your verdict and your size replace them. If you change one, say why in its reason.\n" + discussion(comments) + answerText},
 		{"refiner, a first round", RefineTask("o/r", is, nil, "main", "", "", nil, verdictTask{Ask: true}),
-			refineHead + empty + "\n" + verdict + "The description holds no verdict yet.\n"},
+			refineHead + empty + "\n" + verdict + "The description holds no verdict and no size yet.\n"},
 		{"refiner, no verdict asked", RefineTask("o/r", is, comments, "main", "", "Original.", nil, verdictTask{}),
 			refineHead + "Original.\n" + discussion(comments)},
 		{"challenger, with principles", ChallengeTask("o/r", is, comments, "main", "Refined.", "Original.", true),
