@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -185,5 +186,39 @@ func TestHasOutcome(t *testing.T) {
 		if got := HasOutcome(body); got != want {
 			t.Errorf("HasOutcome(%q) = %t, want %t", body, got, want)
 		}
+	}
+}
+
+// TestBlockingClasses: the classes of the blocking findings of the reviewer's review that requested
+// changes, "" for one without a readable class; nothing for an approval or a person's review (FR-2,
+// FR-4, AC-1 to AC-6).
+func TestBlockingClasses(t *testing.T) {
+	_, svc := workSetup(t, &scriptRunner{}, &fakeWork{}, nil)
+	const classed = "**issue (blocking, test):** [test] no test covers FR-1\n`a.go:1`\n\nAdd one.\n\n" +
+		"**issue (blocking):** [bug] the export drops closed cards, open since round 1\n`a.go:9`\n\nKeep them.\n\n" +
+		"**issue (blocking):** [security] the token is logged\n`a.go:20`\n\nDrop it.\n\n" +
+		"**issue (non-blocking):** old\n`[pre-existing] c.go:3`\n\n" +
+		"**suggestion (non-blocking):** [design] rename it\n`a.go:30`\n"
+	approval := approveHeading + "\n\n**praise:** clear\n`a.go:1`\n\n<sub>reviewer · footer</sub>"
+	tests := []struct {
+		name   string
+		review forge.Review
+		want   []string
+		wantOK bool
+	}{
+		{"classes, a tag outside the set, a pre-existing finding", forge.Review{Author: svc.Bot, Body: engineReview(4, 2, hashA, classed)}, []string{"test", "bug", ""}, true},
+		{"a review before the class", forge.Review{Author: svc.Bot, Body: engineReview(4, 1, "", prevFindings)}, []string{"", ""}, true},
+		{"a review with no readable finding", forge.Review{Author: svc.Bot, Body: engineReview(4, 1, hashA, "Something is off.")}, []string{""}, true},
+		{"an approval", forge.Review{Author: svc.Bot, Body: approval}, nil, false},
+		{"a person's review", forge.Review{Author: "dev", State: forge.ReviewRequestChanges, Body: engineReview(4, 1, hashA, classed)}, nil, false},
+		{"another bot review", forge.Review{Author: svc.Bot, Body: "agent stopped: x"}, nil, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, ok, err := svc.BlockingClasses(4, tt.review)
+			if err != nil || ok != tt.wantOK || !slices.Equal(got, tt.want) {
+				t.Errorf("BlockingClasses = %q, %t, %v; want %q, %t", got, ok, err, tt.want, tt.wantOK)
+			}
+		})
 	}
 }

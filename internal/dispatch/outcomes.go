@@ -3,6 +3,7 @@ package dispatch
 import (
 	"cmp"
 	"context"
+	"fmt"
 	"math"
 	"slices"
 	"strings"
@@ -159,6 +160,31 @@ func (s *Service) BudgetRaises(ctx context.Context, ticket int64, comments []for
 		before = usd
 	}
 	return out, nil
+}
+
+// BlockingClasses reads the classes of the blocking findings of a review the reviewer posted for
+// ticket that requested changes, with the parser the fix part uses (parseFindings): one entry per
+// finding, "" for one without a readable class. A review with no readable blocking finding gives one
+// "". ok is false for an approval, and for a review the engine did not write.
+func (s *Service) BlockingClasses(ticket int64, rv forge.Review) (classes []string, ok bool, err error) {
+	body := strings.TrimSpace(rv.Body)
+	if rv.Author != s.Bot || !strings.HasPrefix(body, aiReviewHeading) {
+		return nil, false, nil
+	}
+	p, ok, err := readPriorReview(rv, body, ticket)
+	if err != nil {
+		return nil, false, fmt.Errorf("read review %d: %w", rv.ID, err)
+	}
+	if !ok {
+		return nil, false, nil
+	}
+	for _, f := range p.Blocking {
+		classes = append(classes, f.Class)
+	}
+	if len(classes) == 0 {
+		classes = []string{""}
+	}
+	return classes, true, nil
 }
 
 // HasOutcome tells whether a comment of the bot holds a record an outcome counts: a review count

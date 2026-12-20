@@ -166,6 +166,8 @@ func (approvals) Events(_ context.Context, _ int64, comments []forge.Comment) ([
 	return []stats.Event{{Kind: stats.EventReviewApprove, Agent: "reviewer", At: comments[len(comments)-1].CreatedAt}}, nil
 }
 
+func (approvals) Findings(int64, forge.Review) ([]stats.Event, error) { return nil, nil }
+
 // TestCollectReadsTheOutcomesOfSignals: Collect and CollectStats pass their signals to the
 // collection, for a ticket with a run and for one a bot comment names with an outcome, and the digest
 // renders the counts in its Outcomes table (FR-3, AC-4, O-4).
