@@ -84,13 +84,12 @@ func (s *Service) runAgent(ctx context.Context, issue int64, a agent.Agent, t ta
 	if s.jobOver() {
 		return agent.Result{Delegation: req.Delegation}, &jobDeadlineError{timeout: s.JobTimeout}
 	}
-	t = s.withLimits(t, a)
-	text, cut, err := t.fit(taskLimit)
+	text, size, cut, err := s.fitTask(t, a)
 	if err != nil {
 		return agent.Result{Delegation: req.Delegation}, err
 	}
 	if cut {
-		s.Log.Warn("task cut to fit", "issue", issue, "agent", a.Name, "size", len(t.String()), "limit", taskLimit)
+		s.Log.Warn("task cut to fit", "issue", issue, "agent", a.Name, "size", size, "limit", taskLimit)
 	}
 	req.Task = text
 	if until, held := s.held(ctx, issue); held {
@@ -106,6 +105,14 @@ func (s *Service) runAgent(ctx context.Context, issue int64, a agent.Agent, t ta
 		err = run.afterTurnLimit(ctx, err)
 	}
 	return run.out, s.stopped(err)
+}
+
+// fitTask is the text a call of agent a gets for task t: t ending with the "Limits of this run" section,
+// fitted to taskLimit. It returns the size before the cut, and whether it cut.
+func (s *Service) fitTask(t task, a agent.Agent) (text string, size int, cut bool, err error) {
+	t = s.withLimits(t, a)
+	text, cut, err = t.fit(taskLimit)
+	return text, len(t.String()), cut, err
 }
 
 // limitsSection is the "Limits of this run" section of a call of agent a, whose settings are final:

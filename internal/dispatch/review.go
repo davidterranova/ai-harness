@@ -157,41 +157,14 @@ func (r *stateRun) review(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("read the commit under review: %w", err)
 	}
-	checks, err := r.checkReport(ctx)
+	in, err := r.gatherReview(ctx, pr, reviewed)
 	if err != nil {
 		return err
 	}
-	// One number feeds the task, the heading, the review marker (the fix part's title) and the stop
-	// message, and the cap in force bounds them all (plan, Inc 4: after the cap the ticket waits for a
-	// human). It is read before the run, so the task and the heading cannot differ (A-12).
-	st, err := s.reviewCount(ctx, number, r.comments)
-	if err != nil {
-		return err
-	}
-	rounds, roundCap := st.Round(), st.Cap
-	rr := reviewRound{Round: rounds, Cap: roundCap, Head: reviewed}
-	prev, found, err := s.previousReview(ctx, pr, number)
-	if err != nil {
-		return err
-	}
-	var prevID int64
-	if found {
-		rr.Prev, prevID = &prev, prev.ID
-	}
-	rr.Mode, rr.Reason = s.roundMode(ctx, number, pr, rr.Prev, reviewed)
-	s.Log.Info("review round", "issue", number, "agent", r.agent.Name, "round", rounds, "cap", roundCap, "mode", rr.Mode, "reason", rr.Reason, "previous_review", prevID)
-	t := ReviewTask(s.Repo, r.is, pr, checks, rr).and(s.technicalDesign(ctx, r.is.Body)...)
-	parent, fixable := false, false
-	if own, ok, err := s.ownParentBranch(ctx, number, r.w); err != nil {
-		return err
-	} else if ok && own == pr.Head {
-		t = t.and(fixed(wholeFeaturePart, "", wholeFeatureTask))
-		parent = true
-		_, fixable = r.w.FixPartTarget(r.state)
-		if fixable {
-			if err := s.requireParentBranch(ctx, number, own); err != nil {
-				return err
-			}
+	t, rounds, roundCap, parent, fixable := in.task, in.round, in.cap, in.parent, in.fixable
+	if fixable {
+		if err := s.requireParentBranch(ctx, number, pr.Head); err != nil {
+			return err
 		}
 	}
 	res, err := s.runAgent(ctx, number, r.agent, t, r.resumeGate(), "")
@@ -294,6 +267,53 @@ func (r *stateRun) review(ctx context.Context) error {
 		}
 	}
 	return s.finishRun(ctx, number, r.claim.ID, summary)
+}
+
+// reviewInputs is what a review round is built from: its task, its number and cap, and whether the
+// pull request is the ticket's own parent branch (parent) on which a fix part can open (fixable).
+type reviewInputs struct {
+	task            task
+	round, cap      int
+	parent, fixable bool
+}
+
+// gatherReview gathers a review round's inputs with reviewed checked out: the checks report, the round
+// count, the previous review and the round mode, the technical design and the whole-feature section.
+// The real run and a replay (Service.ReplayRequest) both build their task here, so they match (FR-7).
+func (r *stateRun) gatherReview(ctx context.Context, pr forge.PullRequest, reviewed string) (reviewInputs, error) {
+	s, number := r.s, r.is.Number
+	checks, err := r.checkReport(ctx)
+	if err != nil {
+		return reviewInputs{}, err
+	}
+	// One number feeds the task, the heading, the review marker (the fix part's title) and the stop
+	// message, and the cap in force bounds them all (plan, Inc 4: after the cap the ticket waits for a
+	// human). It is read before the run, so the task and the heading cannot differ (A-12).
+	st, err := s.reviewCount(ctx, number, r.comments)
+	if err != nil {
+		return reviewInputs{}, err
+	}
+	in := reviewInputs{round: st.Round(), cap: st.Cap}
+	rr := reviewRound{Round: in.round, Cap: in.cap, Head: reviewed}
+	prev, found, err := s.previousReview(ctx, pr, number)
+	if err != nil {
+		return reviewInputs{}, err
+	}
+	var prevID int64
+	if found {
+		rr.Prev, prevID = &prev, prev.ID
+	}
+	rr.Mode, rr.Reason = s.roundMode(ctx, number, pr, rr.Prev, reviewed)
+	s.Log.Info("review round", "issue", number, "agent", r.agent.Name, "round", in.round, "cap", in.cap, "mode", rr.Mode, "reason", rr.Reason, "previous_review", prevID)
+	in.task = ReviewTask(s.Repo, r.is, pr, checks, rr).and(s.technicalDesign(ctx, r.is.Body)...)
+	if own, ok, err := s.ownParentBranch(ctx, number, r.w); err != nil {
+		return reviewInputs{}, err
+	} else if ok && own == pr.Head {
+		in.task = in.task.and(fixed(wholeFeaturePart, "", wholeFeatureTask))
+		in.parent = true
+		_, in.fixable = r.w.FixPartTarget(r.state)
+	}
+	return in, nil
 }
 
 // stopHint is what the stop at the cap suggests: k more rounds, and a budget when the ticket is close

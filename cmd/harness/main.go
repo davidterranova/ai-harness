@@ -1,6 +1,6 @@
 // Command harness is the AI harness engine. Inc 1 commands:
 //
-//	harness validate [--base <git-rev>]   check the workflow catalog and the project config
+//	harness validate [--base <git-rev>]   check the workflow catalog, the project config and the eval set (eval/set.yaml)
 //	harness sync-labels                   create the managed labels
 //	harness sync-board                    create the boards and their columns
 //	harness sync-issue --issue <n>        bring one issue in line and move its card
@@ -45,6 +45,7 @@ import (
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/boardsync"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/dispatch"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/eval"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/gitops"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/project"
@@ -65,7 +66,7 @@ type options struct {
 
 func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv func(string) string) error {
 	if len(args) == 0 {
-		return errors.New("usage: harness <validate|sync-labels|sync-board|sync-issue|sync-pull|reconcile|dispatch|onboard|onboard-request|upgrade|digest|stats|workflows|claude-version|version> [flags]")
+		return errors.New("usage: harness <validate|sync-labels|sync-board|sync-issue|sync-pull|reconcile|dispatch|onboard|onboard-request|upgrade|digest|stats|eval|workflows|claude-version|version> [flags]")
 	}
 	cmd, rest := args[0], args[1:]
 	switch cmd {
@@ -87,6 +88,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 		return runWorkflows(ctx, rest, stdout, stderr, getenv)
 	case "clone":
 		return runClone(ctx, rest, stdout, stderr, getenv)
+	case "eval":
+		return runEval(ctx, rest, stdout, stderr, getenv)
 	}
 	fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -130,6 +133,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 			return err
 		}
 		if _, err := agents.CLIVersion(); err != nil {
+			return err
+		}
+		if _, _, err := eval.LoadSet(os.DirFS(opt.harnessDir)); err != nil {
 			return err
 		}
 		if *base != "" {

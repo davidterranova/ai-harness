@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func run(t *testing.T, dir string, args ...string) string {
@@ -894,5 +895,78 @@ func TestAncestryRefusesAValueThatIsNotAHash(t *testing.T) {
 				t.Errorf("%d git calls, want none", calls)
 			}
 		})
+	}
+}
+
+// commitAt commits a file in dir with fixed author and committer dates, and returns the commit.
+func commitAt(t *testing.T, dir, file, content string, at time.Time) string {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(dir, file), []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	run(t, dir, "git", "add", ".")
+	date := at.Format(time.RFC3339)
+	cmd := exec.Command("git", "commit", "--quiet", "-m", file)
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t",
+		"GIT_AUTHOR_DATE="+date, "GIT_COMMITTER_DATE="+date)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("commit: %v\n%s", err, out)
+	}
+	return strings.TrimSpace(run(t, dir, "git", "rev-parse", "HEAD"))
+}
+
+// A pull request's head ref is fetched, its last commit before a time found, checked out detached, and
+// a ref set to it.
+func TestFetchRefLastCommitBeforeCheckoutAndSetRef(t *testing.T) {
+	ctx := context.Background()
+	r := setup(t)
+	seed := filepath.Join(filepath.Dir(r.Dir), "seed")
+	t0 := time.Date(2026, 1, 1, 10, 0, 0, 0, time.UTC)
+	run(t, seed, "git", "checkout", "--quiet", "-b", "pr")
+	c1 := commitAt(t, seed, "a.txt", "1\n", t0.Add(time.Hour))
+	c2 := commitAt(t, seed, "a.txt", "2\n", t0.Add(3*time.Hour))
+	run(t, seed, "git", "push", "--quiet", "origin", "HEAD:refs/pull/7/head")
+
+	if err := r.FetchRef(ctx, "refs/pull/7/head", "refs/pull/7/head"); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name    string
+		before  time.Time
+		want    string
+		wantErr error
+	}{
+		{"between the two commits", t0.Add(2 * time.Hour), c1, nil},
+		{"after both", t0.Add(4 * time.Hour), c2, nil},
+		{"before the seed", time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC), "", ErrNoCommit},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := r.LastCommitBefore(ctx, "refs/pull/7/head", tc.before, false)
+			if !errors.Is(err, tc.wantErr) || got != tc.want {
+				t.Errorf("got %q, %v; want %q, %v", got, err, tc.want, tc.wantErr)
+			}
+		})
+	}
+
+	if err := r.CheckoutDetached(ctx, c1); err != nil {
+		t.Fatal(err)
+	}
+	if head, _ := r.HeadCommit(ctx); head != c1 {
+		t.Errorf("HEAD %s, want %s", head, c1)
+	}
+	for _, commit := range []string{strings.Repeat("a", 40), "--all", "HEAD~1", c1[:12], ""} {
+		if err := r.CheckoutDetached(ctx, commit); !errors.Is(err, ErrNoCommit) {
+			t.Errorf("checkout of %q: %v, want ErrNoCommit", commit, err)
+		}
+		if head, _ := r.HeadCommit(ctx); head != c1 {
+			t.Errorf("after checkout of %q, HEAD %s, want %s", commit, head, c1)
+		}
+	}
+	if err := r.SetRef(ctx, "refs/remotes/origin/main", c2); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.TrimSpace(run(t, r.Dir, "git", "rev-parse", "origin/main")); got != c2 {
+		t.Errorf("origin/main %s, want %s", got, c2)
 	}
 }
