@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"slices"
+	"strings"
 	"testing"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
@@ -274,6 +275,75 @@ func TestPublishedFeature10(t *testing.T) {
 		if v9.Allows(a.from, a.to, a.by) {
 			t.Errorf("feature@9 allows %s → %s by %s", a.from, a.to, a.by)
 		}
+	}
+}
+
+// TestPublishedBug2 reads the real harness/ directory: bug@2 is bug@1 plus Confirm → Fix by
+// `event:auto_approved` (AC-11 of the third part of #422).
+func TestPublishedBug2(t *testing.T) {
+	cat, err := workflow.LoadCatalog(os.DirFS("../../harness/workflows"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	v1, ok1 := cat.Get(workflow.Ref{Name: "bug", Version: 1})
+	v2, ok2 := cat.Get(workflow.Ref{Name: "bug", Version: 2})
+	if !ok1 || !ok2 {
+		t.Fatal("bug@1 and bug@2 must be published")
+	}
+	if len(v2.States) != len(v1.States) || v2.ClosedState != v1.ClosedState || v2.Board != v1.Board {
+		t.Fatalf("bug@2 has %d states, closed %q, board %q; bug@1 %d, %q, %q", len(v2.States), v2.ClosedState, v2.Board, len(v1.States), v1.ClosedState, v1.Board)
+	}
+	for i, st := range v1.States {
+		if got := v2.States[i]; got.ID != st.ID || got.Label != st.Label || got.Column != st.Column {
+			t.Errorf("bug@2 state %d = %+v, bug@1 %+v", i, got, st)
+		}
+	}
+	n1, n2 := 0, 0
+	for _, tr := range v1.Transitions {
+		n1 += len(tr.By)
+		for _, by := range tr.By {
+			if !v2.Allows(tr.From, tr.To, by) {
+				t.Errorf("bug@2 drops the bug@1 transition %s → %s by %s", tr.From, tr.To, by)
+			}
+		}
+	}
+	for _, tr := range v2.Transitions {
+		n2 += len(tr.By)
+	}
+	auto := workflow.EventActor(workflow.EventAutoApproved)
+	if !v2.Allows("confirm", "in-progress", auto) || v1.Allows("confirm", "in-progress", auto) {
+		t.Error("confirm → in-progress by event:auto_approved: want it in bug@2 only")
+	}
+	if n2 != n1+1 {
+		t.Errorf("bug@2 has %d actor moves, bug@1 %d: want exactly one more", n2, n1)
+	}
+}
+
+// TestPublishedAutoMovesNeverMergeNorClose reads the real harness/ directory: in every published
+// version, no move by an `event:auto_*` actor leads to the closed state or out of In Review, so the
+// engine never merges nor moves a ticket to Done by itself, at any involvement level (FR-9, AC-6).
+func TestPublishedAutoMovesNeverMergeNorClose(t *testing.T) {
+	cat, err := workflow.LoadCatalog(os.DirFS("../../harness/workflows"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	autoMoves := 0
+	for _, w := range cat.All() {
+		for _, tr := range w.Transitions {
+			for _, by := range tr.By {
+				if !strings.HasPrefix(by, workflow.EventActor("auto_")) {
+					continue
+				}
+				autoMoves++
+				if tr.To == w.ClosedState || tr.From == "in-review" {
+					t.Errorf("%s@%d: %s → %s by %s; the engine must never close a ticket nor move it out of review by itself",
+						w.Name, w.Version, tr.From, tr.To, by)
+				}
+			}
+		}
+	}
+	if autoMoves == 0 {
+		t.Error("no published version has an event:auto_* move: the test checks nothing")
 	}
 }
 

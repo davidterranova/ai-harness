@@ -245,7 +245,7 @@ func (s *Service) RunState(ctx context.Context, number int64) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	a, err := s.agentFor(hook, policy)
+	a, sized, err := s.stateAgent(ctx, is, hook, policy)
 	if err != nil {
 		return false, err
 	}
@@ -254,8 +254,11 @@ func (s *Service) RunState(ctx context.Context, number int64) (bool, error) {
 		return false, err
 	}
 	if ok {
-		a = o.apply(a)
+		a, sized = o.apply(a), sized.after(o)
 		s.Log.Info("model and effort set by a command", "issue", number, "agent", a.Name, "model", a.Model, "effort", a.Effort)
+	}
+	if sized.Chose {
+		s.Log.Info("model chosen by the ticket's size", "issue", number, "agent", a.Name, "model", a.Model, "effort", a.Effort, "size", sized.Size, "designed", sized.Designed)
 	}
 	if placed {
 		// TD-1: the agent of the placement starts in this job only with its timeout left (FR-19). The
@@ -308,7 +311,7 @@ func (s *Service) RunState(ctx context.Context, number int64) (bool, error) {
 	}
 	s.setAgentLabel(ctx, number, labelWorking)
 	r := &stateRun{s: s, is: is, w: w, state: state, agent: a, claim: claim, tag: runTag(a.Name, entry, round), entry: entry, round: round, comments: comments, answer: answer,
-		policy: policy, budget: budget, spentBefore: spent}
+		policy: policy, budget: budget, spentBefore: spent, sizing: sized}
 	if err := r.execute(ctx); err != nil {
 		_ = s.States.Work.Discard(ctx)
 		if errors.Is(err, errLost) || r.markedLost(ctx) {
@@ -452,6 +455,9 @@ type stateRun struct {
 	// challenge once it starts, whose spend the gates count.
 	gate *resumeGate
 	cr   *challengeRound
+	// sizing is the ticket's size, its design, and whether a cell chose the agent's model; its records
+	// and footers carry it. Zero outside a state run (eval's replay, `/ai resolve-conflicts`).
+	sizing sizing
 }
 
 func (r *stateRun) execute(ctx context.Context) error {
@@ -950,6 +956,7 @@ func addResult(dst *agent.Result, res agent.Result) {
 	dst.CacheReadTokens += res.CacheReadTokens
 	dst.CacheWriteTokens += res.CacheWriteTokens
 	dst.Delegation = res.Delegation
+	dst.Problems = mergeProblems(dst.Problems, res.Problems)
 	for _, m := range res.Models {
 		if !slices.Contains(dst.Models, m) {
 			dst.Models = append(dst.Models, m)

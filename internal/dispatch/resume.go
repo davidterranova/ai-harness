@@ -36,6 +36,9 @@ type resumeGate struct {
 	pauseStops bool
 	// used is set once the run has resumed after its turn limit.
 	used bool
+	// never, when set, refuses every turn-limit resume with this reason: a run that is never resumed,
+	// such as the weekly retro (#435, A-10).
+	never string
 	// calls are the figures of each call of the run's agent, in run order, for the failure of a second
 	// turn-limit stop (FR-9).
 	calls []agent.Result
@@ -166,8 +169,12 @@ func (r *agentCalls) call(ctx context.Context, req agent.Request, kind agent.Res
 	ctx, cancel := r.s.withDeadline(ctx)
 	defer cancel()
 	res, err := r.s.Runner.Run(ctx, req)
+	if h := res.StopHook; h != nil {
+		r.s.Log.Info("stop hook", "issue", r.issue, "agent", req.Agent.Name, "blocks", h.Blocks, "reasons", h.Reasons)
+	}
 	res.Delegation = req.Delegation
 	res.Text = neutralise(res.Text)
+	res.Text, res.Problems = ExtractProblems(res.Text)
 	if err != nil {
 		if msg := neutralise(err.Error()); msg != err.Error() {
 			err = &neutralisedError{msg: msg, err: err}
@@ -192,7 +199,7 @@ func (r *agentCalls) call(ctx context.Context, req agent.Request, kind agent.Res
 func (r *agentCalls) collect(res agent.Result, kind agent.ResumeKind) {
 	if kind != "" {
 		seg := res
-		seg.Resume, seg.Segments = kind, nil
+		seg.Resume, seg.Segments, seg.Problems = kind, nil, nil
 		r.out.Segments = append(r.out.Segments, seg)
 	}
 	addResult(&r.out, res) // with the segments a runner may report itself
@@ -284,6 +291,9 @@ func (r *agentCalls) again(stop error) error {
 // job-deadline stop, whatever the reason.
 func (r *agentCalls) refusal(ctx context.Context) (string, error) {
 	s, g := r.s, r.gate
+	if g.never != "" {
+		return g.never, nil
+	}
 	if r.out.SessionID == "" {
 		return reasonNoSession, nil
 	}

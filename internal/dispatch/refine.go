@@ -50,6 +50,7 @@ var templateSections = []string{
 
 var (
 	summaryLine   = regexp.MustCompile(`^SUMMARY:\s*(.*)$`)
+	sizeLine      = regexp.MustCompile(`^SIZE:\s*(.*)$`)
 	ticketLine    = regexp.MustCompile(`^TICKET:\s*(.*)$`)
 	subticketLine = regexp.MustCompile(`^SUBTICKET:\s*(.*)$`)
 	assumption    = regexp.MustCompile(`(?m)^\s*[-*]\s+\*\*A-\d+\*\*.*$`)
@@ -92,6 +93,9 @@ type refinement struct {
 	Subtickets     []subticket
 	Verdict        *designVerdict
 	VerdictProblem string
+	// Size is its size, nil when it gave none, and SizeProblem what is wrong with the size line.
+	Size        *sizeVerdict
+	SizeProblem string
 }
 
 // parseRefinement reads a refiner's report: a SUMMARY line, an optional DESIGN: verdict line, a
@@ -111,6 +115,9 @@ func parseRefinement(text string) (refinement, bool) {
 		case designLine.MatchString(trimmed) && !found && out.Verdict == nil:
 			v, problem := parseVerdictLine(designLine.FindStringSubmatch(trimmed)[1])
 			out.Verdict, out.VerdictProblem = &v, problem
+		case sizeLine.MatchString(trimmed) && !found && out.Size == nil:
+			v, problem := parseSizeLine(sizeLine.FindStringSubmatch(trimmed)[1])
+			out.Size, out.SizeProblem = &v, problem
 		case ticketLine.MatchString(trimmed) && !found:
 			found = true
 			cur = &ticket
@@ -146,6 +153,13 @@ func (rf refinement) problems(askVerdict bool) []string {
 		out = append(out, fmt.Sprintf("The report has no design verdict: put the line %s between `SUMMARY:` and `TICKET:`.", verdictLineHelp))
 	case rf.VerdictProblem != "":
 		out = append(out, rf.VerdictProblem)
+	}
+	switch {
+	case !askVerdict:
+	case rf.Size == nil:
+		out = append(out, fmt.Sprintf("The report has no size: put the line %s between `SUMMARY:` and `TICKET:`.", sizeLineHelp))
+	case rf.SizeProblem != "":
+		out = append(out, rf.SizeProblem)
 	}
 	if miss := missingSections(rf.Ticket); len(miss) > 0 {
 		out = append(out, fmt.Sprintf("The ticket lacks the sections %s.", strings.Join(miss, ", ")))
@@ -207,7 +221,7 @@ func refinedBody(rf refinement, original string) string {
 	var b strings.Builder
 	b.WriteString(rf.Ticket + "\n")
 	if rf.Verdict != nil {
-		b.WriteString("\n" + renderVerdict(*rf.Verdict) + "\n")
+		b.WriteString("\n" + renderVerdict(*rf.Verdict, rf.Size) + "\n")
 	}
 	if len(rf.Subtickets) > 0 {
 		b.WriteString("\n" + renderSplit(rf.Subtickets))
@@ -273,7 +287,7 @@ func (r *stateRun) refine(ctx context.Context) error {
 	task, original, verdict, previous := in.task, in.original, in.verdict, in.previous
 	retry := "Finish with the full report in the format of the task: a `SUMMARY:` line, then `TICKET:` with every section of the template, then a `SUBTICKET: <title>` section per part if you propose a split."
 	if verdict.Ask {
-		retry = "Finish with the full report in the format of the task: a `SUMMARY:` line, a `DESIGN:` line with your verdict and its reason, then `TICKET:` with every section of the template, then a `SUBTICKET: <title>` section per part if you propose a split."
+		retry = "Finish with the full report in the format of the task: a `SUMMARY:` line, a `DESIGN:` line with your verdict and its reason, a `SIZE:` line with the ticket's size and its reason, then `TICKET:` with every section of the template, then a `SUBTICKET: <title>` section per part if you propose a split."
 	}
 	return r.runReport(ctx, task, "refinement", retry,
 		func(text string) ([]string, func() error, error) {
@@ -282,7 +296,7 @@ func (r *stateRun) refine(ctx context.Context) error {
 				return []string{"Your last message has no `TICKET:` section, so it is not a report."}, nil, nil
 			}
 			if !verdict.Ask { // feature@8 and earlier: a verdict is neither asked for nor written
-				rf.Verdict, rf.VerdictProblem = nil, ""
+				rf.Verdict, rf.VerdictProblem, rf.Size, rf.SizeProblem = nil, "", nil, ""
 			}
 			if _, kept := architectSplitSection(r.is.Body); !kept && len(rf.Subtickets) > MaxSubtickets {
 				return nil, nil, fmt.Errorf("the refinement proposes %d sub-tickets; at most %d are allowed", len(rf.Subtickets), MaxSubtickets)
@@ -450,7 +464,7 @@ func (r *stateRun) refinementReport(w writtenRefinement, previous *designVerdict
 	}
 	b.WriteString("\n\nThe description now holds the refined ticket; your original request is kept, collapsed, at the bottom.\n")
 	if rf.Verdict != nil {
-		writeVerdictReport(&b, *rf.Verdict, previous)
+		writeVerdictReport(&b, *rf.Verdict, rf.Size, previous)
 	}
 	b.WriteString(assumptionsReport(rf.Ticket, r.policy.RefinerDecides))
 	switch n := len(rf.Subtickets); {

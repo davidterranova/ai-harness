@@ -101,6 +101,17 @@ type Record struct {
 	// job, a deferred run, and a record written before the field existed. Every record of a resumed run
 	// carries the run's cause. A reader counts a value it does not know as not recorded (KnownCause).
 	Cause Cause `json:"cause,omitempty"`
+	// Problems are the harness problems the run's agent reported on `PROBLEM:` lines, distinct, at
+	// most five of at most 300 characters each; only on the run's own record, whatever its outcome,
+	// and absent from a run without any and from a record written before the field existed.
+	Problems []string `json:"problems,omitempty"`
+	// Size is the size of the ticket of an implementer or reviewer run ("small", "medium" or
+	// "large"), as its verdict block gave it when the run started; Designed is whether the ticket had a
+	// design, and SizeCell whether the cell of the agent's `model_by_size` chose the run's model. All
+	// three are absent when the ticket had no size, and from a record written before they existed.
+	Size     string `json:"size,omitempty"`
+	Designed *bool  `json:"designed,omitempty"`
+	SizeCell *bool  `json:"size_cell,omitempty"`
 }
 
 // segmentID reads the run id of a resumed segment: "<run>-r<n>", n from 1.

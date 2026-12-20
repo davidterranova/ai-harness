@@ -199,6 +199,19 @@ type item struct {
 	number, id   int64
 	author, body string
 	created      time.Time
+	// url is the platform's link to a review or a line comment, which may be empty; conversation is
+	// set on a conversation comment, which has none.
+	url          string
+	conversation bool
+}
+
+// place is where the item is, for the link to a run it records.
+func (it item) place() Place {
+	p := Place{Number: it.number, URL: it.url}
+	if it.conversation {
+		p.Comment = it.id
+	}
+	return p
 }
 
 // ticket reads ticket n, its budget and every run done for it. recent are the items of the period
@@ -233,7 +246,7 @@ func (c *collector) ticket(ctx context.Context, n int64, recent []item) (Ticket,
 	wf := workflowOf(is)
 	for _, it := range items {
 		for _, run := range c.runs.Add(it.number, it.id, it.author, it.body) {
-			t.Runs = append(t.Runs, toRun(run, it.created, wf))
+			t.Runs = append(t.Runs, toRun(run, it, wf))
 		}
 	}
 	return t, nil
@@ -333,7 +346,7 @@ func (c *collector) pullItems(ctx context.Context, pull int64, withComments bool
 	}
 	out.reviews = reviews
 	for _, r := range reviews {
-		out.items = append(out.items, item{number: pull, id: r.ID, author: r.Author, body: r.Body, created: r.SubmittedAt})
+		out.items = append(out.items, item{number: pull, id: r.ID, author: r.Author, body: r.Body, created: r.SubmittedAt, url: r.URL})
 	}
 	if out.lines, err = c.src.ListLineComments(ctx, pull); err != nil {
 		return pullRead{}, fmt.Errorf("list line comments of pull request #%d: %w", pull, err)
@@ -345,7 +358,7 @@ func (c *collector) pullItems(ctx context.Context, pull int64, withComments bool
 func lineItems(pull int64, lines []forge.LineComment) []item {
 	out := make([]item, 0, len(lines))
 	for _, l := range lines {
-		out = append(out, item{number: pull, id: l.ID, author: l.Author, body: l.Body, created: l.CreatedAt})
+		out = append(out, item{number: pull, id: l.ID, author: l.Author, body: l.Body, created: l.CreatedAt, url: l.URL})
 	}
 	return out
 }
@@ -353,7 +366,7 @@ func lineItems(pull int64, lines []forge.LineComment) []item {
 func commentItems(comments []forge.Comment) []item {
 	out := make([]item, 0, len(comments))
 	for _, c := range comments {
-		out = append(out, item{number: c.Number, id: c.ID, author: c.Author, body: c.Body, created: c.CreatedAt})
+		out = append(out, item{number: c.Number, id: c.ID, author: c.Author, body: c.Body, created: c.CreatedAt, conversation: true})
 	}
 	return out
 }
@@ -368,10 +381,11 @@ func workflowOf(is forge.Issue) string {
 	return NotRecorded
 }
 
-// toRun is the run a comment created at the given time reports. A run without a record, or whose
-// record names no workflow, takes the ticket's workflow.
-func toRun(r usage.Run, created time.Time, ticketWorkflow string) Run {
-	out := Run{Agent: r.Agent, Workflow: ticketWorkflow, At: runTime(r, created), Failed: r.Failed, Deferred: r.Deferred, Continues: r.Continues, Cause: r.Cause}
+// toRun is the run an item reports. A run without a record, or whose record names no workflow, takes
+// the ticket's workflow.
+func toRun(r usage.Run, it item, ticketWorkflow string) Run {
+	out := Run{Agent: r.Agent, Workflow: ticketWorkflow, At: runTime(r, it.created), Failed: r.Failed, Deferred: r.Deferred, Continues: r.Continues, Cause: r.Cause,
+		Place: it.place()}
 	if out.Agent == "" {
 		out.Agent = NotRecorded
 	}
@@ -382,6 +396,7 @@ func toRun(r usage.Run, created time.Time, ticketWorkflow string) Run {
 		return out
 	}
 	out.Usage = rec.Usage
+	out.Problems = rec.Problems
 	if rec.Workflow != "" {
 		out.Workflow = rec.Workflow
 		if rec.WorkflowVersion > 0 {

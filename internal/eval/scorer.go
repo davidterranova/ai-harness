@@ -46,6 +46,8 @@ type Original struct {
 	// HasDesign says whether the description holds a design block now (FR-14): the report groups the
 	// run by it.
 	HasDesign bool
+	// Size is the ticket's size as the set gives it, empty when none: it picks the run's cell.
+	Size string
 	// Skip is the reason the run cannot be replayed, "" when it can.
 	Skip string
 

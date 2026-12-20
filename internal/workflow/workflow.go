@@ -75,11 +75,13 @@ const EventFixPartOpened = "fix_part_opened"
 const EventDesignRequired = "design_required"
 
 // EventAutoApproved is the event of an approval the engine makes itself, to Todo, under the `auto`
-// involvement level. feature@10 publishes its moves; no engine makes them yet.
+// involvement level, once a round ends cleanly (feature@10: Refinement and Architecture to Todo;
+// bug@2: Confirm to Fix). No published move by it leads to the closed state or out of review.
 const EventAutoApproved = "auto_approved"
 
 // EventAutoStarted is the event of a start the engine makes itself, from Todo, under the `auto`
-// involvement level. feature@10 publishes its move; no engine makes it yet.
+// involvement level, after the blocker check of `/ai start` (feature@10: Todo to In Progress). No
+// published move by it leads to the closed state or out of review.
 const EventAutoStarted = "auto_started"
 
 // Allows reports whether the actor may move a ticket from one state to another. Staying in the

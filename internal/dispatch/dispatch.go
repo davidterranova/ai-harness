@@ -625,9 +625,18 @@ func modelsUsed(a agent.Agent, r agent.Result) string {
 // (closing). Comments without a record are read from it (usage.Read), which depends on its start (the
 // agent) and its end (the cost, the version and the run link): keep it as it is.
 func footer(a agent.Agent, r agent.Result, runURL string) string {
+	return footerNoted(a, r, runURL, "")
+}
+
+// footerNoted is footer with a note after the models and the effort, such as the size that chose the
+// model (sizing.note); an empty note adds nothing.
+func footerNoted(a agent.Agent, r agent.Result, runURL, note string) string {
 	models := modelEffort(a)
 	if used := modelsUsed(a, r); used != a.Model {
 		models = strings.Replace(models, a.Model, used, 1)
+	}
+	if note != "" {
+		models += " " + note
 	}
 	parts := []string{a.Name, models}
 	if d := r.Delegation.String(); d != "" {

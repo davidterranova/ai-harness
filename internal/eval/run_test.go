@@ -70,6 +70,38 @@ func (r *fakeRunner) Run(_ context.Context, req agent.Request) (agent.Result, er
 	return res, err
 }
 
+// textScorer is fakeScorer, recording the reply text of each attempt it scores.
+type textScorer struct {
+	fakeScorer
+	texts *[]string
+}
+
+func (s textScorer) Score(ctx context.Context, o Original, a Attempt) Score {
+	*s.texts = append(*s.texts, a.Result.Text)
+	return s.fakeScorer.Score(ctx, o, a)
+}
+
+// AC-17, FR-12: a candidate's problem lines are taken out before it is scored, so the scorer sees the
+// same reply as without them.
+func TestTheCandidatesProblemLinesAreNotScored(t *testing.T) {
+	reply := "Looks right.\n\nVERDICT: approve"
+	var texts []string
+	for _, text := range []string{"PROBLEM: go version is refused\n" + reply, reply} {
+		mem, set := setup(t)
+		var dirs []string
+		r := &fakeRunner{results: []agent.Result{{Text: text, CostUSD: 1}}}
+		o := options(mem, set, textScorer{fakeScorer{cost: map[int64]float64{1: 1}}, &texts}, r, &dirs)
+		o.Tickets = []int64{1}
+		if _, err := Evaluate(context.Background(), o); err != nil {
+			t.Fatal(err)
+		}
+		gone(t, dirs)
+	}
+	if len(texts) != 2 || texts[0] != reply || texts[1] != reply {
+		t.Errorf("scored texts = %q, want the reply without its problem line twice", texts)
+	}
+}
+
 // setup is a memory forge with closed tickets 1, 2 and 3 in the set, and an open ticket 4.
 func setup(t *testing.T) (*forge.Memory, Set) {
 	t.Helper()

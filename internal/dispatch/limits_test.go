@@ -46,7 +46,9 @@ func TestEveryShippedAgentIsToldItsLimits(t *testing.T) {
 		{"architect", "- Turns: 40.\n- Time: 20 min, the call's timeout.\n"},
 		{"implementer", "- Turns: 80.\n- Time: 40 min, the call's timeout.\n"},
 		{"reviewer", "- Turns: 40.\n- Time: 20 min, the call's timeout.\n"},
-		{"reproducer", "- Turns: 60.\n- Time: 30 min, the call's timeout.\n"},
+		// #423 FR-15: the reproducer always has a Stop hook; the implementer has none here, as the
+		// project of setup has no check (EC-1).
+		{"reproducer", "- Turns: 60.\n- Time: 30 min, the call's timeout.\n" + stopLine(&agent.StopHook{Mode: agent.HookTest}) + "\n"},
 		{"assistant", "- Turns: 25.\n- Time: 10 min, the call's timeout.\n"},
 	}
 	for _, tt := range tests {

@@ -171,6 +171,9 @@ type Agent struct {
 	DelegateOffReason string
 	// SubagentMaxTurns is the turn limit of each of the agent's subagent calls.
 	SubagentMaxTurns int
+	// BySize are the cells of the definition's `model_by_size`, keyed by Cells, their models resolved;
+	// nil when it has none, or when the repository sets the agent's model or effort (Sized).
+	BySize map[string]Cell
 }
 
 // Config is the loaded harness/ directory: Claude settings and every agent. After ForRepo, they are a
@@ -327,7 +330,11 @@ func (c Config) ForRepo(r RepoSettings) (Config, error) {
 }
 
 // apply returns the agent with the repository's settings over its definition's, its tool rules added.
+// A model or an effort the repository sets turns the definition's `model_by_size` off.
 func (set RepoAgent) apply(a Agent, aliases map[string]string) (Agent, error) {
+	if set.Model != "" || set.Effort != "" {
+		a.BySize = nil
+	}
 	if set.Model != "" {
 		id, err := resolveModel(set.Model, aliases)
 		if err != nil {
@@ -454,7 +461,9 @@ type agentFile struct {
 	Delegation       string `yaml:"delegation"`
 	DelegationReason string `yaml:"delegation_reason"`
 	SubagentMaxTurns *int   `yaml:"subagent_max_turns"`
-	Tools            struct {
+	// ModelBySize chooses the model by the ticket's size and design (Cells).
+	ModelBySize map[string]cellFile `yaml:"model_by_size"`
+	Tools       struct {
 		Allow []string `yaml:"allow"`
 		Deny  []string `yaml:"deny"`
 	} `yaml:"tools"`
@@ -652,6 +661,9 @@ func build(d definition, claude Claude) (Agent, error) {
 	if a.SubagentMaxTurns, err = subagentTurns(af.SubagentMaxTurns, claude.SubagentMaxTurns); err != nil {
 		return Agent{}, err
 	}
+	if a.BySize, err = buildCells(af.ModelBySize, a, claude.Models); err != nil {
+		return Agent{}, err
+	}
 	return a, nil
 }
 
@@ -670,6 +682,9 @@ type Request struct {
 	Resume string
 	// MaxTurns is the call's turn limit; 0 means the agent's own (Agent.MaxTurns).
 	MaxTurns int
+	// StopHook, when set, gives the call a Stop hook that runs `harness check-hook` each time the agent
+	// tries to stop (#423); nil gives none.
+	StopHook *StopHook
 }
 
 // ResumeKind says why a call resumed the session of an earlier one; empty for a fresh call.
@@ -711,6 +726,12 @@ type Result struct {
 	// SessionID is the CLI's session of the call, which Request.Resume can resume; empty when the
 	// stream gives none or gives one that is not a UUID.
 	SessionID string
+	// StopHook is what the call's Stop hook did, read back from its state after the call; nil for a
+	// call without a hook.
+	StopHook *HookOutcome
+	// Problems are the harness problems the reply reported on `PROBLEM:` lines, distinct, in reply
+	// order, at most five; the dispatcher fills them when it takes the lines out of Text.
+	Problems []string
 
 	// subtype is the result event's subtype ("success", "error_max_turns", …).
 	subtype string

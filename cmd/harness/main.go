@@ -15,6 +15,7 @@
 //	harness claude-version                print the Claude Code CLI version the catalog pins (claude.yaml)
 //	harness version [--json]              print the engine version; --json prints {"version":"v0.8.1"}
 //	harness clone [--depth N] <dir>       clone the job's repository with the bot's credentials, kept out of the checkout
+//	harness check-hook --config <file>    the Stop hook of an agent call: run the checks or the TEST: command (the engine passes it to the CLI)
 //
 // Commands that talk to the platform read FORGE_KIND (gitea, the default), FORGE_URL, FORGE_TOKEN
 // and FORGE_REPO (owner/name); each FORGE_* falls back to its GITEA_* name. On GitHub, a GitHub App
@@ -37,6 +38,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 	// The reset time of the usage limit names a zone (FR-3), which must load where the runner has no
 	// zone database.
@@ -66,7 +68,7 @@ type options struct {
 
 func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv func(string) string) error {
 	if len(args) == 0 {
-		return errors.New("usage: harness <validate|sync-labels|sync-board|sync-issue|sync-pull|reconcile|dispatch|onboard|onboard-request|upgrade|digest|stats|eval|workflows|claude-version|version> [flags]")
+		return errors.New("usage: harness <validate|sync-labels|sync-board|sync-issue|sync-pull|reconcile|dispatch|onboard|onboard-request|upgrade|digest|stats|eval|workflows|check-hook|claude-version|version> [flags]")
 	}
 	cmd, rest := args[0], args[1:]
 	switch cmd {
@@ -90,6 +92,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 		return runClone(ctx, rest, stdout, stderr, getenv)
 	case "eval":
 		return runEval(ctx, rest, stdout, stderr, getenv)
+	case "check-hook":
+		return runCheckHook(ctx, rest, os.Stdin, stdout, stderr)
 	}
 	fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -423,6 +427,12 @@ func claudeRunner(claude agent.Claude, projectAuth string, env []string, getenv 
 		return agent.FailingRunner{Err: err}
 	}
 	cli := &agent.ClaudeCLI{Env: envWithout(env, forge.TokenVars...), Auth: auth, Transcript: os.Stderr}
+	// The Stop hook runs this very executable, by its absolute path, not a harness found on PATH (#423).
+	if exe, err := os.Executable(); err != nil {
+		log.Error("harness executable not found; calls with a stop hook fail to start", "error", err)
+	} else {
+		cli.HookExe = exe
+	}
 	if getenv("HARNESS_INSTALL_CLAUDE") != "true" {
 		return cli
 	}
@@ -472,15 +482,23 @@ func runTicket(ctx context.Context, d opener, ticket int64) (bool, error) {
 }
 
 // checkTimeout bounds one project check.
-const checkTimeout = 15 * time.Minute
+const checkTimeout = dispatch.CheckTimeout
 
-// runCheck runs a project check with sh. The agent wrote the code it runs, so it gets no platform token.
+// checkEnvDropped are the variables a check never sees: the platform token and the Claude credential.
+var checkEnvDropped = slices.Concat(forge.TokenVars, agent.CredentialVars())
+
+// runCheck runs a project check with sh: the engine's checks, the reproducer's TEST: command, the
+// eval's scoring and the Stop hook's checks. The agent wrote the code it runs, so it gets no platform
+// token and no Claude credential (#423, FR-10, FR-11). The shell runs in a process group of its own,
+// killed whole when the check is stopped, so no process of the check outlives it.
 func runCheck(ctx context.Context, dir, command string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, checkTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "sh", "-c", command)
 	cmd.Dir = dir
-	cmd.Env = envWithout(os.Environ(), forge.TokenVars...)
+	cmd.Env = envWithout(os.Environ(), checkEnvDropped...)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 	// A child that outlives the killed shell must not hold the engine past the deadline.
 	cmd.WaitDelay = 10 * time.Second
 	out, err := cmd.CombinedOutput()

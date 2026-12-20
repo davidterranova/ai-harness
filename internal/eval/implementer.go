@@ -29,7 +29,7 @@ func (Implementer) Originals(ctx context.Context, src Source, t Ticket) ([]Origi
 		if run.Agent != AgentImplementer {
 			continue
 		}
-		o := Original{Ticket: t.ID, Round: run.Round, Designed: t.Designed, HasDesign: designed,
+		o := Original{Ticket: t.ID, Round: run.Round, Designed: t.Designed, HasDesign: designed, Size: t.Size,
 			Spec: dispatch.ReplaySpec{Ticket: t.ID, Agent: AgentImplementer, Round: run.Round}}
 		switch {
 		case run.Round != 1:

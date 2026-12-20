@@ -103,6 +103,7 @@ func TestReplayRequestMatchesTheRealWork(t *testing.T) {
 	ctx := context.Background()
 	runner := &scriptRunner{replies: []agent.Result{{Text: "COMMIT: build: add a Makefile (#4)\n\nAdds the targets."}}}
 	mem, svc, _ := reviewSetup(t, runner)
+	svc.States.Project.Checks = []string{"go vet ./..."}
 	before := asOf{Memory: mem, lastComment: lastCommentID(t, mem, 4)}
 	if ran, err := svc.RunState(ctx, 4); err != nil || !ran {
 		t.Fatalf("implementer: %t %v", ran, err)
@@ -121,6 +122,13 @@ func TestReplayRequestMatchesTheRealWork(t *testing.T) {
 	}
 	if got.Request.Agent.Name != "implementer" || got.Request.Dir != svc.Dir || !got.CurrentText {
 		t.Errorf("replay = %+v", got)
+	}
+	// #423 FR-1, AC-19: the replay carries the Stop hook a real run has, and its limits line.
+	if h := got.Request.StopHook; h == nil || h.Mode != agent.HookChecks || len(h.Checks) != 1 || h.Checks[0] != "go vet ./..." {
+		t.Errorf("replay stop hook = %+v, want checks mode with go vet ./...", h)
+	}
+	if !strings.Contains(got.Request.Task, "- At stop: the project's checks run") {
+		t.Errorf("the replayed task has no stop line:\n%s", got.Request.Task)
 	}
 	// On the history after the run, the run's own comment makes the next run due later, if at all.
 	if _, err := svc.ReplayRequest(ctx, ReplaySpec{Ticket: 4, Agent: "implementer", Round: 1}); err == nil || !strings.Contains(err.Error(), "round 0") {
