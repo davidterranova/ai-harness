@@ -411,8 +411,12 @@ func TestReviewApprovalUnderAutoMergesNothing(t *testing.T) {
 	if status(mem, 4) != "status/in-review" || !is.Open {
 		t.Errorf("after the approval, status %s, open %t; want status/in-review, open", status(mem, 4), is.Open)
 	}
-	if c := lastComment(mem, 4); strings.Contains(c, "ai-harness:auto-move") {
-		t.Errorf("the approval made an engine move:\n%s", c)
+	for _, n := range []int64{4, mem.Pulls[0].Number} {
+		for _, c := range mem.Comments[n] {
+			if strings.Contains(c, "ai-harness:auto-move") {
+				t.Errorf("an engine move was announced on #%d:\n%s", n, c)
+			}
+		}
 	}
 	if len(svc.opened) != 0 {
 		t.Errorf("the approval queued %v", svc.opened)
