@@ -494,6 +494,38 @@ func (r Repo) LastCommitBefore(ctx context.Context, ref string, t time.Time, fir
 	return commit, nil
 }
 
+// CommonAncestor is the best common ancestor of two revisions (git merge-base), such as the commit a
+// branch started from on its base. Two revisions without one wrap ErrNoCommit.
+func (r Repo) CommonAncestor(ctx context.Context, a, b string) (string, error) {
+	out, err := r.git(ctx, "merge-base", a, b)
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && exit.ExitCode() == 1 {
+		return "", fmt.Errorf("common ancestor of %s and %s: %w", a, b, ErrNoCommit)
+	}
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(out), nil
+}
+
+// BranchFiles are the files that the branch's own commits from the commit from up to to change, sorted:
+// the non-merge commits on to's first-parent line. A merge of the base into the branch does not add
+// the base's files.
+func (r Repo) BranchFiles(ctx context.Context, from, to string) ([]string, error) {
+	out, err := r.git(ctx, "log", "--first-parent", "--no-merges", "--no-renames", "--name-only", "--format=", from+".."+to, "--")
+	if err != nil {
+		return nil, err
+	}
+	var paths []string
+	for _, p := range strings.Split(out, "\n") {
+		if p = strings.TrimSpace(p); p != "" && !slices.Contains(paths, p) {
+			paths = append(paths, p)
+		}
+	}
+	sort.Strings(paths)
+	return paths, nil
+}
+
 // CheckoutDetached checks out the commit with a detached HEAD. A value that is not a full commit hash
 // is refused without a git call, and a commit the checkout does not hold; both wrap ErrNoCommit.
 func (r Repo) CheckoutDetached(ctx context.Context, commit string) error {

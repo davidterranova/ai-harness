@@ -22,6 +22,7 @@ func TestDecodeSet(t *testing.T) {
 		{"unknown agent", "version: 1\ntickets:\n  - {id: 1, runs: [{agent: architect, round: 1}]}\n", "unknown agent"},
 		{"round 0", "version: 1\ntickets:\n  - {id: 1, runs: [{agent: reviewer, round: 0}]}\n", "1 or more"},
 		{"refiner round 2", "version: 1\ntickets:\n  - {id: 1, runs: [{agent: refiner, round: 2}]}\n", "first refinement"},
+		{"implementer round 2", "version: 1\ntickets:\n  - {id: 1, runs: [{agent: implementer, round: 2}]}\n", "first implementer run"},
 		{"duplicate run", "version: 1\ntickets:\n  - {id: 1, runs: [{agent: reviewer, round: 1}, {agent: reviewer, round: 1}]}\n", "reviewer round 1 is listed twice"},
 		{"not yaml", "version: [", "parse"},
 	}

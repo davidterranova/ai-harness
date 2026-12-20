@@ -18,13 +18,23 @@ type Scorer interface {
 	// and in its order, and the counts that go into the report's notes (such as failed original runs).
 	// An error is a forge error: the ticket's runs are skipped with it (EC-13).
 	Originals(ctx context.Context, src Source, t Ticket) ([]Original, map[string]int, error)
-	// Score scores a candidate run of o: its result, and the error the run ended with.
-	Score(o Original, res agent.Result, runErr error) Score
+	// Score scores a candidate run of o, once it ended.
+	Score(ctx context.Context, o Original, a Attempt) Score
+}
+
+// Attempt is a candidate run to score: its result, the error it ended with, the scratch checkout it
+// worked in, and the project checks, which run in that checkout without the forge token (NFR-1).
+type Attempt struct {
+	Result  agent.Result
+	Err     error
+	Scratch Scratch
+	Checks  func(ctx context.Context) (failed, output string, err error)
 }
 
 // Source is what a scorer reads the history from: the engine's own readers, on a read-only view.
 type Source interface {
 	ReviewHistory(ctx context.Context, ticket int64) (dispatch.ReviewHistory, error)
+	WorkHistory(ctx context.Context, ticket int64, agentName string) (dispatch.WorkHistory, error)
 }
 
 // Original is an original run to replay, with the fields every agent shares.
@@ -67,10 +77,43 @@ type Score struct {
 	New []string
 	// Counts are named counts the report sums, such as "unparsed_lines".
 	Counts map[string]int
+	// Files and Checks are the implementer's (#402): Num and Den are then the recall of Files.
+	Files  *FileOverlap
+	Checks *CheckOutcome
+}
+
+// FileOverlap is how the files a candidate changed overlap with those the merged pull request changed
+// (O-12): Shared of Merged is the recall, Shared of Candidate the precision.
+type FileOverlap struct {
+	Shared    int `json:"shared"`
+	Merged    int `json:"merged"`
+	Candidate int `json:"candidate"`
+}
+
+// CheckOutcome is how the project checks ended on the candidate's change. Ran is false when they did
+// not run (a failed candidate run, or a checks error); Failed names the first check that failed.
+type CheckOutcome struct {
+	Ran    bool   `json:"ran"`
+	Passed bool   `json:"passed"`
+	Failed string `json:"failed,omitempty"`
+	Error  string `json:"error,omitempty"`
+}
+
+// String is the outcome in the report: "pass", "fail: <check>", or why the checks did not run.
+func (c CheckOutcome) String() string {
+	switch {
+	case c.Passed:
+		return "pass"
+	case c.Ran:
+		return "fail: " + c.Failed
+	case c.Error != "":
+		return "not run: " + c.Error
+	}
+	return "not run"
 }
 
 // Scorers are the agents `harness eval --agent` takes.
-var Scorers = map[string]Scorer{AgentReviewer: Reviewer{}}
+var Scorers = map[string]Scorer{AgentReviewer: Reviewer{}, AgentImplementer: Implementer{}}
 
 // ScorerFor returns the scorer of an agent, false when the eval does not support it.
 func ScorerFor(name string) (Scorer, bool) {

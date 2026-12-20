@@ -39,8 +39,8 @@ func (f fakeScorer) Originals(_ context.Context, _ Source, t Ticket) ([]Original
 	return out, map[string]int{CountFailedOriginals: 1}, nil
 }
 
-func (fakeScorer) Score(_ Original, _ agent.Result, err error) Score {
-	if err != nil {
+func (fakeScorer) Score(_ context.Context, _ Original, a Attempt) Score {
+	if a.Err != nil {
 		return Score{Den: 1}
 	}
 	return Score{Num: 1, Den: 1}

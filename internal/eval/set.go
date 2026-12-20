@@ -57,7 +57,7 @@ func LoadSet(fsys fs.FS) (Set, bool, error) {
 }
 
 // DecodeSet parses and checks a set. Unknown keys are refused, and so are a duplicate ticket, a ticket
-// without runs, an unknown agent, a round below 1, a refiner round other than 1 and a duplicate run
+// without runs, an unknown agent, a round below 1, a refiner or implementer round other than 1 and a duplicate run
 // (EC-10).
 func DecodeSet(raw []byte) (Set, error) {
 	dec := yaml.NewDecoder(bytes.NewReader(raw))
@@ -103,6 +103,8 @@ func (s Set) Validate() error {
 				add("ticket #%d: %s round %d: the round must be 1 or more", t.ID, r.Agent, r.Round)
 			case r.Agent == AgentRefiner && r.Round != 1:
 				add("ticket #%d: refiner round %d: only the first refinement replays", t.ID, r.Round)
+			case r.Agent == AgentImplementer && r.Round != 1:
+				add("ticket #%d: implementer round %d: only the first implementer run replays (A-2)", t.ID, r.Round)
 			}
 			if runs[r] {
 				add("ticket #%d: %s round %d is listed twice", t.ID, r.Agent, r.Round)

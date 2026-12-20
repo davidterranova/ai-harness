@@ -97,6 +97,37 @@ func TestReplayRequestMatchesTheRealReview(t *testing.T) {
 	}
 }
 
+// #402 FR-2, A-2: a replay of the implementer's first run, on the history before it, builds the task the
+// real run built, though the pull request that run opened exists by now.
+func TestReplayRequestMatchesTheRealWork(t *testing.T) {
+	ctx := context.Background()
+	runner := &scriptRunner{replies: []agent.Result{{Text: "COMMIT: build: add a Makefile (#4)\n\nAdds the targets."}}}
+	mem, svc, _ := reviewSetup(t, runner)
+	before := asOf{Memory: mem, lastComment: lastCommentID(t, mem, 4)}
+	if ran, err := svc.RunState(ctx, 4); err != nil || !ran {
+		t.Fatalf("implementer: %t %v", ran, err)
+	}
+	if len(mem.Pulls) != 1 {
+		t.Fatalf("pull requests = %d, want the run's one", len(mem.Pulls))
+	}
+	replay := *svc
+	replay.T = before
+	got, err := replay.ReplayRequest(ctx, ReplaySpec{Ticket: 4, Agent: "implementer", Round: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Request.Task != runner.tasks[0] {
+		t.Errorf("replayed task differs from the real one\n--- real\n%s\n--- replay\n%s", runner.tasks[0], got.Request.Task)
+	}
+	if got.Request.Agent.Name != "implementer" || got.Request.Dir != svc.Dir || !got.CurrentText {
+		t.Errorf("replay = %+v", got)
+	}
+	// On the history after the run, the run's own comment makes the next run due later, if at all.
+	if _, err := svc.ReplayRequest(ctx, ReplaySpec{Ticket: 4, Agent: "implementer", Round: 1}); err == nil || !strings.Contains(err.Error(), "round 0") {
+		t.Errorf("replay on the history after the run: %v, want a round mismatch", err)
+	}
+}
+
 func TestReplayRequestRefuses(t *testing.T) {
 	ctx := context.Background()
 	_, svc, _ := reviewSetup(t, &scriptRunner{})
@@ -106,7 +137,7 @@ func TestReplayRequestRefuses(t *testing.T) {
 		want string
 		is   error
 	}{
-		{"implementer", ReplaySpec{Ticket: 4, Agent: "implementer", Round: 1}, "", ErrReplayUnsupported},
+		{"implementer after its first run", ReplaySpec{Ticket: 4, Agent: "implementer", Round: 2}, "only the first implementer run", nil},
 		{"agent of no state", ReplaySpec{Ticket: 4, Agent: "refiner", Round: 1}, "no state", nil},
 		{"no pull request", ReplaySpec{Ticket: 4, Agent: "reviewer", Round: 1}, "nothing to review", nil},
 		{"unknown ticket", ReplaySpec{Ticket: 99, Agent: "reviewer"}, "#99", nil},
