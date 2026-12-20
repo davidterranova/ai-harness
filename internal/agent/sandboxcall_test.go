@@ -55,7 +55,7 @@ func TestCheckRepoSettings(t *testing.T) {
 // runs harness sandbox-exec, with or without a Stop hook, and a temporary directory for the CLI; the
 // engine's files lie outside the checkout.
 func TestCallFilesCarryTheShellPrefix(t *testing.T) {
-	sb := &HookSandbox{Policy: "/run/p.json", Socket: "/run/s.sock", RunDir: "/run", Bwrap: "/usr/bin/bwrap"}
+	sb := &HookSandbox{Policy: "/run/p.json", Socket: "/run/s.sock", RunDir: "/run", Bwrap: "/usr/bin/bwrap", HostTmp: "/tmp"}
 	for _, hook := range []*StopHook{nil, {Mode: HookChecks, Checks: []string{"make check"}}} {
 		dir := t.TempDir()
 		h, err := writeHookFiles(context.Background(), Request{Dir: dir, StopHook: hook}, "/opt/harness", sb)
@@ -68,7 +68,13 @@ func TestCallFilesCarryTheShellPrefix(t *testing.T) {
 		}
 		var settings struct {
 			Env   map[string]string `json:"env"`
-			Hooks map[string]any    `json:"hooks"`
+			Hooks struct {
+				Stop []struct {
+					Hooks []struct {
+						Command string `json:"command"`
+					} `json:"hooks"`
+				} `json:"Stop"`
+			} `json:"hooks"`
 		}
 		if err := json.Unmarshal(b, &settings); err != nil {
 			t.Fatal(err)
@@ -77,15 +83,24 @@ func TestCallFilesCarryTheShellPrefix(t *testing.T) {
 		if !strings.HasPrefix(prefix, "'/opt/harness' sandbox-exec --sandbox ") || !strings.HasSuffix(prefix, " --") {
 			t.Errorf("prefix = %q", prefix)
 		}
-		if (settings.Hooks != nil) != (hook != nil) {
-			t.Errorf("hooks = %v with stop hook %v", settings.Hooks, hook)
+		if (len(settings.Hooks.Stop) != 0) != (hook != nil) {
+			t.Errorf("hooks = %+v with stop hook %v", settings.Hooks, hook)
 		}
 		if (h.outcome() != nil) != (hook != nil) {
 			t.Errorf("outcome with stop hook %v: %v", hook, h.outcome())
 		}
 		got, err := ReadHookSandbox(filepath.Join(h.dir, SandboxPrefixConfig))
-		if err != nil || got.Policy != sb.Policy || got.Socket != sb.Socket {
+		if err != nil || got.Policy != sb.Policy || got.Socket != sb.Socket || got.HostTmp != sb.HostTmp {
 			t.Errorf("sandbox configuration = %+v, %v", got, err)
+		}
+		// AC-12: the sandbox configuration names the exact hook command of the settings, and its
+		// configuration, so the shell prefix runs that command, and only it, as check-hook.
+		if hook == nil {
+			if got.HookCommand != "" || got.HookConfig != "" {
+				t.Errorf("a call without a Stop hook names one: %+v", got)
+			}
+		} else if cmd := settings.Hooks.Stop[0].Hooks[0].Command; got.HookCommand != cmd || got.HookConfig != filepath.Join(h.dir, "hook.json") {
+			t.Errorf("sandbox configuration hook = %q, %q; settings hook %q", got.HookCommand, got.HookConfig, cmd)
 		}
 		if st, err := os.Stat(h.tmpDir()); err != nil || !st.IsDir() || strings.HasPrefix(h.tmpDir(), dir) {
 			t.Errorf("tmp %q: %v", h.tmpDir(), err)

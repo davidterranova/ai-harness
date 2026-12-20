@@ -34,6 +34,15 @@ type HookSandbox struct {
 	RunDir string   `json:"run_dir"`
 	Bwrap  string   `json:"bwrap"`
 	Caches []string `json:"caches,omitempty"`
+	// HostTmp is the engine's temporary directory at the job's start, hidden in the sandbox: a process
+	// the CLI starts has TMPDIR set to the call's own directory, so it cannot find the host's itself.
+	HostTmp string `json:"host_tmp"`
+	// HookCommand and HookConfig are set in a call's sandbox configuration only, when the call has a
+	// Stop hook: the exact command the engine wrote for the hook in the call's settings, and its
+	// configuration file. The shell prefix runs that command, and only that one, as `harness check-hook`
+	// outside the sandbox, which then runs its checks in the sandbox (TD-1).
+	HookCommand string `json:"hook_command,omitempty"`
+	HookConfig  string `json:"hook_config,omitempty"`
 }
 
 // StopHook is the Stop hook of a call: its mode and, in checks mode, the checks it runs. The engine
@@ -177,21 +186,32 @@ func (h *hookFiles) write(ctx context.Context, req Request, exe string, sb *Hook
 		return err
 	}
 	settings := map[string]any{}
+	hookConfig := filepath.Join(h.dir, "hook.json")
 	if sb != nil {
-		prefix, err := h.writeSandbox(exe, checkoutDir, sb)
+		call := *sb
+		if req.StopHook != nil {
+			call.HookConfig = hookConfig
+			call.HookCommand = hookCommand(exe, hookConfig)
+		}
+		prefix, err := h.writeSandbox(exe, checkoutDir, &call)
 		if err != nil {
 			return err
 		}
 		settings["env"] = map[string]any{"CLAUDE_CODE_SHELL_PREFIX": prefix}
 	}
 	if req.StopHook != nil {
-		hook, err := h.writeHook(ctx, req, exe, checkoutDir, sb)
+		hook, err := h.writeHook(ctx, req, exe, checkoutDir, hookConfig, sb)
 		if err != nil {
 			return err
 		}
 		settings["hooks"] = map[string]any{"Stop": []any{map[string]any{"hooks": []any{hook}}}}
 	}
 	return writeJSON(h.settings, settings)
+}
+
+// hookCommand is the Stop hook's command in the settings: `harness check-hook --config <file>`.
+func hookCommand(exe, config string) string {
+	return shellQuote(exe) + " check-hook --config " + shellQuote(config)
 }
 
 // SandboxPrefixConfig is the file name of the sandbox configuration the shell prefix reads.
@@ -214,12 +234,11 @@ func (h *hookFiles) writeSandbox(exe, checkoutDir string, sb *HookSandbox) (stri
 }
 
 // writeHook writes the Stop hook's configuration and state, and returns the hook of the settings.
-func (h *hookFiles) writeHook(ctx context.Context, req Request, exe, checkoutDir string, sb *HookSandbox) (map[string]any, error) {
+func (h *hookFiles) writeHook(ctx context.Context, req Request, exe, checkoutDir, config string, sb *HookSandbox) (map[string]any, error) {
 	cfg := HookConfig{V: HookConfigVersion, Mode: req.StopHook.Mode, Checks: req.StopHook.Checks, Dir: checkoutDir, State: h.state, Sandbox: sb}
 	if end, ok := ctx.Deadline(); ok {
 		cfg.CallEnd = end.UTC()
 	}
-	config := filepath.Join(h.dir, "hook.json")
 	if err := writeJSON(config, cfg); err != nil {
 		return nil, err
 	}
@@ -228,7 +247,7 @@ func (h *hookFiles) writeHook(ctx context.Context, req Request, exe, checkoutDir
 	}
 	hook := map[string]any{
 		"type":    "command",
-		"command": shellQuote(exe) + " check-hook --config " + shellQuote(config),
+		"command": hookCommand(exe, config),
 	}
 	// The CLI never cuts the hook sooner than the call would end (A-11): the hook bounds its checks by
 	// the call's end itself.

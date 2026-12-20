@@ -41,7 +41,12 @@ func runSandboxExec(ctx context.Context, args []string, stderr io.Writer) error 
 		return errors.New("sandbox-exec: no command")
 	}
 	if *config != "" {
-		return runShellPrefix(ctx, *config, *dir, *tmp, argv)
+		err := runShellPrefix(ctx, *config, *dir, *tmp, argv, os.Stdin, os.Stdout, os.Stderr)
+		var exit *exec.ExitError
+		if errors.As(err, &exit) {
+			os.Exit(exit.ExitCode())
+		}
+		return err
 	}
 	if *filtered {
 		path, err := exec.LookPath(argv[0])
@@ -76,12 +81,22 @@ func runSandboxExec(ctx context.Context, args []string, stderr io.Writer) error 
 // runShellPrefix is the shell prefix of agent Bash (TD-1): the CLI runs `harness sandbox-exec --sandbox
 // <file> --dir <checkout> --tmp <tmp> -- <command>`, the command as one shell string (FR-24), for the
 // main agent's, the subagents' and the hooks' commands. It runs `bash -c <command>` in the job's sandbox
-// and exits with its status. A configuration it cannot read fails the command: nothing runs outside
-// the sandbox (NFR-4).
-func runShellPrefix(ctx context.Context, config, dir, tmp string, argv []string) error {
+// and returns its error: an *exec.ExitError carries its status, which runSandboxExec exits with. A
+// configuration it cannot read fails the command: nothing runs outside the sandbox (NFR-4).
+//
+// The one exception is the call's own Stop hook (TD-1's hook handling): a command equal, byte for
+// byte, to the hook command the engine wrote in the configuration, which the sandbox cannot write,
+// runs `harness check-hook` with that configuration in this process, not through a shell. check-hook
+// needs the policy and the hook state the sandbox hides or keeps read-only, and runs its checks in the
+// sandbox itself. Any other command, a hook command with anything added included, runs in the sandbox.
+func runShellPrefix(ctx context.Context, config, dir, tmp string, argv []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	cfg, err := agent.ReadHookSandbox(config)
 	if err != nil {
 		return fmt.Errorf("sandbox-exec: %w", err)
+	}
+	command := strings.Join(argv, " ")
+	if cfg.HookCommand != "" && cfg.HookConfig != "" && command == cfg.HookCommand {
+		return runCheckHook(ctx, []string{"--config", cfg.HookConfig}, stdin, stdout, stderr)
 	}
 	sb, err := hookJobSandbox(cfg)
 	if err != nil {
@@ -90,14 +105,9 @@ func runShellPrefix(ctx context.Context, config, dir, tmp string, argv []string)
 	if sb == nil || dir == "" || tmp == "" {
 		return errors.New("sandbox-exec: the sandbox configuration names no policy, checkout or temporary directory")
 	}
-	cmd := sandbox.Command(ctx, sb.spec(dir, tmp, []string{"bash", "-c", strings.Join(argv, " ")}))
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
-	err = cmd.Run()
-	var exit *exec.ExitError
-	if errors.As(err, &exit) {
-		os.Exit(exit.ExitCode())
-	}
-	if err != nil {
+	cmd := sandbox.Command(ctx, sb.spec(dir, tmp, []string{"bash", "-c", command}))
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, stdout, stderr
+	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("sandbox-exec: %w", err)
 	}
 	return nil
@@ -141,7 +151,9 @@ type jobSandbox struct {
 	Exe        string
 	Caches     []string
 	Home       string
-	Err        error
+	// HostTmp is the engine's temporary directory at the job's start, hidden in the sandbox.
+	HostTmp string
+	Err     error
 	// Cred is the job's credential proxy, started by sandboxedRunner (TD-3); nil before.
 	Cred *credproxy.Proxy
 }
@@ -151,7 +163,7 @@ func (sb *jobSandbox) spec(dir, tmp string, args []string) sandbox.Spec {
 	return sandbox.Spec{
 		Bwrap: sb.Bwrap, Exe: sb.Exe, Policy: sb.Policy, Env: os.Environ(),
 		Dir: dir, Tmp: tmp, Caches: sb.Caches, Socket: sb.Socket,
-		Hidden: sandbox.HiddenPaths(sb.RunDir, sb.Home), Args: args,
+		Hidden: sandbox.HiddenPaths(sb.HostTmp, sb.RunDir, sb.Home), Args: args,
 	}
 }
 
@@ -159,7 +171,7 @@ func (sb *jobSandbox) spec(dir, tmp string, args []string) sandbox.Spec {
 // the probe (TD-9). It never fails: a sandbox that cannot start is returned with Err set, logged with
 // the issue. stop ends the proxy and removes the run directory.
 func startSandbox(ctx context.Context, extraDomains []string, sys sandbox.System, issue int64, log *slog.Logger) (sb *jobSandbox, stop func()) {
-	sb = &jobSandbox{Policy: sandbox.NewPolicy(extraDomains), Home: os.Getenv("HOME")}
+	sb = &jobSandbox{Policy: sandbox.NewPolicy(extraDomains), Home: os.Getenv("HOME"), HostTmp: os.TempDir()}
 	stop = func() {}
 	// The credential proxy sandboxedRunner starts ends with the job too.
 	defer func() {
@@ -350,14 +362,18 @@ func (sb *jobSandbox) hookSandbox() *agent.HookSandbox {
 	if sb == nil || sb.Err != nil {
 		return nil
 	}
-	return &agent.HookSandbox{Policy: sb.PolicyFile, Socket: sb.Socket, RunDir: sb.RunDir, Bwrap: sb.Bwrap, Caches: sb.Caches}
+	return &agent.HookSandbox{Policy: sb.PolicyFile, Socket: sb.Socket, RunDir: sb.RunDir, Bwrap: sb.Bwrap, Caches: sb.Caches, HostTmp: sb.HostTmp}
 }
 
-// hookJobSandbox is the sandbox of `harness check-hook`, from its hook configuration only: never from
-// .ai-harness/project.yaml in the checkout. Nil when the configuration names no policy.
+// hookJobSandbox is the sandbox of `harness check-hook` and of the shell prefix, from its configuration
+// only: never from .ai-harness/project.yaml in the checkout, nor from the process's TMPDIR. Nil when the
+// configuration names no policy; an error when it names no host temporary directory to hide.
 func hookJobSandbox(cfg *agent.HookSandbox) (*jobSandbox, error) {
 	if cfg == nil || cfg.Policy == "" {
 		return nil, nil
+	}
+	if cfg.HostTmp == "" {
+		return nil, errors.New("the sandbox configuration names no host temporary directory to hide")
 	}
 	p, err := sandbox.ReadPolicy(cfg.Policy)
 	if err != nil {
@@ -369,6 +385,6 @@ func hookJobSandbox(cfg *agent.HookSandbox) (*jobSandbox, error) {
 	}
 	return &jobSandbox{
 		Policy: p, RunDir: cfg.RunDir, PolicyFile: cfg.Policy, Socket: cfg.Socket, Bwrap: cfg.Bwrap,
-		Exe: exe, Caches: cfg.Caches, Home: os.Getenv("HOME"),
+		Exe: exe, Caches: cfg.Caches, Home: os.Getenv("HOME"), HostTmp: cfg.HostTmp,
 	}, nil
 }

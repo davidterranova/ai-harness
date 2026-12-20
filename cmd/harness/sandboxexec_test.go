@@ -3,15 +3,18 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/sandbox"
@@ -52,7 +55,7 @@ func TestSandboxedRunnerProxiesTheCredential(t *testing.T) {
 
 // NFR-4: the shell prefix fails without a readable sandbox configuration, and runs nothing.
 func TestShellPrefixFailsClosed(t *testing.T) {
-	err := runShellPrefix(context.Background(), filepath.Join(t.TempDir(), "missing.json"), t.TempDir(), t.TempDir(), []string{"true"})
+	err := runShellPrefix(context.Background(), filepath.Join(t.TempDir(), "missing.json"), t.TempDir(), t.TempDir(), []string{"true"}, strings.NewReader(""), io.Discard, io.Discard)
 	if err == nil {
 		t.Fatal("ran without a sandbox configuration")
 	}
@@ -85,7 +88,127 @@ func testSandbox(t *testing.T, extra ...string) (*jobSandbox, string) {
 	if err := p.WriteFile(policy); err != nil {
 		t.Fatal(err)
 	}
-	return &jobSandbox{Policy: p, RunDir: run, PolicyFile: policy, Socket: filepath.Join(run, "proxy.sock"), Bwrap: bwrap, Exe: "/usr/bin/harness"}, argsLog
+	return &jobSandbox{Policy: p, RunDir: run, PolicyFile: policy, Socket: filepath.Join(run, "proxy.sock"), Bwrap: bwrap, Exe: "/usr/bin/harness", HostTmp: t.TempDir()}, argsLog
+}
+
+// writePrefixConfig writes the sandbox configuration of a call's shell prefix in a new directory.
+func writePrefixConfig(t *testing.T, cfg *agent.HookSandbox) string {
+	t.Helper()
+	b, err := json.Marshal(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), agent.SandboxPrefixConfig)
+	if err := os.WriteFile(path, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// FR-24, FR-12, EC-9: the shell prefix runs the CLI's command as one string with `bash -c`, in the
+// checkout, with the call's temporary directory as TMPDIR, and hides the host's temporary directory
+// the engine settled, though its own TMPDIR is the call's (as the CLI sets it). It returns the
+// command's status, for runSandboxExec to exit with.
+func TestShellPrefixRunsTheCommandInTheSandbox(t *testing.T) {
+	setSecrets(t)
+	sb, argsLog := testSandbox(t)
+	callTmp := filepath.Join(sb.HostTmp, "ai-harness-hook-1", "tmp")
+	dir := t.TempDir()
+	for _, d := range []string{callTmp, filepath.Join(dir, "sub")} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("TMPDIR", callTmp)
+	config := writePrefixConfig(t, sb.hookSandbox())
+	var stdout bytes.Buffer
+	if err := runShellPrefix(context.Background(), config, dir, callTmp, []string{"cd sub && pwd"}, strings.NewReader(""), &stdout, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.TrimSpace(stdout.String()); got != filepath.Join(dir, "sub") {
+		t.Errorf("pwd = %q, want %q", got, filepath.Join(dir, "sub"))
+	}
+	b, err := os.ReadFile(argsLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := string(b)
+	if !strings.HasSuffix(args, "\nbash\n-c\ncd sub && pwd\n") {
+		t.Errorf("bwrap args do not end with bash -c and the command as one argument: %s", args)
+	}
+	for _, want := range []string{"--chdir\n" + dir + "\n", "--setenv\nTMPDIR\n" + callTmp + "\n", "--bind\n" + dir + "\n" + dir + "\n"} {
+		if !strings.Contains(args, want) {
+			t.Errorf("bwrap args lack %q: %s", want, args)
+		}
+	}
+	hide, bind := strings.Index(args, "--tmpfs\n"+sb.HostTmp+"\n"), strings.Index(args, "--bind\n"+callTmp+"\n"+callTmp+"\n")
+	if hide < 0 || bind < 0 || hide > bind {
+		t.Errorf("the host's temporary directory is not hidden before the call's is bound: %s", args)
+	}
+	if strings.Contains(args, "--tmpfs\n"+callTmp+"\n") {
+		t.Errorf("the call's temporary directory is hidden in place of the host's: %s", args)
+	}
+	checkNoSecret(t, args)
+
+	err = runShellPrefix(context.Background(), config, dir, callTmp, []string{"exit 3"}, strings.NewReader(""), io.Discard, io.Discard)
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ExitCode() != 3 {
+		t.Errorf("err = %v, want the command's exit status 3", err)
+	}
+}
+
+// NFR-4: a sandbox configuration that names no host temporary directory runs nothing.
+func TestShellPrefixNeedsTheHostTmp(t *testing.T) {
+	sb, argsLog := testSandbox(t)
+	cfg := sb.hookSandbox()
+	cfg.HostTmp = ""
+	err := runShellPrefix(context.Background(), writePrefixConfig(t, cfg), t.TempDir(), t.TempDir(), []string{"true"}, strings.NewReader(""), io.Discard, io.Discard)
+	if err == nil {
+		t.Fatal("ran without the host's temporary directory to hide")
+	}
+	if _, err := os.Stat(argsLog); err == nil {
+		t.Error("bwrap ran")
+	}
+}
+
+// AC-12, TD-1: the call's own Stop hook command, coming through the shell prefix, runs check-hook with
+// the engine's configuration (which the sandbox could not read), so the checks still run and the state
+// is written; the same command with anything added runs in the sandbox like any other.
+func TestShellPrefixRunsTheStopHook(t *testing.T) {
+	setSecrets(t)
+	hookConfig, state := writeHookConfig(t, agent.HookChecks, []string{"exit 1"}, time.Now().Add(time.Hour))
+	sb, argsLog := testSandbox(t)
+	cfg := sb.hookSandbox()
+	cfg.HookConfig = hookConfig
+	cfg.HookCommand = "'/usr/bin/harness' check-hook --config '" + hookConfig + "'"
+	config := writePrefixConfig(t, cfg)
+	dir := t.TempDir()
+
+	var stdout bytes.Buffer
+	if err := runShellPrefix(context.Background(), config, dir, t.TempDir(), []string{cfg.HookCommand}, strings.NewReader(stopEvent("COMMIT: x")), &stdout, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(stdout.String(), `"decision":"block"`) {
+		t.Errorf("stdout = %q, want the hook's block decision", stdout.String())
+	}
+	if st, err := agent.ReadHookState(state); err != nil || st.Blocks != 1 {
+		t.Errorf("state = %+v, %v; want 1 block", st, err)
+	}
+	if _, err := os.Stat(argsLog); err == nil {
+		t.Error("the hook command itself ran in bwrap")
+	}
+
+	_ = runShellPrefix(context.Background(), config, dir, t.TempDir(), []string{cfg.HookCommand + "; true"}, strings.NewReader(""), io.Discard, io.Discard)
+	b, err := os.ReadFile(argsLog)
+	if err != nil {
+		t.Fatalf("a command that extends the hook command did not run in the sandbox: %v", err)
+	}
+	if !strings.HasSuffix(string(b), "\nbash\n-c\n"+cfg.HookCommand+"; true\n") {
+		t.Errorf("bwrap args = %s", b)
+	}
+	if st, _ := agent.ReadHookState(state); st.Blocks != 1 {
+		t.Errorf("state = %+v: the extended command ran check-hook outside the sandbox", st)
+	}
 }
 
 // FR-13, AC-14: a check runs through bwrap, with the sandbox's namespaces and a cleared environment,

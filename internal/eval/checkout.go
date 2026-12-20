@@ -64,7 +64,7 @@ func prepareIn(ctx context.Context, dir string, spec CheckoutSpec) (Scratch, err
 	if err := gitops.Clone(ctx, spec.URL, dir, 0, spec.Creds); err != nil {
 		return Scratch{}, fmt.Errorf("clone into the scratch directory: %w", err)
 	}
-	repo := gitops.Repo{Dir: dir, Credentials: spec.Creds}
+	repo := gitops.Repo{Dir: dir, ForgeURL: spec.URL, Credentials: spec.Creds}
 	if spec.Pull == 0 {
 		return checkoutBase(ctx, dir, repo, spec)
 	}
