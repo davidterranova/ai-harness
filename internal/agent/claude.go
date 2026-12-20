@@ -63,9 +63,18 @@ type InputFiles struct {
 	Agents string
 }
 
+// engineDenied are the tools the engine refuses to every run, the main agent's and each subagent's,
+// whatever the agent's definition and the repository's tool rules say: a deny rule wins over an
+// allow rule. A pending wakeup or cron job keeps the CLI alive after the agent's report, until it
+// fires, and the engine reads the output only once the CLI exits; nothing resumes an agent on a
+// schedule anyway.
+var engineDenied = []string{"ScheduleWakeup", "CronCreate"}
+
 // Args builds the command line for a request. The task is not on it: Run sends it on stdin, which
 // `claude -p` reads when it has no prompt argument. The prompt and the subagent definitions are in
-// the files of in. Tools outside Allow are denied in headless mode. Each tool rule is its own
+// the files of in. Tools outside Allow ask for a permission no one gives in headless mode, but not
+// every tool asks (ScheduleWakeup did not), so the tools of engineDenied get explicit deny rules,
+// always, on top of the agent's own. Each tool rule is its own
 // argument: joined with commas, rules such as "Bash(git log:*)" are split on their spaces and never
 // match. A resume (req.Resume) adds only --resume and takes its --max-turns from req.MaxTurns when it
 // is set: every other argument is the first call's, so a resume never widens what the agent may do.
@@ -99,10 +108,10 @@ func Args(req Request, in InputFiles) []string {
 	args = append(args, "--allowedTools")
 	args = append(args, req.Agent.Allow...)
 	args = append(args, allowRules...)
-	if deny := append(slices.Clone(req.Agent.Deny), denyRules...); len(deny) > 0 {
-		args = append(args, "--disallowedTools")
-		args = append(args, deny...)
-	}
+	args = append(args, "--disallowedTools")
+	args = append(args, req.Agent.Deny...)
+	args = append(args, denyRules...)
+	args = append(args, engineDenied...)
 	if req.Agent.Effort != "" {
 		args = append(args, "--effort", req.Agent.Effort)
 	}
