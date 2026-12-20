@@ -44,6 +44,8 @@ func TestRetroStep(t *testing.T) {
 	tests := []struct {
 		name        string
 		repo        digest.Repo
+		off         bool   // --no-retro
+		closed      string // the title of a closed issue, #5, updated now; "" means none
 		paused      bool
 		dryRun      bool
 		failComment bool
@@ -54,7 +56,11 @@ func TestRetroStep(t *testing.T) {
 		stdout      []string
 		opened      int
 	}{
+		{name: "no retro", repo: busy, off: true},
+		{name: "no retro, paused", repo: busy, off: true, paused: true},
 		{name: "paused", repo: busy, paused: true, comment: "paused"},
+		{name: "closed duplicate", repo: busy, closed: "ask for  the Shell", plan: "## Overview\n", calls: 1, comment: "recently closed issue #5"},
+		{name: "closed issue of another title", repo: busy, closed: "Cache the catalog", plan: "## Overview\n", calls: 1, comment: "proposed #", opened: 1},
 		{name: "collection error", repo: digest.Repo{Name: "o/r", Err: errors.New("boom")}, comment: "inputs could not be read, so it did not run: boom"},
 		{name: "quiet week", repo: digest.Repo{Name: "o/r"}, comment: "quiet"},
 		{name: "one issue", repo: busy, plan: "## Overview\n| 18 |\n", calls: 1, comment: "proposed #", opened: 1},
@@ -69,6 +75,10 @@ func TestRetroStep(t *testing.T) {
 			ctx := context.Background()
 			mem := forge.NewMemory(workflow.ExclusiveScopes)
 			mem.AddIssue(7, true, "harness/ignore")
+			if tt.closed != "" {
+				mem.AddIssue(5, false)
+				mem.SetTitle(5, tt.closed)
+			}
 			var f dispatch.Forge = mem
 			if tt.failComment {
 				f = commentFails{mem}
@@ -84,7 +94,7 @@ func TestRetroStep(t *testing.T) {
 			st := retroStep{
 				svc: &dispatch.Service{T: f, Bot: "ai-bot", Log: log, Repo: "o/r", RunURL: "https://git/run/1"},
 				src: mem, repo: tt.repo, body: "the digest", digest: number, to: time.Now(), serverURL: "https://git",
-				paused: tt.paused, dryRun: tt.dryRun, stdout: &stdout,
+				off: tt.off, paused: tt.paused, dryRun: tt.dryRun, stdout: &stdout,
 				plan: func() ([]byte, error) {
 					if tt.plan == "" {
 						return nil, fs.ErrNotExist
@@ -123,6 +133,9 @@ func TestRetroStep(t *testing.T) {
 				t.Errorf("comments %q, want none", comments)
 			case tt.comment != "" && (len(comments) != 1 || !strings.Contains(comments[0], tt.comment)):
 				t.Errorf("comments %q, want one with %q", comments, tt.comment)
+			}
+			if tt.off && (logs.Len() != 0 || stdout.Len() != 0) {
+				t.Errorf("--no-retro wrote: log %q, stdout %q", logs.String(), stdout.String())
 			}
 			if tt.failComment && !strings.Contains(logs.String(), "502 bad gateway") {
 				t.Errorf("the comment's failure is not logged: %s", logs.String())

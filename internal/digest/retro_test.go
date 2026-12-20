@@ -1,6 +1,9 @@
 package digest
 
 import (
+	"context"
+	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -29,15 +32,65 @@ func TestPlanOverview(t *testing.T) {
 	}
 }
 
+// TestClosedSince holds the listing the duplicate check reads: closed issues only, updated in the
+// RecentDays before to (FR-3, FR-7, A-12). The in-memory forge stamps an issue's update with the wall
+// clock, so the cases move to instead.
+func TestClosedSince(t *testing.T) {
+	tests := []struct {
+		name  string
+		after time.Duration // to, after the issues were last updated
+		want  []int64
+	}{
+		{"updated 10 days before", 10 * 24 * time.Hour, []int64{2}},
+		{"updated 29 days before", 29 * 24 * time.Hour, []int64{2}},
+		{"updated 40 days before", 40 * 24 * time.Hour, nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			mem := forge.NewMemory(nil)
+			mem.AddIssue(1, true)  // open: never listed
+			mem.AddIssue(2, false) // closed
+			to := time.Now().Add(tt.after)
+			got, err := ClosedSince(context.Background(), mem, to)
+			if err != nil {
+				t.Fatalf("ClosedSince: %v", err)
+			}
+			var numbers []int64
+			for _, is := range got {
+				numbers = append(numbers, is.Number)
+			}
+			if !slices.Equal(numbers, tt.want) {
+				t.Errorf("ClosedSince = %v, want %v", numbers, tt.want)
+			}
+		})
+	}
+}
+
+// failingList fails every listing of issues.
+type failingList struct{ *forge.Memory }
+
+func (failingList) ListIssues(context.Context, forge.ListFilter) ([]forge.Issue, error) {
+	return nil, errors.New("503")
+}
+
+func TestClosedSinceError(t *testing.T) {
+	_, err := ClosedSince(context.Background(), failingList{forge.NewMemory(nil)}, time.Now())
+	if err == nil || !strings.Contains(err.Error(), "closed in the last 30 days") || !strings.Contains(err.Error(), "503") {
+		t.Errorf("ClosedSince error = %v", err)
+	}
+}
+
 func TestRetroEvidence(t *testing.T) {
 	since := time.Date(2026, 12, 13, 0, 0, 0, 0, time.UTC)
 	to := since.AddDate(0, 0, 7)
 	in := since.Add(48 * time.Hour)
 	comments := []forge.Comment{
 		{ID: 5, Number: 12, Author: "ai-bot", Body: "\n**ai-harness**: the `implementer` agent timed out.\n\nmore"},
-		{ID: 6, Number: 14, Author: "dev", Body: "/ai fix use they/them in the report"},
-		{ID: 7, Number: 14, Author: "dev", Body: "/ai approve"},
-		{ID: 8, Number: 14, Author: "ai-bot", Body: "/ai fix bots never command"},
+		{ID: 6, Number: 14, Author: "dev", Body: "/ai fix use they/them in the report", CreatedAt: in},
+		{ID: 7, Number: 14, Author: "dev", Body: "/ai approve", CreatedAt: in},
+		{ID: 8, Number: 14, Author: "ai-bot", Body: "/ai fix bots never command", CreatedAt: in},
+		{ID: 9, Number: 14, Author: "dev", Body: "/ai fix written before the week, edited in it", CreatedAt: since.Add(-time.Hour)},
+		{ID: 10, Number: 14, Author: "dev", Body: "/ai fix written after the period", CreatedAt: to.Add(time.Hour)},
 	}
 	tickets := []stats.Ticket{
 		{Number: 12, Runs: []stats.Run{
@@ -52,7 +105,7 @@ func TestRetroEvidence(t *testing.T) {
 		Name:     "o/r",
 		Open:     []forge.Issue{{Number: 3, Title: "Trim the reviewer prompt"}},
 		Failures: failures(tickets, comments, since, to),
-		Fixes:    fixComments(comments, "ai-bot"),
+		Fixes:    fixComments(comments, "ai-bot", since, to),
 		Problems: []stats.Problem{{Text: "no shell", Runs: 1, Places: []stats.Place{{Number: 12, Comment: 5}}}},
 	}
 	if len(r.Failures) != 2 || r.Failures[0].FirstLine != "**ai-harness**: the `implementer` agent timed out." || r.Failures[1].FirstLine != "" {

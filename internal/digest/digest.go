@@ -180,7 +180,7 @@ func Collect(ctx context.Context, name string, src Source, bot string, budgets s
 	r.Refining = CountRefinement(comments, bot)
 	r.Challenges = CountChallenges(comments, bot)
 	r.Failures = failures(tickets, comments, since, to)
-	r.Fixes = fixComments(comments, bot)
+	r.Fixes = fixComments(comments, bot, since, to)
 	return r
 }
 

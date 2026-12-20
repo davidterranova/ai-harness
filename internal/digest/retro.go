@@ -58,11 +58,12 @@ func firstLine(body string) string {
 	return ""
 }
 
-// fixComments are the `/ai fix` comments of people in comments (FR-3).
-func fixComments(comments []forge.Comment, bot string) []forge.Comment {
+// fixComments are the `/ai fix` comments of people in comments written from since to to (FR-3): a
+// comment written earlier and only edited in the period is not the period's evidence.
+func fixComments(comments []forge.Comment, bot string, since, to time.Time) []forge.Comment {
 	var out []forge.Comment
 	for _, c := range comments {
-		if c.Author == bot {
+		if c.Author == bot || c.CreatedAt.Before(since) || c.CreatedAt.After(to) {
 			continue
 		}
 		if verb, _, ok := dispatch.ParseCommand(c.Body); ok && verb == "fix" {

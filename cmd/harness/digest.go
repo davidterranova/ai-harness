@@ -76,9 +76,6 @@ func runDigest(ctx context.Context, args []string, stdout, stderr io.Writer, get
 		}
 		number = is.Number
 	}
-	if *noRetro {
-		return nil
-	}
 	deadline, err := jobDeadline(start, defaultJobTimeout)
 	if err != nil {
 		return err
@@ -94,7 +91,7 @@ func runDigest(ctx context.Context, args []string, stdout, stderr io.Writer, get
 	}
 	return retroStep{
 		svc: svc, src: homeClient, repo: repo, body: body, digest: number, to: to, serverURL: cfg.URL,
-		paused: isTrue(getenv("HARNESS_PAUSED")), dryRun: *dryRun, stdout: stdout,
+		off: *noRetro, paused: isTrue(getenv("HARNESS_PAUSED")), dryRun: *dryRun, stdout: stdout,
 		plan: func() ([]byte, error) { return os.ReadFile(filepath.Join(dir, digest.PlanFile)) },
 		load: func() (agent.Config, agent.Runner, error) {
 			agents, err := agent.Load(os.DirFS(*harnessDir))
@@ -121,6 +118,7 @@ type retroStep struct {
 	digest    int64 // the digest issue; 0 in a dry run
 	to        time.Time
 	serverURL string
+	off       bool // --no-retro: no agent run and no note on the digest (FR-2)
 	paused    bool
 	dryRun    bool
 	stdout    io.Writer
@@ -130,9 +128,12 @@ type retroStep struct {
 	load func() (agent.Config, agent.Runner, error)
 }
 
-// run checks, in the order of the ticket's flowchart, the pause, the collection and a quiet week, then
-// runs the retro; each skip is noted instead (FR-4, FR-13, EC-12).
+// run checks, in the order of the ticket's flowchart, --no-retro, the pause, the collection and a quiet
+// week, then runs the retro; each skip but --no-retro is noted instead (FR-2, FR-4, FR-13, EC-12).
 func (st retroStep) run(ctx context.Context) error {
+	if st.off {
+		return nil
+	}
 	res := st.retro(ctx)
 	if !st.dryRun {
 		return nil
