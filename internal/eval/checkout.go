@@ -12,11 +12,12 @@ import (
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/gitops"
 )
 
-// CheckoutSpec says which commit a replayed review looked at, and the base branch as at the review.
+// CheckoutSpec says which commit a replayed review looked at, and the base branch as at the review. A
+// spec without a pull request is a refinement's: the base branch (the default one) as at the run.
 type CheckoutSpec struct {
 	URL   string             // the repository's clone URL
 	Creds gitops.Credentials // one-off auth header, never written to .git/config (NFR-1)
-	Pull  int64              // the pull request number: refs/pull/<n>/head is fetched
+	Pull  int64              // the pull request number: refs/pull/<n>/head is fetched; 0 for none
 	Base  string             // the pull request's base branch
 	Head  string             // the review marker's head= commit, "" when it has none (FR-6)
 	// Submitted is when the review was submitted: the cutoff of the inferred commit.
@@ -60,6 +61,9 @@ func prepareIn(ctx context.Context, dir string, spec CheckoutSpec) (Scratch, err
 		return Scratch{}, fmt.Errorf("clone into the scratch directory: %w", err)
 	}
 	repo := gitops.Repo{Dir: dir, Credentials: spec.Creds}
+	if spec.Pull == 0 {
+		return checkoutBase(ctx, dir, repo, spec)
+	}
 	pullRef := fmt.Sprintf("refs/pull/%d/head", spec.Pull)
 	if err := repo.FetchRef(ctx, pullRef, pullRef); err != nil {
 		return Scratch{}, fmt.Errorf("fetch %s: %w", pullRef, err)
@@ -85,4 +89,21 @@ func prepareIn(ctx context.Context, dir string, spec CheckoutSpec) (Scratch, err
 	}
 	sc.BaseCommit = base
 	return sc, nil
+}
+
+// checkoutBase checks out the base branch as at the run's start, detached, with origin/<base> set to
+// it: what a refinement read (#403).
+func checkoutBase(ctx context.Context, dir string, repo gitops.Repo, spec CheckoutSpec) (Scratch, error) {
+	baseRef := "refs/remotes/origin/" + spec.Base
+	base, err := repo.LastCommitBefore(ctx, baseRef, spec.Started, true)
+	if err != nil {
+		return Scratch{}, fmt.Errorf("%s before the run: %w", spec.Base, err)
+	}
+	if err := repo.CheckoutDetached(ctx, base); err != nil {
+		return Scratch{}, fmt.Errorf("check out %s as at the run: %w", spec.Base, err)
+	}
+	if err := repo.SetRef(ctx, baseRef, base); err != nil {
+		return Scratch{}, fmt.Errorf("set origin/%s to the run's base: %w", spec.Base, err)
+	}
+	return Scratch{Dir: dir, Repo: repo, Commit: base, BaseCommit: base}, nil
 }

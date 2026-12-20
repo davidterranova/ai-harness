@@ -25,6 +25,7 @@ type Scorer interface {
 // Source is what a scorer reads the history from: the engine's own readers, on a read-only view.
 type Source interface {
 	ReviewHistory(ctx context.Context, ticket int64) (dispatch.ReviewHistory, error)
+	FirstRefinement(ctx context.Context, ticket int64, agentName string) (dispatch.FirstRefinement, error)
 }
 
 // Original is an original run to replay, with the fields every agent shares.
@@ -67,10 +68,12 @@ type Score struct {
 	New []string
 	// Counts are named counts the report sums, such as "unparsed_lines".
 	Counts map[string]int
+	// Questions is the refiner's question score, nil for the other agents.
+	Questions *QuestionScore
 }
 
 // Scorers are the agents `harness eval --agent` takes.
-var Scorers = map[string]Scorer{AgentReviewer: Reviewer{}}
+var Scorers = map[string]Scorer{AgentReviewer: Reviewer{}, AgentRefiner: Refiner{}}
 
 // ScorerFor returns the scorer of an agent, false when the eval does not support it.
 func ScorerFor(name string) (Scorer, bool) {

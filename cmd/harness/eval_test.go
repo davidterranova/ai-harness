@@ -20,6 +20,8 @@ func TestEvalRefusesBadFlags(t *testing.T) {
 		{[]string{"--agent", "architect"}, `--agent "architect" is not supported`},
 		{[]string{}, "--agent is required"},
 		{[]string{"--agent", "reviewer", "--effort", "huge"}, `effort "huge"`},
+		// #403, FR-1: the refiner is supported, so the next flag is the one refused.
+		{[]string{"--agent", "refiner", "--effort", "huge"}, `effort "huge"`},
 		{[]string{"--agent", "reviewer", "--model", "nosuch", "--harness", "../../harness"}, "--model"},
 		{[]string{"--agent", "reviewer", "--format", "xml"}, "--format"},
 		{[]string{"--agent", "reviewer", "--tickets", "a,2"}, "--tickets"},
