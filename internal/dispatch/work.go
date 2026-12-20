@@ -422,7 +422,7 @@ func (r *stateRun) execute(ctx context.Context) error {
 	case !r.agent.CanOpenPR:
 		return fmt.Errorf("agent %s has no kind of work a state can start (can.open_pr, review, reproduce, refine or design)", r.agent.Name)
 	}
-	s, number := r.s, r.is.Number
+	s := r.s
 	base, err := s.workBase(ctx, r.is, r.w)
 	if err != nil {
 		return err
@@ -450,21 +450,12 @@ func (r *stateRun) execute(ctx context.Context) error {
 			return fmt.Errorf("merge %s into %s: %w", mergedFrom, branch, err)
 		}
 	}
-	t := WorkTask(s.Repo, r.is, r.comments, branch, resumed, r.answer).and(s.technicalDesign(ctx, r.is.Body)...)
-	pr, err := s.pullForIssue(ctx, number)
-	hasPR := err == nil
-	if err != nil && !errors.Is(err, forge.ErrNotFound) {
+	in, err := r.gatherWork(ctx, branch, resumed, true, mergedFrom, merge)
+	if err != nil {
 		return err
 	}
-	if hasPR { // a later round: the review to address, and the description the agent may rewrite
-		feedback, err := s.reviewFeedback(ctx, pr)
-		if err != nil {
-			return err
-		}
-		t = t.and(feedback, descriptionTask(pr))
-	}
-	t = t.and(fixed(mergePart, "", mergeTask(mergedFrom, merge)))
-	out, err := r.resolveAndCheck(ctx, t, merge, true)
+	pr, hasPR := in.pr, in.hasPR
+	out, err := r.resolveAndCheck(ctx, in.task, merge, true)
 	switch {
 	case err != nil:
 		return err
@@ -487,6 +478,40 @@ func (r *stateRun) execute(ctx context.Context) error {
 		return r.deliver(ctx, branch, base, out.first, out.text, out.lastFailed, description)
 	}
 	return r.deliver(ctx, branch, base, out.text, "", "", description)
+}
+
+// workInputs is what an implementation round's task is built from: the task, and the ticket's pull
+// request when it has one (a later round).
+type workInputs struct {
+	task  task
+	pr    forge.PullRequest
+	hasPR bool
+}
+
+// gatherWork builds the task of an implementation round on branch, as the real run and a replay
+// (ReplayRequest) both do: the ticket and its discussion with the answer to the last question, the
+// technical design, the review to address and the description of the pull request when the ticket has
+// one and lookupPR is set, and the merge of mergedFrom. A replay of a first run sets no lookupPR: the
+// pull request it opened is merged by now, and would otherwise read as a later round's.
+func (r *stateRun) gatherWork(ctx context.Context, branch string, resumed, lookupPR bool, mergedFrom string, merge gitops.MergeResult) (workInputs, error) {
+	s := r.s
+	in := workInputs{task: WorkTask(s.Repo, r.is, r.comments, branch, resumed, r.answer).and(s.technicalDesign(ctx, r.is.Body)...)}
+	if lookupPR {
+		pr, err := s.pullForIssue(ctx, r.is.Number)
+		if err != nil && !errors.Is(err, forge.ErrNotFound) {
+			return workInputs{}, err
+		}
+		in.pr, in.hasPR = pr, err == nil
+	}
+	if in.hasPR { // a later round: the review to address, and the description the agent may rewrite
+		feedback, err := s.reviewFeedback(ctx, in.pr)
+		if err != nil {
+			return workInputs{}, err
+		}
+		in.task = in.task.and(feedback, descriptionTask(in.pr))
+	}
+	in.task = in.task.and(fixed(mergePart, "", mergeTask(mergedFrom, merge)))
+	return in, nil
 }
 
 // attemptOutcome is how the agent's attempts at a task ended, when no error ended them.
@@ -808,8 +833,16 @@ func addResult(dst *agent.Result, res agent.Result) {
 // runChecks runs the project's checks and returns the first that fails. A check the job deadline
 // stopped is no failing check: it returns the *jobDeadlineError, and the run ends.
 func (r *stateRun) runChecks(ctx context.Context) (failed, output string, err error) {
-	for _, c := range r.s.States.Project.Checks {
-		out, err := r.s.runCheck(ctx, c)
+	return r.s.RunChecks(ctx)
+}
+
+// RunChecks runs the project's checks in Dir, in their order, and returns the first that fails with
+// its output, "" when every one passes: what a run of the implementer does after the agent, and what
+// `harness eval` scores a replayed change by. A check the job deadline stopped is no failing check:
+// it returns the *jobDeadlineError.
+func (s *Service) RunChecks(ctx context.Context) (failed, output string, err error) {
+	for _, c := range s.States.Project.Checks {
+		out, err := s.runCheck(ctx, c)
 		var jd *jobDeadlineError
 		if errors.As(err, &jd) {
 			return "", "", err

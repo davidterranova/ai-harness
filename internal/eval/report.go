@@ -74,6 +74,12 @@ type Total struct {
 	Num           int     `json:"num"`
 	Den           int     `json:"den"`
 	Display       string  `json:"display"`
+	// The implementer's (#402): the precision of the files changed (Num/Den being their recall), and
+	// how many runs' checks ran and passed.
+	PrecisionNum int `json:"precision_num,omitempty"`
+	PrecisionDen int `json:"precision_den,omitempty"`
+	ChecksRan    int `json:"checks_ran,omitempty"`
+	ChecksPassed int `json:"checks_passed,omitempty"`
 }
 
 // Totals are the totals of all runs, of designed tickets and of undesigned ones (FR-12, FR-14).
@@ -113,9 +119,22 @@ func (g *Total) add(l RunLine) {
 	g.EstimateUSD += l.Estimate
 	g.CandidateUSD += l.Candidate.CostUSD
 	g.CandTurns += l.Candidate.Turns
-	if l.Score != nil && l.Score.Den > 0 {
+	if l.Score == nil {
+		return
+	}
+	if l.Score.Den > 0 {
 		g.Num += l.Score.Num
 		g.Den += l.Score.Den
+	}
+	if f := l.Score.Files; f != nil {
+		g.PrecisionNum += f.Shared
+		g.PrecisionDen += f.Candidate
+	}
+	if c := l.Score.Checks; c != nil && c.Ran {
+		g.ChecksRan++
+		if c.Passed {
+			g.ChecksPassed++
+		}
 	}
 }
 
@@ -133,7 +152,8 @@ func (r Report) Notes() []string {
 	if r.CurrentText {
 		notes = append(notes, "The descriptions and comments were read as they are now: an edit made after a run is in its replayed task.")
 	}
-	if r.Replayed && r.Agent != AgentRefiner { // a refinement runs no check
+	// The implementer's task holds no checks report, and a refinement runs no check.
+	if r.Replayed && r.Agent != AgentImplementer && r.Agent != AgentRefiner {
 		notes = append(notes, "The checks were run again on the scratch checkout: the candidate saw a fresh checks report, not the original one.")
 	}
 	if r.zeroSubstitute() {
@@ -202,10 +222,26 @@ func (l RunLine) score() string {
 	if l.Score == nil {
 		return ""
 	}
+	if s := l.Score; s.Files != nil || s.Checks != nil {
+		return s.implementer()
+	}
 	if q := l.Score.Questions; q != nil {
 		return fmt.Sprintf("questions %d → %d, matched %s", q.Original, q.Candidate, ratio(l.Score.Num, l.Score.Den))
 	}
 	return ratio(l.Score.Num, l.Score.Den)
+}
+
+// implementer is an implementer's score in the report: the files' recall and precision, "k of n" of
+// the merged pull request's files and "k of m" of the candidate's (O-12), and the checks' outcome.
+func (s Score) implementer() string {
+	var parts []string
+	if f := s.Files; f != nil {
+		parts = append(parts, fmt.Sprintf("files: %d of %d merged, %d of %d changed", f.Shared, f.Merged, f.Shared, f.Candidate))
+	}
+	if s.Checks != nil {
+		parts = append(parts, "checks: "+s.Checks.String())
+	}
+	return strings.Join(parts, "; ")
 }
 
 // scoreName is the name of the totals' score: the refiner's matched questions, else the recall.
@@ -277,12 +313,21 @@ func (r Report) Markdown() string {
 			usd(l.Estimate), orDefault(l.Candidate.Model), orDefault(l.Candidate.Effort), l.candidateCost(), cturns, l.outcome(), l.score(), strings.Join(l.Flags, ", "))
 	}
 	t := r.Totals()
-	fmt.Fprintf(&b, "\n## Totals\n\n| Group | Runs | Original cost | Original turns | Estimate | Candidate cost | Candidate turns | %s |\n|---|---|---|---|---|---|---|---|\n", r.scoreName())
+	impl := r.Agent == AgentImplementer
+	if impl {
+		b.WriteString("\n## Totals\n\n| Group | Runs | Original cost | Original turns | Estimate | Candidate cost | Candidate turns | Files recall | Files precision | Checks passed |\n|---|---|---|---|---|---|---|---|---|---|\n")
+	} else {
+		fmt.Fprintf(&b, "\n## Totals\n\n| Group | Runs | Original cost | Original turns | Estimate | Candidate cost | Candidate turns | %s |\n|---|---|---|---|---|---|---|---|\n", r.scoreName())
+	}
 	for _, g := range []struct {
 		name string
 		t    Total
 	}{{"All", t.All}, {"Designed", t.Designed}, {"Undesigned", t.Undesigned}} {
-		fmt.Fprintf(&b, "| %s | %d | %s | %d | %s | %s | %d | %s |\n", g.name, g.t.Runs, usd(g.t.OriginalUSD), g.t.OriginalTurns, usd(g.t.EstimateUSD), usd(g.t.CandidateUSD), g.t.CandTurns, g.t.Display)
+		fmt.Fprintf(&b, "| %s | %d | %s | %d | %s | %s | %d | %s |", g.name, g.t.Runs, usd(g.t.OriginalUSD), g.t.OriginalTurns, usd(g.t.EstimateUSD), usd(g.t.CandidateUSD), g.t.CandTurns, g.t.Display)
+		if impl {
+			fmt.Fprintf(&b, " %s | %d of %d |", ratio(g.t.PrecisionNum, g.t.PrecisionDen), g.t.ChecksPassed, g.t.ChecksRan)
+		}
+		b.WriteString("\n")
 	}
 	if !r.DryRun {
 		fmt.Fprintf(&b, "\nSpent: %s.\n", usd(r.Spent))
@@ -332,6 +377,8 @@ type jsonScore struct {
 	Num       int            `json:"num"`
 	Den       int            `json:"den"`
 	Display   string         `json:"display"`
+	Files     *FileOverlap   `json:"files,omitempty"`
+	Checks    *CheckOutcome  `json:"checks,omitempty"`
 	Questions *QuestionScore `json:"questions,omitempty"`
 }
 
@@ -378,7 +425,11 @@ func (r Report) writeJSON(w io.Writer) error {
 			j.Flags = []string{}
 		}
 		if l.Score != nil {
-			j.Score = &jsonScore{Num: l.Score.Num, Den: l.Score.Den, Display: ratio(l.Score.Num, l.Score.Den), Questions: l.Score.Questions}
+			display := ratio(l.Score.Num, l.Score.Den)
+			if l.Score.Files != nil || l.Score.Checks != nil {
+				display = l.Score.implementer()
+			}
+			j.Score = &jsonScore{Num: l.Score.Num, Den: l.Score.Den, Display: display, Files: l.Score.Files, Checks: l.Score.Checks, Questions: l.Score.Questions}
 			if l.Score.New != nil {
 				j.NewFindings = l.Score.New
 			}

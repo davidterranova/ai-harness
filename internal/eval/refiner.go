@@ -7,7 +7,6 @@ import (
 	"strings"
 	"unicode"
 
-	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/dispatch"
 )
 
@@ -59,15 +58,15 @@ func (Refiner) Originals(ctx context.Context, src Source, t Ticket) ([]Original,
 // Score counts the questions the candidate asked and matches them with the original's (A-2). The
 // match is n/a (Den 0) when either side asked none (EC-2). A failed run asked nothing it could
 // deliver: it keeps the original's denominator and matches nothing.
-func (Refiner) Score(o Original, res agent.Result, runErr error) Score {
+func (Refiner) Score(_ context.Context, o Original, a Attempt) Score {
 	orig, _ := o.Truth.([]string)
 	qs := &QuestionScore{Original: len(orig), Questions: orig, Matched: []int{}}
 	s := Score{Questions: qs}
-	if runErr != nil {
+	if a.Err != nil {
 		s.Den = len(orig)
 		return s
 	}
-	cand := dispatch.AskedQuestions(res.Text)
+	cand := dispatch.AskedQuestions(a.Result.Text)
 	qs.Candidate = len(cand)
 	if len(orig) == 0 || len(cand) == 0 {
 		return s

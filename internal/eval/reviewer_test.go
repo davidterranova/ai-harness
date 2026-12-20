@@ -1,6 +1,7 @@
 package eval
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -31,9 +32,9 @@ func TestReviewerRecall(t *testing.T) {
 	if unparsed1+unparsed2 != 1 {
 		t.Errorf("unparsed = %d, want 1", unparsed1+unparsed2)
 	}
-	sc := Reviewer{}
-	s1 := sc.Score(Original{Truth: t1}, agent.Result{Text: "**issue (blocking):** the export loses cards\n`export.go:40`\n\n**issue (blocking):** a new defect\n`new.go:1`\n"}, nil)
-	s2 := sc.Score(Original{Truth: t2}, agent.Result{Text: "VERDICT: approve"}, nil)
+	sc, ctx := Reviewer{}, context.Background()
+	s1 := sc.Score(ctx, Original{Truth: t1}, Attempt{Result: agent.Result{Text: "**issue (blocking):** the export loses cards\n`export.go:40`\n\n**issue (blocking):** a new defect\n`new.go:1`\n"}})
+	s2 := sc.Score(ctx, Original{Truth: t2}, Attempt{Result: agent.Result{Text: "VERDICT: approve"}})
 	if s1.Num != 1 || s1.Den != 1 || s2.Num != 0 || s2.Den != 1 {
 		t.Errorf("scores = %+v %+v", s1, s2)
 	}
@@ -44,7 +45,7 @@ func TestReviewerRecall(t *testing.T) {
 		t.Errorf("new = %v", s1.New)
 	}
 	// A failed run keeps its denominator.
-	if s := sc.Score(Original{Truth: t1}, agent.Result{}, errTest); s.Num != 0 || s.Den != 1 {
+	if s := sc.Score(ctx, Original{Truth: t1}, Attempt{Err: errTest}); s.Num != 0 || s.Den != 1 {
 		t.Errorf("failed run = %+v", s)
 	}
 }
@@ -58,7 +59,7 @@ func (e errString) Error() string { return string(e) }
 // AC-13: a review with no confirmed finding scores n/a.
 func TestReviewerNoConfirmedFinding(t *testing.T) {
 	tr, _ := confirmed(dispatch.ReviewRecord{Round: 1, Blocking: []dispatch.Finding{blocking("x", "a.go:1", "")}})
-	if s := (Reviewer{}).Score(Original{Truth: tr}, agent.Result{}, nil); s.Den != 0 || ratio(s.Num, s.Den) != "n/a" {
+	if s := (Reviewer{}).Score(context.Background(), Original{Truth: tr}, Attempt{}); s.Den != 0 || ratio(s.Num, s.Den) != "n/a" {
 		t.Errorf("score = %+v", s)
 	}
 }
@@ -79,7 +80,7 @@ func TestReviewerTiesAndMatches(t *testing.T) {
 	if len(tr.confirmed) != 3 || unparsed != 1 {
 		t.Fatalf("confirmed = %d, unparsed = %d", len(tr.confirmed), unparsed)
 	}
-	s := (Reviewer{}).Score(Original{Truth: tr}, agent.Result{Text: "**issue (blocking):** wording\n`[pull-request] PR description`\nFR-3 is missing.\n\n**issue (blocking):** x\n`a.go:99`\n"}, nil)
+	s := (Reviewer{}).Score(context.Background(), Original{Truth: tr}, Attempt{Result: agent.Result{Text: "**issue (blocking):** wording\n`[pull-request] PR description`\nFR-3 is missing.\n\n**issue (blocking):** x\n`a.go:99`\n"}})
 	if s.Num != 2 || s.Den != 3 {
 		t.Errorf("score = %+v", s)
 	}
@@ -96,7 +97,7 @@ func TestReviewerResumedOriginal(t *testing.T) {
 		t.Fatal(err)
 	}
 	var o Original
-	readCost(&o, dispatch.ReviewRecord{Runs: runs, Submitted: end.Add(time.Minute)})
+	readCost(&o, runs, AgentReviewer, end.Add(time.Minute))
 	if o.CostUSD != 1.5 || o.Turns != 60 || o.Resumed != 1 || o.Effort != "high" || !o.Cutoff.Equal(end.Add(-time.Minute)) {
 		t.Errorf("original = %+v", o)
 	}

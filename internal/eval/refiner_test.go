@@ -54,7 +54,7 @@ func TestRefinerScore(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			s := Refiner{}.Score(Original{Truth: c.orig}, agent.Result{Text: c.reply}, c.err)
+			s := Refiner{}.Score(context.Background(), Original{Truth: c.orig}, Attempt{Result: agent.Result{Text: c.reply}, Err: c.err})
 			q := s.Questions
 			if q == nil || q.Original != len(c.orig) || q.Candidate != c.cand || !slices.Equal(q.Matched, c.matched) || s.Num != c.num || s.Den != c.den {
 				t.Fatalf("score = %+v, questions %+v", s, q)

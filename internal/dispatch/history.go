@@ -184,6 +184,53 @@ func (s *Service) closedFixParts(ctx context.Context, ticket int64, comments []f
 	return out, nil
 }
 
+// WorkHistory is what `harness eval` scores a replayed implementer run against (#402): the agent's
+// first run on the ticket and the pull request that was merged for it.
+type WorkHistory struct {
+	Ticket forge.Issue
+	// Run is the comment of the agent's first run (round 1 of the ticket's first stay in its state),
+	// nil when the agent never ran; Runs are the runs it reports (usage.ReadAll): the run's record, and
+	// one per resumed segment.
+	Run  *forge.Comment
+	Runs []usage.Run
+	// Pull is the merged pull request linked to the ticket, the lowest-numbered one when several were,
+	// nil when none was merged.
+	Pull *forge.PullRequest
+}
+
+// WorkHistory reads the first run of the named agent on the ticket and the ticket's merged pull
+// request.
+func (s *Service) WorkHistory(ctx context.Context, ticket int64, agentName string) (WorkHistory, error) {
+	is, err := s.T.GetIssue(ctx, ticket)
+	if err != nil {
+		return WorkHistory{}, fmt.Errorf("get issue #%d: %w", ticket, err)
+	}
+	h := WorkHistory{Ticket: is}
+	comments, err := s.T.ListComments(ctx, ticket)
+	if err != nil {
+		return WorkHistory{}, fmt.Errorf("list comments of #%d: %w", ticket, err)
+	}
+	for _, rec := range runRecords(comments, s.Bot, agentName, -1) {
+		if rec.round == 1 {
+			c := rec.comment
+			h.Run = &c
+			h.Runs, _ = usage.ReadAll(c.Body) // a malformed record leaves the runs it could read
+			break
+		}
+	}
+	merged, err := s.T.ListMergedPullRequests(ctx)
+	if err != nil {
+		return WorkHistory{}, fmt.Errorf("list merged pull requests: %w", err)
+	}
+	for _, pr := range merged {
+		if n, ok := LinkedIssue(pr); ok && n == ticket && (h.Pull == nil || pr.Number < h.Pull.Number) {
+			p := pr
+			h.Pull = &p
+		}
+	}
+	return h, nil
+}
+
 // failedReviewerRuns counts the reviewer runs whose record says they failed.
 func failedReviewerRuns(comments []forge.Comment) int {
 	n := 0

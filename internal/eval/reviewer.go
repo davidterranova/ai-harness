@@ -7,7 +7,6 @@ import (
 	"strings"
 	"time"
 
-	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/dispatch"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/usage"
 )
@@ -55,7 +54,7 @@ func (Reviewer) Originals(ctx context.Context, src Source, t Ticket) ([]Original
 		if n := countRound(h.Reviews, run.Round); n > 1 {
 			o.Flags = append(o.Flags, fmt.Sprintf("%d reviews of round %d: the first, on #%d, is replayed", n, run.Round, rec.Pull.Number))
 		}
-		readCost(&o, rec)
+		readCost(&o, rec.Runs, AgentReviewer, rec.Submitted)
 		o.Checkout = CheckoutSpec{Pull: rec.Pull.Number, Base: rec.Pull.Base, Head: rec.Head, Submitted: rec.Submitted, Started: o.Cutoff}
 		truth, unparsed := confirmed(rec)
 		counts[CountUnparsed] += unparsed
@@ -77,16 +76,17 @@ func countRound(rs []dispatch.ReviewRecord, round int) int {
 	return n
 }
 
-// readCost reads the original run's cost from its review's usage records (readRuns), with the cutoff
-// the review's submission unless the run's start is earlier.
-func readCost(o *Original, rec dispatch.ReviewRecord) {
-	o.Cutoff = rec.Submitted
-	readRuns(o, rec.Runs, AgentReviewer)
+// readCost reads the original run's cost from the usage records its comment or review carries
+// (readRuns), with the cutoff posted (the review's submission, the run comment's creation) unless the
+// run's start is earlier.
+func readCost(o *Original, runs []usage.Run, agentName string, posted time.Time) {
+	o.Cutoff = posted
+	readRuns(o, runs, agentName)
 }
 
 // readRuns reads the original run's model, effort, cost and turns from the usage records of its
-// comment or review: the agent's own record and its resumed segments, summed (EC-15). Without a
-// record, the footer gives the cost only (A-12). The run's start moves the cutoff earlier.
+// comment or review: the agent's own record and its resumed segments, summed (EC-15, #402 EC-1).
+// Without a record, the footer gives the cost only (A-12). The run's start moves the cutoff earlier.
 func readRuns(o *Original, runs []usage.Run, agentName string) {
 	var own *usage.Run
 	for i, r := range runs {
@@ -121,7 +121,7 @@ func readRuns(o *Original, runs []usage.Run, agentName string) {
 			o.Resumed++
 		}
 	}
-	if start := own.Record.End.Add(-time.Duration(own.Record.DurationS * float64(time.Second))); !own.Record.End.IsZero() && start.Before(o.Cutoff) {
+	if start := own.Record.End.Add(-time.Duration(own.Record.DurationS * float64(time.Second))); !own.Record.End.IsZero() && (o.Cutoff.IsZero() || start.Before(o.Cutoff)) {
 		o.Cutoff = start
 	}
 }
@@ -178,14 +178,14 @@ func same(a, b string) bool { return strings.EqualFold(strings.TrimSpace(a), str
 // Score matches the candidate's blocking findings to the original's (A-5): the same anchor file, the
 // line ignored, or both about the PR description and citing a shared ID; each original matches once.
 // A failed run keeps its denominator and matches nothing.
-func (Reviewer) Score(o Original, res agent.Result, runErr error) Score {
+func (Reviewer) Score(_ context.Context, o Original, a Attempt) Score {
 	truth, _ := o.Truth.(reviewTruth)
 	s := Score{Den: len(truth.confirmed)}
-	if runErr != nil {
+	if a.Err != nil {
 		return s
 	}
 	var cand []dispatch.Finding
-	for _, f := range dispatch.ParseFindings(res.Text) {
+	for _, f := range dispatch.ParseFindings(a.Result.Text) {
 		if f.Blocking {
 			cand = append(cand, f)
 		}

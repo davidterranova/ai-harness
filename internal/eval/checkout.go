@@ -24,6 +24,10 @@ type CheckoutSpec struct {
 	Submitted time.Time
 	// Started is when the original run started: the cutoff of origin/<base> (O-4).
 	Started time.Time
+	// FromStart checks out the commit the pull request's branch started from instead of a reviewed one:
+	// the common ancestor of origin/<base> at Started and refs/pull/<n>/head (an implementer's first
+	// run, #402 FR-2). Head and Submitted are not used.
+	FromStart bool
 }
 
 // Scratch is a replay's checkout: the commit the original run saw, checked out detached, and
@@ -68,6 +72,9 @@ func prepareIn(ctx context.Context, dir string, spec CheckoutSpec) (Scratch, err
 	if err := repo.FetchRef(ctx, pullRef, pullRef); err != nil {
 		return Scratch{}, fmt.Errorf("fetch %s: %w", pullRef, err)
 	}
+	if spec.FromStart {
+		return startIn(ctx, Scratch{Dir: dir, Repo: repo}, spec, pullRef)
+	}
 	sc := Scratch{Dir: dir, Repo: repo, Commit: spec.Head}
 	if sc.Commit == "" {
 		commit, err := repo.LastCommitBefore(ctx, pullRef, spec.Submitted, false)
@@ -88,6 +95,30 @@ func prepareIn(ctx context.Context, dir string, spec CheckoutSpec) (Scratch, err
 		return Scratch{}, fmt.Errorf("set origin/%s to the run's base: %w", spec.Base, err)
 	}
 	sc.BaseCommit = base
+	return sc, nil
+}
+
+// startIn checks out the commit the pull request's branch started from: the common ancestor of the
+// base branch at the run's start and refs/pull/<n>/head (FR-2). A start commit missing from the
+// pull request's history is an error, so the run is skipped with it (EC-2).
+func startIn(ctx context.Context, sc Scratch, spec CheckoutSpec, pullRef string) (Scratch, error) {
+	repo := sc.Repo
+	baseRef := "refs/remotes/origin/" + spec.Base
+	base, err := repo.LastCommitBefore(ctx, baseRef, spec.Started, true)
+	if err != nil {
+		return Scratch{}, fmt.Errorf("%s before the run: %w", spec.Base, err)
+	}
+	start, err := repo.CommonAncestor(ctx, base, pullRef)
+	if err != nil {
+		return Scratch{}, fmt.Errorf("the start commit of pull request #%d is not in the history of %s: %w", spec.Pull, pullRef, err)
+	}
+	if err := repo.CheckoutDetached(ctx, start); err != nil {
+		return Scratch{}, fmt.Errorf("check out the start commit of pull request #%d: %w", spec.Pull, err)
+	}
+	if err := repo.SetRef(ctx, baseRef, base); err != nil {
+		return Scratch{}, fmt.Errorf("set origin/%s to the run's base: %w", spec.Base, err)
+	}
+	sc.Commit, sc.BaseCommit = start, base
 	return sc, nil
 }
 

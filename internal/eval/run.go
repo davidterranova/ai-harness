@@ -118,7 +118,7 @@ func Evaluate(ctx context.Context, o Options) (Report, error) {
 		}
 		if allNoReview(xs) {
 			// EC-3: no run of the agent posted anything to replay (TD-3: failed runs posted nothing).
-			refusals = append(refusals, fmt.Sprintf("#%d has no %s run", t.ID, agentName))
+			refusals = append(refusals, fmt.Sprintf("#%d has no %s run to replay (%s)", t.ID, agentName, skipReasons(xs)))
 			continue
 		}
 		for k, v := range counts {
@@ -174,6 +174,17 @@ func allNoReview(xs []Original) bool {
 		}
 	}
 	return true
+}
+
+// skipReasons are the distinct reasons the runs are skipped for.
+func skipReasons(xs []Original) string {
+	var rs []string
+	for _, x := range xs {
+		if x.Skip != "" && !slices.Contains(rs, x.Skip) {
+			rs = append(rs, x.Skip)
+		}
+	}
+	return joinReasons(rs)
 }
 
 func (o *Options) defaults() {
@@ -339,7 +350,11 @@ func (o Options) replay(ctx context.Context, orig Original, line *RunLine, rep *
 			line.Outcome = OutcomeInterrupted
 		}
 	}
-	sc2 := o.Scorer.Score(orig, res, runErr)
+	at := Attempt{Result: res, Err: runErr, Scratch: sc}
+	if svc.States != nil {
+		at.Checks = svc.RunChecks // in the scratch checkout, through the engine's check runner (NFR-1)
+	}
+	sc2 := o.Scorer.Score(ctx, orig, at)
 	line.Score = &sc2
 	fields := []any{"issue", orig.Ticket, "agent", name, "round", orig.Round, "model", req.Agent.Model, "effort", req.Agent.Effort,
 		"outcome", line.Outcome, "cost_usd", res.CostUSD, "turns", res.Turns}
