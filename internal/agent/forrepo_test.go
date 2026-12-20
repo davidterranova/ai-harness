@@ -204,12 +204,35 @@ func TestForRepoPlansWithTheMergedAliases(t *testing.T) {
 		t.Fatal(err)
 	}
 	impl, _ := merged.Agent("implementer")
-	if d := merged.Plan(impl, false); !d.On || d.M2 != "claude-quick-1" || d.M1 != "claude-sonnet-5-5" {
+	if d := merged.Plan(impl, false); !d.On || d.M2 != "claude-quick-1" {
 		t.Errorf("AC-14: plan = %+v, want M-2 on the repository's fast", d)
 	}
 	rev, _ := merged.Agent("reviewer")
-	if d := merged.Plan(rev, false); d.On || d.Off != ReasonNoRank {
-		t.Errorf("EC-10: plan on huge = %+v, want no rank", d)
+	if d := merged.Plan(rev, false); d.On || d.Off != ReasonCatalog {
+		t.Errorf("plan of the reviewer on huge = %+v, want the catalog's off first", d)
+	}
+	impl.Model = rev.Model
+	if d := merged.Plan(impl, false); d.On || d.Off != ReasonNoRank {
+		t.Errorf("EC-10: plan of the implementer on huge = %+v, want no rank", d)
+	}
+}
+
+func TestSubagentTurnsOfAnAgentThatDoesNotDelegate(t *testing.T) {
+	// The setting is still accepted for an agent the catalog keeps from delegating, and does nothing.
+	cfg, err := Load(os.DirFS("../../harness"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	merged, err := cfg.ForRepo(RepoSettings{Agents: map[string]RepoAgent{"reviewer": {Settings: Settings{SubagentMaxTurns: 30}}}})
+	if err != nil {
+		t.Fatalf("ForRepo: %v", err)
+	}
+	rev, _ := merged.Agent("reviewer")
+	if rev.SubagentMaxTurns != 30 {
+		t.Errorf("subagent_max_turns = %d, want 30", rev.SubagentMaxTurns)
+	}
+	if d := merged.Plan(rev, false); d.On || d.Off != ReasonCatalog {
+		t.Errorf("plan = %+v, want delegation off (catalog)", d)
 	}
 }
 

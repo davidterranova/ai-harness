@@ -249,6 +249,8 @@ const (
 	followUpPart = "the engine's follow-up"
 	// ciKeptPart is the note on the CI changes the engine took out of the working tree.
 	ciKeptPart = "the note on the kept CI changes"
+	// limitsPart is the call's turn limit and time, which runAgent adds at the end of every task.
+	limitsPart = "the limits of this run"
 	// The parts of the implementer's round.
 	instructionsPart   = "the instructions"
 	ticketBodyPart     = "the ticket's description"

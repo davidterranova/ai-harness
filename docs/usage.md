@@ -386,6 +386,20 @@ An agent's run goes on in the same Claude session (`claude -p --resume`) in two 
 
 A resumed run's footer says `resumed ×<n>`, and it has a usage record for each resumed call ([What it costs](#what-it-costs)). A run deferred by the usage limit, or run again with `/ai retry`, starts a fresh session.
 
+Every agent is told its limits, so it can plan to finish inside them. The task of each of its calls, a check or report retry's follow-up included, ends with a "Limits of this run" section that is never cut to fit the task's size:
+
+```markdown
+## Limits of this run
+
+- Turns: 80.
+- Time: about 35 min, until the job deadline.
+```
+
+- **Turns** is the agent's `max_turns`, with the repository's and the state's settings applied.
+- **Time** is the smaller of the agent's `timeout` and the time left before the job deadline, measured when the call starts, and says which of the two it is: "40 min, the call's timeout" or "about 35 min, until the job deadline". It is written in whole minutes, rounded down, with hours from 60 minutes on ("1 h 20 min"), and "less than 1 min" below one minute.
+
+A value the engine does not know (0) is left out, and a call that knows neither gets no section. The section gives no budget or spend, and no advice. The task of a turn-limit resume is the message above alone, since it gives the turns left. Each agent's prompt says, in one line, what happens at each limit: the turn limit may lead to one resume with half the turns, and a second stop fails the run; at the timeout or the job deadline, the run stops and fails, and nothing of its work is pushed or posted apart from the failure.
+
 ### Next possible actions
 
 You do not have to remember what to do next: the harness tells you, in a collapsed **Next possible actions** block.
@@ -503,38 +517,31 @@ A version can be removed from ai-harness once no open ticket there is pinned to 
 
 ## Delegation
 
-An agent works on the model its workflow gives it and stays responsible for the outcome. Wide searches, long files and build and test output would fill its context, so it hands that work to **subagents** on simpler models. Each subagent works in its own context and returns only its result. The agent briefs it, checks what it returns, asks again or does the work itself until the result meets the ticket, and keeps the design, the decisions and the check against the ticket. It keeps all its own tools, so delegating is its choice, not a rule the engine forces. Any saving in cost is a side effect.
+An agent works on the model its workflow gives it and stays responsible for the outcome. Long build, test and lint output would fill its context, so an agent can hand that work to a **subagent** on a simpler model, which works in its own context and returns only its result. The agent keeps all its own tools, so delegating is its choice, not a rule the engine forces.
 
-**On by default.** The agents that delegate are the refiner, the architect, the implementer, the reproducer and the reviewer. The assistant does not: its runs are short (about 15 s and $0.07), so starting a subagent would cost more than it saves.
+**Off by default; only the implementer delegates.** `defaults.delegation` in `harness/claude.yaml` is `off`, and only `harness/agents/implementer.yaml` turns it on (`delegation: on`). The refiner, the challenger, the architect, the reproducer and the reviewer start no subagent: their runs get no subagent definition and no rule that allows one, so a call to a subagent is refused and the run goes on. The assistant is off by its own definition too, with its reason: its runs are short (about 15 s and $0.07), so starting a subagent would cost more than it saves. Earlier releases had it on for every agent, and 1 recorded run in 57 used a subagent; turning it back on for another agent waits for measured data.
 
-**Tiers.** The subagents' models follow from the run's final model, after the workflow state, `project.yaml` and `--model` overrides. The aliases of `harness/claude.yaml`, with a repository's `claude.models` in their place ([Claude settings per repository](#claude-settings-per-repository)), rank `fast` < `default` < `strong` < `xstrong`. M-2 (searches, extracts, command output) is two ranks below the run's model and M-1 (mechanical patches, implementer only) one rank below, never below `fast`:
+**The scout.** The implementer can start one subagent, `harness-scout`, for long build, test or lint output (it reports only the failures) and searches; it reads the code itself. The scout cannot edit files. Of the implementer's tools it loses every one that writes (`Edit`, `Write`, `gofmt`, `git rm`, `git mv`, `mkdir`, `go mod tidy`), and a broad rule such as `Bash(make:*)` or `Bash(golangci-lint:*)` becomes the checks it covers: `make check`, `make fmt-check`, `make vet`, `make lint`, `make test`, `make validate` (those exact commands) and `golangci-lint run`. The commands that rewrite files (`make fmt`, `make clean`, `golangci-lint fmt`, `--fix`, and the like) are refused to it outright. The `harness-patcher` subagent of earlier releases is retired.
 
-| Run's model | M-1 | M-2 |
-|---|---|---|
-| `xstrong` | `strong` | `default` |
-| `strong` (refiner, architect, implementer, reviewer) | `default` | `fast` |
-| `default` (reproducer) | `fast` | `fast` |
-| `fast`, or a model id that matches no alias | delegation off for that run | |
+**Tiers.** The scout's model, M-2, follows from the run's final model, after the workflow state, `project.yaml` and `--model` overrides. The aliases of `harness/claude.yaml`, with a repository's `claude.models` in their place ([Claude settings per repository](#claude-settings-per-repository)), rank `fast` < `default` < `strong` < `xstrong`. M-2 is two ranks below the run's model, never below `fast`:
 
-So `/ai retry --model xstrong` on a strong agent shifts the tiers for that run only. If two aliases name the same model id, the higher rank counts.
+| Run's model | M-2 |
+|---|---|
+| `xstrong` | `default` |
+| `strong` (the implementer's own) | `fast` |
+| `default` | `fast` |
+| `fast`, or a model id that matches no alias | delegation off for that run |
 
-**What each agent delegates, and what it keeps.** Every delegating agent can start the `harness-scout` subagent (M-2). It searches, reads files, git history and command output, and returns only what matters; it cannot edit files. Of its main agent's tools it loses every one that writes (`Edit`, `Write`, `gofmt`, `git rm`, `git mv`, `mkdir`, `go mod tidy`), and a broad rule such as `Bash(make:*)` or `Bash(golangci-lint:*)` becomes the checks it covers: `make check`, `make fmt-check`, `make vet`, `make lint`, `make test`, `make validate` (those exact commands) and `golangci-lint run`. The commands that rewrite files (`make fmt`, `make clean`, `golangci-lint fmt`, `--fix`, and the like) are refused to it outright.
+So `/ai retry --model xstrong` on the implementer shifts the scout's model for that run only. If two aliases name the same model id, the higher rank counts.
 
-| Agent | Delegates | Keeps |
-|---|---|---|
-| refiner, architect | wide searches, summaries of long files or git history | reads every file it cites; the requirements, options and decisions |
-| reviewer | build, vet, test and lint (only the failures come back), searches for callers of the changed code | reads the diff and the code it judges; the verdict |
-| implementer | searches, extracts from long files, build, test and lint (only the failures); to `harness-patcher` (M-1), only mechanical patches it specifies exactly, such as a rename or the same change at many call sites, and the patcher builds after patching | the design and every other edit; it reads the resulting diff after each delegated patch |
-| reproducer | searches and test runs | writes the failing test |
+**Limits and rules.** The scout has only tools the implementer has (with the repository's additions) and is refused everything the implementer is refused: no `git push`, no `git commit`, no network. A subagent cannot start subagents. A run uses only the subagents the harness defines, never those in the repository's `.claude/agents/` or the CLI's built-in ones; their definitions, prompts and models come from the harness. Each subagent call stops after **20 turns** (`defaults.subagent_max_turns` in `harness/claude.yaml`; an agent definition can set its own `subagent_max_turns`). A subagent that fails or stops at its limit does not fail the run: the main agent gets the outcome and carries on. The run's effort applies to the main agent only, and the run's timeout bounds everything.
 
-**Limits and rules.** A subagent has only tools its main agent has (with the repository's additions) and is refused everything the main agent is refused: no `git push`, no `git commit`, no network, and no `Edit` or `Write` where the main agent is read-only. A change a subagent makes under `.gitea/` or `.github/` is handed over as a patch like the main agent's ([Guardrails](#guardrails)). A subagent cannot start subagents. A run uses only the subagents the harness defines, never those in the repository's `.claude/agents/` or the CLI's built-in ones; their definitions, prompts and models come from the harness. Each subagent call stops after **20 turns** (`defaults.subagent_max_turns` in `harness/claude.yaml`; an agent definition can set its own `subagent_max_turns`). A subagent that fails or stops at its limit does not fail the run: the main agent gets the outcome and carries on. The run's effort applies to the main agent only, and the run's timeout bounds everything.
+**Turning it on or off.**
 
-**Turning it off.**
+- In the catalog, per agent: `delegation: on` in `harness/agents/<name>.yaml` (the implementer's), or `delegation: off` with a `delegation_reason:` that says why (the assistant's). An agent that is off in the catalog stays off whatever `project.yaml` says, and on any model. `defaults.delegation` in `harness/claude.yaml` sets the default for every agent.
+- Per repository: `delegation: off` in `.ai-harness/project.yaml` turns off the implementer's scout. `delegation: on` there turns on no other agent. The setting is not offered per agent or per run.
 
-- In the catalog, per agent: `delegation: off` in `harness/agents/<name>.yaml`, with a `delegation_reason:` that says why (the assistant's does). It stays off whatever `project.yaml` says. `defaults.delegation` in `harness/claude.yaml` sets the default for every agent.
-- Per repository, for all its agents: `delegation: off` in `.ai-harness/project.yaml`. The setting is not offered per agent or per run.
-
-**In the footer.** A run's footer says `delegation on`, or `delegation off (<reason>)` with the reason `catalog`, `project.yaml`, `fast` (the run's model is `fast`) or `no rank` (the model matches no alias). It names every model that did work in the run, and its tokens and cost cover the main agent and its subagents, so the ticket budget and the digest count them. The "⏳" comment shows the status and the M-1 and M-2 models. The job log marks each step of a subagent (`[reviewer ↳ subagent claude-haiku-5-5]`), and `harness dispatch` logs one `delegation` entry per run with the status, the reason when it is off, and the M-1 and M-2 models. A run in which the agent delegates nothing names only its own model.
+**In the footer.** A run's footer says `delegation on`, or `delegation off (<reason>)` with the reason `catalog` (every agent but the implementer), `project.yaml`, `fast` (the run's model is `fast`) or `no rank` (the model matches no alias). It names every model that did work in the run, and its tokens and cost cover the main agent and its subagents, so the ticket budget and the digest count them. The "⏳" comment shows the status and, for a run that delegates, the scout's model (`delegation on (M-2 claude-haiku-5-5)`). The job log marks each step of a subagent (`[implementer ↳ subagent claude-haiku-5-5]`), and `harness dispatch` logs one `delegation` entry per run with the status, the reason when it is off, and the M-2 model (`m2`). A run in which the agent delegates nothing names only its own model.
 
 ## Claude credential
 
