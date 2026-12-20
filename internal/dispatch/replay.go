@@ -37,7 +37,9 @@ var ErrReplayUnsupported = errors.New("only the reviewer's runs can be replayed"
 // ReplayRequest rebuilds the request of the run spec names with the code a real run uses: the state
 // of the ticket's pinned workflow version whose agent spec names, with its prompt override, and the
 // task gathered as the real run gathers it (gatherReview), ending with its limits section and fitted.
-// It writes nothing, runs no agent, and checks out nothing: the checkout is the caller's.
+// It writes nothing to the forge, runs no agent, and checks out nothing: the checkout is the
+// caller's. It does run the repository's checks in Dir, as the real run does (FR-7), so the caller
+// must keep tokens out of that environment.
 func (s *Service) ReplayRequest(ctx context.Context, spec ReplaySpec) (Replay, error) {
 	if s.States == nil {
 		return Replay{}, errors.New("replay needs a workflow catalog")

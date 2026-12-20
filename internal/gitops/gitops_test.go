@@ -955,8 +955,13 @@ func TestFetchRefLastCommitBeforeCheckoutAndSetRef(t *testing.T) {
 	if head, _ := r.HeadCommit(ctx); head != c1 {
 		t.Errorf("HEAD %s, want %s", head, c1)
 	}
-	if err := r.CheckoutDetached(ctx, strings.Repeat("a", 40)); !errors.Is(err, ErrNoCommit) {
-		t.Errorf("checkout of a missing commit: %v, want ErrNoCommit", err)
+	for _, commit := range []string{strings.Repeat("a", 40), "--all", "HEAD~1", c1[:12], ""} {
+		if err := r.CheckoutDetached(ctx, commit); !errors.Is(err, ErrNoCommit) {
+			t.Errorf("checkout of %q: %v, want ErrNoCommit", commit, err)
+		}
+		if head, _ := r.HeadCommit(ctx); head != c1 {
+			t.Errorf("after checkout of %q, HEAD %s, want %s", commit, head, c1)
+		}
 	}
 	if err := r.SetRef(ctx, "refs/remotes/origin/main", c2); err != nil {
 		t.Fatal(err)

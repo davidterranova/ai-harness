@@ -494,9 +494,12 @@ func (r Repo) LastCommitBefore(ctx context.Context, ref string, t time.Time, fir
 	return commit, nil
 }
 
-// CheckoutDetached checks out the commit with a detached HEAD. A commit the checkout does not hold
-// wraps ErrNoCommit.
+// CheckoutDetached checks out the commit with a detached HEAD. A value that is not a full commit hash
+// is refused without a git call, and a commit the checkout does not hold; both wrap ErrNoCommit.
 func (r Repo) CheckoutDetached(ctx context.Context, commit string) error {
+	if !IsCommitHash(commit) {
+		return fmt.Errorf("%q is not a full commit hash: %w", commit, ErrNoCommit)
+	}
 	if _, err := r.git(ctx, "cat-file", "-e", commit+"^{commit}"); err != nil {
 		return fmt.Errorf("commit %s: %w", commit, ErrNoCommit)
 	}
