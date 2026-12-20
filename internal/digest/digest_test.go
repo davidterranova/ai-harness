@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/stats"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/usage"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
 )
@@ -52,8 +53,8 @@ func TestCollectAndRender(t *testing.T) {
 	mem.AddComment(7, "ai-bot", "⏳ The `implementer` agent is working")
 	mem.AddComment(7, "dev", foot("implementer", "9.00"))
 	from, to := period()
-	cqrs := Collect(ctx, "homelab/cqrs", mem, "ai-bot", budgets{6: 0}, from, to, discard)
-	broken := Collect(ctx, "homelab/gone", failingIssues{mem}, "ai-bot", budgets{}, from, to, discard)
+	cqrs := Collect(ctx, "homelab/cqrs", mem, "ai-bot", budgets{6: 0}, nil, from, to, discard)
+	broken := Collect(ctx, "homelab/gone", failingIssues{mem}, "ai-bot", budgets{}, nil, from, to, discard)
 	if cqrs.Err != nil || cqrs.Runs["implementer"].Runs != 1 || cqrs.Runs["reviewer"].Failed != 1 || cqrs.ByStatus["in-progress"] != 2 {
 		t.Fatalf("collected %+v", cqrs)
 	}
@@ -96,7 +97,7 @@ func TestDeferredRunsCountApartFromFailedOnes(t *testing.T) {
 	mem.AddComment(4, "ai-bot", "⏳ waits for the usage limit\n\n"+foot("implementer", "5.81")+"\n"+rec("1-c1", 5.81, time.Now().Add(3*time.Hour)))
 	mem.AddComment(4, "ai-bot", "the `implementer` agent stopped: 422\n\n"+foot("implementer", "0.40")+"\n"+rec("2-c2", 0.4, time.Time{}))
 	from, to := period()
-	r := Collect(ctx, "homelab/cqrs", mem, "ai-bot", budgets{}, from, to, discard)
+	r := Collect(ctx, "homelab/cqrs", mem, "ai-bot", budgets{}, nil, from, to, discard)
 	if r.Err != nil {
 		t.Fatal(r.Err)
 	}
@@ -122,6 +123,29 @@ func TestRenderWithoutRuns(t *testing.T) {
 	from, to := period()
 	out := Render([]Repo{{Name: "homelab/cqrs", ByStatus: map[string]int{}, Runs: map[string]AgentRuns{}}}, from, to, "https://git")
 	for _, want := range []string{"## Waiting for a human", "## Runs by agent\n\nNo agent ran.", "## Spend against budget\n\nNo ticket had a run."} {
+		if !strings.Contains(out, want) {
+			t.Errorf("digest misses %q:\n%s", want, out)
+		}
+	}
+}
+
+// TestRenderOutcomes: the digest has an Outcomes table per repository and in total (FR-3, AC-4).
+func TestRenderOutcomes(t *testing.T) {
+	from, to := period()
+	repo := func(name string, o stats.Outcome) Repo {
+		return Repo{Name: name, ByStatus: map[string]int{}, Runs: map[string]AgentRuns{}, Outcomes: o}
+	}
+	out := Render([]Repo{
+		repo("homelab/cqrs", stats.Outcome{QuestionRounds: 2, Questions: 5, OKRounds: 1, ReviewRounds: 3, ReviewedTickets: 2, BudgetAddedUSD: 5}),
+		repo("homelab/board", stats.Outcome{QuestionRounds: 1, Questions: 1, BudgetRefused: 1, ReviewRounds: 1, ReviewedTickets: 1}),
+	}, from, to, "https://git")
+	for _, want := range []string{
+		"## Outcomes",
+		"| Repository | " + stats.OutcomeColumns + " |",
+		"| homelab/cqrs | 2 | 5 | 1 | 0 | ~$5.00 | 0 | 3 | 0 | 0 | 0 | 0 | 0 | 2 |",
+		"| homelab/board | 1 | 1 | 0 | 0 | ~$0.00 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 1 |",
+		"| **All** | 3 | 6 | 1 | 0 | ~$5.00 | 1 | 4 | 0 | 0 | 0 | 0 | 0 | 3 |",
+	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("digest misses %q:\n%s", want, out)
 		}
@@ -178,7 +202,7 @@ func TestChallengedRefinementsAreCounted(t *testing.T) {
 	mem.AddComment(5, "dev", "<!-- ai-harness:challenge outcome=done amend=5 cut=0 escalate=0 applied=0 declined=0 -->")
 	from, to := period()
 
-	r := Collect(ctx, "homelab/cqrs", mem, "ai-bot", budgets{}, from, to, discard)
+	r := Collect(ctx, "homelab/cqrs", mem, "ai-bot", budgets{}, nil, from, to, discard)
 	if r.Err != nil {
 		t.Fatal(r.Err)
 	}
@@ -203,7 +227,7 @@ func TestChallengedRefinementsAreCounted(t *testing.T) {
 	}
 
 	// `harness stats` counts the same, from the same comments (AC-43).
-	tickets, got, err := CollectStats(ctx, mem, "ai-bot", budgets{}, from, discard)
+	tickets, got, err := CollectStats(ctx, mem, "ai-bot", budgets{}, nil, from, discard)
 	if err != nil || got != want || len(tickets) != 2 {
 		t.Errorf("CollectStats = %d tickets, %+v, %v; want 2, %+v", len(tickets), got, err, want)
 	}
@@ -246,7 +270,7 @@ func TestCollectCountsEachRunOnce(t *testing.T) {
 			}
 			tc.prepare(mem, pr.Number)
 			from, to := period()
-			got := Collect(context.Background(), "homelab/cqrs", mem, "ai-bot", budgets{}, from, to, discard)
+			got := Collect(context.Background(), "homelab/cqrs", mem, "ai-bot", budgets{}, nil, from, to, discard)
 			a := got.Runs["implementer"]
 			if got.Err != nil || a.Runs != tc.runs || math.Abs(a.CostUSD-tc.cost) > 1e-9 {
 				t.Errorf("runs = %+v (%v), want %d runs costing %v", a, got.Err, tc.runs, tc.cost)
@@ -262,7 +286,7 @@ func TestCollectWarnsOfAMalformedRecordWithItsIssueAndComment(t *testing.T) {
 	mem.AddIssue(7, true)
 	mem.AddComment(7, "ai-bot", "✅ opened #8\n\n"+foot("implementer", "0.12")+"\n<!-- ai-harness:usage {not json} -->")
 	from, to := period()
-	got := Collect(context.Background(), "homelab/cqrs", mem, "ai-bot", budgets{}, from, to, log)
+	got := Collect(context.Background(), "homelab/cqrs", mem, "ai-bot", budgets{}, nil, from, to, log)
 	if a := got.Runs["implementer"]; a.Runs != 1 || math.Abs(a.CostUSD-0.12) > 1e-9 {
 		t.Errorf("runs = %+v, want the footer's run costing 0.12", a)
 	}
@@ -284,7 +308,7 @@ func (failingComments) CommentsSince(context.Context, time.Time) ([]forge.Commen
 func TestARunsReadFailureRendersCouldNotBeRead(t *testing.T) {
 	mem := forge.NewMemory(workflow.ExclusiveScopes)
 	from, to := period()
-	got := Collect(context.Background(), "homelab/cqrs", failingComments{mem}, "ai-bot", budgets{}, from, to, discard)
+	got := Collect(context.Background(), "homelab/cqrs", failingComments{mem}, "ai-bot", budgets{}, nil, from, to, discard)
 	if out := Render([]Repo{got}, from, to, "https://git"); !strings.Contains(out, "| homelab/cqrs | could not be read: list comments since") {
 		t.Errorf("digest:\n%s", out)
 	}
@@ -392,10 +416,10 @@ func TestRenderRefinement(t *testing.T) {
 	from, to := period()
 
 	repos := []Repo{
-		Collect(ctx, "homelab/cqrs", cqrs, "ai-bot", budgets{}, from, to, discard),
-		Collect(ctx, "homelab/board", board, "ai-bot", budgets{}, from, to, discard),
-		Collect(ctx, "homelab/quiet", repo(), "ai-bot", budgets{}, from, to, discard),
-		Collect(ctx, "homelab/gone", failingIssues{repo()}, "ai-bot", budgets{}, from, to, discard),
+		Collect(ctx, "homelab/cqrs", cqrs, "ai-bot", budgets{}, nil, from, to, discard),
+		Collect(ctx, "homelab/board", board, "ai-bot", budgets{}, nil, from, to, discard),
+		Collect(ctx, "homelab/quiet", repo(), "ai-bot", budgets{}, nil, from, to, discard),
+		Collect(ctx, "homelab/gone", failingIssues{repo()}, "ai-bot", budgets{}, nil, from, to, discard),
 	}
 	if cqrs.calls != 1 {
 		t.Errorf("Collect listed the comments %d times, want 1: the counts read the comments already read", cqrs.calls)
@@ -412,8 +436,8 @@ func TestRenderRefinement(t *testing.T) {
 			t.Errorf("digest misses %q:\n%s", want, out)
 		}
 	}
-	if got := strings.Count(out, "| homelab/gone | could not be read: 404 not found |"); got != 3 {
-		t.Errorf("the unreadable repository shows its error in %d tables, want 3 (activity, refinement, challenges):\n%s", got, out)
+	if got := strings.Count(out, "| homelab/gone | could not be read: 404 not found |"); got != 4 {
+		t.Errorf("the unreadable repository shows its error in %d tables, want 4 (activity, refinement, challenges, outcomes):\n%s", got, out)
 	}
 }
 

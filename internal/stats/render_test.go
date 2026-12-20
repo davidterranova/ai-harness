@@ -156,7 +156,7 @@ func TestTheFormatsCarryTheSameRowsAndNumbers(t *testing.T) {
 
 // TestByPrintsOneTable: `--by` prints the table it names only (AC-2).
 func TestByPrintsOneTable(t *testing.T) {
-	headings := map[string]string{"ticket": "## Tickets", "agent": "## By agent", "model": "## By model", "workflow": "## By workflow", "week": "## By week", "challenge": "## Challenges"}
+	headings := map[string]string{"ticket": "## Tickets", "agent": "## By agent", "model": "## By model", "workflow": "## By workflow", "week": "## By week", "challenge": "## Challenges", "outcome": "## Outcomes"}
 	keys := map[string][]string{"ticket": {"tickets", "over_budget"}, "agent": {"by_agent"}, "model": {"by_model"}, "workflow": {"by_workflow"}, "week": {"by_week"}, "challenge": {"challenges"}}
 	for _, by := range Tables {
 		t.Run(by, func(t *testing.T) {
@@ -196,8 +196,8 @@ func TestWithoutRunsTheTablesAreEmpty(t *testing.T) {
 			t.Errorf("json misses an empty %s:\n%s", key, out)
 		}
 	}
-	// The challenger's counts are one row of zeros, never an empty table.
-	if cs := write(t, r, "", "csv"); strings.Count(cs, "table,") != 7 || len(csvTables(t, cs)) != 1 || len(csvTables(t, cs)["challenges"]) != 1 {
+	// The challenger's counts and the outcome total are one row of zeros, never an empty table.
+	if cs := write(t, r, "", "csv"); strings.Count(cs, "table,") != 8 || len(csvTables(t, cs)) != 2 || len(csvTables(t, cs)["challenges"]) != 1 || len(csvTables(t, cs)["outcome_total"]) != 1 {
 		t.Errorf("csv:\n%s", cs)
 	}
 }

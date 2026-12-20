@@ -1,0 +1,196 @@
+package stats
+
+import (
+	"context"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/usage"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
+)
+
+// outcomeTickets has events in two weeks of the period (2026-W50 and W51), one before it, and a run
+// refused at the budget; the reviewer's rounds are on two tickets.
+func outcomeTickets() []Ticket {
+	w50 := time.Date(2026, 12, 11, 9, 0, 0, 0, time.UTC)
+	w51 := time.Date(2026, 12, 15, 9, 0, 0, 0, time.UTC)
+	return []Ticket{
+		{Number: 4, Events: []Event{
+			{Kind: EventQuestion, Agent: "architect", At: w50, Count: 3, OK: true},
+			{Kind: EventReviewChanges, Agent: "reviewer", At: w51},
+			{Kind: EventReviewChanges, Agent: "reviewer", At: w51},
+			{Kind: EventReviewApprove, Agent: "reviewer", At: w51},
+			{Kind: EventReviewStop, Agent: "reviewer", At: w51},
+			{Kind: EventReviewGrant, Agent: "reviewer", At: w51, Count: 2},
+			{Kind: EventReviewRestart, Agent: "reviewer", At: w51},
+			{Kind: EventBudgetRaise, Agent: NoAgent, At: w51, USD: 5},
+			{Kind: EventBudgetRaise, Agent: NoAgent, At: w51, USD: 2.5},
+			{Kind: EventQuestion, Agent: "architect", At: w50.AddDate(0, 0, -30), Count: 9}, // before the period
+		}, Runs: []Run{
+			{Agent: "implementer", At: w51, Failed: true, Cause: usage.CauseBudget},
+			{Agent: "implementer", At: w51, Failed: true}, // another failure
+		}},
+		{Number: 6, Events: []Event{{Kind: EventReviewChanges, Agent: "reviewer", At: w50}}},
+	}
+}
+
+// TestOutcomesByAgentWeekAndTotal: a row per agent and per week with an event, and a total (FR-2,
+// AC-3, AC-5, AC-7, AC-8, AC-9, AC-11, EC-4).
+func TestOutcomesByAgentWeekAndTotal(t *testing.T) {
+	o := Aggregate(outcomeTickets(), from, to).Outcomes
+	keys := func(rows []Outcome) string {
+		var ks []string
+		for _, r := range rows {
+			ks = append(ks, r.Key)
+		}
+		return strings.Join(ks, ",")
+	}
+	if got := keys(o.ByAgent); got != NoAgent+",architect,implementer,reviewer" {
+		t.Errorf("agent rows %s", got)
+	}
+	if got := keys(o.ByWeek); got != "2026-W50,2026-W51" {
+		t.Errorf("week rows %s", got)
+	}
+	byKey := map[string]Outcome{}
+	for _, r := range append(o.ByAgent, o.ByWeek...) {
+		byKey[r.Key] = r
+	}
+	if a := byKey["architect"]; a.QuestionRounds != 1 || a.Questions != 3 || a.OKRounds != 1 {
+		t.Errorf("architect %+v, want 1 round, 3 questions, 1 ok", a)
+	}
+	if i := byKey["implementer"]; i.BudgetRefused != 1 {
+		t.Errorf("implementer %+v, want 1 refused run", i)
+	}
+	if r := byKey["reviewer"]; r.ReviewRounds != 3 || r.Approvals != 1 || r.ReviewStops != 1 || r.Grants != 1 || r.GrantedRounds != 2 || r.Restarts != 1 || r.ReviewedTickets != 2 {
+		t.Errorf("reviewer %+v", r)
+	}
+	if n := byKey[NoAgent]; n.BudgetRaises != 2 || !near(n.BudgetAddedUSD, 7.5) {
+		t.Errorf("raises %+v, want 2 adding $7.50", n)
+	}
+	if w := byKey["2026-W50"]; w.QuestionRounds != 1 || w.ReviewRounds != 1 || w.ReviewedTickets != 1 {
+		t.Errorf("W50 %+v", w)
+	}
+	want := Outcome{Key: "Total", QuestionRounds: 1, Questions: 3, OKRounds: 1, BudgetRaises: 2, BudgetAddedUSD: 7.5, BudgetRefused: 1,
+		ReviewRounds: 3, Approvals: 1, ReviewStops: 1, Grants: 1, GrantedRounds: 2, Restarts: 1, ReviewedTickets: 2}
+	if o.Total != want {
+		t.Errorf("total %+v, want %+v", o.Total, want)
+	}
+}
+
+// TestTheFormatsCarryTheSameOutcomes: md, json and csv of `--by outcome` hold the same counts (AC-1, AC-2).
+func TestTheFormatsCarryTheSameOutcomes(t *testing.T) {
+	r := Aggregate(outcomeTickets(), from, to)
+	md := write(t, r, "outcome", "md")
+	for _, want := range []string{"## Outcomes", "| agent architect | 1 | 3 | 1 | 0 | ~$0.00 | 0 | 0 |", "| week 2026-W51 |",
+		"| **Total** | 1 | 3 | 1 | 2 | ~$7.50 | 1 | 3 | 1 | 1 | 1 | 2 | 1 | 2 |"} {
+		if !strings.Contains(md, want) {
+			t.Errorf("md misses %q:\n%s", want, md)
+		}
+	}
+	if strings.Contains(md, "## Tickets") || strings.Contains(md, "## Challenges") {
+		t.Errorf("--by outcome prints another table:\n%s", md)
+	}
+	_, all := decodeJSON(t, write(t, r, "outcome", "json"))
+	doc, ok := all["outcomes"].(map[string]any)
+	if !ok {
+		t.Fatalf("json has no outcomes: %v", all)
+	}
+	total := doc["total"].(map[string]any)
+	cs := csvTables(t, write(t, r, "outcome", "csv"))
+	if len(cs) != 3 || len(cs["outcome_by_agent"]) != 4 || len(cs["outcome_by_week"]) != 2 || len(doc["by_agent"].([]any)) != 4 || len(doc["by_week"].([]any)) != 2 {
+		t.Errorf("rows: csv %v, json %v", cs, doc)
+	}
+	row := cs["outcome_total"][0]
+	for i, k := range []string{"question_rounds", "questions", "ok_rounds", "budget_raises", "budget_added_usd", "budget_refused", "review_rounds", "approvals",
+		"review_stops", "grants", "granted_rounds", "fix_rounds", "reviewed_tickets"} {
+		if row[i+2] != strconv.FormatFloat(total[k].(float64), 'f', -1, 64) {
+			t.Errorf("%s: csv %s, json %v", k, row[i+2], total[k])
+		}
+	}
+}
+
+// TestNoOutcomeSaysSo: a period without an event prints an empty table that says so (AC-12, EC-5).
+func TestNoOutcomeSaysSo(t *testing.T) {
+	r := Aggregate(nil, from, to)
+	if md := write(t, r, "outcome", "md"); !strings.Contains(md, "No outcome in this period.") || strings.Contains(md, "| **Total** |") {
+		t.Errorf("md:\n%s", md)
+	}
+	if cs := csvTables(t, write(t, r, "outcome", "csv")); len(cs["outcome_total"]) != 1 || len(cs["outcome_by_agent"]) != 0 {
+		t.Errorf("csv %v", cs)
+	}
+}
+
+// fakeSignals reports one approval for each ticket it reads, at the time of the ticket's newest
+// comment, and names an outcome in a comment that says "record".
+type fakeSignals struct{ read []int64 }
+
+func (f *fakeSignals) HasEvent(body string) bool { return strings.Contains(body, "record") }
+
+func (f *fakeSignals) Events(_ context.Context, ticket int64, comments []forge.Comment) ([]Event, error) {
+	f.read = append(f.read, ticket)
+	if len(comments) == 0 {
+		return nil, nil
+	}
+	return []Event{{Kind: EventReviewApprove, Agent: "reviewer", At: comments[len(comments)-1].CreatedAt}}, nil
+}
+
+// TestCollectWithReadsTicketsWithAnOutcome: Collect reads the tickets a bot comment of the period names
+// with an outcome, besides those with a run; such a ticket has no row in the tables of runs, and a
+// record in a person's comment names no ticket (O-4, NFR-4, AC-13).
+func TestCollectWithReadsTicketsWithAnOutcome(t *testing.T) {
+	ctx := context.Background()
+	now := time.Now().UTC()
+	mem := forge.NewMemory(workflow.ExclusiveScopes)
+	mem.AddIssue(4, true)
+	mem.AddComment(4, "ai-bot", "✅ done\n\n"+usage.Format(rec("r1", 4, now, 1)))
+	mem.AddIssue(5, true)
+	mem.AddComment(5, "ai-bot", "record")
+	mem.AddIssue(6, true)
+	mem.AddComment(6, "dev", "record")
+	signals := &fakeSignals{}
+	tickets, err := CollectWith(ctx, mem, "ai-bot", budgets{}, signals, now.Add(-time.Hour), discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(tickets) != 2 || tickets[0].Number != 4 || tickets[1].Number != 5 || len(signals.read) != 2 {
+		t.Fatalf("tickets %+v, signals read %v", tickets, signals.read)
+	}
+	r := Aggregate(tickets, now.Add(-time.Hour), now.Add(time.Hour))
+	if len(r.Tickets) != 1 || r.Tickets[0].Number != 4 {
+		t.Errorf("ticket rows %+v, want #4 only", r.Tickets)
+	}
+	if r.Outcomes.Total.Approvals != 2 {
+		t.Errorf("approvals %d, want 2", r.Outcomes.Total.Approvals)
+	}
+}
+
+// TestACollectWithoutSignalsReadsNoEvent: a nil Signals reads no events and no more tickets.
+func TestACollectWithoutSignalsReadsNoEvent(t *testing.T) {
+	now := time.Now().UTC()
+	mem := forge.NewMemory(workflow.ExclusiveScopes)
+	mem.AddIssue(5, true)
+	mem.AddComment(5, "ai-bot", "record")
+	tickets, err := Collect(context.Background(), mem, "ai-bot", budgets{}, now.Add(-time.Hour), discard)
+	if err != nil || len(tickets) != 0 {
+		t.Errorf("Collect = %+v, %v; want nothing", tickets, err)
+	}
+}
+
+// TestARunRefusedAtTheBudgetKeepsItsCause: Collect keeps the cause usage reads from a refusal's text.
+func TestARunRefusedAtTheBudgetKeepsItsCause(t *testing.T) {
+	now := time.Now().UTC()
+	mem := forge.NewMemory(workflow.ExclusiveScopes)
+	mem.AddIssue(4, true)
+	mem.AddComment(4, "ai-bot", "💸 **Ticket budget reached**: so the `implementer` agent did not start.\n\n<!-- ai-harness:run agent=implementer entry=1 round=1 -->")
+	tickets, err := Collect(context.Background(), mem, "ai-bot", budgets{}, now.Add(-time.Hour), discard)
+	if err != nil || len(tickets) != 1 || len(tickets[0].Runs) != 1 || tickets[0].Runs[0].Cause != usage.CauseBudget {
+		t.Fatalf("Collect = %+v, %v", tickets, err)
+	}
+	r := Aggregate(tickets, now.Add(-time.Hour), now.Add(time.Hour))
+	if r.Outcomes.Total.BudgetRefused != 1 || r.ByAgent[0].Failed != 1 {
+		t.Errorf("refused %d, failed %+v; want 1 and 1", r.Outcomes.Total.BudgetRefused, r.ByAgent)
+	}
+}

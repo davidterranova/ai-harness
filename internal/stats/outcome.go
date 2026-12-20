@@ -1,0 +1,278 @@
+package stats
+
+import (
+	"context"
+	"fmt"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/usage"
+)
+
+// Signals reads the outcomes the engine recorded on a ticket, with the engine's own parsers and trust
+// checks: `cmd/harness` fills it from the readers of the dispatch package, so that stats never
+// imports it. A nil Signals reads no events.
+type Signals interface {
+	// HasEvent tells whether a comment of the bot holds an outcome record, on a ticket that may have
+	// had no run: Collect then reads that ticket too.
+	HasEvent(body string) bool
+	// Events reads the outcome events of a ticket from its whole-life comments.
+	Events(ctx context.Context, ticket int64, comments []forge.Comment) ([]Event, error)
+}
+
+// EventKind is the kind of an outcome event.
+type EventKind string
+
+const (
+	// EventQuestion is a question round: Count is its questions, and OK whether a plain `ok` answered it.
+	EventQuestion EventKind = "question"
+	// EventBudgetRaise is a `--budget` the budget check accepts: USD is what it added.
+	EventBudgetRaise EventKind = "budget_raise"
+	// EventReviewChanges, EventReviewApprove and EventReviewStop are the reviewer's review rounds,
+	// approvals and stops at the review round cap.
+	EventReviewChanges EventKind = "review_changes"
+	EventReviewApprove EventKind = "review_approve"
+	EventReviewStop    EventKind = "review_stop"
+	// EventReviewGrant is a `--rounds` grant that counts: Count is the rounds it added.
+	EventReviewGrant EventKind = "review_grant"
+	// EventReviewRestart is a fix round a person opened.
+	EventReviewRestart EventKind = "review_restart"
+)
+
+// NoAgent is the agent row of the events that belong to the ticket, not to an agent: budget raises.
+const NoAgent = "(no agent)"
+
+// Event is one outcome the engine recorded on a ticket.
+type Event struct {
+	Kind  EventKind
+	Agent string
+	At    time.Time
+	Count int
+	OK    bool
+	USD   float64
+}
+
+// Outcome adds up the outcome events, and the runs refused at the budget, of an agent, a week or the
+// whole period.
+type Outcome struct {
+	Key string
+	// QuestionRounds are the question rounds, Questions the questions in them, and OKRounds the rounds a
+	// plain `ok` answered.
+	QuestionRounds, Questions, OKRounds int
+	// BudgetRaises are the accepted `--budget` raises, and BudgetAddedUSD the dollars they added.
+	BudgetRaises   int
+	BudgetAddedUSD float64
+	// BudgetRefused are the runs refused at the ticket's budget.
+	BudgetRefused int
+	// The reviewer's review rounds, approvals and stops at the cap, the `--rounds` grants and the rounds
+	// they added, and the fix rounds a person opened.
+	ReviewRounds, Approvals, ReviewStops, Grants, GrantedRounds, Restarts int
+	// ReviewedTickets are the tickets with at least one review round.
+	ReviewedTickets int
+}
+
+// Outcomes is the outcome table: a row per agent and per week with an event, and the total.
+type Outcomes struct {
+	ByAgent, ByWeek []Outcome
+	Total           Outcome
+}
+
+// Empty tells whether no event happened in the period.
+func (o Outcomes) Empty() bool { return len(o.ByAgent) == 0 }
+
+// outcomes adds up the events and the refused runs of the tickets in the period.
+func outcomes(tickets []Ticket, from, to time.Time) Outcomes {
+	agents, weeks := outcomeRows{}, outcomeRows{}
+	total := outcomeRows{}
+	for _, t := range tickets {
+		for _, e := range t.Events {
+			if e.At.Before(from) || e.At.After(to) {
+				continue
+			}
+			agent := e.Agent
+			if agent == "" {
+				agent = NotRecorded
+			}
+			agents.add(agent, t.Number, e)
+			weeks.add(Week(e.At), t.Number, e)
+			total.add("", t.Number, e)
+		}
+		for _, run := range t.Runs {
+			if run.Continues || run.Cause != usage.CauseBudget || run.At.Before(from) || run.At.After(to) {
+				continue
+			}
+			e := Event{Kind: eventRefused, Agent: run.Agent}
+			agents.add(run.Agent, t.Number, e)
+			weeks.add(Week(run.At), t.Number, e)
+			total.add("", t.Number, e)
+		}
+	}
+	out := Outcomes{ByAgent: agents.sorted(), ByWeek: weeks.sorted()}
+	if rows := total.sorted(); len(rows) > 0 {
+		out.Total = rows[0]
+	}
+	out.Total.Key = "Total"
+	return out
+}
+
+// eventRefused counts a run refused at the budget; it is never an event a Signals returns.
+const eventRefused EventKind = "budget_refused"
+
+type outcomeRow struct {
+	Outcome
+	reviewed map[int64]bool
+}
+
+type outcomeRows map[string]*outcomeRow
+
+func (rs outcomeRows) add(key string, ticket int64, e Event) {
+	r := rs[key]
+	if r == nil {
+		r = &outcomeRow{Outcome: Outcome{Key: key}, reviewed: map[int64]bool{}}
+		rs[key] = r
+	}
+	o := &r.Outcome
+	switch e.Kind {
+	case EventQuestion:
+		o.QuestionRounds++
+		o.Questions += e.Count
+		if e.OK {
+			o.OKRounds++
+		}
+	case EventBudgetRaise:
+		o.BudgetRaises++
+		o.BudgetAddedUSD += e.USD
+	case eventRefused:
+		o.BudgetRefused++
+	case EventReviewChanges:
+		o.ReviewRounds++
+		if !r.reviewed[ticket] {
+			r.reviewed[ticket] = true
+			o.ReviewedTickets++
+		}
+	case EventReviewApprove:
+		o.Approvals++
+	case EventReviewStop:
+		o.ReviewStops++
+	case EventReviewGrant:
+		o.Grants++
+		o.GrantedRounds += e.Count
+	case EventReviewRestart:
+		o.Restarts++
+	}
+}
+
+func (rs outcomeRows) sorted() []Outcome {
+	out := make([]Outcome, 0, len(rs))
+	for _, r := range rs {
+		out = append(out, r.Outcome)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Key < out[j].Key })
+	return out
+}
+
+// Add returns the sum of o and p, keyed as o; the reviewed tickets of different repositories add up.
+func (o Outcome) Add(p Outcome) Outcome {
+	o.QuestionRounds += p.QuestionRounds
+	o.Questions += p.Questions
+	o.OKRounds += p.OKRounds
+	o.BudgetRaises += p.BudgetRaises
+	o.BudgetAddedUSD += p.BudgetAddedUSD
+	o.BudgetRefused += p.BudgetRefused
+	o.ReviewRounds += p.ReviewRounds
+	o.Approvals += p.Approvals
+	o.ReviewStops += p.ReviewStops
+	o.Grants += p.Grants
+	o.GrantedRounds += p.GrantedRounds
+	o.Restarts += p.Restarts
+	o.ReviewedTickets += p.ReviewedTickets
+	return o
+}
+
+// OutcomeColumns are the headers of the outcome counts, in the order of Cells.
+const OutcomeColumns = "Question rounds | Questions | `ok` rounds | Budget raises | Added | Refused at budget | Review rounds | Approvals | Stops at cap | Grants | Granted rounds | Fix rounds | Reviewed tickets"
+
+// Cells are the outcome counts as Markdown cells, in the order of OutcomeColumns.
+func (o Outcome) Cells() string {
+	return fmt.Sprintf("%d | %d | %d | %d | ~$%.2f | %d | %d | %d | %d | %d | %d | %d | %d",
+		o.QuestionRounds, o.Questions, o.OKRounds, o.BudgetRaises, o.BudgetAddedUSD, o.BudgetRefused,
+		o.ReviewRounds, o.Approvals, o.ReviewStops, o.Grants, o.GrantedRounds, o.Restarts, o.ReviewedTickets)
+}
+
+// outcomeJSON is an outcome row in JSON; the CSV columns follow its fields.
+type outcomeJSON struct {
+	Key             string  `json:"key"`
+	QuestionRounds  int     `json:"question_rounds"`
+	Questions       int     `json:"questions"`
+	OKRounds        int     `json:"ok_rounds"`
+	BudgetRaises    int     `json:"budget_raises"`
+	BudgetAddedUSD  float64 `json:"budget_added_usd"`
+	BudgetRefused   int     `json:"budget_refused"`
+	ReviewRounds    int     `json:"review_rounds"`
+	Approvals       int     `json:"approvals"`
+	ReviewStops     int     `json:"review_stops"`
+	Grants          int     `json:"grants"`
+	GrantedRounds   int     `json:"granted_rounds"`
+	Restarts        int     `json:"fix_rounds"`
+	ReviewedTickets int     `json:"reviewed_tickets"`
+}
+
+func (o Outcome) json() outcomeJSON {
+	return outcomeJSON(o)
+}
+
+// outcomesJSON is the outcome table in JSON.
+type outcomesJSON struct {
+	ByAgent []outcomeJSON `json:"by_agent"`
+	ByWeek  []outcomeJSON `json:"by_week"`
+	Total   outcomeJSON   `json:"total"`
+}
+
+func (o Outcomes) json() *outcomesJSON {
+	out := &outcomesJSON{ByAgent: []outcomeJSON{}, ByWeek: []outcomeJSON{}, Total: o.Total.json()}
+	for _, r := range o.ByAgent {
+		out.ByAgent = append(out.ByAgent, r.json())
+	}
+	for _, r := range o.ByWeek {
+		out.ByWeek = append(out.ByWeek, r.json())
+	}
+	return out
+}
+
+// csv is the outcome table as CSV rows: outcome_by_agent, outcome_by_week, then outcome_total.
+func (o Outcomes) csv() [][]string {
+	out := [][]string{{"table", "key", "question_rounds", "questions", "ok_rounds", "budget_raises", "budget_added_usd", "budget_refused",
+		"review_rounds", "approvals", "review_stops", "grants", "granted_rounds", "fix_rounds", "reviewed_tickets"}}
+	row := func(table string, r Outcome) []string {
+		n := strconv.Itoa
+		return []string{table, r.Key, n(r.QuestionRounds), n(r.Questions), n(r.OKRounds), n(r.BudgetRaises), number(r.BudgetAddedUSD), n(r.BudgetRefused),
+			n(r.ReviewRounds), n(r.Approvals), n(r.ReviewStops), n(r.Grants), n(r.GrantedRounds), n(r.Restarts), n(r.ReviewedTickets)}
+	}
+	for _, r := range o.ByAgent {
+		out = append(out, row("outcome_by_agent", r))
+	}
+	for _, r := range o.ByWeek {
+		out = append(out, row("outcome_by_week", r))
+	}
+	return append(out, row("outcome_total", o.Total))
+}
+
+// markdown writes the outcome table: the agent rows, the week rows, then the total.
+func (o Outcomes) markdown(b *strings.Builder) {
+	b.WriteString("\n## Outcomes\n\nWhat the engine recorded on the tickets in the period: question rounds and the ones a plain `ok` answered, budget raises and runs refused at the budget, and the review count. A ticket counts as reviewed when it had a review round. See `docs/usage.md` for each source.\n\n")
+	if o.Empty() {
+		b.WriteString("No outcome in this period.\n")
+		return
+	}
+	fmt.Fprintf(b, "| Row | %s |\n|---|%s\n", OutcomeColumns, strings.Repeat("---|", strings.Count(OutcomeColumns, "|")+1))
+	for _, r := range o.ByAgent {
+		fmt.Fprintf(b, "| agent %s | %s |\n", cell(r.Key), r.Cells())
+	}
+	for _, r := range o.ByWeek {
+		fmt.Fprintf(b, "| week %s | %s |\n", r.Key, r.Cells())
+	}
+	fmt.Fprintf(b, "| **Total** | %s |\n", o.Total.Cells())
+}
