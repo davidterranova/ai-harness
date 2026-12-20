@@ -295,6 +295,12 @@ func findDesign(body string) (start, end int, ok bool) {
 	return start, start + rel + len(designEnd), true
 }
 
+// HasDesign reports whether a ticket's description holds a design block (FR-14 of #394).
+func HasDesign(body string) bool {
+	_, ok := currentDesign(body)
+	return ok
+}
+
 // currentDesign is the design text of a body, without the markers; false when there is none.
 func currentDesign(body string) (string, bool) {
 	start, end, ok := findDesign(body)

@@ -1,0 +1,357 @@
+package eval
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"slices"
+	"time"
+
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/dispatch"
+)
+
+// The outcomes of a run in the report.
+const (
+	OutcomeOK          = "ok"
+	OutcomeFailed      = "failed"
+	OutcomeSkipped     = "skipped"
+	OutcomeNotRun      = "not run"
+	OutcomeDryRun      = "dry run"
+	OutcomeInterrupted = "interrupted"
+)
+
+// The flags of a run in the report.
+const (
+	FlagSubstituted    = "estimate substituted"
+	FlagEstimateCount  = "unknown (estimate counted)"
+	FlagDesignMismatch = "design mismatch"
+)
+
+// Options is what an eval runs with.
+type Options struct {
+	// Forge is the repository; the eval only reads it, through a View.
+	Forge dispatch.Forge
+	// Service is the engine the replays build their requests with: the candidate's agents config (the
+	// prompts of --harness), the bot, the catalog, the project and its checks. Its T, Dir and
+	// States.Work are replaced for each run.
+	Service *dispatch.Service
+	Runner  agent.Runner
+	Scorer  Scorer
+	Set     Set
+	// Tickets are the tickets --tickets names; empty selects every ticket of the set.
+	Tickets []int64
+	// Model and Effort override the agent's, when set (FR-2); Harness names the prompts' directory.
+	Model, Effort, Harness string
+	DryRun                 bool
+	// MaxUSD is the ceiling of the spend; 0 means none (A-7).
+	MaxUSD float64
+	// Checkout gives the clone URL and the credentials of each run's checkout.
+	Checkout CheckoutSpec
+	// Prepare checks a run's commit out (eval.Prepare when nil), and Replay rebuilds its request
+	// (Service.ReplayRequest when nil): seams for tests.
+	Prepare func(ctx context.Context, spec CheckoutSpec) (Scratch, func() error, error)
+	Replay  func(ctx context.Context, svc *dispatch.Service, spec dispatch.ReplaySpec) (dispatch.Replay, error)
+	Log     *slog.Logger
+}
+
+// RefusalError is an eval refused before any run (EC-3), with every reason.
+type RefusalError struct{ Reasons []string }
+
+func (e *RefusalError) Error() string {
+	return fmt.Sprintf("eval refused: %s", joinReasons(e.Reasons))
+}
+
+func joinReasons(rs []string) string {
+	out := ""
+	for i, r := range rs {
+		if i > 0 {
+			out += "; "
+		}
+		out += r
+	}
+	return out
+}
+
+// Guard is the cost guard (FR-16): it lets a run start only while the spend plus its estimate stays
+// within Max, so the spend passes Max by at most the last run's excess over its estimate (NFR-3).
+type Guard struct {
+	Max, Spent float64
+}
+
+// Allows tells whether a run of this estimate may start.
+func (g Guard) Allows(estimate float64) bool { return g.Max <= 0 || g.Spent+estimate <= g.Max+1e-9 }
+
+// farFuture is the cutoff of the view the history is read through: it keeps everything.
+var farFuture = time.Date(9999, 1, 1, 0, 0, 0, 0, time.UTC)
+
+// Evaluate replays the selected runs one at a time, in the order of the set (A-13), and returns the
+// report. A refusal (EC-3) comes before any run. A run that fails or is skipped does not stop the eval
+// (NFR-2). On an interruption, the report covers the runs done and the error is the context's.
+func Evaluate(ctx context.Context, o Options) (Report, error) {
+	o.defaults()
+	hist := *o.Service
+	hist.T = NewView(o.Forge, farFuture)
+	agentName := o.Scorer.Agent()
+	rep := Report{Agent: agentName, Candidate: Candidate{Model: o.Model, Effort: o.Effort, Harness: o.Harness}, DryRun: o.DryRun, Counts: map[string]int{}}
+
+	tickets, err := o.selection(ctx, agentName)
+	if err != nil {
+		return Report{}, err
+	}
+	var originals []Original
+	var refusals []string
+	for _, t := range tickets {
+		xs, counts, err := o.Scorer.Originals(ctx, &hist, t)
+		if err != nil {
+			// EC-13: a forge error skips the ticket's runs, with the error.
+			o.Log.Warn("eval run skipped", "issue", t.ID, "agent", agentName, "error", err)
+			for _, r := range t.Runs {
+				if r.Agent == agentName {
+					rep.Runs = append(rep.Runs, RunLine{Ticket: t.ID, Round: r.Round, Designed: t.Designed, Outcome: OutcomeSkipped, Reason: err.Error()})
+				}
+			}
+			continue
+		}
+		if allNoReview(xs) {
+			// EC-3: no run of the agent posted anything to replay (TD-3: failed runs posted nothing).
+			refusals = append(refusals, fmt.Sprintf("#%d has no %s run", t.ID, agentName))
+			continue
+		}
+		for k, v := range counts {
+			rep.Counts[k] += v
+		}
+		originals = append(originals, xs...)
+	}
+	if len(refusals) > 0 {
+		return Report{}, &RefusalError{Reasons: refusals}
+	}
+	substitute(originals)
+
+	guard := Guard{Max: o.MaxUSD}
+	stopped := false
+	for i, orig := range originals {
+		line := newLine(orig, o)
+		switch {
+		case orig.Skip != "":
+			line.Outcome, line.Reason = OutcomeSkipped, orig.Skip
+			o.Log.Info("eval run skipped", "issue", orig.Ticket, "agent", agentName, "round", orig.Round, "error", orig.Skip)
+		case stopped || !guard.Allows(orig.Estimate()):
+			stopped = true
+			line.Outcome = OutcomeNotRun
+		case o.DryRun:
+			line.Outcome = OutcomeDryRun
+		default:
+			if err := ctx.Err(); err != nil {
+				rep.Runs = append(rep.Runs, line.notRun())
+				rep.addNotRun(originals[i+1:], o)
+				rep.Spent = guard.Spent
+				return rep, err
+			}
+			o.replay(ctx, orig, &line, &rep, &guard)
+			if err := ctx.Err(); err != nil { // EC-11: the runs done, and the rest not run
+				rep.Runs = append(rep.Runs, line)
+				rep.addNotRun(originals[i+1:], o)
+				rep.Spent = guard.Spent
+				return rep, err
+			}
+		}
+		rep.Runs = append(rep.Runs, line)
+	}
+	rep.Spent = guard.Spent
+	return rep, nil
+}
+
+// allNoReview reports whether no listed run has a review to replay.
+func allNoReview(xs []Original) bool {
+	for _, x := range xs {
+		if x.Skip == "" {
+			return false
+		}
+	}
+	return true
+}
+
+func (o *Options) defaults() {
+	if o.Prepare == nil {
+		o.Prepare = Prepare
+	}
+	if o.Replay == nil {
+		o.Replay = func(ctx context.Context, svc *dispatch.Service, spec dispatch.ReplaySpec) (dispatch.Replay, error) {
+			return svc.ReplayRequest(ctx, spec)
+		}
+	}
+	if o.Log == nil {
+		o.Log = slog.New(slog.DiscardHandler)
+	}
+}
+
+// selection returns the tickets to replay, in the set's order, or refuses with every reason (EC-3):
+// a ticket not in the set, a ticket the set lists no run of the agent for, and an open ticket.
+func (o Options) selection(ctx context.Context, agentName string) ([]Ticket, error) {
+	var picked []Ticket
+	var reasons []string
+	hasRun := func(t Ticket) bool {
+		return slices.ContainsFunc(t.Runs, func(r Run) bool { return r.Agent == agentName })
+	}
+	if len(o.Tickets) == 0 {
+		for _, t := range o.Set.Tickets {
+			if hasRun(t) {
+				picked = append(picked, t)
+			}
+		}
+	} else {
+		for _, id := range o.Tickets {
+			i := slices.IndexFunc(o.Set.Tickets, func(t Ticket) bool { return t.ID == id })
+			switch {
+			case i < 0:
+				reasons = append(reasons, fmt.Sprintf("#%d is not in the set", id))
+			case !hasRun(o.Set.Tickets[i]):
+				reasons = append(reasons, fmt.Sprintf("#%d has no %s run in the set", id, agentName))
+			default:
+				picked = append(picked, o.Set.Tickets[i])
+			}
+		}
+		// The set's order (A-13).
+		slices.SortStableFunc(picked, func(a, b Ticket) int {
+			return slices.IndexFunc(o.Set.Tickets, func(t Ticket) bool { return t.ID == a.ID }) -
+				slices.IndexFunc(o.Set.Tickets, func(t Ticket) bool { return t.ID == b.ID })
+		})
+	}
+	var kept []Ticket
+	for _, t := range picked {
+		is, err := o.Forge.GetIssue(ctx, t.ID)
+		switch {
+		case err != nil:
+			reasons = append(reasons, fmt.Sprintf("#%d cannot be read: %v", t.ID, err))
+		case is.Open:
+			reasons = append(reasons, fmt.Sprintf("#%d is open", t.ID))
+		default:
+			kept = append(kept, t)
+		}
+	}
+	if len(reasons) > 0 {
+		return nil, &RefusalError{Reasons: reasons}
+	}
+	if len(kept) == 0 {
+		return nil, &RefusalError{Reasons: []string{fmt.Sprintf("the set lists no %s run", agentName)}}
+	}
+	return kept, nil
+}
+
+// substitute gives each original without a readable cost the highest known cost of the selection
+// (EC-12).
+func substitute(xs []Original) {
+	highest := 0.0
+	for _, x := range xs {
+		if x.CostKnown {
+			highest = max(highest, x.CostUSD)
+		}
+	}
+	for i := range xs {
+		if !xs[i].CostKnown && xs[i].Skip == "" {
+			xs[i].CostUSD, xs[i].Substituted = highest, true
+		}
+	}
+}
+
+// replay runs one original: checks its commit out, rebuilds its request, runs the candidate once, with
+// no resume (A-9), and scores it. The scratch directory is removed whatever happens.
+func (o Options) replay(ctx context.Context, orig Original, line *RunLine, rep *Report, guard *Guard) {
+	name := o.Scorer.Agent()
+	skip := func(reason string, err error) {
+		line.Outcome, line.Reason = OutcomeSkipped, reason
+		o.Log.Warn("eval run skipped", "issue", orig.Ticket, "agent", name, "round", orig.Round, "error", err)
+	}
+	spec := orig.Checkout
+	spec.URL, spec.Creds = o.Checkout.URL, o.Checkout.Creds
+	sc, cleanup, err := o.Prepare(ctx, spec)
+	if err != nil {
+		skip(err.Error(), err)
+		return
+	}
+	defer func() {
+		if err := cleanup(); err != nil {
+			o.Log.Warn("remove the scratch directory", "issue", orig.Ticket, "agent", name, "error", err)
+		}
+	}()
+	svc := *o.Service
+	svc.T, svc.Dir = NewView(o.Forge, orig.Cutoff), sc.Dir
+	if o.Service.States != nil {
+		states := *o.Service.States
+		states.Work = sc.Repo
+		svc.States = &states
+	}
+	replay, err := o.Replay(ctx, &svc, orig.Spec)
+	if err != nil {
+		skip(err.Error(), err)
+		return
+	}
+	rep.CurrentText = rep.CurrentText || replay.CurrentText
+	rep.Replayed = true
+	req := replay.Request
+	req.Dir = sc.Dir
+	if o.Model != "" {
+		req.Agent.Model = o.Model
+	}
+	if o.Effort != "" {
+		req.Agent.Effort = o.Effort
+	}
+	line.Candidate.Model, line.Candidate.Effort = req.Agent.Model, req.Agent.Effort
+	o.Log.Info("eval run started", "issue", orig.Ticket, "agent", name, "round", orig.Round, "model", req.Agent.Model, "effort", req.Agent.Effort)
+	res, runErr := o.Runner.Run(ctx, req)
+	line.Candidate.Turns = res.Turns
+	if res.CostUSD > 0 || res.Turns > 0 {
+		line.Candidate.CostUSD, line.Candidate.CostKnown = res.CostUSD, true
+		guard.Spent += res.CostUSD
+	} else {
+		// EC-14: no cost reported; the estimate counts.
+		line.Candidate.CostUSD = orig.Estimate()
+		guard.Spent += orig.Estimate()
+		line.Flags = append(line.Flags, FlagEstimateCount)
+	}
+	line.Outcome = OutcomeOK
+	if runErr != nil {
+		line.Outcome, line.Reason = OutcomeFailed, runErr.Error()
+		if errors.Is(runErr, context.Canceled) || ctx.Err() != nil {
+			line.Outcome = OutcomeInterrupted
+		}
+	}
+	sc2 := o.Scorer.Score(orig, res, runErr)
+	line.Score = &sc2
+	if runErr != nil {
+		o.Log.Warn("eval run ended", "issue", orig.Ticket, "agent", name, "round", orig.Round, "outcome", line.Outcome, "error", runErr)
+		return
+	}
+	o.Log.Info("eval run ended", "issue", orig.Ticket, "agent", name, "round", orig.Round, "outcome", line.Outcome, "cost_usd", res.CostUSD, "turns", res.Turns)
+}
+
+// newLine is a run's report line before it runs.
+func newLine(orig Original, o Options) RunLine {
+	l := RunLine{Ticket: orig.Ticket, Round: orig.Round, Designed: orig.Designed,
+		Original: Side{Model: orig.Model, Effort: orig.Effort, CostUSD: orig.CostUSD, CostKnown: orig.CostKnown, Turns: orig.Turns, Resumed: orig.Resumed},
+		Estimate: orig.Estimate(), Candidate: Side{Model: o.Model, Effort: o.Effort}}
+	if orig.Resumed > 0 {
+		l.Flags = append(l.Flags, fmt.Sprintf("resumed ×%d", orig.Resumed))
+	}
+	if orig.Substituted {
+		l.Flags = append(l.Flags, FlagSubstituted)
+	}
+	if orig.Skip == "" && orig.Designed != orig.HasDesign {
+		l.Flags = append(l.Flags, FlagDesignMismatch)
+	}
+	return l
+}
+
+func (l RunLine) notRun() RunLine {
+	l.Outcome = OutcomeNotRun
+	return l
+}
+
+// addNotRun lists the runs an interruption left.
+func (r *Report) addNotRun(rest []Original, o Options) {
+	for _, x := range rest {
+		r.Runs = append(r.Runs, newLine(x, o).notRun())
+	}
+}

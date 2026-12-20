@@ -401,6 +401,38 @@ func fixPartBody(parent forge.Issue, branch string, entry int64, src fixSource, 
 	return b.String()
 }
 
+// FixPartFinding is a blocking code finding as fixPartBody writes it into a fix part's acceptance
+// criteria: its subject and its anchor, without a scope tag.
+type FixPartFinding struct {
+	Subject, Anchor string
+}
+
+// fixPartCriterion reads one criterion line fixPartBody writes for a finding:
+// "- <subject> (`<anchor>`) [IDs]. [Review](<url>)", the anchor and the IDs optional.
+var fixPartCriterion = regexp.MustCompile("^- (.+?)(?: \\(`([^`]*)`\\))?(?: \\[[^\\]]*\\])?\\. \\[Review\\]\\([^)\\s]*\\)$")
+
+// ParseFixPartFindings reads the findings a fix part's description lists under its acceptance
+// criteria, the reader of fixPartBody. A criterion of another form (a person's request, a review's
+// text quoted whole) is not a finding and is left out.
+func ParseFixPartFindings(body string) []FixPartFinding {
+	var out []FixPartFinding
+	in := false
+	for _, line := range strings.Split(body, "\n") {
+		line = strings.TrimRight(line, " \r")
+		if strings.HasPrefix(line, "## ") {
+			in = line == "## Acceptance criteria"
+			continue
+		}
+		if !in {
+			continue
+		}
+		if m := fixPartCriterion.FindStringSubmatch(line); m != nil {
+			out = append(out, FixPartFinding{Subject: strings.TrimSpace(m[1]), Anchor: strings.TrimSpace(m[2])})
+		}
+	}
+	return out
+}
+
 // fixSummary is what the reviewer's summary says once the fix part exists.
 func fixSummary(part forge.Issue, src fixSource, to workflow.State) string {
 	if src.human() {
@@ -646,8 +678,9 @@ func (s *Service) rebuildSource(ctx context.Context, ticket int64, pr forge.Pull
 // `[pull-request] PR description` (wholeFeatureTask); the engine reads it from the report.
 const pullRequestTag = "pull-request"
 
-// finding is one Conventional Comment of a review report.
-type finding struct {
+// Finding is one Conventional Comment of a review report. `harness eval` reads it through
+// ParseFindings (#410); finding is its name inside the package.
+type Finding struct {
 	Label      string   // issue, suggestion, …
 	Blocking   bool     // the decorations hold the exact token "blocking"
 	Subject    string   // the one-sentence subject after the label
@@ -657,8 +690,22 @@ type finding struct {
 	IDs        []string // requirement and decision IDs cited (FR-1, TD-2, …)
 }
 
+type finding = Finding
+
 // AboutPullRequest reports whether the finding concerns the parent pull request itself.
 func (f finding) AboutPullRequest() bool { return f.Tag == pullRequestTag }
+
+// TaggedAnchor is the anchor with its scope tag, as a review task lists a previous finding and the
+// reviewer writes it back under **Previous findings**: `[tag] anchor`, or the anchor alone.
+func (f Finding) TaggedAnchor() string {
+	if f.Tag == "" || f.Anchor == "" {
+		return f.Anchor
+	}
+	return "[" + f.Tag + "] " + f.Anchor
+}
+
+// ParseFindings reads the Conventional Comments of a review report, as the engine does (parseFindings).
+func ParseFindings(report string) []Finding { return parseFindings(report) }
 
 var (
 	// findingHead is the first line of a comment: **issue (blocking, test):** subject.
