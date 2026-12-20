@@ -46,10 +46,10 @@ Track progress in this table. ☐ not done, ☑ done (merged on the default bran
 | ☑ | 12 | Run the challenger only on risky tickets | Cost | XS | – | #334 (PR #336) |
 | ☑ | 13 | An explicit effort for every agent | Predictability | XS | – | #331 (PR #333) |
 | ☑ | 14 | Outcome signals in the digest and `harness stats` | Self-improvement | M | – | #390 (parts' PRs #399, #405, #404; to main: PR #395) |
-| ☐ | 15 | A `PROBLEM:` line: agents report harness problems | Self-improvement | S | 14 (soft) | #421 |
+| ☑ | 15 | A `PROBLEM:` line: agents report harness problems | Self-improvement | S | 14 (soft) | #421 (PR #426) |
 | ☑ | 16 | `harness eval`: replay closed tickets with a candidate configuration | Self-improvement, cost | L | – | #394 (parts' PRs #406, #413, #415, #414; to main: PR #400) |
-| ☐ | 17 | Model by ticket size and design: Sonnet where the work allows it | Cost | S | 16, 21 (soft) |  |
-| ☐ | 18 | A weekly retro agent that proposes one harness change | Self-improvement | M | 14, 15 |  |
+| ☐ | 17 | Model by ticket size and design: Sonnet where the work allows it | Cost | S | 16, 21 (soft) | #434 |
+| ☐ | 18 | A weekly retro agent that proposes one harness change | Self-improvement | M | 14, 15 | #435 |
 | ☐ | 19 | The completion loop inside the session (Stop hook) | Cost, quality | M | 7 | #423 |
 | ☐ | 20 | Credential out of the agent's reach, sandbox, general Bash | Unhobbling, onboarding | XL | – |  |
 | ☑ | 21 | The design's altitude: decisions bind contracts, paths are a map | Quality | XS | – | #389 (PR #392) |
@@ -558,6 +558,8 @@ The resulting tickets are long, and every later run (challenger, architect, impl
 
 ### 15. A `PROBLEM:` line: agents report harness problems
 
+**Status: done** in #421 (PR #426). Every agent may end its reply with up to five `PROBLEM: <one line>` lines. The engine removes them from every reply before a report reader, a posted comment or a later task sees them, and keeps them in the run's own usage record (`problems`), whatever the outcome. `harness stats --by problem` and a Problems section of the digest list them grouped by exact text, with the agents and links to the runs. `harness eval` removes them before scoring. Left out: fuzzy grouping, and any notice on the ticket.
+
 **Problem.** An agent that meets a problem with its environment or task has no channel for it: no Docker (#216), timings it cannot measure (#231), a fix part that did not carry the review text (#295). It either asks a person, fails, or works around it silently. The blog recommends exactly this tool for unattended harnesses: the reports reveal harness problems.
 
 **Proposal.**
@@ -600,6 +602,8 @@ The resulting tickets are long, and every later run (challenger, architect, impl
 
 ### 17. Model by ticket size and design: Sonnet where the work allows it
 
+**Issue:** #434. It builds the `SIZE:` line and a `model_by_size` map that ships with no cells, so nothing changes until a cell is turned on after a `harness eval` run.
+
 **Problem.** The implementer runs on Opus for every ticket: median $0.70, p90 $4.82. Small tickets (a flag, a message, a doc) do not need it. On Sonnet in Dec 15–16 the median implementer run was $0.38.
 
 **Discussion (2026-12-20): does a design make a cheaper implementer enough?** The architect's designs are explicit, down to the packages, types and files to change. The question raised: once an architect has run, most of the thinking is done, so should the implementer run on a cheaper model, or should the architect stay more abstract, or should nothing change? The conclusion, for now: keep the implementer on `strong`, treat "has a design" as a second input to this item next to the size, and decide it with #16 rather than by judgement. The reasons:
@@ -626,6 +630,8 @@ The resulting tickets are long, and every later run (challenger, architect, impl
 **Size.** S. **Depends on** #16, and #21 (soft) before a designed ticket runs on `default`.
 
 ### 18. A weekly retro agent that proposes one harness change
+
+**Issue:** #435. The digest job needs the Claude credential, the `agent` runner and a longer timeout, a change under `.gitea/` that goes through `/ai apply-ci`.
 
 **Problem.** The digest reports, but nobody acts on it until a person reads it closely. Recurring friction becomes a ticket only when a person notices it.
 
@@ -714,6 +720,6 @@ The blog: prefer general tools with simple interfaces, and keep narrow ones only
 
 ## Suggested order
 
-1. Next: #15 (#421), then #5 and #6, published together as `feature@10` and `bug@2` (#422). #19 (#423) can run beside them. #1 to #4, #7 to #14, #16 and #21 are done.
-2. Then #17, once a `harness eval` run compares `default` and `strong` on the eval set, and #18, once #15 is done.
+1. Next: #5 and #6, published together as `feature@10` and `bug@2` (#422). #19 (#423), #17 (#434) and #18 (#435) can run beside them. #1 to #4, #7 to #16 and #21 are done.
+2. Then turn on a cell of #17's map, one at a time, once a `harness eval` run compares `default` and `strong` on the eval set for it.
 3. #20 when the rest has settled.
