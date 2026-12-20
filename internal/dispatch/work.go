@@ -155,6 +155,10 @@ func (s *Service) due(ctx context.Context, comments []forge.Comment, agentName s
 			return last.round + 1, nil, nil
 		}
 	}
+	if lostMarker.MatchString(last.comment.Body) {
+		// The sweep found the last run's job ended without a report (a lost runner): it runs again, once.
+		return last.round + 1, nil, nil
+	}
 	if d, ok := parseDeferral(last.comment); ok && d.kind == deferralState && !d.until.After(s.now()) {
 		// The last run was deferred and the usage limit has reset since: it runs again, once.
 		return last.round + 1, nil, nil
@@ -274,6 +278,12 @@ func (s *Service) RunState(ctx context.Context, number int64) (bool, error) {
 		budget: budget, spentBefore: spent}
 	if err := r.execute(ctx); err != nil {
 		_ = s.States.Work.Discard(ctx)
+		if errors.Is(err, errLost) || r.markedLost(ctx) {
+			// The sweep took this run for lost and handed the ticket to a re-run, or failed it: this
+			// job's runner came back too late, and leaves the claim and the labels as they are (FR-16).
+			s.logLost(number, a.Name)
+			return true, nil
+		}
 		if r.kept != nil { // whatever stopped the run, its commit is on a branch of its own
 			return true, r.failKept(ctx, err)
 		}
@@ -804,7 +814,12 @@ func (s *Service) suggestedBudget(spent, budget float64) float64 {
 // errStopped ends a run that a human paused while it worked.
 var errStopped = errors.New("stopped: the ticket was paused")
 
-// checkStopped re-reads the ticket: a human may have paused it (`/ai stop`) while the agent worked.
+// errLost ends a run whose claim the sweep rewrote while it worked: its job was reported ended (a
+// lost runner), and the ticket is another run's now.
+var errLost = errors.New("stopped: the sweep marked this run lost")
+
+// checkStopped re-reads the ticket: a human may have paused it (`/ai stop`) while the agent worked,
+// or the sweep may have marked the run lost, when its runner went away and came back.
 func (r *stateRun) checkStopped(ctx context.Context) error {
 	is, err := r.s.T.GetIssue(ctx, r.is.Number)
 	if err != nil {
@@ -813,7 +828,46 @@ func (r *stateRun) checkStopped(ctx context.Context) error {
 	if is.HasLabel(labelPaused) {
 		return errStopped
 	}
+	lost, err := r.s.claimSwept(ctx, r.is.Number, r.claim.ID)
+	if err != nil {
+		return err
+	}
+	if lost {
+		return errLost
+	}
 	return nil
+}
+
+// markedLost reports whether the sweep rewrote the run's claim; a failed read counts as not.
+func (r *stateRun) markedLost(ctx context.Context) bool {
+	lost, err := r.s.claimSwept(ctx, r.is.Number, r.claim.ID)
+	if err != nil {
+		r.s.Log.Warn("cannot tell whether the run was marked lost", "issue", r.is.Number, "agent", r.agent.Name, "error", err)
+	}
+	return lost
+}
+
+// claimSwept reports whether the sweep rewrote the claim comment: it carries the loss marker, or the
+// sweep's "never reported" text. A claim id of 0 is none.
+func (s *Service) claimSwept(ctx context.Context, number, claimID int64) (bool, error) {
+	if claimID == 0 {
+		return false, nil
+	}
+	comments, err := s.T.ListComments(ctx, number)
+	if err != nil {
+		return false, fmt.Errorf("list comments of #%d: %w", number, err)
+	}
+	for _, c := range comments {
+		if c.ID == claimID {
+			return sweptClaim(c.Body), nil
+		}
+	}
+	return false, nil
+}
+
+// logLost logs that a run stopped because the sweep had marked it lost.
+func (s *Service) logLost(number int64, agentName string) {
+	s.Log.Warn("run marked lost: stopping without a report", "issue", number, "agent", agentName, "run", s.RunID)
 }
 
 func (r *stateRun) add(res agent.Result) { addResult(&r.spent, res) }

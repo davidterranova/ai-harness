@@ -603,7 +603,7 @@ func TestASweptResolveConflictsSaysToPostItAgain(t *testing.T) {
 	e := newResolveEnv(t, "status/in-review", work)
 	var swept string
 	e.hooked(func() {
-		if n, err := SweepStale(ctx, e.mem, "ai-bot", time.Now().Add(1000*time.Hour), 70*time.Minute, nil); err != nil || n != 1 {
+		if n, err := sweepStale(ctx, e.mem, "ai-bot", time.Now().Add(1000*time.Hour), 70*time.Minute, nil); err != nil || n != 1 {
 			t.Fatalf("SweepStale = %d, %v", n, err)
 		}
 		for _, c := range e.mem.Comments[5] {

@@ -535,6 +535,15 @@ func (s *Service) resumeFixRound(ctx context.Context, is forge.Issue, w workflow
 	if deferred && d.comment.ID > retry && !d.until.After(s.now()) {
 		retry = d.comment.ID
 	}
+	if retry == 0 && state.OnEnter != nil {
+		// The reviewer's run was lost during its fix round: the sweep marked its claim, which is older
+		// than the round's, and the round is finished once, as after a retry (FR-8).
+		if runs := runRecords(comments, s.Bot, state.OnEnter.Agent, entry); len(runs) > 0 {
+			if last := runs[len(runs)-1].comment; last.ID < claimID && lostMarker.MatchString(last.Body) {
+				retry = last.ID
+			}
+		}
+	}
 	if retry == 0 {
 		return true, false, nil
 	}
