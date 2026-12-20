@@ -521,7 +521,7 @@ The resulting tickets are long, and every later run (challenger, architect, impl
 
 **Size.** XS.
 
-**Status: done** in #389 (PR #…). `architect.md` has a TD-n state a contract and bind a location only when the location is the decision, with the reason, and calls the paths of the Architecture section and of `Components:` a starting map. Both implementer prompts depart from the map without a question and mark each departure `(departs from the design)`: a D-n under decide, a list line of the report under ask. `TestPromptsBindContractsNotPaths` holds the phrases; `TestImplementerDepartsFromTheMapIntegration` holds a real departure. The three recent designs (#338, #362, #377) sized it: 6 of their 18 TD-n named a file, path or function, and no blocking review finding in their 12 pull requests cited a TD-n for where code was put.
+**Status: done** in #389 (PR #392). `architect.md` has a TD-n state a contract and bind a location only when the location is the decision, with the reason, and calls the paths of the Architecture section and of `Components:` a starting map. Both implementer prompts depart from the map without a question and mark each departure `(departs from the design)`: a D-n under decide, a list line of the report under ask. `TestPromptsBindContractsNotPaths` holds the phrases; `TestImplementerDepartsFromTheMapIntegration` holds a real departure. The three recent designs (#338, #362, #377) sized it: 6 of their 18 TD-n named a file, path or function, and no blocking review finding in their 12 pull requests cited a TD-n for where code was put.
 
 ---
 
