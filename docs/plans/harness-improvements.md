@@ -39,7 +39,7 @@ Track progress in this table. ☐ not done, ☑ done (merged on the default bran
 | ☐ | 5 | An involvement level, set in `project.yaml` and per ticket | Autonomy | L | 4 |  |
 | ☐ | 6 | Backlog before Refinement: the board of `feature@10` | Cost, control | M | 5 (soft) |  |
 | ☑ | 7 | Resume the session on a check retry and after max turns | Cost, quality | M | – | #362 (parts' PRs #369, #370, #371; to main: PR #364) |
-| ☐ | 8 | Tell agents their limits | Quality, waste | S | – |  |
+| ☑ | 8 | Tell agents their limits | Quality, waste | S | – | #378 (PR #380), #384 |
 | ☐ | 9 | A round-aware reviewer, and a scorecard only for a person | Cost (33% of spend) | S | – |  |
 | ☑ | 10 | Delegation off by default; trim its prompt text | Cost, simplicity | S | – | #379 (PR #381) |
 | ☐ | 11 | Trim the refinement template and the prompt rituals | Cost, readability | S | – |  |
@@ -363,6 +363,8 @@ Where the board departs from the flowchart, on purpose:
 ### 8. Tell agents their limits
 
 **Problem.** An agent does not know its turn limit, its time limit, or the job deadline. The blog calls this "hidden resource signals": Claude cannot pace itself against a limit it cannot see. Implementers ran 80–102 turns and hit max turns or the usage limit mid-way.
+
+**Decision (2026-12-20).** The ticket budget stays out of the task, unlike the proposal below. The engine checks the budget only before a run starts or resumes, and never stops a run partway on it, so an agent has nothing to pace against; and an agent that sees a small budget tends to stop early (the blog's "undersized budget"). The section gives the call's turns and its time (the smaller of the agent's timeout and the time left before the job deadline) only. #378 added it to every call `runAgent` starts and the line to each prompt; #384 added it to the task of a turn-limit resume, with that segment's turns and time.
 
 **Proposal.**
 - Add a short "Limits of this run" block to every task: turns, timeout, the time the job deadline leaves, and the ticket's budget left (dollars).
