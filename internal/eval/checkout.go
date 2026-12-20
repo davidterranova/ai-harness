@@ -1,0 +1,88 @@
+// Package eval replays agent runs with a candidate configuration. Only cmd/harness imports it; it
+// imports no platform adapter.
+package eval
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"time"
+
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/gitops"
+)
+
+// CheckoutSpec says which commit a replayed review looked at, and the base branch as at the review.
+type CheckoutSpec struct {
+	URL   string             // the repository's clone URL
+	Creds gitops.Credentials // one-off auth header, never written to .git/config (NFR-1)
+	Pull  int64              // the pull request number: refs/pull/<n>/head is fetched
+	Base  string             // the pull request's base branch
+	Head  string             // the review marker's head= commit, "" when it has none (FR-6)
+	// Submitted is when the review was submitted: the cutoff of the inferred commit.
+	Submitted time.Time
+	// Started is when the original run started: the cutoff of origin/<base> (O-4).
+	Started time.Time
+}
+
+// Scratch is a replay's checkout: the commit the original run saw, checked out detached, and
+// origin/<base> set to the base branch as at the run, so `git diff origin/<base>...HEAD` is the
+// original change (FR-8).
+type Scratch struct {
+	Dir  string
+	Repo gitops.Repo
+	// Commit is the commit checked out, BaseCommit the one origin/<base> points at.
+	Commit, BaseCommit string
+	// Inferred is set when the commit was not recorded (no head=) and was taken from the pull request's
+	// head ref before the review's submission (FR-6).
+	Inferred bool
+}
+
+// Prepare clones the repository into a new scratch directory, fetches refs/pull/<n>/head, checks out
+// the commit the original review saw and sets origin/<base> to the base branch at the run's start
+// (FR-5, FR-6, FR-8). The cleanup it returns removes the directory; on an error the directory is
+// already removed.
+func Prepare(ctx context.Context, spec CheckoutSpec) (Scratch, func() error, error) {
+	dir, err := os.MkdirTemp("", "harness-eval-*")
+	if err != nil {
+		return Scratch{}, nil, fmt.Errorf("scratch directory: %w", err)
+	}
+	cleanup := func() error { return os.RemoveAll(dir) }
+	sc, err := prepareIn(ctx, dir, spec)
+	if err != nil {
+		return Scratch{}, nil, errors.Join(err, cleanup())
+	}
+	return sc, cleanup, nil
+}
+
+func prepareIn(ctx context.Context, dir string, spec CheckoutSpec) (Scratch, error) {
+	if err := gitops.Clone(ctx, spec.URL, dir, 0, spec.Creds); err != nil {
+		return Scratch{}, fmt.Errorf("clone into the scratch directory: %w", err)
+	}
+	repo := gitops.Repo{Dir: dir, Credentials: spec.Creds}
+	pullRef := fmt.Sprintf("refs/pull/%d/head", spec.Pull)
+	if err := repo.FetchRef(ctx, pullRef, pullRef); err != nil {
+		return Scratch{}, fmt.Errorf("fetch %s: %w", pullRef, err)
+	}
+	sc := Scratch{Dir: dir, Repo: repo, Commit: spec.Head}
+	if sc.Commit == "" {
+		commit, err := repo.LastCommitBefore(ctx, pullRef, spec.Submitted, false)
+		if err != nil {
+			return Scratch{}, fmt.Errorf("commit of pull request #%d before its review: %w", spec.Pull, err)
+		}
+		sc.Commit, sc.Inferred = commit, true
+	}
+	if err := repo.CheckoutDetached(ctx, sc.Commit); err != nil {
+		return Scratch{}, fmt.Errorf("check out the reviewed commit of pull request #%d: %w", spec.Pull, err)
+	}
+	baseRef := "refs/remotes/origin/" + spec.Base
+	base, err := repo.LastCommitBefore(ctx, baseRef, spec.Started, true)
+	if err != nil {
+		return Scratch{}, fmt.Errorf("%s before the run: %w", spec.Base, err)
+	}
+	if err := repo.SetRef(ctx, baseRef, base); err != nil {
+		return Scratch{}, fmt.Errorf("set origin/%s to the run's base: %w", spec.Base, err)
+	}
+	sc.BaseCommit = base
+	return sc, nil
+}
