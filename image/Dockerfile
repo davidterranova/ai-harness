@@ -6,7 +6,8 @@
 #   base  Alpine, git, CA certificates and the engine. Board sync, onboarding and the digest
 #         (harness.yaml, onboard.yaml, digest.yaml): git, BusyBox sh/cp/mkdir/grep/base64, harness.
 #   go    Debian, for the agent runs (agents.yaml): the Claude Code CLI, git, the Go toolchain,
-#         golangci-lint, make and the engine. The engine runs `claude`, git and the `checks` of
+#         golangci-lint, make, bwrap and the engine. The job container needs the options of
+#         internal/sandbox/container-options for bwrap to start. The engine runs `claude`, git and the `checks` of
 #         .ai-harness/project.yaml (gofmt, go vet, golangci-lint, go test, go run). `go test ./...`
 #         calls sh, git, make, tar and sha256sum.
 #
@@ -55,10 +56,11 @@ RUN test -n "${CLAUDE_CODE_VERSION}" || { echo "pass --build-arg CLAUDE_CODE_VER
  && curl -fsSL --retry 3 https://raw.githubusercontent.com/golangci/golangci-lint/HEAD/install.sh | sh -s -- -b /out-lint "${GOLANGCI_LINT_VERSION}"
 
 # The go target's tools: git (the engine's gitops and the tests), ca-certificates (git over HTTPS,
-# the CLI), make (agents and the tests) and the CLI itself.
+# the CLI), make (agents and the tests), bubblewrap (bwrap: the engine's sandbox of agent Bash and the
+# checks, #444) and the CLI itself.
 FROM debian:trixie-slim AS tools-go
 RUN apt-get update \
- && apt-get install -y --no-install-recommends ca-certificates git make \
+ && apt-get install -y --no-install-recommends bubblewrap ca-certificates git make \
  && apt-get clean \
  && rm -rf /var/lib/apt/lists/*
 COPY --from=downloads /out-claude /usr/local/bin/claude
@@ -88,4 +90,4 @@ COPY --from=engine /out/harness /usr/local/bin/harness
 COPY harness /opt/ai-harness/harness
 ENV HARNESS_HOME=/opt/ai-harness/harness
 RUN (harness 2>&1 || true) | grep -q usage && claude --version \
- && go version && golangci-lint --version && make --version
+ && go version && golangci-lint --version && make --version && bwrap --version

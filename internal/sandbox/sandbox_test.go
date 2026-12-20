@@ -256,7 +256,12 @@ func TestProbe(t *testing.T) {
 			[]string{"bwrap is not installed", "bubblewrap", "runners.agent.setup"}},
 		{"user namespaces denied", System{GOOS: "linux", LookPath: found, Run: func(context.Context, string, []string) ([]byte, error) {
 			return []byte("bwrap: setting up uid map: Permission denied\n"), exitErr
-		}}, []string{"denies user namespaces", "kernel.apparmor_restrict_unprivileged_userns", "user.max_user_namespaces"}},
+		}}, []string{"denies user namespaces", "kernel.apparmor_restrict_unprivileged_userns", "user.max_user_namespaces",
+			// EC-17: both remedies for a job container.
+			"--security-opt seccomp=unconfined --security-opt apparmor=unconfined --security-opt systempaths=unconfined", "--privileged"}},
+		{"loopback refused", System{GOOS: "linux", LookPath: found, Run: func(context.Context, string, []string) ([]byte, error) {
+			return []byte("bwrap: loopback: Failed RTM_NEWADDR: Operation not permitted\n"), exitErr
+		}}, []string{"denies user namespaces", "--privileged", "restrict_userns"}},
 		{"other failure", System{GOOS: "linux", LookPath: found, Run: func(context.Context, string, []string) ([]byte, error) {
 			return []byte("bwrap: Can't mount proc\n"), exitErr
 		}}, []string{"bwrap failed", "Can't mount proc"}},
@@ -287,6 +292,40 @@ func TestProbe(t *testing.T) {
 				if !strings.Contains(err.Error(), w) {
 					t.Errorf("err = %v, want %q", err, w)
 				}
+			}
+		})
+	}
+}
+
+// NFR-7, A-1: the one file of container options keeps both measured sets, and a missing or empty set
+// is an error, not an empty option string.
+func TestContainerOptions(t *testing.T) {
+	for name, want := range map[string]string{
+		Unconfined: "--security-opt seccomp=unconfined --security-opt apparmor=unconfined --security-opt systempaths=unconfined",
+		Privileged: "--privileged",
+	} {
+		got, err := ContainerOptions(name)
+		if err != nil || got != want {
+			t.Errorf("ContainerOptions(%q) = %q, %v; want %q", name, got, err, want)
+		}
+	}
+	tests := []struct{ name, src, set, want, err string }{
+		{"comment and blank lines", "# x: y\n\na: --b c\n", "a", "--b c", ""},
+		{"a comment does not count", "# a: --x\n", "a", "", `no container options "a"`},
+		{"missing", "b: --x\n", "a", "", `no container options "a"`},
+		{"empty", "a:   \n", "a", "", `container options "a" are empty`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := parseContainerOptions(tt.src, tt.set)
+			if tt.err != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.err) {
+					t.Fatalf("err = %v, want %q", err, tt.err)
+				}
+				return
+			}
+			if err != nil || got != tt.want {
+				t.Errorf("= %q, %v; want %q", got, err, tt.want)
 			}
 		})
 	}

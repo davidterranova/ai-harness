@@ -1,0 +1,14 @@
+# The container options the agent job's container needs for the sandbox (bwrap) to start: the one
+# place they are kept (NFR-7 of #444). One line per set, "<name>: <docker options>"; `#` starts a
+# comment. Measured by spike S-2 (results on #444, 2026-12-20).
+#
+# unconfined: a job container on GitHub's ubuntu-latest (Ubuntu 24.04 with
+#   kernel.apparmor_restrict_unprivileged_userns=1). bwrap gets its namespaces and loopback without
+#   --privileged and without a host change. `harness onboard` and `harness upgrade` render it into
+#   agents.yaml when runners.agent.container is set on a GitHub-hosted Ubuntu runner.
+# privileged: a job container in a VM with Ubuntu's restrict_userns (Colima) or in a Kata VM, where
+#   the three options above give bwrap its namespaces but not loopback (RTM_NEWADDR). ai-harness's
+#   own agents.yaml copies it as it is, and `make in-image` reads it. A Gitea act_runner drops it
+#   unless its config has container.privileged: true.
+unconfined: --security-opt seccomp=unconfined --security-opt apparmor=unconfined --security-opt systempaths=unconfined
+privileged: --privileged

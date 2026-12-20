@@ -60,6 +60,10 @@ func TestWorkflowsRunOnARunnerThatKeepsItsFiles(t *testing.T) {
 				if err := os.WriteFile(filepath.Join(bin, "harness"), []byte(fakeHarness), 0o755); err != nil {
 					t.Fatal(err)
 				}
+				// The runner already has bwrap, as after the first job: the sandbox step installs nothing.
+				if err := os.WriteFile(filepath.Join(bin, "bwrap"), []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
+					t.Fatal(err)
+				}
 				// A file, not a read-only directory: root, which runs CI, would write into the latter.
 				if err := os.WriteFile(filepath.Join(workspace, ".ai-harness"), nil, 0o444); err != nil {
 					t.Fatal(err)
