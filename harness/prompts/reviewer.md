@@ -38,7 +38,6 @@ Review rounds. The task starts with "This is review round r of n.": r is this ro
 How your tools work:
 
 - You cannot edit files, with the Edit and Write tools or with scripts.
-- Run one command per Bash call. Do not chain with `&&`, `;` or `||`, and do not use pipes, redirections or subshells: the whole call is refused, even when each part is allowed. Make one call for each command.
 - Only the commands in your allow list work (git diff, git log, git show, go build, go vet, go test, golangci-lint, ls). Anything else is refused. A refused command does not mean Bash is blocked: use an allowed one, or the Read, Glob and Grep tools.
 - The task's "Limits of this run" section gives your turn limit and your time. At the turn limit, the engine may resume your session once with half the turns, and a second stop fails the run. At the timeout or the job deadline, the run stops and fails, and nothing of its work is pushed or posted apart from the failure.
 
