@@ -1,0 +1,425 @@
+package dispatch
+
+import (
+	"context"
+	"fmt"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/nextactions"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/project"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
+)
+
+// The engine-made moves under the `auto` involvement level (#438): once a round ends cleanly, the
+// delivery of the round (refinement, design, reproduction) or the handling of an approval moves the
+// ticket on by itself, by an `event:auto_*` transition of its workflow version, and starts the agent of
+// the state it enters in this job when the job has the time for it (TD-1). Merging and the move to
+// Done stay a person's act (FR-16): no engine-made move leads there.
+
+// autoMoveFormat is the marker of an engine-made move, in the report of the round that made it or in
+// the reply to the approval (A-1): a second run of the same round or command finds it and moves nothing
+// (NFR-3). Only the bot's comments count.
+const autoMoveFormat = "<!-- ai-harness:auto-move event=%s from=%s to=%s entry=%d round=%d -->"
+
+// moveKey names the round or the command an engine-made move belongs to: the state's entry and the
+// round for a delivery, the command comment (and round 0) for an approval.
+type moveKey struct {
+	entry int64
+	round int
+}
+
+// autoResult is what an engine-made move did.
+type autoResult struct {
+	from, to workflow.State
+	event    string
+	moved    bool
+	held     string // the condition that held the ticket, when it did not move
+	err      error  // the move failed
+	marker   string // the move's marker, when it moved
+}
+
+// isAuto tells whether the ticket's level, read now, is `auto` (A-7, A-8): a person's latest
+// `--autonomy guided` steers the move.
+func (s *Service) isAuto(ctx context.Context, number int64) (bool, error) {
+	if s.States == nil {
+		return false, nil
+	}
+	level, err := s.ticketAutonomy(ctx, number, nil)
+	if err != nil {
+		return false, err
+	}
+	return project.Autonomy(level.Level) == project.AutonomyAuto, nil
+}
+
+// autoMove makes the engine-made move of the ticket from `from` by the event, when the workflow version
+// has one, the ticket is open, still in `from` (EC-16) and not paused (EC-5), and no run made this move
+// for the same round already (NFR-3). The caller has checked the level. It sets the status and clears
+// the agent label, as a move by command does, and logs the move (NFR-4). It writes no comment: the
+// caller puts the result in its report (A-9).
+func (s *Service) autoMove(ctx context.Context, number int64, w workflow.Workflow, from workflow.State, event string, key moveKey) autoResult {
+	res := autoResult{from: from, event: event}
+	to, ok := w.EventTarget(from, event)
+	if !ok {
+		res.held = fmt.Sprintf("workflow `%s` has no `event:%s` move out of **%s**", w.Ref(), event, from.Column)
+		return s.heldMove(number, res)
+	}
+	res.to = to
+	is, err := s.T.GetIssue(ctx, number)
+	if err != nil {
+		res.err = fmt.Errorf("get issue #%d: %w", number, err)
+		return s.failedMove(number, res)
+	}
+	_, now, known := s.currentState(is)
+	switch {
+	case !is.Open:
+		res.held = "the ticket is closed"
+	case !known || now.ID != from.ID:
+		res.held = fmt.Sprintf("the ticket is no longer in **%s**", from.Column)
+	case is.HasLabel(labelPaused):
+		res.held = "the ticket is paused (`ai/paused`): a person moves it on after `/ai resume`"
+	}
+	if res.held != "" {
+		return s.heldMove(number, res)
+	}
+	marker := fmt.Sprintf(autoMoveFormat, event, from.ID, to.ID, key.entry, key.round)
+	if done, err := s.autoMoveMade(ctx, number, marker); err != nil {
+		res.err = err
+		return s.failedMove(number, res)
+	} else if done {
+		res.held = "another run made this move already"
+		return s.heldMove(number, res)
+	}
+	if err := s.setStatus(ctx, number, to.Label); err != nil {
+		res.err = err
+		return s.failedMove(number, res)
+	}
+	s.setAgentLabel(ctx, number, "")
+	s.Log.Info("ticket moved by the engine", "issue", number, "from", from.ID, "to", to.ID, "event", event)
+	res.moved, res.marker = true, marker
+	return res
+}
+
+// autoMoveMade tells whether a bot comment of the ticket holds the marker of this move already.
+func (s *Service) autoMoveMade(ctx context.Context, number int64, marker string) (bool, error) {
+	comments, err := s.T.ListComments(ctx, number)
+	if err != nil {
+		return false, fmt.Errorf("list comments of #%d: %w", number, err)
+	}
+	for _, c := range comments {
+		if c.Author == s.Bot && strings.Contains(c.Body, marker) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func (s *Service) heldMove(number int64, res autoResult) autoResult {
+	s.Log.Info("engine move not made", "issue", number, "from", res.from.ID, "event", res.event, "condition", res.held)
+	return res
+}
+
+func (s *Service) failedMove(number int64, res autoResult) autoResult {
+	s.Log.Error("engine move failed", "issue", number, "from", res.from.ID, "to", res.to.ID, "event", res.event, "error", res.err)
+	return res
+}
+
+// advance is the engine-made move at the end of a clean round (FR-10, FR-11, FR-14): under `auto`, it
+// moves the ticket from `from` by `auto_approved` unless holdsOf names a condition that holds it, then
+// starts it when it enters Todo (FR-12), and queues the agent of the state it ends in (FR-18, TD-1). It
+// returns the note for the round's report (FR-17), empty below `auto` (FR-15). holdsOf is only read
+// under `auto`.
+func (s *Service) advance(ctx context.Context, number int64, w workflow.Workflow, from workflow.State, key moveKey, holdsOf func() []string) string {
+	auto, err := s.isAuto(ctx, number)
+	if err != nil {
+		s.Log.Error("engine move not made: the involvement level cannot be read", "issue", number, "error", err)
+		return ""
+	}
+	if !auto {
+		return ""
+	}
+	if _, ok := w.EventTarget(from, workflow.EventAutoApproved); !ok {
+		// EC-4: the version has no engine-made move; the ticket waits for a person, as below `auto`.
+		s.heldMove(number, autoResult{from: from, event: workflow.EventAutoApproved,
+			held: fmt.Sprintf("workflow `%s` has no `event:%s` move out of **%s**", w.Ref(), workflow.EventAutoApproved, from.Column)})
+		return ""
+	}
+	var holds []string
+	if holdsOf != nil {
+		holds = holdsOf()
+	}
+	if len(holds) > 0 {
+		s.Log.Info("engine move not made", "issue", number, "from", from.ID, "event", workflow.EventAutoApproved, "condition", strings.Join(holds, "; "))
+		return heldNote(from, holds)
+	}
+	res := s.autoMove(ctx, number, w, from, workflow.EventAutoApproved, key)
+	results := []autoResult{res}
+	if res.moved {
+		if _, starts := w.EventTarget(res.to, workflow.EventAutoStarted); starts {
+			if r, ok := s.autoStart(ctx, number, w, res.to, key); ok {
+				results = append(results, r)
+			}
+		}
+	}
+	return s.autoNote(ctx, number, w, results)
+}
+
+// autoStart moves a ticket that an approval just brought to Todo on to In Progress by `auto_started`
+// (FR-12), after the blocker check of `/ai start` (EC-12). Only the handling of an approval calls it,
+// so a ticket a person sends back to Todo is never started again (EC-7, A-12). It returns false when
+// the version has no such move.
+func (s *Service) autoStart(ctx context.Context, number int64, w workflow.Workflow, todo workflow.State, key moveKey) (autoResult, bool) {
+	if _, ok := w.EventTarget(todo, workflow.EventAutoStarted); !ok {
+		return autoResult{}, false
+	}
+	is, err := s.T.GetIssue(ctx, number)
+	if err != nil {
+		res := autoResult{from: todo, event: workflow.EventAutoStarted, err: fmt.Errorf("get issue #%d: %w", number, err)}
+		return s.failedMove(number, res), true
+	}
+	parent, open, err := nextactions.WaitsFor(ctx, s.T, is, w, todo)
+	switch {
+	case err != nil:
+		res := autoResult{from: todo, event: workflow.EventAutoStarted, err: fmt.Errorf("read the blockers: %w", err)}
+		return s.failedMove(number, res), true
+	case len(open) > 0:
+		res := autoResult{from: todo, event: workflow.EventAutoStarted,
+			held: fmt.Sprintf("this part of #%d waits for %s, the open issues that block it", parent, nextactions.Refs(open))}
+		return s.heldMove(number, res), true
+	}
+	return s.autoMove(ctx, number, w, todo, workflow.EventAutoStarted, key), true
+}
+
+// approvalStart is FR-12 after a person's approval with no split: under `auto`, the ticket the approval
+// brought to Todo (next) starts by `auto_started`. It returns the note for the reply (A-9), empty below
+// `auto` or when the version has no such move (EC-4). The command keys the move (NFR-3).
+func (s *Service) approvalStart(ctx context.Context, number int64, w workflow.Workflow, next workflow.State, cmd Command) string {
+	auto, err := s.isAuto(ctx, number)
+	if err != nil {
+		s.Log.Error("engine move not made: the involvement level cannot be read", "issue", number, "error", err)
+		return ""
+	}
+	if !auto {
+		return ""
+	}
+	r, ok := s.autoStart(ctx, number, w, next, moveKey{entry: cmd.CommentID})
+	if !ok {
+		s.heldMove(number, autoResult{from: next, event: workflow.EventAutoStarted,
+			held: fmt.Sprintf("workflow `%s` has no `event:%s` move out of **%s**", w.Ref(), workflow.EventAutoStarted, next.Column)})
+		return ""
+	}
+	return "\n" + s.autoNote(ctx, number, w, []autoResult{r})
+}
+
+// engineQueued marks the runs queued since index from as the engine's, so each starts only while the
+// job has its agent's time (TD-1).
+func (s *Service) engineQueued(from int) {
+	for i := from; i < len(s.opened); i++ {
+		s.opened[i].engine = true
+	}
+}
+
+// eventCommand is the command that makes by hand what an engine-made move of the event makes.
+func eventCommand(event string) string {
+	if event == workflow.EventAutoStarted {
+		return "/ai start"
+	}
+	return "/ai approve"
+}
+
+// steerLine says how a person steers the engine-made moves (FR-17).
+const steerLine = "To steer: `/ai stop` pauses the ticket, or add `--autonomy guided` to your next `/ai refine`, `/ai approve` or `/ai start` so the engine moves it no more."
+
+// heldNote is the note of a round whose conditions held the ticket (EC-8, EC-9, EC-17, EC-19).
+func heldNote(from workflow.State, holds []string) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "\n🤖 **Not moved on by the engine** (`autonomy: auto`): the ticket stays in **%s**, because:\n\n", from.Column)
+	for _, h := range holds {
+		fmt.Fprintf(&b, "- %s\n", h)
+	}
+	fmt.Fprintf(&b, "\nComment `%s` to move it on.\n", eventCommand(workflow.EventAutoApproved))
+	return b.String()
+}
+
+// autoNote is the note of the engine-made moves of a round (FR-17): what moved and why, how to steer,
+// what held or failed (EC-6, EC-12), and whether the agent of the state the ticket ends in starts in
+// this job (FR-19). The markers of the moves end it (NFR-3).
+func (s *Service) autoNote(ctx context.Context, number int64, w workflow.Workflow, results []autoResult) string {
+	var b strings.Builder
+	var markers []string
+	var last *autoResult
+	for i := range results {
+		r := &results[i]
+		switch {
+		case r.moved:
+			fmt.Fprintf(&b, "\n🤖 **Moved by the engine** (`autonomy: auto`, `event:%s`): from **%s** to **%s**, %s.\n", r.event, r.from.Column, r.to.Column, eventWhy(r.event))
+			markers = append(markers, r.marker)
+			last = r
+		case r.err != nil:
+			fmt.Fprintf(&b, "\n🤖 **The engine's move out of %s failed**: %s. The ticket stays in **%s**. [Run log](%s). Comment `%s` to make the move.\n",
+				r.from.Column, oneLine(r.err.Error()), r.from.Column, s.RunURL, eventCommand(r.event))
+		case r.held != "":
+			fmt.Fprintf(&b, "\n🤖 **Not moved on by the engine**: %s, so the ticket stays in **%s**. Comment `%s` to move it on.\n", r.held, r.from.Column, eventCommand(r.event))
+		}
+	}
+	if b.Len() == 0 {
+		return ""
+	}
+	if last != nil {
+		b.WriteString(s.queueAfterMove(ctx, number, w, last.to))
+		b.WriteString("\n" + steerLine + "\n")
+	}
+	for _, m := range markers {
+		b.WriteString("\n" + m)
+	}
+	if len(markers) > 0 {
+		b.WriteString("\n")
+	}
+	return b.String()
+}
+
+func eventWhy(event string) string {
+	switch event {
+	case workflow.EventAutoStarted:
+		return "as it entered Todo by an approval and nothing blocks it"
+	}
+	return "as the round ended cleanly"
+}
+
+// queueAfterMove queues the agent of the state an engine-made move ended in, to run in this job after
+// the dispatch (RunOpened), when the job has its time (TD-1). It returns the line of the note on it.
+func (s *Service) queueAfterMove(ctx context.Context, number int64, w workflow.Workflow, to workflow.State) string {
+	if to.OnEnter == nil {
+		return ""
+	}
+	a, err := s.agentFor(to.OnEnter, s.repoPolicy())
+	if err != nil {
+		s.Log.Error("agent of an engine-made move not resolved", "issue", number, "agent", to.OnEnter.Agent, "error", err)
+		return fmt.Sprintf("\nThe `%s` agent cannot be loaded: %s.\n", to.OnEnter.Agent, oneLine(err.Error()))
+	}
+	if left, ok := s.startsInJob(a); !ok {
+		return "\n" + s.notStartedLine(number, a, left) + "\n"
+	}
+	s.queue(openedPart{ticket: number, part: number, engine: true})
+	return fmt.Sprintf("\nThe `%s` agent works in this state; it starts in this job, and its report follows in a comment.\n", a.Name)
+}
+
+// startsInJob is TD-1: whether agent a may start in this job, with the time left before the job
+// deadline. It starts when the job has at least its own timeout left after JobReserve, which the
+// deadline already keeps free; always without a deadline; never with a deadline and no timeout.
+func (s *Service) startsInJob(a agent.Agent) (time.Duration, bool) {
+	if s.Deadline.IsZero() {
+		return 0, true
+	}
+	left := s.Deadline.Sub(s.now())
+	return left, a.Timeout > 0 && left >= a.Timeout
+}
+
+// notStartedLine says that agent a did not start in this job (FR-19, EC-15), and logs it (NFR-4).
+func (s *Service) notStartedLine(number int64, a agent.Agent, left time.Duration) string {
+	s.Log.Info("agent not started in this job", "issue", number, "agent", a.Name, "left", left.Round(time.Second).String(), "timeout", a.Timeout.String())
+	line := fmt.Sprintf("⏱️ The `%s` agent did not start in this job: the job has %s left, less than the agent's timeout (%s), so it would be cut off partway.", a.Name, approxMinutes(max(left, 0)), minutes(a.Timeout))
+	if s.LabelJobs {
+		return line + " The job that this label change starts runs it."
+	}
+	return line + " Comment `/ai retry` to start it."
+}
+
+// queue adds a run to the job's queue, once.
+func (s *Service) queue(o openedPart) {
+	if !slices.ContainsFunc(s.opened, func(p openedPart) bool { return p.ticket == o.ticket && p.part == o.part }) {
+		s.opened = append(s.opened, o)
+	}
+}
+
+// startGate checks TD-1 again before a queued engine-made run: the runs of a job go one after another,
+// so a later one may no longer have its time. A run that may not start gets the note on its ticket.
+func (s *Service) startGate(ctx context.Context, number int64) bool {
+	is, err := s.T.GetIssue(ctx, number)
+	if err != nil {
+		return true // RunState reads it again and reports the failure
+	}
+	_, state, ok := s.currentState(is)
+	if !ok || state.OnEnter == nil {
+		return true
+	}
+	a, err := s.agentFor(state.OnEnter, s.repoPolicy())
+	if err != nil {
+		return true
+	}
+	left, ok := s.startsInJob(a)
+	if ok {
+		return true
+	}
+	if _, err := s.T.Comment(ctx, number, "🤖 "+s.notStartedLine(number, a, left)); err != nil {
+		s.Log.Error("comment on an agent not started in this job", "issue", number, "error", err)
+	}
+	return false
+}
+
+// refineHolds are the conditions of FR-10 that hold a refined ticket in Refinement under `auto`, empty
+// when it may move on (EC-8, EC-9, EC-19). w is the refinement as written; cr is the round's challenge,
+// nil when the round was not challenged; due tells whether the challenge was due (on, or risky and the
+// round is risky, and not a round of `/ai fix`).
+func refineHolds(w writtenRefinement, cr *challengeRound, due bool) []string {
+	var out []string
+	rf := w.Refinement
+	switch {
+	case rf.Verdict == nil:
+		out = append(out, "the refiner gave no design verdict")
+	case rf.Verdict.required():
+		out = append(out, "the design verdict is `required`: `/ai approve` sends the ticket to the architect")
+	}
+	if w.KeepSplit || len(rf.Subtickets) > 0 {
+		out = append(out, "the description proposes a split")
+	}
+	if !due {
+		return out
+	}
+	if cr == nil || cr.Outcome != ChallengeDone {
+		why := "it did not run"
+		if cr != nil && cr.Reason != "" {
+			why = cr.Reason
+		}
+		return append(out, fmt.Sprintf("the challenge was due but did not run to its end (%s)", why))
+	}
+	for _, f := range cr.Findings {
+		switch {
+		case f.Kind == kindCut || f.Kind == kindEscalate:
+			out = append(out, fmt.Sprintf("the challenger's finding F-%d (`%s`) is open", f.N, f.Kind))
+		case f.Status != findingApplied:
+			out = append(out, fmt.Sprintf("the challenger's finding F-%d (`%s`) was not applied", f.N, f.Kind))
+		}
+	}
+	if cr.Question != "" {
+		out = append(out, "the refiner asked a question instead of applying the findings")
+	}
+	return out
+}
+
+// riskItem is a list item of the "Risks and open questions" section: an open risk (FR-11).
+var riskItem = regexp.MustCompile(`(?m)^- .*$`)
+
+// designHolds are the conditions of FR-11 that hold a designed ticket in Architecture under `auto`,
+// empty when it may move on (EC-17): an open risk, a requirement not covered yet, an option left open
+// (A-3), or a split, the architect's or one the description holds (A-4). body is the description as
+// the round wrote it.
+func designHolds(rep designReport, body string) []string {
+	var out []string
+	if risks := riskItem.FindAllString(designSection(rep.Design, "### Risks and open questions"), -1); len(risks) > 0 {
+		out = append(out, "the design lists an open risk or question: "+strings.TrimSpace(strings.TrimPrefix(risks[0], "- ")))
+	}
+	if missing := uncoveredRequirements(rep.Design); len(missing) > 0 {
+		out = append(out, "a requirement is not covered yet: "+strings.TrimPrefix(missing[0], "- "))
+	}
+	if open := openOptions(rep.Design); len(open) > 0 {
+		out = append(out, "an option is left open: "+strings.TrimPrefix(open[0], "- "))
+	}
+	if len(rep.Subtickets) > 0 || len(currentSplit(body)) > 0 {
+		out = append(out, "the design proposes a split")
+	}
+	return out
+}

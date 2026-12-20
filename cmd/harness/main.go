@@ -356,6 +356,7 @@ func runDispatch(ctx context.Context, opt options, issue int64, jobTimeout time.
 		RunURL:       client.RunURL(getenv("GITHUB_RUN_ID")),
 		RunID:        getenv("GITHUB_RUN_ID"),
 		Deadline:     deadline, JobTimeout: jobTimeout,
+		LabelJobs: startsLabelJobs(client.Kind()),
 	}
 	work := gitops.Repo{
 		// Asked before each fetch and push: a GitHub App's token is renewed mid-run (G14).

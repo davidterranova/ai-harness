@@ -151,6 +151,12 @@ func (w Workflow) ApprovedState(from State) (State, bool) {
 	return found[len(found)-1], true
 }
 
+// EventTarget is the state the named event moves a ticket to from the given state, such as the
+// engine's own moves under the `auto` involvement level (EventAutoApproved, EventAutoStarted).
+func (w Workflow) EventTarget(from State, event string) (State, bool) {
+	return w.eventTarget(from, event)
+}
+
 // eventTarget is the state the named event moves a ticket to from the given state.
 func (w Workflow) eventTarget(from State, event string) (State, bool) {
 	for _, t := range w.Transitions {

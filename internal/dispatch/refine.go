@@ -407,14 +407,31 @@ func (r *stateRun) deliverRefinement(ctx context.Context, rf refinement, previou
 		return err
 	}
 	if !r.challenged() {
-		report := r.refinementReport(w, previous)
+		report := r.refinementReport(w, previous) + r.refineMove(ctx, w, nil, false)
 		s.setAgentLabel(ctx, number, "")
 		return s.finishRun(ctx, number, r.claim.ID, fmt.Sprintf("%s\n%s\n\n%s", report, r.reportClosing(), r.tag))
 	}
 	cr, final := r.challenge(ctx, w, in)
-	body := cr.fitReport(r.refinementReport(final, previous), fmt.Sprintf("\n%s\n\n%s", cr.closing(r), r.tag))
+	// Under refinement.challenge: risky, a round that is not risky was not due a challenge (FR-10).
+	note := r.refineMove(ctx, final, cr, r.notRisky(w) == "")
+	body := cr.fitReport(r.refinementReport(final, previous)+note, fmt.Sprintf("\n%s\n\n%s", cr.closing(r), r.tag))
 	s.setAgentLabel(ctx, number, "")
 	return s.finishRun(ctx, number, r.claim.ID, body)
+}
+
+// refineMove makes the engine-made move of a refinement round under `auto` (FR-10) and returns its
+// note for the report. A ticket that `/ai design` sent here, never refined, is held (A-5).
+func (r *stateRun) refineMove(ctx context.Context, w writtenRefinement, cr *challengeRound, due bool) string {
+	return r.s.advance(ctx, r.is.Number, r.w, r.state, moveKey{entry: r.entry, round: r.round}, func() []string {
+		holds := refineHolds(w, cr, due)
+		switch requested, err := r.s.designRequested(ctx, r.is); {
+		case err != nil:
+			holds = append(holds, "the engine could not tell whether `/ai design` sent the ticket here: "+oneLine(err.Error()))
+		case requested:
+			holds = append(holds, "`/ai design` sent the ticket here, never refined: `/ai approve` sends it to the architect")
+		}
+		return holds
+	})
 }
 
 // refinementReport is the 📝 report of a written refinement, without its footer.

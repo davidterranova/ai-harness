@@ -127,6 +127,10 @@ type Service struct {
 	Deadline   time.Time
 	JobTimeout time.Duration
 	Now        func() time.Time
+	// LabelJobs tells whether the platform starts a job for the bot's label changes (Gitea does,
+	// GitHub does not). It only words the note of an agent that an engine-made move did not start in
+	// this job (TD-1, A-16): that job runs it, or a person comments `/ai retry`.
+	LabelJobs bool
 
 	// opened holds the parts this job opened (fix parts) or moved (`/ai start` on a split ticket);
 	// RunOpened runs their state agents (TD-2).

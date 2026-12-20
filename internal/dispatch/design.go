@@ -441,6 +441,8 @@ func (r *stateRun) deliverDesign(ctx context.Context, rep designReport) error {
 	}
 	writeList(&b, "**Options still open**", "No option is left open.", openOptions(rep.Design))
 	writeList(&b, "**Not covered yet** (functional and non-functional requirements)", "Every requirement is covered by a decision.", uncoveredRequirements(rep.Design))
+	// FR-11: under `auto`, a design with nothing left open moves on by itself.
+	b.WriteString(s.advance(ctx, number, r.w, r.state, moveKey{entry: r.entry, round: r.round}, func() []string { return designHolds(rep, body) }))
 	fmt.Fprintf(&b, "\n%s\n\n%s", r.reportClosing(), r.tag)
 	if err := s.finishRun(ctx, number, r.claim.ID, b.String()); err != nil {
 		return err

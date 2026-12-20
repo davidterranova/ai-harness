@@ -1,0 +1,24 @@
+# Bug workflow, version 2: version 1 plus the move the engine makes under the `auto` involvement
+# level once it has seen the reproducing test fail: Confirm → Fix (`auto_approved`). Under `guided`
+# and `standard` nothing changes: a human checks the reproduction in Confirm and moves the ticket on.
+name: bug
+version: 2
+board: Bugs
+closed_state: done
+states:
+  - { id: triage,      label: status/triage,      column: Triage }
+  - { id: reproduce,   label: status/reproduce,   column: Reproduce, on_enter: reproducer }
+  - { id: confirm,     label: status/confirm,     column: Confirm }
+  - { id: in-progress, label: status/in-progress, column: Fix,       on_enter: { agent: implementer, prompt: prompts/fix.md } }
+  - { id: in-review,   label: status/in-review,   column: In Review, on_enter: reviewer }
+  - { id: done,        label: status/done,        column: Done }
+transitions:
+  - { from: triage,      to: reproduce,   by: human }
+  - { from: reproduce,   to: triage,      by: human }
+  - { from: reproduce,   to: confirm,     by: [agent:reproducer, human] }
+  - { from: confirm,     to: reproduce,   by: human }   # the test does not show the bug: try again
+  - { from: confirm,     to: in-progress, by: [human, event:auto_approved] }   # confirmed: fix it (the engine, under `auto`)
+  - { from: in-progress, to: confirm,     by: human }
+  - { from: in-progress, to: in-review,   by: [agent:implementer, human] }
+  - { from: in-review,   to: in-progress, by: [agent:reviewer, human] }
+  - { from: in-review,   to: done,        by: [human, event:pr_merged] }

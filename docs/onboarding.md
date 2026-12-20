@@ -198,7 +198,7 @@ Useful flags:
 | Flag | Default | Meaning |
 |---|---|---|
 | `--check <cmd>` (repeatable) | Go: gofmt, `go vet ./...`, `go test ./...` | What must pass before an agent's change is pushed, in order. Set it to what the repository's own CI runs (build tags, test flags). |
-| `--workflows feature,bug` | `feature` | Workflows to enable, each at its latest version; the first is the default. `bug` reproduces bugs with a failing test before fixing them, so it needs a repository with tests. |
+| `--workflows feature,bug` | `feature` | Workflows to enable, each at its latest version; the first is the default. `bug` reproduces bugs with a failing test before fixing them, so it needs a repository with tests; its latest version, `bug@2`, also lets the engine move a bug from Confirm to Fix by itself under `autonomy: auto` ([usage](usage.md#involvement-level)). |
 | `--version vX.Y.Z` | the engine's `harness version` | The harness release the repository installs. It must be a release of `v0.14.1` or later: the generated workflows need its engine, which installs the Claude Code CLI when an agent is due. `--image-tag` is the old name, still accepted, with a deprecation note. |
 | `--runs-on-agent a,b` | `ubuntu-latest` | Runner labels of the agent job (`runners.agent.runs_on`). |
 | `--runs-on-sync a,b` | `ubuntu-latest` | Runner labels of the board-sync job (`runners.sync.runs_on`). |

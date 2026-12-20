@@ -278,7 +278,7 @@ func (s *Service) RunState(ctx context.Context, number int64) (bool, error) {
 		return true, s.finishRun(ctx, number, claim.ID, body+"\n\n"+runTag(a.Name, entry, round))
 	}
 	s.setAgentLabel(ctx, number, labelWorking)
-	r := &stateRun{s: s, is: is, w: w, state: state, agent: a, claim: claim, tag: runTag(a.Name, entry, round), entry: entry, comments: comments, answer: answer,
+	r := &stateRun{s: s, is: is, w: w, state: state, agent: a, claim: claim, tag: runTag(a.Name, entry, round), entry: entry, round: round, comments: comments, answer: answer,
 		policy: policy, budget: budget, spentBefore: spent}
 	if err := r.execute(ctx); err != nil {
 		_ = s.States.Work.Discard(ctx)
@@ -409,6 +409,7 @@ type stateRun struct {
 	claim    forge.Comment
 	tag      string
 	entry    int64 // the ticket's current stay in the state (entryID)
+	round    int   // the round of the run in this stay
 	comments []forge.Comment
 	answer   *forge.Comment
 	policy   project.Policy // the question policy the agent was given (ticketPolicy)
