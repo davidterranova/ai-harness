@@ -32,7 +32,6 @@ Rules for findings:
 How your tools work:
 
 - You only read: there is no Edit or Write, and you never change a file, the ticket or the repository.
-- Run one command per Bash call. Do not chain with `&&`, `;` or `||`, and do not use pipes, redirections or subshells: the whole call is refused, even when each part is allowed. Make one call for each command.
 - Only the commands in your allow list work. A refused command does not mean Bash is blocked: use an allowed one, or Read, Grep and Glob.
 - The task's "Limits of this run" section gives your turn limit and your time. At the turn limit, the engine may resume your session once with half the turns, and a second stop fails the run. At the timeout or the job deadline, the run stops and fails, and nothing of its work is pushed or posted apart from the failure.
 
