@@ -275,7 +275,7 @@ These settings of `project.yaml` are optional, and onboarding does not write the
 - `refinement.challenge` says whether a challenger reviews each refined ticket in the same job (`off`, the default; `risky`, only a ticket whose design verdict is `required` or that has a proposed split; or `on`, every ticket) ([usage](usage.md#the-challenger)).
 - `claude.models` adds model aliases, or replaces `harness/claude.yaml`'s, for this repository only ([usage](usage.md#claude-settings-per-repository)).
 - `claude.defaults` replaces `harness/claude.yaml`'s `model`, `effort`, `max_turns`, `timeout` and `subagent_max_turns` defaults, below every agent definition.
-- `agents.<name>` changes one agent: its `model`, `effort`, `max_turns`, `timeout` and `subagent_max_turns`, over its definition, and `tools.allow` and `tools.deny`, added to its rules.
+- `agents.<name>` changes one agent: its `model`, `effort`, `max_turns`, `timeout` and `subagent_max_turns`, over its definition, and `tools.allow` and `tools.deny`, added to its rules. The engine denies `ScheduleWakeup` and `CronCreate` to every agent run and its subagents: a pending wakeup would keep the job waiting after the agent's report. A `tools.allow` that names either tool is accepted, but the tool stays denied.
 
 Then merge. Workflows triggered by issues run from the default branch only, so the harness starts working at the merge. A repository that has `.github/workflows` stops running them on Gitea once `.gitea/workflows` exists.
 
