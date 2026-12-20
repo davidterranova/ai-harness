@@ -22,6 +22,8 @@ type runUsage struct {
 	ticket   int64
 	workflow workflow.Ref
 	cause    usage.Cause
+	// sizing is the ticket's size of a state run (stateRun.sizing); zero for any other run.
+	sizing sizing
 }
 
 // failedWith returns u with the cause of a run that failed with err.
@@ -63,7 +65,7 @@ func (s *Service) closingUntil(u runUsage, a agent.Agent, r agent.Result, o usag
 		}
 		lines = append(lines, usage.Format(rec))
 	}
-	return footer(a, r, s.RunURL) + "\n" + strings.Join(lines, "\n")
+	return footerNoted(a, r, s.RunURL, u.sizing.note()) + "\n" + strings.Join(lines, "\n")
 }
 
 // records are the usage records of a run of agent a that used r, in run order: the run's own, under
@@ -121,7 +123,7 @@ func (s *Service) record(u runUsage, a agent.Agent, r agent.Result, o usage.Outc
 			cause = usage.CauseOther
 		}
 	}
-	return usage.Record{
+	rec := usage.Record{
 		Cause:   cause,
 		Version: usage.Version, RunID: u.id,
 		Agent: a.Name, Model: a.Model, Effort: a.Effort,
@@ -131,11 +133,16 @@ func (s *Service) record(u runUsage, a agent.Agent, r agent.Result, o usage.Outc
 		Ticket: u.ticket, Workflow: u.workflow.Name, WorkflowVersion: u.workflow.Version,
 		Models: usage.Split(a.Model, total, r.ByModel),
 	}
+	if z := u.sizing; z.Size != "" {
+		designed, chose := z.Designed, z.Chose
+		rec.Size, rec.Designed, rec.SizeCell = z.Size, &designed, &chose
+	}
+	return rec
 }
 
 // usageContext is the record context of a state run.
 func (r *stateRun) usageContext() runUsage {
-	return runUsage{id: r.s.runID(r.claim.ID, false), ticket: r.is.Number, workflow: r.w.Ref()}
+	return runUsage{id: r.s.runID(r.claim.ID, false), ticket: r.is.Number, workflow: r.w.Ref(), sizing: r.sizing}
 }
 
 // closing ends a comment of the state run with what it spent so far.

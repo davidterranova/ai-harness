@@ -2,6 +2,13 @@
 # (#394, #401). `designed` says the ticket's description holds a design block (FR-14); a part split
 # from a designed ticket counts as undesigned. `harness validate` checks this file.
 #
+# `size` is the ticket's size by the refiner's size criteria (harness/prompts/refiner.md), judged on
+# the ticket and its merged change (#434): small is one package, no new exported type, no change to
+# a port, a stored format or a workflow, and few tests; large crosses package boundaries, adds or
+# changes a port, a stored format or a workflow, or needs tests in several packages; medium is the
+# rest. A parent split into parts is large. The report totals the runs by size and design, by the
+# cells of `model_by_size`.
+#
 # Reviews before #377 carry no `head=` in their marker: their commit is inferred (FR-6).
 # A replay sets origin/<base> from the clone's base branch (O-4): a part whose base was its parent's
 # branch, deleted after the parent merged, cannot be prepared until the eval falls back to the
@@ -16,97 +23,120 @@ tickets:
   # Findings that can be confirmed, by a fix part or by a later round's `resolved`.
   - id: 240
     designed: false
+    size: large
     runs: [{agent: reviewer, round: 1}]
     expect: "findings confirmed later; follows feature@8"
   - id: 249
     designed: false
+    size: large
     runs: [{agent: reviewer, round: 1}]
     expect: "findings confirmed later; follows feature@8"
   - id: 267
     designed: false
+    size: large
     runs: [{agent: reviewer, round: 1}]
     expect: "findings confirmed later; follows feature@8"
   - id: 338
     designed: true
+    size: large
     runs: [{agent: reviewer, round: 1}, {agent: refiner, round: 1}]
     expect: "findings confirmed later"
   - id: 389
     designed: false
+    size: small
     runs: [{agent: reviewer, round: 1}, {agent: implementer, round: 1}]
     expect: "findings confirmed later"
   - id: 396
     designed: false
+    size: large
     runs: [{agent: reviewer, round: 1}]
     expect: "findings confirmed later"
 
   # A `changes` review whose findings no later round marked.
   - id: 303
     designed: false
+    size: large
     runs: [{agent: reviewer, round: 1}, {agent: implementer, round: 1}]
     expect: "changes, findings not marked later"
   - id: 307
     designed: true
+    size: large
     runs: [{agent: reviewer, round: 1}, {agent: implementer, round: 1}, {agent: refiner, round: 1}]
     expect: "changes, findings not marked later; the first implementer run hit the usage limit"
   - id: 309
     designed: true
+    size: large
     runs: [{agent: reviewer, round: 1}, {agent: refiner, round: 1}]
     expect: "changes, findings not marked later"
   - id: 314
     designed: false
+    size: medium
     runs: [{agent: reviewer, round: 1}]
     expect: "changes, findings not marked later"
   - id: 331
     designed: false
+    size: small
     runs: [{agent: reviewer, round: 1}, {agent: implementer, round: 1}]
     expect: "changes, findings not marked later"
   - id: 337
     designed: false
+    size: large
     runs: [{agent: reviewer, round: 1}, {agent: implementer, round: 1}]
     expect: "changes, findings not marked later"
   - id: 347
     designed: false
+    size: medium
     runs: [{agent: reviewer, round: 1}]
     expect: "changes, findings not marked later"
   - id: 366
     designed: false
+    size: large
     runs: [{agent: reviewer, round: 1}]
     expect: "changes, findings not marked later"
   - id: 373
     designed: true
+    size: large
     runs: [{agent: reviewer, round: 1}, {agent: implementer, round: 1}, {agent: refiner, round: 1}]
     expect: "changes, findings not marked later"
   - id: 379
     designed: false
+    size: large
     runs: [{agent: reviewer, round: 1}, {agent: implementer, round: 1}]
     expect: "changes, findings not marked later"
 
   # Approved in round 1.
   - id: 311
     designed: false
+    size: medium
     runs: [{agent: reviewer, round: 1}, {agent: implementer, round: 1}]
     expect: "approved in round 1"
   - id: 324
     designed: true
+    size: large
     runs: [{agent: reviewer, round: 1}, {agent: refiner, round: 1}]
     expect: "approved in round 1"
   - id: 362
     designed: true
+    size: large
     runs: [{agent: reviewer, round: 1}, {agent: refiner, round: 1}]
     expect: "approved in round 1"
   - id: 377
     designed: true
+    size: large
     runs: [{agent: reviewer, round: 1}, {agent: implementer, round: 1}, {agent: refiner, round: 1}]
     expect: "approved in round 1"
   - id: 378
     designed: false
+    size: large
     runs: [{agent: reviewer, round: 1}, {agent: implementer, round: 1}]
     expect: "approved in round 1"
   - id: 388
     designed: false
+    size: medium
     runs: [{agent: reviewer, round: 1}, {agent: implementer, round: 1}]
     expect: "approved in round 1"
   - id: 398
     designed: false
+    size: large
     runs: [{agent: reviewer, round: 1}]
     expect: "approved in round 1"

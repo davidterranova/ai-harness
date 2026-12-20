@@ -223,7 +223,7 @@ func (s *Service) RunState(ctx context.Context, number int64) (bool, error) {
 		return false, err
 	}
 	answer = withOKNote(comments, s.Bot, answer)
-	a, err := s.agentFor(hook)
+	a, sized, err := s.stateAgent(ctx, is, hook)
 	if err != nil {
 		return false, err
 	}
@@ -232,8 +232,11 @@ func (s *Service) RunState(ctx context.Context, number int64) (bool, error) {
 		return false, err
 	}
 	if ok {
-		a = o.apply(a)
+		a, sized = o.apply(a), sized.after(o)
 		s.Log.Info("model and effort set by a command", "issue", number, "agent", a.Name, "model", a.Model, "effort", a.Effort)
+	}
+	if sized.Chose {
+		s.Log.Info("model chosen by the ticket's size", "issue", number, "agent", a.Name, "model", a.Model, "effort", a.Effort, "size", sized.Size, "designed", sized.Designed)
 	}
 	if a.CanReview {
 		if wait, err := s.nothingToReview(ctx, number, entry, comments); err != nil || wait {
@@ -275,7 +278,7 @@ func (s *Service) RunState(ctx context.Context, number int64) (bool, error) {
 	}
 	s.setAgentLabel(ctx, number, labelWorking)
 	r := &stateRun{s: s, is: is, w: w, state: state, agent: a, claim: claim, tag: runTag(a.Name, entry, round), entry: entry, comments: comments, answer: answer,
-		budget: budget, spentBefore: spent}
+		budget: budget, spentBefore: spent, sizing: sized}
 	if err := r.execute(ctx); err != nil {
 		_ = s.States.Work.Discard(ctx)
 		if errors.Is(err, errLost) || r.markedLost(ctx) {
@@ -417,6 +420,9 @@ type stateRun struct {
 	// challenge once it starts, whose spend the gates count.
 	gate *resumeGate
 	cr   *challengeRound
+	// sizing is the ticket's size, its design, and whether a cell chose the agent's model; its records
+	// and footers carry it. Zero outside a state run (eval's replay, `/ai resolve-conflicts`).
+	sizing sizing
 }
 
 func (r *stateRun) execute(ctx context.Context) error {

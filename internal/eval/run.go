@@ -112,7 +112,7 @@ func Evaluate(ctx context.Context, o Options) (Report, error) {
 					o.Log.Info("eval run started", "issue", t.ID, "agent", agentName, "round", r.Round)
 					o.Log.Warn("eval run skipped", "issue", t.ID, "agent", agentName, "round", r.Round, "error", err)
 					// The description could not be read: the set's value is all there is.
-					rep.Runs = append(rep.Runs, RunLine{Ticket: t.ID, Round: r.Round, Designed: t.Designed, SetDesigned: t.Designed, Outcome: OutcomeSkipped, Reason: err.Error()})
+					rep.Runs = append(rep.Runs, RunLine{Ticket: t.ID, Round: r.Round, Designed: t.Designed, SetDesigned: t.Designed, Size: t.Size, Outcome: OutcomeSkipped, Reason: err.Error()})
 				}
 			}
 			continue
@@ -374,7 +374,7 @@ func (o Options) replay(ctx context.Context, orig Original, line *RunLine, rep *
 // newLine is a run's report line before it runs. The ticket counts as designed when its description
 // holds a design block (FR-14); the set's value only raises the mismatch flag.
 func newLine(orig Original, o Options) RunLine {
-	l := RunLine{Ticket: orig.Ticket, Round: orig.Round, Designed: orig.HasDesign, SetDesigned: orig.Designed,
+	l := RunLine{Ticket: orig.Ticket, Round: orig.Round, Designed: orig.HasDesign, SetDesigned: orig.Designed, Size: orig.Size,
 		Original: Side{Model: orig.Model, Effort: orig.Effort, CostUSD: orig.CostUSD, CostKnown: orig.CostKnown, Turns: orig.Turns, Resumed: orig.Resumed},
 		Estimate: orig.Estimate(), Candidate: Side{Model: o.Model, Effort: o.Effort}}
 	if orig.Resumed > 0 {
