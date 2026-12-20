@@ -2,6 +2,7 @@ package boardsync
 
 import (
 	"os"
+	"strings"
 	"testing"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
@@ -38,6 +39,14 @@ func TestDecidePlacesANewIssueByTheLevel(t *testing.T) {
 
 			if d.Skip || d.State.ID != tt.want {
 				t.Fatalf("decision = %+v, want state %s", d, tt.want)
+			}
+			// FR-17: a placement past the first state is explained, with the marker the dispatch reads.
+			notes := strings.Join(d.Notes, "\n")
+			placed := strings.Contains(notes, "Placed by the engine")
+			if wantNote := tt.want == "refinement"; placed != wantNote {
+				t.Errorf("placement note %t, want %t: %v", placed, wantNote, d.Notes)
+			} else if placed && !strings.Contains(notes, "ai-harness:auto-move event=placed from=backlog to=refinement") {
+				t.Errorf("the note has no marker: %v", d.Notes)
 			}
 			// The dispatch's rule: the same version and, for an issue with no status, the same state.
 			ch := proj.WorkflowFor(is.Labels, cat)

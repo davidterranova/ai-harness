@@ -116,8 +116,13 @@ func resolveState(is forge.Issue, loc *Location, h *History, w workflow.Workflow
 		invalid = append(invalid, l)
 	}
 	if len(invalid) == 0 {
-		// No status yet: a new issue enters its version's entry state, Refinement under `auto` (FR-9).
-		return proj.EntryState(w)
+		// No status yet: a new issue enters its version's entry state, Refinement under `auto` (FR-9),
+		// and a placement past the first state is explained, as each engine-made move is (FR-17).
+		entry := proj.EntryState(w)
+		if entry.ID != w.FirstState().ID {
+			d.Notes = append(d.Notes, project.PlacementNote(w, entry))
+		}
+		return entry
 	}
 	// The label is not a state of this workflow: go back to where the card is, or, without a card (a
 	// platform without boards), to the last status the harness accepted, or to the start.

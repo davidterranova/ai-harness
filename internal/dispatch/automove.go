@@ -233,8 +233,9 @@ func eventCommand(event string) string {
 	return "/ai approve"
 }
 
-// steerLine says how a person steers the engine-made moves (FR-17).
-const steerLine = "To steer: `/ai stop` pauses the ticket, or add `--autonomy guided` to your next `/ai refine`, `/ai approve` or `/ai start` so the engine moves it no more."
+// steerLine says how a person steers the engine-made moves (FR-17); the board sync's placement note
+// uses the same line.
+const steerLine = project.SteerLine
 
 // heldNote is the note of a round whose conditions held the ticket (EC-8, EC-9, EC-17, EC-19).
 func heldNote(from workflow.State, holds []string) string {

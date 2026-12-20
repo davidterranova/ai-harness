@@ -413,11 +413,16 @@ func (r *stateRun) deliverRefinement(ctx context.Context, rf refinement, previou
 	}
 	cr, final := r.challenge(ctx, w, in)
 	// Under refinement.challenge: risky, a round that is not risky was not due a challenge (FR-10).
-	// The note and its markers go in the tail, which fitReport never cuts (FR-17, NFR-3).
 	note := r.refineMove(ctx, final, cr, r.notRisky(w) == "")
-	body := cr.fitReport(r.refinementReport(final, previous), note+fmt.Sprintf("\n%s\n\n%s", cr.closing(r), r.tag))
+	body := fitChallengedReport(cr, r.refinementReport(final, previous), note, cr.closing(r), r.tag)
 	s.setAgentLabel(ctx, number, "")
 	return s.finishRun(ctx, number, r.claim.ID, body)
+}
+
+// fitChallengedReport is the report of a challenged refiner round, fitted to the limit: the move note and
+// its markers go in the tail with the closing and the run tag, which fitReport never cuts (FR-17, NFR-3).
+func fitChallengedReport(cr *challengeRound, report, note, closing, tag string) string {
+	return cr.fitReport(report, note+fmt.Sprintf("\n%s\n\n%s", closing, tag))
 }
 
 // refineMove makes the engine-made move of a refinement round under `auto` (FR-10) and returns its

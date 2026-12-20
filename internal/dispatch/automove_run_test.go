@@ -353,12 +353,15 @@ func TestChallengedReportKeepsTheMoveNote(t *testing.T) {
 	marker := fmt.Sprintf(autoMoveFormat, workflow.EventAutoApproved, "refinement", "todo", 3, 1)
 	note := "\n🤖 **Moved by the engine**\n" + marker + "\n"
 
-	out := cr.fitReport(strings.Repeat("refined ", challengeReportLimit/4), note+"\nfooter\n\n<!-- tag -->")
+	out := fitChallengedReport(cr, strings.Repeat("refined ", challengeReportLimit/4), note, "footer", "<!-- tag -->")
 
 	if len(out) > challengeReportLimit {
 		t.Errorf("report is %d bytes, over the limit %d", len(out), challengeReportLimit)
 	}
 	if !strings.Contains(out, marker) || !strings.Contains(out, "Moved by the engine") {
 		t.Error("the move note or its marker was cut")
+	}
+	if !strings.HasSuffix(out, "footer\n\n<!-- tag -->") {
+		t.Errorf("the closing and the run tag do not end the report:\n%s", out[max(0, len(out)-200):])
 	}
 }

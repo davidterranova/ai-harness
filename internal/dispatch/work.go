@@ -258,11 +258,13 @@ func (s *Service) RunState(ctx context.Context, number int64) (bool, error) {
 		s.Log.Info("model and effort set by a command", "issue", number, "agent", a.Name, "model", a.Model, "effort", a.Effort)
 	}
 	if placed {
-		// TD-1: the agent of the placement starts in this job only with its timeout left (FR-19).
-		if left, starts := s.startsInJob(a); !starts {
-			if _, err := s.T.Comment(ctx, number, s.placedNote(number, state, a, left)); err != nil {
-				return false, fmt.Errorf("comment on the placement of #%d: %w", number, err)
-			}
+		// TD-1: the agent of the placement starts in this job only with its timeout left (FR-19). The
+		// placement is noted either way (FR-17).
+		left, starts := s.startsInJob(a)
+		if err := s.notePlacement(ctx, number, w, state, a, left, starts); err != nil {
+			return false, err
+		}
+		if !starts {
 			return false, nil
 		}
 	}

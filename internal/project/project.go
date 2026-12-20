@@ -410,6 +410,27 @@ func (c Config) EntryState(w workflow.Workflow) workflow.State {
 	return w.EntryState(c.Autonomy == AutonomyAuto)
 }
 
+// SteerLine says how a person steers the engine-made moves (FR-17 of #438).
+const SteerLine = "To steer: `/ai stop` pauses the ticket, or add `--autonomy guided` to your next `/ai refine`, `/ai approve` or `/ai start` so the engine moves it no more."
+
+// PlacementMarker is the marker of the engine's placement of a new issue of workflow w in entry
+// (FR-9, FR-17 of #438), in the bot's comment about it: the board sync and the dispatch both place a
+// new issue, and the one that finds it already posted adds no second note (NFR-3).
+func PlacementMarker(w workflow.Workflow, entry workflow.State) string {
+	return fmt.Sprintf("<!-- ai-harness:auto-move event=placed from=%s to=%s entry=0 round=0 -->", w.FirstState().ID, entry.ID)
+}
+
+// PlacementNote is the note on the engine's placement of a new issue of workflow w in entry, which the
+// board sync and the dispatch both post (FR-17 of #438): what moved, why, how to steer, and the marker.
+func PlacementNote(w workflow.Workflow, entry workflow.State) string {
+	what := ""
+	if entry.OnEnter != nil {
+		what = fmt.Sprintf(", where the `%s` agent works on it", entry.OnEnter.Agent)
+	}
+	return fmt.Sprintf("🤖 **Placed by the engine** (`autonomy: auto`): this new issue went from **%s** straight to **%s**%s, because the repository's involvement level is `auto`. %s %s",
+		w.FirstState().Column, entry.Column, what, SteerLine, PlacementMarker(w, entry))
+}
+
 // EnabledNames returns the enabled workflow names, sorted.
 func (c Config) EnabledNames() []string {
 	names := make([]string, 0, len(c.Enabled))

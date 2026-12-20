@@ -61,6 +61,65 @@ func TestNewIssuePlacement(t *testing.T) {
 			if !is.HasLabel("workflow/feature@10") || is.HasLabel("status/backlog") {
 				t.Errorf("labels = %v, want feature@10 out of Backlog", is.Labels)
 			}
+			// FR-17: the placement is noted, once, though the refiner started in the job.
+			notes := placementNotes(mem, 6)
+			if len(notes) != 1 {
+				t.Fatalf("placement notes = %d, want 1:\n%s", len(notes), strings.Join(mem.Comments[6], "\n---\n"))
+			}
+			for _, want := range []string{"Placed by the engine", "from **Backlog** straight to **Refinement**", "`/ai stop`", "--autonomy guided",
+				"ai-harness:auto-move event=placed from=backlog to=refinement"} {
+				if !strings.Contains(notes[0], want) {
+					t.Errorf("note misses %q:\n%s", want, notes[0])
+				}
+			}
+			if strings.Contains(notes[0], "did not start") {
+				t.Errorf("the refiner started, the note says otherwise:\n%s", notes[0])
+			}
+		})
+	}
+}
+
+// placementNotes are the bot's comments on a placement.
+func placementNotes(mem *forge.Memory, n int64) []string {
+	var out []string
+	for i, c := range mem.Comments[n] {
+		if mem.Authors[n][i] == mem.Bot && strings.Contains(c, "Placed by the engine") {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// NFR-3, FR-17: when the board sync noted the placement of the same new issue already (both placed it
+// at once), the dispatch adds no second note; when the refiner does not start, it says only that.
+func TestPlacementNotedOnce(t *testing.T) {
+	for _, short := range []bool{false, true} {
+		t.Run(map[bool]string{false: "the refiner starts", true: "short on time"}[short], func(t *testing.T) {
+			ctx := context.Background()
+			now := time.Date(2026, 12, 20, 15, 0, 0, 0, time.UTC)
+			runner := &scriptRunner{replies: []agent.Result{{Text: cleanRefinement + ticket("v1")}}}
+			mem, svc := autoSetup(t, runner, "feature@10", "status/refinement", originalRequest, project.AutonomyAuto)
+			svc.States.Project.Enabled = map[string]int{"feature": 10}
+			svc.States.Project.DefaultWorkflow = "feature"
+			if short {
+				svc.Now = func() time.Time { return now }
+				svc.Deadline = now.Add(30 * time.Second) // the refiner's timeout is 1m
+			}
+			mem.AddIssue(6, true)
+			w, _ := svc.States.Catalog.Get(svc.States.Project.WorkflowFor(nil, svc.States.Catalog).Ref)
+			mem.AddComment(6, mem.Bot, "**ai-harness**\n\n- "+project.PlacementNote(w, svc.States.Project.EntryState(w)))
+
+			if _, err := svc.RunState(ctx, 6); err != nil {
+				t.Fatal(err)
+			}
+
+			if n := len(placementNotes(mem, 6)); n != 1 {
+				t.Errorf("placement notes = %d, want 1", n)
+			}
+			notStarted := slices.ContainsFunc(mem.Comments[6], func(c string) bool { return strings.Contains(c, "did not start in this job") })
+			if notStarted != short {
+				t.Errorf("not-started line posted %t, want %t", notStarted, short)
+			}
 		})
 	}
 }
