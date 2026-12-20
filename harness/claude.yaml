@@ -30,11 +30,11 @@ defaults:
   effort: medium
   max_turns: 40
   timeout: 30m   # stays under the runners' 1h job limit
-  # Main agents hand bulky, low-value work (searches, long files, build and test output) to
-  # subagents on simpler models: on by default; an agent definition can turn it off (with the reason)
-  # and a repository can turn it off in project.yaml (delegation: off). Each subagent call stops
-  # after subagent_max_turns turns; an agent definition can set its own.
-  delegation: on
+  # Delegation (handing bulky, low-value work such as long build and test output to a subagent on
+  # a simpler model) is off by default; an agent definition turns it on (delegation: on), and a
+  # repository can turn it off in project.yaml (delegation: off). Each subagent call stops after
+  # subagent_max_turns turns; an agent definition can set its own.
+  delegation: off
   subagent_max_turns: 20
   # Agents stop on a ticket once their estimated cost there (the sum of the run footers) reaches
   # this; 0 means no limit. A repository can set its own in project.yaml (limits.ticket_budget_usd).

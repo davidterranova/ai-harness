@@ -120,9 +120,9 @@ func (s *Service) delegationFor(a agent.Agent) agent.Delegation {
 	return s.Agents.Plan(a, s.States != nil && s.States.Project.DelegationOff)
 }
 
-// logDelegation logs once per run whether it delegates, why not, and the subagents' models.
+// logDelegation logs once per run whether it delegates, why not, and the scout's model.
 func (s *Service) logDelegation(a agent.Agent, d agent.Delegation) {
-	s.Log.Info("delegation", "agent", a.Name, "model", a.Model, "delegation", d.On, "reason", d.Off, "m1", d.M1, "m2", d.M2)
+	s.Log.Info("delegation", "agent", a.Name, "model", a.Model, "delegation", d.On, "reason", d.Off, "m2", d.M2)
 }
 
 // runCheck runs one project check, no longer than the job deadline; the check's own limit that ends

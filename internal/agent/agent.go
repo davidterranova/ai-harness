@@ -169,8 +169,6 @@ type Agent struct {
 	// not, DelegateOffReason is the reason the catalog gives.
 	Delegate          bool
 	DelegateOffReason string
-	// DelegatePatches offers the agent the patching subagent (M-1) as well as the searching one.
-	DelegatePatches bool
 	// SubagentMaxTurns is the turn limit of each of the agent's subagent calls.
 	SubagentMaxTurns int
 }
@@ -455,7 +453,6 @@ type agentFile struct {
 	// Delegation is "on" or "off"; empty inherits defaults.delegation. Off needs DelegationReason.
 	Delegation       string `yaml:"delegation"`
 	DelegationReason string `yaml:"delegation_reason"`
-	DelegatePatches  bool   `yaml:"delegate_patches"`
 	SubagentMaxTurns *int   `yaml:"subagent_max_turns"`
 	Tools            struct {
 		Allow []string `yaml:"allow"`
@@ -641,7 +638,6 @@ func build(d definition, claude Claude) (Agent, error) {
 	if len(a.Allow) == 0 {
 		return Agent{}, errors.New("tools.allow must list at least one tool")
 	}
-	a.DelegatePatches = af.DelegatePatches
 	if a.Delegate, err = parseDelegation(af.Delegation, claude.Delegate); err != nil {
 		return Agent{}, err
 	}

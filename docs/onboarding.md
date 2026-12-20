@@ -269,7 +269,7 @@ Check two things in it:
 
 These settings of `project.yaml` are optional, and onboarding does not write them. Add them before or after the merge:
 
-- `delegation: off` turns off delegation to subagents ([usage](usage.md#delegation)).
+- `delegation: off` turns off the implementer's `harness-scout` subagent, the only delegation the harness offers; it is off for every other agent already ([usage](usage.md#delegation)).
 - `questions` says whether the refiner, the architect and the implementer ask their questions (`ask`, the default) or decide open points on their own and record them (`decide`) ([usage](usage.md#ask-or-decide)). The engine of the release that adds it, or a later one, must run every job that reads the file, the runner image included: an older engine refuses the key ("field questions not found").
 - `refinement.questions` says the same for the refiner alone. When both keys are set, they must hold the same value.
 - `refinement.challenge` says whether a challenger reviews each refined ticket in the same job (`off`, the default; `risky`, only a ticket whose design verdict is `required` or that has a proposed split; or `on`, every ticket) ([usage](usage.md#the-challenger)).

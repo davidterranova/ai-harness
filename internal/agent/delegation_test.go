@@ -23,21 +23,21 @@ func TestPlan(t *testing.T) {
 		projectOff bool
 		want       Delegation
 	}{
-		"strong: M-1 default, M-2 fast": {
+		"strong: M-2 fast": {
 			agent: Agent{Model: "opus", Delegate: true, SubagentMaxTurns: 20},
-			want:  Delegation{On: true, M1: "sonnet", M2: "haiku", MaxTurns: 20},
+			want:  Delegation{On: true, M2: "haiku", MaxTurns: 20},
 		},
-		"default: both fast": {
+		"default: M-2 fast, never below": {
 			agent: Agent{Model: "sonnet", Delegate: true, SubagentMaxTurns: 20},
-			want:  Delegation{On: true, M1: "haiku", M2: "haiku", MaxTurns: 20},
+			want:  Delegation{On: true, M2: "haiku", MaxTurns: 20},
 		},
-		"xstrong: M-1 strong, M-2 default": {
+		"xstrong: M-2 default": {
 			agent: Agent{Model: "fable", Delegate: true, SubagentMaxTurns: 20},
-			want:  Delegation{On: true, M1: "opus", M2: "sonnet", MaxTurns: 20},
+			want:  Delegation{On: true, M2: "sonnet", MaxTurns: 20},
 		},
-		"patches and an own limit": {
-			agent: Agent{Model: "opus", Delegate: true, DelegatePatches: true, SubagentMaxTurns: 7},
-			want:  Delegation{On: true, M1: "sonnet", M2: "haiku", Patches: true, MaxTurns: 7},
+		"an own limit": {
+			agent: Agent{Model: "opus", Delegate: true, SubagentMaxTurns: 7},
+			want:  Delegation{On: true, M2: "haiku", MaxTurns: 7},
 		},
 		"fast: off": {
 			agent: Agent{Model: "haiku", Delegate: true},
@@ -72,10 +72,10 @@ func TestPlan(t *testing.T) {
 }
 
 func TestPlanTwoAliasesOnOneIDTakeTheHigherRank(t *testing.T) {
-	cfg := Config{Claude: Claude{Models: map[string]string{"fast": "h", "default": "s", "strong": "s", "xstrong": "f"}}}
-	got := cfg.Plan(Agent{Model: "s", Delegate: true}, false)
-	if got.M1 != "s" || got.M2 != "h" {
-		t.Fatalf("Plan = %+v, want M-1 s (strong's rank 2 minus 1) and M-2 h", got)
+	cfg := Config{Claude: Claude{Models: map[string]string{"fast": "h", "default": "s", "strong": "o", "xstrong": "o"}}}
+	got := cfg.Plan(Agent{Model: "o", Delegate: true}, false)
+	if got.M2 != "s" {
+		t.Fatalf("Plan = %+v, want M-2 s (xstrong's rank 3 minus 2)", got)
 	}
 }
 
@@ -97,7 +97,7 @@ func TestLoadDelegation(t *testing.T) {
 		t.Fatal(err)
 	}
 	a, _ := cfg.Agent("assistant")
-	if !a.Delegate || a.SubagentMaxTurns != DefaultSubagentMaxTurns || a.DelegatePatches {
+	if !a.Delegate || a.SubagentMaxTurns != DefaultSubagentMaxTurns {
 		t.Fatalf("an agent that says nothing: %+v, want delegation on with %d turns", a, DefaultSubagentMaxTurns)
 	}
 
@@ -135,6 +135,7 @@ func TestLoadRejectsBadDelegation(t *testing.T) {
 		"turn limit 0 in an agent":     {agentWith("subagent_max_turns: 0"), "subagent_max_turns must be 1 or more"},
 		"unknown value in an agent":    {agentWith("delegation: sometimes"), `delegation "sometimes"`},
 		"off without a reason":         {agentWith("delegation: off"), "delegation_reason"},
+		"the retired patcher key":      {agentWith("delegate_patches: true"), "delegate_patches"},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -154,13 +155,65 @@ func TestShippedCatalogDelegation(t *testing.T) {
 	if assistant.Delegate || assistant.DelegateOffReason == "" {
 		t.Errorf("assistant: delegate %t, reason %q; want off with a reason", assistant.Delegate, assistant.DelegateOffReason)
 	}
-	for _, name := range []string{"refiner", "challenger", "architect", "implementer", "reproducer", "reviewer"} {
+	implementer, _ := cfg.Agent("implementer")
+	if !implementer.Delegate || implementer.SubagentMaxTurns != 20 {
+		t.Errorf("implementer: delegate %t, subagent turns %d; want on, 20", implementer.Delegate, implementer.SubagentMaxTurns)
+	}
+	for _, name := range []string{"refiner", "challenger", "architect", "reproducer", "reviewer"} {
 		a, _ := cfg.Agent(name)
-		if !a.Delegate || a.SubagentMaxTurns != 20 {
-			t.Errorf("%s: delegate %t, subagent turns %d; want on, 20", name, a.Delegate, a.SubagentMaxTurns)
+		if a.Delegate || a.DelegateOffReason == "" {
+			t.Errorf("%s: delegate %t, reason %q; want off with a reason", name, a.Delegate, a.DelegateOffReason)
 		}
-		if patches := name == "implementer"; a.DelegatePatches != patches {
-			t.Errorf("%s: DelegatePatches = %t, want %t", name, a.DelegatePatches, patches)
+		// The catalog's off comes before project.yaml and the model, whichever they are.
+		for _, model := range []string{a.Model, cfg.Claude.Models["xstrong"]} {
+			a.Model = model
+			if d := cfg.Plan(a, false); d.On || d.String() != "delegation off (catalog)" {
+				t.Errorf("%s on %s: plan %+v, want delegation off (catalog)", name, model, d)
+			}
+		}
+	}
+}
+
+func TestShippedAgentsButTheImplementerOfferNoSubagent(t *testing.T) {
+	cfg, err := Load(os.DirFS("../../harness"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"refiner", "challenger", "architect", "reproducer", "reviewer", "assistant"} {
+		a, _ := cfg.Agent(name)
+		args := Args(Request{Agent: a, Task: "t", Delegation: cfg.Plan(a, false)}, InputFiles{Agents: "agents-file"})
+		if slices.Contains(args, "--agents") {
+			t.Errorf("%s: args %v define subagents", name, args)
+		}
+		for _, rule := range flagValues(args, "--allowedTools") {
+			if strings.HasPrefix(rule, "Agent") {
+				t.Errorf("%s: allowed rule %q starts a subagent", name, rule)
+			}
+		}
+	}
+}
+
+func TestShippedImplementerOffersTheScoutOnly(t *testing.T) {
+	cfg, err := Load(os.DirFS("../../harness"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for alias, want := range map[string]string{"strong": "fast", "xstrong": "default"} {
+		a, _ := cfg.Agent("implementer")
+		a.Model = cfg.Claude.Models[alias]
+		req := Request{Agent: a, Task: "t", Delegation: cfg.Plan(a, false)}
+		defs := subagents(t, req)
+		if len(defs) != 1 || defs[SubagentScout].Model != cfg.Claude.Models[want] {
+			t.Errorf("implementer on %s: subagents %+v, want only the scout on %s", alias, defs, want)
+		}
+		var agentRules []string
+		for _, rule := range flagValues(Args(req, InputFiles{}), "--allowedTools") {
+			if strings.HasPrefix(rule, "Agent") {
+				agentRules = append(agentRules, rule)
+			}
+		}
+		if !slices.Equal(agentRules, []string{"Agent(" + SubagentScout + ")"}) {
+			t.Errorf("implementer on %s: subagent rules %v, want the scout's only", alias, agentRules)
 		}
 	}
 }
@@ -221,9 +274,9 @@ func allowsCommand(rule, command string) bool {
 	return regexp.MustCompile("^" + pattern + "$").MatchString(command)
 }
 
-func delegatingRequest(patches bool, turns int) Request {
+func delegatingRequest(turns int) Request {
 	a := Agent{
-		Name: "implementer", Model: "sonnet", MaxTurns: 5, Delegate: true, DelegatePatches: patches, SubagentMaxTurns: turns,
+		Name: "implementer", Model: "sonnet", MaxTurns: 5, Delegate: true, SubagentMaxTurns: turns,
 		Allow: []string{"Read", "Edit", "Write", "Grep", "Bash(go test:*)", "Bash(git rm:*)", "Bash(gofmt:*)", "Bash(go mod tidy:*)", "Bash(mkdir:*)", "Bash(make:*)", "Bash(extra:*)"},
 		Deny:  []string{"Read(//proc/**)", "Bash(git push:*)", "Bash(curl:*)", "WebFetch"},
 	}
@@ -232,37 +285,20 @@ func delegatingRequest(patches bool, turns int) Request {
 }
 
 func TestArgsOfADelegatingRun(t *testing.T) {
-	t.Run("M-2 only for an agent without patches", func(t *testing.T) {
-		req := delegatingRequest(false, 20)
+	t.Run("the scout only, on M-2", func(t *testing.T) {
+		req := delegatingRequest(20)
 		args := Args(req, InputFiles{})
 		defs := subagents(t, req)
 		if len(defs) != 1 || defs[SubagentScout].Model != "haiku" {
 			t.Fatalf("subagents = %+v, want only the scout on haiku", defs)
 		}
-		if allow := flagValues(args, "--allowedTools"); !slices.Contains(allow, "Agent("+SubagentScout+")") || slices.Contains(allow, "Agent("+SubagentPatcher+")") {
+		if allow := flagValues(args, "--allowedTools"); !slices.Contains(allow, "Agent("+SubagentScout+")") || slices.Contains(allow, "Agent(harness-patcher)") {
 			t.Errorf("allowed = %v", allow)
 		}
 	})
 
-	t.Run("M-1 too for the implementer", func(t *testing.T) {
-		defs := subagents(t, delegatingRequest(true, 20))
-		if len(defs) != 2 || defs[SubagentPatcher].Model != "haiku" || defs[SubagentScout].Model != "haiku" {
-			t.Fatalf("subagents = %+v", defs)
-		}
-	})
-
-	t.Run("M-1 and M-2 differ on a strong agent", func(t *testing.T) {
-		req := delegatingRequest(true, 20)
-		req.Agent.Model = "opus"
-		req.Delegation = planConfig().Plan(req.Agent, false)
-		defs := subagents(t, req)
-		if defs[SubagentPatcher].Model != "sonnet" || defs[SubagentScout].Model != "haiku" {
-			t.Fatalf("subagents = %+v", defs)
-		}
-	})
-
 	t.Run("a subagent has no tool the main agent lacks, and is refused what it is refused", func(t *testing.T) {
-		req := delegatingRequest(true, 20)
+		req := delegatingRequest(20)
 		for name, d := range subagents(t, req) {
 			for _, tool := range d.Tools {
 				if !slices.ContainsFunc(req.Agent.Allow, func(rule string) bool { return covers(rule, tool) }) {
@@ -284,7 +320,7 @@ func TestArgsOfADelegatingRun(t *testing.T) {
 	})
 
 	t.Run("the scout cannot edit", func(t *testing.T) {
-		scout := subagents(t, delegatingRequest(true, 20))[SubagentScout]
+		scout := subagents(t, delegatingRequest(20))[SubagentScout]
 		for _, tool := range scout.Tools {
 			if writes(tool) {
 				t.Errorf("scout has %q", tool)
@@ -293,35 +329,23 @@ func TestArgsOfADelegatingRun(t *testing.T) {
 		if !slices.Contains(scout.Tools, "Bash(go test:*)") || !slices.Contains(scout.Tools, "Read") {
 			t.Errorf("scout tools = %v, want the read and run tools kept", scout.Tools)
 		}
-		patcher := subagents(t, delegatingRequest(true, 20))[SubagentPatcher]
-		if !slices.Contains(patcher.Tools, "Edit") {
-			t.Errorf("patcher tools = %v, want Edit", patcher.Tools)
-		}
 	})
 
-	t.Run("the scout of the shipped agents is refused every write", func(t *testing.T) {
+	t.Run("the scout of the shipped implementer is refused every write", func(t *testing.T) {
 		cfg, err := Load(os.DirFS("../../harness"))
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, name := range []string{"implementer", "reproducer", "reviewer"} {
-			a, _ := cfg.Agent(name)
-			req := Request{Agent: a, Task: "t", Delegation: cfg.Plan(a, false)}
-			scout := subagents(t, req)[SubagentScout]
-			for _, rule := range scoutDenied {
-				if !slices.Contains(scout.DisallowedTools, rule) {
-					t.Errorf("%s: scout is not refused %q", name, rule)
-				}
-			}
-			for _, rule := range a.Deny {
-				if !slices.Contains(scout.DisallowedTools, rule) {
-					t.Errorf("%s: scout is not refused %q", name, rule)
-				}
+		a, _ := cfg.Agent("implementer")
+		scout := subagents(t, Request{Agent: a, Task: "t", Delegation: cfg.Plan(a, false)})[SubagentScout]
+		for _, rule := range append(slices.Clone(scoutDenied), a.Deny...) {
+			if !slices.Contains(scout.DisallowedTools, rule) {
+				t.Errorf("scout is not refused %q", rule)
 			}
 		}
 	})
 
-	t.Run("the scout of the shipped agents keeps no rule that can write", func(t *testing.T) {
+	t.Run("the scout of the shipped implementer keeps no rule that can write", func(t *testing.T) {
 		cfg, err := Load(os.DirFS("../../harness"))
 		if err != nil {
 			t.Fatal(err)
@@ -332,25 +356,26 @@ func TestArgsOfADelegatingRun(t *testing.T) {
 			"golangci-lint fmt", "golangci-lint migrate", "golangci-lint run --fix",
 			"gofmt -w .", "git rm a.go", "git mv a.go b.go", "mkdir x", "go mod tidy",
 		}
-		for _, name := range []string{"refiner", "challenger", "architect", "implementer", "reproducer", "reviewer"} {
-			a, _ := cfg.Agent(name)
-			scout := subagents(t, Request{Agent: a, Task: "t", Delegation: cfg.Plan(a, false)})[SubagentScout]
-			for _, tool := range scout.Tools {
-				switch tool {
-				case "Edit", "Write", "MultiEdit", "NotebookEdit":
-					t.Errorf("%s: scout has %q", name, tool)
+		a, _ := cfg.Agent("implementer")
+		scout := subagents(t, Request{Agent: a, Task: "t", Delegation: cfg.Plan(a, false)})[SubagentScout]
+		if len(scout.Tools) == 0 {
+			t.Fatal("the implementer's scout has no tools")
+		}
+		for _, tool := range scout.Tools {
+			switch tool {
+			case "Edit", "Write", "MultiEdit", "NotebookEdit":
+				t.Errorf("scout has %q", tool)
+			}
+			for _, cmd := range writing {
+				if !allowsCommand(tool, cmd) {
+					continue
 				}
-				for _, cmd := range writing {
-					if !allowsCommand(tool, cmd) {
-						continue
-					}
-					if !slices.ContainsFunc(scout.DisallowedTools, func(d string) bool { return allowsCommand(d, cmd) }) {
-						t.Errorf("%s: scout rule %q allows %q and nothing refuses it", name, tool, cmd)
-					}
+				if !slices.ContainsFunc(scout.DisallowedTools, func(d string) bool { return allowsCommand(d, cmd) }) {
+					t.Errorf("scout rule %q allows %q and nothing refuses it", tool, cmd)
 				}
-				if !slices.ContainsFunc(a.Allow, func(rule string) bool { return covers(rule, tool) }) {
-					t.Errorf("%s: scout rule %q is outside the main agent's rules", name, tool)
-				}
+			}
+			if !slices.ContainsFunc(a.Allow, func(rule string) bool { return covers(rule, tool) }) {
+				t.Errorf("scout rule %q is outside the main agent's rules", tool)
 			}
 		}
 	})
@@ -375,19 +400,16 @@ func TestArgsOfADelegatingRun(t *testing.T) {
 		}
 	})
 
-	t.Run("only the harness's subagents are allowed", func(t *testing.T) {
-		args := Args(delegatingRequest(true, 20), InputFiles{})
-		allowed := 0
+	t.Run("only the harness's scout is allowed", func(t *testing.T) {
+		args := Args(delegatingRequest(20), InputFiles{})
+		var allowed []string
 		for _, rule := range flagValues(args, "--allowedTools") {
 			if strings.HasPrefix(rule, "Agent") {
-				allowed++
-				if rule != "Agent("+SubagentScout+")" && rule != "Agent("+SubagentPatcher+")" {
-					t.Errorf("allowed subagent rule %q", rule)
-				}
+				allowed = append(allowed, rule)
 			}
 		}
-		if allowed != 2 {
-			t.Errorf("%d subagent rules allowed, want 2", allowed)
+		if !slices.Equal(allowed, []string{"Agent(" + SubagentScout + ")"}) {
+			t.Errorf("subagent rules allowed = %v, want the scout's only", allowed)
 		}
 		deny := flagValues(args, "--disallowedTools")
 		for _, b := range []string{"general-purpose", "Explore", "Plan"} {
@@ -402,7 +424,7 @@ func TestArgsOfADelegatingRun(t *testing.T) {
 
 	for name, turns := range map[string]int{"default limit": 20, "own limit": 7} {
 		t.Run(name, func(t *testing.T) {
-			for n, d := range subagents(t, delegatingRequest(true, turns)) {
+			for n, d := range subagents(t, delegatingRequest(turns)) {
 				if d.MaxTurns != turns {
 					t.Errorf("%s maxTurns = %d, want %d", n, d.MaxTurns, turns)
 				}
@@ -412,7 +434,7 @@ func TestArgsOfADelegatingRun(t *testing.T) {
 }
 
 func TestArgsOfARunWithoutDelegationOfferNoSubagent(t *testing.T) {
-	req := delegatingRequest(true, 20)
+	req := delegatingRequest(20)
 	req.Delegation = Delegation{Off: ReasonCatalog}
 	args := Args(req, InputFiles{Agents: "agents-file"})
 	if slices.Contains(args, "--agents") {
@@ -525,29 +547,44 @@ func TestTranscriptKeepsInterleavedSubagentsApart(t *testing.T) {
 	}
 }
 
-func TestPromptsTellAgentsWhatToDelegate(t *testing.T) {
-	// Each delegating agent: what it hands over, and what it keeps.
-	tests := map[string][]string{
-		"refiner":     {"harness-scout", "wide searches", "long files or git history", "Read every file you cite yourself"},
-		"challenger":  {"harness-scout", "wide searches", "long files or git history", "Read every file you cite yourself"},
-		"architect":   {"harness-scout", "wide searches", "long files or git history", "Read every file you cite yourself"},
-		"reviewer":    {"harness-scout", "build, vet, test and lint", "only the failures", "callers of the changed code", "Read the diff and the code you judge yourself"},
-		"implementer": {"harness-scout", "searches", "long files", "build, test and lint", "only the failures", "harness-patcher", "mechanical patches you specify exactly", "read the resulting diff"},
-		"reproducer":  {"harness-scout", "searches and test runs", "Write the failing test yourself"},
+func TestOnlyTheImplementerPromptMentionsSubagents(t *testing.T) {
+	entries, err := os.ReadDir("../../harness/prompts")
+	if err != nil {
+		t.Fatal(err)
 	}
-	for name, wants := range tests {
-		t.Run(name, func(t *testing.T) {
-			b, err := os.ReadFile("../../harness/prompts/" + name + ".md")
-			if err != nil {
-				t.Fatal(err)
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".md") {
+			continue
+		}
+		b, err := os.ReadFile("../../harness/prompts/" + e.Name())
+		if err != nil {
+			t.Fatal(err)
+		}
+		text := string(b)
+		if strings.Contains(text, "harness-patcher") || strings.Contains(text, "Delegation") {
+			t.Errorf("%s mentions the patcher or a Delegation section", e.Name())
+		}
+		mentions := strings.Contains(text, "subagent") || strings.Contains(text, SubagentScout)
+		if e.Name() != "implementer.md" {
+			if mentions {
+				t.Errorf("%s mentions subagents", e.Name())
 			}
-			text := string(b)
-			wants = append(wants, "Brief each subagent", "check what it returns", "ask again", "do the work yourself", "You keep all your own tools")
-			for _, want := range wants {
-				if !strings.Contains(text, want) {
-					t.Errorf("%s prompt misses %q", name, want)
-				}
+			continue
+		}
+		// One sentence (one line) offers the scout for long command output, and keeps reading the code.
+		var lines []string
+		for line := range strings.SplitSeq(text, "\n") {
+			if strings.Contains(line, "subagent") || strings.Contains(line, SubagentScout) {
+				lines = append(lines, line)
 			}
-		})
+		}
+		if len(lines) != 1 || strings.Count(strings.TrimSuffix(lines[0], "."), ". ") != 0 {
+			t.Fatalf("implementer.md: lines on the scout %q, want one sentence", lines)
+		}
+		for _, want := range []string{SubagentScout, "build, test or lint", "long output", "read the code yourself"} {
+			if !strings.Contains(lines[0], want) {
+				t.Errorf("implementer.md: the scout's sentence misses %q", want)
+			}
+		}
 	}
 }

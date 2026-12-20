@@ -76,7 +76,7 @@ func TestParseResultReadsTheSessionID(t *testing.T) {
 }
 
 func TestArgsOfAResume(t *testing.T) {
-	req := delegatingRequest(true, 20)
+	req := delegatingRequest(20)
 	req.Agent.Effort = "high"
 	in := InputFiles{Prompt: "/tmp/p", Agents: "/tmp/a"}
 	first := Args(req, in)
@@ -116,7 +116,7 @@ func TestClaudeCLIResumesWithTheFirstCallsArguments(t *testing.T) {
 		t.Helper()
 		rec = t.TempDir()
 		bin := fakeClaude(t, rec, `cat > "$rec/stdin"`+"\n"+printResult)
-		req := delegatingRequest(true, 20)
+		req := delegatingRequest(20)
 		req.Agent.Prompt, req.Agent.Timeout, req.Agent.Effort, req.Dir = "Be brief.", time.Minute, "high", dir
 		req.Task, req.Resume, req.MaxTurns = task, resume, maxTurns
 		if _, err := (&ClaudeCLI{Bin: bin}).Run(context.Background(), req); err != nil {
