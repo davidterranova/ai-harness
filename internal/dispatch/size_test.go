@@ -360,6 +360,48 @@ func TestSizeInTheFooterAndTheRecord(t *testing.T) {
 	}
 }
 
+// A-4, A-16: eval's replay and `/ai resolve-conflicts` never apply a cell, on a ticket whose state run
+// would.
+func TestReplayAndResolveConflictsIgnoreTheCell(t *testing.T) {
+	ctx := context.Background()
+	const agentModel = "claude-agent-1"
+	small := sizedBody("**Size:** small. one flag", false)
+
+	t.Run("replay", func(t *testing.T) {
+		mem, svc, _ := reviewSetup(t, &scriptRunner{})
+		svc.Agents = cellsConfig(t)
+		if err := mem.EditIssueBody(ctx, 4, small); err != nil {
+			t.Fatal(err)
+		}
+		is, _ := mem.GetIssue(ctx, 4)
+		if _, z, err := svc.stateAgent(ctx, is, &workflow.Hook{Agent: "implementer"}); err != nil || !z.Chose {
+			t.Fatalf("a state run must use the cell here: %+v, %v", z, err)
+		}
+		got, err := svc.ReplayRequest(ctx, ReplaySpec{Ticket: 4, Agent: "implementer", Round: 1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if a := got.Request.Agent; a.Model != agentModel || a.Effort != "medium" {
+			t.Errorf("replay runs on %s at %q, want %s at medium", a.Model, a.Effort, agentModel)
+		}
+	})
+
+	t.Run("resolve-conflicts", func(t *testing.T) {
+		e := newResolveEnv(t, "status/in-review", &fakeWork{merges: conflictIn("a.go"), changed: [][]string{{"a.go"}}}, agent.Result{Text: resolution})
+		e.svc.Agents = cellsConfig(t)
+		if err := e.mem.EditIssueBody(ctx, 5, small); err != nil {
+			t.Fatal(err)
+		}
+		id := e.command(t, 5, "")
+		if len(e.runner.agents) != 1 || e.runner.agents[0].Model != agentModel || e.runner.agents[0].Effort != "medium" {
+			t.Fatalf("resolve-conflicts ran %+v, want the implementer on %s at medium", e.runner.agents, agentModel)
+		}
+		if r := e.report(t, id); strings.Contains(r, "(size") || strings.Contains(r, `"size"`) {
+			t.Errorf("the report notes a size:\n%s", r)
+		}
+	})
+}
+
 // AC-9, AC-13, AC-24: a state run on a ticket sized small runs on the cell, says so and logs it; a
 // command's `--model` takes the note away, its `--effort` keeps it.
 func TestStateRunUsesTheCell(t *testing.T) {

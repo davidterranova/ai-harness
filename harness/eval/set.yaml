@@ -70,12 +70,12 @@ tickets:
     expect: "changes, findings not marked later"
   - id: 314
     designed: false
-    size: medium
+    size: large
     runs: [{agent: reviewer, round: 1}]
     expect: "changes, findings not marked later"
   - id: 331
     designed: false
-    size: small
+    size: large
     runs: [{agent: reviewer, round: 1}, {agent: implementer, round: 1}]
     expect: "changes, findings not marked later"
   - id: 337
@@ -85,7 +85,7 @@ tickets:
     expect: "changes, findings not marked later"
   - id: 347
     designed: false
-    size: medium
+    size: large
     runs: [{agent: reviewer, round: 1}]
     expect: "changes, findings not marked later"
   - id: 366
