@@ -171,6 +171,7 @@ func (r *agentCalls) call(ctx context.Context, req agent.Request, kind agent.Res
 	}
 	res.Delegation = req.Delegation
 	res.Text = neutralise(res.Text)
+	res.Text, res.Problems = ExtractProblems(res.Text)
 	if err != nil {
 		if msg := neutralise(err.Error()); msg != err.Error() {
 			err = &neutralisedError{msg: msg, err: err}
@@ -195,7 +196,7 @@ func (r *agentCalls) call(ctx context.Context, req agent.Request, kind agent.Res
 func (r *agentCalls) collect(res agent.Result, kind agent.ResumeKind) {
 	if kind != "" {
 		seg := res
-		seg.Resume, seg.Segments = kind, nil
+		seg.Resume, seg.Segments, seg.Problems = kind, nil, nil
 		r.out.Segments = append(r.out.Segments, seg)
 	}
 	addResult(&r.out, res) // with the segments a runner may report itself

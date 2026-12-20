@@ -915,6 +915,7 @@ func addResult(dst *agent.Result, res agent.Result) {
 	dst.CacheReadTokens += res.CacheReadTokens
 	dst.CacheWriteTokens += res.CacheWriteTokens
 	dst.Delegation = res.Delegation
+	dst.Problems = mergeProblems(dst.Problems, res.Problems)
 	for _, m := range res.Models {
 		if !slices.Contains(dst.Models, m) {
 			dst.Models = append(dst.Models, m)

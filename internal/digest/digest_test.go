@@ -505,8 +505,8 @@ func TestRenderRefinement(t *testing.T) {
 			t.Errorf("digest misses %q:\n%s", want, out)
 		}
 	}
-	if got := strings.Count(out, "| homelab/gone | could not be read: 404 not found |"); got != 4 {
-		t.Errorf("the unreadable repository shows its error in %d tables, want 4 (activity, refinement, challenges, outcomes):\n%s", got, out)
+	if got := strings.Count(out, "| homelab/gone | could not be read: 404 not found |"); got != 5 {
+		t.Errorf("the unreadable repository shows its error in %d tables, want 5 (activity, refinement, challenges, outcomes, problems):\n%s", got, out)
 	}
 }
 

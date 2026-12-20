@@ -49,3 +49,35 @@ func TestEveryPromptStatesWhatHappensAtItsLimits(t *testing.T) {
 		})
 	}
 }
+
+// problemLine is the one sentence each agent's prompt holds on problem lines (FR-13).
+const problemLine = "- If the harness gets in your way, add a line `PROBLEM: <one line>` to your reply: a tool you needed and do not have, a command you needed that the harness refused, context missing from your task, or a premise of the task that is false. Do not report the ticket's own difficulties. A problem line never replaces your report or a question; write at most five."
+
+// TestEveryPromptExplainsProblemLines holds AC-18: each of the seven prompts holds the problem line
+// once, in its "Limits:" list, and the refiner's after shared:end, so the refine-ticket skill, which has
+// no engine to take the lines out, does not get it (A-1).
+func TestEveryPromptExplainsProblemLines(t *testing.T) {
+	cfg, err := Load(os.DirFS("../../harness"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"refiner", "challenger", "architect", "implementer", "reviewer", "reproducer", "assistant"} {
+		t.Run(name, func(t *testing.T) {
+			a, err := cfg.Agent(name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if n := strings.Count(a.Prompt, problemLine); n != 1 {
+				t.Fatalf("the prompt holds the problem line %d times, want 1", n)
+			}
+			line := strings.Index(a.Prompt, problemLine)
+			heading := strings.LastIndex(a.Prompt[:line], "\n\n")
+			if !strings.HasSuffix(a.Prompt[:heading], "Limits:") {
+				t.Error(`the problem line is not in the "Limits:" list`)
+			}
+			if end := strings.Index(a.Prompt, "<!-- shared:end -->"); end > line {
+				t.Error("the problem line comes before shared:end, so the refine-ticket skill would get it")
+			}
+		})
+	}
+}

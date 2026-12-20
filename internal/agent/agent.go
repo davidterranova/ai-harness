@@ -717,6 +717,9 @@ type Result struct {
 	// StopHook is what the call's Stop hook did, read back from its state after the call; nil for a
 	// call without a hook.
 	StopHook *HookOutcome
+	// Problems are the harness problems the reply reported on `PROBLEM:` lines, distinct, in reply
+	// order, at most five; the dispatcher fills them when it takes the lines out of Text.
+	Problems []string
 
 	// subtype is the result event's subtype ("success", "error_max_turns", …).
 	subtype string

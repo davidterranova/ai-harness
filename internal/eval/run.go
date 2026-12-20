@@ -338,6 +338,7 @@ func (o Options) replay(ctx context.Context, orig Original, line *RunLine, rep *
 	if h := res.StopHook; h != nil {
 		o.Log.Info("stop hook", "issue", orig.Ticket, "agent", name, "blocks", h.Blocks, "reasons", h.Reasons)
 	}
+	res.Text, _ = dispatch.ExtractProblems(res.Text) // as the engine does, so problem lines never change a score (FR-12)
 	line.Candidate.Turns = res.Turns
 	if res.CostUSD > 0 || res.Turns > 0 {
 		line.Candidate.CostUSD, line.Candidate.CostKnown = res.CostUSD, true

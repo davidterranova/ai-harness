@@ -36,6 +36,10 @@ type Run struct {
 	// a cost, under the model NotRecorded.
 	Usage  usage.Usage
 	Models []usage.Model
+	// Problems are the harness problems the run reported (usage.Record.Problems); empty for most runs.
+	Problems []string
+	// Place is where the run is recorded: the comment, review or line comment that reports it.
+	Place Place
 }
 
 // Ticket is a ticket, or a pull request linked to none, with every run done for it.
@@ -69,6 +73,8 @@ type Report struct {
 	// Outcomes adds up the outcome events and the runs refused at the budget of the period, on every
 	// ticket read, with a run in the period or not.
 	Outcomes Outcomes
+	// Problems groups the problems the runs of the period reported, by exact text, most reported first.
+	Problems []Problem
 }
 
 // Ran tells whether any agent ran in the period.
@@ -202,6 +208,7 @@ func Aggregate(tickets []Ticket, from, to time.Time) Report {
 	sort.Slice(r.OverBudget, func(i, j int) bool { return r.OverBudget[i].Number < r.OverBudget[j].Number })
 	r.ByAgent, r.ByModel, r.ByWorkflow, r.ByWeek = agents.sorted(), models.sorted(), workflows.sorted(), weeks.sorted()
 	r.Outcomes = outcomes(tickets, from, to)
+	r.Problems = problems(tickets, from, to)
 	return r
 }
 
