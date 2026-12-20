@@ -23,7 +23,18 @@ const (
 const MaxHookBlocks = 2
 
 // HookConfigVersion is the version of the hook configuration format: the same binary writes and reads it.
-const HookConfigVersion = 1
+const HookConfigVersion = 2
+
+// HookSandbox is the job's sandbox as the engine settled it at the job's start (#448): the policy
+// file and the egress proxy's socket in the engine's run directory, bwrap, and the toolchain caches.
+// `harness check-hook` builds its check runner from it, never from the checkout's project.yaml.
+type HookSandbox struct {
+	Policy string   `json:"policy"`
+	Socket string   `json:"socket"`
+	RunDir string   `json:"run_dir"`
+	Bwrap  string   `json:"bwrap"`
+	Caches []string `json:"caches,omitempty"`
+}
 
 // StopHook is the Stop hook of a call: its mode and, in checks mode, the checks it runs. The engine
 // fills it from its own loaded configuration, never from the checkout.
@@ -45,6 +56,9 @@ type HookConfig struct {
 	CallEnd time.Time `json:"call_end,omitzero"`
 	// State is the path of the hook's state file (a HookOutcome).
 	State string `json:"state"`
+	// Sandbox is the job's sandbox; without it, the hook runs no check, and the engine's own check
+	// step decides.
+	Sandbox *HookSandbox `json:"sandbox,omitempty"`
 }
 
 // HookOutcome is the state of a call's Stop hook: how often it blocked a stop, and the first line of
@@ -113,7 +127,7 @@ type hookFiles struct {
 // whose request has a StopHook, in a new 0700 directory outside the checkout, each file 0600. ctx is
 // the call's own context: its deadline is the call's end. It returns nil without a hook. exe is the
 // harness executable the hook runs.
-func writeHookFiles(ctx context.Context, req Request, exe string) (*hookFiles, error) {
+func writeHookFiles(ctx context.Context, req Request, exe string, sb *HookSandbox) (*hookFiles, error) {
 	if req.StopHook == nil {
 		return nil, nil
 	}
@@ -129,19 +143,19 @@ func writeHookFiles(ctx context.Context, req Request, exe string) (*hookFiles, e
 		return nil, fmt.Errorf("make the stop hook's directory of agent %s: %w", req.Agent.Name, err)
 	}
 	h := &hookFiles{dir: dir, settings: filepath.Join(dir, "settings.json"), state: filepath.Join(dir, "state.json")}
-	if err := h.write(ctx, req, exe); err != nil {
+	if err := h.write(ctx, req, exe, sb); err != nil {
 		h.remove()
 		return nil, fmt.Errorf("write the stop hook of agent %s: %w", req.Agent.Name, err)
 	}
 	return h, nil
 }
 
-func (h *hookFiles) write(ctx context.Context, req Request, exe string) error {
+func (h *hookFiles) write(ctx context.Context, req Request, exe string, sb *HookSandbox) error {
 	checkoutDir, err := filepath.Abs(req.Dir)
 	if err != nil {
 		return err
 	}
-	cfg := HookConfig{V: HookConfigVersion, Mode: req.StopHook.Mode, Checks: req.StopHook.Checks, Dir: checkoutDir, State: h.state}
+	cfg := HookConfig{V: HookConfigVersion, Mode: req.StopHook.Mode, Checks: req.StopHook.Checks, Dir: checkoutDir, State: h.state, Sandbox: sb}
 	if end, ok := ctx.Deadline(); ok {
 		cfg.CallEnd = end.UTC()
 	}

@@ -1,0 +1,302 @@
+package sandbox
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// TD-8, EC-7, AC-10: an entry is an exact domain or a *.domain pattern; anything else is refused with
+// its key.
+func TestValidateDomain(t *testing.T) {
+	tests := []struct {
+		v    string
+		want string // "" when valid
+	}{
+		{"registry.npmjs.org", ""},
+		{"*.example.com", ""},
+		{"Example.COM", ""},
+		{"", "empty"},
+		{"  ", "empty"},
+		{"*", "leading"},
+		{"*.*.com", "leading"},
+		{"a.*.com", "leading"},
+		{"https://registry.npmjs.org", "URL"},
+		{"registry.npmjs.org/path", "URL"},
+		{"registry.npmjs.org:443", "port"},
+		{"10.0.0.1", "IP"},
+		{"::1", "IP"},
+		{"*.10.0.0.1", "IP"},
+		{"localhost", "full domain"},
+		{"exa_mple.com", "letters"},
+		{"-a.com", "label"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.v, func(t *testing.T) {
+			err := ValidateDomain("sandbox.allow_domains[2]", tt.v)
+			if tt.want == "" {
+				if err != nil {
+					t.Errorf("err = %v, want valid", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tt.want) || !strings.Contains(err.Error(), "sandbox.allow_domains[2]") {
+				t.Errorf("err = %v, want %q and the key", err, tt.want)
+			}
+		})
+	}
+}
+
+// FR-8, FR-9, EC-6: the defaults and the repository's domains are allowed, nothing else, and never an IP.
+func TestPolicyAllows(t *testing.T) {
+	p := NewPolicy([]string{"registry.npmjs.org", "*.example.com"})
+	tests := map[string]bool{
+		"proxy.golang.org":      true,
+		"sum.golang.org":        true,
+		"SUM.golang.org.":       true,
+		"registry.npmjs.org":    true,
+		"a.example.com":         true,
+		"a.b.example.com":       true,
+		"example.com":           false,
+		"evilexample.com":       false,
+		"golang.org":            false,
+		"git.example.org":       false,
+		"127.0.0.1":             false,
+		"[::1]":                 false,
+		"":                      false,
+		"proxy.golang.org.evil": false,
+	}
+	for host, want := range tests {
+		if got := p.Allows(host); got != want {
+			t.Errorf("Allows(%q) = %t, want %t", host, got, want)
+		}
+	}
+}
+
+// TD-1, FR-11: the bwrap arguments: the namespaces, the read-only root, the hidden paths before the
+// writable ones, the checkout's read-only paths after it, a cleared environment with only the
+// allowlisted variables, and sandbox-exec running the command.
+func TestBwrapArgs(t *testing.T) {
+	s := Spec{
+		Bwrap: "/usr/bin/bwrap", Exe: "/opt/harness", Policy: NewPolicy(nil),
+		Env: []string{"PATH=/bin", "HOME=/home/u", "FORGE_TOKEN=secret", "CLAUDE_CODE_OAUTH_TOKEN=secret", "GOFLAGS=-mod=mod"},
+		Dir: "/w/repo", Tmp: "/run/x/check-1", Caches: []string{"/home/u/.cache"},
+		Hidden: HiddenPaths("/run/x", "/home/u"), Socket: "/run/x/proxy.sock",
+		Args: []string{"sh", "-c", "go test ./..."},
+	}
+	args := s.BwrapArgs()
+	joined := strings.Join(args, " ")
+	for _, want := range []string{
+		"--unshare-user --unshare-pid --unshare-ipc --unshare-net",
+		"--die-with-parent --new-session",
+		"--ro-bind / /",
+		"--tmpfs /run/x",
+		"--tmpfs /home/u/.claude",
+		"--tmpfs /home/u/.config/claude",
+		"--bind /w/repo /w/repo",
+		"--bind /run/x/check-1 /run/x/check-1",
+		"--bind /home/u/.cache /home/u/.cache",
+		"--ro-bind-try /w/repo/.claude /w/repo/.claude",
+		"--ro-bind-try /w/repo/.git/config /w/repo/.git/config",
+		"--ro-bind-try /w/repo/.git/hooks /w/repo/.git/hooks",
+		"--bind /run/x/proxy.sock /run/x/proxy.sock",
+		"--ro-bind /opt/harness /opt/harness",
+		"--clearenv",
+		"--setenv PATH /bin",
+		"--setenv GOFLAGS -mod=mod",
+		"--setenv HTTPS_PROXY http://127.0.0.1:3128",
+		"--setenv TMPDIR /run/x/check-1",
+		"--chdir /w/repo",
+		"-- /opt/harness sandbox-exec --socket /run/x/proxy.sock -- sh -c go test ./...",
+	} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("args lack %q:\n%s", want, joined)
+		}
+	}
+	if strings.Contains(joined, "secret") || strings.Contains(joined, "FORGE_TOKEN") {
+		t.Errorf("args hold a credential: %s", joined)
+	}
+	// The order: hidden before writable before read-only.
+	idx := func(s string) int { return slices.Index(args, s) }
+	if idx("--tmpfs") > idx("--bind") || idx("--bind") > idx("--ro-bind-try") || idx("--ro-bind-try") > idx("--clearenv") {
+		t.Errorf("the mounts are out of order: %s", joined)
+	}
+	cmd := Command(context.Background(), s)
+	if cmd.Path != "/usr/bin/bwrap" || !slices.Equal(cmd.Env, []string{"PATH=/bin"}) {
+		t.Errorf("command = %s, env %q; want bwrap with PATH only", cmd.Path, cmd.Env)
+	}
+}
+
+// TD-9, EC-1, EC-2, EC-3, AC-16, AC-17, AC-18: the probe classifies why the sandbox cannot start.
+func TestProbe(t *testing.T) {
+	found := func(string) (string, error) { return "/usr/bin/bwrap", nil }
+	exitErr := func() error {
+		err := exec.Command("false").Run()
+		return err
+	}()
+	tests := []struct {
+		name string
+		sys  System
+		want []string // "" for success
+	}{
+		{"not linux", System{GOOS: "darwin"}, []string{"agents need a Linux runner", "darwin"}},
+		{"no bwrap", System{GOOS: "linux", LookPath: func(string) (string, error) { return "", exec.ErrNotFound }},
+			[]string{"bwrap is not installed", "bubblewrap", "runners.agent.setup"}},
+		{"user namespaces denied", System{GOOS: "linux", LookPath: found, Run: func(context.Context, string, []string) ([]byte, error) {
+			return []byte("bwrap: setting up uid map: Permission denied\n"), exitErr
+		}}, []string{"denies user namespaces", "kernel.apparmor_restrict_unprivileged_userns", "user.max_user_namespaces"}},
+		{"other failure", System{GOOS: "linux", LookPath: found, Run: func(context.Context, string, []string) ([]byte, error) {
+			return []byte("bwrap: Can't mount proc\n"), exitErr
+		}}, []string{"bwrap failed", "Can't mount proc"}},
+		{"bwrap does not run", System{GOOS: "linux", LookPath: found, Run: func(context.Context, string, []string) ([]byte, error) {
+			return nil, errors.New("exec format error")
+		}}, []string{"bwrap did not run"}},
+		{"works", System{GOOS: "linux", LookPath: found, Run: func(_ context.Context, _ string, args []string) ([]byte, error) {
+			if !slices.Contains(args, "--unshare-net") || args[len(args)-1] != "true" || args[len(args)-2] != "--" {
+				return nil, fmt.Errorf("args %q", args)
+			}
+			return nil, nil
+		}}, nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			path, err := Probe(context.Background(), tt.sys, Spec{Dir: "/w", Tmp: "/t", Exe: "/x", Policy: NewPolicy(nil), Args: []string{"sh"}})
+			if tt.want == nil {
+				if err != nil || path != "/usr/bin/bwrap" {
+					t.Errorf("Probe = %q, %v; want bwrap", path, err)
+				}
+				return
+			}
+			var se *Error
+			if !errors.As(err, &se) {
+				t.Fatalf("err = %v, want a *Error", err)
+			}
+			for _, w := range tt.want {
+				if !strings.Contains(err.Error(), w) {
+					t.Errorf("err = %v, want %q", err, w)
+				}
+			}
+		})
+	}
+}
+
+// startProxy serves a Proxy of policy on a Unix socket, and returns an HTTP client that goes through it
+// and a dialer of the socket.
+func startProxy(t *testing.T, p Policy, dial func(ctx context.Context, network, addr string) (net.Conn, error)) (*http.Client, string) {
+	t.Helper()
+	sock := filepath.Join(t.TempDir(), "proxy.sock")
+	px := &Proxy{Policy: p, Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Dial: dial}
+	if err := px.Listen(sock); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = px.Close() })
+	client := &http.Client{Transport: &http.Transport{
+		Proxy: http.ProxyURL(&url.URL{Scheme: "http", Host: "proxy"}),
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, "unix", sock)
+		},
+	}}
+	return client, sock
+}
+
+// FR-8, EC-6, AC-22: the egress proxy forwards to allowed hosts only; it refuses an IP literal and a
+// host off the list, and a redirect to such a host is a new request it refuses.
+func TestProxy(t *testing.T) {
+	off := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "off") }))
+	defer off.Close()
+	allowed := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/redirect" {
+			http.Redirect(w, r, "http://evil.example.org/x", http.StatusFound)
+			return
+		}
+		_, _ = io.WriteString(w, "ok")
+	}))
+	defer allowed.Close()
+	tls := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "tls") }))
+	defer tls.Close()
+	// Names resolve to the test servers: registry.test.dev → allowed, secure.test.dev → tls, others → off.
+	dial := func(ctx context.Context, network, addr string) (net.Conn, error) {
+		host, _, _ := net.SplitHostPort(addr)
+		target := off.Listener.Addr().String()
+		switch host {
+		case "registry.test.dev":
+			target = allowed.Listener.Addr().String()
+		case "secure.test.dev":
+			target = tls.Listener.Addr().String()
+		}
+		return (&net.Dialer{}).DialContext(ctx, network, target)
+	}
+	client, sock := startProxy(t, NewPolicy([]string{"registry.test.dev", "secure.test.dev"}), dial)
+	client.CheckRedirect = nil
+
+	get := func(u string) (int, string, error) {
+		resp, err := client.Get(u)
+		if err != nil {
+			return 0, "", err
+		}
+		defer func() { _ = resp.Body.Close() }()
+		b, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, string(b), nil
+	}
+	if code, body, err := get("http://registry.test.dev/"); err != nil || code != 200 || body != "ok" {
+		t.Errorf("allowed host: %d %q %v", code, body, err)
+	}
+	if code, _, err := get("http://evil.example.org/"); err != nil || code != http.StatusForbidden {
+		t.Errorf("host off the list: %d %v, want 403", code, err)
+	}
+	if code, _, err := get("http://" + off.Listener.Addr().String() + "/"); err != nil || code != http.StatusForbidden {
+		t.Errorf("IP literal: %d %v, want 403", code, err)
+	}
+	if code, _, err := get("http://registry.test.dev/redirect"); err != nil || code != http.StatusForbidden {
+		t.Errorf("redirect off the list: %d %v, want 403", code, err)
+	}
+
+	// CONNECT: allowed for an allowed host, refused for another.
+	connect := func(host string) string {
+		c, err := net.Dial("unix", sock)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = c.Close() }()
+		_, _ = fmt.Fprintf(c, "CONNECT %s HTTP/1.1\r\nHost: %s\r\n\r\n", host, host)
+		line, _ := bufio.NewReader(c).ReadString('\n')
+		return line
+	}
+	if line := connect("secure.test.dev:443"); !strings.Contains(line, "200") {
+		t.Errorf("CONNECT to an allowed host: %q", line)
+	}
+	if line := connect("evil.example.org:443"); !strings.Contains(line, "403") {
+		t.Errorf("CONNECT to a host off the list: %q", line)
+	}
+	if line := connect("127.0.0.1:443"); !strings.Contains(line, "403") {
+		t.Errorf("CONNECT to an IP: %q", line)
+	}
+}
+
+// The policy file round-trips.
+func TestPolicyFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "policy.json")
+	p := NewPolicy([]string{"a.example.com"})
+	if err := p.WriteFile(path); err != nil {
+		t.Fatal(err)
+	}
+	got, err := ReadPolicy(path)
+	if err != nil || !slices.Equal(got.Domains, p.Domains) || !slices.Equal(got.Env, EnvAllowed) {
+		t.Errorf("ReadPolicy = %+v, %v", got, err)
+	}
+	if _, err := ReadPolicy(filepath.Join(t.TempDir(), "none")); err == nil {
+		t.Error("a missing policy file reads")
+	}
+}

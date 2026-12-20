@@ -37,7 +37,17 @@ func runCheckHook(ctx context.Context, args []string, stdin io.Reader, stdout, s
 	if err != nil {
 		return fmt.Errorf("check-hook: read the stop event: %w", err)
 	}
-	d, err := dispatch.CheckHook(ctx, cfg, input, runCheck, time.Now)
+	// The checks run in the sandbox the engine settled at the job's start, which the configuration
+	// names, never with a policy read from the checkout (FR-13). Without one, no check runs: the agent
+	// stops, and the engine's own check step decides.
+	sb, err := hookJobSandbox(cfg.Sandbox)
+	if err != nil {
+		return fmt.Errorf("check-hook: %w", err)
+	}
+	if sb == nil {
+		return errors.New("check-hook: the hook configuration names no sandbox policy, so no check runs; the engine's check step decides")
+	}
+	d, err := dispatch.CheckHook(ctx, cfg, input, newCheckRunner(sb), time.Now)
 	if err != nil {
 		return fmt.Errorf("check-hook: %w", err)
 	}

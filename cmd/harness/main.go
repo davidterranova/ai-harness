@@ -38,7 +38,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"syscall"
 	"time"
 	// The reset time of the usage limit names a zone (FR-3), which must load where the runner has no
 	// zone database.
@@ -51,6 +50,7 @@ import (
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/gitops"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/project"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/sandbox"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
 )
 
@@ -94,6 +94,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 		return runEval(ctx, rest, stdout, stderr, getenv)
 	case "check-hook":
 		return runCheckHook(ctx, rest, os.Stdin, stdout, stderr)
+	case "sandbox-exec":
+		return runSandboxExec(ctx, rest, stderr)
 	}
 	fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -350,7 +352,11 @@ func runDispatch(ctx context.Context, opt options, issue int64, jobTimeout time.
 	if err != nil {
 		return err
 	}
-	runner := claudeRunner(agents.Claude, proj.Claude.Auth, os.Environ(), getenv, log)
+	// The sandbox's policy is settled here, once, from the project.yaml loaded above (TD-8), and probed
+	// before any agent call (TD-9).
+	sb, stopSandbox := startSandbox(ctx, proj.Sandbox.AllowDomains, sandbox.HostSystem(), issue, log)
+	defer stopSandbox()
+	runner := sandboxedRunner(claudeRunner(agents.Claude, proj.Claude.Auth, os.Environ(), getenv, log), sb)
 	d := &dispatch.Service{
 		T: client, Agents: agents, Bot: bot, Log: log,
 		Runner: runner,
@@ -370,7 +376,7 @@ func runDispatch(ctx context.Context, opt options, issue int64, jobTimeout time.
 	// `/ai ask` on a pull request fetches its branch, onboarded or not.
 	d.Work = work
 	if onboarded {
-		d.States = &dispatch.StateRunner{Catalog: cat, Project: proj, Checks: runCheck, Work: work}
+		d.States = &dispatch.StateRunner{Catalog: cat, Project: proj, Checks: newCheckRunner(sb), Work: work}
 	}
 	n, err := d.HandleIssue(ctx, issue)
 	if err != nil {
@@ -483,32 +489,6 @@ func runTicket(ctx context.Context, d opener, ticket int64) (bool, error) {
 
 // checkTimeout bounds one project check.
 const checkTimeout = dispatch.CheckTimeout
-
-// checkEnvDropped are the variables a check never sees: the platform token and the Claude credential.
-var checkEnvDropped = slices.Concat(forge.TokenVars, agent.CredentialVars())
-
-// runCheck runs a project check with sh: the engine's checks, the reproducer's TEST: command, the
-// eval's scoring and the Stop hook's checks. The agent wrote the code it runs, so it gets no platform
-// token and no Claude credential (#423, FR-10, FR-11). The shell runs in a process group of its own,
-// killed whole when the check is stopped, so no process of the check outlives it.
-func runCheck(ctx context.Context, dir, command string) (string, error) {
-	ctx, cancel := context.WithTimeout(ctx, checkTimeout)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, "sh", "-c", command)
-	cmd.Dir = dir
-	cmd.Env = envWithout(os.Environ(), checkEnvDropped...)
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
-	// A child that outlives the killed shell must not hold the engine past the deadline.
-	cmd.WaitDelay = 10 * time.Second
-	out, err := cmd.CombinedOutput()
-	// The shell exited 0 but a leftover process kept the output open past the delay: the check passed.
-	// A check stopped by its limit or the deadline has an ended context and stays an error.
-	if errors.Is(err, exec.ErrWaitDelay) && ctx.Err() == nil {
-		err = nil
-	}
-	return string(out), err
-}
 
 // checkAgentsExist makes sure every agent a workflow state starts is defined.
 func checkAgentsExist(cat workflow.Catalog, agents agent.Config) error {

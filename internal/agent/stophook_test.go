@@ -67,7 +67,8 @@ func TestClaudeCLIWritesTheStopHookFiles(t *testing.T) {
 			}
 			bin := hookClaude(t, rec, "1", tc.tail)
 			exe := "/opt/harness it's/harness"
-			cli := &ClaudeCLI{Bin: bin, HookExe: exe}
+			sb := &HookSandbox{Policy: "/run/policy.json", Socket: "/run/proxy.sock", RunDir: "/run", Bwrap: "/usr/bin/bwrap"}
+			cli := &ClaudeCLI{Bin: bin, HookExe: exe, HookSandbox: sb}
 			// The job deadline ends before the agent's timeout: it is the call's end.
 			end := time.Now().Add(30 * time.Second)
 			ctx, cancel := context.WithDeadline(context.Background(), end)
@@ -125,9 +126,9 @@ func TestClaudeCLIWritesTheStopHookFiles(t *testing.T) {
 			if err := json.Unmarshal([]byte(readRec(t, rec, "hook.json")), &cfg); err != nil {
 				t.Fatal(err)
 			}
-			if cfg.V != 1 || cfg.Mode != HookChecks || !slices.Equal(cfg.Checks, req.StopHook.Checks) || cfg.Dir != dir ||
-				cfg.State != filepath.Join(hookDir, "state.json") || !cfg.CallEnd.Equal(end) {
-				t.Errorf("hook config = %+v, want the request's checks, the checkout, the state and the call's end %s", cfg, end)
+			if cfg.V != 2 || cfg.Mode != HookChecks || !slices.Equal(cfg.Checks, req.StopHook.Checks) || cfg.Dir != dir ||
+				cfg.State != filepath.Join(hookDir, "state.json") || !cfg.CallEnd.Equal(end) || cfg.Sandbox == nil || cfg.Sandbox.Policy != sb.Policy || cfg.Sandbox.Socket != sb.Socket || cfg.Sandbox.Bwrap != sb.Bwrap {
+				t.Errorf("hook config = %+v, want the request's checks, the checkout, the state, the job's sandbox and the call's end %s", cfg, end)
 			}
 			if got := readRec(t, rec, "state.json"); got != `{"blocks":0,"reasons":[]}` {
 				t.Errorf("state at the start of the call = %s, want 0 blocks", got)
@@ -188,11 +189,13 @@ func TestReadHookConfig(t *testing.T) {
 		content string
 		want    string
 	}{
-		"valid":         {`{"v":1,"mode":"test","dir":"/w","state":"/s"}`, ""},
-		"not JSON":      {`{`, "parse the hook configuration"},
-		"other version": {`{"v":2,"mode":"test","dir":"/w","state":"/s"}`, "version 2"},
-		"unknown mode":  {`{"v":1,"mode":"lint","dir":"/w","state":"/s"}`, `unknown mode "lint"`},
-		"no state":      {`{"v":1,"mode":"checks","dir":"/w"}`, "no dir or no state"},
+		"valid":                  {`{"v":2,"mode":"test","dir":"/w","state":"/s"}`, ""},
+		"valid, with a sandbox":  {`{"v":2,"mode":"test","dir":"/w","state":"/s","sandbox":{"policy":"/r/p.json","socket":"/r/s"}}`, ""},
+		"not JSON":               {`{`, "parse the hook configuration"},
+		"#448: version 1 before": {`{"v":1,"mode":"test","dir":"/w","state":"/s"}`, "version 1"},
+		"other version":          {`{"v":3,"mode":"test","dir":"/w","state":"/s"}`, "version 3"},
+		"unknown mode":           {`{"v":2,"mode":"lint","dir":"/w","state":"/s"}`, `unknown mode "lint"`},
+		"no state":               {`{"v":2,"mode":"checks","dir":"/w"}`, "no dir or no state"},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {

@@ -45,6 +45,9 @@ type ClaudeCLI struct {
 	// HookExe is the absolute path of the harness executable a call's Stop hook runs (`check-hook`);
 	// a request with a StopHook fails to start without it.
 	HookExe string
+	// HookSandbox is the job's sandbox, written into each Stop hook's configuration; without it, the
+	// hook runs no check (#448).
+	HookSandbox *HookSandbox
 }
 
 // DefaultWaitDelay is the WaitDelay of a ClaudeCLI that sets none.
@@ -292,7 +295,7 @@ func (c *ClaudeCLI) Run(ctx context.Context, req Request) (Result, error) {
 	ctx, cancel := context.WithTimeout(ctx, req.Agent.Timeout)
 	defer cancel()
 	// Each call gets its own hook files, a resume included, so its count of blocks starts at 0 (FR-4).
-	hook, err := writeHookFiles(ctx, req, c.HookExe)
+	hook, err := writeHookFiles(ctx, req, c.HookExe, c.HookSandbox)
 	if err != nil {
 		return Result{}, err
 	}

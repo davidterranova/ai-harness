@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/sandbox"
 )
 
 // askRetryLine is the line after the error of a failed `/ai ask`, on a ticket, a pull request or a
@@ -28,6 +29,11 @@ func askRetryLine(err error, runURL string) string {
 // with E2BIG) is the agent's definition, since the task reaches the agent on stdin: no part of the
 // ticket a person can shorten fixes it, and only the harness maintainers can (A-2).
 func cannotStartAdvice(err error, again string) string {
+	var sb *sandbox.Error
+	if errors.As(err, &sb) {
+		return fmt.Sprintf("🚫 **The agent could not start: the sandbox cannot start.** %s. No agent process started, and no check ran. A retry fails the same way until the runner is fixed. "+
+			"**Fix:** %s Once the runner is fixed, %s to run the agent again.", sb.Cause, sb.Fix, again)
+	}
 	var big *taskTooLargeError
 	if errors.As(err, &big) {
 		head := fmt.Sprintf("🚫 **The agent could not start: its task is too large.** It is %d bytes, over the limit of %d. A retry fails the same way until %s is shortened. ", big.size, big.limit, big.part)

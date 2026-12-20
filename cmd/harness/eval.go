@@ -17,6 +17,7 @@ import (
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/dispatch"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/eval"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/sandbox"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/stats"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
 )
@@ -115,8 +116,8 @@ func loadEvalConfig(f evalFlags) (evalConfig, error) {
 // evalRunner is the eval's runner: claudeRunner's, so its environment holds no forge token (NFR-1). It
 // refuses when claudeRunner gives a FailingRunner (a credential rejected) and the eval would run an
 // agent: every run would fail and count its estimate.
-func evalRunner(claude agent.Claude, projectAuth string, env []string, getenv func(string) string, log *slog.Logger, dryRun bool) (agent.Runner, error) {
-	runner := claudeRunner(claude, projectAuth, env, getenv, log)
+func evalRunner(claude agent.Claude, projectAuth string, env []string, getenv func(string) string, log *slog.Logger, dryRun bool, sb *jobSandbox) (agent.Runner, error) {
+	runner := sandboxedRunner(claudeRunner(claude, projectAuth, env, getenv, log), sb)
 	if fr, ok := runner.(agent.FailingRunner); ok && !dryRun {
 		return nil, fmt.Errorf("eval: no run can start: %w", fr.Err)
 	}
@@ -158,14 +159,18 @@ func runEval(ctx context.Context, args []string, stdout, stderr io.Writer, geten
 	if err != nil {
 		return fmt.Errorf("project.yaml: %w", err)
 	}
-	runner, err := evalRunner(agents.Claude, proj.Claude.Auth, os.Environ(), getenv, log, f.dryRun)
+	// The eval's scoring runs in the same sandbox as a job's checks, settled from that project.yaml and
+	// probed before any agent call (TD-9).
+	sb, stopSandbox := startSandbox(ctx, proj.Sandbox.AllowDomains, sandbox.HostSystem(), 0, log)
+	defer stopSandbox()
+	runner, err := evalRunner(agents.Claude, proj.Claude.Auth, os.Environ(), getenv, log, f.dryRun, sb)
 	if err != nil {
 		return err
 	}
 	// Evaluate gives the service its read-only views: it never sees the client itself.
 	svc := &dispatch.Service{
 		Agents: agents, Bot: bot, Log: log, Repo: client.Repo(),
-		States: &dispatch.StateRunner{Catalog: c.cat, Project: proj, Checks: runCheck},
+		States: &dispatch.StateRunner{Catalog: c.cat, Project: proj, Checks: newCheckRunner(sb)},
 	}
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer stop()
