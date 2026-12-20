@@ -146,10 +146,10 @@ func TestRenderOutcomes(t *testing.T) {
 	for _, want := range []string{
 		"## Outcomes",
 		"| Repository | " + stats.OutcomeColumns + " |",
-		"| homelab/cqrs | 2 | 5 | 1 | 0 | ~$5.00 | 0 | 3 | 0 | 0 | 0 | 0 | 0 | 2 | 3 | 2 turn_limit · 1 (not recorded) |",
-		"| homelab/board | 1 | 1 | 0 | 0 | ~$0.00 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 1 | 2 | 1 checks · 1 budget |",
-		"| homelab/quiet | 0 | 0 | 0 | 0 | ~$0.00 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | – |",
-		"| **All** | 3 | 6 | 1 | 0 | ~$5.00 | 1 | 4 | 0 | 0 | 0 | 0 | 0 | 3 | 5 | 2 turn_limit · 1 checks · 1 budget · 1 (not recorded) |",
+		"| homelab/cqrs | 2 | 5 | 1 | 0 | ~$5.00 | 0 | 3 | 0 | 0 | 0 | 0 | 0 | 2 | 0 |  | 3 | 2 turn_limit · 1 (not recorded) |",
+		"| homelab/board | 1 | 1 | 0 | 0 | ~$0.00 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 1 | 0 |  | 2 | 1 checks · 1 budget |",
+		"| homelab/quiet | 0 | 0 | 0 | 0 | ~$0.00 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |  | 0 | – |",
+		"| **All** | 3 | 6 | 1 | 0 | ~$5.00 | 1 | 4 | 0 | 0 | 0 | 0 | 0 | 3 | 0 |  | 5 | 2 turn_limit · 1 checks · 1 budget · 1 (not recorded) |",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("digest misses %q:\n%s", want, out)
@@ -169,6 +169,8 @@ func (approvals) Events(_ context.Context, _ int64, comments []forge.Comment) ([
 	}
 	return []stats.Event{{Kind: stats.EventReviewApprove, Agent: "reviewer", At: comments[len(comments)-1].CreatedAt}}, nil
 }
+
+func (approvals) Findings(int64, forge.Review) ([]stats.Event, error) { return nil, nil }
 
 // TestCollectReadsTheOutcomesOfSignals: Collect and CollectStats pass their signals to the
 // collection, for a ticket with a run and for one a bot comment names with an outcome, and the digest

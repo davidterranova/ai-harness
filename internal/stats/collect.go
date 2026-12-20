@@ -248,7 +248,8 @@ func (c *collector) counts(n, number int64) bool {
 // wholeLife reads what may report the runs done for an issue: its comments and, for a ticket, those of
 // its pull requests, or for a pull request its own reviews and line comments. It returns them with
 // the numbers it read, and sets the ticket's budget (none for a pull request) and outcome events
-// (read from a ticket's own comments, where the engine records them).
+// (read from a ticket's own comments, where the engine records them, and from the reviews of its pull
+// requests, for their blocking findings).
 func (c *collector) wholeLife(ctx context.Context, is forge.Issue, t *Ticket) (items []item, read []int64, err error) {
 	comments, err := c.src.ListComments(ctx, is.Number)
 	if err != nil {
@@ -269,38 +270,55 @@ func (c *collector) wholeLife(ctx context.Context, is forge.Issue, t *Ticket) (i
 		}
 	}
 	for _, p := range pulls {
-		more, err := c.pullItems(ctx, p, p != is.Number)
+		more, reviews, err := c.pullItems(ctx, p, p != is.Number)
 		if err != nil {
 			return nil, nil, err
 		}
 		items, read = append(items, more...), append(read, p)
+		if !is.IsPull && c.signals != nil {
+			if err := c.findings(is.Number, p, reviews, t); err != nil {
+				return nil, nil, err
+			}
+		}
 	}
 	return items, read, nil
 }
 
+// findings adds to the ticket's events the blocking findings of the reviews of its pull request pull.
+func (c *collector) findings(ticket, pull int64, reviews []forge.Review, t *Ticket) error {
+	for _, r := range reviews {
+		events, err := c.signals.Findings(ticket, r)
+		if err != nil {
+			return fmt.Errorf("findings of review %d on pull request #%d: %w", r.ID, pull, err)
+		}
+		t.Events = append(t.Events, events...)
+	}
+	return nil
+}
+
 // pullItems reads a pull request's reviews and line comments, and its conversation when withComments
-// is set.
-func (c *collector) pullItems(ctx context.Context, pull int64, withComments bool) ([]item, error) {
+// is set. It also returns the reviews themselves, whose findings the outcomes count.
+func (c *collector) pullItems(ctx context.Context, pull int64, withComments bool) ([]item, []forge.Review, error) {
 	var items []item
 	if withComments {
 		comments, err := c.src.ListComments(ctx, pull)
 		if err != nil {
-			return nil, fmt.Errorf("list comments of pull request #%d: %w", pull, err)
+			return nil, nil, fmt.Errorf("list comments of pull request #%d: %w", pull, err)
 		}
 		items = commentItems(comments)
 	}
 	reviews, err := c.src.ListReviews(ctx, pull)
 	if err != nil {
-		return nil, fmt.Errorf("list reviews of pull request #%d: %w", pull, err)
+		return nil, nil, fmt.Errorf("list reviews of pull request #%d: %w", pull, err)
 	}
 	for _, r := range reviews {
 		items = append(items, item{number: pull, id: r.ID, author: r.Author, body: r.Body, created: r.SubmittedAt})
 	}
 	lines, err := c.src.ListLineComments(ctx, pull)
 	if err != nil {
-		return nil, fmt.Errorf("list line comments of pull request #%d: %w", pull, err)
+		return nil, nil, fmt.Errorf("list line comments of pull request #%d: %w", pull, err)
 	}
-	return append(items, lineItems(pull, lines)...), nil
+	return append(items, lineItems(pull, lines)...), reviews, nil
 }
 
 func lineItems(pull int64, lines []forge.LineComment) []item {

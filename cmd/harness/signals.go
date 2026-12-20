@@ -45,3 +45,15 @@ func (g signals) Events(ctx context.Context, ticket int64, comments []forge.Comm
 	}
 	return out, nil
 }
+
+func (g signals) Findings(ticket int64, review forge.Review) ([]stats.Event, error) {
+	classes, ok, err := g.s.BlockingClasses(ticket, review)
+	if err != nil || !ok {
+		return nil, err
+	}
+	out := make([]stats.Event, 0, len(classes))
+	for _, c := range classes {
+		out = append(out, stats.Event{Kind: stats.EventFinding, Agent: dispatch.ReviewerAgent, At: review.SubmittedAt, Class: c})
+	}
+	return out, nil
+}
