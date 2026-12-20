@@ -120,6 +120,27 @@ func TestSandboxIntegrationRefuses(t *testing.T) {
 			t.Errorf("%s failed: %v\n%s", cmd, err, out)
 		}
 	}
+	// FR-11, AC-11: in a checkout with no .claude and no .git/hooks, a command cannot create them.
+	bare := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(bare, ".git"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bare, ".git", "config"), []byte("[core]\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, cmd := range []string{
+		"mkdir -p .claude && touch .claude/settings.json",
+		"mkdir -p .git/hooks && touch .git/hooks/pre-commit",
+	} {
+		if out, err := run(context.Background(), bare, cmd); err == nil {
+			t.Errorf("%s passed in a checkout without them:\n%s", cmd, out)
+		}
+	}
+	for _, p := range []string{".claude/settings.json", ".git/hooks/pre-commit"} {
+		if _, err := os.Stat(filepath.Join(bare, p)); err == nil {
+			t.Errorf("%s was created", p)
+		}
+	}
 	// AC-14, EC-10: no credential in the environment nor in any process's.
 	out, err := run(context.Background(), dir, "env; cat /proc/*/environ 2>/dev/null | tr '\\0' '\\n'; true")
 	if err != nil {

@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
@@ -108,9 +109,7 @@ func TestBwrapArgs(t *testing.T) {
 		"--bind /w/repo /w/repo",
 		"--bind /run/x/check-1 /run/x/check-1",
 		"--bind /home/u/.cache /home/u/.cache",
-		"--ro-bind-try /w/repo/.claude /w/repo/.claude",
-		"--ro-bind-try /w/repo/.git/config /w/repo/.git/config",
-		"--ro-bind-try /w/repo/.git/hooks /w/repo/.git/hooks",
+		"--tmpfs /w/repo/.claude --remount-ro /w/repo/.claude",
 		"--bind /run/x/proxy.sock /run/x/proxy.sock",
 		"--ro-bind /opt/harness /opt/harness",
 		"--clearenv",
@@ -130,12 +129,78 @@ func TestBwrapArgs(t *testing.T) {
 	}
 	// The order: hidden before writable before read-only.
 	idx := func(s string) int { return slices.Index(args, s) }
-	if idx("--tmpfs") > idx("--bind") || idx("--bind") > idx("--ro-bind-try") || idx("--ro-bind-try") > idx("--clearenv") {
+	if idx("--tmpfs") > idx("--bind") || idx("--bind") > idx("--remount-ro") || idx("--remount-ro") > idx("--clearenv") {
 		t.Errorf("the mounts are out of order: %s", joined)
 	}
 	cmd := Command(context.Background(), s)
 	if cmd.Path != "/usr/bin/bwrap" || !slices.Equal(cmd.Env, []string{"PATH=/bin"}) {
 		t.Errorf("command = %s, env %q; want bwrap with PATH only", cmd.Path, cmd.Env)
+	}
+}
+
+// FR-11, AC-11: .claude, .git/config and .git/hooks are read-only whether or not they exist, so a
+// command cannot create them in the writable checkout; a checkout with no .git directory gets no
+// mount under it.
+func TestBwrapArgsReadOnlyInCheckout(t *testing.T) {
+	tests := []struct {
+		name  string
+		dirs  []string
+		files []string
+		want  []string
+	}{
+		{
+			name:  "all exist",
+			dirs:  []string{".claude", ".git/hooks"},
+			files: []string{".git/config"},
+			want: []string{
+				"--ro-bind {d}/.claude {d}/.claude",
+				"--ro-bind {d}/.git/config {d}/.git/config",
+				"--ro-bind {d}/.git/hooks {d}/.git/hooks",
+			},
+		},
+		{
+			name: "a .git with no config, no hooks, and no .claude",
+			dirs: []string{".git"},
+			want: []string{
+				"--tmpfs {d}/.claude --remount-ro {d}/.claude",
+				"--ro-bind /dev/null {d}/.git/config",
+				"--tmpfs {d}/.git/hooks --remount-ro {d}/.git/hooks",
+			},
+		},
+		{
+			name: "no .git directory",
+			want: []string{"--tmpfs {d}/.claude --remount-ro {d}/.claude"},
+		},
+		{
+			name:  "a .git file (a worktree)",
+			files: []string{".git"},
+			want:  []string{"--tmpfs {d}/.claude --remount-ro {d}/.claude"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			d := t.TempDir()
+			for _, p := range tt.dirs {
+				if err := os.MkdirAll(filepath.Join(d, p), 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, p := range tt.files {
+				if err := os.WriteFile(filepath.Join(d, p), nil, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var want []string
+			for _, w := range tt.want {
+				want = append(want, strings.Fields(strings.ReplaceAll(w, "{d}", d))...)
+			}
+			if got := readOnlyArgs(d); !slices.Equal(got, want) {
+				t.Errorf("readOnlyArgs =\n%q\nwant\n%q", got, want)
+			}
+			if joined := strings.Join(Spec{Dir: d}.BwrapArgs(), " "); strings.Contains(joined, "--ro-bind-try") {
+				t.Errorf("a read-only path is bound with --ro-bind-try: %s", joined)
+			}
+		})
 	}
 }
 

@@ -2,15 +2,25 @@ package sandbox
 
 import (
 	"context"
+	"errors"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 )
 
+// ReadOnlyPath is a path of the checkout a command cannot write, whether or not it exists.
+type ReadOnlyPath struct {
+	// Name is the path relative to the checkout.
+	Name string
+	// Dir tells whether it is a directory; it sets what covers it when it is missing.
+	Dir bool
+}
+
 // ReadOnlyInCheckout are the paths of the checkout a command cannot write (FR-11): the Claude
 // settings, and the git configuration and hooks the engine's own git would run.
-var ReadOnlyInCheckout = []string{".claude", ".git/config", ".git/hooks"}
+var ReadOnlyInCheckout = []ReadOnlyPath{{".claude", true}, {".git/config", false}, {".git/hooks", true}}
 
 // Bwrap is the name of the bubblewrap executable, looked up on PATH.
 const Bwrap = "bwrap"
@@ -69,10 +79,7 @@ func (s Spec) BwrapArgs() []string {
 			a = append(a, "--bind", w, w)
 		}
 	}
-	for _, r := range ReadOnlyInCheckout {
-		p := filepath.Join(s.Dir, r)
-		a = append(a, "--ro-bind-try", p, p)
-	}
+	a = append(a, readOnlyArgs(s.Dir)...)
 	if s.Socket != "" {
 		a = append(a, "--bind", s.Socket, s.Socket)
 	}
@@ -94,6 +101,33 @@ func (s Spec) BwrapArgs() []string {
 		"--", s.Exe, "sandbox-exec", "--socket", s.Socket, "--",
 	)
 	return append(a, s.Args...)
+}
+
+// readOnlyArgs makes each path of ReadOnlyInCheckout read-only, existing or not (FR-11): an existing one
+// is bound read-only over itself, so bwrap fails, and the command with it, when it cannot be; a missing
+// directory gets an empty read-only tmpfs, and a missing file /dev/null, so a command cannot create it
+// in the writable checkout. A path under a missing parent is skipped when the parent is not a
+// directory: nothing can be created under it, and a checkout with no .git directory gets none.
+func readOnlyArgs(dir string) []string {
+	var a []string
+	for _, r := range ReadOnlyInCheckout {
+		p := filepath.Join(dir, r.Name)
+		if parent := filepath.Dir(p); parent != filepath.Clean(dir) {
+			if st, err := os.Stat(parent); err != nil || !st.IsDir() {
+				continue
+			}
+		}
+		_, err := os.Lstat(p)
+		switch {
+		case err == nil || !errors.Is(err, fs.ErrNotExist):
+			a = append(a, "--ro-bind", p, p)
+		case r.Dir:
+			a = append(a, "--tmpfs", p, "--remount-ro", p)
+		default:
+			a = append(a, "--ro-bind", os.DevNull, p)
+		}
+	}
+	return a
 }
 
 // Command is the exec.Cmd of spec: bwrap, which runs `harness sandbox-exec` inside.
