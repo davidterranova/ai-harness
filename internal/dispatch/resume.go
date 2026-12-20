@@ -36,6 +36,9 @@ type resumeGate struct {
 	pauseStops bool
 	// used is set once the run has resumed after its turn limit.
 	used bool
+	// never, when set, refuses every turn-limit resume with this reason: a run that is never resumed,
+	// such as the weekly retro (#435, A-10).
+	never string
 	// calls are the figures of each call of the run's agent, in run order, for the failure of a second
 	// turn-limit stop (FR-9).
 	calls []agent.Result
@@ -288,6 +291,9 @@ func (r *agentCalls) again(stop error) error {
 // job-deadline stop, whatever the reason.
 func (r *agentCalls) refusal(ctx context.Context) (string, error) {
 	s, g := r.s, r.gate
+	if g.never != "" {
+		return g.never, nil
+	}
 	if r.out.SessionID == "" {
 		return reasonNoSession, nil
 	}

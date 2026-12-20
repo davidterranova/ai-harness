@@ -1,0 +1,25 @@
+# The weekly retro (#435): after `harness digest` posts the digest, it reads the week's evidence (failed
+# and deferred runs, PROBLEM: lines, /ai fix comments), the open and recently closed issues, and the
+# harness's prompts and configuration, and proposes at most one harness change (prompts/retro.md). The
+# engine opens that proposal as an unlabelled issue, or notes on the digest that it proposed nothing.
+# Read-only, with the challenger's deny list: it writes nothing and has no capability, because the
+# engine does the one write (NFR-2).
+name: retro
+description: Proposes at most one harness change from the week's evidence, after the digest is posted
+prompt: prompts/retro.md
+model: strong
+effort: high
+max_turns: 40
+timeout: 20m
+tools:
+  allow:
+    - Read
+    - Grep
+    - Glob
+  deny:
+    - "Read(//proc/**)"   # the process environment holds the Claude token
+    - Edit
+    - Write
+    - NotebookEdit
+    - WebFetch
+    - WebSearch

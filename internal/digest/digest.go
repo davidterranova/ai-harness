@@ -41,6 +41,11 @@ type Repo struct {
 	Spend []stats.TicketRow
 	// Problems groups the problems the runs of the period reported (stats.Report.Problems).
 	Problems []stats.Problem
+	// Open are the open issues; Failures the failed and deferred runs of the period, and Fixes its
+	// `/ai fix` comments: the retro's evidence (#435, FR-3).
+	Open     []forge.Issue
+	Failures []Failure
+	Fixes    []forge.Comment
 	Err      error // the repository could not be read
 }
 
@@ -153,6 +158,7 @@ func Collect(ctx context.Context, name string, src Source, bot string, budgets s
 			}
 		}
 	}
+	r.Open = issues
 	cached := &onceComments{Source: src}
 	tickets, err := stats.CollectWith(ctx, cached, bot, budgets, signals, since, log)
 	if err != nil {
@@ -173,6 +179,8 @@ func Collect(ctx context.Context, name string, src Source, bot string, budgets s
 	}
 	r.Refining = CountRefinement(comments, bot)
 	r.Challenges = CountChallenges(comments, bot)
+	r.Failures = failures(tickets, comments, since, to)
+	r.Fixes = fixComments(comments, bot, since, to)
 	return r
 }
 
