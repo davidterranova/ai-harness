@@ -127,50 +127,68 @@ func readRuns(o *Original, runs []usage.Run, agentName string) {
 }
 
 // confirmed returns the review's confirmed blocking findings (TD-2), and how many lines of the later
-// round could not be tied to one (EC-8). When a later round followed the review, its **Previous
-// findings** line decides: `resolved` confirms, `open` does not. Otherwise a closed fix part opened from
-// the review confirms the findings it lists.
+// round could not be tied to one (EC-8). A finding is confirmed when a later round's **Previous
+// findings** line marks it `resolved`, or when a closed fix part opened from the review lists it, unless
+// a later round's line marked it `open` (FR-10, O-9): the later round, which saw the code, wins.
 func confirmed(rec dispatch.ReviewRecord) (reviewTruth, int) {
-	t := reviewTruth{blocking: rec.Blocking}
-	used := make([]bool, len(rec.Blocking))
-	tie := func(subject, anchor string, tagged bool) int {
-		for i, f := range rec.Blocking {
-			a := f.Anchor
-			if tagged {
-				a = f.TaggedAnchor()
-			}
-			if !used[i] && same(f.Subject, subject) && same(a, anchor) {
-				used[i] = true
-				return i
-			}
-		}
-		return -1
-	}
+	const (
+		unmarked = iota
+		resolved
+		open
+	)
+	mark := make([]int, len(rec.Blocking))
+	unparsed := 0
 	if rec.Followed {
-		unparsed := rec.Unparsed
+		unparsed = rec.Unparsed
+		used := make([]bool, len(rec.Blocking))
 		for _, l := range rec.Previous {
 			if l.Round != rec.Round {
 				unparsed++
 				continue
 			}
-			i := tie(l.Subject, l.Anchor, true)
+			i := tie(rec.Blocking, used, l.Subject, l.Anchor, true)
 			switch {
 			case i < 0:
 				unparsed++
 			case l.Resolved:
-				t.confirmed = append(t.confirmed, rec.Blocking[i])
+				mark[i] = resolved
+			default:
+				mark[i] = open
 			}
 		}
-		return t, unparsed
 	}
+	fixed := make([]bool, len(rec.Blocking))
+	used := make([]bool, len(rec.Blocking))
 	for _, part := range rec.FixParts {
 		for _, f := range part {
-			if i := tie(f.Subject, f.Anchor, false); i >= 0 {
-				t.confirmed = append(t.confirmed, rec.Blocking[i])
+			if i := tie(rec.Blocking, used, f.Subject, f.Anchor, false); i >= 0 {
+				fixed[i] = true
 			}
 		}
 	}
-	return t, 0
+	t := reviewTruth{blocking: rec.Blocking}
+	for i, f := range rec.Blocking {
+		if mark[i] == resolved || (fixed[i] && mark[i] != open) {
+			t.confirmed = append(t.confirmed, f)
+		}
+	}
+	return t, unparsed
+}
+
+// tie returns the first finding not yet used with that subject and anchor (the tagged anchor when
+// tagged, as **Previous findings** lines cite it), and marks it used; -1 when none.
+func tie(blocking []dispatch.Finding, used []bool, subject, anchor string, tagged bool) int {
+	for i, f := range blocking {
+		a := f.Anchor
+		if tagged {
+			a = f.TaggedAnchor()
+		}
+		if !used[i] && same(f.Subject, subject) && same(a, anchor) {
+			used[i] = true
+			return i
+		}
+	}
+	return -1
 }
 
 func same(a, b string) bool { return strings.EqualFold(strings.TrimSpace(a), strings.TrimSpace(b)) }

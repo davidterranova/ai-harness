@@ -95,6 +95,7 @@ type Forge interface {
 	forge.Parts
 	forge.Files
 	forge.Branches
+	forge.Runs
 }
 
 // Service answers commands on one repository.
@@ -239,7 +240,7 @@ func (s *Service) HandleIssue(ctx context.Context, number int64) (int, error) {
 			handle = s.handleLine
 		} else if s.Paused && cmd.Verb != "stop" {
 			handle = func(ctx context.Context, number int64, cmd Command) error {
-				return s.reply(ctx, number, cmd, pausedReply)
+				return s.refuse(ctx, number, cmd, pausedReply)
 			}
 		}
 		if err := handle(ctx, number, cmd); err != nil {
@@ -256,7 +257,7 @@ func (s *Service) handle(ctx context.Context, number int64, cmd Command) error {
 		// Only /ai retry takes it, whatever its value (FR-8): the commands that take no flags would
 		// ignore it and act, and the others would refuse its value with another reason.
 		s.Log.Info("review rounds refused", "issue", number, "rounds", rounds, "author", cmd.Author, "reason", errRoundsRetryOnly.Error())
-		return s.reply(ctx, number, cmd, fmt.Sprintf("%s, so nothing was done. %s", errRoundsRetryOnly, flagsHelp(s.Agents.Claude.Models)))
+		return s.refuse(ctx, number, cmd, fmt.Sprintf("%s, so nothing was done. %s", errRoundsRetryOnly, flagsHelp(s.Agents.Claude.Models)))
 	}
 	if overridable[cmd.Verb] {
 		o, rest, err := s.parseOverride(cmd.Args)
@@ -277,14 +278,14 @@ func (s *Service) handle(ctx context.Context, number int64, cmd Command) error {
 				// The flag parser refused the command, so only the raw value is known (NFR-6).
 				s.Log.Info("review rounds refused", "issue", number, "rounds", rounds, "author", cmd.Author, "reason", err.Error())
 			}
-			return s.reply(ctx, number, cmd, fmt.Sprintf("%s, so nothing was done. %s", err, flagsHelp(s.Agents.Claude.Models)))
+			return s.refuse(ctx, number, cmd, fmt.Sprintf("%s, so nothing was done. %s", err, flagsHelp(s.Agents.Claude.Models)))
 		}
 		cmd.Args, cmd.Override = rest, o
 	}
 	switch cmd.Verb {
 	case "ask":
 		if cmd.Args == "" {
-			return s.reply(ctx, number, cmd, "Ask a question after the command, for example `/ai ask where are workflows loaded?`")
+			return s.refuse(ctx, number, cmd, "Ask a question after the command, for example `/ai ask where are workflows loaded?`")
 		}
 		return s.ask(ctx, number, cmd)
 	case "fix":
@@ -306,12 +307,16 @@ func (s *Service) handle(ctx context.Context, number int64, cmd Command) error {
 	case "resolve-conflicts":
 		return s.resolveConflicts(ctx, number, cmd)
 	default:
-		return s.reply(ctx, number, cmd, fmt.Sprintf("`/ai %s` is not a command. Available: %s.", cmd.Verb, commandList))
+		return s.refuse(ctx, number, cmd, fmt.Sprintf("`/ai %s` is not a command. Available: %s.", cmd.Verb, commandList))
 	}
 }
 
 // commandList is the help line of unknown commands.
 const commandList = "`/ai ask <question>`, `/ai fix <what to change>`, `/ai approve`, `/ai start`, `/ai design`, `/ai refine`, `/ai reproduce`, `/ai back`, `/ai retry`, `/ai stop`, `/ai resume`, `/ai migrate <workflow>@<version>`, `/ai apply-ci <digest>`, `/ai resolve-conflicts [guidance]`"
+
+// commandVerbs are the verbs of the commands, as commandList names them.
+var commandVerbs = []string{"ask", "fix", "approve", workflow.VerbStart, workflow.VerbDesign, workflow.VerbRefine, workflow.VerbReproduce, workflow.VerbBack,
+	"retry", "stop", "resume", "migrate", "apply-ci", "resolve-conflicts"}
 
 // stop pauses the agents of a ticket: no agent starts while it has ai/paused, and a run already
 // going stops before it pushes or posts (stateRun.checkStopped). On a pull request it pauses the
@@ -353,7 +358,7 @@ func (s *Service) answer(ctx context.Context, number int64, cmd Command, a agent
 			// off the issue, so the command ends here and puts back its label (FR-29).
 			s.setAgentLabel(ctx, number, *restore)
 		}
-		return s.T.EditComment(ctx, claim.ID, replyBody(cmd, s.jobRefuseMessage(a.Name)))
+		return s.T.EditComment(ctx, claim.ID, replyBody(cmd, refusal(s.jobRefuseMessage(a.Name))))
 	}
 	is, err := s.T.GetIssue(ctx, number)
 	if err != nil {
@@ -398,7 +403,7 @@ func (s *Service) answer(ctx context.Context, number int64, cmd Command, a agent
 		}
 		s.setAgentLabel(ctx, number, keep)
 		body := fmt.Sprintf("**ai-harness**: the `%s` agent could not answer: %s\n\n%s\n\n%s",
-			a.Name, oneLine(runErr.Error()), askRetryLine(runErr, s.RunURL), s.closing(s.askUsage(ctx, is, pr, claim.ID, false), a, res, usage.Failed))
+			a.Name, oneLine(runErr.Error()), askRetryLine(runErr, s.RunURL), s.closing(s.askUsage(ctx, is, pr, claim.ID, false).failedWith(runErr), a, res, usage.Failed))
 		return s.postAnswer(ctx, number, claim.ID, replyBody(cmd, body))
 	}
 	s.setAgentLabel(ctx, number, keep)
@@ -430,7 +435,7 @@ func (s *Service) askLimited(ctx context.Context, is forge.Issue, pr forge.PullR
 	s.setAgentLabel(ctx, number, keep)
 	body := limitReply(a.Name, cmd.Verb, lim, waiting)
 	if limitSpent(lim, res) {
-		body += "\n\n" + s.closing(u, a, res, usage.Failed)
+		body += "\n\n" + s.closing(u.failedWith(lim), a, res, usage.Failed)
 	}
 	return s.postAnswer(ctx, number, claim, replyBody(cmd, body))
 }
@@ -485,11 +490,6 @@ func (s *Service) olderReply(ctx context.Context, number int64, cmd Command, id 
 		}
 	}
 	return false, nil
-}
-
-func (s *Service) reply(ctx context.Context, number int64, cmd Command, body string) error {
-	_, err := s.T.Comment(ctx, number, replyBody(cmd, body))
-	return err
 }
 
 func replyBody(cmd Command, body string) string {

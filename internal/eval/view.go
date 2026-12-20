@@ -121,6 +121,9 @@ func (v View) BranchContains(ctx context.Context, branch, other string) (bool, e
 	return v.f.BranchContains(ctx, branch, other)
 }
 
+// Run reads an Actions run as it is now.
+func (v View) Run(ctx context.Context, id int64) (forge.Run, error) { return v.f.Run(ctx, id) }
+
 // Writes, and what would hand out a write credential: refused, without calling the forge.
 
 // GitCredentials is refused: no forge token reaches a replay's checkout or agent (NFR-1).

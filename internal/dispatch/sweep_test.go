@@ -82,6 +82,16 @@ func TestPlaceholderShowsModelAndEffort(t *testing.T) {
 	}
 }
 
+// sweepStale runs the sweep with no catalog and returns how many runs its age rule failed.
+func sweepStale(ctx context.Context, mem *forge.Memory, bot string, now time.Time, maxAge time.Duration, next *NextActions) (int, error) {
+	w := Sweep{T: mem, Bot: bot, Next: next}
+	if next != nil {
+		w.Catalog = next.Catalog
+	}
+	res, err := w.Run(ctx, now, maxAge)
+	return res.Stale, err
+}
+
 func TestSweepFailsRunsThatNeverReported(t *testing.T) {
 	ctx := context.Background()
 	mem, _ := setup(t, &fakeRunner{})
@@ -90,10 +100,10 @@ func TestSweepFailsRunsThatNeverReported(t *testing.T) {
 	mem.AddComment(7, "ai-bot", "⏳ The `implementer` agent is working on this ticket. [Run log](https://git/run/9)\n\n"+runTag("implementer", 1, 2))
 	addLabel(t, mem, 7, "ai/working")
 
-	if n, err := SweepStale(ctx, mem, "ai-bot", start.Add(30*time.Minute), time.Hour, nil); err != nil || n != 0 {
+	if n, err := sweepStale(ctx, mem, "ai-bot", start.Add(30*time.Minute), time.Hour, nil); err != nil || n != 0 {
 		t.Fatalf("a run within its time is left alone: %d, %v", n, err)
 	}
-	if n, err := SweepStale(ctx, mem, "ai-bot", start.Add(2*time.Hour), time.Hour, nil); err != nil || n != 1 {
+	if n, err := sweepStale(ctx, mem, "ai-bot", start.Add(2*time.Hour), time.Hour, nil); err != nil || n != 1 {
 		t.Fatalf("SweepStale = %d, %v", n, err)
 	}
 	is, _ := mem.GetIssue(ctx, 7)
@@ -122,7 +132,7 @@ func TestSweepFailsRunsOnPullRequests(t *testing.T) {
 	mem.AddComment(pr.Number, "ai-bot", "⏳ The `assistant` agent is working on this ticket. [Run log](https://git/run/9)\n\n"+runTag("assistant", 1, 1))
 	addLabel(t, mem, pr.Number, "ai/working")
 
-	if n, err := SweepStale(ctx, mem, "ai-bot", start.Add(2*time.Hour), time.Hour, nil); err != nil || n != 1 {
+	if n, err := sweepStale(ctx, mem, "ai-bot", start.Add(2*time.Hour), time.Hour, nil); err != nil || n != 1 {
 		t.Fatalf("SweepStale = %d, %v", n, err)
 	}
 	is, _ := mem.GetIssue(ctx, pr.Number)

@@ -180,7 +180,7 @@ func (r *stateRun) review(ctx context.Context) error {
 	}
 	m := verdictLine.FindStringSubmatch(res.Text)
 	if m == nil {
-		return errors.New("the reviewer did not end with a VERDICT: approve or VERDICT: changes line")
+		return &reportError{"the reviewer did not end with a VERDICT: approve or VERDICT: changes line"}
 	}
 	verdict := strings.ToLower(m[1])
 	body := strings.TrimSpace(verdictLine.ReplaceAllString(res.Text, ""))
@@ -537,9 +537,9 @@ func (s *Service) retry(ctx context.Context, number int64, cmd Command) error {
 	ticket, err := s.Ticket(ctx, number)
 	if err != nil {
 		if s.States == nil {
-			return s.reply(ctx, number, cmd, noWorkflow)
+			return s.refuse(ctx, number, cmd, noWorkflow)
 		}
-		return s.reply(ctx, number, cmd, "This pull request is not linked to a ticket, so there is nothing to retry.")
+		return s.refuse(ctx, number, cmd, "This pull request is not linked to a ticket, so there is nothing to retry.")
 	}
 	is, err := s.T.GetIssue(ctx, ticket)
 	if err != nil {
@@ -553,22 +553,22 @@ func (s *Service) retry(ctx context.Context, number int64, cmd Command) error {
 		}
 	}
 	if s.States == nil {
-		return s.reply(ctx, number, cmd, noWorkflow)
+		return s.refuse(ctx, number, cmd, noWorkflow)
 	}
 	w, state, ok := s.currentState(is)
 	switch {
 	case !ok:
-		return s.reply(ctx, number, cmd, fmt.Sprintf("Ticket #%d has no workflow status yet, so there is nothing to retry.", ticket))
+		return s.refuse(ctx, number, cmd, fmt.Sprintf("Ticket #%d has no workflow status yet, so there is nothing to retry.", ticket))
 	case cmd.Override.Rounds > 0:
 		return s.grant(ctx, number, cmd, is, w, state)
 	}
 	switch {
 	case state.OnEnter == nil:
-		return s.reply(ctx, number, cmd, fmt.Sprintf("No agent runs in **%s**, where ticket #%d is, so there is nothing to retry.", state.Column, ticket))
+		return s.refuse(ctx, number, cmd, fmt.Sprintf("No agent runs in **%s**, where ticket #%d is, so there is nothing to retry.", state.Column, ticket))
 	case is.HasLabel(labelPaused):
-		return s.reply(ctx, number, cmd, fmt.Sprintf("Ticket #%d is paused: `/ai resume` it first.", ticket))
+		return s.refuse(ctx, number, cmd, fmt.Sprintf("Ticket #%d is paused: `/ai resume` it first.", ticket))
 	case is.HasLabel(labelWorking):
-		return s.reply(ctx, number, cmd, fmt.Sprintf("An agent is already working on ticket #%d.", ticket))
+		return s.refuse(ctx, number, cmd, fmt.Sprintf("An agent is already working on ticket #%d.", ticket))
 	}
 	ack := fmt.Sprintf("🔁 Running the `%s` agent again in **%s**.", state.OnEnter.Agent, state.Column)
 	note := cmd.Override.note(state.OnEnter.Agent, cmd)
@@ -602,7 +602,7 @@ func (s *Service) retryDeferred(ctx context.Context, number int64, is forge.Issu
 		return false, nil
 	}
 	if is.HasLabel(labelPaused) {
-		return true, s.reply(ctx, number, cmd, fmt.Sprintf("Ticket #%d is paused: `/ai resume` it first.", ticket))
+		return true, s.refuse(ctx, number, cmd, fmt.Sprintf("Ticket #%d is paused: `/ai resume` it first.", ticket))
 	}
 	if s.retried == nil {
 		s.retried = map[int64]bool{}
@@ -633,11 +633,11 @@ func (s *Service) retryDeferred(ctx context.Context, number int64, is forge.Issu
 
 func (s *Service) fix(ctx context.Context, number int64, cmd Command) error {
 	if s.States == nil {
-		return s.reply(ctx, number, cmd, "`/ai fix` needs a repository with a workflow (`.ai-harness/project.yaml`).")
+		return s.refuse(ctx, number, cmd, "`/ai fix` needs a repository with a workflow (`.ai-harness/project.yaml`).")
 	}
 	ticket, err := s.Ticket(ctx, number)
 	if err != nil {
-		return s.reply(ctx, number, cmd, "This pull request is not linked to a ticket, so there is nothing to send back.")
+		return s.refuse(ctx, number, cmd, "This pull request is not linked to a ticket, so there is nothing to send back.")
 	}
 	is, err := s.T.GetIssue(ctx, ticket)
 	if err != nil {
@@ -645,7 +645,7 @@ func (s *Service) fix(ctx context.Context, number int64, cmd Command) error {
 	}
 	w, state, ok := s.currentState(is)
 	if !ok {
-		return s.reply(ctx, number, cmd, fmt.Sprintf("Ticket #%d has no workflow status yet.", ticket))
+		return s.refuse(ctx, number, cmd, fmt.Sprintf("Ticket #%d has no workflow status yet.", ticket))
 	}
 	if inSplit(w, state) {
 		return s.splitReply(ctx, number, cmd, ticket, "")
@@ -658,7 +658,7 @@ func (s *Service) fix(ctx context.Context, number int64, cmd Command) error {
 	}
 	back, ok := w.ReworkTarget(state)
 	if !ok {
-		return s.reply(ctx, number, cmd, fmt.Sprintf("Ticket #%d is in **%s**, which workflow `%s` does not send back to an agent. `/ai fix` works on tickets in review.", ticket, state.Column, w.Ref()))
+		return s.refuse(ctx, number, cmd, fmt.Sprintf("Ticket #%d is in **%s**, which workflow `%s` does not send back to an agent. `/ai fix` works on tickets in review.", ticket, state.Column, w.Ref()))
 	}
 	ignored := ignoredOverride(cmd)
 	var announced int64
@@ -698,7 +698,7 @@ func (s *Service) fixOnParent(ctx context.Context, number int64, cmd Command, is
 		return false, err
 	}
 	if strings.TrimSpace(cmd.Args) == "" {
-		return true, s.reply(ctx, number, cmd, "Say what to change after the command, for example `/ai fix closed cards are exported too`.")
+		return true, s.refuse(ctx, number, cmd, "Say what to change after the command, for example `/ai fix closed cards are exported too`.")
 	}
 	events, err := s.T.LabelEvents(ctx, ticket)
 	if err != nil {
@@ -715,9 +715,11 @@ func (s *Service) fixOnParent(ctx context.Context, number int64, cmd Command, is
 		if err != nil {
 			return true, err
 		}
-		return true, s.reply(ctx, number, cmd, text)
+		return true, s.refuse(ctx, number, cmd, text)
 	case part.Number == 0:
-		return true, s.reply(ctx, number, cmd, fmt.Sprintf("The fix round stopped; the reason is in a comment on #%d. Comment `/ai retry` there once it is fixed.", ticket))
+		// The command claimed the round, which failed or was deferred to run later: it was acted on, so
+		// the reply carries no refusal marker (FR-8).
+		return true, s.replyNext(ctx, number, cmd, fmt.Sprintf("The fix round stopped; the reason is in a comment on #%d. Comment `/ai retry` there once it is fixed.", ticket), ticket, false)
 	}
 	// The part is open: a person's request starts the review count again (FR-5).
 	restartErr := s.recordHumanRestart(ctx, ticket, src)
@@ -731,13 +733,13 @@ func (s *Service) fixOnParent(ctx context.Context, number int64, cmd Command, is
 func (s *Service) planAgain(ctx context.Context, number, ticket int64, is forge.Issue, state workflow.State, planner agent.Agent, cmd Command) error {
 	switch {
 	case ticket != number:
-		return s.reply(ctx, number, cmd, fmt.Sprintf("Ticket #%d is in **%s**: comment `/ai fix` on the ticket itself.", ticket, state.Column))
+		return s.refuse(ctx, number, cmd, fmt.Sprintf("Ticket #%d is in **%s**: comment `/ai fix` on the ticket itself.", ticket, state.Column))
 	case strings.TrimSpace(cmd.Args) == "":
-		return s.reply(ctx, number, cmd, "Say what to change after the command, for example `/ai fix closed cards are exported too`.")
+		return s.refuse(ctx, number, cmd, "Say what to change after the command, for example `/ai fix closed cards are exported too`.")
 	case is.HasLabel(labelPaused):
-		return s.reply(ctx, number, cmd, "This ticket is paused: `/ai resume` it first.")
+		return s.refuse(ctx, number, cmd, "This ticket is paused: `/ai resume` it first.")
 	case is.HasLabel(labelWorking):
-		return s.reply(ctx, number, cmd, fmt.Sprintf("The %s is already working on this ticket; send your feedback once its report is in.", planner.Name))
+		return s.refuse(ctx, number, cmd, fmt.Sprintf("The %s is already working on this ticket; send your feedback once its report is in.", planner.Name))
 	}
 	what, marker := "refines this ticket again", ""
 	if planner.CanDesign {
@@ -745,7 +747,7 @@ func (s *Service) planAgain(ctx context.Context, number, ticket int64, is forge.
 		// refused, it starts no run.
 		if why := designSwapRefusal(is.Body, cmd.Args); why != "" {
 			s.Log.Info("refused /ai fix TD-n: O-m", "issue", ticket, "author", cmd.Author, "reason", why)
-			return s.reply(ctx, number, cmd, why)
+			return s.refuse(ctx, number, cmd, why)
 		}
 		what = "designs this ticket again"
 	} else {

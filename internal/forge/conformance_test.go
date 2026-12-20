@@ -13,8 +13,23 @@ func TestMemoryConformance(t *testing.T) {
 	forgetest.Run(t, func(*testing.T) forgetest.Fixture {
 		m := forge.NewMemory(forgetest.Scopes)
 		m.Permissions[m.Bot] = forge.PermissionWrite
-		return forgetest.Fixture{Forge: m, Login: m.Bot, Branch: memoryBranch(m), LineComment: memoryLineComment(m)}
+		return forgetest.Fixture{Forge: m, Login: m.Bot, Branch: memoryBranch(m), LineComment: memoryLineComment(m), Runs: memoryRuns(m)}
 	})
+}
+
+// memoryRuns seeds a queued, a running, a successful, a failed and a cancelled run.
+func memoryRuns(m *forge.Memory) []forge.Run {
+	runs := []forge.Run{
+		{ID: 11, Status: forge.RunQueued},
+		{ID: 12, Status: forge.RunInProgress},
+		{ID: 13, Status: forge.RunCompleted, Conclusion: forge.RunSuccess},
+		{ID: 14, Status: forge.RunCompleted, Conclusion: forge.RunFailure},
+		{ID: 15, Status: forge.RunCompleted, Conclusion: forge.RunCancelled},
+	}
+	for _, r := range runs {
+		m.SetRun(r)
+	}
+	return runs
 }
 
 // memoryBranch commits the branch's file as the live fixtures do.

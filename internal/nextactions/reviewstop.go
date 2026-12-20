@@ -91,21 +91,39 @@ func ReviewStopIn(comments []forge.Comment, bot string, ticket int64, agent stri
 	if m := runAgent.FindStringSubmatch(newest.Body); m == nil || m[1] != agent {
 		return nil
 	}
-	m := reviewStopMarker.FindStringSubmatch(newest.Body)
-	if m == nil {
+	stop, ok := ParseReviewStop(newest.Body, ticket)
+	if !ok {
 		return nil
+	}
+	return &stop
+}
+
+// ParseReviewStop reads the stop at the review round cap that a run comment records for ticket; ok is
+// false when the comment records none for that ticket. It does not check the comment's author: the
+// caller counts only the bot's comments.
+func ParseReviewStop(body string, ticket int64) (stop ReviewStop, ok bool) {
+	m := reviewStopMarker.FindStringSubmatch(body)
+	if m == nil {
+		return ReviewStop{}, false
 	}
 	if n, _ := strconv.ParseInt(m[1], 10, 64); n != ticket {
-		return nil
+		return ReviewStop{}, false
 	}
-	stop := &ReviewStop{}
 	stop.Rounds, _ = strconv.Atoi(m[3])
 	if m[4] == "raise" {
 		stop.RaiseCeiling = true
 	} else {
 		stop.BudgetUSD, _ = strconv.Atoi(m[4])
 	}
-	return stop
+	return stop, true
+}
+
+// RunAgent is the agent a run comment's tag names, "" when it has none.
+func RunAgent(body string) string {
+	if m := runAgent.FindStringSubmatch(body); m != nil {
+		return m[1]
+	}
+	return ""
 }
 
 // FillReviewStop sets t.ReviewStop from the comments of ticket number, as the newest run comment of

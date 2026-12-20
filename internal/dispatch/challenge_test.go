@@ -16,6 +16,7 @@ import (
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/project"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/usage"
 )
 
 // roleRunner scripts each agent's replies by its name, in order.
@@ -131,7 +132,8 @@ func TestChallengeRound(t *testing.T) {
 		// prep runs before the round and returns the runner's hook, if any.
 		prep    func(t *testing.T, mem *forge.Memory, svc *Service, r *roleRunner) func(string, int)
 		runs    map[string]int
-		outcome string // the marker's outcome; "" for none
+		outcome string      // the marker's outcome; "" for none
+		cause   usage.Cause // the cause in the challenger's record, when the challenge failed
 		report  []string
 		absent  []string
 		check   func(t *testing.T, got roundResult)
@@ -300,6 +302,7 @@ func TestChallengeRound(t *testing.T) {
 			replies: map[string][]agent.Result{"refiner": {firstReport}, "challenger": {garbage, garbage}},
 			runs:    map[string]int{"refiner": 1, "challenger": 2},
 			outcome: ChallengeFailed,
+			cause:   usage.CauseReport,
 			report:  []string{"challenge did not run: its report was unusable twice", "<sub>challenger"},
 			check: func(t *testing.T, got roundResult) {
 				if !strings.Contains(got.body, "(v1)") {
@@ -312,6 +315,7 @@ func TestChallengeRound(t *testing.T) {
 			replies: map[string][]agent.Result{"refiner": {firstReport}},
 			runs:    map[string]int{"refiner": 1, "challenger": 1},
 			outcome: ChallengeFailed,
+			cause:   usage.CauseOther,
 			report:  []string{"challenge did not run: unexpected run of challenger"},
 		},
 		{
@@ -319,6 +323,7 @@ func TestChallengeRound(t *testing.T) {
 			replies: map[string][]agent.Result{"refiner": {firstReport}},
 			runs:    map[string]int{"refiner": 1},
 			outcome: ChallengeFailed,
+			cause:   usage.CauseJobDeadline,
 			report:  []string{"challenge did not run: the job's time ran out"},
 			prep: func(t *testing.T, _ *forge.Memory, svc *Service, _ *roleRunner) func(string, int) {
 				clock := withJobDeadline(svc)
@@ -418,6 +423,7 @@ func TestChallengeRound(t *testing.T) {
 				reply("NEEDS_INPUT: should closed cards count?", 0.1), reply("NEEDS_INPUT: and archived ones?", 0.1)}},
 			runs:    map[string]int{"refiner": 1, "challenger": 2},
 			outcome: ChallengeFailed,
+			cause:   usage.CauseReport,
 			report:  []string{"challenge did not run: its report was unusable twice", "<sub>challenger"},
 			absent:  []string{questionMarker},
 			check: func(t *testing.T, got roundResult) {
@@ -552,6 +558,16 @@ func TestChallengeRound(t *testing.T) {
 			c, ok := ParseChallenge(got.report)
 			if tt.outcome == "" && ok || tt.outcome != "" && c.Outcome != tt.outcome {
 				t.Errorf("challenge marker = %+v, %t; want outcome %q", c, ok, tt.outcome)
+			}
+			if runs, _ := usage.ReadAll(got.report); tt.outcome == ChallengeFailed {
+				for _, run := range runs {
+					if run.Record != nil && run.Agent != challengerAgent && run.Record.Cause != "" {
+						t.Errorf("the refiner's record has the cause %q", run.Record.Cause)
+					}
+					if run.Record != nil && run.Agent == challengerAgent && run.Record.Cause != tt.cause {
+						t.Errorf("the challenger's record has the cause %q, want %q", run.Record.Cause, tt.cause)
+					}
+				}
 			}
 			if tt.outcome != "" && !strings.Contains(got.body, "Maintainers need") && !strings.Contains(got.body, "A PERSON'S EDIT") {
 				t.Errorf("the description lost the refinement:\n%s", got.body)

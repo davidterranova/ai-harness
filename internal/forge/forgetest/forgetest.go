@@ -10,7 +10,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -55,6 +57,10 @@ type Fixture struct {
 	// Writer is a user with write access to the repository, for the permission check; empty means
 	// Login. A GitHub App's bot is no collaborator: it writes through its installation.
 	Writer string
+	// Runs lists the Actions runs of the repository to read, with what each must read as. Nil skips
+	// the reads of known runs (the live suite without FORGE_IT_RUN_SUCCESS and FORGE_IT_RUN_FAILURE);
+	// an unknown run is read in any case.
+	Runs []forge.Run
 }
 
 // Run checks the adapter that setup returns against the contract. setup is called once per check.
@@ -87,9 +93,51 @@ func Run(t *testing.T, setup func(t *testing.T) Fixture) {
 		{"access", checkAccess},
 		{"platform", checkPlatform},
 		{"workflow push", checkWorkflowPush},
+		{"runs", checkRuns},
 	}
 	for _, c := range checks {
 		t.Run(c.name, func(t *testing.T) { c.run(t, setup(t)) })
+	}
+}
+
+// LiveRuns is Fixture.Runs for a live suite: the completed runs of the scratch repository that
+// FORGE_IT_RUN_SUCCESS and FORGE_IT_RUN_FAILURE name, one that succeeded and one that failed. Without
+// both, it logs why and returns nil, and the suite reads only an unknown run.
+func LiveRuns(t *testing.T) []forge.Run {
+	t.Helper()
+	var runs []forge.Run
+	for _, v := range []struct{ env, conclusion string }{
+		{"FORGE_IT_RUN_SUCCESS", forge.RunSuccess},
+		{"FORGE_IT_RUN_FAILURE", forge.RunFailure},
+	} {
+		id, err := strconv.ParseInt(os.Getenv(v.env), 10, 64)
+		if err != nil || id <= 0 {
+			t.Logf("set FORGE_IT_RUN_SUCCESS and FORGE_IT_RUN_FAILURE to the ids of a successful and a failed completed run of the scratch repository to read them; %s is not a run id", v.env)
+			return nil
+		}
+		runs = append(runs, forge.Run{ID: id, Status: forge.RunCompleted, Conclusion: v.conclusion})
+	}
+	return runs
+}
+
+// checkRuns reads each run of the fixture, then an id no run has, which is ErrNotFound.
+func checkRuns(t *testing.T, f Fixture) {
+	ctx := context.Background()
+	if f.Runs == nil {
+		t.Log("no runs to read: only the unknown run is checked")
+	}
+	for _, want := range f.Runs {
+		got, err := f.Forge.Run(ctx, want.ID)
+		must(t, err, fmt.Sprintf("read run %d", want.ID))
+		if got != want {
+			t.Errorf("run %d: got %+v, want %+v", want.ID, got, want)
+		}
+		if got.Ended() != (want.Status == forge.RunCompleted) {
+			t.Errorf("run %d: Ended() = %v with status %q", want.ID, got.Ended(), got.Status)
+		}
+	}
+	if _, err := f.Forge.Run(ctx, 1<<52); !errors.Is(err, forge.ErrNotFound) {
+		t.Errorf("read an unknown run: got %v, want ErrNotFound", err)
 	}
 }
 

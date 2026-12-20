@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"time"
 )
 
 // subtypeMaxTurns is the subtype of a result that stopped at the call's turn limit.
@@ -20,6 +21,18 @@ type TurnLimitError struct {
 
 func (e *TurnLimitError) Error() string {
 	return fmt.Sprintf("agent %s stopped: %s", e.Agent, subtypeMaxTurns)
+}
+
+// TimeoutError is the error of a call that ran out of the agent's own timeout. Its text is today's
+// "agent <name> timed out after <timeout>".
+type TimeoutError struct {
+	// Agent is the name of the agent whose call timed out, and Timeout the agent's timeout.
+	Agent   string
+	Timeout time.Duration
+}
+
+func (e *TimeoutError) Error() string {
+	return fmt.Sprintf("agent %s timed out after %s", e.Agent, e.Timeout)
 }
 
 // ResumeError is the error of a call with Request.Resume set that did not resume the session: its id is

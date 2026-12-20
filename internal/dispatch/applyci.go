@@ -223,17 +223,17 @@ func (s *Service) ciBase(ctx context.Context, ticket forge.Issue) (string, error
 	return s.T.DefaultBranch(ctx)
 }
 
-// ciRefusal logs a refusal and gives its reply.
+// ciRefusal logs a refusal and gives its reply, with the refusal marker.
 func (s *Service) ciRefusal(number int64, cmd Command, digest, why string) string {
 	s.Log.Info("refused to apply a CI handoff", "issue", number, "digest", digest, "author", cmd.Author, "reason", why)
-	return "❌ " + why + "\n\nNothing was written."
+	return refusal("❌ " + why + "\n\nNothing was written.")
 }
 
 // applyCI answers `/ai apply-ci <digest>`.
 func (s *Service) applyCI(ctx context.Context, number int64, cmd Command) error {
 	digest := strings.ToLower(strings.TrimSpace(cmd.Args))
 	if !digestArg.MatchString(digest) {
-		return s.reply(ctx, number, cmd, applyUsage)
+		return s.refuse(ctx, number, cmd, applyUsage)
 	}
 	// Two runs may handle the same command: the older claim is the one that goes on, so at most one
 	// commit is made (NFR-6).
@@ -291,7 +291,7 @@ func (s *Service) applyHandoff(ctx context.Context, number int64, cmd Command, d
 	for _, m := range cihandoff.AppliedRe.FindAllStringSubmatch(h.text, -1) {
 		if m[1] == digest {
 			s.Log.Info("CI handoff already applied", "issue", number, "digest", digest, "author", cmd.Author, "commit", m[2])
-			return fmt.Sprintf("The CI changes of `%s` were applied in `%s`. Nothing was written.", digest, m[2]), nil
+			return refusal(fmt.Sprintf("The CI changes of `%s` were applied in `%s`. Nothing was written.", digest, m[2])), nil
 		}
 	}
 	changes, err := parseHandoffPatch(h.patch)

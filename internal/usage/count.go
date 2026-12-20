@@ -46,6 +46,9 @@ func (c *Counter) Add(issue, comment int64, author, body string) []Run {
 			continue
 		}
 		c.seen[run.Key] = true
+		if rec := run.Record; rec != nil && rec.Outcome == Failed && rec.Cause != "" && !KnownCause(rec.Cause) && c.Log != nil {
+			c.Log.Warn("the cause of a failed run is not one this engine knows: counting it under (not recorded)", "issue", issue, "comment", comment, "cause", string(rec.Cause))
+		}
 		run.Continues = c.groups[run.Group]
 		c.groups[run.Group] = true
 		out = append(out, run)

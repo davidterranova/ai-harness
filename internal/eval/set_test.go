@@ -45,19 +45,32 @@ func TestLoadSetWithoutAFile(t *testing.T) {
 	}
 }
 
-// AC-18: the repository's set holds 15 to 25 tickets, designed ones included.
+// AC-18: the repository's set holds 15 to 25 tickets, designed ones included. FR-1: it lists runs of
+// every supported agent, designed tickets among them, so each eval can run on it.
 func TestRepositorySet(t *testing.T) {
 	s, found, err := LoadSet(os.DirFS("../../harness"))
 	if err != nil || !found {
 		t.Fatalf("found %t, err %v", found, err)
 	}
 	designed := 0
+	runs, designedRuns := map[string]int{}, map[string]int{}
 	for _, tk := range s.Tickets {
 		if tk.Designed {
 			designed++
 		}
+		for _, r := range tk.Runs {
+			runs[r.Agent]++
+			if tk.Designed {
+				designedRuns[r.Agent]++
+			}
+		}
 	}
 	if n := len(s.Tickets); n < 15 || n > 25 || designed == 0 || designed == n {
 		t.Fatalf("%d tickets, %d designed: want 15 to 25, designed and undesigned ones", n, designed)
+	}
+	for _, a := range SupportedAgents() {
+		if runs[a] == 0 || designedRuns[a] == 0 {
+			t.Errorf("%s: %d runs, %d on designed tickets: want at least one of each", a, runs[a], designedRuns[a])
+		}
 	}
 }
