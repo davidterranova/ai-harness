@@ -12,8 +12,9 @@ import (
 )
 
 // TestEveryRefusalWritesTheMarker: each way the engine refuses a command (an unknown verb, the paused
-// harness, declineOnce, refuseGrant, a flag it refuses, a line command) writes the refusal marker, and
-// a command it acts on does not (O-6, FR-8, EC-6).
+// harness, declineOnce, refuseGrant, a flag it refuses, a line command, and the refusals that replace a
+// claim or keep the next-actions block) writes the refusal marker, and a command it acts on does not
+// (O-6, FR-8, EC-6).
 func TestEveryRefusalWritesTheMarker(t *testing.T) {
 	ctx := context.Background()
 	conversation := func(prepare func(*forge.Memory, *Service), body string, number int64) func(*testing.T) string {
@@ -48,6 +49,31 @@ func TestEveryRefusalWritesTheMarker(t *testing.T) {
 		{"a command in a line comment", func(t *testing.T) string {
 			mem, svc, pr := linePull(t, &fakeRunner{}, true)
 			addLine(mem, pr, "dev", "/ai fix this")
+			handle(t, svc, pr)
+			lines, err := mem.ListLineComments(ctx, pr)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return lines[len(lines)-1].Body
+		}, true},
+		{"an /ai apply-ci whose digest no handoff has", func(t *testing.T) string {
+			e := newApplyEnv(t)
+			e.botPull(t, "Closes #4\n\n"+ciSectionAt(e.ci, ciNotInDiff))
+			e.command(t, 4, "0123456789ab")
+			return lastComment(e.mem, 4)
+		}, true},
+		{"an /ai resolve-conflicts without a workflow", conversation(none, "/ai resolve-conflicts", 7), true},
+		{"a move to the state the ticket is in", func(t *testing.T) string {
+			mem, svc, _ := moveSetup(t, "feature@6", "in-progress")
+			return command(t, mem, svc, "/ai start")
+		}, true},
+		{"an /ai ask after the job deadline", conversation(func(_ *forge.Memory, s *Service) {
+			withJobDeadline(s).t = jobStart.Add(51 * time.Minute)
+		}, "/ai ask what?", 7), true},
+		{"a line /ai ask after the job deadline", func(t *testing.T) string {
+			mem, svc, pr := linePull(t, &fakeRunner{}, true)
+			withJobDeadline(svc).t = jobStart.Add(51 * time.Minute)
+			addLine(mem, pr, "dev", "/ai ask why?")
 			handle(t, svc, pr)
 			lines, err := mem.ListLineComments(ctx, pr)
 			if err != nil {

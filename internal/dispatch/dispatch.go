@@ -357,7 +357,7 @@ func (s *Service) answer(ctx context.Context, number int64, cmd Command, a agent
 			// off the issue, so the command ends here and puts back its label (FR-29).
 			s.setAgentLabel(ctx, number, *restore)
 		}
-		return s.T.EditComment(ctx, claim.ID, replyBody(cmd, s.jobRefuseMessage(a.Name)))
+		return s.T.EditComment(ctx, claim.ID, replyBody(cmd, refusal(s.jobRefuseMessage(a.Name))))
 	}
 	is, err := s.T.GetIssue(ctx, number)
 	if err != nil {

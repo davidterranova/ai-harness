@@ -272,7 +272,7 @@ func (s *Service) askLine(ctx context.Context, number int64, cmd Command, pr for
 	}
 	if s.jobOver() {
 		s.logJobStop("command not started: the job's time ran out", number, a.Name)
-		return s.finishLine(ctx, number, claim, cmd, s.jobRefuseMessage(a.Name))
+		return s.finishLine(ctx, number, claim, cmd, refusal(s.jobRefuseMessage(a.Name)))
 	}
 	is, err := s.T.GetIssue(ctx, number)
 	if err != nil {

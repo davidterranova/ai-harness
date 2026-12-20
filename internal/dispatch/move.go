@@ -134,7 +134,7 @@ func (s *Service) pullMoveText(ctx context.Context, number int64, name string) s
 // the ticket may be there already (EC-2), or the reply lists the commands that work.
 func (s *Service) noMove(ctx context.Context, number int64, cmd Command, w workflow.Workflow, state workflow.State) error {
 	if cmd.Verb != workflow.VerbBack && w.MovesInto(cmd.Verb, state) {
-		return s.replyNextOnce(ctx, number, cmd, fmt.Sprintf("This ticket is already in **%s**: nothing to move.", state.Column), number, false)
+		return s.replyNextOnce(ctx, number, cmd, refusal(fmt.Sprintf("This ticket is already in **%s**: nothing to move.", state.Column)), number, false)
 	}
 	moves := w.MoveCommands(state)
 	if len(moves) == 0 {

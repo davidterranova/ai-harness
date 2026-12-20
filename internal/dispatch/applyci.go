@@ -223,10 +223,10 @@ func (s *Service) ciBase(ctx context.Context, ticket forge.Issue) (string, error
 	return s.T.DefaultBranch(ctx)
 }
 
-// ciRefusal logs a refusal and gives its reply.
+// ciRefusal logs a refusal and gives its reply, with the refusal marker.
 func (s *Service) ciRefusal(number int64, cmd Command, digest, why string) string {
 	s.Log.Info("refused to apply a CI handoff", "issue", number, "digest", digest, "author", cmd.Author, "reason", why)
-	return "❌ " + why + "\n\nNothing was written."
+	return refusal("❌ " + why + "\n\nNothing was written.")
 }
 
 // applyCI answers `/ai apply-ci <digest>`.

@@ -90,7 +90,7 @@ func (s *Service) resolveClaimed(ctx context.Context, number int64, cmd Command,
 			// The wake took ai/deferred off the ticket, which holds the claim: the command ends here.
 			s.setAgentLabel(ctx, mine.Number, *restore)
 		}
-		return s.T.EditComment(ctx, mine.ID, replyBody(cmd, why))
+		return s.T.EditComment(ctx, mine.ID, replyBody(cmd, refusal(why)))
 	}
 	return rr.execute(ctx)
 }
