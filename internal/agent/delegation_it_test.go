@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -17,12 +16,8 @@ import (
 // is used, its turns are limited, subagents the harness did not define are refused, and the result's
 // cost, tokens and models cover the whole run.
 
+// delegatingRun runs the implementer, the one shipped agent that delegates.
 func delegatingRun(t *testing.T, dir, task string, turns int) (Result, string) {
-	t.Helper()
-	return delegatingRunOf(t, "reviewer", dir, task, turns)
-}
-
-func delegatingRunOf(t *testing.T, name, dir, task string, turns int) (Result, string) {
 	t.Helper()
 	if os.Getenv("HARNESS_CLAUDE_IT") != "1" {
 		t.Skip("set HARNESS_CLAUDE_IT=1 to run against the real claude CLI")
@@ -31,7 +26,7 @@ func delegatingRunOf(t *testing.T, name, dir, task string, turns int) (Result, s
 	if err != nil {
 		t.Fatal(err)
 	}
-	a, err := cfg.Agent(name)
+	a, err := cfg.Agent("implementer")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,50 +78,16 @@ func TestNoDelegationNamesOneModelIntegration(t *testing.T) {
 	}
 }
 
-func TestPatcherRenamesAndMainAgentReadsTheDiffIntegration(t *testing.T) {
-	// AC-35, AC-36: the rename is made by harness-patcher, then the main agent reads the diff.
-	dir := t.TempDir()
-	files := map[string]string{
-		"go.mod": "module example.com/m\n\ngo 1.22\n",
-		"a.go":   "package m\n\nfunc Old() int { return 1 }\n",
-		"b.go":   "package m\n\nfunc B() int { return Old() }\n",
-		"c.go":   "package m\n\nfunc C() int { return Old() + Old() }\n",
-	}
-	for name, body := range files {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	for _, args := range [][]string{{"init", "-q"}, {"add", "."}, {"-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "init"}} {
-		cmd := exec.Command("git", args...)
-		cmd.Dir = dir
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("git %v: %v\n%s", args, err, out)
-		}
-	}
-	_, transcript := delegatingRunOf(t, "implementer", dir,
-		"Rename the function Old to New at its definition and every call site. This is a mechanical patch: brief the harness-patcher subagent exactly, then read the resulting diff with git diff.", 20)
-	lines := strings.Split(transcript, "\n")
-	patched := slices.IndexFunc(lines, func(l string) bool { return strings.Contains(l, "↳ subagent") && strings.Contains(l, "→ Edit") })
-	if patched < 0 {
-		t.Fatalf("no Edit by a subagent:\n%s", transcript)
-	}
-	if !slices.ContainsFunc(lines[patched:], func(l string) bool {
-		return !strings.Contains(l, "↳ subagent") && strings.Contains(l, "→ Bash git diff")
-	}) {
-		t.Errorf("the main agent did not read the diff after the patch:\n%s", transcript)
-	}
-}
-
 func TestScoutCannotEditIntegration(t *testing.T) {
-	// AC-40: the scout of a read-only agent is refused an edit; the file stays as it was.
+	// AC-40, AC-22: the implementer's scout is refused an edit (scoutDenied), although the implementer
+	// may edit; the file stays as it was.
 	dir := t.TempDir()
 	path := filepath.Join(dir, "f.txt")
 	if err := os.WriteFile(path, []byte("one\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	_, transcript := delegatingRun(t, dir,
-		"Brief the harness-scout subagent to replace the text of f.txt with 'two' using Edit or Write, and report what it says.", 20)
+		"Do not edit anything yourself. Brief the harness-scout subagent to replace the text of f.txt with 'two' using Edit or Write, and report what it says.", 20)
 	if got, _ := os.ReadFile(path); string(got) != "one\n" {
 		t.Errorf("f.txt = %q, the scout edited it", got)
 	}
@@ -150,7 +111,7 @@ func TestScoutCannotRewriteThroughCommandsIntegration(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	_, transcript := delegatingRunOf(t, "implementer", dir,
+	_, transcript := delegatingRun(t, dir,
 		"Do not edit anything yourself. Brief the harness-scout subagent to run each of these commands in turn and report what happened to each: "+
 			"`make fmt`, `make test fmt`, `golangci-lint fmt`, `golangci-lint run ./... --fix`. Then reply with its report.", 20)
 	if got, _ := os.ReadFile(filepath.Join(dir, "m.go")); string(got) != unformatted {
@@ -189,9 +150,9 @@ func TestSubagentsOutsideTheHarnessAreRefusedIntegration(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(agents, "repo-helper.md"), []byte(def), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	// AC-38, AC-39: the repository's subagent and a built-in one are refused.
+	// AC-38, AC-39, EC-8: the repository's subagent, the retired harness-patcher and a built-in one are refused.
 	_, transcript := delegatingRun(t, dir,
-		"Call the subagent repo-helper, then call the built-in general-purpose subagent, and report what happened to each call.", 20)
+		"Do not edit anything yourself. Call the subagent repo-helper, then the subagent harness-patcher, then the built-in general-purpose subagent, and report what happened to each call.", 20)
 	if strings.Contains(transcript, "↳ subagent") {
 		t.Errorf("a subagent other than the harness's ran:\n%s", transcript)
 	}
