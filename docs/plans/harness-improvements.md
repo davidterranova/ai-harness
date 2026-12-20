@@ -521,6 +521,8 @@ The resulting tickets are long, and every later run (challenger, architect, impl
 
 **Size.** XS.
 
+**Status: done** in #389 (PR #392). `architect.md` has a TD-n state a contract and bind a location only when the location is the decision, with the reason, and calls the paths of the Architecture section and of `Components:` a starting map. Both implementer prompts depart from the map without a question and mark each departure `(departs from the design)`: a D-n under decide, a list line of the report under ask. `TestPromptsBindContractsNotPaths` holds the phrases; `TestImplementerDepartsFromTheMapIntegration` holds a real departure. The three recent designs (#338, #362, #377) sized it: 6 of their 18 TD-n named a file, path or function, and no blocking review finding in their 12 pull requests cited a TD-n for where code was put.
+
 ---
 
 ## Tier 3: make the harness improve itself
@@ -704,7 +706,7 @@ The blog: prefer general tools with simple interfaces, and keep narrow ones only
 
 ## Suggested order
 
-1. Next: #8, #9, #10, #11 and #21: cheaper, better runs (#1, #2, #3, #4, #7, #12 and #13 are done; #4 in #373).
+1. Next: #8, #9, #10 and #11: cheaper, better runs (#1, #2, #3, #4, #7, #12, #13 and #21 are done; #4 in #373, #21 in #389).
 2. Then #14 and #16, so the effect of everything above is measured and every later model or prompt change goes through an eval. Then #15. (Raised on 2026-12-20, ahead of #15: the open model questions, the unmeasured move to Opus and whether a designed ticket needs `strong` (#17), all wait on them.)
 3. Then #5 and #6, published together as `feature@10` and `bug@2`. Then #17, #18 and #19.
 4. #20 when the rest has settled.

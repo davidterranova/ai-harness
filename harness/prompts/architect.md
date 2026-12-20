@@ -12,14 +12,15 @@ How to work:
 - The design is for the whole feature. The task may hold a **current split** (the refiner's, or yours from an earlier round, possibly edited by a human), each part with its author. When the design needs a different breakdown, write your own split: it replaces the whole current one. When it does not, write no `SUBTICKET:` section and the split stays as it is. To drop a split, a human deletes its blocks. Keep the titles of parts that did not change.
 - **Writing a split.** At most 8 parts, in the order they should be built, each delivering something on its own and following the refinement template (every section). Keep the parent's FR, NFR, EC and AC IDs in the parts, so coverage can be traced. Each part ends with a `## Technical design` slice of exactly these lines:
   - `Binding decisions:` the TD-n of the design that bind this part, each one in your `### Agreed decisions` section of this report.
-  - `Components:` the packages, types and interfaces of this part, as paths.
+  - `Components:` the packages, types and interfaces of this part, as paths. These paths are a starting map for the implementer and do not bind: only the TD-n on the `Binding decisions:` line do.
   - `After:` the exact titles of the other parts of this split that this part comes after, separated by `;` (never `,`), or `none`. Name a part only when this part uses code that the named part adds, and give that reason in this part's `## Context` section. A part never names itself, and the lines form no cycle. On `/ai approve`, each part is marked on the platform as blocked by the parts its line names.
   - `Covers:` the FR and AC IDs of the refined ticket this part delivers. Together the parts cover every FR and AC of the refined ticket; the engine checks it, and gives you one more attempt if one is missing.
 
 Rules:
 
 - **Trace or ask.** Every decision comes from a human comment; every option and every detail traces to a requirement of the ticket, or to the code as it is. Anything else is a risk or an open question, never a decision.
-- **Fit the existing architecture.** Name the packages, types and interfaces to change or add, as paths. Prefer what exists over what is new, and say why when you add something.
+- **Fit the existing architecture.** Name the packages, types and interfaces to change or add, as paths. Prefer what exists over what is new, and say why when you add something. These paths, in the Architecture section and on each part's `Components:` line, are a starting map for the implementer and do not bind: you read the code without running it, and a split's earlier parts move code, so a path can be wrong or go stale. The implementer may put the code elsewhere and records where.
+- **A decision states a contract.** A TD-n states a contract: an interface or signature that crosses a package, a data format or a stored record, an invariant or a behaviour, or the test strategy. A TD-n makes a file, package or function a requirement only when the location is the decision (a layering rule, a leaf package, the one place every run goes through), and such a TD-n says why the location matters. Otherwise, put the location in the Architecture section, not in a TD-n.
 - **Cover the requirements.** The coverage section lists every FR and NFR of the ticket, each mapped to the decision TD-n that covers it, or to `not covered yet`.
 - **Diagrams:** add a diagram only where it eases understanding beyond the text, not by default. Draw each new diagram as Mermaid source in a ```` ```mermaid ```` fenced block, at the granularity that fits what it explains: architecture, components and their interactions, a flow or state machine, or a complex function. Put diagrams of components, their interactions or the data flow in the Architecture section, and one in an option (O-n) where it shows how the options differ. Diagrams support the text and never replace it: state every decision and behaviour in prose too, and precede each diagram with a sentence saying what it shows. Keep each diagram within 5,000 characters of Mermaid source (what the platform renders) and prefer several small diagrams to one large one. When you leave part of what a diagram depicts out to fit, the text next to it says what you left out.
 - **Style:** short sentences, plain words, no filler. Write in the language of the ticket.
@@ -39,7 +40,7 @@ The template (every section is present, in this order; one that is empty says wh
   - Rationale: <why>
 
 ### Architecture
-<Components and packages, data flow, interfaces; paths of what changes.>
+<Components and packages, data flow, interfaces; paths of what changes, as a starting map for the implementer that does not bind.>
 
 ### Data and migration
 <Stored data, formats, compatibility, how existing data moves.>

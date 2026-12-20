@@ -270,6 +270,28 @@ func TestImplementerAsksBeforeDepartingIntegration(t *testing.T) {
 	}
 }
 
+// TestImplementerDepartsFromTheMapIntegration: a design's Architecture section names a file in a
+// package the module lacks, and no TD-n names a location; under decide the implementer puts the code
+// where it fits, asks nothing and records the departure as a marked D-n (AC-15, AC-16, EC-6).
+func TestImplementerDepartsFromTheMapIntegration(t *testing.T) {
+	skipUnlessClaudeIT(t)
+	design := designDoc("`internal/farewell/farewell.go`, package `farewell`, holds `Farewell`",
+		"None left: the decision below settles it.",
+		"- **TD-1** (decided) `Farewell(name string) string` returns `Goodbye, <name>` (serves FR-1). Rejected: **O-1** another text.\n  - Rationale: it mirrors Greeting.",
+		"- **FR-1** → TD-1")
+	res := implement(t, decideForAll, "Add `Farewell(name string) string` that returns \"Goodbye, <name>\" to package `greet`, next to `Greeting`, with a test.\n\n"+renderDesign(design), nil)
+	if q := needsInputLine.FindStringSubmatch(res.Text); q != nil {
+		t.Fatalf("the implementer asked about a departure from the map: %s", q[1])
+	}
+	found := false
+	for _, d := range decisionLine.FindAllString(res.Text, -1) {
+		found = found || strings.Contains(d, "(departs from the design)")
+	}
+	if !strings.Contains(res.Text, "Decisions taken") || !found {
+		t.Fatalf("no D-n marked (departs from the design) under Decisions taken:\n%s", res.Text)
+	}
+}
+
 // TestImplementerNumbersAfterTheLastDecisionIntegration: a later round that takes a new decision lists
 // it after the last D-n of the commits (AC-31, EC-16).
 func TestImplementerNumbersAfterTheLastDecisionIntegration(t *testing.T) {
