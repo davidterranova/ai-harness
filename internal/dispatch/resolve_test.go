@@ -61,8 +61,14 @@ func newResolveEnv(t *testing.T, status string, work *fakeWork, replies ...agent
 // command posts `/ai resolve-conflicts <args>` by dev on an issue, handles it and returns its id.
 func (e *resolveEnv) command(t *testing.T, on int64, args string) int64 {
 	t.Helper()
+	return e.commandAs(t, "dev", on, args)
+}
+
+// commandAs is command, posted by author.
+func (e *resolveEnv) commandAs(t *testing.T, author string, on int64, args string) int64 {
+	t.Helper()
 	ctx := context.Background()
-	e.mem.AddComment(on, "dev", strings.TrimSpace("/ai resolve-conflicts "+args))
+	e.mem.AddComment(on, author, strings.TrimSpace("/ai resolve-conflicts "+args))
 	comments, _ := e.mem.ListComments(ctx, on)
 	id := comments[len(comments)-1].ID
 	if _, err := e.svc.HandleIssue(ctx, on); err != nil {
@@ -453,6 +459,7 @@ func TestResolveConflictsRefusals(t *testing.T) {
 		name    string
 		status  string
 		labels  []string
+		allowed string                                  // who posts the command, from HARNESS_ALLOWED_USERS; "" for dev
 		arrange func(t *testing.T, e *resolveEnv) int64 // the issue the command goes on; 0 for the ticket
 		want    string
 	}{
@@ -465,15 +472,46 @@ func TestResolveConflictsRefusals(t *testing.T) {
 		{name: "paused", status: "status/in-review", labels: []string{labelPaused}, want: "`/ai resume` it first"},
 		{name: "the pull request is closed", status: "status/in-review", want: "has no open pull request: there is nothing to bring up to date",
 			arrange: func(t *testing.T, e *resolveEnv) int64 { e.mem.Pulls[0].Open = false; return 0 }},
-		{name: "a person's pull request", status: "status/in-review", want: "was not opened by the harness account",
-			arrange: func(t *testing.T, e *resolveEnv) int64 { e.mem.Pulls[0].Author = "dev"; return 0 }},
-		{name: "a pull request linked to no ticket", status: "status/in-review", want: "is not linked to a ticket",
+		{name: "a person's pull request, from an allowed user without write access", status: "status/in-review", allowed: "teammate",
+			want:    "Pull request #900 was opened by @alice: on a pull request the harness did not open, `/ai resolve-conflicts` takes the command from its author or from a user with write access",
+			arrange: func(t *testing.T, e *resolveEnv) int64 { e.mem.Pulls[0].Author = "alice"; return e.pr.Number }},
+		{name: "a person's pull request linked to a closed ticket", status: "status/in-review", want: "Ticket #5 is closed",
 			arrange: func(t *testing.T, e *resolveEnv) int64 {
-				pr, err := e.mem.CreatePullRequest(ctx, forge.PullRequest{Head: "ai-ci/5-0123456789ab", Base: "main", Title: "ci", Body: "Refs #5"})
+				e.mem.Pulls[0].Author = "alice"
+				if err := e.mem.CloseIssue(ctx, 5); err != nil {
+					t.Fatal(err)
+				}
+				return e.pr.Number
+			}},
+		{name: "a fork's pull request", status: "status/in-review", want: "is in the fork `someone/r`, and the harness pushes only to branches of this repository. Merge `main` into `ai/5-x` by hand",
+			arrange: func(t *testing.T, e *resolveEnv) int64 {
+				return e.mem.AddForkPullRequest(forge.PullRequest{Head: "ai/5-x", Base: "main", Title: "x", Author: "someone"}, "someone/r").Number
+			}},
+		{name: "a deleted fork's pull request", status: "status/in-review", want: "is in a fork that no longer exists",
+			arrange: func(t *testing.T, e *resolveEnv) int64 {
+				return e.mem.AddForkPullRequest(forge.PullRequest{Head: "docs/x", Base: "main", Title: "x", Author: "someone"}, "").Number
+			}},
+		{name: "a pull request from the default branch", status: "status/in-review", want: "is `main`, the repository's default branch",
+			arrange: func(t *testing.T, e *resolveEnv) int64 {
+				pr, err := e.mem.CreatePullRequest(ctx, forge.PullRequest{Head: "main", Base: "release", Title: "x", Author: "dev"})
 				if err != nil {
 					t.Fatal(err)
 				}
 				return pr.Number
+			}},
+		{name: "a ticket with two people's pull requests", status: "status/in-review", want: "Ticket #5 has 2 open pull requests (#900, #901) and none is the harness's `ai/5-…` one. Post `/ai resolve-conflicts` on the pull request",
+			arrange: func(t *testing.T, e *resolveEnv) int64 {
+				e.mem.Pulls[0].Author, e.mem.Pulls[0].Head = "alice", "docs/x"
+				if _, err := e.mem.CreatePullRequest(ctx, forge.PullRequest{Head: "docs/y", Base: "main", Title: "y", Body: "Closes #5", Author: "bob"}); err != nil {
+					t.Fatal(err)
+				}
+				return 0
+			}},
+		{name: "a fork's pull request found for the ticket", status: "status/in-review", want: "is in the fork `someone/r`",
+			arrange: func(t *testing.T, e *resolveEnv) int64 {
+				e.mem.Pulls[0].Open = false
+				e.mem.AddForkPullRequest(forge.PullRequest{Head: "docs/x", Base: "main", Title: "x", Body: "Closes #5", Author: "someone"}, "someone/r")
+				return 0
 			}},
 		{name: "a closed ticket", status: "status/in-review", want: "is closed",
 			arrange: func(t *testing.T, e *resolveEnv) int64 {
@@ -497,7 +535,13 @@ func TestResolveConflictsRefusals(t *testing.T) {
 				}
 			}
 			before := e.labels(t).Labels
-			id := e.command(t, on, "")
+			var id int64
+			if tt.allowed != "" {
+				e.svc.AllowedUsers = []string{tt.allowed}
+				id = e.commandAs(t, tt.allowed, on, "")
+			} else {
+				id = e.command(t, on, "")
+			}
 			got := e.replies(on, id)
 			if len(got) != 1 || !strings.Contains(got[0], tt.want) {
 				t.Fatalf("replies %q, want one with %q", got, tt.want)

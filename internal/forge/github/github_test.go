@@ -422,6 +422,31 @@ func TestMarkPullRequestReadyOfAnUnknownNumberIsNotFound(t *testing.T) {
 	}
 }
 
+// A pull request's head is in the repository, a fork, or a fork GitHub no longer returns (FR-14).
+func TestPullRequestsTellAForkHead(t *testing.T) {
+	c, _ := newFake(t, map[string]func(http.ResponseWriter, string){"GET /pulls": ok(`[
+		{"number":3,"state":"open","head":{"ref":"docs/x","repo":{"id":9,"full_name":"someone/r"}},"base":{"ref":"main","repo":{"id":1,"full_name":"o/r"}}},
+		{"number":4,"state":"open","head":{"ref":"docs/y","repo":null},"base":{"ref":"main","repo":{"id":1,"full_name":"o/r"}}},
+		{"number":5,"state":"open","head":{"ref":"docs/x","repo":{"id":1,"full_name":"o/r"}},"base":{"ref":"main","repo":{"id":1,"full_name":"o/r"}}}]`)})
+	ctx := context.Background()
+	prs, err := c.ListPullRequests(ctx)
+	if err != nil || len(prs) != 3 {
+		t.Fatalf("prs = %+v, %v", prs, err)
+	}
+	want := []struct {
+		fork bool
+		repo string
+	}{{true, "someone/r"}, {true, ""}, {false, ""}}
+	for i, w := range want {
+		if prs[i].Fork != w.fork || prs[i].HeadRepo != w.repo {
+			t.Errorf("#%d: fork %v, head repository %q; want %v, %q", prs[i].Number, prs[i].Fork, prs[i].HeadRepo, w.fork, w.repo)
+		}
+	}
+	if found, err := c.FindPullRequest(ctx, "docs/x"); err != nil || found.Number != 5 {
+		t.Errorf("FindPullRequest(docs/x) = #%d, %v; want the repository's #5", found.Number, err)
+	}
+}
+
 func TestCreatePullRequestAsDraft(t *testing.T) {
 	for _, draft := range []bool{true, false} {
 		c, f := newFake(t, map[string]func(http.ResponseWriter, string){"POST /pulls": ok(fmt.Sprintf(`{"number":3,"draft":%v}`, draft))})

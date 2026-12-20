@@ -88,6 +88,15 @@ const applyLead = "Read it, then apply it yourself"
 // not push them, the patch and how to apply it. status says where the changes are (ciNotInDiff…);
 // where says where to apply them ("on the branch `ai/4-x`").
 func ciSection(c ciChanges, status, where string) string {
+	return ciSectionFor(c, status, where, true)
+}
+
+// byHandOnly says why a patch on a pull request the harness did not open is applied by hand.
+const byHandOnly = "`/ai apply-ci` does not apply it: it works on the harness's own pull requests only"
+
+// ciSectionFor is ciSection; byCommand is false on a pull request the harness did not open, where
+// `/ai apply-ci` does not apply (D13), so the section says to apply the patch by hand.
+func ciSectionFor(c ciChanges, status, where string, byCommand bool) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "### CI changes for you to apply\n\nThe agent changed CI files, which agents may not push: a branch's workflows run with the repository's secrets before anyone reviews them. %s: %s.\n\n", status, quoteAll(c.paths()))
 	b.WriteString(handoffMarker(c) + "\n\n")
@@ -97,7 +106,11 @@ func ciSection(c ciChanges, status, where string) string {
 		return b.String()
 	}
 	fence := codeFence(patch)
-	fmt.Fprintf(&b, "%s %s: save it as `ci.patch`, run `git apply ci.patch`, commit and push. To apply it as is, comment `/ai apply-ci %s`.\n\n%s%sdiff\n%s%s\n\n</details>\n", applyLead, where, patchDigest(patch), cihandoff.DetailsOpen, fence, patch, fence)
+	how := fmt.Sprintf("To apply it as is, comment `/ai apply-ci %s`.", patchDigest(patch))
+	if !byCommand {
+		how = "Apply it by hand: " + byHandOnly + "."
+	}
+	fmt.Fprintf(&b, "%s %s: save it as `ci.patch`, run `git apply ci.patch`, commit and push. %s\n\n%s%sdiff\n%s%s\n\n</details>\n", applyLead, where, how, cihandoff.DetailsOpen, fence, patch, fence)
 	return b.String()
 }
 
@@ -130,10 +143,16 @@ func (r *stateRun) withCIKept(t task) task {
 
 // ciNote is the line of the run's report on the ticket that points at the handoff, and says how to
 // apply it: by command when the patch is shown, by hand when it is too large to show.
-func ciNote(c ciChanges, at string) string {
+func ciNote(c ciChanges, at string) string { return ciNoteFor(c, at, true) }
+
+// ciNoteFor is ciNote; byCommand is false on a pull request the harness did not open (ciSectionFor).
+func ciNoteFor(c ciChanges, at string, byCommand bool) string {
 	note := fmt.Sprintf("The agent changed CI files (%s), which agents may not push. A human must apply them: the patch is in %s.", quoteAll(c.paths()), at)
 	patch := c.patch()
-	if len(patch) > ciPatchLimit {
+	switch {
+	case !byCommand:
+		return note + " Apply it by hand: " + byHandOnly + "."
+	case len(patch) > ciPatchLimit:
 		return note + " It is too large to apply by command: apply it by hand."
 	}
 	return note + fmt.Sprintf(" To apply it as is, comment `/ai apply-ci %s`.", patchDigest(patch))

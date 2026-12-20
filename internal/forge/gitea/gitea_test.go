@@ -149,6 +149,42 @@ func TestListMergedPullRequestsKeepsOnlyMergedOnes(t *testing.T) {
 	}
 }
 
+// A pull request's head is in the repository, a fork, or a fork Gitea no longer returns (FR-14), and
+// FindPullRequest never returns a fork's branch of the same name.
+func TestPullRequestsTellAForkHead(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = fmt.Fprint(w, `[
+			{"number":3,"state":"open","head":{"ref":"docs/x","repo_id":9,"repo":{"full_name":"someone/r"}},"base":{"ref":"main","repo_id":1}},
+			{"number":4,"state":"open","head":{"ref":"docs/y","repo_id":8,"repo":null},"base":{"ref":"main","repo_id":1}},
+			{"number":5,"state":"open","head":{"ref":"docs/x","repo_id":1,"repo":{"full_name":"o/r"}},"base":{"ref":"main","repo_id":1}}]`)
+	}))
+	defer srv.Close()
+	c, err := New(forge.Config{URL: srv.URL, Token: "secret", Repo: "o/r"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	prs, err := c.ListPullRequests(ctx)
+	if err != nil || len(prs) != 3 {
+		t.Fatalf("prs = %+v, %v", prs, err)
+	}
+	want := []struct {
+		fork bool
+		repo string
+	}{{true, "someone/r"}, {true, ""}, {false, ""}}
+	for i, w := range want {
+		if prs[i].Fork != w.fork || prs[i].HeadRepo != w.repo {
+			t.Errorf("#%d: fork %v, head repository %q; want %v, %q", prs[i].Number, prs[i].Fork, prs[i].HeadRepo, w.fork, w.repo)
+		}
+	}
+	if found, err := c.FindPullRequest(ctx, "docs/x"); err != nil || found.Number != 5 {
+		t.Errorf("FindPullRequest(docs/x) = #%d, %v; want the repository's #5", found.Number, err)
+	}
+	if _, err := c.FindPullRequest(ctx, "docs/y"); !errors.Is(err, forge.ErrNotFound) {
+		t.Errorf("FindPullRequest(docs/y) = %v, want ErrNotFound: only a fork has it", err)
+	}
+}
+
 func TestListIssuesPaginatesAndDropsPullRequests(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "token secret" {

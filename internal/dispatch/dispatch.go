@@ -153,13 +153,19 @@ const pausedReply = "⏸️ The harness is paused (the `HARNESS_PAUSED` Actions 
 // users always may. Anyone else needs write access, which only a bot with admin rights can look up
 // (Gitea answers 403 otherwise); a lookup the bot is not allowed to make means no.
 func (s *Service) mayCommand(ctx context.Context, user string) (bool, error) {
-	if owner, _, _ := strings.Cut(s.Repo, "/"); strings.EqualFold(user, owner) {
-		return true, nil
-	}
 	for _, u := range s.AllowedUsers {
 		if strings.EqualFold(strings.TrimSpace(u), user) {
 			return true, nil
 		}
+	}
+	return s.mayWrite(ctx, user)
+}
+
+// mayWrite tells whether a user has write access to the repository: its owner does; anyone else as
+// the platform says, and a lookup the bot is not allowed to make means no.
+func (s *Service) mayWrite(ctx context.Context, user string) (bool, error) {
+	if owner, _, _ := strings.Cut(s.Repo, "/"); strings.EqualFold(user, owner) {
+		return true, nil
 	}
 	p, err := s.T.Permission(ctx, user)
 	if errors.Is(err, forge.ErrForbidden) {

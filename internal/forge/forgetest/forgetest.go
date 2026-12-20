@@ -61,6 +61,9 @@ type Fixture struct {
 	// the reads of known runs (the live suite without FORGE_IT_RUN_SUCCESS and FORGE_IT_RUN_FAILURE);
 	// an unknown run is read in any case.
 	Runs []forge.Run
+	// ForkPull is an open pull request of the repository whose head is in a fork, with the fork's
+	// owner/name as HeadRepo. Nil skips the fork check (the live suite without FORGE_IT_FORK_PULL).
+	ForkPull *forge.PullRequest
 }
 
 // Run checks the adapter that setup returns against the contract. setup is called once per check.
@@ -82,6 +85,7 @@ func Run(t *testing.T, setup func(t *testing.T) Fixture) {
 		{"parts", checkParts},
 		{"boards", checkBoards},
 		{"pull requests", checkPullRequests},
+		{"fork pull request", checkForkPullRequest},
 		{"line comments", checkLineComments},
 		{"draft pull requests", checkDraftPullRequests},
 		{"close pull request", checkClosePullRequest},
@@ -118,6 +122,43 @@ func LiveRuns(t *testing.T) []forge.Run {
 		runs = append(runs, forge.Run{ID: id, Status: forge.RunCompleted, Conclusion: v.conclusion})
 	}
 	return runs
+}
+
+// LiveForkPull is Fixture.ForkPull for a live suite: the open pull request FORGE_IT_FORK_PULL names,
+// whose head is in a fork. Without it, it logs why and returns nil, and the fork check is skipped.
+func LiveForkPull(t *testing.T) *forge.PullRequest {
+	t.Helper()
+	n, err := strconv.ParseInt(os.Getenv("FORGE_IT_FORK_PULL"), 10, 64)
+	if err != nil || n <= 0 {
+		t.Log("set FORGE_IT_FORK_PULL to the number of an open pull request of the scratch repository from a fork to check that it reads as one")
+		return nil
+	}
+	return &forge.PullRequest{Number: n}
+}
+
+// checkForkPullRequest reads the fixture's fork pull request in the open list: it reads as from a fork,
+// and FindPullRequest never returns it for its branch name.
+func checkForkPullRequest(t *testing.T, f Fixture) {
+	if f.ForkPull == nil {
+		t.Skip("no pull request from a fork to read (FORGE_IT_FORK_PULL)")
+	}
+	ctx := context.Background()
+	open, err := f.Forge.ListPullRequests(ctx)
+	must(t, err, "list pull requests")
+	i := slices.IndexFunc(open, func(p forge.PullRequest) bool { return p.Number == f.ForkPull.Number })
+	if i < 0 {
+		t.Fatalf("open pull requests miss the fork's #%d", f.ForkPull.Number)
+	}
+	got := open[i]
+	if !got.Fork {
+		t.Errorf("pull request #%d from a fork does not read as one: %+v", got.Number, got)
+	}
+	if f.ForkPull.HeadRepo != "" && got.HeadRepo != f.ForkPull.HeadRepo {
+		t.Errorf("pull request #%d: head repository %q, want %q", got.Number, got.HeadRepo, f.ForkPull.HeadRepo)
+	}
+	if found, err := f.Forge.FindPullRequest(ctx, got.Head); err == nil && found.Number == got.Number {
+		t.Errorf("FindPullRequest(%q) returned the fork's pull request #%d", got.Head, got.Number)
+	}
 }
 
 // checkRuns reads each run of the fixture, then an id no run has, which is ErrNotFound.
@@ -666,11 +707,16 @@ func checkPullRequests(t *testing.T, f Fixture) {
 	if found.Number != pr.Number {
 		t.Errorf("found pull request #%d, want #%d", found.Number, pr.Number)
 	}
+	if pr.Fork || found.Fork || pr.HeadRepo != "" || found.HeadRepo != "" {
+		t.Errorf("a pull request from a branch of the repository reads as from a fork: created %+v, found %+v", pr, found)
+	}
 
 	open, err := f.Forge.ListPullRequests(ctx)
 	must(t, err, "list pull requests")
-	if !slices.ContainsFunc(open, func(p forge.PullRequest) bool { return p.Number == pr.Number }) {
+	if i := slices.IndexFunc(open, func(p forge.PullRequest) bool { return p.Number == pr.Number }); i < 0 {
 		t.Errorf("open pull requests miss #%d", pr.Number)
+	} else if open[i].Fork {
+		t.Errorf("listed pull request #%d reads as from a fork", pr.Number)
 	}
 	merged, err := f.Forge.ListMergedPullRequests(ctx)
 	must(t, err, "list merged pull requests")

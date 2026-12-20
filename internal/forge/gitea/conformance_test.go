@@ -33,10 +33,11 @@ func TestGiteaConformance(t *testing.T) {
 
 	forgetest.Run(t, func(*testing.T) forgetest.Fixture {
 		return forgetest.Fixture{
-			Forge: c,
-			Login: login,
-			Admin: c,
-			Runs:  forgetest.LiveRuns(t),
+			Forge:    c,
+			Login:    login,
+			Admin:    c,
+			Runs:     forgetest.LiveRuns(t),
+			ForkPull: forgetest.LiveForkPull(t),
 			LineComment: func(t *testing.T, pull int64, path string, line int, body string) {
 				if _, err := c.createLineComment(ctx, pull, path, line, body); err != nil {
 					t.Fatalf("comment on a line of #%d: %v", pull, err)

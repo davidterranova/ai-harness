@@ -148,6 +148,12 @@ type PullRequest struct {
 	// Draft is set on a pull request that is not ready for review. Set on the one passed to
 	// CreatePullRequest, it opens the pull request as a draft; MarkPullRequestReady clears it.
 	Draft bool
+	// Fork is set when the head branch is in another repository than the base, or in a repository the
+	// platform no longer returns (a deleted fork). The engine never pushes to such a head.
+	Fork bool
+	// HeadRepo is the owner/name of the head's repository when Fork is set and the platform returns
+	// it, "" otherwise.
+	HeadRepo string
 }
 
 // Label is a repository label, known by its name. Exclusive tells whether the adapter keeps it the

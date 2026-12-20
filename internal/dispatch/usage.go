@@ -269,6 +269,21 @@ func (s *Service) ticketSpend(ctx context.Context, ticket int64, comments []forg
 	return sp.total, nil
 }
 
+// pullSpend adds up the costs of every run reported on a pull request linked to no ticket, each once:
+// in its conversation, its reviews and its line threads. Such a pull request is a ticket of its own,
+// as `harness stats` reads it.
+func (s *Service) pullSpend(ctx context.Context, pull int64) (float64, error) {
+	items, err := s.newRunSource().pullItems(ctx, pull)
+	if err != nil {
+		return 0, err
+	}
+	sp := s.newSpend()
+	for _, it := range items {
+		sp.add(pull, it.id, it.author, it.body)
+	}
+	return sp.total, nil
+}
+
 // spendOf counts the runs ticketSpend adds up, with what each agent's runs cost.
 func (s *Service) spendOf(ctx context.Context, ticket int64, comments []forge.Comment) (*spend, error) {
 	sp := s.newSpend()
