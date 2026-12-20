@@ -2,23 +2,32 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"time"
 
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/digest"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/dispatch"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/stats"
 )
 
 // runDigest posts the weekly digest issue in FORGE_REPO, covering that repository, read with the
-// bot's token.
+// bot's token, then runs the retro on it unless --no-retro is given (#435).
 func runDigest(ctx context.Context, args []string, stdout, stderr io.Writer, getenv func(string) string) error {
+	start := time.Now()
 	fs := flag.NewFlagSet("digest", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	removed := removedFlags(fs, noRegistry, "registry")
 	days := fs.Int("days", 7, "length of the period, in days, ending now")
-	dryRun := fs.Bool("dry-run", false, "print the digest instead of posting it")
+	dryRun := fs.Bool("dry-run", false, "print the digest, and the retro's report and action, instead of posting them")
+	noRetro := fs.Bool("no-retro", false, "post the digest without running the retro agent")
 	botFlag := fs.String("bot", "", "login of the harness account whose comments report runs; the token's owner when empty")
 	harnessDir := fs.String("harness", defaultHarnessDir(getenv), "harness directory: claude.yaml gives the default ticket budget")
 	if err := fs.Parse(args); err != nil {
@@ -46,20 +55,151 @@ func runDigest(ctx context.Context, args []string, stdout, stderr io.Writer, get
 	if err != nil {
 		return err
 	}
-	collected := []digest.Repo{digest.Collect(ctx, cfg.Repo, homeClient, bot, budgets, signals{budgets}, from, to, log)}
-	body := digest.Render(collected, from, to, cfg.URL)
+	repo := digest.Collect(ctx, cfg.Repo, homeClient, bot, budgets, signals{budgets}, from, to, log)
+	body := digest.Render([]digest.Repo{repo}, from, to, cfg.URL)
 	if runID := getenv("GITHUB_RUN_ID"); runID != "" {
 		body += fmt.Sprintf("\n<sub>Posted by `harness digest` · [run](%s)</sub>\n", homeClient.RunURL(runID))
 	}
 	title := digest.Title(to)
+	var number int64
 	if *dryRun {
-		_, err := fmt.Fprintf(stdout, "# %s\n\n%s", title, body)
-		return err
+		if _, err := fmt.Fprintf(stdout, "# %s\n\n%s", title, body); err != nil {
+			return err
+		}
+	} else {
+		is, err := digest.Publish(ctx, homeClient, title, body)
+		if err != nil {
+			return err
+		}
+		if _, err := fmt.Fprintf(stdout, "posted #%d: %s\n", is.Number, title); err != nil {
+			return err
+		}
+		number = is.Number
 	}
-	is, err := digest.Publish(ctx, homeClient, title, body)
+	if *noRetro {
+		return nil
+	}
+	deadline, err := jobDeadline(start, defaultJobTimeout)
 	if err != nil {
 		return err
 	}
-	_, err = fmt.Fprintf(stdout, "posted #%d: %s\n", is.Number, title)
+	dir, err := os.Getwd()
+	if err != nil {
+		return err
+	}
+	svc := &dispatch.Service{
+		T: homeClient, Bot: bot, Log: log, Repo: homeClient.Repo(), Dir: dir,
+		RunURL: homeClient.RunURL(getenv("GITHUB_RUN_ID")), RunID: getenv("GITHUB_RUN_ID"),
+		Deadline: deadline, JobTimeout: defaultJobTimeout,
+	}
+	return retroStep{
+		svc: svc, src: homeClient, repo: repo, body: body, digest: number, to: to, serverURL: cfg.URL,
+		paused: isTrue(getenv("HARNESS_PAUSED")), dryRun: *dryRun, stdout: stdout,
+		plan: func() ([]byte, error) { return os.ReadFile(filepath.Join(dir, digest.PlanFile)) },
+		load: func() (agent.Config, agent.Runner, error) {
+			agents, err := agent.Load(os.DirFS(*harnessDir))
+			if err != nil {
+				return agent.Config{}, nil, fmt.Errorf("agents: %w", err)
+			}
+			proj := stats.ReadProject(ctx, homeClient, log)
+			if agents, err = agents.ForRepo(proj.Repo()); err != nil {
+				return agent.Config{}, nil, fmt.Errorf("project.yaml: %w", err)
+			}
+			return agents, claudeRunner(agents.Claude, proj.Claude.Auth, os.Environ(), getenv, log), nil
+		},
+	}.run(ctx)
+}
+
+// retroStep is the retro after the digest is posted, or printed in a dry run (#435). Its failures are
+// noted on the digest issue and logged, never returned: only a failure to print the dry run's output
+// is (FR-11, NFR-3).
+type retroStep struct {
+	svc       *dispatch.Service // the service without its agents and runner, which load gives
+	src       digest.Source
+	repo      digest.Repo
+	body      string
+	digest    int64 // the digest issue; 0 in a dry run
+	to        time.Time
+	serverURL string
+	paused    bool
+	dryRun    bool
+	stdout    io.Writer
+	// plan reads docs/plans/harness-improvements.md from the checkout; load gives the agents and the
+	// runner, only when the agent is to run.
+	plan func() ([]byte, error)
+	load func() (agent.Config, agent.Runner, error)
+}
+
+// run checks, in the order of the ticket's flowchart, the pause, the collection and a quiet week, then
+// runs the retro; each skip is noted instead (FR-4, FR-13, EC-12).
+func (st retroStep) run(ctx context.Context) error {
+	res := st.retro(ctx)
+	if !st.dryRun {
+		return nil
+	}
+	return printRetro(st.stdout, res)
+}
+
+func (st retroStep) retro(ctx context.Context) dispatch.RetroResult {
+	s := st.svc
+	if st.paused {
+		return s.RetroNote(ctx, st.digest, dispatch.RetroPausedNote, st.dryRun)
+	}
+	if st.repo.Err != nil {
+		return s.RetroNote(ctx, st.digest, dispatch.RetroInputsNote(st.repo.Err), st.dryRun)
+	}
+	closed, err := digest.ClosedSince(ctx, st.src, st.to)
+	if err != nil {
+		s.Log.Error("retro inputs not read", "issue", st.digest, "agent", dispatch.RetroAgent, "error", err)
+		return s.RetroNote(ctx, st.digest, dispatch.RetroInputsNote(err), st.dryRun)
+	}
+	overview, note := st.overview()
+	in := digest.RetroInput(st.repo, st.body, closed, overview, note, st.serverURL)
+	if in.Quiet() {
+		return s.RetroNote(ctx, st.digest, dispatch.RetroQuietNote, st.dryRun)
+	}
+	agents, runner, err := st.load()
+	if err != nil {
+		s.Log.Error("retro not started", "issue", st.digest, "agent", dispatch.RetroAgent, "error", err)
+		return s.RetroNote(ctx, st.digest, "The retro could not start: "+err.Error(), st.dryRun)
+	}
+	s.Agents, s.Runner = agents, runner
+	return s.Retro(ctx, st.digest, in, st.dryRun)
+}
+
+// overview is the plan's Overview section, or why the task has none (EC-11).
+func (st retroStep) overview() (text, note string) {
+	b, err := st.plan()
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return "", digest.PlanFile + " was not found in the checkout."
+	case err != nil:
+		return "", digest.PlanFile + " could not be read: " + err.Error()
+	}
+	text, ok := digest.PlanOverview(string(b))
+	if !ok {
+		return "", "The Overview section of " + digest.PlanFile + " was not found."
+	}
+	return text, ""
+}
+
+// printRetro writes a dry run's retro: the action, the report or the failure, and the comment the
+// digest issue would get (FR-12).
+func printRetro(w io.Writer, res dispatch.RetroResult) error {
+	out := fmt.Sprintf("\n# Retro\n\nAction: %s\n", res.Action)
+	if res.Title != "" {
+		out += fmt.Sprintf("Title: %s\n", res.Title)
+	}
+	if res.Err != nil {
+		out += fmt.Sprintf("Failure: %s\n", res.Err)
+	}
+	if res.Report != "" {
+		out += "\n## Report\n\n" + res.Report + "\n"
+	}
+	if res.Body != "" && res.Action == dispatch.RetroOpen {
+		out += "\n## Issue body\n\n" + res.Body + "\n"
+	}
+	out += "\n## Comment on the digest\n\n" + res.Comment + "\n"
+	_, err := io.WriteString(w, out)
 	return err
 }

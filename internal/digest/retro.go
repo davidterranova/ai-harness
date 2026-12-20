@@ -1,0 +1,135 @@
+package digest
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"time"
+
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/dispatch"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/stats"
+)
+
+// Failure is a failed or deferred run of the period, with the first line of the comment that reports
+// it: empty for a review or a line comment, which only have their link.
+type Failure struct {
+	Ticket    int64
+	Run       stats.Run
+	FirstLine string
+}
+
+// RecentDays is how far back the closed issues the retro must not repeat go (FR-3, A-12).
+const RecentDays = 30
+
+// failures are the failed and deferred runs of tickets from since to to, each run once, in ticket
+// order (FR-3).
+func failures(tickets []stats.Ticket, comments []forge.Comment, since, to time.Time) []Failure {
+	bodies := make(map[int64]string, len(comments))
+	for _, c := range comments {
+		bodies[c.ID] = c.Body
+	}
+	var out []Failure
+	for _, t := range tickets {
+		for _, r := range t.Runs {
+			if r.Continues || (!r.Failed && !r.Deferred) || r.At.Before(since) || r.At.After(to) {
+				continue
+			}
+			f := Failure{Ticket: t.Number, Run: r}
+			if r.Place.Comment != 0 {
+				f.FirstLine = firstLine(bodies[r.Place.Comment])
+			}
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+// firstLine is the first non-empty line of a comment, on one line and at most 200 bytes.
+func firstLine(body string) string {
+	for _, l := range strings.Split(body, "\n") {
+		if l = oneLine(l); l != "" {
+			if len(l) > 200 {
+				l = strings.ToValidUTF8(l[:200], "") + " …"
+			}
+			return l
+		}
+	}
+	return ""
+}
+
+// fixComments are the `/ai fix` comments of people in comments (FR-3).
+func fixComments(comments []forge.Comment, bot string) []forge.Comment {
+	var out []forge.Comment
+	for _, c := range comments {
+		if c.Author == bot {
+			continue
+		}
+		if verb, _, ok := dispatch.ParseCommand(c.Body); ok && verb == "fix" {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// ClosedSince lists the closed issues of src updated in the RecentDays before to (A-12).
+func ClosedSince(ctx context.Context, src Source, to time.Time) ([]forge.Issue, error) {
+	closed, err := src.ListIssues(ctx, forge.ListFilter{Since: to.AddDate(0, 0, -RecentDays)})
+	if err != nil {
+		return nil, fmt.Errorf("list the issues closed in the last %d days: %w", RecentDays, err)
+	}
+	return closed, nil
+}
+
+// RetroInput is the retro's input from the digest of repository r (FR-3): rendered is the digest just
+// rendered, closed the issues ClosedSince lists, overview the plan's Overview section and note why it is
+// missing. serverURL links the runs and comments.
+func RetroInput(r Repo, rendered string, closed []forge.Issue, overview, note, serverURL string) dispatch.RetroInput {
+	in := dispatch.RetroInput{Repo: r.Name, Digest: rendered, Overview: overview, OverviewNote: note}
+	for _, f := range r.Failures {
+		in.Runs = append(in.Runs, dispatch.RetroRun{
+			Ticket: f.Ticket, Agent: f.Run.Agent, Deferred: f.Run.Deferred, Cause: string(f.Run.Cause),
+			FirstLine: f.FirstLine, Link: f.Run.Place.Link(serverURL, r.Name),
+		})
+	}
+	for _, p := range r.Problems {
+		in.Problems = append(in.Problems, dispatch.RetroProblem{Text: p.Text, Links: p.Links(serverURL, r.Name)})
+	}
+	for _, c := range r.Fixes {
+		_, args, _ := dispatch.ParseCommand(c.Body)
+		in.Fixes = append(in.Fixes, dispatch.RetroFix{
+			Ticket: c.Number, Author: c.Author, Text: args,
+			Link: stats.Place{Number: c.Number, Comment: c.ID}.Link(serverURL, r.Name),
+		})
+	}
+	for _, is := range r.Open {
+		in.Issues = append(in.Issues, dispatch.RetroIssue{Number: is.Number, Title: is.Title, Open: true})
+	}
+	for _, is := range closed {
+		in.Issues = append(in.Issues, dispatch.RetroIssue{Number: is.Number, Title: is.Title})
+	}
+	return in
+}
+
+// PlanFile is the plan whose Overview the retro reads, relative to the checkout.
+const PlanFile = "docs/plans/harness-improvements.md"
+
+// PlanOverview is the `## Overview` section of the plan's Markdown, without its heading, up to the next
+// `## ` heading; ok is false when it has none (EC-11).
+func PlanOverview(markdown string) (string, bool) {
+	lines := strings.Split(markdown, "\n")
+	for i, l := range lines {
+		if strings.TrimSpace(l) != "## Overview" {
+			continue
+		}
+		end := len(lines)
+		for j := i + 1; j < len(lines); j++ {
+			if strings.HasPrefix(lines[j], "## ") {
+				end = j
+				break
+			}
+		}
+		return strings.TrimSpace(strings.Join(lines[i+1:end], "\n")), true
+	}
+	return "", false
+}
