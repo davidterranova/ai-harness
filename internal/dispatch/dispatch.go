@@ -398,7 +398,7 @@ func (s *Service) answer(ctx context.Context, number int64, cmd Command, a agent
 		}
 		s.setAgentLabel(ctx, number, keep)
 		body := fmt.Sprintf("**ai-harness**: the `%s` agent could not answer: %s\n\n%s\n\n%s",
-			a.Name, oneLine(runErr.Error()), askRetryLine(runErr, s.RunURL), s.closing(s.askUsage(ctx, is, pr, claim.ID, false), a, res, usage.Failed))
+			a.Name, oneLine(runErr.Error()), askRetryLine(runErr, s.RunURL), s.closing(s.askUsage(ctx, is, pr, claim.ID, false).failedWith(runErr), a, res, usage.Failed))
 		return s.postAnswer(ctx, number, claim.ID, replyBody(cmd, body))
 	}
 	s.setAgentLabel(ctx, number, keep)
@@ -430,7 +430,7 @@ func (s *Service) askLimited(ctx context.Context, is forge.Issue, pr forge.PullR
 	s.setAgentLabel(ctx, number, keep)
 	body := limitReply(a.Name, cmd.Verb, lim, waiting)
 	if limitSpent(lim, res) {
-		body += "\n\n" + s.closing(u, a, res, usage.Failed)
+		body += "\n\n" + s.closing(u.failedWith(lim), a, res, usage.Failed)
 	}
 	return s.postAnswer(ctx, number, claim, replyBody(cmd, body))
 }

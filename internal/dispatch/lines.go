@@ -301,7 +301,7 @@ func (s *Service) askLine(ctx context.Context, number int64, cmd Command, pr for
 			s.Log.Warn("line command stopped by the usage limit", "issue", number, "agent", a.Name, "until", lim.ResetAt.UTC().Format(time.RFC3339), "gated", lim.Gated)
 			body = limitReply(a.Name, cmd.Verb, lim, false)
 			if limitSpent(lim, res) {
-				body += "\n\n" + s.closing(s.askUsage(ctx, is, pr, claim.ID, claim.thread), a, res, usage.Failed)
+				body += "\n\n" + s.closing(s.askUsage(ctx, is, pr, claim.ID, claim.thread).failedWith(runErr), a, res, usage.Failed)
 			}
 		} else {
 			s.Log.Error("agent run failed", "issue", number, "agent", a.Name, "error", runErr)
@@ -309,7 +309,7 @@ func (s *Service) askLine(ctx context.Context, number int64, cmd Command, pr for
 				keep = labelFailed
 			}
 			body = fmt.Sprintf("**ai-harness**: the `%s` agent could not answer: %s\n\n%s\n\n%s",
-				a.Name, oneLine(runErr.Error()), askRetryLine(runErr, s.RunURL), s.closing(s.askUsage(ctx, is, pr, claim.ID, claim.thread), a, res, usage.Failed))
+				a.Name, oneLine(runErr.Error()), askRetryLine(runErr, s.RunURL), s.closing(s.askUsage(ctx, is, pr, claim.ID, claim.thread).failedWith(runErr), a, res, usage.Failed))
 		}
 		s.setAgentLabel(ctx, number, keep)
 		if err := s.finishLine(ctx, number, claim, cmd, body); err != nil {

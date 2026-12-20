@@ -2,6 +2,7 @@ package stats
 
 import (
 	"context"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -74,8 +75,9 @@ func TestOutcomesByAgentWeekAndTotal(t *testing.T) {
 		t.Errorf("W50 %+v", w)
 	}
 	want := Outcome{Key: "Total", QuestionRounds: 1, Questions: 3, OKRounds: 1, BudgetRaises: 2, BudgetAddedUSD: 7.5, BudgetRefused: 1,
-		ReviewRounds: 3, Approvals: 1, ReviewStops: 1, Grants: 1, GrantedRounds: 2, Restarts: 1, ReviewedTickets: 2}
-	if o.Total != want {
+		ReviewRounds: 3, Approvals: 1, ReviewStops: 1, Grants: 1, GrantedRounds: 2, Restarts: 1, ReviewedTickets: 2,
+		FailedRuns: 2, FailedByCause: map[string]int{"budget": 1, NotRecorded: 1}}
+	if !reflect.DeepEqual(o.Total, want) {
 		t.Errorf("total %+v, want %+v", o.Total, want)
 	}
 }
@@ -85,7 +87,8 @@ func TestTheFormatsCarryTheSameOutcomes(t *testing.T) {
 	r := Aggregate(outcomeTickets(), from, to)
 	md := write(t, r, "outcome", "md")
 	for _, want := range []string{"## Outcomes", "| agent architect | 1 | 3 | 1 | 0 | ~$0.00 | 0 | 0 |", "| week 2026-W51 |",
-		"| **Total** | 1 | 3 | 1 | 2 | ~$7.50 | 1 | 3 | 1 | 1 | 1 | 2 | 1 | 2 |"} {
+		"| **Total** | 1 | 3 | 1 | 2 | ~$7.50 | 1 | 3 | 1 | 1 | 1 | 2 | 1 | 2 | 2 | 1 budget · 1 (not recorded) |",
+		"| agent architect | 1 | 3 | 1 | 0 | ~$0.00 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | – |"} {
 		if !strings.Contains(md, want) {
 			t.Errorf("md misses %q:\n%s", want, md)
 		}
@@ -105,10 +108,65 @@ func TestTheFormatsCarryTheSameOutcomes(t *testing.T) {
 	}
 	row := cs["outcome_total"][0]
 	for i, k := range []string{"question_rounds", "questions", "ok_rounds", "budget_raises", "budget_added_usd", "budget_refused", "review_rounds", "approvals",
-		"review_stops", "grants", "granted_rounds", "fix_rounds", "reviewed_tickets"} {
+		"review_stops", "grants", "granted_rounds", "fix_rounds", "reviewed_tickets", "failed_runs"} {
 		if row[i+2] != strconv.FormatFloat(total[k].(float64), 'f', -1, 64) {
 			t.Errorf("%s: csv %s, json %v", k, row[i+2], total[k])
 		}
+	}
+	byCause := total["failed_by_cause"].(map[string]any)
+	for i, k := range []string{"turn_limit", "timeout", "job_deadline", "checks", "report", "cannot_start", "other", "budget", NotRecorded} {
+		if got := row[16+i]; got != strconv.FormatFloat(byCause[k].(float64), 'f', -1, 64) {
+			t.Errorf("cause %s: csv %s, json %v", k, got, byCause[k])
+		}
+	}
+	if byCause["budget"].(float64) != 1 || byCause[NotRecorded].(float64) != 1 {
+		t.Errorf("json causes %v", byCause)
+	}
+}
+
+// TestFailedRunsCountByCause: Collect reads each failed run's cause, and the outcome table counts each
+// run once under it, a budget refusal and a pre-start job-deadline refusal from their text, a record
+// without a cause or with an unknown one under "(not recorded)", and a deferred or paused run under
+// none (FR-3, FR-4, AC-2 to AC-7, EC-1 to EC-5).
+func TestFailedRunsCountByCause(t *testing.T) {
+	now := time.Now().UTC()
+	failed := func(id string, cost float64, cause usage.Cause) usage.Record {
+		r := rec(id, 4, now, cost)
+		r.Agent, r.Outcome, r.Cause = "implementer", usage.Failed, cause
+		return r
+	}
+	resumed, segment := failed("r1", 1, usage.CauseTurnLimit), failed("r1-r1", 0.5, usage.CauseTurnLimit)
+	segment.Resume = "turn_limit"
+	old := failed("r2", 1, "")
+	unknown := failed("r3", 2, "gremlins")
+	deferred := failed("r4", 1, "")
+	deferred.DeferredUntil = now.Add(time.Hour)
+	paused := rec("r5", 4, now, 1)
+	paused.Agent = "implementer"
+	mem := forge.NewMemory(workflow.ExclusiveScopes)
+	mem.AddIssue(4, true)
+	for _, body := range []string{
+		"agent stopped\n\n" + usage.Format(resumed) + "\n" + usage.Format(segment),
+		"agent stopped\n\n" + usage.Format(old),
+		"agent stopped\n\n" + usage.Format(unknown),
+		"deferred\n\n" + usage.Format(deferred),
+		"⏹️ paused\n\n" + usage.Format(paused),
+		"💸 **Ticket budget reached**: so the `implementer` agent did not start.\n\n<!-- ai-harness:run agent=implementer entry=1 round=1 -->",
+		"⏱️ **The job ran out of time**: the `implementer` agent did not start.\n\n<!-- ai-harness:run agent=implementer entry=1 round=2 -->",
+	} {
+		mem.AddComment(4, "ai-bot", body)
+	}
+	tickets, err := Collect(context.Background(), mem, "ai-bot", budgets{}, now.Add(-time.Hour), discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := Aggregate(tickets, now.Add(-time.Hour), now.Add(time.Hour))
+	want := map[string]int{"turn_limit": 1, "budget": 1, "job_deadline": 1, NotRecorded: 2}
+	if o := r.Outcomes.Total; o.FailedRuns != 5 || !reflect.DeepEqual(o.FailedByCause, want) {
+		t.Errorf("failed %d by cause %v; want 5, %v", o.FailedRuns, o.FailedByCause, want)
+	}
+	if len(r.ByAgent) != 1 || r.ByAgent[0].Failed != 5 || r.ByAgent[0].Deferred != 1 || !near(r.ByAgent[0].CostUSD, 6.5) {
+		t.Errorf("agent rows %+v; want 5 failed, 1 deferred, $6.50 spent", r.ByAgent)
 	}
 }
 

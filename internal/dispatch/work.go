@@ -297,7 +297,7 @@ func (s *Service) RunState(ctx context.Context, number int64) (bool, error) {
 			if ci := r.ciStopped(); ci != "" {
 				body += "\n\n" + ci
 			}
-			body += "\n\n" + r.closing(usage.Failed)
+			body += "\n\n" + r.failedClosing(err)
 			return true, s.finishRun(ctx, number, claim.ID, body+"\n\n"+r.tag)
 		}
 		if lim, ok := agent.UsageLimit(err); ok {
@@ -316,7 +316,7 @@ func (s *Service) RunState(ctx context.Context, number int64) (bool, error) {
 			next += "\n\n" + ci
 		}
 		body := fmt.Sprintf("**ai-harness**: the `%s` agent stopped: %s\n\n%s\n\n%s",
-			a.Name, oneLine(err.Error()), next, r.closing(usage.Failed))
+			a.Name, oneLine(err.Error()), next, r.failedClosing(err))
 		return true, s.finishRun(ctx, number, claim.ID, body+"\n\n"+r.tag)
 	}
 	return true, nil
@@ -477,7 +477,7 @@ func (r *stateRun) execute(ctx context.Context) error {
 		if out.description != "" && hasPR { // a first round's report is the description already
 			return r.describe(ctx, pr, out.text, out.description)
 		}
-		return errors.New("the agent finished without changing any file and without asking a question")
+		return &reportError{"the agent finished without changing any file and without asking a question"}
 	}
 	description := ""
 	if hasPR {
@@ -566,7 +566,7 @@ func (r *stateRun) resolveAndCheck(ctx context.Context, t task, merge gitops.Mer
 			}
 			if !reported {
 				if attempt == MaxAttempts {
-					return out, errors.New("the agent gave no report (a `COMMIT:` line)")
+					return out, &reportError{"the agent gave no report (a `COMMIT:` line)"}
 				}
 				t = fixedTask(followUpPart, "Your last message has no `COMMIT:` line, so it is not a report. Finish with the report in the format of the task: a `COMMIT: <Conventional Commits subject>` line, then what you changed and why, how you verified it, and what the reviewer should look at.")
 				continue
@@ -575,7 +575,7 @@ func (r *stateRun) resolveAndCheck(ctx context.Context, t task, merge gitops.Mer
 		}
 		out.lastFailed = failed
 		if attempt == MaxAttempts {
-			return out, fmt.Errorf("the check `%s` still fails after %d attempts:\n\n```\n%s\n```", failed, attempt, tail(output, 3000))
+			return out, &checksError{fmt.Sprintf("the check `%s` still fails after %d attempts:\n\n```\n%s\n```", failed, attempt, tail(output, 3000))}
 		}
 		t = fixedTask(followUpPart, FixTask(failed, output))
 	}
@@ -893,7 +893,7 @@ func (r *stateRun) deliver(ctx context.Context, branch, base, report, fix, faile
 	s, number := r.s, r.is.Number
 	subject, summary, ok := reportParts(report)
 	if !ok { // run never gets here without a report; never make a subject up
-		return errors.New("the agent gave no report (a `COMMIT:` line)")
+		return &reportError{"the agent gave no report (a `COMMIT:` line)"}
 	}
 	if fix != "" {
 		_, fixSummary, _ := reportParts(fix)

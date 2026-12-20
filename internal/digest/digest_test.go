@@ -137,15 +137,19 @@ func TestRenderOutcomes(t *testing.T) {
 		return Repo{Name: name, ByStatus: map[string]int{}, Runs: map[string]AgentRuns{}, Outcomes: o}
 	}
 	out := Render([]Repo{
-		repo("homelab/cqrs", stats.Outcome{QuestionRounds: 2, Questions: 5, OKRounds: 1, ReviewRounds: 3, ReviewedTickets: 2, BudgetAddedUSD: 5}),
-		repo("homelab/board", stats.Outcome{QuestionRounds: 1, Questions: 1, BudgetRefused: 1, ReviewRounds: 1, ReviewedTickets: 1}),
+		repo("homelab/cqrs", stats.Outcome{QuestionRounds: 2, Questions: 5, OKRounds: 1, ReviewRounds: 3, ReviewedTickets: 2, BudgetAddedUSD: 5,
+			FailedRuns: 3, FailedByCause: map[string]int{"turn_limit": 2, stats.NotRecorded: 1}}),
+		repo("homelab/board", stats.Outcome{QuestionRounds: 1, Questions: 1, BudgetRefused: 1, ReviewRounds: 1, ReviewedTickets: 1,
+			FailedRuns: 2, FailedByCause: map[string]int{"budget": 1, "checks": 1}}),
+		repo("homelab/quiet", stats.Outcome{}),
 	}, from, to, "https://git")
 	for _, want := range []string{
 		"## Outcomes",
 		"| Repository | " + stats.OutcomeColumns + " |",
-		"| homelab/cqrs | 2 | 5 | 1 | 0 | ~$5.00 | 0 | 3 | 0 | 0 | 0 | 0 | 0 | 2 |",
-		"| homelab/board | 1 | 1 | 0 | 0 | ~$0.00 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 1 |",
-		"| **All** | 3 | 6 | 1 | 0 | ~$5.00 | 1 | 4 | 0 | 0 | 0 | 0 | 0 | 3 |",
+		"| homelab/cqrs | 2 | 5 | 1 | 0 | ~$5.00 | 0 | 3 | 0 | 0 | 0 | 0 | 0 | 2 | 3 | 2 turn_limit · 1 (not recorded) |",
+		"| homelab/board | 1 | 1 | 0 | 0 | ~$0.00 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 1 | 2 | 1 checks · 1 budget |",
+		"| homelab/quiet | 0 | 0 | 0 | 0 | ~$0.00 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | – |",
+		"| **All** | 3 | 6 | 1 | 0 | ~$5.00 | 1 | 4 | 0 | 0 | 0 | 0 | 0 | 3 | 5 | 2 turn_limit · 1 checks · 1 budget · 1 (not recorded) |",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("digest misses %q:\n%s", want, out)

@@ -50,6 +50,8 @@ type resolveRun struct {
 	label     string
 	conflicts []string
 	ranAgent  bool
+	// err is what the command failed with, when an error ended it: the cause of the agent run's record.
+	err error
 }
 
 // resolveConflicts answers `/ai resolve-conflicts`.
@@ -467,6 +469,7 @@ func (rr *resolveRun) asked(ctx context.Context, q agentQuestion) error {
 // failRun ends a run the agent's loop or the push ended with an error.
 func (rr *resolveRun) failRun(ctx context.Context, err error) error {
 	r, s := rr.run, rr.run.s
+	rr.err = err
 	head, base := rr.pr.Head, rr.pr.Base
 	var jd *jobDeadlineError
 	switch {
@@ -543,6 +546,7 @@ func (rr *resolveRun) refused(ctx context.Context, err error) error {
 
 // fail ends the command on an error of the engine, the forge or git.
 func (rr *resolveRun) fail(ctx context.Context, err error) error {
+	rr.err = err
 	return rr.end(ctx, resolveFailed, fmt.Sprintf("❌ **`/ai resolve-conflicts` failed:** %s\n\n`%s` is as it was. [Run log](%s). Post `/ai resolve-conflicts` again, or merge `%s` into `%s` by hand.",
 		oneLine(err.Error()), rr.pr.Head, rr.run.s.RunURL, rr.pr.Base, rr.pr.Head))
 }
@@ -566,11 +570,11 @@ func (rr *resolveRun) end(ctx context.Context, outcome, text string) error {
 		body += "\n\n" + ciSection(r.ci, "The command stopped before it pushed, so they are kept here", fmt.Sprintf("on the branch `%s`", rr.pr.Head))
 	}
 	if rr.ranAgent {
-		o := usage.OK
 		if outcome == resolveFailed {
-			o = usage.Failed
+			body += "\n\n" + r.failedClosing(rr.err)
+		} else {
+			body += "\n\n" + r.closing(usage.OK)
 		}
-		body += "\n\n" + r.closing(o)
 	}
 	return s.finishRun(ctx, n, r.claim.ID, replyBody(rr.cmd, body))
 }
