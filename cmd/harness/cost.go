@@ -7,6 +7,7 @@ import (
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/dispatch"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/nextactions"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/project"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
 )
@@ -28,4 +29,15 @@ func costRefresher(client forge.Forge, agents agent.Config, cat workflow.Catalog
 		}
 		svc.RefreshCost(ctx, number)
 	}
+}
+
+// levelReader reads a ticket's involvement level as the engine resolves it, for the next-actions
+// block that board sync writes (FR-18 of #430). bot is the harness account, whose records count.
+func levelReader(client forge.Forge, cat workflow.Catalog, proj project.Config, bot string, getenv func(string) string, log *slog.Logger) func(context.Context, int64) (nextactions.Autonomy, error) {
+	svc := &dispatch.Service{
+		T: client, Bot: bot, Log: log, Repo: client.Repo(),
+		AllowedUsers: allowedUsers(getenv),
+		States:       &dispatch.StateRunner{Catalog: cat, Project: proj},
+	}
+	return svc.TicketAutonomy
 }

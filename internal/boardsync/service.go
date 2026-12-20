@@ -40,6 +40,9 @@ type Service struct {
 	// Plans tells whether an agent refines or designs tickets (agent.Config.Plans); the block uses it
 	// to list `/ai approve` and `/ai fix`. Nil means no agent does.
 	Plans func(agent string) bool
+	// Autonomy reads a ticket's involvement level for the block (dispatch.Service.TicketAutonomy, which
+	// cmd/harness gives it). Nil leaves the level out of the block.
+	Autonomy func(ctx context.Context, ticket int64) (nextactions.Autonomy, error)
 
 	labels     map[string]forge.Label
 	snap       *snapshot
@@ -319,6 +322,13 @@ func (s *Service) syncNextActions(ctx context.Context, number int64, d Decision)
 		t.WaitsFor = waits
 		if err := nextactions.FillReviewStop(ctx, s.t, &t, number, s.Bot); err != nil {
 			s.log.Warn("cannot read the review stop for the next-actions block", "issue", number, "error", err)
+		}
+		if s.Autonomy != nil && is.Open {
+			if a, err := s.Autonomy(ctx, number); err != nil {
+				s.log.Warn("cannot read the involvement level for the next-actions block", "issue", number, "error", err)
+			} else {
+				t.Autonomy = &a
+			}
 		}
 		read = &t
 		return nextactions.Build(t), true
