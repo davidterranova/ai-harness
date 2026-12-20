@@ -61,6 +61,13 @@ func openAdmin(cfg forge.Config) (forge.Admin, error) {
 	}
 }
 
+// startsLabelJobs tells whether the platform starts a workflow for a label change the bot makes: Gitea
+// does, GitHub does not (a change made with the workflow's token starts none). It only words the note of
+// an agent that an engine-made move did not start in its job (dispatch.Service.LabelJobs).
+func startsLabelJobs(kind string) bool {
+	return kind == forge.KindGitea
+}
+
 // defaultBot is the bot onboarding sets up when none is named: ai-bot on Gitea, and on GitHub the
 // bot of the GitHub App whose id and key were given.
 func defaultBot(ctx context.Context, f forge.Admin) (string, error) {

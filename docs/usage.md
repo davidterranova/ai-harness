@@ -196,7 +196,7 @@ A ticket migrated to `feature@9` has no verdict until its next refinement, so `/
 
 `status/triage` is shared with Triage of the bug workflow: its description names both uses.
 
-The diagram shows the moves of `feature@10` that people make with commands. It leaves out the moves made by hand on the board, the moves back from Architecture and Todo to Refinement (`/ai refine`), and the `auto_approved` and `auto_started` moves, which `feature@10` publishes for the coming involvement level but no engine makes yet.
+The diagram shows the moves of `feature@10` that people make with commands. It leaves out the moves made by hand on the board, the moves back from Architecture and Todo to Refinement (`/ai refine`), and the `auto_approved` and `auto_started` moves, which the engine makes by itself under `autonomy: auto` ([Involvement level](#involvement-level)).
 
 ```mermaid
 flowchart LR
@@ -240,7 +240,7 @@ The engine writes the branch, the plan and the pull request through the platform
 
 ## The bug workflow
 
-Bugs use `bug@1` (the **Bug** issue template), on their own **Bugs** board. A bug is proved before it is fixed:
+Bugs use `bug@1` or `bug@2` (the **Bug** issue template), on their own **Bugs** board. `bug@2` is `bug@1` plus one move the engine makes under the `auto` [involvement level](#involvement-level): Confirm → Fix, once the engine has seen the reproducing test fail. At the other levels the two versions behave the same. A bug is proved before it is fixed:
 
 ```
  Triage ──you──▶ Reproduce ──reproducer pushes a failing test──▶ Confirm ──you──▶ Fix ──implementer opens PR──▶ In Review ──you merge──▶ Done
@@ -298,7 +298,20 @@ The repository's level is the top-level key **`autonomy`** of `.ai-harness/proje
 
 A ticket can have a level of its own: put **`--autonomy <level>`** among the flags of `/ai refine`, `/ai approve` or `/ai start`, for example `/ai approve --autonomy guided` or `/ai refine --autonomy auto --effort high`. Before the command acts, the bot records the level on the ticket in a comment (🎚️, with a hidden `<!-- ai-harness:autonomy level=… cmd=… on=… -->` marker). The record stays even if the command then moves nothing. The ticket's level is the record of its newest command, else the repository's: records are ordered by the command they name, not by when the bot wrote them, so a copy of an older record, in an agent's report for example, does not undo a later command. Only a record the bot wrote counts, and only when the command it names is on that ticket, by a person who may command agents, and carries `--autonomy` with the same level. A marker in the description, in a person's comment or in an agent's report is ignored, and the log names the command it points to. A wrong level (`--autonomy max`), `--autonomy` on any other command, and `--autonomy` on a pull request are refused, and nothing is done. When `/ai approve` splits a ticket whose level comes from a command, each part gets a record of that command when it is created, so it keeps the parent's level. A part of a ticket at the repository's level gets no record, and follows the repository's `autonomy`, including later changes to it.
 
-The [next-actions block](#next-possible-actions) names the ticket's level, and whether it comes from the repository or from a command. For now, the level sets only the question policy: the engine makes no move by itself at any level (the moves under `auto` are tracked in #438).
+The [next-actions block](#next-possible-actions) names the ticket's level, and whether it comes from the repository or from a command.
+
+**Engine-made moves under `auto`.** Under `guided` and `standard` the engine makes no move by itself. Under `auto`, read when the round ends (so a `--autonomy guided` on your latest command stops them), it moves a ticket on once a round ends cleanly, on a workflow version that has the move (`feature@10`, `bug@2`; on `feature@9` or `bug@1` the ticket waits for you as before, and the log names the missing event):
+
+- **Refinement → Todo** (`event:auto_approved`) after a refiner round whose design verdict is `not needed`, that asked no question and proposes no split, and whose challenge was not due (`refinement.challenge: off`, a round of `/ai fix`, or a round that is not risky under `risky`) or ran to its end and left no `cut` or `escalate` finding and no `amend` finding the refiner did not apply. A ticket that `/ai design` sent there, never refined, stays for your `/ai approve`.
+- **Architecture → Todo** (`event:auto_approved`) after an architect round that asked no question, whose "Risks and open questions" holds no list item, whose Coverage has no "not covered yet" line, that leaves no option of "Options under discussion" undecided, and that proposes no split (the architect's, or one the description holds).
+- **Todo → In Progress** (`event:auto_started`) when the ticket entered Todo by an approval (yours or the engine's) and no open issue blocks it, as `/ai start` checks. A ticket you send back to Todo (`/ai back`, or by hand) is not started again. Your `/ai approve` of a split starts every part nothing blocks, as `/ai approve --start` does.
+- **Confirm → Fix** on `bug@2` (`event:auto_approved`), when the engine itself saw the reproducing test fail. A bug you move to Confirm stays there.
+
+The engine never merges a pull request nor moves a ticket to Done, at any level. It moves nothing when the ticket is paused (`ai/paused`), closed, or no longer in the state the round ran in, nor after a round that failed, was stopped or ran out of time. Each move is noted in the round's report (or in the reply to your approval), with a 🤖 line that says what moved and why, and how to steer: `/ai stop`, or `--autonomy guided` on your next command. When a condition holds the ticket, the 🤖 line names it, and `/ai approve` moves it on. When a move fails, the note names the command that makes it (`/ai approve` or `/ai start`). A hidden `<!-- ai-harness:auto-move … -->` marker keeps a second run of the same round from moving the ticket again.
+
+The agent of the state the ticket enters starts in the same job only when the job has at least that agent's `timeout` left, besides the 5 minutes the engine keeps in reserve, so no run is cut off partway. Otherwise the note says it did not start in this job: on Gitea, the job that the bot's label change starts runs it; on GitHub, comment `/ai retry` to start it. A ticket whose budget is reached stops there, as usual.
+
+**A new issue under `auto`.** Under the repository's `autonomy: auto` (a new issue has no record of its own), a new issue whose workflow version starts in a state with no agent that `/ai refine` leaves, as `feature@10`'s Backlog, is placed straight in **Refinement**, and the refiner starts in the job of the `opened` event, with no command from you. The board sync places it there too, by the same rule, and only one refiner round runs. A 🤖 comment says the issue was placed by the engine, from which state to which and why, and how to steer, whichever of the two placed it; it is posted once. Any other new issue goes to its version's first state, as before: a `bug` in Triage, a `feature@9` issue in Refinement. When the job has less than the refiner's `timeout` left, a 🤖 comment also says the refiner did not start in this job, worded as above.
 
 #### The challenger
 
@@ -553,6 +566,7 @@ A published workflow version never changes; changes come as a new version. Ticke
 | `feature@6` | refiner (Refinement), then `/ai approve`, or the architect (Architecture) first; a split ticket waits in Split | implementer, asking first | reviewer |
 | `feature@5` | refiner (Refinement), then `/ai approve` | implementer, asking first | reviewer |
 | `feature@4` | none: tickets start in Todo | implementer, asking first | reviewer |
+| `bug@2` | as `bug@1`; under `autonomy: auto` the engine confirms a test it saw fail | implementer (Fix) | reviewer |
 | `bug@1` | reproducer (Reproduce), then you confirm | implementer (Fix) | reviewer |
 
 "Asking first" becomes "deciding and recording" under `questions: decide` ([Ask or decide](#ask-or-decide)): the engine picks the implementer's rules from the setting when the run starts, so the versions themselves do not change.

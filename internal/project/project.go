@@ -354,6 +354,83 @@ func (c Config) Pin(name string) (workflow.Ref, bool) {
 	return workflow.Ref{Name: name, Version: v}, ok
 }
 
+// WorkflowChoice is the workflow version an issue's labels choose (WorkflowFor).
+type WorkflowChoice struct {
+	Ref workflow.Ref
+	// Found are the workflow labels the issue carries, sorted.
+	Found []string
+	// Problem says why no version applies, "" when Ref does.
+	Problem string
+}
+
+// WorkflowFor chooses the workflow version of an issue from its labels: the first workflow label,
+// pinned by this configuration when it names no version, else the default workflow's pin. The board
+// sync and the dispatch's placement of a new issue both choose by it (FR-9 of #438).
+func (c Config) WorkflowFor(labels []string, cat workflow.Catalog) WorkflowChoice {
+	var ch WorkflowChoice
+	for _, l := range labels {
+		if strings.HasPrefix(l, workflow.LabelPrefix) {
+			ch.Found = append(ch.Found, l)
+		}
+	}
+	sort.Strings(ch.Found)
+	if len(ch.Found) == 0 {
+		ch.Ref, _ = c.Pin(c.DefaultWorkflow)
+	} else {
+		name, version, ok := workflow.ParseLabel(ch.Found[0])
+		switch {
+		case !ok:
+			ch.Problem = fmt.Sprintf("`%s` is not a valid workflow label. Use `workflow/<name>`, for example `%s`.", ch.Found[0], workflow.BareLabel(c.DefaultWorkflow))
+			return ch
+		case version == 0:
+			pinned, enabled := c.Pin(name)
+			if !enabled {
+				quoted := make([]string, 0, len(c.Enabled))
+				for _, n := range c.EnabledNames() {
+					quoted = append(quoted, "`"+n+"`")
+				}
+				ch.Problem = fmt.Sprintf("Workflow `%s` is not enabled in this repository. Enabled: %s.", name, strings.Join(quoted, ", "))
+				return ch
+			}
+			ch.Ref = pinned
+		default:
+			ch.Ref = workflow.Ref{Name: name, Version: version}
+		}
+	}
+	if _, ok := cat.Get(ch.Ref); !ok {
+		ch.Problem = fmt.Sprintf("Workflow `%s` does not exist in the harness catalog.", ch.Ref)
+	}
+	return ch
+}
+
+// EntryState is the state a new issue of workflow w enters (FR-9 of #438): under `autonomy: auto`,
+// the state `/ai refine` moves the first state to, when the first state has no agent; else the first
+// state. The repository's key alone counts: a new issue has no record (A-7).
+func (c Config) EntryState(w workflow.Workflow) workflow.State {
+	return w.EntryState(c.Autonomy == AutonomyAuto)
+}
+
+// SteerLine says how a person steers the engine-made moves (FR-17 of #438).
+const SteerLine = "To steer: `/ai stop` pauses the ticket, or add `--autonomy guided` to your next `/ai refine`, `/ai approve` or `/ai start` so the engine moves it no more."
+
+// PlacementMarker is the marker of the engine's placement of a new issue of workflow w in entry
+// (FR-9, FR-17 of #438), in the bot's comment about it: the board sync and the dispatch both place a
+// new issue, and the one that finds it already posted adds no second note (NFR-3).
+func PlacementMarker(w workflow.Workflow, entry workflow.State) string {
+	return fmt.Sprintf("<!-- ai-harness:auto-move event=placed from=%s to=%s entry=0 round=0 -->", w.FirstState().ID, entry.ID)
+}
+
+// PlacementNote is the note on the engine's placement of a new issue of workflow w in entry, which the
+// board sync and the dispatch both post (FR-17 of #438): what moved, why, how to steer, and the marker.
+func PlacementNote(w workflow.Workflow, entry workflow.State) string {
+	what := ""
+	if entry.OnEnter != nil {
+		what = fmt.Sprintf(", where the `%s` agent works on it", entry.OnEnter.Agent)
+	}
+	return fmt.Sprintf("🤖 **Placed by the engine** (`autonomy: auto`): this new issue went from **%s** straight to **%s**%s, because the repository's involvement level is `auto`. %s %s",
+		w.FirstState().Column, entry.Column, what, SteerLine, PlacementMarker(w, entry))
+}
+
 // EnabledNames returns the enabled workflow names, sorted.
 func (c Config) EnabledNames() []string {
 	names := make([]string, 0, len(c.Enabled))

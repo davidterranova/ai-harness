@@ -56,6 +56,8 @@ The template (every section is present, in this order; one that is empty says wh
 - <A risk or a question for a human, with the option you see.>
 ```
 
+Write each risk or open question of "Risks and open questions" as a list item (`- `). When the design has none, write one line without a list item that says why, such as `None: the change stays inside one package.`: under the `auto` involvement level, the engine reads any list item there as an open risk, and holds the ticket for a person.
+
 How your tools work:
 
 - You only read: there is no Edit or Write, and the engine writes the design into the ticket from your report.

@@ -138,7 +138,8 @@ func (s *Service) approve(ctx context.Context, number int64, cmd Command) error 
 			return err
 		}
 		s.setAgentLabel(ctx, number, "")
-		return s.replyNext(ctx, number, cmd, fmt.Sprintf("✅ Approved: the ticket moves to **%s**.%s%s%s", next.Column, nothingToStart(cmd, w, next), ignored, approvalVerdictNote(verdict, hasVerdict, false)), number, false)
+		started := s.approvalStart(ctx, number, w, next, cmd)
+		return s.replyNext(ctx, number, cmd, fmt.Sprintf("✅ Approved: the ticket moves to **%s**.%s%s%s%s", next.Column, nothingToStart(cmd, w, next), ignored, approvalVerdictNote(verdict, hasVerdict, false), started), number, false)
 	}
 	// The `After:` lines are read as the description is now, a person's edits included (FR-5), and
 	// checked before anything is created (FR-6).
@@ -179,10 +180,22 @@ func (s *Service) approve(ctx context.Context, number int64, cmd Command) error 
 		head += fmt.Sprintf("Parent branch: `%s`, with the draft pull request %s. The parts merge into it.\n\n", parent.Name, parent.PR.URL)
 	}
 	agents, waiting := false, ""
-	if cmd.Override.Start {
+	auto := false
+	if !cmd.Override.Start {
+		// FR-12 of #438: under `auto`, a person's approval of a split starts its parts as `--start` does.
+		if auto, err = s.isAuto(ctx, number); err != nil {
+			s.Log.Error("parts not started by the engine: the involvement level cannot be read", "issue", number, "error", err)
+		}
+	}
+	if cmd.Override.Start || auto {
 		// After the part dependencies, so a part that comes after another one waits for it (FR-3 of #428).
 		var started string
+		queued := len(s.opened)
 		started, agents, waiting = s.startApprovedParts(ctx, number, created, cmd, w, next)
+		if auto {
+			s.engineQueued(queued)
+			started = "🤖 **Parts started by the engine** (`autonomy: auto`), as `/ai approve --start` starts them. " + steerLine + "\n\n" + started
+		}
 		head += started
 	}
 	if ignored := ignoredOverride(cmd); ignored != "" && !agents {

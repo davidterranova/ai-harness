@@ -151,6 +151,12 @@ func (w Workflow) ApprovedState(from State) (State, bool) {
 	return found[len(found)-1], true
 }
 
+// EventTarget is the state the named event moves a ticket to from the given state, such as the
+// engine's own moves under the `auto` involvement level (EventAutoApproved, EventAutoStarted).
+func (w Workflow) EventTarget(from State, event string) (State, bool) {
+	return w.eventTarget(from, event)
+}
+
 // eventTarget is the state the named event moves a ticket to from the given state.
 func (w Workflow) eventTarget(from State, event string) (State, bool) {
 	for _, t := range w.Transitions {
@@ -302,6 +308,18 @@ func (w Workflow) Ref() Ref { return Ref{Name: w.Name, Version: w.Version} }
 
 // FirstState is the state a new ticket starts in.
 func (w Workflow) FirstState() State { return w.States[0] }
+
+// EntryState is the state a new ticket enters: with skip set (the `auto` involvement level), the state
+// `/ai refine` moves the first state to when the first state starts no agent; else the first state.
+func (w Workflow) EntryState(skip bool) State {
+	first := w.FirstState()
+	if skip && first.OnEnter == nil {
+		if m, ok := w.MoveFor(first, VerbRefine); ok {
+			return m.To
+		}
+	}
+	return first
+}
 
 // StateByLabel finds the state carried by a status label.
 func (w Workflow) StateByLabel(label string) (State, bool) {
