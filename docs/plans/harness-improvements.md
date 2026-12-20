@@ -40,7 +40,7 @@ Track progress in this table. ☐ not done, ☑ done (merged on the default bran
 | ☐ | 6 | Backlog before Refinement: the board of `feature@10` | Cost, control | M | 5 (soft) |  |
 | ☑ | 7 | Resume the session on a check retry and after max turns | Cost, quality | M | – | #362 (parts' PRs #369, #370, #371; to main: PR #364) |
 | ☐ | 8 | Tell agents their limits | Quality, waste | S | – |  |
-| ☐ | 9 | A round-aware reviewer, and a scorecard only for a person | Cost (33% of spend) | S | – |  |
+| ☑ | 9 | A round-aware reviewer, and a scorecard only for a person | Cost (33% of spend) | S | – | #377 (PR #382) |
 | ☑ | 10 | Delegation off by default; trim its prompt text | Cost, simplicity | S | – | #379 (PR #381) |
 | ☐ | 11 | Trim the refinement template and the prompt rituals | Cost, readability | S | – |  |
 | ☑ | 12 | Run the challenger only on risky tickets | Cost | XS | – | #334 (PR #336) |
@@ -378,6 +378,8 @@ Where the board departs from the flowchart, on purpose:
 
 ### 9. A round-aware reviewer, and a scorecard only for a person
 
+**Status: done** in #377 (PR #382). The review task names the round and the cap; the review marker records the reviewed head (`head=<sha>`); from round 2, a "Previous review" section gives the previous blocking findings and the commits since, with the trunk's kept out, and falls back to a full review when the recorded commit is missing (`internal/dispatch/prevreview.go`). A `changes` review below the cap has no scorecard and no required praise; an approval, or a review at the cap, keeps the full format.
+
 **Problem.** The reviewer is 33% of spend.
 - **Round 2 and later start from zero.** It re-reviews the whole change from scratch: the prompt has nothing for a second round.
 - **Every review carries human-facing rituals:** a 5-dimension scorecard that by its own rule "never decides the verdict", at least one praise, and a badge for every requirement. That holds even when the only reader is the implementer agent.
@@ -702,7 +704,7 @@ The blog: prefer general tools with simple interfaces, and keep narrow ones only
 
 ## Suggested order
 
-1. Next: #8, #9, #10, #11 and #21: cheaper, better runs (#1, #2, #3, #4, #7, #12 and #13 are done; #4 in #373).
+1. Next: #8, #11 and #21: cheaper, better runs (#1, #2, #3, #4, #7, #9, #10, #12 and #13 are done; what #8 still lacks after #378 is #384).
 2. Then #14 and #16, so the effect of everything above is measured and every later model or prompt change goes through an eval. Then #15. (Raised on 2026-12-20, ahead of #15: the open model questions, the unmeasured move to Opus and whether a designed ticket needs `strong` (#17), all wait on them.)
 3. Then #5 and #6, published together as `feature@10` and `bug@2`. Then #17, #18 and #19.
 4. #20 when the rest has settled.
