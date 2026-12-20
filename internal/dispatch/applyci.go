@@ -233,7 +233,7 @@ func (s *Service) ciRefusal(number int64, cmd Command, digest, why string) strin
 func (s *Service) applyCI(ctx context.Context, number int64, cmd Command) error {
 	digest := strings.ToLower(strings.TrimSpace(cmd.Args))
 	if !digestArg.MatchString(digest) {
-		return s.reply(ctx, number, cmd, applyUsage)
+		return s.refuse(ctx, number, cmd, applyUsage)
 	}
 	// Two runs may handle the same command: the older claim is the one that goes on, so at most one
 	// commit is made (NFR-6).

@@ -201,9 +201,10 @@ func (s *Service) removeLabelByName(ctx context.Context, number int64, name stri
 	return nil
 }
 
-// declineOnce answers a command that changed nothing, with no next-actions block.
+// declineOnce answers a command that changed nothing, with no next-actions block and with the
+// refusal marker.
 func (s *Service) declineOnce(ctx context.Context, number int64, cmd Command, body string) error {
-	return s.postOnce(ctx, number, cmd, replyBody(cmd, body))
+	return s.postOnce(ctx, number, cmd, replyBody(cmd, refusal(body)))
 }
 
 // replyNextOnce is replyNext with the reply kept to one: see postOnce.

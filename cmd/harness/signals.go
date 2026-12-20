@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/dispatch"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
@@ -24,7 +25,8 @@ var reviewKinds = map[string]stats.EventKind{
 
 func (g signals) HasEvent(body string) bool { return dispatch.HasOutcome(body) }
 
-func (g signals) Events(ctx context.Context, ticket int64, comments []forge.Comment) ([]stats.Event, error) {
+func (g signals) Events(ctx context.Context, ticket int64, items stats.Items) ([]stats.Event, error) {
+	comments := items.Comments
 	var out []stats.Event
 	for _, q := range dispatch.QuestionRounds(comments, g.s.Bot) {
 		out = append(out, stats.Event{Kind: stats.EventQuestion, Agent: q.Agent, At: q.At, Count: q.Questions, OK: q.OK})
@@ -43,7 +45,23 @@ func (g signals) Events(ctx context.Context, ticket int64, comments []forge.Comm
 	for _, r := range reviews {
 		out = append(out, stats.Event{Kind: reviewKinds[r.Kind], Agent: r.Agent, At: r.At, Count: r.Rounds})
 	}
+	for _, c := range dispatch.CommandReplies(replyItems(items), g.s.Bot) {
+		out = append(out, stats.Event{Kind: stats.EventCommand, Agent: stats.NoAgent, At: c.At, Verb: c.Verb, Refused: c.Refused})
+	}
 	return out, nil
+}
+
+// replyItems are the comments of a ticket and of its pull requests, and the line comments of these,
+// where the engine replies to commands.
+func replyItems(items stats.Items) []dispatch.ReplyItem {
+	var out []dispatch.ReplyItem
+	for _, c := range append(slices.Clone(items.Comments), items.PullComments...) {
+		out = append(out, dispatch.ReplyItem{ID: c.ID, Author: c.Author, Body: c.Body, At: c.CreatedAt})
+	}
+	for _, l := range items.Lines {
+		out = append(out, dispatch.ReplyItem{ID: l.ID, Author: l.Author, Body: l.Body, At: l.CreatedAt})
+	}
+	return out
 }
 
 func (g signals) Findings(ticket int64, review forge.Review) ([]stats.Event, error) {

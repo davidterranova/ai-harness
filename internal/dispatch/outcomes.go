@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -188,7 +189,85 @@ func (s *Service) BlockingClasses(ticket int64, rv forge.Review) (classes []stri
 }
 
 // HasOutcome tells whether a comment of the bot holds a record an outcome counts: a review count
-// record or a budget record, which the engine writes on tickets where no agent may have run.
+// record, a budget record or a reply to a command, which the engine writes on tickets where no agent
+// may have run.
 func HasOutcome(body string) bool {
-	return reviewCountTag.MatchString(strings.TrimSpace(strings.ReplaceAll(body, "\r\n", "\n"))) || budgetMarker.MatchString(body)
+	return reviewCountTag.MatchString(strings.TrimSpace(strings.ReplaceAll(body, "\r\n", "\n"))) || budgetMarker.MatchString(body) ||
+		replyMarker.MatchString(body) || lineReplyMarker.MatchString(body)
+}
+
+// UnknownVerb is the verb of a command that is not one (`/ai foo`).
+const UnknownVerb = "(unknown)"
+
+// ReplyItem is a comment that may be the engine's reply to a command: in a conversation, or in a
+// line thread.
+type ReplyItem struct {
+	ID     int64
+	Author string
+	Body   string
+	At     time.Time
+}
+
+// CommandReply is a command the engine answered, read from its replies.
+type CommandReply struct {
+	// Key is the command's reply marker: "<id>" for a command in a conversation, "line:<id>" for one in
+	// a line comment.
+	Key string
+	// Verb is the command's verb, from the quote that opens the engine's reply (replyBody), or
+	// UnknownVerb when it is not a command.
+	Verb string
+	// Refused is set when the latest reply to the command carries the refusal marker (refuse).
+	Refused bool
+	// At is the time of the first reply: when the engine answered the command.
+	At time.Time
+}
+
+// replyQuote is the quote of the command that opens the engine's reply (replyBody).
+var replyQuote = regexp.MustCompile(`(?m)^> @[^:\n]*: /ai ([a-z][a-z-]*)`)
+
+// CommandReplies reads the commands the engine answered in items, the bot's comments only: one entry
+// per command, keyed by its reply marker, oldest first. A command with several replies (a deferred
+// one, a claim edited into the answer) counts once; the latest reply tells whether it was refused. A
+// command from a person who may not command agents gets no reply, so it is not read.
+func CommandReplies(items []ReplyItem, bot string) []CommandReply {
+	sorted := slices.Clone(items)
+	slices.SortStableFunc(sorted, func(a, b ReplyItem) int { return a.At.Compare(b.At) })
+	byKey := map[string]int{}
+	var out []CommandReply
+	for _, it := range sorted {
+		if it.Author != bot {
+			continue
+		}
+		for _, key := range replyKeys(it.Body) {
+			i, ok := byKey[key]
+			if !ok {
+				i = len(out)
+				byKey[key] = i
+				out = append(out, CommandReply{Key: key, Verb: quotedVerb(it.Body), At: it.At})
+			}
+			out[i].Refused = strings.Contains(it.Body, refusedTag)
+		}
+	}
+	return out
+}
+
+// replyKeys are the keys of the reply markers in a comment.
+func replyKeys(body string) []string {
+	var out []string
+	for _, m := range replyMarker.FindAllStringSubmatch(body, -1) {
+		out = append(out, m[1])
+	}
+	for _, m := range lineReplyMarker.FindAllStringSubmatch(body, -1) {
+		out = append(out, "line:"+m[1])
+	}
+	return out
+}
+
+// quotedVerb is the verb of the command a reply quotes, or UnknownVerb.
+func quotedVerb(body string) string {
+	m := replyQuote.FindStringSubmatch(body)
+	if m == nil || !slices.Contains(commandVerbs, m[1]) {
+		return UnknownVerb
+	}
+	return m[1]
 }

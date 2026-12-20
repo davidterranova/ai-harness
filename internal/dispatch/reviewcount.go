@@ -225,11 +225,11 @@ func (s *Service) grantedCap(ticket int64, n int) int {
 }
 
 // neutralise breaks the engine's markers that count, the usage record, the review count, the stop at
-// the cap and the deferral, in text an agent or a person wrote, before the engine posts it. It keeps
-// the text readable: "ai-harness:usage" becomes "ai-harness: usage".
+// the cap, the deferral and the refusal, in text an agent or a person wrote, before the engine posts
+// it. It keeps the text readable: "ai-harness:usage" becomes "ai-harness: usage".
 func neutralise(text string) string {
 	text = usage.Neutralise(text)
-	for _, re := range []*regexp.Regexp{anyReviewCount, anyDeferral} {
+	for _, re := range []*regexp.Regexp{anyReviewCount, anyDeferral, anyRefused} {
 		text = re.ReplaceAllStringFunc(text, func(m string) string {
 			return m[:len("ai-harness:")] + " " + m[len("ai-harness:"):]
 		})

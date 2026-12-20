@@ -244,6 +244,40 @@ func TestCounter(t *testing.T) {
 	}
 }
 
+// TestCounterWarnsOfAnUnknownCause: a failed run whose cause is outside the set still counts, without a
+// cause, and is logged once as a warning naming the issue, the comment and the cause (NFR-3, EC-8); a
+// known cause, an absent one and a successful run are not logged.
+func TestCounterWarnsOfAnUnknownCause(t *testing.T) {
+	rec := func(id string, out Outcome, cause Cause) string {
+		return Format(Record{Version: Version, RunID: id, Agent: "implementer", Outcome: out, Cause: cause, Usage: Usage{CostUSD: 1}})
+	}
+	tests := []struct {
+		name string
+		body string
+		warn bool
+	}{
+		{"an unknown cause", rec("1-c1", Failed, "turn_limt"), true},
+		{"a known cause", rec("1-c2", Failed, CauseTurnLimit), false},
+		{"no cause", rec("1-c3", Failed, ""), false},
+		{"a successful run", rec("1-c4", OK, "turn_limt"), false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var logs bytes.Buffer
+			c := Counter{Bot: "ai-bot", Log: slog.New(slog.NewTextHandler(&logs, nil))}
+			runs := c.Add(7, 9, "ai-bot", tt.body)
+			c.Add(7, 9, "ai-bot", tt.body) // read twice: logged once
+			if len(runs) != 1 || runs[0].Cause != "" && tt.warn {
+				t.Fatalf("runs = %+v, want one run without a cause", runs)
+			}
+			want := `cause of a failed run is not one this engine knows: counting it under (not recorded)" issue=7 comment=9 cause=turn_limt`
+			if n := strings.Count(logs.String(), want); tt.warn && n != 1 || !tt.warn && logs.Len() != 0 {
+				t.Errorf("logs = %q, want the warning %t", logs.String(), tt.warn)
+			}
+		})
+	}
+}
+
 // A challenged refinement report holds the refiner's footer and record, then the challenger's: both
 // runs count, each with its cost and outcome, and once each (FR-27, FR-28).
 func TestReadAllReadsEveryRunOfAComment(t *testing.T) {

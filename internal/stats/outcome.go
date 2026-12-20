@@ -19,11 +19,20 @@ type Signals interface {
 	// HasEvent tells whether a comment of the bot holds an outcome record, on a ticket that may have
 	// had no run: Collect then reads that ticket too.
 	HasEvent(body string) bool
-	// Events reads the outcome events of a ticket from its whole-life comments.
-	Events(ctx context.Context, ticket int64, comments []forge.Comment) ([]Event, error)
+	// Events reads the outcome events of a ticket from what Collect read of its whole life.
+	Events(ctx context.Context, ticket int64, items Items) ([]Event, error)
 	// Findings reads the blocking findings of a review on one of the ticket's pull requests, one
 	// EventFinding each; none for a review the reviewer did not write or that approved.
 	Findings(ticket int64, review forge.Review) ([]Event, error)
+}
+
+// Items is what Collect read of a ticket over its whole life: its own comments, where the engine
+// records most outcomes, and the conversations and line comments of its pull requests, where it
+// replies to the commands written there.
+type Items struct {
+	Comments     []forge.Comment
+	PullComments []forge.Comment
+	Lines        []forge.LineComment
 }
 
 // EventKind is the kind of an outcome event.
@@ -46,20 +55,26 @@ const (
 	// EventFinding is a blocking finding of a review the reviewer posted: Class is its class, "" when
 	// it has none that can be read.
 	EventFinding EventKind = "finding"
+	// EventCommand is a person's command the engine answered: Verb is its verb, and Refused whether the
+	// engine refused it.
+	EventCommand EventKind = "command"
 )
 
-// NoAgent is the agent row of the events that belong to the ticket, not to an agent: budget raises.
+// NoAgent is the agent row of the events that belong to the ticket, not to an agent: budget raises
+// and commands.
 const NoAgent = "(no agent)"
 
 // Event is one outcome the engine recorded on a ticket.
 type Event struct {
-	Kind  EventKind
-	Agent string
-	At    time.Time
-	Count int
-	OK    bool
-	USD   float64
-	Class string
+	Kind    EventKind
+	Agent   string
+	At      time.Time
+	Count   int
+	OK      bool
+	USD     float64
+	Class   string
+	Verb    string
+	Refused bool
 }
 
 // Outcome adds up the outcome events, and the runs refused at the budget, of an agent, a week or the
@@ -87,6 +102,24 @@ type Outcome struct {
 	// (usage.Causes), with NotRecorded for a run whose cause cannot be read; they add up to FailedRuns.
 	FailedRuns    int
 	FailedByCause map[string]int
+	// CommandsByVerb are the commands the engine answered, by verb, and RefusedByVerb the ones it
+	// refused among them; CommandTickets are the tickets with at least one command.
+	CommandsByVerb, RefusedByVerb map[string]int
+	CommandTickets                int
+}
+
+// Commands are the commands the engine answered, of every verb.
+func (o Outcome) Commands() int { return total(o.CommandsByVerb) }
+
+// RefusedCommands are the commands the engine refused, of every verb.
+func (o Outcome) RefusedCommands() int { return total(o.RefusedByVerb) }
+
+func total(by map[string]int) int {
+	n := 0
+	for _, v := range by {
+		n += v
+	}
+	return n
 }
 
 // causeKeys are the keys of FailedByCause, in the order they are shown.
@@ -163,7 +196,7 @@ const eventRefused EventKind = "budget_refused"
 
 type outcomeRow struct {
 	Outcome
-	reviewed map[int64]bool
+	reviewed, commanded map[int64]bool
 }
 
 type outcomeRows map[string]*outcomeRow
@@ -171,7 +204,7 @@ type outcomeRows map[string]*outcomeRow
 func (rs outcomeRows) row(key string) *outcomeRow {
 	r := rs[key]
 	if r == nil {
-		r = &outcomeRow{Outcome: Outcome{Key: key}, reviewed: map[int64]bool{}}
+		r = &outcomeRow{Outcome: Outcome{Key: key}, reviewed: map[int64]bool{}, commanded: map[int64]bool{}}
 		rs[key] = r
 	}
 	return r
@@ -228,7 +261,61 @@ func (rs outcomeRows) add(key string, ticket int64, e Event) {
 		}
 		o.Findings++
 		o.ByClass = addClass(o.ByClass, class, 1)
+	case EventCommand:
+		o.CommandsByVerb = addClass(o.CommandsByVerb, e.Verb, 1)
+		if e.Refused {
+			o.RefusedByVerb = addClass(o.RefusedByVerb, e.Verb, 1)
+		}
+		if !r.commanded[ticket] {
+			r.commanded[ticket] = true
+			o.CommandTickets++
+		}
 	}
+}
+
+// sumCounts is the sum of two counts by key, nil when both are empty.
+func sumCounts(a, b map[string]int) map[string]int {
+	if len(a)+len(b) == 0 {
+		return nil
+	}
+	out := make(map[string]int, len(a)+len(b))
+	for k, n := range a {
+		out[k] += n
+	}
+	for k, n := range b {
+		out[k] += n
+	}
+	return out
+}
+
+// countsCell is counts by key as one compact cell, `2 retry · 1 approve` sorted by key, or "–".
+func countsCell(by map[string]int) string {
+	var parts []string
+	for _, k := range classes(by) {
+		parts = append(parts, fmt.Sprintf("%d %s", by[k], k))
+	}
+	if len(parts) == 0 {
+		return "–"
+	}
+	return strings.Join(parts, " · ")
+}
+
+// countPairs is counts by key as one CSV cell, `approve=1;retry=2`, sorted by key.
+func countPairs(by map[string]int) string {
+	var parts []string
+	for _, k := range classes(by) {
+		parts = append(parts, k+"="+strconv.Itoa(by[k]))
+	}
+	return strings.Join(parts, ";")
+}
+
+// countsJSON is counts by key as a JSON object, empty without any.
+func countsJSON(by map[string]int) map[string]int {
+	out := make(map[string]int, len(by))
+	for k, n := range by {
+		out[k] = n
+	}
+	return out
 }
 
 // addClass adds n findings of class to by, which it makes when nil.
@@ -306,18 +393,22 @@ func (o Outcome) Add(p Outcome) Outcome {
 	if len(by) > 0 {
 		o.ByClass = by
 	}
+	o.CommandsByVerb = sumCounts(o.CommandsByVerb, p.CommandsByVerb)
+	o.RefusedByVerb = sumCounts(o.RefusedByVerb, p.RefusedByVerb)
+	o.CommandTickets += p.CommandTickets
 	return o
 }
 
 // OutcomeColumns are the headers of the outcome counts, in the order of Cells.
-const OutcomeColumns = "Question rounds | Questions | `ok` rounds | Budget raises | Added | Refused at budget | Review rounds | Approvals | Stops at cap | Grants | Granted rounds | Fix rounds | Reviewed tickets | Blocking findings | By class | Failed runs | Failed by cause"
+const OutcomeColumns = "Question rounds | Questions | `ok` rounds | Budget raises | Added | Refused at budget | Review rounds | Approvals | Stops at cap | Grants | Granted rounds | Fix rounds | Reviewed tickets | Blocking findings | By class | Failed runs | Failed by cause | Commands | Commands by verb | Refused commands | Refused by verb | Tickets with a command"
 
 // Cells are the outcome counts as Markdown cells, in the order of OutcomeColumns.
 func (o Outcome) Cells() string {
-	return fmt.Sprintf("%d | %d | %d | %d | ~$%.2f | %d | %d | %d | %d | %d | %d | %d | %d | %d | %s | %d | %s",
+	return fmt.Sprintf("%d | %d | %d | %d | ~$%.2f | %d | %d | %d | %d | %d | %d | %d | %d | %d | %s | %d | %s | %d | %s | %d | %s | %d",
 		o.QuestionRounds, o.Questions, o.OKRounds, o.BudgetRaises, o.BudgetAddedUSD, o.BudgetRefused,
 		o.ReviewRounds, o.Approvals, o.ReviewStops, o.Grants, o.GrantedRounds, o.Restarts, o.ReviewedTickets,
-		o.Findings, o.ClassCell(), o.FailedRuns, o.causeCell())
+		o.Findings, o.ClassCell(), o.FailedRuns, o.causeCell(),
+		o.Commands(), countsCell(o.CommandsByVerb), o.RefusedCommands(), countsCell(o.RefusedByVerb), o.CommandTickets)
 }
 
 // outcomeJSON is an outcome row in JSON; the CSV columns follow its fields.
@@ -343,6 +434,13 @@ type outcomeJSON struct {
 	FailedRuns      int            `json:"failed_runs"`
 	// FailedByCause holds every cause, with 0 for a cause no run failed with.
 	FailedByCause map[string]int `json:"failed_by_cause"`
+	// Commands are the commands the engine answered, by verb, and refused by verb (objects, empty without
+	// any); CommandTickets are the tickets with a command.
+	Commands       int            `json:"commands"`
+	CommandsByVerb map[string]int `json:"commands_by_verb"`
+	Refused        int            `json:"refused_commands"`
+	RefusedByVerb  map[string]int `json:"refused_by_verb"`
+	CommandTickets int            `json:"command_tickets"`
 }
 
 func (o Outcome) json() outcomeJSON {
@@ -358,7 +456,9 @@ func (o Outcome) json() outcomeJSON {
 		BudgetRaises: o.BudgetRaises, BudgetAddedUSD: o.BudgetAddedUSD, BudgetRefused: o.BudgetRefused,
 		ReviewRounds: o.ReviewRounds, Approvals: o.Approvals, ReviewStops: o.ReviewStops, Grants: o.Grants,
 		GrantedRounds: o.GrantedRounds, Restarts: o.Restarts, ReviewedTickets: o.ReviewedTickets,
-		Findings: o.Findings, FindingsByClass: by, FailedRuns: o.FailedRuns, FailedByCause: byCause}
+		Findings: o.Findings, FindingsByClass: by, FailedRuns: o.FailedRuns, FailedByCause: byCause,
+		Commands: o.Commands(), CommandsByVerb: countsJSON(o.CommandsByVerb), Refused: o.RefusedCommands(), RefusedByVerb: countsJSON(o.RefusedByVerb),
+		CommandTickets: o.CommandTickets}
 }
 
 // classPairs is the findings by class as one CSV cell, `bug=2;test=1`, sorted by class.
@@ -396,7 +496,8 @@ func (o Outcomes) csv() [][]string {
 	for _, c := range usage.Causes {
 		header = append(header, "failed_"+string(c))
 	}
-	out := [][]string{append(header, "failed_not_recorded")}
+	header = append(header, "failed_not_recorded", "commands", "commands_by_verb", "refused_commands", "refused_by_verb", "command_tickets")
+	out := [][]string{header}
 	row := func(table string, r Outcome) []string {
 		n := strconv.Itoa
 		cells := []string{table, r.Key, n(r.QuestionRounds), n(r.Questions), n(r.OKRounds), n(r.BudgetRaises), number(r.BudgetAddedUSD), n(r.BudgetRefused),
@@ -405,7 +506,7 @@ func (o Outcomes) csv() [][]string {
 		for _, k := range causeKeys() {
 			cells = append(cells, n(r.FailedByCause[k]))
 		}
-		return cells
+		return append(cells, n(r.Commands()), countPairs(r.CommandsByVerb), n(r.RefusedCommands()), countPairs(r.RefusedByVerb), n(r.CommandTickets))
 	}
 	for _, r := range o.ByAgent {
 		out = append(out, row("outcome_by_agent", r))
@@ -418,7 +519,7 @@ func (o Outcomes) csv() [][]string {
 
 // markdown writes the outcome table: the agent rows, the week rows, then the total.
 func (o Outcomes) markdown(b *strings.Builder) {
-	b.WriteString("\n## Outcomes\n\nWhat the engine recorded on the tickets in the period: question rounds and the ones a plain `ok` answered, budget raises and runs refused at the budget, the review count, the blocking findings of the reviewer's reviews by class, and the failed runs by cause. A ticket counts as reviewed when it had a review round. See `docs/usage.md` for each source.\n\n")
+	b.WriteString("\n## Outcomes\n\nWhat the engine recorded on the tickets in the period: question rounds and the ones a plain `ok` answered, budget raises and runs refused at the budget, the review count, the blocking findings of the reviewer's reviews by class, the failed runs by cause, and the commands the engine answered and refused, by verb. A ticket counts as reviewed when it had a review round. See `docs/usage.md` for each source.\n\n")
 	if o.Empty() {
 		b.WriteString("No outcome in this period.\n")
 		return

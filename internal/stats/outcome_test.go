@@ -2,6 +2,7 @@ package stats
 
 import (
 	"context"
+	"encoding/json"
 	"reflect"
 	"strconv"
 	"strings"
@@ -248,13 +249,60 @@ func TestNoOutcomeSaysSo(t *testing.T) {
 	}
 }
 
+// TestCommandsCountByVerb: the commands count by verb, the refused ones apart, and each ticket with a
+// command once, in md, json and csv after the existing columns; Add sums them (FR-8, FR-9, AC-10).
+func TestCommandsCountByVerb(t *testing.T) {
+	at := from.Add(time.Hour)
+	command := func(verb string, refused bool) Event {
+		return Event{Kind: EventCommand, Agent: NoAgent, At: at, Verb: verb, Refused: refused}
+	}
+	tickets := []Ticket{
+		{Number: 4, Events: []Event{command("retry", false), command("retry", false), command("approve", true)}},
+		{Number: 5, Events: []Event{command("(unknown)", true)}},
+		{Number: 6, Events: []Event{command("retry", false)}, Runs: nil},
+		{Number: 7, Events: []Event{{Kind: EventCommand, Verb: "retry", At: to.Add(time.Hour)}}}, // after the period
+	}
+	r := Aggregate(tickets, from, to)
+	got := r.Outcomes.Total
+	if !reflect.DeepEqual(got.CommandsByVerb, map[string]int{"retry": 3, "approve": 1, "(unknown)": 1}) ||
+		!reflect.DeepEqual(got.RefusedByVerb, map[string]int{"approve": 1, "(unknown)": 1}) || got.CommandTickets != 3 {
+		t.Fatalf("total %+v", got)
+	}
+	if got.Commands() != 5 || got.RefusedCommands() != 2 {
+		t.Errorf("commands %d, refused %d; want 5 and 2", got.Commands(), got.RefusedCommands())
+	}
+	if sum := got.Add(got); sum.CommandsByVerb["retry"] != 6 || sum.RefusedByVerb["approve"] != 2 || sum.CommandTickets != 6 {
+		t.Errorf("Add = %+v", sum)
+	}
+	if md := write(t, r, "outcome", "md"); !strings.Contains(md, "| Commands | Commands by verb | Refused commands | Refused by verb | Tickets with a command |") ||
+		!strings.Contains(md, "| 5 | 1 (unknown) · 1 approve · 3 retry | 2 | 1 (unknown) · 1 approve | 3 |") {
+		t.Errorf("md:\n%s", md)
+	}
+	var doc struct {
+		Outcomes struct {
+			Total outcomeJSON `json:"total"`
+		} `json:"outcomes"`
+	}
+	if err := json.Unmarshal([]byte(write(t, r, "outcome", "json")), &doc); err != nil {
+		t.Fatal(err)
+	}
+	if j := doc.Outcomes.Total; j.Commands != 5 || j.Refused != 2 || j.CommandTickets != 3 || j.CommandsByVerb["retry"] != 3 || j.RefusedByVerb["approve"] != 1 {
+		t.Errorf("json total %+v", j)
+	}
+	total := csvTables(t, write(t, r, "outcome", "csv"))["outcome_total"][0]
+	if tail := total[len(total)-5:]; !reflect.DeepEqual(tail, []string{"5", "(unknown)=1;approve=1;retry=3", "2", "(unknown)=1;approve=1", "3"}) {
+		t.Errorf("csv total ends with %v", tail)
+	}
+}
+
 // fakeSignals reports one approval for each ticket it reads, at the time of the ticket's newest
 // comment, and names an outcome in a comment that says "record".
 type fakeSignals struct{ read []int64 }
 
 func (f *fakeSignals) HasEvent(body string) bool { return strings.Contains(body, "record") }
 
-func (f *fakeSignals) Events(_ context.Context, ticket int64, comments []forge.Comment) ([]Event, error) {
+func (f *fakeSignals) Events(_ context.Context, ticket int64, items Items) ([]Event, error) {
+	comments := items.Comments
 	f.read = append(f.read, ticket)
 	if len(comments) == 0 {
 		return nil, nil
