@@ -223,7 +223,11 @@ func (s *Service) RunState(ctx context.Context, number int64) (bool, error) {
 		return false, err
 	}
 	answer = withOKNote(comments, s.Bot, answer)
-	a, err := s.agentFor(hook)
+	policy, err := s.ticketPolicy(ctx, number, comments)
+	if err != nil {
+		return false, err
+	}
+	a, err := s.agentFor(hook, policy)
 	if err != nil {
 		return false, err
 	}
@@ -275,7 +279,7 @@ func (s *Service) RunState(ctx context.Context, number int64) (bool, error) {
 	}
 	s.setAgentLabel(ctx, number, labelWorking)
 	r := &stateRun{s: s, is: is, w: w, state: state, agent: a, claim: claim, tag: runTag(a.Name, entry, round), entry: entry, comments: comments, answer: answer,
-		budget: budget, spentBefore: spent}
+		policy: policy, budget: budget, spentBefore: spent}
 	if err := r.execute(ctx); err != nil {
 		_ = s.States.Work.Discard(ctx)
 		if errors.Is(err, errLost) || r.markedLost(ctx) {
@@ -407,6 +411,7 @@ type stateRun struct {
 	entry    int64 // the ticket's current stay in the state (entryID)
 	comments []forge.Comment
 	answer   *forge.Comment
+	policy   project.Policy // the question policy the agent was given (ticketPolicy)
 	spent    agent.Result
 	ci       ciChanges // the agent's reverted changes to CI files, handed to a human
 	kept     *keptWork // the run's commit, pushed to a branch of its own when its branch moved

@@ -55,7 +55,15 @@ func (s *Service) ReplayRequest(ctx context.Context, spec ReplaySpec) (Replay, e
 	if err != nil {
 		return Replay{}, err
 	}
-	a, err := s.agentFor(state.OnEnter)
+	comments, err := s.T.ListComments(ctx, is.Number)
+	if err != nil {
+		return Replay{}, fmt.Errorf("list comments of #%d: %w", is.Number, err)
+	}
+	policy, err := s.ticketPolicy(ctx, is.Number, comments)
+	if err != nil {
+		return Replay{}, err
+	}
+	a, err := s.agentFor(state.OnEnter, policy)
 	if err != nil {
 		return Replay{}, err
 	}
@@ -64,11 +72,7 @@ func (s *Service) ReplayRequest(ctx context.Context, spec ReplaySpec) (Replay, e
 		// the author's request, can be rebuilt as it was.
 		return Replay{}, fmt.Errorf("replay #%d: refinement %d: only the first refinement replays: %w", spec.Ticket, spec.Round, ErrReplayUnsupported)
 	}
-	comments, err := s.T.ListComments(ctx, is.Number)
-	if err != nil {
-		return Replay{}, fmt.Errorf("list comments of #%d: %w", is.Number, err)
-	}
-	r := &stateRun{s: s, is: is, w: w, state: state, agent: a, comments: comments}
+	r := &stateRun{s: s, is: is, w: w, state: state, agent: a, comments: comments, policy: policy}
 	switch {
 	case a.CanReview:
 		return r.replayReview(ctx, spec)

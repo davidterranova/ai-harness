@@ -44,7 +44,7 @@ func runRealHook(t *testing.T, state string, proj project.Config, task, dir stri
 	if !ok {
 		t.Fatalf("feature@9 has no state %s", state)
 	}
-	a, err := questionRules(cfg, st.OnEnter, proj)
+	a, err := questionRules(cfg, st.OnEnter, proj.PolicyAt(proj.Level()))
 	if err != nil {
 		t.Fatal(err)
 	}

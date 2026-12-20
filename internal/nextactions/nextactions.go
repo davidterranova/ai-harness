@@ -73,6 +73,25 @@ type Ticket struct {
 	// ReviewStop is set while the ticket is stopped at the review round cap: the block then lists the
 	// command that grants more rounds (FillReviewStop). Nil otherwise.
 	ReviewStop *ReviewStop
+	// Autonomy is the ticket's involvement level and where it comes from; nil leaves it out.
+	Autonomy *Autonomy
+}
+
+// Autonomy is a ticket's involvement level (guided, standard or auto) and where it comes from.
+type Autonomy struct {
+	Level string
+	// Command is the comment of the command that set the level, on issue On with verb Verb; 0 means
+	// the level is the repository's (`autonomy` in .ai-harness/project.yaml).
+	Command, On int64
+	Verb        string
+}
+
+// describe words the level and its source, for the block (FR-18 of #430).
+func (a Autonomy) describe() string {
+	if a.Command == 0 {
+		return fmt.Sprintf("**Involvement level:** `%s`, the repository's (`autonomy`).\n", a.Level)
+	}
+	return fmt.Sprintf("**Involvement level:** `%s`, set by `/ai %s --autonomy %s` (comment %d on #%d).\n", a.Level, a.Verb, a.Level, a.Command, a.On)
 }
 
 func (t Ticket) has(label string) bool {
@@ -133,6 +152,9 @@ func startMove(w workflow.Workflow) (workflow.State, workflow.Move, bool) {
 
 func writeOpen(b *strings.Builder, t Ticket) {
 	fmt.Fprintf(b, "%s is in **%s** (`%s`), workflow `%s`.\n", subject(t), t.State.Column, t.State.Label, t.Workflow.Ref())
+	if t.Autonomy != nil {
+		b.WriteString("\n" + t.Autonomy.describe())
+	}
 	if t.split() {
 		b.WriteString("\nIt is split: it waits for its parts, and closes on its own once they are done.\n")
 	}

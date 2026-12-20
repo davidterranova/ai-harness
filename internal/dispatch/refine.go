@@ -419,7 +419,7 @@ func (r *stateRun) deliverRefinement(ctx context.Context, rf refinement, previou
 
 // refinementReport is the 📝 report of a written refinement, without its footer.
 func (r *stateRun) refinementReport(w writtenRefinement, previous *designVerdict) string {
-	s, rf, keepSplit, dropped := r.s, w.Refinement, w.KeepSplit, w.Dropped
+	rf, keepSplit, dropped := w.Refinement, w.KeepSplit, w.Dropped
 	var b strings.Builder
 	fmt.Fprintf(&b, "📝 **The `%s` agent refined this ticket.**", r.agent.Name)
 	if rf.Summary != "" {
@@ -429,7 +429,7 @@ func (r *stateRun) refinementReport(w writtenRefinement, previous *designVerdict
 	if rf.Verdict != nil {
 		writeVerdictReport(&b, *rf.Verdict, previous)
 	}
-	b.WriteString(assumptionsReport(rf.Ticket, s.States.Project.RefinerDecides()))
+	b.WriteString(assumptionsReport(rf.Ticket, r.policy.RefinerDecides))
 	switch n := len(rf.Subtickets); {
 	case keepSplit && dropped > 0:
 		fmt.Fprintf(&b, "\n**Proposed split**: the architect wrote this ticket's split, so it is kept as it is, and what this refinement proposed (%d parts) was dropped. To change the split, send the ticket back to Architecture.\n", dropped)

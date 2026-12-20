@@ -378,10 +378,18 @@ func (s *Service) createParts(ctx context.Context, parent forge.Issue, w workflo
 	}
 	labels := []string{w.Ref().Label(), next.Label}
 	out := make([]forge.Issue, 0, len(parts))
+	var level *nextactions.Autonomy // the parent's, read once a part is created
 	for _, p := range parts {
 		if is, ok := existing[p.Title]; ok {
 			out = append(out, is)
 			continue
+		}
+		if level == nil {
+			l, err := s.ticketAutonomy(ctx, parent.Number, nil)
+			if err != nil {
+				return nil, err
+			}
+			level = &l
 		}
 		text := p.Body
 		if designLink != "" {
@@ -394,6 +402,7 @@ func (s *Service) createParts(ctx context.Context, parent forge.Issue, w workflo
 			return nil, fmt.Errorf("create the part %q of #%d: %w", p.Title, parent.Number, err)
 		}
 		s.Log.Info("ticket part created", "issue", parent.Number, "part", is.Number)
+		s.inheritAutonomy(ctx, is.Number, *level)
 		out = append(out, is)
 	}
 	return out, nil

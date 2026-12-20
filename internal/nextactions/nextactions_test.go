@@ -213,6 +213,37 @@ func TestBuildCoversEveryStateOfEveryWorkflow(t *testing.T) {
 	}
 }
 
+// TestBuildNamesTheLevel holds FR-18 of #430 (AC-15): the block names the ticket's level, and
+// whether a command or the repository set it; without a level it names none.
+func TestBuildNamesTheLevel(t *testing.T) {
+	w := decode(t, featureV6)
+	st, _ := w.StateByID("todo")
+	tests := map[string]struct {
+		level      *Autonomy
+		has, lacks []string
+	}{
+		"set by a command (AC-15)": {&Autonomy{Level: "auto", Command: 41, On: 5, Verb: "refine"},
+			[]string{"**Involvement level:** `auto`", "`/ai refine --autonomy auto`", "comment 41 on #5"}, []string{"repository's"}},
+		"the repository's": {&Autonomy{Level: "standard"}, []string{"**Involvement level:** `standard`, the repository's"}, []string{"--autonomy"}},
+		"none":             {nil, nil, []string{"Involvement level"}},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			got := Build(Ticket{Workflow: w, State: st, Open: true, Autonomy: tc.level})
+			for _, want := range tc.has {
+				if !strings.Contains(got, want) {
+					t.Errorf("the block lacks %q:\n%s", want, got)
+				}
+			}
+			for _, unwanted := range tc.lacks {
+				if strings.Contains(got, unwanted) {
+					t.Errorf("the block holds %q:\n%s", unwanted, got)
+				}
+			}
+		})
+	}
+}
+
 func TestBuildNamesTheTicketOfAPullRequest(t *testing.T) {
 	w := decode(t, featureV6)
 	st, _ := w.StateByID("in-review")

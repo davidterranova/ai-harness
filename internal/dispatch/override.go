@@ -11,6 +11,7 @@ import (
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/project"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
 )
 
@@ -30,6 +31,10 @@ type Override struct {
 	// Start is `/ai approve --start`: once approved, the ticket is started as `/ai start` would start
 	// it (approve.go). It takes no value, and the override's note, empty and forRun leave it out.
 	Start bool
+	// Autonomy is the involvement level `--autonomy` sets on the ticket, on `/ai refine`, `/ai approve`
+	// and `/ai start` (autonomy.go); empty keeps the ticket's. The override's note, empty and forRun
+	// leave it out: handle records it before the command acts.
+	Autonomy project.Autonomy
 }
 
 var (
@@ -129,8 +134,8 @@ func flagsHelp(aliases map[string]string) string {
 		names = append(names, "`"+n+"`")
 	}
 	slices.Sort(names)
-	return fmt.Sprintf("Put the flags before the rest of the command: `--model <model>` takes %s or a `claude-*` model id, `--effort <level>` takes `%s`, `--budget <usd>` sets a new budget for the ticket, in dollars, `--rounds <n>`, on `/ai retry` only, grants a ticket stopped at the review round cap n more review rounds, and `--start`, with no value and on `/ai approve` only, starts the ticket once it is approved. For example `/ai fix --effort max <what to change>`, `/ai retry --budget 10`, `/ai retry --rounds 2` or `/ai approve --start`.",
-		strings.Join(names, ", "), strings.Join(agent.Efforts, "`, `"))
+	return fmt.Sprintf("Put the flags before the rest of the command: `--model <model>` takes %s or a `claude-*` model id, `--effort <level>` takes `%s`, `--budget <usd>` sets a new budget for the ticket, in dollars, `--rounds <n>`, on `/ai retry` only, grants a ticket stopped at the review round cap n more review rounds, and `--start`, with no value and on `/ai approve` only, starts the ticket once it is approved, and `--autonomy <level>`, on `/ai refine`, `/ai approve` and `/ai start` only, sets the ticket's involvement level: `%s`. For example `/ai fix --effort max <what to change>`, `/ai retry --budget 10`, `/ai retry --rounds 2`, `/ai approve --start` or `/ai refine --autonomy guided`.",
+		strings.Join(names, ", "), strings.Join(agent.Efforts, "`, `"), autonomyHelp())
 }
 
 // parseOverride reads the flags at the start of a command's arguments, and returns the override, its
@@ -190,6 +195,12 @@ func readFlags(args string) (Override, string, error) {
 				return Override{}, "", fmt.Errorf("`--rounds`: %q is not a positive whole number of rounds, such as `2`", m[2])
 			}
 			o.Rounds, _ = strconv.Atoi(m[2])
+		case "autonomy":
+			level, err := project.ParseAutonomy(m[2])
+			if err != nil {
+				return Override{}, "", fmt.Errorf("`--autonomy`: %w", err)
+			}
+			o.Autonomy = level
 		default:
 			return Override{}, "", fmt.Errorf("`--%s` is not a flag", m[1])
 		}

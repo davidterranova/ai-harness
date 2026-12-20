@@ -119,6 +119,10 @@ func (s *Service) handleLine(ctx context.Context, number int64, cmd Command) err
 		s.Log.Info("start flag refused", "issue", number, "verb", cmd.Verb, "author", cmd.Author)
 		return s.refuseLine(ctx, number, cmd, fmt.Sprintf("%s, so nothing was done. %s", errStartApproveOnly, flagsHelp(s.Agents.Claude.Models)))
 	}
+	if autonomyFlagIn(cmd.Args) {
+		s.Log.Info("involvement level refused", "issue", number, "verb", cmd.Verb, "author", cmd.Author)
+		return s.refuseLine(ctx, number, cmd, fmt.Sprintf("%s, so nothing was done. %s", errAutonomyVerbs, flagsHelp(s.Agents.Claude.Models)))
+	}
 	o, rest, err := s.parseOverride(cmd.Args)
 	switch {
 	case err != nil:

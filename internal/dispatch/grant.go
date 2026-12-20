@@ -210,7 +210,8 @@ func (s *Service) reviewsIn(state workflow.State) (bool, error) {
 	if state.OnEnter == nil {
 		return false, nil
 	}
-	a, err := s.agentFor(state.OnEnter)
+	// Only the agent's role is read, which no question policy changes.
+	a, err := s.agentFor(state.OnEnter, s.repoPolicy())
 	if err != nil {
 		return false, err
 	}

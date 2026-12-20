@@ -270,6 +270,11 @@ func (s *Service) handle(ctx context.Context, number int64, cmd Command) error {
 		s.Log.Info("start flag refused", "issue", number, "verb", cmd.Verb, "author", cmd.Author)
 		return s.refuse(ctx, number, cmd, fmt.Sprintf("%s, so nothing was done. %s", errStartApproveOnly, flagsHelp(s.Agents.Claude.Models)))
 	}
+	if autonomyFlagIn(cmd.Args) && !autonomyVerbs[cmd.Verb] {
+		// Likewise for `--autonomy` (FR-19 of #430).
+		s.Log.Info("involvement level refused", "issue", number, "verb", cmd.Verb, "author", cmd.Author)
+		return s.refuse(ctx, number, cmd, fmt.Sprintf("%s, so nothing was done. %s", errAutonomyVerbs, flagsHelp(s.Agents.Claude.Models)))
+	}
 	if overridable[cmd.Verb] {
 		o, rest, err := s.parseOverride(cmd.Args)
 		switch {
@@ -292,6 +297,11 @@ func (s *Service) handle(ctx context.Context, number int64, cmd Command) error {
 			return s.refuse(ctx, number, cmd, fmt.Sprintf("%s, so nothing was done. %s", err, flagsHelp(s.Agents.Claude.Models)))
 		}
 		cmd.Args, cmd.Override = rest, o
+	}
+	if cmd.Override.Autonomy != "" {
+		if refused, err := s.setAutonomy(ctx, number, cmd); err != nil || refused {
+			return err
+		}
 	}
 	switch cmd.Verb {
 	case "ask":

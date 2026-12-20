@@ -54,6 +54,95 @@ type Config struct {
 	Questions string
 	// Refinement holds how the repository's refiner treats open points.
 	Refinement RefinementSettings
+	// Autonomy is the repository's involvement level (the top-level autonomy key); Decode turns a
+	// missing or empty key into AutonomyStandard. A ticket's own level may replace it (dispatch).
+	Autonomy Autonomy
+}
+
+// Autonomy is an involvement level: how closely a person steers a repository or a ticket.
+type Autonomy string
+
+// The values of autonomy.
+const (
+	// AutonomyGuided: the refiner, the architect and the implementer ask, whatever questions says.
+	AutonomyGuided Autonomy = "guided"
+	// AutonomyStandard: they follow questions and refinement.questions (also a missing key).
+	AutonomyStandard Autonomy = "standard"
+	// AutonomyAuto: they decide, whatever questions says.
+	AutonomyAuto Autonomy = "auto"
+)
+
+// Autonomies are the levels, in the order help texts name them.
+var Autonomies = []Autonomy{AutonomyGuided, AutonomyStandard, AutonomyAuto}
+
+// autonomyValues words the accepted levels for an error.
+var autonomyValues = fmt.Sprintf("%s, %s or %s", AutonomyGuided, AutonomyStandard, AutonomyAuto)
+
+// ParseAutonomy reads a level, matched exactly.
+func ParseAutonomy(v string) (Autonomy, error) {
+	if l := Autonomy(v); slices.Contains(Autonomies, l) {
+		return l, nil
+	}
+	return "", fmt.Errorf("%q is not a level: use %s", v, autonomyValues)
+}
+
+// Level is the repository's involvement level, AutonomyStandard when it is not set.
+func (c Config) Level() Autonomy {
+	if c.Autonomy == "" {
+		return AutonomyStandard
+	}
+	return c.Autonomy
+}
+
+// Policy is the question policy the agents of a ticket follow.
+type Policy struct {
+	// Decides: the architect and the implementer decide open points on their own.
+	Decides bool
+	// RefinerDecides: the refiner decides open points on its own.
+	RefinerDecides bool
+}
+
+// PolicyAt is the question policy at a level: guided asks, auto decides, and standard (or an empty
+// level) follows questions and refinement.questions.
+func (c Config) PolicyAt(level Autonomy) Policy {
+	switch level {
+	case AutonomyGuided:
+		return Policy{}
+	case AutonomyAuto:
+		return Policy{Decides: true, RefinerDecides: true}
+	}
+	return Policy{Decides: c.Decides(), RefinerDecides: c.RefinerDecides()}
+}
+
+// checkAutonomy reads the autonomy key: missing or empty is standard, and only the levels pass. A
+// level that contradicts a question key that is set is refused, naming both keys: guided with decide,
+// auto with ask.
+func checkAutonomy(n, top, refinement yaml.Node) (Autonomy, error) {
+	v, ok, err := word("autonomy", n)
+	if err != nil {
+		return "", fmt.Errorf("autonomy: must be %s, not %s", autonomyValues, describe(n))
+	}
+	if !ok || v == "" {
+		return AutonomyStandard, nil
+	}
+	level, err := ParseAutonomy(v)
+	if err != nil {
+		return "", fmt.Errorf("autonomy: %q must be %s", v, autonomyValues)
+	}
+	contradicts := map[Autonomy]string{AutonomyGuided: QuestionsDecide, AutonomyAuto: QuestionsAsk}[level]
+	if contradicts == "" {
+		return level, nil
+	}
+	var errs []error
+	for _, k := range []struct {
+		key string
+		n   yaml.Node
+	}{{"questions", top}, {"refinement.questions", refinement}} {
+		if q, set, _ := checkQuestions(k.key, k.n); set && q == contradicts {
+			errs = append(errs, fmt.Errorf("autonomy (%q) and %s (%q) contradict: %s sets the question policy itself, so remove %s or use autonomy: standard", level, k.key, q, level, k.key))
+		}
+	}
+	return level, errors.Join(errs...)
 }
 
 // The values of questions and refinement.questions.
@@ -373,8 +462,10 @@ type fileModel struct {
 		Agent runnerFile `yaml:"agent"`
 		Sync  runnerFile `yaml:"sync"`
 	} `yaml:"runners"`
-	// The question keys are read as nodes, so that a list or a mapping is refused with its key.
+	// The question keys and autonomy are read as nodes, so that a list or a mapping is refused with
+	// its key.
 	Questions  yaml.Node `yaml:"questions"`
+	Autonomy   yaml.Node `yaml:"autonomy"`
 	Refinement struct {
 		Questions yaml.Node      `yaml:"questions"`
 		Challenge *challengeMode `yaml:"challenge"`
@@ -577,6 +668,9 @@ func Decode(raw []byte) (Config, error) {
 	}
 	cfg.DelegationOff = m.Delegation == agent.DelegationOff
 	if cfg.Questions, cfg.Refinement.Questions, err = readQuestions(m.Questions, m.Refinement.Questions); err != nil {
+		return Config{}, fmt.Errorf("project config: %w", err)
+	}
+	if cfg.Autonomy, err = checkAutonomy(m.Autonomy, m.Questions, m.Refinement.Questions); err != nil {
 		return Config{}, fmt.Errorf("project config: %w", err)
 	}
 	if cfg.Refinement.Challenge, err = checkChallenge(m.Refinement.Challenge); err != nil {

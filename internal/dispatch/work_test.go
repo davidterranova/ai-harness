@@ -758,7 +758,7 @@ func TestRepositoryAgentSettingsApply(t *testing.T) {
 	}
 
 	// A workflow state's own model override wins over the repository's.
-	got, err := svc.agentFor(&workflow.Hook{Agent: "implementer", Model: "default"})
+	got, err := svc.agentFor(&workflow.Hook{Agent: "implementer", Model: "default"}, svc.repoPolicy())
 	if err != nil || got.Model != "claude-sonnet-5-5" {
 		t.Fatalf("agentFor = %+v, %v", got, err)
 	}

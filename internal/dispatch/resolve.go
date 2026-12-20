@@ -169,13 +169,17 @@ func (s *Service) resolveTarget(ctx context.Context, number int64, cmd Command) 
 		}
 	}
 	back, _ := w.ReworkTarget(st)
-	a, err := s.agentFor(back.OnEnter)
-	if err != nil {
-		return nil, "", err
-	}
 	comments, err := s.T.ListComments(ctx, is.Number)
 	if err != nil {
 		return nil, "", fmt.Errorf("list comments of #%d: %w", is.Number, err)
+	}
+	policy, err := s.ticketPolicy(ctx, is.Number, comments)
+	if err != nil {
+		return nil, "", err
+	}
+	a, err := s.agentFor(back.OnEnter, policy)
+	if err != nil {
+		return nil, "", err
 	}
 	// The flags' model and effort are for this run only, never recorded: the command leaves no run
 	// record, so a recorded override would be taken up by the next state run (pendingOverride).
@@ -272,11 +276,11 @@ func (s *Service) pullAgent() (agent.Agent, error) {
 		for _, st := range w.States {
 			if nextactions.ReviewsWork(w, st) {
 				back, _ := w.ReworkTarget(st)
-				return s.agentFor(back.OnEnter)
+				return s.agentFor(back.OnEnter, s.repoPolicy())
 			}
 		}
 	}
-	return s.agentFor(&workflow.Hook{Agent: nextactions.Implementer})
+	return s.agentFor(&workflow.Hook{Agent: nextactions.Implementer}, s.repoPolicy())
 }
 
 // wrongStateReply says which step applies to a ticket in a state the command does not run in (FR-4).
