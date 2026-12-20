@@ -50,15 +50,28 @@ type Spec struct {
 	Args []string
 }
 
-// HiddenPaths are the paths covered by an empty tmpfs for a job: the engine's run directory, the
-// Claude configuration of home, and the host's temporary directory (over which the call's own
-// temporary directory is bound).
-func HiddenPaths(runDir, home string) []string {
-	h := []string{os.TempDir(), runDir}
+// HiddenPaths are the paths covered by an empty tmpfs for a job: the host's temporary directory hostTmp
+// (over which the call's own temporary directory is bound), the engine's run directory, and the Claude
+// configuration of home. hostTmp is the engine's os.TempDir() at the job's start, passed in: a process
+// the CLI starts has TMPDIR set to the call's own directory, so its os.TempDir() is not the host's. A
+// path missing when the command starts is left out (FR-22): bwrap cannot make a mount point on the
+// read-only root, and the sandbox cannot create the path either. It is decided per command, so a
+// ~/.claude the CLI creates later in the job is covered.
+func HiddenPaths(hostTmp, runDir, home string) []string {
+	h := []string{hostTmp, runDir}
 	if home != "" {
 		h = append(h, filepath.Join(home, ".claude"), filepath.Join(home, ".config", "claude"))
 	}
-	return h
+	var out []string
+	for _, p := range h {
+		if p == "" {
+			continue
+		}
+		if _, err := os.Lstat(p); err == nil {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 // BwrapArgs is the bwrap argument list of spec, without bwrap itself. The order matters: the root is bound

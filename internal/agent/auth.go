@@ -53,6 +53,34 @@ func (c Claude) ResolveAuth(project string) string {
 	return c.AuthMode
 }
 
+// ProxiedEnv returns env, already passed through ChildEnv for mode, with the mode's credential replaced
+// by the proxy's nonce and ANTHROPIC_BASE_URL pointing to the proxy (TD-3): the claude process never
+// holds the credential.
+func ProxiedEnv(env []string, mode string, p ProxyCredential) []string {
+	secret := SecretFor(mode)
+	out := make([]string, 0, len(env)+2)
+	for _, kv := range env {
+		if !strings.HasPrefix(kv, secret+"=") && !strings.HasPrefix(kv, "ANTHROPIC_BASE_URL=") {
+			out = append(out, kv)
+		}
+	}
+	return append(out, secret+"="+p.Nonce, "ANTHROPIC_BASE_URL="+p.BaseURL)
+}
+
+// Credential returns the credential of mode in env, "" when it has none.
+func Credential(env []string, mode string) string {
+	secret := SecretFor(mode)
+	if secret == "" {
+		return ""
+	}
+	for _, kv := range env {
+		if v, ok := strings.CutPrefix(kv, secret+"="); ok {
+			return v
+		}
+	}
+	return ""
+}
+
 // ChildEnv returns env with the credentials of every mode but the given one removed: the CLI
 // prefers ANTHROPIC_API_KEY when both are set, so a leftover key would silently override a
 // subscription token. An empty mode leaves env as it is.

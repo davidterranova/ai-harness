@@ -371,6 +371,8 @@ func runDispatch(ctx context.Context, opt options, issue int64, jobTimeout time.
 	work := gitops.Repo{
 		// Asked before each fetch and push: a GitHub App's token is renewed mid-run (G14).
 		Dir: dir, Credentials: client.GitCredentials,
+		// The auth header goes to the forge only, never to a host the checkout's .git/config names (TD-7).
+		ForgeURL:   cfg.URL,
 		AuthorName: bot, AuthorEmail: client.CommitEmail(bot),
 	}
 	// `/ai ask` on a pull request fetches its branch, onboarded or not.

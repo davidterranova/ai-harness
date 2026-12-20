@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -34,9 +35,19 @@ type Repo struct {
 	User, Token string
 	// AuthorName and AuthorEmail sign the commits.
 	AuthorName, AuthorEmail string
+	// ForgeURL is the forge's base URL, the only one the auth header is sent to (TD-7). When it is
+	// empty, it is the scheme and host of the checkout's origin remote; a remote that is not HTTP(S)
+	// gets no header.
+	ForgeURL string
 }
 
-// authHeader is the one-off header git sends, or "" without credentials.
+// hardening are the options of every engine git call (TD-7, FR-6): the checkout's hooks and
+// core.fsmonitor never run, whatever its .git/config or .git/hooks hold. The engine's git runs with the
+// forge token, and an agent could write those before part 2's read-only mounts.
+var hardening = []string{"-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false"}
+
+// authHeader is the one-off header git sends, scoped to the forge's base URL
+// (http.<url>.extraHeader), or "" without credentials or without an HTTP(S) forge URL.
 func (r Repo) authHeader(ctx context.Context) (string, error) {
 	user, token := r.User, r.Token
 	if r.Credentials != nil {
@@ -48,23 +59,57 @@ func (r Repo) authHeader(ctx context.Context) (string, error) {
 	if token == "" {
 		return "", nil
 	}
-	return "http.extraHeader=Authorization: Basic " + base64.StdEncoding.EncodeToString([]byte(user+":"+token)), nil
+	base, err := r.forgeBase(ctx)
+	if err != nil || base == "" {
+		return "", err
+	}
+	return "http." + base + ".extraHeader=Authorization: Basic " + base64.StdEncoding.EncodeToString([]byte(user+":"+token)), nil
+}
+
+// forgeBase is the scheme and host of ForgeURL, else of the origin remote, as "scheme://host[:port]/";
+// "" when neither is an HTTP(S) URL. User information in the URL is dropped.
+func (r Repo) forgeBase(ctx context.Context) (string, error) {
+	raw := r.ForgeURL
+	if raw == "" {
+		cmd := exec.CommandContext(ctx, "git", append(slices.Clone(hardening), "config", "--get", "remote.origin.url")...)
+		cmd.Dir = r.Dir
+		out, err := cmd.Output()
+		var exit *exec.ExitError
+		if errors.As(err, &exit) && exit.ExitCode() == 1 {
+			return "", nil // no origin remote
+		}
+		if err != nil {
+			return "", fmt.Errorf("read the origin remote: %w", err)
+		}
+		raw = strings.TrimSpace(string(out))
+	}
+	return baseURL(raw), nil
+}
+
+// baseURL is "scheme://host[:port]/" of an HTTP(S) URL, or "".
+func baseURL(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return ""
+	}
+	return strings.ToLower(u.Scheme) + "://" + u.Host + "/"
 }
 
 func (r Repo) git(ctx context.Context, args ...string) (string, error) {
 	return r.gitIn(ctx, "", args...)
 }
 
-// gitIn runs git with stdin as its standard input.
+// gitIn runs git with stdin as its standard input, hardened (TD-7).
 func (r Repo) gitIn(ctx context.Context, stdin string, args ...string) (string, error) {
-	full := args
+	full := slices.Clone(hardening)
 	header, err := r.authHeader(ctx)
 	if err != nil {
 		return "", err
 	}
 	if header != "" {
-		full = append([]string{"-c", header}, args...)
+		full = append(full, "-c", header)
 	}
+	full = append(full, args...)
 	cmd := exec.CommandContext(ctx, "git", full...)
 	cmd.Dir = r.Dir
 	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")

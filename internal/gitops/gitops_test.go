@@ -613,7 +613,7 @@ func TestRestoreDuringAMergeKeepsTheBasesChange(t *testing.T) {
 func TestCredentialsAreAskedForEachCommand(t *testing.T) {
 	tokens := []string{"first", "renewed"}
 	calls := 0
-	r := Repo{User: "ignored", Token: "ignored", Credentials: func(context.Context) (string, string, error) {
+	r := Repo{ForgeURL: "https://git.example.com/org/repo.git", User: "ignored", Token: "ignored", Credentials: func(context.Context) (string, string, error) {
 		tok := tokens[min(calls, len(tokens)-1)]
 		calls++
 		return "x-access-token", tok, nil
@@ -627,7 +627,7 @@ func TestCredentialsAreAskedForEachCommand(t *testing.T) {
 	if first == second || calls != 2 {
 		t.Fatalf("headers %q then %q after %d calls: a renewed token must be used", first, second, calls)
 	}
-	if want := "http.extraHeader=Authorization: Basic eC1hY2Nlc3MtdG9rZW46Zmlyc3Q="; first != want { // x-access-token:first
+	if want := "http.https://git.example.com/.extraHeader=Authorization: Basic eC1hY2Nlc3MtdG9rZW46Zmlyc3Q="; first != want { // x-access-token:first
 		t.Errorf("header = %q, want %q", first, want)
 	}
 
@@ -638,6 +638,95 @@ func TestCredentialsAreAskedForEachCommand(t *testing.T) {
 	failing := Repo{Credentials: func(context.Context) (string, string, error) { return "", "", os.ErrPermission }}
 	if _, err := failing.git(ctx, "status"); err == nil || !strings.Contains(err.Error(), "git credentials") {
 		t.Errorf("a failing credentials source: %v", err)
+	}
+}
+
+// TD-7, AC-4: the auth header is scoped to the forge's base URL only, from ForgeURL or else the origin
+// remote, and a remote that is not HTTP(S) gets none.
+func TestAuthHeaderIsScopedToTheForge(t *testing.T) {
+	ctx := context.Background()
+	const basic = ".extraHeader=Authorization: Basic dTp0" // u:t
+	tests := []struct {
+		name, forge, origin, want string
+	}{
+		{"forge URL", "https://git.example.com/org/repo.git", "", "http.https://git.example.com/" + basic},
+		{"forge URL with a port and a user", "http://bot@git.example.com:3000/x", "", "http.http://git.example.com:3000/" + basic},
+		{"origin remote", "", "https://x-access-token@forge.example.org/a/b.git", "http.https://forge.example.org/" + basic},
+		{"ForgeURL wins over origin", "https://git.example.com/", "https://evil.example.net/a.git", "http.https://git.example.com/" + basic},
+		{"ssh origin", "", "git@forge.example.org:a/b.git", ""},
+		{"no origin", "", "", ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			run(t, dir, "git", "init", "--quiet")
+			if tt.origin != "" {
+				run(t, dir, "git", "remote", "add", "origin", tt.origin)
+			}
+			r := Repo{Dir: dir, ForgeURL: tt.forge, User: "u", Token: "t"}
+			got, err := r.authHeader(ctx)
+			if err != nil || got != tt.want {
+				t.Errorf("authHeader = %q, %v; want %q", got, err, tt.want)
+			}
+		})
+	}
+}
+
+// TD-7, FR-6, AC-4: the engine's git never runs the checkout's hooks, a core.hooksPath its
+// .git/config sets, or a core.fsmonitor command.
+func TestEngineGitIgnoresTheCheckoutsHooksAndFsmonitor(t *testing.T) {
+	ctx := context.Background()
+	tests := []struct {
+		name  string
+		plant func(t *testing.T, r Repo, marker string)
+	}{
+		{"hook in .git/hooks", func(t *testing.T, r Repo, marker string) {
+			writeScript(t, filepath.Join(r.Dir, ".git", "hooks", "pre-commit"), marker)
+		}},
+		{"core.hooksPath in .git/config", func(t *testing.T, r Repo, marker string) {
+			hooks := filepath.Join(t.TempDir(), "hooks")
+			writeScript(t, filepath.Join(hooks, "pre-commit"), marker)
+			writeScript(t, filepath.Join(hooks, "post-checkout"), marker)
+			run(t, r.Dir, "git", "config", "core.hooksPath", hooks)
+		}},
+		{"core.fsmonitor in .git/config", func(t *testing.T, r Repo, marker string) {
+			script := filepath.Join(t.TempDir(), "fsmonitor")
+			writeScript(t, script, marker)
+			run(t, r.Dir, "git", "config", "core.fsmonitor", script)
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r := setup(t)
+			marker := filepath.Join(t.TempDir(), "ran")
+			tt.plant(t, r, marker)
+			if _, err := r.PrepareBranch(ctx, "ai/1-x", "main"); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(r.Dir, "a.txt"), []byte("a\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := r.Changed(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := r.Commit(ctx, "feat: a (#1)"); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := os.Stat(marker); err == nil {
+				t.Error("a script of the checkout ran during the engine's git")
+			}
+		})
+	}
+}
+
+// writeScript writes an executable shell script that creates marker.
+func writeScript(t *testing.T, path, marker string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("#!/bin/sh\ntouch '"+marker+"'\n"), 0o755); err != nil {
+		t.Fatal(err)
 	}
 }
 
