@@ -57,27 +57,6 @@ func splitTarget(w workflow.Workflow, from workflow.State) (workflow.State, bool
 	return to, true
 }
 
-// approvedState is where an approved ticket goes: the state a human may move it to that comes after
-// the current one in the workflow. Where there are several (Refinement may go to the optional
-// Architecture, or on to Todo), the furthest one: approving skips the optional steps.
-func approvedState(w workflow.Workflow, from workflow.State) (workflow.State, bool) {
-	var found []workflow.State
-	after := false
-	for _, st := range w.States {
-		if st.ID == from.ID {
-			after = true
-			continue
-		}
-		if after && st.ID != w.ClosedState && w.Allows(from.ID, st.ID, workflow.ActorHuman) {
-			found = append(found, st)
-		}
-	}
-	if len(found) == 0 {
-		return workflow.State{}, false
-	}
-	return found[len(found)-1], true
-}
-
 // approve handles "/ai approve" on a ticket in refinement or architecture. With no proposed split it
 // moves the ticket on (to Todo). With a split it creates each part as a ticket of its own, in that
 // state and pinned to the same workflow version, then moves the ticket to the workflow's split
@@ -132,11 +111,14 @@ func (s *Service) approve(ctx context.Context, number int64, cmd Command) error 
 	if _, architects := architectSplitSection(is.Body); !planner.CanDesign && architects {
 		return s.refuse(ctx, number, cmd, "The split of this ticket was written by the architect, from a design that this refinement may have made stale, so `/ai approve` creates nothing here. Move the ticket to **Architecture** and approve it there once the design and the split are right.")
 	}
-	next, ok := approvedState(w, state)
+	next, ok := w.ApprovedState(state)
 	if !ok {
 		return s.refuse(ctx, number, cmd, fmt.Sprintf("Workflow `%s` has no single state to move an approved ticket to from **%s**.", w.Ref(), state.Column))
 	}
 	if len(parts) == 0 {
+		if m, starts := w.MoveFor(next, workflow.VerbStart); starts && cmd.Override.Start {
+			return s.approveAndStart(ctx, cmd, is, w, next, m, approvalVerdictNote(verdict, hasVerdict, false))
+		}
 		ignored := ignoredOverride(cmd)
 		var announced int64
 		if next.OnEnter != nil {
@@ -150,7 +132,7 @@ func (s *Service) approve(ctx context.Context, number int64, cmd Command) error 
 			return err
 		}
 		s.setAgentLabel(ctx, number, "")
-		return s.replyNext(ctx, number, cmd, fmt.Sprintf("✅ Approved: the ticket moves to **%s**.%s%s", next.Column, ignored, approvalVerdictNote(verdict, hasVerdict, false)), number, false)
+		return s.replyNext(ctx, number, cmd, fmt.Sprintf("✅ Approved: the ticket moves to **%s**.%s%s%s", next.Column, nothingToStart(cmd, w, next), ignored, approvalVerdictNote(verdict, hasVerdict, false)), number, false)
 	}
 	// The `After:` lines are read as the description is now, a person's edits included (FR-5), and
 	// checked before anything is created (FR-6).
@@ -177,11 +159,11 @@ func (s *Service) approve(ctx context.Context, number int64, cmd Command) error 
 		return err
 	}
 	var list strings.Builder
-	for _, c := range created {
+	for i, c := range created {
 		if len(c.Labels) == 0 { // a platform may not echo the labels of a new issue
-			c.Labels = []string{w.Ref().Label(), next.Label}
+			created[i].Labels = []string{w.Ref().Label(), next.Label}
 		}
-		fmt.Fprintf(&list, "- #%d %s %s\n", c.Number, c.Title, partBadge(s.States.Catalog, c, nil))
+		fmt.Fprintf(&list, "- #%d %s %s\n", c.Number, c.Title, partBadge(s.States.Catalog, created[i], nil))
 	}
 	head := fmt.Sprintf("✅ Approved and split into %d tickets, each in **%s**:\n\n%s\n", len(created), next.Column, list.String())
 	if refused := s.blockPartsByOrder(ctx, number, created, after); len(refused) > 0 {
@@ -190,7 +172,14 @@ func (s *Service) approve(ctx context.Context, number int64, cmd Command) error 
 	if keeps {
 		head += fmt.Sprintf("Parent branch: `%s`, with the draft pull request %s. The parts merge into it.\n\n", parent.Name, parent.PR.URL)
 	}
-	if ignored := ignoredOverride(cmd); ignored != "" {
+	agents, waiting := false, ""
+	if cmd.Override.Start {
+		// After the part dependencies, so a part that comes after another one waits for it (FR-3 of #428).
+		var started string
+		started, agents, waiting = s.startApprovedParts(ctx, number, created, cmd, w, next)
+		head += started
+	}
+	if ignored := ignoredOverride(cmd); ignored != "" && !agents {
 		head += strings.TrimSpace(ignored) + "\n\n"
 	}
 	if note := approvalVerdictNote(verdict, hasVerdict, true); note != "" {
@@ -209,11 +198,11 @@ func (s *Service) approve(ctx context.Context, number int64, cmd Command) error 
 		if !s.blockedByParts(ctx, number, created) {
 			tail += "\n\nThe parts are not linked to this ticket as dependencies (see the log); it can be closed before they are done."
 		}
-		return s.replyNext(ctx, number, cmd, head+tail, number, false)
+		return s.replyNext(ctx, number, cmd, head+tail+waiting, number, false)
 	}
 	s.setAgentLabel(ctx, number, "")
 	// The reply comes before the close, so its block is built for the closed ticket.
-	if err := s.replyNext(ctx, number, cmd, head+"This ticket is closed as split; follow the work on its parts.", number, true); err != nil {
+	if err := s.replyNext(ctx, number, cmd, head+"This ticket is closed as split; follow the work on its parts."+waiting, number, true); err != nil {
 		return err
 	}
 	if err := s.T.CloseIssue(ctx, number); err != nil {
@@ -242,6 +231,9 @@ func (s *Service) approveToDesign(ctx context.Context, cmd Command, is forge.Iss
 	tail += fmt.Sprintf("\n\nTo skip it on a later approval in **%s**: %s before `/ai approve`.", from.Column, edit)
 	if len(currentSplit(is.Body)) > 0 {
 		tail += fmt.Sprintf("\n\nThe proposed split stays in the description for the architect; its parts are created on `/ai approve` in **%s**.", to.Column)
+	}
+	if cmd.Override.Start { // A-1 of #428: the approval stands, and nothing can start from here
+		tail += fmt.Sprintf("\n\nNot started (`--start`): the ticket goes to **%s** first. Once the architect's design is in, `/ai approve --start` there approves and starts it.", to.Column)
 	}
 	return s.moveTicket(ctx, cmd, is, stateMove{From: from, To: to, Event: workflow.EventDesignRequired, Lead: lead, Tail: tail})
 }

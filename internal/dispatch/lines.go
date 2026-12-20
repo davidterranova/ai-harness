@@ -115,6 +115,10 @@ func (s *Service) handleLine(ctx context.Context, number int64, cmd Command) err
 		s.Log.Info("review rounds refused", "issue", number, "rounds", rounds, "author", cmd.Author, "reason", errRoundsRetryOnly.Error())
 		return s.refuseLine(ctx, number, cmd, fmt.Sprintf("%s, so nothing was done. %s", errRoundsRetryOnly, flagsHelp(s.Agents.Claude.Models)))
 	}
+	if startFlagIn(cmd.Args) {
+		s.Log.Info("start flag refused", "issue", number, "verb", cmd.Verb, "author", cmd.Author)
+		return s.refuseLine(ctx, number, cmd, fmt.Sprintf("%s, so nothing was done. %s", errStartApproveOnly, flagsHelp(s.Agents.Claude.Models)))
+	}
 	o, rest, err := s.parseOverride(cmd.Args)
 	switch {
 	case err != nil:

@@ -27,10 +27,37 @@ func (s *Service) startParts(ctx context.Context, number int64, cmd Command) err
 	if len(parts) == 0 {
 		return s.declineOnce(ctx, number, cmd, "This ticket is split, but it has no parts to start.")
 	}
+	r := s.startEach(ctx, number, parts, cmd)
+	if r.started == "" {
+		return s.declineOnce(ctx, number, cmd, "No part was started: `/ai start` moves a part only from where the command on the part would move it, and only once no open issue blocks it.\n\n"+r.skipped+ignoredOverride(cmd)+r.waiting)
+	}
+	body := "✅ Started the parts of this ticket:\n\n" + r.started
+	if r.skipped != "" {
+		body += "\nNot started:\n\n" + r.skipped
+	}
+	if r.agents {
+		body += "\nThe agent of each started part reports in a comment on the part."
+	} else {
+		body += ignoredOverride(cmd)
+	}
+	return s.replyNextOnce(ctx, number, cmd, body+r.waiting, number, false)
+}
+
+// partStarts is what startEach did: a list line for each part it started and each it did not, the
+// waiting records of the parts left to wait for their blockers (waitingMarker), and whether the agent
+// of a started part is due to run in this job.
+type partStarts struct {
+	started, skipped, waiting string
+	agents                    bool
+}
+
+// startEach starts each part of a split ticket as `/ai start` on the part would (startPart). A part
+// is tried even when an earlier one failed to move.
+func (s *Service) startEach(ctx context.Context, parent int64, parts []forge.Issue, cmd Command) partStarts {
 	var started, skipped, waiting strings.Builder
 	agents := false
 	for _, p := range parts {
-		line, ran, moved, waits := s.startPart(ctx, number, p, cmd)
+		line, ran, moved, waits := s.startPart(ctx, parent, p, cmd)
 		if waits {
 			waiting.WriteString("\n" + waitingMarker(p.Number))
 		}
@@ -41,19 +68,7 @@ func (s *Service) startParts(ctx context.Context, number int64, cmd Command) err
 		fmt.Fprintf(&started, "- #%d %s: %s\n", p.Number, p.Title, line)
 		agents = agents || ran
 	}
-	if started.Len() == 0 {
-		return s.declineOnce(ctx, number, cmd, "No part was started: `/ai start` moves a part only from where the command on the part would move it, and only once no open issue blocks it.\n\n"+skipped.String()+ignoredOverride(cmd)+waiting.String())
-	}
-	body := "✅ Started the parts of this ticket:\n\n" + started.String()
-	if skipped.Len() > 0 {
-		body += "\nNot started:\n\n" + skipped.String()
-	}
-	if agents {
-		body += "\nThe agent of each started part reports in a comment on the part."
-	} else {
-		body += ignoredOverride(cmd)
-	}
-	return s.replyNextOnce(ctx, number, cmd, body+waiting.String(), number, false)
+	return partStarts{started: started.String(), skipped: skipped.String(), waiting: waiting.String(), agents: agents}
 }
 
 // startPart moves one part of a split ticket as `/ai start` on the part would. It returns the line

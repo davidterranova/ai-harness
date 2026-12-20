@@ -275,6 +275,34 @@ func TestDesignRequiredTarget(t *testing.T) {
 	}
 }
 
+func TestApprovedState(t *testing.T) {
+	states := []State{{ID: "refinement", Label: "status/refinement", Column: "Refinement"},
+		{ID: "architecture", Label: "status/architecture", Column: "Architecture"}, {ID: "todo", Label: "status/todo", Column: "Todo"},
+		{ID: "in-progress", Label: "status/in-progress", Column: "In Progress"}, {ID: "done", Label: "status/done", Column: "Done"}}
+	human := func(from, to string) Transition { return Transition{From: from, To: to, By: []string{"human"}} }
+	tests := map[string]struct {
+		transitions []Transition
+		from        string
+		want        string
+	}{
+		"Refinement skips the optional Architecture": {transitions: []Transition{human("refinement", "architecture"), human("refinement", "todo")}, from: "refinement", want: "todo"},
+		"Architecture goes on to Todo":               {transitions: []Transition{human("architecture", "refinement"), human("architecture", "todo")}, from: "architecture", want: "todo"},
+		"an earlier state is no approval":            {transitions: []Transition{human("todo", "refinement")}, from: "todo"},
+		"the closed state is no approval":            {transitions: []Transition{human("todo", "done")}, from: "todo"},
+		"an event's move is no approval":             {transitions: []Transition{{From: "refinement", To: "todo", By: []string{"event:design_required"}}}, from: "refinement"},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			w := Workflow{Name: "feature", Version: 1, Board: "B", ClosedState: "done", States: states, Transitions: tt.transitions}
+			from, _ := w.StateByID(tt.from)
+			to, ok := w.ApprovedState(from)
+			if to.ID != tt.want || ok != (tt.want != "") {
+				t.Errorf("ApprovedState(%s) = %q, %t, want %q", tt.from, to.ID, ok, tt.want)
+			}
+		})
+	}
+}
+
 func TestOnEnterAndAllows(t *testing.T) {
 	const src = `
 name: feature

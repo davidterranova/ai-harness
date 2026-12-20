@@ -265,6 +265,11 @@ func (s *Service) handle(ctx context.Context, number int64, cmd Command) error {
 		s.Log.Info("review rounds refused", "issue", number, "rounds", rounds, "author", cmd.Author, "reason", errRoundsRetryOnly.Error())
 		return s.refuse(ctx, number, cmd, fmt.Sprintf("%s, so nothing was done. %s", errRoundsRetryOnly, flagsHelp(s.Agents.Claude.Models)))
 	}
+	if startFlagIn(cmd.Args) && cmd.Verb != "approve" {
+		// Likewise for `--start`, which only /ai approve takes (A-3 of #428).
+		s.Log.Info("start flag refused", "issue", number, "verb", cmd.Verb, "author", cmd.Author)
+		return s.refuse(ctx, number, cmd, fmt.Sprintf("%s, so nothing was done. %s", errStartApproveOnly, flagsHelp(s.Agents.Claude.Models)))
+	}
 	if overridable[cmd.Verb] {
 		o, rest, err := s.parseOverride(cmd.Args)
 		switch {

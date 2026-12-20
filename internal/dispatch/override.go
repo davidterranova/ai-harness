@@ -27,6 +27,9 @@ type Override struct {
 	// cap; 0 grants none. The grant is a review count record of its own (grant.go), so the override's
 	// note, empty and forRun leave it out.
 	Rounds int
+	// Start is `/ai approve --start`: once approved, the ticket is started as `/ai start` would start
+	// it (approve.go). It takes no value, and the override's note, empty and forRun leave it out.
+	Start bool
 }
 
 var (
@@ -34,8 +37,10 @@ var (
 	overrideFlag = regexp.MustCompile(`^--([a-z][a-z-]*)(?:=|\s+)(\S+)(?:\s+|$)`)
 	// flagStart is an argument that looks like a flag but is not one overrideFlag reads.
 	flagStart = regexp.MustCompile(`^--[a-z]`)
-	// roundsFlagStart is a `--rounds` without a value.
-	roundsFlagStart = regexp.MustCompile(`^--rounds(?:=|\s|$)`)
+	// bareFlag is a flag as written, with or without a value after `=`, for the scan of flagsIn.
+	bareFlag = regexp.MustCompile(`^--([a-z][a-z-]*)(?:=(\S*))?(?:\s+|$)`)
+	// startFlag is `--start`, the one flag without a value; a value after `=` is refused by readFlags.
+	startFlag = regexp.MustCompile(`^--start(=\S*)?(?:\s+|$)`)
 	// overrideMarker is on the bot's comment that records an override, on the ticket: the next run
 	// of the agent uses it (pendingOverride).
 	overrideMarker = regexp.MustCompile(`<!-- ai-harness:override agent=([a-z][a-z0-9-]*) cmd=(\d+) model=(\S*) effort=(\S*) -->`)
@@ -58,6 +63,9 @@ var (
 
 // errRoundsRetryOnly declines `--rounds` on any command but `/ai retry`.
 var errRoundsRetryOnly = errors.New("only `/ai retry` takes `--rounds`: it grants a ticket stopped at the review round cap more rounds")
+
+// errStartApproveOnly declines `--start` on any command but `/ai approve`.
+var errStartApproveOnly = errors.New("only `/ai approve` takes `--start`: it starts the ticket once it is approved")
 
 // overridable are the commands that can start an agent run, so the ones that take the flags.
 var overridable = map[string]bool{
@@ -121,7 +129,7 @@ func flagsHelp(aliases map[string]string) string {
 		names = append(names, "`"+n+"`")
 	}
 	slices.Sort(names)
-	return fmt.Sprintf("Put the flags before the rest of the command: `--model <model>` takes %s or a `claude-*` model id, `--effort <level>` takes `%s`, `--budget <usd>` sets a new budget for the ticket, in dollars, and `--rounds <n>`, on `/ai retry` only, grants a ticket stopped at the review round cap n more review rounds. For example `/ai fix --effort max <what to change>`, `/ai retry --budget 10` or `/ai retry --rounds 2`.",
+	return fmt.Sprintf("Put the flags before the rest of the command: `--model <model>` takes %s or a `claude-*` model id, `--effort <level>` takes `%s`, `--budget <usd>` sets a new budget for the ticket, in dollars, `--rounds <n>`, on `/ai retry` only, grants a ticket stopped at the review round cap n more review rounds, and `--start`, with no value and on `/ai approve` only, starts the ticket once it is approved. For example `/ai fix --effort max <what to change>`, `/ai retry --budget 10`, `/ai retry --rounds 2` or `/ai approve --start`.",
 		strings.Join(names, ", "), strings.Join(agent.Efforts, "`, `"))
 }
 
@@ -144,7 +152,19 @@ func readFlags(args string) (Override, string, error) {
 	var o Override
 	rest := args
 	for {
+		// `--start` comes first: overrideFlag would take the flag after it as its value.
+		if m := startFlag.FindStringSubmatch(rest); m != nil {
+			if m[1] != "" {
+				return Override{}, "", errors.New("`--start` takes no value")
+			}
+			o.Start = true
+			rest = rest[len(m[0]):]
+			continue
+		}
 		m := overrideFlag.FindStringSubmatch(rest)
+		if m != nil && strings.HasPrefix(m[2], "--") {
+			return Override{}, "", fmt.Errorf("`--%s` needs a value", m[1]) // `--effort --start`
+		}
 		if m == nil {
 			if flagStart.MatchString(rest) {
 				return Override{}, "", fmt.Errorf("`%s` needs a value", strings.Fields(rest)[0])
@@ -180,15 +200,39 @@ func readFlags(args string) (Override, string, error) {
 // roundsFlagIn returns the value of a `--rounds` among the flags at the start of a command's
 // arguments, and whether they have one, for the commands that take no flags.
 func roundsFlagIn(args string) (string, bool) {
+	v, ok := flagsIn(args)["rounds"]
+	return v, ok
+}
+
+// startFlagIn tells whether the flags at the start of a command's arguments hold a `--start`, for
+// the commands that do not take it.
+func startFlagIn(args string) bool {
+	_, ok := flagsIn(args)["start"]
+	return ok
+}
+
+// flagsIn returns the flags at the start of a command's arguments, by name, with their values as
+// written: "" for `--start` and for a flag with no value. It reads them as readFlags does, without
+// checking their names or values, so a wrong flag does not hide the ones after it.
+func flagsIn(args string) map[string]string {
+	out := map[string]string{}
 	rest := args
 	for {
-		m := overrideFlag.FindStringSubmatch(rest)
+		if m := startFlag.FindStringSubmatch(rest); m != nil {
+			out["start"] = ""
+			rest = rest[len(m[0]):]
+			continue
+		}
+		if m := overrideFlag.FindStringSubmatch(rest); m != nil && !strings.HasPrefix(m[2], "--") {
+			out[m[1]] = m[2]
+			rest = rest[len(m[0]):]
+			continue
+		}
+		m := bareFlag.FindStringSubmatch(rest)
 		if m == nil {
-			return "", roundsFlagStart.MatchString(rest)
+			return out
 		}
-		if m[1] == "rounds" {
-			return m[2], true
-		}
+		out[m[1]] = m[2]
 		rest = rest[len(m[0]):]
 	}
 }
