@@ -60,7 +60,7 @@ func decide(is forge.Issue, loc *Location, h *History, cat workflow.Catalog, pro
 		d.Notes = append(d.Notes, statusRevertNote(w, back, h))
 		d.Reverts = append(d.Reverts, Revert{Label: h.StatusLabel, Actor: h.StatusActor, Restored: back.Label})
 	} else {
-		d.State = resolveState(is, loc, h, w, &d)
+		d.State = resolveState(is, loc, h, w, proj, &d)
 	}
 	restorePaused(is, h, &d)
 	if !is.HasLabel(d.State.Label) {
@@ -80,40 +80,13 @@ func decide(is forge.Issue, loc *Location, h *History, cat workflow.Catalog, pro
 }
 
 func resolveWorkflow(is forge.Issue, cat workflow.Catalog, proj project.Config, d *Decision) (workflow.Ref, bool) {
-	var found []string
-	for _, l := range is.Labels {
-		if strings.HasPrefix(l, workflow.LabelPrefix) {
-			found = append(found, l)
-		}
+	ch := proj.WorkflowFor(is.Labels, cat)
+	ref, found := ch.Ref, ch.Found
+	if ref.Name != "" && len(found) > 1 {
+		d.Notes = append(d.Notes, fmt.Sprintf("This ticket had several workflow labels (%s); it keeps `%s`.", quoteAll(found), ref.Label()))
 	}
-	sort.Strings(found)
-
-	var ref workflow.Ref
-	switch {
-	case len(found) == 0:
-		ref, _ = proj.Pin(proj.DefaultWorkflow)
-	default:
-		name, version, ok := workflow.ParseLabel(found[0])
-		if !ok {
-			d.Notes = append(d.Notes, fmt.Sprintf("`%s` is not a valid workflow label. Use `workflow/<name>`, for example `%s`.", found[0], workflow.BareLabel(proj.DefaultWorkflow)))
-			return workflow.Ref{}, false
-		}
-		if version == 0 {
-			pinned, enabled := proj.Pin(name)
-			if !enabled {
-				d.Notes = append(d.Notes, fmt.Sprintf("Workflow `%s` is not enabled in this repository. Enabled: %s.", name, quoteAll(proj.EnabledNames())))
-				return workflow.Ref{}, false
-			}
-			ref = pinned
-		} else {
-			ref = workflow.Ref{Name: name, Version: version}
-		}
-		if len(found) > 1 {
-			d.Notes = append(d.Notes, fmt.Sprintf("This ticket had several workflow labels (%s); it keeps `%s`.", quoteAll(found), ref.Label()))
-		}
-	}
-	if _, ok := cat.Get(ref); !ok {
-		d.Notes = append(d.Notes, fmt.Sprintf("Workflow `%s` does not exist in the harness catalog.", ref))
+	if ch.Problem != "" {
+		d.Notes = append(d.Notes, ch.Problem)
 		return workflow.Ref{}, false
 	}
 	if !contains(is.Labels, ref.Label()) {
@@ -127,7 +100,7 @@ func resolveWorkflow(is forge.Issue, cat workflow.Catalog, proj project.Config, 
 	return ref, true
 }
 
-func resolveState(is forge.Issue, loc *Location, h *History, w workflow.Workflow, d *Decision) workflow.State {
+func resolveState(is forge.Issue, loc *Location, h *History, w workflow.Workflow, proj project.Config, d *Decision) workflow.State {
 	if !is.Open {
 		s, _ := w.StateByID(w.ClosedState)
 		return s
@@ -143,7 +116,8 @@ func resolveState(is forge.Issue, loc *Location, h *History, w workflow.Workflow
 		invalid = append(invalid, l)
 	}
 	if len(invalid) == 0 {
-		return w.FirstState()
+		// No status yet: a new issue enters its version's entry state, Refinement under `auto` (FR-9).
+		return proj.EntryState(w)
 	}
 	// The label is not a state of this workflow: go back to where the card is, or, without a card (a
 	// platform without boards), to the last status the harness accepted, or to the start.

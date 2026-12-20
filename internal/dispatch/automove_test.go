@@ -40,7 +40,9 @@ func autoCatalog(t *testing.T) workflow.Catalog {
 		{From: "split", To: "done", By: []string{"event:parts_done"}},
 		{From: "refinement", To: "architecture", By: []string{"event:design_required"}},
 	}
-	v10 := slices.Clone(v9)
+	// feature@10 starts in a Backlog with no agent, which `/ai refine` leaves for Refinement (FR-9).
+	states10 := append([]workflow.State{{ID: "backlog", Label: "status/backlog", Column: "Backlog"}}, states...)
+	v10 := append(slices.Clone(v9), workflow.Transition{From: "backlog", To: "refinement", By: []string{"human"}})
 	for i, tr := range v10 {
 		switch {
 		case tr.To == "todo" && (tr.From == "refinement" || tr.From == "architecture"):
@@ -50,21 +52,23 @@ func autoCatalog(t *testing.T) workflow.Catalog {
 		}
 	}
 	bugStates := []workflow.State{
+		{ID: "triage", Label: "status/triage", Column: "Triage"},
 		{ID: "reproduce", Label: "status/reproduce", Column: "Reproduce", OnEnter: &workflow.Hook{Agent: "reproducer"}},
 		{ID: "confirm", Label: "status/confirm", Column: "Confirm"},
 		{ID: "in-progress", Label: "status/in-progress", Column: "Fix", OnEnter: &workflow.Hook{Agent: "implementer"}},
 		{ID: "done", Label: "status/done", Column: "Done"},
 	}
 	bug1 := []workflow.Transition{
+		{From: "triage", To: "reproduce", By: []string{"human"}},
 		{From: "reproduce", To: "confirm", By: []string{"agent:reproducer", "human"}},
 		{From: "confirm", To: "in-progress", By: []string{"human"}},
 		{From: "in-progress", To: "done", By: []string{"human"}},
 	}
 	bug2 := slices.Clone(bug1)
-	bug2[1].By = []string{"human", workflow.EventActor(workflow.EventAutoApproved)}
+	bug2[2].By = []string{"human", workflow.EventActor(workflow.EventAutoApproved)}
 	cat, err := workflow.NewCatalog(
 		workflow.Workflow{Name: "feature", Version: 9, Board: "Feature", ClosedState: "done", SplitState: "split", States: states, Transitions: v9},
-		workflow.Workflow{Name: "feature", Version: 10, Board: "Feature", ClosedState: "done", SplitState: "split", States: states, Transitions: v10},
+		workflow.Workflow{Name: "feature", Version: 10, Board: "Feature", ClosedState: "done", SplitState: "split", States: states10, Transitions: v10},
 		workflow.Workflow{Name: "bug", Version: 1, Board: "Bugs", ClosedState: "done", States: bugStates, Transitions: bug1},
 		workflow.Workflow{Name: "bug", Version: 2, Board: "Bugs", ClosedState: "done", States: bugStates, Transitions: bug2},
 	)
@@ -95,7 +99,7 @@ func autoSetup(t *testing.T, runner agent.Runner, ref, status, body string, leve
 		Checks: func(context.Context, string, string) (string, error) { return "", nil }}
 	ctx := context.Background()
 	for _, name := range []string{"status/refinement", "status/architecture", "status/todo", "status/in-progress", "status/split", "status/done",
-		"status/reproduce", "status/confirm", "workflow/feature@9", "workflow/feature@10", "workflow/bug@1", "workflow/bug@2", labelPaused} {
+		"status/backlog", "status/triage", "status/reproduce", "status/confirm", "workflow/feature@9", "workflow/feature@10", "workflow/bug@1", "workflow/bug@2", labelPaused} {
 		if _, err := mem.EnsureLabel(ctx, forge.LabelSpec{Name: name}); err != nil {
 			t.Fatal(err)
 		}

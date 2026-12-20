@@ -309,6 +309,18 @@ func (w Workflow) Ref() Ref { return Ref{Name: w.Name, Version: w.Version} }
 // FirstState is the state a new ticket starts in.
 func (w Workflow) FirstState() State { return w.States[0] }
 
+// EntryState is the state a new ticket enters: with skip set (the `auto` involvement level), the state
+// `/ai refine` moves the first state to when the first state starts no agent; else the first state.
+func (w Workflow) EntryState(skip bool) State {
+	first := w.FirstState()
+	if skip && first.OnEnter == nil {
+		if m, ok := w.MoveFor(first, VerbRefine); ok {
+			return m.To
+		}
+	}
+	return first
+}
+
 // StateByLabel finds the state carried by a status label.
 func (w Workflow) StateByLabel(label string) (State, bool) {
 	for _, s := range w.States {

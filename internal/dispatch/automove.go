@@ -197,6 +197,9 @@ func (s *Service) autoStart(ctx context.Context, number int64, w workflow.Workfl
 // brought to Todo (next) starts by `auto_started`. It returns the note for the reply (A-9), empty below
 // `auto` or when the version has no such move (EC-4). The command keys the move (NFR-3).
 func (s *Service) approvalStart(ctx context.Context, number int64, w workflow.Workflow, next workflow.State, cmd Command) string {
+	if _, todo := w.MoveFor(next, workflow.VerbStart); !todo {
+		return "" // an approval to Architecture or another state nothing starts from: no start is due
+	}
 	auto, err := s.isAuto(ctx, number)
 	if err != nil {
 		s.Log.Error("engine move not made: the involvement level cannot be read", "issue", number, "error", err)

@@ -1,6 +1,7 @@
 package dispatch
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -131,11 +132,24 @@ func runRecords(comments []forge.Comment, bot, agentName string, entry int64) []
 
 // entryID identifies the ticket's current stay in a state: the timeline id of the latest time its
 // status label was added. A ticket that comes back to the state later gets a new entry, and a new run.
+// An add counts only when the label was removed since its previous add: two jobs that add the same
+// label (the board sync and the dispatch placing a new issue, #438) make one stay, and one run.
 func entryID(events []forge.LabelEvent, label string) int64 {
-	var id int64
+	mine := make([]forge.LabelEvent, 0, len(events))
 	for _, e := range events {
-		if e.Added && e.Label == label && e.ID > id {
-			id = e.ID
+		if e.Label == label {
+			mine = append(mine, e)
+		}
+	}
+	slices.SortFunc(mine, func(a, b forge.LabelEvent) int { return cmp.Compare(a.ID, b.ID) })
+	var id int64
+	present := false
+	for _, e := range mine {
+		switch {
+		case !e.Added:
+			present = false
+		case !present:
+			id, present = e.ID, true
 		}
 	}
 	return id
@@ -198,6 +212,10 @@ func (s *Service) RunState(ctx context.Context, number int64) (bool, error) {
 	if !is.Open || is.HasLabel(labelPaused) {
 		return false, nil
 	}
+	is, placed, err := s.placeNew(ctx, is)
+	if err != nil {
+		return false, err
+	}
 	w, state, ok := s.currentState(is)
 	if !ok || state.OnEnter == nil {
 		return false, nil
@@ -238,6 +256,15 @@ func (s *Service) RunState(ctx context.Context, number int64) (bool, error) {
 	if ok {
 		a = o.apply(a)
 		s.Log.Info("model and effort set by a command", "issue", number, "agent", a.Name, "model", a.Model, "effort", a.Effort)
+	}
+	if placed {
+		// TD-1: the agent of the placement starts in this job only with its timeout left (FR-19).
+		if left, starts := s.startsInJob(a); !starts {
+			if _, err := s.T.Comment(ctx, number, s.placedNote(number, state, a, left)); err != nil {
+				return false, fmt.Errorf("comment on the placement of #%d: %w", number, err)
+			}
+			return false, nil
+		}
 	}
 	if a.CanReview {
 		if wait, err := s.nothingToReview(ctx, number, entry, comments); err != nil || wait {

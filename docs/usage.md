@@ -311,7 +311,7 @@ The engine never merges a pull request nor moves a ticket to Done, at any level.
 
 The agent of the state the ticket enters starts in the same job only when the job has at least that agent's `timeout` left, besides the 5 minutes the engine keeps in reserve, so no run is cut off partway. Otherwise the note says it did not start in this job: on Gitea, the job that the bot's label change starts runs it; on GitHub, comment `/ai retry` to start it. A ticket whose budget is reached stops there, as usual.
 
-Not made yet: placing a new issue straight in Refinement under `auto` (#438, FR-9). A new feature issue still lands in the first state of its version.
+**A new issue under `auto`.** Under the repository's `autonomy: auto` (a new issue has no record of its own), a new issue whose workflow version starts in a state with no agent that `/ai refine` leaves, as `feature@10`'s Backlog, is placed straight in **Refinement**, and the refiner starts in the job of the `opened` event, with no command from you. The board sync places it there too, by the same rule, and only one refiner round runs. Any other new issue goes to its version's first state, as before: a `bug` in Triage, a `feature@9` issue in Refinement. When the job has less than the refiner's `timeout` left, a 🤖 comment says the issue was placed and the refiner did not start in this job, worded as above.
 
 #### The challenger
 

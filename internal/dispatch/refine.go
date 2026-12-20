@@ -413,8 +413,9 @@ func (r *stateRun) deliverRefinement(ctx context.Context, rf refinement, previou
 	}
 	cr, final := r.challenge(ctx, w, in)
 	// Under refinement.challenge: risky, a round that is not risky was not due a challenge (FR-10).
+	// The note and its markers go in the tail, which fitReport never cuts (FR-17, NFR-3).
 	note := r.refineMove(ctx, final, cr, r.notRisky(w) == "")
-	body := cr.fitReport(r.refinementReport(final, previous)+note, fmt.Sprintf("\n%s\n\n%s", cr.closing(r), r.tag))
+	body := cr.fitReport(r.refinementReport(final, previous), note+fmt.Sprintf("\n%s\n\n%s", cr.closing(r), r.tag))
 	s.setAgentLabel(ctx, number, "")
 	return s.finishRun(ctx, number, r.claim.ID, body)
 }

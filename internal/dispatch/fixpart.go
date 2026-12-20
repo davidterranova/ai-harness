@@ -327,6 +327,13 @@ func (s *Service) RunOpened(ctx context.Context) error {
 			}
 		}
 	}
+	if len(s.opened) > 0 {
+		left := make([]int64, 0, len(s.opened))
+		for _, o := range s.opened {
+			left = append(left, o.part)
+		}
+		s.Log.Warn("queued runs not started: too many runs chained in one job", "issues", left, "passes", maxRunPasses)
+	}
 	s.opened = nil
 	return errors.Join(errs...)
 }
