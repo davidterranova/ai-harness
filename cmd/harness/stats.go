@@ -103,7 +103,7 @@ func runStats(ctx context.Context, args []string, stdout, stderr io.Writer, gete
 	}
 	report := stats.Aggregate(tickets, f.since, now)
 	report.Challenges = challenges
-	return stats.Write(stdout, cfg.Repo, report, f.by, f.format)
+	return stats.Write(stdout, cfg.URL, cfg.Repo, report, f.by, f.format)
 }
 
 // botLogin is the login given, else the token's owner.

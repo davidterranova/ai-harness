@@ -39,7 +39,9 @@ type Repo struct {
 	Outcomes stats.Outcome
 	// Spend is the spend against budget of each ticket with a run in the period.
 	Spend []stats.TicketRow
-	Err   error // the repository could not be read
+	// Problems groups the problems the runs of the period reported (stats.Report.Problems).
+	Problems []stats.Problem
+	Err      error // the repository could not be read
 }
 
 // RefinerAgent names the agent whose activity Refinement counts.
@@ -163,6 +165,7 @@ func Collect(ctx context.Context, name string, src Source, bot string, budgets s
 	}
 	r.Spend = report.Tickets
 	r.Outcomes = report.Outcomes.Total
+	r.Problems = report.Problems
 	comments, err := cached.CommentsSince(ctx, since)
 	if err != nil {
 		r.Err = fmt.Errorf("list comments since %s: %w", since.UTC().Format(time.RFC3339), err)
@@ -250,6 +253,7 @@ func Render(repos []Repo, from, to time.Time, serverURL string) string {
 
 	renderRefinement(&b, repos)
 	renderOutcomes(&b, repos)
+	renderProblems(&b, repos, serverURL)
 
 	b.WriteString("\n## Runs by agent\n\n")
 	agents := map[string]AgentRuns{}
@@ -344,6 +348,34 @@ func renderOutcomes(b *strings.Builder, repos []Repo) {
 		fmt.Fprintf(b, "| %s | %s |\n", r.Name, r.Outcomes.Cells())
 	}
 	fmt.Fprintf(b, "| **All** | %s |\n", total.Cells())
+}
+
+// renderProblems writes the problems the agents of each repository reported, grouped as in
+// `harness stats` (FR-10); a repository that could not be read shows its error.
+func renderProblems(b *strings.Builder, repos []Repo, serverURL string) {
+	b.WriteString("\n## Problems\n\nWhat the agents reported about the harness on `PROBLEM:` lines, per repository: identical texts form one group (see `harness stats --by problem`).\n\n")
+	cols := strings.Count(stats.ProblemColumns, "|") + 1
+	reported, unread := false, false
+	for _, r := range repos {
+		reported, unread = reported || (r.Err == nil && len(r.Problems) > 0), unread || r.Err != nil
+	}
+	if !reported {
+		b.WriteString(stats.NoProblems + "\n")
+		if !unread {
+			return
+		}
+		b.WriteString("\n")
+	}
+	b.WriteString("| Repository | " + stats.ProblemColumns + " |\n|---|" + strings.Repeat("---|", cols) + "\n")
+	for _, r := range repos {
+		if r.Err != nil {
+			fmt.Fprintf(b, "| %s | could not be read: %s |%s\n", r.Name, oneLine(r.Err.Error()), strings.Repeat(" |", cols-1))
+			continue
+		}
+		for _, p := range r.Problems {
+			fmt.Fprintf(b, "| %s | %s |\n", r.Name, p.Cells(serverURL, r.Name))
+		}
+	}
 }
 
 func (r Repo) sum() AgentRuns {
