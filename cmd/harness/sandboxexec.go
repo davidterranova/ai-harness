@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/credproxy"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/dispatch"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/sandbox"
 )
@@ -29,12 +30,18 @@ func runSandboxExec(ctx context.Context, args []string, stderr io.Writer) error 
 	fs.SetOutput(stderr)
 	socket := fs.String("socket", "", "the egress proxy's Unix socket")
 	filtered := fs.Bool("filtered", false, "internal: exec the command under the seccomp filter")
+	config := fs.String("sandbox", "", "the call's sandbox configuration: run the command in a new sandbox (the shell prefix)")
+	dir := fs.String("dir", "", "with --sandbox: the checkout")
+	tmp := fs.String("tmp", "", "with --sandbox: the call's temporary directory")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	argv := fs.Args()
 	if len(argv) == 0 {
 		return errors.New("sandbox-exec: no command")
+	}
+	if *config != "" {
+		return runShellPrefix(ctx, *config, *dir, *tmp, argv)
 	}
 	if *filtered {
 		path, err := exec.LookPath(argv[0])
@@ -64,6 +71,36 @@ func runSandboxExec(ctx context.Context, args []string, stderr io.Writer) error 
 		os.Exit(exit.ExitCode())
 	}
 	return err
+}
+
+// runShellPrefix is the shell prefix of agent Bash (TD-1): the CLI runs `harness sandbox-exec --sandbox
+// <file> --dir <checkout> --tmp <tmp> -- <command>`, the command as one shell string (FR-24), for the
+// main agent's, the subagents' and the hooks' commands. It runs `bash -c <command>` in the job's sandbox
+// and exits with its status. A configuration it cannot read fails the command: nothing runs outside
+// the sandbox (NFR-4).
+func runShellPrefix(ctx context.Context, config, dir, tmp string, argv []string) error {
+	cfg, err := agent.ReadHookSandbox(config)
+	if err != nil {
+		return fmt.Errorf("sandbox-exec: %w", err)
+	}
+	sb, err := hookJobSandbox(cfg)
+	if err != nil {
+		return fmt.Errorf("sandbox-exec: %w", err)
+	}
+	if sb == nil || dir == "" || tmp == "" {
+		return errors.New("sandbox-exec: the sandbox configuration names no policy, checkout or temporary directory")
+	}
+	cmd := sandbox.Command(ctx, sb.spec(dir, tmp, []string{"bash", "-c", strings.Join(argv, " ")}))
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	err = cmd.Run()
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		os.Exit(exit.ExitCode())
+	}
+	if err != nil {
+		return fmt.Errorf("sandbox-exec: %w", err)
+	}
+	return nil
 }
 
 // bridge forwards each connection on ln to the egress proxy's Unix socket. A socket that cannot be
@@ -105,6 +142,8 @@ type jobSandbox struct {
 	Caches     []string
 	Home       string
 	Err        error
+	// Cred is the job's credential proxy, started by sandboxedRunner (TD-3); nil before.
+	Cred *credproxy.Proxy
 }
 
 // spec is the sandbox.Spec of one command in dir, with tmp as its temporary directory.
@@ -122,6 +161,16 @@ func (sb *jobSandbox) spec(dir, tmp string, args []string) sandbox.Spec {
 func startSandbox(ctx context.Context, extraDomains []string, sys sandbox.System, issue int64, log *slog.Logger) (sb *jobSandbox, stop func()) {
 	sb = &jobSandbox{Policy: sandbox.NewPolicy(extraDomains), Home: os.Getenv("HOME")}
 	stop = func() {}
+	// The credential proxy sandboxedRunner starts ends with the job too.
+	defer func() {
+		s := stop
+		stop = func() {
+			if sb.Cred != nil {
+				_ = sb.Cred.Close()
+			}
+			s()
+		}
+	}()
 	fail := func(err error) (*jobSandbox, func()) {
 		sb.Err = err
 		// The run that fails on it logs the agent too ("state run failed").
@@ -168,11 +217,12 @@ func startSandbox(ctx context.Context, extraDomains []string, sys sandbox.System
 }
 
 // toolchainCaches are the writable caches, resolved outside the sandbox: the Go build and module
-// caches when go is installed, and the user cache directory. Each is created if missing.
+// caches and the checksum database's state ($GOPATH/pkg/sumdb, FR-23) when go is installed, and the
+// user cache directory. Each is created if missing.
 func toolchainCaches(ctx context.Context) []string {
 	var caches []string
-	if out, err := exec.CommandContext(ctx, "go", "env", "GOCACHE", "GOMODCACHE").Output(); err == nil {
-		caches = append(caches, strings.Fields(string(out))...)
+	if out, err := exec.CommandContext(ctx, "go", "env", "GOCACHE", "GOMODCACHE", "GOPATH").Output(); err == nil {
+		caches = append(caches, goCaches(strings.Split(strings.TrimSpace(string(out)), "\n"))...)
 	}
 	if d, err := os.UserCacheDir(); err == nil {
 		caches = append(caches, d)
@@ -182,6 +232,25 @@ func toolchainCaches(ctx context.Context) []string {
 		if c != "" && os.MkdirAll(c, 0o700) == nil {
 			out = append(out, c)
 		}
+	}
+	return out
+}
+
+// goCaches are the writable Go paths of `go env GOCACHE GOMODCACHE GOPATH`, one per line: the two
+// caches, and the sumdb directory under the first entry of GOPATH, where go keeps the checksum
+// database's state.
+func goCaches(lines []string) []string {
+	var out []string
+	for i, l := range lines {
+		l = strings.TrimSpace(l)
+		if l == "" {
+			continue
+		}
+		if i == 2 {
+			first, _, _ := strings.Cut(l, string(os.PathListSeparator))
+			l = filepath.Join(first, "pkg", "sumdb")
+		}
+		out = append(out, l)
 	}
 	return out
 }
@@ -204,8 +273,37 @@ func sandboxedRunner(runner agent.Runner, sb *jobSandbox) agent.Runner {
 	}
 	if cli, ok := runner.(*agent.ClaudeCLI); ok {
 		cli.HookSandbox = sb.hookSandbox()
+		if err := sb.proxyCredential(cli); err != nil {
+			return agent.FailingRunner{Err: sandboxStartError(err)}
+		}
 	}
 	return runner
+}
+
+// credUpstream is where the credential proxy forwards; a variable for tests.
+var credUpstream = credproxy.DefaultUpstream
+
+// proxyCredential starts the job's credential proxy with the credential of cli's mode, and gives cli
+// the proxy's URL and nonce in its place (TD-3), in both auth modes. A runner whose environment holds
+// no credential is left as it is: claudeRunner refused a missing one already.
+func (sb *jobSandbox) proxyCredential(cli *agent.ClaudeCLI) error {
+	env := cli.Env
+	if env == nil {
+		env = os.Environ()
+	}
+	cred := agent.Credential(env, cli.Auth)
+	if cred == "" {
+		return nil
+	}
+	if sb.Cred == nil {
+		p, err := credproxy.Start(credUpstream, cred, cli.Auth == agent.AuthOAuthToken)
+		if err != nil {
+			return err
+		}
+		sb.Cred = p
+	}
+	cli.Proxy = &agent.ProxyCredential{BaseURL: sb.Cred.URL, Nonce: sb.Cred.Nonce}
+	return nil
 }
 
 // newCheckRunner is the one check runner (FR-13): the engine's checks, the reviewer's check report,

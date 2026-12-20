@@ -17,6 +17,47 @@ import (
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/sandbox"
 )
 
+// FR-23: the checksum database's state under the first GOPATH entry is writable, next to the caches.
+func TestGoCaches(t *testing.T) {
+	tests := []struct {
+		lines, want []string
+	}{
+		{[]string{"/c/build", "/c/mod", "/go"}, []string{"/c/build", "/c/mod", "/go/pkg/sumdb"}},
+		{[]string{"/c/build", "/c/mod", "/a" + string(os.PathListSeparator) + "/b"}, []string{"/c/build", "/c/mod", "/a/pkg/sumdb"}},
+		{[]string{"/c/build", "", ""}, []string{"/c/build"}},
+	}
+	for _, tt := range tests {
+		if got := goCaches(tt.lines); !slices.Equal(got, tt.want) {
+			t.Errorf("goCaches(%v) = %v, want %v", tt.lines, got, tt.want)
+		}
+	}
+}
+
+// TD-3: sandboxedRunner gives the CLI the credential proxy's URL and nonce, never the credential.
+func TestSandboxedRunnerProxiesTheCredential(t *testing.T) {
+	sb := &jobSandbox{}
+	defer func() {
+		if sb.Cred != nil {
+			_ = sb.Cred.Close()
+		}
+	}()
+	cli := &agent.ClaudeCLI{Auth: agent.AuthOAuthToken, Env: []string{"CLAUDE_CODE_OAUTH_TOKEN=sk-ant-oat01-x"}}
+	if r := sandboxedRunner(cli, sb); r != cli {
+		t.Fatalf("runner = %#v", r)
+	}
+	if cli.Proxy == nil || cli.Proxy.Nonce == "" || strings.Contains(cli.Proxy.Nonce, "sk-ant") || !strings.HasPrefix(cli.Proxy.BaseURL, "http://127.0.0.1:") {
+		t.Fatalf("proxy = %+v", cli.Proxy)
+	}
+}
+
+// NFR-4: the shell prefix fails without a readable sandbox configuration, and runs nothing.
+func TestShellPrefixFailsClosed(t *testing.T) {
+	err := runShellPrefix(context.Background(), filepath.Join(t.TempDir(), "missing.json"), t.TempDir(), t.TempDir(), []string{"true"})
+	if err == nil {
+		t.Fatal("ran without a sandbox configuration")
+	}
+}
+
 // fakeBwrap writes a bwrap stand-in that records its arguments in the returned log and runs the
 // command after `sandbox-exec … --` with only PATH, as --clearenv would.
 func fakeBwrap(t *testing.T) (path, argsLog string) {

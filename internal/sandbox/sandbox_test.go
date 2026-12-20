@@ -89,12 +89,46 @@ func TestPolicyAllows(t *testing.T) {
 // TD-1, FR-11: the bwrap arguments: the namespaces, the read-only root, the hidden paths before the
 // writable ones, the checkout's read-only paths after it, a cleared environment with only the
 // allowlisted variables, and sandbox-exec running the command.
+// FR-22, AC-34: HiddenPaths covers the Claude configuration of home when it exists, and leaves out a
+// path that is missing, so bwrap needs no mount point on the read-only root.
+func TestHiddenPathsSkipsMissing(t *testing.T) {
+	tests := []struct {
+		name   string
+		make   []string
+		hidden []string
+	}{
+		{"fresh home", nil, nil},
+		{"both exist", []string{".claude", ".config/claude"}, []string{".claude", ".config/claude"}},
+		{"only .claude", []string{".claude"}, []string{".claude"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			home, run := t.TempDir(), t.TempDir()
+			for _, m := range tt.make {
+				if err := os.MkdirAll(filepath.Join(home, m), 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			want := []string{os.TempDir(), run}
+			for _, h := range tt.hidden {
+				want = append(want, filepath.Join(home, h))
+			}
+			if got := HiddenPaths(run, home); !slices.Equal(got, want) {
+				t.Errorf("HiddenPaths = %v, want %v", got, want)
+			}
+			if got := HiddenPaths(filepath.Join(run, "missing"), ""); !slices.Equal(got, []string{os.TempDir()}) {
+				t.Errorf("a missing run directory is hidden: %v", got)
+			}
+		})
+	}
+}
+
 func TestBwrapArgs(t *testing.T) {
 	s := Spec{
 		Bwrap: "/usr/bin/bwrap", Exe: "/opt/harness", Policy: NewPolicy(nil),
 		Env: []string{"PATH=/bin", "HOME=/home/u", "FORGE_TOKEN=secret", "CLAUDE_CODE_OAUTH_TOKEN=secret", "GOFLAGS=-mod=mod"},
 		Dir: "/w/repo", Tmp: "/run/x/check-1", Caches: []string{"/home/u/.cache"},
-		Hidden: HiddenPaths("/run/x", "/home/u"), Socket: "/run/x/proxy.sock",
+		Hidden: []string{"/run/x", "/home/u/.claude", "/home/u/.config/claude"}, Socket: "/run/x/proxy.sock",
 		Args: []string{"sh", "-c", "go test ./..."},
 	}
 	args := s.BwrapArgs()

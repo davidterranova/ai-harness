@@ -90,6 +90,19 @@ func ReadHookConfig(path string) (HookConfig, error) {
 	return cfg, nil
 }
 
+// ReadHookSandbox reads the sandbox configuration of a call's shell prefix.
+func ReadHookSandbox(path string) (*HookSandbox, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("read the sandbox configuration: %w", err)
+	}
+	var sb HookSandbox
+	if err := json.Unmarshal(b, &sb); err != nil {
+		return nil, fmt.Errorf("parse the sandbox configuration %s: %w", path, err)
+	}
+	return &sb, nil
+}
+
 // ReadHookState reads a hook's state file.
 func ReadHookState(path string) (HookOutcome, error) {
 	b, err := os.ReadFile(path)
@@ -118,21 +131,29 @@ func WriteHookState(path string, st HookOutcome) error {
 	return nil
 }
 
-// hookFiles are the per-call files of a Stop hook, in a directory of their own outside the checkout.
+// hookFiles are the per-call files of the engine, in a directory of their own outside the checkout: the
+// --settings file, and with a Stop hook its configuration and state, with the job's sandbox the
+// sandbox configuration of the shell prefix and the CLI's temporary directory.
 type hookFiles struct {
 	dir, settings, state string
+	// tmp is the CLI's temporary directory, also the sandbox's: the working-directory file the CLI
+	// has each command write lands where it reads it (FR-25). Empty without a sandbox.
+	tmp string
+	// hook tells whether the call has a Stop hook.
+	hook bool
 }
 
-// writeHookFiles writes the settings file, the hook configuration and a new state (0 blocks) of a call
-// whose request has a StopHook, in a new 0700 directory outside the checkout, each file 0600. ctx is
-// the call's own context: its deadline is the call's end. It returns nil without a hook. exe is the
-// harness executable the hook runs.
+// writeHookFiles writes the per-call files of a call that has a StopHook or runs in the job's sandbox
+// sb, in a new 0700 directory outside the checkout, each file 0600: the settings file, the hook
+// configuration and a new state (0 blocks), and the sandbox configuration of the shell prefix. ctx is
+// the call's own context: its deadline is the call's end. It returns nil with neither. exe is the
+// harness executable the hook and the shell prefix run.
 func writeHookFiles(ctx context.Context, req Request, exe string, sb *HookSandbox) (*hookFiles, error) {
-	if req.StopHook == nil {
+	if req.StopHook == nil && sb == nil {
 		return nil, nil
 	}
 	if exe == "" {
-		return nil, &StartError{Reason: "the call has a stop hook, but the runner knows no harness executable to run it"}
+		return nil, &StartError{Reason: "the call has a stop hook or a sandbox, but the runner knows no harness executable to run it"}
 	}
 	tmp, err := inputDir(os.TempDir(), req.Dir)
 	if err != nil {
@@ -142,7 +163,7 @@ func writeHookFiles(ctx context.Context, req Request, exe string, sb *HookSandbo
 	if err != nil {
 		return nil, fmt.Errorf("make the stop hook's directory of agent %s: %w", req.Agent.Name, err)
 	}
-	h := &hookFiles{dir: dir, settings: filepath.Join(dir, "settings.json"), state: filepath.Join(dir, "state.json")}
+	h := &hookFiles{dir: dir, settings: filepath.Join(dir, "settings.json"), state: filepath.Join(dir, "state.json"), hook: req.StopHook != nil}
 	if err := h.write(ctx, req, exe, sb); err != nil {
 		h.remove()
 		return nil, fmt.Errorf("write the stop hook of agent %s: %w", req.Agent.Name, err)
@@ -155,16 +176,55 @@ func (h *hookFiles) write(ctx context.Context, req Request, exe string, sb *Hook
 	if err != nil {
 		return err
 	}
+	settings := map[string]any{}
+	if sb != nil {
+		prefix, err := h.writeSandbox(exe, checkoutDir, sb)
+		if err != nil {
+			return err
+		}
+		settings["env"] = map[string]any{"CLAUDE_CODE_SHELL_PREFIX": prefix}
+	}
+	if req.StopHook != nil {
+		hook, err := h.writeHook(ctx, req, exe, checkoutDir, sb)
+		if err != nil {
+			return err
+		}
+		settings["hooks"] = map[string]any{"Stop": []any{map[string]any{"hooks": []any{hook}}}}
+	}
+	return writeJSON(h.settings, settings)
+}
+
+// SandboxPrefixConfig is the file name of the sandbox configuration the shell prefix reads.
+const SandboxPrefixConfig = "sandbox.json"
+
+// writeSandbox writes the sandbox configuration of the call and makes the CLI's temporary directory.
+// It returns the shell prefix (TD-1): `harness sandbox-exec --sandbox <file> --dir <checkout> --tmp
+// <tmp> --`, to which the CLI appends each command, its hooks' included, as one string (FR-24).
+func (h *hookFiles) writeSandbox(exe, checkoutDir string, sb *HookSandbox) (string, error) {
+	h.tmp = filepath.Join(h.dir, "tmp")
+	if err := os.Mkdir(h.tmp, 0o700); err != nil {
+		return "", err
+	}
+	config := filepath.Join(h.dir, SandboxPrefixConfig)
+	if err := writeJSON(config, sb); err != nil {
+		return "", err
+	}
+	return shellQuote(exe) + " sandbox-exec --sandbox " + shellQuote(config) +
+		" --dir " + shellQuote(checkoutDir) + " --tmp " + shellQuote(h.tmp) + " --", nil
+}
+
+// writeHook writes the Stop hook's configuration and state, and returns the hook of the settings.
+func (h *hookFiles) writeHook(ctx context.Context, req Request, exe, checkoutDir string, sb *HookSandbox) (map[string]any, error) {
 	cfg := HookConfig{V: HookConfigVersion, Mode: req.StopHook.Mode, Checks: req.StopHook.Checks, Dir: checkoutDir, State: h.state, Sandbox: sb}
 	if end, ok := ctx.Deadline(); ok {
 		cfg.CallEnd = end.UTC()
 	}
 	config := filepath.Join(h.dir, "hook.json")
 	if err := writeJSON(config, cfg); err != nil {
-		return err
+		return nil, err
 	}
 	if err := WriteHookState(h.state, HookOutcome{}); err != nil {
-		return err
+		return nil, err
 	}
 	hook := map[string]any{
 		"type":    "command",
@@ -175,16 +235,13 @@ func (h *hookFiles) write(ctx context.Context, req Request, exe string, sb *Hook
 	if secs := int(req.Agent.Timeout / time.Second); secs > 0 {
 		hook["timeout"] = secs
 	}
-	settings := map[string]any{"hooks": map[string]any{
-		"Stop": []any{map[string]any{"hooks": []any{hook}}},
-	}}
-	return writeJSON(h.settings, settings)
+	return hook, nil
 }
 
 // outcome reads the state the hook left; nil without a hook. A state that cannot be read gives an
 // outcome with no blocks: the engine's checks decide anyway.
 func (h *hookFiles) outcome() *HookOutcome {
-	if h == nil {
+	if h == nil || !h.hook {
 		return nil
 	}
 	st, err := ReadHookState(h.state)
@@ -200,6 +257,14 @@ func (h *hookFiles) settingsPath() string {
 		return ""
 	}
 	return h.settings
+}
+
+// tmpDir is the CLI's temporary directory, shared with the sandbox; "" without a sandbox.
+func (h *hookFiles) tmpDir() string {
+	if h == nil {
+		return ""
+	}
+	return h.tmp
 }
 
 // remove deletes the hook's directory. A directory left behind lies outside the checkout, readable by
