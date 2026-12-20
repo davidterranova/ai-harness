@@ -49,7 +49,7 @@ func (r *stateRun) reproduce(ctx context.Context) error {
 			return err
 		}
 		if len(changed) == 0 {
-			return errors.New("the agent finished without writing a test and without asking a question")
+			return &reportError{"the agent finished without writing a test and without asking a question"}
 		}
 		if left := s.States.Work.WithMarkers(merge.Conflicts); len(left) > 0 {
 			if attempt == MaxAttempts {
@@ -61,7 +61,7 @@ func (r *stateRun) reproduce(ctx context.Context) error {
 		m := testLine.FindStringSubmatch(res.Text)
 		if m == nil {
 			if attempt == MaxAttempts {
-				return errors.New("the agent did not name the command that runs its test (a `TEST:` line)")
+				return &reportError{"the agent did not name the command that runs its test (a `TEST:` line)"}
 			}
 			t = fixedTask(followUpPart, "Your report has no `TEST:` line. Finish with the same report, including `TEST: <the command that runs only the new test>`.")
 			continue

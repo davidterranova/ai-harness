@@ -207,7 +207,7 @@ func (r *stateRun) review(ctx context.Context) error {
 	}
 	m := verdictLine.FindStringSubmatch(res.Text)
 	if m == nil {
-		return errors.New("the reviewer did not end with a VERDICT: approve or VERDICT: changes line")
+		return &reportError{"the reviewer did not end with a VERDICT: approve or VERDICT: changes line"}
 	}
 	verdict := strings.ToLower(m[1])
 	body := strings.TrimSpace(verdictLine.ReplaceAllString(res.Text, ""))

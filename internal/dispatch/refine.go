@@ -340,7 +340,7 @@ func (r *stateRun) runReport(ctx context.Context, t task, what, retry string, ch
 	case errors.As(err, &q):
 		return r.ask(ctx, q.q)
 	case errors.As(err, &u):
-		return errors.New("the agent gave no usable " + what + ": " + strings.Join(u.problems, " "))
+		return &reportError{"the agent gave no usable " + what + ": " + strings.Join(u.problems, " ")}
 	case err != nil:
 		return err
 	}

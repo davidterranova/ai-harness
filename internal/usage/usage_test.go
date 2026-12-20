@@ -2,6 +2,7 @@ package usage
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"reflect"
@@ -127,6 +128,7 @@ func TestRead(t *testing.T) {
 		"a failure with a footer":        {"the `reviewer` agent stopped: boom\n\n" + foot("reviewer", "0.30"), true, Run{Key: "footer " + foot("reviewer", "0.30"), Agent: "reviewer", CostUSD: 0.3, Failed: true}, false},
 		"a budget stop":                  {"💸 **Ticket budget reached**: …\n\n<!-- ai-harness:run agent=implementer entry=3 round=1 -->", true, Run{Agent: "implementer", Failed: true, Cause: CauseBudget}, false},
 		"a deferred budget stop":         {"💸 **Ticket budget reached**: …\n\n" + DeferredMarker + "until=x -->\n\n<!-- ai-harness:run agent=implementer entry=3 round=1 -->", true, Run{Agent: "implementer", Deferred: true}, false},
+		"a pre-start job deadline":       {"⏱️ **The job ran out of time**: the `implementer` agent did not start.\n\n<!-- ai-harness:run agent=implementer entry=3 round=1 -->", true, Run{Agent: "implementer", Failed: true, Cause: CauseJobDeadline}, false},
 		"another failure has no cause":   {"❌ **The `implementer` agent stopped:** boom\n\n<!-- ai-harness:run agent=implementer entry=3 round=1 -->", true, Run{Agent: "implementer", Failed: true}, false},
 		"a placeholder":                  {"⏳ The `implementer` agent is working\n\n<sub>implementer · m · delegation off</sub>\n\n<!-- ai-harness:run agent=implementer entry=3 round=1 -->", false, Run{Agent: "implementer"}, false},
 		"a malformed record":             {foot("reviewer", "0.10") + "\n<!-- ai-harness:usage {\"v\":1, -->", true, Run{Key: "footer " + foot("reviewer", "0.10"), Agent: "reviewer", CostUSD: 0.1}, true},
@@ -150,6 +152,62 @@ func TestRead(t *testing.T) {
 				t.Errorf("err = %v, want malformed %t", err, tc.malformed)
 			}
 		})
+	}
+}
+
+// TestTheCauseOfAFailedRun: a record's cause round-trips and is read on a failed run only; a record
+// without one, or with a cause outside the set, still counts its cost, with no cause (FR-1, FR-4,
+// NFR-1, NFR-2, EC-1, EC-3, EC-4, EC-5).
+func TestTheCauseOfAFailedRun(t *testing.T) {
+	end := time.Date(2026, 12, 20, 9, 0, 0, 0, time.UTC)
+	tests := map[string]struct {
+		outcome  Outcome
+		cause    Cause
+		deferred bool
+		want     Cause
+	}{
+		"a turn limit":           {Failed, CauseTurnLimit, false, CauseTurnLimit},
+		"checks":                 {Failed, CauseChecks, false, CauseChecks},
+		"a record before causes": {Failed, "", false, ""},
+		"an unknown cause":       {Failed, "gremlins", false, ""},
+		"a deferred run":         {Failed, CauseOther, true, ""},
+		"a run that did its job": {OK, CauseOther, false, ""},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			rec := Record{Version: Version, RunID: "7-c1", Agent: "implementer", Outcome: tc.outcome, End: end, Cause: tc.cause, Usage: Usage{CostUSD: 1.5}}
+			if tc.deferred {
+				rec.DeferredUntil = end.Add(time.Hour)
+			}
+			body := Format(rec)
+			if has := strings.Contains(body, `"cause"`); has != (tc.cause != "") {
+				t.Errorf("record %s: cause written %t, want %t", body, has, tc.cause != "")
+			}
+			run, ok, err := Read(body)
+			if !ok || err != nil || run.Cause != tc.want || run.CostUSD != 1.5 || run.Record.Cause != tc.cause {
+				t.Errorf("Read = %+v, %t, %v; want cause %q and $1.50", run, ok, err, tc.want)
+			}
+		})
+	}
+}
+
+// TestAReaderWithoutTheCauseParsesARecordWithIt: a reader of version 1 that does not know the field
+// reads a record that has it as before (NFR-1, AC-9).
+func TestAReaderWithoutTheCauseParsesARecordWithIt(t *testing.T) {
+	body := Format(Record{Version: Version, RunID: "7-c1", Agent: "implementer", Outcome: Failed, Cause: CauseTurnLimit, Usage: Usage{CostUSD: 2}})
+	m := recordLine.FindStringSubmatch(body)
+	if m == nil {
+		t.Fatalf("no record in %q", body)
+	}
+	var old struct {
+		Version int     `json:"v"`
+		RunID   string  `json:"run_id"`
+		Outcome Outcome `json:"outcome"`
+		CostUSD float64 `json:"cost_usd"`
+	}
+	dec := json.NewDecoder(strings.NewReader(m[1]))
+	if err := dec.Decode(&old); err != nil || old.Version != 1 || old.RunID != "7-c1" || old.Outcome != Failed || old.CostUSD != 2 {
+		t.Errorf("old reader = %+v, %v", old, err)
 	}
 }
 
