@@ -304,8 +304,8 @@ func TestARunStoppedByTheJobDeadlineCarriesAFailedRecord(t *testing.T) {
 		t.Fatalf("comment is not the job-deadline stop:\n%s", c)
 	}
 	rec := recordOf(t, c)
-	if rec.Outcome != usage.Failed || rec.CostUSD != 0.4 || rec.Ticket != 4 {
-		t.Errorf("record = %+v, want a failed run of ticket 4 costing 0.4", rec)
+	if rec.Outcome != usage.Failed || rec.CostUSD != 0.4 || rec.Ticket != 4 || rec.Cause != usage.CauseJobDeadline {
+		t.Errorf("record = %+v, want a failed run of ticket 4 costing 0.4, cause job_deadline", rec)
 	}
 	if info, _ := ParseRun(c); !info.Failed || info.Failed != usage.Failure(c) {
 		t.Errorf("ParseRun = %+v: the record and the failure texts disagree", info)

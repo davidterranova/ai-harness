@@ -306,7 +306,7 @@ func (c *ClaudeCLI) Run(ctx context.Context, req Request) (Result, error) {
 		return Result{}, &StartError{Reason: "the command line and the environment of claude are too large", Err: err}
 	}
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		return Result{}, fmt.Errorf("agent %s timed out after %s", req.Agent.Name, req.Agent.Timeout)
+		return Result{}, &TimeoutError{Agent: req.Agent.Name, Timeout: req.Agent.Timeout}
 	}
 	res, parseErr := ParseResult(stdout.Bytes())
 	if parseErr != nil {

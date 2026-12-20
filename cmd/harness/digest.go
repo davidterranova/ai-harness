@@ -46,7 +46,7 @@ func runDigest(ctx context.Context, args []string, stdout, stderr io.Writer, get
 	if err != nil {
 		return err
 	}
-	collected := []digest.Repo{digest.Collect(ctx, cfg.Repo, homeClient, bot, budgets, from, to, log)}
+	collected := []digest.Repo{digest.Collect(ctx, cfg.Repo, homeClient, bot, budgets, signals{budgets}, from, to, log)}
 	body := digest.Render(collected, from, to, cfg.URL)
 	if runID := getenv("GITHUB_RUN_ID"); runID != "" {
 		body += fmt.Sprintf("\n<sub>Posted by `harness digest` · [run](%s)</sub>\n", homeClient.RunURL(runID))

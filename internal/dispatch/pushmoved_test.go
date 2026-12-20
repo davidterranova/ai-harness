@@ -172,8 +172,8 @@ func TestAKeptBranchFailureCarriesAFailedRecord(t *testing.T) {
 	}
 	c := lastComment(mem, 4)
 	rec := recordOf(t, c)
-	if rec.Outcome != usage.Failed || rec.CostUSD != 0.4 || rec.Ticket != 4 {
-		t.Errorf("record = %+v, want a failed run of ticket 4 costing 0.4", rec)
+	if rec.Outcome != usage.Failed || rec.CostUSD != 0.4 || rec.Ticket != 4 || rec.Cause != usage.CauseOther {
+		t.Errorf("record = %+v, want a failed run of ticket 4 costing 0.4, cause other", rec)
 	}
 	if !usage.Failure(c) {
 		t.Errorf("the comment does not read as a failure:\n%s", c)

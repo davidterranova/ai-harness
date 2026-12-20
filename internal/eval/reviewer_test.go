@@ -14,9 +14,10 @@ func blocking(subject, anchor, tag string) dispatch.Finding {
 	return dispatch.Finding{Label: "issue", Blocking: true, Subject: subject, Anchor: anchor, Tag: tag}
 }
 
-// AC-12 as TD-2 reads it: review 1 is followed by review 2, which marks F1 resolved and F2 open (F2 is
-// also in a closed fix part), with one unparseable line; review 2, which no round followed, has F3 in
-// a closed fix part. The candidate of review 1 finds F1 and a new finding; that of review 2 nothing.
+// AC-12: review 1 is followed by review 2, which marks F1 resolved and F2 open (F2 is also in a closed
+// fix part, and the open line wins), with one unparseable line; review 2, which no round followed, has
+// F3 in a closed fix part. The candidate of review 1 finds F1 and a new finding; that of review 2
+// nothing.
 func TestReviewerRecall(t *testing.T) {
 	f1, f2, f3 := blocking("the export drops closed cards", "export.go:12", ""), blocking("the import panics", "import.go:4", ""), blocking("the docs miss the flag", "docs/usage.md:9", "")
 	r1 := dispatch.ReviewRecord{Round: 1, Blocking: []dispatch.Finding{f1, f2}, Followed: true, Unparsed: 1,
@@ -47,6 +48,30 @@ func TestReviewerRecall(t *testing.T) {
 	// A failed run keeps its denominator.
 	if s := sc.Score(ctx, Original{Truth: t1}, Attempt{Err: errTest}); s.Num != 0 || s.Den != 1 {
 		t.Errorf("failed run = %+v", s)
+	}
+}
+
+// AC-13 of #394 on one review: round 1 has F1, F2 and F3; round 2 marks F1 resolved and F3 open, and
+// F2's line is unparseable; a closed fix part from round 1 carried F2 and F3. F1 and F2 are confirmed
+// (F3's open line wins over the fix part), so a candidate that finds F1 scores 1/2.
+func TestReviewerRecallFollowedReviewWithFixPart(t *testing.T) {
+	f1, f2, f3 := blocking("the export drops closed cards", "export.go:12", ""), blocking("the import panics", "import.go:4", ""), blocking("the docs miss the flag", "docs/usage.md:9", "")
+	rec := dispatch.ReviewRecord{Round: 1, Blocking: []dispatch.Finding{f1, f2, f3}, Followed: true, Unparsed: 1,
+		Previous: []dispatch.PreviousFinding{
+			{Round: 1, Subject: f1.Subject, Anchor: f1.Anchor, Resolved: true},
+			{Round: 1, Subject: f3.Subject, Anchor: f3.Anchor},
+		},
+		FixParts: [][]dispatch.FixPartFinding{{{Subject: f2.Subject, Anchor: f2.Anchor}, {Subject: f3.Subject, Anchor: f3.Anchor}}}}
+	tr, unparsed := confirmed(rec)
+	if unparsed != 1 {
+		t.Errorf("unparsed = %d, want 1", unparsed)
+	}
+	if len(tr.confirmed) != 2 || tr.confirmed[0].Subject != f1.Subject || tr.confirmed[1].Subject != f2.Subject {
+		t.Fatalf("confirmed = %+v, want F1 and F2", tr.confirmed)
+	}
+	s := (Reviewer{}).Score(context.Background(), Original{Truth: tr}, Attempt{Result: agent.Result{Text: "**issue (blocking):** the export loses cards\n`export.go:40`\n"}})
+	if ratio(s.Num, s.Den) != "1/2" {
+		t.Errorf("score = %+v, want 1/2", s)
 	}
 }
 

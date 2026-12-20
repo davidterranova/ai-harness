@@ -6,6 +6,11 @@
 # A replay sets origin/<base> from the clone's base branch (O-4): a part whose base was its parent's
 # branch, deleted after the parent merged, cannot be prepared until the eval falls back to the
 # parent's refs/pull/<n>/head.
+#
+# Implementer runs are listed on the tickets that had their own `ai/<n>-…` pull request, not on the
+# parents split into parts (#309, #338, #362), whose implementer runs were on the parts. Refiner runs
+# are listed on the designed tickets, whose design came from their refinement. A run the ticket turns
+# out not to have is a skip line of the report, not a refusal.
 version: 1
 tickets:
   # Findings that can be confirmed, by a fix part or by a later round's `resolved`.
@@ -23,11 +28,11 @@ tickets:
     expect: "findings confirmed later; follows feature@8"
   - id: 338
     designed: true
-    runs: [{agent: reviewer, round: 1}]
+    runs: [{agent: reviewer, round: 1}, {agent: refiner, round: 1}]
     expect: "findings confirmed later"
   - id: 389
     designed: false
-    runs: [{agent: reviewer, round: 1}]
+    runs: [{agent: reviewer, round: 1}, {agent: implementer, round: 1}]
     expect: "findings confirmed later"
   - id: 396
     designed: false
@@ -37,15 +42,15 @@ tickets:
   # A `changes` review whose findings no later round marked.
   - id: 303
     designed: false
-    runs: [{agent: reviewer, round: 1}]
+    runs: [{agent: reviewer, round: 1}, {agent: implementer, round: 1}]
     expect: "changes, findings not marked later"
   - id: 307
     designed: true
-    runs: [{agent: reviewer, round: 1}]
-    expect: "changes, findings not marked later"
+    runs: [{agent: reviewer, round: 1}, {agent: implementer, round: 1}, {agent: refiner, round: 1}]
+    expect: "changes, findings not marked later; the first implementer run hit the usage limit"
   - id: 309
     designed: true
-    runs: [{agent: reviewer, round: 1}]
+    runs: [{agent: reviewer, round: 1}, {agent: refiner, round: 1}]
     expect: "changes, findings not marked later"
   - id: 314
     designed: false
@@ -53,11 +58,11 @@ tickets:
     expect: "changes, findings not marked later"
   - id: 331
     designed: false
-    runs: [{agent: reviewer, round: 1}]
+    runs: [{agent: reviewer, round: 1}, {agent: implementer, round: 1}]
     expect: "changes, findings not marked later"
   - id: 337
     designed: false
-    runs: [{agent: reviewer, round: 1}]
+    runs: [{agent: reviewer, round: 1}, {agent: implementer, round: 1}]
     expect: "changes, findings not marked later"
   - id: 347
     designed: false
@@ -69,37 +74,37 @@ tickets:
     expect: "changes, findings not marked later"
   - id: 373
     designed: true
-    runs: [{agent: reviewer, round: 1}]
+    runs: [{agent: reviewer, round: 1}, {agent: implementer, round: 1}, {agent: refiner, round: 1}]
     expect: "changes, findings not marked later"
   - id: 379
     designed: false
-    runs: [{agent: reviewer, round: 1}]
+    runs: [{agent: reviewer, round: 1}, {agent: implementer, round: 1}]
     expect: "changes, findings not marked later"
 
   # Approved in round 1.
   - id: 311
     designed: false
-    runs: [{agent: reviewer, round: 1}]
+    runs: [{agent: reviewer, round: 1}, {agent: implementer, round: 1}]
     expect: "approved in round 1"
   - id: 324
     designed: true
-    runs: [{agent: reviewer, round: 1}]
+    runs: [{agent: reviewer, round: 1}, {agent: refiner, round: 1}]
     expect: "approved in round 1"
   - id: 362
     designed: true
-    runs: [{agent: reviewer, round: 1}]
+    runs: [{agent: reviewer, round: 1}, {agent: refiner, round: 1}]
     expect: "approved in round 1"
   - id: 377
     designed: true
-    runs: [{agent: reviewer, round: 1}]
+    runs: [{agent: reviewer, round: 1}, {agent: implementer, round: 1}, {agent: refiner, round: 1}]
     expect: "approved in round 1"
   - id: 378
     designed: false
-    runs: [{agent: reviewer, round: 1}]
+    runs: [{agent: reviewer, round: 1}, {agent: implementer, round: 1}]
     expect: "approved in round 1"
   - id: 388
     designed: false
-    runs: [{agent: reviewer, round: 1}]
+    runs: [{agent: reviewer, round: 1}, {agent: implementer, round: 1}]
     expect: "approved in round 1"
   - id: 398
     designed: false

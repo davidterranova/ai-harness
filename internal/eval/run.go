@@ -83,8 +83,9 @@ type Guard struct {
 // Allows tells whether a run of this estimate may start.
 func (g Guard) Allows(estimate float64) bool { return g.Max <= 0 || g.Spent+estimate <= g.Max+1e-9 }
 
-// farFuture is the cutoff of the view the history is read through: it keeps everything.
-var farFuture = time.Date(9999, 1, 1, 0, 0, 0, 0, time.UTC)
+// FarFuture is the cutoff of a view that keeps everything: the view the history is read through, and
+// the one `harness eval` reads the bot's login and project.yaml through.
+var FarFuture = time.Date(9999, 1, 1, 0, 0, 0, 0, time.UTC)
 
 // Evaluate replays the selected runs one at a time, in the order of the set (A-13), and returns the
 // report. A refusal (EC-3) comes before any run. A run that fails or is skipped does not stop the eval
@@ -92,7 +93,7 @@ var farFuture = time.Date(9999, 1, 1, 0, 0, 0, 0, time.UTC)
 func Evaluate(ctx context.Context, o Options) (Report, error) {
 	o.defaults()
 	hist := *o.Service
-	hist.T = NewView(o.Forge, farFuture)
+	hist.T = NewView(o.Forge, FarFuture)
 	agentName := o.Scorer.Agent()
 	rep := Report{Agent: agentName, Candidate: Candidate{Model: o.Model, Effort: o.Effort, Harness: o.Harness}, DryRun: o.DryRun, Counts: map[string]int{}}
 
@@ -204,6 +205,7 @@ func (o *Options) defaults() {
 // selection returns the tickets to replay, in the set's order, or refuses with every reason (EC-3):
 // a ticket not in the set, a ticket the set lists no run of the agent for, and an open ticket.
 func (o Options) selection(ctx context.Context, agentName string) ([]Ticket, error) {
+	view := NewView(o.Forge, FarFuture) // FR-4: every read goes through a view
 	var picked []Ticket
 	var reasons []string
 	hasRun := func(t Ticket) bool {
@@ -239,7 +241,7 @@ func (o Options) selection(ctx context.Context, agentName string) ([]Ticket, err
 			reasons = append(reasons, fmt.Sprintf("#%d: refiner round %d is not the ticket's first refinement: only the first replays, since the forge keeps no history of the description", t.ID, r.Round))
 			continue
 		}
-		is, err := o.Forge.GetIssue(ctx, t.ID)
+		is, err := view.GetIssue(ctx, t.ID)
 		switch {
 		case err != nil:
 			reasons = append(reasons, fmt.Sprintf("#%d cannot be read: %v", t.ID, err))

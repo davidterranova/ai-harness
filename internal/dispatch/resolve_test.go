@@ -257,10 +257,10 @@ func TestResolveConflictsOutcomes(t *testing.T) {
 				e.hooked(func() { e.svc.Deadline = time.Now().Add(-time.Minute) }, agent.Result{Text: resolution, Turns: 3, CostUSD: 0.4})
 			},
 			agents: 1,
-			want:   []string{"The job ran out of time", "the `implementer` agent was stopped", "nothing was pushed", "Post `/ai resolve-conflicts` again", "outcome\":\"failed"}, notWant: []string{"/ai retry"}},
+			want:   []string{"The job ran out of time", "the `implementer` agent was stopped", "nothing was pushed", "Post `/ai resolve-conflicts` again", "outcome\":\"failed", "\"cause\":\"job_deadline\""}, notWant: []string{"/ai retry"}},
 		{name: "an engine error after the agent's run", work: &fakeWork{merges: conflictIn("a.go"), changed: [][]string{{"a.go"}}, commitErr: errors.New("git commit: index.lock exists")},
 			replies: []string{resolution}, agents: 1,
-			want: []string{"`/ai resolve-conflicts` failed:** git commit: index.lock exists", "`ai/5-x` is as it was", "Post `/ai resolve-conflicts` again"}, notWant: []string{"/ai retry"}},
+			want: []string{"`/ai resolve-conflicts` failed:** git commit: index.lock exists", "`ai/5-x` is as it was", "Post `/ai resolve-conflicts` again", "\"cause\":\"other\""}, notWant: []string{"/ai retry"}},
 		{name: "the push of a clean merge fails for another reason", work: &fakeWork{merges: []gitops.MergeResult{{Merged: true}}, pushErr: errors.New("git push: could not resolve host")},
 			want: []string{"`/ai resolve-conflicts` failed:** push ai/5-x: git push: could not resolve host", "Post `/ai resolve-conflicts` again"}, notWant: []string{"refused", "/ai retry"}},
 		{name: "the branch moves during the agent's run", work: &fakeWork{merges: conflictIn("a.go"), changed: [][]string{{"a.go"}}, pushErrs: []error{errMoved, nil}},
@@ -273,7 +273,7 @@ func TestResolveConflictsOutcomes(t *testing.T) {
 		{name: "the branch keeps moving: the commit is kept", label: labelFailed,
 			work:    &fakeWork{merges: conflictIn("a.go"), changed: [][]string{{"a.go"}}, pushErrs: []error{errMoved, errMoved, errMoved, nil}},
 			replies: []string{resolution}, pushed: []string{"ai/5-x-kept-abc123"}, agents: 1,
-			want: []string{"kept on the branch `ai/5-x-kept-abc123`", "Merge `ai/5-x-kept-abc123` into `ai/5-x` by hand, or post `/ai resolve-conflicts` again", "`a.go`"}, notWant: []string{"/ai retry"}},
+			want: []string{"kept on the branch `ai/5-x-kept-abc123`", "Merge `ai/5-x-kept-abc123` into `ai/5-x` by hand, or post `/ai resolve-conflicts` again", "`a.go`", "\"cause\":\"other\""}, notWant: []string{"/ai retry"}},
 		{name: "the platform refuses the push of a resolution", work: &fakeWork{merges: conflictIn("a.go"), changed: [][]string{{"a.go"}}, pushErr: errRefused},
 			replies: []string{resolution}, agents: 1,
 			want: []string{"the platform refused the push to `ai/5-x`", "protected branch hook declined", "Merge `main` into `ai/5-x` by hand"}},
@@ -307,7 +307,7 @@ func TestResolveConflictsOutcomes(t *testing.T) {
 			}},
 		{name: "model and effort apply to the run", args: "--model claude-opus-5-5 --effort high", work: &fakeWork{merges: conflictIn("a.go"), changed: [][]string{{"a.go"}}},
 			replies: []string{resolution}, pushed: []string{"ai/5-x"}, agents: 1,
-			want: []string{"implementer · claude-opus-5-5 · effort high"},
+			want: []string{"implementer · claude-opus-5-5 · effort high"}, notWant: []string{"\"cause\""},
 			check: func(t *testing.T, e *resolveEnv) {
 				for _, c := range e.mem.Comments[5] {
 					if strings.Contains(c, "ai-harness:override") {
@@ -603,7 +603,7 @@ func TestASweptResolveConflictsSaysToPostItAgain(t *testing.T) {
 	e := newResolveEnv(t, "status/in-review", work)
 	var swept string
 	e.hooked(func() {
-		if n, err := SweepStale(ctx, e.mem, "ai-bot", time.Now().Add(1000*time.Hour), 70*time.Minute, nil); err != nil || n != 1 {
+		if n, err := sweepStale(ctx, e.mem, "ai-bot", time.Now().Add(1000*time.Hour), 70*time.Minute, nil); err != nil || n != 1 {
 			t.Fatalf("SweepStale = %d, %v", n, err)
 		}
 		for _, c := range e.mem.Comments[5] {

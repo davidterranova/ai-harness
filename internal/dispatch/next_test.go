@@ -314,7 +314,7 @@ func TestTheSweepAddsTheBlockToTheFailure(t *testing.T) {
 	addLabel(t, mem, 4, "ai/working")
 
 	next := &NextActions{Catalog: svc.States.Catalog, Plans: svc.Agents.Plans}
-	if n, err := SweepStale(ctx, mem, "ai-bot", start.Add(2*time.Hour), time.Hour, next); err != nil || n != 1 {
+	if n, err := sweepStale(ctx, mem, "ai-bot", start.Add(2*time.Hour), time.Hour, next); err != nil || n != 1 {
 		t.Fatalf("SweepStale = %d, %v", n, err)
 	}
 	c := lastComment(mem, 4)

@@ -145,12 +145,15 @@ func runEval(ctx context.Context, args []string, stdout, stderr io.Writer, geten
 	if err != nil {
 		return err
 	}
-	bot, err := botLogin(ctx, client, f.bot)
+	// FR-4: the forge is read through a read-only view; the client itself only gives the clone's
+	// credentials and URL.
+	view := eval.NewView(client, eval.FarFuture)
+	bot, err := botLogin(ctx, view, f.bot)
 	if err != nil {
 		return err
 	}
 	// The baseline is the repository's project.yaml as its default branch holds it now (A-10).
-	proj := stats.ReadProject(ctx, client, log)
+	proj := stats.ReadProject(ctx, view, log)
 	agents, err := c.agents.ForRepo(proj.Repo())
 	if err != nil {
 		return fmt.Errorf("project.yaml: %w", err)

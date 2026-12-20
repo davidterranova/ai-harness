@@ -251,6 +251,8 @@ type challengeRound struct {
 	Findings []*challengeFinding
 	// Question is what the refiner asked in its amend run, quoted in the report.
 	Question string
+	// err is what the challenger failed with, when the challenge failed: its record's cause.
+	err error
 }
 
 func (c *challengeRound) add(res agent.Result) { addResult(&c.Spent, res) }
@@ -453,7 +455,7 @@ func (r *stateRun) challenge(ctx context.Context, first writtenRefinement, in re
 	}
 	ch, err := s.agentNamed(challengerAgent, "", "")
 	if err != nil {
-		cr.Outcome, cr.Reason, cr.Ran = ChallengeFailed, "the challenger cannot be loaded: "+oneLine(err.Error()), true
+		cr.Outcome, cr.Reason, cr.Ran, cr.err = ChallengeFailed, "the challenger cannot be loaded: "+oneLine(err.Error()), true, err
 		s.Log.Error("challenge failed", "issue", n, "agent", challengerAgent, "reason", cr.Reason)
 		return cr, first
 	}
@@ -473,7 +475,7 @@ func (r *stateRun) challenge(ctx context.Context, first writtenRefinement, in re
 		if errors.Is(err, errStopped) {
 			cr.Outcome, cr.Reason, cr.Stopped = ChallengeStopped, "the ticket was paused", "the challenge"
 		} else {
-			cr.Outcome, cr.Reason = ChallengeFailed, runFailure(err)
+			cr.Outcome, cr.Reason, cr.err = ChallengeFailed, runFailure(err), err
 		}
 		s.Log.Warn("challenge did not run", "issue", n, "agent", ch.Name, "outcome", cr.Outcome, "reason", cr.Reason)
 		return cr, first
@@ -866,10 +868,10 @@ func (c *challengeRound) closing(r *stateRun) string {
 	out := r.reportClosing()
 	if c.Ran {
 		o := usage.OK
-		if c.Outcome == ChallengeFailed {
-			o = usage.Failed
-		}
 		u := r.usageContext()
+		if c.Outcome == ChallengeFailed {
+			o, u = usage.Failed, u.failedWith(c.err)
+		}
 		u.id += "-" + challengerAgent
 		out += "\n\n" + r.s.closing(u, c.Agent, c.Spent, o)
 	}
