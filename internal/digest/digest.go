@@ -332,7 +332,7 @@ func renderChallenges(b *strings.Builder, repos []Repo) {
 // renderOutcomes writes the outcomes per repository and in total; a repository that could not be read
 // shows its error and stays out of the total.
 func renderOutcomes(b *strings.Builder, repos []Repo) {
-	b.WriteString("\n## Outcomes\n\nQuestion rounds and the ones a plain `ok` answered, budget raises and runs refused at the budget, and the review count, as the engine recorded them (see `harness stats --by outcome`).\n\n")
+	b.WriteString("\n## Outcomes\n\nQuestion rounds and the ones a plain `ok` answered, budget raises and runs refused at the budget, the review count, and the blocking findings of the reviewer's reviews by class, as the engine recorded them (see `harness stats --by outcome`).\n\n")
 	b.WriteString("| Repository | " + stats.OutcomeColumns + " |\n|---|" + strings.Repeat("---|", strings.Count(stats.OutcomeColumns, "|")+1) + "\n")
 	var total stats.Outcome
 	for _, r := range repos {

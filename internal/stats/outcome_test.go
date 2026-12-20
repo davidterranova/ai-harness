@@ -2,6 +2,7 @@ package stats
 
 import (
 	"context"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -29,6 +30,10 @@ func outcomeTickets() []Ticket {
 			{Kind: EventBudgetRaise, Agent: NoAgent, At: w51, USD: 5},
 			{Kind: EventBudgetRaise, Agent: NoAgent, At: w51, USD: 2.5},
 			{Kind: EventQuestion, Agent: "architect", At: w50.AddDate(0, 0, -30), Count: 9}, // before the period
+			{Kind: EventFinding, Agent: "reviewer", At: w51, Class: "test"},
+			{Kind: EventFinding, Agent: "reviewer", At: w51, Class: "test"},
+			{Kind: EventFinding, Agent: "reviewer", At: w51},                                  // no readable class
+			{Kind: EventFinding, Agent: "reviewer", At: w50.AddDate(0, 0, -30), Class: "bug"}, // before the period
 		}, Runs: []Run{
 			{Agent: "implementer", At: w51, Failed: true, Cause: usage.CauseBudget},
 			{Agent: "implementer", At: w51, Failed: true}, // another failure
@@ -70,12 +75,19 @@ func TestOutcomesByAgentWeekAndTotal(t *testing.T) {
 	if n := byKey[NoAgent]; n.BudgetRaises != 2 || !near(n.BudgetAddedUSD, 7.5) {
 		t.Errorf("raises %+v, want 2 adding $7.50", n)
 	}
-	if w := byKey["2026-W50"]; w.QuestionRounds != 1 || w.ReviewRounds != 1 || w.ReviewedTickets != 1 {
+	if w := byKey["2026-W50"]; w.QuestionRounds != 1 || w.ReviewRounds != 1 || w.ReviewedTickets != 1 || w.Findings != 0 {
 		t.Errorf("W50 %+v", w)
 	}
+	if w := byKey["2026-W51"]; w.Findings != 3 || !reflect.DeepEqual(w.ByClass, map[string]int{"test": 2, NotRecorded: 1}) {
+		t.Errorf("W51 findings %+v", w)
+	}
+	if r := byKey["reviewer"]; r.Findings != 3 || r.ByClass["test"] != 2 || r.ByClass[NotRecorded] != 1 {
+		t.Errorf("reviewer findings %+v", r)
+	}
 	want := Outcome{Key: "Total", QuestionRounds: 1, Questions: 3, OKRounds: 1, BudgetRaises: 2, BudgetAddedUSD: 7.5, BudgetRefused: 1,
-		ReviewRounds: 3, Approvals: 1, ReviewStops: 1, Grants: 1, GrantedRounds: 2, Restarts: 1, ReviewedTickets: 2}
-	if o.Total != want {
+		ReviewRounds: 3, Approvals: 1, ReviewStops: 1, Grants: 1, GrantedRounds: 2, Restarts: 1, ReviewedTickets: 2,
+		Findings: 3, ByClass: map[string]int{"test": 2, NotRecorded: 1}}
+	if !reflect.DeepEqual(o.Total, want) {
 		t.Errorf("total %+v, want %+v", o.Total, want)
 	}
 }
@@ -85,7 +97,7 @@ func TestTheFormatsCarryTheSameOutcomes(t *testing.T) {
 	r := Aggregate(outcomeTickets(), from, to)
 	md := write(t, r, "outcome", "md")
 	for _, want := range []string{"## Outcomes", "| agent architect | 1 | 3 | 1 | 0 | ~$0.00 | 0 | 0 |", "| week 2026-W51 |",
-		"| **Total** | 1 | 3 | 1 | 2 | ~$7.50 | 1 | 3 | 1 | 1 | 1 | 2 | 1 | 2 |"} {
+		"| **Total** | 1 | 3 | 1 | 2 | ~$7.50 | 1 | 3 | 1 | 1 | 1 | 2 | 1 | 2 | 3 | 1 (not recorded) · 2 test |"} {
 		if !strings.Contains(md, want) {
 			t.Errorf("md misses %q:\n%s", want, md)
 		}
@@ -105,10 +117,63 @@ func TestTheFormatsCarryTheSameOutcomes(t *testing.T) {
 	}
 	row := cs["outcome_total"][0]
 	for i, k := range []string{"question_rounds", "questions", "ok_rounds", "budget_raises", "budget_added_usd", "budget_refused", "review_rounds", "approvals",
-		"review_stops", "grants", "granted_rounds", "fix_rounds", "reviewed_tickets"} {
+		"review_stops", "grants", "granted_rounds", "fix_rounds", "reviewed_tickets", "blocking_findings"} {
 		if row[i+2] != strconv.FormatFloat(total[k].(float64), 'f', -1, 64) {
 			t.Errorf("%s: csv %s, json %v", k, row[i+2], total[k])
 		}
+	}
+	byClass, _ := total["findings_by_class"].(map[string]any)
+	if byClass["test"] != 2.0 || byClass[NotRecorded] != 1.0 || len(byClass) != 2 {
+		t.Errorf("json findings_by_class %v", total["findings_by_class"])
+	}
+	if got := row[len(row)-1]; got != NotRecorded+"=1;test=2" {
+		t.Errorf("csv findings_by_class %q", got)
+	}
+}
+
+// TestAddKeepsTheClassesOfBoth: the digest's sum of repositories adds the findings by class, and
+// leaves the rows it adds unchanged.
+func TestAddKeepsTheClassesOfBoth(t *testing.T) {
+	a := Outcome{Findings: 2, ByClass: map[string]int{"bug": 2}}
+	b := Outcome{Findings: 2, ByClass: map[string]int{"bug": 1, "test": 1}}
+	sum := a.Add(b)
+	if sum.Findings != 4 || !reflect.DeepEqual(sum.ByClass, map[string]int{"bug": 3, "test": 1}) {
+		t.Errorf("sum %+v", sum)
+	}
+	if a.ByClass["bug"] != 2 || b.ByClass["bug"] != 1 {
+		t.Errorf("Add changed its operands: %v, %v", a.ByClass, b.ByClass)
+	}
+	if got := sum.ClassCell(); got != "3 bug · 1 test" {
+		t.Errorf("cell %q", got)
+	}
+	if zero := (Outcome{}).Add(Outcome{}); zero.ByClass != nil || zero.ClassCell() != "" {
+		t.Errorf("empty sum %+v", zero)
+	}
+}
+
+// TestCollectWithCountsTheFindingsOfTheReviewsItReads: the reviews of a ticket's pull request reach
+// Signals.Findings, the reviewer's in each round (EC-3), and a person's give nothing (EC-5).
+func TestCollectWithCountsTheFindingsOfTheReviewsItReads(t *testing.T) {
+	ctx := context.Background()
+	now := time.Now().UTC()
+	mem := forge.NewMemory(workflow.ExclusiveScopes)
+	mem.AddIssue(4, true)
+	mem.AddComment(4, "ai-bot", "✅ done\n\n"+usage.Format(rec("r1", 4, now, 1)))
+	pr, err := mem.CreatePullRequest(ctx, forge.PullRequest{Title: "x", Head: "ai/4-x", Base: "main"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mem.AddReview(pr.Number, "ai-bot", forge.ReviewComment, "round 1 class=test")
+	mem.AddReview(pr.Number, "ai-bot", forge.ReviewComment, "round 2 class=test")
+	mem.AddReview(pr.Number, "dev", forge.ReviewRequestChanges, "class=bug")
+	tickets, err := CollectWith(ctx, mem, "ai-bot", budgets{}, &fakeSignals{}, now.Add(-time.Hour), discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The in-memory forge dates its reviews from its own clock: the period covers both.
+	r := Aggregate(tickets, time.Time{}, now.Add(time.Hour))
+	if got := r.Outcomes.Total; got.Findings != 2 || !reflect.DeepEqual(got.ByClass, map[string]int{"test": 2}) {
+		t.Errorf("findings %+v, want 2 test", got)
 	}
 }
 
@@ -135,6 +200,16 @@ func (f *fakeSignals) Events(_ context.Context, ticket int64, comments []forge.C
 		return nil, nil
 	}
 	return []Event{{Kind: EventReviewApprove, Agent: "reviewer", At: comments[len(comments)-1].CreatedAt}}, nil
+}
+
+// Findings reports one finding of the class the review's body names after "class=", for a review by
+// the bot; none for another author's.
+func (f *fakeSignals) Findings(_ int64, r forge.Review) ([]Event, error) {
+	if r.Author != "ai-bot" {
+		return nil, nil
+	}
+	_, class, _ := strings.Cut(r.Body, "class=")
+	return []Event{{Kind: EventFinding, Agent: "reviewer", At: r.SubmittedAt, Class: class}}, nil
 }
 
 // TestCollectWithReadsTicketsWithAnOutcome: Collect reads the tickets a bot comment of the period names
