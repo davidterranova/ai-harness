@@ -63,7 +63,7 @@ func (r *stateRun) reproduce(ctx context.Context) error {
 			if attempt == MaxAttempts {
 				return &reportError{"the agent did not name the command that runs its test (a `TEST:` line)"}
 			}
-			t = fixedTask(followUpPart, "Your report has no `TEST:` line. Finish with the same report, including `TEST: <the command that runs only the new test>`.")
+			t = fixedTask(followUpPart, noTestLineTask)
 			continue
 		}
 		command := testCommand(m[1])
@@ -80,11 +80,24 @@ func (r *stateRun) reproduce(ctx context.Context) error {
 		case attempt == MaxAttempts:
 			return fmt.Errorf("the test `%s` passes after %d attempts, so it does not reproduce the bug", command, attempt)
 		case runErr != nil:
-			t = fixedTask(followUpPart, fmt.Sprintf("The test command `%s` did not run (%v):\n\n```\n%s\n```\n\nThe `TEST:` line must hold the bare command, runnable by `sh -c`: no backticks, no quotes around it. Fix it, then finish with the same report.", command, runErr, tail(out, 3000)))
+			t = fixedTask(followUpPart, testNotRunTask(command, runErr, out))
 		default:
-			t = fixedTask(followUpPart, fmt.Sprintf("The test command `%s` passes:\n\n```\n%s\n```\n\nIt must fail because of the bug the ticket describes, not because of a compile error or a typo. Change the test, then finish with the same report.", command, tail(out, 3000)))
+			t = fixedTask(followUpPart, testPassesTask(command, out))
 		}
 	}
+}
+
+// noTestLineTask is the follow-up of a reproducer's report with no `TEST:` line.
+const noTestLineTask = "Your report has no `TEST:` line. Finish with the same report, including `TEST: <the command that runs only the new test>`."
+
+// testNotRunTask is the follow-up of a `TEST:` command that did not run (didNotRun).
+func testNotRunTask(command string, runErr error, out string) string {
+	return fmt.Sprintf("The test command `%s` did not run (%v):\n\n```\n%s\n```\n\nThe `TEST:` line must hold the bare command, runnable by `sh -c`: no backticks, no quotes around it. Fix it, then finish with the same report.", command, runErr, tail(out, 3000))
+}
+
+// testPassesTask is the follow-up of a `TEST:` command that passes.
+func testPassesTask(command, out string) string {
+	return fmt.Sprintf("The test command `%s` passes:\n\n```\n%s\n```\n\nIt must fail because of the bug the ticket describes, not because of a compile error or a typo. Change the test, then finish with the same report.", command, tail(out, 3000))
 }
 
 // testCommand reads the command of a `TEST:` line. Agents write it as Markdown code; run as is,

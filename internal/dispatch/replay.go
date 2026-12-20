@@ -141,7 +141,7 @@ func (r *stateRun) replayOf(t task) (Replay, error) {
 	if err != nil {
 		return Replay{}, err
 	}
-	req := agent.Request{Agent: a, Dir: s.Dir, Delegation: s.delegationFor(a), Task: text}
+	req := agent.Request{Agent: a, Dir: s.Dir, Delegation: s.delegationFor(a), Task: text, StopHook: s.stopHookFor(a)}
 	return Replay{Request: req, CurrentText: true}, nil
 }
 

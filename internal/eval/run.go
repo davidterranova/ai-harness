@@ -335,6 +335,9 @@ func (o Options) replay(ctx context.Context, orig Original, line *RunLine, rep *
 	}
 	line.Candidate.Model, line.Candidate.Effort = req.Agent.Model, req.Agent.Effort
 	res, runErr := o.Runner.Run(ctx, req)
+	if h := res.StopHook; h != nil {
+		o.Log.Info("stop hook", "issue", orig.Ticket, "agent", name, "blocks", h.Blocks, "reasons", h.Reasons)
+	}
 	line.Candidate.Turns = res.Turns
 	if res.CostUSD > 0 || res.Turns > 0 {
 		line.Candidate.CostUSD, line.Candidate.CostKnown = res.CostUSD, true

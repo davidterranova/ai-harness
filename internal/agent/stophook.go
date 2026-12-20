@@ -1,0 +1,216 @@
+package agent
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+// The modes of a Stop hook (#423).
+const (
+	// HookChecks runs the project's checks at each stop.
+	HookChecks = "checks"
+	// HookTest runs the command of the agent's `TEST:` line at each stop.
+	HookTest = "test"
+)
+
+// MaxHookBlocks is how often the Stop hook of one call may block a stop (#423, FR-9).
+const MaxHookBlocks = 2
+
+// HookConfigVersion is the version of the hook configuration format: the same binary writes and reads it.
+const HookConfigVersion = 1
+
+// StopHook is the Stop hook of a call: its mode and, in checks mode, the checks it runs. The engine
+// fills it from its own loaded configuration, never from the checkout.
+type StopHook struct {
+	Mode   string
+	Checks []string
+}
+
+// HookConfig is the configuration `harness check-hook --config` reads: what the engine wrote for one
+// call, in a file outside the checkout.
+type HookConfig struct {
+	V      int      `json:"v"`
+	Mode   string   `json:"mode"`
+	Checks []string `json:"checks,omitempty"`
+	// Dir is the checkout the checks run in.
+	Dir string `json:"dir"`
+	// CallEnd is when the call ends: the deadline of its context, the smaller of the agent's timeout
+	// and the time left before the job deadline. Zero when the context has none.
+	CallEnd time.Time `json:"call_end,omitzero"`
+	// State is the path of the hook's state file (a HookOutcome).
+	State string `json:"state"`
+}
+
+// HookOutcome is the state of a call's Stop hook: how often it blocked a stop, and the first line of
+// each reason (the check or the test outcome that caused it).
+type HookOutcome struct {
+	Blocks  int      `json:"blocks"`
+	Reasons []string `json:"reasons"`
+}
+
+// ReadHookConfig reads a hook configuration file and checks its version and mode.
+func ReadHookConfig(path string) (HookConfig, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return HookConfig{}, fmt.Errorf("read the hook configuration: %w", err)
+	}
+	var cfg HookConfig
+	if err := json.Unmarshal(b, &cfg); err != nil {
+		return HookConfig{}, fmt.Errorf("parse the hook configuration %s: %w", path, err)
+	}
+	if cfg.V != HookConfigVersion {
+		return HookConfig{}, fmt.Errorf("hook configuration %s: version %d, want %d", path, cfg.V, HookConfigVersion)
+	}
+	if cfg.Mode != HookChecks && cfg.Mode != HookTest {
+		return HookConfig{}, fmt.Errorf("hook configuration %s: unknown mode %q", path, cfg.Mode)
+	}
+	if cfg.Dir == "" || cfg.State == "" {
+		return HookConfig{}, fmt.Errorf("hook configuration %s: no dir or no state", path)
+	}
+	return cfg, nil
+}
+
+// ReadHookState reads a hook's state file.
+func ReadHookState(path string) (HookOutcome, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return HookOutcome{}, fmt.Errorf("read the hook state: %w", err)
+	}
+	var st HookOutcome
+	if err := json.Unmarshal(b, &st); err != nil {
+		return HookOutcome{}, fmt.Errorf("parse the hook state %s: %w", path, err)
+	}
+	return st, nil
+}
+
+// WriteHookState replaces a hook's state file, readable by its owner only.
+func WriteHookState(path string, st HookOutcome) error {
+	if st.Reasons == nil {
+		st.Reasons = []string{}
+	}
+	b, err := json.Marshal(st)
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(path, b, 0o600); err != nil {
+		return fmt.Errorf("write the hook state: %w", err)
+	}
+	return nil
+}
+
+// hookFiles are the per-call files of a Stop hook, in a directory of their own outside the checkout.
+type hookFiles struct {
+	dir, settings, state string
+}
+
+// writeHookFiles writes the settings file, the hook configuration and a new state (0 blocks) of a call
+// whose request has a StopHook, in a new 0700 directory outside the checkout, each file 0600. ctx is
+// the call's own context: its deadline is the call's end. It returns nil without a hook. exe is the
+// harness executable the hook runs.
+func writeHookFiles(ctx context.Context, req Request, exe string) (*hookFiles, error) {
+	if req.StopHook == nil {
+		return nil, nil
+	}
+	if exe == "" {
+		return nil, &StartError{Reason: "the call has a stop hook, but the runner knows no harness executable to run it"}
+	}
+	tmp, err := inputDir(os.TempDir(), req.Dir)
+	if err != nil {
+		return nil, err
+	}
+	dir, err := os.MkdirTemp(tmp, "ai-harness-hook-*") // mode 0700
+	if err != nil {
+		return nil, fmt.Errorf("make the stop hook's directory of agent %s: %w", req.Agent.Name, err)
+	}
+	h := &hookFiles{dir: dir, settings: filepath.Join(dir, "settings.json"), state: filepath.Join(dir, "state.json")}
+	if err := h.write(ctx, req, exe); err != nil {
+		h.remove()
+		return nil, fmt.Errorf("write the stop hook of agent %s: %w", req.Agent.Name, err)
+	}
+	return h, nil
+}
+
+func (h *hookFiles) write(ctx context.Context, req Request, exe string) error {
+	checkoutDir, err := filepath.Abs(req.Dir)
+	if err != nil {
+		return err
+	}
+	cfg := HookConfig{V: HookConfigVersion, Mode: req.StopHook.Mode, Checks: req.StopHook.Checks, Dir: checkoutDir, State: h.state}
+	if end, ok := ctx.Deadline(); ok {
+		cfg.CallEnd = end.UTC()
+	}
+	config := filepath.Join(h.dir, "hook.json")
+	if err := writeJSON(config, cfg); err != nil {
+		return err
+	}
+	if err := WriteHookState(h.state, HookOutcome{}); err != nil {
+		return err
+	}
+	hook := map[string]any{
+		"type":    "command",
+		"command": shellQuote(exe) + " check-hook --config " + shellQuote(config),
+	}
+	// The CLI never cuts the hook sooner than the call would end (A-11): the hook bounds its checks by
+	// the call's end itself.
+	if secs := int(req.Agent.Timeout / time.Second); secs > 0 {
+		hook["timeout"] = secs
+	}
+	settings := map[string]any{"hooks": map[string]any{
+		"Stop": []any{map[string]any{"hooks": []any{hook}}},
+	}}
+	return writeJSON(h.settings, settings)
+}
+
+// outcome reads the state the hook left; nil without a hook. A state that cannot be read gives an
+// outcome with no blocks: the engine's checks decide anyway.
+func (h *hookFiles) outcome() *HookOutcome {
+	if h == nil {
+		return nil
+	}
+	st, err := ReadHookState(h.state)
+	if err != nil {
+		return &HookOutcome{}
+	}
+	return &st
+}
+
+// settingsPath is the --settings file; "" without a hook.
+func (h *hookFiles) settingsPath() string {
+	if h == nil {
+		return ""
+	}
+	return h.settings
+}
+
+// remove deletes the hook's directory. A directory left behind lies outside the checkout, readable by
+// its owner only; the run's outcome does not depend on it.
+func (h *hookFiles) remove() {
+	if h != nil {
+		_ = os.RemoveAll(h.dir)
+	}
+}
+
+// writeJSON writes v to a new file, readable by its owner only.
+func writeJSON(path string, v any) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	_, werr := f.Write(b)
+	return errors.Join(werr, f.Close())
+}
+
+// shellQuote quotes s for sh, which runs the hook's command.
+func shellQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}

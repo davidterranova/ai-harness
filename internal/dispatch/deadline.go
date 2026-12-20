@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -80,7 +81,7 @@ func (s *Service) runAgent(ctx context.Context, issue int64, a agent.Agent, t ta
 	if g == nil {
 		g = &resumeGate{}
 	}
-	req := agent.Request{Agent: a, Dir: s.Dir, Delegation: s.delegationFor(a)}
+	req := agent.Request{Agent: a, Dir: s.Dir, Delegation: s.delegationFor(a), StopHook: s.stopHookFor(a)}
 	if s.jobOver() {
 		return agent.Result{Delegation: req.Delegation}, &jobDeadlineError{timeout: s.JobTimeout}
 	}
@@ -118,7 +119,8 @@ func (s *Service) fitTask(t task, a agent.Agent) (text string, size int, cut boo
 // limitsSection is the "Limits of this run" section of a call of agent a, whose settings are final:
 // its turn limit, and the time it has, the smaller of its timeout and the time left before the job
 // deadline, measured now and named by the limit it is. A value the engine does not know (0) is left
-// out; with neither known, the section is empty. It holds the values only: no budget, no advice.
+// out; with neither known, the section is empty. It holds the values only: no budget, no advice, but
+// for a call with a Stop hook, the line that says what runs at a stop (stopLine).
 func (s *Service) limitsSection(a agent.Agent) string {
 	var lines []string
 	if a.MaxTurns > 0 {
@@ -133,10 +135,39 @@ func (s *Service) limitsSection(a agent.Agent) string {
 	} else if a.Timeout > 0 {
 		lines = append(lines, fmt.Sprintf("- Time: %s, the call's timeout.", minutes(a.Timeout)))
 	}
+	if line := stopLine(s.stopHookFor(a)); line != "" {
+		lines = append(lines, line)
+	}
 	if len(lines) == 0 {
 		return ""
 	}
 	return "\n\n## Limits of this run\n\n" + strings.Join(lines, "\n") + "\n"
+}
+
+// stopLine is the line of the "Limits of this run" section that says what runs at each stop of a call
+// with the Stop hook h (#423, FR-15); "" without a hook. It is the one line of the section that is not
+// a value.
+func stopLine(h *agent.StopHook) string {
+	switch {
+	case h == nil:
+		return ""
+	case h.Mode == agent.HookTest:
+		return fmt.Sprintf("- At stop: your `TEST:` command runs each time you try to stop, at most %d times; until it fails, you are sent back to work. Its time counts against the time above.", agent.MaxHookBlocks)
+	}
+	return fmt.Sprintf("- At stop: the project's checks run each time you try to stop, at most %d times; a failing check sends you back to work. Their time counts against the time above.", agent.MaxHookBlocks)
+}
+
+// stopHookFor is the Stop hook of a call of agent a (#423): test mode for an agent that reproduces;
+// checks mode, with the checks of the engine's loaded project.yaml, for an agent that opens a pull
+// request when the project has at least one check (EC-1); nil for every other call.
+func (s *Service) stopHookFor(a agent.Agent) *agent.StopHook {
+	switch {
+	case a.CanReproduce:
+		return &agent.StopHook{Mode: agent.HookTest}
+	case a.CanOpenPR && s.States != nil && len(s.States.Project.Checks) > 0:
+		return &agent.StopHook{Mode: agent.HookChecks, Checks: slices.Clone(s.States.Project.Checks)}
+	}
+	return nil
 }
 
 // withLimits is t ending with the "Limits of this run" section of a call of agent a, as a fixed part

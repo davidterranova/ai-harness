@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"log/slog"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -176,6 +177,12 @@ func TestAnImplementerRunResumesAfterItsTurnLimit(t *testing.T) {
 			for i, req := range runner.reqs {
 				if req.Resume != tt.resumes[i] || req.MaxTurns != tt.turns[i] {
 					t.Errorf("request %d: resume %q, max turns %d; want %q, %d", i, req.Resume, req.MaxTurns, tt.resumes[i], tt.turns[i])
+				}
+				// #423 AC-4, AC-18, FR-4: every call, each resume included, carries the Stop hook with the
+				// engine's checks; the runner here ignores it, as a CLI with disableAllHooks does, and the
+				// engine checks, retries and reports as before.
+				if h := req.StopHook; h == nil || h.Mode != agent.HookChecks || !slices.Equal(h.Checks, []string{"go test ./..."}) {
+					t.Errorf("request %d: stop hook %+v, want checks mode with go test ./...", i, h)
 				}
 			}
 			if pushed := len(work.pushed) > 0; pushed != tt.pushed {

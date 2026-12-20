@@ -1,29 +1,61 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 )
 
-// #402 AC-4, NFR-1: the checks, which `harness eval` runs on an implementer's replay through the same
-// runCheck, see none of the forge's token variables.
-func TestRunCheckHasNoToken(t *testing.T) {
-	for i, name := range forge.TokenVars {
+// secretVars are the variables no check may see: the forge's tokens and the Claude credentials.
+func secretVars() []string {
+	return append(append([]string{}, forge.TokenVars...), agent.CredentialVars()...)
+}
+
+// setSecrets puts each secret variable in the environment, with a value the test can look for.
+func setSecrets(t *testing.T) {
+	for i, name := range secretVars() {
 		t.Setenv(name, fmt.Sprintf("secret-%d", i))
+	}
+}
+
+// checkNoSecret fails when out names or holds a secret variable.
+func checkNoSecret(t *testing.T, out string) {
+	t.Helper()
+	for i, name := range secretVars() {
+		if strings.Contains(out, name+"=") || strings.Contains(out, fmt.Sprintf("secret-%d", i)) {
+			t.Errorf("the check's environment holds %s", name)
+		}
+	}
+}
+
+// #402 AC-4, NFR-1, #423 AC-10, FR-11: the checks, which the engine runs after an agent, on a
+// reproducer's TEST: command and on an eval's replay through the same runCheck, see none of the
+// forge's token variables and no Claude credential.
+func TestRunCheckHasNoToken(t *testing.T) {
+	setSecrets(t)
+	for _, name := range []string{"CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "FORGE_TOKEN", "GITEA_TOKEN", "FORGE_APP_KEY"} {
+		if !strings.Contains(strings.Join(secretVars(), " "), name) {
+			t.Fatalf("%s is not among the variables a check must not see", name)
+		}
 	}
 	out, err := runCheck(context.Background(), t.TempDir(), "env")
 	if err != nil {
 		t.Fatal(err)
 	}
-	for i, name := range forge.TokenVars {
-		if strings.Contains(out, name+"=") || strings.Contains(out, fmt.Sprintf("secret-%d", i)) {
-			t.Errorf("the check's environment holds %s", name)
-		}
+	if !strings.Contains(out, "PATH=") {
+		t.Fatalf("the check's environment lacks PATH: %q", out)
 	}
+	checkNoSecret(t, out)
 }
 
 // A check that exits 0 passes, even when it leaves a process holding its
@@ -38,5 +70,130 @@ func TestRunCheckPassesWhenItLeavesABackgroundProcess(t *testing.T) {
 	}
 	if out != "passed\n" {
 		t.Fatalf("out = %q, want %q", out, "passed\n")
+	}
+}
+
+// #423 AC-16, FR-12: a check its context stops is killed with its whole process group, so a process it
+// started in the background does not outlive it (nor hold its output open until the wait delay).
+func TestRunCheckKillsItsProcessGroupWhenStopped(t *testing.T) {
+	dir := t.TempDir()
+	pidFile := filepath.Join(dir, "pid")
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	_, err := runCheck(ctx, dir, "sleep 60 & echo $! > "+pidFile+"; wait")
+	if err == nil {
+		t.Fatal("a check its context stopped passed")
+	}
+	b, rerr := os.ReadFile(pidFile)
+	if rerr != nil {
+		t.Fatal(rerr)
+	}
+	pid, perr := strconv.Atoi(strings.TrimSpace(string(b)))
+	if perr != nil {
+		t.Fatal(perr)
+	}
+	// The output closed when the background process exited: it is gone, or a zombie no one reaped yet.
+	stat, serr := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+	if serr == nil {
+		fields := strings.Fields(string(stat))
+		if len(fields) > 2 && fields[2] != "Z" && fields[2] != "X" {
+			t.Errorf("the background process %d of the check is still running (state %s)", pid, fields[2])
+		}
+	}
+}
+
+// writeHookConfig writes a hook configuration of mode with checks, and its new state, in a new
+// directory; it returns the configuration's path and the state's.
+func writeHookConfig(t *testing.T, mode string, checks []string, callEnd time.Time) (string, string) {
+	t.Helper()
+	dir := t.TempDir()
+	state := filepath.Join(dir, "state.json")
+	if err := agent.WriteHookState(state, agent.HookOutcome{}); err != nil {
+		t.Fatal(err)
+	}
+	cfg := agent.HookConfig{V: agent.HookConfigVersion, Mode: mode, Checks: checks, Dir: t.TempDir(), CallEnd: callEnd, State: state}
+	b, err := json.Marshal(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "hook.json")
+	if err := os.WriteFile(path, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path, state
+}
+
+func stopEvent(last string) string {
+	b, _ := json.Marshal(map[string]string{"hook_event_name": "Stop", "last_assistant_message": last})
+	return string(b)
+}
+
+// #423 AC-9, FR-10, NFR-1: a check the hook runs sees no token and no Claude credential, though the
+// hook's own environment, the CLI's, holds them; its failure blocks the stop with the CLI's decision.
+func TestCheckHookRunsChecksWithoutSecrets(t *testing.T) {
+	setSecrets(t)
+	config, state := writeHookConfig(t, agent.HookChecks, []string{"true", "env; exit 1"}, time.Now().Add(time.Hour))
+	var stdout, stderr bytes.Buffer
+	if err := runCheckHook(context.Background(), []string{"--config", config}, strings.NewReader(stopEvent("COMMIT: x")), &stdout, &stderr); err != nil {
+		t.Fatal(err)
+	}
+	var d struct{ Decision, Reason string }
+	if err := json.Unmarshal(stdout.Bytes(), &d); err != nil || d.Decision != "block" {
+		t.Fatalf("stdout = %q, %v; want a block decision", stdout.String(), err)
+	}
+	if !strings.Contains(d.Reason, "`env; exit 1` failed") || !strings.Contains(d.Reason, "PATH=") {
+		t.Errorf("reason = %q, want the failing check and its output", d.Reason)
+	}
+	checkNoSecret(t, d.Reason)
+	st, err := agent.ReadHookState(state)
+	if err != nil || st.Blocks != 1 {
+		t.Errorf("state = %+v, %v; want 1 block", st, err)
+	}
+}
+
+// #423: a stop the hook allows prints nothing; FR-14, AC-13, AC-14, EC-11: when the hook cannot do its
+// work, it runs nothing and returns the reason, which main prints to stderr with exit 1.
+func TestCheckHookCommand(t *testing.T) {
+	marker := filepath.Join(t.TempDir(), "ran")
+	passing, _ := writeHookConfig(t, agent.HookChecks, []string{"true"}, time.Time{})
+	failing, failingState := writeHookConfig(t, agent.HookChecks, []string{"touch " + marker + "; exit 1"}, time.Time{})
+	if err := os.WriteFile(failingState, []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		name  string
+		args  []string
+		input string
+		want  string // "" for an allowed stop
+	}{
+		{"every check passes", []string{"--config", passing}, stopEvent("COMMIT: x"), ""},
+		{"AC-14: no configuration", nil, stopEvent("COMMIT: x"), "no --config"},
+		{"a configuration that is gone", []string{"--config", filepath.Join(t.TempDir(), "hook.json")}, stopEvent("x"), "read the hook configuration"},
+		{"AC-13: an unreadable state", []string{"--config", failing}, stopEvent("COMMIT: x"), "parse the hook state"},
+		{"an input that is not JSON", []string{"--config", passing}, "nope", "parse the stop hook's input"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+			err := runCheckHook(context.Background(), tt.args, strings.NewReader(tt.input), &stdout, &stderr)
+			if tt.want == "" && err != nil || tt.want != "" && (err == nil || !strings.Contains(err.Error(), tt.want)) {
+				t.Errorf("err = %v, want %q", err, tt.want)
+			}
+			if stdout.Len() != 0 {
+				t.Errorf("stdout = %q, want nothing: the stop is allowed", stdout.String())
+			}
+		})
+	}
+	if _, err := os.Stat(marker); err == nil {
+		t.Error("a check ran though the hook could not read its state")
+	}
+}
+
+// #423 AC-14: `harness check-hook` is a command of its own, which fails without the engine's configuration.
+func TestRunKnowsCheckHook(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	err := run(context.Background(), []string{"check-hook"}, &stdout, &stderr, func(string) string { return "" })
+	if err == nil || !strings.Contains(err.Error(), "check-hook: no --config") {
+		t.Errorf("err = %v, want the reason", err)
 	}
 }
