@@ -711,6 +711,9 @@ type Result struct {
 	// SessionID is the CLI's session of the call, which Request.Resume can resume; empty when the
 	// stream gives none or gives one that is not a UUID.
 	SessionID string
+	// Problems are the harness problems the reply reported on `PROBLEM:` lines, distinct, in reply
+	// order, at most five; the dispatcher fills them when it takes the lines out of Text.
+	Problems []string
 
 	// subtype is the result event's subtype ("success", "error_max_turns", …).
 	subtype string

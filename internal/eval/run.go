@@ -335,6 +335,7 @@ func (o Options) replay(ctx context.Context, orig Original, line *RunLine, rep *
 	}
 	line.Candidate.Model, line.Candidate.Effort = req.Agent.Model, req.Agent.Effort
 	res, runErr := o.Runner.Run(ctx, req)
+	res.Text, _ = dispatch.ExtractProblems(res.Text) // as the engine does, so problem lines never change a score (FR-12)
 	line.Candidate.Turns = res.Turns
 	if res.CostUSD > 0 || res.Turns > 0 {
 		line.Candidate.CostUSD, line.Candidate.CostKnown = res.CostUSD, true

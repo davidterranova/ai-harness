@@ -75,6 +75,7 @@ func (s *Service) records(u runUsage, a agent.Agent, r agent.Result, o usage.Out
 		base = without(base, seg)
 	}
 	out := []usage.Record{s.record(u, a, base, o)}
+	out[0].Problems = r.Problems // the run's own record only, on any outcome (FR-5)
 	for i, seg := range r.Segments {
 		su := u
 		su.id = u.id + "-r" + strconv.Itoa(i+1)

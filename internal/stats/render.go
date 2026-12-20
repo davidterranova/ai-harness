@@ -12,8 +12,9 @@ import (
 )
 
 // Tables are the tables `--by` selects: the tickets (with those at or over budget), the totals by
-// agent, model, workflow and week, the challenger's counts, and the outcomes.
-var Tables = []string{"ticket", "agent", "model", "workflow", "week", "challenge", "outcome"}
+// agent, model, workflow and week, the challenger's counts, the outcomes, and the problems the agents
+// reported.
+var Tables = []string{"ticket", "agent", "model", "workflow", "week", "challenge", "outcome", "problem"}
 
 // withChallenges tells whether the selection by shows the challenger's counts.
 func withChallenges(by string) bool { return by == "" || by == "challenge" }
@@ -63,25 +64,26 @@ func (r Report) totalTables(by string) []totalTable {
 }
 
 // Write prints the report on repo in a format (Formats), with every table or the one by selects
-// (Tables). The three formats carry the same rows and numbers.
-func Write(w io.Writer, repo string, r Report, by, format string) error {
+// (Tables). The three formats carry the same rows and numbers. server is the forge's base URL, which
+// the links to the runs that reported a problem start with.
+func Write(w io.Writer, server, repo string, r Report, by, format string) error {
 	if err := CheckBy(by); err != nil {
 		return err
 	}
 	switch format {
 	case "md":
-		return writeMarkdown(w, repo, r, by)
+		return writeMarkdown(w, server, repo, r, by)
 	case "json":
-		return writeJSON(w, repo, r, by)
+		return writeJSON(w, server, repo, r, by)
 	case "csv":
-		return writeCSV(w, r, by)
+		return writeCSV(w, server, repo, r, by)
 	}
 	return CheckFormat(format)
 }
 
 const stamp = "2006-01-02 15:04"
 
-func writeMarkdown(w io.Writer, repo string, r Report, by string) error {
+func writeMarkdown(w io.Writer, server, repo string, r Report, by string) error {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# Agent runs in %s from %s to %s (UTC)\n\n", repo, r.From.UTC().Format(stamp), r.To.UTC().Format(stamp))
 	if !r.Ran() {
@@ -113,6 +115,9 @@ func writeMarkdown(w io.Writer, repo string, r Report, by string) error {
 	}
 	if withOutcomes(by) {
 		r.Outcomes.markdown(&b)
+	}
+	if withProblems(by) {
+		problemsMarkdown(&b, server, repo, r.Problems)
 	}
 	_, err := io.WriteString(w, b.String())
 	return err
@@ -179,7 +184,7 @@ func totalsJSON(rows []Total) *[]totalJSON {
 	return &out
 }
 
-func writeJSON(w io.Writer, repo string, r Report, by string) error {
+func writeJSON(w io.Writer, server, repo string, r Report, by string) error {
 	doc := struct {
 		Repo       string          `json:"repo"`
 		From       string          `json:"from"`
@@ -192,7 +197,11 @@ func writeJSON(w io.Writer, repo string, r Report, by string) error {
 		ByWeek     *[]totalJSON    `json:"by_week,omitempty"`
 		Challenges *challengesJSON `json:"challenges,omitempty"`
 		Outcomes   *outcomesJSON   `json:"outcomes,omitempty"`
+		Problems   *[]problemJSON  `json:"problems,omitempty"`
 	}{Repo: repo, From: r.From.UTC().Format(time.RFC3339), To: r.To.UTC().Format(time.RFC3339)}
+	if withProblems(by) {
+		doc.Problems = problemsJSON(server, repo, r.Problems)
+	}
 	if withChallenges(by) {
 		doc.Challenges = r.Challenges.json()
 	}
@@ -222,7 +231,7 @@ func writeJSON(w io.Writer, repo string, r Report, by string) error {
 
 // writeCSV writes each table as a block of rows that start with the table's name, under a header
 // row, with an empty line between blocks.
-func writeCSV(w io.Writer, r Report, by string) error {
+func writeCSV(w io.Writer, server, repo string, r Report, by string) error {
 	cw := csv.NewWriter(w)
 	var blocks [][][]string
 	if by == "" || by == "ticket" {
@@ -242,6 +251,9 @@ func writeCSV(w io.Writer, r Report, by string) error {
 	}
 	if withOutcomes(by) {
 		blocks = append(blocks, r.Outcomes.csv())
+	}
+	if withProblems(by) {
+		blocks = append(blocks, problemsCSV(server, repo, r.Problems))
 	}
 	for i, block := range blocks {
 		if i > 0 {
