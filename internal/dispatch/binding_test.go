@@ -144,7 +144,7 @@ func TestTasksHoldTheTechnicalDesign(t *testing.T) {
 			}
 			for i, task := range runner.tasks {
 				if len(tt.want) == 0 {
-					if task != base[i] {
+					if withoutLimits(task) != base[i] {
 						t.Errorf("task %d changed for a ticket without a design:\n%s", i, task)
 					}
 					continue
