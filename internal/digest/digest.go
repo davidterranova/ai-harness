@@ -73,7 +73,7 @@ func CountRefinement(comments []forge.Comment, bot string) Refinement {
 			continue
 		}
 		for _, info := range dispatch.ParseRuns(c.Body) { // a challenged report also holds the challenger's run
-			if info.Agent == RefinerAgent && !info.Segment { // a resumed run is one run
+			if info.Agent == RefinerAgent && !info.Segment && !info.Refused { // a resumed run is one run; a refusal is none
 				r.Runs++
 			}
 		}
@@ -120,15 +120,17 @@ type Ticket struct {
 }
 
 // AgentRuns adds up one agent's runs. Deferred counts the runs the usage limit stopped and that run
-// again after it resets, apart from Failed.
+// again after it resets, apart from Failed. Refused counts the runs refused at the ticket's budget,
+// which are in neither Runs nor Failed: no agent ran.
 type AgentRuns struct {
-	Runs, Failed, Deferred int
-	CostUSD                float64
+	Runs, Failed, Deferred, Refused int
+	CostUSD                         float64
 }
 
 // add returns the sum of a and b.
 func (a AgentRuns) add(b AgentRuns) AgentRuns {
-	return AgentRuns{Runs: a.Runs + b.Runs, Failed: a.Failed + b.Failed, Deferred: a.Deferred + b.Deferred, CostUSD: a.CostUSD + b.CostUSD}
+	return AgentRuns{Runs: a.Runs + b.Runs, Failed: a.Failed + b.Failed, Deferred: a.Deferred + b.Deferred, Refused: a.Refused + b.Refused,
+		CostUSD: a.CostUSD + b.CostUSD}
 }
 
 // attentionLabels mark tickets that wait for a human.
@@ -168,6 +170,11 @@ func Collect(ctx context.Context, name string, src Source, bot string, budgets s
 	report := stats.Aggregate(tickets, since, to)
 	for _, a := range report.ByAgent {
 		r.Runs[a.Key] = AgentRuns{Runs: a.Runs, Failed: a.Failed, Deferred: a.Deferred, CostUSD: a.CostUSD}
+	}
+	for name, n := range report.Refused { // an agent with only refusals gets a row too
+		a := r.Runs[name]
+		a.Refused = n
+		r.Runs[name] = a
 	}
 	r.Spend = report.Tickets
 	r.Outcomes = report.Outcomes.Total
@@ -234,18 +241,19 @@ func Render(repos []Repo, from, to time.Time, serverURL string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Agent activity from %s to %s (UTC), for every onboarded repository. Costs are Claude Code's estimates.\n\n",
 		from.UTC().Format("2006-01-02 15:04"), to.UTC().Format("2006-01-02 15:04"))
-	b.WriteString("| Repository | Open tickets | Runs | Failed | Deferred | Cost |\n|---|---|---|---|---|---|\n")
+	b.WriteString("| Repository | Open tickets | Runs | Failed | Refused | Deferred | Cost |\n|---|---|---|---|---|---|---|\n")
 	var total AgentRuns
 	for _, r := range repos {
 		if r.Err != nil {
-			fmt.Fprintf(&b, "| %s | could not be read: %s | | | | |\n", r.Name, oneLine(r.Err.Error()))
+			fmt.Fprintf(&b, "| %s | could not be read: %s | | | | | |\n", r.Name, oneLine(r.Err.Error()))
 			continue
 		}
 		sum := r.sum()
 		total = total.add(sum)
-		fmt.Fprintf(&b, "| %s | %s | %d | %d | %d | ~$%.2f |\n", r.Name, r.statuses(), sum.Runs, sum.Failed, sum.Deferred, sum.CostUSD)
+		fmt.Fprintf(&b, "| %s | %s | %d | %d | %d | %d | ~$%.2f |\n", r.Name, r.statuses(), sum.Runs, sum.Failed, sum.Refused, sum.Deferred, sum.CostUSD)
 	}
-	fmt.Fprintf(&b, "| **All** | | **%d** | **%d** | **%d** | **~$%.2f** |\n", total.Runs, total.Failed, total.Deferred, total.CostUSD)
+	fmt.Fprintf(&b, "| **All** | | **%d** | **%d** | **%d** | **%d** | **~$%.2f** |\n", total.Runs, total.Failed, total.Refused, total.Deferred, total.CostUSD)
+	b.WriteString("\nA run refused at the ticket's budget counts under Refused, not among the runs: no agent ran.\n")
 
 	b.WriteString("\n## Waiting for a human\n\n")
 	any := false
@@ -273,10 +281,10 @@ func Render(repos []Repo, from, to time.Time, serverURL string) string {
 	if len(agents) == 0 {
 		b.WriteString("No agent ran.\n")
 	} else {
-		b.WriteString("| Agent | Runs | Failed | Deferred | Cost |\n|---|---|---|---|---|\n")
+		b.WriteString("| Agent | Runs | Failed | Refused | Deferred | Cost |\n|---|---|---|---|---|---|\n")
 		for _, name := range sortedKeys(agents) {
 			a := agents[name]
-			fmt.Fprintf(&b, "| %s | %d | %d | %d | ~$%.2f |\n", name, a.Runs, a.Failed, a.Deferred, a.CostUSD)
+			fmt.Fprintf(&b, "| %s | %d | %d | %d | %d | ~$%.2f |\n", name, a.Runs, a.Failed, a.Refused, a.Deferred, a.CostUSD)
 		}
 	}
 	renderSpend(&b, repos, serverURL)

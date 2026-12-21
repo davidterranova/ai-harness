@@ -27,7 +27,7 @@ func TestSignalsMapTheEnginesOutcomes(t *testing.T) {
 		{ID: 3, Author: "ai-bot", Body: approve},
 		{ID: 4, Author: "ai-bot", Body: "stopped\n\n" + nextactions.ReviewStop{Rounds: 2}.Marker(4, 1) + "\n<!-- ai-harness:run agent=reviewer entry=1 round=3 -->"},
 	}
-	events, err := g.Events(context.Background(), 4, stats.Items{Comments: comments})
+	events, err := g.Events(context.Background(), forge.Issue{Number: 4}, stats.Items{Comments: comments})
 	if err != nil {
 		t.Fatal(err)
 	}

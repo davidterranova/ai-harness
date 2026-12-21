@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"math"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -20,8 +21,8 @@ var discard = slog.New(slog.NewTextHandler(io.Discard, nil))
 // budgets gives each ticket its budget, $5 when not set.
 type budgets map[int64]float64
 
-func (b budgets) TicketBudget(_ context.Context, ticket int64, _ []forge.Comment) (float64, error) {
-	if usd, ok := b[ticket]; ok {
+func (b budgets) TicketBudget(_ context.Context, is forge.Issue, _ []forge.Comment) (float64, error) {
+	if usd, ok := b[is.Number]; ok {
 		return usd, nil
 	}
 	return 5, nil
@@ -314,7 +315,7 @@ func (f failing) ListLineComments(ctx context.Context, n int64) ([]forge.LineCom
 // budgetFails cannot resolve a budget.
 type budgetFails struct{}
 
-func (budgetFails) TicketBudget(context.Context, int64, []forge.Comment) (float64, error) {
+func (budgetFails) TicketBudget(context.Context, forge.Issue, []forge.Comment) (float64, error) {
 	return 0, errRead
 }
 
@@ -473,5 +474,34 @@ func TestCollectSkipsTheRunsOfAPullRequestClosedWithoutMerging(t *testing.T) {
 	}
 	if got[4] != 1 || got[5] != 0 {
 		t.Errorf("runs by ticket %v, want #4's own run only and none for #5", got)
+	}
+}
+
+// bodyBudgets resolves a budget from the ticket's description, as dispatch's resolver reads its size.
+type bodyBudgets struct{}
+
+func (bodyBudgets) TicketBudget(_ context.Context, is forge.Issue, _ []forge.Comment) (float64, error) {
+	if strings.Contains(is.Body, "Size: large") {
+		return 40, nil
+	}
+	return 20, nil
+}
+
+// TestCollectPassesTheTicketToItsBudget: Collect resolves a ticket's budget from the ticket as it
+// listed it, description included, so that its size counts (#484 AC-11, TD-2).
+func TestCollectPassesTheTicketToItsBudget(t *testing.T) {
+	ctx := context.Background()
+	mem := forge.NewMemory(workflow.ExclusiveScopes)
+	mem.AddIssue(4, true)
+	if err := mem.EditIssueBody(ctx, 4, "Size: large"); err != nil {
+		t.Fatal(err)
+	}
+	mem.AddComment(4, "ai-bot", report(rec("r1", 4, time.Now(), 30)))
+	tickets, err := Collect(ctx, mem, "ai-bot", bodyBudgets{}, time.Now().Add(-time.Hour), discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(tickets) != 1 || tickets[0].Budget != 40 {
+		t.Fatalf("tickets %+v, want #4 with a $40 budget", tickets)
 	}
 }

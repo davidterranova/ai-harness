@@ -150,7 +150,12 @@ func TestCostSectionShowsTheTicketsSpend(t *testing.T) {
 		{"the failed runs (AC-5)", nil,
 			[]string{agentRun("r1", "implementer", 1, false), agentRun("r2", "implementer", 1, true), agentRun("r3", "reviewer", 1, false)},
 			[]string{"in 3 runs, 1 failed."}, nil},
-	}
+		{"a refusal is no run (AC-26)", nil,
+			[]string{
+				"💸 **Ticket budget reached**: agents have spent about $6.00 on this ticket and its pull requests, and its budget is $5.00, so the `implementer` agent did not start.\n\n" + runTag("implementer", 3, 1),
+				"report\n\n" + usage.Format(usage.Record{Version: usage.Version, RunID: "r2", Agent: "implementer", Outcome: usage.Failed, Cause: usage.CauseTurnLimit, Usage: usage.Usage{CostUSD: 1}}),
+			},
+			[]string{"**This ticket:** $1.00 in 1 run, 1 failed.", "| implementer | 1 | $1.00 |"}, nil}}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			ctx := context.Background()

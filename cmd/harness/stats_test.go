@@ -106,7 +106,7 @@ func TestBudgetResolver(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got, err := svc.TicketBudget(ctx, 4, comments); err != nil || got != tt.want {
+			if got, err := svc.TicketBudget(ctx, forge.Issue{Number: 4}, comments); err != nil || got != tt.want {
 				t.Errorf("TicketBudget = %v, %v; want %v", got, err, tt.want)
 			}
 			if warned := strings.Contains(logs.String(), "level=WARN"); warned != tt.warn {

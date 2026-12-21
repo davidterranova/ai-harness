@@ -124,18 +124,23 @@ func TestRead(t *testing.T) {
 			"<sub>implementer · claude-sonnet-5-5 · 4 turns · 1m0s · 1 in / 2 out tokens · ~$1.50 · [run](https://git/run/8)</sub>", true,
 			Run{Key: "footer <sub>implementer · claude-sonnet-5-5 · 4 turns · 1m0s · 1 in / 2 out tokens · ~$1.50 · [run](https://git/run/8)</sub>", Agent: "implementer", CostUSD: 1.5}, false,
 		},
-		"two footers: the last":          {"quoted " + foot("other", "9.00") + "\n\n" + foot("reviewer", "0.10"), true, Run{Key: "footer " + foot("reviewer", "0.10"), Agent: "reviewer", CostUSD: 0.1}, false},
-		"a failure with a footer":        {"the `reviewer` agent stopped: boom\n\n" + foot("reviewer", "0.30"), true, Run{Key: "footer " + foot("reviewer", "0.30"), Agent: "reviewer", CostUSD: 0.3, Failed: true}, false},
-		"a budget stop":                  {"💸 **Ticket budget reached**: …\n\n<!-- ai-harness:run agent=implementer entry=3 round=1 -->", true, Run{Agent: "implementer", Failed: true, Cause: CauseBudget}, false},
-		"a deferred budget stop":         {"💸 **Ticket budget reached**: …\n\n" + DeferredMarker + "until=x -->\n\n<!-- ai-harness:run agent=implementer entry=3 round=1 -->", true, Run{Agent: "implementer", Deferred: true}, false},
-		"a pre-start job deadline":       {"⏱️ **The job ran out of time**: the `implementer` agent did not start.\n\n<!-- ai-harness:run agent=implementer entry=3 round=1 -->", true, Run{Agent: "implementer", Failed: true, Cause: CauseJobDeadline}, false},
-		"another failure has no cause":   {"❌ **The `implementer` agent stopped:** boom\n\n<!-- ai-harness:run agent=implementer entry=3 round=1 -->", true, Run{Agent: "implementer", Failed: true}, false},
-		"a placeholder":                  {"⏳ The `implementer` agent is working\n\n<sub>implementer · m · delegation off</sub>\n\n<!-- ai-harness:run agent=implementer entry=3 round=1 -->", false, Run{Agent: "implementer"}, false},
-		"a malformed record":             {foot("reviewer", "0.10") + "\n<!-- ai-harness:usage {\"v\":1, -->", true, Run{Key: "footer " + foot("reviewer", "0.10"), Agent: "reviewer", CostUSD: 0.1}, true},
-		"a record that is not JSON":      {foot("reviewer", "0.10") + "\n<!-- ai-harness:usage v=1 cost=3 -->", true, Run{Key: "footer " + foot("reviewer", "0.10"), Agent: "reviewer", CostUSD: 0.1}, true},
-		"a record without a run id":      {foot("reviewer", "0.10") + "\n<!-- ai-harness:usage {\"v\":1,\"outcome\":\"ok\"} -->", true, Run{Key: "footer " + foot("reviewer", "0.10"), Agent: "reviewer", CostUSD: 0.1}, true},
-		"a record of an unknown version": {foot("reviewer", "0.10") + "\n<!-- ai-harness:usage {\"v\":2,\"run_id\":\"1\",\"outcome\":\"ok\"} -->", true, Run{Key: "footer " + foot("reviewer", "0.10"), Agent: "reviewer", CostUSD: 0.1}, true},
-		"a record inside a line":         {foot("reviewer", "0.10") + "\nsee <!-- ai-harness:usage {\"v\":1,\"run_id\":\"x\",\"outcome\":\"ok\",\"cost_usd\":9} -->", true, Run{Key: "footer " + foot("reviewer", "0.10"), Agent: "reviewer", CostUSD: 0.1}, false},
+		"two footers: the last":   {"quoted " + foot("other", "9.00") + "\n\n" + foot("reviewer", "0.10"), true, Run{Key: "footer " + foot("reviewer", "0.10"), Agent: "reviewer", CostUSD: 0.1}, false},
+		"a failure with a footer": {"the `reviewer` agent stopped: boom\n\n" + foot("reviewer", "0.30"), true, Run{Key: "footer " + foot("reviewer", "0.30"), Agent: "reviewer", CostUSD: 0.3, Failed: true}, false},
+		"a budget stop":           {"💸 **Ticket budget reached**: …\n\n<!-- ai-harness:run agent=implementer entry=3 round=1 -->", true, Run{Agent: "implementer", Refused: true}, false},
+		"a budget stop written before the change (EC-11)": {
+			"💸 **Ticket budget reached**: agents have spent about $21.30 on this ticket and its pull requests, and its budget is $20.00, so the `implementer` agent did not start.\n\nTo go on: `/ai retry --budget 30`.\n\n<!-- ai-harness:run agent=implementer entry=3 round=1 -->", true,
+			Run{Agent: "implementer", Refused: true}, false,
+		},
+		"a resolve-conflicts budget stop": {"💸 **Ticket budget reached**: agents have spent about $21.30 on this ticket and its pull requests, and its budget is $20.00, so the `conflict-resolver` agent did not start. …\n\n<!-- ai-harness:run agent=conflict-resolver entry=12 round=1 -->", true, Run{Agent: "conflict-resolver", Refused: true}, false},
+		"a deferred budget stop":          {"💸 **Ticket budget reached**: …\n\n" + DeferredMarker + "until=x -->\n\n<!-- ai-harness:run agent=implementer entry=3 round=1 -->", true, Run{Agent: "implementer", Deferred: true}, false},
+		"a pre-start job deadline":        {"⏱️ **The job ran out of time**: the `implementer` agent did not start.\n\n<!-- ai-harness:run agent=implementer entry=3 round=1 -->", true, Run{Agent: "implementer", Failed: true, Cause: CauseJobDeadline}, false},
+		"another failure has no cause":    {"❌ **The `implementer` agent stopped:** boom\n\n<!-- ai-harness:run agent=implementer entry=3 round=1 -->", true, Run{Agent: "implementer", Failed: true}, false},
+		"a placeholder":                   {"⏳ The `implementer` agent is working\n\n<sub>implementer · m · delegation off</sub>\n\n<!-- ai-harness:run agent=implementer entry=3 round=1 -->", false, Run{Agent: "implementer"}, false},
+		"a malformed record":              {foot("reviewer", "0.10") + "\n<!-- ai-harness:usage {\"v\":1, -->", true, Run{Key: "footer " + foot("reviewer", "0.10"), Agent: "reviewer", CostUSD: 0.1}, true},
+		"a record that is not JSON":       {foot("reviewer", "0.10") + "\n<!-- ai-harness:usage v=1 cost=3 -->", true, Run{Key: "footer " + foot("reviewer", "0.10"), Agent: "reviewer", CostUSD: 0.1}, true},
+		"a record without a run id":       {foot("reviewer", "0.10") + "\n<!-- ai-harness:usage {\"v\":1,\"outcome\":\"ok\"} -->", true, Run{Key: "footer " + foot("reviewer", "0.10"), Agent: "reviewer", CostUSD: 0.1}, true},
+		"a record of an unknown version":  {foot("reviewer", "0.10") + "\n<!-- ai-harness:usage {\"v\":2,\"run_id\":\"1\",\"outcome\":\"ok\"} -->", true, Run{Key: "footer " + foot("reviewer", "0.10"), Agent: "reviewer", CostUSD: 0.1}, true},
+		"a record inside a line":          {foot("reviewer", "0.10") + "\nsee <!-- ai-harness:usage {\"v\":1,\"run_id\":\"x\",\"outcome\":\"ok\",\"cost_usd\":9} -->", true, Run{Key: "footer " + foot("reviewer", "0.10"), Agent: "reviewer", CostUSD: 0.1}, false},
 		"a record on a line of a diff": {
 			"```diff\n+<!-- ai-harness:usage {\"v\":1,\"run_id\":\"x\",\"outcome\":\"ok\",\"cost_usd\":9} -->\n <!-- ai-harness:usage {nope} -->\n```\n\n" + foot("reviewer", "0.10"), true,
 			Run{Key: "footer " + foot("reviewer", "0.10"), Agent: "reviewer", CostUSD: 0.1}, false,
@@ -208,6 +213,37 @@ func TestAReaderWithoutTheCauseParsesARecordWithIt(t *testing.T) {
 	dec := json.NewDecoder(strings.NewReader(m[1]))
 	if err := dec.Decode(&old); err != nil || old.Version != 1 || old.RunID != "7-c1" || old.Outcome != Failed || old.CostUSD != 2 {
 		t.Errorf("old reader = %+v, %v", old, err)
+	}
+}
+
+// TestRecordsWrittenBeforeRefusalsParseAsBefore: records written before refusals were read apart (a
+// failed run with its cause, a deferred run) parse and read as before, and are never refused (NFR-3,
+// AC-24).
+func TestRecordsWrittenBeforeRefusalsParseAsBefore(t *testing.T) {
+	tests := map[string]struct {
+		body string
+		want Run
+	}{
+		"failed at the turn limit": {
+			"❌ stopped\n<!-- ai-harness:usage {\"v\":1,\"run_id\":\"7-c1\",\"agent\":\"implementer\",\"model\":\"m\",\"turns\":3,\"duration_s\":1,\"input_tokens\":1,\"output_tokens\":1,\"cache_read_tokens\":0,\"cache_write_tokens\":0,\"cost_usd\":2.5,\"outcome\":\"failed\",\"end\":\"2026-12-14T09:00:00Z\",\"models\":[],\"cause\":\"turn_limit\"} -->",
+			Run{Key: "run 7-c1", Group: "run 7-c1", Agent: "implementer", CostUSD: 2.5, Failed: true, Cause: CauseTurnLimit},
+		},
+		"deferred": {
+			"⏸️ waits\n<!-- ai-harness:usage {\"v\":1,\"run_id\":\"7-c2\",\"agent\":\"reviewer\",\"model\":\"m\",\"turns\":3,\"duration_s\":1,\"input_tokens\":1,\"output_tokens\":1,\"cache_read_tokens\":0,\"cache_write_tokens\":0,\"cost_usd\":0.5,\"outcome\":\"failed\",\"end\":\"2026-12-14T09:00:00Z\",\"models\":[],\"deferred_until\":\"2026-12-14T12:00:00Z\"} -->",
+			Run{Key: "run 7-c2", Group: "run 7-c2", Agent: "reviewer", CostUSD: 0.5, Deferred: true},
+		},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			got, ok, err := Read(tc.body)
+			if !ok || err != nil || got.Record == nil {
+				t.Fatalf("Read = %+v, %t, %v", got, ok, err)
+			}
+			got.Record = nil
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("Read = %+v\nwant   %+v", got, tc.want)
+			}
+		})
 	}
 }
 

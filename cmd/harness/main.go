@@ -136,6 +136,10 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 		if err != nil {
 			return fmt.Errorf("agents: %w", err)
 		}
+		// The ceiling in force depends on harness/claude.yaml, which project.Decode does not know.
+		if err := proj.CheckSizeBudgets(agents.Claude.TicketBudgetUSD, agents.Claude.MaxTicketBudgetUSD); err != nil {
+			return fmt.Errorf("%s: %w", opt.projectFile, err)
+		}
 		for _, name := range slices.Sorted(maps.Keys(proj.Agents)) {
 			if _, err := agents.Agent(name); err != nil {
 				return fmt.Errorf("%s: agents: %w", opt.projectFile, err)

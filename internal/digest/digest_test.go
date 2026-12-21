@@ -27,8 +27,8 @@ func (failingIssues) ListIssues(context.Context, forge.ListFilter) ([]forge.Issu
 // budgets gives each ticket its budget, $5 when not set.
 type budgets map[int64]float64
 
-func (b budgets) TicketBudget(_ context.Context, ticket int64, _ []forge.Comment) (float64, error) {
-	if usd, ok := b[ticket]; ok {
+func (b budgets) TicketBudget(_ context.Context, is forge.Issue, _ []forge.Comment) (float64, error) {
+	if usd, ok := b[is.Number]; ok {
 		return usd, nil
 	}
 	return 5, nil
@@ -61,12 +61,12 @@ func TestCollectAndRender(t *testing.T) {
 	}
 	out := Render([]Repo{cqrs, broken}, from, to, "https://git/")
 	for _, want := range []string{
-		"| homelab/cqrs | 2 in-progress · 1 in-review | 2 | 1 | 0 | ~$0.22 |",
-		"| homelab/gone | could not be read: 404 not found | | | | |\n",
-		"| **All** | | **2** | **1** | **0** | **~$0.22** |",
+		"| homelab/cqrs | 2 in-progress · 1 in-review | 2 | 1 | 0 | 0 | ~$0.22 |",
+		"| homelab/gone | could not be read: 404 not found | | | | | |\n",
+		"| **All** | | **2** | **1** | **0** | **0** | **~$0.22** |",
 		"- [homelab/cqrs#6](https://git/homelab/cqrs/issues/6) Backup: `ai/failed`",
-		"| implementer | 1 | 0 | 0 | ~$0.12 |",
-		"| reviewer | 1 | 1 | 0 | ~$0.10 |",
+		"| implementer | 1 | 0 | 0 | 0 | ~$0.12 |",
+		"| reviewer | 1 | 1 | 0 | 0 | ~$0.10 |",
 		// Spend against budget, for each ticket with a run (AC-9).
 		"## Spend against budget",
 		"| [homelab/cqrs #2](https://git/homelab/cqrs/issues/2) Lint | open | ~$0.12 | $5.00 | 2% |",
@@ -107,16 +107,90 @@ func TestDeferredRunsCountApartFromFailedOnes(t *testing.T) {
 	}
 	out := Render([]Repo{r}, from, to, "https://git")
 	for _, want := range []string{
-		"| Repository | Open tickets | Runs | Failed | Deferred | Cost |",
-		"| homelab/cqrs | 1 in-progress | 2 | 1 | 1 | ~$6.21 |",
-		"| **All** | | **2** | **1** | **1** | **~$6.21** |",
-		"| Agent | Runs | Failed | Deferred | Cost |",
-		"| implementer | 2 | 1 | 1 | ~$6.21 |",
+		"| Repository | Open tickets | Runs | Failed | Refused | Deferred | Cost |",
+		"| homelab/cqrs | 1 in-progress | 2 | 1 | 0 | 1 | ~$6.21 |",
+		"| **All** | | **2** | **1** | **0** | **1** | **~$6.21** |",
+		"| Agent | Runs | Failed | Refused | Deferred | Cost |",
+		"| implementer | 2 | 1 | 0 | 1 | ~$6.21 |",
 		"| [homelab/cqrs #4](https://git/homelab/cqrs/issues/4) Lint | open | ~$6.21 | $5.00 | 124% |",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("digest misses %q:\n%s", want, out)
 		}
+	}
+}
+
+// refusal is the reply of a run refused at the ticket's budget, as the engine writes it.
+func refusal(agent string, entry int) string {
+	return "💸 **Ticket budget reached**: agents have spent about $21.30 on this ticket and its pull requests, and its budget is $20.00, so the `" +
+		agent + "` agent did not start.\n\n<!-- ai-harness:run agent=" + agent + " entry=" + strconv.Itoa(entry) + " round=1 -->"
+}
+
+// TestARefusalCountsApartFromRuns: an implementer refusal and an implementer run that failed at the
+// turn limit show as 1 run, 1 failed and 1 refused, in the repository's row and the implementer's;
+// an agent with only refusals has a row; the refiner's refusal is not one of its runs (FR-14, AC-21,
+// TD-6).
+func TestARefusalCountsApartFromRuns(t *testing.T) {
+	ctx := context.Background()
+	mem := forge.NewMemory(workflow.ExclusiveScopes)
+	mem.AddIssue(4, true, "status/in-progress")
+	mem.AddIssue(5, true, "status/refinement")
+	failed := usage.Format(usage.Record{Version: usage.Version, RunID: "1-c1", Agent: "implementer", Model: "m", Outcome: usage.Failed,
+		Cause: usage.CauseTurnLimit, End: time.Now(), Ticket: 4, Usage: usage.Usage{CostUSD: 2}})
+	mem.AddComment(4, "ai-bot", refusal("implementer", 1))
+	mem.AddComment(4, "ai-bot", "the `implementer` agent stopped at its turn limit\n\n"+foot("implementer", "2.00")+"\n"+failed)
+	mem.AddComment(5, "ai-bot", refusal(RefinerAgent, 2))
+	from, to := period()
+	r := Collect(ctx, "homelab/cqrs", mem, "ai-bot", budgets{}, nil, from, to, discard)
+	if r.Err != nil {
+		t.Fatal(r.Err)
+	}
+	if got := r.Runs["implementer"]; got.Runs != 1 || got.Failed != 1 || got.Refused != 1 {
+		t.Errorf("implementer = %+v, want 1 run, 1 failed, 1 refused", got)
+	}
+	if got := r.Runs[RefinerAgent]; got.Runs != 0 || got.Refused != 1 {
+		t.Errorf("refiner = %+v, want 0 runs, 1 refused", got)
+	}
+	if r.Refining.Runs != 0 {
+		t.Errorf("refinement runs = %d, want 0: a refusal is no run", r.Refining.Runs)
+	}
+	if o := r.Outcomes; o.FailedRuns != 1 || o.BudgetRefused != 2 || o.FailedByCause["budget"] != 0 {
+		t.Errorf("outcomes %+v, want 1 failed, 2 refused, no budget cause", o)
+	}
+	out := Render([]Repo{r}, from, to, "https://git")
+	for _, want := range []string{
+		"| homelab/cqrs | 1 in-progress · 1 refinement | 1 | 1 | 2 | 0 | ~$2.00 |",
+		"| implementer | 1 | 1 | 1 | 0 | ~$2.00 |",
+		"| " + RefinerAgent + " | 0 | 0 | 1 | 0 | ~$0.00 |",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("digest misses %q:\n%s", want, out)
+		}
+	}
+}
+
+// TestAWeekWithOnlyRefusalsIsQuiet: refusals are not failures the retro reads, so a week whose only
+// unsuccessful runs are refusals is quiet (FR-15, AC-23, EC-12).
+func TestAWeekWithOnlyRefusalsIsQuiet(t *testing.T) {
+	ctx := context.Background()
+	mem := forge.NewMemory(workflow.ExclusiveScopes)
+	mem.AddIssue(4, true, "status/in-progress")
+	mem.AddComment(4, "ai-bot", "✅ opened #8\n\n"+foot("implementer", "0.12"))
+	mem.AddComment(4, "ai-bot", refusal("implementer", 1))
+	mem.AddComment(4, "ai-bot", refusal("reviewer", 2))
+	from, to := period()
+	r := Collect(ctx, "homelab/cqrs", mem, "ai-bot", budgets{}, nil, from, to, discard)
+	if r.Err != nil {
+		t.Fatal(r.Err)
+	}
+	if len(r.Failures) != 0 {
+		t.Errorf("failures %+v, want none", r.Failures)
+	}
+	if !RetroInput(r, "digest", nil, "", "", "https://git").Quiet() {
+		t.Error("a week with only refusals is not quiet")
+	}
+	if sum := r.sum(); sum.Failed != 0 || sum.Refused != 2 {
+		t.Errorf("sum %+v, want 0 failed, 2 refused", sum)
 	}
 }
 
@@ -140,16 +214,16 @@ func TestRenderOutcomes(t *testing.T) {
 		repo("homelab/cqrs", stats.Outcome{QuestionRounds: 2, Questions: 5, OKRounds: 1, ReviewRounds: 3, ReviewedTickets: 2, BudgetAddedUSD: 5,
 			FailedRuns: 3, FailedByCause: map[string]int{"turn_limit": 2, stats.NotRecorded: 1}}),
 		repo("homelab/board", stats.Outcome{QuestionRounds: 1, Questions: 1, BudgetRefused: 1, ReviewRounds: 1, ReviewedTickets: 1,
-			FailedRuns: 2, FailedByCause: map[string]int{"budget": 1, "checks": 1}}),
+			FailedRuns: 1, FailedByCause: map[string]int{"checks": 1}}),
 		repo("homelab/quiet", stats.Outcome{}),
 	}, from, to, "https://git")
 	for _, want := range []string{
 		"## Outcomes",
 		"| Repository | " + stats.OutcomeColumns + " |",
 		"| homelab/cqrs | 2 | 5 | 1 | 0 | ~$5.00 | 0 | 3 | 0 | 0 | 0 | 0 | 0 | 2 | 0 |  | 3 | 2 turn_limit · 1 (not recorded) |",
-		"| homelab/board | 1 | 1 | 0 | 0 | ~$0.00 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 1 | 0 |  | 2 | 1 checks · 1 budget |",
+		"| homelab/board | 1 | 1 | 0 | 0 | ~$0.00 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 1 | 0 |  | 1 | 1 checks |",
 		"| homelab/quiet | 0 | 0 | 0 | 0 | ~$0.00 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |  | 0 | – |",
-		"| **All** | 3 | 6 | 1 | 0 | ~$5.00 | 1 | 4 | 0 | 0 | 0 | 0 | 0 | 3 | 0 |  | 5 | 2 turn_limit · 1 checks · 1 budget · 1 (not recorded) |",
+		"| **All** | 3 | 6 | 1 | 0 | ~$5.00 | 1 | 4 | 0 | 0 | 0 | 0 | 0 | 3 | 0 |  | 4 | 2 turn_limit · 1 checks · 1 (not recorded) |",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("digest misses %q:\n%s", want, out)
@@ -163,7 +237,7 @@ type approvals struct{}
 
 func (approvals) HasEvent(body string) bool { return strings.Contains(body, "record") }
 
-func (approvals) Events(_ context.Context, _ int64, items stats.Items) ([]stats.Event, error) {
+func (approvals) Events(_ context.Context, _ forge.Issue, items stats.Items) ([]stats.Event, error) {
 	comments := items.Comments
 	if len(comments) == 0 {
 		return nil, nil

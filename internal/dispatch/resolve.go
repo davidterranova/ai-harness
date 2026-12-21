@@ -461,11 +461,15 @@ func (rr *resolveRun) resolve(ctx context.Context) error {
 	if err != nil {
 		return rr.fail(ctx, fmt.Errorf("list comments of #%d: %w", n, err))
 	}
-	budget, err := s.ticketBudget(ctx, n, comments)
+	subject, err := rr.budgetSubject(ctx)
 	if err != nil {
 		return rr.fail(ctx, err)
 	}
-	if budget > 0 {
+	tb, err := s.ticketBudget(ctx, subject, comments)
+	if err != nil {
+		return rr.fail(ctx, err)
+	}
+	if budget := tb.USD; budget > 0 {
 		spent, err := rr.spend(ctx, comments)
 		if err != nil {
 			return rr.fail(ctx, fmt.Errorf("spend of #%d: %w", n, err))
@@ -473,12 +477,18 @@ func (rr *resolveRun) resolve(ctx context.Context) error {
 		switch {
 		case spent >= budget && rr.own:
 			return rr.end(ctx, resolveBudget, fmt.Sprintf("💸 **Budget reached**: agents have spent about $%.2f on this pull request, and its budget is $%.2f, so the `%s` agent did not start. %s\n\n%s",
-				spent, budget, r.agent.Name, abandoned, s.howToGoOnFor("pull request", resolveVerb, spent, budget)))
+				spent, budget, r.agent.Name, abandoned, s.howToGoOnFor("pull request", resolveVerb, spent, budget, budgetFromRepo)))
 		case spent >= budget:
-			return rr.end(ctx, resolveBudget, fmt.Sprintf("💸 **Ticket budget reached**: agents have spent about $%.2f on this ticket and its pull requests, and its budget is $%.2f, so the `%s` agent did not start. %s\n\n%s",
-				spent, budget, r.agent.Name, abandoned, s.howToGoOn(resolveVerb, spent, budget)))
+			return rr.end(ctx, resolveBudget, s.ticketBudgetReached(r.agent.Name, resolveVerb, abandoned, spent, tb))
 		}
 		r.budget, r.spentBefore = budget, spent // for the turn-limit resume (resumeGate)
+		r.rebudget = func(ctx context.Context) (resolvedBudget, error) {
+			subject, err := rr.budgetSubject(ctx)
+			if err != nil {
+				return resolvedBudget{}, err
+			}
+			return s.ticketBudget(ctx, subject, comments)
+		}
 	}
 	rr.ranAgent = true
 	t := task{fixed("the conflicts and your guidance", "shorten the guidance after the command", resolveTask(s.Repo, base, head, rr.conflicts, rr.cmd))}
@@ -751,6 +761,21 @@ func (s *Service) finishOwn(ctx context.Context, pull, commentID int64, body str
 		return nil
 	}
 	return s.T.EditComment(ctx, commentID, body)
+}
+
+// budgetSubject is what the budget check resolves the run's budget for, read now so that an edited
+// size counts (FR-5): the ticket, or for a pull request linked to no ticket an issue with no
+// description, so no size (EC-8); a pull request's own body never sets a size.
+func (rr *resolveRun) budgetSubject(ctx context.Context) (forge.Issue, error) {
+	n := rr.run.is.Number
+	if rr.own {
+		return forge.Issue{Number: n}, nil
+	}
+	is, err := rr.run.s.T.GetIssue(ctx, n)
+	if err != nil {
+		return forge.Issue{}, fmt.Errorf("get issue #%d: %w", n, err)
+	}
+	return is, nil
 }
 
 // spend is what the runs done for the run's context spent: the ticket and its pull requests, or the

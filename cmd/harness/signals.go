@@ -25,20 +25,20 @@ var reviewKinds = map[string]stats.EventKind{
 
 func (g signals) HasEvent(body string) bool { return dispatch.HasOutcome(body) }
 
-func (g signals) Events(ctx context.Context, ticket int64, items stats.Items) ([]stats.Event, error) {
+func (g signals) Events(ctx context.Context, is forge.Issue, items stats.Items) ([]stats.Event, error) {
 	comments := items.Comments
 	var out []stats.Event
 	for _, q := range dispatch.QuestionRounds(comments, g.s.Bot) {
 		out = append(out, stats.Event{Kind: stats.EventQuestion, Agent: q.Agent, At: q.At, Count: q.Questions, OK: q.OK})
 	}
-	raises, err := g.s.BudgetRaises(ctx, ticket, comments)
+	raises, err := g.s.BudgetRaises(ctx, is, comments)
 	if err != nil {
 		return nil, fmt.Errorf("budget raises: %w", err)
 	}
 	for _, r := range raises {
 		out = append(out, stats.Event{Kind: stats.EventBudgetRaise, Agent: stats.NoAgent, At: r.At, USD: r.AddedUSD})
 	}
-	reviews, err := g.s.ReviewOutcomes(ctx, ticket, comments)
+	reviews, err := g.s.ReviewOutcomes(ctx, is.Number, comments)
 	if err != nil {
 		return nil, fmt.Errorf("review count: %w", err)
 	}

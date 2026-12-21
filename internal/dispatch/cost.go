@@ -77,7 +77,7 @@ func (s *Service) RefreshCost(ctx context.Context, number int64) {
 		if is.IsPull || is.HasLabel(labelIgnore) {
 			break
 		}
-		f, err := src.figures(ctx, n)
+		f, err := src.figures(ctx, is)
 		if err != nil {
 			s.Log.Error("cannot refresh the cost section", "issue", n, "error", err)
 			break
@@ -143,7 +143,8 @@ func (s *Service) writeCost(ctx context.Context, number int64, section string) {
 // figures computes what the cost section of a ticket shows. Its own spend is counted as the budget
 // check counts it; its total and each part's total count every issue of the tree under it once, and
 // every run once.
-func (src *runSource) figures(ctx context.Context, ticket int64) (costFigures, error) {
+func (src *runSource) figures(ctx context.Context, is forge.Issue) (costFigures, error) {
+	ticket := is.Number
 	comments, err := src.issueComments(ctx, ticket)
 	if err != nil {
 		return costFigures{}, err
@@ -152,9 +153,11 @@ func (src *runSource) figures(ctx context.Context, ticket int64) (costFigures, e
 	if err := src.addTicket(ctx, f.own, ticket, comments); err != nil {
 		return costFigures{}, err
 	}
-	if f.budget, err = src.s.ticketBudgetFrom(ctx, ticket, comments, src.issueComments); err != nil {
+	b, err := src.s.ticketBudgetFrom(ctx, is, comments, src.issueComments)
+	if err != nil {
 		return costFigures{}, fmt.Errorf("budget of #%d: %w", ticket, err)
 	}
+	f.budget = b.USD
 	parts, err := src.partsOf(ctx, ticket, comments)
 	if err != nil {
 		return costFigures{}, err
