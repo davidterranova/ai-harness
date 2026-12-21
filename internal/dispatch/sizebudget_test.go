@@ -11,6 +11,8 @@ import (
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/project"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/usage"
 )
 
 // getIssueFails fails the read of one issue, as a platform error that is not "not found".
@@ -340,5 +342,87 @@ func TestTheCostSectionShowsTheSizesBudget(t *testing.T) {
 	svc.RefreshCost(ctx, 4)
 	if sec := sectionOf(t, mem, 4); !strings.Contains(sec, "**Budget:** $40.00, 75% used.") {
 		t.Errorf("the section misses the size's budget:\n%s", sec)
+	}
+}
+
+// TestResolveConflictsReadsTheTicketsSize: `/ai resolve-conflicts` on a ticket's pull request reads
+// the ticket's size at its budget check: a large ticket starts the agent between the repository's
+// budget and its own, and is refused at its own with the size's key (#484 FR-5, FR-6, TD-4).
+func TestResolveConflictsReadsTheTicketsSize(t *testing.T) {
+	tests := []struct {
+		name    string
+		spent   float64
+		agents  int
+		want    []string
+		notWant []string
+	}{
+		{name: "under the size's budget", spent: 30, agents: 1, want: []string{"✅ **Merged"}},
+		{name: "at the size's budget", spent: 40,
+			want: []string{"💸 **Ticket budget reached**: agents have spent about $40.00", "its budget is $40.00",
+				"The ticket's size is `large`, and its budget comes from `limits.ticket_budget_usd_by_size.large` in `.ai-harness/project.yaml`.",
+				"/ai resolve-conflicts --budget"},
+			notWant: []string{"✅ **Merged"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newResolveEnv(t, "status/in-review", &fakeWork{merges: conflictIn("a.go"), changed: [][]string{{"a.go"}}}, agent.Result{Text: resolution, Turns: 3, CostUSD: 0.4})
+			e.svc.Agents.Claude.TicketBudgetUSD, e.svc.Agents.Claude.MaxTicketBudgetUSD = 5, 50
+			repo := 20.0
+			e.svc.States.Project.TicketBudgetUSD = &repo
+			e.svc.States.Project.TicketBudgetBySize = map[string]float64{"small": 10, "large": 40}
+			setBody(t, e.mem, 5, sizedBody("**Size:** large. x", false))
+			e.mem.AddComment(5, "ai-bot", "an earlier run\n"+usage.Format(usage.Record{Version: usage.Version, RunID: "1-c1", Agent: "implementer", Model: "m", Usage: usage.Usage{CostUSD: tt.spent}, Outcome: usage.OK, Ticket: 5}))
+			report := e.report(t, e.command(t, 5, ""))
+			if len(e.runner.tasks) != tt.agents {
+				t.Errorf("%d agent runs, want %d:\n%s", len(e.runner.tasks), tt.agents, report)
+			}
+			for _, w := range tt.want {
+				if !strings.Contains(report, w) {
+					t.Errorf("report misses %q:\n%s", w, report)
+				}
+			}
+			for _, w := range tt.notWant {
+				if strings.Contains(report, w) {
+					t.Errorf("report holds %q:\n%s", w, report)
+				}
+			}
+		})
+	}
+}
+
+// TestACommandsTurnLimitResumeReadsTheSizeAgain: an `/ai ask` on a small ticket that stops at its turn
+// limit over $10 is resumed when a person edited the size to large during the run, and not resumed
+// without the edit (#484 FR-5, EC-9, TD-2).
+func TestACommandsTurnLimitResumeReadsTheSizeAgain(t *testing.T) {
+	for _, edit := range []bool{true, false} {
+		t.Run(fmt.Sprintf("edited %t", edit), func(t *testing.T) {
+			ctx := context.Background()
+			runner := &stepRunner{}
+			mem, svc := setup(t, runner)
+			svc.Work = &fakeWork{resumed: true}
+			svc.Agents.Claude.TicketBudgetUSD, svc.Agents.Claude.MaxTicketBudgetUSD = 5, 50
+			repo := 20.0
+			svc.States = &StateRunner{Project: project.Config{TicketBudgetUSD: &repo, TicketBudgetBySize: map[string]float64{"small": 10, "large": 40}}}
+			setBody(t, mem, 7, sizedBody("**Size:** small. x", false))
+			stop := atTurnLimit("assistant", sess1, 5, 15)
+			if edit {
+				stop.do = func() { setBody(t, mem, 7, sizedBody("**Size:** large. x", false)) }
+			}
+			runner.steps = []runStep{stop, finished("Because.", sess1, 2, 0.5)}
+			mem.AddComment(7, "dev", "/ai ask why?")
+			if _, err := svc.HandleIssue(ctx, 7); err != nil {
+				t.Fatal(err)
+			}
+			if resumed := len(runner.reqs) == 2; resumed != edit {
+				t.Fatalf("resumed %t, want %t:\n%s", resumed, edit, lastComment(mem, 7))
+			}
+			want := "Because."
+			if !edit {
+				want = "(not resumed: the agents have spent about $15.00 on this ticket, and its budget is $10.00)"
+			}
+			if c := lastComment(mem, 7); !strings.Contains(c, want) {
+				t.Errorf("answer misses %q:\n%s", want, c)
+			}
+		})
 	}
 }
