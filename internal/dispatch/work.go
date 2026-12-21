@@ -523,10 +523,13 @@ func (r *stateRun) execute(ctx context.Context) error {
 	if hasPR {
 		description = out.description
 	}
-	if out.first != "" && out.first != out.text && out.lastFailed != "" {
-		return r.deliver(ctx, branch, base, out.first, out.text, out.lastFailed, description)
+	if len(out.gap) > 0 {
+		s.Log.Warn("report posted with a coverage gap", "issue", r.is.Number, "agent", r.agent.Name, "missing", strings.Join(out.gap, ","))
 	}
-	return r.deliver(ctx, branch, base, out.text, "", "", description)
+	if fix, check := out.fix(); fix != "" {
+		return r.deliver(ctx, branch, base, out.first, fix, check, description, out.gap)
+	}
+	return r.deliver(ctx, branch, base, out.text, "", "", description, out.gap)
 }
 
 // workInputs is what an implementation round's task is built from: the task, and the ticket's pull
@@ -576,6 +579,28 @@ type attemptOutcome struct {
 	first string
 	// lastFailed is the check that failed on an earlier attempt, if any.
 	lastFailed string
+	// carried and carriedCheck are the fix report and its check from before the Coverage request,
+	// whose note deliver still adds once the reply to that request replaced first (FR-7).
+	carried, carriedCheck string
+	// gap are the AC IDs the report to post leaves without a Coverage line, after the one Coverage
+	// request (FR-8).
+	gap []string
+}
+
+// fix is the report of the fix that a failed check required, and that check, when deliver adds its
+// note to the report: the last reply when it followed a failed check, else the one carried over a
+// Coverage request.
+func (o attemptOutcome) fix() (report, check string) {
+	if o.first != "" && o.first != o.text && o.lastFailed != "" {
+		return o.text, o.lastFailed
+	}
+	return o.carried, o.carriedCheck
+}
+
+// posted are the reports deliver posts: the first, and the fix's if any.
+func (o attemptOutcome) posted() []string {
+	fix, _ := o.fix()
+	return []string{o.first, fix}
 }
 
 // resolveAndCheck runs the agent on the task until no conflict marker of the merge is left and every
@@ -584,15 +609,28 @@ type attemptOutcome struct {
 // needReport, a reply without a `COMMIT:` line costs an attempt. The note on the kept CI changes is
 // added to t at each attempt. An attempt after the first resumes the latest call's session, and runs
 // cold without one (FR-3, FR-4).
+//
+// With needReport and a ticket that defines AC IDs, a report that passed the checks and leaves an AC
+// without a Coverage line gets one Coverage request (#481), outside the MaxAttempts: its reply goes
+// through the same steps and becomes the report. A reply to it with no `COMMIT:` line leaves the
+// earlier report. The ACs the report still leaves out are in the outcome's gap.
 func (r *stateRun) resolveAndCheck(ctx context.Context, t task, merge gitops.MergeResult, needReport bool) (attemptOutcome, error) {
 	s := r.s
 	var out attemptOutcome
+	var acs []string
+	if needReport {
+		acs = acceptanceIDs(r.is.Body)
+	}
+	var before *attemptOutcome // the outcome when the Coverage request was sent
+	coverageReply := false
 	session := ""
-	for attempt := 1; ; attempt++ {
+	for call, attempt := 1, 1; ; call, attempt = call+1, attempt+1 {
 		resume := ""
-		if attempt > 1 {
+		if call > 1 {
 			resume = s.retrySession(r.is.Number, r.agent.Name, session)
 		}
+		replyToCoverage := coverageReply
+		coverageReply = false
 		res, err := s.runAgent(ctx, r.is.Number, r.agent, r.withCIKept(t), r.resumeGate(), resume)
 		r.add(res)
 		session = res.SessionID
@@ -627,7 +665,7 @@ func (r *stateRun) resolveAndCheck(ctx context.Context, t task, merge gitops.Mer
 			continue
 		}
 		reported := !needReport || commitLine.MatchString(res.Text)
-		if out.first == "" && reported {
+		if reported && (out.first == "" || replyToCoverage) { // the reply to the Coverage request is the report (A-7)
 			out.first = res.Text
 		}
 		failed, output, err := r.runChecks(ctx)
@@ -638,6 +676,12 @@ func (r *stateRun) resolveAndCheck(ctx context.Context, t task, merge gitops.Mer
 			if err := r.checkStopped(ctx); err != nil { // the checks take a while
 				return out, err
 			}
+			if !reported && replyToCoverage { // the earlier report stands (EC-3), only for the reply to the request itself
+				kept := *before
+				kept.description = out.description
+				kept.gap = uncoveredACs(acs, kept.posted()...)
+				return kept, nil
+			}
 			if !reported {
 				if attempt == MaxAttempts {
 					return out, &reportError{"the agent gave no report (a `COMMIT:` line)"}
@@ -645,6 +689,18 @@ func (r *stateRun) resolveAndCheck(ctx context.Context, t task, merge gitops.Mer
 				t = fixedTask(followUpPart, "Your last message has no `COMMIT:` line, so it is not a report. Finish with the report in the format of the task: a `COMMIT: <Conventional Commits subject>` line, then what you changed and why, how you verified it, and what the reviewer should look at.")
 				continue
 			}
+			missing := uncoveredACs(acs, out.posted()...)
+			if len(missing) > 0 && before == nil {
+				s.Log.Info("coverage request: the report leaves acceptance criteria without a line", "issue", r.is.Number, "agent", r.agent.Name, "missing", strings.Join(missing, ","))
+				kept := out
+				before = &kept
+				out.carried, out.carriedCheck = out.fix()
+				t = fixedTask(followUpPart, coverageTask(missing))
+				coverageReply = true
+				attempt-- // the Coverage request is not a check attempt (FR-6)
+				continue
+			}
+			out.gap = missing
 			return out, nil
 		}
 		out.lastFailed = failed
@@ -1021,8 +1077,9 @@ func (r *stateRun) ask(ctx context.Context, q agentQuestion) error {
 // deliver commits and pushes the change. report is the report that describes the whole change; fix,
 // when not empty, is the later report written after the check failedCheck failed, and only adds
 // what the check required. description, when not empty, replaces the description of the pull
-// request that an earlier round opened.
-func (r *stateRun) deliver(ctx context.Context, branch, base, report, fix, failedCheck, description string) error {
+// request that an earlier round opened. gap, when not empty, are the AC IDs the report gives no
+// Coverage line for: a line naming them follows the report wherever it goes (FR-8).
+func (r *stateRun) deliver(ctx context.Context, branch, base, report, fix, failedCheck, description string, gap []string) error {
 	s, number := r.s, r.is.Number
 	subject, summary, ok := reportParts(report)
 	if !ok { // run never gets here without a report; never make a subject up
@@ -1031,6 +1088,9 @@ func (r *stateRun) deliver(ctx context.Context, branch, base, report, fix, faile
 	if fix != "" {
 		_, fixSummary, _ := reportParts(fix)
 		summary += fmt.Sprintf("\n\nThe check `%s` failed on this change and required a fix: %s", failedCheck, fixSummary)
+	}
+	if len(gap) > 0 {
+		summary += "\n\n" + coverageGapLine(gap)
 	}
 	sha, err := s.States.Work.Commit(ctx, subject+"\n\n"+summary+fmt.Sprintf("\n\nRefs #%d", number))
 	if err != nil {

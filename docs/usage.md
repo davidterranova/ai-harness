@@ -49,6 +49,8 @@ The reviewer's task starts with the round and the cap, for example "This is revi
 - **The full format**, for a person: an approval in any round, and a `changes` review in the round at the cap (with `limits.review_rounds: 1`, every review). It holds every part listed below.
 - **The short format**, for the implementer alone: a `changes` review in a round below the cap. It has no change assessment and no `praise`, and its Requirements list holds only the `not met` and `not verifiable` lines (one line without a badge when every requirement is met). The implementer acts only on the blocking findings, and they are the same in both formats.
 
+**The Coverage list.** When the pull request description or the latest commit message has the implementer's `Coverage` section ([The Coverage list](#start-the-work)), the reviewer starts from it: it opens each test the list names and checks that it exercises that AC. A wrong or missing entry makes the AC `not met`, with a blocking `requirement` or `test` finding, as for any unmet requirement. The list is a starting point: the reviewer still checks each requirement itself, and a pull request without the list is reviewed as before.
+
 The full format posts one review body, in this order:
 
 1. **Change assessment**: five scores from 1 to 5, each with a one-line justification that cites evidence (`file:line`, the ticket, the engine's check results) or says "unknown": goal and impact (with the goal in one sentence), risk, dependencies (each one, and whether it is in place), critical changes and complexity (1 to 5 hunks; the score is the highest), and overall confidence (starts at 5 and is capped by blocking issues, untested risky hunks, an unclear goal, missing dependencies, unverified complex hunks, or no evidence that checks ran).
@@ -385,6 +387,25 @@ Comment **`/ai start`** on a ticket in Todo. It moves to In Progress, and within
 2. it is replaced by a ✅ report (what changed, how it was checked, the files, model, tokens and cost) and a link to the new pull request;
 3. the ticket moves to In Review, and the reviewer starts.
 
+**The Coverage list.** Before it stops, the implementer walks each FR-n and AC-n of the ticket (or of the part it works on) against its own diff. When the ticket defines acceptance criteria, its report has a `Coverage:` section, after how it verified the change (and before `Decisions taken:`, which stays last): one list line per AC-n, with the test that holds it (package and test name) or why no test can (a docs change, a manual step, out of scope by the ticket's words), for example `- **AC-1** internal/export: TestExport` or `- **AC-4** no test: docs only`. The marker `Coverage` is in English, the entries in the ticket's language. This is not the `Coverage` section of the technical design, which maps FR and NFR to TD-n.
+
+The engine reads the AC IDs that the description of the issue being worked on defines (list items that open with the ID in bold, as for a refined ticket), leaving out your original request, a proposed split and the technical design; a part counts only its own. Once a report has passed the checks, the engine counts an AC as covered when its ID appears anywhere on a list line of the `Coverage` section, whatever the line says. When one is missing, it sends **one Coverage request** in the same session (a check retry, see [The turn limit and retries](#the-turn-limit-and-retries)) that names the missing IDs and asks for the whole report again. That request is not one of the 2 attempts, and a run gets at most one; its reply goes through the conflict-marker check, the `COMMIT:` check and the project checks like any attempt, so a check it breaks gets a fix attempt if one is left. The reply becomes the report (with the note on a fixed check, as before); a reply to that request with no `COMMIT:` line leaves the earlier report (a later fix reply with no `COMMIT:` line is a missing report, as in any attempt). When the report still leaves an AC out, it is posted as it is, followed by the line `Coverage: the report gives no line for AC-2, AC-5.` in the commit message, the pull request description of a first round and the report on the ticket, and the run succeeds. This applies to every implementer round with a `COMMIT:` report, review fixes and `/ai fix` included; a ticket with no AC IDs (an older template, a `Done when` section), a question, a round that changes no file and `/ai resolve-conflicts` get no Coverage check. The job log has a `coverage request` entry and a `report posted with a coverage gap` entry, with `issue`, `agent` and the missing IDs.
+
+This diagram shows where the Coverage request sits among an implementer's attempts; it leaves out the conflict markers and questions.
+
+```mermaid
+flowchart TD
+    A[Agent reply] --> B{COMMIT: line?}
+    B -- no --> R1[Report retry, counts as an attempt]
+    B -- yes --> C{Project checks pass?}
+    C -- no --> R2[Check fix, counts as an attempt]
+    C -- yes --> D{Ticket defines AC IDs and an AC has no Coverage line?}
+    D -- no --> P[Post the report]
+    D -- "yes, first time" --> Q[Coverage request: resume, name the missing IDs]
+    Q --> A
+    D -- "yes, already asked" --> G[Post the report with a line naming the gap]
+```
+
 ### Ask on a line of a pull request
 
 A reviewer can write `/ai ask …` as a **line comment** on a pull request's diff (on a line, a range of lines or a whole file). The `assistant` answers with what it knows for a question in the conversation (the branch, the diff, the description and the linked ticket) plus the comment's file, line and diff hunk and the earlier comments of its thread. A follow-up `/ai ask` in the same thread also sees the thread's earlier questions and answers.
@@ -467,7 +488,7 @@ Under `claude.auth: api_key` there is no subscription limit, and the harness def
 
 An agent's run goes on in the same Claude session (`claude -p --resume`) in two cases, so the agent keeps what it read and did instead of starting over:
 
-- **A check retry.** When the implementer's project check fails, conflict markers are left, or its reply has no `COMMIT:` line, its second attempt resumes the session of its latest call. The task holds only the engine's follow-up (the failed check's output, the files with markers, or the request for the report) and the note on kept CI changes, as before. This also applies to `/ai resolve-conflicts`.
+- **A check retry.** When the implementer's project check fails, conflict markers are left, or its reply has no `COMMIT:` line, its second attempt resumes the session of its latest call. The task holds only the engine's follow-up (the failed check's output, the files with markers, or the request for the report) and the note on kept CI changes, as before. This also applies to `/ai resolve-conflicts`. The one Coverage request ([The Coverage list](#start-the-work)) resumes the same way, and its call's usage record is marked `check_retry` too.
 - **A report retry.** When the report of the refiner, the architect, the refiner's run with the challenger's findings, or the challenger is unusable, its second attempt resumes the session of its latest call, with the problems and the line that asks for the report.
 
   Either retry runs fresh, with the same task, when the run has no session id or the resume fails; the job log says why. The reproducer's retries and the resolution of a branch that moved during the run always run fresh.

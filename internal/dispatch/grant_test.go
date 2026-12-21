@@ -1086,7 +1086,7 @@ func TestAGrantAtTheBudget(t *testing.T) {
 	}
 
 	command(t, mem, svc, "/ai retry --budget 20")
-	runner.replies = append(runner.replies, agent.Result{Text: "COMMIT: fix: keep closed cards (#5)\n\nx"})
+	runner.replies = append(runner.replies, agent.Result{Text: "COMMIT: fix: keep closed cards (#5)\n\nx" + coverageOfRefined})
 	if ran, err := svc.RunState(ctx, 5); err != nil || !ran {
 		t.Fatalf("implementer after the budget: %t %v", ran, err)
 	}
