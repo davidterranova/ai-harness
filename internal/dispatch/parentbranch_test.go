@@ -291,7 +291,7 @@ func TestAPartFailsWhenItsParentBranchIsGone(t *testing.T) {
 
 func TestAPartOfAFeature6SplitTargetsTheTrunk(t *testing.T) {
 	ctx := context.Background()
-	runner := &scriptRunner{replies: []agent.Result{{Text: "COMMIT: feat: export (#4)\n\nExports."}}}
+	runner := &scriptRunner{replies: []agent.Result{{Text: "COMMIT: feat: export (#4)\n\nExports." + coverageOfRefined}}}
 	work := &fakeWork{changed: [][]string{{"x.go"}}}
 	mem, svc := workSetup(t, runner, work, nil)
 	mem.LinkPart(4, 7)
@@ -307,7 +307,7 @@ func TestAPartOfAFeature6SplitTargetsTheTrunk(t *testing.T) {
 
 func TestTheParentReworkPushesToTheParentBranch(t *testing.T) {
 	ctx := context.Background()
-	runner := &scriptRunner{replies: []agent.Result{{Text: "COMMIT: fix: address the review (#5)\n\nFixed."}}}
+	runner := &scriptRunner{replies: []agent.Result{{Text: "COMMIT: fix: address the review (#5)\n\nFixed." + coverageOfRefined}}}
 	work := &fakeWork{changed: [][]string{{"x.go"}}, resumed: true}
 	mem, svc := v7Setup(t, runner, "status/in-progress", work)
 	pr := splitParent(t, mem, parentBranchOf5)

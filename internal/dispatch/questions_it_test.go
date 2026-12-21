@@ -221,6 +221,43 @@ func TestImplementerDecidesIntegration(t *testing.T) {
 	}
 }
 
+// farewellTicket is a refined ticket that defines two acceptance criteria.
+const farewellTicket = `## Summary
+Add a farewell next to the greeting.
+
+## Functional requirements
+- **FR-1** The system shall return "Goodbye, <name>" from ` + "`Farewell(name string) string`" + `.
+- **FR-2** The package doc shall mention ` + "`Farewell`" + `.
+
+## Acceptance criteria
+- **AC-1** Given "Ada", when Farewell runs, then it returns "Goodbye, Ada". (FR-1)
+- **AC-2** Given the package doc, when a person reads it, then it names Farewell. (FR-2)
+
+## Out of scope
+- Other languages.`
+
+// TestImplementerReportsCoverageIntegration: on a ticket with AC IDs, the report has a Coverage
+// section with a line for each AC, and under decide it comes before Decisions taken, which stays last
+// (#481 AC-17, AC-18).
+func TestImplementerReportsCoverageIntegration(t *testing.T) {
+	skipUnlessClaudeIT(t)
+	res := implement(t, decideForAll, farewellTicket, nil)
+	if q := needsInputLine.FindStringSubmatch(res.Text); q != nil {
+		t.Fatalf("the implementer asked: %s", q[1])
+	}
+	if missing := uncoveredACs(acceptanceIDs(farewellTicket), res.Text); len(missing) > 0 {
+		t.Fatalf("the Coverage section has no line for %v:\n%s", missing, res.Text)
+	}
+	coverage := regexp.MustCompile(`(?m)^\s*(?:#{1,6}\s*)?\**Coverage\**\s*:?`).FindStringIndex(res.Text)
+	decisions := strings.LastIndex(res.Text, "Decisions taken")
+	if coverage == nil || decisions < coverage[0] {
+		t.Fatalf("the Coverage section does not come before Decisions taken:\n%s", res.Text)
+	}
+	if strings.Contains(res.Text[decisions:], "Coverage") {
+		t.Fatalf("Decisions taken is not last:\n%s", res.Text)
+	}
+}
+
 // TestImplementerSettlesAnOpenOptionIntegration: a design left O-1 and O-2 open; under decide the
 // implementer lists its choice as a D-n (AC-27, EC-11).
 func TestImplementerSettlesAnOpenOptionIntegration(t *testing.T) {

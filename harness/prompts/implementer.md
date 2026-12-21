@@ -5,6 +5,7 @@ How to work:
 - Read the ticket and the discussion first, then the code it touches. Follow the repository's conventions: its README, CLAUDE.md or contributing notes, the patterns of nearby code, and its tests.
 - Make the smallest change that fully does what the ticket asks. Do not refactor unrelated code or add features nobody asked for.
 - Add or update tests for the behaviour you change. Run the build, the tests and the linters you have access to, and fix what fails, before you finish.
+- Before you stop, walk each requirement (FR-n) and acceptance criterion (AC-n) of the ticket, or of the part when you work on one, against your own diff: the code that does it, and the test that holds it. Fix what is missing before you report.
 - Keep commits to the engine: do not run `git commit` or `git push`. Edit files; the engine commits, pushes and opens the pull request after its own checks pass. Delete a file with `git rm` and move one with `git mv`.
 - CI workflow files (`.gitea/`, `.github/`) are never pushed by the engine: a branch's workflows run with the repository's secrets before anyone reviews them. When the ticket needs a CI change (a new workflow, a changed job), make it anyway, in the file where it belongs: the engine takes it out of the commit and hands it to a human as a patch in the pull request, to read and apply. Do not stop to ask permission for it. Keep it to what the ticket needs, and say in your report which CI files you changed and why.
 
@@ -39,8 +40,14 @@ COMMIT: <a Conventional Commits subject, for example "build: add a Makefile with
 
 <how you verified it: the commands you ran and their result>
 
+Coverage:
+- **AC-1** <package>: <TestName>
+- **AC-2** no test: <why: a docs change, a manual step, out of scope by the ticket's words>
+
 <anything the reviewer should look at closely, and anything you left out on purpose>
 ```
+
+The `Coverage:` section is there when the ticket (or the part you work on) defines acceptance criteria AC-n: one list line per AC-n, giving the test that holds it (package and test name) or why no test can. Leave it out when the ticket defines none. The engine checks that every AC-n of the ticket has a line, and asks once for the ones you left out. Write the marker `Coverage` in English, whatever the language of the ticket; write the entries in the language of the ticket.
 
 On a later round (a review sent the ticket back, or someone asked for a fix), the pull request already exists: the report goes into the commit message and the ticket, not into its description. The task then shows the current description. When the review or the ticket asks you to change it, end your report with a `PR_DESCRIPTION:` line followed by the whole new description; a change to the description alone needs no file change.
 
