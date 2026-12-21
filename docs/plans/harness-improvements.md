@@ -7,7 +7,11 @@ An evaluation of the harness (workflow graph, agents, prompts, engine) against f
 - no unnecessary request to a person, and the process moves on by itself when all is well;
 - merging stays manual.
 
-It also compares the harness with [Unhobbling agent harnesses](https://claude.dev/blog/unhobbling-agent-harnesses/) (Dec 2026). Each item below has enough context to write an issue: the problem and its evidence, the proposal, where it lands in the code, acceptance criteria, the effect on onboarded repositories, and its size. The items are sorted by impact: first what removes the most friction for a person, then what lowers the cost of runs or raises their quality, then what makes the harness improve itself.
+It also compares the harness with [Unhobbling agent harnesses](https://claude.dev/blog/unhobbling-agent-harnesses/) (Dec 2026). Each item below has enough context to write an issue: the problem and its evidence, the proposal, where it lands in the code, acceptance criteria, the effect on onboarded repositories, and its size.
+
+The [Overview](#overview) is the priority order: the open items first, by impact, then the done ones. Within impact, what removes the most friction for a person comes first, then what lowers the cost of runs or raises their quality, then what makes the harness improve itself; a cheap item that unblocks a bigger one moves up. The sections below group the items by kind, in tiers, and keep their numbers: a number is an ID, not a rank. The weekly retro (#18) reads the Overview, so keep it in order when an item is added or done.
+
+Items 1 to 21 come from the first evaluation (2026-12-18). Items 22 to 30 come from the digest of the week of 2026-12-14 ([#463](https://git.cbx95.kitesize.fr/homelab/ai-harness/issues/463)), the first one with outcome signals and `PROBLEM:` lines.
 
 ## Evidence
 
@@ -26,18 +30,46 @@ The evidence comes from the usage records and footers of 30 `workflow/feature@8/
 | Delegation | "on" in 105 runs; 1 of the 57 recorded runs used a subagent ($0.03 of Haiku) |
 | Model change | Implementer and reviewer moved from Sonnet to Opus around Dec 17. Reviewer median $0.17 → $1.08 (about 6×), with no measure of the effect on quality |
 
+### Second round: the digest of 2026-12-14 to 2026-12-21 (#463)
+
+The digest of #463 covers homelab/ai-harness only, 641 runs. It is the first digest with the Outcomes table (#14) and the Problems section (#15). Some of its counts start before those changes, so classes and causes are missing for older runs ("not recorded"). The `PROBLEM:` lines were grouped by hand for this plan.
+
+| Fact | Value |
+|---|---|
+| Runs and spend | 641 runs, 52 failed, ~$782. Implementer 251 runs, ~$419 (54%); reviewer 237, ~$180 (23%); refiner 84, ~$94; architect 36, ~$55; challenger 26, ~$34 |
+| A person's commands | 302, on 102 tickets: `/ai approve` 97, `/ai start` 81, `/ai retry` 52, `/ai fix` 25, `/ai back` 12, `/ai resolve-conflicts` 8, `/ai design` 8; 10 refused. ai-harness is still on `feature@9`, with no `autonomy` key: `feature@10` and `autonomy` (#5, #6) are merged but this repository does not use them yet |
+| Budget | At the $20 budget: 30 raises and 27 runs refused at the budget. The refusals are 27 of the 52 "failed" runs. The digest's "Added" column reads **~$-14.00**: `BudgetRaises` measures each raise against today's base budget ($20), so a `--budget 8` given when the base was $5 counts as a $12 cut. #240 spent 124% of its budget and #263 101% |
+| Failed runs by cause | 27 budget, 21 not recorded, 2 `cannot_start`, 1 `job_deadline`, 1 `report` |
+| Review | 49 review rounds that asked for changes and 73 approvals, on 33 tickets. 127 blocking findings: 28 `requirement`, 9 `test`, 5 `design`, 3 `bug`, 82 not recorded. Among the classified findings, a missed requirement is the most common cause of a review round by far |
+| Refinement | 84 refiner runs, 22 question rounds, 84 questions. 25 challenged rounds gave 84 amends, 5 cuts and 14 escalations; 2 `/ai fix` after a challenge |
+| `PROBLEM:` lines | 58 lines. **40 are about a broken agent environment**, each fixed after agents reported it: `make validate` with no `origin/main` or the wrong base (13, fixed by #457, #461, #462), the `harness-scout` subagent with no tools (12, #468 open), every Bash call failing with exit 127 on the sandbox shell prefix (8, fixed by PR #467), the parent branch missing from a part's checkout (3, #461), Unix sockets refused in the check sandbox (2, PR #470), `make validate` reading a harness directory outside the checkout (2). Then: a task cut at 32 KB or a PR description cut at 6 KB (5, #458), no `claude` CLI, `bwrap` or Docker for a spike (6), `Closes #430` that a narrowed part could not change (2), and one each: CI log unreadable on `/ai fix`, a ticket started before the dependency it names merged, `go env` refused, 40 minutes too short for an L ticket, no `principles.md` |
+| Weekly retro | Its first run failed with 0 turns: "the CLAUDE_CODE_OAUTH_TOKEN secret is not available to this repository (a user-level secret does not reach organisation repositories)". The real cause: the CI handoff of `.gitea/workflows/digest.yaml` from #435 (PR #440) was never applied, so the digest job has no Claude credential and no `claude` CLI. The message guesses wrong |
+
 ## Overview
 
-Track progress in this table. ☐ not done, ☑ done (merged on the default branch). When you open an issue for an item, put its number in the Issue column; when it is merged, swap ☐ for ☑ and add the pull request. (Markdown task lists, `- [ ]`, do not render inside a table, hence the ballot-box characters.)
+Track progress in this table. ☐ not done, ◐ in progress (an issue is open, or part of the item is merged), ☑ done (merged on the default branch). When you open an issue for an item, put its number in the Issue column; when it is merged, swap the mark for ☑, add the pull request, and move the row down to the done rows. (Markdown task lists, `- [ ]`, do not render inside a table, hence the ballot-box characters.)
+
+The rows are in priority order: the open items first, by impact, then the done items, by number.
 
 | Done | # | Item | Impact | Size | Depends on | Issue |
 |---|---|---|---|---|---|---|
+| ◐ | 22 | ai-harness moves to `feature@10` and `autonomy: auto` | Friction: highest (81 `/ai start`, 97 `/ai approve` in a week) | XS | 5, 6 | #473 |
+| ◐ | 23 | Preflight: check the agent environment before a paid run, and smoke-test each runner image | Waste, quality (40 of 58 `PROBLEM:` lines) | M | – | #474 |
+| ◐ | 24 | A budget by ticket size, and a refusal at the budget is not a failed run | Friction: high (30 raises, 27 refused runs) | S | 17 | #480 |
+| ◐ | 25 | Give agents the whole ticket: size task parts against the task limit | Quality (planners read cut tickets) | M | – | #458 (#465 done; #466 open) |
+| ◐ | 20 | Credential out of the agent's reach, sandbox, general Bash | Unhobbling, onboarding | XL | – | #444 (PR #447) done; part 2: #445 |
+| ◐ | 26 | The implementer checks every acceptance criterion before it stops | Cost (review rounds), quality | S | 19 | #481 |
+| ☐ | 27 | Let the retro run: apply #435's digest handoff, and list unapplied CI handoffs | Self-improvement (the retro never ran) | XS | 18 | |
+| ☐ | 28 | Digest numbers to trust: budget raises, refusals, budgets of the time | Self-improvement | S | 14 | |
+| ☐ | 29 | `/ai fix` on a failing pull request gets the CI failure | Quality, friction | S | – | |
+| ☐ | 30 | Hold `/ai start` on a ticket whose declared dependency is still open | Waste | S | – | |
+| ◐ | 17 | Model by ticket size and design: Sonnet where the work allows it | Cost | S | 16, 21 (soft) | #434 (PR #439) done; every cell still off |
 | ☑ | 1 | A repository overrides `claude.yaml` in `project.yaml`; ai-harness sets its budget to $20 | Friction: high | M | – | #324 (PR #325) |
 | ☑ | 2 | Defer runs stopped by the usage limit, instead of failing them | Friction: high, waste: $13 | M | – | #338 (parts' PRs #348, #350, #349, #351, #353; to main: PR #342) |
 | ☑ | 3 | Pass the task on stdin | Stuck tickets | XS | – | #309 (PR #310) |
 | ☑ | 4 | Decide by default: architect and implementer | Friction: high | M | – | #373 (PR #375) |
-| ☐ | 5 | An involvement level, set in `project.yaml` and per ticket | Autonomy | L | 4 | #422 (with #6) |
-| ☐ | 6 | Backlog before Refinement: the board of `feature@10` | Cost, control | M | 5 (soft) | #422 (with #5) |
+| ☑ | 5 | An involvement level, set in `project.yaml` and per ticket | Autonomy | L | 4 | #422 (with #6; parts #428, #430, #438; to main: PR #427) |
+| ☑ | 6 | Backlog before Refinement: the board of `feature@10` | Cost, control | M | 5 (soft) | #422 (with #5; part #429, PR #431; to main: PR #427) |
 | ☑ | 7 | Resume the session on a check retry and after max turns | Cost, quality | M | – | #362 (parts' PRs #369, #370, #371; to main: PR #364) |
 | ☑ | 8 | Tell agents their limits | Quality, waste | S | – | #378 (PR #380), #384 |
 | ☑ | 9 | A round-aware reviewer, and a scorecard only for a person | Cost (33% of spend) | S | – | #377 (PR #382) |
@@ -48,10 +80,8 @@ Track progress in this table. ☐ not done, ☑ done (merged on the default bran
 | ☑ | 14 | Outcome signals in the digest and `harness stats` | Self-improvement | M | – | #390 (parts' PRs #399, #405, #404; to main: PR #395) |
 | ☑ | 15 | A `PROBLEM:` line: agents report harness problems | Self-improvement | S | 14 (soft) | #421 (PR #426) |
 | ☑ | 16 | `harness eval`: replay closed tickets with a candidate configuration | Self-improvement, cost | L | – | #394 (parts' PRs #406, #413, #415, #414; to main: PR #400) |
-| ☐ | 17 | Model by ticket size and design: Sonnet where the work allows it | Cost | S | 16, 21 (soft) | #434 |
-| ☐ | 18 | A weekly retro agent that proposes one harness change | Self-improvement | M | 14, 15 | #435 |
-| ☐ | 19 | The completion loop inside the session (Stop hook) | Cost, quality | M | 7 | #423 |
-| ☐ | 20 | Credential out of the agent's reach, sandbox, general Bash | Unhobbling, onboarding | XL | – |  |
+| ☑ | 18 | A weekly retro agent that proposes one harness change | Self-improvement | M | 14, 15 | #435 (PR #440); not running yet, see #27 |
+| ☑ | 19 | The completion loop inside the session (Stop hook) | Cost, quality | M | 7 | #423 (PR #433) |
 | ☑ | 21 | The design's altitude: decisions bind contracts, paths are a map | Quality | XS | – | #389 (PR #392) |
 
 Sizes: XS under an hour, S a day or less, M a few days, L a week, XL more.
@@ -59,6 +89,57 @@ Sizes: XS under an hour, S a day or less, M a few days, L a week, XL more.
 ---
 
 ## Tier 1: remove friction for a person
+
+### 22. ai-harness moves to `feature@10` and `autonomy: auto`
+
+**Issue:** #473.
+
+**Problem.** #5 and #6 are merged, but ai-harness, the harness's first user, does not use them. `.ai-harness/project.yaml` still enables `feature: 9` and `bug: 1`, and sets no `autonomy`. Every approved ticket then waits for a second gesture, `/ai start`, that adds no decision, and every new issue starts the refiner, even for an idea nobody will build yet. Under `standard`, the architect and the implementer of this repository still ask (`refinement.questions: decide` covers the refiner only).
+
+**Evidence.** Week of #463: 302 commands by a person, of which 97 `/ai approve` and 81 `/ai start`. The `feature@10` release note says "this repository stays on `feature@9`".
+
+**Proposal.**
+- In `.ai-harness/project.yaml`: `feature: 10`, `bug: 2` and a top-level `autonomy: auto`. `refinement.questions: decide` agrees with `auto` and can stay or go.
+- What changes under `auto`: a clean refinement round (design verdict "not needed", no `cut`, `escalate` or question) goes to Todo and then In Progress by itself; a design with no open risk does the same; a bug goes from Confirm to Fix once the engine has seen its test fail; the architect and the implementer decide and record instead of asking. Merging stays manual. The $20 budget (#24 later) stays the cost guard, and `/ai stop` or `--autonomy guided` steer one ticket.
+- Trade-off to settle in refinement: under `auto` a new issue goes straight to Refinement, so `feature@10`'s Backlog only holds tickets sent back with `/ai back`. The alternative is `autonomy: standard` on `feature@10`: Backlog for new issues, and `/ai approve --start` as one command. Recommendation: `auto`, since the plan's goal is a process that moves on by itself when all is well.
+- No release is needed: this repository's jobs run the `:main` and `:main-go` images, which already accept the keys. Tickets pinned to `feature@9` and `bug@1` keep their rules.
+
+**Where.** `.ai-harness/project.yaml` (keys and comments), `docs/releases.md` (the `feature@10` note that says this repository stays on `feature@9`).
+
+**Acceptance.**
+- `make validate` passes with the new keys.
+- The next new feature issue gets `workflow/feature@10`, and the Feature board shows the Backlog column first.
+- A ticket whose refinement round is clean reaches In Progress with no command from a person, and the round's report notes the engine-made moves.
+- The next digest shows fewer `/ai start` and `/ai approve` per ticket.
+
+**Size.** XS. **Depends on** #5, #6 (done).
+
+### 24. A budget by ticket size, and a refusal at the budget is not a failed run
+
+**Issue:** #480.
+
+**Problem.** At $20, the budget still stops this repository's tickets, and a person still raises it every time: the stop protects nothing (the same finding as #1, one level up). One number for every ticket is too much for a one-line fix and too little for a large ticket. A refused run is also counted as a failed run, which hides real failures (see #28).
+
+**Evidence.** Week of #463: 30 budget raises, 27 runs refused at the budget, 27 of the 52 "failed" runs. Large tickets end near or above $20: #240 124%, #263 101%, #438 97%, #307 96%, #373 91%, #435 82%.
+
+**Proposal.**
+- `limits.ticket_budget_usd_by_size` in `project.yaml`, keyed by the refiner's `SIZE:` line (#17): for example `small: 10`, `medium: 20`, `large: 40`. A ticket with no size, or a size the map lacks, keeps `limits.ticket_budget_usd`. A part of a split takes its own size. `--budget` still wins, and `limits.max_ticket_budget_usd` stays the ceiling.
+- Set ai-harness's values from the spend of its closed tickets by size (`harness stats`), and say where they come from in the comment.
+- The size comes from an agent, the refiner, so its output now sets a budget. Bound it: the largest size's budget never exceeds `limits.max_ticket_budget_usd`, the size in force is the one in the description that a person approved, and a size a person edits there counts like the refiner's.
+- The refusal message names the ticket's size, the budget that applied and where it came from, and the one command that raises it.
+- A refused run is recorded with its own outcome, not as a failure, so `harness stats` and the digest count it apart (the counting is #28).
+
+**Where.** `internal/project` (key and checks), `internal/dispatch` (`TicketBudget`, reading the ticket's size; the refusal message), `internal/usage` (the outcome), `docs/usage.md` (Ticket budget), `docs/releases.md`, `.ai-harness/project.yaml`.
+
+**Onboarded repositories.** Nothing changes unless a repository sets the key. An older engine refuses it, so the release note says to set it only once every engine that reads the repository runs the release.
+
+**Acceptance.**
+- A ticket refined `large` runs to its `large` budget without a command; a `small` one stops at its `small` budget; a ticket with no size keeps `ticket_budget_usd`.
+- `--budget` overrides the size, up to the ceiling.
+- An unknown size key, or a value above the ceiling, fails `harness validate` with an error that names the key.
+- A run refused at the budget is not counted among the failed runs.
+
+**Size.** S. **Depends on** #17 (done: the `SIZE:` line).
 
 ### 1. A repository overrides `claude.yaml` in `project.yaml`; ai-harness sets its budget to $20
 
@@ -204,6 +285,8 @@ The issue added an open question: resume from the reconcile that `harness.yaml` 
 
 ### 5. An involvement level, set in `project.yaml` and per ticket
 
+**Status: done** in #422 (to main: PR #427), with #6, in three parts: `/ai approve --start` (#428, PR #432), the `autonomy` key and the `--autonomy` record (#430, PR #437), and the engine-made moves under `auto` with `bug@2` (#438, PR #441). ai-harness itself does not use it yet: that is #22.
+
 **Problem.** Today a person's involvement is scattered:
 - one repository-wide key for the refiner (`refinement.questions`);
 - human gates at every move (approve, then start);
@@ -241,6 +324,8 @@ Nothing says "this ticket can go straight to a PR", and nothing says "I want to 
 **Size.** L. **Depends on** #4.
 
 ### 6. Backlog before Refinement: the board of `feature@10`
+
+**Status: done** in #429 (PR #431), merged into main with #5 by PR #427. ai-harness stays on `feature@9` until #22.
 
 **Problem.** Every new issue starts the refiner on Opus at high effort, about $1–2, even for an idea nobody will build. The person cannot file a ticket without starting work. The Feature board also differs from the flow agreed in the evaluation (2026-12-18, from the flowchart a person proposed): a ticket enters at Refinement, and no column holds an idea that is filed but not yet wanted.
 
@@ -303,6 +388,112 @@ Where the board departs from the flowchart, on purpose:
 ---
 
 ## Tier 2: lower the cost of runs and raise their quality
+
+### 23. Preflight: check the agent environment before a paid run, and smoke-test each runner image
+
+**Issue:** #474.
+
+**Problem.** The harness changes its agents' environment often: the sandbox (#20), the run's base (#457), the subagents' tools. It learns that a change broke the environment only from the agents' `PROBLEM:` lines, one paid run at a time, and from the digest days later. A run in a broken environment either fails, or delivers code it could not build or test: the implementer on #461 wrote "I cannot build or run tests myself", and a reviewer then reviews untested code. Each fix so far was made by hand after the fact (PR #467, PR #470, #457, #461, #462, #468), and nothing stops the next one.
+
+**Evidence.** Week of #463: 40 of the 58 `PROBLEM:` lines. The sandbox shell prefix made every Bash call fail with exit 127 in 8 runs of four agents (refiner, challenger, architect, implementer) on #445, #457 and #461, until PR #467. The `harness-scout` subagent started with no tools in 12 runs on 10 tickets (#468 still open). `make validate` lacked its base in 13 runs on 11 tickets, until #457. Unix sockets were refused in the check sandbox (2 runs, PR #470).
+
+**Proposal.**
+- A preflight, `harness doctor`, that runs with no Claude call, in the agent's own sandbox and through its shell prefix, in a few seconds:
+  - the shell prefix runs `true`, and `git` works in the checkout;
+  - the run's base, `HARNESS_BASE`, resolves (`git rev-parse --verify`);
+  - the first word of each `checks` command of `project.yaml` is on the `PATH`;
+  - each subagent an agent may spawn resolves to at least one tool;
+  - the sandbox probe passes (`internal/sandbox` has one).
+- `Service.runAgent` runs the preflight once per job, before the first run that costs money. On a failure, no agent starts in that job; the ticket gets a `cannot_start` failure that names the failed check, nothing counts against the budget, and the digest lists it under its own cause.
+- After `image.yaml` publishes `:main` and `:main-go`, a CI job runs `harness doctor` in each image with the agent job's container options, so a broken image is caught before an agent uses it. Changing `image.yaml` goes through `/ai apply-ci` (D13).
+- Keep it to checks that need no network and no Claude credential, so the preflight cannot itself fail on a quota or a token.
+
+**Where.** `cmd/harness` (`doctor`), `internal/sandbox` (the probe), `internal/agent` (the subagents' tools), `internal/dispatch` (the gate in `runAgent`, the `cannot_start` cause), `.gitea/workflows/image.yaml` (handoff), `docs/usage.md`, `docs/releases.md`.
+
+**Onboarded repositories.** The preflight runs inside the existing agents job: no CI change. The image job is ai-harness's own.
+
+**Acceptance.**
+- With the shell-prefix bug of PR #467 put back, no agent run starts, and the ticket's failure names the shell prefix.
+- With a subagent that resolves to no tools, or a base that does not resolve, the same, naming that check.
+- A healthy job spends under 10 seconds on the preflight; a test holds that it makes no Claude call.
+- The image job fails on an image whose preflight fails.
+
+**Size.** M.
+
+### 25. Give agents the whole ticket: size task parts against the task limit
+
+**Status: in progress** in #458, split into #465 (size task parts against the task limit, done, PR #472) and #466 (let an agent read a part that is still cut, open).
+
+**Problem.** Fixed cuts, 32 000 bytes for a ticket and 6 000 for a pull request description, hid part of large tickets from the agents that plan and check them, well below the task limit of 256 000 bytes (#3).
+
+**Evidence.** Week of #463: 5 `PROBLEM:` lines. #444's refined ticket was 78 762 bytes, and the refiner and the challenger read only its first 32 000 bytes; the refiner rebuilt the missing sections "from the architect's parts", so their wording may differ. The reviewer of #435 could not review the `digest.yaml` handoff patch, cut from the description at 6 000 bytes.
+
+**Acceptance.** As in #458.
+
+**Size.** M.
+
+### 26. The implementer checks every acceptance criterion before it stops
+
+**Issue:** #481.
+
+**Problem.** Among the classified blocking findings, a missed requirement is by far the most common. Each one costs a review round: an implementer fix run and another review. The Stop hook (#19) makes the implementer pass the project checks before it stops, but nothing makes it check the ticket's acceptance criteria.
+
+**Evidence.** Week of #463: 127 blocking findings, of which 28 `requirement`, 9 `test`, 5 `design`, 3 `bug` and 82 not recorded. 49 review rounds asked for changes on 33 reviewed tickets. This week's mean run cost was ~$1.67 for the implementer and ~$0.76 for the reviewer.
+
+A sample (2026-12-21) of the 23 `[requirement]` blocking findings in the reviews of 27 recent pull requests (#399 to #472): 7 are "no test holds AC-n", for behaviour that exists (#413 ×3, #440 ×2, #456, #469); 8 are real misses (FR-9 not built in #441, a docs header in #443, the Stop hook dead under the sandbox in #453, …); 6 are one scope mismatch repeated over two rounds (#437 says `Closes #430` but delivers only half of it, a split problem, not an implementer's miss); 2 are judgment calls (#439, #452). A coverage list catches the first group by construction, and an AC walk before stopping catches part of the second.
+
+**Proposal.**
+- The implementer's report gets a coverage list, one line per AC-n of the ticket (or of the part): the test that checks it, or why none can (a docs change, a manual step).
+- Before it stops, the implementer walks each FR-n and AC-n against its own diff, so the list is the result of a check, not a summary.
+- The engine reads the ticket's AC IDs and asks once more, as for a missing `COMMIT:` line, when the list leaves one out. It does not judge the answers.
+- The reviewer starts from the list, and raises a `requirement` finding only where an entry is wrong or missing.
+
+**Where.** `harness/prompts/implementer.md` (and its decide and ask-first variants), the implementer's report parser in `internal/dispatch`, `harness/prompts/reviewer.md`, `docs/usage.md`. Score it with `harness eval --agent implementer` (#16) before and after.
+
+**Acceptance.**
+- An implementer report that leaves out an AC gets one more request that names it.
+- Over the next four digests, `requirement` findings per reviewed ticket go down, and the implementer's cost per run does not rise by more than the review rounds it saves.
+
+**Size.** S. **Depends on** #19 (done).
+
+### 29. `/ai fix` on a failing pull request gets the CI failure
+
+**Problem.** When CI fails on an agent's pull request, the person writes `/ai fix` and has to paste the failure, because the implementer cannot read the CI run. Its own sandbox may not reproduce the failure: the tests can pass there and fail in CI.
+
+**Evidence.** #435 (PR #440): `/ai fix the unit tests fail, fix them`; the implementer reported "The '/ai fix' request gives no failing output, the tests pass in this sandbox, and I can't read the CI run's log." 25 `/ai fix` in the week of #463.
+
+**Proposal.**
+- When a fix round starts on a pull request whose head commit has a failed status, the engine reads the failed job of that run and adds to the fix task the job's name, the failed step and the tail of its log, cut to fit the task limit (#25).
+- The same for the reviewer, so it does not approve a change whose CI failed without saying so.
+- Reading the log goes through the forge port (a role for run logs, in the conformance suite), never through a token given to the agent.
+
+**Where.** `internal/forge` (a run-log read, the conformance suite), `forge/gitea`, `forge/github`, `internal/dispatch` (the fix task), `docs/usage.md`.
+
+**Acceptance.**
+- `/ai fix` on a pull request whose CI failed: the task holds the failed step and the end of its log.
+- On a pull request whose CI passed or is still running, the task does not change.
+- The conformance suite reads the log of a failed run (`FORGE_IT_RUN_FAILURE`).
+
+**Size.** S, or M if neither adapter can read a job's log yet.
+
+### 30. Hold `/ai start` on a ticket whose declared dependency is still open
+
+**Problem.** The engine holds a part of a split until its blockers are closed (#249), but not a top-level ticket that names another ticket it needs. Under `autonomy: auto` (#22) the engine starts tickets by itself, which makes this matter more.
+
+**Evidence.** #445 (plan item 20, part 2) was moved to In Progress while #444, the part 1 it builds on, was not merged; the implementer reported "the ticket's own dependency (#444) isn't merged into the branch".
+
+**Proposal.**
+- The refiner writes a `Depends on #n` line when a ticket needs another one; the engine records it as it records a split's blockers.
+- `/ai start`, `/ai approve --start` and the engine's own start under `auto` refuse while a recorded blocker is open, with its number, as for a part; the reconcile starts the ticket once its last blocker closes (#253).
+- Optionally, read the forge's own issue dependencies as blockers too.
+
+**Where.** `harness/prompts/refiner.md` (the line, inside `shared:`, then `make skill`), the refine report parser, `internal/dispatch` (the blocker check of a split, reused), `docs/usage.md`.
+
+**Acceptance.**
+- `/ai start` on a ticket that depends on an open ticket is refused, and the reply names the blocker.
+- When the blocker closes, the ticket starts with no command.
+
+**Size.** S.
 
 ### 7. Resume the session on a check retry and after max turns
 
@@ -531,6 +722,52 @@ The resulting tickets are long, and every later run (challenger, architect, impl
 
 ## Tier 3: make the harness improve itself
 
+### 27. Let the retro run: apply #435's digest handoff, and list unapplied CI handoffs
+
+**Problem.** The weekly retro (#18) has never run. The CI handoff of `.gitea/workflows/digest.yaml` in PR #440 (the Claude credential, the `agent` runner, the `main-go` image, a 55-minute timeout) was never applied, and the pull request is merged, so `/ai apply-ci` can no longer apply it and its next-actions block no longer lists it. Nothing else reminds anyone. The failed retro's message also blames a user-level secret, which is not the cause.
+
+**Evidence.** The retro comment on #463: 0 turns, "the CLAUDE_CODE_OAUTH_TOKEN secret is not available to this repository (a user-level secret does not reach organisation repositories)". `digest.yaml` on main passes only `AI_BOT_TOKEN`. The message comes from `internal/agent/claude.go`.
+
+**Proposal.**
+- Now, by a person: apply the `digest.yaml` change of #440's handoff in a pull request of their own, as was done for #279 (`ci: apply the CI changes handed over in #279`), then check the next Monday's digest.
+- The missing-credential message says what the engine sees: the variable is empty in this job, so the workflow does not pass it, or the secret does not reach the repository. It names `docs/onboarding.md` for both.
+- The digest lists, under "Waiting for a human", the CI handoffs of merged pull requests that were never applied, with the pull request and the file (the `cihandoff` package already tells applied from unapplied).
+
+**Where.** `.gitea/workflows/digest.yaml` (by a person), `internal/agent/claude.go` (the message), `internal/digest` and `internal/cihandoff` (the list), `docs/usage.md`.
+
+**Acceptance.**
+- The next digest's retro comment shows a run with turns, and either an issue or `RETRO: none` with a reason.
+- A merged pull request with an unapplied handoff shows in the digest until a person applies the change.
+- A test holds the new message.
+
+**Size.** XS. **Depends on** #18 (done).
+
+### 28. Digest numbers to trust: budget raises, refusals, budgets of the time
+
+**Problem.** The retro (#18) and the model and budget choices (#17, #24) read the digest. Some of its numbers are wrong or misleading.
+
+**Evidence.** Digest #463:
+- **"Added ~$-14.00" for 30 budget raises.** `Service.BudgetRaises` (`internal/dispatch/outcomes.go`) measures the first raise against `baseBudget()`, today's base of $20, so a `--budget 8` given when the base was $5 reads as a $12 cut.
+- **27 of the 52 "failed" runs are refusals at the budget**: runs that never started and cost nothing. They are counted in Failed, per repository and per agent.
+- **The Spend against budget table gives today's budget** ($20) to tickets that ran under $5, such as #121 to #307.
+- **237 reviewer runs for 122 reviews** (49 rounds that asked for changes, 73 approvals, 23 failed runs): the table does not say what the other runs are (report retries, resumed segments, reviews of fix parts).
+- 82 of 127 blocking findings have no class and 21 of 52 failures no cause. Expected for runs before #397 and #398, but no check says that none comes from a later run.
+
+**Proposal.**
+- Measure a raise against the budget in force when it was given: the previous accepted record, or the budget a refusal named just before it. When that is unknown, count the raise without an amount. Never show a negative "Added".
+- Count refusals at the budget apart from the failed runs (with #24's outcome), in the Outcomes table and in the per-agent table.
+- Give each ticket in the spend table the budget in force at its last run.
+- Explain the reviewer's run count in the table (or count report retries and segments as one run, as #7 does for resumes).
+- Count findings without a class and failures without a cause apart for runs written by an engine that records them, so a regression shows.
+
+**Where.** `internal/dispatch/outcomes.go`, `internal/stats`, `internal/digest`, `docs/usage.md` (Statistics).
+
+**Acceptance.**
+- On the comments of #463's week, "Added" is not negative, and Failed no longer includes the 27 refusals.
+- A test with a record given under a $5 base and read under a $20 base gives the raise from $5.
+
+**Size.** S. **Depends on** #14 (done).
+
 ### 14. Outcome signals in the digest and `harness stats`
 
 **Status: done** in #390 (parts' PRs #399, #405, #404, into the parent branch; merged into main by PR #395 after two review fix rounds, #408 and #411), built in three parts: the Outcomes table of `harness stats --by outcome` and the digest, per agent and per ISO week (#396: question rounds, questions and `ok` rounds; budget raises and the dollars added; runs refused at the budget; review rounds, approvals, fix rounds and grants; a person's commands by verb, refused ones included), the cause of a failed run in the usage record (`cause`) and the failed runs by cause (#397), and a class tag on each blocking review finding, counted by class (#398). It departs from the proposal below by leaving out four signals: human commits on an `ai/*` branch and edits of the pull request, pull requests closed without merging and reverts of agent commits, the time from approve to merge, and departures from a design. Take them up when the retro agent (#18) or a model question (#17) needs them.
@@ -602,7 +839,7 @@ The resulting tickets are long, and every later run (challenger, architect, impl
 
 ### 17. Model by ticket size and design: Sonnet where the work allows it
 
-**Issue:** #434. It builds the `SIZE:` line and a `model_by_size` map that ships with no cells, so nothing changes until a cell is turned on after a `harness eval` run.
+**Status: the mechanism is done** in #434 (PR #439): the refiner's `SIZE:` line and a `model_by_size` map that ships with no cells, so nothing changes until a cell is turned on after a `harness eval` run. What is left is turning on a cell, one at a time (see [Suggested order](#suggested-order)). #24 reuses the `SIZE:` line for the budget.
 
 **Problem.** The implementer runs on Opus for every ticket: median $0.70, p90 $4.82. Small tickets (a flag, a message, a doc) do not need it. On Sonnet in Dec 15–16 the median implementer run was $0.38.
 
@@ -631,7 +868,7 @@ The resulting tickets are long, and every later run (challenger, architect, impl
 
 ### 18. A weekly retro agent that proposes one harness change
 
-**Issue:** #435. The digest job needs the Claude credential, the `agent` runner and a longer timeout, a change under `.gitea/` that goes through `/ai apply-ci`.
+**Status: done** in #435 (PR #440), but it has not run yet: the CI handoff of `.gitea/workflows/digest.yaml` (the Claude credential, the `agent` runner and the `main-go` image, a 55-minute timeout) was never applied, so the first retro, on #463, failed with 0 turns. That is #27.
 
 **Problem.** The digest reports, but nobody acts on it until a person reads it closely. Recurring friction becomes a ticket only when a person notices it.
 
@@ -659,6 +896,8 @@ The resulting tickets are long, and every later run (challenger, architect, impl
 
 ### 19. The completion loop inside the session (Stop hook)
 
+**Status: done** in #423 (PR #433). #26 adds the acceptance criteria to what the implementer checks before it stops.
+
 **Problem.** Today the engine checks after the agent finishes and starts a second run on failure (#7 makes it a resume). The blog's model is a completion check inside the session: the agent cannot stop until its completion criteria pass, with bounded retries. `/goal` is the CLI's way, but `--disable-slash-commands` turns it off.
 
 **Proposal.**
@@ -679,6 +918,8 @@ The resulting tickets are long, and every later run (challenger, architect, impl
 ## Tier 4: unhobble the tools
 
 ### 20. Credential out of the agent's reach, sandbox, general Bash
+
+**Status: in progress.** Part 1 is done in #444 (to main: PR #447; parts #448, #449, #450, and #455 for the review round): the check runner and agent Bash run in one engine sandbox (bwrap, an egress proxy, a seccomp filter), and the credentials stay out of the agents' reach. Its rollout broke the agent environment more than once (the shell prefix, the scout, Unix sockets, `make validate`): see #23. Part 2, general Bash with no per-command allowlist, is #445.
 
 **Problem.** The Claude credential sits in the agent's process environment, so the harness must deny `Read(//proc/**)` and keep Bash to a narrow allowlist (`go test:*`, `git log:*`…). Hence:
 - no pipes, no `go version`, no `go doc`;
@@ -720,6 +961,10 @@ The blog: prefer general tools with simple interfaces, and keep narrow ones only
 
 ## Suggested order
 
-1. Next: #5 and #6, published together as `feature@10` and `bug@2` (#422). #19 (#423), #17 (#434) and #18 (#435) can run beside them. #1 to #4, #7 to #16 and #21 are done.
-2. Then turn on a cell of #17's map, one at a time, once a `harness eval` run compares `default` and `strong` on the eval set for it.
-3. #20 when the rest has settled.
+#1 to #16, #18, #19 and #21 are done; #17's mechanism and #20's part 1 are merged.
+
+1. Now, by a person: #27's first step, applying #440's `digest.yaml` handoff, so the next Monday's retro runs.
+2. Next: #22 (#473, a configuration change) and #23 (#474). Finish what is in progress beside them: #25 (#466), #20 part 2 (#445) and the scout's tools (#468, which #23 then guards).
+3. Then #24 (#480) and #26 (#481), then the rest of #27, then #28.
+4. #29 and #30 when the digest shows them again; #30 earlier if `autonomy: auto` (#22) starts a ticket before its dependency.
+5. Turn on a cell of #17's map, one at a time, once a `harness eval` run compares `default` and `strong` on the eval set for it.
