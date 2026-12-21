@@ -300,6 +300,62 @@ func TestResumeFromAShallowSingleBranchClone(t *testing.T) {
 	}
 }
 
+// #461 FR-2, EC-1, EC-4, NFR-3: in the job's shallow, single-branch clone of main, a part's branch
+// prepared from its parent branch has origin/<parent> to compare with, on a first round (no remote
+// branch) and on a resumed one, so a change to a file published on the parent branch only shows against
+// it. A base the remote lacks fails, and the error names it.
+func TestPrepareBranchFetchesAPartsParentBranch(t *testing.T) {
+	ctx := context.Background()
+	r := setup(t)
+	const parent, part, file = "feature/9-x", "ai/10-part", "v9.yaml"
+	pushBranch(t, r, parent, file, "published\n")
+	root := filepath.Dir(r.Dir)
+	clone := func(name string) Repo {
+		c := Repo{Dir: filepath.Join(root, name), AuthorName: "ai-bot", AuthorEmail: "ai-bot@example.com"}
+		run(t, root, "git", "clone", "--quiet", "--depth", "1", "--single-branch", "--branch", "main", "file://"+filepath.Join(root, "origin.git"), c.Dir)
+		return c
+	}
+	changed := func(c Repo) string {
+		return strings.TrimSpace(run(t, c.Dir, "git", "diff", "--name-only", "origin/"+parent, "--", file))
+	}
+
+	first := clone("first")
+	if existed, err := first.PrepareBranch(ctx, part, parent); err != nil || existed {
+		t.Fatalf("first round = %t, %v", existed, err)
+	}
+	if got := changed(first); got != "" {
+		t.Errorf("unchanged branch differs from origin/%s: %q", parent, got)
+	}
+	if err := os.WriteFile(filepath.Join(first.Dir, file), []byte("edited\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := changed(first); got != file {
+		t.Errorf("first round: diff against origin/%s = %q, want %s", parent, got, file)
+	}
+	if _, err := first.Commit(ctx, "edit a published version"); err != nil {
+		t.Fatal(err)
+	}
+	if err := first.Push(ctx, part); err != nil {
+		t.Fatal(err)
+	}
+
+	later := clone("later")
+	if existed, err := later.PrepareBranch(ctx, part, parent); err != nil || !existed {
+		t.Fatalf("later round = %t, %v", existed, err)
+	}
+	if got := changed(later); got != file {
+		t.Errorf("later round: diff against origin/%s = %q, want %s", parent, got, file)
+	}
+
+	_, err := clone("missing").PrepareBranch(ctx, part, "feature/gone")
+	if err == nil || !strings.Contains(err.Error(), "fetch the base feature/gone") {
+		t.Errorf("PrepareBranch from a missing base: %v, want it named", err)
+	}
+	if err := clone("reset").ResetBranch(ctx, part, "feature/gone"); err == nil || !strings.Contains(err.Error(), "feature/gone") {
+		t.Errorf("ResetBranch from a missing base: %v, want it named", err)
+	}
+}
+
 // pushMain commits a file change to main on origin, as a merged pull request would.
 func pushMain(t *testing.T, r Repo, file, content, msg string) {
 	t.Helper()

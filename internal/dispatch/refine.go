@@ -316,7 +316,7 @@ func replaceSplit(body string, parts []subticket) string {
 // the repository; the engine replaces the issue body and keeps the ticket in its state, where a
 // human sends feedback (`/ai fix`) or approves it (`/ai approve`).
 func (r *stateRun) refine(ctx context.Context) error {
-	base, done, err := r.readOnlyCheckout(ctx)
+	ctx, base, done, err := r.readOnlyCheckout(ctx)
 	if err != nil {
 		return err
 	}
@@ -354,7 +354,7 @@ type refineInputs struct {
 	previous *designVerdict
 }
 
-// gatherRefine gathers a refinement round's inputs, with base the default branch checked out. The real
+// gatherRefine gathers a refinement round's inputs, with base the branch checked out. The real
 // run and a replay (Service.ReplayRequest) both build their task here, so they match (FR-7).
 func (r *stateRun) gatherRefine(base string) refineInputs {
 	// The decide rules come from the project config alone, in the system prompt (agentFor), never in
@@ -376,19 +376,19 @@ func (r *stateRun) gatherRefine(base string) refineInputs {
 	return in
 }
 
-// readOnlyCheckout prepares a fresh checkout of the default branch for an agent that only reads, and
-// returns that branch and the function that discards the checkout. An earlier run may have left
-// another branch checked out.
-func (r *stateRun) readOnlyCheckout(ctx context.Context) (base string, done func(), err error) {
+// readOnlyCheckout prepares a fresh checkout of the run's base (workBase: the default branch, or a
+// part's parent branch) for an agent that only reads, and returns ctx carrying that base, the branch,
+// and the function that discards the checkout. An earlier run may have left another branch checked out.
+func (r *stateRun) readOnlyCheckout(ctx context.Context) (_ context.Context, base string, done func(), err error) {
 	s := r.s
-	base, err = s.T.DefaultBranch(ctx)
+	base, err = s.workBase(ctx, r.is, r.w)
 	if err != nil {
-		return "", nil, err
+		return ctx, "", nil, err
 	}
 	if _, err := s.States.Work.PrepareBranch(ctx, base, base); err != nil {
-		return "", nil, err
+		return ctx, "", nil, err
 	}
-	return base, func() { _ = s.States.Work.Discard(ctx) }, nil
+	return WithBase(ctx, base), base, func() { _ = s.States.Work.Discard(ctx) }, nil
 }
 
 // runReport runs the agent on task until its reply is a report the engine can deliver, with one more
@@ -560,7 +560,7 @@ func assumptionsReport(ticket string, decides bool) string {
 // cut in the order of A-1; the instructions, the verdict and the answer never are.
 func RefineTask(repo string, is forge.Issue, comments []forge.Comment, base, refined, original string, answer *forge.Comment, verdict verdictTask) task {
 	t := task{
-		fixed(instructionsPart, "", fmt.Sprintf("Refine issue #%d of the repository %s. The repository is checked out in the current directory, on its default branch `%s`, for reading only.\n\n", is.Number, repo, base)),
+		fixed(instructionsPart, "", fmt.Sprintf("Refine issue #%d of the repository %s. The repository is checked out in the current directory, on the branch `%s`, which its pull request targets, for reading only.\n\n", is.Number, repo, base)),
 		originalSection(fmt.Sprintf("## Issue #%d: %s\n\n### Original request\n\n", is.Number, is.Title), original),
 	}
 	if refined != "" {

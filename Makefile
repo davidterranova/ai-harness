@@ -1,7 +1,9 @@
 # Common tasks for the harness binary. The check targets (fmt-check, vet, lint, test, validate) run
 # the same commands as .gitea/workflows/ci.yaml and `checks` in .ai-harness/project.yaml.
 
-BASE  ?= origin/main
+# The engine sets HARNESS_BASE (origin/<the base of the run's pull request>) for its checks; outside a
+# run, origin/main. An explicit BASE= wins over both.
+BASE  ?= $(or $(HARNESS_BASE),origin/main)
 IMAGE ?= git.cbx95.kitesize.fr/ai-bot/harness-runner
 BIN   ?= bin/harness
 DIST  ?= dist
@@ -79,9 +81,10 @@ test-dist-it:
 test-forge-it:
 	HARNESS_FORGE_IT=1 go test ./internal/forge/... -run Conformance -v
 
-# BASE is the target branch; CI passes origin/<base ref>, or HEAD~1 on a push to main.
+# BASE is the target branch; CI passes origin/<base ref>, or HEAD~1 on a push to main. --harness reads
+# the checkout's harness/, even when HARNESS_HOME names the image's catalog.
 validate:
-	go run ./cmd/harness validate --base "$(BASE)"
+	go run ./cmd/harness validate --harness harness --base "$(BASE)"
 
 # Same flags as image/Dockerfile.
 build:

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -17,6 +18,7 @@ import (
 	"time"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/dispatch"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/sandbox"
 )
 
@@ -295,10 +297,88 @@ func TestStartSandboxFailsClosed(t *testing.T) {
 	}
 }
 
+// skipWithoutUnixSockets skips t when the kernel refuses a Unix socket, as the seccomp filter of the
+// engine's own sandbox does (EC-14 of #444): the engine's checks of this repository run there. CI and
+// `make test-sandbox-it` run outside it, so they still run the test in full.
+func skipWithoutUnixSockets(t *testing.T) {
+	t.Helper()
+	ln, err := net.Listen("unix", filepath.Join(t.TempDir(), "probe.sock"))
+	if err != nil {
+		t.Skipf("Unix sockets are refused here (the engine's sandbox?): %v", err)
+	}
+	_ = ln.Close()
+}
+
+// #461 FR-3, FR-4, EC-5, EC-6, NFR-1: a command gets HARNESS_BASE=origin/<the run's base> from the
+// engine: an engine check from its run, an agent's command and its Stop hook's checks from the call's
+// files. A HARNESS_BASE in the engine's own environment never passes, and without a base none is set.
+func TestTheRunsBaseReachesTheCommands(t *testing.T) {
+	t.Setenv(sandbox.BaseVar, "HEAD") // as if an agent's command had exported it
+	sb, argsLog := testSandbox(t)
+	withBase := func(base string) *agent.HookSandbox {
+		h := sb.hookSandbox()
+		h.Base = base
+		return h
+	}
+	tests := []struct {
+		name string
+		run  func(t *testing.T) error
+		want string // "" for no HARNESS_BASE
+	}{
+		{"an engine check of a part", func(t *testing.T) error {
+			_, err := newCheckRunner(sb)(dispatch.WithBase(context.Background(), "feature/442-x"), t.TempDir(), "true")
+			return err
+		}, "origin/feature/442-x"},
+		{"an engine check outside a run", func(t *testing.T) error {
+			_, err := newCheckRunner(sb)(context.Background(), t.TempDir(), "true")
+			return err
+		}, ""},
+		{"an agent's command", func(t *testing.T) error {
+			return runShellPrefix(context.Background(), writePrefixConfig(t, withBase("feature/7-y")), t.TempDir(), t.TempDir(), []string{"true"}, strings.NewReader(""), io.Discard, io.Discard)
+		}, "origin/feature/7-y"},
+		{"the Stop hook's checks", func(t *testing.T) error {
+			hsb, err := hookJobSandbox(withBase("main"))
+			if err != nil {
+				return err
+			}
+			_, err = newCheckRunner(hsb)(context.Background(), t.TempDir(), "true")
+			return err
+		}, "origin/main"},
+		{"an agent's command without a base", func(t *testing.T) error {
+			return runShellPrefix(context.Background(), writePrefixConfig(t, withBase("")), t.TempDir(), t.TempDir(), []string{"true"}, strings.NewReader(""), io.Discard, io.Discard)
+		}, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if err := tt.run(t); err != nil {
+				t.Fatal(err)
+			}
+			b, err := os.ReadFile(argsLog)
+			if err != nil {
+				t.Fatal(err)
+			}
+			args := string(b)
+			if strings.Contains(args, "--setenv\nHARNESS_BASE\nHEAD\n") {
+				t.Errorf("the engine's own HARNESS_BASE passed: %s", args)
+			}
+			set := "--setenv\nHARNESS_BASE\n" + tt.want + "\n"
+			switch {
+			case tt.want == "" && strings.Contains(args, "--setenv\nHARNESS_BASE\n"):
+				t.Errorf("HARNESS_BASE set without a base: %s", args)
+			case tt.want != "" && strings.Count(args, "--setenv\nHARNESS_BASE\n") != 1:
+				t.Errorf("HARNESS_BASE set %d times, want once: %s", strings.Count(args, "--setenv\nHARNESS_BASE\n"), args)
+			case tt.want != "" && !strings.Contains(args, set):
+				t.Errorf("bwrap args lack %q: %s", set, args)
+			}
+		})
+	}
+}
+
 // TD-8, AC-14: startSandbox settles the policy from the domains it is given (the project.yaml the
 // engine loaded), writes it in the run directory, and starts the proxy; the hook configuration names
 // them.
 func TestStartSandboxSettlesThePolicy(t *testing.T) {
+	skipWithoutUnixSockets(t) // the proxy's socket is a real Unix socket
 	sys := sandbox.System{
 		GOOS:     "linux",
 		LookPath: func(string) (string, error) { return "/usr/bin/bwrap", nil },

@@ -331,23 +331,82 @@ func TestContainerOptions(t *testing.T) {
 	}
 }
 
-// startProxy serves a Proxy of policy on a Unix socket, and returns an HTTP client that goes through it
-// and a dialer of the socket.
+// startProxy serves a Proxy of policy on a TCP loopback listener, and returns an HTTP client that goes
+// through it and the listener's address. The proxy's logic does not depend on the listener, and a TCP one
+// works where Unix sockets are refused, as in the engine's own sandbox; TestProxyListen covers the socket.
 func startProxy(t *testing.T, p Policy, dial func(ctx context.Context, network, addr string) (net.Conn, error)) (*http.Client, string) {
 	t.Helper()
-	sock := filepath.Join(t.TempDir(), "proxy.sock")
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
 	px := &Proxy{Policy: p, Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Dial: dial}
+	px.Serve(ln)
+	t.Cleanup(func() { _ = px.Close() })
+	addr := ln.Addr().String()
+	client := &http.Client{Transport: &http.Transport{
+		Proxy: http.ProxyURL(&url.URL{Scheme: "http", Host: "proxy"}),
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, "tcp", addr)
+		},
+	}}
+	return client, addr
+}
+
+// skipWithoutUnixSockets skips t when the kernel refuses a Unix socket, as the seccomp filter of the
+// engine's own sandbox does (EC-14 of #444): the engine's checks of this repository run there. CI and
+// `make test-sandbox-it` run outside it, so they still run the test in full.
+func skipWithoutUnixSockets(t *testing.T) {
+	t.Helper()
+	ln, err := net.Listen("unix", filepath.Join(t.TempDir(), "probe.sock"))
+	if err != nil {
+		t.Skipf("Unix sockets are refused here (the engine's sandbox?): %v", err)
+	}
+	_ = ln.Close()
+}
+
+// #461 NFR-1, EC-6: the engine sets HARNESS_BASE itself, after the filtered environment, so the run's
+// value wins; an inherited one never passes, as the allowlist does not name it.
+func TestBwrapArgsSetTheRunsBase(t *testing.T) {
+	if slices.Contains(EnvAllowed, BaseVar) {
+		t.Fatalf("EnvAllowed names %s", BaseVar)
+	}
+	if env := BaseEnv(""); env != nil {
+		t.Errorf("BaseEnv(\"\") = %q, want none", env)
+	}
+	spec := Spec{Policy: NewPolicy(nil), Env: []string{"PATH=/bin", "HARNESS_BASE=HEAD"}, Set: BaseEnv("feature/x"), Dir: t.TempDir(), Tmp: t.TempDir()}
+	args := strings.Join(spec.BwrapArgs(), "\n")
+	if strings.Contains(args, "HARNESS_BASE\nHEAD") {
+		t.Errorf("the inherited HARNESS_BASE passed:\n%s", args)
+	}
+	set := strings.Index(args, "--setenv\nHARNESS_BASE\norigin/feature/x\n")
+	path := strings.Index(args, "--setenv\nPATH\n/bin\n")
+	if set < 0 || path < 0 || set < path || set > strings.Index(args, "--setenv\nHTTPS_PROXY") {
+		t.Errorf("HARNESS_BASE is not set after the filtered environment and before the proxy:\n%s", args)
+	}
+}
+
+// The proxy's socket is a Unix socket only its owner can use.
+func TestProxyListen(t *testing.T) {
+	skipWithoutUnixSockets(t)
+	sock := filepath.Join(t.TempDir(), "proxy.sock")
+	px := &Proxy{Policy: NewPolicy(nil), Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	if err := px.Listen(sock); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = px.Close() })
-	client := &http.Client{Transport: &http.Transport{
-		Proxy: http.ProxyURL(&url.URL{Scheme: "http", Host: "proxy"}),
-		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			return (&net.Dialer{}).DialContext(ctx, "unix", sock)
-		},
-	}}
-	return client, sock
+	st, err := os.Stat(sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Mode()&os.ModeSocket == 0 || st.Mode().Perm() != 0o600 {
+		t.Errorf("socket mode %v, want a socket with 0600", st.Mode())
+	}
+	c, err := net.Dial("unix", sock)
+	if err != nil {
+		t.Fatalf("dial the socket: %v", err)
+	}
+	_ = c.Close()
 }
 
 // FR-8, EC-6, AC-22: the egress proxy forwards to allowed hosts only; it refuses an IP literal and a
@@ -377,7 +436,7 @@ func TestProxy(t *testing.T) {
 		}
 		return (&net.Dialer{}).DialContext(ctx, network, target)
 	}
-	client, sock := startProxy(t, NewPolicy([]string{"registry.test.dev", "secure.test.dev"}), dial)
+	client, addr := startProxy(t, NewPolicy([]string{"registry.test.dev", "secure.test.dev"}), dial)
 	client.CheckRedirect = nil
 
 	get := func(u string) (int, string, error) {
@@ -404,7 +463,7 @@ func TestProxy(t *testing.T) {
 
 	// CONNECT: allowed for an allowed host, refused for another.
 	connect := func(host string) string {
-		c, err := net.Dial("unix", sock)
+		c, err := net.Dial("tcp", addr)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -132,7 +132,7 @@ func (r Repo) gitIn(ctx context.Context, stdin string, args ...string) (string, 
 // single-branch, so a bare "git fetch origin <branch>" would only fill FETCH_HEAD and leave
 // origin/<branch> missing.
 func (r Repo) PrepareBranch(ctx context.Context, branch, base string) (existed bool, err error) {
-	if _, err := r.git(ctx, "fetch", "--quiet", "origin", remoteRef(base)); err != nil {
+	if err := r.fetchBase(ctx, base); err != nil {
 		return false, err
 	}
 	if _, err := r.git(ctx, "fetch", "--quiet", "origin", remoteRef(branch)); err == nil {
@@ -146,11 +146,20 @@ func (r Repo) PrepareBranch(ctx context.Context, branch, base string) (existed b
 // ResetBranch checks out the branch as a new one from the remote base branch, whatever the remote
 // holds under that name: unlike PrepareBranch it never resumes the remote branch.
 func (r Repo) ResetBranch(ctx context.Context, branch, base string) error {
-	if _, err := r.git(ctx, "fetch", "--quiet", "origin", remoteRef(base)); err != nil {
+	if err := r.fetchBase(ctx, base); err != nil {
 		return err
 	}
 	_, err := r.git(ctx, "checkout", "--quiet", "-B", branch, "origin/"+base)
 	return err
+}
+
+// fetchBase fetches the base branch as origin/<base>; its error names the base, which git's own does not
+// (#461, EC-4).
+func (r Repo) fetchBase(ctx context.Context, base string) error {
+	if _, err := r.git(ctx, "fetch", "--quiet", "origin", remoteRef(base)); err != nil {
+		return fmt.Errorf("fetch the base %s: %w", base, err)
+	}
+	return nil
 }
 
 // ForcePush pushes the current HEAD to the branch on origin, replacing what the branch held. It is

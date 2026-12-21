@@ -35,6 +35,9 @@ type Spec struct {
 	Policy Policy
 	// Env is the engine's environment, filtered through Policy.Env.
 	Env []string
+	// Set are variables the engine sets itself (KEY=VALUE), such as the run's HARNESS_BASE. They are not
+	// filtered through Policy.Env and come after Env, so they override an inherited value of the same name.
+	Set []string
 	// Dir is the checkout: writable, the command's working directory.
 	Dir string
 	// Tmp is the call's own temporary directory: writable, TMPDIR.
@@ -104,6 +107,11 @@ func (s Spec) BwrapArgs() []string {
 		k, v, _ := strings.Cut(kv, "=")
 		a = append(a, "--setenv", k, v)
 	}
+	for _, kv := range s.Set {
+		if k, v, ok := strings.Cut(kv, "="); ok {
+			a = append(a, "--setenv", k, v)
+		}
+	}
 	proxy := "http://" + ProxyAddr
 	a = append(a,
 		"--setenv", "HTTPS_PROXY", proxy, "--setenv", "HTTP_PROXY", proxy,
@@ -150,6 +158,20 @@ func Command(ctx context.Context, spec Spec) *exec.Cmd {
 	// bwrap itself gets no credential either: --clearenv covers the command, this covers bwrap.
 	cmd.Env = FilterEnv(spec.Env, []string{"PATH"})
 	return cmd
+}
+
+// BaseVar is the variable that names the run's base to a command: origin/<the branch the run's pull
+// request targets> (#461). The engine sets it (Spec.Set); it is not in EnvAllowed, so an inherited value
+// never passes (NFR-1).
+const BaseVar = "HARNESS_BASE"
+
+// BaseEnv is the engine-set variable of the run's base branch: HARNESS_BASE=origin/<base>; none when base
+// is empty (EC-5).
+func BaseEnv(base string) []string {
+	if base == "" {
+		return nil
+	}
+	return []string{BaseVar + "=origin/" + base}
 }
 
 // FilterEnv keeps the variables of env named in allowed.

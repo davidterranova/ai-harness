@@ -18,7 +18,8 @@ var testLine = regexp.MustCompile(`(?m)^TEST:\s*(.+)$`)
 // request yet: a human confirms the reproduction, and the fix continues on the same branch.
 func (r *stateRun) reproduce(ctx context.Context) error {
 	s, number := r.s, r.is.Number
-	base, err := s.T.DefaultBranch(ctx)
+	// A part's reproducer starts from its parent branch, as its fix does (#461).
+	base, err := s.workBase(ctx, r.is, r.w)
 	if err != nil {
 		return err
 	}
@@ -27,6 +28,7 @@ func (r *stateRun) reproduce(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	ctx = WithBase(ctx, base)
 	merge, err := r.bringUpToDate(ctx, branch, base, resumed)
 	if err != nil {
 		return err
