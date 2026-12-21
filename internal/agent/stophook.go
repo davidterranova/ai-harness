@@ -43,6 +43,11 @@ type HookSandbox struct {
 	// outside the sandbox, which then runs its checks in the sandbox (TD-1).
 	HookCommand string `json:"hook_command,omitempty"`
 	HookConfig  string `json:"hook_config,omitempty"`
+	// GuardCommand is set in a call's sandbox configuration only, when the call delegates: the exact
+	// command of the scout guard's hook in the --agents file (#468). The shell prefix runs that command,
+	// and only that one, as `harness scout-guard` outside the sandbox, with the hook input on stdin: the
+	// guard reads nothing else, and its exit status must reach the CLI.
+	GuardCommand string `json:"guard_command,omitempty"`
 	// Base is set in a call's files only: the branch the run's pull request targets (Request.Base). The
 	// shell prefix and the Stop hook's checks give their commands HARNESS_BASE=origin/<Base> (#461).
 	Base string `json:"base,omitempty"`
@@ -198,6 +203,9 @@ func (h *hookFiles) write(ctx context.Context, req Request, exe string, sb *Hook
 		if req.StopHook != nil {
 			call.HookConfig = hookConfig
 			call.HookCommand = hookCommand(exe, hookConfig)
+		}
+		if req.Delegation.On {
+			call.GuardCommand = scoutGuardCommand(exe)
 		}
 		prefix, err := h.writeSandbox(exe, checkoutDir, &call)
 		if err != nil {

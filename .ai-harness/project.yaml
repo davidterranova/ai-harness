@@ -2,8 +2,20 @@
 workflows:
   default: feature
   enabled:
-    feature: 9   # new tickets; tickets pinned to an older version keep its rules (D10)
-    bug: 1
+    feature: 10  # new tickets; tickets pinned to an older version keep its rules (D10)
+    bug: 2
+
+# Involvement level (docs/usage.md#involvement-level). Under auto:
+# - the refiner, the architect and the implementer decide open points and record them, and ask only
+#   about an unclear goal, a missing threshold or a costly option nothing favours;
+# - the engine moves a clean round on by itself: a refined or designed ticket to Todo, then In
+#   Progress, and a bug whose test it has seen fail from Confirm to Fix, each with a 🤖 line in the
+#   round's report (feature@10 and bug@2 only; a ticket pinned to feature@9 or bug@1 waits as before);
+# - a new feature issue skips Backlog and goes straight to Refinement; a new bug still enters Triage;
+# - merging stays manual, and the ticket budget below stays the cost guard.
+# To steer one ticket, comment `/ai stop`, or give `--autonomy guided` (or `standard`) on
+# `/ai refine`, `/ai approve` or `/ai start`.
+autonomy: auto
 
 # Must pass before an agent's change is pushed. They run in the checkout, in the runner image's
 # Go variant (harness-runner:<tag>-go). The engine sets HARNESS_BASE to origin/<the branch the run's
@@ -17,6 +29,8 @@ checks:
 
 # The refiner decides open points on its own, and asks only about an unclear goal, a missing
 # threshold or a costly option nothing favours (docs/usage.md).
+# auto already has every agent decide; questions: decide stays so that a ticket set to
+# `--autonomy standard` keeps a deciding refiner (its architect and implementer then ask).
 # A challenger reads a refined ticket in the same job only when it is risky: the refiner's design
 # verdict is `required`, or the ticket has a proposed split (the refiner's, or a kept architect
 # split). The refiner then applies its amend findings. Any other round says the challenge was skipped

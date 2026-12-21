@@ -88,7 +88,8 @@ func runSandboxExec(ctx context.Context, args []string, stderr io.Writer) error 
 // byte, to the hook command the engine wrote in the configuration, which the sandbox cannot write,
 // runs `harness check-hook` with that configuration in this process, not through a shell. check-hook
 // needs the policy and the hook state the sandbox hides or keeps read-only, and runs its checks in the
-// sandbox itself. Any other command, a hook command with anything added included, runs in the sandbox.
+// sandbox itself. The scout guard's hook command is the second exception. Any other command, a hook
+// command with anything added included, runs in the sandbox.
 func runShellPrefix(ctx context.Context, config, dir, tmp string, argv []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	cfg, err := agent.ReadHookSandbox(config)
 	if err != nil {
@@ -97,6 +98,11 @@ func runShellPrefix(ctx context.Context, config, dir, tmp string, argv []string,
 	command := strings.Join(argv, " ")
 	if cfg.HookCommand != "" && cfg.HookConfig != "" && command == cfg.HookCommand {
 		return runCheckHook(ctx, []string{"--config", cfg.HookConfig}, stdin, stdout, stderr)
+	}
+	// The scout guard's hook (#468), byte for byte, runs in this process too: it reads the hook input on
+	// stdin only, and its refusal must reach the CLI as exit status 2.
+	if cfg.GuardCommand != "" && command == cfg.GuardCommand {
+		return runScoutGuard(stdin, stderr)
 	}
 	sb, err := hookJobSandbox(cfg)
 	if err != nil {

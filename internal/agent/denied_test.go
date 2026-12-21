@@ -56,7 +56,15 @@ func TestEveryRunDeniesTheSchedulingTools(t *testing.T) {
 						what += ", resumed"
 					}
 					args := Args(req, InputFiles{Prompt: "prompt-file", Agents: "agents-file"})
-					wantEngineDenied(t, what+": --disallowedTools", flagValues(args, "--disallowedTools"))
+					session := flagValues(args, "--disallowedTools")
+					wantEngineDenied(t, what+": --disallowedTools", session)
+					// Every rule of engineDenied is on the session's command line, which holds it for the
+					// scout too; the scout's definition holds its bare names only (#468).
+					for _, rule := range engineDenied {
+						if !slices.Contains(session, rule) {
+							t.Errorf("%s: --disallowedTools lack %q", what, rule)
+						}
+					}
 					if d.On {
 						wantEngineDenied(t, what+": scout's disallowedTools", subagents(t, req)[SubagentScout].DisallowedTools)
 					}

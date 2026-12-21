@@ -125,17 +125,12 @@ func (d Delegation) String() string {
 // never gets them, whatever the main agent allows.
 var writingRules = []string{"Edit", "Write", "MultiEdit", "NotebookEdit", "Bash(git rm", "Bash(git mv", "Bash(mkdir", "Bash(go mod tidy", "Bash(gofmt"}
 
-// scoutDenied are rules the searching subagent is refused on top of the main agent's deny list: every
-// file-writing tool, and the allowed commands that can rewrite the checkout (`make fmt` runs `gofmt -w`,
-// `golangci-lint run --fix` fixes in place). A deny rule wins over an allow rule, so this holds even when
-// the main agent allows `Bash(make:*)` or `Bash(golangci-lint:*)`.
-var scoutDenied = []string{
-	"Edit", "Write", "MultiEdit", "NotebookEdit",
-	"Bash(gofmt:*)", "Bash(git rm:*)", "Bash(git mv:*)", "Bash(mkdir:*)", "Bash(go mod tidy:*)",
-	"Bash(make fmt:*)", "Bash(make clean:*)", "Bash(make build:*)", "Bash(make dist:*)", "Bash(make skill:*)", "Bash(make install-skill:*)",
-	"Bash(golangci-lint fmt:*)", "Bash(golangci-lint migrate:*)", "Bash(golangci-lint custom:*)",
-	"Bash(golangci-lint run --fix:*)", "Bash(golangci-lint run * --fix:*)", "Bash(golangci-lint --fix:*)",
-}
+// scoutDenied are the tools the searching subagent is refused on top of the main agent's: every
+// file-writing tool. They are bare names, as every entry of the scout's disallowedTools must be (see
+// subagentArgs). The commands that can rewrite the checkout (`make fmt` runs `gofmt -w`, `golangci-lint
+// run --fix` fixes in place, `git rm`, `mkdir`, …) are refused by the scout guard (ScoutRefuses), the
+// PreToolUse hook of the scout's Bash, whatever Bash rules the session allows.
+var scoutDenied = []string{"Edit", "Write", "MultiEdit", "NotebookEdit"}
 
 func writes(rule string) bool {
 	return slices.ContainsFunc(writingRules, func(p string) bool { return strings.HasPrefix(rule, p) })
@@ -188,12 +183,16 @@ func broad(rule string) bool {
 // scoutTools are the scout's tools: the main agent's allow list without the rules that write, and with
 // each rule for a broad command replaced by the checks of scoutChecks it covers. Every rule it returns is
 // covered by one of the main agent's, so the scout never gets more than the main agent. A main agent's
-// general Bash is never passed on: how the scout runs commands under it is #468's to design.
+// general Bash (#445) passes on as the scout's Bash, which the scout guard holds read-only.
+//
+// The CLI reads a `Bash(pattern)` entry of a subagent's tools as the whole Bash tool: it narrows no
+// command (#468). The scout's commands are bounded by the session's rules, the sandbox and the scout
+// guard; these rules only choose the tools and tell the scout, through the CLI, what it is for.
 func scoutTools(allow []string) []string {
 	var tools []string
 	for _, rule := range allow {
 		switch {
-		case writes(rule), rule == GeneralBash:
+		case writes(rule):
 		case broad(rule):
 			for _, c := range scoutChecks {
 				if covers(rule, c) && !slices.Contains(tools, c) {
@@ -218,6 +217,35 @@ type subagentDef struct {
 	DisallowedTools []string `json:"disallowedTools"`
 	Model           string   `json:"model"`
 	MaxTurns        int      `json:"maxTurns"`
+	// Hooks are the subagent's own hooks, which the CLI runs for its calls only: the scout guard.
+	Hooks map[string][]hookMatcher `json:"hooks,omitempty"`
+}
+
+// hookMatcher is one entry of a hook event in Claude settings: the tools it matches and its commands.
+type hookMatcher struct {
+	Matcher string        `json:"matcher"`
+	Hooks   []hookHandler `json:"hooks"`
+}
+
+type hookHandler struct {
+	Type    string `json:"type"`
+	Command string `json:"command"`
+}
+
+// bareNames keeps the rules that name a whole tool, dropping every `Tool(pattern)` rule.
+func bareNames(rules []string) []string {
+	var out []string
+	for _, r := range rules {
+		if !strings.Contains(r, "(") && !slices.Contains(out, r) {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// isBash reports whether a tool entry grants the Bash tool, bare or as a rule.
+func isBash(tool string) bool {
+	return tool == "Bash" || strings.HasPrefix(tool, "Bash(")
 }
 
 const scoutPrompt = `You are a scout working for a main agent that has briefed you. Do exactly what the brief asks: search the checkout and read its files with Read, Grep and Glob. You cannot edit files and you must not try.
@@ -227,22 +255,39 @@ Return only what the main agent needs: file paths with line numbers, short quote
 // and the tool rule that allows only it. The scout's tools are the main agent's (allow and deny, with
 // the repository's additions) and never more: it loses what writes, may not start subagents, and is
 // refused the tools of engineDenied. A run without delegation gets no JSON and no rules.
-func (d Delegation) subagentArgs(allow, deny []string) (defs string, allowRules, denyRules []string) {
+//
+// The scout's disallowedTools hold bare tool names only (#468): the CLI reads a `Tool(pattern)` entry
+// there as the whole tool, so `Read(//proc/**)` took Read from the scout, and with the Grep and Glob
+// rules of engineDenied it had no tool left and the CLI refused to start it. The pattern rules of the
+// main agent's deny list (with the repository's additions) and of engineDenied hold for the scout
+// through the session's --disallowedTools (Args), which the CLI applies to subagents' calls too. A
+// `Bash(pattern)` entry of its tools narrows no command either, so the scout stays read-only through
+// guard, the command of the PreToolUse hook on its Bash (ScoutRefuses). With no guard (no harness
+// executable to run it), the scout gets no Bash at all.
+func (d Delegation) subagentArgs(allow, deny []string, guard string) (defs string, allowRules, denyRules []string) {
 	if !d.On {
 		return "", nil, nil
 	}
 	subDeny := append(slices.Clone(deny), "Agent", "Task")
 	subDeny = append(subDeny, engineDenied...)
-	subagents := map[string]subagentDef{
-		SubagentScout: {
-			Description:     "Searches the checkout, extracts from files, git history and command output, and runs build, test, vet and lint commands, returning only what matters. Cannot edit files.",
-			Prompt:          scoutPrompt,
-			Tools:           scoutTools(allow),
-			DisallowedTools: append(slices.Clone(subDeny), scoutDenied...),
-			Model:           d.M2,
-			MaxTurns:        d.MaxTurns,
-		},
+	subDeny = append(subDeny, scoutDenied...)
+	scout := subagentDef{
+		Description: "Searches the checkout, extracts from files, git history and command output, and runs build, test, vet and lint commands, returning only what matters. Cannot edit files.",
+		Prompt:      scoutPrompt,
+		Tools:       scoutTools(allow),
+		Model:       d.M2,
+		MaxTurns:    d.MaxTurns,
 	}
+	if guard != "" {
+		scout.Hooks = map[string][]hookMatcher{
+			"PreToolUse": {{Matcher: "Bash", Hooks: []hookHandler{{Type: "command", Command: guard}}}},
+		}
+	} else {
+		scout.Tools = slices.DeleteFunc(scout.Tools, isBash)
+		subDeny = append(subDeny, "Bash")
+	}
+	scout.DisallowedTools = bareNames(subDeny)
+	subagents := map[string]subagentDef{SubagentScout: scout}
 	allowRules = []string{"Agent(" + SubagentScout + ")"}
 	raw, err := json.Marshal(subagents)
 	if err != nil {

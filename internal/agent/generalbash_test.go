@@ -37,13 +37,18 @@ func TestShippedAgentsHaveGeneralBashAndTheEngineDenials(t *testing.T) {
 			}
 			if a.Delegate {
 				scout := subagents(t, Request{Agent: a, Task: "t", Delegation: cfg.Plan(a, false)})[SubagentScout]
+				// A bare name in the scout's definition, a pattern rule on the session's (#468).
 				for _, w := range want {
-					if !slices.Contains(scout.DisallowedTools, w) {
+					where := scout.DisallowedTools
+					if strings.Contains(w, "(") {
+						where = denied
+					}
+					if !slices.Contains(where, w) {
 						t.Errorf("the scout is not refused %q", w)
 					}
 				}
-				if slices.Contains(scout.Tools, GeneralBash) {
-					t.Error("the scout has general Bash")
+				if slices.Contains(scout.Tools, GeneralBash) && len(scout.Hooks["PreToolUse"]) == 0 {
+					t.Error("the scout has general Bash without the scout guard")
 				}
 			}
 		})

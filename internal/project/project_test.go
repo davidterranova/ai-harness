@@ -1,6 +1,7 @@
 package project
 
 import (
+	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -226,10 +227,35 @@ func TestPolicyAt(t *testing.T) {
 	}
 }
 
-// TestThisRepositoryQuestions holds AC-46 of #373, under F-5 (b): this repository keeps
-// refinement.questions: decide (A-3), so its refiner decides, and its architect and implementer
-// decide only once a later change sets the top-level questions key.
+// TestThisRepositoryQuestions holds FR-8 of #473: this repository runs at autonomy: auto, so its
+// refiner, architect and implementer decide, and it keeps refinement.questions: decide (A-2) so that a
+// ticket set to --autonomy standard still has a deciding refiner (EC-3).
 func TestThisRepositoryQuestions(t *testing.T) {
+	cfg := thisRepository(t)
+	if got := cfg.Level(); got != AutonomyAuto {
+		t.Errorf("the level is %q in .ai-harness/project.yaml, want %q", got, AutonomyAuto)
+	}
+	if got, want := cfg.PolicyAt(cfg.Level()), (Policy{Decides: true, RefinerDecides: true}); got != want {
+		t.Errorf("the policy at the level of .ai-harness/project.yaml is %+v, want %+v", got, want)
+	}
+	if !cfg.RefinerDecides() {
+		t.Errorf("the refiner's questions setting is %q in .ai-harness/project.yaml, want decide", cfg.Refinement.Questions)
+	}
+}
+
+// TestThisRepositoryWorkflows holds FR-8 of #473: new tickets of this repository get feature@10 and
+// bug@2.
+func TestThisRepositoryWorkflows(t *testing.T) {
+	cfg := thisRepository(t)
+	want := map[string]int{"feature": 10, "bug": 2}
+	if !maps.Equal(cfg.Enabled, want) {
+		t.Errorf("the enabled workflows of .ai-harness/project.yaml are %v, want %v", cfg.Enabled, want)
+	}
+}
+
+// thisRepository decodes this repository's .ai-harness/project.yaml.
+func thisRepository(t *testing.T) Config {
+	t.Helper()
 	raw, err := os.ReadFile("../../.ai-harness/project.yaml")
 	if err != nil {
 		t.Fatal(err)
@@ -238,12 +264,7 @@ func TestThisRepositoryQuestions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !cfg.RefinerDecides() {
-		t.Errorf("the refiner's questions setting is %q in .ai-harness/project.yaml, want decide", cfg.Refinement.Questions)
-	}
-	if cfg.Decides() {
-		t.Errorf("the questions setting of the architect and the implementer is %q in .ai-harness/project.yaml, want ask", cfg.Questions)
-	}
+	return cfg
 }
 
 // TestRefinementChallenge holds FR-1 to FR-3 of #334: refinement.challenge is off, risky or on, missing
@@ -301,15 +322,7 @@ func TestChallengesOfAZeroConfig(t *testing.T) {
 // TestThisRepositoryChallenges holds FR-31: the harness's own project.yaml turns the challenge on, for
 // every round or for the risky ones (AC-46; #334 AC-27).
 func TestThisRepositoryChallenges(t *testing.T) {
-	raw, err := os.ReadFile("../../.ai-harness/project.yaml")
-	if err != nil {
-		t.Fatal(err)
-	}
-	cfg, err := Decode(raw)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if m := cfg.Challenges(); m != ChallengeOn && m != ChallengeRisky {
+	if m := thisRepository(t).Challenges(); m != ChallengeOn && m != ChallengeRisky {
 		t.Errorf("refinement.challenge is %q in .ai-harness/project.yaml, want on or risky", m)
 	}
 }
