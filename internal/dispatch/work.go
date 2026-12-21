@@ -1168,7 +1168,7 @@ func ticketTask(verb, repo string, is forge.Issue, comments []forge.Comment, bra
 	}
 	t := task{
 		fixed(instructionsPart, "", instructions),
-		clipped(ticketBodyPart, rankTicketBody, fmt.Sprintf("## Issue #%d: %s\n\n", is.Number, is.Title), nextactions.Strip(is.Body), ticketBodyLimit, "\n"),
+		clipped(ticketBodyPart, rankTicketBody, fmt.Sprintf("## Issue #%d: %s\n\n", is.Number, is.Title), nextactions.Strip(is.Body), noLimit, "\n"),
 		discussionSection(comments),
 	}
 	return t.and(answerSection(answer)...)

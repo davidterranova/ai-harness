@@ -33,36 +33,42 @@ func TestClip(t *testing.T) {
 }
 
 func TestClipStatesACutInsideAMermaidBlock(t *testing.T) {
-	s := "```mermaid\nflowchart LR\n" + strings.Repeat("  A --> B\n", ticketBodyLimit/10) + "```"
-	got := clip(s, ticketBodyLimit)
-	if !strings.HasSuffix(got, fmt.Sprintf("the text is %d bytes long and only the first %d are shown.)_", len(s), ticketBodyLimit)) {
+	const limit = 64000
+	s := "```mermaid\nflowchart LR\n" + strings.Repeat("  A --> B\n", limit/10) + "```"
+	got := clip(s, limit)
+	if !strings.HasSuffix(got, fmt.Sprintf("the text is %d bytes long and only the first %d are shown.)_", len(s), limit)) {
 		t.Errorf("the cut note must follow the cut text, got the end %q", got[len(got)-120:])
 	}
 }
 
-func TestReviewTaskStatesACutOfThePullRequestDescription(t *testing.T) {
+// FR-3, #465: the review task cuts the pull request description only when the task is over its limit.
+func TestReviewTaskCutsThePullRequestDescriptionOnlyToFit(t *testing.T) {
 	is := forge.Issue{Number: 1, Title: "t", Body: "b"}
 	tests := []struct {
-		name     string
-		size     int
-		wantNote string
+		name string
+		size int
+		cut  bool
 	}{
-		{"cut", 7000, "the text is 7000 bytes long and only the first 6000 are shown"},
-		{"at the limit", 6000, ""},
-		{"short", 100, ""},
+		{"over the task's limit", taskLimit + 1000, true},
+		{"far over the old limit of its own", 30000, false},
+		{"short", 100, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			desc := strings.Repeat("d", tt.size)
-			task := ReviewTask("o/r", is, forge.PullRequest{Number: 2, Body: desc}, "checks", firstRound).String()
-			if tt.wantNote == "" {
-				if !strings.Contains(task, desc) || strings.Contains(task, "Cut here to fit") {
-					t.Errorf("the description must appear whole, with no cut note")
-				}
-				return
+			got, cut, err := ReviewTask("o/r", is, forge.PullRequest{Number: 2, Body: desc}, "checks", firstRound).fit(taskLimit)
+			if err != nil {
+				t.Fatal(err)
 			}
-			if !strings.Contains(task, tt.wantNote) || strings.Contains(task, desc) {
-				t.Errorf("the task must cut the description and state it (%q)", tt.wantNote)
+			if cut != tt.cut {
+				t.Errorf("fit cut = %t, want %t", cut, tt.cut)
+			}
+			if len(got) > taskLimit {
+				t.Errorf("the task is %d bytes, over the limit of %d", len(got), taskLimit)
+			}
+			whole := strings.Contains(got, desc)
+			if noted := strings.Contains(got, "Cut here to fit") || strings.Contains(got, "Left out to fit"); whole == tt.cut || noted != tt.cut {
+				t.Errorf("whole description %t, cut note %t; want the description whole and no note unless the task is over its limit", whole, noted)
 			}
 		})
 	}

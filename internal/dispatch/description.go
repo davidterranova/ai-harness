@@ -14,9 +14,6 @@ import (
 // its pull request: the rest of the report, after the line, is the new description.
 var descriptionLine = regexp.MustCompile(`(?m)^PR_DESCRIPTION:[ \t]*`)
 
-// descriptionLimit is how much of the current description the implementer's task shows.
-const descriptionLimit = 32000
-
 // splitDescription takes the PR_DESCRIPTION: block off the end of a report. It returns the report
 // without the block, and the new description, empty when the report has no block or an empty one.
 func splitDescription(report string) (rest, description string) {
@@ -42,7 +39,7 @@ The pull request already exists, so your report goes into the commit message and
 
 When the review or the ticket asks you to change this description (a missing section, a wrong summary), end your report with a line `+"`PR_DESCRIPTION:`"+` followed by the whole new description, in Markdown, after everything else. The engine replaces the description with it; keep the line `+"`Closes #%d`"+`. A change to the description alone is a complete round: you need not change a file for it. Without that line, the description stays as it is.
 `, n)
-	s := clipped(descriptionPart, rankDescription, head, nextactions.Strip(pr.Body), descriptionLimit, tail)
+	s := clipped(descriptionPart, rankDescription, head, nextactions.Strip(pr.Body), noLimit, tail)
 	s.wrap = quoteBlock
 	return s
 }

@@ -392,9 +392,6 @@ func (r *stateRun) checkReport(ctx context.Context) (string, error) {
 	return b.String(), nil
 }
 
-// prBodyLimit is how much of the pull request description a review task holds.
-const prBodyLimit = 6000
-
 // approveHeading starts the review of an approval.
 const approveHeading = aiReviewHeading + " no blocking issue found.** A human still approves and merges."
 
@@ -405,8 +402,8 @@ func ReviewTask(repo string, is forge.Issue, pr forge.PullRequest, checks string
 	t := task{
 		fixed(instructionsPart, "", fmt.Sprintf("This is review round %d of %d.\n\nReview pull request #%d of the repository %s: branch `%s` into `%s`. The branch is checked out in the current directory; %s\n\n",
 			rr.Round, rr.Cap, pr.Number, repo, pr.Head, pr.Base, changeInstructions(pr, rr))),
-		clipped(ticketBodyPart, rankTicketBody, fmt.Sprintf("## Ticket #%d: %s\n\n", is.Number, is.Title), nextactions.Strip(is.Body), ticketBodyLimit, "\n\n"),
-		clipped(descriptionPart, rankDescription, "## Pull request description\n\n", nextactions.Strip(pr.Body), prBodyLimit, "\n\n"),
+		clipped(ticketBodyPart, rankTicketBody, fmt.Sprintf("## Ticket #%d: %s\n\n", is.Number, is.Title), nextactions.Strip(is.Body), noLimit, "\n\n"),
+		clipped(descriptionPart, rankDescription, "## Pull request description\n\n", nextactions.Strip(pr.Body), noLimit, "\n\n"),
 		fixed(checksPart, "", "## Checks\n\n"+checks+"\n"),
 	}
 	if rr.Prev != nil {
