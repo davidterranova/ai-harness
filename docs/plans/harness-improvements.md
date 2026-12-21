@@ -55,10 +55,10 @@ The rows are in priority order: the open items first, by impact, then the done i
 |---|---|---|---|---|---|---|
 | ◐ | 22 | ai-harness moves to `feature@10` and `autonomy: auto` | Friction: highest (81 `/ai start`, 97 `/ai approve` in a week) | XS | 5, 6 | #473 |
 | ◐ | 23 | Preflight: check the agent environment before a paid run, and smoke-test each runner image | Waste, quality (40 of 58 `PROBLEM:` lines) | M | – | #474 |
-| ☐ | 24 | A budget by ticket size, and a refusal at the budget is not a failed run | Friction: high (30 raises, 27 refused runs) | S | 17 | |
+| ◐ | 24 | A budget by ticket size, and a refusal at the budget is not a failed run | Friction: high (30 raises, 27 refused runs) | S | 17 | #480 |
 | ◐ | 25 | Give agents the whole ticket: size task parts against the task limit | Quality (planners read cut tickets) | M | – | #458 (#465 done; #466 open) |
 | ◐ | 20 | Credential out of the agent's reach, sandbox, general Bash | Unhobbling, onboarding | XL | – | #444 (PR #447) done; part 2: #445 |
-| ☐ | 26 | The implementer checks every acceptance criterion before it stops | Cost (review rounds), quality | S | 19 | |
+| ◐ | 26 | The implementer checks every acceptance criterion before it stops | Cost (review rounds), quality | S | 19 | #481 |
 | ☐ | 27 | Let the retro run: apply #435's digest handoff, and list unapplied CI handoffs | Self-improvement (the retro never ran) | XS | 18 | |
 | ☐ | 28 | Digest numbers to trust: budget raises, refusals, budgets of the time | Self-improvement | S | 14 | |
 | ☐ | 29 | `/ai fix` on a failing pull request gets the CI failure | Quality, friction | S | – | |
@@ -116,6 +116,8 @@ Sizes: XS under an hour, S a day or less, M a few days, L a week, XL more.
 
 ### 24. A budget by ticket size, and a refusal at the budget is not a failed run
 
+**Issue:** #480.
+
 **Problem.** At $20, the budget still stops this repository's tickets, and a person still raises it every time: the stop protects nothing (the same finding as #1, one level up). One number for every ticket is too much for a one-line fix and too little for a large ticket. A refused run is also counted as a failed run, which hides real failures (see #28).
 
 **Evidence.** Week of #463: 30 budget raises, 27 runs refused at the budget, 27 of the 52 "failed" runs. Large tickets end near or above $20: #240 124%, #263 101%, #438 97%, #307 96%, #373 91%, #435 82%.
@@ -123,6 +125,7 @@ Sizes: XS under an hour, S a day or less, M a few days, L a week, XL more.
 **Proposal.**
 - `limits.ticket_budget_usd_by_size` in `project.yaml`, keyed by the refiner's `SIZE:` line (#17): for example `small: 10`, `medium: 20`, `large: 40`. A ticket with no size, or a size the map lacks, keeps `limits.ticket_budget_usd`. A part of a split takes its own size. `--budget` still wins, and `limits.max_ticket_budget_usd` stays the ceiling.
 - Set ai-harness's values from the spend of its closed tickets by size (`harness stats`), and say where they come from in the comment.
+- The size comes from an agent, the refiner, so its output now sets a budget. Bound it: the largest size's budget never exceeds `limits.max_ticket_budget_usd`, the size in force is the one in the description that a person approved, and a size a person edits there counts like the refiner's.
 - The refusal message names the ticket's size, the budget that applied and where it came from, and the one command that raises it.
 - A refused run is recorded with its own outcome, not as a failure, so `harness stats` and the digest count it apart (the counting is #28).
 
@@ -431,13 +434,17 @@ Where the board departs from the flowchart, on purpose:
 
 ### 26. The implementer checks every acceptance criterion before it stops
 
+**Issue:** #481.
+
 **Problem.** Among the classified blocking findings, a missed requirement is by far the most common. Each one costs a review round: an implementer fix run and another review. The Stop hook (#19) makes the implementer pass the project checks before it stops, but nothing makes it check the ticket's acceptance criteria.
 
 **Evidence.** Week of #463: 127 blocking findings, of which 28 `requirement`, 9 `test`, 5 `design`, 3 `bug` and 82 not recorded. 49 review rounds asked for changes on 33 reviewed tickets. This week's mean run cost was ~$1.67 for the implementer and ~$0.76 for the reviewer.
 
+A sample (2026-12-21) of the 23 `[requirement]` blocking findings in the reviews of 27 recent pull requests (#399 to #472): 7 are "no test holds AC-n", for behaviour that exists (#413 ×3, #440 ×2, #456, #469); 8 are real misses (FR-9 not built in #441, a docs header in #443, the Stop hook dead under the sandbox in #453, …); 6 are one scope mismatch repeated over two rounds (#437 says `Closes #430` but delivers only half of it, a split problem, not an implementer's miss); 2 are judgment calls (#439, #452). A coverage list catches the first group by construction, and an AC walk before stopping catches part of the second.
+
 **Proposal.**
-- First, read about ten of the 28 `requirement` findings: are they real misses, or the reviewer reading an AC more strictly than the ticket meant? If the latter, the fix goes to `reviewer.md` or the refinement template instead.
-- If they are real misses: the implementer's report gets a coverage list, one line per AC-n of the ticket (or of the part): the test that checks it, or why none does.
+- The implementer's report gets a coverage list, one line per AC-n of the ticket (or of the part): the test that checks it, or why none can (a docs change, a manual step).
+- Before it stops, the implementer walks each FR-n and AC-n against its own diff, so the list is the result of a check, not a summary.
 - The engine reads the ticket's AC IDs and asks once more, as for a missing `COMMIT:` line, when the list leaves one out. It does not judge the answers.
 - The reviewer starts from the list, and raises a `requirement` finding only where an entry is wrong or missing.
 
@@ -958,6 +965,6 @@ The blog: prefer general tools with simple interfaces, and keep narrow ones only
 
 1. Now, by a person: #27's first step, applying #440's `digest.yaml` handoff, so the next Monday's retro runs.
 2. Next: #22 (#473, a configuration change) and #23 (#474). Finish what is in progress beside them: #25 (#466), #20 part 2 (#445) and the scout's tools (#468, which #23 then guards).
-3. Then #24, #26 and the rest of #27, then #28. #26 starts by reading the `requirement` findings, and may end in the reviewer's prompt instead.
+3. Then #24 (#480) and #26 (#481), then the rest of #27, then #28.
 4. #29 and #30 when the digest shows them again; #30 earlier if `autonomy: auto` (#22) starts a ticket before its dependency.
 5. Turn on a cell of #17's map, one at a time, once a `harness eval` run compares `default` and `strong` on the eval set for it.
