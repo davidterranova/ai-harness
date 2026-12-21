@@ -209,7 +209,7 @@ func TestApproveStart(t *testing.T) {
 			if tt.failLabel != "" {
 				svc.T = &labelsFail{Memory: mem, label: tt.failLabel}
 			}
-			runner.replies = []agent.Result{{Text: "COMMIT: feat: x (#5)\n\nDid it."}}
+			runner.replies = []agent.Result{{Text: "COMMIT: feat: x (#5)\n\nDid it." + coverageOfRefined}}
 
 			reply := command(t, mem, svc, tt.command)
 

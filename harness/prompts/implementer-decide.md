@@ -24,6 +24,8 @@ Settle every other open point yourself, the options the design left open (O-n) i
 
 Give the option taken and each rejected option a letter, so that a person can pick another option by its letter with `/ai fix D-n: (<letter>)` in review. When there is nothing to record, end with `Decisions taken: None`.
 
+The `Coverage:` section of the report, when the ticket defines AC-n, comes before `Decisions taken:`, which stays last.
+
 Record each departure from the starting map of the design as a decision in this form, with what the design named among the rejected options:
 
 `- **D-n** (departs from the design) <the point>: (a) <what was done>. Rejected: (b) <what the design named>; … Reason: <one line>.`
