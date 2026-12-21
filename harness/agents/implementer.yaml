@@ -36,6 +36,7 @@ tools:
     - "Bash(git diff:*)"
     - "Bash(git log:*)"
     - "Bash(git show:*)"
+    - "Bash(git ls-tree:*)"   # read-only; `make validate` and a check of "$HARNESS_BASE" need it (#462)
     - "Bash(git rm:*)"   # deleting and moving files stays inside the checkout
     - "Bash(git mv:*)"
     - "Bash(ls:*)"
