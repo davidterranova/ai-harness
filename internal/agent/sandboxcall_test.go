@@ -113,6 +113,30 @@ func TestCallFilesCarryTheShellPrefix(t *testing.T) {
 	}
 }
 
+// #461 FR-4: the call's sandbox configuration and its hook configuration carry the request's base, which
+// the shell prefix and check-hook turn into HARNESS_BASE; the job's sandbox is left as it was.
+func TestCallFilesCarryTheRunsBase(t *testing.T) {
+	sb := &HookSandbox{Policy: "/run/p.json", Socket: "/run/s.sock", RunDir: "/run", Bwrap: "/usr/bin/bwrap", HostTmp: "/tmp"}
+	for _, base := range []string{"feature/442-x", ""} {
+		h, err := writeHookFiles(context.Background(), Request{Dir: t.TempDir(), Base: base, StopHook: &StopHook{Mode: HookChecks, Checks: []string{"make check"}}}, "/opt/harness", sb)
+		if err != nil {
+			t.Fatal(err)
+		}
+		prefix, err := ReadHookSandbox(filepath.Join(h.dir, SandboxPrefixConfig))
+		if err != nil || prefix.Base != base {
+			t.Errorf("sandbox configuration base = %+v, %v; want %q", prefix, err, base)
+		}
+		hook, err := ReadHookConfig(filepath.Join(h.dir, "hook.json"))
+		if err != nil || hook.Sandbox == nil || hook.Sandbox.Base != base {
+			t.Errorf("hook configuration sandbox = %+v, %v; want base %q", hook.Sandbox, err, base)
+		}
+		h.remove()
+	}
+	if sb.Base != "" {
+		t.Errorf("the job's sandbox was changed: %+v", sb)
+	}
+}
+
 // The CLI runs CLAUDE_CODE_SHELL_PREFIX as one program, with the command as its one argument (a
 // prefix with arguments of its own made every Bash call fail with status 127). The prefix is an
 // executable script that hands harness sandbox-exec its options and the command, unchanged, as the

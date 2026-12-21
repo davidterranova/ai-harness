@@ -43,6 +43,9 @@ type HookSandbox struct {
 	// outside the sandbox, which then runs its checks in the sandbox (TD-1).
 	HookCommand string `json:"hook_command,omitempty"`
 	HookConfig  string `json:"hook_config,omitempty"`
+	// Base is set in a call's files only: the branch the run's pull request targets (Request.Base). The
+	// shell prefix and the Stop hook's checks give their commands HARNESS_BASE=origin/<Base> (#461).
+	Base string `json:"base,omitempty"`
 }
 
 // StopHook is the Stop hook of a call: its mode and, in checks mode, the checks it runs. The engine
@@ -188,6 +191,9 @@ func (h *hookFiles) write(ctx context.Context, req Request, exe string, sb *Hook
 	settings := map[string]any{}
 	hookConfig := filepath.Join(h.dir, "hook.json")
 	if sb != nil {
+		withBase := *sb
+		withBase.Base = req.Base
+		sb = &withBase
 		call := *sb
 		if req.StopHook != nil {
 			call.HookConfig = hookConfig

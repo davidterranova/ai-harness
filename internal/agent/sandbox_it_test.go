@@ -70,6 +70,7 @@ func newITSandbox(t *testing.T, mode, checkout string) *itSandbox {
 		t.Fatal(err)
 	}
 	home := os.Getenv("HOME")
+	caches := itCaches(t)
 	spec := sandbox.Spec{Exe: exe, Policy: policy, Env: os.Environ(), Dir: checkout, Tmp: probeTmp,
 		Hidden: sandbox.HiddenPaths(os.TempDir(), runDir, home)}
 	bwrap, err := sandbox.Probe(context.Background(), sandbox.HostSystem(), spec)
@@ -94,7 +95,7 @@ func newITSandbox(t *testing.T, mode, checkout string) *itSandbox {
 	return &itSandbox{
 		cli: &ClaudeCLI{
 			Bin: claudeBin, Auth: mode, HookExe: exe,
-			HookSandbox: &HookSandbox{Policy: policyFile, Socket: socket, RunDir: runDir, Bwrap: bwrap, HostTmp: os.TempDir()},
+			HookSandbox: &HookSandbox{Policy: policyFile, Socket: socket, RunDir: runDir, Bwrap: bwrap, HostTmp: os.TempDir(), Caches: caches},
 			Proxy:       &ProxyCredential{BaseURL: cp.URL, Nonce: cp.Nonce},
 		},
 		secrets:       []string{cred, cp.Nonce},
@@ -160,6 +161,8 @@ type itToolResult struct {
 	// content is the result as plain text: a string, or the text blocks of an array joined by newlines.
 	content string
 	sub     bool
+	// isError is set on a failed call: a Bash command that exited non-zero, or a refused call.
+	isError bool
 }
 
 // itBlock is a content block of the stream with the ids that tie a tool result to its call.
@@ -170,6 +173,7 @@ type itBlock struct {
 	Name      string          `json:"name"`
 	Input     json.RawMessage `json:"input"`
 	Content   json.RawMessage `json:"content"`
+	IsError   bool            `json:"is_error"`
 }
 
 func parseITStream(raw []byte) *itStream {
@@ -192,7 +196,7 @@ func parseITStream(raw []byte) *itStream {
 				s.uses = append(s.uses, itToolUse{id: b.ID, name: b.Name, input: in, sub: sub})
 			case ev.Type == "user" && b.Type == "tool_result":
 				s.results = append(s.results, itToolResult{tool: tools[b.ToolUseID], toolUseID: b.ToolUseID,
-					content: toolResultText(b.Content), sub: sub})
+					content: toolResultText(b.Content), sub: sub, isError: b.IsError})
 			}
 		}
 	}
@@ -258,6 +262,20 @@ func (s *itStream) resultOf(id string) (itToolResult, bool) {
 		}
 	}
 	return itToolResult{}, false
+}
+
+// bashRuns returns the results of the main agent's Bash calls whose command is command, spaces trimmed.
+func (s *itStream) bashRuns(command string) []itToolResult {
+	var out []itToolResult
+	for _, u := range s.uses {
+		if v, _ := u.input["command"].(string); u.name != "Bash" || u.sub || strings.TrimSpace(v) != command {
+			continue
+		}
+		if r, ok := s.resultOf(u.id); ok {
+			out = append(out, r)
+		}
+	}
+	return out
 }
 
 // usedTool tells whether the main agent called tool with the string input key matching match.
