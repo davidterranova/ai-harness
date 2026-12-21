@@ -355,7 +355,8 @@ func startProxy(t *testing.T, p Policy, dial func(ctx context.Context, network, 
 
 // skipWithoutUnixSockets skips t when the kernel refuses a Unix socket, as the seccomp filter of the
 // engine's own sandbox does (EC-14 of #444): the engine's checks of this repository run there. CI and
-// `make test-sandbox-it` run outside it, so they still run the test in full.
+// `make test-sandbox-it` run outside it, so they still run the test in full. cmd/harness's tests hold
+// a copy (test packages cannot share it): keep the two in step.
 func skipWithoutUnixSockets(t *testing.T) {
 	t.Helper()
 	ln, err := net.Listen("unix", filepath.Join(t.TempDir(), "probe.sock"))

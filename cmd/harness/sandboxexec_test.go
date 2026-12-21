@@ -299,7 +299,8 @@ func TestStartSandboxFailsClosed(t *testing.T) {
 
 // skipWithoutUnixSockets skips t when the kernel refuses a Unix socket, as the seccomp filter of the
 // engine's own sandbox does (EC-14 of #444): the engine's checks of this repository run there. CI and
-// `make test-sandbox-it` run outside it, so they still run the test in full.
+// `make test-sandbox-it` run outside it, so they still run the test in full. internal/sandbox's tests
+// hold a copy (test packages cannot share it): keep the two in step.
 func skipWithoutUnixSockets(t *testing.T) {
 	t.Helper()
 	ln, err := net.Listen("unix", filepath.Join(t.TempDir(), "probe.sock"))
