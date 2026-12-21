@@ -165,6 +165,20 @@ func TestRunStopsAtItsLimit(t *testing.T) {
 	}
 }
 
+// The job's deadline ending during the preflight is not reported as the preflight's own limit.
+func TestRunTellsTheJobsDeadlineFromItsLimit(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	rep := Run(ctx, Input{Exec: func(ctx context.Context, _ string) (string, error) {
+		<-ctx.Done()
+		return "", ctx.Err()
+	}})
+	var pe *Error
+	if !errors.As(rep.Err(), &pe) || pe.Check != CheckShellPrefix || !strings.Contains(pe.Reason, "the job's time ran out") || strings.Contains(pe.Reason, "did not end within") {
+		t.Fatalf("Err = %v", rep.Err())
+	}
+}
+
 // NFR-2: an Exec that ignores its context does not hold the preflight past its limit.
 func TestRunDoesNotWaitForAnExecThatIgnoresItsContext(t *testing.T) {
 	release := make(chan struct{})

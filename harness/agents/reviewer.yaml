@@ -23,21 +23,12 @@ tools:
     - Read
     - Glob
     - Grep
-    - "Bash(git diff:*)"
-    - "Bash(git log:*)"
-    - "Bash(git show:*)"
-    - "Bash(go build:*)"
-    - "Bash(go vet:*)"
-    - "Bash(go test:*)"
-    - "Bash(golangci-lint:*)"
-    - "Bash(ls:*)"
+    - Bash   # in the job's sandbox; the engine discards whatever it changes in the checkout
   deny:
     - "Read(//proc/**)"
     - Edit
     - Write
     - NotebookEdit
-    - WebFetch
-    - WebSearch
 can:
   comment: true
   review: true

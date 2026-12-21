@@ -151,6 +151,70 @@ func TestPrintDoctor(t *testing.T) {
 	}
 }
 
+// #474 AC-13, EC-3, A-9: the doctor checks the scout of every agent of this repository's harness whose
+// plan delegates, named with its agent; with delegation off in project.yaml it checks none, and the
+// subagents check is skipped.
+func TestDoctorSubagents(t *testing.T) {
+	harness, err := filepath.Abs("../../harness")
+	if err != nil {
+		t.Fatal(err)
+	}
+	agents, err := agent.Load(os.DirFS(harness))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var delegating []string
+	for _, name := range agents.Names() {
+		a, err := agents.Agent(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if agents.Plan(a, false).On {
+			delegating = append(delegating, agent.SubagentScout+" (of "+a.Name+")")
+		}
+	}
+	if len(delegating) == 0 {
+		t.Fatal("no agent of the harness delegates: the test checks nothing")
+	}
+	tests := []struct {
+		name       string
+		projectOff bool
+		want       []string
+		status     preflight.Status
+	}{
+		{"delegation off in project.yaml", true, nil, preflight.Skipped},
+		{"delegation on", false, delegating, preflight.Passed},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			subs, err := doctorSubagents(agents, tt.projectOff, "/opt/harness")
+			if err != nil {
+				t.Fatal(err)
+			}
+			var names []string
+			for _, s := range subs {
+				names = append(names, s.Name)
+				if len(s.Tools) == 0 {
+					t.Errorf("%s has no tool", s.Name)
+				}
+			}
+			if strings.Join(names, ",") != strings.Join(tt.want, ",") {
+				t.Errorf("subagents = %v, want %v", names, tt.want)
+			}
+			exec := func(context.Context, string) (string, error) { return "", nil }
+			rep := preflight.Run(context.Background(), preflight.Input{Exec: exec, Subagents: subs})
+			for _, r := range rep.Results {
+				if r.Check == preflight.CheckSubagents && r.Status != tt.status {
+					t.Errorf("subagents: %s (%s), want %s", r.Status, r.Reason, tt.status)
+				}
+			}
+			if (rep.Err() == nil) != (tt.status != preflight.Failed) {
+				t.Errorf("Err() = %v", rep.Err())
+			}
+		})
+	}
+}
+
 // #474 EC-12, AC-16, AC-21: the doctor fails on an invalid project.yaml with its validation error; with
 // none and no bwrap, it reports the sandbox as failed and the rest as skipped, and fails.
 func TestRunDoctor(t *testing.T) {

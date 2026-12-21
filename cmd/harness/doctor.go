@@ -52,7 +52,11 @@ func runDoctor(ctx context.Context, args []string, stdout, stderr io.Writer, get
 	log := slog.New(slog.NewTextHandler(stderr, nil))
 	sb, stop := startSandbox(ctx, proj.Sandbox.AllowDomains, sandbox.HostSystem(), 0, log)
 	defer stop()
-	subagents, err := doctorSubagents(agents, proj.DelegationOff)
+	var exe string
+	if sb != nil {
+		exe = sb.Exe
+	}
+	subagents, err := doctorSubagents(agents, proj.DelegationOff, exe)
 	if err != nil {
 		return err
 	}
@@ -61,15 +65,15 @@ func runDoctor(ctx context.Context, args []string, stdout, stderr io.Writer, get
 }
 
 // doctorSubagents are the subagents of every agent of the configuration whose plan delegates, each
-// named with its agent (A-9).
-func doctorSubagents(agents agent.Config, projectOff bool) ([]agent.Subagent, error) {
+// named with its agent (A-9), as a call whose harness executable is exe offers them.
+func doctorSubagents(agents agent.Config, projectOff bool, exe string) ([]agent.Subagent, error) {
 	var out []agent.Subagent
 	for _, name := range agents.Names() {
 		a, err := agents.Agent(name)
 		if err != nil {
 			return nil, err
 		}
-		for _, s := range agents.Plan(a, projectOff).Subagents(a.Allow, a.Deny) {
+		for _, s := range agents.Plan(a, projectOff).Subagents(a.Allow, a.Deny, exe) {
 			s.Name = fmt.Sprintf("%s (of %s)", s.Name, a.Name)
 			out = append(out, s)
 		}

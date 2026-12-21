@@ -57,6 +57,10 @@ import (
 
 func main() {
 	if err := run(context.Background(), os.Args[1:], os.Stdout, os.Stderr, os.Getenv); err != nil {
+		if errors.Is(err, errScoutRefused) {
+			// The reason is on stderr already; status 2 is the hook's block (#468).
+			os.Exit(2)
+		}
 		fmt.Fprintln(os.Stderr, "harness:", err)
 		os.Exit(1)
 	}
@@ -99,6 +103,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 		return runSandboxExec(ctx, rest, stderr)
 	case "doctor":
 		return runDoctor(ctx, rest, stdout, stderr, getenv)
+	case agent.ScoutGuardSubcommand:
+		return runScoutGuard(os.Stdin, stderr)
 	}
 	fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
 	fs.SetOutput(stderr)

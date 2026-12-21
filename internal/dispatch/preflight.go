@@ -17,6 +17,11 @@ type preflightKey struct {
 	base, subagents string
 }
 
+// keyExe stands for the harness executable in a preflight key: it is the same for every run of a job,
+// so any name keeps the definitions of two runs apart exactly when their calls' definitions differ. An
+// empty one would drop the scout's Bash, and with it the difference between two Bash allow lists.
+const keyExe = "harness"
+
 // preflight runs the gate before a run's first agent call (FR-11): once per job for each run base
 // and set of subagent definitions, the outcome reused by every later run with the same ones, a failure
 // included (FR-14). It returns the preflight's error, which matches agent.ErrCannotStart; nil without
@@ -25,7 +30,7 @@ func (s *Service) preflight(ctx context.Context, issue int64, req agent.Request)
 	if s.Preflight == nil {
 		return nil
 	}
-	key := preflightKey{base: req.Base, subagents: req.Delegation.Definitions(req.Agent.Allow, req.Agent.Deny)}
+	key := preflightKey{base: req.Base, subagents: req.Delegation.Definitions(req.Agent.Allow, req.Agent.Deny, keyExe)}
 	rep, ok := s.preflights[key]
 	if !ok {
 		ctx, cancel := s.withDeadline(ctx)

@@ -123,11 +123,12 @@ func TestSubagentsAndResolves(t *testing.T) {
 		{"tools", on, []string{"Read", "Edit", "Bash(go test:*)"}, []string{"Read", "Bash(go test:*)"}, true},
 		{"only writing tools", on, []string{"Edit", "Write"}, nil, false},
 	}
+	const exe = "/opt/harness"
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			subs := tt.d.Subagents(tt.allow, nil)
+			subs := tt.d.Subagents(tt.allow, nil, exe)
 			if !tt.d.On {
-				if subs != nil || tt.d.Definitions(tt.allow, nil) != "" {
+				if subs != nil || tt.d.Definitions(tt.allow, nil, exe) != "" {
 					t.Fatalf("subagents %v without delegation", subs)
 				}
 				return
@@ -135,11 +136,15 @@ func TestSubagentsAndResolves(t *testing.T) {
 			if len(subs) != 1 || subs[0].Name != SubagentScout || !slices.Equal(subs[0].Tools, tt.want) || subs[0].Resolves() != tt.resolves {
 				t.Fatalf("subagents = %+v", subs)
 			}
-			defs, _, _ := tt.d.subagentArgs(tt.allow, nil)
-			if defs != tt.d.Definitions(tt.allow, nil) {
+			defs, _, _ := tt.d.subagentArgs(tt.allow, nil, scoutGuard(exe))
+			if defs != tt.d.Definitions(tt.allow, nil, exe) {
 				t.Error("Definitions differ from the --agents file")
 			}
 		})
+	}
+	// Without a harness executable the scout gets no Bash (#468), as the --agents file of such a call.
+	if subs := on.Subagents([]string{"Bash"}, nil, ""); len(subs) != 1 || subs[0].Resolves() {
+		t.Errorf("subagents without a guard = %+v, want a scout with no tool", subs)
 	}
 	for _, tools := range [][]string{{""}, {"(x)"}, {}} {
 		if (Subagent{Tools: tools}).Resolves() {

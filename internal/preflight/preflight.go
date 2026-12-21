@@ -158,7 +158,7 @@ func Run(ctx context.Context, in Input) Report {
 	if limit <= 0 {
 		limit = Limit
 	}
-	ctx, cancel := context.WithTimeout(ctx, limit)
+	ctx, cancel := context.WithTimeoutCause(ctx, limit, errLimit)
 	defer cancel()
 	r := &runner{in: in, limit: limit}
 	steps := []struct {
@@ -189,6 +189,10 @@ func Run(ctx context.Context, in Input) Report {
 	rep.Duration = time.Since(start)
 	return rep
 }
+
+// errLimit is the cause of the preflight's own time limit, told apart from the end of the caller's
+// context (the job's deadline).
+var errLimit = errors.New("the preflight's time limit")
 
 // skipAfter is why a check is skipped after the check failed failed.
 func skipAfter(failed string) string {
@@ -341,8 +345,12 @@ func (r *runner) exec(ctx context.Context, command string) (string, error) {
 // failed is the result of a check whose command failed with out and err: reason, or the time limit
 // when the preflight ran out of time.
 func (r *runner) failed(ctx context.Context, out string, err error, reason string) Result {
-	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+	switch {
+	case errors.Is(context.Cause(ctx), errLimit):
 		return Result{Status: Failed, Reason: fmt.Sprintf("the preflight did not end within %s; this check was still running", r.limit), Output: out}
+	case ctx.Err() != nil:
+		// The caller's context ended first: the job's time ran out, or the job was stopped.
+		return Result{Status: Failed, Reason: "the job's time ran out during the preflight; this check was still running", Output: out}
 	}
 	if out == "" {
 		out = err.Error()

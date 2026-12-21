@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"maps"
 	"os"
-	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -218,12 +217,37 @@ func TestShippedImplementerOffersTheScoutOnly(t *testing.T) {
 	}
 }
 
+// testGuard is the scout guard's command in the definitions the tests read.
+const testGuard = "'/usr/bin/harness' scout-guard"
+
+// shippedImplementer is the catalog's implementer with a repository's additions ra, and its
+// delegating request.
+func shippedImplementer(t *testing.T, ra RepoAgent) (Agent, Request) {
+	t.Helper()
+	cfg, err := Load(os.DirFS("../../harness"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg, err = cfg.ForRepo(RepoSettings{Agents: map[string]RepoAgent{"implementer": ra}}); err != nil {
+		t.Fatal(err)
+	}
+	a, err := cfg.Agent("implementer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := cfg.Plan(a, false)
+	if !d.On {
+		t.Fatalf("the shipped implementer does not delegate: %v", d)
+	}
+	return a, Request{Agent: a, Task: "t", Delegation: d}
+}
+
 // subagents reads the definitions a request's run writes to the file of --agents, and checks that
 // the command line names that file and not the definitions themselves.
 func subagents(t *testing.T, req Request) map[string]subagentDef {
 	t.Helper()
 	args := Args(req, InputFiles{Prompt: "prompt-file", Agents: "agents-file"})
-	raw, _, _ := req.Delegation.subagentArgs(req.Agent.Allow, req.Agent.Deny)
+	raw, _, _ := req.Delegation.subagentArgs(req.Agent.Allow, req.Agent.Deny, testGuard)
 	i := slices.Index(args, "--agents")
 	if raw == "" {
 		if i >= 0 {
@@ -260,20 +284,6 @@ func flagValues(args []string, flag string) []string {
 	return out
 }
 
-// allowsCommand reports whether a Bash rule matches a command, as the CLI reads rules: an exact rule
-// matches that command only, `:*` matches the command followed by anything, and `*` matches any text.
-func allowsCommand(rule, command string) bool {
-	cmd, prefix, ok := bashCommand(rule)
-	if !ok {
-		return false
-	}
-	pattern := strings.ReplaceAll(regexp.QuoteMeta(cmd), `\*`, `.*`)
-	if prefix {
-		pattern += `( .*)?`
-	}
-	return regexp.MustCompile("^" + pattern + "$").MatchString(command)
-}
-
 func delegatingRequest(turns int) Request {
 	a := Agent{
 		Name: "implementer", Model: "sonnet", MaxTurns: 5, Delegate: true, SubagentMaxTurns: turns,
@@ -308,8 +318,14 @@ func TestArgsOfADelegatingRun(t *testing.T) {
 					t.Errorf("%s may start subagents", name)
 				}
 			}
+			// A bare name in the definition, a pattern rule on the session's command line (#468).
+			session := flagValues(Args(req, InputFiles{}), "--disallowedTools")
 			for _, denied := range req.Agent.Deny {
-				if !slices.Contains(d.DisallowedTools, denied) {
+				where := d.DisallowedTools
+				if strings.Contains(denied, "(") {
+					where = session
+				}
+				if !slices.Contains(where, denied) {
 					t.Errorf("%s is not refused %q", name, denied)
 				}
 			}
@@ -331,51 +347,119 @@ func TestArgsOfADelegatingRun(t *testing.T) {
 		}
 	})
 
+	// #468: the scout's definition refuses the edit tools by name; every pattern rule of the main
+	// agent's deny list and of engineDenied holds through the session's --disallowedTools.
 	t.Run("the scout of the shipped implementer is refused every write", func(t *testing.T) {
-		cfg, err := Load(os.DirFS("../../harness"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		a, _ := cfg.Agent("implementer")
-		scout := subagents(t, Request{Agent: a, Task: "t", Delegation: cfg.Plan(a, false)})[SubagentScout]
-		for _, rule := range append(slices.Clone(scoutDenied), a.Deny...) {
-			if !slices.Contains(scout.DisallowedTools, rule) {
-				t.Errorf("scout is not refused %q", rule)
+		a, req := shippedImplementer(t, RepoAgent{})
+		scout := subagents(t, req)[SubagentScout]
+		for _, tool := range scoutDenied {
+			if !slices.Contains(scout.DisallowedTools, tool) {
+				t.Errorf("scout's definition does not refuse %q", tool)
 			}
+		}
+		session := flagValues(Args(req, InputFiles{}), "--disallowedTools")
+		for _, rule := range append(slices.Clone(a.Deny), engineDenied...) {
+			if !slices.Contains(session, rule) {
+				t.Errorf("the session's --disallowedTools lack %q, which holds for the scout there", rule)
+			}
+		}
+		if hooks := scout.Hooks["PreToolUse"]; len(hooks) != 1 || hooks[0].Matcher != "Bash" || len(hooks[0].Hooks) != 1 || hooks[0].Hooks[0].Command != testGuard {
+			t.Errorf("scout hooks = %+v, want the scout guard on Bash", scout.Hooks)
 		}
 	})
 
 	t.Run("the scout of the shipped implementer keeps no rule that can write", func(t *testing.T) {
-		cfg, err := Load(os.DirFS("../../harness"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		// Commands an allowed rule of the scout must not match: each writes to the checkout.
-		writing := []string{
-			"make fmt", "make clean", "make skill", "make dist", "make build", "make test fmt", "make format",
-			"golangci-lint fmt", "golangci-lint migrate", "golangci-lint run --fix",
-			"gofmt -w .", "git rm a.go", "git mv a.go b.go", "mkdir x", "go mod tidy",
-		}
-		a, _ := cfg.Agent("implementer")
-		scout := subagents(t, Request{Agent: a, Task: "t", Delegation: cfg.Plan(a, false)})[SubagentScout]
+		a, req := shippedImplementer(t, RepoAgent{})
+		scout := subagents(t, req)[SubagentScout]
 		if len(scout.Tools) == 0 {
 			t.Fatal("the implementer's scout has no tools")
 		}
 		for _, tool := range scout.Tools {
-			switch tool {
-			case "Edit", "Write", "MultiEdit", "NotebookEdit":
+			if writes(tool) {
 				t.Errorf("scout has %q", tool)
-			}
-			for _, cmd := range writing {
-				if !allowsCommand(tool, cmd) {
-					continue
-				}
-				if !slices.ContainsFunc(scout.DisallowedTools, func(d string) bool { return allowsCommand(d, cmd) }) {
-					t.Errorf("scout rule %q allows %q and nothing refuses it", tool, cmd)
-				}
 			}
 			if !slices.ContainsFunc(a.Allow, func(rule string) bool { return covers(rule, tool) }) {
 				t.Errorf("scout rule %q is outside the main agent's rules", tool)
+			}
+		}
+		// The scout's Bash rules narrow no command (#468): the guard refuses each of these.
+		for _, cmd := range []string{
+			"make fmt", "make clean", "make skill", "make dist", "make build", "make test fmt",
+			"golangci-lint fmt", "golangci-lint migrate", "golangci-lint run --fix",
+			"gofmt -w .", "git rm a.go", "git mv a.go b.go", "mkdir x", "go mod tidy", "git commit -am x", "git push",
+		} {
+			if _, refused := ScoutRefuses(cmd); !refused {
+				t.Errorf("the scout guard lets %q through", cmd)
+			}
+		}
+	})
+
+	// AC-7, FR-7, NFR-3, EC-1: a pattern rule in a subagent's disallowedTools takes the whole tool from it.
+	t.Run("the scout's definition holds bare tool names only and keeps its tools", func(t *testing.T) {
+		for name, ra := range map[string]RepoAgent{"as shipped": {}, "with a repository's deny rule": {Deny: []string{"Grep(secrets/**)"}}} {
+			_, req := shippedImplementer(t, ra)
+			scout := subagents(t, req)[SubagentScout]
+			for _, rule := range scout.DisallowedTools {
+				if strings.Contains(rule, "(") {
+					t.Errorf("%s: the scout's disallowedTools hold %q, which takes the whole tool from it", name, rule)
+				}
+			}
+			for _, tool := range []string{"Read", "Glob", "Grep"} {
+				if !slices.Contains(scout.Tools, tool) || slices.Contains(scout.DisallowedTools, tool) {
+					t.Errorf("%s: the scout lacks %s: tools %v, disallowed %v", name, tool, scout.Tools, scout.DisallowedTools)
+				}
+			}
+			if !slices.ContainsFunc(scout.Tools, isBash) || slices.Contains(scout.DisallowedTools, "Bash") {
+				t.Errorf("%s: the scout lacks Bash: tools %v, disallowed %v", name, scout.Tools, scout.DisallowedTools)
+			}
+			if ra.Deny != nil && !slices.Contains(flagValues(Args(req, InputFiles{}), "--disallowedTools"), "Grep(secrets/**)") {
+				t.Errorf("%s: Grep(secrets/**) is not on the session's --disallowedTools", name)
+			}
+		}
+	})
+
+	// AC-6, FR-5: the main agent's rules are those of its definition, the scout's Agent rule, the
+	// refusal of the CLI's own subagents and engineDenied, all of it.
+	t.Run("the main agent's rules are unchanged", func(t *testing.T) {
+		a, req := shippedImplementer(t, RepoAgent{})
+		args := Args(req, InputFiles{})
+		wantAllow := append(slices.Clone(a.Allow), "Agent("+SubagentScout+")")
+		if got := flagValues(args, "--allowedTools"); !slices.Equal(got, wantAllow) {
+			t.Errorf("--allowedTools = %v, want %v", got, wantAllow)
+		}
+		wantDeny := append(slices.Clone(a.Deny), "Agent(general-purpose)", "Agent(Explore)", "Agent(Plan)", "Agent(statusline-setup)")
+		wantDeny = append(wantDeny, engineDenied...)
+		if got := flagValues(args, "--disallowedTools"); !slices.Equal(got, wantDeny) {
+			t.Errorf("--disallowedTools = %v, want %v", got, wantDeny)
+		}
+		for _, rule := range []string{"Read(//proc/**)", "Bash(git push:*)", "Bash(git commit:*)", "Read(~/.claude/**)", "Grep(//tmp/ai-harness-*/**)", "Glob(~/.config/claude/**)"} {
+			if !slices.Contains(wantDeny, rule) {
+				t.Errorf("--disallowedTools lack %q", rule)
+			}
+		}
+	})
+
+	t.Run("without a guard the scout has no Bash", func(t *testing.T) {
+		req := delegatingRequest(20)
+		raw, _, _ := req.Delegation.subagentArgs(req.Agent.Allow, req.Agent.Deny, "")
+		var defs map[string]subagentDef
+		if err := json.Unmarshal([]byte(raw), &defs); err != nil {
+			t.Fatal(err)
+		}
+		scout := defs[SubagentScout]
+		if slices.ContainsFunc(scout.Tools, isBash) || !slices.Contains(scout.DisallowedTools, "Bash") || scout.Hooks != nil {
+			t.Errorf("scout without a guard: tools %v, disallowed %v, hooks %v; want no Bash", scout.Tools, scout.DisallowedTools, scout.Hooks)
+		}
+		if !slices.Contains(scout.Tools, "Read") {
+			t.Errorf("scout without a guard: tools %v, want Read kept", scout.Tools)
+		}
+	})
+
+	t.Run("the scout's prompt promises no command and states no refusal list", func(t *testing.T) {
+		// #445, FR-7: the scout's Bash is #468's; its prompt names no command it may run.
+		for _, old := range []string{"refused, and so are pipes", "any other command is refused", "You may run make", "allow list"} {
+			if strings.Contains(scoutPrompt, old) {
+				t.Errorf("the scout's prompt holds %q", old)
 			}
 		}
 	})
@@ -393,6 +477,8 @@ func TestArgsOfADelegatingRun(t *testing.T) {
 			{[]string{"Bash(golangci-lint run:*)"}, []string{"Bash(golangci-lint run:*)"}},
 			{[]string{"Bash(golangci-lint fmt:*)"}, nil},
 			{[]string{"Read", "Bash(go test:*)", "Bash(makefile-lint:*)"}, []string{"Read", "Bash(go test:*)", "Bash(makefile-lint:*)"}},
+			// #445, #468: a main agent's general Bash passes on; the scout guard holds it.
+			{[]string{"Read", "Edit", "Write", "Glob", "Grep", "Bash"}, []string{"Read", "Glob", "Grep", "Bash"}},
 		} {
 			if got := scoutTools(tc.allow); !slices.Equal(got, tc.want) {
 				t.Errorf("scoutTools(%v) = %v, want %v", tc.allow, got, tc.want)

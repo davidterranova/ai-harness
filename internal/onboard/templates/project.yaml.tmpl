@@ -50,7 +50,7 @@ runners:
 #   implementer:
 #     model: strong              # an alias from harness/claude.yaml, or a model id
 #     tools:
-#       allow: ["Bash(make:*)"]  # added to the agent's own allow list
+#       deny: ["Bash(rm:*)"]     # added to the agent's own deny list; Bash is general, in the sandbox
 
 # Limits (optional): agents stop on a ticket once their estimated cost there reaches the budget.
 # limits:

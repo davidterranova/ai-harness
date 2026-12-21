@@ -47,7 +47,7 @@ func TestShippedChallenger(t *testing.T) {
 		}
 	}
 	for _, tool := range []string{"Edit", "Write", "NotebookEdit", "WebFetch", "WebSearch", "Read(//proc/**)"} {
-		if !slices.Contains(c.Deny, tool) {
+		if !slices.Contains(c.Deny, tool) && !slices.Contains(engineDenied, tool) {
 			t.Errorf("the challenger does not deny %q", tool)
 		}
 	}
