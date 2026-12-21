@@ -593,7 +593,7 @@ func TestTheFlagsOfAGrant(t *testing.T) {
 			}
 			if tt.budget > 0 {
 				comments, _ := mem.ListComments(ctx, 5)
-				if got, err := svc.ticketBudget(ctx, 5, comments); err != nil || got != tt.budget {
+				if got, err := svc.TicketBudget(ctx, forge.Issue{Number: 5}, comments); err != nil || got != tt.budget {
 					t.Errorf("ticket budget %.2f, %v; want %.2f", got, err, tt.budget)
 				}
 			}

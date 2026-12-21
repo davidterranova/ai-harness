@@ -236,7 +236,7 @@ func TestRoundCostCountsAResumedReviewerRunOnce(t *testing.T) {
 // statsBudgets gives every ticket no limit.
 type statsBudgets struct{}
 
-func (statsBudgets) TicketBudget(context.Context, int64, []forge.Comment) (float64, error) {
+func (statsBudgets) TicketBudget(context.Context, forge.Issue, []forge.Comment) (float64, error) {
 	return 0, nil
 }
 

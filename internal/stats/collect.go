@@ -26,10 +26,10 @@ type Source interface {
 	ListLineComments(ctx context.Context, number int64) ([]forge.LineComment, error)
 }
 
-// Budgets resolves a ticket's budget as the budget check does, from the ticket's comments; 0 means no
-// limit.
+// Budgets resolves a ticket's budget as the budget check does, from the ticket (its description gives
+// its size) and its comments; 0 means no limit.
 type Budgets interface {
-	TicketBudget(ctx context.Context, ticket int64, comments []forge.Comment) (float64, error)
+	TicketBudget(ctx context.Context, is forge.Issue, comments []forge.Comment) (float64, error)
 }
 
 // Collect reads the tickets with a run since the given time, and every run done for each of them over
@@ -274,7 +274,7 @@ func (c *collector) wholeLife(ctx context.Context, is forge.Issue, t *Ticket) (i
 	if is.IsPull {
 		pulls = []int64{is.Number}
 	} else {
-		if t.Budget, err = c.budgets.TicketBudget(ctx, is.Number, comments); err != nil {
+		if t.Budget, err = c.budgets.TicketBudget(ctx, is, comments); err != nil {
 			return nil, nil, fmt.Errorf("budget of #%d: %w", is.Number, err)
 		}
 	}
@@ -299,7 +299,7 @@ func (c *collector) wholeLife(ctx context.Context, is forge.Issue, t *Ticket) (i
 		}
 	}
 	if c.signals != nil {
-		events, err := c.signals.Events(ctx, is.Number, whole)
+		events, err := c.signals.Events(ctx, is, whole)
 		if err != nil {
 			return nil, nil, fmt.Errorf("outcomes of #%d: %w", is.Number, err)
 		}

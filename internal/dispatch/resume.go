@@ -56,12 +56,19 @@ func (r *stateRun) resumeGate() *resumeGate {
 // challenge have spent so far, and a pause that stops the run (errStopped).
 func (r *stateRun) newGate() *resumeGate {
 	return &resumeGate{
-		budget: func(context.Context) (float64, float64, error) {
+		budget: func(ctx context.Context) (float64, float64, error) {
 			spent := r.spentBefore + r.spent.CostUSD
 			if r.cr != nil {
 				spent += r.cr.Spent.CostUSD
 			}
-			return r.budget, spent, nil
+			if r.rebudget == nil {
+				return r.budget, spent, nil
+			}
+			b, err := r.rebudget(ctx) // the size as it is now (EC-9)
+			if err != nil {
+				return 0, 0, err
+			}
+			return b.USD, spent, nil
 		},
 		paused: func(ctx context.Context) (bool, error) {
 			err := r.checkStopped(ctx)
@@ -96,10 +103,15 @@ func (s *Service) commandGate(ticketOf func(context.Context) int64) *resumeGate 
 			if err != nil {
 				return 0, 0, fmt.Errorf("list comments of #%d: %w", n, err)
 			}
-			budget, err := s.ticketBudget(ctx, n, comments)
-			if err != nil || budget <= 0 {
+			is, err := s.T.GetIssue(ctx, n) // its size as it is now (FR-5)
+			if err != nil {
+				return 0, 0, fmt.Errorf("get issue #%d: %w", n, err)
+			}
+			tb, err := s.ticketBudget(ctx, is, comments)
+			if err != nil || tb.USD <= 0 {
 				return 0, 0, err
 			}
+			budget := tb.USD
 			spent, err := s.ticketSpend(ctx, n, comments)
 			if err != nil {
 				return 0, 0, fmt.Errorf("spend of #%d: %w", n, err)

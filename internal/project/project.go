@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"slices"
 	"sort"
 	"strconv"
@@ -35,6 +36,10 @@ type Config struct {
 	// MaxTicketBudgetUSD replaces the harness's ceiling on the budget a command may give a ticket
 	// when set; 0 means no ceiling.
 	MaxTicketBudgetUSD *float64
+	// TicketBudgetBySize gives a ticket the budget of the size in its description's verdict block
+	// (limits.ticket_budget_usd_by_size), keyed by agent.Sizes; nil when unset, empty or null. A size
+	// it lacks falls back to TicketBudgetUSD, then the harness default.
+	TicketBudgetBySize map[string]float64
 	// ReviewRounds replaces the engine's review round cap when set: how many reviews that request
 	// changes the reviewer may post before the ticket stops for a human.
 	ReviewRounds *int
@@ -525,6 +530,8 @@ type fileModel struct {
 	Limits     struct {
 		TicketBudgetUSD    *float64 `yaml:"ticket_budget_usd"`
 		MaxTicketBudgetUSD *float64 `yaml:"max_ticket_budget_usd"`
+		// Read as a node, so that a value that is not a number is refused with its key.
+		TicketBudgetBySize yaml.Node `yaml:"ticket_budget_usd_by_size"`
 		// The round keys are read as nodes: decoded straight into an int, 2.5 or three would fail
 		// with a yaml error that names neither key.
 		ReviewRounds    yaml.Node `yaml:"review_rounds"`
@@ -559,6 +566,91 @@ type fileModel struct {
 	Sandbox struct {
 		AllowDomains []string `yaml:"allow_domains"`
 	} `yaml:"sandbox"`
+}
+
+// sizeBudgetsKey is the key of the budgets by size, which names each of its errors.
+const sizeBudgetsKey = "limits.ticket_budget_usd_by_size"
+
+// readSizeBudgets reads limits.ticket_budget_usd_by_size: a mapping from the sizes of agent.Sizes to a
+// budget in dollars above 0. Missing, null or empty is nil, so that the key changes nothing then.
+func readSizeBudgets(n yaml.Node) (map[string]float64, error) {
+	if !isSet(n) {
+		return nil, nil
+	}
+	if n.Kind != yaml.MappingNode {
+		return nil, fmt.Errorf("%s: must be a mapping from %s to a budget in dollars, not %s", sizeBudgetsKey, strings.Join(agent.Sizes, ", "), describe(n))
+	}
+	var out map[string]float64
+	var errs []error
+	for i := 0; i+1 < len(n.Content); i += 2 {
+		size, v := n.Content[i].Value, n.Content[i+1]
+		key := sizeBudgetsKey + "." + size
+		if !agent.IsSize(size) {
+			errs = append(errs, fmt.Errorf("%s: unknown size; the sizes are %s", key, strings.Join(agent.Sizes, ", ")))
+			continue
+		}
+		var usd float64
+		if v.Kind != yaml.ScalarNode || (v.ShortTag() != "!!int" && v.ShortTag() != "!!float") || v.Decode(&usd) != nil {
+			errs = append(errs, fmt.Errorf("%s: must be a budget in dollars, not %s", key, describe(*v)))
+			continue
+		}
+		if usd <= 0 || math.IsNaN(usd) || math.IsInf(usd, 0) {
+			errs = append(errs, fmt.Errorf("%s: must be more than 0, not %s (limits.ticket_budget_usd: 0 already means no limit)", key, v.Value))
+			continue
+		}
+		if out == nil {
+			out = map[string]float64{}
+		}
+		out[size] = usd
+	}
+	return out, errors.Join(errs...)
+}
+
+// BaseBudget is the budget of a ticket that neither its size nor a command sets, from the harness
+// default (defaults.ticket_budget_usd of harness/claude.yaml): limits.ticket_budget_usd, else that
+// default; 0 means no limit.
+func (c Config) BaseBudget(harnessBudget float64) float64 {
+	if c.TicketBudgetUSD != nil {
+		return *c.TicketBudgetUSD
+	}
+	return harnessBudget
+}
+
+// BudgetCeiling is the ceiling in force on a ticket's budget, from the harness's budget and ceiling
+// (defaults of harness/claude.yaml); 0 means no ceiling. It is limits.max_ticket_budget_usd, else the
+// harness's, raised to the base budget, and there is none when either is 0, since a budget can then
+// only be lowered. The size of a ticket plays no part in it.
+func (c Config) BudgetCeiling(harnessBudget, harnessCeiling float64) float64 {
+	ceiling := harnessCeiling
+	if c.MaxTicketBudgetUSD != nil {
+		ceiling = *c.MaxTicketBudgetUSD
+	}
+	base := c.BaseBudget(harnessBudget)
+	if ceiling == 0 || base == 0 {
+		return 0
+	}
+	return math.Max(ceiling, base)
+}
+
+// CheckSizeBudgets refuses a budget by size above the ceiling in force (BudgetCeiling), from the
+// harness's budget and ceiling. `harness validate` runs it; a job does not, so that a ceiling lowered
+// after validation caps the value at run time instead.
+func (c Config) CheckSizeBudgets(harnessBudget, harnessCeiling float64) error {
+	return c.checkSizeBudgets(c.BudgetCeiling(harnessBudget, harnessCeiling))
+}
+
+// checkSizeBudgets refuses a budget by size above ceiling; 0 means no ceiling.
+func (c Config) checkSizeBudgets(ceiling float64) error {
+	if ceiling <= 0 {
+		return nil
+	}
+	var errs []error
+	for _, size := range agent.Sizes {
+		if usd, ok := c.TicketBudgetBySize[size]; ok && usd > ceiling {
+			errs = append(errs, fmt.Errorf("%s.%s: $%.2f is above $%.2f, the ceiling in force (limits.max_ticket_budget_usd, else max_ticket_budget_usd of harness/claude.yaml)", sizeBudgetsKey, size, usd, ceiling))
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // checkRounds reads a round key of limits: missing or empty is nil, as for the budget keys, and only
@@ -775,6 +867,16 @@ func Decode(raw []byte) (Config, error) {
 		// Below the harness default budget, which is not known here, the engine raises it to that budget.
 		if b := cfg.TicketBudgetUSD; b != nil && *c > 0 && (*b == 0 || *b > *c) {
 			return Config{}, fmt.Errorf("limits.max_ticket_budget_usd ($%.2f) must be at least limits.ticket_budget_usd ($%.2f, where 0 means no limit)", *c, *b)
+		}
+	}
+	if cfg.TicketBudgetBySize, err = readSizeBudgets(m.Limits.TicketBudgetBySize); err != nil {
+		return Config{}, fmt.Errorf("project config: %w", err)
+	}
+	// The ceiling in force is known here only when the repository sets both its budget and its ceiling;
+	// otherwise it depends on harness/claude.yaml, and `harness validate` checks it (CheckSizeBudgets).
+	if b, c := cfg.TicketBudgetUSD, cfg.MaxTicketBudgetUSD; b != nil && c != nil && *b != 0 && *c > 0 {
+		if err := cfg.checkSizeBudgets(math.Max(*b, *c)); err != nil {
+			return Config{}, fmt.Errorf("project config: %w", err)
 		}
 	}
 	if cfg.ReviewRounds, err = checkRounds("review_rounds", m.Limits.ReviewRounds); err != nil {

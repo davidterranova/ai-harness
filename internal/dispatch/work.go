@@ -284,12 +284,12 @@ func (s *Service) RunState(ctx context.Context, number int64) (bool, error) {
 		}
 	}
 	// Read before the claim: a failed lookup must not leave a claimed run behind.
-	budget, err := s.ticketBudget(ctx, number, comments)
+	tb, err := s.ticketBudget(ctx, is, comments)
 	if err != nil {
 		return false, err
 	}
 	var spent float64
-	if budget > 0 {
+	if tb.USD > 0 {
 		if spent, err = s.ticketSpend(ctx, number, comments); err != nil {
 			return false, fmt.Errorf("spend of #%d: %w", number, err)
 		}
@@ -305,15 +305,21 @@ func (s *Service) RunState(ctx context.Context, number int64) (bool, error) {
 		body := fmt.Sprintf("⏱️ **The job ran out of time**: the `%s` agent did not start (job timeout %s). Comment `/ai retry` to start it.", a.Name, s.JobTimeout)
 		return true, s.finishRun(ctx, number, claim.ID, body+"\n\n"+runTag(a.Name, entry, round))
 	}
-	if budget > 0 && spent >= budget {
+	if tb.USD > 0 && spent >= tb.USD {
 		s.setAgentLabel(ctx, number, labelFailed)
-		body := fmt.Sprintf("💸 **Ticket budget reached**: agents have spent about $%.2f on this ticket and its pull requests, and its budget is $%.2f, so the `%s` agent did not start.\n\n%s",
-			spent, budget, a.Name, s.howToGoOn("retry", spent, budget))
+		body := s.ticketBudgetReached(a.Name, "retry", "", spent, tb)
 		return true, s.finishRun(ctx, number, claim.ID, body+"\n\n"+runTag(a.Name, entry, round))
 	}
 	s.setAgentLabel(ctx, number, labelWorking)
 	r := &stateRun{s: s, is: is, w: w, state: state, agent: a, claim: claim, tag: runTag(a.Name, entry, round), entry: entry, round: round, comments: comments, answer: answer,
-		policy: policy, budget: budget, spentBefore: spent, sizing: sized}
+		policy: policy, budget: tb.USD, spentBefore: spent, sizing: sized,
+		rebudget: func(ctx context.Context) (resolvedBudget, error) {
+			fresh, err := s.T.GetIssue(ctx, number)
+			if err != nil {
+				return resolvedBudget{}, fmt.Errorf("get issue #%d: %w", number, err)
+			}
+			return s.ticketBudget(ctx, fresh, comments)
+		}}
 	if err := r.execute(ctx); err != nil {
 		_ = s.States.Work.Discard(ctx)
 		if errors.Is(err, errLost) || r.markedLost(ctx) {
@@ -448,6 +454,9 @@ type stateRun struct {
 	// budget is the ticket's budget (0: none), and spentBefore what was spent on it before the run;
 	// a later run of the same round starts only while the spend stays below the budget (FR-25).
 	budget, spentBefore float64
+	// rebudget, when set, resolves the ticket's budget again, from a fresh read of its description, for
+	// a turn-limit resume (resumeGate): an edited size counts from that check (FR-5, EC-9).
+	rebudget func(ctx context.Context) (resolvedBudget, error)
 	// gate decides on the turn-limit resume of the run's agent (resumeGate); cr is the round's
 	// challenge once it starts, whose spend the gates count.
 	gate *resumeGate
@@ -681,51 +690,137 @@ func mergeTask(base string, m gitops.MergeResult) string {
 	return ""
 }
 
-// ticketBudget is the budget of a ticket: the newest one a person set on it with `--budget`, else
-// the repository's per-ticket budget, else the harness default; 0 means no limit.
-func (s *Service) ticketBudget(ctx context.Context, ticket int64, comments []forge.Comment) (float64, error) {
-	return s.ticketBudgetFrom(ctx, ticket, comments, nil)
+// The sources of a ticket's budget (resolvedBudget.Source).
+const (
+	budgetFromCommand = "--budget"                   // the newest accepted `--budget` record
+	budgetFromSize    = "size"                       // limits.ticket_budget_usd_by_size.<size>
+	budgetFromRepo    = "limits.ticket_budget_usd"   // the repository's budget
+	budgetFromHarness = "defaults.ticket_budget_usd" // the harness default, in harness/claude.yaml
+)
+
+// resolvedBudget is a ticket's budget as the budget check resolves it (ticketBudget).
+type resolvedBudget struct {
+	// USD is the budget; 0 means no limit.
+	USD float64
+	// Size is the size of the ticket's verdict block (its parent's for a fix part), "" for none. It is
+	// read even when a `--budget` applies, since the refusal names it.
+	Size string
+	// Source is where USD comes from: one of the budgetFrom constants.
+	Source string
+	// Capped is set when USD is the ceiling in force, in place of a higher value of its source.
+	Capped bool
+}
+
+// key is the key of .ai-harness/project.yaml that sets a budget from this source, for the advice of
+// the budget-reached reply: the size's key, else limits.ticket_budget_usd.
+func (b resolvedBudget) key() string {
+	if b.Source == budgetFromSize {
+		return "limits.ticket_budget_usd_by_size." + b.Size
+	}
+	return "limits.ticket_budget_usd"
+}
+
+// explain is the sentence of the budget-reached reply that says the ticket's size and where its
+// budget comes from (TD-4).
+func (b resolvedBudget) explain(ceiling float64) string {
+	size := "The ticket has no size in its description"
+	if b.Size != "" {
+		size = fmt.Sprintf("The ticket's size is `%s`", b.Size)
+	}
+	var from string
+	switch b.Source {
+	case budgetFromCommand:
+		from = "a `--budget` given by a command on the ticket"
+	case budgetFromHarness:
+		from = "the harness default (`defaults.ticket_budget_usd` in `harness/claude.yaml`)"
+	default:
+		from = fmt.Sprintf("`%s` in `.ai-harness/project.yaml`", b.key())
+	}
+	held := ""
+	if b.Capped {
+		held = fmt.Sprintf(", held at the ceiling of $%.2f", ceiling)
+	}
+	return fmt.Sprintf("%s, and its budget comes from %s%s.", size, from, held)
+}
+
+// ticketBudget is the budget of ticket is: the newest one a person set on it with `--budget`, else
+// the budget of the size in its description (limits.ticket_budget_usd_by_size), else the
+// repository's per-ticket budget, else the harness default; at most the ceiling in force. is must be
+// the ticket as read for this check, so that an edited size counts from the next check (TD-1).
+func (s *Service) ticketBudget(ctx context.Context, is forge.Issue, comments []forge.Comment) (resolvedBudget, error) {
+	return s.ticketBudgetFrom(ctx, is, comments, nil)
 }
 
 // commentReader reads the comments of an issue or pull request; nil reads them from the forge.
 type commentReader func(ctx context.Context, number int64) ([]forge.Comment, error)
 
 // ticketBudgetFrom is ticketBudget, reading the comments of another issue or pull request that a
-// budget record names with read: the cost section reads them through its cache, once.
-func (s *Service) ticketBudgetFrom(ctx context.Context, ticket int64, comments []forge.Comment, read commentReader) (float64, error) {
-	usd, err := s.raisedBudget(ctx, ticket, comments, read)
-	if err != nil || usd > 0 {
-		return usd, err
+// budget record names with read: the cost section reads them through its cache, once. A size that
+// cannot be read, other than a fix part's parent that is gone, is an error.
+func (s *Service) ticketBudgetFrom(ctx context.Context, is forge.Issue, comments []forge.Comment, read commentReader) (resolvedBudget, error) {
+	size, err := s.issueSize(ctx, is)
+	if err != nil {
+		return resolvedBudget{}, fmt.Errorf("size of #%d: %w", is.Number, err)
 	}
-	return s.baseBudget(), nil
+	usd, capped, err := s.raisedBudget(ctx, is.Number, comments, read)
+	if err != nil {
+		return resolvedBudget{}, err
+	}
+	if usd > 0 {
+		return resolvedBudget{USD: usd, Size: size, Source: budgetFromCommand, Capped: capped}, nil
+	}
+	return s.sizedBudget(is.Number, size), nil
 }
 
-// TicketBudget is the budget of a ticket whose comments are given, as the budget check resolves it
+// sizedBudget is the budget of a ticket of that size no command changed: the map's value for the
+// size, at most the ceiling in force, else the base budget.
+func (s *Service) sizedBudget(ticket int64, size string) resolvedBudget {
+	if s.States != nil && size != "" {
+		if usd, ok := s.States.Project.TicketBudgetBySize[size]; ok {
+			b := resolvedBudget{USD: usd, Size: size, Source: budgetFromSize}
+			if ceiling := s.budgetCeiling(); ceiling > 0 && usd > ceiling {
+				s.Log.Warn("a budget by size above the ceiling counts as the ceiling", "issue", ticket, "size", size, "value", usd, "ceiling", ceiling)
+				b.USD, b.Capped = ceiling, true
+			}
+			return b
+		}
+	}
+	b := resolvedBudget{USD: s.baseBudget(), Size: size, Source: budgetFromHarness}
+	if s.States != nil && s.States.Project.TicketBudgetUSD != nil {
+		b.Source = budgetFromRepo
+	}
+	return b
+}
+
+// TicketBudget is the budget of ticket is whose comments are given, as the budget check resolves it
 // (0 means no limit): `harness stats` and the digest report spend against it.
-func (s *Service) TicketBudget(ctx context.Context, ticket int64, comments []forge.Comment) (float64, error) {
-	return s.ticketBudget(ctx, ticket, comments)
+func (s *Service) TicketBudget(ctx context.Context, is forge.Issue, comments []forge.Comment) (float64, error) {
+	b, err := s.ticketBudget(ctx, is, comments)
+	return b.USD, err
 }
 
-// raisedBudget returns the newest budget recorded on the ticket that a person asked for, 0 if none.
-// A record counts only when the command it names says the same `--budget`, and its author may
-// command agents: the bot also posts agents' reports, which could carry a forged record.
-func (s *Service) raisedBudget(ctx context.Context, ticket int64, comments []forge.Comment, read commentReader) (float64, error) {
+// raisedBudget returns the newest budget recorded on the ticket that a person asked for, 0 if none,
+// and whether the ceiling capped it. A record counts only when the command it names says the same
+// `--budget`, and its author may command agents: the bot also posts agents' reports, which could
+// carry a forged record.
+func (s *Service) raisedBudget(ctx context.Context, ticket int64, comments []forge.Comment, read commentReader) (float64, bool, error) {
 	records := s.budgetRecords(comments)
 	for i := len(records) - 1; i >= 0; i-- {
 		usd, ok, err := s.acceptedBudget(ctx, ticket, comments, read, records[i])
 		if err != nil {
-			return 0, err
+			return 0, false, err
 		}
 		if !ok {
 			s.ignoredBudget(ticket, records[i])
 			continue
 		}
-		if usd < records[i].usd {
+		capped := usd < records[i].usd
+		if capped {
 			s.Log.Info("a budget above the ceiling counts as the ceiling", "issue", ticket, "budget", records[i].usd, "ceiling", usd)
 		}
-		return usd, nil
+		return usd, capped, nil
 	}
-	return 0, nil
+	return 0, false, nil
 }
 
 // ignoredBudget logs a budget record the budget check does not accept.
@@ -820,25 +915,23 @@ func (s *Service) askedForFrom(ctx context.Context, ticket int64, comments []for
 
 // baseBudget is the budget of a ticket no command changed: the repository's, or the harness default.
 func (s *Service) baseBudget() float64 {
-	if s.States != nil && s.States.Project.TicketBudgetUSD != nil {
-		return *s.States.Project.TicketBudgetUSD
-	}
-	return s.Agents.Claude.TicketBudgetUSD
+	return s.project().BaseBudget(s.Agents.Claude.TicketBudgetUSD)
 }
 
-// budgetCeiling is the highest budget a command may give a ticket (`--budget`), 0 for no ceiling:
-// the repository's, or the harness default. It is never below the budget tickets get anyway, and
-// there is none when that budget is no limit, since a command can then only lower it.
+// budgetCeiling is the highest budget a ticket may get (`--budget`, a size), 0 for no ceiling: the
+// repository's, or the harness default (project.Config.BudgetCeiling). It is never below the budget
+// tickets get anyway, and there is none when that budget is no limit, since a command can then only
+// lower it.
 func (s *Service) budgetCeiling() float64 {
-	ceiling := s.Agents.Claude.MaxTicketBudgetUSD
-	if s.States != nil && s.States.Project.MaxTicketBudgetUSD != nil {
-		ceiling = *s.States.Project.MaxTicketBudgetUSD
+	return s.project().BudgetCeiling(s.Agents.Claude.TicketBudgetUSD, s.Agents.Claude.MaxTicketBudgetUSD)
+}
+
+// project is the repository's configuration; the zero one without a workflow.
+func (s *Service) project() project.Config {
+	if s.States == nil {
+		return project.Config{}
 	}
-	base := s.baseBudget()
-	if ceiling == 0 || base == 0 {
-		return 0
-	}
-	return math.Max(ceiling, base)
+	return s.States.Project
 }
 
 // checkBudget refuses a `--budget` above the ceiling.
@@ -851,24 +944,39 @@ func (s *Service) checkBudget(usd float64) error {
 
 // howToGoOn is what the budget-reached comment says to do: raise the ticket's budget with a command,
 // up to the ceiling, or the ceiling itself once the ticket is at it. verb is the command that runs the
-// agent again (`retry`, `resolve-conflicts`).
-func (s *Service) howToGoOn(verb string, spent, budget float64) string {
-	return s.howToGoOnFor("ticket", verb, spent, budget)
+// agent again (`retry`, `resolve-conflicts`). It names the key that set the budget (resolvedBudget.key).
+func (s *Service) howToGoOn(verb string, spent float64, b resolvedBudget) string {
+	return s.howToGoOnFor("ticket", verb, spent, b.USD, b.key())
+}
+
+// ticketBudgetReached is the budget-reached reply of a ticket's agent that did not start: the first
+// sentence the statistics readers look for (NFR-3), then where the budget comes from (TD-4), extra
+// (what else did not happen, "" for nothing), and how to go on.
+func (s *Service) ticketBudgetReached(agentName, verb, extra string, spent float64, b resolvedBudget) string {
+	if extra != "" {
+		extra = " " + extra
+	}
+	return fmt.Sprintf("💸 **Ticket budget reached**: agents have spent about $%.2f on this ticket and its pull requests, and its budget is $%.2f, so the `%s` agent did not start. %s%s\n\n%s",
+		spent, b.USD, agentName, b.explain(s.budgetCeiling()), extra, s.howToGoOn(verb, spent, b))
 }
 
 // howToGoOnFor is howToGoOn for what the budget is of: "ticket", or "pull request" for one linked to
-// no ticket.
-func (s *Service) howToGoOnFor(noun, verb string, spent, budget float64) string {
+// no ticket, with key the key of .ai-harness/project.yaml that raises it for every ticket.
+func (s *Service) howToGoOnFor(noun, verb string, spent, budget float64, key string) string {
 	ceiling := s.budgetCeiling()
+	every := "every ticket"
+	if strings.HasPrefix(key, "limits.ticket_budget_usd_by_size.") {
+		every = "every ticket of this size"
+	}
 	switch {
 	case ceiling > 0 && spent >= ceiling:
 		return fmt.Sprintf("A command cannot give a %s more than $%.2f here, and agents have already spent that. To go on, raise `limits.max_ticket_budget_usd` in `.ai-harness/project.yaml`, then comment `/ai %s --budget <usd>`.", noun, ceiling, verb)
 	case ceiling > 0:
-		return fmt.Sprintf("To go on, give the %s a higher budget and run the agent again: comment `/ai %s --budget <usd>` with more than $%.2f and at most $%.2f, for example `/ai %s --budget %.0f`. To raise it for every ticket, set `limits.ticket_budget_usd` in `.ai-harness/project.yaml`.",
-			noun, verb, spent, ceiling, verb, s.suggestedBudget(spent, budget))
+		return fmt.Sprintf("To go on, give the %s a higher budget and run the agent again: comment `/ai %s --budget <usd>` with more than $%.2f and at most $%.2f, for example `/ai %s --budget %.0f`. To raise it for %s, set `%s` in `.ai-harness/project.yaml`.",
+			noun, verb, spent, ceiling, verb, s.suggestedBudget(spent, budget), every, key)
 	}
-	return fmt.Sprintf("To go on, give the %s a higher budget and run the agent again: comment `/ai %s --budget <usd>` with more than $%.2f, for example `/ai %s --budget %.0f`. To raise it for every ticket, set `limits.ticket_budget_usd` in `.ai-harness/project.yaml`.",
-		noun, verb, spent, verb, s.suggestedBudget(spent, budget))
+	return fmt.Sprintf("To go on, give the %s a higher budget and run the agent again: comment `/ai %s --budget <usd>` with more than $%.2f, for example `/ai %s --budget %.0f`. To raise it for %s, set `%s` in `.ai-harness/project.yaml`.",
+		noun, verb, spent, verb, s.suggestedBudget(spent, budget), every, key)
 }
 
 // suggestedBudget is the budget the engine suggests for a ticket with no better estimate: twice the

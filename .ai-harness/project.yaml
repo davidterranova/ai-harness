@@ -44,6 +44,14 @@ refinement:
 # wins over this; the ceiling stays the harness's $50 (docs/usage.md#ticket-budget).
 limits:
   ticket_budget_usd: 20
+  # The budget of a ticket by the size in its description's verdict block; a ticket without a size
+  # keeps the $20 above. Digest #463 counted 30 budget raises by hand in one week, and the large
+  # tickets spent up to 124% of $20: 10, 20 and 40 fit small, medium and large work, under the
+  # harness's $50 ceiling (docs/usage.md#ticket-budget).
+  ticket_budget_usd_by_size:
+    small: 10
+    medium: 20
+    large: 40
 
 # The implementer's own limit of 80 turns (harness/agents/implementer.yaml) stopped #338 and its
 # part #347 at 81 turns each, with the work done but the docs and the report not reached, and

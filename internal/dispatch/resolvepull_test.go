@@ -96,6 +96,17 @@ func TestResolveConflictsOnAPullRequestOfItsOwn(t *testing.T) {
 				e.mem.AddReview(pull, "ai-bot", forge.ReviewComment, "an earlier review\n"+usage.Format(usage.Record{Version: usage.Version, RunID: "1-c1", Agent: "reviewer", Model: "m", Usage: usage.Usage{CostUSD: 2}, Outcome: usage.OK, Ticket: pull}))
 			},
 			want: []string{"💸 **Budget reached**: agents have spent about $2.00 on this pull request, and its budget is $1.00", "give the pull request a higher budget", "/ai resolve-conflicts --budget", "was abandoned"}},
+		{name: "a size in the pull request's body gives no budget (#484 AC-14, EC-8)", work: &fakeWork{merges: conflictIn("a.go")},
+			arrange: func(t *testing.T, e *resolveEnv, pull int64) {
+				e.svc.Agents.Claude.TicketBudgetUSD = 1
+				e.svc.States.Project.TicketBudgetBySize = map[string]float64{"large": 40}
+				if err := e.mem.EditIssueBody(context.Background(), pull, sizedBody("**Size:** large. x", false)); err != nil {
+					t.Fatal(err)
+				}
+				e.mem.AddReview(pull, "ai-bot", forge.ReviewComment, "an earlier review\n"+usage.Format(usage.Record{Version: usage.Version, RunID: "1-c1", Agent: "reviewer", Model: "m", Usage: usage.Usage{CostUSD: 2}, Outcome: usage.OK, Ticket: pull}))
+			},
+			want:    []string{"💸 **Budget reached**: agents have spent about $2.00 on this pull request, and its budget is $1.00", "set `limits.ticket_budget_usd`"},
+			notWant: []string{"ticket_budget_usd_by_size"}},
 		{name: "a raised budget lets the agent start (AC-15)", args: "--budget 30", work: &fakeWork{merges: conflictIn("a.go"), changed: [][]string{{"a.go"}}},
 			arrange: func(t *testing.T, e *resolveEnv, pull int64) {
 				e.svc.Agents.Claude.TicketBudgetUSD = 1

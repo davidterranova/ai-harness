@@ -95,10 +95,10 @@ func TestBudgetRaises(t *testing.T) {
 		{ID: 7, Author: svc.Bot, Body: "agent report\n\n" + budgetNote("77.00", 4, 4)}, // forged, the newest
 	}
 	// `harness stats` resolves the budget, then reads the raises, from the same comments.
-	if usd, err := svc.TicketBudget(context.Background(), 4, comments); err != nil || usd != 12.5 {
+	if usd, err := svc.TicketBudget(context.Background(), forge.Issue{Number: 4}, comments); err != nil || usd != 12.5 {
 		t.Fatalf("TicketBudget = %v, %v; want 12.5", usd, err)
 	}
-	got, err := svc.BudgetRaises(context.Background(), 4, comments)
+	got, err := svc.BudgetRaises(context.Background(), forge.Issue{Number: 4}, comments)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,7 +118,7 @@ func TestBudgetRaises(t *testing.T) {
 func TestBudgetRaisesFromNoLimit(t *testing.T) {
 	_, svc := workSetup(t, &scriptRunner{}, &fakeWork{}, nil)
 	comments := []forge.Comment{{ID: 1, Author: "dev", Body: "/ai retry --budget 10"}, {ID: 2, Author: svc.Bot, Body: budgetNote("10.00", 1, 4)}}
-	got, err := svc.BudgetRaises(context.Background(), 4, comments)
+	got, err := svc.BudgetRaises(context.Background(), forge.Issue{Number: 4}, comments)
 	if err != nil || len(got) != 1 || got[0].USD != 10 || got[0].AddedUSD != 0 {
 		t.Errorf("BudgetRaises = %+v, %v; want one raise to $10 adding nothing", got, err)
 	}

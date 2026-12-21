@@ -2,6 +2,7 @@ package dispatch
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strconv"
 
@@ -45,25 +46,51 @@ func (z sizing) after(o Override) sizing {
 // the run. A fix part has those of its parent, the ticket its marker names. A body without a readable
 // size, and a parent that cannot be read, give no size: the run keeps the agent's model.
 func (s *Service) ticketSizing(ctx context.Context, is forge.Issue) sizing {
-	body := is.Body
-	if m := fixPartTag.FindStringSubmatch(body); m != nil {
-		parent, err := strconv.ParseInt(m[1], 10, 64)
-		if err == nil {
-			var p forge.Issue
-			if p, err = s.T.GetIssue(ctx, parent); err == nil {
-				body = p.Body
-			}
-		}
-		if err != nil {
-			s.Log.Warn("fix part's parent unreadable: the run keeps the agent's model", "issue", is.Number, "error", fmt.Errorf("read the parent #%s: %w", m[1], err))
-			return sizing{}
-		}
+	body, err := s.sizeBody(ctx, is)
+	if err != nil {
+		s.Log.Warn("fix part's parent unreadable: the run keeps the agent's model", "issue", is.Number, "error", err)
+		return sizing{}
 	}
 	size, ok := currentSize(body)
 	if !ok {
 		return sizing{}
 	}
 	return sizing{Size: size, Designed: HasDesign(body)}
+}
+
+// sizeBody is the description that gives ticket is its size: its own, or for a fix part that of its
+// parent, the ticket its marker names. It returns the error of a failed read of the parent.
+func (s *Service) sizeBody(ctx context.Context, is forge.Issue) (string, error) {
+	m := fixPartTag.FindStringSubmatch(is.Body)
+	if m == nil {
+		return is.Body, nil
+	}
+	parent, err := strconv.ParseInt(m[1], 10, 64)
+	if err != nil {
+		return "", fmt.Errorf("read the parent #%s: %w", m[1], err)
+	}
+	p, err := s.T.GetIssue(ctx, parent)
+	if err != nil {
+		return "", fmt.Errorf("read the parent #%d: %w", parent, err)
+	}
+	return p.Body, nil
+}
+
+// issueSize is the size of ticket is for its budget: the `Size:` line of the verdict block of its
+// description, or of its parent's for a fix part (TD-1); "" for none. Nothing else sets it: not a
+// comment, not an agent's report (NFR-4). A fix part whose parent is gone has no size, with a
+// warning; any other failed read of the parent is returned.
+func (s *Service) issueSize(ctx context.Context, is forge.Issue) (string, error) {
+	body, err := s.sizeBody(ctx, is)
+	if errors.Is(err, forge.ErrNotFound) {
+		s.Log.Warn("fix part's parent not found: the ticket's budget ignores its size", "issue", is.Number, "error", err)
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	size, _ := currentSize(body)
+	return size, nil
 }
 
 // stateAgent resolves the agent a state's hook runs for the ticket is, and what its size chose, in
