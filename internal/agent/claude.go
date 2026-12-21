@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -80,6 +81,9 @@ type InputFiles struct {
 	Agents string
 	// Settings holds the call's Stop hook (#423), for --settings; empty when the call has none.
 	Settings string
+	// Tmp is the temporary directory the files lie in (InputDir): Args refuses the file tools its
+	// ai-harness-* files and directories, on top of /tmp's (engineDenied). Empty adds no rule.
+	Tmp string
 }
 
 // engineDenied are the tools the engine refuses to every run, the main agent's and each subagent's,
@@ -88,10 +92,12 @@ type InputFiles struct {
 // fires, and the engine reads the output only once the CLI exits; nothing resumes an agent on a
 // schedule anyway. The checkout's Claude settings are not the agent's to write (TD-4), and the file
 // tools never read the Claude configuration of home, which may hold the credential, nor the engine's
-// files of a call, which lie in ai-harness-* directories of the temporary directory (FR-5, FR-12).
+// files of a call, which are ai-harness-* files and directories of the temporary directory (FR-5,
+// FR-12). Those rules name /tmp; Args adds the same for the temporary directory a call actually uses
+// (engineTempDenied), when it is another one (#466, F-4).
 // The engine commits and pushes, so git commit and git push are refused, also inside a compound call;
 // the network tools get a clear refusal, though the sandbox is the boundary (#445, FR-3, FR-4).
-var engineDenied = []string{
+var engineDenied = append([]string{
 	"ScheduleWakeup", "CronCreate",
 	"Bash(git push:*)", "Bash(git commit:*)", "Bash(curl:*)", "Bash(wget:*)", "WebFetch", "WebSearch",
 	"Edit(.claude/**)", "Write(.claude/**)",
@@ -99,8 +105,65 @@ var engineDenied = []string{
 	"Edit(.git/config)", "Write(.git/config)", "Edit(.git/hooks/**)", "Write(.git/hooks/**)",
 	"Read(~/.claude/**)", "Grep(~/.claude/**)", "Glob(~/.claude/**)",
 	"Read(~/.config/claude/**)", "Grep(~/.config/claude/**)", "Glob(~/.config/claude/**)",
-	"Read(//tmp/ai-harness-*/**)", "Grep(//tmp/ai-harness-*/**)", "Glob(//tmp/ai-harness-*/**)",
 	"Read(//proc/**)", "Grep(//proc/**)",
+}, tempDenied("/tmp")...)
+
+// engineFilePrefix names every file and directory the engine writes for one call in the temporary
+// directory: the prompt, the subagent definitions, the hook's directory with its settings and sandbox
+// configuration. engineDenied refuses them to the file tools; TextDirPrefix must not match it.
+const engineFilePrefix = "ai-harness-"
+
+// tempDenied refuses the file tools the engine's files of a call in the temporary directory tmp, an
+// absolute path: each file and each directory, with what it holds.
+func tempDenied(tmp string) []string {
+	var rules []string
+	for _, tool := range []string{"Read", "Grep", "Glob"} {
+		for _, pattern := range []string{engineFilePrefix + "*/**", engineFilePrefix + "*"} {
+			rules = append(rules, fmt.Sprintf("%s(/%s)", tool, path.Join(tmp, pattern)))
+		}
+	}
+	return rules
+}
+
+// engineTempDenied is engineDenied with the rules of tempDenied for the temporary directory tmp a call
+// writes its files in, as given and with its links resolved, when it is not /tmp, whose rules
+// engineDenied holds. An empty tmp adds nothing.
+func engineTempDenied(tmp string) []string {
+	rules := slices.Clone(engineDenied)
+	for _, dir := range resolvedDirs(tmp) {
+		if dir != "/tmp" {
+			rules = append(rules, tempDenied(dir)...)
+		}
+	}
+	return rules
+}
+
+// resolvedDirs is the absolute directory dir, and its target when a link leads to another one (macOS's
+// /var/folders is /private/var/folders): the CLI may match a rule on either. Empty for an empty dir.
+func resolvedDirs(dir string) []string {
+	if dir == "" {
+		return nil
+	}
+	dirs := []string{filepath.Clean(dir)}
+	if real, err := filepath.EvalSymlinks(dir); err == nil && real != dirs[0] {
+		dirs = append(dirs, real)
+	}
+	return dirs
+}
+
+// textAllowed are the allow rules of a call whose full texts lie in dir (Request.Texts): Read of the
+// directory's files, and nothing else. Empty without a directory.
+func textAllowed(dir string) []string {
+	var rules []string
+	for _, d := range resolvedDirs(dir) {
+		rules = append(rules, fmt.Sprintf("Read(/%s/**)", d))
+	}
+	return rules
+}
+
+// allowed is the call's allow list: the agent's, then Read of its full texts (#466, FR-6).
+func (req Request) allowed() []string {
+	return append(slices.Clone(req.Agent.Allow), textAllowed(req.Texts)...)
 }
 
 // refusedSettingsFiles are the checkout's Claude settings the engine reads before each call (TD-4).
@@ -170,17 +233,18 @@ func Args(req Request, in InputFiles) []string {
 	// takes the path of a file that holds the definitions.
 	// The rules do not depend on the scout's guard, which only its definition, in the file, carries. The
 	// deny rules below reach the scout's calls too: they hold the pattern rules its definition cannot (#468).
-	defs, allowRules, denyRules := req.Delegation.subagentArgs(req.Agent.Allow, req.Agent.Deny, "")
+	denied := engineTempDenied(in.Tmp)
+	defs, allowRules, denyRules := req.Delegation.subagentArgs(req.allowed(), req.Agent.Deny, "")
 	if defs != "" {
 		args = append(args, "--agents", in.Agents)
 	}
 	args = append(args, "--allowedTools")
-	args = append(args, req.Agent.Allow...)
+	args = append(args, req.allowed()...)
 	args = append(args, allowRules...)
 	args = append(args, "--disallowedTools")
 	args = append(args, req.Agent.Deny...)
 	args = append(args, denyRules...)
-	args = append(args, engineDenied...)
+	args = append(args, denied...)
 	if req.Agent.Effort != "" {
 		args = append(args, "--effort", req.Agent.Effort)
 	}
@@ -528,15 +592,16 @@ func writeInputFiles(req Request, guard string) (in InputFiles, remove func(), e
 			_ = os.Remove(p)
 		}
 	}
-	dir, err := inputDir(os.TempDir(), req.Dir)
+	dir, err := InputDir(os.TempDir(), req.Dir)
 	if err != nil {
 		return InputFiles{}, remove, err
 	}
+	in.Tmp = dir
 	if in.Prompt, err = writeTemp(dir, req.Agent.Prompt); err != nil {
 		return InputFiles{}, remove, fmt.Errorf("write the prompt of agent %s to a temporary file: %w", req.Agent.Name, err)
 	}
 	paths = append(paths, in.Prompt)
-	if defs, _, _ := req.Delegation.subagentArgs(req.Agent.Allow, req.Agent.Deny, guard); defs != "" {
+	if defs, _, _ := req.Delegation.subagentArgs(req.allowed(), req.Agent.Deny, guard); defs != "" {
 		if in.Agents, err = writeTemp(dir, defs); err != nil {
 			remove()
 			return InputFiles{}, func() {}, fmt.Errorf("write the subagents of agent %s to a temporary file: %w", req.Agent.Name, err)
@@ -546,9 +611,10 @@ func writeInputFiles(req Request, guard string) (in InputFiles, remove func(), e
 	return in, remove, nil
 }
 
-// inputDir is where the input files go: the temporary directory tmp, or /tmp when tmp is the
-// checkout dir or lies under it (a runner may set TMPDIR inside the checkout).
-func inputDir(tmp, dir string) (string, error) {
+// InputDir is where the engine's files of a call go, and the full texts of a run (TextDir): the
+// temporary directory tmp, or /tmp when tmp is the checkout dir or lies under it (a runner may set
+// TMPDIR inside the checkout).
+func InputDir(tmp, dir string) (string, error) {
 	tmp, err := filepath.Abs(tmp)
 	if err != nil {
 		return "", fmt.Errorf("locate the temporary directory: %w", err)
@@ -566,7 +632,7 @@ func inputDir(tmp, dir string) (string, error) {
 
 // writeTemp writes content to a new file in dir and returns its path; on failure, no file is left.
 func writeTemp(dir, content string) (string, error) {
-	f, err := os.CreateTemp(dir, "ai-harness-*")
+	f, err := os.CreateTemp(dir, engineFilePrefix+"*")
 	if err != nil {
 		return "", err
 	}

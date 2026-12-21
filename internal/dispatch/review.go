@@ -111,21 +111,27 @@ func (s *Service) reviewFeedback(ctx context.Context, pr forge.PullRequest) (sec
 	if err != nil {
 		return section{}, err
 	}
+	// Each entry is whole, with its own cut: its header and reviewBodyLimit of a review, commentLimit
+	// of a comment. The thread cuts it, so the cut is noted and the whole entry is in the part's
+	// full-text file (#466, A-2).
 	type entry struct {
 		at   time.Time
 		text string
+		cap  int
 	}
 	var entries []entry
 	for _, r := range reviews {
 		if strings.TrimSpace(r.Body) == "" {
 			continue
 		}
-		entries = append(entries, entry{r.SubmittedAt, fmt.Sprintf("**Review by %s (%s)**:\n%s", r.Author, r.State, truncate(r.Body, reviewBodyLimit))})
+		head := fmt.Sprintf("**Review by %s (%s)**:\n", r.Author, r.State)
+		entries = append(entries, entry{r.SubmittedAt, head + r.Body, len(head) + reviewBodyLimit})
 	}
 	for _, c := range comments {
 		body := strings.TrimSpace(replyMarker.ReplaceAllString(nextactions.Strip(c.Body), ""))
 		if body != "" {
-			entries = append(entries, entry{c.CreatedAt, fmt.Sprintf("**%s** on the pull request: %s", c.Author, truncate(body, commentLimit))})
+			head := fmt.Sprintf("**%s** on the pull request: ", c.Author)
+			entries = append(entries, entry{c.CreatedAt, head + body, len(head) + commentLimit})
 		}
 	}
 	// Oldest first, so the 12-entry cap and a cut of the thread both drop the oldest entries, and
@@ -135,11 +141,14 @@ func (s *Service) reviewFeedback(ctx context.Context, pr forge.PullRequest) (sec
 		entries = entries[n-12:]
 	}
 	parts := make([]string, len(entries))
+	caps := make([]int, len(entries))
 	for i, e := range entries {
-		parts[i] = e.text
+		parts[i], caps[i] = e.text, e.cap
 	}
 	head := fmt.Sprintf("\n## Feedback on pull request #%d (`%s`)\n\nAddress it on the same branch; the latest review comes last.\n\n", pr.Number, pr.Head)
-	return threadOf(reviewFeedbackPart, rankReviewFeedback, head, parts, noLimit, noLimit, "\n"), nil
+	sec := threadOf(reviewFeedbackPart, rankReviewFeedback, head, parts, noLimit, noLimit, "\n")
+	sec.caps = caps
+	return sec, nil
 }
 
 // review runs a reviewing agent on the ticket's pull request and posts its verdict.
@@ -393,9 +402,6 @@ func (r *stateRun) checkReport(ctx context.Context) (string, error) {
 	return b.String(), nil
 }
 
-// prBodyLimit is how much of the pull request description a review task holds.
-const prBodyLimit = 6000
-
 // approveHeading starts the review of an approval.
 const approveHeading = aiReviewHeading + " no blocking issue found.** A human still approves and merges."
 
@@ -406,8 +412,8 @@ func ReviewTask(repo string, is forge.Issue, pr forge.PullRequest, checks string
 	t := task{
 		fixed(instructionsPart, "", fmt.Sprintf("This is review round %d of %d.\n\nReview pull request #%d of the repository %s: branch `%s` into `%s`. The branch is checked out in the current directory; %s\n\n",
 			rr.Round, rr.Cap, pr.Number, repo, pr.Head, pr.Base, changeInstructions(pr, rr))),
-		clipped(ticketBodyPart, rankTicketBody, fmt.Sprintf("## Ticket #%d: %s\n\n", is.Number, is.Title), nextactions.Strip(is.Body), ticketBodyLimit, "\n\n"),
-		clipped(descriptionPart, rankDescription, "## Pull request description\n\n", nextactions.Strip(pr.Body), prBodyLimit, "\n\n"),
+		clipped(ticketBodyPart, rankTicketBody, fmt.Sprintf("## Ticket #%d: %s\n\n", is.Number, is.Title), nextactions.Strip(is.Body), noLimit, "\n\n"),
+		clipped(descriptionPart, rankDescription, "## Pull request description\n\n", nextactions.Strip(pr.Body), noLimit, "\n\n"),
 		fixed(checksPart, "", "## Checks\n\n"+checks+"\n"),
 	}
 	if rr.Prev != nil {
@@ -420,6 +426,8 @@ func ReviewTask(repo string, is forge.Issue, pr forge.PullRequest, checks string
 // "/ai fix" command or a review requesting changes submitted after the ticket entered review. It
 // returns whether it moved the ticket.
 func (s *Service) Rework(ctx context.Context, number int64) (bool, error) {
+	ctx, closeTexts := s.openTexts(ctx) // the full texts of every agent call of the run (#466)
+	defer closeTexts()
 	if s.States == nil || s.Paused {
 		return false, nil
 	}

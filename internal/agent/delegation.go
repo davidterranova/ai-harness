@@ -260,7 +260,8 @@ Return only what the main agent needs: file paths with line numbers, short quote
 // there as the whole tool, so `Read(//proc/**)` took Read from the scout, and with the Grep and Glob
 // rules of engineDenied it had no tool left and the CLI refused to start it. The pattern rules of the
 // main agent's deny list (with the repository's additions) and of engineDenied hold for the scout
-// through the session's --disallowedTools (Args), which the CLI applies to subagents' calls too. A
+// through the session's --disallowedTools (Args), which the CLI applies to subagents' calls too, with
+// those of the call's own temporary directory (engineTempDenied). A
 // `Bash(pattern)` entry of its tools narrows no command either, so the scout stays read-only through
 // guard, the command of the PreToolUse hook on its Bash (ScoutRefuses). With no guard (no harness
 // executable to run it), the scout gets no Bash at all.

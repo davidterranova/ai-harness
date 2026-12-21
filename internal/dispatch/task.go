@@ -1,8 +1,12 @@
 package dispatch
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"math"
+	"path/filepath"
+	"slices"
 	"strings"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
@@ -49,10 +53,92 @@ type section struct {
 	// entries are a thread's entries, oldest first, each cut to perEntry; limit is their total.
 	entries  []string
 	perEntry int
-	thread   bool
-	limit    int
+	// caps, when set, is a cut for each entry, in place of perEntry (the review feedback's).
+	caps   []int
+	thread bool
+	limit  int
 	// cut and out record what fit did: the part was shortened, or left out whole.
 	cut, out bool
+	// rewrite marks a part the agent rewrites as a whole (the refiner's refined version, the
+	// architect's refined ticket, design and split): its cut note asks it to read the whole text
+	// first and keep what it was not shown (#466, FR-8).
+	rewrite bool
+}
+
+// rewritten is s marked as a part the agent rewrites (rewrite).
+func (s section) rewritten() section {
+	s.rewrite = true
+	return s
+}
+
+// capOf is the cut of the thread's entry i.
+func (s section) capOf(i int) int {
+	if i < len(s.caps) {
+		return s.caps[i]
+	}
+	return s.perEntry
+}
+
+// keptEntries are the thread's entries that fit at its current limit, and the note on what it cut.
+func (s section) keptEntries() (kept []string, note string) {
+	return fitThreadCaps(s.entries, s.capOf, s.limit)
+}
+
+// lost reports whether the section shows less than its whole text at its current limit: a body over
+// its limit, a thread that left out or cut an entry, a part left out (#466, FR-4).
+func (s section) lost() bool {
+	switch {
+	case s.rank == 0:
+		return false
+	case s.out:
+		return true
+	case s.thread:
+		_, note := s.keptEntries()
+		return note != ""
+	}
+	return len(s.body) > s.limit
+}
+
+// whole is the section's whole text, as its full-text file holds it: the body, or every entry of the
+// thread whole, joined as the thread joins them.
+func (s section) whole() string {
+	if s.thread {
+		return strings.Join(s.entries, "\n\n")
+	}
+	return s.body
+}
+
+// fileName is the name of the section's full-text file: the part and a hash of its whole text, so the
+// same part with the same text maps to the same file in every call of a run (A-6, EC-5).
+func (s section) fileName() string {
+	sum := sha256.Sum256([]byte(s.whole()))
+	var slug strings.Builder
+	dash := false
+	for _, r := range strings.ToLower(s.name) {
+		if r >= 'a' && r <= 'z' || r >= '0' && r <= '9' {
+			slug.WriteRune(r)
+			dash = false
+		} else if !dash && slug.Len() > 0 {
+			slug.WriteByte('-')
+			dash = true
+		}
+	}
+	return strings.TrimSuffix(slug.String(), "-") + "-" + hex.EncodeToString(sum[:])[:12] + ".md"
+}
+
+// whereWhole is what a cut or left-out note adds when the section's whole text is in a file of the
+// directory dir: its path and size, how to read it, and for a part the agent rewrites, to read it first
+// and keep what it was not shown (FR-5, FR-8). Empty without a directory.
+func (s section) whereWhole(dir string) string {
+	if dir == "" {
+		return ""
+	}
+	more := fmt.Sprintf(" Its whole text, %d bytes, is in `%s`: read it with `Read`, in pieces with `offset` and `limit` (in lines) when one read does not return it whole.",
+		len(s.whole()), filepath.Join(dir, s.fileName()))
+	if s.rewrite {
+		more += " Read this file before you rewrite the part, and keep the sections you were not shown as they are, unless the discussion asks to change them."
+	}
+	return more
 }
 
 // fixed is a section that is never cut.
@@ -71,21 +157,25 @@ func threadOf(name string, rank int, head string, entries []string, perEntry, to
 	return section{name: name, rank: rank, head: head, entries: entries, perEntry: perEntry, limit: total, tail: tail, thread: true}
 }
 
-// render writes the section at its current limit.
-func (s section) render() string {
+// render writes the section at its current limit. dir is the directory of the run's full texts: a
+// note on a cut or left-out part names the part's file there; empty names none.
+func (s section) render(dir string) string {
 	switch {
 	case s.rank == 0:
 		return s.text
 	case s.out:
-		return s.head + fmt.Sprintf("_(Left out to fit the task: %s.)_\n", s.name) + s.tail
+		return s.head + fmt.Sprintf("_(Left out to fit the task: %s.%s)_\n", s.name, s.whereWhole(dir)) + s.tail
 	case s.thread:
-		kept, note := fitThread(s.entries, s.perEntry, s.limit)
+		kept, note := s.keptEntries()
 		if len(kept) == 0 {
 			return ""
 		}
+		if note != "" && dir != "" {
+			note = strings.TrimSuffix(note, "._\n\n") + "." + s.whereWhole(dir) + "_\n\n"
+		}
 		return s.head + note + strings.Join(kept, "\n\n") + s.tail
 	}
-	body := clip(s.body, s.limit)
+	body := clipWith(s.body, s.limit, s.whereWhole(dir))
 	if s.wrap != nil {
 		body = s.wrap(body)
 	}
@@ -99,7 +189,7 @@ func (s section) content() int {
 	case s.rank == 0 || s.out:
 		return 0
 	case s.thread:
-		kept, _ := fitThread(s.entries, s.perEntry, s.limit)
+		kept, _ := s.keptEntries()
 		n := 0
 		for _, e := range kept {
 			n += len(e)
@@ -135,39 +225,101 @@ func (t task) and(s ...section) task {
 
 // String renders every section at its own limit: the task as built, uncut.
 func (t task) String() string {
+	return t.render("")
+}
+
+// render renders every section at its current limit, naming the full-text files of dir in its notes.
+func (t task) render(dir string) string {
 	var b strings.Builder
 	for _, s := range t {
-		b.WriteString(s.render())
+		b.WriteString(s.render(dir))
 	}
 	return b.String()
 }
 
-// fit renders the task within limit bytes. cut says whether a part was shortened to fit: the parts
+// fullText is the whole text of a part that a task shows cut or left out, and the name of its file in
+// the run's full-text directory (#466).
+type fullText struct {
+	part, name, text string
+}
+
+// textDirer gives the directory of a run's full texts, made on first use (runTexts).
+type textDirer interface {
+	dir() (string, error)
+}
+
+// fitted is a task fitted to its limit: its text, whether fit cut a part, and the whole texts of the
+// parts it shows cut or left out, to write before the agent starts.
+type fitted struct {
+	text  string
+	cut   bool
+	texts []fullText
+}
+
+// fit renders the task within limit bytes, naming no full-text file: fitWith without a directory.
+func (t task) fit(limit int) (text string, cut bool, err error) {
+	f, err := t.fitWith(limit, nil)
+	return f.text, f.cut, err
+}
+
+// fitWith renders the task within limit bytes. cut says whether a part was shortened to fit: the parts
 // that may be are shortened in the order of their rank (A-1), each down to nothing before the next,
 // and a note at the top of the task says which were cut or left out. A task still over limit once
 // every such part is left out is a *taskTooLargeError, naming its largest fixed section: it is not
-// run.
-func (t task) fit(limit int) (text string, cut bool, err error) {
-	text = t.String()
-	if len(text) <= limit {
-		return text, false, nil
-	}
-	size := len(text)
+// run, and no full text is to be written (EC-2).
+//
+// With texts set, the note of each part cut or left out, by fit or by a limit of its own, names the
+// file of texts' directory that holds its whole text, and the result lists those texts (FR-4, FR-5);
+// a task that loses nothing asks for no directory (EC-1). A directory that cannot be made is a
+// *textWriteError.
+func (t task) fitWith(limit int, texts textDirer) (fitted, error) {
+	size := len(t.String())
 	t = t.and() // a copy: fit lowers the limits of its sections
+	dir := ""
 	for {
-		text = t.cutNote(limit) + t.String()
+		if dir == "" && texts != nil && slices.ContainsFunc(t, section.lost) {
+			d, err := texts.dir()
+			if err != nil {
+				return fitted{}, &textWriteError{part: t[slices.IndexFunc(t, section.lost)].name, err: err}
+			}
+			dir = d
+		}
+		text := t.cutNote(limit) + t.render(dir)
 		excess := len(text) - limit
 		if excess <= 0 {
-			return text, true, nil
+			f := fitted{text: text, cut: slices.ContainsFunc(t, func(s section) bool { return s.cut })}
+			if dir != "" {
+				for _, s := range t {
+					if s.lost() {
+						f.texts = append(f.texts, fullText{part: s.name, name: s.fileName(), text: s.whole()})
+					}
+				}
+			}
+			return f, nil
 		}
 		i := t.nextCut()
 		if i < 0 {
 			largest := t.largestFixed()
-			return "", false, &taskTooLargeError{part: largest.name, shorten: largest.shorten, size: size, limit: limit}
+			return fitted{}, &taskTooLargeError{part: largest.name, shorten: largest.shorten, size: size, limit: limit}
 		}
 		t[i].lower(excess)
 	}
 }
+
+// textWriteError is a full text of a cut part the engine could not write: the agent does not start,
+// since it could not read what its task names (A-4, EC-4). It matches agent.ErrCannotStart.
+type textWriteError struct {
+	part string
+	err  error
+}
+
+func (e *textWriteError) Error() string {
+	return fmt.Sprintf("the engine could not write the full text of %s: %v", e.part, e.err)
+}
+
+func (e *textWriteError) Unwrap() error { return e.err }
+
+func (e *textWriteError) Is(target error) bool { return target == agent.ErrCannotStart }
 
 // nextCut is the index of the section fit shortens next: the first of the lowest rank that still
 // holds content, -1 when none does.
