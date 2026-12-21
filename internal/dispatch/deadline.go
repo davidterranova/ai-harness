@@ -82,7 +82,7 @@ func (s *Service) runAgent(ctx context.Context, issue int64, a agent.Agent, t ta
 	if g == nil {
 		g = &resumeGate{}
 	}
-	req := agent.Request{Agent: a, Dir: s.Dir, Delegation: s.delegationFor(a), StopHook: s.stopHookFor(a)}
+	req := agent.Request{Agent: a, Dir: s.Dir, Delegation: s.delegationFor(a), StopHook: s.stopHookFor(a), Base: RunBase(ctx)}
 	if s.jobOver() {
 		return agent.Result{Delegation: req.Delegation}, &jobDeadlineError{timeout: s.JobTimeout}
 	}

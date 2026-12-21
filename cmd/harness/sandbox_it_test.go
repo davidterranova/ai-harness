@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/dispatch"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/sandbox"
 )
 
@@ -143,6 +144,82 @@ func TestSandboxIntegrationRefuses(t *testing.T) {
 	}
 	// AC-14, EC-10: no credential in the environment nor in any process's.
 	out, err := run(context.Background(), dir, "env; cat /proc/*/environ 2>/dev/null | tr '\\0' '\\n'; true")
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkNoSecret(t, out)
+}
+
+// itClone is a job's checkout of this repository: a shallow, single-branch clone of main of a remote
+// whose main and feature/x both hold this repository's HEAD, with origin/feature/x fetched as
+// PrepareBranch fetches a run's base. It is unchanged, so `make validate` passes against either branch.
+func itClone(t *testing.T) string {
+	t.Helper()
+	root := t.TempDir()
+	repo, err := filepath.Abs("../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tarball := filepath.Join(root, "head.tar")
+	gitIn(t, repo, "archive", "--format=tar", "-o", tarball, "HEAD")
+	seed := filepath.Join(root, "seed")
+	if err := os.Mkdir(seed, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("tar", "-xf", tarball, "-C", seed).CombinedOutput(); err != nil {
+		t.Fatalf("untar HEAD: %v\n%s", err, out)
+	}
+	gitIn(t, seed, "init", "--quiet", "--initial-branch=main")
+	gitIn(t, seed, "add", "-A")
+	gitIn(t, seed, "commit", "--quiet", "--no-gpg-sign", "-m", "seed")
+	origin := filepath.Join(root, "origin.git")
+	gitIn(t, root, "init", "--quiet", "--bare", "--initial-branch=main", origin)
+	gitIn(t, seed, "push", "--quiet", origin, "HEAD:refs/heads/main", "HEAD:refs/heads/feature/x")
+	work := filepath.Join(root, "work")
+	gitIn(t, root, "clone", "--quiet", "--depth=1", "--single-branch", "--branch=main", "file://"+origin, work)
+	gitIn(t, work, "fetch", "--quiet", "--depth=1", "origin", "+refs/heads/feature/x:refs/remotes/origin/feature/x")
+	return work
+}
+
+// #462 FR-1 to FR-3, AC-4, AC-5, EC-1, EC-2: in a job's real checkout (a shallow clone), the real check
+// runner of a run on feature/x runs git and `make validate` against HARNESS_BASE, while .git/config stays
+// read-only and no credential reaches the environment.
+func TestSandboxIntegrationGit(t *testing.T) {
+	setSecrets(t)
+	sb := itSandbox(t)
+	run := newCheckRunner(sb)
+	dir := itClone(t)
+	ctx := dispatch.WithBase(context.Background(), "feature/x")
+	before, err := os.ReadFile(filepath.Join(dir, ".git", "config"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, cmd := range []string{
+		`test "$HARNESS_BASE" = origin/feature/x`,
+		"git ls-tree HEAD",                   // FR-1
+		`git ls-tree "$HARNESS_BASE"`,        // FR-2
+		"git rev-parse HEAD origin/main",     // the clone's own branch
+		"make validate",                      // FR-3, against HARNESS_BASE
+		"git config --get remote.origin.url", // git reads .git/config
+	} {
+		t.Run(cmd, func(t *testing.T) {
+			if out, err := run(ctx, dir, cmd); err != nil {
+				t.Errorf("%s failed: %v\n%s", cmd, err, out)
+			}
+		})
+	}
+	// AC-4, EC-1: neither a write nor git can change .git/config.
+	for _, cmd := range []string{"echo x >> .git/config", "git config safe.directory '*'"} {
+		if out, err := run(ctx, dir, cmd); err == nil {
+			t.Errorf("%s passed:\n%s", cmd, out)
+		}
+	}
+	if after, err := os.ReadFile(filepath.Join(dir, ".git", "config")); err != nil || string(after) != string(before) {
+		t.Errorf(".git/config changed (err %v):\n%s", err, after)
+	}
+	// AC-5: no credential nor forge token in the environment.
+	out, err := run(ctx, dir, "env")
 	if err != nil {
 		t.Fatal(err)
 	}

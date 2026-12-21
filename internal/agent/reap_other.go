@@ -19,8 +19,11 @@ func startOwnGroup(cmd *exec.Cmd) {
 func track(int)   {}
 func untrack(int) {}
 
+// strays is nil: outside Linux, reap kills the CLI's process group only.
+func strays() map[int]bool { return nil }
+
 // reap kills the CLI's process group.
-func reap(pid int) {
+func reap(pid int, _ map[int]bool) {
 	if pid > 0 {
 		_ = syscall.Kill(-pid, syscall.SIGKILL)
 	}

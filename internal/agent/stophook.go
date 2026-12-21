@@ -43,6 +43,9 @@ type HookSandbox struct {
 	// outside the sandbox, which then runs its checks in the sandbox (TD-1).
 	HookCommand string `json:"hook_command,omitempty"`
 	HookConfig  string `json:"hook_config,omitempty"`
+	// Base is set in a call's files only: the branch the run's pull request targets (Request.Base). The
+	// shell prefix and the Stop hook's checks give their commands HARNESS_BASE=origin/<Base> (#461).
+	Base string `json:"base,omitempty"`
 }
 
 // StopHook is the Stop hook of a call: its mode and, in checks mode, the checks it runs. The engine
@@ -188,6 +191,9 @@ func (h *hookFiles) write(ctx context.Context, req Request, exe string, sb *Hook
 	settings := map[string]any{}
 	hookConfig := filepath.Join(h.dir, "hook.json")
 	if sb != nil {
+		withBase := *sb
+		withBase.Base = req.Base
+		sb = &withBase
 		call := *sb
 		if req.StopHook != nil {
 			call.HookConfig = hookConfig
@@ -217,9 +223,13 @@ func hookCommand(exe, config string) string {
 // SandboxPrefixConfig is the file name of the sandbox configuration the shell prefix reads.
 const SandboxPrefixConfig = "sandbox.json"
 
-// writeSandbox writes the sandbox configuration of the call and makes the CLI's temporary directory.
-// It returns the shell prefix (TD-1): `harness sandbox-exec --sandbox <file> --dir <checkout> --tmp
-// <tmp> --`, to which the CLI appends each command, its hooks' included, as one string (FR-24).
+// ShellPrefixScript is the file name of the call's shell prefix, the script CLAUDE_CODE_SHELL_PREFIX names.
+const ShellPrefixScript = "shell-prefix"
+
+// writeSandbox writes the sandbox configuration of the call and the shell prefix script, makes the
+// CLI's temporary directory, and returns the script's path, the shell prefix (TD-1). The script runs
+// `harness sandbox-exec --sandbox <file> --dir <checkout> --tmp <tmp> -- <command>`, the command being
+// what the CLI passes it: each command, its hooks' included, as one string (FR-24).
 func (h *hookFiles) writeSandbox(exe, checkoutDir string, sb *HookSandbox) (string, error) {
 	h.tmp = filepath.Join(h.dir, "tmp")
 	if err := os.Mkdir(h.tmp, 0o700); err != nil {
@@ -229,8 +239,16 @@ func (h *hookFiles) writeSandbox(exe, checkoutDir string, sb *HookSandbox) (stri
 	if err := writeJSON(config, sb); err != nil {
 		return "", err
 	}
-	return shellQuote(exe) + " sandbox-exec --sandbox " + shellQuote(config) +
-		" --dir " + shellQuote(checkoutDir) + " --tmp " + shellQuote(h.tmp) + " --", nil
+	// The CLI runs CLAUDE_CODE_SHELL_PREFIX as one program, quoted as a whole, with the command as its
+	// one argument: a prefix with arguments of its own is a file that does not exist, and every Bash
+	// call fails with status 127. So the prefix is a script of the call's own, which passes the command on.
+	script := filepath.Join(h.dir, ShellPrefixScript)
+	body := "#!/bin/sh\nexec " + shellQuote(exe) + " sandbox-exec --sandbox " + shellQuote(config) +
+		" --dir " + shellQuote(checkoutDir) + " --tmp " + shellQuote(h.tmp) + " -- \"$@\"\n"
+	if err := os.WriteFile(script, []byte(body), 0o700); err != nil {
+		return "", err
+	}
+	return script, nil
 }
 
 // writeHook writes the Stop hook's configuration and state, and returns the hook of the settings.

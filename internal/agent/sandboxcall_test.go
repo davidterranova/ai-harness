@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -80,8 +81,11 @@ func TestCallFilesCarryTheShellPrefix(t *testing.T) {
 			t.Fatal(err)
 		}
 		prefix := settings.Env["CLAUDE_CODE_SHELL_PREFIX"]
-		if !strings.HasPrefix(prefix, "'/opt/harness' sandbox-exec --sandbox ") || !strings.HasSuffix(prefix, " --") {
-			t.Errorf("prefix = %q", prefix)
+		if prefix != filepath.Join(h.dir, ShellPrefixScript) {
+			t.Errorf("prefix = %q, want the call's script", prefix)
+		}
+		if script, err := os.ReadFile(prefix); err != nil || !strings.Contains(string(script), "exec '/opt/harness' sandbox-exec --sandbox ") {
+			t.Errorf("prefix script = %q, %v", script, err)
 		}
 		if (len(settings.Hooks.Stop) != 0) != (hook != nil) {
 			t.Errorf("hooks = %+v with stop hook %v", settings.Hooks, hook)
@@ -106,6 +110,80 @@ func TestCallFilesCarryTheShellPrefix(t *testing.T) {
 			t.Errorf("tmp %q: %v", h.tmpDir(), err)
 		}
 		h.remove()
+	}
+}
+
+// #461 FR-4: the call's sandbox configuration and its hook configuration carry the request's base, which
+// the shell prefix and check-hook turn into HARNESS_BASE; the job's sandbox is left as it was.
+func TestCallFilesCarryTheRunsBase(t *testing.T) {
+	sb := &HookSandbox{Policy: "/run/p.json", Socket: "/run/s.sock", RunDir: "/run", Bwrap: "/usr/bin/bwrap", HostTmp: "/tmp"}
+	for _, base := range []string{"feature/442-x", ""} {
+		h, err := writeHookFiles(context.Background(), Request{Dir: t.TempDir(), Base: base, StopHook: &StopHook{Mode: HookChecks, Checks: []string{"make check"}}}, "/opt/harness", sb)
+		if err != nil {
+			t.Fatal(err)
+		}
+		prefix, err := ReadHookSandbox(filepath.Join(h.dir, SandboxPrefixConfig))
+		if err != nil || prefix.Base != base {
+			t.Errorf("sandbox configuration base = %+v, %v; want %q", prefix, err, base)
+		}
+		hook, err := ReadHookConfig(filepath.Join(h.dir, "hook.json"))
+		if err != nil || hook.Sandbox == nil || hook.Sandbox.Base != base {
+			t.Errorf("hook configuration sandbox = %+v, %v; want base %q", hook.Sandbox, err, base)
+		}
+		h.remove()
+	}
+	if sb.Base != "" {
+		t.Errorf("the job's sandbox was changed: %+v", sb)
+	}
+}
+
+// The CLI runs CLAUDE_CODE_SHELL_PREFIX as one program, with the command as its one argument (a
+// prefix with arguments of its own made every Bash call fail with status 127). The prefix is an
+// executable script that hands harness sandbox-exec its options and the command, unchanged, as the
+// argument after `--`, whatever quotes or spaces the paths and the command hold.
+func TestShellPrefixIsOneExecutable(t *testing.T) {
+	bin := t.TempDir()
+	out := filepath.Join(bin, "args")
+	exe := filepath.Join(bin, "it's harness")
+	fake := "#!/bin/sh\nfor a in \"$@\"; do printf '%s\\n' \"$a\"; done > " + shellQuote(out) + "\n"
+	if err := os.WriteFile(exe, []byte(fake), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(t.TempDir(), "check out's")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	h, err := writeHookFiles(context.Background(), Request{Dir: dir}, exe, &HookSandbox{Policy: "/run/p.json"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.remove()
+	b, err := os.ReadFile(h.settingsPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var settings struct {
+		Env map[string]string `json:"env"`
+	}
+	if err := json.Unmarshal(b, &settings); err != nil {
+		t.Fatal(err)
+	}
+	prefix := settings.Env["CLAUDE_CODE_SHELL_PREFIX"]
+	if st, err := os.Stat(prefix); err != nil || st.Mode().Perm()&0o100 == 0 {
+		t.Fatalf("prefix %q is not an executable file: %v", prefix, err)
+	}
+	command := `go test ./... && echo "it's done" | head -1`
+	if err := exec.Command(prefix, command).Run(); err != nil {
+		t.Fatalf("run the prefix: %v", err)
+	}
+	got, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := strings.Join([]string{"sandbox-exec", "--sandbox", filepath.Join(h.dir, SandboxPrefixConfig),
+		"--dir", dir, "--tmp", h.tmpDir(), "--", command}, "\n") + "\n"
+	if string(got) != want {
+		t.Errorf("harness got\n%s\nwant\n%s", got, want)
 	}
 }
 

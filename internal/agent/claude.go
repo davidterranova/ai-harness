@@ -456,6 +456,7 @@ func (c *ClaudeCLI) run(ctx context.Context, bin string, req Request, in InputFi
 func runAndReap(cmd *exec.Cmd) error {
 	startOwnGroup(cmd)
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	before := strays()
 	if err := cmd.Start(); err != nil {
 		return err
 	}
@@ -463,7 +464,7 @@ func runAndReap(cmd *exec.Cmd) error {
 	track(pid)
 	err := cmd.Wait()
 	untrack(pid)
-	reap(pid)
+	reap(pid, before)
 	return err
 }
 

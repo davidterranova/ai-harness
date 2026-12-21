@@ -481,6 +481,7 @@ func (r *stateRun) execute(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	ctx = WithBase(ctx, base)
 
 	merge, err := r.bringUpToDate(ctx, branch, base, resumed)
 	if err != nil {

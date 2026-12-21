@@ -403,6 +403,7 @@ func (rr *resolveRun) message() string {
 func (rr *resolveRun) merge(ctx context.Context) error {
 	s, work := rr.run.s, rr.run.s.States.Work
 	head, base := rr.pr.Head, rr.pr.Base
+	ctx = WithBase(ctx, base)
 	for push := 1; ; push++ {
 		if err := work.Discard(ctx); err != nil {
 			return rr.fail(ctx, err)

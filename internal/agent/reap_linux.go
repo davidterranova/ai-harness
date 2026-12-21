@@ -37,13 +37,31 @@ var running sync.Map
 func track(pid int)   { running.Store(pid, true) }
 func untrack(pid int) { running.Delete(pid) }
 
+// strays are the engine's children outside its own process group: the CLI of a call, the sandbox of
+// a check (which runs in a group of its own), and an orphan a call left, reparented to the engine as a
+// subreaper. runAndReap takes them before it starts the CLI, so reap leaves alone every one that was
+// there before the call.
+func strays() map[int]bool {
+	self, group := os.Getpid(), syscall.Getpgrp()
+	out := map[int]bool{}
+	for p, st := range processes() {
+		if st.ppid == self && st.pgid != group {
+			out[p] = true
+		}
+	}
+	return out
+}
+
 // reap kills every process the call left alive once the CLI (pid) has exited, whatever the outcome:
-// its process group, then each orphan the engine, as a subreaper, was given (a child of the engine
-// outside the engine's own process group, which is how a process left by the CLI after setsid or a
-// double fork arrives), and every descendant of one, until none is left. The engine's own children
-// (git, which stays in the engine's group) and the CLI of another call in progress are never touched.
-// When it returns, nothing the call started is alive (FR-12, EC-7).
-func reap(pid int) {
+// its process group, then each orphan the engine, as a subreaper, was given during the call (a child of
+// the engine outside the engine's own process group that was not one before the call, which is how a
+// process left by the CLI after setsid or a double fork arrives), and every descendant of one, until
+// none is left. Never touched: the engine's own children in its group (git), the strays that were there
+// before the call (before), and the CLI of another call in progress. The engine starts no other process
+// outside its group while a call runs: its runs, checks and git commands are sequential, and its only
+// goroutines are the egress and credential proxies, which start no process. When reap returns, nothing
+// the call started is alive (FR-12, EC-7).
+func reap(pid int, before map[int]bool) {
 	if pid > 0 {
 		_ = syscall.Kill(-pid, syscall.SIGKILL)
 	}
@@ -52,7 +70,7 @@ func reap(pid int) {
 		procs := processes()
 		victims := map[int]bool{}
 		for p, st := range procs {
-			if _, live := running.Load(p); st.ppid == self && st.pgid != group && !live {
+			if _, live := running.Load(p); st.ppid == self && st.pgid != group && !live && !before[p] {
 				victims[p] = true
 			}
 		}
