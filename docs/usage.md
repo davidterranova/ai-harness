@@ -187,7 +187,7 @@ A ticket migrated to `feature@9` has no verdict until its next refinement, so `/
 
 ### Backlog (`feature@10`)
 
-`feature@10` is `feature@9` with a **Backlog** column first, for tickets that are filed but not wanted yet. A new ticket waits there, and no agent runs until a person sends it on, so filing an idea costs nothing. A repository opts in with `feature: 10` under `workflows.enabled` in `.ai-harness/project.yaml`; this repository still uses `feature@9`.
+`feature@10` is `feature@9` with a **Backlog** column first, for tickets that are filed but not wanted yet. A new ticket waits there, and no agent runs until a person sends it on, so filing an idea costs nothing. A repository opts in with `feature: 10` under `workflows.enabled` in `.ai-harness/project.yaml`. This repository uses `feature@10` under `autonomy: auto`, so its new issues go straight to Refinement (see "A new issue under `auto`" in [Involvement level](#involvement-level)), and only `/ai back` fills its Backlog.
 
 | Column | Label | What happens |
 |---|---|---|
