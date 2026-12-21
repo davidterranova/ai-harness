@@ -117,6 +117,8 @@ const retroNoResume = "the retro is not resumed at its turn limit"
 // run writes nothing (FR-12). No outcome is returned as an error: a failure is in the result, and
 // logged (FR-11, NFR-3).
 func (s *Service) Retro(ctx context.Context, digest int64, in RetroInput, dryRun bool) RetroResult {
+	ctx, closeTexts := s.openTexts(ctx) // the full texts of every agent call of the run (#466)
+	defer closeTexts()
 	a, err := s.Agents.Agent(RetroAgent)
 	if err != nil {
 		return s.retroFailed(ctx, digest, nil, nil, fmt.Errorf("agent %s: %w", RetroAgent, err), dryRun)

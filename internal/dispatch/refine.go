@@ -564,7 +564,7 @@ func RefineTask(repo string, is forge.Issue, comments []forge.Comment, base, ref
 		originalSection(fmt.Sprintf("## Issue #%d: %s\n\n### Original request\n\n", is.Number, is.Title), original),
 	}
 	if refined != "" {
-		t = append(t, clipped(refinedPart, rankRefined, "\n### Current refined version\n\nThe ticket was refined before. Start from this version and change what the discussion asks for, such as a `/ai fix` instruction or an answer.\n\n", refined, noLimit, "\n"))
+		t = append(t, clipped(refinedPart, rankRefined, "\n### Current refined version\n\nThe ticket was refined before. Start from this version and change what the discussion asks for, such as a `/ai fix` instruction or an answer.\n\n", refined, noLimit, "\n").rewritten())
 	}
 	if _, ok := architectSplitSection(refined); ok {
 		t = append(t, fixed(instructionsPart, "", "\nThe `## Proposed split` above was written by the architect (its blocks say `by=architect`). The engine keeps it as it is and drops any `SUBTICKET:` section you write. If your changes may affect it, add an assumption (A-n) that names the part and the change.\n"))

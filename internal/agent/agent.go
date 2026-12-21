@@ -685,6 +685,9 @@ type Request struct {
 	// StopHook, when set, gives the call a Stop hook that runs `harness check-hook` each time the agent
 	// tries to stop (#423); nil gives none.
 	StopHook *StopHook
+	// Texts, when set, is the run's TextDir, which holds the full texts of the task's cut parts (#466):
+	// the call may Read its files, the main agent and its subagents. Empty adds no rule.
+	Texts string
 }
 
 // ResumeKind says why a call resumed the session of an earlier one; empty for a fresh call.

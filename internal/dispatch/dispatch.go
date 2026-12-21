@@ -121,6 +121,9 @@ type Service struct {
 	// or its organisation): no agent starts, and commands other than `/ai stop` are declined.
 	Paused bool
 	Log    *slog.Logger
+	// TempDir is where a run writes the full texts of its tasks' cut parts (#466), or /tmp when it lies
+	// inside Dir; the system's temporary directory when empty.
+	TempDir string
 	// Deadline is when the agents job's time is out (the zero time: no limit): no agent call or check
 	// runs past it, and none starts after it. JobTimeout is the job's own limit, named in reports. Now
 	// is the clock, time.Now when nil.
@@ -216,6 +219,8 @@ func repliedTo(comments []forge.Comment, bot string) map[int64]bool {
 // due on it, or on a ticket `/ai retry` asked for (resumeCommands). It returns how many commands it
 // answered.
 func (s *Service) HandleIssue(ctx context.Context, number int64) (int, error) {
+	ctx, closeTexts := s.openTexts(ctx) // the full texts of every agent call it makes (#466)
+	defer closeTexts()
 	comments, err := s.T.ListComments(ctx, number)
 	if err != nil {
 		return 0, fmt.Errorf("list comments of #%d: %w", number, err)

@@ -102,7 +102,7 @@ func (r *stateRun) replayReview(ctx context.Context, spec ReplaySpec) (Replay, e
 	if spec.Round > 0 && in.round != spec.Round {
 		return Replay{}, fmt.Errorf("replay #%d: the history before the run gives round %d, not %d", spec.Ticket, in.round, spec.Round)
 	}
-	return r.replayOf(in.task)
+	return r.replayOf(ctx, in.task)
 }
 
 // replayWork rebuilds the request of an implementer's first run (#402, A-2): the checkout is the commit
@@ -135,17 +135,23 @@ func (r *stateRun) replayWork(ctx context.Context, spec ReplaySpec) (Replay, err
 	if err != nil {
 		return Replay{}, err
 	}
-	return r.replayOf(r.withCIKept(in.task))
+	return r.replayOf(ctx, r.withCIKept(in.task))
 }
 
 // replayOf is the request a real run sends with the task t: fitted, with its limits section.
-func (r *stateRun) replayOf(t task) (Replay, error) {
+// The full texts of its cut parts go to ctx's run scope, which the caller opens (OpenTexts) and
+// removes once it has run the request; without one, the notes name no file.
+func (r *stateRun) replayOf(ctx context.Context, t task) (Replay, error) {
 	s, a := r.s, r.agent
-	text, _, _, err := s.fitTask(t, a)
+	text, _, _, err := s.fitTask(ctx, t, a)
 	if err != nil {
 		return Replay{}, err
 	}
-	req := agent.Request{Agent: a, Dir: s.Dir, Delegation: s.delegationFor(a), Task: text, StopHook: s.stopHookFor(a)}
+	var texts string
+	if rt := textsOf(ctx); rt != nil {
+		texts = rt.path()
+	}
+	req := agent.Request{Agent: a, Dir: s.Dir, Delegation: s.delegationFor(a), Task: text, StopHook: s.stopHookFor(a), Texts: texts}
 	return Replay{Request: req, CurrentText: true}, nil
 }
 
@@ -159,7 +165,7 @@ func (r *stateRun) replayRefine(ctx context.Context) (Replay, error) {
 		return Replay{}, fmt.Errorf("default branch: %w", err)
 	}
 	_, r.is.Body = splitBody(r.is.Body)
-	return r.replayOf(r.gatherRefine(base).task)
+	return r.replayOf(ctx, r.gatherRefine(base).task)
 }
 
 // replayState is the state of the ticket's pinned workflow version that the agent runs in: the first
