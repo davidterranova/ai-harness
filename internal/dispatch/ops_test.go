@@ -276,7 +276,7 @@ func TestTheRaisedBudgetIsAnnouncedOnTheTicket(t *testing.T) {
 	if strings.Contains(c, "ai-harness:override") {
 		t.Errorf("a budget alone changes neither the model nor the effort:\n%s", c)
 	}
-	if got, err := svc.ticketBudget(ctx, 4, mustComments(t, mem, 4)); err != nil || got != 12 {
+	if got, err := svc.TicketBudget(ctx, forge.Issue{Number: 4}, mustComments(t, mem, 4)); err != nil || got != 12 {
 		t.Errorf("ticketBudget = %v, %v; want 12", got, err)
 	}
 }
@@ -302,7 +302,7 @@ func TestTicketBudgetIsTheBudgetCheckBudget(t *testing.T) {
 			if tt.command != "" {
 				postCommand(t, mem, svc, 4, "dev", tt.command)
 			}
-			if got, err := svc.TicketBudget(ctx, 4, mustComments(t, mem, 4)); err != nil || got != tt.want {
+			if got, err := svc.TicketBudget(ctx, forge.Issue{Number: 4}, mustComments(t, mem, 4)); err != nil || got != tt.want {
 				t.Errorf("TicketBudget = %v, %v; want %v", got, err, tt.want)
 			}
 		})
@@ -348,7 +348,7 @@ func TestTheBudgetCeiling(t *testing.T) {
 			if tt.wantRefused && strings.Contains(reply, "ai-harness:budget") {
 				t.Errorf("a refused command records no budget:\n%s", reply)
 			}
-			if got, err := svc.ticketBudget(ctx, 4, mustComments(t, mem, 4)); err != nil || got != tt.wantBudget {
+			if got, err := svc.TicketBudget(ctx, forge.Issue{Number: 4}, mustComments(t, mem, 4)); err != nil || got != tt.wantBudget {
 				t.Errorf("ticketBudget = %v, %v; want %v", got, err, tt.wantBudget)
 			}
 		})
@@ -359,7 +359,7 @@ func TestTheBudgetCeiling(t *testing.T) {
 		svc.Agents.Claude.TicketBudgetUSD = 5
 		postCommand(t, mem, svc, 4, "dev", "/ai retry --budget 40")
 		svc.States.Project.MaxTicketBudgetUSD = f(25)
-		if got, err := svc.ticketBudget(ctx, 4, mustComments(t, mem, 4)); err != nil || got != 25 {
+		if got, err := svc.TicketBudget(ctx, forge.Issue{Number: 4}, mustComments(t, mem, 4)); err != nil || got != 25 {
 			t.Errorf("ticketBudget = %v, %v; want the ceiling, 25", got, err)
 		}
 	})
@@ -405,7 +405,7 @@ func TestBudgetReachedSaysHowToGoOn(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			_, svc := workSetup(t, &scriptRunner{}, &fakeWork{}, nil)
 			svc.Agents.Claude.TicketBudgetUSD, svc.Agents.Claude.MaxTicketBudgetUSD = 5, tt.ceiling
-			got := svc.howToGoOn("retry", tt.spent, 5)
+			got := svc.howToGoOn("retry", tt.spent, resolvedBudget{USD: 5, Source: budgetFromHarness})
 			for _, w := range tt.want {
 				if !strings.Contains(got, w) {
 					t.Errorf("misses %q:\n%s", w, got)

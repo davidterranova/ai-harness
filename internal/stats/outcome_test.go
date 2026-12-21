@@ -301,9 +301,9 @@ type fakeSignals struct{ read []int64 }
 
 func (f *fakeSignals) HasEvent(body string) bool { return strings.Contains(body, "record") }
 
-func (f *fakeSignals) Events(_ context.Context, ticket int64, items Items) ([]Event, error) {
+func (f *fakeSignals) Events(_ context.Context, is forge.Issue, items Items) ([]Event, error) {
 	comments := items.Comments
-	f.read = append(f.read, ticket)
+	f.read = append(f.read, is.Number)
 	if len(comments) == 0 {
 		return nil, nil
 	}

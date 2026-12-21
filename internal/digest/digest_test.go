@@ -27,8 +27,8 @@ func (failingIssues) ListIssues(context.Context, forge.ListFilter) ([]forge.Issu
 // budgets gives each ticket its budget, $5 when not set.
 type budgets map[int64]float64
 
-func (b budgets) TicketBudget(_ context.Context, ticket int64, _ []forge.Comment) (float64, error) {
-	if usd, ok := b[ticket]; ok {
+func (b budgets) TicketBudget(_ context.Context, is forge.Issue, _ []forge.Comment) (float64, error) {
+	if usd, ok := b[is.Number]; ok {
 		return usd, nil
 	}
 	return 5, nil
@@ -163,7 +163,7 @@ type approvals struct{}
 
 func (approvals) HasEvent(body string) bool { return strings.Contains(body, "record") }
 
-func (approvals) Events(_ context.Context, _ int64, items stats.Items) ([]stats.Event, error) {
+func (approvals) Events(_ context.Context, _ forge.Issue, items stats.Items) ([]stats.Event, error) {
 	comments := items.Comments
 	if len(comments) == 0 {
 		return nil, nil

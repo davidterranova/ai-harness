@@ -19,8 +19,9 @@ type Signals interface {
 	// HasEvent tells whether a comment of the bot holds an outcome record, on a ticket that may have
 	// had no run: Collect then reads that ticket too.
 	HasEvent(body string) bool
-	// Events reads the outcome events of a ticket from what Collect read of its whole life.
-	Events(ctx context.Context, ticket int64, items Items) ([]Event, error)
+	// Events reads the outcome events of ticket is (as Collect listed it: its description gives its
+	// size, for the budget raises) from what Collect read of its whole life.
+	Events(ctx context.Context, is forge.Issue, items Items) ([]Event, error)
 	// Findings reads the blocking findings of a review on one of the ticket's pull requests, one
 	// EventFinding each; none for a review the reviewer did not write or that approved.
 	Findings(ticket int64, review forge.Review) ([]Event, error)

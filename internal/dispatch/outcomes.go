@@ -130,17 +130,27 @@ type BudgetRaise struct {
 }
 
 // BudgetRaises reads the budget records of a ticket that the budget check accepts (raisedBudget),
-// oldest first. The budget before the first one is the base budget.
+// oldest first. The budget before the first one is the ticket's base budget: that of its size, else
+// the repository's or the harness default (A-7).
 //
 // It logs the records it ignores that are older than the newest accepted one only: the budget check
 // (TicketBudget), which `harness stats` and the digest run on the same comments, reads from the newest
 // record back to the first it accepts and logs the ones it ignores on the way, so each ignored record
 // is logged once.
-func (s *Service) BudgetRaises(ctx context.Context, ticket int64, comments []forge.Comment) ([]BudgetRaise, error) {
+func (s *Service) BudgetRaises(ctx context.Context, is forge.Issue, comments []forge.Comment) ([]BudgetRaise, error) {
+	ticket := is.Number
+	records := s.budgetRecords(comments)
+	if len(records) == 0 {
+		return nil, nil // no size to read, nor a parent to fetch
+	}
+	size, err := s.issueSize(ctx, is)
+	if err != nil {
+		return nil, fmt.Errorf("size of #%d: %w", ticket, err)
+	}
 	var out []BudgetRaise
 	var ignored []budgetRecord
-	before := s.baseBudget()
-	for _, r := range s.budgetRecords(comments) {
+	before := s.sizedBudget(ticket, size).USD
+	for _, r := range records {
 		usd, ok, err := s.acceptedBudget(ctx, ticket, comments, nil, r)
 		if err != nil {
 			return nil, err
