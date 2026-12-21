@@ -16,9 +16,8 @@
 #
 # Base raised on 2026-12-21 (#481, image.yaml run 16096): the engine's growth since 2026-12-16 put
 # base/amd64 at 38244352, over its budget. base/amd64 is 38244352 * 1.1. base/arm64 was not
-# measured in that run: its budget is estimated as that amd64 measurement minus the 131072 bytes
-# arm64 was smaller on 2026-12-16 (38113280), * 1.1; replace it with the next measurement.
+# measured in that run, so it keeps its 2026-12-16 budget until an image.yaml run measures it.
 base/amd64 42068788
-base/arm64 41924608
+base/arm64 38076826
 go/amd64 863142298
 go/arm64 903471924

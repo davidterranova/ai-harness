@@ -253,8 +253,10 @@ func TestImplementerReportsCoverageIntegration(t *testing.T) {
 	if coverage == nil || decisions < coverage[0] {
 		t.Fatalf("the Coverage section does not come before Decisions taken:\n%s", res.Text)
 	}
-	if strings.Contains(res.Text[decisions:], "Coverage") {
-		t.Fatalf("Decisions taken is not last:\n%s", res.Text)
+	for _, line := range strings.Split(res.Text[decisions:], "\n") {
+		if coverageHeading.MatchString(line) { // a heading, not a D-n that mentions the word
+			t.Fatalf("Decisions taken is not last:\n%s", res.Text)
+		}
 	}
 }
 

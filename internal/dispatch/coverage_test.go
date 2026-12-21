@@ -115,6 +115,7 @@ func TestTheCoverageCheckOfAnImplementerRun(t *testing.T) {
 	gap2 := "Coverage: the report gives no line for AC-2."
 	covered := coverageReport("feat: export (#4)", "- **AC-1** internal/export: TestExport", "- **AC-2** internal/export: TestEmpty", "- **AC-3** no test: docs")
 	partial := coverageReport("feat: export (#4)", "- **AC-1** internal/export: TestExport", "- **AC-3** no test: docs")
+	partialReply := coverageReport("feat: export (#4)", "- **AC-1** internal/export: TestExport", "- **AC-3** no test: a manual step")
 	none := coverageReport("feat: export (#4)")
 	tests := []struct {
 		name    string
@@ -136,11 +137,12 @@ func TestTheCoverageCheckOfAnImplementerRun(t *testing.T) {
 		{
 			name:    "AC-1 to AC-3, AC-14: one request names AC-2; its reply still leaves it out",
 			body:    acTicket("AC-1", "AC-2", "AC-3"),
-			steps:   []runStep{finished(partial, sess1, 5, 1), finished(partial, sess1, 2, 1)},
+			steps:   []runStep{finished(partial, sess1, 5, 1), finished(partialReply, sess1, 2, 1)},
 			resumes: []string{"", sess1},
 			tasks:   []string{"Your report has no line in its `Coverage` section for AC-2. "},
-			posted:  []string{"✅", "**AC-3** no test: docs", gap2},
-			commit:  []string{gap2},
+			posted:  []string{"✅", "**AC-3** no test: a manual step", gap2},
+			absent:  []string{"**AC-3** no test: docs"},
+			commit:  []string{"**AC-3** no test: a manual step", gap2},
 			log: []string{
 				`msg="coverage request: the report leaves acceptance criteria without a line" issue=4 agent=implementer missing=AC-2`,
 				`msg="report posted with a coverage gap" issue=4 agent=implementer missing=AC-2`,
@@ -214,6 +216,17 @@ func TestTheCoverageCheckOfAnImplementerRun(t *testing.T) {
 			posted:  []string{"**AC-3** no test: docs", gap2},
 			absent:  []string{"I added the line."},
 			commit:  []string{"feat: export (#4)", gap2},
+		},
+		{
+			name:    "EC-3 is only for the reply to the request: a later fix with no COMMIT: line is a missing report",
+			body:    acTicket("AC-1", "AC-2", "AC-3"),
+			steps:   []runStep{finished(partial, sess1, 5, 1), finished(covered, sess1, 2, 1), finished("I fixed the test.", sess1, 2, 1)},
+			checks:  checksFailingAt(2),
+			resumes: []string{"", sess1, sess1},
+			tasks:   []string{"Your report has no line in its `Coverage` section for AC-2. ", "The project check `go test ./...` failed on your change"},
+			posted:  []string{"the agent gave no report (a `COMMIT:` line)"},
+			absent:  []string{"**AC-3** no test: docs", "Coverage: the report gives"},
+			failed:  true,
 		},
 		{
 			name:    "AC-10, EC-9: no Coverage section names every AC",

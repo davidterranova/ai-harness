@@ -676,7 +676,7 @@ func (r *stateRun) resolveAndCheck(ctx context.Context, t task, merge gitops.Mer
 			if err := r.checkStopped(ctx); err != nil { // the checks take a while
 				return out, err
 			}
-			if !reported && before != nil { // the earlier report stands (EC-3)
+			if !reported && replyToCoverage { // the earlier report stands (EC-3), only for the reply to the request itself
 				kept := *before
 				kept.description = out.description
 				kept.gap = uncoveredACs(acs, kept.posted()...)
