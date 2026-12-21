@@ -685,6 +685,9 @@ type Request struct {
 	// StopHook, when set, gives the call a Stop hook that runs `harness check-hook` each time the agent
 	// tries to stop (#423); nil gives none.
 	StopHook *StopHook
+	// Texts, when set, is the run's TextDir, which holds the full texts of the task's cut parts (#466):
+	// the call may Read its files, the main agent and its subagents. Empty adds no rule.
+	Texts string
 	// Base is the branch the run's pull request targets (#461); in the job's sandbox, the call's
 	// commands and its Stop hook's checks get HARNESS_BASE=origin/<Base>. Empty sets no variable.
 	Base string

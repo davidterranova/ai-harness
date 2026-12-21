@@ -40,7 +40,8 @@ func askRetryLine(err error, runURL string) string {
 // the same way until the cause is removed, and what to do. again is how the surface runs the agent
 // again once the cause is removed ("comment `/ai retry`").
 //
-// There are two causes. A task over taskLimit (a *taskTooLargeError) names its largest part: the
+// The sandbox that cannot start, and a full text of a cut part the engine could not write (a
+// *textWriteError, #466), name their cause and the runner's fix. There are two other causes. A task over taskLimit (a *taskTooLargeError) names its largest part: the
 // advice says how to shorten it, or, when no person can, to report it to the harness maintainers. A
 // command line too large for the system (an argument over agent.MaxArgLen, or an exec that failed
 // with E2BIG) is the agent's definition, since the task reaches the agent on stdin: no part of the
@@ -62,6 +63,11 @@ func cannotStartAdvice(err error, again string) string {
 			return head + fmt.Sprintf("The engine writes that part, and nothing in this ticket can shorten it: report this to the harness maintainers. Once they have fixed it, %s to run the agent again.", again)
 		}
 		return head + fmt.Sprintf("To do so, %s, then %s to run the agent again.", big.shorten, again)
+	}
+	var text *textWriteError
+	if errors.As(err, &text) {
+		return fmt.Sprintf("🚫 **The agent could not start: %s.** Its task names that file, and an agent that cannot read the whole text works from part of it, so no agent process started. "+
+			"A retry fails the same way until the cause is removed. **Fix:** make the runner's temporary directory (`TMPDIR`, else `/tmp`) writable and give it room, then %s to run the agent again.", text.Error(), again)
 	}
 	return fmt.Sprintf("🚫 **The agent could not start: its command line is too large for the system.** A retry fails the same way until the cause is removed. "+
 		"The agent's definition (its prompt, its subagents or its tool rules) is too large for the command line, and nothing in this ticket can shorten it: report this to the harness maintainers. "+

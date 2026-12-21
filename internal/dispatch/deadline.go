@@ -82,18 +82,20 @@ func (s *Service) runAgent(ctx context.Context, issue int64, a agent.Agent, t ta
 	if g == nil {
 		g = &resumeGate{}
 	}
+	ctx, closeTexts := s.openTexts(ctx) // a run that opened none owns this call's texts
+	defer closeTexts()
 	req := agent.Request{Agent: a, Dir: s.Dir, Delegation: s.delegationFor(a), StopHook: s.stopHookFor(a), Base: RunBase(ctx)}
 	if s.jobOver() {
 		return agent.Result{Delegation: req.Delegation}, &jobDeadlineError{timeout: s.JobTimeout}
 	}
-	text, size, cut, err := s.fitTask(t, a)
+	text, size, cut, err := s.fitTask(ctx, t, a)
 	if err != nil {
 		return agent.Result{Delegation: req.Delegation}, err
 	}
 	if cut {
 		s.Log.Warn("task cut to fit", "issue", issue, "agent", a.Name, "size", size, "limit", taskLimit)
 	}
-	req.Task = text
+	req.Task, req.Texts = text, textsOf(ctx).path()
 	if until, held := s.held(ctx, issue); held {
 		// A run of this or another ticket waits for the usage limit to reset: this one waits as long, at no cost.
 		s.Log.Warn("run held until the usage limit resets", "issue", issue, "agent", a.Name, "until", until.UTC().Format(time.RFC3339))
@@ -170,11 +172,12 @@ func (s *Service) afterCall(ctx context.Context, g *gitops.Guard, a agent.Agent)
 }
 
 // fitTask is the text a call of agent a gets for task t: t ending with the "Limits of this run" section,
-// fitted to taskLimit. It returns the size before the cut, and whether it cut.
-func (s *Service) fitTask(t task, a agent.Agent) (text string, size int, cut bool, err error) {
+// fitted to taskLimit, with the full texts of its cut parts written in ctx's run scope (fitIn). It
+// returns the size before the cut, and whether it cut.
+func (s *Service) fitTask(ctx context.Context, t task, a agent.Agent) (text string, size int, cut bool, err error) {
 	t = s.withLimits(t, a)
-	text, cut, err = t.fit(taskLimit)
-	return text, len(t.String()), cut, err
+	f, err := fitIn(ctx, t)
+	return f.text, len(t.String()), f.cut, err
 }
 
 // limitsSection is the "Limits of this run" section of a call of agent a, whose settings are final:

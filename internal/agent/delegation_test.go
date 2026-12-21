@@ -247,7 +247,7 @@ func shippedImplementer(t *testing.T, ra RepoAgent) (Agent, Request) {
 func subagents(t *testing.T, req Request) map[string]subagentDef {
 	t.Helper()
 	args := Args(req, InputFiles{Prompt: "prompt-file", Agents: "agents-file"})
-	raw, _, _ := req.Delegation.subagentArgs(req.Agent.Allow, req.Agent.Deny, testGuard)
+	raw, _, _ := req.Delegation.subagentArgs(req.allowed(), req.Agent.Deny, testGuard)
 	i := slices.Index(args, "--agents")
 	if raw == "" {
 		if i >= 0 {
