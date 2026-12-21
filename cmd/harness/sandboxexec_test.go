@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -299,6 +300,7 @@ func TestStartSandboxFailsClosed(t *testing.T) {
 // engine loaded), writes it in the run directory, and starts the proxy; the hook configuration names
 // them.
 func TestStartSandboxSettlesThePolicy(t *testing.T) {
+	skipWithoutUnixSockets(t)
 	sys := sandbox.System{
 		GOOS:     "linux",
 		LookPath: func(string) (string, error) { return "/usr/bin/bwrap", nil },
@@ -390,5 +392,20 @@ func TestEveryCheckRunnerIsSandboxed(t *testing.T) {
 	}
 	if found < 2 {
 		t.Errorf("found %d check runners, want those of dispatch and eval", found)
+	}
+}
+
+// skipWithoutUnixSockets skips a test that must listen on a Unix socket when the process may not
+// create one: inside the engine's sandbox, whose seccomp filter refuses socket(AF_UNIX) on purpose
+// (EC-14 of #444), as when an agent run's check runs go test ./.... CI and make check on a host run
+// the test in full.
+func skipWithoutUnixSockets(t *testing.T) {
+	t.Helper()
+	fd, err := syscall.Socket(syscall.AF_UNIX, syscall.SOCK_STREAM, 0)
+	if errors.Is(err, syscall.EPERM) {
+		t.Skip("socket(AF_UNIX) is refused here (the engine's sandbox): this test runs on a host and in CI")
+	}
+	if err == nil {
+		_ = syscall.Close(fd)
 	}
 }
