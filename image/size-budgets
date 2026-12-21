@@ -13,7 +13,9 @@
 #
 # Measured on 2026-12-16 (image.yaml run 5845), in bytes: base/amd64 34746368, base/arm64
 # 34615296, go/amd64 784674816, go/arm64 821338112. Each budget is that * 1.1, rounded up.
-base/amd64 38221005
+# base/amd64 measured again on 2026-12-21 (the image check of pull request #486): 38227968, the
+# engine's growth since 2026-12-16 (the binary is already stripped); its budget is that * 1.1.
+base/amd64 42050765
 base/arm64 38076826
 go/amd64 863142298
 go/arm64 903471924

@@ -156,7 +156,7 @@ func TestParseRun(t *testing.T) {
 		"a report":             {"✅ done\n\n" + f("implementer", 0.12), true, RunInfo{Agent: "implementer", CostUSD: 0.12}},
 		"an old footer":        {"✅ done\n\n<sub>implementer · m · 9 turns · 3s · 1 in / 2 out tokens · ~$0.12 · [run](https://git/run/1)</sub>", true, RunInfo{Agent: "implementer", CostUSD: 0.12}},
 		"a failure":            {"**ai-harness**: the `reviewer` agent stopped: boom\n\n" + f("reviewer", 0.3), true, RunInfo{Agent: "reviewer", CostUSD: 0.3, Failed: true}},
-		"a budget stop":        {"💸 **Ticket budget reached**: …\n\n" + runTag("implementer", 3, 1), true, RunInfo{Agent: "implementer", Failed: true}},
+		"a budget stop":        {"💸 **Ticket budget reached**: …\n\n" + runTag("implementer", 3, 1), true, RunInfo{Agent: "implementer", Refused: true}},
 		"a placeholder":        {"⏳ The `implementer` agent is working\n\n" + runTag("implementer", 3, 1), false, RunInfo{}},
 		"a board sync comment": {"**ai-harness**\n\n- moved back", false, RunInfo{}},
 	}

@@ -89,7 +89,7 @@ func writeMarkdown(w io.Writer, server, repo string, r Report, by string) error 
 	if !r.Ran() {
 		b.WriteString("No agent ran in this period.\n\n")
 	}
-	b.WriteString("Costs are Claude Code's estimates, rounded to cents. A ticket's spend, runs, failed and deferred runs are over its whole life; the totals count the runs of the period, and a run with several models counts under each. A deferred run is one the usage limit stopped and that runs again after it resets.\n")
+	b.WriteString("Costs are Claude Code's estimates, rounded to cents. A ticket's spend, runs, failed and deferred runs are over its whole life; the totals count the runs of the period, and a run with several models counts under each. A deferred run is one the usage limit stopped and that runs again after it resets. A run refused at the budget is not a run: it counts only under \"Refused at budget\" in the outcomes.\n")
 	if by == "" || by == "ticket" {
 		b.WriteString("\n## Tickets\n\n")
 		b.WriteString("| Ticket | Title | State | Spend | Budget | Used | Runs | Failed | Deferred |\n|---|---|---|---|---|---|---|---|---|\n")
