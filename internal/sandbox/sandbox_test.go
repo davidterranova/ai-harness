@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -335,6 +336,7 @@ func TestContainerOptions(t *testing.T) {
 // and a dialer of the socket.
 func startProxy(t *testing.T, p Policy, dial func(ctx context.Context, network, addr string) (net.Conn, error)) (*http.Client, string) {
 	t.Helper()
+	skipWithoutUnixSockets(t)
 	sock := filepath.Join(t.TempDir(), "proxy.sock")
 	px := &Proxy{Policy: p, Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Dial: dial}
 	if err := px.Listen(sock); err != nil {
@@ -437,5 +439,20 @@ func TestPolicyFile(t *testing.T) {
 	}
 	if _, err := ReadPolicy(filepath.Join(t.TempDir(), "none")); err == nil {
 		t.Error("a missing policy file reads")
+	}
+}
+
+// skipWithoutUnixSockets skips a test that must listen on a Unix socket when the process may not
+// create one: inside the engine's sandbox, whose seccomp filter refuses socket(AF_UNIX) on purpose
+// (EC-14 of #444), as when an agent run's check runs go test ./.... CI and make check on a host run
+// the test in full.
+func skipWithoutUnixSockets(t *testing.T) {
+	t.Helper()
+	fd, err := syscall.Socket(syscall.AF_UNIX, syscall.SOCK_STREAM, 0)
+	if errors.Is(err, syscall.EPERM) {
+		t.Skip("socket(AF_UNIX) is refused here (the engine's sandbox): this test runs on a host and in CI")
+	}
+	if err == nil {
+		_ = syscall.Close(fd)
 	}
 }
