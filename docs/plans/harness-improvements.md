@@ -53,8 +53,8 @@ The rows are in priority order: the open items first, by impact, then the done i
 
 | Done | # | Item | Impact | Size | Depends on | Issue |
 |---|---|---|---|---|---|---|
-| ☐ | 22 | ai-harness moves to `feature@10` and `autonomy: auto` | Friction: highest (81 `/ai start`, 97 `/ai approve` in a week) | XS | 5, 6 | |
-| ☐ | 23 | Preflight: check the agent environment before a paid run, and smoke-test each runner image | Waste, quality (40 of 58 `PROBLEM:` lines) | M | – | |
+| ◐ | 22 | ai-harness moves to `feature@10` and `autonomy: auto` | Friction: highest (81 `/ai start`, 97 `/ai approve` in a week) | XS | 5, 6 | #473 |
+| ◐ | 23 | Preflight: check the agent environment before a paid run, and smoke-test each runner image | Waste, quality (40 of 58 `PROBLEM:` lines) | M | – | #474 |
 | ☐ | 24 | A budget by ticket size, and a refusal at the budget is not a failed run | Friction: high (30 raises, 27 refused runs) | S | 17 | |
 | ◐ | 25 | Give agents the whole ticket: size task parts against the task limit | Quality (planners read cut tickets) | M | – | #458 (#465 done; #466 open) |
 | ◐ | 20 | Credential out of the agent's reach, sandbox, general Bash | Unhobbling, onboarding | XL | – | #444 (PR #447) done; part 2: #445 |
@@ -91,6 +91,8 @@ Sizes: XS under an hour, S a day or less, M a few days, L a week, XL more.
 ## Tier 1: remove friction for a person
 
 ### 22. ai-harness moves to `feature@10` and `autonomy: auto`
+
+**Issue:** #473.
 
 **Problem.** #5 and #6 are merged, but ai-harness, the harness's first user, does not use them. `.ai-harness/project.yaml` still enables `feature: 9` and `bug: 1`, and sets no `autonomy`. Every approved ticket then waits for a second gesture, `/ai start`, that adds no decision, and every new issue starts the refiner, even for an idea nobody will build yet. Under `standard`, the architect and the implementer of this repository still ask (`refinement.questions: decide` covers the refiner only).
 
@@ -385,6 +387,8 @@ Where the board departs from the flowchart, on purpose:
 ## Tier 2: lower the cost of runs and raise their quality
 
 ### 23. Preflight: check the agent environment before a paid run, and smoke-test each runner image
+
+**Issue:** #474.
 
 **Problem.** The harness changes its agents' environment often: the sandbox (#20), the run's base (#457), the subagents' tools. It learns that a change broke the environment only from the agents' `PROBLEM:` lines, one paid run at a time, and from the digest days later. A run in a broken environment either fails, or delivers code it could not build or test: the implementer on #461 wrote "I cannot build or run tests myself", and a reviewer then reviews untested code. Each fix so far was made by hand after the fact (PR #467, PR #470, #457, #461, #462, #468), and nothing stops the next one.
 
@@ -953,7 +957,7 @@ The blog: prefer general tools with simple interfaces, and keep narrow ones only
 #1 to #16, #18, #19 and #21 are done; #17's mechanism and #20's part 1 are merged.
 
 1. Now, by a person: #27's first step, applying #440's `digest.yaml` handoff, so the next Monday's retro runs.
-2. Next: #22 (a configuration change) and #23. Finish what is in progress beside them: #25 (#466), #20 part 2 (#445) and the scout's tools (#468, which #23 then guards).
+2. Next: #22 (#473, a configuration change) and #23 (#474). Finish what is in progress beside them: #25 (#466), #20 part 2 (#445) and the scout's tools (#468, which #23 then guards).
 3. Then #24, #26 and the rest of #27, then #28. #26 starts by reading the `requirement` findings, and may end in the reviewer's prompt instead.
 4. #29 and #30 when the digest shows them again; #30 earlier if `autonomy: auto` (#22) starts a ticket before its dependency.
 5. Turn on a cell of #17's map, one at a time, once a `harness eval` run compares `default` and `strong` on the eval set for it.
