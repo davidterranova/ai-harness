@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"net"
@@ -11,7 +12,9 @@ import (
 	"strings"
 	"testing"
 
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/dispatch"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/preflight"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/sandbox"
 )
 
@@ -224,6 +227,32 @@ func TestSandboxIntegrationGit(t *testing.T) {
 		t.Fatal(err)
 	}
 	checkNoSecret(t, out)
+}
+
+// #474 AC-7, AC-3, AC-14, NFR-1: in the real sandbox, the preflight of a run on feature/x, with this
+// repository's checks, passes in less than 10 s; a base that does not resolve fails the base check.
+func TestSandboxIntegrationPreflight(t *testing.T) {
+	setSecrets(t)
+	sb := itSandbox(t)
+	dir := itClone(t)
+	_, proj, err := loadConfig(options{harnessDir: "../../harness", projectFile: "../../.ai-harness/project.yaml"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	checks := append(proj.Checks, "GOFLAGS=-mod=mod go version", "cd . && make --version", "test -d .git")
+	rep := runPreflight(context.Background(), sb, agent.Request{Dir: dir, Base: "feature/x"}, checks, nil)
+	if err := rep.Err(); err != nil {
+		t.Fatalf("preflight: %v\n%+v", err, rep.Results)
+	}
+	if rep.Duration >= preflight.Limit {
+		t.Errorf("the preflight took %s, want less than %s", rep.Duration, preflight.Limit)
+	}
+	t.Logf("preflight: %s", rep.Duration)
+	rep = runPreflight(context.Background(), sb, agent.Request{Dir: dir, Base: "gone"}, nil, nil)
+	var pe *preflight.Error
+	if !errors.As(rep.Err(), &pe) || pe.Check != preflight.CheckBase {
+		t.Errorf("Err = %v, want the base check's failure", rep.Err())
+	}
 }
 
 // AC-8, AC-9: the Go proxy and the checksum database are reachable by default, an added domain is,

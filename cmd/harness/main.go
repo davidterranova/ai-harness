@@ -15,6 +15,7 @@
 //	harness claude-version                print the Claude Code CLI version the catalog pins (claude.yaml)
 //	harness version [--json]              print the engine version; --json prints {"version":"v0.8.1"}
 //	harness clone [--depth N] <dir>       clone the job's repository with the bot's credentials, kept out of the checkout
+//	harness doctor [--base <branch>]      the preflight of the agent runs (sandbox, shell prefix, git, base, checks, subagents); no Claude call
 //	harness check-hook --config <file>    the Stop hook of an agent call: run the checks or the TEST: command (the engine passes it to the CLI)
 //
 // Commands that talk to the platform read FORGE_KIND (gitea, the default), FORGE_URL, FORGE_TOKEN
@@ -68,7 +69,7 @@ type options struct {
 
 func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv func(string) string) error {
 	if len(args) == 0 {
-		return errors.New("usage: harness <validate|sync-labels|sync-board|sync-issue|sync-pull|reconcile|dispatch|onboard|onboard-request|upgrade|digest|stats|eval|workflows|check-hook|claude-version|version> [flags]")
+		return errors.New("usage: harness <validate|sync-labels|sync-board|sync-issue|sync-pull|reconcile|dispatch|onboard|onboard-request|upgrade|digest|stats|eval|workflows|doctor|check-hook|claude-version|version> [flags]")
 	}
 	cmd, rest := args[0], args[1:]
 	switch cmd {
@@ -96,6 +97,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 		return runCheckHook(ctx, rest, os.Stdin, stdout, stderr)
 	case "sandbox-exec":
 		return runSandboxExec(ctx, rest, stderr)
+	case "doctor":
+		return runDoctor(ctx, rest, stdout, stderr, getenv)
 	}
 	fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -367,6 +370,8 @@ func runDispatch(ctx context.Context, opt options, issue int64, jobTimeout time.
 		RunID:        getenv("GITHUB_RUN_ID"),
 		Deadline:     deadline, JobTimeout: jobTimeout,
 		LabelJobs: startsLabelJobs(client.Kind()),
+		// Before the first agent call of each run base and subagent plan, at no Claude cost (#474).
+		Preflight: newPreflight(sb, proj.Checks),
 	}
 	work := gitops.Repo{
 		// Asked before each fetch and push: a GitHub App's token is renewed mid-run (G14).

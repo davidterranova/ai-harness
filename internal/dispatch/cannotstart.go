@@ -3,10 +3,27 @@ package dispatch
 import (
 	"errors"
 	"fmt"
+	"strings"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/preflight"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/sandbox"
 )
+
+// preflightAdvice is the advice of a run whose preflight failed (#474, FR-13): the failed check and
+// why, the excerpt of its output, who can fix it, and how to run the agent again.
+func preflightAdvice(pf *preflight.Error, again string) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "🚫 **The agent could not start: the preflight check `%s` failed.** %s. No agent process started.", pf.Check, strings.TrimSuffix(pf.Reason, "."))
+	if pf.Excerpt != "" {
+		fence := codeFence(pf.Excerpt)
+		fmt.Fprintf(&b, "\n\n%s\n%s\n%s\n\n", fence, pf.Excerpt, fence)
+	} else {
+		b.WriteString(" ")
+	}
+	fmt.Fprintf(&b, "%s A retry fails the same way until then. Once it is fixed, %s to run the agent again: a new job runs the preflight again.", pf.Owner, again)
+	return b.String()
+}
 
 // askRetryLine is the line after the error of a failed `/ai ask`, on a ticket, a pull request or a
 // line: the run log and the advice to post the command again, or the honest advice when a retry
@@ -33,6 +50,10 @@ func cannotStartAdvice(err error, again string) string {
 	if errors.As(err, &sb) {
 		return fmt.Sprintf("🚫 **The agent could not start: the sandbox cannot start.** %s. No agent process started, and no check ran. A retry fails the same way until the runner is fixed. "+
 			"**Fix:** %s Once the runner is fixed, %s to run the agent again.", sb.Cause, sb.Fix, again)
+	}
+	var pf *preflight.Error
+	if errors.As(err, &pf) {
+		return preflightAdvice(pf, again)
 	}
 	var big *taskTooLargeError
 	if errors.As(err, &big) {

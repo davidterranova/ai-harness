@@ -3,6 +3,7 @@ package agent
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 )
@@ -230,9 +231,21 @@ func (d Delegation) subagentArgs(allow, deny []string) (defs string, allowRules,
 	if !d.On {
 		return "", nil, nil
 	}
+	allowRules = []string{"Agent(" + SubagentScout + ")"}
+	for _, b := range builtinSubagents {
+		denyRules = append(denyRules, "Agent("+b+")")
+	}
+	return d.Definitions(allow, deny), allowRules, denyRules
+}
+
+// subagentDefs are the definitions of the plan's subagents, by name; nil without delegation.
+func (d Delegation) subagentDefs(allow, deny []string) map[string]subagentDef {
+	if !d.On {
+		return nil
+	}
 	subDeny := append(slices.Clone(deny), "Agent", "Task")
 	subDeny = append(subDeny, engineDenied...)
-	subagents := map[string]subagentDef{
+	return map[string]subagentDef{
 		SubagentScout: {
 			Description:     "Searches the checkout, extracts from files, git history and command output, and runs build, test, vet and lint commands, returning only what matters. Cannot edit files.",
 			Prompt:          scoutPrompt,
@@ -242,15 +255,47 @@ func (d Delegation) subagentArgs(allow, deny []string) (defs string, allowRules,
 			MaxTurns:        d.MaxTurns,
 		},
 	}
-	allowRules = []string{"Agent(" + SubagentScout + ")"}
-	raw, err := json.Marshal(subagents)
+}
+
+// Definitions are the plan's subagent definitions as the JSON of the --agents file, for a main agent
+// with the allow and deny lists given; "" without delegation. Two runs with the same definitions offer
+// the same subagents.
+func (d Delegation) Definitions(allow, deny []string) string {
+	defs := d.subagentDefs(allow, deny)
+	if defs == nil {
+		return ""
+	}
+	raw, err := json.Marshal(defs)
 	if err != nil {
 		// Strings, string slices and ints always marshal: a failure is a programming error, and a run
 		// must not start with a broken --agents file.
 		panic(fmt.Sprintf("marshal subagent definitions: %v", err))
 	}
-	for _, b := range builtinSubagents {
-		denyRules = append(denyRules, "Agent("+b+")")
+	return string(raw)
+}
+
+// Subagent is one subagent a run offers, as the CLI gets it: its name and the tools of its definition.
+type Subagent struct {
+	Name  string
+	Tools []string
+}
+
+// Subagents are the subagents the plan offers a main agent with the allow and deny lists given, sorted
+// by name, from the same definitions as the --agents file; none without delegation.
+func (d Delegation) Subagents(allow, deny []string) []Subagent {
+	defs := d.subagentDefs(allow, deny)
+	var out []Subagent
+	for _, name := range slices.Sorted(maps.Keys(defs)) {
+		out = append(out, Subagent{Name: name, Tools: slices.Clone(defs[name].Tools)})
 	}
-	return string(raw), allowRules, denyRules
+	return out
+}
+
+// Resolves reports whether the subagent gets at least one tool: an entry of its tools that names one
+// (the text before any `(`). A subagent without one starts with no tools and can do nothing (#468).
+func (s Subagent) Resolves() bool {
+	return slices.ContainsFunc(s.Tools, func(t string) bool {
+		name, _, _ := strings.Cut(t, "(")
+		return strings.TrimSpace(name) != ""
+	})
 }

@@ -151,6 +151,8 @@ type hookFiles struct {
 	// tmp is the CLI's temporary directory, also the sandbox's: the working-directory file the CLI
 	// has each command write lands where it reads it (FR-25). Empty without a sandbox.
 	tmp string
+	// prefix is the shell prefix script, CLAUDE_CODE_SHELL_PREFIX; empty without a sandbox.
+	prefix string
 	// hook tells whether the call has a Stop hook.
 	hook bool
 }
@@ -203,6 +205,7 @@ func (h *hookFiles) write(ctx context.Context, req Request, exe string, sb *Hook
 		if err != nil {
 			return err
 		}
+		h.prefix = prefix
 		settings["env"] = map[string]any{"CLAUDE_CODE_SHELL_PREFIX": prefix}
 	}
 	if req.StopHook != nil {
