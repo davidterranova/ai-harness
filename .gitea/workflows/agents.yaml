@@ -26,9 +26,9 @@ jobs:
     # Issue events and closed pull requests always run (a state's agent or a waiting part may be
     # due, including after the bot's own move or merge); the bot's own comments and reviews never do.
     if: github.event_name == 'issues' || github.event_name == 'pull_request_target' || github.event.sender.login != vars.HARNESS_BOT_LOGIN
-    # Agent runs build and test code: they go to the runners labelled `agent`, the MacBook (arm64,
-    # in a Colima VM) and the ThinkCentre (amd64), not to the Pi, which is too slow for them. The
-    # image is multi-arch (#12). They queue while every `agent` slot is busy.
+    # Agent runs build and test code: they go to the runners labelled `agent`, the ThinkCentre
+    # (amd64, six at a time in a Kata VM), not to the Pi, which is too slow for them. The image is
+    # multi-arch (#12). They queue while every `agent` slot is busy.
     runs-on: agent
     timeout-minutes: 55
     container:
