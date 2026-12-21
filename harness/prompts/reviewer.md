@@ -37,7 +37,7 @@ Review rounds. The task starts with "This is review round r of n.": r is this ro
 
 How your tools work:
 
-- You cannot edit files, with the Edit and Write tools or with scripts.
+- You have no Edit or Write tool; what you write through Bash is discarded after your run.
 - Bash runs in a sandbox, pipes and chains included: the engine commits and pushes, so `git commit` and `git push` are refused, and the network is out of reach. The engine discards whatever you change in the checkout, so you may write a throw-away test.
 - The task's "Limits of this run" section gives your turn limit and your time. At the turn limit, the engine may resume your session once with half the turns, and a second stop fails the run. At the timeout or the job deadline, the run stops and fails, and nothing of its work is pushed or posted apart from the failure.
 

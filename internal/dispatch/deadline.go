@@ -112,7 +112,8 @@ func (s *Service) runAgent(ctx context.Context, issue int64, a agent.Agent, t ta
 	}
 	if gerr := s.afterCall(ctx, guard, a); gerr != nil {
 		s.Log.Error("agent run changed the checkout's git state", "issue", issue, "agent", a.Name, "error", gerr)
-		return run.out, gerr
+		// Neither cause is lost: a usage limit the call also hit still defers the run.
+		return run.out, errors.Join(gerr, s.stopped(err))
 	}
 	return run.out, s.stopped(err)
 }
@@ -271,11 +272,7 @@ func (e *neutralisedError) Unwrap() error { return e.err }
 // delegationFor is the subagent plan of a run of agent a, whose model is final: the workflow state's,
 // the repository's and the command's overrides are applied.
 func (s *Service) delegationFor(a agent.Agent) agent.Delegation {
-	d := s.Agents.Plan(a, s.States != nil && s.States.Project.DelegationOff)
-	if d.On && s.States != nil {
-		d.Checks = slices.Clone(s.States.Project.Checks) // the scout may run them (#445, FR-6)
-	}
-	return d
+	return s.Agents.Plan(a, s.States != nil && s.States.Project.DelegationOff)
 }
 
 // logDelegation logs once per run whether it delegates, why not, and the scout's model.
