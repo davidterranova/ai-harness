@@ -165,7 +165,9 @@ func Args(req Request, in InputFiles) []string {
 	// Subagents are the harness's own, defined here (never the repository's .claude/agents/, which
 	// the allow rules below leave unreachable) and on tools the main agent has. With --print, --agents
 	// takes the path of a file that holds the definitions.
-	defs, allowRules, denyRules := req.Delegation.subagentArgs(req.Agent.Allow, req.Agent.Deny)
+	// The rules do not depend on the scout's guard, which only its definition, in the file, carries. The
+	// deny rules below reach the scout's calls too: they hold the pattern rules its definition cannot (#468).
+	defs, allowRules, denyRules := req.Delegation.subagentArgs(req.Agent.Allow, req.Agent.Deny, "")
 	if defs != "" {
 		args = append(args, "--agents", in.Agents)
 	}
@@ -347,7 +349,7 @@ func (c *ClaudeCLI) Run(ctx context.Context, req Request) (Result, error) {
 	if err := CheckRepoSettings(req.Dir); err != nil {
 		return Result{}, err
 	}
-	in, remove, err := writeInputFiles(req)
+	in, remove, err := writeInputFiles(req, scoutGuard(c.HookExe))
 	if err != nil {
 		return Result{}, err
 	}
@@ -467,10 +469,18 @@ func checkArgs(args []string) error {
 	return nil
 }
 
+// scoutGuard is the command of the scout guard's hook, run by the harness executable exe; "" without one.
+func scoutGuard(exe string) string {
+	if exe == "" {
+		return ""
+	}
+	return scoutGuardCommand(exe)
+}
+
 // writeInputFiles writes the agent's prompt and, when the run delegates, the subagent definitions,
 // each to a new temporary file outside the checkout. os.CreateTemp makes them with mode 0600. remove
-// deletes them: the caller defers it, whatever the outcome.
-func writeInputFiles(req Request) (in InputFiles, remove func(), err error) {
+// deletes them: the caller defers it, whatever the outcome. guard is the scout guard's command.
+func writeInputFiles(req Request, guard string) (in InputFiles, remove func(), err error) {
 	var paths []string
 	remove = func() {
 		for _, p := range paths {
@@ -487,7 +497,7 @@ func writeInputFiles(req Request) (in InputFiles, remove func(), err error) {
 		return InputFiles{}, remove, fmt.Errorf("write the prompt of agent %s to a temporary file: %w", req.Agent.Name, err)
 	}
 	paths = append(paths, in.Prompt)
-	if defs, _, _ := req.Delegation.subagentArgs(req.Agent.Allow, req.Agent.Deny); defs != "" {
+	if defs, _, _ := req.Delegation.subagentArgs(req.Agent.Allow, req.Agent.Deny, guard); defs != "" {
 		if in.Agents, err = writeTemp(dir, defs); err != nil {
 			remove()
 			return InputFiles{}, func() {}, fmt.Errorf("write the subagents of agent %s to a temporary file: %w", req.Agent.Name, err)

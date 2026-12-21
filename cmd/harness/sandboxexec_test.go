@@ -173,6 +173,42 @@ func TestShellPrefixNeedsTheHostTmp(t *testing.T) {
 	}
 }
 
+// #468: the scout guard's hook command, coming through the shell prefix, runs the guard in this process
+// with the hook input on stdin, and its refusal is the exit status 2 the CLI reads as a block; the
+// same command with anything added runs in the sandbox like any other.
+func TestShellPrefixRunsTheScoutGuard(t *testing.T) {
+	sb, argsLog := testSandbox(t)
+	cfg := sb.hookSandbox()
+	cfg.GuardCommand = "'/usr/bin/harness' scout-guard"
+	config := writePrefixConfig(t, cfg)
+	dir := t.TempDir()
+	run := func(command, input string) (string, error) {
+		var stderr bytes.Buffer
+		err := runShellPrefix(context.Background(), config, dir, t.TempDir(), []string{command}, strings.NewReader(input), io.Discard, &stderr)
+		return stderr.String(), err
+	}
+
+	stderr, err := run(cfg.GuardCommand, `{"tool_name":"Bash","tool_input":{"command":"make fmt"}}`)
+	if !errors.Is(err, errScoutRefused) || !strings.Contains(stderr, "make fmt") {
+		t.Errorf("refused command: err = %v, stderr = %q; want the guard's refusal with its reason", err, stderr)
+	}
+	if stderr, err := run(cfg.GuardCommand, `{"tool_name":"Bash","tool_input":{"command":"go test ./..."}}`); err != nil || stderr != "" {
+		t.Errorf("check: err = %v, stderr = %q; want no decision", err, stderr)
+	}
+	if _, err := os.Stat(argsLog); err == nil {
+		t.Error("the guard's command itself ran in bwrap")
+	}
+
+	_, _ = run(cfg.GuardCommand+"; true", "")
+	b, err := os.ReadFile(argsLog)
+	if err != nil {
+		t.Fatalf("a command that extends the guard's command did not run in the sandbox: %v", err)
+	}
+	if !strings.HasSuffix(string(b), "\nbash\n-c\n"+cfg.GuardCommand+"; true\n") {
+		t.Errorf("bwrap args = %s", b)
+	}
+}
+
 // AC-12, TD-1: the call's own Stop hook command, coming through the shell prefix, runs check-hook with
 // the engine's configuration (which the sandbox could not read), so the checks still run and the state
 // is written; the same command with anything added runs in the sandbox like any other.
