@@ -64,9 +64,10 @@ func ScoutGuard(input io.Reader) (reason string, refused bool) {
 }
 
 // ScoutRefuses decides whether the scout may run a Bash command: it refuses each command that rewrites
-// the checkout (`make fmt`, `gofmt`, `golangci-lint run --fix`, `go mod tidy`, …), any git subcommand but
-// the reads, and a redirection of output to a file. It looks at every simple command of the line, those
-// of `$(…)`, backticks, `sh -c` and `eval` included, and through `env`, `xargs`, `timeout` and the like.
+// the checkout (`make fmt`, `gofmt`, `golangci-lint run --fix`, `go mod tidy`, `find -delete`, …), any git
+// subcommand but the reads, and a redirection of output to a file. It looks at every simple command of
+// the line, those of `$(…)`, backticks, `sh -c`, `eval`, `env -S` and `find -exec` included, and through
+// `env`, `xargs`, `timeout`, `nice`, `stdbuf` and the like.
 // A line it cannot parse is refused.
 func ScoutRefuses(command string) (reason string, refused bool) {
 	p := &shellParser{s: []rune(command)}
@@ -89,7 +90,10 @@ func ScoutRefuses(command string) (reason string, refused bool) {
 // scoutRefusesSimple checks one simple command, its wrappers unwrapped. depth bounds the nested
 // `sh -c` and `eval` scripts.
 func scoutRefusesSimple(words []string, depth int) (string, bool) {
-	words = unwrap(words)
+	words, script := unwrap(words)
+	if script != "" {
+		return nested(script, depth)
+	}
 	if len(words) == 0 {
 		return "", false
 	}
@@ -125,6 +129,13 @@ func scoutRefusesSimple(words []string, depth int) (string, bool) {
 		if !slices.Contains(scoutGitReads, sub) {
 			return readOnly + " (only git's read subcommands are the scout's)", true
 		}
+		for _, a := range args {
+			if a == "--output" || strings.HasPrefix(a, "--output=") {
+				return readOnly + " (--output writes a file)", true
+			}
+		}
+	case "find":
+		return findRefuses(args, depth)
 	case "go":
 		sub, rest := operand(args)
 		if slices.Contains(scoutGoWrites, sub) {
@@ -172,8 +183,10 @@ func nested(script string, depth int) (string, bool) {
 }
 
 // unwrap drops what precedes the command proper: grouping words, variable assignments, and the
-// commands that run another one (`env`, `xargs`, `timeout`, `nohup`, …) with their options.
-func unwrap(words []string) []string {
+// commands that run another one (`env`, `xargs`, `timeout`, `nohup`, `nice`, …) with their options.
+// When `env -S` names the command as one string, unwrap returns that string, with the words after it,
+// as a script to check instead.
+func unwrap(words []string) (rest []string, script string) {
 	for len(words) > 0 {
 		w := words[0]
 		switch {
@@ -183,10 +196,18 @@ func unwrap(words []string) []string {
 			words = words[1:]
 		default:
 			switch filepath.Base(w) {
-			case "command", "exec", "nohup", "time", "builtin", "nice", "stdbuf":
+			case "command", "exec", "nohup", "time", "builtin":
 				words = skipOptions(words[1:], nil)
+			case "nice":
+				words = skipOptions(words[1:], []string{"-n", "--adjustment"})
+			case "stdbuf":
+				words = skipOptions(words[1:], []string{"-i", "-o", "-e", "--input", "--output", "--error"})
 			case "env":
-				words = skipOptions(words[1:], []string{"-u", "--unset", "-C", "--chdir", "-S", "--split-string"})
+				var split string
+				var ok bool
+				if words, split, ok = envOptions(words[1:]); ok {
+					return nil, strings.Join(append([]string{split}, quoteAll(words)...), " ")
+				}
 			case "xargs":
 				words = skipOptions(words[1:], []string{"-I", "-n", "-P", "-L", "-d", "-E", "-s", "-a", "--max-args", "--max-procs", "--delimiter", "--arg-file"})
 			case "timeout":
@@ -195,11 +216,96 @@ func unwrap(words []string) []string {
 					words = words[1:] // the duration
 				}
 			default:
-				return words
+				return words, ""
 			}
 		}
 	}
-	return words
+	return words, ""
+}
+
+// envOptions drops env's leading options and assignments. The argument of -S (--split-string) is the
+// command env runs, split as words: it is returned as split, with ok true, and the words after it.
+func envOptions(words []string) (rest []string, split string, ok bool) {
+	for len(words) > 0 {
+		w := words[0]
+		switch {
+		case w == "--":
+			return words[1:], "", false
+		case w == "-S" || w == "--split-string":
+			if len(words) < 2 {
+				return nil, "", false
+			}
+			return words[2:], words[1], true
+		case strings.HasPrefix(w, "--split-string="):
+			return words[1:], strings.TrimPrefix(w, "--split-string="), true
+		case w == "-u" || w == "--unset" || w == "-C" || w == "--chdir":
+			words = words[min(2, len(words)):]
+		case strings.HasPrefix(w, "--") || isAssignment(w):
+			words = words[1:]
+		case strings.HasPrefix(w, "-") && len(w) > 1:
+			// A cluster of short options: -u and -C take the rest of the word or the next word as their
+			// argument, and so does -S, whose argument is the command.
+			cluster, consumed := w[1:], false
+			for i, c := range cluster {
+				if c != 'u' && c != 'C' && c != 'S' {
+					continue
+				}
+				arg, next := cluster[i+1:], 1
+				if arg == "" {
+					if len(words) < 2 {
+						return nil, "", false
+					}
+					arg, next = words[1], 2
+				}
+				if c == 'S' {
+					return words[next:], arg, true
+				}
+				words, consumed = words[next:], true
+				break
+			}
+			if !consumed {
+				words = words[1:]
+			}
+		default:
+			return words, "", false
+		}
+	}
+	return words, "", false
+}
+
+// quoteAll shell-quotes each word, so that words already split stay whole in a script.
+func quoteAll(words []string) []string {
+	out := make([]string, len(words))
+	for i, w := range words {
+		out[i] = shellQuote(w)
+	}
+	return out
+}
+
+// findWrites are the actions of find that delete or write files themselves.
+var findWrites = []string{"-delete", "-fprint", "-fprint0", "-fprintf", "-fls"}
+
+// findRefuses checks find's actions: those that write, and the command of each -exec, -execdir, -ok
+// and -okdir, up to its `;` or `+`.
+func findRefuses(args []string, depth int) (string, bool) {
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if slices.Contains(findWrites, a) {
+			return "the scout is read-only: it may not run find " + a, true
+		}
+		if a != "-exec" && a != "-execdir" && a != "-ok" && a != "-okdir" {
+			continue
+		}
+		j := i + 1
+		for j < len(args) && args[j] != ";" && args[j] != "+" {
+			j++
+		}
+		if r, ok := scoutRefusesSimple(args[i+1:j], depth+1); ok {
+			return r, true
+		}
+		i = j
+	}
+	return "", false
 }
 
 // skipOptions drops leading options; one of withArg also drops the word after it.

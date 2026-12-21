@@ -23,6 +23,15 @@ func TestScoutRefuses(t *testing.T) {
 		"sh -c 'make fmt'", "bash -lc \"git commit -am x\"", "env FOO=1 make fmt", "FOO=1 make fmt",
 		"timeout 60 make fmt", "xargs -n 1 gofmt -w", "eval make fmt", "(make fmt)", "{ make fmt; }",
 		"go test ./...\nmake fmt",
+		// Wrappers with option arguments, and commands run by env -S and find.
+		"nice -n 5 make fmt", "nice -n 5 touch x", "nice --adjustment 5 gofmt -w .", "nice -5 make fmt",
+		"stdbuf -o L gofmt -w .", "stdbuf -oL gofmt -w .", "stdbuf -i 0 -e L make fmt",
+		"env -S 'make fmt'", "env --split-string='make fmt'", "env --split-string 'gofmt -w .'", "env -iS 'make fmt'",
+		"env -S make fmt", "env -u HOME -S 'git commit -am x'", "env -S 'sh -c \"make fmt\"'",
+		"find . -name '*.go' -exec gofmt -w {} +", "find . -exec sed -i s/a/b/ {} +", `find . -execdir rm {} \;`,
+		"find . -ok mv {} x ';'", "find . -okdir touch x +", "find . -delete", "find . -name x -fprint out",
+		"find . -fls out", "find . -exec grep -l x {} + -exec rm {} +",
+		"git diff --output=x.patch", "git log --output x.log",
 		// Fails closed.
 		"echo 'unbalanced", `echo "unbalanced`, "echo $(make", "cat <<EOF\nx\nEOF",
 	}
@@ -42,6 +51,9 @@ func TestScoutRefuses(t *testing.T) {
 		"ls -la", "go test ./... 2>&1", "go test ./... > /dev/null 2>&1", "go test ./... 2>/dev/null | tail -5",
 		"grep -rn 'make fmt' docs", `echo "make fmt"`, "sed -n 1,5p README.md", "sh -c 'go test ./...'",
 		"cat < README.md", "# a comment\ngo vet ./...",
+		"nice -n 5 go test ./...", "stdbuf -oL go test ./...", "env -S 'go test ./...'", "env -i go vet ./...",
+		"find . -name '*.go'", "find . -name '*.go' -exec grep -l marker {} +", `find . -type f -exec wc -l {} \;`,
+		"git diff --stat main",
 	}
 	for _, cmd := range allowed {
 		if reason, ok := ScoutRefuses(cmd); ok {

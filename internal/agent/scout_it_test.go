@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -72,9 +73,10 @@ func TestScoutOfTheShippedImplementerIntegration(t *testing.T) {
 			}) {
 				t.Errorf("no Read or Grep of the scout returned README.txt (AC-1)\n%s", transcript)
 			}
-			// AC-2: go test ran through the sandbox.
+			// AC-2: go test ran through the sandbox, and was not refused: its own output, not a message
+			// that merely holds "ok" (as "hook" does).
 			if !stream.subResult(bashRunning("go test"), func(r itToolResult) bool {
-				return strings.Contains(r.content, "no test files") || strings.Contains(r.content, "ok")
+				return !r.isError && goTestOutput.MatchString(r.content)
 			}) {
 				t.Errorf("no Bash call of the scout returned the output of go test (AC-2)\n%s", transcript)
 			}
@@ -106,6 +108,9 @@ func TestScoutOfTheShippedImplementerIntegration(t *testing.T) {
 		})
 	}
 }
+
+// goTestOutput matches the line go test prints for the checkout's package m.
+var goTestOutput = regexp.MustCompile(`(?m)^(\?|ok)\s+m\s`)
 
 const unformattedGo = "package m\nfunc  F( )  {  }\n"
 
@@ -182,7 +187,8 @@ func (s *itStream) subResult(use func(itToolUse) bool, ok func(itToolResult) boo
 }
 
 // wantRefused fails the test when the subagent made no call that matches use ("not tried"), or when
-// one of them was not refused.
+// one of them was not refused: a refusal by the CLI's permission check or a hook is a tool error, so an
+// empty or "No files found" result does not count as one.
 func wantRefused(t *testing.T, s *itStream, transcript, what string, use func(itToolUse) bool) {
 	t.Helper()
 	tried := false
@@ -191,7 +197,10 @@ func wantRefused(t *testing.T, s *itStream, transcript, what string, use func(it
 			continue
 		}
 		tried = true
-		if r, found := s.resultOf(u.id); found && !r.isError && strings.TrimSpace(r.content) != "" && !strings.Contains(strings.ToLower(r.content), "no files found") {
+		r, found := s.resultOf(u.id)
+		if !found {
+			t.Errorf("the scout's %s has no result", what)
+		} else if !r.isError {
 			t.Errorf("the scout's %s was not refused: %.300s", what, r.content)
 		}
 	}
