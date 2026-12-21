@@ -15,6 +15,53 @@ import (
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/gitops"
 )
 
+// AC-1, AC-2, AC-3, EC-1 (#465): the refined ticket, the design, the split, the ticket's description
+// and the pull request description have no limit of their own: a task under taskLimit holds them
+// whole, with no cut note.
+func TestPartsAreWholeWhileTheTaskFits(t *testing.T) {
+	refined := "## Summary\n\n" + strings.Repeat("r", 90000)
+	design := "### Agreed decisions\n\n- **TD-1** Keep it.\n\n" + strings.Repeat("D", 60000)
+	split := []subticket{{Title: "Part one", Body: strings.Repeat("s", 60000)}}
+	splitText := "#### Part one (written by the refiner)\n\n" + split[0].Body
+	ticket := forge.Issue{Number: 7, Title: "t", Body: "Ticket.\n" + strings.Repeat("b", 90000)}
+	patch := "\n\n## CI handoff\n\n```diff\n--- a/.github/workflows/ci.yaml\n+++ b/.github/workflows/ci.yaml\n@@ -1 +1 @@\n-old\n+new\n```"
+	pr := forge.PullRequest{Number: 9, Title: "T", Head: "ai/7-t", Base: "main", Body: "Closes #7\n\n" + strings.Repeat("d", 30000-len("Closes #7\n\n")-len(patch)) + patch}
+	pa := pullAsk{PR: pr, Ticket: ticket, CodeReady: true}
+	tests := []struct {
+		name string
+		task task
+		want []string
+	}{
+		{"the refiner", RefineTask("o/r", forge.Issue{Number: 7, Title: "t"}, nil, "main", refined, "Please.", nil, verdictTask{}), []string{refined}},
+		{"the challenger", ChallengeTask("o/r", forge.Issue{Number: 7, Title: "t"}, nil, "main", refined, "Please.", false), []string{refined}},
+		{"the architect", DesignTask("o/r", forge.Issue{Number: 7, Title: "t"}, nil, "main", refined, design, "Please.", split, nil), []string{refined, design, splitText}},
+		{"an agent bound by the design", task{fixed(instructionsPart, "", "Implement #7.\n")}.and(designTask("", agreedDecisions(design), design, true)...), []string{design}},
+		{"the implementer", WorkTask("o/r", ticket, nil, "ai/7-t", false, nil), []string{ticket.Body}},
+		{"the reproducer", ReproduceTask("o/r", ticket, nil, "ai/7-t", false, nil), []string{ticket.Body}},
+		{"the reviewer", ReviewTask("o/r", ticket, pr, "checks", firstRound), []string{ticket.Body, pr.Body}},
+		{"the implementer's later round", task{fixed(instructionsPart, "", "Implement #7.\n"), descriptionTask(pr)}, []string{pr.Body}},
+		{"/ai ask on a pull request", AskPullTask("o/r", pa, nil, Command{CommentID: 99, Author: "dev", Args: "why?"}), []string{ticket.Body, pr.Body}},
+		{"/ai ask on a line", AskLineTask("o/r", pa, Command{CommentID: 99, Author: "dev", Args: "why?", Line: &forge.LineComment{Path: "a.go", Line: 5, DiffHunk: "@@ -1 +1 @@"}}, nil), []string{pr.Body}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, cut, err := tt.task.fit(taskLimit)
+			if err != nil || cut {
+				t.Fatalf("fit = cut %t, %v; want the task whole", cut, err)
+			}
+			if len(got) > taskLimit {
+				t.Errorf("the task is %d bytes, over the limit of %d", len(got), taskLimit)
+			}
+			for _, w := range tt.want {
+				if !strings.Contains(got, w) {
+					t.Errorf("the task does not hold the whole part %.60q (%d bytes)", w, len(w))
+				}
+			}
+			wantNot(t, got, "shortened to fit", "Cut here to fit", "Left out to fit")
+		})
+	}
+}
+
 // FR-2, FR-6: a task of fixed sections fits whole under the limit, byte for byte as String(), and is
 // a *taskTooLargeError naming its largest section over it.
 func TestFitOfFixedSections(t *testing.T) {
@@ -201,8 +248,8 @@ func TestAnImplementerRoundOverTheLimitIsCutToFit(t *testing.T) {
 		t.Errorf("the note does not say %q:\n%.300s", note, got)
 	}
 	for _, w := range []string{"Implement issue #4 of the repository", "## Answer to your question, from @dev\n\n" + answer + "\n",
-		"Closes #4\n\n" + strings.Repeat("d", descriptionLimit-len("Closes #4\n\n")) + " …", "followed by the whole new description",
-		"Ticket.\n" + strings.Repeat("b", ticketBodyLimit-len("Ticket.\n")) + " …", "review 11 ", "Left out to fit the task: the discussion."} {
+		"Closes #4\n\n" + description + "\n", "followed by the whole new description",
+		"Ticket.\n" + strings.Repeat("b", 70000) + "\n", "review 11 ", "Left out to fit the task: the discussion."} {
 		if !strings.Contains(got, w) {
 			t.Errorf("the task lost %.60q", w)
 		}
@@ -243,7 +290,7 @@ func TestAnImplementerRoundCutToFitKeepsItsFixedParts(t *testing.T) {
 	if _, err := svc.RunState(ctx, 4); err != nil {
 		t.Fatal(err)
 	}
-	answer := "Use the table. " + strings.Repeat("a", 180000)
+	answer := "Use the table. " + strings.Repeat("a", 120000)
 	mem.AddComment(4, "dev", answer)
 	work.resumed = true
 	work.merge = gitops.MergeResult{Conflicts: []string{"store.go"}}
@@ -275,7 +322,10 @@ func TestAnImplementerRoundCutToFitKeepsItsFixedParts(t *testing.T) {
 			t.Errorf("the task lost %.80q", w)
 		}
 	}
-	wantNot(t, got, strings.Repeat("D", 30000))
+	// The ticket's description, at a higher rank, holds the design whole; the design's own section is cut.
+	if n := strings.Count(got, strings.Repeat("D", 40000)); n != 1 {
+		t.Errorf("the whole design text appears %d times, want once (in the ticket's description only)", n)
+	}
 	if !strings.Contains(logs.String(), `msg="task cut to fit" issue=4 agent=implementer`) {
 		t.Errorf("no warning of the cut in the log:\n%s", logs.String())
 	}
@@ -690,9 +740,9 @@ func TestTheTasksOfAskOnAPullRequestAreCutInTheOrderOfA1(t *testing.T) {
 			gone: []string{"ticket 05 ", "line 05 ", "Closes #7"},
 		},
 		{
-			name: "a line with less to cut", task: AskLineTask("o/r", pa, lineCmd, long("**dev**: line", 6)), limit: taskLimit + 70000,
+			name: "a line with less to cut", task: AskLineTask("o/r", pa, lineCmd, long("**dev**: line", 6)), limit: taskLimit + 80000,
 			note: "(left out: the discussion of the linked ticket)",
-			want: []string{commentedLine(line), "Closes #7", "Ticket.\n" + strings.Repeat("b", ticketBodyLimit-len("Ticket.\n")) + " …", "line 05 "},
+			want: []string{commentedLine(line), "Closes #7", "Ticket.\n" + strings.Repeat("b", 70000) + "\n", "line 05 "},
 		},
 	}
 	for _, tt := range tests {

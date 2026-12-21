@@ -428,9 +428,9 @@ func retroTask(in RetroInput, digest int64) task {
 		}
 		t = t.and(fixed(retroOverviewPart, "", "\n## Overview of docs/plans/harness-improvements.md\n\n"+note+"\n"))
 	} else {
-		t = t.and(clipped(retroOverviewPart, rankDesign, "\n## Overview of docs/plans/harness-improvements.md\n\n", overview, ticketBodyLimit, "\n"))
+		t = t.and(clipped(retroOverviewPart, rankDesign, "\n## Overview of docs/plans/harness-improvements.md\n\n", overview, noLimit, "\n"))
 	}
-	return t.and(clipped(retroDigestPart, rankDescription, "\n## The digest\n\n", in.Digest, ticketBodyLimit, "\n"))
+	return t.and(clipped(retroDigestPart, rankDescription, "\n## The digest\n\n", in.Digest, noLimit, "\n"))
 }
 
 // listSection is a part of the retro's task that lists entries, newest kept when it is cut; an empty

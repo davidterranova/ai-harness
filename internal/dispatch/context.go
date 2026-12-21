@@ -18,18 +18,10 @@ const (
 	// are about 65 000 to 75 000 tokens, a third of a 200 000-token context window, which leaves the
 	// agent room to work: chosen by the maintainer on #309. Service.runAgent fits every task to it, and
 	// does not start an agent whose task is over it once every part that can be cut is.
+	// The ticket's body, the refined ticket, the design, the split and the pull request description
+	// have no limit of their own (noLimit): they are the agents' specification, so fit cuts them only
+	// when the whole task is over taskLimit, in rank order (#465).
 	taskLimit = 256000
-	// ticketBodyLimit is how much of a ticket's body the agents that implement, reproduce or review
-	// it get. The body is their specification: it holds the refined ticket, the design, the split,
-	// the original request and the engine's blocks, so the limit leaves room for all of them.
-	ticketBodyLimit = 64000
-	// refinedLimit is how much of the refined ticket the refiner and the architect get.
-	refinedLimit = 32000
-	// designLimit is how much of the current design the architect's task holds (A-5), and how much
-	// of it the agents bound by it get.
-	designLimit = 32000
-	// splitLimit is how much of the current split the architect's task holds.
-	splitLimit = 32000
 	// originalLimit is how much of the author's original request the planners get.
 	originalLimit = 8000
 	// commentLimit is how much of one comment a task holds: a batch of questions or a design report

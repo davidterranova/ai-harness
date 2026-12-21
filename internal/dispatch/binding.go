@@ -104,6 +104,6 @@ func designTask(note string, decisions []string, design string, own bool) task {
 	}
 	return task{
 		fixed(decisionsPart, "", b.String()),
-		clipped(designPart, rankDesign, fmt.Sprintf("\n### %s%s\n\n", heading, note), design, designLimit, "\n"),
+		clipped(designPart, rankDesign, fmt.Sprintf("\n### %s%s\n\n", heading, note), design, noLimit, "\n"),
 	}
 }
