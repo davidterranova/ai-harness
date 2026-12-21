@@ -2,6 +2,7 @@ package dispatch
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
@@ -19,8 +20,13 @@ func (s *Service) approveAndStart(ctx context.Context, cmd Command, is forge.Iss
 	number := is.Number
 	parent, open, blockErr := nextactions.WaitsFor(ctx, s.T, is, w, next)
 	switch {
+	case errors.Is(blockErr, nextactions.ErrBlockersUnread): // A-4 of #490: the start is not held
+		s.Log.Warn("start after approval not held: the blockers cannot be read", "issue", number, "author", cmd.Author, "error", blockErr)
+		blockErr = nil
 	case blockErr != nil:
 		s.Log.Error("start after approval refused: the blockers cannot be read", "issue", parent, "part", number, "author", cmd.Author, "error", blockErr)
+	case len(open) > 0 && parent == 0:
+		s.Log.Info("start after approval refused: open issues block the ticket", "issue", number, "blockers", open, "author", cmd.Author)
 	case len(open) > 0:
 		s.Log.Info("start after approval refused: open issues block the part", "issue", parent, "part", number, "blockers", open, "author", cmd.Author)
 	}
@@ -50,6 +56,11 @@ func (s *Service) approveAndStart(ctx context.Context, cmd Command, is forge.Iss
 	case blockErr != nil:
 		return s.replyNext(ctx, number, cmd, approved+fmt.Sprintf("\n\nNot started: the blockers of this ticket could not be read (%s), so it stays in **%s**. [Run log](%s). Comment `/ai start` to start it.",
 			oneLine(blockErr.Error()), next.Column, s.RunURL)+flags+verdictNote, number, false)
+	case len(open) > 0 && parent == 0:
+		s.leftWaiting(number, open)
+		return s.replyNext(ctx, number, cmd, approved+fmt.Sprintf("\n\n⏳ Not started: this ticket waits for %s, the open issues that block it, so it stays in **%s**. "+
+			"It starts on its own once they are all closed with a merge. To start it anyway, remove the dependency on the platform, then comment `/ai start`.",
+			nextactions.Refs(open), next.Column)+flags+waitingFlags(cmd)+verdictNote+"\n\n"+waitingMarker(number), number, false)
 	case len(open) > 0:
 		return s.replyNext(ctx, number, cmd, approved+fmt.Sprintf("\n\n⏳ Not started: this part of #%d waits for %s, the open issues that block it, so it stays in **%s**. "+
 			"It starts on `/ai start` once they are closed. To start it anyway, remove the dependency on the platform, then comment `/ai start`.",

@@ -246,18 +246,6 @@ func TestStartOnAPartWhoseBlockersCannotBeReadMovesNothing(t *testing.T) {
 	}
 }
 
-func TestStartOnATicketThatIsNoPartIgnoresItsBlockers(t *testing.T) {
-	mem, svc, _ := moveSetup(t, "feature@6", "todo")
-	mem.AddIssue(20, true)
-	markBlockedBy(t, mem, 5, 20)
-
-	command(t, mem, svc, "/ai start")
-
-	if got := statusOf(t, mem); got != "status/in-progress" {
-		t.Errorf("ticket is in %s; only the parts of a split are guarded", got)
-	}
-}
-
 func TestStartOnATicketThatIsNoPartMovesWhenItsBlockersCannotBeRead(t *testing.T) {
 	mem, svc, _ := moveSetup(t, "feature@6", "todo")
 	svc.T = blockersFail{Memory: mem, of: 5}

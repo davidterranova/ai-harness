@@ -373,7 +373,7 @@ func (noBlockers) ListBlockedBy(context.Context, int64) ([]int64, error) {
 	return nil, errors.New("boom")
 }
 
-func TestTheBlockOfABlockedPartSaysWhatItWaitsFor(t *testing.T) {
+func TestTheBlockOfABlockedTicketSaysWhatItWaitsFor(t *testing.T) {
 	ctx := context.Background()
 	cat, err := workflow.NewCatalog(workflow.Workflow{
 		Name: "feature", Version: 1, Board: "Feature", ClosedState: "done", States: states("todo", "in-progress", "done"),
@@ -392,7 +392,8 @@ func TestTheBlockOfABlockedPartSaysWhatItWaitsFor(t *testing.T) {
 		log     string
 	}{
 		{name: "a part (AC-21)", part: true, want: true},
-		{name: "a ticket that is no part", part: false},
+		{name: "a ticket that is no part (AC-14 of #490)", part: false, want: true},
+		{name: "a ticket that is no part whose blockers cannot be read", part: false, failing: true, log: "cannot read the blockers"},
 		{name: "a part whose blockers cannot be read", part: true, failing: true, log: "cannot read the blockers"},
 	}
 	for _, tt := range tests {

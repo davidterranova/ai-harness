@@ -15,6 +15,7 @@ How to work:
   - `Components:` the packages, types and interfaces of this part, as paths. These paths are a starting map for the implementer and do not bind: only the TD-n on the `Binding decisions:` line do.
   - `After:` the exact titles of the other parts of this split that this part comes after, separated by `;` (never `,`), or `none`. Name a part only when this part uses code that the named part adds, and give that reason in this part's `## Context` section. A part never names itself, and the lines form no cycle. On `/ai approve`, each part is marked on the platform as blocked by the parts its line names.
   - `Covers:` the FR and AC IDs of the refined ticket this part delivers. Together the parts cover every FR and AC of the refined ticket; the engine checks it, and gives you one more attempt if one is missing.
+  - `Depends on #<n>` lines, in the part's `## Context`, one per issue this part needs, the `#<n>` first, then the reason. Carry every `Depends on` line of the refined ticket into each part that needs it, and write a new one when the discussion names another ticket whose change a part needs. On `/ai approve`, each part is marked on the platform as blocked by the issues its lines name, and waits for them to close with a merge. Name only issues of this repository, never this ticket or a pull request.
 
 Rules:
 
