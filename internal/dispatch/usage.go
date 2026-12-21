@@ -226,9 +226,14 @@ type agentSpend struct {
 func (s *Service) newSpend() *spend { return &spend{runs: usage.Counter{Bot: s.Bot, Log: s.Log}} }
 
 // add counts the run a comment, review or line comment on issue reports, if any: the cost of each of
-// its records, and the run itself once (usage.Run.Continues).
+// its records, and the run itself once (usage.Run.Continues). A run refused at the budget is no run
+// (no agent ran, and it costs nothing): it counts neither as a run, nor as a failed one, nor among
+// its agent's runs.
 func (sp *spend) add(issue, id int64, author, body string) {
 	for _, run := range sp.runs.Add(issue, id, author, body) {
+		if run.Refused {
+			continue
+		}
 		sp.total += run.CostUSD
 		if sp.byAgent == nil {
 			sp.byAgent, sp.costed = map[string]agentSpend{}, map[string]bool{}

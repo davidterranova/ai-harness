@@ -14,6 +14,9 @@ type RunInfo struct {
 	Agent   string
 	CostUSD float64
 	Failed  bool
+	// Refused is set for a run refused at the ticket's budget (usage.Run.Refused): no agent ran, so it
+	// is not a run, nor a failed one.
+	Refused bool
 	// Segment is set for the record of a resumed segment of a run ("<run>-r<n>"): its cost is the
 	// segment's, but it is not another run.
 	Segment bool
@@ -33,7 +36,7 @@ func ParseRun(body string) (RunInfo, bool) {
 	if !ok {
 		return RunInfo{}, false
 	}
-	return RunInfo{Agent: run.Agent, CostUSD: run.CostUSD, Failed: run.Failed}, true
+	return RunInfo{Agent: run.Agent, CostUSD: run.CostUSD, Failed: run.Failed, Refused: run.Refused}, true
 }
 
 // ParseRuns reads every run a bot comment reports (usage.ReadAll): one per usage record, else the one
@@ -46,7 +49,7 @@ func ParseRuns(body string) []RunInfo {
 	ch, challenged := ParseChallenge(body)
 	out := make([]RunInfo, 0, len(runs))
 	for _, run := range runs {
-		info := RunInfo{Agent: run.Agent, CostUSD: run.CostUSD, Failed: run.Failed, Segment: run.Segment()}
+		info := RunInfo{Agent: run.Agent, CostUSD: run.CostUSD, Failed: run.Failed, Refused: run.Refused, Segment: run.Segment()}
 		if challenged && run.Record == nil {
 			info.Failed = run.Agent == "challenger" && ch.Outcome == ChallengeFailed
 		}

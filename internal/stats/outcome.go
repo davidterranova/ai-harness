@@ -174,13 +174,14 @@ func outcomes(tickets []Ticket, from, to time.Time) Outcomes {
 			total.add("", t.Number, e)
 		}
 		for _, run := range t.Runs {
-			if run.Continues || !run.Failed || run.At.Before(from) || run.At.After(to) {
+			if run.Continues || (!run.Failed && !run.Refused) || run.At.Before(from) || run.At.After(to) {
 				continue
 			}
 			for key, rows := range map[string]outcomeRows{run.Agent: agents, Week(run.At): weeks, "": total} {
-				rows.failed(key, run.Cause)
-				if run.Cause == usage.CauseBudget {
+				if run.Refused { // a refusal is not a failed run: it has a count of its own
 					rows.add(key, t.Number, Event{Kind: eventRefused, Agent: run.Agent})
+				} else {
+					rows.failed(key, run.Cause)
 				}
 			}
 		}

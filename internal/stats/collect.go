@@ -384,7 +384,7 @@ func workflowOf(is forge.Issue) string {
 // toRun is the run an item reports. A run without a record, or whose record names no workflow, takes
 // the ticket's workflow.
 func toRun(r usage.Run, it item, ticketWorkflow string) Run {
-	out := Run{Agent: r.Agent, Workflow: ticketWorkflow, At: runTime(r, it.created), Failed: r.Failed, Deferred: r.Deferred, Continues: r.Continues, Cause: r.Cause,
+	out := Run{Agent: r.Agent, Workflow: ticketWorkflow, At: runTime(r, it.created), Failed: r.Failed, Deferred: r.Deferred, Refused: r.Refused, Continues: r.Continues, Cause: r.Cause,
 		Place: it.place()}
 	if out.Agent == "" {
 		out.Agent = NotRecorded

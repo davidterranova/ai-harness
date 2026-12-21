@@ -45,7 +45,7 @@ func TestTheDigestListsTheProblems(t *testing.T) {
 		"| Repository | Problem | Runs | Agents | Recorded in |\n|---|---|---|---|---|\n",
 		"| homelab/cqrs | `go version is refused` | 2 | implementer, reviewer | " + link(0) + " " + link(1) + " |",
 		"| homelab/cqrs | ``x` @someone <b>x</b> \\| `y`` | 1 | reviewer | " + link(1) + " |",
-		"| homelab/gone | could not be read: 404 not found | | | | |\n",
+		"| homelab/gone | could not be read: 404 not found | | | | | |\n",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("digest misses %q:\n%s", want, out)

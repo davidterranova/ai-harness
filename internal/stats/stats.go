@@ -27,6 +27,9 @@ type Run struct {
 	// Deferred is set for a run the usage limit stopped and that runs again after it resets: it
 	// counts apart from the failed runs, and its spend counts as any run's.
 	Deferred bool
+	// Refused is set for a run refused at the ticket's budget (usage.Run.Refused): no agent ran, so it
+	// is neither a run nor a failed run. It still places its ticket in the period.
+	Refused bool
 	// Continues is set for a record of a run already counted: a resumed segment of it, or its own
 	// record met after a segment (usage.Run.Continues). Its usage counts; it is not another run.
 	Continues bool
@@ -65,8 +68,11 @@ type Report struct {
 	Tickets []TicketRow
 	// OverBudget holds the open tickets of Tickets whose spend is at or over their budget.
 	OverBudget []TicketRow
-	// The totals of the runs of the period, by key.
+	// The totals of the runs of the period, by key. A run refused at the budget is in none of them.
 	ByAgent, ByModel, ByWorkflow, ByWeek []Total
+	// Refused counts the runs of the period refused at the ticket's budget, by agent; nil when there
+	// is none.
+	Refused map[string]int
 	// Challenges counts the challenges of the refinements reported in the period; Aggregate leaves
 	// it zero, and the caller that reads the comments' markers fills it.
 	Challenges Challenges
@@ -164,7 +170,9 @@ func Week(t time.Time) string {
 
 // Aggregate adds up the runs of the tickets: a row for each ticket with a run from from to to, and
 // the totals of the runs in that period. A run with several models counts once under each of them. A
-// record that continues a run (Run.Continues) adds its usage but is not another run.
+// record that continues a run (Run.Continues) adds its usage but is not another run. A run refused at
+// the budget (Run.Refused) is no run: it counts only in Report.Refused, and places its ticket in the
+// period, so that the ticket keeps its row (with 0 runs when it had no other).
 func Aggregate(tickets []Ticket, from, to time.Time) Report {
 	r := Report{From: from, To: to}
 	agents, models, workflows, weeks := totals{}, totals{}, totals{}, totals{}
@@ -175,6 +183,16 @@ func Aggregate(tickets []Ticket, from, to time.Time) Report {
 		}
 		inPeriod := false
 		for _, run := range t.Runs {
+			if run.Refused {
+				if !run.At.Before(from) && !run.At.After(to) {
+					inPeriod = true
+					if r.Refused == nil {
+						r.Refused = map[string]int{}
+					}
+					r.Refused[rowKey(run.Agent)]++
+				}
+				continue
+			}
 			row.SpendUSD += run.Usage.CostUSD
 			if !run.Continues {
 				row.Runs++
@@ -214,11 +232,17 @@ func Aggregate(tickets []Ticket, from, to time.Time) Report {
 
 type totals map[string]Total
 
+// rowKey is the key a row is counted under: key, or NotRecorded when it is empty.
+func rowKey(key string) string {
+	if key == "" {
+		return NotRecorded
+	}
+	return key
+}
+
 // add counts run under key, with u, the run's usage or its share of one model.
 func (ts totals) add(key string, run Run, u usage.Usage) {
-	if key == "" {
-		key = NotRecorded
-	}
+	key = rowKey(key)
 	t := ts[key]
 	t.Key = key
 	if !run.Continues {

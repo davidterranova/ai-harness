@@ -31,16 +31,16 @@ func TestParseRunsReadsBothAgentsOfAChallengedReport(t *testing.T) {
 		"records, challenge failed": {
 			body: quoted + challengeFooter("refiner", "1.50") + "\n" + challengeRecord("9-c1", "refiner", 1.5, usage.OK) + "\n" +
 				challengeFooter("challenger", "0.70") + "\n" + challengeRecord("9-c1-challenger", "challenger", 0.7, usage.Failed) + "\n" + failed,
-			want: []RunInfo{{"refiner", 1.5, false, false}, {"challenger", 0.7, true, false}},
+			want: []RunInfo{{"refiner", 1.5, false, false, false}, {"challenger", 0.7, true, false, false}},
 		},
 		"records, challenge done, quoting a failure text": {
 			body: quoted + challengeFooter("refiner", "1.50") + "\n" + challengeRecord("9-c1", "refiner", 1.5, usage.OK) + "\n" +
 				challengeFooter("challenger", "0.70") + "\n" + challengeRecord("9-c1-challenger", "challenger", 0.7, usage.OK) + "\n" + done,
-			want: []RunInfo{{"refiner", 1.5, false, false}, {"challenger", 0.7, false, false}},
+			want: []RunInfo{{"refiner", 1.5, false, false, false}, {"challenger", 0.7, false, false, false}},
 		},
 		"an old one-footer report reads as before": {
 			body: "**ai-harness**: the `refiner` agent stopped: x\n\n" + challengeFooter("refiner", "0.40"),
-			want: []RunInfo{{"refiner", 0.4, true, false}},
+			want: []RunInfo{{"refiner", 0.4, true, false, false}},
 		},
 		"no run": {body: "board sync moved it", want: []RunInfo{}},
 	}
