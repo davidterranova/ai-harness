@@ -446,6 +446,6 @@ Delete `.gitea/workflows/harness.yaml`, `.gitea/workflows/agents.yaml` and `.ai-
 - its workflows run `harness-runner:main`, the latest image, so it always uses what it ships (it does not use install mode);
 - `image.yaml` builds and publishes the image;
 - its reconcile waits for a new image after engine changes;
-- its agents job runs `harness-runner:main-go`, which ships `bubblewrap`, with `--privileged` (the `privileged:` line of `internal/sandbox/container-options`): both `agent` runners run job containers in a VM with Ubuntu's `restrict_userns` (Colima on the MacBook) or in a Kata VM (the ThinkCentre), where only that lets `bwrap` start. Their act_runner config must have `container.privileged: true`, or the option is dropped and every agent run fails at the probe.
+- its agents job runs `harness-runner:main-go`, which ships `bubblewrap`, with `--privileged` (the `privileged:` line of `internal/sandbox/container-options`): the `agent` runner (the ThinkCentre) runs job containers in a Kata VM, where only that lets `bwrap` start, as it does in a VM with Ubuntu's `restrict_userns` (Colima). Its act_runner config must have `container.privileged: true`, or the option is dropped and every agent run fails at the probe.
 
 `harness onboard --dry-run homelab/ai-harness` still checks its secrets, variables, protection, labels and boards.
