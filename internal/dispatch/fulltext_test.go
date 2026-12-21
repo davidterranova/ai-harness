@@ -382,3 +382,24 @@ func TestARunSweepsStaleFullTexts(t *testing.T) {
 		t.Errorf("recent dir: %v; want it kept", err)
 	}
 }
+
+// EC-6: the sweep never takes a directory a live job may still use, even when the job's limit is
+// longer than staleTextAge.
+func TestStaleAgeOutlastsTheJob(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		job  time.Duration
+		want time.Duration
+	}{
+		{"no job limit", 0, staleTextAge},
+		{"the agents job", 55 * time.Minute, staleTextAge},
+		{"a job longer than the cutoff", 48 * time.Hour, 48 * time.Hour},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := &Service{JobTimeout: tc.job}
+			if got := s.staleAge(); got != tc.want {
+				t.Errorf("staleAge() = %s; want %s", got, tc.want)
+			}
+		})
+	}
+}

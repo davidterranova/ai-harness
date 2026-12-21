@@ -12,8 +12,15 @@ import (
 
 // staleTextAge is how old a full-text directory must be before a later run removes it as left behind
 // by a job that was lost or killed before it could (NFR-3). A run's own directory is changed each time
-// it writes a text, and no job runs this long, so a run never removes one still in use (EC-6).
+// it writes a text, and no job runs this long (the agents job stops at 55 minutes), so a run never
+// removes one still in use (EC-6). A job whose own limit is longer keeps its directory: see staleAge.
 const staleTextAge = 24 * time.Hour
+
+// staleAge is the age past which sweep removes a full-text directory: staleTextAge, or the job's own
+// time limit when that is longer, so that no live job's directory is ever old enough to go (EC-6).
+func (s *Service) staleAge() time.Duration {
+	return max(staleTextAge, s.JobTimeout)
+}
 
 // runTexts is the run scope of the full texts of the cut parts of its tasks (#466, A-6): one directory
 // for every call of the run, made on the first text it needs, and removed once when the run returns,
@@ -77,10 +84,10 @@ func (rt *runTexts) dir() (string, error) {
 	return d.Path(), nil
 }
 
-// sweep removes the full-text directories older than staleTextAge: what a job that was lost or killed
+// sweep removes the full-text directories older than staleAge: what a job that was lost or killed
 // before its run returned left behind. A failure is logged: it does not stop this run.
 func (rt *runTexts) sweep() {
-	removed, err := agent.SweepTextDirs(rt.s.tempDir(), rt.s.Dir, rt.s.now().Add(-staleTextAge))
+	removed, err := agent.SweepTextDirs(rt.s.tempDir(), rt.s.Dir, rt.s.now().Add(-rt.s.staleAge()))
 	for _, d := range removed {
 		rt.s.Log.Info("removed stale full texts", "dir", d)
 	}
