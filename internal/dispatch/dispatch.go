@@ -20,6 +20,7 @@ import (
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/nextactions"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/preflight"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/usage"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
 )
@@ -121,6 +122,9 @@ type Service struct {
 	// or its organisation): no agent starts, and commands other than `/ai stop` are declined.
 	Paused bool
 	Log    *slog.Logger
+	// TempDir is where a run writes the full texts of its tasks' cut parts (#466), or /tmp when it lies
+	// inside Dir; the system's temporary directory when empty.
+	TempDir string
 	// Deadline is when the agents job's time is out (the zero time: no limit): no agent call or check
 	// runs past it, and none starts after it. JobTimeout is the job's own limit, named in reports. Now
 	// is the clock, time.Now when nil.
@@ -131,7 +135,12 @@ type Service struct {
 	// GitHub does not). It only words the note of an agent that an engine-made move did not start in
 	// this job (TD-1, A-16): that job runs it, or a person comments `/ai retry`.
 	LabelJobs bool
+	// Preflight checks a run's environment before its first agent call, with no Claude call (#474); nil
+	// skips the gate. cmd/harness fills it from the job's sandbox and the loaded project.yaml.
+	Preflight Preflight
 
+	// preflights holds the preflight outcomes of this job, by run base and subagent definitions (FR-12).
+	preflights map[preflightKey]preflight.Report
 	// opened holds the parts this job opened (fix parts) or moved (`/ai start` on a split ticket);
 	// RunOpened runs their state agents (TD-2).
 	opened []openedPart
@@ -216,6 +225,8 @@ func repliedTo(comments []forge.Comment, bot string) map[int64]bool {
 // due on it, or on a ticket `/ai retry` asked for (resumeCommands). It returns how many commands it
 // answered.
 func (s *Service) HandleIssue(ctx context.Context, number int64) (int, error) {
+	ctx, closeTexts := s.openTexts(ctx) // the full texts of every agent call it makes (#466)
+	defer closeTexts()
 	comments, err := s.T.ListComments(ctx, number)
 	if err != nil {
 		return 0, fmt.Errorf("list comments of #%d: %w", number, err)
@@ -562,7 +573,7 @@ func (s *Service) setAgentLabel(ctx context.Context, number int64, name string) 
 func AskTask(repo string, is forge.Issue, comments []forge.Comment, cmd Command) task {
 	return task{
 		fixed(instructionsPart, "", fmt.Sprintf("You are answering a question asked on issue #%d of the repository %s. The repository is checked out in the current directory.\n\n", is.Number, repo)),
-		clipped(ticketBodyPart, rankTicketBody, fmt.Sprintf("## Issue #%d: %s\n\n", is.Number, is.Title), nextactions.Strip(is.Body), ticketBodyLimit, "\n"),
+		clipped(ticketBodyPart, rankTicketBody, fmt.Sprintf("## Issue #%d: %s\n\n", is.Number, is.Title), nextactions.Strip(is.Body), noLimit, "\n"),
 		earlierComments(comments, cmd, "Earlier comments"),
 		questionSection(cmd),
 	}

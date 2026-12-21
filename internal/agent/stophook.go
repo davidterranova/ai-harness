@@ -43,6 +43,11 @@ type HookSandbox struct {
 	// outside the sandbox, which then runs its checks in the sandbox (TD-1).
 	HookCommand string `json:"hook_command,omitempty"`
 	HookConfig  string `json:"hook_config,omitempty"`
+	// GuardCommand is set in a call's sandbox configuration only, when the call delegates: the exact
+	// command of the scout guard's hook in the --agents file (#468). The shell prefix runs that command,
+	// and only that one, as `harness scout-guard` outside the sandbox, with the hook input on stdin: the
+	// guard reads nothing else, and its exit status must reach the CLI.
+	GuardCommand string `json:"guard_command,omitempty"`
 	// Base is set in a call's files only: the branch the run's pull request targets (Request.Base). The
 	// shell prefix and the Stop hook's checks give their commands HARNESS_BASE=origin/<Base> (#461).
 	Base string `json:"base,omitempty"`
@@ -151,6 +156,8 @@ type hookFiles struct {
 	// tmp is the CLI's temporary directory, also the sandbox's: the working-directory file the CLI
 	// has each command write lands where it reads it (FR-25). Empty without a sandbox.
 	tmp string
+	// prefix is the shell prefix script, CLAUDE_CODE_SHELL_PREFIX; empty without a sandbox.
+	prefix string
 	// hook tells whether the call has a Stop hook.
 	hook bool
 }
@@ -167,11 +174,11 @@ func writeHookFiles(ctx context.Context, req Request, exe string, sb *HookSandbo
 	if exe == "" {
 		return nil, &StartError{Reason: "the call has a stop hook or a sandbox, but the runner knows no harness executable to run it"}
 	}
-	tmp, err := inputDir(os.TempDir(), req.Dir)
+	tmp, err := InputDir(os.TempDir(), req.Dir)
 	if err != nil {
 		return nil, err
 	}
-	dir, err := os.MkdirTemp(tmp, "ai-harness-hook-*") // mode 0700
+	dir, err := os.MkdirTemp(tmp, engineFilePrefix+"hook-*") // mode 0700
 	if err != nil {
 		return nil, fmt.Errorf("make the stop hook's directory of agent %s: %w", req.Agent.Name, err)
 	}
@@ -199,10 +206,14 @@ func (h *hookFiles) write(ctx context.Context, req Request, exe string, sb *Hook
 			call.HookConfig = hookConfig
 			call.HookCommand = hookCommand(exe, hookConfig)
 		}
+		if req.Delegation.On {
+			call.GuardCommand = scoutGuardCommand(exe)
+		}
 		prefix, err := h.writeSandbox(exe, checkoutDir, &call)
 		if err != nil {
 			return err
 		}
+		h.prefix = prefix
 		settings["env"] = map[string]any{"CLAUDE_CODE_SHELL_PREFIX": prefix}
 	}
 	if req.StopHook != nil {

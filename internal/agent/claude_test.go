@@ -153,9 +153,9 @@ func TestInputDir(t *testing.T) {
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
-			got, err := inputDir(tc.tmp, tc.dir)
+			got, err := InputDir(tc.tmp, tc.dir)
 			if err != nil || got != tc.want {
-				t.Errorf("inputDir(%q, %q) = %q, %v; want %q", tc.tmp, tc.dir, got, err, tc.want)
+				t.Errorf("InputDir(%q, %q) = %q, %v; want %q", tc.tmp, tc.dir, got, err, tc.want)
 			}
 		})
 	}

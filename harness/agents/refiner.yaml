@@ -16,18 +16,12 @@ tools:
     - Read
     - Grep
     - Glob
-    - "Bash(git log:*)"
-    - "Bash(git show:*)"
-    - "Bash(git diff:*)"
-    - "Bash(git ls-files:*)"
-    - "Bash(ls:*)"
+    - Bash   # in the job's sandbox; the engine discards whatever it changes in the checkout
   deny:
     - "Read(//proc/**)"   # the process environment holds the Claude token
     - Edit
     - Write
     - NotebookEdit
-    - WebFetch
-    - WebSearch
 can:
   comment: true
   refine: true

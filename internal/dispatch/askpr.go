@@ -121,7 +121,7 @@ func AskPullTask(repo string, pa pullAsk, comments []forge.Comment, cmd Command)
 func pullSections(pa pullAsk) task {
 	pr := pa.PR
 	t := task{clipped(descriptionPart, rankDescription, fmt.Sprintf("## Pull request #%d: %s\n\nBranch `%s` into `%s`.\n\n", pr.Number, pr.Title, pr.Head, pr.Base),
-		strings.TrimSpace(nextactions.Strip(pr.Body)), prBodyLimit, "\n")}
+		strings.TrimSpace(nextactions.Strip(pr.Body)), noLimit, "\n")}
 	if pa.CodeReady {
 		t = append(t, fixed(instructionsPart, "", fmt.Sprintf("\n## The change\n\nThe branch `%s` is checked out in the current directory. See the change with `git diff origin/%s...HEAD` and its commits with `git log origin/%s..HEAD`.\n", pr.Head, pr.Base, pr.Base)))
 	} else {
@@ -134,6 +134,6 @@ func pullSections(pa pullAsk) task {
 	d.name = linkedDiscussionPart
 	d.head = fmt.Sprintf("\n## Discussion of ticket #%d (the agents' reports and the answers to their questions)\n\n", pa.Ticket.Number)
 	return append(t,
-		clipped(linkedTicketBodyPart, rankTicketBody, fmt.Sprintf("\n## Linked ticket #%d: %s\n\n", pa.Ticket.Number, pa.Ticket.Title), nextactions.Strip(pa.Ticket.Body), ticketBodyLimit, "\n"),
+		clipped(linkedTicketBodyPart, rankTicketBody, fmt.Sprintf("\n## Linked ticket #%d: %s\n\n", pa.Ticket.Number, pa.Ticket.Title), nextactions.Strip(pa.Ticket.Body), noLimit, "\n"),
 		d)
 }

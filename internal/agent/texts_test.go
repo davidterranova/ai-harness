@@ -1,0 +1,183 @@
+package agent
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+// FR-4, NFR-2, EC-3, EC-6: a text directory lies outside the checkout, mode 0700, its files 0600, each
+// run's its own; Remove deletes it whole.
+func TestTextDir(t *testing.T) {
+	tmp := t.TempDir()
+	checkout := t.TempDir()
+	a, err := NewTextDir(tmp, checkout)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := NewTextDir(tmp, checkout)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.Path() == b.Path() || filepath.Dir(a.Path()) != tmp || !strings.HasPrefix(filepath.Base(a.Path()), TextDirPrefix) {
+		t.Fatalf("dirs %s and %s; want two new %s* directories of %s", a.Path(), b.Path(), TextDirPrefix, tmp)
+	}
+	if info, err := os.Stat(a.Path()); err != nil || info.Mode().Perm() != 0o700 {
+		t.Fatalf("dir mode %v, %v; want 0700", info.Mode().Perm(), err)
+	}
+	path, err := a.Write("part-1.md", "the whole text")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(path); err != nil || string(got) != "the whole text" {
+		t.Fatalf("file %q, %v", got, err)
+	}
+	if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("file mode %v, %v; want 0600", info.Mode().Perm(), err)
+	}
+	for _, bad := range []string{"", "../x", "a/b", ".hidden"} {
+		if _, err := a.Write(bad, "x"); err == nil {
+			t.Errorf("Write(%q) succeeded; want a refusal", bad)
+		}
+	}
+	if err := a.Remove(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(a.Path()); !os.IsNotExist(err) {
+		t.Errorf("dir after Remove: %v; want it gone", err)
+	}
+	if _, err := os.Stat(b.Path()); err != nil {
+		t.Errorf("the other run's dir after Remove: %v; want it kept", err)
+	}
+	if err := (TextDir{}).Remove(); err != nil {
+		t.Errorf("Remove of no dir: %v", err)
+	}
+}
+
+// EC-3, AC-9: with the temporary directory inside the checkout, the texts go to /tmp.
+func TestTextDirOutsideTheCheckout(t *testing.T) {
+	checkout := t.TempDir()
+	d, err := NewTextDir(filepath.Join(checkout, ".tmp"), checkout)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = d.Remove() }()
+	if filepath.Dir(d.Path()) != "/tmp" {
+		t.Errorf("dir %s; want it in /tmp", d.Path())
+	}
+}
+
+// EC-4: a directory that cannot be made is an error.
+func TestTextDirUnwritable(t *testing.T) {
+	if _, err := NewTextDir(filepath.Join(t.TempDir(), "missing"), t.TempDir()); err == nil {
+		t.Error("NewTextDir in a missing directory succeeded")
+	}
+}
+
+// NFR-3: the sweep removes the text directories left behind before the cutoff, and keeps the newer
+// ones and the engine's other files.
+func TestSweepTextDirs(t *testing.T) {
+	tmp := t.TempDir()
+	checkout := t.TempDir()
+	old, err := NewTextDir(tmp, checkout)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := old.Write("a.md", "x"); err != nil {
+		t.Fatal(err)
+	}
+	fresh, err := NewTextDir(tmp, checkout)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := filepath.Join(tmp, "ai-harness-hook-1")
+	if err := os.Mkdir(other, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	long := now.Add(-48 * time.Hour)
+	for _, p := range []string{old.Path(), other} {
+		if err := os.Chtimes(p, long, long); err != nil {
+			t.Fatal(err)
+		}
+	}
+	removed, err := SweepTextDirs(tmp, checkout, now.Add(-24*time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(removed, []string{old.Path()}) {
+		t.Errorf("removed %v; want only %s", removed, old.Path())
+	}
+	for _, kept := range []string{fresh.Path(), other} {
+		if _, err := os.Stat(kept); err != nil {
+			t.Errorf("%s: %v; want it kept", kept, err)
+		}
+	}
+}
+
+// matchesEngineDenied reports whether a Read of path matches one of the Read rules of rules.
+func matchesEngineDenied(t *testing.T, rules []string, path string) bool {
+	t.Helper()
+	for _, r := range rules {
+		pattern, ok := strings.CutPrefix(r, "Read(/")
+		if !ok || !strings.HasPrefix(pattern, "/") {
+			continue
+		}
+		pattern = strings.TrimSuffix(pattern, ")")
+		if dirPattern, ok := strings.CutSuffix(pattern, "/**"); ok {
+			if m, _ := filepath.Match(dirPattern, filepath.Dir(path)); m {
+				return true
+			}
+			continue
+		}
+		if m, _ := filepath.Match(pattern, path); m {
+			return true
+		}
+	}
+	return false
+}
+
+// NFR-2, AC-15: the engine's files of a call, files and directories, are refused in /tmp and in the
+// temporary directory a call uses; the full texts are not, and their directory is allowed to Read.
+func TestTextRules(t *testing.T) {
+	other := t.TempDir()
+	denied := engineTempDenied(other)
+	for _, tmp := range []string{"/tmp", other} {
+		for _, p := range []string{tmp + "/ai-harness-123", tmp + "/ai-harness-hook-4/settings.json", tmp + "/ai-harness-hook-4/tmp"} {
+			if !matchesEngineDenied(t, denied, p) {
+				t.Errorf("Read of %s is not refused", p)
+			}
+		}
+		if p := tmp + "/" + TextDirPrefix + "9/the-discussion-0123456789ab.md"; matchesEngineDenied(t, denied, p) {
+			t.Errorf("Read of the full text %s is refused", p)
+		}
+	}
+	if !slices.Equal(engineTempDenied(""), engineDenied) || !slices.Equal(engineTempDenied("/tmp"), engineDenied) {
+		t.Error("the rules of /tmp or of no directory add to engineDenied")
+	}
+
+	texts := filepath.Join(other, TextDirPrefix+"1")
+	req := Request{Agent: Agent{Name: "a", Model: "m", MaxTurns: 1, Allow: []string{"Read(src/**)"}}, Texts: texts}
+	req.Delegation = Delegation{On: true, M2: "m2", MaxTurns: 3}
+	args := Args(req, InputFiles{Tmp: other, Agents: "agents-file"})
+	want := "Read(/" + texts + "/**)"
+	if !slices.Contains(flagValues(args, "--allowedTools"), want) {
+		t.Errorf("--allowedTools lacks %s: %v", want, flagValues(args, "--allowedTools"))
+	}
+	deny := flagValues(args, "--disallowedTools")
+	for _, r := range tempDenied(other) {
+		if !slices.Contains(deny, r) {
+			t.Errorf("--disallowedTools lacks %s", r)
+		}
+	}
+	scout := subagents(t, req)[SubagentScout]
+	if !slices.Contains(scout.Tools, want) {
+		t.Errorf("the scout's tools lack %s: %v", want, scout.Tools)
+	}
+	if args := Args(Request{Agent: req.Agent}, InputFiles{}); slices.ContainsFunc(flagValues(args, "--allowedTools"), func(r string) bool { return strings.Contains(r, TextDirPrefix) }) {
+		t.Error("a call without texts gets a rule for them")
+	}
+}

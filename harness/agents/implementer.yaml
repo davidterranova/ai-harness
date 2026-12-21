@@ -1,7 +1,7 @@
 # Implements a ticket when it enters In Progress (feature) or Fix (bug, with prompts/fix.md). It only edits files and runs the
 # toolchain: the engine runs the project checks, commits, pushes the ai/<n>-<slug> branch and opens
-# the pull request (D5). Go tools are listed because ai-harness is a Go repository; per-project tool
-# lists come with onboarding (Inc 5).
+# the pull request (D5). Its Bash is general and runs in the job's sandbox (#444, #445): no tool list
+# per language.
 name: implementer
 description: Implements a ticket on its branch; the engine checks, commits and opens the PR
 prompt: prompts/implementer.md
@@ -24,31 +24,9 @@ tools:
     - Write
     - Glob
     - Grep
-    - "Bash(go build:*)"
-    - "Bash(go test:*)"
-    - "Bash(go vet:*)"
-    - "Bash(go mod tidy:*)"
-    - "Bash(go run ./cmd/harness:*)"
-    - "Bash(gofmt:*)"
-    - "Bash(golangci-lint:*)"
-    - "Bash(make:*)"
-    - "Bash(git status:*)"
-    - "Bash(git diff:*)"
-    - "Bash(git log:*)"
-    - "Bash(git show:*)"
-    - "Bash(git ls-tree:*)"   # read-only; `make validate` and a check of "$HARNESS_BASE" need it (#462)
-    - "Bash(git rm:*)"   # deleting and moving files stays inside the checkout
-    - "Bash(git mv:*)"
-    - "Bash(ls:*)"
-    - "Bash(mkdir:*)"
+    - Bash   # in the job's sandbox; git commit, git push and the network tools are refused by the engine
   deny:
     - "Read(//proc/**)"
-    - "Bash(git push:*)"
-    - "Bash(git commit:*)"
-    - "Bash(curl:*)"
-    - "Bash(wget:*)"
-    - WebFetch
-    - WebSearch
 can:
   comment: true
   open_pr: true

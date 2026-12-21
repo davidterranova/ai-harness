@@ -318,6 +318,9 @@ func (o Options) replay(ctx context.Context, orig Original, line *RunLine, rep *
 		states.Work = sc.Repo
 		svc.States = &states
 	}
+	// The full texts of the request's cut parts live until the candidate has run (#466).
+	ctx, closeTexts := svc.OpenTexts(ctx)
+	defer closeTexts()
 	replay, err := o.Replay(ctx, &svc, orig.Spec)
 	if err != nil {
 		skip(err.Error(), err)

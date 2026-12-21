@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -18,6 +19,8 @@ import (
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/credproxy"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/dispatch"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/preflight"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/sandbox"
 )
 
@@ -88,7 +91,8 @@ func runSandboxExec(ctx context.Context, args []string, stderr io.Writer) error 
 // byte, to the hook command the engine wrote in the configuration, which the sandbox cannot write,
 // runs `harness check-hook` with that configuration in this process, not through a shell. check-hook
 // needs the policy and the hook state the sandbox hides or keeps read-only, and runs its checks in the
-// sandbox itself. Any other command, a hook command with anything added included, runs in the sandbox.
+// sandbox itself. The scout guard's hook command is the second exception. Any other command, a hook
+// command with anything added included, runs in the sandbox.
 func runShellPrefix(ctx context.Context, config, dir, tmp string, argv []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	cfg, err := agent.ReadHookSandbox(config)
 	if err != nil {
@@ -97,6 +101,11 @@ func runShellPrefix(ctx context.Context, config, dir, tmp string, argv []string,
 	command := strings.Join(argv, " ")
 	if cfg.HookCommand != "" && cfg.HookConfig != "" && command == cfg.HookCommand {
 		return runCheckHook(ctx, []string{"--config", cfg.HookConfig}, stdin, stdout, stderr)
+	}
+	// The scout guard's hook (#468), byte for byte, runs in this process too: it reads the hook input on
+	// stdin only, and its refusal must reach the CLI as exit status 2.
+	if cfg.GuardCommand != "" && command == cfg.GuardCommand {
+		return runScoutGuard(stdin, stderr)
 	}
 	sb, err := hookJobSandbox(cfg)
 	if err != nil {
@@ -365,6 +374,42 @@ func newCheckRunner(sb *jobSandbox) dispatch.CheckRunner {
 		}
 		return string(out), err
 	}
+}
+
+// newPreflight is the gate's preflight of a dispatch job (#474): each run's checks, through the shell
+// prefix a call of req gets in the job's sandbox, with the project's checks and the run's subagents. It
+// never goes through the Claude runner: no Claude call, and no credential.
+func newPreflight(sb *jobSandbox, checks []string) dispatch.Preflight {
+	return func(ctx context.Context, req agent.Request) preflight.Report {
+		var exe string
+		if sb != nil {
+			exe = sb.Exe
+		}
+		return runPreflight(ctx, sb, req, checks, req.Delegation.Subagents(req.Agent.Allow, req.Agent.Deny, exe))
+	}
+}
+
+// runPreflight writes the files of a call of req in the job's sandbox, exactly as a real call's, and
+// runs the preflight through their shell prefix (FR-3). When the sandbox cannot start, no command runs.
+// The prefix gets the engine's environment without the platform's tokens and the Claude credentials.
+func runPreflight(ctx context.Context, sb *jobSandbox, req agent.Request, checks []string, subagents []agent.Subagent) preflight.Report {
+	in := preflight.Input{Base: req.Base, Checks: checks, Subagents: subagents}
+	switch {
+	case sb == nil:
+		in.Sandbox = sandboxStartError(errors.New("no sandbox policy"))
+	case sb.Err != nil:
+		in.Sandbox = sandboxStartError(sb.Err)
+	default:
+		files, err := agent.WriteCallFiles(ctx, req, sb.Exe, sb.hookSandbox())
+		if err != nil {
+			in.Exec = func(context.Context, string) (string, error) { return "", err }
+			break
+		}
+		defer files.Remove()
+		env := envWithout(os.Environ(), append(slices.Clone(forge.TokenVars), agent.CredentialVars()...)...)
+		in.Exec = files.ShellPrefix(env).Run
+	}
+	return preflight.Run(ctx, in)
 }
 
 // hookSandbox is what the hook configuration says of the job's sandbox.

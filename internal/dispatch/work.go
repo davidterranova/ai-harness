@@ -202,6 +202,8 @@ func (s *Service) due(ctx context.Context, comments []forge.Comment, agentName s
 // RunState runs the agent the issue's current state starts, if it is due. It returns whether an
 // agent ran.
 func (s *Service) RunState(ctx context.Context, number int64) (bool, error) {
+	ctx, closeTexts := s.openTexts(ctx) // the full texts of every agent call of the run (#466)
+	defer closeTexts()
 	if s.States == nil || s.Paused {
 		return false, nil
 	}
@@ -400,14 +402,9 @@ func (s *Service) setByPerson(label string, events []forge.LabelEvent) bool {
 }
 
 // agentNamed resolves an agent by name: as s.Agents holds it, with the repository's settings already
-// applied (agent.Config.ForRepo), then the given prompt and model, which win when not empty, then the
-// rule on compound Bash commands (withBashRules).
+// applied (agent.Config.ForRepo), then the given prompt and model, which win when not empty.
 func (s *Service) agentNamed(name, prompt, model string) (agent.Agent, error) {
-	a, err := s.Agents.WithOverrides(name, prompt, model)
-	if err != nil {
-		return agent.Agent{}, err
-	}
-	return withBashRules(s.Agents, a)
+	return s.Agents.WithOverrides(name, prompt, model)
 }
 
 func (s *Service) currentState(is forge.Issue) (workflow.Workflow, workflow.State, bool) {
@@ -1169,7 +1166,7 @@ func ticketTask(verb, repo string, is forge.Issue, comments []forge.Comment, bra
 	}
 	t := task{
 		fixed(instructionsPart, "", instructions),
-		clipped(ticketBodyPart, rankTicketBody, fmt.Sprintf("## Issue #%d: %s\n\n", is.Number, is.Title), nextactions.Strip(is.Body), ticketBodyLimit, "\n"),
+		clipped(ticketBodyPart, rankTicketBody, fmt.Sprintf("## Issue #%d: %s\n\n", is.Number, is.Title), nextactions.Strip(is.Body), noLimit, "\n"),
 		discussionSection(comments),
 	}
 	return t.and(answerSection(answer)...)

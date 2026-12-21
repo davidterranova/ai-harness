@@ -18,18 +18,10 @@ const (
 	// are about 65 000 to 75 000 tokens, a third of a 200 000-token context window, which leaves the
 	// agent room to work: chosen by the maintainer on #309. Service.runAgent fits every task to it, and
 	// does not start an agent whose task is over it once every part that can be cut is.
+	// The ticket's body, the refined ticket, the design, the split and the pull request description
+	// have no limit of their own (noLimit): they are the agents' specification, so fit cuts them only
+	// when the whole task is over taskLimit, in rank order (#465).
 	taskLimit = 256000
-	// ticketBodyLimit is how much of a ticket's body the agents that implement, reproduce or review
-	// it get. The body is their specification: it holds the refined ticket, the design, the split,
-	// the original request and the engine's blocks, so the limit leaves room for all of them.
-	ticketBodyLimit = 64000
-	// refinedLimit is how much of the refined ticket the refiner and the architect get.
-	refinedLimit = 32000
-	// designLimit is how much of the current design the architect's task holds (A-5), and how much
-	// of it the agents bound by it get.
-	designLimit = 32000
-	// splitLimit is how much of the current split the architect's task holds.
-	splitLimit = 32000
 	// originalLimit is how much of the author's original request the planners get.
 	originalLimit = 8000
 	// commentLimit is how much of one comment a task holds: a batch of questions or a design report
@@ -47,20 +39,30 @@ const (
 // clip cuts s to at most n bytes, like truncate, and says after the cut that the text goes on: the
 // agent then knows it does not have all of it.
 func clip(s string, n int) string {
+	return clipWith(s, n, "")
+}
+
+// clipWith is clip with more said at the end of its note, such as where the whole text is (#466).
+func clipWith(s string, n int, more string) string {
 	if len(s) <= n {
 		return s
 	}
-	return fmt.Sprintf("%s\n\n_(Cut here to fit: the text is %d bytes long and only the first %d are shown.)_", truncate(s, n), len(s), n)
+	return fmt.Sprintf("%s\n\n_(Cut here to fit: the text is %d bytes long and only the first %d are shown.%s)_", truncate(s, n), len(s), n, more)
 }
 
 // fitThread keeps the newest entries of a thread that fit in total bytes, each cut to perEntry, in
 // their order. note is empty when nothing was left out or cut; otherwise it says what was, for the
 // top of the thread.
 func fitThread(entries []string, perEntry, total int) (kept []string, note string) {
+	return fitThreadCaps(entries, func(int) int { return perEntry }, total)
+}
+
+// fitThreadCaps is fitThread with a cut of its own for each entry: capOf(i) bytes for entry i.
+func fitThreadCaps(entries []string, capOf func(i int) int, total int) (kept []string, note string) {
 	size, cut, i := 0, 0, len(entries)-1
 	for ; i >= 0; i-- {
 		e := entries[i]
-		if len(e) > perEntry {
+		if perEntry := capOf(i); len(e) > perEntry {
 			e = truncate(e, perEntry)
 			cut++
 		}

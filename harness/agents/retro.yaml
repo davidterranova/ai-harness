@@ -20,6 +20,4 @@ tools:
     - "Read(//proc/**)"   # the process environment holds the Claude token
     - Edit
     - Write
-    - NotebookEdit
-    - WebFetch
-    - WebSearch
+    - NotebookEdit   # WebFetch and WebSearch are refused to every agent by the engine (engineDenied)
