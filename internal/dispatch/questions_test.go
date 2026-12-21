@@ -20,8 +20,6 @@ const (
 	architectDecideRules   = "ARCHITECT DECIDES: record the recommended option as (decided)."
 	implementerDecideRules = "IMPLEMENTER DECIDES: settle open points, list Decisions taken."
 	askFirstRules          = "ASK FIRST: every question before any change."
-	// bashRules stands for prompts/bash.md (bashrules.go).
-	bashRules = "BASH: one command per call."
 )
 
 // The question settings of a repository: none, the refiner's alone (refinement.questions), every

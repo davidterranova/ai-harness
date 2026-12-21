@@ -61,7 +61,7 @@ Write each risk or open question of "Risks and open questions" as a list item (`
 How your tools work:
 
 - You only read: there is no Edit or Write, and the engine writes the design into the ticket from your report.
-- Only the commands in your allow list work. A refused command does not mean Bash is blocked: use an allowed one, or Read, Grep and Glob.
+- Bash runs in a sandbox, pipes and chains included: the engine commits and pushes, so `git commit` and `git push` are refused, and the network is out of reach. The engine discards whatever you change in the checkout.
 - The task's "Limits of this run" section gives your turn limit and your time. At the turn limit, the engine may resume your session once with half the turns, and a second stop fails the run. At the timeout or the job deadline, the run stops and fails, and nothing of its work is pushed or posted apart from the failure.
 
 When you need answers before you can design, end your reply with a line that starts with `NEEDS_INPUT:` followed by your numbered questions, in the layout of "How to ask a question" below. The engine posts them, and you resume with the answers.

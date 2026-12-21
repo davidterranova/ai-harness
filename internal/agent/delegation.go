@@ -182,7 +182,8 @@ func broad(rule string) bool {
 
 // scoutTools are the scout's tools: the main agent's allow list without the rules that write, and with
 // each rule for a broad command replaced by the checks of scoutChecks it covers. Every rule it returns is
-// covered by one of the main agent's, so the scout never gets more than the main agent.
+// covered by one of the main agent's, so the scout never gets more than the main agent. A main agent's
+// general Bash (#445) passes on as the scout's Bash, which the scout guard holds read-only.
 //
 // The CLI reads a `Bash(pattern)` entry of a subagent's tools as the whole Bash tool: it narrows no
 // command (#468). The scout's commands are bounded by the session's rules, the sandbox and the scout
@@ -247,7 +248,7 @@ func isBash(tool string) bool {
 	return tool == "Bash" || strings.HasPrefix(tool, "Bash(")
 }
 
-const scoutPrompt = `You are a scout working for a main agent that has briefed you. Do exactly what the brief asks: search the checkout, read files, git history and command output, or run the build, test, vet and lint commands the brief names. You cannot edit files and you must not try. You may run make only for its check targets (make test, vet, lint, fmt-check, check, validate), and golangci-lint only as golangci-lint run.
+const scoutPrompt = `You are a scout working for a main agent that has briefed you. Do exactly what the brief asks: search the checkout and read its files with Read, Grep and Glob. You cannot edit files and you must not try.
 Return only what the main agent needs: file paths with line numbers, short quotes, the failing tests or errors with their messages. Do not paste whole files or full command output. If you could not finish or a command was refused, say so plainly.`
 
 // subagentArgs are what offers the plan's scout: its definition as JSON (for the file of --agents),

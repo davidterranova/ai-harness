@@ -640,7 +640,7 @@ A version can be removed from ai-harness once no open ticket there is pinned to 
 - Agents **never merge or approve**. The default branch is protected: only maintainers push and merge, and the bot pushes `ai/*` branches.
 - Agents **never get the Gitea token**. The engine does every write; the checkout does not store the token either.
 - The implementer **cannot commit, push or reach the network**. Changes it makes under `.gitea/` or `.github/` are never pushed, because a pull request from the same repository runs that branch's workflows with the repository's secrets, before anyone reviews them. The engine hands them to you as a patch in the pull request instead ([Review and merge](#review-and-merge)); the reproducer's are only reverted. Only a person's `/ai apply-ci <digest>` makes the engine push such a patch, and only the one that person read. On GitHub, the bot's App has no **Workflows** permission unless you grant it, so GitHub would refuse such a push anyway.
-- The assistant and the reviewer are **read-only**.
+- The assistant, the reviewer, the refiner, the architect and the challenger **change nothing**: they cannot Edit or Write, and the engine discards whatever they write through Bash ([General Bash](#general-bash)).
 - Agents run **isolated** from local configuration: the repository's own settings only, with no MCP servers and no skills.
 - Agent Bash and the project's checks run in **the sandbox** ([The sandbox](#the-sandbox)): no credential, no network but an allowlist, and writes to the checkout only.
 
@@ -668,6 +668,23 @@ sandbox:
 **Where it runs.** Agents need a **Linux** runner with `bwrap` and user namespaces allowed. Before the first agent call of a job, the engine probes the sandbox (the OS, `bwrap`, a `bwrap` run of `true` with the real policy's namespaces and mounts). When the probe fails, no agent starts and no check runs: the run fails with `ai/failed` and a comment that names the cause and the fix. On macOS, Windows or a runner without `bwrap`, every agent run fails this way; [Runners](onboarding.md#runners) says what each kind of runner needs. On a Mac, `make in-image RUN=test-claude-it` or `RUN=eval` runs those targets in the runner image instead ([Makefile targets](#makefile-targets-this-repository)).
 
 What it does not cover: the job's own steps (the install, the checkout, `runners.agent.setup`), which run before the engine and outside the sandbox; files the runner itself can read, on a runner with no container; the toolchain caches the commands share within a job; and, on a runner that mounts the Docker socket into the job container, that socket outside the sandbox.
+
+### General Bash
+
+Inside the sandbox, the implementer, the reproducer, the reviewer, the refiner, the architect, the challenger and the assistant have **general Bash**: any command, with pipes, `&&`, `;`, `||`, redirections and subshells, in one call. There is no per-command list and no one-command-per-call rule. The engine refuses a call whose agent has general Bash when the job's sandbox is not on, so general Bash never runs outside it, and a command the agent asks to run outside the sandbox still runs inside it.
+
+**What stays refused.** The engine adds these deny rules to every run and every subagent, and neither an agent definition nor a repository can drop them, since a deny rule wins over an allow rule: `git commit` and `git push` (the engine commits and pushes), `curl`, `wget`, `WebFetch` and `WebSearch` (the sandbox is the network boundary; these rules only give a clear refusal), `ScheduleWakeup` and `CronCreate`. A compound call with one refused part is refused as a whole, and the refusal names the rule. A repository's own deny rules (`agents.<name>.tools.deny`) apply the same way, compound calls included. The scout subagent gets the implementer's general Bash, bounded by these rules on the session and by its guard ([the scout](#the-scout)).
+
+**What the engine checks after every agent call**, on every outcome (success, failure, the turn limit, a timeout), before it discards, hands off or commits anything:
+
+1. **Leftover processes.** The engine stops every process the call left running. On Linux it is a child subreaper and runs `claude` in a process group of its own: it kills that group, then every process reparented to it during the call (after `setsid` or a double fork) and their descendants. Elsewhere it kills the process group only.
+2. **`.git` control files.** It puts back `.git/config`, `config.worktree`, `hooks/`, `info/`, `objects/info/` and `shallow` exactly as they were before the call. Its own git also runs with hooks off, `core.fsmonitor=false`, `GIT_NO_REPLACE_OBJECTS=1` and the auth header scoped to the forge's URL.
+3. **The git state.** The run fails, and nothing is pushed, when the agent made a commit (through a wrapper such as `bash -c` or `git -C .` too), moved a branch or HEAD, created or deleted a ref, or ended, started or replaced a merge in progress (`git merge --abort`). The comment names each change. The engine then resets the checkout to what it recorded. `refs/stash` is the one ref an agent may change.
+4. **Agents that do not deliver.** After every call of an agent whose changes the engine does not commit (the reviewer, the refiner, the architect, the challenger and the assistant, an `/ai ask` on an issue or on a pull request included), the engine discards the checkout: `git reset --hard`, then `git clean -ffdx`, so untracked and ignored files and nested repositories go too. Whatever they wrote through Bash, such as the reviewer's throw-away test, never reaches a commit or a pull request.
+
+**CI files.** A change under `.gitea/` or `.github/` written through Bash (`cat >`, `cp`) is handed off as a patch, as one made with Edit or Write ([Review and merge](#review-and-merge)). As a second line, each commit the engine makes is checked: a commit that changes a path under `.gitea/` or `.github/` (one hidden from `git status` with `git update-index --skip-worktree`, for example) is undone and fails the run before any push.
+
+**`tools.allow` in `project.yaml`.** A `Bash(…)` rule in `agents.<name>.tools.allow` is still accepted and validates, but is no longer needed: the agents have general Bash. Deny rules still apply ([Claude settings per repository](#claude-settings-per-repository)).
 
 ## Delegation
 
@@ -739,7 +756,7 @@ agents:
     max_turns: 120
     timeout: 45m
     subagent_max_turns: 30
-    tools: { allow: ["Bash(make:*)"], deny: ["Bash(rm:*)"] }   # added to the definition's rules
+    tools: { deny: ["Bash(rm:*)"] }   # added to the definition's rules; Bash is general, in the sandbox
 ```
 
 **The order.** Each setting of a run takes the value of the strongest level that sets it. A level that leaves a key out keeps the value of the level below. From the weakest to the strongest:

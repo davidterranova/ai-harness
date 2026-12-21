@@ -455,6 +455,15 @@ func TestArgsOfADelegatingRun(t *testing.T) {
 		}
 	})
 
+	t.Run("the scout's prompt promises no command and states no refusal list", func(t *testing.T) {
+		// #445, FR-7: the scout's Bash is #468's; its prompt names no command it may run.
+		for _, old := range []string{"refused, and so are pipes", "any other command is refused", "You may run make", "allow list"} {
+			if strings.Contains(scoutPrompt, old) {
+				t.Errorf("the scout's prompt holds %q", old)
+			}
+		}
+	})
+
 	t.Run("broad rules are narrowed to the checks they cover", func(t *testing.T) {
 		for _, tc := range []struct {
 			allow []string
@@ -468,6 +477,8 @@ func TestArgsOfADelegatingRun(t *testing.T) {
 			{[]string{"Bash(golangci-lint run:*)"}, []string{"Bash(golangci-lint run:*)"}},
 			{[]string{"Bash(golangci-lint fmt:*)"}, nil},
 			{[]string{"Read", "Bash(go test:*)", "Bash(makefile-lint:*)"}, []string{"Read", "Bash(go test:*)", "Bash(makefile-lint:*)"}},
+			// #445, #468: a main agent's general Bash passes on; the scout guard holds it.
+			{[]string{"Read", "Edit", "Write", "Glob", "Grep", "Bash"}, []string{"Read", "Glob", "Grep", "Bash"}},
 		} {
 			if got := scoutTools(tc.allow); !slices.Equal(got, tc.want) {
 				t.Errorf("scoutTools(%v) = %v, want %v", tc.allow, got, tc.want)

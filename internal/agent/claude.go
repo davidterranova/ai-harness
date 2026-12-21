@@ -89,8 +89,11 @@ type InputFiles struct {
 // schedule anyway. The checkout's Claude settings are not the agent's to write (TD-4), and the file
 // tools never read the Claude configuration of home, which may hold the credential, nor the engine's
 // files of a call, which lie in ai-harness-* directories of the temporary directory (FR-5, FR-12).
+// The engine commits and pushes, so git commit and git push are refused, also inside a compound call;
+// the network tools get a clear refusal, though the sandbox is the boundary (#445, FR-3, FR-4).
 var engineDenied = []string{
 	"ScheduleWakeup", "CronCreate",
+	"Bash(git push:*)", "Bash(git commit:*)", "Bash(curl:*)", "Bash(wget:*)", "WebFetch", "WebSearch",
 	"Edit(.claude/**)", "Write(.claude/**)",
 	// The engine's git reads the forge's URL from .git/config and must not run the checkout's hooks (TD-7).
 	"Edit(.git/config)", "Write(.git/config)", "Edit(.git/hooks/**)", "Write(.git/hooks/**)",
@@ -349,6 +352,9 @@ func (c *ClaudeCLI) Run(ctx context.Context, req Request) (Result, error) {
 	if err := CheckRepoSettings(req.Dir); err != nil {
 		return Result{}, err
 	}
+	if err := c.checkGeneralBash(req); err != nil {
+		return Result{}, err
+	}
 	in, remove, err := writeInputFiles(req, scoutGuard(c.HookExe))
 	if err != nil {
 		return Result{}, err
@@ -367,6 +373,20 @@ func (c *ClaudeCLI) Run(ctx context.Context, req Request) (Result, error) {
 	res, err := c.run(ctx, bin, req, in, hook.tmpDir())
 	res.StopHook = hook.outcome()
 	return res, err
+}
+
+// GeneralBash is the allow rule that gives an agent every Bash command (#445).
+const GeneralBash = "Bash"
+
+// checkGeneralBash refuses to start a call whose agent has general Bash when the runner has no job
+// sandbox: every Bash command then runs through the sandbox's shell prefix, a call with
+// dangerouslyDisableSandbox included, so general Bash never runs outside it (NFR-1, EC-11). It fails
+// closed, on a workstation as on a runner.
+func (c *ClaudeCLI) checkGeneralBash(req Request) error {
+	if c.HookSandbox == nil && slices.Contains(req.Agent.Allow, GeneralBash) {
+		return &StartError{Reason: fmt.Sprintf("agent %s has general Bash, which runs only in the job's sandbox, and this runner has none", req.Agent.Name)}
+	}
+	return nil
 }
 
 // run runs the CLI once with the input files in, within ctx, the call's own context.
@@ -407,7 +427,7 @@ func (c *ClaudeCLI) run(ctx context.Context, bin string, req Request, in InputFi
 		cmd.Stdout = io.MultiWriter(&stdout, tw)
 		defer tw.flush()
 	}
-	err := cmd.Run()
+	err := runAndReap(cmd)
 	if errors.Is(err, syscall.E2BIG) {
 		// The arguments and the environment together are too large, though no argument is alone.
 		return Result{}, &StartError{Reason: "the command line and the environment of claude are too large", Err: err}
@@ -429,6 +449,25 @@ func (c *ClaudeCLI) run(ctx context.Context, bin string, req Request, in InputFi
 		return res, c.runError(req, res, stderr.String())
 	}
 	return res, nil
+}
+
+// runAndReap runs cmd in a process group of its own and, once it has exited on any outcome, a timeout
+// included, kills every process it left alive (reap), so nothing the call started writes to the
+// checkout after Run returns: not before the engine discards, hands off or commits, nor during the next
+// call (#445, FR-12). A stopped context kills the whole group, not the CLI alone.
+func runAndReap(cmd *exec.Cmd) error {
+	startOwnGroup(cmd)
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	before := strays()
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	pid := cmd.Process.Pid
+	track(pid)
+	err := cmd.Wait()
+	untrack(pid)
+	reap(pid, before)
+	return err
 }
 
 // runError is the error of a result that reports one, checked in this order:
