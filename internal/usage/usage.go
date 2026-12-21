@@ -203,10 +203,13 @@ type Run struct {
 	Continues bool
 	Agent     string
 	CostUSD   float64
-	// Failed is set for a run that did not do its job, and Deferred for one the usage limit stopped
-	// and that runs again after it resets; never both.
+	// Failed is set for a run that did not do its job, Deferred for one the usage limit stopped and
+	// that runs again after it resets, and Refused for one refused before it started because the
+	// ticket had spent its budget (read from its "Ticket budget reached" text); at most one of them.
+	// A refused run is not a run: no agent ran.
 	Failed   bool
 	Deferred bool
+	Refused  bool
 	// Cause is why a failed run failed, when the comment tells it; empty otherwise.
 	Cause Cause
 	// Record is the run's record; nil when the comment has none that can be read.
@@ -343,12 +346,9 @@ const (
 	CauseOther Cause = "other"
 )
 
-// CauseBudget is a run refused before it started, because the ticket had spent its budget. It is only
-// read from the refusal's text ("Ticket budget reached"), never written in a record.
-const CauseBudget Cause = "budget"
-
-// Causes are the causes a failed run can have, in the order readers show them.
-var Causes = []Cause{CauseTurnLimit, CauseTimeout, CauseJobDeadline, CauseChecks, CauseReport, CauseCannotStart, CauseOther, CauseBudget}
+// Causes are the causes a failed run can have, in the order readers show them. A run refused at the
+// ticket's budget is not a failed run (Run.Refused), so it has no cause.
+var Causes = []Cause{CauseTurnLimit, CauseTimeout, CauseJobDeadline, CauseChecks, CauseReport, CauseCannotStart, CauseOther}
 
 // KnownCause tells whether c is one of Causes.
 func KnownCause(c Cause) bool {
@@ -380,7 +380,9 @@ func Failure(body string) bool {
 
 // fallback reads a comment without a readable record: its last footer, and its failure text. A run
 // without a footer has no key: the caller keys it by its comment. A run whose comment holds the
-// deferral marker is deferred, not failed.
+// deferral marker is deferred, not failed. A run whose comment holds "Ticket budget reached" and no
+// deferral marker is refused, not failed, and has no cause: replies written before Run.Refused
+// existed read the same way.
 func fallback(body string) (Run, bool) {
 	var run Run
 	found := false
@@ -391,16 +393,18 @@ func fallback(body string) (Run, bool) {
 		found = true
 	}
 	if Failure(body) {
-		run.Failed, found = true, true
+		found = true
 		switch {
 		case strings.Contains(body, budgetText):
-			run.Cause = CauseBudget
+			run.Refused = true
 		case strings.Contains(body, jobDeadlineText):
-			run.Cause = CauseJobDeadline
+			run.Failed, run.Cause = true, CauseJobDeadline
+		default:
+			run.Failed = true
 		}
 	}
 	if found && strings.Contains(body, DeferredMarker) {
-		run.Failed, run.Deferred, run.Cause = false, true, ""
+		run.Failed, run.Refused, run.Deferred, run.Cause = false, false, true, ""
 	}
 	if run.Agent == "" {
 		if m := runTagAgent.FindStringSubmatch(body); m != nil {

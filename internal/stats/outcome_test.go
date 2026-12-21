@@ -36,7 +36,7 @@ func outcomeTickets() []Ticket {
 			{Kind: EventFinding, Agent: "reviewer", At: w51},                                  // no readable class
 			{Kind: EventFinding, Agent: "reviewer", At: w50.AddDate(0, 0, -30), Class: "bug"}, // before the period
 		}, Runs: []Run{
-			{Agent: "implementer", At: w51, Failed: true, Cause: usage.CauseBudget},
+			{Agent: "implementer", At: w51, Refused: true},
 			{Agent: "implementer", At: w51, Failed: true}, // another failure
 		}},
 		{Number: 6, Events: []Event{{Kind: EventReviewChanges, Agent: "reviewer", At: w50}}},
@@ -88,7 +88,7 @@ func TestOutcomesByAgentWeekAndTotal(t *testing.T) {
 	want := Outcome{Key: "Total", QuestionRounds: 1, Questions: 3, OKRounds: 1, BudgetRaises: 2, BudgetAddedUSD: 7.5, BudgetRefused: 1,
 		ReviewRounds: 3, Approvals: 1, ReviewStops: 1, Grants: 1, GrantedRounds: 2, Restarts: 1, ReviewedTickets: 2,
 		Findings: 3, ByClass: map[string]int{"test": 2, NotRecorded: 1},
-		FailedRuns: 2, FailedByCause: map[string]int{"budget": 1, NotRecorded: 1}}
+		FailedRuns: 1, FailedByCause: map[string]int{NotRecorded: 1}}
 	if !reflect.DeepEqual(o.Total, want) {
 		t.Errorf("total %+v, want %+v", o.Total, want)
 	}
@@ -99,7 +99,7 @@ func TestTheFormatsCarryTheSameOutcomes(t *testing.T) {
 	r := Aggregate(outcomeTickets(), from, to)
 	md := write(t, r, "outcome", "md")
 	for _, want := range []string{"## Outcomes", "| agent architect | 1 | 3 | 1 | 0 | ~$0.00 | 0 | 0 |", "| week 2026-W51 |",
-		"| **Total** | 1 | 3 | 1 | 2 | ~$7.50 | 1 | 3 | 1 | 1 | 1 | 2 | 1 | 2 | 3 | 1 (not recorded) · 2 test | 2 | 1 budget · 1 (not recorded) |",
+		"| **Total** | 1 | 3 | 1 | 2 | ~$7.50 | 1 | 3 | 1 | 1 | 1 | 2 | 1 | 2 | 3 | 1 (not recorded) · 2 test | 1 | 1 (not recorded) |",
 		"| agent architect | 1 | 3 | 1 | 0 | ~$0.00 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |  | 0 | – |"} {
 		if !strings.Contains(md, want) {
 			t.Errorf("md misses %q:\n%s", want, md)
@@ -136,13 +136,19 @@ func TestTheFormatsCarryTheSameOutcomes(t *testing.T) {
 		t.Errorf("failed_runs: csv %s, json %v", row[17], total["failed_runs"])
 	}
 	byCause := total["failed_by_cause"].(map[string]any)
-	for i, k := range []string{"turn_limit", "timeout", "job_deadline", "checks", "report", "cannot_start", "other", "budget", NotRecorded} {
+	for i, k := range []string{"turn_limit", "timeout", "job_deadline", "checks", "report", "cannot_start", "other", NotRecorded} {
 		if got := row[18+i]; got != strconv.FormatFloat(byCause[k].(float64), 'f', -1, 64) {
 			t.Errorf("cause %s: csv %s, json %v", k, got, byCause[k])
 		}
 	}
-	if byCause["budget"].(float64) != 1 || byCause[NotRecorded].(float64) != 1 {
-		t.Errorf("json causes %v", byCause)
+	if _, has := byCause["budget"]; has || byCause[NotRecorded].(float64) != 1 || len(byCause) != 8 {
+		t.Errorf("json causes %v, want no budget key", byCause)
+	}
+	if out := write(t, r, "outcome", "csv"); strings.Contains(out, "failed_budget") {
+		t.Errorf("csv has a failed_budget column:\n%s", out)
+	}
+	if got := row[18+8]; got != strconv.FormatFloat(total["commands"].(float64), 'f', -1, 64) {
+		t.Errorf("csv commands %s after the causes, json %v", got, total["commands"])
 	}
 }
 
@@ -183,12 +189,82 @@ func TestFailedRunsCountByCause(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := Aggregate(tickets, now.Add(-time.Hour), now.Add(time.Hour))
-	want := map[string]int{"turn_limit": 1, "budget": 1, "job_deadline": 1, NotRecorded: 2}
-	if o := r.Outcomes.Total; o.FailedRuns != 5 || !reflect.DeepEqual(o.FailedByCause, want) {
-		t.Errorf("failed %d by cause %v; want 5, %v", o.FailedRuns, o.FailedByCause, want)
+	want := map[string]int{"turn_limit": 1, "job_deadline": 1, NotRecorded: 2}
+	if o := r.Outcomes.Total; o.FailedRuns != 4 || o.BudgetRefused != 1 || !reflect.DeepEqual(o.FailedByCause, want) {
+		t.Errorf("failed %d by cause %v, refused %d; want 4, %v, 1", o.FailedRuns, o.FailedByCause, o.BudgetRefused, want)
 	}
-	if len(r.ByAgent) != 1 || r.ByAgent[0].Failed != 5 || r.ByAgent[0].Deferred != 1 || !near(r.ByAgent[0].CostUSD, 6.5) {
-		t.Errorf("agent rows %+v; want 5 failed, 1 deferred, $6.50 spent", r.ByAgent)
+	if len(r.ByAgent) != 1 || r.ByAgent[0].Runs != 6 || r.ByAgent[0].Failed != 4 || r.ByAgent[0].Deferred != 1 || !near(r.ByAgent[0].CostUSD, 6.5) {
+		t.Errorf("agent rows %+v; want 6 runs, 4 failed, 1 deferred, $6.50 spent", r.ByAgent)
+	}
+}
+
+// TestARefusalIsNotARun: an implementer refusal and an implementer run that failed at the turn limit
+// give one failed run with its cause and one refusal, in every output of `--by outcome`, and a
+// Tickets row of 1 run and 1 failed run (FR-11, FR-12, FR-13, AC-19, AC-20); a refusal of `/ai
+// resolve-conflicts` and a reply written before the change count as refusals too (AC-22, EC-11).
+func TestARefusalIsNotARun(t *testing.T) {
+	now := time.Now().UTC()
+	failed := rec("r1", 4, now, 2)
+	failed.Agent, failed.Outcome, failed.Cause = "implementer", usage.Failed, usage.CauseTurnLimit
+	mem := forge.NewMemory(workflow.ExclusiveScopes)
+	mem.AddIssue(4, true)
+	mem.AddIssue(5, true)
+	mem.AddComment(4, "ai-bot", "💸 **Ticket budget reached**: agents have spent about $21.30 on this ticket and its pull requests, and its budget is $20.00, so the `implementer` agent did not start.\n\n<!-- ai-harness:run agent=implementer entry=1 round=1 -->")
+	mem.AddComment(4, "ai-bot", "agent stopped\n\n"+usage.Format(failed))
+	// Ticket 5: a refusal of /ai resolve-conflicts, and an older refusal reply, and no run.
+	mem.AddComment(5, "ai-bot", "💸 **Ticket budget reached**: agents have spent about $21.30 on this ticket and its pull requests, and its budget is $20.00, so the `conflict-resolver` agent did not start. To go on, raise it.\n\n<!-- ai-harness:run agent=conflict-resolver entry=2 round=1 -->")
+	mem.AddComment(5, "ai-bot", "💸 **Ticket budget reached**: …\n\n<!-- ai-harness:run agent=implementer entry=3 round=1 -->")
+	tickets, err := Collect(context.Background(), mem, "ai-bot", budgets{}, now.Add(-time.Hour), discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := Aggregate(tickets, now.Add(-time.Hour), now.Add(time.Hour))
+
+	byAgent := map[string]Outcome{}
+	for _, o := range r.Outcomes.ByAgent {
+		byAgent[o.Key] = o
+	}
+	if i := byAgent["implementer"]; i.FailedRuns != 1 || !reflect.DeepEqual(i.FailedByCause, map[string]int{"turn_limit": 1}) || i.BudgetRefused != 2 {
+		t.Errorf("implementer %+v; want 1 failed (1 turn_limit), 2 refused", i)
+	}
+	if c := byAgent["conflict-resolver"]; c.FailedRuns != 0 || c.BudgetRefused != 1 {
+		t.Errorf("conflict-resolver %+v; want 0 failed, 1 refused", c)
+	}
+	if o := r.Outcomes.Total; o.FailedRuns != 1 || o.BudgetRefused != 3 {
+		t.Errorf("total %+v; want 1 failed, 3 refused", o)
+	}
+	md := write(t, r, "outcome", "md")
+	if !strings.Contains(md, "| 1 | 1 turn_limit |") || strings.Contains(md, "1 budget") || strings.Contains(md, "2 budget") {
+		t.Errorf("md:\n%s", md)
+	}
+	if js := write(t, r, "outcome", "json"); strings.Contains(js, `"budget"`) {
+		t.Errorf("json has a budget cause:\n%s", js)
+	}
+	if out := write(t, r, "outcome", "csv"); strings.Contains(out, "failed_budget") {
+		t.Errorf("csv has a failed_budget column:\n%s", out)
+	}
+
+	if len(r.Tickets) != 2 {
+		t.Fatalf("tickets %+v, want 2 rows: a ticket with only refusals keeps its row", r.Tickets)
+	}
+	if t4 := r.Tickets[0]; t4.Number != 4 || t4.Runs != 1 || t4.Failed != 1 || !near(t4.SpendUSD, 2) {
+		t.Errorf("ticket 4 %+v; want 1 run, 1 failed, $2", t4)
+	}
+	if t5 := r.Tickets[1]; t5.Number != 5 || t5.Runs != 0 || t5.Failed != 0 {
+		t.Errorf("ticket 5 %+v; want 0 runs", t5)
+	}
+	if len(r.ByAgent) != 1 || r.ByAgent[0].Key != "implementer" || r.ByAgent[0].Runs != 1 || r.ByAgent[0].Failed != 1 {
+		t.Errorf("agent rows %+v; want the implementer's 1 run, 1 failed", r.ByAgent)
+	}
+	for _, rows := range [][]Total{r.ByModel, r.ByWorkflow, r.ByWeek} {
+		for _, row := range rows {
+			if row.Runs != 1 || row.Failed != 1 {
+				t.Errorf("row %+v; want 1 run, 1 failed", row)
+			}
+		}
+	}
+	if want := map[string]int{"implementer": 2, "conflict-resolver": 1}; !reflect.DeepEqual(r.Refused, want) {
+		t.Errorf("refused %v, want %v", r.Refused, want)
 	}
 }
 
@@ -362,18 +438,22 @@ func TestACollectWithoutSignalsReadsNoEvent(t *testing.T) {
 	}
 }
 
-// TestARunRefusedAtTheBudgetKeepsItsCause: Collect keeps the cause usage reads from a refusal's text.
-func TestARunRefusedAtTheBudgetKeepsItsCause(t *testing.T) {
+// TestARunRefusedAtTheBudgetIsRefused: Collect keeps the refusal usage reads from a refusal's text,
+// with no cause; the ticket keeps its row, and no agent ran (FR-11, TD-6).
+func TestARunRefusedAtTheBudgetIsRefused(t *testing.T) {
 	now := time.Now().UTC()
 	mem := forge.NewMemory(workflow.ExclusiveScopes)
 	mem.AddIssue(4, true)
 	mem.AddComment(4, "ai-bot", "💸 **Ticket budget reached**: so the `implementer` agent did not start.\n\n<!-- ai-harness:run agent=implementer entry=1 round=1 -->")
 	tickets, err := Collect(context.Background(), mem, "ai-bot", budgets{}, now.Add(-time.Hour), discard)
-	if err != nil || len(tickets) != 1 || len(tickets[0].Runs) != 1 || tickets[0].Runs[0].Cause != usage.CauseBudget {
+	if err != nil || len(tickets) != 1 || len(tickets[0].Runs) != 1 || !tickets[0].Runs[0].Refused || tickets[0].Runs[0].Failed || tickets[0].Runs[0].Cause != "" {
 		t.Fatalf("Collect = %+v, %v", tickets, err)
 	}
 	r := Aggregate(tickets, now.Add(-time.Hour), now.Add(time.Hour))
-	if r.Outcomes.Total.BudgetRefused != 1 || r.ByAgent[0].Failed != 1 {
-		t.Errorf("refused %d, failed %+v; want 1 and 1", r.Outcomes.Total.BudgetRefused, r.ByAgent)
+	if r.Outcomes.Total.BudgetRefused != 1 || r.Outcomes.Total.FailedRuns != 0 || len(r.ByAgent) != 0 || r.Ran() {
+		t.Errorf("refused %d, failed %d, agents %+v; want 1, 0 and none", r.Outcomes.Total.BudgetRefused, r.Outcomes.Total.FailedRuns, r.ByAgent)
+	}
+	if len(r.Tickets) != 1 || r.Tickets[0].Runs != 0 {
+		t.Errorf("tickets %+v; want the ticket's row with 0 runs", r.Tickets)
 	}
 }

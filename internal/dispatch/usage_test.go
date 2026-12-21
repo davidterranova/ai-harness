@@ -501,10 +501,12 @@ func TestSpentOnCountsEachRunOnceFromTheBotsRecords(t *testing.T) {
 	}
 }
 
-func TestABudgetStopCountsAsOneFailedRunCostingNothing(t *testing.T) {
+// TestABudgetStopIsARefusalCostingNothing: a budget stop reads as a refusal, not a failed run (FR-11);
+// the counter still returns each refusal once, so that readers can count refusals apart.
+func TestABudgetStopIsARefusalCostingNothing(t *testing.T) {
 	body := "💸 **Ticket budget reached**: …\n\n" + runTag("implementer", 3, 1)
 	info, ok := ParseRun(body)
-	if !ok || !info.Failed || info.CostUSD != 0 || info.Agent != "implementer" {
+	if !ok || info.Failed || !info.Refused || info.CostUSD != 0 || info.Agent != "implementer" {
 		t.Errorf("ParseRun = %+v, %t", info, ok)
 	}
 	c := usage.Counter{Bot: "ai-bot"}
@@ -513,6 +515,6 @@ func TestABudgetStopCountsAsOneFailedRunCostingNothing(t *testing.T) {
 		n += len(c.Add(3, cm.ID, cm.Author, cm.Body))
 	}
 	if n != 2 {
-		t.Errorf("two budget stops count as %d runs, want 2", n)
+		t.Errorf("two budget stops read as %d refusals, want 2", n)
 	}
 }
