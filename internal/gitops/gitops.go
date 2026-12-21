@@ -112,7 +112,7 @@ func (r Repo) gitIn(ctx context.Context, stdin string, args ...string) (string, 
 	full = append(full, args...)
 	cmd := exec.CommandContext(ctx, "git", full...)
 	cmd.Dir = r.Dir
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
+	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_NO_REPLACE_OBJECTS=1")
 	if stdin != "" {
 		cmd.Stdin = strings.NewReader(stdin)
 	}
@@ -132,7 +132,7 @@ func (r Repo) gitIn(ctx context.Context, stdin string, args ...string) (string, 
 // single-branch, so a bare "git fetch origin <branch>" would only fill FETCH_HEAD and leave
 // origin/<branch> missing.
 func (r Repo) PrepareBranch(ctx context.Context, branch, base string) (existed bool, err error) {
-	if _, err := r.git(ctx, "fetch", "--quiet", "origin", remoteRef(base)); err != nil {
+	if err := r.fetchBase(ctx, base); err != nil {
 		return false, err
 	}
 	if _, err := r.git(ctx, "fetch", "--quiet", "origin", remoteRef(branch)); err == nil {
@@ -146,11 +146,20 @@ func (r Repo) PrepareBranch(ctx context.Context, branch, base string) (existed b
 // ResetBranch checks out the branch as a new one from the remote base branch, whatever the remote
 // holds under that name: unlike PrepareBranch it never resumes the remote branch.
 func (r Repo) ResetBranch(ctx context.Context, branch, base string) error {
-	if _, err := r.git(ctx, "fetch", "--quiet", "origin", remoteRef(base)); err != nil {
+	if err := r.fetchBase(ctx, base); err != nil {
 		return err
 	}
 	_, err := r.git(ctx, "checkout", "--quiet", "-B", branch, "origin/"+base)
 	return err
+}
+
+// fetchBase fetches the base branch as origin/<base>; its error names the base, which git's own does not
+// (#461, EC-4).
+func (r Repo) fetchBase(ctx context.Context, base string) error {
+	if _, err := r.git(ctx, "fetch", "--quiet", "origin", remoteRef(base)); err != nil {
+		return fmt.Errorf("fetch the base %s: %w", base, err)
+	}
+	return nil
 }
 
 // ForcePush pushes the current HEAD to the branch on origin, replacing what the branch held. It is
@@ -455,12 +464,13 @@ func (r Repo) Restore(ctx context.Context, paths []string) error {
 	return nil
 }
 
-// Discard drops every uncommitted change.
+// Discard drops every uncommitted change: the index and the tracked files go back to HEAD, and every
+// untracked file goes, ignored ones and nested repositories included (#445, FR-9).
 func (r Repo) Discard(ctx context.Context) error {
 	if _, err := r.git(ctx, "reset", "--quiet", "--hard"); err != nil {
 		return err
 	}
-	_, err := r.git(ctx, "clean", "--quiet", "-fd")
+	_, err := r.git(ctx, "clean", "--quiet", "-ffdx")
 	return err
 }
 
@@ -471,14 +481,70 @@ func (r Repo) Commit(ctx context.Context, message string) (string, error) {
 		out, err := r.git(ctx, "rev-parse", "--short=12", "HEAD")
 		return strings.TrimSpace(out), err
 	}
+	before, _ := r.git(ctx, "rev-parse", "-q", "--verify", "HEAD") // "" on an unborn branch
 	if _, err := r.git(ctx, "add", "--all"); err != nil {
 		return "", err
 	}
 	if _, err := r.git(ctx, "-c", "user.name="+r.AuthorName, "-c", "user.email="+r.AuthorEmail, "commit", "--quiet", "-m", message); err != nil {
 		return "", err
 	}
+	if err := r.checkCommitted(ctx, strings.TrimSpace(before)); err != nil {
+		return "", err
+	}
 	out, err := r.git(ctx, "rev-parse", "--short=12", "HEAD")
 	return strings.TrimSpace(out), err
+}
+
+// ProtectedCommitError is a commit that changed a protected path: an agent's change there is handed
+// off, never pushed (D13), so the commit is undone (#445, FR-16).
+type ProtectedCommitError struct {
+	Paths []string
+}
+
+func (e *ProtectedCommitError) Error() string {
+	return fmt.Sprintf("the commit changes %s, which the engine hands off as a patch and never pushes (D13): the commit was undone and nothing was pushed", strings.Join(e.Paths, ", "))
+}
+
+// checkCommitted refuses the commit just made when it changes a protected path, that is when a
+// protected path of HEAD differs from its content in every parent: index tricks (a skip-worktree or
+// assume-unchanged flag, a blob staged with update-index) hide such a change from the working-tree
+// check of the handoff. HEAD then goes back to before, the commit that was there.
+func (r Repo) checkCommitted(ctx context.Context, before string) error {
+	out, err := r.git(ctx, "rev-list", "--parents", "-n", "1", "HEAD")
+	if err != nil {
+		return err
+	}
+	fields := strings.Fields(out)
+	var changed []string
+	for i, parent := range fields[1:] {
+		diff, err := r.git(ctx, "diff", "--name-only", "--no-renames", parent, "HEAD", "--")
+		if err != nil {
+			return err
+		}
+		paths := Protected(strings.Fields(diff))
+		if i == 0 {
+			changed = paths
+			continue
+		}
+		changed = slices.DeleteFunc(changed, func(p string) bool { return !slices.Contains(paths, p) })
+	}
+	if len(fields) == 1 { // a root commit: every path is new
+		diff, err := r.git(ctx, "ls-tree", "-r", "--name-only", "HEAD")
+		if err != nil {
+			return err
+		}
+		changed = Protected(strings.Fields(diff))
+	}
+	if len(changed) == 0 {
+		return nil
+	}
+	if before == "" {
+		return &ProtectedCommitError{Paths: changed}
+	}
+	if _, err := r.git(ctx, "reset", "--quiet", "--soft", before); err != nil {
+		return errors.Join(&ProtectedCommitError{Paths: changed}, err)
+	}
+	return &ProtectedCommitError{Paths: changed}
 }
 
 var (

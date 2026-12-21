@@ -382,7 +382,7 @@ func (s *Service) needsRefinement(ctx context.Context, is forge.Issue, entry int
 // engine writes the design into the issue body and keeps the ticket in its state, where a human sends
 // feedback (`/ai fix`, which carries the option they choose) or approves it (`/ai approve`).
 func (r *stateRun) design(ctx context.Context) error {
-	base, done, err := r.readOnlyCheckout(ctx)
+	ctx, base, done, err := r.readOnlyCheckout(ctx)
 	if err != nil {
 		return err
 	}
@@ -556,7 +556,7 @@ func DesignTask(repo string, is forge.Issue, comments []forge.Comment, base, ref
 	ticket := clipped(refinedPart, rankRefined, fmt.Sprintf("## Issue #%d: %s\n\n### Refined ticket\n\n", is.Number, is.Title), refined, noLimit, "\n").rewritten()
 	ticket.wrap = orNone
 	t := task{
-		fixed(instructionsPart, "", fmt.Sprintf("Design issue #%d of the repository %s. The repository is checked out in the current directory, on its default branch `%s`, for reading only.\n\n", is.Number, repo, base)),
+		fixed(instructionsPart, "", fmt.Sprintf("Design issue #%d of the repository %s. The repository is checked out in the current directory, on the branch `%s`, which its pull request targets, for reading only.\n\n", is.Number, repo, base)),
 		ticket,
 	}
 	if design != "" {

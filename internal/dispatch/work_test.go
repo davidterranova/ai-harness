@@ -720,8 +720,6 @@ func fsys(extra map[string]string) fstest.MapFS {
 		architectDecidePrompt:   {Data: []byte(architectDecideRules)},
 		implementerDecidePrompt: {Data: []byte(implementerDecideRules)},
 		askFirstPrompt:          {Data: []byte(askFirstRules)},
-		// The rule on compound Bash commands, appended to six agents by name (bashrules.go).
-		bashPrompt: {Data: []byte(bashRules)},
 	}
 	for k, v := range extra {
 		m[k] = &fstest.MapFile{Data: []byte(v)}

@@ -88,7 +88,8 @@ func runSandboxExec(ctx context.Context, args []string, stderr io.Writer) error 
 // byte, to the hook command the engine wrote in the configuration, which the sandbox cannot write,
 // runs `harness check-hook` with that configuration in this process, not through a shell. check-hook
 // needs the policy and the hook state the sandbox hides or keeps read-only, and runs its checks in the
-// sandbox itself. Any other command, a hook command with anything added included, runs in the sandbox.
+// sandbox itself. The scout guard's hook command is the second exception. Any other command, a hook
+// command with anything added included, runs in the sandbox.
 func runShellPrefix(ctx context.Context, config, dir, tmp string, argv []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	cfg, err := agent.ReadHookSandbox(config)
 	if err != nil {
@@ -98,6 +99,11 @@ func runShellPrefix(ctx context.Context, config, dir, tmp string, argv []string,
 	if cfg.HookCommand != "" && cfg.HookConfig != "" && command == cfg.HookCommand {
 		return runCheckHook(ctx, []string{"--config", cfg.HookConfig}, stdin, stdout, stderr)
 	}
+	// The scout guard's hook (#468), byte for byte, runs in this process too: it reads the hook input on
+	// stdin only, and its refusal must reach the CLI as exit status 2.
+	if cfg.GuardCommand != "" && command == cfg.GuardCommand {
+		return runScoutGuard(stdin, stderr)
+	}
 	sb, err := hookJobSandbox(cfg)
 	if err != nil {
 		return fmt.Errorf("sandbox-exec: %w", err)
@@ -105,7 +111,7 @@ func runShellPrefix(ctx context.Context, config, dir, tmp string, argv []string,
 	if sb == nil || dir == "" || tmp == "" {
 		return errors.New("sandbox-exec: the sandbox configuration names no policy, checkout or temporary directory")
 	}
-	cmd := sandbox.Command(ctx, sb.spec(dir, tmp, []string{"bash", "-c", command}))
+	cmd := sandbox.Command(ctx, sb.spec(dir, tmp, sb.Base, []string{"bash", "-c", command}))
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, stdout, stderr
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("sandbox-exec: %w", err)
@@ -153,15 +159,19 @@ type jobSandbox struct {
 	Home       string
 	// HostTmp is the engine's temporary directory at the job's start, hidden in the sandbox.
 	HostTmp string
-	Err     error
+	// Base is the run's base of a call's sandbox (the shell prefix, check-hook), from the call's files;
+	// empty for the engine's own, whose checks take the base of their run (dispatch.RunBase).
+	Base string
+	Err  error
 	// Cred is the job's credential proxy, started by sandboxedRunner (TD-3); nil before.
 	Cred *credproxy.Proxy
 }
 
-// spec is the sandbox.Spec of one command in dir, with tmp as its temporary directory.
-func (sb *jobSandbox) spec(dir, tmp string, args []string) sandbox.Spec {
+// spec is the sandbox.Spec of one command in dir, with tmp as its temporary directory, and base the
+// run's base: the command gets HARNESS_BASE for it, set by the engine over any inherited value.
+func (sb *jobSandbox) spec(dir, tmp, base string, args []string) sandbox.Spec {
 	return sandbox.Spec{
-		Bwrap: sb.Bwrap, Exe: sb.Exe, Policy: sb.Policy, Env: os.Environ(),
+		Bwrap: sb.Bwrap, Exe: sb.Exe, Policy: sb.Policy, Env: os.Environ(), Set: sandbox.BaseEnv(base),
 		Dir: dir, Tmp: tmp, Caches: sb.Caches, Socket: sb.Socket,
 		Hidden: sandbox.HiddenPaths(sb.HostTmp, sb.RunDir, sb.Home), Args: args,
 	}
@@ -213,7 +223,7 @@ func startSandbox(ctx context.Context, extraDomains []string, sys sandbox.System
 	if err != nil {
 		return fail(err)
 	}
-	if sb.Bwrap, err = sandbox.Probe(ctx, sys, sb.spec(cwd, probeTmp, nil)); err != nil {
+	if sb.Bwrap, err = sandbox.Probe(ctx, sys, sb.spec(cwd, probeTmp, "", nil)); err != nil {
 		return fail(err)
 	}
 	proxy := &sandbox.Proxy{Policy: sb.Policy, Log: log}
@@ -342,7 +352,13 @@ func newCheckRunner(sb *jobSandbox) dispatch.CheckRunner {
 		if err != nil {
 			return "", err
 		}
-		cmd := sandbox.Command(ctx, sb.spec(abs, tmp, []string{"sh", "-c", command}))
+		// The run's base (#461): the engine's checks take it from their run, the Stop hook's from the
+		// call's files; never from a process environment, so an agent cannot change it (EC-6).
+		base := dispatch.RunBase(ctx)
+		if base == "" {
+			base = sb.Base
+		}
+		cmd := sandbox.Command(ctx, sb.spec(abs, tmp, base, []string{"sh", "-c", command}))
 		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 		cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 		// A child that outlives the killed sandbox must not hold the engine past the deadline.
@@ -385,6 +401,6 @@ func hookJobSandbox(cfg *agent.HookSandbox) (*jobSandbox, error) {
 	}
 	return &jobSandbox{
 		Policy: p, RunDir: cfg.RunDir, PolicyFile: cfg.Policy, Socket: cfg.Socket, Bwrap: cfg.Bwrap,
-		Exe: exe, Caches: cfg.Caches, Home: os.Getenv("HOME"), HostTmp: cfg.HostTmp,
+		Exe: exe, Caches: cfg.Caches, Home: os.Getenv("HOME"), HostTmp: cfg.HostTmp, Base: cfg.Base,
 	}, nil
 }

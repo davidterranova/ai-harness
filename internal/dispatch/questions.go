@@ -41,8 +41,7 @@ func (s *Service) agentFor(hook *workflow.Hook, policy project.Policy) (agent.Ag
 
 // questionRules resolves a hook's agent with the rules of a question policy: under decide, the
 // implementer's ask-first prompt is swapped for the decide rules (feature@4..9 name it, and published
-// versions are immutable). Then withQuestionRules adds what the agent's role needs, and withBashRules
-// the rule on compound Bash commands.
+// versions are immutable). Then withQuestionRules adds what the agent's role needs.
 func questionRules(agents agent.Config, hook *workflow.Hook, proj project.Policy) (agent.Agent, error) {
 	prompt := hook.Prompt
 	if proj.Decides && prompt == askFirstPrompt {
@@ -52,10 +51,7 @@ func questionRules(agents agent.Config, hook *workflow.Hook, proj project.Policy
 	if err != nil {
 		return agent.Agent{}, err
 	}
-	if a, err = withQuestionRules(agents, a, proj); err != nil {
-		return agent.Agent{}, err
-	}
-	return withBashRules(agents, a)
+	return withQuestionRules(agents, a, proj)
 }
 
 // withQuestionRules appends the question rules of an agent's role: the layout of a question to the

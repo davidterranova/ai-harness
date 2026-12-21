@@ -726,7 +726,7 @@ func hasPrinciples(dir string) bool {
 // report format never are.
 func ChallengeTask(repo string, is forge.Issue, comments []forge.Comment, base, refined, original string, principles bool) task {
 	t := task{
-		fixed(instructionsPart, "", fmt.Sprintf("Challenge the refined ticket of issue #%d of the repository %s before a person reads it. The repository is checked out in the current directory, on its default branch `%s`, for reading only.\n\n", is.Number, repo, base)),
+		fixed(instructionsPart, "", fmt.Sprintf("Challenge the refined ticket of issue #%d of the repository %s before a person reads it. The repository is checked out in the current directory, on the branch `%s`, which its pull request targets, for reading only.\n\n", is.Number, repo, base)),
 		originalSection(fmt.Sprintf("## Issue #%d: %s\n\n### Original request\n\n", is.Number, is.Title), original),
 		clipped(refinedPart, rankRefined, "\n### Refined ticket\n\n", refined, noLimit, "\n"),
 	}

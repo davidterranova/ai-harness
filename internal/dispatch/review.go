@@ -161,6 +161,7 @@ func (r *stateRun) review(ctx context.Context) error {
 	if _, err := s.States.Work.PrepareBranch(ctx, pr.Head, pr.Base); err != nil {
 		return err
 	}
+	ctx = WithBase(ctx, pr.Base)
 	// The commit checked out is the one the review looks at, even when the branch moves during the run.
 	reviewed, err := s.States.Work.HeadCommit(ctx)
 	if err != nil {

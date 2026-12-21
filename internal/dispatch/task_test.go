@@ -366,14 +366,14 @@ func TestTheStateAgentsTasksAreUnchangedUnderTheLimit(t *testing.T) {
 	answer := &forge.Comment{ID: 3, Author: "dev", Body: "Yes."}
 	pr := forge.PullRequest{Number: 9, Head: "ai/3-export", Base: "main", Body: "Closes #3\n\nAdds it."}
 	split := []subticket{{Title: "Part one", Body: "One."}, {Title: "Part two", Body: "Two.", By: authorArchitect}}
-	refineHead := "Refine issue #3 of the repository o/r. The repository is checked out in the current directory, on its default branch `main`, for reading only.\n\n## Issue #3: Export\n\n### Original request\n\n"
+	refineHead := "Refine issue #3 of the repository o/r. The repository is checked out in the current directory, on the branch `main`, which its pull request targets, for reading only.\n\n## Issue #3: Export\n\n### Original request\n\n"
 	refinedVersion := "\n### Current refined version\n\nThe ticket was refined before. Start from this version and change what the discussion asks for, such as a `/ai fix` instruction or an answer.\n\nRefined.\n"
 	verdict := "\n### Design verdict\n\nJudge whether this ticket needs a technical design by the architect before it is built, by the design criteria of your instructions. Give the verdict on a `DESIGN:` line between `SUMMARY:` and `TICKET:`: " + verdictLineHelp + ", with a one-line reason. On `/ai approve`, a ticket judged `required` goes to Architecture, where the architect designs it; any other goes on as it does today.\n\n" +
 		"Judge the ticket's size too, by the size criteria of your instructions, and give it on a `SIZE:` line between `SUMMARY:` and `TICKET:`: " + sizeLineHelp + ", with a one-line reason.\n\n"
 	answerText := "\n## Answer to your question, from @dev\n\nYes.\n"
-	challengeHead := "Challenge the refined ticket of issue #3 of the repository o/r before a person reads it. The repository is checked out in the current directory, on its default branch `main`, for reading only.\n\n## Issue #3: Export\n\n### Original request\n\n"
+	challengeHead := "Challenge the refined ticket of issue #3 of the repository o/r before a person reads it. The repository is checked out in the current directory, on the branch `main`, which its pull request targets, for reading only.\n\n## Issue #3: Export\n\n### Original request\n\n"
 	challengeReport := "\n## Your report\n\nEnd with the line `FINDINGS: none`, or with 1 to 6 findings, each in this form:\n\n```\nF-<n> <amend|cut|escalate>\nPart: <title of the part>   (only for a finding on a part of the proposed split; `Part: ticket` for the ticket itself when it has a split)\nIDs: <ID, …>   (or Summary, Context, Out of scope)\nFailure: <the failure it prevents, with the code path or the sentence of the ticket that shows it>\nProposed: <the text to put in the ticket>\n```\n"
-	designHead := "Design issue #3 of the repository o/r. The repository is checked out in the current directory, on its default branch `main`, for reading only.\n\n## Issue #3: Export\n\n### Refined ticket\n\n"
+	designHead := "Design issue #3 of the repository o/r. The repository is checked out in the current directory, on the branch `main`, which its pull request targets, for reading only.\n\n## Issue #3: Export\n\n### Refined ticket\n\n"
 	empty := "(empty: the author wrote only the title)"
 	tests := []struct {
 		name string

@@ -278,7 +278,14 @@ Both are best set once on the organisation (Settings › Actions › Secrets), w
 
 Check two things in it:
 
-- **the checks** in `.ai-harness/project.yaml`: they gate every agent change, so they must pass on the default branch today and match what the repository's own CI expects;
+- **the checks** in `.ai-harness/project.yaml`: they gate every agent change, so they must pass on the default branch today and match what the repository's own CI expects. A check that compares with the target branch, as CI compares with the pull request's base, reads `HARNESS_BASE`, which the engine sets to `origin/<the branch the run's pull request targets>` (a part's parent branch included), with a fallback for runs outside the engine ([usage](usage.md#the-turn-limit-and-retries)):
+
+  ```yaml
+  checks:
+    - make test
+    - go run ./cmd/harness validate --harness harness --base "${HARNESS_BASE:-origin/main}"
+  ```
+
 - **the runners and the version**: `runners` in `project.yaml` (where the jobs run, and the toolchain they have) and `HARNESS_VERSION` in the two workflows (the harness release the repository installs). The runners are the repository's own, so check that they meet the [requirements](#runners) and read the isolation warning there.
 
 These settings of `project.yaml` are optional, and onboarding does not write them. Add them before or after the merge:
@@ -290,7 +297,7 @@ These settings of `project.yaml` are optional, and onboarding does not write the
 - `refinement.challenge` says whether a challenger reviews each refined ticket in the same job (`off`, the default; `risky`, only a ticket whose design verdict is `required` or that has a proposed split; or `on`, every ticket) ([usage](usage.md#the-challenger)).
 - `claude.models` adds model aliases, or replaces `harness/claude.yaml`'s, for this repository only ([usage](usage.md#claude-settings-per-repository)).
 - `claude.defaults` replaces `harness/claude.yaml`'s `model`, `effort`, `max_turns`, `timeout` and `subagent_max_turns` defaults, below every agent definition.
-- `agents.<name>` changes one agent: its `model`, `effort`, `max_turns`, `timeout` and `subagent_max_turns`, over its definition, and `tools.allow` and `tools.deny`, added to its rules. The engine denies `ScheduleWakeup` and `CronCreate` to every agent run and its subagents: a pending wakeup would keep the job waiting after the agent's report. A `tools.allow` that names either tool is accepted, but the tool stays denied.
+- `agents.<name>` changes one agent: its `model`, `effort`, `max_turns`, `timeout` and `subagent_max_turns`, over its definition, and `tools.allow` and `tools.deny`, added to its rules. Agents with Bash get general Bash, in the job's sandbox, so a repository lists no tools for its language; a `Bash(…)` allow rule is accepted but adds nothing, and a deny rule (`Bash(rm:*)`) still refuses that command, inside a compound call too. The engine denies `git commit`, `git push`, `curl`, `wget`, `WebFetch`, `WebSearch`, `ScheduleWakeup` and `CronCreate` to every agent run and its subagents: the engine commits and pushes, and a pending wakeup would keep the job waiting after the agent's report. A `tools.allow` that names one of them is accepted, but it stays denied.
 
 Then merge. Workflows triggered by issues run from the default branch only, so the harness starts working at the merge. A repository that has `.github/workflows` stops running them on Gitea once `.gitea/workflows` exists.
 

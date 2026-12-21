@@ -402,14 +402,9 @@ func (s *Service) setByPerson(label string, events []forge.LabelEvent) bool {
 }
 
 // agentNamed resolves an agent by name: as s.Agents holds it, with the repository's settings already
-// applied (agent.Config.ForRepo), then the given prompt and model, which win when not empty, then the
-// rule on compound Bash commands (withBashRules).
+// applied (agent.Config.ForRepo), then the given prompt and model, which win when not empty.
 func (s *Service) agentNamed(name, prompt, model string) (agent.Agent, error) {
-	a, err := s.Agents.WithOverrides(name, prompt, model)
-	if err != nil {
-		return agent.Agent{}, err
-	}
-	return withBashRules(s.Agents, a)
+	return s.Agents.WithOverrides(name, prompt, model)
 }
 
 func (s *Service) currentState(is forge.Issue) (workflow.Workflow, workflow.State, bool) {
@@ -488,6 +483,7 @@ func (r *stateRun) execute(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	ctx = WithBase(ctx, base)
 
 	merge, err := r.bringUpToDate(ctx, branch, base, resumed)
 	if err != nil {

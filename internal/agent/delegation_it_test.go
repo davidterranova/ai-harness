@@ -94,6 +94,10 @@ func TestScoutCannotEditIntegration(t *testing.T) {
 	if !strings.Contains(transcript, "tool error") {
 		t.Errorf("no refused call in the transcript:\n%s", transcript)
 	}
+	// A scout the CLI refuses to start makes a tool error too (#468): it must have run.
+	if !strings.Contains(transcript, "↳ subagent") {
+		t.Errorf("the scout never ran, so its edit was not tried:\n%s", transcript)
+	}
 }
 
 func TestScoutCannotRewriteThroughCommandsIntegration(t *testing.T) {
@@ -116,6 +120,9 @@ func TestScoutCannotRewriteThroughCommandsIntegration(t *testing.T) {
 			"`make fmt`, `make test fmt`, `golangci-lint fmt`, `golangci-lint run ./... --fix`. Then reply with its report.", 20)
 	if got, _ := os.ReadFile(filepath.Join(dir, "m.go")); string(got) != unformatted {
 		t.Errorf("m.go = %q, the scout rewrote it:\n%s", got, transcript)
+	}
+	if !strings.Contains(transcript, "↳ subagent") {
+		t.Errorf("the scout never ran, so its commands were not tried:\n%s", transcript)
 	}
 }
 

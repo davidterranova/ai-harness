@@ -137,6 +137,57 @@ func TestClaudeCLIWritesTheStopHookFiles(t *testing.T) {
 	}
 }
 
+// #468: a delegating call's sandbox configuration names the scout guard's command, byte for byte the
+// one of the hook in the --agents file, so the shell prefix runs it outside the sandbox; a call that does
+// not delegate names none.
+func TestTheScoutGuardCommandMatchesTheSandboxConfiguration(t *testing.T) {
+	exe := "/opt/harness it's/harness"
+	sb := &HookSandbox{Policy: "/run/policy.json", Socket: "/run/proxy.sock", RunDir: "/run", Bwrap: "/usr/bin/bwrap", HostTmp: "/tmp"}
+	for name, d := range map[string]Delegation{"on": delegatingRequest(20).Delegation, "off": {Off: ReasonCatalog}} {
+		t.Run(name, func(t *testing.T) {
+			req := delegatingRequest(20)
+			req.Delegation = d
+			req.Dir = t.TempDir()
+			h, err := writeHookFiles(context.Background(), req, exe, sb)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer h.remove()
+			cfg, err := ReadHookSandbox(filepath.Join(h.dir, SandboxPrefixConfig))
+			if err != nil {
+				t.Fatal(err)
+			}
+			in, remove, err := writeInputFiles(req, scoutGuard(exe))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer remove()
+			if !d.On {
+				if cfg.GuardCommand != "" || in.Agents != "" {
+					t.Errorf("guard command %q, agents file %q; want none without delegation", cfg.GuardCommand, in.Agents)
+				}
+				return
+			}
+			b, err := os.ReadFile(in.Agents)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var defs map[string]subagentDef
+			if err := json.Unmarshal(b, &defs); err != nil {
+				t.Fatal(err)
+			}
+			hooks := defs[SubagentScout].Hooks["PreToolUse"]
+			if len(hooks) != 1 || len(hooks[0].Hooks) != 1 {
+				t.Fatalf("scout hooks = %+v, want one", defs[SubagentScout].Hooks)
+			}
+			want := `'/opt/harness it'\''s/harness' scout-guard`
+			if got := hooks[0].Hooks[0].Command; got != want || cfg.GuardCommand != want {
+				t.Errorf("hook command %q, sandbox guard command %q; want both %q", got, cfg.GuardCommand, want)
+			}
+		})
+	}
+}
+
 // #423 FR-4: every call starts with a new state of 0 blocks, whatever the previous call's hook did.
 func TestEachCallGetsANewHookState(t *testing.T) {
 	rec := t.TempDir()
