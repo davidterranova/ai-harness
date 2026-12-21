@@ -553,21 +553,21 @@ func writeList(b *strings.Builder, title, none string, items []string) {
 // part (FR-25). The discussion, the design, the refined ticket, the split and the original request are
 // cut in the order of A-1; the instructions and the answer never are.
 func DesignTask(repo string, is forge.Issue, comments []forge.Comment, base, refined, design, original string, split []subticket, answer *forge.Comment) task {
-	ticket := clipped(refinedPart, rankRefined, fmt.Sprintf("## Issue #%d: %s\n\n### Refined ticket\n\n", is.Number, is.Title), refined, noLimit, "\n")
+	ticket := clipped(refinedPart, rankRefined, fmt.Sprintf("## Issue #%d: %s\n\n### Refined ticket\n\n", is.Number, is.Title), refined, noLimit, "\n").rewritten()
 	ticket.wrap = orNone
 	t := task{
 		fixed(instructionsPart, "", fmt.Sprintf("Design issue #%d of the repository %s. The repository is checked out in the current directory, on its default branch `%s`, for reading only.\n\n", is.Number, repo, base)),
 		ticket,
 	}
 	if design != "" {
-		t = append(t, clipped(designPart, rankDesign, "\n### Current design\n\nThe ticket was designed before; a human may have edited it. Start from this design and change what the discussion asks for, such as a `/ai fix` instruction, a chosen option or an answer.\n\n", design, noLimit, "\n"))
+		t = append(t, clipped(designPart, rankDesign, "\n### Current design\n\nThe ticket was designed before; a human may have edited it. Start from this design and change what the discussion asks for, such as a `/ai fix` instruction, a chosen option or an answer.\n\n", design, noLimit, "\n").rewritten())
 	}
 	if len(split) > 0 {
 		var parts strings.Builder
 		for _, st := range split {
 			fmt.Fprintf(&parts, "#### %s (written by the %s)\n\n%s\n\n", st.Title, st.author(), st.Body)
 		}
-		t = append(t, clipped(splitPart, rankSplit, "\n### Current split\n\nThe ticket holds this split, with the author of each part. A human may have edited it. Write your own split with `SUBTICKET:` sections to replace it as a whole, or no `SUBTICKET:` section to leave it as it is.\n\n", strings.TrimSpace(parts.String()), noLimit, "\n"))
+		t = append(t, clipped(splitPart, rankSplit, "\n### Current split\n\nThe ticket holds this split, with the author of each part. A human may have edited it. Write your own split with `SUBTICKET:` sections to replace it as a whole, or no `SUBTICKET:` section to leave it as it is.\n\n", strings.TrimSpace(parts.String()), noLimit, "\n").rewritten())
 	}
 	t = append(t, originalSection("\n### Original request\n\n", original), discussionSection(comments))
 	return t.and(answerSection(answer)...)

@@ -284,7 +284,7 @@ func TestReviewTaskRounds(t *testing.T) {
 	}
 	// The cut section holds no more than the limit of the findings and the Requirements together.
 	sec := previousReviewSection(*long)
-	if body := sec.render(); len(body) > reviewBodyLimit+len(sec.head)+len(sec.tail)+200 {
+	if body := sec.render(""); len(body) > reviewBodyLimit+len(sec.head)+len(sec.tail)+200 {
 		t.Errorf("the previous review is %d bytes, over the limit of %d", len(body), reviewBodyLimit)
 	}
 }

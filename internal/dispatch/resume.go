@@ -247,11 +247,11 @@ func (r *agentCalls) afterTurnLimit(ctx context.Context, stop error) error {
 	}
 	req := r.req
 	req.Resume, req.MaxTurns = r.out.SessionID, resumeTurns(r.req.Agent.MaxTurns)
-	text, _, err := r.resumeTask(req.MaxTurns).fit(taskLimit)
+	f, err := fitIn(ctx, r.resumeTask(req.MaxTurns))
 	if err != nil {
 		return notResumed(stop, err.Error())
 	}
-	req.Task = text
+	req.Task, req.Texts = f.text, textsOf(ctx).path()
 	if until, held := r.s.held(ctx, r.issue); held {
 		r.s.Log.Warn("run held until the usage limit resets", "issue", r.issue, "agent", name, "until", until.UTC().Format(time.RFC3339))
 		return &agent.UsageLimitError{Agent: name, ResetAt: until, Gated: true}

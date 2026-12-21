@@ -225,13 +225,14 @@ Return only what the main agent needs: file paths with line numbers, short quote
 // subagentArgs are what offers the plan's scout: its definition as JSON (for the file of --agents),
 // and the tool rule that allows only it. The scout's tools are the main agent's (allow and deny, with
 // the repository's additions) and never more: it loses what writes, may not start subagents, and is
-// refused the tools of engineDenied. A run without delegation gets no JSON and no rules.
-func (d Delegation) subagentArgs(allow, deny []string) (defs string, allowRules, denyRules []string) {
+// refused the tools of engineDenied, given as denied with the call's own temporary directory
+// (engineTempDenied). A run without delegation gets no JSON and no rules.
+func (d Delegation) subagentArgs(allow, deny, denied []string) (defs string, allowRules, denyRules []string) {
 	if !d.On {
 		return "", nil, nil
 	}
 	subDeny := append(slices.Clone(deny), "Agent", "Task")
-	subDeny = append(subDeny, engineDenied...)
+	subDeny = append(subDeny, denied...)
 	subagents := map[string]subagentDef{
 		SubagentScout: {
 			Description:     "Searches the checkout, extracts from files, git history and command output, and runs build, test, vet and lint commands, returning only what matters. Cannot edit files.",

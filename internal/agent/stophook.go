@@ -164,11 +164,11 @@ func writeHookFiles(ctx context.Context, req Request, exe string, sb *HookSandbo
 	if exe == "" {
 		return nil, &StartError{Reason: "the call has a stop hook or a sandbox, but the runner knows no harness executable to run it"}
 	}
-	tmp, err := inputDir(os.TempDir(), req.Dir)
+	tmp, err := InputDir(os.TempDir(), req.Dir)
 	if err != nil {
 		return nil, err
 	}
-	dir, err := os.MkdirTemp(tmp, "ai-harness-hook-*") // mode 0700
+	dir, err := os.MkdirTemp(tmp, engineFilePrefix+"hook-*") // mode 0700
 	if err != nil {
 		return nil, fmt.Errorf("make the stop hook's directory of agent %s: %w", req.Agent.Name, err)
 	}

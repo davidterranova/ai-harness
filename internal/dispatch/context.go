@@ -39,20 +39,30 @@ const (
 // clip cuts s to at most n bytes, like truncate, and says after the cut that the text goes on: the
 // agent then knows it does not have all of it.
 func clip(s string, n int) string {
+	return clipWith(s, n, "")
+}
+
+// clipWith is clip with more said at the end of its note, such as where the whole text is (#466).
+func clipWith(s string, n int, more string) string {
 	if len(s) <= n {
 		return s
 	}
-	return fmt.Sprintf("%s\n\n_(Cut here to fit: the text is %d bytes long and only the first %d are shown.)_", truncate(s, n), len(s), n)
+	return fmt.Sprintf("%s\n\n_(Cut here to fit: the text is %d bytes long and only the first %d are shown.%s)_", truncate(s, n), len(s), n, more)
 }
 
 // fitThread keeps the newest entries of a thread that fit in total bytes, each cut to perEntry, in
 // their order. note is empty when nothing was left out or cut; otherwise it says what was, for the
 // top of the thread.
 func fitThread(entries []string, perEntry, total int) (kept []string, note string) {
+	return fitThreadCaps(entries, func(int) int { return perEntry }, total)
+}
+
+// fitThreadCaps is fitThread with a cut of its own for each entry: capOf(i) bytes for entry i.
+func fitThreadCaps(entries []string, capOf func(i int) int, total int) (kept []string, note string) {
 	size, cut, i := 0, 0, len(entries)-1
 	for ; i >= 0; i-- {
 		e := entries[i]
-		if len(e) > perEntry {
+		if perEntry := capOf(i); len(e) > perEntry {
 			e = truncate(e, perEntry)
 			cut++
 		}
