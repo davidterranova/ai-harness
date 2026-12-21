@@ -3,6 +3,7 @@ package agent
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 )
@@ -269,6 +270,19 @@ func (d Delegation) subagentArgs(allow, deny []string, guard string) (defs strin
 	if !d.On {
 		return "", nil, nil
 	}
+	allowRules = []string{"Agent(" + SubagentScout + ")"}
+	for _, b := range builtinSubagents {
+		denyRules = append(denyRules, "Agent("+b+")")
+	}
+	return d.definitions(allow, deny, guard), allowRules, denyRules
+}
+
+// subagentDefs are the definitions of the plan's subagents, by name, with guard the command of the
+// scout guard's hook (see subagentArgs); nil without delegation.
+func (d Delegation) subagentDefs(allow, deny []string, guard string) map[string]subagentDef {
+	if !d.On {
+		return nil
+	}
 	subDeny := append(slices.Clone(deny), "Agent", "Task")
 	subDeny = append(subDeny, engineDenied...)
 	subDeny = append(subDeny, scoutDenied...)
@@ -288,16 +302,54 @@ func (d Delegation) subagentArgs(allow, deny []string, guard string) (defs strin
 		subDeny = append(subDeny, "Bash")
 	}
 	scout.DisallowedTools = bareNames(subDeny)
-	subagents := map[string]subagentDef{SubagentScout: scout}
-	allowRules = []string{"Agent(" + SubagentScout + ")"}
-	raw, err := json.Marshal(subagents)
+	return map[string]subagentDef{SubagentScout: scout}
+}
+
+// Definitions are the plan's subagent definitions as the JSON of the --agents file, for a main agent
+// with the allow and deny lists given, in a call whose harness executable is exe (which runs the scout
+// guard; "" for none); "" without delegation. Two runs with the same definitions offer the same
+// subagents.
+func (d Delegation) Definitions(allow, deny []string, exe string) string {
+	return d.definitions(allow, deny, scoutGuard(exe))
+}
+
+func (d Delegation) definitions(allow, deny []string, guard string) string {
+	defs := d.subagentDefs(allow, deny, guard)
+	if defs == nil {
+		return ""
+	}
+	raw, err := json.Marshal(defs)
 	if err != nil {
 		// Strings, string slices and ints always marshal: a failure is a programming error, and a run
 		// must not start with a broken --agents file.
 		panic(fmt.Sprintf("marshal subagent definitions: %v", err))
 	}
-	for _, b := range builtinSubagents {
-		denyRules = append(denyRules, "Agent("+b+")")
+	return string(raw)
+}
+
+// Subagent is one subagent a run offers, as the CLI gets it: its name and the tools of its definition.
+type Subagent struct {
+	Name  string
+	Tools []string
+}
+
+// Subagents are the subagents the plan offers a main agent with the allow and deny lists given, sorted
+// by name, from the same definitions as the --agents file of a call whose harness executable is exe;
+// none without delegation.
+func (d Delegation) Subagents(allow, deny []string, exe string) []Subagent {
+	defs := d.subagentDefs(allow, deny, scoutGuard(exe))
+	var out []Subagent
+	for _, name := range slices.Sorted(maps.Keys(defs)) {
+		out = append(out, Subagent{Name: name, Tools: slices.Clone(defs[name].Tools)})
 	}
-	return string(raw), allowRules, denyRules
+	return out
+}
+
+// Resolves reports whether the subagent gets at least one tool: an entry of its tools that names one
+// (the text before any `(`). A subagent without one starts with no tools and can do nothing (#468).
+func (s Subagent) Resolves() bool {
+	return slices.ContainsFunc(s.Tools, func(t string) bool {
+		name, _, _ := strings.Cut(t, "(")
+		return strings.TrimSpace(name) != ""
+	})
 }

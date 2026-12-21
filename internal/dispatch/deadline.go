@@ -101,6 +101,10 @@ func (s *Service) runAgent(ctx context.Context, issue int64, a agent.Agent, t ta
 		s.Log.Warn("run held until the usage limit resets", "issue", issue, "agent", a.Name, "until", until.UTC().Format(time.RFC3339))
 		return agent.Result{Delegation: req.Delegation}, &agent.UsageLimitError{Agent: a.Name, ResetAt: until, Gated: true}
 	}
+	// After the refusals at no cost, before the first call: a broken environment starts no agent (#474).
+	if err := s.preflight(ctx, issue, req); err != nil {
+		return agent.Result{Delegation: req.Delegation}, err
+	}
 	s.logDelegation(req.Agent, req.Delegation)
 	guard, err := s.recordCheckout(ctx)
 	if err != nil {

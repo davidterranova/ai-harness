@@ -20,6 +20,7 @@ import (
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/nextactions"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/preflight"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/usage"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
 )
@@ -134,7 +135,12 @@ type Service struct {
 	// GitHub does not). It only words the note of an agent that an engine-made move did not start in
 	// this job (TD-1, A-16): that job runs it, or a person comments `/ai retry`.
 	LabelJobs bool
+	// Preflight checks a run's environment before its first agent call, with no Claude call (#474); nil
+	// skips the gate. cmd/harness fills it from the job's sandbox and the loaded project.yaml.
+	Preflight Preflight
 
+	// preflights holds the preflight outcomes of this job, by run base and subagent definitions (FR-12).
+	preflights map[preflightKey]preflight.Report
 	// opened holds the parts this job opened (fix parts) or moved (`/ai start` on a split ticket);
 	// RunOpened runs their state agents (TD-2).
 	opened []openedPart
