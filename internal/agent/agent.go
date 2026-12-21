@@ -685,6 +685,9 @@ type Request struct {
 	// StopHook, when set, gives the call a Stop hook that runs `harness check-hook` each time the agent
 	// tries to stop (#423); nil gives none.
 	StopHook *StopHook
+	// Base is the branch the run's pull request targets (#461); in the job's sandbox, the call's
+	// commands and its Stop hook's checks get HARNESS_BASE=origin/<Base>. Empty sets no variable.
+	Base string
 }
 
 // ResumeKind says why a call resumed the session of an earlier one; empty for a fresh call.

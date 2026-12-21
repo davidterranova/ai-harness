@@ -9,14 +9,28 @@ import (
 	"testing"
 )
 
-// runMake runs make in the repository root and returns its output.
+// runMake runs make in the repository root and returns its output. make never sees the HARNESS_BASE or
+// BASE of the test's environment (FR-10 of #461): a test that needs one passes it to runMakeEnv.
 func runMake(t *testing.T, args ...string) (string, error) {
+	t.Helper()
+	return runMakeEnv(t, nil, args...)
+}
+
+// runMakeEnv is runMake with env (KEY=VALUE) added to the environment, after HARNESS_BASE and BASE are
+// dropped from it.
+func runMakeEnv(t *testing.T, env []string, args ...string) (string, error) {
 	t.Helper()
 	if _, err := exec.LookPath("make"); err != nil {
 		t.Skip("make is not installed")
 	}
 	cmd := exec.Command("make", args...)
 	cmd.Dir = filepath.Join("..", "..")
+	for _, kv := range os.Environ() {
+		if k, _, _ := strings.Cut(kv, "="); k != "HARNESS_BASE" && k != "BASE" {
+			cmd.Env = append(cmd.Env, kv)
+		}
+	}
+	cmd.Env = append(cmd.Env, env...)
 	out, err := cmd.CombinedOutput()
 	return string(out), err
 }
@@ -35,7 +49,7 @@ func TestTargetsRunTheStepsOfCI(t *testing.T) {
 		"test-sandbox-it": {`HARNESS_SANDBOX_IT=1 go test ./cmd/harness -run SandboxIntegration -v`},
 		"test-dist-it":    {`HARNESS_DIST_IT=1 go test ./internal/release -run TestPackageBuildsTheFourTargets -v`},
 		"test-forge-it":   {`HARNESS_FORGE_IT=1 go test ./internal/forge/... -run Conformance -v`},
-		"validate":        {`go run ./cmd/harness validate --base "origin/main"`},
+		"validate":        {`go run ./cmd/harness validate --harness harness --base "origin/main"`},
 		"build":           {`CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o bin/harness ./cmd/harness`},
 		// The release job runs the same script, with the tag as VERSION.
 		"dist": {`sh release/package.sh "v`, `" "dist"`},
@@ -77,14 +91,45 @@ func TestTargetsRunTheStepsOfCI(t *testing.T) {
 	}
 }
 
-// TestValidateTakesBase checks that BASE overrides the ref validate compares with.
+// TestValidateTakesBase checks the ref validate compares with: origin/main outside a run, the engine's
+// HARNESS_BASE in one, and an explicit BASE over both; it always reads the checkout's harness/, whatever
+// HARNESS_HOME says (AC-12 to AC-14 of #461).
 func TestValidateTakesBase(t *testing.T) {
-	out, err := runMake(t, "-n", "validate", "BASE=HEAD~1")
-	if err != nil {
-		t.Fatalf("make -n validate: %v\n%s", err, out)
+	tests := []struct {
+		name string
+		env  []string
+		args []string
+		want string
+	}{
+		{"outside a run", []string{"HARNESS_HOME=/opt/ai-harness/harness"}, nil, `go run ./cmd/harness validate --harness harness --base "origin/main"`},
+		{"in a run", []string{"HARNESS_BASE=origin/feature/x"}, nil, `go run ./cmd/harness validate --harness harness --base "origin/feature/x"`},
+		{"BASE on the command line", []string{"HARNESS_BASE=origin/feature/x"}, []string{"BASE=HEAD~1"}, `--base "HEAD~1"`},
+		{"BASE in the environment", []string{"HARNESS_BASE=origin/feature/x", "BASE=HEAD~1"}, nil, `--base "HEAD~1"`},
+		{"empty HARNESS_BASE", []string{"HARNESS_BASE="}, nil, `--base "origin/main"`},
 	}
-	if !strings.Contains(out, `--base "HEAD~1"`) {
-		t.Errorf("BASE was not used:\n%s", out)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			out, err := runMakeEnv(t, tt.env, append([]string{"-n", "validate"}, tt.args...)...)
+			if err != nil {
+				t.Fatalf("make -n validate: %v\n%s", err, out)
+			}
+			if !strings.Contains(out, tt.want) {
+				t.Errorf("make -n validate does not run %q:\n%s", tt.want, out)
+			}
+		})
+	}
+}
+
+// The check of .ai-harness/project.yaml compares with the run's HARNESS_BASE, and origin/main without one
+// (FR-7 of #461).
+func TestProjectValidateCheckTakesHarnessBase(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join("..", "..", ".ai-harness", "project.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = `go run ./cmd/harness validate --harness harness --base "${HARNESS_BASE:-origin/main}"`
+	if !strings.Contains(string(b), want) {
+		t.Errorf(".ai-harness/project.yaml has no check %q", want)
 	}
 }
 

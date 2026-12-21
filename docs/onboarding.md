@@ -278,7 +278,14 @@ Both are best set once on the organisation (Settings › Actions › Secrets), w
 
 Check two things in it:
 
-- **the checks** in `.ai-harness/project.yaml`: they gate every agent change, so they must pass on the default branch today and match what the repository's own CI expects;
+- **the checks** in `.ai-harness/project.yaml`: they gate every agent change, so they must pass on the default branch today and match what the repository's own CI expects. A check that compares with the target branch, as CI compares with the pull request's base, reads `HARNESS_BASE`, which the engine sets to `origin/<the branch the run's pull request targets>` (a part's parent branch included), with a fallback for runs outside the engine ([usage](usage.md#the-turn-limit-and-retries)):
+
+  ```yaml
+  checks:
+    - make test
+    - go run ./cmd/harness validate --harness harness --base "${HARNESS_BASE:-origin/main}"
+  ```
+
 - **the runners and the version**: `runners` in `project.yaml` (where the jobs run, and the toolchain they have) and `HARNESS_VERSION` in the two workflows (the harness release the repository installs). The runners are the repository's own, so check that they meet the [requirements](#runners) and read the isolation warning there.
 
 These settings of `project.yaml` are optional, and onboarding does not write them. Add them before or after the merge:

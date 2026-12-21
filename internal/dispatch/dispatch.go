@@ -411,6 +411,7 @@ func (s *Service) answer(ctx context.Context, number int64, cmd Command, a agent
 	s.setAgentLabel(ctx, number, labelWorking)
 	t := AskTask(s.Repo, is, comments, cmd)
 	if onPull {
+		ctx = WithBase(ctx, pr.Base)
 		t = AskPullTask(s.Repo, s.pullContext(ctx, pr), comments, cmd)
 	}
 	g := s.commandGate(func(ctx context.Context) int64 { return s.askUsage(ctx, is, pr, claim.ID, false).ticket })
