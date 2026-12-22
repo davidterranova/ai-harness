@@ -149,17 +149,26 @@ func (p *Pulls) readWaiting(ctx context.Context, ticket int64) waitingSet {
 
 // mergedWaiting lists the waiting handoffs of a merged pull request of the ticket, for its own block.
 // body is its description as just read: when a command edited it since the ticket's handoffs were
-// read (a dismissal, TD-7), the pull request is read again from it.
+// read (a dismissal, TD-7), the pull request is read again from it, and the ticket's handoffs keep
+// that reading, so a ticket's block built later in the same run agrees with it.
 func (p *Pulls) mergedWaiting(ctx context.Context, ticket int64, pr forge.PullRequest, body string) ([]Waiting, error) {
 	s := p.waitingOf(ctx, ticket)
 	if s.err != nil {
 		return nil, s.err
 	}
-	if ws, ok := s.by[pr.Number]; ok && body == pr.Body {
+	ws, ok := s.by[pr.Number]
+	if ok && body == pr.Body {
 		return ws, nil
 	}
 	pr.Body = body
-	return p.pullWaiting(ctx, pr)
+	ws, err := p.pullWaiting(ctx, pr)
+	if err != nil {
+		return nil, err
+	}
+	if ok {
+		s.by[pr.Number] = ws
+	}
+	return ws, nil
 }
 
 // pullWaiting lists the waiting handoffs of a merged pull request, pr.Body being its description as

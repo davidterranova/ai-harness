@@ -3,6 +3,7 @@ package nextactions
 import (
 	"context"
 	"errors"
+	"io"
 	"log/slog"
 	"strconv"
 	"strings"
@@ -132,6 +133,30 @@ func TestWaitingAfterTheMerge(t *testing.T) {
 			if len(ws) != 0 {
 				t.Errorf("%s: ticket waits for %+v", name, ws)
 			}
+		}
+	})
+
+	t.Run("a dismissal during the sync drops the line from the pull request and from the ticket read after it (TD-7, D-4)", func(t *testing.T) {
+		f, _ := newPulls(t)
+		f.mergedPull(t, "ai/4-x", "", "Closes #4\n\n"+handoff(p1))
+		p := &Pulls{T: f, Bot: "ai-bot", Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+		before, err := p.Waiting(context.Background(), 4)
+		if err != nil || len(before) != 1 {
+			t.Fatalf("before the dismissal: %+v, %v", before, err)
+		}
+		f.afterRead = func() {
+			body := f.Pulls[0].Body
+			dismissed := cihandoff.DismissedText(body, strings.Index(body, cihandoff.DetailsOpen), d1, "dev")
+			if err := f.Memory.EditPullRequestBody(context.Background(), f.Pulls[0].Number, dismissed); err != nil {
+				t.Fatal(err)
+			}
+		}
+		p.Sync(context.Background(), 4, Ticket{Waiting: before})
+		if got := f.Pulls[0].Body; cihandoff.DismissedBy(got, d1) != "dev" || strings.Contains(got, "never applied") || strings.Contains(got, "/ai dismiss-ci") {
+			t.Errorf("pull request block:\n%s", got)
+		}
+		if after, err := p.Waiting(context.Background(), 4); err != nil || len(after) != 0 {
+			t.Errorf("the ticket still waits for %+v (%v)", after, err)
 		}
 	})
 

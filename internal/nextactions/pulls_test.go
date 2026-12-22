@@ -332,6 +332,11 @@ func TestPullsSync(t *testing.T) {
 		if cihandoff.DismissedBy(got, cihandoff.Digest(p1)) != "dev" || !strings.Contains(got, "Ticket #4 is done") {
 			t.Errorf("description:\n%s", got)
 		}
+		// The re-read works the handoffs out again from the dismissed text (D-4): the block keeps no
+		// line for the handoff just dismissed.
+		if strings.Contains(got, "never applied") || strings.Contains(got, "/ai dismiss-ci") {
+			t.Errorf("the dismissed handoff is still listed:\n%s", got)
+		}
 		if f.writes != 1 {
 			t.Errorf("writes = %d, want 1", f.writes)
 		}
