@@ -146,6 +146,33 @@ func syncTicket(f *pullsForge, log *bytes.Buffer, open bool) {
 	p.Sync(context.Background(), 4, Ticket{Open: open})
 }
 
+// The block of an open pull request, whole: a shown handoff, one that /ai apply-ci marked applied,
+// and one too large to show in a comment (AC-34: the line-anchored applied marker leaves it as it was).
+func TestOpenPullRequestBlockGolden(t *testing.T) {
+	p1, p2 := patchFor(ciPath, "a"), patchFor(".github/workflows/x.yaml", "b")
+	done := handoff(p2)
+	done = cihandoff.AppliedText(done, strings.Index(done, cihandoff.DetailsOpen), cihandoff.Digest(p2), "abc123", "dev")
+	f, log := newPulls(t)
+	pr := f.open(t, forge.PullRequest{Head: "ai/4-x", Body: "Closes #4\n\n" + handoff(p1) + done})
+	f.AddComment(pr.Number, "ai-bot", tooLargeHandoff)
+	syncTicket(f, log, true)
+	body := f.Pulls[0].Body
+	got := body[strings.Index(body, Begin):]
+	want := Begin + "\n---\n<details><summary>Next possible actions</summary>\n\n" +
+		"Ticket #4 is in **** (``), workflow `@0`.\n\n" +
+		"**Move the ticket:** no move command (`/ai start`, `design`, `refine`, `reproduce`, `back`) applies from here.\n\n" +
+		"**Commands** (comment on the ticket):\n\n" +
+		"- `/ai ask <question>`: ask the assistant about this ticket. It answers in a comment and changes nothing.\n" +
+		"- `/ai migrate <workflow>@<version>`: follow another version of a workflow from now on.\n\n" +
+		"**CI changes to apply** (comment the command on this pull request):\n\n" +
+		"- `/ai apply-ci 4e7f411c6032`: apply the patch to `.gitea/workflows/ci.yaml`, in the description.\n" +
+		"- `.github/workflows/big.yaml`, in [a comment](https://git/pulls/900#issuecomment-900001): too large to apply by command. Apply them by hand, or comment `/ai fix`.\n\n" +
+		"</details>\n" + End + "\n"
+	if got != want {
+		t.Errorf("block:\n%s\nwant:\n%s", got, want)
+	}
+}
+
 func TestPullsSync(t *testing.T) {
 	p1, p2 := patchFor(ciPath, "a"), patchFor(".github/workflows/x.yaml", "b")
 	t.Run("an open pull request of the ticket ends with its block", func(t *testing.T) {

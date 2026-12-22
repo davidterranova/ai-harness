@@ -57,10 +57,21 @@ func TestPathsAndMarkers(t *testing.T) {
 }
 
 func TestApplied(t *testing.T) {
-	text := "x " + fmt.Sprintf(AppliedMarker, "0123456789ab", "c0ffee") + " y"
-	got := Applied(text)
-	if !got["0123456789ab"] || len(got) != 1 {
-		t.Errorf("Applied = %v", got)
+	tests := []struct {
+		name, text string
+		want       bool
+	}{
+		{"at the start of a line", "x\n" + fmt.Sprintf(AppliedMarker, "0123456789ab", "c0ffee") + "\ny", true},
+		{"at the start of the text", fmt.Sprintf(AppliedMarker, "0123456789ab", "c0ffee"), true},
+		{"mid-line", "x " + fmt.Sprintf(AppliedMarker, "0123456789ab", "c0ffee") + " y", false},
+		{"in a patch line", "+" + fmt.Sprintf(AppliedMarker, "0123456789ab", "c0ffee"), false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := Applied(tt.text); got["0123456789ab"] != tt.want || len(got) > 1 {
+				t.Errorf("Applied = %v, want %t", got, tt.want)
+			}
+		})
 	}
 }
 

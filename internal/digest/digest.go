@@ -1,7 +1,8 @@
 // Package digest builds the weekly report of the harness: for each onboarded repository, its open
 // tickets by status, the agent runs of the period, their failures and their estimated cost, the
-// tickets waiting for a human, the refiner's activity, and the spend against budget of each ticket
-// with a run in the period. The runs come from the aggregation of `harness stats` (internal/stats).
+// tickets and the CI handoffs of merged pull requests waiting for a human, the refiner's activity, and
+// the spend against budget of each ticket with a run in the period. The runs come from the
+// aggregation of `harness stats` (internal/stats).
 // It is the read-only, cross-repository view (D11); tickets and boards stay in their repositories.
 package digest
 
@@ -24,6 +25,8 @@ import (
 type Source interface {
 	stats.Source
 	ListIssues(ctx context.Context, f forge.ListFilter) ([]forge.Issue, error)
+	DefaultBranch(ctx context.Context) (string, error)
+	FileContent(ctx context.Context, branch, path string) (content, sha string, err error)
 }
 
 // Repo is the digest of one repository.
@@ -46,7 +49,11 @@ type Repo struct {
 	Open     []forge.Issue
 	Failures []Failure
 	Fixes    []forge.Comment
-	Err      error // the repository could not be read
+	// Handoffs are the CI handoffs of merged pull requests that wait for a human, by pull request
+	// number, oldest first within one; HandoffErrors the pull requests that could not be read for them.
+	Handoffs      []HandoffEntry
+	HandoffErrors []HandoffError
+	Err           error // the repository could not be read
 }
 
 // RefinerAgent names the agent whose activity Refinement counts.
@@ -188,6 +195,7 @@ func Collect(ctx context.Context, name string, src Source, bot string, budgets s
 	r.Challenges = CountChallenges(comments, bot)
 	r.Failures = failures(tickets, comments, since, to)
 	r.Fixes = fixComments(comments, bot, since, to)
+	r.Handoffs, r.HandoffErrors = waitingHandoffs(ctx, cached, src, bot)
 	return r
 }
 
@@ -207,13 +215,46 @@ func CollectStats(ctx context.Context, src stats.Source, bot string, budgets sta
 	return tickets, CountChallenges(comments, bot), nil
 }
 
-// onceComments keeps the comments the first CommentsSince read, so that the refiner's counts read
-// the comments the runs were read from instead of listing them again.
+// onceComments is the per-run cache of a source. It keeps the comments the first CommentsSince read,
+// so that the refiner's counts read the comments the runs were read from instead of listing them
+// again; and the merged pull requests and each issue's comments, so that the runs and the CI handoffs
+// read them once.
 type onceComments struct {
 	stats.Source
 	read     bool
 	since    time.Time
 	comments []forge.Comment
+
+	merged    []forge.PullRequest
+	hasMerged bool
+	byNumber  map[int64][]forge.Comment
+}
+
+func (o *onceComments) ListMergedPullRequests(ctx context.Context) ([]forge.PullRequest, error) {
+	if o.hasMerged {
+		return o.merged, nil
+	}
+	merged, err := o.Source.ListMergedPullRequests(ctx)
+	if err != nil {
+		return nil, err
+	}
+	o.merged, o.hasMerged = merged, true
+	return merged, nil
+}
+
+func (o *onceComments) ListComments(ctx context.Context, number int64) ([]forge.Comment, error) {
+	if cs, ok := o.byNumber[number]; ok {
+		return cs, nil
+	}
+	cs, err := o.Source.ListComments(ctx, number)
+	if err != nil {
+		return nil, err
+	}
+	if o.byNumber == nil {
+		o.byNumber = map[int64][]forge.Comment{}
+	}
+	o.byNumber[number] = cs
+	return cs, nil
 }
 
 func (o *onceComments) CommentsSince(ctx context.Context, since time.Time) ([]forge.Comment, error) {
@@ -263,8 +304,8 @@ func Render(repos []Repo, from, to time.Time, serverURL string) string {
 			fmt.Fprintf(&b, "- [%s#%d](%s/%s/issues/%d) %s: `%s`\n", r.Name, t.Number, strings.TrimRight(serverURL, "/"), r.Name, t.Number, t.Title, t.Label)
 		}
 	}
-	if !any {
-		b.WriteString("Nothing: no open ticket is failed, waiting for an answer or paused.\n")
+	if !renderHandoffs(&b, repos) && !any {
+		b.WriteString("Nothing: no open ticket is failed, waiting for an answer or paused, and no merged pull request left a CI change unapplied.\n")
 	}
 
 	renderRefinement(&b, repos)

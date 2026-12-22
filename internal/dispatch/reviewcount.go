@@ -225,11 +225,12 @@ func (s *Service) grantedCap(ticket int64, n int) int {
 }
 
 // neutralise breaks the engine's markers that count, the usage record, the review count, the stop at
-// the cap, the deferral and the refusal, in text an agent or a person wrote, before the engine posts
-// it. It keeps the text readable: "ai-harness:usage" becomes "ai-harness: usage".
+// the cap, the deferral, the refusal and the CI handoff's applied and dismissed markers, in text an
+// agent or a person wrote, before the engine posts it. It keeps the text readable:
+// "ai-harness:usage" becomes "ai-harness: usage".
 func neutralise(text string) string {
 	text = usage.Neutralise(text)
-	for _, re := range []*regexp.Regexp{anyReviewCount, anyDeferral, anyRefused} {
+	for _, re := range []*regexp.Regexp{anyReviewCount, anyDeferral, anyRefused, anyCIMark} {
 		text = re.ReplaceAllStringFunc(text, func(m string) string {
 			return m[:len("ai-harness:")] + " " + m[len("ai-harness:"):]
 		})
@@ -239,3 +240,7 @@ func neutralise(text string) string {
 
 // anyDeferral finds the deferral markers, which only the engine writes.
 var anyDeferral = regexp.MustCompile(`(?i)ai-harness:deferred`)
+
+// anyCIMark finds the markers that say a CI handoff was applied or dismissed, which only the engine
+// writes (cihandoff.AppliedRe, cihandoff.DismissedRe).
+var anyCIMark = regexp.MustCompile(`(?i)ai-harness:ci-(?:applied|dismissed)`)

@@ -81,8 +81,8 @@ const (
 )
 
 // applyLead starts the paragraph that says how to apply a handoff; `/ai apply-ci` finds it to
-// replace it once the patch is applied.
-const applyLead = "Read it, then apply it yourself"
+// replace it once the patch is applied (cihandoff.AppliedText).
+const applyLead = cihandoff.ApplyLead
 
 // ciSection is the Markdown that hands the CI changes to a human: the files, why the agent could
 // not push them, the patch and how to apply it. status says where the changes are (ciNotInDiff…);

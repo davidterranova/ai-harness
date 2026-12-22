@@ -2,26 +2,45 @@ package dispatch
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"log/slog"
 	"strings"
 	"testing"
 
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/cihandoff"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 )
 
 const workflowPath = ".github/workflows/release.yaml"
 
-// patchFor is a --full-index patch of path, from the blob of before to the blob of after; "" is no
-// file.
+// patchFor is a --full-index patch of path, from before to after in one hunk that replaces every
+// line; "" is no file.
 func patchFor(path, before, after string) string {
 	blob := func(content string) string {
 		if content == "" {
-			return zeroBlob
+			return cihandoff.ZeroBlob
 		}
 		return forge.BlobSHA(content)
 	}
-	return "diff --git a/" + path + " b/" + path + "\nindex " + blob(before) + ".." + blob(after) + "\n--- a/" + path + "\n+++ b/" + path + "\n"
+	lines := func(content, prefix string) (string, int) {
+		if content == "" {
+			return "", 0
+		}
+		ls := strings.Split(strings.TrimSuffix(content, "\n"), "\n")
+		return prefix + strings.Join(ls, "\n"+prefix) + "\n", len(ls)
+	}
+	removed, nr := lines(before, "-")
+	added, na := lines(after, "+")
+	header, from, to := "", "--- a/"+path, "+++ b/"+path
+	switch {
+	case before == "":
+		header, from = "new file mode 100644\n", "--- /dev/null"
+	case after == "":
+		header, to = "deleted file mode 100644\n", "+++ /dev/null"
+	}
+	return "diff --git a/" + path + " b/" + path + "\n" + header + "index " + blob(before) + ".." + blob(after) + "\n" + from + "\n" + to + "\n" +
+		fmt.Sprintf("@@ -1,%d +1,%d @@\n", nr, na) + removed + added
 }
 
 // mergedHandoff is ticket #4, closed by the merged bot pull request #900 whose description hands
@@ -48,8 +67,12 @@ func TestHandoffCheck(t *testing.T) {
 	}{
 		{name: "new workflow never applied", ci: ciChanges{workflowPath: patchFor(workflowPath, "", "on: push\n")}, warning: true},
 		{name: "new workflow applied", ci: ciChanges{workflowPath: patchFor(workflowPath, "", "on: push\n")}, onMain: map[string]string{workflowPath: "on: push\n"}},
-		{name: "new workflow applied with a human's edit", ci: ciChanges{workflowPath: patchFor(workflowPath, "", "on: push\n")}, onMain: map[string]string{workflowPath: "on: [push]\n"}},
+		// A change a person adapted is not recognised: the warning stays (FR-8, EC-4).
+		{name: "new workflow applied with a human's edit", ci: ciChanges{workflowPath: patchFor(workflowPath, "", "on: push\n")}, onMain: map[string]string{workflowPath: "on: [push]\n"}, warning: true},
+		{name: "new workflow applied, other lines added since", ci: ciChanges{workflowPath: patchFor(workflowPath, "", "on: push\n")}, onMain: map[string]string{workflowPath: "# CI\non: push\njobs: {}\n"}},
 		{name: "change never applied", ci: ciChanges{workflowPath: patchFor(workflowPath, "old\n", "new\n")}, onMain: map[string]string{workflowPath: "old\n"}, warning: true},
+		// The file changed since the agent started, but only in lines the patch does not change (AC-19).
+		{name: "change never applied, other lines changed since", ci: ciChanges{workflowPath: patchFor(workflowPath, "old\n", "new\n")}, onMain: map[string]string{workflowPath: "# a comment\nold\n"}, warning: true},
 		{name: "change applied", ci: ciChanges{workflowPath: patchFor(workflowPath, "old\n", "new\n")}, onMain: map[string]string{workflowPath: "new\n"}},
 		{name: "deletion never applied", ci: ciChanges{workflowPath: patchFor(workflowPath, "old\n", "")}, onMain: map[string]string{workflowPath: "old\n"}, warning: true},
 		{name: "deletion applied", ci: ciChanges{workflowPath: patchFor(workflowPath, "old\n", "")}},
@@ -136,7 +159,7 @@ func TestHandoffMarkerRoundTrips(t *testing.T) {
 		".github/workflows/x-->.yml": patchFor(".github/workflows/x-->.yml", "a\n", "b\n"),
 		".gitea/mode-only":           "diff --git a/.gitea/mode-only b/.gitea/mode-only\nold mode 100644\nnew mode 100755\n",
 	}
-	got := handoffEntries(ciSection(ci, ciNotInDiff, "here"))
+	got := cihandoff.Entries(ciSection(ci, ciNotInDiff, "here"))
 	if len(got) != 2 {
 		t.Fatalf("entries = %+v, want the two paths with blobs", got)
 	}
