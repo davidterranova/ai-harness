@@ -310,7 +310,13 @@ const maxRunPasses = 10
 // together.
 func (s *Service) RunOpened(ctx context.Context) error {
 	var errs []error
-	for pass := 0; len(s.opened) > 0 && pass < maxRunPasses; pass++ {
+	for pass := 0; pass < maxRunPasses; pass++ {
+		if err := s.recheckWaiting(ctx); err != nil { // the tickets left waiting so far (TD-5 of #490)
+			errs = append(errs, err)
+		}
+		if len(s.opened) == 0 {
+			break
+		}
 		parts := s.opened
 		s.opened = nil
 		for _, o := range parts {

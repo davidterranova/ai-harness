@@ -269,7 +269,10 @@ func CheckToken(mode, value string) error {
 	}
 	switch {
 	case value == "":
-		return fmt.Errorf("the %s secret is not available to this repository (a user-level secret does not reach organisation repositories)", spec.secret)
+		// The engine only sees an empty variable: say so, and name both causes in the order to check them.
+		return fmt.Errorf("the %[1]s variable is empty in this job: either the workflow does not pass the %[1]s secret to the job, "+
+			"or the secret does not reach this repository (for example a user-level secret, which does not reach organisation repositories); "+
+			"see docs/onboarding.md", spec.secret)
 	case strings.ContainsAny(value, " \t\r\n"):
 		return fmt.Errorf("the %s secret contains spaces or line breaks (%d characters); re-enter it as one line", spec.secret, len(value))
 	case !strings.HasPrefix(value, spec.prefix):

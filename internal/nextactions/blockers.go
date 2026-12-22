@@ -52,10 +52,15 @@ func StartWaits(is forge.Issue, w workflow.Workflow, st workflow.State) bool {
 	return ok
 }
 
-// WaitsFor returns the open issues that keep `/ai start` from moving a part of a split ticket, and the
-// ticket it is a part of. An issue that is no part, or that `/ai start` would not move (StartWaits),
-// waits for nothing, and its blockers are not read: a failure to read them never holds it back. When
-// the blockers of a part cannot be read, the error comes with the parent.
+// ErrBlockersUnread is wrapped by the error of WaitsFor when the blockers of a ticket that is not a
+// part cannot be read: its start is not held, and the caller logs a warning (A-4 of #490).
+var ErrBlockersUnread = errors.New("the blockers of a ticket that is not a part cannot be read")
+
+// WaitsFor returns the open issues that keep `/ai start` from moving a ticket, and the split ticket
+// it is a part of, 0 when it is not a part (TD-1 of #490). A ticket that `/ai start` would not move
+// (StartWaits) waits for nothing, and its blockers are not read. When the blockers of a part cannot
+// be read, the error comes with the parent, and callers refuse the start. When those of a ticket that
+// is not a part cannot be read, the error wraps ErrBlockersUnread, and callers let the start go on.
 func WaitsFor(ctx context.Context, t Blockers, is forge.Issue, w workflow.Workflow, st workflow.State) (parent int64, open []int64, err error) {
 	if !StartWaits(is, w, st) {
 		return 0, nil, nil
@@ -63,15 +68,17 @@ func WaitsFor(ctx context.Context, t Blockers, is forge.Issue, w workflow.Workfl
 	parent, err = t.PartOf(ctx, is.Number)
 	switch {
 	case errors.Is(err, forge.ErrNotFound):
-		return 0, nil, nil
+		parent = 0
 	case err != nil:
 		return 0, nil, fmt.Errorf("parent of #%d: %w", is.Number, err)
 	}
 	open, err = OpenBlockers(ctx, t, is.Number)
-	if err != nil {
+	switch {
+	case err != nil && parent == 0:
+		return 0, nil, fmt.Errorf("%w: %w", ErrBlockersUnread, err)
+	case err != nil:
 		return parent, nil, err
-	}
-	if len(open) == 0 {
+	case len(open) == 0:
 		return 0, nil, nil
 	}
 	return parent, open, nil

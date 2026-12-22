@@ -95,6 +95,7 @@ type PullForge interface {
 	forge.Issues
 	forge.Comments
 	forge.PullRequests
+	forge.Files
 }
 
 // Pulls brings the block of the pull requests of a ticket up to date. A Pulls keeps the lists of pull
@@ -110,6 +111,9 @@ type Pulls struct {
 	open, merged []forge.PullRequest
 	haveOpen     bool
 	haveMerged   bool
+	// waiting is the waiting handoffs of each ticket, read once (Waiting).
+	waiting     map[int64]waitingSet
+	defaultTree *cihandoff.Tree
 }
 
 func (p *Pulls) log() *slog.Logger {
@@ -175,6 +179,14 @@ func (p *Pulls) Sync(ctx context.Context, number int64, t Ticket) {
 		return
 	}
 	t.Number = number
+	if !t.Open {
+		// A closed ticket's merged pull requests list the CI changes they merged without; when those
+		// cannot be read, every block is left as it is (NFR-4 of #499).
+		if s := p.waitingOf(ctx, number); s.err != nil {
+			p.log().Error("cannot read the CI handoffs for the next-actions block", "issue", number, "error", s.err)
+			return
+		}
+	}
 	for _, pr := range p.linked(ctx, number, t.Open) {
 		p.syncPull(ctx, number, t, pr)
 	}
@@ -182,31 +194,59 @@ func (p *Pulls) Sync(ctx context.Context, number int64, t Ticket) {
 
 func (p *Pulls) syncPull(ctx context.Context, number int64, t Ticket, pr forge.PullRequest) {
 	// The description is read right before it is written, so a person's edit saved before is kept.
+	read, body, ok := p.pullBlock(ctx, number, t, pr)
+	if !ok || body == read {
+		return
+	}
+	// A command may have edited the description since (`/ai dismiss-ci` writes its marker there): read
+	// it again, and rebuild once from what is there now, so the write does not drop that edit (TD-7).
 	is, err := p.T.GetIssue(ctx, pr.Number)
 	if err != nil {
 		p.log().Error("cannot read the pull request for the next-actions block", "issue", number, "pull", pr.Number, "error", err)
 		return
 	}
-	t.Patches = nil
-	if t.Open {
-		if t.Patches, err = p.patches(ctx, pr, is.Body); err != nil {
-			p.log().Error("cannot read the patches of the pull request", "issue", number, "pull", pr.Number, "error", err)
+	if is.Body != read {
+		if read, body, ok = p.pullBlock(ctx, number, t, pr); !ok || body == read {
 			return
 		}
-	}
-	body, err := Apply(is.Body, Build(t))
-	if errors.Is(err, ErrMarkers) {
-		p.log().Warn("the pull request description has unbalanced or repeated next-actions markers; fix them by hand", "issue", number, "pull", pr.Number)
-		return
-	}
-	if err != nil || body == is.Body {
-		return
 	}
 	if err := p.T.EditPullRequestBody(ctx, pr.Number, body); err != nil {
 		p.log().Error("cannot write the next-actions block of the pull request", "issue", number, "pull", pr.Number, "error", err)
 		return
 	}
 	p.log().Info("next actions of the pull request updated", "issue", number, "pull", pr.Number)
+}
+
+// pullBlock reads the pull request's description and gives it with the block written in: read is
+// the description as read, body the one to write. ok is false when there is nothing to write (a
+// failure is logged).
+func (p *Pulls) pullBlock(ctx context.Context, number int64, t Ticket, pr forge.PullRequest) (read, body string, ok bool) {
+	is, err := p.T.GetIssue(ctx, pr.Number)
+	if err != nil {
+		p.log().Error("cannot read the pull request for the next-actions block", "issue", number, "pull", pr.Number, "error", err)
+		return "", "", false
+	}
+	t.Patches, t.Waiting = nil, nil
+	if t.Open {
+		if t.Patches, err = p.patches(ctx, pr, is.Body); err != nil {
+			p.log().Error("cannot read the patches of the pull request", "issue", number, "pull", pr.Number, "error", err)
+			return "", "", false
+		}
+	} else if pr.Merged {
+		if t.Waiting, err = p.mergedWaiting(ctx, number, pr, is.Body); err != nil {
+			p.log().Error("cannot read the CI handoffs of the pull request", "issue", number, "pull", pr.Number, "error", err)
+			return "", "", false
+		}
+	}
+	body, err = Apply(is.Body, Build(t))
+	if errors.Is(err, ErrMarkers) {
+		p.log().Warn("the pull request description has unbalanced or repeated next-actions markers; fix them by hand", "issue", number, "pull", pr.Number)
+		return "", "", false
+	}
+	if err != nil {
+		return "", "", false
+	}
+	return is.Body, body, true
 }
 
 // patches lists the patches of the pull request that no command applied: the description's, then

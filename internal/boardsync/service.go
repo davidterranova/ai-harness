@@ -23,6 +23,7 @@ type Forge interface {
 	forge.Labels
 	forge.PullRequests
 	forge.Parts
+	forge.Files
 	Boards() (forge.Boards, bool)
 }
 
@@ -328,6 +329,14 @@ func (s *Service) syncNextActions(ctx context.Context, number int64, d Decision)
 				s.log.Warn("cannot read the involvement level for the next-actions block", "issue", number, "error", err)
 			} else {
 				t.Autonomy = &a
+			}
+		}
+		if !is.Open {
+			// A closed ticket lists the CI changes its merged pull requests left waiting. When they
+			// cannot be read, its block and theirs are left as they are (NFR-4 of #499).
+			if t.Waiting, err = s.pulls().Waiting(ctx, number); err != nil {
+				s.log.Error("cannot read the CI handoffs for the next-actions block", "issue", number, "error", err)
+				return "", false
 			}
 		}
 		read = &t

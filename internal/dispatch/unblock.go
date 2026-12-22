@@ -118,12 +118,17 @@ func (s *Service) closeMergedPart(ctx context.Context, pull int64, merged *merge
 	return ticket, true, nil
 }
 
-// startUnblocked starts the recorded waiting parts that the close of an issue unblocks. The records
-// of a closed part's own split ticket are read; for an issue that is no part, those of every open
-// split ticket. A part that fails is logged and the others are still tried; the errors are returned
-// together.
+// startUnblocked starts the recorded waiting tickets that the close of an issue unblocks (TD-3 of
+// #490): the waiting parts recorded on split tickets (a closed part's own split ticket; for an issue
+// that is no part, every open split ticket), and the tickets that are not parts recorded as waiting on
+// their own, among the open tickets that `/ai start` would move and that the closed issue blocks. A
+// ticket that fails is logged and the others are still tried; the errors are returned together.
 func (s *Service) startUnblocked(ctx context.Context, closed int64, merged *mergedTickets) error {
-	splits, err := s.splitsWaitingOn(ctx, closed)
+	open, err := s.T.ListIssues(ctx, forge.ListFilter{Open: true})
+	if err != nil {
+		return fmt.Errorf("list open issues: %w", err)
+	}
+	splits, err := s.splitsWaitingOn(ctx, closed, open)
 	if err != nil {
 		return err
 	}
@@ -136,27 +141,32 @@ func (s *Service) startUnblocked(ctx context.Context, closed int64, merged *merg
 		}
 		records := waitingRecords(comments, s.Bot)
 		for _, part := range slices.Sorted(maps.Keys(records)) {
+			if part == split {
+				continue // a record of the split ticket on its own account is no part's
+			}
 			if err := s.startIfUnblocked(ctx, split, part, records[part], closed, merged); err != nil {
 				s.Log.Error("waiting part not started", "issue", split, "part", part, "error", err)
 				errs = append(errs, err)
 			}
 		}
 	}
+	for _, is := range open {
+		if err := s.startSelfWaiting(ctx, is, closed, merged); err != nil {
+			s.Log.Error("waiting ticket not started", "issue", is.Number, "blockers", []int64{closed}, "error", err)
+			errs = append(errs, err)
+		}
+	}
 	return errors.Join(errs...)
 }
 
 // splitsWaitingOn returns the split tickets whose waiting records the close of an issue may concern.
-func (s *Service) splitsWaitingOn(ctx context.Context, closed int64) ([]int64, error) {
+func (s *Service) splitsWaitingOn(ctx context.Context, closed int64, open []forge.Issue) ([]int64, error) {
 	parent, err := s.T.PartOf(ctx, closed)
 	switch {
 	case err == nil:
 		return []int64{parent}, nil
 	case !errors.Is(err, forge.ErrNotFound):
 		return nil, fmt.Errorf("parent of #%d: %w", closed, err)
-	}
-	open, err := s.T.ListIssues(ctx, forge.ListFilter{Open: true})
-	if err != nil {
-		return nil, fmt.Errorf("list open issues: %w", err)
 	}
 	var out []int64
 	for _, is := range open {
@@ -167,10 +177,50 @@ func (s *Service) splitsWaitingOn(ctx context.Context, closed int64) ([]int64, e
 	return out, nil
 }
 
-// startIfUnblocked moves a recorded waiting part when closed is one of its blockers and every blocker
-// is now closed with a merge. A part that is no longer where `/ai start` moves it from stays (EC-16);
-// one with a blocker closed without a merge stays too, and gets a comment that says so (FR-24).
-func (s *Service) startIfUnblocked(ctx context.Context, split, part, record, closed int64, merged *mergedTickets) error {
+// startSelfWaiting starts an open ticket that is recorded as waiting on its own account, when the
+// closed issue blocks it (TD-3 of #490). A ticket `/ai start` would not move, one the closed issue
+// does not block, and one with no record of its own are left alone; only a matching one costs the
+// read of its comments.
+func (s *Service) startSelfWaiting(ctx context.Context, is forge.Issue, closed int64, merged *mergedTickets) error {
+	if is.IsPull || is.HasLabel(labelIgnore) {
+		return nil
+	}
+	w, st, ok := s.currentState(is)
+	if !ok || !nextactions.StartWaits(is, w, st) {
+		return nil
+	}
+	blockers, err := s.T.ListBlockedBy(ctx, is.Number)
+	if err != nil {
+		// A repository with dependencies disabled has no waiting ticket of this kind (A-4 of #490).
+		s.Log.Warn("waiting ticket not checked: its blockers cannot be read", "issue", is.Number, "blockers", []int64{closed}, "error", err)
+		return nil
+	}
+	if !slices.Contains(blockers, closed) {
+		return nil
+	}
+	comments, err := s.T.ListComments(ctx, is.Number)
+	if err != nil {
+		return fmt.Errorf("list comments of #%d: %w", is.Number, err)
+	}
+	record := waitingRecords(comments, s.Bot)[is.Number]
+	if record == 0 {
+		return nil
+	}
+	return s.startIfUnblocked(ctx, is.Number, is.Number, record, closed, merged)
+}
+
+// startIfUnblocked moves a recorded waiting ticket when every blocker is now closed with a merge, and
+// closed, when not 0, is one of them. holder is the ticket the record is on: the split ticket of a
+// part, or the ticket itself when it waits on its own account (then its run is queued as an engine
+// run, TD-4 of #490). closed is 0 for the recheck of the job that wrote the record (recheckWaiting). A
+// ticket that is no longer where `/ai start` moves it from stays (EC-16); one with a blocker closed
+// without a merge stays too, and gets a comment that says so (FR-24).
+func (s *Service) startIfUnblocked(ctx context.Context, holder, part, record, closed int64, merged *mergedTickets) error {
+	self := holder == part
+	kind := "part"
+	if self {
+		kind = "ticket"
+	}
 	blockers, err := s.T.ListBlockedBy(ctx, part)
 	if errors.Is(err, forge.ErrNotFound) {
 		return nil
@@ -178,7 +228,7 @@ func (s *Service) startIfUnblocked(ctx context.Context, split, part, record, clo
 	if err != nil {
 		return fmt.Errorf("list the issues blocking #%d: %w", part, err)
 	}
-	if !slices.Contains(blockers, closed) {
+	if closed != 0 && !slices.Contains(blockers, closed) {
 		return nil // this close does not concern the part (FR-25)
 	}
 	p, err := s.T.GetIssue(ctx, part)
@@ -187,7 +237,7 @@ func (s *Service) startIfUnblocked(ctx context.Context, split, part, record, clo
 	}
 	m, state, why := s.startMove(p)
 	if why != "" {
-		s.Log.Info("recorded waiting part not moved", "issue", split, "part", part, "blockers", blockers, "reason", why)
+		s.Log.Info("recorded waiting "+kind+" not moved", "issue", holder, "part", part, "blockers", blockers, "reason", why)
 		return nil
 	}
 	done, unmerged, err := s.closedBlockers(ctx, blockers, merged)
@@ -195,27 +245,38 @@ func (s *Service) startIfUnblocked(ctx context.Context, split, part, record, clo
 		return err // done is nil while a blocker is open: the part still waits
 	}
 	if len(unmerged) > 0 {
-		s.Log.Info("waiting part left in place: a blocker closed without a merge", "issue", split, "part", part, "blockers", unmerged)
-		return s.sayOnce(ctx, part, fmt.Sprintf(unmergedBlockerFmt, part, record), fmt.Sprintf(
-			"**ai-harness**: this part waited for %s, which closed without a merged pull request, so it did not start on its own. Comment `/ai start` on it to start it.",
-			nextactions.Refs(unmerged)))
+		s.Log.Info("waiting "+kind+" left in place: a blocker closed without a merge", "issue", holder, "part", part, "blockers", unmerged)
+		text := "**ai-harness**: this part waited for %s, which closed without a merged pull request, so it did not start on its own. Comment `/ai start` on it to start it."
+		if self {
+			text = "**ai-harness**: this ticket waited for %s, which closed without a merged pull request, so it did not start on its own. Comment `/ai start` to start it."
+		}
+		return s.sayOnce(ctx, part, fmt.Sprintf(unmergedBlockerFmt, part, record), fmt.Sprintf(text, nextactions.Refs(unmerged)))
 	}
 	if s.Paused { // HARNESS_PAUSED: a move now would leave the part with no agent; `/ai start` starts it later
-		s.Log.Warn("waiting part left in place: the harness is paused", "issue", split, "part", part, "blockers", done)
+		s.Log.Warn("waiting "+kind+" left in place: the harness is paused", "issue", holder, "part", part, "blockers", done)
 		return nil
 	}
 	if s.jobOver() {
-		s.Log.Warn("waiting part not started: the job deadline has passed", "issue", split, "part", part, "blockers", done)
+		s.Log.Warn("waiting "+kind+" not started: the job deadline has passed", "issue", holder, "part", part, "blockers", done)
 		return nil
 	}
-	line, _, err := s.movePart(ctx, split, p, state, m)
+	line, _, err := s.movePart(ctx, holder, p, state, m)
 	if err != nil {
-		return fmt.Errorf("move the part #%d to %s: %w", part, m.To.Column, err)
+		return fmt.Errorf("move the %s #%d to %s: %w", kind, part, m.To.Column, err)
 	}
-	s.Log.Info("waiting part started on its own", "issue", split, "part", part, "blockers", done, "unblocked_by", closed, "from", state.ID, "to", m.To.ID)
-	return s.sayOnce(ctx, split, fmt.Sprintf(autoStartedFmt, part, record), fmt.Sprintf(
-		"**ai-harness**: #%d closed with a merge, and it was the last issue blocking part #%d %s, so the part started on its own: %s",
-		closed, part, p.Title, line))
+	s.Log.Info("waiting "+kind+" started on its own", "issue", holder, "part", part, "blockers", done, "unblocked_by", closed, "from", state.ID, "to", m.To.ID)
+	marker := fmt.Sprintf(autoStartedFmt, part, record)
+	switch {
+	case !self:
+		return s.sayOnce(ctx, holder, marker, fmt.Sprintf(
+			"**ai-harness**: #%d closed with a merge, and it was the last issue blocking part #%d %s, so the part started on its own: %s",
+			closed, part, p.Title, line))
+	case closed != 0:
+		return s.sayOnce(ctx, holder, marker, fmt.Sprintf(
+			"**ai-harness**: #%d closed with a merge, and it was the last issue blocking this ticket, so it started on its own: %s", closed, line))
+	}
+	return s.sayOnce(ctx, holder, marker, fmt.Sprintf(
+		"**ai-harness**: %s, the issues blocking this ticket, are closed with a merge, so it started on its own: %s", nextactions.Refs(done), line))
 }
 
 // closedBlockers returns the blockers that still exist, all closed, and among them those closed
@@ -317,4 +378,48 @@ func (m *mergedTickets) has(ctx context.Context, ticket int64) (bool, error) {
 		return false, err
 	}
 	return m.tickets[ticket], nil
+}
+
+// waitingFlags says that the flags of a refused command do not apply to the start on its own (A-9 of
+// #490); empty for a command with none.
+func waitingFlags(cmd Command) string {
+	if cmd.Override.empty() {
+		return ""
+	}
+	return "\n\nIts flags (`--model`, `--effort`, `--budget`) will not apply when it starts on its own."
+}
+
+// leftWaiting notes, for the recheck of this job (recheckWaiting), a ticket that is not a part that a
+// start left waiting for its open blockers, with the waiting record in its reply or note (TD-5 of #490).
+func (s *Service) leftWaiting(number int64, blockers []int64) {
+	s.Log.Info("ticket recorded as waiting", "issue", number, "blockers", blockers)
+	if !slices.Contains(s.waited, number) {
+		s.waited = append(s.waited, number)
+	}
+}
+
+// recheckWaiting reads again the blockers of each ticket this job left waiting, once its record is
+// posted: a blocker that closed with a merge between the first read and the record leaves no close
+// event to start the ticket, so the ticket starts here, as the job of the close would, under the same
+// record (NFR-1 of #490).
+func (s *Service) recheckWaiting(ctx context.Context) error {
+	waited := s.waited
+	s.waited = nil
+	var errs []error
+	for _, n := range waited {
+		comments, err := s.T.ListComments(ctx, n)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("list comments of #%d: %w", n, err))
+			continue
+		}
+		record := waitingRecords(comments, s.Bot)[n]
+		if record == 0 {
+			continue // the reply that holds the record was not posted
+		}
+		if err := s.startIfUnblocked(ctx, n, n, record, 0, &mergedTickets{t: s.T}); err != nil {
+			s.Log.Error("waiting ticket not started", "issue", n, "error", err)
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
 }

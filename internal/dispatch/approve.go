@@ -122,7 +122,18 @@ func (s *Service) approve(ctx context.Context, number int64, cmd Command) error 
 		return s.refuse(ctx, number, cmd, fmt.Sprintf("Workflow `%s` has no single state to move an approved ticket to from **%s**.", w.Ref(), state.Column))
 	}
 	if len(parts) == 0 {
-		if m, starts := w.MoveFor(next, workflow.VerbStart); starts && cmd.Override.Start {
+		// The `Depends on` lines are read as the description is now, checked, then recorded before any
+		// status change, so every start check that follows sees them (FR-9, FR-11, TD-8 of #490).
+		deps := dependencies(ticketText(is.Body))
+		faults, err := s.dependsFaults(ctx, number, deps)
+		if err != nil {
+			return s.refuse(ctx, number, cmd, fmt.Sprintf("❌ Not approved: the `Depends on` lines could not be checked (%s). Nothing changed: comment `/ai approve` again to retry.", oneLine(err.Error())))
+		}
+		if len(faults) > 0 {
+			return s.refuse(ctx, number, cmd, dependsStop(faults, state.Column))
+		}
+		refused := s.recordDepends(ctx, number, dependsRefs(deps))
+		if m, starts := w.MoveFor(next, workflow.VerbStart); starts && cmd.Override.Start && len(refused) == 0 {
 			return s.approveAndStart(ctx, cmd, is, w, next, m, approvalVerdictNote(verdict, hasVerdict, false))
 		}
 		ignored := ignoredOverride(cmd)
@@ -138,14 +149,22 @@ func (s *Service) approve(ctx context.Context, number int64, cmd Command) error 
 			return err
 		}
 		s.setAgentLabel(ctx, number, "")
-		started := s.approvalStart(ctx, number, w, next, cmd)
-		return s.replyNext(ctx, number, cmd, fmt.Sprintf("✅ Approved: the ticket moves to **%s**.%s%s%s%s", next.Column, nothingToStart(cmd, w, next), ignored, approvalVerdictNote(verdict, hasVerdict, false), started), number, false)
+		nothing, started := nothingToStart(cmd, w, next), ""
+		if len(refused) > 0 { // FR-12: the approval stands, and no start follows it
+			nothing, started = "", "\n\n"+notRecordedNote(refused)
+		} else {
+			started = s.approvalStart(ctx, number, w, next, cmd)
+		}
+		return s.replyNext(ctx, number, cmd, fmt.Sprintf("✅ Approved: the ticket moves to **%s**.%s%s%s%s", next.Column, nothing, ignored, approvalVerdictNote(verdict, hasVerdict, false), started), number, false)
 	}
 	// The `After:` lines are read as the description is now, a person's edits included (FR-5), and
 	// checked before anything is created (FR-6).
 	after, faults := splitOrder(parts, false)
 	if len(faults) > 0 {
 		return s.refuse(ctx, number, cmd, orderStop(faults, state.Column))
+	}
+	if stop := s.splitDependsStop(ctx, is, parts, state); stop != "" {
+		return s.refuse(ctx, number, cmd, stop)
 	}
 	designLink := ""
 	if planner.CanDesign {
@@ -176,18 +195,22 @@ func (s *Service) approve(ctx context.Context, number int64, cmd Command) error 
 	if refused := s.blockPartsByOrder(ctx, number, created, after); len(refused) > 0 {
 		head += fmt.Sprintf("These part dependencies of the `After:` lines were not recorded (see the log): %s. Add them on the platform by hand, or comment `/ai approve` again.\n\n", strings.Join(refused, ", "))
 	}
+	dependsRefused := s.recordPartDepends(ctx, parts, created)
+	if len(dependsRefused) > 0 {
+		head += fmt.Sprintf("These dependencies of the `Depends on` lines were not recorded (see the log): %s. No part is started: add them on the platform by hand, or comment `/ai approve` again, then `/ai start`.\n\n", strings.Join(dependsRefused, ", "))
+	}
 	if keeps {
 		head += fmt.Sprintf("Parent branch: `%s`, with the draft pull request %s. The parts merge into it.\n\n", parent.Name, parent.PR.URL)
 	}
 	agents, waiting := false, ""
 	auto := false
-	if !cmd.Override.Start {
+	if !cmd.Override.Start && len(dependsRefused) == 0 {
 		// FR-12 of #438: under `auto`, a person's approval of a split starts its parts as `--start` does.
 		if auto, err = s.isAuto(ctx, number); err != nil {
 			s.Log.Error("parts not started by the engine: the involvement level cannot be read", "issue", number, "error", err)
 		}
 	}
-	if cmd.Override.Start || auto {
+	if (cmd.Override.Start || auto) && len(dependsRefused) == 0 { // TD-9 of #490
 		// After the part dependencies, so a part that comes after another one waits for it (FR-3 of #428).
 		var started string
 		queued := len(s.opened)
@@ -307,6 +330,9 @@ func (s *Service) approveInSplit(ctx context.Context, cmd Command, is forge.Issu
 	if len(faults) > 0 {
 		return s.refuse(ctx, is.Number, cmd, orderStop(faults, state.Column))
 	}
+	if stop := s.splitDependsStop(ctx, is, parts, state); stop != "" {
+		return s.refuse(ctx, is.Number, cmd, stop)
+	}
 	existing, err := s.partsOf(ctx, is.Number)
 	if err != nil {
 		return err
@@ -316,7 +342,24 @@ func (s *Service) approveInSplit(ctx context.Context, cmd Command, is forge.Issu
 	if refused := s.blockPartsByOrder(ctx, is.Number, tickets, after); len(refused) > 0 {
 		note = fmt.Sprintf("These part dependencies of the `After:` lines were not recorded (see the log): %s. Add them on the platform by hand, or comment `/ai approve` again.\n", strings.Join(refused, ", "))
 	}
+	if refused := s.recordPartDepends(ctx, parts, tickets); len(refused) > 0 {
+		note += fmt.Sprintf("These dependencies of the `Depends on` lines were not recorded (see the log): %s. Add them on the platform by hand, or comment `/ai approve` again.\n", strings.Join(refused, ", "))
+	}
 	return s.splitReply(ctx, is.Number, cmd, is.Number, note)
+}
+
+// splitDependsStop checks the `Depends on` lines of a split before anything is created or recorded
+// (FR-11): stop is the reply that refuses the approval, empty when the lines are right.
+func (s *Service) splitDependsStop(ctx context.Context, is forge.Issue, parts []subticket, state workflow.State) string {
+	_, architect := architectSplitSection(is.Body)
+	faults, err := s.splitDependsFaults(ctx, is.Number, ticketText(is.Body), parts, architect)
+	if err != nil {
+		return fmt.Sprintf("❌ Not approved: the `Depends on` lines could not be checked (%s). Nothing was created, and the ticket stays in **%s**: comment `/ai approve` again to retry.", oneLine(err.Error()), state.Column)
+	}
+	if len(faults) > 0 {
+		return dependsStop(faults, state.Column)
+	}
+	return ""
 }
 
 // partTickets maps the parts of a split to their tickets by title, in the order of the split, and

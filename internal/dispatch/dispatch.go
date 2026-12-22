@@ -144,6 +144,9 @@ type Service struct {
 	// opened holds the parts this job opened (fix parts) or moved (`/ai start` on a split ticket);
 	// RunOpened runs their state agents (TD-2).
 	opened []openedPart
+	// waited holds the tickets that are not parts that a start of this job left waiting for open
+	// blockers; RunOpened reads their blockers again (recheckWaiting, NFR-1 of #490).
+	waited []int64
 	// gateRead is set once the gate has read the repository's deferred tickets, and gateUntil is the
 	// latest pending reset time it knows of: no agent starts before it (gate).
 	gateRead  bool
@@ -340,6 +343,8 @@ func (s *Service) handle(ctx context.Context, number int64, cmd Command) error {
 		return s.migrate(ctx, number, cmd)
 	case "apply-ci":
 		return s.applyCI(ctx, number, cmd)
+	case "dismiss-ci":
+		return s.dismissCI(ctx, number, cmd)
 	case "resolve-conflicts":
 		return s.resolveConflicts(ctx, number, cmd)
 	default:
@@ -348,11 +353,11 @@ func (s *Service) handle(ctx context.Context, number int64, cmd Command) error {
 }
 
 // commandList is the help line of unknown commands.
-const commandList = "`/ai ask <question>`, `/ai fix <what to change>`, `/ai approve`, `/ai start`, `/ai design`, `/ai refine`, `/ai reproduce`, `/ai back`, `/ai retry`, `/ai stop`, `/ai resume`, `/ai migrate <workflow>@<version>`, `/ai apply-ci <digest>`, `/ai resolve-conflicts [guidance]`"
+const commandList = "`/ai ask <question>`, `/ai fix <what to change>`, `/ai approve`, `/ai start`, `/ai design`, `/ai refine`, `/ai reproduce`, `/ai back`, `/ai retry`, `/ai stop`, `/ai resume`, `/ai migrate <workflow>@<version>`, `/ai apply-ci <digest>`, `/ai dismiss-ci <digest>`, `/ai resolve-conflicts [guidance]`"
 
 // commandVerbs are the verbs of the commands, as commandList names them.
 var commandVerbs = []string{"ask", "fix", "approve", workflow.VerbStart, workflow.VerbDesign, workflow.VerbRefine, workflow.VerbReproduce, workflow.VerbBack,
-	"retry", "stop", "resume", "migrate", "apply-ci", "resolve-conflicts"}
+	"retry", "stop", "resume", "migrate", "apply-ci", "dismiss-ci", "resolve-conflicts"}
 
 // stop pauses the agents of a ticket: no agent starts while it has ai/paused, and a run already
 // going stops before it pushes or posts (stateRun.checkStopped). On a pull request it pauses the
