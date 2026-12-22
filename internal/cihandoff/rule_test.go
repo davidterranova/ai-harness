@@ -29,13 +29,19 @@ func found(content string) File { return File{Content: content, SHA: "sha", Foun
 func TestHolds(t *testing.T) {
 	// The fixtures come from this repository's history: #269's change (applied in 7cf3424), the file
 	// after 7cf3424 and after d061bb6, which rewrote comment lines, among them the three context
-	// lines that end #269's last hunk; and a change to agents.yaml written against 7cf3424's file
-	// that nobody applied, as #454's was when d061bb6 changed other lines of it.
+	// lines that end #269's last hunk. And the CI patch handed over in #440's thread, which nobody
+	// applied until b5f7335: its agents.yaml change against d061bb6's file, which changed other lines
+	// of agents.yaml after the change was handed over (EC-2), and its digest.yaml change against main
+	// before b5f7335 (AC-3); then both against b5f7335, which applied them.
 	pr269 := readFixture(t, "pr269.patch")
-	pr454 := readFixture(t, "pr454-like.patch")
+	pr440Agents := readFixture(t, "pr440-agents.patch")
+	pr440Digest := readFixture(t, "pr440-digest.patch")
 	before := readFixture(t, "agents-before-269.yaml")
 	after269 := readFixture(t, "agents-7cf3424.yaml")
 	afterD061 := readFixture(t, "agents-d061bb6.yaml")
+	agentsApplied := readFixture(t, "agents-b5f7335.yaml")
+	digestMain := readFixture(t, "digest-a83e8f6.yaml")
+	digestApplied := readFixture(t, "digest-b5f7335.yaml")
 	change := section("@@ -1,3 +1,3 @@\n a\n-old\n+new\n c\n")
 	tests := []struct {
 		name, patch string
@@ -45,8 +51,11 @@ func TestHolds(t *testing.T) {
 		{"#269 against the file it applied", pr269, found(after269), true},
 		{"#269 after d061bb6 rewrote its last context lines (EC-3)", pr269, found(afterD061), true},
 		{"#269 against the file before it", pr269, found(before), false},
-		{"an unapplied change after d061bb6 changed other lines (EC-2)", pr454, found(afterD061), false},
-		{"the same change before d061bb6", pr454, found(after269), false},
+		{"an unapplied change after d061bb6 changed other lines (EC-2)", pr440Agents, found(afterD061), false},
+		{"the same change before d061bb6", pr440Agents, found(after269), false},
+		{"the same change once b5f7335 applied it", pr440Agents, found(agentsApplied), true},
+		{"#440's digest.yaml change against main (AC-3)", pr440Digest, found(digestMain), false},
+		{"#440's digest.yaml change once b5f7335 applied it", pr440Digest, found(digestApplied), true},
 		{"a change applied", change, found("a\nnew\nc\n"), true},
 		{"a change applied, its context changed", change, found("x\nnew\ny\n"), true},
 		{"a change never applied", change, found("a\nold\nc\n"), false},
