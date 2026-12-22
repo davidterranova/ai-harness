@@ -1,0 +1,16 @@
+diff --git a/.gitea/workflows/agents.yaml b/.gitea/workflows/agents.yaml
+index cfd25fdd432e3be562447460a11831d191f77079..1a78170f60faeb3ad192d4a9513b8c55ef881d79 100644
+--- a/.gitea/workflows/agents.yaml
++++ b/.gitea/workflows/agents.yaml
+@@ -30,9 +30,10 @@ jobs:
+     # in a Colima VM) and the ThinkCentre (amd64), not to the Pi, which is too slow for them. The
+     # image is multi-arch (#12). They queue while every `agent` slot is busy.
+     runs-on: agent
+-    timeout-minutes: 55
++    timeout-minutes: 60
+     container:
+       image: git.cbx95.kitesize.fr/ai-bot/harness-runner:main-go
++      options: --privileged
+       credentials:
+         username: ai-bot
+         password: ${{ secrets.AI_BOT_TOKEN }}

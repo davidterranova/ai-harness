@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"regexp"
+	"sort"
 	"strings"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/cihandoff"
@@ -19,16 +20,6 @@ import (
 // looks at the pull requests merged for it and says so on the ticket if a CI change they handed
 // over is not on the default branch.
 
-// ciEntry is one handed-over path, with the blobs before and after the agent's change; a zero
-// blob is "no file" (a new file before, a deleted one after), as in git's index lines.
-type ciEntry struct {
-	Path string `json:"path"`
-	From string `json:"from"`
-	To   string `json:"to"`
-}
-
-const zeroBlob = "0000000000000000000000000000000000000000"
-
 var (
 	// indexLine is the blob line of a patch made with --full-index.
 	indexLine = regexp.MustCompile(`(?m)^index ([0-9a-f]{40})\.\.([0-9a-f]{40})`)
@@ -39,11 +30,11 @@ var (
 
 // entries are the blobs of each handed-over path, read from its patch. A path whose patch has no
 // blob line (a mode change only) is left out: there is no content to look for.
-func (c ciChanges) entries() []ciEntry {
-	var out []ciEntry
+func (c ciChanges) entries() []cihandoff.Entry {
+	var out []cihandoff.Entry
 	for _, p := range c.paths() {
 		if m := indexLine.FindStringSubmatch(c[p]); m != nil {
-			out = append(out, ciEntry{Path: p, From: m[1], To: m[2]})
+			out = append(out, cihandoff.Entry{Path: p, From: m[1], To: m[2]})
 		}
 	}
 	return out
@@ -54,28 +45,6 @@ func (c ciChanges) entries() []ciEntry {
 func handoffMarker(c ciChanges) string {
 	raw, _ := json.Marshal(c.entries()) // a slice of plain structs always marshals
 	return "<!-- ai-harness:ci-handoff " + string(raw) + " -->"
-}
-
-// handoffEntries reads the markers of a text, in order.
-func handoffEntries(text string) []ciEntry {
-	var out []ciEntry
-	for _, m := range cihandoff.MarkerRe.FindAllStringSubmatch(text, -1) {
-		var es []ciEntry
-		if json.Unmarshal([]byte(m[1]), &es) == nil {
-			out = append(out, es...)
-		}
-	}
-	return out
-}
-
-// applied tells whether the default branch holds the change: the file is gone when the agent
-// deleted it, and otherwise exists and differs from what the agent started from. A human may adapt
-// the patch before applying it, so its exact result is not required.
-func (e ciEntry) applied(content, sha string, exists bool) bool {
-	if e.To == zeroBlob {
-		return !exists
-	}
-	return exists && sha != e.From
 }
 
 // HandoffCheck reports, on a ticket that closed, the CI changes handed over in its merged pull
@@ -110,6 +79,7 @@ func (h HandoffCheck) AfterClose(ctx context.Context, number int64) error {
 	}
 	var told []forge.Comment
 	base := ""
+	var tree *cihandoff.Tree
 	for _, pr := range merged {
 		if n, ok := LinkedIssue(pr); !ok || n != number || !strings.EqualFold(pr.Author, h.Bot) {
 			continue // a person's pull request hands nothing over
@@ -121,11 +91,12 @@ func (h HandoffCheck) AfterClose(ctx context.Context, number int64) error {
 			if base, err = h.T.DefaultBranch(ctx); err != nil {
 				return err
 			}
+			tree = DefaultTree(h.T, base)
 		}
 		if h.saidOn(told, pr.Number) {
 			continue
 		}
-		missing, err := h.unapplied(ctx, pr, base)
+		missing, err := h.unapplied(ctx, pr, tree)
 		if err != nil {
 			return err
 		}
@@ -151,42 +122,63 @@ func (h HandoffCheck) saidOn(comments []forge.Comment, pr int64) bool {
 	return false
 }
 
-// unapplied lists the paths the pull request handed over that the default branch does not hold.
-// The description holds the first handoff and the bot's comments the later ones; a later handoff
-// of a path replaces the earlier.
-func (h HandoffCheck) unapplied(ctx context.Context, pr forge.PullRequest, base string) ([]string, error) {
-	latest := map[string]ciEntry{}
-	var order []string
-	add := func(es []ciEntry) {
-		for _, e := range es {
-			if _, seen := latest[e.Path]; !seen {
-				order = append(order, e.Path)
-			}
-			latest[e.Path] = e
-		}
-	}
-	add(handoffEntries(pr.Body))
+// unapplied lists the paths of the pull request's waiting handoffs that the default branch does not
+// hold (cihandoff.Waiting). The description holds the first handoff and the bot's comments the later
+// ones; a later handoff of a path replaces the earlier.
+func (h HandoffCheck) unapplied(ctx context.Context, pr forge.PullRequest, tree *cihandoff.Tree) ([]string, error) {
 	comments, err := h.T.ListComments(ctx, pr.Number)
 	if err != nil {
 		return nil, fmt.Errorf("list comments of #%d: %w", pr.Number, err)
 	}
-	for _, c := range comments {
-		if strings.EqualFold(c.Author, h.Bot) {
-			add(handoffEntries(c.Body))
-		}
+	texts := BotTexts(pr, comments, h.Bot)
+	waiting, err := cihandoff.Waiting(ctx, cihandoff.Read(texts), tree)
+	if err != nil {
+		return nil, err
 	}
 	var missing []string
-	for _, p := range order {
-		content, sha, err := h.T.FileContent(ctx, base, p)
-		exists := err == nil
-		if err != nil && !errors.Is(err, forge.ErrNotFound) {
-			return nil, fmt.Errorf("read %s on %s: %w", p, base, err)
-		}
-		if !latest[p].applied(content, sha, exists) {
-			missing = append(missing, p)
+	seen := map[string]bool{}
+	for _, w := range waiting {
+		for _, p := range w.Unapplied {
+			if !seen[p] {
+				seen[p] = true
+				missing = append(missing, p)
+			}
 		}
 	}
 	return missing, nil
+}
+
+// BotTexts are the texts of a pull request the harness account wrote, in thread order: its
+// description when the harness opened it, then its comments by id.
+func BotTexts(pr forge.PullRequest, comments []forge.Comment, bot string) []cihandoff.Text {
+	var texts []cihandoff.Text
+	if strings.EqualFold(pr.Author, bot) {
+		texts = append(texts, cihandoff.Text{Body: pr.Body, Where: "the description"})
+	}
+	sorted := append([]forge.Comment(nil), comments...)
+	sort.SliceStable(sorted, func(i, j int) bool { return sorted[i].ID < sorted[j].ID })
+	for _, c := range sorted {
+		if strings.EqualFold(c.Author, bot) {
+			texts = append(texts, cihandoff.Text{Body: c.Body, CommentID: c.ID, Where: fmt.Sprintf("[a comment](%s#issuecomment-%d)", pr.URL, c.ID)})
+		}
+	}
+	return texts
+}
+
+// DefaultTree is the default branch of a repository, read through the forge, each path once.
+func DefaultTree(files interface {
+	FileContent(ctx context.Context, branch, path string) (content, sha string, err error)
+}, branch string) *cihandoff.Tree {
+	return cihandoff.NewTree(func(ctx context.Context, p string) (cihandoff.File, error) {
+		content, sha, err := files.FileContent(ctx, branch, p)
+		switch {
+		case errors.Is(err, forge.ErrNotFound):
+			return cihandoff.File{}, nil
+		case err != nil:
+			return cihandoff.File{}, fmt.Errorf("read %s on %s: %w", p, branch, err)
+		}
+		return cihandoff.File{Content: content, SHA: sha, Found: true}, nil
+	})
 }
 
 func unappliedComment(pr forge.PullRequest, base string, missing []string) string {
