@@ -148,7 +148,9 @@ func (s *Service) movePart(ctx context.Context, parent int64, p forge.Issue, fro
 	case p.HasLabel(labelPaused):
 		return line + "; it is paused (`ai/paused`), so no agent starts until `/ai resume` on it.", false, nil
 	}
-	if o := (openedPart{ticket: parent, part: p.Number}); !slices.Contains(s.opened, o) {
+	// A ticket that starts on its own account (parent is the ticket) runs as the engine's: nobody asked
+	// for it in this job, so it starts only while the job has its time (TD-4 of #490).
+	if o := (openedPart{ticket: parent, part: p.Number, engine: parent == p.Number}); !slices.Contains(s.opened, o) {
 		s.opened = append(s.opened, o)
 	}
 	return line + fmt.Sprintf("; the `%s` agent starts.", m.To.OnEnter.Agent), true, nil

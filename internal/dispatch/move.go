@@ -129,11 +129,25 @@ func (s *Service) stayRecord(ctx context.Context, number int64, m stateMove) str
 	return m.Record(entry)
 }
 
-// startWaits refuses `/ai start` on a part of a split ticket that an open issue blocks, or whose
-// blockers cannot be read: the part stays where it is. It returns true when it answered the command.
-// Only the command is guarded: a card moved by hand moves as before.
+// startWaits refuses `/ai start` on a ticket that an open issue blocks, or on a part whose blockers
+// cannot be read: the ticket stays where it is. A ticket that is not a part is recorded as waiting,
+// and starts on its own once its blockers close with a merge (#490); one whose blockers cannot be read
+// moves. It returns true when it answered the command. Only the command is guarded: a card moved by
+// hand moves as before.
 func (s *Service) startWaits(ctx context.Context, is forge.Issue, w workflow.Workflow, state workflow.State, cmd Command) (bool, error) {
 	parent, open, err := nextactions.WaitsFor(ctx, s.T, is, w, state)
+	if errors.Is(err, nextactions.ErrBlockersUnread) {
+		s.Log.Warn("start not held: the blockers cannot be read", "issue", is.Number, "author", cmd.Author, "error", err)
+		return false, nil
+	}
+	if err == nil && parent == 0 && len(open) > 0 {
+		s.Log.Info("start refused: open issues block the ticket", "issue", is.Number, "blockers", open, "author", cmd.Author)
+		s.leftWaiting(is.Number, open)
+		return true, s.declineOnce(ctx, is.Number, cmd, fmt.Sprintf(
+			"⏳ This ticket waits for %s, the open issues that block it, so it stays in **%s**. It starts on its own once they are all closed with a merge. "+
+				"To start it anyway, remove the dependency on the platform, then comment `/ai start` again.%s\n\n%s",
+			nextactions.Refs(open), state.Column, waitingFlags(cmd), waitingMarker(is.Number)))
+	}
 	if err != nil {
 		s.Log.Error("start refused: the blockers cannot be read", "issue", parent, "part", is.Number, "author", cmd.Author, "error", err)
 		return true, s.declineOnce(ctx, is.Number, cmd, fmt.Sprintf("Nothing moved: the blockers of this ticket could not be read (%s).\n\n[Run log](%s). Post the command again to retry.", oneLine(err.Error()), s.RunURL))
