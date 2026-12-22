@@ -15,6 +15,8 @@ const (
 	ApplyLead = "Read it, then apply it yourself"
 	// AppliedMarker is hidden in a handoff once it is applied, so a rerun finds the commit.
 	AppliedMarker = "<!-- ai-harness:ci-applied digest=%s commit=%s -->"
+	// DismissedMarker is hidden in a handoff once a person dismissed it: the digest and their login.
+	DismissedMarker = "<!-- ai-harness:ci-dismissed digest=%s by=%s -->"
 )
 
 var (
@@ -59,7 +61,19 @@ func markerValue(re *regexp.Regexp, text, digest string) string {
 // the line that says it was applied, and the hidden marker that holds the digest and the commit, on a
 // line of its own.
 func AppliedText(text string, start int, digest, commit, user string) string {
-	line := fmt.Sprintf("Applied in `%s` at @%s's request.\n%s\n\n", commit, user, fmt.Sprintf(AppliedMarker, digest, commit))
+	return replaceApply(text, start, fmt.Sprintf("Applied in `%s` at @%s's request.\n%s\n\n", commit, user, fmt.Sprintf(AppliedMarker, digest, commit)))
+}
+
+// DismissedText replaces the paragraph that says how to apply the patch whose block starts at start
+// with the line that names who dismissed it, and the hidden marker that holds the digest and that
+// person's login, on a line of its own. The patch and the handoff marker stay.
+func DismissedText(text string, start int, digest, user string) string {
+	return replaceApply(text, start, fmt.Sprintf("Dismissed at @%s's request: this change is not to be applied.\n%s\n\n", user, fmt.Sprintf(DismissedMarker, digest, user)))
+}
+
+// replaceApply puts line in place of the apply paragraph before the block at start (from ApplyLead
+// up to the block), or right before the block when there is none.
+func replaceApply(text string, start int, line string) string {
 	from := start
 	if lead := strings.LastIndex(text[:start], ApplyLead); lead >= 0 && !strings.Contains(text[lead:start], "</details>") {
 		from = lead
