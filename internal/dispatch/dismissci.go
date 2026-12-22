@@ -8,6 +8,7 @@ import (
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/cihandoff"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/nextactions"
 )
 
 // `/ai dismiss-ci <digest>` clears a waiting CI handoff of a merged pull request that a person made
@@ -119,7 +120,7 @@ func (s *Service) findDismissTarget(ctx context.Context, is forge.Issue, digest 
 		if err != nil {
 			return dismissTarget{}, false, fmt.Errorf("list comments of #%d: %w", pr.Number, err)
 		}
-		hs := cihandoff.Read(BotTexts(pr, comments, s.Bot))
+		hs := cihandoff.Read(nextactions.BotTexts(pr, comments, s.Bot))
 		for _, h := range hs {
 			if h.Digest == digest {
 				t, found = dismissTarget{pr: pr, handoff: h, handoffs: hs}, true
@@ -164,7 +165,7 @@ func (s *Service) notWaiting(ctx context.Context, t dismissTarget) (string, erro
 	if err != nil {
 		return "", fmt.Errorf("read the default branch: %w", err)
 	}
-	waiting, err := cihandoff.Waiting(ctx, []cihandoff.Handoff{h}, DefaultTree(s.T, base))
+	waiting, err := cihandoff.Waiting(ctx, []cihandoff.Handoff{h}, nextactions.DefaultTree(s.T, base))
 	if err != nil {
 		return "", err
 	}

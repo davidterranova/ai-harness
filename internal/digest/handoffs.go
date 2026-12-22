@@ -7,8 +7,8 @@ import (
 	"strings"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/cihandoff"
-	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/dispatch"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/nextactions"
 )
 
 // The CI changes merged pull requests handed over and that never reached the default branch: the
@@ -60,7 +60,7 @@ func waitingHandoffs(ctx context.Context, prs handoffSource, src Source, bot str
 			errs = append(errs, HandoffError{Number: pr.Number, Title: pr.Title, URL: pr.URL, Err: fmt.Errorf("list comments of #%d: %w", pr.Number, err)})
 			continue
 		}
-		hs := cihandoff.Read(dispatch.BotTexts(pr, comments, bot))
+		hs := cihandoff.Read(nextactions.BotTexts(pr, comments, bot))
 		if len(hs) == 0 {
 			continue
 		}
@@ -69,7 +69,7 @@ func waitingHandoffs(ctx context.Context, prs handoffSource, src Source, bot str
 			if err != nil {
 				return out, append(errs, HandoffError{Err: fmt.Errorf("read the default branch: %w", err)})
 			}
-			tree = dispatch.DefaultTree(src, base)
+			tree = nextactions.DefaultTree(src, base)
 		}
 		waiting, err := cihandoff.Waiting(ctx, hs, tree)
 		if err != nil {

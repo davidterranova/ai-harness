@@ -67,6 +67,9 @@ type Ticket struct {
 	// Patches are the CI patches the pull request the block is on hands over and nobody applied; only
 	// the block of a pull request has any.
 	Patches []Patch
+	// Waiting are the CI handoffs of the merged pull requests of a closed ticket that wait for a human
+	// (Pulls.Waiting); on a pull request's block, only that pull request's.
+	Waiting []Waiting
 	// WaitsFor are the open issues that keep `/ai start` from moving the ticket, a part of a split
 	// ticket (see WaitsFor). Empty when none does.
 	WaitsFor []int64
@@ -133,6 +136,7 @@ const askLine = "- `/ai ask <question>`: ask the assistant about this ticket. It
 func writeDone(b *strings.Builder, t Ticket) {
 	fmt.Fprintf(b, "%s is done: nothing is left to move or run.\n\n", subject(t))
 	b.WriteString("**Commands** (comment on the ticket):\n\n" + askLine)
+	writeWaiting(b, t.Waiting)
 }
 
 func (t Ticket) split() bool {

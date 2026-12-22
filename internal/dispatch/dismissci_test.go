@@ -86,7 +86,7 @@ func (e *dismissEnv) waitingOn(t *testing.T, number int64) []string {
 		}
 	}
 	comments := listComments(t, e.mem, number)
-	ws, err := cihandoff.Waiting(ctx, cihandoff.Read(BotTexts(pr, comments, "ai-bot")), DefaultTree(e.mem, "main"))
+	ws, err := cihandoff.Waiting(ctx, cihandoff.Read(nextactions.BotTexts(pr, comments, "ai-bot")), nextactions.DefaultTree(e.mem, "main"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -440,5 +440,55 @@ func TestDismissCIInTheHelp(t *testing.T) {
 	}
 	if !known {
 		t.Errorf("commandVerbs = %q", commandVerbs)
+	}
+}
+
+// noDefaultFiles is a forge whose default branch cannot be read.
+type noDefaultFiles struct{ *forge.Memory }
+
+func (noDefaultFiles) FileContent(context.Context, string, string) (string, string, error) {
+	return "", "", fmt.Errorf("boom")
+}
+
+// The block of a closed ticket and of its merged pull request keeps a line for a waiting handoff
+// until `/ai dismiss-ci` dismisses it (AC-31, AC-32, AC-33, AC-37 of #499).
+func TestTheBlocksAfterTheMergeKeepALineUntilTheDismissal(t *testing.T) {
+	ctx := context.Background()
+	e := newDismissEnv(t)
+	pr := e.mergedPull(t)
+	if err := e.mem.CloseIssue(ctx, 4); err != nil {
+		t.Fatal(err)
+	}
+	n, _ := e.svc.next()
+	is, err := e.mem.GetIssue(ctx, 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := n.Block(ctx, noDefaultFiles{e.mem}, is, 0, false); ok {
+		t.Error("a block is built while the default branch cannot be read (AC-37)")
+	}
+	if !strings.Contains(e.log.String(), "cannot read the CI handoffs") {
+		t.Errorf("log:\n%s", e.log.String())
+	}
+
+	e.svc.syncNext(ctx, 4)
+	command := fmt.Sprintf("(digest `%s`): apply the change in a pull request of your own, or comment `/ai dismiss-ci %s`.", e.digest, e.digest)
+	ticket := descriptionBlock(t, e.mem, 4)
+	if !strings.Contains(ticket, fmt.Sprintf("- `%s`, in the description of #%d %s", ciFile, pr.Number, command)) {
+		t.Errorf("ticket block (AC-32):\n%s", ticket)
+	}
+	if got := e.mem.Pulls[0].Body; !strings.Contains(got, fmt.Sprintf("- `%s`, in the description %s", ciFile, command)) {
+		t.Errorf("pull request block (AC-31):\n%s", got)
+	}
+	if block, _ := n.Block(ctx, e.mem, is, 0, false); !strings.Contains(block, command) {
+		t.Errorf("reply block:\n%s", block)
+	}
+
+	e.dismiss(t, 4, "dev", e.digest)
+	if got := descriptionBlock(t, e.mem, 4); strings.Contains(got, "never applied") {
+		t.Errorf("ticket block after the dismissal (AC-33):\n%s", got)
+	}
+	if got := e.mem.Pulls[0].Body; strings.Contains(got, "never applied") {
+		t.Errorf("pull request block after the dismissal (AC-33):\n%s", got)
 	}
 }
