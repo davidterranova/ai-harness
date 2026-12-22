@@ -57,18 +57,19 @@ func (r *stateRun) resumeGate() *resumeGate {
 func (r *stateRun) newGate() *resumeGate {
 	return &resumeGate{
 		budget: func(ctx context.Context) (float64, float64, error) {
-			spent := r.spentBefore + r.spent.CostUSD
+			budget, before := r.budget, r.spentBefore
+			if r.rebudget != nil {
+				b, sp, err := r.rebudget(ctx) // the size as it is now (EC-9)
+				if err != nil {
+					return 0, 0, err
+				}
+				budget, before = b.USD, sp
+			}
+			spent := before + r.spent.CostUSD
 			if r.cr != nil {
 				spent += r.cr.Spent.CostUSD
 			}
-			if r.rebudget == nil {
-				return r.budget, spent, nil
-			}
-			b, err := r.rebudget(ctx) // the size as it is now (EC-9)
-			if err != nil {
-				return 0, 0, err
-			}
-			return b.USD, spent, nil
+			return budget, spent, nil
 		},
 		paused: func(ctx context.Context) (bool, error) {
 			err := r.checkStopped(ctx)
@@ -78,6 +79,27 @@ func (r *stateRun) newGate() *resumeGate {
 			return false, err
 		},
 		pauseStops: true,
+	}
+}
+
+// budgetAgain is the rebudget of a run whose start check found the budget startUSD (0: no limit) and,
+// when it had a limit, the earlier spend spent. A run that started with no limit reads the earlier spend
+// at the resume, once the fresh budget has one: a size added during the run counts against everything
+// spent on the ticket (EC-9, EC-10).
+func budgetAgain(startUSD, spent float64, resolve func(context.Context) (resolvedBudget, error), spend func(context.Context) (float64, error)) func(context.Context) (resolvedBudget, float64, error) {
+	return func(ctx context.Context) (resolvedBudget, float64, error) {
+		b, err := resolve(ctx)
+		if err != nil {
+			return resolvedBudget{}, 0, err
+		}
+		if startUSD > 0 || b.USD <= 0 {
+			return b, spent, nil
+		}
+		before, err := spend(ctx)
+		if err != nil {
+			return resolvedBudget{}, 0, err
+		}
+		return b, before, nil
 	}
 }
 

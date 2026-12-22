@@ -469,9 +469,9 @@ func (rr *resolveRun) resolve(ctx context.Context) error {
 	if err != nil {
 		return rr.fail(ctx, err)
 	}
+	var spent float64
 	if budget := tb.USD; budget > 0 {
-		spent, err := rr.spend(ctx, comments)
-		if err != nil {
+		if spent, err = rr.spend(ctx, comments); err != nil {
 			return rr.fail(ctx, fmt.Errorf("spend of #%d: %w", n, err))
 		}
 		switch {
@@ -481,15 +481,25 @@ func (rr *resolveRun) resolve(ctx context.Context) error {
 		case spent >= budget:
 			return rr.end(ctx, resolveBudget, s.ticketBudgetReached(r.agent.Name, resolveVerb, abandoned, spent, tb))
 		}
-		r.budget, r.spentBefore = budget, spent // for the turn-limit resume (resumeGate)
-		r.rebudget = func(ctx context.Context) (resolvedBudget, error) {
+	}
+	// For the turn-limit resume (resumeGate), whatever the start budget: a size added during the run
+	// counts there (EC-9, EC-10).
+	r.budget, r.spentBefore = tb.USD, spent
+	r.rebudget = budgetAgain(tb.USD, spent,
+		func(ctx context.Context) (resolvedBudget, error) {
 			subject, err := rr.budgetSubject(ctx)
 			if err != nil {
 				return resolvedBudget{}, err
 			}
 			return s.ticketBudget(ctx, subject, comments)
-		}
-	}
+		},
+		func(ctx context.Context) (float64, error) {
+			sp, err := rr.spend(ctx, comments)
+			if err != nil {
+				return 0, fmt.Errorf("spend of #%d: %w", n, err)
+			}
+			return sp, nil
+		})
 	rr.ranAgent = true
 	t := task{fixed("the conflicts and your guidance", "shorten the guidance after the command", resolveTask(s.Repo, base, head, rr.conflicts, rr.cmd))}
 	out, err := r.resolveAndCheck(ctx, t, gitops.MergeResult{Conflicts: rr.conflicts}, false)
