@@ -291,6 +291,58 @@ func TestDigestNamesAnUnreadablePullRequest(t *testing.T) {
 	}
 }
 
+// failingFile fails the read of one path on the default branch.
+type failingFile struct {
+	*forge.Memory
+	path string
+}
+
+func (f failingFile) FileContent(ctx context.Context, branch, path string) (string, string, error) {
+	if path == f.path {
+		return "", "", errors.New("HTTP 502")
+	}
+	return f.Memory.FileContent(ctx, branch, path)
+}
+
+// failingDefaultBranch fails the read of the default branch.
+type failingDefaultBranch struct{ *forge.Memory }
+
+func (failingDefaultBranch) DefaultBranch(context.Context) (string, error) {
+	return "", errors.New("HTTP 502")
+}
+
+// A file of the default branch that cannot be read names each pull request that hands it over, with
+// the error, and the digest still lists the others (EC-12, NFR-4).
+func TestDigestNamesAPullRequestWithAnUnreadableFile(t *testing.T) {
+	mem := forge.NewMemory(workflow.ExclusiveScopes)
+	one := mergedPull(mem, "ai-bot", "main", "One", shown(change(digestWorkflow, "old", "new")))
+	two := mergedPull(mem, "ai-bot", "main", "Two", shown(change(digestWorkflow, "old", "newer")))
+	fine := mergedPull(mem, "ai-bot", "main", "Fine", shown(change(".gitea/workflows/b.yaml", "old", "new")))
+	mem.SetFile("main", ".gitea/workflows/b.yaml", "# head\nold\n# tail\n")
+	r := collectRepo(t, failingFile{mem, digestWorkflow})
+	out := render(r)
+	for _, want := range []string{
+		"- [homelab/h#" + num(one) + "](" + one.URL + ") One: could not be read: read " + digestWorkflow + " on main: HTTP 502\n",
+		"- [homelab/h#" + num(two) + "](" + two.URL + ") Two: could not be read: read " + digestWorkflow + " on main: HTTP 502\n",
+		"- [homelab/h#" + num(fine) + "](" + fine.URL + ") Fine: `.gitea/workflows/b.yaml`, in the description",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("digest misses %q:\n%s", want, out)
+		}
+	}
+}
+
+// When the default branch cannot be read, the digest is still collected, and its list names the
+// repository with the error (NFR-4, D-5).
+func TestDigestNamesAnUnreadableDefaultBranch(t *testing.T) {
+	mem := forge.NewMemory(workflow.ExclusiveScopes)
+	mergedPull(mem, "ai-bot", "main", "One", shown(change(digestWorkflow, "old", "new")))
+	out := render(collectRepo(t, failingDefaultBranch{mem}))
+	if want := "- homelab/h: could not be read: read the default branch: HTTP 502\n"; !strings.Contains(out, want) {
+		t.Errorf("digest misses %q:\n%s", want, out)
+	}
+}
+
 // counting counts the reads of the source.
 type counting struct {
 	*forge.Memory
