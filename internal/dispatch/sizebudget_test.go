@@ -315,6 +315,42 @@ func TestTheTurnLimitResumeReadsTheSizeAgain(t *testing.T) {
 	}
 }
 
+// TestASizeAddedToAnUnlimitedRunCountsTheEarlierSpend: a run that started with no limit (no
+// `limits.ticket_budget_usd` and no size) on a ticket that had spent $30 is refused at its turn-limit
+// resume when a person adds `Size: small` ($10) during the run, and resumed without the edit (#484
+// FR-5, EC-9, EC-10).
+func TestASizeAddedToAnUnlimitedRunCountsTheEarlierSpend(t *testing.T) {
+	for _, edit := range []bool{true, false} {
+		t.Run(fmt.Sprintf("edited %t", edit), func(t *testing.T) {
+			ctx := context.Background()
+			runner := &stepRunner{}
+			mem, svc := sizeBudgetSetup(t, runner, nil)
+			none := 0.0
+			svc.States.Project.TicketBudgetUSD = &none
+			svc.States.Project.TicketBudgetBySize = map[string]float64{"small": 10}
+			setBody(t, mem, 4, "## Summary\nx\n")
+			mem.AddComment(4, "ai-bot", footerOf(30))
+			stop := atTurnLimit("implementer", sess1, 5, 1)
+			if edit {
+				stop.do = func() { setBody(t, mem, 4, sizedBody("**Size:** small. x", false)) }
+			}
+			runner.steps = []runStep{stop, finished(implementerReport, sess1, 3, 0.5)}
+			if ran, err := svc.RunState(ctx, 4); err != nil || !ran {
+				t.Fatalf("RunState = %t, %v", ran, err)
+			}
+			if resumed := len(runner.reqs) == 2; resumed == edit {
+				t.Fatalf("resumed %t, want %t:\n%s", resumed, !edit, lastComment(mem, 4))
+			}
+			if edit {
+				want := "(not resumed: the agents have spent about $31.00 on this ticket, and its budget is $10.00)"
+				if c := lastComment(mem, 4); !strings.Contains(c, want) {
+					t.Errorf("report misses %q:\n%s", want, c)
+				}
+			}
+		})
+	}
+}
+
 // TestBudgetRaisesMeasureAgainstTheSizesBudget: a `--budget 50` on a large ticket adds $10 to its $40
 // (#484 AC-12, A-7).
 func TestBudgetRaisesMeasureAgainstTheSizesBudget(t *testing.T) {
@@ -384,6 +420,41 @@ func TestResolveConflictsReadsTheTicketsSize(t *testing.T) {
 			for _, w := range tt.notWant {
 				if strings.Contains(report, w) {
 					t.Errorf("report holds %q:\n%s", w, report)
+				}
+			}
+		})
+	}
+}
+
+// TestResolveConflictsReadsASizeAddedDuringAnUnlimitedRun: `/ai resolve-conflicts` that started with no
+// limit on a ticket that had spent $30 reads the size again at its turn-limit resume: a `Size: small`
+// ($10) added during the run refuses the resume, and without the edit the run is resumed (#484 FR-5,
+// EC-9, EC-10).
+func TestResolveConflictsReadsASizeAddedDuringAnUnlimitedRun(t *testing.T) {
+	for _, edit := range []bool{true, false} {
+		t.Run(fmt.Sprintf("edited %t", edit), func(t *testing.T) {
+			e := newResolveEnv(t, "status/in-review", &fakeWork{merges: conflictIn("a.go"), changed: [][]string{{"a.go"}}})
+			runner := &stepRunner{}
+			e.svc.Runner = runner
+			e.svc.Agents.Claude.TicketBudgetUSD, e.svc.Agents.Claude.MaxTicketBudgetUSD = 5, 50
+			none := 0.0
+			e.svc.States.Project.TicketBudgetUSD = &none
+			e.svc.States.Project.TicketBudgetBySize = map[string]float64{"small": 10}
+			setBody(t, e.mem, 5, "## Summary\nx\n")
+			e.mem.AddComment(5, "ai-bot", "an earlier run\n"+usage.Format(usage.Record{Version: usage.Version, RunID: "1-c1", Agent: "implementer", Model: "m", Usage: usage.Usage{CostUSD: 30}, Outcome: usage.OK, Ticket: 5}))
+			stop := atTurnLimit("implementer", sess1, 5, 1)
+			if edit {
+				stop.do = func() { setBody(t, e.mem, 5, sizedBody("**Size:** small. x", false)) }
+			}
+			runner.steps = []runStep{stop, finished(resolution, sess1, 3, 0.4)}
+			report := e.report(t, e.command(t, 5, ""))
+			if resumed := len(runner.reqs) == 2; resumed == edit {
+				t.Fatalf("resumed %t, want %t:\n%s", resumed, !edit, report)
+			}
+			if edit {
+				want := "the agents have spent about $31.00 on this ticket, and its budget is $10.00"
+				if !strings.Contains(report, want) {
+					t.Errorf("report misses %q:\n%s", want, report)
 				}
 			}
 		})

@@ -313,13 +313,21 @@ func (s *Service) RunState(ctx context.Context, number int64) (bool, error) {
 	s.setAgentLabel(ctx, number, labelWorking)
 	r := &stateRun{s: s, is: is, w: w, state: state, agent: a, claim: claim, tag: runTag(a.Name, entry, round), entry: entry, round: round, comments: comments, answer: answer,
 		policy: policy, budget: tb.USD, spentBefore: spent, sizing: sized,
-		rebudget: func(ctx context.Context) (resolvedBudget, error) {
-			fresh, err := s.T.GetIssue(ctx, number)
-			if err != nil {
-				return resolvedBudget{}, fmt.Errorf("get issue #%d: %w", number, err)
-			}
-			return s.ticketBudget(ctx, fresh, comments)
-		}}
+		rebudget: budgetAgain(tb.USD, spent,
+			func(ctx context.Context) (resolvedBudget, error) {
+				fresh, err := s.T.GetIssue(ctx, number)
+				if err != nil {
+					return resolvedBudget{}, fmt.Errorf("get issue #%d: %w", number, err)
+				}
+				return s.ticketBudget(ctx, fresh, comments)
+			},
+			func(ctx context.Context) (float64, error) {
+				sp, err := s.ticketSpend(ctx, number, comments)
+				if err != nil {
+					return 0, fmt.Errorf("spend of #%d: %w", number, err)
+				}
+				return sp, nil
+			})}
 	if err := r.execute(ctx); err != nil {
 		_ = s.States.Work.Discard(ctx)
 		if errors.Is(err, errLost) || r.markedLost(ctx) {
@@ -455,8 +463,9 @@ type stateRun struct {
 	// a later run of the same round starts only while the spend stays below the budget (FR-25).
 	budget, spentBefore float64
 	// rebudget, when set, resolves the ticket's budget again, from a fresh read of its description, for
-	// a turn-limit resume (resumeGate): an edited size counts from that check (FR-5, EC-9).
-	rebudget func(ctx context.Context) (resolvedBudget, error)
+	// a turn-limit resume (resumeGate): an edited size counts from that check (FR-5, EC-9). It also
+	// gives what was spent on the ticket before the run, read then when the start had no limit.
+	rebudget func(ctx context.Context) (b resolvedBudget, spentBefore float64, err error)
 	// gate decides on the turn-limit resume of the run's agent (resumeGate); cr is the round's
 	// challenge once it starts, whose spend the gates count.
 	gate *resumeGate
