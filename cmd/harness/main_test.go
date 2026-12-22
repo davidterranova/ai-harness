@@ -117,7 +117,7 @@ func TestClaudeRunnerFollowsTheProjectsAuth(t *testing.T) {
 	}{
 		{"default mode, token set", "", map[string]string{"CLAUDE_CODE_OAUTH_TOKEN": oauth}, agent.AuthOAuthToken, ""},
 		{"project asks for an api key", "api_key", map[string]string{"ANTHROPIC_API_KEY": apiKey, "CLAUDE_CODE_OAUTH_TOKEN": oauth}, agent.AuthAPIKey, ""},
-		{"project asks for an api key, only a token is set", "api_key", map[string]string{"CLAUDE_CODE_OAUTH_TOKEN": oauth}, "", "ANTHROPIC_API_KEY secret is not available"},
+		{"project asks for an api key, only a token is set", "api_key", map[string]string{"CLAUDE_CODE_OAUTH_TOKEN": oauth}, "", "ANTHROPIC_API_KEY variable is empty in this job"},
 		{"default mode, an api key in the token's place", "", map[string]string{"CLAUDE_CODE_OAUTH_TOKEN": apiKey}, "", "does not start with sk-ant-oat01-"},
 	}
 	for _, tc := range tests {
