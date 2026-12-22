@@ -3,16 +3,15 @@ package dispatch
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"regexp"
-	"sort"
 	"strings"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/cihandoff"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/nextactions"
 )
 
 // A handoff (handoff.go) is easy to miss: the pull request merges cleanly without the CI changes,
@@ -91,7 +90,7 @@ func (h HandoffCheck) AfterClose(ctx context.Context, number int64) error {
 			if base, err = h.T.DefaultBranch(ctx); err != nil {
 				return err
 			}
-			tree = DefaultTree(h.T, base)
+			tree = nextactions.DefaultTree(h.T, base)
 		}
 		if h.saidOn(told, pr.Number) {
 			continue
@@ -130,7 +129,7 @@ func (h HandoffCheck) unapplied(ctx context.Context, pr forge.PullRequest, tree 
 	if err != nil {
 		return nil, fmt.Errorf("list comments of #%d: %w", pr.Number, err)
 	}
-	texts := BotTexts(pr, comments, h.Bot)
+	texts := nextactions.BotTexts(pr, comments, h.Bot)
 	waiting, err := cihandoff.Waiting(ctx, cihandoff.Read(texts), tree)
 	if err != nil {
 		return nil, err
@@ -146,39 +145,6 @@ func (h HandoffCheck) unapplied(ctx context.Context, pr forge.PullRequest, tree 
 		}
 	}
 	return missing, nil
-}
-
-// BotTexts are the texts of a pull request the harness account wrote, in thread order: its
-// description when the harness opened it, then its comments by id.
-func BotTexts(pr forge.PullRequest, comments []forge.Comment, bot string) []cihandoff.Text {
-	var texts []cihandoff.Text
-	if strings.EqualFold(pr.Author, bot) {
-		texts = append(texts, cihandoff.Text{Body: pr.Body, Where: "the description"})
-	}
-	sorted := append([]forge.Comment(nil), comments...)
-	sort.SliceStable(sorted, func(i, j int) bool { return sorted[i].ID < sorted[j].ID })
-	for _, c := range sorted {
-		if strings.EqualFold(c.Author, bot) {
-			texts = append(texts, cihandoff.Text{Body: c.Body, CommentID: c.ID, Where: fmt.Sprintf("[a comment](%s#issuecomment-%d)", pr.URL, c.ID)})
-		}
-	}
-	return texts
-}
-
-// DefaultTree is the default branch of a repository, read through the forge, each path once.
-func DefaultTree(files interface {
-	FileContent(ctx context.Context, branch, path string) (content, sha string, err error)
-}, branch string) *cihandoff.Tree {
-	return cihandoff.NewTree(func(ctx context.Context, p string) (cihandoff.File, error) {
-		content, sha, err := files.FileContent(ctx, branch, p)
-		switch {
-		case errors.Is(err, forge.ErrNotFound):
-			return cihandoff.File{}, nil
-		case err != nil:
-			return cihandoff.File{}, fmt.Errorf("read %s on %s: %w", p, branch, err)
-		}
-		return cihandoff.File{Content: content, SHA: sha, Found: true}, nil
-	})
 }
 
 func unappliedComment(pr forge.PullRequest, base string, missing []string) string {

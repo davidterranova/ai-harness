@@ -95,6 +95,7 @@ type PullForge interface {
 	forge.Issues
 	forge.Comments
 	forge.PullRequests
+	forge.Files
 }
 
 // Pulls brings the block of the pull requests of a ticket up to date. A Pulls keeps the lists of pull
@@ -110,6 +111,9 @@ type Pulls struct {
 	open, merged []forge.PullRequest
 	haveOpen     bool
 	haveMerged   bool
+	// waiting is the waiting handoffs of each ticket, read once (Waiting).
+	waiting     map[int64]waitingSet
+	defaultTree *cihandoff.Tree
 }
 
 func (p *Pulls) log() *slog.Logger {
@@ -175,6 +179,14 @@ func (p *Pulls) Sync(ctx context.Context, number int64, t Ticket) {
 		return
 	}
 	t.Number = number
+	if !t.Open {
+		// A closed ticket's merged pull requests list the CI changes they merged without; when those
+		// cannot be read, every block is left as it is (NFR-4 of #499).
+		if s := p.waitingOf(ctx, number); s.err != nil {
+			p.log().Error("cannot read the CI handoffs for the next-actions block", "issue", number, "error", s.err)
+			return
+		}
+	}
 	for _, pr := range p.linked(ctx, number, t.Open) {
 		p.syncPull(ctx, number, t, pr)
 	}
@@ -214,10 +226,15 @@ func (p *Pulls) pullBlock(ctx context.Context, number int64, t Ticket, pr forge.
 		p.log().Error("cannot read the pull request for the next-actions block", "issue", number, "pull", pr.Number, "error", err)
 		return "", "", false
 	}
-	t.Patches = nil
+	t.Patches, t.Waiting = nil, nil
 	if t.Open {
 		if t.Patches, err = p.patches(ctx, pr, is.Body); err != nil {
 			p.log().Error("cannot read the patches of the pull request", "issue", number, "pull", pr.Number, "error", err)
+			return "", "", false
+		}
+	} else if pr.Merged {
+		if t.Waiting, err = p.mergedWaiting(ctx, number, pr, is.Body); err != nil {
+			p.log().Error("cannot read the CI handoffs of the pull request", "issue", number, "pull", pr.Number, "error", err)
 			return "", "", false
 		}
 	}

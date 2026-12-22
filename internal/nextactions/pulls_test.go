@@ -106,6 +106,10 @@ type pullsForge struct {
 	writes      int
 	failList    bool
 	failComment bool
+	failFile    bool
+	// commentReads counts the comment listings by number, fileReads the file reads.
+	commentReads map[int64]int
+	fileReads    int
 	// afterRead runs once, after the first read of an issue: another writer edits it in between.
 	afterRead func()
 }
@@ -132,6 +136,10 @@ func (f *pullsForge) ListPullRequests(ctx context.Context) ([]forge.PullRequest,
 }
 
 func (f *pullsForge) ListComments(ctx context.Context, n int64) ([]forge.Comment, error) {
+	if f.commentReads == nil {
+		f.commentReads = map[int64]int{}
+	}
+	f.commentReads[n]++
 	if f.failComment {
 		return nil, errors.New("forge unavailable")
 	}
