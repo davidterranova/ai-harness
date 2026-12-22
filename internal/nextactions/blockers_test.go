@@ -44,15 +44,18 @@ func TestWaitsFor(t *testing.T) {
 		want       []int64
 		wantParent int64
 		wantErr    bool
+		wantUnread bool // the error wraps ErrBlockersUnread
 	}{
 		{name: "a part in Todo waits for its open blockers", state: "todo", part: true, blockers: []int64{21, 20, 30, 40}, want: []int64{20, 21}, wantParent: 5},
 		{name: "a part with no blocker", state: "todo", part: true},
 		{name: "a part whose blockers are closed or deleted", state: "todo", part: true, blockers: []int64{30, 40}},
 		{name: "a part `/ai start` does not move", state: "in-progress", part: true, blockers: []int64{20}},
 		{name: "a closed part", state: "todo", closed: true, part: true, blockers: []int64{20}},
-		{name: "a ticket that is no part", state: "todo", blockers: []int64{20}},
+		{name: "a ticket that is no part waits for its open blockers", state: "todo", blockers: []int64{21, 20, 30, 40}, want: []int64{20, 21}},
+		{name: "a ticket that is no part with closed or deleted blockers", state: "todo", blockers: []int64{30, 40}},
+		{name: "a ticket that is no part `/ai start` does not move", state: "in-progress", blockers: []int64{20}},
 		{name: "blockers cannot be listed", state: "todo", part: true, fail: partsFail{blockers: true}, wantParent: 5, wantErr: true},
-		{name: "the blockers of a ticket that is no part are not read", state: "todo", fail: partsFail{blockers: true}},
+		{name: "the blockers of a ticket that is no part cannot be listed", state: "todo", fail: partsFail{blockers: true}, wantErr: true, wantUnread: true},
 		{name: "the parent cannot be read", state: "todo", part: true, blockers: []int64{20}, fail: partsFail{partOf: true}, wantErr: true},
 	}
 	for _, tt := range tests {
@@ -81,6 +84,9 @@ func TestWaitsFor(t *testing.T) {
 
 			if (err != nil) != tt.wantErr {
 				t.Fatalf("err = %v, want an error: %t", err, tt.wantErr)
+			}
+			if errors.Is(err, ErrBlockersUnread) != tt.wantUnread {
+				t.Errorf("err = %v, wraps ErrBlockersUnread: want %t", err, tt.wantUnread)
 			}
 			if !slices.Equal(got, tt.want) || parent != tt.wantParent {
 				t.Errorf("WaitsFor = #%d, %v; want #%d, %v", parent, got, tt.wantParent, tt.want)

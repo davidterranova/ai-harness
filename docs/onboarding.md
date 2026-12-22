@@ -249,6 +249,8 @@ Both are best set once on the organisation (Settings › Actions › Secrets), w
   - `api_key`: **`ANTHROPIC_API_KEY`**, an Anthropic API key from the Console, on one line (starting with `sk-ant-api03-`). The agents bill that account.
 
   The job passes only the chosen one to Claude. A secret of the other kind, left over from before, is not read.
+
+  A run that fails with "the `<VAR>` variable is empty in this job" has two possible causes, to check in this order: the workflow file does not pass the secret to the job (its `env:` lacks `<VAR>: ${{ secrets.<VAR> }}`), or the secret does not reach the repository (it is not set on the repository or its organisation; a user-level secret does not reach organisation repositories).
 - **`AI_BOT_TOKEN`**: a token of `ai-bot` with the scopes `write:repository, write:issue, read:user`. (`read:package` is no longer needed by an onboarded repository, which pulls no image; `ai-harness` itself still pulls its own.) To mint it in the Gitea pod and store it on the organisation without printing it, set `TEA_LOGIN` to your `tea` login name (`tea login list`) and run:
 
   ```
@@ -446,6 +448,6 @@ Delete `.gitea/workflows/harness.yaml`, `.gitea/workflows/agents.yaml` and `.ai-
 - its workflows run `harness-runner:main`, the latest image, so it always uses what it ships (it does not use install mode);
 - `image.yaml` builds and publishes the image;
 - its reconcile waits for a new image after engine changes;
-- its agents job runs `harness-runner:main-go`, which ships `bubblewrap`, with `--privileged` (the `privileged:` line of `internal/sandbox/container-options`): both `agent` runners run job containers in a VM with Ubuntu's `restrict_userns` (Colima on the MacBook) or in a Kata VM (the ThinkCentre), where only that lets `bwrap` start. Their act_runner config must have `container.privileged: true`, or the option is dropped and every agent run fails at the probe.
+- its agents job runs `harness-runner:main-go`, which ships `bubblewrap`, with `--privileged` (the `privileged:` line of `internal/sandbox/container-options`): the `agent` runner (the ThinkCentre) runs job containers in a Kata VM, where only that lets `bwrap` start, as it does in a VM with Ubuntu's `restrict_userns` (Colima). Its act_runner config must have `container.privileged: true`, or the option is dropped and every agent run fails at the probe.
 
 `harness onboard --dry-run homelab/ai-harness` still checks its secrets, variables, protection, labels and boards.

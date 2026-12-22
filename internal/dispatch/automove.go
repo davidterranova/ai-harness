@@ -2,6 +2,7 @@ package dispatch
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"regexp"
 	"slices"
@@ -37,9 +38,10 @@ type autoResult struct {
 	from, to workflow.State
 	event    string
 	moved    bool
-	held     string // the condition that held the ticket, when it did not move
-	err      error  // the move failed
-	marker   string // the move's marker, when it moved
+	held     string  // the condition that held the ticket, when it did not move
+	err      error   // the move failed
+	marker   string  // the move's marker, when it moved
+	waiting  []int64 // the open blockers a ticket that is not a part waits for, when they held it (#490)
 }
 
 // isAuto tells whether the ticket's level, read now, is `auto` (A-7, A-8): a person's latest
@@ -151,13 +153,31 @@ func (s *Service) advance(ctx context.Context, number int64, w workflow.Workflow
 	if holdsOf != nil {
 		holds = holdsOf()
 	}
+	// The `Depends on` lines of a ticket with no split, as the description is now (FR-9, FR-11 of
+	// #490): checked with the other conditions, then recorded before the move, so the start sees them.
+	var deps []int64
+	if len(holds) == 0 {
+		is, err := s.T.GetIssue(ctx, number)
+		if err != nil {
+			holds = append(holds, fmt.Sprintf("the description could not be read to check its `Depends on` lines (%s)", oneLine(err.Error())))
+		} else if len(currentSplit(is.Body)) == 0 {
+			holds = append(holds, s.dependsHolds(ctx, number, is.Body)...)
+			deps = dependsRefs(dependencies(ticketText(is.Body)))
+		}
+	}
 	if len(holds) > 0 {
 		s.Log.Info("engine move not made", "issue", number, "from", from.ID, "event", workflow.EventAutoApproved, "condition", strings.Join(holds, "; "))
 		return heldNote(from, holds)
 	}
+	refused := s.recordDepends(ctx, number, deps)
 	res := s.autoMove(ctx, number, w, from, workflow.EventAutoApproved, key)
 	results := []autoResult{res}
-	if res.moved {
+	if res.moved && len(refused) > 0 { // FR-12 of #490: the approval stands, and no start follows it
+		if _, starts := w.EventTarget(res.to, workflow.EventAutoStarted); starts {
+			results = append(results, s.heldMove(number, autoResult{from: res.to, event: workflow.EventAutoStarted,
+				held: fmt.Sprintf("the platform refused these dependencies of the `Depends on` lines, so they were not recorded (see the log): %s; add them on the platform before you start it", nextactions.Refs(refused))}))
+		}
+	} else if res.moved {
 		if _, starts := w.EventTarget(res.to, workflow.EventAutoStarted); starts {
 			if r, ok := s.autoStart(ctx, number, w, res.to, key); ok {
 				results = append(results, r)
@@ -182,9 +202,16 @@ func (s *Service) autoStart(ctx context.Context, number int64, w workflow.Workfl
 	}
 	parent, open, err := nextactions.WaitsFor(ctx, s.T, is, w, todo)
 	switch {
+	case errors.Is(err, nextactions.ErrBlockersUnread): // A-4 of #490: the start is not held
+		s.Log.Warn("engine start not held: the blockers cannot be read", "issue", number, "error", err)
 	case err != nil:
 		res := autoResult{from: todo, event: workflow.EventAutoStarted, err: fmt.Errorf("read the blockers: %w", err)}
 		return s.failedMove(number, res), true
+	case len(open) > 0 && parent == 0: // FR-3, FR-5 of #490: the note records the ticket as waiting
+		res := autoResult{from: todo, event: workflow.EventAutoStarted, waiting: open,
+			held: fmt.Sprintf("it waits for %s, the open issues that block it; it starts on its own once they are closed with a merge", nextactions.Refs(open))}
+		s.leftWaiting(number, open)
+		return s.heldMove(number, res), true
 	case len(open) > 0:
 		res := autoResult{from: todo, event: workflow.EventAutoStarted,
 			held: fmt.Sprintf("this part of #%d waits for %s, the open issues that block it", parent, nextactions.Refs(open))}
@@ -275,6 +302,12 @@ func (s *Service) autoNote(ctx context.Context, number int64, w workflow.Workflo
 	if last != nil {
 		b.WriteString(s.queueAfterMove(ctx, number, w, last.to))
 		b.WriteString("\n" + steerLine + "\n")
+	}
+	for i := range results {
+		if len(results[i].waiting) > 0 { // the waiting record of the ticket (TD-2 of #490)
+			markers = append(markers, waitingMarker(number))
+			break
+		}
 	}
 	for _, m := range markers {
 		b.WriteString("\n" + m)

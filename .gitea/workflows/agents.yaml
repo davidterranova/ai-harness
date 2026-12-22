@@ -26,9 +26,9 @@ jobs:
     # Issue events and closed pull requests always run (a state's agent or a waiting part may be
     # due, including after the bot's own move or merge); the bot's own comments and reviews never do.
     if: github.event_name == 'issues' || github.event_name == 'pull_request_target' || github.event.sender.login != vars.HARNESS_BOT_LOGIN
-    # Agent runs build and test code: they go to the runners labelled `agent`, the MacBook (arm64,
-    # in a Colima VM) and the ThinkCentre (amd64), not to the Pi, which is too slow for them. The
-    # image is multi-arch (#12). They queue while every `agent` slot is busy.
+    # Agent runs build and test code: they go to the runners labelled `agent`, the ThinkCentre
+    # (amd64, six at a time in a Kata VM), not to the Pi, which is too slow for them. The image is
+    # multi-arch (#12). They queue while every `agent` slot is busy.
     runs-on: agent
     timeout-minutes: 55
     container:
@@ -36,6 +36,11 @@ jobs:
       credentials:
         username: ai-bot
         password: ${{ secrets.AI_BOT_TOKEN }}
+      # The `privileged:` line of internal/sandbox/container-options, as it is: both `agent` runners
+      # run job containers in a VM with Ubuntu's restrict_userns (Colima) or in a Kata VM, where only
+      # this lets the engine's sandbox (bwrap) start (S-2 on #444). act_runner drops it unless the
+      # runner's config has container.privileged: true (local-k3s PR #292).
+      options: --privileged
     env:
       GITEA_URL: ${{ github.server_url }}
       GITEA_REPO: ${{ github.repository }}

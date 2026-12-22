@@ -1,7 +1,9 @@
 // Package cihandoff reads the CI handoffs the engine writes into pull requests and comments: the
 // patch of an agent's change to a CI file, which agents may not push and a person applies. The
 // dispatch package writes them and applies them (`/ai apply-ci`); the next-actions block reads them
-// to list what is left to apply. Both read the same text with the same rules, so they live here.
+// to list what is left to apply; the digest and the closing check list what merged pull requests
+// never applied. All read the same text with the same rules, and the one rule for "applied"
+// (rule.go), so they live here.
 package cihandoff
 
 import (
@@ -22,10 +24,6 @@ const (
 )
 
 var (
-	// AppliedMarker is hidden in a handoff once it is applied, so a rerun finds the commit.
-	AppliedMarker = "<!-- ai-harness:ci-applied digest=%s commit=%s -->"
-	// AppliedRe finds the applied markers of a text: the digest and the commit.
-	AppliedRe = regexp.MustCompile(`<!-- ai-harness:ci-applied digest=([0-9a-f]{12}) commit=([0-9a-f]+) -->`)
 	// MarkerRe finds the handoff markers, which hold the handed-over paths as JSON.
 	MarkerRe = regexp.MustCompile(`<!-- ai-harness:ci-handoff (\[.*?\]) -->`)
 	diffPath = regexp.MustCompile(`(?m)^diff --git a/(.+) b/(.+)$`)
@@ -83,15 +81,6 @@ func Paths(patch string) []string {
 	return out
 }
 
-// Applied lists the digests a text marks as applied.
-func Applied(text string) map[string]bool {
-	out := map[string]bool{}
-	for _, m := range AppliedRe.FindAllStringSubmatch(text, -1) {
-		out[m[1]] = true
-	}
-	return out
-}
-
 // MarkedPaths lists the paths the handoff markers of a text name, in order, each once.
 func MarkedPaths(text string) []string {
 	var out []string
@@ -118,3 +107,111 @@ func HasMarker(text string) bool { return strings.Contains(text, "ai-harness:ci-
 
 // HoldsTooLarge tells whether a text holds a handoff that shows no patch.
 func HoldsTooLarge(text string) bool { return HasMarker(text) && strings.Contains(text, TooLarge) }
+
+// ZeroBlob is "no file" in a handoff marker and a patch's index line: a new file before, a deleted
+// one after.
+const ZeroBlob = "0000000000000000000000000000000000000000"
+
+// Entry is one handed-over path of a handoff marker, with the blobs before and after the agent's
+// change.
+type Entry struct {
+	Path string `json:"path"`
+	From string `json:"from"`
+	To   string `json:"to"`
+}
+
+// Entries reads the handoff markers of a text, in order.
+func Entries(text string) []Entry {
+	var out []Entry
+	for _, m := range MarkerRe.FindAllStringSubmatch(text, -1) {
+		out = append(out, markerEntries(m[1])...)
+	}
+	return out
+}
+
+func markerEntries(raw string) []Entry {
+	var es []Entry
+	if json.Unmarshal([]byte(raw), &es) != nil {
+		return nil
+	}
+	return es
+}
+
+// Text is a text the harness account wrote that may hold handoffs: the description of a pull request
+// (CommentID 0) or a comment.
+type Text struct {
+	Body      string
+	CommentID int64
+	// Where says where the text is, in Markdown: "the description", or a link to the comment.
+	Where string
+}
+
+// Handoff is one handoff of a text: its marker and, when it is shown, its patch.
+type Handoff struct {
+	Text Text
+	// Start is where the patch's block starts in Text.Body; -1 for a handoff too large to show.
+	Start int
+	// Patch and Digest are empty for a handoff too large to show.
+	Patch, Digest string
+	// Entries are the blobs its marker names.
+	Entries []Entry
+	// Files are the files it hands over; Latest those of them that no later handoff names.
+	Files, Latest []string
+	// AppliedIn is the commit an applied marker for Digest names; DismissedBy the login a dismissed
+	// marker names. Only markers that start a line of Text.Body count.
+	AppliedIn, DismissedBy string
+}
+
+// Read finds the handoffs of the texts, in order. The texts are the harness's, in thread order: the
+// description first, then the comments. Each marker starts a handoff, which shows the first patch
+// block between it and the next marker, or none when it is too large to show.
+func Read(texts []Text) []Handoff {
+	var out []Handoff
+	for _, t := range texts {
+		marks := MarkerRe.FindAllStringSubmatchIndex(t.Body, -1)
+		blocks := Blocks(t.Body)
+		for i, m := range marks {
+			end := len(t.Body)
+			if i+1 < len(marks) {
+				end = marks[i+1][0]
+			}
+			h := Handoff{Text: t, Start: -1, Entries: markerEntries(t.Body[m[2]:m[3]])}
+			for _, b := range blocks {
+				if b.Start >= m[1] && b.Start < end {
+					h.Start, h.Patch = b.Start, b.Patch
+					break
+				}
+			}
+			if h.Start >= 0 {
+				h.Digest = Digest(h.Patch)
+				h.Files = Paths(h.Patch)
+				h.AppliedIn = AppliedIn(t.Body, h.Digest)
+				h.DismissedBy = DismissedBy(t.Body, h.Digest)
+			} else {
+				for _, e := range h.Entries {
+					h.Files = append(h.Files, e.Path)
+				}
+			}
+			out = append(out, h)
+		}
+	}
+	for i := range out {
+		for _, f := range out[i].Files {
+			if !namedIn(out[i+1:], f) {
+				out[i].Latest = append(out[i].Latest, f)
+			}
+		}
+	}
+	return out
+}
+
+func namedIn(hs []Handoff, path string) bool {
+	for _, h := range hs {
+		for _, f := range h.Files {
+			if f == path {
+				return true
+			}
+		}
+	}
+	return false
+}

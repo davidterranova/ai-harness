@@ -106,6 +106,21 @@ type pullsForge struct {
 	writes      int
 	failList    bool
 	failComment bool
+	failFile    bool
+	// commentReads counts the comment listings by number, fileReads the file reads.
+	commentReads map[int64]int
+	fileReads    int
+	// afterRead runs once, after the first read of an issue: another writer edits it in between.
+	afterRead func()
+}
+
+func (f *pullsForge) GetIssue(ctx context.Context, n int64) (forge.Issue, error) {
+	is, err := f.Memory.GetIssue(ctx, n)
+	if hook := f.afterRead; hook != nil {
+		f.afterRead = nil
+		hook()
+	}
+	return is, err
 }
 
 func (f *pullsForge) EditPullRequestBody(ctx context.Context, n int64, body string) error {
@@ -121,6 +136,10 @@ func (f *pullsForge) ListPullRequests(ctx context.Context) ([]forge.PullRequest,
 }
 
 func (f *pullsForge) ListComments(ctx context.Context, n int64) ([]forge.Comment, error) {
+	if f.commentReads == nil {
+		f.commentReads = map[int64]int{}
+	}
+	f.commentReads[n]++
 	if f.failComment {
 		return nil, errors.New("forge unavailable")
 	}
@@ -144,6 +163,33 @@ func (f *pullsForge) open(t *testing.T, pr forge.PullRequest) forge.PullRequest 
 func syncTicket(f *pullsForge, log *bytes.Buffer, open bool) {
 	p := &Pulls{T: f, Bot: "ai-bot", Log: slog.New(slog.NewTextHandler(log, nil))}
 	p.Sync(context.Background(), 4, Ticket{Open: open})
+}
+
+// The block of an open pull request, whole: a shown handoff, one that /ai apply-ci marked applied,
+// and one too large to show in a comment (AC-34: the line-anchored applied marker leaves it as it was).
+func TestOpenPullRequestBlockGolden(t *testing.T) {
+	p1, p2 := patchFor(ciPath, "a"), patchFor(".github/workflows/x.yaml", "b")
+	done := handoff(p2)
+	done = cihandoff.AppliedText(done, strings.Index(done, cihandoff.DetailsOpen), cihandoff.Digest(p2), "abc123", "dev")
+	f, log := newPulls(t)
+	pr := f.open(t, forge.PullRequest{Head: "ai/4-x", Body: "Closes #4\n\n" + handoff(p1) + done})
+	f.AddComment(pr.Number, "ai-bot", tooLargeHandoff)
+	syncTicket(f, log, true)
+	body := f.Pulls[0].Body
+	got := body[strings.Index(body, Begin):]
+	want := Begin + "\n---\n<details><summary>Next possible actions</summary>\n\n" +
+		"Ticket #4 is in **** (``), workflow `@0`.\n\n" +
+		"**Move the ticket:** no move command (`/ai start`, `design`, `refine`, `reproduce`, `back`) applies from here.\n\n" +
+		"**Commands** (comment on the ticket):\n\n" +
+		"- `/ai ask <question>`: ask the assistant about this ticket. It answers in a comment and changes nothing.\n" +
+		"- `/ai migrate <workflow>@<version>`: follow another version of a workflow from now on.\n\n" +
+		"**CI changes to apply** (comment the command on this pull request):\n\n" +
+		"- `/ai apply-ci 4e7f411c6032`: apply the patch to `.gitea/workflows/ci.yaml`, in the description.\n" +
+		"- `.github/workflows/big.yaml`, in [a comment](https://git/pulls/900#issuecomment-900001): too large to apply by command. Apply them by hand, or comment `/ai fix`.\n\n" +
+		"</details>\n" + End + "\n"
+	if got != want {
+		t.Errorf("block:\n%s\nwant:\n%s", got, want)
+	}
 }
 
 func TestPullsSync(t *testing.T) {
@@ -268,6 +314,31 @@ func TestPullsSync(t *testing.T) {
 		}
 		if f.Pulls[1].Body != unmerged {
 			t.Errorf("closed unmerged changed:\n%s", f.Pulls[1].Body)
+		}
+	})
+	t.Run("a dismissal written after the sync read the description is kept (EC-21, AC-38)", func(t *testing.T) {
+		f, log := newPulls(t)
+		f.open(t, forge.PullRequest{Head: "ai/4-x", Body: "Closes #4\n\n" + handoff(p1)})
+		f.Pulls[0].Open, f.Pulls[0].Merged = false, true
+		f.afterRead = func() {
+			body := f.Pulls[0].Body
+			dismissed := cihandoff.DismissedText(body, strings.Index(body, cihandoff.DetailsOpen), cihandoff.Digest(p1), "dev")
+			if err := f.Memory.EditPullRequestBody(context.Background(), f.Pulls[0].Number, dismissed); err != nil {
+				t.Fatal(err)
+			}
+		}
+		syncTicket(f, log, false)
+		got := f.Pulls[0].Body
+		if cihandoff.DismissedBy(got, cihandoff.Digest(p1)) != "dev" || !strings.Contains(got, "Ticket #4 is done") {
+			t.Errorf("description:\n%s", got)
+		}
+		// The re-read works the handoffs out again from the dismissed text (D-4): the block keeps no
+		// line for the handoff just dismissed.
+		if strings.Contains(got, "never applied") || strings.Contains(got, "/ai dismiss-ci") {
+			t.Errorf("the dismissed handoff is still listed:\n%s", got)
+		}
+		if f.writes != 1 {
+			t.Errorf("writes = %d, want 1", f.writes)
 		}
 	})
 	t.Run("a failed read changes nothing and is logged", func(t *testing.T) {

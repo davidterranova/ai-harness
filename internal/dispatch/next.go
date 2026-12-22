@@ -61,7 +61,9 @@ func stateOf(cat workflow.Catalog, is forge.Issue) (workflow.Workflow, workflow.
 // closed. It returns false when the issue is not a ticket of a workflow in the catalog. The open
 // blockers of a part that `/ai start` would move, and the stop at the review round cap that the
 // ticket's comments record, are read from t; a failure to read them is logged and leaves them out.
-func (n NextActions) ticket(ctx context.Context, t Forge, is forge.Issue, name int64, closed bool) (nextactions.Ticket, bool) {
+// A closed ticket lists the CI handoffs its merged pull requests left waiting, read through p; when
+// they cannot be read, it is logged and ticket returns false, so the block is left as it is.
+func (n NextActions) ticket(ctx context.Context, t Forge, p *nextactions.Pulls, is forge.Issue, name int64, closed bool) (nextactions.Ticket, bool) {
 	if is.IsPull {
 		return nextactions.Ticket{}, false
 	}
@@ -82,8 +84,20 @@ func (n NextActions) ticket(ctx context.Context, t Forge, is forge.Issue, name i
 			n.log().Warn("cannot read the review stop for the next-actions block", "issue", is.Number, "error", err)
 		}
 		tk.Autonomy = readAutonomy(ctx, n.Autonomy, is.Number, n.log())
+	} else {
+		ws, err := p.Waiting(ctx, is.Number)
+		if err != nil {
+			n.log().Error("cannot read the CI handoffs for the next-actions block", "issue", is.Number, "error", err)
+			return nextactions.Ticket{}, false
+		}
+		tk.Waiting = ws
 	}
 	return tk, true
+}
+
+// pulls is the writer of the block of a ticket's pull requests, and the reader of their handoffs.
+func (n NextActions) pulls(t Forge) *nextactions.Pulls {
+	return &nextactions.Pulls{T: t, Bot: n.Bot, Log: n.Log}
 }
 
 // readAutonomy is a ticket's involvement level for its block, nil when read is nil or fails (which is
@@ -102,7 +116,7 @@ func readAutonomy(ctx context.Context, read func(context.Context, int64) (nextac
 
 // Block is the block for a ticket as it is in the issue (see ticket).
 func (n NextActions) Block(ctx context.Context, t Forge, is forge.Issue, name int64, closed bool) (string, bool) {
-	tk, ok := n.ticket(ctx, t, is, name, closed)
+	tk, ok := n.ticket(ctx, t, n.pulls(t), is, name, closed)
 	if !ok {
 		return "", false
 	}
@@ -114,11 +128,12 @@ func (n NextActions) Block(ctx context.Context, t Forge, is forge.Issue, name in
 func (n NextActions) Sync(ctx context.Context, t Forge, number int64) {
 	var state string
 	var read *nextactions.Ticket
+	pulls := n.pulls(t)
 	wrote, err := nextactions.Update(ctx, t, number, func(is forge.Issue) (string, bool) {
 		if _, st, ok := stateOf(n.Catalog, is); ok {
 			state = st.ID
 		}
-		tk, ok := n.ticket(ctx, t, is, 0, false)
+		tk, ok := n.ticket(ctx, t, pulls, is, 0, false)
 		if ok && !is.HasLabel(labelIgnore) {
 			read = &tk
 		}
@@ -136,7 +151,7 @@ func (n NextActions) Sync(ctx context.Context, t Forge, number int64) {
 		n.log().Info("next actions updated", "issue", number, "state", state)
 	}
 	if read != nil {
-		(&nextactions.Pulls{T: t, Bot: n.Bot, Log: n.Log}).Sync(ctx, number, *read)
+		pulls.Sync(ctx, number, *read)
 	}
 }
 
@@ -162,7 +177,7 @@ func (s *Service) withNext(ctx context.Context, ticket int64, body string) strin
 		s.Log.Error("cannot read the ticket for the next-actions block", "issue", ticket, "error", err)
 		return body
 	}
-	t, ok := n.ticket(ctx, s.T, is, 0, false)
+	t, ok := n.ticket(ctx, s.T, n.pulls(s.T), is, 0, false)
 	if !ok || is.HasLabel(labelIgnore) {
 		return body
 	}
