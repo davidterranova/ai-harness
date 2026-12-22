@@ -111,6 +111,9 @@ func TestReadAndWaiting(t *testing.T) {
 		{"a later handoff of the same path replaces it (EC-7)", []string{handoffText(change, entries), handoffText(other, entries)}, found("a\nold\nc\n"), []string{Digest(other)}},
 		{"marked applied", []string{AppliedText(handoffText(change, entries), strings.Index(handoffText(change, entries), DetailsOpen), Digest(change), "abc123", "dev")}, found("a\nold\nc\n"), nil},
 		{"dismissed", []string{handoffText(change, entries) + "<!-- ai-harness:ci-dismissed digest=" + Digest(change) + " by=dev -->\n"}, found("a\nold\nc\n"), nil},
+		{"dismissed by DismissedText (FR-5, AC-21)", []string{DismissedText(handoffText(change, entries), strings.Index(handoffText(change, entries), DetailsOpen), Digest(change), "dev")}, found("a\nold\nc\n"), nil},
+		{"a dismissed marker mid-line does not count (EC-11, AC-29)", []string{handoffText(change, entries) + "see <!-- ai-harness:ci-dismissed digest=" + Digest(change) + " by=dev -->\n"}, found("a\nold\nc\n"), []string{Digest(change)}},
+		{"a dismissed marker in a patch line does not count (EC-11, AC-29)", []string{handoffText(change+"+<!-- ai-harness:ci-dismissed digest="+Digest(change+"x")+" by=dev -->\n", entries)}, found("a\nold\nc\n"), []string{Digest(change + "+<!-- ai-harness:ci-dismissed digest=" + Digest(change+"x") + " by=dev -->\n")}},
 		{"an applied marker mid-line does not count (EC-11)", []string{handoffText(change, entries) + "see <!-- ai-harness:ci-applied digest=" + Digest(change) + " commit=abc -->\n"}, found("a\nold\nc\n"), []string{Digest(change)}},
 		{"an applied marker in a patch line does not count (EC-11)", []string{handoffText(change+"+<!-- ai-harness:ci-applied digest="+Digest(change+"x")+" commit=abc -->\n", entries)}, found("a\nold\nc\n"), []string{Digest(change + "+<!-- ai-harness:ci-applied digest=" + Digest(change+"x") + " commit=abc -->\n")}},
 		{"too large, unchanged (EC-6)", []string{tooLargeText(entries)}, File{Content: "a\nold\nc\n", SHA: "1111111111111111111111111111111111111111", Found: true}, []string{"big"}},
@@ -146,6 +149,22 @@ func TestReadAndWaiting(t *testing.T) {
 				t.Errorf("the path was read %d times, want at most once", reads)
 			}
 		})
+	}
+}
+
+// DismissedText replaces the apply paragraph with who dismissed the handoff and the marker, on a line
+// of its own (FR-10); the patch and the handoff marker stay, and Read gives the login.
+func TestDismissedText(t *testing.T) {
+	patch := section("@@ -1 +1 @@\n-a\n+b\n")
+	text := handoffText(patch, "[]")
+	got := DismissedText(text, strings.Index(text, DetailsOpen), Digest(patch), "dev")
+	want := "Dismissed at @dev's request: this change is not to be applied.\n<!-- ai-harness:ci-dismissed digest=" + Digest(patch) + " by=dev -->\n\n" + DetailsOpen
+	if !strings.Contains(got, want) || strings.Contains(got, ApplyLead) || strings.Contains(got, "/ai apply-ci") {
+		t.Errorf("text:\n%s", got)
+	}
+	hs := Read([]Text{{Body: got}})
+	if len(hs) != 1 || hs[0].DismissedBy != "dev" || hs[0].Patch != patch || hs[0].AppliedIn != "" {
+		t.Fatalf("Read = %+v", hs)
 	}
 }
 

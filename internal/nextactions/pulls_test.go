@@ -106,6 +106,17 @@ type pullsForge struct {
 	writes      int
 	failList    bool
 	failComment bool
+	// afterRead runs once, after the first read of an issue: another writer edits it in between.
+	afterRead func()
+}
+
+func (f *pullsForge) GetIssue(ctx context.Context, n int64) (forge.Issue, error) {
+	is, err := f.Memory.GetIssue(ctx, n)
+	if hook := f.afterRead; hook != nil {
+		f.afterRead = nil
+		hook()
+	}
+	return is, err
 }
 
 func (f *pullsForge) EditPullRequestBody(ctx context.Context, n int64, body string) error {
@@ -295,6 +306,26 @@ func TestPullsSync(t *testing.T) {
 		}
 		if f.Pulls[1].Body != unmerged {
 			t.Errorf("closed unmerged changed:\n%s", f.Pulls[1].Body)
+		}
+	})
+	t.Run("a dismissal written after the sync read the description is kept (EC-21, AC-38)", func(t *testing.T) {
+		f, log := newPulls(t)
+		f.open(t, forge.PullRequest{Head: "ai/4-x", Body: "Closes #4\n\n" + handoff(p1)})
+		f.Pulls[0].Open, f.Pulls[0].Merged = false, true
+		f.afterRead = func() {
+			body := f.Pulls[0].Body
+			dismissed := cihandoff.DismissedText(body, strings.Index(body, cihandoff.DetailsOpen), cihandoff.Digest(p1), "dev")
+			if err := f.Memory.EditPullRequestBody(context.Background(), f.Pulls[0].Number, dismissed); err != nil {
+				t.Fatal(err)
+			}
+		}
+		syncTicket(f, log, false)
+		got := f.Pulls[0].Body
+		if cihandoff.DismissedBy(got, cihandoff.Digest(p1)) != "dev" || !strings.Contains(got, "Ticket #4 is done") {
+			t.Errorf("description:\n%s", got)
+		}
+		if f.writes != 1 {
+			t.Errorf("writes = %d, want 1", f.writes)
 		}
 	})
 	t.Run("a failed read changes nothing and is logged", func(t *testing.T) {
