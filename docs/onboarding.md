@@ -249,6 +249,8 @@ Both are best set once on the organisation (Settings › Actions › Secrets), w
   - `api_key`: **`ANTHROPIC_API_KEY`**, an Anthropic API key from the Console, on one line (starting with `sk-ant-api03-`). The agents bill that account.
 
   The job passes only the chosen one to Claude. A secret of the other kind, left over from before, is not read.
+
+  A run that fails with "the `<VAR>` variable is empty in this job" has two possible causes, to check in this order: the workflow file does not pass the secret to the job (its `env:` lacks `<VAR>: ${{ secrets.<VAR> }}`), or the secret does not reach the repository (it is not set on the repository or its organisation; a user-level secret does not reach organisation repositories).
 - **`AI_BOT_TOKEN`**: a token of `ai-bot` with the scopes `write:repository, write:issue, read:user`. (`read:package` is no longer needed by an onboarded repository, which pulls no image; `ai-harness` itself still pulls its own.) To mint it in the Gitea pod and store it on the organisation without printing it, set `TEA_LOGIN` to your `tea` login name (`tea login list`) and run:
 
   ```

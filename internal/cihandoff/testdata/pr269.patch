@@ -1,0 +1,39 @@
+diff --git a/.gitea/workflows/agents.yaml b/.gitea/workflows/agents.yaml
+index 0527243567978704fe483d1ba7bb3e53fad098d0..cfd25fdd432e3be562447460a11831d191f77079 100644
+--- a/.gitea/workflows/agents.yaml
++++ b/.gitea/workflows/agents.yaml
+@@ -2,7 +2,8 @@
+ # question resumes that agent; `/ai fix` sends a ticket back for rework. On a label change, it runs
+ # the agent of the ticket's state when one is due (the implementer in In Progress, the reviewer in
+ # In Review). A submitted pull request review that requests changes sends the ticket back to the
+-# implementer. Every run reads the ticket's current state and claims its
++# implementer. On a closed issue or pull request, it closes a merged part and starts the parts that
++# `/ai start` left waiting for it. Every run reads the ticket's current state and claims its
+ # work in a comment first, so coalesced or parallel runs never act twice (spike F1); there is no
+ # concurrency group, which would let Gitea cancel queued runs. Only the repo owner and
+ # HARNESS_ALLOWED_USERS are served.
+@@ -11,15 +12,20 @@ on:
+   issue_comment:
+     types: [created]
+   issues:
+-    types: [opened, reopened, labeled, unlabeled]
++    types: [opened, reopened, closed, labeled, unlabeled]
++  # pull_request_target, not pull_request: the platform reads this file from the base branch, not
++  # from the closed pull request, so a pull request that edits it cannot run its own copy with the
++  # secrets. The checkout below is the default branch's.
++  pull_request_target:
++    types: [closed]
+   pull_request_review:
+     types: [submitted]
+ 
+ jobs:
+   dispatch:
+-    # Label changes always run (a state's agent may be due, including after the bot's own move);
+-    # the bot's own comments and reviews never do.
+-    if: github.event_name == 'issues' || github.event.sender.login != vars.HARNESS_BOT_LOGIN
++    # Issue events and closed pull requests always run (a state's agent or a waiting part may be
++    # due, including after the bot's own move or merge); the bot's own comments and reviews never do.
++    if: github.event_name == 'issues' || github.event_name == 'pull_request_target' || github.event.sender.login != vars.HARNESS_BOT_LOGIN
+     # Agent runs build and test code: they go to the runners labelled `agent`, the MacBook (arm64,
+     # in a Colima VM) and the ThinkCentre (amd64), not to the Pi, which is too slow for them. The
+     # image is multi-arch (#12). They queue while every `agent` slot is busy.

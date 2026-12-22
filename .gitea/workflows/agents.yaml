@@ -36,6 +36,11 @@ jobs:
       credentials:
         username: ai-bot
         password: ${{ secrets.AI_BOT_TOKEN }}
+      # The `privileged:` line of internal/sandbox/container-options, as it is: both `agent` runners
+      # run job containers in a VM with Ubuntu's restrict_userns (Colima) or in a Kata VM, where only
+      # this lets the engine's sandbox (bwrap) start (S-2 on #444). act_runner drops it unless the
+      # runner's config has container.privileged: true (local-k3s PR #292).
+      options: --privileged
     env:
       GITEA_URL: ${{ github.server_url }}
       GITEA_REPO: ${{ github.repository }}

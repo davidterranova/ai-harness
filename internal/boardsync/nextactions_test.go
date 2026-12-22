@@ -6,11 +6,13 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/cihandoff"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/nextactions"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/project"
@@ -362,6 +364,84 @@ func TestSyncKeepsTheBlockOfThePullRequestsInStep(t *testing.T) {
 		}
 		if out := logs.String(); !strings.Contains(out, "level=ERROR") || !strings.Contains(out, "issue=1") || !strings.Contains(out, "error=") {
 			t.Errorf("the failure is logged:\n%s", out)
+		}
+	})
+}
+
+// noFiles is a forge whose default branch cannot be read.
+type noFiles struct{ *forge.Memory }
+
+func (noFiles) FileContent(context.Context, string, string) (string, string, error) {
+	return "", "", errors.New("boom")
+}
+
+// A closed ticket whose pull request merged without its CI change keeps a line for it, in its block
+// and in the pull request's, until the change is dismissed (AC-31, AC-32, AC-33, AC-37 of #499).
+func TestAClosedTicketKeepsALineForAWaitingHandoff(t *testing.T) {
+	ctx := context.Background()
+	const path = ".gitea/workflows/ci.yaml"
+	patch := "diff --git a/" + path + " b/" + path + "\n--- a/" + path + "\n+++ b/" + path + "\n@@ -1 +1 @@\n+a\n"
+	digest := cihandoff.Digest(patch)
+	handoff := "<!-- ai-harness:ci-handoff [{\"path\":\"" + path + "\"}] -->\n\nRead it, then apply it yourself.\n\n" +
+		cihandoff.DetailsOpen + "```diff\n" + patch + "```\n\n</details>\n"
+	setup := func(t *testing.T) (*forge.Memory, forge.PullRequest) {
+		t.Helper()
+		mem := forge.NewMemory(workflow.ExclusiveScopes)
+		mem.AddIssue(1, true, "status/in-review")
+		if err := newService(t, mem).SyncLabels(ctx); err != nil {
+			t.Fatal(err)
+		}
+		pr, err := mem.CreatePullRequest(ctx, forge.PullRequest{Head: "ai/1-x", Base: "main", Body: "Closes #1\n\n" + handoff})
+		if err != nil {
+			t.Fatal(err)
+		}
+		mem.Pulls[0].Open, mem.Pulls[0].Merged = false, true
+		mem.SetOpen(1, false)
+		return mem, pr
+	}
+	sync := func(t *testing.T, f Forge, mem *forge.Memory, logs io.Writer) {
+		t.Helper()
+		cat, proj := fixture(t)
+		svc := New(f, cat, proj, slog.New(slog.NewTextHandler(logs, nil)))
+		svc.Bot = mem.Bot
+		syncOnce(t, svc, 1)
+	}
+	line := func(where string) string {
+		return "- `" + path + "`, in " + where + " (digest `" + digest + "`): apply the change in a pull request of your own, or comment `/ai dismiss-ci " + digest + "`.\n"
+	}
+
+	mem, pr := setup(t)
+	sync(t, mem, mem, io.Discard)
+	ticket, pull := bodyOf(t, mem, 1), pullBody(t, mem, pr)
+	if !strings.Contains(ticket, "is done") || !strings.Contains(ticket, line("the description of #"+strconv.FormatInt(pr.Number, 10))) {
+		t.Errorf("ticket block (AC-32):\n%s", ticket)
+	}
+	if !strings.Contains(pull, "Ticket #1 is done") || !strings.Contains(pull, line("the description")) {
+		t.Errorf("pull request block (AC-31):\n%s", pull)
+	}
+
+	t.Run("an unreadable default branch leaves both blocks as they were (AC-37)", func(t *testing.T) {
+		mem.SetFile("main", path, "a\n")
+		var logs bytes.Buffer
+		sync(t, noFiles{mem}, mem, &logs)
+		if bodyOf(t, mem, 1) != ticket || pullBody(t, mem, pr) != pull {
+			t.Errorf("a block changed:\n%s\n%s", bodyOf(t, mem, 1), pullBody(t, mem, pr))
+		}
+		if out := logs.String(); !strings.Contains(out, "level=ERROR") || !strings.Contains(out, "cannot read the CI handoffs") {
+			t.Errorf("log:\n%s", out)
+		}
+		mem.SetFile("main", path, "")
+	})
+	t.Run("a dismissal drops the line from both blocks (AC-33)", func(t *testing.T) {
+		body := pullBody(t, mem, pr)
+		if err := mem.EditPullRequestBody(ctx, pr.Number, cihandoff.DismissedText(body, strings.Index(body, cihandoff.DetailsOpen), digest, "dev")); err != nil {
+			t.Fatal(err)
+		}
+		sync(t, mem, mem, io.Discard)
+		for name, got := range map[string]string{"ticket": bodyOf(t, mem, 1), "pull request": pullBody(t, mem, pr)} {
+			if strings.Contains(got, "never applied") || !strings.Contains(got, "is done") {
+				t.Errorf("%s block:\n%s", name, got)
+			}
 		}
 	})
 }

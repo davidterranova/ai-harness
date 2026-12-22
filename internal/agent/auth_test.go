@@ -67,8 +67,8 @@ func TestCheckToken(t *testing.T) {
 	}{
 		{"oauth token", AuthOAuthToken, oauth, ""},
 		{"api key", AuthAPIKey, apiKey, ""},
-		{"missing oauth token", AuthOAuthToken, "", "CLAUDE_CODE_OAUTH_TOKEN secret is not available"},
-		{"missing api key", AuthAPIKey, "", "ANTHROPIC_API_KEY secret is not available"},
+		{"missing oauth token", AuthOAuthToken, "", "CLAUDE_CODE_OAUTH_TOKEN variable is empty in this job"},
+		{"missing api key", AuthAPIKey, "", "ANTHROPIC_API_KEY variable is empty in this job"},
 		{"wrapped oauth token", AuthOAuthToken, "sk-ant-oat01-ab\ncd", "spaces or line breaks"},
 		{"api key with a trailing newline", AuthAPIKey, apiKey + " \n", "spaces or line breaks"},
 		{"api key where a token is expected", AuthOAuthToken, apiKey, "looks like an api_key credential"},
@@ -92,6 +92,34 @@ func TestCheckToken(t *testing.T) {
 			// The prefix is public; the rest of the value never appears.
 			if tc.value != "" && strings.Contains(err.Error(), tc.value) {
 				t.Errorf("the message must not echo the credential: %v", err)
+			}
+		})
+	}
+}
+
+// The whole message, since its words are what sends an operator to the right place: what the engine
+// sees, both causes in the order to check them, and the doc (#496). The other cases keep their text.
+func TestCheckTokenMessages(t *testing.T) {
+	tests := []struct {
+		name, mode, value, want string
+	}{
+		{"empty oauth token", AuthOAuthToken, "",
+			"the CLAUDE_CODE_OAUTH_TOKEN variable is empty in this job: either the workflow does not pass the CLAUDE_CODE_OAUTH_TOKEN secret to the job, " +
+				"or the secret does not reach this repository (for example a user-level secret, which does not reach organisation repositories); see docs/onboarding.md"},
+		{"empty api key", AuthAPIKey, "",
+			"the ANTHROPIC_API_KEY variable is empty in this job: either the workflow does not pass the ANTHROPIC_API_KEY secret to the job, " +
+				"or the secret does not reach this repository (for example a user-level secret, which does not reach organisation repositories); see docs/onboarding.md"},
+		{"oauth token with a line break", AuthOAuthToken, "sk-ant-oat01-ab\ncd",
+			"the CLAUDE_CODE_OAUTH_TOKEN secret contains spaces or line breaks (18 characters); re-enter it as one line"},
+		{"api key where a token is expected", AuthOAuthToken, "sk-ant-api03-abc",
+			"the CLAUDE_CODE_OAUTH_TOKEN secret does not start with sk-ant-oat01-, as a credential of claude.auth oauth_token does: " +
+				"it looks like an api_key credential, so set claude.auth to api_key in .ai-harness/project.yaml or store the right secret"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			err := CheckToken(tc.mode, tc.value)
+			if err == nil || err.Error() != tc.want {
+				t.Fatalf("CheckToken = %v\nwant %s", err, tc.want)
 			}
 		})
 	}

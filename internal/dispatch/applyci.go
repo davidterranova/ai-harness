@@ -178,7 +178,7 @@ func parseHandoffPatch(patch string) (ciChanges, error) {
 }
 
 // wanted turns handed-over entries into the blobs ApplyCI checks.
-func wanted(es []ciEntry) []gitops.PathBlob {
+func wanted(es []cihandoff.Entry) []gitops.PathBlob {
 	out := make([]gitops.PathBlob, len(es))
 	for i, e := range es {
 		out[i] = gitops.PathBlob{Path: e.Path, Blob: e.To}
@@ -186,12 +186,12 @@ func wanted(es []ciEntry) []gitops.PathBlob {
 	return out
 }
 
-// blobAt is the blob a path has on a branch, zeroBlob when it has none.
+// blobAt is the blob a path has on a branch, cihandoff.ZeroBlob when it has none.
 func (s *Service) blobAt(ctx context.Context, branch, p string) (string, error) {
 	_, sha, err := s.T.FileContent(ctx, branch, p)
 	switch {
 	case errors.Is(err, forge.ErrNotFound):
-		return zeroBlob, nil
+		return cihandoff.ZeroBlob, nil
 	case err != nil:
 		return "", fmt.Errorf("read %s on %s: %w", p, branch, err)
 	}
@@ -199,7 +199,7 @@ func (s *Service) blobAt(ctx context.Context, branch, p string) (string, error) 
 }
 
 // differing lists the entries whose path is not at the blob pick chooses on the branch.
-func (s *Service) differing(ctx context.Context, branch string, es []ciEntry, pick func(ciEntry) string) ([]string, error) {
+func (s *Service) differing(ctx context.Context, branch string, es []cihandoff.Entry, pick func(cihandoff.Entry) string) ([]string, error) {
 	var out []string
 	for _, e := range es {
 		got, err := s.blobAt(ctx, branch, e.Path)
@@ -288,11 +288,9 @@ func (s *Service) applyHandoff(ctx context.Context, number int64, cmd Command, d
 	case !found:
 		return refuse(fmt.Sprintf("No handoff written by the harness has the digest `%s`. It is wrong, or the text that holds the patch was edited after it was read.", digest))
 	}
-	for _, m := range cihandoff.AppliedRe.FindAllStringSubmatch(h.text, -1) {
-		if m[1] == digest {
-			s.Log.Info("CI handoff already applied", "issue", number, "digest", digest, "author", cmd.Author, "commit", m[2])
-			return refusal(fmt.Sprintf("The CI changes of `%s` were applied in `%s`. Nothing was written.", digest, m[2])), nil
-		}
+	if commit := cihandoff.AppliedIn(h.text, digest); commit != "" {
+		s.Log.Info("CI handoff already applied", "issue", number, "digest", digest, "author", cmd.Author, "commit", commit)
+		return refusal(fmt.Sprintf("The CI changes of `%s` were applied in `%s`. Nothing was written.", digest, commit)), nil
 	}
 	changes, err := parseHandoffPatch(h.patch)
 	if err != nil {
@@ -346,7 +344,7 @@ func (s *Service) applyHandoff(ctx context.Context, number int64, cmd Command, d
 		if target.pr == nil {
 			from = target.base
 		}
-		off, err := s.differing(ctx, from, entries, func(e ciEntry) string { return e.From })
+		off, err := s.differing(ctx, from, entries, func(e cihandoff.Entry) string { return e.From })
 		if err != nil {
 			return "", err
 		}
@@ -366,14 +364,14 @@ func (s *Service) applyHandoff(ctx context.Context, number int64, cmd Command, d
 // alreadyThere tells whether the target branch holds every file as the patch leaves it, for example
 // after a run that pushed and then failed (FR-19); commit is then the branch's head. A new pull
 // request's branch that exists without them is refused (why).
-func (s *Service) alreadyThere(ctx context.Context, target ciTarget, entries []ciEntry, paths int) (commit string, there bool, why string, err error) {
+func (s *Service) alreadyThere(ctx context.Context, target ciTarget, entries []cihandoff.Entry, paths int) (commit string, there bool, why string, err error) {
 	if target.pr == nil {
 		exists, err := s.branchExists(ctx, target.branch)
 		if err != nil || !exists {
 			return "", false, "", err
 		}
 	}
-	off, err := s.differing(ctx, target.branch, entries, func(e ciEntry) string { return e.To })
+	off, err := s.differing(ctx, target.branch, entries, func(e cihandoff.Entry) string { return e.To })
 	if err != nil {
 		return "", false, "", err
 	}
@@ -408,7 +406,7 @@ func (s *Service) checkTarget(t ciTarget) (why string) {
 // pushPatch applies the patch on the target branch in the checkout, commits it and pushes it, never
 // forced. reply is not empty when the patch was refused or the push did not go through for a reason
 // a person can fix.
-func (s *Service) pushPatch(ctx context.Context, work Workspace, h ciHandoff, target ciTarget, entries []ciEntry, cmd Command) (reply, commit string, err error) {
+func (s *Service) pushPatch(ctx context.Context, work Workspace, h ciHandoff, target ciTarget, entries []cihandoff.Entry, cmd Command) (reply, commit string, err error) {
 	if err := work.Discard(ctx); err != nil {
 		return "", "", err
 	}
@@ -479,7 +477,7 @@ func (s *Service) finishApply(ctx context.Context, number int64, cmd Command, di
 // markApplied edits the handoff's text so its apply instructions say it is applied (FR-17). The
 // patch and the ci-handoff marker stay: HandoffCheck reads the marker, and a rerun finds the patch.
 func (s *Service) markApplied(ctx context.Context, h ciHandoff, digest, commit, user string) error {
-	text := appliedText(h.text, h.start, digest, commit, user)
+	text := cihandoff.AppliedText(h.text, h.start, digest, commit, user)
 	if h.commentID != 0 {
 		if err := s.T.EditComment(ctx, h.commentID, text); err != nil {
 			return fmt.Errorf("edit comment %d: %w", h.commentID, err)
@@ -490,17 +488,6 @@ func (s *Service) markApplied(ctx context.Context, h ciHandoff, digest, commit, 
 		return fmt.Errorf("edit the description of #%d: %w", h.number, err)
 	}
 	return nil
-}
-
-// appliedText replaces the paragraph that says how to apply the patch whose block starts at start with
-// the line that says it was applied, and the hidden marker that holds the digest and the commit.
-func appliedText(text string, start int, digest, commit, user string) string {
-	line := fmt.Sprintf("Applied in `%s` at @%s's request.\n%s\n\n", commit, user, fmt.Sprintf(cihandoff.AppliedMarker, digest, commit))
-	from := start
-	if lead := strings.LastIndex(text[:start], applyLead); lead >= 0 && !strings.Contains(text[lead:start], "</details>") {
-		from = lead
-	}
-	return text[:from] + line + text[start:]
 }
 
 // shortSHA is the 12-character form of a commit.
