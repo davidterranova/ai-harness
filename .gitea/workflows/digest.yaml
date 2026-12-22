@@ -2,19 +2,27 @@
 # runs of the week, their failures and their estimated cost, and the tickets waiting for a human. It
 # carries harness/ignore, so no workflow picks it up, and the previous digest is closed. It covers
 # this repository only: ai-harness keeps no registry of the repositories that use it (Inc 10).
+# After it, the read-only `retro` agent (#435) proposes at most one harness change, which the engine
+# opens as an issue, or notes on the digest why it proposed none.
 name: digest
 on:
   schedule:
     - cron: "0 7 * * 1"   # Mondays, 07:00 UTC
   workflow_dispatch:
 
+# Two digests never run at once, so neither the digest issue nor the retro's issue is opened twice
+# (EC-16). No cancel-in-progress: a running digest is never cut.
+concurrency:
+  group: digest
+
 jobs:
   digest:
-    # Light: either runner (the image is multi-arch, #12).
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
+    # The retro is an agent run: it goes to the runners labelled `agent`, with the image that has the
+    # claude CLI, and the agent job's timeout (NFR-1).
+    runs-on: agent
+    timeout-minutes: 55
     container:
-      image: git.cbx95.kitesize.fr/ai-bot/harness-runner:main
+      image: git.cbx95.kitesize.fr/ai-bot/harness-runner:main-go
       credentials:
         username: ai-bot
         password: ${{ secrets.AI_BOT_TOKEN }}
@@ -22,8 +30,17 @@ jobs:
       GITEA_URL: ${{ github.server_url }}
       GITEA_REPO: ${{ github.repository }}
       GITEA_TOKEN: ${{ secrets.AI_BOT_TOKEN }}
+      CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
       # A --budget counts only when an allowed user gave it, as in the budget check (FR-22, FR-26).
       HARNESS_ALLOWED_USERS: ${{ vars.HARNESS_ALLOWED_USERS }}
+      HARNESS_PAUSED: ${{ vars.HARNESS_PAUSED }}   # "true" skips the retro (kill switch)
     steps:
-      - name: Post the digest
+      - name: Check out the repository
+        # The token goes in a one-off header, so it is not written to .git/config where the agent
+        # could read it.
+        run: |
+          auth=$(printf 'ai-bot:%s' "$GITEA_TOKEN" | base64 -w0)
+          git -c "http.extraHeader=Authorization: Basic $auth" clone --quiet --depth 100 "$GITEA_URL/$GITEA_REPO.git" /tmp/repo
+      - name: Post the digest and run the retro
+        working-directory: /tmp/repo
         run: harness digest
