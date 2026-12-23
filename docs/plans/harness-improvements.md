@@ -53,8 +53,7 @@ The rows are in priority order: the open items first, by impact, then the done i
 
 | Done | # | Item | Impact | Size | Depends on | Issue |
 |---|---|---|---|---|---|---|
-| ☐ | 27 | Let the retro run and the image job check the doctor: apply #440's and #479's CI handoffs, and list unapplied CI handoffs | Self-improvement (the retro never ran), waste | XS | 18, 23 | |
-| ◐ | 23 | Preflight: check the agent environment before a paid run, and smoke-test each runner image | Waste, quality (40 of 58 `PROBLEM:` lines) | M | – | #474 (PR #479) done, but its `image.yaml` step waits for its CI handoff (#27) |
+| ☐ | 27 | Let the retro run and the image job check the doctor: apply #440's CI handoff (#479's landed in #506), and list unapplied CI handoffs | Self-improvement (the retro never ran), waste | XS | 18, 23 | |
 | ☐ | 28 | Digest numbers to trust: budget raises, budgets of the time, reviewer runs | Self-improvement | S | 14 | |
 | ☐ | 29 | `/ai fix` on a failing pull request gets the CI failure | Quality, friction | S | – | |
 | ☐ | 30 | Hold `/ai start` on a ticket whose declared dependency is still open | Waste | S | – | |
@@ -80,6 +79,7 @@ The rows are in priority order: the open items first, by impact, then the done i
 | ☑ | 20 | Credential out of the agent's reach, sandbox, general Bash | Unhobbling, onboarding | XL | – | #444 (parts #448, #449, #450, #455; to main: PR #447), #445 (PR #459) |
 | ☑ | 21 | The design's altitude: decisions bind contracts, paths are a map | Quality | XS | – | #389 (PR #392) |
 | ☑ | 22 | ai-harness moves to `feature@10` and `autonomy: auto` | Friction: highest (81 `/ai start`, 97 `/ai approve` in a week) | XS | 5, 6 | #473 (PR #478) |
+| ☑ | 23 | Preflight: check the agent environment before a paid run, and smoke-test each runner image | Waste, quality (40 of 58 `PROBLEM:` lines) | M | – | #474 (PR #479); the image job's step: #506 (PR #507) |
 | ☑ | 24 | A budget by ticket size, and a refusal at the budget is not a failed run | Friction: high (30 raises, 27 refused runs) | S | 17 | #480 (parts #484, PR #487; #485, PR #486; to main: PR #483) |
 | ☑ | 25 | Give agents the whole ticket: size task parts against the task limit | Quality (planners read cut tickets) | M | – | #458 (parts #465, PR #472; #466, PR #477; to main: PR #464) |
 | ☑ | 26 | The implementer checks every acceptance criterion before it stops | Cost (review rounds), quality | S | 19 | #481 (PR #482) |
@@ -391,7 +391,7 @@ Where the board departs from the flowchart, on purpose:
 
 ### 23. Preflight: check the agent environment before a paid run, and smoke-test each runner image
 
-**Status: done in the engine** in #474 (PR #479): `internal/preflight`, the gate in `runAgent` (a failure is `cannot_start` at no cost, naming the check) and `harness doctor`. It departs from the proposal in two places: the doctor runs in the `go` image only, since the base image runs no agent, and inside the image build job, before the push. **Not live yet:** the build job's doctor step was a CI handoff of PR #479 that was not applied before the merge, so no image is checked yet (#27).
+**Status: done in the engine** in #474 (PR #479): `internal/preflight`, the gate in `runAgent` (a failure is `cannot_start` at no cost, naming the check) and `harness doctor`. It departs from the proposal in two places: the doctor runs in the `go` image only, since the base image runs no agent, and inside the image build job, before the push. The build job's `Doctor` step, a CI handoff of PR #479 that was not applied before its merge, landed in #506: each architecture's image is checked before it is pushed or re-tagged.
 
 **Problem.** The harness changes its agents' environment often: the sandbox (#20), the run's base (#457), the subagents' tools. It learns that a change broke the environment only from the agents' `PROBLEM:` lines, one paid run at a time, and from the digest days later. A run in a broken environment either fails, or delivers code it could not build or test: the implementer on #461 wrote "I cannot build or run tests myself", and a reviewer then reviews untested code. Each fix so far was made by hand after the fact (PR #467, PR #470, #457, #461, #462, #468), and nothing stops the next one.
 
@@ -731,7 +731,7 @@ The resulting tickets are long, and every later run (challenger, architect, impl
 **More evidence (2026-12-21).** The same happened to #474 (PR #479): its `image.yaml` step, which runs `harness doctor` in the build job before the push, was a CI handoff that was not applied before the merge. Its test, `doctorstep_test.go`, skips while the step is missing, so nothing fails. Two forgotten handoffs out of the last few merged ones.
 
 **Proposal.**
-- Now, by a person: apply the `digest.yaml` change of #440's handoff and the `image.yaml` change of #479's in a pull request of their own, as was done for #279 (`ci: apply the CI changes handed over in #279`), then check the next Monday's digest and the next image build.
+- Now, by a person: apply the `digest.yaml` change of #440's handoff in a pull request of its own, as was done for #279 (`ci: apply the CI changes handed over in #279`), then check the next Monday's digest. The `image.yaml` change of #479's handoff has landed, in #506.
 - The missing-credential message says what the engine sees: the variable is empty in this job, so the workflow does not pass it, or the secret does not reach the repository. It names `docs/onboarding.md` for both.
 - The digest lists, under "Waiting for a human", the CI handoffs of merged pull requests that were never applied, with the pull request and the file (the `cihandoff` package already tells applied from unapplied).
 
@@ -963,9 +963,9 @@ The blog: prefer general tools with simple interfaces, and keep narrow ones only
 
 ## Suggested order
 
-#1 to #16 and #18 to #26 are done, apart from #23's image job; #17's mechanism is merged, with every cell off.
+#1 to #16 and #18 to #26 are done, #23's image job included (#506); #17's mechanism is merged, with every cell off.
 
-1. Now, by a person: #27's first step, applying the CI handoffs of #440 (`digest.yaml`) and #479 (`image.yaml`), so the next Monday's retro runs and each image build runs the doctor.
+1. Now, by a person: #27's first step, applying the CI handoff of #440 (`digest.yaml`), so the next Monday's retro runs. #479's handoff (`image.yaml`) has landed in #506, so each image build runs the doctor.
 2. Next: the rest of #27, so a forgotten handoff shows in the digest, then #28.
 3. #29 and #30 when the digest shows them again; #30 earlier if `autonomy: auto` (#22) starts a ticket before its dependency.
 4. Turn on a cell of #17's map, one at a time, once a `harness eval` run compares `default` and `strong` on the eval set for it.
