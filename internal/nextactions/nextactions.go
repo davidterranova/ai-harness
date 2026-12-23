@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/optin"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
 )
 
@@ -67,6 +68,9 @@ type Ticket struct {
 	// Patches are the CI patches the pull request the block is on hands over and nobody applied; only
 	// the block of a pull request has any.
 	Patches []Patch
+	// Suites are the opt-in test suites due on the pull request the block is on (optin.Due); only the
+	// block of an open pull request of an open ticket has any.
+	Suites []optin.Pending
 	// Waiting are the CI handoffs of the merged pull requests of a closed ticket that wait for a human
 	// (Pulls.Waiting); on a pull request's block, only that pull request's.
 	Waiting []Waiting
@@ -175,6 +179,7 @@ func writeOpen(b *strings.Builder, t Ticket) {
 		b.WriteString(c)
 	}
 	writePatches(b, t.Patches)
+	writeSuites(b, t.Suites)
 }
 
 // labelAdvice is what each ai/* label asks of the user, in the order the labels are shown.

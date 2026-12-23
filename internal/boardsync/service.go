@@ -359,7 +359,7 @@ func (s *Service) syncNextActions(ctx context.Context, number int64, d Decision)
 // requests once.
 func (s *Service) pulls() *nextactions.Pulls {
 	if s.pullBlocks == nil {
-		s.pullBlocks = &nextactions.Pulls{T: s.t, Bot: s.Bot, Log: s.log}
+		s.pullBlocks = &nextactions.Pulls{T: s.t, Bot: s.Bot, Log: s.log, Rules: s.proj.OptInTests}
 	}
 	return s.pullBlocks
 }

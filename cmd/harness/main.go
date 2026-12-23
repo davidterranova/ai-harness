@@ -192,7 +192,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 	} else {
 		svc.Plans = agents.Plans
 	}
-	next := &dispatch.NextActions{Catalog: cat, Plans: svc.Plans, Log: log}
+	next := &dispatch.NextActions{Catalog: cat, Plans: svc.Plans, Log: log, OptIn: proj.OptInTests}
 	partsDone := dispatch.PartsDone{T: client, Catalog: cat, Next: next, Log: log}
 	// A split ticket that a sync closes gets its cost section refreshed; the reconcile refreshes none.
 	// The budgets come from the agents' config, so without it there is no refresh.
