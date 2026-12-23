@@ -5,10 +5,12 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/nextactions"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/stats"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/usage"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
 )
@@ -118,18 +120,92 @@ func TestCIOnlyFixRoundRewritesTheDescription(t *testing.T) {
 	mustContain(t, "report", lastComment(mem, 4), "rewrote the description of the pull request", "moves to **In Review**")
 }
 
-// AC-7: a first round with only CI changes still fails, with the patch on the ticket.
-func TestCIOnlyFirstRoundStillFails(t *testing.T) {
-	runner := &scriptRunner{replies: []agent.Result{{Text: "COMMIT: ci: release (#4)\n\ny"}}}
+// assertWaiting checks a CI-only run on a branch without an open pull request: no pull request and no
+// push, the ticket in its state with no ai/* label (AC-20), a report whose first line is the step
+// to take, with the patch section after it, and a usage record with the outcome ok and no cause that
+// `harness stats` does not count as failed (AC-22). It returns the report.
+func assertWaiting(t *testing.T, mem *forge.Memory, svc *Service, work *fakeWork, step string) string {
+	t.Helper()
+	if len(work.pushed) != 0 || len(work.commits) != 0 {
+		t.Errorf("committed %q, pushed %v", work.commits, work.pushed)
+	}
+	is := ticket4(t, mem)
+	if !is.HasLabel("status/in-progress") {
+		t.Errorf("labels = %v, want status/in-progress kept", is.Labels)
+	}
+	for _, l := range is.Labels {
+		if strings.HasPrefix(l, "ai/") {
+			t.Errorf("label %s left on the ticket", l)
+		}
+	}
+	report := lastComment(mem, 4)
+	first, _, _ := strings.Cut(report, "\n")
+	if !strings.HasPrefix(first, "⏸️ **Waiting for a person**: ") || !strings.Contains(first, step) {
+		t.Errorf("first line = %q, want the step %q", first, step)
+	}
+	mustContain(t, "report", report, "changed only CI files", "### CI changes for you to apply", "`"+ciOnlyPath+"`")
+	if strings.Index(report, "### CI changes for you to apply") < len(first) {
+		t.Errorf("the CI section comes before the step:\n%s", report)
+	}
+	for _, unwanted := range []string{"stopped", "nothing to open a pull request with", "Run log"} {
+		if strings.Contains(report, unwanted) {
+			t.Errorf("report holds %q:\n%s", unwanted, report)
+		}
+	}
+	recs := usageRecordsOf(t, report)
+	if len(recs) != 1 || recs[0].Outcome != usage.OK || recs[0].Cause != "" {
+		t.Errorf("usage records = %+v, want one ok without a cause", recs)
+	}
+	ctx := context.Background()
+	tickets, err := stats.Collect(ctx, mem, svc.Bot, statsBudgets{}, time.Now().Add(-time.Hour), svc.Log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := stats.Aggregate(tickets, time.Now().Add(-24*time.Hour), time.Now().Add(24*time.Hour))
+	found := false
+	for _, row := range r.Tickets {
+		if row.Number == 4 {
+			found = true
+			if row.Runs != 1 || row.Failed != 0 {
+				t.Errorf("stats row = %+v, want one run, none failed", row)
+			}
+		}
+	}
+	if !found {
+		t.Errorf("stats has no row for #4: %+v", r.Tickets)
+	}
+	return report
+}
+
+// AC-20, AC-21, AC-22: a first round with only CI changes waits for a person: the report starts with
+// `/ai apply-ci <digest>`, and the run did its job.
+func TestCIOnlyFirstRoundWaitsForAPerson(t *testing.T) {
+	runner := &scriptRunner{replies: []agent.Result{{Text: "COMMIT: ci: release (#4)\n\nPinned the release action."}}}
 	work := &fakeWork{changed: [][]string{{ciOnlyPath}, {}}}
 	mem, svc := workSetup(t, runner, work, nil)
 	runState(t, svc)
-	if len(work.pushed) != 0 || len(mem.Pulls) != 0 {
-		t.Errorf("pushed %v, pulls %d", work.pushed, len(mem.Pulls))
+	if len(mem.Pulls) != 0 {
+		t.Errorf("pulls = %d", len(mem.Pulls))
 	}
-	mustContain(t, "report", lastComment(mem, 4), "changed only CI files", "diff --git a/"+ciOnlyPath)
-	if is := ticket4(t, mem); !is.HasLabel("ai/failed") {
-		t.Errorf("labels = %v", is.Labels)
+	patch, err := work.Patch(context.Background(), []string{ciOnlyPath})
+	if err != nil {
+		t.Fatal(err)
+	}
+	report := assertWaiting(t, mem, svc, work, "comment `/ai apply-ci "+patchDigest(patch)+"`")
+	mustContain(t, "report", report, "Pinned the release action.", "diff --git a/"+ciOnlyPath, "stays in **In Progress**")
+}
+
+// AC-23 (EC-11): with a patch too large to show, the report starts with the by-hand step.
+func TestCIOnlyFirstRoundWithALargePatchWaitsForAPerson(t *testing.T) {
+	runner := &scriptRunner{replies: []agent.Result{{Text: "COMMIT: ci: release (#4)\n\ny"}}}
+	work := &fakeWork{changed: [][]string{{ciOnlyPath}, {}}}
+	work.patches = map[string]string{ciOnlyPath: "diff --git a/" + ciOnlyPath + "\n" + strings.Repeat("+x\n", ciPatchLimit)}
+	mem, svc := workSetup(t, runner, work, nil)
+	runState(t, svc)
+	report := assertWaiting(t, mem, svc, work, "make these CI changes by hand")
+	mustContain(t, "report", report, "too large to show here")
+	if strings.Contains(report, "/ai apply-ci ") {
+		t.Errorf("report offers a command:\n%s", report)
 	}
 }
 
@@ -146,10 +222,7 @@ func TestCIOnlyRoundIgnoresAPullRequestOfAnotherBranch(t *testing.T) {
 	if n := len(mem.Comments[other.Number]); n != 0 {
 		t.Errorf("the other pull request got %d comments", n)
 	}
-	mustContain(t, "report", lastComment(mem, 4), "changed only CI files", "diff --git a/"+ciOnlyPath)
-	if is := ticket4(t, mem); !is.HasLabel("ai/failed") {
-		t.Errorf("labels = %v", is.Labels)
-	}
+	assertWaiting(t, mem, svc, work, "/ai apply-ci ")
 }
 
 // AC-9: a patch too large to show is listed, to apply by hand; a reply without a report still hands over.
