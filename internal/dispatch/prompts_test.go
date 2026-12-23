@@ -102,3 +102,33 @@ func TestNoPromptHoldsTheOldBashRules(t *testing.T) {
 		}
 	}
 }
+
+// TestThePromptsOnOptInSuites reads the reviewer's and the implementer's prompts: each tells the
+// agent to write no PROBLEM: line for an opt-in suite it cannot run, and the reviewer's asks for one
+// note comment that names the suites of its task (#530, AC-25, FR-12).
+func TestThePromptsOnOptInSuites(t *testing.T) {
+	const noProblem = "An opt-in test suite you cannot run (a suite the repository runs by hand, such as `make test-claude-it`) is not a problem of the harness: write no `PROBLEM:` line for it."
+	tests := map[string][]string{
+		"prompts/reviewer.md":    {noProblem, `When your task has a section "Opt-in test suites", name every suite it lists, with its command, in one ` + "`note`" + ` comment, which never blocks.`},
+		"prompts/implementer.md": {noProblem},
+	}
+	harness := os.DirFS("../../harness")
+	for file, want := range tests {
+		t.Run(file, func(t *testing.T) {
+			raw, err := fs.ReadFile(harness, file)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, w := range want {
+				if !strings.Contains(string(raw), w) {
+					t.Errorf("%s lacks %q", file, w)
+				}
+			}
+			for _, line := range strings.Split(string(raw), "\n") {
+				if strings.Contains(line, "PROBLEM:") && strings.Contains(strings.ToLower(line), "opt-in") && !strings.Contains(line, "no `PROBLEM:` line") {
+					t.Errorf("%s asks for a PROBLEM: line about an opt-in suite: %q", file, line)
+				}
+			}
+		})
+	}
+}

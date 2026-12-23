@@ -60,3 +60,25 @@ limits:
 agents:
   implementer:
     max_turns: 120
+
+# The test suites a person runs by hand before merging (docs/usage.md#opt-in-test-suites): CI and
+# the agents' sandbox cannot run them (CLAUDE.md "Tests"). The block of a harness pull request lists
+# those its changes call for, and the reviewer names them in a note. `make test-dist-it` is not here:
+# CI runs it. Declared once the runner images know the key (#510, TD-10): an older engine refuses
+# the whole file.
+opt_in_tests:
+  - name: claude-it
+    command: make test-claude-it
+    paths:
+      - harness/agents/**
+      - harness/prompts/**
+      - harness/claude.yaml
+  - name: sandbox-it
+    command: make test-sandbox-it
+    paths:
+      - internal/sandbox/**
+      - cmd/harness/sandboxexec.go
+  - name: forge-it
+    command: make test-forge-it
+    paths:
+      - internal/forge/**

@@ -737,6 +737,8 @@ The suite then leaves the block, and stays recorded for the rest of the pull req
 
 A record counts only when its marker starts a line of the description of a pull request the harness opened, outside the block and the cost section; the first record of a suite is the one that counts, and a record of a suite that no longer applies is ignored. The engine breaks the marker in every agent's text before posting it, so an agent's report, description or patch cannot record a suite. When an implementer round rewrites the description (`PR_DESCRIPTION:`), the engine copies the records of the old description into the new one, and the agent is shown the description without them.
 
+**In the review.** The reviewer's task lists the suites that apply to the pull request and have no record, each with its command, from the same rules and records as the block. The reviewer names them in one `note` comment, which never blocks the verdict. Neither the reviewer nor the implementer writes a `PROBLEM:` line for an opt-in suite it cannot run. When the listing of the changed files fails, the failure is logged as a warning, the task leaves the suites out, and the review runs.
+
 ## Guardrails
 
 - Agents **never merge or approve**. The default branch is protected: only maintainers push and merge, and the bot pushes `ai/*` branches.
