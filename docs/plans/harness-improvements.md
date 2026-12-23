@@ -98,6 +98,7 @@ The rows are in priority order: the open items first, by impact, then the done i
 | ☑ | 26 | The implementer checks every acceptance criterion before it stops | Cost (review rounds), quality | S | 19 | #481 (PR #482) |
 | ☑ | 27 | Let the retro run and the image job check the doctor, and list unapplied CI handoffs | Self-improvement (the retro never ran), waste | XS | 18, 23 | #491 (parts #496, PR #500; #497, PR #501; #498, PR #502; #499, PR #503; to main: PR #495) |
 | ☑ | 30 | Hold `/ai start` on a ticket whose declared dependency is still open | Waste | S | – | #490 (PR #494) |
+| ☑ | 37 | Under `auto`, a CI failure on the pull request's head starts one fix round without a command | Friction (5 `/ai fix` that only pointed at a failed job) | L | – | #557 |
 
 Sizes: XS under an hour, S a day or less, M a few days, L a week, XL more.
 

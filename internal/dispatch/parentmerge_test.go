@@ -68,6 +68,19 @@ func (f *fakeCopy) MergeBase(_ context.Context, branch, _ string) (gitops.MergeR
 
 func (f *fakeCopy) Discard(context.Context) error { f.discards++; return nil }
 
+// HeadCommit is the head of the branch last pushed, as the memory forge has it.
+func (f *fakeCopy) HeadCommit(ctx context.Context) (string, error) {
+	return f.mem.BranchHead(ctx, f.last())
+}
+
+// last is the branch last pushed.
+func (f *fakeCopy) last() string {
+	if len(f.pushed) == 0 {
+		return ""
+	}
+	return f.pushed[len(f.pushed)-1]
+}
+
 func (f *fakeCopy) Push(_ context.Context, branch string) error {
 	if err := f.pushErr[branch]; err != nil {
 		return err
@@ -159,8 +172,22 @@ func TestAPartsMergeIsMergedIntoTheOtherParts(t *testing.T) {
 		if !slices.Equal(is.Labels, labels) {
 			t.Errorf("#%d labels %v, want %v unchanged", n, is.Labels, labels)
 		}
-		if c := len(mem.Comments[n]); c != 0 {
-			t.Errorf("#%d got %d comment(s), want none", n, c)
+		// A part merged into gets one comment, the record of its new head (TD-1 of #557); the others none.
+		want := 0
+		branch := map[int64]string{7: b7, 8: b8}[n]
+		if branch != "" {
+			want = 1
+		}
+		if c := len(mem.Comments[n]); c != want {
+			t.Errorf("#%d got %d comment(s), want %d", n, c, want)
+			continue
+		}
+		if want == 1 {
+			head, _ := mem.BranchHead(context.Background(), branch)
+			comments, _ := mem.ListComments(context.Background(), n)
+			if kind, ok := headRecord(comments, mem.Bot, n, head); !ok || kind != headByParentMerge {
+				t.Errorf("#%d head record = %q, %t; want %s for %s:\n%s", n, kind, ok, headByParentMerge, head, mem.Comments[n][0])
+			}
 		}
 	}
 }

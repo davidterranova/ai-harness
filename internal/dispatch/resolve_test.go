@@ -368,6 +368,19 @@ func TestResolveConflictsOutcomes(t *testing.T) {
 				t.Errorf("%d agent runs, want %d", len(e.runner.tasks), tt.agents)
 			}
 			e.unchangedTicket(t, "status/in-review", tt.label)
+			// FR-2, TD-1 of #557: a push to the ticket's branch records its head by=resolve (the merge
+			// commit of a clean merge, the branch's head after the agent's push); no push, no record.
+			if fmt.Sprint(e.work.pushed) == "[ai/5-x]" {
+				head := defaultHead
+				if tt.agents == 0 {
+					head = "abc123"
+				}
+				if want := headRecordLine(5, head, headByResolve); !strings.Contains(report, want) {
+					t.Errorf("report misses the head record %q:\n%s", want, report)
+				}
+			} else if strings.Contains(report, "ai-harness:head") {
+				t.Errorf("nothing was pushed, yet the report records a head:\n%s", report)
+			}
 			if tt.check != nil {
 				tt.check(t, e)
 			}
