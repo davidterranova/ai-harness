@@ -74,9 +74,12 @@ const EventFixPartOpened = "fix_part_opened"
 // refiner judged to need a technical design to the state where the architect works.
 const EventDesignRequired = "design_required"
 
-// EventAutoApproved is the event of an approval the engine makes itself, to Todo, under the `auto`
-// involvement level, once a round ends cleanly (feature@10: Refinement and Architecture to Todo;
-// bug@2: Confirm to Fix). No published move by it leads to the closed state or out of review.
+// EventAutoApproved is the event of an approval the engine makes itself under the `auto` involvement
+// level, once a round ends cleanly: to where `/ai approve` would send the ticket (feature@10:
+// Refinement and Architecture to Todo; feature@11 also Refinement to Architecture on a `required`
+// design verdict; bug@2: Confirm to Fix). It is the one event that may lead out of a state to two
+// targets, when one of them is the state's design_required target (Validate). No published move by it
+// leads to the closed state or out of review.
 const EventAutoApproved = "auto_approved"
 
 // EventAutoStarted is the event of a start the engine makes itself, from Todo, under the `auto`
@@ -427,10 +430,58 @@ func (w Workflow) Validate() error {
 			}
 		}
 	}
+	for _, e := range w.ambiguousEvents() {
+		add("event %q leads out of state %q to more than one state (%s)", e.event, e.from, strings.Join(e.targets, ", "))
+	}
 	if len(errs) > 0 {
 		return fmt.Errorf("workflow %s: %w", w.Ref(), errors.Join(errs...))
 	}
 	return nil
+}
+
+// ambiguousEvent is an event that leads out of one state to several targets.
+type ambiguousEvent struct {
+	from, event string
+	targets     []string
+}
+
+// ambiguousEvents lists the events that lead out of one state to more than one target, in the order
+// of the transitions: the engine takes the first target of an event (eventTarget), so a second one
+// would be silently ignored. The one exception is auto_approved with two targets, one of them the
+// state's design_required target: the engine picks between them by the design verdict.
+func (w Workflow) ambiguousEvents() []ambiguousEvent {
+	type key struct{ from, event string }
+	var order []key
+	targets := map[key][]string{}
+	for _, t := range w.Transitions {
+		for _, b := range t.By {
+			event, ok := strings.CutPrefix(b, "event:")
+			if !ok {
+				continue
+			}
+			k := key{t.From, event}
+			if _, seen := targets[k]; !seen {
+				order = append(order, k)
+			}
+			if !slices.Contains(targets[k], t.To) {
+				targets[k] = append(targets[k], t.To)
+			}
+		}
+	}
+	var out []ambiguousEvent
+	for _, k := range order {
+		to := targets[k]
+		if len(to) < 2 {
+			continue
+		}
+		if k.event == EventAutoApproved && len(to) == 2 {
+			if design, ok := w.DesignRequiredTarget(State{ID: k.from}); ok && slices.Contains(to, design.ID) {
+				continue
+			}
+		}
+		out = append(out, ambiguousEvent{from: k.from, event: k.event, targets: to})
+	}
+	return out
 }
 
 // Ref names one version of a workflow, written name@version.

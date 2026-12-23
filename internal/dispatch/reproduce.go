@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
 )
 
 // testLine names the command that runs the reproducing test.
@@ -155,7 +156,8 @@ func (r *stateRun) deliverReproduction(ctx context.Context, branch, report, comm
 	if next != nil {
 		fmt.Fprintf(&b, "\nThe ticket moves to **%s**: check that the test fails for the reason the ticket describes, then move it on to have it fixed.\n", next.Column)
 		// FR-14: under `auto`, the engine saw the test fail, so it moves the bug on to be fixed.
-		b.WriteString(s.advance(ctx, number, r.w, *next, moveKey{entry: r.entry, round: r.round}, nil))
+		to, _ := r.w.EventTarget(*next, workflow.EventAutoApproved)
+		b.WriteString(s.advance(ctx, number, r.w, *next, to, moveKey{entry: r.entry, round: r.round}, nil))
 	}
 	fmt.Fprintf(&b, "\n%s\n\n%s", r.reportClosing(), r.tag)
 	return s.finishRun(ctx, number, r.claim.ID, b.String())

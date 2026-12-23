@@ -33,6 +33,40 @@ func TestBug2ExtendsBug1(t *testing.T) {
 	}
 }
 
+// FR-1, NFR-1, AC-20 of #552: feature@11, as published, is feature@10 plus Refinement → Architecture
+// by `event:auto_approved`, with the same states, labels, columns and board; every published version
+// validates (LoadCatalog validates each).
+func TestFeature11ExtendsFeature10(t *testing.T) {
+	cat, err := LoadCatalog(os.DirFS("../../harness/workflows"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	v10, ok10 := cat.Get(Ref{Name: "feature", Version: 10})
+	v11, ok11 := cat.Get(Ref{Name: "feature", Version: 11})
+	if !ok10 || !ok11 {
+		t.Fatalf("feature@10 %t, feature@11 %t", ok10, ok11)
+	}
+	if v11.Board != v10.Board || v11.ClosedState != v10.ClosedState || v11.SplitState != v10.SplitState {
+		t.Errorf("feature@11 board %q, closed %q, split %q; feature@10 %q, %q, %q", v11.Board, v11.ClosedState, v11.SplitState, v10.Board, v10.ClosedState, v10.SplitState)
+	}
+	if !slices.EqualFunc(v10.States, v11.States, func(a, b State) bool {
+		return a.ID == b.ID && a.Label == b.Label && a.Column == b.Column && (a.OnEnter == nil) == (b.OnEnter == nil) && (a.OnEnter == nil || *a.OnEnter == *b.OnEnter)
+	}) {
+		t.Errorf("feature@11 states %+v, feature@10 %+v", v11.States, v10.States)
+	}
+	added := Transition{From: "refinement", To: "architecture", By: []string{EventActor(EventAutoApproved)}}
+	want := append(slices.Clone(v10.Transitions), added)
+	if !slices.EqualFunc(v11.Transitions, want, func(a, b Transition) bool {
+		return a.From == b.From && a.To == b.To && slices.Equal(a.By, b.By)
+	}) {
+		t.Errorf("feature@11 transitions = %+v,\nwant feature@10's plus %+v", v11.Transitions, added)
+	}
+	refinement, _ := v11.StateByID("refinement")
+	if to, ok := v11.EventTarget(refinement, EventAutoApproved); !ok || to.ID != "todo" {
+		t.Errorf("feature@11 first auto_approved target out of Refinement = %q, %t; want todo", to.ID, ok)
+	}
+}
+
 // FR-9, EC-18 of #438: under `auto`, a new ticket enters the state `/ai refine` leaves its first state
 // for, when that state starts no agent; else its first state.
 func TestEntryState(t *testing.T) {

@@ -64,6 +64,7 @@ The rows are in priority order: the open items first, by impact, then the done i
 
 | Done | # | Item | Impact | Size | Depends on | Issue |
 |---|---|---|---|---|---|---|
+| ◐ | 34 | Under `auto`, a clean refinement round that needs a design goes to Architecture by itself (`feature@11`) | Friction (10 `/ai approve` that decided nothing since #474) | M | 5, 22 | #552 |
 | ◐ | 31 | The image size check fails a pull request on its own growth, not the engine's | Friction (3 `/ai fix` in a day) | S | – | #508 |
 | ◐ | 29 | `/ai fix` on a failing pull request gets the CI failure | Quality, friction | M | – | #505: part 1 #516 (the port's `forge.CI` reads); part 2 (dispatch) open |
 | ◐ | 33 | Tell the person who merges which opt-in test suites a pull request needs and did not run | Quality (untested agent and sandbox changes) | S | – | #510 |
@@ -423,6 +424,28 @@ Where the board departs from the flowchart, on purpose:
 - Two pull requests open at once do not both need to edit `image/size-budgets`.
 
 **Size.** S.
+
+### 34. Under `auto`, a clean refinement round that needs a design goes to Architecture by itself
+
+**Status: open** in #552. ai-harness moves to `feature: 11` in a follow-up, once the published runner image accepts the version.
+
+**Problem.** Under `autonomy: auto`, a clean refiner round moves the ticket on only when its design verdict is `not needed` (item 5's table, which this item changes without rewriting it). With a `required` verdict, the ticket waits for a person's `/ai approve`, which decides nothing: the refiner and the challenger have settled the ticket, and the architect round has its own holds (questions, open risks, undecided options, a split).
+
+**Evidence.** Ten tickets since #474 took a `/ai approve` right after a clean, challenged refiner round, each followed by the architect: #474, #480, #490, #491, #504, #505, #508, #510, #541, #542.
+
+**Proposal.**
+- Publish `feature@11`: `feature@10` plus Refinement → Architecture by `event:auto_approved`. Published versions are immutable, so `feature@10` keeps holding a `required` ticket.
+- The engine's approval out of Refinement goes where `/ai approve` would send the ticket: the design target on a `required` verdict, Todo otherwise. Every other hold of the move to Todo stays (a question, a split, an open challenge finding, a ticket `/ai design` sent there). The `Depends on` lines are checked at the move out of Architecture, as after `/ai approve`.
+- `harness validate` refuses an event that leads out of a state to more than one target, except `auto_approved` when one target is the state's `design_required` one.
+
+**Where.** `harness/workflows/feature/v11.yaml`, `internal/workflow` (validation), `internal/dispatch` (`automove.go`, `refine.go`), `docs/usage.md`, a release note.
+
+**Acceptance.**
+- Under `auto` on `feature@11`, a clean refiner round with a `required` verdict moves the ticket to Architecture and the architect starts, with a 🤖 line that names the verdict.
+- Under `standard` and `guided`, or on `feature@10`, nothing changes.
+- A second run of the same round does not move the ticket again.
+
+**Size.** M.
 
 ## Tier 2: lower the cost of runs and raise their quality
 

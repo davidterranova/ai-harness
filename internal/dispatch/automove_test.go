@@ -17,7 +17,8 @@ import (
 )
 
 // autoCatalog is feature@10's moves out of Refinement, Architecture and Todo (with the engine's
-// `auto_*` events), feature@9 without them, and bug@1 and bug@2.
+// `auto_*` events), feature@9 without them, feature@11 with the engine's move to Architecture, and
+// bug@1 and bug@2.
 func autoCatalog(t *testing.T) workflow.Catalog {
 	t.Helper()
 	states := []workflow.State{
@@ -40,9 +41,12 @@ func autoCatalog(t *testing.T) workflow.Catalog {
 		{From: "split", To: "done", By: []string{"event:parts_done"}},
 		{From: "refinement", To: "architecture", By: []string{"event:design_required"}},
 	}
-	// feature@10 starts in a Backlog with no agent, which `/ai refine` leaves for Refinement (FR-9).
+	// feature@10 starts in a Backlog with no agent, which `/ai refine` leaves for Refinement (FR-9) and
+	// `/ai design` for Architecture.
 	states10 := append([]workflow.State{{ID: "backlog", Label: "status/backlog", Column: "Backlog"}}, states...)
-	v10 := append(slices.Clone(v9), workflow.Transition{From: "backlog", To: "refinement", By: []string{"human"}})
+	v10 := append(slices.Clone(v9),
+		workflow.Transition{From: "backlog", To: "refinement", By: []string{"human"}},
+		workflow.Transition{From: "backlog", To: "architecture", By: []string{"human"}})
 	for i, tr := range v10 {
 		switch {
 		case tr.To == "todo" && (tr.From == "refinement" || tr.From == "architecture"):
@@ -51,6 +55,9 @@ func autoCatalog(t *testing.T) workflow.Catalog {
 			v10[i].By = []string{"human", workflow.EventActor(workflow.EventAutoStarted)}
 		}
 	}
+	// feature@11 is feature@10 plus Refinement → Architecture by `event:auto_approved` (#552), listed
+	// last, as in the real file.
+	v11 := append(slices.Clone(v10), workflow.Transition{From: "refinement", To: "architecture", By: []string{workflow.EventActor(workflow.EventAutoApproved)}})
 	bugStates := []workflow.State{
 		{ID: "triage", Label: "status/triage", Column: "Triage"},
 		{ID: "reproduce", Label: "status/reproduce", Column: "Reproduce", OnEnter: &workflow.Hook{Agent: "reproducer"}},
@@ -69,6 +76,7 @@ func autoCatalog(t *testing.T) workflow.Catalog {
 	cat, err := workflow.NewCatalog(
 		workflow.Workflow{Name: "feature", Version: 9, Board: "Feature", ClosedState: "done", SplitState: "split", States: states, Transitions: v9},
 		workflow.Workflow{Name: "feature", Version: 10, Board: "Feature", ClosedState: "done", SplitState: "split", States: states10, Transitions: v10},
+		workflow.Workflow{Name: "feature", Version: 11, Board: "Feature", ClosedState: "done", SplitState: "split", States: states10, Transitions: v11},
 		workflow.Workflow{Name: "bug", Version: 1, Board: "Bugs", ClosedState: "done", States: bugStates, Transitions: bug1},
 		workflow.Workflow{Name: "bug", Version: 2, Board: "Bugs", ClosedState: "done", States: bugStates, Transitions: bug2},
 	)
@@ -79,13 +87,13 @@ func autoCatalog(t *testing.T) workflow.Catalog {
 }
 
 // autoSetup is ticket #5 on ref, in status, with the given body, under the repository level `level`.
-// The refiner, the architect and the implementer (timeout 30m) are defined.
+// The refiner, the architect and the implementer (both timeout 30m) are defined.
 func autoSetup(t *testing.T, runner agent.Runner, ref, status, body string, level project.Autonomy) (*forge.Memory, *Service) {
 	t.Helper()
 	mem, svc := setup(t, runner)
 	cfg, err := agent.Load(fsys(map[string]string{
 		"agents/refiner.yaml":     "name: refiner\nprompt: p.md\ntools: { allow: [Read] }\ncan: { comment: true, refine: true }\n",
-		"agents/architect.yaml":   "name: architect\nprompt: p.md\ntools: { allow: [Read] }\ncan: { comment: true, design: true }\n",
+		"agents/architect.yaml":   "name: architect\nprompt: p.md\ntimeout: 30m\ntools: { allow: [Read] }\ncan: { comment: true, design: true }\n",
 		"agents/implementer.yaml": "name: implementer\nprompt: p.md\ntimeout: 30m\ntools: { allow: [Read, Edit] }\ncan: { open_pr: true }\n",
 		// `auto` gives the agents the decide rules.
 		decidePrompt: "Decide.", architectDecidePrompt: "Decide.", implementerDecidePrompt: "Decide.",
@@ -99,7 +107,7 @@ func autoSetup(t *testing.T, runner agent.Runner, ref, status, body string, leve
 		Checks: func(context.Context, string, string) (string, error) { return "", nil }}
 	ctx := context.Background()
 	for _, name := range []string{"status/refinement", "status/architecture", "status/todo", "status/in-progress", "status/split", "status/done",
-		"status/backlog", "status/triage", "status/reproduce", "status/confirm", "workflow/feature@9", "workflow/feature@10", "workflow/bug@1", "workflow/bug@2", labelPaused} {
+		"status/backlog", "status/triage", "status/reproduce", "status/confirm", "workflow/feature@9", "workflow/feature@10", "workflow/feature@11", "workflow/bug@1", "workflow/bug@2", labelPaused} {
 		if _, err := mem.EnsureLabel(ctx, forge.LabelSpec{Name: name}); err != nil {
 			t.Fatal(err)
 		}
@@ -200,7 +208,7 @@ func TestRefineHolds(t *testing.T) {
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
-			got := refineHolds(tt.w, tt.cr, tt.due)
+			got := refineHolds(tt.w, tt.cr, tt.due, false)
 			if tt.want == "" {
 				if len(got) != 0 {
 					t.Errorf("holds = %q, want none", got)
@@ -209,6 +217,30 @@ func TestRefineHolds(t *testing.T) {
 			}
 			if len(got) != 1 || !strings.Contains(got[0], tt.want) {
 				t.Errorf("holds = %q, want one with %q", got, tt.want)
+			}
+		})
+	}
+	// #552 (AC-8, AC-9, AC-11, FR-6): on a version with the engine's move to the design target
+	// (designAuto), a `required` verdict holds nothing; every other condition holds as before.
+	for name, tt := range tests {
+		t.Run("design move, "+name, func(t *testing.T) {
+			w := tt.w
+			if w.Refinement.Verdict != nil {
+				w.Refinement.Verdict = &designVerdict{Value: "required"}
+			}
+			got := refineHolds(w, tt.cr, tt.due, true)
+			want := tt.want
+			if want == "`required`" {
+				want = ""
+			}
+			if want == "" {
+				if len(got) != 0 {
+					t.Errorf("holds = %q, want none", got)
+				}
+				return
+			}
+			if len(got) != 1 || !strings.Contains(got[0], want) {
+				t.Errorf("holds = %q, want one with %q", got, want)
 			}
 		})
 	}
@@ -356,7 +388,8 @@ func TestAutoMoveHolds(t *testing.T) {
 			if name == "moved by a person" {
 				from, _ = w.StateByID("refinement")
 			}
-			res := svc.autoMove(ctx, 5, w, from, workflow.EventAutoApproved, moveKey{entry: 7, round: 1})
+			todo, _ := w.StateByID("todo")
+			res := svc.autoMove(ctx, 5, w, from, todo, workflow.EventAutoApproved, moveKey{entry: 7, round: 1})
 			if res.moved || !strings.Contains(res.held, tt.want) {
 				t.Errorf("result = %+v, want held by %q", res, tt.want)
 			}
@@ -382,12 +415,13 @@ func TestEngineMoveOncePerRound(t *testing.T) {
 	mem, svc := autoSetup(t, nil, "feature@10", "status/refinement", originalRequest, project.AutonomyAuto)
 	w, from, _ := svc.currentState(mustIssue(t, mem, 5))
 	key := moveKey{entry: 3, round: 1}
-	first := svc.advance(ctx, 5, w, from, key, nil)
+	todo, _ := w.StateByID("todo")
+	first := svc.advance(ctx, 5, w, from, todo, key, nil)
 	mem.AddComment(5, "ai-bot", first)                                 // the first run's report
 	if err := svc.setStatus(ctx, 5, "status/refinement"); err != nil { // a second run that read the old state
 		t.Fatal(err)
 	}
-	second := svc.advance(ctx, 5, w, from, key, nil)
+	second := svc.advance(ctx, 5, w, from, todo, key, nil)
 	if strings.Contains(second, "Moved by the engine") || statusOf(t, mem) != "status/refinement" {
 		t.Errorf("second run moved the ticket again:\n%s", second)
 	}
@@ -474,7 +508,8 @@ func TestReproductionMoveNeedsBug2(t *testing.T) {
 		t.Run(tt.ref, func(t *testing.T) {
 			mem, svc := autoSetup(t, nil, tt.ref, "status/confirm", "a bug", project.AutonomyAuto)
 			w, confirm, _ := svc.currentState(mustIssue(t, mem, 5))
-			note := svc.advance(ctx, 5, w, confirm, moveKey{entry: 1, round: 1}, nil)
+			fix, _ := w.EventTarget(confirm, workflow.EventAutoApproved)
+			note := svc.advance(ctx, 5, w, confirm, fix, moveKey{entry: 1, round: 1}, nil)
 			if got := statusOf(t, mem); got != tt.want {
 				t.Errorf("status = %s, want %s\n%s", got, tt.want, note)
 			}
