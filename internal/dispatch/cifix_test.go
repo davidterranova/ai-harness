@@ -4,14 +4,19 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/cihandoff"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/project"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/usage"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
 )
 
@@ -42,13 +47,26 @@ type ciFixForge struct {
 	failDelete    bool
 	commitRunsErr error
 	onGetIssue    func(number int64)
+	// onAddLabels runs before each label write; heads, when it names a branch, is its head.
+	onAddLabels func(number int64, labels []string)
+	heads       map[string]string
 }
 
 func (f *ciFixForge) AddIssueLabels(ctx context.Context, number int64, labels []string) error {
+	if f.onAddLabels != nil {
+		f.onAddLabels(number, labels)
+	}
 	if f.failLabels[number] {
 		return errors.New("labels: refused")
 	}
 	return f.Memory.AddIssueLabels(ctx, number, labels)
+}
+
+func (f *ciFixForge) BranchHead(ctx context.Context, branch string) (string, error) {
+	if h, ok := f.heads[branch]; ok {
+		return h, nil
+	}
+	return f.Memory.BranchHead(ctx, branch)
 }
 
 func (f *ciFixForge) DeleteComment(ctx context.Context, id int64) error {
@@ -178,6 +196,9 @@ func TestStartCIFixesLeavesTicketsAlone(t *testing.T) {
 		approved bool
 		label    string
 		runs     func(mem *forge.Memory, sha string)
+		// arrange sets the hold up; lift, when set, lifts it on the same head (AC-8).
+		arrange func(mem *forge.Memory, svc *Service)
+		lift    func(mem *forge.Memory, svc *Service)
 	}{
 		"AC-6 head of an automatic round": {kind: headByCIFix, approved: true},
 		"AC-7 ai/working":                 {kind: headByImplementer, approved: true, label: labelWorking},
@@ -189,6 +210,22 @@ func TestStartCIFixesLeavesTicketsAlone(t *testing.T) {
 		"AC-13 standard":                  {level: project.AutonomyStandard, kind: headByImplementer, approved: true},
 		"AC-13 guided":                    {level: project.AutonomyGuided, kind: headByImplementer, approved: true},
 		"AC-16 a person's head":           {kind: ""},
+		"AC-7 budget reached": {kind: headByImplementer, approved: true,
+			arrange: func(mem *forge.Memory, svc *Service) {
+				svc.Agents.Claude.TicketBudgetUSD = 1
+				mem.AddComment(4, "ai-bot", "an earlier run\n"+usage.Format(usage.Record{Version: usage.Version, RunID: "1-c1", Agent: "implementer", Model: "m", Usage: usage.Usage{CostUSD: 2}, Outcome: usage.OK, Ticket: 4}))
+			},
+			lift: func(_ *forge.Memory, svc *Service) { svc.Agents.Claude.TicketBudgetUSD = 10 }},
+		"AC-16 a pull request from a fork": {kind: headByImplementer, approved: true,
+			arrange: func(mem *forge.Memory, _ *Service) { mem.Pulls[0].Fork = true }},
+		"AC-16 a closed pull request": {kind: headByImplementer, approved: true,
+			arrange: func(mem *forge.Memory, _ *Service) {
+				if err := mem.ClosePullRequest(context.Background(), mem.Pulls[0].Number); err != nil {
+					panic(err)
+				}
+			}},
+		"AC-16 a merged pull request": {kind: headByImplementer, approved: true,
+			arrange: func(mem *forge.Memory, _ *Service) { mem.Pulls[0].Open, mem.Pulls[0].Merged = false, true }},
 		"AC-14 another run in progress": {kind: headByImplementer, approved: true, runs: func(mem *forge.Memory, sha string) {
 			mem.SetRun(forge.Run{ID: 5000, Status: "in_progress", Commit: sha, Workflow: "lint.yaml"})
 		}},
@@ -212,6 +249,10 @@ func TestStartCIFixesLeavesTicketsAlone(t *testing.T) {
 			if tt.runs != nil {
 				tt.runs(mem, sha)
 			}
+			if tt.arrange != nil {
+				tt.arrange(mem, svc)
+			}
+			comments := len(mem.Comments[4])
 			started, err := svc.StartCIFixes(context.Background())
 			if err != nil || started != 0 {
 				t.Fatalf("StartCIFixes = %d, %v; want nothing", started, err)
@@ -222,12 +263,19 @@ func TestStartCIFixesLeavesTicketsAlone(t *testing.T) {
 			if c := ciFixComments(mem, 4); len(c) != 0 {
 				t.Errorf("record written: %v", c)
 			}
-			if tt.label == "" {
-				return
+			if got := len(mem.Comments[4]); got != comments {
+				t.Errorf("%d comment(s) posted, want none", got-comments)
 			}
-			// AC-8: the hold lifts on the same failed head, and the next reconcile starts the round.
-			if err := mem.RemoveIssueLabel(context.Background(), 4, tt.label); err != nil {
-				t.Fatal(err)
+			switch {
+			case tt.label != "":
+				// AC-8: the hold lifts on the same failed head, and the next reconcile starts the round.
+				if err := mem.RemoveIssueLabel(context.Background(), 4, tt.label); err != nil {
+					t.Fatal(err)
+				}
+			case tt.lift != nil:
+				tt.lift(mem, svc)
+			default:
+				return
 			}
 			if started, err := svc.StartCIFixes(context.Background()); err != nil || started != 1 {
 				t.Errorf("after the hold lifted: StartCIFixes = %d, %v; want 1", started, err)
@@ -277,12 +325,24 @@ func TestStartCIFixesRetriesAfterAFailedRead(t *testing.T) {
 func TestStartCIFixesFailedMove(t *testing.T) {
 	for _, failDelete := range []bool{false, true} {
 		mem, f, svc := ciFixSetup(t, project.AutonomyAuto)
-		addCIFixTicket(t, mem, 4, headByImplementer, true)
+		var logs bytes.Buffer
+		svc.Log = slog.New(slog.NewTextHandler(&logs, nil))
+		sha := addCIFixTicket(t, mem, 4, headByImplementer, true)
 		addCIFixTicket(t, mem, 8, headByImplementer, true)
 		f.failLabels[4], f.failDelete = true, failDelete
 		started, err := svc.StartCIFixes(context.Background())
 		if err == nil || !strings.Contains(err.Error(), "#4") {
 			t.Fatalf("err = %v, want one naming #4", err)
+		}
+		// TD-4: the ticket's error is logged with its issue and its head.
+		line := ""
+		for _, l := range strings.Split(logs.String(), "\n") {
+			if strings.Contains(l, "level=ERROR") && strings.Contains(l, `msg="CI fix round not started"`) {
+				line = l
+			}
+		}
+		if !strings.Contains(line, "issue=4") || !strings.Contains(line, "head="+sha) {
+			t.Errorf("error line = %q, want issue=4 and head=%s", line, sha)
 		}
 		if started != 1 || status(mem, 8) != "status/in-progress" {
 			t.Errorf("started %d, #8 in %s; want #8 moved", started, status(mem, 8))
@@ -455,5 +515,243 @@ func TestIsCIFixEntry(t *testing.T) {
 	}
 	if isCIFixEntry(comments, "dev", 4, events, "status/in-progress", 3) {
 		t.Error("only the bot's record counts")
+	}
+}
+
+// reviewCounts is how many review-count records the ticket holds.
+func reviewCounts(mem *forge.Memory, n int64) int {
+	return strings.Count(strings.Join(mem.Comments[n], "\n"), "ai-harness:review-count")
+}
+
+// FR-2, FR-5, FR-10, FR-13, AC-3, AC-4, AC-10, AC-26, EC-11, EC-13, through the real rounds: the
+// implementer's report records its head, the reconcile waits for the review, the approval names its
+// head, the reconcile sends the ticket back with the record already on it, and the automatic round's
+// task holds its aim and the CI section, its report records by=ci-fix, it writes no review-count
+// record and the ticket is back in review. A later round, after a review, is not the automatic one.
+func TestCIFixRoundEndToEnd(t *testing.T) {
+	ctx := context.Background()
+	runner := &scriptRunner{replies: []agent.Result{
+		{Text: "COMMIT: x (#4)\n\nx"},
+		{Text: "Fine.\nVERDICT: approve"},
+		{Text: "COMMIT: fix: make the tests pass (#4)\n\nFixed the test."},
+		{Text: "Missing a test.\nVERDICT: changes"},
+		{Text: "COMMIT: y (#4)\n\ny"},
+	}}
+	mem, svc, _ := reviewSetup(t, runner)
+	svc.States.Project.Autonomy = project.AutonomyAuto
+	svc.LabelJobs = true
+	f := &ciFixForge{Memory: mem, failLabels: map[int64]bool{}, heads: map[string]string{}}
+	svc.T = f
+
+	if ran, err := svc.RunState(ctx, 4); err != nil || !ran { // implementer → In Review
+		t.Fatalf("implementer: %t %v", ran, err)
+	}
+	f.heads[mem.Pulls[0].Head] = defaultHead
+	if !someComment(mem, 4, headRecordLine(4, defaultHead, headByImplementer)) {
+		t.Fatalf("the implementer's report has no head record (FR-2): %q", mem.Comments[4])
+	}
+	seedFailure(mem, defaultHead)
+
+	// AC-10, EC-14: the review of the head is due, so the reconcile waits.
+	if started, err := svc.StartCIFixes(ctx); err != nil || started != 0 {
+		t.Fatalf("StartCIFixes before the review = %d, %v; want nothing", started, err)
+	}
+	if ran, err := svc.RunState(ctx, 4); err != nil || !ran { // the reviewer approves
+		t.Fatalf("reviewer: %t %v", ran, err)
+	}
+	if !someComment(mem, 4, "event=approve head="+defaultHead+" -->") { // FR-13
+		t.Fatalf("the approval record names no head: %q", mem.Comments[4])
+	}
+
+	// AC-26: when the status label changes, the record is already on the ticket.
+	f.onAddLabels = func(n int64, labels []string) {
+		if n == 4 && slices.Contains(labels, "status/in-progress") && len(ciFixComments(mem, 4)) != 1 {
+			t.Error("the status changed before the CI fix record was written")
+		}
+	}
+	if started, err := svc.StartCIFixes(ctx); err != nil || started != 1 { // EC-13
+		t.Fatalf("StartCIFixes after the approval = %d, %v; want 1", started, err)
+	}
+	f.onAddLabels = nil
+	if got := status(mem, 4); got != "status/in-progress" {
+		t.Fatalf("status = %s, want status/in-progress", got)
+	}
+	// The memory forge stamps comments with the real clock and label events with its own: give the
+	// record the second of the entry it causes, as a platform does when both fall in one second.
+	sameSecondAsEntry(t, mem, 4, "status/in-progress", "outcome=round")
+
+	before := reviewCounts(mem, 4)
+	if ran, err := svc.RunState(ctx, 4); err != nil || !ran { // the automatic round
+		t.Fatalf("automatic round: %t %v", ran, err)
+	}
+	task := runner.tasks[2]
+	for _, want := range []string{"## Why this round", ciFixAim, "## CI failed on the pull request's head", "job `test`"} { // AC-3
+		if !strings.Contains(task, want) {
+			t.Errorf("the automatic round's task misses %q:\n%s", want, task)
+		}
+	}
+	report := lastComment(mem, 4)
+	if !strings.Contains(report, "Fixed the test.") || !strings.Contains(report, headRecordLine(4, defaultHead, headByCIFix)) { // AC-4
+		t.Errorf("the automatic round's report lacks its text or by=ci-fix:\n%s", report)
+	}
+	if after := reviewCounts(mem, 4); after != before {
+		t.Errorf("review-count records %d → %d, want none added (FR-10)", before, after)
+	}
+	if got := status(mem, 4); got != "status/in-review" {
+		t.Errorf("status after the automatic round = %s, want status/in-review", got)
+	}
+	// EC-11, AC-6: the head the automatic round pushed gets no other round.
+	if started, err := svc.StartCIFixes(ctx); err != nil || started != 0 {
+		t.Fatalf("StartCIFixes after the automatic round = %d, %v; want nothing", started, err)
+	}
+
+	// A later entry, after a review that requests changes, is not the automatic round.
+	if ran, err := svc.RunState(ctx, 4); err != nil || !ran {
+		t.Fatalf("second review: %t %v", ran, err)
+	}
+	if ran, err := svc.RunState(ctx, 4); err != nil || !ran {
+		t.Fatalf("rework: %t %v", ran, err)
+	}
+	if strings.Contains(runner.tasks[4], "## Why this round") || strings.Contains(runner.tasks[4], ciFixAim) {
+		t.Errorf("a later round got the automatic round's aim:\n%s", runner.tasks[4])
+	}
+	if !strings.Contains(lastComment(mem, 4), "by=implementer -->") {
+		t.Errorf("a later round's report records no implementer head:\n%s", lastComment(mem, 4))
+	}
+}
+
+// sameSecondAsEntry gives the comment of ticket n that holds marker the time of the ticket's last
+// entry into label.
+func sameSecondAsEntry(t *testing.T, mem *forge.Memory, n int64, label, marker string) {
+	t.Helper()
+	events, err := mem.LabelEvents(context.Background(), n)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var at time.Time
+	for _, e := range events {
+		if e.Label == label && e.Added {
+			at = e.CreatedAt
+		}
+	}
+	for i, c := range mem.Comments[n] {
+		if strings.Contains(c, marker) {
+			mem.SetCreated(n, i, at)
+			return
+		}
+	}
+	t.Fatalf("no comment of #%d holds %q", n, marker)
+}
+
+// AC-11, AC-12, AC-24, AC-27, FR-8, TD-6: a waiting CI handoff of the pull request that changes the
+// failed workflow, or a script any workflow may run, holds the round: one D13 comment names the job
+// and the handoff's command, it is logged with issue, head and reason, and the head gets no other
+// comment. A handoff of another workflow holds nothing.
+func TestStartCIFixesD13Comment(t *testing.T) {
+	tests := map[string]struct {
+		file string
+		held bool
+	}{
+		"AC-11 the failed workflow":   {".gitea/workflows/ci.yaml", true},
+		"AC-27 a script":              {".gitea/scripts/pull-base.sh", true},
+		"another workflow holds none": {".gitea/workflows/lint.yaml", false},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			mem, _, svc := ciFixSetup(t, project.AutonomyAuto)
+			var logs bytes.Buffer
+			svc.Log = slog.New(slog.NewTextHandler(&logs, nil))
+			sha := addCIFixTicket(t, mem, 4, headByImplementer, true)
+			mem.SetJobLog(1041, "SECRET LOG LINE")
+			ci := ciChanges{tt.file: patchFor(tt.file, "old\n", "new\n")}
+			digest := patchDigest(ci.patch())
+			mem.SetFile("main", tt.file, "old\n") // the default branch does not hold it: it waits
+			mem.AddComment(mem.Pulls[0].Number, "ai-bot", ciSectionAt(ci, ciNotInDiff))
+
+			started, err := svc.StartCIFixes(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !tt.held {
+				if started != 1 || status(mem, 4) != "status/in-progress" {
+					t.Fatalf("started %d, status %s; want the round", started, status(mem, 4))
+				}
+				return
+			}
+			if started != 0 || status(mem, 4) != "status/in-review" {
+				t.Fatalf("started %d, status %s; want no round", started, status(mem, 4))
+			}
+			recs := ciFixComments(mem, 4)
+			if len(recs) != 1 {
+				t.Fatalf("%d D13 comments, want 1", len(recs))
+			}
+			for _, want := range []string{shortSHA(sha), "`ci.yaml`", "`test`", "`" + tt.file + "`", "`/ai apply-ci " + digest + "`", "outcome=handoff"} {
+				if !strings.Contains(recs[0], want) {
+					t.Errorf("D13 comment lacks %q:\n%s", want, recs[0])
+				}
+			}
+			line := ""
+			for _, l := range strings.Split(logs.String(), "\n") {
+				if strings.Contains(l, "held by a waiting CI handoff") {
+					line = l
+				}
+			}
+			if !strings.Contains(line, "issue=4") || !strings.Contains(line, "head="+sha) || !strings.Contains(line, "reason=") {
+				t.Errorf("D13 log line = %q, want issue, head and reason", line)
+			}
+			if strings.Contains(logs.String(), "SECRET") {
+				t.Error("a job log was read or logged")
+			}
+			// AC-12: the same head gets no second comment.
+			if started, err := svc.StartCIFixes(ctx); err != nil || started != 0 {
+				t.Fatalf("second StartCIFixes = %d, %v; want nothing", started, err)
+			}
+			if n := len(ciFixComments(mem, 4)); n != 1 || status(mem, 4) != "status/in-review" {
+				t.Errorf("after a second reconcile: %d D13 comments, status %s", n, status(mem, 4))
+			}
+		})
+	}
+}
+
+// AC-22, EC-12: a split ticket's parent pull request, on a version that opens fix parts, gets no
+// round and no comment; the same pull request with no parent branch recorded gets its round.
+func TestStartCIFixesLeavesASplitParentAlone(t *testing.T) {
+	for _, parent := range []bool{true, false} {
+		ctx := context.Background()
+		mem, _, svc := ciFixSetup(t, project.AutonomyAuto)
+		svc.States.Catalog = featureV8(t)
+		for _, name := range []string{"status/split", "workflow/feature@8"} {
+			if _, err := mem.EnsureLabel(ctx, forge.LabelSpec{Name: name}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		mem.AddIssue(5, true, "workflow/feature@8", "status/in-review")
+		if parent {
+			mem.AddComment(5, "ai-bot", "recorded\n\n"+fmt.Sprintf(parentBranchMarker, 5, parentBranchOf5))
+		}
+		if _, err := mem.CreatePullRequest(ctx, forge.PullRequest{Head: parentBranchOf5, Base: "main", Title: "t", Body: "Closes #5"}); err != nil {
+			t.Fatal(err)
+		}
+		mem.Files[parentBranchOf5] = map[string]string{"x.go": "package x"}
+		sha, _ := mem.BranchHead(ctx, parentBranchOf5)
+		mem.AddComment(5, "ai-bot", "🔀 merged\n"+headRecordLine(5, sha, headByParentMerge))
+		mem.SetRun(forge.Run{ID: 70, Status: forge.RunCompleted, Conclusion: forge.RunFailure, Commit: sha, Workflow: "ci.yaml"})
+		mem.SetJobs(70, []forge.Job{{ID: 71, Name: "test", Status: forge.RunCompleted, Conclusion: forge.RunFailure}})
+		comments := len(mem.Comments[5])
+
+		started, err := svc.StartCIFixes(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !parent {
+			if started != 1 {
+				t.Errorf("no parent branch: started %d, want the round", started)
+			}
+			continue
+		}
+		if started != 0 || status(mem, 5) != "status/in-review" || len(mem.Comments[5]) != comments {
+			t.Errorf("split parent: started %d, status %s, %d comment(s) posted; want nothing", started, status(mem, 5), len(mem.Comments[5])-comments)
+		}
 	}
 }

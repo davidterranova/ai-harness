@@ -154,6 +154,16 @@ func TestBuild(t *testing.T) {
 		{name: "a state with no agent and no move", raw: bugV1, state: "triage", open: true,
 			want:    []string{"`/ai reproduce`: move it to **Reproduce**"},
 			notWant: []string{"Agent:"}},
+		// #557 FR-11, AC-9, AC-22: a review the automatic CI round holds (a label, the budget) or skips
+		// (a split ticket's parent pull request) keeps the line that names `/ai fix`.
+		{name: "AC-9 review held by needs-input names fix", raw: featureV6, state: "in-review", open: true, labels: []string{LabelNeedsInput},
+			want: []string{"`/ai fix <what to change>`: send the ticket back to **In Progress**"}},
+		{name: "AC-9 review held by failed names fix", raw: featureV6, state: "in-review", open: true, labels: []string{LabelFailed},
+			want: []string{"`/ai fix <what to change>`: send the ticket back to **In Progress**"}},
+		{name: "AC-9 review held by deferred names fix", raw: featureV6, state: "in-review", open: true, labels: []string{LabelDeferred},
+			want: []string{"`/ai fix <what to change>`: send the ticket back to **In Progress**"}},
+		{name: "AC-9 review held by its budget, AC-22 a split parent: no label, fix named", raw: featureV6, state: "in-review", open: true,
+			want: []string{"`/ai fix <what to change>`: send the ticket back to **In Progress**"}},
 		{name: "review offers resolve-conflicts", raw: featureV6, state: "in-review", open: true,
 			want: []string{"- `/ai resolve-conflicts [guidance]`: when the pull request conflicts with its base"}},
 		{name: "bug@1 review offers resolve-conflicts with needs-input", raw: bugV1, state: "in-review", open: true, labels: []string{LabelNeedsInput},

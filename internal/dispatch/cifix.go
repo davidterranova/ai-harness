@@ -226,9 +226,9 @@ func (s *Service) StartCIFixes(ctx context.Context) (int, error) {
 		if is.IsPull {
 			continue
 		}
-		ok, err := s.ciFixTicket(ctx, is)
+		ok, head, err := s.ciFixTicket(ctx, is)
 		if err != nil {
-			s.Log.Error("CI fix round not started", "issue", is.Number, "error", err)
+			s.Log.Error("CI fix round not started", "issue", is.Number, "head", head, "error", err)
 			errs = append(errs, fmt.Errorf("#%d: %w", is.Number, err))
 		}
 		if ok {
@@ -239,67 +239,70 @@ func (s *Service) StartCIFixes(ctx context.Context) (int, error) {
 }
 
 // ciFixTicket checks one ticket, the checks that read no CI first (NFR-1), and starts its round when
-// its head failed. It reports whether a round started.
-func (s *Service) ciFixTicket(ctx context.Context, is forge.Issue) (bool, error) {
+// its head failed. It reports whether a round started, and the head it read ("" before it read one),
+// which the caller logs with an error.
+func (s *Service) ciFixTicket(ctx context.Context, is forge.Issue) (started bool, head string, err error) {
 	n := is.Number
 	w, state, ok := s.currentState(is)
 	if !ok {
-		return false, nil
+		return false, head, nil
 	}
 	back, ok := w.ReworkTarget(state)
 	if !ok || inSplit(w, state) || heldByLabel(is) != "" {
-		return false, nil
+		return false, head, nil
 	}
 	comments, err := s.T.ListComments(ctx, n)
 	if err != nil {
-		return false, fmt.Errorf("list comments of #%d: %w", n, err)
+		return false, head, fmt.Errorf("list comments of #%d: %w", n, err)
 	}
 	if auto, err := s.autoLevel(ctx, n, comments); err != nil || !auto {
-		return false, err
+		return false, head, err
 	}
 	pr, err := s.pullForIssue(ctx, n)
 	if errors.Is(err, forge.ErrNotFound) {
-		return false, nil
+		return false, head, nil
 	}
 	if err != nil {
-		return false, fmt.Errorf("pull request of #%d: %w", n, err)
+		return false, head, fmt.Errorf("pull request of #%d: %w", n, err)
 	}
 	if pr.Fork {
-		return false, nil
+		return false, head, nil
 	}
 	if _, parent, err := s.fixablePull(ctx, n, w, state, pr); err != nil || parent {
-		return false, err // a split ticket's parent pull request: `/ai fix` there needs text (EC-12)
+		return false, head, err // a split ticket's parent pull request: `/ai fix` there needs text (EC-12)
 	}
 	sha, err := s.T.BranchHead(ctx, pr.Head)
 	if err != nil {
 		s.Log.Warn("CI fix: cannot read the head of the pull request", "issue", n, "branch", pr.Head, "error", err)
-		return false, nil
+		return false, head, nil
 	}
 	sha = strings.ToLower(sha)
+	head = sha
 	kind, ok := headRecord(comments, s.Bot, n, sha)
 	if !ok || kind == headByCIFix {
-		return false, nil // a person's head, or one an automatic round pushed (FR-2, EC-11)
+		return false, head, nil // a person's head, or one an automatic round pushed (FR-2, EC-11)
 	}
 	if _, done := ciFixRecord(comments, s.Bot, n, sha); done {
-		return false, nil
+		return false, head, nil
 	}
 	runs, err := s.T.CommitRuns(ctx, sha)
 	if err != nil {
 		s.Log.Warn("CI fix: cannot list the CI runs of the head", "issue", n, "head", sha, "error", err)
-		return false, nil
+		return false, head, nil
 	}
 	failed, ended := ciVerdict(runs)
 	if !ended || len(failed) == 0 {
-		return false, nil
+		return false, head, nil
 	}
 	c := ciFixCandidate{is: is, w: w, state: state, back: back, pr: pr, sha: sha, failed: failed}
 	if why, err := s.ciFixHold(ctx, c, kind, comments); err != nil || why != "" {
 		if why != "" {
 			s.Log.Info("CI fix round held", "issue", n, "head", sha, "reason", why)
 		}
-		return false, err
+		return false, head, err
 	}
-	return s.actOnFailedHead(ctx, c)
+	started, err = s.actOnFailedHead(ctx, c)
+	return started, head, err
 }
 
 // autoLevel tells whether the ticket's level, read now from its comments, is `auto` (FR-12).
