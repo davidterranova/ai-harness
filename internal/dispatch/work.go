@@ -1239,7 +1239,11 @@ func (r *stateRun) deliver(ctx context.Context, branch, base, report, fix, faile
 	}
 	described := description != "" && !created
 	if described {
-		if err := s.T.EditPullRequestBody(ctx, pr.Number, s.withNext(ctx, number, withCloses(description, number))); err != nil {
+		body, err := s.rewritten(ctx, pr.Number, number, description)
+		if err != nil {
+			return err
+		}
+		if err := s.T.EditPullRequestBody(ctx, pr.Number, body); err != nil {
 			return err
 		}
 	}

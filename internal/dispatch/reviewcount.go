@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/optin"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/usage"
 )
 
@@ -225,12 +226,13 @@ func (s *Service) grantedCap(ticket int64, n int) int {
 }
 
 // neutralise breaks the engine's markers that count, the usage record, the review count, the stop at
-// the cap, the deferral, the refusal and the CI handoff's applied and dismissed markers, in text an
-// agent or a person wrote, before the engine posts it. It keeps the text readable:
+// the cap, the deferral, the refusal, the CI handoff's applied and dismissed markers and the opt-in
+// suites' records (optin.MarkerRe), in text an agent or a person wrote, before the engine posts it.
+// It keeps the text readable:
 // "ai-harness:usage" becomes "ai-harness: usage".
 func neutralise(text string) string {
 	text = usage.Neutralise(text)
-	for _, re := range []*regexp.Regexp{anyReviewCount, anyDeferral, anyRefused, anyCIMark} {
+	for _, re := range []*regexp.Regexp{anyReviewCount, anyDeferral, anyRefused, anyCIMark, optin.MarkerRe} {
 		text = re.ReplaceAllStringFunc(text, func(m string) string {
 			return m[:len("ai-harness:")] + " " + m[len("ai-harness:"):]
 		})

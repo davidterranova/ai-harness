@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/optin"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
 )
 
@@ -67,6 +68,9 @@ type Ticket struct {
 	// Patches are the CI patches the pull request the block is on hands over and nobody applied; only
 	// the block of a pull request has any.
 	Patches []Patch
+	// Suites are the opt-in test suites due on the pull request the block is on (optin.Due); only the
+	// block of an open pull request of an open ticket has any.
+	Suites []optin.Pending
 	// Waiting are the CI handoffs of the merged pull requests of a closed ticket that wait for a human
 	// (Pulls.Waiting); on a pull request's block, only that pull request's.
 	Waiting []Waiting
@@ -175,6 +179,7 @@ func writeOpen(b *strings.Builder, t Ticket) {
 		b.WriteString(c)
 	}
 	writePatches(b, t.Patches)
+	writeSuites(b, t.Suites)
 }
 
 // labelAdvice is what each ai/* label asks of the user, in the order the labels are shown.
@@ -369,6 +374,27 @@ func Strip(text string) string {
 		return text
 	}
 	return join(text[:start], text[end:])
+}
+
+// InsertAbove puts a line into a description just above its cost section and its block, whichever
+// comes first, or at the end when it has neither, as a line of its own. A text whose markers are
+// unbalanced gets the line at the end.
+func InsertAbove(body, line string) string {
+	at := len(body)
+	if start, _, found, err := locate(body); err == nil && found {
+		at = start
+	}
+	if start, _, found, err := locateCost(body); err == nil && found && start < at {
+		at = start
+	}
+	before, after := strings.TrimRight(body[:at], " \t\r\n"), body[at:]
+	if before != "" {
+		before += "\n\n"
+	}
+	if after == "" {
+		return before + line + "\n"
+	}
+	return before + line + "\n\n" + after
 }
 
 // Update brings the block of an issue's description up to date. It reads the issue right before it

@@ -346,6 +346,8 @@ func (s *Service) handle(ctx context.Context, number int64, cmd Command) error {
 		return s.applyCI(ctx, number, cmd)
 	case "dismiss-ci":
 		return s.dismissCI(ctx, number, cmd)
+	case verbTestsRun, verbDismissTests:
+		return s.recordTests(ctx, number, cmd)
 	case "resolve-conflicts":
 		return s.resolveConflicts(ctx, number, cmd)
 	default:
@@ -354,11 +356,11 @@ func (s *Service) handle(ctx context.Context, number int64, cmd Command) error {
 }
 
 // commandList is the help line of unknown commands.
-const commandList = "`/ai ask <question>`, `/ai fix <what to change>`, `/ai approve`, `/ai start`, `/ai design`, `/ai refine`, `/ai reproduce`, `/ai back`, `/ai retry`, `/ai stop`, `/ai resume`, `/ai migrate <workflow>@<version>`, `/ai apply-ci <digest>`, `/ai dismiss-ci <digest>`, `/ai resolve-conflicts [guidance]`"
+const commandList = "`/ai ask <question>`, `/ai fix <what to change>`, `/ai approve`, `/ai start`, `/ai design`, `/ai refine`, `/ai reproduce`, `/ai back`, `/ai retry`, `/ai stop`, `/ai resume`, `/ai migrate <workflow>@<version>`, `/ai apply-ci <digest>`, `/ai dismiss-ci <digest>`, `/ai tests-run <suite>`, `/ai dismiss-tests <suite> [reason]`, `/ai resolve-conflicts [guidance]`"
 
 // commandVerbs are the verbs of the commands, as commandList names them.
 var commandVerbs = []string{"ask", "fix", "approve", workflow.VerbStart, workflow.VerbDesign, workflow.VerbRefine, workflow.VerbReproduce, workflow.VerbBack,
-	"retry", "stop", "resume", "migrate", "apply-ci", "dismiss-ci", "resolve-conflicts"}
+	"retry", "stop", "resume", "migrate", "apply-ci", "dismiss-ci", verbTestsRun, verbDismissTests, "resolve-conflicts"}
 
 // stop pauses the agents of a ticket: no agent starts while it has ai/paused, and a run already
 // going stops before it pushes or posts (stateRun.checkStopped). On a pull request it pauses the

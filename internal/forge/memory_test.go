@@ -223,3 +223,83 @@ func TestMemoryMoveColumns(t *testing.T) {
 		})
 	}
 }
+
+func TestChangedFilesPaths(t *testing.T) {
+	tests := []struct {
+		name  string
+		files []ChangedFile
+		want  []string
+	}{
+		{name: "none"},
+		{name: "sorted", files: []ChangedFile{{Path: "b"}, {Path: "a"}}, want: []string{"a", "b"}},
+		{name: "a rename gives both paths", files: []ChangedFile{{Path: "new", PreviousPath: "old"}}, want: []string{"new", "old"}},
+		{name: "a rename as a deletion plus an addition", files: []ChangedFile{{Path: "old"}, {Path: "new"}}, want: []string{"new", "old"}},
+		{name: "deduplicated", files: []ChangedFile{{Path: "a", PreviousPath: "b"}, {Path: "b"}, {Path: "a"}}, want: []string{"a", "b"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := (ChangedFiles{Files: tt.files}).Paths(); !slices.Equal(got, tt.want) {
+				t.Errorf("Paths() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestMemoryListPullRequestFiles(t *testing.T) {
+	ctx := context.Background()
+	failed := errors.New("boom")
+	set := ChangedFiles{Files: []ChangedFile{{Path: "x"}}, Complete: false}
+	tests := []struct {
+		name    string
+		setup   func(m *Memory, pull int64)
+		pull    int64 // 0: the pull request the test opens
+		want    ChangedFiles
+		wantErr error
+	}{
+		{
+			name: "derived from the branches",
+			want: ChangedFiles{Complete: true, Files: []ChangedFile{
+				{Path: "added"}, {Path: "deleted"}, {Path: "modified"}, {Path: "renamed-to", PreviousPath: "renamed-from"},
+			}},
+		},
+		{name: "set by the test", setup: func(m *Memory, pull int64) { m.PullFiles = map[int64]ChangedFiles{pull: set} }, want: set},
+		{name: "a failed read", setup: func(m *Memory, _ int64) { m.PullFilesErr = failed }, wantErr: failed},
+		{name: "an unknown pull request", pull: 4242, wantErr: ErrNotFound},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			m := NewMemory(testScopes)
+			m.SetFile("base", "modified", "1")
+			m.SetFile("base", "deleted", "gone")
+			m.SetFile("base", "renamed-from", "same")
+			m.SetFile("base", "kept", "kept")
+			if err := m.CreateBranch(ctx, "base", "head", "test", map[string]string{"added": "new", "modified": "2"}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := m.CommitToBranch(ctx, "head", "test", map[string]string{"renamed-to": "same"}, []string{"deleted", "renamed-from"}); err != nil {
+				t.Fatal(err)
+			}
+			pr, _ := m.CreatePullRequest(ctx, PullRequest{Head: "head", Base: "base", Title: "files"})
+			pull := pr.Number
+			if tt.pull != 0 {
+				pull = tt.pull
+			}
+			if tt.setup != nil {
+				tt.setup(m, pr.Number)
+			}
+
+			got, err := m.ListPullRequestFiles(ctx, pull)
+
+			if tt.wantErr != nil {
+				if !errors.Is(err, tt.wantErr) {
+					t.Fatalf("err = %v, want %v", err, tt.wantErr)
+				}
+			} else if err != nil || got.Complete != tt.want.Complete || !slices.Equal(got.Files, tt.want.Files) {
+				t.Fatalf("got %+v, %v; want %+v", got, err, tt.want)
+			}
+			if m.PullFilesReads[pull] != 1 {
+				t.Errorf("reads of #%d = %d, want 1", pull, m.PullFilesReads[pull])
+			}
+		})
+	}
+}

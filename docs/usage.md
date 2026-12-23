@@ -577,6 +577,8 @@ Write them at the start of a comment, on an issue or a pull request. Only the re
 | `/ai migrate <workflow>@<version>` | a ticket, or its PR | Moves the ticket to another workflow version, keeping its status. |
 | `/ai apply-ci <digest>` | a ticket, or its PR (not a line comment) | Applies the CI patch a handoff shows, once you have read it ([Review and merge](#review-and-merge)). |
 | `/ai dismiss-ci <digest>` | a merged PR, or its ticket, open or closed (not a line comment) | Dismisses a CI handoff of a merged pull request that is no longer wanted, so the digest stops listing it ([Review and merge](#review-and-merge)). |
+| `/ai tests-run <suite>` | an open PR the harness opened (not a line comment) | Records an opt-in test suite the PR's block lists as run by you, so the block stops listing it ([Opt-in test suites](#opt-in-test-suites)). |
+| `/ai dismiss-tests <suite> [reason]` | an open PR the harness opened (not a line comment) | Records an opt-in test suite the PR's block lists as dismissed by you, with your reason, so the block stops listing it ([Opt-in test suites](#opt-in-test-suites)). |
 | `/ai resolve-conflicts [guidance]` | a ticket in review, its PR, or any open PR linked to no ticket, whoever opened it (not a line comment) | Merges the pull request's base into its branch: pushes a clean merge as it is, and has the implementer resolve a conflicting one, with your guidance, then runs the checks. The ticket stays in review, and no review round is counted; on a PR linked to no ticket, the report is the reply on the PR. On a PR the harness did not open, only its author or a user with write access may post it. A PR from a fork, or whose branch is the default branch, is refused ([Review and merge](#review-and-merge)). Takes `--model`, `--effort` and `--budget` (below). |
 | *(plain reply)* | a ticket with `ai/needs-input` | Answers the agent's question; the agent resumes. |
 
@@ -694,6 +696,50 @@ A version can be removed from ai-harness once no open ticket there is pinned to 
 - **"secret … is not available":** the repository cannot see the Claude secret of its `claude.auth` (`CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY`) or `AI_BOT_TOKEN`. See [onboarding.md](onboarding.md#secrets).
 - **"secret … does not start with …":** the secret holds the other kind of credential, or something else. Store the credential of `claude.auth` in its secret, or change `claude.auth` ([Claude credential](#claude-credential)).
 - **"Invalid bearer token":** the Claude token was copied with a line break. Re-enter it as one line of 108 characters starting with `sk-ant-oat01-`.
+
+## Opt-in test suites
+
+Some test suites cannot run in CI or in an agent's sandbox: they need a login, a live platform or a kernel feature, so a person runs them by hand. A repository declares them under the optional key **`opt_in_tests`** of `.ai-harness/project.yaml`, a list in which each suite has:
+
+- `name`: lower-case letters, digits and `-`, starting with a letter or a digit, at most 40 characters; no two suites share a name.
+- `command`: what a person runs, on one line, without a backtick.
+- `paths`: one or more patterns of the repository paths a change to which calls for the suite. A pattern is relative to the repository root and anchored there: it uses `/`, has no leading `/` and no empty, `.` or `..` segment. A segment that is exactly `**` matches zero or more segments; any other segment matches one segment, with `*`, `?` and `[…]` as in Go's `path.Match`. So `harness/claude.yaml` matches that one file, `internal/sandbox/**` everything below `internal/sandbox/`, and `**/*.sql` an SQL file at any depth.
+
+```yaml
+opt_in_tests:
+  - name: claude-it
+    command: make test-claude-it
+    paths:
+      - harness/claude.yaml
+      - harness/agents/**
+      - harness/prompts/**
+  - name: sandbox-it
+    command: make test-sandbox-it
+    paths: [internal/sandbox/**]
+```
+
+`harness validate` and every job that loads the file refuse an invalid value, naming the key and the entry: `opt_in_tests[2] (claude-it): no command`, `opt_in_tests[3]: name "claude-it" is used twice`, `opt_in_tests[0] (x).paths[1]: invalid pattern "[": …`. A repository without the key, or with `opt_in_tests:` left empty, is unchanged. An engine older than the release that knows the key refuses the whole file, so set it only once every engine that reads the file runs that release ([release notes](releases.md)).
+
+The "Next possible actions" block of each open pull request the harness opened for an open ticket lists the suites that apply to its changes, under **Opt-in tests to run before merging**, after the CI changes to apply. A suite applies when one of its patterns matches a path the pull request changes against its base: an added, modified or deleted file, and both paths of a rename. The rules are those of the default branch's `project.yaml`, so a pull request that changes `opt_in_tests` itself is checked against the old rules until it merges. Each line gives the suite's name, its command, the changed paths it matched (the first 20, sorted, then how many more) and the two commands to comment once done, for example:
+
+```text
+- `claude-it`: run `make test-claude-it` (for `harness/agents/implementer.yaml`). Then `/ai tests-run claude-it`, or `/ai dismiss-tests claude-it <reason>`.
+```
+
+When the platform cannot list every changed file (GitHub stops at 3000), every suite is listed, each saying that the changed files could not all be read. When the listing fails, the failure is logged and the block of that pull request is left as it was until the next sync. A pull request with no matching path, a merged or closed pull request, and the ticket's own block list no suite; a repository without `opt_in_tests` sees no change, and the engine does not read the changed files.
+
+**Record a suite as run or dismissed.** Once you ran a suite, comment `/ai tests-run <suite>` on the pull request; to skip it, comment `/ai dismiss-tests <suite> [reason]`, for example `/ai dismiss-tests sandbox-it covered by #474`. Anyone who may command agents can post them, in the pull request's conversation (not a line comment). They run no agent, write to no branch and cost nothing. The engine adds one line to the pull request's description, above the cost section and the block, with a hidden marker and the record:
+
+```text
+<!-- ai-harness:tests-recorded suite=claude-it outcome=run by=alice cmd=42 --> ✅ `claude-it` (`make test-claude-it`) run, recorded by @alice.
+<!-- ai-harness:tests-recorded suite=sandbox-it outcome=dismissed by=bob cmd=43 --> ⏭️ `sandbox-it` dismissed by @bob: covered by #474
+```
+
+The suite then leaves the block, and stays recorded for the rest of the pull request's life, even when a later push changes its paths again. The reply names the suite, its command or your reason, and you. The reason is shown on one line, at most 200 characters. A command is refused, and nothing is written, when it is posted on a ticket, on a pull request the harness did not open, or on a merged or closed one; when the repository declares no suite; when it names no suite, an unknown one or one that does not apply to the pull request (the reply lists the suites that apply); and when the suite already has a record (the reply names who made it, and whether it was run or dismissed). Two commands for the same suite at once write one record, and the later one is answered as already recorded. If a concurrent update of the description drops the record, the command writes it again; when it cannot keep it, the command fails and stays pending, so a rerun of the job completes it. When the listing of the changed files fails, the command fails and stays pending too.
+
+A record counts only when its marker starts a line of the description of a pull request the harness opened, outside the block and the cost section; the first record of a suite is the one that counts, and a record of a suite that no longer applies is ignored. The engine breaks the marker in every agent's text before posting it, so an agent's report, description or patch cannot record a suite. When an implementer round rewrites the description (`PR_DESCRIPTION:`), the engine copies the records of the old description into the new one, and the agent is shown the description without them.
+
+**In the review.** The reviewer's task lists the suites that apply to the pull request and have no record, each with its command, from the same rules and records as the block. The reviewer names them in one `note` comment, which never blocks the verdict. Neither the reviewer nor the implementer writes a `PROBLEM:` line for an opt-in suite it cannot run. When the listing of the changed files fails, the failure is logged as a warning, the task leaves the suites out, and the review runs.
 
 ## Guardrails
 

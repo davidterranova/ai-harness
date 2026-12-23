@@ -74,6 +74,13 @@ type Memory struct {
 	created map[int64][]time.Time
 	// runs holds the Actions runs SetRun seeded, by id.
 	runs map[int64]Run
+	// PullFiles, when it has an entry for a pull request, is what ListPullRequestFiles returns for it
+	// (a test sets Complete false to mark it incomplete); without one, the listing is derived from the
+	// branches. PullFilesErr, when set, is returned by every ListPullRequestFiles call.
+	PullFiles    map[int64]ChangedFiles
+	PullFilesErr error
+	// PullFilesReads counts the ListPullRequestFiles calls, by pull request number.
+	PullFilesReads map[int64]int
 	// jobs and jobLogs hold what SetJobs and SetJobLog seeded, by run and by job id.
 	jobs    map[int64][]Job
 	jobLogs map[int64]string
@@ -686,6 +693,64 @@ func (m *Memory) EditPullRequestBody(_ context.Context, number int64, body strin
 		return nil
 	}
 	return fmt.Errorf("pull request #%d: %w", number, ErrNotFound)
+}
+
+// ListPullRequestFiles returns PullFiles' entry for the pull request when there is one. Otherwise it
+// compares the head's files with the base's: a file removed from the base whose content an added file
+// has is a rename. The listing is complete, sorted by path.
+func (m *Memory) ListPullRequestFiles(_ context.Context, number int64) (ChangedFiles, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.PullFilesReads == nil {
+		m.PullFilesReads = map[int64]int{}
+	}
+	m.PullFilesReads[number]++
+	if m.PullFilesErr != nil {
+		return ChangedFiles{}, m.PullFilesErr
+	}
+	i := slices.IndexFunc(m.Pulls, func(p PullRequest) bool { return p.Number == number })
+	if i < 0 {
+		return ChangedFiles{}, fmt.Errorf("files of pull request #%d: %w", number, ErrNotFound)
+	}
+	if c, ok := m.PullFiles[number]; ok {
+		c.Files = slices.Clone(c.Files)
+		return c, nil
+	}
+	return diffFiles(m.Files[m.Pulls[i].Base], m.Files[m.Pulls[i].Head]), nil
+}
+
+// diffFiles lists what changes from base to head, pairing each removed file with an added one of the
+// same content, if any, as a rename.
+func diffFiles(base, head map[string]string) ChangedFiles {
+	var added, removed []string
+	var out []ChangedFile
+	for _, p := range slices.Sorted(maps.Keys(head)) {
+		old, ok := base[p]
+		switch {
+		case !ok:
+			added = append(added, p)
+		case old != head[p]:
+			out = append(out, ChangedFile{Path: p})
+		}
+	}
+	for _, p := range slices.Sorted(maps.Keys(base)) {
+		if _, ok := head[p]; !ok {
+			removed = append(removed, p)
+		}
+	}
+	for _, p := range removed {
+		if j := slices.IndexFunc(added, func(a string) bool { return head[a] == base[p] }); j >= 0 {
+			out = append(out, ChangedFile{Path: added[j], PreviousPath: p})
+			added = slices.Delete(added, j, j+1)
+			continue
+		}
+		out = append(out, ChangedFile{Path: p})
+	}
+	for _, p := range added {
+		out = append(out, ChangedFile{Path: p})
+	}
+	slices.SortFunc(out, func(a, b ChangedFile) int { return strings.Compare(a.Path, b.Path) })
+	return ChangedFiles{Files: out, Complete: true}
 }
 
 func (m *Memory) ListPullRequests(context.Context) ([]PullRequest, error) {
