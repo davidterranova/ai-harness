@@ -74,6 +74,7 @@ const (
 	condState    = "not in a state that reviews work"
 	condScope    = "pull request not in scope"
 	condRecorded = "tip already recorded"
+	condUpToDate = "up to date"
 	condBudget   = "budget reached"
 	condPaused   = "HARNESS_PAUSED"
 	condJobTime  = "too little job time"
@@ -172,7 +173,8 @@ func (s *Service) autoCheck(ctx context.Context, is forge.Issue, comments []forg
 		return a, log, "", fmt.Errorf("compare %s with %s: %w", pr.Head, pr.Base, err)
 	}
 	if holds {
-		return a, log, "up to date", nil
+		log.Debug("no automatic resolve-conflicts", "condition", condUpToDate)
+		return a, log, condUpToDate, nil
 	}
 	held, err := s.autoResolveHeld(ctx, is, comments)
 	if err != nil || held != "" {

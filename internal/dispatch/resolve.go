@@ -379,7 +379,23 @@ func (rr *resolveRun) logAttrs(more ...any) []any {
 	if !rr.own {
 		attrs = append(attrs, "pull", rr.pr.Number)
 	}
+	if a := rr.cmd.auto; a != nil { // the engine's run names its tip and its agent (NFR-5 of #569)
+		attrs = append(attrs, "tip", a.tip, "auto", true)
+		if !hasLogKey(more, "agent") {
+			attrs = append(attrs, "agent", implementerAgent)
+		}
+	}
 	return attrs
+}
+
+// hasLogKey reports whether the key/value pairs of a log call hold the key.
+func hasLogKey(attrs []any, key string) bool {
+	for i := 0; i < len(attrs); i += 2 {
+		if k, ok := attrs[i].(string); ok && k == key {
+			return true
+		}
+	}
+	return false
 }
 
 // ciSection is the handoff of the run's CI changes, applied by hand on a pull request the harness

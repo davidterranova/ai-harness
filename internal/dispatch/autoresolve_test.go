@@ -75,7 +75,10 @@ func (e *resolveEnv) auto(t *testing.T) {
 func TestAutoResolveRunsOncePerTip(t *testing.T) {
 	e := newAutoEnv(t, agent.Result{Text: resolution})
 	e.work.merges = conflictIn("a.go")
+	var logs bytes.Buffer
+	e.svc.Log = slog.New(slog.NewTextHandler(&logs, nil))
 	e.auto(t)
+	outcomeLogged(t, logs.String())
 	if len(e.runner.tasks) != 1 || len(e.work.pushed) != 1 || e.work.pushed[0] != "ai/5-x" {
 		t.Fatalf("runs %d, pushed %v: want one run and one push", len(e.runner.tasks), e.work.pushed)
 	}
@@ -112,7 +115,10 @@ func TestAutoResolveRunsOncePerTip(t *testing.T) {
 func TestAFailedAutoResolveIsNotRunAgainForTheTip(t *testing.T) {
 	e := newAutoEnv(t, agent.Result{Text: "NEEDS_INPUT: Which name wins?"})
 	e.work.merges = conflictIn("a.go")
+	var logs bytes.Buffer
+	e.svc.Log = slog.New(slog.NewTextHandler(&logs, nil))
 	e.auto(t)
+	outcomeLogged(t, logs.String())
 	e.auto(t)
 	if len(e.runner.tasks) != 1 {
 		t.Fatalf("runs %d, want 1", len(e.runner.tasks))
@@ -123,6 +129,41 @@ func TestAFailedAutoResolveIsNotRunAgainForTheTip(t *testing.T) {
 	}
 	if len(e.work.pushed) != 0 {
 		t.Errorf("pushed %v", e.work.pushed)
+	}
+}
+
+// outcomeLogged fails the test unless the log holds the outcome line of an automatic run with the
+// fields of NFR-5.
+func outcomeLogged(t *testing.T, logs string) {
+	t.Helper()
+	for _, line := range strings.Split(logs, "\n") {
+		if !strings.Contains(line, "msg=resolve-conflicts ") {
+			continue
+		}
+		for _, want := range []string{"issue=5", "pull=900", "base=ai/4-parent", "tip=ai/4-parent@1", "agent=implementer", "auto=true", "outcome="} {
+			if !strings.Contains(line, want) {
+				t.Errorf("the outcome line misses %q:\n%s", want, line)
+			}
+		}
+		return
+	}
+	t.Errorf("no outcome line in the log:\n%s", logs)
+}
+
+// NFR-5: a part whose branch holds the tip of its base is skipped with a debug line naming it.
+func TestAutoResolveLogsAnUpToDatePart(t *testing.T) {
+	e := newAutoEnv(t)
+	e.mem.MergeBranch("ai/5-x", autoParent)
+	var logs bytes.Buffer
+	e.svc.Log = slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	e.auto(t)
+	if len(e.runner.tasks) != 0 || len(e.records()) != 0 {
+		t.Fatalf("runs %d, records %d: want none", len(e.runner.tasks), len(e.records()))
+	}
+	for _, want := range []string{"no automatic resolve-conflicts", `condition="up to date"`, "issue=5", "pull=900", "tip=", "agent=implementer"} {
+		if !strings.Contains(logs.String(), want) {
+			t.Errorf("the log misses %q:\n%s", want, logs.String())
+		}
 	}
 }
 
@@ -485,5 +526,81 @@ func TestNeutraliseBreaksTheAutoResolveRecord(t *testing.T) {
 	rec := autoTrigger{pull: 900, base: autoParent, tip: "abc"}.record()
 	if got := neutralise(rec); autoResolveRe.MatchString(got) {
 		t.Errorf("neutralise(%q) = %q", rec, got)
+	}
+}
+
+// AC-1, FR-2, TD-1: the merge pass of the parent #4 finds that part #5 conflicts, notes it, and hands it
+// over through Service.HandOffConflict: ai/deferred is added and removed on #5, with no other comment.
+func TestTheMergePassHandsAConflictOverThroughTheService(t *testing.T) {
+	ctx := context.Background()
+	e := newAutoEnv(t)
+	e.svc.LabelJobs = true
+	e.mem.SetTitle(5, "x")
+	recordBranch(e.mem, 4, autoParent)
+	fake := newFakeCopy(e.mem)
+	fake.conflicts["ai/5-x"] = []string{"a.go"}
+	pd := PartsDone{T: e.mem, Catalog: featureV7(t), Copy: fake.open, Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Handoff: e.svc.HandOffConflict}
+	before := len(e.mem.Comments[5])
+	if err := pd.MergeParent(ctx, 4); err != nil {
+		t.Fatal(err)
+	}
+	if n := countWith(e.mem, 5, "ai-harness:parent-merge"); n != 1 || len(e.mem.Comments[5]) != before+1 {
+		t.Fatalf("%d parent-merge note(s), %d new comment(s): want the note only", n, len(e.mem.Comments[5])-before)
+	}
+	events, err := e.mem.LabelEvents(ctx, 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var flips []bool
+	for _, ev := range events {
+		if ev.Label == labelDeferred {
+			flips = append(flips, ev.Added)
+		}
+	}
+	if len(flips) != 2 || !flips[0] || flips[1] {
+		t.Errorf("ai/deferred events %v, want added then removed", flips)
+	}
+}
+
+// TD-8: the agents job of a merged pull request runs the pass for every open pull request with the same
+// base, and for nothing else.
+func TestAutoResolveAfterMerge(t *testing.T) {
+	tests := map[string]struct {
+		base   string // the sibling's base
+		merged bool
+		want   int // the runs of #5
+	}{
+		"a sibling merged into the parent branch": {base: autoParent, merged: true, want: 1},
+		"a sibling merged into the trunk":         {base: "main", merged: true},
+		"a sibling still open":                    {base: autoParent},
+		"a sibling merged into another branch":    {base: "ai/9-other", merged: true},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			e := newAutoEnv(t, agent.Result{Text: resolution})
+			e.work.merges = conflictIn("a.go")
+			if err := e.mem.CreateBranch(ctx, "main", "ai/9-other", "start", map[string]string{"o.txt": "x"}); err != nil {
+				t.Fatal(err)
+			}
+			sib, err := e.mem.CreatePullRequest(ctx, forge.PullRequest{Head: "ai/6-y", Base: tc.base, Title: "feat: y", Body: "Closes #6"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.merged {
+				for i := range e.mem.Pulls {
+					if e.mem.Pulls[i].Number == sib.Number {
+						e.mem.Pulls[i].Merged, e.mem.Pulls[i].Open = true, false
+					}
+				}
+				e.mem.SetOpen(sib.Number, false)
+			}
+			if err := e.svc.AutoResolveAfterMerge(ctx, sib.Number); err != nil {
+				t.Fatal(err)
+			}
+			if len(e.runner.tasks) != tc.want || len(e.records()) != tc.want {
+				t.Errorf("runs %d, records %d: want %d", len(e.runner.tasks), len(e.records()), tc.want)
+			}
+		})
 	}
 }

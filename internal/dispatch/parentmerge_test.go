@@ -665,3 +665,73 @@ func TestThePassLogsWithItsFields(t *testing.T) {
 		t.Error("the log holds the token")
 	}
 }
+
+// handoffCalls records the parts the merge pass hands over, and the parent-merge notes each part
+// had when it was handed over.
+type handoffCalls struct {
+	mem   *forge.Memory
+	parts []int64
+	notes []int
+}
+
+func (h *handoffCalls) handoff(_ context.Context, part int64) {
+	h.parts = append(h.parts, part)
+	h.notes = append(h.notes, countWith(h.mem, part, "ai-harness:parent-merge"))
+}
+
+// FR-2, AC-1, TD-1, TD-8 (#569): the merge pass of sync-pull and of the reconcile's catch-up hands a
+// part whose merge conflicts over, once, after its parent-merge note; a clean merge or a part that
+// holds the tip is not handed over.
+func TestTheMergePassCallsTheHandoffOnAConflict(t *testing.T) {
+	tests := map[string]struct {
+		catchUp  bool
+		conflict bool
+		upToDate bool
+		want     []int64
+	}{
+		"sync-pull, a conflict":    {conflict: true, want: []int64{7}},
+		"sync-pull, a clean merge": {},
+		"sync-pull, up to date":    {upToDate: true},
+		"catch-up, a conflict":     {catchUp: true, conflict: true, want: []int64{7}},
+		"catch-up, a clean merge":  {catchUp: true},
+		"catch-up, up to date":     {catchUp: true, upToDate: true},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			mem, pd, fake := mergeFixture(t)
+			b7 := addMergePart(t, mem, 7, 5, "status/in-review", true)
+			if tc.catchUp {
+				mem.MergeBranch(b7, parentOf5)
+				if !tc.upToDate {
+					movesOn(t, mem, parentOf5)
+				}
+			} else if tc.upToDate {
+				fake.contains[b7] = true
+				mem.MergeBranch(b7, parentOf5)
+			}
+			if tc.conflict {
+				fake.conflicts[b7] = []string{"a.go"}
+			}
+			calls := &handoffCalls{mem: mem}
+			pd.Handoff = calls.handoff
+			var err error
+			if tc.catchUp {
+				err = pd.CatchUp(ctx)
+			} else {
+				err = pd.AfterMerge(ctx, 901)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(calls.parts, tc.want) {
+				t.Fatalf("handed over %v, want %v", calls.parts, tc.want)
+			}
+			for i, n := range calls.notes {
+				if n != 1 {
+					t.Errorf("#%d handed over with %d parent-merge note(s), want the note first", calls.parts[i], n)
+				}
+			}
+		})
+	}
+}
