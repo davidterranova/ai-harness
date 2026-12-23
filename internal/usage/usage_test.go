@@ -119,31 +119,40 @@ func TestRead(t *testing.T) {
 		want      Run
 		malformed bool
 	}{
-		"a footer of today": {"✅\n" + foot("reviewer", "0.71"), true, Run{Key: "footer " + foot("reviewer", "0.71"), Agent: "reviewer", CostUSD: 0.71}, false},
+		"a footer of today": {"✅\n" + foot("reviewer", "0.71"), true, Run{Key: "footer " + foot("reviewer", "0.71"), Agent: "reviewer", CostUSD: 0.71, Engine: "v1.0.0"}, false},
 		"a footer before the version": {
 			"<sub>implementer · claude-sonnet-5-5 · 4 turns · 1m0s · 1 in / 2 out tokens · ~$1.50 · [run](https://git/run/8)</sub>", true,
 			Run{Key: "footer <sub>implementer · claude-sonnet-5-5 · 4 turns · 1m0s · 1 in / 2 out tokens · ~$1.50 · [run](https://git/run/8)</sub>", Agent: "implementer", CostUSD: 1.5}, false,
 		},
-		"two footers: the last":   {"quoted " + foot("other", "9.00") + "\n\n" + foot("reviewer", "0.10"), true, Run{Key: "footer " + foot("reviewer", "0.10"), Agent: "reviewer", CostUSD: 0.1}, false},
-		"a failure with a footer": {"the `reviewer` agent stopped: boom\n\n" + foot("reviewer", "0.30"), true, Run{Key: "footer " + foot("reviewer", "0.30"), Agent: "reviewer", CostUSD: 0.3, Failed: true}, false},
+		"two footers: the last":   {"quoted " + foot("other", "9.00") + "\n\n" + foot("reviewer", "0.10"), true, Run{Key: "footer " + foot("reviewer", "0.10"), Agent: "reviewer", CostUSD: 0.1, Engine: "v1.0.0"}, false},
+		"a failure with a footer": {"the `reviewer` agent stopped: boom\n\n" + foot("reviewer", "0.30"), true, Run{Key: "footer " + foot("reviewer", "0.30"), Agent: "reviewer", CostUSD: 0.3, Failed: true, Engine: "v1.0.0"}, false},
 		"a budget stop":           {"💸 **Ticket budget reached**: …\n\n<!-- ai-harness:run agent=implementer entry=3 round=1 -->", true, Run{Agent: "implementer", Refused: true}, false},
 		"a budget stop written before the change (EC-11)": {
 			"💸 **Ticket budget reached**: agents have spent about $21.30 on this ticket and its pull requests, and its budget is $20.00, so the `implementer` agent did not start.\n\nTo go on: `/ai retry --budget 30`.\n\n<!-- ai-harness:run agent=implementer entry=3 round=1 -->", true,
-			Run{Agent: "implementer", Refused: true}, false,
+			Run{Agent: "implementer", Refused: true, Budget: usd(20)}, false,
 		},
-		"a resolve-conflicts budget stop": {"💸 **Ticket budget reached**: agents have spent about $21.30 on this ticket and its pull requests, and its budget is $20.00, so the `conflict-resolver` agent did not start. …\n\n<!-- ai-harness:run agent=conflict-resolver entry=12 round=1 -->", true, Run{Agent: "conflict-resolver", Refused: true}, false},
+		"a resolve-conflicts budget stop": {"💸 **Ticket budget reached**: agents have spent about $21.30 on this ticket and its pull requests, and its budget is $20.00, so the `conflict-resolver` agent did not start. …\n\n<!-- ai-harness:run agent=conflict-resolver entry=12 round=1 -->", true, Run{Agent: "conflict-resolver", Refused: true, Budget: usd(20)}, false},
 		"a deferred budget stop":          {"💸 **Ticket budget reached**: …\n\n" + DeferredMarker + "until=x -->\n\n<!-- ai-harness:run agent=implementer entry=3 round=1 -->", true, Run{Agent: "implementer", Deferred: true}, false},
 		"a pre-start job deadline":        {"⏱️ **The job ran out of time**: the `implementer` agent did not start.\n\n<!-- ai-harness:run agent=implementer entry=3 round=1 -->", true, Run{Agent: "implementer", Failed: true, Cause: CauseJobDeadline}, false},
-		"another failure has no cause":    {"❌ **The `implementer` agent stopped:** boom\n\n<!-- ai-harness:run agent=implementer entry=3 round=1 -->", true, Run{Agent: "implementer", Failed: true}, false},
-		"a placeholder":                   {"⏳ The `implementer` agent is working\n\n<sub>implementer · m · delegation off</sub>\n\n<!-- ai-harness:run agent=implementer entry=3 round=1 -->", false, Run{Agent: "implementer"}, false},
-		"a malformed record":              {foot("reviewer", "0.10") + "\n<!-- ai-harness:usage {\"v\":1, -->", true, Run{Key: "footer " + foot("reviewer", "0.10"), Agent: "reviewer", CostUSD: 0.1}, true},
-		"a record that is not JSON":       {foot("reviewer", "0.10") + "\n<!-- ai-harness:usage v=1 cost=3 -->", true, Run{Key: "footer " + foot("reviewer", "0.10"), Agent: "reviewer", CostUSD: 0.1}, true},
-		"a record without a run id":       {foot("reviewer", "0.10") + "\n<!-- ai-harness:usage {\"v\":1,\"outcome\":\"ok\"} -->", true, Run{Key: "footer " + foot("reviewer", "0.10"), Agent: "reviewer", CostUSD: 0.1}, true},
-		"a record of an unknown version":  {foot("reviewer", "0.10") + "\n<!-- ai-harness:usage {\"v\":2,\"run_id\":\"1\",\"outcome\":\"ok\"} -->", true, Run{Key: "footer " + foot("reviewer", "0.10"), Agent: "reviewer", CostUSD: 0.1}, true},
-		"a record inside a line":          {foot("reviewer", "0.10") + "\nsee <!-- ai-harness:usage {\"v\":1,\"run_id\":\"x\",\"outcome\":\"ok\",\"cost_usd\":9} -->", true, Run{Key: "footer " + foot("reviewer", "0.10"), Agent: "reviewer", CostUSD: 0.1}, false},
+		"the sweep's never-reported notice (TD-10, EC-10)": {
+			"⚠️ **This run never reported.** Its job ended without a report: its runner was most likely lost. Comment `/ai retry` to run it again.\n\n<!-- ai-harness:run agent=implementer entry=3 round=1 -->", true,
+			Run{Agent: "implementer", Failed: true, NeverReported: true}, false,
+		},
+		"the sweep's stale notice (TD-10)": {
+			"⚠️ **This run never reported.** It has been working since 2026-12-20 10:00 UTC: its job most likely hit the runner's time limit or lost its runner. Post the command again to retry.\n\n", true,
+			Run{Failed: true, NeverReported: true}, false,
+		},
+		"a deferred never-reported notice": {"⚠️ **This run never reported.**\n\n" + DeferredMarker + "until=x -->", true, Run{Deferred: true}, false},
+		"another failure has no cause":     {"❌ **The `implementer` agent stopped:** boom\n\n<!-- ai-harness:run agent=implementer entry=3 round=1 -->", true, Run{Agent: "implementer", Failed: true}, false},
+		"a placeholder":                    {"⏳ The `implementer` agent is working\n\n<sub>implementer · m · delegation off</sub>\n\n<!-- ai-harness:run agent=implementer entry=3 round=1 -->", false, Run{Agent: "implementer"}, false},
+		"a malformed record":               {foot("reviewer", "0.10") + "\n<!-- ai-harness:usage {\"v\":1, -->", true, Run{Key: "footer " + foot("reviewer", "0.10"), Agent: "reviewer", CostUSD: 0.1, Engine: "v1.0.0"}, true},
+		"a record that is not JSON":        {foot("reviewer", "0.10") + "\n<!-- ai-harness:usage v=1 cost=3 -->", true, Run{Key: "footer " + foot("reviewer", "0.10"), Agent: "reviewer", CostUSD: 0.1, Engine: "v1.0.0"}, true},
+		"a record without a run id":        {foot("reviewer", "0.10") + "\n<!-- ai-harness:usage {\"v\":1,\"outcome\":\"ok\"} -->", true, Run{Key: "footer " + foot("reviewer", "0.10"), Agent: "reviewer", CostUSD: 0.1, Engine: "v1.0.0"}, true},
+		"a record of an unknown version":   {foot("reviewer", "0.10") + "\n<!-- ai-harness:usage {\"v\":2,\"run_id\":\"1\",\"outcome\":\"ok\"} -->", true, Run{Key: "footer " + foot("reviewer", "0.10"), Agent: "reviewer", CostUSD: 0.1, Engine: "v1.0.0"}, true},
+		"a record inside a line":           {foot("reviewer", "0.10") + "\nsee <!-- ai-harness:usage {\"v\":1,\"run_id\":\"x\",\"outcome\":\"ok\",\"cost_usd\":9} -->", true, Run{Key: "footer " + foot("reviewer", "0.10"), Agent: "reviewer", CostUSD: 0.1, Engine: "v1.0.0"}, false},
 		"a record on a line of a diff": {
 			"```diff\n+<!-- ai-harness:usage {\"v\":1,\"run_id\":\"x\",\"outcome\":\"ok\",\"cost_usd\":9} -->\n <!-- ai-harness:usage {nope} -->\n```\n\n" + foot("reviewer", "0.10"), true,
-			Run{Key: "footer " + foot("reviewer", "0.10"), Agent: "reviewer", CostUSD: 0.1}, false,
+			Run{Key: "footer " + foot("reviewer", "0.10"), Agent: "reviewer", CostUSD: 0.1, Engine: "v1.0.0"}, false,
 		},
 		"nothing": {"**ai-harness**\n\n- moved back", false, Run{}, false},
 	}
@@ -157,6 +166,41 @@ func TestRead(t *testing.T) {
 				t.Errorf("err = %v, want malformed %t", err, tc.malformed)
 			}
 		})
+	}
+}
+
+// TestEngine: the engine version of a comment is its last run footer's, as written, and "" without a
+// footer or a version (TD-9, EC-9); a run read with or without a record carries it.
+func TestEngine(t *testing.T) {
+	foot := func(version string) string {
+		return "<sub>reviewer · m · 1 turns · 1s · 1 in / 1 out tokens · ~$0.10 · " + version + "[run](https://git/run/1)</sub>"
+	}
+	tests := map[string]struct{ body, want string }{
+		"a later version":       {foot("v0.15.0 · "), "v0.15.0"},
+		"the last release":      {foot("v0.14.1 · "), "v0.14.1"},
+		"no version (pre-0.14)": {foot(""), ""},
+		"a malformed version":   {foot("vnext · "), "vnext"},
+		"two footers: the last": {foot("v0.14.1 · ") + "\n\n" + foot("v0.15.0 · "), "v0.15.0"},
+		"no footer":             {"⚠️ **This run never reported.**", ""},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			if got := Engine(tc.body); got != tc.want {
+				t.Errorf("Engine = %q, want %q", got, tc.want)
+			}
+			if run, ok, _ := Read(tc.body); ok && run.Engine != tc.want {
+				t.Errorf("Read gives engine %q, want %q", run.Engine, tc.want)
+			}
+		})
+	}
+	rec := Record{Version: Version, RunID: "1", Agent: "implementer", Outcome: Failed}
+	body := "agent stopped: boom\n\n" + foot("v0.15.0 · ") + "\n" + Format(rec)
+	runs, err := ReadAll(body)
+	if err != nil || len(runs) != 1 || runs[0].Engine != "v0.15.0" || runs[0].NeverReported {
+		t.Errorf("ReadAll = %+v, %v; want one run of engine v0.15.0", runs, err)
+	}
+	if run, ok, err := Read(body); !ok || err != nil || run.Engine != "v0.15.0" || run.Record == nil {
+		t.Errorf("Read = %+v, %t, %v; want the record's run of engine v0.15.0", run, ok, err)
 	}
 }
 
@@ -371,6 +415,65 @@ func TestReadAllReadsEveryRunOfAComment(t *testing.T) {
 			}
 			if n := len(c.Add(1, 1, "ai-bot", tc.body)); n != 0 {
 				t.Errorf("Counter.Add counted %d runs again", n)
+			}
+		})
+	}
+}
+
+func usd(v float64) *float64 { return &v }
+
+// TestTheRecordsBudget: budget_usd is written as given, 0 included, absent when not settled, and a
+// record written before the field existed reads without a budget (#512 TD-2, NFR-1).
+func TestTheRecordsBudget(t *testing.T) {
+	tests := map[string]struct {
+		budget  *float64
+		written string // what the record holds, "" for no field
+	}{
+		"a budget":         {usd(8), `"budget_usd":8`},
+		"no limit":         {usd(0), `"budget_usd":0`},
+		"no budget check":  {nil, ""},
+		"a cent-wise one ": {usd(12.5), `"budget_usd":12.5`},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			body := Format(Record{Version: Version, RunID: "7-c1", Agent: "implementer", Outcome: OK, BudgetUSD: tc.budget})
+			if has := strings.Contains(body, "budget_usd"); has != (tc.written != "") || !strings.Contains(body, tc.written) {
+				t.Errorf("record %s, want %q", body, tc.written)
+			}
+			run, ok, err := Read(body)
+			if !ok || err != nil || !reflect.DeepEqual(run.Budget, tc.budget) || !reflect.DeepEqual(run.Record.BudgetUSD, tc.budget) {
+				t.Errorf("Read = %+v, %t, %v; want the budget %v", run, ok, err, tc.budget)
+			}
+		})
+	}
+	old := `<!-- ai-harness:usage {"v":1,"run_id":"7-c1","agent":"implementer","outcome":"ok","cost_usd":1.5} -->`
+	run, ok, err := Read(old)
+	if !ok || err != nil || run.Budget != nil || run.CostUSD != 1.5 {
+		t.Errorf("a record from before the field: %+v, %t, %v; want it read as before, without a budget", run, ok, err)
+	}
+}
+
+// TestARefusalsBudgetComesOnlyFromARefusal: the "its budget is $X" of a refusal is its budget; a
+// comment with a readable record that quotes it gives the record's budget, never the quote's (#512
+// EC-2, NFR-4).
+func TestARefusalsBudgetComesOnlyFromARefusal(t *testing.T) {
+	refusal := "💸 **Ticket budget reached**: agents have spent about $5.30 on this ticket and its pull requests, and its budget is $5.00, so the `implementer` agent did not start."
+	tests := map[string]struct {
+		body string
+		want *float64
+	}{
+		"a refusal":                  {refusal, usd(5)},
+		"a refusal without a budget": {"💸 **Ticket budget reached**: …", nil},
+		"a report quoting a refusal": {"the agent wrote: Ticket budget reached, its budget is $2.00\n\n" +
+			Format(Record{Version: Version, RunID: "7-c1", Agent: "implementer", Outcome: OK, BudgetUSD: usd(5)}), usd(5)},
+		"a report quoting it, with a record without budget": {"Ticket budget reached, its budget is $2.00\n\n" +
+			Format(Record{Version: Version, RunID: "7-c1", Agent: "implementer", Outcome: OK}), nil},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			run, ok, _ := Read(tc.body)
+			if !ok || !reflect.DeepEqual(run.Budget, tc.want) {
+				t.Errorf("Read = %+v, %t; want the budget %v", run, ok, tc.want)
 			}
 		})
 	}

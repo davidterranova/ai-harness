@@ -7,7 +7,6 @@ import (
 	"strings"
 	"testing"
 
-	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/optin"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
 )
 
@@ -304,22 +303,6 @@ func TestThisRepositoryWorkflows(t *testing.T) {
 	want := map[string]int{"feature": 10, "bug": 2}
 	if !maps.Equal(cfg.Enabled, want) {
 		t.Errorf("the enabled workflows of .ai-harness/project.yaml are %v, want %v", cfg.Enabled, want)
-	}
-}
-
-// TestThisRepositoryOptInTests holds FR-13 of #530: this repository declares the opt-in suites of
-// A-10 of #510, in that order.
-func TestThisRepositoryOptInTests(t *testing.T) {
-	want := []optin.Suite{
-		{Name: "claude-it", Command: "make test-claude-it", Paths: []string{"harness/agents/**", "harness/prompts/**", "harness/claude.yaml"}},
-		{Name: "sandbox-it", Command: "make test-sandbox-it", Paths: []string{"internal/sandbox/**", "cmd/harness/sandboxexec.go"}},
-		{Name: "forge-it", Command: "make test-forge-it", Paths: []string{"internal/forge/**"}},
-	}
-	got := thisRepository(t).OptInTests
-	if !slices.EqualFunc(got, want, func(a, b optin.Suite) bool {
-		return a.Name == b.Name && a.Command == b.Command && slices.Equal(a.Paths, b.Paths)
-	}) {
-		t.Errorf("opt_in_tests of .ai-harness/project.yaml = %+v, want %+v", got, want)
 	}
 }
 

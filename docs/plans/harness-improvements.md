@@ -11,7 +11,7 @@ It also compares the harness with [Unhobbling agent harnesses](https://claude.de
 
 The [Overview](#overview) is the priority order: the open items first, by impact, then the done ones. Within impact, what removes the most friction for a person comes first, then what lowers the cost of runs or raises their quality, then what makes the harness improve itself; a cheap item that unblocks a bigger one moves up. The sections below group the items by kind, in tiers, and keep their numbers: a number is an ID, not a rank. The weekly retro (#18) reads the Overview, so keep it in order when an item is added or done.
 
-Items 1 to 21 come from the first evaluation (2026-12-18). Items 22 to 30 come from the digest of the week of 2026-12-14 ([#463](https://git.cbx95.kitesize.fr/homelab/ai-harness/issues/463)), the first one with outcome signals and `PROBLEM:` lines.
+Items 1 to 21 come from the first evaluation (2026-12-18). Items 22 to 30 come from the digest of the week of 2026-12-14 ([#463](https://git.cbx95.kitesize.fr/homelab/ai-harness/issues/463)), the first one with outcome signals and `PROBLEM:` lines. Items 31 to 33 come from the runs of 2026-12-21 to 2026-12-23 (#464 to #507), read before the next digest.
 
 ## Evidence
 
@@ -45,6 +45,17 @@ The digest of #463 covers homelab/ai-harness only, 641 runs. It is the first dig
 | `PROBLEM:` lines | 58 lines. **40 are about a broken agent environment**, each fixed after agents reported it: `make validate` with no `origin/main` or the wrong base (13, fixed by #457, #461, #462), the `harness-scout` subagent with no tools (12, #468 open), every Bash call failing with exit 127 on the sandbox shell prefix (8, fixed by PR #467), the parent branch missing from a part's checkout (3, #461), Unix sockets refused in the check sandbox (2, PR #470), `make validate` reading a harness directory outside the checkout (2). Then: a task cut at 32 KB or a PR description cut at 6 KB (5, #458), no `claude` CLI, `bwrap` or Docker for a spike (6), `Closes #430` that a narrowed part could not change (2), and one each: CI log unreadable on `/ai fix`, a ticket started before the dependency it names merged, `go env` refused, 40 minutes too short for an L ticket, no `principles.md` |
 | Weekly retro | Its first run failed with 0 turns: "the CLAUDE_CODE_OAUTH_TOKEN secret is not available to this repository (a user-level secret does not reach organisation repositories)". The real cause: the CI handoff of `.gitea/workflows/digest.yaml` from #435 (PR #440) was never applied, so the digest job has no Claude credential and no `claude` CLI. The message guesses wrong |
 
+### Third round: the runs of 2026-12-21 to 2026-12-23 (#464 to #507)
+
+Read by hand from the comments and usage records of #464 to #507, before the digest of 2026-12-28. Few runs, so read them as leads: each item below has at least two cases.
+
+| Fact | Value |
+|---|---|
+| Image size check | Three `/ai fix` in under 30 minutes on 2026-12-21, for one cause: the engine's growth used up the base image's 10 % margin, so PR #482, PR #486 and PR #487 failed the `image` job for growth they did not cause. The budget was raised twice that day (#481, #485), with a conflict between the pull requests that each raised it |
+| Race detector | `go test -race` cannot run in agent runs (no C compiler in the `go` image, cgo off) and CI does not run it: #466 (implementer), #490 (reviewer, whose design asked for it) |
+| Opt-in tests | The real-CLI tests (`make test-claude-it`) and the sandbox tests (`make test-sandbox-it`) cannot run in agent runs, and say so only in `PROBLEM:` lines: #468 (3 runs), #474, #497 |
+| A person's commands | Under `autonomy: auto`, a large ticket still takes two: `/ai approve` after refinement and `/ai approve --start` after the design (#491, #504), because a proposed split waits for a person (#438). Not an item: that hold is deliberate |
+
 ## Overview
 
 Track progress in this table. ☐ not done, ◐ in progress (an issue is open, or part of the item is merged), ☑ done (merged on the default branch). When you open an issue for an item, put its number in the Issue column; when it is merged, swap the mark for ☑, add the pull request, and move the row down to the done rows. (Markdown task lists, `- [ ]`, do not render inside a table, hence the ballot-box characters.)
@@ -53,10 +64,11 @@ The rows are in priority order: the open items first, by impact, then the done i
 
 | Done | # | Item | Impact | Size | Depends on | Issue |
 |---|---|---|---|---|---|---|
-| ☐ | 27 | Let the retro run and the image job check the doctor: apply #440's CI handoff (#479's landed in #506), and list unapplied CI handoffs | Self-improvement (the retro never ran), waste | XS | 18, 23 | |
-| ☐ | 28 | Digest numbers to trust: budget raises, budgets of the time, reviewer runs | Self-improvement | S | 14 | |
-| ☐ | 29 | `/ai fix` on a failing pull request gets the CI failure | Quality, friction | S | – | |
-| ☐ | 30 | Hold `/ai start` on a ticket whose declared dependency is still open | Waste | S | – | |
+| ◐ | 31 | The image size check fails a pull request on its own growth, not the engine's | Friction (3 `/ai fix` in a day) | S | – | #508 |
+| ◐ | 29 | `/ai fix` on a failing pull request gets the CI failure | Quality, friction | M | – | #505: part 1 #516 (the port's `forge.CI` reads); part 2 (dispatch) open |
+| ◐ | 33 | Tell the person who merges which opt-in test suites a pull request needs and did not run | Quality (untested agent and sandbox changes) | S | – | #510 |
+| ◐ | 32 | Check concurrent code with the race detector before merge | Quality | S | – | #509 |
+| ◐ | 28 | Digest numbers to trust: budget raises, budgets of the time, reviewer runs | Self-improvement | S | 14 | #504 |
 | ◐ | 17 | Model by ticket size and design: Sonnet where the work allows it | Cost | S | 16, 21 (soft) | #434 (PR #439) done; every cell still off |
 | ☑ | 1 | A repository overrides `claude.yaml` in `project.yaml`; ai-harness sets its budget to $20 | Friction: high | M | – | #324 (PR #325) |
 | ☑ | 2 | Defer runs stopped by the usage limit, instead of failing them | Friction: high, waste: $13 | M | – | #338 (parts' PRs #348, #350, #349, #351, #353; to main: PR #342) |
@@ -74,7 +86,7 @@ The rows are in priority order: the open items first, by impact, then the done i
 | ☑ | 14 | Outcome signals in the digest and `harness stats` | Self-improvement | M | – | #390 (parts' PRs #399, #405, #404; to main: PR #395) |
 | ☑ | 15 | A `PROBLEM:` line: agents report harness problems | Self-improvement | S | 14 (soft) | #421 (PR #426) |
 | ☑ | 16 | `harness eval`: replay closed tickets with a candidate configuration | Self-improvement, cost | L | – | #394 (parts' PRs #406, #413, #415, #414; to main: PR #400) |
-| ☑ | 18 | A weekly retro agent that proposes one harness change | Self-improvement | M | 14, 15 | #435 (PR #440); not running yet, see #27 |
+| ☑ | 18 | A weekly retro agent that proposes one harness change | Self-improvement | M | 14, 15 | #435 (PR #440); its CI handoff applied on 2026-12-22 (#27) |
 | ☑ | 19 | The completion loop inside the session (Stop hook) | Cost, quality | M | 7 | #423 (PR #433) |
 | ☑ | 20 | Credential out of the agent's reach, sandbox, general Bash | Unhobbling, onboarding | XL | – | #444 (parts #448, #449, #450, #455; to main: PR #447), #445 (PR #459) |
 | ☑ | 21 | The design's altitude: decisions bind contracts, paths are a map | Quality | XS | – | #389 (PR #392) |
@@ -83,6 +95,8 @@ The rows are in priority order: the open items first, by impact, then the done i
 | ☑ | 24 | A budget by ticket size, and a refusal at the budget is not a failed run | Friction: high (30 raises, 27 refused runs) | S | 17 | #480 (parts #484, PR #487; #485, PR #486; to main: PR #483) |
 | ☑ | 25 | Give agents the whole ticket: size task parts against the task limit | Quality (planners read cut tickets) | M | – | #458 (parts #465, PR #472; #466, PR #477; to main: PR #464) |
 | ☑ | 26 | The implementer checks every acceptance criterion before it stops | Cost (review rounds), quality | S | 19 | #481 (PR #482) |
+| ☑ | 27 | Let the retro run and the image job check the doctor, and list unapplied CI handoffs | Self-improvement (the retro never ran), waste | XS | 18, 23 | #491 (parts #496, PR #500; #497, PR #501; #498, PR #502; #499, PR #503; to main: PR #495) |
+| ☑ | 30 | Hold `/ai start` on a ticket whose declared dependency is still open | Waste | S | – | #490 (PR #494) |
 
 Sizes: XS under an hour, S a day or less, M a few days, L a week, XL more.
 
@@ -387,6 +401,29 @@ Where the board departs from the flowchart, on purpose:
 
 ---
 
+### 31. The image size check fails a pull request on its own growth, not the engine's
+
+**Status: open** in #508.
+
+**Problem.** The base runner image is mostly the harness binary, and its budget in `image/size-budgets` is a fixed size plus 10 %. Each feature grows the engine a little. Once the margin is gone, every open pull request that touches `cmd/`, `internal/` or `harness/` fails the `image` job at once, for growth it did not cause. A person sends each back with `/ai fix`, and each implementer raises the same budget line in its own pull request.
+
+**Evidence.** 2026-12-21: three `/ai fix` in under 30 minutes for this one cause (PR #482 on #481, PR #486 on #485, PR #487 on #484). The budget was raised twice that day (`46e92e5`, `b5579c4` for #481; `cf7c88e` for #485); both commits say the engine grew by about 3.5 MB and the pull request's own code by a few KB. The binary is already stripped, so there is nothing cheap to cut. The pull requests that raised the line conflicted (`/ai resolve-conflicts` on PR #483).
+
+**Proposal.**
+- Fail on what a pull request adds: compare the image with the image of its base (`:main`, already published) and fail when it grows by more than a set amount, kept in `image/size-budgets`. Keep an absolute ceiling as a backstop, raised on purpose and rarely.
+- Or budget the toolchain layers apart from the harness binary, so the binary's growth is reported and the toolchains keep a fixed budget.
+- The message says which happened (this change grew the image, or the ceiling was reached) and what to edit.
+- `image.yaml` changes go through `/ai apply-ci` (D13).
+
+**Where.** `image/size-check.sh`, `image/size-budgets`, `.gitea/workflows/image.yaml` (handoff), the tests of `size-check.sh`.
+
+**Acceptance.**
+- A pull request that only grows the binary by a few hundred KB passes, even past the old margin.
+- A pull request that adds a large layer fails, and the message names the growth and the file to edit.
+- Two pull requests open at once do not both need to edit `image/size-budgets`.
+
+**Size.** S.
+
 ## Tier 2: lower the cost of runs and raise their quality
 
 ### 23. Preflight: check the agent environment before a paid run, and smoke-test each runner image
@@ -458,6 +495,8 @@ A sample (2026-12-21) of the 23 `[requirement]` blocking findings in the reviews
 
 ### 29. `/ai fix` on a failing pull request gets the CI failure
 
+**Status: open** in #505, sized M: the forge port reads only a run's status (`Runs.Run`), so both adapters need a read of a commit's runs, their jobs and a job's log. Decided in refinement: the log tails of all failed jobs share 12 000 bytes in a task, spent on the failed step's output without the per-line timestamps.
+
 **Problem.** When CI fails on an agent's pull request, the person writes `/ai fix` and has to paste the failure, because the implementer cannot read the CI run. Its own sandbox may not reproduce the failure: the tests can pass there and fail in CI.
 
 **Evidence.** #435 (PR #440): `/ai fix the unit tests fail, fix them`; the implementer reported "The '/ai fix' request gives no failing output, the tests pass in this sandbox, and I can't read the CI run's log." 25 `/ai fix` in the week of #463.
@@ -477,6 +516,8 @@ A sample (2026-12-21) of the 23 `[requirement]` blocking findings in the reviews
 **Size.** S, or M if neither adapter can read a job's log yet.
 
 ### 30. Hold `/ai start` on a ticket whose declared dependency is still open
+
+**Status: done** in #490 (PR #494).
 
 **Problem.** The engine holds a part of a split until its blockers are closed (#249), but not a top-level ticket that names another ticket it needs. Under `autonomy: auto` (#22) the engine starts tickets by itself, which makes this matter more.
 
@@ -720,9 +761,54 @@ The resulting tickets are long, and every later run (challenger, architect, impl
 
 ---
 
+### 32. Check concurrent code with the race detector before merge
+
+**Status: open** in #509.
+
+**Problem.** `CLAUDE.md` asks for `make test-race` before pushing code with concurrency. Agents cannot run it, since the `go` runner image has no C compiler and the race detector needs cgo, and CI does not run it. A change to concurrent code is checked for races only if a person runs it by hand.
+
+**Evidence.** #466 (implementer): "`go test -race` cannot run in this environment (cgo is disabled)". #490 (reviewer): "cgo is disabled and there is no `gcc`, so the race check the design asks for could not be done."
+
+**Proposal.**
+- Run `make test-race` in CI (`ci.yaml`), on pull requests that change Go code. It holds for people's changes too and adds nothing to the image. A CI change, so through `/ai apply-ci` (D13).
+- The alternative, a C compiler in the `go` image, costs image size (#31) and helps only when an agent thinks to run it.
+- Update `CLAUDE.md` and the `internal/makefile` test that matches the Makefile to CI.
+
+**Where.** `.gitea/workflows/ci.yaml` (handoff), `Makefile`, `internal/makefile`, `CLAUDE.md`.
+
+**Acceptance.**
+- A pull request that adds a data race fails a required check that names it.
+- The Makefile and CI still agree (`internal/makefile`).
+
+**Size.** S.
+
+### 33. Tell the person who merges which opt-in test suites a pull request needs and did not run
+
+**Status: open** in #510.
+
+**Problem.** Some tests are opt-in because they need what an agent run lacks: a Claude login and the network (`make test-claude-it`), or `bwrap` with user namespaces (`make test-sandbox-it`). `CLAUDE.md` says when each must run. In agent runs nobody runs them, and the only trace is a `PROBLEM:` line deep in a run comment, so a change to agent definitions or to the sandbox can be merged with the tests that cover it never run.
+
+**Evidence.** #468 (implementer, 3 runs): the `HARNESS_CLAUDE_IT=1` tests could not run. #474 (implementer): the sandbox test could not run, "so AC-7 was not measured". #497 (reviewer): the real-CLI tests need a login, "and TD-5 changes how agent output is neutralised".
+
+**Proposal.**
+- The engine works out from a pull request's changed paths which opt-in suites apply, from rules kept once in the repository (for example in `project.yaml`, so an onboarded repository can declare its own), and lists them in the pull request's Next possible actions block, with each command, until a person records them run or dismisses them.
+- The reviewer names the suites that apply and did not run as a non-blocking note.
+- Not proposed: running them in CI with the Claude credential, since a branch's code would run with it before review (D13).
+
+**Where.** `internal/project`, `internal/nextactions`, `internal/dispatch`, `harness/prompts/reviewer.md`, `.ai-harness/project.yaml`, `docs/usage.md`, `docs/releases.md` if a key is added.
+
+**Acceptance.**
+- A pull request that changes `harness/agents/implementer.yaml` lists `make test-claude-it` as a person's step; one that changes only `docs/` lists nothing.
+- The line goes away once a person records the suite as run, or dismisses it.
+- A repository with no rules sees no change.
+
+**Size.** S, or M with validated rules in `project.yaml`.
+
 ## Tier 3: make the harness improve itself
 
 ### 27. Let the retro run and the image job check the doctor: apply #440's and #479's CI handoffs, and list unapplied CI handoffs
+
+**Status: done.** #440's `digest.yaml` handoff was applied by a person on 2026-12-22, and #479's `image.yaml` one in #506 (PR #507). The rest is #491 (to main: PR #495), in four parts: the missing-credential message (#496, PR #500), the digest's list of unapplied handoffs of merged pull requests (#497, PR #501), `/ai dismiss-ci <digest>` (#498, PR #502), and a line for a waiting handoff in the block of a merged pull request (#499, PR #503). The first retro run is due with the digest of 2026-12-28.
 
 **Problem.** The weekly retro (#18) has never run. The CI handoff of `.gitea/workflows/digest.yaml` in PR #440 (the Claude credential, the `agent` runner, the `main-go` image, a 55-minute timeout) was never applied, and the pull request is merged, so `/ai apply-ci` can no longer apply it and its next-actions block no longer lists it. Nothing else reminds anyone. The failed retro's message also blames a user-level secret, which is not the cause.
 
@@ -745,6 +831,8 @@ The resulting tickets are long, and every later run (challenger, architect, impl
 **Size.** XS. **Depends on** #18 (done).
 
 ### 28. Digest numbers to trust: budget raises, budgets of the time, reviewer runs
+
+**Status: open** in #504. Decided in refinement: each run's usage record stores the ticket's budget when the run starts, a new optional field; older runs fall back to the newest accepted `--budget` record or refusal, else today's budget, marked as today's.
 
 **Problem.** The retro (#18) and the model and budget choices (#17, #24) read the digest. Some of its numbers are wrong or misleading.
 
@@ -870,7 +958,7 @@ The resulting tickets are long, and every later run (challenger, architect, impl
 
 ### 18. A weekly retro agent that proposes one harness change
 
-**Status: done** in #435 (PR #440), but it has not run yet: the CI handoff of `.gitea/workflows/digest.yaml` (the Claude credential, the `agent` runner and the `main-go` image, a 55-minute timeout) was never applied, so the first retro, on #463, failed with 0 turns. That is #27.
+**Status: done** in #435 (PR #440). Its first run, on #463, failed with 0 turns: the CI handoff of `.gitea/workflows/digest.yaml` (the Claude credential, the `agent` runner and the `main-go` image, a 55-minute timeout) had not been applied. It was applied on 2026-12-22 (#27); the first retro run is due with the digest of 2026-12-28.
 
 **Problem.** The digest reports, but nobody acts on it until a person reads it closely. Recurring friction becomes a ticket only when a person notices it.
 
@@ -963,10 +1051,10 @@ The blog: prefer general tools with simple interfaces, and keep narrow ones only
 
 ## Suggested order
 
-#1 to #16 and #18 to #26 are done, #23's image job included (#506); #17's mechanism is merged, with every cell off.
+#1 to #16, #18 to #27 and #30 are done, #23's image job included (#506); #17's mechanism is merged, with every cell off. #28, #29 and #31 to #33 each have an issue.
 
-1. Now, by a person: #27's first step, applying the CI handoff of #440 (`digest.yaml`), so the next Monday's retro runs. #479's handoff (`image.yaml`) has landed in #506, so each image build runs the doctor.
-2. Next: the rest of #27, so a forgotten handoff shows in the digest, then #28.
-3. #29 and #30 when the digest shows them again; #30 earlier if `autonomy: auto` (#22) starts a ticket before its dependency.
+1. #31 first: until it lands, the engine's growth can fail every open pull request's image job again.
+2. #29 and #33, which take a person's step out of a fix round and before a merge; then #32.
+3. #28 before the retro and the model choices lean on the digest's budget numbers.
 4. Turn on a cell of #17's map, one at a time, once a `harness eval` run compares `default` and `strong` on the eval set for it.
-5. Check what the done items changed in the next digests: fewer `/ai start` and `/ai approve` per ticket (#22), no environment `PROBLEM:` lines that the preflight should have caught (#23), fewer budget raises (#24), fewer `requirement` findings per reviewed ticket (#26). The retro reads the same numbers once it runs.
+5. Check what the done items changed in the next digests: the first retro run (#18, #27), fewer `/ai start` and `/ai approve` per ticket (#22), no environment `PROBLEM:` lines that the preflight should have caught (#23), fewer budget raises (#24), fewer `requirement` findings per reviewed ticket (#26), no ticket started before its dependency (#30).

@@ -24,6 +24,19 @@ type runUsage struct {
 	cause    usage.Cause
 	// sizing is the ticket's size of a state run (stateRun.sizing); zero for any other run.
 	sizing sizing
+	// budget is the ticket's budget the budget check settled at the run's start (0: no limit), nil
+	// for a run whose start no budget check settles; segBudgets holds, per resumed segment in run
+	// order, the budget found again at its turn-limit resume, nil (or missing) for the start's budget.
+	budget     *float64
+	segBudgets []*float64
+}
+
+// segmentBudget is the budget of the record of resumed segment i (from 0).
+func (u runUsage) segmentBudget(i int) *float64 {
+	if i < len(u.segBudgets) && u.segBudgets[i] != nil {
+		return u.segBudgets[i]
+	}
+	return u.budget
 }
 
 // failedWith returns u with the cause of a run that failed with err.
@@ -81,6 +94,7 @@ func (s *Service) records(u runUsage, a agent.Agent, r agent.Result, o usage.Out
 	for i, seg := range r.Segments {
 		su := u
 		su.id = u.id + "-r" + strconv.Itoa(i+1)
+		su.budget = u.segmentBudget(i)
 		rec := s.record(su, a, seg, o)
 		rec.Resume = string(seg.Resume)
 		out = append(out, rec)
@@ -137,12 +151,36 @@ func (s *Service) record(u runUsage, a agent.Agent, r agent.Result, o usage.Outc
 		designed, chose := z.Designed, z.Chose
 		rec.Size, rec.Designed, rec.SizeCell = z.Size, &designed, &chose
 	}
+	if u.budget != nil {
+		b := *u.budget
+		rec.BudgetUSD = &b
+	}
 	return rec
 }
 
-// usageContext is the record context of a state run.
+// usageContext is the record context of a state run: with the budgets its checks settled when its
+// start had one (budgetSettled).
 func (r *stateRun) usageContext() runUsage {
-	return runUsage{id: r.s.runID(r.claim.ID, false), ticket: r.is.Number, workflow: r.w.Ref(), sizing: r.sizing}
+	u := runUsage{id: r.s.runID(r.claim.ID, false), ticket: r.is.Number, workflow: r.w.Ref(), sizing: r.sizing}
+	if r.budgetSettled {
+		b := r.budget
+		u.budget = &b
+		if r.gate != nil {
+			u.segBudgets = r.gate.segBudgets
+		}
+	}
+	return u
+}
+
+// lastBudget is the newest budget the run's checks settled: that of its last segment resumed at a
+// new check, else the start's; nil when no check settled the run's start.
+func (u runUsage) lastBudget() *float64 {
+	for i := len(u.segBudgets) - 1; i >= 0; i-- {
+		if u.segBudgets[i] != nil {
+			return u.segBudgets[i]
+		}
+	}
+	return u.budget
 }
 
 // closing ends a comment of the state run with what it spent so far.

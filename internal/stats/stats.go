@@ -6,14 +6,61 @@ package stats
 
 import (
 	"fmt"
+	"regexp"
 	"sort"
+	"strconv"
 	"time"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/usage"
 )
 
-// NotRecorded names an agent, a model or a workflow that a run's comment does not tell.
+// NotRecorded names an agent, a model or a workflow that a run's comment does not tell. For a
+// blocking finding's class and a failed run's cause, it names one that an engine that records them
+// (RecordsOutcomes) did not record.
 const NotRecorded = "(not recorded)"
+
+// OlderEngine names the class of a blocking finding, or the cause of a failed run, that its comment
+// does not tell when the engine that wrote it predates classes and causes, or names no version.
+const OlderEngine = "(older engine)"
+
+// NeverReported names the cause of a failed run that the sweep reported as "This run never reported":
+// its job ended without a report, so nothing tells its cause, whatever engine wrote it.
+const NeverReported = "(never reported)"
+
+// lastWithoutOutcomes is the last release whose engine wrote no finding class and no failure cause
+// (#397, #398 came after it).
+var lastWithoutOutcomes = [3]int{0, 14, 1}
+
+// engineVersion reads a version written as vX.Y.Z (digits only).
+var engineVersion = regexp.MustCompile(`^v(\d+)\.(\d+)\.(\d+)$`)
+
+// RecordsOutcomes tells whether the engine version a footer names records the class of each blocking
+// finding and the cause of each failed run: a version that reads as vX.Y.Z and is later than
+// v0.14.1. An empty or malformed version is older.
+func RecordsOutcomes(engine string) bool {
+	m := engineVersion.FindStringSubmatch(engine)
+	if m == nil {
+		return false
+	}
+	for i, want := range lastWithoutOutcomes {
+		n, err := strconv.Atoi(m[i+1])
+		if err != nil { // too many digits to be a version this engine knows
+			return false
+		}
+		if n != want {
+			return n > want
+		}
+	}
+	return false
+}
+
+// missingKey is the key a missing class or cause counts under, by the engine that wrote its comment.
+func missingKey(engine string) string {
+	if RecordsOutcomes(engine) {
+		return NotRecorded
+	}
+	return OlderEngine
+}
 
 // Run is one agent run.
 type Run struct {
@@ -35,6 +82,11 @@ type Run struct {
 	Continues bool
 	// Cause is why a failed run failed, when its comment tells it (usage.Run.Cause).
 	Cause usage.Cause
+	// Engine is the engine version its comment's footer names (usage.Run.Engine), and NeverReported
+	// is set for a run the sweep's "This run never reported" notice reports (usage.Run.NeverReported):
+	// they place a failed run without a known cause (OlderEngine, NeverReported, NotRecorded).
+	Engine        string
+	NeverReported bool
 	// Usage is the run's totals, and Models their split by model. A run read from its footer has only
 	// a cost, under the model NotRecorded.
 	Usage  usage.Usage
@@ -43,6 +95,11 @@ type Run struct {
 	Problems []string
 	// Place is where the run is recorded: the comment, review or line comment that reports it.
 	Place Place
+	// Budget is the ticket's budget the run's record holds, or that a refusal names (usage.Run.Budget);
+	// nil when neither tells it. BudgetFrom is when that budget is known from: the start of the
+	// record's segment; the zero time means At (a refusal, a run read from its footer).
+	Budget     *float64
+	BudgetFrom time.Time
 }
 
 // Ticket is a ticket, or a pull request linked to none, with every run done for it.
@@ -52,11 +109,15 @@ type Ticket struct {
 	Open   bool
 	// Pull is set for a pull request linked to no ticket: it has no budget.
 	Pull bool
-	// Budget is the ticket's budget as the budget check resolves it; 0 means no limit.
+	// Budget is the ticket's budget as the budget check resolves it today; 0 means no limit. The
+	// tables show the budget in force at the ticket's last run, and this one only when that is unknown.
 	Budget float64
 	Runs   []Run
 	// Events are the outcomes the engine recorded on the ticket over its whole life (Signals).
 	Events []Event
+	// Reviewer names the agent the reviewer breakdown counts the runs of (Signals.Reviewer); empty
+	// when the ticket was read without signals, which leaves the breakdown out.
+	Reviewer string
 }
 
 // Report is what the runs add up to.
@@ -94,11 +155,14 @@ type TicketRow struct {
 	Pull   bool
 	// SpendUSD is the unrounded cost of every run done for the ticket, failed and deferred runs
 	// included.
-	SpendUSD  float64
-	BudgetUSD float64
-	Runs      int
-	Failed    int
-	Deferred  int
+	SpendUSD float64
+	// BudgetUSD is the budget in force at the ticket's last run (budgetOfTime), else today's, and then
+	// BudgetToday is set; 0 means no limit, and a pull request has none.
+	BudgetUSD   float64
+	BudgetToday bool
+	Runs        int
+	Failed      int
+	Deferred    int
 }
 
 // Share is the part of its budget the ticket has spent, and false when it has no limit (a budget of
@@ -132,15 +196,20 @@ func (t TicketRow) Ref() string {
 	return fmt.Sprintf("#%d", t.Number)
 }
 
-// BudgetText is the budget in Markdown: "$5.00", "no limit", or "none" for a pull request.
+// BudgetText is the budget in Markdown: "$5.00", "no limit", or "none" for a pull request; today's
+// budget, shown when the one of the time is unknown, is marked "$20.00 (today's)".
 func (t TicketRow) BudgetText() string {
+	text := fmt.Sprintf("$%.2f", t.BudgetUSD)
 	switch {
 	case t.Pull:
 		return "none"
 	case t.BudgetUSD <= 0:
-		return "no limit"
+		text = "no limit"
 	}
-	return fmt.Sprintf("$%.2f", t.BudgetUSD)
+	if t.BudgetToday {
+		text += " (today's)"
+	}
+	return text
 }
 
 // ShareText is the share used in Markdown: "25%", "no limit", or "—" for a pull request.
@@ -177,10 +246,8 @@ func Aggregate(tickets []Ticket, from, to time.Time) Report {
 	r := Report{From: from, To: to}
 	agents, models, workflows, weeks := totals{}, totals{}, totals{}, totals{}
 	for _, t := range tickets {
-		row := TicketRow{Number: t.Number, Title: t.Title, Open: t.Open, Pull: t.Pull, BudgetUSD: t.Budget}
-		if t.Pull {
-			row.BudgetUSD = 0
-		}
+		row := TicketRow{Number: t.Number, Title: t.Title, Open: t.Open, Pull: t.Pull}
+		row.BudgetUSD, row.BudgetToday = rowBudget(t)
 		inPeriod := false
 		for _, run := range t.Runs {
 			if run.Refused {

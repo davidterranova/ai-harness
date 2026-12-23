@@ -99,6 +99,7 @@ func Run(t *testing.T, setup func(t *testing.T) Fixture) {
 		{"platform", checkPlatform},
 		{"workflow push", checkWorkflowPush},
 		{"runs", checkRuns},
+		{"ci", checkCI},
 	}
 	for _, c := range checks {
 		t.Run(c.name, func(t *testing.T) { c.run(t, setup(t)) })
@@ -171,7 +172,7 @@ func checkRuns(t *testing.T, f Fixture) {
 	for _, want := range f.Runs {
 		got, err := f.Forge.Run(ctx, want.ID)
 		must(t, err, fmt.Sprintf("read run %d", want.ID))
-		if got != want {
+		if got.ID != want.ID || got.Status != want.Status || got.Conclusion != want.Conclusion {
 			t.Errorf("run %d: got %+v, want %+v", want.ID, got, want)
 		}
 		if got.Ended() != (want.Status == forge.RunCompleted) {
@@ -180,6 +181,81 @@ func checkRuns(t *testing.T, f Fixture) {
 	}
 	if _, err := f.Forge.Run(ctx, 1<<52); !errors.Is(err, forge.ErrNotFound) {
 		t.Errorf("read an unknown run: got %v, want ErrNotFound", err)
+	}
+}
+
+// checkCI reads what each failed run of the fixture did (FR-11): its head commit's runs include it,
+// its jobs include a failed one, that job has a failed step, and that job's log is not empty. An
+// unknown run's jobs and an unknown job's log are ErrNotFound.
+func checkCI(t *testing.T, f Fixture) {
+	ctx := context.Background()
+	failed := 0
+	for _, want := range f.Runs {
+		if want.Conclusion != forge.RunFailure {
+			continue
+		}
+		failed++
+		checkFailedRun(t, f.Forge, want.ID)
+	}
+	if failed == 0 {
+		t.Log("no failed run to read (FORGE_IT_RUN_FAILURE): only the unknown run and job are checked")
+	}
+	if _, err := f.Forge.RunJobs(ctx, 1<<52); !errors.Is(err, forge.ErrNotFound) {
+		t.Errorf("list the jobs of an unknown run: got %v, want ErrNotFound", err)
+	}
+	if _, err := f.Forge.JobLog(ctx, 1<<52); !errors.Is(err, forge.ErrNotFound) {
+		t.Errorf("read the log of an unknown job: got %v, want ErrNotFound", err)
+	}
+}
+
+// checkFailedRun does the four reads of FR-11 on one failed run.
+func checkFailedRun(t *testing.T, fg forge.Forge, id int64) {
+	ctx := context.Background()
+	run, err := fg.Run(ctx, id)
+	must(t, err, fmt.Sprintf("read run %d", id))
+	if run.Commit == "" {
+		t.Fatalf("run %d has no head commit: %+v", id, run)
+	}
+	if run.Workflow == "" || strings.ContainsAny(run.Workflow, "/@") {
+		t.Errorf("run %d: workflow %q is not the base name of a workflow file", id, run.Workflow)
+	}
+	runs, err := fg.CommitRuns(ctx, run.Commit)
+	must(t, err, fmt.Sprintf("list the runs of %s", run.Commit))
+	if !slices.ContainsFunc(runs, func(r forge.Run) bool { return r.ID == id }) {
+		t.Errorf("the runs of %s miss run %d: %+v", run.Commit, id, runs)
+	}
+	for i, r := range runs {
+		if r.Commit != run.Commit {
+			t.Errorf("the runs of %s hold run %d of %s", run.Commit, r.ID, r.Commit)
+		}
+		if i > 0 && r.ID > runs[i-1].ID {
+			t.Errorf("the runs of %s are not newest first: %d after %d", run.Commit, r.ID, runs[i-1].ID)
+		}
+	}
+	if _, err := fg.CommitRuns(ctx, strings.Repeat("0", len(run.Commit))); err != nil {
+		t.Errorf("list the runs of a commit with none: %v", err)
+	}
+
+	jobs, err := fg.RunJobs(ctx, id)
+	must(t, err, fmt.Sprintf("list the jobs of run %d", id))
+	i := slices.IndexFunc(jobs, func(j forge.Job) bool { return j.Conclusion == forge.RunFailure })
+	if i < 0 {
+		t.Fatalf("run %d has no failed job: %+v", id, jobs)
+	}
+	job := jobs[i]
+	if job.Status != forge.RunCompleted {
+		t.Errorf("failed job %d: status %q, want %q", job.ID, job.Status, forge.RunCompleted)
+	}
+	if !slices.ContainsFunc(job.Steps, func(s forge.Step) bool { return s.Conclusion == forge.RunFailure }) {
+		t.Errorf("failed job %d has no failed step: %+v", job.ID, job.Steps)
+	}
+	log, err := fg.JobLog(ctx, job.ID)
+	must(t, err, fmt.Sprintf("read the log of job %d", job.ID))
+	if strings.TrimSpace(log) == "" {
+		t.Errorf("the log of failed job %d is empty", job.ID)
+	}
+	if len(log) > forge.JobLogLimit {
+		t.Errorf("the log of job %d holds %d bytes, over forge.JobLogLimit", job.ID, len(log))
 	}
 }
 
