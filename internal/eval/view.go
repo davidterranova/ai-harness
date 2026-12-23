@@ -123,6 +123,13 @@ func (v View) FileContent(ctx context.Context, branch, path string) (string, str
 	return v.f.FileContent(ctx, branch, path)
 }
 
+// Tags reads the tags as they are now.
+func (v View) Tags(ctx context.Context) ([]string, error) { return v.f.Tags(ctx) }
+
+func (v View) TagCommitDate(ctx context.Context, name string) (time.Time, error) {
+	return v.f.TagCommitDate(ctx, name)
+}
+
 func (v View) BranchHead(ctx context.Context, branch string) (string, error) {
 	return v.f.BranchHead(ctx, branch)
 }

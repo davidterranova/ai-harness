@@ -454,11 +454,16 @@ type Boards interface {
 	RemoveFromColumn(ctx context.Context, boardID, columnID string, number int64) error
 }
 
-// Files reads the repository's files through the platform, without a checkout.
+// Files reads the repository's files and tags through the platform, without a checkout.
 type Files interface {
 	// FileContent returns a file's content and its git blob sha (BlobSHA of the content) on a
 	// branch, or ErrNotFound when the branch has no file at that path.
 	FileContent(ctx context.Context, branch, path string) (content, sha string, err error)
+	// Tags returns the name of every tag of the repository, across all pages, in no set order.
+	Tags(ctx context.Context) ([]string, error)
+	// TagCommitDate returns the committer date, in UTC, of the commit a tag points to, an annotated
+	// tag peeled to its commit; ErrNotFound when there is no such tag.
+	TagCommitDate(ctx context.Context, name string) (time.Time, error)
 }
 
 // Branches writes to the repository's branches through the platform, without a checkout. Only the
