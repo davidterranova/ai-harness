@@ -472,8 +472,13 @@ func failClaim(ctx context.Context, t Forge, bot string, number int64, since tim
 			continue
 		}
 		next := "Post the command again to retry."
-		if runMarker.MatchString(c.Body) {
+		switch {
+		case runMarker.MatchString(c.Body):
 			next = "Comment `/ai retry` to run it again."
+		case strings.Contains(c.Body, autoResolveLead):
+			// An automatic `/ai resolve-conflicts` (TD-7 of #569): its record stays, so the tip gets no
+			// second automatic run.
+			next = "The engine does not start it again for this tip: post `/ai resolve-conflicts` to run it."
 		}
 		log := ""
 		if m := runLogLink.FindStringSubmatch(c.Body); m != nil {

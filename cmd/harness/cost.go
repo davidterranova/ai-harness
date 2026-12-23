@@ -31,6 +31,25 @@ func costRefresher(client forge.Forge, agents agent.Config, cat workflow.Catalog
 	}
 }
 
+// conflictHandoff hands a part whose merge with its parent branch conflicts over to an agents job,
+// under `auto` (dispatch.Service.HandOffConflict, #569). It asks for the bot's login only when a part
+// conflicts. A failure is logged.
+func conflictHandoff(client forge.Forge, agents agent.Config, cat workflow.Catalog, proj project.Config, getenv func(string) string, log *slog.Logger) func(context.Context, int64) {
+	return func(ctx context.Context, part int64) {
+		bot, err := client.Login(ctx)
+		if err != nil {
+			log.Error("conflict not handed off", "issue", part, "error", err)
+			return
+		}
+		svc := &dispatch.Service{
+			T: client, Agents: agents, Bot: bot, Log: log, Repo: client.Repo(),
+			AllowedUsers: allowedUsers(getenv), LabelJobs: startsLabelJobs(client.Kind()),
+			States: &dispatch.StateRunner{Catalog: cat, Project: proj},
+		}
+		svc.HandOffConflict(ctx, part)
+	}
+}
+
 // levelReader reads a ticket's involvement level as the engine resolves it, for the next-actions
 // block that board sync writes (FR-18 of #430). bot is the harness account, whose records count.
 func levelReader(client forge.Forge, cat workflow.Catalog, proj project.Config, bot string, getenv func(string) string, log *slog.Logger) func(context.Context, int64) (nextactions.Autonomy, error) {

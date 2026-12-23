@@ -419,7 +419,13 @@ func (m *mergePass) merge(ctx context.Context, t target) (bool, error) {
 		m.n.conflicting++
 		log.Warn("the parent branch conflicts with the part's branch; it is not merged", "files", len(res.Conflicts))
 		why := fmt.Sprintf("merging it into `%s` conflicts in %s", branch, quoteAll(res.Conflicts))
-		return false, m.note(ctx, t, why)
+		if err := m.note(ctx, t, why); err != nil {
+			return false, err
+		}
+		if m.p.Handoff != nil {
+			m.p.Handoff(ctx, t.part.Number) // under `auto`, an agents job resolves it (#569)
+		}
+		return false, nil
 	case !res.Merged:
 		return true, nil
 	}

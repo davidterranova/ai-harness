@@ -44,6 +44,9 @@ type PartsDone struct {
 	// Copy, when set, gets the working copy the parent branch of a split ticket is merged in, the
 	// first time a part needs that merge. Without it, a merged part is only closed.
 	Copy OpenCopy
+	// Handoff, when set, hands a part whose merge conflicts over to an agents job, after its note
+	// (Service.HandOffConflict, TD-1 of #569). It logs its own failures.
+	Handoff func(ctx context.Context, part int64)
 	// Log may be nil.
 	Log *slog.Logger
 }

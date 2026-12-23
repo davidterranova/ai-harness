@@ -55,11 +55,22 @@ type Command struct {
 	// resume is the tag of the claim of a deferred command run again (resumeTagFmt), "" otherwise. The
 	// replies of that run carry it after the command's marker, so it stays through their edits.
 	resume string
+	// auto is set when the engine, not a person, asked for the run (#569): the automatic
+	// `/ai resolve-conflicts` under `auto`. Author and CommentID are then empty.
+	auto *autoTrigger
 }
 
 // marker tags the replies to this command: a line comment's id may equal a conversation comment's,
-// so the two have different markers. A deferred command run again adds its resume tag.
+// so the two have different markers. A deferred command run again adds its resume tag. An automatic
+// run's first claim carries its record (TD-4 of #569), and a resumed one only its resume tag: the
+// record stays in the deferral comment.
 func (c Command) marker() string {
+	if c.auto != nil {
+		if c.resume != "" {
+			return c.resume
+		}
+		return c.auto.record()
+	}
 	m := Marker(c.CommentID)
 	if c.Line != nil {
 		m = LineMarker(c.CommentID)
@@ -543,6 +554,9 @@ func (s *Service) olderReply(ctx context.Context, number int64, cmd Command, id 
 }
 
 func replyBody(cmd Command, body string) string {
+	if cmd.auto != nil {
+		return cmd.auto.line() + "\n\n" + body + "\n\n" + cmd.marker()
+	}
 	quote := "> @" + cmd.Author + ": " + neutralise(firstLine("/ai "+cmd.Verb+" "+cmd.Args))
 	return quote + "\n\n" + body + "\n\n" + cmd.marker()
 }
