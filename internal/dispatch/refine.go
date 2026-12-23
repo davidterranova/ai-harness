@@ -483,10 +483,13 @@ func fitChallengedReport(cr *challengeRound, report, note, closing, tag string) 
 }
 
 // refineMove makes the engine-made move of a refinement round under `auto` (FR-10) and returns its
-// note for the report. A ticket that `/ai design` sent here, never refined, is held (A-5).
+// note for the report. A ticket that `/ai design` sent here, never refined, is held (A-5). The move
+// goes where `/ai approve` would send the ticket: to the architect on a `required` verdict, on a version
+// that lets the engine make that move (feature@11), else to Todo (TD-1 of #552).
 func (r *stateRun) refineMove(ctx context.Context, w writtenRefinement, cr *challengeRound, due bool) string {
-	return r.s.advance(ctx, r.is.Number, r.w, r.state, moveKey{entry: r.entry, round: r.round}, func() []string {
-		holds := refineHolds(w, cr, due)
+	to, _ := approvalTarget(r.w, r.state, w.Refinement.Verdict)
+	return r.s.advance(ctx, r.is.Number, r.w, r.state, to, moveKey{entry: r.entry, round: r.round}, func() []string {
+		holds := refineHolds(w, cr, due, designAuto(r.w, r.state))
 		switch requested, err := r.s.designRequested(ctx, r.is); {
 		case err != nil:
 			holds = append(holds, "the engine could not tell whether `/ai design` sent the ticket here: "+oneLine(err.Error()))

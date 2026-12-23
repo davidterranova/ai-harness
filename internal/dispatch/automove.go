@@ -57,15 +57,14 @@ func (s *Service) isAuto(ctx context.Context, number int64) (bool, error) {
 	return project.Autonomy(level.Level) == project.AutonomyAuto, nil
 }
 
-// autoMove makes the engine-made move of the ticket from `from` by the event, when the workflow version
-// has one, the ticket is open, still in `from` (EC-16) and not paused (EC-5), and no run made this move
-// for the same round already (NFR-3). The caller has checked the level. It sets the status and clears
-// the agent label, as a move by command does, and logs the move (NFR-4). It writes no comment: the
-// caller puts the result in its report (A-9).
-func (s *Service) autoMove(ctx context.Context, number int64, w workflow.Workflow, from workflow.State, event string, key moveKey) autoResult {
+// autoMove makes the engine-made move of the ticket from `from` to `to` by the event, when the workflow
+// version has that move (#552: the caller picks the target), the ticket is open, still in `from`
+// (EC-16) and not paused (EC-5), and no run made this move for the same round already (NFR-3). The
+// caller has checked the level. It sets the status and clears the agent label, as a move by command
+// does, and logs the move (NFR-4). It writes no comment: the caller puts the result in its report (A-9).
+func (s *Service) autoMove(ctx context.Context, number int64, w workflow.Workflow, from, to workflow.State, event string, key moveKey) autoResult {
 	res := autoResult{from: from, event: event}
-	to, ok := w.EventTarget(from, event)
-	if !ok {
+	if to.ID == "" || to.ID == from.ID || !w.Allows(from.ID, to.ID, workflow.EventActor(event)) {
 		res.held = fmt.Sprintf("workflow `%s` has no `event:%s` move out of **%s**", w.Ref(), event, from.Column)
 		return s.heldMove(number, res)
 	}
@@ -130,11 +129,12 @@ func (s *Service) failedMove(number int64, res autoResult) autoResult {
 }
 
 // advance is the engine-made move at the end of a clean round (FR-10, FR-11, FR-14): under `auto`, it
-// moves the ticket from `from` by `auto_approved` unless holdsOf names a condition that holds it, then
-// starts it when it enters Todo (FR-12), and queues the agent of the state it ends in (FR-18, TD-1). It
-// returns the note for the round's report (FR-17), empty below `auto` (FR-15). holdsOf is only read
-// under `auto`.
-func (s *Service) advance(ctx context.Context, number int64, w workflow.Workflow, from workflow.State, key moveKey, holdsOf func() []string) string {
+// moves the ticket from `from` to `to` by `auto_approved` unless holdsOf names a condition that holds
+// it, then starts it when it enters Todo (FR-12), and queues the agent of the state it ends in (FR-18,
+// TD-1). The caller picks `to`, where `/ai approve` would send the ticket (TD-1 of #552). It returns
+// the note for the round's report (FR-17), empty below `auto` (FR-15). holdsOf is only read under
+// `auto`.
+func (s *Service) advance(ctx context.Context, number int64, w workflow.Workflow, from, to workflow.State, key moveKey, holdsOf func() []string) string {
 	auto, err := s.isAuto(ctx, number)
 	if err != nil {
 		s.Log.Error("engine move not made: the involvement level cannot be read", "issue", number, "error", err)
@@ -155,8 +155,10 @@ func (s *Service) advance(ctx context.Context, number int64, w workflow.Workflow
 	}
 	// The `Depends on` lines of a ticket with no split, as the description is now (FR-9, FR-11 of
 	// #490): checked with the other conditions, then recorded before the move, so the start sees them.
+	// A move to the design target checks none, as `/ai approve` to the architect (TD-4 of #552): the
+	// architect may rewrite them, and the move out of its state checks them.
 	var deps []int64
-	if len(holds) == 0 {
+	if len(holds) == 0 && !toDesign(w, from, to) {
 		is, err := s.T.GetIssue(ctx, number)
 		if err != nil {
 			holds = append(holds, fmt.Sprintf("the description could not be read to check its `Depends on` lines (%s)", oneLine(err.Error())))
@@ -170,7 +172,7 @@ func (s *Service) advance(ctx context.Context, number int64, w workflow.Workflow
 		return heldNote(from, holds)
 	}
 	refused := s.recordDepends(ctx, number, deps)
-	res := s.autoMove(ctx, number, w, from, workflow.EventAutoApproved, key)
+	res := s.autoMove(ctx, number, w, from, to, workflow.EventAutoApproved, key)
 	results := []autoResult{res}
 	if res.moved && len(refused) > 0 { // FR-12 of #490: the approval stands, and no start follows it
 		if _, starts := w.EventTarget(res.to, workflow.EventAutoStarted); starts {
@@ -192,7 +194,8 @@ func (s *Service) advance(ctx context.Context, number int64, w workflow.Workflow
 // so a ticket a person sends back to Todo is never started again (EC-7, A-12). It returns false when
 // the version has no such move.
 func (s *Service) autoStart(ctx context.Context, number int64, w workflow.Workflow, todo workflow.State, key moveKey) (autoResult, bool) {
-	if _, ok := w.EventTarget(todo, workflow.EventAutoStarted); !ok {
+	next, ok := w.EventTarget(todo, workflow.EventAutoStarted)
+	if !ok {
 		return autoResult{}, false
 	}
 	is, err := s.T.GetIssue(ctx, number)
@@ -217,7 +220,7 @@ func (s *Service) autoStart(ctx context.Context, number int64, w workflow.Workfl
 			held: fmt.Sprintf("this part of #%d waits for %s, the open issues that block it", parent, nextactions.Refs(open))}
 		return s.heldMove(number, res), true
 	}
-	return s.autoMove(ctx, number, w, todo, workflow.EventAutoStarted, key), true
+	return s.autoMove(ctx, number, w, todo, next, workflow.EventAutoStarted, key), true
 }
 
 // approvalStart is FR-12 after a person's approval with no split: under `auto`, the ticket the approval
@@ -286,7 +289,7 @@ func (s *Service) autoNote(ctx context.Context, number int64, w workflow.Workflo
 		r := &results[i]
 		switch {
 		case r.moved:
-			fmt.Fprintf(&b, "\n🤖 **Moved by the engine** (`autonomy: auto`, `event:%s`): from **%s** to **%s**, %s.\n", r.event, r.from.Column, r.to.Column, eventWhy(r.event))
+			fmt.Fprintf(&b, "\n🤖 **Moved by the engine** (`autonomy: auto`, `event:%s`): from **%s** to **%s**, %s.\n", r.event, r.from.Column, r.to.Column, eventWhy(w, *r))
 			markers = append(markers, r.marker)
 			last = r
 		case r.err != nil:
@@ -318,12 +321,42 @@ func (s *Service) autoNote(ctx context.Context, number int64, w workflow.Workflo
 	return b.String()
 }
 
-func eventWhy(event string) string {
-	switch event {
-	case workflow.EventAutoStarted:
+// eventWhy is the reason the note gives for a move: a move to the design target names the refiner's
+// verdict, so the reader sees why the ticket went to the architect and not to Todo (TD-5 of #552).
+func eventWhy(w workflow.Workflow, r autoResult) string {
+	switch {
+	case r.event == workflow.EventAutoStarted:
 		return "as it entered Todo by an approval and nothing blocks it"
+	case r.event == workflow.EventAutoApproved && toDesign(w, r.from, r.to):
+		return "as the round ended cleanly and the refiner's design verdict is `required`: the architect designs it first"
 	}
 	return "as the round ended cleanly"
+}
+
+// toDesign tells whether to is the state `event:design_required` reaches from `from`: where `/ai
+// approve` sends a ticket with a `required` design verdict.
+func toDesign(w workflow.Workflow, from, to workflow.State) bool {
+	design, ok := w.DesignRequiredTarget(from)
+	return ok && to.ID != "" && design.ID == to.ID
+}
+
+// approvalTarget is where the engine's approval out of a refined state goes, as `/ai approve` would send
+// the ticket (TD-1 of #552): the design target on a `required` verdict, else the approved state. ok is
+// false when the version has no such target.
+func approvalTarget(w workflow.Workflow, from workflow.State, v *designVerdict) (workflow.State, bool) {
+	if v != nil && v.required() {
+		if design, ok := w.DesignRequiredTarget(from); ok {
+			return design, true
+		}
+	}
+	return w.ApprovedState(from)
+}
+
+// designAuto tells whether the version lets the engine send a ticket out of `from` to its design target
+// by `auto_approved` (feature@11): when it does not, a `required` verdict holds the ticket (FR-6).
+func designAuto(w workflow.Workflow, from workflow.State) bool {
+	design, ok := w.DesignRequiredTarget(from)
+	return ok && w.Allows(from.ID, design.ID, workflow.EventActor(workflow.EventAutoApproved))
 }
 
 // queueAfterMove queues the agent of the state an engine-made move ended in, to run in this job after
@@ -400,14 +433,15 @@ func (s *Service) startGate(ctx context.Context, number int64) bool {
 // refineHolds are the conditions of FR-10 that hold a refined ticket in Refinement under `auto`, empty
 // when it may move on (EC-8, EC-9, EC-19). w is the refinement as written; cr is the round's challenge,
 // nil when the round was not challenged; due tells whether the challenge was due (on, or risky and the
-// round is risky, and not a round of `/ai fix`).
-func refineHolds(w writtenRefinement, cr *challengeRound, due bool) []string {
+// round is risky, and not a round of `/ai fix`); designAuto tells whether the version has the engine's
+// move to the design target (feature@11), without which a `required` verdict holds the ticket.
+func refineHolds(w writtenRefinement, cr *challengeRound, due, designAuto bool) []string {
 	var out []string
 	rf := w.Refinement
 	switch {
 	case rf.Verdict == nil:
 		out = append(out, "the refiner gave no design verdict")
-	case rf.Verdict.required():
+	case rf.Verdict.required() && !designAuto:
 		out = append(out, "the design verdict is `required`: `/ai approve` sends the ticket to the architect")
 	}
 	if w.KeepSplit || len(rf.Subtickets) > 0 {

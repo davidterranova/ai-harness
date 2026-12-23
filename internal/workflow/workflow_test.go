@@ -101,6 +101,69 @@ func TestValidate(t *testing.T) {
 	}
 }
 
+// TD-3 of #552: an event leads out of a state to one target, except auto_approved to two when one of
+// them is the state's design_required target.
+func TestValidateEventTargets(t *testing.T) {
+	states := []State{
+		{ID: "refinement", Label: "status/refinement", Column: "Refinement"},
+		{ID: "architecture", Label: "status/architecture", Column: "Architecture"},
+		{ID: "todo", Label: "status/todo", Column: "Todo"},
+		{ID: "done", Label: "status/done", Column: "Done"},
+	}
+	designRequired := Transition{From: "refinement", To: "architecture", By: []string{EventActor(EventDesignRequired)}}
+	tests := map[string]struct {
+		transitions []Transition
+		want        string // "" for valid
+	}{
+		"one target per event": {transitions: []Transition{
+			designRequired,
+			{From: "refinement", To: "todo", By: []string{ActorHuman, EventActor(EventAutoApproved)}},
+		}},
+		"the feature@11 pair": {transitions: []Transition{
+			{From: "refinement", To: "todo", By: []string{ActorHuman, EventActor(EventAutoApproved)}},
+			designRequired,
+			{From: "refinement", To: "architecture", By: []string{EventActor(EventAutoApproved)}},
+		}},
+		"one event on two lines to the same target": {transitions: []Transition{
+			designRequired,
+			{From: "refinement", To: "architecture", By: []string{ActorHuman, EventActor(EventDesignRequired)}},
+		}},
+		"two targets by design_required": {transitions: []Transition{
+			designRequired,
+			{From: "refinement", To: "todo", By: []string{EventActor(EventDesignRequired)}},
+		}, want: `event "design_required" leads out of state "refinement" to more than one state (architecture, todo)`},
+		"two targets by auto_approved, neither the design target": {transitions: []Transition{
+			{From: "refinement", To: "todo", By: []string{EventActor(EventAutoApproved)}},
+			{From: "refinement", To: "done", By: []string{EventActor(EventAutoApproved)}},
+		}, want: `event "auto_approved" leads out of state "refinement" to more than one state (todo, done)`},
+		"two targets by auto_approved, no design_required move": {transitions: []Transition{
+			{From: "refinement", To: "todo", By: []string{EventActor(EventAutoApproved)}},
+			{From: "refinement", To: "architecture", By: []string{EventActor(EventAutoApproved)}},
+		}, want: `event "auto_approved" leads out of state "refinement"`},
+		"three targets by auto_approved": {transitions: []Transition{
+			designRequired,
+			{From: "refinement", To: "todo", By: []string{EventActor(EventAutoApproved)}},
+			{From: "refinement", To: "architecture", By: []string{EventActor(EventAutoApproved)}},
+			{From: "refinement", To: "done", By: []string{EventActor(EventAutoApproved)}},
+		}, want: `event "auto_approved" leads out of state "refinement" to more than one state (todo, architecture, done)`},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			w := Workflow{Name: "feature", Version: 1, Board: "Feature", ClosedState: "done", States: states, Transitions: tc.transitions}
+			err := w.Validate()
+			if tc.want == "" {
+				if err != nil {
+					t.Fatalf("valid workflow rejected: %v", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("got %v, want error containing %q", err, tc.want)
+			}
+		})
+	}
+}
+
 func TestParseRefAndLabel(t *testing.T) {
 	ref, err := ParseRef("feature@2")
 	if err != nil || ref != (Ref{Name: "feature", Version: 2}) || ref.Label() != "workflow/feature@2" {

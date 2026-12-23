@@ -194,7 +194,7 @@ A ticket migrated to `feature@9` has no verdict until its next refinement, so `/
 
 ### Backlog (`feature@10`)
 
-`feature@10` is `feature@9` with a **Backlog** column first, for tickets that are filed but not wanted yet. A new ticket waits there, and no agent runs until a person sends it on, so filing an idea costs nothing. A repository opts in with `feature: 10` under `workflows.enabled` in `.ai-harness/project.yaml`. This repository uses `feature@10` under `autonomy: auto`, so its new issues go straight to Refinement (see "A new issue under `auto`" in [Involvement level](#involvement-level)), and only `/ai back` fills its Backlog.
+`feature@10` is `feature@9` with a **Backlog** column first, for tickets that are filed but not wanted yet. A new ticket waits there, and no agent runs until a person sends it on, so filing an idea costs nothing. A repository opts in with `feature: 10` under `workflows.enabled` in `.ai-harness/project.yaml`. This repository uses `feature@10` under `autonomy: auto`, so its new issues go straight to Refinement (see "A new issue under `auto`" in [Involvement level](#involvement-level)), and only `/ai back` fills its Backlog. [`feature@11`](#engine-made-design-move-feature11) adds the engine's move from Refinement to Architecture under `auto`.
 
 | Column | Label | What happens |
 |---|---|---|
@@ -229,6 +229,10 @@ The commands in Backlog and Todo:
 - **`/ai design`** in Backlog moves a refined ticket to Architecture, where the architect starts; a proposed split stays in the description for the architect. A ticket never refined (its description holds no refinement by the engine) goes to Refinement first, and the reply says so. The reply records the request, and `/ai approve` in that stay in Refinement then sends the ticket to Architecture (by `design_required`), whatever the refiner's design verdict, also after questions and answers. The request counts only for the stay it started: after `/ai refine` from Architecture, approval follows the verdict again.
 - **`/ai back`** in Todo moves the ticket back to Backlog, and no agent runs. A part of a split moved back stays there when `/ai start` is posted on the split ticket.
 - `/ai start` and `/ai approve` in Backlog are refused, nothing moves, and the reply lists `/ai refine` and `/ai design`.
+
+### Engine-made design move (`feature@11`)
+
+`feature@11` is `feature@10` plus one transition, **Refinement → Architecture** by `event:auto_approved`. Its states, labels, columns and board are those of `feature@10`, so enabling it changes no board. Under `autonomy: auto`, a refiner round that ends cleanly with a `required` design verdict sends the ticket to the architect with no `/ai approve`; on `feature@10` the ticket waits for your `/ai approve` ([Involvement level](#involvement-level)). A repository opts in with `feature: 11` under `workflows.enabled` in `.ai-harness/project.yaml`; an engine older than the release that published it refuses the version. Under `guided` and `standard`, `feature@11` behaves as `feature@10`.
 
 ### Model by ticket size
 
@@ -333,9 +337,10 @@ A ticket can have a level of its own: put **`--autonomy <level>`** among the fla
 
 The [next-actions block](#next-possible-actions) names the ticket's level, and whether it comes from the repository or from a command.
 
-**Engine-made moves under `auto`.** Under `guided` and `standard` the engine makes no move by itself. Under `auto`, read when the round ends (so a `--autonomy guided` on your latest command stops them), it moves a ticket on once a round ends cleanly, on a workflow version that has the move (`feature@10`, `bug@2`; on `feature@9` or `bug@1` the ticket waits for you as before, and the log names the missing event):
+**Engine-made moves under `auto`.** Under `guided` and `standard` the engine makes no move by itself. Under `auto`, read when the round ends (so a `--autonomy guided` on your latest command stops them), it moves a ticket on once a round ends cleanly, on a workflow version that has the move (`feature@10`, `feature@11`, `bug@2`; on `feature@9` or `bug@1` the ticket waits for you as before, and the log names the missing event):
 
 - **Refinement → Todo** (`event:auto_approved`) after a refiner round whose design verdict is `not needed`, that asked no question and proposes no split, and whose challenge was not due (`refinement.challenge: off`, a round of `/ai fix`, or a round that is not risky under `risky`) or ran to its end and left no `cut` or `escalate` finding and no `amend` finding the refiner did not apply. A ticket that `/ai design` sent there, never refined, stays for your `/ai approve`.
+- **Refinement → Architecture** (`event:auto_approved`), on `feature@11` only, after a refiner round that meets every condition of the move to Todo but whose design verdict is `required`: the engine sends the ticket where your `/ai approve` would. The 🤖 line names the `required` verdict as the reason. The `Depends on` lines are not checked at this move, as with `/ai approve` to Architecture; the move out of Architecture checks them. On `feature@10` a `required` verdict holds the ticket in Refinement, and the 🤖 line names it.
 - **Architecture → Todo** (`event:auto_approved`) after an architect round that asked no question, whose "Risks and open questions" holds no list item, whose Coverage has no "not covered yet" line, that leaves no option of "Options under discussion" undecided, and that proposes no split (the architect's, or one the description holds).
 - **Todo → In Progress** (`event:auto_started`) when the ticket entered Todo by an approval (yours or the engine's) and no open issue blocks it, as `/ai start` checks. A ticket you send back to Todo (`/ai back`, or by hand) is not started again. Your `/ai approve` of a split starts every part nothing blocks, as `/ai approve --start` does.
 - **Confirm → Fix** on `bug@2` (`event:auto_approved`), when the engine itself saw the reproducing test fail. A bug you move to Confirm stays there.
