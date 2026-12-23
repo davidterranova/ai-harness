@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -418,6 +419,74 @@ func TestMarkPullRequestReady(t *testing.T) {
 func TestMarkPullRequestReadyOfAnUnknownNumberIsNotFound(t *testing.T) {
 	c, _ := newFake(t, nil)
 	if err := c.MarkPullRequestReady(context.Background(), 99); !errors.Is(err, forge.ErrNotFound) {
+		t.Errorf("err = %v, want ErrNotFound", err)
+	}
+}
+
+// The files of a pull request are read page after page, and the listing is incomplete when it holds
+// fewer files than the pull request's changed_files, as past GitHub's cap of 3000 (NFR-7, EC-16).
+func TestListPullRequestFiles(t *testing.T) {
+	tests := []struct {
+		name         string
+		files        int // files the listing returns, over as many pages as it takes
+		changedFiles int
+		wantComplete bool
+	}{
+		{name: "one page", files: 3, changedFiles: 3, wantComplete: true},
+		{name: "two pages", files: pageSize + 2, changedFiles: pageSize + 2, wantComplete: true},
+		{name: "a full last page", files: pageSize, changedFiles: pageSize, wantComplete: true},
+		{name: "capped", files: 2 * pageSize, changedFiles: 2*pageSize + 50},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			pages := 0
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/repos/o/r/pulls/7":
+					_, _ = fmt.Fprintf(w, `{"number":7,"changed_files":%d}`, tt.changedFiles)
+				case "/repos/o/r/pulls/7/files":
+					pages++
+					if r.URL.Query().Get("per_page") != "100" {
+						t.Errorf("query = %s", r.URL.RawQuery)
+					}
+					page, _ := strconv.Atoi(r.URL.Query().Get("page"))
+					var batch []string
+					for i := (page - 1) * pageSize; i < min(page*pageSize, tt.files); i++ {
+						item := fmt.Sprintf(`{"filename":"f%d","status":"modified"}`, i)
+						if i == 0 {
+							item = `{"filename":"new","previous_filename":"old","status":"renamed"}`
+						}
+						batch = append(batch, item)
+					}
+					_, _ = fmt.Fprint(w, "["+strings.Join(batch, ",")+"]")
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			defer srv.Close()
+			c, _ := New(forge.Config{URL: "https://github.com", Token: "secret", Repo: "o/r"})
+			c.api = srv.URL
+
+			got, err := c.ListPullRequestFiles(context.Background(), 7)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(got.Files) != tt.files || got.Complete != tt.wantComplete {
+				t.Fatalf("got %d files, complete %v; want %d, %v", len(got.Files), got.Complete, tt.files, tt.wantComplete)
+			}
+			if want := tt.files/pageSize + 1; pages != want {
+				t.Errorf("read %d pages, want %d", pages, want)
+			}
+			if got.Files[0] != (forge.ChangedFile{Path: "new", PreviousPath: "old"}) {
+				t.Errorf("rename = %+v", got.Files[0])
+			}
+		})
+	}
+}
+
+func TestListPullRequestFilesOfAnUnknownNumberIsNotFound(t *testing.T) {
+	c, _ := newFake(t, nil)
+	if _, err := c.ListPullRequestFiles(context.Background(), 99); !errors.Is(err, forge.ErrNotFound) {
 		t.Errorf("err = %v, want ErrNotFound", err)
 	}
 }

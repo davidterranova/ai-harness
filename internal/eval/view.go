@@ -85,6 +85,11 @@ func (v View) ListMergedPullRequests(ctx context.Context) ([]forge.PullRequest, 
 	return v.f.ListMergedPullRequests(ctx)
 }
 
+// ListPullRequestFiles reads the listing as it is now, like the pull request's text.
+func (v View) ListPullRequestFiles(ctx context.Context, number int64) (forge.ChangedFiles, error) {
+	return v.f.ListPullRequestFiles(ctx, number)
+}
+
 func (v View) ListReviews(ctx context.Context, number int64) ([]forge.Review, error) {
 	rs, err := v.f.ListReviews(ctx, number)
 	return keep(rs, func(r forge.Review) bool { return v.before(r.SubmittedAt) }), err

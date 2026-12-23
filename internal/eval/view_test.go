@@ -25,8 +25,8 @@ var viewWrites = []string{
 var viewReads = []string{
 	"BranchContains", "BranchHead", "CanReplyInThread", "CommentsSince", "DefaultBranch", "FileContent",
 	"FindPullRequest", "GetIssue", "LabelEvents", "ListBlockedBy", "ListComments", "ListIssues",
-	"ListLabels", "ListLineComments", "ListMergedPullRequests", "ListParts", "ListPullRequests",
-	"ListReviews", "Login", "PartOf", "Permission", "Run",
+	"ListLabels", "ListLineComments", "ListMergedPullRequests", "ListParts", "ListPullRequestFiles",
+	"ListPullRequests", "ListReviews", "Login", "PartOf", "Permission", "Run",
 }
 
 // noForge fails the test on any call: its nil interface panics.

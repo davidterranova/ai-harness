@@ -156,6 +156,35 @@ type PullRequest struct {
 	HeadRepo string
 }
 
+// ChangedFile is a file a pull request changes against its base. Path is its path in the head; for a
+// deleted file, the deleted path. PreviousPath is set only on a rename, to the path in the base. A
+// platform may report a rename as a deletion plus an addition instead.
+type ChangedFile struct {
+	Path, PreviousPath string
+}
+
+// ChangedFiles is the listing of the files a pull request changes. Complete is false when the
+// platform says the pull request changes more files than it returned.
+type ChangedFiles struct {
+	Files    []ChangedFile
+	Complete bool
+}
+
+// Paths returns every Path and every PreviousPath of the listing, deduplicated and sorted: both the
+// old and the new path of a rename, however the platform reports it.
+func (c ChangedFiles) Paths() []string {
+	var out []string
+	for _, f := range c.Files {
+		for _, p := range []string{f.Path, f.PreviousPath} {
+			if p != "" {
+				out = append(out, p)
+			}
+		}
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
 // Label is a repository label, known by its name. Exclusive tells whether the adapter keeps it the
 // only label of its scope on an issue (see Scope).
 type Label struct {
@@ -298,6 +327,10 @@ type PullRequests interface {
 	// EditPullRequestBody replaces the description of a pull request, open or not. One that does
 	// not exist is ErrNotFound.
 	EditPullRequestBody(ctx context.Context, number int64, body string) error
+	// ListPullRequestFiles lists the files a pull request, open or not, changes against its base,
+	// reading every page in this one call. The listing is not Complete when the platform says there
+	// are more files than it returned. One that does not exist is ErrNotFound.
+	ListPullRequestFiles(ctx context.Context, number int64) (ChangedFiles, error)
 	// ClosePullRequest closes an open pull request without merging it. A pull request that is
 	// already closed is left as it is; one that does not exist is ErrNotFound.
 	ClosePullRequest(ctx context.Context, number int64) error
