@@ -436,6 +436,8 @@ const (
 	mergePart          = "the merge section"
 	// ciFailurePart is the failed CI jobs of the commit a round works on or reviews (#517).
 	ciFailurePart = "the CI failure"
+	// ciFixAimPart is the aim of the automatic CI fix round (#557).
+	ciFixAimPart = "the aim of the CI fix round"
 	// The parts of the other state agents' tasks.
 	refinedPart      = "the refined ticket"
 	splitPart        = "the split"

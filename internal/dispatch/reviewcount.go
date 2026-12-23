@@ -29,7 +29,7 @@ const (
 	reviewEventGrant   = "grant"
 
 	reviewCountChangesFmt = "**ai-harness**: review round %d of %d counted.\n\n<!-- ai-harness:review-count #%d event=changes round=%d -->"
-	reviewCountApproveFmt = "**ai-harness**: the reviewer approved; the review count starts again.\n\n<!-- ai-harness:review-count #%d event=approve -->"
+	reviewCountApproveFmt = "**ai-harness**: the reviewer approved; the review count starts again.\n\n<!-- ai-harness:review-count #%d event=approve%s -->"
 	reviewCountRestartFmt = "**ai-harness**: @%s opened a fix round; the review count starts again.\n\n<!-- ai-harness:review-count #%d event=restart source=%s:%d -->"
 	reviewCountGrantFmt   = "**ai-harness**: @%s granted %d more review %s by a command on #%d; the review count starts again.\n\n<!-- ai-harness:review-count #%d event=grant rounds=%d cmd=%d on=%d model=%s effort=%s -->"
 )
@@ -41,7 +41,7 @@ var (
 	// them lacks.
 	reviewCountTag = regexp.MustCompile(`\A\*\*ai-harness\*\*: (?:` +
 		`review round \d+ of \d+ counted\.\n\n<!-- ai-harness:review-count #(\d+) event=changes round=\d+ -->` +
-		`|the reviewer approved; the review count starts again\.\n\n<!-- ai-harness:review-count #(\d+) event=approve -->` +
+		`|the reviewer approved; the review count starts again\.\n\n<!-- ai-harness:review-count #(\d+) event=approve(?: head=\S+)? -->` +
 		`|@\S+ opened a fix round; the review count starts again\.\n\n<!-- ai-harness:review-count #(\d+) event=restart source=(?:review|comment):\d+ -->` +
 		`|@(\S+) granted \d+ more review rounds? by a command on #\d+; the review count starts again\.\n\n<!-- ai-harness:review-count #(\d+) event=grant rounds=(\d+) cmd=(\d+) on=(\d+)( model=(\S*) effort=(\S*))? -->` +
 		`)\z`)
@@ -66,6 +66,9 @@ type reviewEvent struct {
 	// engine before them does not.
 	Model, Effort string
 	Flags         bool
+	// Head is the commit the reviewer approved, for an approve event; "" in a record written before
+	// #557 (TD-5).
+	Head string
 }
 
 // reviewCountBody is the comment that records an event on the ticket.
@@ -74,7 +77,11 @@ func reviewCountBody(ticket int64, e reviewEvent) string {
 	case reviewEventChanges:
 		return fmt.Sprintf(reviewCountChangesFmt, e.Round, e.Cap, ticket, e.Round)
 	case reviewEventApprove:
-		return fmt.Sprintf(reviewCountApproveFmt, ticket)
+		head := ""
+		if e.Head != "" {
+			head = " head=" + strings.ToLower(e.Head)
+		}
+		return fmt.Sprintf(reviewCountApproveFmt, ticket, head)
 	case reviewEventGrant:
 		return fmt.Sprintf(reviewCountGrantFmt, e.Author, e.Rounds, roundsWord(e.Rounds), e.On, ticket, e.Rounds, e.Cmd, e.On, e.Model, e.Effort)
 	}
@@ -112,7 +119,11 @@ func reviewRecord(c forge.Comment, bot string, ticket int64) (reviewEvent, bool)
 	want := strconv.FormatInt(ticket, 10)
 	for i, kind := range []string{reviewEventChanges, reviewEventApprove, reviewEventRestart} {
 		if m[i+1] != "" {
-			return reviewEvent{Kind: kind}, m[i+1] == want
+			e := reviewEvent{Kind: kind}
+			if h := approveHeadRe.FindStringSubmatch(m[0]); kind == reviewEventApprove && h != nil {
+				e.Head = strings.ToLower(h[1])
+			}
+			return e, m[i+1] == want
 		}
 	}
 	if m[5] != want {
@@ -226,13 +237,13 @@ func (s *Service) grantedCap(ticket int64, n int) int {
 }
 
 // neutralise breaks the engine's markers that count, the usage record, the review count, the stop at
-// the cap, the deferral, the refusal, the CI handoff's applied and dismissed markers and the opt-in
-// suites' records (optin.MarkerRe), in text an agent or a person wrote, before the engine posts it.
-// It keeps the text readable:
+// the cap, the deferral, the refusal, the CI handoff's applied and dismissed markers, the opt-in
+// suites' records (optin.MarkerRe) and the head and CI-fix records (#557), in text an agent or a
+// person wrote, before the engine posts it. It keeps the text readable:
 // "ai-harness:usage" becomes "ai-harness: usage".
 func neutralise(text string) string {
 	text = usage.Neutralise(text)
-	for _, re := range []*regexp.Regexp{anyReviewCount, anyDeferral, anyRefused, anyCIMark, optin.MarkerRe} {
+	for _, re := range []*regexp.Regexp{anyReviewCount, anyDeferral, anyRefused, anyCIMark, optin.MarkerRe, anyHeadOrCIFix} {
 		text = re.ReplaceAllStringFunc(text, func(m string) string {
 			return m[:len("ai-harness:")] + " " + m[len("ai-harness:"):]
 		})

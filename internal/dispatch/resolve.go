@@ -62,6 +62,9 @@ type resolveRun struct {
 	ranAgent  bool
 	// err is what the command failed with, when an error ended it: the cause of the agent run's record.
 	err error
+	// pushed is the commit the branch points to after the command's push, "" when nothing was pushed
+	// or it cannot be read: the report records it as the engine's head (TD-1 of #557).
+	pushed string
 }
 
 // resolveConflicts answers `/ai resolve-conflicts`.
@@ -436,6 +439,7 @@ func (rr *resolveRun) merge(ctx context.Context) error {
 		err = work.Push(ctx, head)
 		switch {
 		case err == nil:
+			rr.pushed = sha
 			return rr.end(ctx, resolveClean, fmt.Sprintf("✅ Merged `%s` into `%s` in `%s`, without conflicts and with no agent run.%s", base, head, sha, rr.stays()))
 		case errors.Is(err, gitops.ErrPushRefused) || workflowsDenied(err):
 			return rr.refused(ctx, err)
@@ -525,6 +529,11 @@ func (rr *resolveRun) resolve(ctx context.Context) error {
 	}
 	if err := r.push(ctx, head, sha); err != nil {
 		return rr.failRun(ctx, err)
+	}
+	// The push may have merged what the branch gained meanwhile: the record names the branch's head.
+	if rr.pushed, err = work.HeadCommit(ctx); err != nil {
+		s.Log.Warn("cannot read the pushed head: it gets no head record", rr.logAttrs("error", err)...)
+		rr.pushed = ""
 	}
 	note := ""
 	if len(r.ci) > 0 {
@@ -758,7 +767,11 @@ func (rr *resolveRun) end(ctx context.Context, outcome, text string) error {
 	if rr.own {
 		return s.finishOwn(ctx, n, r.claim.ID, replyBody(rr.cmd, body))
 	}
-	return s.finishRun(ctx, n, r.claim.ID, replyBody(rr.cmd, body))
+	reply := replyBody(rr.cmd, body)
+	if ok && rr.pushed != "" {
+		reply += "\n" + headRecordLine(n, rr.pushed, headByResolve)
+	}
+	return s.finishRun(ctx, n, r.claim.ID, reply)
 }
 
 // finishOwn replaces the claim of a run on a pull request linked to no ticket with its report: there

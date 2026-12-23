@@ -249,8 +249,8 @@ func commands(t Ticket) []string {
 	}
 	back, canBack := t.Workflow.ReworkTarget(t.State)
 	switch {
-	case paused:
-	case t.plans() && !working:
+	case t.plans() && !working && !paused: // planAgain refuses a paused or working ticket
+
 		out = append(out, fmt.Sprintf("- `/ai fix <what to change>`: the `%s` agent runs again with your feedback.\n", hook.Agent))
 	case !t.plans() && hook != nil && canBack: // a state with no agent has no work to send back
 		out = append(out, fmt.Sprintf("- `/ai fix <what to change>`: send the ticket back to **%s** with your instructions.\n", back.Column))

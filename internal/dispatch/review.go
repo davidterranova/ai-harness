@@ -227,7 +227,7 @@ func (r *stateRun) review(ctx context.Context) error {
 		return fmt.Errorf("post the review: %w", err)
 	}
 	// Recorded at once, in a comment of its own: a failure later in the run keeps the round counted.
-	event := reviewEvent{Kind: reviewEventApprove}
+	event := reviewEvent{Kind: reviewEventApprove, Head: reviewed} // the head whose review is no longer due (TD-5)
 	if verdict == "changes" {
 		event = reviewEvent{Kind: reviewEventChanges, Round: rounds, Cap: roundCap}
 	}
