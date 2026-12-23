@@ -48,8 +48,9 @@ const (
 var (
 	headRecordRe  = regexp.MustCompile(`<!-- ai-harness:head #(\d+) sha=(\S+) by=(implementer|ci-fix|resolve|parent-merge) -->`)
 	ciFixRecordRe = regexp.MustCompile(`<!-- ai-harness:ci-fix #(\d+) head=(\S+) outcome=(round|handoff) -->`)
-	// anyHeadOrCIFix finds the markers of both records, which only the engine writes (neutralise).
-	anyHeadOrCIFix = regexp.MustCompile(`(?i)ai-harness:(?:head|ci-fix)`)
+	// anyHeadOrCIFix finds the markers of both records, and the automatic resolve-conflicts record of
+	// #569, which only the engine writes (neutralise).
+	anyHeadOrCIFix = regexp.MustCompile(`(?i)ai-harness:(?:head|ci-fix|auto-resolve)`)
 )
 
 // headRecordLine is the head record of a push the engine made to the ticket's branch.

@@ -33,12 +33,15 @@ const (
 	deferralState   = "state"
 	deferralFix     = "fix"
 	deferralCommand = "command"
+	// deferralAuto is an automatic `/ai resolve-conflicts` (TD-7 of #569): a command with no comment, whose
+	// marker names the pull request, its base and the base's tip instead.
+	deferralAuto = "auto"
 )
 
 // deferralTag reads a deferral marker, as deferralMarker and commandDeferralMarker write it.
 var deferralTag = regexp.MustCompile(regexp.QuoteMeta(usage.DeferredMarker) +
-	`until=(\S+) agent=([a-z0-9-]*) kind=(state|fix|command)` +
-	`(?: verb=([a-z-]+) on=(\d+) comment=(\d+))?(?: entry=(\d+))?(?: label=(\S+))?( unknown)?( superseded)? -->`)
+	`until=(\S+) agent=([a-z0-9-]*) kind=(state|fix|command|auto)` +
+	`(?: verb=([a-z-]+) on=(\d+) comment=(\d+))?(?: pull=(\d+) base=(\S+) tip=(\S+))?(?: entry=(\d+))?(?: label=(\S+))?( unknown)?( superseded)? -->`)
 
 // resumeTagFmt tags the claim of a deferred command run again (TD-4): the id of the deferral comment.
 const resumeTagFmt = "<!-- ai-harness:deferred-resume deferral=%d -->"
@@ -62,7 +65,12 @@ type deferral struct {
 	cmdComment int64
 	label      string
 	superseded bool
+	// auto is what an automatic run's deferral names (kind=auto): the pull request, the base and its tip.
+	auto *autoTrigger
 }
+
+// command reports whether the deferral is a command's, by a person or by the engine (kind=auto).
+func (d deferral) command() bool { return d.kind == deferralCommand || d.kind == deferralAuto }
 
 // deferralMarker is the hidden marker of a deferred run: the agent, the reset time in RFC 3339, the
 // kind, and for a fix round the ticket's stay in review.
@@ -89,10 +97,15 @@ func parseDeferral(c forge.Comment) (deferral, bool) {
 	if err != nil {
 		return deferral{}, false
 	}
-	d := deferral{comment: c, until: until, agent: m[2], kind: m[3], verb: m[4], label: m[8], unknown: m[9] != "", superseded: m[10] != ""}
+	d := deferral{comment: c, until: until, agent: m[2], kind: m[3], verb: m[4], label: m[11], unknown: m[12] != "", superseded: m[13] != ""}
 	d.on, _ = strconv.ParseInt(m[5], 10, 64)
 	d.cmdComment, _ = strconv.ParseInt(m[6], 10, 64)
-	d.entry, _ = strconv.ParseInt(m[7], 10, 64)
+	d.entry, _ = strconv.ParseInt(m[10], 10, 64)
+	if d.kind == deferralAuto {
+		pull, _ := strconv.ParseInt(m[7], 10, 64)
+		d.auto = &autoTrigger{pull: pull, base: m[8], tip: m[9]}
+		d.verb = resolveVerb
+	}
 	if d.kind == deferralState {
 		// A state run's stay is in its run tag, next to the marker.
 		if r := runMarker.FindStringSubmatch(c.Body); r != nil {
@@ -113,8 +126,13 @@ func commandDeferralMarker(lim *agent.UsageLimitError, cmd Command, entry int64,
 		label = noLabel // ai/deferred is the deferral's own label, never one to put back
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "%suntil=%s agent=%s kind=%s verb=%s on=%d comment=%d entry=%d label=%s",
-		usage.DeferredMarker, lim.ResetAt.UTC().Format(time.RFC3339), lim.Agent, deferralCommand, cmd.Verb, cmd.Number, cmd.CommentID, entry, label)
+	if a := cmd.auto; a != nil {
+		fmt.Fprintf(&b, "%suntil=%s agent=%s kind=%s pull=%d base=%s tip=%s entry=%d label=%s",
+			usage.DeferredMarker, lim.ResetAt.UTC().Format(time.RFC3339), lim.Agent, deferralAuto, a.pull, a.base, a.tip, entry, label)
+	} else {
+		fmt.Fprintf(&b, "%suntil=%s agent=%s kind=%s verb=%s on=%d comment=%d entry=%d label=%s",
+			usage.DeferredMarker, lim.ResetAt.UTC().Format(time.RFC3339), lim.Agent, deferralCommand, cmd.Verb, cmd.Number, cmd.CommentID, entry, label)
+	}
 	if lim.Unknown {
 		b.WriteString(" unknown")
 	}
@@ -151,7 +169,7 @@ func pendingDeferral(comments []forge.Comment, bot string, number, entry int64) 
 // ofStay reports whether deferral d belongs to the ticket's stay entry (any stay for anyStay). A
 // command deferral belongs to every stay: resumeCommand retires it when the ticket moved (whyMoved).
 func (d deferral) ofStay(entry int64) bool {
-	return d.kind == deferralCommand || entry == anyStay || d.entry == entry
+	return d.command() || entry == anyStay || d.entry == entry
 }
 
 // deferralPending reports whether no later run took deferral d up.
@@ -173,7 +191,7 @@ func deferralPending(comments []forge.Comment, bot string, number int64, d defer
 			}
 		}
 		return true
-	case deferralCommand:
+	case deferralCommand, deferralAuto:
 		return !d.superseded && !resumed(comments, bot, d.comment.ID)
 	}
 	return false
@@ -413,7 +431,7 @@ func (s *Service) supersedeCommand(ctx context.Context, number int64) {
 	}
 	// Only a command deferral is looked for: with one pending per ticket, it is the newest pending one.
 	d, ok := pendingDeferral(comments, s.Bot, number, anyStay)
-	if !ok || d.kind != deferralCommand {
+	if !ok || !d.command() {
 		return
 	}
 	note := fmt.Sprintf("⏭️ Another run of this ticket was deferred since and replaced this one, which will not start again by itself. Post `/ai %s` again after the usage limit resets.", d.verb)
@@ -464,7 +482,7 @@ func (s *Service) resumeCommands(ctx context.Context, number int64, comments []f
 func (s *Service) dueCommand(ticket int64, comments []forge.Comment) (deferral, bool) {
 	// Any stay: deferredCommand retires a command deferral whose ticket moved.
 	d, ok := pendingDeferral(comments, s.Bot, ticket, anyStay)
-	if !ok || d.kind != deferralCommand || (d.until.After(s.now()) && !s.retried[ticket]) {
+	if !ok || !d.command() || (d.until.After(s.now()) && !s.retried[ticket]) {
 		return deferral{}, false
 	}
 	return d, true
@@ -500,7 +518,13 @@ func (s *Service) resumeCommand(ctx context.Context, ticket, known int64, knownC
 	if !is.Open || is.HasLabel(labelPaused) {
 		return nil // a closed ticket runs nothing; a paused one waits for `/ai resume`
 	}
-	cmd, why, err := s.deferredCommand(ctx, is, d, comments)
+	var cmd Command
+	var why string
+	if d.auto != nil {
+		cmd, why, err = s.deferredAuto(ctx, is, d)
+	} else {
+		cmd, why, err = s.deferredCommand(ctx, is, d, comments)
+	}
 	if err != nil {
 		return err
 	}
@@ -522,11 +546,16 @@ func (s *Service) resumeCommand(ctx context.Context, ticket, known int64, knownC
 		a = cmd.Override.apply(a)
 		text = fmt.Sprintf("⏳ The usage limit has reset: the `%s` agent is on it again. This comment will be replaced by the answer. [Run log](%s)\n\n%s", a.Name, s.RunURL, s.placeholderLine(a))
 	}
-	claim, won, err := s.claimResume(ctx, ticket, cmd, replyBody(cmd, text))
+	body := replyBody(cmd, text)
+	if cmd.auto != nil {
+		// The claim starts with the prefix, as every placeholder the sweep reads (failClaim).
+		body = text + "\n\n" + cmd.auto.line() + "\n\n" + cmd.marker()
+	}
+	claim, won, err := s.claimResume(ctx, ticket, cmd, body)
 	if err != nil || !won {
 		return err
 	}
-	s.Log.Info("deferred command resumed", "issue", ticket, "deferral", d.comment.ID, "verb", cmd.Verb, "claim", claim.ID, "retry", s.retried[ticket])
+	s.Log.Info("deferred command resumed", "issue", ticket, "deferral", d.comment.ID, "verb", cmd.Verb, "claim", claim.ID, "retry", s.retried[ticket], "auto", cmd.auto != nil)
 	label := d.label
 	if cmd.Verb == "ask" {
 		err = s.answer(ctx, ticket, cmd, a, claim, &label)
@@ -583,6 +612,30 @@ func (s *Service) deferredCommand(ctx context.Context, is forge.Issue, d deferra
 		cmd.Args, cmd.Override = rest, o
 	}
 	return cmd, "", nil
+}
+
+// deferredAuto rebuilds the automatic run of a kind=auto deferral (TD-7 of #569) and checks that it
+// may still run: the ticket is in the same stay, in a state that reviews work, and under `auto`. There
+// is no command comment nor author to check. It writes no new record: the deferral keeps it.
+func (s *Service) deferredAuto(ctx context.Context, is forge.Issue, d deferral) (cmd Command, why string, err error) {
+	entry, err := s.stateEntry(ctx, is)
+	if err != nil {
+		return Command{}, "", err
+	}
+	if entry != d.entry {
+		return Command{}, whyMoved, nil
+	}
+	if w, st, ok := s.currentState(is); !ok || !nextactions.ReviewsWork(w, st) {
+		return Command{}, "the ticket is no longer in a state that reviews work", nil
+	}
+	auto, err := s.isAuto(ctx, is.Number)
+	if err != nil {
+		return Command{}, "", fmt.Errorf("involvement level of #%d: %w", is.Number, err)
+	}
+	if !auto {
+		return Command{}, "its involvement level is no longer `auto`", nil
+	}
+	return Command{Verb: resolveVerb, Number: is.Number, auto: d.auto, resume: fmt.Sprintf(resumeTagFmt, d.comment.ID)}, "", nil
 }
 
 // claimResume posts the claim of a deferred command run again, and keeps it only if it is the oldest

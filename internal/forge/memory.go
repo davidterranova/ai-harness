@@ -64,6 +64,11 @@ type Memory struct {
 	// holds its base when it is created, and what MergeBranch merges into it. A branch made with
 	// SetFile holds nothing.
 	holds map[string]map[string]int
+	// synced holds, for each branch, the files of each branch it took in last (when it was created
+	// from it, or when MergeBranch merged it): the merge base PullRequestMergeState compares with.
+	synced map[string]map[string]map[string]string
+	// mergeStates holds what SetMergeState set, by pull request number.
+	mergeStates map[int64]MergeState
 	// BranchErr, when set, is returned by CreateBranch and CommitToBranch (a refused push).
 	BranchErr error
 	// commented holds when each comment was last written, by issue number and comment index. A
@@ -85,6 +90,8 @@ type Memory struct {
 	PullFilesErr error
 	// PullFilesReads counts the ListPullRequestFiles calls, by pull request number.
 	PullFilesReads map[int64]int
+	// MergeStateReads counts the PullRequestMergeState calls, by pull request number.
+	MergeStateReads map[int64]int
 	// jobs and jobLogs hold what SetJobs and SetJobLog seeded, by run and by job id.
 	jobs    map[int64][]Job
 	jobLogs map[int64]string
@@ -194,7 +201,7 @@ func NewMemory(exclusive []string) *Memory {
 		Comments: map[int64][]string{}, Authors: map[int64][]string{}, Bot: "ai-bot", Permissions: map[string]string{},
 		Events: map[int64][]LabelEvent{}, Reviews: map[int64][]Review{}, Files: map[string]map[string]string{},
 		Lines:   map[int64][]LineComment{},
-		Commits: map[string][]string{}, holds: map[string]map[string]int{},
+		Commits: map[string][]string{}, holds: map[string]map[string]int{}, synced: map[string]map[string]map[string]string{},
 		blockers: map[int64][]int64{}, parents: map[int64]int64{}, commented: map[int64][]time.Time{},
 		created: map[int64][]time.Time{},
 	}
@@ -593,6 +600,10 @@ func (m *Memory) hold(branch, other string) {
 		m.holds[branch][b] = max(m.holds[branch][b], n)
 	}
 	m.holds[branch][other] = len(m.Commits[other])
+	if m.synced[branch] == nil {
+		m.synced[branch] = map[string]map[string]string{}
+	}
+	m.synced[branch][other] = maps.Clone(m.Files[other])
 }
 
 func (m *Memory) CreateBranch(_ context.Context, base, branch, message string, files map[string]string) error {
@@ -758,6 +769,73 @@ func (m *Memory) ListPullRequestFiles(_ context.Context, number int64) (ChangedF
 		return c, nil
 	}
 	return diffFiles(m.Files[m.Pulls[i].Base], m.Files[m.Pulls[i].Head]), nil
+}
+
+// SetMergeState sets what PullRequestMergeState returns for a pull request, in place of the state
+// derived from its branches.
+func (m *Memory) SetMergeState(number int64, s MergeState) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.mergeStates == nil {
+		m.mergeStates = map[int64]MergeState{}
+	}
+	m.mergeStates[number] = s
+}
+
+// PullRequestMergeState returns what SetMergeState set for the pull request. Otherwise it derives the
+// state from the branches: unknown when either branch is missing here; clean when the head holds the
+// base's tip; unknown when the head never took the base in; else a conflict when a file changed both
+// in the base and in the head since the head last took the base in, and differently, and clean when
+// none did.
+func (m *Memory) PullRequestMergeState(_ context.Context, number int64) (MergeState, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.MergeStateReads == nil {
+		m.MergeStateReads = map[int64]int{}
+	}
+	m.MergeStateReads[number]++
+	i := slices.IndexFunc(m.Pulls, func(p PullRequest) bool { return p.Number == number })
+	if i < 0 {
+		return MergeUnknown, fmt.Errorf("merge state of pull request #%d: %w", number, ErrNotFound)
+	}
+	if s, ok := m.mergeStates[number]; ok {
+		return s, nil
+	}
+	head, base := m.Pulls[i].Head, m.Pulls[i].Base
+	mergeBase, ok := m.synced[head][base]
+	switch {
+	case m.Pulls[i].Fork || !m.hasBranch(head) || !m.hasBranch(base):
+		return MergeUnknown, nil
+	case m.holds[head][base] >= len(m.Commits[base]):
+		return MergeClean, nil
+	case !ok:
+		return MergeUnknown, nil
+	}
+	if conflicts(mergeBase, m.Files[base], m.Files[head]) {
+		return MergeConflict, nil
+	}
+	return MergeClean, nil
+}
+
+// conflicts tells whether a file changed from the merge base both in base and in head, and differently.
+func conflicts(mergeBase, base, head map[string]string) bool {
+	paths := map[string]bool{}
+	for _, files := range []map[string]string{mergeBase, base, head} {
+		for p := range files {
+			paths[p] = true
+		}
+	}
+	for p := range paths {
+		was, wasOK := mergeBase[p]
+		b, bOK := base[p]
+		h, hOK := head[p]
+		baseChanged := bOK != wasOK || b != was
+		headChanged := hOK != wasOK || h != was
+		if baseChanged && headChanged && (bOK != hOK || b != h) {
+			return true
+		}
+	}
+	return false
 }
 
 // diffFiles lists what changes from base to head, pairing each removed file with an added one of the

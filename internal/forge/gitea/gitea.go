@@ -736,6 +736,26 @@ func (c *Client) MarkPullRequestReady(ctx context.Context, number int64) error {
 	return nil
 }
 
+// PullRequestMergeState reads mergeable from pulls/{n}. Gitea reports false for a conflict, a
+// conflict check that is running or failed, and a work-in-progress pull request: the last reads as
+// unknown, the others as a conflict that the caller confirms with a trial merge.
+func (c *Client) PullRequestMergeState(ctx context.Context, number int64) (forge.MergeState, error) {
+	var cur struct {
+		Title     string `json:"title"`
+		Mergeable bool   `json:"mergeable"`
+	}
+	if err := c.do(ctx, http.MethodGet, c.repoPath("/pulls/%d", number), nil, &cur); err != nil {
+		return forge.MergeUnknown, fmt.Errorf("read the merge state of pull request #%d: %w", number, err)
+	}
+	if cur.Mergeable {
+		return forge.MergeClean, nil
+	}
+	if _, wip := splitWIP(cur.Title); wip {
+		return forge.MergeUnknown, nil
+	}
+	return forge.MergeConflict, nil
+}
+
 func (c *Client) EditPullRequestBody(ctx context.Context, number int64, body string) error {
 	if err := c.do(ctx, http.MethodPatch, c.repoPath("/pulls/%d", number), map[string]string{"body": body}, nil); err != nil {
 		return fmt.Errorf("edit the description of pull request #%d: %w", number, err)

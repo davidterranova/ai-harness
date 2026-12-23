@@ -96,6 +96,7 @@ func Run(t *testing.T, setup func(t *testing.T) Fixture) {
 		{"close pull request", checkClosePullRequest},
 		{"edit pull request body", checkEditPullRequestBody},
 		{"pull request files", checkPullRequestFiles},
+		{"pull request merge state", checkPullRequestMergeState},
 		{"branches", checkBranches},
 		{"branch contains", checkBranchContains},
 		{"delete branch", checkDeleteBranch},
@@ -1114,6 +1115,58 @@ func checkPullRequestFiles(t *testing.T, f Fixture) {
 	for _, c := range got.Files {
 		if c.PreviousPath != "" && (c.PreviousPath != renamedFrom || c.Path != renamedTo) {
 			t.Errorf("file of #%d: got %+v, want a previous path only on the rename of %s to %s", pr.Number, c, renamedFrom, renamedTo)
+		}
+	}
+}
+
+// checkPullRequestMergeState covers reading whether a pull request merges into its base (#570): one
+// that is only behind its base, with no file changed on both sides, reads clean; one whose file the
+// base changed otherwise reads a conflict; an unknown one is ErrNotFound. A platform computes the
+// state in the background (GitHub's null, Gitea's running check), so each read is asked again until
+// it settles. The base is a branch of its own, so the default branch of a live scratch repository
+// is never written.
+func checkPullRequestMergeState(t *testing.T, f Fixture) {
+	ctx := context.Background()
+	if _, err := f.Forge.PullRequestMergeState(ctx, 987654321); !errors.Is(err, forge.ErrNotFound) {
+		t.Errorf("merge state of an unknown pull request: got %v, want ErrNotFound", err)
+	}
+	trunk, err := f.Forge.DefaultBranch(ctx)
+	must(t, err, "default branch")
+	base := unique("forgetest-merge-base")
+	clean, conflict := base+"-clean", base+"-conflict"
+	shared := "forgetest/" + base + "/shared.txt"
+
+	must(t, f.Forge.CreateBranch(ctx, trunk, base, "test: forge conformance base "+base, map[string]string{shared: "before\n"}), "create the base branch")
+	if f.Admin != nil {
+		t.Cleanup(func() { _ = f.Admin.DeleteBranch(ctx, base) }) // tidy a live scratch repository
+	}
+	heads := map[string]map[string]string{clean: {BranchFile(clean): BranchFileContent}, conflict: {shared: "changed by the head\n"}}
+	for _, head := range []string{clean, conflict} {
+		must(t, f.Forge.CreateBranch(ctx, base, head, "test: forge conformance head "+head, heads[head]), "create the head branch "+head)
+		if f.Admin != nil {
+			branch := head
+			t.Cleanup(func() { _ = f.Admin.DeleteBranch(ctx, branch) })
+		}
+	}
+	_, err = f.Forge.CommitToBranch(ctx, base, "test: the base moves on",
+		map[string]string{shared: "changed by the base\n", BranchFile(base): BranchFileContent}, nil)
+	must(t, err, "commit to the base branch")
+
+	for _, c := range []struct {
+		head string
+		want forge.MergeState
+	}{{clean, forge.MergeClean}, {conflict, forge.MergeConflict}} {
+		pr, err := f.Forge.CreatePullRequest(ctx, forge.PullRequest{Head: c.head, Base: base, Title: unique("forgetest merge state"), Body: "Opened by the forge conformance suite."})
+		must(t, err, "create pull request from "+c.head)
+		closeAtEnd(t, f, pr.Number)
+		var got forge.MergeState
+		eventually(t, fmt.Sprintf("#%d reads %s", pr.Number, c.want), func() bool {
+			got, err = f.Forge.PullRequestMergeState(ctx, pr.Number)
+			must(t, err, "read the merge state")
+			return got == c.want
+		})
+		if got != c.want {
+			t.Errorf("merge state of #%d from %s: got %s, want %s", pr.Number, c.head, got, c.want)
 		}
 	}
 }

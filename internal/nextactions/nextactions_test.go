@@ -260,6 +260,33 @@ func TestBuildNamesTheLevel(t *testing.T) {
 	}
 }
 
+// TestBuildSaysTheEngineResolvesConflictsUnderAuto is AC-18 of #569: under `auto`, a ticket in review
+// is told that the engine merges the base once per tip and how to steer it; not under `standard`.
+func TestBuildSaysTheEngineResolvesConflictsUnderAuto(t *testing.T) {
+	w := decode(t, featureV6)
+	review, _ := w.StateByID("in-review")
+	todo, _ := w.StateByID("todo")
+	tests := map[string]struct {
+		state workflow.State
+		level *Autonomy
+		want  bool
+	}{
+		"in review under auto":     {review, &Autonomy{Level: "auto"}, true},
+		"in review under standard": {review, &Autonomy{Level: "standard"}, false},
+		"in review, no level":      {review, nil, false},
+		"todo under auto":          {todo, &Autonomy{Level: "auto"}, false},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			got := Build(Ticket{Workflow: w, State: tc.state, Open: true, Autonomy: tc.level})
+			has := strings.Contains(got, "once for each tip of the base") && strings.Contains(got, "`/ai resolve-conflicts <guidance>` steers it")
+			if has != tc.want {
+				t.Errorf("the sentence of FR-14 present: %t, want %t:\n%s", has, tc.want, got)
+			}
+		})
+	}
+}
+
 func TestBuildNamesTheTicketOfAPullRequest(t *testing.T) {
 	w := decode(t, featureV6)
 	st, _ := w.StateByID("in-review")
