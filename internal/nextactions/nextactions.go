@@ -348,7 +348,8 @@ func Current(text string) (string, bool) {
 }
 
 // Carry puts the block that from holds at the end of to, and the cost section that from holds
-// directly above it, for a body the engine rewrites from scratch. What from does not hold, or to
+// directly above it, and the "Before merging" block first (CarryGate), for a body the engine rewrites
+// from scratch. What from does not hold, or to
 // cannot take, is left out, and to is otherwise returned as it is.
 func Carry(from, to string) string {
 	if block, ok := Current(from); ok {
@@ -361,14 +362,14 @@ func Carry(from, to string) string {
 			to = out
 		}
 	}
-	return to
+	return CarryGate(from, to)
 }
 
-// Strip removes the block and the cost section from a text, for what an agent reads and what the
-// engine reads as ticket text. A text whose markers of one kind are not balanced keeps that part as
-// it is.
+// Strip removes the block, the cost section and the "Before merging" block (gate.go) from a text,
+// for what an agent reads and what the engine reads as ticket text. A text whose markers of one kind
+// are not balanced keeps that part as it is.
 func Strip(text string) string {
-	text = stripCost(text)
+	text = stripGate(stripCost(text))
 	start, end, found, err := locate(text)
 	if err != nil || !found {
 		return text
