@@ -17,6 +17,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/optin"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/sandbox"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
 )
@@ -65,6 +66,9 @@ type Config struct {
 	Autonomy Autonomy
 	// Sandbox holds the repository's additions to the sandbox's policy.
 	Sandbox SandboxSettings
+	// OptInTests are the repository's opt-in test suites (opt_in_tests), in the file's order; nil when
+	// the key is missing or null.
+	OptInTests []optin.Suite
 }
 
 // SandboxSettings are the repository's additions to the sandbox (the sandbox key).
@@ -566,6 +570,28 @@ type fileModel struct {
 	Sandbox struct {
 		AllowDomains []string `yaml:"allow_domains"`
 	} `yaml:"sandbox"`
+	// Entries are pointers, so that a null entry is kept, and refused, instead of dropped.
+	OptInTests []*suiteFile `yaml:"opt_in_tests"`
+}
+
+// suiteFile is an entry of opt_in_tests.
+type suiteFile struct {
+	Name    string   `yaml:"name"`
+	Command string   `yaml:"command"`
+	Paths   []string `yaml:"paths"`
+}
+
+// readOptInTests reads opt_in_tests and checks it (optin.ValidateAll); missing or null is nil. A null
+// entry reads as an empty one.
+func readOptInTests(entries []*suiteFile) ([]optin.Suite, error) {
+	var suites []optin.Suite
+	for _, e := range entries {
+		if e == nil {
+			e = &suiteFile{}
+		}
+		suites = append(suites, optin.Suite{Name: e.Name, Command: e.Command, Paths: e.Paths})
+	}
+	return suites, optin.ValidateAll(suites)
 }
 
 // sizeBudgetsKey is the key of the budgets by size, which names each of its errors.
@@ -890,6 +916,9 @@ func Decode(raw []byte) (Config, error) {
 		errs = append(errs, sandbox.ValidateDomain(fmt.Sprintf("sandbox.allow_domains[%d]", i), d))
 	}
 	cfg.Sandbox.AllowDomains = m.Sandbox.AllowDomains
+	suites, err := readOptInTests(m.OptInTests)
+	errs = append(errs, err)
+	cfg.OptInTests = suites
 	for _, name := range slices.Sorted(maps.Keys(m.Agents)) {
 		a := m.Agents[name]
 		run, err := readSettings("agents."+name, a.Run)

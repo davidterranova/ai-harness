@@ -693,6 +693,29 @@ A version can be removed from ai-harness once no open ticket there is pinned to 
 - **"secret … does not start with …":** the secret holds the other kind of credential, or something else. Store the credential of `claude.auth` in its secret, or change `claude.auth` ([Claude credential](#claude-credential)).
 - **"Invalid bearer token":** the Claude token was copied with a line break. Re-enter it as one line of 108 characters starting with `sk-ant-oat01-`.
 
+## Opt-in test suites
+
+Some test suites cannot run in CI or in an agent's sandbox: they need a login, a live platform or a kernel feature, so a person runs them by hand. A repository declares them under the optional key **`opt_in_tests`** of `.ai-harness/project.yaml`, a list in which each suite has:
+
+- `name`: lower-case letters, digits and `-`, starting with a letter or a digit, at most 40 characters; no two suites share a name.
+- `command`: what a person runs, on one line, without a backtick.
+- `paths`: one or more patterns of the repository paths a change to which calls for the suite. A pattern is relative to the repository root and anchored there: it uses `/`, has no leading `/` and no empty, `.` or `..` segment. A segment that is exactly `**` matches zero or more segments; any other segment matches one segment, with `*`, `?` and `[…]` as in Go's `path.Match`. So `harness/claude.yaml` matches that one file, `internal/sandbox/**` everything below `internal/sandbox/`, and `**/*.sql` an SQL file at any depth.
+
+```yaml
+opt_in_tests:
+  - name: claude-it
+    command: make test-claude-it
+    paths:
+      - harness/claude.yaml
+      - harness/agents/**
+      - harness/prompts/**
+  - name: sandbox-it
+    command: make test-sandbox-it
+    paths: [internal/sandbox/**]
+```
+
+`harness validate` and every job that loads the file refuse an invalid value, naming the key and the entry: `opt_in_tests[2] (claude-it): no command`, `opt_in_tests[3]: name "claude-it" is used twice`, `opt_in_tests[0] (x).paths[1]: invalid pattern "[": …`. A repository without the key, or with `opt_in_tests:` left empty, is unchanged. An engine older than the release that knows the key refuses the whole file, so set it only once every engine that reads the file runs that release ([release notes](releases.md)). The engine does not act on the suites yet.
+
 ## Guardrails
 
 - Agents **never merge or approve**. The default branch is protected: only maintainers push and merge, and the bot pushes `ai/*` branches.
