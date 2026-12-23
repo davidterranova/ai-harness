@@ -949,8 +949,9 @@ func checkLineComments(t *testing.T, f Fixture) {
 	}
 }
 
-// checkDraftPullRequests covers opening a pull request as a draft, reading its draft state, and
-// marking it ready: a ready one, a closed one and an unknown one included.
+// checkDraftPullRequests covers opening a pull request as a draft, reading its draft state, marking
+// it ready, and turning a ready one back into a draft: a draft, a closed one and an unknown one
+// included (AC-29).
 func checkDraftPullRequests(t *testing.T, f Fixture) {
 	if f.Branch == nil {
 		t.Skip("the fixture cannot create branches")
@@ -989,15 +990,43 @@ func checkDraftPullRequests(t *testing.T, f Fixture) {
 	plain := open(false)
 	must(t, f.Forge.MarkPullRequestReady(ctx, plain.Number), "mark a pull request opened as today ready")
 
+	// A ready pull request turned into a draft reads back as one, and marking it ready clears it.
+	must(t, f.Forge.MarkPullRequestDraft(ctx, plain.Number), "turn a ready pull request into a draft")
+	got, err = f.Forge.FindPullRequest(ctx, plain.Head)
+	must(t, err, "find the pull request turned into a draft")
+	if !got.Draft || got.Title != plain.Title {
+		t.Errorf("pull request turned into a draft: got draft %v, title %q, want a draft titled %q", got.Draft, got.Title, plain.Title)
+	}
+	must(t, f.Forge.MarkPullRequestDraft(ctx, plain.Number), "turn a draft into a draft")
+	got, err = f.Forge.FindPullRequest(ctx, plain.Head)
+	must(t, err, "find the draft left as it is")
+	if !got.Draft || got.Title != plain.Title {
+		t.Errorf("draft turned into a draft: got draft %v, title %q, want a draft titled %q", got.Draft, got.Title, plain.Title)
+	}
+	must(t, f.Forge.MarkPullRequestReady(ctx, plain.Number), "mark the pull request turned into a draft ready")
+	got, err = f.Forge.FindPullRequest(ctx, plain.Head)
+	must(t, err, "find the pull request marked ready again")
+	if got.Draft || got.Title != plain.Title {
+		t.Errorf("pull request marked ready again: got draft %v, title %q, want a ready one titled %q", got.Draft, got.Title, plain.Title)
+	}
+
 	closed := open(true)
 	must(t, f.Forge.CloseIssue(ctx, closed.Number), "close the pull request")
 	if err := f.Forge.MarkPullRequestReady(ctx, closed.Number); err == nil {
 		t.Errorf("mark a closed pull request ready: got no error")
 	}
+	closedReady := open(false)
+	must(t, f.Forge.CloseIssue(ctx, closedReady.Number), "close the ready pull request")
+	if err := f.Forge.MarkPullRequestDraft(ctx, closedReady.Number); err == nil {
+		t.Errorf("turn a closed pull request into a draft: got no error")
+	}
 
 	// Unknown number: well above any the repository has.
 	if err := f.Forge.MarkPullRequestReady(ctx, 987654321); !errors.Is(err, forge.ErrNotFound) {
 		t.Errorf("mark an unknown pull request ready: got %v, want ErrNotFound", err)
+	}
+	if err := f.Forge.MarkPullRequestDraft(ctx, 987654321); !errors.Is(err, forge.ErrNotFound) {
+		t.Errorf("turn an unknown pull request into a draft: got %v, want ErrNotFound", err)
 	}
 }
 

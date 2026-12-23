@@ -2,9 +2,11 @@ package github
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -115,40 +117,95 @@ func (c *Client) CreatePullRequest(ctx context.Context, pr forge.PullRequest) (f
 	if pr.Draft {
 		in["draft"] = true
 	}
-	if err := c.do(ctx, http.MethodPost, c.repoPath("/pulls"), in, &created); err != nil {
+	err := c.do(ctx, http.MethodPost, c.repoPath("/pulls"), in, &created)
+	var api *APIError
+	if pr.Draft && errors.As(err, &api) && api.Status == http.StatusUnprocessableEntity && slices.ContainsFunc(append([]string{api.Message}, api.Details...), draftRefusal) {
+		return forge.PullRequest{}, fmt.Errorf("%w: GitHub has no draft pull requests on this repository's plan (%w)", forge.ErrUnsupported, err)
+	}
+	if err != nil {
 		return forge.PullRequest{}, err
 	}
 	return created.toDomain(), nil
 }
 
-const markReadyMutation = `mutation($id: ID!) { markPullRequestReadyForReview(input: {pullRequestId: $id}) { pullRequest { isDraft } } }`
+// draftRefusal reports whether a message of GitHub refuses drafts on the repository's plan, such as
+// "Draft pull requests are not supported in this repository.": it names drafts and says they are not
+// supported, not available, or need an upgrade. GitHub gives no code for it, so the text is read.
+func draftRefusal(msg string) bool {
+	m := strings.ToLower(msg)
+	if !strings.Contains(m, "draft") {
+		return false
+	}
+	return strings.Contains(m, "not supported") || strings.Contains(m, "not available") || strings.Contains(m, "upgrade")
+}
+
+const (
+	markReadyMutation = `mutation($id: ID!) { markPullRequestReadyForReview(input: {pullRequestId: $id}) { pullRequest { isDraft } } }`
+	markDraftMutation = `mutation($id: ID!) { convertPullRequestToDraft(input: {pullRequestId: $id}) { pullRequest { isDraft } } }`
+)
 
 // MarkPullRequestReady turns a draft pull request into one ready for review. The REST API cannot do
 // it, so it goes through GraphQL.
 func (c *Client) MarkPullRequestReady(ctx context.Context, number int64) error {
+	cur, err := c.openPull(ctx, number)
+	if err != nil || !cur.Draft {
+		return err
+	}
+	if msg, err := c.mutatePull(ctx, markReadyMutation, cur.NodeID); err != nil {
+		return fmt.Errorf("mark pull request #%d ready: %w", number, err)
+	} else if msg != "" {
+		return fmt.Errorf("mark pull request #%d ready: graphql: %s", number, msg)
+	}
+	return nil
+}
+
+// MarkPullRequestDraft turns a pull request ready for review into a draft, through GraphQL as
+// MarkPullRequestReady does. GitHub's refusal of drafts on the repository's plan is ErrUnsupported.
+func (c *Client) MarkPullRequestDraft(ctx context.Context, number int64) error {
+	cur, err := c.openPull(ctx, number)
+	if err != nil || cur.Draft {
+		return err
+	}
+	msg, err := c.mutatePull(ctx, markDraftMutation, cur.NodeID)
+	switch {
+	case err != nil:
+		return fmt.Errorf("make pull request #%d a draft: %w", number, err)
+	case draftRefusal(msg):
+		return fmt.Errorf("make pull request #%d a draft: %w: %s", number, forge.ErrUnsupported, msg)
+	case msg != "":
+		return fmt.Errorf("make pull request #%d a draft: graphql: %s", number, msg)
+	}
+	return nil
+}
+
+// openPull reads a pull request, and fails when it is not open.
+func (c *Client) openPull(ctx context.Context, number int64) (apiPull, error) {
 	var cur apiPull
 	if err := c.do(ctx, http.MethodGet, c.repoPath("/pulls/%d", number), nil, &cur); err != nil {
-		return fmt.Errorf("read pull request #%d: %w", number, err)
+		return apiPull{}, fmt.Errorf("read pull request #%d: %w", number, err)
 	}
 	if cur.State != "open" {
-		return fmt.Errorf("pull request #%d is not open", number)
+		return apiPull{}, fmt.Errorf("pull request #%d is not open", number)
 	}
-	if !cur.Draft {
-		return nil
-	}
-	in := map[string]any{"query": markReadyMutation, "variables": map[string]string{"id": cur.NodeID}}
+	return cur, nil
+}
+
+// mutatePull runs a GraphQL mutation on the pull request with the node id, and returns the message
+// of the first GraphQL error, "" when there is none.
+func (c *Client) mutatePull(ctx context.Context, mutation, nodeID string) (string, error) {
+	in := map[string]any{"query": mutation, "variables": map[string]string{"id": nodeID}}
 	var out struct {
 		Errors []struct {
 			Message string `json:"message"`
 		} `json:"errors"`
 	}
 	if err := c.do(ctx, http.MethodPost, c.graphqlURL(), in, &out); err != nil {
-		return fmt.Errorf("mark pull request #%d ready: %w", number, err)
+		return "", err
 	}
 	if len(out.Errors) > 0 {
-		return fmt.Errorf("mark pull request #%d ready: graphql: %s", number, out.Errors[0].Message)
+		return out.Errors[0].Message, nil
 	}
-	return nil
+	return "", nil
 }
 
 func (c *Client) EditPullRequestBody(ctx context.Context, number int64, body string) error {

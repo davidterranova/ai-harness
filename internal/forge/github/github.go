@@ -94,10 +94,17 @@ type APIError struct {
 	Method, Path string
 	Status       int
 	Message      string
+	// Details are the messages of the answer's "errors" list, which a 422 such as "Validation Failed"
+	// carries: what was refused, and why.
+	Details []string
 }
 
 func (e *APIError) Error() string {
-	return fmt.Sprintf("github: %s %s: HTTP %d: %s", e.Method, e.Path, e.Status, e.Message)
+	msg := fmt.Sprintf("github: %s %s: HTTP %d: %s", e.Method, e.Path, e.Status, e.Message)
+	if len(e.Details) > 0 {
+		msg += " (" + strings.Join(e.Details, "; ") + ")"
+	}
+	return msg
 }
 
 // Unwrap maps a 404 or a 410 (a deleted issue) to forge.ErrNotFound and a 403 to forge.ErrForbidden.
@@ -169,13 +176,33 @@ func (c *Client) call(ctx context.Context, auth, method, path string, body, out 
 // apiError is the error of a non-2xx answer, with the message of its JSON body, or the body itself.
 func apiError(method, path string, status int, raw []byte) *APIError {
 	var msg struct {
-		Message string `json:"message"`
+		Message string            `json:"message"`
+		Errors  []json.RawMessage `json:"errors"`
 	}
 	_ = json.Unmarshal(raw, &msg)
 	if msg.Message == "" {
 		msg.Message = strings.TrimSpace(string(raw))
 	}
-	return &APIError{Method: method, Path: path, Status: status, Message: msg.Message}
+	return &APIError{Method: method, Path: path, Status: status, Message: msg.Message, Details: errorDetails(msg.Errors)}
+}
+
+// errorDetails reads the messages of an answer's "errors" list, whose entries are objects with a
+// "message" or, at times, plain strings.
+func errorDetails(raw []json.RawMessage) []string {
+	var out []string
+	for _, e := range raw {
+		var obj struct {
+			Message string `json:"message"`
+		}
+		var s string
+		switch {
+		case json.Unmarshal(e, &obj) == nil && obj.Message != "":
+			out = append(out, obj.Message)
+		case json.Unmarshal(e, &s) == nil && s != "":
+			out = append(out, s)
+		}
+	}
+	return out
 }
 
 // pages reads a list page after page until a page comes back short.
