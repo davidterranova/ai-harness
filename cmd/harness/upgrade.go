@@ -75,12 +75,22 @@ func runUpgrade(ctx context.Context, args []string, stdout, stderr io.Writer, ge
 	if err != nil {
 		return err
 	}
-	if opt.Version != Version {
-		rep.Steps = append(rep.Steps, onboard.Step{Name: "templates", Status: "ok",
-			Detail: fmt.Sprintf("rendered with the templates of %s, not of %s: run the binary of the target release", Version, opt.Version)})
+	if step, ok := templatesStep(opt.Version); ok {
+		rep.Steps = append(rep.Steps, step)
 	}
 	printUpgrade(stdout, rep)
 	return nil
+}
+
+// templatesStep is the note that the files were rendered with the templates of this binary's release,
+// not of target; false when target is that release. It compares the release, never the build version: a
+// binary stamped with its commit renders the templates of its release.
+func templatesStep(target string) (onboard.Step, bool) {
+	if target == Version {
+		return onboard.Step{}, false
+	}
+	return onboard.Step{Name: "templates", Status: "ok",
+		Detail: fmt.Sprintf("rendered with the templates of %s, not of %s: run the binary of the target release", Version, target)}, true
 }
 
 func printUpgrade(w io.Writer, rep upgrade.Report) {

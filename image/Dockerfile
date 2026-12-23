@@ -12,8 +12,10 @@
 #         calls sh, git, make, tar and sha256sum.
 #
 # Build from the repository root, with the pinned CLI version (`make image` does this):
-#   docker build -f image/Dockerfile --target go --build-arg CLAUDE_CODE_VERSION="$(sh image/claude-version.sh)" .
-# (`base` needs no CLI, so no build argument.)
+#   docker build -f image/Dockerfile --target go --build-arg CLAUDE_CODE_VERSION="$(sh image/claude-version.sh)" \
+#     --build-arg HARNESS_COMMIT="$(git rev-parse --short=12 HEAD)" .
+# (`base` needs no CLI, so it takes HARNESS_COMMIT only. Without HARNESS_COMMIT, the engine names its
+# release alone, as for a v* tag.)
 #
 # Size: each target and architecture has a budget in image/size-budgets, checked by
 # image/size-check.sh (image.yaml, `make size`). A deliberate increase raises the budget in the
@@ -31,7 +33,11 @@ COPY go.mod go.sum ./
 RUN go mod download
 COPY cmd ./cmd
 COPY internal ./internal
-RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/harness ./cmd/harness
+# The commit the engine names after its release (vX.Y.Z-dev.<commit>, #559): `make image` and image.yaml
+# pass it, except for a v* tag; empty, the engine names the release alone. Declared here so that the
+# module download above stays cached.
+ARG HARNESS_COMMIT=
+RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/version.Commit=${HARNESS_COMMIT}" -o /out/harness ./cmd/harness
 
 # The Go toolchain without what building, vetting and testing Go code does not use: its own tests,
 # docs, API listings, misc files, the testdata of the standard library, the pprof and trace tools.

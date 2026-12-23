@@ -18,6 +18,18 @@ func TestFooterShowsTheEngineVersion(t *testing.T) {
 	}
 }
 
+// #559 AC-1: a binary stamped with its commit names the build version in the footer, where the release
+// was.
+func TestFooterShowsTheBuildVersion(t *testing.T) {
+	old := version.Commit
+	version.Commit = "abc123def456"
+	t.Cleanup(func() { version.Commit = old })
+	got := footer(agent.Agent{Name: "assistant", Model: "m"}, agent.Result{CostUSD: 0.12}, "https://git/run/1")
+	if want := "~$0.12 · " + version.Version + "-dev.abc123def456 · [run](https://git/run/1)</sub>"; !strings.Contains(got, want) {
+		t.Errorf("footer = %q, want it to contain %q", got, want)
+	}
+}
+
 func TestFooterShowsTheEffort(t *testing.T) {
 	tests := map[string]struct {
 		effort string

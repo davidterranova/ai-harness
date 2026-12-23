@@ -10,6 +10,9 @@ DIST  ?= dist
 # The Claude Code CLI version the image installs: cli.version of harness/claude.yaml.
 CLAUDE_CODE_VERSION ?= $(shell sh image/claude-version.sh)
 VERSION ?= $(shell sed -n 's/^const Version = "\(.*\)"$$/\1/p' internal/version/version.go)
+# The commit build and image stamp into the engine, so it names VERSION-dev.<commit> (#559); empty outside
+# a git checkout, and COMMIT= builds the release alone. dist never stamps it.
+COMMIT ?= $(shell git rev-parse --short=12 HEAD 2>/dev/null)
 
 .DEFAULT_GOAL := check
 .PHONY: check fmt fmt-check vet lint test test-race test-claude-it test-sandbox-it eval in-image test-dist-it test-forge-it validate build dist image smoke size skill install-skill clean
@@ -87,9 +90,9 @@ test-forge-it:
 validate:
 	go run ./cmd/harness validate --harness harness --base "$(BASE)"
 
-# Same flags as image/Dockerfile.
+# Same flags as image/Dockerfile, the commit stamp included (COMMIT).
 build:
-	CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o $(BIN) ./cmd/harness
+	CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/version.Commit=$(COMMIT)" -o $(BIN) ./cmd/harness
 
 # The four archives and the checksum file of a release, built by the script the release job runs.
 # VERSION names them (the Version constant by default; the release job passes the tag).
@@ -97,8 +100,8 @@ dist:
 	sh release/package.sh "$(VERSION)" "$(DIST)"
 
 image:
-	docker build -f image/Dockerfile --target base --build-arg CLAUDE_CODE_VERSION="$(CLAUDE_CODE_VERSION)" -t "$(IMAGE):build" .
-	docker build -f image/Dockerfile --target go --build-arg CLAUDE_CODE_VERSION="$(CLAUDE_CODE_VERSION)" -t "$(IMAGE):build-go" .
+	docker build -f image/Dockerfile --target base --build-arg CLAUDE_CODE_VERSION="$(CLAUDE_CODE_VERSION)" --build-arg HARNESS_COMMIT="$(COMMIT)" -t "$(IMAGE):build" .
+	docker build -f image/Dockerfile --target go --build-arg CLAUDE_CODE_VERSION="$(CLAUDE_CODE_VERSION)" --build-arg HARNESS_COMMIT="$(COMMIT)" -t "$(IMAGE):build-go" .
 
 # Same checks as the smoke test in .gitea/workflows/image.yaml: the scripts are piped into the image.
 smoke: image
