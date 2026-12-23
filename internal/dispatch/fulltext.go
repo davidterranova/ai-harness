@@ -2,8 +2,10 @@ package dispatch
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"sync"
 	"time"
 
@@ -26,12 +28,16 @@ func (s *Service) staleAge() time.Duration {
 // for every call of the run, made on the first text it needs, and removed once when the run returns,
 // whatever the outcome (FR-7). A text already written keeps its file and its path, so a resumed
 // session's notes stay true (EC-5). The challenger may run inside a state run, hence the mutex.
+//
+// sessions records the full texts each session relies on (#548, TD-2): a resumed call's task cuts
+// nothing, so this record alone knows which files it needs.
 type runTexts struct {
 	s *Service
 
-	mu      sync.Mutex
-	d       agent.TextDir
-	written map[string]string
+	mu       sync.Mutex
+	d        agent.TextDir
+	written  map[string]string
+	sessions map[string][]agent.TextFile
 }
 
 type textsKey struct{}
@@ -43,7 +49,7 @@ func (s *Service) openTexts(ctx context.Context) (context.Context, func()) {
 	if _, ok := ctx.Value(textsKey{}).(*runTexts); ok {
 		return ctx, func() {}
 	}
-	rt := &runTexts{s: s, written: map[string]string{}}
+	rt := &runTexts{s: s, written: map[string]string{}, sessions: map[string][]agent.TextFile{}}
 	return context.WithValue(ctx, textsKey{}, rt), rt.remove
 }
 
@@ -103,25 +109,62 @@ func (rt *runTexts) path() string {
 	return rt.d.Path()
 }
 
-// write writes the texts that are not in the directory yet. A text that cannot be written is a
-// *textWriteError naming its part: the agent must not start (A-4).
-func (rt *runTexts) write(texts []fullText) error {
+// write writes the texts that are not in the directory yet, and returns the file of each text, written
+// now or before. A text that cannot be written is a *textWriteError naming its part: the agent must not
+// start (A-4).
+func (rt *runTexts) write(texts []fullText) ([]agent.TextFile, error) {
 	rt.mu.Lock()
 	defer rt.mu.Unlock()
+	var files []agent.TextFile
 	for _, t := range texts {
-		if _, ok := rt.written[t.name]; ok {
-			continue
+		path, ok := rt.written[t.name]
+		if !ok {
+			if rt.d.Path() == "" {
+				return nil, &textWriteError{part: t.part, err: fmt.Errorf("the run has no directory of full texts")}
+			}
+			var err error
+			if path, err = rt.d.Write(t.name, t.text); err != nil {
+				return nil, &textWriteError{part: t.part, err: err}
+			}
+			rt.written[t.name] = path
 		}
-		if rt.d.Path() == "" {
-			return &textWriteError{part: t.part, err: fmt.Errorf("the run has no directory of full texts")}
-		}
-		path, err := rt.d.Write(t.name, t.text)
-		if err != nil {
-			return &textWriteError{part: t.part, err: err}
-		}
-		rt.written[t.name] = path
+		files = append(files, agent.TextFile{Part: t.part, Path: path})
 	}
-	return nil
+	return files, nil
+}
+
+// record keeps files as what session relies on, with what it relied on before (TD-2): a turn-limit
+// resume goes on in the same session, which keeps the union. An empty session records nothing. Safe on
+// a nil scope.
+func (rt *runTexts) record(session string, files []agent.TextFile) {
+	if rt == nil || session == "" || len(files) == 0 {
+		return
+	}
+	rt.mu.Lock()
+	defer rt.mu.Unlock()
+	rt.sessions[session] = unionTexts(rt.sessions[session], files)
+}
+
+// of is the full texts session relies on; nothing for a session the scope does not know, or on a nil
+// scope.
+func (rt *runTexts) of(session string) []agent.TextFile {
+	if rt == nil || session == "" {
+		return nil
+	}
+	rt.mu.Lock()
+	defer rt.mu.Unlock()
+	return slices.Clone(rt.sessions[session])
+}
+
+// unionTexts is a followed by the files of b it lacks, by path.
+func unionTexts(a, b []agent.TextFile) []agent.TextFile {
+	out := slices.Clone(a)
+	for _, f := range b {
+		if !slices.ContainsFunc(out, func(g agent.TextFile) bool { return g.Path == f.Path }) {
+			out = append(out, f)
+		}
+	}
+	return out
 }
 
 // remove deletes the scope's directory and its files. A failure is logged: the files lie outside the
@@ -132,11 +175,12 @@ func (rt *runTexts) remove() {
 	if err := rt.d.Remove(); err != nil {
 		rt.s.Log.Warn("remove the full texts", "dir", rt.d.Path(), "error", err)
 	}
-	rt.d, rt.written = agent.TextDir{}, map[string]string{}
+	rt.d, rt.written, rt.sessions = agent.TextDir{}, map[string]string{}, map[string][]agent.TextFile{}
 }
 
 // fitIn fits t to taskLimit with the full texts of ctx's run scope, and writes the texts of its cut
-// parts before it returns (FR-4). Outside a run it fits with no file.
+// parts before it returns (FR-4); the result's files are those texts' files. Outside a run it fits with
+// no file.
 func fitIn(ctx context.Context, t task) (fitted, error) {
 	rt := textsOf(ctx)
 	if rt == nil {
@@ -146,5 +190,52 @@ func fitIn(ctx context.Context, t task) (fitted, error) {
 	if err != nil {
 		return f, err
 	}
-	return f, rt.write(f.texts)
+	f.files, err = rt.write(f.texts)
+	return f, err
+}
+
+// checkTexts checks, before an agent call of req, that each full text in files can be read (#548,
+// TD-3): by the engine at its path (FR-3), then, when the job has a sandbox, inside it (TextProbe,
+// FR-4). With no file, nothing runs (NFR-3). A file that cannot be read is a *textReadError naming its
+// part and path, logged once at error level (NFR-2).
+func (s *Service) checkTexts(ctx context.Context, issue int64, req agent.Request, files []agent.TextFile) error {
+	if len(files) == 0 {
+		return nil
+	}
+	err := s.readTexts(ctx, req, files)
+	var tr *textReadError
+	if errors.As(err, &tr) {
+		s.Log.Error("full text cannot be read; the agent does not start", "issue", issue, "agent", req.Agent.Name, "part", tr.part, "path", tr.path, "error", tr.err)
+	}
+	return err
+}
+
+// readTexts is checkTexts without the log.
+func (s *Service) readTexts(ctx context.Context, req agent.Request, files []agent.TextFile) error {
+	for _, f := range files {
+		if err := agent.CheckTextFile(f.Path); err != nil {
+			return &textReadError{part: f.Part, path: f.Path, err: err}
+		}
+	}
+	if s.TextProbe == nil {
+		return nil // the call runs without the job's sandbox (EC-5)
+	}
+	paths := make([]string, len(files))
+	for i, f := range files {
+		paths[i] = f.Path
+	}
+	ctx, cancel := s.withDeadline(ctx)
+	defer cancel()
+	unreadable, err := s.TextProbe(ctx, req, paths)
+	switch {
+	case err != nil:
+		return &textReadError{part: files[0].Part, path: files[0].Path, err: fmt.Errorf("the sandbox probe failed: %w", err)}
+	case unreadable != "":
+		i := slices.IndexFunc(files, func(g agent.TextFile) bool { return g.Path == unreadable })
+		if i < 0 {
+			return &textReadError{part: files[0].Part, path: files[0].Path, err: fmt.Errorf("the sandbox probe answered with %s, a path it was not asked about", unreadable)}
+		}
+		return &textReadError{part: files[i].Part, path: unreadable, err: errors.New("it cannot be read inside the job's sandbox")}
+	}
+	return nil
 }

@@ -159,6 +159,93 @@ func TestShellPrefixRunsTheCommandInTheSandbox(t *testing.T) {
 	}
 }
 
+// writeRawPrefixConfig writes the sandbox configuration of cfg with the extra keys added, as raw JSON.
+func writeRawPrefixConfig(t *testing.T, cfg *agent.HookSandbox, extra map[string]any) string {
+	t.Helper()
+	b, err := json.Marshal(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := map[string]any{}
+	if err := json.Unmarshal(b, &m); err != nil {
+		t.Fatal(err)
+	}
+	for k, v := range extra {
+		m[k] = v
+	}
+	b, err = json.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), agent.SandboxPrefixConfig)
+	if err := os.WriteFile(path, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// #547 AC-2, FR-1, FR-2, EC-10: the shell prefix of a call with a full-text directory binds it
+// read-only at its own path, with --ro-bind-try, after the tmpfs over the host's temporary directory
+// and before the checkout's read-only paths; the check runner binds nothing.
+func TestShellPrefixBindsTheFullTexts(t *testing.T) {
+	sb, argsLog := testSandbox(t)
+	texts := filepath.Join(sb.HostTmp, agent.TextDirPrefix+"1")
+	if err := os.Mkdir(texts, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	config := writeRawPrefixConfig(t, sb.hookSandbox(), map[string]any{"texts": texts})
+	dir := t.TempDir()
+	if err := runShellPrefix(context.Background(), config, dir, t.TempDir(), []string{"true"}, strings.NewReader(""), io.Discard, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(argsLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := string(b)
+	hide := strings.Index(args, "--tmpfs\n"+sb.HostTmp+"\n")
+	bind := strings.Index(args, "--ro-bind-try\n"+texts+"\n"+texts+"\n")
+	ro := strings.Index(args, "--tmpfs\n"+filepath.Join(dir, ".claude")+"\n")
+	if hide < 0 || bind < 0 || ro < 0 || hide > bind || bind > ro {
+		t.Errorf("the full texts are not bound read-only after the host's temporary directory is hidden and before the checkout's read-only paths: %s", args)
+	}
+	if strings.Contains(args, "--bind\n"+texts+"\n") {
+		t.Errorf("the full texts are bound writable: %s", args)
+	}
+
+	if _, err := newCheckRunner(sb)(context.Background(), dir, "true"); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(argsLog); strings.Contains(string(b), "--ro-bind-try") {
+		t.Errorf("the check runner binds a read-only path: %s", b)
+	}
+}
+
+// #547 TD-1: a full-text value that is not a directory of full texts outside the run directory fails
+// the command, and bwrap does not start.
+func TestShellPrefixRefusesOtherFullTexts(t *testing.T) {
+	sb, argsLog := testSandbox(t)
+	for name, texts := range map[string]string{
+		"relative":              agent.TextDirPrefix + "1",
+		"not clean":             filepath.Join(sb.HostTmp, agent.TextDirPrefix+"1") + "/../" + agent.TextDirPrefix + "2",
+		"without the prefix":    filepath.Join(sb.HostTmp, "ai-harness-hook-1"),
+		"the host's tmp":        sb.HostTmp,
+		"in the run directory":  filepath.Join(sb.RunDir, agent.TextDirPrefix+"1"),
+		"a file inside a text":  filepath.Join(sb.HostTmp, agent.TextDirPrefix+"1", "f"),
+		"the run directory too": filepath.Join(sb.RunDir, "x", agent.TextDirPrefix+"1"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			config := writeRawPrefixConfig(t, sb.hookSandbox(), map[string]any{"texts": texts})
+			if err := runShellPrefix(context.Background(), config, t.TempDir(), t.TempDir(), []string{"true"}, strings.NewReader(""), io.Discard, io.Discard); err == nil {
+				t.Errorf("texts %q: the command ran", texts)
+			}
+			if _, err := os.Stat(argsLog); err == nil {
+				t.Errorf("texts %q: bwrap ran", texts)
+			}
+		})
+	}
+}
+
 // NFR-4: a sandbox configuration that names no host temporary directory runs nothing.
 func TestShellPrefixNeedsTheHostTmp(t *testing.T) {
 	sb, argsLog := testSandbox(t)
@@ -508,4 +595,80 @@ func TestEveryCheckRunnerIsSandboxed(t *testing.T) {
 	if found < 2 {
 		t.Errorf("found %d check runners, want those of dispatch and eval", found)
 	}
+}
+
+// probeHarness writes a harness stand-in for the shell prefix, as prefixHarness, that also copies the
+// call's sandbox configuration (--sandbox) to the returned file and counts its runs there too.
+func probeHarness(t *testing.T) (exe, config, ran string) {
+	t.Helper()
+	dir := t.TempDir()
+	exe, config, ran = filepath.Join(dir, "harness"), filepath.Join(dir, "config.json"), filepath.Join(dir, "ran")
+	script := "#!/bin/sh\necho x >> '" + ran + "'\nwhile [ \"$1\" != \"--\" ]; do [ \"$1\" = --dir ] && d=\"$2\"; [ \"$1\" = --sandbox ] && cp \"$2\" '" + config + "'; shift; done; shift\ncd \"$d\" && exec bash -c \"$1\"\n"
+	if err := os.WriteFile(exe, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return exe, config, ran
+}
+
+// #548 FR-4, TD-3: the text probe runs one command through the call's shell prefix, whose configuration
+// binds the request's full-text directory; it returns the first path that is not a readable regular
+// file, a quoted one included, and "" when each is. Without a usable sandbox there is no probe (EC-5).
+func TestTextProbeRunsThroughTheShellPrefix(t *testing.T) {
+	t.Setenv("PATH", os.Getenv("PATH"))
+	setSecrets(t)
+	texts := filepath.Join(t.TempDir(), agent.TextDirPrefix+"1")
+	if err := os.Mkdir(texts, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	readable := filepath.Join(texts, "the-discussion-1.md")
+	if err := os.WriteFile(readable, []byte("text"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	quoted := filepath.Join(texts, "it's gone.md")
+	sub := filepath.Join(texts, "a-dir.md")
+	if err := os.Mkdir(sub, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		name  string
+		paths []string
+		want  string
+	}{
+		{"all readable", []string{readable}, ""},
+		{"a missing file with a quote", []string{readable, quoted, sub}, quoted},
+		{"a directory", []string{sub, readable}, sub},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			sb, _ := testSandbox(t)
+			exe, config, ran := probeHarness(t)
+			sb.Exe = exe
+			got, err := newTextProbe(sb)(context.Background(), agent.Request{Dir: t.TempDir(), Texts: texts}, tt.paths)
+			if err != nil || got != tt.want {
+				t.Fatalf("probe = %q, %v; want %q", got, err, tt.want)
+			}
+			if b, _ := os.ReadFile(ran); strings.Count(string(b), "x") != 1 {
+				t.Errorf("the shell prefix ran %q; want one command", b)
+			}
+			cfg, err := os.ReadFile(config)
+			if err != nil || !strings.Contains(string(cfg), `"texts":"`+texts+`"`) {
+				t.Errorf("the call's configuration %s (%v); want it to bind %s", cfg, err, texts)
+			}
+		})
+	}
+
+	t.Run("the probe cannot run", func(t *testing.T) {
+		sb, _ := testSandbox(t)
+		sb.Exe = filepath.Join(t.TempDir(), "missing-harness")
+		if got, err := newTextProbe(sb)(context.Background(), agent.Request{Dir: t.TempDir(), Texts: texts}, []string{readable}); err == nil || got != "" {
+			t.Errorf("probe = %q, %v; want an error and no path", got, err)
+		}
+	})
+	t.Run("no usable sandbox", func(t *testing.T) {
+		sb, _ := testSandbox(t)
+		sb.Err = errors.New("bwrap is not installed")
+		if newTextProbe(sb) != nil || newTextProbe(nil) != nil {
+			t.Error("a job without a usable sandbox has a text probe")
+		}
+	})
 }

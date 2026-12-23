@@ -188,6 +188,39 @@ func TestTheScoutGuardCommandMatchesTheSandboxConfiguration(t *testing.T) {
 	}
 }
 
+// #547 TD-1: a call's full-text directory reaches its shell prefix's sandbox configuration only, never
+// the Stop hook's configuration, whose checks bind nothing; a call without one names none.
+func TestTheFullTextsReachTheShellPrefixOnly(t *testing.T) {
+	sb := &HookSandbox{Policy: "/run/policy.json", Socket: "/run/proxy.sock", RunDir: "/run", Bwrap: "/usr/bin/bwrap", HostTmp: "/tmp"}
+	for name, texts := range map[string]string{"with full texts": "/tmp/harness-text-1", "without": ""} {
+		t.Run(name, func(t *testing.T) {
+			req := Request{Agent: Agent{Name: "implementer"}, Dir: t.TempDir(), Texts: texts, StopHook: &StopHook{Mode: HookChecks, Checks: []string{"true"}}}
+			h, err := writeHookFiles(context.Background(), req, "/usr/bin/harness", sb)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer h.remove()
+			call, err := ReadHookSandbox(filepath.Join(h.dir, SandboxPrefixConfig))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if call.Texts != texts {
+				t.Errorf("sandbox.json texts = %q, want %q", call.Texts, texts)
+			}
+			hook, err := ReadHookConfig(filepath.Join(h.dir, "hook.json"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if hook.Sandbox == nil || hook.Sandbox.Texts != "" {
+				t.Errorf("hook.json sandbox = %+v, want the job's sandbox with no full texts", hook.Sandbox)
+			}
+			if sb.Texts != "" {
+				t.Errorf("the job's sandbox was changed: texts %q", sb.Texts)
+			}
+		})
+	}
+}
+
 // #423 FR-4: every call starts with a new state of 0 blocks, whatever the previous call's hook did.
 func TestEachCallGetsANewHookState(t *testing.T) {
 	rec := t.TempDir()

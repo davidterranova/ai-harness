@@ -41,7 +41,8 @@ func askRetryLine(err error, runURL string) string {
 // again once the cause is removed ("comment `/ai retry`").
 //
 // The sandbox that cannot start, and a full text of a cut part the engine could not write (a
-// *textWriteError, #466), name their cause and the runner's fix. There are two other causes. A task over taskLimit (a *taskTooLargeError) names its largest part: the
+// *textWriteError, #466) or read before the call (a *textReadError, #548), name their cause and the
+// runner's fix. There are two other causes. A task over taskLimit (a *taskTooLargeError) names its largest part: the
 // advice says how to shorten it, or, when no person can, to report it to the harness maintainers. A
 // command line too large for the system (an argument over agent.MaxArgLen, or an exec that failed
 // with E2BIG) is the agent's definition, since the task reaches the agent on stdin: no part of the
@@ -63,6 +64,12 @@ func cannotStartAdvice(err error, again string) string {
 			return head + fmt.Sprintf("The engine writes that part, and nothing in this ticket can shorten it: report this to the harness maintainers. Once they have fixed it, %s to run the agent again.", again)
 		}
 		return head + fmt.Sprintf("To do so, %s, then %s to run the agent again.", big.shorten, again)
+	}
+	var unread *textReadError
+	if errors.As(err, &unread) {
+		return fmt.Sprintf("🚫 **The agent could not start: could not read the full text of %s at `%s`.** The cause: %s. Its task names that file, and an agent that cannot read the whole text works from part of it, so no agent process started. "+
+			"**Fix:** make sure nothing on the runner removes or changes the files under its temporary directory (`TMPDIR`, else `/tmp`) while a job runs, and that the job's sandbox can read them, then %s to run the agent again: a new run writes the full texts again.",
+			unread.part, unread.path, strings.TrimSuffix(unread.err.Error(), "."), again)
 	}
 	var text *textWriteError
 	if errors.As(err, &text) {

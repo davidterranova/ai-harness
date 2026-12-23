@@ -255,6 +255,137 @@ func TestSandboxIntegrationPreflight(t *testing.T) {
 	}
 }
 
+// itTextDir is a new run's directory of full texts, as a run makes it, with one file holding text.
+func itTextDir(t *testing.T, checkout, text string) (agent.TextDir, string) {
+	t.Helper()
+	d, err := agent.NewTextDir(os.TempDir(), checkout)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = d.Remove() })
+	path, err := d.Write("review-feedback.md", text)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return d, path
+}
+
+// itCall runs commands through the shell prefix of a call of req in the real sandbox, as the CLI runs
+// the agent's Bash; the call's files are removed at the end of the test.
+func itCall(t *testing.T, sb *jobSandbox, req agent.Request) (run func(command string) (string, error), callDir string) {
+	t.Helper()
+	files, err := agent.WriteCallFiles(context.Background(), req, sb.Exe, sb.hookSandbox())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(files.Remove)
+	prefix := files.ShellPrefix(nil)
+	return func(command string) (string, error) { return prefix.Run(context.Background(), command) }, filepath.Dir(prefix.Path)
+}
+
+// #547 AC-1, AC-3, AC-4, EC-6, EC-7, EC-8, EC-10: the agent's Bash reads the whole text of its run's
+// full-text directory, cannot change it, and sees neither another run's directory nor the engine's
+// files in the host's temporary directory; once the directory is removed, its commands still run.
+func TestSandboxIntegrationFullTexts(t *testing.T) {
+	sb := itSandbox(t)
+	dir := itCheckout(t)
+	text := strings.Repeat("the whole review feedback, line by line\n", 2000) + "the end\n"
+	texts, path := itTextDir(t, dir, text)
+	other, _ := itTextDir(t, dir, "another run's text\n")
+	engine, err := os.CreateTemp("", "ai-harness-in-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = engine.Close()
+	t.Cleanup(func() { _ = os.Remove(engine.Name()) })
+	run, callDir := itCall(t, sb, agent.Request{Agent: agent.Agent{Name: "implementer"}, Dir: dir, Texts: texts.Path()})
+
+	// AC-1: cat prints the whole text.
+	if out, err := run("cat " + path); err != nil || out != text {
+		t.Errorf("cat %s: err %v, %d bytes of %d", path, err, len(out), len(text))
+	}
+	// AC-3, EC-7: a write, a new file or a removal fails, and the file is unchanged.
+	for _, cmd := range []string{
+		"echo x > " + path,
+		"echo x >> " + path,
+		"touch " + filepath.Join(texts.Path(), "new"),
+		"rm -f " + path,
+		"mv " + path + " " + path + ".old",
+	} {
+		if out, err := run(cmd); err == nil {
+			t.Errorf("%s passed:\n%s", cmd, out)
+		}
+	}
+	if b, err := os.ReadFile(path); err != nil || string(b) != text {
+		t.Errorf("the full text changed: err %v, %d bytes", err, len(b))
+	}
+	if _, err := os.Stat(filepath.Join(texts.Path(), "new")); err == nil {
+		t.Error("a file was created in the full-text directory")
+	}
+	// AC-4, EC-6, NFR-1: neither the other run's directory nor the engine's files are seen.
+	out, err := run("ls -a " + sb.HostTmp + "; ls -a " + callDir)
+	if err != nil {
+		t.Fatalf("ls: %v\n%s", err, out)
+	}
+	for _, hidden := range []string{filepath.Base(other.Path()), filepath.Base(engine.Name()), agent.SandboxPrefixConfig, "settings.json", agent.ShellPrefixScript} {
+		if strings.Contains(out, hidden) {
+			t.Errorf("ls shows %s:\n%s", hidden, out)
+		}
+	}
+	if !strings.Contains(out, filepath.Base(texts.Path())) {
+		t.Errorf("ls does not show the run's own full texts %s:\n%s", texts.Path(), out)
+	}
+	// EC-10: with the directory removed, a command still runs; only the read fails.
+	if err := texts.Remove(); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := run("true"); err != nil {
+		t.Errorf("a command after the full texts were removed failed: %v\n%s", err, out)
+	}
+	if out, err := run("cat " + path); err == nil {
+		t.Errorf("cat of a removed full text passed:\n%s", out)
+	}
+
+	// EC-8: with TMPDIR in the checkout, the directory lies in /tmp, and is read like any other.
+	t.Run("TMPDIR in the checkout", func(t *testing.T) {
+		t.Setenv("TMPDIR", filepath.Join(dir, "tmp"))
+		texts, path := itTextDir(t, dir, text)
+		if filepath.Dir(texts.Path()) != "/tmp" {
+			t.Fatalf("full texts in %s, want /tmp", texts.Path())
+		}
+		run, _ := itCall(t, sb, agent.Request{Agent: agent.Agent{Name: "implementer"}, Dir: dir, Texts: texts.Path()})
+		if out, err := run("cat " + path); err != nil || out != text {
+			t.Errorf("cat %s: err %v, %d bytes of %d", path, err, len(out), len(text))
+		}
+		if out, err := run("echo x > " + path); err == nil {
+			t.Errorf("a write passed:\n%s", out)
+		}
+	})
+}
+
+// #548 FR-4, AC-8: in the real sandbox, the text probe passes the run's own full text, and returns a
+// file the sandbox hides (another run's directory, not bound) and one that was removed.
+func TestSandboxIntegrationTextProbe(t *testing.T) {
+	sb := itSandbox(t)
+	dir := itCheckout(t)
+	texts, path := itTextDir(t, dir, "the whole text\n")
+	_, hidden := itTextDir(t, dir, "another run's text\n")
+	probe := newTextProbe(sb)
+	req := agent.Request{Agent: agent.Agent{Name: "implementer"}, Dir: dir, Texts: texts.Path()}
+	if got, err := probe(context.Background(), req, []string{path}); err != nil || got != "" {
+		t.Errorf("probe of the run's own text = %q, %v; want it readable", got, err)
+	}
+	if got, err := probe(context.Background(), req, []string{path, hidden}); err != nil || got != hidden {
+		t.Errorf("probe of a hidden text = %q, %v; want %s", got, err, hidden)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := probe(context.Background(), req, []string{path}); err != nil || got != path {
+		t.Errorf("probe of a removed text = %q, %v; want %s", got, err, path)
+	}
+}
+
 // AC-8, AC-9: the Go proxy and the checksum database are reachable by default, an added domain is,
 // and a domain that is not listed is not. Needs the network.
 func TestSandboxIntegrationAllowlist(t *testing.T) {

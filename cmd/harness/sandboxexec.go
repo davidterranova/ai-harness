@@ -114,12 +114,42 @@ func runShellPrefix(ctx context.Context, config, dir, tmp string, argv []string,
 	if sb == nil || dir == "" || tmp == "" {
 		return errors.New("sandbox-exec: the sandbox configuration names no policy, checkout or temporary directory")
 	}
-	cmd := sandbox.Command(ctx, sb.spec(dir, tmp, sb.Base, []string{"bash", "-c", command}))
+	texts, err := textsToBind(cfg)
+	if err != nil {
+		return fmt.Errorf("sandbox-exec: %w", err)
+	}
+	spec := sb.spec(dir, tmp, sb.Base, []string{"bash", "-c", command})
+	if texts != "" {
+		spec.ReadOnly = []string{texts}
+	}
+	cmd := sandbox.Command(ctx, spec)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, stdout, stderr
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("sandbox-exec: %w", err)
 	}
 	return nil
+}
+
+// textsToBind is the run's directory of full texts the shell prefix binds read-only (#547, TD-1): the
+// configuration's Texts, empty when it names none. Only such a directory passes: an absolute, clean
+// path whose base name starts with agent.TextDirPrefix, neither the run directory nor inside it. Any
+// other value is an error, and the command does not run (fail closed).
+func textsToBind(cfg *agent.HookSandbox) (string, error) {
+	t := cfg.Texts
+	if t == "" {
+		return "", nil
+	}
+	if !filepath.IsAbs(t) || filepath.Clean(t) != t || !strings.HasPrefix(filepath.Base(t), agent.TextDirPrefix) {
+		return "", fmt.Errorf("the sandbox configuration's full texts %q are not a directory of full texts", t)
+	}
+	if run := cfg.RunDir; run != "" {
+		rel, err := filepath.Rel(filepath.Clean(run), t)
+		outside := err == nil && (rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)))
+		if !outside {
+			return "", fmt.Errorf("the sandbox configuration's full texts %q lie in the engine's run directory", t)
+		}
+	}
+	return t, nil
 }
 
 // bridge forwards each connection on ln to the egress proxy's Unix socket. A socket that cannot be
@@ -410,6 +440,48 @@ func runPreflight(ctx context.Context, sb *jobSandbox, req agent.Request, checks
 		in.Exec = files.ShellPrefix(env).Run
 	}
 	return preflight.Run(ctx, in)
+}
+
+// textUnreadable starts the line the text probe prints for the first full text it cannot read.
+const textUnreadable = "harness-text-unreadable:"
+
+// newTextProbe is the check, before a call that relies on full texts, that the call's Bash can read
+// them in the job's sandbox (#548, FR-4): it writes the files of a call of req, as runPreflight does,
+// so their configuration binds the run's full-text directory (#547), and runs one command through
+// their shell prefix that tests each path. Nil when the job has no usable sandbox (EC-5): no call runs
+// in one then. Nothing is cached: each call probes its own files.
+func newTextProbe(sb *jobSandbox) func(ctx context.Context, req agent.Request, paths []string) (string, error) {
+	if sb == nil || sb.Err != nil {
+		return nil
+	}
+	return func(ctx context.Context, req agent.Request, paths []string) (string, error) {
+		files, err := agent.WriteCallFiles(ctx, req, sb.Exe, sb.hookSandbox())
+		if err != nil {
+			return "", err
+		}
+		defer files.Remove()
+		env := envWithout(os.Environ(), append(slices.Clone(forge.TokenVars), agent.CredentialVars()...)...)
+		out, err := files.ShellPrefix(env).Run(ctx, textProbeCommand(paths))
+		if err != nil {
+			return "", fmt.Errorf("probe the full texts in the sandbox: %w", err)
+		}
+		for _, line := range strings.Split(out, "\n") {
+			if p, ok := strings.CutPrefix(line, textUnreadable); ok {
+				return p, nil
+			}
+		}
+		return "", nil
+	}
+}
+
+// textProbeCommand is the shell command that prints the first of paths that is not a readable regular
+// file, after textUnreadable, and nothing when each is.
+func textProbeCommand(paths []string) string {
+	quoted := make([]string, len(paths))
+	for i, p := range paths {
+		quoted[i] = "'" + strings.ReplaceAll(p, "'", `'\''`) + "'"
+	}
+	return "for p in " + strings.Join(quoted, " ") + `; do if ! test -f "$p" || ! test -r "$p"; then printf '` + textUnreadable + `%s\n' "$p"; exit 0; fi; done`
 }
 
 // hookSandbox is what the hook configuration says of the job's sandbox.
