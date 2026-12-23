@@ -45,8 +45,8 @@ func deferredAndFailed(t *testing.T) Report {
 func TestADeferredRunCountsApartAndSpends(t *testing.T) {
 	r := deferredAndFailed(t)
 	want := []TicketRow{
-		{Number: 4, Title: "issue 4", Open: true, SpendUSD: 5.81 + 0.4, BudgetUSD: 5, Runs: 2, Failed: 1, Deferred: 1},
-		{Number: 5, Title: "issue 5", Open: true, SpendUSD: 1.25, BudgetUSD: 5, Runs: 1, Deferred: 1},
+		{Number: 4, Title: "issue 4", Open: true, SpendUSD: 5.81 + 0.4, BudgetUSD: 5, BudgetToday: true, Runs: 2, Failed: 1, Deferred: 1},
+		{Number: 5, Title: "issue 5", Open: true, SpendUSD: 1.25, BudgetUSD: 5, BudgetToday: true, Runs: 1, Deferred: 1},
 	}
 	if len(r.Tickets) != len(want) {
 		t.Fatalf("rows %+v", r.Tickets)
@@ -78,7 +78,7 @@ func TestEveryOutputReportsTheDeferredRuns(t *testing.T) {
 	md := write(t, r, "", "md")
 	for _, want := range []string{
 		"| Ticket | Title | State | Spend | Budget | Used | Runs | Failed | Deferred |",
-		"| #4 | issue 4 | open | ~$6.21 | $5.00 | 124% | 2 | 1 | 1 |",
+		"| #4 | issue 4 | open | ~$6.21 | $5.00 (today's) | 124% | 2 | 1 | 1 |",
 		"| Agent | Runs | Failed | Deferred | Input tokens |",
 		"| implementer | 3 | 1 | 2 | 0 |",
 	} {
@@ -110,16 +110,16 @@ func TestTheExistingFieldsAndColumnsKeepTheirPlace(t *testing.T) {
 	baseTicketCSV := append([]string{"table"}, baseTicket...)
 	baseTotalCSV := append([]string{"table"}, baseTotal...)
 	tests := map[string]struct {
-		got, base []string
+		got, base, after []string
 	}{
-		"json ticket": {jsonKeys(t, ticketJSON{}), baseTicket},
-		"json total":  {jsonKeys(t, totalJSON{}), baseTotal},
-		"csv ticket":  {csvHeader(t, "ticket"), baseTicketCSV},
-		"csv total":   {csvHeader(t, "agent"), baseTotalCSV},
+		"json ticket": {jsonKeys(t, ticketJSON{}), baseTicket, []string{"budget_today"}},
+		"json total":  {jsonKeys(t, totalJSON{}), baseTotal, nil},
+		"csv ticket":  {csvHeader(t, "ticket"), baseTicketCSV, []string{"budget_today"}},
+		"csv total":   {csvHeader(t, "agent"), baseTotalCSV, nil},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
-			if want := append(slices.Clone(tc.base), "deferred"); !slices.Equal(tc.got, want) {
+			if want := append(append(slices.Clone(tc.base), "deferred"), tc.after...); !slices.Equal(tc.got, want) {
 				t.Errorf("got %v, want %v", tc.got, want)
 			}
 		})

@@ -484,7 +484,7 @@ func (rr *resolveRun) resolve(ctx context.Context) error {
 	}
 	// For the turn-limit resume (resumeGate), whatever the start budget: a size added during the run
 	// counts there (EC-9, EC-10).
-	r.budget, r.spentBefore = tb.USD, spent
+	r.budget, r.spentBefore, r.budgetSettled = tb.USD, spent, true
 	r.rebudget = budgetAgain(tb.USD, spent,
 		func(ctx context.Context) (resolvedBudget, error) {
 			subject, err := rr.budgetSubject(ctx)

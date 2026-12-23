@@ -97,11 +97,13 @@ func runStats(ctx context.Context, args []string, stdout, stderr io.Writer, gete
 	if err != nil {
 		return err
 	}
-	tickets, challenges, err := digest.CollectStats(ctx, client, bot, budgets, signals{budgets}, f.since, log)
+	sig := signals{budgets}
+	tickets, challenges, err := digest.CollectStats(ctx, client, bot, budgets, sig, f.since, log)
 	if err != nil {
 		return err
 	}
 	report := stats.Aggregate(tickets, f.since, now)
+	report.Outcomes.NameReviewer(sig)
 	report.Challenges = challenges
 	return stats.Write(stdout, cfg.URL, cfg.Repo, report, f.by, f.format)
 }

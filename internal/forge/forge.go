@@ -5,14 +5,17 @@
 package forge
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha1"
 	"encoding/hex"
 	"errors"
+	"io"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // ErrNotFound is returned when an issue, label, board or column does not exist.
@@ -459,6 +462,7 @@ const (
 	RunSuccess   = "success"
 	RunFailure   = "failure"
 	RunCancelled = "cancelled"
+	RunTimedOut  = "timed_out"
 )
 
 // Run is the status of an Actions run of the repository.
@@ -468,6 +472,13 @@ type Run struct {
 	Status string
 	// Conclusion is the platform's word for how a completed run ended, lowercased; empty until then.
 	Conclusion string
+	// Commit is the run's head commit (sha); empty when the platform does not give it.
+	Commit string
+	// Workflow is the base name of the run's workflow file, with no directory and no @ref:
+	// "agents.yaml". Empty when the platform does not give it.
+	Workflow string
+	// URL links the run on the platform; it may be empty.
+	URL string
 }
 
 // Ended reports whether the run has completed, whatever its conclusion.
@@ -478,6 +489,91 @@ type Runs interface {
 	// Run returns the status of the run with this id (GITHUB_RUN_ID): ErrNotFound for an unknown
 	// run, ErrForbidden when the account may not read runs.
 	Run(ctx context.Context, id int64) (Run, error)
+}
+
+// JobLogLimit is the most of a job's log CI.JobLog returns: a longer log is cut to its last
+// JobLogLimit bytes, where a failure is.
+const JobLogLimit = 8 << 20
+
+// Job is a job of an Actions run.
+type Job struct {
+	ID, RunID int64
+	Name      string
+	// Status is RunQueued, RunInProgress or RunCompleted; Conclusion is lowercased, empty until the
+	// job has completed.
+	Status, Conclusion string
+	// URL links the job on the platform; empty when the platform gives no job link.
+	URL                string
+	Started, Completed time.Time
+	Steps              []Step
+}
+
+// Step is a step of a job. Its times are as the platform gives them, in seconds; zero when unknown.
+type Step struct {
+	Number             int
+	Name               string
+	Status, Conclusion string
+	Started, Completed time.Time
+}
+
+// CI reads what an Actions run did: the runs of a commit, their jobs and a job's log. Each read is
+// ErrNotFound for an unknown run or job, or on a platform that lacks the API, and ErrForbidden when
+// the account may not read Actions.
+type CI interface {
+	// CommitRuns returns every Actions run whose head commit is sha, newest first. A commit with no
+	// run gives none, and no error.
+	CommitRuns(ctx context.Context, sha string) ([]Run, error)
+	// RunJobs returns the jobs of the run's latest attempt, in the platform's order.
+	RunJobs(ctx context.Context, runID int64) ([]Job, error)
+	// JobLog returns the job's log as the platform gives it, with its per-line timestamps and its
+	// secret masking, cut to its last JobLogLimit bytes.
+	JobLog(ctx context.Context, jobID int64) (string, error)
+}
+
+// ReadTail reads r to its end and returns its last limit bytes at most, never holding much more
+// than that in memory. A cut moves forward past a partial UTF-8 character.
+func ReadTail(r io.Reader, limit int) (string, error) {
+	buf := make([]byte, 0, min(limit, 64<<10))
+	chunk := make([]byte, 32<<10)
+	cut := false
+	for {
+		n, err := r.Read(chunk)
+		buf = append(buf, chunk[:n]...)
+		if len(buf) > 2*limit {
+			buf = append(buf[:0], buf[len(buf)-limit:]...)
+			cut = true
+		}
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return "", err
+		}
+	}
+	if len(buf) > limit {
+		buf, cut = buf[len(buf)-limit:], true
+	}
+	if cut {
+		for i := 0; i < utf8.UTFMax-1 && len(buf) > 0 && !utf8.RuneStart(buf[0]); i++ {
+			buf = buf[1:]
+		}
+	}
+	return string(buf), nil
+}
+
+// SortRunsNewestFirst orders runs by id, highest first: a platform's run ids grow over time.
+func SortRunsNewestFirst(runs []Run) {
+	slices.SortStableFunc(runs, func(a, b Run) int { return cmp.Compare(b.ID, a.ID) })
+}
+
+// WorkflowName is the base name of a workflow file as a platform reports it: no directory and no
+// @ref, so ".github/workflows/ci.yaml" and "ci.yaml@refs/heads/main" are both "ci.yaml".
+func WorkflowName(path string) string {
+	path, _, _ = strings.Cut(path, "@")
+	if i := strings.LastIndex(path, "/"); i >= 0 {
+		path = path[i+1:]
+	}
+	return path
 }
 
 // RunStatus normalises a platform's run status: GitHub's requested, waiting and pending, and Gitea's
@@ -513,6 +609,7 @@ type Forge interface {
 	Files
 	Branches
 	Runs
+	CI
 	// Boards returns the repository's boards, and false when the platform has none the harness
 	// can use.
 	Boards() (Boards, bool)
