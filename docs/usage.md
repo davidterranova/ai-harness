@@ -714,7 +714,15 @@ opt_in_tests:
     paths: [internal/sandbox/**]
 ```
 
-`harness validate` and every job that loads the file refuse an invalid value, naming the key and the entry: `opt_in_tests[2] (claude-it): no command`, `opt_in_tests[3]: name "claude-it" is used twice`, `opt_in_tests[0] (x).paths[1]: invalid pattern "[": …`. A repository without the key, or with `opt_in_tests:` left empty, is unchanged. An engine older than the release that knows the key refuses the whole file, so set it only once every engine that reads the file runs that release ([release notes](releases.md)). The engine does not act on the suites yet.
+`harness validate` and every job that loads the file refuse an invalid value, naming the key and the entry: `opt_in_tests[2] (claude-it): no command`, `opt_in_tests[3]: name "claude-it" is used twice`, `opt_in_tests[0] (x).paths[1]: invalid pattern "[": …`. A repository without the key, or with `opt_in_tests:` left empty, is unchanged. An engine older than the release that knows the key refuses the whole file, so set it only once every engine that reads the file runs that release ([release notes](releases.md)).
+
+The "Next possible actions" block of each open pull request the harness opened for an open ticket lists the suites that apply to its changes, under **Opt-in tests to run before merging**, after the CI changes to apply. A suite applies when one of its patterns matches a path the pull request changes against its base: an added, modified or deleted file, and both paths of a rename. The rules are those of the default branch's `project.yaml`, so a pull request that changes `opt_in_tests` itself is checked against the old rules until it merges. Each line gives the suite's name, its command, the changed paths it matched (the first 20, sorted, then how many more) and the two commands to comment once done, for example:
+
+```text
+- `claude-it`: run `make test-claude-it` (for `harness/agents/implementer.yaml`). Then `/ai tests-run claude-it`, or `/ai dismiss-tests claude-it <reason>`.
+```
+
+When the platform cannot list every changed file (GitHub stops at 3000), every suite is listed, each saying that the changed files could not all be read. When the listing fails, the failure is logged and the block of that pull request is left as it was until the next sync. A pull request with no matching path, a merged or closed pull request, and the ticket's own block list no suite; a repository without `opt_in_tests` sees no change, and the engine does not read the changed files. The two commands, which record the suite as run or dismissed, are not handled yet.
 
 ## Guardrails
 

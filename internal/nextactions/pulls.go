@@ -12,6 +12,7 @@ import (
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/cihandoff"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/optin"
 )
 
 // The block also ends the description of the pull requests the harness opened for a ticket. There it
@@ -82,6 +83,31 @@ func writePatches(b *strings.Builder, patches []Patch) {
 	}
 }
 
+// MaxSuitePaths is how many matched paths a suite's line shows; the rest are counted, so a broad rule
+// cannot push the description past the platform's size limit.
+const MaxSuitePaths = 20
+
+func writeSuites(b *strings.Builder, suites []optin.Pending) {
+	if len(suites) == 0 {
+		return
+	}
+	b.WriteString("\n**Opt-in tests to run before merging** (comment the command on this pull request once done):\n\n")
+	for _, s := range suites {
+		fmt.Fprintf(b, "- `%s`: run `%s` (%s). Then `/ai tests-run %s`, or `/ai dismiss-tests %s <reason>`.\n", s.Name, s.Command, suiteReason(s), s.Name, s.Name)
+	}
+}
+
+// suiteReason says why a suite is listed: the paths it matched, at most MaxSuitePaths of them.
+func suiteReason(s optin.Pending) string {
+	if s.Incomplete {
+		return "the changed files could not all be read, so every suite is listed"
+	}
+	if len(s.Matched) <= MaxSuitePaths {
+		return "for " + quoteAll(s.Matched)
+	}
+	return fmt.Sprintf("for %s and %d more", quoteAll(s.Matched[:MaxSuitePaths]), len(s.Matched)-MaxSuitePaths)
+}
+
 func quoteAll(items []string) string {
 	quoted := make([]string, len(items))
 	for i, it := range items {
@@ -107,7 +133,12 @@ type Pulls struct {
 	Bot string
 	// Log may be nil.
 	Log *slog.Logger
+	// Rules are the opt-in test suites of the default branch's project.yaml. When there are none, no
+	// pull request's changed files are read and the block has no opt-in section.
+	Rules []optin.Suite
 
+	// files is the listing of the changed files of each pull request, read once (NFR-5 of #510).
+	files        map[int64]forge.ChangedFiles
 	open, merged []forge.PullRequest
 	haveOpen     bool
 	haveMerged   bool
@@ -172,7 +203,7 @@ func (p *Pulls) linked(ctx context.Context, ticket int64, open bool) []forge.Pul
 }
 
 // Sync writes the ticket's block at the end of the description of each of its pull requests, with
-// the patches each hands over. t is the ticket as it is now; Number is set here. A problem is logged
+// the patches each hands over and, on an open one, the opt-in suites due. t is the ticket as it is now; Number is set here. A problem is logged
 // and never fails the caller: the next rebuild tries again.
 func (p *Pulls) Sync(ctx context.Context, number int64, t Ticket) {
 	if p.Bot == "" {
@@ -226,10 +257,14 @@ func (p *Pulls) pullBlock(ctx context.Context, number int64, t Ticket, pr forge.
 		p.log().Error("cannot read the pull request for the next-actions block", "issue", number, "pull", pr.Number, "error", err)
 		return "", "", false
 	}
-	t.Patches, t.Waiting = nil, nil
+	t.Patches, t.Waiting, t.Suites = nil, nil, nil
 	if t.Open {
 		if t.Patches, err = p.patches(ctx, pr, is.Body); err != nil {
 			p.log().Error("cannot read the patches of the pull request", "issue", number, "pull", pr.Number, "error", err)
+			return "", "", false
+		}
+		if t.Suites, err = p.suites(ctx, pr); err != nil {
+			p.log().Error("cannot read the changed files of the pull request", "issue", number, "pull", pr.Number, "error", err)
 			return "", "", false
 		}
 	} else if pr.Merged {
@@ -247,6 +282,27 @@ func (p *Pulls) pullBlock(ctx context.Context, number int64, t Ticket, pr forge.
 		return "", "", false
 	}
 	return is.Body, body, true
+}
+
+// suites lists the opt-in test suites due on an open pull request (optin.Due). It reads the changed
+// files only when there are rules, and once per pull request.
+func (p *Pulls) suites(ctx context.Context, pr forge.PullRequest) ([]optin.Pending, error) {
+	if len(p.Rules) == 0 || !pr.Open {
+		return nil, nil
+	}
+	files, ok := p.files[pr.Number]
+	if !ok {
+		var err error
+		if files, err = p.T.ListPullRequestFiles(ctx, pr.Number); err != nil {
+			return nil, fmt.Errorf("list the files of pull request #%d: %w", pr.Number, err)
+		}
+		if p.files == nil {
+			p.files = map[int64]forge.ChangedFiles{}
+		}
+		p.files[pr.Number] = files
+	}
+	// No suite is recorded as run or dismissed yet: the records come with the commands that write them.
+	return optin.Due(p.Rules, files, nil), nil
 }
 
 // patches lists the patches of the pull request that no command applied: the description's, then

@@ -1,8 +1,8 @@
 // Package optin holds a repository's opt-in test suites: the suites a person runs by hand before
 // merging, declared under opt_in_tests in .ai-harness/project.yaml, each with the command to run and
 // the repository paths that make it due. The project package validates them when it loads the file;
-// the block, the commands and the review read them through this package, so that they agree. A leaf:
-// it imports no package of the repository.
+// the block, the commands and the review read them through this package, so that they agree (Due). A
+// leaf: it imports only forge, for the listing of a pull request's changed files.
 package optin
 
 import (

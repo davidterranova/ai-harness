@@ -15,6 +15,7 @@ import (
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/cihandoff"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/nextactions"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/optin"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/project"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
 )
@@ -325,6 +326,26 @@ func TestSyncKeepsTheBlockOfThePullRequestsInStep(t *testing.T) {
 		syncOnce(t, svc, 1)
 		if got := pullBody(t, mem, person); got != "Closes #1" {
 			t.Errorf("description = %q", got)
+		}
+	})
+	t.Run("the opt-in suites are listed on the open pull request only (AC-22)", func(t *testing.T) {
+		mem, svc, pr := newTicket(t, "status/in-progress")
+		svc.proj.OptInTests = []optin.Suite{{Name: "claude-it", Command: "make test-claude-it", Paths: []string{"harness/agents/**"}}}
+		mem.PullFiles = map[int64]forge.ChangedFiles{pr.Number: {Files: []forge.ChangedFile{{Path: "harness/agents/implementer.yaml"}}, Complete: true}}
+		syncOnce(t, svc, 1)
+		if got := pullBody(t, mem, pr); !strings.Contains(got, "- `claude-it`: run `make test-claude-it` (for `harness/agents/implementer.yaml`)") {
+			t.Fatalf("the open pull request lists claude-it:\n%s", got)
+		}
+		if got := bodyOf(t, mem, 1); strings.Contains(got, "Opt-in tests") || strings.Contains(got, "claude-it") {
+			t.Errorf("the ticket's block lists a suite:\n%s", got)
+		}
+		mem.Pulls[0].Open, mem.Pulls[0].Merged = false, true
+		mem.SetOpen(1, false)
+		syncOnce(t, svc, 1)
+		for n, got := range map[string]string{"merged pull request": pullBody(t, mem, pr), "ticket": bodyOf(t, mem, 1)} {
+			if strings.Contains(got, "Opt-in tests") || strings.Contains(got, "claude-it") {
+				t.Errorf("the %s lists a suite:\n%s", n, got)
+			}
 		}
 	})
 	t.Run("closing the ticket rewrites the block of its merged pull request", func(t *testing.T) {
