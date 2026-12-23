@@ -177,6 +177,7 @@ func Collect(ctx context.Context, name string, src Source, bot string, budgets s
 		return r
 	}
 	report := stats.Aggregate(tickets, since, to)
+	report.Outcomes.NameReviewer(signals)
 	for _, a := range report.ByAgent {
 		r.Runs[a.Key] = AgentRuns{Runs: a.Runs, Failed: a.Failed, Deferred: a.Deferred, CostUSD: a.CostUSD}
 	}

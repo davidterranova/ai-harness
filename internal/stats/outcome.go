@@ -224,6 +224,16 @@ func (r ReviewerRuns) Text(link func(ReviewerGap) string) string {
 	return b.String()
 }
 
+// NameReviewer names the reviewer of the breakdown from signals, so a period in which no ticket was
+// read still gets one ("none in this period"). Nil signals leave it unnamed: there is no breakdown
+// then. Call it on the Report of tickets read with the same signals (CollectWith).
+func (o *Outcomes) NameReviewer(signals Signals) {
+	if signals == nil || o.Reviewer.Agent != "" {
+		return
+	}
+	o.Reviewer.Agent = signals.Reviewer()
+}
+
 // reviewerRuns is the breakdown of the reviewer's runs of the period, matched with the reviews per
 // ticket by count; empty without a reviewer's name.
 func reviewerRuns(tickets []Ticket, from, to time.Time) ReviewerRuns {

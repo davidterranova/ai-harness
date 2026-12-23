@@ -281,3 +281,63 @@ func TestReviewerRunsReadNothingMore(t *testing.T) {
 		t.Errorf("breakdown %+v, want the reviewer's run in a review counted", got)
 	}
 }
+
+// TestAQuietPeriodSaysThereWasNoReviewerRun: a period in which no ticket is read still gets the
+// breakdown when the tickets are read with signals, saying there was no reviewer run; without
+// signals there is none (AC-32, EC-12, TD-8).
+func TestAQuietPeriodSaysThereWasNoReviewerRun(t *testing.T) {
+	ctx := context.Background()
+	now := time.Now().UTC()
+	tests := []struct {
+		name    string
+		signals Signals
+		md      string // "" means no line
+		json    bool
+	}{
+		{name: "with signals", signals: &fakeSignals{}, md: "**Reviewer runs** (`reviewer`): none in this period; 0 reviews recorded (review rounds plus approvals).", json: true},
+		{name: "without signals", signals: nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			mem := forge.NewMemory(workflow.ExclusiveScopes)
+			mem.AddIssue(4, true) // no comment: nothing of the period
+			tickets, err := CollectWith(ctx, mem, "ai-bot", budgets{}, tt.signals, now.Add(-time.Hour), discard)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(tickets) != 0 {
+				t.Fatalf("read %d tickets, want none in a quiet period", len(tickets))
+			}
+			r := Aggregate(tickets, now.Add(-time.Hour), now.Add(time.Hour))
+			r.Outcomes.NameReviewer(tt.signals)
+
+			md := write(t, r, "outcome", "md")
+			if tt.md == "" && strings.Contains(md, "**Reviewer runs**") {
+				t.Errorf("md has a breakdown without signals:\n%s", md)
+			}
+			if tt.md != "" && !strings.Contains(md, tt.md) {
+				t.Errorf("md misses %q:\n%s", tt.md, md)
+			}
+
+			var doc struct {
+				Outcomes struct {
+					ReviewerRuns *reviewerRunsJSON `json:"reviewer_runs"`
+				} `json:"outcomes"`
+			}
+			out := write(t, r, "outcome", "json")
+			if err := json.Unmarshal([]byte(out), &doc); err != nil {
+				t.Fatal(err)
+			}
+			if !tt.json {
+				if doc.Outcomes.ReviewerRuns != nil {
+					t.Errorf("json has reviewer_runs without signals:\n%s", out)
+				}
+				return
+			}
+			want := reviewerRunsJSON{Agent: "reviewer", Tickets: []reviewerGapJSON{}}
+			if doc.Outcomes.ReviewerRuns == nil || !reflect.DeepEqual(*doc.Outcomes.ReviewerRuns, want) {
+				t.Errorf("reviewer_runs %+v, want %+v:\n%s", doc.Outcomes.ReviewerRuns, want, out)
+			}
+		})
+	}
+}

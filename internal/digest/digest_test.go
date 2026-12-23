@@ -621,7 +621,8 @@ func TestPublishClosesTheEarlierDigest(t *testing.T) {
 }
 
 // TestEachRepositoryHasItsReviewerBreakdown: the digest gives each repository the breakdown of its
-// reviewer's runs, under the Outcomes table, with full links to the tickets it lists (AC-19, EC-11).
+// reviewer's runs, under the Outcomes table, with full links to the tickets it lists; an idle one read
+// with signals says it had no reviewer run (AC-19, EC-11, EC-12).
 func TestEachRepositoryHasItsReviewerBreakdown(t *testing.T) {
 	ctx := context.Background()
 	cqrs := forge.NewMemory(workflow.ExclusiveScopes)
@@ -637,8 +638,9 @@ func TestEachRepositoryHasItsReviewerBreakdown(t *testing.T) {
 		Collect(ctx, "homelab/board", board, "ai-bot", budgets{}, approvals{}, from, to, discard),
 		Collect(ctx, "homelab/quiet", forge.NewMemory(workflow.ExclusiveScopes), "ai-bot", budgets{}, nil, from, to, discard),
 		Collect(ctx, "homelab/gone", failingIssues{cqrs}, "ai-bot", budgets{}, approvals{}, from, to, discard),
+		Collect(ctx, "homelab/idle", forge.NewMemory(workflow.ExclusiveScopes), "ai-bot", budgets{}, approvals{}, from, to, discard),
 	}
-	for _, r := range repos[:3] {
+	for _, r := range append(repos[:3:3], repos[4]) {
 		if r.Err != nil {
 			t.Fatal(r.Err)
 		}
@@ -649,6 +651,7 @@ func TestEachRepositoryHasItsReviewerBreakdown(t *testing.T) {
 		"| **All** |",
 		"- homelab/cqrs: **Reviewer runs** (`reviewer`): 2 did their job, 0 failed, 0 deferred; 1 review recorded (review rounds plus approvals). More runs that did their job than reviews on: [homelab/cqrs #2](https://git/homelab/cqrs/issues/2) (+1).",
 		"- homelab/board: **Reviewer runs** (`reviewer`): 1 did their job, 0 failed, 0 deferred; 1 review recorded (review rounds plus approvals). No ticket has more runs that did their job than reviews.",
+		"- homelab/idle: **Reviewer runs** (`reviewer`): none in this period; 0 reviews recorded (review rounds plus approvals).",
 	} {
 		if !strings.Contains(outcomes, want) {
 			t.Errorf("Outcomes miss %q:\n%s", want, outcomes)
