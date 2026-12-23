@@ -1,28 +1,22 @@
-# The size budgets of the runner image: the one place they are kept. image/size-check.sh reads
-# them; .gitea/workflows/image.yaml (before the push) and `make size` run it.
+# The size limits of the runner image: the one place they are kept. image/size-check.sh reads them;
+# .gitea/workflows/image.yaml (before the push) and `make size` run it.
 #
-# One line per target/architecture: "<target>/<arch> <bytes>". The size is the uncompressed size of
-# the image, the sum of `docker history --human=false --format '{{.Size}}'` (what `docker image ls`
-# shows with the classic image store; `docker image inspect` .Size is the compressed size under the
-# containerd store).
+# The size is the uncompressed size of the image, the sum of
+# `docker history --human=false --format '{{.Size}}'` (what `docker image ls` shows with the classic
+# image store; `docker image inspect` .Size is the compressed size under the containerd store).
 #
-# Each budget is the size measured after the last deliberate change, plus a 10 % margin. A change
-# that makes an image larger on purpose (a CLI, Go or tool bump) raises its budget in the same pull
-# request, with the new measurement in the description. A new target or architecture needs a line
-# here, or the check fails.
-#
-# Measured on 2026-12-16 (image.yaml run 5845), in bytes: base/amd64 34746368, base/arm64
-# 34615296, go/amd64 784674816, go/arm64 821338112. Each budget is that * 1.1, rounded up.
-#
-# Base raised on 2026-12-21 (#481, image.yaml run 16096): the engine's growth since 2026-12-16 put
-# base/amd64 at 38244352, over its budget. base/amd64 is 38244352 * 1.1. base/arm64 was not
-# measured in that run, so it keeps its 2026-12-16 budget until an image.yaml run measures it.
-# The image check of pull request #486 measured base/amd64 at 38227968 the same day; the budget
-# keeps the larger measurement.
-#
-# base/arm64 raised on 2026-12-23 (#548, image.yaml run 18621): its first measurement since
-# 2026-12-16 put it at 38105088, over the budget it kept then. base/arm64 is 38105088 * 1.1.
-base/amd64 42068788
-base/arm64 41915597
-go/amd64 863142298
-go/arm64 903471924
+# Two checks:
+#   - The ceiling, on every run: one line per target/architecture, "<target>/<arch> <bytes>". It is a
+#     backstop against slow growth, far above today's sizes, so it is raised rarely and only on
+#     purpose, with the reason in a comment here. A new target or architecture needs a line, or the
+#     check fails.
+#   - The growth, on a pull request to main: one line "growth <bytes>", for every target and
+#     architecture. An image that is more than this larger than its published base image (:main for
+#     base, :main-go for go, of the same architecture) fails: this change grew it. A pull request
+#     that grows an image on purpose (a CLI, Go or tool bump) raises this line, with the reason in a
+#     comment; it stays raised until a later pull request lowers it.
+base/amd64 67108864
+base/arm64 67108864
+go/amd64 1073741824
+go/arm64 1073741824
+growth 5242880

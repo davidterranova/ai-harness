@@ -7,7 +7,9 @@ import (
 	"strings"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/cihandoff"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/gitops"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/usage"
 )
 
 // Agents may not push CI workflow files (gitops.ProtectedPrefixes): a pull request from a branch of
@@ -172,8 +174,51 @@ func codeFence(s string) string {
 	return strings.Repeat("`", max(3, longest+1))
 }
 
-// ciOnlyError ends a run whose only changes were to CI files: there is nothing to push, so no pull
-// request to hand them over in, and the run's report carries the patch instead.
+// handOver ends a round whose only changes were to CI files on a branch whose pull request is open
+// (#540): nothing is committed or pushed; the CI changes are handed over in a comment on pr, as a
+// delivered later round does, the description is rewritten when the agent gave one, and the ticket
+// moves on. A failure leaves the run to fail, and its report then holds the patch (ciStopped).
+func (r *stateRun) handOver(ctx context.Context, branch string, pr forge.PullRequest, report, description string) error {
+	s, number := r.s, r.is.Number
+	if description != "" {
+		body, err := s.rewritten(ctx, pr.Number, number, description)
+		if err != nil {
+			return err
+		}
+		if err := s.T.EditPullRequestBody(ctx, pr.Number, body); err != nil {
+			return fmt.Errorf("rewrite the description of %s: %w", pr.URL, err)
+		}
+	}
+	handoff := ciSection(r.ci, ciNotInDiff, fmt.Sprintf("on the branch `%s`, before you merge", branch))
+	if _, err := s.T.Comment(ctx, pr.Number, handoff+"\n"+r.closing(usage.OK)); err != nil {
+		return fmt.Errorf("hand the CI changes over on %s: %w", pr.URL, err)
+	}
+	next := r.nextState()
+	if next != nil {
+		if err := s.setStatus(ctx, number, next.Label); err != nil {
+			return err
+		}
+	}
+	s.setAgentLabel(ctx, number, "")
+	var b strings.Builder
+	fmt.Fprintf(&b, "📤 **The `%s` agent handed CI changes over on %s**; no file was pushed to `%s`.\n", r.agent.Name, pr.URL, branch)
+	if _, summary, ok := reportParts(report); ok && summary != "" {
+		fmt.Fprintf(&b, "\n%s\n", summary)
+	}
+	if description != "" {
+		b.WriteString("\nIt also rewrote the description of the pull request.\n")
+	}
+	fmt.Fprintf(&b, "\n> ⚠️ %s\n", ciNote(r.ci, "a comment on "+pr.URL))
+	if next != nil {
+		fmt.Fprintf(&b, "\nThe ticket moves to **%s**.\n", next.Column)
+	}
+	fmt.Fprintf(&b, "\n%s\n\n%s", r.closing(usage.OK), r.tag)
+	return s.finishRun(ctx, number, r.claim.ID, b.String())
+}
+
+// ciOnlyError ends a run whose only changes were to CI files on a branch with no open pull request:
+// there is nothing to push, so no pull request to hand them over in, and the run's report carries
+// the patch instead.
 type ciOnlyError struct{ ci ciChanges }
 
 func (e *ciOnlyError) Error() string {
