@@ -6,6 +6,7 @@ import (
 	"maps"
 	"slices"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 )
@@ -73,6 +74,9 @@ type Memory struct {
 	created map[int64][]time.Time
 	// runs holds the Actions runs SetRun seeded, by id.
 	runs map[int64]Run
+	// jobs and jobLogs hold what SetJobs and SetJobLog seeded, by run and by job id.
+	jobs    map[int64][]Job
+	jobLogs map[int64]string
 }
 
 // SetRun seeds an Actions run; a run that was not seeded is ErrNotFound.
@@ -94,6 +98,63 @@ func (m *Memory) Run(_ context.Context, id int64) (Run, error) {
 		return Run{}, ErrNotFound
 	}
 	return r, nil
+}
+
+// SetJobs seeds the jobs of a run, which RunJobs returns in this order.
+func (m *Memory) SetJobs(runID int64, jobs []Job) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.jobs == nil {
+		m.jobs = map[int64][]Job{}
+	}
+	m.jobs[runID] = slices.Clone(jobs)
+}
+
+// SetJobLog seeds the log of a job; a job whose log was not seeded is ErrNotFound.
+func (m *Memory) SetJobLog(jobID int64, log string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.jobLogs == nil {
+		m.jobLogs = map[int64]string{}
+	}
+	m.jobLogs[jobID] = log
+}
+
+// CommitRuns returns the seeded runs whose Commit is sha, newest (highest id) first.
+func (m *Memory) CommitRuns(_ context.Context, sha string) ([]Run, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var runs []Run
+	for _, r := range m.runs {
+		if sha != "" && r.Commit == sha {
+			runs = append(runs, r)
+		}
+	}
+	SortRunsNewestFirst(runs)
+	return runs, nil
+}
+
+// RunJobs returns the jobs SetJobs seeded for a run: none for a run SetRun seeded without jobs, and
+// ErrNotFound for a run neither seeded.
+func (m *Memory) RunJobs(_ context.Context, runID int64) ([]Job, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	jobs, ok := m.jobs[runID]
+	if _, run := m.runs[runID]; !ok && !run {
+		return nil, ErrNotFound
+	}
+	return slices.Clone(jobs), nil
+}
+
+// JobLog returns the log SetJobLog seeded, cut to its last JobLogLimit bytes, or ErrNotFound.
+func (m *Memory) JobLog(_ context.Context, jobID int64) (string, error) {
+	m.mu.Lock()
+	log, ok := m.jobLogs[jobID]
+	m.mu.Unlock()
+	if !ok {
+		return "", ErrNotFound
+	}
+	return ReadTail(strings.NewReader(log), JobLogLimit)
 }
 
 // now is a strictly increasing clock, so events made one after the other in a test are ordered.

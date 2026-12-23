@@ -166,14 +166,7 @@ func (c *Client) do(ctx context.Context, method, path string, body, out any) err
 		return err
 	}
 	if resp.StatusCode >= 300 {
-		var msg struct {
-			Message string `json:"message"`
-		}
-		_ = json.Unmarshal(raw, &msg)
-		if msg.Message == "" {
-			msg.Message = strings.TrimSpace(string(raw))
-		}
-		return &APIError{Method: method, Path: path, Status: resp.StatusCode, Message: msg.Message}
+		return apiError(method, path, resp.StatusCode, raw)
 	}
 	if out != nil && len(raw) > 0 {
 		if err := json.Unmarshal(raw, out); err != nil {
@@ -181,6 +174,18 @@ func (c *Client) do(ctx context.Context, method, path string, body, out any) err
 		}
 	}
 	return nil
+}
+
+// apiError is the error of a non-2xx answer, with the message of its JSON body, or the body itself.
+func apiError(method, path string, status int, raw []byte) *APIError {
+	var msg struct {
+		Message string `json:"message"`
+	}
+	_ = json.Unmarshal(raw, &msg)
+	if msg.Message == "" {
+		msg.Message = strings.TrimSpace(string(raw))
+	}
+	return &APIError{Method: method, Path: path, Status: status, Message: msg.Message}
 }
 
 // localNetworkHint explains a timeout reaching a private address: on macOS, a
