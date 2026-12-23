@@ -170,12 +170,13 @@ func TestTheFormatsCarryOlderEngineAndNeverReported(t *testing.T) {
 
 	out := write(t, r, "outcome", "csv")
 	cs, header := csvTables(t, out), outcomeHeader(t, out)
-	// The columns before this change, in their order (AC-24), then the two new ones.
+	// The columns before this change, in their order (AC-24), then the two new ones, then
+	// budget_raises_without_amount (#512).
 	want := []string{"table", "key", "question_rounds", "questions", "ok_rounds", "budget_raises", "budget_added_usd", "budget_refused",
 		"review_rounds", "approvals", "review_stops", "grants", "granted_rounds", "fix_rounds", "reviewed_tickets", "blocking_findings", "findings_by_class",
 		"failed_runs", "failed_turn_limit", "failed_timeout", "failed_job_deadline", "failed_checks", "failed_report", "failed_cannot_start", "failed_other",
 		"failed_not_recorded", "commands", "commands_by_verb", "refused_commands", "refused_by_verb", "command_tickets",
-		"failed_older_engine", "failed_never_reported"}
+		"failed_older_engine", "failed_never_reported", "budget_raises_without_amount"}
 	if !reflect.DeepEqual(header, want) {
 		t.Errorf("csv header\n%v\nwant\n%v", header, want)
 	}

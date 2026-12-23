@@ -112,6 +112,11 @@ type Record struct {
 	Size     string `json:"size,omitempty"`
 	Designed *bool  `json:"designed,omitempty"`
 	SizeCell *bool  `json:"size_cell,omitempty"`
+	// BudgetUSD is the ticket's budget the budget check settled for the record's segment, in USD, 0
+	// for no limit: the run's start for its own record (and a check-retry segment), the check found
+	// again at a turn-limit resume for that segment. Absent from a run whose start no budget check
+	// settled (an `/ai ask`, a line thread, a command's run) and from a record written before it existed.
+	BudgetUSD *float64 `json:"budget_usd,omitempty"`
 }
 
 // segmentID reads the run id of a resumed segment: "<run>-r<n>", n from 1.
@@ -219,6 +224,10 @@ type Run struct {
 	NeverReported bool
 	// Record is the run's record; nil when the comment has none that can be read.
 	Record *Record
+	// Budget is the ticket's budget the run's record holds (Record.BudgetUSD), or, for a refused run,
+	// the budget its "Ticket budget reached" text names; nil otherwise. A comment with a readable
+	// record never gives a refusal's budget.
+	Budget *float64
 }
 
 // Segment tells whether the run is a resumed segment of another: its record's run id has the "-r<n>"
@@ -307,6 +316,10 @@ func recordRun(rec Record) Run {
 	group, _ := SegmentOf(rec.RunID)
 	run := Run{Key: "run " + rec.RunID, Group: "run " + group, Agent: rec.Agent, CostUSD: rec.CostUSD,
 		Failed: rec.Outcome == Failed && !deferred, Deferred: deferred, Record: &rec}
+	if rec.BudgetUSD != nil {
+		b := *rec.BudgetUSD
+		run.Budget = &b
+	}
 	if run.Failed && KnownCause(rec.Cause) {
 		run.Cause = rec.Cause
 	}
@@ -389,6 +402,10 @@ const (
 	neverReportedText = "This run never reported"
 )
 
+// refusedBudget reads the budget a refusal at the ticket's budget names: its first "its budget is
+// $X.XX".
+var refusedBudget = regexp.MustCompile(`its budget is \$(\d+(?:\.\d+)?)`)
+
 // Failure reports whether a comment's text is that of a run that did not do its job. A record's
 // outcome is failed exactly for these comments.
 func Failure(body string) bool {
@@ -419,6 +436,11 @@ func fallback(body string) (Run, bool) {
 		switch {
 		case strings.Contains(body, budgetText):
 			run.Refused = true
+			if m := refusedBudget.FindStringSubmatch(body); m != nil {
+				if b, err := strconv.ParseFloat(m[1], 64); err == nil {
+					run.Budget = &b
+				}
+			}
 		case strings.Contains(body, jobDeadlineText):
 			run.Failed, run.Cause = true, CauseJobDeadline
 		default:
@@ -426,7 +448,7 @@ func fallback(body string) (Run, bool) {
 		}
 	}
 	if found && strings.Contains(body, DeferredMarker) {
-		run.Failed, run.Refused, run.Deferred, run.Cause = false, false, true, ""
+		run.Failed, run.Refused, run.Deferred, run.Cause, run.Budget = false, false, true, "", nil
 	}
 	run.NeverReported = run.Failed && strings.Contains(body, neverReportedText)
 	if found {

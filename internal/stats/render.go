@@ -143,6 +143,9 @@ type ticketJSON struct {
 	// A new field goes after every existing one, here and in totalJSON: scripts read the JSON and
 	// CSV outputs, whose columns follow these fields.
 	Deferred int `json:"deferred"`
+	// BudgetToday is set when the budget is today's, because the one in force at the ticket's last run
+	// is unknown; false for a pull request.
+	BudgetToday bool `json:"budget_today"`
 }
 
 type totalJSON struct {
@@ -160,7 +163,8 @@ type totalJSON struct {
 func ticketsJSON(rows []TicketRow) *[]ticketJSON {
 	out := make([]ticketJSON, 0, len(rows))
 	for _, t := range rows {
-		j := ticketJSON{Number: t.Number, Kind: "ticket", Title: t.Title, State: t.State(), SpendUSD: t.SpendUSD, Runs: t.Runs, Failed: t.Failed, Deferred: t.Deferred}
+		j := ticketJSON{Number: t.Number, Kind: "ticket", Title: t.Title, State: t.State(), SpendUSD: t.SpendUSD, Runs: t.Runs, Failed: t.Failed, Deferred: t.Deferred,
+			BudgetToday: t.BudgetToday && !t.Pull}
 		if t.Pull {
 			j.Kind = "pull"
 		} else {
@@ -270,7 +274,7 @@ func writeCSV(w io.Writer, server, repo string, r Report, by string) error {
 }
 
 func ticketsCSV(name string, rows []TicketRow) [][]string {
-	out := [][]string{{"table", "number", "kind", "title", "state", "spend_usd", "budget_usd", "share", "runs", "failed", "deferred"}}
+	out := [][]string{{"table", "number", "kind", "title", "state", "spend_usd", "budget_usd", "share", "runs", "failed", "deferred", "budget_today"}}
 	for _, j := range *ticketsJSON(rows) {
 		budget, share := "", ""
 		if j.BudgetUSD != nil {
@@ -279,7 +283,7 @@ func ticketsCSV(name string, rows []TicketRow) [][]string {
 		if j.Share != nil {
 			share = number(*j.Share)
 		}
-		out = append(out, []string{name, strconv.FormatInt(j.Number, 10), j.Kind, j.Title, j.State, number(j.SpendUSD), budget, share, strconv.Itoa(j.Runs), strconv.Itoa(j.Failed), strconv.Itoa(j.Deferred)})
+		out = append(out, []string{name, strconv.FormatInt(j.Number, 10), j.Kind, j.Title, j.State, number(j.SpendUSD), budget, share, strconv.Itoa(j.Runs), strconv.Itoa(j.Failed), strconv.Itoa(j.Deferred), strconv.FormatBool(j.BudgetToday)})
 	}
 	return out
 }

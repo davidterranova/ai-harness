@@ -28,8 +28,8 @@ func outcomeTickets() []Ticket {
 			{Kind: EventReviewStop, Agent: "reviewer", At: w51},
 			{Kind: EventReviewGrant, Agent: "reviewer", At: w51, Count: 2},
 			{Kind: EventReviewRestart, Agent: "reviewer", At: w51},
-			{Kind: EventBudgetRaise, Agent: NoAgent, At: w51, USD: 5},
-			{Kind: EventBudgetRaise, Agent: NoAgent, At: w51, USD: 2.5},
+			{Kind: EventBudgetRaise, Agent: NoAgent, At: w51, USD: 10},                      // adds $5 to the run's $5
+			{Kind: EventBudgetRaise, Agent: NoAgent, At: w51, USD: 12.5},                    // adds $2.50
 			{Kind: EventQuestion, Agent: "architect", At: w50.AddDate(0, 0, -30), Count: 9}, // before the period
 			{Kind: EventFinding, Agent: "reviewer", At: w51, Class: "test"},
 			{Kind: EventFinding, Agent: "reviewer", At: w51, Class: "test"},
@@ -37,7 +37,8 @@ func outcomeTickets() []Ticket {
 			{Kind: EventFinding, Agent: "reviewer", At: w50.AddDate(0, 0, -30), Class: "bug"}, // before the period
 		}, Runs: []Run{
 			{Agent: "implementer", At: w51, Refused: true},
-			{Agent: "implementer", At: w51, Failed: true}, // another failure
+			{Agent: "implementer", At: w51, Failed: true},   // another failure
+			{Agent: "implementer", At: w50, Budget: ptr(5)}, // the budget in force before the raises
 		}},
 		{Number: 6, Events: []Event{{Kind: EventReviewChanges, Agent: "reviewer", At: w50}}},
 	}
@@ -367,9 +368,13 @@ func TestCommandsCountByVerb(t *testing.T) {
 		t.Errorf("json total %+v", j)
 	}
 	total := csvTables(t, write(t, r, "outcome", "csv"))["outcome_total"][0]
-	// The command columns come before failed_older_engine and failed_never_reported (#514).
-	if tail := total[len(total)-7 : len(total)-2]; !reflect.DeepEqual(tail, []string{"5", "(unknown)=1;approve=1;retry=3", "2", "(unknown)=1;approve=1", "3"}) {
+	// The command columns come before failed_older_engine and failed_never_reported (#514), then
+	// budget_raises_without_amount (#512).
+	if tail := total[len(total)-8 : len(total)-3]; !reflect.DeepEqual(tail, []string{"5", "(unknown)=1;approve=1;retry=3", "2", "(unknown)=1;approve=1", "3"}) {
 		t.Errorf("csv total command columns %v", tail)
+	}
+	if last := total[len(total)-1]; last != "0" {
+		t.Errorf("csv total budget_raises_without_amount %q", last)
 	}
 }
 

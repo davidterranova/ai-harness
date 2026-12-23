@@ -247,11 +247,14 @@ func (c *collector) ticket(ctx context.Context, n int64, recent []item) (Ticket,
 	}
 	sort.SliceStable(items, func(i, j int) bool { return items[i].created.Before(items[j].created) })
 	wf := workflowOf(is)
+	var parsed []usage.Run
 	for _, it := range items {
 		for _, run := range c.runs.Add(it.number, it.id, it.author, it.body) {
 			t.Runs = append(t.Runs, toRun(run, it, wf))
+			parsed = append(parsed, run)
 		}
 	}
+	segmentStarts(t.Runs, parsed)
 	return t, nil
 }
 
@@ -395,7 +398,7 @@ func workflowOf(is forge.Issue) string {
 // the ticket's workflow.
 func toRun(r usage.Run, it item, ticketWorkflow string) Run {
 	out := Run{Agent: r.Agent, Workflow: ticketWorkflow, At: runTime(r, it.created), Failed: r.Failed, Deferred: r.Deferred, Refused: r.Refused, Continues: r.Continues, Cause: r.Cause,
-		Engine: r.Engine, NeverReported: r.NeverReported, Place: it.place()}
+		Engine: r.Engine, NeverReported: r.NeverReported, Place: it.place(), Budget: r.Budget}
 	if out.Agent == "" {
 		out.Agent = NotRecorded
 	}

@@ -36,7 +36,7 @@ func (g signals) Events(ctx context.Context, is forge.Issue, items stats.Items) 
 		return nil, fmt.Errorf("budget raises: %w", err)
 	}
 	for _, r := range raises {
-		out = append(out, stats.Event{Kind: stats.EventBudgetRaise, Agent: stats.NoAgent, At: r.At, USD: r.AddedUSD})
+		out = append(out, stats.Event{Kind: stats.EventBudgetRaise, Agent: stats.NoAgent, At: r.At, USD: r.USD})
 	}
 	reviews, err := g.s.ReviewOutcomes(ctx, is.Number, comments)
 	if err != nil {
