@@ -21,11 +21,13 @@ import (
 //
 // Where the handoff is decides where the patch goes (the checks come before any write, NFR-1):
 //   - the description of a bot PR, or a bot comment on it: that PR's head branch;
-//   - the ticket's report of a stopped run: the head branch of the ticket's open PR, or, with none,
-//     a new PR;
-//   - the ticket's report of a CI-only run: a new PR from ai-ci/<ticket>-<digest>. Its branch is not
+//   - the ticket's report of a stopped run or of a CI-only run: the head branch of the ticket's open
+//     PR (the one the command is posted on, or the one linked to the ticket), with the same checks as
+//     a PR's own handoff; with none, a new PR from ai-ci/<ticket>-<digest>. Its branch is not
 //     ai/<n>-…, and its description says Refs, so LinkedIssue does not take it for the ticket's PR
 //     and merging it does not close the ticket.
+//
+// A reply whose patch went to an existing PR names it (number and link) and its head branch.
 
 var (
 	digestArg  = regexp.MustCompile(`^[0-9a-f]{12}$`)
@@ -298,12 +300,9 @@ func (s *Service) applyHandoff(ctx context.Context, number int64, cmd Command, d
 	}
 	entries := changes.entries()
 
-	target := ciTarget{ticket: thread.ticket}
-	if !h.pull && strings.Contains(h.text, ciNotInBranch) {
-		// The run's agent changed only CI files: no branch of the ticket holds anything (case 4).
-	} else {
-		target.pr = thread.pr
-	}
+	// Every handoff goes to the pull request in play, a CI-only run's report on the ticket included
+	// (#543): the CI files then land with the code that uses them. With none, a new pull request.
+	target := ciTarget{ticket: thread.ticket, pr: thread.pr}
 	if why := s.checkTarget(target); why != "" {
 		return refuse(why)
 	}
@@ -446,8 +445,10 @@ func workflowsDenied(err error) bool {
 // finishApply opens the pull request of a new branch, edits the handoff and gives the reply. It is
 // also what a rerun does after a push that was not followed through (alreadyThere).
 func (s *Service) finishApply(ctx context.Context, number int64, cmd Command, digest string, h ciHandoff, target ciTarget, commit string, alreadyThere bool) (string, error) {
-	link := ""
-	if target.pr == nil {
+	var link string
+	if target.pr != nil {
+		link = fmt.Sprintf(" `%s` is the head branch of pull request #%d, %s.", target.branch, target.pr.Number, target.pr.URL)
+	} else {
 		pr, err := s.T.FindPullRequest(ctx, target.branch)
 		if errors.Is(err, forge.ErrNotFound) {
 			title := fmt.Sprintf("ci: apply the CI changes handed over in #%d", h.number)
