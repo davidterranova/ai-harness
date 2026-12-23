@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"strings"
 	"testing"
@@ -68,10 +69,34 @@ func TestAFirstRoundWithAHandoffOpensADraft(t *testing.T) {
 	digest := cihandoff.Digest(blocks[0].Patch)
 	gate := gateOf(pr.Body)
 	mustContain(t, "the block", gate, "⚠️ **Before merging**", "`.gitea/workflows/ci.yaml`", "`/ai apply-ci "+digest+"`", "`/ai dismiss-ci "+digest+"`", "the description")
-	if !strings.HasPrefix(nextactions.Strip(pr.Body), "Closes #4\n\ny") || !strings.HasSuffix(pr.Body, nextactions.End+"\n") {
+	stripped := nextactions.Strip(pr.Body)
+	if !strings.HasPrefix(stripped, "Closes #4\n\ny") || !strings.HasSuffix(pr.Body, nextactions.End+"\n") {
 		t.Errorf("description:\n%s", pr.Body)
 	}
+	// AC-3, FR-8: the patch stays in the CI section, below the summary.
+	if section := strings.Index(stripped, "ai-harness:ci-handoff"); section < 0 || strings.Index(stripped, "\ny") > section || !strings.Contains(stripped[section:], blocks[0].Patch) {
+		t.Errorf("the CI section is not below the summary:\n%s", stripped)
+	}
 	mustContain(t, "log", log.String(), "opened the pull request as a draft", "issue=4", "pull=900")
+}
+
+// AC-11, EC-6: a first round whose handoff is too large to show opens a draft whose block gives the
+// files and the by-hand step, with no digest.
+func TestAFirstRoundWithAHandoffTooLargeToShowOpensADraft(t *testing.T) {
+	runner := &scriptRunner{replies: []agent.Result{{Text: "COMMIT: build: x (#4)\n\ny"}}}
+	work := &fakeWork{changed: [][]string{{ciFile, "Makefile"}, {"Makefile"}},
+		patches: map[string]string{ciFile: patchFor(ciFile, ciBefore, strings.Repeat("line\n", ciPatchLimit/5+1))}}
+	mem, svc := workSetup(t, runner, work, nil)
+	runState(t, svc)
+	pr := mem.Pulls[0]
+	if !pr.Draft {
+		t.Error("the pull request is not a draft")
+	}
+	gate := gateOf(pr.Body)
+	mustContain(t, "the block", gate, "`"+ciFile+"`", "make the change by hand, then mark this pull request ready, or comment `/ai fix`")
+	if strings.Contains(gate, "/ai apply-ci") || strings.Contains(gate, "/ai dismiss-ci") {
+		t.Errorf("the block offers a command for a patch it cannot show:\n%s", gate)
+	}
 }
 
 // AC-12, TD-7: a platform without drafts gets the pull request ready, with the block, and the report
@@ -107,15 +132,24 @@ func TestAFirstRoundWithoutAHandoffOpensReady(t *testing.T) {
 	}
 }
 
-// AC-3, AC-4, FR-2: a later round that hands CI changes over turns the ready pull request into a
-// draft, and its description then starts with the block, which points at the comment.
+// AC-4, FR-2, EC-12: a later round that hands CI changes over, whether it changed other files too
+// (deliver) or only CI files (handOver), turns the ready pull request into a draft, and its
+// description then starts with the block, which points at the comment.
 func TestALaterRoundWithAHandoffMakesADraft(t *testing.T) {
-	for _, tt := range []struct{ name, reply string }{
-		{"without a new description", "COMMIT: ci: x (#4)\n\nDone."},
-		{"with a new description", "COMMIT: ci: x (#4)\n\nDone.\n\nPR_DESCRIPTION:\n## Summary\n\nNew."},
+	for _, tt := range []struct {
+		name, reply string
+		changed     [][]string
+	}{
+		{name: "a CI-only round", reply: "COMMIT: ci: x (#4)\n\nDone."},
+		{name: "a CI-only round with a new description", reply: "COMMIT: ci: x (#4)\n\nDone.\n\nPR_DESCRIPTION:\n## Summary\n\nNew."},
+		{name: "a round that changed other files too", reply: "COMMIT: ci: x (#4)\n\nDone.", changed: [][]string{{ciOnlyPath, "Makefile"}, {"Makefile"}}},
+		{name: "a round that changed other files too, with a new description", reply: "COMMIT: ci: x (#4)\n\nDone.\n\nPR_DESCRIPTION:\n## Summary\n\nNew.", changed: [][]string{{ciOnlyPath, "Makefile"}, {"Makefile"}}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			mem, _, svc, pr := ciRoundSetup(t, tt.reply)
+			mem, work, svc, pr := ciRoundSetup(t, tt.reply)
+			if tt.changed != nil {
+				work.changed = tt.changed
+			}
 			log := logTo(svc)
 			runState(t, svc)
 			got := pull(t, mem, pr.Number)
@@ -168,7 +202,75 @@ func TestTheParentPullRequestIsNeverGated(t *testing.T) {
 	}
 }
 
-// AC-10: `/ai resolve-conflicts` that hands CI changes over makes the pull request a draft.
+// AC-24, AC-25, FR-12: a part's pull request into its parent branch is gated: a handoff makes it a
+// draft and `/ai apply-ci` of its last handoff marks it ready, while the parent pull request stays the
+// draft it was.
+func TestAPartsPullRequestIsGatedAndItsParentLeftAlone(t *testing.T) {
+	ctx := context.Background()
+	ci := ciChanges{ciFile: patchFor(ciFile, ciBefore, ciAfter)}
+	digest := patchDigest(ci.patch())
+	runner := &scriptRunner{replies: []agent.Result{{Text: "COMMIT: feat: export (#6)\n\nExports."}}}
+	work := &fakeWork{changed: [][]string{{ciFile, "x.go"}, {"x.go"}}, patches: map[string]string{ciFile: ci[ciFile]}}
+	mem, svc := v7Setup(t, runner, "status/split", work)
+	parent := splitParent(t, mem, parentBranchOf5)
+	mem.AddIssue(6, true, "workflow/feature@7", "status/in-progress")
+	mem.LinkPart(6, 5)
+
+	if ran, err := svc.RunState(ctx, 6); err != nil || !ran {
+		t.Fatalf("RunState = %t, %v", ran, err)
+	}
+	part, err := mem.FindPullRequest(ctx, "ai/6-issue-6")
+	if err != nil || part.Base != parentBranchOf5 {
+		t.Fatalf("part's pull request = %+v, %v", part, err)
+	}
+	if !part.Draft {
+		t.Error("AC-24: the part's pull request is not a draft")
+	}
+	mustContain(t, "the part's block", gateOf(part.Body), "/ai apply-ci "+digest)
+	if got := pull(t, mem, parent.Number); !got.Draft || strings.Contains(got.Body, nextactions.GateBegin) {
+		t.Errorf("AC-24: the parent pull request: draft %t, description:\n%s", got.Draft, got.Body)
+	}
+
+	mem.SetFile(part.Head, ciFile, ciBefore)
+	mem.AddComment(part.Number, "dev", "/ai apply-ci "+digest)
+	if _, err := svc.HandleIssue(ctx, part.Number); err != nil {
+		t.Fatalf("HandleIssue: %v", err)
+	}
+	mustContain(t, "reply", lastComment(mem, part.Number), "✅ Applied the CI changes")
+	if got := pull(t, mem, part.Number); got.Draft || strings.Contains(got.Body, nextactions.GateBegin) {
+		t.Errorf("AC-25: the part's pull request: draft %t, description:\n%s", got.Draft, got.Body)
+	}
+	if got := pull(t, mem, parent.Number); !got.Draft {
+		t.Error("AC-25: the parent pull request is no longer a draft")
+	}
+}
+
+// AC-26, EC-14: `/ai resolve-conflicts` that hands CI changes over on a split ticket's parent pull
+// request leaves its draft status as it is and adds no block.
+func TestAResolutionOnTheParentPullRequestLeavesItsDraftStatus(t *testing.T) {
+	for _, draft := range []bool{false, true} {
+		t.Run(fmt.Sprintf("draft %t", draft), func(t *testing.T) {
+			e := newResolveEnv(t, "status/in-review", &fakeWork{merges: conflictIn("a.go"), changed: [][]string{{".github/workflows/x.yaml", "a.go"}, {"a.go"}}},
+				agent.Result{Text: "a.go: kept both"})
+			e.mem.AddComment(5, "ai-bot", fmt.Sprintf(parentBranchMarker, 5, e.pr.Head))
+			if draft {
+				if err := e.mem.MarkPullRequestDraft(context.Background(), e.pr.Number); err != nil {
+					t.Fatal(err)
+				}
+			}
+			e.command(t, e.pr.Number, "")
+			got := pull(t, e.mem, e.pr.Number)
+			if got.Draft != draft || strings.Contains(got.Body, nextactions.GateBegin) {
+				t.Errorf("draft %t, description:\n%s", got.Draft, got.Body)
+			}
+			if !strings.Contains(strings.Join(e.mem.Comments[e.pr.Number], "\n"), ".github/workflows/x.yaml") {
+				t.Error("the handoff was not posted")
+			}
+		})
+	}
+}
+
+// AC-4, FR-2: `/ai resolve-conflicts` that hands CI changes over makes the pull request a draft.
 func TestAResolutionWithAHandoffMakesADraft(t *testing.T) {
 	e := newResolveEnv(t, "status/in-review", &fakeWork{merges: conflictIn("a.go"), changed: [][]string{{".github/workflows/x.yaml", "a.go"}, {"a.go"}}},
 		agent.Result{Text: "a.go: kept both"})
@@ -228,11 +330,13 @@ func TestApplyCIReleasesTheGate(t *testing.T) {
 		name      string
 		another   bool
 		ready     bool // the pull request was marked ready by hand before the command
+		byHand    bool // a person made the pull request a draft, the engine did not hold it
 		wantDraft bool
 	}{
 		{name: "the last pending handoff marks it ready", wantDraft: false},
 		{name: "another pending handoff keeps it a draft", another: true, wantDraft: true},
 		{name: "a ready pull request is never made a draft", another: true, ready: true, wantDraft: false},
+		{name: "a draft a person made is marked ready", byHand: true, wantDraft: false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			e := newApplyEnv(t)
@@ -241,7 +345,11 @@ func TestApplyCIReleasesTheGate(t *testing.T) {
 			if tt.another {
 				e.mem.AddComment(pr.Number, "ai-bot", ciSection(other, ciNotInDiff, "on the branch"))
 			}
-			if note := e.svc.holdPull(ctx, 4, pr); note != "" {
+			if tt.byHand {
+				if err := e.mem.MarkPullRequestDraft(ctx, pr.Number); err != nil {
+					t.Fatal(err)
+				}
+			} else if note := e.svc.holdPull(ctx, 4, pr); note != "" {
 				t.Fatalf("hold: %s", note)
 			}
 			if tt.ready {
@@ -271,6 +379,55 @@ func TestApplyCIReleasesTheGate(t *testing.T) {
 	}
 }
 
+// AC-17, EC-8: `/ai apply-ci` with a wrong digest is refused before release, so the draft status and
+// the block stay as they were.
+func TestARefusedApplyCILeavesTheGateAlone(t *testing.T) {
+	ctx := context.Background()
+	e := newApplyEnv(t)
+	pr := e.botPull(t, "Closes #4\n\n"+ciSectionAt(e.ci, ciNotInDiff))
+	if note := e.svc.holdPull(ctx, 4, pr); note != "" {
+		t.Fatalf("hold: %s", note)
+	}
+	before := pull(t, e.mem, pr.Number)
+	if !before.Draft || gateOf(before.Body) == "" {
+		t.Fatalf("draft %t, description:\n%s", before.Draft, before.Body)
+	}
+	e.command(t, pr.Number, "000000000000")
+	got := pull(t, e.mem, pr.Number)
+	if !got.Draft || got.Body != before.Body {
+		t.Errorf("draft %t, description:\n%s\nwant:\n%s", got.Draft, got.Body, before.Body)
+	}
+	if len(e.work.applies) != 0 {
+		t.Errorf("applied: %s", e.written())
+	}
+}
+
+// AC-10, EC-5: a later handoff that names every file of the earlier one wholly replaces it: the block
+// lists only the later one, and the pull request stays a draft.
+func TestAWhollyReplacedHandoffLeavesTheBlock(t *testing.T) {
+	ctx := context.Background()
+	e := newApplyEnv(t)
+	pr := e.botPull(t, "Closes #4\n\n"+ciSectionAt(e.ci, ciNotInDiff))
+	if note := e.svc.holdPull(ctx, 4, pr); note != "" {
+		t.Fatalf("hold: %s", note)
+	}
+	later := ciChanges{ciFile: patchFor(ciFile, ciBefore, "on: [push]\n")}
+	laterDigest := patchDigest(later.patch())
+	e.mem.AddComment(pr.Number, "ai-bot", ciSection(later, ciNotInDiff, "on the branch"))
+	if note := e.svc.holdPull(ctx, 4, pr); note != "" {
+		t.Fatalf("hold: %s", note)
+	}
+	got := pull(t, e.mem, pr.Number)
+	if !got.Draft {
+		t.Error("the pull request is not a draft")
+	}
+	gate := gateOf(got.Body)
+	mustContain(t, "the block", gate, "/ai apply-ci "+laterDigest)
+	if strings.Contains(gate, e.digest) {
+		t.Errorf("the block still lists the replaced handoff:\n%s", gate)
+	}
+}
+
 // AC-13, NFR-2: a pull request that cannot be marked ready leaves the command's reply saying so.
 func TestApplyCIWhenTheReadyMarkFails(t *testing.T) {
 	ctx := context.Background()
@@ -290,12 +447,40 @@ func TestApplyCIWhenTheReadyMarkFails(t *testing.T) {
 	mustContain(t, "log", log.String(), "level=WARN", "cannot mark the pull request ready", "error=")
 }
 
-// TD-1: the next-actions sync never changes the draft status of a pull request.
+// AC-14, AC-28, TD-1: the next-actions sync never changes the draft status of a pull request, nor adds
+// or removes the block: a pull request a person marked ready stays ready with its block, and one
+// opened before this release stays ready without one.
 func TestTheSyncLeavesTheDraftStatusAlone(t *testing.T) {
-	e := newApplyEnv(t)
-	pr := e.botPull(t, "Closes #4\n\n"+ciSectionAt(e.ci, ciNotInDiff))
-	e.svc.syncNext(context.Background(), 4)
-	if got := pull(t, e.mem, pr.Number); got.Draft || strings.Contains(got.Body, nextactions.GateBegin) {
-		t.Errorf("draft %t, description:\n%s", got.Draft, got.Body)
+	ctx := context.Background()
+	for _, tt := range []struct {
+		name     string
+		held     bool // the engine held it, then a person marked it ready
+		wantGate bool
+	}{
+		{name: "marked ready by hand while a handoff is pending", held: true, wantGate: true},
+		{name: "opened before this release"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newApplyEnv(t)
+			pr := e.botPull(t, "Closes #4\n\n"+ciSectionAt(e.ci, ciNotInDiff))
+			if tt.held {
+				if note := e.svc.holdPull(ctx, 4, pr); note != "" {
+					t.Fatalf("hold: %s", note)
+				}
+				if err := e.mem.MarkPullRequestReady(ctx, pr.Number); err != nil {
+					t.Fatal(err)
+				}
+			}
+			before := pull(t, e.mem, pr.Number)
+			e.svc.syncNext(ctx, 4)
+			got := pull(t, e.mem, pr.Number)
+			if got.Draft || gateOf(got.Body) != gateOf(before.Body) || (gateOf(got.Body) != "") != tt.wantGate {
+				t.Errorf("draft %t, description:\n%s", got.Draft, got.Body)
+			}
+			// The sync adds its own next-actions block at the end; the rest stays as it was.
+			if strings.TrimSpace(nextactions.Strip(got.Body)) != strings.TrimSpace(nextactions.Strip(before.Body)) {
+				t.Errorf("the description changed:\n%s\nwant:\n%s", got.Body, before.Body)
+			}
+		})
 	}
 }

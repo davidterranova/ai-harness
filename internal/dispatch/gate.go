@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 
-	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/cihandoff"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/nextactions"
 )
@@ -124,7 +123,8 @@ func (s *Service) holdPull(ctx context.Context, ticket int64, pr forge.PullReque
 // has nothing left to do (TD-5). A platform without drafts gets it opened once more, ready, with the
 // same body (TD-7); note then says so for the run's report.
 func (s *Service) createPull(ctx context.Context, ticket int64, pr forge.PullRequest) (opened forge.PullRequest, note string, err error) {
-	pending := nextactions.CurrentPatches([]cihandoff.Text{{Body: nextactions.Strip(pr.Body), Where: "the description"}})
+	// A new pull request has no comments: its pending handoffs are those of its description (TD-4).
+	pending := nextactions.CurrentPatches(nextactions.BotTexts(forge.PullRequest{Body: nextactions.Strip(pr.Body), Author: s.Bot}, nil, s.Bot))
 	if len(pending) > 0 {
 		parent, err := s.isParentHead(ctx, ticket, pr.Head)
 		if err != nil {
