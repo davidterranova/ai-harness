@@ -21,6 +21,9 @@ const (
 	rankDiscussion = iota + 1
 	rankReviewFeedback
 	rankDescription
+	// rankHandoffPatches is the reviewer's current CI patches (#541): cut after the description, whose
+	// patches they replace, and before the design.
+	rankHandoffPatches
 	rankDesign
 	rankPreviousReview
 	rankRefined
@@ -427,6 +430,10 @@ const (
 	findingsPart     = "the challenge's findings"
 	wholeFeaturePart = "the note on the whole feature"
 	optInPart        = "the opt-in test suites"
+	// ciHandoffsPart is the reviewer's index of the pull request's CI handoffs, ciPatchesPart their
+	// current patches (#541).
+	ciHandoffsPart = "the CI handoffs"
+	ciPatchesPart  = "the current CI patches"
 	// previousReviewPart is the previous review in a later review round.
 	previousReviewPart = "the previous review"
 )

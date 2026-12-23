@@ -530,10 +530,11 @@ func (rr *resolveRun) resolve(ctx context.Context) error {
 	if len(r.ci) > 0 {
 		byCommand := s.isBot(rr.pr.Author)
 		handoff := rr.ciSection(ciNotInDiff, fmt.Sprintf("on the branch `%s`, before you merge", head))
-		if _, err := s.T.Comment(ctx, rr.pr.Number, handoff+"\n\n"+r.closing(usage.OK)); err != nil {
+		if posted, err := s.T.Comment(ctx, rr.pr.Number, handoff+"\n\n"+r.closing(usage.OK)); err != nil {
 			s.Log.Error("cannot hand the CI changes over", rr.logAttrs("error", err)...)
 			note = ciNoteFor(r.ci, "the report below, since the comment on "+rr.pr.URL+" failed", byCommand) + "\n\n" + handoff
 		} else {
+			s.markReplaced(ctx, r.is.Number, rr.pr, posted)
 			note = ciNoteFor(r.ci, "a comment on "+rr.pr.URL, byCommand)
 		}
 	}

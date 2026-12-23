@@ -151,12 +151,17 @@ type Handoff struct {
 	Text Text
 	// Start is where the patch's block starts in Text.Body; -1 for a handoff too large to show.
 	Start int
+	// MarkEnd is where its marker ends in Text.Body.
+	MarkEnd int
 	// Patch and Digest are empty for a handoff too large to show.
 	Patch, Digest string
 	// Entries are the blobs its marker names.
 	Entries []Entry
 	// Files are the files it hands over; Latest those of them that no later handoff names.
 	Files, Latest []string
+	// Replaced are the files of Files that are not in Latest, in the order of Files, each with the
+	// handoff that holds its current change.
+	Replaced []Replacement
 	// AppliedIn is the commit an applied marker for Digest names; DismissedBy the login a dismissed
 	// marker names. Only markers that start a line of Text.Body count.
 	AppliedIn, DismissedBy string
@@ -175,7 +180,7 @@ func Read(texts []Text) []Handoff {
 			if i+1 < len(marks) {
 				end = marks[i+1][0]
 			}
-			h := Handoff{Text: t, Start: -1, Entries: markerEntries(t.Body[m[2]:m[3]])}
+			h := Handoff{Text: t, Start: -1, MarkEnd: m[1], Entries: markerEntries(t.Body[m[2]:m[3]])}
 			for _, b := range blocks {
 				if b.Start >= m[1] && b.Start < end {
 					h.Start, h.Patch = b.Start, b.Patch
@@ -197,7 +202,9 @@ func Read(texts []Text) []Handoff {
 	}
 	for i := range out {
 		for _, f := range out[i].Files {
-			if !namedIn(out[i+1:], f) {
+			if by := lastNaming(out, i+1, f); by >= 0 {
+				out[i].Replaced = append(out[i].Replaced, Replacement{File: f, By: by})
+			} else {
 				out[i].Latest = append(out[i].Latest, f)
 			}
 		}
@@ -205,13 +212,36 @@ func Read(texts []Text) []Handoff {
 	return out
 }
 
-func namedIn(hs []Handoff, path string) bool {
-	for _, h := range hs {
-		for _, f := range h.Files {
+// Replacement is a file of a handoff that a later handoff names: By is the index, in the slice Read
+// returns, of the last handoff that names it, which holds the file's current change.
+type Replacement struct {
+	File string
+	By   int
+}
+
+// lastNaming is the index of the last handoff at or after from that names path, -1 when none does.
+func lastNaming(hs []Handoff, from int, path string) int {
+	for i := len(hs) - 1; i >= from; i-- {
+		for _, f := range hs[i].Files {
 			if f == path {
-				return true
+				return i
 			}
 		}
 	}
-	return false
+	return -1
 }
+
+// Current keeps the handoffs that are left to apply: no applied or dismissed marker, and at least one
+// file no later handoff names. They come newest first.
+func Current(hs []Handoff) []Handoff {
+	var out []Handoff
+	for i := len(hs) - 1; i >= 0; i-- {
+		if h := hs[i]; h.AppliedIn == "" && h.DismissedBy == "" && len(h.Latest) > 0 {
+			out = append(out, h)
+		}
+	}
+	return out
+}
+
+// Settled tells whether a person acted on the handoff: it is applied or dismissed.
+func (h Handoff) Settled() bool { return h.AppliedIn != "" || h.DismissedBy != "" }

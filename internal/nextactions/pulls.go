@@ -39,28 +39,35 @@ func LinkedIssue(pr forge.PullRequest) (int64, bool) {
 	return 0, false
 }
 
-// Patch is a CI patch a pull request hands over and no command applied yet.
+// Patch is a CI patch a pull request hands over that is left to apply (cihandoff.Current).
 type Patch struct {
 	// Digest is the patch's digest for `/ai apply-ci`; empty for a handoff too large to show.
 	Digest string
-	// Files are the files the patch changes.
+	// Files are the files it is current for: no later handoff names them.
 	Files []string
 	// Where says where the patch is, in Markdown: the description, or a link to a comment.
 	Where string
+	// Replaced are its files a later handoff replaced, each with that handoff.
+	Replaced []Replaced
 }
 
-// PatchesIn lists the patches not yet applied that a text of the harness shows, in order. where says
-// where the text is (see Patch).
-func PatchesIn(text, where string) []Patch {
-	applied := cihandoff.Applied(text)
+// Replaced is a file of a patch that a later handoff replaced: Digest (empty when it is too large to
+// show) and Where name the handoff that holds the file's current change.
+type Replaced struct {
+	File, Digest, Where string
+}
+
+// CurrentPatches lists the handoffs of the harness's texts of a pull request, in thread order, that
+// are left to apply (cihandoff.Current), newest first. A wholly replaced handoff is not listed.
+func CurrentPatches(texts []cihandoff.Text) []Patch {
+	hs := cihandoff.Read(texts)
 	var out []Patch
-	for _, b := range cihandoff.Blocks(text) {
-		if d := cihandoff.Digest(b.Patch); !applied[d] {
-			out = append(out, Patch{Digest: d, Files: cihandoff.Paths(b.Patch), Where: where})
+	for _, h := range cihandoff.Current(hs) {
+		p := Patch{Digest: h.Digest, Files: h.Latest, Where: h.Text.Where}
+		for _, r := range h.Replaced {
+			p.Replaced = append(p.Replaced, Replaced{File: r.File, Digest: hs[r.By].Digest, Where: hs[r.By].Text.Where})
 		}
-	}
-	if len(out) == 0 && cihandoff.HoldsTooLarge(text) {
-		out = append(out, Patch{Files: cihandoff.MarkedPaths(text), Where: where})
+		out = append(out, p)
 	}
 	return out
 }
@@ -69,18 +76,35 @@ func writePatches(b *strings.Builder, patches []Patch) {
 	if len(patches) == 0 {
 		return
 	}
-	b.WriteString("\n**CI changes to apply** (comment the command on this pull request):\n\n")
+	b.WriteString("\n**CI changes to apply** (comment the command on this pull request, newest first):\n\n")
 	for _, p := range patches {
 		files := "the CI files it hands over"
 		if len(p.Files) > 0 {
 			files = quoteAll(p.Files)
 		}
+		files += replacedNote(p.Replaced)
 		if p.Digest == "" {
 			fmt.Fprintf(b, "- %s, in %s: too large to apply by command. Apply them by hand, or comment `/ai fix`.\n", files, p.Where)
 			continue
 		}
 		fmt.Fprintf(b, "- `/ai apply-ci %s`: apply the patch to %s, in %s.\n", p.Digest, files, p.Where)
 	}
+}
+
+// replacedNote names, after a partly replaced patch's files, the handoff each replaced file is in.
+func replacedNote(rs []Replaced) string {
+	if len(rs) == 0 {
+		return ""
+	}
+	var parts []string
+	for _, r := range rs {
+		in := "a handoff too large to show, in " + r.Where
+		if r.Digest != "" {
+			in = "`" + r.Digest + "`"
+		}
+		parts = append(parts, fmt.Sprintf("`%s` is in %s", r.File, in))
+	}
+	return " (" + strings.Join(parts, "; ") + ")"
 }
 
 // MaxSuitePaths is how many matched paths a suite's line shows; the rest are counted, so a broad rule
@@ -311,18 +335,13 @@ func (p *Pulls) suites(ctx context.Context, pr forge.PullRequest, body string) (
 	return optin.Due(p.Rules, files, Records(body)), nil
 }
 
-// patches lists the patches of the pull request that no command applied: the description's, then
-// those of the harness's comments, oldest first.
+// patches lists the handoffs of the pull request that are left to apply, newest first
+// (CurrentPatches): its description, body, and the harness's comments.
 func (p *Pulls) patches(ctx context.Context, pr forge.PullRequest, body string) ([]Patch, error) {
-	out := PatchesIn(Strip(body), "the description")
 	comments, err := p.T.ListComments(ctx, pr.Number)
 	if err != nil {
 		return nil, fmt.Errorf("list comments of #%d: %w", pr.Number, err)
 	}
-	for _, c := range comments {
-		if strings.EqualFold(c.Author, p.Bot) {
-			out = append(out, PatchesIn(c.Body, fmt.Sprintf("[a comment](%s#issuecomment-%d)", pr.URL, c.ID))...)
-		}
-	}
-	return out, nil
+	pr.Body = Strip(body)
+	return CurrentPatches(BotTexts(pr, comments, p.Bot)), nil
 }

@@ -316,7 +316,7 @@ func (r *stateRun) gatherReview(ctx context.Context, pr forge.PullRequest, revie
 	}
 	rr.Mode, rr.Reason = s.roundMode(ctx, number, pr, rr.Prev, reviewed)
 	s.Log.Info("review round", "issue", number, "agent", r.agent.Name, "round", in.round, "cap", in.cap, "mode", rr.Mode, "reason", rr.Reason, "previous_review", prevID)
-	in.task = ReviewTask(s.Repo, r.is, pr, checks, rr).and(s.technicalDesign(ctx, r.is.Body)...).and(s.optInSection(ctx, number, pr)...)
+	in.task = ReviewTask(s.Repo, r.is, pr, checks, rr).and(s.technicalDesign(ctx, r.is.Body)...).and(s.optInSection(ctx, number, pr)...).and(s.ciHandoffSections(ctx, number, pr)...)
 	if own, ok, err := s.ownParentBranch(ctx, number, r.w); err != nil {
 		return reviewInputs{}, err
 	} else if ok && own == pr.Head {

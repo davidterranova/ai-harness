@@ -190,9 +190,11 @@ func (r *stateRun) handOver(ctx context.Context, branch string, pr forge.PullReq
 		}
 	}
 	handoff := ciSection(r.ci, ciNotInDiff, fmt.Sprintf("on the branch `%s`, before you merge", branch))
-	if _, err := s.T.Comment(ctx, pr.Number, handoff+"\n"+r.closing(usage.OK)); err != nil {
+	posted, err := s.T.Comment(ctx, pr.Number, handoff+"\n"+r.closing(usage.OK))
+	if err != nil {
 		return fmt.Errorf("hand the CI changes over on %s: %w", pr.URL, err)
 	}
+	s.markReplaced(ctx, number, pr, posted)
 	next := r.nextState()
 	if next != nil {
 		if err := s.setStatus(ctx, number, next.Label); err != nil {

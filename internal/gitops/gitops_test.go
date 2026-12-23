@@ -1115,3 +1115,29 @@ func TestFetchRefLastCommitBeforeCheckoutAndSetRef(t *testing.T) {
 		t.Errorf("origin/main %s, want %s", got, c2)
 	}
 }
+
+func TestFileAtHeadReadsTheCheckedOutCommit(t *testing.T) {
+	ctx := context.Background()
+	r := setup(t)
+	// A change in the working tree is not HEAD's.
+	if err := os.WriteFile(filepath.Join(r.Dir, ".gitea", "workflows", "ci.yaml"), []byte("edited\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	blob := strings.TrimSpace(run(t, r.Dir, "git", "rev-parse", "HEAD:.gitea/workflows/ci.yaml"))
+	tests := []struct {
+		path string
+		want HeadFile
+	}{
+		{".gitea/workflows/ci.yaml", HeadFile{Content: "on: push\n", SHA: blob, Found: true}},
+		{".gitea/workflows/missing.yaml", HeadFile{}},
+		{".gitea", HeadFile{}}, // a directory is no file
+	}
+	for _, tt := range tests {
+		t.Run(tt.path, func(t *testing.T) {
+			got, err := r.FileAtHead(ctx, tt.path)
+			if err != nil || got != tt.want {
+				t.Errorf("FileAtHead(%s) = %+v, %v; want %+v", tt.path, got, err, tt.want)
+			}
+		})
+	}
+}

@@ -54,7 +54,7 @@ func TestApplyCICommitsOnlyThePatch(t *testing.T) {
 	if err := r.ResetBranch(ctx, "ai-ci/1-abc", "main"); err != nil {
 		t.Fatal(err)
 	}
-	sha, err := r.ApplyCI(ctx, patch, "ci: apply the CI changes handed over in #5\n\nRequested by @dev", want)
+	sha, err := r.ApplyCI(ctx, patch, "ci: apply the CI changes handed over in #5\n\nRequested by @dev", want, nil)
 	if err != nil || len(sha) != 12 {
 		t.Fatalf("ApplyCI = %q, %v", sha, err)
 	}
@@ -80,7 +80,7 @@ func TestApplyCIRefusesAPathOutsideTheProtectedPrefixes(t *testing.T) {
 	run(t, r.Dir, "git", "checkout", "--quiet", "--", "README.md")
 	head := run(t, r.Dir, "git", "rev-parse", "HEAD")
 	m := indexBlobs.FindStringSubmatch(patch)
-	_, err := r.ApplyCI(ctx, patch, "ci: apply", []PathBlob{{Path: "README.md", Blob: m[2]}})
+	_, err := r.ApplyCI(ctx, patch, "ci: apply", []PathBlob{{Path: "README.md", Blob: m[2]}}, nil)
 	if !errors.Is(err, ErrPatch) {
 		t.Fatalf("ApplyCI = %v, want ErrPatch", err)
 	}
@@ -145,7 +145,7 @@ func TestApplyCIRefusesAndLeavesTheTreeClean(t *testing.T) {
 			}
 			patch, want = tt.setup(t, r, patch, want)
 			head := run(t, r.Dir, "git", "rev-parse", "HEAD")
-			_, err := r.ApplyCI(ctx, patch, "ci: apply", want)
+			_, err := r.ApplyCI(ctx, patch, "ci: apply", want, nil)
 			if err == nil {
 				t.Fatal("ApplyCI succeeded")
 			}
@@ -159,6 +159,59 @@ func TestApplyCIRefusesAndLeavesTheTreeClean(t *testing.T) {
 				if changed, _ := r.Changed(ctx); len(changed) != 0 {
 					t.Errorf("the tree is not clean: %v", changed)
 				}
+			}
+		})
+	}
+}
+
+func TestApplyCIWithIncludeAppliesOnlyThoseFiles(t *testing.T) {
+	tests := []struct {
+		name    string
+		include []string
+		want    func(all []PathBlob) []PathBlob
+		files   string // the files of the commit, when it succeeds
+		errPat  bool
+	}{
+		{
+			name:    "one file of two",
+			include: []string{".gitea/workflows/new.yaml"},
+			want:    func(all []PathBlob) []PathBlob { return all[1:] },
+			files:   ".gitea/workflows/new.yaml",
+		},
+		{
+			name:    "a glob that would widen the apply",
+			include: []string{".gitea/workflows/*.yaml"},
+			want:    func([]PathBlob) []PathBlob { return nil },
+			errPat:  true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := context.Background()
+			r := setup(t)
+			patch, all := handedOver(t, r)
+			if err := r.ResetBranch(ctx, "ai-ci/1-abc", "main"); err != nil {
+				t.Fatal(err)
+			}
+			head := run(t, r.Dir, "git", "rev-parse", "HEAD")
+			_, err := r.ApplyCI(ctx, patch, "ci: apply", tt.want(all), tt.include)
+			if tt.errPat {
+				if !errors.Is(err, ErrPatch) {
+					t.Fatalf("ApplyCI = %v, want ErrPatch", err)
+				}
+				if run(t, r.Dir, "git", "rev-parse", "HEAD") != head {
+					t.Error("a commit was made")
+				}
+				if changed, _ := r.Changed(ctx); len(changed) != 0 {
+					t.Errorf("the tree is not clean: %v", changed)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := strings.TrimSpace(run(t, r.Dir, "git", "show", "--format=", "--name-only", "HEAD")); got != tt.files {
+				t.Errorf("the commit changes %q, want %q", got, tt.files)
 			}
 		})
 	}

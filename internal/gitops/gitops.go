@@ -16,6 +16,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/cihandoff"
 )
 
 // ProtectedPrefixes are paths an agent may not change: a same-repository pull request runs CI with
@@ -242,6 +244,29 @@ func (r Repo) unshallow(ctx context.Context, branch, base string) error {
 func (r Repo) HeadCommit(ctx context.Context) (string, error) {
 	out, err := r.git(ctx, "rev-parse", "--verify", "HEAD")
 	return strings.TrimSpace(out), err
+}
+
+// HeadFile is a file of the checked-out HEAD; Found is false when HEAD has no such file. It is the
+// file cihandoff's rule reads (TD-6), so a checkout is a tree like the default branch.
+type HeadFile = cihandoff.File
+
+// FileAtHead reads a file of the checked-out HEAD, its content and its blob, without touching the
+// working tree.
+func (r Repo) FileAtHead(ctx context.Context, path string) (HeadFile, error) {
+	out, err := r.git(ctx, "ls-tree", "-z", "HEAD", "--", path)
+	if err != nil {
+		return HeadFile{}, err
+	}
+	meta, name, ok := strings.Cut(strings.TrimSuffix(out, "\x00"), "\t")
+	fields := strings.Fields(meta) // mode type blob
+	if !ok || name != path || len(fields) != 3 || fields[1] != "blob" {
+		return HeadFile{}, nil
+	}
+	content, err := r.git(ctx, "cat-file", "blob", fields[2])
+	if err != nil {
+		return HeadFile{}, err
+	}
+	return HeadFile{Content: content, SHA: fields[2], Found: true}, nil
 }
 
 // Ancestry is how a commit stands to the checked-out HEAD.
