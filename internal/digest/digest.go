@@ -1,6 +1,7 @@
 // Package digest builds the weekly report of the harness: for each onboarded repository, its open
 // tickets by status, the agent runs of the period, their failures and their estimated cost, the
-// tickets and the CI handoffs of merged pull requests waiting for a human, the refiner's activity, and
+// tickets and the CI handoffs of merged pull requests waiting for a human, the entries waiting for a
+// release and the last release (releases.go), the refiner's activity, and
 // the spend against budget of each ticket with a run in the period. The runs come from the
 // aggregation of `harness stats` (internal/stats).
 // It is the read-only, cross-repository view (D11); tickets and boards stay in their repositories.
@@ -27,6 +28,7 @@ type Source interface {
 	ListIssues(ctx context.Context, f forge.ListFilter) ([]forge.Issue, error)
 	DefaultBranch(ctx context.Context) (string, error)
 	FileContent(ctx context.Context, branch, path string) (content, sha string, err error)
+	ReleaseSource
 }
 
 // Repo is the digest of one repository.
@@ -55,7 +57,10 @@ type Repo struct {
 	// number, oldest first within one; HandoffErrors the pull requests that could not be read for them.
 	Handoffs      []HandoffEntry
 	HandoffErrors []HandoffError
-	Err           error // the repository could not be read
+	// Releases is the release section, read from the checkout the digest runs in (ReadReleases); nil
+	// leaves the section out.
+	Releases *Releases
+	Err      error // the repository could not be read
 }
 
 // RefinerAgent names the agent whose activity Refinement counts.
@@ -312,6 +317,7 @@ func Render(repos []Repo, from, to time.Time, serverURL string) string {
 		b.WriteString("Nothing: no open ticket is failed, waiting for an answer or paused, and no merged pull request left a CI change unapplied.\n")
 	}
 
+	renderReleases(&b, repos)
 	renderRefinement(&b, repos)
 	renderOutcomes(&b, repos, serverURL)
 	renderProblems(&b, repos, serverURL)
