@@ -15,7 +15,11 @@ func TestMemoryConformance(t *testing.T) {
 		m := forge.NewMemory(forgetest.Scopes)
 		m.Permissions[m.Bot] = forge.PermissionWrite
 		fork := m.AddForkPullRequest(forge.PullRequest{Head: "forgetest-fork", Base: "main", Title: "from a fork", Author: "someone"}, "someone/fork")
-		return forgetest.Fixture{Forge: m, Login: m.Bot, Branch: memoryBranch(m), LineComment: memoryLineComment(m), Runs: memoryRuns(m), ForkPull: &fork}
+		tagged := time.Date(2026, 12, 15, 9, 30, 0, 0, time.FixedZone("CET", 3600))
+		m.SetTag("v0.1.0", tagged.Add(-time.Hour))
+		m.SetTag("v0.2.0", tagged)
+		return forgetest.Fixture{Forge: m, Login: m.Bot, Branch: memoryBranch(m), LineComment: memoryLineComment(m), Runs: memoryRuns(m), ForkPull: &fork,
+			Tag: "v0.2.0", TagDate: tagged}
 	})
 }
 
