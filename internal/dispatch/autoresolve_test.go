@@ -192,8 +192,11 @@ func TestAutoResolveHoldsAndSkips(t *testing.T) {
 		"a fork": {func(_ *testing.T, e *resolveEnv) {
 			e.mem.Pulls[0].Fork, e.mem.Pulls[0].HeadRepo = true, "someone/fork"
 		}, ""},
-		"a person's pull request":       {func(_ *testing.T, e *resolveEnv) { e.mem.Pulls[0].Author = "dev" }, ""},
-		"a pull request into the trunk": {func(_ *testing.T, e *resolveEnv) { e.mem.Pulls[0].Base = "main" }, ""},
+		"a person's pull request": {func(_ *testing.T, e *resolveEnv) { e.mem.Pulls[0].Author = "dev" }, ""},
+		"into the trunk, clean": {func(_ *testing.T, e *resolveEnv) {
+			e.mem.Pulls[0].Base = "main"
+			e.mem.SetMergeState(900, forge.MergeClean)
+		}, ""},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {

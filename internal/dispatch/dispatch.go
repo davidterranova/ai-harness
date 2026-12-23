@@ -143,6 +143,9 @@ type Service struct {
 	Deadline   time.Time
 	JobTimeout time.Duration
 	Now        func() time.Time
+	// Wait waits for d or until ctx is done: between two reads of a pull request's unknown merge state
+	// (#571). A timer when nil.
+	Wait func(ctx context.Context, d time.Duration) error
 	// LabelJobs tells whether the platform starts a job for the bot's label changes (Gitea does,
 	// GitHub does not). It only words the note of an agent that an engine-made move did not start in
 	// this job (TD-1, A-16): that job runs it, or a person comments `/ai retry`.
