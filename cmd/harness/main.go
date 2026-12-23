@@ -382,6 +382,8 @@ func runDispatch(ctx context.Context, opt options, issue int64, jobTimeout time.
 		LabelJobs: startsLabelJobs(client.Kind()),
 		// Before the first agent call of each run base and subagent plan, at no Claude cost (#474).
 		Preflight: newPreflight(sb, proj.Checks),
+		// Before each agent call that relies on full texts, inside the job's sandbox (#548).
+		TextProbe: newTextProbe(sb),
 	}
 	work := gitops.Repo{
 		// Asked before each fetch and push: a GitHub App's token is renewed mid-run (G14).

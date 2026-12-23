@@ -363,6 +363,29 @@ func TestSandboxIntegrationFullTexts(t *testing.T) {
 	})
 }
 
+// #548 FR-4, AC-8: in the real sandbox, the text probe passes the run's own full text, and returns a
+// file the sandbox hides (another run's directory, not bound) and one that was removed.
+func TestSandboxIntegrationTextProbe(t *testing.T) {
+	sb := itSandbox(t)
+	dir := itCheckout(t)
+	texts, path := itTextDir(t, dir, "the whole text\n")
+	_, hidden := itTextDir(t, dir, "another run's text\n")
+	probe := newTextProbe(sb)
+	req := agent.Request{Agent: agent.Agent{Name: "implementer"}, Dir: dir, Texts: texts.Path()}
+	if got, err := probe(context.Background(), req, []string{path}); err != nil || got != "" {
+		t.Errorf("probe of the run's own text = %q, %v; want it readable", got, err)
+	}
+	if got, err := probe(context.Background(), req, []string{path, hidden}); err != nil || got != hidden {
+		t.Errorf("probe of a hidden text = %q, %v; want %s", got, err, hidden)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := probe(context.Background(), req, []string{path}); err != nil || got != path {
+		t.Errorf("probe of a removed text = %q, %v; want %s", got, err, path)
+	}
+}
+
 // AC-8, AC-9: the Go proxy and the checksum database are reachable by default, an added domain is,
 // and a domain that is not listed is not. Needs the network.
 func TestSandboxIntegrationAllowlist(t *testing.T) {

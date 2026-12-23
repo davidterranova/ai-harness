@@ -139,6 +139,11 @@ type Service struct {
 	// Preflight checks a run's environment before its first agent call, with no Claude call (#474); nil
 	// skips the gate. cmd/harness fills it from the job's sandbox and the loaded project.yaml.
 	Preflight Preflight
+	// TextProbe checks, before an agent call that relies on full texts, that each of paths is readable
+	// inside the job's sandbox, through the shell prefix a call of req gets (#548, FR-4). It returns the
+	// first path that is not, or an error when the probe itself could not run. Nil when the job's calls
+	// run without a sandbox (EC-5); its outcome is never cached.
+	TextProbe func(ctx context.Context, req agent.Request, paths []string) (unreadable string, err error)
 
 	// preflights holds the preflight outcomes of this job, by run base and subagent definitions (FR-12).
 	preflights map[preflightKey]preflight.Report
