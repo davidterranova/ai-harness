@@ -35,7 +35,7 @@ Wrap with context where the layer adds meaning: `fmt.Errorf("list comments of #%
 
 ## Checks
 
-`make check` runs what CI runs (`fmt-check`, `vet`, `lint`, `test`, `validate`). Run `make fmt` before committing. `make test-race` is not part of CI; run it before pushing code with concurrency. `internal/makefile` tests that the Makefile matches CI, so change them together.
+`make check` runs what CI runs (`fmt-check`, `vet`, `lint`, `test`, `validate`). Run `make fmt` before committing. `make test-race` is not part of `make check`: CI runs it in its own `race` job, on the amd64 runner, for changes to Go code (the Pi cannot run the race detector, nor can the agents' image, which has no C compiler); run it locally before pushing code with concurrency when you can. `internal/makefile` tests that the Makefile matches CI, so change them together.
 
 ## Harness rules that are easy to break
 

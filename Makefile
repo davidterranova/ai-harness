@@ -29,11 +29,12 @@ vet:
 lint:
 	golangci-lint run ./...
 
-# No -race here, as in CI (the Pi runners cannot run it); see test-race.
+# No -race here, as in CI's test job (the Pi runners cannot run it); see test-race.
 test:
 	go test ./...
 
-# Run before pushing: CI cannot.
+# CI runs the same command in its race job, on the amd64 runner, for changes to Go code. Needs cgo
+# and a C compiler.
 test-race:
 	go test -race ./...
 
