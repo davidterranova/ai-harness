@@ -307,6 +307,8 @@ func (raiseSignals) Events(_ context.Context, _ forge.Issue, items Items) ([]Eve
 
 func (raiseSignals) Findings(int64, forge.Review) ([]Event, error) { return nil, nil }
 
+func (raiseSignals) Reviewer() string { return "" }
+
 // TestTheBudgetsOfTheTimeListNothingMore: Collect lists the same issues, pull requests, comments and
 // reviews whether or not the ticket holds budgets of the time (#512 NFR-3, AC-26).
 func TestTheBudgetsOfTheTimeListNothingMore(t *testing.T) {

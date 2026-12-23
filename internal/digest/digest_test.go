@@ -247,6 +247,8 @@ func (approvals) Events(_ context.Context, _ forge.Issue, items stats.Items) ([]
 
 func (approvals) Findings(int64, forge.Review) ([]stats.Event, error) { return nil, nil }
 
+func (approvals) Reviewer() string { return "reviewer" }
+
 // TestCollectReadsTheOutcomesOfSignals: Collect and CollectStats pass their signals to the
 // collection, for a ticket with a run and for one a bot comment names with an outcome, and the digest
 // renders the counts in its Outcomes table (FR-3, AC-4, O-4).
@@ -641,6 +643,53 @@ func TestSpendAgainstTheBudgetOfTheTime(t *testing.T) {
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("digest misses %q:\n%s", want, out)
+		}
+	}
+}
+
+// TestEachRepositoryHasItsReviewerBreakdown: the digest gives each repository the breakdown of its
+// reviewer's runs, under the Outcomes table, with full links to the tickets it lists; an idle one read
+// with signals says it had no reviewer run (AC-19, EC-11, EC-12).
+func TestEachRepositoryHasItsReviewerBreakdown(t *testing.T) {
+	ctx := context.Background()
+	cqrs := forge.NewMemory(workflow.ExclusiveScopes)
+	cqrs.AddIssue(2, true, "status/in-review")
+	cqrs.AddComment(2, "ai-bot", "🔍 reviewed\n\n"+foot("reviewer", "0.10"))
+	cqrs.AddComment(2, "ai-bot", "🔍 reviewed\n\n"+foot("reviewer", "0.20"))
+	board := forge.NewMemory(workflow.ExclusiveScopes)
+	board.AddIssue(5, true, "status/in-review")
+	board.AddComment(5, "ai-bot", "🔍 reviewed\n\n"+foot("reviewer", "0.30"))
+	from, to := period()
+	repos := []Repo{
+		Collect(ctx, "homelab/cqrs", cqrs, "ai-bot", budgets{}, approvals{}, from, to, discard),
+		Collect(ctx, "homelab/board", board, "ai-bot", budgets{}, approvals{}, from, to, discard),
+		Collect(ctx, "homelab/quiet", forge.NewMemory(workflow.ExclusiveScopes), "ai-bot", budgets{}, nil, from, to, discard),
+		Collect(ctx, "homelab/gone", failingIssues{cqrs}, "ai-bot", budgets{}, approvals{}, from, to, discard),
+		Collect(ctx, "homelab/idle", forge.NewMemory(workflow.ExclusiveScopes), "ai-bot", budgets{}, approvals{}, from, to, discard),
+	}
+	for _, r := range append(repos[:3:3], repos[4]) {
+		if r.Err != nil {
+			t.Fatal(r.Err)
+		}
+	}
+	out := Render(repos, from, to, "https://git/")
+	outcomes, _, _ := strings.Cut(out[strings.Index(out, "## Outcomes"):], "## Problems")
+	for _, want := range []string{
+		"| **All** |",
+		"- homelab/cqrs: **Reviewer runs** (`reviewer`): 2 did their job, 0 failed, 0 deferred; 1 review recorded (review rounds plus approvals). More runs that did their job than reviews on: [homelab/cqrs #2](https://git/homelab/cqrs/issues/2) (+1).",
+		"- homelab/board: **Reviewer runs** (`reviewer`): 1 did their job, 0 failed, 0 deferred; 1 review recorded (review rounds plus approvals). No ticket has more runs that did their job than reviews.",
+		"- homelab/idle: **Reviewer runs** (`reviewer`): none in this period; 0 reviews recorded (review rounds plus approvals).",
+	} {
+		if !strings.Contains(outcomes, want) {
+			t.Errorf("Outcomes miss %q:\n%s", want, outcomes)
+		}
+	}
+	if strings.Index(outcomes, "- homelab/cqrs:") < strings.Index(outcomes, "| **All** |") {
+		t.Errorf("the breakdown is not under the table:\n%s", outcomes)
+	}
+	for _, absent := range []string{"- homelab/quiet:", "- homelab/gone:"} {
+		if strings.Contains(outcomes, absent) {
+			t.Errorf("Outcomes hold %q: a repository without signals or not read has no breakdown:\n%s", absent, outcomes)
 		}
 	}
 }
