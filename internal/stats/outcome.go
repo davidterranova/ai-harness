@@ -43,7 +43,8 @@ type EventKind string
 const (
 	// EventQuestion is a question round: Count is its questions, and OK whether a plain `ok` answered it.
 	EventQuestion EventKind = "question"
-	// EventBudgetRaise is a `--budget` the budget check accepts: USD is what it added.
+	// EventBudgetRaise is a `--budget` the budget check accepts: USD is the ticket's new budget.
+	// Aggregate measures what it added against the budget in force before it.
 	EventBudgetRaise EventKind = "budget_raise"
 	// EventReviewChanges, EventReviewApprove and EventReviewStop are the reviewer's review rounds,
 	// approvals and stops at the review round cap.
@@ -77,6 +78,10 @@ type Event struct {
 	Class   string
 	Verb    string
 	Refused bool
+	// added is what a budget raise added to the budget in force before it, and noAmount is set when
+	// that budget is unknown; outcomes sets both (measureRaise).
+	added    float64
+	noAmount bool
 }
 
 // Outcome adds up the outcome events, and the runs refused at the budget, of an agent, a week or the
@@ -86,9 +91,12 @@ type Outcome struct {
 	// QuestionRounds are the question rounds, Questions the questions in them, and OKRounds the rounds a
 	// plain `ok` answered.
 	QuestionRounds, Questions, OKRounds int
-	// BudgetRaises are the accepted `--budget` raises, and BudgetAddedUSD the dollars they added.
-	BudgetRaises   int
-	BudgetAddedUSD float64
+	// BudgetRaises are the accepted `--budget` raises, and BudgetAddedUSD the dollars they added to the
+	// budget in force before each; BudgetRaisesWithoutAmount counts the raises among them whose earlier
+	// budget is unknown, which add nothing to BudgetAddedUSD.
+	BudgetRaises              int
+	BudgetAddedUSD            float64
+	BudgetRaisesWithoutAmount int
 	// BudgetRefused are the runs refused at the ticket's budget.
 	BudgetRefused int
 	// The reviewer's review rounds, approvals and stops at the cap, the `--rounds` grants and the rounds
@@ -161,9 +169,16 @@ func outcomes(tickets []Ticket, from, to time.Time) Outcomes {
 	agents, weeks := outcomeRows{}, outcomeRows{}
 	total := outcomeRows{}
 	for _, t := range tickets {
-		for _, e := range t.Events {
+		var known []knownBudget
+		for i, e := range t.Events {
 			if e.At.Before(from) || e.At.After(to) {
 				continue
+			}
+			if e.Kind == EventBudgetRaise {
+				if known == nil {
+					known = knownBudgets(t)
+				}
+				e = measureRaise(known, e, i)
 			}
 			agent := e.Agent
 			if agent == "" {
@@ -239,7 +254,11 @@ func (rs outcomeRows) add(key string, ticket int64, e Event) {
 		}
 	case EventBudgetRaise:
 		o.BudgetRaises++
-		o.BudgetAddedUSD += e.USD
+		if e.noAmount {
+			o.BudgetRaisesWithoutAmount++
+		} else {
+			o.BudgetAddedUSD += e.added
+		}
 	case eventRefused:
 		o.BudgetRefused++
 	case EventReviewChanges:
@@ -365,6 +384,7 @@ func (o Outcome) Add(p Outcome) Outcome {
 	o.OKRounds += p.OKRounds
 	o.BudgetRaises += p.BudgetRaises
 	o.BudgetAddedUSD += p.BudgetAddedUSD
+	o.BudgetRaisesWithoutAmount += p.BudgetRaisesWithoutAmount
 	o.BudgetRefused += p.BudgetRefused
 	o.ReviewRounds += p.ReviewRounds
 	o.Approvals += p.Approvals
@@ -407,11 +427,20 @@ const OutcomeColumns = "Question rounds | Questions | `ok` rounds | Budget raise
 
 // Cells are the outcome counts as Markdown cells, in the order of OutcomeColumns.
 func (o Outcome) Cells() string {
-	return fmt.Sprintf("%d | %d | %d | %d | ~$%.2f | %d | %d | %d | %d | %d | %d | %d | %d | %d | %s | %d | %s | %d | %s | %d | %s | %d",
-		o.QuestionRounds, o.Questions, o.OKRounds, o.BudgetRaises, o.BudgetAddedUSD, o.BudgetRefused,
+	return fmt.Sprintf("%d | %d | %d | %d | %s | %d | %d | %d | %d | %d | %d | %d | %d | %d | %s | %d | %s | %d | %s | %d | %s | %d",
+		o.QuestionRounds, o.Questions, o.OKRounds, o.BudgetRaises, o.addedCell(), o.BudgetRefused,
 		o.ReviewRounds, o.Approvals, o.ReviewStops, o.Grants, o.GrantedRounds, o.Restarts, o.ReviewedTickets,
 		o.Findings, o.ClassCell(), o.FailedRuns, o.causeCell(),
 		o.Commands(), countsCell(o.CommandsByVerb), o.RefusedCommands(), countsCell(o.RefusedByVerb), o.CommandTickets)
+}
+
+// addedCell is the "Added" cell: "~$12.00", with "(2 without amount)" when raises have no amount.
+func (o Outcome) addedCell() string {
+	cell := fmt.Sprintf("~$%.2f", o.BudgetAddedUSD)
+	if o.BudgetRaisesWithoutAmount > 0 {
+		cell += fmt.Sprintf(" (%d without amount)", o.BudgetRaisesWithoutAmount)
+	}
+	return cell
 }
 
 // outcomeJSON is an outcome row in JSON; the CSV columns follow its fields.
@@ -444,6 +473,8 @@ type outcomeJSON struct {
 	Refused        int            `json:"refused_commands"`
 	RefusedByVerb  map[string]int `json:"refused_by_verb"`
 	CommandTickets int            `json:"command_tickets"`
+	// BudgetRaisesWithoutAmount counts the raises whose earlier budget is unknown.
+	BudgetRaisesWithoutAmount int `json:"budget_raises_without_amount"`
 }
 
 func (o Outcome) json() outcomeJSON {
@@ -461,7 +492,7 @@ func (o Outcome) json() outcomeJSON {
 		GrantedRounds: o.GrantedRounds, Restarts: o.Restarts, ReviewedTickets: o.ReviewedTickets,
 		Findings: o.Findings, FindingsByClass: by, FailedRuns: o.FailedRuns, FailedByCause: byCause,
 		Commands: o.Commands(), CommandsByVerb: countsJSON(o.CommandsByVerb), Refused: o.RefusedCommands(), RefusedByVerb: countsJSON(o.RefusedByVerb),
-		CommandTickets: o.CommandTickets}
+		CommandTickets: o.CommandTickets, BudgetRaisesWithoutAmount: o.BudgetRaisesWithoutAmount}
 }
 
 // classPairs is the findings by class as one CSV cell, `bug=2;test=1`, sorted by class.
@@ -499,7 +530,7 @@ func (o Outcomes) csv() [][]string {
 	for _, c := range usage.Causes {
 		header = append(header, "failed_"+string(c))
 	}
-	header = append(header, "failed_not_recorded", "commands", "commands_by_verb", "refused_commands", "refused_by_verb", "command_tickets")
+	header = append(header, "failed_not_recorded", "commands", "commands_by_verb", "refused_commands", "refused_by_verb", "command_tickets", "budget_raises_without_amount")
 	out := [][]string{header}
 	row := func(table string, r Outcome) []string {
 		n := strconv.Itoa
@@ -509,7 +540,7 @@ func (o Outcomes) csv() [][]string {
 		for _, k := range causeKeys() {
 			cells = append(cells, n(r.FailedByCause[k]))
 		}
-		return append(cells, n(r.Commands()), countPairs(r.CommandsByVerb), n(r.RefusedCommands()), countPairs(r.RefusedByVerb), n(r.CommandTickets))
+		return append(cells, n(r.Commands()), countPairs(r.CommandsByVerb), n(r.RefusedCommands()), countPairs(r.RefusedByVerb), n(r.CommandTickets), n(r.BudgetRaisesWithoutAmount))
 	}
 	for _, r := range o.ByAgent {
 		out = append(out, row("outcome_by_agent", r))

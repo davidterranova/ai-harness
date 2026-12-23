@@ -148,13 +148,13 @@ func TestCollectAndAggregate(t *testing.T) {
 	r := Aggregate(tickets, since, to)
 
 	wantRows := []TicketRow{
-		{Number: 4, Title: "Lint | format", Open: true, SpendUSD: 3.5, BudgetUSD: 5, Runs: 3, Failed: 1}, // AC-3
-		{Number: 5, Title: "issue 5", Open: true, SpendUSD: 1, BudgetUSD: 1, Runs: 1},
-		{Number: 6, Title: "issue 6", SpendUSD: 2, BudgetUSD: 1, Runs: 1},
-		{Number: 7, Title: "issue 7", Open: true, SpendUSD: 3, Runs: 1},
-		{Number: 10, Title: "issue 10", Open: true, SpendUSD: 0.12, BudgetUSD: 5, Runs: 1},
-		{Number: 11, Title: "issue 11", Open: true, SpendUSD: 0.5, BudgetUSD: 5, Runs: 1},
-		{Number: 13, Title: "issue 13", Open: true, SpendUSD: 0.75, BudgetUSD: 5, Runs: 1},
+		{Number: 4, Title: "Lint | format", Open: true, SpendUSD: 3.5, BudgetUSD: 5, BudgetToday: true, Runs: 3, Failed: 1}, // AC-3
+		{Number: 5, Title: "issue 5", Open: true, SpendUSD: 1, BudgetUSD: 1, BudgetToday: true, Runs: 1},
+		{Number: 6, Title: "issue 6", SpendUSD: 2, BudgetUSD: 1, BudgetToday: true, Runs: 1},
+		{Number: 7, Title: "issue 7", Open: true, SpendUSD: 3, BudgetToday: true, Runs: 1},
+		{Number: 10, Title: "issue 10", Open: true, SpendUSD: 0.12, BudgetUSD: 5, BudgetToday: true, Runs: 1},
+		{Number: 11, Title: "issue 11", Open: true, SpendUSD: 0.5, BudgetUSD: 5, BudgetToday: true, Runs: 1},
+		{Number: 13, Title: "issue 13", Open: true, SpendUSD: 0.75, BudgetUSD: 5, BudgetToday: true, Runs: 1},
 		{Number: pr9.Number, Title: "Bump", Open: true, Pull: true, SpendUSD: 0.25, Runs: 1},
 		{Number: pr14, Title: "Docs", Open: true, Pull: true, SpendUSD: 0.5, Runs: 1},
 	}

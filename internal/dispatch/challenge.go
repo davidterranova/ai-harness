@@ -873,6 +873,8 @@ func (c *challengeRound) closing(r *stateRun) string {
 			o, u = usage.Failed, u.failedWith(c.err)
 		}
 		u.id += "-" + challengerAgent
+		// The challenger's records hold the last budget the run's checks found (TD-2).
+		u.budget, u.segBudgets = u.lastBudget(), nil
 		out += "\n\n" + r.s.closing(u, c.Agent, c.Spent, o)
 	}
 	return out + "\n" + challengeMarker(c.info())

@@ -129,9 +129,9 @@ func TestRead(t *testing.T) {
 		"a budget stop":           {"💸 **Ticket budget reached**: …\n\n<!-- ai-harness:run agent=implementer entry=3 round=1 -->", true, Run{Agent: "implementer", Refused: true}, false},
 		"a budget stop written before the change (EC-11)": {
 			"💸 **Ticket budget reached**: agents have spent about $21.30 on this ticket and its pull requests, and its budget is $20.00, so the `implementer` agent did not start.\n\nTo go on: `/ai retry --budget 30`.\n\n<!-- ai-harness:run agent=implementer entry=3 round=1 -->", true,
-			Run{Agent: "implementer", Refused: true}, false,
+			Run{Agent: "implementer", Refused: true, Budget: usd(20)}, false,
 		},
-		"a resolve-conflicts budget stop": {"💸 **Ticket budget reached**: agents have spent about $21.30 on this ticket and its pull requests, and its budget is $20.00, so the `conflict-resolver` agent did not start. …\n\n<!-- ai-harness:run agent=conflict-resolver entry=12 round=1 -->", true, Run{Agent: "conflict-resolver", Refused: true}, false},
+		"a resolve-conflicts budget stop": {"💸 **Ticket budget reached**: agents have spent about $21.30 on this ticket and its pull requests, and its budget is $20.00, so the `conflict-resolver` agent did not start. …\n\n<!-- ai-harness:run agent=conflict-resolver entry=12 round=1 -->", true, Run{Agent: "conflict-resolver", Refused: true, Budget: usd(20)}, false},
 		"a deferred budget stop":          {"💸 **Ticket budget reached**: …\n\n" + DeferredMarker + "until=x -->\n\n<!-- ai-harness:run agent=implementer entry=3 round=1 -->", true, Run{Agent: "implementer", Deferred: true}, false},
 		"a pre-start job deadline":        {"⏱️ **The job ran out of time**: the `implementer` agent did not start.\n\n<!-- ai-harness:run agent=implementer entry=3 round=1 -->", true, Run{Agent: "implementer", Failed: true, Cause: CauseJobDeadline}, false},
 		"another failure has no cause":    {"❌ **The `implementer` agent stopped:** boom\n\n<!-- ai-harness:run agent=implementer entry=3 round=1 -->", true, Run{Agent: "implementer", Failed: true}, false},
@@ -371,6 +371,65 @@ func TestReadAllReadsEveryRunOfAComment(t *testing.T) {
 			}
 			if n := len(c.Add(1, 1, "ai-bot", tc.body)); n != 0 {
 				t.Errorf("Counter.Add counted %d runs again", n)
+			}
+		})
+	}
+}
+
+func usd(v float64) *float64 { return &v }
+
+// TestTheRecordsBudget: budget_usd is written as given, 0 included, absent when not settled, and a
+// record written before the field existed reads without a budget (#512 TD-2, NFR-1).
+func TestTheRecordsBudget(t *testing.T) {
+	tests := map[string]struct {
+		budget  *float64
+		written string // what the record holds, "" for no field
+	}{
+		"a budget":         {usd(8), `"budget_usd":8`},
+		"no limit":         {usd(0), `"budget_usd":0`},
+		"no budget check":  {nil, ""},
+		"a cent-wise one ": {usd(12.5), `"budget_usd":12.5`},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			body := Format(Record{Version: Version, RunID: "7-c1", Agent: "implementer", Outcome: OK, BudgetUSD: tc.budget})
+			if has := strings.Contains(body, "budget_usd"); has != (tc.written != "") || !strings.Contains(body, tc.written) {
+				t.Errorf("record %s, want %q", body, tc.written)
+			}
+			run, ok, err := Read(body)
+			if !ok || err != nil || !reflect.DeepEqual(run.Budget, tc.budget) || !reflect.DeepEqual(run.Record.BudgetUSD, tc.budget) {
+				t.Errorf("Read = %+v, %t, %v; want the budget %v", run, ok, err, tc.budget)
+			}
+		})
+	}
+	old := `<!-- ai-harness:usage {"v":1,"run_id":"7-c1","agent":"implementer","outcome":"ok","cost_usd":1.5} -->`
+	run, ok, err := Read(old)
+	if !ok || err != nil || run.Budget != nil || run.CostUSD != 1.5 {
+		t.Errorf("a record from before the field: %+v, %t, %v; want it read as before, without a budget", run, ok, err)
+	}
+}
+
+// TestARefusalsBudgetComesOnlyFromARefusal: the "its budget is $X" of a refusal is its budget; a
+// comment with a readable record that quotes it gives the record's budget, never the quote's (#512
+// EC-2, NFR-4).
+func TestARefusalsBudgetComesOnlyFromARefusal(t *testing.T) {
+	refusal := "💸 **Ticket budget reached**: agents have spent about $5.30 on this ticket and its pull requests, and its budget is $5.00, so the `implementer` agent did not start."
+	tests := map[string]struct {
+		body string
+		want *float64
+	}{
+		"a refusal":                  {refusal, usd(5)},
+		"a refusal without a budget": {"💸 **Ticket budget reached**: …", nil},
+		"a report quoting a refusal": {"the agent wrote: Ticket budget reached, its budget is $2.00\n\n" +
+			Format(Record{Version: Version, RunID: "7-c1", Agent: "implementer", Outcome: OK, BudgetUSD: usd(5)}), usd(5)},
+		"a report quoting it, with a record without budget": {"Ticket budget reached, its budget is $2.00\n\n" +
+			Format(Record{Version: Version, RunID: "7-c1", Agent: "implementer", Outcome: OK}), nil},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			run, ok, _ := Read(tc.body)
+			if !ok || !reflect.DeepEqual(run.Budget, tc.want) {
+				t.Errorf("Read = %+v, %t; want the budget %v", run, ok, tc.want)
 			}
 		})
 	}

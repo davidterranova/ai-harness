@@ -351,17 +351,17 @@ func TestASizeAddedToAnUnlimitedRunCountsTheEarlierSpend(t *testing.T) {
 	}
 }
 
-// TestBudgetRaisesMeasureAgainstTheSizesBudget: a `--budget 50` on a large ticket adds $10 to its $40
-// (#484 AC-12, A-7).
-func TestBudgetRaisesMeasureAgainstTheSizesBudget(t *testing.T) {
+// TestBudgetRaisesGiveTheAcceptedBudget: a `--budget 50` on a large ticket gives the accepted $50;
+// what it adds is measured by stats, against the budget in force before it (#512 TD-3).
+func TestBudgetRaisesGiveTheAcceptedBudget(t *testing.T) {
 	ctx := context.Background()
 	mem, svc := sizeBudgetSetup(t, &scriptRunner{}, nil)
 	setBody(t, mem, 4, sizedBody("**Size:** large. x", false))
 	postCommand(t, mem, svc, 4, "dev", "/ai retry --budget 50")
 	is, _ := mem.GetIssue(ctx, 4)
 	got, err := svc.BudgetRaises(ctx, is, mustComments(t, mem, 4))
-	if err != nil || len(got) != 1 || got[0].USD != 50 || got[0].AddedUSD != 10 {
-		t.Fatalf("BudgetRaises = %+v, %v; want one raise to $50 adding $10", got, err)
+	if err != nil || len(got) != 1 || got[0].USD != 50 {
+		t.Fatalf("BudgetRaises = %+v, %v; want one raise to $50", got, err)
 	}
 }
 

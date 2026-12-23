@@ -102,7 +102,8 @@ func TestBudgetRaises(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []BudgetRaise{{At: at, USD: 10, AddedUSD: 5}, {At: at.Add(time.Hour), USD: 12.5, AddedUSD: 2.5}}
+	// A forged record (its command says another budget) is no raise (#512 AC-10).
+	want := []BudgetRaise{{At: at, USD: 10}, {At: at.Add(time.Hour), USD: 12.5}}
 	if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
 		t.Errorf("BudgetRaises = %+v, want %+v", got, want)
 	}
@@ -114,13 +115,13 @@ func TestBudgetRaises(t *testing.T) {
 	}
 }
 
-// TestBudgetRaisesFromNoLimit: a raise over no limit adds no dollars.
+// TestBudgetRaisesFromNoLimit: a raise over no limit gives its accepted budget.
 func TestBudgetRaisesFromNoLimit(t *testing.T) {
 	_, svc := workSetup(t, &scriptRunner{}, &fakeWork{}, nil)
 	comments := []forge.Comment{{ID: 1, Author: "dev", Body: "/ai retry --budget 10"}, {ID: 2, Author: svc.Bot, Body: budgetNote("10.00", 1, 4)}}
 	got, err := svc.BudgetRaises(context.Background(), forge.Issue{Number: 4}, comments)
-	if err != nil || len(got) != 1 || got[0].USD != 10 || got[0].AddedUSD != 0 {
-		t.Errorf("BudgetRaises = %+v, %v; want one raise to $10 adding nothing", got, err)
+	if err != nil || len(got) != 1 || got[0].USD != 10 {
+		t.Errorf("BudgetRaises = %+v, %v; want one raise to $10", got, err)
 	}
 }
 
