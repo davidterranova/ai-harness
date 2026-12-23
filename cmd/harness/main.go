@@ -305,6 +305,24 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 		if err := partsDone.CheckOpen(ctx); err != nil {
 			partErrs = append(partErrs, fmt.Errorf("split tickets: %w", err))
 		}
+		// Under `auto`, a failed CI on a head the engine pushed starts one fix round (#557). The budgets
+		// come from the agents' config, so without it the step is skipped.
+		if agentsErr != nil {
+			log.Warn("CI fix rounds skipped: the agents are not loaded, so no budget can be read", "error", agentsErr)
+		} else {
+			fixer := &dispatch.Service{
+				T: client, Agents: agents, Bot: bot, Log: log, Repo: client.Repo(),
+				AllowedUsers: allowedUsers(getenv), LabelJobs: startsLabelJobs(client.Kind()),
+				States: &dispatch.StateRunner{Catalog: cat, Project: proj},
+			}
+			started, err := fixer.StartCIFixes(ctx)
+			if err != nil {
+				partErrs = append(partErrs, fmt.Errorf("CI fix rounds: %w", err))
+			}
+			if _, err := fmt.Fprintf(stdout, "started %d CI fix round(s)\n", started); err != nil {
+				return err
+			}
+		}
 		if err := errors.Join(partErrs...); err != nil {
 			return err
 		}

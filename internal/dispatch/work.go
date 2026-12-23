@@ -316,6 +316,7 @@ func (s *Service) RunState(ctx context.Context, number int64) (bool, error) {
 	s.setAgentLabel(ctx, number, labelWorking)
 	r := &stateRun{s: s, is: is, w: w, state: state, agent: a, claim: claim, tag: runTag(a.Name, entry, round), entry: entry, round: round, comments: comments, answer: answer,
 		policy: policy, budget: tb.USD, spentBefore: spent, budgetSettled: true, sizing: sized,
+		ciFix: a.CanOpenPR && isCIFixEntry(comments, s.Bot, number, events, state.Label, entry),
 		rebudget: budgetAgain(tb.USD, spent,
 			func(ctx context.Context) (resolvedBudget, error) {
 				fresh, err := s.T.GetIssue(ctx, number)
@@ -479,6 +480,9 @@ type stateRun struct {
 	// sizing is the ticket's size, its design, and whether a cell chose the agent's model; its records
 	// and footers carry it. Zero outside a state run (eval's replay, `/ai resolve-conflicts`).
 	sizing sizing
+	// ciFix is set for the automatic CI fix round (TD-7 of #557): its task names its one aim, and its
+	// push is recorded by=ci-fix, so no other automatic round follows it.
+	ciFix bool
 }
 
 func (r *stateRun) execute(ctx context.Context) error {
@@ -597,6 +601,9 @@ func (r *stateRun) gatherWork(ctx context.Context, branch string, resumed, looku
 			return workInputs{}, err
 		}
 		in.task = in.task.and(feedback, descriptionTask(in.pr)).and(s.prCIFailureTask(ctx, r.is.Number, in.pr)...)
+		if r.ciFix {
+			in.task = in.task.and(fixed(ciFixAimPart, "", "\n## Why this round\n\n"+ciFixAim+"\n"))
+		}
 	}
 	in.task = in.task.and(fixed(mergePart, "", mergeTask(mergedFrom, merge)))
 	return in, nil
@@ -1298,7 +1305,23 @@ func (r *stateRun) deliver(ctx context.Context, branch, base, report, fix, faile
 		fmt.Fprintf(&b, "\nThe ticket moves to **%s**.\n", next.Column)
 	}
 	fmt.Fprintf(&b, "\n%s\n\n%s", r.closing(usage.OK), r.tag)
+	b.WriteString(r.headRecord(ctx, branch))
 	return s.finishRun(ctx, number, r.claim.ID, b.String())
+}
+
+// headRecord is the record of the commit the branch points to after the round's push (TD-1): "" when
+// it cannot be read, so that head is not taken for the engine's (fail safe).
+func (r *stateRun) headRecord(ctx context.Context, branch string) string {
+	head, err := r.s.States.Work.HeadCommit(ctx)
+	if err != nil {
+		r.s.Log.Warn("cannot read the pushed head: it gets no head record", "issue", r.is.Number, "branch", branch, "error", err)
+		return ""
+	}
+	by := headByImplementer
+	if r.ciFix {
+		by = headByCIFix
+	}
+	return "\n" + headRecordLine(r.is.Number, head, by)
 }
 
 // nextState is the state the workflow lets this agent move the ticket to, if exactly one.

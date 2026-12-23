@@ -36,6 +36,8 @@ type MergeCopy interface {
 	MergeBase(ctx context.Context, branch, base string) (gitops.MergeResult, error)
 	Discard(ctx context.Context) error
 	Push(ctx context.Context, branch string) error
+	// HeadCommit is the full hash of the checked-out HEAD: after a push, the part's new head.
+	HeadCommit(ctx context.Context) (string, error)
 }
 
 var _ MergeCopy = gitops.Repo{}
@@ -437,7 +439,23 @@ func (m *mergePass) merge(ctx context.Context, t target) (bool, error) {
 	}
 	m.n.merged++
 	log.Info("parent branch merged into the part's branch")
+	m.recordHead(ctx, t, c)
 	return true, nil
+}
+
+// recordHead posts the short comment that records the merge as the engine's head of the part (TD-1
+// of #557). A failure is only logged: that head then gets no automatic CI round (fail safe).
+func (m *mergePass) recordHead(ctx context.Context, t target, c MergeCopy) {
+	log := t.log(m.p)
+	sha, err := c.HeadCommit(ctx)
+	if err != nil {
+		log.Warn("cannot read the pushed merge: it gets no head record", "error", err)
+		return
+	}
+	body := fmt.Sprintf("🔀 Merged the parent branch `%s` into `%s` (`%s`).\n\n%s", t.parent, t.branch, shortSHA(sha), headRecordLine(t.part.Number, sha, headByParentMerge))
+	if _, err := m.p.T.Comment(ctx, t.part.Number, body); err != nil {
+		log.Warn("cannot record the pushed merge: it gets no head record", "error", err)
+	}
 }
 
 // note tells a part, once for each tip of its parent branch, that the tip could not be merged into

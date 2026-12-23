@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"fmt"
-	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -47,24 +46,10 @@ func failedConclusion(c string) bool {
 }
 
 // failedCIRuns are the runs of a commit's CI that failed: the latest run of each workflow, the engine's
-// own left out, when it completed with a failed conclusion (TD-4). Newest first.
+// own left out, when it completed with a failed conclusion (TD-4). Newest first. It is ciVerdict's
+// rule, whether or not the other runs have ended.
 func failedCIRuns(runs []forge.Run) []forge.Run {
-	latest := map[string]forge.Run{}
-	for _, r := range runs {
-		if isEngineWorkflow(r.Workflow) {
-			continue
-		}
-		if l, ok := latest[r.Workflow]; !ok || r.ID > l.ID {
-			latest[r.Workflow] = r
-		}
-	}
-	var failed []forge.Run
-	for _, r := range latest {
-		if r.Ended() && failedConclusion(r.Conclusion) {
-			failed = append(failed, r)
-		}
-	}
-	slices.SortFunc(failed, func(a, b forge.Run) int { return cmp.Compare(b.ID, a.ID) })
+	failed, _ := ciVerdict(runs)
 	return failed
 }
 
