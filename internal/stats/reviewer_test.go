@@ -136,7 +136,7 @@ func TestReviewerRunsBreakdown(t *testing.T) {
 
 // outcomeCSVHeader and outcomeJSONKeys are the columns of the outcome rows before the reviewer
 // breakdown: it adds none (NFR-2).
-const outcomeCSVHeader = "table,key,question_rounds,questions,ok_rounds,budget_raises,budget_added_usd,budget_refused,review_rounds,approvals,review_stops,grants,granted_rounds,fix_rounds,reviewed_tickets,blocking_findings,findings_by_class,failed_runs,failed_turn_limit,failed_timeout,failed_job_deadline,failed_checks,failed_report,failed_cannot_start,failed_other,failed_not_recorded,commands,commands_by_verb,refused_commands,refused_by_verb,command_tickets"
+const outcomeCSVHeader = "table,key,question_rounds,questions,ok_rounds,budget_raises,budget_added_usd,budget_refused,review_rounds,approvals,review_stops,grants,granted_rounds,fix_rounds,reviewed_tickets,blocking_findings,findings_by_class,failed_runs,failed_turn_limit,failed_timeout,failed_job_deadline,failed_checks,failed_report,failed_cannot_start,failed_other,failed_not_recorded,commands,commands_by_verb,refused_commands,refused_by_verb,command_tickets,failed_older_engine,failed_never_reported"
 
 var outcomeJSONKeys = []string{"approvals", "blocking_findings", "budget_added_usd", "budget_raises", "budget_refused", "command_tickets", "commands",
 	"commands_by_verb", "failed_by_cause", "failed_runs", "findings_by_class", "fix_rounds", "granted_rounds", "grants", "key", "ok_rounds",
@@ -201,45 +201,45 @@ func TestReviewerRunsInEveryFormat(t *testing.T) {
 	}
 }
 
-// countingSource counts the reads Collect makes of the forge.
-type countingSource struct {
+// readCountingSource counts the reads Collect makes of the forge.
+type readCountingSource struct {
 	*forge.Memory
 	calls map[string]int
 }
 
-func (c *countingSource) count(name string, n int64) { c.calls[fmt.Sprintf("%s %d", name, n)]++ }
+func (c *readCountingSource) count(name string, n int64) { c.calls[fmt.Sprintf("%s %d", name, n)]++ }
 
-func (c *countingSource) GetIssue(ctx context.Context, n int64) (forge.Issue, error) {
+func (c *readCountingSource) GetIssue(ctx context.Context, n int64) (forge.Issue, error) {
 	c.count("GetIssue", n)
 	return c.Memory.GetIssue(ctx, n)
 }
 
-func (c *countingSource) ListComments(ctx context.Context, n int64) ([]forge.Comment, error) {
+func (c *readCountingSource) ListComments(ctx context.Context, n int64) ([]forge.Comment, error) {
 	c.count("ListComments", n)
 	return c.Memory.ListComments(ctx, n)
 }
 
-func (c *countingSource) CommentsSince(ctx context.Context, since time.Time) ([]forge.Comment, error) {
+func (c *readCountingSource) CommentsSince(ctx context.Context, since time.Time) ([]forge.Comment, error) {
 	c.count("CommentsSince", 0)
 	return c.Memory.CommentsSince(ctx, since)
 }
 
-func (c *countingSource) ListPullRequests(ctx context.Context) ([]forge.PullRequest, error) {
+func (c *readCountingSource) ListPullRequests(ctx context.Context) ([]forge.PullRequest, error) {
 	c.count("ListPullRequests", 0)
 	return c.Memory.ListPullRequests(ctx)
 }
 
-func (c *countingSource) ListMergedPullRequests(ctx context.Context) ([]forge.PullRequest, error) {
+func (c *readCountingSource) ListMergedPullRequests(ctx context.Context) ([]forge.PullRequest, error) {
 	c.count("ListMergedPullRequests", 0)
 	return c.Memory.ListMergedPullRequests(ctx)
 }
 
-func (c *countingSource) ListReviews(ctx context.Context, n int64) ([]forge.Review, error) {
+func (c *readCountingSource) ListReviews(ctx context.Context, n int64) ([]forge.Review, error) {
 	c.count("ListReviews", n)
 	return c.Memory.ListReviews(ctx, n)
 }
 
-func (c *countingSource) ListLineComments(ctx context.Context, n int64) ([]forge.LineComment, error) {
+func (c *readCountingSource) ListLineComments(ctx context.Context, n int64) ([]forge.LineComment, error) {
 	c.count("ListLineComments", n)
 	return c.Memory.ListLineComments(ctx, n)
 }
@@ -265,7 +265,7 @@ func TestReviewerRunsReadNothingMore(t *testing.T) {
 		review := rec("r2", 4, now, 1)
 		review.Agent = "reviewer"
 		mem.AddReview(pr.Number, "ai-bot", forge.ReviewComment, "review\n\n"+usage.Format(review))
-		src := &countingSource{Memory: mem, calls: map[string]int{}}
+		src := &readCountingSource{Memory: mem, calls: map[string]int{}}
 		tickets, err := CollectWith(ctx, src, "ai-bot", budgets{}, signals, now.Add(-time.Hour), discard)
 		if err != nil {
 			t.Fatal(err)
