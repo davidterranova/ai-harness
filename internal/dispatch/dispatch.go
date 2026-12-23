@@ -143,7 +143,7 @@ type Service struct {
 	// inside the job's sandbox, through the shell prefix a call of req gets (#548, FR-4). It returns the
 	// first path that is not, or an error when the probe itself could not run. Nil when the job's calls
 	// run without a sandbox (EC-5); its outcome is never cached.
-	TextProbe TextProbe
+	TextProbe func(ctx context.Context, req agent.Request, paths []string) (unreadable string, err error)
 
 	// preflights holds the preflight outcomes of this job, by run base and subagent definitions (FR-12).
 	preflights map[preflightKey]preflight.Report

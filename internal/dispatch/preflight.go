@@ -11,10 +11,6 @@ import (
 // does and runs the preflight's commands through their shell prefix, with no Claude call.
 type Preflight func(ctx context.Context, req agent.Request) preflight.Report
 
-// TextProbe is Service.TextProbe: the first of paths a call of req cannot read inside the job's
-// sandbox, "" when it can read them all (#548).
-type TextProbe func(ctx context.Context, req agent.Request, paths []string) (unreadable string, err error)
-
 // preflightKey tells runs whose preflight is the same apart (FR-12, A-6): the run's base and the
 // subagent definitions of its plan, which follow the agent's tools as well as the plan.
 type preflightKey struct {

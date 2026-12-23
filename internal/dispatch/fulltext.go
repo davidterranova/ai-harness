@@ -231,11 +231,11 @@ func (s *Service) readTexts(ctx context.Context, req agent.Request, files []agen
 	case err != nil:
 		return &textReadError{part: files[0].Part, path: files[0].Path, err: fmt.Errorf("the sandbox probe failed: %w", err)}
 	case unreadable != "":
-		f := files[0]
-		if i := slices.IndexFunc(files, func(g agent.TextFile) bool { return g.Path == unreadable }); i >= 0 {
-			f = files[i]
+		i := slices.IndexFunc(files, func(g agent.TextFile) bool { return g.Path == unreadable })
+		if i < 0 {
+			return &textReadError{part: files[0].Part, path: files[0].Path, err: fmt.Errorf("the sandbox probe answered with %s, a path it was not asked about", unreadable)}
 		}
-		return &textReadError{part: f.Part, path: unreadable, err: errors.New("it cannot be read inside the job's sandbox")}
+		return &textReadError{part: files[i].Part, path: unreadable, err: errors.New("it cannot be read inside the job's sandbox")}
 	}
 	return nil
 }

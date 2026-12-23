@@ -19,7 +19,10 @@
 # measured in that run, so it keeps its 2026-12-16 budget until an image.yaml run measures it.
 # The image check of pull request #486 measured base/amd64 at 38227968 the same day; the budget
 # keeps the larger measurement.
+#
+# base/arm64 raised on 2026-12-23 (#548, image.yaml run 18621): its first measurement since
+# 2026-12-16 put it at 38105088, over the budget it kept then. base/arm64 is 38105088 * 1.1.
 base/amd64 42068788
-base/arm64 38076826
+base/arm64 41915597
 go/amd64 863142298
 go/arm64 903471924

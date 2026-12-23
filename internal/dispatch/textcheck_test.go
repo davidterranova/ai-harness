@@ -147,6 +147,16 @@ func TestAFullTextTheSandboxCannotReadStartsNoCall(t *testing.T) {
 			t.Errorf("err %v, %d calls; want the first file named, the cause, and no call", err, len(runner.reqs))
 		}
 	})
+
+	t.Run("the probe names a path it was not asked about", func(t *testing.T) {
+		runner := &stepRunner{}
+		svc := textService(t, runner)
+		svc.TextProbe = (&probeFake{unreadable: func([]string) string { return "/elsewhere/x.md" }}).run
+		_, err := svc.runAgent(context.Background(), 4, agent.Agent{Name: "implementer"}, cutTask(), nil, "")
+		if !errors.As(err, &tr) || tr.part != discussionPart || tr.path == "/elsewhere/x.md" || !strings.Contains(err.Error(), "not asked about") || len(runner.reqs) != 0 {
+			t.Errorf("err %v, %d calls; want the first file named, the unknown answer, and no call", err, len(runner.reqs))
+		}
+	})
 }
 
 // #548 AC-9, FR-7, EC-3: a call stopped at its turn limit whose full text is removed afterwards is not
@@ -251,6 +261,37 @@ func TestACheckRetryResumeChecksTheResumedSessionsTexts(t *testing.T) {
 	var tr *textReadError
 	if !errors.As(err, &tr) || tr.path != path || len(runner.reqs) != 2 {
 		t.Errorf("err %v, %d calls; want a *textReadError for %s and no third call", err, len(runner.reqs), path)
+	}
+}
+
+// #548 FR-3, TD-3: when a check-retry resume fails, its fresh fallback checks the call's own full
+// texts again; a text removed during the failed resume starts no fresh call.
+func TestTheFreshFallbackOfAFailedResumeChecksItsTexts(t *testing.T) {
+	runner := &stepRunner{steps: []runStep{finished("Done.", sess1, 1, 0)}}
+	svc := textService(t, runner)
+	ctx, done := svc.openTexts(context.Background())
+	defer done()
+	a := agent.Agent{Name: "implementer"}
+	if _, err := svc.runAgent(ctx, 4, a, cutTask(), nil, ""); err != nil {
+		t.Fatal(err)
+	}
+	var own string
+	fails := resumeFails(a.Name, 0)
+	fails.do = func() {
+		own = notedFiles(runner.reqs[1].Task)[0]
+		if err := os.Remove(own); err != nil {
+			t.Fatal(err)
+		}
+	}
+	runner.steps = append(runner.steps, fails, finished("Fresh.", sess2, 1, 0))
+	other := task{fixed(instructionsPart, "", "Implement it.\n"), discussionSection(bigComments(6, 11000))}
+	_, err := svc.runAgent(ctx, 4, a, other, nil, sess1)
+	var tr *textReadError
+	if !errors.As(err, &tr) || tr.path != own || tr.part != discussionPart {
+		t.Errorf("err %v; want a *textReadError for the discussion at %s", err, own)
+	}
+	if len(runner.reqs) != 2 || runner.reqs[1].Resume != sess1 {
+		t.Errorf("%d calls; want the first call and the failed resume only", len(runner.reqs))
 	}
 }
 

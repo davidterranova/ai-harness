@@ -450,7 +450,7 @@ const textUnreadable = "harness-text-unreadable:"
 // so their configuration binds the run's full-text directory (#547), and runs one command through
 // their shell prefix that tests each path. Nil when the job has no usable sandbox (EC-5): no call runs
 // in one then. Nothing is cached: each call probes its own files.
-func newTextProbe(sb *jobSandbox) dispatch.TextProbe {
+func newTextProbe(sb *jobSandbox) func(ctx context.Context, req agent.Request, paths []string) (string, error) {
 	if sb == nil || sb.Err != nil {
 		return nil
 	}
