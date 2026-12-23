@@ -50,11 +50,12 @@ func TestTargetsRunTheStepsOfCI(t *testing.T) {
 		"test-dist-it":    {`HARNESS_DIST_IT=1 go test ./internal/release -run TestPackageBuildsTheFourTargets -v`},
 		"test-forge-it":   {`HARNESS_FORGE_IT=1 go test ./internal/forge/... -run Conformance -v`},
 		"validate":        {`go run ./cmd/harness validate --harness harness --base "origin/main"`},
-		"build":           {`CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o bin/harness ./cmd/harness`},
+		// The commit of the checkout follows Commit= (#559).
+		"build": {`CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X ` + versionCommit + `=`, `" -o bin/harness ./cmd/harness`},
 		// The release job runs the same script, with the tag as VERSION.
 		"dist": {`sh release/package.sh "v`, `" "dist"`},
 		"image": {
-			`docker build -f image/Dockerfile --target base --build-arg CLAUDE_CODE_VERSION="`, `" -t "git.cbx95.kitesize.fr/ai-bot/harness-runner:build" .`,
+			`docker build -f image/Dockerfile --target base --build-arg CLAUDE_CODE_VERSION="`, `" --build-arg HARNESS_COMMIT="`, `" -t "git.cbx95.kitesize.fr/ai-bot/harness-runner:build" .`,
 			`docker build -f image/Dockerfile --target go --build-arg CLAUDE_CODE_VERSION="`, `" -t "git.cbx95.kitesize.fr/ai-bot/harness-runner:build-go" .`,
 		},
 		"smoke": {

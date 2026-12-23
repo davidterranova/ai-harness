@@ -5,8 +5,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"strings"
 	"testing"
+
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/version"
 )
 
 type failWriter struct{}
@@ -76,5 +79,65 @@ func TestRunVersionWriteError(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "broken pipe") {
 			t.Fatalf("%v: err = %v, want the write error", args, err)
 		}
+	}
+}
+
+// stampCommit sets the commit the linker would stamp, for the test, and restores it after.
+func stampCommit(t *testing.T, c string) {
+	t.Helper()
+	old := version.Commit
+	version.Commit = c
+	t.Cleanup(func() { version.Commit = old })
+}
+
+// #559 AC-2, AC-3, AC-8: `harness version` prints the build version: the release followed by
+// -dev.<commit> for a stamped binary, the release alone for one built without a commit.
+func TestRunVersionPrintsTheBuildVersion(t *testing.T) {
+	tests := []struct {
+		name, commit, want string
+	}{
+		{"stamped", "abc123def456", version.Version + "-dev.abc123def456"},
+		{"no commit", "", version.Version},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			stampCommit(t, tt.commit)
+			var text, js bytes.Buffer
+			if err := run(context.Background(), []string{"version"}, &text, io.Discard, func(string) string { return "" }); err != nil {
+				t.Fatal(err)
+			}
+			if text.String() != tt.want+"\n" {
+				t.Errorf("version = %q, want %q", text.String(), tt.want+"\n")
+			}
+			if err := run(context.Background(), []string{"version", "--json"}, &js, io.Discard, func(string) string { return "" }); err != nil {
+				t.Fatal(err)
+			}
+			if want := `{"version":"` + tt.want + `"}` + "\n"; js.String() != want {
+				t.Errorf("version --json = %q, want %q", js.String(), want)
+			}
+		})
+	}
+}
+
+// #559 AC-12, AC-13, EC-6: a stamped binary names its release, without the commit, wherever a command
+// names a release to install, pin or render: the default --version of onboard and upgrade, and the
+// template check of upgrade.
+func TestAStampedBinaryTargetsItsRelease(t *testing.T) {
+	stampCommit(t, "abc123def456")
+	if Version != version.Version || version.Build() == Version {
+		t.Fatalf("Version = %q, build %q: want the release apart from the build", Version, version.Build())
+	}
+	for _, cmd := range []func(context.Context, []string, io.Writer, io.Writer, func(string) string) error{runOnboard, runUpgrade} {
+		var stderr bytes.Buffer
+		_ = cmd(context.Background(), []string{"-h"}, io.Discard, &stderr, func(string) string { return "" })
+		if !strings.Contains(stderr.String(), `(default "`+version.Version+`")`) || strings.Contains(stderr.String(), "-dev.") {
+			t.Errorf("the default --version is not the release %s:\n%s", version.Version, stderr.String())
+		}
+	}
+	if step, ok := templatesStep(version.Version); ok {
+		t.Errorf("upgrade to the binary's release reports %+v", step)
+	}
+	if step, ok := templatesStep("v0.0.1"); !ok || !strings.Contains(step.Detail, "rendered with the templates of "+version.Version+", not of v0.0.1") {
+		t.Errorf("upgrade to another release reports %+v, %t", step, ok)
 	}
 }

@@ -5,9 +5,12 @@ import (
 	"flag"
 	"fmt"
 	"io"
+
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/version"
 )
 
-// runVersion prints the engine version: as text, or with --json as {"version":"<v>"}. The object is a
+// runVersion prints the build version (version.Build: the release, followed by -dev.<commit> for a build
+// stamped with its commit): as text, or with --json as {"version":"<v>"}. The object is a
 // stable interface: fields may be added, "version" is never renamed or retyped.
 func runVersion(args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("version", flag.ContinueOnError)
@@ -19,13 +22,14 @@ func runVersion(args []string, stdout, stderr io.Writer) error {
 	if fs.NArg() > 0 {
 		return fmt.Errorf("version: unexpected argument %q", fs.Arg(0))
 	}
+	build := version.Build()
 	if !*asJSON {
-		_, err := fmt.Fprintln(stdout, Version)
+		_, err := fmt.Fprintln(stdout, build)
 		return err
 	}
 	out, err := json.Marshal(struct {
 		Version string `json:"version"`
-	}{Version})
+	}{build})
 	if err != nil {
 		return fmt.Errorf("encode version: %w", err)
 	}

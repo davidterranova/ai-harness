@@ -14,14 +14,19 @@ import (
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
 )
 
-// TestRecordsOutcomes: only a version that reads as vX.Y.Z and is later than v0.14.1 records classes
-// and causes (TD-9, EC-9).
+// TestRecordsOutcomes: only a build version later than v0.14.1 records classes and causes: a later
+// release, or a build stamped with its commit from v0.14.1 on (TD-9, EC-9; #559 AC-11, FR-7, FR-8,
+// EC-3 to EC-5).
 func TestRecordsOutcomes(t *testing.T) {
 	tests := map[string]bool{
-		"v0.15.0": true, "v0.14.2": true, "v1.0.0": true, "v0.100.0": true,
-		"v0.14.1": false, "v0.14.0": false, "v0.9.9": false, "": false,
+		// AC-11 of #559, in its order: only the first two and the fifth hold.
+		"v0.14.2": true, "v0.15.0": true, "v0.14.1": false, "v0.13.9": false,
+		"v0.14.1-dev.abc123def456": true, "v0.14.0-dev.abc123def456": false, "v0.14.1-dev.": false,
+		"v0.14.1-dev.ABC123DEF456": false, "v0.14.1-rc.1": false, "v0.14.1+abc123def456": false, "": false,
+		// Before #559.
+		"v1.0.0": true, "v0.100.0": true, "v0.14.0": false, "v0.9.9": false,
 		"vnext": false, "v0.15.0-rc1": false, "0.15.0": false, "v0.15": false,
-		"v99999999999999999999.0.0": false,
+		"v99999999999999999999.0.0": false, "v0.14.1-dev.abc": false,
 	}
 	for version, want := range tests {
 		if got := RecordsOutcomes(version); got != want {
@@ -62,9 +67,19 @@ func TestMissingClassesAndCausesCountByEngine(t *testing.T) {
 		"AC-22: a failure of v0.15.0 without a cause": {
 			comment: "agent stopped: boom\n\n" + footer("implementer", "v0.15.0") + "\n" + usage.Format(failed("r1", "")), cause: NotRecorded,
 		},
-		"a failure of v0.14.1 without a cause": {
+		"a failure of v0.14.1 without a cause (#559 AC-10)": {
 			comment: "agent stopped: boom\n\n" + footer("implementer", "v0.14.1") + "\n" + usage.Format(failed("r1", "")), cause: OlderEngine,
 		},
+		"#559 AC-9: a failure of a stamped v0.14.1 build without a cause": {
+			comment: "agent stopped: boom\n\n" + footer("implementer", "v0.14.1-dev.abc123def456") + "\n" + usage.Format(failed("r1", "")), cause: NotRecorded,
+		},
+		"#559 EC-4: a failure of a stamped v0.14.0 build without a cause": {
+			comment: "agent stopped: boom\n\n" + footer("implementer", "v0.14.0-dev.abc123def456") + "\n" + usage.Format(failed("r1", "")), cause: OlderEngine,
+		},
+		"#559 EC-3: a failure of a malformed stamp without a cause": {
+			comment: "agent stopped: boom\n\n" + footer("implementer", "v0.14.1-dev.ABC") + "\n" + usage.Format(failed("r1", "")), cause: OlderEngine,
+		},
+		"#559: a finding of a stamped v0.14.1 build": {review: "changes\n\n" + footer("reviewer", "v0.14.1-dev.abc123def456"), class: NotRecorded},
 		"AC-34: the unknown cause foo of v0.14.1 (EC-15)": {
 			comment: "agent stopped: boom\n\n" + footer("implementer", "v0.14.1") + "\n" + usage.Format(failed("r1", "foo")), cause: OlderEngine,
 		},
