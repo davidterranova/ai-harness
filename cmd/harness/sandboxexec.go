@@ -114,12 +114,42 @@ func runShellPrefix(ctx context.Context, config, dir, tmp string, argv []string,
 	if sb == nil || dir == "" || tmp == "" {
 		return errors.New("sandbox-exec: the sandbox configuration names no policy, checkout or temporary directory")
 	}
-	cmd := sandbox.Command(ctx, sb.spec(dir, tmp, sb.Base, []string{"bash", "-c", command}))
+	texts, err := textsToBind(cfg)
+	if err != nil {
+		return fmt.Errorf("sandbox-exec: %w", err)
+	}
+	spec := sb.spec(dir, tmp, sb.Base, []string{"bash", "-c", command})
+	if texts != "" {
+		spec.ReadOnly = []string{texts}
+	}
+	cmd := sandbox.Command(ctx, spec)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, stdout, stderr
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("sandbox-exec: %w", err)
 	}
 	return nil
+}
+
+// textsToBind is the run's directory of full texts the shell prefix binds read-only (#547, TD-1): the
+// configuration's Texts, empty when it names none. Only such a directory passes: an absolute, clean
+// path whose base name starts with agent.TextDirPrefix, neither the run directory nor inside it. Any
+// other value is an error, and the command does not run (fail closed).
+func textsToBind(cfg *agent.HookSandbox) (string, error) {
+	t := cfg.Texts
+	if t == "" {
+		return "", nil
+	}
+	if !filepath.IsAbs(t) || filepath.Clean(t) != t || !strings.HasPrefix(filepath.Base(t), agent.TextDirPrefix) {
+		return "", fmt.Errorf("the sandbox configuration's full texts %q are not a directory of full texts", t)
+	}
+	if run := cfg.RunDir; run != "" {
+		rel, err := filepath.Rel(filepath.Clean(run), t)
+		outside := err == nil && (rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)))
+		if !outside {
+			return "", fmt.Errorf("the sandbox configuration's full texts %q lie in the engine's run directory", t)
+		}
+	}
+	return t, nil
 }
 
 // bridge forwards each connection on ln to the egress proxy's Unix socket. A socket that cannot be

@@ -159,6 +159,93 @@ func TestShellPrefixRunsTheCommandInTheSandbox(t *testing.T) {
 	}
 }
 
+// writeRawPrefixConfig writes the sandbox configuration of cfg with the extra keys added, as raw JSON.
+func writeRawPrefixConfig(t *testing.T, cfg *agent.HookSandbox, extra map[string]any) string {
+	t.Helper()
+	b, err := json.Marshal(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := map[string]any{}
+	if err := json.Unmarshal(b, &m); err != nil {
+		t.Fatal(err)
+	}
+	for k, v := range extra {
+		m[k] = v
+	}
+	b, err = json.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), agent.SandboxPrefixConfig)
+	if err := os.WriteFile(path, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// #547 AC-2, FR-1, FR-2, EC-10: the shell prefix of a call with a full-text directory binds it
+// read-only at its own path, with --ro-bind-try, after the tmpfs over the host's temporary directory
+// and before the checkout's read-only paths; the check runner binds nothing.
+func TestShellPrefixBindsTheFullTexts(t *testing.T) {
+	sb, argsLog := testSandbox(t)
+	texts := filepath.Join(sb.HostTmp, agent.TextDirPrefix+"1")
+	if err := os.Mkdir(texts, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	config := writeRawPrefixConfig(t, sb.hookSandbox(), map[string]any{"texts": texts})
+	dir := t.TempDir()
+	if err := runShellPrefix(context.Background(), config, dir, t.TempDir(), []string{"true"}, strings.NewReader(""), io.Discard, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(argsLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := string(b)
+	hide := strings.Index(args, "--tmpfs\n"+sb.HostTmp+"\n")
+	bind := strings.Index(args, "--ro-bind-try\n"+texts+"\n"+texts+"\n")
+	ro := strings.Index(args, "--tmpfs\n"+filepath.Join(dir, ".claude")+"\n")
+	if hide < 0 || bind < 0 || ro < 0 || hide > bind || bind > ro {
+		t.Errorf("the full texts are not bound read-only after the host's temporary directory is hidden and before the checkout's read-only paths: %s", args)
+	}
+	if strings.Contains(args, "--bind\n"+texts+"\n") {
+		t.Errorf("the full texts are bound writable: %s", args)
+	}
+
+	if _, err := newCheckRunner(sb)(context.Background(), dir, "true"); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(argsLog); strings.Contains(string(b), "--ro-bind-try") {
+		t.Errorf("the check runner binds a read-only path: %s", b)
+	}
+}
+
+// #547 TD-1: a full-text value that is not a directory of full texts outside the run directory fails
+// the command, and bwrap does not start.
+func TestShellPrefixRefusesOtherFullTexts(t *testing.T) {
+	sb, argsLog := testSandbox(t)
+	for name, texts := range map[string]string{
+		"relative":              agent.TextDirPrefix + "1",
+		"not clean":             filepath.Join(sb.HostTmp, agent.TextDirPrefix+"1") + "/../" + agent.TextDirPrefix + "2",
+		"without the prefix":    filepath.Join(sb.HostTmp, "ai-harness-hook-1"),
+		"the host's tmp":        sb.HostTmp,
+		"in the run directory":  filepath.Join(sb.RunDir, agent.TextDirPrefix+"1"),
+		"a file inside a text":  filepath.Join(sb.HostTmp, agent.TextDirPrefix+"1", "f"),
+		"the run directory too": filepath.Join(sb.RunDir, "x", agent.TextDirPrefix+"1"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			config := writeRawPrefixConfig(t, sb.hookSandbox(), map[string]any{"texts": texts})
+			if err := runShellPrefix(context.Background(), config, t.TempDir(), t.TempDir(), []string{"true"}, strings.NewReader(""), io.Discard, io.Discard); err == nil {
+				t.Errorf("texts %q: the command ran", texts)
+			}
+			if _, err := os.Stat(argsLog); err == nil {
+				t.Errorf("texts %q: bwrap ran", texts)
+			}
+		})
+	}
+}
+
 // NFR-4: a sandbox configuration that names no host temporary directory runs nothing.
 func TestShellPrefixNeedsTheHostTmp(t *testing.T) {
 	sb, argsLog := testSandbox(t)

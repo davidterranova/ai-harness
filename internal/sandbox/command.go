@@ -47,6 +47,9 @@ type Spec struct {
 	// Hidden are covered by an empty tmpfs: the engine's run directory, the Claude configuration and
 	// the host's temporary directory (HiddenPaths).
 	Hidden []string
+	// ReadOnly are paths outside the checkout bound read-only at their own path over the hidden ones,
+	// with --ro-bind-try: one missing when the command starts is skipped, and the command still runs.
+	ReadOnly []string
 	// Socket is the egress proxy's Unix socket, the one socket bound in.
 	Socket string
 	// Args is the command and its arguments.
@@ -78,8 +81,9 @@ func HiddenPaths(hostTmp, runDir, home string) []string {
 }
 
 // BwrapArgs is the bwrap argument list of spec, without bwrap itself. The order matters: the root is bound
-// read-only, the hidden paths get a tmpfs, then the writable paths, then the read-only paths of the
-// checkout, then the socket and the harness executable are bound over them.
+// read-only, the hidden paths get a tmpfs, then the writable paths, then the read-only paths outside
+// the checkout (ReadOnly), then those of the checkout, then the socket and the harness executable are
+// bound over them.
 func (s Spec) BwrapArgs() []string {
 	a := []string{
 		"--unshare-user", "--unshare-pid", "--unshare-ipc", "--unshare-net", "--unshare-uts", "--unshare-cgroup-try",
@@ -93,6 +97,11 @@ func (s Spec) BwrapArgs() []string {
 	for _, w := range append([]string{s.Dir, s.Tmp}, s.Caches...) {
 		if w != "" {
 			a = append(a, "--bind", w, w)
+		}
+	}
+	for _, r := range s.ReadOnly {
+		if r != "" {
+			a = append(a, "--ro-bind-try", r, r)
 		}
 	}
 	a = append(a, readOnlyArgs(s.Dir)...)

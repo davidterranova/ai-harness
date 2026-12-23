@@ -173,6 +173,36 @@ func TestBwrapArgs(t *testing.T) {
 	}
 }
 
+// #547 FR-1, FR-2, EC-10: a read-only path outside the checkout is bound at its own path with
+// --ro-bind-try, after every tmpfs of the hidden paths and the writable binds, before the checkout's
+// read-only paths; a spec without one binds none.
+func TestBwrapArgsReadOnly(t *testing.T) {
+	d := t.TempDir()
+	texts := "/tmp/harness-text-1"
+	s := Spec{Dir: d, Tmp: "/tmp/ai-harness-hook-1/tmp", Hidden: []string{"/tmp", "/run/x"}, ReadOnly: []string{texts, ""}}
+	args := s.BwrapArgs()
+	bind := slices.Index(args, "--ro-bind-try")
+	if bind < 0 || !slices.Equal(args[bind:bind+3], []string{"--ro-bind-try", texts, texts}) {
+		t.Fatalf("args lack --ro-bind-try %s %s: %q", texts, texts, args)
+	}
+	if n := strings.Count(strings.Join(args, "\n"), "--ro-bind-try"); n != 1 {
+		t.Errorf("%d --ro-bind-try, want 1 (an empty path binds nothing): %q", n, args)
+	}
+	for i, a := range args {
+		if (a == "--tmpfs" && args[i+1] != filepath.Join(d, ".claude")) || a == "--bind" {
+			if i > bind {
+				t.Errorf("%s %s comes after the read-only bind: %q", a, args[i+1], args)
+			}
+		}
+	}
+	if ro := slices.Index(args, "--remount-ro"); ro < bind {
+		t.Errorf("the checkout's read-only paths come before the read-only bind: %q", args)
+	}
+	if joined := strings.Join(Spec{Dir: d}.BwrapArgs(), " "); strings.Contains(joined, "--ro-bind-try") {
+		t.Errorf("a spec without read-only paths binds one: %s", joined)
+	}
+}
+
 // FR-11, AC-11: .claude, .git/config and .git/hooks are read-only whether or not they exist, so a
 // command cannot create them in the writable checkout; a checkout with no .git directory gets no
 // mount under it.
