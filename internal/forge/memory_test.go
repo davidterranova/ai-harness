@@ -303,3 +303,90 @@ func TestMemoryListPullRequestFiles(t *testing.T) {
 		})
 	}
 }
+
+// The merge state is derived from the branches unless a test sets it (#570, TD-9).
+func TestMemoryPullRequestMergeState(t *testing.T) {
+	ctx := context.Background()
+	tests := []struct {
+		name    string
+		setup   func(t *testing.T, m *Memory) PullRequest
+		want    MergeState
+		wantErr error
+	}{
+		{name: "the head holds the base", want: MergeClean, setup: func(t *testing.T, m *Memory) PullRequest {
+			return branchPull(t, m, nil, nil)
+		}},
+		{name: "behind the base, no file changed on both sides", want: MergeClean, setup: func(t *testing.T, m *Memory) PullRequest {
+			return branchPull(t, m, map[string]string{"base-only": "x"}, map[string]string{"head-only": "y"})
+		}},
+		{name: "the same change on both sides", want: MergeClean, setup: func(t *testing.T, m *Memory) PullRequest {
+			return branchPull(t, m, map[string]string{"shared": "same"}, map[string]string{"shared": "same"})
+		}},
+		{name: "a file changed on both sides", want: MergeConflict, setup: func(t *testing.T, m *Memory) PullRequest {
+			return branchPull(t, m, map[string]string{"shared": "base"}, map[string]string{"shared": "head"})
+		}},
+		{name: "merged since", want: MergeClean, setup: func(t *testing.T, m *Memory) PullRequest {
+			pr := branchPull(t, m, map[string]string{"shared": "base"}, map[string]string{"shared": "head"})
+			m.MergeBranch("head", "base")
+			return pr
+		}},
+		{name: "set by the test", want: MergeUnknown, setup: func(t *testing.T, m *Memory) PullRequest {
+			pr := branchPull(t, m, nil, nil)
+			m.SetMergeState(pr.Number, MergeUnknown)
+			return pr
+		}},
+		{name: "a head that never took the base in", want: MergeUnknown, setup: func(_ *testing.T, m *Memory) PullRequest {
+			m.SetFile("base", "shared", "before")
+			m.MergeBranch("base", "main")
+			m.SetFile("head", "shared", "before")
+			pr, _ := m.CreatePullRequest(ctx, PullRequest{Head: "head", Base: "base"})
+			return pr
+		}},
+		{name: "a fork", want: MergeUnknown, setup: func(_ *testing.T, m *Memory) PullRequest {
+			return m.AddForkPullRequest(PullRequest{Head: "elsewhere", Base: "main"}, "someone/fork")
+		}},
+		{name: "an unknown pull request", wantErr: ErrNotFound, setup: func(*testing.T, *Memory) PullRequest {
+			return PullRequest{Number: 4242}
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			m := NewMemory(testScopes)
+			pr := tt.setup(t, m)
+
+			got, err := m.PullRequestMergeState(ctx, pr.Number)
+
+			if !errors.Is(err, tt.wantErr) || got != tt.want {
+				t.Fatalf("got %s, %v; want %s, %v", got, err, tt.want, tt.wantErr)
+			}
+			if m.MergeStateReads[pr.Number] != 1 {
+				t.Errorf("reads of #%d = %d, want 1", pr.Number, m.MergeStateReads[pr.Number])
+			}
+		})
+	}
+}
+
+// branchPull opens a pull request from head into base, a head branch made from base, after base and
+// head each commit their files.
+func branchPull(t *testing.T, m *Memory, base, head map[string]string) PullRequest {
+	t.Helper()
+	ctx := context.Background()
+	if err := m.CreateBranch(ctx, "main", "base", "test", map[string]string{"shared": "before"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.CreateBranch(ctx, "base", "head", "test", map[string]string{"start": "x"}); err != nil {
+		t.Fatal(err)
+	}
+	for branch, files := range map[string]map[string]string{"base": base, "head": head} {
+		if len(files) > 0 {
+			if _, err := m.CommitToBranch(ctx, branch, "test", files, nil); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	pr, err := m.CreatePullRequest(ctx, PullRequest{Head: "head", Base: "base"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pr
+}
