@@ -448,6 +448,7 @@ Delete `.gitea/workflows/harness.yaml`, `.gitea/workflows/agents.yaml` and `.ai-
 - its workflows run `harness-runner:main`, the latest image, so it always uses what it ships (it does not use install mode);
 - `image.yaml` builds and publishes the image;
 - its reconcile waits for a new image after engine changes;
+- `image.yaml` checks on each pull request to `main` how much the change grows the image over `:main` ([the image size checks](usage.md#makefile-targets-this-repository)). It pulls `:main` and `:main-go` anonymously, which works only if the registry serves anonymous readers; else it uses the optional Actions secret `PACKAGES_READ_TOKEN`: a token of the `ai-bot` account (the login user is `ai-bot`) with the scope `read:package` only, never one with write scopes. Only the first step of the job, `.gitea/scripts/pull-base.sh`, sees it, on standard input of `docker login`. Without it, or when it is refused or expired, pull requests get the ceiling check only, and the log says why;
 - its agents job runs `harness-runner:main-go`, which ships `bubblewrap`, with `--privileged` (the `privileged:` line of `internal/sandbox/container-options`): the `agent` runner (the ThinkCentre) runs job containers in a Kata VM, where only that lets `bwrap` start, as it does in a VM with Ubuntu's `restrict_userns` (Colima). Its act_runner config must have `container.privileged: true`, or the option is dropped and every agent run fails at the probe.
 
 `harness onboard --dry-run homelab/ai-harness` still checks its secrets, variables, protection, labels and boards.
