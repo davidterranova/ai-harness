@@ -112,6 +112,11 @@ type Record struct {
 	Size     string `json:"size,omitempty"`
 	Designed *bool  `json:"designed,omitempty"`
 	SizeCell *bool  `json:"size_cell,omitempty"`
+	// BudgetUSD is the ticket's budget the budget check settled for the record's segment, in USD, 0
+	// for no limit: the run's start for its own record (and a check-retry segment), the check found
+	// again at a turn-limit resume for that segment. Absent from a run whose start no budget check
+	// settled (an `/ai ask`, a line thread, a command's run) and from a record written before it existed.
+	BudgetUSD *float64 `json:"budget_usd,omitempty"`
 }
 
 // segmentID reads the run id of a resumed segment: "<run>-r<n>", n from 1.
@@ -212,8 +217,17 @@ type Run struct {
 	Refused  bool
 	// Cause is why a failed run failed, when the comment tells it; empty otherwise.
 	Cause Cause
+	// Engine is the engine version the comment's last run footer names (Engine), "" without one.
+	Engine string
+	// NeverReported is set for a failed run read from the sweep's "This run never reported" notice,
+	// which has no record and no footer, whatever engine wrote it.
+	NeverReported bool
 	// Record is the run's record; nil when the comment has none that can be read.
 	Record *Record
+	// Budget is the ticket's budget the run's record holds (Record.BudgetUSD), or, for a refused run,
+	// the budget its "Ticket budget reached" text names; nil otherwise. A comment with a readable
+	// record never gives a refusal's budget.
+	Budget *float64
 }
 
 // Segment tells whether the run is a resumed segment of another: its record's run id has the "-r<n>"
@@ -241,13 +255,25 @@ func Read(body string) (run Run, ok bool, err error) {
 			if _, segment := SegmentOf(rec.RunID); segment && i > 0 {
 				continue
 			}
-			return recordRun(rec), true, nil
+			run = recordRun(rec)
+			run.Engine = Engine(body)
+			return run, true, nil
 		}
 	} else if recordStart.MatchString(body) {
 		err = fmt.Errorf("%w: no JSON object", ErrMalformed)
 	}
 	run, ok = fallback(body)
 	return run, ok, err
+}
+
+// Engine is the engine version the last run footer of a comment names (`v0.14.1`), as written; "" when
+// the comment has no footer or its footer names no version (written before 0.14).
+func Engine(body string) string {
+	ms := footerLine.FindAllStringSubmatch(body, -1)
+	if len(ms) == 0 {
+		return ""
+	}
+	return ms[len(ms)-1][3]
 }
 
 // ReadAll reads every run a comment reports: one per usage record that starts a line, in their
@@ -266,7 +292,9 @@ func ReadAll(body string) ([]Run, error) {
 			err = perr
 			continue
 		}
-		runs = append(runs, recordRun(rec))
+		run := recordRun(rec)
+		run.Engine = Engine(body)
+		runs = append(runs, run)
 	}
 	if len(runs) > 0 {
 		return runs, err
@@ -288,6 +316,10 @@ func recordRun(rec Record) Run {
 	group, _ := SegmentOf(rec.RunID)
 	run := Run{Key: "run " + rec.RunID, Group: "run " + group, Agent: rec.Agent, CostUSD: rec.CostUSD,
 		Failed: rec.Outcome == Failed && !deferred, Deferred: deferred, Record: &rec}
+	if rec.BudgetUSD != nil {
+		b := *rec.BudgetUSD
+		run.Budget = &b
+	}
 	if run.Failed && KnownCause(rec.Cause) {
 		run.Cause = rec.Cause
 	}
@@ -314,14 +346,14 @@ func parse(doc string) (Record, error) {
 
 // footerLine is a run footer, as the engine writes it before and next to a record: the agent first, the
 // estimated cost, the version (since 0.14) and the run link last. It reads comments without a record.
-var footerLine = regexp.MustCompile(`<sub>([a-z][a-z0-9-]*) · .*· ~\$(\d+(?:\.\d+)?)(?: · v\S+)? · \[run\](?:\([^)\s]*\))?(?:</sub>)?`)
+var footerLine = regexp.MustCompile(`<sub>([a-z][a-z0-9-]*) · .*· ~\$(\d+(?:\.\d+)?)(?: · (v\S+))? · \[run\](?:\([^)\s]*\))?(?:</sub>)?`)
 
 // runTagAgent reads the agent of a run tag (`<!-- ai-harness:run agent=… -->`), which names the agent
 // of a run that failed before it reported.
 var runTagAgent = regexp.MustCompile(`<!-- ai-harness:run agent=([a-z][a-z0-9-]*) `)
 
 // failureTexts start the comments of runs that did not do their job.
-var failureTexts = []string{"agent stopped:", "could not answer:", "This run never reported", budgetText,
+var failureTexts = []string{"agent stopped:", "could not answer:", neverReportedText, budgetText,
 	"agent was stopped: the job's time ran out", jobDeadlineText}
 
 // Cause is why a run failed.
@@ -365,7 +397,14 @@ func KnownCause(c Cause) bool {
 const (
 	budgetText      = "Ticket budget reached"
 	jobDeadlineText = "The job ran out of time"
+	// neverReportedText is the sweep's notice of a lost run that is not run again (lostFailBody,
+	// failClaim in dispatch): the one failed run today's engine reports with no record and no footer.
+	neverReportedText = "This run never reported"
 )
+
+// refusedBudget reads the budget a refusal at the ticket's budget names: its first "its budget is
+// $X.XX".
+var refusedBudget = regexp.MustCompile(`its budget is \$(\d+(?:\.\d+)?)`)
 
 // Failure reports whether a comment's text is that of a run that did not do its job. A record's
 // outcome is failed exactly for these comments.
@@ -397,6 +436,11 @@ func fallback(body string) (Run, bool) {
 		switch {
 		case strings.Contains(body, budgetText):
 			run.Refused = true
+			if m := refusedBudget.FindStringSubmatch(body); m != nil {
+				if b, err := strconv.ParseFloat(m[1], 64); err == nil {
+					run.Budget = &b
+				}
+			}
 		case strings.Contains(body, jobDeadlineText):
 			run.Failed, run.Cause = true, CauseJobDeadline
 		default:
@@ -404,7 +448,11 @@ func fallback(body string) (Run, bool) {
 		}
 	}
 	if found && strings.Contains(body, DeferredMarker) {
-		run.Failed, run.Refused, run.Deferred, run.Cause = false, false, true, ""
+		run.Failed, run.Refused, run.Deferred, run.Cause, run.Budget = false, false, true, "", nil
+	}
+	run.NeverReported = run.Failed && strings.Contains(body, neverReportedText)
+	if found {
+		run.Engine = Engine(body)
 	}
 	if run.Agent == "" {
 		if m := runTagAgent.FindStringSubmatch(body); m != nil {

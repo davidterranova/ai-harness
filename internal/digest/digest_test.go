@@ -69,8 +69,8 @@ func TestCollectAndRender(t *testing.T) {
 		"| reviewer | 1 | 1 | 0 | 0 | ~$0.10 |",
 		// Spend against budget, for each ticket with a run (AC-9).
 		"## Spend against budget",
-		"| [homelab/cqrs #2](https://git/homelab/cqrs/issues/2) Lint | open | ~$0.12 | $5.00 | 2% |",
-		"| [homelab/cqrs #6](https://git/homelab/cqrs/issues/6) Backup | open | ~$0.10 | no limit | no limit |",
+		"| [homelab/cqrs #2](https://git/homelab/cqrs/issues/2) Lint | open | ~$0.12 | $5.00 (today's) | 2% |",
+		"| [homelab/cqrs #6](https://git/homelab/cqrs/issues/6) Backup | open | ~$0.10 | no limit (today's) | no limit |",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("digest misses %q:\n%s", want, out)
@@ -112,7 +112,7 @@ func TestDeferredRunsCountApartFromFailedOnes(t *testing.T) {
 		"| **All** | | **2** | **1** | **0** | **1** | **~$6.21** |",
 		"| Agent | Runs | Failed | Refused | Deferred | Cost |",
 		"| implementer | 2 | 1 | 0 | 1 | ~$6.21 |",
-		"| [homelab/cqrs #4](https://git/homelab/cqrs/issues/4) Lint | open | ~$6.21 | $5.00 | 124% |",
+		"| [homelab/cqrs #4](https://git/homelab/cqrs/issues/4) Lint | open | ~$6.21 | $5.00 (today's) | 124% |",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("digest misses %q:\n%s", want, out)
@@ -246,6 +246,8 @@ func (approvals) Events(_ context.Context, _ forge.Issue, items stats.Items) ([]
 }
 
 func (approvals) Findings(int64, forge.Review) ([]stats.Event, error) { return nil, nil }
+
+func (approvals) Reviewer() string { return "reviewer" }
 
 // TestCollectReadsTheOutcomesOfSignals: Collect and CollectStats pass their signals to the
 // collection, for a ticket with a run and for one a bot comment names with an outcome, and the digest
@@ -615,5 +617,79 @@ func TestPublishClosesTheEarlierDigest(t *testing.T) {
 	}
 	if len(sink.created) != 1 || len(sink.closed) != 1 || sink.closed[0] != 5 {
 		t.Fatalf("created %v, closed %v", sink.created, sink.closed)
+	}
+}
+
+// TestSpendAgainstTheBudgetOfTheTime: "Spend against budget" gives a ticket the budget its last run's
+// record holds, unmarked, whatever today's; a ticket with no known budget gets today's, marked (#512
+// AC-12, AC-14).
+func TestSpendAgainstTheBudgetOfTheTime(t *testing.T) {
+	ctx := context.Background()
+	mem := forge.NewMemory(workflow.ExclusiveScopes)
+	mem.AddIssue(2, true, "status/in-progress")
+	mem.AddIssue(3, true, "status/in-progress")
+	mem.SetTitle(2, "Lint")
+	mem.SetTitle(3, "Docs")
+	five := 5.0
+	rec := usage.Record{Version: usage.Version, RunID: "1-c1", Agent: "implementer", Outcome: usage.OK, End: time.Now(), Ticket: 2,
+		Usage: usage.Usage{CostUSD: 1}, BudgetUSD: &five}
+	mem.AddComment(2, "ai-bot", "✅ done\n\n"+foot("implementer", "1.00")+"\n"+usage.Format(rec))
+	mem.AddComment(3, "ai-bot", "✅ done\n\n"+foot("implementer", "2.00"))
+	from, to := period()
+	out := Render([]Repo{Collect(ctx, "homelab/cqrs", mem, "ai-bot", budgets{2: 20, 3: 20}, nil, from, to, discard)}, from, to, "https://git/")
+	for _, want := range []string{
+		"| [homelab/cqrs #2](https://git/homelab/cqrs/issues/2) Lint | open | ~$1.00 | $5.00 | 20% |",
+		"| [homelab/cqrs #3](https://git/homelab/cqrs/issues/3) Docs | open | ~$2.00 | $20.00 (today's) | 10% |",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("digest misses %q:\n%s", want, out)
+		}
+	}
+}
+
+// TestEachRepositoryHasItsReviewerBreakdown: the digest gives each repository the breakdown of its
+// reviewer's runs, under the Outcomes table, with full links to the tickets it lists; an idle one read
+// with signals says it had no reviewer run (AC-19, EC-11, EC-12).
+func TestEachRepositoryHasItsReviewerBreakdown(t *testing.T) {
+	ctx := context.Background()
+	cqrs := forge.NewMemory(workflow.ExclusiveScopes)
+	cqrs.AddIssue(2, true, "status/in-review")
+	cqrs.AddComment(2, "ai-bot", "🔍 reviewed\n\n"+foot("reviewer", "0.10"))
+	cqrs.AddComment(2, "ai-bot", "🔍 reviewed\n\n"+foot("reviewer", "0.20"))
+	board := forge.NewMemory(workflow.ExclusiveScopes)
+	board.AddIssue(5, true, "status/in-review")
+	board.AddComment(5, "ai-bot", "🔍 reviewed\n\n"+foot("reviewer", "0.30"))
+	from, to := period()
+	repos := []Repo{
+		Collect(ctx, "homelab/cqrs", cqrs, "ai-bot", budgets{}, approvals{}, from, to, discard),
+		Collect(ctx, "homelab/board", board, "ai-bot", budgets{}, approvals{}, from, to, discard),
+		Collect(ctx, "homelab/quiet", forge.NewMemory(workflow.ExclusiveScopes), "ai-bot", budgets{}, nil, from, to, discard),
+		Collect(ctx, "homelab/gone", failingIssues{cqrs}, "ai-bot", budgets{}, approvals{}, from, to, discard),
+		Collect(ctx, "homelab/idle", forge.NewMemory(workflow.ExclusiveScopes), "ai-bot", budgets{}, approvals{}, from, to, discard),
+	}
+	for _, r := range append(repos[:3:3], repos[4]) {
+		if r.Err != nil {
+			t.Fatal(r.Err)
+		}
+	}
+	out := Render(repos, from, to, "https://git/")
+	outcomes, _, _ := strings.Cut(out[strings.Index(out, "## Outcomes"):], "## Problems")
+	for _, want := range []string{
+		"| **All** |",
+		"- homelab/cqrs: **Reviewer runs** (`reviewer`): 2 did their job, 0 failed, 0 deferred; 1 review recorded (review rounds plus approvals). More runs that did their job than reviews on: [homelab/cqrs #2](https://git/homelab/cqrs/issues/2) (+1).",
+		"- homelab/board: **Reviewer runs** (`reviewer`): 1 did their job, 0 failed, 0 deferred; 1 review recorded (review rounds plus approvals). No ticket has more runs that did their job than reviews.",
+		"- homelab/idle: **Reviewer runs** (`reviewer`): none in this period; 0 reviews recorded (review rounds plus approvals).",
+	} {
+		if !strings.Contains(outcomes, want) {
+			t.Errorf("Outcomes miss %q:\n%s", want, outcomes)
+		}
+	}
+	if strings.Index(outcomes, "- homelab/cqrs:") < strings.Index(outcomes, "| **All** |") {
+		t.Errorf("the breakdown is not under the table:\n%s", outcomes)
+	}
+	for _, absent := range []string{"- homelab/quiet:", "- homelab/gone:"} {
+		if strings.Contains(outcomes, absent) {
+			t.Errorf("Outcomes hold %q: a repository without signals or not read has no breakdown:\n%s", absent, outcomes)
+		}
 	}
 }

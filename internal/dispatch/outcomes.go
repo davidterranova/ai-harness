@@ -124,14 +124,13 @@ func (s *Service) ReviewOutcomes(ctx context.Context, ticket int64, comments []f
 // BudgetRaise is a budget a person gave a ticket with `--budget`, that the budget check accepts.
 type BudgetRaise struct {
 	At time.Time
-	// USD is the ticket's new budget, at most the ceiling; AddedUSD is what it adds to the budget in
-	// force before it, 0 when that one was no limit.
-	USD, AddedUSD float64
+	// USD is the ticket's new budget, at most the ceiling. What it adds is measured by `stats`,
+	// against the budget in force before it.
+	USD float64
 }
 
 // BudgetRaises reads the budget records of a ticket that the budget check accepts (raisedBudget),
-// oldest first. The budget before the first one is the ticket's base budget: that of its size, else
-// the repository's or the harness default (A-7).
+// oldest first.
 //
 // It logs the records it ignores that are older than the newest accepted one only: the budget check
 // (TicketBudget), which `harness stats` and the digest run on the same comments, reads from the newest
@@ -141,15 +140,10 @@ func (s *Service) BudgetRaises(ctx context.Context, is forge.Issue, comments []f
 	ticket := is.Number
 	records := s.budgetRecords(comments)
 	if len(records) == 0 {
-		return nil, nil // no size to read, nor a parent to fetch
-	}
-	size, err := s.issueSize(ctx, is)
-	if err != nil {
-		return nil, fmt.Errorf("size of #%d: %w", ticket, err)
+		return nil, nil
 	}
 	var out []BudgetRaise
 	var ignored []budgetRecord
-	before := s.sizedBudget(ticket, size).USD
 	for _, r := range records {
 		usd, ok, err := s.acceptedBudget(ctx, ticket, comments, nil, r)
 		if err != nil {
@@ -163,12 +157,7 @@ func (s *Service) BudgetRaises(ctx context.Context, is forge.Issue, comments []f
 			s.ignoredBudget(ticket, i)
 		}
 		ignored = nil
-		raise := BudgetRaise{At: r.comment.CreatedAt, USD: usd}
-		if before > 0 {
-			raise.AddedUSD = usd - before
-		}
-		out = append(out, raise)
-		before = usd
+		out = append(out, BudgetRaise{At: r.comment.CreatedAt, USD: usd})
 	}
 	return out, nil
 }

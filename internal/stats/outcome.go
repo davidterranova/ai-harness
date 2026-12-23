@@ -25,6 +25,8 @@ type Signals interface {
 	// Findings reads the blocking findings of a review on one of the ticket's pull requests, one
 	// EventFinding each; none for a review the reviewer did not write or that approved.
 	Findings(ticket int64, review forge.Review) ([]Event, error)
+	// Reviewer names the agent whose runs the reviewer breakdown counts (Outcomes.Reviewer).
+	Reviewer() string
 }
 
 // Items is what Collect read of a ticket over its whole life: its own comments, where the engine
@@ -43,7 +45,8 @@ type EventKind string
 const (
 	// EventQuestion is a question round: Count is its questions, and OK whether a plain `ok` answered it.
 	EventQuestion EventKind = "question"
-	// EventBudgetRaise is a `--budget` the budget check accepts: USD is what it added.
+	// EventBudgetRaise is a `--budget` the budget check accepts: USD is the ticket's new budget.
+	// Aggregate measures what it added against the budget in force before it.
 	EventBudgetRaise EventKind = "budget_raise"
 	// EventReviewChanges, EventReviewApprove and EventReviewStop are the reviewer's review rounds,
 	// approvals and stops at the review round cap.
@@ -77,6 +80,13 @@ type Event struct {
 	Class   string
 	Verb    string
 	Refused bool
+	// Engine is the engine version the footer of a finding's review names, "" without one: a finding
+	// without a class counts under NotRecorded or OlderEngine by it.
+	Engine string
+	// added is what a budget raise added to the budget in force before it, and noAmount is set when
+	// that budget is unknown; outcomes sets both (measureRaise).
+	added    float64
+	noAmount bool
 }
 
 // Outcome adds up the outcome events, and the runs refused at the budget, of an agent, a week or the
@@ -86,9 +96,12 @@ type Outcome struct {
 	// QuestionRounds are the question rounds, Questions the questions in them, and OKRounds the rounds a
 	// plain `ok` answered.
 	QuestionRounds, Questions, OKRounds int
-	// BudgetRaises are the accepted `--budget` raises, and BudgetAddedUSD the dollars they added.
-	BudgetRaises   int
-	BudgetAddedUSD float64
+	// BudgetRaises are the accepted `--budget` raises, and BudgetAddedUSD the dollars they added to the
+	// budget in force before each; BudgetRaisesWithoutAmount counts the raises among them whose earlier
+	// budget is unknown, which add nothing to BudgetAddedUSD.
+	BudgetRaises              int
+	BudgetAddedUSD            float64
+	BudgetRaisesWithoutAmount int
 	// BudgetRefused are the runs refused at the ticket's budget.
 	BudgetRefused int
 	// The reviewer's review rounds, approvals and stops at the cap, the `--rounds` grants and the rounds
@@ -96,12 +109,15 @@ type Outcome struct {
 	ReviewRounds, Approvals, ReviewStops, Grants, GrantedRounds, Restarts int
 	// ReviewedTickets are the tickets with at least one review round.
 	ReviewedTickets int
-	// Findings are the blocking findings of the reviewer's reviews, and ByClass the same by class,
-	// NotRecorded for a finding without a readable class.
+	// Findings are the blocking findings of the reviewer's reviews, and ByClass the same by class: a
+	// finding without a readable class counts under NotRecorded when its review's engine records
+	// classes (RecordsOutcomes), else under OlderEngine.
 	Findings int
 	ByClass  map[string]int
 	// FailedRuns are the failed runs, each counted once, and FailedByCause the same runs by cause
-	// (usage.Causes), with NotRecorded for a run whose cause cannot be read; they add up to FailedRuns.
+	// (usage.Causes); they add up to FailedRuns. A run whose cause cannot be read counts under
+	// NeverReported when the sweep reported it, else under NotRecorded when its engine records causes,
+	// else under OlderEngine.
 	FailedRuns    int
 	FailedByCause map[string]int
 	// CommandsByVerb are the commands the engine answered, by verb, and RefusedByVerb the ones it
@@ -124,13 +140,30 @@ func total(by map[string]int) int {
 	return n
 }
 
-// causeKeys are the keys of FailedByCause, in the order they are shown.
+// causeKeys are the keys of FailedByCause, in the order they are shown: the causes, NotRecorded, then
+// the keys of a cause no record tells (missingCauseKeys).
 func causeKeys() []string {
-	out := make([]string, 0, len(usage.Causes)+1)
+	out := make([]string, 0, len(usage.Causes)+3)
 	for _, c := range usage.Causes {
 		out = append(out, string(c))
 	}
-	return append(out, NotRecorded)
+	out = append(out, NotRecorded)
+	return append(out, missingCauseKeys...)
+}
+
+// missingCauseKeys are the keys of FailedByCause added after the CSV's command columns, in their
+// order, so that the columns before them keep their positions.
+var missingCauseKeys = []string{OlderEngine, NeverReported}
+
+// causeKey is the key a failed run counts under in FailedByCause.
+func causeKey(run Run) string {
+	switch {
+	case usage.KnownCause(run.Cause):
+		return string(run.Cause)
+	case run.NeverReported:
+		return NeverReported
+	}
+	return missingKey(run.Engine)
 }
 
 // causeCell is FailedByCause as a compact cell, "3 turn_limit · 1 checks", or "–" when no run failed.
@@ -147,10 +180,171 @@ func (o Outcome) causeCell() string {
 	return strings.Join(parts, " · ")
 }
 
-// Outcomes is the outcome table: a row per agent and per week with an event, and the total.
+// Outcomes is the outcome table: a row per agent and per week with an event, and the total; and the
+// breakdown of the reviewer's runs.
 type Outcomes struct {
 	ByAgent, ByWeek []Outcome
 	Total           Outcome
+	// Reviewer is the breakdown of the reviewer's runs of the period; its Agent is empty when the
+	// tickets were read without signals: there is no breakdown then.
+	Reviewer ReviewerRuns
+}
+
+// maxReviewerTickets is the most tickets the reviewer breakdown lists.
+const maxReviewerTickets = 10
+
+// ReviewerRuns sets the reviewer's runs of the period against the reviews recorded in it: a run that
+// did its job and recorded no review shows as a ticket with more runs than reviews.
+type ReviewerRuns struct {
+	// Agent is the reviewer's name (Signals.Reviewer); empty means no breakdown.
+	Agent string
+	// OK, Failed and Deferred are the reviewer's runs of the period that did their job, failed and
+	// were deferred, each run once (a resumed segment is not another run) and refusals left out.
+	OK, Failed, Deferred int
+	// Reviews are the reviews recorded in the period: review rounds plus approvals.
+	Reviews int
+	// Tickets are the tickets where the runs that did their job outnumber the reviews, at most
+	// maxReviewerTickets, largest difference first, then by number; More counts the others.
+	Tickets []ReviewerGap
+	More    int
+}
+
+// ReviewerGap is a ticket where the reviewer's runs that did their job outnumber the reviews.
+type ReviewerGap struct {
+	Number int64
+	// Pull is set for a pull request linked to no ticket.
+	Pull bool
+	// Extra is the runs that did their job minus the reviews, in the period.
+	Extra int
+}
+
+// Ref names the ticket, or the pull request: #12, or PR #14.
+func (g ReviewerGap) Ref() string {
+	return TicketRow{Number: g.Number, Pull: g.Pull}.Ref()
+}
+
+// Text is the breakdown as one Markdown sentence, each listed ticket written by link; "" without a
+// breakdown.
+func (r ReviewerRuns) Text(link func(ReviewerGap) string) string {
+	if r.Agent == "" {
+		return ""
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "**Reviewer runs** (`%s`): ", r.Agent)
+	reviews := fmt.Sprintf("%d reviews recorded (review rounds plus approvals).", r.Reviews)
+	if r.Reviews == 1 {
+		reviews = "1 review recorded (review rounds plus approvals)."
+	}
+	if r.OK+r.Failed+r.Deferred == 0 {
+		b.WriteString("none in this period; " + reviews)
+		return b.String()
+	}
+	fmt.Fprintf(&b, "%d did their job, %d failed, %d deferred; %s", r.OK, r.Failed, r.Deferred, reviews)
+	if len(r.Tickets) == 0 {
+		b.WriteString(" No ticket has more runs that did their job than reviews.")
+		return b.String()
+	}
+	parts := make([]string, 0, len(r.Tickets)+1)
+	for _, g := range r.Tickets {
+		parts = append(parts, fmt.Sprintf("%s (+%d)", link(g), g.Extra))
+	}
+	if r.More > 0 {
+		parts = append(parts, fmt.Sprintf("and %d more", r.More))
+	}
+	fmt.Fprintf(&b, " More runs that did their job than reviews on: %s.", strings.Join(parts, ", "))
+	return b.String()
+}
+
+// NameReviewer names the reviewer of the breakdown from signals, so a period in which no ticket was
+// read still gets one ("none in this period"). Nil signals leave it unnamed: there is no breakdown
+// then. Call it on the Report of tickets read with the same signals (CollectWith).
+func (o *Outcomes) NameReviewer(signals Signals) {
+	if signals == nil || o.Reviewer.Agent != "" {
+		return
+	}
+	o.Reviewer.Agent = signals.Reviewer()
+}
+
+// reviewerRuns is the breakdown of the reviewer's runs of the period, matched with the reviews per
+// ticket by count; empty without a reviewer's name.
+func reviewerRuns(tickets []Ticket, from, to time.Time) ReviewerRuns {
+	var out ReviewerRuns
+	in := func(at time.Time) bool { return !at.Before(from) && !at.After(to) }
+	var gaps []ReviewerGap
+	for _, t := range tickets {
+		if t.Reviewer == "" {
+			continue
+		}
+		out.Agent = t.Reviewer
+		ok, reviews := 0, 0
+		for _, run := range t.Runs {
+			if run.Agent != t.Reviewer || run.Continues || run.Refused || !in(run.At) {
+				continue
+			}
+			switch {
+			case run.Deferred:
+				out.Deferred++
+			case run.Failed:
+				out.Failed++
+			default:
+				ok++
+			}
+		}
+		for _, e := range t.Events {
+			if (e.Kind == EventReviewChanges || e.Kind == EventReviewApprove) && in(e.At) {
+				reviews++
+			}
+		}
+		out.OK += ok
+		out.Reviews += reviews
+		if ok > reviews {
+			gaps = append(gaps, ReviewerGap{Number: t.Number, Pull: t.Pull, Extra: ok - reviews})
+		}
+	}
+	sort.Slice(gaps, func(i, j int) bool {
+		if gaps[i].Extra != gaps[j].Extra {
+			return gaps[i].Extra > gaps[j].Extra
+		}
+		return gaps[i].Number < gaps[j].Number
+	})
+	if len(gaps) > maxReviewerTickets {
+		out.More = len(gaps) - maxReviewerTickets
+		gaps = gaps[:maxReviewerTickets]
+	}
+	out.Tickets = gaps
+	return out
+}
+
+// reviewerRunsJSON is the reviewer breakdown in JSON.
+type reviewerRunsJSON struct {
+	Agent    string            `json:"agent"`
+	OK       int               `json:"ok"`
+	Failed   int               `json:"failed"`
+	Deferred int               `json:"deferred"`
+	Reviews  int               `json:"reviews"`
+	Tickets  []reviewerGapJSON `json:"tickets"`
+	More     int               `json:"more_tickets"`
+}
+
+type reviewerGapJSON struct {
+	Number int64  `json:"number"`
+	Kind   string `json:"kind"`
+	Extra  int    `json:"extra_runs"`
+}
+
+func (r ReviewerRuns) json() *reviewerRunsJSON {
+	if r.Agent == "" {
+		return nil
+	}
+	out := &reviewerRunsJSON{Agent: r.Agent, OK: r.OK, Failed: r.Failed, Deferred: r.Deferred, Reviews: r.Reviews, Tickets: []reviewerGapJSON{}, More: r.More}
+	for _, g := range r.Tickets {
+		kind := "ticket"
+		if g.Pull {
+			kind = "pull"
+		}
+		out.Tickets = append(out.Tickets, reviewerGapJSON{Number: g.Number, Kind: kind, Extra: g.Extra})
+	}
+	return out
 }
 
 // Empty tells whether no event happened in the period.
@@ -161,9 +355,16 @@ func outcomes(tickets []Ticket, from, to time.Time) Outcomes {
 	agents, weeks := outcomeRows{}, outcomeRows{}
 	total := outcomeRows{}
 	for _, t := range tickets {
-		for _, e := range t.Events {
+		var known []knownBudget
+		for i, e := range t.Events {
 			if e.At.Before(from) || e.At.After(to) {
 				continue
+			}
+			if e.Kind == EventBudgetRaise {
+				if known == nil {
+					known = knownBudgets(t)
+				}
+				e = measureRaise(known, e, i)
 			}
 			agent := e.Agent
 			if agent == "" {
@@ -181,7 +382,7 @@ func outcomes(tickets []Ticket, from, to time.Time) Outcomes {
 				if run.Refused { // a refusal is not a failed run: it has a count of its own
 					rows.add(key, t.Number, Event{Kind: eventRefused, Agent: run.Agent})
 				} else {
-					rows.failed(key, run.Cause)
+					rows.failed(key, causeKey(run))
 				}
 			}
 		}
@@ -191,6 +392,7 @@ func outcomes(tickets []Ticket, from, to time.Time) Outcomes {
 		out.Total = rows[0]
 	}
 	out.Total.Key = "Total"
+	out.Reviewer = reviewerRuns(tickets, from, to)
 	return out
 }
 
@@ -213,18 +415,14 @@ func (rs outcomeRows) row(key string) *outcomeRow {
 	return r
 }
 
-// failed counts a failed run under its cause, or NotRecorded when it has none that can be read.
-func (rs outcomeRows) failed(key string, cause usage.Cause) {
+// failed counts a failed run under the key of its cause (causeKey).
+func (rs outcomeRows) failed(key, cause string) {
 	o := &rs.row(key).Outcome
 	o.FailedRuns++
-	name := string(cause)
-	if !usage.KnownCause(cause) {
-		name = NotRecorded
-	}
 	if o.FailedByCause == nil {
 		o.FailedByCause = map[string]int{}
 	}
-	o.FailedByCause[name]++
+	o.FailedByCause[cause]++
 }
 
 func (rs outcomeRows) add(key string, ticket int64, e Event) {
@@ -239,7 +437,11 @@ func (rs outcomeRows) add(key string, ticket int64, e Event) {
 		}
 	case EventBudgetRaise:
 		o.BudgetRaises++
-		o.BudgetAddedUSD += e.USD
+		if e.noAmount {
+			o.BudgetRaisesWithoutAmount++
+		} else {
+			o.BudgetAddedUSD += e.added
+		}
 	case eventRefused:
 		o.BudgetRefused++
 	case EventReviewChanges:
@@ -260,7 +462,7 @@ func (rs outcomeRows) add(key string, ticket int64, e Event) {
 	case EventFinding:
 		class := e.Class
 		if class == "" {
-			class = NotRecorded
+			class = missingKey(e.Engine)
 		}
 		o.Findings++
 		o.ByClass = addClass(o.ByClass, class, 1)
@@ -365,6 +567,7 @@ func (o Outcome) Add(p Outcome) Outcome {
 	o.OKRounds += p.OKRounds
 	o.BudgetRaises += p.BudgetRaises
 	o.BudgetAddedUSD += p.BudgetAddedUSD
+	o.BudgetRaisesWithoutAmount += p.BudgetRaisesWithoutAmount
 	o.BudgetRefused += p.BudgetRefused
 	o.ReviewRounds += p.ReviewRounds
 	o.Approvals += p.Approvals
@@ -407,11 +610,20 @@ const OutcomeColumns = "Question rounds | Questions | `ok` rounds | Budget raise
 
 // Cells are the outcome counts as Markdown cells, in the order of OutcomeColumns.
 func (o Outcome) Cells() string {
-	return fmt.Sprintf("%d | %d | %d | %d | ~$%.2f | %d | %d | %d | %d | %d | %d | %d | %d | %d | %s | %d | %s | %d | %s | %d | %s | %d",
-		o.QuestionRounds, o.Questions, o.OKRounds, o.BudgetRaises, o.BudgetAddedUSD, o.BudgetRefused,
+	return fmt.Sprintf("%d | %d | %d | %d | %s | %d | %d | %d | %d | %d | %d | %d | %d | %d | %s | %d | %s | %d | %s | %d | %s | %d",
+		o.QuestionRounds, o.Questions, o.OKRounds, o.BudgetRaises, o.addedCell(), o.BudgetRefused,
 		o.ReviewRounds, o.Approvals, o.ReviewStops, o.Grants, o.GrantedRounds, o.Restarts, o.ReviewedTickets,
 		o.Findings, o.ClassCell(), o.FailedRuns, o.causeCell(),
 		o.Commands(), countsCell(o.CommandsByVerb), o.RefusedCommands(), countsCell(o.RefusedByVerb), o.CommandTickets)
+}
+
+// addedCell is the "Added" cell: "~$12.00", with "(2 without amount)" when raises have no amount.
+func (o Outcome) addedCell() string {
+	cell := fmt.Sprintf("~$%.2f", o.BudgetAddedUSD)
+	if o.BudgetRaisesWithoutAmount > 0 {
+		cell += fmt.Sprintf(" (%d without amount)", o.BudgetRaisesWithoutAmount)
+	}
+	return cell
 }
 
 // outcomeJSON is an outcome row in JSON; the CSV columns follow its fields.
@@ -444,6 +656,8 @@ type outcomeJSON struct {
 	Refused        int            `json:"refused_commands"`
 	RefusedByVerb  map[string]int `json:"refused_by_verb"`
 	CommandTickets int            `json:"command_tickets"`
+	// BudgetRaisesWithoutAmount counts the raises whose earlier budget is unknown.
+	BudgetRaisesWithoutAmount int `json:"budget_raises_without_amount"`
 }
 
 func (o Outcome) json() outcomeJSON {
@@ -451,7 +665,7 @@ func (o Outcome) json() outcomeJSON {
 	for c, n := range o.ByClass {
 		by[c] = n
 	}
-	byCause := make(map[string]int, len(usage.Causes)+1)
+	byCause := make(map[string]int, len(usage.Causes)+3)
 	for _, k := range causeKeys() {
 		byCause[k] = o.FailedByCause[k]
 	}
@@ -461,7 +675,7 @@ func (o Outcome) json() outcomeJSON {
 		GrantedRounds: o.GrantedRounds, Restarts: o.Restarts, ReviewedTickets: o.ReviewedTickets,
 		Findings: o.Findings, FindingsByClass: by, FailedRuns: o.FailedRuns, FailedByCause: byCause,
 		Commands: o.Commands(), CommandsByVerb: countsJSON(o.CommandsByVerb), Refused: o.RefusedCommands(), RefusedByVerb: countsJSON(o.RefusedByVerb),
-		CommandTickets: o.CommandTickets}
+		CommandTickets: o.CommandTickets, BudgetRaisesWithoutAmount: o.BudgetRaisesWithoutAmount}
 }
 
 // classPairs is the findings by class as one CSV cell, `bug=2;test=1`, sorted by class.
@@ -478,10 +692,12 @@ type outcomesJSON struct {
 	ByAgent []outcomeJSON `json:"by_agent"`
 	ByWeek  []outcomeJSON `json:"by_week"`
 	Total   outcomeJSON   `json:"total"`
+	// ReviewerRuns is the reviewer breakdown, absent without one.
+	ReviewerRuns *reviewerRunsJSON `json:"reviewer_runs,omitempty"`
 }
 
 func (o Outcomes) json() *outcomesJSON {
-	out := &outcomesJSON{ByAgent: []outcomeJSON{}, ByWeek: []outcomeJSON{}, Total: o.Total.json()}
+	out := &outcomesJSON{ByAgent: []outcomeJSON{}, ByWeek: []outcomeJSON{}, Total: o.Total.json(), ReviewerRuns: o.Reviewer.json()}
 	for _, r := range o.ByAgent {
 		out.ByAgent = append(out.ByAgent, r.json())
 	}
@@ -499,17 +715,24 @@ func (o Outcomes) csv() [][]string {
 	for _, c := range usage.Causes {
 		header = append(header, "failed_"+string(c))
 	}
-	header = append(header, "failed_not_recorded", "commands", "commands_by_verb", "refused_commands", "refused_by_verb", "command_tickets")
+	header = append(header, "failed_not_recorded", "commands", "commands_by_verb", "refused_commands", "refused_by_verb", "command_tickets",
+		// Appended after the last column, so that the columns before keep their positions.
+		"failed_older_engine", "failed_never_reported", "budget_raises_without_amount")
 	out := [][]string{header}
 	row := func(table string, r Outcome) []string {
 		n := strconv.Itoa
 		cells := []string{table, r.Key, n(r.QuestionRounds), n(r.Questions), n(r.OKRounds), n(r.BudgetRaises), number(r.BudgetAddedUSD), n(r.BudgetRefused),
 			n(r.ReviewRounds), n(r.Approvals), n(r.ReviewStops), n(r.Grants), n(r.GrantedRounds), n(r.Restarts), n(r.ReviewedTickets),
 			n(r.Findings), r.classPairs(), n(r.FailedRuns)}
-		for _, k := range causeKeys() {
+		for _, c := range usage.Causes {
+			cells = append(cells, n(r.FailedByCause[string(c)]))
+		}
+		cells = append(cells, n(r.FailedByCause[NotRecorded]),
+			n(r.Commands()), countPairs(r.CommandsByVerb), n(r.RefusedCommands()), countPairs(r.RefusedByVerb), n(r.CommandTickets))
+		for _, k := range missingCauseKeys {
 			cells = append(cells, n(r.FailedByCause[k]))
 		}
-		return append(cells, n(r.Commands()), countPairs(r.CommandsByVerb), n(r.RefusedCommands()), countPairs(r.RefusedByVerb), n(r.CommandTickets))
+		return append(cells, n(r.BudgetRaisesWithoutAmount))
 	}
 	for _, r := range o.ByAgent {
 		out = append(out, row("outcome_by_agent", r))
@@ -525,14 +748,17 @@ func (o Outcomes) markdown(b *strings.Builder) {
 	b.WriteString("\n## Outcomes\n\nWhat the engine recorded on the tickets in the period: question rounds and the ones a plain `ok` answered, budget raises and runs refused at the budget, the review count, the blocking findings of the reviewer's reviews by class, the failed runs by cause, and the commands the engine answered and refused, by verb. A ticket counts as reviewed when it had a review round. See `docs/usage.md` for each source.\n\n")
 	if o.Empty() {
 		b.WriteString("No outcome in this period.\n")
-		return
+	} else {
+		fmt.Fprintf(b, "| Row | %s |\n|---|%s\n", OutcomeColumns, strings.Repeat("---|", strings.Count(OutcomeColumns, "|")+1))
+		for _, r := range o.ByAgent {
+			fmt.Fprintf(b, "| agent %s | %s |\n", cell(r.Key), r.Cells())
+		}
+		for _, r := range o.ByWeek {
+			fmt.Fprintf(b, "| week %s | %s |\n", r.Key, r.Cells())
+		}
+		fmt.Fprintf(b, "| **Total** | %s |\n", o.Total.Cells())
 	}
-	fmt.Fprintf(b, "| Row | %s |\n|---|%s\n", OutcomeColumns, strings.Repeat("---|", strings.Count(OutcomeColumns, "|")+1))
-	for _, r := range o.ByAgent {
-		fmt.Fprintf(b, "| agent %s | %s |\n", cell(r.Key), r.Cells())
+	if line := o.Reviewer.Text(ReviewerGap.Ref); line != "" {
+		b.WriteString("\n" + line + "\n")
 	}
-	for _, r := range o.ByWeek {
-		fmt.Fprintf(b, "| week %s | %s |\n", r.Key, r.Cells())
-	}
-	fmt.Fprintf(b, "| **Total** | %s |\n", o.Total.Cells())
 }

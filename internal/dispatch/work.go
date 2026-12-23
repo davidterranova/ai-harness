@@ -312,7 +312,7 @@ func (s *Service) RunState(ctx context.Context, number int64) (bool, error) {
 	}
 	s.setAgentLabel(ctx, number, labelWorking)
 	r := &stateRun{s: s, is: is, w: w, state: state, agent: a, claim: claim, tag: runTag(a.Name, entry, round), entry: entry, round: round, comments: comments, answer: answer,
-		policy: policy, budget: tb.USD, spentBefore: spent, sizing: sized,
+		policy: policy, budget: tb.USD, spentBefore: spent, budgetSettled: true, sizing: sized,
 		rebudget: budgetAgain(tb.USD, spent,
 			func(ctx context.Context) (resolvedBudget, error) {
 				fresh, err := s.T.GetIssue(ctx, number)
@@ -462,6 +462,9 @@ type stateRun struct {
 	// budget is the ticket's budget (0: none), and spentBefore what was spent on it before the run;
 	// a later run of the same round starts only while the spend stays below the budget (FR-25).
 	budget, spentBefore float64
+	// budgetSettled is set when the budget check settled budget at the run's start (a state run, an
+	// `/ai resolve-conflicts` run): only then do its usage records hold the budget (FR-1).
+	budgetSettled bool
 	// rebudget, when set, resolves the ticket's budget again, from a fresh read of its description, for
 	// a turn-limit resume (resumeGate): an edited size counts from that check (FR-5, EC-9). It also
 	// gives what was spent on the ticket before the run, read then when the start had no limit.
