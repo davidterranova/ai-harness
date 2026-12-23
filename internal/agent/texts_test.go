@@ -181,3 +181,44 @@ func TestTextRules(t *testing.T) {
 		t.Error("a call without texts gets a rule for them")
 	}
 }
+
+// #548 FR-3, EC-1, EC-2: CheckTextFile passes a regular file, an empty one included, and fails a
+// missing path, a directory (which holds as root too) and a file its owner cannot read.
+func TestCheckTextFile(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, text string, mode os.FileMode) string {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte(text), mode); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	sub := filepath.Join(dir, "sub")
+	if err := os.Mkdir(sub, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		name string
+		path string
+		ok   bool
+	}{
+		{"a regular file", write("a.md", "text", 0o600), true},
+		{"an empty file", write("empty.md", "", 0o600), true},
+		{"a missing path", filepath.Join(dir, "missing.md"), false},
+		{"a directory", sub, false},
+	}
+	if os.Getuid() != 0 { // root reads a file whatever its mode
+		tests = append(tests, struct {
+			name string
+			path string
+			ok   bool
+		}{"an unreadable file", write("locked.md", "text", 0o000), false})
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if err := CheckTextFile(tt.path); (err == nil) != tt.ok {
+				t.Errorf("CheckTextFile(%s) = %v; want ok %t", tt.path, err, tt.ok)
+			}
+		})
+	}
+}

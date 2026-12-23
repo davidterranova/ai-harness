@@ -88,18 +88,22 @@ func (s *Service) runAgent(ctx context.Context, issue int64, a agent.Agent, t ta
 	if s.jobOver() {
 		return agent.Result{Delegation: req.Delegation}, &jobDeadlineError{timeout: s.JobTimeout}
 	}
-	text, size, cut, err := s.fitTask(ctx, t, a)
+	f, size, err := s.fitTask(ctx, t, a)
 	if err != nil {
 		return agent.Result{Delegation: req.Delegation}, err
 	}
-	if cut {
+	if f.cut {
 		s.Log.Warn("task cut to fit", "issue", issue, "agent", a.Name, "size", size, "limit", taskLimit)
 	}
-	req.Task, req.Texts = text, textsOf(ctx).path()
+	req.Task, req.Texts = f.text, textsOf(ctx).path()
 	if until, held := s.held(ctx, issue); held {
 		// A run of this or another ticket waits for the usage limit to reset: this one waits as long, at no cost.
 		s.Log.Warn("run held until the usage limit resets", "issue", issue, "agent", a.Name, "until", until.UTC().Format(time.RFC3339))
 		return agent.Result{Delegation: req.Delegation}, &agent.UsageLimitError{Agent: a.Name, ResetAt: until, Gated: true}
+	}
+	// The full texts the first call relies on, a resumed session's included, can be read (#548, TD-3).
+	if err := s.checkTexts(ctx, issue, req, unionTexts(f.files, textsOf(ctx).of(resume))); err != nil {
+		return agent.Result{Delegation: req.Delegation}, err
 	}
 	// After the refusals at no cost, before the first call: a broken environment starts no agent (#474).
 	if err := s.preflight(ctx, issue, req); err != nil {
@@ -110,7 +114,7 @@ func (s *Service) runAgent(ctx context.Context, issue int64, a agent.Agent, t ta
 	if err != nil {
 		return agent.Result{Delegation: req.Delegation}, err
 	}
-	run := &agentCalls{s: s, issue: issue, req: req, gate: g}
+	run := &agentCalls{s: s, issue: issue, req: req, gate: g, files: f.files}
 	err = run.first(ctx, resume)
 	var tl *agent.TurnLimitError
 	if errors.As(err, &tl) {
@@ -173,11 +177,11 @@ func (s *Service) afterCall(ctx context.Context, g *gitops.Guard, a agent.Agent)
 
 // fitTask is the text a call of agent a gets for task t: t ending with the "Limits of this run" section,
 // fitted to taskLimit, with the full texts of its cut parts written in ctx's run scope (fitIn). It
-// returns the size before the cut, and whether it cut.
-func (s *Service) fitTask(ctx context.Context, t task, a agent.Agent) (text string, size int, cut bool, err error) {
+// returns the size before the cut.
+func (s *Service) fitTask(ctx context.Context, t task, a agent.Agent) (f fitted, size int, err error) {
 	t = s.withLimits(t, a)
-	f, err := fitIn(ctx, t)
-	return f.text, len(t.String()), f.cut, err
+	f, err = fitIn(ctx, t)
+	return f, len(t.String()), err
 }
 
 // limitsSection is the "Limits of this run" section of a call of agent a, whose settings are final:

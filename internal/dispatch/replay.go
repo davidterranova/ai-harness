@@ -143,10 +143,11 @@ func (r *stateRun) replayWork(ctx context.Context, spec ReplaySpec) (Replay, err
 // removes once it has run the request; without one, the notes name no file.
 func (r *stateRun) replayOf(ctx context.Context, t task) (Replay, error) {
 	s, a := r.s, r.agent
-	text, _, _, err := s.fitTask(ctx, t, a)
+	f, _, err := s.fitTask(ctx, t, a)
 	if err != nil {
 		return Replay{}, err
 	}
+	text := f.text
 	var texts string
 	if rt := textsOf(ctx); rt != nil {
 		texts = rt.path()

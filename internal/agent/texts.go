@@ -3,6 +3,7 @@ package agent
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -64,6 +65,34 @@ func (d TextDir) Remove() error {
 	}
 	if err := os.RemoveAll(d.path); err != nil {
 		return fmt.Errorf("remove the full texts %s: %w", d.path, err)
+	}
+	return nil
+}
+
+// TextFile is a full text a call relies on (#548, TD-2): the part its task shows cut or left out, as
+// the failure advice names it, and the absolute path of the file that holds its whole text.
+type TextFile struct {
+	Part, Path string
+}
+
+// CheckTextFile checks that the engine can read the full text at path (#548, FR-3): it exists, is a
+// regular file, and its first byte can be read. An empty file passes.
+func CheckTextFile(path string) error {
+	// Stat first: opening a FIFO put at the path would block.
+	info, err := os.Stat(path)
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("%s is not a regular file", path)
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = f.Close() }()
+	if _, err := f.Read(make([]byte, 1)); err != nil && !errors.Is(err, io.EOF) {
+		return fmt.Errorf("read %s: %w", path, err)
 	}
 	return nil
 }

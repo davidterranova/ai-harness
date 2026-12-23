@@ -249,11 +249,13 @@ type textDirer interface {
 }
 
 // fitted is a task fitted to its limit: its text, whether fit cut a part, and the whole texts of the
-// parts it shows cut or left out, to write before the agent starts.
+// parts it shows cut or left out, to write before the agent starts; files are their files once fitIn
+// has written them.
 type fitted struct {
 	text  string
 	cut   bool
 	texts []fullText
+	files []agent.TextFile
 }
 
 // fit renders the task within limit bytes, naming no full-text file: fitWith without a directory.
@@ -320,6 +322,21 @@ func (e *textWriteError) Error() string {
 func (e *textWriteError) Unwrap() error { return e.err }
 
 func (e *textWriteError) Is(target error) bool { return target == agent.ErrCannotStart }
+
+// textReadError is a full text a call relies on that cannot be read before the call, by the engine or
+// inside the job's sandbox (#548, FR-5, A-6): the agent does not start. It matches agent.ErrCannotStart.
+type textReadError struct {
+	part, path string
+	err        error
+}
+
+func (e *textReadError) Error() string {
+	return fmt.Sprintf("the engine could not read the full text of %s at %s: %v", e.part, e.path, e.err)
+}
+
+func (e *textReadError) Unwrap() error { return e.err }
+
+func (e *textReadError) Is(target error) bool { return target == agent.ErrCannotStart }
 
 // nextCut is the index of the section fit shortens next: the first of the lowest rank that still
 // holds content, -1 when none does.

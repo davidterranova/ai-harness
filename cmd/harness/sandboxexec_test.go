@@ -596,3 +596,79 @@ func TestEveryCheckRunnerIsSandboxed(t *testing.T) {
 		t.Errorf("found %d check runners, want those of dispatch and eval", found)
 	}
 }
+
+// probeHarness writes a harness stand-in for the shell prefix, as prefixHarness, that also copies the
+// call's sandbox configuration (--sandbox) to the returned file and counts its runs there too.
+func probeHarness(t *testing.T) (exe, config, ran string) {
+	t.Helper()
+	dir := t.TempDir()
+	exe, config, ran = filepath.Join(dir, "harness"), filepath.Join(dir, "config.json"), filepath.Join(dir, "ran")
+	script := "#!/bin/sh\necho x >> '" + ran + "'\nwhile [ \"$1\" != \"--\" ]; do [ \"$1\" = --dir ] && d=\"$2\"; [ \"$1\" = --sandbox ] && cp \"$2\" '" + config + "'; shift; done; shift\ncd \"$d\" && exec bash -c \"$1\"\n"
+	if err := os.WriteFile(exe, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return exe, config, ran
+}
+
+// #548 FR-4, TD-3: the text probe runs one command through the call's shell prefix, whose configuration
+// binds the request's full-text directory; it returns the first path that is not a readable regular
+// file, a quoted one included, and "" when each is. Without a usable sandbox there is no probe (EC-5).
+func TestTextProbeRunsThroughTheShellPrefix(t *testing.T) {
+	t.Setenv("PATH", os.Getenv("PATH"))
+	setSecrets(t)
+	texts := filepath.Join(t.TempDir(), agent.TextDirPrefix+"1")
+	if err := os.Mkdir(texts, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	readable := filepath.Join(texts, "the-discussion-1.md")
+	if err := os.WriteFile(readable, []byte("text"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	quoted := filepath.Join(texts, "it's gone.md")
+	sub := filepath.Join(texts, "a-dir.md")
+	if err := os.Mkdir(sub, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		name  string
+		paths []string
+		want  string
+	}{
+		{"all readable", []string{readable}, ""},
+		{"a missing file with a quote", []string{readable, quoted, sub}, quoted},
+		{"a directory", []string{sub, readable}, sub},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			sb, _ := testSandbox(t)
+			exe, config, ran := probeHarness(t)
+			sb.Exe = exe
+			got, err := newTextProbe(sb)(context.Background(), agent.Request{Dir: t.TempDir(), Texts: texts}, tt.paths)
+			if err != nil || got != tt.want {
+				t.Fatalf("probe = %q, %v; want %q", got, err, tt.want)
+			}
+			if b, _ := os.ReadFile(ran); strings.Count(string(b), "x") != 1 {
+				t.Errorf("the shell prefix ran %q; want one command", b)
+			}
+			cfg, err := os.ReadFile(config)
+			if err != nil || !strings.Contains(string(cfg), `"texts":"`+texts+`"`) {
+				t.Errorf("the call's configuration %s (%v); want it to bind %s", cfg, err, texts)
+			}
+		})
+	}
+
+	t.Run("the probe cannot run", func(t *testing.T) {
+		sb, _ := testSandbox(t)
+		sb.Exe = filepath.Join(t.TempDir(), "missing-harness")
+		if got, err := newTextProbe(sb)(context.Background(), agent.Request{Dir: t.TempDir(), Texts: texts}, []string{readable}); err == nil || got != "" {
+			t.Errorf("probe = %q, %v; want an error and no path", got, err)
+		}
+	})
+	t.Run("no usable sandbox", func(t *testing.T) {
+		sb, _ := testSandbox(t)
+		sb.Err = errors.New("bwrap is not installed")
+		if newTextProbe(sb) != nil || newTextProbe(nil) != nil {
+			t.Error("a job without a usable sandbox has a text probe")
+		}
+	})
+}

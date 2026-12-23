@@ -192,19 +192,22 @@ func (e *turnLimitAgainError) Error() string {
 func (e *turnLimitAgainError) Unwrap() error { return e.err }
 
 // agentCalls is one runAgent call: its request, its gate, and the totals of its calls, with a segment
-// for each call that resumed a session.
+// for each call that resumed a session. files are the full texts its own fitted task names (#548).
 type agentCalls struct {
 	s     *Service
 	issue int64
 	req   agent.Request
 	gate  *resumeGate
 	out   agent.Result
+	files []agent.TextFile
 }
 
 // call runs one agent call no longer than the job deadline, with its text and error neutralised, and
 // adds its figures to the run's. kind is why it resumes a session, empty for a fresh call; a resume
-// that fails counts as a fresh call, so its figures stay in the run's own record.
-func (r *agentCalls) call(ctx context.Context, req agent.Request, kind agent.ResumeKind) error {
+// that fails counts as a fresh call, so its figures stay in the run's own record. files are the full
+// texts the call relies on, which the run scope records under the session the call ends with (TD-2).
+func (r *agentCalls) call(ctx context.Context, req agent.Request, kind agent.ResumeKind, files []agent.TextFile) error {
+	defer func() { textsOf(ctx).record(r.out.SessionID, files) }()
 	ctx, cancel := r.s.withDeadline(ctx)
 	defer cancel()
 	res, err := r.s.Runner.Run(ctx, req)
@@ -255,15 +258,16 @@ func (r *agentCalls) collect(res agent.Result, kind agent.ResumeKind) {
 }
 
 // first runs the run's first call: a check-retry resume of session resume when it is set, and the
-// same task fresh when that resume fails (FR-3, FR-4); a fresh call otherwise.
+// same task fresh when that resume fails (FR-3, FR-4); a fresh call otherwise. runAgent has checked
+// the full texts of the first call; the fresh fallback checks its own again (#548, TD-3).
 func (r *agentCalls) first(ctx context.Context, resume string) error {
 	if resume == "" {
-		return r.call(ctx, r.req, "")
+		return r.call(ctx, r.req, "", r.files)
 	}
 	req := r.req
 	req.Resume = resume
 	r.s.logResumed(r.issue, req, agent.ResumeCheckRetry)
-	err := r.call(ctx, req, agent.ResumeCheckRetry)
+	err := r.call(ctx, req, agent.ResumeCheckRetry, unionTexts(r.files, textsOf(ctx).of(resume)))
 	var re *agent.ResumeError
 	if !errors.As(err, &re) {
 		return err
@@ -272,7 +276,10 @@ func (r *agentCalls) first(ctx context.Context, resume string) error {
 	if r.s.jobOver() {
 		return &jobDeadlineError{timeout: r.s.JobTimeout}
 	}
-	return r.call(ctx, r.req, "")
+	if err := r.s.checkTexts(ctx, r.issue, r.req, r.files); err != nil {
+		return err
+	}
+	return r.call(ctx, r.req, "", r.files)
 }
 
 // afterTurnLimit handles a call that stopped at its turn limit: it resumes the session once per run,
@@ -303,9 +310,15 @@ func (r *agentCalls) afterTurnLimit(ctx context.Context, stop error) error {
 		r.s.Log.Warn("run held until the usage limit resets", "issue", r.issue, "agent", name, "until", until.UTC().Format(time.RFC3339))
 		return &agent.UsageLimitError{Agent: name, ResetAt: until, Gated: true}
 	}
+	// The resumed session's full texts can still be read, before the resume is used (#548, FR-7, EC-3).
+	files := unionTexts(f.files, textsOf(ctx).of(req.Resume))
+	if err := r.s.checkTexts(ctx, r.issue, req, files); err != nil {
+		r.s.logNotResumed(r.issue, name, err.Error(), stop)
+		return notResumed(stop, err.Error())
+	}
 	r.gate.used = true
 	r.s.logResumed(r.issue, req, agent.ResumeTurnLimit)
-	err = r.call(ctx, req, agent.ResumeTurnLimit)
+	err = r.call(ctx, req, agent.ResumeTurnLimit, files)
 	var re *agent.ResumeError
 	var tl *agent.TurnLimitError
 	switch {

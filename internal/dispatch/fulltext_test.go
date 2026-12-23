@@ -74,7 +74,7 @@ func TestFitNamesTheFullTextOfEachCutPart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := rt.write(f.texts); err != nil {
+	if _, err := rt.write(f.texts); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(f.text, "_(Left out to fit the task: the discussion. Its whole text, 3000 bytes, is in `") ||
