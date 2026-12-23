@@ -94,7 +94,7 @@ func TestRaisesWithoutAmountInEveryFormat(t *testing.T) {
 	if row := cs["outcome_total"][0]; row[len(row)-1] != "1" {
 		t.Errorf("csv total %v, want 1 last", row)
 	}
-	if h := csvHeader(t, "outcome"); h[len(h)-1] != "budget_raises_without_amount" || h[len(h)-2] != "command_tickets" {
+	if h := csvHeader(t, "outcome"); h[len(h)-1] != "budget_raises_without_amount" || h[len(h)-2] != "failed_never_reported" {
 		t.Errorf("csv header %v", h)
 	}
 	// Without such a raise, the cell is as before.
@@ -245,45 +245,47 @@ func TestCollectReadsTheBudgetsOfTheTime(t *testing.T) {
 	}
 }
 
-// countingSource is a Source that counts its list and read calls, by method and number.
-type countingSource struct {
+// callCountingSource is a Source that counts its list and read calls, by method and number.
+type callCountingSource struct {
 	Source
 	calls map[string]int
 }
 
-func (c *countingSource) count(method string, n int64) { c.calls[fmt.Sprintf("%s(%d)", method, n)]++ }
+func (c *callCountingSource) count(method string, n int64) {
+	c.calls[fmt.Sprintf("%s(%d)", method, n)]++
+}
 
-func (c *countingSource) GetIssue(ctx context.Context, n int64) (forge.Issue, error) {
+func (c *callCountingSource) GetIssue(ctx context.Context, n int64) (forge.Issue, error) {
 	c.count("GetIssue", n)
 	return c.Source.GetIssue(ctx, n)
 }
 
-func (c *countingSource) ListComments(ctx context.Context, n int64) ([]forge.Comment, error) {
+func (c *callCountingSource) ListComments(ctx context.Context, n int64) ([]forge.Comment, error) {
 	c.count("ListComments", n)
 	return c.Source.ListComments(ctx, n)
 }
 
-func (c *countingSource) CommentsSince(ctx context.Context, since time.Time) ([]forge.Comment, error) {
+func (c *callCountingSource) CommentsSince(ctx context.Context, since time.Time) ([]forge.Comment, error) {
 	c.count("CommentsSince", 0)
 	return c.Source.CommentsSince(ctx, since)
 }
 
-func (c *countingSource) ListPullRequests(ctx context.Context) ([]forge.PullRequest, error) {
+func (c *callCountingSource) ListPullRequests(ctx context.Context) ([]forge.PullRequest, error) {
 	c.count("ListPullRequests", 0)
 	return c.Source.ListPullRequests(ctx)
 }
 
-func (c *countingSource) ListMergedPullRequests(ctx context.Context) ([]forge.PullRequest, error) {
+func (c *callCountingSource) ListMergedPullRequests(ctx context.Context) ([]forge.PullRequest, error) {
 	c.count("ListMergedPullRequests", 0)
 	return c.Source.ListMergedPullRequests(ctx)
 }
 
-func (c *countingSource) ListReviews(ctx context.Context, n int64) ([]forge.Review, error) {
+func (c *callCountingSource) ListReviews(ctx context.Context, n int64) ([]forge.Review, error) {
 	c.count("ListReviews", n)
 	return c.Source.ListReviews(ctx, n)
 }
 
-func (c *countingSource) ListLineComments(ctx context.Context, n int64) ([]forge.LineComment, error) {
+func (c *callCountingSource) ListLineComments(ctx context.Context, n int64) ([]forge.LineComment, error) {
 	c.count("ListLineComments", n)
 	return c.Source.ListLineComments(ctx, n)
 }
@@ -330,7 +332,7 @@ func TestTheBudgetsOfTheTimeListNothingMore(t *testing.T) {
 			review.BudgetUSD = ptr(8)
 		}
 		mem.AddReview(pr.Number, "ai-bot", forge.ReviewComment, "review\n\n"+usage.Format(review))
-		src := &countingSource{Source: mem, calls: map[string]int{}}
+		src := &callCountingSource{Source: mem, calls: map[string]int{}}
 		tickets, err := CollectWith(ctx, src, "ai-bot", budgets{4: 20}, raiseSignals{}, now.Add(-time.Hour), discard)
 		if err != nil {
 			t.Fatal(err)

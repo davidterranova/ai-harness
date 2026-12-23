@@ -80,16 +80,16 @@ func TestOutcomesByAgentWeekAndTotal(t *testing.T) {
 	if w := byKey["2026-W50"]; w.QuestionRounds != 1 || w.ReviewRounds != 1 || w.ReviewedTickets != 1 || w.Findings != 0 {
 		t.Errorf("W50 %+v", w)
 	}
-	if w := byKey["2026-W51"]; w.Findings != 3 || !reflect.DeepEqual(w.ByClass, map[string]int{"test": 2, NotRecorded: 1}) {
+	if w := byKey["2026-W51"]; w.Findings != 3 || !reflect.DeepEqual(w.ByClass, map[string]int{"test": 2, OlderEngine: 1}) {
 		t.Errorf("W51 findings %+v", w)
 	}
-	if r := byKey["reviewer"]; r.Findings != 3 || r.ByClass["test"] != 2 || r.ByClass[NotRecorded] != 1 {
+	if r := byKey["reviewer"]; r.Findings != 3 || r.ByClass["test"] != 2 || r.ByClass[OlderEngine] != 1 {
 		t.Errorf("reviewer findings %+v", r)
 	}
 	want := Outcome{Key: "Total", QuestionRounds: 1, Questions: 3, OKRounds: 1, BudgetRaises: 2, BudgetAddedUSD: 7.5, BudgetRefused: 1,
 		ReviewRounds: 3, Approvals: 1, ReviewStops: 1, Grants: 1, GrantedRounds: 2, Restarts: 1, ReviewedTickets: 2,
-		Findings: 3, ByClass: map[string]int{"test": 2, NotRecorded: 1},
-		FailedRuns: 1, FailedByCause: map[string]int{NotRecorded: 1}}
+		Findings: 3, ByClass: map[string]int{"test": 2, OlderEngine: 1},
+		FailedRuns: 1, FailedByCause: map[string]int{OlderEngine: 1}}
 	if !reflect.DeepEqual(o.Total, want) {
 		t.Errorf("total %+v, want %+v", o.Total, want)
 	}
@@ -100,7 +100,7 @@ func TestTheFormatsCarryTheSameOutcomes(t *testing.T) {
 	r := Aggregate(outcomeTickets(), from, to)
 	md := write(t, r, "outcome", "md")
 	for _, want := range []string{"## Outcomes", "| agent architect | 1 | 3 | 1 | 0 | ~$0.00 | 0 | 0 |", "| week 2026-W51 |",
-		"| **Total** | 1 | 3 | 1 | 2 | ~$7.50 | 1 | 3 | 1 | 1 | 1 | 2 | 1 | 2 | 3 | 1 (not recorded) · 2 test | 1 | 1 (not recorded) |",
+		"| **Total** | 1 | 3 | 1 | 2 | ~$7.50 | 1 | 3 | 1 | 1 | 1 | 2 | 1 | 2 | 3 | 1 (older engine) · 2 test | 1 | 1 (older engine) |",
 		"| agent architect | 1 | 3 | 1 | 0 | ~$0.00 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |  | 0 | – |"} {
 		if !strings.Contains(md, want) {
 			t.Errorf("md misses %q:\n%s", want, md)
@@ -127,10 +127,10 @@ func TestTheFormatsCarryTheSameOutcomes(t *testing.T) {
 		}
 	}
 	byClass, _ := total["findings_by_class"].(map[string]any)
-	if byClass["test"] != 2.0 || byClass[NotRecorded] != 1.0 || len(byClass) != 2 {
+	if byClass["test"] != 2.0 || byClass[OlderEngine] != 1.0 || len(byClass) != 2 {
 		t.Errorf("json findings_by_class %v", total["findings_by_class"])
 	}
-	if got := row[16]; got != NotRecorded+"=1;test=2" {
+	if got := row[16]; got != OlderEngine+"=1;test=2" {
 		t.Errorf("csv findings_by_class %q", got)
 	}
 	if row[17] != strconv.FormatFloat(total["failed_runs"].(float64), 'f', -1, 64) {
@@ -142,7 +142,7 @@ func TestTheFormatsCarryTheSameOutcomes(t *testing.T) {
 			t.Errorf("cause %s: csv %s, json %v", k, got, byCause[k])
 		}
 	}
-	if _, has := byCause["budget"]; has || byCause[NotRecorded].(float64) != 1 || len(byCause) != 8 {
+	if _, has := byCause["budget"]; has || byCause[OlderEngine].(float64) != 1 || len(byCause) != 10 {
 		t.Errorf("json causes %v, want no budget key", byCause)
 	}
 	if out := write(t, r, "outcome", "csv"); strings.Contains(out, "failed_budget") {
@@ -155,7 +155,7 @@ func TestTheFormatsCarryTheSameOutcomes(t *testing.T) {
 
 // TestFailedRunsCountByCause: Collect reads each failed run's cause, and the outcome table counts each
 // run once under it, a budget refusal and a pre-start job-deadline refusal from their text, a record
-// without a cause or with an unknown one under "(not recorded)", and a deferred or paused run under
+// without a cause or with an unknown one, and no footer, under "(older engine)", and a deferred or paused run under
 // none (FR-3, FR-4, AC-2 to AC-7, EC-1 to EC-5).
 func TestFailedRunsCountByCause(t *testing.T) {
 	now := time.Now().UTC()
@@ -190,7 +190,8 @@ func TestFailedRunsCountByCause(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := Aggregate(tickets, now.Add(-time.Hour), now.Add(time.Hour))
-	want := map[string]int{"turn_limit": 1, "job_deadline": 1, NotRecorded: 2}
+	// The records carry no footer, so nothing names an engine that records causes (#514).
+	want := map[string]int{"turn_limit": 1, "job_deadline": 1, OlderEngine: 2}
 	if o := r.Outcomes.Total; o.FailedRuns != 4 || o.BudgetRefused != 1 || !reflect.DeepEqual(o.FailedByCause, want) {
 		t.Errorf("failed %d by cause %v, refused %d; want 4, %v, 1", o.FailedRuns, o.FailedByCause, o.BudgetRefused, want)
 	}
@@ -367,8 +368,13 @@ func TestCommandsCountByVerb(t *testing.T) {
 		t.Errorf("json total %+v", j)
 	}
 	total := csvTables(t, write(t, r, "outcome", "csv"))["outcome_total"][0]
-	if tail := total[len(total)-6:]; !reflect.DeepEqual(tail, []string{"5", "(unknown)=1;approve=1;retry=3", "2", "(unknown)=1;approve=1", "3", "0"}) {
-		t.Errorf("csv total ends with %v", tail)
+	// The command columns come before failed_older_engine and failed_never_reported (#514), then
+	// budget_raises_without_amount (#512).
+	if tail := total[len(total)-8 : len(total)-3]; !reflect.DeepEqual(tail, []string{"5", "(unknown)=1;approve=1;retry=3", "2", "(unknown)=1;approve=1", "3"}) {
+		t.Errorf("csv total command columns %v", tail)
+	}
+	if last := total[len(total)-1]; last != "0" {
+		t.Errorf("csv total budget_raises_without_amount %q", last)
 	}
 }
 

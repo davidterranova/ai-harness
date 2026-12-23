@@ -311,12 +311,19 @@ func (c *collector) wholeLife(ctx context.Context, is forge.Issue, t *Ticket) (i
 	return items, read, nil
 }
 
-// findings adds to the ticket's events the blocking findings of the reviews of its pull request pull.
+// findings adds to the ticket's events the blocking findings of the reviews of its pull request pull,
+// each with the engine version its review's footer names.
 func (c *collector) findings(ticket, pull int64, reviews []forge.Review, t *Ticket) error {
 	for _, r := range reviews {
 		events, err := c.signals.Findings(ticket, r)
 		if err != nil {
 			return fmt.Errorf("findings of review %d on pull request #%d: %w", r.ID, pull, err)
+		}
+		engine := usage.Engine(r.Body)
+		for i := range events {
+			if events[i].Kind == EventFinding {
+				events[i].Engine = engine
+			}
 		}
 		t.Events = append(t.Events, events...)
 	}
@@ -388,7 +395,7 @@ func workflowOf(is forge.Issue) string {
 // the ticket's workflow.
 func toRun(r usage.Run, it item, ticketWorkflow string) Run {
 	out := Run{Agent: r.Agent, Workflow: ticketWorkflow, At: runTime(r, it.created), Failed: r.Failed, Deferred: r.Deferred, Refused: r.Refused, Continues: r.Continues, Cause: r.Cause,
-		Place: it.place(), Budget: r.Budget}
+		Engine: r.Engine, NeverReported: r.NeverReported, Place: it.place(), Budget: r.Budget}
 	if out.Agent == "" {
 		out.Agent = NotRecorded
 	}
