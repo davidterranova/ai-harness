@@ -6,14 +6,61 @@ package stats
 
 import (
 	"fmt"
+	"regexp"
 	"sort"
+	"strconv"
 	"time"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/usage"
 )
 
-// NotRecorded names an agent, a model or a workflow that a run's comment does not tell.
+// NotRecorded names an agent, a model or a workflow that a run's comment does not tell. For a
+// blocking finding's class and a failed run's cause, it names one that an engine that records them
+// (RecordsOutcomes) did not record.
 const NotRecorded = "(not recorded)"
+
+// OlderEngine names the class of a blocking finding, or the cause of a failed run, that its comment
+// does not tell when the engine that wrote it predates classes and causes, or names no version.
+const OlderEngine = "(older engine)"
+
+// NeverReported names the cause of a failed run that the sweep reported as "This run never reported":
+// its job ended without a report, so nothing tells its cause, whatever engine wrote it.
+const NeverReported = "(never reported)"
+
+// lastWithoutOutcomes is the last release whose engine wrote no finding class and no failure cause
+// (#397, #398 came after it).
+var lastWithoutOutcomes = [3]int{0, 14, 1}
+
+// engineVersion reads a version written as vX.Y.Z (digits only).
+var engineVersion = regexp.MustCompile(`^v(\d+)\.(\d+)\.(\d+)$`)
+
+// RecordsOutcomes tells whether the engine version a footer names records the class of each blocking
+// finding and the cause of each failed run: a version that reads as vX.Y.Z and is later than
+// v0.14.1. An empty or malformed version is older.
+func RecordsOutcomes(engine string) bool {
+	m := engineVersion.FindStringSubmatch(engine)
+	if m == nil {
+		return false
+	}
+	for i, want := range lastWithoutOutcomes {
+		n, err := strconv.Atoi(m[i+1])
+		if err != nil { // too many digits to be a version this engine knows
+			return false
+		}
+		if n != want {
+			return n > want
+		}
+	}
+	return false
+}
+
+// missingKey is the key a missing class or cause counts under, by the engine that wrote its comment.
+func missingKey(engine string) string {
+	if RecordsOutcomes(engine) {
+		return NotRecorded
+	}
+	return OlderEngine
+}
 
 // Run is one agent run.
 type Run struct {
@@ -35,6 +82,11 @@ type Run struct {
 	Continues bool
 	// Cause is why a failed run failed, when its comment tells it (usage.Run.Cause).
 	Cause usage.Cause
+	// Engine is the engine version its comment's footer names (usage.Run.Engine), and NeverReported
+	// is set for a run the sweep's "This run never reported" notice reports (usage.Run.NeverReported):
+	// they place a failed run without a known cause (OlderEngine, NeverReported, NotRecorded).
+	Engine        string
+	NeverReported bool
 	// Usage is the run's totals, and Models their split by model. A run read from its footer has only
 	// a cost, under the model NotRecorded.
 	Usage  usage.Usage
