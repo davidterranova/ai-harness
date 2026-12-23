@@ -52,6 +52,20 @@ type fakeWork struct {
 	ancestry    gitops.Ancestry
 	ancestryErr error
 	ancestors   []string
+	// headFiles are returned by FileAtHead (a missing path is not found), headFileErr with them.
+	headFiles   map[string]string
+	headFileErr error
+}
+
+func (f *fakeWork) FileAtHead(_ context.Context, p string) (gitops.HeadFile, error) {
+	if f.headFileErr != nil {
+		return gitops.HeadFile{}, f.headFileErr
+	}
+	c, ok := f.headFiles[p]
+	if !ok {
+		return gitops.HeadFile{}, nil
+	}
+	return gitops.HeadFile{Content: c, SHA: "blob-" + p, Found: true}, nil
 }
 
 // defaultHead is the commit fakeWork's HEAD is at unless the test sets another.
@@ -89,6 +103,7 @@ func (f *fakeWork) Edited(context.Context) ([]string, error) { return f.edited, 
 type applyCall struct {
 	patch, message, branch string
 	want                   []gitops.PathBlob
+	include                []string
 }
 
 func (f *fakeWork) PrepareBranch(_ context.Context, branch, base string) (bool, error) {
@@ -176,8 +191,8 @@ func (f *fakeWork) Push(_ context.Context, b string) error {
 }
 
 // ApplyCI records the apply of a handed-over patch (D13): agent runs must leave applies empty.
-func (f *fakeWork) ApplyCI(_ context.Context, patch, m string, want []gitops.PathBlob) (string, error) {
-	f.applies = append(f.applies, applyCall{patch: patch, message: m, want: want, branch: f.branch})
+func (f *fakeWork) ApplyCI(_ context.Context, patch, m string, want []gitops.PathBlob, include []string) (string, error) {
+	f.applies = append(f.applies, applyCall{patch: patch, message: m, want: want, include: include, branch: f.branch})
 	return "c0ffee123456", f.applyErr
 }
 func (f *fakeWork) Diffstat(context.Context) (string, error) { return " Makefile | 3 +++", nil }

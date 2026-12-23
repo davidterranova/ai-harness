@@ -728,3 +728,64 @@ func TestPatchBlocksReadBackWhatCISectionWrote(t *testing.T) {
 		}
 	}
 }
+
+// A handoff a later handoff of its pull request replaced: in part, `/ai apply-ci` applies its current
+// files only and names the skipped ones (TD-2); wholly, it applies its whole patch (A-3).
+func TestApplyCIOnAReplacedHandoff(t *testing.T) {
+	const otherFile = ".gitea/workflows/other.yaml"
+	ctx := context.Background()
+	tests := []struct {
+		name        string
+		round1      ciChanges
+		wantInclude []string
+		wantBlobs   []gitops.PathBlob
+		skipped     bool
+	}{
+		{
+			name:        "partly replaced: the other file only",
+			round1:      ciChanges{ciFile: patchFor(ciFile, ciBefore, ciAfter), otherFile: patchFor(otherFile, ciBefore, ciAfter)},
+			wantInclude: []string{otherFile},
+			wantBlobs:   []gitops.PathBlob{{Path: otherFile, Blob: forge.BlobSHA(ciAfter)}},
+			skipped:     true,
+		},
+		{
+			name:      "wholly replaced: the whole patch",
+			round1:    ciChanges{ciFile: patchFor(ciFile, ciBefore, ciAfter)},
+			wantBlobs: []gitops.PathBlob{{Path: ciFile, Blob: forge.BlobSHA(ciAfter)}},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newApplyEnv(t)
+			pr := e.botPull(t, "Closes #4\n\n"+ciSectionAt(tt.round1, ciNotInDiff))
+			e.mem.SetFile(ciHead, otherFile, ciBefore)
+			round2 := ciChanges{ciFile: patchFor(ciFile, ciBefore, "on: [pull_request]\n")}
+			c, err := e.mem.Comment(ctx, pr.Number, ciSectionAt(round2, ciNotInDiff))
+			if err != nil {
+				t.Fatal(err)
+			}
+			d1, d2 := patchDigest(tt.round1.patch()), patchDigest(round2.patch())
+			e.command(t, pr.Number, d1)
+			if len(e.work.applies) != 1 {
+				t.Fatalf("applies = %+v, reply %q", e.work.applies, lastComment(e.mem, pr.Number))
+			}
+			call := e.work.applies[0]
+			if call.patch != tt.round1.patch() {
+				t.Errorf("applied %q, not the whole digested patch", call.patch)
+			}
+			if fmt.Sprint(call.include) != fmt.Sprint(tt.wantInclude) || fmt.Sprint(call.want) != fmt.Sprint(tt.wantBlobs) {
+				t.Errorf("include = %v, blobs = %v", call.include, call.want)
+			}
+			reply := lastComment(e.mem, pr.Number)
+			skip := fmt.Sprintf("Skipped `%s`: its current change is in `%s`, in [a comment](%s#issuecomment-%d)", ciFile, d2, pr.URL, c.ID)
+			for what, text := range map[string]string{"reply": reply, "commit message": call.message} {
+				if strings.Contains(text, skip) != tt.skipped {
+					t.Errorf("the %s names the skipped file: %t, want %t:\n%s", what, !tt.skipped, tt.skipped, text)
+				}
+			}
+			if !strings.Contains(e.mem.Pulls[0].Body, "digest="+d1+" commit="+commitSHA) {
+				t.Errorf("the applied marker is missing:\n%s", e.mem.Pulls[0].Body)
+			}
+		})
+	}
+}

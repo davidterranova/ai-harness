@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -24,13 +25,21 @@ type PathBlob struct {
 // under a protected prefix, and only `/ai apply-ci` calls it, after a person asked for exactly that
 // patch (D13): agent runs never do. After the apply, each path of want must hold its blob, or the
 // change is undone and the error is ErrPatch. The commit stays local: Push sends it, never forced.
-func (r Repo) ApplyCI(ctx context.Context, patch, message string, want []PathBlob) (string, error) {
+//
+// include, when not empty, limits the apply to the sections of those paths (a handoff a later one
+// partly replaced): any other staged path is refused with ErrPatch, so a glob character in a path
+// cannot widen the apply.
+func (r Repo) ApplyCI(ctx context.Context, patch, message string, want []PathBlob, include []string) (string, error) {
 	if out, err := r.git(ctx, "status", "--porcelain"); err != nil {
 		return "", err
 	} else if strings.TrimSpace(out) != "" {
 		return "", errors.New("apply the CI patch: the working tree is not clean")
 	}
-	if _, err := r.gitIn(ctx, patch, "apply", "--index", "--whitespace=nowarn", "-"); err != nil {
+	args := []string{"apply", "--index", "--whitespace=nowarn"}
+	for _, p := range include {
+		args = append(args, "--include="+p)
+	}
+	if _, err := r.gitIn(ctx, patch, append(args, "-")...); err != nil {
 		return "", fmt.Errorf("%w: %v", ErrPatch, err)
 	}
 	// Whatever the patch said, it may change protected paths only: that is all a handoff holds.
@@ -46,6 +55,13 @@ func (r Repo) ApplyCI(ctx context.Context, patch, message string, want []PathBlo
 	}
 	if outside := len(changed) - len(Protected(changed)); outside > 0 {
 		return "", r.undo(ctx, fmt.Errorf("%w: it changes %d path(s) outside %s", ErrPatch, outside, strings.Join(ProtectedPrefixes, " and ")))
+	}
+	if len(include) > 0 {
+		for _, p := range changed {
+			if !slices.Contains(include, p) {
+				return "", r.undo(ctx, fmt.Errorf("%w: it changes %s, which is not among the files to apply", ErrPatch, p))
+			}
+		}
 	}
 	for _, w := range want {
 		got, err := r.indexBlob(ctx, w.Path)

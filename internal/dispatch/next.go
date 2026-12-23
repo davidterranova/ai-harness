@@ -6,6 +6,7 @@ import (
 	"io"
 	"log/slog"
 
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/cihandoff"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/nextactions"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/optin"
@@ -186,7 +187,7 @@ func (s *Service) withNext(ctx context.Context, ticket int64, body string) strin
 		return body
 	}
 	t.Number = ticket
-	t.Patches = nextactions.PatchesIn(nextactions.Strip(body), "the description")
+	t.Patches = nextactions.CurrentPatches([]cihandoff.Text{{Body: nextactions.Strip(body), Where: "the description"}})
 	out, err := nextactions.Apply(body, nextactions.Build(t))
 	if err != nil {
 		s.Log.Warn("the description has unbalanced or repeated next-actions markers; it is written as it is", "issue", ticket)
