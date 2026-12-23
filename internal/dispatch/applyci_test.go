@@ -137,7 +137,29 @@ func TestApplyCIApplies(t *testing.T) {
 			branch: ciHead,
 		},
 		{
-			name: "CI-only run on the ticket",
+			name: "CI-only run on the ticket, which has an open bot PR",
+			arrange: func(t *testing.T, e *applyEnv) (int64, func() string) {
+				e.botPull(t, "Closes #4")
+				if _, err := e.mem.Comment(ctx, 4, "❌ failed\n\n"+ciSectionAt(e.ci, ciNotInBranch)); err != nil {
+					t.Fatal(err)
+				}
+				return 4, func() string { return e.mem.Comments[4][0] }
+			},
+			branch: ciHead,
+		},
+		{
+			name: "CI-only run on the ticket, command on its PR",
+			arrange: func(t *testing.T, e *applyEnv) (int64, func() string) {
+				pr := e.botPull(t, "Closes #4")
+				if _, err := e.mem.Comment(ctx, 4, "❌ failed\n\n"+ciSectionAt(e.ci, ciNotInBranch)); err != nil {
+					t.Fatal(err)
+				}
+				return pr.Number, func() string { return e.mem.Comments[4][0] }
+			},
+			branch: ciHead,
+		},
+		{
+			name: "CI-only run on a ticket with no open PR",
 			arrange: func(t *testing.T, e *applyEnv) (int64, func() string) {
 				e.mem.SetFile("main", ciFile, ciBefore)
 				if _, err := e.mem.Comment(ctx, 4, "❌ failed\n\n"+ciSectionAt(e.ci, ciNotInBranch)); err != nil {
@@ -208,8 +230,14 @@ func TestApplyCIApplies(t *testing.T) {
 				if e.work.base != "main" {
 					t.Errorf("branch made from %q", e.work.base)
 				}
-			} else if len(e.mem.Pulls) != pulls {
-				t.Errorf("a pull request was opened: %+v", e.mem.Pulls)
+			} else {
+				if len(e.mem.Pulls) != pulls {
+					t.Errorf("a pull request was opened: %+v", e.mem.Pulls)
+				}
+				pr := e.mem.Pulls[0]
+				if !strings.Contains(reply, fmt.Sprintf("pull request #%d, %s", pr.Number, pr.URL)) || !strings.Contains(reply, "`"+branch+"`") {
+					t.Errorf("reply does not name pull request #%d (%s) and its branch:\n%s", pr.Number, pr.URL, reply)
+				}
 			}
 
 			text := edited()
@@ -330,6 +358,33 @@ func TestApplyCIRefuses(t *testing.T) {
 			pr := e.botPull(t, "Closes #4\n\n"+ciSectionAt(e.ci, ciNotInDiff))
 			return pr.Number, e.digest
 		}, "renamed or copied"},
+		{"a CI-only report on a ticket whose PR a person opened", func(t *testing.T, e *applyEnv) (int64, string) {
+			e.mem.SetFile("main", ciFile, ciBefore)
+			e.botPull(t, "Closes #4")
+			e.mem.Pulls[0].Author = "dev"
+			if _, err := e.mem.Comment(ctx, 4, ciSectionAt(e.ci, ciNotInBranch)); err != nil {
+				t.Fatal(err)
+			}
+			return 4, e.digest
+		}, "was not opened by the harness account"},
+		{"a CI-only report on a ticket whose PR changed the file", func(t *testing.T, e *applyEnv) (int64, string) {
+			e.botPull(t, "Closes #4")
+			e.mem.SetFile(ciHead, ciFile, otherFiles)
+			if _, err := e.mem.Comment(ctx, 4, ciSectionAt(e.ci, ciNotInBranch)); err != nil {
+				t.Fatal(err)
+			}
+			return 4, e.digest
+		}, "`" + ciFile + "` on `" + ciHead + "` no longer match"},
+		{"a CI-only report on a ticket with an agent at work", func(t *testing.T, e *applyEnv) (int64, string) {
+			e.botPull(t, "Closes #4")
+			if _, err := e.mem.Comment(ctx, 4, ciSectionAt(e.ci, ciNotInBranch)); err != nil {
+				t.Fatal(err)
+			}
+			if err := e.mem.AddIssueLabels(ctx, 4, []string{"ai/working"}); err != nil {
+				t.Fatal(err)
+			}
+			return 4, e.digest
+		}, "Post the command again once the run ends"},
 		{"a new branch that does not hold the patch", func(t *testing.T, e *applyEnv) (int64, string) {
 			e.mem.SetFile("main", ciFile, ciBefore)
 			e.mem.SetFile("ai-ci/4-"+e.digest, ciFile, otherFiles)
@@ -383,24 +438,37 @@ func TestApplyCIFailsOnTheWay(t *testing.T) {
 		{"the branch moved", nil, errors.New("git push: exit status 1: ! [rejected] HEAD -> ai/4-issue-4 (non-fast-forward)"), "Post the command again"},
 		{"the App lacks the Workflows permission", nil, errors.New("git push: exit status 1: refusing to allow a GitHub App to create or update workflow `.github/workflows/ci.yaml` without `workflows` permission"), "**Workflows** permission (read and write)"},
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			e := newApplyEnv(t)
-			pr := e.botPull(t, "Closes #4\n\n"+ciSectionAt(e.ci, ciNotInDiff))
-			e.work.applyErr, e.work.pushErr = tt.applyErr, tt.pushErr
-			e.command(t, pr.Number, e.digest)
+	// The handoff is the PR's description, or a CI-only run's report on the ticket, which goes to the
+	// same PR (#543).
+	for _, onTicket := range []bool{false, true} {
+		for _, tt := range tests {
+			t.Run(fmt.Sprintf("%s, handoff on the ticket %t", tt.name, onTicket), func(t *testing.T) {
+				e := newApplyEnv(t)
+				on := int64(4)
+				if onTicket {
+					e.botPull(t, "Closes #4")
+					if _, err := e.mem.Comment(context.Background(), 4, ciSectionAt(e.ci, ciNotInBranch)); err != nil {
+						t.Fatal(err)
+					}
+				} else {
+					on = e.botPull(t, "Closes #4\n\n"+ciSectionAt(e.ci, ciNotInDiff)).Number
+				}
+				e.work.applyErr, e.work.pushErr = tt.applyErr, tt.pushErr
+				e.command(t, on, e.digest)
 
-			reply := lastComment(e.mem, pr.Number)
-			if !strings.Contains(reply, tt.want) || !strings.Contains(reply, "Nothing was written.") {
-				t.Errorf("reply = %q", reply)
-			}
-			if len(e.work.pushed) != 0 || len(e.mem.Pulls) != 1 || strings.Contains(e.mem.Pulls[0].Body, "Applied in") {
-				t.Errorf("something was written: pushed %v, pulls %+v", e.work.pushed, e.mem.Pulls)
-			}
-			if tt.pushErr != nil && strings.Contains(tt.pushErr.Error(), "workflows") && !strings.Contains(reply, "docs/onboarding.md") {
-				t.Errorf("the reply does not point to the docs: %q", reply)
-			}
-		})
+				reply := lastComment(e.mem, on)
+				if !strings.Contains(reply, tt.want) || !strings.Contains(reply, "Nothing was written.") {
+					t.Errorf("reply = %q", reply)
+				}
+				if len(e.work.pushed) != 0 || len(e.mem.Pulls) != 1 || strings.Contains(e.mem.Pulls[0].Body, "Applied in") ||
+					strings.Contains(fmt.Sprint(e.mem.Comments[4]), "Applied in") {
+					t.Errorf("something was written: pushed %v, pulls %+v", e.work.pushed, e.mem.Pulls)
+				}
+				if tt.pushErr != nil && strings.Contains(tt.pushErr.Error(), "workflows") && !strings.Contains(reply, "docs/onboarding.md") {
+					t.Errorf("the reply does not point to the docs: %q", reply)
+				}
+			})
+		}
 	}
 }
 
@@ -418,6 +486,25 @@ func TestApplyCICompletesAnAppliedChange(t *testing.T) {
 		}
 		if !strings.Contains(lastComment(e.mem, pr.Number), "already there") || !strings.Contains(e.mem.Pulls[0].Body, "Applied in `") {
 			t.Errorf("reply %q, body %q", lastComment(e.mem, pr.Number), e.mem.Pulls[0].Body)
+		}
+	})
+	t.Run("a CI-only report whose ticket's PR head already holds it", func(t *testing.T) {
+		e := newApplyEnv(t)
+		pr := e.botPull(t, "Closes #4")
+		e.mem.SetFile(ciHead, ciFile, ciAfter)
+		if _, err := e.mem.Comment(ctx, 4, ciSectionAt(e.ci, ciNotInBranch)); err != nil {
+			t.Fatal(err)
+		}
+		e.command(t, 4, e.digest)
+		if e.written() != "0 applies, 0 pushes, 1 pulls" {
+			t.Fatalf("written: %s", e.written())
+		}
+		reply := lastComment(e.mem, 4)
+		if !strings.Contains(reply, "already there") || !strings.Contains(reply, fmt.Sprintf("pull request #%d, %s", pr.Number, pr.URL)) || !strings.Contains(reply, "`"+ciHead+"`") {
+			t.Errorf("reply = %q", reply)
+		}
+		if !strings.Contains(e.mem.Comments[4][0], "Applied in `") {
+			t.Errorf("handoff = %q", e.mem.Comments[4][0])
 		}
 	})
 	t.Run("a new branch without its pull request", func(t *testing.T) {
@@ -466,20 +553,19 @@ func TestApplyCISkipsTheBlobChecksOfAModeOnlyPath(t *testing.T) {
 	}
 }
 
-// The newest handoff with the digest decides where the patch goes.
+// The newest handoff with the digest is the one applied and marked.
 func TestApplyCIUsesTheNewestHandoffWithTheDigest(t *testing.T) {
 	ctx := context.Background()
 	e := newApplyEnv(t)
-	e.mem.SetFile("main", ciFile, ciBefore)
 	e.botPull(t, "Closes #4")
-	// An older report of a stopped run points at the PR; the newest one, of a CI-only run, at a new PR.
+	// An older report of a stopped run and a newer one of a CI-only run: both go to the ticket's PR.
 	for _, status := range []string{ciRunStopped, ciNotInBranch} {
 		if _, err := e.mem.Comment(ctx, 4, ciSectionAt(e.ci, status)); err != nil {
 			t.Fatal(err)
 		}
 	}
 	e.command(t, 4, e.digest)
-	if len(e.work.pushed) != 1 || e.work.pushed[0] != "ai-ci/4-"+e.digest {
+	if len(e.work.pushed) != 1 || e.work.pushed[0] != ciHead {
 		t.Fatalf("pushed %v", e.work.pushed)
 	}
 	if !strings.Contains(e.mem.Comments[4][1], "Applied in `") || strings.Contains(e.mem.Comments[4][0], "Applied in `") {
