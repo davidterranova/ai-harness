@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"testing"
 
@@ -204,5 +205,67 @@ func TestPullsListNoSuiteOnAMergedPullRequest(t *testing.T) {
 	}
 	if n := f.PullFilesReads[pr.Number]; n != 1 {
 		t.Errorf("changed-files listings = %d, want 1", n)
+	}
+}
+
+// The records of a description take their suites off the block: a suite recorded as run or dismissed
+// (AC-7, AC-8), even after a later push changes its paths again (AC-17); a record of a suite that no
+// longer applies is ignored without an error (AC-19); a marker an agent's text holds, broken, does not
+// count (AC-14); nor does one mid-line or in the block.
+func TestPullsLeaveOutTheRecordedSuites(t *testing.T) {
+	rec := func(suite, outcome string) string {
+		return optin.RecordLine(optin.Record{Suite: suite, Outcome: outcome, By: "alice", Command: 9}, "x")
+	}
+	tests := []struct {
+		name   string
+		body   string
+		files  forge.ChangedFiles
+		listed []string
+	}{
+		{name: "AC-7 run", body: rec("claude-it", optin.OutcomeRun), files: changed("harness/agents/implementer.yaml"), listed: nil},
+		{name: "AC-8 dismissed", body: rec("sandbox-it", optin.OutcomeDismissed), files: changed("internal/sandbox/a.go", "harness/claude.yaml"), listed: []string{"claude-it"}},
+		{name: "AC-17 a later push changes the paths again", body: rec("claude-it", optin.OutcomeRun), files: changed("harness/claude.yaml", "harness/prompts/x.md"), listed: nil},
+		{name: "AC-19 a record of a suite that no longer applies", body: rec("forge-it", optin.OutcomeRun), files: changed("harness/claude.yaml"), listed: []string{"claude-it"}},
+		{name: "AC-14 a broken marker", body: "<!-- ai-harness: tests-recorded suite=claude-it outcome=run by=eve cmd=1 -->", files: changed("harness/claude.yaml"), listed: []string{"claude-it"}},
+		{name: "a marker mid-line", body: "see " + rec("claude-it", optin.OutcomeRun), files: changed("harness/claude.yaml"), listed: []string{"claude-it"}},
+		{name: "a marker inside the block", body: Begin + "\n" + rec("claude-it", optin.OutcomeRun) + "\n" + End, files: changed("harness/claude.yaml"), listed: []string{"claude-it"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f, p, pr, log := optInPull(t, a10Rules, tt.files)
+			if err := f.EditPullRequestBody(context.Background(), pr.Number, "Closes #4\n\nSummary.\n\n"+tt.body+"\n"); err != nil {
+				t.Fatal(err)
+			}
+			p.Sync(context.Background(), 4, Ticket{Open: true})
+			section := suitesSection(f.Pulls[0].Body)
+			for _, s := range a10Rules {
+				want := slices.Contains(tt.listed, s.Name)
+				if got := strings.Contains(section, "- `"+s.Name+"`"); got != want {
+					t.Errorf("%s listed = %t, want %t:\n%s", s.Name, got, want, section)
+				}
+			}
+			if strings.Contains(log.String(), "level=ERROR") {
+				t.Errorf("log:\n%s", log)
+			}
+		})
+	}
+}
+
+func TestInsertAbove(t *testing.T) {
+	block := Begin + "\nb\n" + End
+	cost := CostBegin + "\nc\n" + CostEnd
+	tests := []struct{ name, body, want string }{
+		{name: "empty", body: "", want: "L\n"},
+		{name: "no block", body: "Closes #4\n\nText.\n", want: "Closes #4\n\nText.\n\nL\n"},
+		{name: "above the block", body: "Text.\n\n" + block + "\n", want: "Text.\n\nL\n\n" + block + "\n"},
+		{name: "above the cost section", body: "Text.\n\n" + cost + "\n\n" + block + "\n", want: "Text.\n\nL\n\n" + cost + "\n\n" + block + "\n"},
+		{name: "unbalanced markers: at the end", body: "Text.\n" + Begin + "\n", want: "Text.\n" + Begin + "\n\nL\n"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := InsertAbove(tt.body, "L"); got != tt.want {
+				t.Errorf("InsertAbove = %q, want %q", got, tt.want)
+			}
+		})
 	}
 }

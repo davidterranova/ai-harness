@@ -8,6 +8,7 @@ import (
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/nextactions"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/optin"
 )
 
 // descriptionLine starts the block of an implementer's report that rewrites the description of
@@ -39,7 +40,8 @@ The pull request already exists, so your report goes into the commit message and
 
 When the review or the ticket asks you to change this description (a missing section, a wrong summary), end your report with a line `+"`PR_DESCRIPTION:`"+` followed by the whole new description, in Markdown, after everything else. The engine replaces the description with it; keep the line `+"`Closes #%d`"+`. A change to the description alone is a complete round: you need not change a file for it. Without that line, the description stays as it is.
 `, n)
-	s := clipped(descriptionPart, rankDescription, head, nextactions.Strip(pr.Body), noLimit, tail)
+	// The records of opt-in suites are left out: the engine keeps them itself (keepRecords).
+	s := clipped(descriptionPart, rankDescription, head, optin.StripRecords(nextactions.Strip(pr.Body)), noLimit, tail)
 	s.wrap = quoteBlock
 	return s
 }
@@ -59,11 +61,36 @@ func withCloses(description string, number int64) string {
 	return fmt.Sprintf("Closes #%d\n\n%s", number, description)
 }
 
+// rewritten is the description an agent's PR_DESCRIPTION: block gives pull request pull of ticket
+// number: the new text, with the records of opt-in suites the current description holds and the new
+// text lacks (keepRecords), the ticket's link and the block. Records in the agent's own text were
+// broken before (neutralise), so they do not count.
+func (s *Service) rewritten(ctx context.Context, pull, number int64, description string) (string, error) {
+	current, err := s.readText(ctx, pull, 0)
+	if err != nil {
+		return "", err
+	}
+	return s.withNext(ctx, number, withCloses(keepRecords(current, description), number)), nil
+}
+
+// keepRecords puts into a new description the record lines of the current one, outside its block and
+// its cost section, whose suite the new one has no record for, above its block (FR-15 of #510).
+func keepRecords(current, description string) string {
+	for _, line := range optin.MissingRecords(nextactions.Strip(current), description) {
+		description = nextactions.InsertAbove(description, line)
+	}
+	return description
+}
+
 // describe ends a round whose only change is the description of the pull request: it rewrites the
 // description and moves the ticket on, as a delivered round does, with no commit to push.
 func (r *stateRun) describe(ctx context.Context, pr forge.PullRequest, report, description string) error {
 	s, number := r.s, r.is.Number
-	if err := s.T.EditPullRequestBody(ctx, pr.Number, s.withNext(ctx, number, withCloses(description, number))); err != nil {
+	body, err := s.rewritten(ctx, pr.Number, number, description)
+	if err != nil {
+		return err
+	}
+	if err := s.T.EditPullRequestBody(ctx, pr.Number, body); err != nil {
 		return err
 	}
 	next := r.nextState()
