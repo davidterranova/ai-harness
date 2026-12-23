@@ -299,8 +299,10 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 			partErrs = append(partErrs, fmt.Errorf("merged parts: %w", err))
 		}
 		// Merges the parent branch into the parts left behind it, whatever moved it. A working copy is
-		// cloned only when a part is behind.
-		partsDone.Copy = mergeCopy(cloneURL(cfg), client, log)
+		// cloned only when a part is behind, and the trunk pass below reuses it (#571).
+		sharedCopy, closeCopy := dispatch.ShareCopy(mergeCopy(cloneURL(cfg), client, log))
+		defer closeCopy()
+		partsDone.Copy = sharedCopy
 		if err := partsDone.CatchUp(ctx); err != nil {
 			partErrs = append(partErrs, fmt.Errorf("parts behind their parent branch: %w", err))
 		}
@@ -324,6 +326,11 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 			}
 			if _, err := fmt.Fprintf(stdout, "started %d CI fix round(s)\n", started); err != nil {
 				return err
+			}
+			// Under `auto`, a ticket's pull request into the trunk that conflicts with it is handed over
+			// to an agents job, or its held run is told once per tip (#571).
+			if err := fixer.TrunkConflicts(ctx, sharedCopy); err != nil {
+				partErrs = append(partErrs, fmt.Errorf("conflicts with the trunk: %w", err))
 			}
 		}
 		if err := errors.Join(partErrs...); err != nil {
