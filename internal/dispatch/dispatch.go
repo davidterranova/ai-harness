@@ -671,7 +671,7 @@ func footerNoted(a agent.Agent, r agent.Result, runURL, note string) string {
 		parts = append(parts, fmt.Sprintf("resumed ×%d", n))
 	}
 	parts = append(parts, fmt.Sprintf("%d turns", r.Turns), r.Duration.Round(1e9).String(),
-		fmt.Sprintf("%d in / %d out tokens", r.InputTokens, r.OutputTokens), fmt.Sprintf("~$%.2f", r.CostUSD), version.Version,
+		fmt.Sprintf("%d in / %d out tokens", r.InputTokens, r.OutputTokens), fmt.Sprintf("~$%.2f", r.CostUSD), version.Build(),
 		fmt.Sprintf("[run](%s)", runURL))
 	return "<sub>" + strings.Join(parts, " · ") + "</sub>"
 }
