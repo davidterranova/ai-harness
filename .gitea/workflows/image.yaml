@@ -17,9 +17,9 @@ on:
   push:
     branches: [main]
     tags: ["v*"]
-    paths: ["cmd/**", "internal/**", "harness/**", "image/**", "go.mod", "go.sum", ".gitea/workflows/image.yaml"]
+    paths: ["cmd/**", "internal/**", "harness/**", "image/**", "go.mod", "go.sum", ".gitea/workflows/image.yaml", ".gitea/scripts/pull-base.sh"]
   pull_request:
-    paths: ["cmd/**", "internal/**", "harness/**", "image/**", "go.mod", "go.sum", ".gitea/workflows/image.yaml"]
+    paths: ["cmd/**", "internal/**", "harness/**", "image/**", "go.mod", "go.sum", ".gitea/workflows/image.yaml", ".gitea/scripts/pull-base.sh"]
   workflow_dispatch:
 
 env:
@@ -41,6 +41,36 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
+      - name: Pull the base images
+        # For the growth check of image/size-check.sh (#508): on a pull request to main, pulls :main
+        # and :main-go of this architecture under this run's own tags ($LOCAL-main, $LOCAL-main-go)
+        # and writes what it found to SIZE_BASES; on any other event it pulls nothing. It is the
+        # first step after the checkout and the only one of a pull request run with a secret: no
+        # file of the branch has run yet (the steps share one container, so a branch script could
+        # otherwise change the PATH or the environment of a later step), and the script is under
+        # .gitea/, so it reaches a branch only through /ai apply-ci (D13). The token is optional,
+        # read:package only, and goes to docker login on standard input. A failure here never fails
+        # the job: the size check then applies the ceilings only.
+        continue-on-error: true
+        timeout-minutes: 10
+        env:
+          PACKAGES_READ_TOKEN: ${{ secrets.PACKAGES_READ_TOKEN }}
+          REGISTRY_USER: ai-bot
+          ARCH: ${{ matrix.arch }}
+          SIZE_BASES: ${{ runner.temp }}/size-bases
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+          GITHUB_BASE_REF: ${{ github.base_ref }}
+        run: sh .gitea/scripts/pull-base.sh base=main go=main-go
+      - name: Release the base pull's credentials
+        # A pull step stopped at its timeout may never run its own trap, and continue-on-error lets
+        # the job go on to Build, which runs branch code in the same container. This step, still
+        # before any file of the branch runs and on every outcome, logs out and removes any
+        # temporary DOCKER_CONFIG the pull step left (the read-only login), and keeps its base tags
+        # for the size check. It gets no secret.
+        if: always()
+        env:
+          SIZE_BASES: ${{ runner.temp }}/size-bases
+        run: sh .gitea/scripts/pull-base.sh release-configs
       - name: Build
         # The Claude Code CLI version is pinned once, in harness/claude.yaml. The build host may
         # not have Go, so image/claude-version.sh reads it with awk. Only the go target has the CLI.
@@ -64,8 +94,12 @@ jobs:
           tar -cf - . | docker run --rm -i $opts "$LOCAL-go" \
             sh -ec 'mkdir -p /work && cd /work && tar -xf - --no-same-owner && harness doctor'
       - name: Check the image sizes
-        # Before the push, on every event. It logs the size and budget of each image, fails when one
-        # is over its budget or has none, and says where the budgets are kept (image/size-budgets).
+        # Before the push, on every event, with no secret. It logs the size and ceiling of each
+        # image, and on a pull request to main its growth over the base image the pull step left,
+        # fails when one is over its ceiling, grew by more than the growth limit or has no ceiling,
+        # and says where the limits are kept (image/size-budgets).
+        env:
+          SIZE_BASES: ${{ runner.temp }}/size-bases
         run: sh image/size-check.sh base="$LOCAL" go="$LOCAL-go"
 
       - name: Push this architecture
@@ -90,8 +124,13 @@ jobs:
           done
           echo "pushed $IMAGE:$sha-$ARCH and $IMAGE:$sha-go-$ARCH"
       - name: Remove the run's local tags
+        # Also the base tags of the pull step and any temporary DOCKER_CONFIG it left, by name only.
         if: always()
-        run: docker rmi "$LOCAL" "$LOCAL-go" >/dev/null 2>&1 || true
+        env:
+          SIZE_BASES: ${{ runner.temp }}/size-bases
+        run: |
+          docker rmi "$LOCAL" "$LOCAL-go" >/dev/null 2>&1 || true
+          sh .gitea/scripts/pull-base.sh cleanup base=main go=main-go || true
 
   publish:
     needs: build
