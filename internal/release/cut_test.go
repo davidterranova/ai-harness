@@ -301,6 +301,25 @@ const cutReleasesMD = `# Release notes
 - old.
 `
 
+// cutPointer is the line cut.sh keeps under "## Unreleased" and never releases.
+const cutPointer = "Pending release notes are in `docs/releases.d/`, one file per change: the release gathers them into its section below."
+
+// cutPointerMD is a releases.md with only the pointer under "## Unreleased".
+const cutPointerMD = "# Release notes\n\n## Unreleased\n\n" + cutPointer + "\n\n## v0.12.0\n\n- old.\n"
+
+// addNotes commits the files of docs/releases.d/ (name -> content) on the current branch.
+func addNotes(t *testing.T, dir string, notes map[string]string) {
+	t.Helper()
+	if len(notes) == 0 {
+		return
+	}
+	for name, content := range notes {
+		write(t, filepath.Join(dir, "docs", "releases.d", filepath.FromSlash(name)), content)
+	}
+	gitIn(t, dir, "add", "-A")
+	gitIn(t, dir, "commit", "-q", "-m", "notes")
+}
+
 func TestCut(t *testing.T) {
 	needTools(t, "jq", "base64")
 	const pulls = "GET_pulls_state_open_limit_50_page_1"
@@ -311,6 +330,7 @@ func TestCut(t *testing.T) {
 		version  string
 		ref      string // the branch the run started on, main when empty
 		releases string // docs/releases.md, cutReleasesMD when empty
+		notes    map[string]string
 		tags     []string
 		answers  map[string][2]int // key -> status; the body is `{}`
 		bodies   map[string]string
@@ -331,9 +351,26 @@ func TestCut(t *testing.T) {
 		{name: "tag exists", version: "v0.13.0", tags: []string{"v0.13.0"}, wantErr: "the tag v0.13.0 exists"},
 		{name: "not the default branch", version: "v0.13.0", ref: "feature/x", wantErr: `started on "feature/x"`},
 		{name: "no Unreleased heading", version: "v0.13.0", releases: "# Release notes\n\n## v0.12.0\n\n- old.\n", wantErr: `no "## Unreleased" heading`},
-		{name: "no entry under it", version: "v0.13.0", releases: "# Release notes\n\n## Unreleased (next after v0.12.0)\n\n## v0.12.0\n\n- old.\n", wantErr: "has no entry"},
+		{name: "no Unreleased heading and a note", version: "v0.13.0", releases: "# Release notes\n\n## v0.12.0\n\n- old.\n",
+			notes: map[string]string{"530.md": "- a.\n"}, wantErr: `no "## Unreleased" heading`},
+		{name: "no entry under it and no note folder", version: "v0.13.0", releases: "# Release notes\n\n## Unreleased (next after v0.12.0)\n\n## v0.12.0\n\n- old.\n",
+			wantErr: "no release note in docs/releases.d/ and no entry"},
+		{name: "only the pointer and no note folder", version: "v0.13.0", releases: cutPointerMD, wantErr: "no release note in docs/releases.d/ and no entry"},
+		{name: "a file that is not a note", version: "v0.13.0", releases: cutPointerMD,
+			notes: map[string]string{"530.md": "- a.\n", "notes.md": "- b.\n"}, wantErr: `docs/releases.d/ holds "notes.md"`},
+		{name: "a README", version: "v0.13.0", notes: map[string]string{"README.md": "about\n"}, wantErr: `holds "README.md"`},
+		{name: "an upper-case suffix", version: "v0.13.0", notes: map[string]string{"530-B.md": "- a.\n"}, wantErr: `holds "530-B.md"`},
+		{name: "a leading zero", version: "v0.13.0", notes: map[string]string{"0530.md": "- a.\n"}, wantErr: `holds "0530.md"`},
+		{name: "a subdirectory", version: "v0.13.0", notes: map[string]string{"530.md": "- a.\n", "old/1.md": "- b.\n"}, wantErr: `holds "old"`},
+		{name: "a blank note", version: "v0.13.0", releases: cutPointerMD,
+			notes: map[string]string{"530.md": "- a.\n", "540.md": "\n  \n\t\n"}, wantErr: "the release note docs/releases.d/540.md holds no entry"},
+		{name: "an empty note", version: "v0.13.0", notes: map[string]string{"540.md": ""}, wantErr: "docs/releases.d/540.md holds no entry"},
 		{name: "an open pull request exists", version: "v0.13.0", wantAPI: true, wantLog: "already open: http://forge/o/r/pulls/9",
 			answers: map[string][2]int{pulls: {200}}, bodies: map[string]string{pulls: openPR}, noCall: []string{"contents", "-X DELETE"}},
+		{name: "an open pull request exists and two notes", version: "v0.13.0", releases: cutPointerMD, wantAPI: true,
+			notes:   map[string]string{"512.md": "- b.\n", "530.md": "- a.\n"},
+			wantLog: "already open: http://forge/o/r/pulls/9",
+			answers: map[string][2]int{pulls: {200}}, bodies: map[string]string{pulls: openPR}, noCall: []string{"contents", "-X DELETE", "-X POST"}},
 		{name: "a left-over branch is made again", version: "v0.13.0", wantAPI: true, wantLog: "deleted the old branch release/v0.13.0",
 			answers:  map[string][2]int{branch: {200}, "DELETE_branches_release_v0.13.0": {204}},
 			wantCall: []string{"-X DELETE", "/repos/o/r/contents"}},
@@ -353,6 +390,7 @@ func TestCut(t *testing.T) {
 				releases = cutReleasesMD
 			}
 			dir := newRepo(t, "v0.12.0", releases)
+			addNotes(t, dir, c.notes)
 			for _, tag := range c.tags {
 				gitIn(t, dir, "tag", tag)
 			}
@@ -400,48 +438,156 @@ func TestCut(t *testing.T) {
 	}
 }
 
-// TestCutCommitsOnlyTheVersionAndTheHeading checks what the cut sends: one commit on a new branch
-// from the default branch, changing Version and the Unreleased heading and nothing else, and a
-// pull request titled for the release whose description is the section.
-func TestCutCommitsOnlyTheVersionAndTheHeading(t *testing.T) {
+// TestCutGathersTheReleaseNotes checks what the cut sends: one commit on a new branch from the
+// default branch that sets Version, adds the release's section below "## Unreleased" (the notes by
+// descending issue and then name, then the entries left under the heading), leaves the pointer
+// alone under it, deletes the gathered notes at their blobs and names no other file; and a pull
+// request titled for the release whose description is the section. notes.sh reads the section.
+func TestCutGathersTheReleaseNotes(t *testing.T) {
 	needTools(t, "jq", "base64")
-	dir := newRepo(t, "v0.12.0", cutReleasesMD)
-	fake := fakeCurl(t)
-	answer(t, fake, "GET_pulls_state_open_limit_50_page_1", 200, `[{"head":{"ref":"release/v0.14.0"},"html_url":"x"}]`)
-	answer(t, fake, "GET_pulls_state_open_limit_50_page_2", 200, `[]`)
-	answer(t, fake, "POST_contents", 201, `{}`)
-	answer(t, fake, "POST_pulls", 201, `{"html_url":"http://forge/o/r/pulls/10"}`)
-	if out, err := runEnv(t, dir, fake, []string{"REF_NAME=main", "DEFAULT_BRANCH=main"}, "cut.sh", "v0.13.0"); err != nil {
-		t.Fatalf("cut.sh: %v\n%s", err, out)
+	const tail = "\n\n## v0.12.0\n\n- old.\n"
+	cases := []struct {
+		name     string
+		releases string
+		notes    map[string]string
+		wantBody string   // the body of the "## v0.13.0" section
+		wantHead string   // the "## Unreleased" heading kept, "## Unreleased" when empty
+		wantDel  []string // the notes deleted, in order
+		wantLog  string
+	}{
+		{name: "two notes", releases: cutPointerMD,
+			notes:    map[string]string{"512.md": "- **Older (#512).** See [usage](usage.md).\n", "530.md": "- **Newer (#530).**\n"},
+			wantBody: "- **Newer (#530).**\n- **Older (#512).** See [usage](usage.md).",
+			wantDel:  []string{"530.md", "512.md"},
+			wantLog:  `gathered the release notes docs/releases.d/530.md docs/releases.d/512.md; carried 0 entries from under "## Unreleased"`},
+		{name: "a note and an entry added the old way",
+			releases: "# Release notes\n\n## Unreleased\n\n" + cutPointer + "\n- **Old way.**\n  More of it." + tail,
+			notes:    map[string]string{"540.md": "- **Note (#540).**\n"},
+			wantBody: "- **Note (#540).**\n- **Old way.**\n  More of it.",
+			wantDel:  []string{"540.md"},
+			wantLog:  `gathered the release notes docs/releases.d/540.md; carried 1 entries`},
+		{name: "two notes of one issue, the plain one first", releases: cutPointerMD,
+			notes:    map[string]string{"530-b.md": "- **B.**\n", "530.md": "- **A.**\n", "9.md": "- **Nine.**\n", "1000-a2.md": "- **Thousand.**\n"},
+			wantBody: "- **Thousand.**\n- **A.**\n- **B.**\n- **Nine.**",
+			wantDel:  []string{"1000-a2.md", "530.md", "530-b.md", "9.md"}},
+		{name: "a note of several lines, blank lines around", releases: cutPointerMD,
+			notes:    map[string]string{"530.md": "\n\n- **A.** First.\n\n  Second paragraph:\n  - nested.\n\n \n"},
+			wantBody: "- **A.** First.\n\n  Second paragraph:\n  - nested.",
+			wantDel:  []string{"530.md"}},
+		{name: "no note, entries under an old heading", releases: cutReleasesMD,
+			wantBody: "- **A thing.** See [usage](usage.md).",
+			wantHead: "## Unreleased (next after v0.12.0)",
+			wantLog:  `gathered no release note; carried 1 entries from under "## Unreleased"`},
 	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			dir := newRepo(t, "v0.12.0", c.releases)
+			addNotes(t, dir, c.notes)
+			fake := fakeCurl(t)
+			answer(t, fake, "GET_pulls_state_open_limit_50_page_1", 200, `[{"head":{"ref":"release/v0.14.0"},"html_url":"x"}]`)
+			answer(t, fake, "GET_pulls_state_open_limit_50_page_2", 200, `[]`)
+			answer(t, fake, "POST_contents", 201, `{}`)
+			answer(t, fake, "POST_pulls", 201, `{"html_url":"http://forge/o/r/pulls/10"}`)
+			out, err := runEnv(t, dir, fake, []string{"REF_NAME=main", "DEFAULT_BRANCH=main"}, "cut.sh", "v0.13.0")
+			if err != nil || !strings.Contains(out, c.wantLog) {
+				t.Fatalf("cut.sh: %v, want %q in:\n%s", err, c.wantLog, out)
+			}
 
-	var commit struct {
-		Branch    string `json:"branch"`
-		NewBranch string `json:"new_branch"`
-		Message   string
-		Files     []struct{ Path, Sha, Content string }
-	}
-	readJSON(t, filepath.Join(fake, "sent_POST_contents"), &commit)
-	if commit.Branch != "main" || commit.NewBranch != "release/v0.13.0" || commit.Message != "chore(release): v0.13.0" || len(commit.Files) != 2 {
-		t.Fatalf("commit = %+v", commit)
-	}
-	wantVersion := "package version\n\n// comment\nconst Version = \"v0.13.0\"\n"
-	wantReleases := strings.Replace(cutReleasesMD, "## Unreleased (next after v0.12.0)", "## v0.13.0", 1)
-	for i, want := range []string{wantVersion, wantReleases} {
-		f := commit.Files[i]
-		got, err := base64.StdEncoding.DecodeString(f.Content)
-		if err != nil || string(got) != want {
-			t.Errorf("%s = %q (err %v), want %q", f.Path, got, err, want)
-		}
-		if blob := gitIn(t, dir, "rev-parse", "HEAD:"+f.Path); f.Sha != blob {
-			t.Errorf("%s sha = %s, want the blob %s of the tip", f.Path, f.Sha, blob)
-		}
-	}
+			var commit struct {
+				Branch    string `json:"branch"`
+				NewBranch string `json:"new_branch"`
+				Message   string
+				Files     []struct{ Operation, Path, Sha, Content string }
+			}
+			readJSON(t, filepath.Join(fake, "sent_POST_contents"), &commit)
+			if commit.Branch != "main" || commit.NewBranch != "release/v0.13.0" || commit.Message != "chore(release): v0.13.0" || len(commit.Files) != 2+len(c.wantDel) {
+				t.Fatalf("commit = %+v", commit)
+			}
+			head := c.wantHead
+			if head == "" {
+				head = "## Unreleased"
+			}
+			wantReleases := "# Release notes\n\n" + head + "\n\n" + cutPointer + "\n\n## v0.13.0\n\n" + c.wantBody + tail
+			wantVersion := "package version\n\n// comment\nconst Version = \"v0.13.0\"\n"
+			var releases string
+			for i, f := range commit.Files {
+				if blob := gitIn(t, dir, "rev-parse", "HEAD:"+f.Path); f.Sha != blob {
+					t.Errorf("%s sha = %s, want the blob %s of the tip", f.Path, f.Sha, blob)
+				}
+				if i >= 2 {
+					if want := "docs/releases.d/" + c.wantDel[i-2]; f.Operation != "delete" || f.Path != want || f.Content != "" {
+						t.Errorf("file %d = %s %s, want a delete of %s", i, f.Operation, f.Path, want)
+					}
+					continue
+				}
+				wantPath, want := []string{"internal/version/version.go", "docs/releases.md"}[i], []string{wantVersion, wantReleases}[i]
+				got, err := base64.StdEncoding.DecodeString(f.Content)
+				if f.Operation != "update" || f.Path != wantPath || err != nil || string(got) != want {
+					t.Errorf("file %d = %s %s %q (err %v), want an update of %s to %q", i, f.Operation, f.Path, got, err, wantPath, want)
+				}
+				releases = string(got)
+			}
 
-	var pr struct{ Title, Head, Base, Body string }
-	readJSON(t, filepath.Join(fake, "sent_POST_pulls"), &pr)
-	if pr.Title != "chore(release): v0.13.0" || pr.Head != "release/v0.13.0" || pr.Base != "main" || strings.TrimSpace(pr.Body) != "- **A thing.** See [usage](usage.md)." {
-		t.Errorf("pull request = %+v", pr)
+			var pr struct{ Title, Head, Base, Body string }
+			readJSON(t, filepath.Join(fake, "sent_POST_pulls"), &pr)
+			if pr.Title != "chore(release): v0.13.0" || pr.Head != "release/v0.13.0" || pr.Base != "main" || strings.TrimSpace(pr.Body) != c.wantBody {
+				t.Errorf("pull request = %+v, want the body %q", pr, c.wantBody)
+			}
+
+			// The release job reads the committed section.
+			rel := newRepo(t, "v0.13.0", releases)
+			gitIn(t, rel, "tag", "v0.12.0")
+			merge(t, rel, "Merge pull request 'chore(release): v0.13.0' (#600) from release/v0.13.0 into main")
+			gitIn(t, rel, "tag", "v0.13.0")
+			notes, err := run(t, rel, fake, "notes.sh", "v0.13.0")
+			if err != nil {
+				t.Fatalf("notes.sh: %v\n%s", err, notes)
+			}
+			for _, line := range strings.Split(c.wantBody, "\n") {
+				if line = strings.TrimSpace(line); line != "" && !strings.Contains(notes, strings.TrimSuffix(line, " See [usage](usage.md).")) {
+					t.Errorf("the release notes miss %q:\n%s", line, notes)
+				}
+			}
+			if strings.Contains(notes, "releases.d") {
+				t.Errorf("the release notes hold the pointer:\n%s", notes)
+			}
+		})
+	}
+}
+
+// TestNotesOfTwoBranchesMergeWithoutConflict checks the point of the notes: two branches of the same
+// commit that each add one merge one after the other without a conflict.
+func TestNotesOfTwoBranchesMergeWithoutConflict(t *testing.T) {
+	needTools(t)
+	dir := newRepo(t, "v0.12.0", cutPointerMD)
+	for _, n := range []string{"530", "531"} {
+		gitIn(t, dir, "checkout", "-q", "-b", "ai/"+n, "main")
+		addNotes(t, dir, map[string]string{n + ".md": "- **Change " + n + ".**\n"})
+	}
+	gitIn(t, dir, "checkout", "-q", "main")
+	gitIn(t, dir, "merge", "-q", "--no-ff", "-m", "first", "ai/530")
+	gitIn(t, dir, "merge", "-q", "--no-ff", "-m", "second", "ai/531") // fails the test on a conflict
+	if got := gitIn(t, dir, "ls-tree", "--name-only", "HEAD", "docs/releases.d/"); got != "docs/releases.d/530.md\ndocs/releases.d/531.md" {
+		t.Errorf("notes on main = %q", got)
+	}
+}
+
+// TestTheReleasesFileHoldsThePointer checks that docs/releases.md has, under "## Unreleased", the
+// pointer as cut.sh writes it, so the cut never releases it as an entry.
+func TestTheReleasesFileHoldsThePointer(t *testing.T) {
+	script, err := os.ReadFile(filepath.Join(scriptsDir(t), "cut.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(script), "\npointer='"+cutPointer+"'\n") {
+		t.Errorf("cut.sh does not define the pointer %q", cutPointer)
+	}
+	releases, err := os.ReadFile(filepath.Join(repoRoot(t), "docs", "releases.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(releases), "\n## Unreleased\n\n"+cutPointer+"\n") {
+		t.Errorf("docs/releases.md has no line %q right under its \"## Unreleased\" heading", cutPointer)
 	}
 }
 

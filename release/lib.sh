@@ -46,6 +46,11 @@ section() {
   awk -v h="$2" '$0 == h { f = 1; next } f && /^## / { exit } f' "$1" | sed '/./,$!d'
 }
 
+# trim_blank copies stdin to stdout without its leading and trailing blank (whitespace-only) lines.
+trim_blank() {
+  awk 'NF { printf "%s", held; held = ""; seen = 1; print; next } seen { held = held $0 "\n" }'
+}
+
 # api_fail WHAT stops with what the platform answered.
 api_fail() {
   die "$1: HTTP $STATUS: $(cat "$BODY")"
