@@ -53,7 +53,7 @@ The rows are in priority order: the open items first, by impact, then the done i
 
 | Done | # | Item | Impact | Size | Depends on | Issue |
 |---|---|---|---|---|---|---|
-| ☐ | 27 | Let the retro run and the image job check the doctor: apply #440's and #479's CI handoffs, and list unapplied CI handoffs | Self-improvement (the retro never ran), waste | XS | 18, 23 | |
+| ☐ | 27 | Let the retro run and the image job check the doctor: apply #440's CI handoff (#479's landed in #506), and list unapplied CI handoffs | Self-improvement (the retro never ran), waste | XS | 18, 23 | |
 | ☐ | 28 | Digest numbers to trust: budget raises, budgets of the time, reviewer runs | Self-improvement | S | 14 | |
 | ☐ | 29 | `/ai fix` on a failing pull request gets the CI failure | Quality, friction | S | – | |
 | ☐ | 30 | Hold `/ai start` on a ticket whose declared dependency is still open | Waste | S | – | |
@@ -79,7 +79,7 @@ The rows are in priority order: the open items first, by impact, then the done i
 | ☑ | 20 | Credential out of the agent's reach, sandbox, general Bash | Unhobbling, onboarding | XL | – | #444 (parts #448, #449, #450, #455; to main: PR #447), #445 (PR #459) |
 | ☑ | 21 | The design's altitude: decisions bind contracts, paths are a map | Quality | XS | – | #389 (PR #392) |
 | ☑ | 22 | ai-harness moves to `feature@10` and `autonomy: auto` | Friction: highest (81 `/ai start`, 97 `/ai approve` in a week) | XS | 5, 6 | #473 (PR #478) |
-| ☑ | 23 | Preflight: check the agent environment before a paid run, and smoke-test each runner image | Waste, quality (40 of 58 `PROBLEM:` lines) | M | – | #474 (PR #479); the image job's step: #506 (its PR, through #479's CI handoff) |
+| ☑ | 23 | Preflight: check the agent environment before a paid run, and smoke-test each runner image | Waste, quality (40 of 58 `PROBLEM:` lines) | M | – | #474 (PR #479); the image job's step: #506 (PR #507) |
 | ☑ | 24 | A budget by ticket size, and a refusal at the budget is not a failed run | Friction: high (30 raises, 27 refused runs) | S | 17 | #480 (parts #484, PR #487; #485, PR #486; to main: PR #483) |
 | ☑ | 25 | Give agents the whole ticket: size task parts against the task limit | Quality (planners read cut tickets) | M | – | #458 (parts #465, PR #472; #466, PR #477; to main: PR #464) |
 | ☑ | 26 | The implementer checks every acceptance criterion before it stops | Cost (review rounds), quality | S | 19 | #481 (PR #482) |
