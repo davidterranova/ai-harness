@@ -51,6 +51,10 @@ type HookSandbox struct {
 	// Base is set in a call's files only: the branch the run's pull request targets (Request.Base). The
 	// shell prefix and the Stop hook's checks give their commands HARNESS_BASE=origin/<Base> (#461).
 	Base string `json:"base,omitempty"`
+	// Texts is set in a call's sandbox configuration only, never in the Stop hook's: the run's
+	// directory of full texts (Request.Texts, #466). The shell prefix binds it read-only at its own path,
+	// so the agent's Bash, and its subagents', can read the files its task names (#547).
+	Texts string `json:"texts,omitempty"`
 }
 
 // StopHook is the Stop hook of a call: its mode and, in checks mode, the checks it runs. The engine
@@ -202,6 +206,8 @@ func (h *hookFiles) write(ctx context.Context, req Request, exe string, sb *Hook
 		withBase.Base = req.Base
 		sb = &withBase
 		call := *sb
+		// The full texts reach the shell prefix only: sb, which the Stop hook's checks get, binds none.
+		call.Texts = req.Texts
 		if req.StopHook != nil {
 			call.HookConfig = hookConfig
 			call.HookCommand = hookCommand(exe, hookConfig)
