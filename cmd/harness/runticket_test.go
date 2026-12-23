@@ -10,13 +10,18 @@ import (
 )
 
 type fakeOpener struct {
-	rework, state, opened error
-	calls                 []string
+	rework, state, opened, auto error
+	calls                       []string
 }
 
 func (f *fakeOpener) Rework(context.Context, int64) (bool, error) {
 	f.calls = append(f.calls, "rework")
 	return false, f.rework
+}
+
+func (f *fakeOpener) AutoResolve(context.Context, int64) error {
+	f.calls = append(f.calls, "auto")
+	return f.auto
 }
 
 func (f *fakeOpener) RunState(context.Context, int64) (bool, error) {
@@ -41,6 +46,11 @@ func (f *fakeIssueRunner) AfterClose(context.Context, int64) error {
 	return f.closed
 }
 
+func (f *fakeIssueRunner) AutoResolveAfterMerge(context.Context, int64) error {
+	f.calls = append(f.calls, "auto-merge")
+	return nil
+}
+
 func (f *fakeIssueRunner) Ticket(context.Context, int64) (int64, error) {
 	f.calls = append(f.calls, "ticket")
 	return f.ticket, f.ticketErr
@@ -54,18 +64,18 @@ func TestRunIssueStartsTheMovedPartsWithOrWithoutATicket(t *testing.T) {
 		errs       []error
 		wantTicket int64
 	}{
-		"linked to a ticket": {fakeIssueRunner{ticket: 5}, []string{"after-close", "ticket", "rework", "state", "opened"}, nil, 5},
+		"linked to a ticket": {fakeIssueRunner{ticket: 5}, []string{"after-close", "auto-merge", "ticket", "rework", "auto", "state", "opened"}, nil, 5},
 		"a closed pull request linked to no open ticket": {
-			fakeIssueRunner{ticketErr: forge.ErrNotFound}, []string{"after-close", "ticket", "opened"}, nil, 0,
+			fakeIssueRunner{ticketErr: forge.ErrNotFound}, []string{"after-close", "auto-merge", "ticket", "opened"}, nil, 0,
 		},
 		"the ticket cannot be read": {
-			fakeIssueRunner{ticketErr: errTicket}, []string{"after-close", "ticket", "opened"}, []error{errTicket}, 0,
+			fakeIssueRunner{ticketErr: errTicket}, []string{"after-close", "auto-merge", "ticket", "opened"}, []error{errTicket}, 0,
 		},
 		"after close fails": {
-			fakeIssueRunner{closed: errClosed, ticket: 5}, []string{"after-close", "ticket", "rework", "state", "opened"}, []error{errClosed}, 5,
+			fakeIssueRunner{closed: errClosed, ticket: 5}, []string{"after-close", "auto-merge", "ticket", "rework", "auto", "state", "opened"}, []error{errClosed}, 5,
 		},
 		"after close fails, no ticket": {
-			fakeIssueRunner{closed: errClosed, ticketErr: forge.ErrNotFound}, []string{"after-close", "ticket", "opened"}, []error{errClosed}, 0,
+			fakeIssueRunner{closed: errClosed, ticketErr: forge.ErrNotFound}, []string{"after-close", "auto-merge", "ticket", "opened"}, []error{errClosed}, 0,
 		},
 	}
 	for name, tt := range tests {
@@ -91,17 +101,20 @@ func TestRunIssueStartsTheMovedPartsWithOrWithoutATicket(t *testing.T) {
 
 func TestRunTicketStartsOpenedPartsEvenWhenAStepFails(t *testing.T) {
 	errRework, errState, errOpened := errors.New("rework failed"), errors.New("state failed"), errors.New("opened failed")
+	errAuto := errors.New("auto resolve failed")
 	tests := map[string]struct {
 		f       fakeOpener
 		calls   []string
 		errs    []error
 		wantRan bool
 	}{
-		"all succeed":               {fakeOpener{}, []string{"rework", "state", "opened"}, nil, true},
-		"the state run fails":       {fakeOpener{state: errState}, []string{"rework", "state", "opened"}, []error{errState}, false},
+		"all succeed":               {fakeOpener{}, []string{"rework", "auto", "state", "opened"}, nil, true},
+		"the state run fails":       {fakeOpener{state: errState}, []string{"rework", "auto", "state", "opened"}, []error{errState}, false},
 		"rework fails":              {fakeOpener{rework: errRework}, []string{"rework", "opened"}, []error{errRework}, false},
-		"state and opened fail":     {fakeOpener{state: errState, opened: errOpened}, []string{"rework", "state", "opened"}, []error{errState, errOpened}, false},
-		"only the opened one fails": {fakeOpener{opened: errOpened}, []string{"rework", "state", "opened"}, []error{errOpened}, true},
+		"state and opened fail":     {fakeOpener{state: errState, opened: errOpened}, []string{"rework", "auto", "state", "opened"}, []error{errState, errOpened}, false},
+		"only the opened one fails": {fakeOpener{opened: errOpened}, []string{"rework", "auto", "state", "opened"}, []error{errOpened}, true},
+		// The automatic resolve-conflicts of #569 does not hold back the state run.
+		"the automatic resolve fails": {fakeOpener{auto: errAuto}, []string{"rework", "auto", "state", "opened"}, []error{errAuto}, true},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {

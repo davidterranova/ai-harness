@@ -666,7 +666,7 @@ func (s *Service) retryDeferred(ctx context.Context, number int64, is forge.Issu
 	ack := fmt.Sprintf("🔁 Running the deferred `%s` run now, without waiting for the usage limit to reset.", d.agent)
 	marker := retryMarker
 	o := cmd.Override
-	if d.kind == deferralCommand {
+	if d.command() {
 		ack = fmt.Sprintf("🔁 Running the deferred `/ai %s` now, without waiting for the usage limit to reset.", d.verb)
 		marker = "" // the command runs again, not the state's agent (TD-5)
 		if o.forRun() {

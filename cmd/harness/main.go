@@ -199,6 +199,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 	var costs func(context.Context, int64)
 	if agentsErr == nil {
 		costs = costRefresher(client, agents, cat, proj, getenv, log)
+		// Under `auto`, a part whose merge pass conflicts goes to an agents job (#569); the budget check
+		// needs the agents' config.
+		partsDone.Handoff = conflictHandoff(client, agents, cat, proj, getenv, log)
 	}
 
 	switch cmd {
@@ -435,6 +438,7 @@ func runDispatch(ctx context.Context, opt options, issue int64, jobTimeout time.
 type issueRunner interface {
 	opener
 	AfterClose(ctx context.Context, number int64) error
+	AutoResolveAfterMerge(ctx context.Context, number int64) error
 	Ticket(ctx context.Context, number int64) (int64, error)
 }
 
@@ -445,6 +449,8 @@ type issueRunner interface {
 // the ticket, 0 when the issue is linked to none, and whether its state agent ran.
 func runIssue(ctx context.Context, d issueRunner, issue int64) (int64, bool, error) {
 	closedErr := d.AfterClose(ctx, issue)
+	// Under `auto`, the parts with the same base as a merged pull request get their conflict resolved (#569).
+	closedErr = errors.Join(closedErr, d.AutoResolveAfterMerge(ctx, issue))
 	ticket, err := d.Ticket(ctx, issue)
 	switch {
 	case errors.Is(err, forge.ErrNotFound):
@@ -505,18 +511,23 @@ func jobDeadline(start time.Time, jobTimeout time.Duration) (time.Time, error) {
 // opener is what runTicket needs of the dispatcher: the steps a ticket goes through in one job.
 type opener interface {
 	Rework(ctx context.Context, ticket int64) (bool, error)
+	AutoResolve(ctx context.Context, ticket int64) error
 	RunState(ctx context.Context, ticket int64) (bool, error)
 	RunOpened(ctx context.Context) error
 }
 
 // runTicket reworks the ticket, runs its state agent, then starts the fix parts opened so far. A part
 // opened above starts here, not on its label event, which GitHub does not raise, so RunOpened runs
-// even when Rework or RunState failed (a part may be open already); both errors are returned.
+// even when Rework or RunState failed (a part may be open already); both errors are returned. Between
+// the two, under `auto`, the engine resolves the conflict of a part with its parent branch (#569), so
+// a due reviewer reads an up-to-date branch; its failure does not hold back the state run.
 func runTicket(ctx context.Context, d opener, ticket int64) (bool, error) {
 	var ran bool
 	_, err := d.Rework(ctx, ticket)
 	if err == nil {
+		autoErr := d.AutoResolve(ctx, ticket)
 		ran, err = d.RunState(ctx, ticket)
+		err = errors.Join(autoErr, err)
 	}
 	if openedErr := d.RunOpened(ctx); openedErr != nil {
 		err = errors.Join(err, openedErr)
