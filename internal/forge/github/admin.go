@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 )
@@ -250,6 +251,58 @@ func (c *Client) FileContent(ctx context.Context, branch, path string) (string, 
 		return "", "", fmt.Errorf("decode %s: %w", path, err)
 	}
 	return string(raw), f.SHA, nil
+}
+
+// Tags lists the name of every tag, page after page.
+func (c *Client) Tags(ctx context.Context) ([]string, error) {
+	raw, err := pages[struct {
+		Name string `json:"name"`
+	}](ctx, c, c.repoPath("/tags"), url.Values{})
+	if err != nil {
+		return nil, fmt.Errorf("list tags: %w", err)
+	}
+	names := make([]string, 0, len(raw))
+	for _, t := range raw {
+		names = append(names, t.Name)
+	}
+	return names, nil
+}
+
+// TagCommitDate reads the tag's ref, peels an annotated tag to its commit, then reads that commit's
+// committer date. The tag list gives no date, so only the tag asked for costs these calls.
+func (c *Client) TagCommitDate(ctx context.Context, name string) (time.Time, error) {
+	type object struct {
+		Type string `json:"type"`
+		SHA  string `json:"sha"`
+	}
+	var ref struct {
+		Object object `json:"object"`
+	}
+	if err := c.do(ctx, http.MethodGet, c.repoPath("/git/ref/tags/%s", contentPath(name)), nil, &ref); err != nil {
+		return time.Time{}, fmt.Errorf("read tag %s: %w", name, err)
+	}
+	obj := ref.Object
+	for obj.Type == "tag" { // an annotated tag, possibly of another tag
+		var tag struct {
+			Object object `json:"object"`
+		}
+		if err := c.do(ctx, http.MethodGet, c.repoPath("/git/tags/%s", obj.SHA), nil, &tag); err != nil {
+			return time.Time{}, fmt.Errorf("read annotated tag %s: %w", name, err)
+		}
+		obj = tag.Object
+	}
+	if obj.Type != "commit" {
+		return time.Time{}, fmt.Errorf("tag %s points to a %s, not a commit", name, obj.Type)
+	}
+	var commit struct {
+		Committer struct {
+			Date time.Time `json:"date"`
+		} `json:"committer"`
+	}
+	if err := c.do(ctx, http.MethodGet, c.repoPath("/git/commits/%s", obj.SHA), nil, &commit); err != nil {
+		return time.Time{}, fmt.Errorf("read the commit of tag %s: %w", name, err)
+	}
+	return commit.Committer.Date.UTC(), nil
 }
 
 // CommitFiles commits the files that differ from base in one commit on a new branch, through the
