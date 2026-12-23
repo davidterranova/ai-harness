@@ -736,6 +736,25 @@ func (c *Client) MarkPullRequestReady(ctx context.Context, number int64) error {
 	return nil
 }
 
+// MarkPullRequestDraft adds the work-in-progress prefix to the title of a pull request ready for
+// review.
+func (c *Client) MarkPullRequestDraft(ctx context.Context, number int64) error {
+	var cur apiPull
+	if err := c.do(ctx, http.MethodGet, c.repoPath("/pulls/%d", number), nil, &cur); err != nil {
+		return fmt.Errorf("read pull request #%d: %w", number, err)
+	}
+	if cur.State != "open" {
+		return fmt.Errorf("pull request #%d is not open", number)
+	}
+	if _, draft := splitWIP(cur.Title); draft {
+		return nil
+	}
+	if err := c.do(ctx, http.MethodPatch, c.repoPath("/pulls/%d", number), map[string]string{"title": wipPrefix + cur.Title}, nil); err != nil {
+		return fmt.Errorf("make pull request #%d a draft: %w", number, err)
+	}
+	return nil
+}
+
 func (c *Client) EditPullRequestBody(ctx context.Context, number int64, body string) error {
 	if err := c.do(ctx, http.MethodPatch, c.repoPath("/pulls/%d", number), map[string]string{"body": body}, nil); err != nil {
 		return fmt.Errorf("edit the description of pull request #%d: %w", number, err)
