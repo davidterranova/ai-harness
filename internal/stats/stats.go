@@ -6,12 +6,11 @@ package stats
 
 import (
 	"fmt"
-	"regexp"
 	"sort"
-	"strconv"
 	"time"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/usage"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/version"
 )
 
 // NotRecorded names an agent, a model or a workflow that a run's comment does not tell. For a
@@ -29,29 +28,15 @@ const NeverReported = "(never reported)"
 
 // lastWithoutOutcomes is the last release whose engine wrote no finding class and no failure cause
 // (#397, #398 came after it).
-var lastWithoutOutcomes = [3]int{0, 14, 1}
-
-// engineVersion reads a version written as vX.Y.Z (digits only).
-var engineVersion = regexp.MustCompile(`^v(\d+)\.(\d+)\.(\d+)$`)
+var lastWithoutOutcomes = version.Parsed{Major: 0, Minor: 14, Patch: 1}
 
 // RecordsOutcomes tells whether the engine version a footer names records the class of each blocking
-// finding and the cause of each failed run: a version that reads as vX.Y.Z and is later than
-// v0.14.1. An empty or malformed version is older.
+// finding and the cause of each failed run: a build version (version.Parse) later than v0.14.1, so a
+// build stamped with its commit after v0.14.1 (v0.14.1-dev.<commit>) or a later release. An empty or
+// malformed version is older.
 func RecordsOutcomes(engine string) bool {
-	m := engineVersion.FindStringSubmatch(engine)
-	if m == nil {
-		return false
-	}
-	for i, want := range lastWithoutOutcomes {
-		n, err := strconv.Atoi(m[i+1])
-		if err != nil { // too many digits to be a version this engine knows
-			return false
-		}
-		if n != want {
-			return n > want
-		}
-	}
-	return false
+	p, ok := version.Parse(engine)
+	return ok && p.Compare(lastWithoutOutcomes) > 0
 }
 
 // missingKey is the key a missing class or cause counts under, by the engine that wrote its comment.
