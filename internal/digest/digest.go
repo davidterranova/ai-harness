@@ -40,6 +40,8 @@ type Repo struct {
 	Challenges Challenges
 	// Outcomes adds up the outcomes of the period (stats.Outcomes.Total).
 	Outcomes stats.Outcome
+	// Reviewer is the breakdown of the reviewer's runs of the period (stats.Outcomes.Reviewer).
+	Reviewer stats.ReviewerRuns
 	// Spend is the spend against budget of each ticket with a run in the period.
 	Spend []stats.TicketRow
 	// Problems groups the problems the runs of the period reported (stats.Report.Problems).
@@ -185,6 +187,7 @@ func Collect(ctx context.Context, name string, src Source, bot string, budgets s
 	}
 	r.Spend = report.Tickets
 	r.Outcomes = report.Outcomes.Total
+	r.Reviewer = report.Outcomes.Reviewer
 	r.Problems = report.Problems
 	comments, err := cached.CommentsSince(ctx, since)
 	if err != nil {
@@ -309,7 +312,7 @@ func Render(repos []Repo, from, to time.Time, serverURL string) string {
 	}
 
 	renderRefinement(&b, repos)
-	renderOutcomes(&b, repos)
+	renderOutcomes(&b, repos, serverURL)
 	renderProblems(&b, repos, serverURL)
 
 	b.WriteString("\n## Runs by agent\n\n")
@@ -390,9 +393,10 @@ func renderChallenges(b *strings.Builder, repos []Repo) {
 	fmt.Fprintf(b, "| **All** | %s |\n", total.Cells())
 }
 
-// renderOutcomes writes the outcomes per repository and in total; a repository that could not be read
-// shows its error and stays out of the total.
-func renderOutcomes(b *strings.Builder, repos []Repo) {
+// renderOutcomes writes the outcomes per repository and in total, then the breakdown of the reviewer's
+// runs of each repository; a repository that could not be read shows its error and stays out of the
+// total.
+func renderOutcomes(b *strings.Builder, repos []Repo, serverURL string) {
 	b.WriteString("\n## Outcomes\n\nQuestion rounds and the ones a plain `ok` answered, budget raises and runs refused at the budget, the review count, the blocking findings of the reviewer's reviews by class, and the failed runs by cause, as the engine recorded them (see `harness stats --by outcome`).\n\n")
 	b.WriteString("| Repository | " + stats.OutcomeColumns + " |\n|---|" + strings.Repeat("---|", strings.Count(stats.OutcomeColumns, "|")+1) + "\n")
 	var total stats.Outcome
@@ -405,6 +409,33 @@ func renderOutcomes(b *strings.Builder, repos []Repo) {
 		fmt.Fprintf(b, "| %s | %s |\n", r.Name, r.Outcomes.Cells())
 	}
 	fmt.Fprintf(b, "| **All** | %s |\n", total.Cells())
+	renderReviewerRuns(b, repos, serverURL)
+}
+
+// renderReviewerRuns writes one line per repository with the breakdown of its reviewer's runs, each
+// listed ticket linked in full; nothing when no repository has a breakdown.
+func renderReviewerRuns(b *strings.Builder, repos []Repo, serverURL string) {
+	server := strings.TrimRight(serverURL, "/")
+	var lines []string
+	for _, r := range repos {
+		if r.Err != nil {
+			continue
+		}
+		// The platforms send /issues/<n> of a pull request on to the pull request.
+		link := func(g stats.ReviewerGap) string {
+			return fmt.Sprintf("[%s %s](%s/%s/issues/%d)", r.Name, g.Ref(), server, r.Name, g.Number)
+		}
+		if text := r.Reviewer.Text(link); text != "" {
+			lines = append(lines, fmt.Sprintf("- %s: %s\n", r.Name, text))
+		}
+	}
+	if len(lines) == 0 {
+		return
+	}
+	b.WriteString("\n")
+	for _, l := range lines {
+		b.WriteString(l)
+	}
 }
 
 // renderProblems writes the problems the agents of each repository reported, grouped as in

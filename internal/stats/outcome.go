@@ -25,6 +25,8 @@ type Signals interface {
 	// Findings reads the blocking findings of a review on one of the ticket's pull requests, one
 	// EventFinding each; none for a review the reviewer did not write or that approved.
 	Findings(ticket int64, review forge.Review) ([]Event, error)
+	// Reviewer names the agent whose runs the reviewer breakdown counts (Outcomes.Reviewer).
+	Reviewer() string
 }
 
 // Items is what Collect read of a ticket over its whole life: its own comments, where the engine
@@ -147,10 +149,161 @@ func (o Outcome) causeCell() string {
 	return strings.Join(parts, " · ")
 }
 
-// Outcomes is the outcome table: a row per agent and per week with an event, and the total.
+// Outcomes is the outcome table: a row per agent and per week with an event, and the total; and the
+// breakdown of the reviewer's runs.
 type Outcomes struct {
 	ByAgent, ByWeek []Outcome
 	Total           Outcome
+	// Reviewer is the breakdown of the reviewer's runs of the period; its Agent is empty when the
+	// tickets were read without signals: there is no breakdown then.
+	Reviewer ReviewerRuns
+}
+
+// maxReviewerTickets is the most tickets the reviewer breakdown lists.
+const maxReviewerTickets = 10
+
+// ReviewerRuns sets the reviewer's runs of the period against the reviews recorded in it: a run that
+// did its job and recorded no review shows as a ticket with more runs than reviews.
+type ReviewerRuns struct {
+	// Agent is the reviewer's name (Signals.Reviewer); empty means no breakdown.
+	Agent string
+	// OK, Failed and Deferred are the reviewer's runs of the period that did their job, failed and
+	// were deferred, each run once (a resumed segment is not another run) and refusals left out.
+	OK, Failed, Deferred int
+	// Reviews are the reviews recorded in the period: review rounds plus approvals.
+	Reviews int
+	// Tickets are the tickets where the runs that did their job outnumber the reviews, at most
+	// maxReviewerTickets, largest difference first, then by number; More counts the others.
+	Tickets []ReviewerGap
+	More    int
+}
+
+// ReviewerGap is a ticket where the reviewer's runs that did their job outnumber the reviews.
+type ReviewerGap struct {
+	Number int64
+	// Pull is set for a pull request linked to no ticket.
+	Pull bool
+	// Extra is the runs that did their job minus the reviews, in the period.
+	Extra int
+}
+
+// Ref names the ticket, or the pull request: #12, or PR #14.
+func (g ReviewerGap) Ref() string {
+	return TicketRow{Number: g.Number, Pull: g.Pull}.Ref()
+}
+
+// Text is the breakdown as one Markdown sentence, each listed ticket written by link; "" without a
+// breakdown.
+func (r ReviewerRuns) Text(link func(ReviewerGap) string) string {
+	if r.Agent == "" {
+		return ""
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "**Reviewer runs** (`%s`): ", r.Agent)
+	reviews := fmt.Sprintf("%d reviews recorded (review rounds plus approvals).", r.Reviews)
+	if r.Reviews == 1 {
+		reviews = "1 review recorded (review rounds plus approvals)."
+	}
+	if r.OK+r.Failed+r.Deferred == 0 {
+		b.WriteString("none in this period; " + reviews)
+		return b.String()
+	}
+	fmt.Fprintf(&b, "%d did their job, %d failed, %d deferred; %s", r.OK, r.Failed, r.Deferred, reviews)
+	if len(r.Tickets) == 0 {
+		b.WriteString(" No ticket has more runs that did their job than reviews.")
+		return b.String()
+	}
+	parts := make([]string, 0, len(r.Tickets)+1)
+	for _, g := range r.Tickets {
+		parts = append(parts, fmt.Sprintf("%s (+%d)", link(g), g.Extra))
+	}
+	if r.More > 0 {
+		parts = append(parts, fmt.Sprintf("and %d more", r.More))
+	}
+	fmt.Fprintf(&b, " More runs that did their job than reviews on: %s.", strings.Join(parts, ", "))
+	return b.String()
+}
+
+// reviewerRuns is the breakdown of the reviewer's runs of the period, matched with the reviews per
+// ticket by count; empty without a reviewer's name.
+func reviewerRuns(tickets []Ticket, from, to time.Time) ReviewerRuns {
+	var out ReviewerRuns
+	in := func(at time.Time) bool { return !at.Before(from) && !at.After(to) }
+	var gaps []ReviewerGap
+	for _, t := range tickets {
+		if t.Reviewer == "" {
+			continue
+		}
+		out.Agent = t.Reviewer
+		ok, reviews := 0, 0
+		for _, run := range t.Runs {
+			if run.Agent != t.Reviewer || run.Continues || run.Refused || !in(run.At) {
+				continue
+			}
+			switch {
+			case run.Deferred:
+				out.Deferred++
+			case run.Failed:
+				out.Failed++
+			default:
+				ok++
+			}
+		}
+		for _, e := range t.Events {
+			if (e.Kind == EventReviewChanges || e.Kind == EventReviewApprove) && in(e.At) {
+				reviews++
+			}
+		}
+		out.OK += ok
+		out.Reviews += reviews
+		if ok > reviews {
+			gaps = append(gaps, ReviewerGap{Number: t.Number, Pull: t.Pull, Extra: ok - reviews})
+		}
+	}
+	sort.Slice(gaps, func(i, j int) bool {
+		if gaps[i].Extra != gaps[j].Extra {
+			return gaps[i].Extra > gaps[j].Extra
+		}
+		return gaps[i].Number < gaps[j].Number
+	})
+	if len(gaps) > maxReviewerTickets {
+		out.More = len(gaps) - maxReviewerTickets
+		gaps = gaps[:maxReviewerTickets]
+	}
+	out.Tickets = gaps
+	return out
+}
+
+// reviewerRunsJSON is the reviewer breakdown in JSON.
+type reviewerRunsJSON struct {
+	Agent    string            `json:"agent"`
+	OK       int               `json:"ok"`
+	Failed   int               `json:"failed"`
+	Deferred int               `json:"deferred"`
+	Reviews  int               `json:"reviews"`
+	Tickets  []reviewerGapJSON `json:"tickets"`
+	More     int               `json:"more_tickets"`
+}
+
+type reviewerGapJSON struct {
+	Number int64  `json:"number"`
+	Kind   string `json:"kind"`
+	Extra  int    `json:"extra_runs"`
+}
+
+func (r ReviewerRuns) json() *reviewerRunsJSON {
+	if r.Agent == "" {
+		return nil
+	}
+	out := &reviewerRunsJSON{Agent: r.Agent, OK: r.OK, Failed: r.Failed, Deferred: r.Deferred, Reviews: r.Reviews, Tickets: []reviewerGapJSON{}, More: r.More}
+	for _, g := range r.Tickets {
+		kind := "ticket"
+		if g.Pull {
+			kind = "pull"
+		}
+		out.Tickets = append(out.Tickets, reviewerGapJSON{Number: g.Number, Kind: kind, Extra: g.Extra})
+	}
+	return out
 }
 
 // Empty tells whether no event happened in the period.
@@ -191,6 +344,7 @@ func outcomes(tickets []Ticket, from, to time.Time) Outcomes {
 		out.Total = rows[0]
 	}
 	out.Total.Key = "Total"
+	out.Reviewer = reviewerRuns(tickets, from, to)
 	return out
 }
 
@@ -478,10 +632,12 @@ type outcomesJSON struct {
 	ByAgent []outcomeJSON `json:"by_agent"`
 	ByWeek  []outcomeJSON `json:"by_week"`
 	Total   outcomeJSON   `json:"total"`
+	// ReviewerRuns is the reviewer breakdown, absent without one.
+	ReviewerRuns *reviewerRunsJSON `json:"reviewer_runs,omitempty"`
 }
 
 func (o Outcomes) json() *outcomesJSON {
-	out := &outcomesJSON{ByAgent: []outcomeJSON{}, ByWeek: []outcomeJSON{}, Total: o.Total.json()}
+	out := &outcomesJSON{ByAgent: []outcomeJSON{}, ByWeek: []outcomeJSON{}, Total: o.Total.json(), ReviewerRuns: o.Reviewer.json()}
 	for _, r := range o.ByAgent {
 		out.ByAgent = append(out.ByAgent, r.json())
 	}
@@ -525,14 +681,17 @@ func (o Outcomes) markdown(b *strings.Builder) {
 	b.WriteString("\n## Outcomes\n\nWhat the engine recorded on the tickets in the period: question rounds and the ones a plain `ok` answered, budget raises and runs refused at the budget, the review count, the blocking findings of the reviewer's reviews by class, the failed runs by cause, and the commands the engine answered and refused, by verb. A ticket counts as reviewed when it had a review round. See `docs/usage.md` for each source.\n\n")
 	if o.Empty() {
 		b.WriteString("No outcome in this period.\n")
-		return
+	} else {
+		fmt.Fprintf(b, "| Row | %s |\n|---|%s\n", OutcomeColumns, strings.Repeat("---|", strings.Count(OutcomeColumns, "|")+1))
+		for _, r := range o.ByAgent {
+			fmt.Fprintf(b, "| agent %s | %s |\n", cell(r.Key), r.Cells())
+		}
+		for _, r := range o.ByWeek {
+			fmt.Fprintf(b, "| week %s | %s |\n", r.Key, r.Cells())
+		}
+		fmt.Fprintf(b, "| **Total** | %s |\n", o.Total.Cells())
 	}
-	fmt.Fprintf(b, "| Row | %s |\n|---|%s\n", OutcomeColumns, strings.Repeat("---|", strings.Count(OutcomeColumns, "|")+1))
-	for _, r := range o.ByAgent {
-		fmt.Fprintf(b, "| agent %s | %s |\n", cell(r.Key), r.Cells())
+	if line := o.Reviewer.Text(ReviewerGap.Ref); line != "" {
+		b.WriteString("\n" + line + "\n")
 	}
-	for _, r := range o.ByWeek {
-		fmt.Fprintf(b, "| week %s | %s |\n", r.Key, r.Cells())
-	}
-	fmt.Fprintf(b, "| **Total** | %s |\n", o.Total.Cells())
 }

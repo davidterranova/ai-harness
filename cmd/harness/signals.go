@@ -64,6 +64,9 @@ func replyItems(items stats.Items) []dispatch.ReplyItem {
 	return out
 }
 
+// Reviewer is the agent of the review count, whose runs the reviewer breakdown counts.
+func (g signals) Reviewer() string { return dispatch.ReviewerAgent }
+
 func (g signals) Findings(ticket int64, review forge.Review) ([]stats.Event, error) {
 	classes, ok, err := g.s.BlockingClasses(ticket, review)
 	if err != nil || !ok {
