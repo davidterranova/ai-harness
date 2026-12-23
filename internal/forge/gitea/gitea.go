@@ -139,17 +139,23 @@ func (e *APIError) Unwrap() error {
 }
 
 func (c *Client) do(ctx context.Context, method, path string, body, out any) error {
+	_, err := c.doHeader(ctx, method, path, body, out)
+	return err
+}
+
+// doHeader is do that also returns the response's header, for the calls that read one.
+func (c *Client) doHeader(ctx context.Context, method, path string, body, out any) (http.Header, error) {
 	var rd io.Reader
 	if body != nil {
 		raw, err := json.Marshal(body)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		rd = bytes.NewReader(raw)
 	}
 	req, err := http.NewRequestWithContext(ctx, method, c.base+path, rd)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	req.Header.Set("Authorization", "token "+c.token)
 	req.Header.Set("Accept", "application/json")
@@ -158,22 +164,22 @@ func (c *Client) do(ctx context.Context, method, path string, body, out any) err
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return fmt.Errorf("gitea: %s %s: %w%s", method, path, err, localNetworkHint(req.URL.Hostname(), err))
+		return nil, fmt.Errorf("gitea: %s %s: %w%s", method, path, err, localNetworkHint(req.URL.Hostname(), err))
 	}
 	defer func() { _ = resp.Body.Close() }()
 	raw, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if resp.StatusCode >= 300 {
-		return apiError(method, path, resp.StatusCode, raw)
+		return nil, apiError(method, path, resp.StatusCode, raw)
 	}
 	if out != nil && len(raw) > 0 {
 		if err := json.Unmarshal(raw, out); err != nil {
-			return fmt.Errorf("gitea: %s %s: decode: %w", method, path, err)
+			return nil, fmt.Errorf("gitea: %s %s: decode: %w", method, path, err)
 		}
 	}
-	return nil
+	return resp.Header, nil
 }
 
 // apiError is the error of a non-2xx answer, with the message of its JSON body, or the body itself.
@@ -629,6 +635,43 @@ func (c *Client) FindPullRequest(ctx context.Context, head string) (forge.PullRe
 		}
 	}
 	return forge.PullRequest{}, fmt.Errorf("pull request from %s: %w", head, forge.ErrNotFound)
+}
+
+// apiPullFile is an entry of pulls/{n}/files.
+type apiPullFile struct {
+	Filename         string `json:"filename"`
+	PreviousFilename string `json:"previous_filename"`
+}
+
+// ListPullRequestFiles reads every page of pulls/{n}/files. The listing is incomplete when fewer
+// files came back than the X-Total-Count header of the first page says; without the header, it is
+// taken as complete.
+func (c *Client) ListPullRequestFiles(ctx context.Context, number int64) (forge.ChangedFiles, error) {
+	path := c.repoPath("/pulls/%d/files", number)
+	total := -1
+	var raw []apiPullFile
+	for page := 1; ; page++ {
+		q := url.Values{"page": {strconv.Itoa(page)}, "limit": {strconv.Itoa(pageSize)}}
+		var batch []apiPullFile
+		h, err := c.doHeader(ctx, http.MethodGet, path+"?"+q.Encode(), nil, &batch)
+		if err != nil {
+			return forge.ChangedFiles{}, fmt.Errorf("list the files of pull request #%d: %w", number, err)
+		}
+		if page == 1 {
+			if n, err := strconv.Atoi(h.Get("X-Total-Count")); err == nil {
+				total = n
+			}
+		}
+		raw = append(raw, batch...)
+		if len(batch) < pageSize {
+			break
+		}
+	}
+	out := forge.ChangedFiles{Files: make([]forge.ChangedFile, 0, len(raw)), Complete: total < 0 || len(raw) >= total}
+	for _, f := range raw {
+		out.Files = append(out.Files, forge.ChangedFile{Path: f.Filename, PreviousPath: f.PreviousFilename})
+	}
+	return out, nil
 }
 
 type apiReview struct {

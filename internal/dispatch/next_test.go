@@ -10,6 +10,7 @@ import (
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/nextactions"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/optin"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
 )
 
@@ -304,6 +305,25 @@ func TestAReplyOnAPullRequestNamesTheTicket(t *testing.T) {
 	endsWithBlock(t, lastComment(mem, pr.Number), "Ticket #4 is in **In Progress**", "`ai/failed`")
 	// The pull request's own description ends with the ticket's block, naming the ticket (FR-1).
 	endsWithBlock(t, strings.TrimSpace(mem.Pulls[0].Body), "Ticket #4 is in **In Progress**", "`ai/failed`")
+}
+
+// The opt-in suites of the project config reach the block of the pull request, not the ticket's.
+func TestThePullRequestBlockListsTheOptInSuites(t *testing.T) {
+	ctx := context.Background()
+	mem, svc := workSetup(t, &scriptRunner{}, &fakeWork{}, nil)
+	svc.States.Project.OptInTests = []optin.Suite{{Name: "claude-it", Command: "make test-claude-it", Paths: []string{"harness/agents/**"}}}
+	pr, err := mem.CreatePullRequest(ctx, forge.PullRequest{Title: "feat", Head: "ai/4-x", Base: "main"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mem.PullFiles = map[int64]forge.ChangedFiles{pr.Number: {Files: []forge.ChangedFile{{Path: "harness/agents/implementer.yaml"}}, Complete: true}}
+	svc.syncNext(ctx, 4)
+	if got := mem.Pulls[0].Body; !strings.Contains(got, "- `claude-it`: run `make test-claude-it` (for `harness/agents/implementer.yaml`)") {
+		t.Errorf("the pull request's block lacks claude-it:\n%s", got)
+	}
+	if got := rawBody(t, mem, 4); strings.Contains(got, "claude-it") {
+		t.Errorf("the ticket's block lists a suite:\n%s", got)
+	}
 }
 
 func TestTheSweepAddsTheBlockToTheFailure(t *testing.T) {

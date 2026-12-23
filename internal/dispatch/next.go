@@ -8,6 +8,7 @@ import (
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/nextactions"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/optin"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/usage"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
 )
@@ -26,6 +27,9 @@ type NextActions struct {
 	// Autonomy reads a ticket's involvement level for the block (Service.TicketAutonomy); nil leaves
 	// it out.
 	Autonomy func(ctx context.Context, ticket int64) (nextactions.Autonomy, error)
+	// OptIn are the opt-in test suites of the default branch's project.yaml (opt_in_tests), which the
+	// block of an open pull request lists when they apply; none leaves them out.
+	OptIn []optin.Suite
 }
 
 func (n NextActions) log() *slog.Logger {
@@ -97,7 +101,7 @@ func (n NextActions) ticket(ctx context.Context, t Forge, p *nextactions.Pulls, 
 
 // pulls is the writer of the block of a ticket's pull requests, and the reader of their handoffs.
 func (n NextActions) pulls(t Forge) *nextactions.Pulls {
-	return &nextactions.Pulls{T: t, Bot: n.Bot, Log: n.Log}
+	return &nextactions.Pulls{T: t, Bot: n.Bot, Log: n.Log, Rules: n.OptIn}
 }
 
 // readAutonomy is a ticket's involvement level for its block, nil when read is nil or fails (which is
@@ -161,7 +165,7 @@ func (s *Service) next() (NextActions, bool) {
 	if s.States == nil {
 		return NextActions{}, false
 	}
-	return NextActions{Catalog: s.States.Catalog, Plans: s.Agents.Plans, Bot: s.Bot, Log: s.Log, Autonomy: s.TicketAutonomy}, true
+	return NextActions{Catalog: s.States.Catalog, Plans: s.Agents.Plans, Bot: s.Bot, Log: s.Log, Autonomy: s.TicketAutonomy, OptIn: s.States.Project.OptInTests}, true
 }
 
 // withNext ends the description of a pull request the engine writes with the block of the ticket it
