@@ -98,6 +98,59 @@ func TestSandboxAllowDomains(t *testing.T) {
 	}
 }
 
+// #527 FR-1, FR-2, NFR-1, EC-14, AC-23: opt_in_tests declares suites in the file's order; a missing or
+// null key leaves none, and an invalid entry is refused with the key and the entry.
+func TestOptInTests(t *testing.T) {
+	const base = "workflows:\n  default: feature\n  enabled:\n    feature: 1\n"
+	const claude = "  - name: claude-it\n    command: make test-claude-it\n    paths: [harness/claude.yaml, harness/agents/**]\n"
+	const sandbox = "  - name: sandbox-it\n    command: make test-sandbox-it\n    paths: [internal/sandbox/**]\n"
+	tests := map[string]struct {
+		extra   string
+		want    []string // the suites' names
+		wantErr string
+	}{
+		"not set":            {"", nil, ""},
+		"null":               {"opt_in_tests:\n", nil, ""},
+		"empty":              {"opt_in_tests: []\n", nil, ""},
+		"two suites":         {"opt_in_tests:\n" + sandbox + claude, []string{"sandbox-it", "claude-it"}, ""},
+		"no command":         {"opt_in_tests:\n" + sandbox + "  - name: claude-it\n    paths: [harness/**]\n", nil, "opt_in_tests[1] (claude-it): no command"},
+		"a duplicate name":   {"opt_in_tests:\n" + claude + sandbox + claude, nil, `opt_in_tests[2]: name "claude-it" is used twice`},
+		"no paths":           {"opt_in_tests:\n  - name: x\n    command: make x\n", nil, "opt_in_tests[0] (x): no paths"},
+		"an invalid pattern": {"opt_in_tests:\n  - name: x\n    command: make x\n    paths: [ok, '[']\n", nil, `opt_in_tests[0] (x).paths[1]: invalid pattern "["`},
+		"a bad name":         {"opt_in_tests:\n  - name: Claude\n    command: make x\n    paths: [a]\n", nil, `opt_in_tests[0]: name "Claude"`},
+		"a null entry":       {"opt_in_tests:\n  -\n", nil, "opt_in_tests[0]: no name"},
+		"an unknown field":   {"opt_in_tests:\n  - name: x\n    command: make x\n    paths: [a]\n    when: always\n", nil, "field when not found"},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			cfg, err := Decode([]byte(base + tc.extra))
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("Decode error = %v, want %q", err, tc.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Decode: %v", err)
+			}
+			var got []string
+			for _, s := range cfg.OptInTests {
+				got = append(got, s.Name)
+			}
+			if !slices.Equal(got, tc.want) {
+				t.Fatalf("suites = %q, want %q", got, tc.want)
+			}
+		})
+	}
+	cfg, err := Decode([]byte(base + "opt_in_tests:\n" + claude))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := cfg.OptInTests[0]; s.Command != "make test-claude-it" || !slices.Equal(s.Paths, []string{"harness/claude.yaml", "harness/agents/**"}) {
+		t.Errorf("suite = %+v", s)
+	}
+}
+
 // TestQuestions holds FR-1 to FR-3 of #373: the top-level questions key sets the policy of every agent,
 // refinement.questions that of the refiner only (F-5 (b)), a missing or empty key means ask, two set
 // keys must agree, and a bad value names its key (AC-1 to AC-3, AC-5 to AC-7, EC-8, EC-9).
