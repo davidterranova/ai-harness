@@ -77,6 +77,9 @@ type Event struct {
 	Class   string
 	Verb    string
 	Refused bool
+	// Engine is the engine version the footer of a finding's review names, "" without one: a finding
+	// without a class counts under NotRecorded or OlderEngine by it.
+	Engine string
 }
 
 // Outcome adds up the outcome events, and the runs refused at the budget, of an agent, a week or the
@@ -96,12 +99,15 @@ type Outcome struct {
 	ReviewRounds, Approvals, ReviewStops, Grants, GrantedRounds, Restarts int
 	// ReviewedTickets are the tickets with at least one review round.
 	ReviewedTickets int
-	// Findings are the blocking findings of the reviewer's reviews, and ByClass the same by class,
-	// NotRecorded for a finding without a readable class.
+	// Findings are the blocking findings of the reviewer's reviews, and ByClass the same by class: a
+	// finding without a readable class counts under NotRecorded when its review's engine records
+	// classes (RecordsOutcomes), else under OlderEngine.
 	Findings int
 	ByClass  map[string]int
 	// FailedRuns are the failed runs, each counted once, and FailedByCause the same runs by cause
-	// (usage.Causes), with NotRecorded for a run whose cause cannot be read; they add up to FailedRuns.
+	// (usage.Causes); they add up to FailedRuns. A run whose cause cannot be read counts under
+	// NeverReported when the sweep reported it, else under NotRecorded when its engine records causes,
+	// else under OlderEngine.
 	FailedRuns    int
 	FailedByCause map[string]int
 	// CommandsByVerb are the commands the engine answered, by verb, and RefusedByVerb the ones it
@@ -124,13 +130,30 @@ func total(by map[string]int) int {
 	return n
 }
 
-// causeKeys are the keys of FailedByCause, in the order they are shown.
+// causeKeys are the keys of FailedByCause, in the order they are shown: the causes, NotRecorded, then
+// the keys of a cause no record tells (missingCauseKeys).
 func causeKeys() []string {
-	out := make([]string, 0, len(usage.Causes)+1)
+	out := make([]string, 0, len(usage.Causes)+3)
 	for _, c := range usage.Causes {
 		out = append(out, string(c))
 	}
-	return append(out, NotRecorded)
+	out = append(out, NotRecorded)
+	return append(out, missingCauseKeys...)
+}
+
+// missingCauseKeys are the keys of FailedByCause added after the CSV's command columns, in their
+// order, so that the columns before them keep their positions.
+var missingCauseKeys = []string{OlderEngine, NeverReported}
+
+// causeKey is the key a failed run counts under in FailedByCause.
+func causeKey(run Run) string {
+	switch {
+	case usage.KnownCause(run.Cause):
+		return string(run.Cause)
+	case run.NeverReported:
+		return NeverReported
+	}
+	return missingKey(run.Engine)
 }
 
 // causeCell is FailedByCause as a compact cell, "3 turn_limit · 1 checks", or "–" when no run failed.
@@ -181,7 +204,7 @@ func outcomes(tickets []Ticket, from, to time.Time) Outcomes {
 				if run.Refused { // a refusal is not a failed run: it has a count of its own
 					rows.add(key, t.Number, Event{Kind: eventRefused, Agent: run.Agent})
 				} else {
-					rows.failed(key, run.Cause)
+					rows.failed(key, causeKey(run))
 				}
 			}
 		}
@@ -213,18 +236,14 @@ func (rs outcomeRows) row(key string) *outcomeRow {
 	return r
 }
 
-// failed counts a failed run under its cause, or NotRecorded when it has none that can be read.
-func (rs outcomeRows) failed(key string, cause usage.Cause) {
+// failed counts a failed run under the key of its cause (causeKey).
+func (rs outcomeRows) failed(key, cause string) {
 	o := &rs.row(key).Outcome
 	o.FailedRuns++
-	name := string(cause)
-	if !usage.KnownCause(cause) {
-		name = NotRecorded
-	}
 	if o.FailedByCause == nil {
 		o.FailedByCause = map[string]int{}
 	}
-	o.FailedByCause[name]++
+	o.FailedByCause[cause]++
 }
 
 func (rs outcomeRows) add(key string, ticket int64, e Event) {
@@ -260,7 +279,7 @@ func (rs outcomeRows) add(key string, ticket int64, e Event) {
 	case EventFinding:
 		class := e.Class
 		if class == "" {
-			class = NotRecorded
+			class = missingKey(e.Engine)
 		}
 		o.Findings++
 		o.ByClass = addClass(o.ByClass, class, 1)
@@ -451,7 +470,7 @@ func (o Outcome) json() outcomeJSON {
 	for c, n := range o.ByClass {
 		by[c] = n
 	}
-	byCause := make(map[string]int, len(usage.Causes)+1)
+	byCause := make(map[string]int, len(usage.Causes)+3)
 	for _, k := range causeKeys() {
 		byCause[k] = o.FailedByCause[k]
 	}
@@ -499,17 +518,24 @@ func (o Outcomes) csv() [][]string {
 	for _, c := range usage.Causes {
 		header = append(header, "failed_"+string(c))
 	}
-	header = append(header, "failed_not_recorded", "commands", "commands_by_verb", "refused_commands", "refused_by_verb", "command_tickets")
+	header = append(header, "failed_not_recorded", "commands", "commands_by_verb", "refused_commands", "refused_by_verb", "command_tickets",
+		// Appended after the last column, so that the columns before keep their positions.
+		"failed_older_engine", "failed_never_reported")
 	out := [][]string{header}
 	row := func(table string, r Outcome) []string {
 		n := strconv.Itoa
 		cells := []string{table, r.Key, n(r.QuestionRounds), n(r.Questions), n(r.OKRounds), n(r.BudgetRaises), number(r.BudgetAddedUSD), n(r.BudgetRefused),
 			n(r.ReviewRounds), n(r.Approvals), n(r.ReviewStops), n(r.Grants), n(r.GrantedRounds), n(r.Restarts), n(r.ReviewedTickets),
 			n(r.Findings), r.classPairs(), n(r.FailedRuns)}
-		for _, k := range causeKeys() {
+		for _, c := range usage.Causes {
+			cells = append(cells, n(r.FailedByCause[string(c)]))
+		}
+		cells = append(cells, n(r.FailedByCause[NotRecorded]),
+			n(r.Commands()), countPairs(r.CommandsByVerb), n(r.RefusedCommands()), countPairs(r.RefusedByVerb), n(r.CommandTickets))
+		for _, k := range missingCauseKeys {
 			cells = append(cells, n(r.FailedByCause[k]))
 		}
-		return append(cells, n(r.Commands()), countPairs(r.CommandsByVerb), n(r.RefusedCommands()), countPairs(r.RefusedByVerb), n(r.CommandTickets))
+		return cells
 	}
 	for _, r := range o.ByAgent {
 		out = append(out, row("outcome_by_agent", r))
