@@ -23,10 +23,14 @@
 # the branch runs, calls release-configs, which removes what the killed step left.
 #
 # The base is tagged <LOCAL>-<tag> (this run's own reference), never <IMAGE>:<tag>, so the runner's
-# local :main tags never move (F11). The digest reference <IMAGE>@<digest> is removed again only when
-# this run's pull created it. Nothing is removed by image ID or with -f, and nothing is pruned, so
-# an image another tag or run still references stays. A pull or login failure is a skip line and
-# exit 0; only a usage error exits non-zero.
+# local :main tags never move (F11). The digest reference <IMAGE>@<digest> stays until cleanup, which
+# runs after the size check: with Docker's containerd image store, removing a digest reference also
+# removes every tag on that digest, the run's own base tag and the runner's :main included. A pull
+# that created the digest reference writes it to <SIZE_BASES>.created, and cleanup removes it, by
+# name, only when no tag points to its image any more (the runner's :main, another run's base tag).
+# Nothing is removed by image ID or with -f, and nothing is pruned, so an image another tag or run
+# still references stays. A pull or login failure is a skip line and exit 0; only a usage error
+# exits non-zero.
 set -u
 
 usage() { echo "pull-base: $*" >&2; echo "usage: pull-base.sh <target>=<tag> ... | release-configs | cleanup [<target>=<tag> ...]" >&2; exit 2; }
@@ -70,6 +74,20 @@ if [ "$mode" = cleanup ]; then
       docker rmi "$ref" >/dev/null || echo "pull-base: could not remove $ref (ignored)" >&2
     fi
   done
+  # The digest references this run's pull created, once the run's tags are gone. One that a tag
+  # still points to stays: removing it would remove that tag too (containerd image store).
+  if [ -f "$SIZE_BASES.created" ]; then
+    while read -r ref; do
+      [ -n "$ref" ] || continue
+      tags=$(docker image inspect --format '{{len .RepoTags}}' "$ref" 2>/dev/null) || continue
+      if [ "$tags" != 0 ]; then
+        echo "pull-base: kept $ref, which $tags tag(s) still point to"
+        continue
+      fi
+      docker rmi "$ref" >/dev/null || echo "pull-base: could not remove $ref (ignored)" >&2
+    done < "$SIZE_BASES.created"
+    rm -f "$SIZE_BASES.created"
+  fi
   release_configs
   exit 0
 fi
@@ -85,6 +103,7 @@ for spec in "$@"; do
 done
 
 : > "$SIZE_BASES" || usage "cannot write $SIZE_BASES"
+: > "$SIZE_BASES.created" || usage "cannot write $SIZE_BASES.created"
 result() { printf '%s\n' "$*" >> "$SIZE_BASES"; }
 
 event=${GITHUB_EVENT_NAME:-}
@@ -129,7 +148,8 @@ resolve() {
 
 # pull_tag <config> <digest> <local-ref>: pulls <IMAGE>@<digest> and tags it <local-ref>. When the
 # digest reference is gone before the tag (another run's cleanup removed it), it pulls again, up to
-# 3 attempts. It removes the digest reference again when this run's pull created it.
+# 3 attempts. When this run's pull created the digest reference, it writes it to <SIZE_BASES>.created
+# for cleanup: removing it now would remove <local-ref> with it (containerd image store).
 pull_tag() {
   p_ref="$IMAGE@$2"
   p_try=0
@@ -139,9 +159,7 @@ pull_tag() {
     docker image inspect "$p_ref" >/dev/null 2>&1 && p_created=no
     DOCKER_CONFIG=$1 docker pull --quiet "$p_ref" >/dev/null || return 1
     if docker tag "$p_ref" "$3"; then
-      if [ "$p_created" = yes ]; then
-        docker rmi "$p_ref" >/dev/null || echo "pull-base: could not remove $p_ref (ignored)" >&2
-      fi
+      [ "$p_created" = no ] || printf '%s\n' "$p_ref" >> "$SIZE_BASES.created"
       return 0
     fi
     echo "pull-base: $p_ref was gone before it was tagged, pulling again" >&2
