@@ -54,6 +54,15 @@ jobs:
         run: |
           docker run --rm -i "$LOCAL" sh -es < image/smoke-base.sh
           cat image/smoke-base.sh image/smoke-go.sh | docker run --rm -i "$LOCAL-go" sh -es
+      - name: Doctor
+        # The agents' preflight (#474), on every event, in the go image with the agent job's
+        # container options (the privileged: line of internal/sandbox/container-options, read as
+        # `make in-image` reads it). The checkout is piped in as a tar: no mount, no secret and no
+        # variable reach the container. A failed check fails the job before any push or re-tag.
+        run: |
+          opts=$(sed -n 's/^privileged:[[:space:]]*//p' internal/sandbox/container-options)
+          tar -cf - . | docker run --rm -i $opts "$LOCAL-go" \
+            sh -ec 'mkdir -p /work && cd /work && tar -xf - --no-same-owner && harness doctor'
       - name: Check the image sizes
         # Before the push, on every event. It logs the size and budget of each image, fails when one
         # is over its budget or has none, and says where the budgets are kept (image/size-budgets).
