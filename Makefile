@@ -105,7 +105,8 @@ smoke: image
 	docker run --rm -i "$(IMAGE):build" sh -es < image/smoke-base.sh
 	cat image/smoke-base.sh image/smoke-go.sh | docker run --rm -i "$(IMAGE):build-go" sh -es
 
-# Same size check and budgets (image/size-budgets) as image.yaml, on the images `make image` builds.
+# Same size check as image.yaml, on the images `make image` builds: the ceilings and the growth limit
+# of image/size-budgets are read, but only the ceilings are checked (no base image is pulled).
 size: image
 	sh image/size-check.sh base="$(IMAGE):build" go="$(IMAGE):build-go"
 
