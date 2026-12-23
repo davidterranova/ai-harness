@@ -533,7 +533,19 @@ func (r *stateRun) execute(ctx context.Context) error {
 		return r.ask(ctx, *out.question)
 	case out.noChange:
 		if len(r.ci) > 0 {
-			return &ciOnlyError{ci: r.ci}
+			// A later round's branch has its pull request: the CI changes are handed over there (#540).
+			open, err := s.T.FindPullRequest(ctx, branch)
+			if errors.Is(err, forge.ErrNotFound) {
+				return &ciOnlyError{ci: r.ci}
+			}
+			if err != nil {
+				return fmt.Errorf("pull request of %s: %w", branch, err)
+			}
+			description := ""
+			if hasPR && pr.Number == open.Number { // the agent was shown this description
+				description = out.description
+			}
+			return r.handOver(ctx, branch, open, out.text, description)
 		}
 		if out.description != "" && hasPR { // a first round's report is the description already
 			return r.describe(ctx, pr, out.text, out.description)
