@@ -2,6 +2,7 @@ package dispatch
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -122,5 +123,75 @@ func TestTheRecordsOfARunCarryTheirSegmentsBudget(t *testing.T) {
 	// An `/ai ask` answer's record holds no budget (AC-4).
 	if ask := svc.askUsage(context.Background(), forge.Issue{Number: 4}, forge.PullRequest{}, 1, false); ask.budget != nil {
 		t.Errorf("an ask's record context has the budget %v", *ask.budget)
+	}
+}
+
+// TestTheChallengersRecordsHoldTheBudgetFromBeforeItStarted: in a challenged round, the refiner's
+// records hold the start's budget and, for its amend run resumed at the turn limit, the budget found
+// at that resume; the challenger's records, its own resumed segment included, hold the budget found
+// before it started, not one found after it (#512 FR-1, TD-2).
+func TestTheChallengersRecordsHoldTheBudgetFromBeforeItStarted(t *testing.T) {
+	ctx := context.Background()
+	runner := &stepRunner{}
+	mem, svc := challengeSetup(t, runner, true)
+	start, raised := 8.0, 12.0
+	svc.States.Project.TicketBudgetUSD = &start
+	amendStop := atTurnLimit("refiner", "s-refiner", 5, 0.25)
+	amendStop.do = func() { svc.States.Project.TicketBudgetUSD = &raised } // the budget changes during the amend run
+	runner.steps = []runStep{
+		{res: firstReport},
+		atTurnLimit("challenger", "s-challenger", 5, 0.1),
+		{res: amendAndCut},
+		amendStop,
+		{res: amendApplied},
+	}
+	if ran, err := svc.RunState(ctx, 5); err != nil || !ran {
+		t.Fatalf("RunState = %t, %v", ran, err)
+	}
+	if len(runner.reqs) != len(runner.steps) {
+		t.Fatalf("%d agent calls, want %d", len(runner.reqs), len(runner.steps))
+	}
+	report := lastComment(mem, 5)
+	runs, err := usage.ReadAll(report)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string][]float64{}
+	for _, r := range runs {
+		b := -1.0
+		if r.Record != nil && r.Record.BudgetUSD != nil {
+			b = *r.Record.BudgetUSD
+		}
+		got[r.Agent] = append(got[r.Agent], b)
+	}
+	want := map[string][]float64{"refiner": {8, 12}, challengerAgent: {8, 8}}
+	for name, w := range want {
+		if fmt.Sprint(got[name]) != fmt.Sprint(w) {
+			t.Errorf("the %s's records hold %v, want %v:\n%s", name, got[name], w, report)
+		}
+	}
+}
+
+// TestAResolveConflictsRunRecordsItsBudget: an `/ai resolve-conflicts` run's record holds the budget
+// its start's check settled (#512 FR-1, TD-2).
+func TestAResolveConflictsRunRecordsItsBudget(t *testing.T) {
+	tests := map[string]struct {
+		budget float64
+		want   []float64
+	}{
+		"a budget of $8": {budget: 8, want: []float64{8}},
+		"no limit":       {budget: 0, want: []float64{0}},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			e := newResolveEnv(t, "status/in-review", &fakeWork{merges: conflictIn("a.go"), changed: [][]string{{"a.go"}}}, agent.Result{Text: resolution, Turns: 3, CostUSD: 0.4})
+			e.svc.Agents.Claude.TicketBudgetUSD = 0
+			e.svc.States.Project.TicketBudgetUSD = &tc.budget
+			id := e.command(t, 5, "")
+			report := e.report(t, id)
+			if got := budgetsOf(t, report); fmt.Sprint(got) != fmt.Sprint(tc.want) {
+				t.Errorf("budgets %v, want %v:\n%s", got, tc.want, report)
+			}
+		})
 	}
 }

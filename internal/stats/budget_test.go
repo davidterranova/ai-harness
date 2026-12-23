@@ -2,6 +2,7 @@ package stats
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -241,5 +242,114 @@ func TestCollectReadsTheBudgetsOfTheTime(t *testing.T) {
 	}
 	if runs[2].Budget == nil || *runs[2].Budget != 7 || runs[2].Refused {
 		t.Errorf("the report's run %+v, want its record's $7, not refused", runs[2])
+	}
+}
+
+// countingSource is a Source that counts its list and read calls, by method and number.
+type countingSource struct {
+	Source
+	calls map[string]int
+}
+
+func (c *countingSource) count(method string, n int64) { c.calls[fmt.Sprintf("%s(%d)", method, n)]++ }
+
+func (c *countingSource) GetIssue(ctx context.Context, n int64) (forge.Issue, error) {
+	c.count("GetIssue", n)
+	return c.Source.GetIssue(ctx, n)
+}
+
+func (c *countingSource) ListComments(ctx context.Context, n int64) ([]forge.Comment, error) {
+	c.count("ListComments", n)
+	return c.Source.ListComments(ctx, n)
+}
+
+func (c *countingSource) CommentsSince(ctx context.Context, since time.Time) ([]forge.Comment, error) {
+	c.count("CommentsSince", 0)
+	return c.Source.CommentsSince(ctx, since)
+}
+
+func (c *countingSource) ListPullRequests(ctx context.Context) ([]forge.PullRequest, error) {
+	c.count("ListPullRequests", 0)
+	return c.Source.ListPullRequests(ctx)
+}
+
+func (c *countingSource) ListMergedPullRequests(ctx context.Context) ([]forge.PullRequest, error) {
+	c.count("ListMergedPullRequests", 0)
+	return c.Source.ListMergedPullRequests(ctx)
+}
+
+func (c *countingSource) ListReviews(ctx context.Context, n int64) ([]forge.Review, error) {
+	c.count("ListReviews", n)
+	return c.Source.ListReviews(ctx, n)
+}
+
+func (c *countingSource) ListLineComments(ctx context.Context, n int64) ([]forge.LineComment, error) {
+	c.count("ListLineComments", n)
+	return c.Source.ListLineComments(ctx, n)
+}
+
+// raiseSignals reports an accepted raise to $8 at the time of each comment that holds a budget record.
+type raiseSignals struct{}
+
+func (raiseSignals) HasEvent(string) bool { return false }
+
+func (raiseSignals) Events(_ context.Context, _ forge.Issue, items Items) ([]Event, error) {
+	var out []Event
+	for _, c := range items.Comments {
+		if strings.Contains(c.Body, "ai-harness:budget") {
+			out = append(out, Event{Kind: EventBudgetRaise, Agent: NoAgent, At: c.CreatedAt, USD: 8})
+		}
+	}
+	return out, nil
+}
+
+func (raiseSignals) Findings(int64, forge.Review) ([]Event, error) { return nil, nil }
+
+// TestTheBudgetsOfTheTimeListNothingMore: Collect lists the same issues, pull requests, comments and
+// reviews whether or not the ticket holds budgets of the time (#512 NFR-3, AC-26).
+func TestTheBudgetsOfTheTimeListNothingMore(t *testing.T) {
+	ctx := context.Background()
+	now := time.Now().UTC().Truncate(time.Second)
+	collect := func(withBudgets bool) (map[string]int, []Ticket) {
+		mem := forge.NewMemory(workflow.ExclusiveScopes)
+		mem.AddIssue(4, true)
+		run := rec("r1", 4, now, 1)
+		if withBudgets {
+			run.BudgetUSD = ptr(5)
+			mem.AddComment(4, "ai-bot", "💸 **Ticket budget reached**: agents have spent about $5.10 on this ticket, and its budget is $5.00.")
+			mem.AddComment(4, "ai-bot", "<!-- ai-harness:budget usd=8.00 -->")
+		}
+		mem.AddComment(4, "ai-bot", report(run))
+		pr, err := mem.CreatePullRequest(ctx, forge.PullRequest{Title: "x", Head: "ai/4-x", Base: "main"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		review := rec("r2", 4, now, 1)
+		review.Agent = "reviewer"
+		if withBudgets {
+			review.BudgetUSD = ptr(8)
+		}
+		mem.AddReview(pr.Number, "ai-bot", forge.ReviewComment, "review\n\n"+usage.Format(review))
+		src := &countingSource{Source: mem, calls: map[string]int{}}
+		tickets, err := CollectWith(ctx, src, "ai-bot", budgets{4: 20}, raiseSignals{}, now.Add(-time.Hour), discard)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return src.calls, tickets
+	}
+	before, _ := collect(false)
+	after, tickets := collect(true)
+	if len(before) == 0 || fmt.Sprint(after) != fmt.Sprint(before) {
+		t.Errorf("calls with budgets of the time %v, want those without %v", after, before)
+	}
+	// The fixture does hold budgets of the time: a run's, a refusal's and the raise.
+	var known int
+	for _, r := range tickets[0].Runs {
+		if r.Budget != nil {
+			known++
+		}
+	}
+	if len(tickets) != 1 || known != 3 || len(tickets[0].Events) != 1 {
+		t.Fatalf("the fixture holds %d known budgets and the events %+v, want 3 and one raise", known, tickets[0].Events)
 	}
 }

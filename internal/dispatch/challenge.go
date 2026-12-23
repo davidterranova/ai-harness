@@ -253,6 +253,9 @@ type challengeRound struct {
 	Question string
 	// err is what the challenger failed with, when the challenge failed: its record's cause.
 	err error
+	// budget is the last budget the run's checks found before the challenger started, which its
+	// records hold; nil when no check settled the run's start (#512 TD-2).
+	budget *float64
 }
 
 func (c *challengeRound) add(res agent.Result) { addResult(&c.Spent, res) }
@@ -442,7 +445,7 @@ func (r *stateRun) editedSince(ctx context.Context, written string) (current str
 // refinement.challenge: risky (notRisky); the budget's reason wins (#334 A-2).
 func (r *stateRun) challenge(ctx context.Context, first writtenRefinement, in refineInput) (*challengeRound, writtenRefinement) {
 	s, n := r.s, r.is.Number
-	cr := &challengeRound{Agent: agent.Agent{Name: challengerAgent}}
+	cr := &challengeRound{Agent: agent.Agent{Name: challengerAgent}, budget: r.usageContext().lastBudget()}
 	r.cr = cr // the gates count the challenge's spend
 	ok, why := r.budgetAllows(0)
 	if ok {
@@ -873,8 +876,8 @@ func (c *challengeRound) closing(r *stateRun) string {
 			o, u = usage.Failed, u.failedWith(c.err)
 		}
 		u.id += "-" + challengerAgent
-		// The challenger's records hold the last budget the run's checks found (TD-2).
-		u.budget, u.segBudgets = u.lastBudget(), nil
+		// The challenger's records hold the last budget the run's checks found before it started (TD-2).
+		u.budget, u.segBudgets = c.budget, nil
 		out += "\n\n" + r.s.closing(u, c.Agent, c.Spent, o)
 	}
 	return out + "\n" + challengeMarker(c.info())
