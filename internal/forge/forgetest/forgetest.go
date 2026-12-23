@@ -90,6 +90,7 @@ func Run(t *testing.T, setup func(t *testing.T) Fixture) {
 		{"draft pull requests", checkDraftPullRequests},
 		{"close pull request", checkClosePullRequest},
 		{"edit pull request body", checkEditPullRequestBody},
+		{"pull request files", checkPullRequestFiles},
 		{"branches", checkBranches},
 		{"branch contains", checkBranchContains},
 		{"delete branch", checkDeleteBranch},
@@ -939,6 +940,61 @@ func checkEditPullRequestBody(t *testing.T, f Fixture) {
 
 	if err := f.Forge.EditPullRequestBody(ctx, 987654321, "x"); !errors.Is(err, forge.ErrNotFound) {
 		t.Errorf("edit the description of an unknown pull request: got %v, want ErrNotFound", err)
+	}
+}
+
+// checkPullRequestFiles covers listing the files a pull request changes against its base: an added, a
+// modified, a deleted and a renamed file are all listed, the rename by its old and its new path,
+// whether the platform reports it as a rename or as a deletion plus an addition (AC-26). The base is
+// a branch of its own, so the default branch of a live scratch repository is never written.
+func checkPullRequestFiles(t *testing.T, f Fixture) {
+	ctx := context.Background()
+	if _, err := f.Forge.ListPullRequestFiles(ctx, 987654321); !errors.Is(err, forge.ErrNotFound) {
+		t.Errorf("files of an unknown pull request: got %v, want ErrNotFound", err)
+	}
+	trunk, err := f.Forge.DefaultBranch(ctx)
+	must(t, err, "default branch")
+	base, head := unique("forgetest-files-base"), unique("forgetest-files-head")
+	dir := "forgetest/" + base + "/"
+	added, modified, deleted := dir+"added.txt", dir+"modified.txt", dir+"deleted.txt"
+	renamedFrom, renamedTo := dir+"renamed-from.txt", dir+"renamed-to.txt"
+	const renamedContent = "A file the forge conformance suite renames.\nIts content stays the same,\nso that the platform can tell the rename.\n"
+
+	must(t, f.Forge.CreateBranch(ctx, trunk, base, "test: forge conformance base "+base,
+		map[string]string{modified: "before\n", deleted: "deleted\n", renamedFrom: renamedContent}), "create the base branch")
+	if f.Admin != nil {
+		t.Cleanup(func() { _ = f.Admin.DeleteBranch(ctx, base) }) // tidy a live scratch repository
+	}
+	must(t, f.Forge.CreateBranch(ctx, base, head, "test: forge conformance head "+head, map[string]string{added: "added\n"}), "create the head branch")
+	if f.Admin != nil {
+		t.Cleanup(func() { _ = f.Admin.DeleteBranch(ctx, head) })
+	}
+	_, err = f.Forge.CommitToBranch(ctx, head, "test: modify, delete and rename",
+		map[string]string{modified: "after\n", renamedTo: renamedContent}, []string{deleted, renamedFrom})
+	must(t, err, "commit to the head branch")
+
+	pr, err := f.Forge.CreatePullRequest(ctx, forge.PullRequest{Head: head, Base: base, Title: unique("forgetest files"), Body: "Opened by the forge conformance suite."})
+	must(t, err, "create pull request")
+	closeAtEnd(t, f, pr.Number)
+
+	want := []string{added, deleted, modified, renamedFrom, renamedTo}
+	slices.Sort(want)
+	var got forge.ChangedFiles
+	eventually(t, "the listing shows the pull request's changes", func() bool {
+		got, err = f.Forge.ListPullRequestFiles(ctx, pr.Number)
+		must(t, err, "list the files of the pull request")
+		return slices.Equal(got.Paths(), want)
+	})
+	if !slices.Equal(got.Paths(), want) {
+		t.Errorf("paths of #%d: got %q, want %q", pr.Number, got.Paths(), want)
+	}
+	if !got.Complete {
+		t.Errorf("the listing of #%d is not complete: %+v", pr.Number, got)
+	}
+	for _, c := range got.Files {
+		if c.PreviousPath != "" && (c.PreviousPath != renamedFrom || c.Path != renamedTo) {
+			t.Errorf("file of #%d: got %+v, want a previous path only on the rename of %s to %s", pr.Number, c, renamedFrom, renamedTo)
+		}
 	}
 }
 

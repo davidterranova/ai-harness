@@ -158,6 +158,32 @@ func (c *Client) EditPullRequestBody(ctx context.Context, number int64, body str
 	return nil
 }
 
+// apiPullFile is an entry of pulls/{n}/files.
+type apiPullFile struct {
+	Filename         string `json:"filename"`
+	PreviousFilename string `json:"previous_filename"`
+}
+
+// ListPullRequestFiles reads every page of pulls/{n}/files. That listing stops at 3000 files, so the
+// count is compared with the pull request's changed_files, read first.
+func (c *Client) ListPullRequestFiles(ctx context.Context, number int64) (forge.ChangedFiles, error) {
+	var pr struct {
+		ChangedFiles int `json:"changed_files"`
+	}
+	if err := c.do(ctx, http.MethodGet, c.repoPath("/pulls/%d", number), nil, &pr); err != nil {
+		return forge.ChangedFiles{}, fmt.Errorf("read pull request #%d: %w", number, err)
+	}
+	raw, err := pages[apiPullFile](ctx, c, c.repoPath("/pulls/%d/files", number), url.Values{})
+	if err != nil {
+		return forge.ChangedFiles{}, fmt.Errorf("list the files of pull request #%d: %w", number, err)
+	}
+	out := forge.ChangedFiles{Files: make([]forge.ChangedFile, 0, len(raw)), Complete: len(raw) >= pr.ChangedFiles}
+	for _, f := range raw {
+		out.Files = append(out.Files, forge.ChangedFile{Path: f.Filename, PreviousPath: f.PreviousFilename})
+	}
+	return out, nil
+}
+
 type apiReview struct {
 	ID          int64     `json:"id"`
 	User        apiUser   `json:"user"`

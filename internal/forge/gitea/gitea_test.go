@@ -289,6 +289,77 @@ func TestNotFoundMapsToTrackerError(t *testing.T) {
 	}
 }
 
+// The files of a pull request are read page after page, and the listing is incomplete when it holds
+// fewer files than the X-Total-Count header says; without the header it is taken as complete (NFR-7,
+// EC-16).
+func TestListPullRequestFiles(t *testing.T) {
+	tests := []struct {
+		name         string
+		files        int    // files the listing returns, over as many pages as it takes
+		total        string // the X-Total-Count header; empty leaves it out
+		wantComplete bool
+	}{
+		{name: "one page", files: 3, total: "3", wantComplete: true},
+		{name: "two pages", files: pageSize + 2, total: strconv.Itoa(pageSize + 2), wantComplete: true},
+		{name: "fewer than the total", files: pageSize, total: strconv.Itoa(pageSize + 10)},
+		{name: "no total", files: 2, wantComplete: true},
+		{name: "a total that is no number", files: 2, total: "many", wantComplete: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			pages := 0
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/api/v1/repos/o/r/pulls/7/files" || r.URL.Query().Get("limit") != strconv.Itoa(pageSize) {
+					http.NotFound(w, r)
+					return
+				}
+				pages++
+				page, _ := strconv.Atoi(r.URL.Query().Get("page"))
+				var batch []map[string]any
+				for i := (page - 1) * pageSize; i < min(page*pageSize, tt.files); i++ {
+					item := map[string]any{"filename": fmt.Sprintf("f%d", i), "status": "changed"}
+					if i == 0 {
+						item = map[string]any{"filename": "new", "previous_filename": "old", "status": "renamed"}
+					}
+					batch = append(batch, item)
+				}
+				if tt.total != "" {
+					w.Header().Set("X-Total-Count", tt.total)
+				}
+				_ = json.NewEncoder(w).Encode(batch)
+			}))
+			defer srv.Close()
+			c, err := New(forge.Config{URL: srv.URL, Token: "secret", Repo: "o/r"})
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			got, err := c.ListPullRequestFiles(context.Background(), 7)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(got.Files) != tt.files || got.Complete != tt.wantComplete {
+				t.Fatalf("got %d files, complete %v; want %d, %v", len(got.Files), got.Complete, tt.files, tt.wantComplete)
+			}
+			if want := tt.files/pageSize + 1; pages != want {
+				t.Errorf("read %d pages, want %d", pages, want)
+			}
+			if got.Files[0] != (forge.ChangedFile{Path: "new", PreviousPath: "old"}) {
+				t.Errorf("rename = %+v", got.Files[0])
+			}
+		})
+	}
+}
+
+func TestListPullRequestFilesOfAnUnknownNumberIsNotFound(t *testing.T) {
+	srv := httptest.NewServer(http.NotFoundHandler())
+	defer srv.Close()
+	c, _ := New(forge.Config{URL: srv.URL, Token: "secret", Repo: "o/r"})
+	if _, err := c.ListPullRequestFiles(context.Background(), 7); !errors.Is(err, forge.ErrNotFound) {
+		t.Fatalf("got %v, want forge.ErrNotFound", err)
+	}
+}
+
 func TestDeleteBranch(t *testing.T) {
 	tests := []struct {
 		name    string
