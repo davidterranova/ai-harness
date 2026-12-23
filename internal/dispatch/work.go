@@ -36,13 +36,16 @@ type Workspace interface {
 	Commit(ctx context.Context, message string) (string, error)
 	Push(ctx context.Context, branch string) error
 	// ApplyCI is for `/ai apply-ci` alone (D13): an agent run never calls it.
-	ApplyCI(ctx context.Context, patch, message string, want []gitops.PathBlob) (string, error)
+	ApplyCI(ctx context.Context, patch, message string, want []gitops.PathBlob, include []string) (string, error)
 	Diffstat(ctx context.Context) (string, error)
 	// HeadCommit is the full hash of the checked-out HEAD: the commit a review looked at.
 	HeadCommit(ctx context.Context) (string, error)
 	// Ancestry tells whether a commit is an ancestor of HEAD, fetching the history a shallow checkout
 	// lacks first.
 	Ancestry(ctx context.Context, branch, base, commit string) (gitops.Ancestry, error)
+	// FileAtHead reads a file of the checked-out HEAD, read-only: the reviewer's CI-handoff section
+	// tells by it whether the branch holds a handoff's change.
+	FileAtHead(ctx context.Context, path string) (gitops.HeadFile, error)
 }
 
 var _ Workspace = gitops.Repo{}
@@ -1263,9 +1266,11 @@ func (r *stateRun) deliver(ctx context.Context, branch, base, report, fix, faile
 	if handoff != "" {
 		at := "the description of " + pr.URL
 		if !created { // the description is the first run's: the handoff goes in a comment
-			if _, err := s.T.Comment(ctx, pr.Number, handoff+"\n"+r.closing(usage.OK)); err != nil {
+			posted, err := s.T.Comment(ctx, pr.Number, handoff+"\n"+r.closing(usage.OK))
+			if err != nil {
 				return fmt.Errorf("hand the CI changes over on %s: %w", pr.URL, err)
 			}
+			s.markReplaced(ctx, number, pr, posted)
 			at = "a comment on " + pr.URL
 		}
 		notes = append(notes, ciNote(r.ci, at))

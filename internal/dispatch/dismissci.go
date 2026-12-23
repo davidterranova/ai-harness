@@ -181,29 +181,35 @@ func (s *Service) notWaiting(ctx context.Context, t dismissTarget) (string, erro
 // text dropped the marker, it writes again; after dismissWrites writes it fails, so the command stays
 // pending and the job fails visibly (EC-21).
 func (s *Service) writeDismissal(ctx context.Context, pull int64, h cihandoff.Handoff, digest, user string) (by string, err error) {
-	body, start := h.Text.Body, h.Start
-	for range dismissWrites {
-		if err := s.editText(ctx, pull, h.Text.CommentID, cihandoff.DismissedText(body, start, digest, user)); err != nil {
-			return "", err
+	writes := 0
+	_, err = s.writeChecked(ctx, pull, h.Text.CommentID, func(body string) (string, error) {
+		if by = cihandoff.DismissedBy(body, digest); by != "" {
+			return body, nil
 		}
-		if body, err = s.readText(ctx, pull, h.Text.CommentID); err != nil {
-			return "", err
+		if writes++; writes > 1 {
+			s.Log.Warn("the dismissal of a CI handoff was overwritten; writing it again", "issue", pull, "digest", digest, "author", user)
 		}
-		if by := cihandoff.DismissedBy(body, digest); by != "" {
-			return by, nil
-		}
-		s.Log.Warn("the dismissal of a CI handoff was overwritten; writing it again", "issue", pull, "digest", digest, "author", user)
-		start = -1
-		for _, b := range cihandoff.Blocks(body) {
-			if cihandoff.Digest(b.Patch) == digest {
-				start = b.Start
-			}
-		}
+		start := digestBlock(body, digest)
 		if start < 0 {
 			return "", fmt.Errorf("the text that holds the handoff %s of #%d no longer shows its patch", digest, pull)
 		}
+		return cihandoff.DismissedText(body, start, digest, user), nil
+	})
+	if err != nil {
+		return "", fmt.Errorf("dismiss %s in #%d: %w", digest, pull, err)
 	}
-	return "", fmt.Errorf("the dismissal of %s in #%d was overwritten %d times", digest, pull, dismissWrites)
+	return by, nil
+}
+
+// digestBlock is where the last block of a text whose patch has the digest starts, -1 when there is none.
+func digestBlock(body, digest string) int {
+	start := -1
+	for _, b := range cihandoff.Blocks(body) {
+		if cihandoff.Digest(b.Patch) == digest {
+			start = b.Start
+		}
+	}
+	return start
 }
 
 // editText replaces a text of the harness: a comment, or the description of a pull request (id 0).

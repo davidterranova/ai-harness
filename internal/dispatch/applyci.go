@@ -6,12 +6,14 @@ import (
 	"fmt"
 	"path"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/cihandoff"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/gitops"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/nextactions"
 )
 
 // `/ai apply-ci <digest>` applies a CI handoff (handoff.go) that a person has read: the engine never
@@ -56,7 +58,9 @@ type ciHandoff struct {
 type ciThread struct {
 	sources []ciSource
 	pr      *forge.PullRequest
-	ticket  int64 // 0 when the pull request is linked to none
+	// prComments are the comments of pr, which tell which later handoff replaced a file (TD-2).
+	prComments []forge.Comment
+	ticket     int64 // 0 when the pull request is linked to none
 }
 
 func (s *Service) isBot(login string) bool { return strings.EqualFold(login, s.Bot) }
@@ -69,6 +73,9 @@ func (s *Service) readThread(ctx context.Context, is forge.Issue) (ciThread, boo
 		comments, err := s.T.ListComments(ctx, number)
 		if err != nil {
 			return fmt.Errorf("list comments of #%d: %w", number, err)
+		}
+		if pull {
+			t.prComments = comments
 		}
 		for _, c := range comments {
 			if s.isBot(c.Author) {
@@ -130,6 +137,56 @@ func (t ciThread) selectHandoff(digest string) (h ciHandoff, found, big bool) {
 		}
 	}
 	return h, found, big
+}
+
+// partial tells which files of a selected handoff a command applies when a later handoff of its pull
+// request replaced some of them (TD-2): include are its current files (cihandoff.Read's Latest), and
+// skipped says, for each replaced file, which handoff holds its current change. Both are empty when
+// the whole patch applies: a handoff not replaced, wholly replaced (A-3), or not on the pull request
+// (a ticket's report of a stopped run).
+func (t ciThread) partial(h ciHandoff, bot string) (include, skipped []string) {
+	if t.pr == nil || !h.pull || h.number != t.pr.Number {
+		return nil, nil
+	}
+	hs := cihandoff.Read(nextactions.BotTexts(*t.pr, t.prComments, bot))
+	for _, x := range hs {
+		if x.Text.CommentID != h.commentID || x.Start != h.start {
+			continue
+		}
+		if len(x.Replaced) == 0 || len(x.Latest) == 0 {
+			return nil, nil
+		}
+		for _, r := range x.Replaced {
+			by := hs[r.By]
+			name := "a handoff too large to show"
+			if by.Digest != "" {
+				name = "`" + by.Digest + "`"
+			}
+			skipped = append(skipped, fmt.Sprintf("`%s`: its current change is in %s, in %s", r.File, name, by.Text.Where))
+		}
+		return x.Latest, skipped
+	}
+	return nil, nil
+}
+
+// onlyPaths keeps the entries of the paths.
+func onlyPaths(es []cihandoff.Entry, paths []string) []cihandoff.Entry {
+	var out []cihandoff.Entry
+	for _, e := range es {
+		if slices.Contains(paths, e.Path) {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+// skippedLines says which files an apply skipped, one paragraph each, "" when it skipped none.
+func skippedLines(skipped []string) string {
+	var b strings.Builder
+	for _, s := range skipped {
+		b.WriteString("\n\nSkipped " + s + ".")
+	}
+	return b.String()
 }
 
 // parseHandoffPatch splits a handoff's patch into one patch per path, and refuses what is not a
@@ -298,7 +355,12 @@ func (s *Service) applyHandoff(ctx context.Context, number int64, cmd Command, d
 	if err != nil {
 		return refuse("That patch is not a handoff of CI files: " + err.Error() + ".")
 	}
-	entries := changes.entries()
+	entries, paths := changes.entries(), len(changes)
+	// A handoff a later one partly replaced applies its current files only (TD-2).
+	include, skipped := thread.partial(h, s.Bot)
+	if len(include) > 0 {
+		entries, paths = onlyPaths(entries, include), len(include)
+	}
 
 	// Every handoff goes to the pull request in play, a CI-only run's report on the ticket included
 	// (#543): the CI files then land with the code that uses them. With none, a new pull request.
@@ -330,7 +392,7 @@ func (s *Service) applyHandoff(ctx context.Context, number int64, cmd Command, d
 		target.branch = fmt.Sprintf("ai-ci/%d-%s", target.ticket, digest)
 	}
 
-	commit, there, why, err := s.alreadyThere(ctx, target, entries, len(changes))
+	commit, there, why, err := s.alreadyThere(ctx, target, entries, paths)
 	if err != nil {
 		return "", err
 	}
@@ -351,13 +413,13 @@ func (s *Service) applyHandoff(ctx context.Context, number int64, cmd Command, d
 			return refuse(fmt.Sprintf("%s on `%s` no longer match what the agent started from, so the patch would not give what it shows. Comment `/ai fix` to have the agent redo the change, or apply it by hand.", quoteAll(off), from))
 		}
 		var reply string
-		if reply, commit, err = s.pushPatch(ctx, work, h, target, entries, cmd); err != nil {
+		if reply, commit, err = s.pushPatch(ctx, work, h, target, entries, include, skipped, cmd); err != nil {
 			return "", err
 		} else if reply != "" {
 			return refuse(reply)
 		}
 	}
-	return s.finishApply(ctx, number, cmd, digest, h, target, commit, there)
+	return s.finishApply(ctx, number, cmd, digest, h, target, commit, there, skipped)
 }
 
 // alreadyThere tells whether the target branch holds every file as the patch leaves it, for example
@@ -405,7 +467,7 @@ func (s *Service) checkTarget(t ciTarget) (why string) {
 // pushPatch applies the patch on the target branch in the checkout, commits it and pushes it, never
 // forced. reply is not empty when the patch was refused or the push did not go through for a reason
 // a person can fix.
-func (s *Service) pushPatch(ctx context.Context, work Workspace, h ciHandoff, target ciTarget, entries []cihandoff.Entry, cmd Command) (reply, commit string, err error) {
+func (s *Service) pushPatch(ctx context.Context, work Workspace, h ciHandoff, target ciTarget, entries []cihandoff.Entry, include, skipped []string, cmd Command) (reply, commit string, err error) {
 	if err := work.Discard(ctx); err != nil {
 		return "", "", err
 	}
@@ -416,7 +478,7 @@ func (s *Service) pushPatch(ctx context.Context, work Workspace, h ciHandoff, ta
 	if target.ticket != 0 {
 		message += fmt.Sprintf("\nRefs #%d", target.ticket)
 	}
-	commit, err = work.ApplyCI(ctx, h.patch, message, wanted(entries))
+	commit, err = work.ApplyCI(ctx, h.patch, message+skippedLines(skipped), wanted(entries), include)
 	if errors.Is(err, gitops.ErrPatch) {
 		return "The patch does not apply as it shows (" + oneLine(err.Error()) + "). Comment `/ai fix` to have the agent redo the change, or apply it by hand.", "", nil
 	}
@@ -444,7 +506,7 @@ func workflowsDenied(err error) bool {
 
 // finishApply opens the pull request of a new branch, edits the handoff and gives the reply. It is
 // also what a rerun does after a push that was not followed through (alreadyThere).
-func (s *Service) finishApply(ctx context.Context, number int64, cmd Command, digest string, h ciHandoff, target ciTarget, commit string, alreadyThere bool) (string, error) {
+func (s *Service) finishApply(ctx context.Context, number int64, cmd Command, digest string, h ciHandoff, target ciTarget, commit string, alreadyThere bool, skipped []string) (string, error) {
 	var link string
 	if target.pr != nil {
 		link = fmt.Sprintf(" `%s` is the head branch of pull request #%d, %s.", target.branch, target.pr.Number, target.pr.URL)
@@ -470,23 +532,27 @@ func (s *Service) finishApply(ctx context.Context, number int64, cmd Command, di
 		s.syncNext(ctx, target.ticket) // the applied patch leaves the block of the pull request
 	}
 	if alreadyThere {
-		return fmt.Sprintf("The change is already there: `%s` holds every file as the patch leaves it (`%s`), so no commit was made.%s", target.branch, commit, link), nil
+		return fmt.Sprintf("The change is already there: `%s` holds every file as the patch leaves it (`%s`), so no commit was made.%s%s", target.branch, commit, link, skippedLines(skipped)), nil
 	}
-	return fmt.Sprintf("✅ Applied the CI changes of `%s` in `%s` on `%s`.%s", digest, commit, target.branch, link), nil
+	return fmt.Sprintf("✅ Applied the CI changes of `%s` in `%s` on `%s`.%s%s", digest, commit, target.branch, link, skippedLines(skipped)), nil
 }
 
 // markApplied edits the handoff's text so its apply instructions say it is applied (FR-17). The
 // patch and the ci-handoff marker stay: HandoffCheck reads the marker, and a rerun finds the patch.
+// It reads the text back, and writes again when a concurrent write dropped the marker (writeChecked).
 func (s *Service) markApplied(ctx context.Context, h ciHandoff, digest, commit, user string) error {
-	text := cihandoff.AppliedText(h.text, h.start, digest, commit, user)
-	if h.commentID != 0 {
-		if err := s.T.EditComment(ctx, h.commentID, text); err != nil {
-			return fmt.Errorf("edit comment %d: %w", h.commentID, err)
+	_, err := s.writeChecked(ctx, h.number, h.commentID, func(body string) (string, error) {
+		if cihandoff.AppliedIn(body, digest) != "" || strings.Contains(body, fmt.Sprintf(cihandoff.AppliedMarker, digest, commit)) {
+			return body, nil
 		}
-		return nil
-	}
-	if err := s.T.EditPullRequestBody(ctx, h.number, text); err != nil {
-		return fmt.Errorf("edit the description of #%d: %w", h.number, err)
+		start := digestBlock(body, digest)
+		if start < 0 {
+			return "", fmt.Errorf("the text that holds the handoff %s of #%d no longer shows its patch", digest, h.number)
+		}
+		return cihandoff.AppliedText(body, start, digest, commit, user), nil
+	})
+	if err != nil {
+		return fmt.Errorf("mark %s applied in #%d: %w", digest, h.number, err)
 	}
 	return nil
 }

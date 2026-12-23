@@ -31,28 +31,46 @@ func applied(text, patch string) string {
 
 const tooLargeHandoff = "### CI changes for you to apply\n\n<!-- ai-harness:ci-handoff [{\"path\":\".github/workflows/big.yaml\"}] -->\n\nThe patch is 60 KB, too large to show here.\n"
 
-func TestPatchesIn(t *testing.T) {
-	p1, p2 := patchFor(ciPath, "a"), patchFor(".github/workflows/x.yaml", "b")
+func TestCurrentPatches(t *testing.T) {
+	const g = ".github/workflows/x.yaml"
+	p1, p2 := patchFor(ciPath, "a"), patchFor(g, "b")
+	fg := patchFor(ciPath, "old") + patchFor(g, "old")
+	d1, f2 := cihandoff.Digest(fg), patchFor(ciPath, "new")
+	desc := func(body string) cihandoff.Text { return cihandoff.Text{Body: body, Where: "the description"} }
+	comment := func(id int64, body string) cihandoff.Text {
+		return cihandoff.Text{Body: body, CommentID: id, Where: fmt.Sprintf("[a comment](u#issuecomment-%d)", id)}
+	}
 	tests := []struct {
-		name string
-		text string
-		want []Patch
+		name  string
+		texts []cihandoff.Text
+		want  []Patch
 	}{
-		{"none", "Closes #4\n\nA summary.", nil},
-		{"one patch", "Closes #4\n\n" + handoff(p1), []Patch{{Digest: cihandoff.Digest(p1), Files: []string{ciPath}, Where: "here"}}},
-		{"an applied patch is left out", applied(handoff(p1), p1), nil},
-		{"a patch applied by hand stays", handoff(p1) + "Merged by hand.\n", []Patch{{Digest: cihandoff.Digest(p1), Files: []string{ciPath}, Where: "here"}}},
-		{"too large to show", tooLargeHandoff, []Patch{{Files: []string{".github/workflows/big.yaml"}, Where: "here"}}},
-		{"two patches in a text", handoff(p1) + handoff(p2), []Patch{
-			{Digest: cihandoff.Digest(p1), Files: []string{ciPath}, Where: "here"},
-			{Digest: cihandoff.Digest(p2), Files: []string{".github/workflows/x.yaml"}, Where: "here"},
+		{"none", []cihandoff.Text{desc("Closes #4\n\nA summary.")}, nil},
+		{"one patch", []cihandoff.Text{desc("Closes #4\n\n" + handoff(p1))}, []Patch{{Digest: cihandoff.Digest(p1), Files: []string{ciPath}, Where: "the description"}}},
+		{"an applied patch is left out", []cihandoff.Text{desc(applied(handoff(p1), p1))}, nil},
+		{"a patch applied by hand stays", []cihandoff.Text{desc(handoff(p1) + "Merged by hand.\n")}, []Patch{{Digest: cihandoff.Digest(p1), Files: []string{ciPath}, Where: "the description"}}},
+		{"too large to show", []cihandoff.Text{desc(tooLargeHandoff)}, []Patch{{Files: []string{".github/workflows/big.yaml"}, Where: "the description"}}},
+		{"two patches in a text, newest first", []cihandoff.Text{desc(handoff(p1) + handoff(p2))}, []Patch{
+			{Digest: cihandoff.Digest(p2), Files: []string{g}, Where: "the description"},
+			{Digest: cihandoff.Digest(p1), Files: []string{ciPath}, Where: "the description"},
+		}},
+		// AC-10, AC-18: a round-2 comment replaces the description's patch wholly; no text was edited.
+		{"a wholly replaced patch is left out", []cihandoff.Text{desc(handoff(p1)), comment(7, handoff(f2))},
+			[]Patch{{Digest: cihandoff.Digest(f2), Files: []string{ciPath}, Where: "[a comment](u#issuecomment-7)"}}},
+		// EC-7: the same patch twice is listed once, at the later place.
+		{"the same patch twice", []cihandoff.Text{desc(handoff(p1)), comment(7, handoff(p1))},
+			[]Patch{{Digest: cihandoff.Digest(p1), Files: []string{ciPath}, Where: "[a comment](u#issuecomment-7)"}}},
+		// AC-11, AC-12: D2 first, then D1 with G current and F in D2.
+		{"a partly replaced patch", []cihandoff.Text{desc(handoff(fg)), comment(7, handoff(f2))}, []Patch{
+			{Digest: cihandoff.Digest(f2), Files: []string{ciPath}, Where: "[a comment](u#issuecomment-7)"},
+			{Digest: d1, Files: []string{g}, Where: "the description", Replaced: []Replaced{{File: ciPath, Digest: cihandoff.Digest(f2), Where: "[a comment](u#issuecomment-7)"}}},
 		}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := PatchesIn(tt.text, "here")
+			got := CurrentPatches(tt.texts)
 			if fmt.Sprint(got) != fmt.Sprint(tt.want) {
-				t.Errorf("PatchesIn = %+v, want %+v", got, tt.want)
+				t.Errorf("CurrentPatches = %+v, want %+v", got, tt.want)
 			}
 		})
 	}
@@ -67,11 +85,14 @@ func TestBuildListsThePatchesToApply(t *testing.T) {
 		unwants []string
 	}{
 		{"a patch with its command, files and place", withPatches(open, Patch{Digest: "d1d1d1d1d1d1", Files: []string{ciPath}, Where: "the description"}),
-			[]string{"**CI changes to apply** (comment the command on this pull request)", "`/ai apply-ci d1d1d1d1d1d1`", "`" + ciPath + "`", "in the description"}, nil},
+			[]string{"**CI changes to apply** (comment the command on this pull request, newest first)", "`/ai apply-ci d1d1d1d1d1d1`", "`" + ciPath + "`", "in the description"}, nil},
 		{"two patches keep their order", withPatches(open, Patch{Digest: "aaaaaaaaaaaa", Where: "the description"}, Patch{Digest: "bbbbbbbbbbbb", Where: "[a comment](u#issuecomment-1)"}),
 			[]string{"aaaaaaaaaaaa", "bbbbbbbbbbbb", "[a comment](u#issuecomment-1)"}, nil},
 		{"a patch too large to show has no command", withPatches(open, Patch{Files: []string{"a.yaml", "b.yaml"}, Where: "the description"}),
 			[]string{"`a.yaml`, `b.yaml`", "apply-by-hand-placeholder"}, []string{"/ai apply-ci"}},
+		{"a partly replaced patch names its current files and what replaced the others (AC-12)", withPatches(open,
+			Patch{Digest: "d1d1d1d1d1d1", Files: []string{"g.yaml"}, Where: "the description", Replaced: []Replaced{{File: "f.yaml", Digest: "d2d2d2d2d2d2"}}}),
+			[]string{"- `/ai apply-ci d1d1d1d1d1d1`: apply the patch to `g.yaml` (`f.yaml` is in `d2d2d2d2d2d2`), in the description."}, nil},
 		{"no patch, no section", open, nil, []string{"CI changes to apply"}},
 		{"a closed ticket has no section", withPatches(Ticket{Number: 4}, Patch{Digest: "aaaaaaaaaaaa"}), []string{"is done"}, []string{"CI changes to apply", "/ai apply-ci"}},
 	}
@@ -183,9 +204,9 @@ func TestOpenPullRequestBlockGolden(t *testing.T) {
 		"**Commands** (comment on the ticket):\n\n" +
 		"- `/ai ask <question>`: ask the assistant about this ticket. It answers in a comment and changes nothing.\n" +
 		"- `/ai migrate <workflow>@<version>`: follow another version of a workflow from now on.\n\n" +
-		"**CI changes to apply** (comment the command on this pull request):\n\n" +
-		"- `/ai apply-ci 4e7f411c6032`: apply the patch to `.gitea/workflows/ci.yaml`, in the description.\n" +
-		"- `.github/workflows/big.yaml`, in [a comment](https://git/pulls/900#issuecomment-900001): too large to apply by command. Apply them by hand, or comment `/ai fix`.\n\n" +
+		"**CI changes to apply** (comment the command on this pull request, newest first):\n\n" +
+		"- `.github/workflows/big.yaml`, in [a comment](https://git/pulls/900#issuecomment-900001): too large to apply by command. Apply them by hand, or comment `/ai fix`.\n" +
+		"- `/ai apply-ci 4e7f411c6032`: apply the patch to `.gitea/workflows/ci.yaml`, in the description.\n\n" +
 		"</details>\n" + End + "\n"
 	if got != want {
 		t.Errorf("block:\n%s\nwant:\n%s", got, want)
@@ -237,7 +258,7 @@ func TestPullsSync(t *testing.T) {
 			t.Errorf("the second has the block and no patch:\n%s", f.Pulls[1].Body)
 		}
 	})
-	t.Run("patches of the harness's comments come after the description's, a person's are left out", func(t *testing.T) {
+	t.Run("patches of the harness's comments come before the description's, a person's are left out", func(t *testing.T) {
 		f, log := newPulls(t)
 		pr := f.open(t, forge.PullRequest{Head: "ai/4-x", Body: "Closes #4\n\n" + handoff(p1)})
 		f.AddComment(pr.Number, "ai-bot", "Round 2.\n\n"+handoff(p2))
@@ -245,11 +266,27 @@ func TestPullsSync(t *testing.T) {
 		syncTicket(f, log, true)
 		got := f.Pulls[0].Body
 		d1, d2 := strings.Index(got, cihandoff.Digest(p1)), strings.Index(got, cihandoff.Digest(p2))
-		if d1 < 0 || d2 < d1 || !strings.Contains(got, "[a comment]("+pr.URL+"#issuecomment-") {
-			t.Errorf("want d1 then d2 with a link:\n%s", got)
+		if d2 < 0 || d1 < d2 || !strings.Contains(got, "[a comment]("+pr.URL+"#issuecomment-") {
+			t.Errorf("want d2 then d1 with a link:\n%s", got)
 		}
 		if strings.Contains(got, cihandoff.Digest(patchFor(ciPath, "mine"))) {
 			t.Errorf("a person's patch is listed:\n%s", got)
+		}
+	})
+	// AC-10, AC-18: round 2 hands the same file over again in a comment, on texts written before the
+	// replaced line existed; the block lists the round-2 patch only, and nothing else is edited.
+	t.Run("a round-2 patch replaces the description's", func(t *testing.T) {
+		f, log := newPulls(t)
+		r2 := patchFor(ciPath, "round 2")
+		pr := f.open(t, forge.PullRequest{Head: "ai/4-x", Body: "Closes #4\n\n" + handoff(p1)})
+		f.AddComment(pr.Number, "ai-bot", "Round 2.\n\n"+handoff(r2))
+		syncTicket(f, log, true)
+		got := f.Pulls[0].Body
+		if !strings.Contains(got, "/ai apply-ci "+cihandoff.Digest(r2)) || strings.Contains(got, "/ai apply-ci "+cihandoff.Digest(p1)) {
+			t.Errorf("want the round-2 patch only:\n%s", got)
+		}
+		if !strings.HasPrefix(got, "Closes #4\n\n"+handoff(p1)) {
+			t.Errorf("the description's handoff changed:\n%s", got)
 		}
 	})
 	t.Run("an applied patch leaves the block", func(t *testing.T) {

@@ -42,7 +42,11 @@ func (c ciChanges) entries() []cihandoff.Entry {
 // handoffMarker is the hidden, machine-readable list of the handed-over paths. encoding/json
 // escapes < and >, so no path can close the comment.
 func handoffMarker(c ciChanges) string {
-	raw, _ := json.Marshal(c.entries()) // a slice of plain structs always marshals
+	es := c.entries()
+	if es == nil {
+		es = []cihandoff.Entry{} // "[]", which cihandoff.MarkerRe reads, not "null"
+	}
+	raw, _ := json.Marshal(es) // a slice of plain structs always marshals
 	return "<!-- ai-harness:ci-handoff " + string(raw) + " -->"
 }
 
