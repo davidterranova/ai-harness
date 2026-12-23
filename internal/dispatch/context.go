@@ -27,6 +27,9 @@ const (
 	// commentLimit is how much of one comment a task holds: a batch of questions or a design report
 	// fits whole.
 	commentLimit = 12000
+	// ciLogLimit is how much log output a task's CI section holds, for all its failed jobs together:
+	// chosen by the maintainer on #505 (NFR-1, TD-7). Names, links and notes are not counted.
+	ciLogLimit = 12000
 	// discussionLimit is how much of a ticket's thread a task holds. The oldest comments are left
 	// out first.
 	discussionLimit = 48000
