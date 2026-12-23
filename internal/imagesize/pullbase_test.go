@@ -18,6 +18,11 @@ import (
 //   - id.<digest>: the image ID a pull of that digest gives (X by default);
 //   - pull-fail: every pull fails; tag-fail-once: the first tag fails after removing its source,
 //     as another run's cleanup would.
+//   - containerd-store: it behaves as Docker's containerd image store, which the build runners use:
+//     `rmi` of a digest reference (<repo>@<digest>) also removes every reference to the same image,
+//     its tags included. Without it, `rmi` removes the named reference only.
+//
+// `image inspect --format '{{len .RepoTags}}'` prints the number of tags on the image.
 //
 // Each call is appended to calls, one line: CALL <args> | CONFIG <DOCKER_CONFIG> | JSON <its
 // config.json> | STDIN <login's standard input>.
@@ -50,8 +55,30 @@ case "$1" in
     cp "$dir/ref.$(enc "$2")" "$dir/ref.$(enc "$3")" 2>/dev/null || { echo "fake docker: no such image" >&2; exit 1; } ;;
   rmi)
     shift
-    for r; do rm "$dir/ref.$(enc "$r")" 2>/dev/null || { echo "fake docker: no such image $r" >&2; exit 1; }; done ;;
-  image) [ -e "$dir/ref.$(enc "$last")" ] ;;
+    for r; do
+      f="$dir/ref.$(enc "$r")"
+      [ -e "$f" ] || { echo "fake docker: no such image $r" >&2; exit 1; }
+      case "$r" in
+        *@*)
+          [ -e "$dir/containerd-store" ] || { rm "$f"; continue; }
+          # The containerd image store: a digest reference goes with every tag on its digest.
+          id=$(cat "$f")
+          for o in "$dir"/ref.*; do [ "$(cat "$o")" = "$id" ] && rm "$o"; done ;;
+        *) rm "$f" ;;
+      esac
+    done ;;
+  image)
+    f="$dir/ref.$(enc "$last")"
+    [ -e "$f" ] || exit 1
+    if [ "$3" = --format ]; then
+      # {{len .RepoTags}}: the tags (not digest references) on the same image.
+      id=$(cat "$f"); n=0
+      for o in "$dir"/ref.*; do
+        case "$o" in *_sha256_*) continue ;; esac
+        [ "$(cat "$o")" = "$id" ] && n=$((n + 1))
+      done
+      echo "$n"
+    fi ;;
   *) echo "fake docker: unexpected $*" >&2; exit 2 ;;
 esac
 `
@@ -300,11 +327,83 @@ func TestPullBaseAnonymous(t *testing.T) {
 	if r.ref(local+"-main") != "X" || r.ref(local+"-main-go") != "X" {
 		t.Errorf("the run's base tags are missing:\n%v", r.calls())
 	}
-	if r.ref(regImage+"@"+digestA) != "" {
-		t.Error("the digest reference this run's pull created is left")
-	}
 	r.assertNoTempConfigs()
 	r.assertSafeRemovals()
+}
+
+func TestPullBaseContainerdStore(t *testing.T) {
+	// On the containerd image store, removing a digest reference removes every tag on its digest
+	// (run 18369: the size check found no $LOCAL-main). The run's base tag survives the pull step, and
+	// cleanup removes the digest reference the run created only when no tag points to it any more:
+	// never the runner's :main or another run's base tag (NFR-3, EC-13).
+	tests := []struct {
+		name       string
+		setup      func(r *registry)
+		wantKept   []string // tags that must still point to X after cleanup
+		wantDigest string   // what the digest reference points to after cleanup
+	}{
+		{name: "no other tag: the digest reference goes", wantDigest: ""},
+		{
+			name:       "the runner's :main shares the digest",
+			setup:      func(r *registry) { r.setRef(regImage+":main", "X") },
+			wantKept:   []string{regImage + ":main"},
+			wantDigest: "X",
+		},
+		{
+			name:       "another run's base tag shares the digest",
+			setup:      func(r *registry) { r.setRef(regImage+":run-8-main", "X") },
+			wantKept:   []string{regImage + ":run-8-main"},
+			wantDigest: "X",
+		},
+	}
+	// The engine checks a run with the branch's copy of the script, and the fixed one reaches the
+	// branch only with /ai apply-ci (D13): this test skips while the branch holds the script of
+	// before the fix, which it fails (run 18369).
+	if b, err := os.ReadFile(pullScript(t)); err == nil && !strings.Contains(string(b), "$SIZE_BASES.created") {
+		t.Skip(".gitea/scripts/pull-base.sh on this branch predates the fix for the containerd image store: apply the CI handoff of #508")
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRegistry(t)
+			r.write("anon-ok", "", 0o644)
+			r.write("containerd-store", "", 0o644)
+			if tc.setup != nil {
+				tc.setup(r)
+			}
+			if out, err := r.run("pull_request", "main", "", "base=main"); err != nil {
+				t.Fatalf("err = %v:\n%s", err, out)
+			}
+			if got := r.ref(local + "-main"); got != "X" {
+				t.Fatalf("after the pull step, %s-main points to %q, want X: the size check could not measure it\n%v", local, got, r.calls())
+			}
+			if r.ref(regImage+"@"+digestA) != "X" {
+				t.Fatal("the pull step removed the digest reference before the size check")
+			}
+			for _, c := range r.callsOf("rmi") {
+				t.Errorf("the pull step removed a reference: %s", c)
+			}
+			out, err := r.run("pull_request", "main", "", "cleanup", "base=main")
+			if err != nil {
+				t.Fatalf("cleanup: err = %v:\n%s", err, out)
+			}
+			if r.ref(local+"-main") != "" {
+				t.Error("cleanup left the run's base tag")
+			}
+			for _, k := range tc.wantKept {
+				if got := r.ref(k); got != "X" {
+					t.Errorf("after cleanup, %s points to %q, want X", k, got)
+				}
+			}
+			if got := r.ref(regImage + "@" + digestA); got != tc.wantDigest {
+				t.Errorf("after cleanup, the digest reference points to %q, want %q", got, tc.wantDigest)
+			}
+			if _, err := os.Stat(filepath.Join(r.dir, "size-bases.created")); !os.IsNotExist(err) {
+				t.Errorf("cleanup left size-bases.created (stat: %v)", err)
+			}
+			r.assertNoTempConfigs()
+			r.assertSafeRemovals()
+		})
+	}
 }
 
 func TestPullBaseArchitecture(t *testing.T) {
