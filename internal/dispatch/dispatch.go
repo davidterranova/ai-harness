@@ -97,6 +97,7 @@ type Forge interface {
 	forge.Files
 	forge.Branches
 	forge.Runs
+	forge.CI
 }
 
 // Service answers commands on one repository.

@@ -55,7 +55,7 @@ The rows are in priority order: the open items first, by impact, then the done i
 |---|---|---|---|---|---|---|
 | ☐ | 27 | Let the retro run and the image job check the doctor: apply #440's CI handoff (#479's landed in #506), and list unapplied CI handoffs | Self-improvement (the retro never ran), waste | XS | 18, 23 | |
 | ☐ | 28 | Digest numbers to trust: budget raises, budgets of the time, reviewer runs | Self-improvement | S | 14 | |
-| ☐ | 29 | `/ai fix` on a failing pull request gets the CI failure | Quality, friction | S | – | |
+| ☐ | 29 | `/ai fix` on a failing pull request gets the CI failure | Quality, friction | S | – | #505: part 1 #516 (the port's `forge.CI` reads); part 2 (dispatch) open |
 | ☐ | 30 | Hold `/ai start` on a ticket whose declared dependency is still open | Waste | S | – | |
 | ◐ | 17 | Model by ticket size and design: Sonnet where the work allows it | Cost | S | 16, 21 (soft) | #434 (PR #439) done; every cell still off |
 | ☑ | 1 | A repository overrides `claude.yaml` in `project.yaml`; ai-harness sets its budget to $20 | Friction: high | M | – | #324 (PR #325) |
