@@ -12,6 +12,7 @@ import (
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/nextactions"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/optin"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/usage"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
 )
@@ -315,7 +316,7 @@ func (r *stateRun) gatherReview(ctx context.Context, pr forge.PullRequest, revie
 	}
 	rr.Mode, rr.Reason = s.roundMode(ctx, number, pr, rr.Prev, reviewed)
 	s.Log.Info("review round", "issue", number, "agent", r.agent.Name, "round", in.round, "cap", in.cap, "mode", rr.Mode, "reason", rr.Reason, "previous_review", prevID)
-	in.task = ReviewTask(s.Repo, r.is, pr, checks, rr).and(s.technicalDesign(ctx, r.is.Body)...)
+	in.task = ReviewTask(s.Repo, r.is, pr, checks, rr).and(s.technicalDesign(ctx, r.is.Body)...).and(s.optInSection(ctx, number, pr)...)
 	if own, ok, err := s.ownParentBranch(ctx, number, r.w); err != nil {
 		return reviewInputs{}, err
 	} else if ok && own == pr.Head {
@@ -420,6 +421,49 @@ func ReviewTask(repo string, is forge.Issue, pr forge.PullRequest, checks string
 		t = t.and(previousReviewSection(*rr.Prev))
 	}
 	return t
+}
+
+// optInSection is the reviewer's fixed section "Opt-in test suites": the suites of the default
+// branch's rules that apply to the pull request and have no record (optin.Due, TD-8 of #510), each
+// with its command. Records count only in the description of a pull request the harness opened. It
+// is nothing when there are no rules or no suite is due; a listing that cannot be read is logged and
+// leaves the section out, so the review still runs.
+func (s *Service) optInSection(ctx context.Context, issue int64, pr forge.PullRequest) []section {
+	var rules []optin.Suite
+	if s.States != nil {
+		rules = s.States.Project.OptInTests
+	}
+	if len(rules) == 0 {
+		return nil
+	}
+	files, err := s.T.ListPullRequestFiles(ctx, pr.Number)
+	if err != nil {
+		s.Log.Warn("cannot list the changed files for the opt-in test suites of the review", "issue", issue, "pull", pr.Number, "error", err)
+		return nil
+	}
+	var records []optin.Record
+	if strings.EqualFold(pr.Author, s.Bot) {
+		records = nextactions.Records(pr.Body)
+	}
+	due := optin.Due(rules, files, records)
+	if len(due) == 0 {
+		return nil
+	}
+	return []section{fixed(optInPart, "", optInText(due))}
+}
+
+// optInText writes the section of optInSection for the due suites.
+func optInText(due []optin.Pending) string {
+	var b strings.Builder
+	b.WriteString("\n## Opt-in test suites\n\nThese opt-in test suites of the repository apply to this pull request, and nobody has recorded them as run or dismissed. The person who merges runs them; you are not expected to. Name each of them, with its command, in one `note` comment, which never blocks, and write no `PROBLEM:` line for them.")
+	if due[0].Incomplete {
+		b.WriteString(" The changed files could not all be read, so every suite is listed.")
+	}
+	b.WriteString("\n\n")
+	for _, p := range due {
+		fmt.Fprintf(&b, "- `%s`: `%s`\n", p.Name, p.Command)
+	}
+	return b.String()
 }
 
 // Rework sends a ticket in review back to the implementer when a human asked for changes, by an

@@ -424,6 +424,7 @@ const (
 	checksPart       = "the checks report"
 	findingsPart     = "the challenge's findings"
 	wholeFeaturePart = "the note on the whole feature"
+	optInPart        = "the opt-in test suites"
 	// previousReviewPart is the previous review in a later review round.
 	previousReviewPart = "the previous review"
 )
