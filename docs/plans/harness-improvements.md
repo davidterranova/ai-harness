@@ -65,7 +65,7 @@ The rows are in priority order: the open items first, by impact, then the done i
 | Done | # | Item | Impact | Size | Depends on | Issue |
 |---|---|---|---|---|---|---|
 | ◐ | 31 | The image size check fails a pull request on its own growth, not the engine's | Friction (3 `/ai fix` in a day) | S | – | #508 |
-| ◐ | 29 | `/ai fix` on a failing pull request gets the CI failure | Quality, friction | M | – | #505 |
+| ◐ | 29 | `/ai fix` on a failing pull request gets the CI failure | Quality, friction | M | – | #505: part 1 #516 (the port's `forge.CI` reads); part 2 (dispatch) open |
 | ◐ | 33 | Tell the person who merges which opt-in test suites a pull request needs and did not run | Quality (untested agent and sandbox changes) | S | – | #510 |
 | ◐ | 32 | Check concurrent code with the race detector before merge | Quality | S | – | #509 |
 | ◐ | 28 | Digest numbers to trust: budget raises, budgets of the time, reviewer runs | Self-improvement | S | 14 | #504 |

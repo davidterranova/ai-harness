@@ -312,7 +312,7 @@ func (s *Service) RunState(ctx context.Context, number int64) (bool, error) {
 	}
 	s.setAgentLabel(ctx, number, labelWorking)
 	r := &stateRun{s: s, is: is, w: w, state: state, agent: a, claim: claim, tag: runTag(a.Name, entry, round), entry: entry, round: round, comments: comments, answer: answer,
-		policy: policy, budget: tb.USD, spentBefore: spent, sizing: sized,
+		policy: policy, budget: tb.USD, spentBefore: spent, budgetSettled: true, sizing: sized,
 		rebudget: budgetAgain(tb.USD, spent,
 			func(ctx context.Context) (resolvedBudget, error) {
 				fresh, err := s.T.GetIssue(ctx, number)
@@ -462,6 +462,9 @@ type stateRun struct {
 	// budget is the ticket's budget (0: none), and spentBefore what was spent on it before the run;
 	// a later run of the same round starts only while the spend stays below the budget (FR-25).
 	budget, spentBefore float64
+	// budgetSettled is set when the budget check settled budget at the run's start (a state run, an
+	// `/ai resolve-conflicts` run): only then do its usage records hold the budget (FR-1).
+	budgetSettled bool
 	// rebudget, when set, resolves the ticket's budget again, from a fresh read of its description, for
 	// a turn-limit resume (resumeGate): an edited size counts from that check (FR-5, EC-9). It also
 	// gives what was spent on the ticket before the run, read then when the start had no limit.
@@ -560,8 +563,8 @@ type workInputs struct {
 
 // gatherWork builds the task of an implementation round on branch, as the real run and a replay
 // (ReplayRequest) both do: the ticket and its discussion with the answer to the last question, the
-// technical design, the review to address and the description of the pull request when the ticket has
-// one and lookupPR is set, and the merge of mergedFrom. A replay of a first run sets no lookupPR: the
+// technical design, the review to address, the description of the pull request and the CI failure of
+// its pushed head when the ticket has one and lookupPR is set, and the merge of mergedFrom. A replay of a first run sets no lookupPR: the
 // pull request it opened is merged by now, and would otherwise read as a later round's.
 func (r *stateRun) gatherWork(ctx context.Context, branch string, resumed, lookupPR bool, mergedFrom string, merge gitops.MergeResult) (workInputs, error) {
 	s := r.s
@@ -578,7 +581,7 @@ func (r *stateRun) gatherWork(ctx context.Context, branch string, resumed, looku
 		if err != nil {
 			return workInputs{}, err
 		}
-		in.task = in.task.and(feedback, descriptionTask(in.pr))
+		in.task = in.task.and(feedback, descriptionTask(in.pr)).and(s.prCIFailureTask(ctx, r.is.Number, in.pr)...)
 	}
 	in.task = in.task.and(fixed(mergePart, "", mergeTask(mergedFrom, merge)))
 	return in, nil

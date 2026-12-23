@@ -414,6 +414,8 @@ const (
 	reviewFeedbackPart = "the review feedback"
 	descriptionPart    = "the description of the pull request"
 	mergePart          = "the merge section"
+	// ciFailurePart is the failed CI jobs of the commit a round works on or reviews (#517).
+	ciFailurePart = "the CI failure"
 	// The parts of the other state agents' tasks.
 	refinedPart      = "the refined ticket"
 	splitPart        = "the split"

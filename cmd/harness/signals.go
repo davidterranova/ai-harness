@@ -36,7 +36,7 @@ func (g signals) Events(ctx context.Context, is forge.Issue, items stats.Items) 
 		return nil, fmt.Errorf("budget raises: %w", err)
 	}
 	for _, r := range raises {
-		out = append(out, stats.Event{Kind: stats.EventBudgetRaise, Agent: stats.NoAgent, At: r.At, USD: r.AddedUSD})
+		out = append(out, stats.Event{Kind: stats.EventBudgetRaise, Agent: stats.NoAgent, At: r.At, USD: r.USD})
 	}
 	reviews, err := g.s.ReviewOutcomes(ctx, is.Number, comments)
 	if err != nil {
@@ -63,6 +63,9 @@ func replyItems(items stats.Items) []dispatch.ReplyItem {
 	}
 	return out
 }
+
+// Reviewer is the agent of the review count, whose runs the reviewer breakdown counts.
+func (g signals) Reviewer() string { return dispatch.ReviewerAgent }
 
 func (g signals) Findings(ticket int64, review forge.Review) ([]stats.Event, error) {
 	classes, ok, err := g.s.BlockingClasses(ticket, review)

@@ -100,6 +100,14 @@ func TestSignalsCountCommandsEndToEnd(t *testing.T) {
 	}
 }
 
+// TestSignalsNameTheReviewer: the reviewer breakdown counts the runs of the agent the review count
+// belongs to, named once in dispatch (TD-8).
+func TestSignalsNameTheReviewer(t *testing.T) {
+	if got := (signals{}).Reviewer(); got != dispatch.ReviewerAgent {
+		t.Errorf("Reviewer() = %q, want %q", got, dispatch.ReviewerAgent)
+	}
+}
+
 // TestSignalsMapTheBlockingFindings: each blocking finding of the reviewer's review is one finding
 // event of the reviewer, at the review's time; a person's review gives none.
 func TestSignalsMapTheBlockingFindings(t *testing.T) {

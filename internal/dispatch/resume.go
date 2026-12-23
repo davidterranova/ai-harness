@@ -42,6 +42,11 @@ type resumeGate struct {
 	// calls are the figures of each call of the run's agent, in run order, for the failure of a second
 	// turn-limit stop (FR-9).
 	calls []agent.Result
+	// found is the budget the latest turn-limit refusal check read (nil before one, or when it could
+	// not be read), and segBudgets the budget of each resumed segment of the run, in run order: found
+	// for a turn-limit resume, nil (the start's budget) for any other (FR-1).
+	found      *float64
+	segBudgets []*float64
 }
 
 // resumeGate returns the gate of the state run's agent, made on first use.
@@ -235,6 +240,14 @@ func (r *agentCalls) collect(res agent.Result, kind agent.ResumeKind) {
 		seg := res
 		seg.Resume, seg.Segments, seg.Problems = kind, nil, nil
 		r.out.Segments = append(r.out.Segments, seg)
+		var b *float64
+		if kind == agent.ResumeTurnLimit {
+			b = r.gate.found
+		}
+		r.gate.segBudgets = append(r.gate.segBudgets, b)
+	}
+	for range res.Segments { // segments a runner reports itself keep the start's budget
+		r.gate.segBudgets = append(r.gate.segBudgets, nil)
 	}
 	addResult(&r.out, res) // with the segments a runner may report itself
 	r.out.Text, r.out.IsError, r.out.SessionID = res.Text, res.IsError, res.SessionID
@@ -351,10 +364,12 @@ func (r *agentCalls) refusal(ctx context.Context) (string, error) {
 		}
 	}
 	if g.budget != nil {
+		g.found = nil
 		budget, spent, err := g.budget(ctx)
 		if err != nil {
 			return "the ticket's budget could not be read: " + oneLine(err.Error()), nil
 		}
+		g.found = &budget
 		spent += r.out.CostUSD
 		if budget > 0 && spent >= budget {
 			return fmt.Sprintf("the agents have spent about $%.2f on this ticket, and its budget is $%.2f", spent, budget), nil

@@ -124,6 +124,19 @@ func (v View) BranchContains(ctx context.Context, branch, other string) (bool, e
 // Run reads an Actions run as it is now.
 func (v View) Run(ctx context.Context, id int64) (forge.Run, error) { return v.f.Run(ctx, id) }
 
+// CommitRuns, RunJobs and JobLog read a commit's runs, their jobs and a job's log as they are now.
+func (v View) CommitRuns(ctx context.Context, sha string) ([]forge.Run, error) {
+	return v.f.CommitRuns(ctx, sha)
+}
+
+func (v View) RunJobs(ctx context.Context, runID int64) ([]forge.Job, error) {
+	return v.f.RunJobs(ctx, runID)
+}
+
+func (v View) JobLog(ctx context.Context, jobID int64) (string, error) {
+	return v.f.JobLog(ctx, jobID)
+}
+
 // Writes, and what would hand out a write credential: refused, without calling the forge.
 
 // GitCredentials is refused: no forge token reaches a replay's checkout or agent (NFR-1).

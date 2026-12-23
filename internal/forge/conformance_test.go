@@ -2,6 +2,7 @@ package forge_test
 
 import (
 	"testing"
+	"time"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge/forgetest"
@@ -18,18 +19,30 @@ func TestMemoryConformance(t *testing.T) {
 	})
 }
 
-// memoryRuns seeds a queued, a running, a successful, a failed and a cancelled run.
+// memoryRuns seeds a queued, a running, a successful, a failed and a cancelled run. The failed one has
+// a failed job with a failed step and a log, as a live failed run does, and shares its commit with
+// the successful one.
 func memoryRuns(m *forge.Memory) []forge.Run {
+	const commit, other = "c0ffee0000000000000000000000000000000014", "beef000000000000000000000000000000000011"
 	runs := []forge.Run{
-		{ID: 11, Status: forge.RunQueued},
+		{ID: 11, Status: forge.RunQueued, Commit: other, Workflow: "ci.yaml"},
 		{ID: 12, Status: forge.RunInProgress},
-		{ID: 13, Status: forge.RunCompleted, Conclusion: forge.RunSuccess},
-		{ID: 14, Status: forge.RunCompleted, Conclusion: forge.RunFailure},
+		{ID: 13, Status: forge.RunCompleted, Conclusion: forge.RunSuccess, Commit: commit, Workflow: "lint.yaml"},
+		{ID: 14, Status: forge.RunCompleted, Conclusion: forge.RunFailure, Commit: commit, Workflow: "ci.yaml", URL: "https://git/o/r/actions/runs/14"},
 		{ID: 15, Status: forge.RunCompleted, Conclusion: forge.RunCancelled},
 	}
 	for _, r := range runs {
 		m.SetRun(r)
 	}
+	at := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	m.SetJobs(14, []forge.Job{
+		{ID: 140, RunID: 14, Name: "build", Status: forge.RunCompleted, Conclusion: forge.RunSuccess},
+		{ID: 141, RunID: 14, Name: "test", Status: forge.RunCompleted, Conclusion: forge.RunFailure, Started: at, Completed: at.Add(3 * time.Second), Steps: []forge.Step{
+			{Number: 1, Name: "checkout", Status: forge.RunCompleted, Conclusion: forge.RunSuccess, Started: at, Completed: at.Add(time.Second)},
+			{Number: 2, Name: "go test", Status: forge.RunCompleted, Conclusion: forge.RunFailure, Started: at.Add(2 * time.Second), Completed: at.Add(3 * time.Second)},
+		}},
+	})
+	m.SetJobLog(141, "2026-12-01T10:00:02.1Z --- FAIL: TestX\n2026-12-01T10:00:03.0Z FAIL\n")
 	return runs
 }
 
