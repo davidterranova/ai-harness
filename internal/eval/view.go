@@ -90,6 +90,11 @@ func (v View) ListPullRequestFiles(ctx context.Context, number int64) (forge.Cha
 	return v.f.ListPullRequestFiles(ctx, number)
 }
 
+// PullRequestMergeState reads the state as it is now, like the pull request's text.
+func (v View) PullRequestMergeState(ctx context.Context, number int64) (forge.MergeState, error) {
+	return v.f.PullRequestMergeState(ctx, number)
+}
+
 func (v View) ListReviews(ctx context.Context, number int64) ([]forge.Review, error) {
 	rs, err := v.f.ListReviews(ctx, number)
 	return keep(rs, func(r forge.Review) bool { return v.before(r.SubmittedAt) }), err
