@@ -575,6 +575,8 @@ Write them at the start of a comment, on an issue or a pull request. Only the re
 | `/ai migrate <workflow>@<version>` | a ticket, or its PR | Moves the ticket to another workflow version, keeping its status. |
 | `/ai apply-ci <digest>` | a ticket, or its PR (not a line comment) | Applies the CI patch a handoff shows, once you have read it ([Review and merge](#review-and-merge)). |
 | `/ai dismiss-ci <digest>` | a merged PR, or its ticket, open or closed (not a line comment) | Dismisses a CI handoff of a merged pull request that is no longer wanted, so the digest stops listing it ([Review and merge](#review-and-merge)). |
+| `/ai tests-run <suite>` | an open PR the harness opened (not a line comment) | Records an opt-in test suite the PR's block lists as run by you, so the block stops listing it ([Opt-in test suites](#opt-in-test-suites)). |
+| `/ai dismiss-tests <suite> [reason]` | an open PR the harness opened (not a line comment) | Records an opt-in test suite the PR's block lists as dismissed by you, with your reason, so the block stops listing it ([Opt-in test suites](#opt-in-test-suites)). |
 | `/ai resolve-conflicts [guidance]` | a ticket in review, its PR, or any open PR linked to no ticket, whoever opened it (not a line comment) | Merges the pull request's base into its branch: pushes a clean merge as it is, and has the implementer resolve a conflicting one, with your guidance, then runs the checks. The ticket stays in review, and no review round is counted; on a PR linked to no ticket, the report is the reply on the PR. On a PR the harness did not open, only its author or a user with write access may post it. A PR from a fork, or whose branch is the default branch, is refused ([Review and merge](#review-and-merge)). Takes `--model`, `--effort` and `--budget` (below). |
 | *(plain reply)* | a ticket with `ai/needs-input` | Answers the agent's question; the agent resumes. |
 
@@ -722,7 +724,18 @@ The "Next possible actions" block of each open pull request the harness opened f
 - `claude-it`: run `make test-claude-it` (for `harness/agents/implementer.yaml`). Then `/ai tests-run claude-it`, or `/ai dismiss-tests claude-it <reason>`.
 ```
 
-When the platform cannot list every changed file (GitHub stops at 3000), every suite is listed, each saying that the changed files could not all be read. When the listing fails, the failure is logged and the block of that pull request is left as it was until the next sync. A pull request with no matching path, a merged or closed pull request, and the ticket's own block list no suite; a repository without `opt_in_tests` sees no change, and the engine does not read the changed files. The two commands, which record the suite as run or dismissed, are not handled yet.
+When the platform cannot list every changed file (GitHub stops at 3000), every suite is listed, each saying that the changed files could not all be read. When the listing fails, the failure is logged and the block of that pull request is left as it was until the next sync. A pull request with no matching path, a merged or closed pull request, and the ticket's own block list no suite; a repository without `opt_in_tests` sees no change, and the engine does not read the changed files.
+
+**Record a suite as run or dismissed.** Once you ran a suite, comment `/ai tests-run <suite>` on the pull request; to skip it, comment `/ai dismiss-tests <suite> [reason]`, for example `/ai dismiss-tests sandbox-it covered by #474`. Anyone who may command agents can post them, in the pull request's conversation (not a line comment). They run no agent, write to no branch and cost nothing. The engine adds one line to the pull request's description, above the cost section and the block, with a hidden marker and the record:
+
+```text
+<!-- ai-harness:tests-recorded suite=claude-it outcome=run by=alice cmd=42 --> ✅ `claude-it` (`make test-claude-it`) run, recorded by @alice.
+<!-- ai-harness:tests-recorded suite=sandbox-it outcome=dismissed by=bob cmd=43 --> ⏭️ `sandbox-it` dismissed by @bob: covered by #474
+```
+
+The suite then leaves the block, and stays recorded for the rest of the pull request's life, even when a later push changes its paths again. The reply names the suite, its command or your reason, and you. The reason is shown on one line, at most 200 characters. A command is refused, and nothing is written, when it is posted on a ticket, on a pull request the harness did not open, or on a merged or closed one; when the repository declares no suite; when it names no suite, an unknown one or one that does not apply to the pull request (the reply lists the suites that apply); and when the suite already has a record (the reply names who made it, and whether it was run or dismissed). Two commands for the same suite at once write one record, and the later one is answered as already recorded. If a concurrent update of the description drops the record, the command writes it again; when it cannot keep it, the command fails and stays pending, so a rerun of the job completes it. When the listing of the changed files fails, the command fails and stays pending too.
+
+A record counts only when its marker starts a line of the description of a pull request the harness opened, outside the block and the cost section; the first record of a suite is the one that counts, and a record of a suite that no longer applies is ignored. The engine breaks the marker in every agent's text before posting it, so an agent's report, description or patch cannot record a suite. When an implementer round rewrites the description (`PR_DESCRIPTION:`), the engine copies the records of the old description into the new one, and the agent is shown the description without them.
 
 ## Guardrails
 

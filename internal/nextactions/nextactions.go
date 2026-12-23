@@ -376,6 +376,27 @@ func Strip(text string) string {
 	return join(text[:start], text[end:])
 }
 
+// InsertAbove puts a line into a description just above its cost section and its block, whichever
+// comes first, or at the end when it has neither, as a line of its own. A text whose markers are
+// unbalanced gets the line at the end.
+func InsertAbove(body, line string) string {
+	at := len(body)
+	if start, _, found, err := locate(body); err == nil && found {
+		at = start
+	}
+	if start, _, found, err := locateCost(body); err == nil && found && start < at {
+		at = start
+	}
+	before, after := strings.TrimRight(body[:at], " \t\r\n"), body[at:]
+	if before != "" {
+		before += "\n\n"
+	}
+	if after == "" {
+		return before + line + "\n"
+	}
+	return before + line + "\n\n" + after
+}
+
 // Update brings the block of an issue's description up to date. It reads the issue right before it
 // writes, so an edit saved before that read is kept, builds the block from the issue as read, and
 // writes only when the description changes. A pull request is left alone here: it has no workflow

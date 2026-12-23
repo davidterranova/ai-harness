@@ -116,6 +116,12 @@ func quoteAll(items []string) string {
 	return strings.Join(quoted, ", ")
 }
 
+// Records are the opt-in suites recorded as run or dismissed in the description of a pull request
+// the harness opened: the record lines outside the block and the cost section (optin.Records).
+func Records(body string) []optin.Record {
+	return optin.Records(Strip(body))
+}
+
 // PullForge is what the block of a pull request needs of the repository.
 type PullForge interface {
 	forge.Issues
@@ -263,7 +269,7 @@ func (p *Pulls) pullBlock(ctx context.Context, number int64, t Ticket, pr forge.
 			p.log().Error("cannot read the patches of the pull request", "issue", number, "pull", pr.Number, "error", err)
 			return "", "", false
 		}
-		if t.Suites, err = p.suites(ctx, pr); err != nil {
+		if t.Suites, err = p.suites(ctx, pr, is.Body); err != nil {
 			p.log().Error("cannot read the changed files of the pull request", "issue", number, "pull", pr.Number, "error", err)
 			return "", "", false
 		}
@@ -285,8 +291,9 @@ func (p *Pulls) pullBlock(ctx context.Context, number int64, t Ticket, pr forge.
 }
 
 // suites lists the opt-in test suites due on an open pull request (optin.Due). It reads the changed
-// files only when there are rules, and once per pull request.
-func (p *Pulls) suites(ctx context.Context, pr forge.PullRequest) ([]optin.Pending, error) {
+// files only when there are rules, and once per pull request. body is its description, whose records
+// (Records) take their suites off the list; only the harness's pull requests reach here.
+func (p *Pulls) suites(ctx context.Context, pr forge.PullRequest, body string) ([]optin.Pending, error) {
 	if len(p.Rules) == 0 || !pr.Open {
 		return nil, nil
 	}
@@ -301,8 +308,7 @@ func (p *Pulls) suites(ctx context.Context, pr forge.PullRequest) ([]optin.Pendi
 		}
 		p.files[pr.Number] = files
 	}
-	// No suite is recorded as run or dismissed yet: the records come with the commands that write them.
-	return optin.Due(p.Rules, files, nil), nil
+	return optin.Due(p.Rules, files, Records(body)), nil
 }
 
 // patches lists the patches of the pull request that no command applied: the description's, then
