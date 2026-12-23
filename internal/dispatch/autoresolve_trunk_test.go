@@ -32,6 +32,23 @@ func (e *resolveEnv) heldNotes() []string {
 	return out
 }
 
+// racingComment is a forge where another job comments on an issue first, once, just before this job's
+// first comment on it: the race NFR-2 guards against.
+type racingComment struct {
+	*forge.Memory
+	number       int64
+	author, body string
+	done         bool
+}
+
+func (r *racingComment) Comment(ctx context.Context, number int64, body string) (forge.Comment, error) {
+	if number == r.number && !r.done {
+		r.done = true
+		r.AddComment(number, r.author, r.body)
+	}
+	return r.Memory.Comment(ctx, number, body)
+}
+
 // deferredFlips are the ai/deferred label events of #5: true for added.
 func deferredFlips(t *testing.T, mem *forge.Memory) []bool {
 	t.Helper()
@@ -153,6 +170,9 @@ func TestAHeldRunOnTheTrunkIsToldOncePerTip(t *testing.T) {
 			if fake.opened != 1 {
 				t.Errorf("working copies opened %d, want 1: the second reconcile finds the note first", fake.opened)
 			}
+			if n := e.mem.MergeStateReads[900]; n != 1 {
+				t.Errorf("merge state read %d times, want 1: a hold already told is checked first", n)
+			}
 		})
 	}
 	t.Run("in the agents job", func(t *testing.T) {
@@ -162,6 +182,43 @@ func TestAHeldRunOnTheTrunkIsToldOncePerTip(t *testing.T) {
 		e.auto(t)
 		if n := len(e.heldNotes()); n != 1 || len(e.records()) != 0 || len(e.runner.tasks) != 0 {
 			t.Errorf("held notes %d, records %d, runs %d: want 1, 0, 0", n, len(e.records()), len(e.runner.tasks))
+		}
+		if n := e.mem.MergeStateReads[900]; n != 1 {
+			t.Errorf("merge state read %d times, want 1", n)
+		}
+	})
+	// A hold that is over once told: the merge state is read again, and the run starts.
+	t.Run("a hold over after it was told", func(t *testing.T) {
+		e := newTrunkEnv(t, agent.Result{Text: resolution})
+		addLabel(t, e.mem, 5, labelFailed)
+		e.auto(t)
+		if err := e.mem.RemoveIssueLabel(context.Background(), 5, labelFailed); err != nil {
+			t.Fatal(err)
+		}
+		e.work.merges = conflictIn("a.go")
+		e.auto(t)
+		if len(e.heldNotes()) != 1 || len(e.records()) != 1 || len(e.runner.tasks) != 1 {
+			t.Errorf("held notes %d, records %d, runs %d: want 1, 1, 1", len(e.heldNotes()), len(e.records()), len(e.runner.tasks))
+		}
+	})
+	// NFR-2: another job posts the held comment between this job's check and its post; the later
+	// comment is deleted, and the older one stays.
+	t.Run("two jobs at once", func(t *testing.T) {
+		e := newTrunkEnv(t)
+		addLabel(t, e.mem, 5, labelFailed)
+		tip, err := e.mem.BranchHead(context.Background(), "main")
+		if err != nil {
+			t.Fatal(err)
+		}
+		other := "the other job's note\n\n" + heldMarker(autoTrigger{pull: 900, base: "main", tip: strings.ToLower(tip)})
+		e.svc.T = &racingComment{Memory: e.mem, number: 5, author: "ai-bot", body: other}
+		fake := newFakeCopy(e.mem)
+		fake.conflicts["ai/5-x"] = []string{"a.go"}
+		if err := e.svc.TrunkConflicts(context.Background(), fake.open); err != nil {
+			t.Fatal(err)
+		}
+		if notes := e.heldNotes(); len(notes) != 1 || notes[0] != other {
+			t.Errorf("held notes %q, want the other job's only", notes)
 		}
 	})
 	t.Run("held by job time: a log line only", func(t *testing.T) {

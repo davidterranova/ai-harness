@@ -226,9 +226,11 @@ func (s *Service) autoResolveHeld(ctx context.Context, is forge.Issue, comments 
 
 // autoCheck is the part of the pass every job runs (TD-5): the scope, the tip, the record, whether the
 // part's branch is behind its base or the platform reports a conflict with the trunk, and the holds
-// every job can read. It returns the trigger when all pass; why is the condition that holds it
-// (isHold) or leaves it out.
-func (s *Service) autoCheck(ctx context.Context, is forge.Issue, comments []forge.Comment) (a autoTrigger, log *slog.Logger, why string, err error) {
+// every job can read, then jobHold, the one only this job reads ("" for none). It returns the trigger
+// when all pass; why is the condition that holds it (isHold) or leaves it out. On a pull request into
+// the trunk whose held comment is already posted for the tip, the holds come first, so a hold that
+// still lasts costs no read of the merge state (TD-8).
+func (s *Service) autoCheck(ctx context.Context, is forge.Issue, comments []forge.Comment, jobHold string) (a autoTrigger, log *slog.Logger, why string, err error) {
 	n := is.Number
 	log = s.Log.With("issue", n, "agent", implementerAgent)
 	pr, trunk, why, err := s.autoResolvePull(ctx, is, comments)
@@ -248,38 +250,71 @@ func (s *Service) autoCheck(ctx context.Context, is forge.Issue, comments []forg
 		log.Debug("no automatic resolve-conflicts", "condition", condRecorded)
 		return a, log, condRecorded, nil
 	}
-	if trunk {
-		// Only a conflict the platform reports is tried; unknown or clean is read again next time (EC-14).
-		conflict, err := s.conflictsWithTrunk(ctx, pr.Number)
-		if err != nil {
+	holds := func() (string, error) {
+		held, err := s.autoResolveHeld(ctx, is, comments)
+		if err != nil || held != "" {
+			return held, err
+		}
+		return jobHold, nil
+	}
+	held := ""
+	if trunk && s.heldTold(comments, a) {
+		if held, err = holds(); err != nil {
 			return a, log, "", err
 		}
-		if !conflict {
-			log.Debug("no automatic resolve-conflicts", "condition", condNoConflict)
-			return a, log, condNoConflict, nil
+	}
+	if held == "" {
+		if why, err := s.behindBase(ctx, pr, trunk); err != nil || why != "" {
+			if why != "" {
+				log.Debug("no automatic resolve-conflicts", "condition", why)
+			}
+			return a, log, why, err
 		}
-	} else {
-		holds, err := s.T.BranchContains(ctx, pr.Head, pr.Base)
-		if err != nil {
-			return a, log, "", fmt.Errorf("compare %s with %s: %w", pr.Head, pr.Base, err)
-		}
-		if holds {
-			log.Debug("no automatic resolve-conflicts", "condition", condUpToDate)
-			return a, log, condUpToDate, nil
+		if held, err = holds(); err != nil {
+			return a, log, "", err
 		}
 	}
-	held, err := s.autoResolveHeld(ctx, is, comments)
-	if err != nil || held != "" {
-		if held != "" {
-			log.Info("automatic resolve-conflicts held", "condition", held)
-		}
-		return a, log, held, err
+	if held != "" {
+		log.Info("automatic resolve-conflicts held", "condition", held)
 	}
-	return a, log, "", nil
+	return a, log, held, nil
+}
+
+// behindBase tells why pr needs no merge of its base: a pull request into the trunk the platform does
+// not report conflicting (unknown or clean is read again next time, EC-14), or a part's branch that
+// holds its parent branch. It returns "" when pr needs one.
+func (s *Service) behindBase(ctx context.Context, pr forge.PullRequest, trunk bool) (string, error) {
+	if trunk {
+		conflict, err := s.conflictsWithTrunk(ctx, pr.Number)
+		if err != nil || conflict {
+			return "", err
+		}
+		return condNoConflict, nil
+	}
+	upToDate, err := s.T.BranchContains(ctx, pr.Head, pr.Base)
+	if err != nil {
+		return "", fmt.Errorf("compare %s with %s: %w", pr.Head, pr.Base, err)
+	}
+	if upToDate {
+		return condUpToDate, nil
+	}
+	return "", nil
+}
+
+// heldMarker is the marker of the comment that tells the held run on a, for its tip (FR-9).
+func heldMarker(a autoTrigger) string {
+	return fmt.Sprintf(autoResolveHeldFmt, a.pull, a.base, a.tip)
+}
+
+// heldTold tells whether a bot comment already tells the held run on a, for its tip (FR-9).
+func (s *Service) heldTold(comments []forge.Comment, a autoTrigger) bool {
+	marker := heldMarker(a)
+	return slices.ContainsFunc(comments, func(c forge.Comment) bool { return s.isBot(c.Author) && strings.Contains(c.Body, marker) })
 }
 
 // AutoResolve is the pass of an agents job for a ticket (TD-8): when its part's pull request conflicts
-// with its parent branch under `auto`, and nothing holds it, it runs `/ai resolve-conflicts` with the
+// with its parent branch, or its pull request into the trunk with the trunk, under `auto`, and nothing
+// holds it, it runs `/ai resolve-conflicts` with the
 // engine as requester, once for each tip of the base. It records nothing when it does not run (FR-8).
 func (s *Service) AutoResolve(ctx context.Context, ticket int64) error {
 	if s.States == nil || s.States.Work == nil {
@@ -299,11 +334,11 @@ func (s *Service) AutoResolve(ctx context.Context, ticket int64) error {
 	if err != nil {
 		return fmt.Errorf("list comments of #%d: %w", ticket, err)
 	}
-	a, log, why, err := s.autoCheck(ctx, is, comments)
-	if err == nil && why == "" && s.Paused {
-		why = condPaused
-		log.Info("automatic resolve-conflicts held", "condition", condPaused)
+	paused := ""
+	if s.Paused {
+		paused = condPaused
 	}
+	a, log, why, err := s.autoCheck(ctx, is, comments, paused)
 	if err != nil || why != "" {
 		if err == nil && a.trunk && isHold(why) {
 			return s.noteHeld(ctx, s.States.Work, comments, ticket, a, why, log)
@@ -357,8 +392,8 @@ const condCleanMerge = "clean merge"
 // conflict counts only once a trial merge in work confirms it, which runs only when the comment is
 // not there yet. Two jobs may post it at once; the later comment is deleted (NFR-2).
 func (s *Service) noteHeld(ctx context.Context, work trialCopy, comments []forge.Comment, ticket int64, a autoTrigger, cond string, log *slog.Logger) error {
-	marker := fmt.Sprintf(autoResolveHeldFmt, a.pull, a.base, a.tip)
-	if slices.ContainsFunc(comments, func(c forge.Comment) bool { return s.isBot(c.Author) && strings.Contains(c.Body, marker) }) {
+	marker := heldMarker(a)
+	if s.heldTold(comments, a) {
 		log.Debug("held automatic resolve-conflicts already told", "condition", cond)
 		return nil
 	}
@@ -493,7 +528,7 @@ func (s *Service) HandOffConflict(ctx context.Context, part int64) {
 		log.Error("conflict not handed off", "error", fmt.Errorf("list comments of #%d: %w", part, err))
 		return
 	}
-	a, alog, why, err := s.autoCheck(ctx, is, comments)
+	a, alog, why, err := s.autoCheck(ctx, is, comments, "")
 	switch {
 	case err != nil:
 		alog.Error("conflict not handed off", "error", err)
@@ -577,13 +612,13 @@ func (s *Service) trunkConflict(ctx context.Context, ticket int64, lazy *lazyCop
 	if err != nil {
 		return fmt.Errorf("list comments of #%d: %w", ticket, err)
 	}
-	a, log, why, err := s.autoCheck(ctx, is, comments)
+	noLabelJobs := ""
+	if !s.LabelJobs {
+		noLabelJobs = condNoLabelJobs // TD-1: the reconcile cannot hand over on this platform
+	}
+	a, log, why, err := s.autoCheck(ctx, is, comments, noLabelJobs)
 	if err != nil || !a.trunk || (why != "" && !isHold(why)) {
 		return err
-	}
-	if why == "" && !s.LabelJobs {
-		why = condNoLabelJobs
-		log.Info("conflict not handed off: the platform starts no agents job for the engine's label change", "condition", why)
 	}
 	if why != "" {
 		return s.noteHeld(ctx, lazy, comments, ticket, a, why, log)

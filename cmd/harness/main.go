@@ -526,7 +526,8 @@ type opener interface {
 // runTicket reworks the ticket, runs its state agent, then starts the fix parts opened so far. A part
 // opened above starts here, not on its label event, which GitHub does not raise, so RunOpened runs
 // even when Rework or RunState failed (a part may be open already); both errors are returned. Between
-// the two, under `auto`, the engine resolves the conflict of a part with its parent branch (#569), so
+// the two, under `auto`, the engine resolves the conflict of a part with its parent branch (#569), or
+// of the ticket's pull request with the trunk (#571), so
 // a due reviewer reads an up-to-date branch; its failure does not hold back the state run.
 func runTicket(ctx context.Context, d opener, ticket int64) (bool, error) {
 	var ran bool
