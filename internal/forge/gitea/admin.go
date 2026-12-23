@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 )
@@ -134,6 +135,44 @@ func (c *Client) FileContent(ctx context.Context, branch, path string) (string, 
 		return "", "", fmt.Errorf("decode %s: %w", path, err)
 	}
 	return string(raw), f.SHA, nil
+}
+
+// Tags lists the name of every tag, page after page.
+func (c *Client) Tags(ctx context.Context) ([]string, error) {
+	raw, err := pages[struct {
+		Name string `json:"name"`
+	}](ctx, c, c.repoPath("/tags"), url.Values{})
+	if err != nil {
+		return nil, fmt.Errorf("list tags: %w", err)
+	}
+	names := make([]string, 0, len(raw))
+	for _, t := range raw {
+		names = append(names, t.Name)
+	}
+	return names, nil
+}
+
+// TagCommitDate reads the tag, whose commit Gitea gives peeled, then that commit's committer date.
+func (c *Client) TagCommitDate(ctx context.Context, name string) (time.Time, error) {
+	var tag struct {
+		Commit struct {
+			SHA string `json:"sha"`
+		} `json:"commit"`
+	}
+	if err := c.do(ctx, http.MethodGet, c.repoPath("/tags/%s", url.PathEscape(name)), nil, &tag); err != nil {
+		return time.Time{}, fmt.Errorf("read tag %s: %w", name, err)
+	}
+	var commit struct {
+		Commit struct {
+			Committer struct {
+				Date time.Time `json:"date"`
+			} `json:"committer"`
+		} `json:"commit"`
+	}
+	if err := c.do(ctx, http.MethodGet, c.repoPath("/git/commits/%s", url.PathEscape(tag.Commit.SHA)), nil, &commit); err != nil {
+		return time.Time{}, fmt.Errorf("read the commit of tag %s: %w", name, err)
+	}
+	return commit.Commit.Committer.Date.UTC(), nil
 }
 
 // CommitFiles writes files in one commit on a new branch made from base. Unchanged files are left

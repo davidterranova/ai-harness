@@ -64,6 +64,11 @@ type Fixture struct {
 	// ForkPull is an open pull request of the repository whose head is in a fork, with the fork's
 	// owner/name as HeadRepo. Nil skips the fork check (the live suite without FORGE_IT_FORK_PULL).
 	ForkPull *forge.PullRequest
+	// Tag is an existing tag of the repository to read, and TagDate the committer date of its commit;
+	// a zero TagDate accepts any date. An empty Tag skips the read of a known tag (the live suite
+	// without FORGE_IT_TAG); a missing tag is read in any case.
+	Tag     string
+	TagDate time.Time
 }
 
 // Run checks the adapter that setup returns against the contract. setup is called once per check.
@@ -95,6 +100,7 @@ func Run(t *testing.T, setup func(t *testing.T) Fixture) {
 		{"branch contains", checkBranchContains},
 		{"delete branch", checkDeleteBranch},
 		{"files", checkFiles},
+		{"tags", checkTags},
 		{"access", checkAccess},
 		{"platform", checkPlatform},
 		{"workflow push", checkWorkflowPush},
@@ -136,6 +142,44 @@ func LiveForkPull(t *testing.T) *forge.PullRequest {
 		return nil
 	}
 	return &forge.PullRequest{Number: n}
+}
+
+// LiveTag is Fixture.Tag for a live suite: the existing tag FORGE_IT_TAG names. Without it, it logs
+// why and returns "", and the read of a known tag is skipped.
+func LiveTag(t *testing.T) string {
+	t.Helper()
+	tag := os.Getenv("FORGE_IT_TAG")
+	if tag == "" {
+		t.Log("set FORGE_IT_TAG to the name of a tag of the scratch repository to read it and its commit's date")
+	}
+	return tag
+}
+
+// checkTags lists the tags and reads the date of the fixture's tag: it is listed, and its date is
+// the one its commit has, in UTC. A missing tag is ErrNotFound.
+func checkTags(t *testing.T, f Fixture) {
+	ctx := context.Background()
+	if _, err := f.Forge.TagCommitDate(ctx, "forgetest-no-such-tag-"+strconv.FormatInt(time.Now().UnixNano(), 36)); !errors.Is(err, forge.ErrNotFound) {
+		t.Errorf("date of a missing tag: %v, want ErrNotFound", err)
+	}
+	if f.Tag == "" {
+		t.Skip("no tag to read (FORGE_IT_TAG)")
+	}
+	tags, err := f.Forge.Tags(ctx)
+	must(t, err, "list tags")
+	if !slices.Contains(tags, f.Tag) {
+		t.Errorf("tags %v miss %s", tags, f.Tag)
+	}
+	at, err := f.Forge.TagCommitDate(ctx, f.Tag)
+	must(t, err, "date of tag "+f.Tag)
+	switch {
+	case at.IsZero():
+		t.Errorf("tag %s: zero date", f.Tag)
+	case at.Location() != time.UTC:
+		t.Errorf("tag %s: date %s is not in UTC", f.Tag, at)
+	case !f.TagDate.IsZero() && !at.Equal(f.TagDate):
+		t.Errorf("tag %s: date %s, want %s", f.Tag, at, f.TagDate)
+	}
 }
 
 // checkForkPullRequest reads the fixture's fork pull request in the open list: it reads as from a fork,

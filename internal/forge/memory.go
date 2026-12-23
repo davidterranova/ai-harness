@@ -74,6 +74,10 @@ type Memory struct {
 	created map[int64][]time.Time
 	// runs holds the Actions runs SetRun seeded, by id.
 	runs map[int64]Run
+	// tags holds the committer date of each tag's commit that SetTag seeded, by tag name. TagsErr,
+	// when set, is returned by every Tags and TagCommitDate call.
+	tags    map[string]time.Time
+	TagsErr error
 	// PullFiles, when it has an entry for a pull request, is what ListPullRequestFiles returns for it
 	// (a test sets Complete false to mark it incomplete); without one, the listing is derived from the
 	// branches. PullFilesErr, when set, is returned by every ListPullRequestFiles call.
@@ -488,6 +492,43 @@ func (m *Memory) FileContent(_ context.Context, branch, path string) (string, st
 		return "", "", fmt.Errorf("%s on %s: %w", path, branch, ErrNotFound)
 	}
 	return content, BlobSHA(content), nil
+}
+
+// SetTag creates a tag, or moves it, on a commit made at the given time.
+func (m *Memory) SetTag(name string, committed time.Time) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.tags == nil {
+		m.tags = map[string]time.Time{}
+	}
+	m.tags[name] = committed
+}
+
+func (m *Memory) Tags(context.Context) ([]string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.TagsErr != nil {
+		return nil, m.TagsErr
+	}
+	names := make([]string, 0, len(m.tags))
+	for name := range m.tags {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names, nil
+}
+
+func (m *Memory) TagCommitDate(_ context.Context, name string) (time.Time, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.TagsErr != nil {
+		return time.Time{}, m.TagsErr
+	}
+	at, ok := m.tags[name]
+	if !ok {
+		return time.Time{}, fmt.Errorf("tag %s: %w", name, ErrNotFound)
+	}
+	return at.UTC(), nil
 }
 
 // memoryTrunk is the default branch of the in-memory forge.
