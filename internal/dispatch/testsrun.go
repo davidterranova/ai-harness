@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"sync"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/nextactions"
@@ -26,13 +27,21 @@ const (
 // then at most two more when a concurrent write of the description dropped it (EC-11 of #510).
 const recordWrites = 3
 
+// recording serialises `/ai tests-run` and `/ai dismiss-tests` in this process, from the first read
+// of the description to the last sync, so two of them handled at once leave one record and the later
+// one is answered as already recorded (EC-10 of #510). It is a package variable, not a Service field,
+// because Service values are copied. Across jobs, the read-back of writeRecord is the only guard.
+var recording sync.Mutex
+
 // recordTests answers `/ai tests-run` and `/ai dismiss-tests`.
 func (s *Service) recordTests(ctx context.Context, number int64, cmd Command) error {
 	mine, won, err := s.claimReply(ctx, number, cmd, replyBody(cmd, "⏳ Recording the opt-in test suite… This comment will be replaced by the result. [Run log]("+s.RunURL+")"))
 	if err != nil || !won {
 		return err
 	}
+	recording.Lock()
 	body, err := s.recordSuite(ctx, number, cmd)
+	recording.Unlock()
 	if err != nil {
 		if derr := s.T.DeleteComment(ctx, mine.ID); derr != nil {
 			s.Log.Warn("cannot withdraw the claim of a failed command", "issue", number, "command", cmd.CommentID, "error", derr)

@@ -263,7 +263,8 @@ func TestTestsRunIgnoresAUserWhoMayNotCommand(t *testing.T) {
 }
 
 // AC-11: two commands for the same suite handled at once leave one record; the other is answered as
-// already recorded.
+// already recorded. The package's recording mutex serialises them, so this holds under every interleaving of the
+// two goroutines: whichever goes first records, the other reads its record.
 func TestTestsRunTwoCommandsAtOnceWriteOneRecord(t *testing.T) {
 	e := newTestsEnv(t, "harness/claude.yaml")
 	e.mem.AddComment(e.pr.Number, "dev", "/ai tests-run claude-it")
