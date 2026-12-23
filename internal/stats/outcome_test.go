@@ -388,6 +388,8 @@ func (f *fakeSignals) Events(_ context.Context, is forge.Issue, items Items) ([]
 	return []Event{{Kind: EventReviewApprove, Agent: "reviewer", At: comments[len(comments)-1].CreatedAt}}, nil
 }
 
+func (f *fakeSignals) Reviewer() string { return "reviewer" }
+
 // Findings reports one finding of the class the review's body names after "class=", for a review by
 // the bot; none for another author's.
 func (f *fakeSignals) Findings(_ int64, r forge.Review) ([]Event, error) {

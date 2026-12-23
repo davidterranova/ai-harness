@@ -229,6 +229,9 @@ func (c *collector) ticket(ctx context.Context, n int64, recent []item) (Ticket,
 		is = forge.Issue{Number: n, Title: "(not found)"}
 	}
 	t := Ticket{Number: n, Title: is.Title, Open: is.Open, Pull: is.IsPull}
+	if c.signals != nil {
+		t.Reviewer = c.signals.Reviewer()
+	}
 	var items []item
 	var read []int64
 	if !missing {

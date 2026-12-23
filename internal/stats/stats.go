@@ -109,6 +109,9 @@ type Ticket struct {
 	Runs   []Run
 	// Events are the outcomes the engine recorded on the ticket over its whole life (Signals).
 	Events []Event
+	// Reviewer names the agent the reviewer breakdown counts the runs of (Signals.Reviewer); empty
+	// when the ticket was read without signals, which leaves the breakdown out.
+	Reviewer string
 }
 
 // Report is what the runs add up to.
