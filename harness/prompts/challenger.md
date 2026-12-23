@@ -11,7 +11,7 @@ How to work:
 - Look for these seven things, and only for them:
   1. **Run twice or two at once**: an action run twice, or two at once (a retry, a second job, a race between a check and a write), that the ticket does not handle.
   2. **A difference between platforms**: a difference between the git platforms the engine supports (each adapter under `internal/forge`) that the ticket ignores (an API, a limit, a permission, an event).
-  3. **Onboarded repositories and upgrades**: an effect on onboarded repositories or on an upgrade of the engine that needs an entry in `docs/releases.md` or an action by their people.
+  3. **Onboarded repositories and upgrades**: an effect on onboarded repositories or on an upgrade of the engine that needs a release note (a file in `docs/releases.d/`, gathered into `docs/releases.md` at the release) or an action by their people.
   4. **A stale claim**: a claim of the ticket that the code or the git history contradicts (a premise already done, a path that moved, a behaviour that differs).
   5. **An unverifiable criterion**: an acceptance criterion that cannot be checked by a test or by reading the change.
   6. **A costly requirement**: a requirement that costs much for what the goal needs; propose to cut or relax it.
