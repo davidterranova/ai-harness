@@ -30,6 +30,9 @@ type image struct {
 // noBases leaves SIZE_BASES empty, as `make size` does.
 const noBases = "\x00"
 
+// noHistory, as the sizes of an image, leaves out its .sizes file: its history cannot be read.
+const noHistory = "\x00"
+
 // run executes size-check.sh with the given budgets file content, results file content (noBases for
 // none; "\x01" for a SIZE_BASES that names a missing file) and images (name -> image).
 func run(t *testing.T, budgets, bases string, images map[string]image, args ...string) (string, error) {
@@ -40,6 +43,9 @@ func run(t *testing.T, budgets, bases string, images map[string]image, args ...s
 	}
 	for name, img := range images {
 		for ext, content := range map[string]string{".arch": img.arch + "\n", ".sizes": img.sizes} {
+			if content == noHistory {
+				continue
+			}
 			if err := os.WriteFile(filepath.Join(dir, name+ext), []byte(content), 0o644); err != nil {
 				t.Fatal(err)
 			}
@@ -87,6 +93,7 @@ func TestSizeCheck(t *testing.T) {
 		"go-ok":         {arch: "amd64", sizes: "1073741824\n"},
 		"go-arm":        {arch: "arm64", sizes: "10\n"},
 		"base-bad-b":    {arch: "amd64", sizes: "1\n"},
+		"no-history":    {arch: "arm64", sizes: noHistory},
 	}
 	tests := []struct {
 		name    string
@@ -279,6 +286,13 @@ func TestSizeCheck(t *testing.T) {
 			args:  []string{"base=missing"},
 			fail:  true,
 			want:  []string{"cannot inspect missing"},
+		},
+		{
+			name:  "an image whose history cannot be read fails and names its architecture",
+			bases: noBases,
+			args:  []string{"base=no-history"},
+			fail:  true,
+			want:  []string{"cannot read the history of no-history (base/arm64)"},
 		},
 		{
 			name:  "AC-20 an argument without a target fails",

@@ -24,10 +24,11 @@ case "$limit" in
   ""|*[!0-9]*) echo "size-check: $budgets needs exactly one line 'growth <bytes>', the growth limit of a change, as a number of bytes; found: $limit" >&2; exit 1 ;;
 esac
 
-# measure <image>: prints "<arch> <size>"; fails when the image cannot be inspected or measured.
+# measure <image>: prints "<arch> <size>"; fails when the image cannot be inspected (status 1) or
+# measured (status 2, having printed its architecture alone).
 measure() {
   m_arch=$(docker image inspect --format '{{.Architecture}}' "$1") && [ -n "$m_arch" ] || return 1
-  m_sizes=$(docker history --human=false --format '{{.Size}}' "$1") || return 2
+  m_sizes=$(docker history --human=false --format '{{.Size}}' "$1") || { printf '%s\n' "$m_arch"; return 2; }
   printf '%s %s\n' "$m_arch" "$(printf '%s\n' "$m_sizes" | awk '{ s += $1 } END { printf "%.0f", s }')"
 }
 
@@ -85,7 +86,7 @@ for spec in "$@"; do
   measured=$(measure "$image")
   case $? in
     0) ;;
-    2) echo "size-check: cannot read the history of $image ($target)" >&2; status=1; continue ;;
+    2) echo "size-check: cannot read the history of $image ($target/$measured)" >&2; status=1; continue ;;
     *) echo "size-check: cannot inspect $image ($target)" >&2; status=1; continue ;;
   esac
   arch=${measured% *}

@@ -467,6 +467,53 @@ func TestPullBaseReferences(t *testing.T) {
 	}
 }
 
+func TestPullBaseReleaseConfigs(t *testing.T) {
+	// A pull step stopped at its timeout after its login leaves its DOCKER_CONFIG behind; the next
+	// step, before any file of the branch runs, logs it out and removes it, and keeps the run's base
+	// tags for the size check (NFR-1, EC-11).
+	r := newRegistry(t)
+	r.write("anon-ok", "", 0o644)
+	if out, err := r.run("pull_request", "main", "", "base=main"); err != nil {
+		t.Fatalf("err = %v:\n%s", err, out)
+	}
+	left := filepath.Join(r.dir, "size-bases.docker.left")
+	if err := os.MkdirAll(left, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	r.write(filepath.Join("size-bases.docker.left", "config.json"), `{"auths":{"reg.example":{"auth":"read-token"}}}`, 0o600)
+	before := len(r.calls())
+	out, err := r.run("pull_request", "main", "", "release-configs")
+	if err != nil {
+		t.Fatalf("release-configs: err = %v:\n%s", err, out)
+	}
+	if _, err := os.Stat(left); !os.IsNotExist(err) {
+		t.Errorf("the leftover DOCKER_CONFIG is still there (stat: %v)", err)
+	}
+	calls := r.calls()[before:]
+	if len(calls) != 1 || !strings.HasPrefix(calls[0], "CALL logout reg.example ") || !strings.Contains(calls[0], "CONFIG "+left+" ") {
+		t.Errorf("calls = %v, want one logout of the leftover config", calls)
+	}
+	if r.ref(local+"-main") != "X" {
+		t.Error("release-configs removed the run's base tag")
+	}
+	if got := r.bases(); !strings.HasPrefix(got, "base ok ") {
+		t.Errorf("release-configs changed SIZE_BASES: %q", got)
+	}
+	r.assertNoTempConfigs()
+	r.assertSafeRemovals()
+	// With nothing left, it runs no docker command and passes.
+	before = len(r.calls())
+	if out, err := r.run("pull_request", "main", "", "release-configs"); err != nil {
+		t.Fatalf("second release-configs: err = %v:\n%s", err, out)
+	}
+	if n := len(r.calls()) - before; n != 0 {
+		t.Errorf("%d docker calls with nothing to release", n)
+	}
+	if out, err := r.run("pull_request", "main", "", "release-configs", "base=main"); err == nil {
+		t.Errorf("release-configs with an argument: exit 0, want a usage error:\n%s", out)
+	}
+}
+
 func TestPullBaseRace(t *testing.T) {
 	// AC-26: another run's cleanup removes the digest reference between the pull and the tag; the
 	// script pulls again and tags.
