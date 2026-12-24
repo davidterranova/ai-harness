@@ -53,3 +53,15 @@ A release is cut by running the `cut` workflow (`.gitea/workflows/cut.yaml`, `re
 ## Docs
 
 User-facing behaviour goes in [docs/usage.md](docs/usage.md), onboarding steps in [docs/onboarding.md](docs/onboarding.md). A change that requires action in onboarded repositories (a workflow file, a variable, a retired workflow version) adds a release note: a new file `docs/releases.d/<issue>.md` (`<issue>-<suffix>.md` for a second one) holding its entry, which the release gathers into [docs/releases.md](docs/releases.md); never an entry under the unreleased heading of that file. Its header says how to write one. Increments and decisions (D1…) are tracked in [docs/plans/gitea-harness.md](docs/plans/gitea-harness.md).
+
+### Plan items
+
+The Overview of [docs/plans/harness-improvements.md](docs/plans/harness-improvements.md) lists the plan items, and the weekly retro reads it. A ticket names a plan item when its title holds "(plan item N)" or its description holds a line "Plan item: N"; a ticket that serves several items names each of them. A ticket that names no plan item leaves the plan unchanged.
+
+- **Same change.** The pull request of a ticket that names a plan item updates, in the same change, the item's row in the Overview and the item's **Status** line, the first line of its section. The row gets ☑ and the ticket's issue in its Issue column; the Status line says done and cites the issue, such as `**Status: done** in #595.` Cite the pull request only when the change knows its number (an agent's first run does not; the issue links its pull request).
+- **In place.** Edit the row where it is; never move it. Parallel pull requests that edit rows that are not adjacent then merge with no conflict. A person restores the table's order from time to time, in a pull request that only sorts.
+- **Already done.** When the row is already ☑ (a second ticket serves the item), keep ☑, add the new issue to the Issue column, and extend the Status line to name it.
+- **Part of an item.** When the ticket says it delivers only part of its item, set ◐ instead of ☑, and the Status line says what remains.
+- **No row or section yet.** Add the row as the last row of the table, and a short section, its Status line first, under the tier that fits (as for items 35 to 39).
+- **A split.** The refiner or architect who splits such a ticket gives the plan update to one part only, the last in build order (when several parts come last, the one the split lists last), as an acceptance criterion of that part; that part's Status line cites the split ticket's issue. No other part changes the plan, and the update reaches the default branch with the parent pull request.
+- **Review.** A pull request of a ticket that names a plan item, or the parent pull request of such a split, that leaves the item's row or Status line unchanged breaks this repository's conventions: a blocking finding that cites this rule.
