@@ -372,13 +372,10 @@ func (s *Service) RunState(ctx context.Context, number int64) (bool, error) {
 		s.Log.Error("state run failed", "issue", number, "agent", a.Name, "error", err)
 		s.setAgentLabel(ctx, number, labelFailed)
 		next := fmt.Sprintf("[Run log](%s). Comment `/ai retry` to run it again.", s.RunURL)
-		var ciOnly *ciOnlyError
 		if agent.CannotStart(err) {
 			next = cannotStartAdvice(err, "comment `/ai retry`") + fmt.Sprintf("\n\n[Run log](%s).", s.RunURL)
-		} else if errors.As(err, &ciOnly) {
-			next = ciOnly.details()
 		}
-		if ci := r.ciStopped(); ci != "" && ciOnly == nil {
+		if ci := r.ciStopped(); ci != "" {
 			next += "\n\n" + ci
 		}
 		body := fmt.Sprintf("**ai-harness**: the `%s` agent stopped: %s\n\n%s\n\n%s",
@@ -543,7 +540,7 @@ func (r *stateRun) execute(ctx context.Context) error {
 			// A later round's branch has its pull request: the CI changes are handed over there (#540).
 			open, err := s.T.FindPullRequest(ctx, branch)
 			if errors.Is(err, forge.ErrNotFound) {
-				return &ciOnlyError{ci: r.ci}
+				return r.waitForPerson(ctx, out.text)
 			}
 			if err != nil {
 				return fmt.Errorf("pull request of %s: %w", branch, err)

@@ -222,16 +222,31 @@ func (r *stateRun) handOver(ctx context.Context, branch string, pr forge.PullReq
 	return s.finishRun(ctx, number, r.claim.ID, b.String())
 }
 
-// ciOnlyError ends a run whose only changes were to CI files on a branch with no open pull request:
-// there is nothing to push, so no pull request to hand them over in, and the run's report carries
-// the patch instead.
-type ciOnlyError struct{ ci ciChanges }
-
-func (e *ciOnlyError) Error() string {
-	return "the agent changed only CI files, which agents may not push, so there is nothing to open a pull request with"
+// waitForPerson ends a run whose only changes were to CI files on a branch with no open pull request
+// (TD-8 of #576): there is nothing to push and no pull request to hand them over in, so the run's
+// report on the ticket carries the patch, and starts with the step a person must take. The run did
+// its job: the ticket loses its ai/* label, keeps its status, and the usage outcome is ok.
+func (r *stateRun) waitForPerson(ctx context.Context, report string) error {
+	s, number := r.s, r.is.Number
+	s.setAgentLabel(ctx, number, "")
+	var b strings.Builder
+	fmt.Fprintf(&b, "%s\n\nThe `%s` agent changed only CI files, which agents may not push, so nothing was pushed and no pull request was opened. The ticket stays in **%s**.\n",
+		waitingStep(r.ci), r.agent.Name, r.state.Column)
+	if _, summary, ok := reportParts(report); ok && summary != "" {
+		fmt.Fprintf(&b, "\n%s\n", summary)
+	}
+	fmt.Fprintf(&b, "\n%s\n%s\n\n%s", ciSection(r.ci, ciNotInBranch, "in a pull request of your own"), r.closing(usage.OK), r.tag)
+	s.Log.Info("CI-only run waits for a person", "issue", number, "agent", r.agent.Name, "paths", r.ci.paths())
+	return s.finishRun(ctx, number, r.claim.ID, b.String())
 }
 
-// details is the rest of the report on the ticket.
-func (e *ciOnlyError) details() string {
-	return ciSection(e.ci, ciNotInBranch, "in a pull request of your own") + "\nOnce it is merged, move the ticket on, or comment `/ai retry` if work is left for the agent."
+// waitingStep is the first line of the report of waitForPerson: `/ai apply-ci <digest>` for a shown
+// patch, the change by hand for one too large to show (EC-11).
+func waitingStep(c ciChanges) string {
+	const lead = "⏸️ **Waiting for a person**: "
+	patch := c.patch()
+	if len(patch) > ciPatchLimit {
+		return lead + "make these CI changes by hand in a pull request of your own (the patch is too large to show, so `/ai apply-ci` cannot apply it), then move the ticket on, or comment `/ai retry` if work is left for the agent."
+	}
+	return lead + fmt.Sprintf("comment `/ai apply-ci %s` to open a pull request with these CI changes, or, if they are not wanted, move the ticket on, or comment `/ai retry` to run the agent again.", patchDigest(patch))
 }
