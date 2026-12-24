@@ -1310,9 +1310,8 @@ func (r *stateRun) deliver(ctx context.Context, branch, base, report, fix, faile
 	if next != nil {
 		fmt.Fprintf(&b, "\nThe ticket moves to **%s**.\n", next.Column)
 	}
-	fmt.Fprintf(&b, "\n%s\n\n%s", r.closing(usage.OK), r.tag)
-	b.WriteString(r.headRecord(ctx, branch))
-	return s.finishRun(ctx, number, r.claim.ID, b.String())
+	tail := fmt.Sprintf("\n%s\n\n%s", r.closing(usage.OK), r.tag) + r.headRecord(ctx, branch)
+	return s.finishRun(ctx, number, r.claim.ID, r.foldRun(report, b.String(), "", tail))
 }
 
 // headRecord is the record of the commit the branch points to after the round's push (TD-1): "" when
@@ -1396,7 +1395,7 @@ func ticketTask(verb, repo string, is forge.Issue, comments []forge.Comment, bra
 	}
 	t := task{
 		fixed(instructionsPart, "", instructions),
-		clipped(ticketBodyPart, rankTicketBody, fmt.Sprintf("## Issue #%d: %s\n\n", is.Number, is.Title), nextactions.Strip(is.Body), noLimit, "\n"),
+		clipped(ticketBodyPart, rankTicketBody, fmt.Sprintf("## Issue #%d: %s\n\n", is.Number, is.Title), taskDescription(is.Body), noLimit, "\n"),
 		discussionSection(comments),
 	}
 	return t.and(answerSection(answer)...)
@@ -1421,8 +1420,10 @@ func unwrapFence(s string) string {
 
 // reportParts splits a report into its subject (the COMMIT: line) and its summary, with the code
 // fence an agent may have put around the whole report, or around the summary, removed.
+// The report's TLDR is never part of the summary: it is not in the commit message nor in the pull
+// request description (#602 TD-3); reportTLDR reads it for the comment.
 func reportParts(report string) (subject, summary string, ok bool) {
-	report = unwrapFence(report)
+	_, report = parseTLDR(unwrapFence(report))
 	m := commitLine.FindStringSubmatch(report)
 	if m == nil {
 		return "", unwrapFence(report), false

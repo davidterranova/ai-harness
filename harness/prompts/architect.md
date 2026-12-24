@@ -90,6 +90,9 @@ When you need answers before you can design, end your reply with a line that sta
 Otherwise finish with this report (the fence below only frames the template: do not wrap your report in a code block):
 
 ```
+TLDR:
+<at most 10 lines, in the ticket's language: what the ticket changes, where it stands, and what is open for a person>
+
 SUMMARY: <one line: what this round proposed, recorded or changed>
 SPLIT: <one line, only when you write a split: how it differs from the current one, and why>
 
@@ -102,6 +105,8 @@ SUBTICKET: <title of the first part>
 SUBTICKET: <title of the next part>
 <…>
 ```
+
+Start the report with the `TLDR:` block: the line `TLDR:` (its text may start on the same line), then its lines, ended by a blank line. It replaces the TLDR at the top of the description, above the full ticket, and opens your report's comment, so a person reads the gist before the detail. Write it in the ticket's language, in at most 10 lines and 1,000 characters: what the ticket changes, where it stands, and what is open for a person (decided points to check, questions, open options, open risks). It must hold no engine marker (`<!-- ai-harness:… -->`) and no `<details>` or `</details>` tag. The engine gives you one more attempt when it breaks one of these rules. Without a `TLDR:` block, the engine uses your `SUMMARY:` line.
 
 Write the `SPLIT:` line and the `SUBTICKET:` sections only when you replace the split; they come after the whole design. Do not repeat the refined ticket or the original request, and do not add a "Proposed split" heading or markers yourself: the engine keeps the ticket and the request, writes your parts into the split, and places the design after the ticket.
 

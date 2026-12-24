@@ -248,7 +248,8 @@ func (s *Service) planGrant(ctx context.Context, ticket int64, w workflow.Workfl
 	}
 	// As the review itself decides: only a review whose blocking findings are all about the pull
 	// request sends the ticket back instead.
-	if about, code := splitBlocking(rv.Body); len(code) > 0 || len(about) == 0 {
+	_, flat := unfoldReport(rv.Body) // #602: a folded review reads as the same review in the old layout
+	if about, code := splitBlocking(flat); len(code) > 0 || len(about) == 0 {
 		plan.fix, plan.parent, plan.review = true, parent, rv
 		plan.to, _ = w.FixPartTarget(state)
 	}

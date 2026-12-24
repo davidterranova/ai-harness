@@ -306,6 +306,19 @@ A new feature ticket starts in Refinement. Within a few minutes the refiner eith
 
 When you answer, pick an option for each question, or write your own. If you would rather discuss one first, say so ("explain the trade-off before deciding"). An answer that only asks a question back is not taken as a decision: the refiner either asks again or writes how it read your answer as an assumption (A-n) for you to check. Do not edit your reply once it is posted, because the refiner may already have read it. Correct it with `/ai fix` once the report is in.
 
+#### The layout of descriptions and reports
+
+**The description.** After a refinement or design round, the description opens on a short **TLDR**, under the heading `**TLDR**, as of the last refinement or design round:`. The refiner or the architect writes it, in the ticket's language, in at most 10 lines and 1,000 characters: what the ticket changes, where it stands, and what is open for you (decided points to check, questions, open options, open risks). Then come, in this order:
+
+1. a collapsed **Full ticket** section, which holds the refined ticket, the design verdict, the technical design and the proposed split (each part collapsed in its turn), as they were shown before;
+2. the original request, collapsed;
+3. the **Cost so far** section, once a run has reported a cost;
+4. the **Next possible actions** block.
+
+Each refinement or design round rewrites the TLDR from its report; a report with no TLDR gives its `SUMMARY:` line instead. Nothing else rewrites it, so after the ticket leaves Refinement and Architecture, its status label and the "Next possible actions" block show where it stands. To edit the ticket before `/ai approve` (set the design verdict to `not needed`, delete a part, change a decided point), open "Full ticket" and edit inside it: the engine reads it as before. An edit of the TLDR is read by nobody, and the next round replaces it. Hidden `ai-harness:tldr` and `ai-harness:full` markers delimit the TLDR and the collapsed text; the agents get the full ticket without the TLDR. A description written before this layout keeps working as it is, and gets the layout at its next refinement or design round.
+
+**Agent reports.** A report of the refiner, the architect, the implementer, the reproducer or the resolver, and the reviewer's review on the pull request, whose visible text is over **1,500 characters** opens on its lead line (📝, 📐, …), unchanged, then the agent's TLDR (at most 5 lines for the implementer, the reviewer, the reproducer and the resolver). The lines that ask you to act stay visible after it: the `/ai fix A-n: (<letter>)` and `/ai fix TD-n: O-m` lines, and the challenger's items for you to decide. The rest of the report follows in a collapsed **Full report** section, then the CI handoff section (with its `/ai apply-ci` line and its patch) whole, then the usage footer and the "Next possible actions" block, as before. Visible text is the comment without its hidden markers, its usage footer and its "Next possible actions" block; the engine's 🤖 move note that a report carries counts toward it, and stays visible after **Full report**. A report of 1,500 characters or less, the question comments (❓), the engine's own replies and the `/ai ask` answers are posted as before.
+
 #### Ask or decide
 
 The **question policy** says how the refiner, the architect and the implementer treat an open point. Two keys of `.ai-harness/project.yaml` set it:

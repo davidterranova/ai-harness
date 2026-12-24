@@ -121,6 +121,7 @@ The order to keep is: open rows first, by impact, then done rows, by number. Sin
 | ☑ | 40 | ai-harness moves to `feature@11` | Friction (9 `/ai approve` after a clean refinement on 2026-12-23) | XS | 34 | #586 (PR #589) |
 | ☑ | 45 | The change of a plan item updates its row in the plan, so the retro reads a current Overview | Self-improvement (the Overview fell behind within hours) | S | – | #595 |
 | ☑ | 43 | Under `auto`, an open challenger `escalate` or `cut` finding on a ticket that needs a design goes to the architect | Friction (8 refinement rounds approved as written for an open finding on 2026-12-23) | L | 40, 41 | #593 |
+| ☑ | 46 | Long descriptions and comments open on a TLDR, with the full text collapsed | Friction (descriptions of 10 to 45 KB, reports over 4 KB) | L | – | #602 |
 | ☑ | 47 | Next possible actions put the expected step first, and say what each action does and where the ticket ends up | Friction (every command had the same weight; `/ai approve` named no target) | L | – | #603 |
 
 Sizes: XS under an hour, S a day or less, M a few days, L a week, XL more.
@@ -542,6 +543,20 @@ Where the board departs from the flowchart, on purpose:
 **Where.** `internal/dispatch/handed.go`, `internal/dispatch/automove.go`, `harness/prompts/architect.md`, `docs/usage.md`.
 
 **Size.** L. **Depends on** #40, #41 (done).
+
+### 46. Long descriptions and comments open on a TLDR, with the full text collapsed
+
+**Status: done** in #602. A refined or designed description opens on the refiner's or architect's TLDR, with the refined ticket, the design verdict, the design and the split in a collapsed "Full ticket" section; agent reports over 1,500 characters of visible text open on their lead line and TLDR, with the rest in a collapsed "Full report". Agents still get the full text without the TLDR, and old-layout descriptions keep working.
+
+**Problem.** Descriptions and the agents' reports grew to 10 to 45 KB per ticket: a person scrolls through requirements and design before finding what changed and what is asked of them.
+
+**Evidence.** #586, #588, #593, #594, #599: descriptions of 11.6 to 44.1 KB, and 2 to 5 bot comments over 4 KB each.
+
+**Proposal.** A TLDR written by the agent, in the ticket's language, delimited by engine markers; the full text in a collapsed section the readers unfold before reading.
+
+**Where.** `internal/dispatch/fold.go`, the report builders of `internal/dispatch`, `harness/prompts/`, `docs/usage.md`.
+
+**Size.** L.
 
 ### 47. Next possible actions put the expected step first, and say what each action does and where the ticket ends up
 

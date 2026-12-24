@@ -167,6 +167,7 @@ func fixSourceOf(rv forge.Review, pr forge.PullRequest) fixSource {
 		// in its heading.
 		src.Round, _ = strconv.Atoi(m[1])
 	}
+	_, text = unfoldReport(text) // #602: a folded review reads as the same review in the old layout
 	_, src.Findings = splitBlocking(text)
 	if len(src.Findings) == 0 {
 		// The engine read no blocking finding: the part quotes the review's findings text whole.

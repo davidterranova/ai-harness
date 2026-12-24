@@ -783,16 +783,7 @@ func (c *challengeRound) report(cut, drop int) (string, int) {
 			fmt.Fprintf(&b, "- **F-%d** (%s): %s\n", f.N, f.where(), firstLine(f.Proposed))
 		}
 	}
-	if len(decide) > 0 {
-		b.WriteString("\n**For you to decide**: none of these is in the description. To apply one, comment `/ai fix` with what you want, for example `/ai fix apply F-n`.\n\n")
-		for _, f := range decide {
-			fmt.Fprintf(&b, "- **F-%d** %s (%s): %s\n", f.N, f.Kind, f.where(), cutText(oneLine(f.Failure), cut))
-			if f.Reason != "" {
-				fmt.Fprintf(&b, "  _Not applied: %s._\n", strings.TrimRight(f.Reason, ". "))
-			}
-			fmt.Fprintf(&b, "  Proposed, to apply with `/ai fix apply F-%d`:\n\n%s\n", f.N, quote(cutText(f.Proposed, cut)))
-		}
-	}
+	b.WriteString(decideText(decide, cut))
 	if len(declined) > 0 {
 		b.WriteString("\n**Declined** by the refiner:\n\n")
 		for _, f := range declined {
@@ -809,6 +800,28 @@ func (c *challengeRound) report(cut, drop int) (string, int) {
 	}
 	b.WriteString("\n" + c.outcomeLine() + "\n")
 	return b.String(), left
+}
+
+// decideBlock is the round's "For you to decide" findings, "" when there is none: it stays visible in a
+// folded report (#602 FR-11).
+func (c *challengeRound) decideBlock(cut int) string {
+	return decideText(c.with(findingDecide), cut)
+}
+
+func decideText(decide []*challengeFinding, cut int) string {
+	if len(decide) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("\n**For you to decide**: none of these is in the description. To apply one, comment `/ai fix` with what you want, for example `/ai fix apply F-n`.\n\n")
+	for _, f := range decide {
+		fmt.Fprintf(&b, "- **F-%d** %s (%s): %s\n", f.N, f.Kind, f.where(), cutText(oneLine(f.Failure), cut))
+		if f.Reason != "" {
+			fmt.Fprintf(&b, "  _Not applied: %s._\n", strings.TrimRight(f.Reason, ". "))
+		}
+		fmt.Fprintf(&b, "  Proposed, to apply with `/ai fix apply F-%d`:\n\n%s\n", f.N, quote(cutText(f.Proposed, cut)))
+	}
+	return b.String()
 }
 
 // outcomeLine says what the challenge did. It never holds the text of a failed run (usage.Failure),

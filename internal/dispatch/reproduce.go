@@ -126,11 +126,11 @@ func didNotRun(err error) bool {
 func (r *stateRun) deliverReproduction(ctx context.Context, branch, report, command, output string) error {
 	s, number := r.s, r.is.Number
 	subject := fmt.Sprintf("test: reproduce #%d", number)
-	report = unwrapFence(report)
-	if m := commitLine.FindStringSubmatch(report); m != nil {
+	_, text := parseTLDR(unwrapFence(report)) // the TLDR is for the comment, not the commit (#602)
+	if m := commitLine.FindStringSubmatch(text); m != nil {
 		subject = strings.TrimSpace(m[1])
 	}
-	summary := unwrapFence(testLine.ReplaceAllString(commitLine.ReplaceAllString(report, ""), ""))
+	summary := unwrapFence(testLine.ReplaceAllString(commitLine.ReplaceAllString(text, ""), ""))
 	if _, err := s.States.Work.Commit(ctx, subject+"\n\n"+summary+fmt.Sprintf("\n\nRefs #%d", number)); err != nil {
 		return err
 	}
@@ -159,8 +159,7 @@ func (r *stateRun) deliverReproduction(ctx context.Context, branch, report, comm
 		to, _ := r.w.EventTarget(*next, workflow.EventAutoApproved)
 		b.WriteString(s.advance(ctx, number, r.w, *next, to, moveKey{entry: r.entry, round: r.round}, nil))
 	}
-	fmt.Fprintf(&b, "\n%s\n\n%s", r.reportClosing(), r.tag)
-	return s.finishRun(ctx, number, r.claim.ID, b.String())
+	return s.finishRun(ctx, number, r.claim.ID, r.foldRun(report, b.String(), "", fmt.Sprintf("\n%s\n\n%s", r.reportClosing(), r.tag)))
 }
 
 // ReproduceTask is the prompt of a reproduction round, cut like the implementer's (ticketTask).

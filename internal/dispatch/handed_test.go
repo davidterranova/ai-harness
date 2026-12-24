@@ -401,7 +401,7 @@ func TestHandedFindingsWholeAfterTheReportsCut(t *testing.T) {
 		fs = append(fs, &challengeFinding{N: n, Kind: kindEscalate, IDs: []string{"FR-1"}, Failure: huge, Proposed: huge, Status: findingDecide})
 	}
 	cr := &challengeRound{Outcome: ChallengeDone, Findings: fs}
-	if report := fitChallengedReport(cr, strings.Repeat("r", 30000), "", "closing", "tag"); strings.Count(report, huge) == 3 {
+	if report := fitChallengedReport(cr, strings.Repeat("r", 30000), "", "", "closing", "tag"); strings.Count(report, huge) == 3 {
 		t.Fatalf("the report was not cut; the test needs longer texts")
 	}
 	rec := newHandedRecord(handable(cr), "")

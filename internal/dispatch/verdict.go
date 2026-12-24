@@ -111,14 +111,12 @@ func renderVerdict(v designVerdict, size *sizeVerdict) string {
 
 // findVerdict locates the verdict block of a body, markers included, before the original request.
 func findVerdict(body string) (start, end int, ok bool) {
-	limit := len(body)
-	if i := strings.Index(body, originalBegin); i >= 0 {
-		limit = i
-	}
-	start = strings.Index(body[:limit], verdictBegin)
+	lo, limit := refinedBounds(body) // #602: after the TLDR, inside "Full ticket"
+	start = strings.Index(body[lo:limit], verdictBegin)
 	if start < 0 {
 		return 0, 0, false
 	}
+	start += lo
 	rel := strings.Index(body[start:limit], verdictEnd)
 	if rel < 0 {
 		return 0, 0, false

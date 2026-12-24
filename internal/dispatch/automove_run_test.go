@@ -353,7 +353,7 @@ func TestChallengedReportKeepsTheMoveNote(t *testing.T) {
 	marker := fmt.Sprintf(autoMoveFormat, workflow.EventAutoApproved, "refinement", "todo", 3, 1)
 	note := "\n🤖 **Moved by the engine**\n" + marker + "\n"
 
-	out := fitChallengedReport(cr, strings.Repeat("refined ", challengeReportLimit/4), note, "footer", "<!-- tag -->")
+	out := fitChallengedReport(cr, strings.Repeat("refined ", challengeReportLimit/4), "", note, "footer", "<!-- tag -->")
 
 	if len(out) > challengeReportLimit {
 		t.Errorf("report is %d bytes, over the limit %d", len(out), challengeReportLimit)

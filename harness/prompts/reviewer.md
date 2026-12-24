@@ -82,6 +82,9 @@ Finish with one of two formats, chosen from the round line and your verdict.
 The short format, only for `VERDICT: changes` in a round below the cap (r < n): only the implementer reads it, and it acts on the blocking findings. Write no change assessment and no `praise` comment. Its Requirements section lists only the requirements that are `not met` or `not verifiable`; when every requirement is met (you request changes for a bug or a missing test), it is one line saying that no requirement is `not met` or `not verifiable`, with no badge.
 
 ```
+TLDR:
+<at most 5 lines, in the ticket's language: what you found, and what is asked of the reader>
+
 **Previous findings**
 <in a later round only: one plain line per previous blocking finding>
 
@@ -100,6 +103,9 @@ VERDICT: changes
 The full format, for `VERDICT: approve` in any round, and for `VERDICT: changes` in the round at the cap (r = n, so round 1 of 1 too): a person reads it. It has every requirement with its badge, and at least one specific, sincere `praise` comment (no false praise). It does not repeat what earlier reviews found outside their blocking findings: those stay in the earlier reviews.
 
 ```
+TLDR:
+<at most 5 lines, in the ticket's language: what you found, and what is asked of the reader>
+
 <the change assessment: the five dimensions above, each with its score and justification>
 
 **Previous findings**
@@ -118,6 +124,8 @@ VERDICT: approve
 ```
 
 Leave out the **Previous findings** section in a round with no "Previous review" section.
+
+Both formats start with the `TLDR:` block: the line `TLDR:` (its text may start on the same line), then its lines, ended by a blank line. Write it in the ticket's language, in at most 5 lines: what you found, and what is asked of the reader. It must hold no engine marker (`<!-- ai-harness:… -->`) and no `<details>` or `</details>` tag. When the review the engine posts on the pull request is long, it opens on this TLDR and the rest is collapsed.
 
 In the Requirements section, `<badge>` is one of these three Markdown images, copied exactly (the alt text is the status):
 

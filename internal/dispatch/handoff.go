@@ -218,8 +218,7 @@ func (r *stateRun) handOver(ctx context.Context, branch string, pr forge.PullReq
 	if next != nil {
 		fmt.Fprintf(&b, "\nThe ticket moves to **%s**.\n", next.Column)
 	}
-	fmt.Fprintf(&b, "\n%s\n\n%s", r.closing(usage.OK), r.tag)
-	return s.finishRun(ctx, number, r.claim.ID, b.String())
+	return s.finishRun(ctx, number, r.claim.ID, r.foldRun(report, b.String(), "", fmt.Sprintf("\n%s\n\n%s", r.closing(usage.OK), r.tag)))
 }
 
 // waitForPerson ends a run whose only changes were to CI files on a branch with no open pull request
@@ -235,9 +234,10 @@ func (r *stateRun) waitForPerson(ctx context.Context, report string) error {
 	if _, summary, ok := reportParts(report); ok && summary != "" {
 		fmt.Fprintf(&b, "\n%s\n", summary)
 	}
-	fmt.Fprintf(&b, "\n%s\n%s\n\n%s", ciSection(r.ci, ciNotInBranch, "in a pull request of your own"), r.closing(usage.OK), r.tag)
+	ci := "\n" + ciSection(r.ci, ciNotInBranch, "in a pull request of your own")
 	s.Log.Info("CI-only run waits for a person", "issue", number, "agent", r.agent.Name, "paths", r.ci.paths())
-	return s.finishRun(ctx, number, r.claim.ID, b.String())
+	// The lead line holds `/ai apply-ci <digest>`, and the CI section stays whole after "Full report" (FR-17).
+	return s.finishRun(ctx, number, r.claim.ID, r.foldRun(report, b.String(), ci, fmt.Sprintf("\n%s\n\n%s", r.closing(usage.OK), r.tag)))
 }
 
 // waitingStep is the first line of the report of waitForPerson: `/ai apply-ci <digest>` for a shown

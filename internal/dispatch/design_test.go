@@ -142,7 +142,7 @@ func TestArchitectWritesTheDesignAfterTheTicket(t *testing.T) {
 		t.Fatalf("architect: %t %v", ran, err)
 	}
 
-	got := body(t, mem, 5)
+	got := flatBody(t, mem, 5)
 	if strings.Count(got, designBegin) != 1 || strings.Count(got, designEnd) != 1 || !strings.Contains(got, "- **O-1** A flat CLI") || strings.Contains(got, "**TD-") {
 		t.Fatalf("the body holds one design with an option and no decision:\n%s", got)
 	}

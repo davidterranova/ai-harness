@@ -194,7 +194,10 @@ func (r *stateRun) review(ctx context.Context) error {
 		return &reportError{"the reviewer did not end with a VERDICT: approve or VERDICT: changes line"}
 	}
 	verdict := strings.ToLower(m[1])
-	body := strings.TrimSpace(verdictLine.ReplaceAllString(res.Text, ""))
+	tldr, rest := commentTLDR(res.Text, func(p []string) {
+		s.Log.Warn("the report's TLDR is not used", "issue", number, "agent", r.agent.Name, "problems", strings.Join(p, " "))
+	})
+	body := strings.TrimSpace(verdictLine.ReplaceAllString(rest, ""))
 
 	// The ticket's status, not the review state, sends the work back. Gitea refuses "request changes"
 	// from a pull request's own author, which the bot is when the implementer opened it.
@@ -211,7 +214,9 @@ func (r *stateRun) review(ctx context.Context) error {
 	// ticket go back as before.
 	about, code := splitBlocking(body)
 	fix := fixable && verdict == "changes" && rounds < roundCap && (len(code) > 0 || len(about) == 0)
-	text := head + "\n\n" + body
+	// The review is folded as a report comment (#602 TD-5): the heading leads, the marker and the closing
+	// stay after "Full report".
+	view := reportView{Lead: head, TLDR: tldr, Full: "\n\n" + body}
 	var entry int64
 	if verdict == "changes" {
 		// Every review that requests changes carries the marker, the one at the cap included: a grant of
@@ -221,9 +226,10 @@ func (r *stateRun) review(ctx context.Context) error {
 			return fmt.Errorf("label events of #%d: %w", number, err)
 		}
 		entry = entryID(events, r.state.Label)
-		text += "\n\n" + fmt.Sprintf(reviewMarkerFmt, number, entry, rounds, reviewed)
+		view.Tail += "\n\n" + fmt.Sprintf(reviewMarkerFmt, number, entry, rounds, reviewed)
 	}
-	if err := s.T.CreateReview(ctx, pr.Number, state, text+"\n\n"+r.closing(usage.OK)); err != nil {
+	view.Tail += "\n\n" + r.closing(usage.OK)
+	if err := s.T.CreateReview(ctx, pr.Number, state, foldReport(view, reportLimit)); err != nil {
 		return fmt.Errorf("post the review: %w", err)
 	}
 	// Recorded at once, in a comment of its own: a failure later in the run keeps the round counted.
@@ -414,7 +420,7 @@ func ReviewTask(repo string, is forge.Issue, pr forge.PullRequest, checks string
 	t := task{
 		fixed(instructionsPart, "", fmt.Sprintf("This is review round %d of %d.\n\nReview pull request #%d of the repository %s: branch `%s` into `%s`. The branch is checked out in the current directory; %s\n\n",
 			rr.Round, rr.Cap, pr.Number, repo, pr.Head, pr.Base, changeInstructions(pr, rr))),
-		clipped(ticketBodyPart, rankTicketBody, fmt.Sprintf("## Ticket #%d: %s\n\n", is.Number, is.Title), nextactions.Strip(is.Body), noLimit, "\n\n"),
+		clipped(ticketBodyPart, rankTicketBody, fmt.Sprintf("## Ticket #%d: %s\n\n", is.Number, is.Title), taskDescription(is.Body), noLimit, "\n\n"),
 		clipped(descriptionPart, rankDescription, "## Pull request description\n\n", nextactions.Strip(pr.Body), noLimit, "\n\n"),
 		fixed(checksPart, "", "## Checks\n\n"+checks+"\n"),
 	}

@@ -53,6 +53,8 @@ var (
 // designReport is an architect's report. Subtickets is the architect's own split, which replaces the
 // one in the ticket; SplitWhy says why (FR-26, FR-27).
 type designReport struct {
+	// TLDR is the report's `TLDR:` block (#602), empty when it gave none.
+	TLDR       string
 	Summary    string
 	SplitWhy   string
 	Design     string
@@ -68,7 +70,9 @@ func parseDesign(text string) (designReport, bool) {
 	var subs []*strings.Builder
 	cur := &design
 	found := false
-	for _, line := range strings.Split(unwrapFence(text), "\n") {
+	tldr, text := parseTLDR(unwrapFence(text))
+	out.TLDR = tldr
+	for _, line := range strings.Split(text, "\n") {
 		trimmed := strings.TrimRight(line, " \t\r")
 		switch {
 		case found && subticketLine.MatchString(trimmed):
@@ -117,11 +121,23 @@ func (d designReport) designProblems() []string {
 			out = append(out, fmt.Sprintf("The design must not contain the engine marker `%s`.", m))
 		}
 	}
-	return out
+	return append(out, tldrProblems(d.TLDR)...) // FR-5
 }
 
+// descriptionTLDR is the TLDR the round writes in the description: the report's, or else its summary (FR-4).
+func (d designReport) descriptionTLDR() string {
+	if d.TLDR != "" {
+		return d.TLDR
+	}
+	return d.Summary
+}
+
+// archDecidedHead heads the architect's decided points in its report; it says how to overturn one, so
+// it stays visible in a folded report (FR-11).
+const archDecidedHead = "**Decided by the architect**, where no person chose. To overturn one, comment `/ai fix TD-n: O-m` with the option you want"
+
 // engineMarkers are what the engine writes into a body and reads back: the agent must not write them.
-var engineMarkers = []string{designBegin, designEnd, verdictBegin, verdictEnd, originalBegin, originalEnd, subticketBegin, subticketEnd}
+var engineMarkers = []string{designBegin, designEnd, verdictBegin, verdictEnd, originalBegin, originalEnd, subticketBegin, subticketEnd, tldrBegin, tldrEnd, fullBegin, fullEnd}
 
 // splitProblems lists what keeps the architect's split from being delivered (FR-28, FR-29): each part
 // follows the template and ends with its technical design slice; the parts cover every FR and AC of
@@ -280,14 +296,12 @@ func trimmed(lines []string) []string {
 
 // findDesign locates the design block of a body, markers included, before the original request.
 func findDesign(body string) (start, end int, ok bool) {
-	limit := len(body)
-	if i := strings.Index(body, originalBegin); i >= 0 {
-		limit = i
-	}
-	start = strings.Index(body[:limit], designBegin)
+	lo, limit := refinedBounds(body) // #602: after the TLDR, inside "Full ticket"
+	start = strings.Index(body[lo:limit], designBegin)
 	if start < 0 {
 		return 0, 0, false
 	}
+	start += lo
 	rel := strings.Index(body[start:limit], designEnd)
 	if rel < 0 {
 		return 0, 0, false
@@ -424,11 +438,13 @@ func (r *stateRun) deliverDesign(ctx context.Context, rep designReport, handed *
 	if err != nil {
 		return fmt.Errorf("read the description of #%d before writing the design: %w", number, err)
 	}
-	body := insertDesign(current.Body, renderDesign(rep.Design))
-	before := currentSplit(current.Body)
+	_, flat := unfoldDescription(current.Body) // #602: edited in the old layout, written in the new one
+	body := insertDesign(flat, renderDesign(rep.Design))
+	before := currentSplit(flat)
 	if len(rep.Subtickets) > 0 {
 		body = replaceSplit(body, rep.Subtickets)
 	}
+	body = foldDescription(rep.descriptionTLDR(), body) // FR-3
 	if got, _ := currentDesign(body); got != rep.Design {
 		return fmt.Errorf("the design was not written in the description of #%d: the description the engine built holds no design block, or another one; the description is unchanged, and `/ai retry` writes the design again", number)
 	}
@@ -453,14 +469,17 @@ func (r *stateRun) deliverDesign(ctx context.Context, rep designReport, handed *
 	if len(rep.Subtickets) > 0 {
 		writeSplitChange(&b, before, rep.Subtickets, rep.SplitWhy, split)
 	}
+	v := reportView{TLDR: rep.descriptionTLDR()}
 	if decided := decidedDecisions(rep.Design); len(decided) > 0 {
-		writeList(&b, "**Decided by the architect**, where no person chose. To overturn one, comment `/ai fix TD-n: O-m` with the option you want", "", decided)
+		writeList(&b, archDecidedHead, "", decided)
+		v.Keep = append(v.Keep, archDecidedHead+".")
 	}
 	writeList(&b, "**Options still open**", "No option is left open.", openOptions(rep.Design))
 	writeList(&b, "**Not covered yet** (functional and non-functional requirements)", "Every requirement is covered by a decision.", uncoveredRequirements(rep.Design))
-	b.WriteString(note)
-	fmt.Fprintf(&b, "\n%s\n\n%s", r.reportClosing(), r.tag)
-	if err := s.finishRun(ctx, number, r.claim.ID, b.String()); err != nil {
+	view := newReportView(b.String())
+	v.Lead, v.Full = view.Lead, view.Full
+	v.Note, v.Tail = note, fmt.Sprintf("\n%s\n\n%s", r.reportClosing(), r.tag)
+	if err := s.finishRun(ctx, number, r.claim.ID, foldReport(v, reportLimit)); err != nil {
 		return err
 	}
 	s.Log.Info("design delivered", "issue", number, "agent", r.agent.Name, "open_options", len(openOptions(rep.Design)))

@@ -103,6 +103,13 @@ func body(t *testing.T, mem *forge.Memory, n int64) string {
 	return strings.TrimRight(nextactions.Strip(rawBody(t, mem, n)), "\n") + "\n"
 }
 
+// flatBody is body in the old layout (#602): without the TLDR and the "Full ticket" markup.
+func flatBody(t *testing.T, mem *forge.Memory, n int64) string {
+	t.Helper()
+	_, flat := unfoldDescription(body(t, mem, n))
+	return flat
+}
+
 func rawBody(t *testing.T, mem *forge.Memory, n int64) string {
 	t.Helper()
 	is, err := mem.GetIssue(context.Background(), n)
@@ -124,7 +131,7 @@ func TestRefinerRewritesTheTicketAndKeepsTheOriginal(t *testing.T) {
 		t.Fatalf("refiner: %t %v", ran, err)
 	}
 
-	got := body(t, mem, 5)
+	got := flatBody(t, mem, 5)
 	if !strings.HasPrefix(got, "## Summary\nMaintainers need the board as CSV to report on it (v1).") {
 		t.Fatalf("the body must start with the refined ticket:\n%s", got)
 	}

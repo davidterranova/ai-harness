@@ -593,7 +593,7 @@ func resolveTask(repo, base, head string, conflicts []string, cmd Command) strin
 	if g := strings.TrimSpace(cmd.Args); g != "" {
 		fmt.Fprintf(&b, "\n## Guidance from @%s\n\n%s\n", cmd.Author, g)
 	}
-	b.WriteString("\n## Report\n\nThis report replaces the `COMMIT:` report of your instructions: write no `COMMIT:` line, the engine writes the merge's message. Finish with one line per conflicting file, `<path>: <how you resolved it>`, then the other files you changed and why. If a conflict needs a decision only a person can make, end with a `NEEDS_INPUT:` line that asks it instead.\n")
+	b.WriteString("\n## Report\n\nThis report replaces the `COMMIT:` report of your instructions: write no `COMMIT:` line, the engine writes the merge's message. Start it with a `TLDR:` block of at most 5 lines, in the language of the pull request, ended by a blank line: what happened, and what is asked of the reader. Then finish with one line per conflicting file, `<path>: <how you resolved it>`, then the other files you changed and why. If a conflict needs a decision only a person can make, end with a `NEEDS_INPUT:` line that asks it instead.\n")
 	return b.String()
 }
 
@@ -627,6 +627,8 @@ func (rr *resolveRun) report(sha string, out attemptOutcome, other []string, ciN
 	if first == "" {
 		first = out.text
 	}
+	tldr, bad := r.reportTLDR(first) // #602: for the comment, not the agent's notes
+	_, first = parseTLDR(first)
 	how, rest := resolutions(first, rr.conflicts)
 	b.WriteString("**Conflicting files**\n\n")
 	for _, p := range rr.conflicts {
@@ -662,13 +664,18 @@ func (rr *resolveRun) report(sha string, out attemptOutcome, other []string, ciN
 	if fix := strings.TrimSpace(out.text); out.lastFailed != "" && out.text != first && fix != "" {
 		rest = strings.TrimSpace(rest + "\n\n**The fix the check required:** " + unwrapFence(fix))
 	}
+	if bad != "" {
+		rest = strings.TrimSpace(bad + "\n\n" + rest)
+	}
 	if rest != "" {
 		fmt.Fprintf(&b, "\n<details><summary>The agent's other notes</summary>\n\n%s\n\n</details>\n", rest)
 	}
-	if ciNote != "" {
-		fmt.Fprintf(&b, "\n> ⚠️ %s\n", ciNote)
+	v := newReportView(b.String())
+	v.TLDR = tldr
+	if ciNote != "" { // it may hold the CI handoff section, which stays whole after "Full report" (FR-17)
+		v.CI = fmt.Sprintf("\n> ⚠️ %s\n", ciNote)
 	}
-	return b.String()
+	return foldReport(v, reportLimit)
 }
 
 // asked ends a run whose agent asked a question (EC-13): the command has no question round, so the

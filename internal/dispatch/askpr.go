@@ -134,6 +134,6 @@ func pullSections(pa pullAsk) task {
 	d.name = linkedDiscussionPart
 	d.head = fmt.Sprintf("\n## Discussion of ticket #%d (the agents' reports and the answers to their questions)\n\n", pa.Ticket.Number)
 	return append(t,
-		clipped(linkedTicketBodyPart, rankTicketBody, fmt.Sprintf("\n## Linked ticket #%d: %s\n\n", pa.Ticket.Number, pa.Ticket.Title), nextactions.Strip(pa.Ticket.Body), noLimit, "\n"),
+		clipped(linkedTicketBodyPart, rankTicketBody, fmt.Sprintf("\n## Linked ticket #%d: %s\n\n", pa.Ticket.Number, pa.Ticket.Title), taskDescription(pa.Ticket.Body), noLimit, "\n"),
 		d)
 }
