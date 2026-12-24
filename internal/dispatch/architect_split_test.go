@@ -2,6 +2,7 @@ package dispatch
 
 import (
 	"context"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/nextactions"
 	"strings"
 	"testing"
 
@@ -104,7 +105,7 @@ func TestArchitectWithoutPartsLeavesTheSplitAsItIs(t *testing.T) {
 	if got != wantBody {
 		t.Fatalf("only the design changes:\n%s", got)
 	}
-	if c := lastComment(mem, 5); strings.Contains(c, "**Split**") {
+	if c := nextactions.Strip(lastComment(mem, 5)); strings.Contains(c, "**Split**") {
 		t.Errorf("the report says nothing of a split that did not change:\n%s", c)
 	}
 	if !strings.Contains(runner.tasks[0], "#### Handle empty boards (written by the architect)") {

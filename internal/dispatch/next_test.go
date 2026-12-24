@@ -127,7 +127,7 @@ func TestAQuestionAndAFailureEndWithTheBlock(t *testing.T) {
 		{name: "a question", replies: []agent.Result{{Text: "NEEDS_INPUT: Which format?"}},
 			want: []string{"Answer in a plain comment (no `/ai`)"}, label: "ai/needs-input"},
 		{name: "a failure", replies: []agent.Result{{Text: "nothing useful"}, {Text: "still nothing"}},
-			want: []string{"Read the failure comment, then `/ai retry`"}, label: "ai/failed"},
+			want: []string{"`ai/failed`: the last run failed. Read the failure comment"}, label: "ai/failed"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

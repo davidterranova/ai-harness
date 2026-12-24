@@ -44,9 +44,6 @@ func ReviewsWork(w workflow.Workflow, st workflow.State) bool {
 	return st.OnEnter != nil && ok && back.OnEnter != nil && back.OnEnter.Agent == Implementer
 }
 
-// resolveLine offers `/ai resolve-conflicts`; it is listed where ReviewsWork holds.
-const resolveLine = "- `/ai resolve-conflicts [guidance]`: when the pull request conflicts with its base, merge the base into its branch and have the implementer resolve the conflicts. The ticket stays here, and no review round is counted.\n"
-
 // autoResolveLine is what a ticket in review under `auto` gets about conflicts (FR-14 of #569): the
 // engine merges the base by itself, once for each tip of the base.
 const autoResolveLine = "🤖 Under `auto`, when the pull request conflicts with its base, the engine merges the base into its branch by itself, once for each tip of the base, and the implementer resolves the conflicts. `/ai resolve-conflicts <guidance>` steers it.\n"
@@ -86,6 +83,12 @@ type Ticket struct {
 	ReviewStop *ReviewStop
 	// Autonomy is the ticket's involvement level and where it comes from; nil leaves it out.
 	Autonomy *Autonomy
+	// Approval is what `/ai approve` would do with the ticket as it is now (dispatch's routing); nil
+	// when it is unknown, and the block then names the approved state and the design diversion.
+	Approval *Approval
+	// InComment marks the block of a comment: it then names the state it was built for, and points to
+	// the description, which holds the current block (FR-13 of #603).
+	InComment bool
 }
 
 // Autonomy is a ticket's involvement level (guided, standard or auto) and where it comes from.
@@ -139,29 +142,16 @@ func subject(t Ticket) string {
 	return "This ticket"
 }
 
-const askLine = "- `/ai ask <question>`: ask the assistant about this ticket. It answers in a comment and changes nothing.\n"
-
 func writeDone(b *strings.Builder, t Ticket) {
 	fmt.Fprintf(b, "%s is done: nothing is left to move or run.\n\n", subject(t))
-	b.WriteString("**Commands** (comment on the ticket):\n\n" + askLine)
+	b.WriteString("**Other commands** (comment on the ticket):\n\n" + t.askEntry().line())
+	b.WriteString("\n" + migrateLine)
+	writeStateLine(b, t)
 	writeWaiting(b, t.Waiting)
 }
 
-func (t Ticket) split() bool {
-	return t.Workflow.SplitState != "" && t.State.ID == t.Workflow.SplitState
-}
-
-// startMove is the move `/ai start` makes in the workflow: from the first state it moves a ticket out
-// of, which is where the parts of a split wait.
-func startMove(w workflow.Workflow) (workflow.State, workflow.Move, bool) {
-	for _, st := range w.States {
-		if m, ok := w.MoveFor(st, workflow.VerbStart); ok {
-			return st, m, true
-		}
-	}
-	return workflow.State{}, workflow.Move{}, false
-}
-
+// writeOpen writes the block of an open ticket: its state, then the expected step and the other
+// commands, each with its outcome (TD-4 of #603).
 func writeOpen(b *strings.Builder, t Ticket) {
 	fmt.Fprintf(b, "%s is in **%s** (`%s`), workflow `%s`.\n", subject(t), t.State.Column, t.State.Label, t.Workflow.Ref())
 	if t.Autonomy != nil {
@@ -176,129 +166,10 @@ func writeOpen(b *strings.Builder, t Ticket) {
 	if len(t.WaitsFor) > 0 {
 		fmt.Fprintf(b, "\n⏳ It waits for %s, the open issues that block it: `/ai start` moves it only once they are closed or the dependency is removed.\n", Refs(t.WaitsFor))
 	}
-	writeLabels(b, t)
-	writeMoves(b, t)
-	if h := t.State.OnEnter; h != nil {
-		fmt.Fprintf(b, "\n**Agent:** the `%s` agent works in this state. Its report follows in a comment.\n", h.Agent)
-	}
-	b.WriteString("\n**Commands** (comment on the ticket):\n\n")
-	for _, c := range commands(t) {
-		b.WriteString(c)
-	}
+	writeCommands(b, t)
+	writeStateLine(b, t)
 	writePatches(b, t.Patches)
 	writeSuites(b, t.Suites)
-}
-
-// labelAdvice is what each ai/* label asks of the user, in the order the labels are shown.
-var labelAdvice = []struct{ label, text string }{
-	{LabelWorking, "an agent is working. Wait for its report in a comment, or `/ai stop` it."},
-	{LabelNeedsInput, "the agent asked a question. Answer in a plain comment (no `/ai`), or `/ai fix <instructions>`."},
-	{LabelFailed, "the last run failed. Read the failure comment, then `/ai retry`."},
-	{LabelDeferred, "the agent waits for the usage limit to reset, and runs again by itself after it. `/ai retry` runs it now, `/ai stop` cancels it."},
-	{LabelPaused, "agents are paused on this ticket. Comment `/ai resume` to resume."},
-}
-
-// reviewStopAdvice is what ai/needs-input asks of the user on a ticket stopped at the review round
-// cap, in place of an answer to a question.
-const reviewStopAdvice = "the review round cap was reached. Use `/ai retry --rounds` below, merge the pull request, fix it by hand, or `/ai fix <what to do>`."
-
-func writeLabels(b *strings.Builder, t Ticket) {
-	var lines []string
-	for _, a := range labelAdvice {
-		if !t.has(a.label) {
-			continue
-		}
-		text := a.text
-		if a.label == LabelNeedsInput && t.ReviewStop != nil {
-			text = reviewStopAdvice
-		}
-		lines = append(lines, fmt.Sprintf("- `%s`: %s\n", a.label, text))
-	}
-	if len(lines) > 0 {
-		b.WriteString("\n**What the labels ask of you:**\n\n" + strings.Join(lines, ""))
-	}
-}
-
-// writeMoves lists the moves a command makes. The engine declines them while an agent works.
-func writeMoves(b *strings.Builder, t Ticket) {
-	moves := t.Workflow.MoveCommands(t.State)
-	switch {
-	case len(moves) == 0 && t.split():
-		b.WriteString("\n**Move the ticket:** no command moves it; the engine does once its parts are done.\n")
-		return
-	case len(moves) == 0:
-		b.WriteString("\n**Move the ticket:** no move command (`/ai start`, `design`, `refine`, `reproduce`, `back`) applies from here.\n")
-		return
-	case t.has(LabelWorking):
-		b.WriteString("\n**Move the ticket:** wait for the agent's report, or `/ai stop` it, then comment a command.\n")
-		return
-	}
-	b.WriteString("\n**Move the ticket** (comment the command):\n\n")
-	for _, m := range moves {
-		fmt.Fprintf(b, "- `/ai %s`: move it to **%s**.\n", m.Verb, m.To.Column)
-	}
-}
-
-// commands lists the `/ai` commands the engine accepts for the ticket in its state and with its
-// labels (see the dispatch package for the rules); the ones it would decline are left out.
-func commands(t Ticket) []string {
-	working, paused := t.has(LabelWorking), t.has(LabelPaused)
-	hook := t.State.OnEnter
-	out := []string{askLine}
-	if t.plans() && !working {
-		out = append(out, "- `/ai approve`: approve the refined or designed ticket and move it on.\n")
-		if line, ok := approveStartLine(t.Workflow, t.State); ok {
-			out = append(out, line)
-		}
-	}
-	if from, m, ok := startMove(t.Workflow); ok && t.split() {
-		out = append(out, fmt.Sprintf("- `/ai start`: start every part still in **%s** that no open issue blocks: each moves to **%s**, as `/ai start` on the part would. A blocked part waits until its blockers are closed or the dependency is removed.\n", from.Column, m.To.Column))
-	}
-	back, canBack := t.Workflow.ReworkTarget(t.State)
-	switch {
-	case t.plans() && !working && !paused: // planAgain refuses a paused or working ticket
-
-		out = append(out, fmt.Sprintf("- `/ai fix <what to change>`: the `%s` agent runs again with your feedback.\n", hook.Agent))
-	case !t.plans() && hook != nil && canBack: // a state with no agent has no work to send back
-		out = append(out, fmt.Sprintf("- `/ai fix <what to change>`: send the ticket back to **%s** with your instructions.\n", back.Column))
-	}
-	if ReviewsWork(t.Workflow, t.State) && !working && !paused {
-		out = append(out, resolveLine)
-	}
-	if hook != nil && !paused && !working {
-		out = append(out, fmt.Sprintf("- `/ai retry`: run the `%s` agent again.\n", hook.Agent))
-		if stop := t.ReviewStop; stop != nil {
-			out = append(out, reviewStopLine(*stop))
-		}
-	}
-	if working || (hook != nil && !paused) {
-		out = append(out, "- `/ai stop`: pause the agents on this ticket (adds `ai/paused`).\n")
-	}
-	if paused {
-		out = append(out, "- `/ai resume`: remove `ai/paused` and start the agent due in this state.\n")
-	}
-	if !working {
-		out = append(out, "- `/ai migrate <workflow>@<version>`: follow another version of a workflow from now on.\n")
-	}
-	return out
-}
-
-// approveStartLine offers `/ai approve --start` where the state an approval leads to has a `/ai
-// start` move.
-func approveStartLine(w workflow.Workflow, st workflow.State) (string, bool) {
-	next, ok := w.ApprovedState(st)
-	if !ok {
-		return "", false
-	}
-	m, ok := w.MoveFor(next, workflow.VerbStart)
-	if !ok {
-		return "", false
-	}
-	line := fmt.Sprintf("- `/ai approve --start`: approve the ticket and start it at once: it moves to **%s**, then to **%s**, as `/ai start` would. A split starts every part that no open issue blocks.", next.Column, m.To.Column)
-	if design, gated := w.DesignRequiredTarget(st); gated {
-		line += fmt.Sprintf(" A `required` design verdict sends the ticket to **%s** instead, unstarted.", design.Column)
-	}
-	return line + "\n", true
 }
 
 // locate finds the one block of a text: where it starts and where it ends, end marker included.

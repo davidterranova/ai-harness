@@ -54,15 +54,6 @@ func (r ReviewStop) Effect() string {
 	return fmt.Sprintf("the implementer fixes the last review's findings without a new review, then the reviewer and the implementer go on for up to %d more %s.", r.Rounds, rounds)
 }
 
-// reviewStopLine is the block's line for the command a stop at the cap suggests.
-func reviewStopLine(r ReviewStop) string {
-	line := fmt.Sprintf("- `%s`: %s", r.Command(), r.Effect())
-	if r.RaiseCeiling {
-		line += " " + RaiseCeilingAdvice
-	}
-	return line + "\n"
-}
-
 // Marker is the hidden record of the stop, for the reviewer's run comment of ticket in the stay in
 // review entry.
 func (r ReviewStop) Marker(ticket, entry int64) string {

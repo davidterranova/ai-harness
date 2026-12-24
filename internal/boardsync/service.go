@@ -44,6 +44,10 @@ type Service struct {
 	// Autonomy reads a ticket's involvement level for the block (dispatch.Service.TicketAutonomy, which
 	// cmd/harness gives it). Nil leaves the level out of the block.
 	Autonomy func(ctx context.Context, ticket int64) (nextactions.Autonomy, error)
+	// Approval routes `/ai approve` for the block (dispatch.Service.ApprovalRoute, which cmd/harness
+	// gives it), so the block names the target the approval would choose. It is called only when the
+	// block lists `/ai approve`; nil, or a failure (logged), leaves the route unknown.
+	Approval func(ctx context.Context, is forge.Issue) (nextactions.Approval, error)
 
 	labels     map[string]forge.Label
 	snap       *snapshot
@@ -329,6 +333,13 @@ func (s *Service) syncNextActions(ctx context.Context, number int64, d Decision)
 				s.log.Warn("cannot read the involvement level for the next-actions block", "issue", number, "error", err)
 			} else {
 				t.Autonomy = &a
+			}
+		}
+		if s.Approval != nil && t.ListsApprove() {
+			if a, err := s.Approval(ctx, is); err != nil {
+				s.log.Warn("cannot route the approval for the next-actions block", "issue", number, "error", err)
+			} else {
+				t.Approval = &a
 			}
 		}
 		if !is.Open {

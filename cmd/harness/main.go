@@ -223,6 +223,10 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 		svc.Bot, next.Bot = bot, bot
 		svc.Autonomy = levelReader(client, cat, proj, bot, getenv, log)
 		next.Autonomy = svc.Autonomy
+		if agentsErr == nil {
+			svc.Approval = approvalReader(client, cat, proj, agents, bot, getenv, log)
+			next.Approval = svc.Approval
+		}
 		actor := ""
 		if *sender != "" && !strings.EqualFold(*sender, bot) {
 			actor = workflow.ActorHuman
@@ -266,6 +270,10 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 		svc.Bot, next.Bot = bot, bot // the harness's own pull requests get the next-actions block
 		svc.Autonomy = levelReader(client, cat, proj, bot, getenv, log)
 		next.Autonomy = svc.Autonomy
+		if agentsErr == nil {
+			svc.Approval = approvalReader(client, cat, proj, agents, bot, getenv, log)
+			next.Approval = svc.Approval
+		}
 		synced, failed, err := svc.Reconcile(ctx, time.Now().Add(-*closedSince))
 		if err != nil {
 			return err

@@ -1,0 +1,327 @@
+package nextactions
+
+import (
+	"os"
+	"strings"
+	"testing"
+
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
+)
+
+func catalog(t *testing.T) workflow.Catalog {
+	t.Helper()
+	cat, err := workflow.LoadCatalog(os.DirFS("../../harness/workflows"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cat
+}
+
+func catState(t *testing.T, ref workflow.Ref, id string) (workflow.Workflow, workflow.State) {
+	t.Helper()
+	w, ok := catalog(t).Get(ref)
+	if !ok {
+		t.Fatalf("no %s", ref)
+	}
+	st, ok := w.StateByID(id)
+	if !ok {
+		t.Fatalf("no state %s", id)
+	}
+	return w, st
+}
+
+// sections splits an open ticket's block into its expected section and its other commands.
+func sections(t *testing.T, block string) (expected, other string) {
+	t.Helper()
+	e := strings.Index(block, "**Expected next step:**")
+	o := strings.Index(block, "**Other commands**")
+	if e < 0 || o < e {
+		t.Fatalf("no expected or other section:\n%s", block)
+	}
+	return block[e:o], block[o:]
+}
+
+func commandLines(block string) []string {
+	var out []string
+	for _, l := range strings.Split(block, "\n") {
+		if strings.HasPrefix(l, "- `/ai ") {
+			out = append(out, l)
+		}
+	}
+	return out
+}
+
+// wantExpected is the first command or step FR-2 of #603 gives for a ticket with no or one ai/* label.
+func wantExpected(w workflow.Workflow, st workflow.State, label string) string {
+	if label != "" {
+		return "`" + label + "`"
+	}
+	t := Ticket{Workflow: w, State: st, Plans: planner}
+	switch {
+	case t.plans():
+		return "- `/ai approve`"
+	case ReviewsWork(w, st):
+		return "- Merge the pull request."
+	case t.split():
+		return "- Wait for the parts"
+	}
+	if _, ok := w.MoveFor(st, workflow.VerbStart); ok {
+		return "- `/ai start`"
+	}
+	if st.OnEnter != nil {
+		return "- `/ai retry`"
+	}
+	if ms := w.MoveCommands(st); len(ms) > 0 {
+		return "- `/ai " + ms[0].Verb + "`"
+	}
+	return "- No step is expected here"
+}
+
+// AC-1, AC-2, AC-3 of #603: every state of every workflow of the catalog, with no ai/* label and
+// with each one in turn.
+func TestBlockOverTheCatalog(t *testing.T) {
+	cat := catalog(t)
+	labels := []string{"", LabelWorking, LabelPaused, LabelDeferred, LabelFailed, LabelNeedsInput}
+	for _, w := range cat.All() {
+		ref := w.Ref()
+		for _, st := range w.States {
+			if st.ID == w.ClosedState {
+				continue
+			}
+			for _, label := range labels {
+				var ls []string
+				if label != "" {
+					ls = []string{label}
+				}
+				t.Run(ref.String()+"/"+st.ID+"/"+label, func(t *testing.T) {
+					got := Build(Ticket{Workflow: w, State: st, Open: true, Labels: ls, Plans: planner, Autonomy: &Autonomy{Level: "auto"}})
+					expected, _ := sections(t, got)
+					first := strings.SplitN(strings.TrimPrefix(expected, "**Expected next step:**\n\n"), "\n", 2)[0]
+					if want := wantExpected(w, st, label); !strings.Contains(first, want) {
+						t.Errorf("first step %q, want %q in:\n%s", first, want, got)
+					}
+					if cmd := labelCommand[label]; cmd != "" && (st.OnEnter != nil || label == LabelWorking || label == LabelPaused) && !strings.Contains(expected, cmd) {
+						t.Errorf("the expected step misses %q:\n%s", cmd, got)
+					}
+					for _, l := range commandLines(got) {
+						if !strings.Contains(l, "**Then:**") || !namesState(l) {
+							t.Errorf("line names no state afterwards: %s", l)
+						}
+						if !strings.Contains(l, "agent") {
+							t.Errorf("line names no agent: %s", l)
+						}
+					}
+				})
+			}
+		}
+	}
+}
+
+func TestBlockNamedCases(t *testing.T) {
+	f11 := workflow.Ref{Name: "feature", Version: 11}
+	auto := &Autonomy{Level: "auto"}
+	tests := []struct {
+		name     string
+		ref      workflow.Ref
+		state    string
+		labels   []string
+		autonomy *Autonomy
+		approval func(w workflow.Workflow) *Approval
+		waits    []int64
+		check    func(t *testing.T, block, expected, other string)
+	}{
+		{name: "AC-4 failed lists retry once, in the expected step", ref: f11, state: "in-progress", labels: []string{LabelFailed},
+			check: func(t *testing.T, b, e, o string) {
+				if strings.Count(b, "`/ai retry`") != 1 || !strings.Contains(e, "- `/ai retry`: run the `implementer` agent again.") {
+					t.Errorf("retry is not once in the expected section:\n%s", b)
+				}
+				for _, l := range commandLines(e) {
+					if strings.HasPrefix(l, "- `/ai retry`") && !strings.Contains(l, "`ai/failed`") {
+						t.Errorf("the retry line names no label: %s", l)
+					}
+				}
+			}},
+		{name: "AC-5 paused and failed expect resume", ref: f11, state: "in-progress", labels: []string{LabelPaused, LabelFailed},
+			check: func(t *testing.T, b, e, o string) {
+				if !strings.Contains(e, "- `/ai resume`") || strings.Contains(b, "`/ai retry`") || !strings.Contains(e, "Also on the ticket: `ai/failed`") {
+					t.Errorf("block:\n%s", b)
+				}
+			}},
+		{name: "AC-6 a required verdict routes to Architecture", ref: f11, state: "refinement",
+			approval: func(w workflow.Workflow) *Approval {
+				to, _ := w.StateByID("architecture")
+				return &Approval{Route: ApproveDesign, To: to, Verdict: "required"}
+			},
+			check: func(t *testing.T, b, e, o string) {
+				want := "- `/ai approve`: accept the ticket as written, with the `required` design verdict. **Then:** the ticket goes to **Architecture**, and the `architect` agent runs."
+				if !strings.Contains(e, want) || strings.Contains(b, "--start") {
+					t.Errorf("block:\n%s", b)
+				}
+			}},
+		{name: "AC-7 AC-29 not needed under auto names Todo and the engine start", ref: f11, state: "refinement", autonomy: auto,
+			approval: func(w workflow.Workflow) *Approval {
+				to, _ := w.StateByID("todo")
+				return &Approval{Route: ApproveTo, To: to, Verdict: "not needed"}
+			},
+			check: func(t *testing.T, b, e, o string) {
+				want := "- `/ai approve`: accept the ticket as written, with the `not needed` design verdict. **Then:** the ticket goes to **Todo**, and no agent runs. 🤖 Under `auto`, when no open issue blocks it, the engine starts the ticket by itself: it goes to **In Progress** (the `implementer` agent runs)."
+				if !strings.Contains(e, want) {
+					t.Errorf("block:\n%s", b)
+				}
+			}},
+		{name: "AC-8 a split names its parts and the split state", ref: f11, state: "refinement",
+			approval: func(w workflow.Workflow) *Approval {
+				todo, _ := w.StateByID("todo")
+				split, _ := w.StateByID("split")
+				return &Approval{Route: ApproveSplit, To: split, PartsIn: todo, Parts: 3}
+			},
+			check: func(t *testing.T, b, e, o string) {
+				if !strings.Contains(e, "accept the proposed split of 3 parts: each is created as a ticket in **Todo**. **Then:** the ticket goes to **Split**") {
+					t.Errorf("block:\n%s", b)
+				}
+			}},
+		{name: "EC-4 an unknown route names Todo and the design diversion", ref: f11, state: "refinement",
+			check: func(t *testing.T, b, e, o string) {
+				if !strings.Contains(e, "- `/ai approve`: accept the ticket as written. **Then:** the ticket goes to **Todo**, and no agent runs. A `required` design verdict or a `/ai design` request sends it to **Architecture** instead") {
+					t.Errorf("block:\n%s", b)
+				}
+			}},
+		{name: "AC-10 an architect's split expects /ai design", ref: f11, state: "refinement",
+			approval: func(workflow.Workflow) *Approval { return &Approval{Route: ApproveRefused, Refusal: "architect"} },
+			check: func(t *testing.T, b, e, o string) {
+				if strings.Contains(b, "`/ai approve") || !strings.HasPrefix(commandLines(e)[0], "- `/ai design`") {
+					t.Errorf("block:\n%s", b)
+				}
+			}},
+		{name: "AC-11 refine from Todo names the refiner and the engine moves", ref: f11, state: "todo", autonomy: auto,
+			check: func(t *testing.T, b, e, o string) {
+				want := "- `/ai refine`: move the ticket to **Refinement**. **Then:** the ticket goes to **Refinement**, and the `refiner` agent runs. 🤖 Under `auto`, after a clean round, the engine moves the ticket by itself to **Architecture** (the `architect` agent runs) on a `required` design verdict, otherwise to **Todo** (no agent runs)."
+				if !strings.Contains(o, want) {
+					t.Errorf("block:\n%s", b)
+				}
+			}},
+		{name: "AC-12 feature@9 names no engine move", ref: workflow.Ref{Name: "feature", Version: 9}, state: "refinement", autonomy: auto,
+			check: func(t *testing.T, b, e, o string) {
+				if strings.Contains(b, "the engine") {
+					t.Errorf("block:\n%s", b)
+				}
+			}},
+		{name: "EC-7 no level names no engine move", ref: f11, state: "todo",
+			check: func(t *testing.T, b, e, o string) {
+				if strings.Contains(b, "the engine") {
+					t.Errorf("block:\n%s", b)
+				}
+			}},
+		{name: "AC-13 paused Todo starts the implementer only after resume", ref: f11, state: "todo", labels: []string{LabelPaused}, autonomy: auto,
+			check: func(t *testing.T, b, e, o string) {
+				if !strings.Contains(b, "- `/ai start`: move the ticket to **In Progress**. **Then:** the ticket goes to **In Progress**, and the `implementer` agent starts only after `/ai resume`.") {
+					t.Errorf("block:\n%s", b)
+				}
+			}},
+		{name: "AC-14 a blocked Todo stays, and no engine start is promised", ref: f11, state: "todo", autonomy: auto, waits: []int64{7},
+			check: func(t *testing.T, b, e, o string) {
+				if !strings.Contains(e, "the ticket stays in **Todo** until #7 are closed or the dependency is removed") || strings.Contains(b, "engine starts") {
+					t.Errorf("block:\n%s", b)
+				}
+			}},
+		{name: "AC-15 fix in Refinement keeps it there", ref: f11, state: "refinement",
+			check: func(t *testing.T, b, e, o string) {
+				if !strings.Contains(e, "- `/ai fix <what to change>`: the `refiner` agent runs again with your feedback. **Then:** the ticket stays in **Refinement**, and the `refiner` agent runs again and posts a new report.") {
+					t.Errorf("block:\n%s", b)
+				}
+			}},
+		{name: "AC-16 fix in review goes to In Progress", ref: f11, state: "in-review",
+			check: func(t *testing.T, b, e, o string) {
+				if !strings.Contains(e, "- `/ai fix <what to change>`: send the ticket back with your instructions. **Then:** the ticket goes to **In Progress**, and the `implementer` agent runs.") {
+					t.Errorf("block:\n%s", b)
+				}
+			}},
+		{name: "AC-17 AC-18 ask listed, migrate in the fixed line, the cost line", ref: f11, state: "in-progress",
+			check: func(t *testing.T, b, e, o string) {
+				if !strings.Contains(o, "- `/ai ask <question>`") || strings.Contains(b, "- `/ai migrate") || !strings.Contains(b, migrateLine) || !strings.Contains(b, costLine) {
+					t.Errorf("block:\n%s", b)
+				}
+			}},
+		{name: "AC-20 a description's block has no state line", ref: f11, state: "in-progress",
+			check: func(t *testing.T, b, e, o string) {
+				if strings.Contains(b, "holds the current one") {
+					t.Errorf("block:\n%s", b)
+				}
+			}},
+		{name: "EC-2 working lists ask only below", ref: f11, state: "in-progress", labels: []string{LabelWorking},
+			check: func(t *testing.T, b, e, o string) {
+				if ls := commandLines(o); len(ls) != 1 || !strings.HasPrefix(ls[0], "- `/ai ask") {
+					t.Errorf("other commands: %v", ls)
+				}
+			}},
+		{name: "EC-13 the round cap expects the rounds command", ref: f11, state: "in-review", labels: []string{LabelNeedsInput},
+			check: func(t *testing.T, b, e, o string) {
+				if !strings.HasPrefix(commandLines(e)[0], "- `/ai retry --rounds 2`") || !strings.Contains(e, "round cap was reached") {
+					t.Errorf("block:\n%s", b)
+				}
+			}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			w, st := catState(t, tc.ref, tc.state)
+			tk := Ticket{Workflow: w, State: st, Open: true, Labels: tc.labels, Plans: planner, Autonomy: tc.autonomy, WaitsFor: tc.waits}
+			if tc.approval != nil {
+				tk.Approval = tc.approval(w)
+			}
+			if strings.HasPrefix(tc.name, "EC-13") {
+				tk.ReviewStop = &ReviewStop{Rounds: 2}
+			}
+			b := Build(tk)
+			e, o := sections(t, b)
+			tc.check(t, b, e, o)
+		})
+	}
+}
+
+// AC-30 of #603: a review whose pull request has a CI patch puts its /ai apply-ci before the merge.
+func TestReviewExpectsThePatchBeforeTheMerge(t *testing.T) {
+	w, st := catState(t, workflow.Ref{Name: "feature", Version: 11}, "in-review")
+	b := Build(Ticket{Workflow: w, State: st, Open: true, Plans: planner, Patches: []Patch{{Digest: "abcdef123456", Files: []string{"ci.yaml"}, Where: "the description"}}})
+	e, _ := sections(t, b)
+	apply, merge := strings.Index(e, "`/ai apply-ci abcdef123456`"), strings.Index(e, "Merge the pull request")
+	if apply < 0 || merge < apply {
+		t.Errorf("expected section:\n%s", e)
+	}
+}
+
+// AC-19, AC-21, AC-22 of #603: a comment's block names the state it was built for and the description.
+func TestCommentBlockNamesItsState(t *testing.T) {
+	w, st := catState(t, workflow.Ref{Name: "feature", Version: 11}, "in-progress")
+	tests := []struct {
+		name string
+		tk   Ticket
+		want string
+	}{
+		{"AC-19 a run's report", Ticket{Workflow: w, State: st, Open: true, InComment: true},
+			"This block describes the ticket in **In Progress**, when this comment was written; this ticket's description holds the current one."},
+		{"AC-21 a reply on a pull request", Ticket{Number: 12, Workflow: w, State: st, Open: true, InComment: true},
+			"the description of #12 holds the current one."},
+		{"AC-22 a closed ticket", Ticket{Workflow: w, State: st, InComment: true},
+			"This block describes the ticket as done, when this comment was written"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := Build(tc.tk); !strings.Contains(got, tc.want) {
+				t.Errorf("block:\n%s\nwant %q", got, tc.want)
+			}
+		})
+	}
+	if got := Build(Ticket{Workflow: w, State: st}); !strings.Contains(got, "- `/ai ask <question>`") || strings.Contains(got, "- `/ai migrate") {
+		t.Errorf("AC-17 closed block:\n%s", got)
+	}
+}
+
+// labelCommand is the command the step of each ai/* label names (rules 1 to 5 of FR-2 of #603).
+var labelCommand = map[string]string{
+	LabelWorking: "- `/ai stop`", LabelPaused: "- `/ai resume`", LabelDeferred: "- `/ai retry`", LabelFailed: "- `/ai retry`",
+}
+
+// namesState reports whether a command line names the state the ticket is in afterwards.
+func namesState(l string) bool {
+	return strings.Contains(l, "stays in **") || strings.Contains(l, "goes to **") || strings.Contains(l, "closes")
+}
