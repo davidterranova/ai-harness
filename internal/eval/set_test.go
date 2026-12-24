@@ -48,7 +48,8 @@ func TestLoadSetWithoutAFile(t *testing.T) {
 	}
 }
 
-// AC-18: the repository's set holds 15 to 25 tickets, designed ones included. FR-1: it lists runs of
+// AC-18: the repository's set holds 15 to 35 tickets, designed ones included (at most 25 until #599
+// added the small tickets that measure the `small` cell). FR-1: it lists runs of
 // every supported agent, designed tickets among them, so each eval can run on it.
 func TestRepositorySet(t *testing.T) {
 	s, found, err := LoadSet(os.DirFS("../../harness"))
@@ -71,8 +72,8 @@ func TestRepositorySet(t *testing.T) {
 			}
 		}
 	}
-	if n := len(s.Tickets); n < 15 || n > 25 || designed == 0 || designed == n {
-		t.Fatalf("%d tickets, %d designed: want 15 to 25, designed and undesigned ones", n, designed)
+	if n := len(s.Tickets); n < 15 || n > 35 || designed == 0 || designed == n {
+		t.Fatalf("%d tickets, %d designed: want 15 to 35, designed and undesigned ones", n, designed)
 	}
 	for _, a := range SupportedAgents() {
 		if runs[a] == 0 || designedRuns[a] == 0 {

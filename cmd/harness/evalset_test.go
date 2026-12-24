@@ -3,8 +3,11 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/eval"
 )
 
 // AC-17: `harness validate` passes with the repository's eval set, and fails on a copy of the harness
@@ -44,5 +47,31 @@ func TestValidateChecksTheEvalSet(t *testing.T) {
 				t.Fatalf("validate = %v, want an error naming eval/set.yaml and %q", err, tc.want)
 			}
 		})
+	}
+}
+
+// #599 AC-2: the repository's set holds at least 5 undesigned small tickets that list both a first
+// review and a first implementer run, so a `small` cell can be measured on each agent (FR-3).
+func TestEvalSetHoldsEnoughUndesignedSmallTickets(t *testing.T) {
+	set, ok, err := eval.LoadSet(os.DirFS("../../harness"))
+	if err != nil || !ok {
+		t.Fatalf("LoadSet = %v, %v", ok, err)
+	}
+	var ids []int64
+	for _, tk := range set.Tickets {
+		if tk.Size != "small" || tk.Designed {
+			continue
+		}
+		var reviewer, implementer bool
+		for _, r := range tk.Runs {
+			reviewer = reviewer || (r.Agent == "reviewer" && r.Round == 1)
+			implementer = implementer || (r.Agent == "implementer" && r.Round == 1)
+		}
+		if reviewer && implementer {
+			ids = append(ids, tk.ID)
+		}
+	}
+	if len(ids) < 5 || !slices.Contains(ids, 389) {
+		t.Fatalf("undesigned small tickets with a review and an implementer run = %v, want at least 5, #389 included", ids)
 	}
 }
