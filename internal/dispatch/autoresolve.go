@@ -24,7 +24,8 @@ import (
 // job (HandOffConflict, TD-1): on Gitea they add ai/deferred and remove it at once, which starts it.
 // A ticket's pull request into the trunk gets the same pass (#571): the platform's merge state is the
 // cheap filter, and only a conflict that a trial merge confirms counts. The reconcile goes through them
-// (TrunkConflicts); a held run gets one comment per tip (FR-9).
+// (TrunkConflicts); a held run gets one comment per tip (FR-9). A split ticket's parent pull request into
+// the trunk, from its recorded parent branch, gets the same pass in In Review (#594).
 
 const (
 	// autoResolveFmt is the record of an automatic run (TD-4): the pull request, its base and the tip of
@@ -118,7 +119,9 @@ func isHold(cond string) bool {
 // autoResolvePull is the pull request the automatic run is for, when the ticket is in scope (TD-5): in
 // a state that reviews work, under `auto`, the ticket's harness pull request (bot author, `ai/<n>-…`
 // head, not a fork, head not the default branch), into the trunk (#571) or, for a part, into its
-// parent branch. why says what puts it out of scope; trunk tells a pull request into the trunk.
+// parent branch; or a split ticket's parent pull request into the trunk (#594: bot author, head the
+// recorded parent branch, not a fork). why says what puts it out of scope; trunk tells a pull request
+// into the trunk.
 func (s *Service) autoResolvePull(ctx context.Context, is forge.Issue, comments []forge.Comment) (pr forge.PullRequest, trunk bool, why string, err error) {
 	n := is.Number
 	w, st, ok := s.currentState(is)
@@ -132,17 +135,26 @@ func (s *Service) autoResolvePull(ctx context.Context, is forge.Issue, comments 
 	if err != nil || why != "" {
 		return pr, false, condScope, err
 	}
-	if !s.isBot(pr.Author) || !strings.HasPrefix(pr.Head, fmt.Sprintf("ai/%d-", n)) || pr.Fork {
+	if !s.isBot(pr.Author) || pr.Fork {
 		return pr, false, condScope, nil
 	}
 	def, err := s.T.DefaultBranch(ctx)
 	if err != nil {
 		return pr, false, "", fmt.Errorf("default branch: %w", err)
 	}
-	switch {
-	case pr.Head == def:
+	if pr.Head == def {
 		return pr, false, condScope, nil
-	case pr.Base == def:
+	}
+	if !strings.HasPrefix(pr.Head, fmt.Sprintf("ai/%d-", n)) {
+		// #594: a split ticket's parent pull request into the trunk, whose head is the parent branch the
+		// engine recorded on the ticket. A part split again, whose one goes into its parent's branch, is
+		// left out (FR-7).
+		if branch, ok := recordedBranch(comments, s.Bot, n); ok && pr.Head == branch && pr.Base == def {
+			return pr, true, "", nil
+		}
+		return pr, false, condScope, nil
+	}
+	if pr.Base == def {
 		return pr, true, "", nil
 	}
 	if _, err := s.T.PartOf(ctx, n); errors.Is(err, forge.ErrNotFound) {
