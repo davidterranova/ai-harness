@@ -140,3 +140,48 @@ tickets:
     size: large
     runs: [{agent: reviewer, round: 1}]
     expect: "approved in round 1"
+
+  # Small tickets, to measure the `small` cell of `model_by_size` (#599): undesigned, each with a
+  # first implementer run and a first review. #506 is left out: its merged change was a CI handoff
+  # (.gitea/workflows/image.yaml) and the plan. `designed` is read from the merged commits, which
+  # cite no TD-n; a `design mismatch` in a dry run corrects it to the ticket's description.
+  - id: 473
+    designed: false
+    size: small
+    runs: [{agent: reviewer, round: 1}, {agent: implementer, round: 1}]
+    expect: "small: project.yaml move to feature@10, bug@2 and autonomy: auto"
+  - id: 509
+    designed: false
+    size: small
+    runs: [{agent: reviewer, round: 1}, {agent: implementer, round: 1}]
+    expect: "small: race job; the merged change is the Makefile, a test and docs, the workflow was a handoff"
+  - id: 540
+    designed: false
+    size: small
+    runs: [{agent: reviewer, round: 1}, {agent: implementer, round: 1}]
+    expect: "small: CI-only fix round handed over on its open pull request"
+  - id: 543
+    designed: false
+    size: small
+    runs: [{agent: reviewer, round: 1}, {agent: implementer, round: 1}]
+    expect: "small: /ai apply-ci applies a CI-only report's patch to the open pull request"
+  - id: 586
+    designed: false
+    size: small
+    runs: [{agent: reviewer, round: 1}, {agent: implementer, round: 1}]
+    expect: "small: project.yaml move to feature@11"
+  - id: 587
+    designed: false
+    size: small
+    runs: [{agent: reviewer, round: 1}, {agent: implementer, round: 1}]
+    expect: "small: a design risk marked (noted) no longer holds the ticket"
+  - id: 594
+    designed: false
+    size: small
+    runs: [{agent: reviewer, round: 1}, {agent: implementer, round: 1}]
+    expect: "small: a split ticket's parent pull request gets the automatic resolve-conflicts run"
+  - id: 595
+    designed: false
+    size: small
+    runs: [{agent: reviewer, round: 1}, {agent: implementer, round: 1}]
+    expect: "small: docs, a plan item's change updates its row in place"

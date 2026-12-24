@@ -14,6 +14,10 @@ model: strong
 # agrees; large, and medium without a design -> strong (no cell). Turn a cell on only once the cell's
 # totals in a `harness eval --agent reviewer` report with --model default hold up against one with
 # --model strong (docs/usage.md, "Model by ticket size").
+# small (#599): off, not measured yet. The eval set holds 9 undesigned small tickets (#389, #473,
+# #509, #540, #543, #586, #587, #594, #595); the cell goes on only when, on the same --tickets, with at
+# least 5 counted (not n/a) reviews per model, no review matches fewer of its findings on default than
+# on strong and default costs less. Until a person runs both reports, the cell stays off.
 # model_by_size:
 #   small: {model: default, effort: high}
 max_turns: 40

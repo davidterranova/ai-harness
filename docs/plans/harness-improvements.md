@@ -79,7 +79,7 @@ The order to keep is: open rows first, by impact, then done rows, by number. Sin
 |---|---|---|---|---|---|---|
 | ☑ | 41 | Under `auto`, a design risk that needs no decision does not hold the ticket | Friction (5 designs held for a risk, approved unchanged) | S | – | #587 (PR #591) |
 | ☑ | 42 | Under `auto`, a proposed split whose decisions are all made goes ahead by itself | Friction (6 splits approved unchanged) | S | 41 (soft) | #588 (PR #592) |
-| ◐ | 17 | Model by ticket size and design: Sonnet where the work allows it | Cost | S | 16, 21 (soft) | #434 (PR #439) done; every cell still off |
+| ◐ | 17 | Model by ticket size and design: Sonnet where the work allows it | Cost | S | 16, 21 (soft) | #434 (PR #439) done; #599: eval set extended with small tickets, every cell still off |
 | ☑ | 1 | A repository overrides `claude.yaml` in `project.yaml`; ai-harness sets its budget to $20 | Friction: high | M | – | #324 (PR #325) |
 | ☑ | 2 | Defer runs stopped by the usage limit, instead of failing them | Friction: high, waste: $13 | M | – | #338 (parts' PRs #348, #350, #349, #351, #353; to main: PR #342) |
 | ☑ | 3 | Pass the task on stdin | Stuck tickets | XS | – | #309 (PR #310) |
@@ -1047,7 +1047,7 @@ The resulting tickets are long, and every later run (challenger, architect, impl
 
 ### 17. Model by ticket size and design: Sonnet where the work allows it
 
-**Status: the mechanism is done** in #434 (PR #439): the refiner's `SIZE:` line and a `model_by_size` map that ships with no cells, so nothing changes until a cell is turned on after a `harness eval` run. What is left is turning on a cell, one at a time (see [Suggested order](#suggested-order)). #24 reuses the `SIZE:` line for the budget.
+**Status: the mechanism is done** in #434 (PR #439): the refiner's `SIZE:` line and a `model_by_size` map that ships with no cells, so nothing changes until a cell is turned on after a `harness eval` run. What is left is turning on a cell, one at a time (see [Suggested order](#suggested-order)). #24 reuses the `SIZE:` line for the budget. In #599 the eval set grew to 9 undesigned small tickets (#389, #473, #509, #540, #543, #586, #587, #594, #595; #506 left out as a CI handoff), and the decision rule for the `small` cell was fixed: at least 5 counted runs per model on the same `--tickets`; the implementer's `default` report passes at least as many checks, keeps file recall within 10 points and costs less than `strong`; the reviewer's `default` report misses no finding `strong` matches, on at least 3 reviews with a confirmed finding, and costs less. Cells on: none. Cells off: `small` for the implementer and the reviewer until a person runs the four reports and posts them on #599, and every other cell. Once a `small` cell goes on, compare review rounds and cost per small ticket in the digests by `size_cell`, and turn the cell off if rounds go up.
 
 **Problem.** The implementer runs on Opus for every ticket: median $0.70, p90 $4.82. Small tickets (a flag, a message, a doc) do not need it. On Sonnet in Dec 15–16 the median implementer run was $0.38.
 
