@@ -205,8 +205,16 @@ func bodyOf(line string, designed bool) string {
 	return sizedBody(line, designed)
 }
 
-// AC-22, NFR-1: with the shipped definitions, a ticket's size changes nothing.
-func TestShippedDefinitionsIgnoreTheSize(t *testing.T) {
+// shippedCells are the cells the shipped definitions turn on, by agent (#601): only the implementer's
+// small cell.
+var shippedCells = map[string]map[string]struct{ model, effort string }{
+	"implementer": {"small": {"claude-sonnet-5-5", "high"}},
+}
+
+// AC-22, NFR-1, #601 FR-13, AC-8 to AC-10, AC-16: with the shipped definitions, only an undesigned
+// small ticket of the implementer takes a cell; every other size, design and agent keeps the agent's
+// model and effort, with no note, and so does a repository's agents.<name>.model.
+func TestShippedDefinitionsUseOnlyTheirCells(t *testing.T) {
 	cfg, err := agent.Load(os.DirFS("../../harness"))
 	if err != nil {
 		t.Fatal(err)
@@ -216,14 +224,46 @@ func TestShippedDefinitionsIgnoreTheSize(t *testing.T) {
 			base, _ := resolveSized(t, cfg, name, "## Summary\nx\n", ov)
 			for _, sz := range sizeBodies {
 				for _, designed := range []bool{false, true} {
+					w := struct{ model, effort, note string }{base.Model, base.Effort, ""}
+					if c, ok := shippedCells[name][agent.CellName(sz.name, designed)]; ok {
+						switch {
+						case ov.repo != nil: // the repository's agents.<name> turns the map off
+						case ov.state != "", ov.cmd.Model != "": // a later model keeps the cell's effort only
+							w.effort = c.effort
+						case ov.cmd.Effort != "":
+							w.model, w.note = c.model, "(size "+sz.name+")"
+						default:
+							w.model, w.effort, w.note = c.model, c.effort, "(size "+sz.name+")"
+						}
+					}
 					a, z := resolveSized(t, cfg, name, bodyOf(sz.line, designed), ov)
-					if a.Model != base.Model || a.Effort != base.Effort || z.note() != "" {
-						t.Errorf("%s, %s, size %s, designed %v: %s at %q, note %q; want %s at %q, no note",
-							name, ov.name, sz.name, designed, a.Model, a.Effort, z.note(), base.Model, base.Effort)
+					if a.Model != w.model || a.Effort != w.effort || z.note() != w.note {
+						t.Errorf("%s, %s, size %s, designed %v: %s at %q, note %q; want %s at %q, note %q",
+							name, ov.name, sz.name, designed, a.Model, a.Effort, z.note(), w.model, w.effort, w.note)
 					}
 				}
 			}
 		}
+	}
+}
+
+// #601 AC-8, AC-10, NFR-2: the shipped implementer's small cell, in the footer, and off under a
+// repository's agents.implementer.model: strong.
+func TestShippedImplementerSmallCell(t *testing.T) {
+	cfg, err := agent.Load(os.DirFS("../../harness"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	small := sizedBody("**Size:** small. one flag", false)
+	a, z := resolveSized(t, cfg, "implementer", small, sizeOverride{name: "none"})
+	_, svc := sizeService(t, cfg, nil)
+	out := svc.closing(runUsage{id: "1-c1", ticket: 9, sizing: z}, a, agent.Result{CostUSD: 0.5, Turns: 3}, usage.OK)
+	if !strings.Contains(out, "claude-sonnet-5-5 · effort high (size small)") || !strings.Contains(out, `"size_cell":true`) {
+		t.Errorf("closing of an undesigned small ticket:\n%s", out)
+	}
+	a, z = resolveSized(t, cfg, "implementer", small, sizeOverride{name: "agents.implementer.model: strong", repo: &agent.Settings{Model: "strong"}})
+	if a.Model != "claude-opus-5-5" || z.note() != "" || z.Chose {
+		t.Errorf("with agents.implementer.model: strong: %s, %+v", a.Model, z)
 	}
 }
 

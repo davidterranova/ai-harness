@@ -79,7 +79,7 @@ The order to keep is: open rows first, by impact, then done rows, by number. Sin
 |---|---|---|---|---|---|---|
 | ☑ | 41 | Under `auto`, a design risk that needs no decision does not hold the ticket | Friction (5 designs held for a risk, approved unchanged) | S | – | #587 (PR #591) |
 | ☑ | 42 | Under `auto`, a proposed split whose decisions are all made goes ahead by itself | Friction (6 splits approved unchanged) | S | 41 (soft) | #588 (PR #592) |
-| ◐ | 17 | Model by ticket size and design: Sonnet where the work allows it | Cost | S | 16, 21 (soft) | #434 (PR #439) done; #599: eval set extended with small tickets; #601: measure and decide the `small` cell; every cell still off |
+| ◐ | 17 | Model by ticket size and design: Sonnet where the work allows it | Cost | S | 16, 21 (soft) | #434 (PR #439) done; #599: eval set extended with small tickets; #601: implementer `small` cell on, reviewer `small` and every other cell off; follow-up in the digests by `size_cell` |
 | ☑ | 1 | A repository overrides `claude.yaml` in `project.yaml`; ai-harness sets its budget to $20 | Friction: high | M | – | #324 (PR #325) |
 | ☑ | 2 | Defer runs stopped by the usage limit, instead of failing them | Friction: high, waste: $13 | M | – | #338 (parts' PRs #348, #350, #349, #351, #353; to main: PR #342) |
 | ☑ | 3 | Pass the task on stdin | Stuck tickets | XS | – | #309 (PR #310) |
@@ -1073,7 +1073,7 @@ The resulting tickets are long, and every later run (challenger, architect, impl
 
 ### 17. Model by ticket size and design: Sonnet where the work allows it
 
-**Status: the mechanism is done** in #434 (PR #439): the refiner's `SIZE:` line and a `model_by_size` map that ships with no cells, so nothing changes until a cell is turned on after a `harness eval` run. What is left is turning on a cell, one at a time (see [Suggested order](#suggested-order)). #24 reuses the `SIZE:` line for the budget. In #599 the eval set grew with undesigned small tickets (`harness/eval/set.yaml`, #389 and the block marked #599; #506 left out as a CI handoff). #601, a person's, runs `harness eval` with `default` and `strong` on those tickets for the implementer and the reviewer, decides per agent with the rule fixed there, and turns a `small` cell on only if the results meet it. No cell is on yet. Cells off: `small` for the implementer and the reviewer until #601 decides, and every other cell (`small_designed`, `medium`, `medium_designed`, `large`, `large_designed`). Once a `small` cell goes on, compare review rounds and cost per small ticket in the digests by `size_cell`, and turn the cell off if rounds go up.
+**Status: the mechanism is done** in #434 (PR #439): the refiner's `SIZE:` line and a `model_by_size` map that ships with no cells, so nothing changes until a cell is turned on after a `harness eval` run. What is left is turning on a cell, one at a time (see [Suggested order](#suggested-order)). #24 reuses the `SIZE:` line for the budget. In #599 the eval set grew with undesigned small tickets (`harness/eval/set.yaml`, #389 and the block marked #599; #506 left out as a CI handoff). In #601 a person ran `harness eval` with `default` and `strong` on those 9 tickets (2026-12-24) and decided per agent with the rule fixed there. **Cell on:** the implementer's `small: {model: default, effort: high}`: 9 runs under each model, checks 9 of 9 on both, files recall 36/38 on both, $4.17 against $8.62. **Cells off:** the reviewer's `small`, inconclusive, since only 1 of the 9 small round-1 reviews had a blocking finding (FR-3 needs 5 counted reviews, FR-5 needs 3; measuring it needs small tickets whose round-1 review had findings), and every other cell of both agents (`small_designed`, `medium`, `medium_designed`, `large`, `large_designed`). **Follow-up check:** the eval replays round 1 only, so compare review rounds and cost per small ticket in the digests by `size_cell`, and turn the implementer's cell off if rounds go up.
 
 **Problem.** The implementer runs on Opus for every ticket: median $0.70, p90 $4.82. Small tickets (a flag, a message, a doc) do not need it. On Sonnet in Dec 15–16 the median implementer run was $0.38.
 
@@ -1203,9 +1203,9 @@ The blog: prefer general tools with simple interfaces, and keep narrow ones only
 
 ## Suggested order
 
-#1 to #16, #18 to #42 and #45 are done; #17's mechanism is merged, with every cell off.
+#1 to #16, #18 to #42 and #45 are done; #17's mechanism is merged, with only the implementer's `small` cell on (#601).
 
 1. #40 first: one line of `project.yaml`, and it removes the most frequent `/ai approve` that decides nothing.
 2. #41, then #42, which take the remaining approvals out of Architecture under `auto`; #42 leans on #41's marks.
-3. Turn on a cell of #17's map, one at a time, once a `harness eval` run compares `default` and `strong` on the eval set for it: the implementer is more than half of the spend.
+3. Turn on the next cell of #17's map (the implementer's `small` is on since #601), one at a time, once a `harness eval` run compares `default` and `strong` on the eval set for it: the implementer is more than half of the spend.
 4. Check what the done items changed in the next digests: the first retro run (#18, #27), fewer `/ai approve` per ticket (#22, #34, #40), no environment `PROBLEM:` lines that the preflight should have caught (#23), fewer budget raises (#24), fewer `requirement` findings per reviewed ticket (#26), no ticket started before its dependency (#30), no `/ai resolve-conflicts` or `/ai fix` that only pointed at a conflict or a failed job (#36, #37).
