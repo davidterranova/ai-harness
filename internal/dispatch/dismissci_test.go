@@ -236,21 +236,75 @@ func TestDismissCIRefuses(t *testing.T) {
 			reason: "No handoff",
 		},
 		{
-			name: "an open pull request (AC-26)",
+			name: "a person's open pull request with a harness handoff in a comment (AC-19, EC-9)",
 			arrange: func(t *testing.T, e *dismissEnv) int64 {
-				return e.botPull(t, "Closes #4\n\n"+ciSectionAt(e.ci, ciNotInDiff)).Number
+				pr, err := e.mem.CreatePullRequest(ctx, forge.PullRequest{Head: ciHead, Base: "main", Body: "Closes #4", Author: "dev"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				e.mem.AddComment(pr.Number, "ai-bot", ciSectionAt(e.ci, ciNotInDiff))
+				return pr.Number
 			},
-			want:   []string{"is still open", "`/ai apply-ci ", "`/ai fix`"},
-			reason: "still open",
+			want:   []string{"was not opened by the harness"},
+			reason: "not opened by the harness",
 		},
 		{
-			name: "an open pull request, command on the ticket (AC-26)",
+			name: "an open harness pull request linked to no ticket",
 			arrange: func(t *testing.T, e *dismissEnv) int64 {
-				e.botPull(t, "Closes #4\n\n"+ciSectionAt(e.ci, ciNotInDiff))
+				pr, err := e.mem.CreatePullRequest(ctx, forge.PullRequest{Head: "chore/x", Base: "main", Body: ciSectionAt(e.ci, ciNotInDiff)})
+				if err != nil {
+					t.Fatal(err)
+				}
+				return pr.Number
+			},
+			want:   []string{"was not opened by the harness for a ticket"},
+			reason: "not opened by the harness",
+		},
+		{
+			name: "an open harness pull request whose ticket has ai/working (AC-31)",
+			arrange: func(t *testing.T, e *dismissEnv) int64 {
+				pr := e.heldPull(t)
+				if err := e.mem.AddIssueLabels(ctx, 4, []string{labelWorking}); err != nil {
+					t.Fatal(err)
+				}
+				return pr.Number
+			},
+			want:   []string{"An agent is working on ticket #4. Post the command again once the run ends."},
+			reason: "An agent is working",
+		},
+		{
+			name: "an open harness pull request, command on the ticket with ai/working (AC-31)",
+			arrange: func(t *testing.T, e *dismissEnv) int64 {
+				e.heldPull(t)
+				if err := e.mem.AddIssueLabels(ctx, 4, []string{labelWorking}); err != nil {
+					t.Fatal(err)
+				}
 				return 4
 			},
-			want:   []string{"is still open", "`/ai apply-ci ", "`/ai fix`"},
-			reason: "still open",
+			want:   []string{"An agent is working on ticket #4."},
+			reason: "An agent is working",
+		},
+		{
+			name: "an open harness pull request whose handoff a later one wholly replaced",
+			arrange: func(t *testing.T, e *dismissEnv) int64 {
+				pr := e.heldPull(t)
+				later := ciChanges{ciFile: patchFor(ciFile, ciBefore, "on: pull_request\n")}
+				e.mem.AddComment(pr.Number, "ai-bot", ciSection(later, ciNotInDiff, "on the branch"))
+				return pr.Number
+			},
+			want:   []string{"A later handoff of pull request"},
+			reason: "later handoff",
+		},
+		{
+			name: "an open harness pull request whose handoff is already dismissed",
+			arrange: func(t *testing.T, e *dismissEnv) int64 {
+				pr := e.heldPull(t)
+				body := e.mem.Pulls[0].Body
+				e.mem.Pulls[0].Body = cihandoff.DismissedText(body, strings.Index(body, cihandoff.DetailsOpen), e.digest, "owner")
+				return pr.Number
+			},
+			want:   []string{"already dismissed by @owner"},
+			reason: "already dismissed",
 		},
 		{
 			name: "an applied handoff names the commit (AC-25)",
@@ -291,6 +345,7 @@ func TestDismissCIRefuses(t *testing.T) {
 			e := newDismissEnv(t)
 			on := tt.arrange(t, e)
 			before := e.texts()
+			pulls := fmt.Sprintf("%+v", e.mem.Pulls) // the descriptions with their blocks, and the draft status
 			args := e.digest
 			if tt.args != nil {
 				args = tt.args(e)
@@ -304,6 +359,12 @@ func TestDismissCIRefuses(t *testing.T) {
 			}
 			if e.texts() != before {
 				t.Errorf("a text changed:\n%s\nwas:\n%s", e.texts(), before)
+			}
+			if after := fmt.Sprintf("%+v", e.mem.Pulls); after != pulls {
+				t.Errorf("a pull request changed:\n%s\nwas:\n%s", after, pulls)
+			}
+			if len(e.work.applies) != 0 || len(e.work.pushed) != 0 || len(e.mem.Commits) != 0 {
+				t.Errorf("written: %s, commits %v", e.written(), e.mem.Commits)
 			}
 			if out := e.log.String(); !strings.Contains(out, `msg="refused to dismiss a CI handoff"`) || !strings.Contains(out, "author=dev") ||
 				!strings.Contains(out, "digest=") || !strings.Contains(out, "reason=") || !strings.Contains(out, tt.reason) {

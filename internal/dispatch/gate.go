@@ -12,8 +12,8 @@ import (
 // While a CI handoff of a harness pull request is pending, the pull request is a draft and its
 // description starts with the "Before merging" block (nextactions.BuildGate), #576. The engine sets
 // both at two steps only (TD-1): hold, right after it adds a handoff to the pull request (deliver,
-// handOver, `/ai resolve-conflicts`), and release, right after `/ai apply-ci` marks a handoff of it
-// applied. The next-actions sync and the reconcile change neither. A failure of either step never
+// handOver, `/ai resolve-conflicts`), and release, right after `/ai apply-ci` or `/ai dismiss-ci`
+// marks a handoff of it applied or dismissed. The next-actions sync and the reconcile change neither. A failure of either step never
 // fails the run or the command: it gives a line for its report or reply.
 //
 // Pending is one rule (TD-4): the handoffs of the harness's texts of the pull request that
