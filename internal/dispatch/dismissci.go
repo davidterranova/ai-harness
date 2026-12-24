@@ -11,11 +11,14 @@ import (
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/nextactions"
 )
 
-// `/ai dismiss-ci <digest>` clears a waiting CI handoff of a merged pull request that a person made
-// another way, or no longer wants, so the digest and the ticket's block stop listing it. It edits the
-// text that holds the handoff (the apply paragraph becomes a line naming who dismissed it, with the
-// dismissed marker of cihandoff), runs no agent and writes to no branch. On an open pull request,
-// `/ai apply-ci` or `/ai fix` settle a handoff instead.
+// `/ai dismiss-ci <digest>` clears a CI handoff that a person made another way, or no longer wants, so
+// the digest and the ticket's block stop listing it. It edits the text that holds the handoff (the
+// apply paragraph becomes a line naming who dismissed it, with the dismissed marker of cihandoff),
+// runs no agent and writes to no branch. On a merged pull request it clears a waiting handoff
+// (cihandoff.Waiting). On an open pull request the harness opened for a ticket it clears a pending
+// one (TD-6, the rule of the "Before merging" block), unless an agent is working on the ticket, and
+// then runs the release step (gate.go), which marks the pull request ready once none is pending. A
+// person's open pull request is refused.
 
 const dismissUsage = "Name the handoff by its digest, the 12 hexadecimal characters the digest or the handoff gives, for example `/ai dismiss-ci 0123456789ab`."
 
@@ -76,18 +79,26 @@ func (s *Service) dismissHandoff(ctx context.Context, number int64, cmd Command,
 		return refuse(fmt.Sprintf("No handoff written by the harness has the digest `%s` in the pull requests of #%d. It is wrong, or the text that holds the patch was edited after it was read.", digest, number))
 	}
 	h := target.handoff
+	ticket, ok := LinkedIssue(target.pr)
+	if target.pr.Open {
+		if why, err := s.openRefusal(ctx, target.pr, ticket, ok); err != nil || why != "" {
+			if err != nil {
+				return "", err
+			}
+			return refuse(why)
+		}
+	}
 	switch {
-	case target.pr.Open:
-		return refuse(fmt.Sprintf("Pull request #%d is still open: apply the handoff with `/ai apply-ci %s`, or comment `/ai fix` to have the agent change it. `/ai dismiss-ci` clears only a handoff of a merged pull request.", target.pr.Number, digest))
 	case h.AppliedIn != "":
 		return refuse(fmt.Sprintf("The CI changes of `%s` were applied in `%s`.", digest, h.AppliedIn))
 	case h.DismissedBy != "":
 		return refuse(fmt.Sprintf("The CI handoff `%s` was already dismissed by @%s.", digest, h.DismissedBy))
 	}
-	if why, err := s.notWaiting(ctx, target); err != nil || why != "" {
-		if err != nil {
-			return "", err
-		}
+	why, err := s.notDismissable(ctx, target)
+	if err != nil {
+		return "", err
+	}
+	if why != "" {
 		return refuse(why)
 	}
 	by, err := s.writeDismissal(ctx, target.pr.Number, h, digest, cmd.Author)
@@ -99,10 +110,54 @@ func (s *Service) dismissHandoff(ctx context.Context, number int64, cmd Command,
 		return refuse(fmt.Sprintf("The CI handoff `%s` was already dismissed by @%s.", digest, by))
 	}
 	s.Log.Info("dismissed a CI handoff", "issue", number, "digest", digest, "author", cmd.Author, "pull", target.pr.Number)
-	if ticket, ok := LinkedIssue(target.pr); ok {
+	release := ""
+	if target.pr.Open {
+		// a handoff of an open pull request is settled: its gate follows, from texts read after the marker
+		if release = s.releasePull(ctx, ticket, target.pr); release != "" {
+			release = "\n\n⚠️ " + release
+		}
+	}
+	if ok {
 		s.syncNext(ctx, ticket)
 	}
-	return fmt.Sprintf("✅ Dismissed the CI handoff `%s` of [#%d](%s): %s. It is no longer listed as waiting; nothing was applied.", digest, target.pr.Number, target.pr.URL, quoteAll(h.Files)), nil
+	return fmt.Sprintf("✅ Dismissed the CI handoff `%s` of [#%d](%s): %s. It is no longer listed as waiting; nothing was applied.%s", digest, target.pr.Number, target.pr.URL, quoteAll(h.Files), release), nil
+}
+
+// openRefusal says why a handoff of the open pull request pr may not be dismissed (TD-6), "" when it
+// may: the harness must have opened pr for a ticket (linked, ok), and no agent may be working on that
+// ticket.
+func (s *Service) openRefusal(ctx context.Context, pr forge.PullRequest, ticket int64, linked bool) (string, error) {
+	if !s.isBot(pr.Author) || !linked {
+		return fmt.Sprintf("Pull request #%d is open and was not opened by the harness for a ticket: `/ai dismiss-ci` clears a handoff of an open pull request only when the harness opened it, or a handoff of a merged pull request.", pr.Number), nil
+	}
+	t, err := s.T.GetIssue(ctx, ticket)
+	if err != nil {
+		return "", fmt.Errorf("get issue #%d: %w", ticket, err)
+	}
+	if t.HasLabel(labelWorking) {
+		return fmt.Sprintf("An agent is working on ticket #%d. Post the command again once the run ends.", ticket), nil
+	}
+	return "", nil
+}
+
+// notDismissable says why a handoff that is neither applied nor dismissed may not be dismissed, ""
+// when it may. On an open pull request it must be pending, the rule the "Before merging" block lists
+// by (TD-4), whether or not its change is on the default branch; on a merged one it must wait
+// (notWaiting).
+func (s *Service) notDismissable(ctx context.Context, t dismissTarget) (string, error) {
+	if !t.pr.Open {
+		return s.notWaiting(ctx, t)
+	}
+	pending, err := s.pendingPatches(ctx, t.pr, t.pr.Body)
+	if err != nil {
+		return "", err
+	}
+	for _, p := range pending {
+		if p.Digest == t.handoff.Digest {
+			return "", nil
+		}
+	}
+	return fmt.Sprintf("A later handoff of pull request #%d replaced `%s`: dismiss that one, if it is not wanted either.", t.pr.Number, t.handoff.Digest), nil
 }
 
 // findDismissTarget reads the harness's texts of the thread's pull requests and selects the newest
