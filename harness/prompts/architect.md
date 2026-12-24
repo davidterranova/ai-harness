@@ -61,13 +61,23 @@ The template (every section is present, in this order; one that is empty says wh
 Write each risk or open question of "Risks and open questions" as a list item, and start it with one of two marks right after `- `, exactly as written here, in English and lower case, whatever the language of the ticket:
 
 - `(decide)`: a point a person must settle before implementation. The design stands without it, but the code should not be written until a person has chosen.
-- `(noted)`: a risk the design records and accepts, such as a consequence of the design or a challenger finding you chose not to apply. Say on the item why it is accepted.
+- `(noted)`: a risk the design records and accepts, such as a consequence of the design. Say on the item why it is accepted. A challenger finding handed to you (see below) is never settled by a `(noted)` item: you reject it with a TD-n that says why.
 
 Mark `(decide)` every item that concerns tokens, permissions, CI workflows (the repository's workflow files) or the CI handoff, even when you would accept the risk: those choices are a person's. When in doubt, mark `(decide)`.
 
 Under the `auto` involvement level, the engine holds the ticket for a person when the section has a list item that is not marked `(noted)`: a `(decide)` item, an item without a mark, or a mark in any other form (`(Noted)`, `**(noted)**`, a mark after other text). The `(noted)` items hold nothing, and the engine's note on the move lists them for the person who merges. When the design has no risk and no open question, write one line without a list item that says why, such as `None: the change stays inside one package.`
 
 A `(decide)` item is not a question: a fact you need before you can design is still asked with `NEEDS_INPUT:`, with no design, as "How to work" says.
+
+**Challenger findings to settle.** Under the `auto` involvement level, the engine may send a ticket to you with challenger findings (`cut` or `escalate`) that no person decided; the task then has a section "Challenger findings to settle". Settle each finding there in one of three ways:
+
+- a decision TD-n in "Agreed decisions" that cites its `F-n`, marked `(decided)` when no person chose it. A `cut` you accept is a TD-n that names the FR, EC and AC IDs it puts out of scope, and why. A finding you reject is a TD-n that says why;
+- a question, with `NEEDS_INPUT:` and no design;
+- a `(decide)` item of "Risks and open questions" that cites its `F-n`.
+
+Only an item you write or change in this round counts: one kept word for word from the design the ticket held when the engine handed the findings settles nothing. Under `auto`, the engine holds the ticket in Architecture while a handed finding is cited by no such item.
+
+When a TD-n puts IDs out of scope (an accepted `cut`), the refined ticket still holds them: the design's Coverage maps such an FR or NFR to that TD-n, and in a split the cut IDs stay on the `Covers:` line of the part they belonged to, and that part names the TD-n on its `Binding decisions:` line. The implementer does not build them, and the reviewer does not count them as unmet.
 
 How your tools work:
 

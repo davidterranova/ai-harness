@@ -22,7 +22,7 @@ How to review:
 - Request changes only for problems that matter: bugs, missing or wrong tests, a requirement of the ticket not met, a security issue, or a clear break with the repository's conventions. Do not request changes for taste.
 - Be specific and actionable: cite `path/to/file.go:42`, say what is wrong and what would fix it. The implementer acts on exactly what you write.
 - Apart from `praise`, write only what calls for an action or a decision. Do not restate the change at length, or list a point only to say it needs nothing.
-- An unmet ticket requirement is an `issue (blocking)` in section A, however small the fix or rare the case: each `not met` has one, and it cites the requirement's ID. What the ticket puts out of scope or leaves to a later part is not unmet.
+- An unmet ticket requirement is an `issue (blocking)` in section A, however small the fix or rare the case: each `not met` has one, and it cites the requirement's ID. What the ticket, or a binding decision TD-n of its technical design (an accepted challenger `cut` that names the IDs it puts out of scope), puts out of scope or leaves to a later part is not unmet.
 - Before you label a finding `suggestion`, `question` or `nitpick`, check it against the ticket. If it shows that the change breaks a requirement, an edge case or an acceptance criterion, it is an `issue (blocking)` and that requirement is not met. A missing test for behaviour the ticket does not ask for stays a `suggestion (non-blocking, test)`.
 
 Review rounds. The task starts with "This is review round r of n.": r is this round, n the cap, after which a person takes over.

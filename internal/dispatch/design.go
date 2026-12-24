@@ -390,7 +390,8 @@ func (r *stateRun) design(ctx context.Context) error {
 	_, original := splitBody(r.is.Body)
 	current, _ := currentDesign(r.is.Body)
 	refined := refinedTicket(r.is.Body)
-	task := DesignTask(r.s.Repo, r.is, r.comments, base, refined, current, original, currentSplit(r.is.Body), r.answer)
+	handed := r.s.handedFor(r.is.Number, r.comments, r.w, r.state) // #593 TD-2
+	task := withHanded(DesignTask(r.s.Repo, r.is, r.comments, base, refined, current, original, currentSplit(r.is.Body), r.answer), handed)
 	return r.runReport(ctx, task, "design",
 		"Finish with the full report in the format of the task: a `SUMMARY:` line, a `SPLIT:` line if you write a split, then `DESIGN:` with every section of the template, from `## Technical design` to `### Risks and open questions`, then a `SUBTICKET: <title>` section per part if you write a split.",
 		func(text string) ([]string, func() error, error) {
@@ -401,7 +402,7 @@ func (r *stateRun) design(ctx context.Context) error {
 			if len(rep.Subtickets) > MaxSubtickets {
 				return nil, nil, fmt.Errorf("the design proposes %d sub-tickets; at most %d are allowed", len(rep.Subtickets), MaxSubtickets)
 			}
-			return rep.problems(refined), func() error { return r.deliverDesign(ctx, rep) }, nil
+			return rep.problems(refined), func() error { return r.deliverDesign(ctx, rep, handed) }, nil
 		})
 }
 
@@ -416,7 +417,7 @@ func currentSplit(body string) []subticket {
 
 // deliverDesign writes the design into the body, and the architect's split when the report has one,
 // and replaces the run's comment with a report. Without a split in the report, the split is unchanged.
-func (r *stateRun) deliverDesign(ctx context.Context, rep designReport) error {
+func (r *stateRun) deliverDesign(ctx context.Context, rep designReport, handed *handedRecord) error {
 	s, number := r.s, r.is.Number
 	// The description is read right before it is written, so a write made during the run is kept.
 	current, err := s.T.GetIssue(ctx, number)
@@ -442,7 +443,7 @@ func (r *stateRun) deliverDesign(ctx context.Context, rep designReport) error {
 	// it has a split (#588). Made before the report is written, so the report says who creates the parts.
 	// The `(noted)` risks the move lists when it is made (#587).
 	_, noted := designRisks(rep.Design)
-	note, split := s.designAdvance(ctx, number, r.w, r.state, moveKey{entry: r.entry, round: r.round}, body, func() []string { return designHolds(rep, body) }, noted)
+	note, split := s.designAdvance(ctx, number, r.w, r.state, moveKey{entry: r.entry, round: r.round}, body, func() []string { return r.handedDesignHolds(rep, body, handed) }, noted)
 	var b strings.Builder
 	fmt.Fprintf(&b, "📐 **The `%s`"+designedReport, r.agent.Name)
 	if rep.Summary != "" {
@@ -580,4 +581,13 @@ func DesignTask(repo string, is forge.Issue, comments []forge.Comment, base, ref
 	}
 	t = append(t, originalSection("\n### Original request\n\n", original), discussionSection(comments))
 	return t.and(answerSection(answer)...)
+}
+
+// handedDesignHolds is designHolds with the findings handed to the architect (#593 TD-4); it logs the
+// hold of an unsettled finding (NFR-4).
+func (r *stateRun) handedDesignHolds(rep designReport, body string, handed *handedRecord) []string {
+	if f, ok := unsettled(rep.Design, handed); ok {
+		r.s.Log.Info("handed finding not settled by the design", "issue", r.is.Number, "finding", fmt.Sprintf("F-%d", f.N))
+	}
+	return designHolds(rep, body, handed)
 }

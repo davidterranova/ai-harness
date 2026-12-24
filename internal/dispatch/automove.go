@@ -44,6 +44,15 @@ type autoResult struct {
 	marker   string   // the move's marker, when it moved
 	waiting  []int64  // the open blockers a ticket that is not a part waits for, when they held it (#490)
 	noted    []string // the design's noted risks the move went past, when it moved (#587)
+	handed   []string // the challenger's findings handed to the architect, when it moved (#593)
+}
+
+// moveExtras is what a round adds to its `auto_approved` move: the noted risks the note lists (#587),
+// and hand, run once nothing holds the round, right before the move (#593 TD-3): it returns the note's
+// lines of the handed findings, or the holds that keep the ticket when they cannot be handed.
+type moveExtras struct {
+	noted []string
+	hand  func() (lines, holds []string)
 }
 
 // isAuto tells whether the ticket's level, read now, is `auto` (A-7, A-8): a person's latest
@@ -149,6 +158,11 @@ func (s *Service) advance(ctx context.Context, number int64, w workflow.Workflow
 // advancePast is advance with the risks the round recorded as noted (#587, FR-6): the note lists them
 // under the `auto_approved` move, only when that move was made (EC-7).
 func (s *Service) advancePast(ctx context.Context, number int64, w workflow.Workflow, from, to workflow.State, key moveKey, holdsOf func() []string, noted []string) string {
+	return s.advanceWith(ctx, number, w, from, to, key, holdsOf, moveExtras{noted: noted})
+}
+
+// advanceWith is advance with what the round adds to its move (moveExtras).
+func (s *Service) advanceWith(ctx context.Context, number int64, w workflow.Workflow, from, to workflow.State, key moveKey, holdsOf func() []string, extras moveExtras) string {
 	auto, err := s.isAuto(ctx, number)
 	if err != nil {
 		s.Log.Error("engine move not made: the involvement level cannot be read", "issue", number, "error", err)
@@ -181,6 +195,10 @@ func (s *Service) advancePast(ctx context.Context, number int64, w workflow.Work
 			deps = dependsRefs(dependencies(ticketText(is.Body)))
 		}
 	}
+	var handed []string
+	if len(holds) == 0 && extras.hand != nil {
+		handed, holds = extras.hand()
+	}
 	if len(holds) > 0 {
 		s.Log.Info("engine move not made", "issue", number, "from", from.ID, "event", workflow.EventAutoApproved, "condition", strings.Join(holds, "; "))
 		return heldNote(from, holds)
@@ -188,7 +206,10 @@ func (s *Service) advancePast(ctx context.Context, number int64, w workflow.Work
 	refused := s.recordDepends(ctx, number, deps)
 	res := s.autoMove(ctx, number, w, from, to, workflow.EventAutoApproved, key)
 	if res.moved {
-		res.noted = noted
+		res.noted, res.handed = extras.noted, handed
+		if len(handed) > 0 {
+			s.Log.Info("challenger findings handed to the architect", "issue", number, "findings", handedNumbers(handed))
+		}
 	}
 	results := []autoResult{res}
 	if res.moved && len(refused) > 0 { // FR-12 of #490: the approval stands, and no start follows it
@@ -311,6 +332,12 @@ func (s *Service) autoNote(ctx context.Context, number int64, w workflow.Workflo
 				b.WriteString("\nThe design records these risks as `(noted)`, accepted without a person's decision; read them before you merge:\n\n")
 				for _, n := range r.noted {
 					fmt.Fprintf(&b, "- %s\n", n)
+				}
+			}
+			if len(r.handed) > 0 { // #593 FR-4
+				b.WriteString("\nThe challenger's findings below are handed to the architect, which settles each one by a decision TD-n or a `(decide)` risk that cites it, or by a question; under `autonomy: auto`, one it leaves unsettled holds the ticket in Architecture:\n\n")
+				for _, h := range r.handed {
+					fmt.Fprintf(&b, "- %s\n", h)
 				}
 			}
 			markers = append(markers, r.marker)
@@ -486,7 +513,7 @@ func refineHolds(w writtenRefinement, cr *challengeRound, due, designAuto bool) 
 	for _, f := range cr.Findings {
 		switch {
 		case f.Kind == kindCut || f.Kind == kindEscalate:
-			out = append(out, fmt.Sprintf("the challenger's finding F-%d (`%s`) is open", f.N, f.Kind))
+			out = append(out, openFindingLine(f))
 		case f.Status != findingApplied:
 			out = append(out, fmt.Sprintf("the challenger's finding F-%d (`%s`) was not applied", f.N, f.Kind))
 		}
@@ -523,9 +550,10 @@ func designRisks(design string) (open, noted []string) {
 // empty when it may move on (EC-17): an open risk (an item not marked `(noted)`, #587), a requirement
 // not covered yet, an option left open (A-3), or a split of more than maxAutoSplitParts parts, the
 // architect's or one the description holds (FR-3 of #588): a smaller split is the engine's to approve
-// (autoSplit). body is the description as the round wrote it.
-func designHolds(rep designReport, body string) []string {
-	var out []string
+// (autoSplit). body is the description as the round wrote it. handed are the challenger's findings
+// handed to the architect, nil when none: one the design leaves unsettled holds it too (#593 TD-4).
+func designHolds(rep designReport, body string, handed *handedRecord) []string {
+	out := handedHolds(rep.Design, handed)
 	if open, _ := designRisks(rep.Design); len(open) > 0 {
 		out = append(out, "the design lists an open risk or question: "+open[0])
 	}

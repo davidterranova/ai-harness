@@ -287,7 +287,7 @@ func TestDesignHolds(t *testing.T) {
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
-			got := designHolds(tt.rep, tt.body)
+			got := designHolds(tt.rep, tt.body, nil)
 			if tt.want == "" {
 				if len(got) != 0 {
 					t.Errorf("holds = %q, want none", got)
