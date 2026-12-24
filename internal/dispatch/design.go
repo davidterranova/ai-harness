@@ -440,7 +440,9 @@ func (r *stateRun) deliverDesign(ctx context.Context, rep designReport) error {
 	s.setAgentLabel(ctx, number, "")
 	// FR-11: under `auto`, a design with nothing left open moves on by itself, split by the engine when
 	// it has a split (#588). Made before the report is written, so the report says who creates the parts.
-	note, split := s.designAdvance(ctx, number, r.w, r.state, moveKey{entry: r.entry, round: r.round}, body, func() []string { return designHolds(rep, body) })
+	// The `(noted)` risks the move lists when it is made (#587).
+	_, noted := designRisks(rep.Design)
+	note, split := s.designAdvance(ctx, number, r.w, r.state, moveKey{entry: r.entry, round: r.round}, body, func() []string { return designHolds(rep, body) }, noted)
 	var b strings.Builder
 	fmt.Fprintf(&b, "📐 **The `%s`"+designedReport, r.agent.Name)
 	if rep.Summary != "" {

@@ -20,11 +20,12 @@ const maxAutoSplitParts = 5
 // designAdvance is the engine-made move at the end of a clean architect round: a design with a split in
 // the description is split by the engine (autoSplit), one without moves on to Todo (advance). body is
 // the description as the round wrote it; holdsOf names what holds the ticket (designHolds). It returns
-// the note for the round's report, and whether the engine split the ticket.
-func (s *Service) designAdvance(ctx context.Context, number int64, w workflow.Workflow, from workflow.State, key moveKey, body string, holdsOf func() []string) (string, bool) {
+// the note for the round's report, and whether the engine split the ticket. noted are the design's
+// `(noted)` risks, which the note of a move to Todo lists (#587).
+func (s *Service) designAdvance(ctx context.Context, number int64, w workflow.Workflow, from workflow.State, key moveKey, body string, holdsOf func() []string, noted []string) (string, bool) {
 	if len(parseSplit(nextactions.Strip(body))) == 0 {
 		to, _ := w.EventTarget(from, workflow.EventAutoApproved)
-		return s.advance(ctx, number, w, from, to, key, holdsOf), false
+		return s.advancePast(ctx, number, w, from, to, key, holdsOf, noted), false
 	}
 	return s.autoSplit(ctx, number, w, from, key, holdsOf)
 }

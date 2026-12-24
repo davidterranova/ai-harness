@@ -274,6 +274,16 @@ func TestDesignHolds(t *testing.T) {
 			want: "the split has 6 parts, more than the limit of 5"},
 		"split of 6 in the description": {rep: designReport{Design: designOf("None.", covered, option, decided)}, body: sixPartBody(),
 			want: "the split has 6 parts, more than the limit of 5"},
+		// #587: only an item marked exactly `(noted)` holds nothing (FR-4, FR-5, A-1, NFR-3).
+		"all noted":                {rep: designReport{Design: designOf("- (noted) The cache may go stale: it is rebuilt hourly.\n- (noted) Logs grow.", covered, option, decided)}},
+		"noted with sub-items":     {rep: designReport{Design: designOf("- (noted) The cache may go stale.\n  - a detail\n  - (decide) not a top-level item", covered, option, decided)}},
+		"noted, then decide":       {rep: designReport{Design: designOf("- (noted) Logs grow.\n- (decide) Which token reads the registry?", covered, option, decided)}, want: "open risk or question: (decide) Which token reads the registry?"},
+		"capitalised mark":         {rep: designReport{Design: designOf("- (noted) Logs grow.\n- (Noted) The cache may go stale.", covered, option, decided)}, want: "open risk or question: (Noted) The cache may go stale."},
+		"bold mark":                {rep: designReport{Design: designOf("- **(noted)** The cache may go stale.", covered, option, decided)}, want: "open risk or question: **(noted)** The cache may go stale."},
+		"mark after other text":    {rep: designReport{Design: designOf("- The cache may go stale (noted).", covered, option, decided)}, want: "open risk or question: The cache may go stale (noted)."},
+		"mark glued to the text":   {rep: designReport{Design: designOf("- (noted)Logs grow.", covered, option, decided)}, want: "open risk or question: (noted)Logs grow."},
+		"mark in another language": {rep: designReport{Design: designOf("- (noté) Les journaux grossissent.", covered, option, decided)}, want: "open risk or question: (noté)"},
+		"all noted, option open":   {rep: designReport{Design: designOf("- (noted) Logs grow.", covered, option+"\n- **O-2** Two packages.", decided)}, want: "option is left open: **O-2**"},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -437,28 +447,100 @@ func TestEngineMoveOncePerRound(t *testing.T) {
 // AC-9, AC-31, AC-32, AC-39, AC-40: an architect round moves on only with nothing left open.
 func TestDesignMovesOnUnderAuto(t *testing.T) {
 	const covered, decided, option = "- **FR-1** → TD-1", "- **TD-1** Option **O-1**: one package.", "- **O-1** One package."
+	const noted = "- (noted) The cache may go stale: it is rebuilt hourly.\n  - a sub-item\n- (noted) Logs grow: rotated daily."
+	const notedHeading = "The design records these risks as `(noted)`"
 	tests := map[string]struct {
-		risks string
-		want  string
-		note  string
+		risks   string
+		options string // "" for the one option
+		level   project.Autonomy
+		want    string
+		note    []string // "" note: no 🤖 line at all
+		absent  []string
 	}{
-		"one line, no item": {risks: "None: the change is local.", want: "status/in-progress", note: "from **Architecture** to **Todo**"},
-		"one risk item":     {risks: "- The cache may go stale.", want: "status/architecture", note: "the design lists an open risk or question: The cache may go stale."},
+		"one line, no item": {risks: "None: the change is local.", want: "status/in-progress", note: []string{"from **Architecture** to **Todo**"}, absent: []string{notedHeading}},
+		"one risk item":     {risks: "- The cache may go stale.", want: "status/architecture", note: []string{"the design lists an open risk or question: The cache may go stale."}},
+		// #587
+		"AC-1, AC-2: all noted": {risks: noted, want: "status/in-progress",
+			note:   []string{"from **Architecture** to **Todo**, as the round ended cleanly.\n\n" + notedHeading + ", accepted without a person's decision; read them before you merge:\n\n- The cache may go stale: it is rebuilt hourly.\n- Logs grow: rotated daily.\n\n🤖 **Moved by the engine** (`autonomy: auto`, `event:auto_started`)"},
+			absent: []string{"a sub-item", "- (noted)"}},
+		"AC-3: noted and decide": {risks: "- (noted) Logs grow: rotated daily.\n- (decide) Which token reads the registry?", want: "status/architecture",
+			note: []string{"the design lists an open risk or question: (decide) Which token reads the registry?"}, absent: []string{"open risk or question: (noted)", notedHeading}},
+		"AC-4: unmarked":         {risks: "- The cache may go stale.", want: "status/architecture", note: []string{"open risk or question: The cache may go stale."}},
+		"AC-4: capitalised mark": {risks: "- (Noted) The cache may go stale.", want: "status/architecture", note: []string{"open risk or question: (Noted) The cache may go stale."}},
+		"AC-4: bold mark":        {risks: "- **(noted)** The cache may go stale.", want: "status/architecture", note: []string{"open risk or question: **(noted)** The cache may go stale."}},
+		"AC-5: all noted, an option open": {risks: noted, options: option + "\n- **O-2** Two packages.", want: "status/architecture",
+			note: []string{"because:\n\n- an option is left open: **O-2** Two packages.\n\nComment"}, absent: []string{"open risk", notedHeading}},
+		"AC-6: one line, no item": {risks: "None: the change is local.", want: "status/in-progress", note: []string{"from **Architecture** to **Todo**, as the round ended cleanly.\n\n🤖"}, absent: []string{notedHeading}},
+		"AC-8: standard":          {risks: noted, level: project.AutonomyStandard, want: "status/architecture"},
+		"AC-8: guided":            {risks: noted, level: project.AutonomyGuided, want: "status/architecture"},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
 			ctx := context.Background()
-			design := designOf(tt.risks, covered, option, decided)
+			options := tt.options
+			if options == "" {
+				options = option
+			}
+			level := tt.level
+			if level == "" {
+				level = project.AutonomyAuto
+			}
+			design := designOf(tt.risks, covered, options, decided)
 			runner := &scriptRunner{replies: []agent.Result{{Text: "SUMMARY: One package.\n\nDESIGN:\n" + design}}}
-			mem, svc := autoSetup(t, runner, "feature@10", "status/architecture", verdictTicketBody(notNeededLine, "", false), project.AutonomyAuto)
+			mem, svc := autoSetup(t, runner, "feature@10", "status/architecture", verdictTicketBody(notNeededLine, "", false), level)
 			if ran, err := svc.RunState(ctx, 5); err != nil || !ran {
 				t.Fatalf("architect: %t %v", ran, err)
 			}
 			if got := statusOf(t, mem); got != tt.want {
 				t.Errorf("status = %s, want %s\n%s", got, tt.want, lastComment(mem, 5))
 			}
-			if report := lastComment(mem, 5); !strings.Contains(report, tt.note) {
-				t.Errorf("report misses %q:\n%s", tt.note, report)
+			report := lastComment(mem, 5)
+			if !strings.Contains(report, "agent designed this ticket") {
+				t.Fatalf("last comment is not the architect's report:\n%s", report)
+			}
+			if len(tt.note) == 0 && strings.Contains(report, "🤖") {
+				t.Errorf("report has an engine note:\n%s", report)
+			}
+			for _, want := range tt.note {
+				if !strings.Contains(report, want) {
+					t.Errorf("report misses %q:\n%s", want, report)
+				}
+			}
+			for _, unwanted := range tt.absent {
+				if strings.Contains(report, unwanted) {
+					t.Errorf("report has %q:\n%s", unwanted, report)
+				}
+			}
+		})
+	}
+}
+
+// AC-7, EC-7 of #587: a move out of Architecture that is not made lists no noted risks.
+func TestNotedRisksOnlyAfterAMove(t *testing.T) {
+	ctx := context.Background()
+	tests := map[string]struct {
+		prepare func(t *testing.T, mem *forge.Memory)
+		want    string
+	}{
+		"paused": {prepare: func(t *testing.T, mem *forge.Memory) {
+			if err := mem.AddLabelsByHand(5, "ai-bot", labelPaused); err != nil {
+				t.Fatal(err)
+			}
+		}, want: "the ticket is paused"},
+		"closed": {prepare: func(_ *testing.T, mem *forge.Memory) { mem.SetOpen(5, false) }, want: "the ticket is closed"},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			mem, svc := autoSetup(t, nil, "feature@10", "status/architecture", verdictTicketBody(notNeededLine, "", false), project.AutonomyAuto)
+			w, from, _ := svc.currentState(mustIssue(t, mem, 5))
+			to, _ := w.EventTarget(from, workflow.EventAutoApproved)
+			tt.prepare(t, mem)
+			note := svc.advancePast(ctx, 5, w, from, to, moveKey{entry: 7, round: 1}, func() []string { return nil }, []string{"Logs grow: rotated daily."})
+			if !strings.Contains(note, tt.want) || strings.Contains(note, "Logs grow") || strings.Contains(note, "Moved by the engine") {
+				t.Errorf("note = %q, want held by %q and no noted risk", note, tt.want)
+			}
+			if got := statusOf(t, mem); got != "status/architecture" {
+				t.Errorf("status = %s, want status/architecture", got)
 			}
 		})
 	}

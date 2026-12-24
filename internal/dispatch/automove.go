@@ -39,10 +39,11 @@ type autoResult struct {
 	from, to workflow.State
 	event    string
 	moved    bool
-	held     string  // the condition that held the ticket, when it did not move
-	err      error   // the move failed
-	marker   string  // the move's marker, when it moved
-	waiting  []int64 // the open blockers a ticket that is not a part waits for, when they held it (#490)
+	held     string   // the condition that held the ticket, when it did not move
+	err      error    // the move failed
+	marker   string   // the move's marker, when it moved
+	waiting  []int64  // the open blockers a ticket that is not a part waits for, when they held it (#490)
+	noted    []string // the design's noted risks the move went past, when it moved (#587)
 }
 
 // isAuto tells whether the ticket's level, read now, is `auto` (A-7, A-8): a person's latest
@@ -142,6 +143,12 @@ func (s *Service) failedMove(number int64, res autoResult) autoResult {
 // the note for the round's report (FR-17), empty below `auto` (FR-15). holdsOf is only read under
 // `auto`.
 func (s *Service) advance(ctx context.Context, number int64, w workflow.Workflow, from, to workflow.State, key moveKey, holdsOf func() []string) string {
+	return s.advancePast(ctx, number, w, from, to, key, holdsOf, nil)
+}
+
+// advancePast is advance with the risks the round recorded as noted (#587, FR-6): the note lists them
+// under the `auto_approved` move, only when that move was made (EC-7).
+func (s *Service) advancePast(ctx context.Context, number int64, w workflow.Workflow, from, to workflow.State, key moveKey, holdsOf func() []string, noted []string) string {
 	auto, err := s.isAuto(ctx, number)
 	if err != nil {
 		s.Log.Error("engine move not made: the involvement level cannot be read", "issue", number, "error", err)
@@ -180,6 +187,9 @@ func (s *Service) advance(ctx context.Context, number int64, w workflow.Workflow
 	}
 	refused := s.recordDepends(ctx, number, deps)
 	res := s.autoMove(ctx, number, w, from, to, workflow.EventAutoApproved, key)
+	if res.moved {
+		res.noted = noted
+	}
 	results := []autoResult{res}
 	if res.moved && len(refused) > 0 { // FR-12 of #490: the approval stands, and no start follows it
 		if _, starts := w.EventTarget(res.to, workflow.EventAutoStarted); starts {
@@ -297,6 +307,12 @@ func (s *Service) autoNote(ctx context.Context, number int64, w workflow.Workflo
 		switch {
 		case r.moved:
 			fmt.Fprintf(&b, "\n🤖 **Moved by the engine** (`autonomy: auto`, `event:%s`): from **%s** to **%s**, %s.\n", r.event, r.from.Column, r.to.Column, eventWhy(w, *r))
+			if len(r.noted) > 0 {
+				b.WriteString("\nThe design records these risks as `(noted)`, accepted without a person's decision; read them before you merge:\n\n")
+				for _, n := range r.noted {
+					fmt.Fprintf(&b, "- %s\n", n)
+				}
+			}
 			markers = append(markers, r.marker)
 			last = r
 		case r.err != nil:
@@ -481,18 +497,37 @@ func refineHolds(w writtenRefinement, cr *challengeRound, due, designAuto bool) 
 	return out
 }
 
-// riskItem is a list item of the "Risks and open questions" section: an open risk (FR-11).
+// riskItem is a top-level list item of the "Risks and open questions" section (FR-11), its first line.
 var riskItem = regexp.MustCompile(`(?m)^- .*$`)
 
+// notedRisk is a risk item the architect marked `(noted)`: a risk the design records and accepts, which
+// holds no move (#587, FR-4). Only the exact lower-case mark right after `- ` counts (A-1, NFR-3); any
+// other item, `(decide)` or unmarked, is open.
+var notedRisk = regexp.MustCompile(`^- \(noted\)(\s|$)`)
+
+// designRisks splits the top-level items of the design's "Risks and open questions" section into the
+// open ones, which hold the ticket under `auto`, and the noted ones, which the move note lists (#587).
+// Each is the item's first line without its `- ` (and, for a noted one, without its mark).
+func designRisks(design string) (open, noted []string) {
+	for _, item := range riskItem.FindAllString(designSection(design, "### Risks and open questions"), -1) {
+		if notedRisk.MatchString(item) {
+			noted = append(noted, strings.TrimSpace(strings.TrimPrefix(item, "- (noted)")))
+			continue
+		}
+		open = append(open, strings.TrimSpace(strings.TrimPrefix(item, "- ")))
+	}
+	return open, noted
+}
+
 // designHolds are the conditions of FR-11 that hold a designed ticket in Architecture under `auto`,
-// empty when it may move on (EC-17): an open risk, a requirement not covered yet, an option left open
-// (A-3), or a split of more than maxAutoSplitParts parts, the architect's or one the description holds
-// (FR-3 of #588): a smaller split is the engine's to approve (autoSplit). body is the description as
-// the round wrote it.
+// empty when it may move on (EC-17): an open risk (an item not marked `(noted)`, #587), a requirement
+// not covered yet, an option left open (A-3), or a split of more than maxAutoSplitParts parts, the
+// architect's or one the description holds (FR-3 of #588): a smaller split is the engine's to approve
+// (autoSplit). body is the description as the round wrote it.
 func designHolds(rep designReport, body string) []string {
 	var out []string
-	if risks := riskItem.FindAllString(designSection(rep.Design, "### Risks and open questions"), -1); len(risks) > 0 {
-		out = append(out, "the design lists an open risk or question: "+strings.TrimSpace(strings.TrimPrefix(risks[0], "- ")))
+	if open, _ := designRisks(rep.Design); len(open) > 0 {
+		out = append(out, "the design lists an open risk or question: "+open[0])
 	}
 	if missing := uncoveredRequirements(rep.Design); len(missing) > 0 {
 		out = append(out, "a requirement is not covered yet: "+strings.TrimPrefix(missing[0], "- "))
