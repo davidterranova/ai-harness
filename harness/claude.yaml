@@ -8,13 +8,16 @@ auth:
 # catalog: `install.sh --claude` and the runner image both take it from this file. Bump deliberately:
 # a bump includes checking the new CLI's default effort for each alias below (and keeping
 # defaults.effort equal to it, or saying why not) and the effort values it accepts (`claude --help`,
-# --effort), which CheckEffort and the docs list.
+# --effort), which CheckEffort and the docs list. A new model also calls for a bump, to a CLI that
+# came out after it and knows it: an older CLI may lack the model's prices, and the footers and the
+# ticket budgets come from its total_cost_usd. 2.1.358 (2026-12-24) is the first pin after Sonnet 5.6
+# and Opus 5.6 (2026-12-21); real runs of 2.1.339 and of 2.1.358 succeeded on both (OAuth, 2026-12-24).
 cli:
-  version: 2.1.339
+  version: 2.1.358
 models:
   fast: claude-haiku-5-5
-  default: claude-sonnet-5-5
-  strong: claude-opus-5-5
+  default: claude-sonnet-5-6
+  strong: claude-opus-5-6
   # Fable 5.2, the most capable model, at twice Opus's price per token. No agent uses it by default:
   # ask for it on one run (`/ai retry --model xstrong`). Start at effort high; xhigh and max rarely
   # pay for themselves on it.
@@ -25,8 +28,12 @@ defaults:
   # raise or lower it for one run: `/ai fix --effort max ...`. medium is what CLI 2.1.339 uses when
   # it gets no --effort, for every alias above: real run of CLI 2.1.339, output_config.effort of the
   # requests, every alias, OAuth, 2026-12-19. Naming it keeps runs from following the CLI's default
-  # silently, whether a CLI bump or an organization's per-model default changes it. Every agent
-  # must resolve to an effort (TestShippedAgentsNameAnEffort).
+  # silently, whether a CLI bump or an organization's per-model default changes it.
+  # TODO(#607): the check of CLI 2.1.358 is still to be made by a person (the agent job has no Claude
+  # login): run it on each alias with no --effort, read output_config.effort of the requests, and
+  # replace this paragraph's 2.1.339 evidence with each alias's effort, the auth mode and the date;
+  # keep medium, or say why not.
+  # Every agent must resolve to an effort (TestShippedAgentsNameAnEffort).
   effort: medium
   max_turns: 40
   timeout: 30m   # stays under the runners' 1h job limit

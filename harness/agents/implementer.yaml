@@ -15,6 +15,10 @@ model: strong
 # small: on, decided in #601 (2026-12-24) on the 9 undesigned small tickets of harness/eval/set.yaml
 # (#389, #473, #509, #540, #543, #586, #587, #594, #595). small totals: default at effort high 9 runs,
 # checks 9 of 9, files recall 36/38, $4.17; strong 9 runs, checks 9 of 9, files recall 36/38, $8.62.
+# TODO(#607): measured on the 5.5 models. A person runs `harness eval --agent implementer` again on
+# the same 9 tickets with --model default and with --model strong on 5.6 (claude-sonnet-5-6 against
+# claude-opus-5-6) and records the small totals and the date here; if default no longer holds up,
+# remove the cell (and its mentions in docs/usage.md and docs/releases.d/607.md).
 # Follow-up: compare review rounds and cost per small ticket in the digests by size_cell, and turn
 # the cell off if rounds go up. Every other cell stays off.
 model_by_size:

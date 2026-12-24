@@ -155,7 +155,7 @@ func TestForRepoOnTheShippedAgents(t *testing.T) {
 		}
 		return a
 	}
-	if a := get("assistant"); a.Effort != "medium" || a.MaxTurns != 25 || a.Model != "claude-sonnet-5-5" {
+	if a := get("assistant"); a.Effort != "medium" || a.MaxTurns != 25 || a.Model != "claude-sonnet-5-6" {
 		t.Errorf("AC-1, A-9: assistant = %s, effort %q, %d turns", a.Model, a.Effort, a.MaxTurns)
 	}
 	if a := get("refiner"); a.Effort != "high" {
@@ -184,7 +184,7 @@ func TestForRepoOnTheShippedAgents(t *testing.T) {
 		t.Errorf("ResolveModel(huge) = %s, %v", id, err)
 	}
 	// The harness's own configuration is not changed.
-	if a, _ := cfg.Agent("implementer"); a.Model != "claude-opus-5-5" || cfg.Claude.Models["strong"] != "claude-opus-5-5" {
+	if a, _ := cfg.Agent("implementer"); a.Model != "claude-opus-5-6" || cfg.Claude.Models["strong"] != "claude-opus-5-6" {
 		t.Errorf("Load's configuration changed: %s, %v", a.Model, cfg.Claude.Models)
 	}
 }

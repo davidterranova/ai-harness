@@ -62,8 +62,8 @@ Every run uses one model and one effort level, and its "⏳" comment and report 
 | Alias | Model | Used by |
 |---|---|---|
 | `fast` | Claude Haiku 5.5 | no agent by default |
-| `default` | Claude Sonnet 5.5 | the `assistant`, `implementer` and `reproducer` |
-| `strong` | Claude Opus 5.5 | the `refiner`, the `architect` and the `reviewer` |
+| `default` | Claude Sonnet 5.6 | the `assistant` and the `reproducer`, and the `implementer` on undesigned small tickets ([model by ticket size](docs/usage.md#model-by-ticket-size)) |
+| `strong` | Claude Opus 5.6 | the `architect`, the `challenger`, the `implementer`, the `refiner`, the `retro` and the `reviewer` |
 | `xstrong` | Claude Fable 5.2 | no agent by default; use it on one run of a hard ticket |
 
 `--effort` takes `low`, `medium`, `high`, `xhigh` or `max`. On `xstrong`, start at `high`.
