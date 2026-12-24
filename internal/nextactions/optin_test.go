@@ -141,10 +141,7 @@ func TestPullsWithoutRulesWriteTheBlockAsBefore(t *testing.T) {
 	p.Sync(context.Background(), 4, Ticket{Open: true})
 	want := "Closes #4\n\nSummary.\n\n" + Begin + "\n---\n<details><summary>Next possible actions</summary>\n\n" +
 		"Ticket #4 is in **** (``), workflow `@0`.\n\n" +
-		"**Move the ticket:** no move command (`/ai start`, `design`, `refine`, `reproduce`, `back`) applies from here.\n\n" +
-		"**Commands** (comment on the ticket):\n\n" +
-		"- `/ai ask <question>`: ask the assistant about this ticket. It answers in a comment and changes nothing.\n" +
-		"- `/ai migrate <workflow>@<version>`: follow another version of a workflow from now on.\n\n" +
+		emptyStateCommands +
 		"</details>\n" + End + "\n"
 	if got := f.Pulls[0].Body; got != want {
 		t.Errorf("description:\n%q\nwant:\n%q", got, want)

@@ -200,10 +200,7 @@ func TestOpenPullRequestBlockGolden(t *testing.T) {
 	got := body[strings.Index(body, Begin):]
 	want := Begin + "\n---\n<details><summary>Next possible actions</summary>\n\n" +
 		"Ticket #4 is in **** (``), workflow `@0`.\n\n" +
-		"**Move the ticket:** no move command (`/ai start`, `design`, `refine`, `reproduce`, `back`) applies from here.\n\n" +
-		"**Commands** (comment on the ticket):\n\n" +
-		"- `/ai ask <question>`: ask the assistant about this ticket. It answers in a comment and changes nothing.\n" +
-		"- `/ai migrate <workflow>@<version>`: follow another version of a workflow from now on.\n\n" +
+		emptyStateCommands +
 		"**CI changes to apply** (comment the command on this pull request, newest first):\n\n" +
 		"- `.github/workflows/big.yaml`, in [a comment](https://git/pulls/900#issuecomment-900001): too large to apply by command. Apply them by hand, or comment `/ai fix`.\n" +
 		"- `/ai apply-ci 4e7f411c6032`: apply the patch to `.gitea/workflows/ci.yaml`, in the description.\n\n" +
@@ -423,3 +420,11 @@ func TestLinkedIssue(t *testing.T) {
 		}
 	}
 }
+
+// emptyStateCommands is the command part of the block of a ticket with no workflow state: no step is
+// expected, and only `/ai ask` is listed.
+const emptyStateCommands = "**Expected next step:**\n\n" +
+	"- No step is expected here: use one of the other commands, or wait.\n\n" +
+	"**Other commands** (comment on the ticket):\n\n" +
+	"- `/ai ask <question>`: ask the assistant about this ticket. **Then:** the ticket stays in ****, and no agent runs: the assistant answers in a comment, and nothing changes.\n\n" +
+	costLine + "\n" + migrateLine + "\n"

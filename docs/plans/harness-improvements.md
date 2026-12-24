@@ -121,6 +121,7 @@ The order to keep is: open rows first, by impact, then done rows, by number. Sin
 | ☑ | 40 | ai-harness moves to `feature@11` | Friction (9 `/ai approve` after a clean refinement on 2026-12-23) | XS | 34 | #586 (PR #589) |
 | ☑ | 45 | The change of a plan item updates its row in the plan, so the retro reads a current Overview | Self-improvement (the Overview fell behind within hours) | S | – | #595 |
 | ☑ | 43 | Under `auto`, an open challenger `escalate` or `cut` finding on a ticket that needs a design goes to the architect | Friction (8 refinement rounds approved as written for an open finding on 2026-12-23) | L | 40, 41 | #593 |
+| ☑ | 47 | Next possible actions put the expected step first, and say what each action does and where the ticket ends up | Friction (every command had the same weight; `/ai approve` named no target) | L | – | #603 |
 
 Sizes: XS under an hour, S a day or less, M a few days, L a week, XL more.
 
@@ -541,6 +542,16 @@ Where the board departs from the flowchart, on purpose:
 **Where.** `internal/dispatch/handed.go`, `internal/dispatch/automove.go`, `harness/prompts/architect.md`, `docs/usage.md`.
 
 **Size.** L. **Depends on** #40, #41 (done).
+
+### 47. Next possible actions put the expected step first, and say what each action does and where the ticket ends up
+
+**Status: done** in #603. The block opens with the step the labels and state expect; every command line gives its outcome (the state afterwards, the agent that runs there or that none does, and under `auto` the engine's next move); `/ai approve` names the target its routing chooses, from the same rule as the command; a comment's block names the state it was built for.
+
+**Problem.** Every command of the block had the same weight, a move line named only its column, `/ai approve` named no target, the label advice was a second list, and a comment's block did not say which state it described.
+
+**Where.** `internal/nextactions`, `internal/workflow` (`EngineMoves`), `internal/dispatch` (`routeApproval`, `ApprovalRoute`), `internal/boardsync`, `cmd/harness`, `docs/usage.md`.
+
+**Size.** L.
 
 ## Tier 2: lower the cost of runs and raise their quality
 

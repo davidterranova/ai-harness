@@ -60,3 +60,15 @@ func levelReader(client forge.Forge, cat workflow.Catalog, proj project.Config, 
 	}
 	return svc.TicketAutonomy
 }
+
+// approvalReader routes `/ai approve` as the engine does, for the next-actions block that board sync
+// and the reconcile write (TD-1 of #603): both builders of a description's block then name the same
+// target. agents tells which states refine or design; bot is the harness account, whose records count.
+func approvalReader(client forge.Forge, cat workflow.Catalog, proj project.Config, agents agent.Config, bot string, getenv func(string) string, log *slog.Logger) func(context.Context, forge.Issue) (nextactions.Approval, error) {
+	svc := &dispatch.Service{
+		T: client, Agents: agents, Bot: bot, Log: log, Repo: client.Repo(),
+		AllowedUsers: allowedUsers(getenv),
+		States:       &dispatch.StateRunner{Catalog: cat, Project: proj},
+	}
+	return svc.ApprovalRoute
+}

@@ -96,31 +96,20 @@ func (s *Service) approve(ctx context.Context, number int64, cmd Command) error 
 	case is.HasLabel(labelWorking):
 		return s.refuse(ctx, number, cmd, fmt.Sprintf("The %s is still working on this ticket: approve it once its report is in.", planner.Name))
 	}
-	if _, designed := currentDesign(is.Body); planner.CanDesign && !designed {
+	route, err := s.routeApproval(ctx, is, w, state)
+	switch {
+	case err != nil:
+		return err
+	case route.undesigned:
 		return s.refuseUndesigned(ctx, cmd, number)
+	case route.requested:
+		return s.approveRequestedDesign(ctx, cmd, is, w, state, route.to)
+	case route.design:
+		return s.approveToDesign(ctx, cmd, is, w, state, route.to, route.verdict)
+	case route.refusal != "":
+		return s.refuse(ctx, number, cmd, route.refusal)
 	}
-	// On a workflow version with the design_required move, the refiner's verdict routes the approval:
-	// "required" sends the ticket to the architect, before any part of a split is created.
-	verdict, hasVerdict := designVerdict{}, false
-	if to, gated := w.DesignRequiredTarget(state); gated {
-		// `/ai design` on a ticket never refined sent it here: it goes to design, whatever the verdict.
-		if requested, err := s.designRequested(ctx, is); err != nil {
-			return err
-		} else if requested {
-			return s.approveRequestedDesign(ctx, cmd, is, w, state, to)
-		}
-		if verdict, hasVerdict = currentVerdict(is.Body); hasVerdict && verdict.required() {
-			return s.approveToDesign(ctx, cmd, is, w, state, to, verdict)
-		}
-	}
-	parts := parseSplit(nextactions.Strip(is.Body)) // never copy the engine's block into a part
-	if _, architects := architectSplitSection(is.Body); !planner.CanDesign && architects {
-		return s.refuse(ctx, number, cmd, "The split of this ticket was written by the architect, from a design that this refinement may have made stale, so `/ai approve` creates nothing here. Move the ticket to **Architecture** and approve it there once the design and the split are right.")
-	}
-	next, ok := w.ApprovedState(state)
-	if !ok {
-		return s.refuse(ctx, number, cmd, fmt.Sprintf("Workflow `%s` has no single state to move an approved ticket to from **%s**.", w.Ref(), state.Column))
-	}
+	verdict, hasVerdict, next, parts := route.verdict, route.hasVerdict, route.next, route.parts
 	if len(parts) == 0 {
 		// The `Depends on` lines are read as the description is now, checked, then recorded before any
 		// status change, so every start check that follows sees them (FR-9, FR-11, TD-8 of #490).
@@ -520,4 +509,101 @@ func (s *Service) createParts(ctx context.Context, parent forge.Issue, w workflo
 		out = append(out, is)
 	}
 	return out, nil
+}
+
+// approvalRoute is where `/ai approve` takes a ticket in a state where an agent refines or designs it
+// (routeApproval). refusal, when set, is the reply that refuses the approval; undesigned says the
+// design is missing, which refuseUndesigned words.
+type approvalRoute struct {
+	refusal    string
+	undesigned bool
+	// design is set when a `/ai design` request (requested) or a `required` verdict sends the ticket
+	// to its design state, to.
+	design, requested bool
+	to                workflow.State
+	verdict           designVerdict
+	hasVerdict        bool
+	// next is the approved state; parts, when any, are the proposed split, created in next.
+	next  workflow.State
+	parts []subticket
+}
+
+// routeApproval is the one rule of where `/ai approve` takes a ticket (TD-1 of #603): `approve` acts
+// on it, and the "Next possible actions" block words it (ApprovalRoute), so the two cannot drift.
+// It covers what comes after the checks for a closed, not-planning or working ticket.
+func (s *Service) routeApproval(ctx context.Context, is forge.Issue, w workflow.Workflow, state workflow.State) (approvalRoute, error) {
+	planner, _ := s.planningAgent(state)
+	if _, designed := currentDesign(is.Body); planner.CanDesign && !designed {
+		return approvalRoute{undesigned: true}, nil
+	}
+	var r approvalRoute
+	// On a workflow version with the design_required move, the refiner's verdict routes the approval:
+	// "required" sends the ticket to the architect, before any part of a split is created.
+	if to, gated := w.DesignRequiredTarget(state); gated {
+		// `/ai design` on a ticket never refined sent it here: it goes to design, whatever the verdict.
+		requested, err := s.designRequested(ctx, is)
+		if err != nil {
+			return approvalRoute{}, err
+		}
+		if requested {
+			return approvalRoute{design: true, requested: true, to: to}, nil
+		}
+		if r.verdict, r.hasVerdict = currentVerdict(is.Body); r.hasVerdict && r.verdict.required() {
+			r.design, r.to = true, to
+			return r, nil
+		}
+	}
+	r.parts = parseSplit(nextactions.Strip(is.Body)) // never copy the engine's block into a part
+	if _, architects := architectSplitSection(is.Body); !planner.CanDesign && architects {
+		r.refusal = "The split of this ticket was written by the architect, from a design that this refinement may have made stale, so `/ai approve` creates nothing here. Move the ticket to **Architecture** and approve it there once the design and the split are right."
+		return r, nil
+	}
+	next, ok := w.ApprovedState(state)
+	if !ok {
+		r.refusal = fmt.Sprintf("Workflow `%s` has no single state to move an approved ticket to from **%s**.", w.Ref(), state.Column)
+		return r, nil
+	}
+	r.next = next
+	return r, nil
+}
+
+// ApprovalRoute is where `/ai approve` would take the ticket as it is now, for the "Next possible
+// actions" block (TD-1, TD-2 of #603). It reads what `/ai approve` reads to route, and nothing else
+// of the issue, which the caller holds. It fails on a ticket `/ai approve` does not route: one with
+// no workflow state, or whose state's agent neither refines nor designs.
+func (s *Service) ApprovalRoute(ctx context.Context, is forge.Issue) (nextactions.Approval, error) {
+	if s.States == nil {
+		return nextactions.Approval{}, fmt.Errorf("route the approval of #%d: no workflow", is.Number)
+	}
+	w, state, ok := s.currentState(is)
+	if !ok {
+		return nextactions.Approval{}, fmt.Errorf("route the approval of #%d: no workflow state", is.Number)
+	}
+	if _, planning := s.planningAgent(state); !planning {
+		return nextactions.Approval{}, fmt.Errorf("route the approval of #%d: no agent refines or designs it in %s", is.Number, state.Column)
+	}
+	r, err := s.routeApproval(ctx, is, w, state)
+	if err != nil {
+		return nextactions.Approval{}, fmt.Errorf("route the approval of #%d: %w", is.Number, err)
+	}
+	a := nextactions.Approval{Requested: r.requested}
+	if r.hasVerdict {
+		a.Verdict = r.verdict.normalised()
+	}
+	switch {
+	case r.undesigned:
+		a.Route, a.Refusal = nextactions.ApproveRefused, "the description holds no design"
+	case r.refusal != "":
+		a.Route, a.Refusal = nextactions.ApproveRefused, r.refusal
+	case r.design:
+		a.Route, a.To = nextactions.ApproveDesign, r.to
+	case len(r.parts) > 0:
+		a.Route, a.PartsIn, a.Parts = nextactions.ApproveSplit, r.next, len(r.parts)
+		if split, ok := splitTarget(w, state); ok {
+			a.To = split
+		}
+	default:
+		a.Route, a.To = nextactions.ApproveTo, r.next
+	}
+	return a, nil
 }

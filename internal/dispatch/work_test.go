@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/nextactions"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -845,7 +846,7 @@ func TestQuestionClipsALongContext(t *testing.T) {
 		t.Fatal(err)
 	}
 	q := lastComment(mem, 4)
-	if !strings.Contains(q, "Which route?") || !strings.Contains(q, "_(Cut here to fit") || len(q) > questionContextLimit+2000 {
+	if !strings.Contains(q, "Which route?") || !strings.Contains(q, "_(Cut here to fit") || len(nextactions.Strip(q)) > questionContextLimit+2000 {
 		t.Fatalf("question comment (%d bytes) is not clipped after the question:\n%.300s…", len(q), q)
 	}
 }

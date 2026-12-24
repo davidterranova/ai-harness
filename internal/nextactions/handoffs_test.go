@@ -17,7 +17,7 @@ func TestBuildListsTheWaitingHandoffs(t *testing.T) {
 	shown := Waiting{Pull: 900, Digest: "abcdefabcdef", Files: []string{"a.yaml", "b.yaml"}, Where: "the description of #900"}
 	large := Waiting{Pull: 901, Files: []string{"big.yaml"}, Where: "[a comment](u#issuecomment-1) on #901"}
 	got := Build(Ticket{Waiting: []Waiting{shown, large}})
-	want := "**Commands** (comment on the ticket):\n\n" + askLine + "\n" +
+	want := migrateLine + "\n" +
 		"**CI changes never applied** (the pull request merged without them):\n\n" +
 		"- `a.yaml`, `b.yaml`, in the description of #900 (digest `abcdefabcdef`): apply the change in a pull request of your own, or comment `/ai dismiss-ci abcdefabcdef`.\n" +
 		"- `big.yaml`, in [a comment](u#issuecomment-1) on #901: too large to show; apply it by hand in a pull request of your own.\n\n</details>"
