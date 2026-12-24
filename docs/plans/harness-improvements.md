@@ -77,7 +77,6 @@ The rows are in priority order: the open items first, by impact, then the done i
 
 | Done | # | Item | Impact | Size | Depends on | Issue |
 |---|---|---|---|---|---|---|
-| ☐ | 40 | ai-harness moves to `feature@11` | Friction (9 `/ai approve` after a clean refinement on 2026-12-23) | XS | 34 | #586 |
 | ☐ | 41 | Under `auto`, a design risk that needs no decision does not hold the ticket | Friction (5 designs held for a risk, approved unchanged) | S | – | #587 |
 | ☐ | 42 | Under `auto`, a proposed split whose decisions are all made goes ahead by itself | Friction (6 splits approved unchanged) | S | 41 (soft) | #588 |
 | ◐ | 17 | Model by ticket size and design: Sonnet where the work allows it | Cost | S | 16, 21 (soft) | #434 (PR #439) done; every cell still off |
@@ -113,12 +112,13 @@ The rows are in priority order: the open items first, by impact, then the done i
 | ☑ | 31 | The image size check fails a pull request on its own growth, not the engine's | Friction (3 `/ai fix` in a day) | S | – | #508 (PR #535) |
 | ☑ | 32 | Check concurrent code with the race detector before merge | Quality | S | – | #509 (PR #519) |
 | ☑ | 33 | Tell the person who merges which opt-in test suites a pull request needs and did not run | Quality (untested agent and sandbox changes) | S | – | #510 (parts #526 to #530; to main: PR #525) |
-| ☑ | 34 | Under `auto`, a clean refinement round that needs a design goes to Architecture by itself (`feature@11`) | Friction (10 `/ai approve` that decided nothing since #474) | M | 5, 22 | #552 (PR #556); ai-harness moves to it in #40 |
+| ☑ | 34 | Under `auto`, a clean refinement round that needs a design goes to Architecture by itself (`feature@11`) | Friction (10 `/ai approve` that decided nothing since #474) | M | 5, 22 | #552 (PR #556); ai-harness enables it: #586 (#40) |
 | ☑ | 35 | Release notes in one file per change, so parallel pull requests stop conflicting on `docs/releases.md` | Friction | – | – | #553 (PR #555) |
 | ☑ | 36 | Under `auto`, the engine resolves a pull request's conflicts with its base without a command | Friction | – | – | #554 (parts #569, #570, #571; to main: PR #568) |
 | ☑ | 37 | Under `auto`, a CI failure on the pull request's head starts one fix round without a command | Friction (5 `/ai fix` that only pointed at a failed job) | L | – | #557 (PR #566) |
 | ☑ | 38 | A scheduled cut opens the release pull request, so onboarded repositories stop lagging behind `main` | Friction | – | – | #558 (parts #561, #562; to main: PR #560) |
 | ☑ | 39 | Runs name the build that ran them, not only the last release | Self-improvement (the digest counted the current engine as older) | – | – | #559 (PR #563) |
+| ☑ | 40 | ai-harness moves to `feature@11` | Friction (9 `/ai approve` after a clean refinement on 2026-12-23) | XS | 34 | #586 (PR #589) |
 
 Sizes: XS under an hour, S a day or less, M a few days, L a week, XL more.
 
@@ -448,7 +448,7 @@ Where the board departs from the flowchart, on purpose:
 
 ### 34. Under `auto`, a clean refinement round that needs a design goes to Architecture by itself
 
-**Status: done** in #552 (PR #556). ai-harness moves to `feature: 11` in #40 (#586).
+**Status: done** in #552 (PR #556), which published `feature@11`, and #586 (item 40), with which ai-harness enables `feature: 11` in `.ai-harness/project.yaml` (every job runs a `:main` or `:main-go` runner image, which holds the version). Its tickets pinned to `feature@10` keep that version's rules.
 
 **Problem.** Under `autonomy: auto`, a clean refiner round moves the ticket on only when its design verdict is `not needed` (item 5's table, which this item changes without rewriting it). With a `required` verdict, the ticket waits for a person's `/ai approve`, which decides nothing: the refiner and the challenger have settled the ticket, and the architect round has its own holds (questions, open risks, undecided options, a split).
 
@@ -486,7 +486,7 @@ Where the board departs from the flowchart, on purpose:
 
 ### 40. ai-harness moves to `feature@11`
 
-**Status: open** in #586.
+**Status: done** in #586 (PR #589). `.ai-harness/project.yaml` enables `feature: 11`; tickets pinned to `feature@10` keep its rules.
 
 **Problem.** #34 published `feature@11`, but `.ai-harness/project.yaml` still enables `feature: 10`, so every new ticket of this repository that needs a design still waits for a `/ai approve` that decides nothing.
 
