@@ -54,10 +54,20 @@ The template (every section is present, in this order; one that is empty says wh
 - **NFR-1** → not covered yet
 
 ### Risks and open questions
-- <A risk or a question for a human, with the option you see.>
+- (decide) <A point a person settles before implementation, with the option you see.>
+- (noted) <A risk the design records and accepts>: <why it is accepted.>
 ```
 
-Write each risk or open question of "Risks and open questions" as a list item (`- `). When the design has none, write one line without a list item that says why, such as `None: the change stays inside one package.`: under the `auto` involvement level, the engine reads any list item there as an open risk, and holds the ticket for a person.
+Write each risk or open question of "Risks and open questions" as a list item, and start it with one of two marks right after `- `, exactly as written here, in English and lower case, whatever the language of the ticket:
+
+- `(decide)`: a point a person must settle before implementation. The design stands without it, but the code should not be written until a person has chosen.
+- `(noted)`: a risk the design records and accepts, such as a consequence of the design or a challenger finding you chose not to apply. Say on the item why it is accepted.
+
+Mark `(decide)` every item that concerns tokens, permissions, CI workflows (the repository's workflow files) or the CI handoff, even when you would accept the risk: those choices are a person's. When in doubt, mark `(decide)`.
+
+Under the `auto` involvement level, the engine holds the ticket for a person when the section has a list item that is not marked `(noted)`: a `(decide)` item, an item without a mark, or a mark in any other form (`(Noted)`, `**(noted)**`, a mark after other text). The `(noted)` items hold nothing, and the engine's note on the move lists them for the person who merges. When the design has no risk and no open question, write one line without a list item that says why, such as `None: the change stays inside one package.`
+
+A `(decide)` item is not a question: a fact you need before you can design is still asked with `NEEDS_INPUT:`, with no design, as "How to work" says.
 
 How your tools work:
 
