@@ -54,7 +54,7 @@ Read by hand from the comments and usage records of #464 to #507, before the dig
 | Image size check | Three `/ai fix` in under 30 minutes on 2026-12-21, for one cause: the engine's growth used up the base image's 10 % margin, so PR #482, PR #486 and PR #487 failed the `image` job for growth they did not cause. The budget was raised twice that day (#481, #485), with a conflict between the pull requests that each raised it |
 | Race detector | `go test -race` cannot run in agent runs (no C compiler in the `go` image, cgo off) and CI does not run it: #466 (implementer), #490 (reviewer, whose design asked for it) |
 | Opt-in tests | The real-CLI tests (`make test-claude-it`) and the sandbox tests (`make test-sandbox-it`) cannot run in agent runs, and say so only in `PROBLEM:` lines: #468 (3 runs), #474, #497 |
-| A person's commands | Under `autonomy: auto`, a large ticket still takes two: `/ai approve` after refinement and `/ai approve --start` after the design (#491, #504), because a proposed split waits for a person (#438). Not an item then: that hold was deliberate. The fourth round reconsiders it (#42) |
+| A person's commands | Under `autonomy: auto`, a large ticket still takes two: `/ai approve` after refinement and `/ai approve --start` after the design (#491, #504), because a proposed split waits for a person (#438). Not an item then: that hold was deliberate. The fourth round reconsiders it (#42), and #588 lifts it on that new evidence (six designs of 2026-12-23 whose splits were each approved as written): under `auto`, a designed split of at most 5 parts that nothing else holds is approved and split by the engine |
 
 ### Fourth round: the runs of 2026-12-23 (#505 to #585)
 
@@ -78,7 +78,7 @@ The rows are in priority order: the open items first, by impact, then the done i
 | Done | # | Item | Impact | Size | Depends on | Issue |
 |---|---|---|---|---|---|---|
 | ☐ | 41 | Under `auto`, a design risk that needs no decision does not hold the ticket | Friction (5 designs held for a risk, approved unchanged) | S | – | #587 |
-| ☐ | 42 | Under `auto`, a proposed split whose decisions are all made goes ahead by itself | Friction (6 splits approved unchanged) | S | 41 (soft) | #588 |
+| ◐ | 42 | Under `auto`, a proposed split whose decisions are all made goes ahead by itself | Friction (6 splits approved unchanged) | S | 41 (soft) | #588 |
 | ◐ | 17 | Model by ticket size and design: Sonnet where the work allows it | Cost | S | 16, 21 (soft) | #434 (PR #439) done; every cell still off |
 | ☑ | 1 | A repository overrides `claude.yaml` in `project.yaml`; ai-harness sets its budget to $20 | Friction: high | M | – | #324 (PR #325) |
 | ☑ | 2 | Defer runs stopped by the usage limit, instead of failing them | Friction: high, waste: $13 | M | – | #338 (parts' PRs #348, #350, #349, #351, #353; to main: PR #342) |
@@ -514,7 +514,7 @@ Where the board departs from the flowchart, on purpose:
 
 ### 42. Under `auto`, a proposed split whose decisions are all made goes ahead by itself
 
-**Status: open** in #588.
+**Status: in progress** in #588. Under `auto`, a designed split of at most 5 parts (a fixed cap, no `project.yaml` key) that nothing else holds is approved and split through the same code as `/ai approve`, and its parts start as with `--start`; no new workflow version. A refiner's split still holds a ticket whose engine approval goes to Todo.
 
 **Problem.** Under `auto`, a proposed split always waits for a person (#438), who approved every one as written on 2026-12-23. This reverses the earlier choice, on that evidence.
 

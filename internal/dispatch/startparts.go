@@ -103,7 +103,11 @@ func (s *Service) startPart(ctx context.Context, parent int64, p forge.Issue, cm
 		s.Log.Error("part not started", "issue", parent, "part", p.Number, "from", state.ID, "to", m.To.ID, "error", err)
 		return fmt.Sprintf("the move to **%s** failed: %s.", m.To.Column, oneLine(err.Error())), false, false, false
 	}
-	s.Log.Info("part started by command", "issue", parent, "part", p.Number, "from", state.ID, "to", m.To.ID, "author", cmd.Author)
+	if cmd.Author == "" { // the engine's split under `auto` (#588), with no person's command
+		s.Log.Info("part started by the engine", "issue", parent, "part", p.Number, "from", state.ID, "to", m.To.ID)
+	} else {
+		s.Log.Info("part started by command", "issue", parent, "part", p.Number, "from", state.ID, "to", m.To.ID, "author", cmd.Author)
+	}
 	return line, ran, true, false
 }
 

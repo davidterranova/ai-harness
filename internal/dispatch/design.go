@@ -9,7 +9,6 @@ import (
 	"strings"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
-	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
 )
 
 // Markers around the design the architect keeps in the issue body. The engine writes the block after
@@ -439,6 +438,11 @@ func (r *stateRun) deliverDesign(ctx context.Context, rep designReport) error {
 		return err
 	}
 	s.setAgentLabel(ctx, number, "")
+	// FR-11: under `auto`, a design with nothing left open moves on by itself, split by the engine when
+	// it has a split (#588). Made before the report is written, so the report says who creates the parts.
+	// The `(noted)` risks the move lists when it is made (#587).
+	_, noted := designRisks(rep.Design)
+	note, split := s.designAdvance(ctx, number, r.w, r.state, moveKey{entry: r.entry, round: r.round}, body, func() []string { return designHolds(rep, body) }, noted)
 	var b strings.Builder
 	fmt.Fprintf(&b, "📐 **The `%s`"+designedReport, r.agent.Name)
 	if rep.Summary != "" {
@@ -446,17 +450,14 @@ func (r *stateRun) deliverDesign(ctx context.Context, rep designReport) error {
 	}
 	b.WriteString("\n\nThe description now holds the technical design, after the refined ticket.\n")
 	if len(rep.Subtickets) > 0 {
-		writeSplitChange(&b, before, rep.Subtickets, rep.SplitWhy)
+		writeSplitChange(&b, before, rep.Subtickets, rep.SplitWhy, split)
 	}
 	if decided := decidedDecisions(rep.Design); len(decided) > 0 {
 		writeList(&b, "**Decided by the architect**, where no person chose. To overturn one, comment `/ai fix TD-n: O-m` with the option you want", "", decided)
 	}
 	writeList(&b, "**Options still open**", "No option is left open.", openOptions(rep.Design))
 	writeList(&b, "**Not covered yet** (functional and non-functional requirements)", "Every requirement is covered by a decision.", uncoveredRequirements(rep.Design))
-	// FR-11: under `auto`, a design with nothing left open moves on by itself.
-	to, _ := r.w.EventTarget(r.state, workflow.EventAutoApproved)
-	_, noted := designRisks(rep.Design)
-	b.WriteString(s.advancePast(ctx, number, r.w, r.state, to, moveKey{entry: r.entry, round: r.round}, func() []string { return designHolds(rep, body) }, noted))
+	b.WriteString(note)
 	fmt.Fprintf(&b, "\n%s\n\n%s", r.reportClosing(), r.tag)
 	if err := s.finishRun(ctx, number, r.claim.ID, b.String()); err != nil {
 		return err
@@ -497,8 +498,9 @@ func (s *Service) designWritten(ctx context.Context, number int64) error {
 	return nil
 }
 
-// writeSplitChange says how the architect's split differs from the one the ticket had, and why (FR-27).
-func writeSplitChange(b *strings.Builder, before, after []subticket, why string) {
+// writeSplitChange says how the architect's split differs from the one the ticket had, and why (FR-27),
+// and who creates the parts: the engine, when it split the ticket under `auto` (#588), else `/ai approve`.
+func writeSplitChange(b *strings.Builder, before, after []subticket, why string, engineSplit bool) {
 	old := map[string]string{}
 	for _, st := range before {
 		old[st.Title] = st.Body
@@ -524,6 +526,10 @@ func writeSplitChange(b *strings.Builder, before, after []subticket, why string)
 		if !kept[st.Title] {
 			fmt.Fprintf(b, "- removed: %s\n", st.Title)
 		}
+	}
+	if engineSplit {
+		b.WriteString("\nThe engine created the parts: see its note below.\n")
+		return
 	}
 	b.WriteString("\nThe parts are created on `/ai approve` in this state.\n")
 }

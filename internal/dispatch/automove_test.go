@@ -190,12 +190,13 @@ func TestRefineHolds(t *testing.T) {
 		due  bool
 		want string // a part of the one condition, "" for none
 	}{
-		"clean, challenge not due":   {w: clean},
-		"clean, challenge done":      {w: clean, cr: done(), due: true},
-		"no verdict":                 {w: writtenRefinement{}, want: "no design verdict"},
-		"required":                   {w: writtenRefinement{Refinement: refinement{Verdict: &designVerdict{Value: "required"}}}, want: "`required`"},
-		"refiner split":              {w: writtenRefinement{Refinement: refinement{Verdict: notNeeded, Subtickets: []subticket{{Title: "a"}}}}, want: "split"},
-		"kept architect split":       {w: writtenRefinement{Refinement: refinement{Verdict: notNeeded}, KeepSplit: true}, want: "split"},
+		"clean, challenge not due": {w: clean},
+		"clean, challenge done":    {w: clean, cr: done(), due: true},
+		"no verdict":               {w: writtenRefinement{}, want: "no design verdict"},
+		"required":                 {w: writtenRefinement{Refinement: refinement{Verdict: &designVerdict{Value: "required"}}}, want: "`required`"},
+		// AC-17 of #588 (FR-9): a split whose approval goes to Todo waits for a person.
+		"refiner split":              {w: writtenRefinement{Refinement: refinement{Verdict: notNeeded, Subtickets: []subticket{{Title: "a"}}}}, want: "a split proposed at refinement waits for `/ai approve`"},
+		"kept architect split":       {w: writtenRefinement{Refinement: refinement{Verdict: notNeeded}, KeepSplit: true}, want: "a split proposed at refinement waits for `/ai approve`"},
 		"challenge failed":           {w: clean, cr: &challengeRound{Outcome: ChallengeFailed, Reason: "the run failed"}, due: true, want: "did not run to its end (the run failed)"},
 		"challenge skipped (budget)": {w: clean, cr: &challengeRound{Outcome: ChallengeSkipped, Reason: "budget"}, due: true, want: "did not run to its end (budget)"},
 		"challenge stopped":          {w: clean, cr: &challengeRound{Outcome: ChallengeStopped}, due: true, want: "did not run to its end"},
@@ -221,7 +222,8 @@ func TestRefineHolds(t *testing.T) {
 		})
 	}
 	// #552 (AC-8, AC-9, AC-11, FR-6): on a version with the engine's move to the design target
-	// (designAuto), a `required` verdict holds nothing; every other condition holds as before.
+	// (designAuto), a `required` verdict holds nothing, nor does a split, which goes to the architect
+	// with the ticket (FR-8 of #588); every other condition holds as before.
 	for name, tt := range tests {
 		t.Run("design move, "+name, func(t *testing.T) {
 			w := tt.w
@@ -230,7 +232,7 @@ func TestRefineHolds(t *testing.T) {
 			}
 			got := refineHolds(w, tt.cr, tt.due, true)
 			want := tt.want
-			if want == "`required`" {
+			if want == "`required`" || strings.Contains(want, "split") {
 				want = ""
 			}
 			if want == "" {
@@ -264,9 +266,14 @@ func TestDesignHolds(t *testing.T) {
 		"one risk item":                   {rep: designReport{Design: designOf("- The cache may go stale.", covered, option, decided)}, want: "open risk or question: The cache may go stale."},
 		"not covered":                     {rep: designReport{Design: designOf("None.", "- **FR-1** → not covered yet", option, decided)}, want: "not covered yet"},
 		"option open":                     {rep: designReport{Design: designOf("None.", covered, option+"\n- **O-2** Two packages.", decided)}, want: "option is left open: **O-2**"},
-		"architect split":                 {rep: designReport{Design: designOf("None.", covered, option, decided), Subtickets: []subticket{{Title: "a"}}}, want: "split"},
-		"split in the description": {rep: designReport{Design: designOf("None.", covered, option, decided)},
-			body: verdictTicketBody(notNeededLine, authorRefiner, false), want: "split"},
+		// FR-3 of #588: a split of at most 5 parts holds nothing; a larger one names its count and the limit.
+		"architect split":          {rep: designReport{Design: designOf("None.", covered, option, decided), Subtickets: []subticket{{Title: "a"}}}},
+		"split in the description": {rep: designReport{Design: designOf("None.", covered, option, decided)}, body: verdictTicketBody(notNeededLine, authorRefiner, false)},
+		"architect split of 5":     {rep: designReport{Design: designOf("None.", covered, option, decided), Subtickets: make([]subticket, 5)}},
+		"architect split of 6": {rep: designReport{Design: designOf("None.", covered, option, decided), Subtickets: make([]subticket, 6)},
+			want: "the split has 6 parts, more than the limit of 5"},
+		"split of 6 in the description": {rep: designReport{Design: designOf("None.", covered, option, decided)}, body: sixPartBody(),
+			want: "the split has 6 parts, more than the limit of 5"},
 		// #587: only an item marked exactly `(noted)` holds nothing (FR-4, FR-5, A-1, NFR-3).
 		"all noted":                {rep: designReport{Design: designOf("- (noted) The cache may go stale: it is rebuilt hourly.\n- (noted) Logs grow.", covered, option, decided)}},
 		"noted with sub-items":     {rep: designReport{Design: designOf("- (noted) The cache may go stale.\n  - a detail\n  - (decide) not a top-level item", covered, option, decided)}},
