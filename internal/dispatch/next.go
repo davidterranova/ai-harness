@@ -31,6 +31,10 @@ type NextActions struct {
 	// OptIn are the opt-in test suites of the default branch's project.yaml (opt_in_tests), which the
 	// block of an open pull request lists when they apply; none leaves them out.
 	OptIn []optin.Suite
+	// Approval routes `/ai approve` for the block (Service.ApprovalRoute); it is called only when the
+	// block lists `/ai approve` (Ticket.ListsApprove). Nil, or a failure (logged), leaves the route
+	// unknown.
+	Approval func(ctx context.Context, is forge.Issue) (nextactions.Approval, error)
 }
 
 func (n NextActions) log() *slog.Logger {
@@ -89,6 +93,7 @@ func (n NextActions) ticket(ctx context.Context, t Forge, p *nextactions.Pulls, 
 			n.log().Warn("cannot read the review stop for the next-actions block", "issue", is.Number, "error", err)
 		}
 		tk.Autonomy = readAutonomy(ctx, n.Autonomy, is.Number, n.log())
+		tk.Approval = readApproval(ctx, n.Approval, tk, is, n.log())
 	} else {
 		ws, err := p.Waiting(ctx, is.Number)
 		if err != nil {
@@ -119,12 +124,28 @@ func readAutonomy(ctx context.Context, read func(context.Context, int64) (nextac
 	return &a
 }
 
-// Block is the block for a ticket as it is in the issue (see ticket).
+// readApproval is the route of `/ai approve` for the block of tk, read only when the block lists
+// `/ai approve` (NFR-3 of #603); nil when read is nil or fails, which is logged (EC-4).
+func readApproval(ctx context.Context, read func(context.Context, forge.Issue) (nextactions.Approval, error), tk nextactions.Ticket, is forge.Issue, log *slog.Logger) *nextactions.Approval {
+	if read == nil || !tk.ListsApprove() {
+		return nil
+	}
+	a, err := read(ctx, is)
+	if err != nil {
+		log.Warn("cannot route the approval for the next-actions block", "issue", is.Number, "error", err)
+		return nil
+	}
+	return &a
+}
+
+// Block is the block for a ticket as it is in the issue (see ticket). It is the block of a comment: it names
+// the state it was built for (FR-13 of #603).
 func (n NextActions) Block(ctx context.Context, t Forge, is forge.Issue, name int64, closed bool) (string, bool) {
 	tk, ok := n.ticket(ctx, t, n.pulls(t), is, name, closed)
 	if !ok {
 		return "", false
 	}
+	tk.InComment = true
 	return nextactions.Build(tk), true
 }
 
@@ -166,7 +187,7 @@ func (s *Service) next() (NextActions, bool) {
 	if s.States == nil {
 		return NextActions{}, false
 	}
-	return NextActions{Catalog: s.States.Catalog, Plans: s.Agents.Plans, Bot: s.Bot, Log: s.Log, Autonomy: s.TicketAutonomy, OptIn: s.States.Project.OptInTests}, true
+	return NextActions{Catalog: s.States.Catalog, Plans: s.Agents.Plans, Bot: s.Bot, Log: s.Log, Autonomy: s.TicketAutonomy, Approval: s.ApprovalRoute, OptIn: s.States.Project.OptInTests}, true
 }
 
 // withNext ends the description of a pull request the engine writes with the block of the ticket it

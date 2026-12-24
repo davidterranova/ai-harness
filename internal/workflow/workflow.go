@@ -162,6 +162,37 @@ func (w Workflow) EventTarget(from State, event string) (State, bool) {
 	return w.eventTarget(from, event)
 }
 
+// EngineMove is a move the engine makes by itself under the `auto` involvement level: its event
+// (EventAutoApproved or EventAutoStarted), the state it leads to, and whether that state is where
+// the design_required event leads from the same state (the move a `required` design verdict selects).
+type EngineMove struct {
+	Event  string
+	To     State
+	Design bool
+}
+
+// EngineMoves lists every move out of from that the auto_approved or auto_started event makes, in the
+// workflow's order. Unlike EventTarget, it names each of them: Refinement may lead to Todo and, on a
+// `required` verdict, to Architecture.
+func (w Workflow) EngineMoves(from State) []EngineMove {
+	design, gated := w.DesignRequiredTarget(from)
+	var out []EngineMove
+	for _, t := range w.Transitions {
+		if t.From != from.ID {
+			continue
+		}
+		for _, event := range []string{EventAutoApproved, EventAutoStarted} {
+			if !slices.Contains(t.By, EventActor(event)) {
+				continue
+			}
+			if to, ok := w.StateByID(t.To); ok {
+				out = append(out, EngineMove{Event: event, To: to, Design: gated && to.ID == design.ID})
+			}
+		}
+	}
+	return out
+}
+
 // eventTarget is the state the named event moves a ticket to from the given state.
 func (w Workflow) eventTarget(from State, event string) (State, bool) {
 	for _, t := range w.Transitions {

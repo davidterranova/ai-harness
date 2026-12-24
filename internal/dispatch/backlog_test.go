@@ -112,7 +112,7 @@ func TestBacklogMoves(t *testing.T) {
 		{name: "approve in Backlog is refused", status: "status/triage", body: verdictTicketBody(notNeededLine, "", false), command: "/ai approve", wantStatus: "status/triage",
 			want: []string{"This ticket is in **Backlog**", "- `/ai refine`: move it to **Refinement**", "- `/ai design`: move it to **Architecture**"}},
 		{name: "back from Todo", status: "status/todo", body: verdictTicketBody(notNeededLine, "", false), command: "/ai back", wantStatus: "status/triage",
-			want: []string{"Moved from **Todo** to **Backlog**", "- `/ai refine`: move it to **Refinement**", "- `/ai design`: move it to **Architecture**"}, notWant: []string{"agent works in this state"}},
+			want: []string{"Moved from **Todo** to **Backlog**", "- `/ai refine`: move the ticket to **Refinement**", "- `/ai design`: move the ticket to **Architecture**"}, notWant: []string{"agent works in this state"}},
 		{name: "refine a paused ticket from Backlog", status: "status/triage", body: unrefinedBody, paused: true, command: "/ai refine", wantStatus: "status/refinement",
 			want: []string{"no agent starts until `/ai resume`"}, notWant: []string{"agent works in this state; its report follows"}},
 	}
