@@ -482,7 +482,7 @@ func (r *stateRun) deliverRefinement(ctx context.Context, rf refinement, previou
 		note := r.refineMove(ctx, w, nil, false)
 		v := newReportView(report)
 		v.TLDR, v.Keep = rf.descriptionTLDR(), refinementKeep(report, nil)
-		v.Tail = fmt.Sprintf("%s\n%s\n\n%s", note, r.reportClosing(), r.tag)
+		v.Note, v.Tail = note, fmt.Sprintf("\n%s\n\n%s", r.reportClosing(), r.tag)
 		s.setAgentLabel(ctx, number, "")
 		return s.finishRun(ctx, number, r.claim.ID, foldReport(v, reportLimit))
 	}
@@ -498,14 +498,15 @@ func (r *stateRun) deliverRefinement(ctx context.Context, rf refinement, previou
 // its markers go in the tail with the closing and the run tag, which fitReport never cuts (FR-17, NFR-3).
 // Over the threshold, the report is folded (#602): only the text in "Full report" is ever cut.
 func fitChallengedReport(cr *challengeRound, report, tldr, note, closing, tag string) string {
-	tail := note + fmt.Sprintf("\n%s\n\n%s", closing, tag)
-	if mid, _ := cr.report(0, 0); visibleLen(report+mid) <= commentThreshold {
+	closingTail := fmt.Sprintf("\n%s\n\n%s", closing, tag)
+	tail := note + closingTail
+	if mid, _ := cr.report(0, 0); visibleLen(report+mid+note) <= commentThreshold { // the note is visible text (NFR-1)
 		return cr.fitReport(report, tail)
 	}
 	build := func(cut int, keepFindings bool) string {
 		mid, _ := cr.report(cut, 0)
 		v := newReportView(report + mid)
-		v.TLDR, v.Tail, v.Keep = tldr, tail, refinementKeep(report, nil)
+		v.TLDR, v.Note, v.Tail, v.Keep = tldr, note, closingTail, refinementKeep(report, nil)
 		if keepFindings {
 			v.Keep = append(v.Keep, cr.decideBlock(cut))
 		}

@@ -478,7 +478,7 @@ func (r *stateRun) deliverDesign(ctx context.Context, rep designReport, handed *
 	writeList(&b, "**Not covered yet** (functional and non-functional requirements)", "Every requirement is covered by a decision.", uncoveredRequirements(rep.Design))
 	view := newReportView(b.String())
 	v.Lead, v.Full = view.Lead, view.Full
-	v.Tail = note + fmt.Sprintf("\n%s\n\n%s", r.reportClosing(), r.tag)
+	v.Note, v.Tail = note, fmt.Sprintf("\n%s\n\n%s", r.reportClosing(), r.tag)
 	if err := s.finishRun(ctx, number, r.claim.ID, foldReport(v, reportLimit)); err != nil {
 		return err
 	}

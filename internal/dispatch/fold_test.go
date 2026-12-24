@@ -288,7 +288,10 @@ func TestFoldedReportKeepsTheCIHandoff(t *testing.T) {
 // AC-25: a review posted in the new layout reads as the same review in the old layout.
 func TestPriorReviewInBothLayouts(t *testing.T) {
 	head := fmt.Sprintf("%s (round 1 of 3).", changesHeading)
-	findings := "**Requirements**\n- FR-1 met\n\n**issue (blocking):** the export drops a column.\n\n" + strings.Repeat("**nitpick:** a detail.\n\n", 80)
+	// The last finding blocks, so the closing of "Full report" would follow its discussion if a reader
+	// did not unfold the review.
+	findings := "**Requirements**\n- FR-1 met\n\n**issue (blocking):** the export drops a column.\n\n" + strings.Repeat("**nitpick:** a detail.\n\n", 80) +
+		"**B. Outside the diff**\n\n**issue (blocking):** the import drops a row.\n`b.go:2`\n\nFix it."
 	marker := fmt.Sprintf(reviewMarkerFmt, 5, 7, 1, "abc1234")
 	tail := "\n\n" + marker + "\n\n<sub>footer</sub>"
 	old := head + "\n\n" + strings.TrimSpace(findings) + tail
@@ -301,11 +304,22 @@ func TestPriorReviewInBothLayouts(t *testing.T) {
 	if errA != nil || errB != nil || !okA || !okB {
 		t.Fatal(errA, errB, okA, okB)
 	}
-	if a.Text != b.Text || a.Round != b.Round || a.Head != b.Head || a.Requirements != b.Requirements || fmt.Sprint(a.Blocking) != fmt.Sprint(b.Blocking) || len(b.Blocking) != 1 {
+	if a.Text != b.Text || a.Round != b.Round || a.Head != b.Head || a.Requirements != b.Requirements || fmt.Sprint(a.Blocking) != fmt.Sprint(b.Blocking) || len(b.Blocking) != 2 {
 		t.Errorf("old %+v\nnew %+v", a, b)
 	}
 	if ca, cb := fmt.Sprint(splitBlocking(a.Text)), fmt.Sprint(splitBlocking(b.Text)); ca != cb {
 		t.Errorf("splitBlocking differs: %s / %s", ca, cb)
+	}
+	// The fix part reads the review as posted (fixSourceOf), and a grant decides on it (grant.go).
+	pr := forge.PullRequest{Number: 9, URL: "https://git/pulls/9"}
+	fa, fb := fixSourceOf(forge.Review{ID: 1, Body: old}, pr), fixSourceOf(forge.Review{ID: 1, Body: folded}, pr)
+	if fa.Round != fb.Round || fmt.Sprint(fa.Findings) != fmt.Sprint(fb.Findings) || len(fb.Findings) != 2 {
+		t.Errorf("fix part findings differ:\nold %+v\nnew %+v", fa, fb)
+	}
+	for _, f := range fb.Findings {
+		if strings.Contains(fmt.Sprint(f), "ai-harness") || strings.Contains(fmt.Sprint(f), "details>") {
+			t.Errorf("a finding holds the fold's markup: %+v", f)
+		}
 	}
 }
 

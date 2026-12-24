@@ -215,14 +215,16 @@ func (r *stateRun) foldRun(report, text, ci, tail string) string {
 	return foldReport(v, reportLimit)
 }
 
-// reportView is a report comment in named parts (TD-4): Lead+Full+CI+Tail is the comment as written
-// at or under the threshold. Keep are the engine-written blocks that ask a person to act, which stay
-// visible when it is folded; CI is the whole CI handoff section; Tail is the footer, the markers and the
-// run tag.
+// reportView is a report comment in named parts (TD-4): Lead+Full+CI+Note+Tail is the comment as
+// written at or under the threshold. Keep are the engine-written blocks that ask a person to act, which
+// stay visible when it is folded; CI is the whole CI handoff section; Note is the engine's move note,
+// visible text that counts toward the threshold (NFR-1) but sits with the tail and is never cut, as its
+// markers must survive (NFR-3); Tail is the footer, the markers and the run tag.
 type reportView struct {
 	Lead, TLDR string
 	Keep       []string
 	Full, CI   string
+	Note       string
 	Tail       string
 }
 
@@ -245,10 +247,10 @@ const cutNote = "\n\n_The full report is cut here to fit the size limit of a com
 
 // foldReport is the comment of a report (TD-4): as written when its visible text, without the tail, is
 // at most the threshold; else the lead, the TLDR, the kept blocks, the collapsed "Full report", the CI
-// section and the tail. Over limit, only the text in "Full report" is cut.
+// section, the note and the tail. Over limit, only the text in "Full report" is cut.
 func foldReport(v reportView, limit int) string {
-	if visibleLen(v.Lead+v.Full+v.CI) <= commentThreshold {
-		return v.Lead + v.Full + v.CI + v.Tail
+	if visibleLen(v.Lead+v.Full+v.CI+v.Note) <= commentThreshold {
+		return v.Lead + v.Full + v.CI + v.Note + v.Tail
 	}
 	var head strings.Builder
 	head.WriteString(v.Lead + "\n\n")
@@ -266,7 +268,7 @@ func foldReport(v reportView, limit int) string {
 	if v.CI != "" {
 		tail += "\n" + strings.TrimLeft(v.CI, "\n")
 	}
-	tail += v.Tail
+	tail += v.Note + v.Tail
 	if over := len(head.String()) + len(full) + len(tail) - limit; over > 0 {
 		full = truncate(full, max(len(full)-over-len(cutNote)-4, 0)) + cutNote
 	}
