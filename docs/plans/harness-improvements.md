@@ -11,7 +11,7 @@ It also compares the harness with [Unhobbling agent harnesses](https://claude.de
 
 The [Overview](#overview) is the priority order: the open items first, by impact, then the done ones. Within impact, what removes the most friction for a person comes first, then what lowers the cost of runs or raises their quality, then what makes the harness improve itself; a cheap item that unblocks a bigger one moves up. The sections below group the items by kind, in tiers, and keep their numbers: a number is an ID, not a rank. The weekly retro (#18) reads the Overview, so keep it in order when an item is added or done.
 
-Items 1 to 21 come from the first evaluation (2026-12-18). Items 22 to 30 come from the digest of the week of 2026-12-14 ([#463](https://git.cbx95.kitesize.fr/homelab/ai-harness/issues/463)), the first one with outcome signals and `PROBLEM:` lines. Items 31 to 33 come from the runs of 2026-12-21 to 2026-12-23 (#464 to #507), read before the next digest.
+Items 1 to 21 come from the first evaluation (2026-12-18). Items 22 to 30 come from the digest of the week of 2026-12-14 ([#463](https://git.cbx95.kitesize.fr/homelab/ai-harness/issues/463)), the first one with outcome signals and `PROBLEM:` lines. Items 31 to 33 come from the runs of 2026-12-21 to 2026-12-23 (#464 to #507), read before the next digest. Items 34 to 39 were filed with their issues on 2026-12-23 (#552 to #559); their sections here are short, and the issue holds the detail. Items 40 to 42 come from the runs of 2026-12-23 (#505 to #585).
 
 ## Evidence
 
@@ -54,7 +54,20 @@ Read by hand from the comments and usage records of #464 to #507, before the dig
 | Image size check | Three `/ai fix` in under 30 minutes on 2026-12-21, for one cause: the engine's growth used up the base image's 10 % margin, so PR #482, PR #486 and PR #487 failed the `image` job for growth they did not cause. The budget was raised twice that day (#481, #485), with a conflict between the pull requests that each raised it |
 | Race detector | `go test -race` cannot run in agent runs (no C compiler in the `go` image, cgo off) and CI does not run it: #466 (implementer), #490 (reviewer, whose design asked for it) |
 | Opt-in tests | The real-CLI tests (`make test-claude-it`) and the sandbox tests (`make test-sandbox-it`) cannot run in agent runs, and say so only in `PROBLEM:` lines: #468 (3 runs), #474, #497 |
-| A person's commands | Under `autonomy: auto`, a large ticket still takes two: `/ai approve` after refinement and `/ai approve --start` after the design (#491, #504), because a proposed split waits for a person (#438). Not an item: that hold is deliberate |
+| A person's commands | Under `autonomy: auto`, a large ticket still takes two: `/ai approve` after refinement and `/ai approve --start` after the design (#491, #504), because a proposed split waits for a person (#438). Not an item then: that hold was deliberate. The fourth round reconsiders it (#42) |
+
+### Fourth round: the runs of 2026-12-23 (#505 to #585)
+
+Read from the usage records and comments of the issues #505 to #585, before the digest of 2026-12-28: 158 runs that carry a usage record, about $179 (implementer $99, reviewer $35, refiner $19, architect $15, challenger $10). The comments of pull requests are not counted. Few days, so read them as leads.
+
+| Fact | Value |
+|---|---|
+| A person's commands | 21 `/ai approve` (counting `--start`), 8 `/ai resolve-conflicts` (#36 now runs them under `auto`), 5 `/ai apply-ci` (D13, by design), 1 `/ai retry`, 1 `/ai ask`; 8 plain answers |
+| `/ai approve` after refinement | 9, each right after a clean `📝 refined` report with a `required` design verdict: #508, #510, #541, #542, #552, #554, #557, #558, #576. `feature@11` (#34) moves these on by itself, but ai-harness still enables `feature: 10` (#40) |
+| `/ai approve --start` after a design | 9 designs held in Architecture under `auto`, each approved as written. 5 for an "open risk" (#508, #510, #542, #558, #559), several of them only a consequence or a challenger finding the architect chose not to apply (#41). 6 for a split the person approved unchanged: #505, #510, #542, #554, #558, #576 (#42) |
+| Architect questions | 3 rounds (#508, #541, #554), all about tokens, permissions or CI workflows, answered with the recommendation (`ok`, `ok`, `(a)`). Real security choices: not an item |
+| `PROBLEM:` lines | 5, all on #508 and #532: the reviewer read a round-1 CI handoff and a task file was missing (fixed by #541, #542, #547, #548); no network in the assistant's sandbox (#532) |
+| Failed runs | 2, both a fix round that changed only CI files (#508, #567), fixed by #540 and #579 |
 
 ## Overview
 
@@ -64,12 +77,9 @@ The rows are in priority order: the open items first, by impact, then the done i
 
 | Done | # | Item | Impact | Size | Depends on | Issue |
 |---|---|---|---|---|---|---|
-| ◐ | 34 | Under `auto`, a clean refinement round that needs a design goes to Architecture by itself (`feature@11`) | Friction (10 `/ai approve` that decided nothing since #474) | M | 5, 22 | #552 |
-| ◐ | 31 | The image size check fails a pull request on its own growth, not the engine's | Friction (3 `/ai fix` in a day) | S | – | #508 |
-| ◐ | 29 | `/ai fix` on a failing pull request gets the CI failure | Quality, friction | M | – | #505: part 1 #516 (the port's `forge.CI` reads); part 2 (dispatch) open |
-| ◐ | 33 | Tell the person who merges which opt-in test suites a pull request needs and did not run | Quality (untested agent and sandbox changes) | S | – | #510 |
-| ◐ | 32 | Check concurrent code with the race detector before merge | Quality | S | – | #509 |
-| ◐ | 28 | Digest numbers to trust: budget raises, budgets of the time, reviewer runs | Self-improvement | S | 14 | #504 |
+| ☐ | 40 | ai-harness moves to `feature@11` | Friction (9 `/ai approve` after a clean refinement on 2026-12-23) | XS | 34 | #586 |
+| ☐ | 41 | Under `auto`, a design risk that needs no decision does not hold the ticket | Friction (5 designs held for a risk, approved unchanged) | S | – | #587 |
+| ☐ | 42 | Under `auto`, a proposed split whose decisions are all made goes ahead by itself | Friction (6 splits approved unchanged) | S | 41 (soft) | #588 |
 | ◐ | 17 | Model by ticket size and design: Sonnet where the work allows it | Cost | S | 16, 21 (soft) | #434 (PR #439) done; every cell still off |
 | ☑ | 1 | A repository overrides `claude.yaml` in `project.yaml`; ai-harness sets its budget to $20 | Friction: high | M | – | #324 (PR #325) |
 | ☑ | 2 | Defer runs stopped by the usage limit, instead of failing them | Friction: high, waste: $13 | M | – | #338 (parts' PRs #348, #350, #349, #351, #353; to main: PR #342) |
@@ -97,8 +107,18 @@ The rows are in priority order: the open items first, by impact, then the done i
 | ☑ | 25 | Give agents the whole ticket: size task parts against the task limit | Quality (planners read cut tickets) | M | – | #458 (parts #465, PR #472; #466, PR #477; to main: PR #464) |
 | ☑ | 26 | The implementer checks every acceptance criterion before it stops | Cost (review rounds), quality | S | 19 | #481 (PR #482) |
 | ☑ | 27 | Let the retro run and the image job check the doctor, and list unapplied CI handoffs | Self-improvement (the retro never ran), waste | XS | 18, 23 | #491 (parts #496, PR #500; #497, PR #501; #498, PR #502; #499, PR #503; to main: PR #495) |
+| ☑ | 28 | Digest numbers to trust: budget raises, budgets of the time, reviewer runs | Self-improvement | S | 14 | #504 (parts #512, #513, #514; to main: PR #511) |
+| ☑ | 29 | `/ai fix` on a failing pull request gets the CI failure | Quality, friction | M | – | #505 (parts #516, #517; to main: PR #515) |
 | ☑ | 30 | Hold `/ai start` on a ticket whose declared dependency is still open | Waste | S | – | #490 (PR #494) |
-| ☑ | 37 | Under `auto`, a CI failure on the pull request's head starts one fix round without a command | Friction (5 `/ai fix` that only pointed at a failed job) | L | – | #557 |
+| ☑ | 31 | The image size check fails a pull request on its own growth, not the engine's | Friction (3 `/ai fix` in a day) | S | – | #508 (PR #535) |
+| ☑ | 32 | Check concurrent code with the race detector before merge | Quality | S | – | #509 (PR #519) |
+| ☑ | 33 | Tell the person who merges which opt-in test suites a pull request needs and did not run | Quality (untested agent and sandbox changes) | S | – | #510 (parts #526 to #530; to main: PR #525) |
+| ☑ | 34 | Under `auto`, a clean refinement round that needs a design goes to Architecture by itself (`feature@11`) | Friction (10 `/ai approve` that decided nothing since #474) | M | 5, 22 | #552 (PR #556); ai-harness moves to it in #40 |
+| ☑ | 35 | Release notes in one file per change, so parallel pull requests stop conflicting on `docs/releases.md` | Friction | – | – | #553 (PR #555) |
+| ☑ | 36 | Under `auto`, the engine resolves a pull request's conflicts with its base without a command | Friction | – | – | #554 (parts #569, #570, #571; to main: PR #568) |
+| ☑ | 37 | Under `auto`, a CI failure on the pull request's head starts one fix round without a command | Friction (5 `/ai fix` that only pointed at a failed job) | L | – | #557 (PR #566) |
+| ☑ | 38 | A scheduled cut opens the release pull request, so onboarded repositories stop lagging behind `main` | Friction | – | – | #558 (parts #561, #562; to main: PR #560) |
+| ☑ | 39 | Runs name the build that ran them, not only the last release | Self-improvement (the digest counted the current engine as older) | – | – | #559 (PR #563) |
 
 Sizes: XS under an hour, S a day or less, M a few days, L a week, XL more.
 
@@ -405,7 +425,7 @@ Where the board departs from the flowchart, on purpose:
 
 ### 31. The image size check fails a pull request on its own growth, not the engine's
 
-**Status: open** in #508.
+**Status: done** in #508 (PR #535).
 
 **Problem.** The base runner image is mostly the harness binary, and its budget in `image/size-budgets` is a fixed size plus 10 %. Each feature grows the engine a little. Once the margin is gone, every open pull request that touches `cmd/`, `internal/` or `harness/` fails the `image` job at once, for growth it did not cause. A person sends each back with `/ai fix`, and each implementer raises the same budget line in its own pull request.
 
@@ -428,7 +448,7 @@ Where the board departs from the flowchart, on purpose:
 
 ### 34. Under `auto`, a clean refinement round that needs a design goes to Architecture by itself
 
-**Status: open** in #552. ai-harness moves to `feature: 11` in a follow-up, once the published runner image accepts the version.
+**Status: done** in #552 (PR #556). ai-harness moves to `feature: 11` in #40 (#586).
 
 **Problem.** Under `autonomy: auto`, a clean refiner round moves the ticket on only when its design verdict is `not needed` (item 5's table, which this item changes without rewriting it). With a `required` verdict, the ticket waits for a person's `/ai approve`, which decides nothing: the refiner and the challenger have settled the ticket, and the architect round has its own holds (questions, open risks, undecided options, a split).
 
@@ -447,6 +467,64 @@ Where the board departs from the flowchart, on purpose:
 - A second run of the same round does not move the ticket again.
 
 **Size.** M.
+
+### 35. Release notes in one file per change
+
+**Status: done** in #553 (PR #555). Each change adds `docs/releases.d/<issue>.md`; the cut gathers the notes into the release's section, so two pull requests that each add a note no longer conflict on `docs/releases.md`.
+
+### 36. Under `auto`, the engine resolves a pull request's conflicts with its base
+
+**Status: done** in #554, in three parts (#569, #570, #571); merged into main by PR #568. Under `auto`, a conflict of a part with its parent branch, or of a pull request with the trunk, starts the resolution without a person's `/ai resolve-conflicts` (8 such commands on 2026-12-23).
+
+### 37. Under `auto`, a CI failure on the pull request's head starts one fix round
+
+**Status: done** in #557 (PR #566). Under `auto`, one automatic fix round per failing head, with no `/ai fix`.
+
+### 38. A scheduled cut opens the release pull request
+
+**Status: done** in #558, in two parts (#561, #562); merged into main by PR #560. The `cut` workflow runs every Monday, an hour after the digest, picks the version from the notes waiting, and opens the release pull request; merging stays a person's act.
+
+### 40. ai-harness moves to `feature@11`
+
+**Status: open** in #586.
+
+**Problem.** #34 published `feature@11`, but `.ai-harness/project.yaml` still enables `feature: 10`, so every new ticket of this repository that needs a design still waits for a `/ai approve` that decides nothing.
+
+**Evidence.** 9 such approvals on 2026-12-23 (fourth round).
+
+**Proposal.** `feature: 11` in `.ai-harness/project.yaml`, once every runner image the repository's jobs pull accepts the version (#22: they run `:main` and `:main-go`). Tickets pinned to `feature@10` keep its rules.
+
+**Acceptance.** `make validate` passes; the next feature issue gets `workflow/feature@11`; a clean refinement with a `required` verdict reaches Architecture with no command.
+
+**Size.** XS. **Depends on** #34 (done).
+
+### 41. Under `auto`, a design risk that needs no decision does not hold the ticket
+
+**Status: open** in #587.
+
+**Problem.** Under `auto`, any list item of the design's "Risks and open questions" holds the ticket in Architecture (`designHolds`). The architect writes both questions a person must settle and risks it only records there, so a recorded risk costs a `/ai approve --start` that decides nothing.
+
+**Evidence.** 5 designs held for a risk on 2026-12-23, each approved unchanged (#508, #510, #542, #558, #559).
+
+**Proposal.** The architect marks each item `(decide)` or `(noted)`; only a `(decide)` item, or an unmarked one, holds the ticket. The move comment names the noted risks. Questions about tokens, permissions and CI workflows stay questions.
+
+**Where.** `harness/prompts/architect.md`, `internal/dispatch/automove.go`, `docs/usage.md`.
+
+**Size.** S.
+
+### 42. Under `auto`, a proposed split whose decisions are all made goes ahead by itself
+
+**Status: open** in #588.
+
+**Problem.** Under `auto`, a proposed split always waits for a person (#438), who approved every one as written on 2026-12-23. This reverses the earlier choice, on that evidence.
+
+**Evidence.** 6 split designs approved unchanged: #505, #510, #542, #554, #558, #576.
+
+**Proposal.** When a design proposes a split and no other hold applies, the engine approves it as `/ai approve` would, creates the parts and starts the first ones. A split over a cap of parts still waits. Under `standard` and `guided`, nothing changes.
+
+**Where.** `internal/dispatch/automove.go`, the split creation of `/ai approve`, `docs/usage.md`.
+
+**Size.** S. **Depends on** #41 (soft): most held splits were also held for a risk.
 
 ## Tier 2: lower the cost of runs and raise their quality
 
@@ -519,7 +597,7 @@ A sample (2026-12-21) of the 23 `[requirement]` blocking findings in the reviews
 
 ### 29. `/ai fix` on a failing pull request gets the CI failure
 
-**Status: open** in #505, sized M: the forge port reads only a run's status (`Runs.Run`), so both adapters need a read of a commit's runs, their jobs and a job's log. Decided in refinement: the log tails of all failed jobs share 12 000 bytes in a task, spent on the failed step's output without the per-line timestamps.
+**Status: done** in #505, in two parts: the port's reads (#516) and the CI failure in `/ai fix` and the reviewer's task (#517); merged into main by PR #515. Sized M: the forge port reads only a run's status (`Runs.Run`), so both adapters need a read of a commit's runs, their jobs and a job's log. Decided in refinement: the log tails of all failed jobs share 12 000 bytes in a task, spent on the failed step's output without the per-line timestamps.
 
 **Problem.** When CI fails on an agent's pull request, the person writes `/ai fix` and has to paste the failure, because the implementer cannot read the CI run. Its own sandbox may not reproduce the failure: the tests can pass there and fail in CI.
 
@@ -787,7 +865,7 @@ The resulting tickets are long, and every later run (challenger, architect, impl
 
 ### 32. Check concurrent code with the race detector before merge
 
-**Status: open** in #509.
+**Status: done** in #509 (PR #519): a race job on the amd64 runner.
 
 **Problem.** `CLAUDE.md` asks for `make test-race` before pushing code with concurrency. Agents cannot run it, since the `go` runner image has no C compiler and the race detector needs cgo, and CI does not run it. A change to concurrent code is checked for races only if a person runs it by hand.
 
@@ -808,7 +886,7 @@ The resulting tickets are long, and every later run (challenger, architect, impl
 
 ### 33. Tell the person who merges which opt-in test suites a pull request needs and did not run
 
-**Status: open** in #510.
+**Status: done** in #510, in five parts (#526 to #530); merged into main by PR #525.
 
 **Problem.** Some tests are opt-in because they need what an agent run lacks: a Claude login and the network (`make test-claude-it`), or `bwrap` with user namespaces (`make test-sandbox-it`). `CLAUDE.md` says when each must run. In agent runs nobody runs them, and the only trace is a `PROBLEM:` line deep in a run comment, so a change to agent definitions or to the sandbox can be merged with the tests that cover it never run.
 
@@ -856,7 +934,7 @@ The resulting tickets are long, and every later run (challenger, architect, impl
 
 ### 28. Digest numbers to trust: budget raises, budgets of the time, reviewer runs
 
-**Status: open** in #504. Decided in refinement: each run's usage record stores the ticket's budget when the run starts, a new optional field; older runs fall back to the newest accepted `--budget` record or refusal, else today's budget, marked as today's.
+**Status: done** in #504, in three parts (#512, #513, #514); merged into main by PR #511. Decided in refinement: each run's usage record stores the ticket's budget when the run starts, a new optional field; older runs fall back to the newest accepted `--budget` record or refusal, else today's budget, marked as today's.
 
 **Problem.** The retro (#18) and the model and budget choices (#17, #24) read the digest. Some of its numbers are wrong or misleading.
 
@@ -1029,6 +1107,10 @@ The resulting tickets are long, and every later run (challenger, architect, impl
 
 ---
 
+### 39. Runs name the build that ran them
+
+**Status: done** in #559 (PR #563). Outside a release, a run records `vX.Y.Z-dev.<commit>`, so the digest stops counting the current engine as an older one.
+
 ## Tier 4: unhobble the tools
 
 ### 20. Credential out of the agent's reach, sandbox, general Bash
@@ -1075,10 +1157,9 @@ The blog: prefer general tools with simple interfaces, and keep narrow ones only
 
 ## Suggested order
 
-#1 to #16, #18 to #27 and #30 are done, #23's image job included (#506); #17's mechanism is merged, with every cell off. #28, #29 and #31 to #33 each have an issue.
+#1 to #16 and #18 to #39 are done; #17's mechanism is merged, with every cell off. #40 to #42 each have an issue.
 
-1. #31 first: until it lands, the engine's growth can fail every open pull request's image job again.
-2. #29 and #33, which take a person's step out of a fix round and before a merge; then #32.
-3. #28 before the retro and the model choices lean on the digest's budget numbers.
-4. Turn on a cell of #17's map, one at a time, once a `harness eval` run compares `default` and `strong` on the eval set for it.
-5. Check what the done items changed in the next digests: the first retro run (#18, #27), fewer `/ai start` and `/ai approve` per ticket (#22), no environment `PROBLEM:` lines that the preflight should have caught (#23), fewer budget raises (#24), fewer `requirement` findings per reviewed ticket (#26), no ticket started before its dependency (#30).
+1. #40 first: one line of `project.yaml`, and it removes the most frequent `/ai approve` that decides nothing.
+2. #41, then #42, which take the remaining approvals out of Architecture under `auto`; #42 leans on #41's marks.
+3. Turn on a cell of #17's map, one at a time, once a `harness eval` run compares `default` and `strong` on the eval set for it: the implementer is more than half of the spend.
+4. Check what the done items changed in the next digests: the first retro run (#18, #27), fewer `/ai approve` per ticket (#22, #34, #40), no environment `PROBLEM:` lines that the preflight should have caught (#23), fewer budget raises (#24), fewer `requirement` findings per reviewed ticket (#26), no ticket started before its dependency (#30), no `/ai resolve-conflicts` or `/ai fix` that only pointed at a conflict or a failed job (#36, #37).
