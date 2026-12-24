@@ -99,7 +99,7 @@ func TestArchitectWithoutPartsLeavesTheSplitAsItIs(t *testing.T) {
 	if _, err := svc.RunState(ctx, 5); err != nil {
 		t.Fatal(err)
 	}
-	got := body(t, mem, 5)
+	got := flatBody(t, mem, 5)
 	wantBody := insertDesign(before, renderDesign(doc))
 	if got != wantBody {
 		t.Fatalf("only the design changes:\n%s", got)
@@ -205,7 +205,7 @@ func TestRefinerKeepsAnArchitectSplit(t *testing.T) {
 				t.Fatalf("refiner: %t %v", ran, err)
 			}
 
-			got := body(t, mem, 5)
+			got := flatBody(t, mem, 5)
 			bs, be, _ := findSplit(before)
 			gs, ge, ok := findSplit(got)
 			if !ok || got[gs:ge] != before[bs:be] {

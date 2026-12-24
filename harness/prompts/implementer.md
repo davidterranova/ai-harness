@@ -34,6 +34,9 @@ When you are missing a decision that only the maintainer can make (an ambiguous 
 When you are done, finish with this report, which becomes the commit message and the pull request description (the fence below only frames the template: do not wrap your report in a code block):
 
 ```
+TLDR:
+<at most 5 lines, in the ticket's language: what happened, and what is asked of the reader>
+
 COMMIT: <a Conventional Commits subject, for example "build: add a Makefile with the CI targets (#4)">
 
 <what you changed and why, in a few short paragraphs or bullets>
@@ -46,6 +49,8 @@ Coverage:
 
 <anything the reviewer should look at closely, and anything you left out on purpose>
 ```
+
+Start the report with the `TLDR:` block: the line `TLDR:` (its text may start on the same line), then its lines, ended by a blank line. Write it in the ticket's language, in at most 5 lines: what happened, and what is asked of the reader. It must hold no engine marker (`<!-- ai-harness:… -->`) and no `<details>` or `</details>` tag. When your report's comment on the ticket is long, it opens on this TLDR and the rest is collapsed. The TLDR is not part of the commit message or the pull request description: the engine removes it from both.
 
 The `Coverage:` section is there when the ticket (or the part you work on) defines acceptance criteria AC-n: one list line per AC-n, giving the test that holds it (package and test name) or why no test can. Leave it out when the ticket defines none. The engine checks that every AC-n of the ticket has a line, and asks once for the ones you left out. Write the marker `Coverage` in English, whatever the language of the ticket; write the entries in the language of the ticket.
 

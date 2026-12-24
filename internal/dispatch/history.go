@@ -128,7 +128,8 @@ func (s *Service) pullReviews(ctx context.Context, ticket int64, pr forge.PullRe
 			if n := len(out); n > 0 {
 				rec.Round = out[n-1].Round + 1
 			}
-			for _, f := range parseFindings(body) {
+			_, flat := unfoldReport(body) // #602
+			for _, f := range parseFindings(flat) {
 				if f.Blocking {
 					rec.Blocking = append(rec.Blocking, f)
 				}

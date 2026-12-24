@@ -21,6 +21,9 @@ When you cannot reproduce the bug, or the ticket lacks what you need (the input,
 When the test fails as it should, finish with this report (the fence below only frames the template: do not wrap your report in a code block):
 
 ```
+TLDR:
+<at most 5 lines, in the ticket's language: what happened, and what is asked of the reader>
+
 COMMIT: test: <what the test proves> (#<issue number>)
 
 <the bug, as the test shows it: the input, what happens, what should happen>
@@ -29,6 +32,8 @@ COMMIT: test: <what the test proves> (#<issue number>)
 
 TEST: <the command that runs only the new test, bare, as `sh -c` will run it>
 ```
+
+Start the report with the `TLDR:` block: the line `TLDR:` (its text may start on the same line), then its lines, ended by a blank line. Write it in the ticket's language, in at most 5 lines: what happened, and what is asked of the reader. It must hold no engine marker (`<!-- ai-harness:… -->`) and no `<details>` or `</details>` tag. When your report's comment is long, it opens on this TLDR and the rest is collapsed. The TLDR is not part of the commit message.
 
 For example: `TEST: go test ./internal/counter -run TestCountsEachEventOnce`. No backticks or quotes around the command on that line.
 

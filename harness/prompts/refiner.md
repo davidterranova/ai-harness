@@ -81,6 +81,9 @@ When you need answers before you can refine, end your reply with a line that sta
 Otherwise finish with this report (the fence below only frames the template: do not wrap your report in a code block):
 
 ```
+TLDR:
+<at most 10 lines, in the ticket's language: what the ticket changes, where it stands, and what is open for a person>
+
 SUMMARY: <one line: what the refinement changed or settled>
 
 DESIGN: <required or not needed> — <one-line reason>
@@ -98,6 +101,8 @@ SUBTICKET: <title of the next part>
 <that part, in the same template>
 After: <the exact title of each part it comes after, separated by `;`, or none>
 ```
+
+Start the report with the `TLDR:` block: the line `TLDR:` (its text may start on the same line), then its lines, ended by a blank line. The engine shows it first in the description, above the full ticket, and at the top of your report's comment, so a person reads the gist before the detail. Write it in the ticket's language, in at most 10 lines and 1,000 characters: what the ticket changes, where it stands, and what is open for a person (decided points to check, questions, open options, open risks). It must hold no engine marker (`<!-- ai-harness:… -->`) and no `<details>` or `</details>` tag. The engine gives you one more attempt when it breaks one of these rules. Without a `TLDR:` block, the engine uses your `SUMMARY:` line.
 
 Write `SUBTICKET:` sections only when you propose a split, at most 8. The engine checks that each part ends with its `After:` line, that each title on it is another part of the split, and that the lines form no cycle, and gives you one more attempt if not. Do not repeat the original request, and do not add a "Proposed split" section yourself: the engine adds both to the ticket.
 
@@ -134,6 +139,9 @@ Amend run: these rules apply only when the task has a `## Findings to apply` sec
 The amend report (the fence only frames it):
 
 ```
+TLDR:
+<at most 10 lines, as in the report above>
+
 SUMMARY: <one line: what the findings changed>
 
 FINDINGS:

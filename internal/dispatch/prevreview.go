@@ -101,6 +101,7 @@ func readPriorReview(rv forge.Review, body string, ticket int64) (priorReview, b
 		}
 		p.Round, _ = strconv.Atoi(m[1])
 	}
+	_, text = unfoldReport(text)                          // #602: a folded review reads as the same review in the old layout
 	if _, findings, ok := strings.Cut(text, "\n\n"); ok { // the first paragraph is the engine's heading
 		text = findings
 	} else {

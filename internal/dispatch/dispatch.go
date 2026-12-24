@@ -603,7 +603,7 @@ func (s *Service) setAgentLabel(ctx context.Context, number int64, name string) 
 func AskTask(repo string, is forge.Issue, comments []forge.Comment, cmd Command) task {
 	return task{
 		fixed(instructionsPart, "", fmt.Sprintf("You are answering a question asked on issue #%d of the repository %s. The repository is checked out in the current directory.\n\n", is.Number, repo)),
-		clipped(ticketBodyPart, rankTicketBody, fmt.Sprintf("## Issue #%d: %s\n\n", is.Number, is.Title), nextactions.Strip(is.Body), noLimit, "\n"),
+		clipped(ticketBodyPart, rankTicketBody, fmt.Sprintf("## Issue #%d: %s\n\n", is.Number, is.Title), taskDescription(is.Body), noLimit, "\n"),
 		earlierComments(comments, cmd, "Earlier comments"),
 		questionSection(cmd),
 	}

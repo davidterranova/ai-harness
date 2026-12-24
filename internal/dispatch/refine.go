@@ -89,6 +89,8 @@ func byArchitect(parts []subticket) bool {
 // refinement is a refiner's report. Verdict is its design verdict, nil when it gave none, and
 // VerdictProblem what is wrong with the verdict line it gave.
 type refinement struct {
+	// TLDR is the report's `TLDR:` block (#602), empty when it gave none.
+	TLDR           string
 	Summary        string
 	Ticket         string
 	Subtickets     []subticket
@@ -108,7 +110,9 @@ func parseRefinement(text string) (refinement, bool) {
 	var subs []*strings.Builder
 	var ticket strings.Builder
 	found := false
-	for _, line := range strings.Split(unwrapFence(text), "\n") {
+	tldr, text := parseTLDR(unwrapFence(text))
+	out.TLDR = tldr
+	for _, line := range strings.Split(text, "\n") {
 		trimmed := strings.TrimRight(line, " \t\r")
 		switch {
 		case summaryLine.MatchString(trimmed) && !found:
@@ -143,6 +147,14 @@ func parseRefinement(text string) (refinement, bool) {
 	return out, out.Ticket != ""
 }
 
+// descriptionTLDR is the TLDR the round writes in the description: the report's, or else its summary (FR-4).
+func (rf refinement) descriptionTLDR() string {
+	if rf.TLDR != "" {
+		return rf.TLDR
+	}
+	return rf.Summary
+}
+
 // problems lists what keeps a refinement from being delivered, as the agent should read it: among
 // them, a part with no valid `After:` line (FR-4). askVerdict is whether the task asked for a
 // design verdict.
@@ -162,6 +174,7 @@ func (rf refinement) problems(askVerdict bool) []string {
 	case rf.SizeProblem != "":
 		out = append(out, rf.SizeProblem)
 	}
+	out = append(out, tldrProblems(rf.TLDR)...) // FR-5
 	if miss := missingSections(rf.Ticket); len(miss) > 0 {
 		out = append(out, fmt.Sprintf("The ticket lacks the sections %s.", strings.Join(miss, ", ")))
 	}
@@ -204,7 +217,8 @@ func missingSections(body string) []string {
 // splitBody separates an issue body into its refined part and the author's original request. A
 // body that was never refined is all original.
 func splitBody(body string) (refined, original string) {
-	body = nextactions.Strip(body) // the engine's block is neither refined text nor the author's request
+	body = nextactions.Strip(body)    // the engine's block is neither refined text nor the author's request
+	_, body = unfoldDescription(body) // #602: neither the TLDR nor the "Full ticket" markup reaches a task
 	start := strings.Index(body, originalBegin)
 	end := strings.Index(body, originalEnd)
 	if start < 0 || end < start {
@@ -247,14 +261,11 @@ func renderSplit(parts []subticket) string {
 // split's (#446), and when the text before the parts holds the heading more than once (a section that
 // quotes it), the split's is the last one before its first part.
 func findSplit(body string) (start, end int, ok bool) {
-	end = len(body)
-	if i := strings.Index(body, originalBegin); i >= 0 {
-		end = i
-	}
+	lo, end := refinedBounds(body) // #602: after the TLDR, inside "Full ticket"
 	dStart, dEnd, hasDesign := findDesign(body)
 	outside := func(i int) bool { return !hasDesign || i < dStart || i >= dEnd }
 	firstPart := end
-	for from := 0; from < end; {
+	for from := lo; from < end; {
 		i := strings.Index(body[from:end], subticketBegin)
 		if i < 0 {
 			break
@@ -266,7 +277,7 @@ func findSplit(body string) (start, end int, ok bool) {
 		from += i + len(subticketBegin)
 	}
 	start = -1
-	for from := 0; from < end; {
+	for from := max(lo-1, 0); from < end; {
 		i := strings.Index(body[from:end], "\n"+splitHeading)
 		if i < 0 {
 			break
@@ -429,6 +440,7 @@ type writtenRefinement struct {
 // returns what it wrote (FR-7).
 func (r *stateRun) writeRefinement(ctx context.Context, rf refinement, original, current string) (writtenRefinement, error) {
 	number := r.is.Number
+	_, current = unfoldDescription(current) // #602: edited in the old layout, written in the new one
 	// An architect split is kept as it is, and the refiner's parts are dropped (A-11).
 	kept, keepSplit := architectSplitSection(current)
 	dropped := 0
@@ -443,7 +455,8 @@ func (r *stateRun) writeRefinement(ctx context.Context, rf refinement, original,
 	if start, end, ok := findDesign(current); ok {
 		body = insertDesign(body, current[start:end])
 	}
-	body = nextactions.Carry(current, body) // the block stays at the end of the rewritten description
+	body = foldDescription(rf.descriptionTLDR(), body) // FR-3: the round's TLDR replaces the old one
+	body = nextactions.Carry(current, body)            // the block stays at the end of the rewritten description
 	if err := r.s.T.EditIssueBody(ctx, number, body); err != nil {
 		return writtenRefinement{}, fmt.Errorf("rewrite the description of #%d: %w", number, err)
 	}
@@ -465,22 +478,50 @@ func (r *stateRun) deliverRefinement(ctx context.Context, rf refinement, previou
 		return err
 	}
 	if !r.challenged() {
-		report := r.refinementReport(w, previous) + r.refineMove(ctx, w, nil, false)
+		report := r.refinementReport(w, previous)
+		note := r.refineMove(ctx, w, nil, false)
+		v := newReportView(report)
+		v.TLDR, v.Keep = rf.descriptionTLDR(), refinementKeep(report, nil)
+		v.Tail = fmt.Sprintf("%s\n%s\n\n%s", note, r.reportClosing(), r.tag)
 		s.setAgentLabel(ctx, number, "")
-		return s.finishRun(ctx, number, r.claim.ID, fmt.Sprintf("%s\n%s\n\n%s", report, r.reportClosing(), r.tag))
+		return s.finishRun(ctx, number, r.claim.ID, foldReport(v, reportLimit))
 	}
 	cr, final := r.challenge(ctx, w, in)
 	// Under refinement.challenge: risky, a round that is not risky was not due a challenge (FR-10).
 	note := r.refineMove(ctx, final, cr, r.notRisky(w) == "")
-	body := fitChallengedReport(cr, r.refinementReport(final, previous), note, cr.closing(r), r.tag)
+	body := fitChallengedReport(cr, r.refinementReport(final, previous), final.Refinement.descriptionTLDR(), note, cr.closing(r), r.tag)
 	s.setAgentLabel(ctx, number, "")
 	return s.finishRun(ctx, number, r.claim.ID, body)
 }
 
 // fitChallengedReport is the report of a challenged refiner round, fitted to the limit: the move note and
 // its markers go in the tail with the closing and the run tag, which fitReport never cuts (FR-17, NFR-3).
-func fitChallengedReport(cr *challengeRound, report, note, closing, tag string) string {
-	return cr.fitReport(report, note+fmt.Sprintf("\n%s\n\n%s", closing, tag))
+// Over the threshold, the report is folded (#602): only the text in "Full report" is ever cut.
+func fitChallengedReport(cr *challengeRound, report, tldr, note, closing, tag string) string {
+	tail := note + fmt.Sprintf("\n%s\n\n%s", closing, tag)
+	if mid, _ := cr.report(0, 0); visibleLen(report+mid) <= commentThreshold {
+		return cr.fitReport(report, tail)
+	}
+	build := func(cut int, keepFindings bool) string {
+		mid, _ := cr.report(cut, 0)
+		v := newReportView(report + mid)
+		v.TLDR, v.Tail, v.Keep = tldr, tail, refinementKeep(report, nil)
+		if keepFindings {
+			v.Keep = append(v.Keep, cr.decideBlock(cut))
+		}
+		return foldReport(v, reportLimit)
+	}
+	// The findings for a person stay visible, their texts cut as the old layout cuts them when they are
+	// too long; when even that does not fit, they stay in "Full report" only.
+	for _, try := range []struct {
+		cut  int
+		keep bool
+	}{{0, true}, {300, true}, {300, false}} {
+		if out := build(try.cut, try.keep); len(out) <= challengeReportLimit {
+			return out
+		}
+	}
+	return cr.fitReport(report, tail) // a lead line too long to keep whole: the old layout's cut
 }
 
 // refineMove makes the engine-made move of a refinement round under `auto` (FR-10) and returns its
@@ -553,6 +594,23 @@ func (r *stateRun) refinementReport(w writtenRefinement, previous *designVerdict
 	return b.String()
 }
 
+// decidedPointsHead heads the decided points of a refinement report; it says how to overturn one, so
+// it stays visible in a folded report (FR-11).
+const decidedPointsHead = "**Decided points**, settled by the refiner (`questions: decide` or `refinement.questions: decide`). To overturn one, comment `/ai fix A-n: (<letter>)` with the option you want, or edit the description before `/ai approve`:"
+
+// refinementKeep is what stays visible in a folded refinement report (FR-11): the line that says how to
+// overturn a decided point, and the challenger's findings for a person to decide.
+func refinementKeep(report string, cr *challengeRound) []string {
+	var keep []string
+	if strings.Contains(report, decidedPointsHead) {
+		keep = append(keep, decidedPointsHead)
+	}
+	if cr != nil {
+		keep = append(keep, cr.decideBlock(0))
+	}
+	return keep
+}
+
 // assumptionsReport is the part of a refinement report that lists the ticket's assumptions. In
 // decide mode, the decided points come first, under their own heading that says how to overturn one;
 // the other assumptions follow as in ask mode.
@@ -568,7 +626,7 @@ func assumptionsReport(ticket string, decides bool) string {
 	}
 	var b strings.Builder
 	if len(decided) > 0 {
-		b.WriteString("\n**Decided points**, settled by the refiner (`questions: decide` or `refinement.questions: decide`). To overturn one, comment `/ai fix A-n: (<letter>)` with the option you want, or edit the description before `/ai approve`:\n\n")
+		b.WriteString("\n" + decidedPointsHead + "\n\n")
 		for _, a := range decided {
 			b.WriteString(a + "\n")
 		}
