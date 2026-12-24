@@ -64,7 +64,6 @@ The rows are in priority order: the open items first, by impact, then the done i
 
 | Done | # | Item | Impact | Size | Depends on | Issue |
 |---|---|---|---|---|---|---|
-| ◐ | 34 | Under `auto`, a clean refinement round that needs a design goes to Architecture by itself (`feature@11`) | Friction (10 `/ai approve` that decided nothing since #474) | M | 5, 22 | #552 |
 | ◐ | 31 | The image size check fails a pull request on its own growth, not the engine's | Friction (3 `/ai fix` in a day) | S | – | #508 |
 | ◐ | 29 | `/ai fix` on a failing pull request gets the CI failure | Quality, friction | M | – | #505: part 1 #516 (the port's `forge.CI` reads); part 2 (dispatch) open |
 | ◐ | 33 | Tell the person who merges which opt-in test suites a pull request needs and did not run | Quality (untested agent and sandbox changes) | S | – | #510 |
@@ -98,6 +97,7 @@ The rows are in priority order: the open items first, by impact, then the done i
 | ☑ | 26 | The implementer checks every acceptance criterion before it stops | Cost (review rounds), quality | S | 19 | #481 (PR #482) |
 | ☑ | 27 | Let the retro run and the image job check the doctor, and list unapplied CI handoffs | Self-improvement (the retro never ran), waste | XS | 18, 23 | #491 (parts #496, PR #500; #497, PR #501; #498, PR #502; #499, PR #503; to main: PR #495) |
 | ☑ | 30 | Hold `/ai start` on a ticket whose declared dependency is still open | Waste | S | – | #490 (PR #494) |
+| ☑ | 34 | Under `auto`, a clean refinement round that needs a design goes to Architecture by itself (`feature@11`) | Friction (10 `/ai approve` that decided nothing since #474) | M | 5, 22 | #552 (PR #556); ai-harness enables it: #586 |
 | ☑ | 37 | Under `auto`, a CI failure on the pull request's head starts one fix round without a command | Friction (5 `/ai fix` that only pointed at a failed job) | L | – | #557 |
 
 Sizes: XS under an hour, S a day or less, M a few days, L a week, XL more.
@@ -428,7 +428,7 @@ Where the board departs from the flowchart, on purpose:
 
 ### 34. Under `auto`, a clean refinement round that needs a design goes to Architecture by itself
 
-**Status: open** in #552. ai-harness moves to `feature: 11` in a follow-up, once the published runner image accepts the version.
+**Status: done** in #552 (PR #556), which published `feature@11`, and #586, with which ai-harness enables `feature: 11` in `.ai-harness/project.yaml` (every job runs a `:main` or `:main-go` runner image, which holds the version). Its tickets pinned to `feature@10` keep that version's rules.
 
 **Problem.** Under `autonomy: auto`, a clean refiner round moves the ticket on only when its design verdict is `not needed` (item 5's table, which this item changes without rewriting it). With a `required` verdict, the ticket waits for a person's `/ai approve`, which decides nothing: the refiner and the challenger have settled the ticket, and the architect round has its own holds (questions, open risks, undecided options, a split).
 

@@ -2,7 +2,7 @@
 workflows:
   default: feature
   enabled:
-    feature: 10  # new tickets; tickets pinned to an older version keep its rules (D10)
+    feature: 11  # new tickets; tickets pinned to an older version keep its rules (D10)
     bug: 2
 
 # Involvement level (docs/usage.md#involvement-level). Under auto:
@@ -10,7 +10,11 @@ workflows:
 #   about an unclear goal, a missing threshold or a costly option nothing favours;
 # - the engine moves a clean round on by itself: a refined or designed ticket to Todo, then In
 #   Progress, and a bug whose test it has seen fail from Confirm to Fix, each with a 🤖 line in the
-#   round's report (feature@10 and bug@2 only; a ticket pinned to feature@9 or bug@1 waits as before);
+#   round's report (feature@10, feature@11 and bug@2 only; a ticket pinned to feature@9 or bug@1
+#   waits as before);
+# - on feature@11 (#586), a clean refined ticket whose design verdict is `required` goes from
+#   Refinement to Architecture by itself, where `/ai approve` would send it; a ticket pinned to
+#   feature@10 holds in Refinement on that verdict and waits for `/ai approve` (D10);
 # - a new feature issue skips Backlog and goes straight to Refinement; a new bug still enters Triage;
 # - merging stays manual, and the ticket budget below stays the cost guard.
 # To steer one ticket, comment `/ai stop`, or give `--autonomy guided` (or `standard`) on
