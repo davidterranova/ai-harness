@@ -195,6 +195,7 @@ func (r *stateRun) handOver(ctx context.Context, branch string, pr forge.PullReq
 		return fmt.Errorf("hand the CI changes over on %s: %w", pr.URL, err)
 	}
 	s.markReplaced(ctx, number, pr, posted)
+	hold := s.holdPull(ctx, number, pr)
 	next := r.nextState()
 	if next != nil {
 		if err := s.setStatus(ctx, number, next.Label); err != nil {
@@ -211,6 +212,9 @@ func (r *stateRun) handOver(ctx context.Context, branch string, pr forge.PullReq
 		b.WriteString("\nIt also rewrote the description of the pull request.\n")
 	}
 	fmt.Fprintf(&b, "\n> ⚠️ %s\n", ciNote(r.ci, "a comment on "+pr.URL))
+	if hold != "" {
+		fmt.Fprintf(&b, "\n> ⚠️ %s\n", hold)
+	}
 	if next != nil {
 		fmt.Fprintf(&b, "\nThe ticket moves to **%s**.\n", next.Column)
 	}
