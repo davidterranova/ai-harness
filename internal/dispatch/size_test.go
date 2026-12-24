@@ -208,7 +208,7 @@ func bodyOf(line string, designed bool) string {
 // shippedCells are the cells the shipped definitions turn on, by agent (#601): only the implementer's
 // small cell.
 var shippedCells = map[string]map[string]struct{ model, effort string }{
-	"implementer": {"small": {"claude-sonnet-5-5", "high"}},
+	"implementer": {"small": {"claude-sonnet-5-6", "high"}},
 }
 
 // AC-22, NFR-1, #601 FR-13, AC-8 to AC-10, AC-16: with the shipped definitions, only an undesigned
@@ -258,11 +258,11 @@ func TestShippedImplementerSmallCell(t *testing.T) {
 	a, z := resolveSized(t, cfg, "implementer", small, sizeOverride{name: "none"})
 	_, svc := sizeService(t, cfg, nil)
 	out := svc.closing(runUsage{id: "1-c1", ticket: 9, sizing: z}, a, agent.Result{CostUSD: 0.5, Turns: 3}, usage.OK)
-	if !strings.Contains(out, "claude-sonnet-5-5 · effort high (size small)") || !strings.Contains(out, `"size_cell":true`) {
+	if !strings.Contains(out, "claude-sonnet-5-6 · effort high (size small)") || !strings.Contains(out, `"size_cell":true`) {
 		t.Errorf("closing of an undesigned small ticket:\n%s", out)
 	}
 	a, z = resolveSized(t, cfg, "implementer", small, sizeOverride{name: "agents.implementer.model: strong", repo: &agent.Settings{Model: "strong"}})
-	if a.Model != "claude-opus-5-5" || z.note() != "" || z.Chose {
+	if a.Model != "claude-opus-5-6" || z.note() != "" || z.Chose {
 		t.Errorf("with agents.implementer.model: strong: %s, %+v", a.Model, z)
 	}
 }

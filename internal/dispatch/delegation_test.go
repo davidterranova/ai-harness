@@ -38,7 +38,7 @@ func commentsBy(author string, bodies ...string) []forge.Comment {
 
 func TestRunAgentPlansDelegationFromTheFinalModel(t *testing.T) {
 	const (
-		fast, def, xstrong = "claude-haiku-5-5", "claude-sonnet-5-5", "claude-fable-5-2"
+		fast, def, xstrong = "claude-haiku-5-5", "claude-sonnet-5-6", "claude-fable-5-2"
 	)
 	tests := map[string]struct {
 		agent      string
