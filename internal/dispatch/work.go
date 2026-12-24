@@ -1249,11 +1249,16 @@ func (r *stateRun) deliver(ctx context.Context, branch, base, report, fix, faile
 	}
 	pr, err := s.T.FindPullRequest(ctx, branch)
 	created := false
+	var notes []string
 	if errors.Is(err, forge.ErrNotFound) {
-		pr, err = s.T.CreatePullRequest(ctx, forge.PullRequest{
+		var note string
+		pr, note, err = s.createPull(ctx, number, forge.PullRequest{
 			Head: branch, Base: base, Title: subject,
 			Body: s.withNext(ctx, number, fmt.Sprintf("Closes #%d\n\n%s\n\n%s---\nOpened by the `%s` agent ([run](%s)). A human reviews and merges.", number, summary, handoff, r.agent.Name, s.RunURL)),
 		})
+		if note != "" {
+			notes = append(notes, note)
+		}
 		created = true
 	}
 	if err != nil {
@@ -1269,18 +1274,22 @@ func (r *stateRun) deliver(ctx context.Context, branch, base, report, fix, faile
 			return err
 		}
 	}
-	var notes []string
 	if handoff != "" {
 		at := "the description of " + pr.URL
+		hold := ""
 		if !created { // the description is the first run's: the handoff goes in a comment
 			posted, err := s.T.Comment(ctx, pr.Number, handoff+"\n"+r.closing(usage.OK))
 			if err != nil {
 				return fmt.Errorf("hand the CI changes over on %s: %w", pr.URL, err)
 			}
 			s.markReplaced(ctx, number, pr, posted)
+			hold = s.holdPull(ctx, number, pr)
 			at = "a comment on " + pr.URL
 		}
 		notes = append(notes, ciNote(r.ci, at))
+		if hold != "" {
+			notes = append(notes, hold)
+		}
 	}
 
 	next := r.nextState()

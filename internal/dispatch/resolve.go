@@ -545,6 +545,9 @@ func (rr *resolveRun) resolve(ctx context.Context) error {
 		} else {
 			s.markReplaced(ctx, r.is.Number, rr.pr, posted)
 			note = ciNoteFor(r.ci, "a comment on "+rr.pr.URL, byCommand)
+			if hold := s.holdPull(ctx, r.is.Number, rr.pr); hold != "" {
+				note += "\n\n> ⚠️ " + hold
+			}
 		}
 	}
 	return rr.end(ctx, resolveResolved, rr.report(sha, out, other, note))

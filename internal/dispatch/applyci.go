@@ -528,13 +528,20 @@ func (s *Service) finishApply(ctx context.Context, number int64, cmd Command, di
 		return "", err
 	}
 	s.Log.Info("applied a CI handoff", "issue", number, "digest", digest, "author", cmd.Author, "branch", target.branch, "commit", commit)
+	release := ""
+	if target.pr != nil && h.pull && h.number == target.pr.Number {
+		// a handoff of the pull request is settled: its gate follows, from texts read after the marker
+		if release = s.releasePull(ctx, target.ticket, *target.pr); release != "" {
+			release = "\n\n⚠️ " + release
+		}
+	}
 	if target.ticket != 0 {
 		s.syncNext(ctx, target.ticket) // the applied patch leaves the block of the pull request
 	}
 	if alreadyThere {
-		return fmt.Sprintf("The change is already there: `%s` holds every file as the patch leaves it (`%s`), so no commit was made.%s%s", target.branch, commit, link, skippedLines(skipped)), nil
+		return fmt.Sprintf("The change is already there: `%s` holds every file as the patch leaves it (`%s`), so no commit was made.%s%s%s", target.branch, commit, link, skippedLines(skipped), release), nil
 	}
-	return fmt.Sprintf("✅ Applied the CI changes of `%s` in `%s` on `%s`.%s%s", digest, commit, target.branch, link, skippedLines(skipped)), nil
+	return fmt.Sprintf("✅ Applied the CI changes of `%s` in `%s` on `%s`.%s%s%s", digest, commit, target.branch, link, skippedLines(skipped), release), nil
 }
 
 // markApplied edits the handoff's text so its apply instructions say it is applied (FR-17). The
