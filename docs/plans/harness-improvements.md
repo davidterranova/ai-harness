@@ -9,9 +9,9 @@ An evaluation of the harness (workflow graph, agents, prompts, engine) against f
 
 It also compares the harness with [Unhobbling agent harnesses](https://claude.dev/blog/unhobbling-agent-harnesses/) (Dec 2026). Each item below has enough context to write an issue: the problem and its evidence, the proposal, where it lands in the code, acceptance criteria, the effect on onboarded repositories, and its size.
 
-The [Overview](#overview) is the priority order: the open items first, by impact, then the done ones. Within impact, what removes the most friction for a person comes first, then what lowers the cost of runs or raises their quality, then what makes the harness improve itself; a cheap item that unblocks a bigger one moves up. The sections below group the items by kind, in tiers, and keep their numbers: a number is an ID, not a rank. The weekly retro (#18) reads the Overview, so keep it in order when an item is added or done.
+The [Overview](#overview) is the priority order: the open items first, by impact, then the done ones. Within impact, what removes the most friction for a person comes first, then what lowers the cost of runs or raises their quality, then what makes the harness improve itself; a cheap item that unblocks a bigger one moves up. The sections below group the items by kind, in tiers, and keep their numbers: a number is an ID, not a rank. The weekly retro (#18) reads the Overview, so the pull request that adds or finishes an item edits its row in place, by the rule of [CLAUDE.md](../../CLAUDE.md#plan-items); a person restores the order from time to time, in a pull request that only sorts.
 
-Items 1 to 21 come from the first evaluation (2026-12-18). Items 22 to 30 come from the digest of the week of 2026-12-14 ([#463](https://git.cbx95.kitesize.fr/homelab/ai-harness/issues/463)), the first one with outcome signals and `PROBLEM:` lines. Items 31 to 33 come from the runs of 2026-12-21 to 2026-12-23 (#464 to #507), read before the next digest. Items 34 to 39 were filed with their issues on 2026-12-23 (#552 to #559); their sections here are short, and the issue holds the detail. Items 40 to 42 come from the runs of 2026-12-23 (#505 to #585).
+Items 1 to 21 come from the first evaluation (2026-12-18). Items 22 to 30 come from the digest of the week of 2026-12-14 ([#463](https://git.cbx95.kitesize.fr/homelab/ai-harness/issues/463)), the first one with outcome signals and `PROBLEM:` lines. Items 31 to 33 come from the runs of 2026-12-21 to 2026-12-23 (#464 to #507), read before the next digest. Items 34 to 39 were filed with their issues on 2026-12-23 (#552 to #559); their sections here are short, and the issue holds the detail. Items 40 to 42 come from the runs of 2026-12-23 (#505 to #585). Item 45 was filed with its issue, #595, on 2026-12-24.
 
 ## Evidence
 
@@ -71,14 +71,14 @@ Read from the usage records and comments of the issues #505 to #585, before the 
 
 ## Overview
 
-Track progress in this table. ☐ not done, ◐ in progress (an issue is open, or part of the item is merged), ☑ done (merged on the default branch). When you open an issue for an item, put its number in the Issue column; when it is merged, swap the mark for ☑, add the pull request, and move the row down to the done rows. (Markdown task lists, `- [ ]`, do not render inside a table, hence the ballot-box characters.)
+Track progress in this table. ☐ not done, ◐ in progress (an issue is open, or part of the item is merged), ☑ done (merged on the default branch). When you open an issue for an item, put its number in the Issue column. The pull request of a ticket that names a plan item updates its row and its section's **Status** line in the same change, editing the row where it is and never moving it, by the rule of [CLAUDE.md](../../CLAUDE.md#plan-items). (Markdown task lists, `- [ ]`, do not render inside a table, hence the ballot-box characters.)
 
-The rows are in priority order: the open items first, by impact, then the done items, by number.
+The order to keep is: open rows first, by impact, then done rows, by number. Since rows are edited in place, a done row can sit among the open ones and a new row sits last until a person restores that order, from time to time, in a pull request that only sorts.
 
 | Done | # | Item | Impact | Size | Depends on | Issue |
 |---|---|---|---|---|---|---|
-| ☐ | 41 | Under `auto`, a design risk that needs no decision does not hold the ticket | Friction (5 designs held for a risk, approved unchanged) | S | – | #587 |
-| ◐ | 42 | Under `auto`, a proposed split whose decisions are all made goes ahead by itself | Friction (6 splits approved unchanged) | S | 41 (soft) | #588 |
+| ☑ | 41 | Under `auto`, a design risk that needs no decision does not hold the ticket | Friction (5 designs held for a risk, approved unchanged) | S | – | #587 (PR #591) |
+| ☑ | 42 | Under `auto`, a proposed split whose decisions are all made goes ahead by itself | Friction (6 splits approved unchanged) | S | 41 (soft) | #588 (PR #592) |
 | ◐ | 17 | Model by ticket size and design: Sonnet where the work allows it | Cost | S | 16, 21 (soft) | #434 (PR #439) done; every cell still off |
 | ☑ | 1 | A repository overrides `claude.yaml` in `project.yaml`; ai-harness sets its budget to $20 | Friction: high | M | – | #324 (PR #325) |
 | ☑ | 2 | Defer runs stopped by the usage limit, instead of failing them | Friction: high, waste: $13 | M | – | #338 (parts' PRs #348, #350, #349, #351, #353; to main: PR #342) |
@@ -119,6 +119,7 @@ The rows are in priority order: the open items first, by impact, then the done i
 | ☑ | 38 | A scheduled cut opens the release pull request, so onboarded repositories stop lagging behind `main` | Friction | – | – | #558 (parts #561, #562; to main: PR #560) |
 | ☑ | 39 | Runs name the build that ran them, not only the last release | Self-improvement (the digest counted the current engine as older) | – | – | #559 (PR #563) |
 | ☑ | 40 | ai-harness moves to `feature@11` | Friction (9 `/ai approve` after a clean refinement on 2026-12-23) | XS | 34 | #586 (PR #589) |
+| ☑ | 45 | The change of a plan item updates its row in the plan, so the retro reads a current Overview | Self-improvement (the Overview fell behind within hours) | S | – | #595 |
 
 Sizes: XS under an hour, S a day or less, M a few days, L a week, XL more.
 
@@ -500,7 +501,7 @@ Where the board departs from the flowchart, on purpose:
 
 ### 41. Under `auto`, a design risk that needs no decision does not hold the ticket
 
-**Status: open** in #587.
+**Status: done** in #587 (PR #591).
 
 **Problem.** Under `auto`, any list item of the design's "Risks and open questions" holds the ticket in Architecture (`designHolds`). The architect writes both questions a person must settle and risks it only records there, so a recorded risk costs a `/ai approve --start` that decides nothing.
 
@@ -514,7 +515,7 @@ Where the board departs from the flowchart, on purpose:
 
 ### 42. Under `auto`, a proposed split whose decisions are all made goes ahead by itself
 
-**Status: in progress** in #588. Under `auto`, a designed split of at most 5 parts (a fixed cap, no `project.yaml` key) that nothing else holds is approved and split through the same code as `/ai approve`, and its parts start as with `--start`; no new workflow version. A refiner's split still holds a ticket whose engine approval goes to Todo.
+**Status: done** in #588 (PR #592). Under `auto`, a designed split of at most 5 parts (a fixed cap, no `project.yaml` key) that nothing else holds is approved and split through the same code as `/ai approve`, and its parts start as with `--start`; no new workflow version. A refiner's split still holds a ticket whose engine approval goes to Todo.
 
 **Problem.** Under `auto`, a proposed split always waits for a person (#438), who approved every one as written on 2026-12-23. This reverses the earlier choice, on that evidence.
 
@@ -1111,6 +1112,10 @@ The resulting tickets are long, and every later run (challenger, architect, impl
 
 **Status: done** in #559 (PR #563). Outside a release, a run records `vX.Y.Z-dev.<commit>`, so the digest stops counting the current engine as an older one.
 
+### 45. The change of a plan item updates its row in the plan
+
+**Status: done** in #595. A ticket that names a plan item ("(plan item N)" in its title, or a "Plan item: N" line) updates the item's row and Status line in its own pull request, editing the row in place; for a split, the last part in build order does it. The rule is in [CLAUDE.md](../../CLAUDE.md#plan-items), and the reviewer blocks a pull request that lacks the update. The order of the Overview is restored from time to time, in a pull request that only sorts.
+
 ## Tier 4: unhobble the tools
 
 ### 20. Credential out of the agent's reach, sandbox, general Bash
@@ -1157,7 +1162,7 @@ The blog: prefer general tools with simple interfaces, and keep narrow ones only
 
 ## Suggested order
 
-#1 to #16 and #18 to #39 are done; #17's mechanism is merged, with every cell off. #40 to #42 each have an issue.
+#1 to #16, #18 to #42 and #45 are done; #17's mechanism is merged, with every cell off.
 
 1. #40 first: one line of `project.yaml`, and it removes the most frequent `/ai approve` that decides nothing.
 2. #41, then #42, which take the remaining approvals out of Architecture under `auto`; #42 leans on #41's marks.
