@@ -54,7 +54,7 @@ Read by hand from the comments and usage records of #464 to #507, before the dig
 | Image size check | Three `/ai fix` in under 30 minutes on 2026-12-21, for one cause: the engine's growth used up the base image's 10 % margin, so PR #482, PR #486 and PR #487 failed the `image` job for growth they did not cause. The budget was raised twice that day (#481, #485), with a conflict between the pull requests that each raised it |
 | Race detector | `go test -race` cannot run in agent runs (no C compiler in the `go` image, cgo off) and CI does not run it: #466 (implementer), #490 (reviewer, whose design asked for it) |
 | Opt-in tests | The real-CLI tests (`make test-claude-it`) and the sandbox tests (`make test-sandbox-it`) cannot run in agent runs, and say so only in `PROBLEM:` lines: #468 (3 runs), #474, #497 |
-| A person's commands | Under `autonomy: auto`, a large ticket still takes two: `/ai approve` after refinement and `/ai approve --start` after the design (#491, #504), because a proposed split waits for a person (#438). Not an item: that hold is deliberate |
+| A person's commands | Under `autonomy: auto`, a large ticket still takes two: `/ai approve` after refinement and `/ai approve --start` after the design (#491, #504), because a proposed split waits for a person (#438). Not an item at the time: that hold was deliberate. #588 lifts it on new evidence (six designs of 2026-12-23 whose splits were each approved as written): under `auto`, a designed split of at most 5 parts that nothing else holds is approved and split by the engine |
 
 ## Overview
 

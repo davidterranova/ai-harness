@@ -46,9 +46,7 @@ func TestRefinementGoesToArchitectureUnderAuto(t *testing.T) {
 		"AC-7: feature@11, latest command guided":   {ref: "feature@11", level: project.AutonomyAuto, record: project.AutonomyGuided, report: requiredRefinement + ticket("v1"), want: "status/refinement"},
 		"AC-7: feature@11, latest command standard": {ref: "feature@11", level: project.AutonomyAuto, record: project.AutonomyStandard, report: requiredRefinement + ticket("v1"), want: "status/refinement"},
 		"AC-7: feature@11, repository standard":     {ref: "feature@11", level: project.AutonomyStandard, report: requiredRefinement + ticket("v1"), want: "status/refinement"},
-		"AC-9: feature@11, required with a split": {ref: "feature@11", level: project.AutonomyAuto, want: "status/refinement",
-			report: requiredRefinement + ticket("v1") + "\n\nSUBTICKET: Part 1\n" + ticket("p") + "\nAfter: none",
-			note:   []string{"Not moved on by the engine", "the description proposes a split", "Comment `/ai approve` to move it on."}},
+		// AC-9 (a split held the ticket) is reversed by #588: TestRefinerSplitGoesToTheArchitect.
 		// AC-11: a report with no verdict is sent back to the refiner, so the hold is checked in
 		// TestRefineHolds ("design move, no verdict").
 		"AC-19: feature@11, a Depends on line naming the ticket": {ref: "feature@11", level: project.AutonomyAuto, report: requiredRefinement + selfDepends, want: "status/architecture",

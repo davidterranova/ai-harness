@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/nextactions"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/project"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
@@ -69,29 +70,10 @@ func (s *Service) autoMove(ctx context.Context, number int64, w workflow.Workflo
 		return s.heldMove(number, res)
 	}
 	res.to = to
-	is, err := s.T.GetIssue(ctx, number)
-	if err != nil {
-		res.err = fmt.Errorf("get issue #%d: %w", number, err)
-		return s.failedMove(number, res)
-	}
-	_, now, known := s.currentState(is)
-	switch {
-	case !is.Open:
-		res.held = "the ticket is closed"
-	case !known || now.ID != from.ID:
-		res.held = fmt.Sprintf("the ticket is no longer in **%s**", from.Column)
-	case is.HasLabel(labelPaused):
-		res.held = "the ticket is paused (`ai/paused`): a person moves it on after `/ai resume`"
-	}
-	if res.held != "" {
-		return s.heldMove(number, res)
-	}
 	marker := fmt.Sprintf(autoMoveFormat, event, from.ID, to.ID, key.entry, key.round)
-	if done, err := s.autoMoveMade(ctx, number, marker); err != nil {
-		res.err = err
+	if _, res.held, res.err = s.moveHold(ctx, number, from, marker); res.err != nil {
 		return s.failedMove(number, res)
-	} else if done {
-		res.held = "another run made this move already"
+	} else if res.held != "" {
 		return s.heldMove(number, res)
 	}
 	if err := s.setStatus(ctx, number, to.Label); err != nil {
@@ -102,6 +84,31 @@ func (s *Service) autoMove(ctx context.Context, number int64, w workflow.Workflo
 	s.Log.Info("ticket moved by the engine", "issue", number, "from", from.ID, "to", to.ID, "event", event)
 	res.moved, res.marker = true, marker
 	return res
+}
+
+// moveHold reads the ticket and names what holds an engine-made move out of `from` now: a closed
+// ticket, one no longer in `from` (EC-16), a paused one (EC-5), or a move another run of the same round
+// made already (its marker, NFR-3). held is empty when nothing does.
+func (s *Service) moveHold(ctx context.Context, number int64, from workflow.State, marker string) (is forge.Issue, held string, err error) {
+	is, err = s.T.GetIssue(ctx, number)
+	if err != nil {
+		return is, "", fmt.Errorf("get issue #%d: %w", number, err)
+	}
+	_, now, known := s.currentState(is)
+	switch {
+	case !is.Open:
+		return is, "the ticket is closed", nil
+	case !known || now.ID != from.ID:
+		return is, fmt.Sprintf("the ticket is no longer in **%s**", from.Column), nil
+	case is.HasLabel(labelPaused):
+		return is, "the ticket is paused (`ai/paused`): a person moves it on after `/ai resume`", nil
+	}
+	if done, err := s.autoMoveMade(ctx, number, marker); err != nil {
+		return is, "", err
+	} else if done {
+		return is, "another run made this move already", nil
+	}
+	return is, "", nil
 }
 
 // autoMoveMade tells whether a bot comment of the ticket holds the marker of this move already.
@@ -444,8 +451,11 @@ func refineHolds(w writtenRefinement, cr *challengeRound, due, designAuto bool) 
 	case rf.Verdict.required() && !designAuto:
 		out = append(out, "the design verdict is `required`: `/ai approve` sends the ticket to the architect")
 	}
-	if w.KeepSplit || len(rf.Subtickets) > 0 {
-		out = append(out, "the description proposes a split")
+	// FR-8, FR-9 of #588: a split goes to the architect with the ticket, as `/ai approve` sends it; one
+	// whose approval would go to Todo waits for a person.
+	toDesign := rf.Verdict != nil && rf.Verdict.required() && designAuto
+	if (w.KeepSplit || len(rf.Subtickets) > 0) && !toDesign {
+		out = append(out, "a split proposed at refinement waits for `/ai approve`")
 	}
 	if !due {
 		return out
@@ -476,7 +486,8 @@ var riskItem = regexp.MustCompile(`(?m)^- .*$`)
 
 // designHolds are the conditions of FR-11 that hold a designed ticket in Architecture under `auto`,
 // empty when it may move on (EC-17): an open risk, a requirement not covered yet, an option left open
-// (A-3), or a split, the architect's or one the description holds (A-4). body is the description as
+// (A-3), or a split of more than maxAutoSplitParts parts, the architect's or one the description holds
+// (FR-3 of #588): a smaller split is the engine's to approve (autoSplit). body is the description as
 // the round wrote it.
 func designHolds(rep designReport, body string) []string {
 	var out []string
@@ -489,8 +500,8 @@ func designHolds(rep designReport, body string) []string {
 	if open := openOptions(rep.Design); len(open) > 0 {
 		out = append(out, "an option is left open: "+strings.TrimPrefix(open[0], "- "))
 	}
-	if len(rep.Subtickets) > 0 || len(currentSplit(body)) > 0 {
-		out = append(out, "the design proposes a split")
+	if n := max(len(rep.Subtickets), len(parseSplit(nextactions.Strip(body)))); n > maxAutoSplitParts {
+		out = append(out, tooManyParts(n))
 	}
 	return out
 }
