@@ -203,6 +203,10 @@ func (v View) MarkPullRequestReady(context.Context, int64) error {
 	return readOnly("mark pull request ready")
 }
 
+func (v View) MarkPullRequestDraft(context.Context, int64) error {
+	return readOnly("mark pull request draft")
+}
+
 func (v View) EditPullRequestBody(context.Context, int64, string) error {
 	return readOnly("edit pull request body")
 }

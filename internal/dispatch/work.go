@@ -372,13 +372,10 @@ func (s *Service) RunState(ctx context.Context, number int64) (bool, error) {
 		s.Log.Error("state run failed", "issue", number, "agent", a.Name, "error", err)
 		s.setAgentLabel(ctx, number, labelFailed)
 		next := fmt.Sprintf("[Run log](%s). Comment `/ai retry` to run it again.", s.RunURL)
-		var ciOnly *ciOnlyError
 		if agent.CannotStart(err) {
 			next = cannotStartAdvice(err, "comment `/ai retry`") + fmt.Sprintf("\n\n[Run log](%s).", s.RunURL)
-		} else if errors.As(err, &ciOnly) {
-			next = ciOnly.details()
 		}
-		if ci := r.ciStopped(); ci != "" && ciOnly == nil {
+		if ci := r.ciStopped(); ci != "" {
 			next += "\n\n" + ci
 		}
 		body := fmt.Sprintf("**ai-harness**: the `%s` agent stopped: %s\n\n%s\n\n%s",
@@ -543,7 +540,7 @@ func (r *stateRun) execute(ctx context.Context) error {
 			// A later round's branch has its pull request: the CI changes are handed over there (#540).
 			open, err := s.T.FindPullRequest(ctx, branch)
 			if errors.Is(err, forge.ErrNotFound) {
-				return &ciOnlyError{ci: r.ci}
+				return r.waitForPerson(ctx, out.text)
 			}
 			if err != nil {
 				return fmt.Errorf("pull request of %s: %w", branch, err)
@@ -1249,11 +1246,16 @@ func (r *stateRun) deliver(ctx context.Context, branch, base, report, fix, faile
 	}
 	pr, err := s.T.FindPullRequest(ctx, branch)
 	created := false
+	var notes []string
 	if errors.Is(err, forge.ErrNotFound) {
-		pr, err = s.T.CreatePullRequest(ctx, forge.PullRequest{
+		var note string
+		pr, note, err = s.createPull(ctx, number, forge.PullRequest{
 			Head: branch, Base: base, Title: subject,
 			Body: s.withNext(ctx, number, fmt.Sprintf("Closes #%d\n\n%s\n\n%s---\nOpened by the `%s` agent ([run](%s)). A human reviews and merges.", number, summary, handoff, r.agent.Name, s.RunURL)),
 		})
+		if note != "" {
+			notes = append(notes, note)
+		}
 		created = true
 	}
 	if err != nil {
@@ -1269,18 +1271,22 @@ func (r *stateRun) deliver(ctx context.Context, branch, base, report, fix, faile
 			return err
 		}
 	}
-	var notes []string
 	if handoff != "" {
 		at := "the description of " + pr.URL
+		hold := ""
 		if !created { // the description is the first run's: the handoff goes in a comment
 			posted, err := s.T.Comment(ctx, pr.Number, handoff+"\n"+r.closing(usage.OK))
 			if err != nil {
 				return fmt.Errorf("hand the CI changes over on %s: %w", pr.URL, err)
 			}
 			s.markReplaced(ctx, number, pr, posted)
+			hold = s.holdPull(ctx, number, pr)
 			at = "a comment on " + pr.URL
 		}
 		notes = append(notes, ciNote(r.ci, at))
+		if hold != "" {
+			notes = append(notes, hold)
+		}
 	}
 
 	next := r.nextState()

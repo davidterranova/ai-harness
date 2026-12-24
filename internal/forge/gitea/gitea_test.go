@@ -103,6 +103,51 @@ func TestMarkPullRequestReady(t *testing.T) {
 	}
 }
 
+func TestMarkPullRequestDraft(t *testing.T) {
+	tests := []struct {
+		name, pull string
+		wantPatch  string
+		wantErr    string
+	}{
+		{name: "a ready one gets the prefix", pull: `{"number":3,"state":"open","title":"feat: x"}`, wantPatch: `{"title":"WIP: feat: x"}`},
+		{name: "a draft is left alone", pull: `{"number":3,"state":"open","title":"[WIP] feat: x"}`},
+		{name: "a closed one is an error", pull: `{"number":3,"state":"closed","title":"feat: x"}`, wantErr: "not open"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var patch string
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/api/v1/repos/o/r/pulls/3" {
+					http.NotFound(w, r)
+					return
+				}
+				if r.Method == http.MethodPatch {
+					raw, _ := io.ReadAll(r.Body)
+					patch = strings.TrimSpace(string(raw))
+				}
+				_, _ = fmt.Fprint(w, tt.pull)
+			}))
+			defer srv.Close()
+			c, err := New(forge.Config{URL: srv.URL, Token: "secret", Repo: "o/r"})
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			err = c.MarkPullRequestDraft(context.Background(), 3)
+
+			if tt.wantErr == "" && err != nil || tt.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tt.wantErr)) {
+				t.Fatalf("err = %v, want %q", err, tt.wantErr)
+			}
+			if patch != tt.wantPatch {
+				t.Errorf("patch = %q, want %q", patch, tt.wantPatch)
+			}
+			if err := c.MarkPullRequestDraft(context.Background(), 99); !errors.Is(err, forge.ErrNotFound) {
+				t.Errorf("unknown number: err = %v, want ErrNotFound", err)
+			}
+		})
+	}
+}
+
 func TestCreateDraftPullRequestPrefixesTheTitle(t *testing.T) {
 	var got string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

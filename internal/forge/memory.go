@@ -49,6 +49,9 @@ type Memory struct {
 	ThreadReplies bool
 	// ReplyErr, when set, is returned by ReplyInThread (a refused write).
 	ReplyErr error
+	// NoDrafts makes the forge one whose plan has no drafts, as a private GitHub repository on the
+	// Free plan: CreatePullRequest with Draft and MarkPullRequestDraft fail with ErrUnsupported.
+	NoDrafts bool
 	lineID   int64
 	clock    time.Time
 	blockers map[int64][]int64 // issue number -> numbers of the issues that block it
@@ -688,6 +691,12 @@ func (m *Memory) FindPullRequest(_ context.Context, head string) (PullRequest, e
 }
 
 func (m *Memory) CreatePullRequest(_ context.Context, pr PullRequest) (PullRequest, error) {
+	m.mu.Lock()
+	noDrafts := m.NoDrafts
+	m.mu.Unlock()
+	if pr.Draft && noDrafts {
+		return PullRequest{}, fmt.Errorf("open a draft pull request from %s: %w", pr.Head, ErrUnsupported)
+	}
 	pr.Fork, pr.HeadRepo = false, "" // a pull request created through the port is from the repository
 	return m.addPull(pr), nil
 }
@@ -725,6 +734,28 @@ func (m *Memory) MarkPullRequestReady(_ context.Context, number int64) error {
 			return fmt.Errorf("pull request #%d is not open", number)
 		}
 		m.Pulls[i].Draft = false
+		return nil
+	}
+	return fmt.Errorf("pull request #%d: %w", number, ErrNotFound)
+}
+
+func (m *Memory) MarkPullRequestDraft(_ context.Context, number int64) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for i := range m.Pulls {
+		if m.Pulls[i].Number != number {
+			continue
+		}
+		if !m.Pulls[i].Open {
+			return fmt.Errorf("pull request #%d is not open", number)
+		}
+		if m.Pulls[i].Draft {
+			return nil
+		}
+		if m.NoDrafts {
+			return fmt.Errorf("make pull request #%d a draft: %w", number, ErrUnsupported)
+		}
+		m.Pulls[i].Draft = true
 		return nil
 	}
 	return fmt.Errorf("pull request #%d: %w", number, ErrNotFound)

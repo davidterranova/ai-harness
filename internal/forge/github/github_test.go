@@ -564,6 +564,80 @@ func TestCreatePullRequestAsDraft(t *testing.T) {
 	}
 }
 
+// A plan without drafts refuses the create with a 422 whose "errors" say so: that is ErrUnsupported
+// (EC-1); any other refusal is not.
+func TestCreateDraftPullRequestRefused(t *testing.T) {
+	tests := []struct {
+		name        string
+		body        string
+		draft       bool
+		unsupported bool
+	}{
+		{name: "drafts not supported", body: `{"message":"Validation Failed","errors":[{"resource":"PullRequest","code":"custom","message":"Draft pull requests are not supported in this repository."}]}`, draft: true, unsupported: true},
+		{name: "detail as a plain string", body: `{"message":"Validation Failed","errors":["Draft pull requests are not supported in this repository."]}`, draft: true, unsupported: true},
+		{name: "another validation error", body: `{"message":"Validation Failed","errors":[{"resource":"PullRequest","code":"custom","message":"A pull request already exists for o:h."}]}`, draft: true},
+		{name: "not asked as a draft", body: `{"message":"Validation Failed","errors":[{"message":"Draft pull requests are not supported in this repository."}]}`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c, _ := newFake(t, map[string]func(http.ResponseWriter, string){"POST /pulls": reply(http.StatusUnprocessableEntity, tt.body)})
+			_, err := c.CreatePullRequest(context.Background(), forge.PullRequest{Head: "h", Base: "b", Title: "t", Draft: tt.draft})
+			if err == nil {
+				t.Fatal("err = nil, want the refusal")
+			}
+			if got := errors.Is(err, forge.ErrUnsupported); got != tt.unsupported {
+				t.Errorf("ErrUnsupported = %t, want %t: %v", got, tt.unsupported, err)
+			}
+		})
+	}
+}
+
+func TestMarkPullRequestDraft(t *testing.T) {
+	tests := []struct {
+		name        string
+		pull        string
+		graphql     func(http.ResponseWriter, string)
+		wantWrites  int
+		wantErr     string
+		unsupported bool
+	}{
+		{name: "a ready one goes through GraphQL", pull: `{"number":3,"state":"open","draft":false,"node_id":"PR_x"}`, graphql: ok(`{"data":{}}`), wantWrites: 1},
+		{name: "a draft is left alone", pull: `{"number":3,"state":"open","draft":true,"node_id":"PR_x"}`},
+		{name: "a closed one is an error", pull: `{"number":3,"state":"closed","draft":false,"node_id":"PR_x"}`, wantErr: "not open"},
+		{name: "a GraphQL error is reported", pull: `{"number":3,"state":"open","draft":false,"node_id":"PR_x"}`, graphql: ok(`{"errors":[{"message":"nope"}]}`), wantWrites: 1, wantErr: "nope"},
+		{name: "a plan without drafts is unsupported", pull: `{"number":3,"state":"open","draft":false,"node_id":"PR_x"}`, graphql: ok(`{"errors":[{"message":"Draft pull requests are not supported in this repository."}]}`), wantWrites: 1, wantErr: "not supported", unsupported: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			routes := map[string]func(http.ResponseWriter, string){"GET /pulls/3": ok(tt.pull)}
+			if tt.graphql != nil {
+				routes["POST /graphql"] = tt.graphql
+			}
+			c, f := newFake(t, routes)
+
+			err := c.MarkPullRequestDraft(context.Background(), 3)
+
+			if tt.wantErr == "" && err != nil || tt.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tt.wantErr)) {
+				t.Fatalf("err = %v, want %q", err, tt.wantErr)
+			}
+			if got := errors.Is(err, forge.ErrUnsupported); got != tt.unsupported {
+				t.Errorf("ErrUnsupported = %t, want %t: %v", got, tt.unsupported, err)
+			}
+			writes := f.writes()
+			if len(writes) != tt.wantWrites {
+				t.Fatalf("writes = %q, want %d", writes, tt.wantWrites)
+			}
+			if tt.wantWrites > 0 && (!strings.Contains(writes[0], `"id":"PR_x"`) || !strings.Contains(writes[0], "convertPullRequestToDraft")) {
+				t.Errorf("write = %q, want the conversion of the pull request's node id", writes[0])
+			}
+		})
+	}
+	c, _ := newFake(t, nil)
+	if err := c.MarkPullRequestDraft(context.Background(), 99); !errors.Is(err, forge.ErrNotFound) {
+		t.Errorf("unknown number: err = %v, want ErrNotFound", err)
+	}
+}
+
 func TestGraphQLURL(t *testing.T) {
 	for api, want := range map[string]string{
 		"https://api.github.com":         "https://api.github.com/graphql",

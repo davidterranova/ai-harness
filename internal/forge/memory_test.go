@@ -11,6 +11,31 @@ import (
 // testScopes are the harness's exclusive scopes (workflow.ExclusiveScopes, which forge cannot import).
 var testScopes = []string{"status", "workflow", "ai"}
 
+// A forge without drafts refuses a draft create, opening nothing, and the conversion, with
+// ErrUnsupported (EC-1); a pull request opened ready still opens.
+func TestMemoryWithoutDraftsRefusesThem(t *testing.T) {
+	ctx := context.Background()
+	m := NewMemory(testScopes)
+	m.NoDrafts = true
+
+	if _, err := m.CreatePullRequest(ctx, PullRequest{Head: "ai/1-x", Base: "main", Draft: true}); !errors.Is(err, ErrUnsupported) {
+		t.Fatalf("draft create: %v, want ErrUnsupported", err)
+	}
+	if len(m.Pulls) != 0 {
+		t.Fatalf("pulls = %+v, want none opened", m.Pulls)
+	}
+	pr, err := m.CreatePullRequest(ctx, PullRequest{Head: "ai/1-x", Base: "main"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.MarkPullRequestDraft(ctx, pr.Number); !errors.Is(err, ErrUnsupported) {
+		t.Errorf("conversion: %v, want ErrUnsupported", err)
+	}
+	if got, _ := m.FindPullRequest(ctx, "ai/1-x"); got.Draft {
+		t.Errorf("pull request turned into a draft on a forge without drafts")
+	}
+}
+
 func TestMemoryCreateIssue(t *testing.T) {
 	ctx := context.Background()
 	tests := []struct {

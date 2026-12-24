@@ -17,7 +17,7 @@ var viewWrites = []string{
 	"AddBlockedBy", "AddIssueLabels", "CanPushWorkflows", "CloseIssue", "ClosePullRequest", "Comment",
 	"CommitToBranch", "CreateBranch", "CreateIssue", "CreatePart", "CreatePullRequest", "CreateReview",
 	"DeleteComment", "DeleteLineComment", "EditComment", "EditIssueBody", "EditLineComment",
-	"EditPullRequestBody", "EnsureLabel", "GitCredentials", "MarkPullRequestReady", "RemoveIssueLabel",
+	"EditPullRequestBody", "EnsureLabel", "GitCredentials", "MarkPullRequestDraft", "MarkPullRequestReady", "RemoveIssueLabel",
 	"ReplyInThread",
 }
 

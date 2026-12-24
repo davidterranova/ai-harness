@@ -345,12 +345,18 @@ type PullRequests interface {
 	// ListMergedPullRequests returns the pull requests that were merged, never an open or a
 	// closed-unmerged one.
 	ListMergedPullRequests(ctx context.Context) ([]PullRequest, error)
-	// CreatePullRequest opens a pull request, as a draft when pr.Draft is set.
+	// CreatePullRequest opens a pull request, as a draft when pr.Draft is set. When the platform or the
+	// repository's plan has no drafts, a create with Draft fails with an error wrapping
+	// ErrUnsupported, and opens nothing.
 	CreatePullRequest(ctx context.Context, pr PullRequest) (PullRequest, error)
 	// MarkPullRequestReady turns a draft pull request into one ready for review. A pull request that
 	// is already ready is left as it is; one that is not open is an error, and one that does not
 	// exist is ErrNotFound.
 	MarkPullRequestReady(ctx context.Context, number int64) error
+	// MarkPullRequestDraft turns an open pull request that is ready for review into a draft. A draft
+	// is left as it is; one that is not open is an error, and one that does not exist is
+	// ErrNotFound. A platform or plan that has no drafts gives an error wrapping ErrUnsupported.
+	MarkPullRequestDraft(ctx context.Context, number int64) error
 	// EditPullRequestBody replaces the description of a pull request, open or not. One that does
 	// not exist is ErrNotFound.
 	EditPullRequestBody(ctx context.Context, number int64, body string) error

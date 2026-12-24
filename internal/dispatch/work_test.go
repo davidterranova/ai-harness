@@ -508,6 +508,8 @@ func TestCIChangesOnAnOpenPullRequestGoInAComment(t *testing.T) {
 	}
 }
 
+// A run with only CI changes on a branch without a pull request ends with the patch, and waits for a
+// person instead of failing (TD-8 of #576).
 func TestOnlyCIChangesEndTheRunWithThePatch(t *testing.T) {
 	ctx := context.Background()
 	runner := &scriptRunner{replies: []agent.Result{{Text: "COMMIT: ci: release (#4)\n\ny"}}}
@@ -525,7 +527,7 @@ func TestOnlyCIChangesEndTheRunWithThePatch(t *testing.T) {
 			t.Errorf("report lacks %q:\n%s", want, c)
 		}
 	}
-	if is, _ := mem.GetIssue(ctx, 4); !is.HasLabel("ai/failed") {
+	if is, _ := mem.GetIssue(ctx, 4); is.HasLabel("ai/failed") || !is.HasLabel("status/in-progress") {
 		t.Fatalf("labels = %v", is.Labels)
 	}
 }
