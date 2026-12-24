@@ -254,3 +254,14 @@ func TestTheMoveNoteCountsTowardTheThreshold(t *testing.T) {
 		}
 	})
 }
+
+// AC-8 (#609): the engine does not check the marks. A report over the threshold whose TLDR has a line
+// with two marks and a line with none opens on that TLDR as written.
+func TestAReportTLDRIsUsedWhateverItsMarks(t *testing.T) {
+	marked := "✅ ⚠️ Did the work, with a risk.\nCheck the result."
+	mem, _ := waitingRun(t, "TLDR:\n"+marked+"\n\nCOMMIT: ci: release (#4)\n\n"+longText)
+	report := lastComment(mem, 4)
+	if want := tldrBegin + "\n" + marked + "\n" + tldrEnd; !strings.Contains(report, want) {
+		t.Errorf("the comment does not open on the TLDR as written:\n%s", report)
+	}
+}
