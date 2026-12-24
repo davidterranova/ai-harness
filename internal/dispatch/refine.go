@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"html"
 	"regexp"
+	"slices"
 	"strings"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
@@ -488,7 +489,29 @@ func fitChallengedReport(cr *challengeRound, report, note, closing, tag string) 
 // that lets the engine make that move (feature@11), else to Todo (TD-1 of #552).
 func (r *stateRun) refineMove(ctx context.Context, w writtenRefinement, cr *challengeRound, due bool) string {
 	to, _ := approvalTarget(r.w, r.state, w.Refinement.Verdict)
-	return r.s.advance(ctx, r.is.Number, r.w, r.state, to, moveKey{entry: r.entry, round: r.round}, func() []string {
+	key := moveKey{entry: r.entry, round: r.round}
+	// #593 TD-3: under a `required` verdict the engine may send to the architect, the open `cut` and
+	// `escalate` findings hold the round only alongside another hold; alone, they are handed.
+	var hand []*challengeFinding
+	if v := w.Refinement.Verdict; due && v != nil && v.required() && designAuto(r.w, r.state) {
+		hand = handable(cr)
+	}
+	open := make([]string, 0, len(hand))
+	for _, f := range hand {
+		open = append(open, openFindingLine(f))
+	}
+	extras := moveExtras{}
+	if len(hand) > 0 {
+		extras.hand = func() ([]string, []string) {
+			design, _ := currentDesign(w.Body)
+			lines, hold := r.s.handFindings(ctx, r.is.Number, key, hand, design)
+			if hold != "" {
+				return nil, append([]string{hold}, open...)
+			}
+			return lines, nil
+		}
+	}
+	return r.s.advanceWith(ctx, r.is.Number, r.w, r.state, to, key, func() []string {
 		holds := refineHolds(w, cr, due, designAuto(r.w, r.state))
 		switch requested, err := r.s.designRequested(ctx, r.is); {
 		case err != nil:
@@ -496,8 +519,11 @@ func (r *stateRun) refineMove(ctx context.Context, w writtenRefinement, cr *chal
 		case requested:
 			holds = append(holds, "`/ai design` sent the ticket here, never refined: `/ai approve` sends it to the architect")
 		}
-		return holds
-	})
+		if others := slices.DeleteFunc(slices.Clone(holds), func(h string) bool { return slices.Contains(open, h) }); len(others) == 0 {
+			return nil // only handable findings are left: hand them (extras.hand)
+		}
+		return holds // FR-2: with another hold, each open finding is listed as today
+	}, extras)
 }
 
 // refinementReport is the 📝 report of a written refinement, without its footer.

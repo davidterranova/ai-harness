@@ -99,6 +99,9 @@ func discussion(comments []forge.Comment) string {
 func discussionSection(comments []forge.Comment) section {
 	var entries []string
 	for _, c := range comments {
+		if isHandedRecord(c.Body) { // the architect's task holds its findings in their own section (#593)
+			continue
+		}
 		body := strings.TrimSpace(runMarker.ReplaceAllString(replyMarker.ReplaceAllString(nextactions.Strip(c.Body), ""), ""))
 		body = strings.TrimSpace(strings.ReplaceAll(body, questionMarker, ""))
 		if body == "" {

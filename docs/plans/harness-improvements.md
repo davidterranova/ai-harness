@@ -120,6 +120,7 @@ The order to keep is: open rows first, by impact, then done rows, by number. Sin
 | ☑ | 39 | Runs name the build that ran them, not only the last release | Self-improvement (the digest counted the current engine as older) | – | – | #559 (PR #563) |
 | ☑ | 40 | ai-harness moves to `feature@11` | Friction (9 `/ai approve` after a clean refinement on 2026-12-23) | XS | 34 | #586 (PR #589) |
 | ☑ | 45 | The change of a plan item updates its row in the plan, so the retro reads a current Overview | Self-improvement (the Overview fell behind within hours) | S | – | #595 |
+| ☑ | 43 | Under `auto`, an open challenger `escalate` or `cut` finding on a ticket that needs a design goes to the architect | Friction (8 refinement rounds approved as written for an open finding on 2026-12-23) | L | 40, 41 | #593 |
 
 Sizes: XS under an hour, S a day or less, M a few days, L a week, XL more.
 
@@ -526,6 +527,20 @@ Where the board departs from the flowchart, on purpose:
 **Where.** `internal/dispatch/automove.go`, the split creation of `/ai approve`, `docs/usage.md`.
 
 **Size.** S. **Depends on** #41 (soft): most held splits were also held for a risk.
+
+### 43. Under `auto`, an open challenger `escalate` or `cut` finding on a ticket that needs a design goes to the architect
+
+**Status: done** in #593. Under `auto`, on `feature@11`, a refinement round with a `required` design verdict whose only holds are open `cut` or `escalate` findings moves to Architecture; the engine records the findings in a bot comment before the move, gives each architect round a section "Challenger findings to settle", and holds the designed ticket until a new decision or open risk cites each one. No new workflow version.
+
+**Problem.** Under `auto`, an open `cut` or `escalate` finding holds a refined ticket in Refinement, even when the architect runs next and can settle it.
+
+**Evidence.** 8 refinement rounds held for an open finding on 2026-12-23, each approved as written: #505, #508, #510, #541, #542, #554, #557, #558.
+
+**Proposal.** Hand the open findings to the architect, which settles each by a decision, a `(decide)` risk or a question. A `not needed` verdict keeps the hold; `standard` and `guided` change nothing.
+
+**Where.** `internal/dispatch/handed.go`, `internal/dispatch/automove.go`, `harness/prompts/architect.md`, `docs/usage.md`.
+
+**Size.** L. **Depends on** #40, #41 (done).
 
 ## Tier 2: lower the cost of runs and raise their quality
 
