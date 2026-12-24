@@ -159,6 +159,30 @@ type PullRequest struct {
 	HeadRepo string
 }
 
+// MergeState is whether a pull request merges cleanly into its base, as the platform computed it
+// (PullRequests.PullRequestMergeState).
+type MergeState int
+
+const (
+	// MergeUnknown: the platform has not computed the state yet, or cannot tell.
+	MergeUnknown MergeState = iota
+	// MergeClean: the pull request merges into its base without a conflict.
+	MergeClean
+	// MergeConflict: the platform reports a conflict with the base. On Gitea it also covers a
+	// conflict check that is running or that failed.
+	MergeConflict
+)
+
+func (s MergeState) String() string {
+	switch s {
+	case MergeClean:
+		return "clean"
+	case MergeConflict:
+		return "conflict"
+	}
+	return "unknown"
+}
+
 // ChangedFile is a file a pull request changes against its base. Path is its path in the head; for a
 // deleted file, the deleted path. PreviousPath is set only on a rename, to the path in the base. A
 // platform may report a rename as a deletion plus an addition instead.
@@ -340,6 +364,12 @@ type PullRequests interface {
 	// reading every page in this one call. The listing is not Complete when the platform says there
 	// are more files than it returned. One that does not exist is ErrNotFound.
 	ListPullRequestFiles(ctx context.Context, number int64) (ChangedFiles, error)
+	// PullRequestMergeState reads whether a pull request merges cleanly into its base, as the platform
+	// computed it, in one request. MergeUnknown when the platform has not computed it yet (GitHub's
+	// null) or cannot tell (a Gitea work-in-progress pull request). On Gitea, MergeConflict also covers
+	// a conflict check that is running or that failed, so a caller acts on MergeConflict only after a
+	// trial merge of its own also conflicts. One that does not exist is ErrNotFound.
+	PullRequestMergeState(ctx context.Context, number int64) (MergeState, error)
 	// ClosePullRequest closes an open pull request without merging it. A pull request that is
 	// already closed is left as it is; one that does not exist is ErrNotFound.
 	ClosePullRequest(ctx context.Context, number int64) error

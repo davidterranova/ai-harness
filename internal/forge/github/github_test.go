@@ -491,6 +491,41 @@ func TestListPullRequestFilesOfAnUnknownNumberIsNotFound(t *testing.T) {
 	}
 }
 
+// GitHub's mergeable is null until it has computed it: that reads unknown (#570, AC-20, EC-14).
+func TestPullRequestMergeState(t *testing.T) {
+	tests := []struct {
+		name, pull string
+		want       forge.MergeState
+	}{
+		{"mergeable", `{"number":3,"mergeable":true}`, forge.MergeClean},
+		{"not mergeable", `{"number":3,"mergeable":false}`, forge.MergeConflict},
+		{"not computed yet", `{"number":3,"mergeable":null}`, forge.MergeUnknown},
+		{"no field", `{"number":3}`, forge.MergeUnknown},
+		{"a draft is computed as any other", `{"number":3,"draft":true,"mergeable":false}`, forge.MergeConflict},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c, f := newFake(t, map[string]func(http.ResponseWriter, string){"GET /pulls/3": ok(tt.pull)})
+
+			got, err := c.PullRequestMergeState(context.Background(), 3)
+
+			if err != nil || got != tt.want {
+				t.Fatalf("got %s, %v; want %s", got, err, tt.want)
+			}
+			if len(f.requests) != 1 {
+				t.Errorf("requests = %q, want one (NFR-1)", f.requests)
+			}
+		})
+	}
+}
+
+func TestPullRequestMergeStateOfAnUnknownNumberIsNotFound(t *testing.T) {
+	c, _ := newFake(t, nil)
+	if _, err := c.PullRequestMergeState(context.Background(), 99); !errors.Is(err, forge.ErrNotFound) {
+		t.Errorf("err = %v, want ErrNotFound", err)
+	}
+}
+
 // A pull request's head is in the repository, a fork, or a fork GitHub no longer returns (FR-14).
 func TestPullRequestsTellAForkHead(t *testing.T) {
 	c, _ := newFake(t, map[string]func(http.ResponseWriter, string){"GET /pulls": ok(`[

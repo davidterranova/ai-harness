@@ -396,6 +396,52 @@ func TestListPullRequestFiles(t *testing.T) {
 	}
 }
 
+// Gitea's mergeable is false for a conflict, a running or failed check and work in progress: only
+// the last reads unknown (#570, AC-20, EC-14).
+func TestPullRequestMergeState(t *testing.T) {
+	tests := []struct {
+		name, pull string
+		want       forge.MergeState
+	}{
+		{"mergeable", `{"number":3,"title":"feat: x","mergeable":true}`, forge.MergeClean},
+		{"not mergeable", `{"number":3,"title":"feat: x","mergeable":false}`, forge.MergeConflict},
+		{"no field", `{"number":3,"title":"feat: x"}`, forge.MergeConflict},
+		{"work in progress", `{"number":3,"title":"WIP: feat: x","mergeable":false}`, forge.MergeUnknown},
+		{"work in progress in brackets", `{"number":3,"title":"[wip] feat: x","mergeable":false}`, forge.MergeUnknown},
+		{"mergeable work in progress", `{"number":3,"title":"WIP: feat: x","mergeable":true}`, forge.MergeClean},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var reads int
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodGet || r.URL.Path != "/api/v1/repos/o/r/pulls/3" {
+					http.NotFound(w, r)
+					return
+				}
+				reads++
+				_, _ = fmt.Fprint(w, tt.pull)
+			}))
+			defer srv.Close()
+			c, err := New(forge.Config{URL: srv.URL, Token: "secret", Repo: "o/r"})
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			got, err := c.PullRequestMergeState(context.Background(), 3)
+
+			if err != nil || got != tt.want {
+				t.Fatalf("got %s, %v; want %s", got, err, tt.want)
+			}
+			if reads != 1 {
+				t.Errorf("reads = %d, want one request (NFR-1)", reads)
+			}
+			if _, err := c.PullRequestMergeState(context.Background(), 99); !errors.Is(err, forge.ErrNotFound) {
+				t.Errorf("unknown number: err = %v, want ErrNotFound", err)
+			}
+		})
+	}
+}
+
 func TestListPullRequestFilesOfAnUnknownNumberIsNotFound(t *testing.T) {
 	srv := httptest.NewServer(http.NotFoundHandler())
 	defer srv.Close()

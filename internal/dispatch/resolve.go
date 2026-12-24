@@ -305,8 +305,16 @@ func wrongStateReply(is forge.Issue, column string, implemented, startable, spli
 // returns, a failure leaves the command pending; from then on, every ending is a report (end).
 func (rr *resolveRun) start(ctx context.Context, claim forge.Comment) error {
 	r, s := rr.run, rr.run.s
-	placeholder := fmt.Sprintf("%s The `%s` agent's `/ai resolve-conflicts` brings `%s` up to date with `%s` (pull request #%d), as @%s asked. This comment will be replaced by the report. [Run log](%s)\n\n%s\n\n%s",
-		claimPrefix, r.agent.Name, rr.pr.Head, rr.pr.Base, rr.pr.Number, rr.cmd.Author, s.RunURL, s.placeholderLine(r.agent), rr.cmd.marker())
+	asked := fmt.Sprintf("as @%s asked", rr.cmd.Author)
+	if rr.cmd.auto != nil {
+		asked = "as the engine started it"
+	}
+	placeholder := fmt.Sprintf("%s The `%s` agent's `/ai resolve-conflicts` brings `%s` up to date with `%s` (pull request #%d), %s. This comment will be replaced by the report. [Run log](%s)\n\n%s\n\n%s",
+		claimPrefix, r.agent.Name, rr.pr.Head, rr.pr.Base, rr.pr.Number, asked, s.RunURL, s.placeholderLine(r.agent), rr.cmd.marker())
+	if rr.cmd.auto != nil {
+		// The 🤖 line after the prefix, which the sweep reads the claim by (FR-11).
+		placeholder = strings.Replace(placeholder, "\n\n"+rr.cmd.marker(), "\n\n"+rr.cmd.auto.line()+"\n\n"+rr.cmd.marker(), 1)
+	}
 	if rr.onPull {
 		c, err := s.T.Comment(ctx, r.is.Number, placeholder)
 		if err != nil {
@@ -320,7 +328,9 @@ func (rr *resolveRun) start(ctx context.Context, claim forge.Comment) error {
 		r.claim = claim
 	}
 	for _, l := range []string{labelFailed, labelNeedsInput, labelDeferred} {
-		if r.is.HasLabel(l) {
+		// An automatic run starts only on a ticket with none of them, but the transient ai/deferred of a
+		// hand-off (TD-1 of #569), which is never put back.
+		if r.is.HasLabel(l) && rr.cmd.auto == nil {
 			rr.label = l
 			break
 		}
@@ -369,7 +379,23 @@ func (rr *resolveRun) logAttrs(more ...any) []any {
 	if !rr.own {
 		attrs = append(attrs, "pull", rr.pr.Number)
 	}
+	if a := rr.cmd.auto; a != nil { // the engine's run names its tip and its agent (NFR-5 of #569)
+		attrs = append(attrs, "tip", a.tip, "auto", true)
+		if !hasLogKey(more, "agent") {
+			attrs = append(attrs, "agent", implementerAgent)
+		}
+	}
 	return attrs
+}
+
+// hasLogKey reports whether the key/value pairs of a log call hold the key.
+func hasLogKey(attrs []any, key string) bool {
+	for i := 0; i < len(attrs); i += 2 {
+		if k, ok := attrs[i].(string); ok && k == key {
+			return true
+		}
+	}
+	return false
 }
 
 // ciSection is the handoff of the run's CI changes, applied by hand on a pull request the harness
@@ -397,6 +423,9 @@ func (rr *resolveRun) execute(ctx context.Context) error {
 
 // message is the merge commit's message (A-10).
 func (rr *resolveRun) message() string {
+	if a := rr.cmd.auto; a != nil {
+		return fmt.Sprintf("Merge %s into %s\n\nRequested by the engine (autonomy: auto, %s at %s)\nRefs #%d", rr.pr.Base, rr.pr.Head, a.base, shortSHA(a.tip), rr.run.is.Number)
+	}
 	return fmt.Sprintf("Merge %s into %s\n\nRequested by @%s\nRefs #%d", rr.pr.Base, rr.pr.Head, rr.cmd.Author, rr.run.is.Number)
 }
 

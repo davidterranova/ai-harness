@@ -208,6 +208,24 @@ func (c *Client) mutatePull(ctx context.Context, mutation, nodeID string) (strin
 	return "", nil
 }
 
+// PullRequestMergeState reads mergeable from pulls/{n}. GitHub computes it lazily, in the background
+// of this read, and returns null until it has: that reads as unknown.
+func (c *Client) PullRequestMergeState(ctx context.Context, number int64) (forge.MergeState, error) {
+	var cur struct {
+		Mergeable *bool `json:"mergeable"`
+	}
+	if err := c.do(ctx, http.MethodGet, c.repoPath("/pulls/%d", number), nil, &cur); err != nil {
+		return forge.MergeUnknown, fmt.Errorf("read the merge state of pull request #%d: %w", number, err)
+	}
+	switch {
+	case cur.Mergeable == nil:
+		return forge.MergeUnknown, nil
+	case *cur.Mergeable:
+		return forge.MergeClean, nil
+	}
+	return forge.MergeConflict, nil
+}
+
 func (c *Client) EditPullRequestBody(ctx context.Context, number int64, body string) error {
 	if err := c.do(ctx, http.MethodPatch, c.repoPath("/pulls/%d", number), map[string]string{"body": body}, nil); err != nil {
 		return fmt.Errorf("edit the description of pull request #%d: %w", number, err)

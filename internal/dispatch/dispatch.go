@@ -55,11 +55,22 @@ type Command struct {
 	// resume is the tag of the claim of a deferred command run again (resumeTagFmt), "" otherwise. The
 	// replies of that run carry it after the command's marker, so it stays through their edits.
 	resume string
+	// auto is set when the engine, not a person, asked for the run (#569): the automatic
+	// `/ai resolve-conflicts` under `auto`. Author and CommentID are then empty.
+	auto *autoTrigger
 }
 
 // marker tags the replies to this command: a line comment's id may equal a conversation comment's,
-// so the two have different markers. A deferred command run again adds its resume tag.
+// so the two have different markers. A deferred command run again adds its resume tag. An automatic
+// run's first claim carries its record (TD-4 of #569), and a resumed one only its resume tag: the
+// record stays in the deferral comment.
 func (c Command) marker() string {
+	if c.auto != nil {
+		if c.resume != "" {
+			return c.resume
+		}
+		return c.auto.record()
+	}
 	m := Marker(c.CommentID)
 	if c.Line != nil {
 		m = LineMarker(c.CommentID)
@@ -132,6 +143,9 @@ type Service struct {
 	Deadline   time.Time
 	JobTimeout time.Duration
 	Now        func() time.Time
+	// Wait waits for d or until ctx is done: between two reads of a pull request's unknown merge state
+	// (#571). A timer when nil.
+	Wait func(ctx context.Context, d time.Duration) error
 	// LabelJobs tells whether the platform starts a job for the bot's label changes (Gitea does,
 	// GitHub does not). It only words the note of an agent that an engine-made move did not start in
 	// this job (TD-1, A-16): that job runs it, or a person comments `/ai retry`.
@@ -543,6 +557,9 @@ func (s *Service) olderReply(ctx context.Context, number int64, cmd Command, id 
 }
 
 func replyBody(cmd Command, body string) string {
+	if cmd.auto != nil {
+		return cmd.auto.line() + "\n\n" + body + "\n\n" + cmd.marker()
+	}
 	quote := "> @" + cmd.Author + ": " + neutralise(firstLine("/ai "+cmd.Verb+" "+cmd.Args))
 	return quote + "\n\n" + body + "\n\n" + cmd.marker()
 }

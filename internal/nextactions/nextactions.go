@@ -47,6 +47,10 @@ func ReviewsWork(w workflow.Workflow, st workflow.State) bool {
 // resolveLine offers `/ai resolve-conflicts`; it is listed where ReviewsWork holds.
 const resolveLine = "- `/ai resolve-conflicts [guidance]`: when the pull request conflicts with its base, merge the base into its branch and have the implementer resolve the conflicts. The ticket stays here, and no review round is counted.\n"
 
+// autoResolveLine is what a ticket in review under `auto` gets about conflicts (FR-14 of #569): the
+// engine merges the base by itself, once for each tip of the base.
+const autoResolveLine = "🤖 Under `auto`, when the pull request conflicts with its base, the engine merges the base into its branch by itself, once for each tip of the base, and the implementer resolves the conflicts. `/ai resolve-conflicts <guidance>` steers it.\n"
+
 // ErrMarkers is returned when a text holds a start marker without its end marker, or more than one
 // block: the engine cannot tell which part of the text is its own.
 var ErrMarkers = errors.New("the next-actions markers are unbalanced or repeated")
@@ -162,6 +166,9 @@ func writeOpen(b *strings.Builder, t Ticket) {
 	fmt.Fprintf(b, "%s is in **%s** (`%s`), workflow `%s`.\n", subject(t), t.State.Column, t.State.Label, t.Workflow.Ref())
 	if t.Autonomy != nil {
 		b.WriteString("\n" + t.Autonomy.describe())
+		if t.Autonomy.Level == "auto" && ReviewsWork(t.Workflow, t.State) {
+			b.WriteString("\n" + autoResolveLine)
+		}
 	}
 	if t.split() {
 		b.WriteString("\nIt is split: it waits for its parts, and closes on its own once they are done.\n")
