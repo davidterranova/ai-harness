@@ -138,6 +138,16 @@ func TestEngineSplitsADesignedTicket(t *testing.T) {
 	if n := strings.Count(logs, `msg="ticket split by the engine" issue=5 parts=3 state=split event=split_approved`); n != 1 {
 		t.Errorf("log has %d entries for the split, want 1:\n%s", n, logs)
 	}
+	// The architect's split section says who created the parts, and the log names the engine as the
+	// one who started them.
+	if want := "The engine created the parts: see its note below."; !strings.Contains(report, want) {
+		t.Errorf("report misses %q:\n%s", want, report)
+	}
+	wantNot(t, report, "The parts are created on `/ai approve` in this state.")
+	if n := strings.Count(logs, `msg="part started by the engine" issue=5`); n != 2 {
+		t.Errorf("log has %d engine part starts, want 2:\n%s", n, logs)
+	}
+	wantNot(t, logs, "part started by command")
 }
 
 // AC-5, AC-6, AC-7, AC-11, AC-12, AC-13: what holds the engine's split creates no part and leaves the
@@ -341,9 +351,9 @@ func TestApproveAfterTheEngineSplit(t *testing.T) {
 	}
 	w := mustWorkflow(t, svc, "feature@10")
 	arch, _ := w.StateByID("architecture")
-	note := svc.autoSplit(ctx, 5, w, arch, moveKey{entry: 1, round: 1}, nil)
-	if !strings.Contains(note, "the ticket is no longer in **Architecture**") {
-		t.Errorf("note:\n%s", note)
+	note, split := svc.autoSplit(ctx, 5, w, arch, moveKey{entry: 1, round: 1}, nil)
+	if split || !strings.Contains(note, "the ticket is no longer in **Architecture**") {
+		t.Errorf("split %t, note:\n%s", split, note)
 	}
 	if got := parts(t, mem); len(got) != 3 || statusOf(t, mem) != "status/split" {
 		t.Errorf("parts %v, status %s", got, statusOf(t, mem))
@@ -413,11 +423,32 @@ func TestEngineSplitShortOnTime(t *testing.T) {
 	if got := statusOf(t, mem); got != "status/split" {
 		t.Fatalf("status = %s, want status/split\n%s", got, report)
 	}
-	if len(svc.opened) != 0 {
-		t.Errorf("queued = %v, want nothing", svc.opened)
-	}
 	if want := "The `implementer` agent did not start in this job"; !strings.Contains(report, want) {
 		t.Errorf("report misses %q:\n%s", want, report)
+	}
+	// The split ticket has no agent in Split: the note sends the reader to the parts, not to `/ai
+	// retry` here, which is refused.
+	if want := "Comment `/ai retry` on a part to start it there"; !strings.Contains(report, want) {
+		t.Errorf("report misses %q:\n%s", want, report)
+	}
+	wantNot(t, report, "Comment `/ai retry` to start it.")
+	if reply := command(t, mem, svc, "/ai retry"); !strings.Contains(reply, "nothing to retry") {
+		t.Errorf("/ai retry on the split ticket: %s, want it refused", reply)
+	}
+	// The started part's run stays queued as the engine's, and its start gate comments on the part.
+	a := parts(t, mem)["A"].Number
+	if !slices.ContainsFunc(svc.opened, func(o openedPart) bool { return o.part == a && o.engine }) {
+		t.Fatalf("queued = %+v, want the engine's run of #%d", svc.opened, a)
+	}
+	if err := svc.RunOpened(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	note := lastComment(mem, a)
+	if want := "The `implementer` agent did not start in this job"; !strings.Contains(note, want) || !strings.Contains(note, "/ai retry") {
+		t.Errorf("part #%d's note = %q, want %q and `/ai retry`", a, note, want)
+	}
+	if reply := commandOn(t, mem, svc, a, "/ai retry"); strings.Contains(reply, "nothing to retry") {
+		t.Errorf("/ai retry on the part: %s, want it accepted", reply)
 	}
 }
 

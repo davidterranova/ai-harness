@@ -282,7 +282,7 @@ func (s *Service) approveSplit(ctx context.Context, a splitApproval) (splitResul
 		switch {
 		case a.engine:
 			s.engineQueued(queued)
-			started += s.partsShortOnTime(number, w, next, queued)
+			started += s.partsShortOnTime(w, next, queued)
 		case auto:
 			s.engineQueued(queued)
 			started = "🤖 **Parts started by the engine** (`autonomy: auto`), as `/ai approve --start` starts them. " + steerLine + "\n\n" + started
