@@ -115,3 +115,7 @@ go run ./cmd/harness dispatch --issue 12   # also needs CLAUDE_CODE_OAUTH_TOKEN
 ```
 
 `make test-claude-it` checks the agent definitions against the real `claude` CLI, using your Claude login. Most of its tests need the agents' sandbox (Linux with `bwrap`) and are skipped without it; on a Mac, `make in-image RUN=test-claude-it` runs them all in the runner image, under Docker or Colima. See [docs/usage.md](docs/usage.md#makefile-targets-this-repository).
+
+## Licence
+
+[MIT](LICENSE).
