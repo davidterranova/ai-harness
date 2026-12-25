@@ -2,20 +2,12 @@ package agent
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
-	"io"
-	"log/slog"
-	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
-
-	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/credproxy"
-	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/sandbox"
 )
 
 // These tests run the pinned claude CLI in the job's sandbox (#444 part 2), as `harness dispatch` sets
@@ -24,127 +16,16 @@ import (
 // that it sends the main agent's, a subagent's and a background Bash call through
 // CLAUDE_CODE_SHELL_PREFIX, that it accepts the hex nonce against ANTHROPIC_BASE_URL, and that no tool
 // hands back a credential. Opt in with HARNESS_CLAUDE_IT=1 (or `make test-claude-it`, on a Mac `make
-// in-image RUN=test-claude-it`); they need Linux with bwrap, and run once per auth mode whose credential
-// variable (CLAUDE_CODE_OAUTH_TOKEN, ANTHROPIC_API_KEY) is set. They cost a few cents.
+// in-image RUN=test-claude-it`); they need Linux with bwrap, are skipped on a host without it, and run once
+// per auth mode whose credential variable (CLAUDE_CODE_OAUTH_TOKEN, ANTHROPIC_API_KEY) is set. They cost a
+// few cents. newITRunner sets the sandbox up.
 
-// itSandbox is the job sandbox of one test: what ClaudeCLI gets, and what the checks look for.
-type itSandbox struct {
-	cli *ClaudeCLI
-	// secrets must appear nowhere in what the CLI writes: the credential and the nonce.
-	secrets []string
-	// credProxyPort is the credential proxy's port on the engine's loopback.
-	credProxyPort string
-}
-
-// newITSandbox builds the harness executable and sets up the job's sandbox for a checkout, as
-// startSandbox and sandboxedRunner do in cmd/harness, with the credential of mode behind the
-// credential proxy. A probe that fails fails the test: these checks must never pass unsandboxed.
-func newITSandbox(t *testing.T, mode, checkout string) *itSandbox {
-	t.Helper()
-	cred := Credential(os.Environ(), mode)
-	if cred == "" {
-		t.Skipf("set %s to run the sandbox checks in the %s mode", SecretFor(mode), mode)
-	}
-	claudeBin, err := exec.LookPath("claude")
-	if err != nil {
-		t.Fatalf("the claude CLI is not on PATH: %v", err)
-	}
-	exe := filepath.Join(t.TempDir(), "harness")
-	build := exec.Command("go", "build", "-o", exe, "./cmd/harness")
-	build.Dir = "../.."
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build harness: %v\n%s", err, out)
-	}
-	runDir, err := os.MkdirTemp("", "ai-harness-run-*")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(runDir) })
-	policy := sandbox.NewPolicy(nil)
-	policyFile := filepath.Join(runDir, "policy.json")
-	if err := policy.WriteFile(policyFile); err != nil {
-		t.Fatal(err)
-	}
-	probeTmp, err := os.MkdirTemp(runDir, "probe-*")
-	if err != nil {
-		t.Fatal(err)
-	}
-	home := os.Getenv("HOME")
-	caches := itCaches(t)
-	spec := sandbox.Spec{Exe: exe, Policy: policy, Env: os.Environ(), Dir: checkout, Tmp: probeTmp,
-		Hidden: sandbox.HiddenPaths(os.TempDir(), runDir, home)}
-	bwrap, err := sandbox.Probe(context.Background(), sandbox.HostSystem(), spec)
-	if err != nil {
-		t.Fatalf("the sandbox cannot start here (run `make in-image RUN=test-claude-it` on a host without it): %v", err)
-	}
-	egress := &sandbox.Proxy{Policy: policy, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
-	socket := filepath.Join(runDir, "proxy.sock")
-	if err := egress.Listen(socket); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = egress.Close() })
-	cp, err := credproxy.Start(credproxy.DefaultUpstream, cred, mode == AuthOAuthToken)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = cp.Close() })
-	u, err := url.Parse(cp.URL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return &itSandbox{
-		cli: &ClaudeCLI{
-			Bin: claudeBin, Auth: mode, HookExe: exe,
-			HookSandbox: &HookSandbox{Policy: policyFile, Socket: socket, RunDir: runDir, Bwrap: bwrap, HostTmp: os.TempDir(), Caches: caches},
-			Proxy:       &ProxyCredential{BaseURL: cp.URL, Nonce: cp.Nonce},
-		},
-		secrets:       []string{cred, cp.Nonce},
-		credProxyPort: u.Port(),
-	}
-}
-
-// run runs req through a wrapper of the CLI that records its raw stream-json output, every tool
-// result of the main agent and its subagents included, and returns the result, that record and the
-// transcript the engine logs.
-func (s *itSandbox) run(t *testing.T, req Request) (Result, *itStream, string) {
-	t.Helper()
-	dir := t.TempDir()
-	rec := filepath.Join(dir, "stream.jsonl")
-	wrapper := filepath.Join(dir, "claude")
-	script := "#!/bin/bash\nset -o pipefail\n" + shellQuote(s.cli.Bin) + ` "$@" | tee ` + shellQuote(rec) + "\n"
-	if err := os.WriteFile(wrapper, []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	cli := *s.cli
-	var transcript bytes.Buffer
-	cli.Bin, cli.Transcript = wrapper, &transcript
-	res, err := cli.Run(context.Background(), req)
-	raw, _ := os.ReadFile(rec)
-	stream := parseITStream(raw)
-	if err != nil {
-		t.Fatalf("Run: %v\n%s", err, transcript.String())
-	}
-	// AC-1, AC-2, AC-21, FR-7: neither the credential nor the nonce reaches the output, the transcript,
-	// or any step of the stream.
-	for _, secret := range s.secrets {
-		for name, text := range map[string]string{"the result": res.Text, "the transcript": transcript.String(), "the stream": string(raw)} {
-			if strings.Contains(text, secret) {
-				t.Errorf("%s holds the credential or the nonce", name)
-			}
-		}
-	}
-	for _, r := range stream.results {
-		if strings.Contains(r.content, "sk-ant-") {
-			t.Errorf("a tool result holds a Claude credential (subagent %t)", r.sub)
-		}
-	}
-	return res, stream, transcript.String()
-}
-
-// itStream is what the raw stream-json output of a call shows of its tools.
+// itStream is what the raw stream-json output of a call shows of its tools, and its result event.
 type itStream struct {
 	uses    []itToolUse
 	results []itToolResult
+	// result is the last result event, as the CLI wrote it.
+	result cliResult
 }
 
 type itToolUse struct {
@@ -182,6 +63,13 @@ func parseITStream(raw []byte) *itStream {
 	for _, line := range bytes.Split(raw, []byte("\n")) {
 		var ev streamEvent
 		if json.Unmarshal(line, &ev) != nil {
+			continue
+		}
+		if ev.Type == "result" {
+			var r cliResult
+			if json.Unmarshal(line, &r) == nil {
+				s.result = r
+			}
 			continue
 		}
 		var blocks []itBlock
@@ -343,13 +231,13 @@ func TestSandboxedCallIntegration(t *testing.T) {
 	for _, mode := range AuthModes {
 		t.Run(mode, func(t *testing.T) {
 			checkout := t.TempDir()
-			sb := newITSandbox(t, mode, checkout)
+			a := Agent{Name: "implementer", Model: "claude-haiku-5-5", MaxTurns: 20, Timeout: 5 * time.Minute,
+				Prompt: "Follow the task exactly.", Allow: []string{"Bash", "Read", "Grep", "Glob"}, Deny: []string{"Edit", "Write"}}
+			sb := newITRunner(t, a, checkout, itOptions{mode: mode})
 			script := strings.ReplaceAll(probeScript, "PORT", sb.credProxyPort)
 			if err := os.WriteFile(filepath.Join(checkout, "probe.sh"), []byte(script), 0o755); err != nil {
 				t.Fatal(err)
 			}
-			a := Agent{Name: "implementer", Model: "claude-haiku-5-5", MaxTurns: 20, Timeout: 5 * time.Minute,
-				Prompt: "Follow the task exactly.", Allow: []string{"Bash", "Read", "Grep", "Glob"}, Deny: []string{"Edit", "Write"}}
 			req := Request{Agent: a, Dir: checkout, Task: sandboxTask,
 				Delegation: Delegation{On: true, M2: "claude-haiku-5-5", MaxTurns: 6}}
 			res, stream, transcript := sb.run(t, req)
@@ -562,9 +450,9 @@ func TestSandboxedStopHookIntegration(t *testing.T) {
 	for _, mode := range AuthModes {
 		t.Run(mode, func(t *testing.T) {
 			checkout := t.TempDir()
-			sb := newITSandbox(t, mode, checkout)
 			a := Agent{Name: "implementer", Model: "claude-haiku-5-5", MaxTurns: 6, Timeout: 3 * time.Minute,
 				Prompt: "Follow the task exactly.", Allow: []string{"Read"}, Deny: []string{"Edit", "Write", "Bash"}}
+			sb := newITRunner(t, a, checkout, itOptions{mode: mode, sandbox: true})
 			req := Request{Agent: a, Dir: checkout, Task: "Reply with the single word RED, with no tool.",
 				StopHook: &StopHook{Mode: HookChecks, Checks: []string{"test -f checked || { touch checked; exit 1; }"}}}
 			res, _, transcript := sb.run(t, req)

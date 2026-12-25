@@ -1,50 +1,48 @@
 package agent
 
 import (
-	"bytes"
-	"context"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/claudeit"
 )
 
-// These tests run the real claude CLI (opt in with HARNESS_CLAUDE_IT=1, or `make test-claude-it`;
-// they need a local Claude login and cost a few cents). They show what only the CLI can: a subagent
-// is used, its turns are limited, subagents the harness did not define are refused, and the result's
-// cost, tokens and models cover the whole run.
+// These tests run the real claude CLI in the job's sandbox (opt in with HARNESS_CLAUDE_IT=1, or `make
+// test-claude-it`; they need a Claude login and cost a few cents). They show what only the CLI can: a
+// subagent is used, its turns are limited, subagents the harness did not define are refused, and the
+// result's cost, tokens and models cover the whole run.
 
-// delegatingRun runs the implementer, the one shipped agent that delegates.
+// delegatingRun runs the implementer, the one shipped agent that delegates, in dir, or in a clean copy of
+// this repository when dir is empty.
 func delegatingRun(t *testing.T, dir, task string, turns int) (Result, string) {
 	t.Helper()
 	if os.Getenv("HARNESS_CLAUDE_IT") != "1" {
 		t.Skip("set HARNESS_CLAUDE_IT=1 to run against the real claude CLI")
 	}
-	cfg, err := Load(os.DirFS("../../harness"))
-	if err != nil {
-		t.Fatal(err)
+	repo := claudeit.RepoCopy(t)
+	if dir == "" {
+		dir = repo
 	}
+	cfg := itConfig(t, repo)
 	a, err := cfg.Agent("implementer")
 	if err != nil {
 		t.Fatal(err)
 	}
 	a.MaxTurns, a.Timeout, a.SubagentMaxTurns = 12, 5*time.Minute, turns
-	var transcript bytes.Buffer
 	req := Request{Agent: a, Dir: dir, Task: task, Delegation: cfg.Plan(a, false)}
 	if !req.Delegation.On {
 		t.Fatalf("delegation = %+v, want on", req.Delegation)
 	}
-	res, err := (&ClaudeCLI{Transcript: &transcript}).Run(context.Background(), req)
-	if err != nil {
-		t.Fatalf("Run: %v\n%s", err, transcript.String())
-	}
-	return res, transcript.String()
+	res, _, transcript := newITRunner(t, a, dir, itOptions{}).run(t, req)
+	return res, transcript
 }
 
 func TestSubagentIntegration(t *testing.T) {
-	res, transcript := delegatingRun(t, "../..",
+	res, transcript := delegatingRun(t, "",
 		"Use the harness-scout subagent to find every file that mentions ParseResult, then list them in one line.", 20)
 	// AC-34, AC-41, AC-42: the scout ran on a second model, and the result covers both.
 	if !strings.Contains(transcript, "↳ subagent") {
@@ -137,7 +135,7 @@ func TestFailedSubagentCallDoesNotStopTheMainAgentIntegration(t *testing.T) {
 
 func TestSubagentTurnLimitIntegration(t *testing.T) {
 	// AC-37, EC-7, NFR-3: a subagent that needs more than one turn stops, and the run goes on.
-	res, transcript := delegatingRun(t, "../..",
+	res, transcript := delegatingRun(t, "",
 		"Ask the harness-scout subagent to read three different files in internal/agent and summarise each. Then reply with 'done'.", 1)
 	if res.Text == "" || res.IsError {
 		t.Errorf("the main agent did not finish:\n%s", transcript)

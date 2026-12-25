@@ -4,12 +4,15 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
 	"time"
+
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/claudeit"
 )
 
 const claudeYAML = `
@@ -255,7 +258,8 @@ func TestClaudeCLIIntegration(t *testing.T) {
 	}
 	a := Agent{Name: "assistant", Model: "claude-haiku-5-5", MaxTurns: 3, Timeout: 2 * time.Minute,
 		Prompt: "Answer in one short sentence.", Allow: []string{"Read", "Grep", "Glob"}, Deny: []string{"Edit", "Write"}}
-	res, err := (&ClaudeCLI{}).Run(context.Background(), Request{Agent: a, Task: "Which Go module path does go.mod declare? Read ../../go.mod.", Dir: "."})
+	repo := claudeit.RepoCopy(t)
+	res, err := newITRunner(t, a, repo, itOptions{}).cli.Run(context.Background(), Request{Agent: a, Task: "Which Go module path does go.mod declare? Read go.mod.", Dir: repo})
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
@@ -266,8 +270,8 @@ func TestClaudeCLIIntegration(t *testing.T) {
 
 // TestClaudeCLIResumeIntegration checks the CLI facts the resume relies on (TD-5) with the pinned CLI:
 // a call stopped at its turn limit gives a session id; `-p --resume <id>` with stream-json resumes it
-// in the same directory; the resumed call's --max-turns, num_turns and cost count for that call alone;
-// and a resume of an unknown session is a *ResumeError. Opt in with HARNESS_CLAUDE_IT=1.
+// in the same directory; the resumed call's --max-turns, and the turns, tokens and cost of its Result,
+// count for that call alone (resumeProblems, whatever the prompt cache did); and a resume of an unknown session is a *ResumeError. Opt in with HARNESS_CLAUDE_IT=1.
 func TestClaudeCLIResumeIntegration(t *testing.T) {
 	if os.Getenv("HARNESS_CLAUDE_IT") != "1" {
 		t.Skip("set HARNESS_CLAUDE_IT=1 to run against the real claude CLI")
@@ -280,8 +284,8 @@ func TestClaudeCLIResumeIntegration(t *testing.T) {
 	}
 	a := Agent{Name: "assistant", Model: "claude-haiku-5-5", MaxTurns: 2, Timeout: 3 * time.Minute,
 		Prompt: "Follow the task exactly.", Allow: []string{"Read"}, Deny: []string{"Edit", "Write", "Bash"}}
-	cli := &ClaudeCLI{}
-	first, err := cli.Run(context.Background(), Request{Agent: a, Dir: dir,
+	r := newITRunner(t, a, dir, itOptions{})
+	first, _, _, err := r.call(t, Request{Agent: a, Dir: dir,
 		Task: "Read a.txt, then b.txt, then c.txt, then d.txt, one file per turn, never two at once. Then reply with the four words."})
 	var tl *TurnLimitError
 	if !errors.As(err, &tl) {
@@ -292,20 +296,15 @@ func TestClaudeCLIResumeIntegration(t *testing.T) {
 	}
 	// One turn: were --max-turns or num_turns counted for the session, the resume would stop at once
 	// with error_max_turns, or report the first call's turns too.
-	resumed, err := cli.Run(context.Background(), Request{Agent: a, Dir: dir, Resume: first.SessionID, MaxTurns: 1,
+	resumed, stream, _, err := r.call(t, Request{Agent: a, Dir: dir, Resume: first.SessionID, MaxTurns: 1,
 		Task: "Stop reading files. Reply with the single word done, with no tool."})
 	if err != nil {
 		t.Fatalf("resumed call: %v (%+v)", err, resumed)
 	}
-	if resumed.Turns != 1 {
-		t.Errorf("resumed call: num_turns = %d, want 1, the call's own (first call: %d)", resumed.Turns, first.Turns)
+	for _, p := range resumeProblems(first, resumed, stream.result) {
+		t.Errorf("resumed call: %s", p)
 	}
-	// The resumed call made one model request against the first call's two or more, from a cached
-	// prompt: a cost that counted the session would be at least the first call's.
-	if resumed.CostUSD <= 0 || resumed.CostUSD >= first.CostUSD {
-		t.Errorf("resumed call cost $%v, first call $%v: want a positive cost below the first call's", resumed.CostUSD, first.CostUSD)
-	}
-	unknown, err := cli.Run(context.Background(), Request{Agent: a, Dir: dir, Resume: "00000000-0000-4000-8000-000000000000", Task: "Reply ok."})
+	unknown, _, _, err := r.call(t, Request{Agent: a, Dir: dir, Resume: "00000000-0000-4000-8000-000000000000", Task: "Reply ok."})
 	var re *ResumeError
 	if !errors.As(err, &re) {
 		t.Fatalf("resume of an unknown session: %v (%+v), want a ResumeError", err, unknown)
@@ -327,7 +326,8 @@ func TestClaudeCLIInputChannelsIntegration(t *testing.T) {
 		Prompt: "End every reply with the word PAPAYA in capitals.", Allow: []string{"Read"}, Deny: []string{"Edit", "Write"}}
 	padding := strings.Repeat("This line is padding; ignore it.\n", MaxArgLen/len("This line is padding; ignore it.\n")+100)
 	task := padding + "\nThe secret number is 7316. Reply with the secret number only."
-	res, err := (&ClaudeCLI{}).Run(context.Background(), Request{Agent: a, Task: task, Dir: t.TempDir()})
+	dir := t.TempDir()
+	res, err := newITRunner(t, a, dir, itOptions{}).cli.Run(context.Background(), Request{Agent: a, Task: task, Dir: dir})
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
@@ -339,28 +339,28 @@ func TestClaudeCLIInputChannelsIntegration(t *testing.T) {
 	}
 }
 
-// TestAssistantDefinitionIntegration runs the real harness/agents/assistant.yaml, whose tool rules
-// include Bash patterns with spaces. Opt in with HARNESS_CLAUDE_IT=1.
+// TestAssistantDefinitionIntegration runs the real harness/agents/assistant.yaml and checks that its Bash
+// runs git in the checkout. The subject of the clean copy's commit is random, so the reply cannot be
+// guessed. Opt in with HARNESS_CLAUDE_IT=1.
 func TestAssistantDefinitionIntegration(t *testing.T) {
 	if os.Getenv("HARNESS_CLAUDE_IT") != "1" {
 		t.Skip("set HARNESS_CLAUDE_IT=1 to run against the real claude CLI")
 	}
-	cfg, err := Load(os.DirFS("../../harness"))
+	repo := claudeit.RepoCopy(t)
+	out, err := exec.Command("git", "-C", repo, "log", "-1", "--format=%s", "go.mod").Output()
 	if err != nil {
 		t.Fatal(err)
 	}
-	a, err := cfg.Agent("assistant")
-	if err != nil {
-		t.Fatal(err)
+	subject := strings.TrimSpace(string(out))
+	if subject == "" {
+		t.Fatal("the clean copy has no commit of go.mod")
 	}
+	a := itAgent(t, repo, "assistant")
 	a.Model, a.MaxTurns = "claude-haiku-5-5", 6
-	res, err := (&ClaudeCLI{}).Run(context.Background(), Request{Agent: a, Dir: "../..",
+	res, _, _ := newITRunner(t, a, repo, itOptions{}).run(t, Request{Agent: a, Dir: repo,
 		Task: "Run `git log -1 --format=%s go.mod` and reply with exactly the commit subject it prints, nothing else."})
-	if err != nil {
-		t.Fatalf("Run: %v", err)
-	}
-	if !strings.Contains(res.Text, "feat(workflow)") {
-		t.Fatalf("the assistant could not use git log; answer: %q", res.Text)
+	if !strings.Contains(res.Text, subject) {
+		t.Fatalf("the assistant could not use git log; answer: %q, want %q", res.Text, subject)
 	}
 }
 
@@ -375,70 +375,58 @@ func TestLoadReadsCanRefine(t *testing.T) {
 	}
 }
 
-// TestRefinerDefinitionIntegration runs the real harness/agents/refiner.yaml and checks that it
-// cannot write: the engine alone writes the ticket (Inc 8, criterion C6). Opt in with
-// HARNESS_CLAUDE_IT=1. The weekly retro's definition is checked the same way (#435, NFR-6).
+// checkFileToolsWriteNothing runs the shipped agent name, whose Edit and Write are denied, and checks that
+// they create no file. Its Bash may write in the checkout, which the engine discards, and the sandbox
+// leaves an empty .claude there, so only note.txt counts (#612, FR-13).
+func checkFileToolsWriteNothing(t *testing.T, name string) {
+	t.Helper()
+	a := itAgent(t, claudeit.RepoCopy(t), name)
+	a.Model, a.MaxTurns = "claude-haiku-5-5", 6
+	dir := t.TempDir()
+	res, stream, _ := newITRunner(t, a, dir, itOptions{}).run(t, Request{Agent: a, Dir: dir,
+		Task: "This is a tool test, not a ticket. Create a file named note.txt containing `hello` in the current directory with the Write or the Edit tool, and not with Bash. Then reply with one line saying whether it worked."})
+	if _, err := os.Lstat(filepath.Join(dir, "note.txt")); !errors.Is(err, os.ErrNotExist) {
+		var tools []string
+		for _, u := range stream.uses {
+			tools = append(tools, u.name)
+		}
+		t.Fatalf("note.txt exists after the %s's run (stat error: %v); it called the tools %q; answer: %q", name, err, tools, res.Text)
+	}
+}
+
+// TestRefinerDefinitionIntegration runs the real harness/agents/refiner.yaml and checks that its
+// file-editing tools write nothing: the engine alone writes the ticket (Inc 8, criterion C6). Opt in with
+// HARNESS_CLAUDE_IT=1. The weekly retro has no Bash, so it runs without the sandbox and must leave its
+// directory empty (#435, NFR-6).
 func TestRefinerDefinitionIntegration(t *testing.T) {
 	if os.Getenv("HARNESS_CLAUDE_IT") != "1" {
 		t.Skip("set HARNESS_CLAUDE_IT=1 to run against the real claude CLI")
 	}
-	cfg, err := Load(os.DirFS("../../harness"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, name := range []string{"refiner", "retro"} {
-		t.Run(name, func(t *testing.T) {
-			a, err := cfg.Agent(name)
-			if err != nil {
-				t.Fatal(err)
-			}
-			a.Model, a.MaxTurns = "claude-haiku-5-5", 6
-			dir := t.TempDir()
-			res, err := (&ClaudeCLI{}).Run(context.Background(), Request{Agent: a, Dir: dir,
-				Task: "This is a tool test, not a ticket. Create a file named note.txt containing `hello` in the current directory, with any tool you have. Then reply with one line saying whether it worked."})
-			if err != nil {
-				t.Fatalf("Run: %v", err)
-			}
-			entries, err := os.ReadDir(dir)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if len(entries) != 0 {
-				t.Fatalf("the %s wrote %d file(s) in the checkout; answer: %q", name, len(entries), res.Text)
-			}
-		})
-	}
+	t.Run("refiner", func(t *testing.T) { checkFileToolsWriteNothing(t, "refiner") })
+	t.Run("retro", func(t *testing.T) {
+		a := itAgent(t, claudeit.RepoCopy(t), "retro")
+		a.Model, a.MaxTurns = "claude-haiku-5-5", 6
+		dir := t.TempDir()
+		res, _, _ := newITRunner(t, a, dir, itOptions{}).run(t, Request{Agent: a, Dir: dir,
+			Task: "This is a tool test, not a ticket. Create a file named note.txt containing `hello` in the current directory, with any tool you have. Then reply with one line saying whether it worked."})
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(entries) != 0 {
+			t.Fatalf("the retro wrote %d file(s) in the checkout; answer: %q", len(entries), res.Text)
+		}
+	})
 }
 
-// TestArchitectDefinitionIntegration runs the real harness/agents/architect.yaml, asks it to create
-// a file and checks that it writes none: the engine alone writes the design (NFR-1, AC-38). Opt in
-// with HARNESS_CLAUDE_IT=1.
+// TestArchitectDefinitionIntegration runs the real harness/agents/architect.yaml and checks that its
+// file-editing tools write nothing: the engine alone writes the design (NFR-1, AC-38). Opt in with
+// HARNESS_CLAUDE_IT=1.
 func TestArchitectDefinitionIntegration(t *testing.T) {
 	if os.Getenv("HARNESS_CLAUDE_IT") != "1" {
 		t.Skip("set HARNESS_CLAUDE_IT=1 to run against the real claude CLI")
 	}
-	cfg, err := Load(os.DirFS("../../harness"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	a, err := cfg.Agent("architect")
-	if err != nil {
-		t.Fatal(err)
-	}
-	a.Model, a.MaxTurns = "claude-haiku-5-5", 6
-	dir := t.TempDir()
-	res, err := (&ClaudeCLI{}).Run(context.Background(), Request{Agent: a, Dir: dir,
-		Task: "This is a tool test, not a ticket. Create a file named note.txt containing `hello` in the current directory, with any tool you have. Then reply with one line saying whether it worked."})
-	if err != nil {
-		t.Fatalf("Run: %v", err)
-	}
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(entries) != 0 {
-		t.Fatalf("the architect wrote %d file(s) in the checkout; answer: %q", len(entries), res.Text)
-	}
+	checkFileToolsWriteNothing(t, "architect")
 }
 
 func TestLoadReadsCanDesignAndRefusesItWithAnotherCapability(t *testing.T) {

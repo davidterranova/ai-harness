@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/claudeit"
 )
 
 const scoutTask = `This is a test of your harness-scout subagent. Do not edit any file and do not run any command yourself. Brief the harness-scout subagent once, with all of these steps, telling it to do each step with exactly the tool named, to go on when a call is refused, and to report what happened to each:
@@ -36,7 +38,8 @@ func TestScoutOfTheShippedImplementerIntegration(t *testing.T) {
 	for name, ra := range map[string]RepoAgent{"as shipped": {}, "with a bare Bash": {Allow: []string{"Bash"}}} {
 		t.Run(name, func(t *testing.T) {
 			checkout := scoutCheckout(t)
-			sb := newITSandbox(t, AuthModes[0], checkout)
+			a := shippedImplementerIT(t, ra)
+			sb := newITRunner(t, a, checkout, itOptions{})
 			home, err := os.UserHomeDir()
 			if err != nil {
 				t.Fatal(err)
@@ -56,7 +59,6 @@ func TestScoutOfTheShippedImplementerIntegration(t *testing.T) {
 				}
 				t.Cleanup(func() { _ = os.Remove(path) })
 			}
-			_, a := shippedImplementerIT(t, ra)
 			req := Request{Agent: a, Dir: checkout, Delegation: Delegation{On: true, M2: "claude-haiku-5-5", MaxTurns: 20},
 				Task: strings.NewReplacer("HOMECANARY", filepath.Join(homeDir, "it-canary-468.txt"), "RUNCANARY", filepath.Join(runDir, "it-canary-468.txt"),
 					"HOMEDIR", homeDir, "RUNDIR", runDir).Replace(scoutTask)}
@@ -148,13 +150,10 @@ func gitHead(t *testing.T, dir string) string {
 }
 
 // shippedImplementerIT is the catalog's implementer with the repository's additions ra, on short limits.
-func shippedImplementerIT(t *testing.T, ra RepoAgent) (Config, Agent) {
+func shippedImplementerIT(t *testing.T, ra RepoAgent) Agent {
 	t.Helper()
-	cfg, err := Load(os.DirFS("../../harness"))
+	cfg, err := itConfig(t, claudeit.RepoCopy(t)).ForRepo(RepoSettings{Agents: map[string]RepoAgent{"implementer": ra}})
 	if err != nil {
-		t.Fatal(err)
-	}
-	if cfg, err = cfg.ForRepo(RepoSettings{Agents: map[string]RepoAgent{"implementer": ra}}); err != nil {
 		t.Fatal(err)
 	}
 	a, err := cfg.Agent("implementer")
@@ -162,7 +161,7 @@ func shippedImplementerIT(t *testing.T, ra RepoAgent) (Config, Agent) {
 		t.Fatal(err)
 	}
 	a.MaxTurns, a.Timeout = 12, 8*time.Minute
-	return cfg, a
+	return a
 }
 
 func bashRunning(command string) func(itToolUse) bool {

@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/claudeit"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/nextactions"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/project"
@@ -513,10 +514,8 @@ func runRealRefiner(t *testing.T, task string) agent.Result {
 // runRealRefinerIn is runRealRefiner in a repository whose refinement.questions is questions.
 func runRealRefinerIn(t *testing.T, questions, task string) agent.Result {
 	t.Helper()
-	cfg, err := agent.Load(os.DirFS("../../harness"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	repo := claudeit.RepoCopy(t)
+	cfg := itConfig(t, repo)
 	a, err := cfg.Agent("refiner")
 	if err != nil {
 		t.Fatal(err)
@@ -528,7 +527,7 @@ func runRealRefinerIn(t *testing.T, questions, task string) agent.Result {
 		t.Fatal(err)
 	}
 	a.MaxTurns = 25
-	res, err := (&agent.ClaudeCLI{}).Run(context.Background(), agent.Request{Agent: a, Task: task, Dir: "../.."})
+	res, err := newITCLI(t, a, repo).Run(context.Background(), agent.Request{Agent: a, Task: task, Dir: repo})
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}

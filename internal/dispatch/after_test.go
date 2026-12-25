@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/claudeit"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 )
 
@@ -397,13 +398,12 @@ func TestMergedPartWhoseBlockersCannotBeRead(t *testing.T) {
 	}
 }
 
-// runRealAgent runs a real agent of harness/ on task, on the default model to keep the cost to cents.
+// runRealAgent runs a real agent of harness/ on task in a clean copy of this repository, on the default
+// model to keep the cost to cents.
 func runRealAgent(t *testing.T, name, task string) agent.Result {
 	t.Helper()
-	cfg, err := agent.Load(os.DirFS("../../harness"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	repo := claudeit.RepoCopy(t)
+	cfg := itConfig(t, repo)
 	a, err := cfg.Agent(name)
 	if err != nil {
 		t.Fatal(err)
@@ -412,7 +412,7 @@ func runRealAgent(t *testing.T, name, task string) agent.Result {
 		t.Fatal(err)
 	}
 	a.MaxTurns = 30
-	res, err := (&agent.ClaudeCLI{}).Run(context.Background(), agent.Request{Agent: a, Task: task, Dir: "../.."})
+	res, err := newITCLI(t, a, repo).Run(context.Background(), agent.Request{Agent: a, Task: task, Dir: repo})
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}

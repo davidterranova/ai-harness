@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/claudeit"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/project"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/usage"
@@ -799,10 +800,8 @@ func TestChallengerReportIntegration(t *testing.T) {
 	if os.Getenv("HARNESS_CLAUDE_IT") != "1" {
 		t.Skip("set HARNESS_CLAUDE_IT=1 to run against the real claude CLI")
 	}
-	cfg, err := agent.Load(os.DirFS("../../harness"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	repo := claudeit.RepoCopy(t)
+	cfg := itConfig(t, repo)
 	a, err := cfg.Agent(challengerAgent)
 	if err != nil {
 		t.Fatal(err)
@@ -813,7 +812,7 @@ func TestChallengerReportIntegration(t *testing.T) {
 	a.MaxTurns = 25
 	view := ticket("v1")
 	task := ChallengeTask("homelab/ai-harness", forge.Issue{Number: 1, Title: "Export the board as CSV"}, nil, "main", view, originalRequest, false).String()
-	res, err := (&agent.ClaudeCLI{}).Run(context.Background(), agent.Request{Agent: a, Task: task, Dir: "../.."})
+	res, err := newITCLI(t, a, repo).Run(context.Background(), agent.Request{Agent: a, Task: task, Dir: repo})
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}

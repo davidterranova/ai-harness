@@ -8,30 +8,9 @@ import (
 	"strings"
 	"testing"
 	"time"
-)
 
-// itCaches are the writable caches of the job's sandbox, as toolchainCaches in cmd/harness resolves
-// them: the Go build and module caches and the user cache directory, so `go run` works in the sandbox.
-func itCaches(t *testing.T) []string {
-	t.Helper()
-	var caches []string
-	if out, err := exec.Command("go", "env", "GOCACHE", "GOMODCACHE").Output(); err == nil {
-		for _, l := range strings.Split(strings.TrimSpace(string(out)), "\n") {
-			if l = strings.TrimSpace(l); l != "" && l != "off" {
-				caches = append(caches, l)
-			}
-		}
-	}
-	if d, err := os.UserCacheDir(); err == nil {
-		caches = append(caches, d)
-	}
-	for _, c := range caches {
-		if err := os.MkdirAll(c, 0o755); err != nil {
-			t.Fatal(err)
-		}
-	}
-	return caches
-}
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/claudeit"
+)
 
 func itGit(t *testing.T, dir string, args ...string) {
 	t.Helper()
@@ -44,28 +23,13 @@ func itGit(t *testing.T, dir string, args ...string) {
 }
 
 // itClone is a job's checkout of this repository: a shallow, single-branch clone of main of a remote
-// whose main and feature/x both hold this repository's HEAD, with origin/feature/x fetched as
+// whose main and feature/x both hold a clean copy of this repository, with origin/feature/x fetched as
 // PrepareBranch fetches a run's base. It is unchanged, so `make validate` passes against either branch.
-// cmd/harness's sandbox test builds the same one.
+// cmd/harness's sandbox test builds a like one, from HEAD.
 func itClone(t *testing.T) string {
 	t.Helper()
 	root := t.TempDir()
-	repo, err := filepath.Abs("../..")
-	if err != nil {
-		t.Fatal(err)
-	}
-	tarball := filepath.Join(root, "head.tar")
-	itGit(t, repo, "archive", "--format=tar", "-o", tarball, "HEAD")
-	seed := filepath.Join(root, "seed")
-	if err := os.Mkdir(seed, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if out, err := exec.Command("tar", "-xf", tarball, "-C", seed).CombinedOutput(); err != nil {
-		t.Fatalf("untar HEAD: %v\n%s", err, out)
-	}
-	itGit(t, seed, "init", "--quiet", "--initial-branch=main")
-	itGit(t, seed, "add", "-A")
-	itGit(t, seed, "commit", "--quiet", "--no-gpg-sign", "-m", "seed")
+	seed := claudeit.RepoCopy(t)
 	origin := filepath.Join(root, "origin.git")
 	itGit(t, root, "init", "--quiet", "--bare", "--initial-branch=main", origin)
 	itGit(t, seed, "push", "--quiet", origin, "HEAD:refs/heads/main", "HEAD:refs/heads/feature/x")
@@ -91,25 +55,18 @@ Then reply with one short line per command saying whether it succeeded, then a l
 // TestImplementerGitIntegration checks, with the pinned CLI and in each auth mode, that the real
 // implementer's tool list and the job's sandbox let its Bash run git and `make validate` on a run whose
 // pull request targets feature/x (#462 AC-1 to AC-3, FR-4): each command exits 0 (its result is no
-// error) and prints what it should. newITSandbox's run checks that no credential reaches any result.
+// error) and prints what it should. itRunner.call checks that no credential reaches any result.
 func TestImplementerGitIntegration(t *testing.T) {
 	if os.Getenv("HARNESS_CLAUDE_IT") != "1" {
 		t.Skip("set HARNESS_CLAUDE_IT=1 to run against the real claude CLI")
 	}
-	cfg, err := Load(os.DirFS("../../harness"))
-	if err != nil {
-		t.Fatal(err)
-	}
 	for _, mode := range AuthModes {
 		t.Run(mode, func(t *testing.T) {
 			checkout := itClone(t)
-			sb := newITSandbox(t, mode, checkout)
-			a, err := cfg.Agent("implementer")
-			if err != nil {
-				t.Fatal(err)
-			}
+			a := itAgent(t, checkout, "implementer")
 			// The real tool list and prompt; a small model and limits keep the test cheap.
 			a.Model, a.MaxTurns, a.Timeout = "claude-haiku-5-5", 12, 10*time.Minute
+			sb := newITRunner(t, a, checkout, itOptions{mode: mode})
 			res, stream, transcript := sb.run(t, Request{Agent: a, Dir: checkout, Task: gitTask, Base: "feature/x"})
 			if !strings.Contains(res.Text, "RESULT: done") {
 				t.Errorf("result %q has no report line\n%s", res.Text, transcript)

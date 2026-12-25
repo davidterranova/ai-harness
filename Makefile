@@ -41,9 +41,12 @@ test:
 test-race:
 	go test -race ./...
 
-# Checks the agent definitions against the real claude CLI; needs a local Claude login.
+# Checks the agent definitions against the real claude CLI; needs a local Claude login. The tests that
+# need the job's sandbox are skipped on a host without it (see in-image); -v shows each skip and why. No
+# time limit for a package, since each agent call has its own, and no cached result: Go's cache does not
+# see that a prompt changed.
 test-claude-it:
-	HARNESS_CLAUDE_IT=1 go test ./internal/agent ./internal/dispatch -run Integration
+	HARNESS_CLAUDE_IT=1 go test ./internal/agent ./internal/dispatch -run Integration -count=1 -timeout=0 -v
 
 # Runs commands through the real check runner's sandbox (bwrap, the egress proxy, the seccomp
 # filter); needs Linux with bwrap and user namespaces, and the network for the fetch checks.
@@ -59,8 +62,12 @@ eval:
 # Runs RUN (test-claude-it or eval) in the go runner image, under the local Docker or Colima: agents
 # need Linux and bwrap (TD-6 of #444), so this is how a Mac runs them. The container gets the options
 # of the `privileged:` line of internal/sandbox/container-options, as ai-harness's agents job does, and
-# the credential by name only (-e NAME, never a value). It works on a copy of the checkout. There is no
-# unsandboxed variant. Pull the image first: docker login git.cbx95.kitesize.fr.
+# the credential by name only (-e NAME, never a value). There is no unsandboxed variant: with
+# HARNESS_SANDBOX_REQUIRED=1, a sandbox that cannot start fails the tests instead of skipping them. The
+# container has no mount: it gets a tar of the tracked files, with their working-tree content, on its
+# standard input, and makes a git repository of it (a new file counts once `git add` has added it).
+# Pull the image first: docker login git.cbx95.kitesize.fr.
+CLEAN_COPY := internal/claudeit/clean-copy.sh
 IN_IMAGE ?= $(IMAGE):main-go
 CONTAINER_OPTIONS_FILE := internal/sandbox/container-options
 IN_IMAGE_OPTIONS = $(shell sed -n 's/^privileged:[[:space:]]*//p' $(CONTAINER_OPTIONS_FILE))
@@ -69,11 +76,13 @@ in-image:
 	@if [ -z "$${CLAUDE_CODE_OAUTH_TOKEN:-}" ] && [ -z "$${ANTHROPIC_API_KEY:-}" ]; then \
 	  echo "make in-image: CLAUDE_CODE_OAUTH_TOKEN is not set (or ANTHROPIC_API_KEY): set it, it is passed to the container by name" >&2; exit 1; fi
 	@test -n "$(IN_IMAGE_OPTIONS)" || { echo "make in-image: $(CONTAINER_OPTIONS_FILE) has no privileged: line" >&2; exit 1; }
-	docker run --rm $(IN_IMAGE_OPTIONS) \
-	  -e CLAUDE_CODE_OAUTH_TOKEN -e ANTHROPIC_API_KEY \
+	set -e; tar=$$(mktemp); trap 'rm -f "$$tar"' EXIT; trap 'exit 1' HUP INT TERM; \
+	sh $(CLEAN_COPY) archive . > "$$tar"; \
+	docker run --rm $(IN_IMAGE_OPTIONS) -i \
+	  -e CLAUDE_CODE_OAUTH_TOKEN -e ANTHROPIC_API_KEY -e HARNESS_SANDBOX_REQUIRED=1 \
 	  -e FORGE_KIND -e FORGE_URL -e FORGE_REPO -e FORGE_TOKEN -e FORGE_APP_ID -e FORGE_APP_KEY -e EVAL_ARGS \
-	  -v "$(CURDIR)":/src:ro "$(IN_IMAGE)" \
-	  sh -ec 'cp -R /src /work && cd /work && make "$$1"' sh "$(RUN)"
+	  "$(IN_IMAGE)" \
+	  sh -ec 'mkdir -p /work && cd /work && tar -xf - --no-same-owner && sh $(CLEAN_COPY) commit . && make "$$1"' sh "$(RUN)" < "$$tar"
 
 # Builds the four release targets for real (cross-compiled) and checks the archives and the
 # darwin/amd64 Mach-O header; slow, so not in `go test ./...`. CI runs it as its own step.

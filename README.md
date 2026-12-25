@@ -112,4 +112,4 @@ go run ./cmd/harness sync-issue --issue 12
 go run ./cmd/harness dispatch --issue 12   # also needs CLAUDE_CODE_OAUTH_TOKEN
 ```
 
-`HARNESS_CLAUDE_IT=1 go test ./internal/agent -run Integration` checks the agent definitions against the real `claude` CLI, using your local Claude login.
+`make test-claude-it` checks the agent definitions against the real `claude` CLI, using your Claude login. Most of its tests need the agents' sandbox (Linux with `bwrap`) and are skipped without it; on a Mac, `make in-image RUN=test-claude-it` runs them all in the runner image, under Docker or Colima. See [docs/usage.md](docs/usage.md#makefile-targets-this-repository).
