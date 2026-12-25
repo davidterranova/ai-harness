@@ -264,13 +264,16 @@ case "$STATUS" in
   *) api_fail "look up the branch $branch" ;;
 esac
 
+# The contents go to jq in files: as an argument, docs/releases.md passes the size Linux allows for one.
 b64() { base64 < "$1" | tr -d '\n'; }
+b64 "$work/version.go" > "$work/version.b64"
+b64 "$work/releases.md" > "$work/releases.b64"
 payload="$work/commit.json"
 # Each gathered note is deleted with the blob it had at the tip, so a note merged since is kept.
 cut -f 3,4 "$work/notes" | jq -R -s 'split("\n") | map(select(length > 0) | split("\t") | {operation: "delete", path: .[0], sha: .[1]})' > "$work/deletes.json"
 jq -n --arg base "$DEFAULT_BRANCH" --arg branch "$branch" --arg msg "chore(release): $version" \
-  --arg vpath "$vfile" --arg vsha "$(git rev-parse "HEAD:$vfile")" --arg vcontent "$(b64 "$work/version.go")" \
-  --arg rpath "$file" --arg rsha "$(git rev-parse "HEAD:$file")" --arg rcontent "$(b64 "$work/releases.md")" \
+  --arg vpath "$vfile" --arg vsha "$(git rev-parse "HEAD:$vfile")" --rawfile vcontent "$work/version.b64" \
+  --arg rpath "$file" --arg rsha "$(git rev-parse "HEAD:$file")" --rawfile rcontent "$work/releases.b64" \
   --slurpfile deletes "$work/deletes.json" \
   '{branch: $base, new_branch: $branch, message: $msg, files: ([
      {operation: "update", path: $vpath, sha: $vsha, content: $vcontent},
