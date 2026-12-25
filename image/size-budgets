@@ -19,4 +19,7 @@ base/amd64 67108864
 base/arm64 67108864
 go/amd64 1073741824
 go/arm64 1073741824
-growth 5242880
+# Raised on 2026-12-24 (#607, image.yaml runs 20956): the CLI bump 2.1.339 -> 2.1.358 grew go/amd64 by
+# 31768576 bytes and go/arm64 by 35258368 bytes over :main-go. The limit is 40 MiB, above the larger
+# measurement; a later pull request lowers it.
+growth 41943040

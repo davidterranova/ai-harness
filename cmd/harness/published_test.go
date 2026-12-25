@@ -356,8 +356,8 @@ func TestPublishedModelAliases(t *testing.T) {
 	}
 	tests := []struct{ alias, want string }{
 		{"fast", "claude-haiku-5-5"},
-		{"default", "claude-sonnet-5-5"},
-		{"strong", "claude-opus-5-5"},
+		{"default", "claude-sonnet-5-6"},
+		{"strong", "claude-opus-5-6"},
 		{"xstrong", "claude-fable-5-2"},
 	}
 	for _, tc := range tests {
