@@ -1,6 +1,6 @@
 #!/bin/sh
 # Shared by the release scripts (cut.sh, tag.sh, check.sh, changelog.sh, notes.sh, package.sh,
-# publish.sh, upload.sh),
+# publish.sh, upload.sh, verify.sh),
 # which run from the repository root. Source it; it sets nothing but functions and BODY.
 #
 # The platform API needs API_URL (".../api/v1"), REPO (owner/name) and TOKEN in the environment.
@@ -17,6 +17,9 @@ current_version() {
 is_semver() {
   printf '%s\n' "$1" | grep -Eq '^v(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*)){2}$'
 }
+
+# The targets a release has an archive for, as os/arch.
+release_targets() { echo "linux/amd64 linux/arm64 darwin/amd64 darwin/arm64"; }
 
 # The v* tags that are releases, lowest first.
 semver_tags() {

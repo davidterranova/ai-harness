@@ -18,22 +18,23 @@
 # entry asks for action unless it says "no change needed" (any case) or the text after its last
 # "**Action:**", whitespace collapsed, is "none." or "none required." (any case).
 #
-# cut.sh with no argument is the scheduled run: it picks VERSION itself, from Version, once entries
-# wait and no release pull request (one from a release/vMAJOR.MINOR.PATCH branch of this
+# cut.sh with no argument is the scheduled run, or a manual one with no version: it picks VERSION
+# itself, from Version, once entries wait and no release pull request (one from a release/vMAJOR.MINOR.PATCH branch of this
 # repository) is open: the next patch when every entry says "no change needed", else the next minor.
 # Never the next major. Its description starts with a line naming the version, the bump and how
 # many entries ask for action. From there it runs as cut.sh VERSION. It writes one line starting
 # with "release: scheduled:" that gives its outcome.
 #
-# Run by .gitea/workflows/cut.yaml, on a manual start with the version or weekly with none, from a
-# checkout of the default branch with its tags. Needs API_URL, REPO and TOKEN (the bot's, so that
-# CI runs on the pull request) and REF_NAME (the branch the run started on); DEFAULT_BRANCH, else
+# Run by .gitea/workflows/cut.yaml, on a manual start with or without the version, or weekly with
+# none, from a checkout of the default branch with its tags. Needs API_URL, REPO and TOKEN (the
+# bot's, so that CI runs on the pull request) and REF_NAME (the branch the run started on); DEFAULT_BRANCH, else
 # it is read from the API. The branch and the commit are made through the API: no git credentials,
 # so the token stays out of commands and remotes. No tag and no release is made here.
 #
 #   not on the default branch / VERSION not vMAJOR.MINOR.PATCH / not above Version /
 #   its tag exists / no "## Unreleased" heading /
 #   docs/releases.d/ holds anything but release notes / a note holds only whitespace /
+#   a note or an entry under "## Unreleased" still holds "TODO(" or "TODO:" /
 #   no release note and no entry under "## Unreleased" (with VERSION)   fails, creates nothing
 #   no release note and no entry under "## Unreleased" (scheduled)      says so, succeeds
 #   a release pull request of any version is open (scheduled)           reports it, succeeds
@@ -56,6 +57,14 @@ tab=$(printf '\t')
 tag_free() {
   if git rev-parse -q --verify "refs/tags/$1" >/dev/null; then
     die "the tag $1 exists, nothing created"
+  fi
+}
+
+# no_todo FILE WHAT stops the cut when FILE still holds a "TODO(" or a "TODO:": the release would
+# publish it.
+no_todo() {
+  if grep -Eq 'TODO[(:]' "$1"; then
+    die "$2 still holds a TODO: settle it, or say what is open in plain words, nothing created"
   fi
 }
 
@@ -168,6 +177,7 @@ n=0
 while IFS="$tab" read -r issue suffix path sha; do
   git cat-file blob "$sha" | trim_blank > "$work/note.md"
   [ -s "$work/note.md" ] || die "the release note $path holds no entry: write it or remove it, nothing created"
+  no_todo "$work/note.md" "the release note $path"
   cat "$work/note.md" >> "$work/body.md"
   n=$((n + 1))
   cp "$work/note.md" "$work/entries/$(printf '%06d' "$n")"
@@ -175,6 +185,7 @@ while IFS="$tab" read -r issue suffix path sha; do
 done < "$work/notes"
 heading=$(sed -n '/^## Unreleased/{p;q;}' "$file")
 section "$file" "$heading" | { grep -vxF "$pointer" || true; } | trim_blank > "$work/carried.md"
+no_todo "$work/carried.md" "an entry under the \"## Unreleased\" heading of $file"
 cat "$work/carried.md" >> "$work/body.md"
 if [ ! -s "$work/body.md" ]; then
   [ -n "$scheduled" ] ||
@@ -224,7 +235,7 @@ if [ -n "$scheduled" ]; then
   version=$(next_version "$current" "$bump")
   log "scheduled: cutting $version, a $bump release after $current: $rule"
   tag_free "$version"
-  printf 'Scheduled release %s, a %s release: %s of %s entries ask for action in onboarded repositories.\n\n' \
+  printf 'Release %s, a %s release, the version picked by the cut: %s of %s entries ask for action in onboarded repositories.\n\n' \
     "$version" "$bump" "$asking" "$entries" > "$work/pr.md"
 else
   : > "$work/pr.md"
