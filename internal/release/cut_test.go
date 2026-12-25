@@ -561,6 +561,34 @@ func TestCutGathersTheReleaseNotes(t *testing.T) {
 	}
 }
 
+// TestCutTakesALargeReleasesFile checks that cut.sh hands docs/releases.md to jq in a file: Linux
+// refuses a single argument over 128 KiB, and macOS arguments over 1 MiB in all, so the history here
+// passes both.
+func TestCutTakesALargeReleasesFile(t *testing.T) {
+	needTools(t, "jq", "base64")
+	history := strings.Repeat("- **An old entry.** "+strings.Repeat("x", 1000)+"\n", 1100)
+	dir := newRepo(t, "v0.12.0", cutPointerMD+history)
+	addNotes(t, dir, map[string]string{"530.md": "- **Newer (#530).**\n"})
+	fake := fakeCurl(t)
+	answer(t, fake, "GET_pulls_state_open_limit_50_page_1", 200, `[]`)
+	answer(t, fake, "POST_contents", 201, `{}`)
+	answer(t, fake, "POST_pulls", 201, `{"html_url":"http://forge/o/r/pulls/10"}`)
+	if out, err := runEnv(t, dir, fake, []string{"REF_NAME=main", "DEFAULT_BRANCH=main"}, "cut.sh", "v0.13.0"); err != nil {
+		t.Fatalf("cut.sh: %v\n%s", err, out)
+	}
+	var commit struct {
+		Files []struct{ Path, Content string }
+	}
+	readJSON(t, filepath.Join(fake, "sent_POST_contents"), &commit)
+	if len(commit.Files) != 3 || commit.Files[1].Path != "docs/releases.md" {
+		t.Fatalf("%d files sent, want the version, docs/releases.md and the deleted note", len(commit.Files))
+	}
+	got, err := base64.StdEncoding.DecodeString(commit.Files[1].Content)
+	if err != nil || !strings.HasSuffix(string(got), history) || !strings.Contains(string(got), "## v0.13.0\n\n- **Newer (#530).**\n") {
+		t.Errorf("docs/releases.md as sent (%d bytes, err %v) misses the new section or the history", len(got), err)
+	}
+}
+
 // Release notes for the scheduled cut: one that asks for action and one that does not, the latter
 // first in the section (higher issue).
 var (
