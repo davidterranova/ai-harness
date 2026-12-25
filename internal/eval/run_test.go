@@ -295,7 +295,7 @@ func TestEvaluateSkipsAndFailsWithoutStopping(t *testing.T) {
 }
 
 // AC-14: a dry run lists the estimates, substitutes the highest known cost for a run without one, and
-// calls no runner.
+// calls no runner. It prepares each run's checkout and leaves none (#623 FR-5).
 func TestDryRunCallsNoRunner(t *testing.T) {
 	mem, set := setup(t)
 	var dirs []string
@@ -306,9 +306,10 @@ func TestDryRunCallsNoRunner(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r.calls != 0 || len(dirs) != 0 {
-		t.Errorf("runner calls = %d, scratch dirs = %d", r.calls, len(dirs))
+	if r.calls != 0 || len(dirs) != 3 {
+		t.Errorf("runner calls = %d, scratch dirs = %d, want 0 and 3", r.calls, len(dirs))
 	}
+	gone(t, dirs)
 	last := rep.Runs[2]
 	if last.Estimate != 3 || !strings.Contains(strings.Join(last.Flags, ","), FlagSubstituted) {
 		t.Errorf("substituted run = %+v", last)

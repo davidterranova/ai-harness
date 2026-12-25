@@ -542,6 +542,7 @@ type apiPull struct {
 	State   string `json:"state"`
 	Merged  bool   `json:"merged"`
 	Head    struct {
+		Label  string       `json:"label"`
 		Ref    string       `json:"ref"`
 		RepoID int64        `json:"repo_id"`
 		Repo   *apiPullRepo `json:"repo"`
@@ -572,6 +573,15 @@ func (p apiPull) fork() (bool, string) {
 	return false, ""
 }
 
+// headBranch is the name of the head branch. Once that branch is deleted, Gitea gives the pull
+// request's own ref (refs/pull/<n>/head) as the head's ref, and the name only as its label.
+func (p apiPull) headBranch() string {
+	if p.Head.Label != "" && p.Head.Ref == fmt.Sprintf("refs/pull/%d/head", p.Number) {
+		return p.Head.Label
+	}
+	return p.Head.Ref
+}
+
 // Gitea has no draft flag in its API: a pull request is a draft when its title starts with one of
 // the work-in-progress prefixes (its default ones). The adapter writes wipPrefix and hides the
 // prefix from the domain.
@@ -593,7 +603,7 @@ func (p apiPull) toDomain() forge.PullRequest {
 	title, draft := splitWIP(p.Title)
 	fork, headRepo := p.fork()
 	return forge.PullRequest{Number: p.Number, Title: title, Body: p.Body, URL: p.HTMLURL, Open: p.State == "open",
-		Head: p.Head.Ref, Base: p.Base.Ref, Author: p.User.Login, Merged: p.Merged, Draft: draft,
+		Head: p.headBranch(), Base: p.Base.Ref, Author: p.User.Login, Merged: p.Merged, Draft: draft,
 		Fork: fork, HeadRepo: headRepo}
 }
 

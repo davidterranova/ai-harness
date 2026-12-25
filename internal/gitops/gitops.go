@@ -611,6 +611,16 @@ func (r Repo) FetchRef(ctx context.Context, remoteRef, localRef string) error {
 	return err
 }
 
+// RefExists reports whether the checkout holds the ref, given in full (refs/…).
+func (r Repo) RefExists(ctx context.Context, ref string) (bool, error) {
+	_, err := r.git(ctx, "show-ref", "--verify", "--quiet", ref)
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && exit.ExitCode() == 1 {
+		return false, nil
+	}
+	return err == nil, err
+}
+
 // LastCommitBefore is the last commit of ref committed before t, following only first parents when
 // firstParent is set (a base branch's own history). It wraps ErrNoCommit when there is none.
 func (r Repo) LastCommitBefore(ctx context.Context, ref string, t time.Time, firstParent bool) (string, error) {
