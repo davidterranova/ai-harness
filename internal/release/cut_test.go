@@ -365,6 +365,13 @@ func TestCut(t *testing.T) {
 		{name: "a blank note", version: "v0.13.0", releases: cutPointerMD,
 			notes: map[string]string{"530.md": "- a.\n", "540.md": "\n  \n\t\n"}, wantErr: "the release note docs/releases.d/540.md holds no entry"},
 		{name: "an empty note", version: "v0.13.0", notes: map[string]string{"540.md": ""}, wantErr: "docs/releases.d/540.md holds no entry"},
+		{name: "a note with a TODO", version: "v0.13.0", releases: cutPointerMD,
+			notes: map[string]string{"530.md": "- a.\n", "540.md": "- b. **Eval:** TODO(#540): the totals.\n"}, wantErr: "the release note docs/releases.d/540.md still holds a TODO"},
+		{name: "a carried entry with a TODO", version: "v0.13.0", releases: "# Release notes\n\n## Unreleased\n\n- a. TODO: finish.\n\n## v0.12.0\n\n- old.\n",
+			wantErr: `an entry under the "## Unreleased" heading of docs/releases.md still holds a TODO`},
+		{name: "a note about TODOs, and a TODO in an older release", version: "v0.13.0", wantAPI: true,
+			releases: "# Release notes\n\n## Unreleased\n\n## v0.12.0\n\n- old. TODO(#1): never done.\n",
+			notes:    map[string]string{"530.md": "- The cut refuses a TODO marker.\n"}, wantLog: "opened the release pull request"},
 		{name: "an open pull request exists", version: "v0.13.0", wantAPI: true, wantLog: "already open: http://forge/o/r/pulls/9",
 			answers: map[string][2]int{pulls: {200}}, bodies: map[string]string{pulls: openPR}, noCall: []string{"contents", "-X DELETE"}},
 		{name: "an open pull request exists and two notes", version: "v0.13.0", releases: cutPointerMD, wantAPI: true,
@@ -628,27 +635,27 @@ func TestCutScheduled(t *testing.T) {
 			notes:     map[string]string{"555.md": noteAction, "560.md": noteNoChange},
 			wantLog:   []string{`release: scheduled: cutting v0.15.0, a minor release after v0.14.1: 1 of 2 entries do not say "no change needed"`, "opened the release pull request"},
 			wantTitle: "chore(release): v0.15.0",
-			wantBody:  "Scheduled release v0.15.0, a minor release: 1 of 2 entries ask for action in onboarded repositories.\n\n" + noteAction + noteNoChange,
+			wantBody:  "Release v0.15.0, a minor release, the version picked by the cut: 1 of 2 entries ask for action in onboarded repositories.\n\n" + noteAction + noteNoChange,
 			noCall:    []string{"/tags", "/releases", "-X DELETE"}},
 		{name: "a patch release when every entry says no change needed (AC-2)",
 			notes:     map[string]string{"555.md": "- **A.** No Change Needed.\n", "560.md": "- **B.** no change needed.\n"},
 			wantLog:   []string{`v0.14.2, a patch release after v0.14.1: all 2 entries say "no change needed"`},
 			wantTitle: "chore(release): v0.14.2",
-			wantBody:  "Scheduled release v0.14.2, a patch release: 0 of 2 entries ask for action in onboarded repositories.\n\n- **B.** no change needed.\n- **A.** No Change Needed.\n"},
+			wantBody:  "Release v0.14.2, a patch release, the version picked by the cut: 0 of 2 entries ask for action in onboarded repositories.\n\n- **B.** no change needed.\n- **A.** No Change Needed.\n"},
 		{name: "the forms of Action (AC-19)",
 			notes: map[string]string{
 				"570.md": "- **One.** **Action:** none required.\n",
 				"565.md": "- **Two.** **Action:** none required, unless a check needs a Claude credential.\n",
 				"560.md": "- **Three.** **Action:** run `harness upgrade`.\n"},
 			wantTitle: "chore(release): v0.15.0",
-			wantBody: "Scheduled release v0.15.0, a minor release: 2 of 3 entries ask for action in onboarded repositories.\n\n" +
+			wantBody: "Release v0.15.0, a minor release, the version picked by the cut: 2 of 3 entries ask for action in onboarded repositories.\n\n" +
 				"- **Two.** **Action:** none required, unless a check needs a Claude credential.\n- **Three.** **Action:** run `harness upgrade`.\n- **One.** **Action:** none required.\n"},
 		{name: "carried entries, the text before them first",
 			releases:  "# Release notes\n\n## Unreleased\n\n" + cutPointer + "\nSome text.\n\n- **Old.** **Action:**\n  None.\n- **Older.** **Action:** none to upgrade; later, maybe.\n* **Oldest.** No marker.\n\n## v0.14.1\n\n- old.\n",
 			notes:     map[string]string{"560.md": "- **Note.** **Action:** NONE.\n"},
 			wantLog:   []string{"carried 3 entries"},
 			wantTitle: "chore(release): v0.15.0",
-			wantBody: "Scheduled release v0.15.0, a minor release: 2 of 4 entries ask for action in onboarded repositories.\n\n" +
+			wantBody: "Release v0.15.0, a minor release, the version picked by the cut: 2 of 4 entries ask for action in onboarded repositories.\n\n" +
 				"Some text.\n\n- **Older.** **Action:** none to upgrade; later, maybe.\n* **Oldest.** No marker.\n- **Note.** **Action:** NONE.\n- **Old.** **Action:**\n  None.\n"},
 		{name: "nothing waits (AC-5)",
 			wantLog: []string{"release: scheduled: nothing waits for a release"},
@@ -675,6 +682,8 @@ func TestCutScheduled(t *testing.T) {
 			wantErr: "the tag v0.15.0 exists", noCall: []string{"-X POST", "-X DELETE"}},
 		{name: "a file that is not a note (AC-10)", notes: map[string]string{"555.md": noteAction, "README.md": "about\n"},
 			wantErr: `holds "README.md"`, noCall: []string{"-X POST", "-X DELETE", "/pulls"}},
+		{name: "a note with a TODO", notes: map[string]string{"555.md": "- **A.** TODO(#555): measure.\n"},
+			wantErr: "docs/releases.d/555.md still holds a TODO", noCall: []string{"-X POST", "-X DELETE", "/pulls"}},
 		{name: "an empty note", notes: map[string]string{"555.md": ""},
 			wantErr: "docs/releases.d/555.md holds no entry", noCall: []string{"-X POST"}},
 		{name: "Version is not semver", version: "v0.14", notes: map[string]string{"555.md": noteAction},
@@ -809,7 +818,7 @@ func TestCutScheduledMakesTheManualCommit(t *testing.T) {
 	if want := noteAction + noteNoChange; manual.Body != want {
 		t.Errorf("manual body = %q, want %q: no summary line, the entry that asks for action first", manual.Body, want)
 	}
-	if !strings.HasSuffix(scheduled.Body, "\n\n"+manual.Body) || !strings.HasPrefix(scheduled.Body, "Scheduled release v0.15.0") {
+	if !strings.HasSuffix(scheduled.Body, "\n\n"+manual.Body) || !strings.HasPrefix(scheduled.Body, "Release v0.15.0, a minor release, the version picked by the cut: ") {
 		t.Errorf("scheduled body = %q, want the summary line and then %q", scheduled.Body, manual.Body)
 	}
 
