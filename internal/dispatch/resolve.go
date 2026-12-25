@@ -593,7 +593,7 @@ func resolveTask(repo, base, head string, conflicts []string, cmd Command) strin
 	if g := strings.TrimSpace(cmd.Args); g != "" {
 		fmt.Fprintf(&b, "\n## Guidance from @%s\n\n%s\n", cmd.Author, g)
 	}
-	b.WriteString("\n## Report\n\nThis report replaces the `COMMIT:` report of your instructions: write no `COMMIT:` line, the engine writes the merge's message. Start it with a `TLDR:` block of at most 5 lines, in the language of the pull request, ended by a blank line: what happened, and what is asked of the reader. Then finish with one line per conflicting file, `<path>: <how you resolved it>`, then the other files you changed and why. If a conflict needs a decision only a person can make, end with a `NEEDS_INPUT:` line that asks it instead.\n")
+	b.WriteString("\n## Report\n\nThis report replaces the `COMMIT:` report of your instructions: write no `COMMIT:` line, the engine writes the merge's message. Start it with a `TLDR:` block of at most 5 lines, in the language of the pull request, ended by a blank line: what happened, and what is asked of the reader, each line starting with one mark of the legend and following the rule of your instructions. Then finish with one line per conflicting file, `<path>: <how you resolved it>`, then the other files you changed and why. If a conflict needs a decision only a person can make, end with a `NEEDS_INPUT:` line that asks it instead.\n")
 	return b.String()
 }
 

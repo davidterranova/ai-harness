@@ -209,7 +209,7 @@ func TestResolveConflictsOutcomes(t *testing.T) {
 			notWant: []string{"/ai retry", "failed on the first attempt"},
 			check: func(t *testing.T, e *resolveEnv) {
 				task := e.runner.tasks[0]
-				for _, w := range []string{"merged `main`, the base of the pull request, into `ai/5-x`", "`a.go`, `docs/releases.md`", "## Guidance from @dev\n\nkeep the new flag", "write no `COMMIT:` line"} {
+				for _, w := range []string{"merged `main`, the base of the pull request, into `ai/5-x`", "`a.go`, `docs/releases.md`", "## Guidance from @dev\n\nkeep the new flag", "write no `COMMIT:` line", "each line starting with one mark of the legend and following the rule of your instructions"} {
 					if !strings.Contains(task, w) {
 						t.Errorf("task misses %q:\n%s", w, task)
 					}

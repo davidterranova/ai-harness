@@ -315,6 +315,18 @@ When you answer, pick an option for each question, or write your own. If you wou
 3. the **Cost so far** section, once a run has reported a cost;
 4. the **Next possible actions** block.
 
+**The marks.** Each line of a TLDR, in the description and in a report, starts with one mark that tells its state before you read it:
+
+| Mark | Meaning |
+|---|---|
+| ✅ | done or went well; also a line that only states a fact or a result |
+| ❓ | a question waiting for your answer |
+| 👉 | an action you need to take (approve, choose an option, apply a CI patch, merge) |
+| ⚠️ | a risk or something to watch |
+| ❌ | failed or blocking |
+
+The mark is the first thing on the line: right after `- ` for a list item, right after `TLDR: ` when the first line is written on the `TLDR:` line itself. A line that fits more than one mark takes the most pressing one, in the order ❌, ❓, 👉, ⚠️, ✅. The marks are the same whatever the ticket's language; the text after a mark is in the ticket's language. The agents write the marks, and the engine does not check them: a TLDR with a missing, unknown or doubled mark is used as written, with no further attempt and no warning, and a mark counts toward the character limit (⚠️ is two characters). A TLDR written before the marks existed stays as it is until the next refinement or design round rewrites it.
+
 Each refinement or design round rewrites the TLDR from its report; a report with no TLDR gives its `SUMMARY:` line instead. Nothing else rewrites it, so after the ticket leaves Refinement and Architecture, its status label and the "Next possible actions" block show where it stands. To edit the ticket before `/ai approve` (set the design verdict to `not needed`, delete a part, change a decided point), open "Full ticket" and edit inside it: the engine reads it as before. An edit of the TLDR is read by nobody, and the next round replaces it. Hidden `ai-harness:tldr` and `ai-harness:full` markers delimit the TLDR and the collapsed text; the agents get the full ticket without the TLDR. A description written before this layout keeps working as it is, and gets the layout at its next refinement or design round.
 
 **Agent reports.** A report of the refiner, the architect, the implementer, the reproducer or the resolver, and the reviewer's review on the pull request, whose visible text is over **1,500 characters** opens on its lead line (📝, 📐, …), unchanged, then the agent's TLDR (at most 5 lines for the implementer, the reviewer, the reproducer and the resolver). The lines that ask you to act stay visible after it: the `/ai fix A-n: (<letter>)` and `/ai fix TD-n: O-m` lines, and the challenger's items for you to decide. The rest of the report follows in a collapsed **Full report** section, then the CI handoff section (with its `/ai apply-ci` line and its patch) whole, then the usage footer and the "Next possible actions" block, as before. Visible text is the comment without its hidden markers, its usage footer and its "Next possible actions" block; the engine's 🤖 move note that a report carries counts toward it, and stays visible after **Full report**. A report of 1,500 characters or less, the question comments (❓), the engine's own replies and the `/ai ask` answers are posted as before.

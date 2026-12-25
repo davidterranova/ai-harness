@@ -132,3 +132,64 @@ func TestThePromptsOnOptInSuites(t *testing.T) {
 		})
 	}
 }
+
+// legendMarks are the five marks every TLDR line starts with (#609, FR-1).
+var legendMarks = []string{"✅", "❓", "👉", "⚠️", "❌"}
+
+// legendRules are the phrases of the rules on where a mark goes, on the ticket's language and on a line
+// that fits several marks (#609, FR-2 to FR-5).
+var legendRules = []string{
+	"exactly one mark",
+	"right after `- `",
+	"right after `TLDR: `",
+	"whatever the ticket's language",
+	"in the ticket's language",
+	"❌, ❓, 👉, ⚠️, ✅",
+	"only states a fact or a result takes ✅",
+}
+
+// missingFromLegend lists what a prompt that asks for a `TLDR:` block lacks of the legend and its rules.
+func missingFromLegend(prompt string) []string {
+	var out []string
+	for _, w := range append(append([]string{}, legendMarks...), legendRules...) {
+		if !strings.Contains(prompt, w) {
+			out = append(out, w)
+		}
+	}
+	return out
+}
+
+// TestTLDRPromptsHoldTheLegend reads each prompt that asks for a `TLDR:` block from the shipped harness
+// and checks that it holds the five marks and the rules (#609, AC-1, AC-3, AC-4, AC-5, NFR-3).
+func TestTLDRPromptsHoldTheLegend(t *testing.T) {
+	harness := os.DirFS("../../harness")
+	for _, file := range []string{"refiner", "architect", "implementer", "reviewer", "reproducer"} {
+		t.Run(file, func(t *testing.T) {
+			raw, err := fs.ReadFile(harness, "prompts/"+file+".md")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(string(raw), "`TLDR:`") {
+				t.Fatalf("prompts/%s.md asks for no TLDR block", file)
+			}
+			if missing := missingFromLegend(string(raw)); len(missing) > 0 {
+				t.Errorf("prompts/%s.md lacks %q", file, missing)
+			}
+		})
+	}
+}
+
+// TestMissingFromLegendNamesTheMark checks the test's measure: a prompt with one mark removed lacks it
+// (#609, AC-2).
+func TestMissingFromLegendNamesTheMark(t *testing.T) {
+	raw, err := fs.ReadFile(os.DirFS("../../harness"), "prompts/implementer.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, mark := range legendMarks {
+		stripped := strings.ReplaceAll(string(raw), mark, "")
+		if missing := missingFromLegend(stripped); len(missing) == 0 || missing[0] != mark {
+			t.Errorf("without %q the prompt lacks %q", mark, missing)
+		}
+	}
+}

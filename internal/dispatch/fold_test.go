@@ -433,3 +433,48 @@ func TestReportPartsDropTheTLDR(t *testing.T) {
 		t.Errorf("%q %q %t", subject, summary, ok)
 	}
 }
+
+// AC-7 AC-9 (#609): a mark changes no parsing. A TLDR within the limits is used as written whatever its
+// marks, with no further attempt, and one the marks push over the character limit is retried as before.
+func TestRefinementTLDRMarks(t *testing.T) {
+	t.Run("AC-7 a line with no mark and a line with an unknown one", func(t *testing.T) {
+		marked := "Adds the export.\n🚀 Check A-1.\n⚠ Watch the separator.\n✅ ❓ Two marks."
+		runner := &scriptRunner{replies: []agent.Result{{Text: "TLDR:\n" + marked + "\n\nSUMMARY: s\n\nTICKET:\n" + ticket("v1")}}}
+		mem, svc := refineSetup(t, runner, &fakeWork{})
+		if _, err := svc.RunState(context.Background(), 5); err != nil {
+			t.Fatal(err)
+		}
+		if tldr, _ := unfoldDescription(body(t, mem, 5)); tldr != marked {
+			t.Errorf("TLDR %q, want %q", tldr, marked)
+		}
+		if len(runner.tasks) != 1 {
+			t.Errorf("%d runs, want 1", len(runner.tasks))
+		}
+	})
+	t.Run("AC-9 the marks count toward the character limit", func(t *testing.T) {
+		// Nine lines of 99 runes, one of 101 (its ⚠️ is two runes) and 9 newlines make 1,001.
+		lines := make([]string, 10)
+		for i := range lines {
+			lines[i] = "✅ " + strings.Repeat("x", 97)
+		}
+		lines[0] = "⚠️ " + strings.Repeat("x", 98)
+		over := strings.Join(lines, "\n")
+		if n := len([]rune(over)); n != 1001 {
+			t.Fatalf("the fixture is %d runes", n)
+		}
+		runner := &scriptRunner{replies: []agent.Result{
+			{Text: "TLDR:\n" + over + "\n\nSUMMARY: s\n\nTICKET:\n" + ticket("v1")},
+			{Text: "TLDR: ✅ Fixed.\n\nSUMMARY: s\n\nTICKET:\n" + ticket("v1")},
+		}}
+		mem, svc := refineSetup(t, runner, &fakeWork{})
+		if _, err := svc.RunState(context.Background(), 5); err != nil {
+			t.Fatal(err)
+		}
+		if len(runner.tasks) != 2 || !strings.Contains(runner.tasks[1], "has 1001 characters") {
+			t.Errorf("one more attempt that names the character limit: %d runs", len(runner.tasks))
+		}
+		if tldr, _ := unfoldDescription(body(t, mem, 5)); tldr != "✅ Fixed." {
+			t.Errorf("TLDR %q", tldr)
+		}
+	})
+}
