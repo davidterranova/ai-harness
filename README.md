@@ -2,6 +2,8 @@
 
 AI agents that work tickets on Gitea. Each repository keeps its issues and its kanban boards. A ticket's labels say what state it is in, and changing a label or writing a `/ai …` comment sets an agent to work on it. The agents run on Gitea Actions runners and work through branches and pull requests. A human always merges.
 
+**Where it lives:** the repository's home is [homelab/ai-harness](https://git.cbx95.kitesize.fr/homelab/ai-harness) on Gitea, with its issues, pull requests, CI and releases. [github.com/davidterranova/ai-harness](https://github.com/davidterranova/ai-harness) is a one-way, read-only mirror of its branches and tags: a change made there is overwritten at the next sync.
+
 Workflows, agents and Claude access are defined in YAML in this repository. Other repositories are onboarded with one command and one pull request.
 
 **Status:** Inc 8 is in progress: new feature tickets are refined first (`feature@5`, [plan](docs/plans/refinement.md)). Inc 7 of the plan is done: a bug workflow that reproduces a bug with a failing test before fixing it, `feature@4`, `/ai migrate`, and workflow versions that stay while tickets use them. Status labels drive the kanban board, `/ai ask` answers questions, the implementer opens a pull request for a ticket in In Progress, the reviewer reviews it in In Review, and `harness onboard` brings in other repositories (`homelab/cqrs` is the second).
