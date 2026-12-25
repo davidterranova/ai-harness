@@ -39,12 +39,13 @@ func runMakeEnv(t *testing.T, env []string, args ...string) (string, error) {
 // of the matching step in .gitea/workflows/ci.yaml, image.yaml and the Dockerfile.
 func TestTargetsRunTheStepsOfCI(t *testing.T) {
 	cases := map[string][]string{
-		"fmt-check":      {`gofmt -l .`},
-		"vet":            {`go vet ./...`},
-		"lint":           {`golangci-lint run ./...`},
-		"test":           {`go test ./...`},
-		"test-race":      {`go test -race ./...`},
-		"test-claude-it": {`HARNESS_CLAUDE_IT=1 go test ./internal/agent ./internal/dispatch -run Integration`},
+		"fmt-check": {`gofmt -l .`},
+		"vet":       {`go vet ./...`},
+		"lint":      {`golangci-lint run ./...`},
+		"test":      {`go test ./...`},
+		"test-race": {`go test -race ./...`},
+		// No time limit, no cached result, and each skip shown (FR-10, FR-11 of #612).
+		"test-claude-it": {`HARNESS_CLAUDE_IT=1 go test ./internal/agent ./internal/dispatch -run Integration -count=1 -timeout=0 -v`},
 		// Opt-in: CI runs it once the image ships bwrap (#444 part 3).
 		"test-sandbox-it": {`HARNESS_SANDBOX_IT=1 go test ./cmd/harness -run SandboxIntegration -v`},
 		"test-dist-it":    {`HARNESS_DIST_IT=1 go test ./internal/release -run TestPackageBuildsTheFourTargets -v`},

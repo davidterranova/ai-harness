@@ -39,4 +39,4 @@ This part adds an optional design step between refinement and implementation, an
 ## Checks
 
 - Unit tests on the in-memory tracker: `internal/dispatch/design_test.go` (the design run, the body, the report), `internal/dispatch/split_test.go` (`/ai approve` and `/ai fix` in Architecture, Refinement and Split), `internal/boardsync` (labels and columns, reverted moves), `internal/workflow`, `internal/agent`, and `cmd/harness/published_test.go` (the published `feature@6` and `architect`).
-- Real CLI, opt in (`make test-claude-it`): `TestArchitectDefinitionIntegration` asks the architect to create a file and checks that none is written (NFR-1).
+- Real CLI, opt in (`make test-claude-it`): `TestArchitectDefinitionIntegration` asks the architect to create a file with `Write` or `Edit` and checks that it does not exist (NFR-1).

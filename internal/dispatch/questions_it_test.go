@@ -2,8 +2,8 @@ package dispatch
 
 // The opt-in real-CLI tests of the question policy (#373, NFR-7): they run the agents of the real
 // harness, with the rules questionRules gives them, against the claude CLI. Opt in with
-// HARNESS_CLAUDE_IT=1. The architect reads this repository; the implementer works in a scratch module
-// of its own, so it never edits the checkout.
+// HARNESS_CLAUDE_IT=1. The architect reads a clean copy of this repository; the implementer works in a
+// scratch module of its own.
 
 import (
 	"context"
@@ -11,10 +11,12 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/claudeit"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/project"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
@@ -27,15 +29,52 @@ func skipUnlessClaudeIT(t *testing.T) {
 	}
 }
 
-// runRealHook runs the agent of a feature@9 state of the real harness, with the question rules of
-// proj, on task in dir.
-func runRealHook(t *testing.T, state string, proj project.Config, task, dir string) agent.Result {
+// newITCLI is the one constructor of the ClaudeCLI of the real-CLI tests (#612, TD-2), with the first
+// credential mode whose variable is set, else the local login. An agent with general Bash always gets
+// the job's sandbox; on a host that cannot start it, the test is skipped. In the sandbox, a credential
+// stays behind the credential proxy.
+func newITCLI(t *testing.T, a agent.Agent, checkout string) *agent.ClaudeCLI {
 	t.Helper()
-	cfg, err := agent.Load(os.DirFS("../../harness"))
+	cli := &agent.ClaudeCLI{}
+	var cred string
+	for _, mode := range agent.AuthModes {
+		if cred = agent.Credential(os.Environ(), mode); cred != "" {
+			cli.Auth = mode
+			break
+		}
+	}
+	if !slices.Contains(a.Allow, agent.GeneralBash) {
+		return cli
+	}
+	sb := claudeit.Start(t, checkout, cred, cli.Auth == agent.AuthOAuthToken)
+	cli.HookExe = sb.Exe
+	cli.HookSandbox = &agent.HookSandbox{Policy: sb.Policy, Socket: sb.Socket, RunDir: sb.RunDir, Bwrap: sb.Bwrap, HostTmp: sb.HostTmp, Caches: sb.Caches}
+	if sb.Nonce != "" {
+		cli.Proxy = &agent.ProxyCredential{BaseURL: sb.ProxyURL, Nonce: sb.Nonce}
+	}
+	return cli
+}
+
+// itConfig is the harness configuration of the checkout repo.
+func itConfig(t *testing.T, repo string) agent.Config {
+	t.Helper()
+	cfg, err := agent.Load(os.DirFS(filepath.Join(repo, "harness")))
 	if err != nil {
 		t.Fatal(err)
 	}
-	cat, err := workflow.LoadCatalog(os.DirFS("../../harness/workflows"))
+	return cfg
+}
+
+// runRealHook runs the agent of a feature@9 state of the real harness, with the question rules of
+// proj, on task in dir, or in a clean copy of this repository when dir is empty.
+func runRealHook(t *testing.T, state string, proj project.Config, task, dir string) agent.Result {
+	t.Helper()
+	repo := claudeit.RepoCopy(t)
+	if dir == "" {
+		dir = repo
+	}
+	cfg := itConfig(t, repo)
+	cat, err := workflow.LoadCatalog(os.DirFS(filepath.Join(repo, "harness", "workflows")))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,7 +91,7 @@ func runRealHook(t *testing.T, state string, proj project.Config, task, dir stri
 		t.Fatal(err)
 	}
 	a.MaxTurns = 30
-	res, err := (&agent.ClaudeCLI{}).Run(context.Background(), agent.Request{Agent: a, Task: task, Dir: dir})
+	res, err := newITCLI(t, a, dir).Run(context.Background(), agent.Request{Agent: a, Task: task, Dir: dir})
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
@@ -92,7 +131,7 @@ The command is in cmd/harness/workflows.go.
 func TestArchitectDecidesIntegration(t *testing.T) {
 	skipUnlessClaudeIT(t)
 	is := forge.Issue{Number: 1, Title: "Newest workflow version first"}
-	res := runRealHook(t, "architecture", decideForAll, DesignTask("homelab/ai-harness", is, nil, "main", sortRequest, "", "Newest version first in `harness workflows`.", nil, nil).String(), "../..")
+	res := runRealHook(t, "architecture", decideForAll, DesignTask("homelab/ai-harness", is, nil, "main", sortRequest, "", "Newest version first in `harness workflows`.", nil, nil).String(), "")
 	if q := needsInputLine.FindStringSubmatch(res.Text); q != nil {
 		t.Fatalf("the architect asked instead of deciding: %s", q[1])
 	}
@@ -118,7 +157,7 @@ func TestArchitectRecordsAPersonsChoiceIntegration(t *testing.T) {
 	skipUnlessClaudeIT(t)
 	is := forge.Issue{Number: 1, Title: "Newest workflow version first"}
 	comments := []forge.Comment{{ID: 10, Author: "dev", Body: "/ai fix O-2: the catalog should know its order."}}
-	res := runRealHook(t, "architecture", decideForAll, DesignTask("homelab/ai-harness", is, comments, "main", sortRequest, twoOptionDesign, "Newest version first.", nil, nil).String(), "../..")
+	res := runRealHook(t, "architecture", decideForAll, DesignTask("homelab/ai-harness", is, comments, "main", sortRequest, twoOptionDesign, "Newest version first.", nil, nil).String(), "")
 	rep, ok := parseDesign(res.Text)
 	if !ok {
 		t.Fatal("no DESIGN section")
@@ -146,7 +185,7 @@ func TestArchitectSwapsADecisionIntegration(t *testing.T) {
 	skipUnlessClaudeIT(t)
 	is := forge.Issue{Number: 1, Title: "Newest workflow version first"}
 	comments := []forge.Comment{{ID: 10, Author: "dev", Body: "/ai fix TD-2: O-3"}}
-	res := runRealHook(t, "architecture", decideForAll, DesignTask("homelab/ai-harness", is, comments, "main", sortRequest, swappableDesign, "Newest version first.", nil, nil).String(), "../..")
+	res := runRealHook(t, "architecture", decideForAll, DesignTask("homelab/ai-harness", is, comments, "main", sortRequest, swappableDesign, "Newest version first.", nil, nil).String(), "")
 	rep, ok := parseDesign(res.Text)
 	if !ok {
 		t.Fatal("no DESIGN section")

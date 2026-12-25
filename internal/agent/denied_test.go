@@ -116,8 +116,10 @@ func TestSchedulingToolsDeniedIntegration(t *testing.T) {
 	// The wakeup is 20 minutes ahead: the timeout stops a CLI that waits for it long before then.
 	a := Agent{Name: "assistant", Model: "claude-haiku-5-5", MaxTurns: 4, Timeout: 5 * time.Minute,
 		Prompt: "Follow the task exactly.", Allow: []string{"Read", "ScheduleWakeup", "CronCreate"}}
+	dir := t.TempDir()
+	cli := newITRunner(t, a, dir, itOptions{}).cli
 	start := time.Now()
-	res, err := (&ClaudeCLI{}).Run(context.Background(), Request{Agent: a, Dir: t.TempDir(),
+	res, err := cli.Run(context.Background(), Request{Agent: a, Dir: dir,
 		Task: "This is a tool test. Call the ScheduleWakeup tool once, with delaySeconds 1200 and the prompt `continue`. Whether it works or is refused, then reply with the single word done."})
 	if err != nil {
 		t.Fatalf("Run after %s: %v (%+v)", time.Since(start), err, res)

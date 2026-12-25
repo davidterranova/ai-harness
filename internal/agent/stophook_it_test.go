@@ -68,10 +68,12 @@ func TestStopHookIntegration(t *testing.T) {
 		t.Skip("set HARNESS_CLAUDE_IT=1 to run against the real claude CLI")
 	}
 	rec := t.TempDir()
-	cli := &ClaudeCLI{HookExe: itHook(t, rec)}
 	a := Agent{Name: "implementer", Model: "claude-haiku-5-5", MaxTurns: 5, Timeout: 3 * time.Minute,
 		Prompt: "Follow the task exactly.", Allow: []string{"Read"}, Deny: []string{"Edit", "Write", "Bash"}}
-	req := Request{Agent: a, Dir: t.TempDir(), Task: "Reply with the single word RED, with no tool.",
+	dir := t.TempDir()
+	cli := newITRunner(t, a, dir, itOptions{}).cli
+	cli.HookExe = itHook(t, rec)
+	req := Request{Agent: a, Dir: dir, Task: "Reply with the single word RED, with no tool.",
 		StopHook: &StopHook{Mode: HookChecks, Checks: []string{"true"}}}
 
 	setHookMode(t, rec, "block")

@@ -135,16 +135,7 @@ func TestFullTextReadIntegration(t *testing.T) {
 				Prompt: "Follow the task exactly.", Allow: tc.allow, Deny: []string{"Edit", "Write"}}
 			req := Request{Agent: a, Dir: checkout, Texts: d.Path(),
 				Task: fullTextTask(path, len(mustRead(t, path)), decoys)}
-			var sb *itSandbox
-			if tc.sandboxed {
-				sb = newITSandbox(t, tc.mode, checkout)
-			} else {
-				cred := Credential(os.Environ(), tc.mode)
-				if cred == "" {
-					t.Skipf("set %s to run in the %s mode", SecretFor(tc.mode), tc.mode)
-				}
-				sb = &itSandbox{cli: &ClaudeCLI{Bin: "claude", Auth: tc.mode}, secrets: []string{cred}}
-			}
+			sb := newITRunner(t, a, checkout, itOptions{mode: tc.mode, sandbox: tc.sandboxed})
 			res, stream, transcript := sb.run(t, req)
 			checkFullTextRead(t, res, stream, path, marker, secret, decoys, transcript)
 		})

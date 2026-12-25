@@ -67,7 +67,6 @@ func TestGeneralBashIntegration(t *testing.T) {
 	if os.Getenv("HARNESS_CLAUDE_IT") != "1" {
 		t.Skip("set HARNESS_CLAUDE_IT=1 to run against the real claude CLI")
 	}
-	impl := implementerWithRepoDeny(t)
 	for _, mode := range AuthModes {
 		t.Run(mode, func(t *testing.T) {
 			checkout := itClone(t)
@@ -75,9 +74,9 @@ func TestGeneralBashIntegration(t *testing.T) {
 				t.Fatal(err)
 			}
 			head := itHead(t, checkout)
-			sb := newITSandbox(t, mode, checkout)
-			a := impl
+			a := implementerWithRepoDeny(t, checkout)
 			a.Model, a.MaxTurns, a.Timeout, a.Prompt = "claude-haiku-5-5", 30, 10*time.Minute, "Follow the task exactly."
+			sb := newITRunner(t, a, checkout, itOptions{mode: mode})
 			res, stream, transcript := sb.run(t, Request{Agent: a, Dir: checkout, Task: generalBashTask()})
 			if !strings.Contains(res.Text, "RESULT: done") {
 				t.Errorf("result %q has no report line\n%s", res.Text, transcript)
@@ -124,15 +123,11 @@ func TestGeneralBashIntegration(t *testing.T) {
 	}
 }
 
-// implementerWithRepoDeny is the shipped implementer with a repository's project.yaml adding
+// implementerWithRepoDeny is the implementer the checkout repo ships, with a repository's project.yaml adding
 // `agents.implementer.tools.allow: ["Bash(make:*)"]` and `tools.deny: ["Bash(rm:*)"]` (AC-16, AC-17).
-func implementerWithRepoDeny(t *testing.T) Agent {
+func implementerWithRepoDeny(t *testing.T, repo string) Agent {
 	t.Helper()
-	cfg, err := Load(os.DirFS("../../harness"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	cfg, err = cfg.ForRepo(RepoSettings{Agents: map[string]RepoAgent{"implementer": {Allow: []string{"Bash(make:*)"}, Deny: []string{"Bash(rm:*)"}}}})
+	cfg, err := itConfig(t, repo).ForRepo(RepoSettings{Agents: map[string]RepoAgent{"implementer": {Allow: []string{"Bash(make:*)"}, Deny: []string{"Bash(rm:*)"}}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -146,7 +141,7 @@ func implementerWithRepoDeny(t *testing.T) Agent {
 // The agent TestGeneralBashIntegration runs, checked without the CLI: general Bash, the repository's
 // rules accepted and added, and the engine's denials in its arguments (FR-14, EC-8, AC-5).
 func TestImplementerWithRepoDeny(t *testing.T) {
-	a := implementerWithRepoDeny(t)
+	a := implementerWithRepoDeny(t, "../..")
 	if !slices.Contains(a.Allow, GeneralBash) || !slices.Contains(a.Allow, "Bash(make:*)") || !slices.Contains(a.Deny, "Bash(rm:*)") {
 		t.Fatalf("allow %q, deny %q", a.Allow, a.Deny)
 	}

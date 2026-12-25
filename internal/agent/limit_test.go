@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -221,14 +222,56 @@ func TestClaudeCLIIgnoresTheLimitOfASuccessfulRun(t *testing.T) {
 	}
 }
 
+// subscriptionEnv is env for a call that needs a subscription login (#612, EC-9): with a subscription
+// token, env without the API key, which the CLI would prefer; with neither, env as it is, for the local
+// login. skip says why there is no such call: an API key alone.
+func subscriptionEnv(env []string) (child []string, skip string) {
+	if Credential(env, AuthOAuthToken) != "" {
+		return ChildEnv(env, AuthOAuthToken), ""
+	}
+	if Credential(env, AuthAPIKey) != "" {
+		return nil, "set CLAUDE_CODE_OAUTH_TOKEN to run this test: it needs a subscription, and with ANTHROPIC_API_KEY alone the CLI emits no rate_limit_event"
+	}
+	return env, ""
+}
+
+// AC-20, EC-9.
+func TestSubscriptionEnv(t *testing.T) {
+	const token, key, other = "CLAUDE_CODE_OAUTH_TOKEN=a", "ANTHROPIC_API_KEY=b", "PATH=/bin"
+	tests := map[string]struct {
+		env, want []string
+		wantSkip  bool
+	}{
+		"both variables": {env: []string{token, key, other}, want: []string{token, other}},
+		"the token only": {env: []string{token, other}, want: []string{token, other}},
+		"the key only":   {env: []string{key, other}, wantSkip: true},
+		"a local login":  {env: []string{other}, want: []string{other}},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			got, skip := subscriptionEnv(tc.env)
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("env = %q, want %q", got, tc.want)
+			}
+			if tc.wantSkip != strings.Contains(skip, "CLAUDE_CODE_OAUTH_TOKEN") {
+				t.Errorf("skip = %q, want one that names CLAUDE_CODE_OAUTH_TOKEN: %t", skip, tc.wantSkip)
+			}
+		})
+	}
+}
+
 // The field names of the rate_limit_event every run emits (TD-6). It runs the real claude CLI (opt in
 // with HARNESS_CLAUDE_IT=1) and needs a subscription login: with an API key there is no such event.
 func TestRateLimitEventFieldsIntegration(t *testing.T) {
 	if os.Getenv("HARNESS_CLAUDE_IT") != "1" {
 		t.Skip("set HARNESS_CLAUDE_IT=1 to run against the real claude CLI")
 	}
+	env, skip := subscriptionEnv(os.Environ())
+	if skip != "" {
+		t.Skip(skip)
+	}
 	cmd := exec.Command("claude", "-p", "--output-format", "stream-json", "--verbose", "--max-turns", "1", "Reply with the word ok.")
-	cmd.Dir = t.TempDir()
+	cmd.Dir, cmd.Env = t.TempDir(), env
 	out, err := cmd.Output()
 	if err != nil {
 		t.Fatalf("claude: %v\n%s", err, out)
