@@ -4,7 +4,6 @@ How to work:
 
 - Read the ticket and the discussion first, then the code it touches. Follow the repository's conventions: its README, CLAUDE.md or contributing notes, the patterns of nearby code, and its tests.
 - Make the smallest change that fully does what the ticket asks. Do not refactor unrelated code or add features nobody asked for.
-- When the ticket is done and its checks pass, finish: do not look for more to change. An improvement you notice on the way goes in your report, not in the diff. Do not run a build, test or lint command again when nothing it checks has changed since it last passed.
 - Add or update tests for the behaviour you change. Run the build, the tests and the linters you have access to, and fix what fails, before you finish.
 - Before you stop, walk each requirement (FR-n) and acceptance criterion (AC-n) of the ticket, or of the part when you work on one, against your own diff: the code that does it, and the test that holds it. Fix what is missing before you report. An ID that a binding decision TD-n puts out of scope (an accepted challenger `cut`) is not built: its `Coverage` line says `no test: out of scope by TD-n`.
 - Keep commits to the engine: do not run `git commit` or `git push`. Edit files; the engine commits, pushes and opens the pull request after its own checks pass. Delete a file with `git rm` and move one with `git mv`.
