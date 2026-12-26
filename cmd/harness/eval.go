@@ -44,7 +44,7 @@ func parseEvalFlags(args []string, stderr io.Writer, getenv func(string) string)
 	fs.StringVar(&f.harnessDir, "harness", defaultHarnessDir(getenv), "harness directory of the candidate: prompts, agents, claude.yaml, workflows and eval/set.yaml")
 	tickets := fs.String("tickets", "", "comma-separated ticket numbers of the set to replay; every ticket of the set when empty")
 	fs.StringVar(&f.format, "format", eval.FormatMarkdown, "output format: md or json")
-	fs.BoolVar(&f.dryRun, "dry-run", false, "list the runs and their estimated cost, and run no agent")
+	fs.BoolVar(&f.dryRun, "dry-run", false, "list the runs and their estimated cost, check that each checkout can be prepared, and run no agent")
 	fs.Float64Var(&f.maxUSD, "max-usd", 0, "stop before a run whose estimate would take the spend past this many dollars; no ceiling when 0")
 	fs.StringVar(&f.bot, "bot", "", "login of the harness account whose reviews are replayed; the token's owner when empty")
 	if err := fs.Parse(args); err != nil {

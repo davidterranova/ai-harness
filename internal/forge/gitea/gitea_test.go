@@ -194,6 +194,31 @@ func TestListMergedPullRequestsKeepsOnlyMergedOnes(t *testing.T) {
 	}
 }
 
+// #623: once the head branch is deleted, Gitea names it only in the head's label; the pull request keeps
+// its branch's name, and is still one of the repository.
+func TestAMergedPullRequestKeepsTheNameOfItsDeletedBranch(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = fmt.Fprint(w, `[
+			{"number":3,"state":"closed","merged":true,"head":{"label":"feature/1-x","ref":"refs/pull/3/head","repo_id":1,"repo":{"full_name":"o/r"}},"base":{"ref":"main","repo_id":1}},
+			{"number":4,"state":"closed","merged":true,"head":{"label":"feature/2-y","ref":"feature/2-y","repo_id":1,"repo":{"full_name":"o/r"}},"base":{"ref":"main","repo_id":1}},
+			{"number":5,"state":"closed","merged":true,"head":{"label":"","ref":"refs/pull/5/head","repo_id":1,"repo":{"full_name":"o/r"}},"base":{"ref":"main","repo_id":1}}]`)
+	}))
+	defer srv.Close()
+	c, err := New(forge.Config{URL: srv.URL, Token: "secret", Repo: "o/r"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	prs, err := c.ListMergedPullRequests(context.Background())
+	if err != nil || len(prs) != 3 {
+		t.Fatalf("prs = %+v, %v", prs, err)
+	}
+	for i, want := range []string{"feature/1-x", "feature/2-y", "refs/pull/5/head"} {
+		if prs[i].Head != want || prs[i].Fork {
+			t.Errorf("#%d: head %q, fork %v; want %q of the repository", prs[i].Number, prs[i].Head, prs[i].Fork, want)
+		}
+	}
+}
+
 // A pull request's head is in the repository, a fork, or a fork Gitea no longer returns (FR-14), and
 // FindPullRequest never returns a fork's branch of the same name.
 func TestPullRequestsTellAForkHead(t *testing.T) {

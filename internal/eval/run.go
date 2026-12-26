@@ -44,7 +44,9 @@ type Options struct {
 	Tickets []int64
 	// Model and Effort override the agent's, when set (FR-2); Harness names the prompts' directory.
 	Model, Effort, Harness string
-	DryRun                 bool
+	// DryRun lists the runs with their estimate and checks that each one's checkout can be prepared; no
+	// agent and no project check runs.
+	DryRun bool
 	// MaxUSD is the ceiling of the spend; 0 means none (A-7).
 	MaxUSD float64
 	// Checkout gives the clone URL and the credentials of each run's checkout.
@@ -144,8 +146,6 @@ func Evaluate(ctx context.Context, o Options) (Report, error) {
 		case stopped || !guard.Allows(orig.Estimate()):
 			stopped = true
 			line.Outcome = OutcomeNotRun
-		case o.DryRun:
-			line.Outcome = OutcomeDryRun
 		default:
 			if err := ctx.Err(); err != nil {
 				rep.Runs = append(rep.Runs, line.notRun())
@@ -153,7 +153,11 @@ func Evaluate(ctx context.Context, o Options) (Report, error) {
 				rep.Spent = guard.Spent
 				return rep, err
 			}
-			o.replay(ctx, orig, &line, &rep, &guard)
+			if o.DryRun {
+				o.tryCheckout(ctx, orig, &line)
+			} else {
+				o.replay(ctx, orig, &line, &rep, &guard)
+			}
 			if err := ctx.Err(); err != nil { // EC-11: the runs done, and the rest not run
 				rep.Runs = append(rep.Runs, line)
 				rep.addNotRun(originals[i+1:], o)
@@ -290,27 +294,62 @@ func substitute(xs []Original) {
 	}
 }
 
+// prepare checks the commit of an original out. The pull request of a deleted parent branch is searched
+// through a read-only view (#623 NFR-1). The cleanup removes the scratch directory, and logs a failure.
+func (o Options) prepare(ctx context.Context, orig Original) (Scratch, func(), error) {
+	name := o.Scorer.Agent()
+	spec := orig.Checkout
+	spec.URL, spec.Creds = o.Checkout.URL, o.Checkout.Creds
+	spec.ParentPull = func(ctx context.Context, base string) (int64, error) {
+		return parentPull(ctx, NewView(o.Forge, FarFuture), base)
+	}
+	sc, remove, err := o.Prepare(ctx, spec)
+	if err != nil {
+		return Scratch{}, nil, err
+	}
+	if sc.ParentPull != 0 {
+		o.Log.Info("eval base read from the parent pull request", "issue", orig.Ticket, "agent", name, "round", orig.Round, "base", spec.Base, "pull", sc.ParentPull)
+	}
+	cleanup := func() {
+		if err := remove(); err != nil {
+			o.Log.Warn("remove the scratch directory", "issue", orig.Ticket, "agent", name, "error", err)
+		}
+	}
+	return sc, cleanup, nil
+}
+
+// skip marks an original that cannot be replayed, with the reason.
+func (o Options) skip(orig Original, line *RunLine, err error) {
+	line.Outcome, line.Reason = OutcomeSkipped, err.Error()
+	o.Log.Warn("eval run skipped", "issue", orig.Ticket, "agent", o.Scorer.Agent(), "round", orig.Round, "error", err)
+}
+
+// tryCheckout is the dry run of one original: it prepares its checkout, as replay does, and removes it.
+// An interrupted checkout says nothing about the run, so the run is not run rather than skipped.
+func (o Options) tryCheckout(ctx context.Context, orig Original, line *RunLine) {
+	_, cleanup, err := o.prepare(ctx, orig)
+	switch {
+	case err == nil:
+		cleanup()
+		line.Outcome = OutcomeDryRun
+	case ctx.Err() != nil:
+		line.Outcome = OutcomeNotRun
+	default:
+		o.skip(orig, line, err)
+	}
+}
+
 // replay runs one original: checks its commit out, rebuilds its request, runs the candidate once, with
 // no resume (A-9), and scores it. The scratch directory is removed whatever happens.
 func (o Options) replay(ctx context.Context, orig Original, line *RunLine, rep *Report, guard *Guard) {
 	name := o.Scorer.Agent()
-	skip := func(reason string, err error) {
-		line.Outcome, line.Reason = OutcomeSkipped, reason
-		o.Log.Warn("eval run skipped", "issue", orig.Ticket, "agent", name, "round", orig.Round, "error", err)
-	}
 	o.Log.Info("eval run started", "issue", orig.Ticket, "agent", name, "round", orig.Round, "model", o.Model, "effort", o.Effort)
-	spec := orig.Checkout
-	spec.URL, spec.Creds = o.Checkout.URL, o.Checkout.Creds
-	sc, cleanup, err := o.Prepare(ctx, spec)
+	sc, cleanup, err := o.prepare(ctx, orig)
 	if err != nil {
-		skip(err.Error(), err)
+		o.skip(orig, line, err)
 		return
 	}
-	defer func() {
-		if err := cleanup(); err != nil {
-			o.Log.Warn("remove the scratch directory", "issue", orig.Ticket, "agent", name, "error", err)
-		}
-	}()
+	defer cleanup()
 	svc := *o.Service
 	svc.T, svc.Dir = NewView(o.Forge, orig.Cutoff), sc.Dir
 	if o.Service.States != nil {
@@ -323,7 +362,7 @@ func (o Options) replay(ctx context.Context, orig Original, line *RunLine, rep *
 	defer closeTexts()
 	replay, err := o.Replay(ctx, &svc, orig.Spec)
 	if err != nil {
-		skip(err.Error(), err)
+		o.skip(orig, line, err)
 		return
 	}
 	rep.CurrentText = rep.CurrentText || replay.CurrentText

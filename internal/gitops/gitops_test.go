@@ -1061,6 +1061,19 @@ func commitAt(t *testing.T, dir, file, content string, at time.Time) string {
 	return strings.TrimSpace(run(t, dir, "git", "rev-parse", "HEAD"))
 }
 
+func TestRefExists(t *testing.T) {
+	ctx := context.Background()
+	r := setup(t)
+	for ref, want := range map[string]bool{"refs/remotes/origin/main": true, "refs/remotes/origin/gone": false, "refs/remotes/origin/mai": false} {
+		if got, err := r.RefExists(ctx, ref); err != nil || got != want {
+			t.Errorf("RefExists(%s) = %v, %v; want %v", ref, got, err, want)
+		}
+	}
+	if got, err := (Repo{Dir: t.TempDir()}).RefExists(ctx, "refs/heads/main"); err == nil || got {
+		t.Errorf("outside a repository: %v, %v; want an error", got, err)
+	}
+}
+
 // A pull request's head ref is fetched, its last commit before a time found, checked out detached, and
 // a ref set to it.
 func TestFetchRefLastCommitBeforeCheckoutAndSetRef(t *testing.T) {
