@@ -26,7 +26,7 @@ func runUpgrade(ctx context.Context, args []string, stdout, stderr io.Writer, ge
 	version := fs.String("version", Version, "the release to upgrade to, vX.Y.Z of "+onboard.InstallSince+" or later")
 	imageTag := fs.String("image-tag", "", "deprecated: use --version")
 	bot := fs.String("bot", "ai-bot", "the harness bot account")
-	latest := fs.Bool("latest-workflows", false, "raise each enabled workflow to its latest version")
+	latest := fs.Bool("latest-workflows", false, "make every enabled workflow follow its latest version, the pinned ones too")
 	removedFlag := removedFlags(fs, noRegistryUpgrade, "registry")
 	removedToolchain := removedFlags(fs, noToolchain, "toolchain")
 	all := fs.Bool("all", false, "removed: "+noRegistryUpgrade)
