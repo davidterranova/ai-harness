@@ -296,11 +296,11 @@ func TestThisRepositoryQuestions(t *testing.T) {
 	}
 }
 
-// TestThisRepositoryWorkflows holds FR-8 of #473 and FR-1 of #586: new tickets of this repository
-// get feature@11 and bug@2.
+// TestThisRepositoryWorkflows: new tickets of this repository follow the latest feature and bug
+// versions.
 func TestThisRepositoryWorkflows(t *testing.T) {
 	cfg := thisRepository(t)
-	want := map[string]int{"feature": 11, "bug": 2}
+	want := map[string]int{"feature": LatestVersion, "bug": LatestVersion}
 	if !maps.Equal(cfg.Enabled, want) {
 		t.Errorf("the enabled workflows of .ai-harness/project.yaml are %v, want %v", cfg.Enabled, want)
 	}
