@@ -131,3 +131,18 @@ func TestInterfaceDesignIsKept(t *testing.T) {
 		t.Error("a ticket with an interface design needs none")
 	}
 }
+
+// `/ai ux` sends a ticket to the designer whatever its verdict.
+func TestUXCommand(t *testing.T) {
+	ctx := context.Background()
+	runner := &roleRunner{replies: map[string][]agent.Result{"refiner": {uxReportOf("none — no screen")}, "designer": {designerReply("asked")}}}
+	mem, svc := uxSetup(t, runner, project.AutonomyStandard)
+	if ran, err := svc.RunState(ctx, 5); err != nil || !ran {
+		t.Fatalf("refinement: RunState = %t, %v", ran, err)
+	}
+	command(t, mem, svc, "/ai ux")
+	is, err := mem.GetIssue(ctx, 5)
+	if err != nil || !is.HasLabel("status/ux") {
+		t.Fatalf("after /ai ux: %v %v\n%s", is.Labels, err, lastComment(mem, 5))
+	}
+}
