@@ -629,7 +629,7 @@ The harness can keep interface mock-ups in an S3-compatible bucket. When a ticke
 | `HARNESS_MOCKS_ACCESS_KEY`, `HARNESS_MOCKS_SECRET_KEY` | keys that may list, put and delete in that bucket only |
 | `HARNESS_MOCKS_REGION` | the signing region, `us-east-1` by default |
 
-Set all of the first five or none: some without the others is an error. The workflow files do not pass them yet (work package 7 of [the plan](plans/ux-designer.md)).
+Set all of the first five or none: some without the others is an error. The board-sync workflow passes them to its sync and reconcile steps: set the two keys as Actions secrets and the others as Actions variables, under the same names.
 
 ### Next possible actions
 

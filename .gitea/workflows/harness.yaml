@@ -62,10 +62,26 @@ jobs:
           fi
       - name: Sync the ticket
         if: github.event_name == 'issues'
+        env:
+          # Optional: the store of interface mock-ups, emptied when a ticket closes.
+          HARNESS_MOCKS_ENDPOINT: ${{ vars.HARNESS_MOCKS_ENDPOINT }}
+          HARNESS_MOCKS_BUCKET: ${{ vars.HARNESS_MOCKS_BUCKET }}
+          HARNESS_MOCKS_PUBLIC_URL: ${{ vars.HARNESS_MOCKS_PUBLIC_URL }}
+          HARNESS_MOCKS_REGION: ${{ vars.HARNESS_MOCKS_REGION }}
+          HARNESS_MOCKS_ACCESS_KEY: ${{ secrets.HARNESS_MOCKS_ACCESS_KEY }}
+          HARNESS_MOCKS_SECRET_KEY: ${{ secrets.HARNESS_MOCKS_SECRET_KEY }}
         run: harness sync-issue --issue "${{ github.event.issue.number }}" --sender "${{ github.event.sender.login }}"
       - name: Close the part a pull request implemented
         if: github.event_name == 'pull_request'
         run: harness sync-pull --pull "${{ github.event.pull_request.number }}"
       - name: Reconcile labels, boards and tickets
         if: github.event_name != 'issues' && github.event_name != 'pull_request' && env.HARNESS_SKIP != '1'
+        env:
+          # Optional: the store of interface mock-ups, emptied when a ticket closes.
+          HARNESS_MOCKS_ENDPOINT: ${{ vars.HARNESS_MOCKS_ENDPOINT }}
+          HARNESS_MOCKS_BUCKET: ${{ vars.HARNESS_MOCKS_BUCKET }}
+          HARNESS_MOCKS_PUBLIC_URL: ${{ vars.HARNESS_MOCKS_PUBLIC_URL }}
+          HARNESS_MOCKS_REGION: ${{ vars.HARNESS_MOCKS_REGION }}
+          HARNESS_MOCKS_ACCESS_KEY: ${{ secrets.HARNESS_MOCKS_ACCESS_KEY }}
+          HARNESS_MOCKS_SECRET_KEY: ${{ secrets.HARNESS_MOCKS_SECRET_KEY }}
         run: harness reconcile

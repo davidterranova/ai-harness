@@ -106,7 +106,7 @@ Start order: 1 and 8 at once, then 2 and 3 in parallel, then 4, then 5 and 6, th
 | 4 | 2 | | todo | |
 | 5 | 3, 4 | | todo | |
 | 6 | 4 | | todo | |
-| 7 | 3 | | todo | |
+| 7 | 3 | `feat/ux-designer-wp7-onboarding` | done for board sync; the agents job gets the settings with WP 5 | |
 | 8 | – | `cluster repository` | in progress | |
 | 9 | 5 | | todo | |
 | 10 | 7, 8 | | todo | |
