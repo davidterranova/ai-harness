@@ -59,6 +59,13 @@ jobs:
       HARNESS_SHA256SUMS: [[ .SumsSHA256 ]]   # the SHA-256 of the release's checksum file
       HARNESS_DOWNLOAD_URL: ${{ vars.HARNESS_DOWNLOAD_URL }}   # optional: a mirror of the releases
       HARNESS_INSTALL_CLAUDE: "true"   # install the Claude Code CLI the release pins when an agent is about to run
+      # Optional: the store of interface mock-ups the designer publishes to. No agent gets the keys.
+      HARNESS_MOCKS_ENDPOINT: ${{ vars.HARNESS_MOCKS_ENDPOINT }}
+      HARNESS_MOCKS_BUCKET: ${{ vars.HARNESS_MOCKS_BUCKET }}
+      HARNESS_MOCKS_PUBLIC_URL: ${{ vars.HARNESS_MOCKS_PUBLIC_URL }}
+      HARNESS_MOCKS_REGION: ${{ vars.HARNESS_MOCKS_REGION }}
+      HARNESS_MOCKS_ACCESS_KEY: ${{ secrets.HARNESS_MOCKS_ACCESS_KEY }}
+      HARNESS_MOCKS_SECRET_KEY: ${{ secrets.HARNESS_MOCKS_SECRET_KEY }}
       HARNESS_ALLOWED_USERS: ${{ vars.HARNESS_ALLOWED_USERS }}
       HARNESS_PAUSED: ${{ vars.HARNESS_PAUSED }}   # "true" stops every agent (kill switch)
     steps:

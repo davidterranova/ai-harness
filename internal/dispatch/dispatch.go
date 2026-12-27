@@ -119,6 +119,8 @@ type Service struct {
 	Runner agent.Runner
 	// Bot is the login of the harness account; its comments are replies, never commands.
 	Bot string
+	// Mocks publishes interface mock-ups; nil when no store is configured.
+	Mocks Mocks
 	// Repo is owner/name, Dir the checkout the agent works in, RunURL the link to this run's log.
 	Repo, Dir, RunURL string
 	// RunID is the id of the CI run (GITHUB_RUN_ID), which the run ids of usage records start with.

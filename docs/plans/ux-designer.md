@@ -102,20 +102,22 @@ Start order: 1 and 8 at once, then 2 and 3 in parallel, then 4, then 5 and 6, th
 | WP | Depends on | Branch | Status | PR |
 |---|---|---|---|---|
 | 1 | – | `feat/ux-designer-wp1-refiner` | done; the real-CLI tests and the eval are still to run | #642 |
-| 2 | 1 | `feat/ux-designer-wp2-critic` | done; no real-CLI run yet | |
-| 3 | – | `feat/ux-designer-wp3-mockstore` | in progress | |
-| 4 | 2 | `feat/ux-designer-wp4-state` | done; no real-CLI run yet | |
-| 5 | 3, 4 | | todo | |
+| 2 | 1 | `feat/ux-designer-wp2-critic` | done; no real-CLI run yet | #644 |
+| 3 | – | `feat/ux-designer-wp3-mockstore` | done; A-2 and the real store are checked in WP 10 | #643 |
+| 4 | 2 | `feat/ux-designer-wp4-state` | done; no real-CLI run yet | #646 |
+| 5 | 3, 4 | `feat/ux-designer-wp5-mockups` | done; the mock-ups come in the report, not in a directory (below) | |
 | 6 | 4 | | todo | |
-| 7 | 3 | | todo | |
+| 7 | 3 | `feat/ux-designer-wp7-onboarding` | done for board sync; the agents job gets them in WP 5 | |
 | 8 | – | `cluster repository` | in progress | |
 | 9 | 5 | | todo | |
 | 10 | 7, 8 | | todo | |
 
+**Change made in WP 5 (to confirm).** The designer puts each mock-up in its report, under a `MOCKUP: <name>.html` line, instead of writing files into a `HARNESS_MOCKS` directory. The agent needs no write access and the sandbox does not change. The `.html` and limits of the contract are kept; `.png` files are made by the engine in WP 9.
+
 ## Assumptions and open questions
 
 - **A-1** The one who refines the interface with the designer is the person on the ticket (the owner or an allowed user). Users of the product have no access to the forge.
-- **A-2** `userstore`'s runners can reach the store's S3 endpoint from inside their job containers. WP 3 checks this first.
+- **A-2** `userstore`'s runners can reach the store's S3 endpoint from inside their job containers. WP 10 checks this first.
 - **A-3** The bug workflow is unchanged.
 
 ## Left out

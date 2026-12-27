@@ -33,6 +33,7 @@ var interfaceLine = regexp.MustCompile(`^INTERFACE:\s*(.*)$`)
 // uxReportText is a designer's report.
 type uxReportText struct {
 	TLDR, Summary, Design string
+	Mockups               []mockup
 }
 
 // parseUXReport reads a designer's report: a SUMMARY line, then an INTERFACE: section to the end.
@@ -41,6 +42,7 @@ func parseUXReport(text string) (uxReportText, bool) {
 	var design strings.Builder
 	found := false
 	tldr, text := parseTLDR(unwrapFence(text))
+	text, out.Mockups = splitMockups(text)
 	out.TLDR = tldr
 	for _, line := range strings.Split(text, "\n") {
 		trimmed := strings.TrimRight(line, " \t\r")
@@ -56,12 +58,12 @@ func parseUXReport(text string) (uxReportText, bool) {
 			}
 		}
 	}
-	out.Design = strings.TrimSpace(design.String())
+	out.Design = withoutMockups(design.String())
 	return out, found && out.Design != ""
 }
 
 func (d uxReportText) problems() []string {
-	out := tldrProblems(d.TLDR)
+	out := append(tldrProblems(d.TLDR), mockupProblems(d.Mockups)...)
 	var miss []string
 	for _, h := range uxSections {
 		if !regexp.MustCompile(`(?m)^` + regexp.QuoteMeta(h) + `\s*$`).MatchString(d.Design) {
@@ -165,6 +167,9 @@ func (r *stateRun) uxTask(base string) task {
 	if current, ok := currentUX(r.is.Body); ok {
 		t = append(t, clipped(designPart, rankDesign, "\n### Current interface design\n\nStart from it, as a person may have edited it, and change what the discussion asks for.\n\n", current, noLimit, "\n").rewritten())
 	}
+	if r.s.Mocks != nil {
+		t = append(t, fixed(instructionsPart, "", mockupRules))
+	}
 	t = append(t, originalSection("\n### Original request\n\n", original), discussionSection(r.comments))
 	return t.and(answerSection(r.answer)...)
 }
@@ -197,13 +202,18 @@ func (r *stateRun) deliverUX(ctx context.Context, rep uxReportText) error {
 		return fmt.Errorf("read the description of #%d before writing the interface design: %w", number, err)
 	}
 	_, flat := unfoldDescription(current.Body)
-	body := insertUX(flat, uxBegin+"\n"+rep.Design+"\n"+uxEnd)
+	design := rep.Design
+	links, unpublished := r.publishMockups(ctx, rep.Mockups)
+	if links != "" {
+		design += "\n\n" + links
+	}
+	body := insertUX(flat, uxBegin+"\n"+design+"\n"+uxEnd)
 	tldr := rep.TLDR
 	if tldr == "" {
 		tldr = rep.Summary
 	}
 	body = foldDescription(tldr, body)
-	if got, _ := currentUX(body); got != rep.Design {
+	if got, _ := currentUX(body); got != design {
 		return fmt.Errorf("the interface design was not written in the description of #%d, which is unchanged: `/ai retry` writes it again", number)
 	}
 	if err := s.T.EditIssueBody(ctx, number, body); err != nil {
@@ -216,6 +226,12 @@ func (r *stateRun) deliverUX(ctx context.Context, rep uxReportText) error {
 		b.WriteString(" " + rep.Summary)
 	}
 	b.WriteString("\n\nThe description now holds the interface design. Comment `/ai fix <what to change>` for another round, or `/ai approve` to accept it: its UX-n decisions then bind the agents that build and review.\n")
+	if links != "" {
+		b.WriteString("\n" + links + "\n")
+	}
+	if unpublished != "" {
+		b.WriteString("\n" + unpublished + "\n")
+	}
 	view := newReportView(b.String())
 	view.TLDR, view.Tail = tldr, fmt.Sprintf("\n%s\n\n%s", r.reportClosing(), r.tag)
 	s.setAgentLabel(ctx, number, "")

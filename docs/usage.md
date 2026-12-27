@@ -240,6 +240,7 @@ An optional state between Refinement and Architecture, for a ticket that changes
 
 - **Getting there.** The refiner gives a UX verdict on `feature@12` (`UX: none`, `light` or `required`, a line of the design verdict block). On `required`, `/ai approve` in Refinement sends the ticket to UX, before any part of a split is created; under `auto` the engine does it by itself. `/ai ux` sends any ticket there from Refinement or Todo. To skip it, set the `UX:` line to `light` or `none` before approving.
 - **In UX.** Answer its questions in a plain comment, send feedback with `/ai fix`, and accept with `/ai approve`. **The engine never accepts an interface**, under any involvement level. The ticket then goes to Architecture or on, by its design verdict.
+- **Mock-ups.** With [the mock-up store](#the-mock-up-store) configured, the designer can also draw pages you open from your phone: the engine publishes them and links them in the description and its report. Anyone who has a link can open it, and they are removed when the ticket closes.
 - **Afterwards.** The architect's task holds the agreed interface, and a later refinement keeps the block.
 
 ### Model by ticket size
@@ -630,6 +631,20 @@ An agent has no network and no forge token, so a link to a file tells it nothing
 - **The platform's own attachments only.** The engine never follows a link to another site, whoever wrote it: paste what matters, or attach it.
 - **Limits, per run:** 40 attachments, 10 MB each, 50 MB in all, 2 minutes to download those of a task. Archives, videos and other formats are not given to the agent.
 - **A file that is missing does not stop the run.** The section lists it as not available, with the reason, and tells the agent not to guess what it holds and to ask for it when it needs it. The job log says the same.
+
+### The mock-up store
+
+The harness can keep interface mock-ups in an S3-compatible bucket. When a ticket closes, board sync deletes the ticket's objects and replaces their links in the description with `mock-up removed`; the 15-minute reconcile does the same for any closed ticket that still has objects. Without the settings below, nothing happens.
+
+| Environment variable | Holds |
+|---|---|
+| `HARNESS_MOCKS_ENDPOINT` | the S3 API, addressed path-style |
+| `HARNESS_MOCKS_BUCKET` | a bucket of its own |
+| `HARNESS_MOCKS_PUBLIC_URL` | where an object is read: this URL, `/`, the key |
+| `HARNESS_MOCKS_ACCESS_KEY`, `HARNESS_MOCKS_SECRET_KEY` | keys that may list, put and delete in that bucket only |
+| `HARNESS_MOCKS_REGION` | the signing region, `us-east-1` by default |
+
+Set all of the first five or none: some without the others is an error. The board-sync workflow passes them to its sync and reconcile steps: set the two keys as Actions secrets and the others as Actions variables, under the same names.
 
 ### Next possible actions
 
