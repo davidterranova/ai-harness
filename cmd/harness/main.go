@@ -245,6 +245,14 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 		if err := partsDone.AfterClose(ctx, *issue); err != nil {
 			return err
 		}
+		// The mock-ups of a closed ticket are removed. A failure is only logged: the reconcile sweeps.
+		if cleaner, ok, err := mockCleaner(client, log, getenv); err != nil {
+			log.Warn("mock-ups not removed", "issue", *issue, "error", err)
+		} else if ok {
+			if err := cleaner.Ticket(ctx, *issue); err != nil {
+				log.Warn("mock-ups not removed", "issue", *issue, "error", err)
+			}
+		}
 		// A ticket closed by a merge may lack the CI changes its pull request handed over.
 		if err := (dispatch.HandoffCheck{T: client, Bot: bot, Log: log}).AfterClose(ctx, *issue); err != nil {
 			return err
@@ -287,6 +295,14 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 		// Before the sweep, so a failed sweep holds back no wake. A ticket that cannot be woken does not
 		// keep the others, nor the rest of the reconcile, from running.
 		var partErrs []error
+		// Removes the mock-ups of closed tickets, also those whose close event was missed.
+		if cleaner, ok, err := mockCleaner(client, log, getenv); err != nil {
+			partErrs = append(partErrs, err)
+		} else if ok {
+			if err := cleaner.Sweep(ctx); err != nil {
+				partErrs = append(partErrs, fmt.Errorf("mock-ups: %w", err))
+			}
+		}
 		woke, err := dispatch.WakeDeferred(ctx, client, bot, time.Now(), log)
 		if err != nil {
 			partErrs = append(partErrs, fmt.Errorf("deferred runs: %w", err))

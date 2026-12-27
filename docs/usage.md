@@ -617,6 +617,20 @@ An agent has no network and no forge token, so a link to a file tells it nothing
 - **Limits, per run:** 40 attachments, 10 MB each, 50 MB in all, 2 minutes to download those of a task. Archives, videos and other formats are not given to the agent.
 - **A file that is missing does not stop the run.** The section lists it as not available, with the reason, and tells the agent not to guess what it holds and to ask for it when it needs it. The job log says the same.
 
+### The mock-up store
+
+The harness can keep interface mock-ups in an S3-compatible bucket. When a ticket closes, board sync deletes the ticket's objects and replaces their links in the description with `mock-up removed`; the 15-minute reconcile does the same for any closed ticket that still has objects. Without the settings below, nothing happens.
+
+| Environment variable | Holds |
+|---|---|
+| `HARNESS_MOCKS_ENDPOINT` | the S3 API, addressed path-style |
+| `HARNESS_MOCKS_BUCKET` | a bucket of its own |
+| `HARNESS_MOCKS_PUBLIC_URL` | where an object is read: this URL, `/`, the key |
+| `HARNESS_MOCKS_ACCESS_KEY`, `HARNESS_MOCKS_SECRET_KEY` | keys that may list, put and delete in that bucket only |
+| `HARNESS_MOCKS_REGION` | the signing region, `us-east-1` by default |
+
+Set all of the first five or none: some without the others is an error. The workflow files do not pass them yet (work package 7 of [the plan](plans/ux-designer.md)).
+
 ### Next possible actions
 
 You do not have to remember what to do next: the harness tells you, in a collapsed **Next possible actions** block.

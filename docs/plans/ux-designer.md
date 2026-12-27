@@ -102,7 +102,7 @@ Start order: 1 and 8 at once, then 2 and 3 in parallel, then 4, then 5 and 6, th
 |---|---|---|---|---|
 | 1 | – | `feat/ux-designer-wp1-refiner` | in progress | |
 | 2 | 1 | | todo | |
-| 3 | – | `feat/ux-designer-wp3-mockstore` | in progress | |
+| 3 | – | `feat/ux-designer-wp3-mockstore` | done; A-2 and the real store are checked in WP 10 | |
 | 4 | 2 | | todo | |
 | 5 | 3, 4 | | todo | |
 | 6 | 4 | | todo | |
@@ -114,7 +114,7 @@ Start order: 1 and 8 at once, then 2 and 3 in parallel, then 4, then 5 and 6, th
 ## Assumptions and open questions
 
 - **A-1** The one who refines the interface with the designer is the person on the ticket (the owner or an allowed user). Users of the product have no access to the forge.
-- **A-2** `userstore`'s runners can reach the store's S3 endpoint from inside their job containers. WP 3 checks this first.
+- **A-2** `userstore`'s runners can reach the store's S3 endpoint from inside their job containers. WP 10 checks this first.
 - **A-3** The bug workflow is unchanged.
 
 ## Left out
