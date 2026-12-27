@@ -7,12 +7,15 @@ import (
 	"strconv"
 	"strings"
 
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/nextactions"
 )
 
 var (
 	// designLinkLine is the line a part of a split designed ticket holds (designLinkFormat).
 	designLinkLine = regexp.MustCompile(`(?m)^Technical design: #(\d+)\s*$`)
+	// uxLinkLine is the line a part of a split ticket with an agreed interface holds (uxLinkFormat).
+	uxLinkLine = regexp.MustCompile(`(?m)^Interface design: #(\d+)\s*$`)
 	// bindingLine is the line of a part's design slice that names the decisions that bind it.
 	bindingLine = regexp.MustCompile(`(?m)^\s*Binding decisions:(.*)$`)
 	decisionID  = regexp.MustCompile(`TD-\d+`)
@@ -27,6 +30,42 @@ var (
 // text is cut at its rank (A-1).
 func (s *Service) technicalDesign(ctx context.Context, body string) task {
 	body = nextactions.Strip(body)
+	return append(s.interfaceDesign(ctx, body), s.architecture(ctx, body)...)
+}
+
+// interfaceDesign is the agreed interface of the ticket, or of the ticket it is a part of; nothing
+// when there is none. A link that cannot be read does not fail the run: the section says so.
+func (s *Service) interfaceDesign(ctx context.Context, body string) task {
+	if text, ok := currentUX(body); ok {
+		return interfaceTask(text)
+	}
+	m := uxLinkLine.FindStringSubmatch(body)
+	if m == nil {
+		return nil
+	}
+	n, err := strconv.ParseInt(m[1], 10, 64)
+	var parent forge.Issue
+	if err == nil {
+		parent, err = s.T.GetIssue(ctx, n)
+	}
+	text, ok := currentUX(nextactions.Strip(parent.Body))
+	if err != nil || !ok {
+		s.Log.Warn("interface design not read", "issue", m[1], "error", err)
+		return fixedTask(decisionsPart, fmt.Sprintf("\n## Interface design\n\nThis ticket links to the interface design in #%s, but the engine could not read it. Work from the ticket alone.\n", m[1]))
+	}
+	return interfaceTask(text)
+}
+
+// interfaceTask is the agreed interface: a person accepted it, so its decisions bind.
+func interfaceTask(design string) task {
+	return task{
+		fixed(decisionsPart, "", "\n## Interface design\n\nA person agreed this interface. Each UX-n decision binds: a departure from one needs a question first, and a review reports it as blocking. Its mock-ups and wireframes show the intent, not the exact pixels.\n\n"),
+		clipped(designPart, rankDesign, "", design, noLimit, "\n"),
+	}
+}
+
+// architecture is the architect's part of technicalDesign.
+func (s *Service) architecture(ctx context.Context, body string) task {
 	if design, ok := currentDesign(body); ok {
 		return designTask("", agreedDecisions(design), design, true)
 	}

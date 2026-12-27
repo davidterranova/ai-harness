@@ -224,6 +224,9 @@ func (s *Service) approveSplit(ctx context.Context, a splitApproval) (splitResul
 	if a.design {
 		designLink = fmt.Sprintf(designLinkFormat, number)
 	}
+	if _, agreed := currentUX(a.is.Body); agreed { // each part is built to the parent's interface
+		designLink = strings.TrimSpace(designLink + "\n" + fmt.Sprintf(uxLinkFormat, number))
+	}
 	var parent parentBranch
 	keeps := w.KeepsParentBranch()
 	if keeps {
@@ -380,6 +383,9 @@ func (s *Service) blockedByParts(ctx context.Context, parent int64, parts []forg
 // designLinkFormat is what each part of a designed ticket says after its text: where the design is.
 // The parent stays open in Split, so the design can still be read there (A-13).
 const designLinkFormat = "Technical design: #%d"
+
+// uxLinkFormat is the line of each part of a ticket with an agreed interface: where it is.
+const uxLinkFormat = "Interface design: #%d"
 
 // approveInSplit handles "/ai approve" on a ticket already in Split: it creates nothing, but adds the
 // part dependencies that the `After:` lines of the description name and the platform does not have

@@ -106,7 +106,7 @@ Start order: 1 and 8 at once, then 2 and 3 in parallel, then 4, then 5 and 6, th
 | 3 | – | `feat/ux-designer-wp3-mockstore` | done; A-2 and the real store are checked in WP 10 | #643 |
 | 4 | 2 | `feat/ux-designer-wp4-state` | done; no real-CLI run yet | #646 |
 | 5 | 3, 4 | `feat/ux-designer-wp5-mockups` | done; the mock-ups come in the report, not in a directory (below) | |
-| 6 | 4 | | todo | |
+| 6 | 4 | `feat/ux-designer-wp6-binding` | done; no real-CLI run yet | |
 | 7 | 3 | `feat/ux-designer-wp7-onboarding` | done for board sync; the agents job gets them in WP 5 | |
 | 8 | – | `cluster repository` | in progress | |
 | 9 | 5 | | todo | |
