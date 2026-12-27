@@ -3,6 +3,8 @@ package gitops
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -928,6 +930,30 @@ func TestCloneKeepsTheTokenOutOfTheCheckout(t *testing.T) {
 	if strings.Contains(string(config), "s3cret") || strings.Contains(string(config), "extraHeader") {
 		t.Errorf(".git/config holds the credentials:\n%s", config)
 	}
+}
+
+// A private repository: the server answers 401 to a clone that does not send the credentials.
+func TestCloneSendsTheCredentials(t *testing.T) {
+	work := setup(t)
+	origin := strings.TrimSpace(run(t, work.Dir, "git", "remote", "get-url", "origin"))
+	run(t, origin, "git", "update-server-info") // lets a plain file server serve the clone
+	files := http.FileServer(http.Dir(origin))
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if user, token, _ := r.BasicAuth(); user != "bot" || token != "s3cret-token" {
+			w.Header().Set("WWW-Authenticate", `Basic realm="git"`)
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		files.ServeHTTP(w, r)
+	}))
+	defer srv.Close()
+	dir := filepath.Join(t.TempDir(), "clone")
+	creds := func(context.Context) (string, string, error) { return "bot", "s3cret-token", nil }
+
+	if err := Clone(context.Background(), srv.URL, dir, 0, creds); err != nil {
+		t.Fatalf("clone of a private repository: %v", err)
+	}
+	run(t, dir, "git", "rev-parse", "HEAD")
 }
 
 func TestHeadCommitIsTheFullHash(t *testing.T) {

@@ -698,6 +698,8 @@ func Clone(ctx context.Context, url, dir string, depth int, creds Credentials) e
 	if depth > 0 {
 		args = append(args, "--depth", fmt.Sprint(depth))
 	}
-	_, err := Repo{Credentials: creds}.git(ctx, append(args, url, dir)...)
+	// There is no origin remote yet to take the forge from: without ForgeURL no header is sent, and
+	// the clone of a private repository fails.
+	_, err := Repo{ForgeURL: url, Credentials: creds}.git(ctx, append(args, url, dir)...)
 	return err
 }
