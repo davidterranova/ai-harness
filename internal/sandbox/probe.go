@@ -107,7 +107,7 @@ func classify(out []byte, err error) *Error {
 func userNSFix() string {
 	return "In a job container on a hosted ubuntu-latest runner, run it with " + optionsOrFile(Unconfined) +
 		" (`harness upgrade` writes them there). In a job container in a VM with Ubuntu's restrict_userns (Colima, Kata), run it with " +
-		optionsOrFile(Privileged) + " (an act_runner needs container.privileged: true first). With no container, allow unprivileged user namespaces on the runner: " +
+		optionsOrFile(Privileged) + ": set runners.agent.privileged: true in .ai-harness/project.yaml and run `harness upgrade` (an act_runner needs container.privileged: true in its config first). With no container, allow unprivileged user namespaces on the runner: " +
 		"kernel.apparmor_restrict_unprivileged_userns=0 (Ubuntu 24.04) or a user.max_user_namespaces above 0."
 }
 

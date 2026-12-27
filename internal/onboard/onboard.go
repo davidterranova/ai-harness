@@ -615,19 +615,31 @@ type runnerView struct {
 	// InstallSandbox has the agent job install bubblewrap on the runner, with no kernel setting
 	// changed: a GitHub-hosted Ubuntu runner with no container (TD-5 as decided after S-2).
 	InstallSandbox bool
-	// ContainerOptions are the docker options of the job container: the unconfined set of
-	// internal/sandbox/container-options on a GitHub-hosted Ubuntu runner (O-9, EC-17), else none.
+	// ContainerOptions are the docker options of the job container, a set of
+	// internal/sandbox/container-options: privileged when project.yaml asks for it, else unconfined on a
+	// GitHub-hosted Ubuntu runner (O-9, EC-17), else none.
 	ContainerOptions string
+	// Privileged is set when ContainerOptions are the privileged set.
+	Privileged bool
 }
 
 // githubHosted matches the label of a GitHub-hosted Ubuntu runner, the one runner S-2 measured.
 var githubHosted = regexp.MustCompile(`^ubuntu-(latest|[0-9]+\.[0-9]+)(-arm)?$`)
 
-// withSandbox fills in what the agent job of kind needs for the sandbox to start on r. Only a
+// withSandbox fills in what the agent job of kind needs for the sandbox to start on r. A runner whose
+// container the repository made privileged gets that, whatever the runner. Otherwise only a
 // GitHub-hosted Ubuntu runner is known: on it, the job installs bubblewrap, or, in a job container,
 // runs it with the options S-2 measured. Anywhere else the runner or its image provides bwrap and user
 // namespaces (docs/onboarding.md), and the probe fails closed, naming the fix, when they lack.
 func (v runnerView) withSandbox(kind string, r project.Runner) (runnerView, error) {
+	if r.Privileged {
+		opts, err := sandbox.ContainerOptions(sandbox.Privileged)
+		if err != nil {
+			return v, fmt.Errorf("the agent job's container options: %w", err)
+		}
+		v.ContainerOptions, v.Privileged = opts, true
+		return v, nil
+	}
 	if kind != forge.KindGitHub || len(r.RunsOn) != 1 || !githubHosted.MatchString(r.RunsOn[0]) {
 		return v, nil
 	}

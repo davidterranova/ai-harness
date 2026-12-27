@@ -48,6 +48,8 @@ type Detection struct {
 	// AgentRunsOn and SyncRunsOn are the runs-on labels of the dispatch job of agents.yaml and of
 	// the board-sync job of harness.yaml; nil when the file or the job is missing.
 	AgentRunsOn, SyncRunsOn []string
+	// Privileged is set when the agent job's container runs with --privileged.
+	Privileged bool
 }
 
 // Migration is what moves from the image-mode workflows into project.yaml so that the repository

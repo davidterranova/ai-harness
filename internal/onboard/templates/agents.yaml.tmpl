@@ -32,8 +32,13 @@ jobs:
     runs-on: [[ .Agent.RunsOn ]]
     timeout-minutes: 55
 [[- if .Agent.ContainerOptions ]]
+[[- if .Agent.Privileged ]]
+    # --privileged comes from runners.agent.privileged in .ai-harness/project.yaml: the engine's
+    # sandbox (bwrap) does not start in this runner's job containers without it.
+[[- else ]]
     # The options let the engine's sandbox (bwrap) start in the job container on a hosted Ubuntu
     # runner, without --privileged (internal/sandbox/container-options of ai-harness).
+[[- end ]]
     container:
       image: [[ yamlString .Agent.Container ]]
       options: [[ yamlString .Agent.ContainerOptions ]]

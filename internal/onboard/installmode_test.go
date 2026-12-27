@@ -196,6 +196,10 @@ func TestTheAgentJobGetsWhatTheSandboxNeeds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	privileged, err := sandbox.ContainerOptions(sandbox.Privileged)
+	if err != nil {
+		t.Fatal(err)
+	}
 	gitea := forge.NewMemory(workflow.ExclusiveScopes)
 	tests := []struct {
 		name    string
@@ -211,6 +215,8 @@ func TestTheAgentJobGetsWhatTheSandboxNeeds(t *testing.T) {
 		{"github self-hosted with a job container", githubLike{}, project.Runner{RunsOn: []string{"self-hosted"}, Container: "golang:1.27-trixie"}, false, ""},
 		{"gitea ubuntu-latest", gitea, project.Runner{}, false, ""},
 		{"gitea ubuntu-latest with a job container", gitea, project.Runner{Container: "golang:1.27-trixie"}, false, ""},
+		{"gitea with a privileged job container", gitea, project.Runner{RunsOn: []string{"agent"}, Container: "golang:1.27-trixie", Privileged: true}, false, privileged},
+		{"github default runner with a privileged job container", githubLike{}, project.Runner{Container: "golang:1.27-trixie", Privileged: true}, false, privileged},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -253,6 +259,9 @@ func TestTheAgentJobGetsWhatTheSandboxNeeds(t *testing.T) {
 				}
 			default:
 				t.Errorf("container = %#v", c)
+			}
+			if tc.options != privileged && strings.Contains(raw, "options: \"--privileged") {
+				t.Errorf("a privileged container nobody asked for:\n%s", raw)
 			}
 			if tc.options == "" && strings.Contains(raw, "--security-opt") {
 				t.Errorf("container options where none are due:\n%s", raw)
