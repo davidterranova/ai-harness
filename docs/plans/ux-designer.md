@@ -107,7 +107,7 @@ Start order: 1 and 8 at once, then 2 and 3 in parallel, then 4, then 5 and 6, th
 | 5 | 3, 4 | | todo | |
 | 6 | 4 | | todo | |
 | 7 | 3 | | todo | |
-| 8 | – | `cluster repository` | in progress | |
+| 8 | – | cluster repository | done; to merge, then check from outside the network | local-k3s#366 |
 | 9 | 5 | | todo | |
 | 10 | 7, 8 | | todo | |
 
