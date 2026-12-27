@@ -342,6 +342,9 @@ type PullRequests interface {
 	DefaultBranch(ctx context.Context) (string, error)
 	// FindPullRequest returns the open pull request whose head is the branch, or ErrNotFound.
 	FindPullRequest(ctx context.Context, head string) (PullRequest, error)
+	// FindClosedPullRequest returns the latest pull request that was closed without being merged and
+	// whose head is the branch, deleted since or not, or ErrNotFound.
+	FindClosedPullRequest(ctx context.Context, head string) (PullRequest, error)
 	// ListPullRequests returns the open pull requests.
 	ListPullRequests(ctx context.Context) ([]PullRequest, error)
 	// ListMergedPullRequests returns the pull requests that were merged, never an open or a
