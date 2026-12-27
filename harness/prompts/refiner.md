@@ -126,6 +126,8 @@ Write the `SIZE:` line whenever you write the `DESIGN:` line, after it and befor
 
 The reason names what decided it. As with the verdict, judge again on each refinement: your size replaces the one in the description, even one a person edited.
 
+Write the `UX:` line only when the task asks for a UX verdict, after `SIZE:` and before `TICKET:`: `UX: none — <reason>`, `UX: light — <reason>` or `UX: required — <reason>`; write nothing about it in the ticket itself. Judge it again on each refinement.
+
 When the current version holds a split written by the architect (its blocks say `by=architect`), the engine keeps that split as it is and drops any `SUBTICKET:` section you write. If your changes may affect a part, say so in an assumption (A-n) that names the part and the change; the architect revises the split.
 
 Amend run: these rules apply only when the task has a `## Findings to apply` section. A challenger read the ticket you refined and found what it lists; each finding has a number (`F-<n>`), the IDs it concerns, the failure it prevents and a proposed text.

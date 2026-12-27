@@ -99,6 +99,9 @@ type refinement struct {
 	// Size is its size, nil when it gave none, and SizeProblem what is wrong with the size line.
 	Size        *sizeVerdict
 	SizeProblem string
+	// UX is the refiner's UX verdict, nil when it gave none, and UXProblem what is wrong with its line.
+	UX        *uxVerdict
+	UXProblem string
 }
 
 // parseRefinement reads a refiner's report: a SUMMARY line, an optional DESIGN: verdict line, a
@@ -123,6 +126,9 @@ func parseRefinement(text string) (refinement, bool) {
 		case sizeLine.MatchString(trimmed) && !found && out.Size == nil:
 			v, problem := parseSizeLine(sizeLine.FindStringSubmatch(trimmed)[1])
 			out.Size, out.SizeProblem = &v, problem
+		case uxLine.MatchString(trimmed) && !found && out.UX == nil:
+			v, problem := parseUXLine(uxLine.FindStringSubmatch(trimmed)[1])
+			out.UX, out.UXProblem = &v, problem
 		case ticketLine.MatchString(trimmed) && !found:
 			found = true
 			cur = &ticket
@@ -236,7 +242,7 @@ func refinedBody(rf refinement, original string) string {
 	var b strings.Builder
 	b.WriteString(rf.Ticket + "\n")
 	if rf.Verdict != nil {
-		b.WriteString("\n" + renderVerdict(*rf.Verdict, rf.Size) + "\n")
+		b.WriteString("\n" + renderVerdict(*rf.Verdict, rf.Size, rf.UX) + "\n")
 	}
 	if len(rf.Subtickets) > 0 {
 		b.WriteString("\n" + renderSplit(rf.Subtickets))
@@ -339,6 +345,9 @@ func (r *stateRun) refine(ctx context.Context) error {
 	if verdict.Ask {
 		retry = "Finish with the full report in the format of the task: a `SUMMARY:` line, a `DESIGN:` line with your verdict and its reason, a `SIZE:` line with the ticket's size and its reason, then `TICKET:` with every section of the template, then a `SUBTICKET: <title>` section per part if you propose a split."
 	}
+	if verdict.UX {
+		retry += " Give the `UX:` line too: " + uxLineHelp + "."
+	}
 	return r.runReport(ctx, task, "refinement", retry,
 		func(text string) ([]string, func() error, error) {
 			rf, ok := parseRefinement(text)
@@ -351,7 +360,10 @@ func (r *stateRun) refine(ctx context.Context) error {
 			if _, kept := architectSplitSection(r.is.Body); !kept && len(rf.Subtickets) > MaxSubtickets {
 				return nil, nil, fmt.Errorf("the refinement proposes %d sub-tickets; at most %d are allowed", len(rf.Subtickets), MaxSubtickets)
 			}
-			return rf.problems(verdict.Ask), func() error {
+			if !verdict.UX {
+				rf.UX, rf.UXProblem = nil, ""
+			}
+			return append(rf.problems(verdict.Ask), rf.uxProblems(verdict.UX)...), func() error {
 				return r.deliverRefinement(ctx, rf, previous, refineInput{base: base, original: original, verdict: verdict})
 			}, nil
 		})
@@ -376,6 +388,7 @@ func (r *stateRun) gatherRefine(base string) refineInputs {
 	in := refineInputs{original: original}
 	if _, ask := r.w.DesignRequiredTarget(r.state); ask {
 		in.verdict.Ask = true
+		in.verdict.UX = r.s.States.Project.Refinement.UX
 		in.verdict.Current, _ = verdictText(r.is.Body)
 		if v, ok := currentVerdict(r.is.Body); ok {
 			in.previous = &v
@@ -478,18 +491,20 @@ func (r *stateRun) deliverRefinement(ctx context.Context, rf refinement, previou
 		return err
 	}
 	if !r.challenged() {
-		report := r.refinementReport(w, previous)
-		note := r.refineMove(ctx, w, nil, false)
+		ux := r.critiqueUX(ctx, w, in, nil)
+		report := r.refinementReport(w, previous) + ux.section
+		note := r.refineMove(ctx, w, nil, false, ux.holds()...)
 		v := newReportView(report)
 		v.TLDR, v.Keep = rf.descriptionTLDR(), refinementKeep(report, nil)
-		v.Note, v.Tail = note, fmt.Sprintf("\n%s\n\n%s", r.reportClosing(), r.tag)
+		v.Note, v.Tail = note, fmt.Sprintf("\n%s%s\n\n%s", r.reportClosing(), ux.closing, r.tag)
 		s.setAgentLabel(ctx, number, "")
 		return s.finishRun(ctx, number, r.claim.ID, foldReport(v, reportLimit))
 	}
 	cr, final := r.challenge(ctx, w, in)
 	// Under refinement.challenge: risky, a round that is not risky was not due a challenge (FR-10).
-	note := r.refineMove(ctx, final, cr, r.notRisky(w) == "")
-	body := fitChallengedReport(cr, r.refinementReport(final, previous), final.Refinement.descriptionTLDR(), note, cr.closing(r), r.tag)
+	ux := r.critiqueUX(ctx, final, in, cr)
+	note := r.refineMove(ctx, final, cr, r.notRisky(w) == "", ux.holds()...)
+	body := fitChallengedReport(cr, r.refinementReport(final, previous)+ux.section, final.Refinement.descriptionTLDR(), note, cr.closing(r)+ux.closing, r.tag)
 	s.setAgentLabel(ctx, number, "")
 	return s.finishRun(ctx, number, r.claim.ID, body)
 }
@@ -529,7 +544,7 @@ func fitChallengedReport(cr *challengeRound, report, tldr, note, closing, tag st
 // note for the report. A ticket that `/ai design` sent here, never refined, is held (A-5). The move
 // goes where `/ai approve` would send the ticket: to the architect on a `required` verdict, on a version
 // that lets the engine make that move (feature@11), else to Todo (TD-1 of #552).
-func (r *stateRun) refineMove(ctx context.Context, w writtenRefinement, cr *challengeRound, due bool) string {
+func (r *stateRun) refineMove(ctx context.Context, w writtenRefinement, cr *challengeRound, due bool, more ...string) string {
 	to, _ := approvalTarget(r.w, r.state, w.Refinement.Verdict)
 	key := moveKey{entry: r.entry, round: r.round}
 	// #593 TD-3: under a `required` verdict the engine may send to the architect, the open `cut` and
@@ -554,7 +569,7 @@ func (r *stateRun) refineMove(ctx context.Context, w writtenRefinement, cr *chal
 		}
 	}
 	return r.s.advanceWith(ctx, r.is.Number, r.w, r.state, to, key, func() []string {
-		holds := refineHolds(w, cr, due, designAuto(r.w, r.state))
+		holds := append(refineHolds(w, cr, due, designAuto(r.w, r.state)), more...)
 		switch requested, err := r.s.designRequested(ctx, r.is); {
 		case err != nil:
 			holds = append(holds, "the engine could not tell whether `/ai design` sent the ticket here: "+oneLine(err.Error()))
@@ -579,6 +594,9 @@ func (r *stateRun) refinementReport(w writtenRefinement, previous *designVerdict
 	b.WriteString("\n\nThe description now holds the refined ticket; your original request is kept, collapsed, at the bottom.\n")
 	if rf.Verdict != nil {
 		writeVerdictReport(&b, *rf.Verdict, rf.Size, previous)
+		if rf.UX != nil {
+			fmt.Fprintf(&b, "\n**UX:** %s. %s\n", rf.UX.Value, rf.UX.Reason)
+		}
 	}
 	b.WriteString(assumptionsReport(rf.Ticket, r.policy.RefinerDecides))
 	switch n := len(rf.Subtickets); {

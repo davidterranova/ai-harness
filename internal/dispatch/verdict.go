@@ -101,10 +101,13 @@ func parseSizeLine(rest string) (v sizeVerdict, problem string) {
 
 // renderVerdict is the verdict block the engine writes in a body: the design verdict, then the size
 // on its own line when the report gave one.
-func renderVerdict(v designVerdict, size *sizeVerdict) string {
+func renderVerdict(v designVerdict, size *sizeVerdict, ux *uxVerdict) string {
 	text := fmt.Sprintf("%s\n**Design:** %s. %s\n", verdictBegin, v.normalised(), v.Reason)
 	if size != nil {
 		text += fmt.Sprintf("**Size:** %s. %s\n", size.Value, size.Reason)
+	}
+	if ux != nil {
+		text += fmt.Sprintf("**UX:** %s. %s\n", ux.Value, ux.Reason)
 	}
 	return text + verdictEnd
 }
@@ -162,7 +165,7 @@ func currentVerdict(body string) (designVerdict, bool) {
 			line = m[1]
 			break
 		}
-		if line == "" && !sizeBlockLine.MatchString(l) {
+		if line == "" && !sizeBlockLine.MatchString(l) && !uxBlockLine.MatchString(l) {
 			line = l
 		}
 	}
@@ -218,7 +221,9 @@ func withoutVerdict(text string) string {
 // verdictTask is what the refiner's task says about the design verdict: whether to give one (on a
 // workflow version that has the design_required move), and the block now in the description.
 type verdictTask struct {
-	Ask     bool
+	Ask bool
+	// UX asks for the UX verdict too (refinement.ux). It is set only with Ask: the block holds both.
+	UX      bool
 	Current string
 }
 
@@ -230,6 +235,9 @@ func verdictSection(v verdictTask) task {
 	}
 	text := "\n### Design verdict\n\nJudge whether this ticket needs a technical design by the architect before it is built, by the design criteria of your instructions. Give the verdict on a `DESIGN:` line between `SUMMARY:` and `TICKET:`: " + verdictLineHelp + ", with a one-line reason. On `/ai approve`, a ticket judged `required` goes to Architecture, where the architect designs it; any other goes on as it does today.\n\n" +
 		"Judge the ticket's size too, by the size criteria of your instructions, and give it on a `SIZE:` line between `SUMMARY:` and `TICKET:`: " + sizeLineHelp + ", with a one-line reason.\n\n"
+	if v.UX {
+		text += "Judge how much the ticket changes what a person sees or does on a screen, on a `UX:` line between `SUMMARY:` and `TICKET:`: " + uxLineHelp + ", with a one-line reason. `none`: no user interface changes. `light`: a label, a field or a column on a screen that exists. `required`: a new screen, a new flow or a changed navigation.\n\n"
+	}
 	if v.Current == "" {
 		text += "The description holds no verdict and no size yet.\n"
 	} else {

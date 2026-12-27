@@ -300,6 +300,10 @@ Open an issue with the **feature** template, or with no template; it gets the re
 
 For a bug, use the **Bug** template: what happens, what should happen, and how to see it. It lands in Triage on the Bugs board; comment `/ai reproduce` when you want an agent to prove it with a failing test. `/ai back` takes a ticket in Reproduce back to Triage, and one in Fix back to Confirm.
 
+### The UX critique
+
+With `refinement.ux: on` in `.ai-harness/project.yaml` (default `off`), on `feature@9` and later, the refiner also says how much a ticket changes the user interface: `UX: none`, `light` or `required`, kept in the description with the design verdict. On `light` or `required`, a `ux-critic` reads the refined ticket in the same job, as the person who will use the interface, and puts at most 5 points in the report. Nothing is applied: comment `/ai fix` with the points you want. Under `auto`, a critique with points keeps the ticket in Refinement. A round started by `/ai fix` is not read again. The run counts against the ticket's budget.
+
 ### Refine and approve a ticket
 
 A new feature ticket starts in Refinement. Within a few minutes the refiner either asks its questions (❓, `ai/needs-input`: reply in a plain comment) or replaces the description with the refined ticket and posts a 📝 report. Your original text stays at the bottom of the description, collapsed.

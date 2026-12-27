@@ -28,7 +28,7 @@ Three steps, each useful on its own:
 
 | # | Decision | Why |
 |---|---|---|
-| UX1 | **The refiner gives a UX verdict**, `UX: none \| light \| required — <reason>`, kept in the description between `ai-harness:ux-verdict` markers, where a person may edit it. It works like the design verdict (AR16). | One judgement routes both B and C, and costs no extra run. |
+| UX1 | **The refiner gives a UX verdict**, `UX: none \| light \| required — <reason>`, kept as a `**UX:**` line of the design verdict block, where a person may edit it. It is asked on `feature@9` and later. | One judgement routes both B and C, costs no extra run, and reuses the block's handling. |
 | UX2 | **B and C do not overlap.** `light` (a label, a field, one more column) gets the one-shot critique. `required` (a new screen, a new flow, a changed navigation) goes to the `UX` state. On a workflow with no `UX` state, `required` gets the critique. | A small change does not pay for a dialogue. |
 | UX3 | **The state is `ux`** (label `status/ux`, column `UX`), the agent `designer`, the command `/ai ux`, the capability `can.ux`. The order is Refinement → UX → Architecture → Todo, each optional step skippable. | Screens are settled before the technical design. A new `status/*` label is justified by a state of its own. |
 | UX4 | **A UX round always waits for a person**, under every involvement level, `auto` included. `/ai approve` then goes to Architecture or Todo by the design verdict. | The point of the step is that someone looks at it. |
@@ -40,6 +40,7 @@ Three steps, each useful on its own:
 | UX10 | **`userstore` and `local-k3s` prove the feature**, both already onboarded (decided by the owner, 2026-12-27). | A web application on Gitea, and Home Assistant cards in a private GitHub repository: two platforms, two kinds of interface. |
 | UX11 | **PNG previews are part of this feature, as its last code iteration** (decided by the owner, 2026-12-27). | The links are usable before them. |
 | UX12 | **A public route on the store's S3 API, limited to the mock-up bucket's path**, so that GitHub-hosted runners can upload and delete (decided by the owner, 2026-12-27). Writes and listing still need the keys; the rest of the S3 API stays on the local network. | `local-k3s` runs on GitHub-hosted runners. A self-hosted runner would have run a GitHub repository's agents inside the owner's network. |
+| UX13 | **The one-shot critique only reports**: nothing applies its points, and under `auto` a critique with points keeps the ticket in Refinement. | The person asked to be involved; `/ai fix` takes the points they want. |
 
 ## Contract
 
@@ -101,7 +102,7 @@ Start order: 1 and 8 at once, then 2 and 3 in parallel, then 4, then 5 and 6, th
 | WP | Depends on | Branch | Status | PR |
 |---|---|---|---|---|
 | 1 | – | `feat/ux-designer-wp1-refiner` | done; the real-CLI tests and the eval are still to run | #642 |
-| 2 | 1 | | todo | |
+| 2 | 1 | `feat/ux-designer-wp2-critic` | done; no real-CLI run yet | |
 | 3 | – | `feat/ux-designer-wp3-mockstore` | in progress | |
 | 4 | 2 | | todo | |
 | 5 | 3, 4 | | todo | |

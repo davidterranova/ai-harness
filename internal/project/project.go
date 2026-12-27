@@ -191,6 +191,9 @@ type RefinementSettings struct {
 	// Challenge is which refined tickets a challenger reads in the same job (refinement.challenge);
 	// Decode turns a missing key into ChallengeOff.
 	Challenge ChallengeMode
+	// UX is refinement.ux: the refiner judges how much a ticket changes the user interface, and a
+	// ux-critic reads the ones that do.
+	UX bool
 }
 
 // Decides reports whether the architect and the implementer decide open points on their own (the
@@ -248,6 +251,18 @@ func checkChallenge(v *challengeMode) (ChallengeMode, error) {
 		return m, nil
 	}
 	return "", fmt.Errorf("refinement.challenge: %q must be %s", string(*v), challengeValues)
+}
+
+// checkUX reads refinement.ux: missing means off, and only off and on pass. It is read as text, for
+// the same reason as refinement.challenge.
+func checkUX(v *challengeMode) (bool, error) {
+	switch {
+	case v == nil || *v == "off":
+		return false, nil
+	case *v == "on":
+		return true, nil
+	}
+	return false, fmt.Errorf("refinement.ux: %q must be off or on", string(*v))
 }
 
 // checkQuestions reads one question key (questions or refinement.questions): missing, null or empty
@@ -668,6 +683,7 @@ type fileModel struct {
 	Refinement struct {
 		Questions yaml.Node      `yaml:"questions"`
 		Challenge *challengeMode `yaml:"challenge"`
+		UX        *challengeMode `yaml:"ux"`
 	} `yaml:"refinement"`
 	Sandbox struct {
 		AllowDomains []string `yaml:"allow_domains"`
@@ -990,6 +1006,9 @@ func Decode(raw []byte) (Config, error) {
 		return Config{}, fmt.Errorf("project config: %w", err)
 	}
 	if cfg.Refinement.Challenge, err = checkChallenge(m.Refinement.Challenge); err != nil {
+		return Config{}, fmt.Errorf("project config: %w", err)
+	}
+	if cfg.Refinement.UX, err = checkUX(m.Refinement.UX); err != nil {
 		return Config{}, fmt.Errorf("project config: %w", err)
 	}
 	if b := cfg.TicketBudgetUSD; b != nil && *b < 0 {
