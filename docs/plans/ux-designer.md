@@ -100,7 +100,7 @@ Start order: 1 and 8 at once, then 2 and 3 in parallel, then 4, then 5 and 6, th
 
 | WP | Depends on | Branch | Status | PR |
 |---|---|---|---|---|
-| 1 | – | `feat/ux-designer-wp1-refiner` | in progress | |
+| 1 | – | `feat/ux-designer-wp1-refiner` | done; the real-CLI tests and the eval are still to run | #642 |
 | 2 | 1 | | todo | |
 | 3 | – | `feat/ux-designer-wp3-mockstore` | in progress | |
 | 4 | 2 | | todo | |
