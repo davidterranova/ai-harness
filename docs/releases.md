@@ -25,6 +25,10 @@ A change that needs action in onboarded repositories adds a **release note**: a 
 
 Pending release notes are in `docs/releases.d/`, one file per change: the release gathers them into its section below.
 
+## v0.16.0
+
+- **Onboarded repositories propose their own upgrades (#635).** The upgrade to this release adds a workflow, `harness-upgrade.yaml`: once a day it looks for a newer release, and the bot opens the pull request that moves the repository to it. Merge it to upgrade, or close it to decline that release; the next one is proposed. Nothing is merged for you ([upgrade pull requests](onboarding.md#upgrade-pull-requests)). The job runs the new release with the bot's token before you have read the pull request. **Action:** upgrade to this release by hand once, with `harness upgrade`; later releases come as pull requests. On GitHub, check that the App has the **Workflows** permission, or the job fails. To get no proposals, set `upgrades: off` in `.ai-harness/project.yaml`, only once the repository runs this release: an older engine refuses the key.
+
 ## v0.15.2
 
 - **Agents get the files attached to a ticket (#631).** Before each run, the engine downloads the images, PDF and text files attached to the texts of the task, and the agent opens them with `Read`. On GitHub, documents of a private repository stay out of an App's reach: only their images are given ([Attachments](usage.md#attachments)). **Action:** no change needed.
