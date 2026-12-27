@@ -25,6 +25,10 @@ A change that needs action in onboarded repositories adds a **release note**: a 
 
 Pending release notes are in `docs/releases.d/`, one file per change: the release gathers them into its section below.
 
+## v0.16.1
+
+- **The agent container's docker options are a setting, and upgrades keep them (#637, #638).** `runners.agent.options` in `.ai-harness/project.yaml` holds the options of the agent job's container, such as the `--privileged` the sandbox needs in a VM ([the sandbox on the agent runner](onboarding.md#the-sandbox-on-the-agent-runner)). **Action:** no change needed. If you added options by hand to `agents.yaml`, the upgrade to this release moves them into `project.yaml` in its pull request: check that they are there before you merge. An upgrade by hand (changing `HARNESS_VERSION` yourself) leaves `agents.yaml` as it is.
+
 ## v0.16.0
 
 - **Onboarded repositories propose their own upgrades (#635).** The upgrade to this release adds a workflow, `harness-upgrade.yaml`: once a day it looks for a newer release, and the bot opens the pull request that moves the repository to it. Merge it to upgrade, or close it to decline that release; the next one is proposed. Nothing is merged for you ([upgrade pull requests](onboarding.md#upgrade-pull-requests)). The job runs the new release with the bot's token before you have read the pull request. **Action:** upgrade to this release by hand once, with `harness upgrade`; later releases come as pull requests. On GitHub, check that the App has the **Workflows** permission, or the job fails. To get no proposals, set `upgrades: off` in `.ai-harness/project.yaml`, only once the repository runs this release: an older engine refuses the key.
