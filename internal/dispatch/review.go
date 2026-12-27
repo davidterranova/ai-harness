@@ -330,7 +330,7 @@ func (r *stateRun) gatherReview(ctx context.Context, pr forge.PullRequest, revie
 		in.parent = true
 		_, in.fixable = r.w.FixPartTarget(r.state)
 	}
-	in.task = in.task.and(s.ciFailureTask(ctx, number, reviewed, true)...)
+	in.task = in.task.and(s.ciFailureTask(ctx, number, reviewed, ciOfReview)...)
 	return in, nil
 }
 
@@ -369,7 +369,8 @@ func (r *stateRun) openFixPart(ctx context.Context, pr forge.PullRequest, entry 
 	if err != nil {
 		return "", err
 	}
-	won, err := s.claimFixRound(ctx, number, entry, sourceReview, rv.ID)
+	commit := s.reviewFixCommit(rv, pr, number, entry)
+	won, err := s.claimFixRound(ctx, number, entry, sourceReview, rv.ID, commit)
 	if err != nil {
 		return "", err
 	}
@@ -377,6 +378,7 @@ func (r *stateRun) openFixPart(ctx context.Context, pr forge.PullRequest, entry 
 		return "Changes requested: another job is already opening the fix part for this review.", nil
 	}
 	src := fixSourceOf(rv, pr)
+	src.Commit = commit
 	part, err := s.finishFixRound(ctx, r.is, r.w, r.state, pr.Head, entry, src)
 	if err != nil {
 		return "", err
@@ -560,7 +562,7 @@ func (s *Service) reviewFixPart(ctx context.Context, is forge.Issue, w workflow.
 		return false, s.noteFixRoundOpen(ctx, n, entry, fixSource{Kind: sourceReview, ID: rv.ID, Author: rv.Author})
 	}
 	build := func() (fixSource, error) { return s.humanReviewSource(ctx, rv, pr, entered) }
-	part, src, won, err := s.openHumanFix(ctx, is, w, state, parent, entry, sourceReview, rv.ID, build)
+	part, src, won, err := s.openHumanFix(ctx, is, w, state, parent, entry, sourceReview, rv.ID, s.reviewFixCommit(rv, pr, n, entry), build)
 	switch {
 	case err != nil:
 		return false, err
@@ -766,7 +768,7 @@ func (s *Service) fixOnParent(ctx context.Context, number int64, cmd Command, is
 	}
 	entry := entryID(events, state.Label)
 	build := func() (fixSource, error) { return commentSource(cmd.CommentID, cmd.Author, cmd.Args, pr), nil }
-	part, src, won, err := s.openHumanFix(ctx, is, w, state, parent, entry, sourceComment, cmd.CommentID, build)
+	part, src, won, err := s.openHumanFix(ctx, is, w, state, parent, entry, sourceComment, cmd.CommentID, s.headFixCommit(ctx, pr), build)
 	switch {
 	case err != nil:
 		return true, err

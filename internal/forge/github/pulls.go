@@ -266,6 +266,7 @@ type apiReview struct {
 	Body        string    `json:"body"`
 	SubmittedAt time.Time `json:"submitted_at"`
 	HTMLURL     string    `json:"html_url"`
+	CommitID    string    `json:"commit_id"`
 }
 
 // reviewStates maps GitHub's review states to the port's; a pending review is not submitted.
@@ -288,7 +289,7 @@ func (c *Client) ListReviews(ctx context.Context, number int64) ([]forge.Review,
 		if !ok {
 			continue
 		}
-		out = append(out, forge.Review{ID: r.ID, Author: r.User.Login, State: state, Body: r.Body, SubmittedAt: r.SubmittedAt, URL: r.HTMLURL})
+		out = append(out, forge.Review{ID: r.ID, Author: r.User.Login, State: state, Body: r.Body, SubmittedAt: r.SubmittedAt, URL: r.HTMLURL, Commit: r.CommitID})
 	}
 	return out, nil
 }

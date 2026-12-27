@@ -380,12 +380,13 @@ func (s *Service) grantFixPart(ctx context.Context, number int64, cmd Command, i
 	if err != nil {
 		return fmt.Errorf("list comments of #%d: %w", ticket, err)
 	}
+	commit := s.reviewFixCommit(plan.review, plan.pr, ticket, plan.entry)
 	_, kind, source, open := fixRoundClaim(comments, s.Bot, ticket, plan.entry)
 	switch {
 	case open && (kind != sourceReview || source != plan.review.ID):
 		return s.lostToFixRound(ctx, number, ticket, cmd, grantID)
 	case !open:
-		won, err := s.claimFixRound(ctx, ticket, plan.entry, sourceReview, plan.review.ID)
+		won, err := s.claimFixRound(ctx, ticket, plan.entry, sourceReview, plan.review.ID, commit)
 		if err != nil {
 			return err
 		}
@@ -398,6 +399,7 @@ func (s *Service) grantFixPart(ctx context.Context, number int64, cmd Command, i
 		return err
 	}
 	src := fixSourceOf(plan.review, plan.pr)
+	src.Commit = commit
 	if plan.back.OnEnter != nil {
 		src.Override = partOverrideMarker(cmd, number, plan.back.OnEnter.Agent)
 	}

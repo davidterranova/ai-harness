@@ -288,6 +288,33 @@ func (s *Service) pendingOverride(ctx context.Context, is forge.Issue, comments 
 	return s.partOverride(ctx, is, agentName)
 }
 
+// lastFixPartMarker reads the last fix-part marker of an issue's body, the engine's own in a fix part:
+// it follows every text the body quotes. tail is the body from that marker on.
+func lastFixPartMarker(body string) (parent, entry int64, tail string, ok bool) {
+	i := strings.LastIndex(body, partOverrideStart)
+	if i < 0 {
+		return 0, 0, "", false
+	}
+	tail = body[i:]
+	m := fixPartTag.FindStringSubmatch(tail)
+	if m == nil {
+		return 0, 0, "", false
+	}
+	parent, _ = strconv.ParseInt(m[1], 10, 64)
+	entry, _ = strconv.ParseInt(m[2], 10, 64)
+	return parent, entry, tail, true
+}
+
+// isFixPart reports whether issue number is the fix part a marker names: the parent's part for that stay
+// in review. A parent that is gone has none.
+func (s *Service) isFixPart(ctx context.Context, number, parent, entry int64) (bool, error) {
+	found, ok, err := s.findFixPart(ctx, parent, entry)
+	if err != nil && !errors.Is(err, forge.ErrNotFound) {
+		return false, fmt.Errorf("the fix part of #%d: %w", parent, err)
+	}
+	return ok && found.Number == number, nil
+}
+
 // partOverride reads the override the engine wrote in a fix part's body for an agent. Anyone who can
 // write an issue body can write the marker, so it counts only when all of these hold (NFR-2):
 //   - it follows the part's own marker, which follows every text the body quotes from a review;
@@ -300,31 +327,23 @@ func (s *Service) pendingOverride(ctx context.Context, is forge.Issue, comments 
 // A grant record of an engine that did not record the flags falls back to resolving the command's
 // `--model` again, which must give the body's model id.
 func (s *Service) partOverride(ctx context.Context, is forge.Issue, agentName string) (Override, bool, error) {
-	i := strings.LastIndex(is.Body, partOverrideStart)
-	if i < 0 {
-		return Override{}, false, nil
-	}
-	tail := is.Body[i:]
-	part := fixPartTag.FindStringSubmatch(tail)
+	parent, entry, tail, marked := lastFixPartMarker(is.Body)
 	var m []string
 	for _, x := range partOverrideTag.FindAllStringSubmatch(tail, -1) {
 		if x[1] == agentName {
 			m = x
 		}
 	}
-	if part == nil || m == nil {
+	if !marked || m == nil {
 		return Override{}, false, nil
 	}
-	parent, _ := strconv.ParseInt(part[1], 10, 64)
-	entry, _ := strconv.ParseInt(part[2], 10, 64)
 	cmd, _ := strconv.ParseInt(m[2], 10, 64)
 	on, _ := strconv.ParseInt(m[3], 10, 64)
 	o := Override{Model: m[4], Effort: m[5]}
-	found, ok, err := s.findFixPart(ctx, parent, entry)
-	if err != nil && !errors.Is(err, forge.ErrNotFound) {
-		return Override{}, false, fmt.Errorf("the fix part of #%d: %w", parent, err)
+	trusted, err := s.isFixPart(ctx, is.Number, parent, entry)
+	if err != nil {
+		return Override{}, false, err
 	}
-	trusted := ok && found.Number == is.Number
 	if trusted {
 		recorded, has, err := s.grantFlags(ctx, parent, cmd, on)
 		if err != nil {

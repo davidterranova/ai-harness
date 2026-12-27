@@ -134,6 +134,8 @@ type Review struct {
 	SubmittedAt time.Time
 	// URL is the link to the review on the platform.
 	URL string
+	// Commit is the commit the review was submitted on, as the platform gives it; "" when it gives none.
+	Commit string
 }
 
 // PullRequest is a pull request between two branches of the repository.

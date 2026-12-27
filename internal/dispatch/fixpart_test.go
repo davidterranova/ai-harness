@@ -541,7 +541,7 @@ func TestTheOldestClaimOfAFixRoundWins(t *testing.T) {
 	mem, svc := v8Setup(t, &scriptRunner{}, &fakeWork{})
 	mem.AddComment(5, "ai-bot", "claim\n\n"+fmt.Sprintf(fixRoundFmt, 5, 1, sourceReview, 76))
 
-	won, err := svc.claimFixRound(ctx, 5, 1, sourceReview, 77)
+	won, err := svc.claimFixRound(ctx, 5, 1, sourceReview, 77, fixCommit{})
 	if err != nil || won {
 		t.Fatalf("claimFixRound = %t, %v; the older claim wins", won, err)
 	}

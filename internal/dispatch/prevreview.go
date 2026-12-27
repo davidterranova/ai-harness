@@ -83,15 +83,11 @@ func readPriorReview(rv forge.Review, body string, ticket int64) (priorReview, b
 	p := priorReview{ID: rv.ID, URL: rv.URL}
 	text := body
 	marked := false
-	if all := reviewMarker.FindAllStringSubmatchIndex(body, -1); len(all) > 0 {
-		loc := all[len(all)-1]
-		text = body[:loc[0]]
-		if body[loc[2]:loc[3]] == strconv.FormatInt(ticket, 10) {
+	if m, ok := lastReviewMarker(body); ok {
+		text = body[:m.At]
+		if m.Ticket == ticket {
 			marked = true
-			p.Round, _ = strconv.Atoi(body[loc[6]:loc[7]])
-			if loc[8] >= 0 {
-				p.Head = reviewedCommit(body[loc[8]:loc[9]])
-			}
+			p.Round, p.Head = m.Round, reviewedCommit(m.Head)
 		}
 	}
 	if !marked {
