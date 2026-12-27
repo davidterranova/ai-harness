@@ -102,6 +102,7 @@ func Run(t *testing.T, setup func(t *testing.T) Fixture) {
 		{"branch contains", checkBranchContains},
 		{"delete branch", checkDeleteBranch},
 		{"files", checkFiles},
+		{"attachments", checkAttachments},
 		{"tags", checkTags},
 		{"access", checkAccess},
 		{"platform", checkPlatform},
@@ -1355,6 +1356,18 @@ func checkFiles(t *testing.T, f Fixture) {
 	}
 	if f.Admin != nil {
 		_ = f.Admin.DeleteBranch(ctx, branch) // tidy a live scratch repository; not part of the check
+	}
+}
+
+// An adapter reads its own platform's attachments only: a link to another site is not one, and is
+// refused when asked for.
+func checkAttachments(t *testing.T, f Fixture) {
+	const other = "https://example.com/attachments/0c7fa0bd-64cd-4a91-a96a-ad0f3241fd3d"
+	if got := f.Forge.FindAttachments("![x](" + other + ") and " + other); len(got) != 0 {
+		t.Errorf("attachments of another site = %+v, want none", got)
+	}
+	if data, err := f.Forge.ReadAttachment(context.Background(), other, 1<<20); err == nil {
+		t.Errorf("read of another site's URL returned %d bytes, want an error", len(data))
 	}
 }
 

@@ -115,18 +115,26 @@ func (s section) whole() string {
 // same part with the same text maps to the same file in every call of a run (A-6, EC-5).
 func (s section) fileName() string {
 	sum := sha256.Sum256([]byte(s.whole()))
-	var slug strings.Builder
+	return slug(s.name) + "-" + hex.EncodeToString(sum[:])[:12] + ".md"
+}
+
+// slug is name in lower-case letters, digits and single hyphens, 60 bytes at most: safe in a file name.
+func slug(name string) string {
+	var b strings.Builder
 	dash := false
-	for _, r := range strings.ToLower(s.name) {
+	for _, r := range strings.ToLower(name) {
+		if b.Len() == 60 {
+			break
+		}
 		if r >= 'a' && r <= 'z' || r >= '0' && r <= '9' {
-			slug.WriteRune(r)
+			b.WriteRune(r)
 			dash = false
-		} else if !dash && slug.Len() > 0 {
-			slug.WriteByte('-')
+		} else if !dash && b.Len() > 0 {
+			b.WriteByte('-')
 			dash = true
 		}
 	}
-	return strings.TrimSuffix(slug.String(), "-") + "-" + hex.EncodeToString(sum[:])[:12] + ".md"
+	return strings.TrimSuffix(b.String(), "-")
 }
 
 // whereWhole is what a cut or left-out note adds when the section's whole text is in a file of the
@@ -423,6 +431,8 @@ const (
 	ciKeptPart = "the note on the kept CI changes"
 	// limitsPart is the call's turn limit and time, which runAgent adds at the end of every task.
 	limitsPart = "the limits of this run"
+	// attachmentsPart is the list of the attachments the engine downloaded, which runAgent adds before it.
+	attachmentsPart = "the attachments"
 	// The parts of the implementer's round.
 	instructionsPart   = "the instructions"
 	ticketBodyPart     = "the ticket's description"

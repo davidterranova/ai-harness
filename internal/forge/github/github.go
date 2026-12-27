@@ -127,13 +127,27 @@ func (c *Client) do(ctx context.Context, method, path string, body, out any) err
 	return c.call(ctx, auth, method, path, body, out)
 }
 
-// call makes one API request with the given Authorization header value.
+// call makes one API request with the given Authorization header value, and decodes its JSON answer.
 func (c *Client) call(ctx context.Context, auth, method, path string, body, out any) error {
+	raw, err := c.raw(ctx, auth, method, path, body)
+	if err != nil {
+		return err
+	}
+	if out != nil && len(raw) > 0 {
+		if err := json.Unmarshal(raw, out); err != nil {
+			return fmt.Errorf("github: %s %s: decode: %w", method, path, err)
+		}
+	}
+	return nil
+}
+
+// raw is call that returns the answer's body as it is: the Markdown API answers with HTML.
+func (c *Client) raw(ctx context.Context, auth, method, path string, body any) ([]byte, error) {
 	var rd io.Reader
 	if body != nil {
 		raw, err := json.Marshal(body)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		rd = bytes.NewReader(raw)
 	}
@@ -143,7 +157,7 @@ func (c *Client) call(ctx context.Context, auth, method, path string, body, out 
 	}
 	req, err := http.NewRequestWithContext(ctx, method, target, rd)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if auth != "" {
 		req.Header.Set("Authorization", auth)
@@ -155,22 +169,17 @@ func (c *Client) call(ctx context.Context, auth, method, path string, body, out 
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return fmt.Errorf("github: %s %s: %w", method, path, err)
+		return nil, fmt.Errorf("github: %s %s: %w", method, path, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	raw, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if resp.StatusCode >= 300 {
-		return apiError(method, path, resp.StatusCode, raw)
+		return nil, apiError(method, path, resp.StatusCode, raw)
 	}
-	if out != nil && len(raw) > 0 {
-		if err := json.Unmarshal(raw, out); err != nil {
-			return fmt.Errorf("github: %s %s: decode: %w", method, path, err)
-		}
-	}
-	return nil
+	return raw, nil
 }
 
 // apiError is the error of a non-2xx answer, with the message of its JSON body, or the body itself.

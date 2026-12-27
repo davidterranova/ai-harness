@@ -650,6 +650,7 @@ type Forge interface {
 	Parts
 	Platform
 	Files
+	Attachments
 	Branches
 	Runs
 	CI
