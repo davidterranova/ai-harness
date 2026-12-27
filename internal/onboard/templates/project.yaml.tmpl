@@ -31,6 +31,8 @@ runners:
     container: [[ yamlString .Agent.Container ]]   # the image the job runs in, with the toolchain
 [[- if .Agent.OwnOptions ]]
     options: [[ yamlString .Agent.OwnOptions ]]   # the docker options of the container
+[[- else ]]
+    # options: --privileged        # docker options, when the sandbox needs them (docs/onboarding.md; after v0.16.0)
 [[- end ]]
 [[- else ]]
     # container: golang:1.27       # an image to run the job in, with the toolchain

@@ -672,7 +672,7 @@ func TestRunners(t *testing.T) {
 }
 
 func equalRunner(a, b Runner) bool {
-	return slices.Equal(a.RunsOn, b.RunsOn) && a.Container == b.Container && slices.Equal(a.Setup, b.Setup)
+	return slices.Equal(a.RunsOn, b.RunsOn) && a.Container == b.Container && a.Options == b.Options && slices.Equal(a.Setup, b.Setup)
 }
 
 func TestUpgrades(t *testing.T) {
