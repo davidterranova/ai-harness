@@ -137,7 +137,7 @@ func (d designReport) descriptionTLDR() string {
 const archDecidedHead = "**Decided by the architect**, where no person chose. To overturn one, comment `/ai fix TD-n: O-m` with the option you want"
 
 // engineMarkers are what the engine writes into a body and reads back: the agent must not write them.
-var engineMarkers = []string{designBegin, designEnd, verdictBegin, verdictEnd, originalBegin, originalEnd, subticketBegin, subticketEnd, tldrBegin, tldrEnd, fullBegin, fullEnd}
+var engineMarkers = []string{designBegin, designEnd, verdictBegin, verdictEnd, originalBegin, originalEnd, subticketBegin, subticketEnd, tldrBegin, tldrEnd, fullBegin, fullEnd, uxBegin, uxEnd}
 
 // splitProblems lists what keeps the architect's split from being delivered (FR-28, FR-29): each part
 // follows the template and ends with its technical design slice; the parts cover every FR and AC of
@@ -328,8 +328,12 @@ func currentDesign(body string) (string, bool) {
 // renderDesign is the design block the engine writes for a design text.
 func renderDesign(text string) string { return designBegin + "\n" + text + "\n" + designEnd }
 
-// withoutDesign removes the design block from the refined part of a body.
+// withoutDesign removes the design blocks, the interface's and the architect's, from the refined
+// part of a body.
 func withoutDesign(refined string) string {
+	if start, end, ok := findUX(refined); ok {
+		refined = strings.TrimSpace(strings.TrimSpace(refined[:start]) + "\n\n" + strings.TrimSpace(refined[end:]))
+	}
 	start, end, ok := findDesign(refined)
 	if !ok {
 		return refined
@@ -406,6 +410,7 @@ func (r *stateRun) design(ctx context.Context) error {
 	refined := refinedTicket(r.is.Body)
 	handed := r.s.handedFor(r.is.Number, r.comments, r.w, r.state) // #593 TD-2
 	task := withHanded(DesignTask(r.s.Repo, r.is, r.comments, base, refined, current, original, currentSplit(r.is.Body), r.answer), handed)
+	task = append(task, uxSection(r.is.Body)...)
 	return r.runReport(ctx, task, "design",
 		"Finish with the full report in the format of the task: a `SUMMARY:` line, a `SPLIT:` line if you write a split, then `DESIGN:` with every section of the template, from `## Technical design` to `### Risks and open questions`, then a `SUBTICKET: <title>` section per part if you write a split.",
 		func(text string) ([]string, func() error, error) {

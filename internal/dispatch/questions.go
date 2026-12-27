@@ -60,6 +60,8 @@ func questionRules(agents agent.Config, hook *workflow.Hook, proj project.Policy
 func withQuestionRules(agents agent.Config, a agent.Agent, proj project.Policy) (agent.Agent, error) {
 	var files []string
 	switch {
+	case a.CanUX:
+		files = append(files, questionsPrompt)
 	case a.CanDesign:
 		files = append(files, questionsPrompt)
 		if proj.Decides {
@@ -87,7 +89,7 @@ func implementsWork(a agent.Agent) bool { return a.CanOpenPR && !a.CanReproduce 
 
 // offersOK reports whether the agent's questions carry a recommendation, so that its question comment
 // ends with okLine: the refiner's, the architect's and the implementer's (A-4).
-func offersOK(a agent.Agent) bool { return a.CanRefine || a.CanDesign || implementsWork(a) }
+func offersOK(a agent.Agent) bool { return a.CanRefine || a.CanDesign || a.CanUX || implementsWork(a) }
 
 // plainOK matches a reply that is only `ok`, in any case, with one trailing `.` or `!` (A-5).
 var plainOK = regexp.MustCompile(`(?i)^\s*ok[.!]?\s*$`)

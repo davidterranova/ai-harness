@@ -74,6 +74,10 @@ const EventFixPartOpened = "fix_part_opened"
 // refiner judged to need a technical design to the state where the architect works.
 const EventDesignRequired = "design_required"
 
+// EventUXRequired is the event `/ai approve` raises when it sends a refined ticket whose UX verdict
+// is `required` to the state where the designer works.
+const EventUXRequired = "ux_required"
+
 // EventAutoApproved is the event of an approval the engine makes itself under the `auto` involvement
 // level, once a round ends cleanly: to where `/ai approve` would send the ticket (feature@10:
 // Refinement and Architecture to Todo; feature@11 also Refinement to Architecture on a `required`
@@ -162,6 +166,12 @@ func (w Workflow) EventTarget(from State, event string) (State, bool) {
 	return w.eventTarget(from, event)
 }
 
+// UXRequiredTarget is the state the ux_required event moves a ticket to from the given state. False
+// when the workflow has no such transition from there (feature@11 and earlier).
+func (w Workflow) UXRequiredTarget(from State) (State, bool) {
+	return w.eventTarget(from, EventUXRequired)
+}
+
 // EngineMove is a move the engine makes by itself under the `auto` involvement level: its event
 // (EventAutoApproved or EventAutoStarted), the state it leads to, and whether that state is where
 // the design_required event leads from the same state (the move a `required` design verdict selects).
@@ -169,6 +179,8 @@ type EngineMove struct {
 	Event  string
 	To     State
 	Design bool
+	// UX says that it is where the ux_required event leads from the same state.
+	UX bool
 }
 
 // EngineMoves lists every move out of from that the auto_approved or auto_started event makes, in the
@@ -176,6 +188,7 @@ type EngineMove struct {
 // `required` verdict, to Architecture.
 func (w Workflow) EngineMoves(from State) []EngineMove {
 	design, gated := w.DesignRequiredTarget(from)
+	ux, hasUX := w.UXRequiredTarget(from)
 	var out []EngineMove
 	for _, t := range w.Transitions {
 		if t.From != from.ID {
@@ -186,7 +199,7 @@ func (w Workflow) EngineMoves(from State) []EngineMove {
 				continue
 			}
 			if to, ok := w.StateByID(t.To); ok {
-				out = append(out, EngineMove{Event: event, To: to, Design: gated && to.ID == design.ID})
+				out = append(out, EngineMove{Event: event, To: to, Design: gated && to.ID == design.ID, UX: hasUX && to.ID == ux.ID})
 			}
 		}
 	}
@@ -249,6 +262,7 @@ type Move struct {
 const (
 	VerbStart     = "start"
 	VerbDesign    = "design"
+	VerbUX        = "ux"
 	VerbRefine    = "refine"
 	VerbReproduce = "reproduce"
 	VerbApprove   = "approve"
@@ -262,6 +276,10 @@ var moveVerbs = map[[2]string]string{
 	{"todo", "in-progress"}:        VerbStart,
 	{"refinement", "architecture"}: VerbDesign,
 	{"todo", "architecture"}:       VerbDesign,
+	{"refinement", "ux"}:           VerbUX,
+	{"todo", "ux"}:                 VerbUX,
+	{"ux", "refinement"}:           VerbRefine,
+	{"ux", "architecture"}:         VerbDesign,
 	{"todo", "refinement"}:         VerbRefine,
 	{"architecture", "refinement"}: VerbRefine,
 	{"triage", "reproduce"}:        VerbReproduce,
@@ -505,14 +523,27 @@ func (w Workflow) ambiguousEvents() []ambiguousEvent {
 		if len(to) < 2 {
 			continue
 		}
-		if k.event == EventAutoApproved && len(to) == 2 {
-			if design, ok := w.DesignRequiredTarget(State{ID: k.from}); ok && slices.Contains(to, design.ID) {
-				continue
-			}
+		if k.event == EventAutoApproved && w.verdictsSelect(State{ID: k.from}, to) {
+			continue
 		}
 		out = append(out, ambiguousEvent{from: k.from, event: k.event, targets: to})
 	}
 	return out
+}
+
+// verdictsSelect tells whether the engine can pick one of the targets by the refiner's verdicts: each
+// but one is the design_required or the ux_required target of from.
+func (w Workflow) verdictsSelect(from State, targets []string) bool {
+	unselected := 0
+	design, gated := w.DesignRequiredTarget(from)
+	ux, hasUX := w.UXRequiredTarget(from)
+	for _, to := range targets {
+		isDesign, isUX := gated && to == design.ID, hasUX && to == ux.ID
+		if !isDesign && !isUX {
+			unselected++
+		}
+	}
+	return (gated || hasUX) && unselected == 1
 }
 
 // Ref names one version of a workflow, written name@version.

@@ -165,6 +165,9 @@ type Agent struct {
 	// CanDesign: the agent designs a refined ticket, read-only; the engine writes the design into the
 	// issue body between the design markers.
 	CanDesign bool
+	// CanUX: the agent designs the interface of a refined ticket with a person, read-only; the engine
+	// writes the design into the issue body.
+	CanUX bool
 	// Delegate is whether the agent delegates bulky work to subagents (see Config.Plan). When it is
 	// not, DelegateOffReason is the reason the catalog gives.
 	Delegate          bool
@@ -415,7 +418,7 @@ func (c Config) CLIVersion() (string, error) {
 // feedback `/ai fix` apply to. An agent that is not defined does not.
 func (c Config) Plans(name string) bool {
 	a, err := c.Agent(name)
-	return err == nil && (a.CanRefine || a.CanDesign)
+	return err == nil && (a.CanRefine || a.CanDesign || a.CanUX)
 }
 
 // Names returns the agent names.
@@ -474,6 +477,7 @@ type agentFile struct {
 		Reproduce bool `yaml:"reproduce"`
 		Refine    bool `yaml:"refine"`
 		Design    bool `yaml:"design"`
+		UX        bool `yaml:"ux"`
 	} `yaml:"can"`
 }
 
@@ -615,9 +619,10 @@ func build(d definition, claude Claude) (Agent, error) {
 		Allow: af.Tools.Allow, Deny: af.Tools.Deny, CanComment: af.Can.Comment,
 		CanOpenPR: af.Can.OpenPR, CanReview: af.Can.Review, CanReproduce: af.Can.Reproduce, CanRefine: af.Can.Refine,
 		CanDesign: af.Can.Design,
+		CanUX:     af.Can.UX,
 	}
-	if n := countTrue(a.CanOpenPR, a.CanReview, a.CanReproduce, a.CanRefine, a.CanDesign); n > 1 {
-		return Agent{}, errors.New("can: an agent does one of open_pr, review, reproduce, refine and design, not several")
+	if n := countTrue(a.CanOpenPR, a.CanReview, a.CanReproduce, a.CanRefine, a.CanDesign, a.CanUX); n > 1 {
+		return Agent{}, errors.New("can: an agent does one of open_pr, review, reproduce, refine, design and ux, not several")
 	}
 	if af.Model != "" {
 		if a.Model, err = resolveModel(af.Model, claude.Models); err != nil {

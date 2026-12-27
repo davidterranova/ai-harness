@@ -545,6 +545,7 @@ func (r *stateRun) amend(ctx context.Context, cr *challengeRound, first writtenR
 		if !verdict.Ask {
 			rf.Verdict, rf.VerdictProblem = nil, ""
 		}
+		rf.UX = first.Refinement.UX // the findings are not about the interface: its verdict stands
 		problems := rf.problems(verdict.Ask)
 		if !ids.architect && len(rf.Subtickets) > MaxSubtickets {
 			problems = append(problems, fmt.Sprintf("The report proposes %d sub-tickets; at most %d are allowed.", len(rf.Subtickets), MaxSubtickets))
