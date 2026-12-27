@@ -6,12 +6,14 @@
           [[ .DownloadSecret ]]: ${{ secrets.[[ .DownloadSecret ]] }}
         run: |
           base="${HARNESS_DOWNLOAD_URL:-[[ .DownloadURL ]]}"
-          installer="$(mktemp)"
+[[ template "fetch_installer" . ]]
+          sh "$installer" "$HARNESS_VERSION"
+[[- end ]]
+[[- define "fetch_installer" ]]          installer="$(mktemp)"
           if [ -n "${[[ .DownloadSecret ]]:-}" ]; then
             printf 'header = "Authorization: token %s"\n' "$[[ .DownloadSecret ]]" |
               curl -fsSL --retry 3 -K - -o "$installer" "${base%/}/$HARNESS_VERSION/install.sh"
           else
             curl -fsSL --retry 3 -o "$installer" "${base%/}/$HARNESS_VERSION/install.sh"
           fi
-          sh "$installer" "$HARNESS_VERSION"
 [[- end ]]

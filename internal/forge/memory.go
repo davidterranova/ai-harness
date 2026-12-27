@@ -727,6 +727,17 @@ func (m *Memory) FindPullRequest(_ context.Context, head string) (PullRequest, e
 	return PullRequest{}, fmt.Errorf("pull request from %s: %w", head, ErrNotFound)
 }
 
+func (m *Memory) FindClosedPullRequest(_ context.Context, head string) (PullRequest, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for i := len(m.Pulls) - 1; i >= 0; i-- { // numbers grow along the slice
+		if pr := m.Pulls[i]; pr.Head == head && !pr.Open && !pr.Merged && !pr.Fork {
+			return pr, nil
+		}
+	}
+	return PullRequest{}, fmt.Errorf("closed pull request from %s: %w", head, ErrNotFound)
+}
+
 func (m *Memory) CreatePullRequest(_ context.Context, pr PullRequest) (PullRequest, error) {
 	m.mu.Lock()
 	noDrafts := m.NoDrafts

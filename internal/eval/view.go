@@ -69,6 +69,10 @@ func (v View) FindPullRequest(ctx context.Context, head string) (forge.PullReque
 	return v.f.FindPullRequest(ctx, head)
 }
 
+func (v View) FindClosedPullRequest(ctx context.Context, head string) (forge.PullRequest, error) {
+	return v.f.FindClosedPullRequest(ctx, head)
+}
+
 func (v View) ListPullRequests(ctx context.Context) ([]forge.PullRequest, error) {
 	open, err := v.f.ListPullRequests(ctx)
 	if err != nil {

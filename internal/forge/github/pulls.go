@@ -92,6 +92,26 @@ func (c *Client) FindPullRequest(ctx context.Context, head string) (forge.PullRe
 	return forge.PullRequest{}, fmt.Errorf("pull request from %s: %w", head, forge.ErrNotFound)
 }
 
+// FindClosedPullRequest returns the latest closed, unmerged pull request from a branch of the
+// repository.
+func (c *Client) FindClosedPullRequest(ctx context.Context, head string) (forge.PullRequest, error) {
+	owner, _, _ := strings.Cut(c.repo, "/")
+	closed, err := c.pulls(ctx, url.Values{"state": {"closed"}, "head": {owner + ":" + head}})
+	if err != nil {
+		return forge.PullRequest{}, err
+	}
+	var found *forge.PullRequest
+	for _, p := range closed {
+		if p.Head == head && !p.Fork && !p.Open && !p.Merged && (found == nil || p.Number > found.Number) {
+			found = &p
+		}
+	}
+	if found == nil {
+		return forge.PullRequest{}, fmt.Errorf("closed pull request from %s: %w", head, forge.ErrNotFound)
+	}
+	return *found, nil
+}
+
 func (c *Client) ListPullRequests(ctx context.Context) ([]forge.PullRequest, error) {
 	return c.pulls(ctx, url.Values{"state": {"open"}})
 }

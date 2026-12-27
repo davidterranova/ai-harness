@@ -27,6 +27,7 @@ func runUpgrade(ctx context.Context, args []string, stdout, stderr io.Writer, ge
 	imageTag := fs.String("image-tag", "", "deprecated: use --version")
 	bot := fs.String("bot", "ai-bot", "the harness bot account")
 	latest := fs.Bool("latest-workflows", false, "make every enabled workflow follow its latest version, the pinned ones too")
+	propose := fs.Bool("propose", false, "the daily job of a repository: respect upgrades: off and a declined release, and replace the bot's older proposals")
 	removedFlag := removedFlags(fs, noRegistryUpgrade, "registry")
 	removedToolchain := removedFlags(fs, noToolchain, "toolchain")
 	all := fs.Bool("all", false, "removed: "+noRegistryUpgrade)
@@ -68,7 +69,7 @@ func runUpgrade(ctx context.Context, args []string, stdout, stderr io.Writer, ge
 		return err
 	}
 	opt := upgrade.Options{
-		Bot: *bot, Version: target, Sums: newReleaseSums(getenv, cfg, slog.New(slog.NewTextHandler(stderr, nil))), LatestWorkflows: *latest, DryRun: *dryRun,
+		Bot: *bot, Version: target, Sums: newReleaseSums(getenv, cfg, slog.New(slog.NewTextHandler(stderr, nil))), LatestWorkflows: *latest, Propose: *propose, DryRun: *dryRun,
 		EngineVersion: Version, Agents: &agents,
 	}
 	rep, err := upgrade.Run(ctx, client, cat, opt)

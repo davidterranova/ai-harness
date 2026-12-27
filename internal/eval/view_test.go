@@ -24,7 +24,7 @@ var viewWrites = []string{
 // viewReads are the methods a View passes to the forge, filtered or not.
 var viewReads = []string{
 	"BranchContains", "BranchHead", "CanReplyInThread", "CommentsSince", "CommitRuns", "DefaultBranch",
-	"FileContent", "FindAttachments", "FindPullRequest", "GetIssue", "JobLog", "LabelEvents", "ListBlockedBy", "ListComments",
+	"FileContent", "FindAttachments", "FindPullRequest", "FindClosedPullRequest", "GetIssue", "JobLog", "LabelEvents", "ListBlockedBy", "ListComments",
 	"ListIssues", "ListLabels", "ListLineComments", "ListMergedPullRequests", "ListParts",
 	"ListPullRequestFiles", "ListPullRequests", "ListReviews", "Login", "PartOf", "Permission",
 	"PullRequestMergeState", "ReadAttachment", "Run", "RunJobs", "TagCommitDate", "Tags",
