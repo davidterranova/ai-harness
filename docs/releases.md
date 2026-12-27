@@ -28,6 +28,7 @@ Pending release notes are in `docs/releases.d/`, one file per change: the releas
 ## v0.15.2
 
 - **Agents get the files attached to a ticket (#631).** Before each run, the engine downloads the images, PDF and text files attached to the texts of the task, and the agent opens them with `Read`. On GitHub, documents of a private repository stay out of an App's reach: only their images are given ([Attachments](usage.md#attachments)). **Action:** no change needed.
+- **New tickets follow the latest workflow version by default (#630).** `workflows.enabled` in `.ai-harness/project.yaml` takes `latest` (or no value) next to a version number: new `feature` and `bug` tickets then get the newest version of the release the repository installs, and a number still pins one ([usage](usage.md#the-version-of-new-tickets)). `harness onboard` writes `latest`. Open tickets keep the version they started with. **Action:** review the upgrade's pull request. The first `harness upgrade` from `v0.15.1` or earlier changes each number in `workflows.enabled` to `latest`, since onboarding wrote those numbers itself; the pull request lists each change. To keep a version, write its number back in that pull request: later upgrades keep it. If you upgrade by hand, the numbers stay as they are.
 
 ## v0.15.1
 
