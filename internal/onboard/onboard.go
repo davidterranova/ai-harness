@@ -68,7 +68,7 @@ type Options struct {
 	// AppID is, on GitHub, the GitHub App the bot is: the jobs read it from the AI_BOT_APP_ID
 	// variable (G14).
 	AppID string
-	// Workflows to enable; each is pinned to its latest version in the catalog.
+	// Workflows to enable; each follows its latest version (ReadsLatest).
 	Workflows []string
 	// Version is the harness release the repository installs, for example v0.14.0.
 	Version string
@@ -125,6 +125,28 @@ func (r *Report) add(name, status, format string, args ...any) {
 const InstallSince = "v0.14.1"
 
 var releaseVersion = regexp.MustCompile(`^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`)
+
+// LastNumbered is the last release whose engine reads only numbers in workflows.enabled, and whose
+// onboarding wrote them there. A number under a later release is a pin somebody chose.
+const LastNumbered = "v0.15.1"
+
+// ReadsLatest reports whether the engine of a release reads `latest` in workflows.enabled: a release
+// after LastNumbered. Anything that is not a release does not.
+func ReadsLatest(version string) bool {
+	m := releaseVersion.FindStringSubmatch(version)
+	if m == nil {
+		return false
+	}
+	last := releaseVersion.FindStringSubmatch(LastNumbered)
+	for i := 1; i < len(m); i++ {
+		have, _ := strconv.Atoi(m[i])
+		numbered, _ := strconv.Atoi(last[i])
+		if have != numbered {
+			return have > numbered
+		}
+	}
+	return false
+}
 
 // CheckVersion refuses a version that cannot be installed: one that is not a release (vMAJOR.MINOR.PATCH,
 // as install.sh requires) or that predates InstallSince.
@@ -547,7 +569,8 @@ func quoteAll(items []string) string {
 	return strings.Join(q, ", ")
 }
 
-// projectConfig is the starting .ai-harness/project.yaml: each workflow at its latest version.
+// projectConfig is the starting .ai-harness/project.yaml: each workflow follows its latest version,
+// or has that version's number when the installed release reads only numbers.
 func projectConfig(cat workflow.Catalog, opt Options) (project.Config, error) {
 	if len(opt.Workflows) == 0 {
 		return project.Config{}, errors.New("at least one workflow is required")
@@ -555,13 +578,16 @@ func projectConfig(cat workflow.Catalog, opt Options) (project.Config, error) {
 	proj := project.Config{DefaultWorkflow: opt.Workflows[0], Enabled: map[string]int{}, Checks: opt.Checks,
 		Claude: project.ClaudeSettings{Auth: ResolveClaudeAuth(opt.ClaudeAuth)}, Runners: opt.Runners}
 	for _, name := range opt.Workflows {
-		versions := cat.Versions(name)
-		if len(versions) == 0 {
-			return project.Config{}, fmt.Errorf("workflow %q is not in the catalog", name)
-		}
-		proj.Enabled[name] = versions[len(versions)-1].Version
+		proj.Enabled[name] = project.LatestVersion
 	}
-	return proj, proj.Validate(cat)
+	proj, err := proj.Resolve(cat)
+	if err != nil {
+		return project.Config{}, err
+	}
+	if !ReadsLatest(opt.Version) {
+		proj.Latest = nil
+	}
+	return proj, nil
 }
 
 // projectRunners are the runners project.yaml will name, with the defaults applied.

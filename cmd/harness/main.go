@@ -620,7 +620,7 @@ func loadConfig(opt options) (workflow.Catalog, project.Config, error) {
 	if err != nil {
 		return workflow.Catalog{}, project.Config{}, fmt.Errorf("%s: %w", opt.projectFile, err)
 	}
-	if err := proj.Validate(cat); err != nil {
+	if proj, err = proj.Resolve(cat); err != nil {
 		return workflow.Catalog{}, project.Config{}, fmt.Errorf("%s: %w", opt.projectFile, err)
 	}
 	return cat, proj, nil
