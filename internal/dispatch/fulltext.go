@@ -38,6 +38,11 @@ type runTexts struct {
 	d        agent.TextDir
 	written  map[string]string
 	sessions map[string][]agent.TextFile
+
+	// attached is what became of each attachment of the run's tasks, by URL (withAttachments); attMu
+	// guards it, held during a download, so two calls never fetch the same file.
+	attMu    sync.Mutex
+	attached map[string]attached
 }
 
 type textsKey struct{}
@@ -49,7 +54,7 @@ func (s *Service) openTexts(ctx context.Context) (context.Context, func()) {
 	if _, ok := ctx.Value(textsKey{}).(*runTexts); ok {
 		return ctx, func() {}
 	}
-	rt := &runTexts{s: s, written: map[string]string{}, sessions: map[string][]agent.TextFile{}}
+	rt := &runTexts{s: s, written: map[string]string{}, sessions: map[string][]agent.TextFile{}, attached: map[string]attached{}}
 	return context.WithValue(ctx, textsKey{}, rt), rt.remove
 }
 
@@ -131,6 +136,13 @@ func (rt *runTexts) write(texts []fullText) ([]agent.TextFile, error) {
 		files = append(files, agent.TextFile{Part: t.part, Path: path})
 	}
 	return files, nil
+}
+
+// writeFile writes data to the file name of the directory, which dir made, and returns its path.
+func (rt *runTexts) writeFile(name string, data []byte) (string, error) {
+	rt.mu.Lock()
+	defer rt.mu.Unlock()
+	return rt.d.Write(name, string(data))
 }
 
 // record keeps files as what session relies on, with what it relied on before (TD-2): a turn-limit

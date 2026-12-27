@@ -65,7 +65,8 @@ func (s *Service) logJobStop(msg string, number int64, agentName string) {
 // runAgent runs agent a on task t for the ticket issue, no longer than the job deadline; an agent's
 // own timeout that ends earlier still applies. It does not start the call once the deadline has
 // passed, nor when t does not fit in taskLimit (a *taskTooLargeError, so no agent cost is spent); t
-// ends with the fixed "Limits of this run" section (limitsSection), measured here. The
+// ends with the attachments its text links, downloaded here (withAttachments), and the fixed "Limits of
+// this run" section (limitsSection), measured here. The
 // usage and review count markers in what the agent wrote, its text and the error that may quote it,
 // are neutralised here, before the engine posts any of it: only the engine's own records count (FR-7).
 // While a ticket of the repository, this one included, waits for the usage limit to reset, the call
@@ -88,6 +89,7 @@ func (s *Service) runAgent(ctx context.Context, issue int64, a agent.Agent, t ta
 	if s.jobOver() {
 		return agent.Result{Delegation: req.Delegation}, &jobDeadlineError{timeout: s.JobTimeout}
 	}
+	t = s.withAttachments(ctx, issue, t)
 	f, size, err := s.fitTask(ctx, t, a)
 	if err != nil {
 		return agent.Result{Delegation: req.Delegation}, err

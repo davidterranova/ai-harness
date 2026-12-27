@@ -106,6 +106,7 @@ type Forge interface {
 	forge.Access
 	forge.Parts
 	forge.Files
+	forge.Attachments
 	forge.Branches
 	forge.Runs
 	forge.CI

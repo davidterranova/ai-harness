@@ -130,6 +130,12 @@ func (v View) TagCommitDate(ctx context.Context, name string) (time.Time, error)
 	return v.f.TagCommitDate(ctx, name)
 }
 
+func (v View) FindAttachments(text string) []forge.Attachment { return v.f.FindAttachments(text) }
+
+func (v View) ReadAttachment(ctx context.Context, url string, limit int64) ([]byte, error) {
+	return v.f.ReadAttachment(ctx, url, limit)
+}
+
 func (v View) BranchHead(ctx context.Context, branch string) (string, error) {
 	return v.f.BranchHead(ctx, branch)
 }
