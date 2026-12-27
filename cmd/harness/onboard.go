@@ -39,6 +39,7 @@ func runOnboard(ctx context.Context, args []string, stdout, stderr io.Writer, ge
 	imageTag := fs.String("image-tag", "", "deprecated: use --version")
 	runsOnAgent := fs.String("runs-on-agent", "", "runner labels of the agent job, comma-separated (default "+project.DefaultRunsOn+")")
 	runsOnSync := fs.String("runs-on-sync", "", "runner labels of the board-sync job, comma-separated (default "+project.DefaultRunsOn+")")
+	agentOptions := fs.String("agent-container-options", "", "docker options of the agent job's container, such as --privileged where the sandbox needs it (default: what a GitHub-hosted runner needs, else none)")
 	agentContainer := fs.String("agent-container", "", "image the agent job runs in, with the repository's toolchain (default: none, the job runs on the runner)")
 	claudeAuth := fs.String("claude-auth", agent.AuthOAuthToken, "Claude credential the agents run with: oauth_token (CLAUDE_CODE_OAUTH_TOKEN, from `claude setup-token`) or api_key (ANTHROPIC_API_KEY)")
 	bot := fs.String("bot", "", "the harness bot account (default: ai-bot on Gitea, the GitHub App's <slug>[bot] on GitHub)")
@@ -111,7 +112,7 @@ func runOnboard(ctx context.Context, args []string, stdout, stderr io.Writer, ge
 		Workflows: splitList(*workflows), Version: releaseVersion, Checks: checks, ClaudeAuth: *claudeAuth,
 		Sums: newReleaseSums(getenv, cfg, slog.New(slog.NewTextHandler(stderr, nil))),
 		Runners: project.Runners{
-			Agent: project.Runner{RunsOn: splitList(*runsOnAgent), Container: *agentContainer, Setup: setup},
+			Agent: project.Runner{RunsOn: splitList(*runsOnAgent), Container: *agentContainer, Options: strings.TrimSpace(*agentOptions), Setup: setup},
 			Sync:  project.Runner{RunsOn: splitList(*runsOnSync)},
 		},
 		Maintainers: splitList(*maintainers), AllowedUsers: splitList(*allowed), DryRun: *dryRun,

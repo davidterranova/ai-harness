@@ -688,3 +688,28 @@ func TestUpgrades(t *testing.T) {
 		}
 	}
 }
+
+func TestAgentContainerOptions(t *testing.T) {
+	const base = "workflows: { default: feature, enabled: { feature: 1 } }\nrunners:\n"
+	for name, tc := range map[string]struct{ runners, want, wantErr string }{
+		"set":          {"  agent: {container: a, options: --privileged}\n", "--privileged", ""},
+		"empty":        {"  agent: {container: a, options: \"\"}\n", "", ""},
+		"no container": {"  agent: {options: --privileged}\n", "", "runners.agent.container, which is not set"},
+		"two lines":    {"  agent: {container: a, options: \"--a\\n--b\"}\n", "", "must be one line"},
+		"sync":         {"  sync: {container: a, options: --privileged}\n", "", "runners.sync.options: only the agent job"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cfg, err := Decode([]byte(base + tc.runners))
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = cfg.Runners.Validate()
+			if tc.wantErr == "" && err != nil || tc.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tc.wantErr)) {
+				t.Fatalf("err = %v, want %q", err, tc.wantErr)
+			}
+			if tc.wantErr == "" && cfg.Runners.Agent.Options != tc.want {
+				t.Errorf("options = %q, want %q", cfg.Runners.Agent.Options, tc.want)
+			}
+		})
+	}
+}

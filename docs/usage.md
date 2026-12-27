@@ -1055,6 +1055,7 @@ runners:
   agent:                                # the job that runs agents (agents.yaml)
     runs_on: [self-hosted, linux, x64]  # a label or a list of labels. Default: ubuntu-latest
     container: golang:1.27-trixie       # optional: the image the job runs in, with the toolchain
+    options: --privileged               # optional, after v0.16.0: the docker options of the container; they replace those the templates choose
     setup:                              # optional: commands run before the agents, in order
       - go install honnef.co/go/tools/cmd/staticcheck@2025.1
   sync:                                 # the board-sync job (harness.yaml)
@@ -1066,6 +1067,7 @@ runners:
 |---|---|---|
 | `runners.agent.runs_on`, `runners.sync.runs_on` | The runner's label, or a list of labels the runner must all have. An empty label is an error. | `ubuntu-latest` |
 | `runners.agent.container`, `runners.sync.container` | The image the job runs in. | none: the job runs on the runner |
+| `runners.agent.options` | The docker options of the agent job's container, on one line. They replace the ones the templates choose. It needs `runners.agent.container` and a release after `v0.16.0`. | on a GitHub-hosted Ubuntu runner, those the sandbox needs; else none |
 | `runners.agent.setup` | Shell commands, run in order, in one step before the checkout. The board-sync job has no `setup`, and `validate` rejects one. | none |
 
 `runners` is read when the workflow files are rendered, by `harness onboard` and `harness upgrade`, so a change takes effect when the workflows are rendered again. The agent job's runner needs Linux on amd64 or arm64, with `sh`, `curl`, `tar`, `git`, `sha256sum` or `shasum`, `bwrap` and user namespaces allowed ([The sandbox](#the-sandbox)), plus the toolchain the checks need; the board-sync job's runner may also be macOS, and needs no `bwrap`. See [Runners](onboarding.md#runners), which also says what each kind of runner needs for the sandbox and what isolation to give the agent job.

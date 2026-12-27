@@ -306,6 +306,9 @@ type Runner struct {
 	RunsOn []string
 	// Container is the image the job runs in; empty runs it on the runner itself.
 	Container string
+	// Options are the docker options of Container, on one line; empty keeps the harness's own (those a
+	// GitHub-hosted runner needs, else none). Only the agent job has them.
+	Options string
 	// Setup are shell commands run, in order, before the agents. Only the agent job has them.
 	Setup []string
 }
@@ -594,6 +597,15 @@ func (r Runners) Validate() error {
 			}
 		}
 	}
+	if strings.ContainsAny(r.Agent.Options, "\r\n") {
+		errs = append(errs, errors.New("runners.agent.options: must be one line"))
+	}
+	if r.Agent.Options != "" && r.Agent.Container == "" {
+		errs = append(errs, errors.New("runners.agent.options: they are the options of runners.agent.container, which is not set"))
+	}
+	if r.Sync.Options != "" {
+		errs = append(errs, errors.New("runners.sync.options: only the agent job's container takes options (use runners.agent.options)"))
+	}
 	if len(r.Sync.Setup) > 0 {
 		errs = append(errs, errors.New("runners.sync.setup: setup runs in the agent job only; the board-sync job has none (use runners.agent.setup)"))
 	}
@@ -603,11 +615,12 @@ func (r Runners) Validate() error {
 type runnerFile struct {
 	RunsOn    labels   `yaml:"runs_on"`
 	Container string   `yaml:"container"`
+	Options   string   `yaml:"options"`
 	Setup     []string `yaml:"setup"`
 }
 
 func (r runnerFile) runner() Runner {
-	return Runner{RunsOn: r.RunsOn, Container: r.Container, Setup: r.Setup}
+	return Runner{RunsOn: r.RunsOn, Container: r.Container, Options: strings.TrimSpace(r.Options), Setup: r.Setup}
 }
 
 type fileModel struct {

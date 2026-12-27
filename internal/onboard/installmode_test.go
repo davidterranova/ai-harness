@@ -56,7 +56,13 @@ func parseJob(t *testing.T, content string) job {
 
 func renderWith(t *testing.T, p forge.Platform, runners project.Runners) map[string]string {
 	t.Helper()
+	return renderVersion(t, p, runners, rendering().Version)
+}
+
+func renderVersion(t *testing.T, p forge.Platform, runners project.Runners, version string) map[string]string {
+	t.Helper()
 	o := rendering()
+	o.Version = version
 	o.Runners = runners
 	proj, err := projectConfig(catalog(t), o)
 	if err != nil {
@@ -210,11 +216,13 @@ func TestTheAgentJobGetsWhatTheSandboxNeeds(t *testing.T) {
 		{"github self-hosted", githubLike{}, project.Runner{RunsOn: []string{"self-hosted", "linux"}}, false, ""},
 		{"github self-hosted with a job container", githubLike{}, project.Runner{RunsOn: []string{"self-hosted"}, Container: "golang:1.27-trixie"}, false, ""},
 		{"gitea ubuntu-latest", gitea, project.Runner{}, false, ""},
+		{"gitea with its own options", gitea, project.Runner{Container: "golang:1.27-trixie", Options: "--privileged"}, false, "--privileged"},
+		{"github with its own options", githubLike{}, project.Runner{Container: "golang:1.27-trixie", Options: "--privileged"}, false, "--privileged"},
 		{"gitea ubuntu-latest with a job container", gitea, project.Runner{Container: "golang:1.27-trixie"}, false, ""},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			files := renderWith(t, tc.p, project.Runners{Agent: tc.runner})
+			files := renderVersion(t, tc.p, project.Runners{Agent: tc.runner}, "v0.17.0")
 			raw := files[tc.p.CIDir()+"/workflows/agents.yaml"]
 			agents := parseJob(t, raw)
 			var install *step
@@ -546,5 +554,23 @@ func TestRenderRefusesWhatCannotBeInstalled(t *testing.T) {
 				t.Fatal("Render accepted it")
 			}
 		})
+	}
+}
+
+func TestContainerOptionsRoundTripThroughProjectYAML(t *testing.T) {
+	runners := project.Runners{Agent: project.Runner{Container: "golang:1.27-trixie", Options: "--privileged --shm-size=1g"}}
+	files := renderVersion(t, forge.NewMemory(workflow.ExclusiveScopes), runners, "v0.17.0")
+	got, err := project.Decode([]byte(files[".ai-harness/project.yaml"]))
+	if err != nil || got.Runners.Agent.Options != runners.Agent.Options {
+		t.Errorf("options = %q, %v", got.Runners.Agent.Options, err)
+	}
+	o := rendering()
+	o.Version, o.Runners = LastWithoutOptions, runners
+	proj, err := projectConfig(catalog(t), o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Render(forge.NewMemory(workflow.ExclusiveScopes), catalog(t), proj, o, "main"); err == nil || !strings.Contains(err.Error(), "needs a release after") {
+		t.Errorf("an engine that refuses the key: err = %v", err)
 	}
 }
