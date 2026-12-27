@@ -97,6 +97,7 @@ runners:
   agent:                                # the job that runs agents (agents.yaml)
     runs_on: [self-hosted, linux, x64]  # a label or a list of labels. Default: ubuntu-latest
     container: golang:1.27-trixie       # optional: the image the job runs in, with the toolchain
+    privileged: true                    # optional: run that container with --privileged (default: false)
     setup:                              # optional: commands run before the agents, in order
       - go install honnef.co/go/tools/cmd/staticcheck@2025.1
   sync:                                 # the board-sync job (harness.yaml)
@@ -129,10 +130,10 @@ The probe at the start of each agent job checks that `bwrap` can start; when it 
 | GitHub-hosted Ubuntu (`ubuntu-latest`, the default on GitHub), no container | Nothing: `harness onboard` and `harness upgrade` render an *Install the sandbox* step that installs `bubblewrap` with `apt-get` and changes no kernel setting. |
 | GitHub-hosted Ubuntu with `runners.agent.container` | `harness onboard` and `harness upgrade` run the container with `--security-opt seccomp=unconfined --security-opt apparmor=unconfined --security-opt systempaths=unconfined` (the `unconfined:` line of `internal/sandbox/container-options` in ai-harness), which lets `bwrap` start without `--privileged`. The setup runs inside the container, so **add the `bubblewrap` install to `runners.agent.setup`** for the image, for example `apt-get update && apt-get install -y bubblewrap` on a Debian-based image such as `golang:1.27-trixie` (it runs as root there). |
 | Self-hosted runner, no container | Install `bubblewrap` on the machine, or in `runners.agent.setup`. Allow unprivileged user namespaces: on Ubuntu 24.04 and later, `kernel.apparmor_restrict_unprivileged_userns=0` or an AppArmor profile for `/usr/bin/bwrap`; elsewhere, a `user.max_user_namespaces` above 0. |
-| Self-hosted runner with a job container | `bubblewrap` in the image or in `runners.agent.setup`. The container must be allowed to create user namespaces: the three `unconfined` options above on a host that allows them, or `--privileged` in a VM with Ubuntu's `restrict_userns` (Colima's default VM, a Kata VM), where the three options get `bwrap` its namespaces but not loopback. The templates write neither for a self-hosted runner, so add the options to the job's `container:` by hand (on Gitea, an act_runner drops them unless its config has `container.privileged: true`), and re-add them after each `harness upgrade`. |
+| Self-hosted runner with a job container | `bubblewrap` in the image or in `runners.agent.setup`. The container must be allowed to create user namespaces: the three `unconfined` options above on a host that allows them, or `--privileged` in a VM with Ubuntu's `restrict_userns` (Colima's default VM, a Kata VM), where the three options get `bwrap` its namespaces but not loopback. For `--privileged`, set `runners.agent.privileged: true` in `.ai-harness/project.yaml` and run `harness upgrade`: every upgrade then writes it. The three options have no setting: add them to the job's `container:` by hand, and again after each `harness upgrade`. On Gitea, an act_runner drops either unless its config has `container.privileged: true`. A privileged container that is not in a VM can take over its host. |
 | macOS or Windows | Not supported for the agent job: move `runners.agent.runs_on` to a Linux runner. The board-sync job may stay on macOS. |
 
-The options are kept in one file, `internal/sandbox/container-options` of ai-harness: the onboarding templates render it, ai-harness's own `agents.yaml` copies its `privileged:` line, and `make in-image` reads it.
+The options are kept in one file, `internal/sandbox/container-options` of ai-harness: the onboarding templates render it (its `privileged:` line for a repository that sets `runners.agent.privileged`), ai-harness's own `agents.yaml` copies its `privileged:` line, and `make in-image` reads it.
 
 ## Getting the binary
 

@@ -29,6 +29,7 @@ runners:
     runs_on: [[ .Agent.RunsOn ]]   # a label, or a list of labels
 [[- if .Agent.Container ]]
     container: [[ yamlString .Agent.Container ]]   # the image the job runs in, with the toolchain
+    # privileged: true             # run the container with --privileged, when the sandbox needs it (docs/onboarding.md)
 [[- else ]]
     # container: golang:1.27       # an image to run the job in, with the toolchain
 [[- end ]]

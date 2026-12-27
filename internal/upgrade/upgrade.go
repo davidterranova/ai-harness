@@ -157,6 +157,19 @@ func Run(ctx context.Context, f forge.Admin, cat workflow.Catalog, opt Options) 
 			rep.add("migration", status, "%s", n)
 		}
 	}
+	kept := false
+	if detected.Privileged && !detected.ImageMode && onboard.Newer(opt.Version, lastWithoutPrivileged) {
+		if edited, kept, err = withPrivileged(edited); err != nil {
+			return rep, err
+		}
+		if kept {
+			status := "done"
+			if opt.DryRun {
+				status = "dry-run"
+			}
+			rep.add("privileged container", status, "%s sets runners.agent.privileged, for the --privileged added to agents.yaml by hand", ProjectFile)
+		}
+	}
 	if edited != raw {
 		// The workflows are rendered from the file as it will be written, so the two agree.
 		if proj, err = decodeProject(edited, cat); err != nil {
@@ -215,7 +228,7 @@ func Run(ctx context.Context, f forge.Admin, cat workflow.Catalog, opt Options) 
 		return rep, nil
 	}
 	pr, err := f.CreatePullRequest(ctx, forge.PullRequest{
-		Head: branch, Base: base, Title: title, Body: body(current, ropt, changed, raises, latestLines(proj), migration, opt.Propose),
+		Head: branch, Base: base, Title: title, Body: body(current, ropt, changed, raises, latestLines(proj), migration, kept, opt.Propose),
 	})
 	if err != nil {
 		return rep, fmt.Errorf("open the pull request: %w", err)
@@ -448,7 +461,7 @@ func checkNotDowngrade(current, target string) error {
 	return nil
 }
 
-func body(current string, opt onboard.Options, files []string, raises []Raised, latest, migration []string, proposed bool) string {
+func body(current string, opt onboard.Options, files []string, raises []Raised, latest, migration []string, privileged, proposed bool) string {
 	from := current
 	if from == "" {
 		from = "unknown"
@@ -470,6 +483,9 @@ func body(current string, opt onboard.Options, files []string, raises []Raised, 
 			fmt.Fprintf(&b, "- %s\n", n)
 		}
 		b.WriteString("\nBefore merging, check the `runners` block and `claude.auth` of `.ai-harness/project.yaml`, that the runner has what the checks need, and that the secret of `claude.auth` (CLAUDE_CODE_OAUTH_TOKEN for `oauth_token`) is set. Moving back is a revert of this pull request.\n")
+	}
+	if privileged {
+		b.WriteString("\n## Privileged container kept\n\n`agents.yaml` had `--privileged` on the agent job's container, added by hand. It is now `runners.agent.privileged: true` in `.ai-harness/project.yaml`, so this upgrade and the next ones write it.\n")
 	}
 	if len(raises) > 0 {
 		b.WriteString("\n## Workflows moved to their latest version\n\n")

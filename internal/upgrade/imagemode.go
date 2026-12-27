@@ -30,6 +30,8 @@ type jobFacts struct {
 	RunsOn []string
 	// Image is the job's container image, empty when it runs on the runner itself.
 	Image string
+	// Privileged is set when the job's container runs with --privileged.
+	Privileged bool
 	// Version is the HARNESS_VERSION of the job's env, which install-mode workflows set.
 	Version string
 }
@@ -58,7 +60,7 @@ func parseJob(path, raw, job string) (jobFacts, error) {
 	if err != nil {
 		return jobFacts{}, fmt.Errorf("%s: container of job %s: %w", path, job, err)
 	}
-	return jobFacts{Found: true, RunsOn: runsOn, Image: image, Version: j.Env[versionEnv].Value}, nil
+	return jobFacts{Found: true, RunsOn: runsOn, Image: image, Privileged: isPrivileged(mapValue(j.Container, "options")), Version: j.Env[versionEnv].Value}, nil
 }
 
 // labels reads a runs-on: one label, or a list of them. The group form of GitHub cannot be kept as
@@ -90,14 +92,22 @@ func containerImage(n yaml.Node) (string, error) {
 	case yaml.ScalarNode:
 		return n.Value, nil
 	case yaml.MappingNode:
-		for i := 0; i+1 < len(n.Content); i += 2 {
-			if n.Content[i].Value == "image" {
-				return n.Content[i+1].Value, nil
-			}
-		}
-		return "", nil
+		return mapValue(n, "image"), nil
 	}
 	return "", fmt.Errorf("line %d: expected an image or a mapping", n.Line)
+}
+
+// mapValue is the scalar at key in a mapping; empty when n is no mapping or lacks it.
+func mapValue(n yaml.Node, key string) string {
+	if n.Kind != yaml.MappingNode {
+		return ""
+	}
+	for i := 0; i+1 < len(n.Content); i += 2 {
+		if n.Content[i].Value == key {
+			return n.Content[i+1].Value
+		}
+	}
+	return ""
 }
 
 // runnerTag is the tag of the harness runner image, for example v0.13.0-go, and false when the

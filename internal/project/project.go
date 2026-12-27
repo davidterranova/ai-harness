@@ -306,6 +306,9 @@ type Runner struct {
 	RunsOn []string
 	// Container is the image the job runs in; empty runs it on the runner itself.
 	Container string
+	// Privileged runs the container with --privileged, which the sandbox needs in some VMs. Only the
+	// agent job has it, and only with a container.
+	Privileged bool
 	// Setup are shell commands run, in order, before the agents. Only the agent job has them.
 	Setup []string
 }
@@ -573,7 +576,7 @@ func (c Config) Validate(cat workflow.Catalog) error {
 }
 
 // Validate checks both jobs' runners: no empty label, a container that is one image reference, no
-// empty setup command, and no setup for the board-sync job.
+// empty setup command, no setup for the board-sync job, and privileged only for the agent job's container.
 func (r Runners) Validate() error {
 	var errs []error
 	for _, job := range []struct {
@@ -597,17 +600,24 @@ func (r Runners) Validate() error {
 	if len(r.Sync.Setup) > 0 {
 		errs = append(errs, errors.New("runners.sync.setup: setup runs in the agent job only; the board-sync job has none (use runners.agent.setup)"))
 	}
+	if r.Sync.Privileged {
+		errs = append(errs, errors.New("runners.sync.privileged: only the agent job runs the sandbox (use runners.agent.privileged)"))
+	}
+	if r.Agent.Privileged && r.Agent.Container == "" {
+		errs = append(errs, errors.New("runners.agent.privileged: it is an option of the job's container, and runners.agent.container is not set"))
+	}
 	return errors.Join(errs...)
 }
 
 type runnerFile struct {
-	RunsOn    labels   `yaml:"runs_on"`
-	Container string   `yaml:"container"`
-	Setup     []string `yaml:"setup"`
+	RunsOn     labels   `yaml:"runs_on"`
+	Container  string   `yaml:"container"`
+	Privileged bool     `yaml:"privileged"`
+	Setup      []string `yaml:"setup"`
 }
 
 func (r runnerFile) runner() Runner {
-	return Runner{RunsOn: r.RunsOn, Container: r.Container, Setup: r.Setup}
+	return Runner{RunsOn: r.RunsOn, Container: r.Container, Privileged: r.Privileged, Setup: r.Setup}
 }
 
 type fileModel struct {
