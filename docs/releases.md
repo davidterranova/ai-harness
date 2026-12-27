@@ -25,6 +25,10 @@ A change that needs action in onboarded repositories adds a **release note**: a 
 
 Pending release notes are in `docs/releases.d/`, one file per change: the release gathers them into its section below.
 
+## v0.15.2
+
+- **Agents get the files attached to a ticket (#631).** Before each run, the engine downloads the images, PDF and text files attached to the texts of the task, and the agent opens them with `Read`. On GitHub, documents of a private repository stay out of an App's reach: only their images are given ([Attachments](usage.md#attachments)). **Action:** no change needed.
+
 ## v0.15.1
 
 - **A private repository's jobs can check it out again (#626).** On v0.15.0, `harness clone` sent no credentials, so every board-sync and agents job of a private repository failed at its checkout with "could not read Username"; a public repository was not affected. **Action:** no change needed. A private repository skips v0.15.0, or upgrades from it to this release.
