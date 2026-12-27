@@ -108,7 +108,7 @@ func TestReviewHistory(t *testing.T) {
 	// claim (ignored).
 	closedPart := fixPartBody(forge.Issue{Number: 7}, "ai/7-x", 11, fixSource{Kind: sourceReview, Findings: []finding{{Subject: "the import panics", Anchor: "import.go:4"}}}, nil)
 	openPart := fixPartBody(forge.Issue{Number: 7}, "ai/7-x", 12, fixSource{Kind: sourceReview, Findings: []finding{{Subject: "the export drops closed cards", Anchor: "export.go:12"}}}, nil)
-	mem.AddComment(7, "ai-bot", fmt.Sprintf(fixRoundFmt, 7, 11, sourceReview, id2))
+	mem.AddComment(7, "ai-bot", fixClaimBody(7, 11, sourceReview, id2, fixCommit{SHA: hashB, Pull: pr.Number}))
 	mem.AddComment(7, "ai-bot", fmt.Sprintf(fixRoundFmt, 7, 12, sourceReview, id1))
 	mem.AddComment(7, "dev", fmt.Sprintf(fixRoundFmt, 7, 13, sourceReview, id1))
 	p1, err := mem.CreatePart(ctx, 7, "fix 1", closedPart, nil)

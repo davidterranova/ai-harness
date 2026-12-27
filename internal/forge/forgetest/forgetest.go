@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -803,6 +804,9 @@ func checkBoards(t *testing.T, f Fixture) {
 	}
 }
 
+// fullHash is a full commit hash, SHA-1 or SHA-256.
+var fullHash = regexp.MustCompile(`^(?:[0-9a-f]{40}|[0-9a-f]{64})$`)
+
 func checkPullRequests(t *testing.T, f Fixture) {
 	ctx := context.Background()
 	base, err := f.Forge.DefaultBranch(ctx)
@@ -856,10 +860,16 @@ func checkPullRequests(t *testing.T, f Fixture) {
 	must(t, f.Forge.CreateReview(ctx, pr.Number, forge.ReviewComment, "Reviewed by the forge conformance suite."), "comment review")
 	reviews, err := f.Forge.ListReviews(ctx, pr.Number)
 	must(t, err, "list reviews")
-	if !slices.ContainsFunc(reviews, func(r forge.Review) bool {
+	if i := slices.IndexFunc(reviews, func(r forge.Review) bool {
 		return r.State == forge.ReviewComment && strings.EqualFold(r.Author, f.Login)
-	}) {
+	}); i < 0 {
 		t.Errorf("reviews of #%d: got %+v, want the comment review", pr.Number, reviews)
+	} else {
+		tip, err := f.Forge.BranchHead(ctx, head)
+		must(t, err, "head of the pull request's branch")
+		if got := reviews[i].Commit; got != tip || !fullHash.MatchString(got) {
+			t.Errorf("the review just submitted is on commit %q, want the full hash of the branch's head %q", got, tip)
+		}
 	}
 	for _, r := range reviews {
 		if r.URL == "" {

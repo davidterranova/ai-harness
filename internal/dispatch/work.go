@@ -580,7 +580,8 @@ type workInputs struct {
 // gatherWork builds the task of an implementation round on branch, as the real run and a replay
 // (ReplayRequest) both do: the ticket and its discussion with the answer to the last question, the
 // technical design, the review to address, the description of the pull request and the CI failure of
-// its pushed head when the ticket has one and lookupPR is set, and the merge of mergedFrom. A replay of a first run sets no lookupPR: the
+// its pushed head when the ticket has one and lookupPR is set, the CI failure of the parent pull request
+// for a fix part without one, and the merge of mergedFrom. A replay of a first run sets no lookupPR: the
 // pull request it opened is merged by now, and would otherwise read as a later round's.
 func (r *stateRun) gatherWork(ctx context.Context, branch string, resumed, lookupPR bool, mergedFrom string, merge gitops.MergeResult) (workInputs, error) {
 	s := r.s
@@ -601,6 +602,8 @@ func (r *stateRun) gatherWork(ctx context.Context, branch string, resumed, looku
 		if r.ciFix {
 			in.task = in.task.and(fixed(ciFixAimPart, "", "\n## Why this round\n\n"+ciFixAim+"\n"))
 		}
+	} else {
+		in.task = in.task.and(s.fixPartCIFailureTask(ctx, r.is)...)
 	}
 	in.task = in.task.and(fixed(mergePart, "", mergeTask(mergedFrom, merge)))
 	return in, nil

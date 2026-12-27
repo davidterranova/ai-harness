@@ -20,6 +20,7 @@ import (
 // split ticket. Each step leaves a hidden marker, so a rerun (`/ai retry`) finds what is done:
 //   - review: in the AI review's body, so the engine finds the review again (CreateReview returns no ID);
 //   - fix-round: on the ticket, the claim of the round for the current stay in In Review; the oldest wins;
+//   - fix-commit: in that claim, the commit the request was made on (fixcommit.go);
 //   - fix-resume: on the ticket, the claim of one `/ai retry` that finishes a stopped round;
 //   - fix-part: in the part's body, so the part of the round is found again;
 //   - merge-trunk: in the part's body, when the trunk could not be merged into the parent branch.
@@ -50,6 +51,35 @@ func reviewedCommit(value string) string {
 	return strings.ToLower(value)
 }
 
+// reviewMark is what a review marker records.
+type reviewMark struct {
+	Ticket, Entry int64
+	Round         int
+	Head          string // the commit as written; "" when the marker records none
+	At            int    // where the marker starts in the body
+}
+
+// of reports whether the marker is of this stay of the ticket in review.
+func (m reviewMark) of(ticket, entry int64) bool { return m.Ticket == ticket && m.Entry == entry }
+
+// lastReviewMarker reads the last review marker of a review's body, the only one that counts: the engine
+// appends its own after the reviewer's text, which may quote another (NFR-3).
+func lastReviewMarker(body string) (reviewMark, bool) {
+	all := reviewMarker.FindAllStringSubmatchIndex(body, -1)
+	if len(all) == 0 {
+		return reviewMark{}, false
+	}
+	loc := all[len(all)-1]
+	m := reviewMark{At: loc[0]}
+	m.Ticket, _ = strconv.ParseInt(body[loc[2]:loc[3]], 10, 64)
+	m.Entry, _ = strconv.ParseInt(body[loc[4]:loc[5]], 10, 64)
+	m.Round, _ = strconv.Atoi(body[loc[6]:loc[7]])
+	if loc[8] >= 0 {
+		m.Head = body[loc[8]:loc[9]]
+	}
+	return m, true
+}
+
 // The kinds of source a fix round is claimed for: a review of the parent pull request (the AI's or a
 // person's), or a person's `/ai fix` comment.
 const (
@@ -71,6 +101,8 @@ type fixSource struct {
 	// Override is the marker of the `--model` and `--effort` the part's first implementer run takes
 	// (partOverrideMarker), from a grant of review rounds; "" for none.
 	Override string
+	// Commit is the commit of the parent pull request the request was made on.
+	Commit fixCommit
 }
 
 // human reports whether a person made the source.
@@ -159,9 +191,9 @@ func fixSourceOf(rv forge.Review, pr forge.PullRequest) fixSource {
 		src.URL = pr.URL
 	}
 	text := rv.Body
-	if loc := reviewMarker.FindStringSubmatchIndex(text); loc != nil {
-		src.Round, _ = strconv.Atoi(text[loc[6]:loc[7]])
-		text = text[:loc[0]]
+	if mark, ok := lastReviewMarker(text); ok {
+		src.Round = mark.Round
+		text = text[:mark.At]
 	} else if m := headingRound.FindStringSubmatch(text); m != nil {
 		// A review posted before every review that requests changes carried the marker: the round is
 		// in its heading.
@@ -195,8 +227,7 @@ func (s *Service) findReview(ctx context.Context, pull, number, entry int64) (fo
 		if reviews[i].Author != s.Bot {
 			continue
 		}
-		m := reviewMarker.FindStringSubmatch(reviews[i].Body)
-		if m != nil && m[1] == strconv.FormatInt(number, 10) && m[2] == strconv.FormatInt(entry, 10) {
+		if m, ok := lastReviewMarker(reviews[i].Body); ok && m.of(number, entry) {
 			return reviews[i], nil
 		}
 	}
@@ -230,10 +261,11 @@ func (s *Service) requireParentBranch(ctx context.Context, number int64, branch 
 	return nil
 }
 
-// claimFixRound records that this job opens the fix part of the round. It reports false when an older
-// claim exists: that job does the work, and this claim is withdrawn, as claimRun does.
-func (s *Service) claimFixRound(ctx context.Context, number, entry int64, kind string, source int64) (bool, error) {
-	mine, err := s.T.Comment(ctx, number, "**ai-harness**: opening the fix part for this request.\n\n"+fmt.Sprintf(fixRoundFmt, number, entry, kind, source))
+// claimFixRound records that this job opens the fix part of the round, with the commit the request was
+// made on when it is known. It reports false when an older claim exists: that job does the work, and
+// this claim is withdrawn, as claimRun does.
+func (s *Service) claimFixRound(ctx context.Context, number, entry int64, kind string, source int64, commit fixCommit) (bool, error) {
+	mine, err := s.T.Comment(ctx, number, fixClaimBody(number, entry, kind, source, commit))
 	if err != nil {
 		return false, fmt.Errorf("claim the fix round of #%d: %w", number, err)
 	}
@@ -272,6 +304,7 @@ func (s *Service) finishFixRound(ctx context.Context, is forge.Issue, w workflow
 		if err != nil {
 			return forge.Issue{}, err
 		}
+		s.settleFixCommit(ctx, n, entry, src)
 		body := fixPartBody(is, parent, entry, src, conflicts)
 		if part, err = s.T.CreatePart(ctx, n, src.title(n), body, []string{w.Ref().Label(), back.Label}); err != nil {
 			return forge.Issue{}, fmt.Errorf("create the fix part of #%d: %w", n, err)
@@ -489,13 +522,14 @@ func (s *Service) fixablePull(ctx context.Context, number int64, w workflow.Work
 // It claims first, so that a failure after it leaves a claim that `/ai retry` resumes. It reports
 // false, with no part, when an older claim for this stay in review exists: that round is the one that
 // runs. An error after the claim is already on the ticket as a failure comment (NFR-4).
-func (s *Service) openHumanFix(ctx context.Context, is forge.Issue, w workflow.Workflow, state workflow.State, parent string, entry int64, kind string, id int64, build func() (fixSource, error)) (forge.Issue, fixSource, bool, error) {
-	won, err := s.claimFixRound(ctx, is.Number, entry, kind, id)
+func (s *Service) openHumanFix(ctx context.Context, is forge.Issue, w workflow.Workflow, state workflow.State, parent string, entry int64, kind string, id int64, commit fixCommit, build func() (fixSource, error)) (forge.Issue, fixSource, bool, error) {
+	won, err := s.claimFixRound(ctx, is.Number, entry, kind, id, commit)
 	if err != nil || !won {
 		return forge.Issue{}, fixSource{}, false, err
 	}
 	src, err := build()
 	if err == nil {
+		src.Commit = commit
 		var part forge.Issue
 		if part, err = s.finishFixRound(ctx, is, w, state, parent, entry, src); err == nil {
 			return part, src, true, nil
@@ -655,7 +689,7 @@ func (s *Service) resumeFixParts(ctx context.Context, is forge.Issue, w workflow
 	if err != nil {
 		return forge.Issue{}, fixSource{}, err
 	}
-	src, err := s.rebuildSource(ctx, n, pr, state, kind, id)
+	src, err := s.rebuildSource(ctx, n, pr, state, entry, kind, id)
 	if err != nil {
 		return forge.Issue{}, fixSource{}, err
 	}
@@ -672,8 +706,9 @@ func (s *Service) resumeFixParts(ctx context.Context, is forge.Issue, w workflow
 
 // rebuildSource reads again what a claimed round is made from: an AI review, a person's review (with
 // its line comments since the ticket entered review), or a `/ai fix` comment on the ticket or on its
-// pull request.
-func (s *Service) rebuildSource(ctx context.Context, ticket int64, pr forge.PullRequest, state workflow.State, kind string, id int64) (fixSource, error) {
+// pull request. A review gives its commit again. A comment gives none: the head it was made on is gone
+// (EC-10 of #628).
+func (s *Service) rebuildSource(ctx context.Context, ticket int64, pr forge.PullRequest, state workflow.State, entry int64, kind string, id int64) (fixSource, error) {
 	if kind == sourceComment {
 		for _, number := range []int64{ticket, pr.Number} {
 			comments, err := s.T.ListComments(ctx, number)
@@ -700,13 +735,20 @@ func (s *Service) rebuildSource(ctx context.Context, ticket int64, pr forge.Pull
 		switch {
 		case rv.ID != id:
 		case rv.Author == s.Bot:
-			return fixSourceOf(rv, pr), nil
+			src := fixSourceOf(rv, pr)
+			src.Commit = s.reviewFixCommit(rv, pr, ticket, entry)
+			return src, nil
 		default:
 			events, err := s.T.LabelEvents(ctx, ticket)
 			if err != nil {
 				return fixSource{}, fmt.Errorf("label events of #%d: %w", ticket, err)
 			}
-			return s.humanReviewSource(ctx, rv, pr, entryTime(events, state.Label))
+			src, err := s.humanReviewSource(ctx, rv, pr, entryTime(events, state.Label))
+			if err != nil {
+				return fixSource{}, err
+			}
+			src.Commit = s.reviewFixCommit(rv, pr, ticket, entry)
+			return src, nil
 		}
 	}
 	return fixSource{}, fmt.Errorf("review %d of #%d: %w", id, pr.Number, forge.ErrNotFound)

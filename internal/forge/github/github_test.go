@@ -651,7 +651,7 @@ func TestGraphQLURL(t *testing.T) {
 
 func TestReviewStates(t *testing.T) {
 	c, f := newFake(t, map[string]func(http.ResponseWriter, string){
-		"GET /pulls/3/reviews": ok(`[{"id":1,"state":"COMMENTED","html_url":"https://github.com/o/r/pull/3#pullrequestreview-1","user":{"login":"a"}},{"id":2,"state":"CHANGES_REQUESTED","user":{"login":"b"}},` +
+		"GET /pulls/3/reviews": ok(`[{"id":1,"state":"COMMENTED","html_url":"https://github.com/o/r/pull/3#pullrequestreview-1","commit_id":"c0ffee","user":{"login":"a"}},{"id":2,"state":"CHANGES_REQUESTED","user":{"login":"b"}},` +
 			`{"id":3,"state":"APPROVED","user":{"login":"c"}},{"id":4,"state":"PENDING"},{"id":5,"state":"DISMISSED"}]`),
 		"POST /pulls/3/reviews": ok(`{}`),
 	})
@@ -669,6 +669,9 @@ func TestReviewStates(t *testing.T) {
 	}
 	if reviews[0].URL != "https://github.com/o/r/pull/3#pullrequestreview-1" {
 		t.Errorf("review URL = %q", reviews[0].URL)
+	}
+	if reviews[0].Commit != "c0ffee" || reviews[1].Commit != "" {
+		t.Errorf("review commits = %q, %q; want c0ffee and none", reviews[0].Commit, reviews[1].Commit)
 	}
 	for _, s := range []string{forge.ReviewComment, forge.ReviewRequestChanges, forge.ReviewApproved} {
 		if err := c.CreateReview(ctx, 3, s, "x"); err != nil {

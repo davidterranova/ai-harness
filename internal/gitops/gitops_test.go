@@ -947,6 +947,10 @@ func TestCloneSendsTheCredentials(t *testing.T) {
 		files.ServeHTTP(w, r)
 	}))
 	defer srv.Close()
+	// The server is this test's own, on loopback: git must not ask a proxy of the environment for it, such
+	// as the check runner's egress proxy, which refuses IP addresses.
+	t.Setenv("NO_PROXY", "127.0.0.1")
+	t.Setenv("no_proxy", "127.0.0.1")
 	dir := filepath.Join(t.TempDir(), "clone")
 	creds := func(context.Context) (string, string, error) { return "bot", "s3cret-token", nil }
 

@@ -690,6 +690,7 @@ type apiReview struct {
 	Body        string    `json:"body"`
 	SubmittedAt time.Time `json:"submitted_at"`
 	HTMLURL     string    `json:"html_url"`
+	CommitID    string    `json:"commit_id"`
 	User        struct {
 		Login string `json:"login"`
 	} `json:"user"`
@@ -705,7 +706,7 @@ func (c *Client) ListReviews(ctx context.Context, number int64) ([]forge.Review,
 		if r.State == "PENDING" {
 			continue
 		}
-		out = append(out, forge.Review{ID: r.ID, Author: r.User.Login, State: r.State, Body: r.Body, SubmittedAt: r.SubmittedAt, URL: r.HTMLURL})
+		out = append(out, forge.Review{ID: r.ID, Author: r.User.Login, State: r.State, Body: r.Body, SubmittedAt: r.SubmittedAt, URL: r.HTMLURL, Commit: r.CommitID})
 	}
 	return out, nil
 }

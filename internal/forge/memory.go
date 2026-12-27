@@ -2,6 +2,8 @@ package forge
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"maps"
 	"slices"
@@ -564,7 +566,14 @@ func (m *Memory) BranchHead(_ context.Context, branch string) (string, error) {
 	if !m.hasBranch(branch) {
 		return "", fmt.Errorf("branch %s: %w", branch, ErrNotFound)
 	}
-	return fmt.Sprintf("%s@%d", branch, len(m.Commits[branch])), nil
+	return m.head(branch), nil
+}
+
+// head is the commit a branch points at: a full 40-digit hash, as a platform gives it, that changes
+// with each commit on the branch. The caller holds m.mu.
+func (m *Memory) head(branch string) string {
+	sum := sha256.Sum256(fmt.Appendf(nil, "%s@%d", branch, len(m.Commits[branch])))
+	return hex.EncodeToString(sum[:20])
 }
 
 func (m *Memory) BranchContains(_ context.Context, branch, other string) (bool, error) {
@@ -948,13 +957,20 @@ func (m *Memory) CreateReview(_ context.Context, number int64, state, body strin
 	return nil
 }
 
-// AddReview submits a review as the given author.
+// AddReview submits a review as the given author, on the head of the pull request's branch; a pull
+// request or a branch the forge does not hold gives the review no commit.
 func (m *Memory) AddReview(number int64, author, state, body string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	commit := ""
+	for _, pr := range m.Pulls {
+		if pr.Number == number && m.hasBranch(pr.Head) {
+			commit = m.head(pr.Head)
+		}
+	}
 	id := m.id()
 	m.Reviews[number] = append(m.Reviews[number], Review{ID: id, Author: author, State: state, Body: body, SubmittedAt: m.now(),
-		URL: fmt.Sprintf("https://git/pulls/%d#pullrequestreview-%d", number, id)})
+		URL: fmt.Sprintf("https://git/pulls/%d#pullrequestreview-%d", number, id), Commit: commit})
 }
 
 // AddLineComment adds a line comment to a pull request. A zero ID takes the next one of the line

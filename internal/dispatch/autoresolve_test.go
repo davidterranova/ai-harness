@@ -63,6 +63,16 @@ func (e *resolveEnv) records() []string {
 	return out
 }
 
+// parentTip is the commit the parent branch points at.
+func (e *resolveEnv) parentTip(t *testing.T) string {
+	t.Helper()
+	tip, err := e.mem.BranchHead(context.Background(), autoParent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tip
+}
+
 func (e *resolveEnv) auto(t *testing.T) {
 	t.Helper()
 	if err := e.svc.AutoResolve(context.Background(), 5); err != nil {
@@ -78,7 +88,7 @@ func TestAutoResolveRunsOncePerTip(t *testing.T) {
 	var logs bytes.Buffer
 	e.svc.Log = slog.New(slog.NewTextHandler(&logs, nil))
 	e.auto(t)
-	outcomeLogged(t, logs.String())
+	outcomeLogged(t, logs.String(), e.parentTip(t))
 	if len(e.runner.tasks) != 1 || len(e.work.pushed) != 1 || e.work.pushed[0] != "ai/5-x" {
 		t.Fatalf("runs %d, pushed %v: want one run and one push", len(e.runner.tasks), e.work.pushed)
 	}
@@ -90,7 +100,7 @@ func TestAutoResolveRunsOncePerTip(t *testing.T) {
 		t.Fatalf("%d records, want 1", len(recs))
 	}
 	report := recs[0]
-	tip := "ai/4-parent@1"
+	tip := e.parentTip(t)
 	for _, want := range []string{"✅ **Merged `ai/4-parent` into `ai/5-x`**", autoResolveLead, "`autonomy: auto`", "`ai/4-parent` moved to", "`/ai resolve-conflicts <guidance>`", "`/ai stop`", "--autonomy guided",
 		"<!-- ai-harness:auto-resolve pull=900 base=ai/4-parent tip=" + tip, "stays in **In Review**, and no review round is counted"} {
 		if !strings.Contains(report, want) {
@@ -118,7 +128,7 @@ func TestAFailedAutoResolveIsNotRunAgainForTheTip(t *testing.T) {
 	var logs bytes.Buffer
 	e.svc.Log = slog.New(slog.NewTextHandler(&logs, nil))
 	e.auto(t)
-	outcomeLogged(t, logs.String())
+	outcomeLogged(t, logs.String(), e.parentTip(t))
 	e.auto(t)
 	if len(e.runner.tasks) != 1 {
 		t.Fatalf("runs %d, want 1", len(e.runner.tasks))
@@ -134,13 +144,13 @@ func TestAFailedAutoResolveIsNotRunAgainForTheTip(t *testing.T) {
 
 // outcomeLogged fails the test unless the log holds the outcome line of an automatic run with the
 // fields of NFR-5.
-func outcomeLogged(t *testing.T, logs string) {
+func outcomeLogged(t *testing.T, logs, tip string) {
 	t.Helper()
 	for _, line := range strings.Split(logs, "\n") {
 		if !strings.Contains(line, "msg=resolve-conflicts ") {
 			continue
 		}
-		for _, want := range []string{"issue=5", "pull=900", "base=ai/4-parent", "tip=ai/4-parent@1", "agent=implementer", "auto=true", "outcome="} {
+		for _, want := range []string{"issue=5", "pull=900", "base=ai/4-parent", "tip=" + tip, "agent=implementer", "auto=true", "outcome="} {
 			if !strings.Contains(line, want) {
 				t.Errorf("the outcome line misses %q:\n%s", want, line)
 			}

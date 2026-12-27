@@ -185,28 +185,51 @@ func tailLines(s string, n int) string {
 	return s[cut:]
 }
 
+// ciSubject is whose commit a CI section is about, with the words of the section that depend on it.
+type ciSubject struct {
+	where string // ends the heading
+	of    string // follows the commit
+	note  string // follows the count of failed jobs
+	ask   string // ends the section
+	pull  int64  // the parent pull request of a fix part, for the log; 0 for the others
+}
+
+var (
+	// ciOfHead is the head of the ticket's own pull request, for the implementer.
+	ciOfHead = ciSubject{where: "the pull request's head"}
+	// ciOfReview is the commit under review: the review is asked to say that CI failed (FR-7).
+	ciOfReview = ciSubject{where: "the reviewed commit", ask: ciReviewAsk}
+)
+
+// ciOfParent is the commit of the parent pull request a fix was asked on, for a fix part that has no
+// pull request yet (FR-6 of #628).
+func ciOfParent(pull int64) ciSubject {
+	return ciSubject{
+		where: fmt.Sprintf("the parent pull request #%d", pull),
+		of:    fmt.Sprintf(" of the parent pull request #%d, the commit this fix was asked on", pull),
+		note:  " This part has no pull request yet. Its branch may hold later commits of the parent branch, so the failure may already be fixed there.",
+		pull:  pull,
+	}
+}
+
 // ciFailureSection is the task section on the failed jobs of commit sha (FR-4), and false when no job
-// failed (FR-8). The reviewer's (review) asks the review to say that CI failed (FR-7).
-func ciFailureSection(sha string, jobs []failedJob, review bool) (section, bool) {
+// failed (FR-8).
+func ciFailureSection(sha string, jobs []failedJob, on ciSubject) (section, bool) {
 	if len(jobs) == 0 {
 		return section{}, false
 	}
 	var b strings.Builder
-	where := "the pull request's head"
-	if review {
-		where = "the reviewed commit"
-	}
-	fmt.Fprintf(&b, "\n## CI failed on %s\n\n", where)
-	fmt.Fprintf(&b, "CI failed on commit `%s`: %s. Below is the end of each failed step's output, as the platform masks it.\n",
-		sha, plural(len(jobs), "failed job", "failed jobs"))
+	fmt.Fprintf(&b, "\n## CI failed on %s\n\n", on.where)
+	fmt.Fprintf(&b, "CI failed on commit `%s`%s: %s.%s Below is the end of each failed step's output, as the platform masks it.\n",
+		sha, on.of, plural(len(jobs), "failed job", "failed jobs"), on.note)
 	for _, j := range jobs {
 		b.WriteString(failedJobText(j))
 	}
 	if len(jobs) > ciLoggedJobs {
 		fmt.Fprintf(&b, "\n_Only the first %d failed jobs show their log._\n", ciLoggedJobs)
 	}
-	if review {
-		b.WriteString("\n" + ciReviewAsk + "\n")
+	if on.ask != "" {
+		b.WriteString("\n" + on.ask + "\n")
 	}
 	return fixed(ciFailurePart, "", b.String()), true
 }
@@ -244,13 +267,17 @@ func failedJobText(j failedJob) string {
 
 // ciFailureTask is the CI section of a round on commit sha, nothing when no job failed there or the
 // CI cannot be read; it logs the section it adds (NFR-5).
-func (s *Service) ciFailureTask(ctx context.Context, issue int64, sha string, review bool) task {
+func (s *Service) ciFailureTask(ctx context.Context, issue int64, sha string, on ciSubject) task {
 	jobs := s.ciFailures(ctx, issue, sha)
-	sec, ok := ciFailureSection(sha, jobs, review)
+	sec, ok := ciFailureSection(sha, jobs, on)
 	if !ok {
 		return nil
 	}
-	s.Log.Info("CI failure added to the task", "issue", issue, "commit", sha, "failed_jobs", len(jobs))
+	log := s.Log
+	if on.pull != 0 {
+		log = log.With("parent_pull", on.pull)
+	}
+	log.Info("CI failure added to the task", "issue", issue, "commit", sha, "failed_jobs", len(jobs))
 	return task{sec}
 }
 
@@ -266,5 +293,21 @@ func (s *Service) prCIFailureTask(ctx context.Context, issue int64, pr forge.Pul
 		s.Log.Warn("cannot read the head of the pull request for its CI", "issue", issue, "branch", pr.Head, "error", err)
 		return nil
 	}
-	return s.ciFailureTask(ctx, issue, sha, false)
+	return s.ciFailureTask(ctx, issue, sha, ciOfHead)
+}
+
+// fixPartCIFailureTask is the CI section of an implementer round on a fix part that has no pull request
+// yet: about the commit of the parent pull request the fix was asked on, as the round's claim records it
+// (#628). An issue that is no fix part gives none, and so does an unknown commit (it is logged).
+func (s *Service) fixPartCIFailureTask(ctx context.Context, is forge.Issue) task {
+	parent, entry, _, ok := lastFixPartMarker(is.Body)
+	if !ok {
+		return nil
+	}
+	commit, err := s.requestCommit(ctx, is.Number, parent, entry)
+	if err != nil {
+		s.Log.Warn("the commit of the fix request is unknown: no CI section", "issue", is.Number, "parent", parent, "error", err)
+		return nil
+	}
+	return s.ciFailureTask(ctx, is.Number, commit.SHA, ciOfParent(commit.Pull))
 }

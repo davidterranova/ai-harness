@@ -137,7 +137,11 @@ func ciMemory(t *testing.T, sha string, jobs []forge.Job, logs map[int64]string)
 
 // ciSectionOf renders the CI section of commit sha for svc, "" when there is none.
 func ciSectionOf(svc *Service, sha string, review bool) string {
-	return svc.ciFailureTask(context.Background(), 4, sha, review).String()
+	on := ciOfHead
+	if review {
+		on = ciOfReview
+	}
+	return svc.ciFailureTask(context.Background(), 4, sha, on).String()
 }
 
 // codeBlocks are the contents of the fenced blocks of s, each fence matched with its own length.
