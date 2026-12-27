@@ -4,10 +4,10 @@
 
 ## How a repository relates to ai-harness
 
-- **From the pinned release** (`HARNESS_VERSION` in the two workflow files) the repository receives the engine (the `harness` CLI), the workflow catalog, the agents and the Claude Code version they use. Each job installs that release on the repository's own runner, checks it against the checksum pinned in `HARNESS_SHA256SUMS`, and runs it. There is no runner image and no registry credential. Changing the version changes all of it at once.
+- **From the pinned release** (`HARNESS_VERSION` in the workflow files) the repository receives the engine (the `harness` CLI), the workflow catalog, the agents and the Claude Code version they use. Each job installs that release on the repository's own runner, checks it against the checksum pinned in `HARNESS_SHA256SUMS`, and runs it. There is no runner image and no registry credential. Changing the version changes all of it at once.
 - **The repository runs it on its own runners**, which `runners` in `.ai-harness/project.yaml` names (see [Runners](#runners)). The toolchain is the repository's too: its runner, its container image, or its setup commands.
 - **The repository owns** `.ai-harness/project.yaml` (its checks, its runners, its settings, and `workflows.enabled`, the workflows it uses) and its code.
-- **Generated files**, written by `harness onboard` into the onboarding pull request and then the repository's to edit: `.gitea/workflows/harness.yaml` and `.gitea/workflows/agents.yaml` (the two workflows that run the engine) and `.gitea/ISSUE_TEMPLATE/<workflow>.md` (one issue template per workflow).
+- **Generated files**, written by `harness onboard` into the onboarding pull request and then the repository's to edit: `.gitea/workflows/harness.yaml` and `.gitea/workflows/agents.yaml` (the two workflows that run the engine), `.gitea/workflows/harness-upgrade.yaml` (from a release after `v0.15.2`: [proposes newer releases](#upgrade-pull-requests)) and `.gitea/ISSUE_TEMPLATE/<workflow>.md` (one issue template per workflow).
 - **Secrets** connecting the two: `AI_BOT_TOKEN` and the Claude credential, `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY` as the repository's `claude.auth` says, and, only if the release host requires sign-in, `HARNESS_DOWNLOAD_TOKEN` (see [Secrets](#secrets)). **Variables**: `HARNESS_BOT_LOGIN`, `HARNESS_ALLOWED_USERS` and, when needed, `HARNESS_PAUSED` or `HARNESS_DOWNLOAD_URL` (a mirror of the releases). The bot account is `ai-bot`.
 - **Reconcile maintains** the `status/*`, `workflow/*` and `ai/*` labels and the boards, so they follow the workflows the repository enables.
 - **ai-harness keeps no record of the repository.** Onboarding and upgrading change the target repository only; what it runs is in its own workflow files and `.ai-harness/project.yaml`. Anyone can onboard a repository from a release of the harness without a change to `ai-harness`.
@@ -236,7 +236,7 @@ Running it again is safe: each step reports `[ok]` when already in place.
 | variables | `HARNESS_BOT_LOGIN`, `HARNESS_ALLOWED_USERS` on the repository (`HARNESS_PAUSED`, the kill switch, is set only when needed) |
 | branch protection | if the default branch has no rule: push and merge by the maintainers only (an existing rule is left alone) |
 | labels and boards | the `status/*`, `workflow/*` and `ai/*` labels, and one board per workflow |
-| onboarding pull request | branch `harness/onboarding` with `.gitea/workflows/harness.yaml`, `.gitea/workflows/agents.yaml`, `.ai-harness/project.yaml` (with `claude` and `runners`) and `.gitea/ISSUE_TEMPLATE/<workflow>.md` |
+| onboarding pull request | branch `harness/onboarding` with `.gitea/workflows/harness.yaml`, `.gitea/workflows/agents.yaml`, `.gitea/workflows/harness-upgrade.yaml`, `.ai-harness/project.yaml` (with `claude` and `runners`) and `.gitea/ISSUE_TEMPLATE/<workflow>.md` |
 
 It exits with an error while a step is `[todo]`, so you can't miss one.
 
@@ -307,7 +307,30 @@ Then merge. Workflows triggered by issues run from the default branch only, so t
 
 ## Upgrading
 
-The repository installs the release pinned in its two workflow files (`HARNESS_VERSION`, with `HARNESS_SHA256SUMS`). `harness upgrade` does the work in one pull request:
+The repository installs the release pinned in its workflow files (`HARNESS_VERSION`, with `HARNESS_SHA256SUMS`). An upgrade is one pull request that moves the pin.
+
+### Upgrade pull requests
+
+From a release after `v0.15.2`, the repository looks for a newer release by itself. Once a day, or when you run it by hand (Actions → `harness-upgrade`), a job on the `runners.sync` runner compares the installed release with the newest one, and the bot opens the upgrade's pull request. Nothing is merged for you:
+
+- **Merge it** to upgrade, after reading the release notes it links.
+- **Close it** to decline that release. It is not proposed again; the next release is. `harness upgrade` by hand still opens it.
+- **Leave it open** to decide later. When a newer release comes out, its pull request replaces this one, which the bot closes with a comment; the branch stays, with what you pushed to it.
+- **Set `upgrades: off`** in `.ai-harness/project.yaml` to stop the proposals and stay on the installed release. The job then ends without looking. It takes effect once on the default branch.
+
+To know before you leave it on:
+
+- The job installs the new release and runs its `harness upgrade` with the bot's token, before you have reviewed anything: the files are rendered from the templates of that release. Its archive is checked against its checksum file, which comes from the same host. No agent runs, and the job has no Claude credential.
+- On GitHub, the App needs the **Workflows** permission, as for `/ai apply-ci`. Without it the job fails and says so.
+- An upgrade that `harness upgrade` refuses (an open ticket on a workflow version the release drops, a model alias that is gone) opens nothing: the job fails, and its log says what to do.
+- With `HARNESS_DOWNLOAD_URL`, the mirror's URL must end in `/download`, and the page beside it, `/latest`, must redirect to `/tag/<newest release>`, as on Gitea and GitHub. Otherwise the job fails; set `upgrades: off`.
+- GitHub stops scheduled workflows in a public repository after 60 days without activity.
+
+A repository onboarded before gets the job with one last upgrade by hand.
+
+### By hand
+
+`harness upgrade` opens the same pull request:
 
 ```
 harness upgrade [--version vX.Y.Z] [--latest-workflows] [--bot ai-bot] [--dry-run] <owner>/<repo>
@@ -351,7 +374,7 @@ It upgrades one repository per run: `ai-harness` keeps no list of the repositori
 A rerun with the same target opens no second pull request: it reports the open one. A branch left by a failed run or a closed pull request is deleted and made again from the default branch. A repository that is already up to date gets no pull request. A repository that pins a workflow version the target release retired fails validation: set it to `latest`, or to a version the release has, or run the upgrade with `--latest-workflows`. To do the same by hand, on a repository already in install mode:
 
 1. **Pick the target release** (`vX.Y.Z`): a tag of `ai-harness` with a release page. [Release notes](releases.md) lists them. Make sure no open ticket is pinned to a workflow version the target removes: the release notes say which versions a release removes, and `harness upgrade --dry-run` checks it.
-2. **Change `HARNESS_VERSION` and `HARNESS_SHA256SUMS`** in `.gitea/workflows/harness.yaml` and `.gitea/workflows/agents.yaml` of the repository: the version, and the SHA-256 of `harness_vX.Y.Z_checksums.txt` (`curl -fsSL <release URL>/vX.Y.Z/harness_vX.Y.Z_checksums.txt | sha256sum`). Or delete the two files and run `harness onboard --version vX.Y.Z` again for a new onboarding pull request.
+2. **Change `HARNESS_VERSION` and `HARNESS_SHA256SUMS`** in `.gitea/workflows/harness.yaml`, `.gitea/workflows/agents.yaml` and, when there is one, `.gitea/workflows/harness-upgrade.yaml` of the repository: the version, and the SHA-256 of `harness_vX.Y.Z_checksums.txt` (`curl -fsSL <release URL>/vX.Y.Z/harness_vX.Y.Z_checksums.txt | sha256sum`). Or delete these files and run `harness onboard --version vX.Y.Z` again for a new onboarding pull request.
 3. **Apply the [release notes](releases.md)** of every release between the current version and the target, and, if you run a build made after the last tag, the pending release notes, one file per change in `docs/releases.d/` of `ai-harness` (and any entry left under the unreleased heading). Do this in the same pull request as the version change.
 4. **Check `workflows.enabled`** in `.ai-harness/project.yaml`. New workflow versions arrive with the release, and a workflow set to `latest` follows them; raise a number by hand, or replace it with `latest` (from a release after `v0.15.1`). Either only changes what new tickets get, and tickets already open stay pinned to theirs. A release may remove a version (its release note says so): before you move to it, finish or `/ai migrate` the open tickets pinned to that version. To add a workflow, such as `bug`, add it to `workflows.enabled` and add its issue template, `.gitea/ISSUE_TEMPLATE/bug.md`; the next reconcile creates its labels and board.
 
@@ -401,7 +424,7 @@ The commands below store secrets with the GitHub CLI, which reads the value from
 - **GitHub App name**: for example `ai-harness`. Its slug, in the App's URL, makes the bot's login `<slug>[bot]`.
 - **Homepage URL**: anything, for example this repository's URL.
 - **Webhook**: untick **Active**. The harness reacts to Actions events, not webhooks.
-- **Repository permissions**: **Contents**, **Issues** and **Pull requests** read and write; **Metadata** read (selected automatically); **Actions** read, with which the reconcile tells within minutes that an agent's job lost its runner (without it, such a run is marked failed after 70 minutes); and **Workflows** read and write, which `/ai apply-ci` needs. Without **Workflows** the bot cannot change `.github/workflows`, and `/ai apply-ci` refuses on that repository; `/ai resolve-conflicts` fails too when the base branch has changed a file under `.github/workflows/` since the pull request's branch was created, since the merge it pushes carries that change. Everything else works. The trade-off: with the permission, the App's token can push workflow files, which run with the repository's secrets, so a leaked App key could be used to run code there. The engine pushes a workflow file only on a person's `/ai apply-ci <digest>`, never from an agent run (agent changes under `.github/` are handed over as a patch). Grant it only if you want that command; `harness onboard` reports a to-do line when the installation lacks it, and it is optional. After changing the App's permissions, accept the new permissions on each installation.
+- **Repository permissions**: **Contents**, **Issues** and **Pull requests** read and write; **Metadata** read (selected automatically); **Actions** read, with which the reconcile tells within minutes that an agent's job lost its runner (without it, such a run is marked failed after 70 minutes); and **Workflows** read and write, which `/ai apply-ci` and the [upgrade pull requests](#upgrade-pull-requests) need. Without **Workflows** the bot cannot change `.github/workflows`, and `/ai apply-ci` refuses on that repository; `/ai resolve-conflicts` fails too when the base branch has changed a file under `.github/workflows/` since the pull request's branch was created, since the merge it pushes carries that change. Everything else works. The trade-off: with the permission, the App's token can push workflow files, which run with the repository's secrets, so a leaked App key could be used to run code there. The engine pushes a workflow file only on a person's `/ai apply-ci <digest>`, never from an agent run (agent changes under `.github/` are handed over as a patch). Grant it only if you want that command; `harness onboard` reports a to-do line when the installation lacks it, and it is optional. After changing the App's permissions, accept the new permissions on each installation.
 - **Where can this GitHub App be installed?**: **Only on this account**.
 
 Then, on the App's page:
@@ -441,7 +464,7 @@ Export it only in the shell you onboard from (`export FORGE_TOKEN=…`). The har
 
 ## Offboarding
 
-Delete `.gitea/workflows/harness.yaml`, `.gitea/workflows/agents.yaml` and `.ai-harness/`, and remove `ai-bot` from the collaborators. Labels, boards and past comments can stay; they are inert without the workflows.
+Delete `.gitea/workflows/harness.yaml`, `.gitea/workflows/agents.yaml`, `.gitea/workflows/harness-upgrade.yaml` and `.ai-harness/`, and remove `ai-bot` from the collaborators. Labels, boards and past comments can stay; they are inert without the workflows.
 
 ## ai-harness itself
 

@@ -55,6 +55,8 @@ type Config struct {
 	// DelegationOff turns off subagent delegation for all of the repository's agents
 	// (`delegation: off`); it is on otherwise.
 	DelegationOff bool
+	// UpgradesOff stops the pull requests that propose a newer harness release (`upgrades: off`).
+	UpgradesOff bool
 	// Runners says where the repository's harness jobs run. Unset parts take the defaults of
 	// AgentRunner and SyncRunner.
 	Runners Runners
@@ -533,6 +535,17 @@ func readEnabled(nodes map[string]yaml.Node) (map[string]int, error) {
 	return out, errors.Join(errs...)
 }
 
+// readUpgrades reads the upgrades key: propose (also a missing key), or off.
+func readUpgrades(n yaml.Node) (off bool, err error) {
+	switch {
+	case !isSet(n), n.Kind == yaml.ScalarNode && n.Value == "propose":
+		return false, nil
+	case n.Kind == yaml.ScalarNode && n.Value == "off":
+		return true, nil
+	}
+	return false, fmt.Errorf("upgrades: must be propose or off, not %s", describe(n))
+}
+
 // Validate checks a resolved configuration against the catalog.
 func (c Config) Validate(cat workflow.Catalog) error {
 	var errs []error
@@ -605,6 +618,7 @@ type fileModel struct {
 	} `yaml:"workflows"`
 	Checks     []string                     `yaml:"checks"`
 	Delegation string                       `yaml:"delegation"`
+	Upgrades   yaml.Node                    `yaml:"upgrades"`
 	Agents     map[string]agentSettingsFile `yaml:"agents"`
 	Limits     struct {
 		TicketBudgetUSD    *float64 `yaml:"ticket_budget_usd"`
@@ -953,6 +967,9 @@ func Decode(raw []byte) (Config, error) {
 		return Config{}, fmt.Errorf("project config: %w", err)
 	}
 	cfg.DelegationOff = m.Delegation == agent.DelegationOff
+	if cfg.UpgradesOff, err = readUpgrades(m.Upgrades); err != nil {
+		return Config{}, fmt.Errorf("project config: %w", err)
+	}
 	if cfg.Questions, cfg.Refinement.Questions, err = readQuestions(m.Questions, m.Refinement.Questions); err != nil {
 		return Config{}, fmt.Errorf("project config: %w", err)
 	}
