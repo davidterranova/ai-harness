@@ -703,3 +703,99 @@ func TestUpgradeRefusesAnUnknownClaudeMode(t *testing.T) {
 		t.Fatalf("Run = %v, want a refusal naming claude.auth", err)
 	}
 }
+
+func proposal(tag string) Options {
+	o := opts(tag)
+	o.Propose = true
+	return o
+}
+
+func openHeads(f *fakeAdmin) string {
+	var heads []string
+	for _, p := range f.Pulls {
+		if p.Open {
+			heads = append(heads, p.Head)
+		}
+	}
+	return strings.Join(heads, " ")
+}
+
+// The daily job of a repository: one proposal at a time, a closed one is a refusal of that release,
+// and the next release is proposed.
+func TestProposeUpgrades(t *testing.T) {
+	ctx := context.Background()
+	f := onboarded(t, "v0.16.0")
+	run := func(tag string) Report {
+		t.Helper()
+		rep, err := Run(ctx, f, catalog(t), proposal(tag))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rep
+	}
+
+	if rep := run("v0.17.0"); !rep.Opened || !strings.Contains(f.Pulls[0].Body, "close it to decline this release") {
+		t.Fatalf("the first run opens the proposal and says how to answer: %+v", rep)
+	}
+	if rep := run("v0.17.0"); rep.Opened || len(f.Pulls) != 1 {
+		t.Fatalf("a second run changes nothing: %+v", rep)
+	}
+
+	byHand, _ := f.CreatePullRequest(ctx, forge.PullRequest{Head: BranchPrefix + "v0.16.5", Base: "main"})
+	for i := range f.Pulls {
+		if f.Pulls[i].Number == byHand.Number {
+			f.Pulls[i].Author = "alice"
+		}
+	}
+	_, _ = f.CreatePullRequest(ctx, forge.PullRequest{Head: "ai/12-x", Base: "main"})
+	run("v0.18.0")
+	if got := openHeads(f); got != "harness/upgrade-v0.16.5 ai/12-x harness/upgrade-v0.18.0" {
+		t.Fatalf("open: %s; only the bot's older proposal is replaced", got)
+	}
+	notes, _ := f.ListComments(ctx, f.Pulls[0].Number)
+	if len(notes) != 1 || !strings.Contains(notes[0].Body, "`v0.18.0`") {
+		t.Errorf("the replaced proposal must name the new one: %+v", notes)
+	}
+	if !f.branches["harness/upgrade-v0.17.0"] {
+		t.Error("the replaced proposal's branch must stay")
+	}
+
+	pr, _ := f.FindPullRequest(ctx, "harness/upgrade-v0.18.0")
+	if err := f.ClosePullRequest(ctx, pr.Number); err != nil {
+		t.Fatal(err)
+	}
+	if rep := run("v0.18.0"); rep.Opened || !strings.Contains(detailOf(rep, "upgrade"), "declines v0.18.0") {
+		t.Errorf("a closed proposal is not opened again: %+v", rep.Steps)
+	}
+	if rep := run("v0.19.0"); !rep.Opened {
+		t.Errorf("the next release is proposed: %+v", rep.Steps)
+	}
+	// By hand, the same command still opens a pull request for a declined release.
+	if rep, err := Run(ctx, f, catalog(t), opts("v0.18.0")); err != nil || !rep.Opened {
+		t.Errorf("by hand: %+v, %v", rep, err)
+	}
+}
+
+func TestProposeUpgradesStops(t *testing.T) {
+	t.Run("upgrades: off", func(t *testing.T) {
+		f := onboarded(t, "v0.16.0")
+		f.files[ProjectFile] += "\nupgrades: off\n"
+		rep, err := Run(context.Background(), f, catalog(t), proposal("v0.17.0"))
+		if err != nil || len(f.Pulls) != 0 || !strings.Contains(detailOf(rep, "upgrade"), "upgrades: off") {
+			t.Fatalf("%+v, %v", rep, err)
+		}
+		if rep, err := Run(context.Background(), f, catalog(t), opts("v0.17.0")); err != nil || !rep.Opened {
+			t.Errorf("an upgrade by hand still works: %+v, %v", rep, err)
+		}
+	})
+	t.Run("no Workflows permission", func(t *testing.T) {
+		f := onboarded(t, "v0.16.0")
+		f.NoWorkflowPush = true
+		if _, err := Run(context.Background(), f, catalog(t), proposal("v0.17.0")); err == nil || !strings.Contains(err.Error(), "Workflows permission") {
+			t.Fatalf("err = %v", err)
+		}
+		if len(f.commits) != 0 {
+			t.Error("nothing may be committed")
+		}
+	})
+}

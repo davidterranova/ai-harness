@@ -41,7 +41,11 @@ type Options struct {
 	// LatestWorkflows makes every enabled workflow follow its latest version, a pinned one too. An
 	// upgrade from a release up to onboard.LastNumbered does it without being asked, once.
 	LatestWorkflows bool
-	DryRun          bool
+	// Propose is the run of the repository's own daily job: it opens nothing when project.yaml says
+	// upgrades: off or when a pull request to Version was closed without being merged, and closes the
+	// bot's pull requests to older releases once the one to Version is open.
+	Propose bool
+	DryRun  bool
 	// EngineVersion is the release of the engine running the upgrade, whose catalog is checked
 	// against the repository's open tickets; empty skips the note when it differs from Version.
 	EngineVersion string
@@ -90,6 +94,11 @@ func Run(ctx context.Context, f forge.Admin, cat workflow.Catalog, opt Options) 
 	proj, err := project.Decode([]byte(raw))
 	if err != nil {
 		return rep, fmt.Errorf("%s: %w", ProjectFile, err)
+	}
+	if opt.Propose {
+		if stop, err := declined(ctx, f, proj, opt, &rep); stop || err != nil {
+			return rep, err
+		}
 	}
 	if opt.Agents != nil {
 		// An alias the target harness no longer has would fail every job of the repository after the
@@ -185,7 +194,7 @@ func Run(ctx context.Context, f forge.Admin, cat workflow.Catalog, opt Options) 
 	if pr, err := f.FindPullRequest(ctx, branch); err == nil {
 		rep.PullURL = pr.URL
 		rep.add("upgrade pull request", "ok", "already open: %s", pr.URL)
-		return rep, nil
+		return rep, supersede(ctx, f, opt, pr, &rep)
 	} else if !errors.Is(err, forge.ErrNotFound) {
 		return rep, fmt.Errorf("find the pull request of %s: %w", branch, err)
 	}
@@ -206,14 +215,70 @@ func Run(ctx context.Context, f forge.Admin, cat workflow.Catalog, opt Options) 
 		return rep, nil
 	}
 	pr, err := f.CreatePullRequest(ctx, forge.PullRequest{
-		Head: branch, Base: base, Title: title, Body: body(current, ropt, changed, raises, latestLines(proj), migration),
+		Head: branch, Base: base, Title: title, Body: body(current, ropt, changed, raises, latestLines(proj), migration, opt.Propose),
 	})
 	if err != nil {
 		return rep, fmt.Errorf("open the pull request: %w", err)
 	}
 	rep.PullURL, rep.Opened = pr.URL, true
 	rep.add("upgrade pull request", "done", "%s", pr.URL)
-	return rep, nil
+	return rep, supersede(ctx, f, opt, pr, &rep)
+}
+
+// declined reports whether the repository wants no pull request to the release: its proposals are off,
+// or its owner closed that pull request. It also refuses early when the bot may not push workflows.
+func declined(ctx context.Context, f forge.Admin, proj project.Config, opt Options, rep *Report) (bool, error) {
+	if proj.UpgradesOff {
+		rep.add("upgrade", "ok", "not proposed: %s says upgrades: off", ProjectFile)
+		return true, nil
+	}
+	pr, err := f.FindClosedPullRequest(ctx, BranchPrefix+opt.Version)
+	switch {
+	case err == nil:
+		rep.add("upgrade", "ok", "not proposed: %s was closed, which declines %s", pr.URL, opt.Version)
+		return true, nil
+	case !errors.Is(err, forge.ErrNotFound):
+		return false, fmt.Errorf("look for a declined upgrade to %s: %w", opt.Version, err)
+	}
+	can, err := f.CanPushWorkflows(ctx)
+	switch {
+	case errors.Is(err, forge.ErrUnsupported): // cannot tell: the commit will
+	case err != nil:
+		return false, fmt.Errorf("check that the bot may push workflow files: %w", err)
+	case !can:
+		return false, fmt.Errorf("the bot may not change %s/workflows: grant it the Workflows permission (read and write), or set upgrades: off in %s", f.CIDir(), ProjectFile)
+	}
+	return false, nil
+}
+
+// supersede closes the bot's open pull requests to releases older than the one of pr, each with a
+// comment that links pr. Their branches stay, with what a person may have pushed there.
+func supersede(ctx context.Context, f forge.Admin, opt Options, pr forge.PullRequest, rep *Report) error {
+	if !opt.Propose {
+		return nil
+	}
+	bot, err := f.Login(ctx)
+	if err != nil {
+		return fmt.Errorf("read the bot's login: %w", err)
+	}
+	open, err := f.ListPullRequests(ctx)
+	if err != nil {
+		return fmt.Errorf("list the open pull requests: %w", err)
+	}
+	for _, old := range open {
+		tag, ok := strings.CutPrefix(old.Head, BranchPrefix)
+		if !ok || old.Fork || !strings.EqualFold(old.Author, bot) || !onboard.Newer(opt.Version, tag) {
+			continue
+		}
+		if _, err := f.Comment(ctx, old.Number, fmt.Sprintf("Replaced by %s, which moves this repository to `%s`. The branch `%s` is kept.", pr.URL, opt.Version, old.Head)); err != nil {
+			return fmt.Errorf("comment on #%d: %w", old.Number, err)
+		}
+		if err := f.ClosePullRequest(ctx, old.Number); err != nil {
+			return fmt.Errorf("close #%d: %w", old.Number, err)
+		}
+		rep.add("older proposal", "done", "closed %s", old.URL)
+	}
+	return nil
 }
 
 func dryRun(ctx context.Context, f forge.Admin, rep Report, base, branch string, changed []string, raises []Raised) (Report, error) {
@@ -383,14 +448,18 @@ func checkNotDowngrade(current, target string) error {
 	return nil
 }
 
-func body(current string, opt onboard.Options, files []string, raises []Raised, latest, migration []string) string {
+func body(current string, opt onboard.Options, files []string, raises []Raised, latest, migration []string, proposed bool) string {
 	from := current
 	if from == "" {
 		from = "unknown"
 	}
 	to := opt.Version
 	var b strings.Builder
-	fmt.Fprintf(&b, "Upgrades this repository's harness from `%s` to `%s`.\n\n## Files\n\n", from, to)
+	fmt.Fprintf(&b, "Upgrades this repository's harness from `%s` to `%s`.\n\n", from, to)
+	if proposed {
+		b.WriteString("**Your choice:** merge it to upgrade, or close it to decline this release: it is not proposed again, the next one is. To stop the proposals, set `upgrades: off` in `.ai-harness/project.yaml`.\n\n")
+	}
+	b.WriteString("## Files\n\n")
 	for _, p := range files {
 		fmt.Fprintf(&b, "- `%s`\n", p)
 	}

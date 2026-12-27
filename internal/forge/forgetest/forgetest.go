@@ -1057,7 +1057,14 @@ func checkClosePullRequest(t *testing.T, f Fixture) {
 	must(t, err, "create pull request")
 	closeAtEnd(t, f, pr.Number)
 
+	if _, err := f.Forge.FindClosedPullRequest(ctx, head); !errors.Is(err, forge.ErrNotFound) {
+		t.Errorf("find an open pull request among the closed ones: got %v, want ErrNotFound", err)
+	}
 	must(t, f.Forge.ClosePullRequest(ctx, pr.Number), "close the pull request")
+	eventually(t, "the closed pull request is found by its branch", func() bool {
+		closed, err := f.Forge.FindClosedPullRequest(ctx, head)
+		return err == nil && closed.Number == pr.Number && !closed.Open && !closed.Merged
+	})
 	if _, err := f.Forge.FindPullRequest(ctx, head); !errors.Is(err, forge.ErrNotFound) {
 		t.Errorf("find a closed pull request: got %v, want ErrNotFound", err)
 	}
