@@ -34,7 +34,7 @@ func Detect(ctx context.Context, f Source, branch string) (Detection, error) {
 // detection is a pure function of what the two jobs say. The toolchain follows the agent job,
 // the only one that ever ran in the go image.
 func detection(agents, sync jobFacts) Detection {
-	d := Detection{AgentRunsOn: agents.RunsOn, SyncRunsOn: sync.RunsOn, Toolchain: ToolchainBase, Privileged: agents.Privileged}
+	d := Detection{AgentRunsOn: agents.RunsOn, SyncRunsOn: sync.RunsOn, AgentOptions: agents.Options, Toolchain: ToolchainBase}
 	agentTag, agentImage := runnerTag(agents.Image)
 	syncTag, syncImage := runnerTag(sync.Image)
 	d.ImageMode = agentImage || syncImage

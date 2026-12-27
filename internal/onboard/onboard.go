@@ -138,6 +138,9 @@ func ReadsLatest(version string) bool { return Newer(version, LastNumbered) }
 // new-release command, so a repository that installs it gets no upgrade workflow.
 const LastWithoutProposals = "v0.15.2"
 
+// LastWithoutOptions is the last release whose engine refuses runners.agent.options.
+const LastWithoutOptions = "v0.16.0"
+
 // Newer reports whether version is a release after than; false when either is not a release.
 func Newer(version, than string) bool {
 	a, b := releaseVersion.FindStringSubmatch(version), releaseVersion.FindStringSubmatch(than)
@@ -615,29 +618,25 @@ type runnerView struct {
 	// InstallSandbox has the agent job install bubblewrap on the runner, with no kernel setting
 	// changed: a GitHub-hosted Ubuntu runner with no container (TD-5 as decided after S-2).
 	InstallSandbox bool
-	// ContainerOptions are the docker options of the job container, a set of
-	// internal/sandbox/container-options: privileged when project.yaml asks for it, else unconfined on a
-	// GitHub-hosted Ubuntu runner (O-9, EC-17), else none.
+	// ContainerOptions are the docker options of the job container: runners.agent.options, else the
+	// unconfined set of
+	// internal/sandbox/container-options on a GitHub-hosted Ubuntu runner (O-9, EC-17), else none.
 	ContainerOptions string
-	// Privileged is set when ContainerOptions are the privileged set.
-	Privileged bool
+	// OwnOptions are runners.agent.options, as project.yaml writes them.
+	OwnOptions string
 }
 
 // githubHosted matches the label of a GitHub-hosted Ubuntu runner, the one runner S-2 measured.
 var githubHosted = regexp.MustCompile(`^ubuntu-(latest|[0-9]+\.[0-9]+)(-arm)?$`)
 
-// withSandbox fills in what the agent job of kind needs for the sandbox to start on r. A runner whose
-// container the repository made privileged gets that, whatever the runner. Otherwise only a
+// withSandbox fills in what the agent job of kind needs for the sandbox to start on r. Only a
 // GitHub-hosted Ubuntu runner is known: on it, the job installs bubblewrap, or, in a job container,
 // runs it with the options S-2 measured. Anywhere else the runner or its image provides bwrap and user
 // namespaces (docs/onboarding.md), and the probe fails closed, naming the fix, when they lack.
+// The repository's own runners.agent.options replace the options.
 func (v runnerView) withSandbox(kind string, r project.Runner) (runnerView, error) {
-	if r.Privileged {
-		opts, err := sandbox.ContainerOptions(sandbox.Privileged)
-		if err != nil {
-			return v, fmt.Errorf("the agent job's container options: %w", err)
-		}
-		v.ContainerOptions, v.Privileged = opts, true
+	if r.Options != "" {
+		v.ContainerOptions = r.Options
 		return v, nil
 	}
 	if kind != forge.KindGitHub || len(r.RunsOn) != 1 || !githubHosted.MatchString(r.RunsOn[0]) {
@@ -655,8 +654,14 @@ func (v runnerView) withSandbox(kind string, r project.Runner) (runnerView, erro
 	return v, nil
 }
 
+// ContainerOptions are the docker options Render gives the agent job's container on the platform.
+func ContainerOptions(kind string, r project.Runner) (string, error) {
+	v, err := runnerView{}.withSandbox(kind, r)
+	return v.ContainerOptions, err
+}
+
 func newRunnerView(r project.Runner) runnerView {
-	v := runnerView{RunsOn: yamlLabels(r.RunsOn), Container: r.Container, HasSetup: len(r.Setup) > 0}
+	v := runnerView{RunsOn: yamlLabels(r.RunsOn), Container: r.Container, OwnOptions: r.Options, HasSetup: len(r.Setup) > 0}
 	var lines []string
 	for _, cmd := range r.Setup {
 		for _, l := range strings.Split(strings.TrimRight(cmd, "\n"), "\n") {
@@ -702,6 +707,9 @@ func Render(p forge.Platform, cat workflow.Catalog, proj project.Config, opt Opt
 	}
 	if !sha256Hex.MatchString(opt.SumsSHA256) {
 		return nil, fmt.Errorf("the checksum of %s is not pinned: %q is not a SHA-256", opt.Version, opt.SumsSHA256)
+	}
+	if proj.Runners.Agent.Options != "" && !Newer(opt.Version, LastWithoutOptions) {
+		return nil, fmt.Errorf("runners.agent.options needs a release after %s: %s refuses the key", LastWithoutOptions, opt.Version)
 	}
 	data := renderData{ClaudeAuth: claudeAuth, ClaudeSecret: agent.SecretFor(claudeAuth), Kind: p.Kind(), DefaultBranch: defaultBranch, Project: proj,
 		Agent: newRunnerView(proj.AgentRunner()), Sync: newRunnerView(proj.SyncRunner()),

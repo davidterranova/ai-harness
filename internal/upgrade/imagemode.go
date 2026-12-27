@@ -30,8 +30,8 @@ type jobFacts struct {
 	RunsOn []string
 	// Image is the job's container image, empty when it runs on the runner itself.
 	Image string
-	// Privileged is set when the job's container runs with --privileged.
-	Privileged bool
+	// Options are the docker options of that container.
+	Options string
 	// Version is the HARNESS_VERSION of the job's env, which install-mode workflows set.
 	Version string
 }
@@ -56,11 +56,11 @@ func parseJob(path, raw, job string) (jobFacts, error) {
 	if err != nil {
 		return jobFacts{}, fmt.Errorf("%s: runs-on of job %s: %w", path, job, err)
 	}
-	image, err := containerImage(j.Container)
+	image, options, err := container(j.Container)
 	if err != nil {
 		return jobFacts{}, fmt.Errorf("%s: container of job %s: %w", path, job, err)
 	}
-	return jobFacts{Found: true, RunsOn: runsOn, Image: image, Privileged: isPrivileged(mapValue(j.Container, "options")), Version: j.Env[versionEnv].Value}, nil
+	return jobFacts{Found: true, RunsOn: runsOn, Image: image, Options: options, Version: j.Env[versionEnv].Value}, nil
 }
 
 // labels reads a runs-on: one label, or a list of them. The group form of GitHub cannot be kept as
@@ -84,30 +84,38 @@ func labels(n yaml.Node) ([]string, error) {
 	return nil, fmt.Errorf("line %d: only a label or a list of labels can be moved to project.yaml; set runners by hand", n.Line)
 }
 
-// containerImage reads a job's container, a bare image or a mapping with an image.
-func containerImage(n yaml.Node) (string, error) {
+// container reads a job's container, a bare image or a mapping with an image and options.
+func container(n yaml.Node) (image, options string, err error) {
 	switch n.Kind {
 	case 0:
-		return "", nil
+		return "", "", nil
 	case yaml.ScalarNode:
-		return n.Value, nil
+		return n.Value, "", nil
 	case yaml.MappingNode:
-		return mapValue(n, "image"), nil
+		_, img := entry(&n, "image")
+		_, opts := entry(&n, "options")
+		if img != nil {
+			image = img.Value
+		}
+		if opts != nil {
+			options = strings.TrimSpace(opts.Value)
+		}
+		return image, options, nil
 	}
-	return "", fmt.Errorf("line %d: expected an image or a mapping", n.Line)
+	return "", "", fmt.Errorf("line %d: expected an image or a mapping", n.Line)
 }
 
-// mapValue is the scalar at key in a mapping; empty when n is no mapping or lacks it.
-func mapValue(n yaml.Node, key string) string {
-	if n.Kind != yaml.MappingNode {
-		return ""
+// entry is the key and the value of a mapping's entry, nil when it has none.
+func entry(n *yaml.Node, key string) (k, v *yaml.Node) {
+	if n == nil || n.Kind != yaml.MappingNode {
+		return nil, nil
 	}
 	for i := 0; i+1 < len(n.Content); i += 2 {
 		if n.Content[i].Value == key {
-			return n.Content[i+1].Value
+			return n.Content[i], n.Content[i+1]
 		}
 	}
-	return ""
+	return nil, nil
 }
 
 // runnerTag is the tag of the harness runner image, for example v0.13.0-go, and false when the

@@ -7,9 +7,9 @@
 #   --privileged and without a host change. `harness onboard` and `harness upgrade` render it into
 #   agents.yaml when runners.agent.container is set on a GitHub-hosted Ubuntu runner.
 # privileged: a job container in a VM with Ubuntu's restrict_userns (Colima) or in a Kata VM, where
-#   the three options above give bwrap its namespaces but not loopback (RTM_NEWADDR). Rendered into
-#   agents.yaml when project.yaml sets runners.agent.privileged; ai-harness's own agents.yaml copies
-#   it as it is, and `make in-image` reads it. A Gitea act_runner drops it
+#   the three options above give bwrap its namespaces but not loopback (RTM_NEWADDR). A repository
+#   sets it in runners.agent.options of its project.yaml. ai-harness's own agents.yaml copies it as
+#   it is, and `make in-image` reads it. A Gitea act_runner drops it
 #   unless its config has container.privileged: true.
 unconfined: --security-opt seccomp=unconfined --security-opt apparmor=unconfined --security-opt systempaths=unconfined
 privileged: --privileged

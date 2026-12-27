@@ -97,7 +97,7 @@ runners:
   agent:                                # the job that runs agents (agents.yaml)
     runs_on: [self-hosted, linux, x64]  # a label or a list of labels. Default: ubuntu-latest
     container: golang:1.27-trixie       # optional: the image the job runs in, with the toolchain
-    privileged: true                    # optional: run that container with --privileged (default: false)
+    options: --privileged               # optional, after v0.16.0: the docker options of the container
     setup:                              # optional: commands run before the agents, in order
       - go install honnef.co/go/tools/cmd/staticcheck@2025.1
   sync:                                 # the board-sync job (harness.yaml)
@@ -105,7 +105,7 @@ runners:
     container: ""                       # optional
 ```
 
-`harness onboard` writes the section from `--runs-on-agent`, `--runs-on-sync`, `--agent-container` and `--setup` (repeatable), and the workflows follow it. A change to `runners` takes effect when the workflows are rendered again, with `harness upgrade`. `ubuntu-latest` is a GitHub-hosted runner on GitHub, and a label of your own runners on Gitea.
+`harness onboard` writes the section from `--runs-on-agent`, `--runs-on-sync`, `--agent-container`, `--agent-container-options` and `--setup` (repeatable), and the workflows follow it. A change to `runners` takes effect when the workflows are rendered again, with `harness upgrade`. `ubuntu-latest` is a GitHub-hosted runner on GitHub, and a label of your own runners on Gitea.
 
 **What a runner needs.** On amd64 or arm64, `sh`, `curl`, `tar`, `git`, and `sha256sum` or `shasum`. The board-sync job runs on Linux or macOS. The agent job runs on **Linux only**, and also needs `bash` (the Claude Code installer runs in it), the repository's toolchain, and the sandbox's prerequisites: `bwrap` (the `bubblewrap` package) and user namespaces that `bwrap` may create ([The sandbox](usage.md#the-sandbox), and [below](#the-sandbox-on-the-agent-runner)). When `container` is set, the image needs the same tools, and the runner must be able to run containers. The first step of each job, *Install the harness*, downloads the release for the runner's system and architecture, checks it, and puts `harness` on the path. The Claude Code version the release pins is installed by the engine, in the agent job, only when an agent is about to run: most events start none, and the download is large (from 20 seconds to a few minutes). An install of the harness is kept in the runner's tool cache, so a runner that keeps its cache downloads a release once.
 
@@ -130,10 +130,10 @@ The probe at the start of each agent job checks that `bwrap` can start; when it 
 | GitHub-hosted Ubuntu (`ubuntu-latest`, the default on GitHub), no container | Nothing: `harness onboard` and `harness upgrade` render an *Install the sandbox* step that installs `bubblewrap` with `apt-get` and changes no kernel setting. |
 | GitHub-hosted Ubuntu with `runners.agent.container` | `harness onboard` and `harness upgrade` run the container with `--security-opt seccomp=unconfined --security-opt apparmor=unconfined --security-opt systempaths=unconfined` (the `unconfined:` line of `internal/sandbox/container-options` in ai-harness), which lets `bwrap` start without `--privileged`. The setup runs inside the container, so **add the `bubblewrap` install to `runners.agent.setup`** for the image, for example `apt-get update && apt-get install -y bubblewrap` on a Debian-based image such as `golang:1.27-trixie` (it runs as root there). |
 | Self-hosted runner, no container | Install `bubblewrap` on the machine, or in `runners.agent.setup`. Allow unprivileged user namespaces: on Ubuntu 24.04 and later, `kernel.apparmor_restrict_unprivileged_userns=0` or an AppArmor profile for `/usr/bin/bwrap`; elsewhere, a `user.max_user_namespaces` above 0. |
-| Self-hosted runner with a job container | `bubblewrap` in the image or in `runners.agent.setup`. The container must be allowed to create user namespaces: the three `unconfined` options above on a host that allows them, or `--privileged` in a VM with Ubuntu's `restrict_userns` (Colima's default VM, a Kata VM), where the three options get `bwrap` its namespaces but not loopback. For `--privileged`, set `runners.agent.privileged: true` in `.ai-harness/project.yaml` and run `harness upgrade`: every upgrade then writes it. The three options have no setting: add them to the job's `container:` by hand, and again after each `harness upgrade`. On Gitea, an act_runner drops either unless its config has `container.privileged: true`. A privileged container that is not in a VM can take over its host. |
+| Self-hosted runner with a job container | `bubblewrap` in the image or in `runners.agent.setup`. The container must be allowed to create user namespaces: the three `unconfined` options above on a host that allows them, or `--privileged` in a VM with Ubuntu's `restrict_userns` (Colima's default VM, a Kata VM), where the three options get `bwrap` its namespaces but not loopback. Write them in `runners.agent.options`, for example `options: --privileged`, from a release after `v0.16.0`: the templates choose none for a self-hosted runner. On Gitea, an act_runner drops them unless its config has `container.privileged: true`. |
 | macOS or Windows | Not supported for the agent job: move `runners.agent.runs_on` to a Linux runner. The board-sync job may stay on macOS. |
 
-The options are kept in one file, `internal/sandbox/container-options` of ai-harness: the onboarding templates render it (its `privileged:` line for a repository that sets `runners.agent.privileged`), ai-harness's own `agents.yaml` copies its `privileged:` line, and `make in-image` reads it.
+The options are kept in one file, `internal/sandbox/container-options` of ai-harness: the onboarding templates render it, ai-harness's own `agents.yaml` copies its `privileged:` line, and `make in-image` reads it.
 
 ## Getting the binary
 
@@ -218,6 +218,7 @@ Useful flags:
 | `--runs-on-agent a,b` | `ubuntu-latest` | Runner labels of the agent job (`runners.agent.runs_on`). |
 | `--runs-on-sync a,b` | `ubuntu-latest` | Runner labels of the board-sync job (`runners.sync.runs_on`). |
 | `--agent-container <image>` | none | The image the agent job runs in, with the repository's toolchain (`runners.agent.container`). |
+| `--agent-container-options <options>` | none | The docker options of that container (`runners.agent.options`), such as `--privileged` ([when it is needed](#the-sandbox-on-the-agent-runner)). The `/onboard` form has no field for it. |
 | `--setup <cmd>` (repeatable) | none | A command the agent job runs before the agents (`runners.agent.setup`). |
 | `--maintainers a,b` | the owner (you, for an organisation) | Who may push to and merge into the default branch. |
 | `--allowed-users a,b` | the maintainers | Who may command agents (`HARNESS_ALLOWED_USERS`). |
@@ -360,6 +361,7 @@ Run the binary of the target release: the files are rendered from the templates 
 - `--toolchain` was removed; the toolchain is the repository's own ([Runners](#runners)).
 - **Workflow versions.** A workflow set to `latest` in `workflows.enabled` gets the newest version of the target release, and the pull request says which. A number is a pin, and the upgrade keeps it, with one exception: up to `v0.15.1`, `harness onboard` wrote the numbers itself, so the first upgrade from such a release to a later one changes each of them to `latest`, and nothing else in that section. To keep a version, write its number back in the pull request.
 - `--latest-workflows` changes every number in `workflows.enabled` to `latest`, pins included. It needs a target release after `v0.15.1`.
+- **Container options.** Options added by hand to the agent job's `container:` move to `runners.agent.options` of `project.yaml` on the first upgrade to a release after `v0.16.0`, in the same pull request, and later upgrades keep them. An upgrade that cannot keep them stops and says why.
 - `--dry-run` reports the files that would change and the workflows that would move to `latest`, and writes nothing.
 - **Pinned versions.** Before it writes anything, also with `--dry-run`, it reads the repository's open tickets and checks that each `workflow/<name>@<version>` they are pinned to is in the target release's catalog. A version missing from it would leave the ticket stuck: the engine no longer knows its workflow, and the next reconcile only notes that the version "does not exist in the harness catalog". When one is missing, the upgrade stops, commits nothing and lists each ticket as `<owner>/<repo>#<n> (workflow/<name>@<version>)`. Finish or close those tickets, or move each with `/ai migrate <workflow>@<version>` to a version both releases have, then run it again. It stops too when the open tickets cannot be read. The catalog checked is the binary's own, so when `--version` names another release the step says so: run the binary of the target release. A repository already up to date is not checked, since nothing changes.
 

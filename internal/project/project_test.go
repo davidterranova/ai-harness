@@ -629,19 +629,15 @@ func TestRunners(t *testing.T) {
 			yaml:  base + "runners:\n  agent:\n    runs_on: [self-hosted, linux, x64]\n    container: golang:1.27-trixie\n    setup:\n      - go install x@v1\n      - make deps\n  sync:\n    runs_on: small\n    container: alpine:3\n",
 			agent: Runner{RunsOn: []string{"self-hosted", "linux", "x64"}, Container: "golang:1.27-trixie", Setup: []string{"go install x@v1", "make deps"}},
 			sync:  Runner{RunsOn: []string{"small"}, Container: "alpine:3"}},
-		"a privileged container": {yaml: base + "runners:\n  agent:\n    container: x:1\n    privileged: true\n",
-			agent: Runner{RunsOn: []string{"ubuntu-latest"}, Container: "x:1", Privileged: true}, sync: Runner{RunsOn: []string{"ubuntu-latest"}}},
-		"privileged without a container": {yaml: base + "runners:\n  agent:\n    privileged: true\n", wantErr: "runners.agent.container is not set"},
-		"privileged board sync":          {yaml: base + "runners:\n  sync:\n    container: x:1\n    privileged: true\n", wantErr: "runners.sync.privileged"},
-		"an empty label":                 {yaml: base + "runners:\n  agent:\n    runs_on: [linux, \"\"]\n", wantErr: "runners.agent.runs_on: a label is empty"},
-		"an empty scalar label":          {yaml: base + "runners:\n  sync:\n    runs_on: \"\"\n", wantErr: "runners.sync.runs_on: a label is empty"},
-		"an empty list":                  {yaml: base + "runners:\n  agent:\n    runs_on: []\n", wantErr: "at least one label", wantErrDecode: true},
-		"a map for the labels":           {yaml: base + "runners:\n  agent:\n    runs_on: {a: b}\n", wantErr: "a label or a list of labels", wantErrDecode: true},
-		"setup under sync":               {yaml: base + "runners:\n  sync:\n    setup: [make]\n", wantErr: "runners.sync.setup: setup runs in the agent job only"},
-		"an empty setup command":         {yaml: base + "runners:\n  agent:\n    setup: [\" \"]\n", wantErr: "runners.agent.setup: a command is empty"},
-		"a container with space":         {yaml: base + "runners:\n  agent:\n    container: golang 1.27\n", wantErr: "runners.agent.container"},
-		"an unknown key":                 {yaml: base + "runners:\n  agent:\n    image: x\n", wantErr: "image", wantErrDecode: true},
-		"an unknown job":                 {yaml: base + "runners:\n  review: {}\n", wantErr: "review", wantErrDecode: true},
+		"an empty label":         {yaml: base + "runners:\n  agent:\n    runs_on: [linux, \"\"]\n", wantErr: "runners.agent.runs_on: a label is empty"},
+		"an empty scalar label":  {yaml: base + "runners:\n  sync:\n    runs_on: \"\"\n", wantErr: "runners.sync.runs_on: a label is empty"},
+		"an empty list":          {yaml: base + "runners:\n  agent:\n    runs_on: []\n", wantErr: "at least one label", wantErrDecode: true},
+		"a map for the labels":   {yaml: base + "runners:\n  agent:\n    runs_on: {a: b}\n", wantErr: "a label or a list of labels", wantErrDecode: true},
+		"setup under sync":       {yaml: base + "runners:\n  sync:\n    setup: [make]\n", wantErr: "runners.sync.setup: setup runs in the agent job only"},
+		"an empty setup command": {yaml: base + "runners:\n  agent:\n    setup: [\" \"]\n", wantErr: "runners.agent.setup: a command is empty"},
+		"a container with space": {yaml: base + "runners:\n  agent:\n    container: golang 1.27\n", wantErr: "runners.agent.container"},
+		"an unknown key":         {yaml: base + "runners:\n  agent:\n    image: x\n", wantErr: "image", wantErrDecode: true},
+		"an unknown job":         {yaml: base + "runners:\n  review: {}\n", wantErr: "review", wantErrDecode: true},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -676,7 +672,7 @@ func TestRunners(t *testing.T) {
 }
 
 func equalRunner(a, b Runner) bool {
-	return slices.Equal(a.RunsOn, b.RunsOn) && a.Container == b.Container && a.Privileged == b.Privileged && slices.Equal(a.Setup, b.Setup)
+	return slices.Equal(a.RunsOn, b.RunsOn) && a.Container == b.Container && a.Options == b.Options && slices.Equal(a.Setup, b.Setup)
 }
 
 func TestUpgrades(t *testing.T) {
@@ -690,5 +686,30 @@ func TestUpgrades(t *testing.T) {
 		if _, err := Decode([]byte(base + extra)); err == nil || !strings.Contains(err.Error(), "upgrades: must be propose or off") {
 			t.Errorf("%q: err = %v", extra, err)
 		}
+	}
+}
+
+func TestAgentContainerOptions(t *testing.T) {
+	const base = "workflows: { default: feature, enabled: { feature: 1 } }\nrunners:\n"
+	for name, tc := range map[string]struct{ runners, want, wantErr string }{
+		"set":          {"  agent: {container: a, options: --privileged}\n", "--privileged", ""},
+		"empty":        {"  agent: {container: a, options: \"\"}\n", "", ""},
+		"no container": {"  agent: {options: --privileged}\n", "", "runners.agent.container, which is not set"},
+		"two lines":    {"  agent: {container: a, options: \"--a\\n--b\"}\n", "", "must be one line"},
+		"sync":         {"  sync: {container: a, options: --privileged}\n", "", "runners.sync.options: only the agent job"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cfg, err := Decode([]byte(base + tc.runners))
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = cfg.Runners.Validate()
+			if tc.wantErr == "" && err != nil || tc.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tc.wantErr)) {
+				t.Fatalf("err = %v, want %q", err, tc.wantErr)
+			}
+			if tc.wantErr == "" && cfg.Runners.Agent.Options != tc.want {
+				t.Errorf("options = %q, want %q", cfg.Runners.Agent.Options, tc.want)
+			}
+		})
 	}
 }

@@ -157,18 +157,22 @@ func Run(ctx context.Context, f forge.Admin, cat workflow.Catalog, opt Options) 
 			rep.add("migration", status, "%s", n)
 		}
 	}
-	kept := false
-	if detected.Privileged && !detected.ImageMode && onboard.Newer(opt.Version, lastWithoutPrivileged) {
-		if edited, kept, err = withPrivileged(edited); err != nil {
+	carried, err := handOptions(f.Kind(), detected, proj)
+	if err != nil {
+		return rep, err
+	}
+	if carried != "" {
+		if !onboard.Newer(opt.Version, onboard.LastWithoutOptions) {
+			return rep, fmt.Errorf("the agent job's container has the options %q, added by hand, which an upgrade to %s would drop: upgrade to a release after %s, which keeps them in %s", carried, opt.Version, onboard.LastWithoutOptions, ProjectFile)
+		}
+		if edited, err = withOptions(edited, carried); err != nil {
 			return rep, err
 		}
-		if kept {
-			status := "done"
-			if opt.DryRun {
-				status = "dry-run"
-			}
-			rep.add("privileged container", status, "%s sets runners.agent.privileged, for the --privileged added to agents.yaml by hand", ProjectFile)
+		status := "done"
+		if opt.DryRun {
+			status = "dry-run"
 		}
+		rep.add("container options", status, "kept %s as runners.agent.options of %s", carried, ProjectFile)
 	}
 	if edited != raw {
 		// The workflows are rendered from the file as it will be written, so the two agree.
@@ -228,7 +232,7 @@ func Run(ctx context.Context, f forge.Admin, cat workflow.Catalog, opt Options) 
 		return rep, nil
 	}
 	pr, err := f.CreatePullRequest(ctx, forge.PullRequest{
-		Head: branch, Base: base, Title: title, Body: body(current, ropt, changed, raises, latestLines(proj), migration, kept, opt.Propose),
+		Head: branch, Base: base, Title: title, Body: body(current, ropt, changed, raises, latestLines(proj), migration, carried, opt.Propose),
 	})
 	if err != nil {
 		return rep, fmt.Errorf("open the pull request: %w", err)
@@ -461,7 +465,7 @@ func checkNotDowngrade(current, target string) error {
 	return nil
 }
 
-func body(current string, opt onboard.Options, files []string, raises []Raised, latest, migration []string, privileged, proposed bool) string {
+func body(current string, opt onboard.Options, files []string, raises []Raised, latest, migration []string, carried string, proposed bool) string {
 	from := current
 	if from == "" {
 		from = "unknown"
@@ -484,8 +488,8 @@ func body(current string, opt onboard.Options, files []string, raises []Raised, 
 		}
 		b.WriteString("\nBefore merging, check the `runners` block and `claude.auth` of `.ai-harness/project.yaml`, that the runner has what the checks need, and that the secret of `claude.auth` (CLAUDE_CODE_OAUTH_TOKEN for `oauth_token`) is set. Moving back is a revert of this pull request.\n")
 	}
-	if privileged {
-		b.WriteString("\n## Privileged container kept\n\n`agents.yaml` had `--privileged` on the agent job's container, added by hand. It is now `runners.agent.privileged: true` in `.ai-harness/project.yaml`, so this upgrade and the next ones write it.\n")
+	if carried != "" {
+		fmt.Fprintf(&b, "\n## Container options kept\n\nThe agent job's container had the options `%s`, added by hand. They are now `runners.agent.options` in `%s`, so this upgrade and the next ones keep them.\n", carried, ProjectFile)
 	}
 	if len(raises) > 0 {
 		b.WriteString("\n## Workflows moved to their latest version\n\n")
