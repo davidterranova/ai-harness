@@ -171,6 +171,32 @@ func TestCreateDraftPullRequestPrefixesTheTitle(t *testing.T) {
 	}
 }
 
+// A closed pull request is found by its branch, deleted since or not; a merged one, a fork's and
+// another branch's are not it.
+func TestFindClosedPullRequest(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("state") != "closed" {
+			t.Errorf("read %s", r.URL)
+		}
+		_, _ = fmt.Fprint(w, `[
+			{"number":3,"state":"closed","head":{"label":"up-1","ref":"up-1","repo_id":1,"repo":{"full_name":"o/r"}},"base":{"ref":"main","repo_id":1}},
+			{"number":7,"state":"closed","head":{"label":"up-1","ref":"refs/pull/7/head","repo_id":1,"repo":{"full_name":"o/r"}},"base":{"ref":"main","repo_id":1}},
+			{"number":8,"state":"closed","merged":true,"head":{"label":"up-2","ref":"up-2","repo_id":1,"repo":{"full_name":"o/r"}},"base":{"ref":"main","repo_id":1}},
+			{"number":9,"state":"closed","head":{"label":"up-2","ref":"up-2","repo_id":2,"repo":{"full_name":"x/r"}},"base":{"ref":"main","repo_id":1}}]`)
+	}))
+	defer srv.Close()
+	c, err := New(forge.Config{URL: srv.URL, Token: "t", Repo: "o/r"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pr, err := c.FindClosedPullRequest(context.Background(), "up-1"); err != nil || pr.Number != 7 {
+		t.Errorf("up-1: got #%d, %v; want the latest, #7", pr.Number, err)
+	}
+	if pr, err := c.FindClosedPullRequest(context.Background(), "up-2"); !errors.Is(err, forge.ErrNotFound) {
+		t.Errorf("up-2: got #%d, %v; want ErrNotFound", pr.Number, err)
+	}
+}
+
 func TestListMergedPullRequestsKeepsOnlyMergedOnes(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/api/v1/repos/o/r/pulls" || r.URL.Query().Get("state") != "closed" {

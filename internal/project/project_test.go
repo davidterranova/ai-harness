@@ -296,11 +296,11 @@ func TestThisRepositoryQuestions(t *testing.T) {
 	}
 }
 
-// TestThisRepositoryWorkflows holds FR-8 of #473 and FR-1 of #586: new tickets of this repository
-// get feature@11 and bug@2.
+// TestThisRepositoryWorkflows: new tickets of this repository follow the latest feature and bug
+// versions.
 func TestThisRepositoryWorkflows(t *testing.T) {
 	cfg := thisRepository(t)
-	want := map[string]int{"feature": 11, "bug": 2}
+	want := map[string]int{"feature": LatestVersion, "bug": LatestVersion}
 	if !maps.Equal(cfg.Enabled, want) {
 		t.Errorf("the enabled workflows of .ai-harness/project.yaml are %v, want %v", cfg.Enabled, want)
 	}
@@ -673,4 +673,18 @@ func TestRunners(t *testing.T) {
 
 func equalRunner(a, b Runner) bool {
 	return slices.Equal(a.RunsOn, b.RunsOn) && a.Container == b.Container && slices.Equal(a.Setup, b.Setup)
+}
+
+func TestUpgrades(t *testing.T) {
+	const base = "workflows: { default: feature, enabled: { feature: 1 } }\n"
+	for extra, want := range map[string]bool{"": false, "upgrades:\n": false, "upgrades: propose\n": false, "upgrades: off\n": true, "upgrades: \"off\"\n": true} {
+		if cfg, err := Decode([]byte(base + extra)); err != nil || cfg.UpgradesOff != want {
+			t.Errorf("%q: UpgradesOff = %t, %v; want %t", extra, cfg.UpgradesOff, err, want)
+		}
+	}
+	for _, extra := range []string{"upgrades: on\n", "upgrades: false\n", "upgrades: v0.16.0\n", "upgrades: [off]\n"} {
+		if _, err := Decode([]byte(base + extra)); err == nil || !strings.Contains(err.Error(), "upgrades: must be propose or off") {
+			t.Errorf("%q: err = %v", extra, err)
+		}
+	}
 }

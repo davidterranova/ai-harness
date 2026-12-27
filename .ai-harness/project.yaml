@@ -2,8 +2,8 @@
 workflows:
   default: feature
   enabled:
-    feature: 11  # new tickets; tickets pinned to an older version keep its rules (D10)
-    bug: 2
+    feature: latest  # new tickets; tickets pinned to an older version keep its rules (D10)
+    bug: latest
 
 # Involvement level (docs/usage.md#involvement-level). Under auto:
 # - the refiner, the architect and the implementer decide open points and record them, and ask only

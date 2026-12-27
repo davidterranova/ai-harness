@@ -647,6 +647,28 @@ func (c *Client) FindPullRequest(ctx context.Context, head string) (forge.PullRe
 	return forge.PullRequest{}, fmt.Errorf("pull request from %s: %w", head, forge.ErrNotFound)
 }
 
+// FindClosedPullRequest reads every closed pull request: Gitea has no filter on the head branch.
+func (c *Client) FindClosedPullRequest(ctx context.Context, head string) (forge.PullRequest, error) {
+	raw, err := pages[apiPull](ctx, c, c.repoPath("/pulls"), url.Values{"state": {"closed"}})
+	if err != nil {
+		return forge.PullRequest{}, err
+	}
+	closed := make([]forge.PullRequest, 0, len(raw))
+	for _, p := range raw {
+		closed = append(closed, p.toDomain())
+	}
+	var found *forge.PullRequest
+	for _, p := range closed {
+		if p.Head == head && !p.Fork && !p.Open && !p.Merged && (found == nil || p.Number > found.Number) {
+			found = &p
+		}
+	}
+	if found == nil {
+		return forge.PullRequest{}, fmt.Errorf("closed pull request from %s: %w", head, forge.ErrNotFound)
+	}
+	return *found, nil
+}
+
 // apiPullFile is an entry of pulls/{n}/files.
 type apiPullFile struct {
 	Filename         string `json:"filename"`
