@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"maps"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -63,6 +64,8 @@ type Memory struct {
 	// Files holds the repository's files, by branch then path. A branch exists when it has an entry
 	// here, and the default branch always does.
 	Files map[string]map[string]string
+	// Attached holds the content of the attachments, by URL under MemoryAttachments.
+	Attached map[string][]byte
 	// Commits holds the message of each commit that CreateBranch and CommitToBranch made, by branch.
 	Commits map[string][]string
 	// holds records, for each branch, how many commits of other branches its history holds: a branch
@@ -494,6 +497,31 @@ func (m *Memory) SetFile(branch, path, content string) {
 		m.Files[branch] = map[string]string{}
 	}
 	m.Files[branch][path] = content
+}
+
+// MemoryAttachments is where the in-memory forge's attachments live.
+const MemoryAttachments = "https://forge.test/attachments/"
+
+var memoryAttachment = regexp.MustCompile(`(` + regexp.QuoteMeta(MemoryAttachments) + `[\w.-]+)`)
+
+func (m *Memory) FindAttachments(text string) []Attachment {
+	return FindLinked(text, memoryAttachment, func(link string) string { return link })
+}
+
+func (m *Memory) ReadAttachment(_ context.Context, url string, limit int64) ([]byte, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if memoryAttachment.FindString(url) != url {
+		return nil, fmt.Errorf("%q is not an attachment", url)
+	}
+	data, ok := m.Attached[url]
+	switch {
+	case !ok:
+		return nil, fmt.Errorf("attachment %s: %w", url, ErrNotFound)
+	case int64(len(data)) > limit:
+		return nil, fmt.Errorf("attachment %s: %w", url, ErrTooLarge)
+	}
+	return data, nil
 }
 
 func (m *Memory) FileContent(_ context.Context, branch, path string) (string, string, error) {

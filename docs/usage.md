@@ -604,6 +604,19 @@ Every agent is told its limits, so it can plan to finish inside them. The task o
 
 A value the engine does not know (0) is left out, and a call that knows neither gets no section. The section gives no budget or spend, and no advice. The task of a turn-limit resume is the message above, unchanged, followed by the section of the resumed segment: its turns (half the agent's `max_turns`, rounded up) and its time, measured when the resume starts. Each agent's prompt says, in one line, what happens at each limit: the turn limit may lead to one resume with half the turns, and a second stop fails the run; at the timeout or the job deadline, the run stops and fails, and nothing of its work is pushed or posted apart from the failure.
 
+### Attachments
+
+An agent has no network and no forge token, so a link to a file tells it nothing. Before each agent run, the engine downloads the files that people attached to the texts of its task (the ticket's description, the comments, the pull request) and gives them to the agent in a directory outside the checkout, removed when the run ends. The task ends with an **Attachments** section that names each file, where it is, its type and its size. The agent opens an image or a document with `Read`, and can copy a file into the repository when the ticket asks for it.
+
+| | Images (PNG, JPEG, GIF, WebP, SVG) | PDF and text files (UTF-8) |
+| --- | --- | --- |
+| Gitea | yes | yes |
+| GitHub, the bot is a GitHub App | yes | **not from a private repository**: GitHub does not serve them to an App (for a public repository, not checked). Paste the text in a comment, attach an image of it, or commit the file to the repository |
+
+- **The platform's own attachments only.** The engine never follows a link to another site, whoever wrote it: paste what matters, or attach it.
+- **Limits, per run:** 40 attachments, 10 MB each, 50 MB in all, 2 minutes to download those of a task. Archives, videos and other formats are not given to the agent.
+- **A file that is missing does not stop the run.** The section lists it as not available, with the reason, and tells the agent not to guess what it holds and to ask for it when it needs it. The job log says the same.
+
 ### Next possible actions
 
 You do not have to remember what to do next: the harness tells you, in a collapsed **Next possible actions** block.
