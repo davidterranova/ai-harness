@@ -1,6 +1,6 @@
 # Plan: a UX designer in the ticket flow (`feature@12`)
 
-Status: **draft.** Nothing is built. One question is open (Q-4); it only blocks `local-k3s` in WP 8 and WP 10.
+Status: **draft.** Nothing is built. No question is open.
 
 ## Why
 
@@ -39,6 +39,7 @@ Three steps, each useful on its own:
 | UX9 | **Anyone with the link may open a mock-up**; the key in it cannot be guessed (decided by the owner, 2026-12-27). | It opens on a phone from anywhere. |
 | UX10 | **`userstore` and `local-k3s` prove the feature**, both already onboarded (decided by the owner, 2026-12-27). | A web application on Gitea, and Home Assistant cards in a private GitHub repository: two platforms, two kinds of interface. |
 | UX11 | **PNG previews are part of this feature, as its last code iteration** (decided by the owner, 2026-12-27). | The links are usable before them. |
+| UX12 | **A public route on the store's S3 API, limited to the mock-up bucket's path**, so that GitHub-hosted runners can upload and delete (decided by the owner, 2026-12-27). Writes and listing still need the keys; the rest of the S3 API stays on the local network. | `local-k3s` runs on GitHub-hosted runners. A self-hosted runner would have run a GitHub repository's agents inside the owner's network. |
 
 ## Contract
 
@@ -57,6 +58,7 @@ Three steps, each useful on its own:
 - The web front adds `Content-Security-Policy: sandbox allow-scripts; default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:`, so a page cannot call out, load anything or act as the origin.
 - The engine's keys can list, put and delete in that bucket only. They are not in the agents' or checks' environment, and a test holds that.
 - The prompt requires invented data: no real names, records, places, coordinates or presence history.
+- The public S3 route matches the bucket's path exactly (the bucket, or the bucket followed by `/`), and sends the same `Content-Security-Policy`: it serves the same objects as the web front.
 - Anyone who has a link can open it. On a public repository, that is anyone who reads the ticket.
 
 ## Iterations
@@ -72,9 +74,9 @@ Feature branch `feat/ux-designer`; each iteration is `feat/ux-designer-<wp>-<top
 | 5 (C) | The designer writes mock-ups; the engine uploads them and links them in the report and the description | `internal/dispatch`, `internal/sandbox` (the writable directory) | 3, 4 | M |
 | 6 (C) | Implementer and reviewer follow `UX-n`; parts inherit | `internal/dispatch`, prompts | 4 | M |
 | 7 | Onboarding: workflow templates pass the store's variables and secrets, docs, release note. `.gitea/workflows/harness.yaml` and `agents.yaml` of this repository too | `internal/onboard/templates`, `docs/` | 3 | S |
-| 8 | Operator's side, in the cluster repository: bucket, scoped user, CSP header, lifecycle rule; then the variables and secrets, set by the owner | cluster repository (GitOps, its own pull request) | – | S |
+| 8 | Operator's side, in the cluster repository: bucket, scoped user, CSP header, lifecycle rule, the public S3 route of UX12; then the variables and secrets, set by the owner | cluster repository (GitOps, its own pull request) | – | S |
 | 9 | PNG previews. The engine renders each HTML mock-up at phone and desktop widths with a command the repository provides (`mocks.render`), in the sandbox, and embeds the images in the report | `internal/dispatch`, `internal/project` | 5 | M |
-| 10 | Proof on the two repositories: upgrade them, configure the store, set `refinement.ux`, and take one UI ticket each from issue to merged pull request. For `local-k3s`, its agent and sync jobs must reach the store (Q-4) | `userstore` and `local-k3s` `.ai-harness/project.yaml` and workflows | 7, 8 (and 9 for previews) | S |
+| 10 | Proof on the two repositories: upgrade them, configure the store, set `refinement.ux`, and take one UI ticket each from issue to merged pull request. `local-k3s` uses the public S3 route (UX12) | `userstore` and `local-k3s` `.ai-harness/project.yaml` and workflows | 7, 8 (and 9 for previews) | S |
 
 Workflow version 12 is the next free one today; WP 4 takes the next free one when it starts.
 
@@ -88,6 +90,7 @@ Start order: 1 and 8 at once, then 2 and 3 in parallel, then 4, then 5 and 6, th
 - [ ] `/ai fix` in `UX` gives a new round; the implementer's and reviewer's tasks hold the `UX-n`. Tests (WP 4, 6).
 - [ ] A mock-up link in a report opens on a phone and the page cannot make a network request. Checked by hand in WebKit at iPhone width (WP 5, 8).
 - [ ] Closing the ticket removes its objects; with the close event dropped, the next reconcile removes them. A fake S3 server in tests, then once on the real store (WP 3).
+- [ ] From outside the local network, the S3 route reaches the mock-up bucket only: another bucket is refused, listing and writing without the keys are refused, and a page read through it carries the `Content-Security-Policy`. Checked by hand (WP 8).
 - [ ] No store key appears in the environment of an agent's command or a check. Test (WP 3).
 - [ ] With no store configured, every step works with text wireframes and no error. Test (WP 5).
 - [ ] A repository that enables neither `feature@12` nor `refinement.ux` behaves as before. Tests.
@@ -113,7 +116,6 @@ Start order: 1 and 8 at once, then 2 and 3 in parallel, then 4, then 5 and 6, th
 - **A-1** The one who refines the interface with the designer is the person on the ticket (the owner or an allowed user). Users of the product have no access to the forge.
 - **A-2** `userstore`'s runners can reach the store's S3 endpoint from inside their job containers. WP 3 checks this first.
 - **A-3** The bug workflow is unchanged.
-- **Q-4** How does `local-k3s` reach the store? Its jobs run on GitHub-hosted runners, and the store's S3 API accepts the local network only. Options: (a) a public route limited to the mock-up bucket's path, still needing the keys (proposed); (b) a self-hosted runner on the local network for that repository; (c) no store there, text wireframes only.
 
 ## Left out
 
