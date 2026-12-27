@@ -25,6 +25,10 @@ A change that needs action in onboarded repositories adds a **release note**: a 
 
 Pending release notes are in `docs/releases.d/`, one file per change: the release gathers them into its section below.
 
+## v0.15.1
+
+- **A private repository's jobs can check it out again (#626).** On v0.15.0, `harness clone` sent no credentials, so every board-sync and agents job of a private repository failed at its checkout with "could not read Username"; a public repository was not affected. **Action:** no change needed. A private repository skips v0.15.0, or upgrades from it to this release.
+
 ## v0.15.0
 
 - **Every line of a TLDR starts with a status mark from a fixed legend (#609).** The prompts of the refiner, the architect, the implementer, the reviewer and the reproducer, and the resolver's task text, ask that each line of the `TLDR:` block starts with exactly one mark: ✅ done or went well, ❓ a question waiting for your answer, 👉 an action you need to take, ⚠️ a risk or something to watch, ❌ failed or blocking. A line that fits several takes the most pressing one (❌, ❓, 👉, ⚠️, ✅), and a line that only states a fact takes ✅. The marks are the same whatever the ticket's language. The engine does not check them: a TLDR with a missing or unknown mark is used as written, and the #602 limits (10 lines or 5, 1,000 characters, no marker, no `<details>`) stay as they are. TLDRs already posted are not rewritten ([usage](usage.md#the-layout-of-descriptions-and-reports)). **Action:** no change needed.
