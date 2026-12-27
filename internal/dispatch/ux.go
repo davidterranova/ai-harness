@@ -109,7 +109,9 @@ func parseCritique(text string) (string, []string) {
 func (r *stateRun) critiqueUX(ctx context.Context, w writtenRefinement, in refineInput, cr *challengeRound) uxRound {
 	s, n := r.s, r.is.Number
 	v := w.Refinement.UX
-	if !in.verdict.UX || v == nil || v.Value == uxNone || fromFix(r.comments, s.Bot, r.agent.Name, r.entry) {
+	// A `required` change goes to the UX state where there is one, so no critic reads it here (UX2).
+	_, hasUX := r.w.UXRequiredTarget(r.state)
+	if !in.verdict.UX || v == nil || v.Value == uxNone || v.Value == uxRequired && hasUX || fromFix(r.comments, s.Bot, r.agent.Name, r.entry) {
 		return uxRound{}
 	}
 	skipped := func(why string) uxRound {

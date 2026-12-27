@@ -388,7 +388,8 @@ func (r *stateRun) gatherRefine(base string) refineInputs {
 	in := refineInputs{original: original}
 	if _, ask := r.w.DesignRequiredTarget(r.state); ask {
 		in.verdict.Ask = true
-		in.verdict.UX = r.s.States.Project.Refinement.UX
+		_, hasUX := r.w.UXRequiredTarget(r.state)
+		in.verdict.UX = hasUX || r.s.States.Project.Refinement.UX
 		in.verdict.Current, _ = verdictText(r.is.Body)
 		if v, ok := currentVerdict(r.is.Body); ok {
 			in.previous = &v
@@ -464,6 +465,9 @@ func (r *stateRun) writeRefinement(ctx context.Context, rf refinement, original,
 	if keepSplit {
 		at := strings.Index(body, originalBegin)
 		body = body[:at] + kept + body[at:]
+	}
+	if start, end, ok := findUX(current); ok {
+		body = insertUX(body, current[start:end])
 	}
 	if start, end, ok := findDesign(current); ok {
 		body = insertDesign(body, current[start:end])
@@ -546,11 +550,15 @@ func fitChallengedReport(cr *challengeRound, report, tldr, note, closing, tag st
 // that lets the engine make that move (feature@11), else to Todo (TD-1 of #552).
 func (r *stateRun) refineMove(ctx context.Context, w writtenRefinement, cr *challengeRound, due bool, more ...string) string {
 	to, _ := approvalTarget(r.w, r.state, w.Refinement.Verdict)
+	uxTo, toUX := r.w.UXRequiredTarget(r.state)
+	if toUX = toUX && w.Refinement.UX != nil && w.Refinement.UX.Value == uxRequired; toUX {
+		to = uxTo
+	}
 	key := moveKey{entry: r.entry, round: r.round}
 	// #593 TD-3: under a `required` verdict the engine may send to the architect, the open `cut` and
 	// `escalate` findings hold the round only alongside another hold; alone, they are handed.
 	var hand []*challengeFinding
-	if v := w.Refinement.Verdict; due && v != nil && v.required() && designAuto(r.w, r.state) {
+	if v := w.Refinement.Verdict; !toUX && due && v != nil && v.required() && designAuto(r.w, r.state) {
 		hand = handable(cr)
 	}
 	open := make([]string, 0, len(hand))

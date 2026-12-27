@@ -158,7 +158,7 @@ func TestShippedCatalogDelegation(t *testing.T) {
 	if !implementer.Delegate || implementer.SubagentMaxTurns != 20 {
 		t.Errorf("implementer: delegate %t, subagent turns %d; want on, 20", implementer.Delegate, implementer.SubagentMaxTurns)
 	}
-	for _, name := range []string{"refiner", "challenger", "ux-critic", "architect", "reproducer", "reviewer"} {
+	for _, name := range []string{"refiner", "challenger", "ux-critic", "designer", "architect", "reproducer", "reviewer"} {
 		a, _ := cfg.Agent(name)
 		if a.Delegate || a.DelegateOffReason == "" {
 			t.Errorf("%s: delegate %t, reason %q; want off with a reason", name, a.Delegate, a.DelegateOffReason)
@@ -178,7 +178,7 @@ func TestShippedAgentsButTheImplementerOfferNoSubagent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"refiner", "challenger", "ux-critic", "architect", "reproducer", "reviewer", "assistant"} {
+	for _, name := range []string{"refiner", "challenger", "ux-critic", "designer", "architect", "reproducer", "reviewer", "assistant"} {
 		a, _ := cfg.Agent(name)
 		args := Args(Request{Agent: a, Task: "t", Delegation: cfg.Plan(a, false)}, InputFiles{Agents: "agents-file"})
 		if slices.Contains(args, "--agents") {

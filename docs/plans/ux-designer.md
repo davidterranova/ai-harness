@@ -104,7 +104,7 @@ Start order: 1 and 8 at once, then 2 and 3 in parallel, then 4, then 5 and 6, th
 | 1 | – | `feat/ux-designer-wp1-refiner` | done; the real-CLI tests and the eval are still to run | #642 |
 | 2 | 1 | `feat/ux-designer-wp2-critic` | done; no real-CLI run yet | |
 | 3 | – | `feat/ux-designer-wp3-mockstore` | in progress | |
-| 4 | 2 | | todo | |
+| 4 | 2 | `feat/ux-designer-wp4-state` | done; no real-CLI run yet | |
 | 5 | 3, 4 | | todo | |
 | 6 | 4 | | todo | |
 | 7 | 3 | | todo | |

@@ -377,6 +377,8 @@ func eventWhy(w workflow.Workflow, r autoResult) string {
 	switch {
 	case r.event == workflow.EventAutoStarted:
 		return "as it entered Todo by an approval and nothing blocks it"
+	case r.event == workflow.EventAutoApproved && toUXState(w, r.from, r.to):
+		return "as the round ended cleanly and the refiner's UX verdict is `required`: the designer works on the interface first"
 	case r.event == workflow.EventAutoApproved && toDesign(w, r.from, r.to):
 		return "as the round ended cleanly and the refiner's design verdict is `required`: the architect designs it first"
 	}
@@ -388,6 +390,12 @@ func eventWhy(w workflow.Workflow, r autoResult) string {
 func toDesign(w workflow.Workflow, from, to workflow.State) bool {
 	design, ok := w.DesignRequiredTarget(from)
 	return ok && to.ID != "" && design.ID == to.ID
+}
+
+// toUXState tells whether to is the state `event:ux_required` reaches from `from`.
+func toUXState(w workflow.Workflow, from, to workflow.State) bool {
+	ux, ok := w.UXRequiredTarget(from)
+	return ok && to.ID != "" && ux.ID == to.ID
 }
 
 // approvalTarget is where the engine's approval out of a refined state goes, as `/ai approve` would send

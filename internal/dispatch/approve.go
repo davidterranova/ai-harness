@@ -39,7 +39,7 @@ func (s *Service) planningAgent(state workflow.State) (agent.Agent, bool) {
 		return agent.Agent{}, false
 	}
 	a, err := s.Agents.Agent(state.OnEnter.Agent)
-	return a, err == nil && (a.CanRefine || a.CanDesign)
+	return a, err == nil && (a.CanRefine || a.CanDesign || a.CanUX)
 }
 
 // inSplit reports whether the state is the one the workflow keeps split tickets in.
@@ -104,6 +104,8 @@ func (s *Service) approve(ctx context.Context, number int64, cmd Command) error 
 		return s.refuseUndesigned(ctx, cmd, number)
 	case route.requested:
 		return s.approveRequestedDesign(ctx, cmd, is, w, state, route.to)
+	case route.ux:
+		return s.approveToUX(ctx, cmd, is, state, route.to)
 	case route.design:
 		return s.approveToDesign(ctx, cmd, is, w, state, route.to, route.verdict)
 	case route.refusal != "":
@@ -325,6 +327,19 @@ func (s *Service) approveToDesign(ctx context.Context, cmd Command, is forge.Iss
 	return s.moveTicket(ctx, cmd, is, stateMove{From: from, To: to, Event: workflow.EventDesignRequired, Lead: lead, Tail: tail})
 }
 
+// approveToUX approves a refined ticket whose UX verdict is "required": it moves the ticket to the
+// state where the designer works, and creates no part of a proposed split, which stays in the
+// description for the approval there.
+func (s *Service) approveToUX(ctx context.Context, cmd Command, is forge.Issue, from, to workflow.State) error {
+	lead := fmt.Sprintf("✅ Approved, and sent to **%s**: the refiner judged that the interface needs designing.", to.Column)
+	tail := fmt.Sprintf("\n\nTo skip it on a later approval in **%s**: set the `UX:` line in the description to `light` or `none` before `/ai approve`.", from.Column)
+	tail += splitStaysNote(is.Body, to)
+	if cmd.Override.Start {
+		tail += fmt.Sprintf("\n\nNot started (`--start`): the ticket goes to **%s** first, where a person approves the interface.", to.Column)
+	}
+	return s.moveTicket(ctx, cmd, is, stateMove{From: from, To: to, Event: workflow.EventUXRequired, Lead: lead, Tail: tail})
+}
+
 // approveParentBranch makes the parent branch and the draft pull request of a split, before any part
 // exists. A failure that a person can fix (a refused push, a branch that is not ours) is not an
 // error: stop is the reply that says what failed, and nothing else is created.
@@ -520,9 +535,11 @@ type approvalRoute struct {
 	// design is set when a `/ai design` request (requested) or a `required` verdict sends the ticket
 	// to its design state, to.
 	design, requested bool
-	to                workflow.State
-	verdict           designVerdict
-	hasVerdict        bool
+	// ux is set when a `required` UX verdict sends the ticket to its UX state, to.
+	ux         bool
+	to         workflow.State
+	verdict    designVerdict
+	hasVerdict bool
 	// next is the approved state; parts, when any, are the proposed split, created in next.
 	next  workflow.State
 	parts []subticket
@@ -537,6 +554,12 @@ func (s *Service) routeApproval(ctx context.Context, is forge.Issue, w workflow.
 		return approvalRoute{undesigned: true}, nil
 	}
 	var r approvalRoute
+	if planner.CanUX {
+		if _, ok := currentUX(is.Body); !ok {
+			r.refusal = "The description holds no interface design yet, so there is nothing to approve. `/ai retry` runs the designer."
+			return r, nil
+		}
+	}
 	// On a workflow version with the design_required move, the refiner's verdict routes the approval:
 	// "required" sends the ticket to the architect, before any part of a split is created.
 	if to, gated := w.DesignRequiredTarget(state); gated {
@@ -548,7 +571,12 @@ func (s *Service) routeApproval(ctx context.Context, is forge.Issue, w workflow.
 		if requested {
 			return approvalRoute{design: true, requested: true, to: to}, nil
 		}
-		if r.verdict, r.hasVerdict = currentVerdict(is.Body); r.hasVerdict && r.verdict.required() {
+		r.verdict, r.hasVerdict = currentVerdict(is.Body)
+		if to, ok := w.UXRequiredTarget(state); ok && uxNeeded(is.Body) {
+			r.ux, r.to = true, to
+			return r, nil
+		}
+		if r.hasVerdict && r.verdict.required() {
 			r.design, r.to = true, to
 			return r, nil
 		}
@@ -595,6 +623,8 @@ func (s *Service) ApprovalRoute(ctx context.Context, is forge.Issue) (nextaction
 		a.Route, a.Refusal = nextactions.ApproveRefused, "the description holds no design"
 	case r.refusal != "":
 		a.Route, a.Refusal = nextactions.ApproveRefused, r.refusal
+	case r.ux:
+		a.Route, a.To, a.UX = nextactions.ApproveDesign, r.to, true
 	case r.design:
 		a.Route, a.To = nextactions.ApproveDesign, r.to
 	case len(r.parts) > 0:
