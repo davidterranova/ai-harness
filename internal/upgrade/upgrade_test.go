@@ -293,38 +293,69 @@ func TestUpgradeKeepsTheRunnersOfTheRepository(t *testing.T) {
 	}
 }
 
-func TestLatestWorkflows(t *testing.T) {
-	f := onboarded(t, "v0.14.1")
-	o := opts("v0.15.0")
-	o.LatestWorkflows = true
-	if _, err := Run(context.Background(), f, catalog(t), o); err != nil {
-		t.Fatal(err)
+// A number written by a release up to onboard.LastNumbered moves to latest; one written later is a
+// pin, which only --latest-workflows moves.
+func TestWorkflowsFollowLatest(t *testing.T) {
+	const flow = "workflows:\n  default: feature\n  enabled: {feature: 3, bug: 1} # ours\nchecks: []\n"
+	pinned := strings.Replace(customProject, "feature: 3", "feature: 3  # keep", 1)
+	bothLatest := strings.NewReplacer("feature: 3", "feature: latest", "bug: 1", "bug: latest").Replace
+	tests := []struct {
+		name          string
+		current       string
+		target        string
+		project       string
+		latest        bool
+		want          string // "" when project.yaml is not written
+		feature       int    // the version the issue template is rendered from
+		body, notBody string
+	}{
+		{"numbers of an old release move", "v0.15.1", "v0.16.0", customProject, false, bothLatest(customProject), 4, "feature: 3 → latest (4 in this release)", ""},
+		{"comments and flow style stay", "v0.14.1", "v0.15.2", flow, false, bothLatest(flow), 4, "bug: 1 → latest", ""},
+		{"a retired number moves", "v0.14.1", "v0.16.0", strings.Replace(customProject, "feature: 3", "feature: 2", 1), false, bothLatest(customProject), 4, "feature: 2 → latest", ""},
+		{"a later number is a pin", "v0.16.0", "v0.17.0", pinned, false, "", 3, "", "latest"},
+		{"asked, a pin moves", "v0.16.0", "v0.17.0", pinned, true, bothLatest(pinned), 4, "feature: 3 → latest", ""},
+		{"already latest", "v0.16.0", "v0.17.0", bothLatest(customProject), false, "", 4, "feature: latest (4 in this release)", "→"},
+		{"a target that reads only numbers", "v0.14.1", "v0.15.1", customProject, false, "", 3, "", "latest"},
 	}
-	files := f.commits["harness/upgrade-v0.15.0"]
-	want := strings.Replace(customProject, "feature: 3", "feature: 4", 1)
-	if files[ProjectFile] != want {
-		t.Errorf("project.yaml:\n%s\nwant only the version changed:\n%s", files[ProjectFile], want)
-	}
-	wantTemplate, _ := onboard.Render(f, catalog(t), project.Config{DefaultWorkflow: "feature", Enabled: map[string]int{"feature": 4, "bug": 1}},
-		onboard.Options{Bot: "ai-bot", Version: "v0.15.0", SumsSHA256: testSums}, "main")
-	if files[".gitea/ISSUE_TEMPLATE/feature.md"] != wantTemplate[".gitea/ISSUE_TEMPLATE/feature.md"] {
-		t.Error("the feature issue template is not the one of v4")
-	}
-	if !strings.Contains(f.Pulls[0].Body, "feature: 3 → 4") {
-		t.Errorf("body: %s", f.Pulls[0].Body)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := onboarded(t, tt.current)
+			f.files[ProjectFile] = tt.project
+			o := opts(tt.target)
+			o.LatestWorkflows = tt.latest
+			if _, err := Run(context.Background(), f, catalog(t), o); err != nil {
+				t.Fatal(err)
+			}
+			files := f.commits["harness/upgrade-"+tt.target]
+			if files[ProjectFile] != tt.want {
+				t.Errorf("project.yaml:\n%s\nwant:\n%s", files[ProjectFile], tt.want)
+			}
+			rendered, err := onboard.Render(f, catalog(t), project.Config{DefaultWorkflow: "feature", Enabled: map[string]int{"feature": tt.feature, "bug": 1}},
+				onboard.Options{Bot: "ai-bot", Version: tt.target, SumsSHA256: testSums}, "main")
+			if err != nil {
+				t.Fatal(err)
+			}
+			const template = ".gitea/ISSUE_TEMPLATE/feature.md"
+			if got, ok := files[template]; ok && got != rendered[template] || !ok && f.files[template] != rendered[template] {
+				t.Errorf("the feature issue template is not the one of v%d", tt.feature)
+			}
+			body := f.Pulls[0].Body
+			if !strings.Contains(body, tt.body) || tt.notBody != "" && strings.Contains(body, tt.notBody) {
+				t.Errorf("body, want %q and not %q:\n%s", tt.body, tt.notBody, body)
+			}
+		})
 	}
 }
 
-func TestLatestWorkflowsNothingToRaiseKeepsProject(t *testing.T) {
+func TestLatestWorkflowsNeedsAReleaseThatReadsIt(t *testing.T) {
 	f := onboarded(t, "v0.14.1")
-	f.files[ProjectFile] = strings.Replace(customProject, "feature: 3", "feature: 4", 1)
-	o := opts("v0.15.0")
+	o := opts(onboard.LastNumbered)
 	o.LatestWorkflows = true
-	if _, err := Run(context.Background(), f, catalog(t), o); err != nil {
-		t.Fatal(err)
+	if _, err := Run(context.Background(), f, catalog(t), o); err == nil || !strings.Contains(err.Error(), "does not know latest") {
+		t.Fatalf("err = %v", err)
 	}
-	if _, ok := f.commits["harness/upgrade-v0.15.0"][ProjectFile]; ok {
-		t.Error("project.yaml must not change")
+	if len(f.commits) != 0 {
+		t.Error("nothing may be committed")
 	}
 }
 
@@ -418,9 +449,9 @@ func TestDryRun(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			f := onboarded(t, "v0.14.1")
-			f.branches["harness/upgrade-v0.15.0"] = tt.leftover
-			o := opts("v0.15.0")
-			o.LatestWorkflows, o.DryRun = true, true
+			f.branches["harness/upgrade-v0.16.0"] = tt.leftover
+			o := opts("v0.16.0")
+			o.DryRun = true
 			rep, err := Run(context.Background(), f, catalog(t), o)
 			if err != nil {
 				t.Fatal(err)
@@ -430,8 +461,8 @@ func TestDryRun(t *testing.T) {
 			}
 			if statusOf(rep, "pinned versions") != "done" || statusOf(rep, "files") != "dry-run" ||
 				!strings.Contains(detailOf(rep, "files"), ".gitea/workflows/harness.yaml") ||
-				!strings.Contains(detailOf(rep, "workflow versions"), "feature: 3 → 4") ||
-				!strings.Contains(detailOf(rep, "branch harness/upgrade-v0.15.0"), tt.want) {
+				!strings.Contains(detailOf(rep, "workflow versions"), "feature: 3 → latest") ||
+				!strings.Contains(detailOf(rep, "branch harness/upgrade-v0.16.0"), tt.want) {
 				t.Errorf("steps = %+v", rep.Steps)
 			}
 		})
@@ -499,12 +530,10 @@ func TestRelease(t *testing.T) {
 	}
 }
 
-func TestRaiseVersionsRefusesWhatItCannotEdit(t *testing.T) {
+func TestFollowLatestRefusesWhatItCannotEdit(t *testing.T) {
 	f := onboarded(t, "v0.14.1")
-	f.files[ProjectFile] = "workflows:\n  default: feature\n  enabled: {feature: 3}\nchecks: []\n"
-	o := opts("v0.15.0")
-	o.LatestWorkflows = true
-	if _, err := Run(context.Background(), f, catalog(t), o); err == nil || !strings.Contains(err.Error(), "raise it by hand") {
+	f.files[ProjectFile] = "limits:\n  review_rounds: &n 3\nworkflows:\n  default: feature\n  enabled: {feature: *n}\nchecks: []\n"
+	if _, err := Run(context.Background(), f, catalog(t), opts("v0.16.0")); err == nil || !strings.Contains(err.Error(), "set it by hand") {
 		t.Fatalf("err = %v", err)
 	}
 }

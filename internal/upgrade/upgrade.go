@@ -1,17 +1,19 @@
 // Package upgrade brings an onboarded repository to a newer harness release: it re-renders the
 // generated files from the templates of this engine and opens one pull request for a human to
-// review and merge. It keeps the repository's own settings in .ai-harness/project.yaml and raises
-// workflow versions only when asked.
+// review and merge. It keeps the repository's own settings in .ai-harness/project.yaml, except
+// that the workflow versions onboarding once wrote there as numbers move to latest.
 package upgrade
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
-	"regexp"
+	"slices"
 	"sort"
-	"strconv"
 	"strings"
+
+	"gopkg.in/yaml.v3"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
@@ -36,7 +38,8 @@ type Options struct {
 	Version string
 	// Sums reads the checksum of the target release, which the re-rendered workflows pin.
 	Sums onboard.ReleaseSums
-	// LatestWorkflows raises each enabled workflow to its latest version in the catalog.
+	// LatestWorkflows makes every enabled workflow follow its latest version, a pinned one too. An
+	// upgrade from a release up to onboard.LastNumbered does it without being asked, once.
 	LatestWorkflows bool
 	DryRun          bool
 	// EngineVersion is the release of the engine running the upgrade, whose catalog is checked
@@ -47,7 +50,7 @@ type Options struct {
 	Agents *agent.Config
 }
 
-// Raised is a workflow version an upgrade raises.
+// Raised is a workflow an upgrade moves from a version number to latest, To in the target release.
 type Raised struct {
 	Name     string
 	From, To int
@@ -84,9 +87,9 @@ func Run(ctx context.Context, f forge.Admin, cat workflow.Catalog, opt Options) 
 	if err != nil {
 		return rep, err
 	}
-	proj, err := decodeProject(raw, cat)
+	proj, err := project.Decode([]byte(raw))
 	if err != nil {
-		return rep, err
+		return rep, fmt.Errorf("%s: %w", ProjectFile, err)
 	}
 	if opt.Agents != nil {
 		// An alias the target harness no longer has would fail every job of the repository after the
@@ -106,21 +109,27 @@ func Run(ctx context.Context, f forge.Admin, cat workflow.Catalog, opt Options) 
 	if err := checkNotDowngrade(current, opt.Version); err != nil {
 		return rep, err
 	}
-	sum, err := onboard.PinSums(ctx, opt.Sums, opt.Version)
-	if err != nil {
-		return rep, err
-	}
 
 	edited := raw
 	var raises []Raised
-	if opt.LatestWorkflows {
-		var raised map[string]int
-		proj, raises, raised = raise(cat, proj)
-		if len(raises) > 0 {
-			if edited, err = raiseVersions(edited, proj, raised); err != nil {
-				return rep, err
-			}
+	switch {
+	case opt.LatestWorkflows && !onboard.ReadsLatest(opt.Version):
+		return rep, fmt.Errorf("%s does not know latest in workflows.enabled: use --latest-workflows with a release after %s", opt.Version, onboard.LastNumbered)
+	case opt.LatestWorkflows, onboard.ReadsLatest(opt.Version) && !onboard.ReadsLatest(strings.TrimSuffix(current, "-go")):
+		if edited, raises, err = followLatest(raw, proj); err != nil {
+			return rep, err
 		}
+	}
+	// Resolved once the numbers are gone, so a number the target release retired stops only a pin.
+	if proj, err = decodeProject(edited, cat); err != nil {
+		return rep, err
+	}
+	for i := range raises {
+		raises[i].To = proj.Enabled[raises[i].Name]
+	}
+	sum, err := onboard.PinSums(ctx, opt.Sums, opt.Version)
+	if err != nil {
+		return rep, err
 	}
 	var migration []string
 	if detected.ImageMode {
@@ -197,7 +206,7 @@ func Run(ctx context.Context, f forge.Admin, cat workflow.Catalog, opt Options) 
 		return rep, nil
 	}
 	pr, err := f.CreatePullRequest(ctx, forge.PullRequest{
-		Head: branch, Base: base, Title: title, Body: body(current, ropt, changed, raises, migration),
+		Head: branch, Base: base, Title: title, Body: body(current, ropt, changed, raises, latestLines(proj), migration),
 	})
 	if err != nil {
 		return rep, fmt.Errorf("open the pull request: %w", err)
@@ -210,7 +219,7 @@ func Run(ctx context.Context, f forge.Admin, cat workflow.Catalog, opt Options) 
 func dryRun(ctx context.Context, f forge.Admin, rep Report, base, branch string, changed []string, raises []Raised) (Report, error) {
 	rep.add("files", "dry-run", "would change %s", strings.Join(changed, ", "))
 	if len(raises) > 0 {
-		rep.add("workflow versions", "dry-run", "would raise %s", strings.Join(raisedLines(raises), ", "))
+		rep.add("workflow versions", "dry-run", "would move %s", strings.Join(raisedLines(raises), ", "))
 	}
 	// A leftover branch holds the files of the default branch it was made from, so project.yaml
 	// tells whether it exists.
@@ -254,88 +263,81 @@ func readProjectFile(ctx context.Context, f forge.Admin, base string) (string, e
 	return raw, nil
 }
 
-// decodeProject parses and validates the text of a project.yaml.
+// decodeProject parses, resolves and validates the text of a project.yaml.
 func decodeProject(raw string, cat workflow.Catalog) (project.Config, error) {
 	proj, err := project.Decode([]byte(raw))
 	if err != nil {
 		return project.Config{}, fmt.Errorf("%s: %w", ProjectFile, err)
 	}
-	if err := proj.Validate(cat); err != nil {
+	if proj, err = proj.Resolve(cat); err != nil {
 		return project.Config{}, fmt.Errorf("%s: %w", ProjectFile, err)
 	}
 	return proj, nil
 }
 
-// raise returns the configuration with every enabled workflow at its latest version, the
-// versions that changed, and the new version of each.
-func raise(cat workflow.Catalog, proj project.Config) (project.Config, []Raised, map[string]int) {
-	out := proj
-	out.Enabled = map[string]int{}
+// followLatest rewrites the version numbers under workflows.enabled as latest and nothing else, so
+// the file's comments, checks, agents and limits stay as they are.
+func followLatest(raw string, proj project.Config) (string, []Raised, error) {
+	var doc struct {
+		Workflows struct {
+			Enabled map[string]yaml.Node `yaml:"enabled"`
+		} `yaml:"workflows"`
+	}
+	if err := yaml.Unmarshal([]byte(raw), &doc); err != nil {
+		return "", nil, fmt.Errorf("%s: %w", ProjectFile, err)
+	}
 	var raises []Raised
-	raised := map[string]int{}
+	var numbers []yaml.Node
 	for _, name := range proj.EnabledNames() {
-		from := proj.Enabled[name]
-		to := from
-		if vs := cat.Versions(name); len(vs) > 0 {
-			to = vs[len(vs)-1].Version
-		}
-		out.Enabled[name] = to
-		if to != from {
-			raises = append(raises, Raised{Name: name, From: from, To: to})
-			raised[name] = to
+		if v := proj.Enabled[name]; v != project.LatestVersion {
+			raises = append(raises, Raised{Name: name, From: v})
+			numbers = append(numbers, doc.Workflows.Enabled[name])
 		}
 	}
-	return out, raises, raised
-}
-
-func raisedLines(raises []Raised) []string {
-	out := make([]string, len(raises))
-	for i, r := range raises {
-		out[i] = fmt.Sprintf("%s: %d → %d", r.Name, r.From, r.To)
-	}
-	return out
-}
-
-var (
-	enabledKey = regexp.MustCompile(`^(\s*)enabled:`)
-	versionRow = regexp.MustCompile(`^(\s+)([A-Za-z0-9_-]+)(:\s*)(\d+)(.*)$`)
-)
-
-// raiseVersions rewrites the version numbers under workflows.enabled in the repository's
-// project.yaml and nothing else, so its comments, checks, agents and limits stay as they are.
-func raiseVersions(raw string, want project.Config, raised map[string]int) (string, error) {
+	// From the end, so that a replacement does not move the numbers still to replace on its line.
+	slices.SortFunc(numbers, func(a, b yaml.Node) int {
+		return cmp.Or(cmp.Compare(b.Line, a.Line), cmp.Compare(b.Column, a.Column))
+	})
 	lines := strings.Split(raw, "\n")
-	inEnabled, indent := false, 0
-	for i, line := range lines {
-		if !inEnabled {
-			if m := enabledKey.FindStringSubmatch(line); m != nil {
-				inEnabled, indent = true, len(m[1])
-			}
-			continue
+	for _, n := range numbers {
+		if n.Line < 1 || n.Line > len(lines) {
+			continue // the check below reports it
 		}
-		if t := strings.TrimSpace(line); t == "" || strings.HasPrefix(t, "#") {
-			continue
-		}
-		if len(line)-len(strings.TrimLeft(line, " \t")) <= indent {
-			break
-		}
-		if m := versionRow.FindStringSubmatch(line); m != nil {
-			if v, ok := raised[m[2]]; ok {
-				lines[i] = m[1] + m[2] + m[3] + strconv.Itoa(v) + m[5]
-			}
+		line, at := []rune(lines[n.Line-1]), n.Column-1
+		if end := at + len([]rune(n.Value)); at >= 0 && end <= len(line) && string(line[at:end]) == n.Value {
+			lines[n.Line-1] = string(line[:at]) + "latest" + string(line[end:])
 		}
 	}
 	out := strings.Join(lines, "\n")
 	got, err := project.Decode([]byte(out))
 	if err != nil {
-		return "", fmt.Errorf("%s after raising the versions: %w", ProjectFile, err)
+		return "", nil, fmt.Errorf("%s after moving the workflows to latest: %w", ProjectFile, err)
 	}
-	for name, v := range want.Enabled {
-		if got.Enabled[name] != v {
-			return "", fmt.Errorf("%s: cannot raise %s to %d by editing the file (is workflows.enabled written as a block?): raise it by hand", ProjectFile, name, v)
+	for _, r := range raises {
+		if v, ok := got.Enabled[r.Name]; !ok || v != project.LatestVersion {
+			return "", nil, fmt.Errorf("%s: cannot set workflows.enabled.%s to latest by editing the file: set it by hand", ProjectFile, r.Name)
 		}
 	}
-	return out, nil
+	return out, raises, nil
+}
+
+func raisedLines(raises []Raised) []string {
+	out := make([]string, len(raises))
+	for i, r := range raises {
+		out[i] = fmt.Sprintf("%s: %d → latest (%d in this release)", r.Name, r.From, r.To)
+	}
+	return out
+}
+
+// latestLines says which version each workflow that follows the latest one gets in this release.
+func latestLines(proj project.Config) []string {
+	var out []string
+	for _, name := range proj.EnabledNames() {
+		if proj.Latest[name] {
+			out = append(out, fmt.Sprintf("%s: latest (%d in this release)", name, proj.Enabled[name]))
+		}
+	}
+	return out
 }
 
 // changedFiles lists, sorted, the files whose content differs from the default branch or that are
@@ -381,7 +383,7 @@ func checkNotDowngrade(current, target string) error {
 	return nil
 }
 
-func body(current string, opt onboard.Options, files []string, raises []Raised, migration []string) string {
+func body(current string, opt onboard.Options, files []string, raises []Raised, latest, migration []string) string {
 	from := current
 	if from == "" {
 		from = "unknown"
@@ -401,8 +403,14 @@ func body(current string, opt onboard.Options, files []string, raises []Raised, 
 		b.WriteString("\nBefore merging, check the `runners` block and `claude.auth` of `.ai-harness/project.yaml`, that the runner has what the checks need, and that the secret of `claude.auth` (CLAUDE_CODE_OAUTH_TOKEN for `oauth_token`) is set. Moving back is a revert of this pull request.\n")
 	}
 	if len(raises) > 0 {
-		b.WriteString("\n## Workflow versions raised\n\n")
+		b.WriteString("\n## Workflows moved to their latest version\n\n")
 		for _, l := range raisedLines(raises) {
+			fmt.Fprintf(&b, "- %s\n", l)
+		}
+		b.WriteString("\nNew tickets follow the newest version of each release from now on; open tickets keep theirs. To keep one version, write its number in `workflows.enabled` of `.ai-harness/project.yaml` in this pull request: later upgrades keep it.\n")
+	} else if len(latest) > 0 {
+		b.WriteString("\n## Workflow versions of new tickets\n\n")
+		for _, l := range latest {
 			fmt.Fprintf(&b, "- %s\n", l)
 		}
 	}

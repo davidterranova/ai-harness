@@ -2,9 +2,11 @@
 # See docs/usage.md in ai-harness. A pushed change here reconciles labels and boards.
 workflows:
   default: [[ .Project.DefaultWorkflow ]]
-  enabled:   # the version new tickets are pinned to; existing tickets keep theirs
+  # The version new tickets get; existing tickets keep theirs. A number pins one version[[ if .Project.Latest ]]; latest
+  # follows the newest version of the installed harness release[[ end ]].
+  enabled:
 [[- range $name, $v := .Project.Enabled ]]
-    [[ $name ]]: [[ $v ]]
+    [[ $name ]]: [[ $.Project.VersionText $name ]]
 [[- end ]]
 
 # Must pass, in this order, before an agent's change is pushed. They run in the checkout, on the

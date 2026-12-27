@@ -380,6 +380,61 @@ func TestThisRepositoryChallenges(t *testing.T) {
 	}
 }
 
+// A workflow follows the newest version of the catalog when it says latest or names no version; a
+// number pins it.
+func TestEnabledVersions(t *testing.T) {
+	two := func(name string, versions ...int) []workflow.Workflow {
+		var out []workflow.Workflow
+		for _, v := range versions {
+			out = append(out, workflow.Workflow{Name: name, Version: v, Board: "B", ClosedState: "done",
+				States: []workflow.State{{ID: "todo", Label: "status/todo", Column: "Todo"}, {ID: "done", Label: "status/done", Column: "Done"}}})
+		}
+		return out
+	}
+	cat, err := workflow.NewCatalog(append(two("feature", 9, 10, 11), two("bug", 1, 2)...)...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tests := map[string]struct {
+		enabled string
+		want    map[string]int
+		texts   string // VersionText of bug and feature
+		wantErr string
+	}{
+		"latest":           {"{feature: latest, bug: latest}", map[string]int{"feature": 11, "bug": 2}, "latest latest", ""},
+		"no version":       {"{feature: , bug: ~}", map[string]int{"feature": 11, "bug": 2}, "latest latest", ""},
+		"one pinned":       {"{feature: 10, bug: latest}", map[string]int{"feature": 10, "bug": 2}, "latest 10", ""},
+		"an alias":         {"{bug: &v 1, feature: latest, chore: *v}", nil, "", "chore@1 is not in the catalog"},
+		"unknown number":   {"{feature: 12}", nil, "", "feature@12 is not in the catalog"},
+		"unknown workflow": {"{feature: latest, chore: latest}", nil, "", `workflow "chore" is not in the catalog`},
+		"zero":             {"{feature: 0}", nil, "", `workflows.enabled.feature: must be latest or a version number of 1 or more, not "0"`},
+		"negative":         {"{feature: -1}", nil, "", "workflows.enabled.feature: must be latest"},
+		"another word":     {"{feature: newest}", nil, "", `not "newest"`},
+		"a list":           {"{feature: [1]}", nil, "", "not a list"},
+		"none":             {"{}", nil, "", "at least one workflow"},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			cfg, err := Decode([]byte("workflows: { default: feature, enabled: " + tc.enabled + " }\n"))
+			if err == nil {
+				cfg, err = cfg.Resolve(cat)
+			}
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("err = %v, want %q", err, tc.wantErr)
+				}
+				return
+			}
+			if err != nil || !maps.Equal(cfg.Enabled, tc.want) {
+				t.Fatalf("Enabled = %v, %v; want %v", cfg.Enabled, err, tc.want)
+			}
+			if got := cfg.VersionText("bug") + " " + cfg.VersionText("feature"); got != tc.texts {
+				t.Errorf("VersionText = %q, want %q", got, tc.texts)
+			}
+		})
+	}
+}
+
 func TestValidateRejects(t *testing.T) {
 	tests := map[string]struct {
 		cfg  Config

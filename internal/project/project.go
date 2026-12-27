@@ -26,8 +26,11 @@ import (
 type Config struct {
 	// DefaultWorkflow is used when a new ticket names no workflow.
 	DefaultWorkflow string
-	// Enabled maps each enabled workflow name to the version new tickets are pinned to.
+	// Enabled maps each enabled workflow name to the version new tickets are pinned to. Decode leaves
+	// LatestVersion for a workflow that follows the newest version; Resolve replaces it.
 	Enabled map[string]int
+	// Latest holds the enabled workflows that follow the newest version of the catalog, set by Resolve.
+	Latest map[string]bool
 	// Checks are the shell commands that must pass before an agent's change is pushed.
 	Checks []string
 	// Agents adjusts agents for this repository; a workflow state's own override still wins.
@@ -70,6 +73,12 @@ type Config struct {
 	// the key is missing or null.
 	OptInTests []optin.Suite
 }
+
+// LatestVersion in Enabled stands for the newest version of the catalog in use, until Resolve.
+const LatestVersion = 0
+
+// latestWord is LatestVersion in project.yaml, where a workflow with no version means the same.
+const latestWord = "latest"
 
 // SandboxSettings are the repository's additions to the sandbox (the sandbox key).
 type SandboxSettings struct {
@@ -459,7 +468,72 @@ func (c Config) EnabledNames() []string {
 	return names
 }
 
-// Validate checks the configuration against the catalog.
+// Resolve gives each workflow that follows the latest version the newest one of the catalog, then
+// validates the configuration. Every reader of Enabled works on a resolved configuration, so the
+// version follows the harness release in use.
+func (c Config) Resolve(cat workflow.Catalog) (Config, error) {
+	out := c
+	out.Enabled, out.Latest = maps.Clone(c.Enabled), maps.Clone(c.Latest)
+	var errs []error
+	for _, name := range c.EnabledNames() {
+		if c.Enabled[name] != LatestVersion {
+			continue
+		}
+		versions := cat.Versions(name)
+		if len(versions) == 0 {
+			errs = append(errs, fmt.Errorf("workflows.enabled: workflow %q is not in the catalog", name))
+			continue
+		}
+		out.Enabled[name] = versions[len(versions)-1].Version
+		if out.Latest == nil {
+			out.Latest = map[string]bool{}
+		}
+		out.Latest[name] = true
+	}
+	if err := errors.Join(errs...); err != nil {
+		return Config{}, err
+	}
+	if err := out.Validate(cat); err != nil {
+		return Config{}, err
+	}
+	return out, nil
+}
+
+// VersionText is the version of an enabled workflow as project.yaml writes it: latest or a number.
+func (c Config) VersionText(name string) string {
+	if v := c.Enabled[name]; v != LatestVersion && !c.Latest[name] {
+		return strconv.Itoa(v)
+	}
+	return latestWord
+}
+
+// readEnabled reads workflows.enabled: a version number pins a workflow, latest or no value follows
+// the newest version.
+func readEnabled(nodes map[string]yaml.Node) (map[string]int, error) {
+	if nodes == nil {
+		return nil, nil
+	}
+	out := make(map[string]int, len(nodes))
+	var errs []error
+	for _, name := range slices.Sorted(maps.Keys(nodes)) {
+		n := nodes[name]
+		if n.Kind == yaml.AliasNode {
+			n = *n.Alias
+		}
+		var v int
+		switch {
+		case !isSet(n), n.Kind == yaml.ScalarNode && n.Value == latestWord:
+			out[name] = LatestVersion
+		case n.Kind == yaml.ScalarNode && n.ShortTag() == "!!int" && n.Decode(&v) == nil && v >= 1:
+			out[name] = v
+		default:
+			errs = append(errs, fmt.Errorf("workflows.enabled.%s: must be %s or a version number of 1 or more, not %s", name, latestWord, describe(n)))
+		}
+	}
+	return out, errors.Join(errs...)
+}
+
+// Validate checks a resolved configuration against the catalog.
 func (c Config) Validate(cat workflow.Catalog) error {
 	var errs []error
 	if err := c.Runners.Validate(); err != nil {
@@ -525,8 +599,9 @@ func (r runnerFile) runner() Runner {
 
 type fileModel struct {
 	Workflows struct {
-		Default string         `yaml:"default"`
-		Enabled map[string]int `yaml:"enabled"`
+		Default string `yaml:"default"`
+		// Read as nodes: a version is a number, latest, or nothing.
+		Enabled map[string]yaml.Node `yaml:"enabled"`
 	} `yaml:"workflows"`
 	Checks     []string                     `yaml:"checks"`
 	Delegation string                       `yaml:"delegation"`
@@ -863,7 +938,11 @@ func Decode(raw []byte) (Config, error) {
 	if err := dec.Decode(&m); err != nil {
 		return Config{}, fmt.Errorf("decode project config: %w", err)
 	}
-	cfg := Config{DefaultWorkflow: m.Workflows.Default, Enabled: m.Workflows.Enabled, Checks: m.Checks, TicketBudgetUSD: m.Limits.TicketBudgetUSD, MaxTicketBudgetUSD: m.Limits.MaxTicketBudgetUSD,
+	enabled, err := readEnabled(m.Workflows.Enabled)
+	if err != nil {
+		return Config{}, fmt.Errorf("project config: %w", err)
+	}
+	cfg := Config{DefaultWorkflow: m.Workflows.Default, Enabled: enabled, Checks: m.Checks, TicketBudgetUSD: m.Limits.TicketBudgetUSD, MaxTicketBudgetUSD: m.Limits.MaxTicketBudgetUSD,
 		Runners: Runners{Agent: m.Runners.Agent.runner(), Sync: m.Runners.Sync.runner()}}
 	claude, err := readClaude(m)
 	if err != nil {

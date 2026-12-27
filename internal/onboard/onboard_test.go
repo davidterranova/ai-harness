@@ -611,3 +611,33 @@ func keys(m map[string]string) []string {
 	}
 	return out
 }
+
+// The onboarding writes latest, and numbers for a release whose engine reads nothing else.
+func TestProjectFileFollowsTheLatestVersion(t *testing.T) {
+	for version, want := range map[string]string{
+		"v0.14.1": "    feature: 3\n", LastNumbered: "    feature: 3\n",
+		"v0.15.2": "    feature: latest\n", "v0.16.0": "    feature: latest\n", "v1.0.0": "    feature: latest\n",
+	} {
+		o := rendering()
+		o.Version = version
+		proj, err := projectConfig(catalog(t), o)
+		if err != nil {
+			t.Fatal(err)
+		}
+		files, err := Render(forge.NewMemory(workflow.ExclusiveScopes), catalog(t), proj, o, "main")
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := files[".ai-harness/project.yaml"]
+		if !strings.Contains(got, want) || strings.Contains(got, "; latest") != strings.Contains(want, "latest") {
+			t.Errorf("%s: project.yaml lacks %q, or names latest for a release that does not read it:\n%s", version, want, got)
+		}
+		cfg, err := project.Decode([]byte(got))
+		if err == nil {
+			cfg, err = cfg.Resolve(catalog(t))
+		}
+		if err != nil || cfg.Enabled["feature"] != 3 {
+			t.Errorf("%s: the file resolves to %v, %v", version, cfg.Enabled, err)
+		}
+	}
+}
