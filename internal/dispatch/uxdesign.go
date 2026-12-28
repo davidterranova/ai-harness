@@ -203,7 +203,11 @@ func (r *stateRun) deliverUX(ctx context.Context, rep uxReportText) error {
 	}
 	_, flat := unfoldDescription(current.Body)
 	design := rep.Design
-	links, unpublished := r.publishMockups(ctx, rep.Mockups)
+	// What the designer changed in the checkout is dropped before the repository's command renders.
+	if err := s.States.Work.Discard(ctx); err != nil {
+		return err
+	}
+	links, previews, unpublished := r.publishMockups(ctx, rep.Mockups)
 	if links != "" {
 		design += "\n\n" + links
 	}
@@ -228,6 +232,9 @@ func (r *stateRun) deliverUX(ctx context.Context, rep uxReportText) error {
 	b.WriteString("\n\nThe description now holds the interface design. Comment `/ai fix <what to change>` for another round, or `/ai approve` to accept it: its UX-n decisions then bind the agents that build and review.\n")
 	if links != "" {
 		b.WriteString("\n" + links + "\n")
+	}
+	if previews != "" {
+		b.WriteString("\n" + previews + "\n")
 	}
 	if unpublished != "" {
 		b.WriteString("\n" + unpublished + "\n")

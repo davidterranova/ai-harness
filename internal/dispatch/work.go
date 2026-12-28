@@ -1204,6 +1204,9 @@ func (r *stateRun) ask(ctx context.Context, q agentQuestion) error {
 	if ci != "" {
 		ci += "\n"
 	}
+	if r.agent.CanUX {
+		q = r.questionMockups(ctx, q)
+	}
 	question := q.Text
 	if q.Context != "" {
 		question += "\n\n**What the agent found:**\n\n" + clip(q.Context, questionContextLimit)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"strings"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/dispatch"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
@@ -42,7 +43,11 @@ func (p publisher) Publish(ctx context.Context, ticket int64, round int, file st
 	if err != nil {
 		return "", err
 	}
-	if err := p.store.Put(ctx, key, "text/html; charset=utf-8", html); err != nil {
+	contentType := "text/html; charset=utf-8"
+	if strings.HasSuffix(file, ".png") {
+		contentType = "image/png"
+	}
+	if err := p.store.Put(ctx, key, contentType, html); err != nil {
 		return "", fmt.Errorf("publish mock-up: %w", err)
 	}
 	return p.store.URL(key), nil

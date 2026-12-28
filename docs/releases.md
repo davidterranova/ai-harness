@@ -25,6 +25,11 @@ A change that needs action in onboarded repositories adds a **release note**: a 
 
 Pending release notes are in `docs/releases.d/`, one file per change: the release gathers them into its section below.
 
+## v0.17.1
+
+- **Mock-up pictures in comments (#652).** With `mocks.render` set in `project.yaml`, the designer's mock-ups also show as images in its comments ([the UX state](usage.md#the-ux-state-feature12)). Unset, nothing changes. No change needed.
+- **The designer's questions are readable (#651).** A question round now publishes its mock-ups and links them, instead of posting their HTML in the comment, and the designer asks more briefly. Comment `/ai retry` on a ticket in UX to have a long question asked again. No change needed.
+
 ## v0.17.0
 
 - **A store for interface mock-ups (#641).** Board sync can empty an S3-compatible bucket of a ticket's mock-ups when the ticket closes ([the mock-up store](usage.md#the-mock-up-store)). The upgrade rewrites `harness.yaml` so it passes the store's settings. **Action:** none required, unless you want the store: then set its variables and secrets.
