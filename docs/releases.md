@@ -25,6 +25,11 @@ A change that needs action in onboarded repositories adds a **release note**: a 
 
 Pending release notes are in `docs/releases.d/`, one file per change: the release gathers them into its section below.
 
+## v0.17.0
+
+- **A store for interface mock-ups (#641).** Board sync can empty an S3-compatible bucket of a ticket's mock-ups when the ticket closes ([the mock-up store](usage.md#the-mock-up-store)). The upgrade rewrites `harness.yaml` so it passes the store's settings. **Action:** none required, unless you want the store: then set its variables and secrets.
+- **A UX state and a designer agent (#641).** `feature@12` adds an optional `UX` column between Refinement and Architecture, where the designer works on the interface of a ticket with you ([the UX state](usage.md#the-ux-state-feature12)). A repository on `feature: latest` gets it with the upgrade, for new tickets. **Action:** none required. To stay without it, set `feature: 11` in `.ai-harness/project.yaml`.
+
 ## v0.16.1
 
 - **The agent container's docker options are a setting, and upgrades keep them (#637, #638).** `runners.agent.options` in `.ai-harness/project.yaml` holds the options of the agent job's container, such as the `--privileged` the sandbox needs in a VM ([the sandbox on the agent runner](onboarding.md#the-sandbox-on-the-agent-runner)). **Action:** no change needed. If you added options by hand to `agents.yaml`, the upgrade to this release moves them into `project.yaml` in its pull request: check that they are there before you merge. An upgrade by hand (changing `HARNESS_VERSION` yourself) leaves `agents.yaml` as it is.
