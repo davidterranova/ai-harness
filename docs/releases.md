@@ -25,6 +25,10 @@ A change that needs action in onboarded repositories adds a **release note**: a 
 
 Pending release notes are in `docs/releases.d/`, one file per change: the release gathers them into its section below.
 
+## v0.18.0
+
+- **The refiner lists the steps only a person can run (#654).** A refined ticket no longer requires a step that no agent run can do, such as a paid eval or a live probe: it lists it under "Out of scope" as a `For a person` line, and its TLDR names it with 👉 ([steps only a person can run](usage.md#refine-and-approve-a-ticket)). When the whole change depends on such a result, the refiner asks for it first, also when it decides open points itself. The challenger reports the same fault. **Action:** no change needed.
+
 ## v0.17.1
 
 - **Mock-up pictures in comments (#652).** With `mocks.render` set in `project.yaml`, the designer's mock-ups also show as images in its comments ([the UX state](usage.md#the-ux-state-feature12)). Unset, nothing changes. No change needed.
