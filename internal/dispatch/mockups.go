@@ -26,6 +26,7 @@ const mockupsHead = "### Mock-ups"
 var (
 	mockupLine = regexp.MustCompile(`^MOCKUP:\s*(\S+)\s*$`)
 	mockupName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,39}\.html$`)
+	mockupLink = regexp.MustCompile(`^- \[([^\]]+)\]\((\S+)\)$`)
 )
 
 type mockup struct{ name, html string }
@@ -106,6 +107,47 @@ func (r *stateRun) publishMockups(ctx context.Context, files []mockup) (section,
 	return section, warning
 }
 
+// questionMockups takes the mock-ups out of a designer's question, which draws the options it offers,
+// publishes them, links each where the question names it and lists them after it. A file that cannot
+// be shown is named in a warning: its page is never posted as text.
+func (r *stateRun) questionMockups(ctx context.Context, q agentQuestion) agentQuestion {
+	text, files := splitMockups(q.Text)
+	before, more := splitMockups(q.Context)
+	files = append(files, more...)
+	if len(files) == 0 {
+		return q
+	}
+	q.Text, q.Context = strings.TrimSpace(text), strings.TrimSpace(before)
+	var usable []mockup
+	var warnings []string
+	for _, f := range files {
+		if len(usable) < maxMockups && len(mockupProblems([]mockup{f})) == 0 {
+			usable = append(usable, f)
+		} else {
+			warnings = append(warnings, "`"+f.name+"`")
+		}
+	}
+	section, unpublished := r.publishMockups(ctx, usable)
+	for _, line := range strings.Split(section, "\n") {
+		if m := mockupLink.FindStringSubmatch(line); m != nil {
+			q.Text = strings.ReplaceAll(q.Text, "`"+m[1]+".html`", fmt.Sprintf("[%s](%s)", m[1], m[2]))
+		}
+	}
+	if section != "" {
+		q.Text += "\n\n" + section
+	}
+	if len(warnings) > 0 {
+		q.Text += fmt.Sprintf("\n\n⚠️ Not shown, not a valid page: %s.", strings.Join(warnings, ", "))
+	}
+	switch {
+	case unpublished != "":
+		q.Text += "\n\n" + unpublished
+	case r.s.Mocks == nil:
+		q.Text += "\n\n⚠️ Mock-ups are not shown: no mock-up store is configured."
+	}
+	return q
+}
+
 // withoutMockups removes a mock-ups section from a design: only the engine writes its links.
 func withoutMockups(design string) string {
 	before, _, _ := strings.Cut(design, "\n"+mockupsHead)
@@ -113,4 +155,4 @@ func withoutMockups(design string) string {
 }
 
 // mockupRules is what the designer's task says about mock-ups; "" where there is no store.
-const mockupRules = "\nThis repository can show mock-ups to the person. When a picture settles more than a wireframe, add them after the report, each as a line `MOCKUP: <name>.html` followed by one whole self-contained page (`<!DOCTYPE html>`, inline CSS and scripts only, no external file and no network request), drawn for a phone first, with invented data only: the link is readable by anyone who has it. At most 10 files. Draw one per option of a layout question.\n"
+const mockupRules = "\nThis repository can show mock-ups to the person. When a picture settles more than a wireframe, add them after the report, each as a line `MOCKUP: <name>.html` followed by one whole self-contained page (`<!DOCTYPE html>`, inline CSS and scripts only, no external file and no network request), drawn for a phone first, with invented data only: the link is readable by anyone who has it. At most 10 files. One page per layout question, its options one under the other, each headed by its letter and showing only the part that differs; name the file in the question in backticks, and draw no wireframe for what a page shows.\n"

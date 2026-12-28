@@ -71,3 +71,23 @@ func TestMockupProblems(t *testing.T) {
 		}
 	}
 }
+
+// A designer that asks draws its options: the pages are published and never posted as text.
+func TestMockupsOfAQuestion(t *testing.T) {
+	const ask = "NEEDS_INPUT:\n1. Which layout?\n\n- (a) Tiles. Mock-up: `tiles.html`.\n\nRecommendation: (a).\n\nMOCKUP: tiles.html\n<!DOCTYPE html>\n<p>secretpage</p>\n"
+	runner := &roleRunner{replies: map[string][]agent.Result{"refiner": {uxReportOf("required — a screen")}, "designer": {reply(ask, 0.5)}}}
+	mem, svc := uxSetup(t, runner, project.AutonomyStandard)
+	svc.Mocks = &fakeMocks{}
+	ctx := context.Background()
+	if ran, err := svc.RunState(ctx, 5); err != nil || !ran {
+		t.Fatalf("refine: %t, %v", ran, err)
+	}
+	command(t, mem, svc, "/ai approve")
+	if ran, err := svc.RunState(ctx, 5); err != nil || !ran {
+		t.Fatalf("design: %t, %v", ran, err)
+	}
+	got := lastComment(mem, 5)
+	if !strings.Contains(got, "Mock-up: [tiles](https://mocks.example/k/tiles.html).") || strings.Contains(got, "secretpage") || !strings.Contains(got, questionMarker) {
+		t.Errorf("question:\n%s", got)
+	}
+}
