@@ -84,11 +84,11 @@ func mockupProblems(files []mockup) []string {
 
 // publishMockups publishes the files and returns the section that links them, and a warning naming
 // those that could not be published: a failed upload never fails a design.
-func (r *stateRun) publishMockups(ctx context.Context, files []mockup) (section, warning string) {
+func (r *stateRun) publishMockups(ctx context.Context, files []mockup) (section, previews, warning string) {
 	if r.s.Mocks == nil || len(files) == 0 {
-		return "", ""
+		return "", "", ""
 	}
-	var links, failed []string
+	var links, pictures, failed, unrendered []string
 	for _, f := range files {
 		url, err := r.s.Mocks.Publish(ctx, r.is.Number, r.round, f.name, []byte(f.html))
 		if err != nil {
@@ -96,15 +96,30 @@ func (r *stateRun) publishMockups(ctx context.Context, files []mockup) (section,
 			failed = append(failed, "`"+f.name+"`")
 			continue
 		}
-		links = append(links, fmt.Sprintf("- [%s](%s)", strings.TrimSuffix(f.name, ".html"), url))
+		name := strings.TrimSuffix(f.name, ".html")
+		links = append(links, fmt.Sprintf("- [%s](%s)", name, url))
+		if r.s.States.Project.MocksRender == "" {
+			continue
+		}
+		picture, err := r.preview(ctx, name, f.html)
+		if err != nil {
+			r.s.Log.Warn("mock-up not rendered", "issue", r.is.Number, "file", f.name, "error", err)
+			unrendered = append(unrendered, "`"+f.name+"`")
+			continue
+		}
+		pictures = append(pictures, picture)
 	}
 	if len(links) > 0 {
 		section = mockupsHead + "\n\n" + strings.Join(links, "\n")
 	}
+	var warnings []string
 	if len(failed) > 0 {
-		warning = fmt.Sprintf("⚠️ Not published (see the run log): %s.", strings.Join(failed, ", "))
+		warnings = append(warnings, fmt.Sprintf("⚠️ Not published (see the run log): %s.", strings.Join(failed, ", ")))
 	}
-	return section, warning
+	if len(unrendered) > 0 {
+		warnings = append(warnings, fmt.Sprintf("⚠️ No preview (see the run log): %s.", strings.Join(unrendered, ", ")))
+	}
+	return section, strings.Join(pictures, "\n\n"), strings.Join(warnings, "\n\n")
 }
 
 // questionMockups takes the mock-ups out of a designer's question, which draws the options it offers,
@@ -127,7 +142,7 @@ func (r *stateRun) questionMockups(ctx context.Context, q agentQuestion) agentQu
 			warnings = append(warnings, "`"+f.name+"`")
 		}
 	}
-	section, unpublished := r.publishMockups(ctx, usable)
+	section, previews, unpublished := r.publishMockups(ctx, usable)
 	for _, line := range strings.Split(section, "\n") {
 		if m := mockupLink.FindStringSubmatch(line); m != nil {
 			q.Text = strings.ReplaceAll(q.Text, "`"+m[1]+".html`", fmt.Sprintf("[%s](%s)", m[1], m[2]))
@@ -135,6 +150,9 @@ func (r *stateRun) questionMockups(ctx context.Context, q agentQuestion) agentQu
 	}
 	if section != "" {
 		q.Text += "\n\n" + section
+	}
+	if previews != "" {
+		q.Text += "\n\n" + previews
 	}
 	if len(warnings) > 0 {
 		q.Text += fmt.Sprintf("\n\n⚠️ Not shown, not a valid page: %s.", strings.Join(warnings, ", "))

@@ -31,6 +31,9 @@ type Config struct {
 	Enabled map[string]int
 	// Latest holds the enabled workflows that follow the newest version of the catalog, set by Resolve.
 	Latest map[string]bool
+	// MocksRender is mocks.render: the command that renders a mock-up of the designer to a PNG, run
+	// as `<command> <page.html> <picture.png> <width>`; empty means no previews.
+	MocksRender string
 	// Checks are the shell commands that must pass before an agent's change is pushed.
 	Checks []string
 	// Agents adjusts agents for this repository; a workflow state's own override still wins.
@@ -685,6 +688,9 @@ type fileModel struct {
 		Challenge *challengeMode `yaml:"challenge"`
 		UX        *challengeMode `yaml:"ux"`
 	} `yaml:"refinement"`
+	Mocks struct {
+		Render string `yaml:"render"`
+	} `yaml:"mocks"`
 	Sandbox struct {
 		AllowDomains []string `yaml:"allow_domains"`
 	} `yaml:"sandbox"`
@@ -985,7 +991,7 @@ func Decode(raw []byte) (Config, error) {
 	if err != nil {
 		return Config{}, fmt.Errorf("project config: %w", err)
 	}
-	cfg := Config{DefaultWorkflow: m.Workflows.Default, Enabled: enabled, Checks: m.Checks, TicketBudgetUSD: m.Limits.TicketBudgetUSD, MaxTicketBudgetUSD: m.Limits.MaxTicketBudgetUSD,
+	cfg := Config{DefaultWorkflow: m.Workflows.Default, Enabled: enabled, Checks: m.Checks, MocksRender: strings.TrimSpace(m.Mocks.Render), TicketBudgetUSD: m.Limits.TicketBudgetUSD, MaxTicketBudgetUSD: m.Limits.MaxTicketBudgetUSD,
 		Runners: Runners{Agent: m.Runners.Agent.runner(), Sync: m.Runners.Sync.runner()}}
 	claude, err := readClaude(m)
 	if err != nil {

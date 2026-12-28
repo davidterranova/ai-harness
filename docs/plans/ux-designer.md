@@ -109,7 +109,7 @@ Start order: 1 and 8 at once, then 2 and 3 in parallel, then 4, then 5 and 6, th
 | 6 | 4 | `feat/ux-designer-wp6-binding` | done; no real-CLI run yet | #648 |
 | 7 | 3 | `feat/ux-designer-wp7-onboarding` | done; the agents job gets the settings with WP 5 | #645 |
 | 8 | – | cluster repository | done; to merge, then check from outside the network | local-k3s#366 |
-| 9 | 5 |  | todo: needs a browser and a command in the repository that renders |  |
+| 9 | 5 | `feat/ux-png-previews` | engine done; no repository has a render command yet | |
 | 10 | 7, 8 |  | todo: needs a release, then the store's settings on both repositories |  |
 
 **Change made in WP 5 (to confirm).** The designer puts each mock-up in its report, under a `MOCKUP: <name>.html` line, instead of writing files into a `HARNESS_MOCKS` directory. The agent needs no write access and the sandbox does not change. The `.html` and limits of the contract are kept; `.png` files are made by the engine in WP 9.
