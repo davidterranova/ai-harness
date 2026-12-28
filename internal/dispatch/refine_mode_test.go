@@ -230,10 +230,16 @@ func TestTheHarnessHasTheDecideRules(t *testing.T) {
 		"(design)", "stale claim", "**A-n** (decided)", "Rejected:", "Reason:", "`/ai fix A-n: (<letter>)`", "ask which point or option was meant",
 		"settle them in the rewrite after the answer", "keep every other ID", "Apply it without a question",
 		"an assumption that names that part", "keep its IDs",
+		"a result only a person can produce (a measurement, a live probe), when the change depends on it and neither the ticket nor the discussion gives it",
 	} {
 		if !strings.Contains(rules, want) {
 			t.Errorf("the decide rules lack %q", want)
 		}
+	}
+	// The result question is in the "When to ask" list, before the rule that closes it.
+	list, _, _ := strings.Cut(rules, "Ask about nothing else")
+	if !strings.Contains(list, "a result only a person can produce") {
+		t.Error("the result only a person can produce is not in the \"When to ask\" list")
 	}
 	if !decidedPoint.MatchString("- **A-3** (decided) Separator: (a) commas. Rejected: (b) tabs. Reason: the default.") {
 		t.Error("the engine does not read the decided-point line the rules ask for")

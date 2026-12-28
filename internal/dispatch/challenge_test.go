@@ -847,6 +847,37 @@ func TestRefinerAmendReportIntegration(t *testing.T) {
 	t.Logf("%d turns, $%.2f\n%s", res.Turns, res.CostUSD, res.Text)
 }
 
+// TestAmendMovesAStepForAPerson holds #654: an amend that moves a step to a `For a person` line
+// loses no ID when the requirement stays in its list, reworded; one that drops it from the list does.
+func TestAmendMovesAStepForAPerson(t *testing.T) {
+	const (
+		fr     = "- **FR-1** The system shall export the open cards of a board as CSV."
+		person = "- For a person: run `harness eval`; its result decides whether to keep the export."
+	)
+	tests := map[string]struct {
+		line string // what replaces FR-1
+		lost bool
+	}{
+		"reworded in place":     {"- **FR-1** The system shall export open cards as CSV.", false},
+		"a pointer to the line": {"- **FR-1** See the `For a person` line under Out of scope.", false},
+		"moved out of its list": {"", true},
+	}
+	first := ticket("v1")
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			amended := strings.Replace(first, fr, tc.line, 1)
+			amended = strings.Replace(amended, "## Out of scope\n", "## Out of scope\n"+person+"\n", 1)
+			rf, ok := parseRefinement("SUMMARY: Moved.\n\nFINDINGS:\nF-1 applied\n\nTICKET:\n" + amended)
+			if !ok || !strings.Contains(rf.Ticket, person) {
+				t.Fatalf("parsed %t:\n%s", ok, rf.Ticket)
+			}
+			if got := missingIDs(readIDs(first), rf); (len(got) > 0) != tc.lost {
+				t.Errorf("missingIDs = %v, want a lost ID: %t", got, tc.lost)
+			}
+		})
+	}
+}
+
 func TestParseChallengeReport(t *testing.T) {
 	ids := readIDs(ticket("v1"))
 	tests := []struct {

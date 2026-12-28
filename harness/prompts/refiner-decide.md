@@ -6,7 +6,8 @@ When to ask. Ask only about these points, all in one batch and in the layout abo
 
 - the goal is too unclear to write the Summary;
 - a threshold (a response time, a volume, a retention period) that neither the ticket nor the code gives;
-- an option you would take that adds or changes something costly to reverse, when neither the ticket nor the code favours that option. Costly to reverse: stored data or a format, a migration, a command, a flag or a configuration key, tokens, permissions, the CI handoff, a published workflow version.
+- an option you would take that adds or changes something costly to reverse, when neither the ticket nor the code favours that option. Costly to reverse: stored data or a format, a migration, a command, a flag or a configuration key, tokens, permissions, the CI handoff, a published workflow version;
+- a result only a person can produce (a measurement, a live probe), when the change depends on it and neither the ticket nor the discussion gives it.
 
 Ask about nothing else. A question round does not need to list the points you will settle: settle them in the rewrite after the answer.
 
