@@ -182,6 +182,55 @@ func TestTextRules(t *testing.T) {
 	}
 }
 
+// #658 AC-3, AC-4, TD-2: a call with full texts refuses Write and Edit on their directory, as given and
+// with its links resolved, with subagents too, and holds no rule that refuses Read or Grep there. A call
+// without them gets no such rule.
+func TestTextRulesRefuseWrites(t *testing.T) {
+	target := filepath.Join(t.TempDir(), TextDirPrefix+"1")
+	if err := os.Mkdir(target, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(t.TempDir(), TextDirPrefix+"2")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	a := Agent{Name: "implementer", Model: "m", MaxTurns: 1, Allow: []string{"Read", "Write", "Edit", "Bash"}}
+	tests := map[string]struct {
+		req  Request
+		dirs []string
+	}{
+		"a directory":     {Request{Agent: a, Texts: target}, []string{target}},
+		"through a link":  {Request{Agent: a, Texts: link}, []string{link, target}},
+		"with subagents":  {Request{Agent: a, Texts: target, Delegation: Delegation{On: true, M2: "m2", MaxTurns: 3}}, []string{target}},
+		"no texts at all": {Request{Agent: a}, nil},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			args := Args(tt.req, InputFiles{Agents: "agents-file"})
+			allow, deny := flagValues(args, "--allowedTools"), flagValues(args, "--disallowedTools")
+			var want []string
+			for _, d := range tt.dirs {
+				if !slices.Contains(allow, "Read(/"+d+"/**)") {
+					t.Errorf("Read of %s is not allowed: %v", d, allow)
+				}
+				if matchesEngineDenied(t, deny, d+"/ci-log-1-test.log") {
+					t.Errorf("Read of a log in %s is refused", d)
+				}
+				want = append(want, "Write(/"+d+"/**)", "Edit(/"+d+"/**)")
+			}
+			var got []string
+			for _, r := range deny {
+				if strings.Contains(r, TextDirPrefix) {
+					got = append(got, r)
+				}
+			}
+			if !slices.Equal(got, want) {
+				t.Errorf("deny rules on the texts = %v, want %v", got, want)
+			}
+		})
+	}
+}
+
 // #548 FR-3, EC-1, EC-2: CheckTextFile passes a regular file, an empty one included, and fails a
 // missing path, a directory (which holds as root too) and a file its owner cannot read.
 func TestCheckTextFile(t *testing.T) {

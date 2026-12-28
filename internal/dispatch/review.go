@@ -330,7 +330,7 @@ func (r *stateRun) gatherReview(ctx context.Context, pr forge.PullRequest, revie
 		in.parent = true
 		_, in.fixable = r.w.FixPartTarget(r.state)
 	}
-	in.task = in.task.and(s.ciFailureTask(ctx, number, reviewed, ciOfReview)...)
+	in.task = in.task.and(s.ciFailureTask(ctx, number, reviewed, ciOfReview, &pr)...)
 	return in, nil
 }
 

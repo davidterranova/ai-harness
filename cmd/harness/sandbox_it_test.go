@@ -304,8 +304,13 @@ func TestSandboxIntegrationFullTexts(t *testing.T) {
 	if out, err := run("cat " + path); err != nil || out != text {
 		t.Errorf("cat %s: err %v, %d bytes of %d", path, err, len(out), len(text))
 	}
-	// AC-3, EC-7: a write, a new file or a removal fails, and the file is unchanged.
+	// #658 AC-3: a search finds a line of the file, as in a saved CI log.
+	if out, err := run("grep -n 'the end' " + path); err != nil || out != "2001:the end\n" {
+		t.Errorf("grep in %s = %q, %v", path, out, err)
+	}
+	// AC-3, EC-7, #658 AC-4: a write, a new file or a removal fails, and the file is unchanged.
 	for _, cmd := range []string{
+		"sed -i s/whole/changed/ " + path,
 		"echo x > " + path,
 		"echo x >> " + path,
 		"touch " + filepath.Join(texts.Path(), "new"),

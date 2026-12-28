@@ -141,7 +141,7 @@ func ciSectionOf(svc *Service, sha string, review bool) string {
 	if review {
 		on = ciOfReview
 	}
-	return svc.ciFailureTask(context.Background(), 4, sha, on).String()
+	return svc.ciFailureTask(context.Background(), 4, sha, on, nil).String()
 }
 
 // codeBlocks are the contents of the fenced blocks of s, each fence matched with its own length.
@@ -266,7 +266,7 @@ func TestCISectionSharesTheBudget(t *testing.T) {
 					t.Errorf("section does not name %s with its link", j.Name)
 				}
 			}
-			if len(jobs) > ciLoggedJobs && !strings.Contains(got, "Only the first 3 failed jobs show their log") {
+			if len(jobs) > ciLoggedJobs && !strings.Contains(got, "Only the first 3 failed jobs show the end of their log") {
 				t.Errorf("no note on the jobs without a log:\n%s", got)
 			}
 		})
@@ -334,11 +334,11 @@ func TestFailedCIRuns(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			var got []int64
-			for _, r := range failedCIRuns(tt.runs) {
+			for _, r := range ciVerdict(tt.runs).failed {
 				got = append(got, r.ID)
 			}
 			if fmt.Sprint(got) != fmt.Sprint(tt.want) {
-				t.Errorf("failedCIRuns = %v, want %v", got, tt.want)
+				t.Errorf("failed runs = %v, want %v", got, tt.want)
 			}
 		})
 	}

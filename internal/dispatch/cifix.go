@@ -19,11 +19,13 @@ import (
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
 )
 
-// The automatic CI fix round under `auto` (#557): at each reconcile, a ticket in review whose pull
+// The automatic CI fix round under `auto` (#557, #658): at each reconcile, a ticket in review whose pull
 // request head the engine pushed, and whose CI failed there, goes back to the implementer once for that
-// head, as `/ai fix` with no text sends it back. Two hidden records in the bot's comments drive it:
+// head, as `/ai fix` with no text sends it back. So does a head where a person only merged the base on top
+// of the engine's. At most maxCIFixRounds run in a row. Two hidden records in the bot's comments drive it:
 //   - head (TD-1): the engine pushed this commit for the ticket, and how (by=);
-//   - ci-fix (TD-2): the engine acted on this head already, by a round or by a D13 comment.
+//   - ci-fix (TD-2): the engine acted on this head already, by a round, by a D13 comment, or by a comment
+//     that the head holds commits of its own.
 //
 // Only the harness account's comments count, and neutralise breaks both markers in agent and person text.
 
@@ -37,9 +39,14 @@ const (
 	headByResolve     = "resolve"
 	headByParentMerge = "parent-merge"
 
-	// The outcomes of a CI-fix record: a round started, or a D13 comment.
-	ciFixRound   = "round"
-	ciFixHandoff = "handoff"
+	// The outcomes of a CI-fix record: a round started, a D13 comment, or a head that holds more than
+	// merges of the base on top of the engine's (TD-8 of #658), which is no round.
+	ciFixRound      = "round"
+	ciFixHandoff    = "handoff"
+	ciFixOwnCommits = "own-commits"
+
+	// maxCIFixRounds is how many automatic rounds run in a row on a ticket (FR-12 of #658).
+	maxCIFixRounds = 2
 
 	// ciFixAim is the sentence the automatic round's task holds (FR-5, TD-7).
 	ciFixAim = "This round was started by the engine because CI failed on the pull request's head. Its only aim is to make the failed jobs pass: change nothing else."
@@ -47,7 +54,7 @@ const (
 
 var (
 	headRecordRe  = regexp.MustCompile(`<!-- ai-harness:head #(\d+) sha=(\S+) by=(implementer|ci-fix|resolve|parent-merge) -->`)
-	ciFixRecordRe = regexp.MustCompile(`<!-- ai-harness:ci-fix #(\d+) head=(\S+) outcome=(round|handoff) -->`)
+	ciFixRecordRe = regexp.MustCompile(`<!-- ai-harness:ci-fix #(\d+) head=(\S+) outcome=(round|handoff|own-commits) -->`)
 	// anyHeadOrCIFix finds the markers of both records, and the automatic resolve-conflicts record of
 	// #569, which only the engine writes (neutralise).
 	anyHeadOrCIFix = regexp.MustCompile(`(?i)ai-harness:(?:head|ci-fix|auto-resolve)`)
@@ -58,24 +65,84 @@ func headRecordLine(ticket int64, sha, by string) string {
 	return fmt.Sprintf(headRecordFmt, ticket, strings.ToLower(sha), by)
 }
 
-// headRecord is how the engine pushed commit sha for the ticket, from the bot's records: false when no
-// record names it, so the head is not the engine's (FR-2, EC-5). ci-fix wins over the other kinds.
-func headRecord(comments []forge.Comment, bot string, ticket int64, sha string) (string, bool) {
-	kind, found := "", false
-	for _, c := range comments {
+// enginePush is a commit the engine pushed for a ticket: the first head record that names it.
+type enginePush struct {
+	sha, by string
+	comment int64
+	at      time.Time // when the record's comment was made
+}
+
+// byImplementer tells whether an implementer round pushed the commit, automatic or not.
+func (p enginePush) byImplementer() bool { return p.by == headByImplementer || p.by == headByCIFix }
+
+// ciFixHistory is what the bot's records tell of a ticket, in the order of their comments (TD-6 of
+// #658).
+type ciFixHistory struct {
+	// pushes are the commits the engine pushed. A record that names a commit again is no push.
+	pushes []enginePush
+	// rounds are the automatic rounds since the last push of an implementer round that was not
+	// automatic: for each, the head it pushed, "" when it pushed nothing.
+	rounds []string
+	// acted are the heads a ci-fix record names: they failed CI, whatever a later rerun says.
+	acted map[string]bool
+}
+
+// readCIFixHistory reads the head and ci-fix records of the ticket.
+func readCIFixHistory(comments []forge.Comment, bot string, ticket int64) ciFixHistory {
+	h := ciFixHistory{acted: map[string]bool{}}
+	sorted := slices.Clone(comments)
+	slices.SortStableFunc(sorted, func(a, b forge.Comment) int { return cmp.Compare(a.ID, b.ID) })
+	for _, c := range sorted {
 		if c.Author != bot {
 			continue
 		}
-		for _, m := range headRecordRe.FindAllStringSubmatch(c.Body, -1) {
-			if !sameTicket(m[1], ticket) || !strings.EqualFold(m[2], sha) {
+		for _, m := range ciFixRecordRe.FindAllStringSubmatch(c.Body, -1) {
+			if !sameTicket(m[1], ticket) {
 				continue
 			}
-			if !found || m[3] == headByCIFix {
-				kind, found = m[3], true
+			h.acted[strings.ToLower(m[2])] = true
+			if m[3] == ciFixRound {
+				h.rounds = append(h.rounds, "")
+			}
+		}
+		for _, m := range headRecordRe.FindAllStringSubmatch(c.Body, -1) {
+			if sameTicket(m[1], ticket) {
+				h.addPush(enginePush{sha: strings.ToLower(m[2]), by: m[3], comment: c.ID, at: c.CreatedAt})
 			}
 		}
 	}
-	return kind, found
+	return h
+}
+
+func (h *ciFixHistory) addPush(p enginePush) {
+	if _, known := h.push(p.sha); known {
+		return
+	}
+	h.pushes = append(h.pushes, p)
+	switch {
+	case p.by == headByImplementer:
+		h.rounds = nil // a round that is not automatic ends the row
+	case p.by == headByCIFix && len(h.rounds) > 0:
+		h.rounds[len(h.rounds)-1] = p.sha
+	}
+}
+
+// push is the engine's push of commit sha, false when no record names it: a person's commit (FR-2).
+func (h ciFixHistory) push(sha string) (enginePush, bool) {
+	i := slices.IndexFunc(h.pushes, func(p enginePush) bool { return strings.EqualFold(p.sha, sha) })
+	if i < 0 {
+		return enginePush{}, false
+	}
+	return h.pushes[i], true
+}
+
+// lastPush is the engine's last head as seen from head sha: sha itself when the engine pushed it, else
+// the newest push (TD-7 of #658). False when the engine pushed none.
+func (h ciFixHistory) lastPush(sha string) (enginePush, bool) {
+	if p, own := h.push(sha); own || len(h.pushes) == 0 {
+		return p, own
+	}
+	return h.pushes[len(h.pushes)-1], true
 }
 
 // ciFixRecord is the oldest bot comment that records the engine acted on head sha of the ticket.
@@ -133,10 +200,29 @@ func isCIFixEntry(comments []forge.Comment, bot string, ticket int64, events []f
 	return false
 }
 
+// ciResult is what the CI of a commit says (FR-8 of #658).
+type ciResult int
+
+const (
+	// ciNone is a commit whose CI has no result: no run, runs still going, or a cancelled one.
+	ciNone ciResult = iota
+	// ciFailed is a commit where the latest run of at least one workflow failed, ended or not the others.
+	ciFailed
+	// ciPassed is a commit where every latest run has ended, and none failed or was cancelled.
+	ciPassed
+)
+
+// ciOutcome is the CI of a commit: its result, the runs that failed, newest first, and whether the
+// latest run of every workflow has ended.
+type ciOutcome struct {
+	result ciResult
+	failed []forge.Run
+	ended  bool
+}
+
 // ciVerdict reads the runs of a commit: the latest run of each workflow, the engine's own left out
-// (TD-4). ended tells whether all of them have ended; failed are those that ended with a failed
-// conclusion, newest first. failedCIRuns is built on it, so there is one rule (NFR-6).
-func ciVerdict(runs []forge.Run) (failed []forge.Run, ended bool) {
+// (TD-4). It is the one rule of what CI says, for the task's section and the automatic round (NFR-6).
+func ciVerdict(runs []forge.Run) ciOutcome {
 	latest := map[string]forge.Run{}
 	for _, r := range runs {
 		if isEngineWorkflow(r.Workflow) {
@@ -146,18 +232,26 @@ func ciVerdict(runs []forge.Run) (failed []forge.Run, ended bool) {
 			latest[r.Workflow] = r
 		}
 	}
-	ended = true
+	v := ciOutcome{ended: true}
+	cancelled := false
 	for _, r := range latest {
-		if !r.Ended() {
-			ended = false
-			continue
-		}
-		if failedConclusion(r.Conclusion) {
-			failed = append(failed, r)
+		switch {
+		case !r.Ended():
+			v.ended = false
+		case failedConclusion(r.Conclusion):
+			v.failed = append(v.failed, r)
+		case r.Conclusion == forge.RunCancelled:
+			cancelled = true
 		}
 	}
-	slices.SortFunc(failed, func(a, b forge.Run) int { return cmp.Compare(b.ID, a.ID) })
-	return failed, ended
+	slices.SortFunc(v.failed, func(a, b forge.Run) int { return cmp.Compare(b.ID, a.ID) })
+	switch {
+	case len(v.failed) > 0:
+		v.result = ciFailed
+	case len(latest) > 0 && v.ended && !cancelled:
+		v.result = ciPassed
+	}
+	return v
 }
 
 // ciJob is a failed job, named in the comments of the automatic round (no log is read, NFR-1).
@@ -207,13 +301,24 @@ type ciFixCandidate struct {
 	pr     forge.PullRequest
 	sha    string
 	failed []forge.Run
+	// history is what the ticket's records tell, and last the engine's last head: sha itself, unless a
+	// person pushed sha on top of it.
+	history ciFixHistory
+	last    enginePush
+	// round is the number of the round in its row, from 1 to maxCIFixRounds.
+	round int
 }
 
+// ownHead tells whether the engine pushed the failed head.
+func (c ciFixCandidate) ownHead() bool { return c.last.sha == c.sha }
+
 // StartCIFixes is the reconcile step of #557 (TD-4): for every open ticket under `auto` in a state its
-// workflow sends back to the implementer, whose pull request head the engine pushed and failed CI, it
-// starts one implementer round, or posts the D13 comment. A ticket's error does not stop the others;
-// the errors are joined (NFR-3). It returns how many rounds it started.
-func (s *Service) StartCIFixes(ctx context.Context) (int, error) {
+// workflow sends back to the implementer, whose pull request head failed CI, it starts one implementer
+// round, or posts the D13 comment. The head is one the engine pushed, or one that only merges the base on
+// top of it (#658), which the working copy of open tells: it is opened for a person's failed head only. A
+// ticket's error does not stop the others; the errors are joined (NFR-3). It returns how many rounds it
+// started.
+func (s *Service) StartCIFixes(ctx context.Context, open OpenCopy) (int, error) {
 	if s.States == nil {
 		return 0, nil
 	}
@@ -221,13 +326,15 @@ func (s *Service) StartCIFixes(ctx context.Context) (int, error) {
 	if err != nil {
 		return 0, fmt.Errorf("list open issues: %w", err)
 	}
+	lazy := &lazyCopy{open: open}
+	defer lazy.done()
 	started := 0
 	var errs []error
 	for _, is := range issues {
 		if is.IsPull {
 			continue
 		}
-		ok, head, err := s.ciFixTicket(ctx, is)
+		ok, head, err := s.ciFixTicket(ctx, is, lazy)
 		if err != nil {
 			s.Log.Error("CI fix round not started", "issue", is.Number, "head", head, "error", err)
 			errs = append(errs, fmt.Errorf("#%d: %w", is.Number, err))
@@ -242,7 +349,7 @@ func (s *Service) StartCIFixes(ctx context.Context) (int, error) {
 // ciFixTicket checks one ticket, the checks that read no CI first (NFR-1), and starts its round when
 // its head failed. It reports whether a round started, and the head it read ("" before it read one),
 // which the caller logs with an error.
-func (s *Service) ciFixTicket(ctx context.Context, is forge.Issue) (started bool, head string, err error) {
+func (s *Service) ciFixTicket(ctx context.Context, is forge.Issue, lazy *lazyCopy) (started bool, head string, err error) {
 	n := is.Number
 	w, state, ok := s.currentState(is)
 	if !ok {
@@ -277,33 +384,81 @@ func (s *Service) ciFixTicket(ctx context.Context, is forge.Issue) (started bool
 		s.Log.Warn("CI fix: cannot read the head of the pull request", "issue", n, "branch", pr.Head, "error", err)
 		return false, head, nil
 	}
-	sha = strings.ToLower(sha)
-	head = sha
-	kind, ok := headRecord(comments, s.Bot, n, sha)
-	if !ok || kind == headByCIFix {
-		return false, head, nil // a person's head, or one an automatic round pushed (FR-2, EC-11)
-	}
-	if _, done := ciFixRecord(comments, s.Bot, n, sha); done {
+	head = strings.ToLower(sha)
+	c := ciFixCandidate{is: is, w: w, state: state, back: back, pr: pr, sha: head, history: readCIFixHistory(comments, s.Bot, n)}
+	if c.history.acted[head] {
 		return false, head, nil
 	}
-	runs, err := s.T.CommitRuns(ctx, sha)
-	if err != nil {
-		s.Log.Warn("CI fix: cannot list the CI runs of the head", "issue", n, "head", sha, "error", err)
-		return false, head, nil
-	}
-	failed, ended := ciVerdict(runs)
-	if !ended || len(failed) == 0 {
-		return false, head, nil
-	}
-	c := ciFixCandidate{is: is, w: w, state: state, back: back, pr: pr, sha: sha, failed: failed}
-	if why, err := s.ciFixHold(ctx, c, kind, comments); err != nil || why != "" {
-		if why != "" {
-			s.Log.Info("CI fix round held", "issue", n, "head", sha, "reason", why)
-		}
-		return false, head, err
-	}
-	started, err = s.actOnFailedHead(ctx, c)
+	started, err = s.ciFixHead(ctx, c, comments, lazy)
 	return started, head, err
+}
+
+// ciFixHead goes on with a ticket whose head no ci-fix record names: when the head failed CI, it checks
+// the row of rounds, the holds and, last, what a person's head holds, then acts (TD-10 of #658).
+func (s *Service) ciFixHead(ctx context.Context, c ciFixCandidate, comments []forge.Comment, lazy *lazyCopy) (bool, error) {
+	n := c.is.Number
+	runs, err := s.T.CommitRuns(ctx, c.sha)
+	if err != nil {
+		s.Log.Warn("CI fix: cannot list the CI runs of the head", "issue", n, "head", c.sha, "error", err)
+		return false, nil
+	}
+	v := ciVerdict(runs)
+	if v.result != ciFailed || !v.ended {
+		return false, nil
+	}
+	c.failed = v.failed
+	last, ok := c.history.lastPush(c.sha)
+	if !ok {
+		s.logNoCIFix(c, "the engine pushed no head of this ticket")
+		return false, nil
+	}
+	c.last = last
+	row, err := s.ciFixRow(ctx, c.history)
+	if err != nil {
+		s.Log.Warn("CI fix: cannot count the automatic rounds in a row", "issue", n, "head", c.sha, "error", err)
+		return false, nil
+	}
+	if row >= maxCIFixRounds {
+		s.logNoCIFix(c, fmt.Sprintf("%d automatic rounds in a row", row))
+		return false, nil
+	}
+	c.round = row + 1
+	if why, err := s.ciFixHold(ctx, c, comments); err != nil || why != "" {
+		if why != "" {
+			s.Log.Info("CI fix round held", "issue", n, "head", c.sha, "reason", why)
+		}
+		return false, err
+	}
+	return s.actOnFailedHead(ctx, c, lazy)
+}
+
+// logNoCIFix logs why a failed head gets no automatic round (NFR-6 of #658).
+func (s *Service) logNoCIFix(c ciFixCandidate, why string) {
+	s.Log.Info("CI fix round not started", "issue", c.is.Number, "head", c.sha, "reason", why)
+}
+
+// ciFixRow is how many automatic rounds the current row holds, maxCIFixRounds when it is full (TD-6 of
+// #658). A push by an implementer round that is not automatic ended the row before h.rounds; a round whose
+// head passed CI ends it too. Only when h.rounds could fill the row is the CI of its last heads read, and
+// a head the engine acted on is not: it failed, whatever a rerun says.
+func (s *Service) ciFixRow(ctx context.Context, h ciFixHistory) (int, error) {
+	if len(h.rounds) < maxCIFixRounds {
+		return len(h.rounds), nil
+	}
+	for row := range maxCIFixRounds {
+		pushed := h.rounds[len(h.rounds)-1-row]
+		if pushed == "" || h.acted[pushed] {
+			continue
+		}
+		runs, err := s.T.CommitRuns(ctx, pushed)
+		if err != nil {
+			return 0, fmt.Errorf("list the CI runs of %s: %w", shortSHA(pushed), err)
+		}
+		if ciVerdict(runs).result == ciPassed {
+			return row, nil
+		}
+	}
+	return maxCIFixRounds, nil
 }
 
 // autoLevel tells whether the ticket's level, read now from its comments, is `auto` (FR-12).
@@ -317,7 +472,7 @@ func (s *Service) autoLevel(ctx context.Context, n int64, comments []forge.Comme
 
 // ciFixHold is why a failed head waits (FR-6): the ticket's spend reached its budget, or a review of
 // the head is due (TD-5). "" when nothing holds it.
-func (s *Service) ciFixHold(ctx context.Context, c ciFixCandidate, kind string, comments []forge.Comment) (string, error) {
+func (s *Service) ciFixHold(ctx context.Context, c ciFixCandidate, comments []forge.Comment) (string, error) {
 	n := c.is.Number
 	tb, err := s.ticketBudget(ctx, c.is, comments)
 	if err != nil {
@@ -332,7 +487,7 @@ func (s *Service) ciFixHold(ctx context.Context, c ciFixCandidate, kind string, 
 			return "budget reached", nil
 		}
 	}
-	due, err := s.reviewDue(ctx, n, c.state, kind, c.sha, comments, c.pr)
+	due, err := s.reviewDue(ctx, c, comments)
 	if err != nil {
 		return "", err
 	}
@@ -345,27 +500,38 @@ func (s *Service) ciFixHold(ctx context.Context, c ciFixCandidate, kind string, 
 // approveHeadRe reads the head an approval record names (TD-5); a record before #557 names none.
 var approveHeadRe = regexp.MustCompile(`event=approve head=(\S+) -->`)
 
-// reviewDue tells whether a reviewer round of head sha is due (TD-5): an implementer pushed it, the
-// state has an agent of its own, and no approval record nor bot review names the head.
-func (s *Service) reviewDue(ctx context.Context, n int64, state workflow.State, kind, sha string, comments []forge.Comment, pr forge.PullRequest) (bool, error) {
-	if kind != headByImplementer || state.OnEnter == nil {
+// reviewDue tells whether a reviewer round is due on the engine's last head (TD-5, TD-9 of #658): an
+// implementer round pushed it, automatic or not, the state has an agent of its own, and no approval record
+// nor bot review counts for it. For a head a person pushed on top of it, a review of a later commit counts
+// too: without a clone, that is one recorded after the engine's head and of a commit the engine did not
+// push.
+func (s *Service) reviewDue(ctx context.Context, c ciFixCandidate, comments []forge.Comment) (bool, error) {
+	n := c.is.Number
+	if !c.last.byImplementer() || c.state.OnEnter == nil {
 		return false, nil
 	}
-	for _, c := range comments {
-		if e, ok := reviewRecord(c, s.Bot, n); ok && e.Kind == reviewEventApprove && strings.EqualFold(e.Head, sha) {
+	counts := func(reviewed string, after bool) bool {
+		if strings.EqualFold(reviewed, c.last.sha) {
+			return true
+		}
+		_, engines := c.history.push(reviewed)
+		return !c.ownHead() && reviewed != "" && after && !engines
+	}
+	for _, cm := range comments {
+		if e, ok := reviewRecord(cm, s.Bot, n); ok && e.Kind == reviewEventApprove && counts(e.Head, cm.ID > c.last.comment) {
 			return false, nil
 		}
 	}
-	reviews, err := s.T.ListReviews(ctx, pr.Number)
+	reviews, err := s.T.ListReviews(ctx, c.pr.Number)
 	if err != nil {
-		return false, fmt.Errorf("reviews of #%d: %w", pr.Number, err)
+		return false, fmt.Errorf("reviews of #%d: %w", c.pr.Number, err)
 	}
 	for _, rv := range reviews {
 		if rv.Author != s.Bot {
 			continue
 		}
 		for _, m := range reviewMarker.FindAllStringSubmatch(rv.Body, -1) {
-			if sameTicket(m[1], n) && strings.EqualFold(m[4], sha) {
+			if sameTicket(m[1], n) && counts(m[4], rv.SubmittedAt.After(c.last.at)) {
 				return false, nil
 			}
 		}
@@ -373,9 +539,10 @@ func (s *Service) reviewDue(ctx context.Context, n int64, state workflow.State, 
 	return true, nil
 }
 
-// actOnFailedHead reads the failed jobs and the waiting handoffs, then starts the round or posts the
-// D13 comment (FR-8). A failed read starts nothing and writes nothing (EC-6).
-func (s *Service) actOnFailedHead(ctx context.Context, c ciFixCandidate) (bool, error) {
+// actOnFailedHead reads the failed jobs and the waiting handoffs, checks what a person's head holds, then
+// starts the round or posts the D13 comment (FR-8). A failed read starts nothing and writes nothing
+// (EC-6). Nothing is written about a person's head before the check has answered (TD-10 of #658).
+func (s *Service) actOnFailedHead(ctx context.Context, c ciFixCandidate, lazy *lazyCopy) (bool, error) {
 	n := c.is.Number
 	jobs, err := s.ciFailedJobs(ctx, c.failed)
 	if err != nil {
@@ -387,16 +554,35 @@ func (s *Service) actOnFailedHead(ctx context.Context, c ciFixCandidate) (bool, 
 		s.Log.Warn("CI fix: cannot read the CI handoffs of the pull request", "issue", n, "head", c.sha, "error", err)
 		return false, nil
 	}
-	if d13Held(pending, c.failed) {
+	held := d13Held(pending, c.failed)
+	if held && !c.ownHead() {
+		s.logNoCIFix(c, "waiting CI handoff")
+		return false, nil
+	}
+	if held {
 		posted, err := s.claimCIFix(ctx, c, ciFixHandoff, handoffHoldBody(c, jobs, pending))
 		if posted {
 			s.Log.Info("CI fix round held by a waiting CI handoff: comment posted", "issue", n, "head", c.sha, "reason", "waiting CI handoff", "handoffs", len(pending))
 		}
 		return false, err
 	}
+	if !c.ownHead() {
+		only, err := lazy.OnlyMergesBase(ctx, c.pr.Head, c.pr.Base, c.last.sha, c.sha)
+		if err != nil { // no record: the next reconcile checks again (EC-13 of #658)
+			s.Log.Warn("CI fix: cannot tell whether the head only merges the base", "issue", n, "head", c.sha, "engine_head", c.last.sha, "error", err)
+			return false, nil
+		}
+		if !only {
+			posted, err := s.claimCIFix(ctx, c, ciFixOwnCommits, ownCommitsBody(c, jobs))
+			if posted {
+				s.logNoCIFix(c, "the head holds commits other than merges of the base")
+			}
+			return false, err
+		}
+	}
 	started, err := s.claimCIFix(ctx, c, ciFixRound, s.ciFixRoundBody(c, jobs))
 	if started {
-		s.Log.Info("CI fix round started by the engine", "issue", n, "head", c.sha, "reason", "CI failed", "to", c.back.ID, "failed_workflows", len(c.failed))
+		s.Log.Info("CI fix round started by the engine", "issue", n, "head", c.sha, "reason", "CI failed", "to", c.back.ID, "failed_workflows", len(c.failed), "round", c.round)
 	}
 	return started, err
 }
@@ -474,8 +660,8 @@ func (s *Service) ciFixRoundBody(c ciFixCandidate, jobs []ciJob) string {
 	if c.back.OnEnter != nil {
 		who = fmt.Sprintf("the `%s` agent", c.back.OnEnter.Agent)
 	}
-	fmt.Fprintf(&b, "🤖 **CI fix round started by the engine** (`autonomy: auto`): CI failed on the head `%s` of %s, so the ticket goes back to **%s**, where %s works only on making the failed jobs pass. The engine starts this round once for this head.\n\n",
-		shortSHA(c.sha), c.pr.URL, c.back.Column, who)
+	fmt.Fprintf(&b, "🤖 **CI fix round started by the engine** (`autonomy: auto`): CI failed on the head `%s` of %s, so the ticket goes back to **%s**, where %s works only on making the failed jobs pass. The engine starts this round once for this head; it is automatic round %d of at most %d in a row.\n\n",
+		shortSHA(c.sha), c.pr.URL, c.back.Column, who, c.round, maxCIFixRounds)
 	b.WriteString(failedList(jobs))
 	b.WriteString("\nTo steer: `/ai stop` pauses the ticket, or add `--autonomy guided` to your next command so the engine starts no such round.\n")
 	if !s.LabelJobs {
@@ -502,6 +688,18 @@ func handoffHoldBody(c ciFixCandidate, jobs []ciJob, pending []cihandoff.Pending
 	}
 	b.WriteString("\nOnce it is applied, comment `/ai fix` if CI still fails.\n")
 	fmt.Fprintf(&b, "\n"+ciFixRecordFmt, c.is.Number, c.sha, ciFixHandoff)
+	return b.String()
+}
+
+// ownCommitsBody is the comment on a head that holds more than merges of the base (TD-8 of #658), ending
+// with its record. It names no author: `/ai apply-ci` pushes such a commit too.
+func ownCommitsBody(c ciFixCandidate, jobs []ciJob) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "🤖 **No CI fix round** (`autonomy: auto`): CI failed on the head `%s` of %s, but since the engine's last push (`%s`) the head holds commits other than merges of `%s`, so the engine starts no round for this head.\n\n",
+		shortSHA(c.sha), c.pr.URL, shortSHA(c.last.sha), c.pr.Base)
+	b.WriteString(failedList(jobs))
+	b.WriteString("\nComment `/ai fix` to have the implementer fix it.\n")
+	fmt.Fprintf(&b, "\n"+ciFixRecordFmt, c.is.Number, c.sha, ciFixOwnCommits)
 	return b.String()
 }
 

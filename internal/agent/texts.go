@@ -19,7 +19,9 @@ const TextDirPrefix = "harness-text-"
 // TextDir is the directory that holds the full texts of the parts of a run's tasks that were cut or
 // left out (#466, FR-4). It lies outside the checkout (InputDir), with mode 0700, and its files have
 // mode 0600 (NFR-2). Its owner, the run, removes it when it ends, whatever the outcome (FR-7). A
-// request names it in Request.Texts, which gives the agent's Read tool, and only Read, its files.
+// request names it in Request.Texts, which gives the agent's Read tool, and only Read, its files, and
+// refuses Write and Edit there. It also holds the attachments of the tasks and the logs of the failed CI
+// jobs (#658).
 type TextDir struct{ path string }
 
 // NewTextDir makes a new directory for full texts in the temporary directory tmp, or in /tmp when tmp

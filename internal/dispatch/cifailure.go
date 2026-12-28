@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -12,11 +13,16 @@ import (
 )
 
 // ciLoggedJobs is how many failed jobs get log output in a task's CI section; the jobs after them are
-// only named (A-3, EC-1).
+// only named, with the file of their log (A-3, EC-1).
 const ciLoggedJobs = 3
 
-// ciReviewAsk is the sentence the reviewer's CI section ends with (FR-7, A-7).
-const ciReviewAsk = "Say in your review that CI failed on the reviewed commit, and do not approve without addressing it."
+const (
+	// ciReviewAsk is the sentence the reviewer's CI section ends with (FR-7, A-7).
+	ciReviewAsk = "Say in your review that CI failed on the reviewed commit, and do not approve without addressing it."
+	// ciEarlierReviewAsk ends the reviewer's section on an earlier commit instead (#658, TD-5): that
+	// failure does not prove that the reviewed commit fails.
+	ciEarlierReviewAsk = "Check whether the reviewed commit fixes this failure, and say so in your review."
+)
 
 // failedJob is a failed job of a commit's CI, as its task section shows it.
 type failedJob struct {
@@ -32,6 +38,11 @@ type failedJob struct {
 	// failed step's output, or of the whole log when found is false.
 	unreadable, empty, found bool
 	out                      string
+	// path is the file that holds the whole log, empty when there is none: it could not be saved
+	// (unsaved), or the task is built outside a run. cut is set when the log's start may be missing,
+	// since it reaches the most the platform's log is read for (forge.JobLogLimit).
+	path         string
+	unsaved, cut bool
 }
 
 // isEngineWorkflow reports whether a workflow file is the engine's own (agents.yaml, the one that runs
@@ -45,14 +56,6 @@ func failedConclusion(c string) bool {
 	return c == forge.RunFailure || c == forge.RunTimedOut
 }
 
-// failedCIRuns are the runs of a commit's CI that failed: the latest run of each workflow, the engine's
-// own left out, when it completed with a failed conclusion (TD-4). Newest first. It is ciVerdict's
-// rule, whether or not the other runs have ended.
-func failedCIRuns(runs []forge.Run) []forge.Run {
-	failed, _ := ciVerdict(runs)
-	return failed
-}
-
 // firstFailedStep is the failed step with the lowest number, nil when the job has none.
 func firstFailedStep(job forge.Job) *forge.Step {
 	var first *forge.Step
@@ -64,18 +67,14 @@ func firstFailedStep(job forge.Job) *forge.Step {
 	return first
 }
 
-// ciFailures reads the CI of commit sha and returns its failed jobs, the first ciLoggedJobs with the
-// end of their failed step's output. A read that fails is logged and never returned (NFR-3): a failed
-// list of runs gives no job (A-5), a failed list of jobs leaves that run out, and a failed log read
-// leaves the job named with its log unreadable (FR-9). The log text is never logged (NFR-2).
-func (s *Service) ciFailures(ctx context.Context, issue int64, sha string) []failedJob {
-	runs, err := s.T.CommitRuns(ctx, sha)
-	if err != nil {
-		s.Log.Warn("cannot list the CI runs of the commit", "issue", issue, "commit", sha, "error", err)
-		return nil
-	}
+// ciFailures returns the failed jobs of the failed runs of a commit. The log of each is saved to a file of
+// its own (saveLog, #658), and the first ciLoggedJobs also get the end of their failed step's output. The
+// logs are read one after the other, so one is held at a time. A read that fails is logged and never
+// returned (NFR-3): a failed list of jobs leaves that run out, and a failed log read leaves the job named
+// with its log unreadable (FR-9). The log text is never logged (NFR-2).
+func (s *Service) ciFailures(ctx context.Context, issue int64, runs []forge.Run) []failedJob {
 	var jobs []failedJob
-	for _, run := range failedCIRuns(runs) {
+	for _, run := range runs {
 		list, err := s.T.RunJobs(ctx, run.ID)
 		if err != nil {
 			s.Log.Warn("cannot list the jobs of a failed CI run", "issue", issue, "run", run.ID, "error", err)
@@ -94,9 +93,8 @@ func (s *Service) ciFailures(ctx context.Context, issue int64, sha string) []fai
 	}
 	budget := ciLogLimit
 	logged := min(len(jobs), ciLoggedJobs)
-	for i := range logged {
+	for i := range jobs {
 		fj := &jobs[i]
-		fj.logged = true
 		raw, err := s.T.JobLog(ctx, fj.job.ID)
 		if err != nil {
 			s.Log.Warn("cannot read the log of a failed CI job", "issue", issue, "job", fj.job.ID, "error", err)
@@ -107,12 +105,40 @@ func (s *Service) ciFailures(ctx context.Context, issue int64, sha string) []fai
 			fj.empty = true
 			continue
 		}
+		s.saveLog(ctx, issue, fj, raw)
+		if i >= logged {
+			continue
+		}
+		fj.logged = true
 		out, found := stepOutput(raw, firstFailedStep(fj.job))
 		fj.found = found
 		fj.out = tailLines(out, budget/(logged-i)) // a share of what is left: unused bytes pass on (TD-7)
 		budget -= len(fj.out)
 	}
 	return jobs
+}
+
+// saveLog writes the job's log, as the platform gave it, to a file of the run's directory of full texts,
+// where the agent may read it and not write (#658, TD-1). The job's id makes the name unique, and slug
+// keeps the job's name from leaving the directory. The file is not one the call relies on (fitted.files):
+// an agent runs without it (NFR-3). A log that cannot be saved is logged without its text; outside a run
+// there is no directory, and nothing is saved.
+func (s *Service) saveLog(ctx context.Context, issue int64, fj *failedJob, raw string) {
+	rt := textsOf(ctx)
+	if rt == nil {
+		return
+	}
+	_, err := rt.dir()
+	if err == nil {
+		name := strings.TrimSuffix(fmt.Sprintf("ci-log-%d-%s", fj.job.ID, slug(fj.job.Name)), "-") + ".log"
+		fj.path, err = rt.writeFile(name, []byte(raw))
+	}
+	if err != nil {
+		s.Log.Warn("cannot save the log of a failed CI job", "issue", issue, "job", fj.job.ID, "error", err)
+		fj.unsaved = true
+		return
+	}
+	fj.cut = len(raw) >= forge.JobLogLimit-(utf8.UTFMax-1)
 }
 
 // bom is the byte-order mark a platform may put at the start of a log.
@@ -212,6 +238,19 @@ func ciOfParent(pull int64) ciSubject {
 	}
 }
 
+// earlier is the subject of the section when on's commit, newer, has no CI result and an earlier commit of
+// the pull request failed (#658, TD-5).
+func (on ciSubject) earlier(newer string) ciSubject {
+	e := ciSubject{
+		where: "an earlier commit of the pull request",
+		note:  fmt.Sprintf(" It is an earlier commit of the pull request: the CI of %s, `%s`, has no result yet, and later commits may already fix this failure.", on.where, newer),
+	}
+	if on.ask != "" {
+		e.ask = ciEarlierReviewAsk
+	}
+	return e
+}
+
 // ciFailureSection is the task section on the failed jobs of commit sha (FR-4), and false when no job
 // failed (FR-8).
 func ciFailureSection(sha string, jobs []failedJob, on ciSubject) (section, bool) {
@@ -222,11 +261,14 @@ func ciFailureSection(sha string, jobs []failedJob, on ciSubject) (section, bool
 	fmt.Fprintf(&b, "\n## CI failed on %s\n\n", on.where)
 	fmt.Fprintf(&b, "CI failed on commit `%s`%s: %s.%s Below is the end of each failed step's output, as the platform masks it.\n",
 		sha, on.of, plural(len(jobs), "failed job", "failed jobs"), on.note)
+	if slices.ContainsFunc(jobs, func(j failedJob) bool { return j.path != "" }) {
+		b.WriteString("\nThe full log of a job is in the file named next to it, outside the repository and read-only: when the end is not enough, search the file (`Grep`, or `grep -n` in Bash), then `Read` it around the match with `offset` and `limit`.\n")
+	}
 	for _, j := range jobs {
 		b.WriteString(failedJobText(j))
 	}
 	if len(jobs) > ciLoggedJobs {
-		fmt.Fprintf(&b, "\n_Only the first %d failed jobs show their log._\n", ciLoggedJobs)
+		fmt.Fprintf(&b, "\n_Only the first %d failed jobs show the end of their log._\n", ciLoggedJobs)
 	}
 	if on.ask != "" {
 		b.WriteString("\n" + on.ask + "\n")
@@ -247,13 +289,21 @@ func failedJobText(j failedJob) string {
 		fmt.Fprintf(&b, "- Link: %s\n", link)
 	}
 	switch {
-	case !j.logged:
-		return b.String()
+	case j.unsaved:
+		b.WriteString("- Full log: it could not be saved\n")
+	case j.cut:
+		fmt.Fprintf(&b, "- Full log: `%s`; its start may be missing, as only the last %d MiB of a log are read\n", j.path, forge.JobLogLimit>>20)
+	case j.path != "":
+		fmt.Fprintf(&b, "- Full log: `%s`\n", j.path)
+	}
+	switch {
 	case j.unreadable:
 		b.WriteString("\nIts log could not be read.\n")
 		return b.String()
 	case j.empty:
 		b.WriteString("\nIts log is empty.\n")
+		return b.String()
+	case !j.logged:
 		return b.String()
 	case !j.found && j.step == "":
 		b.WriteString("\nThe failed step is unknown, so this is the end of the job's whole log.\n")
@@ -266,10 +316,22 @@ func failedJobText(j failedJob) string {
 }
 
 // ciFailureTask is the CI section of a round on commit sha, nothing when no job failed there or the
-// CI cannot be read; it logs the section it adds (NFR-5).
-func (s *Service) ciFailureTask(ctx context.Context, issue int64, sha string, on ciSubject) task {
-	jobs := s.ciFailures(ctx, issue, sha)
-	sec, ok := ciFailureSection(sha, jobs, on)
+// CI cannot be read. When sha has no CI result yet, the section is about the nearest earlier commit of
+// the pull request search that has one, if it failed (#658, TD-4); a nil search looks at sha only. It logs
+// the section it adds (NFR-5).
+func (s *Service) ciFailureTask(ctx context.Context, issue int64, sha string, on ciSubject, search *forge.PullRequest) task {
+	runs, err := s.T.CommitRuns(ctx, sha)
+	if err != nil {
+		s.Log.Warn("cannot list the CI runs of the commit", "issue", issue, "commit", sha, "error", err)
+		return nil
+	}
+	v, about := ciVerdict(runs), sha
+	if v.result == ciNone && search != nil && !search.Fork {
+		about, v = s.earlierCIResult(ctx, issue, *search, sha)
+		on = on.earlier(sha)
+	}
+	jobs := s.ciFailures(ctx, issue, v.failed)
+	sec, ok := ciFailureSection(about, jobs, on)
 	if !ok {
 		return nil
 	}
@@ -277,8 +339,31 @@ func (s *Service) ciFailureTask(ctx context.Context, issue int64, sha string, on
 	if on.pull != 0 {
 		log = log.With("parent_pull", on.pull)
 	}
-	log.Info("CI failure added to the task", "issue", issue, "commit", sha, "failed_jobs", len(jobs))
+	log.Info("CI failure added to the task", "issue", issue, "commit", about, "round_commit", sha, "earlier", about != sha, "failed_jobs", len(jobs))
 	return task{sec}
+}
+
+// earlierCIResult is the nearest commit of pull request pr below sha whose CI has a result, and that
+// result, read one commit at a time from the history of the round's checkout (TD-4, NFR-4). It is
+// ciNone when no commit has one, or when the commits or the runs of one cannot be read: the search then
+// stops, and why is logged (EC-10).
+func (s *Service) earlierCIResult(ctx context.Context, issue int64, pr forge.PullRequest, sha string) (string, ciOutcome) {
+	commits, err := s.States.Work.EarlierCommits(ctx, pr.Head, pr.Base, sha)
+	if err != nil {
+		s.Log.Warn("cannot list the earlier commits of the pull request for their CI", "issue", issue, "commit", sha, "error", err)
+		return "", ciOutcome{}
+	}
+	for _, c := range commits {
+		runs, err := s.T.CommitRuns(ctx, c)
+		if err != nil {
+			s.Log.Warn("cannot list the CI runs of an earlier commit", "issue", issue, "commit", c, "round_commit", sha, "error", err)
+			return "", ciOutcome{}
+		}
+		if v := ciVerdict(runs); v.result != ciNone {
+			return c, v
+		}
+	}
+	return "", ciOutcome{}
 }
 
 // prCIFailureTask is the CI section of an implementer round on a ticket with pull request pr: about the
@@ -293,7 +378,7 @@ func (s *Service) prCIFailureTask(ctx context.Context, issue int64, pr forge.Pul
 		s.Log.Warn("cannot read the head of the pull request for its CI", "issue", issue, "branch", pr.Head, "error", err)
 		return nil
 	}
-	return s.ciFailureTask(ctx, issue, sha, ciOfHead)
+	return s.ciFailureTask(ctx, issue, sha, ciOfHead, &pr)
 }
 
 // fixPartCIFailureTask is the CI section of an implementer round on a fix part that has no pull request
@@ -309,5 +394,5 @@ func (s *Service) fixPartCIFailureTask(ctx context.Context, is forge.Issue) task
 		s.Log.Warn("the commit of the fix request is unknown: no CI section", "issue", is.Number, "parent", parent, "error", err)
 		return nil
 	}
-	return s.ciFailureTask(ctx, is.Number, commit.SHA, ciOfParent(commit.Pull))
+	return s.ciFailureTask(ctx, is.Number, commit.SHA, ciOfParent(commit.Pull), nil) // no search: A-4 of #658
 }

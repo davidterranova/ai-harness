@@ -29,6 +29,15 @@ type fakeCopy struct {
 	discards  int
 	opened    int
 	closed    int
+	// onlyMerges and mergesErr are returned by OnlyMergesBase; checked are its arguments.
+	onlyMerges bool
+	mergesErr  error
+	checked    []string
+}
+
+func (f *fakeCopy) OnlyMergesBase(_ context.Context, branch, base, from, head string) (bool, error) {
+	f.checked = append(f.checked, strings.Join([]string{branch, base, from, head}, " "))
+	return f.onlyMerges, f.mergesErr
 }
 
 func newFakeCopy(mem *forge.Memory) *fakeCopy {
@@ -185,8 +194,8 @@ func TestAPartsMergeIsMergedIntoTheOtherParts(t *testing.T) {
 		if want == 1 {
 			head, _ := mem.BranchHead(context.Background(), branch)
 			comments, _ := mem.ListComments(context.Background(), n)
-			if kind, ok := headRecord(comments, mem.Bot, n, head); !ok || kind != headByParentMerge {
-				t.Errorf("#%d head record = %q, %t; want %s for %s:\n%s", n, kind, ok, headByParentMerge, head, mem.Comments[n][0])
+			if p, ok := readCIFixHistory(comments, mem.Bot, n).push(head); !ok || p.by != headByParentMerge {
+				t.Errorf("#%d head record = %q, %t; want %s for %s:\n%s", n, p.by, ok, headByParentMerge, head, mem.Comments[n][0])
 			}
 		}
 	}
