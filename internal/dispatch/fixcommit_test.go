@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -680,17 +681,24 @@ func TestReplayRequestMatchesTheRealFirstRunOfAFixPart(t *testing.T) {
 	seedFailure(e.mem, sha)
 	real := e.implement(t)
 	wantParentCI(t, real, sha)
+	if len(savedLogs(real)) != 1 { // AC-6 of #658
+		t.Errorf("the fix part's task names no saved log:\n%s", real)
+	}
 	part := onlyPart(t, e.mem)
 	e.mem.Pulls[0].Open, e.mem.Pulls[0].Merged = false, true
 
 	replay := *e.svc
 	replay.T = beforePart{e.mem, part.Number}
 	spec := ReplaySpec{Ticket: part.Number, Agent: "implementer", Round: 1}
+	ctx, closeTexts := replay.OpenTexts(ctx) // as the eval does
+	defer closeTexts()
 	got, err := replay.ReplayRequest(ctx, spec)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Request.Task != real {
+	// Each run has a directory of its own for the saved logs.
+	dirs := regexp.MustCompile("`[^`]*/" + agent.TextDirPrefix + `\d+/`)
+	if dirs.ReplaceAllString(got.Request.Task, "`DIR/") != dirs.ReplaceAllString(real, "`DIR/") {
 		t.Errorf("replayed task differs from the real one\n--- real\n%s\n--- replay\n%s", real, got.Request.Task)
 	}
 

@@ -43,6 +43,9 @@ type Workspace interface {
 	// Ancestry tells whether a commit is an ancestor of HEAD, fetching the history a shallow checkout
 	// lacks first.
 	Ancestry(ctx context.Context, branch, base, commit string) (gitops.Ancestry, error)
+	// EarlierCommits lists the commits of the branch below the commit, nearest first and by first parent,
+	// that the base does not hold, fetching the history a shallow checkout lacks first.
+	EarlierCommits(ctx context.Context, branch, base, commit string) ([]string, error)
 	// FileAtHead reads a file of the checked-out HEAD, read-only: the reviewer's CI-handoff section
 	// tells by it whether the branch holds a handoff's change.
 	FileAtHead(ctx context.Context, path string) (gitops.HeadFile, error)
@@ -478,7 +481,7 @@ type stateRun struct {
 	// and footers carry it. Zero outside a state run (eval's replay, `/ai resolve-conflicts`).
 	sizing sizing
 	// ciFix is set for the automatic CI fix round (TD-7 of #557): its task names its one aim, and its
-	// push is recorded by=ci-fix, so no other automatic round follows it.
+	// push is recorded by=ci-fix, so it counts in the row of automatic rounds (TD-6 of #658).
 	ciFix bool
 }
 

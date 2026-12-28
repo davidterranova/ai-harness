@@ -161,6 +161,17 @@ func textAllowed(dir string) []string {
 	return rules
 }
 
+// textDenied are the deny rules of a call whose full texts lie in dir (Request.Texts): no file tool
+// writes there (#658), whatever Write and Edit rules the agent has, since a deny rule wins. The engine
+// writes these files itself, and the sandbox's read-only bind holds Bash. Empty without a directory.
+func textDenied(dir string) []string {
+	var rules []string
+	for _, d := range resolvedDirs(dir) {
+		rules = append(rules, fmt.Sprintf("Write(/%s/**)", d), fmt.Sprintf("Edit(/%s/**)", d))
+	}
+	return rules
+}
+
 // allowed is the call's allow list: the agent's, then Read of its full texts (#466, FR-6).
 func (req Request) allowed() []string {
 	return append(slices.Clone(req.Agent.Allow), textAllowed(req.Texts)...)
@@ -233,7 +244,7 @@ func Args(req Request, in InputFiles) []string {
 	// takes the path of a file that holds the definitions.
 	// The rules do not depend on the scout's guard, which only its definition, in the file, carries. The
 	// deny rules below reach the scout's calls too: they hold the pattern rules its definition cannot (#468).
-	denied := engineTempDenied(in.Tmp)
+	denied := append(engineTempDenied(in.Tmp), textDenied(req.Texts)...)
 	defs, allowRules, denyRules := req.Delegation.subagentArgs(req.allowed(), req.Agent.Deny, "")
 	if defs != "" {
 		args = append(args, "--agents", in.Agents)

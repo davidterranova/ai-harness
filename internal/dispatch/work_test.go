@@ -56,6 +56,13 @@ type fakeWork struct {
 	// headFiles are returned by FileAtHead (a missing path is not found), headFileErr with them.
 	headFiles   map[string]string
 	headFileErr error
+	// earlier are returned by EarlierCommits for the commit it is asked about, earlierErr with them.
+	earlier    map[string][]string
+	earlierErr error
+}
+
+func (f *fakeWork) EarlierCommits(_ context.Context, _, _, commit string) ([]string, error) {
+	return f.earlier[commit], f.earlierErr
 }
 
 func (f *fakeWork) FileAtHead(_ context.Context, p string) (gitops.HeadFile, error) {

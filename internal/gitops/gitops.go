@@ -332,6 +332,91 @@ func (r Repo) Ancestry(ctx context.Context, branch, base, commit string) (Ancest
 	return 0, err
 }
 
+// EarlierCommits lists the commits of the branch below the commit, nearest first, that origin's base does
+// not hold (#658). It follows first parents only, so the commits a merge brought in are left out. A
+// shallow clone first fetches the whole history of the base and the branch, as Ancestry does; nothing
+// else changes. A commit that is not a full hash is refused without a git call.
+func (r Repo) EarlierCommits(ctx context.Context, branch, base, commit string) ([]string, error) {
+	if !IsCommitHash(commit) {
+		return nil, fmt.Errorf("not a full commit hash: %q", commit)
+	}
+	if err := r.unshallow(ctx, branch, base); err != nil {
+		return nil, err
+	}
+	out, err := r.git(ctx, "rev-list", "--first-parent", "--skip=1", commit, "^refs/remotes/origin/"+base, "--")
+	if err != nil {
+		return nil, err
+	}
+	return strings.Fields(out), nil
+}
+
+// OnlyMergesBase reports whether every commit of the branch after from, up to head, is a clean merge of
+// the base (#658): walking first parents from head down to from, each commit has two parents, the
+// second one is in the base's history, and its content is what git produces by merging the two without
+// a conflict. A from that this walk does not meet (a rebased branch) gives false. A failed fetch, a head
+// the clone does not hold, or a git without `merge-tree --write-tree` (before 2.38) is an error. The
+// working tree, the index and the local branches stay as they are.
+func (r Repo) OnlyMergesBase(ctx context.Context, branch, base, from, head string) (bool, error) {
+	for _, c := range []string{from, head} {
+		if !IsCommitHash(c) {
+			return false, fmt.Errorf("not a full commit hash: %q", c)
+		}
+	}
+	if err := r.fetchBase(ctx, base); err != nil {
+		return false, err
+	}
+	if _, err := r.git(ctx, "fetch", "--quiet", "origin", remoteRef(branch)); err != nil {
+		return false, fmt.Errorf("fetch the branch %s: %w", branch, err)
+	}
+	if err := r.unshallow(ctx, branch, base); err != nil {
+		return false, err
+	}
+	out, err := r.git(ctx, "rev-list", "--first-parent", "--parents", head, "--")
+	if err != nil {
+		return false, err
+	}
+	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
+		fields := strings.Fields(line) // the commit, then its parents
+		if len(fields) > 0 && strings.EqualFold(fields[0], from) {
+			return true, nil
+		}
+		if len(fields) != 3 {
+			return false, nil
+		}
+		if ok, err := r.cleanBaseMerge(ctx, base, fields[0], fields[1], fields[2]); err != nil || !ok {
+			return false, err
+		}
+	}
+	return false, nil
+}
+
+// cleanBaseMerge reports whether the merge commit, of parents ours and theirs, merges a commit of
+// origin's base and holds exactly what git makes of that merge.
+func (r Repo) cleanBaseMerge(ctx context.Context, base, commit, ours, theirs string) (bool, error) {
+	if _, err := r.git(ctx, "merge-base", "--is-ancestor", theirs, "refs/remotes/origin/"+base); err != nil {
+		return false, unlessExitOne(err)
+	}
+	merged, err := r.git(ctx, "merge-tree", "--write-tree", "--no-messages", ours, theirs)
+	if err != nil {
+		return false, unlessExitOne(err) // 1: the merge conflicts, so a person resolved it
+	}
+	tree, err := r.git(ctx, "rev-parse", "--verify", commit+"^{tree}")
+	if err != nil {
+		return false, err
+	}
+	return strings.TrimSpace(merged) == strings.TrimSpace(tree), nil
+}
+
+// unlessExitOne is err, or nil when it is git's exit code 1, a plain "no" of the commands that answer by
+// their exit code.
+func unlessExitOne(err error) error {
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && exit.ExitCode() == 1 {
+		return nil
+	}
+	return err
+}
+
 // MergeRemote fetches the branch from origin and merges it into the checked-out HEAD, as MergeBase
 // merges a base branch: it brings in what the remote branch gained since PrepareBranch fetched it,
 // after a push was Rejected. Only origin's branch is merged.

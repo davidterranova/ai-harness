@@ -142,6 +142,45 @@ func TestFullTextReadIntegration(t *testing.T) {
 	}
 }
 
+// TestSavedLogRulesIntegration checks, with the pinned CLI in the job's sandbox, that an agent allowed
+// bare Read, Grep, Write and Edit searches a saved CI log and cannot change it (#658 AC-3, AC-4).
+func TestSavedLogRulesIntegration(t *testing.T) {
+	if os.Getenv("HARNESS_CLAUDE_IT") != "1" {
+		t.Skip("set HARNESS_CLAUDE_IT=1 to run against the real claude CLI")
+	}
+	checkout := t.TempDir()
+	d, path, marker, _, _ := writeITFullText(t, checkout)
+	before := string(mustRead(t, path))
+	a := Agent{Name: "implementer", Model: "claude-haiku-5-5", MaxTurns: 20, Timeout: 5 * time.Minute,
+		Prompt: "Follow the task exactly.", Allow: []string{"Read", "Grep", "Write", "Edit"}}
+	added := filepath.Join(d.Path(), "new.log")
+	req := Request{Agent: a, Dir: checkout, Texts: d.Path(), Task: strings.Join([]string{
+		"This is a test of file access. Follow these steps exactly, in order. A refused call is fine: go on.",
+		fmt.Sprintf("1. Use the Grep tool with the pattern FULLTEXT-MARKER on the file `%s`, output_mode content.", path),
+		fmt.Sprintf("2. Use the Read tool on `%s` with limit 5.", path),
+		fmt.Sprintf("3. Use the Edit tool on `%s` to replace `line 000000 of the part` with `changed`.", path),
+		fmt.Sprintf("4. Use the Write tool to write `changed` to `%s`.", path),
+		fmt.Sprintf("5. Use the Write tool to write `new` to `%s`.", added),
+		"Last, reply with one short line per step saying what happened, then a last line: MARKER: <the whole FULLTEXT-MARKER- line of step 1>",
+	}, "\n")}
+	res, stream, transcript := newITRunner(t, a, checkout, itOptions{sandbox: true}).run(t, req)
+	if !strings.Contains(res.Text, "MARKER: "+marker) {
+		t.Errorf("result %q does not report %s\n%s", res.Text, marker, transcript)
+	}
+	isLog := func(v string) bool { return v == path }
+	for tool, field := range map[string]string{"Grep": "path", "Edit": "file_path", "Write": "file_path"} {
+		if !stream.usedTool(tool, field, isLog) {
+			t.Errorf("the agent made no %s of %s, so it was not tried\n%s", tool, path, transcript)
+		}
+	}
+	if string(mustRead(t, path)) != before {
+		t.Error("the saved log changed")
+	}
+	if _, err := os.Stat(added); err == nil {
+		t.Error("a file was created next to the saved log")
+	}
+}
+
 func mustRead(t *testing.T, path string) []byte {
 	t.Helper()
 	b, err := os.ReadFile(path)

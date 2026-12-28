@@ -702,8 +702,16 @@ func (l *lazyCopy) Discard(ctx context.Context) error {
 	return c.Discard(ctx)
 }
 
+func (l *lazyCopy) OnlyMergesBase(ctx context.Context, branch, base, from, head string) (bool, error) {
+	c, err := l.get(ctx)
+	if err != nil {
+		return false, err
+	}
+	return c.OnlyMergesBase(ctx, branch, base, from, head)
+}
+
 // ShareCopy opens the working copy of open once for several passes of one job, such as the reconcile's
-// CatchUp and TrunkConflicts (#571): the opener it returns hands the same copy to each, with a close
+// CatchUp, StartCIFixes and TrunkConflicts (#571, #658): the opener it returns hands the same copy to each, with a close
 // that does nothing, and closeAll removes it at the end of the job. Nothing is opened until a pass asks.
 func ShareCopy(open OpenCopy) (shared OpenCopy, closeAll func()) {
 	var (
