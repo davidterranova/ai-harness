@@ -34,8 +34,8 @@ type ClaudeCLI struct {
 	// Auth is the credential mode of the run. The child gets only that mode's credential (ChildEnv);
 	// empty leaves Env as it is.
 	Auth string
-	// Transcript receives one line per agent step (tool calls, messages, tool errors) as the run
-	// goes, for the job log; nil discards them.
+	// Transcript receives the lines of each agent step (thinking, messages, tool calls and their
+	// ends) as the run goes, for the job log; nil discards them.
 	Transcript io.Writer
 	// WaitDelay is how long Run waits, once the context ends, for the process's output to close
 	// before it gives up on it: a child process that outlives the killed CLI may hold the pipes
@@ -231,6 +231,8 @@ func Args(req Request, in InputFiles) []string {
 		// stream-json prints each step as it happens (for the transcript) and ends with the same
 		// result document as json; headless mode requires --verbose with it.
 		"--output-format", "stream-json", "--verbose",
+		// For the transcript: without it the CLI's thinking blocks hold no text (#660).
+		"--thinking-display", "summarized",
 		"--append-system-prompt-file", in.Prompt,
 		// Isolation: the run behaves the same on a runner and on a workstation. It reads the
 		// repository's own settings, but no user settings, no MCP servers (an onboarded repo's

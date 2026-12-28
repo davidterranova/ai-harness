@@ -472,6 +472,29 @@ flowchart TD
     D -- "yes, already asked" --> G[Post the report with a line naming the gap]
 ```
 
+### The run log
+
+The "⏳" comment of a run, and the reply to a command, link the CI run (**Run log**). Its job log shows what the agent is doing and why, while it works: each step is written as soon as the agent completes it, not at the end of the run, and a run that is stopped keeps the steps written so far. How soon the platform's page shows a new line is up to the platform and its runner.
+
+Every line of the agent starts with its name, `[implementer]`, and a subagent's step is marked (`[implementer ↳ subagent claude-haiku-5-5]`):
+
+```
+[implementer] thinking: The test fails before my change, so the cause is elsewhere.
+[implementer] thinking: I will read the caller.
+[implementer] says: Reading the caller.
+[implementer] → Read /work/repo/main.go
+[implementer] ← done: Read /work/repo/main.go
+[implementer] → Bash go test ./...
+[implementer] ← tool error: "…"
+[implementer] result: success, 12 turns, ~$0.41
+```
+
+- **Thinking** (`thinking:`) is the summary of its reasoning that Claude returns, not the unabridged reasoning. A step with no thinking text has no such line. A subagent's thinking is not shown.
+- **Thinking and messages** (`says:`) are written in full, one log line per line of text.
+- **Tool calls** (`→`) give the tool and its command, file or pattern. A call that ends writes `← done:` with the same summary, or `← tool error:` with the start of the error. What a successful call returned, such as a file's content, is not written.
+
+**Who can read it:** anyone who can read the repository's job logs, so on a public repository, anyone. The platform masks the secrets it knows in job logs; it does not recognise other sensitive text an agent may quote in its thinking, its messages or a command.
+
 ### Ask on a line of a pull request
 
 A reviewer can write `/ai ask …` as a **line comment** on a pull request's diff (on a line, a range of lines or a whole file). The `assistant` answers with what it knows for a question in the conversation (the branch, the diff, the description and the linked ticket) plus the comment's file, line and diff hunk and the earlier comments of its thread. A follow-up `/ai ask` in the same thread also sees the thread's earlier questions and answers.
@@ -857,7 +880,7 @@ A version can be removed from ai-harness once no open ticket there is pinned to 
 
 ## When something goes wrong
 
-- **`ai/failed` on a ticket:** read the bot's comment (it names the cause) and follow its **Run log** link. The log has a transcript of the run: one line per tool call, message and tool error. Retry with `/ai retry`.
+- **`ai/failed` on a ticket:** read the bot's comment (it names the cause) and follow its **Run log** link. The log has a transcript of the run: the agent's thinking, messages, tool calls and tool errors ([The run log](#the-run-log)). Retry with `/ai retry`.
 - **"⏸️ Waiting for a person" after a run that changed only CI files:** the whole change was under `.gitea/` or `.github/`, and the ticket's branch has no open pull request (a first round), so there was nothing to push and no pull request was opened. This is not a failure: the ticket gets no `ai/failed`, loses its `ai/*` label and stays in its state, and the run's usage record has the outcome `ok`, with no cause, so `harness stats` does not count it as failed. The comment's first line is the step to take: comment `/ai apply-ci <digest>` to have the engine open a pull request with the patch ([Review and merge](#review-and-merge)), or, when the patch is too large to show, make the change by hand in a pull request of your own. The patch section follows. Once the change is in, move the ticket on, or comment `/ai retry` if work is left for the agent. A later round with only CI changes hands the patch over in a comment on the branch's open pull request instead.
 - **"The agent could not start: the engine could not write the full text of …":** a part of the agent's task is cut, and the engine could not write the file that holds its whole text (see the entry on a task that is too large, below), so the agent did not start and nothing was spent. The comment names the cause, such as a temporary directory that is missing, read-only or full. A retry fails the same way until the runner's temporary directory (`TMPDIR`, else `/tmp`) is fixed; then `/ai retry`, or post the command again. A state run that fails this way gets `ai/failed`.
 - **"The agent could not start: could not read the full text of … at …":** before each agent call that relies on a full text (a part its task shows cut or left out, or, for a resumed session, a part the task of that session did), the engine checks that the file is still there, is a regular file and can be read, by the engine and, in the job's sandbox, by the agent's Bash. One could not be read, so no call started and nothing was spent on it; the comment names the part, the path and the cause, such as a file removed by something that cleans the runner's temporary directory (`TMPDIR`, else `/tmp`) during the job. A state run that fails this way gets `ai/failed`. Remove the cause, then `/ai retry`, or post the command again: a new run writes the full texts again. When the check fails before the resume of a run that stopped at its turn limit, the run is not resumed: it ends with the turn-limit stop, `not resumed: the engine could not read the full text of …`.
