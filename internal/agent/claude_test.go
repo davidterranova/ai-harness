@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -257,6 +258,93 @@ func TestClaudeCLIChildGetsOnlyTheChosenCredential(t *testing.T) {
 			}
 			if res.Text != tc.want {
 				t.Errorf("child saw %q, want %q", res.Text, tc.want)
+			}
+		})
+	}
+}
+
+// liveLog is a transcript a test reads while the call still writes it.
+type liveLog struct {
+	mu    sync.Mutex
+	text  strings.Builder
+	wrote chan struct{}
+}
+
+func (l *liveLog) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	l.text.Write(p)
+	l.mu.Unlock()
+	select {
+	case l.wrote <- struct{}{}:
+	default:
+	}
+	return len(p), nil
+}
+
+func (l *liveLog) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.text.String()
+}
+
+// deadlineByHand is a context whose deadline passes when the test closes passed, so that no test waits
+// for a clock.
+type deadlineByHand struct {
+	context.Context
+	passed chan struct{}
+}
+
+func (c deadlineByHand) Done() <-chan struct{} { return c.passed }
+
+func (c deadlineByHand) Err() error {
+	select {
+	case <-c.passed:
+		return context.DeadlineExceeded
+	default:
+		return nil
+	}
+}
+
+// A step is in the log as soon as the CLI emits it, while the call still runs, and stays there when the
+// call then times out (#660, AC-7).
+func TestClaudeCLILogsAStepWhileTheCallRuns(t *testing.T) {
+	bin := fakeClaude(t, t.TempDir(), `printf '{"type":"assistant","message":{"content":[{"type":"thinking","thinking":"weighing it"}]}}\n'`+"\nexec sleep 600")
+	log := &liveLog{wrote: make(chan struct{}, 1)}
+	ctx := deadlineByHand{Context: context.Background(), passed: make(chan struct{})}
+	done := make(chan error, 1)
+	go func() {
+		_, err := (&ClaudeCLI{Bin: bin, Transcript: log}).Run(ctx, Request{Agent: Agent{Name: "x", Timeout: time.Hour}, Task: "t", Dir: t.TempDir()})
+		done <- err
+	}()
+	const line = "[x] thinking: weighing it\n"
+	select {
+	case <-log.wrote:
+	case err := <-done:
+		t.Fatalf("Run ended before the step was logged: %v; log %q", err, log)
+	}
+	if got := log.String(); got != line {
+		t.Errorf("log while the call runs = %q, want %q", got, line)
+	}
+	close(ctx.passed)
+	err := <-done
+	var timeout *TimeoutError
+	if !errors.As(err, &timeout) {
+		t.Fatalf("Run: %v, want a TimeoutError", err)
+	}
+	if got := log.String(); got != line {
+		t.Errorf("log after the timeout = %q, want %q", got, line)
+	}
+}
+
+// A CLI that does not know an option fails the call, and the error quotes its message (#660, AC-8).
+func TestClaudeCLIQuotesAnUnknownOption(t *testing.T) {
+	const message = "error: unknown option '--thinking-display'"
+	bin := fakeClaude(t, t.TempDir(), `echo "`+message+`" >&2`+"\nexit 1")
+	for name, resume := range map[string]string{"a first call": "", "a resumed call": session} {
+		t.Run(name, func(t *testing.T) {
+			_, err := (&ClaudeCLI{Bin: bin}).Run(context.Background(), Request{Agent: Agent{Name: "x", Timeout: time.Minute}, Task: "t", Dir: t.TempDir(), Resume: resume})
+			if err == nil || !strings.Contains(err.Error(), message) {
+				t.Fatalf("Run: %v, want the CLI's message %q", err, message)
 			}
 		})
 	}

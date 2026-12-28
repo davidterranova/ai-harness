@@ -8,7 +8,10 @@ auth:
 # catalog: `install.sh --claude` and the runner image both take it from this file. Bump deliberately:
 # a bump includes checking the new CLI's default effort for each alias below (and keeping
 # defaults.effort equal to it, or saying why not) and the effort values it accepts (`claude --help`,
-# --effort), which CheckEffort and the docs list. A new model also calls for a bump, to a CLI that
+# --effort), which CheckEffort and the docs list. It also includes checking that the CLI still accepts
+# --thinking-display summarized, which every call passes and `claude --help` does not list (an unknown
+# value is refused with the allowed ones), and that the job log still shows thinking
+# (TestThinkingReachesTheTranscriptIntegration). A new model also calls for a bump, to a CLI that
 # came out after it and knows it: an older CLI may lack the model's prices, and the footers and the
 # ticket budgets come from its total_cost_usd. 2.1.358 (2026-12-24) is the first pin after Sonnet 5.6
 # and Opus 5.6 (2026-12-21); real runs of 2.1.339 and of 2.1.358 succeeded on both (OAuth, 2026-12-24).

@@ -201,6 +201,18 @@ func TestArgsEffort(t *testing.T) {
 	}
 }
 
+// A first call and a resumed one both ask for summarized thinking (#660, AC-1).
+func TestArgsAsksForSummarizedThinking(t *testing.T) {
+	for name, resume := range map[string]string{"a first call": "", "a resumed call": session} {
+		t.Run(name, func(t *testing.T) {
+			args := Args(Request{Agent: Agent{Name: "x", MaxTurns: 5}, Resume: resume}, InputFiles{})
+			if i := slices.Index(args, "--thinking-display"); i < 0 || i+1 >= len(args) || args[i+1] != "summarized" {
+				t.Errorf("args %v: want --thinking-display summarized", args)
+			}
+		})
+	}
+}
+
 func TestArgs(t *testing.T) {
 	a := Agent{Name: "assistant", Model: "claude-haiku-5-5", MaxTurns: 5, Prompt: "Be brief.", Allow: []string{"Read", "Bash(git log:*)"}, Deny: []string{"Edit"}}
 	args := Args(Request{Agent: a, Task: "why?"}, InputFiles{Prompt: "/tmp/prompt", Agents: "/tmp/agents"})
@@ -265,6 +277,27 @@ func TestClaudeCLIIntegration(t *testing.T) {
 	}
 	if !strings.Contains(res.Text, "ai-harness") || res.Turns == 0 {
 		t.Fatalf("result = %+v", res)
+	}
+}
+
+// TestThinkingReachesTheTranscriptIntegration checks that the real API returns thinking text for a
+// shipped agent, on its own model and effort, and that the transcript holds it (#660, AC-10). It runs
+// the retro, which has no general Bash and so needs no sandbox. Opt in with HARNESS_CLAUDE_IT=1.
+func TestThinkingReachesTheTranscriptIntegration(t *testing.T) {
+	if os.Getenv("HARNESS_CLAUDE_IT") != "1" {
+		t.Skip("set HARNESS_CLAUDE_IT=1 to run against the real claude CLI")
+	}
+	a := itAgent(t, claudeit.RepoCopy(t), "retro")
+	a.MaxTurns = 3
+	dir := t.TempDir()
+	res, _, transcript := newITRunner(t, a, dir, itOptions{}).run(t, Request{Agent: a, Dir: dir,
+		Task: "This is a tool test, not a ticket: use no tool. Reason carefully before you answer. Five people, A to E, stand in a queue. " +
+			"A is somewhere before B. C is directly behind D. E is neither first nor last. B is third. D is not first. " +
+			"Give every order that fits, or say that none does."})
+	// The transcript ends with the cost of the run.
+	t.Logf("answer: %q\n%s", res.Text, transcript)
+	if !strings.Contains(transcript, "[retro] thinking: ") {
+		t.Errorf("no thinking line in the transcript:\n%s", transcript)
 	}
 }
 

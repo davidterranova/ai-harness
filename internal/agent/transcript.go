@@ -8,11 +8,15 @@ import (
 	"strings"
 )
 
-// transcriptWriter turns the CLI's stream-json events into one readable line per step.
+// transcriptWriter turns the CLI's stream-json events into readable lines, one or more per step, as the
+// events arrive. It never writes what a successful tool call returned, a thinking block's signature or a
+// redacted block's data.
 type transcriptWriter struct {
 	out   io.Writer
 	agent string
 	buf   []byte
+	// calls holds, per tool call id still running, the name and summary of its line, for the line of its end.
+	calls map[string]string
 	// subModels holds, per subagent (its parent tool call), the model of its last event that named one,
 	// for the lines of its tool results.
 	subModels map[string]string
@@ -52,12 +56,17 @@ type streamEvent struct {
 }
 
 type contentBlock struct {
-	Type    string          `json:"type"`
-	Text    string          `json:"text"`
-	Name    string          `json:"name"`
-	Input   json.RawMessage `json:"input"`
-	IsError bool            `json:"is_error"`
-	Content json.RawMessage `json:"content"`
+	Type string `json:"type"`
+	Text string `json:"text"`
+	// Thinking is the text of a thinking block.
+	Thinking string `json:"thinking"`
+	// ID names a tool_use block; ToolUseID, on a tool_result block, is the ID of its call.
+	ID        string          `json:"id"`
+	ToolUseID string          `json:"tool_use_id"`
+	Name      string          `json:"name"`
+	Input     json.RawMessage `json:"input"`
+	IsError   bool            `json:"is_error"`
+	Content   json.RawMessage `json:"content"`
 }
 
 func (w *transcriptWriter) line(raw []byte) {
@@ -86,19 +95,62 @@ func (w *transcriptWriter) line(raw []byte) {
 		for _, b := range blocks {
 			switch b.Type {
 			case "tool_use":
-				w.printf(who, "→ %s %s", b.Name, toolSummary(b.Name, b.Input))
+				call := b.Name + " " + toolSummary(b.Name, b.Input)
+				w.started(b.ID, call)
+				w.printf(who, "→ %s", call)
+			case "thinking":
+				w.text(who, "thinking", b.Thinking)
 			case "text":
-				w.printf(who, "says: %s", clip(b.Text, 300))
+				w.text(who, "says", b.Text)
 			}
 		}
 	case "user":
 		for _, b := range blocks {
-			if b.Type == "tool_result" && b.IsError {
-				w.printf(who, "← tool error: %s", clip(string(b.Content), 300))
+			if b.Type == "tool_result" {
+				w.ended(who, b)
 			}
 		}
 	case "result":
 		w.printf(who, "result: %s, %d turns, ~$%.2f", ev.Subtype, ev.NumTurns, ev.CostUSD)
+	}
+}
+
+// started remembers a tool call under its id until its result comes.
+func (w *transcriptWriter) started(id, call string) {
+	if id == "" {
+		return
+	}
+	if w.calls == nil {
+		w.calls = map[string]string{}
+	}
+	w.calls[id] = call
+}
+
+// ended writes the line of a tool result: the error, else the call that ended, without what it returned.
+func (w *transcriptWriter) ended(who string, b contentBlock) {
+	call := w.calls[b.ToolUseID]
+	delete(w.calls, b.ToolUseID)
+	switch {
+	case b.IsError:
+		w.printf(who, "← tool error: %s", clip(string(b.Content), 300))
+	case call == "":
+		w.printf(who, "← done")
+	default:
+		w.printf(who, "← done: %s", call)
+	}
+}
+
+// lineBreaks turns every kind of line break into a newline.
+var lineBreaks = strings.NewReplacer("\r\n", "\n", "\r", "\n")
+
+// text writes a thinking text or a message in full, each of its lines behind the prefix and the label, so
+// that none of them can start with a CI workflow command such as ::error::. A blank text writes nothing.
+func (w *transcriptWriter) text(who, label, s string) {
+	if strings.TrimSpace(s) == "" {
+		return
+	}
+	for line := range strings.SplitSeq(strings.TrimRight(lineBreaks.Replace(s), "\n"), "\n") {
+		w.printf(who, "%s: %s", label, line)
 	}
 }
 
