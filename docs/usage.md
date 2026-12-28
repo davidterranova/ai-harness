@@ -234,6 +234,16 @@ The commands in Backlog and Todo:
 
 `feature@11` is `feature@10` plus one transition, **Refinement → Architecture** by `event:auto_approved`. Its states, labels, columns and board are those of `feature@10`, so enabling it changes no board. Under `autonomy: auto`, a refiner round that ends cleanly with a `required` design verdict sends the ticket to the architect with no `/ai approve`; on `feature@10` the ticket waits for your `/ai approve` ([Involvement level](#involvement-level)). A repository opts in with `feature: 11` under `workflows.enabled` in `.ai-harness/project.yaml`; an engine older than the release that published it refuses the version. Under `guided` and `standard`, `feature@11` behaves as `feature@10`.
 
+### The UX state (`feature@12`)
+
+An optional state between Refinement and Architecture, for a ticket that changes the user interface. There the **designer** works on the interface with you: it asks its layout questions with text wireframes as options, then writes the screens, their states, their behaviour at phone width and its `UX-n` decisions into the description, between `ai-harness:ux` markers.
+
+- **Getting there.** The refiner gives a UX verdict on `feature@12` (`UX: none`, `light` or `required`, a line of the design verdict block). On `required`, `/ai approve` in Refinement sends the ticket to UX, before any part of a split is created; under `auto` the engine does it by itself. `/ai ux` sends any ticket there from Refinement or Todo. To skip it, set the `UX:` line to `light` or `none` before approving.
+- **In UX.** Answer its questions in a plain comment, send feedback with `/ai fix`, and accept with `/ai approve`. **The engine never accepts an interface**, under any involvement level. The ticket then goes to Architecture or on, by its design verdict.
+- **Mock-ups.** With [the mock-up store](#the-mock-up-store) configured, the designer can also draw pages you open from your phone: the engine publishes them and links them in the description and its report. Anyone who has a link can open it, and they are removed when the ticket closes.
+- **It binds.** The implementer and the reviewer get the agreed interface, and each part of a split holds an `Interface design: #N` link to it.
+- **Afterwards.** The architect's task holds the agreed interface, and a later refinement keeps the block.
+
 ### Model by ticket size
 
 Whenever the refiner gives a design verdict, it also gives the ticket's size, on a `SIZE: small|medium|large — <reason>` line of its report:
@@ -300,9 +310,15 @@ Open an issue with the **feature** template, or with no template; it gets the re
 
 For a bug, use the **Bug** template: what happens, what should happen, and how to see it. It lands in Triage on the Bugs board; comment `/ai reproduce` when you want an agent to prove it with a failing test. `/ai back` takes a ticket in Reproduce back to Triage, and one in Fix back to Confirm.
 
+### The UX critique
+
+With `refinement.ux: on` in `.ai-harness/project.yaml` (default `off`), on `feature@9` and later, the refiner also says how much a ticket changes the user interface: `UX: none`, `light` or `required`, kept in the description with the design verdict. On `light` or `required`, a `ux-critic` reads the refined ticket in the same job, as the person who will use the interface, and puts at most 5 points in the report. Nothing is applied: comment `/ai fix` with the points you want. Under `auto`, a critique with points keeps the ticket in Refinement. A round started by `/ai fix` is not read again. The run counts against the ticket's budget.
+
 ### Refine and approve a ticket
 
 A new feature ticket starts in Refinement. Within a few minutes the refiner either asks its questions (❓, `ai/needs-input`: reply in a plain comment) or replaces the description with the refined ticket and posts a 📝 report. Your original text stays at the bottom of the description, collapsed.
+
+On a ticket that changes what a person sees on a screen, the refiner also settles each screen's states (empty, loading, error), its behaviour at phone width and its keyboard and screen-reader access. When a layout choice is open, the options of its question are drawn as text wireframes.
 
 When you answer, pick an option for each question, or write your own. If you would rather discuss one first, say so ("explain the trade-off before deciding"). An answer that only asks a question back is not taken as a decision: the refiner either asks again or writes how it read your answer as an assumption (A-n) for you to check. Do not edit your reply once it is posted, because the refiner may already have read it. Correct it with `/ai fix` once the report is in.
 
@@ -617,6 +633,20 @@ An agent has no network and no forge token, so a link to a file tells it nothing
 - **Limits, per run:** 40 attachments, 10 MB each, 50 MB in all, 2 minutes to download those of a task. Archives, videos and other formats are not given to the agent.
 - **A file that is missing does not stop the run.** The section lists it as not available, with the reason, and tells the agent not to guess what it holds and to ask for it when it needs it. The job log says the same.
 
+### The mock-up store
+
+The harness can keep interface mock-ups in an S3-compatible bucket. When a ticket closes, board sync deletes the ticket's objects and replaces their links in the description with `mock-up removed`; the 15-minute reconcile does the same for any closed ticket that still has objects. Without the settings below, nothing happens.
+
+| Environment variable | Holds |
+|---|---|
+| `HARNESS_MOCKS_ENDPOINT` | the S3 API, addressed path-style |
+| `HARNESS_MOCKS_BUCKET` | a bucket of its own |
+| `HARNESS_MOCKS_PUBLIC_URL` | where an object is read: this URL, `/`, the key |
+| `HARNESS_MOCKS_ACCESS_KEY`, `HARNESS_MOCKS_SECRET_KEY` | keys that may list, put and delete in that bucket only |
+| `HARNESS_MOCKS_REGION` | the signing region, `us-east-1` by default |
+
+Set all of the first five or none: some without the others is an error. The board-sync workflow passes them to its sync and reconcile steps: set the two keys as Actions secrets and the others as Actions variables, under the same names.
+
 ### Next possible actions
 
 You do not have to remember what to do next: the harness tells you, in a collapsed **Next possible actions** block.
@@ -670,7 +700,8 @@ Write them at the start of a comment, on an issue or a pull request. Only the re
 | `/ai fix <what to change>` | a ticket in review, or its PR; a ticket in Refinement or Architecture | In review: sends the ticket back to the implementer, which reads your instructions with the review. On a `feature@8` ticket that owns a parent branch, it opens a fix part from your instruction instead (see Fix parts), and so does a person's request-changes review of the parent pull request. In Refinement: the refiner refines the ticket again with your instructions. In Architecture: the architect designs it again; name the option you choose, for example `/ai fix O-2`, and name the requirement a design misses (`/ai fix O-1 breaks NFR-3: ...`) rather than asking for all of them. `/ai fix TD-n: O-m` has decision TD-n take option O-m; it is refused, with the design's IDs and no run, when the design does not define them (see [Architecture](#architecture-and-split-feature6)). In Split: only lists the parts. Takes `--model` and `--effort` (below). |
 | `/ai approve` | a ticket in Refinement or Architecture; a bug in Confirm | Approves the refined (or designed) ticket: moves it to Todo (on `feature@9`, a ticket in Refinement whose design verdict is "required" goes to Architecture instead, and the architect starts), or, with a proposed split, creates the parts in Todo, then closes the ticket (`feature@4`, `feature@5`) or moves it to Split, open (`feature@6`; on `feature@7` it first makes the parent branch and its draft pull request). On a bug in Confirm: moves it to Fix. In Split: only lists the parts. With `--start`, also starts what it approved, as `/ai start` would ([Approve and start](#approve-and-start)). |
 | `/ai start` | a ticket in Todo; a ticket in Split | Moves it to In Progress; the implementer starts. In Split: starts every part still in Todo that no open issue blocks, each as `/ai start` on the part would, and the ticket stays in Split (see Architecture and Split). On a part that an open issue blocks: moves nothing and names the blockers. |
-| `/ai design` | a ticket in Refinement or Todo (`feature@6`) | Moves it to Architecture; the architect starts (after refinement). |
+| `/ai design` | a ticket in Refinement, UX or Todo (`feature@6`) | Moves it to Architecture; the architect starts (after refinement). |
+| `/ai ux` | a ticket in Refinement or Todo (`feature@12`) | Moves it to UX; the designer starts ([The UX state](#the-ux-state-feature12)). |
 | `/ai refine` | a ticket in Todo or Architecture (`feature@5`, `feature@6`) | Moves it to Refinement; the refiner starts. |
 | `/ai reproduce` | a bug in Triage or Confirm | Moves it to Reproduce; the reproducer starts. |
 | `/ai back` | a feature in In Progress; a bug in Fix or Reproduce | Moves it back one step: In Progress → Todo, Fix → Confirm, Reproduce → Triage. |

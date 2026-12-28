@@ -1,0 +1,21 @@
+# Reads a refined ticket that changes the user interface, in the same Refinement job as the refiner,
+# when the repository sets refinement.ux: on (docs/plans/ux-designer.md). Its points go in the
+# report; nothing applies them. Read-only, with the refiner's tool lists and no capability.
+name: ux-critic
+description: Reads a refined ticket as the person who will use the interface; its points go in the report
+prompt: prompts/ux-critic.md
+model: strong
+effort: high
+max_turns: 30
+timeout: 10m
+tools:
+  allow:
+    - Read
+    - Grep
+    - Glob
+    - Bash   # in the job's sandbox; the engine discards whatever it changes in the checkout
+  deny:
+    - "Read(//proc/**)"   # the process environment holds the Claude token
+    - Edit
+    - Write
+    - NotebookEdit

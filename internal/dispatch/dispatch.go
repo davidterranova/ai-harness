@@ -119,6 +119,8 @@ type Service struct {
 	Runner agent.Runner
 	// Bot is the login of the harness account; its comments are replies, never commands.
 	Bot string
+	// Mocks publishes interface mock-ups; nil when no store is configured.
+	Mocks Mocks
 	// Repo is owner/name, Dir the checkout the agent works in, RunURL the link to this run's log.
 	Repo, Dir, RunURL string
 	// RunID is the id of the CI run (GITHUB_RUN_ID), which the run ids of usage records start with.
@@ -352,7 +354,7 @@ func (s *Service) handle(ctx context.Context, number int64, cmd Command) error {
 		return s.fix(ctx, number, cmd)
 	case "approve":
 		return s.approve(ctx, number, cmd)
-	case workflow.VerbStart, workflow.VerbDesign, workflow.VerbRefine, workflow.VerbReproduce, workflow.VerbBack:
+	case workflow.VerbStart, workflow.VerbDesign, workflow.VerbUX, workflow.VerbRefine, workflow.VerbReproduce, workflow.VerbBack:
 		return s.move(ctx, number, cmd)
 	case "resume":
 		return s.resume(ctx, number, cmd)
@@ -376,10 +378,10 @@ func (s *Service) handle(ctx context.Context, number int64, cmd Command) error {
 }
 
 // commandList is the help line of unknown commands.
-const commandList = "`/ai ask <question>`, `/ai fix <what to change>`, `/ai approve`, `/ai start`, `/ai design`, `/ai refine`, `/ai reproduce`, `/ai back`, `/ai retry`, `/ai stop`, `/ai resume`, `/ai migrate <workflow>@<version>`, `/ai apply-ci <digest>`, `/ai dismiss-ci <digest>`, `/ai tests-run <suite>`, `/ai dismiss-tests <suite> [reason]`, `/ai resolve-conflicts [guidance]`"
+const commandList = "`/ai ask <question>`, `/ai fix <what to change>`, `/ai approve`, `/ai start`, `/ai design`, `/ai ux`, `/ai refine`, `/ai reproduce`, `/ai back`, `/ai retry`, `/ai stop`, `/ai resume`, `/ai migrate <workflow>@<version>`, `/ai apply-ci <digest>`, `/ai dismiss-ci <digest>`, `/ai tests-run <suite>`, `/ai dismiss-tests <suite> [reason]`, `/ai resolve-conflicts [guidance]`"
 
 // commandVerbs are the verbs of the commands, as commandList names them.
-var commandVerbs = []string{"ask", "fix", "approve", workflow.VerbStart, workflow.VerbDesign, workflow.VerbRefine, workflow.VerbReproduce, workflow.VerbBack,
+var commandVerbs = []string{"ask", "fix", "approve", workflow.VerbStart, workflow.VerbDesign, workflow.VerbUX, workflow.VerbRefine, workflow.VerbReproduce, workflow.VerbBack,
 	"retry", "stop", "resume", "migrate", "apply-ci", "dismiss-ci", verbTestsRun, verbDismissTests, "resolve-conflicts"}
 
 // stop pauses the agents of a ticket: no agent starts while it has ai/paused, and a run already

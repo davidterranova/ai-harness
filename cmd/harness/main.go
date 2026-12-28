@@ -51,6 +51,7 @@ import (
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/eval"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/gitops"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/mockstore"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/project"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/sandbox"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
@@ -245,6 +246,14 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 		if err := partsDone.AfterClose(ctx, *issue); err != nil {
 			return err
 		}
+		// The mock-ups of a closed ticket are removed. A failure is only logged: the reconcile sweeps.
+		if cleaner, ok, err := mockCleaner(client, log, getenv); err != nil {
+			log.Warn("mock-ups not removed", "issue", *issue, "error", err)
+		} else if ok {
+			if err := cleaner.Ticket(ctx, *issue); err != nil {
+				log.Warn("mock-ups not removed", "issue", *issue, "error", err)
+			}
+		}
 		// A ticket closed by a merge may lack the CI changes its pull request handed over.
 		if err := (dispatch.HandoffCheck{T: client, Bot: bot, Log: log}).AfterClose(ctx, *issue); err != nil {
 			return err
@@ -287,6 +296,14 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 		// Before the sweep, so a failed sweep holds back no wake. A ticket that cannot be woken does not
 		// keep the others, nor the rest of the reconcile, from running.
 		var partErrs []error
+		// Removes the mock-ups of closed tickets, also those whose close event was missed.
+		if cleaner, ok, err := mockCleaner(client, log, getenv); err != nil {
+			partErrs = append(partErrs, err)
+		} else if ok {
+			if err := cleaner.Sweep(ctx); err != nil {
+				partErrs = append(partErrs, fmt.Errorf("mock-ups: %w", err))
+			}
+		}
 		woke, err := dispatch.WakeDeferred(ctx, client, bot, time.Now(), log)
 		if err != nil {
 			partErrs = append(partErrs, fmt.Errorf("deferred runs: %w", err))
@@ -412,6 +429,7 @@ func runDispatch(ctx context.Context, opt options, issue int64, jobTimeout time.
 	d := &dispatch.Service{
 		T: client, Agents: agents, Bot: bot, Log: log,
 		Runner: runner,
+		Mocks:  mockPublisher(client.Repo(), log, getenv),
 		Repo:   client.Repo(), Dir: dir,
 		AllowedUsers: allowedUsers(getenv),
 		Paused:       isTrue(getenv("HARNESS_PAUSED")),
@@ -493,7 +511,7 @@ func claudeRunner(claude agent.Claude, projectAuth string, env []string, getenv 
 		log.Error("claude credential rejected before any run", "auth", auth, "error", err)
 		return agent.FailingRunner{Err: err}
 	}
-	cli := &agent.ClaudeCLI{Env: envWithout(env, forge.TokenVars...), Auth: auth, Transcript: os.Stderr}
+	cli := &agent.ClaudeCLI{Env: envWithout(env, append(slices.Clone(forge.TokenVars), mockstore.SecretVars...)...), Auth: auth, Transcript: os.Stderr}
 	// The Stop hook runs this very executable, by its absolute path, not a harness found on PATH (#423).
 	if exe, err := os.Executable(); err != nil {
 		log.Error("harness executable not found; calls with a stop hook fail to start", "error", err)
@@ -567,7 +585,7 @@ func checkAgentsExist(cat workflow.Catalog, agents agent.Config) error {
 				errs = append(errs, fmt.Errorf("workflow %s: %w", w.Ref(), err))
 				continue
 			}
-			if !a.CanOpenPR && !a.CanReview && !a.CanReproduce && !a.CanRefine && !a.CanDesign {
+			if !a.CanOpenPR && !a.CanReview && !a.CanReproduce && !a.CanRefine && !a.CanDesign && !a.CanUX {
 				errs = append(errs, fmt.Errorf("workflow %s: agent %s runs on a state but has none of can.open_pr, can.review, can.reproduce, can.refine and can.design", w.Ref(), name))
 			}
 		}

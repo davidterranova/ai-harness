@@ -36,6 +36,8 @@ type Approval struct {
 	Verdict string
 	// Requested says that a `/ai design` request sends the ticket to its design state.
 	Requested bool
+	// UX says that ApproveDesign leads to the state where the interface is designed.
+	UX bool
 	// Refusal says why `/ai approve` would refuse, for ApproveRefused.
 	Refusal string
 }
@@ -115,11 +117,24 @@ func (t Ticket) engineMoves(st workflow.State) string {
 	}
 	var out string
 	if ms := byEvent[workflow.EventAutoApproved]; len(ms) > 0 {
-		sort.SliceStable(ms, func(i, j int) bool { return ms[i].Design && !ms[j].Design })
+		sort.SliceStable(ms, func(i, j int) bool {
+			rank := func(m workflow.EngineMove) int {
+				switch {
+				case m.UX:
+					return 0
+				case m.Design:
+					return 1
+				}
+				return 2
+			}
+			return rank(ms[i]) < rank(ms[j])
+		})
 		var to []string
 		for _, m := range ms {
 			target := fmt.Sprintf("to **%s** (%s)", m.To.Column, t.agentPhrase(m.To))
 			switch {
+			case m.UX:
+				target += " on a `required` UX verdict"
 			case m.Design:
 				target += " on a `required` design verdict"
 			case len(ms) > 1:
@@ -276,6 +291,9 @@ func (t Ticket) approveEntries() []entry {
 		from := "with the `required` design verdict"
 		if a.Requested {
 			from = "on the `/ai design` request"
+		}
+		if a.UX {
+			from = "with the `required` UX verdict"
 		}
 		approve = entry{key: "approve", cmd: "/ai approve", does: fmt.Sprintf("accept the ticket as written, %s.", from), then: t.goesTo(a.To)}
 		start = false

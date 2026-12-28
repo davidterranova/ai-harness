@@ -281,7 +281,7 @@ func (s *Service) RunState(ctx context.Context, number int64) (bool, error) {
 			return false, err
 		}
 	}
-	if a.CanDesign {
+	if a.CanDesign || a.CanUX {
 		if wait, err := s.needsRefinement(ctx, is, entry, comments); err != nil || wait {
 			return false, err
 		}
@@ -492,8 +492,10 @@ func (r *stateRun) execute(ctx context.Context) error {
 		return r.refine(ctx)
 	case r.agent.CanDesign:
 		return r.design(ctx)
+	case r.agent.CanUX:
+		return r.designUX(ctx)
 	case !r.agent.CanOpenPR:
-		return fmt.Errorf("agent %s has no kind of work a state can start (can.open_pr, review, reproduce, refine or design)", r.agent.Name)
+		return fmt.Errorf("agent %s has no kind of work a state can start (can.open_pr, review, reproduce, refine, design or ux)", r.agent.Name)
 	}
 	s := r.s
 	base, err := s.workBase(ctx, r.is, r.w)

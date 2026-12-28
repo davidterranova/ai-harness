@@ -75,7 +75,7 @@ var errStartApproveOnly = errors.New("only `/ai approve` takes `--start`: it sta
 // overridable are the commands that can start an agent run, so the ones that take the flags.
 var overridable = map[string]bool{
 	"ask": true, "fix": true, "retry": true, "approve": true, "resolve-conflicts": true,
-	workflow.VerbStart: true, workflow.VerbDesign: true, workflow.VerbRefine: true, workflow.VerbReproduce: true, workflow.VerbBack: true,
+	workflow.VerbStart: true, workflow.VerbDesign: true, workflow.VerbUX: true, workflow.VerbRefine: true, workflow.VerbReproduce: true, workflow.VerbBack: true,
 }
 
 func (o Override) empty() bool { return o.Model == "" && o.Effort == "" && o.Budget == 0 }

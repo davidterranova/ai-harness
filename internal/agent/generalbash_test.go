@@ -15,7 +15,7 @@ func TestShippedAgentsHaveGeneralBashAndTheEngineDenials(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []string{"Bash(git push:*)", "Bash(git commit:*)", "Bash(curl:*)", "Bash(wget:*)", "WebFetch", "WebSearch", "ScheduleWakeup", "CronCreate"}
-	for _, name := range []string{"implementer", "reproducer", "reviewer", "refiner", "architect", "challenger", "assistant", "retro"} {
+	for _, name := range []string{"implementer", "reproducer", "reviewer", "refiner", "architect", "challenger", "ux-critic", "designer", "assistant", "retro"} {
 		t.Run(name, func(t *testing.T) {
 			a, err := cfg.Agent(name)
 			if err != nil {
