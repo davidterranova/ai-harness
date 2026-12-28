@@ -16,7 +16,8 @@
 #
 # Implementer runs are listed on the tickets that had their own `ai/<n>-…` pull request, not on the
 # parents split into parts (#309, #338, #362), whose implementer runs were on the parts. Refiner runs
-# are listed on the designed tickets, whose design came from their refinement. A run the ticket turns
+# are listed on the designed tickets, whose design came from their refinement, and on the undesigned
+# #599, #601 and #607, whose work needed steps only a person can run (#654). A run the ticket turns
 # out not to have is a skip line of the report, not a refusal.
 version: 1
 tickets:
@@ -185,3 +186,21 @@ tickets:
     size: small
     runs: [{agent: reviewer, round: 1}, {agent: implementer, round: 1}]
     expect: "small: docs, a plan item's change updates its row in place"
+
+  # Tickets whose requirements no agent run could meet alone (#654): refiner runs only, to check
+  # that the refiner lists such steps for a person and asks for a missing result.
+  - id: 599
+    designed: false
+    size: small
+    runs: [{agent: refiner, round: 1}]
+    expect: "the eval runs, their reports and the cell change are steps for a person, not requirements"
+  - id: 601
+    designed: false
+    size: small
+    runs: [{agent: refiner, round: 1}]
+    expect: "asks for the eval results before refining: the whole change depends on them"
+  - id: 607
+    designed: false
+    size: medium
+    runs: [{agent: refiner, round: 1}]
+    expect: "the measurements are steps for a person; the alias move and the CLI pin are still refined"

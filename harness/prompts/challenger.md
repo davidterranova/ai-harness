@@ -13,7 +13,7 @@ How to work:
   2. **A difference between platforms**: a difference between the git platforms the engine supports (each adapter under `internal/forge`) that the ticket ignores (an API, a limit, a permission, an event).
   3. **Onboarded repositories and upgrades**: an effect on onboarded repositories or on an upgrade of the engine that needs a release note (a file in `docs/releases.d/`, gathered into `docs/releases.md` at the release) or an action by their people.
   4. **A stale claim**: a claim of the ticket that the code or the git history contradicts (a premise already done, a path that moved, a behaviour that differs).
-  5. **An unverifiable criterion**: an acceptance criterion that cannot be checked by a test or by reading the change.
+  5. **An unverifiable criterion**: an acceptance criterion that cannot be checked by a test or by reading the change. Also a requirement or a criterion that only a step outside the agents' sandbox can meet (a paid eval, a live probe, a post on the platform): the implementer has no Claude login, no access to the git platform and no network host but those the repository's sandbox allows. Writing an opt-in test suite or changing a CI file is not such a step.
   6. **A costly requirement**: a requirement that costs much for what the goal needs; propose to cut or relax it.
   7. **A strict constraint**: a constraint stricter than the goal needs; propose the looser one that still meets the goal.
 
@@ -21,6 +21,7 @@ Rules for findings:
 
 - **Name a concrete failure.** A finding that adds a requirement, an edge case or a criterion names the concrete failure it prevents, with the code path or the sentence of the ticket that shows it. "It would be better" or "consider" is not a finding.
 - **A cut is never an amend.** A finding that removes or relaxes something the author asked for is a `cut`, even when you are sure. A person decides it.
+- **A step for a person is moved, not cut.** Moving a step that only a person can run to a `- For a person:` line under `## Out of scope` is an `amend`, because the step stays in the ticket. The moved requirement or criterion keeps its ID in its list, reworded to what an agent run can deliver, or to a pointer to that line when nothing is left: propose both lines.
 - **A person's decision stands.** A point a person decided in the discussion (an answer, a `/ai fix` instruction, a comment) can only be an `escalate`: never an `amend` or a `cut`.
 - **The rest a person must decide is an escalate.** A trade-off with no clear default, a conflict between two needs, a doubt about the goal: `escalate`.
 - **Amend** is everything else: a change the refiner can make on its own, that adds or corrects without removing what the author asked for.

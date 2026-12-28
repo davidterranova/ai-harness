@@ -88,12 +88,64 @@ func TestChallengerPrompt(t *testing.T) {
 		"principles and language": {".ai-harness/principles.md", "Cite it", "language of the ticket"},
 		"the report format":       {"FINDINGS: none", "F-1 amend", "Part:", "IDs:", "Failure:", "Proposed:", "At most 6 findings", "`NEEDS_INPUT:` as unusable"},
 		"read only":               {"You only read"},
+		"steps outside the sandbox (#654)": {
+			"**An unverifiable criterion**", "a requirement or a criterion that only a step outside the agents' sandbox can meet",
+			"to a `- For a person:` line under `## Out of scope` is an `amend`", "keeps its ID in its list",
+		},
 	}
 	for name, wants := range tests {
 		t.Run(name, func(t *testing.T) {
 			for _, want := range wants {
 				if !strings.Contains(text, want) {
 					t.Errorf("challenger prompt misses %q", want)
+				}
+			}
+		})
+	}
+}
+
+// TestRefinerStepsForAPersonRules holds #654: the shared rules, which the refine-ticket skill gets
+// too, say what an agent run cannot do, where its steps go and when to ask for a result; the TLDR and
+// amend rules come after shared:end.
+func TestRefinerStepsForAPersonRules(t *testing.T) {
+	shared, own, ok := strings.Cut(readPrompt(t, "refiner.md"), "<!-- shared:end -->")
+	if !ok {
+		t.Fatal("refiner prompt has no shared:end")
+	}
+	tests := map[string]struct {
+		part  string
+		wants []string
+	}{
+		"the sandbox's limits (FR-1)": {shared, []string{
+			"the checkout and the repository's toolchain", "no Claude login", "no access to the git platform",
+			"no network host but those the repository's sandbox allows",
+		}},
+		"no requirement met only outside it, and its line (FR-2, FR-3)": {shared, []string{
+			"no requirement and no acceptance criterion that only a step outside that sandbox can meet",
+			"under `## Out of scope`, as `- For a person: <the step, its command, and what its result decides>`",
+		}},
+		"both cases of a missing result (FR-4, FR-5, EC-2)": {shared, []string{
+			"When the whole change depends on such a result", "ask for it before you refine",
+			"When only part of the change depends on the result, refine the part that can be built now", "follow-up ticket",
+			"When the ticket or the discussion holds the result, use it and do not ask",
+		}},
+		"the implementer's work (FR-6, EC-4)": {shared, []string{
+			"Writing an opt-in test suite, even one that only a person can run, stays the implementer's work",
+			"So does a change to CI files",
+		}},
+		"ok is no result (EC-1)":                     {shared, []string{"says how to produce the result, and never states one", "A reply `ok` does not answer it"}},
+		"ok is no result, in the reply rules (EC-1)": {own, []string{"`ok` holds no result, so ask that question again"}},
+		"the TLDR (FR-7)":                            {own, []string{"`For a person` steps, name them in the `TLDR:`, on lines marked 👉"}},
+		"a moved item keeps its ID (FR-11, EC-3)": {own, []string{
+			"`For a person` line does not remove what the author asked for",
+			"Keep the ID of the moved requirement or criterion defined in its list",
+		}},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			for _, want := range tc.wants {
+				if !strings.Contains(tc.part, want) {
+					t.Errorf("refiner prompt misses %q there", want)
 				}
 			}
 		})
