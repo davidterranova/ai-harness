@@ -70,14 +70,14 @@ Feature branch `feat/ux-designer`; each iteration is `feat/ux-designer-<wp>-<top
 |---|---|---|---|---|
 | 1 (A) | The refiner covers screens, states (empty, loading, error), narrow screens and accessibility on a UI ticket, and asks layout questions with text wireframes as options | `harness/prompts/refiner.md` | – | S |
 | 2 (B) | UX verdict (UX1) and a `ux-critic` pass after the refiner, as the challenger. Key `refinement.ux: off \| on`, default off | `internal/dispatch` (beside `challenge.go`), `internal/project`, `harness/agents`, `harness/prompts` | 1 | M |
-| 3 | Mock store: put, list, delete over S3 with a SigV4 signer on the standard library; settings; cleanup on close and the sweep | `feat/ux-designer-wp3-mockstore` | done; A-2 and the real store are checked in WP 10 | #643 |
+| 3 | Mock store: put, list, delete over S3 with a SigV4 signer on the standard library; settings; cleanup on close and the sweep | `feat/ux-designer-wp3-mockstore` | released in v0.17.0; no real-CLI run recorded | #643 |
 | 4 (C) | `feature@12`, `designer` agent, `can.ux`, `/ai ux`, the UX block and `UX-n`, verdict routing, next actions | `harness/workflows/feature/v12.yaml`, `internal/workflow`, `internal/agent`, `internal/dispatch`, `internal/nextactions` | 2 | L |
 | 5 (C) | The designer writes mock-ups; the engine uploads them and links them in the report and the description | `internal/dispatch`, `internal/sandbox` (the writable directory) | 3, 4 | M |
 | 6 (C) | Implementer and reviewer follow `UX-n`; parts inherit | `internal/dispatch`, prompts | 4 | M |
-| 7 | Onboarding: workflow templates pass the store's variables and secrets, docs, release note. `.gitea/workflows/harness.yaml` and `agents.yaml` of this repository too | `feat/ux-designer-wp7-onboarding` | done; the agents job gets the settings with WP 5 | #645 |
-| 8 | Operator's side, in the cluster repository: bucket, scoped user, CSP header, lifecycle rule, the public S3 route of UX12; then the variables and secrets, set by the owner | cluster repository | done; to merge, then check from outside the network | local-k3s#366 |
+| 7 | Onboarding: workflow templates pass the store's variables and secrets, docs, release note. `.gitea/workflows/harness.yaml` and `agents.yaml` of this repository too | `feat/ux-designer-wp7-onboarding` | released in v0.17.0; no real-CLI run recorded | #645 |
+| 8 | Operator's side, in the cluster repository: bucket, scoped user, CSP header, lifecycle rule, the public S3 route of UX12; then the variables and secrets, set by the owner | cluster repository | done: merged; keyless listing refused (403) | local-k3s#366 |
 | 9 | PNG previews. The engine renders each HTML mock-up at phone and desktop widths with a command the repository provides (`mocks.render`), in the sandbox, and embeds the images in the report | `internal/dispatch`, `internal/project` | todo: needs a browser and a command in the repository that renders |  |
-| 10 | Proof on the two repositories: upgrade them, configure the store, set `refinement.ux`, and take one UI ticket each from issue to merged pull request. `local-k3s` uses the public S3 route (UX12) | `userstore` and `local-k3s` `.ai-harness/project.yaml` and workflows | todo: needs a release, then the store's settings on both repositories |  |
+| 10 | Proof on the two repositories: upgrade them, configure the store, set `refinement.ux`, and take one UI ticket each from issue to merged pull request. `local-k3s` uses the public S3 route (UX12) | `userstore` and `local-k3s` `.ai-harness/project.yaml` and workflows | in progress: both repositories on v0.17.0; store settings, then one real UI ticket each |  |
 
 Workflow version 12 is the next free one today; WP 4 takes the next free one when it starts.
 
@@ -101,16 +101,16 @@ Start order: 1 and 8 at once, then 2 and 3 in parallel, then 4, then 5 and 6, th
 
 | WP | Depends on | Branch | Status | PR |
 |---|---|---|---|---|
-| 1 | – | `feat/ux-designer-wp1-refiner` | done; the real-CLI tests and the eval are still to run | #642 |
-| 2 | 1 | `feat/ux-designer-wp2-critic` | done; no real-CLI run yet | #644 |
-| 3 | – | `feat/ux-designer-wp3-mockstore` | done; A-2 and the real store are checked in WP 10 | #643 |
-| 4 | 2 | `feat/ux-designer-wp4-state` | done; no real-CLI run yet | #646 |
-| 5 | 3, 4 | `feat/ux-designer-wp5-mockups` | done; the mock-ups come in the report, not in a directory (below) | #647 |
-| 6 | 4 | `feat/ux-designer-wp6-binding` | done; no real-CLI run yet | #648 |
-| 7 | 3 | `feat/ux-designer-wp7-onboarding` | done; the agents job gets the settings with WP 5 | #645 |
-| 8 | – | cluster repository | done; to merge, then check from outside the network | local-k3s#366 |
-| 9 | 5 |  | todo: needs a browser and a command in the repository that renders |  |
-| 10 | 7, 8 |  | todo: needs a release, then the store's settings on both repositories |  |
+| 1 | – | `feat/ux-designer-wp1-refiner` | released in v0.17.0; no real-CLI run recorded | #642 |
+| 2 | 1 | `feat/ux-designer-wp2-critic` | released in v0.17.0; no real-CLI run recorded | #644 |
+| 3 | – | `feat/ux-designer-wp3-mockstore` | released in v0.17.0; no real-CLI run recorded | #643 |
+| 4 | 2 | `feat/ux-designer-wp4-state` | released in v0.17.0; no real-CLI run recorded | #646 |
+| 5 | 3, 4 | `feat/ux-designer-wp5-mockups` | released in v0.17.0; no real-CLI run recorded | #647 |
+| 6 | 4 | `feat/ux-designer-wp6-binding` | released in v0.17.0; no real-CLI run recorded | #648 |
+| 7 | 3 | `feat/ux-designer-wp7-onboarding` | released in v0.17.0; no real-CLI run recorded | #645 |
+| 8 | – | cluster repository | done: merged; keyless listing refused (403) | local-k3s#366 |
+| 9 | 5 | `feat/ux-png-previews` | engine done; no repository has a render command yet | |
+| 10 | 7, 8 |  | in progress: both repositories on v0.17.0; store settings, then one real UI ticket each |  |
 
 **Change made in WP 5 (to confirm).** The designer puts each mock-up in its report, under a `MOCKUP: <name>.html` line, instead of writing files into a `HARNESS_MOCKS` directory. The agent needs no write access and the sandbox does not change. The `.html` and limits of the contract are kept; `.png` files are made by the engine in WP 9.
 
