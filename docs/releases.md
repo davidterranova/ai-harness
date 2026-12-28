@@ -25,6 +25,11 @@ A change that needs action in onboarded repositories adds a **release note**: a 
 
 Pending release notes are in `docs/releases.d/`, one file per change: the release gathers them into its section below.
 
+## v0.19.0
+
+- **The run log shows the agent's thinking, its messages in full and the end of each tool call (#660).** Each line appears as the agent does the step ([The run log](usage.md#the-run-log)). Anyone who can read a repository's job logs can read them, on a public repository anyone. **Action:** no change needed.
+- **Agents see the full logs of a failed CI, and under `auto` the engine may start more CI fix rounds (#658).** The implementer and the reviewer get the log of each failed job as a file, and the last known failure while the CI of the head has no result yet ([When CI failed](usage.md#when-ci-failed)). Under `autonomy: auto`, the engine may now start a second CI fix round in a row, and a round on a head where a person only merged the base branch, so it can spend more without a command; the ticket budget still caps it. After two automatic rounds in a row, a head from `/ai resolve-conflicts` or a parent merge gets no round any more. A round whose CI passed ends the row, and so does a push by an implementer round that is not automatic. On a failed head that holds commits of a person's own, the engine posts one comment and starts nothing. `autonomy: standard` turns these rounds off. **Action:** no change needed.
+
 ## v0.18.0
 
 - **The refiner lists the steps only a person can run (#654).** A refined ticket no longer requires a step that no agent run can do, such as a paid eval or a live probe: it lists it under "Out of scope" as a `For a person` line, and its TLDR names it with 👉 ([steps only a person can run](usage.md#refine-and-approve-a-ticket)). When the whole change depends on such a result, the refiner asks for it first, also when it decides open points itself. The challenger reports the same fault. **Action:** no change needed.
