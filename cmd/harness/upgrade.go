@@ -27,7 +27,7 @@ func runUpgrade(ctx context.Context, args []string, stdout, stderr io.Writer, ge
 	imageTag := fs.String("image-tag", "", "deprecated: use --version")
 	bot := fs.String("bot", "ai-bot", "the harness bot account")
 	latest := fs.Bool("latest-workflows", false, "make every enabled workflow follow its latest version, the pinned ones too")
-	propose := fs.Bool("propose", false, "the daily job of a repository: respect upgrades: off and a declined release, make the bot's stale proposal again, replace its older ones, merge it under upgrades: auto, and report a refusal in an issue instead of failing")
+	propose := fs.Bool("propose", false, "the upgrade job of a repository: respect upgrades: off and a declined release, make the bot's stale proposal again, replace its older ones, merge it under upgrades: auto, and report a refusal in an issue instead of failing")
 	removedFlag := removedFlags(fs, noRegistryUpgrade, "registry")
 	removedToolchain := removedFlags(fs, noToolchain, "toolchain")
 	all := fs.Bool("all", false, "removed: "+noRegistryUpgrade)

@@ -120,6 +120,55 @@ func TestAutoMergesOnceCISucceeds(t *testing.T) {
 	}
 }
 
+// AC-16, EC-6: with a minimum age, a newer release that has reached it replaces the proposal that waits.
+func TestANewerReleaseReplacesTheProposalUnderAMinimumAge(t *testing.T) {
+	f := autoRepo(t)
+	f.files[ProjectFile] += "upgrades_min_age: 6h\n"
+	if _, err := Run(context.Background(), f, catalog(t), proposal("v0.21.0")); err != nil {
+		t.Fatal(err)
+	}
+	runAuto(t, f, notesDir(quietNotes))
+	if got := openHeads(f); got != autoBranch {
+		t.Errorf("open: %s, want only %s", got, autoBranch)
+	}
+}
+
+// TD-12, NFR-4: a proposal opened before the minimum age was set waits for its own age, and the run opens
+// no second one to the older release that has reached it.
+func TestAProposalToAYoungerReleaseWaits(t *testing.T) {
+	const older = "v0.21.0"
+	tests := map[string]struct {
+		keys, author string
+		open         string
+	}{
+		"auto with an age":        {autoKey + "upgrades_min_age: 6h\n", "", autoBranch},
+		"auto with no age":        {autoKey, "", autoBranch + " " + BranchPrefix + older},
+		"propose with an age":     {"\nupgrades_min_age: 6h\n", "", autoBranch + " " + BranchPrefix + older},
+		"a person's pull request": {autoKey + "upgrades_min_age: 6h\n", "alice", autoBranch + " " + BranchPrefix + older},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			f := onboarded(t, autoFrom)
+			runAuto(t, f, notesDir(quietNotes))
+			greenCI(t, f)
+			if tt.author != "" {
+				f.Pulls[0].Author = tt.author
+			}
+			push(t, f, "main", map[string]string{ProjectFile: customProject + tt.keys})
+			rep, err := Run(context.Background(), f, catalog(t), proposal(older))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := openHeads(f); got != tt.open || merges(f) != 0 {
+				t.Errorf("open %q, merges %d; want %q", got, merges(f), tt.open)
+			}
+			if waits := strings.Contains(rep.Outcome.Why, autoTarget+", which waits to be 6h0m0s old"); waits != (tt.open == autoBranch) {
+				t.Errorf("why: %s", rep.Outcome.Why)
+			}
+		})
+	}
+}
+
 // AC-2, NFR-5: only the repository's own job under upgrades: auto merges.
 func TestOnlyAutoMerges(t *testing.T) {
 	byHand := opts(autoTarget)

@@ -725,7 +725,7 @@ func openHeads(f *fakeAdmin) string {
 	return strings.Join(heads, " ")
 }
 
-// The daily job of a repository: one proposal at a time, a closed one is a refusal of that release,
+// The scheduled job of a repository: one proposal at a time, a closed one is a refusal of that release,
 // and the next release is proposed.
 func TestProposeUpgrades(t *testing.T) {
 	ctx := context.Background()
