@@ -214,8 +214,8 @@ func (r *stateRun) deliverUX(ctx context.Context, rep uxReportText) error {
 	if err := s.States.Work.Discard(ctx); err != nil {
 		return err
 	}
-	links, previews, unpublished := r.publishMockups(ctx, rep.Mockups)
-	if links != "" {
+	published, unpublished := r.publishMockups(ctx, rep.Mockups)
+	if links := descriptionMockups(published); links != "" {
 		design += "\n\n" + links
 	}
 	body := insertUX(flat, uxBegin+"\n"+design+"\n"+uxEnd)
@@ -252,11 +252,8 @@ func (r *stateRun) deliverUX(ctx context.Context, rep uxReportText) error {
 	if warnings := warningLines(tldr); warnings != "" && s.checksPictures(r.agent) {
 		b.WriteString("\n" + warnings + "\n")
 	}
-	if links != "" {
-		b.WriteString("\n" + links + "\n")
-	}
-	if previews != "" {
-		b.WriteString("\n" + previews + "\n")
+	if section := commentMockups(published); section != "" {
+		b.WriteString("\n" + section + "\n")
 	}
 	if unpublished != "" {
 		b.WriteString("\n" + unpublished + "\n")

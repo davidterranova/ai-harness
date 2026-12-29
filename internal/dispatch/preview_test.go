@@ -46,8 +46,8 @@ func TestPreview(t *testing.T) {
 				return "", tc.render(filepath.Join(at, args[2]))
 			}
 			r := &stateRun{s: &Service{T: forge.NewMemory(nil), Dir: dir, Mocks: mocks, States: states, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}, is: forge.Issue{Number: 5}}
-			got, err := r.preview(context.Background(), "list", "<!DOCTYPE html>")
-			if (err == nil) != tc.ok || tc.ok != strings.Contains(got, "![list on a phone]") || !tc.ok && len(mocks.files) != 0 {
+			got, err := r.preview(context.Background(), "list", "https://mocks.example/k/list.html", "<!DOCTYPE html>")
+			if (err == nil) != tc.ok || tc.ok != strings.Contains(got, `alt="list on a phone"`) || !tc.ok && len(mocks.files) != 0 {
 				t.Errorf("preview = %q, %v; published %v", got, err, mocks.files)
 			}
 			if left, _ := filepath.Glob(filepath.Join(dir, ".harness-mocks-*")); len(left) != 0 {

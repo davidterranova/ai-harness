@@ -519,7 +519,7 @@ func TestUXMoveWithMockups(t *testing.T) {
 		err  error
 		want string
 	}{
-		"published":     {want: "[list](https://mocks.example/k/list.html)"},
+		"published":     {want: `<a href="https://mocks.example/k/list.html" target="_blank">list</a>`},
 		"not published": {err: errors.New("down"), want: "⚠️ Not published (see the run log): `list.html`"},
 	} {
 		t.Run(name, func(t *testing.T) {
