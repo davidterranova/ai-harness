@@ -186,8 +186,18 @@ func (s *Service) due(ctx context.Context, comments []forge.Comment, agentName s
 	if !last.question {
 		return 0, nil, nil
 	}
+	answer, err = s.answerAfter(ctx, comments, last.comment.ID)
+	if err != nil || answer == nil {
+		return 0, nil, err
+	}
+	return last.round + 1, answer, nil
+}
+
+// answerAfter is the answer to the question asked in comment id: the first plain comment after it by
+// someone who may command agents, nil when there is none yet.
+func (s *Service) answerAfter(ctx context.Context, comments []forge.Comment, id int64) (*forge.Comment, error) {
 	for _, c := range comments {
-		if c.ID <= last.comment.ID || c.Author == s.Bot {
+		if c.ID <= id || c.Author == s.Bot {
 			continue
 		}
 		if _, _, isCmd := ParseCommand(c.Body); isCmd {
@@ -195,14 +205,13 @@ func (s *Service) due(ctx context.Context, comments []forge.Comment, agentName s
 		}
 		ok, err := s.mayCommand(ctx, c.Author)
 		if err != nil {
-			return 0, nil, err
+			return nil, err
 		}
 		if ok {
-			c := c
-			return last.round + 1, &c, nil
+			return &c, nil
 		}
 	}
-	return 0, nil, nil
+	return nil, nil
 }
 
 // RunState runs the agent the issue's current state starts, if it is due. It returns whether an

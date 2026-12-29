@@ -95,7 +95,7 @@ func TestUXStateRound(t *testing.T) {
 			if !strings.Contains(b, "A button (first).") {
 				t.Fatalf("the description lacks the interface design:\n%s", b)
 			}
-			// The engine never accepts an interface, whatever the involvement level.
+			// On feature@12 the engine never accepts an interface, whatever the involvement level.
 			if got := status(); got != "status/ux" {
 				t.Fatalf("after the designer's round: %s", got)
 			}

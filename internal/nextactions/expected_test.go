@@ -278,6 +278,42 @@ func TestBlockNamedCases(t *testing.T) {
 	}
 }
 
+// AC-24 of #664: the engine's move out of UX is promised only after a round that follows the person's
+// answers, and never as the outcome of `/ai fix`; the other states keep their wording.
+func TestEngineMoveOutOfUX(t *testing.T) {
+	const (
+		answers = "🤖 Under `auto`, after a clean round that follows your answers to the designer's questions, the engine moves the ticket by itself to **Architecture** (the `architect` agent runs) on a `required` design verdict, otherwise to **Todo** (no agent runs)."
+		fix     = "- `/ai fix <what to change>`: the `designer` agent runs again with your feedback. **Then:** the ticket stays in **UX**, and the `designer` agent runs again and posts a new report."
+	)
+	plans := func(name string) bool { return planner(name) || name == "designer" }
+	line := func(t *testing.T, version int, state, prefix string) string {
+		t.Helper()
+		w, st := catState(t, workflow.Ref{Name: "feature", Version: version}, state)
+		b := Build(Ticket{Workflow: w, State: st, Open: true, Plans: plans, Autonomy: &Autonomy{Level: "auto"}})
+		for _, l := range commandLines(b) {
+			if strings.HasPrefix(l, prefix) {
+				return l
+			}
+		}
+		t.Fatalf("no line %q in:\n%s", prefix, b)
+		return ""
+	}
+	if got := line(t, 13, "ux", "- `/ai fix"); got != fix {
+		t.Errorf("fix line = %s", got)
+	}
+	for _, from := range []struct{ state, prefix string }{{"ux", "- `/ai retry`"}, {"refinement", "- `/ai ux`"}} {
+		if got := line(t, 13, from.state, from.prefix); !strings.HasSuffix(got, answers) {
+			t.Errorf("%s in %s = %s", from.prefix, from.state, got)
+		}
+		if got := line(t, 12, from.state, from.prefix); strings.Contains(got, "🤖") {
+			t.Errorf("feature@12, %s in %s = %s", from.prefix, from.state, got)
+		}
+	}
+	if got := line(t, 13, "refinement", "- `/ai fix"); !strings.Contains(got, "🤖 Under `auto`, after a clean round, the engine") {
+		t.Errorf("fix line in Refinement = %s", got)
+	}
+}
+
 // AC-30 of #603: a review whose pull request has a CI patch puts its /ai apply-ci before the merge.
 func TestReviewExpectsThePatchBeforeTheMerge(t *testing.T) {
 	w, st := catState(t, workflow.Ref{Name: "feature", Version: 11}, "in-review")

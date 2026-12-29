@@ -26,6 +26,9 @@ func TestEngineMoves(t *testing.T) {
 		{Ref{"feature", 11}, "in-review", nil},
 		{Ref{"feature", 9}, "refinement", nil}, // EC-6: no engine move before feature@11
 		{Ref{"feature", 9}, "todo", nil},
+		{Ref{"feature", 12}, "ux", nil},
+		{Ref{"feature", 13}, "ux", []move{{EventAutoApproved, "todo", false}, {EventAutoApproved, "architecture", true}}},
+		{Ref{"feature", 13}, "architecture", []move{{EventAutoApproved, "todo", false}}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.ref.String()+"/"+tc.from, func(t *testing.T) {
@@ -43,6 +46,11 @@ func TestEngineMoves(t *testing.T) {
 			}
 			if !reflect.DeepEqual(got, tc.moves) {
 				t.Errorf("EngineMoves = %v, want %v", got, tc.moves)
+			}
+			for _, m := range w.EngineMoves(from) { // #664: only a move out of UX follows a person's answers
+				if m.FromUX != (tc.from == "ux") {
+					t.Errorf("move to %s: FromUX = %t", m.To.ID, m.FromUX)
+				}
 			}
 		})
 	}

@@ -81,7 +81,8 @@ const EventUXRequired = "ux_required"
 // EventAutoApproved is the event of an approval the engine makes itself under the `auto` involvement
 // level, once a round ends cleanly: to where `/ai approve` would send the ticket (feature@10:
 // Refinement and Architecture to Todo; feature@11 also Refinement to Architecture on a `required`
-// design verdict; bug@2: Confirm to Fix). It is the one event that may lead out of a state to two
+// design verdict; feature@13 also UX to Todo or Architecture, after a round that follows a person's
+// answers; bug@2: Confirm to Fix). It is the one event that may lead out of a state to two
 // targets, when one of them is the state's design_required target (Validate). No published move by it
 // leads to the closed state or out of review.
 const EventAutoApproved = "auto_approved"
@@ -181,6 +182,9 @@ type EngineMove struct {
 	Design bool
 	// UX says that it is where the ux_required event leads from the same state.
 	UX bool
+	// FromUX says that the move leaves the state the ux_required event leads to: the engine makes it
+	// only after a round that follows a person's answers.
+	FromUX bool
 }
 
 // EngineMoves lists every move out of from that the auto_approved or auto_started event makes, in the
@@ -189,6 +193,9 @@ type EngineMove struct {
 func (w Workflow) EngineMoves(from State) []EngineMove {
 	design, gated := w.DesignRequiredTarget(from)
 	ux, hasUX := w.UXRequiredTarget(from)
+	fromUX := slices.ContainsFunc(w.Transitions, func(t Transition) bool {
+		return t.To == from.ID && slices.Contains(t.By, EventActor(EventUXRequired))
+	})
 	var out []EngineMove
 	for _, t := range w.Transitions {
 		if t.From != from.ID {
@@ -199,7 +206,7 @@ func (w Workflow) EngineMoves(from State) []EngineMove {
 				continue
 			}
 			if to, ok := w.StateByID(t.To); ok {
-				out = append(out, EngineMove{Event: event, To: to, Design: gated && to.ID == design.ID, UX: hasUX && to.ID == ux.ID})
+				out = append(out, EngineMove{Event: event, To: to, Design: gated && to.ID == design.ID, UX: hasUX && to.ID == ux.ID, FromUX: fromUX})
 			}
 		}
 	}
