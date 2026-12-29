@@ -210,6 +210,7 @@ func (r *agentCalls) call(ctx context.Context, req agent.Request, kind agent.Res
 	defer func() { textsOf(ctx).record(r.out.SessionID, files) }()
 	ctx, cancel := r.s.withDeadline(ctx)
 	defer cancel()
+	r.s.makePictures(r.issue, req.Agent) // before each call: a Discard may have removed it since the last one
 	res, err := r.s.Runner.Run(ctx, req)
 	if h := res.StopHook; h != nil {
 		r.s.Log.Info("stop hook", "issue", r.issue, "agent", req.Agent.Name, "blocks", h.Blocks, "reasons", h.Reasons)
