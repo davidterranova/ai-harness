@@ -7,7 +7,7 @@
 - **From the pinned release** (`HARNESS_VERSION` in the workflow files) the repository receives the engine (the `harness` CLI), the workflow catalog, the agents and the Claude Code version they use. Each job installs that release on the repository's own runner, checks it against the checksum pinned in `HARNESS_SHA256SUMS`, and runs it. There is no runner image and no registry credential. Changing the version changes all of it at once.
 - **The repository runs it on its own runners**, which `runners` in `.ai-harness/project.yaml` names (see [Runners](#runners)). The toolchain is the repository's too: its runner, its container image, or its setup commands.
 - **The repository owns** `.ai-harness/project.yaml` (its checks, its runners, its settings, and `workflows.enabled`, the workflows it uses) and its code.
-- **Generated files**, written by `harness onboard` into the onboarding pull request and then the repository's to edit: `.gitea/workflows/harness.yaml` and `.gitea/workflows/agents.yaml` (the two workflows that run the engine), `.gitea/workflows/harness-upgrade.yaml` (from a release after `v0.15.2`: [proposes newer releases](#upgrade-pull-requests)) and `.gitea/ISSUE_TEMPLATE/<workflow>.md` (one issue template per workflow).
+- **Generated files**, written by `harness onboard` into the onboarding pull request and then the repository's to edit: `.gitea/workflows/harness.yaml` and `.gitea/workflows/agents.yaml` (the two workflows that run the engine), `.gitea/workflows/harness-upgrade.yaml` (from a release after `v0.15.2`: [proposes newer releases](#upgrade-pull-requests)), `.gitea/ISSUE_TEMPLATE/<workflow>.md` (one issue template per workflow) and, from a release after `v0.19.0`, `.ai-harness/generated.sha256` ([the record of the others](#the-record-of-the-generated-files), not to be edited).
 - **Secrets** connecting the two: `AI_BOT_TOKEN` and the Claude credential, `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY` as the repository's `claude.auth` says, and, only if the release host requires sign-in, `HARNESS_DOWNLOAD_TOKEN` (see [Secrets](#secrets)). **Variables**: `HARNESS_BOT_LOGIN`, `HARNESS_ALLOWED_USERS` and, when needed, `HARNESS_PAUSED` or `HARNESS_DOWNLOAD_URL` (a mirror of the releases). The bot account is `ai-bot`.
 - **Reconcile maintains** the `status/*`, `workflow/*` and `ai/*` labels and the boards, so they follow the workflows the repository enables.
 - **ai-harness keeps no record of the repository.** Onboarding and upgrading change the target repository only; what it runs is in its own workflow files and `.ai-harness/project.yaml`. Anyone can onboard a repository from a release of the harness without a change to `ai-harness`.
@@ -238,7 +238,7 @@ Running it again is safe: each step reports `[ok]` when already in place.
 | variables | `HARNESS_BOT_LOGIN`, `HARNESS_ALLOWED_USERS` on the repository (`HARNESS_PAUSED`, the kill switch, is set only when needed) |
 | branch protection | if the default branch has no rule: push and merge by the maintainers only (an existing rule is left alone) |
 | labels and boards | the `status/*`, `workflow/*` and `ai/*` labels, and one board per workflow |
-| onboarding pull request | branch `harness/onboarding` with `.gitea/workflows/harness.yaml`, `.gitea/workflows/agents.yaml`, `.gitea/workflows/harness-upgrade.yaml`, `.ai-harness/project.yaml` (with `claude` and `runners`) and `.gitea/ISSUE_TEMPLATE/<workflow>.md` |
+| onboarding pull request | branch `harness/onboarding` with `.gitea/workflows/harness.yaml`, `.gitea/workflows/agents.yaml`, `.gitea/workflows/harness-upgrade.yaml`, `.ai-harness/project.yaml` (with `claude` and `runners`), `.gitea/ISSUE_TEMPLATE/<workflow>.md` and `.ai-harness/generated.sha256` |
 
 It exits with an error while a step is `[todo]`, so you can't miss one.
 
@@ -383,7 +383,15 @@ A rerun with the same target opens no second pull request: it reports the open o
 
 A change to `runners` in `project.yaml` takes effect only when the workflows are rendered again: edit `runners`, then run `harness upgrade`, which keeps the version when it is already the target.
 
+Changing the generated files by hand leaves [their record](#the-record-of-the-generated-files) as it was, so they count as edited until the next `harness upgrade` is merged.
+
 `ai-harness` itself runs `harness-runner:main`, not an installed release, so these steps do not apply to it: see [ai-harness itself](#ai-harness-itself).
+
+### The record of the generated files
+
+From a release after `v0.19.0`, `harness onboard` and `harness upgrade` also write `.ai-harness/generated.sha256`: one `<sha256>  <path>` line, the format of `sha256sum`, for each workflow file and issue template, as it was rendered. It leaves out itself and `project.yaml`, which is yours to edit. With it, a generated file that somebody edited or deleted can be told from one that only waits for a change of `project.yaml` to be rendered. To list the edited files yourself, run `sha256sum -c .ai-harness/generated.sha256` at the root of the repository.
+
+Do not edit the record, not even after a hand edit of a generated file: each upgrade writes it again. A repository gets it with its first upgrade to such a release.
 
 ## GitHub repositories
 
@@ -467,7 +475,7 @@ Export it only in the shell you onboard from (`export FORGE_TOKEN=…`). The har
 
 ## Offboarding
 
-Delete `.gitea/workflows/harness.yaml`, `.gitea/workflows/agents.yaml`, `.gitea/workflows/harness-upgrade.yaml` and `.ai-harness/`, and remove `ai-bot` from the collaborators. Labels, boards and past comments can stay; they are inert without the workflows.
+Delete `.gitea/workflows/harness.yaml`, `.gitea/workflows/agents.yaml`, `.gitea/workflows/harness-upgrade.yaml` and `.ai-harness/` (with `project.yaml` and `generated.sha256`), and remove `ai-bot` from the collaborators. Labels, boards and past comments can stay; they are inert without the workflows.
 
 ## ai-harness itself
 
