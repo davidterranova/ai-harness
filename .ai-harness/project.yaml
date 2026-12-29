@@ -5,7 +5,7 @@ workflows:
     feature: latest  # new tickets; tickets pinned to an older version keep its rules (D10)
     bug: latest
 
-# Involvement level (docs/usage.md#involvement-level). Under auto:
+# Involvement level (docs/usage/involvement-level.md#involvement-level). Under auto:
 # - the refiner, the architect and the implementer decide open points and record them, and ask only
 #   about an unclear goal, a missing threshold or a costly option nothing favours;
 # - the engine moves a clean round on by itself: a refined or designed ticket to Todo, then In
@@ -20,7 +20,8 @@ workflows:
 #   feature@10 holds in Refinement on that verdict and waits for `/ai approve` (D10);
 # - a new feature issue skips Backlog and goes straight to Refinement; a new bug still enters Triage;
 # - the engine merges a ready part of a split ticket into its parent branch (#688,
-#   docs/usage.md#the-merge-of-parts); it never merges into the default branch: a person does;
+#   docs/usage/involvement-level.md#the-merge-of-parts); it never merges into the default branch: a
+#   person does;
 # - the ticket budget below stays the cost guard.
 # To steer one ticket, comment `/ai stop`, or give `--autonomy guided` (or `standard`) on
 # `/ai refine`, `/ai approve` or `/ai start`.
@@ -43,20 +44,20 @@ checks:
 # A challenger reads a refined ticket in the same job only when it is risky: the refiner's design
 # verdict is `required`, or the ticket has a proposed split (the refiner's, or a kept architect
 # split). The refiner then applies its amend findings. Any other round says the challenge was skipped
-# and why, and costs nothing (docs/usage.md#the-challenger).
+# and why, and costs nothing (docs/usage/tickets.md#the-challenger).
 refinement:
   questions: decide
   challenge: risky
 
 # The harness default of $5 (harness/claude.yaml) stopped too many of this repository's tickets,
 # which were then raised by hand with `/ai retry --budget <usd>`. A `--budget` on a ticket still
-# wins over this; the ceiling stays the harness's $50 (docs/usage.md#ticket-budget).
+# wins over this; the ceiling stays the harness's $50 (docs/usage/limits-and-cost.md#ticket-budget).
 limits:
   ticket_budget_usd: 20
   # The budget of a ticket by the size in its description's verdict block; a ticket without a size
   # keeps the $20 above. Digest #463 counted 30 budget raises by hand in one week, and the large
   # tickets spent up to 124% of $20: 10, 20 and 40 fit small, medium and large work, under the
-  # harness's $50 ceiling (docs/usage.md#ticket-budget).
+  # harness's $50 ceiling (docs/usage/limits-and-cost.md#ticket-budget).
   ticket_budget_usd_by_size:
     small: 10
     medium: 20
@@ -65,7 +66,8 @@ limits:
 # The implementer's own limit of 80 turns (harness/agents/implementer.yaml) stopped #338 and its
 # part #347 at 81 turns each, with the work done but the docs and the report not reached, and
 # nothing pushed. 120 turns is about 20 minutes at that pace, inside the implementer's 40-minute
-# timeout; the ticket budget still caps the cost (docs/usage.md#claude-settings-per-repository).
+# timeout; the ticket budget still caps the cost
+# (docs/usage/configuration.md#claude-settings-per-repository).
 agents:
   implementer:
     max_turns: 120
