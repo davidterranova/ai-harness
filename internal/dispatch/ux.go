@@ -129,14 +129,7 @@ func (r *stateRun) critiqueUX(ctx context.Context, w writtenRefinement, in refin
 	if err != nil {
 		return skipped("the ux-critic cannot be loaded: " + oneLine(err.Error()))
 	}
-	refined, _ := splitBody(w.Body)
-	t := task{
-		fixed(instructionsPart, "", fmt.Sprintf("Read the refined ticket of issue #%d of the repository %s as the person who will use the interface, before anyone builds it. The repository is checked out in the current directory, on the branch `%s`, for reading only. The refiner judged the change to the interface `%s`: %s\n\n", n, s.Repo, in.base, v.Value, v.Reason)),
-		originalSection(fmt.Sprintf("## Issue #%d: %s\n\n### Original request\n\n", n, r.is.Title), in.original),
-		clipped(refinedPart, rankRefined, "\n### Refined ticket\n\n", withoutVerdict(withoutDesign(refined)), noLimit, "\n"),
-		discussionSection(challengeDiscussion(r.comments)),
-		fixed(reportPart, "", "\n## Your report\n\nEnd with `CRITIQUE: none`, or with a line `CRITIQUE:` followed by your points.\n"),
-	}
+	t := r.uxCriticTask(in.base, *v, in.original, w.Body)
 	var spent agent.Result
 	var out string
 	s.Log.Info("UX critique started", "issue", n, "agent", a.Name)
@@ -163,4 +156,17 @@ func (r *stateRun) critiqueUX(ctx context.Context, w writtenRefinement, in refin
 	}
 	res.closing = "\n\n" + s.closing(u, a, spent, outcome)
 	return res
+}
+
+// uxCriticTask is the task of the ux-critic on the ticket a refinement round wrote in body.
+func (r *stateRun) uxCriticTask(base string, v uxVerdict, original, body string) task {
+	s, n := r.s, r.is.Number
+	refined, _ := splitBody(body)
+	return task{
+		fixed(instructionsPart, "", fmt.Sprintf("Read the refined ticket of issue #%d of the repository %s as the person who will use the interface, before anyone builds it. The repository is checked out in the current directory, on the branch `%s`, for reading only. The refiner judged the change to the interface `%s`: %s\n\n", n, s.Repo, base, v.Value, v.Reason)),
+		originalSection(fmt.Sprintf("## Issue #%d: %s\n\n### Original request\n\n", n, r.is.Title), original),
+		clipped(refinedPart, rankRefined, "\n### Refined ticket\n\n", withoutVerdict(withoutDesign(refined)), noLimit, "\n"),
+		discussionSection(challengeDiscussion(r.comments)),
+		fixed(reportPart, "", "\n## Your report\n\nEnd with `CRITIQUE: none`, or with a line `CRITIQUE:` followed by your points.\n"),
+	}
 }
