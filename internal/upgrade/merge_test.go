@@ -246,6 +246,8 @@ func TestAutoStatesWhyItDoesNotMerge(t *testing.T) {
 			[]string{"`main` has no `" + onboard.RecordFile + "`", "by hand creates it"}},
 		{"two reasons in one comment", quietNotes, none, func(t *testing.T, f *repo) {
 			push(t, f, "main", map[string]string{harnessYAML: f.files[harnessYAML] + "# mine\n"})
+			// Git merges the two changes; the in-memory forge compares whole files and reports a conflict.
+			f.SetMergeState(f.Pulls[0].Number, forge.MergeClean)
 			ci(t, f, 2, "ci.yaml", forge.RunFailure)
 		}, []string{"edited by hand", "CI did not succeed"}},
 		{"a draft", quietNotes, none, func(t *testing.T, f *repo) {
@@ -389,23 +391,52 @@ func TestAutoMergesAProposalOpenedUnderPropose(t *testing.T) {
 	}
 }
 
-// EC-19: while the platform has not finished its conflict check, nothing is merged or said.
+// AC-29, EC-19: while the platform has not finished its conflict check, nothing is merged or said, even
+// when a reason stands. Once the state is clean, the run merges, or states the reason in one comment.
 func TestAutoWaitsForTheMergeState(t *testing.T) {
-	for _, state := range []forge.MergeState{forge.MergeUnknown, forge.MergeConflict} {
-		t.Run(state.String(), func(t *testing.T) {
-			f := autoRepo(t)
-			runAuto(t, f, notesDir(quietNotes))
-			greenCI(t, f)
-			f.SetMergeState(f.Pulls[0].Number, state)
-			rep := runAuto(t, f, notesDir(quietNotes))
-			if rep.Outcome.Status != OutcomeWaits || merges(f) != 0 || len(comments(t, f, f.Pulls[0].Number)) != 0 || len(openIssues(t, f)) != 0 {
-				t.Errorf("outcome %+v", rep.Outcome)
-			}
-			f.SetMergeState(f.Pulls[0].Number, forge.MergeClean)
-			if rep := runAuto(t, f, notesDir(quietNotes)); rep.Outcome.Status != OutcomeMerged {
-				t.Errorf("outcome %+v", rep.Outcome)
-			}
-		})
+	requiredNotes := strings.Replace(quietNotes, "**A.** **Action:** none.", "**A.** **Action:** required. Do it.", 1)
+	failedCI := func(t *testing.T, f *fakeAdmin) { ci(t, f, 1, "ci.yaml", forge.RunFailure) }
+	tests := []struct {
+		name, notes string
+		ci          func(t *testing.T, f *fakeAdmin)
+		reason      string // empty when nothing but the merge state holds the proposal
+	}{
+		{"nothing else holds it", quietNotes, greenCI, ""},
+		{"a required note", requiredNotes, greenCI, "Release v0.21.0 asks for a person"},
+		{"CI failed", quietNotes, failedCI, "CI did not succeed"},
+	}
+	for _, tt := range tests {
+		for _, state := range []forge.MergeState{forge.MergeUnknown, forge.MergeConflict} {
+			t.Run(tt.name+", "+state.String(), func(t *testing.T) {
+				f := autoRepo(t)
+				runAuto(t, f, notesDir(quietNotes)) // opens it, and says nothing
+				number := f.Pulls[0].Number
+				tt.ci(t, f)
+				f.SetMergeState(number, state)
+				for range 2 {
+					rep := runAuto(t, f, notesDir(tt.notes))
+					if rep.Outcome.Status != OutcomeWaits || !strings.Contains(rep.Outcome.Why, "the next run looks again") || !strings.Contains(rep.Outcome.Why, tt.reason) {
+						t.Errorf("while pending: outcome %+v", rep.Outcome)
+					}
+				}
+				if merges(f) != 0 || len(comments(t, f, number)) != 0 || len(openIssues(t, f)) != 0 {
+					t.Errorf("while pending: %d merges, comments %+v, issues %+v", merges(f), comments(t, f, number), openIssues(t, f))
+				}
+
+				f.SetMergeState(number, forge.MergeClean)
+				rep := runAuto(t, f, notesDir(tt.notes))
+				said := comments(t, f, number)
+				if tt.reason == "" {
+					if rep.Outcome.Status != OutcomeMerged || len(said) != 0 {
+						t.Errorf("once clean: outcome %+v, comments %+v", rep.Outcome, said)
+					}
+					return
+				}
+				if rep.Outcome.Status != OutcomeBlocked || merges(f) != 0 || len(said) != 1 || !strings.Contains(said[0].Body, tt.reason) {
+					t.Errorf("once clean: outcome %+v, comments %+v", rep.Outcome, said)
+				}
+			})
+		}
 	}
 }
 

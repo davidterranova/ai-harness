@@ -19,15 +19,18 @@ The diagram shows what a run does with the open proposal. It leaves out the refu
 flowchart TD
   A[Find or open the proposal] --> B{The bot's own commit?}
   B -- no --> R[Blocked: state the reason]
-  B -- yes --> C{What the release renders,<br/>and no real conflict?}
+  B -- yes --> C{What the release renders?}
   C -- no --> M[Make it again: U8]
-  C -- yes --> P{upgrades: auto?}
+  C -- yes --> D{Conflict check}
+  D -- real conflict --> M
+  D -- not finished or unconfirmed --> W[Wait: job log only]
+  D -- clean --> P{upgrades: auto?}
   P -- no --> E[Wait for the owner]
   P -- yes --> N{Notes and hand edits allow it?}
   N -- no --> R
-  N -- yes --> I{CI and conflict check}
-  I -- not finished --> W[Wait: job log only]
-  I -- CI failed, absent or unreadable --> R
+  N -- yes --> I{CI}
+  I -- not finished --> W
+  I -- failed, absent or unreadable --> R
   I -- success --> G[Merge, naming the head]
   G -- head moved --> W
   G -- refused --> S[Blocked: reason and issue]
