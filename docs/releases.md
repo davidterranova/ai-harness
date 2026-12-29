@@ -25,6 +25,11 @@ A change that needs action in onboarded repositories adds a **release note**: a 
 
 Pending release notes are in `docs/releases.d/`, one file per change: the release gathers them into its section below.
 
+## v0.20.0
+
+- **The designer checks the pictures of its mock-ups (#665).** With a mock-up store and `mocks.render` set, the designer renders its mock-ups at 390 and 1280 px, opens the pictures and fixes what is wrong before it asks or reports, and names those it could not check ([the UX state](usage.md#the-ux-state-feature12)). Its rounds may cost more. **Action:** no change needed.
+- **Under `auto`, a UX round that follows your answers no longer waits for `/ai approve` (#664).** This affects the new tickets of a repository on `feature: latest` under `autonomy: auto`: they get `feature@13`. Once you have answered the designer's questions and it delivers a clean interface design, the engine approves the round itself, and the architect or the implementer starts with no `/ai approve` ([the UX state](usage.md#the-ux-state-feature12)). You then see the final interface on the pull request. A round that asked nothing, or that follows `/ai fix`, still waits for you, and its report says why. Under `guided` and `standard` nothing changes. To keep the old behaviour, set `feature: 12` in `.ai-harness/project.yaml`, or give `--autonomy guided` on a ticket. Open tickets on `feature@12` keep waiting for `/ai approve`, unless you move one with `/ai migrate feature@13`. **Action:** none required.
+
 ## v0.19.0
 
 - **The run log shows the agent's thinking, its messages in full and the end of each tool call (#660).** Each line appears as the agent does the step ([The run log](usage.md#the-run-log)). Anyone who can read a repository's job logs can read them, on a public repository anyone. **Action:** no change needed.
