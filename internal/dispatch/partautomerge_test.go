@@ -772,6 +772,36 @@ func TestRunOpenedMergesThePartsItReviewed(t *testing.T) {
 	}
 }
 
+// FR-10, TD-1: a merge after the job's last queued run may run the implementer on a sibling, to resolve its
+// conflict; the sibling then gets its own check in the same job.
+func TestRunOpenedChecksASiblingWhoseConflictItResolved(t *testing.T) {
+	e := newMergeEnv(t)
+	sibling := e.part(7, "status/in-review")
+	e.mem.Comments[6], e.mem.Authors[6] = nil, nil // no approval yet
+	e.work.head = e.head(e.pr.Head)
+	e.svc.LabelJobs = false
+	e.copy.conflicts[sibling.Head] = []string{"a.go"}
+	e.mem.SetMergeState(sibling.Number, forge.MergeConflict)
+	e.work.merge, e.work.merges = gitops.MergeResult{Conflicts: []string{"a.go"}}, conflictIn("a.go")
+	e.work.changed, e.work.edited, e.work.resumed = [][]string{{"a.go"}}, []string{"a.go"}, true
+	e.runner.replies = []agent.Result{{Text: "Fine.\n\nVERDICT: approve"}, {Text: resolution}}
+	e.svc.opened = []openedPart{{ticket: 5, part: 6}}
+
+	if err := e.svc.RunOpened(context.Background()); err != nil {
+		t.Fatalf("RunOpened: %v\n%s", err, e.logs)
+	}
+	if !e.isMerged(e.pr.Number) || len(e.runner.tasks) != 2 {
+		t.Fatalf("merged %t, %d agent runs, want 2:\n%s", e.isMerged(e.pr.Number), len(e.runner.tasks), e.logs)
+	}
+	checked := false
+	for _, line := range strings.Split(e.logs.String(), "\n") {
+		checked = checked || strings.Contains(line, `msg="part not merged by the engine"`) && strings.Contains(line, "issue=7 ")
+	}
+	if !checked || len(e.svc.ran) != 0 {
+		t.Errorf("part #7 checked %t, tickets left to check %v:\n%s", checked, e.svc.ran, e.logs)
+	}
+}
+
 // AC-25, FR-19: who merges, in the block and in the reviewer's closing message.
 func TestTextsSayWhoMerges(t *testing.T) {
 	const engine, person = "the engine merges the pull request by itself", "- Merge the pull request."

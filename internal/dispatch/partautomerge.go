@@ -379,9 +379,9 @@ func (s *Service) sayRefused(ctx context.Context, m partMerge, reason string) er
 // into the other parts in the working copy of open, and queues the waiting parts the close unblocks for
 // RunOpened. Where the platform starts no job for the label change that hands a conflict over, it then
 // resolves the conflicts of the other parts itself, as the agents job of a person's merge does; that comes
-// last, as it may run agents. It does nothing until the list of merged pull requests shows the merge: Parts done reads that
-// list, and closes the parent pull request when no part is in it. The next reconcile then finishes the
-// steps.
+// last, as it may run agents. It does nothing until the list of merged pull requests shows the merge: Parts
+// done reads that list, and closes the parent pull request when no part is in it. The next reconcile then
+// finishes the steps.
 func (s *Service) afterPartMerge(ctx context.Context, m partMerge, open OpenCopy) error {
 	merged, pr, ok, err := s.awaitMerged(ctx, m.pr.Number)
 	if err != nil {
@@ -448,12 +448,13 @@ func (s *Service) noteRan(ticket int64) {
 }
 
 // mergeRan is MergeReady for each ticket whose agent ran in this job since its last check: on GitHub, a
-// part's reviewer often runs in the job of another ticket. A part that fails does not stop the others.
+// part's reviewer often runs in the job of another ticket. A merge may itself run an agent for another part,
+// to resolve its conflict, so it goes on until no ticket is left. A part that fails does not stop the others.
 func (s *Service) mergeRan(ctx context.Context) error {
-	ran := s.ran
-	s.ran = nil
 	var errs []error
-	for _, n := range ran {
+	for len(s.ran) > 0 {
+		n := s.ran[0]
+		s.ran = s.ran[1:]
 		errs = append(errs, s.MergeReady(ctx, n))
 	}
 	return errors.Join(errs...)
