@@ -1,6 +1,7 @@
 package dispatch
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"strings"
@@ -13,11 +14,12 @@ import (
 type fakeMocks struct {
 	files []string
 	err   error
+	base  string // where the files are read; "" for https://mocks.example/k/
 }
 
 func (f *fakeMocks) Publish(_ context.Context, _ int64, _ int, file string, _ []byte) (string, error) {
 	f.files = append(f.files, file)
-	return "https://mocks.example/k/" + file, f.err
+	return cmp.Or(f.base, "https://mocks.example/k/") + file, f.err
 }
 
 func TestMockupsArePublished(t *testing.T) {
@@ -87,7 +89,7 @@ func TestMockupsOfAQuestion(t *testing.T) {
 		t.Fatalf("design: %t, %v", ran, err)
 	}
 	got := lastComment(mem, 5)
-	if !strings.Contains(got, "Mock-up: [tiles](https://mocks.example/k/tiles.html).") || strings.Contains(got, "secretpage") || !strings.Contains(got, questionMarker) {
+	if !strings.Contains(got, `Mock-up: <a href="https://mocks.example/k/tiles.html" target="_blank">tiles</a>.`) || strings.Contains(got, "secretpage") || !strings.Contains(got, questionMarker) {
 		t.Errorf("question:\n%s", got)
 	}
 }
