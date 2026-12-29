@@ -2,6 +2,7 @@ package boardsync
 
 import (
 	"context"
+	"maps"
 	"strings"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
@@ -94,6 +95,29 @@ func LabelSpecs(cat workflow.Catalog, proj project.Config) []forge.LabelSpec {
 		add(l)
 	}
 	add(ignoreSpec)
+	return out
+}
+
+// versionLabelSpecs lists the labels a ticket on one workflow version needs, its pinned label and the
+// status label of each of its states, as LabelSpecs would define them if the project enabled that
+// version. It lists none for a version the catalog lacks.
+func versionLabelSpecs(cat workflow.Catalog, proj project.Config, ref workflow.Ref) []forge.LabelSpec {
+	w, ok := cat.Get(ref)
+	if !ok {
+		return nil
+	}
+	enabled := maps.Clone(proj.Enabled)
+	if enabled == nil {
+		enabled = map[string]int{}
+	}
+	enabled[ref.Name] = max(enabled[ref.Name], ref.Version)
+	proj.Enabled = enabled
+	var out []forge.LabelSpec
+	for _, spec := range LabelSpecs(cat, proj) {
+		if _, status := w.StateByLabel(spec.Name); status || spec.Name == ref.Label() {
+			out = append(out, spec)
+		}
+	}
 	return out
 }
 

@@ -58,8 +58,8 @@ func blockFixture(t *testing.T) (workflow.Catalog, project.Config, agent.Config)
 	return cat, proj, agents
 }
 
-// builders are the two writers of a description's block, wired as the agent job (dispatch) and
-// sync-issue (cmd/harness, levelReader and approvalReader) wire them. approval wraps the routing
+// builders are two writers of a description's block, wired as the sweep (newNextActions) and the board
+// sync (levelReader and approvalReader) of cmd/harness wire them. approval wraps the routing
 // function both get, so a test can see whether it is called.
 func builders(t *testing.T, f *countingForge, approval func(func(context.Context, forge.Issue) (nextactions.Approval, error)) func(context.Context, forge.Issue) (nextactions.Approval, error)) (dispatch.NextActions, *boardsync.Service) {
 	t.Helper()
@@ -70,7 +70,8 @@ func builders(t *testing.T, f *countingForge, approval func(func(context.Context
 		T: f, Agents: agents, Bot: f.Bot, Log: log, Repo: f.Repo(),
 		States: &dispatch.StateRunner{Catalog: cat, Project: proj},
 	}
-	next := dispatch.NextActions{Catalog: cat, Plans: agents.Plans, Bot: f.Bot, Log: log, Autonomy: job.TicketAutonomy, Approval: approval(job.ApprovalRoute)}
+	next := *newNextActions(cat, proj, agents.Plans, log)
+	next.Bot, next.Autonomy, next.Approval = f.Bot, job.TicketAutonomy, approval(job.ApprovalRoute)
 	svc := boardsync.New(f, cat, proj, log)
 	svc.Plans, svc.Bot = agents.Plans, f.Bot
 	svc.Autonomy = levelReader(f, cat, proj, f.Bot, getenv, log)

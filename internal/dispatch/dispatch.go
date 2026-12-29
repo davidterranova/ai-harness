@@ -161,6 +161,10 @@ type Service struct {
 	// first path that is not, or an error when the probe itself could not run. Nil when the job's calls
 	// run without a sandbox (EC-5); its outcome is never cached.
 	TextProbe func(ctx context.Context, req agent.Request, paths []string) (unreadable string, err error)
+	// EnsureVersionLabels creates the labels of a workflow version that the repository lacks, before
+	// `/ai migrate` moves a ticket to it (boardsync.Service.EnsureVersionLabels, which cmd/harness gives
+	// it). Nil creates none, and a move to a version without its labels then fails.
+	EnsureVersionLabels func(ctx context.Context, ref workflow.Ref) error
 
 	// preflights holds the preflight outcomes of this job, by run base and subagent definitions (FR-12).
 	preflights map[preflightKey]preflight.Report
