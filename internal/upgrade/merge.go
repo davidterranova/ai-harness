@@ -69,6 +69,10 @@ func settle(ctx context.Context, f forge.Admin, opt Options, auto bool, p openPr
 		return err
 	}
 	switch {
+	case p.check.state == proposalWaits:
+		// Nothing is said on it before the check has ended: the next run states the reasons that stand.
+		rep.Outcome = Outcome{OutcomeWaits, strings.Join(append(waits, reasons...), " ")}
+		return nil
 	case len(reasons) > 0:
 		rep.Outcome = Outcome{OutcomeBlocked, strings.Join(append(reasons, waits...), " ")}
 		if opt.DryRun {
