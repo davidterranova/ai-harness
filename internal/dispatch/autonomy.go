@@ -172,9 +172,18 @@ func (s *Service) ticketsAbove(ctx context.Context, ticket int64) ([]int64, erro
 }
 
 // TicketAutonomy is a ticket's involvement level and where it comes from, as the engine resolves it
-// (ticketAutonomy): the next-actions block names it (FR-18 of #430).
+// (ticketAutonomy): the next-actions block names it (FR-18 of #430). It also tells whether the engine
+// merges the ticket's pull request (engineMerges); when that cannot be read, which is logged, a person
+// does.
 func (s *Service) TicketAutonomy(ctx context.Context, ticket int64) (nextactions.Autonomy, error) {
-	return s.ticketAutonomy(ctx, ticket, nil)
+	level, err := s.ticketAutonomy(ctx, ticket, nil)
+	if err != nil {
+		return level, err
+	}
+	if level.EngineMerges, err = s.engineMerges(ctx, ticket, level); err != nil {
+		s.Log.Warn("cannot tell whether the engine merges the pull request: the texts say that a person does", "issue", ticket, "error", err)
+	}
+	return level, nil
 }
 
 // ticketPolicy is the question policy of the agents of a ticket, from its level (FR-8 of #430).

@@ -116,6 +116,7 @@ func (s *Service) runAgent(ctx context.Context, issue int64, a agent.Agent, t ta
 	if err != nil {
 		return agent.Result{Delegation: req.Delegation}, err
 	}
+	s.noteRan(issue) // its part may be ready to merge once the run is over (#695)
 	run := &agentCalls{s: s, issue: issue, req: req, gate: g, files: f.files}
 	err = run.first(ctx, resume)
 	var tl *agent.TurnLimitError

@@ -202,7 +202,11 @@ func (r *stateRun) review(ctx context.Context) error {
 	// The ticket's status, not the review state, sends the work back. Gitea refuses "request changes"
 	// from a pull request's own author, which the bot is when the implementer opened it.
 	state := forge.ReviewComment
-	head := approveHeading
+	head, merger := approveHeading, "for a human to approve and merge."
+	if verdict == "approve" && s.saysEngineMerges(ctx, number) {
+		head = approveAutoHeading
+		merger = "until the engine merges the pull request by itself, once its conditions hold (`autonomy: auto`)."
+	}
 	if verdict == "changes" {
 		if pr.Author != s.Bot {
 			state = forge.ReviewRequestChanges
@@ -245,7 +249,7 @@ func (r *stateRun) review(ctx context.Context) error {
 	switch {
 	case verdict == "approve":
 		s.setAgentLabel(ctx, number, "")
-		next = "No blocking issue found: the ticket stays in **" + r.state.Column + "** for a human to approve and merge."
+		next = "No blocking issue found: the ticket stays in **" + r.state.Column + "** " + merger
 	case rounds >= roundCap:
 		s.setAgentLabel(ctx, number, labelNeedsInput)
 		hint := r.stopHint(ctx)
@@ -412,8 +416,12 @@ func (r *stateRun) checkReport(ctx context.Context) (string, error) {
 	return b.String(), nil
 }
 
-// approveHeading starts the review of an approval.
-const approveHeading = aiReviewHeading + " no blocking issue found.** A human still approves and merges."
+// approveHeading starts the review of an approval, and approveAutoHeading the one of a part that the engine
+// merges (engineMerges).
+const (
+	approveHeading     = aiReviewHeading + " no blocking issue found.** A human still approves and merges."
+	approveAutoHeading = aiReviewHeading + " no blocking issue found.** The engine merges the pull request once its conditions hold."
+)
 
 // ReviewTask is the prompt of a review round: the round and its cap (FR-1), where to see the change,
 // and in a later round the previous review (FR-6). The pull request description, the previous review

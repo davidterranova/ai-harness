@@ -221,7 +221,7 @@ func (p PartsDone) ignoredAbove(ctx context.Context, ticket int64) (bool, error)
 			return false, fmt.Errorf("get issue #%d: %w", parent, err)
 		}
 		if is.HasLabel(labelIgnore) {
-			p.log().Info("parent branch not merged into the parts: a ticket above is ignored", "issue", ticket, "ignored", parent)
+			p.log().Info("nothing is merged in the ticket's tree: a ticket above is ignored", "issue", ticket, "ignored", parent)
 			return true, nil
 		}
 		n = parent

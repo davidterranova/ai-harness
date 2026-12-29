@@ -452,6 +452,8 @@ func runDispatch(ctx context.Context, opt options, issue int64, jobTimeout time.
 	}
 	// `/ai ask` on a pull request fetches its branch, onboarded or not.
 	d.Work = work
+	// Under `auto`, the engine merges a ready part, and works in a clone of its own for it (#695).
+	d.Merges, d.Copy = client, mergeCopy(cloneURL(cfg), client, log)
 	if onboarded {
 		d.States = &dispatch.StateRunner{Catalog: cat, Project: proj, Checks: newCheckRunner(sb), Work: work}
 	}
@@ -550,6 +552,7 @@ type opener interface {
 	Rework(ctx context.Context, ticket int64) (bool, error)
 	AutoResolve(ctx context.Context, ticket int64) error
 	RunState(ctx context.Context, ticket int64) (bool, error)
+	MergeReady(ctx context.Context, ticket int64) error
 	RunOpened(ctx context.Context) error
 }
 
@@ -558,7 +561,9 @@ type opener interface {
 // even when Rework or RunState failed (a part may be open already); both errors are returned. Between
 // the two, under `auto`, the engine resolves the conflict of a part with its parent branch (#569), or
 // of the ticket's pull request with the trunk (#571), so
-// a due reviewer reads an up-to-date branch; its failure does not hold back the state run.
+// a due reviewer reads an up-to-date branch; its failure does not hold back the state run. Last of the
+// ticket's steps, whatever the others gave, the engine merges the ticket's part when it is ready (#695);
+// the parts that this merge unblocks start with the opened ones.
 func runTicket(ctx context.Context, d opener, ticket int64) (bool, error) {
 	var ran bool
 	_, err := d.Rework(ctx, ticket)
@@ -566,6 +571,9 @@ func runTicket(ctx context.Context, d opener, ticket int64) (bool, error) {
 		autoErr := d.AutoResolve(ctx, ticket)
 		ran, err = d.RunState(ctx, ticket)
 		err = errors.Join(autoErr, err)
+	}
+	if mergeErr := d.MergeReady(ctx, ticket); mergeErr != nil {
+		err = errors.Join(err, mergeErr)
 	}
 	if openedErr := d.RunOpened(ctx); openedErr != nil {
 		err = errors.Join(err, openedErr)

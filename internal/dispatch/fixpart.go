@@ -341,9 +341,13 @@ const maxRunPasses = 10
 // workflow, and on Gitea the job it starts may also run, but claimRun lets only one run win, so the
 // part runs once. A run it starts may queue another (an engine-made move at the end of a round), which
 // runs after it. A part that fails does not keep the next ones from starting; the errors are returned
-// together.
+// together. Under `auto`, a part whose agent ran in this job is merged once it is ready (mergeRan), before
+// the next run starts: the parts its merge unblocks are queued too (#695).
 func (s *Service) RunOpened(ctx context.Context) error {
 	var errs []error
+	if err := s.mergeRan(ctx); err != nil {
+		errs = append(errs, err)
+	}
 	for pass := 0; pass < maxRunPasses; pass++ {
 		if err := s.recheckWaiting(ctx); err != nil { // the tickets left waiting so far (TD-5 of #490)
 			errs = append(errs, err)
@@ -358,6 +362,9 @@ func (s *Service) RunOpened(ctx context.Context) error {
 				continue
 			}
 			ran, err := s.RunState(ctx, o.part)
+			if mergeErr := s.mergeRan(ctx); mergeErr != nil {
+				errs = append(errs, mergeErr)
+			}
 			if err != nil {
 				errs = append(errs, fmt.Errorf("start the part #%d: %w", o.part, err))
 				continue
