@@ -532,6 +532,7 @@ const (
 	RunFailure   = "failure"
 	RunCancelled = "cancelled"
 	RunTimedOut  = "timed_out"
+	RunSkipped   = "skipped"
 )
 
 // Run is the status of an Actions run of the repository.

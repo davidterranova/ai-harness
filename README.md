@@ -1,6 +1,6 @@
 # AI Harness
 
-AI agents that work tickets on Gitea. Each repository keeps its issues and its kanban boards. A ticket's labels say what state it is in, and changing a label or writing a `/ai …` comment sets an agent to work on it. The agents run on Gitea Actions runners and work through branches and pull requests. A human always merges.
+AI agents that work tickets on Gitea. Each repository keeps its issues and its kanban boards. A ticket's labels say what state it is in, and changing a label or writing a `/ai …` comment sets an agent to work on it. The agents run on Gitea Actions runners and work through branches and pull requests. A human always merges a ticket's pull request; the one the bot can merge is its own harness upgrade, in a repository that [opts in](docs/onboarding.md#let-the-bot-merge).
 
 **Where it lives:** the repository's home is [homelab/ai-harness](https://git.cbx95.kitesize.fr/homelab/ai-harness) on Gitea, with its issues, pull requests, CI and releases. [github.com/davidterranova/ai-harness](https://github.com/davidterranova/ai-harness) is a one-way, read-only mirror of its branches and tags: a change made there is overwritten at the next sync.
 
@@ -44,7 +44,7 @@ When the implementer moves a ticket to **In Review**, the `reviewer` agent revie
 - **No blocking issue:** a comment review. The ticket stays in review for you to approve and merge.
 - **Changes requested:** the ticket goes back to **In Progress**, and the implementer addresses the review on the same branch. Only a review that requests changes counts as a round, and an approval or a fix round you open starts the count again. Round 3 posts its review and stops for you (`ai/needs-input`); see [The review](docs/usage.md#the-review).
 
-You can send a ticket in review back yourself, with `/ai fix <what to change>` on the ticket or its pull request, or by submitting a review that requests changes. Merging the pull request moves the ticket to **Done**. The bot never approves or merges.
+You can send a ticket in review back yourself, with `/ai fix <what to change>` on the ticket or its pull request, or by submitting a review that requests changes. Merging the pull request moves the ticket to **Done**. The bot never approves or merges a ticket's pull request.
 
 ## Running it safely (Inc 6)
 

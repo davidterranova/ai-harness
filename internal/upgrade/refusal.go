@@ -47,7 +47,7 @@ var causeText = map[Cause]struct{ title, fix string }{
 	},
 	CauseMergeRefused: {
 		"the bot may not merge the pull request",
-		"Change the setting or grant the right below, or merge the upgrade pull request yourself.",
+		"In the protection of the default branch (its branch protection or its ruleset), allow the bot to merge pull requests, and nothing more, or change the rule that the message above names ([how](" + HarnessURL + "/src/branch/main/docs/onboarding.md#let-the-bot-merge)). Or merge the upgrade pull request yourself, or set `upgrades: propose` in `" + ProjectFile + "`.",
 	},
 }
 

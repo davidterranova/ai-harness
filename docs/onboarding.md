@@ -313,7 +313,7 @@ The repository installs the release pinned in its workflow files (`HARNESS_VERSI
 
 ### Upgrade pull requests
 
-From a release after `v0.15.2`, the repository looks for a newer release by itself. Once a day, or when you run it by hand (Actions → `harness-upgrade`), a job on the `runners.sync` runner compares the installed release with the newest one, and the bot opens the upgrade's pull request. Nothing is merged for you:
+From a release after `v0.15.2`, the repository looks for a newer release by itself. Once a day, or when you run it by hand (Actions → `harness-upgrade`), a job on the `runners.sync` runner compares the installed release with the newest one, and the bot opens the upgrade's pull request. Nothing is merged for you, unless you [let the bot merge](#let-the-bot-merge):
 
 - **Merge it** to upgrade, after reading the release notes it links. Its description lists the `optional` ones of the releases it brings, which the repository works without; when they cannot be read, it says so and why.
 - **Close it** to decline that release. It is not proposed again; the next release is. `harness upgrade` by hand still opens it.
@@ -332,6 +332,29 @@ To know before you leave it on:
 - GitHub stops scheduled workflows in a public repository after 60 days without activity.
 
 A repository onboarded before gets the job with one last upgrade by hand.
+
+### Let the bot merge
+
+From a release after `v0.19.0`, `upgrades: auto` in `.ai-harness/project.yaml` lets the bot merge its own upgrade pull request. The default stays `propose`. Set `auto` only once the repository runs such a release: an older one refuses the value, and its jobs fail.
+
+Each run of `harness-upgrade` looks at the open pull request, one opened under `propose` too, and merges it when all of this holds:
+
+- **It is the bot's own upgrade**: opened by the bot from `harness/upgrade-<tag>` of the repository into the default branch, its head one commit that holds exactly what the release renders. A commit you push to it keeps it open, and so does turning it into a draft.
+- **No release it brings asks for a person**: none has a `required` note, or a note with no readable action level, and the notes can be read.
+- **CI succeeded on its head**: the latest run of every Actions workflow, the engine's `agents` one left out, ended as `success` or `skipped`, with at least one `success` from a workflow that the harness did not generate. A repository with no CI on pull requests is never merged automatically, and statuses of external systems do not count.
+- **No generated file was edited by hand** on the default branch, as [the record](#the-record-of-the-generated-files) tells. With no record yet, merge one upgrade by hand: it creates the record.
+
+Otherwise the pull request stays open, and the bot says why in a comment, once for each reason and head. What passes by itself (CI still running, a conflict check that has not finished, a push during the run) is only in the job log, and the next run looks again. The log of every run ends with an `Outcome:` line, or with a `Blocked` line that names the issue. To prevent a merge, close the pull request, which declines the release, push a commit to it, or set `upgrades: propose`.
+
+**What you give up.** The new release reaches the repository, and runs with its secrets, before any person there has reviewed it. And a bot that may merge can, through its token, merge any pull request: the engine merges only its own upgrade, but the protection no longer stops whoever holds the token. To undo an upgrade, revert its pull request.
+
+**What to allow.** `harness onboard` protects a default branch that has no rule, for the maintainers only. Neither it nor `harness upgrade` changes an existing rule or gives the bot the right to merge. Give the bot the right to merge yourself, and nothing more:
+
+- **Gitea**: Settings › Branches, the rule of the default branch: add `ai-bot` to the **merge** whitelist only, not to the push whitelist. If the rule asks for approvals, the bot's pull request needs them too.
+- **GitHub**: Settings › Rules › Rulesets, the ruleset of the default branch: add the App to the **bypass list**, with **For pull requests only**. A bypass skips every rule of that ruleset, for any pull request merged with the App's token: keep required checks in a second ruleset, without a bypass.
+- **On both, the bot must be able to read Actions runs**: on GitHub, the App's **Actions** read permission. Without it nothing is merged, and the comment names the permission.
+
+When a setting or a missing right refuses the merge, the pull request stays open with the reason, and the bot opens one issue, labelled `harness/ignore`, that gives the platform's message and what to change.
 
 ### By hand
 
@@ -415,7 +438,7 @@ A repository whose code and pull requests stay on GitHub is onboarded the same w
 - **Secrets**, on the repository or its organisation: `AI_BOT_APP_KEY` and the Claude credential (`CLAUDE_CODE_OAUTH_TOKEN`, or `ANTHROPIC_API_KEY` with `--claude-auth api_key`); see [below](#tokens-and-secrets-on-github). There is no registry token any more: the jobs pull no image. `HARNESS_DOWNLOAD_TOKEN` is optional, for a release host that requires sign-in. Onboarding checks they exist, never creates them, and sets the variables `AI_BOT_APP_ID` and `HARNESS_BOT_LOGIN` (the App's bot) itself.
 - **Bot access** is the App's installation: onboarding checks it and, when it is missing, gives the install link instead of adding a collaborator.
 - **Runners** are the repository's own, chosen in `runners` of `project.yaml` ([Runners](#runners)): the default is `ubuntu-latest`, so GitHub-hosted runners work as they are (the agent job installs `bubblewrap` itself; with a job container, add it to `runners.agent.setup`, see [The sandbox on the agent runner](#the-sandbox-on-the-agent-runner)), and a self-hosted runner is a label you set with `--runs-on-agent` and `--runs-on-sync`. The jobs install the harness release from the release host, which the runner must reach. A GitHub-hosted runner has Go and most toolchains; set `--agent-container` or `--setup` for the rest.
-- **Branch protection** is a ruleset that lets only the repository's admins push to and merge into the default branch (rulesets name roles, not users). GitHub offers rulesets on public repositories and on paid plans only: on a private repository of a free personal account, onboarding reports protection as `unavailable` and carries on. The engine has no merge call and agents never hold the token, but that second line of defence is missing there.
+- **Branch protection** is a ruleset that lets only the repository's admins push to and merge into the default branch (rulesets name roles, not users). GitHub offers rulesets on public repositories and on paid plans only: on a private repository of a free personal account, onboarding reports protection as `unavailable` and carries on. The engine merges nothing but its own upgrade pull request, and only under [`upgrades: auto`](#let-the-bot-merge), and agents never hold the token, but that second line of defence is missing there.
 - **No boards**: GitHub's boards are not supported yet, and the labels carry each ticket's state.
 - **Generated files** go under `.github/` instead of `.gitea/`.
 
@@ -438,7 +461,7 @@ The commands below store secrets with the GitHub CLI, which reads the value from
 - **GitHub App name**: for example `ai-harness`. Its slug, in the App's URL, makes the bot's login `<slug>[bot]`.
 - **Homepage URL**: anything, for example this repository's URL.
 - **Webhook**: untick **Active**. The harness reacts to Actions events, not webhooks.
-- **Repository permissions**: **Contents**, **Issues** and **Pull requests** read and write; **Metadata** read (selected automatically); **Actions** read, with which the reconcile tells within minutes that an agent's job lost its runner (without it, such a run is marked failed after 70 minutes); and **Workflows** read and write, which `/ai apply-ci` and the [upgrade pull requests](#upgrade-pull-requests) need. Without **Workflows** the bot cannot change `.github/workflows`, and `/ai apply-ci` refuses on that repository; `/ai resolve-conflicts` fails too when the base branch has changed a file under `.github/workflows/` since the pull request's branch was created, since the merge it pushes carries that change. Everything else works. The trade-off: with the permission, the App's token can push workflow files, which run with the repository's secrets, so a leaked App key could be used to run code there. The engine pushes a workflow file only on a person's `/ai apply-ci <digest>`, never from an agent run (agent changes under `.github/` are handed over as a patch). Grant it only if you want that command; `harness onboard` reports a to-do line when the installation lacks it, and it is optional. After changing the App's permissions, accept the new permissions on each installation.
+- **Repository permissions**: **Contents**, **Issues** and **Pull requests** read and write; **Metadata** read (selected automatically); **Actions** read, with which the reconcile tells within minutes that an agent's job lost its runner (without it, such a run is marked failed after 70 minutes), and which [`upgrades: auto`](#let-the-bot-merge) needs to read the CI; and **Workflows** read and write, which `/ai apply-ci` and the [upgrade pull requests](#upgrade-pull-requests) need. Without **Workflows** the bot cannot change `.github/workflows`, and `/ai apply-ci` refuses on that repository; `/ai resolve-conflicts` fails too when the base branch has changed a file under `.github/workflows/` since the pull request's branch was created, since the merge it pushes carries that change. Everything else works. The trade-off: with the permission, the App's token can push workflow files, which run with the repository's secrets, so a leaked App key could be used to run code there. The engine pushes a workflow file only on a person's `/ai apply-ci <digest>`, never from an agent run (agent changes under `.github/` are handed over as a patch). Grant it only if you want that command; `harness onboard` reports a to-do line when the installation lacks it, and it is optional. After changing the App's permissions, accept the new permissions on each installation.
 - **Where can this GitHub App be installed?**: **Only on this account**.
 
 Then, on the App's page:

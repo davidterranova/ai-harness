@@ -20,6 +20,15 @@ func TestPrintUpgradeSaysWhatBlocksIt(t *testing.T) {
 	}
 }
 
+// NFR-7: a run of the repository's own job ends with one line that says whether it merged, and why not.
+func TestPrintUpgradeEndsWithTheOutcome(t *testing.T) {
+	var out bytes.Buffer
+	printUpgrade(&out, upgrade.Report{Opened: true, PullURL: "https://git/pulls/9", Outcome: upgrade.Outcome{Status: upgrade.OutcomeWaits, Why: "CI has not started yet."}})
+	if want := "\nOutcome: waits: CI has not started yet.\n"; !strings.HasSuffix(out.String(), want) || strings.Contains(out.String(), "Next:") {
+		t.Errorf("log = %q, want it to end with %q only", out.String(), want)
+	}
+}
+
 func TestUpgradeArguments(t *testing.T) {
 	tests := []struct {
 		name string

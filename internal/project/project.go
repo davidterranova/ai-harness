@@ -60,6 +60,9 @@ type Config struct {
 	DelegationOff bool
 	// UpgradesOff stops the pull requests that propose a newer harness release (`upgrades: off`).
 	UpgradesOff bool
+	// UpgradesAuto lets the bot merge such a pull request itself when nothing in it asks for a person
+	// (`upgrades: auto`).
+	UpgradesAuto bool
 	// Runners says where the repository's harness jobs run. Unset parts take the defaults of
 	// AgentRunner and SyncRunner.
 	Runners Runners
@@ -556,15 +559,17 @@ func readEnabled(nodes map[string]yaml.Node) (map[string]int, error) {
 	return out, errors.Join(errs...)
 }
 
-// readUpgrades reads the upgrades key: propose (also a missing key), or off.
-func readUpgrades(n yaml.Node) (off bool, err error) {
+// readUpgrades reads the upgrades key: propose (also a missing key), auto or off.
+func readUpgrades(n yaml.Node) (off, auto bool, err error) {
 	switch {
 	case !isSet(n), n.Kind == yaml.ScalarNode && n.Value == "propose":
-		return false, nil
+		return false, false, nil
+	case n.Kind == yaml.ScalarNode && n.Value == "auto":
+		return false, true, nil
 	case n.Kind == yaml.ScalarNode && n.Value == "off":
-		return true, nil
+		return true, false, nil
 	}
-	return false, fmt.Errorf("upgrades: must be propose or off, not %s", describe(n))
+	return false, false, fmt.Errorf("upgrades: must be propose, auto or off, not %s", describe(n))
 }
 
 // Validate checks a resolved configuration against the catalog.
@@ -1002,7 +1007,7 @@ func Decode(raw []byte) (Config, error) {
 		return Config{}, fmt.Errorf("project config: %w", err)
 	}
 	cfg.DelegationOff = m.Delegation == agent.DelegationOff
-	if cfg.UpgradesOff, err = readUpgrades(m.Upgrades); err != nil {
+	if cfg.UpgradesOff, cfg.UpgradesAuto, err = readUpgrades(m.Upgrades); err != nil {
 		return Config{}, fmt.Errorf("project config: %w", err)
 	}
 	if cfg.Questions, cfg.Refinement.Questions, err = readQuestions(m.Questions, m.Refinement.Questions); err != nil {
