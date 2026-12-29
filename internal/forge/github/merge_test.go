@@ -38,6 +38,7 @@ func TestMergePullRequest(t *testing.T) {
 		{name: "head moved", status: http.StatusConflict, body: `{"message":"Head branch was modified. Review and try the merge again."}`, pull: `{"mergeable":null,"head":{"sha":"c1"}}`, want: forge.ErrHeadMoved},
 		{name: "head moved, the read trails", status: http.StatusConflict, body: `{"message":"Head branch was modified. Review and try the merge again."}`, pull: clean, want: forge.ErrHeadMoved},
 		{name: "state not computed", status: http.StatusMethodNotAllowed, body: notMerged, pull: `{"mergeable":null,"head":{"sha":"c0"}}`, want: forge.ErrMergeNotReady},
+		{name: "state computed since", status: http.StatusMethodNotAllowed, body: notMerged, pull: clean, want: forge.ErrMergeNotReady},
 		{name: "conflict", status: http.StatusMethodNotAllowed, body: notMerged, pull: `{"mergeable":false,"head":{"sha":"c0"}}`, want: forge.ErrMergeNotReady},
 		{name: "the base moved during the merge", status: http.StatusMethodNotAllowed, body: `{"message":"Base branch was modified. Review and try the merge again."}`, pull: clean, want: forge.ErrMergeNotReady},
 		{name: "refused by a rule", status: http.StatusMethodNotAllowed, body: `{"message":"Repository rule violations found","errors":["Cannot update this protected ref."]}`, pull: clean, refused: "Repository rule violations found; Cannot update this protected ref."},

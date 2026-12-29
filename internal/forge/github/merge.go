@@ -71,13 +71,15 @@ func rateLimited(e *APIError) bool {
 }
 
 // mergeCause reads the messages of GitHub that name one cause: "Head branch was modified. Review and
-// try the merge again.", and the same for the base branch.
+// try the merge again.", the same for the base branch, and "Pull Request is not mergeable", for a
+// conflict or a merge state not computed yet, which may be computed by the time of the second read.
+// A rule or a missing right that refuses the merge has another message.
 func mergeCause(msg string) error {
 	m := strings.ToLower(msg)
 	switch {
 	case strings.Contains(m, "head branch was modified"):
 		return forge.ErrHeadMoved
-	case strings.Contains(m, "base branch was modified"):
+	case strings.Contains(m, "base branch was modified"), strings.Contains(m, "pull request is not mergeable"):
 		return forge.ErrMergeNotReady
 	}
 	return nil
