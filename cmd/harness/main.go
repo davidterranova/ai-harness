@@ -210,6 +210,18 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 		// needs the agents' config.
 		partsDone.Handoff = conflictHandoff(client, agents, cat, proj, getenv, log)
 	}
+	// newEngine is the dispatcher of the steps that start or watch agent runs from here, nil without the
+	// agents' config.
+	newEngine := func(bot string) *dispatch.Service {
+		if agentsErr != nil {
+			return nil
+		}
+		return &dispatch.Service{
+			T: client, Merges: client, Agents: agents, Bot: bot, Log: log, Repo: client.Repo(),
+			AllowedUsers: allowedUsers(getenv), LabelJobs: startsLabelJobs(client.Kind()),
+			States: &dispatch.StateRunner{Catalog: cat, Project: proj},
+		}
+	}
 
 	switch cmd {
 	case "sync-labels":
@@ -241,6 +253,11 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 		res, err := svc.SyncIssue(ctx, *issue, actor, true)
 		if err != nil {
 			return err
+		}
+		// Labels the ticket ai/queued while its agent run waits for a runner; a failure is only logged. The
+		// badge below shows it.
+		if queue := queueService(newEngine(bot), getenv("HARNESS_PAUSED"), svc.EnsureAgentLabel, log); queue != nil {
+			queue.QueueTicket(ctx, *issue)
 		}
 		// The split message of the parent shows this part's state; a failure is only logged.
 		dispatch.SplitBadges{T: client, Catalog: cat, Bot: bot, Log: log}.AfterChange(ctx, *issue)
@@ -289,11 +306,19 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 			svc.Approval = approvalReader(client, cat, proj, agents, bot, getenv, log)
 			next.Approval = svc.Approval
 		}
-		synced, failed, err := svc.Reconcile(ctx, time.Now().Add(-*closedSince))
-		if err != nil {
+		// The engine of the passes that need the agents; nil without their config, which holds the budgets.
+		engine := newEngine(bot)
+		failed := 0
+		queue := queueService(engine, getenv("HARNESS_PAUSED"), svc.EnsureAgentLabel, log)
+		if err := reconcileQueued(ctx, queue, stdout, func() error {
+			synced, f, err := svc.Reconcile(ctx, time.Now().Add(-*closedSince))
+			if err != nil {
+				return err
+			}
+			failed = f
+			_, err = fmt.Fprintf(stdout, "reconciled %d issue(s), %d failed\n", synced, failed)
 			return err
-		}
-		if _, err := fmt.Fprintf(stdout, "reconciled %d issue(s), %d failed\n", synced, failed); err != nil {
+		}); err != nil {
 			return err
 		}
 		// Before the sweep, so a failed sweep holds back no wake. A ticket that cannot be woken does not
@@ -328,15 +353,6 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 		sharedCopy, closeCopy := dispatch.ShareCopy(mergeCopy(cloneURL(cfg), client, log))
 		defer closeCopy()
 		partsDone.Copy = sharedCopy
-		// The engine of the passes under `auto`; nil without the agents' config, which holds the budgets.
-		var engine *dispatch.Service
-		if agentsErr == nil {
-			engine = &dispatch.Service{
-				T: client, Merges: client, Agents: agents, Bot: bot, Log: log, Repo: client.Repo(),
-				AllowedUsers: allowedUsers(getenv), LabelJobs: startsLabelJobs(client.Kind()),
-				States: &dispatch.StateRunner{Catalog: cat, Project: proj},
-			}
-		}
 		if err := reconcileParts(ctx, partsDone, engine, getenv("HARNESS_PAUSED"), log); err != nil {
 			partErrs = append(partErrs, err)
 		}
@@ -466,6 +482,13 @@ func runDispatch(ctx context.Context, opt options, issue int64, jobTimeout time.
 		d.States = &dispatch.StateRunner{Catalog: cat, Project: proj, Checks: newCheckRunner(sb), Work: work}
 		d.EnsureVersionLabels = boardsync.New(client, cat, proj, log).EnsureVersionLabels
 	}
+	return answerIssue(ctx, d, issue, stdout)
+}
+
+// answerIssue is the work of an agents job on an issue or pull request: its commands, then its ticket's
+// steps. Whatever they gave, the job ends by settling ai/queued on the ticket (#711).
+func answerIssue(ctx context.Context, d jobRunner, issue int64, stdout io.Writer) error {
+	defer d.SettleQueue(ctx, issue)
 	n, err := d.HandleIssue(ctx, issue)
 	if err != nil {
 		return err
@@ -480,6 +503,13 @@ func runDispatch(ctx context.Context, opt options, issue int64, jobTimeout time.
 	}
 	_, err = fmt.Fprintf(stdout, "#%d: answered %d command(s); ticket #%d, state agent ran: %t\n", issue, n, ticket, ran)
 	return err
+}
+
+// jobRunner is what answerIssue needs of the dispatcher.
+type jobRunner interface {
+	issueRunner
+	HandleIssue(ctx context.Context, number int64) (int, error)
+	SettleQueue(ctx context.Context, number int64)
 }
 
 // issueRunner is what runIssue needs of the dispatcher.

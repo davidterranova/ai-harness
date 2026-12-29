@@ -211,7 +211,7 @@ func (s *Service) wait(ctx context.Context, d time.Duration) error {
 // ai/deferred holds only with a pending deferral: without one it is the transient label of a hand-off.
 func (s *Service) autoResolveHeld(ctx context.Context, is forge.Issue, comments []forge.Comment) (string, error) {
 	for _, l := range []string{labelWorking, labelPaused, labelNeedsInput, labelFailed, labelIgnore} {
-		if is.HasLabel(l) {
+		if nextactions.BeforeQueue(is).HasLabel(l) {
 			return l, nil
 		}
 	}

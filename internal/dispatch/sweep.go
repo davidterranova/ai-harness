@@ -201,8 +201,11 @@ func (w Sweep) readClaims(ctx context.Context, number int64, comments []forge.Co
 
 // isClaim tells a run claim: a bot comment that starts with "⏳" and links its run's log. The link
 // tells it from the "⏳ This part waits for …" notice, which is no run.
-func (w Sweep) isClaim(c forge.Comment) bool {
-	return c.Author == w.Bot && strings.HasPrefix(strings.TrimSpace(c.Body), claimPrefix) && runLogLink.MatchString(c.Body)
+func (w Sweep) isClaim(c forge.Comment) bool { return runningClaim(c, w.Bot) }
+
+// runningClaim is isClaim for the bot of that login.
+func runningClaim(c forge.Comment, bot string) bool {
+	return c.Author == bot && strings.HasPrefix(strings.TrimSpace(c.Body), claimPrefix) && runLogLink.MatchString(c.Body)
 }
 
 // linkedRunID is the run id that ends a claim's [Run log] link, 0 when it has none (A-9).
@@ -373,7 +376,7 @@ func (w Sweep) handleLost(ctx context.Context, is forge.Issue, lost []runClaim, 
 // latestRecord reports whether a claim is the latest run record of its agent and stay, the only one
 // due reads.
 func (w Sweep) latestRecord(comments []forge.Comment, claim forge.Comment, agentName string, entry int64) bool {
-	runs := runRecords(comments, w.Bot, agentName, entry)
+	runs := claimRecords(comments, w.Bot, agentName, entry)
 	return len(runs) > 0 && runs[len(runs)-1].comment.ID == claim.ID
 }
 

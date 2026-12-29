@@ -289,7 +289,7 @@ func (s *Service) pullAgent() (agent.Agent, error) {
 // wrongStateReply says which step applies to a ticket in a state the command does not run in (FR-4).
 func wrongStateReply(is forge.Issue, column string, implemented, startable, split bool) string {
 	switch {
-	case implemented && is.HasLabel(labelNeedsInput):
+	case implemented && nextactions.BeforeQueue(is).HasLabel(labelNeedsInput):
 		return fmt.Sprintf("Ticket #%d is in **%s**, where the implementer waits for an answer: reply to its question in a plain comment. Its next run merges the base into the branch and resolves the conflicts.", is.Number, column)
 	case implemented:
 		return fmt.Sprintf("Ticket #%d is in **%s**, where the implementer works: comment `/ai retry`. Its run merges the base into the branch and resolves the conflicts.", is.Number, column)
@@ -330,7 +330,7 @@ func (rr *resolveRun) start(ctx context.Context, claim forge.Comment) error {
 	for _, l := range []string{labelFailed, labelNeedsInput, labelDeferred} {
 		// An automatic run starts only on a ticket with none of them, but the transient ai/deferred of a
 		// hand-off (TD-1 of #569), which is never put back.
-		if r.is.HasLabel(l) && rr.cmd.auto == nil {
+		if nextactions.BeforeQueue(r.is).HasLabel(l) && rr.cmd.auto == nil {
 			rr.label = l
 			break
 		}

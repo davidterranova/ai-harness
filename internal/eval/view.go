@@ -160,6 +160,11 @@ func (v View) Commit(ctx context.Context, sha string) (forge.Commit, error) {
 // Run reads an Actions run as it is now.
 func (v View) Run(ctx context.Context, id int64) (forge.Run, error) { return v.f.Run(ctx, id) }
 
+// ActiveRuns lists the active runs of a workflow file as they are now.
+func (v View) ActiveRuns(ctx context.Context, workflow string) ([]forge.Run, error) {
+	return v.f.ActiveRuns(ctx, workflow)
+}
+
 // CommitRuns, RunJobs and JobLog read a commit's runs, their jobs and a job's log as they are now.
 func (v View) CommitRuns(ctx context.Context, sha string) ([]forge.Run, error) {
 	return v.f.CommitRuns(ctx, sha)

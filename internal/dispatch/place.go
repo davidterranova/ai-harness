@@ -19,24 +19,11 @@ import (
 // entry state is the first state (a bug in Triage, EC-18), the board sync places it as before. It
 // returns the issue as it is now, and whether it placed it.
 func (s *Service) placeNew(ctx context.Context, is forge.Issue) (forge.Issue, bool, error) {
-	proj := s.States.Project
-	if !is.Open || is.IsPull || is.HasLabel(labelIgnore) || proj.Autonomy != project.AutonomyAuto {
+	p, ok := s.placement(is)
+	if !ok {
 		return is, false, nil
 	}
-	for _, l := range is.Labels {
-		if strings.HasPrefix(l, workflow.StatusPrefix) {
-			return is, false, nil
-		}
-	}
-	ch := proj.WorkflowFor(is.Labels, s.States.Catalog)
-	if ch.Problem != "" {
-		return is, false, nil // the board sync tells the ticket why
-	}
-	w, _ := s.States.Catalog.Get(ch.Ref)
-	entry := proj.EntryState(w)
-	if entry.ID == w.FirstState().ID {
-		return is, false, nil
-	}
+	ch, w, entry := p.choice, p.w, p.entry
 	if !is.HasLabel(ch.Ref.Label()) {
 		if err := s.addLabelByName(ctx, is.Number, ch.Ref.Label()); err != nil {
 			return is, false, fmt.Errorf("pin #%d to %s: %w", is.Number, ch.Ref, err)

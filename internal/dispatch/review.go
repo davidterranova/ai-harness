@@ -65,9 +65,9 @@ func (s *Service) Ticket(ctx context.Context, number int64) (int64, error) {
 }
 
 // nothingToReview reports whether the reviewer must not start: the ticket has no linked pull
-// request, or the engine already said so for this entry and nobody asked `/ai retry` since. It posts
-// the notice once, and touches no label: this is not a failed run.
-func (s *Service) nothingToReview(ctx context.Context, number, entry int64, comments []forge.Comment) (bool, error) {
+// request, or the engine already said so for this entry and nobody asked `/ai retry` since. notice is
+// what the job then posts, "" when it said so already; it touches no label: this is not a failed run.
+func (s *Service) nothingToReview(ctx context.Context, number, entry int64, comments []forge.Comment) (wait bool, notice string, err error) {
 	marker := fmt.Sprintf(noPRMarker, entry)
 	var noticed, retried int64 // id of the latest notice, and of the latest retry after it
 	for _, c := range comments {
@@ -84,16 +84,14 @@ func (s *Service) nothingToReview(ctx context.Context, number, entry int64, comm
 		}
 	}
 	if noticed != 0 && retried == 0 {
-		return true, nil // said so already; `/ai retry` starts the reviewer once a pull request exists
+		return true, "", nil // said so already; `/ai retry` starts the reviewer once a pull request exists
 	}
 	if _, err := s.pullForIssue(ctx, number); err == nil {
-		return false, nil
+		return false, "", nil
 	} else if !errors.Is(err, forge.ErrNotFound) {
-		return false, err
+		return false, "", err
 	}
-	body := fmt.Sprintf("**ai-harness**: there is nothing to review yet: no pull request is linked to this ticket. Open one whose description says `Closes #%d` (or whose branch is `ai/%d-…`), then comment `/ai retry` to start the reviewer.\n\n%s", number, number, marker)
-	_, err := s.T.Comment(ctx, number, body)
-	return true, err
+	return true, fmt.Sprintf("**ai-harness**: there is nothing to review yet: no pull request is linked to this ticket. Open one whose description says `Closes #%d` (or whose branch is `ai/%d-…`), then comment `/ai retry` to start the reviewer.\n\n%s", number, number, marker), nil
 }
 
 // reviewBodyLimit is how much of one review the implementer's next round gets. A review holds a

@@ -168,7 +168,7 @@ func (s *Service) handedFor(number int64, comments []forge.Comment, w workflow.W
 	var key moveKey
 	var refine workflow.State
 	for i := len(comments) - 1; i >= 0 && refine.ID == ""; i-- {
-		if comments[i].Author != s.Bot {
+		if comments[i].Author != s.Bot || unstarted(comments[i]) {
 			continue
 		}
 		m := runMarker.FindStringSubmatch(comments[i].Body)

@@ -238,7 +238,12 @@ func (t Ticket) accepted() []entry {
 			out = append(out, entry{key: "rounds", cmd: stop.Command(), does: does, then: then})
 		}
 	}
-	if working || (hook != nil && !paused) {
+	switch {
+	case t.has(LabelQueued): // the stop waits for a runner too, behind the commands posted before it
+		out = append(out, entry{key: "stop", cmd: "/ai stop",
+			does: "pause the agents on this ticket (adds `ai/paused`). It takes effect once a runner is free, before the state's agent starts. To cancel a waiting command, delete its comment.",
+			then: fmt.Sprintf("the ticket stays in **%s**, and its agent does not start until `/ai resume`.", t.State.Column)})
+	case working || (hook != nil && !paused):
 		out = append(out, entry{key: "stop", cmd: "/ai stop", does: "pause the agents on this ticket (adds `ai/paused`).",
 			then: fmt.Sprintf("the ticket stays in **%s**, and no agent runs until `/ai resume`.", t.State.Column)})
 	}
@@ -362,6 +367,7 @@ var labelRules = []struct {
 	{LabelWorking, "an agent is working. Wait for its report in a comment, or stop it.", []string{"stop"}},
 	{LabelPaused, "agents are paused on this ticket.", []string{"resume"}},
 	{LabelDeferred, "the agent waits for the usage limit to reset, and runs again by itself after it. Wait, or run it now.", []string{"retry"}},
+	{LabelQueued, "an agent run waits for a free runner and starts by itself. There is nothing to do for now. If this lasts, check the `agents` runs in the **Actions** tab, and that a runner is online.", []string{"stop"}},
 	{LabelFailed, "the last run failed. Read the failure comment, then run it again.", []string{"retry"}},
 	{LabelNeedsInput, "the agent asked a question. Answer in a plain comment (no `/ai`), or give instructions.", []string{"fix"}},
 }

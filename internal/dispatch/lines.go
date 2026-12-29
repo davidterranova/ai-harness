@@ -288,7 +288,7 @@ func (s *Service) askLine(ctx context.Context, number int64, cmd Command, pr for
 	}
 	keep := ""
 	for _, l := range []string{labelFailed, labelNeedsInput} {
-		if is.HasLabel(l) {
+		if nextactions.BeforeQueue(is).HasLabel(l) {
 			keep = l
 			break
 		}

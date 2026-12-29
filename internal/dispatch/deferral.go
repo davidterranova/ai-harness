@@ -181,7 +181,7 @@ func deferralPending(comments []forge.Comment, bot string, number int64, d defer
 			return false
 		}
 		entry, _ := strconv.ParseInt(m[2], 10, 64)
-		runs := runRecords(comments, bot, m[1], entry)
+		runs := claimRecords(comments, bot, m[1], entry)
 		return len(runs) > 0 && runs[len(runs)-1].comment.ID == d.comment.ID
 	case deferralFix:
 		tag := fmt.Sprintf(fixResumeFmt, number, d.entry, d.comment.ID)
@@ -518,13 +518,7 @@ func (s *Service) resumeCommand(ctx context.Context, ticket, known int64, knownC
 	if !is.Open || is.HasLabel(labelPaused) {
 		return nil // a closed ticket runs nothing; a paused one waits for `/ai resume`
 	}
-	var cmd Command
-	var why string
-	if d.auto != nil {
-		cmd, why, err = s.deferredAuto(ctx, is, d)
-	} else {
-		cmd, why, err = s.deferredCommand(ctx, is, d, comments)
-	}
+	cmd, why, err := s.commandOf(ctx, is, d, comments)
 	if err != nil {
 		return err
 	}
