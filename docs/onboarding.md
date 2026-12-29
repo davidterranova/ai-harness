@@ -7,7 +7,7 @@
 - **From the pinned release** (`HARNESS_VERSION` in the workflow files) the repository receives the engine (the `harness` CLI), the workflow catalog, the agents and the Claude Code version they use. Each job installs that release on the repository's own runner, checks it against the checksum pinned in `HARNESS_SHA256SUMS`, and runs it. There is no runner image and no registry credential. Changing the version changes all of it at once.
 - **The repository runs it on its own runners**, which `runners` in `.ai-harness/project.yaml` names (see [Runners](#runners)). The toolchain is the repository's too: its runner, its container image, or its setup commands.
 - **The repository owns** `.ai-harness/project.yaml` (its checks, its runners, its settings, and `workflows.enabled`, the workflows it uses) and its code.
-- **Generated files**, written by `harness onboard` into the onboarding pull request and then the repository's to edit: `.gitea/workflows/harness.yaml` and `.gitea/workflows/agents.yaml` (the two workflows that run the engine), `.gitea/workflows/harness-upgrade.yaml` (from a release after `v0.15.2`: [proposes newer releases](#upgrade-pull-requests)), `.gitea/ISSUE_TEMPLATE/<workflow>.md` (one issue template per workflow) and, from a release after `v0.19.0`, `.ai-harness/generated.sha256` ([the record of the others](#the-record-of-the-generated-files), not to be edited).
+- **Generated files**, written by `harness onboard` into the onboarding pull request and then the repository's to edit: `.gitea/workflows/harness.yaml` and `.gitea/workflows/agents.yaml` (the two workflows that run the engine), `.gitea/workflows/harness-upgrade.yaml` (from a release after `v0.15.2`: [proposes newer releases](#upgrade-pull-requests)), `.gitea/ISSUE_TEMPLATE/<workflow>.md` (one issue template per workflow) and, from a release after `v0.20.0`, `.ai-harness/generated.sha256` ([the record of the others](#the-record-of-the-generated-files), not to be edited).
 - **Secrets** connecting the two: `AI_BOT_TOKEN` and the Claude credential, `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY` as the repository's `claude.auth` says, and, only if the release host requires sign-in, `HARNESS_DOWNLOAD_TOKEN` (see [Secrets](#secrets)). **Variables**: `HARNESS_BOT_LOGIN`, `HARNESS_ALLOWED_USERS` and, when needed, `HARNESS_PAUSED` or `HARNESS_DOWNLOAD_URL` (a mirror of the releases). The bot account is `ai-bot`.
 - **Reconcile maintains** the `status/*`, `workflow/*` and `ai/*` labels and the boards, so they follow the workflows the repository enables.
 - **ai-harness keeps no record of the repository.** Onboarding and upgrading change the target repository only; what it runs is in its own workflow files and `.ai-harness/project.yaml`. Anyone can onboard a repository from a release of the harness without a change to `ai-harness`.
@@ -313,7 +313,7 @@ The repository installs the release pinned in its workflow files (`HARNESS_VERSI
 
 ### Upgrade pull requests
 
-From a release after `v0.15.2`, the repository looks for a newer release by itself. Every half hour (once a day up to `v0.19.0`), or when you run it by hand (Actions → `harness-upgrade`), a job on the `runners.sync` runner compares the installed release with the newest one, and the bot opens the upgrade's pull request. Nothing is merged for you, unless you [let the bot merge](#let-the-bot-merge):
+From a release after `v0.15.2`, the repository looks for a newer release by itself. Every half hour (once a day up to `v0.20.0`), or when you run it by hand (Actions → `harness-upgrade`), a job on the `runners.sync` runner compares the installed release with the newest one, and the bot opens the upgrade's pull request. Nothing is merged for you, unless you [let the bot merge](#let-the-bot-merge):
 
 - **Merge it** to upgrade, after reading the release notes it links. Its description lists the `optional` ones of the releases it brings, which the repository works without; when they cannot be read, it says so and why.
 - **Close it** to decline that release. It is not proposed again; the next release is. `harness upgrade` by hand still opens it.
@@ -336,7 +336,7 @@ A repository onboarded before gets the job with one last upgrade by hand.
 
 ### Let the bot merge
 
-From a release after `v0.19.0`, `upgrades: auto` in `.ai-harness/project.yaml` lets the bot merge its own upgrade pull request. The default stays `propose`. Set `auto` only once the repository runs such a release: an older one refuses the value, and its jobs fail.
+From a release after `v0.20.0`, `upgrades: auto` in `.ai-harness/project.yaml` lets the bot merge its own upgrade pull request. The default stays `propose`. Set `auto` only once the repository runs such a release: an older one refuses the value, and its jobs fail.
 
 Each run of `harness-upgrade` looks at the open pull request, one opened under `propose` too, and merges it when all of this holds:
 
@@ -357,7 +357,7 @@ upgrades_min_age: 6h   # a duration such as 90m or 48h; 0, the default, does not
 - The bot then proposes and merges the newest release that has reached that age. When releases come out more often than that, the repository still moves, some releases behind. The job log names the newer releases that are still too young.
 - The age counts from the publication of the release on the release host. The job reads it from the host's list of releases: the API of Gitea (`/api/v1/repos/<owner>/<repo>/releases`) or of GitHub. When the host, or the mirror in `HARNESS_DOWNLOAD_URL`, gives no list or no publication dates, the job fails, says why, and proposes and merges nothing.
 - A proposal to a younger release, opened before you set the age, waits until that release is old enough; nothing else is proposed meanwhile. Close it to decline that release and take an older one now. If that release is withdrawn from the host, close its proposal yourself: until then, or until a still newer release is old enough, it holds back the older ones.
-- It has no effect under `propose`. As for `auto`, set it only once the repository runs a release after `v0.19.0`: an older one refuses the key, and its jobs fail.
+- It has no effect under `propose`. As for `auto`, set it only once the repository runs a release after `v0.20.0`: an older one refuses the key, and its jobs fail.
 
 **What you give up.** The new release reaches the repository, and runs with its secrets, before any person there has reviewed it. And a bot that may merge can, through its token, merge any pull request: the engine merges only its own upgrade, but the protection no longer stops whoever holds the token. To undo an upgrade, revert its pull request.
 
@@ -428,7 +428,7 @@ Changing the generated files by hand leaves [their record](#the-record-of-the-ge
 
 ### The record of the generated files
 
-From a release after `v0.19.0`, `harness onboard` and `harness upgrade` also write `.ai-harness/generated.sha256`: one `<sha256>  <path>` line, the format of `sha256sum`, for each workflow file and issue template, as it was rendered. It leaves out itself and `project.yaml`, which is yours to edit. With it, a generated file that somebody edited or deleted can be told from one that only waits for a change of `project.yaml` to be rendered. To list the edited files yourself, run `sha256sum -c .ai-harness/generated.sha256` at the root of the repository.
+From a release after `v0.20.0`, `harness onboard` and `harness upgrade` also write `.ai-harness/generated.sha256`: one `<sha256>  <path>` line, the format of `sha256sum`, for each workflow file and issue template, as it was rendered. It leaves out itself and `project.yaml`, which is yours to edit. With it, a generated file that somebody edited or deleted can be told from one that only waits for a change of `project.yaml` to be rendered. To list the edited files yourself, run `sha256sum -c .ai-harness/generated.sha256` at the root of the repository.
 
 Do not edit the record, not even after a hand edit of a generated file: each upgrade writes it again. A repository gets it with its first upgrade to such a release.
 

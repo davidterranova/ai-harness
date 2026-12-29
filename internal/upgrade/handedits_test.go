@@ -63,7 +63,7 @@ func TestHandEdits(t *testing.T) {
 			f.files[bugForm] = "mine"
 		}, []string{bugForm}},
 		{"a file that already holds the target's content", func(t *testing.T, f *fakeAdmin) {
-			f.files[harnessFile] = target(t, f, "v0.21.0")[harnessFile]
+			f.files[harnessFile] = target(t, f, "v0.22.0")[harnessFile]
 		}, nil},
 		{"a file the upgrade does not write", func(_ *testing.T, f *fakeAdmin) {
 			f.files[ProjectFile] = strings.Replace(customProject, "    bug: 1\n", "", 1)
@@ -75,9 +75,9 @@ func TestHandEdits(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			f := onboarded(t, "v0.20.0")
+			f := onboarded(t, "v0.21.0")
 			tt.edit(t, f)
-			got, err := HandEdits(context.Background(), f, "main", target(t, f, "v0.21.0"))
+			got, err := HandEdits(context.Background(), f, "main", target(t, f, "v0.22.0"))
 			if err != nil || !slices.Equal(got, tt.want) {
 				t.Errorf("HandEdits = %v, %v, want %v", got, err, tt.want)
 			}
@@ -98,7 +98,7 @@ func unrecord(f *fakeAdmin, path string) {
 
 func TestHandEditsWithoutARecord(t *testing.T) {
 	f := onboarded(t, onboard.LastWithoutRecord)
-	got, err := HandEdits(context.Background(), f, "main", target(t, f, "v0.20.0"))
+	got, err := HandEdits(context.Background(), f, "main", target(t, f, "v0.21.0"))
 	if !errors.Is(err, ErrNoRecord) || got != nil {
 		t.Errorf("HandEdits = %v, %v, want ErrNoRecord", got, err)
 	}
@@ -118,9 +118,9 @@ func (u unreadable) FileContent(ctx context.Context, branch, path string) (strin
 }
 
 func TestHandEditsReportsAFailedRead(t *testing.T) {
-	f := onboarded(t, "v0.20.0")
+	f := onboarded(t, "v0.21.0")
 	for _, path := range []string{onboard.RecordFile, featureForm} {
-		_, err := HandEdits(context.Background(), unreadable{f, path}, "main", target(t, f, "v0.21.0"))
+		_, err := HandEdits(context.Background(), unreadable{f, path}, "main", target(t, f, "v0.22.0"))
 		if err == nil || errors.Is(err, ErrNoRecord) || !strings.Contains(err.Error(), path) || !strings.Contains(err.Error(), "502") {
 			t.Errorf("%s: err = %v", path, err)
 		}
@@ -132,22 +132,22 @@ func TestHandEditsReportsAFailedRead(t *testing.T) {
 func TestUpgradeWritesTheRecord(t *testing.T) {
 	ctx := context.Background()
 	f := onboarded(t, onboard.LastWithoutRecord)
-	if _, err := Run(ctx, f, catalog(t), opts("v0.20.0")); err != nil {
+	if _, err := Run(ctx, f, catalog(t), opts("v0.21.0")); err != nil {
 		t.Fatal(err)
 	}
-	written := f.commits["harness/upgrade-v0.20.0"]
-	if written[onboard.RecordFile] != target(t, f, "v0.20.0")[onboard.RecordFile] {
+	written := f.commits["harness/upgrade-v0.21.0"]
+	if written[onboard.RecordFile] != target(t, f, "v0.21.0")[onboard.RecordFile] {
 		t.Errorf("the record is not the one of the rendered files:\n%s", written[onboard.RecordFile])
 	}
 	if !strings.Contains(f.Pulls[0].Body, "- `"+onboard.RecordFile+"`\n") {
 		t.Errorf("the pull request does not list the record:\n%s", f.Pulls[0].Body)
 	}
 	maps.Copy(f.files, written) // merged
-	if got, err := HandEdits(ctx, f, "main", target(t, f, "v0.21.0")); err != nil || len(got) != 0 {
+	if got, err := HandEdits(ctx, f, "main", target(t, f, "v0.22.0")); err != nil || len(got) != 0 {
 		t.Errorf("after the merge: %v, %v", got, err)
 	}
 	f.files[harnessFile] += "# restored in the pull request\n"
-	if got, err := HandEdits(ctx, f, "main", target(t, f, "v0.21.0")); err != nil || !slices.Equal(got, []string{harnessFile}) {
+	if got, err := HandEdits(ctx, f, "main", target(t, f, "v0.22.0")); err != nil || !slices.Equal(got, []string{harnessFile}) {
 		t.Errorf("after an edit: %v, %v", got, err)
 	}
 }

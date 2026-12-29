@@ -118,7 +118,7 @@ func (p openProposal) holds(ctx context.Context, f forge.Admin, opt Options) (re
 	case proposalStale: // it was not made again: this run opened it, and base has just changed
 		waits = append(waits, "The next run makes it again: "+p.check.why+".")
 	}
-	if p.pr.Draft {
+	if p.pr.Draft || p.check.state == proposalDraft {
 		reasons = append(reasons, "It is a draft: mark it ready for review.")
 	}
 	reasons = append(reasons, blockingNotes(opt.Harness, p.current, opt.Version)...)

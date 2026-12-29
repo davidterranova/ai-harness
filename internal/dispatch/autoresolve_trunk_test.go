@@ -95,6 +95,7 @@ func TestAutoResolveOnTheTrunkNeedsAConfirmedConflict(t *testing.T) {
 		trial gitops.MergeResult
 	}{
 		"being checked or not computed": {state: forge.MergeUnknown, trial: gitops.MergeResult{Conflicts: []string{"a.go"}}},
+		"a draft with no state":         {state: forge.MergeDraft, trial: gitops.MergeResult{Conflicts: []string{"a.go"}}},
 		"clean":                         {state: forge.MergeClean, trial: gitops.MergeResult{Conflicts: []string{"a.go"}}},
 		"a clean trial merge":           {state: forge.MergeConflict, trial: gitops.MergeResult{Merged: true}},
 	}
