@@ -36,6 +36,8 @@ func pictureSetup(t *testing.T, render string) (*forge.Memory, *Service, *stepRu
 	t.Helper()
 	runner := &stepRunner{steps: []runStep{{res: uxReportOf("none — no screen")}}}
 	mem, svc := uxSetup(t, runner, project.AutonomyStandard)
+	// A task holds the time of earlier runs, and a test compares the tasks of two setups.
+	svc.Now = func() time.Time { return time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC) }
 	if ran, err := svc.RunState(context.Background(), 5); err != nil || !ran {
 		t.Fatalf("refinement: RunState = %t, %v", ran, err)
 	}
