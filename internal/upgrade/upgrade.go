@@ -13,6 +13,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 
 	"gopkg.in/yaml.v3"
 
@@ -45,7 +46,7 @@ type Options struct {
 	// LatestWorkflows makes every enabled workflow follow its latest version, a pinned one too. An
 	// upgrade from a release up to onboard.LastNumbered does it without being asked, once.
 	LatestWorkflows bool
-	// Propose is the run of the repository's own daily job: it opens nothing when project.yaml says
+	// Propose is the run of the repository's own job: it opens nothing when project.yaml says
 	// upgrades: off or when a person closed the pull request to Version without merging it, makes the
 	// bot's own again when it went stale, and closes the bot's pull requests to older releases once the
 	// one to Version is open. When project.yaml says upgrades: auto, it also merges that one, if nothing
@@ -137,6 +138,11 @@ func run(ctx context.Context, f forge.Admin, cat workflow.Catalog, opt Options) 
 	if opt.Propose {
 		if stop, err := declined(ctx, f, proj, opt, &rep); stop || err != nil {
 			return rep, err
+		}
+		if proj.UpgradesAuto && proj.UpgradesMinAge > 0 {
+			if stop, err := newerWaits(ctx, f, proj.UpgradesMinAge, opt, &rep); stop || err != nil {
+				return rep, err
+			}
 		}
 	}
 	if opt.Agents != nil {
@@ -413,20 +419,53 @@ func declined(ctx context.Context, f forge.Admin, proj project.Config, opt Optio
 	return false, nil
 }
 
-// supersede closes the bot's open pull requests to releases older than the one of pr, each with a
-// comment that links pr. Their branches stay, with what a person may have pushed there.
-func supersede(ctx context.Context, f forge.Admin, opt Options, pr forge.PullRequest, rep *Report) error {
+// newerWaits reports whether the bot has an open proposal to a release newer than the target, which is
+// the newest one that has reached the minimum age: the proposal was opened before the age was set, or
+// before it was raised. It waits for its own age, and no second proposal is opened beside it.
+func newerWaits(ctx context.Context, f forge.Admin, minAge time.Duration, opt Options, rep *Report) (bool, error) {
+	open, err := botProposals(ctx, f)
+	if err != nil {
+		return false, err
+	}
+	for _, pr := range open {
+		tag := strings.TrimPrefix(pr.Head, BranchPrefix)
+		if onboard.Newer(tag, opt.Version) {
+			rep.PullURL = pr.URL
+			rep.stop(opt, OutcomeWaits, "%s moves the repository to %s, which waits to be %s old (upgrades_min_age); %s is not proposed beside it", pr.URL, tag, minAge, opt.Version)
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// botProposals lists the open upgrade pull requests of the bot, to any release.
+func botProposals(ctx context.Context, f forge.Admin) ([]forge.PullRequest, error) {
 	bot, err := f.Login(ctx)
 	if err != nil {
-		return fmt.Errorf("read the bot's login: %w", err)
+		return nil, fmt.Errorf("read the bot's login: %w", err)
 	}
 	open, err := f.ListPullRequests(ctx)
 	if err != nil {
-		return fmt.Errorf("list the open pull requests: %w", err)
+		return nil, fmt.Errorf("list the open pull requests: %w", err)
+	}
+	var own []forge.PullRequest
+	for _, pr := range open {
+		if strings.HasPrefix(pr.Head, BranchPrefix) && !pr.Fork && strings.EqualFold(pr.Author, bot) {
+			own = append(own, pr)
+		}
+	}
+	return own, nil
+}
+
+// supersede closes the bot's open pull requests to releases older than the one of pr, each with a
+// comment that links pr. Their branches stay, with what a person may have pushed there.
+func supersede(ctx context.Context, f forge.Admin, opt Options, pr forge.PullRequest, rep *Report) error {
+	open, err := botProposals(ctx, f)
+	if err != nil {
+		return err
 	}
 	for _, old := range open {
-		tag, ok := strings.CutPrefix(old.Head, BranchPrefix)
-		if !ok || old.Fork || !strings.EqualFold(old.Author, bot) || !onboard.Newer(opt.Version, tag) {
+		if !onboard.Newer(opt.Version, strings.TrimPrefix(old.Head, BranchPrefix)) {
 			continue
 		}
 		if err := closeReplaced(ctx, f, old, fmt.Sprintf("Replaced by %s, which moves this repository to `%s`. The branch `%s` is kept.", pr.URL, opt.Version, old.Head)); err != nil {

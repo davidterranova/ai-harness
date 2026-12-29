@@ -313,7 +313,7 @@ The repository installs the release pinned in its workflow files (`HARNESS_VERSI
 
 ### Upgrade pull requests
 
-From a release after `v0.15.2`, the repository looks for a newer release by itself. Once a day, or when you run it by hand (Actions → `harness-upgrade`), a job on the `runners.sync` runner compares the installed release with the newest one, and the bot opens the upgrade's pull request. Nothing is merged for you, unless you [let the bot merge](#let-the-bot-merge):
+From a release after `v0.15.2`, the repository looks for a newer release by itself. Every half hour (once a day up to `v0.19.0`), or when you run it by hand (Actions → `harness-upgrade`), a job on the `runners.sync` runner compares the installed release with the newest one, and the bot opens the upgrade's pull request. Nothing is merged for you, unless you [let the bot merge](#let-the-bot-merge):
 
 - **Merge it** to upgrade, after reading the release notes it links. Its description lists the `optional` ones of the releases it brings, which the repository works without; when they cannot be read, it says so and why.
 - **Close it** to decline that release. It is not proposed again; the next release is. `harness upgrade` by hand still opens it.
@@ -329,6 +329,7 @@ To know before you leave it on:
 - On GitHub, the App needs the **Workflows** permission, as for `/ai apply-ci`. Without it the upgrade is refused.
 - A refused upgrade opens no pull request. The bot opens one issue per cause instead, and the job succeeds: an open ticket on a workflow version the release drops, a model alias that is gone, another setting of `project.yaml` the release refuses, or a bot that may not change the workflow files. The issue says what to do and carries `harness/ignore`, so no agent picks it up. Later runs keep it up to date. Close it once the cause is gone: the bot does not, and it opens a new one if you close it while the cause remains. The job still fails on any other error, or when it cannot write the issue. By hand, a refused `harness upgrade` fails and opens no issue.
 - With `HARNESS_DOWNLOAD_URL`, the mirror's URL must end in `/download`, and the page beside it, `/latest`, must redirect to `/tag/<newest release>`, as on Gitea and GitHub. Otherwise the job fails; set `upgrades: off`.
+- The job runs about 1,440 times a month, whatever `upgrades` says. Most runs end in seconds, but on a private GitHub repository with GitHub-hosted runners each one is billed at least one minute: a self-hosted runner in `runners.sync` avoids that.
 - GitHub stops scheduled workflows in a public repository after 60 days without activity.
 
 A repository onboarded before gets the job with one last upgrade by hand.
@@ -345,6 +346,18 @@ Each run of `harness-upgrade` looks at the open pull request, one opened under `
 - **No generated file was edited by hand** on the default branch, as [the record](#the-record-of-the-generated-files) tells. With no record yet, merge one upgrade by hand: it creates the record.
 
 Otherwise the pull request stays open, and the bot says why in a comment, once for each reason and head. What passes by itself (CI still running, a conflict check that has not finished, a push during the run) is only in the job log, and the next run looks again. The log of every run ends with an `Outcome:` line, or with a `Blocked` line that names the issue. To prevent a merge, close the pull request, which declines the release, push a commit to it, or set `upgrades: propose`.
+
+**A minimum age.** To let a release prove itself elsewhere first, set how long it must have been published before the bot takes it:
+
+```yaml
+upgrades: auto
+upgrades_min_age: 6h   # a duration such as 90m or 48h; 0, the default, does not wait
+```
+
+- The bot then proposes and merges the newest release that has reached that age. When releases come out more often than that, the repository still moves, some releases behind. The job log names the newer releases that are still too young.
+- The age counts from the publication of the release on the release host. The job reads it from the host's list of releases: the API of Gitea (`/api/v1/repos/<owner>/<repo>/releases`) or of GitHub. When the host, or the mirror in `HARNESS_DOWNLOAD_URL`, gives no list or no publication dates, the job fails, says why, and proposes and merges nothing.
+- A proposal to a younger release, opened before you set the age, waits until that release is old enough; nothing else is proposed meanwhile. Close it to decline that release and take an older one now.
+- It has no effect under `propose`. As for `auto`, set it only once the repository runs a release after `v0.19.0`: an older one refuses the key, and its jobs fail.
 
 **What you give up.** The new release reaches the repository, and runs with its secrets, before any person there has reviewed it. And a bot that may merge can, through its token, merge any pull request: the engine merges only its own upgrade, but the protection no longer stops whoever holds the token. To undo an upgrade, revert its pull request.
 
