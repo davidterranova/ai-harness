@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"sync"
 	"syscall"
+	"time"
 )
 
 // prSetChildSubreaper is PR_SET_CHILD_SUBREAPER of prctl(2).
@@ -30,26 +31,85 @@ func startOwnGroup(cmd *exec.Cmd) {
 	cmd.SysProcAttr.Setpgid = true
 }
 
-// running are the CLI processes of calls still in progress: reap leaves them, and what they started,
-// alone.
+// running are the CLI processes of calls still in progress: reap and collectExited leave them, and
+// what they started, alone.
 var running sync.Map
 
-func track(pid int)   { running.Store(pid, true) }
+// starting is held from the start of a CLI until it is in running, and during each pass of
+// collectExited, so that no pass takes a CLI for an orphan, however fast it exits.
+var starting sync.Mutex
+
+// start starts the CLI of a call and records it in running.
+func start(cmd *exec.Cmd) error {
+	starting.Lock()
+	defer starting.Unlock()
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	running.Store(cmd.Process.Pid, true)
+	return nil
+}
+
 func untrack(pid int) { running.Delete(pid) }
 
-// strays are the engine's children outside its own process group: the CLI of a call, the sandbox of
-// a check (which runs in a group of its own), and an orphan a call left, reparented to the engine as a
-// subreaper. runAndReap takes them before it starts the CLI, so reap leaves alone every one that was
-// there before the call.
+// strays are the engine's live children outside its own process group: the CLI of a call, the sandbox
+// of a check (which runs in a group of its own), and an orphan a call left, reparented to the engine as
+// a subreaper. runAndReap takes them before it starts the CLI, so collect and reap leave alone every one
+// that was there before the call. A zombie is no stray: nothing else waits for it (#697).
 func strays() map[int]bool {
 	self, group := os.Getpid(), syscall.Getpgrp()
 	out := map[int]bool{}
 	for p, st := range processes() {
-		if st.ppid == self && st.pgid != group {
+		if st.ppid == self && st.pgid != group && !st.zombie() {
 			out[p] = true
 		}
 	}
 	return out
+}
+
+// collectEvery is how often collect looks for orphans that have exited.
+var collectEvery = time.Second
+
+// collect waits for the orphans the engine adopted that have exited, so that they do not stay zombies
+// for as long as a call runs: once before it returns, then every collectEvery until stop is called.
+// When stop returns, no pass runs any more (#697).
+func collect(before map[int]bool) (stop func()) {
+	collectExited(before)
+	quit, done := make(chan struct{}), make(chan struct{})
+	tick := time.NewTicker(collectEvery)
+	go func() {
+		defer close(done)
+		defer tick.Stop()
+		for {
+			select {
+			case <-quit:
+				return
+			case <-tick.C:
+				collectExited(before)
+			}
+		}
+	}()
+	return func() {
+		close(quit)
+		<-done
+	}
+}
+
+// collectExited waits, once, for each zombie child of the engine that reap would take after the call:
+// outside the engine's group (git waits for its own), not a stray from before the call (before) and not
+// the CLI of a call. It signals nothing. It names each pid, never any child, so that os/exec keeps the
+// exit status of what the engine started.
+func collectExited(before map[int]bool) {
+	starting.Lock()
+	defer starting.Unlock()
+	self, group := os.Getpid(), syscall.Getpgrp()
+	for p, st := range processes() {
+		if _, live := running.Load(p); st.zombie() && st.ppid == self && st.pgid != group && !live && !before[p] {
+			var ws syscall.WaitStatus
+			// An error means the zombie is gone already: there is nothing left to collect.
+			_, _ = syscall.Wait4(p, &ws, syscall.WNOHANG, nil)
+		}
+	}
 }
 
 // reap kills every process the call left alive once the CLI (pid) has exited, whatever the outcome:
@@ -97,12 +157,21 @@ func reap(pid int, before map[int]bool) {
 	}
 }
 
-type procStat struct{ ppid, pgid int }
+type procStat struct {
+	state      byte
+	ppid, pgid int
+}
 
-// processes maps the pid of each process of /proc to its parent's pid and its process group.
+// zombie says that the process has exited and waits for its parent to collect it.
+func (s procStat) zombie() bool { return s.state == 'Z' }
+
+// procDir is where processes reads; a test points it elsewhere.
+var procDir = "/proc"
+
+// processes maps the pid of each process of /proc to its state, its parent's pid and its process group.
 func processes() map[int]procStat {
 	out := map[int]procStat{}
-	entries, err := os.ReadDir("/proc")
+	entries, err := os.ReadDir(procDir)
 	if err != nil {
 		return out
 	}
@@ -111,7 +180,7 @@ func processes() map[int]procStat {
 		if err != nil {
 			continue
 		}
-		b, err := os.ReadFile(filepath.Join("/proc", e.Name(), "stat"))
+		b, err := os.ReadFile(filepath.Join(procDir, e.Name(), "stat"))
 		if err != nil {
 			continue // it has exited since
 		}
@@ -127,7 +196,7 @@ func processes() map[int]procStat {
 		ppid, err1 := strconv.Atoi(string(f[1]))
 		pgid, err2 := strconv.Atoi(string(f[2]))
 		if err1 == nil && err2 == nil {
-			out[pid] = procStat{ppid: ppid, pgid: pgid}
+			out[pid] = procStat{state: f[0][0], ppid: ppid, pgid: pgid}
 		}
 	}
 	return out
