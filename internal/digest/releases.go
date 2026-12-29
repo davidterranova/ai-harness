@@ -11,12 +11,16 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/relnotes"
 )
 
 // The release files of a checkout, as release/cut.sh names them.
 const (
 	ReleasesFile = "docs/releases.md"
 	NotesDir     = "docs/releases.d"
+	// pointer is the one line under "## Unreleased" that is no entry.
+	pointer = "Pending release notes are in `docs/releases.d/`, one file per change: the release gathers them into its section below."
 )
 
 // ReleaseSource reads the tags of the repository the digest covers (forge.Files).
@@ -37,8 +41,8 @@ type Pending struct {
 	// Notes are the paths of the release notes, in the cut's order: by descending issue number, then
 	// by name (<issue>.md first).
 	Notes []string
-	// Carried counts the top-level list items (lines starting with "- " or "* ") under the first
-	// "## Unreleased" heading, up to the next "## " heading. The pointer line is none.
+	// Carried counts the entries (relnotes.Entries) under the first "## Unreleased" heading, up to the
+	// next "## " heading. The pointer line is none.
 	Carried int
 	// Refused says, one sentence each, what the cut would refuse; none of it is counted.
 	Refused []string
@@ -58,11 +62,21 @@ func CountPending(checkout fs.FS) (Pending, error) {
 	if err != nil {
 		return Pending{}, err
 	}
-	carried, ok := carriedEntries(string(raw))
+	carried, ok := unreleased(string(raw))
 	if !ok {
 		p.Refused = append(p.Refused, fmt.Sprintf("`%s` has no `## Unreleased` heading", ReleasesFile))
 	}
-	p.Carried = carried
+	before, entries := relnotes.Entries(carried)
+	if before != "" {
+		p.Refused = append(p.Refused, fmt.Sprintf("the text %q under the `## Unreleased` heading of `%s` is in no entry", firstLine(before), ReleasesFile))
+	}
+	for _, e := range entries {
+		if e.Level == relnotes.Unreadable {
+			p.Refused = append(p.Refused, fmt.Sprintf("the entry %q under the `## Unreleased` heading of `%s` has no readable action level", firstLine(e.Text), ReleasesFile))
+			continue
+		}
+		p.Carried++
+	}
 	return p, nil
 }
 
@@ -89,6 +103,15 @@ func pendingNotes(checkout fs.FS) (Pending, error) {
 		}
 		if !hasText(string(raw)) {
 			p.Refused = append(p.Refused, fmt.Sprintf("the release note `%s` holds no entry", file))
+			continue
+		}
+		before, entries := relnotes.Entries(string(raw))
+		if before != "" || len(entries) != 1 {
+			p.Refused = append(p.Refused, fmt.Sprintf("the release note `%s` is not one entry", file))
+			continue
+		}
+		if entries[0].Level == relnotes.Unreadable {
+			p.Refused = append(p.Refused, fmt.Sprintf("the release note `%s` has no readable action level", file))
 			continue
 		}
 		notes = append(notes, name)
@@ -133,9 +156,9 @@ func splitNote(name string) (issue, suffix string) {
 	return issue, "." + rest
 }
 
-// carriedEntries counts the top-level list items under the first "## Unreleased" heading, and reports
-// false when there is no such heading.
-func carriedEntries(releases string) (int, bool) {
+// unreleased is the text under the first "## Unreleased" heading, up to the next "## " heading and
+// without the pointer line. It reports false when there is no such heading.
+func unreleased(releases string) (string, bool) {
 	lines := strings.Split(releases, "\n")
 	start := -1
 	for i, l := range lines {
@@ -145,18 +168,18 @@ func carriedEntries(releases string) (int, bool) {
 		}
 	}
 	if start < 0 {
-		return 0, false
+		return "", false
 	}
-	n := 0
+	var body []string
 	for _, l := range lines[start+1:] {
 		if strings.HasPrefix(l, "## ") {
 			break
 		}
-		if strings.HasPrefix(l, "- ") || strings.HasPrefix(l, "* ") {
-			n++
+		if l != pointer {
+			body = append(body, l)
 		}
 	}
-	return n, true
+	return strings.Join(body, "\n"), true
 }
 
 // Releases is the digest's release section: what waits for a release in the checkout the digest
