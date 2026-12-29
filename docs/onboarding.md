@@ -31,7 +31,7 @@ A maintainer onboards a Gitea or a GitHub repository from `ai-harness` alone: no
    | `version` | no | The harness release the repository installs, `v0.14.1` or later. Default: the engine's version. `image-tag`, its old name, is still accepted, and the reply notes it. |
    | `claude-auth` | no | `oauth_token` (default) or `api_key`. |
    | `runs-on-agent` | no | Runner labels of the agent job, comma-separated. Default `ubuntu-latest`. |
-   | `runs-on-sync` | no | Runner labels of the board-sync job, comma-separated. Default `ubuntu-latest`. |
+   | `runs-on-sync` | no | Runner labels of the light jobs, comma-separated: the board sync and the decision before an agent job. Default `ubuntu-latest`. |
    | `agent-container` | no | An image the agent job runs in, with the repository's toolchain. Default: none. |
    | `setup` | no | One command per line, run in the agent job before the agents. Default: none. |
 
@@ -100,7 +100,7 @@ runners:
     options: --privileged               # optional, after v0.16.0: the docker options of the container
     setup:                              # optional: commands run before the agents, in order
       - go install honnef.co/go/tools/cmd/staticcheck@2025.1
-  sync:                                 # the board-sync job (harness.yaml)
+  sync:                                 # the light jobs: board sync (harness.yaml), the decision before an agent job (agents.yaml)
     runs_on: ubuntu-latest
     container: ""                       # optional
 ```
@@ -108,6 +108,11 @@ runners:
 `harness onboard` writes the section from `--runs-on-agent`, `--runs-on-sync`, `--agent-container`, `--agent-container-options` and `--setup` (repeatable), and the workflows follow it. A change to `runners` takes effect when the workflows are rendered again, with `harness upgrade`. `ubuntu-latest` is a GitHub-hosted runner on GitHub, and a label of your own runners on Gitea.
 
 **What a runner needs.** On amd64 or arm64, `sh`, `curl`, `tar`, `git`, and `sha256sum` or `shasum`. The board-sync job runs on Linux or macOS. The agent job runs on **Linux only**, and also needs `bash` (the Claude Code installer runs in it), the repository's toolchain, and the sandbox's prerequisites: `bwrap` (the `bubblewrap` package) and user namespaces that `bwrap` may create ([The sandbox](usage/security.md#the-sandbox), and [below](#the-sandbox-on-the-agent-runner)). When `container` is set, the image needs the same tools, and the runner must be able to run containers. The first step of each job, *Install the harness*, downloads the release for the runner's system and architecture, checks it, and puts `harness` on the path. The Claude Code version the release pins is installed by the engine, in the agent job, only when an agent is about to run: most events start none, and the download is large (from 20 seconds to a few minutes). An install of the harness is kept in the runner's tool cache, so a runner that keeps its cache downloads a release once.
+
+**Give `runners.sync` a light runner of its own.** From a release after `v0.21.0`, each event of `agents.yaml` first runs a short decision job, `plan`, on `runners.sync`, and takes an agent runner only when work is due; the issue events of one ticket are merged, with at most one run in progress and one waiting ([The decision before an agent job](usage/configuration.md#the-decision-before-an-agent-job)). This means one more job on `runners.sync` per event, besides the board sync. It needs what the board-sync job needs: no `bwrap`, no toolchain and no Claude credential, on Linux or macOS. Two conditions:
+
+- The gain needs `runners.sync` to name other runners than `runners.agent`: with the same runners, the decisions take the agents' slots.
+- Agents no longer start while no `runners.sync` runner is available, since every event waits for its decision.
 
 **The toolchain** comes from one of three places:
 
@@ -216,7 +221,7 @@ Useful flags:
 | `--workflows feature,bug` | `feature` | Workflows to enable; the first is the default. Each is written as `latest`, so new tickets follow its newest version (a release up to `v0.15.1` reads only numbers, and gets the newest number). `bug` reproduces bugs with a failing test before fixing them, so it needs a repository with tests; its latest version, `bug@2`, also lets the engine move a bug from Confirm to Fix by itself under `autonomy: auto` ([usage](usage/involvement-level.md#involvement-level)). |
 | `--version vX.Y.Z` | the engine's `harness version` | The harness release the repository installs. It must be a release of `v0.14.1` or later: the generated workflows need its engine, which installs the Claude Code CLI when an agent is due. `--image-tag` is the old name, still accepted, with a deprecation note. |
 | `--runs-on-agent a,b` | `ubuntu-latest` | Runner labels of the agent job (`runners.agent.runs_on`). |
-| `--runs-on-sync a,b` | `ubuntu-latest` | Runner labels of the board-sync job (`runners.sync.runs_on`). |
+| `--runs-on-sync a,b` | `ubuntu-latest` | Runner labels of the light jobs: the board sync and the decision before an agent job (`runners.sync.runs_on`). |
 | `--agent-container <image>` | none | The image the agent job runs in, with the repository's toolchain (`runners.agent.container`). |
 | `--agent-container-options <options>` | none | The docker options of that container (`runners.agent.options`), such as `--privileged` ([when it is needed](#the-sandbox-on-the-agent-runner)). The `/onboard` form has no field for it. |
 | `--setup <cmd>` (repeatable) | none | A command the agent job runs before the agents (`runners.agent.setup`). |

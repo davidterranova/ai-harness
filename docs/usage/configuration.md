@@ -149,7 +149,7 @@ So `/ai retry --model xstrong` on the implementer shifts the scout's model for t
 
 ## Runners
 
-A repository says where its two harness jobs run with `runners` in `.ai-harness/project.yaml`. The section is optional; each part left out takes the default.
+A repository says where its harness jobs run with `runners` in `.ai-harness/project.yaml`. The section is optional; each part left out takes the default.
 
 ```yaml
 runners:
@@ -159,7 +159,7 @@ runners:
     options: --privileged               # optional, after v0.16.0: the docker options of the container; they replace those the templates choose
     setup:                              # optional: commands run before the agents, in order
       - go install honnef.co/go/tools/cmd/staticcheck@2025.1
-  sync:                                 # the board-sync job (harness.yaml)
+  sync:                                 # the light jobs: board sync (harness.yaml), the decision before an agent job (agents.yaml)
     runs_on: ubuntu-latest
     container: ""                       # optional
 ```
@@ -172,3 +172,19 @@ runners:
 | `runners.agent.setup` | Shell commands, run in order, in one step before the checkout. The board-sync job has no `setup`, and `validate` rejects one. | none |
 
 `runners` is read when the workflow files are rendered, by `harness onboard` and `harness upgrade`, so a change takes effect when the workflows are rendered again. The agent job's runner needs Linux on amd64 or arm64, with `sh`, `curl`, `tar`, `git`, `sha256sum` or `shasum`, `bwrap` and user namespaces allowed ([The sandbox](security.md#the-sandbox)), plus the toolchain the checks need; the board-sync job's runner may also be macOS, and needs no `bwrap`. See [Runners](../onboarding.md#runners), which also says what each kind of runner needs for the sandbox and what isolation to give the agent job.
+
+### The decision before an agent job
+
+From a release after `v0.21.0`, `agents.yaml` has two jobs, so that an event with nothing to do takes no agent runner:
+
+1. **`plan`**, on the `runners.sync` runner, decides whether work is due for the event's issue or pull request: a pending `/ai` command, what follows a close, a rework, a conflict to resolve, an agent to start, or a part to merge. It runs `harness dispatch --plan` ([Operator commands](operators.md#operator-commands)), which applies the rules of the dispatch and writes nothing. It gets the bot's credential, but neither the Claude credential nor the mock-up store's keys, and it ends within 10 minutes. Its log names the step that is due, or `none`.
+2. **`dispatch`**, on the `runners.agent` runner, starts when work is due, reads the ticket again and does the work. It is skipped when nothing is due. It also starts when the decision failed or ran out of time, and then reports as usual.
+
+What only a working copy can tell, such as whether a merge conflicts, counts as due, so some `dispatch` jobs still find nothing to do. A command from someone who may not command agents does not count.
+
+**Merged events.** The issue events of one ticket (opened, reopened, closed, a label added or removed) share a concurrency group: at most one `agents` run is in progress and one waits, the newest. The older waiting ones show as cancelled in the Actions tab, and nothing is lost, as a run reads the ticket's current state. A run in progress is never cancelled by a newer event: the newest event waits for it to end, up to 55 minutes. Each comment, review, line comment and closed pull request has a run of its own that no other event cancels, so `/ai stop` does not wait behind a run in progress.
+
+**Two conditions on `runners.sync`:**
+
+- The gain needs `runners.sync` to name **other runners than `runners.agent`**. With the same runners, each decision takes one of the agents' slots.
+- **No agent starts while no `runners.sync` runner is available**: every event, an `/ai` command included, waits for its decision first. `runners.sync` also gets one more short job per event of `agents.yaml`, which a private GitHub repository with GitHub-hosted runners is billed for.

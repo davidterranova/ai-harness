@@ -60,6 +60,7 @@ func waitingRecords(comments []forge.Comment, bot string) map[int64]int64 {
 // recorded waiting part change nothing (FR-26). Safe to run again: the board-sync job, the reconcile
 // and the agents job of both events may all see the same merge (NFR-2).
 func (s *Service) AfterClose(ctx context.Context, number int64) error {
+	s.enter(stepClose)
 	if s.States == nil {
 		return nil
 	}

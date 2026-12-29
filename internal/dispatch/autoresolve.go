@@ -329,6 +329,13 @@ func (s *Service) heldTold(comments []forge.Comment, a autoTrigger) bool {
 // holds it, it runs `/ai resolve-conflicts` with the
 // engine as requester, once for each tip of the base. It records nothing when it does not run (FR-8).
 func (s *Service) AutoResolve(ctx context.Context, ticket int64) error {
+	s.enter(stepConflict)
+	return s.autoResolve(ctx, ticket)
+}
+
+// autoResolve is AutoResolve within the step the job is in: AutoResolveAfterMerge runs it for each pull
+// request the merge concerns.
+func (s *Service) autoResolve(ctx context.Context, ticket int64) error {
 	if s.States == nil || s.States.Work == nil {
 		return nil
 	}
@@ -479,6 +486,7 @@ func (s *Service) claimAuto(ctx context.Context, ticket int64, a autoTrigger, lo
 // with its own checks; into the trunk, an unknown merge state is read again (conflictsWithTrunk). A pull
 // request that is not merged changes nothing.
 func (s *Service) AutoResolveAfterMerge(ctx context.Context, number int64) error {
+	s.enter(stepClose)
 	if s.States == nil || s.States.Work == nil {
 		return nil
 	}
@@ -513,7 +521,7 @@ func (s *Service) AutoResolveAfterMerge(ctx context.Context, number int64) error
 		if p.Base != base || !linked {
 			continue
 		}
-		if err := s.AutoResolve(ctx, ticket); err != nil {
+		if err := s.autoResolve(ctx, ticket); err != nil {
 			s.Log.Error("automatic resolve-conflicts failed", "issue", ticket, "pull", p.Number, "base", base, "agent", implementerAgent, "error", err)
 			errs = append(errs, fmt.Errorf("#%d: %w", ticket, err))
 		}

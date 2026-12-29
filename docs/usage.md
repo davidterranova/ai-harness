@@ -78,6 +78,7 @@ This is the guide to working with the ai-harness day to day: how a ticket moves,
   - [Delegation](usage/configuration.md#delegation)
     - [The scout](usage/configuration.md#the-scout)
   - [Runners](usage/configuration.md#runners)
+    - [The decision before an agent job](usage/configuration.md#the-decision-before-an-agent-job)
 - **[For operators and maintainers](usage/operators.md)**: the `harness` commands, the Makefile targets and the opt-in test suites.
   - [Operator commands](usage/operators.md#operator-commands)
     - [Timeouts reaching Gitea from macOS](usage/operators.md#timeouts-reaching-gitea-from-macos)
