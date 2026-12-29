@@ -81,7 +81,7 @@ func TestMemoryMergeThatDoesNotMerge(t *testing.T) {
 			head, _ := m.BranchHead(ctx, "head")
 			before, _ := m.BranchHead(ctx, "base")
 
-			err := m.MergePullRequest(ctx, pr.Number, head)
+			err := m.MergeWithCommit(ctx, pr.Number, head)
 
 			var refused *MergeRefusedError
 			if tt.refused != "" && (!errors.As(err, &refused) || refused.Reason != tt.refused) {
@@ -106,7 +106,7 @@ func TestMemoryMergeBringsTheChanges(t *testing.T) {
 		t.Fatal(err)
 	}
 	head, _ := m.BranchHead(ctx, "head")
-	if err := m.MergePullRequest(ctx, pr.Number, head); err != nil {
+	if err := m.MergeWithCommit(ctx, pr.Number, head); err != nil {
 		t.Fatal(err)
 	}
 	got := m.Files["base"]

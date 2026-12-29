@@ -18,6 +18,9 @@ import (
 // it into their descriptions. The dispatcher and the stale-run sweep both use it.
 type NextActions struct {
 	Catalog workflow.Catalog
+	// Enabled are the workflows of project.yaml (project.Config.Enabled): the `/ai migrate` line names
+	// the newest version of a ticket's workflow only when it is one of them. Without them it names none.
+	Enabled map[string]int
 	// Plans tells whether an agent refines or designs tickets (agent.Config.Plans); nil means none.
 	Plans func(agent string) bool
 	// Bot is the harness account: the block is written into the descriptions of its pull requests
@@ -81,7 +84,7 @@ func (n NextActions) ticket(ctx context.Context, t Forge, p *nextactions.Pulls, 
 		return nextactions.Ticket{}, false
 	}
 	tk := nextactions.Ticket{
-		Number: name, Workflow: w, State: state, Open: is.Open && !closed, Labels: is.Labels, Plans: n.Plans,
+		Number: name, Workflow: w, State: state, Newest: nextactions.Newest(n.Catalog, n.Enabled, w), Open: is.Open && !closed, Labels: is.Labels, Plans: n.Plans,
 	}
 	if tk.Open {
 		_, waits, err := nextactions.WaitsFor(ctx, t, is, w, state)
@@ -187,7 +190,7 @@ func (s *Service) next() (NextActions, bool) {
 	if s.States == nil {
 		return NextActions{}, false
 	}
-	return NextActions{Catalog: s.States.Catalog, Plans: s.Agents.Plans, Bot: s.Bot, Log: s.Log, Autonomy: s.TicketAutonomy, Approval: s.ApprovalRoute, OptIn: s.States.Project.OptInTests}, true
+	return NextActions{Catalog: s.States.Catalog, Enabled: s.States.Project.Enabled, Plans: s.Agents.Plans, Bot: s.Bot, Log: s.Log, Autonomy: s.TicketAutonomy, Approval: s.ApprovalRoute, OptIn: s.States.Project.OptInTests}, true
 }
 
 // withNext ends the description of a pull request the engine writes with the block of the ticket it

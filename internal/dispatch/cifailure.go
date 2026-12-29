@@ -45,12 +45,6 @@ type failedJob struct {
 	unsaved, cut bool
 }
 
-// isEngineWorkflow reports whether a workflow file is the engine's own (agents.yaml, the one that runs
-// `harness dispatch`): its runs never count as CI (FR-2, EC-11).
-func isEngineWorkflow(file string) bool {
-	return file == "agents.yaml" || file == "agents.yml"
-}
-
 // failedConclusion reports whether a run's or a job's conclusion counts as failed (A-6).
 func failedConclusion(c string) bool {
 	return c == forge.RunFailure || c == forge.RunTimedOut

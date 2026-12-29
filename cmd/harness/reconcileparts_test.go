@@ -119,7 +119,7 @@ func TestReconcilePartsPausedStillClosesMergedParts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := mem.MergePullRequest(ctx, pull, head); err != nil {
+	if err := mem.MergeWithCommit(ctx, pull, head); err != nil {
 		t.Fatal(err)
 	}
 	if err := reconcile("true", true); err != nil {

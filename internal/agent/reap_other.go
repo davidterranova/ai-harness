@@ -16,8 +16,13 @@ func startOwnGroup(cmd *exec.Cmd) {
 	cmd.SysProcAttr.Setpgid = true
 }
 
-func track(int)   {}
+// start starts the CLI of a call.
+func start(cmd *exec.Cmd) error { return cmd.Start() }
+
 func untrack(int) {}
+
+// collect does nothing: outside Linux the engine adopts no orphan.
+func collect(map[int]bool) (stop func()) { return func() {} }
 
 // strays is nil: outside Linux, reap kills the CLI's process group only.
 func strays() map[int]bool { return nil }

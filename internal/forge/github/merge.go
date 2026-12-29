@@ -10,39 +10,20 @@ import (
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 )
 
-// apiMergeability is what pulls/{n} says about merging the pull request.
-type apiMergeability struct {
-	Merged    bool  `json:"merged"`
-	Mergeable *bool `json:"mergeable"`
-	Head      struct {
-		SHA string `json:"sha"`
-	} `json:"head"`
-}
-
-// state is the merge state, as PullRequestMergeState documents it.
-func (m apiMergeability) state() forge.MergeState {
-	switch {
-	case m.Mergeable == nil:
-		return forge.MergeUnknown
-	case *m.Mergeable:
-		return forge.MergeClean
-	}
-	return forge.MergeConflict
-}
-
-func (c *Client) mergeability(ctx context.Context, number int64) (apiMergeability, error) {
-	var cur apiMergeability
+// mergeability reads what pulls/{n} says about merging the pull request.
+func (c *Client) mergeability(ctx context.Context, number int64) (apiPull, error) {
+	var cur apiPull
 	if err := c.do(ctx, http.MethodGet, c.repoPath("/pulls/%d", number), nil, &cur); err != nil {
-		return apiMergeability{}, fmt.Errorf("read the merge state of pull request #%d: %w", number, err)
+		return apiPull{}, fmt.Errorf("read the merge state of pull request #%d: %w", number, err)
 	}
 	return cur, nil
 }
 
-// MergePullRequest asks for a merge commit at the expected head. The call has no say on the head
+// MergeWithCommit asks for a merge commit at the expected head. The call has no say on the head
 // branch: GitHub keeps it unless the repository's own setting deletes the head branches of merged
 // pull requests. GitHub answers 405 for several causes at once, so the pull request is read again
 // after a refusal.
-func (c *Client) MergePullRequest(ctx context.Context, number int64, head string) error {
+func (c *Client) MergeWithCommit(ctx context.Context, number int64, head string) error {
 	if err := forge.CheckMergeHead(number, head); err != nil {
 		return err
 	}
@@ -59,7 +40,7 @@ func (c *Client) MergePullRequest(ctx context.Context, number int64, head string
 		return fmt.Errorf("merge pull request #%d: %s; then %w", number, api.Message, readErr)
 	}
 	return forge.MergeAnswer{
-		Reason: mergeReason(api), Says: mergeCause(api.Message), Merged: cur.Merged, Head: cur.Head.SHA, State: cur.state(),
+		Reason: mergeReason(api), Says: mergeCause(api.Message), Merged: cur.MergedAt != nil, Head: cur.Head.SHA, State: cur.mergeState(),
 	}.Err(number, head)
 }
 
@@ -93,4 +74,48 @@ func mergeReason(e *APIError) string {
 		return fmt.Sprintf("HTTP %d", e.Status)
 	}
 	return reason
+}
+
+// MergePullRequest merges a pull request at the commit head.
+func (c *Client) MergePullRequest(ctx context.Context, number int64, head string) error {
+	return forge.MergeAtHead(number, head, func() (forge.PullState, error) {
+		var p apiPull
+		if err := c.do(ctx, http.MethodGet, c.repoPath("/pulls/%d", number), nil, &p); err != nil {
+			return forge.PullState{}, err
+		}
+		return forge.PullState{Open: p.State == "open", Merged: p.MergedAt != nil, Draft: p.Draft, Head: p.Head.SHA, Merge: p.mergeState()}, nil
+	}, func(method forge.MergeMethod) error {
+		body := map[string]string{"sha": head, "merge_method": string(method)}
+		return mergeRefusal(c.do(ctx, http.MethodPut, c.repoPath("/pulls/%d/merge", number), body, nil))
+	})
+}
+
+// mergeRefusal turns GitHub's refusal of a merge into a *forge.MergeRefusal; any other error stays as
+// it is. A method the repository does not allow is a 405, and so are a branch protection or a ruleset,
+// and a base that moved during the merge ("Base branch was modified. Review and try the merge
+// again."). A 409 is a head that is not the given sha, or another merge that is running.
+func mergeRefusal(err error) error {
+	var api *APIError
+	if !errors.As(err, &api) {
+		return err
+	}
+	msg := strings.Join(append([]string{api.Message}, api.Details...), ": ")
+	r := &forge.MergeRefusal{Cause: forge.ErrMergeRefused, Message: msg}
+	switch api.Status {
+	case http.StatusMethodNotAllowed:
+		if strings.Contains(strings.ToLower(msg), "base branch was modified") {
+			r.Cause = forge.ErrMergePending
+		} else {
+			r.TryNext = true
+		}
+	case http.StatusConflict:
+		r.Cause = forge.ErrHeadMoved
+		if strings.Contains(strings.ToLower(msg), "already in progress") {
+			r.Cause = forge.ErrMergePending
+		}
+	case http.StatusForbidden, http.StatusUnprocessableEntity:
+	default:
+		return err
+	}
+	return r
 }

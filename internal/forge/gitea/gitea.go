@@ -541,9 +541,12 @@ type apiPull struct {
 	HTMLURL string `json:"html_url"`
 	State   string `json:"state"`
 	Merged  bool   `json:"merged"`
-	Head    struct {
+	// Mergeable is read from a single pull request only, never from a list.
+	Mergeable bool `json:"mergeable"`
+	Head      struct {
 		Label  string       `json:"label"`
 		Ref    string       `json:"ref"`
+		SHA    string       `json:"sha"`
 		RepoID int64        `json:"repo_id"`
 		Repo   *apiPullRepo `json:"repo"`
 	} `json:"head"`
@@ -794,13 +797,23 @@ func (c *Client) MarkPullRequestDraft(ctx context.Context, number int64) error {
 
 // PullRequestMergeState reads mergeable from pulls/{n}. Gitea reports false for a conflict, a
 // conflict check that is running or failed, and a work-in-progress pull request: the last reads as
-// unknown, the others as a conflict that the caller confirms with a trial merge.
+// a draft, the others as a conflict that the caller confirms with a trial merge.
 func (c *Client) PullRequestMergeState(ctx context.Context, number int64) (forge.MergeState, error) {
 	cur, err := c.mergeability(ctx, number)
 	if err != nil {
 		return forge.MergeUnknown, err
 	}
-	return cur.state(), nil
+	return cur.mergeState(), nil
+}
+
+func (p apiPull) mergeState() forge.MergeState {
+	if p.Mergeable {
+		return forge.MergeClean
+	}
+	if _, wip := splitWIP(p.Title); wip {
+		return forge.MergeDraft
+	}
+	return forge.MergeConflict
 }
 
 func (c *Client) EditPullRequestBody(ctx context.Context, number int64, body string) error {

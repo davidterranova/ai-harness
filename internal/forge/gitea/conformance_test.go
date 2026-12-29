@@ -36,6 +36,7 @@ func TestGiteaConformance(t *testing.T) {
 			Forge:    c,
 			Login:    login,
 			Admin:    c,
+			Merge:    c.MergePullRequest,
 			Runs:     forgetest.LiveRuns(t),
 			ForkPull: forgetest.LiveForkPull(t),
 			Tag:      forgetest.LiveTag(t),

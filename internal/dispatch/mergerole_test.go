@@ -33,13 +33,13 @@ func TestOnePlaceMerges(t *testing.T) {
 	suite := filepath.Join(root, "internal", "forge", "forgetest")
 	// Each function on the way to the merge, and every function that may use it, once for each use.
 	want := map[string][]string{
-		"MergePullRequest": {"mergeReady"},
-		"mergeReady":       {"mergePart"},
-		"mergePart":        {"MergeReady", "MergeReadyParts"},
-		"MergeReadyParts":  {"reconcileParts"},
-		"MergeReady":       {"mergeRan", "runTicket"},
-		"mergeRan":         {"RunOpened", "RunOpened"},
-		"RunOpened":        {"runIssue", "runIssue", "runTicket"},
+		"MergeWithCommit": {"mergeReady"},
+		"mergeReady":      {"mergePart"},
+		"mergePart":       {"MergeReady", "MergeReadyParts"},
+		"MergeReadyParts": {"reconcileParts"},
+		"MergeReady":      {"mergeRan", "runTicket"},
+		"mergeRan":        {"RunOpened", "RunOpened"},
+		"RunOpened":       {"runIssue", "runIssue", "runTicket"},
 	}
 	uses := map[string][]string{}
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/cihandoff"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/ciruns"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/gitops"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/nextactions"
@@ -250,15 +251,7 @@ type ciOutcome struct {
 // (TD-4). It is the one rule of what CI says, for the task's section, the automatic round (NFR-6) and
 // headCI.
 func ciVerdict(runs []forge.Run) ciOutcome {
-	latest := map[string]forge.Run{}
-	for _, r := range runs {
-		if isEngineWorkflow(r.Workflow) {
-			continue
-		}
-		if l, ok := latest[r.Workflow]; !ok || r.ID > l.ID {
-			latest[r.Workflow] = r
-		}
-	}
+	latest := ciruns.Latest(runs)
 	v := ciOutcome{ended: true, noRun: len(latest) == 0}
 	passed := !v.noRun
 	for _, r := range latest {
@@ -271,7 +264,6 @@ func ciVerdict(runs []forge.Run) ciOutcome {
 			passed = false
 		}
 	}
-	slices.SortFunc(v.failed, func(a, b forge.Run) int { return cmp.Compare(b.ID, a.ID) })
 	switch {
 	case len(v.failed) > 0:
 		v.result = ciFailed
@@ -300,7 +292,7 @@ func (s *Service) headCI(ctx context.Context, pr forge.PullRequest, sha string) 
 	}
 	result := ciAbsent
 	for _, f := range files {
-		if isEngineWorkflow(f.Name) {
+		if ciruns.IsEngineWorkflow(f.Name) {
 			continue
 		}
 		starts, err := startsForPull(f, pr.Head, pr.Base)

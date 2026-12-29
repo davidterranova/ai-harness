@@ -45,20 +45,20 @@ func checkMerge(t *testing.T, f Fixture) {
 	must(t, err, "commit to the base branch")
 	baseTip, oldTip := headOf(t, f, base), headOf(t, f, head)
 
-	if err := f.Forge.MergePullRequest(ctx, 987654321, oldTip); !errors.Is(err, forge.ErrNotFound) {
+	if err := f.Forge.MergeWithCommit(ctx, 987654321, oldTip); !errors.Is(err, forge.ErrNotFound) {
 		t.Errorf("merge an unknown pull request: got %v, want ErrNotFound", err)
 	}
 	pr, err := f.Forge.CreatePullRequest(ctx, forge.PullRequest{Head: head, Base: base, Title: unique("forgetest merge"), Body: "Opened by the forge conformance suite."})
 	must(t, err, "create pull request")
 	closeAtEnd(t, f, pr.Number)
-	if err := f.Forge.MergePullRequest(ctx, pr.Number, ""); err == nil {
+	if err := f.Forge.MergeWithCommit(ctx, pr.Number, ""); err == nil {
 		t.Fatal("a merge with no expected head succeeded")
 	}
 
 	_, err = f.Forge.CommitToBranch(ctx, head, "test: the head moves on", map[string]string{BranchFile(head + "-moved"): BranchFileContent}, nil)
 	must(t, err, "commit to the head branch")
 	tip := headOf(t, f, head)
-	if err := f.Forge.MergePullRequest(ctx, pr.Number, oldTip); !errors.Is(err, forge.ErrHeadMoved) {
+	if err := f.Forge.MergeWithCommit(ctx, pr.Number, oldTip); !errors.Is(err, forge.ErrHeadMoved) {
 		t.Errorf("merge at the head before the last commit: got %v, want ErrHeadMoved", err)
 	}
 	if got := headOf(t, f, base); got != baseTip {
@@ -66,7 +66,7 @@ func checkMerge(t *testing.T, f Fixture) {
 	}
 
 	eventually(t, "the platform is ready to merge", func() bool {
-		err = f.Forge.MergePullRequest(ctx, pr.Number, tip)
+		err = f.Forge.MergeWithCommit(ctx, pr.Number, tip)
 		return !errors.Is(err, forge.ErrMergeNotReady)
 	})
 	must(t, err, "merge the pull request")
@@ -91,7 +91,7 @@ func checkMerge(t *testing.T, f Fixture) {
 		return slices.ContainsFunc(all, func(p forge.PullRequest) bool { return p.Number == pr.Number })
 	})
 
-	if err := f.Forge.MergePullRequest(ctx, pr.Number, tip); !errors.Is(err, forge.ErrAlreadyMerged) {
+	if err := f.Forge.MergeWithCommit(ctx, pr.Number, tip); !errors.Is(err, forge.ErrAlreadyMerged) {
 		t.Errorf("merge a merged pull request: got %v, want ErrAlreadyMerged", err)
 	}
 	if got := headOf(t, f, base); got != merged {
@@ -116,7 +116,7 @@ func checkMergeConflict(t *testing.T, f Fixture) {
 	must(t, err, "create pull request")
 	closeAtEnd(t, f, pr.Number)
 
-	if err := f.Forge.MergePullRequest(ctx, pr.Number, headOf(t, f, head)); !errors.Is(err, forge.ErrMergeNotReady) {
+	if err := f.Forge.MergeWithCommit(ctx, pr.Number, headOf(t, f, head)); !errors.Is(err, forge.ErrMergeNotReady) {
 		t.Errorf("merge a pull request with a conflict: got %v, want ErrMergeNotReady", err)
 	}
 	if got := headOf(t, f, base); got != baseTip {

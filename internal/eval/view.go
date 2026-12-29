@@ -153,6 +153,10 @@ func (v View) BranchContains(ctx context.Context, branch, other string) (bool, e
 	return v.f.BranchContains(ctx, branch, other)
 }
 
+func (v View) Commit(ctx context.Context, sha string) (forge.Commit, error) {
+	return v.f.Commit(ctx, sha)
+}
+
 // Run reads an Actions run as it is now.
 func (v View) Run(ctx context.Context, id int64) (forge.Run, error) { return v.f.Run(ctx, id) }
 

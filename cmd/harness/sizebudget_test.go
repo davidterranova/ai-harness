@@ -44,6 +44,20 @@ func TestValidateChecksTheBudgetsBySize(t *testing.T) {
 	}
 }
 
+// AC-1 of #677: `harness validate` takes every mode of upgrades.
+func TestValidateTakesTheUpgradeModes(t *testing.T) {
+	for _, mode := range []string{"propose", "auto", "off"} {
+		file := filepath.Join(t.TempDir(), "project.yaml")
+		if err := os.WriteFile(file, []byte("workflows:\n  default: feature\n  enabled:\n    feature: latest\nupgrades: "+mode+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		var out, errOut strings.Builder
+		if err := run(t.Context(), []string{"validate", "--harness", "../../harness", "--project", file}, &out, &errOut, func(string) string { return "" }); err != nil {
+			t.Errorf("upgrades: %s: validate = %v", mode, err)
+		}
+	}
+}
+
 // AC-18: the repository's own project.yaml validates.
 func TestTheRepositoryProjectValidates(t *testing.T) {
 	var out, errOut strings.Builder

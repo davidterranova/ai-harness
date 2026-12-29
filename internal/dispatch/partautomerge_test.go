@@ -36,13 +36,13 @@ type mergeForge struct {
 	filesErr     error
 }
 
-func (f *mergeForge) MergePullRequest(ctx context.Context, number int64, head string) error {
+func (f *mergeForge) MergeWithCommit(ctx context.Context, number int64, head string) error {
 	f.asked++
 	if hook := f.beforeMerge; hook != nil {
 		f.beforeMerge = nil
 		hook()
 	}
-	if err := f.Memory.MergePullRequest(ctx, number, head); err != nil {
+	if err := f.Memory.MergeWithCommit(ctx, number, head); err != nil {
 		if hook := f.afterRefusal; hook != nil {
 			f.afterRefusal = nil
 			hook()
@@ -602,7 +602,7 @@ func TestTwoJobsMergeAPartOnce(t *testing.T) {
 func TestAPersonsMergeDuringTheCheckIsFollowedUp(t *testing.T) {
 	e := newMergeEnv(t)
 	e.f.beforeMerge = func() {
-		if err := e.mem.MergePullRequest(context.Background(), e.pr.Number, e.head(e.pr.Head)); err != nil {
+		if err := e.mem.MergeWithCommit(context.Background(), e.pr.Number, e.head(e.pr.Head)); err != nil {
 			t.Fatal(err)
 		}
 	}

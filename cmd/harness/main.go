@@ -9,7 +9,7 @@
 //	harness onboard [flags] <owner/repo>  prepare a repository for the harness (operator's token)
 //	harness onboard-request --issue <n> [--comment <id> | --opener <login>]  answer an onboarding request issue (the onboard workflow; operator's ONBOARD_* credentials)
 //	harness upgrade [flags] <owner/repo>  bring an onboarded repository to a newer release with one pull request (operator's token)
-//	harness new-release                   print the newest release when it is newer than this engine and the repository takes proposals (its daily upgrade job)
+//	harness new-release                   print the newest release when it is newer than this engine and the repository takes proposals (its upgrade job)
 //	harness digest [--days 7] [--dry-run] post the weekly digest of this repository
 //	harness stats [--since YYYY-MM-DD] [--by ticket|agent|model|workflow|week] [--format md|json|csv]  print spend against budget and run totals
 //	harness workflows [--base <git-rev>]  this repository's open tickets per workflow version; fails if a removed one is in use
@@ -196,7 +196,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 	} else {
 		svc.Plans = agents.Plans
 	}
-	next := &dispatch.NextActions{Catalog: cat, Plans: svc.Plans, Log: log, OptIn: proj.OptInTests}
+	next := newNextActions(cat, proj, svc.Plans, log)
 	partsDone := dispatch.PartsDone{T: client, Catalog: cat, Next: next, Log: log}
 	// A split ticket that a sync closes gets its cost section refreshed; the reconcile refreshes none.
 	// The budgets come from the agents' config, so without it there is no refresh.
@@ -367,6 +367,13 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 	}
 }
 
+// newNextActions is the block builder of the stale-run sweep and of the end of split tickets. What it
+// takes from the project must match what board sync and the dispatcher read there, or each rewrites
+// the block of the other. The caller sets the bot and the readers once it knows the bot.
+func newNextActions(cat workflow.Catalog, proj project.Config, plans func(agent string) bool, log *slog.Logger) *dispatch.NextActions {
+	return &dispatch.NextActions{Catalog: cat, Enabled: proj.Enabled, Plans: plans, Log: log, OptIn: proj.OptInTests}
+}
+
 // runDispatch answers /ai commands. It needs the agents but no project config (which, when there is
 // one, can choose the Claude credential), so it also works in a repository that is not onboarded yet.
 func runDispatch(ctx context.Context, opt options, issue int64, jobTimeout time.Duration, start time.Time, stdout io.Writer, log *slog.Logger, getenv func(string) string) error {
@@ -449,6 +456,7 @@ func runDispatch(ctx context.Context, opt options, issue int64, jobTimeout time.
 	d.Merges, d.Copy = client, mergeCopy(cloneURL(cfg), client, log)
 	if onboarded {
 		d.States = &dispatch.StateRunner{Catalog: cat, Project: proj, Checks: newCheckRunner(sb), Work: work}
+		d.EnsureVersionLabels = boardsync.New(client, cat, proj, log).EnsureVersionLabels
 	}
 	n, err := d.HandleIssue(ctx, issue)
 	if err != nil {

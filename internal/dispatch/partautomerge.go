@@ -322,7 +322,7 @@ func (s *Service) mergeReady(ctx context.Context, ticket int64, lazy *lazyCopy, 
 		s.logNotMerged(now, condChangedSince)
 		return now, nil
 	}
-	err = s.Merges.MergePullRequest(ctx, m.pr.Number, m.head)
+	err = s.Merges.MergeWithCommit(ctx, m.pr.Number, m.head)
 	var refused *forge.MergeRefusedError
 	switch {
 	case err == nil:

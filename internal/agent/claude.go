@@ -534,17 +534,20 @@ func (c *ClaudeCLI) run(ctx context.Context, bin string, req Request, in InputFi
 // runAndReap runs cmd in a process group of its own and, once it has exited on any outcome, a timeout
 // included, kills every process it left alive (reap), so nothing the call started writes to the
 // checkout after Run returns: not before the engine discards, hands off or commits, nor during the next
-// call (#445, FR-12). A stopped context kills the whole group, not the CLI alone.
+// call (#445, FR-12). A stopped context kills the whole group, not the CLI alone. While the CLI runs,
+// the orphans that have exited are collected (collect), and that ends before the reap starts (#697).
 func runAndReap(cmd *exec.Cmd) error {
 	startOwnGroup(cmd)
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 	before := strays()
-	if err := cmd.Start(); err != nil {
+	stop := collect(before)
+	if err := start(cmd); err != nil {
+		stop()
 		return err
 	}
 	pid := cmd.Process.Pid
-	track(pid)
 	err := cmd.Wait()
+	stop()
 	untrack(pid)
 	reap(pid, before)
 	return err

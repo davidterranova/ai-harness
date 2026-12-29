@@ -39,7 +39,7 @@ func withHandOptions(t *testing.T, tag, projectFile string) *fakeAdmin {
 	return f
 }
 
-// The daily job's upgrade keeps the options of a repository that added them by hand, and so does the
+// The scheduled job's upgrade keeps the options of a repository that added them by hand, and so does the
 // one after it.
 func TestUpgradeKeepsTheContainerOptions(t *testing.T) {
 	ctx := context.Background()

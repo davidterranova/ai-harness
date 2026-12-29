@@ -118,14 +118,14 @@ func (c *Client) ProtectBranch(ctx context.Context, branch string, users []strin
 	return c.do(ctx, http.MethodPost, c.repoPath("/branch_protections"), body, nil)
 }
 
-// FileContent returns a file's content and blob sha on a branch, or forge.ErrNotFound.
-func (c *Client) FileContent(ctx context.Context, branch, path string) (string, string, error) {
+// FileContent returns a file's content and blob sha on a branch or at a commit, or forge.ErrNotFound.
+func (c *Client) FileContent(ctx context.Context, ref, path string) (string, string, error) {
 	var f struct {
 		Content string `json:"content"`
 		SHA     string `json:"sha"`
 		Type    string `json:"type"`
 	}
-	err := c.do(ctx, http.MethodGet, c.repoPath("/contents/%s?ref=%s", escapePath(path), url.QueryEscape(branch)), nil, &f)
+	err := c.do(ctx, http.MethodGet, c.repoPath("/contents/%s?ref=%s", escapePath(path), url.QueryEscape(ref)), nil, &f)
 	if err != nil {
 		return "", "", err
 	}

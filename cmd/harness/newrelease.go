@@ -16,9 +16,10 @@ import (
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/upgrade"
 )
 
-// runNewRelease prints the newest release when it is newer than this engine, for the daily job of an
+// runNewRelease prints the newest release when it is newer than this engine, for the upgrade job of an
 // onboarded repository; it prints nothing when there is none or when the repository's project.yaml
-// says upgrades: off. The reason goes to the log.
+// says upgrades: off. Under upgrades: auto with a minimum age, it is the newest release that has reached
+// that age. The reason goes to the log.
 func runNewRelease(ctx context.Context, args []string, stdout, stderr io.Writer, getenv func(string) string) error {
 	if len(args) != 0 {
 		return errors.New("usage: harness new-release")
@@ -48,7 +49,11 @@ func runNewRelease(ctx context.Context, args []string, stdout, stderr io.Writer,
 		log.Info("no upgrade is proposed: upgrades is off", "file", upgrade.ProjectFile)
 		return nil
 	}
-	newest, err := newReleaseSums(getenv, cfg, log).Newest(ctx)
+	host := newReleaseSums(getenv, cfg, log)
+	if proj.UpgradesAuto && proj.UpgradesMinAge > 0 {
+		return printOldEnough(ctx, host, proj.UpgradesMinAge, stdout, log)
+	}
+	newest, err := host.Newest(ctx)
 	if err != nil {
 		return err
 	}

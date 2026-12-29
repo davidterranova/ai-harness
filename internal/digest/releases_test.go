@@ -41,9 +41,9 @@ func TestReleaseSection(t *testing.T) {
 	discard := slog.New(slog.NewTextHandler(io.Discard, nil))
 	from, to := time.Date(2026, 12, 14, 7, 0, 0, 0, time.UTC), time.Date(2026, 12, 21, 7, 0, 0, 0, time.UTC)
 	twoNotes := fstest.MapFS{
-		"docs/releases.md":        releasesFile("- **One (#1).**", "  more of one", "* **Two (#2).**", "- **Three (#3).**"),
+		"docs/releases.md":        releasesFile("- **One (#1).**", "  more of one. **Action:** none.", "* **Two (#2).** **Action:** none.", "- **Three (#3).** **Action:** required. Act."),
 		"docs/releases.d/552.md":  note("- **A note (#552).** **Action:** none.\n"),
-		"docs/releases.d/9-ci.md": note("\n- **Another (#9).**\n\n"),
+		"docs/releases.d/9-ci.md": note("\n- **Another (#9).** **Action:** optional. Look.\n\n"),
 	}
 	unreadable := tagged()
 	unreadable.TagsErr = errors.New("HTTP 500: tags are down")
@@ -101,9 +101,12 @@ func TestReleaseSection(t *testing.T) {
 		{
 			name: "AC-18: what the cut refuses is named and not counted",
 			checkout: fstest.MapFS{
-				"docs/releases.md":           releasesFile("- **One (#1).**"),
+				"docs/releases.md":           releasesFile("Some text.", "", "- **One (#1).** **Action:** none.", "- **Old (#2).**", "  No level."),
 				"docs/releases.d/README.md":  note("How to write a note.\n"),
-				"docs/releases.d/10.md":      note("- **Ten (#10).**\n"),
+				"docs/releases.d/10.md":      note("- **Ten (#10).** **Action:** none.\n"),
+				"docs/releases.d/16.md":      note("- **No level (#16).** No change needed.\n"),
+				"docs/releases.d/17.md":      note("No list item. **Action:** none.\n"),
+				"docs/releases.d/18.md":      note("- **One of two (#18).** **Action:** none.\n- **Two.** **Action:** none.\n"),
 				"docs/releases.d/11.md":      note(" \t\n\n"),
 				"docs/releases.d/sub/12.md":  note("- **Twelve (#12).**\n"),
 				"docs/releases.d/13.md":      {Data: []byte("10.md"), Mode: fs.ModeSymlink},
@@ -121,13 +124,18 @@ func TestReleaseSection(t *testing.T) {
 				"- `docs/releases.d/012.md` is not a release note",
 				"- `docs/releases.d/14-Ci.md` is not a release note",
 				"- `docs/releases.d/15-ci.yaml` is not a release note",
+				"- the release note `docs/releases.d/16.md` has no readable action level: the cut will refuse it.\n",
+				"- the release note `docs/releases.d/17.md` is not one entry: the cut will refuse it.\n",
+				"- the release note `docs/releases.d/18.md` is not one entry: the cut will refuse it.\n",
+				"- the text \"Some text.\" under the `## Unreleased` heading of `docs/releases.md` is in no entry: the cut will refuse it.\n",
+				"- the entry \"- **Old (#2).**\" under the `## Unreleased` heading of `docs/releases.md` has no readable action level: the cut will refuse it.\n",
 			},
 		},
 		{
 			name: "AC-18: no Unreleased heading is named",
 			checkout: fstest.MapFS{
 				"docs/releases.md":      {Data: []byte("# Release notes\n\n## v0.14.1\n\n- **Released (#1).**\n")},
-				"docs/releases.d/10.md": note("- **Ten (#10).**\n"),
+				"docs/releases.d/10.md": note("- **Ten (#10).** **Action:** none.\n"),
 			},
 			src: tagged("v0.14.1"),
 			want: []string{
@@ -183,7 +191,7 @@ func TestDigestIsPostedWhenTheLastReleaseCannotBeRead(t *testing.T) {
 	log := slog.New(slog.NewTextHandler(&logged, nil))
 	mem := forge.NewMemory(nil)
 	mem.TagsErr = errors.New("HTTP 502")
-	checkout := fstest.MapFS{"docs/releases.md": releasesFile("- **One (#1).**"), "docs/releases.d/2.md": note("- **Two (#2).**\n")}
+	checkout := fstest.MapFS{"docs/releases.md": releasesFile("- **One (#1).** **Action:** none."), "docs/releases.d/2.md": note("- **Two (#2).** **Action:** none.\n")}
 	from, to := time.Date(2026, 12, 14, 7, 0, 0, 0, time.UTC), time.Date(2026, 12, 21, 7, 0, 0, 0, time.UTC)
 	ctx := context.Background()
 	r := Collect(ctx, "homelab/ai-harness", mem, "ai-bot", budgets{}, nil, from, to, slog.New(slog.NewTextHandler(io.Discard, nil)))
@@ -207,12 +215,12 @@ func TestDigestIsPostedWhenTheLastReleaseCannotBeRead(t *testing.T) {
 func TestCountPendingKeepsTheCutsOrder(t *testing.T) {
 	checkout := fstest.MapFS{
 		"docs/releases.md":           releasesFile(),
-		"docs/releases.d/9.md":       note("- nine\n"),
-		"docs/releases.d/100.md":     note("- hundred\n"),
-		"docs/releases.d/552-b.md":   note("- b\n"),
-		"docs/releases.d/552.md":     note("- plain\n"),
-		"docs/releases.d/552-a-1.md": note("- a\n"),
-		"docs/releases.d/99.md":      note("- ninety-nine\n"),
+		"docs/releases.d/9.md":       note("- nine **Action:** none.\n"),
+		"docs/releases.d/100.md":     note("- hundred **Action:** none.\n"),
+		"docs/releases.d/552-b.md":   note("- b **Action:** none.\n"),
+		"docs/releases.d/552.md":     note("- plain **Action:** none.\n"),
+		"docs/releases.d/552-a-1.md": note("- a **Action:** none.\n"),
+		"docs/releases.d/99.md":      note("- ninety-nine **Action:** none.\n"),
 	}
 	p, err := CountPending(checkout)
 	if err != nil {

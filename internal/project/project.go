@@ -60,6 +60,12 @@ type Config struct {
 	DelegationOff bool
 	// UpgradesOff stops the pull requests that propose a newer harness release (`upgrades: off`).
 	UpgradesOff bool
+	// UpgradesAuto lets the bot merge such a pull request itself when nothing in it asks for a person
+	// (`upgrades: auto`).
+	UpgradesAuto bool
+	// UpgradesMinAge is how long a release must have been published before the bot moves the repository
+	// to it (`upgrades_min_age`); 0 does not wait. It has no effect without UpgradesAuto.
+	UpgradesMinAge time.Duration
 	// Runners says where the repository's harness jobs run. Unset parts take the defaults of
 	// AgentRunner and SyncRunner.
 	Runners Runners
@@ -556,15 +562,30 @@ func readEnabled(nodes map[string]yaml.Node) (map[string]int, error) {
 	return out, errors.Join(errs...)
 }
 
-// readUpgrades reads the upgrades key: propose (also a missing key), or off.
-func readUpgrades(n yaml.Node) (off bool, err error) {
+// readUpgrades reads the upgrades key: propose (also a missing key), auto or off.
+func readUpgrades(n yaml.Node) (off, auto bool, err error) {
 	switch {
 	case !isSet(n), n.Kind == yaml.ScalarNode && n.Value == "propose":
-		return false, nil
+		return false, false, nil
+	case n.Kind == yaml.ScalarNode && n.Value == "auto":
+		return false, true, nil
 	case n.Kind == yaml.ScalarNode && n.Value == "off":
-		return true, nil
+		return true, false, nil
 	}
-	return false, fmt.Errorf("upgrades: must be propose or off, not %s", describe(n))
+	return false, false, fmt.Errorf("upgrades: must be propose, auto or off, not %s", describe(n))
+}
+
+// readMinAge reads the upgrades_min_age key: a duration of 0 or more; a missing key is 0.
+func readMinAge(n yaml.Node) (time.Duration, error) {
+	if !isSet(n) {
+		return 0, nil
+	}
+	if n.Kind == yaml.ScalarNode {
+		if d, err := time.ParseDuration(n.Value); err == nil && d >= 0 {
+			return d, nil
+		}
+	}
+	return 0, fmt.Errorf("upgrades_min_age: must be a duration of 0 or more, such as 6h, not %s", describe(n))
 }
 
 // Validate checks a resolved configuration against the catalog.
@@ -647,11 +668,12 @@ type fileModel struct {
 		// Read as nodes: a version is a number, latest, or nothing.
 		Enabled map[string]yaml.Node `yaml:"enabled"`
 	} `yaml:"workflows"`
-	Checks     []string                     `yaml:"checks"`
-	Delegation string                       `yaml:"delegation"`
-	Upgrades   yaml.Node                    `yaml:"upgrades"`
-	Agents     map[string]agentSettingsFile `yaml:"agents"`
-	Limits     struct {
+	Checks         []string                     `yaml:"checks"`
+	Delegation     string                       `yaml:"delegation"`
+	Upgrades       yaml.Node                    `yaml:"upgrades"`
+	UpgradesMinAge yaml.Node                    `yaml:"upgrades_min_age"`
+	Agents         map[string]agentSettingsFile `yaml:"agents"`
+	Limits         struct {
 		TicketBudgetUSD    *float64 `yaml:"ticket_budget_usd"`
 		MaxTicketBudgetUSD *float64 `yaml:"max_ticket_budget_usd"`
 		// Read as a node, so that a value that is not a number is refused with its key.
@@ -1002,7 +1024,10 @@ func Decode(raw []byte) (Config, error) {
 		return Config{}, fmt.Errorf("project config: %w", err)
 	}
 	cfg.DelegationOff = m.Delegation == agent.DelegationOff
-	if cfg.UpgradesOff, err = readUpgrades(m.Upgrades); err != nil {
+	if cfg.UpgradesOff, cfg.UpgradesAuto, err = readUpgrades(m.Upgrades); err != nil {
+		return Config{}, fmt.Errorf("project config: %w", err)
+	}
+	if cfg.UpgradesMinAge, err = readMinAge(m.UpgradesMinAge); err != nil {
 		return Config{}, fmt.Errorf("project config: %w", err)
 	}
 	if cfg.Questions, cfg.Refinement.Questions, err = readQuestions(m.Questions, m.Refinement.Questions); err != nil {

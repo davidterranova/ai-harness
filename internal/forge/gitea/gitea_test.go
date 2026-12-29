@@ -448,7 +448,7 @@ func TestListPullRequestFiles(t *testing.T) {
 }
 
 // Gitea's mergeable is false for a conflict, a running or failed check and work in progress: only
-// the last reads unknown (#570, AC-20, EC-14).
+// the last reads as a draft (#570, AC-20, EC-14).
 func TestPullRequestMergeState(t *testing.T) {
 	tests := []struct {
 		name, pull string
@@ -457,8 +457,8 @@ func TestPullRequestMergeState(t *testing.T) {
 		{"mergeable", `{"number":3,"title":"feat: x","mergeable":true}`, forge.MergeClean},
 		{"not mergeable", `{"number":3,"title":"feat: x","mergeable":false}`, forge.MergeConflict},
 		{"no field", `{"number":3,"title":"feat: x"}`, forge.MergeConflict},
-		{"work in progress", `{"number":3,"title":"WIP: feat: x","mergeable":false}`, forge.MergeUnknown},
-		{"work in progress in brackets", `{"number":3,"title":"[wip] feat: x","mergeable":false}`, forge.MergeUnknown},
+		{"work in progress", `{"number":3,"title":"WIP: feat: x","mergeable":false}`, forge.MergeDraft},
+		{"work in progress in brackets", `{"number":3,"title":"[wip] feat: x","mergeable":false}`, forge.MergeDraft},
 		{"mergeable work in progress", `{"number":3,"title":"WIP: feat: x","mergeable":true}`, forge.MergeClean},
 	}
 	for _, tt := range tests {

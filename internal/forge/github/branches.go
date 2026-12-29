@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"sort"
 	"strings"
 
@@ -32,7 +33,7 @@ func (c *Client) BranchHead(ctx context.Context, branch string) (string, error) 
 
 // BranchContains compares the branches with branch as the base: ahead_by counts the commits of other
 // that branch lacks, so none means branch holds other's tip. One commit per page is enough: only the
-// count is read.
+// count is read. GitHub takes a commit's hash for other as it takes a branch.
 func (c *Client) BranchContains(ctx context.Context, branch, other string) (bool, error) {
 	if branch == other {
 		if _, err := c.BranchHead(ctx, branch); err != nil {
@@ -48,6 +49,48 @@ func (c *Client) BranchContains(ctx context.Context, branch, other string) (bool
 		return false, fmt.Errorf("compare %s with %s: %w", branch, other, err)
 	}
 	return cmp.AheadBy == 0, nil
+}
+
+// commitFilesLimit is the most files GitHub lists for a commit.
+const commitFilesLimit = 3000
+
+// Commit reads a commit with the files it changes, page after page. GitHub also takes a branch or a
+// tag there, so the hash it answers is compared with the one asked for; it answers an unknown hash
+// with a 422.
+func (c *Client) Commit(ctx context.Context, sha string) (forge.Commit, error) {
+	out := forge.Commit{SHA: sha}
+	for page := 1; ; page++ {
+		var raw struct {
+			SHA     string `json:"sha"`
+			Parents []struct {
+				SHA string `json:"sha"`
+			} `json:"parents"`
+			Files []apiPullFile `json:"files"`
+		}
+		err := c.do(ctx, http.MethodGet, c.repoPath("/commits/%s?per_page=%d&page=%d", url.PathEscape(sha), pageSize, page), nil, &raw)
+		var api *APIError
+		if errors.As(err, &api) && api.Status == http.StatusUnprocessableEntity {
+			return forge.Commit{}, fmt.Errorf("read commit %s: %w: %s", sha, forge.ErrNotFound, api.Message)
+		}
+		if err != nil {
+			return forge.Commit{}, fmt.Errorf("read commit %s: %w", sha, err)
+		}
+		if raw.SHA != sha {
+			return forge.Commit{}, fmt.Errorf("read commit %s: not a full commit hash: %w", sha, forge.ErrNotFound)
+		}
+		if page == 1 {
+			for _, p := range raw.Parents {
+				out.Parents = append(out.Parents, p.SHA)
+			}
+		}
+		for _, f := range raw.Files {
+			out.Changed.Files = append(out.Changed.Files, forge.ChangedFile{Path: f.Filename, PreviousPath: f.PreviousFilename})
+		}
+		if len(raw.Files) < pageSize {
+			out.Changed.Complete = len(out.Changed.Files) < commitFilesLimit
+			return out, nil
+		}
+	}
 }
 
 // writeEntries returns a tree entry for each file that differs from what the branch holds.

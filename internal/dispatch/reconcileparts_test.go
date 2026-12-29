@@ -68,7 +68,7 @@ func (e *mergeEnv) lastEvent(n int64) time.Time {
 // mergeOnly merges part #6 as a job that stops right after the merge.
 func (e *mergeEnv) mergeOnly() {
 	e.t.Helper()
-	if err := e.mem.MergePullRequest(context.Background(), e.pr.Number, e.head(e.pr.Head)); err != nil {
+	if err := e.mem.MergeWithCommit(context.Background(), e.pr.Number, e.head(e.pr.Head)); err != nil {
 		e.t.Fatal(err)
 	}
 }

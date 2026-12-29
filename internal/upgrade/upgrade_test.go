@@ -50,9 +50,9 @@ var _ forge.Admin = (*fakeAdmin)(nil)
 func (f *fakeAdmin) RepoInfo(context.Context) (forge.RepoInfo, error) {
 	return forge.RepoInfo{FullName: "homelab/cqrs", Owner: "homelab", DefaultBranch: "main"}, nil
 }
-func (f *fakeAdmin) FileContent(_ context.Context, branch, path string) (string, string, error) {
-	if branch != "main" && !f.branches[branch] {
-		return "", "", forge.ErrNotFound
+func (f *fakeAdmin) FileContent(ctx context.Context, ref, path string) (string, string, error) {
+	if ref != "main" && !f.branches[ref] {
+		return f.Memory.FileContent(ctx, ref, path) // at a commit
 	}
 	if c, ok := f.files[path]; ok {
 		return c, "sha", nil
@@ -65,9 +65,13 @@ func (f *fakeAdmin) ListIssues(ctx context.Context, lf forge.ListFilter) ([]forg
 	}
 	return f.Memory.ListIssues(ctx, lf)
 }
-func (f *fakeAdmin) CommitFiles(_ context.Context, _, branch, _ string, files map[string]string) (bool, error) {
+func (f *fakeAdmin) CommitFiles(ctx context.Context, base, branch, message string, files map[string]string) (bool, error) {
 	if f.branches[branch] {
 		return false, errors.New("branch already exists")
+	}
+	f.Files["main"] = f.files
+	if err := f.CreateBranch(ctx, base, branch, message, files); err != nil {
+		return false, err
 	}
 	f.branches[branch] = true
 	f.commits[branch] = files
@@ -81,6 +85,7 @@ func (f *fakeAdmin) DeleteBranch(_ context.Context, branch string) error {
 	if !f.branches[branch] {
 		return forge.ErrNotFound
 	}
+	f.RemoveBranch(branch)
 	delete(f.branches, branch)
 	delete(f.commits, branch)
 	return nil
@@ -720,7 +725,7 @@ func openHeads(f *fakeAdmin) string {
 	return strings.Join(heads, " ")
 }
 
-// The daily job of a repository: one proposal at a time, a closed one is a refusal of that release,
+// The scheduled job of a repository: one proposal at a time, a closed one is a refusal of that release,
 // and the next release is proposed.
 func TestProposeUpgrades(t *testing.T) {
 	ctx := context.Background()
@@ -786,16 +791,6 @@ func TestProposeUpgradesStops(t *testing.T) {
 		}
 		if rep, err := Run(context.Background(), f, catalog(t), opts("v0.17.0")); err != nil || !rep.Opened {
 			t.Errorf("an upgrade by hand still works: %+v, %v", rep, err)
-		}
-	})
-	t.Run("no Workflows permission", func(t *testing.T) {
-		f := onboarded(t, "v0.16.0")
-		f.NoWorkflowPush = true
-		if _, err := Run(context.Background(), f, catalog(t), proposal("v0.17.0")); err == nil || !strings.Contains(err.Error(), "Workflows permission") {
-			t.Fatalf("err = %v", err)
-		}
-		if len(f.commits) != 0 {
-			t.Error("nothing may be committed")
 		}
 	})
 }

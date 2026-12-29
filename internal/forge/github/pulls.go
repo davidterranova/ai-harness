@@ -33,7 +33,10 @@ type apiPull struct {
 	State    string     `json:"state"`
 	MergedAt *time.Time `json:"merged_at"`
 	User     apiUser    `json:"user"`
-	Head     struct {
+	// Mergeable is given for a single pull request only, never in a list; null until GitHub has
+	// computed it.
+	Mergeable *bool `json:"mergeable"`
+	Head      struct {
 		Ref  string   `json:"ref"`
 		SHA  string   `json:"sha"`
 		Repo *apiRepo `json:"repo"`
@@ -235,7 +238,17 @@ func (c *Client) PullRequestMergeState(ctx context.Context, number int64) (forge
 	if err != nil {
 		return forge.MergeUnknown, err
 	}
-	return cur.state(), nil
+	return cur.mergeState(), nil
+}
+
+func (p apiPull) mergeState() forge.MergeState {
+	switch {
+	case p.Mergeable == nil:
+		return forge.MergeUnknown
+	case *p.Mergeable:
+		return forge.MergeClean
+	}
+	return forge.MergeConflict
 }
 
 func (c *Client) EditPullRequestBody(ctx context.Context, number int64, body string) error {
