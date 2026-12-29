@@ -1,8 +1,9 @@
 // Package nextactions builds the "Next possible actions" block: a collapsed section that tells a
 // user what they can do with a ticket in its current state. The engine keeps it at the end of the
 // ticket's description and of the pull requests it opened for the ticket (pulls.go), and appends it to
-// the comments it posts when a run ends or a command changes the ticket. It is built only from the ticket's workflow version, its state and its labels, so it
-// stays right for every workflow version.
+// the comments it posts when a run ends or a command changes the ticket. It is built only from the
+// ticket's workflow version, the newest version it can move to, its state and its labels, so it stays
+// right for every workflow version.
 //
 // The package also places, carries and strips the cost section the engine keeps directly above the
 // block in a ticket's description (cost.go); the dispatch package computes its content.
@@ -59,6 +60,9 @@ type Ticket struct {
 	Number   int64
 	Workflow workflow.Workflow
 	State    workflow.State
+	// Newest is the version the `/ai migrate` line of an open ticket names (see the function Newest);
+	// the zero Ref names none.
+	Newest workflow.Ref
 	// Open is false for a closed ticket, which is done whatever its status label says.
 	Open bool
 	// Labels are the ticket's labels; only the ai/* ones are read.

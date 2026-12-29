@@ -439,7 +439,39 @@ func (t Ticket) reviewSteps() []string {
 }
 
 // migrateLine names `/ai migrate`, which is rare, once, without listing it (FR-11 of #603).
+// It is the whole line when the block names no version: on a closed ticket, or with no Ticket.Newest.
 const migrateLine = "`/ai migrate`, to follow another version of a workflow, is described under \"Comment commands\" in `docs/usage.md`.\n"
+
+// Newest is the version the `/ai migrate` line of a ticket on w names: the newest one of w's name in
+// the catalog, whatever version enabled (the project's workflows.enabled) sets, since `/ai migrate`
+// accepts it. It is the zero Ref when the workflow is not enabled, where the engine refuses the move.
+// Every builder of the block calls it, so they all write the same line (TD-1 of #670).
+func Newest(cat workflow.Catalog, enabled map[string]int, w workflow.Workflow) workflow.Ref {
+	if _, ok := enabled[w.Name]; !ok {
+		return workflow.Ref{}
+	}
+	versions := cat.Versions(w.Name)
+	if len(versions) == 0 {
+		return workflow.Ref{}
+	}
+	return versions[len(versions)-1].Ref()
+}
+
+// migrate is the `/ai migrate` line of an open ticket: the command that moves it to the newest version
+// of its workflow, or that it follows that version already (TD-3 of #670).
+func (t Ticket) migrate() string {
+	switch t.Newest {
+	case workflow.Ref{}:
+		return migrateLine
+	case t.Workflow.Ref():
+		return fmt.Sprintf("The ticket follows `%s`, the newest version of its workflow. %s", t.Newest, migrateLine)
+	}
+	when := ""
+	if t.has(LabelWorking) { // the engine refuses the move until then
+		when = ", but only once the agent is done"
+	}
+	return fmt.Sprintf("The newest version of the ticket's workflow is `%s`: `/ai migrate %s` moves the ticket to it%s. Moves to other versions and workflows are described under \"Comment commands\" in `docs/usage.md`.\n", t.Newest, t.Newest, when)
+}
 
 // costLine says once what a run costs (FR-12 of #603).
 const costLine = "A command whose outcome runs an agent costs a run, counted against the ticket's budget.\n"
@@ -478,7 +510,7 @@ func writeCommands(b *strings.Builder, t Ticket) {
 			b.WriteString(e.line())
 		}
 	}
-	b.WriteString("\n" + costLine + "\n" + migrateLine)
+	b.WriteString("\n" + costLine + "\n" + t.migrate())
 }
 
 // writeStateLine says, in a comment's block, which state it was built for (FR-13 of #603).

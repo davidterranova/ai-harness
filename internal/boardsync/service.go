@@ -83,6 +83,24 @@ func (s *Service) SyncLabels(ctx context.Context) error {
 	return nil
 }
 
+// EnsureVersionLabels creates the labels of one workflow version that the repository lacks, for
+// `/ai migrate` to a version above the enabled one, whose labels SyncLabels leaves out. It never
+// changes a label that exists: the next label sync would put its own description back.
+func (s *Service) EnsureVersionLabels(ctx context.Context, ref workflow.Ref) error {
+	if err := s.loadLabels(ctx); err != nil {
+		return err
+	}
+	for _, spec := range versionLabelSpecs(s.cat, s.proj, ref) {
+		if _, ok := s.labels[spec.Name]; ok {
+			continue
+		}
+		if _, err := s.ensureLabel(ctx, spec); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (s *Service) loadLabels(ctx context.Context) error {
 	if s.labels != nil {
 		return nil
@@ -319,7 +337,7 @@ func (s *Service) syncNextActions(ctx context.Context, number int64, d Decision)
 	}
 	var read *nextactions.Ticket
 	wrote, err := nextactions.Update(ctx, s.t, number, func(is forge.Issue) (string, bool) {
-		t := nextactions.Ticket{Workflow: w, State: d.State, Open: is.Open, Labels: is.Labels, Plans: s.Plans}
+		t := nextactions.Ticket{Workflow: w, State: d.State, Newest: nextactions.Newest(s.cat, s.proj.Enabled, w), Open: is.Open, Labels: is.Labels, Plans: s.Plans}
 		_, waits, err := nextactions.WaitsFor(ctx, s.t, is, w, d.State)
 		if err != nil {
 			s.log.Warn("cannot read the blockers for the next-actions block", "issue", number, "error", err)

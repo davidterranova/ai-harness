@@ -53,6 +53,12 @@ func (s *Service) migrate(ctx context.Context, number int64, cmd Command) error 
 		return s.refuse(ctx, number, cmd, fmt.Sprintf("Cannot move ticket #%d to `%s`: its status `%s` (**%s**) is not a state there. `%s` has %s. Move the ticket to one of them first, then migrate.",
 			ticket, ref, state.Label, state.Column, ref, strings.Join(cols, ", ")))
 	}
+	// A version above the one project.yaml sets has no labels yet: the label sync leaves them out.
+	if s.EnsureVersionLabels != nil {
+		if err := s.EnsureVersionLabels(ctx, ref); err != nil {
+			return fmt.Errorf("create the labels of %s for #%d: %w", ref, ticket, err)
+		}
+	}
 	// Pinned workflow labels are one exclusive scope: adding the new one removes the old one.
 	if err := s.addLabelByName(ctx, ticket, ref.Label()); err != nil {
 		return err
