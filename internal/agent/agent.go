@@ -145,14 +145,17 @@ type Claude struct {
 type Agent struct {
 	Name        string
 	Description string
-	// Prompt is the system prompt text, read from the file the definition names.
-	Prompt   string
-	Model    string // resolved model id
-	Effort   string // effort level (Efforts); empty leaves the CLI's default
-	MaxTurns int
-	Timeout  time.Duration
-	Allow    []string
-	Deny     []string
+	// Prompt is the harness's system prompt text, read from the file the definition names.
+	Prompt string
+	// Guidelines is the repository's text for this agent (WithGuidelines), trimmed; empty when it has
+	// none. Only SystemPrompt and a run's footer read it: it changes no rule, limit or check.
+	Guidelines string
+	Model      string // resolved model id
+	Effort     string // effort level (Efforts); empty leaves the CLI's default
+	MaxTurns   int
+	Timeout    time.Duration
+	Allow      []string
+	Deny       []string
 	// What the engine does with the agent's work (D5). The agent itself never writes to Gitea.
 	CanComment bool
 	// CanOpenPR: the engine commits the agent's changes, pushes its branch and opens a pull request.

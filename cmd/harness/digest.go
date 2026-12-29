@@ -15,6 +15,7 @@ import (
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/digest"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/dispatch"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/project"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/stats"
 )
 
@@ -95,17 +96,27 @@ func runDigest(ctx context.Context, args []string, stdout, stderr io.Writer, get
 		off: *noRetro, paused: isTrue(getenv("HARNESS_PAUSED")), dryRun: *dryRun, stdout: stdout,
 		plan: func() ([]byte, error) { return os.ReadFile(filepath.Join(dir, digest.PlanFile)) },
 		load: func() (agent.Config, agent.Runner, error) {
-			agents, err := agent.Load(os.DirFS(*harnessDir))
-			if err != nil {
-				return agent.Config{}, nil, fmt.Errorf("agents: %w", err)
-			}
 			proj := stats.ReadProject(ctx, homeClient, log)
-			if agents, err = agents.ForRepo(proj.Repo()); err != nil {
-				return agent.Config{}, nil, fmt.Errorf("project.yaml: %w", err)
+			agents, err := retroAgents(*harnessDir, proj)
+			if err != nil {
+				return agent.Config{}, nil, err
 			}
 			return agents, claudeRunner(agents.Claude, proj.Claude.Auth, os.Environ(), getenv, log), nil
 		},
 	}.run(ctx)
+}
+
+// retroAgents loads the retro's agents with the repository's settings, and its guidelines from the
+// current directory, the checkout of the default branch.
+func retroAgents(harnessDir string, proj project.Config) (agent.Config, error) {
+	agents, err := agent.Load(os.DirFS(harnessDir))
+	if err != nil {
+		return agent.Config{}, fmt.Errorf("agents: %w", err)
+	}
+	if agents, err = agents.ForRepo(proj.Repo()); err != nil {
+		return agent.Config{}, fmt.Errorf("project.yaml: %w", err)
+	}
+	return withGuidelines(agents, stats.ProjectFile)
 }
 
 // retroStep is the retro after the digest is posted, or printed in a dry run (#435). Its failures are
