@@ -70,7 +70,7 @@ func runUpgrade(ctx context.Context, args []string, stdout, stderr io.Writer, ge
 	}
 	opt := upgrade.Options{
 		Bot: *bot, Version: target, Sums: newReleaseSums(getenv, cfg, slog.New(slog.NewTextHandler(stderr, nil))), LatestWorkflows: *latest, Propose: *propose, DryRun: *dryRun,
-		EngineVersion: Version, Agents: &agents,
+		EngineVersion: Version, Agents: &agents, Harness: os.DirFS(*harnessDir),
 	}
 	rep, err := upgrade.Run(ctx, client, cat, opt)
 	if err != nil {

@@ -15,7 +15,7 @@ import (
 var cutCounted = regexp.MustCompile(`cutting v0\.13\.0 from v0\.12\.0: gathered (?:the release notes ((?:\S+ ?)+)|no release note); carried (\d+) entries`)
 
 // cutRefused reads the file a refusing cut names.
-var cutRefused = regexp.MustCompile(`docs/releases\.d/ holds "([^"]+)"|the release note (\S+) holds no entry|no "(## Unreleased)" heading`)
+var cutRefused = regexp.MustCompile(`docs/releases\.d/ holds "([^"]+)"|the release note (\S+) (?:holds no entry|is not one entry|has no readable action level)|no "(## Unreleased)" heading|the (?:entry|text) "([^"]+)" under`)
 
 // TestTheDigestCountsAsTheCutGathers runs cut.sh and the digest's count (digest.CountPending) on the
 // same trees, so that the two cannot drift (TD-6): the notes the cut gathers, in its order, and the
@@ -30,15 +30,21 @@ func TestTheDigestCountsAsTheCutGathers(t *testing.T) {
 		symlink  string // a note name made a symlink to the first note
 		empty    bool   // nothing waits: the cut refuses to cut, the digest names nothing
 	}{
-		{name: "notes and carried entries", releases: "# Release notes\n\n## Unreleased\n\n" + cutPointer + "\n\n- **Old.**\n  more.\n* **Older.**\n" + tail,
-			notes: map[string]string{"530.md": "- **A.**\n", "530-b.md": "- **B.**\n", "9.md": "\n- **Nine.**\n\n", "1000-a2.md": "- **K.**\n"}},
+		{name: "notes and carried entries", releases: "# Release notes\n\n## Unreleased\n\n" + cutPointer + "\n\n- **Old.**\n  more. **Action:** none.\n* **Older.** **Action:** optional. Look.\n" + tail,
+			notes: map[string]string{"530.md": "- **A.** **Action:** none.\n", "530-b.md": "- **B.** **Action:** none.\n", "9.md": "\n- **Nine.** **Action:** none.\n\n", "1000-a2.md": "- **K.** **Action:** none.\n"}},
 		{name: "carried only", releases: cutReleasesMD},
-		{name: "notes only", releases: cutPointerMD, notes: map[string]string{"552.md": "- **A.**\n", "553.md": "- **B.**\n"}},
+		{name: "notes only", releases: cutPointerMD, notes: map[string]string{"552.md": "- **A.** **Action:** none.\n", "553.md": "- **B.** **Action:** none.\n"}},
+		{name: "a note with no level", releases: cutPointerMD, notes: map[string]string{"530.md": "- a.\n"}},
+		{name: "a note with no list item", releases: cutPointerMD, notes: map[string]string{"530.md": "Text. **Action:** none.\n"}},
+		{name: "a note with text above its entry", releases: cutPointerMD, notes: map[string]string{"530.md": "Text.\n\n- a. **Action:** none.\n"}},
+		{name: "a note of two entries", releases: cutPointerMD, notes: map[string]string{"530.md": "- a. **Action:** none.\n- b. **Action:** none.\n"}},
+		{name: "a carried entry with no level", releases: "# Release notes\n\n## Unreleased\n\n" + cutPointer + "\n\n- **Old.** **Action:** none.\n- **Older.**\n  more.\n" + tail},
+		{name: "carried text in no entry", releases: "# Release notes\n\n## Unreleased\n\n" + cutPointer + "\nSome text.\n\n- **Old.** **Action:** none.\n" + tail},
 		{name: "only the pointer", releases: cutPointerMD, empty: true},
 		{name: "a bad name", releases: cutPointerMD, notes: map[string]string{"530.md": "- a.\n", "README.md": "about\n"}},
 		{name: "an upper-case suffix", releases: cutPointerMD, notes: map[string]string{"530-B.md": "- a.\n"}},
 		{name: "a subdirectory", releases: cutPointerMD, notes: map[string]string{"530.md": "- a.\n", "old/1.md": "- b.\n"}},
-		{name: "a symlink", releases: cutPointerMD, notes: map[string]string{"530.md": "- a.\n"}, symlink: "531.md"},
+		{name: "a symlink", releases: cutPointerMD, notes: map[string]string{"530.md": "- a. **Action:** none.\n"}, symlink: "531.md"},
 		{name: "an empty note", releases: cutPointerMD, notes: map[string]string{"530.md": "- a.\n", "540.md": " \n\t\n"}},
 		{name: "no Unreleased heading", releases: "# Release notes\n" + tail, notes: map[string]string{"530.md": "- a.\n"}},
 	}
@@ -83,7 +89,7 @@ func TestTheDigestCountsAsTheCutGathers(t *testing.T) {
 			if m == nil {
 				t.Fatalf("the cut neither counted nor named what it refuses:\n%s", out)
 			}
-			named := m[1] + m[2] + m[3]
+			named := m[1] + m[2] + m[3] + m[4]
 			if refused := strings.Join(got.Refused, "\n"); !strings.Contains(refused, named) {
 				t.Errorf("the cut refuses %q, the digest names only %q", named, refused)
 			}
