@@ -231,20 +231,20 @@ func contentPath(p string) string {
 	return strings.Join(parts, "/")
 }
 
-// FileContent returns a file's content and blob sha on a branch, or ErrNotFound.
-func (c *Client) FileContent(ctx context.Context, branch, path string) (string, string, error) {
+// FileContent returns a file's content and blob sha on a branch or at a commit, or ErrNotFound.
+func (c *Client) FileContent(ctx context.Context, ref, path string) (string, string, error) {
 	var f struct {
 		Type     string `json:"type"`
 		Content  string `json:"content"`
 		Encoding string `json:"encoding"`
 		SHA      string `json:"sha"`
 	}
-	q := url.Values{"ref": {branch}}
+	q := url.Values{"ref": {ref}}
 	if err := c.do(ctx, http.MethodGet, c.repoPath("/contents/%s?%s", contentPath(path), q.Encode()), nil, &f); err != nil {
 		return "", "", err
 	}
 	if f.Type != "file" {
-		return "", "", fmt.Errorf("%s on %s is a %s: %w", path, branch, f.Type, forge.ErrNotFound)
+		return "", "", fmt.Errorf("%s on %s is a %s: %w", path, ref, f.Type, forge.ErrNotFound)
 	}
 	raw, err := base64.StdEncoding.DecodeString(strings.ReplaceAll(f.Content, "\n", ""))
 	if err != nil {
