@@ -12,15 +12,16 @@
 # without its leading and trailing blank lines, then the entries left under "## Unreleased" by
 # changes made before the notes existed. "## Unreleased" keeps only the pointer to docs/releases.d/.
 #
-# An entry is one note, or one top-level list item ("- " or "* ") carried from "## Unreleased". The
-# pull request's description lists the entries that ask for action in onboarded repositories
-# first, then the others, each group in the order of the section (which keeps its own order). An
-# entry asks for action unless it says "no change needed" (any case) or the text after its last
-# "**Action:**", whitespace collapsed, is "none." or "none required." (any case).
+# An entry is one top-level list item ("- " or "* "): a note is one, and each one carried from
+# "## Unreleased". Right after its last "**Action:**", in any case, it gives its action level:
+# "none.", which ends the entry, or "optional." or "required.", followed by what to do. The pull
+# request's description lists the entries that ask for action in onboarded repositories (optional or
+# required) first, then the others, each group in the order of the section (which keeps its own
+# order). internal/relnotes reads the entries and their levels by the same rules.
 #
 # cut.sh with no argument is the scheduled run, or a manual one with no version: it picks VERSION
 # itself, from Version, once entries wait and no release pull request (one from a release/vMAJOR.MINOR.PATCH branch of this
-# repository) is open: the next patch when every entry says "no change needed", else the next minor.
+# repository) is open: the next patch when the level of every entry is "none", else the next minor.
 # Never the next major. Its description starts with a line naming the version, the bump and how
 # many entries ask for action. From there it runs as cut.sh VERSION. It writes one line starting
 # with "release: scheduled:" that gives its outcome.
@@ -35,6 +36,8 @@
 #   its tag exists / no "## Unreleased" heading /
 #   docs/releases.d/ holds anything but release notes / a note holds only whitespace /
 #   a note or an entry under "## Unreleased" still holds "TODO(" or "TODO:" /
+#   a note is not one entry / text under "## Unreleased" is in no entry /
+#   a note or an entry under "## Unreleased" has no readable action level /
 #   no release note and no entry under "## Unreleased" (with VERSION)   fails, creates nothing
 #   no release note and no entry under "## Unreleased" (scheduled)      says so, succeeds
 #   a release pull request of any version is open (scheduled)           reports it, succeeds
@@ -68,24 +71,31 @@ no_todo() {
   fi
 }
 
-# says_no_change FILE: the entry says "no change needed", in any case.
-says_no_change() {
-  grep -qi 'no change needed' "$1"
+# starts_with_entry FILE: the first line of FILE starts a top-level list item.
+starts_with_entry() {
+  head -n 1 "$1" | grep -q '^[-*] '
 }
 
-# asks_action FILE: the entry asks for action in onboarded repositories. It does not when it says
-# "no change needed", or when the text after its last "**Action:**", whitespace collapsed and
-# trimmed, is "none." or "none required." (any case). An entry without the marker asks for action.
-asks_action() {
-  ! says_no_change "$1" || return 1
+# action_level FILE prints the action level of the entry: none, optional or required, or nothing when
+# it has no readable one. The level comes right after the last "**Action:**", whitespace collapsed,
+# in any case: "none." ends the entry, "optional." and "required." are followed by what to do.
+action_level() {
   tr '\t\r\n' '   ' < "$1" | awk -v m='**Action:**' '{
     s = $0
     while ((i = index(s, m)) > 0) { s = substr(s, i + length(m)); found = 1 }
-    if (!found) exit 0
+    if (!found) exit
     gsub(/ +/, " ", s); sub(/^ /, "", s); sub(/ $/, "", s); s = tolower(s)
-    if (s == "none." || s == "none required.") exit 1
-    exit 0
+    if (s == "none.") print "none"
+    else if (s ~ /^optional\. ./) print "optional"
+    else if (s ~ /^required\. ./) print "required"
   }'
+}
+
+# need_level FILE WHAT stops the cut when the entry in FILE has no readable action level.
+need_level() {
+  if [ -z "$(action_level "$1")" ]; then
+    die "$2 has no readable action level: end it with \"**Action:** none.\", or with \"**Action:** optional.\" or \"**Action:** required.\" and what to do, nothing created"
+  fi
 }
 
 # next_version VERSION patch|minor prints the next patch or the next minor (patch 0) of VERSION.
@@ -178,6 +188,10 @@ while IFS="$tab" read -r issue suffix path sha; do
   git cat-file blob "$sha" | trim_blank > "$work/note.md"
   [ -s "$work/note.md" ] || die "the release note $path holds no entry: write it or remove it, nothing created"
   no_todo "$work/note.md" "the release note $path"
+  if ! starts_with_entry "$work/note.md" || [ "$(grep -c '^[-*] ' "$work/note.md")" != 1 ]; then
+    die "the release note $path is not one entry: make it one top-level list item (\"- \"), and write a second entry as $notes/$issue-<suffix>.md, nothing created"
+  fi
+  need_level "$work/note.md" "the release note $path"
   cat "$work/note.md" >> "$work/body.md"
   n=$((n + 1))
   cp "$work/note.md" "$work/entries/$(printf '%06d' "$n")"
@@ -194,28 +208,29 @@ if [ ! -s "$work/body.md" ]; then
   exit 0
 fi
 carried=$(grep -c '^[-*] ' "$work/carried.md" || true)
-# The carried text before the first list item stays at the top of the description; each item, up
-# to the next one, is an entry.
-awk -v dir="$work/entries" -v n="$n" -v pre="$work/preamble.md" '
+# Each carried list item, up to the next one, is an entry. Text above the first would be published as
+# part of the last note, after its action level.
+if [ -s "$work/carried.md" ] && ! starts_with_entry "$work/carried.md"; then
+  die "the text \"$(head -n 1 "$work/carried.md")\" under the \"## Unreleased\" heading of $file is in no entry: make it one, or remove it, nothing created"
+fi
+awk -v dir="$work/entries" -v n="$n" '
   /^[-*] / { if (out != "") close(out); n++; out = sprintf("%s/%06d", dir, n) }
-  { if (out == "") print > pre; else print > out }' "$work/carried.md"
-: >> "$work/preamble.md"
+  { print > out }' "$work/carried.md"
 
 # The entries that ask for action, then the others, each in the order of the section.
 : > "$work/ask.md"
 : > "$work/noask.md"
 entries=0
 asking=0
-unchanged=0
 for e in "$work/entries/"*; do
-  [ -f "$e" ] || continue
   entries=$((entries + 1))
-  ! says_no_change "$e" || unchanged=$((unchanged + 1))
-  if asks_action "$e"; then
+  # A note was checked above, by its name; this names a carried entry.
+  need_level "$e" "the entry \"$(head -n 1 "$e")\" under the \"## Unreleased\" heading of $file"
+  if [ "$(action_level "$e")" = none ]; then
+    trim_blank < "$e" >> "$work/noask.md"
+  else
     asking=$((asking + 1))
     trim_blank < "$e" >> "$work/ask.md"
-  else
-    trim_blank < "$e" >> "$work/noask.md"
   fi
 done
 
@@ -225,12 +240,12 @@ if [ -n "$scheduled" ]; then
     log "scheduled: a release pull request is open, $open: merge or close it first, nothing created"
     exit 0
   fi
-  if [ "$entries" -gt 0 ] && [ "$unchanged" -eq "$entries" ]; then
+  if [ "$asking" -eq 0 ]; then
     bump=patch
-    rule="all $entries entries say \"no change needed\""
+    rule="the action level of all $entries entries is none"
   else
     bump=minor
-    rule="$((entries - unchanged)) of $entries entries do not say \"no change needed\""
+    rule="the action level of $asking of $entries entries is optional or required"
   fi
   version=$(next_version "$current" "$bump")
   log "scheduled: cutting $version, a $bump release after $current: $rule"
@@ -240,7 +255,7 @@ if [ -n "$scheduled" ]; then
 else
   : > "$work/pr.md"
 fi
-cat "$work/preamble.md" "$work/ask.md" "$work/noask.md" >> "$work/pr.md"
+cat "$work/ask.md" "$work/noask.md" >> "$work/pr.md"
 branch="release/$version"
 
 sed -E "s/^const Version = \".*\"\$/const Version = \"$version\"/" "$vfile" > "$work/version.go"

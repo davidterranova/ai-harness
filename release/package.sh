@@ -2,7 +2,9 @@
 # package.sh TAG OUTDIR builds the archives of a release into OUTDIR, from the current commit:
 #   harness_<TAG>_<os>_<arch>.tar.gz     one per target, holding
 #       harness_<TAG>_<os>_<arch>/bin/harness     a static binary (same flags as image/Dockerfile)
-#       harness_<TAG>_<os>_<arch>/harness/        the catalog and agents of the commit
+#       harness_<TAG>_<os>_<arch>/harness/        the catalog and agents of the commit, and
+#                                                 releases.md, a copy of docs/releases.md, which
+#                                                 `harness upgrade` reads the release notes from
 #   install.sh                           release/install.sh, a copy: runners and laptops fetch it
 #                                        from the release page to install an archive
 #   harness_<TAG>_checksums.txt          the SHA-256 of each archive and of install.sh, as
@@ -29,6 +31,7 @@ for target in $targets; do
   mkdir -p "$stage/$name/bin"
   CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -trimpath -ldflags="-s -w" -o "$stage/$name/bin/harness" ./cmd/harness
   cp -R harness "$stage/$name/harness"
+  cp docs/releases.md "$stage/$name/harness/releases.md"
   tar -C "$stage" -czf "$out/$name.tar.gz" "$name"
   log "built $name.tar.gz"
 done

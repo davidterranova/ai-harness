@@ -315,7 +315,7 @@ The repository installs the release pinned in its workflow files (`HARNESS_VERSI
 
 From a release after `v0.15.2`, the repository looks for a newer release by itself. Once a day, or when you run it by hand (Actions → `harness-upgrade`), a job on the `runners.sync` runner compares the installed release with the newest one, and the bot opens the upgrade's pull request. Nothing is merged for you:
 
-- **Merge it** to upgrade, after reading the release notes it links.
+- **Merge it** to upgrade, after reading the release notes it links. Its description lists the `optional` ones of the releases it brings, which the repository works without; when they cannot be read, it says so and why.
 - **Close it** to decline that release. It is not proposed again; the next release is. `harness upgrade` by hand still opens it.
 - **Leave it open** to decide later. When a newer release comes out, its pull request replaces this one, which the bot closes with a comment; the branch stays, with what you pushed to it.
 - **Set `upgrades: off`** in `.ai-harness/project.yaml` to stop the proposals and stay on the installed release. The job then ends without looking. It takes effect once on the default branch.
