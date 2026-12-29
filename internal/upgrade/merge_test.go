@@ -12,12 +12,12 @@ import (
 )
 
 const (
-	autoFrom   = "v0.20.0"
-	autoTarget = "v0.22.0"
+	autoFrom   = "v0.21.0"
+	autoTarget = "v0.23.0"
 	autoBranch = BranchPrefix + autoTarget
 	autoKey    = "\nupgrades: auto\n"
 
-	quietNotes = "## v0.22.0\n\n- **B.** **Action:** optional. Look.\n\n## v0.21.0\n\n- **A.** **Action:** none.\n\n## v0.20.0\n\n- **Installed.** **Action:** required. Act.\n"
+	quietNotes = "## v0.23.0\n\n- **B.** **Action:** optional. Look.\n\n## v0.22.0\n\n- **A.** **Action:** none.\n\n## v0.21.0\n\n- **Installed.** **Action:** required. Act.\n"
 )
 
 // autoRepo is a repository on autoFrom with upgrades: auto.
@@ -124,7 +124,7 @@ func TestAutoMergesOnceCISucceeds(t *testing.T) {
 func TestANewerReleaseReplacesTheProposalUnderAMinimumAge(t *testing.T) {
 	f := autoRepo(t)
 	f.files[ProjectFile] += "upgrades_min_age: 6h\n"
-	if _, err := Run(context.Background(), f, catalog(t), proposal("v0.21.0")); err != nil {
+	if _, err := Run(context.Background(), f, catalog(t), proposal("v0.22.0")); err != nil {
 		t.Fatal(err)
 	}
 	runAuto(t, f, notesDir(quietNotes))
@@ -136,7 +136,7 @@ func TestANewerReleaseReplacesTheProposalUnderAMinimumAge(t *testing.T) {
 // TD-12, NFR-4: a proposal opened before the minimum age was set waits for its own age, and the run opens
 // no second one to the older release that has reached it.
 func TestAProposalToAYoungerReleaseWaits(t *testing.T) {
-	const older = "v0.21.0"
+	const older = "v0.22.0"
 	tests := map[string]struct {
 		keys, author string
 		open         string
@@ -221,12 +221,12 @@ func TestAutoStatesWhyItDoesNotMerge(t *testing.T) {
 	}{
 		{"a required note in a skipped release",
 			strings.Replace(quietNotes, "**A.** **Action:** none.", "**Rotate the key (#12).** **Action:** required. Do it.", 1), none, greenCI,
-			[]string{"Release v0.21.0 asks for a person: “Rotate the key ([#12](" + HarnessURL + "/issues/12)).”"}},
+			[]string{"Release v0.22.0 asks for a person: “Rotate the key ([#12](" + HarnessURL + "/issues/12)).”"}},
 		{"a note with no level", strings.Replace(quietNotes, "**A.** **Action:** none.", "A plain note. No change needed.", 1), none, greenCI,
-			[]string{"Release v0.21.0 has a note with no readable action level, which counts as `required`: “A plain note."}},
+			[]string{"Release v0.22.0 has a note with no readable action level, which counts as `required`: “A plain note."}},
 		{"a section with no entry", strings.Replace(quietNotes, "- **A.** **Action:** none.", "Text.", 1), none, greenCI,
-			[]string{"cannot be read", "v0.21.0 has no entry"}},
-		{"no notes of the target", "## v0.21.0\n\n- a. **Action:** none.\n", none, greenCI, []string{"cannot be read", "no section for v0.22.0"}},
+			[]string{"cannot be read", "v0.22.0 has no entry"}},
+		{"no notes of the target", "## v0.22.0\n\n- a. **Action:** none.\n", none, greenCI, []string{"cannot be read", "no section for v0.23.0"}},
 		{"CI failed", quietNotes, none, func(t *testing.T, f *repo) {
 			greenCI(t, f)
 			ci(t, f, 2, "lint.yaml", forge.RunFailure)
@@ -253,6 +253,20 @@ func TestAutoStatesWhyItDoesNotMerge(t *testing.T) {
 		{"a draft", quietNotes, none, func(t *testing.T, f *repo) {
 			greenCI(t, f)
 			f.Pulls[0].Draft = true
+		}, []string{"It is a draft"}},
+		{"a draft whose merge state Gitea does not give", quietNotes, none, func(t *testing.T, f *repo) {
+			greenCI(t, f)
+			f.Pulls[0].Draft = true
+			f.SetMergeState(f.Pulls[0].Number, forge.MergeDraft)
+		}, []string{"It is a draft"}},
+		{"such a draft, with another reason", quietNotes, none, func(t *testing.T, f *repo) {
+			ci(t, f, 1, "ci.yaml", forge.RunFailure)
+			f.Pulls[0].Draft = true
+			f.SetMergeState(f.Pulls[0].Number, forge.MergeDraft)
+		}, []string{"It is a draft", "CI did not succeed"}},
+		{"made a draft while the run reads it", quietNotes, none, func(t *testing.T, f *repo) {
+			greenCI(t, f)
+			f.SetMergeState(f.Pulls[0].Number, forge.MergeDraft)
 		}, []string{"It is a draft"}},
 		{"a person's commit", quietNotes, none, func(t *testing.T, f *repo) {
 			push(t, f, branch, map[string]string{"README.md": "mine"})
@@ -402,8 +416,12 @@ func TestAutoWaitsForTheMergeState(t *testing.T) {
 		reason      string // empty when nothing but the merge state holds the proposal
 	}{
 		{"nothing else holds it", quietNotes, greenCI, ""},
-		{"a required note", requiredNotes, greenCI, "Release v0.21.0 asks for a person"},
+		{"a required note", requiredNotes, greenCI, "Release v0.22.0 asks for a person"},
 		{"CI failed", quietNotes, failedCI, "CI did not succeed"},
+		{"a draft", quietNotes, func(t *testing.T, f *fakeAdmin) { // GitHub computes the state of a draft too
+			greenCI(t, f)
+			f.Pulls[0].Draft = true
+		}, "It is a draft"},
 	}
 	for _, tt := range tests {
 		for _, state := range []forge.MergeState{forge.MergeUnknown, forge.MergeConflict} {

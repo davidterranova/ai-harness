@@ -31,6 +31,9 @@ const (
 	proposalWaits
 	// proposalStale: the bot must make it again.
 	proposalStale
+	// proposalDraft: its content is what the target release renders, but it is a draft, for which the
+	// platform gives no merge state until a person marks it ready.
+	proposalDraft
 	// proposalCurrent: its head is one commit on the default branch, with exactly what the target
 	// release renders, and it merges without a conflict.
 	proposalCurrent
@@ -101,6 +104,8 @@ func checkProposal(ctx context.Context, f forge.Admin, pr forge.PullRequest, bas
 	switch state {
 	case forge.MergeClean:
 		return proposalCheck{head: head, state: proposalCurrent}, nil
+	case forge.MergeDraft:
+		return proposalCheck{head: head, state: proposalDraft, why: "it is a draft, and the platform does not tell whether a draft merges"}, nil
 	case forge.MergeUnknown:
 		return wait("the platform cannot tell yet whether it merges; the next run looks again")
 	}

@@ -184,10 +184,15 @@ const (
 	// MergeConflict: the platform reports a conflict with the base. On Gitea it also covers a
 	// conflict check that is running or that failed.
 	MergeConflict
+	// MergeDraft: the pull request is a draft, and the platform gives no state for one (Gitea). It
+	// stays so until the pull request is marked ready, unlike MergeUnknown, which may settle by itself.
+	MergeDraft
 )
 
 func (s MergeState) String() string {
 	switch s {
+	case MergeDraft:
+		return "draft"
 	case MergeClean:
 		return "clean"
 	case MergeConflict:
@@ -390,9 +395,10 @@ type PullRequests interface {
 	ListPullRequestFiles(ctx context.Context, number int64) (ChangedFiles, error)
 	// PullRequestMergeState reads whether a pull request merges cleanly into its base, as the platform
 	// computed it, in one request. MergeUnknown when the platform has not computed it yet (GitHub's
-	// null) or cannot tell (a Gitea work-in-progress pull request). On Gitea, MergeConflict also covers
-	// a conflict check that is running or that failed, so a caller acts on MergeConflict only after a
-	// trial merge of its own also conflicts. One that does not exist is ErrNotFound.
+	// null). MergeDraft when it gives none because the pull request is a draft (Gitea's work in
+	// progress); GitHub computes the state of a draft like any other. On Gitea, MergeConflict also
+	// covers a conflict check that is running or that failed, so a caller acts on MergeConflict only
+	// after a trial merge of its own also conflicts. One that does not exist is ErrNotFound.
 	PullRequestMergeState(ctx context.Context, number int64) (MergeState, error)
 	// ClosePullRequest closes an open pull request without merging it. A pull request that is
 	// already closed is left as it is; one that does not exist is ErrNotFound.

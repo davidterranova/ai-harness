@@ -207,6 +207,11 @@ func TestProposeWaitsForTheMergeState(t *testing.T) {
 			editVersion(t, f)
 			f.SetMergeState(f.Pulls[0].Number, forge.MergeUnknown)
 		}, "cannot tell yet"},
+		{"a draft on Gitea, with a real conflict", func(t *testing.T, f *fakeAdmin) {
+			editVersion(t, f)
+			f.Pulls[0].Draft = true
+			f.SetMergeState(f.Pulls[0].Number, forge.MergeDraft)
+		}, "it is a draft"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -14,7 +14,7 @@ import (
 func TestRenderRecordsTheGeneratedFiles(t *testing.T) {
 	for name, p := range map[string]forge.Platform{"gitea": forge.NewMemory(workflow.ExclusiveScopes), "github": githubLike{}} {
 		t.Run(name, func(t *testing.T) {
-			files := renderVersion(t, p, project.Runners{}, "v0.20.0")
+			files := renderVersion(t, p, project.Runners{}, "v0.21.0")
 			raw := files[RecordFile]
 			digests, err := ParseRecord(raw)
 			if err != nil {
@@ -44,10 +44,12 @@ func TestRenderRecordsTheGeneratedFiles(t *testing.T) {
 func TestRenderWritesNoRecordForAnOlderRelease(t *testing.T) {
 	p := forge.NewMemory(workflow.ExclusiveScopes)
 	old := renderVersion(t, p, project.Runners{}, LastWithoutRecord)
-	if _, ok := old[RecordFile]; ok {
-		t.Errorf("%s does not know %s", LastWithoutRecord, RecordFile)
+	for _, tag := range []string{LastWithoutRecord, "v0.20.0"} { // v0.20.0 was published without the record
+		if _, ok := renderVersion(t, p, project.Runners{}, tag)[RecordFile]; ok {
+			t.Errorf("%s does not know %s", tag, RecordFile)
+		}
 	}
-	next := renderVersion(t, p, project.Runners{}, "v0.20.0")
+	next := renderVersion(t, p, project.Runners{}, "v0.21.0")
 	delete(next, RecordFile)
 	if got, want := sortedKeys(next), sortedKeys(old); !slices.Equal(got, want) {
 		t.Errorf("the record must be the one added file: %v, want %v", got, want)

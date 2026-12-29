@@ -1173,9 +1173,10 @@ func checkPullRequestFiles(t *testing.T, f Fixture) {
 
 // checkPullRequestMergeState covers reading whether a pull request merges into its base (#570): one
 // that is only behind its base, with no file changed on both sides, reads clean; one whose file the
-// base changed otherwise reads a conflict; an unknown one is ErrNotFound. A platform computes the
-// state in the background (GitHub's null, Gitea's running check), so each read is asked again until
-// it settles. The base is a branch of its own, so the default branch of a live scratch repository
+// base changed otherwise reads a conflict; an unknown one is ErrNotFound. The first one turned into a
+// draft reads clean, or MergeDraft where the platform gives no state for a draft (Gitea). A platform
+// computes the state in the background (GitHub's null, Gitea's running check), so each read is asked
+// again until it settles. The base is a branch of its own, so the default branch of a live scratch repository
 // is never written.
 func checkPullRequestMergeState(t *testing.T, f Fixture) {
 	ctx := context.Background()
@@ -1220,6 +1221,20 @@ func checkPullRequestMergeState(t *testing.T, f Fixture) {
 		if got != c.want {
 			t.Errorf("merge state of #%d from %s: got %s, want %s", pr.Number, c.head, got, c.want)
 		}
+		if c.head != clean {
+			continue
+		}
+		if err := f.Forge.MarkPullRequestDraft(ctx, pr.Number); errors.Is(err, forge.ErrUnsupported) {
+			t.Logf("no drafts here: the merge state of one is not checked (%v)", err)
+			continue
+		} else {
+			must(t, err, "turn the pull request into a draft")
+		}
+		eventually(t, fmt.Sprintf("the draft #%d reads clean or draft", pr.Number), func() bool {
+			got, err := f.Forge.PullRequestMergeState(ctx, pr.Number)
+			must(t, err, "read the merge state of a draft")
+			return got == forge.MergeClean || got == forge.MergeDraft
+		})
 	}
 }
 

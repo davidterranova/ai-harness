@@ -15,7 +15,7 @@ const projectFile = ".ai-harness/project.yaml"
 const RecordFile = ".ai-harness/generated.sha256"
 
 // LastWithoutRecord is the last release whose onboarding and upgrades write no RecordFile.
-const LastWithoutRecord = "v0.19.0"
+const LastWithoutRecord = "v0.20.0"
 
 // Digest is the SHA-256 of a file's content, in hex, as RecordFile writes it.
 func Digest(content string) string {

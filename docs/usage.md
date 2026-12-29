@@ -876,7 +876,7 @@ workflows:
 
 A new version arrives when the repository upgrades to a release that has it (`harness upgrade`); its labels and board columns follow at the next reconcile, within 15 minutes. Only the workflows listed are enabled. A ticket already open keeps the version it started with. A release up to `v0.15.1` reads only numbers.
 
-From a release after `v0.15.2`, a repository proposes its own upgrades: the bot opens a pull request for each newer release, and you merge or close it. `upgrades: off` at the top level of `project.yaml` stops that ([Upgrade pull requests](onboarding.md#upgrade-pull-requests)). From a release after `v0.19.0`, `upgrades: auto` lets the bot merge it, when CI succeeded and nothing in it asks for a person, and `upgrades_min_age: 6h` makes it wait until a release is that old ([Let the bot merge](onboarding.md#let-the-bot-merge)).
+From a release after `v0.15.2`, a repository proposes its own upgrades: the bot opens a pull request for each newer release, and you merge or close it. `upgrades: off` at the top level of `project.yaml` stops that ([Upgrade pull requests](onboarding.md#upgrade-pull-requests)). From a release after `v0.20.0`, `upgrades: auto` lets the bot merge it, when CI succeeded and nothing in it asks for a person, and `upgrades_min_age: 6h` makes it wait until a release is that old ([Let the bot merge](onboarding.md#let-the-bot-merge)).
 
 To move a ticket to another version, comment **`/ai migrate feature@5`**. It keeps its status, so the move is refused when that status is not a state of the target; the reply lists the target's states. You can migrate between workflows too, for example a ticket filed as a feature that turns out to be a bug.
 

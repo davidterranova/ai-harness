@@ -793,7 +793,7 @@ func (c *Client) MarkPullRequestDraft(ctx context.Context, number int64) error {
 
 // PullRequestMergeState reads mergeable from pulls/{n}. Gitea reports false for a conflict, a
 // conflict check that is running or failed, and a work-in-progress pull request: the last reads as
-// unknown, the others as a conflict that the caller confirms with a trial merge.
+// a draft, the others as a conflict that the caller confirms with a trial merge.
 func (c *Client) PullRequestMergeState(ctx context.Context, number int64) (forge.MergeState, error) {
 	var cur apiPull
 	if err := c.do(ctx, http.MethodGet, c.repoPath("/pulls/%d", number), nil, &cur); err != nil {
@@ -807,7 +807,7 @@ func (p apiPull) mergeState() forge.MergeState {
 		return forge.MergeClean
 	}
 	if _, wip := splitWIP(p.Title); wip {
-		return forge.MergeUnknown
+		return forge.MergeDraft
 	}
 	return forge.MergeConflict
 }
