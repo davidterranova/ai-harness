@@ -23,6 +23,9 @@ import (
 // ErrUnknownAgent is returned when no definition exists for an agent name.
 var ErrUnknownAgent = errors.New("unknown agent")
 
+// ErrUnknownModel is returned when a model reference resolves to no model.
+var ErrUnknownModel = errors.New("neither a model alias nor a claude-* model id")
+
 // Efforts are the effort levels the Claude CLI takes (`--effort`), lowest first. An empty effort
 // leaves the CLI's default.
 var Efforts = []string{"low", "medium", "high", "xhigh", "max"}
@@ -585,7 +588,7 @@ func resolveModel(m string, aliases map[string]string) (string, error) {
 	if CheckModelID(m) == nil {
 		return m, nil
 	}
-	return "", fmt.Errorf("%q is neither a model alias nor a claude-* model id", m)
+	return "", fmt.Errorf("%q is %w", m, ErrUnknownModel)
 }
 
 // readDefinition reads an agent definition as written, and its prompt.

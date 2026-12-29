@@ -541,9 +541,12 @@ type apiPull struct {
 	HTMLURL string `json:"html_url"`
 	State   string `json:"state"`
 	Merged  bool   `json:"merged"`
-	Head    struct {
+	// Mergeable is read from a single pull request only, never from a list.
+	Mergeable bool `json:"mergeable"`
+	Head      struct {
 		Label  string       `json:"label"`
 		Ref    string       `json:"ref"`
+		SHA    string       `json:"sha"`
 		RepoID int64        `json:"repo_id"`
 		Repo   *apiPullRepo `json:"repo"`
 	} `json:"head"`
@@ -792,20 +795,21 @@ func (c *Client) MarkPullRequestDraft(ctx context.Context, number int64) error {
 // conflict check that is running or failed, and a work-in-progress pull request: the last reads as
 // unknown, the others as a conflict that the caller confirms with a trial merge.
 func (c *Client) PullRequestMergeState(ctx context.Context, number int64) (forge.MergeState, error) {
-	var cur struct {
-		Title     string `json:"title"`
-		Mergeable bool   `json:"mergeable"`
-	}
+	var cur apiPull
 	if err := c.do(ctx, http.MethodGet, c.repoPath("/pulls/%d", number), nil, &cur); err != nil {
 		return forge.MergeUnknown, fmt.Errorf("read the merge state of pull request #%d: %w", number, err)
 	}
-	if cur.Mergeable {
-		return forge.MergeClean, nil
+	return cur.mergeState(), nil
+}
+
+func (p apiPull) mergeState() forge.MergeState {
+	if p.Mergeable {
+		return forge.MergeClean
 	}
-	if _, wip := splitWIP(cur.Title); wip {
-		return forge.MergeUnknown, nil
+	if _, wip := splitWIP(p.Title); wip {
+		return forge.MergeUnknown
 	}
-	return forge.MergeConflict, nil
+	return forge.MergeConflict
 }
 
 func (c *Client) EditPullRequestBody(ctx context.Context, number int64, body string) error {
