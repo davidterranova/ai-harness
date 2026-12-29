@@ -533,7 +533,9 @@ func planDispatch(ctx context.Context, d *dispatch.Service, issue int64, stdout 
 }
 
 // runSteps runs every step of a dispatch: the commands of the issue, then runIssue. It returns the
-// number of commands answered, then what runIssue returns.
+// number of commands answered, then what runIssue returns. dispatchSteps, in internal/dispatch/plan_test.go,
+// repeats the steps of runSteps, runIssue and runTicket for TestThePlanAgreesWithTheDispatch: change them
+// together.
 func runSteps(ctx context.Context, d *dispatch.Service, issue int64) (answered int, ticket int64, ran bool, err error) {
 	if answered, err = d.HandleIssue(ctx, issue); err != nil {
 		return answered, 0, false, err

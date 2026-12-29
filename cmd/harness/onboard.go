@@ -38,7 +38,7 @@ func runOnboard(ctx context.Context, args []string, stdout, stderr io.Writer, ge
 	version := fs.String("version", Version, "harness release the repository installs, vX.Y.Z of "+onboard.InstallSince+" or later")
 	imageTag := fs.String("image-tag", "", "deprecated: use --version")
 	runsOnAgent := fs.String("runs-on-agent", "", "runner labels of the agent job, comma-separated (default "+project.DefaultRunsOn+")")
-	runsOnSync := fs.String("runs-on-sync", "", "runner labels of the board-sync job, comma-separated (default "+project.DefaultRunsOn+")")
+	runsOnSync := fs.String("runs-on-sync", "", "runner labels of the light jobs, comma-separated: the board sync and the decision before an agent job (default "+project.DefaultRunsOn+")")
 	agentOptions := fs.String("agent-container-options", "", "docker options of the agent job's container, such as --privileged where the sandbox needs it (default: what a GitHub-hosted runner needs, else none)")
 	agentContainer := fs.String("agent-container", "", "image the agent job runs in, with the repository's toolchain (default: none, the job runs on the runner)")
 	claudeAuth := fs.String("claude-auth", agent.AuthOAuthToken, "Claude credential the agents run with: oauth_token (CLAUDE_CODE_OAUTH_TOKEN, from `claude setup-token`) or api_key (ANTHROPIC_API_KEY)")

@@ -42,13 +42,13 @@ If it needs a decision, it asks in a comment and the ticket gets `ai/needs-input
 When the implementer moves a ticket to **In Review**, the `reviewer` agent reviews the pull request (read-only: it reads, builds and tests the branch), and the engine posts its review on the pull request:
 
 - **No blocking issue:** a comment review. The ticket stays in review for you to approve and merge.
-- **Changes requested:** the ticket goes back to **In Progress**, and the implementer addresses the review on the same branch. Only a review that requests changes counts as a round, and an approval or a fix round you open starts the count again. Round 3 posts its review and stops for you (`ai/needs-input`); see [The review](docs/usage.md#the-review).
+- **Changes requested:** the ticket goes back to **In Progress**, and the implementer addresses the review on the same branch. Only a review that requests changes counts as a round, and an approval or a fix round you open starts the count again. Round 3 posts its review and stops for you (`ai/needs-input`); see [The review](docs/usage/review.md#the-review).
 
-You can send a ticket in review back yourself, with `/ai fix <what to change>` on the ticket or its pull request, or by submitting a review that requests changes. Merging the pull request moves the ticket to **Done**. The bot never approves a ticket's pull request, and never merges one into the default branch; under `autonomy: auto`, it merges the ready parts of a split ticket into their parent branch ([The merge of parts](docs/usage.md#the-merge-of-parts)).
+You can send a ticket in review back yourself, with `/ai fix <what to change>` on the ticket or its pull request, or by submitting a review that requests changes. Merging the pull request moves the ticket to **Done**. The bot never approves a ticket's pull request, and never merges one into the default branch; under `autonomy: auto`, it merges the ready parts of a split ticket into their parent branch ([The merge of parts](docs/usage/involvement-level.md#the-merge-of-parts)).
 
 ## Running it safely (Inc 6)
 
-`/ai stop` pauses a ticket, even mid-run, and `/ai retry` runs its agent again after a failure. Setting the Actions variable `HARNESS_PAUSED=true` on a repository or the organisation stops every agent. Agents stop on a ticket once their estimated cost there reaches its budget ($5 by default); `/ai retry --budget <usd>` gives that ticket a higher one and runs the agent again (see below). Runs killed with their job are marked failed by the next reconcile, and every run writes a live transcript to its job log, behind the **Run log** link of the bot's comment: the agent's thinking (the summary Claude returns), its messages, its tool calls and when each ends. Anyone who can read the repository's job logs can read it, so on a public repository, anyone ([The run log](docs/usage.md#the-run-log)). On Mondays, the `digest` workflow posts an issue here with this repository's tickets, runs, failures and cost. See [docs/usage.md](docs/usage.md#limits).
+`/ai stop` pauses a ticket, even mid-run, and `/ai retry` runs its agent again after a failure. Setting the Actions variable `HARNESS_PAUSED=true` on a repository or the organisation stops every agent. Agents stop on a ticket once their estimated cost there reaches its budget ($5 by default); `/ai retry --budget <usd>` gives that ticket a higher one and runs the agent again (see below). Runs killed with their job are marked failed by the next reconcile, and every run writes a live transcript to its job log, behind the **Run log** link of the bot's comment: the agent's thinking (the summary Claude returns), its messages, its tool calls and when each ends. Anyone who can read the repository's job logs can read it, so on a public repository, anyone ([The run log](docs/usage/troubleshooting.md#the-run-log)). On Mondays, the `digest` workflow posts an issue here with this repository's tickets, runs, failures and cost. See [docs/usage/limits-and-cost.md](docs/usage/limits-and-cost.md#limits).
 
 ## Choosing the model and effort
 
@@ -64,7 +64,7 @@ Every run uses one model and one effort level, and its "⏳" comment and report 
 | Alias | Model | Used by |
 |---|---|---|
 | `fast` | Claude Haiku 5.5 | no agent by default |
-| `default` | Claude Sonnet 5.6 | the `assistant` and the `reproducer`, and the `implementer` on undesigned small tickets ([model by ticket size](docs/usage.md#model-by-ticket-size)) |
+| `default` | Claude Sonnet 5.6 | the `assistant` and the `reproducer`, and the `implementer` on undesigned small tickets ([model by ticket size](docs/usage/feature-workflow.md#model-by-ticket-size)) |
 | `strong` | Claude Opus 5.6 | the `architect`, the `challenger`, the `implementer`, the `refiner`, the `retro` and the `reviewer` |
 | `xstrong` | Claude Fable 5.2 | no agent by default; use it on one run of a hard ticket |
 
@@ -78,7 +78,7 @@ The flags apply to the next run of that agent only. After it, the usual settings
 4. the workflow state that starts the agent (`on_enter: { model: ... }`);
 5. `--model` and `--effort` on a command.
 
-A stronger model or a higher effort costs more (Fable 5.2 costs twice Opus's price per token), and counts against the ticket's budget. See [docs/usage.md](docs/usage.md#comment-commands).
+A stronger model or a higher effort costs more (Fable 5.2 costs twice Opus's price per token), and counts against the ticket's budget. See [docs/usage/commands.md](docs/usage/commands.md#comment-commands).
 
 ### Going over a ticket's budget
 
@@ -95,11 +95,11 @@ When agents reach a ticket's budget, the next agent doesn't start and the ticket
 - The engine only accepts a new budget that a person allowed to command agents asked for. A record that doesn't match a real command, in an agent's report for example, is ignored.
 - `/ai ask` doesn't take `--budget`, since answers never stop at the budget.
 
-To raise the budget of every ticket of a repository instead, set `limits.ticket_budget_usd` in its `.ai-harness/project.yaml`. See [docs/usage.md](docs/usage.md#ticket-budget).
+To raise the budget of every ticket of a repository instead, set `limits.ticket_budget_usd` in its `.ai-harness/project.yaml`. See [docs/usage/limits-and-cost.md](docs/usage/limits-and-cost.md#ticket-budget).
 
 ## Bugs and workflow versions (Inc 7)
 
-Open a bug with the **Bug** template: it lands in Triage on the Bugs board. Moved to Reproduce, the `reproducer` agent proves it with a failing test; you confirm, and in Fix the implementer makes that test pass and opens the pull request. New features follow `feature@5`: they start in Refinement, where the `refiner` agent rewrites them with their requirements, edge cases and acceptance criteria, and `/ai approve` moves them to Todo or splits them (Inc 8); the implementer asks its questions first. `feature@6`, enabled in ai-harness, adds an optional Architecture step, where the `architect` agent designs the feature, and a Split state that keeps a split ticket open until its parts are done ([plan](docs/plans/architecture.md)). Tickets keep the version they were pinned to, and `/ai migrate <workflow>@<version>` moves one when you want. `harness workflows` lists which versions open tickets use. See [docs/usage.md](docs/usage.md#the-bug-workflow).
+Open a bug with the **Bug** template: it lands in Triage on the Bugs board. Moved to Reproduce, the `reproducer` agent proves it with a failing test; you confirm, and in Fix the implementer makes that test pass and opens the pull request. New features follow `feature@5`: they start in Refinement, where the `refiner` agent rewrites them with their requirements, edge cases and acceptance criteria, and `/ai approve` moves them to Todo or splits them (Inc 8); the implementer asks its questions first. `feature@6`, enabled in ai-harness, adds an optional Architecture step, where the `architect` agent designs the feature, and a Split state that keeps a split ticket open until its parts are done ([plan](docs/plans/architecture.md)). Tickets keep the version they were pinned to, and `/ai migrate <workflow>@<version>` moves one when you want. `harness workflows` lists which versions open tickets use. See [docs/usage/other-workflows.md](docs/usage/other-workflows.md#the-bug-workflow).
 
 ## Refining a ticket locally (Inc 8)
 
@@ -114,7 +114,7 @@ go run ./cmd/harness sync-issue --issue 12
 go run ./cmd/harness dispatch --issue 12   # also needs CLAUDE_CODE_OAUTH_TOKEN
 ```
 
-`make test-claude-it` checks the agent definitions against the real `claude` CLI, using your Claude login. Most of its tests need the agents' sandbox (Linux with `bwrap`) and are skipped without it; on a Mac, `make in-image RUN=test-claude-it` runs them all in the runner image, under Docker or Colima. See [docs/usage.md](docs/usage.md#makefile-targets-this-repository).
+`make test-claude-it` checks the agent definitions against the real `claude` CLI, using your Claude login. Most of its tests need the agents' sandbox (Linux with `bwrap`) and are skipped without it; on a Mac, `make in-image RUN=test-claude-it` runs them all in the runner image, under Docker or Colima. See [docs/usage/operators.md](docs/usage/operators.md#makefile-targets-this-repository).
 
 ## Licence
 
