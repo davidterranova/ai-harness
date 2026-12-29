@@ -2,6 +2,7 @@ package nextactions
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -87,13 +88,27 @@ func (t Ticket) goesTo(st workflow.State) string {
 // staysWith is the outcome of a command that leaves the ticket in its state, where hook's agent runs
 // (none for nil).
 func (t Ticket) staysWith(hook *workflow.Hook) string {
-	st := t.State
-	st.OnEnter = hook
-	out := fmt.Sprintf("the ticket stays in **%s**, and %s.", t.State.Column, t.agentPhrase(st))
+	out := t.stays(hook)
 	if hook != nil {
 		out += t.engineMoves(t.State)
 	}
 	return out
+}
+
+// stays is staysWith with no word on the engine's own moves.
+func (t Ticket) stays(hook *workflow.Hook) string {
+	st := t.State
+	st.OnEnter = hook
+	return fmt.Sprintf("the ticket stays in **%s**, and %s.", t.State.Column, t.agentPhrase(st))
+}
+
+// fixOutcome is the outcome of `/ai fix` where hook's agent plans: the engine never approves the round
+// that follows it in the UX state, so none is promised there.
+func (t Ticket) fixOutcome(hook *workflow.Hook) string {
+	if slices.ContainsFunc(t.Workflow.EngineMoves(t.State), func(m workflow.EngineMove) bool { return m.FromUX }) {
+		return t.stays(hook)
+	}
+	return t.staysWith(hook)
 }
 
 // engine reports whether the block names the engine's own moves: under `auto`, on a ticket that is
@@ -142,7 +157,11 @@ func (t Ticket) engineMoves(st workflow.State) string {
 			}
 			to = append(to, target)
 		}
-		out += fmt.Sprintf(" 🤖 Under `auto`, after a clean round, the engine moves the ticket by itself %s.", strings.Join(to, ", "))
+		round := "after a clean round"
+		if ms[0].FromUX {
+			round += " that follows your answers to the designer's questions"
+		}
+		out += fmt.Sprintf(" 🤖 Under `auto`, %s, the engine moves the ticket by itself %s.", round, strings.Join(to, ", "))
 	}
 	for _, m := range byEvent[workflow.EventAutoStarted] {
 		out += fmt.Sprintf(" 🤖 Under `auto`, when no open issue blocks it, the engine starts the ticket by itself: it goes to **%s** (%s).", m.To.Column, t.agentPhrase(m.To))
@@ -192,7 +211,7 @@ func (t Ticket) accepted() []entry {
 	back, canBack := t.Workflow.ReworkTarget(t.State)
 	switch {
 	case t.plans() && !working && !paused: // planAgain refuses a paused or working ticket
-		then := t.staysWith(hook)
+		then := t.fixOutcome(hook)
 		then = strings.Replace(then, " runs.", " runs again and posts a new report.", 1)
 		out = append(out, entry{key: "fix", cmd: "/ai fix <what to change>",
 			does: fmt.Sprintf("the `%s` agent runs again with your feedback.", hook.Agent), then: then})

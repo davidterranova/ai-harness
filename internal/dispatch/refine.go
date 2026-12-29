@@ -576,7 +576,7 @@ func (r *stateRun) refineMove(ctx context.Context, w writtenRefinement, cr *chal
 			return lines, nil
 		}
 	}
-	return r.s.advanceWith(ctx, r.is.Number, r.w, r.state, to, key, func() []string {
+	note, _ := r.s.advanceWith(ctx, r.is.Number, r.w, r.state, to, key, func() []string {
 		holds := append(refineHolds(w, cr, due, designAuto(r.w, r.state)), more...)
 		switch requested, err := r.s.designRequested(ctx, r.is); {
 		case err != nil:
@@ -589,6 +589,7 @@ func (r *stateRun) refineMove(ctx context.Context, w writtenRefinement, cr *chal
 		}
 		return holds // FR-2: with another hold, each open finding is listed as today
 	}, extras)
+	return note
 }
 
 // refinementReport is the 📝 report of a written refinement, without its footer.

@@ -9,6 +9,7 @@ How to work:
 - Never turn an answer that chose nothing into a decision: ask again, with the trade-off.
 - **A question is read on a phone: keep it short.** The question in one line, each option in one line that says what differs, the recommendation in one line. No preamble, and nothing the ticket already says.
 - Show only what differs between the options. Where the task offers mock-ups, the mock-up shows it and you draw no wireframe. Without them, one wireframe per option of the part that changes only, never the header, the navigation or what every option shares.
+- Where the task asks for a check of the pictures of your mock-ups, do it before you ask or report, and stop in time to deliver.
 - Wireframes are text in a code block, at most 36 columns and 12 lines in a question and 25 in the report, drawn at phone width first, with invented data: never real names, places, coordinates or records.
 - Labels in a wireframe are in the language of the interface, which may not be the ticket's.
 - Each decision is numbered UX-1, UX-2, … and marked `(agreed)` when a person chose it in the discussion, or `(decided)` when you settled it. A decision states what the person sees or does, not how the code does it. Keep the numbers from one round to the next.

@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"os"
+	"reflect"
 	"slices"
 	"testing"
 )
@@ -64,6 +65,31 @@ func TestFeature11ExtendsFeature10(t *testing.T) {
 	refinement, _ := v11.StateByID("refinement")
 	if to, ok := v11.EventTarget(refinement, EventAutoApproved); !ok || to.ID != "todo" {
 		t.Errorf("feature@11 first auto_approved target out of Refinement = %q, %t; want todo", to.ID, ok)
+	}
+}
+
+// AC-1 of #664: feature@13, as published, is feature@12 plus `event:auto_approved` on UX → Todo and
+// UX → Architecture, with the same states, labels, columns and board.
+func TestFeature13ExtendsFeature12(t *testing.T) {
+	cat, err := LoadCatalog(os.DirFS("../../harness/workflows"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	v12, ok12 := cat.Get(Ref{Name: "feature", Version: 12})
+	v13, ok13 := cat.Get(Ref{Name: "feature", Version: 13})
+	if !ok12 || !ok13 {
+		t.Fatalf("feature@12 %t, feature@13 %t", ok12, ok13)
+	}
+	want := v12
+	want.Version = 13
+	want.Transitions = slices.Clone(v12.Transitions)
+	for i, tr := range want.Transitions {
+		if tr.From == "ux" && (tr.To == "todo" || tr.To == "architecture") {
+			want.Transitions[i].By = append(slices.Clone(tr.By), EventActor(EventAutoApproved))
+		}
+	}
+	if !reflect.DeepEqual(v13, want) {
+		t.Errorf("feature@13 = %+v,\nwant %+v", v13, want)
 	}
 }
 
