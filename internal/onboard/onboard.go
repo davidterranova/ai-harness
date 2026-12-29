@@ -475,7 +475,8 @@ func protection(ctx context.Context, f forge.Admin, info forge.RepoInfo, opt Opt
 		err := f.ProtectBranch(ctx, info.DefaultBranch, opt.Maintainers)
 		if errors.Is(err, forge.ErrUnsupported) {
 			// Nothing the operator can fix short of changing plan: reported, not pending. The engine
-			// never merges and agents never hold the token; the protection is a second line.
+			// merges nothing but its own upgrade, and only under upgrades: auto, and agents never hold
+			// the token; the protection is a second line.
 			rep.add("branch protection", "unavailable", "%v; the bot could merge into %s", err, info.DefaultBranch)
 			return nil
 		}

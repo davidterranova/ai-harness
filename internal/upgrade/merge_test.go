@@ -195,8 +195,10 @@ func TestAutoStatesWhyItDoesNotMerge(t *testing.T) {
 			[]string{"edited by hand on `main`", "`" + harnessYAML + "`"}},
 		{"no record", quietNotes, func(_ *testing.T, f *repo) { delete(f.files, onboard.RecordFile) }, greenCI,
 			[]string{"`main` has no `" + onboard.RecordFile + "`", "by hand creates it"}},
-		{"two reasons in one comment", quietNotes, func(_ *testing.T, f *repo) { f.files[harnessYAML] += "# mine\n" },
-			func(t *testing.T, f *repo) { ci(t, f, 2, "ci.yaml", forge.RunFailure) }, []string{"edited by hand"}},
+		{"two reasons in one comment", quietNotes, none, func(t *testing.T, f *repo) {
+			push(t, f, "main", map[string]string{harnessYAML: f.files[harnessYAML] + "# mine\n"})
+			ci(t, f, 2, "ci.yaml", forge.RunFailure)
+		}, []string{"edited by hand", "CI did not succeed"}},
 		{"a draft", quietNotes, none, func(t *testing.T, f *repo) {
 			greenCI(t, f)
 			f.Pulls[0].Draft = true
@@ -235,8 +237,12 @@ func TestAutoStatesWhyItDoesNotMerge(t *testing.T) {
 					t.Fatalf("pulls %+v, outcome %+v", f.Pulls, rep.Outcome)
 				}
 			}
+			said := comments(t, f, f.Pulls[0].Number)
+			if len(said) != 1 {
+				t.Errorf("%d comments, want one", len(said))
+			}
 			all := ""
-			for _, c := range comments(t, f, f.Pulls[0].Number) {
+			for _, c := range said {
 				all += c.Body + "\n"
 			}
 			for _, want := range tt.want {
@@ -412,6 +418,62 @@ func TestAutoWaitsWhenTheHeadMoves(t *testing.T) {
 	}
 	if len(comments(t, f, f.Pulls[0].Number)) != 0 || len(openIssues(t, f)) != 0 {
 		t.Error("a head that moved opens no issue and writes no comment")
+	}
+}
+
+// FR-13, EC-19: a merge call that answers "pending", after the check saw a clean state, opens no issue
+// and writes no comment. The next run merges.
+func TestAutoWaitsWhenTheMergeIsPending(t *testing.T) {
+	for _, state := range []forge.MergeState{forge.MergeUnknown, forge.MergeConflict} {
+		t.Run(state.String(), func(t *testing.T) {
+			f := autoRepo(t)
+			runAuto(t, f, notesDir(quietNotes))
+			greenCI(t, f)
+			number := f.Pulls[0].Number
+			c := &ciAdmin{fakeAdmin: f, onRead: func() { f.SetMergeState(number, state) }}
+			rep := runAuto(t, c, notesDir(quietNotes))
+			if rep.Outcome.Status != OutcomeWaits || !strings.Contains(rep.Outcome.Why, "merge is pending") || merges(f) != 0 {
+				t.Errorf("outcome %+v", rep.Outcome)
+			}
+			if len(comments(t, f, number)) != 0 || len(openIssues(t, f)) != 0 {
+				t.Error("a pending merge opens no issue and writes no comment")
+			}
+			f.SetMergeState(number, forge.MergeClean)
+			if rep := runAuto(t, f, notesDir(quietNotes)); rep.Outcome.Status != OutcomeMerged || merges(f) != 1 {
+				t.Errorf("the next run: outcome %+v", rep.Outcome)
+			}
+		})
+	}
+}
+
+// commitAdmin is a repository that reports its commits changed by shape.
+type commitAdmin struct {
+	*fakeAdmin
+	shape func(*forge.Commit)
+}
+
+func (a *commitAdmin) Commit(ctx context.Context, sha string) (forge.Commit, error) {
+	c, err := a.fakeAdmin.Commit(ctx, sha)
+	a.shape(&c)
+	return c, err
+}
+
+// TD-7: a head that the description records, and whose files are right, is still not merged when it is
+// not a commit the bot makes: a merge commit, or one whose changes cannot all be listed.
+func TestAutoMergesOnlyACommitTheBotMakes(t *testing.T) {
+	for name, shape := range map[string]func(*forge.Commit){
+		"a merge commit":          func(c *forge.Commit) { c.Parents = []string{c.Parents[0], "another parent"} },
+		"an incomplete file list": func(c *forge.Commit) { c.Changed.Complete = false },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := autoRepo(t)
+			runAuto(t, f, notesDir(quietNotes))
+			greenCI(t, f)
+			rep := runAuto(t, &commitAdmin{fakeAdmin: f, shape: shape}, notesDir(quietNotes))
+			if rep.Outcome.Status != OutcomeBlocked || !strings.Contains(rep.Outcome.Why, "is not a commit the bot makes") || merges(f) != 0 || !f.Pulls[0].Open {
+				t.Errorf("merges %d, outcome %+v", merges(f), rep.Outcome)
+			}
+		})
 	}
 }
 

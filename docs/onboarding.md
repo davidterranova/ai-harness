@@ -348,7 +348,7 @@ Otherwise the pull request stays open, and the bot says why in a comment, once f
 
 **What you give up.** The new release reaches the repository, and runs with its secrets, before any person there has reviewed it. And a bot that may merge can, through its token, merge any pull request: the engine merges only its own upgrade, but the protection no longer stops whoever holds the token. To undo an upgrade, revert its pull request.
 
-**What to allow.** `harness onboard` and `harness upgrade` never change the branch protection. Give the bot the right to merge yourself, and nothing more:
+**What to allow.** `harness onboard` protects a default branch that has no rule, for the maintainers only. Neither it nor `harness upgrade` changes an existing rule or gives the bot the right to merge. Give the bot the right to merge yourself, and nothing more:
 
 - **Gitea**: Settings › Branches, the rule of the default branch: add `ai-bot` to the **merge** whitelist only, not to the push whitelist. If the rule asks for approvals, the bot's pull request needs them too.
 - **GitHub**: Settings › Rules › Rulesets, the ruleset of the default branch: add the App to the **bypass list**, with **For pull requests only**. A bypass skips every rule of that ruleset, for any pull request merged with the App's token: keep required checks in a second ruleset, without a bypass.

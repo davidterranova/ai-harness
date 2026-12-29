@@ -431,7 +431,7 @@ Scope, decisions, contract and iterations: [own-runtime.md](own-runtime.md). In 
 
 - Only the repository owner and the users in the `HARNESS_ALLOWED_USERS` Actions variable can command agents. Payloads have no `author_association` (spike F3), and a bot that isn't an admin cannot look up other users' permissions (spike F10). Only repo admins can change the variable.
 - The agent process never gets the Gitea token; the engine does every write. The checkout doesn't store the token either. The only secret an agent can reach is the Claude token it runs with, and the read-only assistant is denied `Read` on `/proc` (checked against the real CLI). Events sent by the bot are ignored, unless a transition explicitly allows them (the reviewer on a PR the bot opened).
-- The bot cannot push to `main` and cannot merge. Agents push only `ai/*` branches.
+- The bot cannot push to `main` and cannot merge, except where the owner of a repository on `upgrades: auto` allows it to merge: the engine then merges its own upgrade pull request, and no other (D5, D6). Agents push only `ai/*` branches.
 - The engine enforces what each agent may do (`can:`), whatever the prompt says.
 - One run per issue at a time. Every run has a time limit, and every write the harness makes is a comment someone can see.
 - Secrets reach jobs only as env vars and are never written to comments or artifacts. Note: an agent with `Bash` can read its own environment. That is acceptable for private repos with one user and must be revisited before onboarding a repo that has outside contributors.
