@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
 )
@@ -677,14 +678,36 @@ func equalRunner(a, b Runner) bool {
 
 func TestUpgrades(t *testing.T) {
 	const base = "workflows: { default: feature, enabled: { feature: 1 } }\n"
-	for extra, want := range map[string]bool{"": false, "upgrades:\n": false, "upgrades: propose\n": false, "upgrades: off\n": true, "upgrades: \"off\"\n": true} {
-		if cfg, err := Decode([]byte(base + extra)); err != nil || cfg.UpgradesOff != want {
-			t.Errorf("%q: UpgradesOff = %t, %v; want %t", extra, cfg.UpgradesOff, err, want)
+	for extra, want := range map[string]struct{ off, auto bool }{
+		"": {}, "upgrades:\n": {}, "upgrades: propose\n": {},
+		"upgrades: auto\n": {auto: true},
+		"upgrades: off\n":  {off: true}, "upgrades: \"off\"\n": {off: true},
+	} {
+		if cfg, err := Decode([]byte(base + extra)); err != nil || cfg.UpgradesOff != want.off || cfg.UpgradesAuto != want.auto {
+			t.Errorf("%q: off %t, auto %t, %v; want %+v", extra, cfg.UpgradesOff, cfg.UpgradesAuto, err, want)
 		}
 	}
 	for _, extra := range []string{"upgrades: on\n", "upgrades: false\n", "upgrades: v0.16.0\n", "upgrades: [off]\n"} {
-		if _, err := Decode([]byte(base + extra)); err == nil || !strings.Contains(err.Error(), "upgrades: must be propose or off") {
+		if _, err := Decode([]byte(base + extra)); err == nil || !strings.Contains(err.Error(), "upgrades: must be propose, auto or off") {
 			t.Errorf("%q: err = %v", extra, err)
+		}
+	}
+}
+
+func TestUpgradesMinAge(t *testing.T) {
+	const base = "workflows: { default: feature, enabled: { feature: 1 } }\n"
+	for extra, want := range map[string]time.Duration{
+		"": 0, "upgrades_min_age:\n": 0, "upgrades_min_age: 0\n": 0, "upgrades_min_age: 0h\n": 0,
+		"upgrades_min_age: 6h\n":                  6 * time.Hour,
+		"upgrades: auto\nupgrades_min_age: 90m\n": 90 * time.Minute,
+	} {
+		if cfg, err := Decode([]byte(base + extra)); err != nil || cfg.UpgradesMinAge != want {
+			t.Errorf("%q: %s, %v; want %s", extra, cfg.UpgradesMinAge, err, want)
+		}
+	}
+	for _, v := range []string{"-6h", "6", "1d", "soon", "\"\"", "[6h]", "{hours: 6}"} {
+		if _, err := Decode([]byte(base + "upgrades_min_age: " + v + "\n")); err == nil || !strings.Contains(err.Error(), "upgrades_min_age: must be a duration of 0 or more, such as 6h") {
+			t.Errorf("%s: err = %v", v, err)
 		}
 	}
 }

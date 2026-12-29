@@ -34,6 +34,17 @@ var ErrBlocked = errors.New("blocked by an open issue")
 // ErrExists is returned when creating a branch whose name is taken.
 var ErrExists = errors.New("already exists")
 
+// ErrHeadMoved is returned when a pull request's head is not the commit the merge was asked for.
+var ErrHeadMoved = errors.New("the head moved")
+
+// ErrMergePending is returned when a pull request cannot be merged for now: the platform has not
+// finished its conflict check, or reports a conflict.
+var ErrMergePending = errors.New("the merge is pending: the conflict check has not finished, or reports a conflict")
+
+// ErrMergeRefused is returned when a setting of the repository or a missing right refuses a merge;
+// the error's message holds the platform's.
+var ErrMergeRefused = errors.New("the merge was refused")
+
 // Issue is a ticket, known by its repository-local number.
 type Issue struct {
 	Number int64
@@ -173,10 +184,15 @@ const (
 	// MergeConflict: the platform reports a conflict with the base. On Gitea it also covers a
 	// conflict check that is running or that failed.
 	MergeConflict
+	// MergeDraft: the pull request is a draft, and the platform gives no state for one (Gitea). It
+	// stays so until the pull request is marked ready, unlike MergeUnknown, which may settle by itself.
+	MergeDraft
 )
 
 func (s MergeState) String() string {
 	switch s {
+	case MergeDraft:
+		return "draft"
 	case MergeClean:
 		return "clean"
 	case MergeConflict:
@@ -212,6 +228,14 @@ func (c ChangedFiles) Paths() []string {
 	}
 	slices.Sort(out)
 	return slices.Compact(out)
+}
+
+// Commit is a commit of the repository. Parents are the hashes of its parents, none for a root commit.
+// Changed is what it changes against its first parent.
+type Commit struct {
+	SHA     string
+	Parents []string
+	Changed ChangedFiles
 }
 
 // Label is a repository label, known by its name. Exclusive tells whether the adapter keeps it the
@@ -371,9 +395,10 @@ type PullRequests interface {
 	ListPullRequestFiles(ctx context.Context, number int64) (ChangedFiles, error)
 	// PullRequestMergeState reads whether a pull request merges cleanly into its base, as the platform
 	// computed it, in one request. MergeUnknown when the platform has not computed it yet (GitHub's
-	// null) or cannot tell (a Gitea work-in-progress pull request). On Gitea, MergeConflict also covers
-	// a conflict check that is running or that failed, so a caller acts on MergeConflict only after a
-	// trial merge of its own also conflicts. One that does not exist is ErrNotFound.
+	// null). MergeDraft when it gives none because the pull request is a draft (Gitea's work in
+	// progress); GitHub computes the state of a draft like any other. On Gitea, MergeConflict also
+	// covers a conflict check that is running or that failed, so a caller acts on MergeConflict only
+	// after a trial merge of its own also conflicts. One that does not exist is ErrNotFound.
 	PullRequestMergeState(ctx context.Context, number int64) (MergeState, error)
 	// ClosePullRequest closes an open pull request without merging it. A pull request that is
 	// already closed is left as it is; one that does not exist is ErrNotFound.
@@ -467,9 +492,10 @@ type Boards interface {
 
 // Files reads the repository's files and tags through the platform, without a checkout.
 type Files interface {
-	// FileContent returns a file's content and its git blob sha (BlobSHA of the content) on a
-	// branch, or ErrNotFound when the branch has no file at that path.
-	FileContent(ctx context.Context, branch, path string) (content, sha string, err error)
+	// FileContent returns a file's content and its git blob sha (BlobSHA of the content) at ref, a
+	// branch or the full hash of a commit. It is ErrNotFound when there is no file at that path, or no
+	// such ref.
+	FileContent(ctx context.Context, ref, path string) (content, sha string, err error)
 	// Tags returns the name of every tag of the repository, across all pages, in no set order.
 	Tags(ctx context.Context) ([]string, error)
 	// TagCommitDate returns the committer date, in UTC, of the commit a tag points to, an annotated
@@ -483,9 +509,12 @@ type Branches interface {
 	// BranchHead returns the commit a branch points at, or ErrNotFound when there is no such branch.
 	BranchHead(ctx context.Context, branch string) (sha string, err error)
 	// BranchContains reports whether branch holds the tip of other: every commit of other is in
-	// branch's history, as after other was merged into it. A branch holds itself. A missing branch,
-	// either one, is ErrNotFound.
+	// branch's history, as after other was merged into it. A branch holds itself. other may also be
+	// the full hash of a commit. A missing branch, either one, or an unknown commit is ErrNotFound.
 	BranchContains(ctx context.Context, branch, other string) (bool, error)
+	// Commit returns the commit with this full hash, or ErrNotFound: a branch name is not one. Its
+	// listing of files is not Complete when the platform may have left some out.
+	Commit(ctx context.Context, sha string) (Commit, error)
 	// CreateBranch makes a branch from the tip of base, holding one commit that writes the files
 	// (path to content; at least one). All or nothing: no branch is left without the commit. A
 	// branch that exists is ErrExists, and a missing base is ErrNotFound.
@@ -509,6 +538,7 @@ const (
 	RunFailure   = "failure"
 	RunCancelled = "cancelled"
 	RunTimedOut  = "timed_out"
+	RunSkipped   = "skipped"
 )
 
 // Run is the status of an Actions run of the repository.
@@ -688,4 +718,11 @@ type Admin interface {
 	CommitFiles(ctx context.Context, base, branch, message string, files map[string]string) (bool, error)
 	// DeleteBranch deletes a branch by name, or returns ErrNotFound when it does not exist.
 	DeleteBranch(ctx context.Context, branch string) error
+	// MergePullRequest merges an open pull request, with the client's own credentials, only while its
+	// head is the commit head (a full hash). It tries a merge commit, then a squash, then a rebase, and
+	// never forces. One that is already merged is left as it is, with no error; one that is not open is
+	// an error, and one that does not exist is ErrNotFound. Otherwise nothing is merged and the error
+	// is ErrHeadMoved, ErrMergePending or ErrMergeRefused. It is here and not on Forge so that no
+	// ticket or agent run can reach it: only internal/upgrade may call it, which a test checks.
+	MergePullRequest(ctx context.Context, number int64, head string) error
 }

@@ -7,10 +7,13 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"strconv"
 	"strings"
 	"testing"
+
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 )
 
 const module = "git.cbx95.kitesize.fr/davidterranova/ai-harness"
@@ -69,6 +72,65 @@ func TestOnlyTheCLIImportsAnAdapter(t *testing.T) {
 	}
 	if checked < 50 {
 		t.Fatalf("checked %d files under %s: the walk missed the module", checked, root)
+	}
+}
+
+// TestOnlyTheUpgradeMerges keeps the engine from merging any pull request but its own upgrade
+// (NFR-2): the merge is on Admin and not on Forge, which is all dispatch and boardsync see, and no
+// package but internal/upgrade, the port and its adapters names it.
+func TestOnlyTheUpgradeMerges(t *testing.T) {
+	const merge = "MergePullRequest"
+	if _, ok := reflect.TypeFor[forge.Forge]().MethodByName(merge); ok {
+		t.Errorf("forge.Forge has %s: a ticket or an agent run could reach it", merge)
+	}
+	if _, ok := reflect.TypeFor[forge.Admin]().MethodByName(merge); !ok {
+		t.Errorf("forge.Admin has no %s", merge)
+	}
+
+	root, err := filepath.Abs(filepath.Join("..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	inPort := 0
+	err = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			if path != root && (strings.HasPrefix(d.Name(), ".") || d.Name() == "testdata") {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(path, ".go") {
+			return nil
+		}
+		rel, _ := filepath.Rel(root, path)
+		rel = filepath.ToSlash(rel)
+		file, err := parser.ParseFile(token.NewFileSet(), path, nil, 0)
+		if err != nil {
+			return err
+		}
+		ast.Inspect(file, func(n ast.Node) bool {
+			sel, ok := n.(*ast.SelectorExpr)
+			if !ok || sel.Sel.Name != merge {
+				return true
+			}
+			switch {
+			case strings.HasPrefix(rel, "internal/forge/"):
+				inPort++
+			case !strings.HasPrefix(rel, "internal/upgrade/"):
+				t.Errorf("%s uses %s: only internal/upgrade may", rel, merge)
+			}
+			return true
+		})
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if inPort == 0 { // the port's own tests call it, so the walk must meet it
+		t.Fatalf("no use of %s found under %s: the walk missed the module", merge, root)
 	}
 }
 

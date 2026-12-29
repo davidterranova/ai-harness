@@ -52,6 +52,7 @@ func TestGitHubConformance(t *testing.T) {
 		return forgetest.Fixture{
 			Forge: c, Admin: c, Login: login, Writer: writer, Runs: forgetest.LiveRuns(t), ForkPull: forgetest.LiveForkPull(t),
 			Tag:    forgetest.LiveTag(t),
+			Merge:  c.MergePullRequest,
 			Branch: func(t *testing.T, name string) { branch(t, c, name) },
 			LineComment: func(t *testing.T, pull int64, path string, line int, body string) {
 				lineComment(t, c, pull, path, line, body)

@@ -7,7 +7,7 @@
 - **From the pinned release** (`HARNESS_VERSION` in the workflow files) the repository receives the engine (the `harness` CLI), the workflow catalog, the agents and the Claude Code version they use. Each job installs that release on the repository's own runner, checks it against the checksum pinned in `HARNESS_SHA256SUMS`, and runs it. There is no runner image and no registry credential. Changing the version changes all of it at once.
 - **The repository runs it on its own runners**, which `runners` in `.ai-harness/project.yaml` names (see [Runners](#runners)). The toolchain is the repository's too: its runner, its container image, or its setup commands.
 - **The repository owns** `.ai-harness/project.yaml` (its checks, its runners, its settings, and `workflows.enabled`, the workflows it uses) and its code.
-- **Generated files**, written by `harness onboard` into the onboarding pull request and then the repository's to edit: `.gitea/workflows/harness.yaml` and `.gitea/workflows/agents.yaml` (the two workflows that run the engine), `.gitea/workflows/harness-upgrade.yaml` (from a release after `v0.15.2`: [proposes newer releases](#upgrade-pull-requests)) and `.gitea/ISSUE_TEMPLATE/<workflow>.md` (one issue template per workflow).
+- **Generated files**, written by `harness onboard` into the onboarding pull request and then the repository's to edit: `.gitea/workflows/harness.yaml` and `.gitea/workflows/agents.yaml` (the two workflows that run the engine), `.gitea/workflows/harness-upgrade.yaml` (from a release after `v0.15.2`: [proposes newer releases](#upgrade-pull-requests)), `.gitea/ISSUE_TEMPLATE/<workflow>.md` (one issue template per workflow) and, from a release after `v0.20.0`, `.ai-harness/generated.sha256` ([the record of the others](#the-record-of-the-generated-files), not to be edited).
 - **Secrets** connecting the two: `AI_BOT_TOKEN` and the Claude credential, `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY` as the repository's `claude.auth` says, and, only if the release host requires sign-in, `HARNESS_DOWNLOAD_TOKEN` (see [Secrets](#secrets)). **Variables**: `HARNESS_BOT_LOGIN`, `HARNESS_ALLOWED_USERS` and, when needed, `HARNESS_PAUSED` or `HARNESS_DOWNLOAD_URL` (a mirror of the releases). The bot account is `ai-bot`.
 - **Reconcile maintains** the `status/*`, `workflow/*` and `ai/*` labels and the boards, so they follow the workflows the repository enables.
 - **ai-harness keeps no record of the repository.** Onboarding and upgrading change the target repository only; what it runs is in its own workflow files and `.ai-harness/project.yaml`. Anyone can onboard a repository from a release of the harness without a change to `ai-harness`.
@@ -238,7 +238,7 @@ Running it again is safe: each step reports `[ok]` when already in place.
 | variables | `HARNESS_BOT_LOGIN`, `HARNESS_ALLOWED_USERS` on the repository (`HARNESS_PAUSED`, the kill switch, is set only when needed) |
 | branch protection | if the default branch has no rule: push and merge by the maintainers only (an existing rule is left alone) |
 | labels and boards | the `status/*`, `workflow/*` and `ai/*` labels, and one board per workflow |
-| onboarding pull request | branch `harness/onboarding` with `.gitea/workflows/harness.yaml`, `.gitea/workflows/agents.yaml`, `.gitea/workflows/harness-upgrade.yaml`, `.ai-harness/project.yaml` (with `claude` and `runners`) and `.gitea/ISSUE_TEMPLATE/<workflow>.md` |
+| onboarding pull request | branch `harness/onboarding` with `.gitea/workflows/harness.yaml`, `.gitea/workflows/agents.yaml`, `.gitea/workflows/harness-upgrade.yaml`, `.ai-harness/project.yaml` (with `claude` and `runners`), `.gitea/ISSUE_TEMPLATE/<workflow>.md` and `.ai-harness/generated.sha256` |
 
 It exits with an error while a step is `[todo]`, so you can't miss one.
 
@@ -313,22 +313,61 @@ The repository installs the release pinned in its workflow files (`HARNESS_VERSI
 
 ### Upgrade pull requests
 
-From a release after `v0.15.2`, the repository looks for a newer release by itself. Once a day, or when you run it by hand (Actions → `harness-upgrade`), a job on the `runners.sync` runner compares the installed release with the newest one, and the bot opens the upgrade's pull request. Nothing is merged for you:
+From a release after `v0.15.2`, the repository looks for a newer release by itself. Every half hour (once a day up to `v0.20.0`), or when you run it by hand (Actions → `harness-upgrade`), a job on the `runners.sync` runner compares the installed release with the newest one, and the bot opens the upgrade's pull request. Nothing is merged for you, unless you [let the bot merge](#let-the-bot-merge):
 
-- **Merge it** to upgrade, after reading the release notes it links.
+- **Merge it** to upgrade, after reading the release notes it links. Its description lists the `optional` ones of the releases it brings, which the repository works without; when they cannot be read, it says so and why.
 - **Close it** to decline that release. It is not proposed again; the next release is. `harness upgrade` by hand still opens it.
 - **Leave it open** to decide later. When a newer release comes out, its pull request replaces this one, which the bot closes with a comment; the branch stays, with what you pushed to it.
+- **Push to it** to change it, for example to restore a hand edit. The bot then leaves the branch as it is, even when it goes stale: resolving a conflict is yours.
 - **Set `upgrades: off`** in `.ai-harness/project.yaml` to stop the proposals and stay on the installed release. The job then ends without looking. It takes effect once on the default branch.
+
+**A stale proposal is made again.** When the open pull request conflicts with the default branch, or no longer holds what the release renders (you changed `runners` in `project.yaml`, for example), the next run closes it with a comment that says why, deletes its branch and opens a new one from the default branch. That does not decline the release; closing the new one does. The job log says what the run did, or why it left the pull request as it is. The bot replaces only a pull request it opened, whose head is still the commit it made: the description records that commit in a hidden comment. A proposal with no such record, from an earlier release, is left alone too. The same holds for the branch of a pull request the bot has closed: when it holds a commit you pushed, the bot neither deletes it nor proposes that release again until you delete the branch, and the job log says so. A conflict counts only when a merge of the files confirms it: while the platform is still checking, the run waits for the next one.
 
 To know before you leave it on:
 
 - The job installs the new release and runs its `harness upgrade` with the bot's token, before you have reviewed anything: the files are rendered from the templates of that release. Its archive is checked against its checksum file, which comes from the same host. No agent runs, and the job has no Claude credential.
-- On GitHub, the App needs the **Workflows** permission, as for `/ai apply-ci`. Without it the job fails and says so.
-- An upgrade that `harness upgrade` refuses (an open ticket on a workflow version the release drops, a model alias that is gone) opens nothing: the job fails, and its log says what to do.
+- On GitHub, the App needs the **Workflows** permission, as for `/ai apply-ci`. Without it the upgrade is refused.
+- A refused upgrade opens no pull request. The bot opens one issue per cause instead, and the job succeeds: an open ticket on a workflow version the release drops, a model alias that is gone, another setting of `project.yaml` the release refuses, or a bot that may not change the workflow files. The issue says what to do and carries `harness/ignore`, so no agent picks it up. Later runs keep it up to date. Close it once the cause is gone: the bot does not, and it opens a new one if you close it while the cause remains. The job still fails on any other error, or when it cannot write the issue. By hand, a refused `harness upgrade` fails and opens no issue.
 - With `HARNESS_DOWNLOAD_URL`, the mirror's URL must end in `/download`, and the page beside it, `/latest`, must redirect to `/tag/<newest release>`, as on Gitea and GitHub. Otherwise the job fails; set `upgrades: off`.
+- The job runs about 1,440 times a month, whatever `upgrades` says. Most runs end in seconds, but on a private GitHub repository with GitHub-hosted runners each one is billed at least one minute: a self-hosted runner in `runners.sync` avoids that.
 - GitHub stops scheduled workflows in a public repository after 60 days without activity.
 
 A repository onboarded before gets the job with one last upgrade by hand.
+
+### Let the bot merge
+
+From a release after `v0.20.0`, `upgrades: auto` in `.ai-harness/project.yaml` lets the bot merge its own upgrade pull request. The default stays `propose`. Set `auto` only once the repository runs such a release: an older one refuses the value, and its jobs fail.
+
+Each run of `harness-upgrade` looks at the open pull request, one opened under `propose` too, and merges it when all of this holds:
+
+- **It is the bot's own upgrade**: opened by the bot from `harness/upgrade-<tag>` of the repository into the default branch, its head one commit that holds exactly what the release renders. A commit you push to it keeps it open, and so does turning it into a draft.
+- **No release it brings asks for a person**: none has a `required` note, or a note with no readable action level, and the notes can be read.
+- **CI succeeded on its head**: the latest run of every Actions workflow, the engine's `agents` one left out, ended as `success` or `skipped`, with at least one `success` from a workflow that the harness did not generate. A repository with no CI on pull requests is never merged automatically, and statuses of external systems do not count.
+- **No generated file was edited by hand** on the default branch, as [the record](#the-record-of-the-generated-files) tells. With no record yet, merge one upgrade by hand: it creates the record.
+
+Otherwise the pull request stays open, and the bot says why in a comment, once for each reason and head. What passes by itself (CI still running, a conflict check that has not finished, a push during the run) is only in the job log, and the next run looks again. The log of every run ends with an `Outcome:` line, or with a `Blocked` line that names the issue. To prevent a merge, close the pull request, which declines the release, push a commit to it, or set `upgrades: propose`.
+
+**A minimum age.** To let a release prove itself elsewhere first, set how long it must have been published before the bot takes it:
+
+```yaml
+upgrades: auto
+upgrades_min_age: 6h   # a duration such as 90m or 48h; 0, the default, does not wait
+```
+
+- The bot then proposes and merges the newest release that has reached that age. When releases come out more often than that, the repository still moves, some releases behind. The job log names the newer releases that are still too young.
+- The age counts from the publication of the release on the release host. The job reads it from the host's list of releases: the API of Gitea (`/api/v1/repos/<owner>/<repo>/releases`) or of GitHub. When the host, or the mirror in `HARNESS_DOWNLOAD_URL`, gives no list or no publication dates, the job fails, says why, and proposes and merges nothing.
+- A proposal to a younger release, opened before you set the age, waits until that release is old enough; nothing else is proposed meanwhile. Close it to decline that release and take an older one now. If that release is withdrawn from the host, close its proposal yourself: until then, or until a still newer release is old enough, it holds back the older ones.
+- It has no effect under `propose`. As for `auto`, set it only once the repository runs a release after `v0.20.0`: an older one refuses the key, and its jobs fail.
+
+**What you give up.** The new release reaches the repository, and runs with its secrets, before any person there has reviewed it. And a bot that may merge can, through its token, merge any pull request: the engine merges only its own upgrade, but the protection no longer stops whoever holds the token. To undo an upgrade, revert its pull request.
+
+**What to allow.** `harness onboard` protects a default branch that has no rule, for the maintainers only. Neither it nor `harness upgrade` changes an existing rule or gives the bot the right to merge. Give the bot the right to merge yourself, and nothing more:
+
+- **Gitea**: Settings › Branches, the rule of the default branch: add `ai-bot` to the **merge** whitelist only, not to the push whitelist. If the rule asks for approvals, the bot's pull request needs them too.
+- **GitHub**: Settings › Rules › Rulesets, the ruleset of the default branch: add the App to the **bypass list**, with **For pull requests only**. A bypass skips every rule of that ruleset, for any pull request merged with the App's token: keep required checks in a second ruleset, without a bypass.
+- **On both, the bot must be able to read Actions runs**: on GitHub, the App's **Actions** read permission. Without it nothing is merged, and the comment names the permission.
+
+When a setting or a missing right refuses the merge, the pull request stays open with the reason, and the bot opens one issue, labelled `harness/ignore`, that gives the platform's message and what to change.
 
 ### By hand
 
@@ -374,7 +413,7 @@ bin/harness upgrade --dry-run <owner>/<repo>
 
 It upgrades one repository per run: `ai-harness` keeps no list of the repositories that use it, so `--all` and `--registry` were removed ([release notes](releases.md)).
 
-A rerun with the same target opens no second pull request: it reports the open one. A branch left by a failed run or a closed pull request is deleted and made again from the default branch. A repository that is already up to date gets no pull request. A repository that pins a workflow version the target release retired fails validation: set it to `latest`, or to a version the release has, or run the upgrade with `--latest-workflows`. To do the same by hand, on a repository already in install mode:
+A rerun with the same target opens no second pull request: it reports the open one, and by hand never makes a stale one again (close it and rerun). A branch left by a failed run or a closed pull request is deleted and made again from the default branch (by hand, also when someone pushed to it; the repository's own job keeps such a branch). A repository that is already up to date gets no pull request. A repository that pins a workflow version the target release retired fails validation: set it to `latest`, or to a version the release has, or run the upgrade with `--latest-workflows`. To do the same by hand, on a repository already in install mode:
 
 1. **Pick the target release** (`vX.Y.Z`): a tag of `ai-harness` with a release page. [Release notes](releases.md) lists them. Make sure no open ticket is pinned to a workflow version the target removes: the release notes say which versions a release removes, and `harness upgrade --dry-run` checks it.
 2. **Change `HARNESS_VERSION` and `HARNESS_SHA256SUMS`** in `.gitea/workflows/harness.yaml`, `.gitea/workflows/agents.yaml` and, when there is one, `.gitea/workflows/harness-upgrade.yaml` of the repository: the version, and the SHA-256 of `harness_vX.Y.Z_checksums.txt` (`curl -fsSL <release URL>/vX.Y.Z/harness_vX.Y.Z_checksums.txt | sha256sum`). Or delete these files and run `harness onboard --version vX.Y.Z` again for a new onboarding pull request.
@@ -383,7 +422,15 @@ A rerun with the same target opens no second pull request: it reports the open o
 
 A change to `runners` in `project.yaml` takes effect only when the workflows are rendered again: edit `runners`, then run `harness upgrade`, which keeps the version when it is already the target.
 
+Changing the generated files by hand leaves [their record](#the-record-of-the-generated-files) as it was, so they count as edited until the next `harness upgrade` is merged.
+
 `ai-harness` itself runs `harness-runner:main`, not an installed release, so these steps do not apply to it: see [ai-harness itself](#ai-harness-itself).
+
+### The record of the generated files
+
+From a release after `v0.20.0`, `harness onboard` and `harness upgrade` also write `.ai-harness/generated.sha256`: one `<sha256>  <path>` line, the format of `sha256sum`, for each workflow file and issue template, as it was rendered. It leaves out itself and `project.yaml`, which is yours to edit. With it, a generated file that somebody edited or deleted can be told from one that only waits for a change of `project.yaml` to be rendered. To list the edited files yourself, run `sha256sum -c .ai-harness/generated.sha256` at the root of the repository.
+
+Do not edit the record, not even after a hand edit of a generated file: each upgrade writes it again. A repository gets it with its first upgrade to such a release.
 
 ## GitHub repositories
 
@@ -404,7 +451,7 @@ A repository whose code and pull requests stay on GitHub is onboarded the same w
 - **Secrets**, on the repository or its organisation: `AI_BOT_APP_KEY` and the Claude credential (`CLAUDE_CODE_OAUTH_TOKEN`, or `ANTHROPIC_API_KEY` with `--claude-auth api_key`); see [below](#tokens-and-secrets-on-github). There is no registry token any more: the jobs pull no image. `HARNESS_DOWNLOAD_TOKEN` is optional, for a release host that requires sign-in. Onboarding checks they exist, never creates them, and sets the variables `AI_BOT_APP_ID` and `HARNESS_BOT_LOGIN` (the App's bot) itself.
 - **Bot access** is the App's installation: onboarding checks it and, when it is missing, gives the install link instead of adding a collaborator.
 - **Runners** are the repository's own, chosen in `runners` of `project.yaml` ([Runners](#runners)): the default is `ubuntu-latest`, so GitHub-hosted runners work as they are (the agent job installs `bubblewrap` itself; with a job container, add it to `runners.agent.setup`, see [The sandbox on the agent runner](#the-sandbox-on-the-agent-runner)), and a self-hosted runner is a label you set with `--runs-on-agent` and `--runs-on-sync`. The jobs install the harness release from the release host, which the runner must reach. A GitHub-hosted runner has Go and most toolchains; set `--agent-container` or `--setup` for the rest.
-- **Branch protection** is a ruleset that lets only the repository's admins push to and merge into the default branch (rulesets name roles, not users). GitHub offers rulesets on public repositories and on paid plans only: on a private repository of a free personal account, onboarding reports protection as `unavailable` and carries on. The engine has no merge call and agents never hold the token, but that second line of defence is missing there.
+- **Branch protection** is a ruleset that lets only the repository's admins push to and merge into the default branch (rulesets name roles, not users). GitHub offers rulesets on public repositories and on paid plans only: on a private repository of a free personal account, onboarding reports protection as `unavailable` and carries on. The engine merges nothing but its own upgrade pull request, and only under [`upgrades: auto`](#let-the-bot-merge), and agents never hold the token, but that second line of defence is missing there.
 - **No boards**: GitHub's boards are not supported yet, and the labels carry each ticket's state.
 - **Generated files** go under `.github/` instead of `.gitea/`.
 
@@ -427,7 +474,7 @@ The commands below store secrets with the GitHub CLI, which reads the value from
 - **GitHub App name**: for example `ai-harness`. Its slug, in the App's URL, makes the bot's login `<slug>[bot]`.
 - **Homepage URL**: anything, for example this repository's URL.
 - **Webhook**: untick **Active**. The harness reacts to Actions events, not webhooks.
-- **Repository permissions**: **Contents**, **Issues** and **Pull requests** read and write; **Metadata** read (selected automatically); **Actions** read, with which the reconcile tells within minutes that an agent's job lost its runner (without it, such a run is marked failed after 70 minutes); and **Workflows** read and write, which `/ai apply-ci` and the [upgrade pull requests](#upgrade-pull-requests) need. Without **Workflows** the bot cannot change `.github/workflows`, and `/ai apply-ci` refuses on that repository; `/ai resolve-conflicts` fails too when the base branch has changed a file under `.github/workflows/` since the pull request's branch was created, since the merge it pushes carries that change. Everything else works. The trade-off: with the permission, the App's token can push workflow files, which run with the repository's secrets, so a leaked App key could be used to run code there. The engine pushes a workflow file only on a person's `/ai apply-ci <digest>`, never from an agent run (agent changes under `.github/` are handed over as a patch). Grant it only if you want that command; `harness onboard` reports a to-do line when the installation lacks it, and it is optional. After changing the App's permissions, accept the new permissions on each installation.
+- **Repository permissions**: **Contents**, **Issues** and **Pull requests** read and write; **Metadata** read (selected automatically); **Actions** read, with which the reconcile tells within minutes that an agent's job lost its runner (without it, such a run is marked failed after 70 minutes), and which [`upgrades: auto`](#let-the-bot-merge) needs to read the CI; and **Workflows** read and write, which `/ai apply-ci` and the [upgrade pull requests](#upgrade-pull-requests) need. Without **Workflows** the bot cannot change `.github/workflows`, and `/ai apply-ci` refuses on that repository; `/ai resolve-conflicts` fails too when the base branch has changed a file under `.github/workflows/` since the pull request's branch was created, since the merge it pushes carries that change. Everything else works. The trade-off: with the permission, the App's token can push workflow files, which run with the repository's secrets, so a leaked App key could be used to run code there. The engine pushes a workflow file only on a person's `/ai apply-ci <digest>`, never from an agent run (agent changes under `.github/` are handed over as a patch). Grant it only if you want that command; `harness onboard` reports a to-do line when the installation lacks it, and it is optional. After changing the App's permissions, accept the new permissions on each installation.
 - **Where can this GitHub App be installed?**: **Only on this account**.
 
 Then, on the App's page:
@@ -467,7 +514,7 @@ Export it only in the shell you onboard from (`export FORGE_TOKEN=…`). The har
 
 ## Offboarding
 
-Delete `.gitea/workflows/harness.yaml`, `.gitea/workflows/agents.yaml`, `.gitea/workflows/harness-upgrade.yaml` and `.ai-harness/`, and remove `ai-bot` from the collaborators. Labels, boards and past comments can stay; they are inert without the workflows.
+Delete `.gitea/workflows/harness.yaml`, `.gitea/workflows/agents.yaml`, `.gitea/workflows/harness-upgrade.yaml` and `.ai-harness/` (with `project.yaml` and `generated.sha256`), and remove `ai-bot` from the collaborators. Labels, boards and past comments can stay; they are inert without the workflows.
 
 ## ai-harness itself
 

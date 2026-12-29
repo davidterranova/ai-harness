@@ -3,10 +3,31 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"strings"
 	"testing"
+
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/upgrade"
 )
+
+// NFR-7: the job log says that the upgrade is blocked, why, and which issue says so.
+func TestPrintUpgradeSaysWhatBlocksIt(t *testing.T) {
+	var out bytes.Buffer
+	printUpgrade(&out, upgrade.Report{RefusedIssue: 12, Refused: &upgrade.Refusal{Cause: upgrade.CauseModelAlias, Err: errors.New("no alias huge")}})
+	if want := "Blocked, as issue #12 says: no alias huge\n"; !strings.HasSuffix(out.String(), want) {
+		t.Errorf("log = %q, want it to end with %q", out.String(), want)
+	}
+}
+
+// NFR-7: a run of the repository's own job ends with one line that says whether it merged, and why not.
+func TestPrintUpgradeEndsWithTheOutcome(t *testing.T) {
+	var out bytes.Buffer
+	printUpgrade(&out, upgrade.Report{Opened: true, PullURL: "https://git/pulls/9", Outcome: upgrade.Outcome{Status: upgrade.OutcomeWaits, Why: "CI has not started yet."}})
+	if want := "\nOutcome: waits: CI has not started yet.\n"; !strings.HasSuffix(out.String(), want) || strings.Contains(out.String(), "Next:") {
+		t.Errorf("log = %q, want it to end with %q only", out.String(), want)
+	}
+}
 
 func TestUpgradeArguments(t *testing.T) {
 	tests := []struct {

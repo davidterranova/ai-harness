@@ -9,7 +9,7 @@
 //	harness onboard [flags] <owner/repo>  prepare a repository for the harness (operator's token)
 //	harness onboard-request --issue <n> [--comment <id> | --opener <login>]  answer an onboarding request issue (the onboard workflow; operator's ONBOARD_* credentials)
 //	harness upgrade [flags] <owner/repo>  bring an onboarded repository to a newer release with one pull request (operator's token)
-//	harness new-release                   print the newest release when it is newer than this engine and the repository takes proposals (its daily upgrade job)
+//	harness new-release                   print the newest release when it is newer than this engine and the repository takes proposals (its upgrade job)
 //	harness digest [--days 7] [--dry-run] post the weekly digest of this repository
 //	harness stats [--since YYYY-MM-DD] [--by ticket|agent|model|workflow|week] [--format md|json|csv]  print spend against budget and run totals
 //	harness workflows [--base <git-rev>]  this repository's open tickets per workflow version; fails if a removed one is in use

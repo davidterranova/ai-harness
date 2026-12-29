@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 )
@@ -70,7 +71,7 @@ func (c *Client) BranchHead(ctx context.Context, branch string) (string, error) 
 
 // BranchContains compares the branches with branch as the base: the commits Gitea counts are those of
 // other that branch lacks, so none means branch holds other's tip. The commits' files and signatures
-// are not asked for.
+// are not asked for. Gitea takes a commit's hash for other as it takes a branch.
 func (c *Client) BranchContains(ctx context.Context, branch, other string) (bool, error) {
 	if branch == other {
 		if _, err := c.BranchHead(ctx, branch); err != nil {
@@ -86,6 +87,35 @@ func (c *Client) BranchContains(ctx context.Context, branch, other string) (bool
 		return false, fmt.Errorf("compare %s with %s: %w", branch, other, err)
 	}
 	return cmp.TotalCommits == 0, nil
+}
+
+// Commit reads a commit with the files it changes. Gitea also takes a branch or a tag there, so the
+// hash it answers is compared with the one asked for.
+func (c *Client) Commit(ctx context.Context, sha string) (forge.Commit, error) {
+	var raw struct {
+		SHA     string `json:"sha"`
+		Parents []struct {
+			SHA string `json:"sha"`
+		} `json:"parents"`
+		Files []struct {
+			Filename string `json:"filename"`
+		} `json:"files"`
+	}
+	path := c.repoPath("/git/commits/%s?stat=false&verification=false&files=true", url.PathEscape(sha))
+	if err := c.do(ctx, http.MethodGet, path, nil, &raw); err != nil {
+		return forge.Commit{}, fmt.Errorf("read commit %s: %w", sha, err)
+	}
+	if raw.SHA != sha {
+		return forge.Commit{}, fmt.Errorf("read commit %s: not a full commit hash: %w", sha, forge.ErrNotFound)
+	}
+	out := forge.Commit{SHA: raw.SHA, Changed: forge.ChangedFiles{Complete: true}}
+	for _, p := range raw.Parents {
+		out.Parents = append(out.Parents, p.SHA)
+	}
+	for _, f := range raw.Files {
+		out.Changed.Files = append(out.Changed.Files, forge.ChangedFile{Path: f.Filename})
+	}
+	return out, nil
 }
 
 // CreateBranch makes a branch from base with one commit, in a single call: Gitea creates the branch

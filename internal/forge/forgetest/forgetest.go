@@ -55,6 +55,9 @@ type Fixture struct {
 	// Admin is the same repository with the operator's administration. Nil skips the checks of
 	// Admin's operations.
 	Admin forge.Admin
+	// Merge is Admin's MergePullRequest: apart from Admin, since the in-memory forge merges and has no
+	// other administration. Nil skips the merge check.
+	Merge func(ctx context.Context, number int64, head string) error
 	// Writer is a user with write access to the repository, for the permission check; empty means
 	// Login. A GitHub App's bot is no collaborator: it writes through its installation.
 	Writer string
@@ -98,6 +101,8 @@ func Run(t *testing.T, setup func(t *testing.T) Fixture) {
 		{"edit pull request body", checkEditPullRequestBody},
 		{"pull request files", checkPullRequestFiles},
 		{"pull request merge state", checkPullRequestMergeState},
+		{"merge pull request", checkMergePullRequest},
+		{"commits", checkCommits},
 		{"branches", checkBranches},
 		{"branch contains", checkBranchContains},
 		{"delete branch", checkDeleteBranch},
@@ -1168,9 +1173,10 @@ func checkPullRequestFiles(t *testing.T, f Fixture) {
 
 // checkPullRequestMergeState covers reading whether a pull request merges into its base (#570): one
 // that is only behind its base, with no file changed on both sides, reads clean; one whose file the
-// base changed otherwise reads a conflict; an unknown one is ErrNotFound. A platform computes the
-// state in the background (GitHub's null, Gitea's running check), so each read is asked again until
-// it settles. The base is a branch of its own, so the default branch of a live scratch repository
+// base changed otherwise reads a conflict; an unknown one is ErrNotFound. The first one turned into a
+// draft reads clean, or MergeDraft where the platform gives no state for a draft (Gitea). A platform
+// computes the state in the background (GitHub's null, Gitea's running check), so each read is asked
+// again until it settles. The base is a branch of its own, so the default branch of a live scratch repository
 // is never written.
 func checkPullRequestMergeState(t *testing.T, f Fixture) {
 	ctx := context.Background()
@@ -1215,6 +1221,212 @@ func checkPullRequestMergeState(t *testing.T, f Fixture) {
 		if got != c.want {
 			t.Errorf("merge state of #%d from %s: got %s, want %s", pr.Number, c.head, got, c.want)
 		}
+		if c.head != clean {
+			continue
+		}
+		if err := f.Forge.MarkPullRequestDraft(ctx, pr.Number); errors.Is(err, forge.ErrUnsupported) {
+			t.Logf("no drafts here: the merge state of one is not checked (%v)", err)
+			continue
+		} else {
+			must(t, err, "turn the pull request into a draft")
+		}
+		eventually(t, fmt.Sprintf("the draft #%d reads clean or draft", pr.Number), func() bool {
+			got, err := f.Forge.PullRequestMergeState(ctx, pr.Number)
+			must(t, err, "read the merge state of a draft")
+			return got == forge.MergeClean || got == forge.MergeDraft
+		})
+	}
+}
+
+// checkMergePullRequest covers merging one precise commit: a head that moved since it was checked is
+// not merged (AC-22), the head it has now is, and merging again does nothing. A conflict is pending, a
+// draft is refused, and a closed or an unknown pull request is an error. The base is a branch of its
+// own, so the default branch of a live scratch repository is never written.
+func checkMergePullRequest(t *testing.T, f Fixture) {
+	if f.Merge == nil {
+		t.Skip("the fixture has no merge")
+	}
+	ctx := context.Background()
+	trunk, err := f.Forge.DefaultBranch(ctx)
+	must(t, err, "default branch")
+	base := unique("forgetest-merge-into")
+	shared := "forgetest/" + base + "/shared.txt"
+	branch := func(from, name string, files map[string]string) string {
+		t.Helper()
+		must(t, f.Forge.CreateBranch(ctx, from, name, "test: forge conformance branch "+name, files), "create the branch "+name)
+		if f.Admin != nil {
+			t.Cleanup(func() { _ = f.Admin.DeleteBranch(ctx, name) }) // tidy a live scratch repository
+		}
+		return name
+	}
+	headOf := func(name string) string {
+		t.Helper()
+		sha, err := f.Forge.BranchHead(ctx, name)
+		must(t, err, "head of "+name)
+		return sha
+	}
+	open := func(head string, draft bool) (forge.PullRequest, error) {
+		pr, err := f.Forge.CreatePullRequest(ctx, forge.PullRequest{Head: head, Base: base, Draft: draft, Title: unique("forgetest merge"), Body: "Opened by the forge conformance suite."})
+		if err == nil {
+			closeAtEnd(t, f, pr.Number)
+		}
+		return pr, err
+	}
+	settled := func(number int64, want forge.MergeState) {
+		t.Helper()
+		eventually(t, fmt.Sprintf("#%d reads %s", number, want), func() bool {
+			got, err := f.Forge.PullRequestMergeState(ctx, number)
+			must(t, err, "read the merge state")
+			return got == want
+		})
+	}
+
+	branch(trunk, base, map[string]string{shared: "before\n"})
+	good := branch(base, base+"-good", map[string]string{BranchFile(base): BranchFileContent})
+	conflict := branch(base, base+"-conflict", map[string]string{shared: "changed by the head\n"})
+	draft := branch(base, base+"-draft", map[string]string{BranchFile(base + "-draft"): BranchFileContent})
+	start := headOf(base)
+
+	if err := f.Merge(ctx, 987654321, start); !errors.Is(err, forge.ErrNotFound) {
+		t.Errorf("merge an unknown pull request: got %v, want ErrNotFound", err)
+	}
+
+	pr, err := open(good, false)
+	must(t, err, "create pull request")
+	settled(pr.Number, forge.MergeClean)
+	checked := headOf(good)
+	_, err = f.Forge.CommitToBranch(ctx, good, "test: pushed after the check", map[string]string{BranchFile(good): BranchFileContent}, nil)
+	must(t, err, "push after the check")
+	if err := f.Merge(ctx, pr.Number, checked); !errors.Is(err, forge.ErrHeadMoved) {
+		t.Errorf("merge a head that moved: got %v, want ErrHeadMoved", err)
+	}
+	if err := f.Merge(ctx, pr.Number, ""); err == nil {
+		t.Error("merge without a head: got no error")
+	}
+	if got := headOf(base); got != start {
+		t.Fatalf("a refused merge moved the base from %s to %s", start, got)
+	}
+	if got, err := f.Forge.FindPullRequest(ctx, good); err != nil || got.Number != pr.Number {
+		t.Errorf("the pull request after a refused merge: got %+v, %v, want it open", got, err)
+	}
+
+	if d, err := open(draft, true); errors.Is(err, forge.ErrUnsupported) {
+		t.Logf("no drafts here: the refusal of one is not checked (%v)", err)
+	} else {
+		must(t, err, "create a draft pull request")
+		if err := f.Merge(ctx, d.Number, headOf(draft)); !errors.Is(err, forge.ErrMergeRefused) {
+			t.Errorf("merge a draft: got %v, want ErrMergeRefused", err)
+		}
+		must(t, f.Forge.ClosePullRequest(ctx, d.Number), "close the draft")
+		if err := f.Merge(ctx, d.Number, headOf(draft)); err == nil {
+			t.Error("merge a closed pull request: got no error")
+		}
+	}
+	if got := headOf(base); got != start {
+		t.Fatalf("a refused merge moved the base from %s to %s", start, got)
+	}
+
+	current := headOf(good)
+	eventually(t, "the pull request is merged", func() bool {
+		err := f.Merge(ctx, pr.Number, current)
+		if !errors.Is(err, forge.ErrMergePending) { // the check of the pushed head runs in the background
+			must(t, err, "merge the pull request")
+		}
+		return err == nil
+	})
+	for _, path := range []string{BranchFile(base), BranchFile(good)} {
+		if content, _, err := f.Forge.FileContent(ctx, base, path); err != nil || content != BranchFileContent {
+			t.Errorf("%s on the base after the merge: got %q, %v", path, content, err)
+		}
+	}
+	eventually(t, "the pull request is listed as merged", func() bool {
+		merged, err := f.Forge.ListMergedPullRequests(ctx)
+		must(t, err, "list merged pull requests")
+		return slices.ContainsFunc(merged, func(m forge.PullRequest) bool { return m.Number == pr.Number })
+	})
+	after := headOf(base)
+	for _, head := range []string{current, checked} {
+		if err := f.Merge(ctx, pr.Number, head); err != nil {
+			t.Errorf("merge a merged pull request at %s: got %v, want no error", head, err)
+		}
+	}
+	if got := headOf(base); got != after {
+		t.Errorf("merging again moved the base from %s to %s", after, got)
+	}
+
+	_, err = f.Forge.CommitToBranch(ctx, base, "test: the base moves on", map[string]string{shared: "changed by the base\n"}, nil)
+	must(t, err, "commit to the base branch")
+	c, err := open(conflict, false)
+	must(t, err, "create a conflicting pull request")
+	settled(c.Number, forge.MergeConflict)
+	if err := f.Merge(ctx, c.Number, headOf(conflict)); !errors.Is(err, forge.ErrMergePending) {
+		t.Errorf("merge a conflicting pull request: got %v, want ErrMergePending", err)
+	}
+}
+
+// checkCommits covers reading a commit by its hash: its parent, the files it changes, a file as it was
+// at that commit, and whether a branch holds it. An unknown hash is ErrNotFound, and so is a branch
+// name where only a hash is taken.
+func checkCommits(t *testing.T, f Fixture) {
+	ctx := context.Background()
+	base, err := f.Forge.DefaultBranch(ctx)
+	must(t, err, "default branch")
+	branch := unique("forgetest-commits")
+	kept, gone := BranchFile(branch), BranchFile(branch+"-gone")
+	must(t, f.Forge.CreateBranch(ctx, base, branch, "test: forge conformance branch "+branch, map[string]string{kept: "one\n", gone: "gone\n"}), "create branch")
+	if f.Admin != nil {
+		t.Cleanup(func() { _ = f.Admin.DeleteBranch(ctx, branch) }) // tidy a live scratch repository
+	}
+	trunk, err := f.Forge.BranchHead(ctx, base)
+	must(t, err, "head of the default branch")
+	first, err := f.Forge.BranchHead(ctx, branch)
+	must(t, err, "head of the new branch")
+	_, err = f.Forge.CommitToBranch(ctx, branch, "test: modify and delete", map[string]string{kept: "two\n"}, []string{gone})
+	must(t, err, "commit to the branch")
+	second, err := f.Forge.BranchHead(ctx, branch)
+	must(t, err, "head after the commit")
+
+	for _, want := range []struct{ sha, parent string }{{first, trunk}, {second, first}} {
+		c, err := f.Forge.Commit(ctx, want.sha)
+		must(t, err, "read commit "+want.sha)
+		if c.SHA != want.sha || !slices.Equal(c.Parents, []string{want.parent}) {
+			t.Errorf("commit %s: got %+v, want the one parent %s", want.sha, c, want.parent)
+		}
+		paths := []string{kept, gone}
+		slices.Sort(paths)
+		if !slices.Equal(c.Changed.Paths(), paths) || !c.Changed.Complete {
+			t.Errorf("files of commit %s: got %+v, want %q, complete", want.sha, c.Changed, paths)
+		}
+	}
+	for sha, want := range map[string]string{first: "one\n", second: "two\n"} {
+		if content, _, err := f.Forge.FileContent(ctx, sha, kept); err != nil || content != want {
+			t.Errorf("file at %s: got %q, %v, want %q", sha, content, err, want)
+		}
+		if in, err := f.Forge.BranchContains(ctx, branch, sha); err != nil || !in {
+			t.Errorf("the branch contains its commit %s: got %t, %v", sha, in, err)
+		}
+		if in, err := f.Forge.BranchContains(ctx, base, sha); err != nil || in {
+			t.Errorf("the default branch contains %s: got %t, %v, want false", sha, in, err)
+		}
+	}
+	if in, err := f.Forge.BranchContains(ctx, base, trunk); err != nil || !in {
+		t.Errorf("the default branch contains its tip %s: got %t, %v", trunk, in, err)
+	}
+	if _, _, err := f.Forge.FileContent(ctx, second, gone); !errors.Is(err, forge.ErrNotFound) {
+		t.Errorf("a file at the commit that deletes it: got %v, want ErrNotFound", err)
+	}
+
+	unknown := strings.Repeat("0123456789", 4)
+	for _, ref := range []string{unknown, branch} {
+		if _, err := f.Forge.Commit(ctx, ref); !errors.Is(err, forge.ErrNotFound) {
+			t.Errorf("read the commit %s: got %v, want ErrNotFound", ref, err)
+		}
+	}
+	if _, _, err := f.Forge.FileContent(ctx, unknown, kept); !errors.Is(err, forge.ErrNotFound) {
+		t.Errorf("a file at an unknown commit: got %v, want ErrNotFound", err)
+	}
+	if _, err := f.Forge.BranchContains(ctx, branch, unknown); !errors.Is(err, forge.ErrNotFound) {
+		t.Errorf("the branch contains an unknown commit: got %v, want ErrNotFound", err)
 	}
 }
 

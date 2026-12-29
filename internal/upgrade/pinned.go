@@ -55,9 +55,9 @@ func checkPinned(ctx context.Context, f forge.Issues, cat workflow.Catalog, repo
 		lines[i] = fmt.Sprintf("%s#%d (%s)", repo, m.Number, m.Ref.Label())
 	}
 	rep.add("pinned versions", "failed", "%d open ticket(s) pinned to a version %s drops: %s%s", len(missing), opt.Version, strings.Join(lines, ", "), note)
-	return fmt.Errorf("%s drops a workflow version that open tickets are pinned to%s:\n  %s\n"+
+	return &Refusal{CauseWorkflowVersion, fmt.Errorf("%s drops a workflow version that open tickets are pinned to%s:\n  %s\n"+
 		"Finish or close them, or move each with `/ai migrate <workflow>@<version>` to a version %s keeps, then run the upgrade again",
-		opt.Version, note, strings.Join(lines, "\n  "), opt.Version)
+		opt.Version, note, strings.Join(lines, "\n  "), opt.Version)}
 }
 
 // refList is the sorted versions found, or "none" when no open ticket is pinned.
