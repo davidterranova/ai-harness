@@ -1271,7 +1271,7 @@ func (r *stateRun) deliver(ctx context.Context, branch, base, report, fix, faile
 		var note string
 		pr, note, err = s.createPull(ctx, number, forge.PullRequest{
 			Head: branch, Base: base, Title: subject,
-			Body: s.withNext(ctx, number, fmt.Sprintf("Closes #%d\n\n%s\n\n%s---\nOpened by the `%s` agent ([run](%s)). A human reviews and merges.", number, summary, handoff, r.agent.Name, s.RunURL)),
+			Body: s.withNext(ctx, number, fmt.Sprintf("Closes #%d\n\n%s\n\n%s---\nOpened by the `%s` agent ([run](%s)). It is reviewed before it is merged.", number, summary, handoff, r.agent.Name, s.RunURL)),
 		})
 		if note != "" {
 			notes = append(notes, note)

@@ -133,6 +133,13 @@ type Service struct {
 	// Work is the checkout `/ai ask` fetches a pull request's branch into. Unlike States it is set
 	// in every repository; when nil, States.Work is used if there is one.
 	Work Workspace
+	// Merges merges a part's pull request into its parent branch under `auto` (MergeReady, #695). It is
+	// kept apart from T, so that nothing else can merge; only cmd/harness sets it, and without it nothing
+	// merges.
+	Merges forge.Merges
+	// Copy gets a working copy of its own, apart from the agents' checkout, for MergeReady: to read what
+	// an approval covers, and to merge the parent branch into the other parts.
+	Copy OpenCopy
 	// Paused is the global kill switch (the HARNESS_PAUSED Actions variable, set on the repository
 	// or its organisation): no agent starts, and commands other than `/ai stop` are declined.
 	Paused bool
@@ -167,6 +174,8 @@ type Service struct {
 	// opened holds the parts this job opened (fix parts) or moved (`/ai start` on a split ticket);
 	// RunOpened runs their state agents (TD-2).
 	opened []openedPart
+	// ran holds the tickets whose agent ran in this job since MergeReady last checked them (mergeRan).
+	ran []int64
 	// waited holds the tickets that are not parts that a start of this job left waiting for open
 	// blockers; RunOpened reads their blockers again (recheckWaiting, NFR-1 of #490).
 	waited []int64

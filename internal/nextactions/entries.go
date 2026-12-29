@@ -419,6 +419,9 @@ func (t Ticket) expected(acc map[string]entry) (plain []string, keys []string, l
 	return nil, keys, ""
 }
 
+// engineMergeStep is the merge step of a part whose pull request the engine merges (FR-19 of #688).
+const engineMergeStep = "Wait: 🤖 under `auto`, the engine merges the pull request by itself once its conditions hold (the reviewer approved its head, no person requests changes, CI passed, no CI patch waits, and it merges cleanly)."
+
 // reviewSteps are the steps of rule 7: the CI patches and the opt-in suites the block lists come
 // before the merge (AC-30 of #603); their commands keep their own sections below (A-10).
 func (t Ticket) reviewSteps() []string {
@@ -432,6 +435,9 @@ func (t Ticket) reviewSteps() []string {
 		out = append(out, fmt.Sprintf("Run the opt-in suite `%s` first: then `/ai tests-run %s`, or `/ai dismiss-tests %s <reason>` (see below).", s.Name, s.Name, s.Name))
 	}
 	merge := "Merge the pull request."
+	if t.Autonomy != nil && t.Autonomy.EngineMerges {
+		merge = engineMergeStep
+	}
 	if done, ok := t.Workflow.EventTarget(t.State, "pr_merged"); ok {
 		merge += fmt.Sprintf(" **Then:** the ticket goes to **%s**, and no agent runs.", done.Column)
 	}

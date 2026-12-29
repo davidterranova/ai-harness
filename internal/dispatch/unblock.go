@@ -110,12 +110,16 @@ func (s *Service) closeMergedPart(ctx context.Context, pull int64, merged *merge
 	if err != nil {
 		return 0, false, fmt.Errorf("default branch: %w", err)
 	}
-	next, _ := s.next()
-	pd := PartsDone{T: s.T, Catalog: s.States.Catalog, Next: &next, Cost: s.RefreshCost, Log: s.Log}
-	if err := pd.closeMerged(ctx, pulls[i], trunk); err != nil {
+	if err := s.partsDone().closeMerged(ctx, pulls[i], trunk); err != nil {
 		return 0, false, err
 	}
 	return ticket, true, nil
+}
+
+// partsDone closes the merged parts of this service's repository, which must be onboarded.
+func (s *Service) partsDone() PartsDone {
+	next, _ := s.next()
+	return PartsDone{T: s.T, Catalog: s.States.Catalog, Next: &next, Cost: s.RefreshCost, Log: s.Log}
 }
 
 // startUnblocked starts the recorded waiting tickets that the close of an issue unblocks (TD-3 of
