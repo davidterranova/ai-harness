@@ -77,6 +77,9 @@ type Memory struct {
 	synced map[string]map[string]map[string]string
 	// mergeStates holds what SetMergeState set, by pull request number.
 	mergeStates map[int64]MergeState
+	// MergeErr, when set, is returned by MergePullRequest for a pull request it would merge: a
+	// *MergeRefusedError for a refusal, any other error for a passing failure.
+	MergeErr error
 	// BranchErr, when set, is returned by CreateBranch and CommitToBranch (a refused push).
 	BranchErr error
 	// commented holds when each comment was last written, by issue number and comment index. A
@@ -534,6 +537,31 @@ func (m *Memory) FileContent(_ context.Context, branch, path string) (string, st
 	return content, BlobSHA(content), nil
 }
 
+// memoryWorkflowDirs are Gitea's workflow directories: the first one a branch has is the one it uses.
+var memoryWorkflowDirs = []string{".gitea/workflows/", ".github/workflows/"}
+
+func (m *Memory) WorkflowFiles(_ context.Context, branch string) ([]WorkflowFile, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !m.hasBranch(branch) {
+		return nil, fmt.Errorf("workflow files of %s: %w", branch, ErrNotFound)
+	}
+	paths := slices.Sorted(maps.Keys(m.Files[branch]))
+	for _, dir := range memoryWorkflowDirs {
+		if !slices.ContainsFunc(paths, func(p string) bool { return strings.HasPrefix(p, dir) }) {
+			continue
+		}
+		var out []WorkflowFile
+		for _, p := range paths {
+			if name, ok := strings.CutPrefix(p, dir); ok && IsWorkflowFile(name) {
+				out = append(out, WorkflowFile{Name: name, Content: m.Files[branch][p]})
+			}
+		}
+		return out, nil
+	}
+	return nil, nil
+}
+
 // SetTag creates a tag, or moves it, on a commit made at the given time.
 func (m *Memory) SetTag(name string, committed time.Time) {
 	m.mu.Lock()
@@ -877,23 +905,83 @@ func (m *Memory) PullRequestMergeState(_ context.Context, number int64) (MergeSt
 	if i < 0 {
 		return MergeUnknown, fmt.Errorf("merge state of pull request #%d: %w", number, ErrNotFound)
 	}
-	if s, ok := m.mergeStates[number]; ok {
-		return s, nil
+	return m.mergeState(m.Pulls[i]), nil
+}
+
+// mergeState is PullRequestMergeState for a pull request the forge holds. The caller holds m.mu.
+func (m *Memory) mergeState(pr PullRequest) MergeState {
+	if s, ok := m.mergeStates[pr.Number]; ok {
+		return s
 	}
-	head, base := m.Pulls[i].Head, m.Pulls[i].Base
+	head, base := pr.Head, pr.Base
 	mergeBase, ok := m.synced[head][base]
 	switch {
-	case m.Pulls[i].Fork || !m.hasBranch(head) || !m.hasBranch(base):
-		return MergeUnknown, nil
+	case pr.Fork || !m.hasBranch(head) || !m.hasBranch(base):
+		return MergeUnknown
 	case m.holds[head][base] >= len(m.Commits[base]):
-		return MergeClean, nil
+		return MergeClean
 	case !ok:
-		return MergeUnknown, nil
+		return MergeUnknown
 	}
 	if conflicts(mergeBase, m.Files[base], m.Files[head]) {
-		return MergeConflict, nil
+		return MergeConflict
 	}
-	return MergeClean, nil
+	return MergeClean
+}
+
+// MergePullRequest merges what the head changed since it last took the base in, as a merge commit on
+// the base. It refuses a closed pull request and a draft, and returns MergeErr when it is set.
+func (m *Memory) MergePullRequest(_ context.Context, number int64, head string) error {
+	if err := CheckMergeHead(number, head); err != nil {
+		return err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	i := slices.IndexFunc(m.Pulls, func(p PullRequest) bool { return p.Number == number })
+	if i < 0 {
+		return fmt.Errorf("merge pull request #%d: %w", number, ErrNotFound)
+	}
+	pr := &m.Pulls[i]
+	answer := MergeAnswer{Merged: pr.Merged, Head: m.head(pr.Head), State: m.mergeState(*pr)}
+	switch {
+	case answer.Merged || answer.Head != head || answer.State != MergeClean:
+		return answer.Err(number, head)
+	case !pr.Open:
+		answer.Reason = "the pull request is closed"
+		return answer.Err(number, head)
+	case pr.Draft:
+		answer.Reason = "the pull request is a draft"
+		return answer.Err(number, head)
+	case m.MergeErr != nil:
+		return fmt.Errorf("merge pull request #%d: %w", number, m.MergeErr)
+	}
+	m.mergeFiles(pr.Base, pr.Head)
+	m.hold(pr.Base, pr.Head)
+	m.Commits[pr.Base] = append(m.Commits[pr.Base], fmt.Sprintf("Merge pull request #%d", number))
+	pr.Merged, pr.Open = true, false
+	if is, ok := m.issues[number]; ok {
+		is.Open = false
+		is.updated = time.Now()
+	}
+	return nil
+}
+
+// mergeFiles brings to base what head changed since it last took base in. The caller holds m.mu.
+func (m *Memory) mergeFiles(base, head string) {
+	if m.Files[base] == nil {
+		m.Files[base] = map[string]string{}
+	}
+	was := m.synced[head][base]
+	for p, content := range m.Files[head] {
+		if old, ok := was[p]; !ok || old != content {
+			m.Files[base][p] = content
+		}
+	}
+	for p := range was {
+		if _, ok := m.Files[head][p]; !ok {
+			delete(m.Files[base], p)
+		}
+	}
 }
 
 // conflicts tells whether a file changed from the merge base both in base and in head, and differently.
@@ -1010,6 +1098,14 @@ func (m *Memory) AddReview(number int64, author, state, body string) {
 	id := m.id()
 	m.Reviews[number] = append(m.Reviews[number], Review{ID: id, Author: author, State: state, Body: body, SubmittedAt: m.now(),
 		URL: fmt.Sprintf("https://git/pulls/%d#pullrequestreview-%d", number, id), Commit: commit})
+}
+
+// DismissReview dismisses a review, as a person does on the platform: ListReviews leaves it out from
+// then on.
+func (m *Memory) DismissReview(number, id int64) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.Reviews[number] = slices.DeleteFunc(m.Reviews[number], func(r Review) bool { return r.ID == id })
 }
 
 // AddLineComment adds a line comment to a pull request. A zero ID takes the next one of the line

@@ -27,7 +27,7 @@ var viewReads = []string{
 	"FileContent", "FindAttachments", "FindPullRequest", "FindClosedPullRequest", "GetIssue", "JobLog", "LabelEvents", "ListBlockedBy", "ListComments",
 	"ListIssues", "ListLabels", "ListLineComments", "ListMergedPullRequests", "ListParts",
 	"ListPullRequestFiles", "ListPullRequests", "ListReviews", "Login", "PartOf", "Permission",
-	"PullRequestMergeState", "ReadAttachment", "Run", "RunJobs", "TagCommitDate", "Tags",
+	"PullRequestMergeState", "ReadAttachment", "Run", "RunJobs", "TagCommitDate", "Tags", "WorkflowFiles",
 }
 
 // noForge fails the test on any call: its nil interface panics.

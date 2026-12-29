@@ -378,11 +378,29 @@ type PullRequests interface {
 	// ClosePullRequest closes an open pull request without merging it. A pull request that is
 	// already closed is left as it is; one that does not exist is ErrNotFound.
 	ClosePullRequest(ctx context.Context, number int64) error
-	// ListReviews returns the submitted reviews of a pull request, oldest first.
+	// ListReviews returns the submitted reviews of a pull request, oldest first. A dismissed review
+	// is left out, on every platform.
 	ListReviews(ctx context.Context, number int64) ([]Review, error)
 	// CreateReview submits a review: ReviewComment or ReviewRequestChanges. Gitea refuses
 	// ReviewRequestChanges (and an approval) from the pull request's own author.
 	CreateReview(ctx context.Context, number int64, state, body string) error
+}
+
+// Merges merges pull requests. It is a role of its own, so that holding PullRequests gives no right
+// to merge: dispatch.Forge does not include it.
+type Merges interface {
+	// MergePullRequest merges a pull request into its base with a merge commit, only if its head is
+	// the commit head (a full hash), and does not delete the head branch. It returns nil when this
+	// call merged. Otherwise the error is one of these, and the call merged nothing:
+	//   - ErrNotFound: there is no such pull request;
+	//   - ErrAlreadyMerged: it was merged before, whatever its head;
+	//   - ErrHeadMoved: its head is another commit;
+	//   - ErrMergeNotReady: the platform does not report a clean merge now;
+	//   - a *MergeRefusedError: the platform refuses, with its reason.
+	// Any other error is a passing cause (network, rate limit, platform error), after which the merge
+	// may have happened: a later call then gives ErrAlreadyMerged. An empty head is an error, and
+	// merges nothing.
+	MergePullRequest(ctx context.Context, number int64, head string) error
 }
 
 // LineComments are the comments on the lines of a pull request's diff, and the replies in their
@@ -562,10 +580,27 @@ type Step struct {
 	Started, Completed time.Time
 }
 
-// CI reads what an Actions run did: the runs of a commit, their jobs and a job's log. Each read is
-// ErrNotFound for an unknown run or job, or on a platform that lacks the API, and ErrForbidden when
-// the account may not read Actions.
+// WorkflowFile is a workflow file of a branch.
+type WorkflowFile struct {
+	// Name is the file's path under the workflow directory: "ci.yaml", as Run.Workflow gives it.
+	Name    string
+	Content string
+}
+
+// IsWorkflowFile reports whether a platform reads a file of its workflow directory as a workflow, by
+// its name.
+func IsWorkflowFile(name string) bool {
+	return strings.HasSuffix(name, ".yml") || strings.HasSuffix(name, ".yaml")
+}
+
+// CI reads the workflow files of a branch, and what an Actions run did: the runs of a commit, their
+// jobs and a job's log. Each read of a run is ErrNotFound for an unknown run or job, or on a platform
+// that lacks the API, and ErrForbidden when the account may not read Actions.
 type CI interface {
+	// WorkflowFiles returns the workflow files the platform uses on a branch, sorted by name: which
+	// directory it reads is the platform's rule. A branch with none gives an empty list and no error;
+	// a missing branch is ErrNotFound. A file that cannot be read fails the call.
+	WorkflowFiles(ctx context.Context, branch string) ([]WorkflowFile, error)
 	// CommitRuns returns every Actions run whose head commit is sha, newest first. A commit with no
 	// run gives none, and no error.
 	CommitRuns(ctx context.Context, sha string) ([]Run, error)
@@ -648,6 +683,7 @@ type Forge interface {
 	Comments
 	Labels
 	PullRequests
+	Merges
 	LineComments
 	Access
 	Parts
