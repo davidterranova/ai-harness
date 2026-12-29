@@ -29,6 +29,11 @@ func scriptsDir(t *testing.T) string {
 	return dir
 }
 
+func hasTool(name string) bool {
+	_, err := exec.LookPath(name)
+	return err == nil
+}
+
 func needTools(t *testing.T, tools ...string) {
 	t.Helper()
 	for _, tool := range append(tools, "sh", "git") {
@@ -371,6 +376,13 @@ func TestPackage(t *testing.T) {
 		t.Fatalf("tar: %v\n%s", err, b)
 	}
 	top := filepath.Join(empty, name)
+	notes, err := os.ReadFile(filepath.Join(top, "harness", "releases.md"))
+	if err != nil {
+		t.Fatalf("the archive does not hold the release notes: %v", err)
+	}
+	if source, _ := os.ReadFile(filepath.Join(root, "docs", "releases.md")); !bytes.Equal(notes, source) {
+		t.Error("harness/releases.md of the archive is not docs/releases.md")
+	}
 	project := filepath.Join(t.TempDir(), "project.yaml")
 	write(t, project, "workflows:\n  default: feature\n  enabled: { feature: 4 }\n")
 	env := []string{}
