@@ -137,8 +137,8 @@ func (s *Service) startMove(p forge.Issue) (m workflow.Move, state workflow.Stat
 }
 
 // movePart makes the move m of a part of a split ticket and queues the agent of the new state to run
-// in this job (RunOpened), unless the part is paused. It returns the line that says what happened and
-// whether the agent is queued.
+// in this job (RunOpened), unless the part is paused or the job runs no agent (noAgents). It returns the
+// line that says what happened and whether the agent is queued.
 func (s *Service) movePart(ctx context.Context, parent int64, p forge.Issue, from workflow.State, m workflow.Move) (string, bool, error) {
 	if err := s.setStatus(ctx, p.Number, m.To.Label); err != nil {
 		return "", false, err
@@ -151,6 +151,10 @@ func (s *Service) movePart(ctx context.Context, parent int64, p forge.Issue, fro
 		return line + ".", false, nil
 	case p.HasLabel(labelPaused):
 		return line + "; it is paused (`ai/paused`), so no agent starts until `/ai resume` on it.", false, nil
+	case s.noAgents && !s.LabelJobs:
+		return line + fmt.Sprintf(", but this platform starts no job on the engine's label change: comment `/ai retry` on #%d to start the `%s` agent.", p.Number, m.To.OnEnter.Agent), false, nil
+	case s.noAgents: // the job of the label change runs it
+		return line + fmt.Sprintf("; the `%s` agent starts.", m.To.OnEnter.Agent), false, nil
 	}
 	// A ticket that starts on its own account (parent is the ticket) runs as the engine's: nobody asked
 	// for it in this job, so it starts only while the job has its time (TD-4 of #490).

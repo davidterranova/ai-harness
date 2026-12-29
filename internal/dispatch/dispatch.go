@@ -157,8 +157,9 @@ type Service struct {
 	// (#571). A timer when nil.
 	Wait func(ctx context.Context, d time.Duration) error
 	// LabelJobs tells whether the platform starts a job for the bot's label changes (Gitea does,
-	// GitHub does not). It only words the note of an agent that an engine-made move did not start in
-	// this job (TD-1, A-16): that job runs it, or a person comments `/ai retry`.
+	// GitHub does not). It words the note of an agent that an engine-made move did not start in this job
+	// (TD-1, A-16): that job runs it, or a person comments `/ai retry`. It also decides which job resolves
+	// a conflict or starts a waiting part after the engine's merge of a part.
 	LabelJobs bool
 	// Preflight checks a run's environment before its first agent call, with no Claude call (#474); nil
 	// skips the gate. cmd/harness fills it from the job's sandbox and the loaded project.yaml.
@@ -176,6 +177,10 @@ type Service struct {
 	opened []openedPart
 	// ran holds the tickets whose agent ran in this job since MergeReady last checked them (mergeRan).
 	ran []int64
+	// mergedNow holds the parts whose pull request MergeReadyParts found merged in this pass, and noAgents
+	// tells that this job runs no agent: the reconcile (StartWaitingParts).
+	mergedNow []int64
+	noAgents  bool
 	// waited holds the tickets that are not parts that a start of this job left waiting for open
 	// blockers; RunOpened reads their blockers again (recheckWaiting, NFR-1 of #490).
 	waited []int64
