@@ -616,7 +616,7 @@ func writeInputFiles(req Request, guard string) (in InputFiles, remove func(), e
 		return InputFiles{}, remove, err
 	}
 	in.Tmp = dir
-	if in.Prompt, err = writeTemp(dir, req.Agent.Prompt); err != nil {
+	if in.Prompt, err = writeTemp(dir, req.Agent.SystemPrompt()); err != nil {
 		return InputFiles{}, remove, fmt.Errorf("write the prompt of agent %s to a temporary file: %w", req.Agent.Name, err)
 	}
 	paths = append(paths, in.Prompt)

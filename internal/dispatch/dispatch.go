@@ -683,8 +683,8 @@ func modelsUsed(a agent.Agent, r agent.Result) string {
 }
 
 // footer closes a run's comment with what the run used and cost: the models that worked, whether it
-// delegated, how many times it resumed, and the cost and tokens of the whole run, every segment and
-// subagent included. The usage records follow it
+// delegated, whether the repository's guidelines were in its prompt, how many times it resumed, and the
+// cost and tokens of the whole run, every segment and subagent included. The usage records follow it
 // (closing). Comments without a record are read from it (usage.Read), which depends on its start (the
 // agent) and its end (the cost, the version and the run link): keep it as it is.
 func footer(a agent.Agent, r agent.Result, runURL string) string {
@@ -704,6 +704,9 @@ func footerNoted(a agent.Agent, r agent.Result, runURL, note string) string {
 	parts := []string{a.Name, models}
 	if d := r.Delegation.String(); d != "" {
 		parts = append(parts, d)
+	}
+	if a.Guidelines != "" {
+		parts = append(parts, "repository guidelines")
 	}
 	if n := len(r.Segments); n > 0 {
 		parts = append(parts, fmt.Sprintf("resumed ×%d", n))

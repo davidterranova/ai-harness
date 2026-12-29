@@ -152,6 +152,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 		if agents, err = forRepo(agents, proj, opt.projectFile); err != nil {
 			return err
 		}
+		if agents, err = withGuidelines(agents, opt.projectFile); err != nil {
+			return err
+		}
 		if err := checkAgentsExist(cat, agents); err != nil {
 			return err
 		}
@@ -406,6 +409,11 @@ func runDispatch(ctx context.Context, opt options, issue int64, jobTimeout time.
 		}
 		onboarded = true
 	}
+	// Read once, here: the checkout is still the default branch, and a run may switch it to a pull
+	// request's branch, whose guidelines must not reach an agent.
+	if agents, err = withGuidelines(agents, opt.projectFile); err != nil {
+		return err
+	}
 	cfg, err := forgeConfig(getenv)
 	if err != nil {
 		return err
@@ -635,6 +643,13 @@ func forRepo(agents agent.Config, proj project.Config, projectFile string) (agen
 		return agent.Config{}, fmt.Errorf("%s: %w", projectFile, err)
 	}
 	return merged, nil
+}
+
+// withGuidelines sets the repository's guidelines on the agents (agent.Config.WithGuidelines), from the
+// directory beside the project file, which need not exist. Its errors name each refused entry.
+func withGuidelines(agents agent.Config, projectFile string) (agent.Config, error) {
+	dir := filepath.Dir(projectFile)
+	return agents.WithGuidelines(os.DirFS(dir), dir)
 }
 
 func loadConfig(opt options) (workflow.Catalog, project.Config, error) {

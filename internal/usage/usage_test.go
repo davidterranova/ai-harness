@@ -120,6 +120,10 @@ func TestRead(t *testing.T) {
 		malformed bool
 	}{
 		"a footer of today": {"✅\n" + foot("reviewer", "0.71"), true, Run{Key: "footer " + foot("reviewer", "0.71"), Agent: "reviewer", CostUSD: 0.71, Engine: "v1.0.0"}, false},
+		"a footer that mentions repository guidelines": {
+			"<sub>reviewer · m · effort high · delegation off (catalog) · repository guidelines · 1 turns · 1s · 1 in / 1 out tokens · ~$0.71 · v1.0.0 · [run](https://git/run/1)</sub>", true,
+			Run{Key: "footer <sub>reviewer · m · effort high · delegation off (catalog) · repository guidelines · 1 turns · 1s · 1 in / 1 out tokens · ~$0.71 · v1.0.0 · [run](https://git/run/1)</sub>", Agent: "reviewer", CostUSD: 0.71, Engine: "v1.0.0"}, false,
+		},
 		"a footer before the version": {
 			"<sub>implementer · claude-sonnet-5-5 · 4 turns · 1m0s · 1 in / 2 out tokens · ~$1.50 · [run](https://git/run/8)</sub>", true,
 			Run{Key: "footer <sub>implementer · claude-sonnet-5-5 · 4 turns · 1m0s · 1 in / 2 out tokens · ~$1.50 · [run](https://git/run/8)</sub>", Agent: "implementer", CostUSD: 1.5}, false,
