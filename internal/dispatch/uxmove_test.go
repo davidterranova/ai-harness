@@ -331,6 +331,49 @@ func TestUXMoveTargets(t *testing.T) {
 	}
 }
 
+// AC-6: the designer's own invitation, in its summary or its TLDR, is left out of the report of a round
+// the engine moved, and kept in the report of a round that waits.
+func TestUXMoveLeavesOutTheDesignersInvitation(t *testing.T) {
+	const invite = "Comment `/ai approve` to accept the interface."
+	long := strings.TrimSpace(strings.Repeat("long ", commentThreshold/4))
+	tests := map[string]struct {
+		tldr, summary, questions string
+		want                     string
+		held                     bool
+	}{
+		"summary, no TLDR":                  {summary: invite, questions: "None."},
+		"summary and TLDR":                  {tldr: "- 👉 " + invite, summary: invite, questions: "None."},
+		"TLDR only, the summary takes over": {tldr: "- 👉 " + invite, summary: long, questions: "None.", want: tldrBegin + "\n" + long + "\n" + tldrEnd},
+		"summary of a held round":           {summary: invite, questions: "Which colour?", want: "designed the interface.** " + invite, held: true},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			e := newUXEnv(t, 13, project.AutonomyAuto, notNeededBody())
+			e.answered("Tiles, please.")
+			step := uxDesignOpen(tt.questions)
+			step.res.Text = strings.Replace(step.res.Text, "SUMMARY: the export button", "SUMMARY: "+tt.summary, 1)
+			if tt.tldr != "" {
+				step.res.Text = "TLDR:\n" + tt.tldr + "\n\n" + step.res.Text
+			}
+			report := e.round(step)
+
+			status := "status/in-progress"
+			if tt.held {
+				status = "status/ux"
+			} else {
+				wantNone(t, report, "/ai approve` to accept")
+			}
+			if got := statusOf(t, e.mem); got != status {
+				t.Errorf("status = %s, want %s", got, status)
+			}
+			wantAll(t, report, tt.want)
+			if !deliveredUX(report, "designer") {
+				t.Errorf("the report does not read as a delivered design:\n%s", report)
+			}
+		})
+	}
+}
+
 // AC-15, AC-26, AC-28: each condition that holds a round which follows answers, and comments that do not.
 func TestUXHolds(t *testing.T) {
 	const noDepends, unread = "a `Depends on` line is wrong", "the designer did not read it"

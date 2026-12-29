@@ -231,16 +231,20 @@ func (r *stateRun) deliverUX(ctx context.Context, rep uxReportText) error {
 	}
 	s.syncNext(ctx, number)
 	note, moved := r.uxAdvance(ctx, rep.Design, body)
+	summary := rep.Summary
+	if moved {
+		summary = withoutApprove(summary)
+		if tldr = withoutApprove(tldr); tldr == "" {
+			tldr = summary
+		}
+	}
 	var b strings.Builder
 	fmt.Fprintf(&b, designedUXLine, r.agent.Name)
-	if rep.Summary != "" {
-		b.WriteString(" " + rep.Summary)
+	if summary != "" {
+		b.WriteString(" " + summary)
 	}
 	if moved {
 		b.WriteString("\n\nThe description now holds the interface design: its UX-n decisions bind the agents that build and review.\n")
-		if tldr = withoutApprove(tldr); tldr == "" {
-			tldr = rep.Summary
-		}
 	} else {
 		b.WriteString("\n\nThe description now holds the interface design. Comment `/ai fix <what to change>` for another round, or `/ai approve` to accept it: its UX-n decisions then bind the agents that build and review.\n")
 	}

@@ -3,7 +3,6 @@ package dispatch
 import (
 	"context"
 	"fmt"
-	"regexp"
 	"slices"
 	"strings"
 
@@ -114,22 +113,10 @@ func deliveredUX(body, agentName string) bool {
 	return strings.HasPrefix(body, fmt.Sprintf(designedUXLine, agentName))
 }
 
-// uxSectionEnd ends the "Open questions" section: the next heading of its level or above. A deeper
-// heading is part of its text.
-var uxSectionEnd = regexp.MustCompile(`(?m)^#{1,3} `)
-
 // openUXQuestions tells whether the "Open questions" section of an interface design holds any text
-// other than `None`.
+// other than `None`. A deeper heading is part of the section's text.
 func openUXQuestions(design string) bool {
-	loc := regexp.MustCompile(`(?m)^### Open questions\s*$`).FindStringIndex(design)
-	if loc == nil {
-		return false
-	}
-	text := design[loc[1]:]
-	if end := uxSectionEnd.FindStringIndex(text); end != nil {
-		text = text[:end[0]]
-	}
-	text = strings.TrimSpace(text)
+	text := strings.TrimSpace(designSection(design, "### Open questions"))
 	return text != "" && !strings.EqualFold(strings.TrimSuffix(text, "."), "none")
 }
 
@@ -164,8 +151,9 @@ func (r *stateRun) commentDuringRound(ctx context.Context) string {
 	return ""
 }
 
-// withoutApprove leaves out the lines of a TLDR that name `/ai approve`: the engine approved the round.
-func withoutApprove(tldr string) string {
-	lines := slices.DeleteFunc(strings.Split(tldr, "\n"), func(l string) bool { return strings.Contains(l, "/ai approve") })
+// withoutApprove leaves out the lines of a TLDR or a summary that name `/ai approve`: the designer
+// wrote them before the engine approved the round.
+func withoutApprove(text string) string {
+	lines := slices.DeleteFunc(strings.Split(text, "\n"), func(l string) bool { return strings.Contains(l, "/ai approve") })
 	return strings.TrimSpace(strings.Join(lines, "\n"))
 }
