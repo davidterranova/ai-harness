@@ -68,6 +68,12 @@ type Memory struct {
 	Attached map[string][]byte
 	// Commits holds the message of each commit that CreateBranch and CommitToBranch made, by branch.
 	Commits map[string][]string
+	// commits holds commits by hash: those made through the port or MergeBranch, and the tips they
+	// were made on.
+	commits map[string]memCommit
+	// MergeRefused, when set, is the message every MergePullRequest is refused with, as a branch
+	// protection would.
+	MergeRefused string
 	// holds records, for each branch, how many commits of other branches its history holds: a branch
 	// holds its base when it is created, and what MergeBranch merges into it. A branch made with
 	// SetFile holds nothing.
@@ -209,7 +215,7 @@ func NewMemory(exclusive []string) *Memory {
 		Comments: map[int64][]string{}, Authors: map[int64][]string{}, Bot: "ai-bot", Permissions: map[string]string{},
 		Events: map[int64][]LabelEvent{}, Reviews: map[int64][]Review{}, Files: map[string]map[string]string{},
 		Lines:   map[int64][]LineComment{},
-		Commits: map[string][]string{}, holds: map[string]map[string]int{}, synced: map[string]map[string]map[string]string{},
+		Commits: map[string][]string{}, commits: map[string]memCommit{}, holds: map[string]map[string]int{}, synced: map[string]map[string]map[string]string{},
 		blockers: map[int64][]int64{}, parents: map[int64]int64{}, commented: map[int64][]time.Time{},
 		created: map[int64][]time.Time{},
 	}
@@ -524,12 +530,17 @@ func (m *Memory) ReadAttachment(_ context.Context, url string, limit int64) ([]b
 	return data, nil
 }
 
-func (m *Memory) FileContent(_ context.Context, branch, path string) (string, string, error) {
+func (m *Memory) FileContent(_ context.Context, ref, path string) (string, string, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	content, ok := m.Files[branch][path]
+	files := m.Files[ref]
+	if !m.hasBranch(ref) {
+		c, _ := m.commitAt(ref)
+		files = c.files
+	}
+	content, ok := files[path]
 	if !ok {
-		return "", "", fmt.Errorf("%s on %s: %w", path, branch, ErrNotFound)
+		return "", "", fmt.Errorf("%s on %s: %w", path, ref, ErrNotFound)
 	}
 	return content, BlobSHA(content), nil
 }
@@ -607,16 +618,22 @@ func (m *Memory) head(branch string) string {
 func (m *Memory) BranchContains(_ context.Context, branch, other string) (bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	for _, b := range []string{branch, other} {
-		if !m.hasBranch(b) {
-			return false, fmt.Errorf("branch %s: %w", b, ErrNotFound)
+	if !m.hasBranch(branch) {
+		return false, fmt.Errorf("branch %s: %w", branch, ErrNotFound)
+	}
+	index := len(m.Commits[other])
+	if !m.hasBranch(other) {
+		c, ok := m.commitAt(other)
+		if !ok {
+			return false, fmt.Errorf("branch or commit %s: %w", other, ErrNotFound)
 		}
+		other, index = c.branch, c.index
 	}
 	if branch == other {
-		return true, nil
+		return index <= len(m.Commits[branch]), nil
 	}
 	n, ok := m.holds[branch][other]
-	return ok && n >= len(m.Commits[other]), nil
+	return ok && n >= index, nil
 }
 
 // MergeBranch merges other into branch, as a push of a merge would: branch gets a merge commit and
@@ -625,10 +642,11 @@ func (m *Memory) MergeBranch(branch, other string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.hold(branch, other)
-	m.Commits[branch] = append(m.Commits[branch], "Merge "+other)
-	if m.Files[branch] == nil && branch != memoryTrunk {
-		m.Files[branch] = map[string]string{}
+	files := maps.Clone(m.Files[branch])
+	if files == nil {
+		files = map[string]string{}
 	}
+	m.addCommit(branch, "Merge "+other, files, m.keepTip(branch), m.keepTip(other))
 }
 
 // hold records that branch holds the tip of other, and what other holds. The caller holds m.mu.
@@ -659,13 +677,13 @@ func (m *Memory) CreateBranch(_ context.Context, base, branch, message string, f
 	case m.hasBranch(branch):
 		return fmt.Errorf("branch %s: %w", branch, ErrExists)
 	}
-	m.Files[branch] = maps.Clone(m.Files[base])
-	if m.Files[branch] == nil {
-		m.Files[branch] = map[string]string{}
+	tree := maps.Clone(m.Files[base])
+	if tree == nil {
+		tree = map[string]string{}
 	}
-	maps.Copy(m.Files[branch], files)
+	maps.Copy(tree, files)
 	m.hold(branch, base)
-	m.Commits[branch] = append(m.Commits[branch], message)
+	m.addCommit(branch, message, tree, m.keepTip(base))
 	return nil
 }
 
@@ -678,24 +696,25 @@ func (m *Memory) CommitToBranch(_ context.Context, branch, message string, write
 	if !m.hasBranch(branch) {
 		return false, fmt.Errorf("branch %s: %w", branch, ErrNotFound)
 	}
-	if m.Files[branch] == nil {
-		m.Files[branch] = map[string]string{}
+	files := maps.Clone(m.Files[branch])
+	if files == nil {
+		files = map[string]string{}
 	}
 	changed := false
 	for path, content := range write {
-		if have, ok := m.Files[branch][path]; !ok || have != content {
-			m.Files[branch][path] = content
+		if have, ok := files[path]; !ok || have != content {
+			files[path] = content
 			changed = true
 		}
 	}
 	for _, path := range remove {
-		if _, ok := m.Files[branch][path]; ok {
-			delete(m.Files[branch], path)
+		if _, ok := files[path]; ok {
+			delete(files, path)
 			changed = true
 		}
 	}
 	if changed {
-		m.Commits[branch] = append(m.Commits[branch], message)
+		m.addCommit(branch, message, files, m.keepTip(branch))
 	}
 	return changed, nil
 }
@@ -877,23 +896,28 @@ func (m *Memory) PullRequestMergeState(_ context.Context, number int64) (MergeSt
 	if i < 0 {
 		return MergeUnknown, fmt.Errorf("merge state of pull request #%d: %w", number, ErrNotFound)
 	}
-	if s, ok := m.mergeStates[number]; ok {
-		return s, nil
+	return m.mergeState(m.Pulls[i]), nil
+}
+
+// mergeState is what PullRequestMergeState returns for a pull request. The caller holds m.mu.
+func (m *Memory) mergeState(pr PullRequest) MergeState {
+	if s, ok := m.mergeStates[pr.Number]; ok {
+		return s
 	}
-	head, base := m.Pulls[i].Head, m.Pulls[i].Base
+	head, base := pr.Head, pr.Base
 	mergeBase, ok := m.synced[head][base]
 	switch {
-	case m.Pulls[i].Fork || !m.hasBranch(head) || !m.hasBranch(base):
-		return MergeUnknown, nil
+	case pr.Fork || !m.hasBranch(head) || !m.hasBranch(base):
+		return MergeUnknown
 	case m.holds[head][base] >= len(m.Commits[base]):
-		return MergeClean, nil
+		return MergeClean
 	case !ok:
-		return MergeUnknown, nil
+		return MergeUnknown
 	}
 	if conflicts(mergeBase, m.Files[base], m.Files[head]) {
-		return MergeConflict, nil
+		return MergeConflict
 	}
-	return MergeClean, nil
+	return MergeClean
 }
 
 // conflicts tells whether a file changed from the merge base both in base and in head, and differently.
