@@ -695,7 +695,7 @@ type renderData struct {
 
 // Render produces the files of the onboarding pull request, in the platform's CI directory. The
 // jobs run where project.yaml's runners say and install opt.Version, whose checksum file must
-// have the digest opt.SumsSHA256.
+// have the digest opt.SumsSHA256. For a release after LastWithoutRecord, RecordFile records the others.
 func Render(p forge.Platform, cat workflow.Catalog, proj project.Config, opt Options, defaultBranch string) (map[string]string, error) {
 	ci := p.CIDir()
 	claudeAuth := ResolveClaudeAuth(proj.Claude.Auth)
@@ -748,13 +748,16 @@ func Render(p forge.Platform, cat workflow.Catalog, proj project.Config, opt Opt
 			return nil, err
 		}
 	}
-	if err := render(".ai-harness/project.yaml", "project.yaml.tmpl", data); err != nil {
+	if err := render(projectFile, "project.yaml.tmpl", data); err != nil {
 		return nil, err
 	}
 	for _, w := range data.Workflows {
 		if err := render(ci+"/ISSUE_TEMPLATE/"+w.Name+".md", "issue_template.md.tmpl", w); err != nil {
 			return nil, err
 		}
+	}
+	if Newer(opt.Version, LastWithoutRecord) {
+		files[RecordFile] = record(files)
 	}
 	return files, nil
 }

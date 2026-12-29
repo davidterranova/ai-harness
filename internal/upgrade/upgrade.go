@@ -240,6 +240,7 @@ func run(ctx context.Context, f forge.Admin, cat workflow.Catalog, opt Options) 
 	}
 
 	branch := BranchPrefix + opt.Version
+	var withdrawn *forge.PullRequest
 	if pr, err := f.FindPullRequest(ctx, branch); err == nil {
 		again, err := reviewOpen(ctx, f, opt, pr, base, files, &rep)
 		if err != nil {
@@ -248,8 +249,20 @@ func run(ctx context.Context, f forge.Admin, cat workflow.Catalog, opt Options) 
 		if !again {
 			return rep, supersede(ctx, f, opt, pr, &rep)
 		}
+		withdrawn = &pr
 	} else if !errors.Is(err, forge.ErrNotFound) {
 		return rep, fmt.Errorf("find the pull request of %s: %w", branch, err)
+	}
+	if opt.Propose {
+		// Read as late as possible: the port cannot delete a branch on the condition of its head.
+		why, err := keepBranch(ctx, f, branch, base, files, withdrawn)
+		if err != nil {
+			return rep, err
+		}
+		if why != "" {
+			rep.add("upgrade", "ok", "not proposed: the branch %s is left alone, %s; delete it to have %s proposed again", branch, why, opt.Version)
+			return rep, nil
+		}
 	}
 
 	if opt.DryRun {
@@ -315,6 +328,16 @@ func reviewOpen(ctx context.Context, f forge.Admin, opt Options, pr forge.PullRe
 		}
 		check.why = "left alone: its branch has just moved"
 	}
+	if !opt.DryRun {
+		// A run that could not close it left its marker: a person's close must decline the release.
+		retracted, err := retractReplaced(ctx, f, pr.Number)
+		if err != nil {
+			return false, err
+		}
+		if retracted {
+			rep.add("stale proposal", "ok", "%s stays open after all: closing it declines %s", pr.URL, opt.Version)
+		}
+	}
 	detail := "already open: " + pr.URL
 	if check.why != "" {
 		detail += ", " + check.why
@@ -375,7 +398,7 @@ func supersede(ctx context.Context, f forge.Admin, opt Options, pr forge.PullReq
 		if !ok || old.Fork || !strings.EqualFold(old.Author, bot) || !onboard.Newer(opt.Version, tag) {
 			continue
 		}
-		if err := closeReplaced(ctx, f, old.Number, fmt.Sprintf("Replaced by %s, which moves this repository to `%s`. The branch `%s` is kept.", pr.URL, opt.Version, old.Head)); err != nil {
+		if err := closeReplaced(ctx, f, old, fmt.Sprintf("Replaced by %s, which moves this repository to `%s`. The branch `%s` is kept.", pr.URL, opt.Version, old.Head)); err != nil {
 			return err
 		}
 		rep.add("older proposal", "done", "closed %s", old.URL)

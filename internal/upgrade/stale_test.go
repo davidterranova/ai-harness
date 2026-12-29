@@ -71,6 +71,10 @@ var staleCauses = []struct {
 	why   string
 }{
 	{"runners changed", changeRunners, "no longer holds what the release renders for .gitea/workflows/harness-upgrade.yaml, " + harnessYAML},
+	{"runners changed, merge state not computed", func(t *testing.T, f *fakeAdmin) { // only a conflict waits for it
+		changeRunners(t, f)
+		f.SetMergeState(f.Pulls[0].Number, forge.MergeUnknown)
+	}, "no longer holds what the release renders for "},
 	{"a file the release no longer writes", func(t *testing.T, f *fakeAdmin) {
 		push(t, f, "main", map[string]string{ProjectFile: strings.Replace(customProject, "    bug: 1\n", "", 1)})
 	}, "no longer holds what the release renders for " + bugTemplate},
@@ -243,24 +247,39 @@ func assertLeftAlone(t *testing.T, f *fakeAdmin, why string) {
 	}
 }
 
-// brokenAdmin fails a step of the replacement.
+// brokenAdmin fails a step of the replacement, or lets something happen during it.
 type brokenAdmin struct {
 	*fakeAdmin
-	commentErr, closeErr error
+	commentErr, closeErr, editErr error
+	closes                        bool // a close that fails is made all the same
+	onComment, onClose            func()
 }
 
 func (b *brokenAdmin) Comment(ctx context.Context, number int64, body string) (forge.Comment, error) {
 	if b.commentErr != nil {
 		return forge.Comment{}, b.commentErr
 	}
+	if b.onComment != nil {
+		b.onComment()
+	}
 	return b.fakeAdmin.Comment(ctx, number, body)
 }
 
+func (b *brokenAdmin) EditComment(ctx context.Context, id int64, body string) error {
+	if b.editErr != nil {
+		return b.editErr
+	}
+	return b.fakeAdmin.EditComment(ctx, id, body)
+}
+
 func (b *brokenAdmin) ClosePullRequest(ctx context.Context, number int64) error {
-	if b.closeErr != nil {
+	if b.closeErr != nil && !b.closes {
 		return b.closeErr
 	}
-	return b.fakeAdmin.ClosePullRequest(ctx, number)
+	if b.onClose != nil {
+		b.onClose()
+	}
+	return errors.Join(b.fakeAdmin.ClosePullRequest(ctx, number), b.closeErr)
 }
 
 // NFR-4: wherever a run fails, at most one proposal is open, and the next run completes it.
@@ -292,8 +311,181 @@ func TestAFailedReplacementIsCompleted(t *testing.T) {
 			if rep := propose(t, b); !rep.Opened || openHeads(f) != BranchPrefix+staleTarget {
 				t.Errorf("open: %q, steps %+v", openHeads(f), rep.Steps)
 			}
-			if n := len(comments(t, f, f.Pulls[0].Number)); n != 1 {
-				t.Errorf("%d comments on the old proposal, want 1", n)
+			if n := markers(t, f, f.Pulls[0].Number); n != 1 {
+				t.Errorf("%d comments say that the old proposal is replaced, want 1", n)
+			}
+		})
+	}
+}
+
+// markers counts the comments of a pull request that say the bot replaces it.
+func markers(t *testing.T, f *fakeAdmin, number int64) int {
+	t.Helper()
+	n := 0
+	for _, c := range comments(t, f, number) {
+		if strings.Contains(c.Body, replacedMarker) {
+			n++
+		}
+	}
+	return n
+}
+
+// AC-17, EC-7: after a close that failed, a person who closes the proposal still declines the release,
+// also when the failed run could not take its marker back.
+func TestAFailedCloseDoesNotUndoARefusal(t *testing.T) {
+	boom := errors.New("boom")
+	kept := []struct {
+		name string
+		then func(t *testing.T, f *fakeAdmin)
+	}{
+		{"the cause goes away", func(t *testing.T, f *fakeAdmin) { push(t, f, "main", map[string]string{ProjectFile: customProject}) }},
+		{"a person pushes", func(t *testing.T, f *fakeAdmin) {
+			push(t, f, BranchPrefix+staleTarget, map[string]string{harnessYAML: "by hand"})
+		}},
+	}
+	for _, tt := range kept {
+		for name, editErr := range map[string]error{"marker retracted at once": nil, "marker retracted by the next run": boom} {
+			t.Run(tt.name+", "+name, func(t *testing.T) {
+				f := proposed(t)
+				number := f.Pulls[0].Number
+				changeRunners(t, f)
+				b := &brokenAdmin{fakeAdmin: f, closeErr: boom, editErr: editErr}
+				if _, err := Run(context.Background(), b, catalog(t), proposal(staleTarget)); !errors.Is(err, boom) {
+					t.Fatalf("err = %v, want %v", err, boom)
+				}
+				if got, want := markers(t, f, number) == 0, editErr == nil; got != want {
+					t.Errorf("marker retracted by the failed run: %t, want %t", got, want)
+				}
+
+				tt.then(t, f)
+				rep := propose(t, f)
+				if rep.Opened || !f.Pulls[0].Open || markers(t, f, number) != 0 {
+					t.Fatalf("the proposal must stay open with no marker: pulls %+v, steps %+v", f.Pulls, rep.Steps)
+				}
+				if said := strings.Contains(detailOf(rep, "stale proposal"), "stays open after all"); said != (editErr != nil) {
+					t.Errorf("steps %+v", rep.Steps)
+				}
+
+				if err := f.ClosePullRequest(context.Background(), number); err != nil {
+					t.Fatal(err)
+				}
+				if rep := propose(t, f); rep.Opened || len(f.Pulls) != 1 || !strings.Contains(detailOf(rep, "upgrade"), "declines "+staleTarget) {
+					t.Errorf("pulls %+v, steps %+v", f.Pulls, rep.Steps)
+				}
+			})
+		}
+	}
+}
+
+// EC-7: a close that the platform reports as failed, but made, still declines nothing.
+func TestACloseThatWasMadeKeepsItsMarker(t *testing.T) {
+	f := proposed(t)
+	changeRunners(t, f)
+	boom := errors.New("boom")
+	b := &brokenAdmin{fakeAdmin: f, closeErr: boom, closes: true}
+	if _, err := Run(context.Background(), b, catalog(t), proposal(staleTarget)); !errors.Is(err, boom) {
+		t.Fatalf("err = %v, want %v", err, boom)
+	}
+	if rep := propose(t, f); !rep.Opened || len(f.Pulls) != 2 {
+		t.Errorf("pulls %+v, steps %+v", f.Pulls, rep.Steps)
+	}
+}
+
+// FR-7, EC-12: once its pull request is closed, a branch that holds a person's commit is not deleted.
+func TestABranchWithAPersonsCommitSurvivesItsPullRequest(t *testing.T) {
+	const branch = BranchPrefix + staleTarget
+	ctx := context.Background()
+	byHand := func(t *testing.T, f *fakeAdmin) {
+		push(t, f, branch, map[string]string{harnessYAML: "by hand"})
+	}
+	tests := []struct {
+		name string
+		run  func(t *testing.T, f *fakeAdmin) Report // closes the pull request, with a push before or during
+	}{
+		{"superseded", func(t *testing.T, f *fakeAdmin) Report {
+			byHand(t, f)
+			if _, err := Run(ctx, f, catalog(t), proposal("v0.18.0")); err != nil {
+				t.Fatal(err)
+			}
+			return propose(t, f)
+		}},
+		{"pushed while the bot comments", func(t *testing.T, f *fakeAdmin) Report {
+			changeRunners(t, f)
+			return propose(t, &brokenAdmin{fakeAdmin: f, onComment: func() { byHand(t, f) }})
+		}},
+		{"pushed while the bot closes", func(t *testing.T, f *fakeAdmin) Report {
+			changeRunners(t, f)
+			return propose(t, &brokenAdmin{fakeAdmin: f, onClose: func() { byHand(t, f) }})
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := proposed(t)
+			rep := tt.run(t, f)
+			for _, when := range []string{"this run", "a later run"} {
+				if got, _, err := f.Memory.FileContent(ctx, branch, harnessYAML); err != nil || got != "by hand" {
+					t.Fatalf("%s: the person's commit is gone: %q, %v", when, got, err)
+				}
+				if rep.Opened || strings.Contains(openHeads(f), branch) || !strings.Contains(detailOf(rep, "upgrade"), "not the commit the bot recorded") {
+					t.Errorf("%s: open %q, steps %+v", when, openHeads(f), rep.Steps)
+				}
+				rep = propose(t, f)
+			}
+		})
+	}
+}
+
+// NFR-4: a branch whose head is not in the closed pull request is made again only when nothing would be
+// lost.
+func TestALeftoverBranchAfterAClosedPullRequest(t *testing.T) {
+	const branch = BranchPrefix + staleTarget
+	tests := []struct {
+		name  string
+		setup func(t *testing.T, f *fakeAdmin)
+		opens bool
+	}{
+		{"what a failed run made", func(*testing.T, *fakeAdmin) {}, true},
+		{"one commit with other content", func(t *testing.T, f *fakeAdmin) {
+			push(t, f, "main", map[string]string{ProjectFile: customProject})
+		}, false},
+		{"already on the default branch", func(t *testing.T, f *fakeAdmin) {
+			files := f.files
+			f.MergeBranch("main", branch)
+			f.Files["main"] = files // a later commit took the upgrade back
+		}, true},
+		{"recorded in a merged pull request", func(t *testing.T, f *fakeAdmin) {
+			push(t, f, "main", map[string]string{ProjectFile: customProject})
+			head, err := f.BranchHead(context.Background(), branch)
+			if err != nil {
+				t.Fatal(err)
+			}
+			pr, err := f.CreatePullRequest(context.Background(), forge.PullRequest{Head: branch, Base: "main", Body: headMarker(head)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for i := range f.Pulls {
+				if f.Pulls[i].Number == pr.Number {
+					f.Pulls[i].Open, f.Pulls[i].Merged = false, true
+				}
+			}
+		}, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := proposed(t)
+			changeRunners(t, f)
+			f.prErr = errors.New("boom")
+			if _, err := Run(context.Background(), f, catalog(t), proposal(staleTarget)); !errors.Is(err, f.prErr) {
+				t.Fatalf("err = %v, want %v", err, f.prErr)
+			}
+			f.prErr = nil
+			// The in-memory forge gives the first commit of a branch the same hash each time.
+			f.Pulls[0].Body = headMarker("another commit")
+			tt.setup(t, f)
+			deleted := len(f.deleted)
+			rep := propose(t, f)
+			if rep.Opened != tt.opens || (len(f.deleted) > deleted) != tt.opens {
+				t.Errorf("opened %t, deleted %v, want %t; steps %+v", rep.Opened, f.deleted[deleted:], tt.opens, rep.Steps)
 			}
 		})
 	}
