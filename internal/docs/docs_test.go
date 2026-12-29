@@ -98,8 +98,8 @@ func TestCheckLinks(t *testing.T) {
 func TestCheckContents(t *testing.T) {
 	const page = "# %s\n\n[← Table of contents](../usage.md#table-of-contents)\n\n## First\n\n### Second `x`\n"
 	pages := map[string]string{"docs/usage/a.md": fmt.Sprintf(page, "A"), "docs/usage/b.md": fmt.Sprintf(page, "B")}
-	const a = "- [A](usage/a.md)\n  - [First](usage/a.md#first)\n  - [Second](usage/a.md#second-x)\n"
-	const b = "- [B](usage/b.md)\n  - [First](usage/b.md#first)\n  - [Second](usage/b.md#second-x)\n"
+	const a = "- [A](usage/a.md)\n  - [First](usage/a.md#first)\n  - [Second `x`](usage/a.md#second-x)\n"
+	const b = "- [B](usage/b.md)\n  - [First](usage/b.md#first)\n  - [Second `x`](usage/b.md#second-x)\n"
 	const toc = "# Usage\n\n## Table of contents\n\n"
 	tests := []struct {
 		name, index string
@@ -107,15 +107,18 @@ func TestCheckContents(t *testing.T) {
 		want        []string
 	}{
 		{"complete", toc + a + b, nil, nil},
-		{"a page and a section of another page left out", toc + strings.Replace(a, "  - [Second](usage/a.md#second-x)\n", "", 1), nil, []string{
+		{"a page and a section of another page left out", toc + strings.Replace(a, "  - [Second `x`](usage/a.md#second-x)\n", "", 1), nil, []string{
 			"docs/usage.md: the table of contents leaves out the section \"Second `x`\" (usage/a.md#second-x)",
 			"docs/usage.md: the table of contents leaves out the page usage/b.md",
+		}},
+		{"a section under another name", toc + a + strings.Replace(b, "[First]", "[Start]", 1), nil, []string{
+			`docs/usage.md: the table of contents names the section "First" (usage/b.md#first) "Start"`,
 		}},
 		{"a link outside the table does not count", toc + a + "\n## Other\n\n" + b, nil, []string{
 			"docs/usage.md: the table of contents leaves out the page usage/b.md",
 		}},
 		{"no table", "# Usage\n\n" + a + b, nil, []string{`docs/usage.md: no section "Table of contents"`}},
-		{"a page with no title and no link back", toc + a + b, map[string]string{"docs/usage/b.md": "## First\n\n### Second x\n"}, []string{
+		{"a page with no title and no link back", toc + a + b, map[string]string{"docs/usage/b.md": "## First\n\n### Second `x`\n"}, []string{
 			"docs/usage/b.md: it does not start with a title",
 			"docs/usage/b.md: no link to ../usage.md#table-of-contents before its first section",
 		}},
@@ -203,7 +206,8 @@ func checkLinks(repo fs.FS) ([]string, error) {
 }
 
 // checkContents names each page of the usage guide, and each section of a page, that the table of
-// contents of the index leaves out, and each page that does not start with a title and a link back.
+// contents of the index leaves out, each section it lists under other words than its heading, and
+// each page that does not start with a title and a link back.
 func checkContents(repo fs.FS) ([]string, error) {
 	raw, err := fs.ReadFile(repo, usageIndex)
 	if err != nil {
@@ -222,10 +226,10 @@ func checkContents(repo fs.FS) ([]string, error) {
 			break
 		}
 	}
-	listed := map[string]bool{}
+	listed := map[string]string{} // the label of each target
 	for _, l := range index.links {
 		if l.line > toc.line && l.line < end {
-			listed[l.target] = true
+			listed[l.target] = l.label
 		}
 	}
 
@@ -253,13 +257,16 @@ func checkContents(repo fs.FS) ([]string, error) {
 			problems = append(problems, fmt.Sprintf("%s: no link to %s before its first section", name, back))
 		}
 		target := strings.TrimPrefix(name, "docs/")
-		if !listed[target] {
+		if _, ok := listed[target]; !ok {
 			problems = append(problems, fmt.Sprintf("%s: the table of contents leaves out the page %s", usageIndex, target))
 			continue
 		}
 		for _, h := range sections {
-			if to := target + "#" + h.anchor; !listed[to] {
+			to := target + "#" + h.anchor
+			if label, ok := listed[to]; !ok {
 				problems = append(problems, fmt.Sprintf("%s: the table of contents leaves out the section %q (%s)", usageIndex, h.text, to))
+			} else if label != h.text {
+				problems = append(problems, fmt.Sprintf("%s: the table of contents names the section %q (%s) %q", usageIndex, h.text, to, label))
 			}
 		}
 	}
@@ -304,8 +311,8 @@ type heading struct {
 }
 
 type link struct {
-	line   int
-	target string
+	line          int
+	label, target string // the label is empty for a link definition
 }
 
 type document struct {
@@ -405,12 +412,17 @@ func anchor(text string) string {
 
 // links gives the links of a block of text that starts at a line, in their order.
 func links(block string, line int) []link {
-	block = maskCode(block)
+	masked := maskCode(block) // the same length as block, so that an index fits both
 	var out []link
-	for _, re := range []*regexp.Regexp{linkRE, defRE} {
-		for _, m := range re.FindAllStringSubmatchIndex(block, -1) {
-			out = append(out, link{line + strings.Count(block[:m[2]], "\n"), block[m[2]:m[3]]})
-		}
+	add := func(label string, from, to int) {
+		out = append(out, link{line + strings.Count(masked[:from], "\n"), label, masked[from:to]})
+	}
+	for _, m := range linkRE.FindAllStringSubmatchIndex(masked, -1) {
+		// linkRE starts at the bracket that closes the label.
+		add(block[strings.LastIndex(masked[:m[0]], "[")+1:m[0]], m[2], m[3])
+	}
+	for _, m := range defRE.FindAllStringSubmatchIndex(masked, -1) {
+		add("", m[2], m[3])
 	}
 	return out
 }
