@@ -46,8 +46,9 @@ type Options struct {
 	// upgrade from a release up to onboard.LastNumbered does it without being asked, once.
 	LatestWorkflows bool
 	// Propose is the run of the repository's own daily job: it opens nothing when project.yaml says
-	// upgrades: off or when a pull request to Version was closed without being merged, and closes the
-	// bot's pull requests to older releases once the one to Version is open.
+	// upgrades: off or when a person closed the pull request to Version without merging it, makes the
+	// bot's own again when it went stale, and closes the bot's pull requests to older releases once the
+	// one to Version is open.
 	Propose bool
 	DryRun  bool
 	// EngineVersion is the release of the engine running the upgrade, whose catalog is checked
@@ -239,12 +240,29 @@ func run(ctx context.Context, f forge.Admin, cat workflow.Catalog, opt Options) 
 	}
 
 	branch := BranchPrefix + opt.Version
+	var withdrawn *forge.PullRequest
 	if pr, err := f.FindPullRequest(ctx, branch); err == nil {
-		rep.PullURL = pr.URL
-		rep.add("upgrade pull request", "ok", "already open: %s", pr.URL)
-		return rep, supersede(ctx, f, opt, pr, &rep)
+		again, err := reviewOpen(ctx, f, opt, pr, base, files, &rep)
+		if err != nil {
+			return rep, err
+		}
+		if !again {
+			return rep, supersede(ctx, f, opt, pr, &rep)
+		}
+		withdrawn = &pr
 	} else if !errors.Is(err, forge.ErrNotFound) {
 		return rep, fmt.Errorf("find the pull request of %s: %w", branch, err)
+	}
+	if opt.Propose {
+		// Read as late as possible: the port cannot delete a branch on the condition of its head.
+		why, err := keepBranch(ctx, f, branch, base, files, withdrawn)
+		if err != nil {
+			return rep, err
+		}
+		if why != "" {
+			rep.add("upgrade", "ok", "not proposed: the branch %s is left alone, %s; delete it to have %s proposed again", branch, why, opt.Version)
+			return rep, nil
+		}
 	}
 
 	if opt.DryRun {
@@ -263,9 +281,15 @@ func run(ctx context.Context, f forge.Admin, cat workflow.Catalog, opt Options) 
 		return rep, nil
 	}
 	optional := optionalNotes(opt.Harness, current, opt.Version)
-	pr, err := f.CreatePullRequest(ctx, forge.PullRequest{
-		Head: branch, Base: base, Title: title, Body: body(current, ropt, changed, raises, latestLines(proj), migration, carried, optional, opt.Propose),
-	})
+	text := body(current, ropt, changed, raises, latestLines(proj), migration, carried, optional, opt.Propose)
+	if opt.Propose {
+		head, err := f.BranchHead(ctx, branch)
+		if err != nil {
+			return rep, fmt.Errorf("read the head of %s: %w", branch, err)
+		}
+		text += "\n\n" + headMarker(head)
+	}
+	pr, err := f.CreatePullRequest(ctx, forge.PullRequest{Head: branch, Base: base, Title: title, Body: text})
 	if err != nil {
 		return rep, fmt.Errorf("open the pull request: %w", err)
 	}
@@ -274,8 +298,57 @@ func run(ctx context.Context, f forge.Admin, cat workflow.Catalog, opt Options) 
 	return rep, supersede(ctx, f, opt, pr, &rep)
 }
 
+// reviewOpen looks at the open pull request of the target release and reports whether to make it again.
+// Only the repository's own job does: it then closes the pull request, whose branch the caller makes
+// again from base. files is what the target release renders for the repository now.
+func reviewOpen(ctx context.Context, f forge.Admin, opt Options, pr forge.PullRequest, base string, files map[string]string, rep *Report) (bool, error) {
+	const step = "upgrade pull request"
+	rep.PullURL = pr.URL
+	if !opt.Propose {
+		rep.add(step, "ok", "already open: %s", pr.URL)
+		return false, nil
+	}
+	check, err := checkProposal(ctx, f, pr, base, files)
+	if err != nil {
+		return false, err
+	}
+	if check.stale && opt.DryRun {
+		rep.add("stale proposal", "dry-run", "would close %s to make it again from %s: %s", pr.URL, base, check.why)
+		return true, nil
+	}
+	if check.stale {
+		done, err := withdraw(ctx, f, pr, check, base)
+		if err != nil {
+			return false, err
+		}
+		if done {
+			rep.PullURL = ""
+			rep.add("stale proposal", "done", "closed %s to make it again from %s: %s", pr.URL, base, check.why)
+			return true, nil
+		}
+		check.why = "left alone: its branch has just moved"
+	}
+	if !opt.DryRun {
+		// A run that could not close it left its marker: a person's close must decline the release.
+		retracted, err := retractReplaced(ctx, f, pr.Number)
+		if err != nil {
+			return false, err
+		}
+		if retracted {
+			rep.add("stale proposal", "ok", "%s stays open after all: closing it declines %s", pr.URL, opt.Version)
+		}
+	}
+	detail := "already open: " + pr.URL
+	if check.why != "" {
+		detail += ", " + check.why
+	}
+	rep.add(step, "ok", "%s", detail)
+	return false, nil
+}
+
 // declined reports whether the repository wants no pull request to the release: its proposals are off,
-// or its owner closed that pull request. It also refuses early when the bot may not push workflows.
+// or its owner closed that pull request; one the system closed itself declines nothing. It also refuses
+// early when the bot may not push workflows.
 func declined(ctx context.Context, f forge.Admin, proj project.Config, opt Options, rep *Report) (bool, error) {
 	if proj.UpgradesOff {
 		rep.add("upgrade", "ok", "not proposed: %s says upgrades: off", ProjectFile)
@@ -284,8 +357,14 @@ func declined(ctx context.Context, f forge.Admin, proj project.Config, opt Optio
 	pr, err := f.FindClosedPullRequest(ctx, BranchPrefix+opt.Version)
 	switch {
 	case err == nil:
-		rep.add("upgrade", "ok", "not proposed: %s was closed, which declines %s", pr.URL, opt.Version)
-		return true, nil
+		replaced, err := replacedByBot(ctx, f, pr.Number)
+		if err != nil {
+			return false, err
+		}
+		if !replaced {
+			rep.add("upgrade", "ok", "not proposed: %s was closed, which declines %s", pr.URL, opt.Version)
+			return true, nil
+		}
 	case !errors.Is(err, forge.ErrNotFound):
 		return false, fmt.Errorf("look for a declined upgrade to %s: %w", opt.Version, err)
 	}
@@ -319,11 +398,8 @@ func supersede(ctx context.Context, f forge.Admin, opt Options, pr forge.PullReq
 		if !ok || old.Fork || !strings.EqualFold(old.Author, bot) || !onboard.Newer(opt.Version, tag) {
 			continue
 		}
-		if _, err := f.Comment(ctx, old.Number, fmt.Sprintf("Replaced by %s, which moves this repository to `%s`. The branch `%s` is kept.", pr.URL, opt.Version, old.Head)); err != nil {
-			return fmt.Errorf("comment on #%d: %w", old.Number, err)
-		}
-		if err := f.ClosePullRequest(ctx, old.Number); err != nil {
-			return fmt.Errorf("close #%d: %w", old.Number, err)
+		if err := closeReplaced(ctx, f, old, fmt.Sprintf("Replaced by %s, which moves this repository to `%s`. The branch `%s` is kept.", pr.URL, opt.Version, old.Head)); err != nil {
+			return err
 		}
 		rep.add("older proposal", "done", "closed %s", old.URL)
 	}
@@ -454,12 +530,12 @@ func latestLines(proj project.Config) []string {
 	return out
 }
 
-// changedFiles lists, sorted, the files whose content differs from the default branch or that are
+// changedFiles lists, sorted, the files whose content differs at ref, a branch or a commit, or that are
 // missing there.
-func changedFiles(ctx context.Context, f forge.Admin, base string, files map[string]string) ([]string, error) {
+func changedFiles(ctx context.Context, f forge.Admin, ref string, files map[string]string) ([]string, error) {
 	var changed []string
 	for p, want := range files {
-		have, _, err := f.FileContent(ctx, base, p)
+		have, _, err := f.FileContent(ctx, ref, p)
 		switch {
 		case errors.Is(err, forge.ErrNotFound):
 			changed = append(changed, p)
