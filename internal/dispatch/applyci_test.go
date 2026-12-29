@@ -208,9 +208,13 @@ func TestApplyCIApplies(t *testing.T) {
 					t.Errorf("commit message lacks %q: %q", want, call.message)
 				}
 			}
-			reply := lastComment(e.mem, on)
+			reply := lastApplyReply(e.mem, on)
 			if !strings.Contains(reply, commitSHA) {
 				t.Errorf("reply lacks the commit:\n%s", reply)
+			}
+			// #694: the pushed commit gets a head record, on the ticket wherever the command was.
+			if got := applyCICommits(listComments(t, e.mem, 4), "ai-bot", 4); len(got) != 1 || got[0] != defaultHead {
+				t.Errorf("commits recorded for /ai apply-ci = %v, want %s", got, defaultHead)
 			}
 			if tt.newPull {
 				if len(e.mem.Pulls) != pulls+1 {
@@ -258,6 +262,68 @@ func TestApplyCIApplies(t *testing.T) {
 			}
 			if !strings.Contains(lastComment(e.mem, on), "were applied in `"+commitSHA+"`") {
 				t.Errorf("second reply = %q", lastComment(e.mem, on))
+			}
+		})
+	}
+}
+
+// lastApplyReply is the last comment that is not the head record of an apply.
+func lastApplyReply(mem *forge.Memory, n int64) string {
+	c := mem.Comments[n]
+	for i := len(c) - 1; i >= 0; i-- {
+		if !headRecordRe.MatchString(c[i]) {
+			return c[i]
+		}
+	}
+	return ""
+}
+
+// recordOrder notes whether the handoff was already marked applied when the head record was posted.
+type recordOrder struct {
+	*forge.Memory
+	recorded, appliedFirst bool
+	fail                   error
+}
+
+func (f *recordOrder) Comment(ctx context.Context, n int64, body string) (forge.Comment, error) {
+	if headRecordRe.MatchString(body) {
+		f.recorded, f.appliedFirst = true, strings.Contains(f.Pulls[0].Body, "Applied in `")
+		if f.fail != nil {
+			return forge.Comment{}, f.fail
+		}
+	}
+	return f.Memory.Comment(ctx, n, body)
+}
+
+// TD-4 of #688: the record comes after the push and before the handoff is marked applied. A commit that
+// was already there, a head that cannot be read and a failed write leave none, and the command still ends.
+func TestApplyCIRecordsItsCommit(t *testing.T) {
+	tests := map[string]struct {
+		arrange  func(e *applyEnv, f *recordOrder)
+		tried    bool
+		recorded int
+	}{
+		"pushed": {func(*applyEnv, *recordOrder) {}, true, 1},
+		"AC-6 the files were already on the branch": {func(e *applyEnv, _ *recordOrder) { e.mem.SetFile(ciHead, ciFile, ciAfter) }, false, 0},
+		"the pushed head cannot be read":            {func(e *applyEnv, _ *recordOrder) { e.work.headErr = errors.New("rev-parse: refused") }, false, 0},
+		"the record cannot be written":              {func(_ *applyEnv, f *recordOrder) { f.fail = errors.New("comment: refused") }, true, 0},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			e := newApplyEnv(t)
+			f := &recordOrder{Memory: e.mem}
+			e.svc.T = f
+			pr := e.botPull(t, "Closes #4\n\n"+ciSectionAt(e.ci, ciNotInDiff))
+			tt.arrange(e, f)
+			e.command(t, pr.Number, e.digest)
+			if f.recorded != tt.tried || f.appliedFirst {
+				t.Errorf("record posted: %t, after the applied marker: %t; want %t, false", f.recorded, f.appliedFirst, tt.tried)
+			}
+			if got := applyCICommits(listComments(t, e.mem, 4), "ai-bot", 4); len(got) != tt.recorded {
+				t.Errorf("recorded commits = %v, want %d", got, tt.recorded)
+			}
+			if !strings.Contains(e.mem.Pulls[0].Body, "Applied in `") {
+				t.Errorf("the handoff is not marked applied:\n%s", e.mem.Pulls[0].Body)
 			}
 		})
 	}

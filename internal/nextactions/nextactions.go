@@ -102,6 +102,9 @@ type Autonomy struct {
 	// the level is the repository's (`autonomy` in .ai-harness/project.yaml).
 	Command, On int64
 	Verb        string
+	// EngineMerges says that the engine merges the ticket's pull request by itself: a part in review
+	// under `auto` (dispatch's engineMerges, #695). A person merges otherwise.
+	EngineMerges bool
 }
 
 // describe words the level and its source, for the block (FR-18 of #430).

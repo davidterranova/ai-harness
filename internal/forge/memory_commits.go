@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"time"
 )
 
 // memCommit is a commit of the in-memory forge: the index-th one made on branch, 0 for the tip of a
@@ -105,6 +106,7 @@ func (m *Memory) mergePull(pr *PullRequest) {
 	pr.Open, pr.Merged = false, true
 	if is, ok := m.issues[pr.Number]; ok {
 		is.Open = false
+		is.updated = time.Now()
 	}
 }
 

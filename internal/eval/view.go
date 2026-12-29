@@ -127,6 +127,11 @@ func (v View) FileContent(ctx context.Context, branch, path string) (string, str
 	return v.f.FileContent(ctx, branch, path)
 }
 
+// WorkflowFiles reads the branch's workflow files as they are now.
+func (v View) WorkflowFiles(ctx context.Context, branch string) ([]forge.WorkflowFile, error) {
+	return v.f.WorkflowFiles(ctx, branch)
+}
+
 // Tags reads the tags as they are now.
 func (v View) Tags(ctx context.Context) ([]string, error) { return v.f.Tags(ctx) }
 

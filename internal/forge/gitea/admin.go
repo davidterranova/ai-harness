@@ -3,9 +3,11 @@ package gitea
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -135,6 +137,66 @@ func (c *Client) FileContent(ctx context.Context, ref, path string) (string, str
 		return "", "", fmt.Errorf("decode %s: %w", path, err)
 	}
 	return string(raw), f.SHA, nil
+}
+
+// workflowDirs are the directories Gitea reads workflows from by default (its WORKFLOW_DIRS setting):
+// it uses the first one that the branch has, even when that one holds no workflow.
+var workflowDirs = []string{".gitea/workflows", ".github/workflows"}
+
+// WorkflowFiles reads the workflow files of a branch, those of subdirectories included, as Gitea does.
+func (c *Client) WorkflowFiles(ctx context.Context, branch string) ([]forge.WorkflowFile, error) {
+	for _, dir := range workflowDirs {
+		paths, err := c.filesUnder(ctx, branch, dir)
+		if errors.Is(err, forge.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return nil, fmt.Errorf("list the workflow files of %s: %w", branch, err)
+		}
+		var out []forge.WorkflowFile
+		for _, path := range paths {
+			if !forge.IsWorkflowFile(path) {
+				continue
+			}
+			content, _, err := c.FileContent(ctx, branch, path)
+			if err != nil {
+				return nil, fmt.Errorf("read the workflow file %s of %s: %w", path, branch, err)
+			}
+			out = append(out, forge.WorkflowFile{Name: strings.TrimPrefix(path, dir+"/"), Content: content})
+		}
+		return out, nil
+	}
+	// A missing branch and a missing directory give the same 404.
+	if _, err := c.BranchHead(ctx, branch); err != nil {
+		return nil, err
+	}
+	return nil, nil
+}
+
+// filesUnder lists the paths of the files under a directory of a branch, subdirectories included, or
+// forge.ErrNotFound when the branch has no such directory.
+func (c *Client) filesUnder(ctx context.Context, branch, dir string) ([]string, error) {
+	var entries []struct {
+		Path string `json:"path"`
+		Type string `json:"type"`
+	}
+	if err := c.do(ctx, http.MethodGet, c.repoPath("/contents/%s?ref=%s", escapePath(dir), url.QueryEscape(branch)), nil, &entries); err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, e := range entries {
+		if e.Type != "dir" {
+			out = append(out, e.Path)
+			continue
+		}
+		under, err := c.filesUnder(ctx, branch, e.Path)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, under...)
+	}
+	slices.Sort(out)
+	return out, nil
 }
 
 // Tags lists the name of every tag, page after page.

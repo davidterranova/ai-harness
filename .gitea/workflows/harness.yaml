@@ -77,6 +77,9 @@ jobs:
       - name: Reconcile labels, boards and tickets
         if: github.event_name != 'issues' && github.event_name != 'pull_request' && env.HARNESS_SKIP != '1'
         env:
+          # The kill switch. Under autonomy: auto, the reconcile merges the ready parts only when it gets a
+          # value here that does not pause the harness.
+          HARNESS_PAUSED: ${{ vars.HARNESS_PAUSED || 'false' }}
           # Optional: the store of interface mock-ups, emptied when a ticket closes.
           HARNESS_MOCKS_ENDPOINT: ${{ vars.HARNESS_MOCKS_ENDPOINT }}
           HARNESS_MOCKS_BUCKET: ${{ vars.HARNESS_MOCKS_BUCKET }}

@@ -655,6 +655,9 @@ type lazyCopy struct {
 	open  OpenCopy
 	copy  MergeCopy
 	close func()
+	// covered holds the walks of OnlyMergesBase that found only merges of the base: the commits do not
+	// change, so the same walk is not made again (#695).
+	covered map[string]bool
 }
 
 func (l *lazyCopy) get(ctx context.Context) (MergeCopy, error) {
@@ -702,12 +705,23 @@ func (l *lazyCopy) Discard(ctx context.Context) error {
 	return c.Discard(ctx)
 }
 
-func (l *lazyCopy) OnlyMergesBase(ctx context.Context, branch, base, from, head string) (bool, error) {
+func (l *lazyCopy) OnlyMergesBase(ctx context.Context, branch, base, from, head string, own ...string) (bool, error) {
+	walk := strings.Join(append([]string{branch, base, from, head}, own...), " ")
+	if l.covered[walk] {
+		return true, nil
+	}
 	c, err := l.get(ctx)
 	if err != nil {
 		return false, err
 	}
-	return c.OnlyMergesBase(ctx, branch, base, from, head)
+	only, err := c.OnlyMergesBase(ctx, branch, base, from, head, own...)
+	if err == nil && only {
+		if l.covered == nil {
+			l.covered = map[string]bool{}
+		}
+		l.covered[walk] = true
+	}
+	return only, err
 }
 
 // ShareCopy opens the working copy of open once for several passes of one job, such as the reconcile's

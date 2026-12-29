@@ -209,6 +209,30 @@ func (s *Service) walkReviewCount(ctx context.Context, ticket int64, comments []
 	return st, nil
 }
 
+// approvalCovers tells whether the latest verdict of the engine's reviewer on the ticket is an approval
+// that covers head, the current head of its pull request pr (#694). The newest event of the review count
+// must be an approval that names a commit: a later request for changes, restart or grant leaves none. It
+// covers head when it names it, or when every commit since is a clean merge of the base or one
+// `/ai apply-ci` made. Only that second case opens the working copy of lazy.
+func (s *Service) approvalCovers(ctx context.Context, ticket int64, comments []forge.Comment, pr forge.PullRequest, head string, lazy *lazyCopy) (bool, error) {
+	st, err := s.reviewCount(ctx, ticket, comments)
+	if err != nil {
+		return false, fmt.Errorf("review count of #%d: %w", ticket, err)
+	}
+	approved := st.Last.Head
+	if st.Last.Kind != reviewEventApprove || approved == "" {
+		return false, nil
+	}
+	if strings.EqualFold(approved, head) {
+		return true, nil
+	}
+	covers, err := lazy.OnlyMergesBase(ctx, pr.Head, pr.Base, approved, head, applyCICommits(comments, s.Bot, ticket)...)
+	if err != nil {
+		return false, fmt.Errorf("compare the head %s of #%d with the approved %s: %w", shortSHA(head), pr.Number, shortSHA(approved), err)
+	}
+	return covers, nil
+}
+
 // grantCounts tells whether a grant record counts: a person who may command agents asked for it with
 // the same `--rounds` (FR-13), and the event before it is not a grant.
 func (s *Service) grantCounts(ctx context.Context, ticket int64, comments []forge.Comment, e, prev reviewEvent) (bool, error) {
@@ -238,12 +262,13 @@ func (s *Service) grantedCap(ticket int64, n int) int {
 
 // neutralise breaks the engine's markers that count, the usage record, the review count, the stop at
 // the cap, the deferral, the refusal, the CI handoff's applied and dismissed markers, the opt-in
-// suites' records (optin.MarkerRe) and the head and CI-fix records (#557), in text an agent or a
-// person wrote, before the engine posts it. It keeps the text readable:
+// suites' records (optin.MarkerRe), the head and CI-fix records (#557) and the marks of the comments on
+// a part's merge (#695), in text an agent or a person wrote, before the engine posts it. It keeps the
+// text readable:
 // "ai-harness:usage" becomes "ai-harness: usage".
 func neutralise(text string) string {
 	text = usage.Neutralise(text)
-	for _, re := range []*regexp.Regexp{anyReviewCount, anyDeferral, anyRefused, anyCIMark, optin.MarkerRe, anyHeadOrCIFix} {
+	for _, re := range []*regexp.Regexp{anyReviewCount, anyDeferral, anyRefused, anyCIMark, optin.MarkerRe, anyHeadOrCIFix, anyMergeMark} {
 		text = re.ReplaceAllStringFunc(text, func(m string) string {
 			return m[:len("ai-harness:")] + " " + m[len("ai-harness:"):]
 		})

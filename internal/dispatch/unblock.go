@@ -16,7 +16,8 @@ import (
 
 // A part that `/ai start` on its split ticket left waiting for open blockers starts on its own once
 // the last of them closes with a merge. The agents job runs on a closed issue and on a closed pull
-// request for it (AfterClose). Hidden markers keep the state between jobs:
+// request for it (AfterClose); under `auto`, the reconcile starts the parts no job started
+// (StartWaitingParts). Hidden markers keep the state between jobs:
 //   - waiting: in the `/ai start` reply on the split ticket, one per part it left waiting (FR-19);
 //   - auto-started: on the split ticket, the comment that a waiting part started on its own (FR-23);
 //   - unmerged-blocker: on the part, the comment that a blocker closed without a merge (FR-24).
@@ -110,12 +111,16 @@ func (s *Service) closeMergedPart(ctx context.Context, pull int64, merged *merge
 	if err != nil {
 		return 0, false, fmt.Errorf("default branch: %w", err)
 	}
-	next, _ := s.next()
-	pd := PartsDone{T: s.T, Catalog: s.States.Catalog, Next: &next, Cost: s.RefreshCost, Log: s.Log}
-	if err := pd.closeMerged(ctx, pulls[i], trunk); err != nil {
+	if err := s.partsDone().closeMerged(ctx, pulls[i], trunk); err != nil {
 		return 0, false, err
 	}
 	return ticket, true, nil
+}
+
+// partsDone closes the merged parts of this service's repository, which must be onboarded.
+func (s *Service) partsDone() PartsDone {
+	next, _ := s.next()
+	return PartsDone{T: s.T, Catalog: s.States.Catalog, Next: &next, Cost: s.RefreshCost, Log: s.Log}
 }
 
 // startUnblocked starts the recorded waiting tickets that the close of an issue unblocks (TD-3 of
@@ -212,8 +217,8 @@ func (s *Service) startSelfWaiting(ctx context.Context, is forge.Issue, closed i
 // startIfUnblocked moves a recorded waiting ticket when every blocker is now closed with a merge, and
 // closed, when not 0, is one of them. holder is the ticket the record is on: the split ticket of a
 // part, or the ticket itself when it waits on its own account (then its run is queued as an engine
-// run, TD-4 of #490). closed is 0 for the recheck of the job that wrote the record (recheckWaiting). A
-// ticket that is no longer where `/ai start` moves it from stays (EC-16); one with a blocker closed
+// run, TD-4 of #490). closed is 0 for the recheck of the job that wrote the record (recheckWaiting) and
+// for the reconcile (StartWaitingParts). A ticket that is no longer where `/ai start` moves it from stays (EC-16); one with a blocker closed
 // without a merge stays too, and gets a comment that says so (FR-24).
 func (s *Service) startIfUnblocked(ctx context.Context, holder, part, record, closed int64, merged *mergedTickets) error {
 	self := holder == part
@@ -267,6 +272,10 @@ func (s *Service) startIfUnblocked(ctx context.Context, holder, part, record, cl
 	s.Log.Info("waiting "+kind+" started on its own", "issue", holder, "part", part, "blockers", done, "unblocked_by", closed, "from", state.ID, "to", m.To.ID)
 	marker := fmt.Sprintf(autoStartedFmt, part, record)
 	switch {
+	case !self && closed == 0:
+		return s.sayOnce(ctx, holder, marker, fmt.Sprintf(
+			"**ai-harness**: %s, the issues blocking part #%d %s, are closed with a merge, so the part started on its own: %s",
+			nextactions.Refs(done), part, p.Title, line))
 	case !self:
 		return s.sayOnce(ctx, holder, marker, fmt.Sprintf(
 			"**ai-harness**: #%d closed with a merge, and it was the last issue blocking part #%d %s, so the part started on its own: %s",

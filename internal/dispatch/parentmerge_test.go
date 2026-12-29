@@ -35,8 +35,8 @@ type fakeCopy struct {
 	checked    []string
 }
 
-func (f *fakeCopy) OnlyMergesBase(_ context.Context, branch, base, from, head string) (bool, error) {
-	f.checked = append(f.checked, strings.Join([]string{branch, base, from, head}, " "))
+func (f *fakeCopy) OnlyMergesBase(_ context.Context, branch, base, from, head string, own ...string) (bool, error) {
+	f.checked = append(f.checked, strings.Join(append([]string{branch, base, from, head}, own...), " "))
 	return f.onlyMerges, f.mergesErr
 }
 

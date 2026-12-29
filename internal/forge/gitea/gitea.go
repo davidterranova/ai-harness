@@ -716,11 +716,15 @@ type apiReview struct {
 	SubmittedAt time.Time `json:"submitted_at"`
 	HTMLURL     string    `json:"html_url"`
 	CommitID    string    `json:"commit_id"`
+	Dismissed   bool      `json:"dismissed"`
 	User        struct {
 		Login string `json:"login"`
 	} `json:"user"`
 }
 
+// ListReviews returns the submitted reviews of a pull request, oldest first. Pending reviews are not
+// submitted and dismissed ones, which Gitea lists with their state unchanged, no longer count: both
+// are left out.
 func (c *Client) ListReviews(ctx context.Context, number int64) ([]forge.Review, error) {
 	raw, err := pages[apiReview](ctx, c, c.repoPath("/pulls/%d/reviews", number), url.Values{})
 	if err != nil {
@@ -728,7 +732,7 @@ func (c *Client) ListReviews(ctx context.Context, number int64) ([]forge.Review,
 	}
 	out := make([]forge.Review, 0, len(raw))
 	for _, r := range raw {
-		if r.State == "PENDING" {
+		if r.State == "PENDING" || r.Dismissed {
 			continue
 		}
 		out = append(out, forge.Review{ID: r.ID, Author: r.User.Login, State: r.State, Body: r.Body, SubmittedAt: r.SubmittedAt, URL: r.HTMLURL, Commit: r.CommitID})
@@ -795,9 +799,9 @@ func (c *Client) MarkPullRequestDraft(ctx context.Context, number int64) error {
 // conflict check that is running or failed, and a work-in-progress pull request: the last reads as
 // a draft, the others as a conflict that the caller confirms with a trial merge.
 func (c *Client) PullRequestMergeState(ctx context.Context, number int64) (forge.MergeState, error) {
-	var cur apiPull
-	if err := c.do(ctx, http.MethodGet, c.repoPath("/pulls/%d", number), nil, &cur); err != nil {
-		return forge.MergeUnknown, fmt.Errorf("read the merge state of pull request #%d: %w", number, err)
+	cur, err := c.mergeability(ctx, number)
+	if err != nil {
+		return forge.MergeUnknown, err
 	}
 	return cur.mergeState(), nil
 }

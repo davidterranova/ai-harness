@@ -11,7 +11,7 @@ import (
 func Latest(runs []forge.Run) []forge.Run {
 	latest := map[string]forge.Run{}
 	for _, r := range runs {
-		if isEngineWorkflow(r.Workflow) {
+		if IsEngineWorkflow(r.Workflow) {
 			continue
 		}
 		if l, ok := latest[r.Workflow]; !ok || r.ID > l.ID {
@@ -26,8 +26,8 @@ func Latest(runs []forge.Run) []forge.Run {
 	return out
 }
 
-// isEngineWorkflow reports whether a workflow file is the engine's own (agents.yaml, the one that runs
+// IsEngineWorkflow reports whether a workflow file is the engine's own (agents.yaml, the one that runs
 // `harness dispatch`).
-func isEngineWorkflow(file string) bool {
+func IsEngineWorkflow(file string) bool {
 	return file == "agents.yaml" || file == "agents.yml"
 }

@@ -234,9 +234,9 @@ func (c *Client) mutatePull(ctx context.Context, mutation, nodeID string) (strin
 // PullRequestMergeState reads mergeable from pulls/{n}. GitHub computes it lazily, in the background
 // of this read, and returns null until it has: that reads as unknown.
 func (c *Client) PullRequestMergeState(ctx context.Context, number int64) (forge.MergeState, error) {
-	var cur apiPull
-	if err := c.do(ctx, http.MethodGet, c.repoPath("/pulls/%d", number), nil, &cur); err != nil {
-		return forge.MergeUnknown, fmt.Errorf("read the merge state of pull request #%d: %w", number, err)
+	cur, err := c.mergeability(ctx, number)
+	if err != nil {
+		return forge.MergeUnknown, err
 	}
 	return cur.mergeState(), nil
 }

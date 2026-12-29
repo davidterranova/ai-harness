@@ -321,35 +321,28 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 		}
 		// Shows each part's state on the split messages of its parent; a failure is only logged.
 		dispatch.SplitBadges{T: client, Catalog: cat, Bot: bot, Log: log}.Reconcile(ctx, time.Now().Add(-*closedSince))
-		// Closes the parts whose pull request merged into a branch other than the default one while no
-		// run was looking.
-		if err := partsDone.CloseMerged(ctx); err != nil {
-			partErrs = append(partErrs, fmt.Errorf("merged parts: %w", err))
-		}
-		// Merges the parent branch into the parts left behind it, whatever moved it. A working copy is
-		// cloned only when a part is behind, and the trunk pass below reuses it (#571).
+		// One working copy for the passes below, cloned only when one of them asks for it (#571).
 		sharedCopy, closeCopy := dispatch.ShareCopy(mergeCopy(cloneURL(cfg), client, log))
 		defer closeCopy()
 		partsDone.Copy = sharedCopy
-		if err := partsDone.CatchUp(ctx); err != nil {
-			partErrs = append(partErrs, fmt.Errorf("parts behind their parent branch: %w", err))
-		}
-		// Closes the split tickets whose last part closed while no run was looking.
-		if err := partsDone.CheckOpen(ctx); err != nil {
-			partErrs = append(partErrs, fmt.Errorf("split tickets: %w", err))
-		}
-		// Under `auto`, a failed CI on a head the engine pushed, or on one that only merges the base on top
-		// of it, starts a fix round (#557, #658). The working copy is cloned for the second kind only. The
-		// budgets come from the agents' config, so without it the step is skipped.
-		if agentsErr != nil {
-			log.Warn("CI fix rounds skipped: the agents are not loaded, so no budget can be read", "error", agentsErr)
-		} else {
-			fixer := &dispatch.Service{
-				T: client, Agents: agents, Bot: bot, Log: log, Repo: client.Repo(),
+		// The engine of the passes under `auto`; nil without the agents' config, which holds the budgets.
+		var engine *dispatch.Service
+		if agentsErr == nil {
+			engine = &dispatch.Service{
+				T: client, Merges: client, Agents: agents, Bot: bot, Log: log, Repo: client.Repo(),
 				AllowedUsers: allowedUsers(getenv), LabelJobs: startsLabelJobs(client.Kind()),
 				States: &dispatch.StateRunner{Catalog: cat, Project: proj},
 			}
-			started, err := fixer.StartCIFixes(ctx, sharedCopy)
+		}
+		if err := reconcileParts(ctx, partsDone, engine, getenv("HARNESS_PAUSED"), log); err != nil {
+			partErrs = append(partErrs, err)
+		}
+		// Under `auto`, a failed CI on a head the engine pushed, or on one that only merges the base on top
+		// of it, starts a fix round (#557, #658). The working copy is cloned for the second kind only.
+		if engine == nil {
+			log.Warn("CI fix rounds skipped: the agents are not loaded, so no budget can be read", "error", agentsErr)
+		} else {
+			started, err := engine.StartCIFixes(ctx, sharedCopy)
 			if err != nil {
 				partErrs = append(partErrs, fmt.Errorf("CI fix rounds: %w", err))
 			}
@@ -358,7 +351,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 			}
 			// Under `auto`, a ticket's pull request into the trunk that conflicts with it is handed over
 			// to an agents job, or its held run is told once per tip (#571).
-			if err := fixer.TrunkConflicts(ctx, sharedCopy); err != nil {
+			if err := engine.TrunkConflicts(ctx, sharedCopy); err != nil {
 				partErrs = append(partErrs, fmt.Errorf("conflicts with the trunk: %w", err))
 			}
 		}
@@ -459,6 +452,8 @@ func runDispatch(ctx context.Context, opt options, issue int64, jobTimeout time.
 	}
 	// `/ai ask` on a pull request fetches its branch, onboarded or not.
 	d.Work = work
+	// Under `auto`, the engine merges a ready part, and works in a clone of its own for it (#695).
+	d.Merges, d.Copy = client, mergeCopy(cloneURL(cfg), client, log)
 	if onboarded {
 		d.States = &dispatch.StateRunner{Catalog: cat, Project: proj, Checks: newCheckRunner(sb), Work: work}
 		d.EnsureVersionLabels = boardsync.New(client, cat, proj, log).EnsureVersionLabels
@@ -558,6 +553,7 @@ type opener interface {
 	Rework(ctx context.Context, ticket int64) (bool, error)
 	AutoResolve(ctx context.Context, ticket int64) error
 	RunState(ctx context.Context, ticket int64) (bool, error)
+	MergeReady(ctx context.Context, ticket int64) error
 	RunOpened(ctx context.Context) error
 }
 
@@ -566,7 +562,9 @@ type opener interface {
 // even when Rework or RunState failed (a part may be open already); both errors are returned. Between
 // the two, under `auto`, the engine resolves the conflict of a part with its parent branch (#569), or
 // of the ticket's pull request with the trunk (#571), so
-// a due reviewer reads an up-to-date branch; its failure does not hold back the state run.
+// a due reviewer reads an up-to-date branch; its failure does not hold back the state run. Last of the
+// ticket's steps, whatever the others gave, the engine merges the ticket's part when it is ready (#695);
+// the parts that this merge unblocks start with the opened ones.
 func runTicket(ctx context.Context, d opener, ticket int64) (bool, error) {
 	var ran bool
 	_, err := d.Rework(ctx, ticket)
@@ -574,6 +572,9 @@ func runTicket(ctx context.Context, d opener, ticket int64) (bool, error) {
 		autoErr := d.AutoResolve(ctx, ticket)
 		ran, err = d.RunState(ctx, ticket)
 		err = errors.Join(autoErr, err)
+	}
+	if mergeErr := d.MergeReady(ctx, ticket); mergeErr != nil {
+		err = errors.Join(err, mergeErr)
 	}
 	if openedErr := d.RunOpened(ctx); openedErr != nil {
 		err = errors.Join(err, openedErr)
