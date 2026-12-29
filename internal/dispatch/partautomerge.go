@@ -282,7 +282,19 @@ func (s *Service) MergeReady(ctx context.Context, ticket int64) error {
 		defer closeAll()
 		lazy.open = shared
 	}
-	m, err := s.mergeReady(ctx, ticket, lazy)
+	return s.mergePart(ctx, ticket, lazy, func(ctx context.Context, m partMerge) error {
+		return s.afterPartMerge(ctx, m, lazy.open)
+	})
+}
+
+// afterMerge does what follows the merge of a part, whoever made it: afterPartMerge in an agents job,
+// closeAfterMerge in the reconcile.
+type afterMerge func(ctx context.Context, m partMerge) error
+
+// mergePart is the check and the merge of one part, for the agents job and the reconcile (TD-1 of #688). It
+// logs an error with what the check read, and returns it.
+func (s *Service) mergePart(ctx context.Context, ticket int64, lazy *lazyCopy, after afterMerge) error {
+	m, err := s.mergeReady(ctx, ticket, lazy, after)
 	if err != nil {
 		m.log(s).Error("part not merged by the engine", "error", err)
 		return fmt.Errorf("merge the part #%d: %w", ticket, err)
@@ -290,7 +302,7 @@ func (s *Service) MergeReady(ctx context.Context, ticket int64) error {
 	return nil
 }
 
-func (s *Service) mergeReady(ctx context.Context, ticket int64, lazy *lazyCopy) (partMerge, error) {
+func (s *Service) mergeReady(ctx context.Context, ticket int64, lazy *lazyCopy, after afterMerge) (partMerge, error) {
 	m, why, err := s.readyPart(ctx, ticket, lazy)
 	if err != nil || why != "" {
 		s.logNotMerged(m, why)
@@ -302,7 +314,7 @@ func (s *Service) mergeReady(ctx context.Context, ticket int64, lazy *lazyCopy) 
 		return now, err
 	case why == condNoPull:
 		// Another job, or a person, merged it since the first check, or closed it (EC-8).
-		return m, s.afterPartMerge(ctx, m, lazy.open)
+		return m, after(ctx, m)
 	case why != "":
 		s.logNotMerged(now, why)
 		return now, nil
@@ -316,10 +328,10 @@ func (s *Service) mergeReady(ctx context.Context, ticket int64, lazy *lazyCopy) 
 	case err == nil:
 		m.log(s).Info("part merged by the engine", "branch", m.pr.Base)
 		// The steps after the merge run even when its comment could not be posted.
-		return m, errors.Join(s.sayMerged(ctx, m), s.afterPartMerge(ctx, m, lazy.open))
+		return m, errors.Join(s.sayMerged(ctx, m), after(ctx, m))
 	case errors.Is(err, forge.ErrAlreadyMerged):
 		m.log(s).Info("part merged by another job or a person", "branch", m.pr.Base)
-		return m, s.afterPartMerge(ctx, m, lazy.open)
+		return m, after(ctx, m)
 	case errors.Is(err, forge.ErrHeadMoved):
 		s.logNotMerged(m, condHeadMoved)
 		return m, nil
@@ -330,14 +342,14 @@ func (s *Service) mergeReady(ctx context.Context, ticket int64, lazy *lazyCopy) 
 		m.log(s).Warn("part not merged by the engine: the platform refused", "branch", m.pr.Base, "reason", refused.Reason)
 		return m, s.sayRefused(ctx, m, refused.Reason)
 	}
-	return m, s.afterFailedMerge(ctx, m, lazy.open, err)
+	return m, s.afterFailedMerge(ctx, m, after, err)
 }
 
 // afterFailedMerge is what a merge that failed for a passing cause leaves to do (EC-9). The platform may
 // have merged before the call failed, and no later check would see it, as the pull request is no longer
 // open: the steps after the merge then run here. Otherwise it returns the cause, and a later check tries
 // again.
-func (s *Service) afterFailedMerge(ctx context.Context, m partMerge, open OpenCopy, cause error) error {
+func (s *Service) afterFailedMerge(ctx context.Context, m partMerge, after afterMerge, cause error) error {
 	pull, err := s.T.GetIssue(ctx, m.pr.Number)
 	if err != nil {
 		return errors.Join(cause, fmt.Errorf("read pull request #%d after the failed merge: %w", m.pr.Number, err))
@@ -346,7 +358,7 @@ func (s *Service) afterFailedMerge(ctx context.Context, m partMerge, open OpenCo
 		return cause
 	}
 	m.log(s).Warn("the merge of the part failed, but its pull request is no longer open", "branch", m.pr.Base, "error", cause)
-	return s.afterPartMerge(ctx, m, open)
+	return after(ctx, m)
 }
 
 // logNotMerged logs the condition that does not hold; most tickets are no part, which is worth no line.
@@ -383,13 +395,9 @@ func (s *Service) sayRefused(ctx context.Context, m partMerge, reason string) er
 // done reads that list, and closes the parent pull request when no part is in it. The next reconcile then
 // finishes the steps.
 func (s *Service) afterPartMerge(ctx context.Context, m partMerge, open OpenCopy) error {
-	merged, pr, ok, err := s.awaitMerged(ctx, m.pr.Number)
-	if err != nil {
+	merged, pr, ok, err := s.awaitMerged(ctx, m)
+	if err != nil || !ok {
 		return err
-	}
-	if !ok {
-		m.log(s).Warn("part not closed: the list of merged pull requests does not show its pull request", "reads", mergedListReads)
-		return nil
 	}
 	trunk, err := s.T.DefaultBranch(ctx)
 	if err != nil {
@@ -419,19 +427,21 @@ func (s *Service) afterPartMerge(ctx context.Context, m partMerge, open OpenCopy
 	return errors.Join(errs...)
 }
 
-// awaitMerged reads the list of merged pull requests until it shows the given one, at most
-// mergedListReads times. It returns the list as read, so the steps that follow read no older one.
-func (s *Service) awaitMerged(ctx context.Context, pull int64) (*mergedTickets, forge.PullRequest, bool, error) {
+// awaitMerged reads the list of merged pull requests until it shows the part's one, at most
+// mergedListReads times, and logs when it does not. It returns the list as read, so the steps that follow
+// read no older one.
+func (s *Service) awaitMerged(ctx context.Context, m partMerge) (*mergedTickets, forge.PullRequest, bool, error) {
 	for read := 1; ; read++ {
 		merged := &mergedTickets{t: s.T}
 		pulls, err := merged.list(ctx)
 		if err != nil {
 			return nil, forge.PullRequest{}, false, err
 		}
-		if i := slices.IndexFunc(pulls, func(p forge.PullRequest) bool { return p.Number == pull }); i >= 0 {
+		if i := slices.IndexFunc(pulls, func(p forge.PullRequest) bool { return p.Number == m.pr.Number }); i >= 0 {
 			return merged, pulls[i], true, nil
 		}
 		if read == mergedListReads {
+			m.log(s).Warn("part not closed: the list of merged pull requests does not show its pull request", "reads", mergedListReads)
 			return nil, forge.PullRequest{}, false, nil
 		}
 		if err := s.wait(ctx, mergedListEvery); err != nil {

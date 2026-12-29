@@ -34,7 +34,9 @@ func TestOnePlaceMerges(t *testing.T) {
 	// Each function on the way to the merge, and every function that may use it, once for each use.
 	want := map[string][]string{
 		"MergePullRequest": {"mergeReady"},
-		"mergeReady":       {"MergeReady"},
+		"mergeReady":       {"mergePart"},
+		"mergePart":        {"MergeReady", "MergeReadyParts"},
+		"MergeReadyParts":  {"reconcileParts"},
 		"MergeReady":       {"mergeRan", "runTicket"},
 		"mergeRan":         {"RunOpened", "RunOpened"},
 		"RunOpened":        {"runIssue", "runIssue", "runTicket"},

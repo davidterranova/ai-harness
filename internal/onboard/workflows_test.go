@@ -125,6 +125,56 @@ func checkCloseTriggers(t *testing.T, src string) {
 	}
 }
 
+// The rendered harness workflow passes the kill switch to the reconcile, "false" when the variable is not
+// set: without a value, the reconcile merges nothing (AC-21 of #696). This repository's own workflow gets the
+// same line through a CI handoff, so it is not checked here.
+func TestBoardSyncPassesTheKillSwitchToTheReconcile(t *testing.T) {
+	cat := catalog(t)
+	o := rendering()
+	proj, err := projectConfig(cat, o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, p := range map[string]struct {
+		platform forge.Platform
+		dir      string
+	}{
+		"gitea":  {forge.NewMemory(workflow.ExclusiveScopes), ".gitea"},
+		"github": {githubLike{}, ".github"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			files, err := Render(p.platform, cat, proj, o, "main")
+			if err != nil {
+				t.Fatal(err)
+			}
+			var doc struct {
+				Jobs map[string]struct {
+					Steps []struct {
+						Run string            `yaml:"run"`
+						Env map[string]string `yaml:"env"`
+					} `yaml:"steps"`
+				} `yaml:"jobs"`
+			}
+			if err := yaml.Unmarshal([]byte(files[p.dir+"/workflows/harness.yaml"]), &doc); err != nil {
+				t.Fatal(err)
+			}
+			found := false
+			for _, step := range doc.Jobs["board-sync"].Steps {
+				if !strings.Contains(step.Run, "harness reconcile") {
+					continue
+				}
+				found = true
+				if got := step.Env["HARNESS_PAUSED"]; got != "${{ vars.HARNESS_PAUSED || 'false' }}" {
+					t.Errorf("the reconcile gets HARNESS_PAUSED = %q", got)
+				}
+			}
+			if !found {
+				t.Error("no step runs the reconcile")
+			}
+		})
+	}
+}
+
 // stripActions blanks the template actions, which are not YAML.
 func stripActions(s string) string {
 	var out []string

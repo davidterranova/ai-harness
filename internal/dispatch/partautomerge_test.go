@@ -27,11 +27,13 @@ type mergeForge struct {
 	beforeMerge func()
 	afterErr    error  // returned once the merge is made
 	afterCheck  func() // runs once, after the first read of the merge state
-	hideMerged  int
-	listed      int
-	stateErr    error
-	runsErr     error
-	filesErr    error
+	// afterRefusal runs once, after the first merge that failed.
+	afterRefusal func()
+	hideMerged   int
+	listed       int
+	stateErr     error
+	runsErr      error
+	filesErr     error
 }
 
 func (f *mergeForge) MergePullRequest(ctx context.Context, number int64, head string) error {
@@ -41,6 +43,10 @@ func (f *mergeForge) MergePullRequest(ctx context.Context, number int64, head st
 		hook()
 	}
 	if err := f.Memory.MergePullRequest(ctx, number, head); err != nil {
+		if hook := f.afterRefusal; hook != nil {
+			f.afterRefusal = nil
+			hook()
+		}
 		return err
 	}
 	return f.afterErr
