@@ -1,0 +1,75 @@
+# Bugs, labels and workflow versions
+
+[← Table of contents](../usage.md#table-of-contents)
+
+The workflow of a bug, the labels every workflow uses, and how workflow versions change.
+
+## The bug workflow
+
+Bugs use `bug@1` or `bug@2` (the **Bug** issue template), on their own **Bugs** board. `bug@2` is `bug@1` plus one move the engine makes under the `auto` [involvement level](involvement-level.md#involvement-level): Confirm → Fix, once the engine has seen the reproducing test fail. At the other levels the two versions behave the same. A bug is proved before it is fixed:
+
+```
+ Triage ──you──▶ Reproduce ──reproducer pushes a failing test──▶ Confirm ──you──▶ Fix ──implementer opens PR──▶ In Review ──you merge──▶ Done
+```
+
+| Column | Label | What happens |
+|---|---|---|
+| Triage | `status/triage` | Nothing. New bugs land here. |
+| Reproduce | `status/reproduce` | The **reproducer** writes a test that fails because of the bug, and names the command that runs it. The engine runs that command and requires it to fail (one more attempt if it passes), then commits and pushes the test on `ai/<number>-<title>`, without a pull request, and moves the ticket to Confirm. Its report shows the failure. |
+| Confirm | `status/confirm` | You check that the test fails for the reason the ticket describes. Good: `/ai approve` moves it to Fix. Not good: `/ai reproduce` sends it back to Reproduce; add a comment saying why. |
+| Fix | `status/in-progress` (the same label as In Progress in the feature workflow) | The **implementer**, with a fix prompt, makes the test pass on the same branch without touching the test, and opens the pull request. |
+| In Review | `status/in-review` | As for [features](feature-workflow.md#the-feature-workflow). |
+| Done | `status/done` | Merging the pull request closes the ticket. |
+
+## Labels
+
+| Label | Meaning | Who sets it |
+|---|---|---|
+| `status/refinement`, `status/todo`, `status/in-progress`, `status/in-review`, `status/done`; `status/architecture`, `status/split` (`feature@6`); `status/triage`, `status/reproduce`, `status/confirm` for bugs | Where the ticket is. Exclusive: a ticket has one. | the move commands, the engine (agent moves, closing, and the move to Split) |
+| `workflow/feature`, `workflow/bug` | "Use this workflow", as set by the issue template. | you or the template |
+| `workflow/feature@6` | The workflow **version** the ticket follows. Pinned when the ticket is first seen, and kept until `/ai migrate`. | the engine |
+| `ai/working` | An agent is running. | the engine |
+| `ai/needs-input` | An agent asked a question, or the review round cap was reached (the round at the cap, 3 by default, requested changes). Reply, or `/ai fix <what to do>`, which also starts the review count again; at the cap, `/ai retry --rounds <n>` grants more rounds. At the cap, the stop message and the "Next possible actions" block name the command to use, with `--budget <usd>` when the ticket is close to its budget ([The stop message](review.md#the-review)), and the expected step of the block says that the review round cap was reached instead of asking for an answer. | the engine |
+| `ai/failed` | The last run failed; its comment says why and links the log. | the engine |
+| `ai/paused` | No state agent runs on this ticket; `/ai ask` still answers. | `/ai stop` (`/ai resume` removes it) |
+| `ai/deferred` | A run stopped on the usage limit and starts again by itself after the reset; `/ai retry` runs it now ([The usage limit](limits-and-cost.md#the-usage-limit)). | the engine (the reconcile removes it after the reset) |
+| `harness/ignore` | Not a ticket: no workflow, no board, no agent. The weekly digest and the issue of a [refused upgrade](../onboarding.md#upgrade-pull-requests) carry it. | you, the digest, or the upgrade job |
+
+**A person's change to a `status/*` label or to `ai/paused` is reverted**, whoever makes it (owners and admins included). Only the harness account sets them, because every move has a command (`/ai start`, `/ai back`, `/ai stop`, `/ai resume`, …) that checks the workflow's rules, keeps the board and the agents in step, and records the move; a label set by hand skips all of that. Within about a minute the harness puts the label back as it was (adding, removing or replacing a status label alike; a ticket opened with a status label starts in the first state) and posts one comment that names the commands that apply from the restored state. No agent starts on the change, and a closed ticket stays in Done. If you add `ai/paused` while an agent runs, the harness removes it; a run that saw it first stops, and its comment says to `/ai retry`.
+
+## Workflow versions
+
+A published workflow version never changes; changes come as a new version. Tickets keep the version they started with:
+
+| Version | Before the work | In Progress | In Review |
+|---|---|---|---|
+| `feature@9` | as `feature@8`; the refiner gives a design verdict, and `/ai approve` in Refinement sends a ticket judged "required" to the architect (Architecture) | as `feature@8` | as `feature@8` |
+| `feature@8` | as `feature@7` | as `feature@7` | as `feature@7`; changes requested on the parent pull request open a fix part, and the ticket waits in Split again |
+| `feature@7` | as `feature@6`; a split ticket gets a parent branch and a draft pull request, and waits in Split | implementer, asking first; a part's pull request targets the parent branch | reviewer; once the parts are done, the parent pull request as a whole |
+| `feature@6` | refiner (Refinement), then `/ai approve`, or the architect (Architecture) first; a split ticket waits in Split | implementer, asking first | reviewer |
+| `feature@5` | refiner (Refinement), then `/ai approve` | implementer, asking first | reviewer |
+| `feature@4` | none: tickets start in Todo | implementer, asking first | reviewer |
+| `bug@2` | as `bug@1`; under `autonomy: auto` the engine confirms a test it saw fail | implementer (Fix) | reviewer |
+| `bug@1` | reproducer (Reproduce), then you confirm | implementer (Fix) | reviewer |
+
+"Asking first" becomes "deciding and recording" under `questions: decide` ([Ask or decide](involvement-level.md#ask-or-decide)): the engine picks the implementer's rules from the setting when the run starts, so the versions themselves do not change.
+
+### The version of new tickets
+
+New tickets get the newest version of their workflow in the harness release the repository installs. To keep one version instead, write its number under `workflows.enabled` in `.ai-harness/project.yaml`:
+
+```yaml
+workflows:
+  default: feature
+  enabled:
+    feature: latest   # the newest version; the same as `feature:` with no value
+    bug: 1            # always bug@1
+```
+
+A new version arrives when the repository upgrades to a release that has it (`harness upgrade`); its labels and board columns follow at the next reconcile, within 15 minutes. Only the workflows listed are enabled. A ticket already open keeps the version it started with. A release up to `v0.15.1` reads only numbers.
+
+From a release after `v0.15.2`, a repository proposes its own upgrades: the bot opens a pull request for each newer release, and you merge or close it. `upgrades: off` at the top level of `project.yaml` stops that ([Upgrade pull requests](../onboarding.md#upgrade-pull-requests)). From a release after `v0.20.0`, `upgrades: auto` lets the bot merge it, when CI succeeded and nothing in it asks for a person, and `upgrades_min_age: 6h` makes it wait until a release is that old ([Let the bot merge](../onboarding.md#let-the-bot-merge)).
+
+To move a ticket to another version, comment **`/ai migrate feature@5`**. It keeps its status, so the move is refused when that status is not a state of the target; the reply lists the target's states. You can migrate between workflows too, for example a ticket filed as a feature that turns out to be a bug.
+
+A version can be removed from ai-harness once no open ticket there is pinned to it: `harness workflows` lists them, and CI fails a pull request that removes a version still in use. Another repository meets the removal when it upgrades: `harness upgrade` stops while one of its open tickets is pinned to a version the target release removes. A removed version's number is retired: closed tickets keep its label, so `validate --base` refuses to publish that number again. `feature@1` to `feature@3` were retired after the first friction round.
