@@ -12,13 +12,9 @@ import (
 // resumeCostTolerance absorbs the rounding of the CLI's cost figures, in dollars.
 const resumeCostTolerance = 1e-6
 
-// promptTokens are all the prompt tokens of u: uncached, read from the cache and written to it. Caching
-// moves tokens between the three and does not change their sum.
-func promptTokens(u usage.Usage) int { return u.InputTokens + u.CacheReadTokens + u.CacheWriteTokens }
-
 // resumeProblems lists what is wrong with the Result of a resumed call of one turn, given the Result of
-// its session's first call and the resumed call's raw result event ev: each figure must be the call's
-// own, not the session's (#612, TD-8). The event's usage covers the call alone; its cost and per-model
+// its session's first call (the sum of the earlier calls, for a second resume) and the resumed call's raw
+// result event ev: each figure must be the call's own, not the session's (#612, TD-8). The event's usage covers the call alone; its cost and per-model
 // figures may cover the session, which their prompt tokens tell. No check compares the costs of the two
 // calls: prompt caching can make the resumed one cost more.
 func resumeProblems(first, resumed Result, ev cliResult) []string {

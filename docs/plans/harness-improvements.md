@@ -716,7 +716,7 @@ A sample (2026-12-21) of the 23 `[requirement]` blocking findings in the reviews
 
 **Decision (2026-12-19).** TD-4: a segment's record carries the optional field `"resume":"turn_limit"|"check_retry"` besides the `-r<n>` suffix of its run id; records stay `"v": 1`. This settles A-12.
 
-**Decision (2026-12-19).** TD-5: measured on the CLI: `--max-turns`, `num_turns` and the cost count per call; a resume of an unknown session ends with `error_during_execution` and no turn, which is a failed resume; sessions are stored per working directory, so a resume runs in the same checkout. This settles A-13 and A-14.
+**Decision (2026-12-19).** TD-5: measured on the CLI: `--max-turns`, `num_turns` and the tokens of `usage` count per call, while `total_cost_usd` and `modelUsage` (tokens and cost per model) cover the whole session, so the engine counts only what a resumed call added to them (corrected in #717, on the measurement of #612); a resume of an unknown session ends with `error_during_execution` and no turn, which is a failed resume; sessions are stored per working directory, so a resume runs in the same checkout. This settles A-13 and A-14.
 
 **Decision (2026-12-19).** TD-6: the resumed segment's message asks the agent to go on ("continue the task where you left off and finish it"), and to report what is left only if it cannot finish in its turns.
 
