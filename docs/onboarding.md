@@ -323,8 +323,8 @@ From a release after `v0.15.2`, the repository looks for a newer release by itse
 To know before you leave it on:
 
 - The job installs the new release and runs its `harness upgrade` with the bot's token, before you have reviewed anything: the files are rendered from the templates of that release. Its archive is checked against its checksum file, which comes from the same host. No agent runs, and the job has no Claude credential.
-- On GitHub, the App needs the **Workflows** permission, as for `/ai apply-ci`. Without it the job fails and says so.
-- An upgrade that `harness upgrade` refuses (an open ticket on a workflow version the release drops, a model alias that is gone) opens nothing: the job fails, and its log says what to do.
+- On GitHub, the App needs the **Workflows** permission, as for `/ai apply-ci`. Without it the upgrade is refused.
+- A refused upgrade opens no pull request. The bot opens one issue per cause instead, and the job succeeds: an open ticket on a workflow version the release drops, a model alias that is gone, another setting of `project.yaml` the release refuses, or a bot that may not change the workflow files. The issue says what to do and carries `harness/ignore`, so no agent picks it up. Later runs keep it up to date. Close it once the cause is gone: the bot does not, and it opens a new one if you close it while the cause remains. The job still fails on any other error, or when it cannot write the issue. By hand, a refused `harness upgrade` fails and opens no issue.
 - With `HARNESS_DOWNLOAD_URL`, the mirror's URL must end in `/download`, and the page beside it, `/latest`, must redirect to `/tag/<newest release>`, as on Gitea and GitHub. Otherwise the job fails; set `upgrades: off`.
 - GitHub stops scheduled workflows in a public repository after 60 days without activity.
 

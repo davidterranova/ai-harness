@@ -1,6 +1,7 @@
 package boardsync
 
 import (
+	"context"
 	"strings"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
@@ -17,8 +18,32 @@ const (
 )
 
 // IgnoreLabel keeps an issue out of the harness: no workflow, no board, no agent. The weekly
-// digest issue carries it; people can use it for issues that are not tickets.
+// digest issue and the issue of a refused upgrade carry it; people can use it for issues that are not
+// tickets.
 const IgnoreLabel = "harness/ignore"
+
+var ignoreSpec = forge.LabelSpec{Name: IgnoreLabel, Color: colorIgnore, Description: "Not a ticket: the harness leaves this issue alone"}
+
+// LabelStore is what EnsureIgnoreLabel needs of a forge.
+type LabelStore interface {
+	ListLabels(ctx context.Context) ([]forge.Label, error)
+	EnsureLabel(ctx context.Context, spec forge.LabelSpec) (forge.Label, error)
+}
+
+// EnsureIgnoreLabel creates IgnoreLabel when it is missing, and leaves an existing one as it is.
+func EnsureIgnoreLabel(ctx context.Context, f LabelStore) error {
+	labels, err := f.ListLabels(ctx)
+	if err != nil {
+		return err
+	}
+	for _, l := range labels {
+		if l.Name == IgnoreLabel {
+			return nil
+		}
+	}
+	_, err = f.EnsureLabel(ctx, ignoreSpec)
+	return err
+}
 
 // agentLabels are the agent-state labels (D2): one exclusive scope (workflow.ExclusiveScopes).
 var agentLabels = []forge.LabelSpec{
@@ -68,7 +93,7 @@ func LabelSpecs(cat workflow.Catalog, proj project.Config) []forge.LabelSpec {
 	for _, l := range agentLabels {
 		add(l)
 	}
-	add(forge.LabelSpec{Name: IgnoreLabel, Color: colorIgnore, Description: "Not a ticket: the harness leaves this issue alone"})
+	add(ignoreSpec)
 	return out
 }
 

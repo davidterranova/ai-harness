@@ -515,7 +515,7 @@ type Sink interface {
 // Publish opens the digest issue, marked harness/ignore so that no workflow picks it up, and
 // closes the earlier digests still open: the latest one is the only open one.
 func Publish(ctx context.Context, sink Sink, title, body string) (forge.Issue, error) {
-	if err := ignoreLabel(ctx, sink); err != nil {
+	if err := boardsync.EnsureIgnoreLabel(ctx, sink); err != nil {
 		return forge.Issue{}, err
 	}
 	open, err := sink.ListIssues(ctx, forge.ListFilter{Open: true})
@@ -534,19 +534,4 @@ func Publish(ctx context.Context, sink Sink, title, body string) (forge.Issue, e
 		}
 	}
 	return is, nil
-}
-
-// ignoreLabel creates harness/ignore when it is missing, and leaves an existing one as it is.
-func ignoreLabel(ctx context.Context, sink Sink) error {
-	labels, err := sink.ListLabels(ctx)
-	if err != nil {
-		return err
-	}
-	for _, l := range labels {
-		if l.Name == boardsync.IgnoreLabel {
-			return nil
-		}
-	}
-	_, err = sink.EnsureLabel(ctx, forge.LabelSpec{Name: boardsync.IgnoreLabel, Color: "#cccccc", Description: "Not a ticket: the harness leaves this issue alone"})
-	return err
 }

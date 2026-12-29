@@ -76,14 +76,33 @@ type Report struct {
 	PullURL string
 	// Opened is set when this run opened the pull request.
 	Opened bool
+	// Refused is why the repository's own job is blocked, and RefusedIssue the open issue that says so.
+	Refused      *Refusal
+	RefusedIssue int64
 }
 
 func (r *Report) add(name, status, format string, args ...any) {
 	r.Steps = append(r.Steps, onboard.Step{Name: name, Status: status, Detail: fmt.Sprintf(format, args...)})
 }
 
-// Run upgrades the repository the forge points at.
+// Run upgrades the repository the forge points at. A refusal is a *Refusal error; with Propose, it is
+// reported in an open issue of the repository instead, and Run fails only when it cannot be.
 func Run(ctx context.Context, f forge.Admin, cat workflow.Catalog, opt Options) (Report, error) {
+	rep, err := run(ctx, f, cat, opt)
+	var refused *Refusal
+	if !opt.Propose || opt.DryRun || !errors.As(err, &refused) {
+		return rep, err
+	}
+	number, did, reportErr := reportRefusal(ctx, f, refused, opt.Version)
+	if reportErr != nil {
+		return rep, fmt.Errorf("the upgrade is refused: %w\nand no issue could report it: %w", err, reportErr)
+	}
+	rep.Refused, rep.RefusedIssue = refused, number
+	rep.add("upgrade", "blocked", "%s: reported in issue #%d (%s)", refused.Cause, number, did)
+	return rep, nil
+}
+
+func run(ctx context.Context, f forge.Admin, cat workflow.Catalog, opt Options) (Report, error) {
 	var rep Report
 	if err := onboard.CheckVersion(opt.Version); err != nil {
 		return rep, err
@@ -101,7 +120,7 @@ func Run(ctx context.Context, f forge.Admin, cat workflow.Catalog, opt Options) 
 	}
 	proj, err := project.Decode([]byte(raw))
 	if err != nil {
-		return rep, fmt.Errorf("%s: %w", ProjectFile, err)
+		return rep, &Refusal{CauseProjectConfig, fmt.Errorf("%s: %w", ProjectFile, err)}
 	}
 	if opt.Propose {
 		if stop, err := declined(ctx, f, proj, opt, &rep); stop || err != nil {
@@ -112,7 +131,11 @@ func Run(ctx context.Context, f forge.Admin, cat workflow.Catalog, opt Options) 
 		// An alias the target harness no longer has would fail every job of the repository after the
 		// upgrade, so it stops the upgrade before any branch or pull request.
 		if _, err := opt.Agents.ForRepo(proj.Repo()); err != nil {
-			return rep, fmt.Errorf("%s: %w", ProjectFile, err)
+			cause := CauseProjectConfig
+			if errors.Is(err, agent.ErrUnknownModel) {
+				cause = CauseModelAlias
+			}
+			return rep, &Refusal{cause, fmt.Errorf("%s: %w", ProjectFile, err)}
 		}
 	}
 
@@ -134,7 +157,7 @@ func Run(ctx context.Context, f forge.Admin, cat workflow.Catalog, opt Options) 
 		return rep, fmt.Errorf("%s does not know latest in workflows.enabled: use --latest-workflows with a release after %s", opt.Version, onboard.LastNumbered)
 	case opt.LatestWorkflows, onboard.ReadsLatest(opt.Version) && !onboard.ReadsLatest(strings.TrimSuffix(current, "-go")):
 		if edited, raises, err = followLatest(raw, proj); err != nil {
-			return rep, err
+			return rep, &Refusal{CauseProjectConfig, err}
 		}
 	}
 	// Resolved once the numbers are gone, so a number the target release retired stops only a pin.
@@ -153,7 +176,7 @@ func Run(ctx context.Context, f forge.Admin, cat workflow.Catalog, opt Options) 
 		runnersSet := HasRunners(raw, proj)
 		m := PlanMigration(detected, proj.Claude.Auth, runnersSet)
 		if edited, err = withMigration(edited, proj, m, runnersSet); err != nil {
-			return rep, err
+			return rep, &Refusal{CauseProjectConfig, err}
 		}
 		migration = m.Notes
 		status := "done"
@@ -174,7 +197,7 @@ func Run(ctx context.Context, f forge.Admin, cat workflow.Catalog, opt Options) 
 			return rep, fmt.Errorf("the agent job's container has the options %q, added by hand, which an upgrade to %s would drop: upgrade to a release after %s, which keeps them in %s", carried, opt.Version, onboard.LastWithoutOptions, ProjectFile)
 		}
 		if edited, err = withOptions(edited, carried); err != nil {
-			return rep, err
+			return rep, &Refusal{CauseProjectConfig, err}
 		}
 		status := "done"
 		if opt.DryRun {
@@ -272,7 +295,7 @@ func declined(ctx context.Context, f forge.Admin, proj project.Config, opt Optio
 	case err != nil:
 		return false, fmt.Errorf("check that the bot may push workflow files: %w", err)
 	case !can:
-		return false, fmt.Errorf("the bot may not change %s/workflows: grant it the Workflows permission (read and write), or set upgrades: off in %s", f.CIDir(), ProjectFile)
+		return false, &Refusal{CauseWorkflowsPermission, fmt.Errorf("the bot may not change %s/workflows: grant it the Workflows permission (read and write), or set upgrades: off in %s", f.CIDir(), ProjectFile)}
 	}
 	return false, nil
 }
@@ -354,14 +377,14 @@ func readProjectFile(ctx context.Context, f forge.Admin, base string) (string, e
 	return raw, nil
 }
 
-// decodeProject parses, resolves and validates the text of a project.yaml.
+// decodeProject parses, resolves and validates the text of a project.yaml. Its error is a *Refusal.
 func decodeProject(raw string, cat workflow.Catalog) (project.Config, error) {
 	proj, err := project.Decode([]byte(raw))
 	if err != nil {
-		return project.Config{}, fmt.Errorf("%s: %w", ProjectFile, err)
+		return project.Config{}, &Refusal{CauseProjectConfig, fmt.Errorf("%s: %w", ProjectFile, err)}
 	}
 	if proj, err = proj.Resolve(cat); err != nil {
-		return project.Config{}, fmt.Errorf("%s: %w", ProjectFile, err)
+		return project.Config{}, &Refusal{CauseProjectConfig, fmt.Errorf("%s: %w", ProjectFile, err)}
 	}
 	return proj, nil
 }

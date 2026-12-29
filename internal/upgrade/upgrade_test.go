@@ -788,14 +788,4 @@ func TestProposeUpgradesStops(t *testing.T) {
 			t.Errorf("an upgrade by hand still works: %+v, %v", rep, err)
 		}
 	})
-	t.Run("no Workflows permission", func(t *testing.T) {
-		f := onboarded(t, "v0.16.0")
-		f.NoWorkflowPush = true
-		if _, err := Run(context.Background(), f, catalog(t), proposal("v0.17.0")); err == nil || !strings.Contains(err.Error(), "Workflows permission") {
-			t.Fatalf("err = %v", err)
-		}
-		if len(f.commits) != 0 {
-			t.Error("nothing may be committed")
-		}
-	})
 }

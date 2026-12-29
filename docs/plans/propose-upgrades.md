@@ -23,12 +23,13 @@ A repository installs the release written in its workflow files, and only a pers
 | U4 | **One open proposal at a time.** A newer release opens its own pull request, then closes the older one with a comment that links the new one. The old branch is kept. | The owner sees one choice, and loses no edit made on the old branch. |
 | U5 | **`upgrades: off` in `project.yaml` stops the proposals**; the default is `propose`. The installed release then stays the one in the workflow files, which is the pin. The job stays and ends at once, so the setting works without rendering the files again. | No second place that names a version and can disagree with the first. |
 | U6 | **D13 gets a named exception.** The bot may push workflow files rendered by a published release to an upgrade branch. An agent's change under `.gitea/` or `.github/` still needs `/ai apply-ci`. | The content comes from the release, not from an agent or a ticket. |
+| U7 | **A refused upgrade opens one issue per cause** (#674), labelled `harness/ignore`, and the job succeeds. An open issue is kept and updated; a closed one is not reopened, but a new one is opened while the cause remains. By hand, a refusal still fails the command. | Nobody reads a failed job. The cause outlives a release, so the issue's key names no version. |
 
 ## Known limits
 
 - **The new release runs before the owner has read the pull request**, once a day, with the bot's token. Its archive is checked against its checksum file, but both come from the release host. The trust is the one given to that host at onboarding. `upgrades: off` avoids it.
-- **An upgrade that is refused** (an open ticket on a removed workflow version, a model alias that is gone) opens no pull request: the job fails and its log says what to do.
-- **GitHub**: the App needs the **Workflows** permission, as `/ai apply-ci` does. Without it the job fails and names the permission.
+- **An upgrade that is refused** (an open ticket on a removed workflow version, a model alias that is gone) opens no pull request: an issue says what to do (U7). The bot does not close it when the cause is gone.
+- **GitHub**: the App needs the **Workflows** permission, as `/ai apply-ci` does. Without it the upgrade is refused, and the issue names the permission.
 - **Existing repositories** get the workflow with one last `harness upgrade` by hand.
 - **ai-harness** gets no such workflow: it runs the `:main` image.
 
