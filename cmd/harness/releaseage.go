@@ -134,8 +134,13 @@ func releaseAPIs(base string) ([]string, error) {
 // listReleases reads every page of a list of releases. It ends at the first page that adds none: a host
 // may give fewer than a page asks for, and a static mirror gives the same page for each number.
 func (r releaseSums) listReleases(ctx context.Context, api string) ([]hostRelease, error) {
+	// A draft may share its tag with a published release: neither hides the other.
+	type key struct {
+		tag               string
+		draft, prerelease bool
+	}
 	var all []hostRelease
-	seen := map[string]bool{}
+	seen := map[key]bool{}
 	for page := 1; page <= maxReleasePages; page++ {
 		// Gitea reads limit, GitHub per_page.
 		list, err := r.releasePage(ctx, fmt.Sprintf("%s?limit=%d&per_page=%d&page=%d", api, releasePageSize, releasePageSize, page))
@@ -144,8 +149,8 @@ func (r releaseSums) listReleases(ctx context.Context, api string) ([]hostReleas
 		}
 		added := false
 		for _, rel := range list {
-			if !seen[rel.Tag] {
-				seen[rel.Tag], added = true, true
+			if k := (key{rel.Tag, rel.Draft, rel.Prerelease}); !seen[k] {
+				seen[k], added = true, true
 				all = append(all, rel)
 			}
 		}

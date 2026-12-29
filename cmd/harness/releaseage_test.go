@@ -48,7 +48,8 @@ func TestNewReleaseWithAMinimumAge(t *testing.T) {
 		"nothing newer":                    {auto, downloads, gitea, []string{listed(Version, 90*time.Hour, "")}, "", "", nil},
 		"no draft, pre-release or other tag": {auto, downloads, gitea, []string{old + "," + listed("v99.3.0", 9*time.Hour, `,"prerelease":true`) + `,{"tag_name":"v99.4.0","draft":true},` + listed("nightly", 9*time.Hour, "")},
 			"v99.1.0\n", "", nil},
-		"no date on an older release": {auto, downloads, gitea, []string{old + `,{"tag_name":"` + Version + `"}`}, "v99.1.0\n", "", nil},
+		"a draft hides no release of its tag": {auto, downloads, gitea, []string{`{"tag_name":"v99.1.0","draft":true},` + old}, "v99.1.0\n", "", nil},
+		"no date on an older release":         {auto, downloads, gitea, []string{old + `,{"tag_name":"` + Version + `"}`}, "v99.1.0\n", "", nil},
 
 		"AC-24: no dates":        {auto, downloads, gitea, []string{`{"tag_name":"v99.1.0"}`}, "", "no publication date for v99.1.0", nil},
 		"AC-24: a zero date":     {auto, downloads, gitea, []string{`{"tag_name":"v99.1.0","published_at":"0001-01-01T00:00:00Z"}`}, "", "no publication date for v99.1.0", nil},

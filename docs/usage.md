@@ -1240,7 +1240,7 @@ The base images are pulled by `.gitea/scripts/pull-base.sh`, the first step of t
 | `harness/claude.yaml` | How agents reach Claude (the default credential mode, model aliases, defaults) |
 | `.ai-harness/project.yaml` (each repository) | Enabled workflows and versions, the checks, the Claude credential (`claude.auth`), the runners (`runners`), delegation (`delegation`), model aliases and run defaults (`claude.models`, `claude.defaults`), per-repository agent settings (`agents.<name>`) |
 | `.gitea/workflows/harness.yaml`, `agents.yaml` (each repository) | The triggers; each job installs the release the repository pins (`HARNESS_VERSION`) on the runner `runners` names |
-| `.gitea/workflows/harness-upgrade.yaml` (each repository) | Once a day, proposes the newest release in a pull request |
+| `.gitea/workflows/harness-upgrade.yaml` (each repository) | Every half hour, looks for a newer release and proposes the newest one in a pull request (under `upgrades: auto` with `upgrades_min_age`, the newest one old enough); under `upgrades: auto`, merges it |
 | `.gitea/workflows/digest.yaml` (ai-harness) | The weekly digest, Mondays 07:00 UTC |
 | `image/Dockerfile` | The runner image (`:<tag>` base, `:<tag>-go` with the Go toolchain) |
 

@@ -356,7 +356,7 @@ upgrades_min_age: 6h   # a duration such as 90m or 48h; 0, the default, does not
 
 - The bot then proposes and merges the newest release that has reached that age. When releases come out more often than that, the repository still moves, some releases behind. The job log names the newer releases that are still too young.
 - The age counts from the publication of the release on the release host. The job reads it from the host's list of releases: the API of Gitea (`/api/v1/repos/<owner>/<repo>/releases`) or of GitHub. When the host, or the mirror in `HARNESS_DOWNLOAD_URL`, gives no list or no publication dates, the job fails, says why, and proposes and merges nothing.
-- A proposal to a younger release, opened before you set the age, waits until that release is old enough; nothing else is proposed meanwhile. Close it to decline that release and take an older one now.
+- A proposal to a younger release, opened before you set the age, waits until that release is old enough; nothing else is proposed meanwhile. Close it to decline that release and take an older one now. If that release is withdrawn from the host, close its proposal yourself: until then, or until a still newer release is old enough, it holds back the older ones.
 - It has no effect under `propose`. As for `auto`, set it only once the repository runs a release after `v0.19.0`: an older one refuses the key, and its jobs fail.
 
 **What you give up.** The new release reaches the repository, and runs with its secrets, before any person there has reviewed it. And a bot that may merge can, through its token, merge any pull request: the engine merges only its own upgrade, but the protection no longer stops whoever holds the token. To undo an upgrade, revert its pull request.
