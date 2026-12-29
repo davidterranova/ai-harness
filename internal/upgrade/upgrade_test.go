@@ -50,9 +50,9 @@ var _ forge.Admin = (*fakeAdmin)(nil)
 func (f *fakeAdmin) RepoInfo(context.Context) (forge.RepoInfo, error) {
 	return forge.RepoInfo{FullName: "homelab/cqrs", Owner: "homelab", DefaultBranch: "main"}, nil
 }
-func (f *fakeAdmin) FileContent(_ context.Context, branch, path string) (string, string, error) {
-	if branch != "main" && !f.branches[branch] {
-		return "", "", forge.ErrNotFound
+func (f *fakeAdmin) FileContent(ctx context.Context, ref, path string) (string, string, error) {
+	if ref != "main" && !f.branches[ref] {
+		return f.Memory.FileContent(ctx, ref, path) // at a commit
 	}
 	if c, ok := f.files[path]; ok {
 		return c, "sha", nil
@@ -65,9 +65,13 @@ func (f *fakeAdmin) ListIssues(ctx context.Context, lf forge.ListFilter) ([]forg
 	}
 	return f.Memory.ListIssues(ctx, lf)
 }
-func (f *fakeAdmin) CommitFiles(_ context.Context, _, branch, _ string, files map[string]string) (bool, error) {
+func (f *fakeAdmin) CommitFiles(ctx context.Context, base, branch, message string, files map[string]string) (bool, error) {
 	if f.branches[branch] {
 		return false, errors.New("branch already exists")
+	}
+	f.Files["main"] = f.files
+	if err := f.CreateBranch(ctx, base, branch, message, files); err != nil {
+		return false, err
 	}
 	f.branches[branch] = true
 	f.commits[branch] = files
@@ -81,6 +85,7 @@ func (f *fakeAdmin) DeleteBranch(_ context.Context, branch string) error {
 	if !f.branches[branch] {
 		return forge.ErrNotFound
 	}
+	f.RemoveBranch(branch)
 	delete(f.branches, branch)
 	delete(f.commits, branch)
 	return nil
