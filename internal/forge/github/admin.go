@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -251,6 +252,40 @@ func (c *Client) FileContent(ctx context.Context, branch, path string) (string, 
 		return "", "", fmt.Errorf("decode %s: %w", path, err)
 	}
 	return string(raw), f.SHA, nil
+}
+
+// workflowDir is the one directory GitHub reads workflows from, without its subdirectories.
+const workflowDir = ".github/workflows"
+
+// WorkflowFiles reads the workflow files of a branch.
+func (c *Client) WorkflowFiles(ctx context.Context, branch string) ([]forge.WorkflowFile, error) {
+	var entries []struct {
+		Name string `json:"name"`
+		Type string `json:"type"`
+	}
+	q := url.Values{"ref": {branch}}
+	err := c.do(ctx, http.MethodGet, c.repoPath("/contents/%s?%s", workflowDir, q.Encode()), nil, &entries)
+	if errors.Is(err, forge.ErrNotFound) {
+		// A missing branch and a missing directory give the same 404.
+		_, err := c.BranchHead(ctx, branch)
+		return nil, err
+	}
+	if err != nil {
+		return nil, fmt.Errorf("list the workflow files of %s: %w", branch, err)
+	}
+	var out []forge.WorkflowFile
+	for _, e := range entries {
+		if e.Type == "dir" || !forge.IsWorkflowFile(e.Name) {
+			continue
+		}
+		content, _, err := c.FileContent(ctx, branch, workflowDir+"/"+e.Name)
+		if err != nil {
+			return nil, fmt.Errorf("read the workflow file %s of %s: %w", e.Name, branch, err)
+		}
+		out = append(out, forge.WorkflowFile{Name: e.Name, Content: content})
+	}
+	slices.SortFunc(out, func(a, b forge.WorkflowFile) int { return strings.Compare(a.Name, b.Name) })
+	return out, nil
 }
 
 // Tags lists the name of every tag, page after page.
