@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"strings"
 	"testing"
+	"time"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/boardsync"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/dispatch"
@@ -41,8 +42,9 @@ func readyPart(t *testing.T) (mem *forge.Memory, pull int64, reconcile func(paus
 	must(mem.CreateBranch(ctx, "main", parent, "plan", map[string]string{"plan.md": "plan"}))
 	must(mem.CreateBranch(ctx, parent, branch, "feat: x", map[string]string{"x.go": "package x"}))
 	mem.AddComment(5, "ai-bot", "<!-- ai-harness:parent-branch #5 "+parent+" -->\n<!-- ai-harness:waiting #7 -->")
-	// The record is as old as #7's last label event, which the memory forge dates with a clock of its own.
-	mem.SetCreated(5, 0, mem.Events[7][len(mem.Events[7])-1].CreatedAt)
+	// As after the engine's split, the comment that holds the record is older than #7. The memory forge dates
+	// label events with a clock of its own.
+	mem.SetCreated(5, 0, mem.Events[7][0].CreatedAt.Add(-time.Minute))
 	pr, err := mem.CreatePullRequest(ctx, forge.PullRequest{Head: branch, Base: parent, Body: "Refs #6"})
 	must(err)
 	head, err := mem.BranchHead(ctx, branch)

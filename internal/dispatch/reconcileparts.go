@@ -166,8 +166,10 @@ func (s *Service) anyAutoPart(ctx context.Context, issues []int64) (bool, error)
 	return false, nil
 }
 
-// cameBackSince tells whether a part entered its state, whose label is given, after its waiting record was
-// posted: it had started, and someone moved it back.
+// cameBackSince tells whether a part that is in the state with the given label left it after its waiting
+// record was posted: it had started, and someone moved it back. When the part entered the state proves
+// nothing: the engine's split writes the record into the comment of the architect's round, which is older
+// than the parts.
 func (s *Service) cameBackSince(ctx context.Context, part int64, label string, record int64, comments []forge.Comment) (bool, error) {
 	i := slices.IndexFunc(comments, func(c forge.Comment) bool { return c.ID == record })
 	if i < 0 {
@@ -177,11 +179,11 @@ func (s *Service) cameBackSince(ctx context.Context, part int64, label string, r
 	if err != nil {
 		return false, fmt.Errorf("label history of #%d: %w", part, err)
 	}
-	entry := entryID(events, label)
-	j := slices.IndexFunc(events, func(e forge.LabelEvent) bool { return e.ID == entry })
-	if j < 0 || !events[j].CreatedAt.After(comments[i].CreatedAt) {
-		return false, nil
+	left := slices.ContainsFunc(events, func(e forge.LabelEvent) bool {
+		return !e.Added && e.Label == label && e.CreatedAt.After(comments[i].CreatedAt)
+	})
+	if left {
+		s.Log.Debug("waiting part left in place: it was moved back since its waiting record", "part", part, "state", label)
 	}
-	s.Log.Debug("waiting part left in place: it was moved back since its waiting record", "part", part, "state", label)
-	return true, nil
+	return left, nil
 }

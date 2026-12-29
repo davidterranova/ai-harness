@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
@@ -35,15 +36,33 @@ func (e *mergeEnv) mustReconcile(labelJobs bool) {
 	}
 }
 
-// waiting adds part n, in Todo and recorded as waiting for the blockers.
+// waiting adds part n, in Todo and recorded as waiting for the blockers. As after the engine's split, the
+// comment that holds the record is older than the part.
 func (e *mergeEnv) waiting(n int64, blockers ...int64) {
 	e.t.Helper()
 	addMergePart(e.t, e.mem, n, 5, "status/todo", false)
 	markBlockedBy(e.t, e.mem, n, blockers...)
 	e.mem.AddComment(5, "ai-bot", waitingMarker(n))
-	// The memory forge has a clock of its own for label events: the record is as old as the part's last one.
+	e.recordedAt(e.mem.Events[n][0].CreatedAt.Add(-time.Minute))
+}
+
+// recordedAt dates the last comment of #5, the waiting record, on the clock of the label events, which the
+// memory forge keeps apart from that of the comments.
+func (e *mergeEnv) recordedAt(at time.Time) {
+	e.mem.SetCreated(5, len(e.mem.Comments[5])-1, at)
+}
+
+// startedAndMovedBack moves part n to In Progress, then back to Todo.
+func (e *mergeEnv) startedAndMovedBack(n int64) {
+	e.t.Helper()
+	addLabel(e.t, e.mem, n, "status/in-progress")
+	addLabel(e.t, e.mem, n, "status/todo")
+}
+
+// lastEvent is the time of part n's last label change.
+func (e *mergeEnv) lastEvent(n int64) time.Time {
 	events := e.mem.Events[n]
-	e.mem.SetCreated(5, len(e.mem.Comments[5])-1, events[len(events)-1].CreatedAt)
+	return events[len(events)-1].CreatedAt
 }
 
 // mergeOnly merges part #6 as a job that stops right after the merge.
@@ -279,10 +298,11 @@ func TestReconcileLeavesAWaitingPart(t *testing.T) {
 		"no record": func(e *mergeEnv) {
 			e.mem.Comments[5][len(e.mem.Comments[5])-1] = "nothing"
 		},
-		"the split ticket is ignored": func(e *mergeEnv) { addLabel(e.t, e.mem, 5, labelIgnore) },
-		"a person started it, then moved it back": func(e *mergeEnv) {
-			addLabel(e.t, e.mem, 8, "status/in-progress")
-			addLabel(e.t, e.mem, 8, "status/todo")
+		"the split ticket is ignored":             func(e *mergeEnv) { addLabel(e.t, e.mem, 5, labelIgnore) },
+		"a person started it, then moved it back": func(e *mergeEnv) { e.startedAndMovedBack(8) },
+		"the same, recorded by a reply newer than the part": func(e *mergeEnv) {
+			e.recordedAt(e.lastEvent(8))
+			e.startedAndMovedBack(8)
 		},
 	}
 	for name, change := range tests {
@@ -301,6 +321,43 @@ func TestReconcileLeavesAWaitingPart(t *testing.T) {
 			}
 		})
 	}
+}
+
+// FR-14, EC-11: a part recorded by the engine's own split starts, though the comment that holds the record,
+// the claim of the architect's round, was posted before the part existed.
+func TestReconcileStartsAPartOfTheEnginesSplit(t *testing.T) {
+	ctx := context.Background()
+	mem, svc, report, _ := splitRound(t, "feature@10", project.AutonomyAuto, cleanDesign, threeParts(), nil)
+	split := parts(t, mem)
+	a, b := split["A"].Number, split["B"].Number
+	i := slices.Index(mem.Comments[5], report)
+	if i < 0 || !strings.Contains(report, waitingMarker(b)) {
+		t.Fatalf("the round's report does not record #%d:\n%s", b, report)
+	}
+	mem.SetCreated(5, i, mem.Events[b][0].CreatedAt.Add(-time.Minute))
+	mem.Pulls = append(mem.Pulls, forge.PullRequest{Number: 900, Head: BranchName(a, "A"), Base: parentBranchOf5, Body: fmt.Sprintf("Refs #%d", a), Merged: true})
+	if err := mem.CloseIssue(ctx, a); err != nil {
+		t.Fatal(err)
+	}
+
+	reconcile := &Service{T: mem, Agents: svc.Agents, Bot: svc.Bot, Log: svc.Log, Repo: svc.Repo, LabelJobs: true, States: svc.States}
+	if err := reconcile.StartWaitingParts(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := statusOfIssue(t, mem, b); got != "status/in-progress" {
+		t.Errorf("part #%d is in %s, want status/in-progress", b, got)
+	}
+}
+
+// A part moved back before its record was posted waits by that record: the reconcile starts it.
+func TestReconcileStartsAPartRecordedAfterItCameBack(t *testing.T) {
+	e := newMergeEnv(t)
+	e.waiting(8, 6)
+	e.startedAndMovedBack(8)
+	e.recordedAt(e.lastEvent(8))
+	e.mergeOnly()
+	e.mustReconcile(true)
+	e.wantStatus(8, "status/in-progress")
 }
 
 // A paused waiting part moves, and its comment asks for `/ai resume` rather than `/ai retry`.

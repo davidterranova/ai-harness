@@ -204,7 +204,7 @@ A ticket migrated to `feature@9` has no verdict until its next refinement, so `/
 
 `status/triage` is shared with Triage of the bug workflow: its description names both uses.
 
-The diagram shows the moves of `feature@10` that people make with commands. It leaves out the moves made by hand on the board, the moves back from Architecture and Todo to Refinement (`/ai refine`), and the `auto_approved` and `auto_started` moves, which the engine makes by itself under `autonomy: auto` ([Involvement level](#involvement-level)).
+The diagram shows the moves of `feature@10` that people make with commands. It leaves out the moves made by hand on the board, the moves back from Architecture and Todo to Refinement (`/ai refine`), and what the engine does by itself under `autonomy: auto`: the `auto_approved` and `auto_started` moves ([Involvement level](#involvement-level)), and the merge of a split ticket's part, which takes the part to Done ([The merge of parts](#the-merge-of-parts)).
 
 ```mermaid
 flowchart LR
