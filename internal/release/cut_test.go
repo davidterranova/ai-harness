@@ -294,7 +294,7 @@ const cutReleasesMD = `# Release notes
 
 ## Unreleased (next after v0.12.0)
 
-- **A thing.** See [usage](usage.md).
+- **A thing.** See [usage](usage.md). **Action:** none.
 
 ## v0.12.0
 
@@ -371,11 +371,11 @@ func TestCut(t *testing.T) {
 			wantErr: `an entry under the "## Unreleased" heading of docs/releases.md still holds a TODO`},
 		{name: "a note about TODOs, and a TODO in an older release", version: "v0.13.0", wantAPI: true,
 			releases: "# Release notes\n\n## Unreleased\n\n## v0.12.0\n\n- old. TODO(#1): never done.\n",
-			notes:    map[string]string{"530.md": "- The cut refuses a TODO marker.\n"}, wantLog: "opened the release pull request"},
+			notes:    map[string]string{"530.md": "- The cut refuses a TODO marker. **Action:** none.\n"}, wantLog: "opened the release pull request"},
 		{name: "an open pull request exists", version: "v0.13.0", wantAPI: true, wantLog: "already open: http://forge/o/r/pulls/9",
 			answers: map[string][2]int{pulls: {200}}, bodies: map[string]string{pulls: openPR}, noCall: []string{"contents", "-X DELETE"}},
 		{name: "an open pull request exists and two notes", version: "v0.13.0", releases: cutPointerMD, wantAPI: true,
-			notes:   map[string]string{"512.md": "- b.\n", "530.md": "- a.\n"},
+			notes:   map[string]string{"512.md": "- b. **Action:** none.\n", "530.md": "- a. **Action:** none.\n"},
 			wantLog: "already open: http://forge/o/r/pulls/9",
 			answers: map[string][2]int{pulls: {200}}, bodies: map[string]string{pulls: openPR}, noCall: []string{"contents", "-X DELETE", "-X POST"}},
 		{name: "a fork's pull request of the branch is not the release's", version: "v0.13.0", wantAPI: true,
@@ -469,26 +469,27 @@ func TestCutGathersTheReleaseNotes(t *testing.T) {
 		wantLog  string
 	}{
 		{name: "two notes", releases: cutPointerMD,
-			notes:    map[string]string{"512.md": "- **Older (#512).** See [usage](usage.md).\n", "530.md": "- **Newer (#530).**\n"},
-			wantBody: "- **Newer (#530).**\n- **Older (#512).** See [usage](usage.md).",
+			notes:    map[string]string{"512.md": "- **Older (#512).** See [usage](usage.md). **Action:** none.\n", "530.md": "- **Newer (#530).** **Action:** none.\n"},
+			wantBody: "- **Newer (#530).** **Action:** none.\n- **Older (#512).** See [usage](usage.md). **Action:** none.",
 			wantDel:  []string{"530.md", "512.md"},
 			wantLog:  `gathered the release notes docs/releases.d/530.md docs/releases.d/512.md; carried 0 entries from under "## Unreleased"`},
 		{name: "a note and an entry added the old way",
-			releases: "# Release notes\n\n## Unreleased\n\n" + cutPointer + "\n- **Old way.**\n  More of it." + tail,
-			notes:    map[string]string{"540.md": "- **Note (#540).**\n"},
-			wantBody: "- **Note (#540).**\n- **Old way.**\n  More of it.",
+			releases: "# Release notes\n\n## Unreleased\n\n" + cutPointer + "\n- **Old way.**\n  More of it. **Action:** none." + tail,
+			notes:    map[string]string{"540.md": "- **Note (#540).** **Action:** none.\n"},
+			wantBody: "- **Note (#540).** **Action:** none.\n- **Old way.**\n  More of it. **Action:** none.",
 			wantDel:  []string{"540.md"},
 			wantLog:  `gathered the release notes docs/releases.d/540.md; carried 1 entries`},
 		{name: "two notes of one issue, the plain one first", releases: cutPointerMD,
-			notes:    map[string]string{"530-b.md": "- **B.**\n", "530.md": "- **A.**\n", "9.md": "- **Nine.**\n", "1000-a2.md": "- **Thousand.**\n"},
-			wantBody: "- **Thousand.**\n- **A.**\n- **B.**\n- **Nine.**",
+			notes: map[string]string{"530-b.md": "- **B.** **Action:** none.\n", "530.md": "- **A.** **Action:** none.\n",
+				"9.md": "- **Nine.** **Action:** none.\n", "1000-a2.md": "- **Thousand.** **Action:** none.\n"},
+			wantBody: "- **Thousand.** **Action:** none.\n- **A.** **Action:** none.\n- **B.** **Action:** none.\n- **Nine.** **Action:** none.",
 			wantDel:  []string{"1000-a2.md", "530.md", "530-b.md", "9.md"}},
 		{name: "a note of several lines, blank lines around", releases: cutPointerMD,
-			notes:    map[string]string{"530.md": "\n\n- **A.** First.\n\n  Second paragraph:\n  - nested.\n\n \n"},
-			wantBody: "- **A.** First.\n\n  Second paragraph:\n  - nested.",
+			notes:    map[string]string{"530.md": "\n\n- **A.** First.\n\n  **Action:** required. Do both:\n  - nested.\n\n \n"},
+			wantBody: "- **A.** First.\n\n  **Action:** required. Do both:\n  - nested.",
 			wantDel:  []string{"530.md"}},
 		{name: "no note, entries under an old heading", releases: cutReleasesMD,
-			wantBody: "- **A thing.** See [usage](usage.md).",
+			wantBody: "- **A thing.** See [usage](usage.md). **Action:** none.",
 			wantHead: "## Unreleased (next after v0.12.0)",
 			wantLog:  `gathered no release note; carried 1 entries from under "## Unreleased"`},
 	}
@@ -557,7 +558,8 @@ func TestCutGathersTheReleaseNotes(t *testing.T) {
 				t.Fatalf("notes.sh: %v\n%s", err, notes)
 			}
 			for _, line := range strings.Split(c.wantBody, "\n") {
-				if line = strings.TrimSpace(line); line != "" && !strings.Contains(notes, strings.TrimSuffix(line, " See [usage](usage.md).")) {
+				line, _, _ = strings.Cut(strings.TrimSpace(line), " See [usage](usage.md).") // notes.sh rewrites the link
+				if line != "" && !strings.Contains(notes, line) {
 					t.Errorf("the release notes miss %q:\n%s", line, notes)
 				}
 			}
@@ -575,7 +577,7 @@ func TestCutTakesALargeReleasesFile(t *testing.T) {
 	needTools(t, "jq", "base64")
 	history := strings.Repeat("- **An old entry.** "+strings.Repeat("x", 1000)+"\n", 1100)
 	dir := newRepo(t, "v0.12.0", cutPointerMD+history)
-	addNotes(t, dir, map[string]string{"530.md": "- **Newer (#530).**\n"})
+	addNotes(t, dir, map[string]string{"530.md": "- **Newer (#530).** **Action:** none.\n"})
 	fake := fakeCurl(t)
 	answer(t, fake, "GET_pulls_state_open_limit_50_page_1", 200, `[]`)
 	answer(t, fake, "POST_contents", 201, `{}`)
@@ -591,7 +593,7 @@ func TestCutTakesALargeReleasesFile(t *testing.T) {
 		t.Fatalf("%d files sent, want the version, docs/releases.md and the deleted note", len(commit.Files))
 	}
 	got, err := base64.StdEncoding.DecodeString(commit.Files[1].Content)
-	if err != nil || !strings.HasSuffix(string(got), history) || !strings.Contains(string(got), "## v0.13.0\n\n- **Newer (#530).**\n") {
+	if err != nil || !strings.HasSuffix(string(got), history) || !strings.Contains(string(got), "## v0.13.0\n\n- **Newer (#530).** **Action:** none.\n") {
 		t.Errorf("docs/releases.md as sent (%d bytes, err %v) misses the new section or the history", len(got), err)
 	}
 }
@@ -599,8 +601,8 @@ func TestCutTakesALargeReleasesFile(t *testing.T) {
 // Release notes for the scheduled cut: one that asks for action and one that does not, the latter
 // first in the section (higher issue).
 var (
-	noteAction   = "- **Feature (#555).** **Action:** run `harness upgrade`.\n"
-	noteNoChange = "- **Tweak (#560).** No change needed.\n"
+	noteAction   = "- **Feature (#555).** **Action:** required. Run `harness upgrade`.\n"
+	noteNoChange = "- **Tweak (#560).** **Action:** none.\n"
 )
 
 // scheduledPR is a list of open pull requests holding one from a release branch of head repo.
@@ -633,30 +635,35 @@ func TestCutScheduled(t *testing.T) {
 	}{
 		{name: "a minor release (AC-1, AC-3, AC-4, AC-8)",
 			notes:     map[string]string{"555.md": noteAction, "560.md": noteNoChange},
-			wantLog:   []string{`release: scheduled: cutting v0.15.0, a minor release after v0.14.1: 1 of 2 entries do not say "no change needed"`, "opened the release pull request"},
+			wantLog:   []string{`release: scheduled: cutting v0.15.0, a minor release after v0.14.1: the action level of 1 of 2 entries is optional or required`, "opened the release pull request"},
 			wantTitle: "chore(release): v0.15.0",
 			wantBody:  "Release v0.15.0, a minor release, the version picked by the cut: 1 of 2 entries ask for action in onboarded repositories.\n\n" + noteAction + noteNoChange,
 			noCall:    []string{"/tags", "/releases", "-X DELETE"}},
-		{name: "a patch release when every entry says no change needed (AC-2)",
-			notes:     map[string]string{"555.md": "- **A.** No Change Needed.\n", "560.md": "- **B.** no change needed.\n"},
-			wantLog:   []string{`v0.14.2, a patch release after v0.14.1: all 2 entries say "no change needed"`},
+		{name: "a patch release when the level of every entry is none (AC-2)",
+			notes:     map[string]string{"555.md": "- **A.** **Action:** None.\n", "560.md": "- **B.** **Action:** none.\n"},
+			wantLog:   []string{`v0.14.2, a patch release after v0.14.1: the action level of all 2 entries is none`},
 			wantTitle: "chore(release): v0.14.2",
-			wantBody:  "Release v0.14.2, a patch release, the version picked by the cut: 0 of 2 entries ask for action in onboarded repositories.\n\n- **B.** no change needed.\n- **A.** No Change Needed.\n"},
-		{name: "the forms of Action (AC-19)",
+			wantBody:  "Release v0.14.2, a patch release, the version picked by the cut: 0 of 2 entries ask for action in onboarded repositories.\n\n- **B.** **Action:** none.\n- **A.** **Action:** None.\n"},
+		{name: "optional and required ask for action, in the order of the section (AC-19)",
 			notes: map[string]string{
-				"570.md": "- **One.** **Action:** none required.\n",
-				"565.md": "- **Two.** **Action:** none required, unless a check needs a Claude credential.\n",
-				"560.md": "- **Three.** **Action:** run `harness upgrade`.\n"},
+				"570.md": "- **One.** No change needed. **Action:** none.\n",
+				"565.md": "- **Two.** **Action:** optional. Set `x` to keep the old way.\n",
+				"560.md": "- **Three.** **Action:** required. Run `harness upgrade`.\n"},
 			wantTitle: "chore(release): v0.15.0",
 			wantBody: "Release v0.15.0, a minor release, the version picked by the cut: 2 of 3 entries ask for action in onboarded repositories.\n\n" +
-				"- **Two.** **Action:** none required, unless a check needs a Claude credential.\n- **Three.** **Action:** run `harness upgrade`.\n- **One.** **Action:** none required.\n"},
-		{name: "carried entries, the text before them first",
-			releases:  "# Release notes\n\n## Unreleased\n\n" + cutPointer + "\nSome text.\n\n- **Old.** **Action:**\n  None.\n- **Older.** **Action:** none to upgrade; later, maybe.\n* **Oldest.** No marker.\n\n## v0.14.1\n\n- old.\n",
+				"- **Two.** **Action:** optional. Set `x` to keep the old way.\n- **Three.** **Action:** required. Run `harness upgrade`.\n- **One.** No change needed. **Action:** none.\n"},
+		{name: "one optional note makes a minor release",
+			notes:     map[string]string{"555.md": "- **A.** No change needed. **Action:** optional. Read it.\n"},
+			wantTitle: "chore(release): v0.15.0"},
+		{name: "carried entries",
+			releases:  "# Release notes\n\n## Unreleased\n\n" + cutPointer + "\n\n- **Old.** **Action:**\n  None.\n- **Older.** **Action:** Optional.\n  Later, maybe.\n* **Oldest.** **Action:** required. Now.\n\n## v0.14.1\n\n- old.\n",
 			notes:     map[string]string{"560.md": "- **Note.** **Action:** NONE.\n"},
 			wantLog:   []string{"carried 3 entries"},
 			wantTitle: "chore(release): v0.15.0",
 			wantBody: "Release v0.15.0, a minor release, the version picked by the cut: 2 of 4 entries ask for action in onboarded repositories.\n\n" +
-				"Some text.\n\n- **Older.** **Action:** none to upgrade; later, maybe.\n* **Oldest.** No marker.\n- **Note.** **Action:** NONE.\n- **Old.** **Action:**\n  None.\n"},
+				"- **Older.** **Action:** Optional.\n  Later, maybe.\n* **Oldest.** **Action:** required. Now.\n- **Note.** **Action:** NONE.\n- **Old.** **Action:**\n  None.\n"},
+		{name: "a note with no level", notes: map[string]string{"555.md": noteAction, "560.md": "- **Tweak.** No change needed.\n"},
+			wantErr: "the release note docs/releases.d/560.md has no readable action level", noCall: []string{"-X POST", "-X DELETE", "/pulls"}},
 		{name: "nothing waits (AC-5)",
 			wantLog: []string{"release: scheduled: nothing waits for a release"},
 			noCall:  []string{"-X POST", "-X DELETE", "/pulls"}},
