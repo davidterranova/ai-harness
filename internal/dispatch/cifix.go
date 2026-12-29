@@ -38,6 +38,9 @@ const (
 	headByCIFix       = "ci-fix"
 	headByResolve     = "resolve"
 	headByParentMerge = "parent-merge"
+	// headByApplyCI is a commit `/ai apply-ci` made and pushed (#694). Only the reading of an approval
+	// uses it: to the automatic round, such a head is still not one the engine pushed.
+	headByApplyCI = "apply-ci"
 
 	// The outcomes of a CI-fix record: a round started, a D13 comment, or a head that holds more than
 	// merges of the base on top of the engine's (TD-8 of #658), which is no round.
@@ -53,7 +56,7 @@ const (
 )
 
 var (
-	headRecordRe  = regexp.MustCompile(`<!-- ai-harness:head #(\d+) sha=(\S+) by=(implementer|ci-fix|resolve|parent-merge) -->`)
+	headRecordRe  = regexp.MustCompile(`<!-- ai-harness:head #(\d+) sha=(\S+) by=(implementer|ci-fix|resolve|parent-merge|apply-ci) -->`)
 	ciFixRecordRe = regexp.MustCompile(`<!-- ai-harness:ci-fix #(\d+) head=(\S+) outcome=(round|handoff|own-commits) -->`)
 	// anyHeadOrCIFix finds the markers of both records, and the automatic resolve-conflicts record of
 	// #569, which only the engine writes (neutralise).
@@ -87,7 +90,7 @@ type ciFixHistory struct {
 	acted map[string]bool
 }
 
-// readCIFixHistory reads the head and ci-fix records of the ticket.
+// readCIFixHistory reads the head and ci-fix records of the ticket, those of `/ai apply-ci` left out.
 func readCIFixHistory(comments []forge.Comment, bot string, ticket int64) ciFixHistory {
 	h := ciFixHistory{acted: map[string]bool{}}
 	sorted := slices.Clone(comments)
@@ -106,7 +109,7 @@ func readCIFixHistory(comments []forge.Comment, bot string, ticket int64) ciFixH
 			}
 		}
 		for _, m := range headRecordRe.FindAllStringSubmatch(c.Body, -1) {
-			if sameTicket(m[1], ticket) {
+			if sameTicket(m[1], ticket) && m[3] != headByApplyCI {
 				h.addPush(enginePush{sha: strings.ToLower(m[2]), by: m[3], comment: c.ID, at: c.CreatedAt})
 			}
 		}
@@ -143,6 +146,23 @@ func (h ciFixHistory) lastPush(sha string) (enginePush, bool) {
 		return p, own
 	}
 	return h.pushes[len(h.pushes)-1], true
+}
+
+// applyCICommits are the commits `/ai apply-ci` made and pushed for the ticket, as the bot's head records
+// name them (#694).
+func applyCICommits(comments []forge.Comment, bot string, ticket int64) []string {
+	var out []string
+	for _, c := range comments {
+		if c.Author != bot {
+			continue
+		}
+		for _, m := range headRecordRe.FindAllStringSubmatch(c.Body, -1) {
+			if sameTicket(m[1], ticket) && m[3] == headByApplyCI {
+				out = append(out, strings.ToLower(m[2]))
+			}
+		}
+	}
+	return out
 }
 
 // ciFixRecord is the oldest bot comment that records the engine acted on head sha of the ticket.
@@ -204,24 +224,31 @@ func isCIFixEntry(comments []forge.Comment, bot string, ticket int64, events []f
 type ciResult int
 
 const (
-	// ciNone is a commit whose CI has no result: no run, runs still going, or a cancelled one.
+	// ciNone is a commit whose CI has no result: no run, runs still going, or one that ended with a
+	// conclusion that is neither a pass nor a failure, such as a cancelled one.
 	ciNone ciResult = iota
 	// ciFailed is a commit where the latest run of at least one workflow failed, ended or not the others.
 	ciFailed
-	// ciPassed is a commit where every latest run has ended, and none failed or was cancelled.
+	// ciPassed is a commit where every latest run has ended with a conclusion that passes
+	// (passedConclusion).
 	ciPassed
+	// ciAbsent is a pull request's head with no run, where no workflow would start one. Only headCI
+	// gives it.
+	ciAbsent
 )
 
-// ciOutcome is the CI of a commit: its result, the runs that failed, newest first, and whether the
-// latest run of every workflow has ended.
+// ciOutcome is the CI of a commit: its result, the runs that failed, newest first, whether the latest
+// run of every workflow has ended, and whether there is no run at all.
 type ciOutcome struct {
 	result ciResult
 	failed []forge.Run
 	ended  bool
+	noRun  bool
 }
 
 // ciVerdict reads the runs of a commit: the latest run of each workflow, the engine's own left out
-// (TD-4). It is the one rule of what CI says, for the task's section and the automatic round (NFR-6).
+// (TD-4). It is the one rule of what CI says, for the task's section, the automatic round (NFR-6) and
+// headCI.
 func ciVerdict(runs []forge.Run) ciOutcome {
 	latest := map[string]forge.Run{}
 	for _, r := range runs {
@@ -232,26 +259,59 @@ func ciVerdict(runs []forge.Run) ciOutcome {
 			latest[r.Workflow] = r
 		}
 	}
-	v := ciOutcome{ended: true}
-	cancelled := false
+	v := ciOutcome{ended: true, noRun: len(latest) == 0}
+	passed := !v.noRun
 	for _, r := range latest {
 		switch {
 		case !r.Ended():
-			v.ended = false
+			v.ended, passed = false, false
 		case failedConclusion(r.Conclusion):
 			v.failed = append(v.failed, r)
-		case r.Conclusion == forge.RunCancelled:
-			cancelled = true
+		case !passedConclusion(r.Conclusion):
+			passed = false
 		}
 	}
 	slices.SortFunc(v.failed, func(a, b forge.Run) int { return cmp.Compare(b.ID, a.ID) })
 	switch {
 	case len(v.failed) > 0:
 		v.result = ciFailed
-	case len(latest) > 0 && v.ended && !cancelled:
+	case passed:
 		v.result = ciPassed
 	}
 	return v
+}
+
+// headCI reads the CI of sha, the head of pull request pr: what ciVerdict says of its runs. With no run,
+// it is ciAbsent when no workflow file of the head branch would start for a push to the pull request, else
+// ciNone, not reported yet (#694). The branch of a fork is not read, so its CI is never absent. What cannot
+// be read is an error, never a result.
+func (s *Service) headCI(ctx context.Context, pr forge.PullRequest, sha string) (ciResult, error) {
+	runs, err := s.T.CommitRuns(ctx, sha)
+	if err != nil {
+		return ciNone, fmt.Errorf("list the CI runs of %s: %w", shortSHA(sha), err)
+	}
+	v := ciVerdict(runs)
+	if !v.noRun || pr.Fork {
+		return v.result, nil
+	}
+	files, err := s.T.WorkflowFiles(ctx, pr.Head)
+	if err != nil {
+		return ciNone, fmt.Errorf("read the workflow files of %s: %w", pr.Head, err)
+	}
+	result := ciAbsent
+	for _, f := range files {
+		if isEngineWorkflow(f.Name) {
+			continue
+		}
+		starts, err := startsForPull(f, pr.Head, pr.Base)
+		if err != nil {
+			return ciNone, err
+		}
+		if starts {
+			result = ciNone // go on: a later file that cannot be read is still an error
+		}
+	}
+	return result, nil
 }
 
 // ciJob is a failed job, named in the comments of the automatic round (no log is read, NFR-1).

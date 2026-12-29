@@ -418,6 +418,7 @@ func (s *Service) applyHandoff(ctx context.Context, number int64, cmd Command, d
 		} else if reply != "" {
 			return refuse(reply)
 		}
+		s.recordApplied(ctx, work, target, digest)
 	}
 	return s.finishApply(ctx, number, cmd, digest, h, target, commit, there, skipped)
 }
@@ -495,6 +496,25 @@ func (s *Service) pushPatch(ctx context.Context, work Workspace, h ciHandoff, ta
 		return "", "", fmt.Errorf("push %s: %w", target.branch, err)
 	}
 	return "", commit, nil
+}
+
+// recordApplied posts the short comment that records the commit just pushed as one `/ai apply-ci` made
+// (#694), so that an approval of the commit below it still counts. A failure is only logged: that head
+// then waits for a person or a new review (fail safe).
+func (s *Service) recordApplied(ctx context.Context, work Workspace, target ciTarget, digest string) {
+	if target.ticket == 0 {
+		return // no ticket holds an approval of this pull request
+	}
+	log := s.Log.With("issue", target.ticket, "digest", digest, "branch", target.branch)
+	sha, err := work.HeadCommit(ctx)
+	if err != nil {
+		log.Warn("cannot read the pushed CI changes: they get no head record", "error", err)
+		return
+	}
+	body := fmt.Sprintf("🔧 Pushed the CI changes of `%s` to `%s` (`%s`).\n\n%s", digest, target.branch, shortSHA(sha), headRecordLine(target.ticket, sha, headByApplyCI))
+	if _, err := s.T.Comment(ctx, target.ticket, body); err != nil {
+		log.Warn("cannot record the pushed CI changes: they get no head record", "error", err)
+	}
 }
 
 // workflowsDenied reports whether GitHub refused a push because the App lacks the Workflows

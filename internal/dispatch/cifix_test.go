@@ -483,6 +483,14 @@ func TestCIVerdict(t *testing.T) {
 		"cancelled and a failed": {[]forge.Run{run(1, "ci.yaml", done, forge.RunFailure), run(2, "lint.yaml", done, forge.RunCancelled)}, ciFailed, 1, true},
 		"engine only":            {[]forge.Run{run(1, "agents.yaml", done, forge.RunFailure), run(2, "agents.yml", done, forge.RunSuccess)}, ciNone, 0, true},
 		"no run":                 {nil, ciNone, 0, true},
+		// AC-2 of #688: any conclusion but success, skipped and neutral is no pass.
+		"skipped and neutral":             {[]forge.Run{run(1, "ci.yaml", done, forge.RunSkipped), run(2, "lint.yaml", done, forge.RunNeutral)}, ciPassed, 0, true},
+		"startup failure":                 {[]forge.Run{run(1, "ci.yaml", done, "startup_failure")}, ciNone, 0, true},
+		"action required":                 {[]forge.Run{run(1, "ci.yaml", done, "action_required")}, ciNone, 0, true},
+		"unknown conclusion":              {[]forge.Run{run(1, "ci.yaml", done, forge.RunSuccess), run(2, "lint.yaml", done, "brand_new")}, ciNone, 0, true},
+		"no conclusion":                   {[]forge.Run{run(1, "ci.yaml", done, "")}, ciNone, 0, true},
+		"rerun of a startup failure":      {[]forge.Run{run(1, "ci.yaml", done, "startup_failure"), run(2, "ci.yaml", done, forge.RunSuccess)}, ciPassed, 0, true},
+		"startup failure, another failed": {[]forge.Run{run(1, "ci.yaml", done, "startup_failure"), run(2, "lint.yaml", done, forge.RunFailure)}, ciFailed, 1, true},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {

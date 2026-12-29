@@ -56,6 +56,12 @@ func failedConclusion(c string) bool {
 	return c == forge.RunFailure || c == forge.RunTimedOut
 }
 
+// passedConclusion reports whether an ended run's conclusion counts as passed (#694). Any other one,
+// known or not, is no pass.
+func passedConclusion(c string) bool {
+	return c == forge.RunSuccess || c == forge.RunSkipped || c == forge.RunNeutral
+}
+
 // firstFailedStep is the failed step with the lowest number, nil when the job has none.
 func firstFailedStep(job forge.Job) *forge.Step {
 	var first *forge.Step

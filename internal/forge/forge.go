@@ -527,6 +527,8 @@ const (
 	RunFailure   = "failure"
 	RunCancelled = "cancelled"
 	RunTimedOut  = "timed_out"
+	RunSkipped   = "skipped"
+	RunNeutral   = "neutral"
 )
 
 // Run is the status of an Actions run of the repository.

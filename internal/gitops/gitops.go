@@ -353,10 +353,11 @@ func (r Repo) EarlierCommits(ctx context.Context, branch, base, commit string) (
 // OnlyMergesBase reports whether every commit of the branch after from, up to head, is a clean merge of
 // the base (#658): walking first parents from head down to from, each commit has two parents, the
 // second one is in the base's history, and its content is what git produces by merging the two without
-// a conflict. A from that this walk does not meet (a rebased branch) gives false. A failed fetch, a head
-// the clone does not hold, or a git without `merge-tree --write-tree` (before 2.38) is an error. The
-// working tree, the index and the local branches stay as they are.
-func (r Repo) OnlyMergesBase(ctx context.Context, branch, base, from, head string) (bool, error) {
+// a conflict. own are the full hashes of commits the engine made itself: one of them with a single parent
+// is accepted too (#694). A from that this walk does not meet (a rebased branch) gives false. A failed
+// fetch, a head the clone does not hold, or a git without `merge-tree --write-tree` (before 2.38) is an
+// error. The working tree, the index and the local branches stay as they are.
+func (r Repo) OnlyMergesBase(ctx context.Context, branch, base, from, head string, own ...string) (bool, error) {
 	for _, c := range []string{from, head} {
 		if !IsCommitHash(c) {
 			return false, fmt.Errorf("not a full commit hash: %q", c)
@@ -379,6 +380,9 @@ func (r Repo) OnlyMergesBase(ctx context.Context, branch, base, from, head strin
 		fields := strings.Fields(line) // the commit, then its parents
 		if len(fields) > 0 && strings.EqualFold(fields[0], from) {
 			return true, nil
+		}
+		if len(fields) == 2 && slices.ContainsFunc(own, func(c string) bool { return strings.EqualFold(c, fields[0]) }) {
+			continue
 		}
 		if len(fields) != 3 {
 			return false, nil

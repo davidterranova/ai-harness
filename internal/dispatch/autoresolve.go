@@ -702,12 +702,12 @@ func (l *lazyCopy) Discard(ctx context.Context) error {
 	return c.Discard(ctx)
 }
 
-func (l *lazyCopy) OnlyMergesBase(ctx context.Context, branch, base, from, head string) (bool, error) {
+func (l *lazyCopy) OnlyMergesBase(ctx context.Context, branch, base, from, head string, own ...string) (bool, error) {
 	c, err := l.get(ctx)
 	if err != nil {
 		return false, err
 	}
-	return c.OnlyMergesBase(ctx, branch, base, from, head)
+	return c.OnlyMergesBase(ctx, branch, base, from, head, own...)
 }
 
 // ShareCopy opens the working copy of open once for several passes of one job, such as the reconcile's

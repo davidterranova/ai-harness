@@ -39,8 +39,9 @@ type MergeCopy interface {
 	// HeadCommit is the full hash of the checked-out HEAD: after a push, the part's new head.
 	HeadCommit(ctx context.Context) (string, error)
 	// OnlyMergesBase tells whether the branch's commits after from, up to head, only merge the base
-	// without a conflict (#658). It changes neither the branch nor the working tree.
-	OnlyMergesBase(ctx context.Context, branch, base, from, head string) (bool, error)
+	// without a conflict (#658), or are among own, commits the engine made itself (#694). It changes
+	// neither the branch nor the working tree.
+	OnlyMergesBase(ctx context.Context, branch, base, from, head string, own ...string) (bool, error)
 }
 
 var _ MergeCopy = gitops.Repo{}

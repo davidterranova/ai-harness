@@ -149,6 +149,72 @@ func TestOnlyMergesBase(t *testing.T) {
 	}
 }
 
+// AC-4, AC-5, AC-6 of #688: with the engine's own commits given, one of them with a single parent is
+// accepted among the clean merges, and nothing else is.
+func TestOnlyMergesBaseWithOwnCommits(t *testing.T) {
+	const message = "ci: apply the CI changes handed over in #5"
+	applied := func(h history, content string) string {
+		h.commit("ci.yaml", content)
+		h.git("commit", "--quiet", "--amend", "-m", message)
+		return h.git("rev-parse", "HEAD")
+	}
+	tests := map[string]struct {
+		// build adds commits after the approved one and returns the head and the engine's own commits.
+		build func(h history) (head string, own []string)
+		want  bool
+	}{
+		"an own commit": {func(h history) (string, []string) {
+			sha := applied(h, "new\n")
+			return sha, []string{strings.ToUpper(sha)}
+		}, true},
+		"own commits and clean merges, mixed": {func(h history) (string, []string) {
+			h.onMain("base.txt", "base\n")
+			h.merge("main")
+			first := applied(h, "new\n")
+			second := applied(h, "newer\n")
+			h.onMain("base2.txt", "base\n")
+			return h.merge("main"), []string{second, first}
+		}, true},
+		"a person's commit with the message of an apply": {func(h history) (string, []string) {
+			return applied(h, "new\n"), nil
+		}, false},
+		"a person's commit under an own one": {func(h history) (string, []string) {
+			h.commit("own.txt", "a person's\n")
+			sha := applied(h, "new\n")
+			return sha, []string{sha}
+		}, false},
+		"a person's commit on top of an own one": {func(h history) (string, []string) {
+			sha := applied(h, "new\n")
+			return h.commit("own.txt", "a person's\n"), []string{sha}
+		}, false},
+		"a resolved conflict under an own one": {func(h history) (string, []string) {
+			h.onMain("shared.txt", "1\n2\n3\n4\n5\n6\nbase\n")
+			h.git("merge", "--quiet", "--no-commit", "-s", "ours", "main")
+			h.commit("shared.txt", "1\n2\n3\n4\n5\n6\nboth\n")
+			sha := applied(h, "new\n")
+			return sha, []string{sha}
+		}, false},
+		"a merge named as an own commit": {func(h history) (string, []string) {
+			h.git("checkout", "--quiet", "-b", "other", "main")
+			h.commit("other.txt", "other\n")
+			h.git("checkout", "--quiet", mergeBranch)
+			sha := h.merge("other")
+			return sha, []string{sha}
+		}, false},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			h, approved := newHistory(t)
+			head, own := tt.build(h)
+			h.push()
+			got, err := h.shallowClone().OnlyMergesBase(context.Background(), mergeBranch, "main", approved, head, own...)
+			if err != nil || got != tt.want {
+				t.Fatalf("OnlyMergesBase = %t, %v; want %t", got, err, tt.want)
+			}
+		})
+	}
+}
+
 // EC-13: what the engine cannot tell is an error, never an answer.
 func TestOnlyMergesBaseErrors(t *testing.T) {
 	h, engine := newHistory(t)
