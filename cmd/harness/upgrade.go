@@ -27,7 +27,7 @@ func runUpgrade(ctx context.Context, args []string, stdout, stderr io.Writer, ge
 	imageTag := fs.String("image-tag", "", "deprecated: use --version")
 	bot := fs.String("bot", "ai-bot", "the harness bot account")
 	latest := fs.Bool("latest-workflows", false, "make every enabled workflow follow its latest version, the pinned ones too")
-	propose := fs.Bool("propose", false, "the daily job of a repository: respect upgrades: off and a declined release, and replace the bot's older proposals")
+	propose := fs.Bool("propose", false, "the daily job of a repository: respect upgrades: off and a declined release, replace the bot's older proposals, and report a refusal in an issue instead of failing")
 	removedFlag := removedFlags(fs, noRegistryUpgrade, "registry")
 	removedToolchain := removedFlags(fs, noToolchain, "toolchain")
 	all := fs.Bool("all", false, "removed: "+noRegistryUpgrade)
@@ -101,5 +101,8 @@ func printUpgrade(w io.Writer, rep upgrade.Report) {
 	}
 	if rep.Opened {
 		_, _ = fmt.Fprintf(w, "\nNext: review and merge %s.\n", rep.PullURL)
+	}
+	if rep.Refused != nil {
+		_, _ = fmt.Fprintf(w, "\nBlocked, as issue #%d says: %v\n", rep.RefusedIssue, rep.Refused)
 	}
 }
