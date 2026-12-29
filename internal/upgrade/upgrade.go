@@ -1,6 +1,6 @@
 // Package upgrade brings an onboarded repository to a newer harness release: it re-renders the
-// generated files from the templates of this engine and opens one pull request for a human to
-// review and merge. It keeps the repository's own settings in .ai-harness/project.yaml, except
+// generated files from the templates of this engine and opens one pull request, which a human reviews
+// and merges, or the bot itself under `upgrades: auto` (merge.go). It keeps the repository's own settings in .ai-harness/project.yaml, except
 // that the workflow versions onboarding once wrote there as numbers move to latest.
 package upgrade
 
@@ -48,7 +48,8 @@ type Options struct {
 	// Propose is the run of the repository's own daily job: it opens nothing when project.yaml says
 	// upgrades: off or when a person closed the pull request to Version without merging it, makes the
 	// bot's own again when it went stale, and closes the bot's pull requests to older releases once the
-	// one to Version is open.
+	// one to Version is open. When project.yaml says upgrades: auto, it also merges that one, if nothing
+	// holds it. No other run merges anything.
 	Propose bool
 	DryRun  bool
 	// EngineVersion is the release of the engine running the upgrade, whose catalog is checked
@@ -58,8 +59,8 @@ type Options struct {
 	// project.yaml must resolve against its aliases. Nil skips the check.
 	Agents *agent.Config
 	// Harness is the harness directory of the target release, whose NotesFile gives the optional notes
-	// the pull request lists. Without it, or without the file, the pull request says they could not be
-	// listed.
+	// the pull request lists, and the required ones that keep the bot from merging it. Without it, or
+	// without the file, the pull request says they could not be listed, and the bot does not merge it.
 	Harness fs.FS
 }
 
@@ -80,10 +81,20 @@ type Report struct {
 	// Refused is why the repository's own job is blocked, and RefusedIssue the open issue that says so.
 	Refused      *Refusal
 	RefusedIssue int64
+	// Outcome is how a run of the repository's own job ends when it is not refused.
+	Outcome Outcome
 }
 
 func (r *Report) add(name, status, format string, args ...any) {
 	r.Steps = append(r.Steps, onboard.Step{Name: name, Status: status, Detail: fmt.Sprintf(format, args...)})
+}
+
+// stop reports why there is no pull request to open. status is the outcome of the repository's own job.
+func (r *Report) stop(opt Options, status, format string, args ...any) {
+	r.add("upgrade", "ok", format, args...)
+	if opt.Propose {
+		r.Outcome = Outcome{status, fmt.Sprintf(format, args...)}
+	}
 }
 
 // Run upgrades the repository the forge points at. A refusal is a *Refusal error; with Propose, it is
@@ -228,7 +239,7 @@ func run(ctx context.Context, f forge.Admin, cat workflow.Catalog, opt Options) 
 		return rep, err
 	}
 	if len(changed) == 0 {
-		rep.add("upgrade", "ok", "already up to date: %s matches the %s templates", base, ropt.Version)
+		rep.stop(opt, OutcomeNothing, "already up to date: %s matches the %s templates", base, ropt.Version)
 		return rep, nil
 	}
 	toWrite := map[string]string{}
@@ -242,12 +253,13 @@ func run(ctx context.Context, f forge.Admin, cat workflow.Catalog, opt Options) 
 	branch := BranchPrefix + opt.Version
 	var withdrawn *forge.PullRequest
 	if pr, err := f.FindPullRequest(ctx, branch); err == nil {
-		again, err := reviewOpen(ctx, f, opt, pr, base, files, &rep)
+		check, again, err := reviewOpen(ctx, f, opt, pr, base, files, &rep)
 		if err != nil {
 			return rep, err
 		}
 		if !again {
-			return rep, supersede(ctx, f, opt, pr, &rep)
+			err := finish(ctx, f, opt, proj.UpgradesAuto, openProposal{pr: pr, check: check, base: base, current: current, files: files}, &rep)
+			return rep, err
 		}
 		withdrawn = &pr
 	} else if !errors.Is(err, forge.ErrNotFound) {
@@ -260,7 +272,7 @@ func run(ctx context.Context, f forge.Admin, cat workflow.Catalog, opt Options) 
 			return rep, err
 		}
 		if why != "" {
-			rep.add("upgrade", "ok", "not proposed: the branch %s is left alone, %s; delete it to have %s proposed again", branch, why, opt.Version)
+			rep.stop(opt, OutcomeBlocked, "not proposed: the branch %s is left alone, %s; delete it to have %s proposed again", branch, why, opt.Version)
 			return rep, nil
 		}
 	}
@@ -277,11 +289,15 @@ func run(ctx context.Context, f forge.Admin, cat workflow.Catalog, opt Options) 
 		return rep, fmt.Errorf("commit the upgrade to %s: %w", branch, err)
 	}
 	if !didChange {
-		rep.add("upgrade", "ok", "already up to date: %s matches the %s templates", base, ropt.Version)
+		rep.stop(opt, OutcomeNothing, "already up to date: %s matches the %s templates", base, ropt.Version)
 		return rep, nil
 	}
 	optional := optionalNotes(opt.Harness, current, opt.Version)
-	text := body(current, ropt, changed, raises, latestLines(proj), migration, carried, optional, opt.Propose)
+	whoMerges := ""
+	if opt.Propose {
+		whoMerges = choice(proj.UpgradesAuto)
+	}
+	text := body(current, ropt, changed, raises, latestLines(proj), migration, carried, optional, whoMerges)
 	if opt.Propose {
 		head, err := f.BranchHead(ctx, branch)
 		if err != nil {
@@ -295,44 +311,62 @@ func run(ctx context.Context, f forge.Admin, cat workflow.Catalog, opt Options) 
 	}
 	rep.PullURL, rep.Opened = pr.URL, true
 	rep.add("upgrade pull request", "done", "%s", pr.URL)
-	return rep, supersede(ctx, f, opt, pr, &rep)
+	p := openProposal{pr: pr, opened: true, base: base, current: current, files: files}
+	if proj.UpgradesAuto && opt.Propose {
+		if p.check, err = checkProposal(ctx, f, pr, base, files); err != nil {
+			return rep, err
+		}
+	}
+	err = finish(ctx, f, opt, proj.UpgradesAuto, p, &rep)
+	return rep, err
 }
 
-// reviewOpen looks at the open pull request of the target release and reports whether to make it again.
-// Only the repository's own job does: it then closes the pull request, whose branch the caller makes
-// again from base. files is what the target release renders for the repository now.
-func reviewOpen(ctx context.Context, f forge.Admin, opt Options, pr forge.PullRequest, base string, files map[string]string, rep *Report) (bool, error) {
+// finish ends a run whose pull request p is open. The repository's own job then closes the proposals of
+// older releases and settles p.
+func finish(ctx context.Context, f forge.Admin, opt Options, auto bool, p openProposal, rep *Report) error {
+	if !opt.Propose {
+		return nil
+	}
+	if err := supersede(ctx, f, opt, p.pr, rep); err != nil {
+		return err
+	}
+	return settle(ctx, f, opt, auto, p, rep)
+}
+
+// reviewOpen looks at the open pull request of the target release and reports what it found, and whether
+// to make it again. Only the repository's own job does: it then closes the pull request, whose branch
+// the caller makes again from base. files is what the target release renders for the repository now.
+func reviewOpen(ctx context.Context, f forge.Admin, opt Options, pr forge.PullRequest, base string, files map[string]string, rep *Report) (check proposalCheck, again bool, err error) {
 	const step = "upgrade pull request"
 	rep.PullURL = pr.URL
 	if !opt.Propose {
 		rep.add(step, "ok", "already open: %s", pr.URL)
-		return false, nil
+		return check, false, nil
 	}
-	check, err := checkProposal(ctx, f, pr, base, files)
-	if err != nil {
-		return false, err
+	if check, err = checkProposal(ctx, f, pr, base, files); err != nil {
+		return check, false, err
 	}
-	if check.stale && opt.DryRun {
+	if check.state == proposalStale && opt.DryRun {
 		rep.add("stale proposal", "dry-run", "would close %s to make it again from %s: %s", pr.URL, base, check.why)
-		return true, nil
+		return check, true, nil
 	}
-	if check.stale {
+	if check.state == proposalStale {
 		done, err := withdraw(ctx, f, pr, check, base)
 		if err != nil {
-			return false, err
+			return check, false, err
 		}
 		if done {
 			rep.PullURL = ""
 			rep.add("stale proposal", "done", "closed %s to make it again from %s: %s", pr.URL, base, check.why)
-			return true, nil
+			return check, true, nil
 		}
-		check.why = "left alone: its branch has just moved"
+		check.state, check.why = proposalWaits, "its branch has just moved"
 	}
 	if !opt.DryRun {
 		// A run that could not close it left its marker: a person's close must decline the release.
 		retracted, err := retractReplaced(ctx, f, pr.Number)
 		if err != nil {
-			return false, err
+			return check, false, err
 		}
 		if retracted {
 			rep.add("stale proposal", "ok", "%s stays open after all: closing it declines %s", pr.URL, opt.Version)
@@ -340,10 +374,10 @@ func reviewOpen(ctx context.Context, f forge.Admin, opt Options, pr forge.PullRe
 	}
 	detail := "already open: " + pr.URL
 	if check.why != "" {
-		detail += ", " + check.why
+		detail += ", left alone: " + check.why
 	}
 	rep.add(step, "ok", "%s", detail)
-	return false, nil
+	return check, false, nil
 }
 
 // declined reports whether the repository wants no pull request to the release: its proposals are off,
@@ -351,7 +385,7 @@ func reviewOpen(ctx context.Context, f forge.Admin, opt Options, pr forge.PullRe
 // early when the bot may not push workflows.
 func declined(ctx context.Context, f forge.Admin, proj project.Config, opt Options, rep *Report) (bool, error) {
 	if proj.UpgradesOff {
-		rep.add("upgrade", "ok", "not proposed: %s says upgrades: off", ProjectFile)
+		rep.stop(opt, OutcomeNothing, "not proposed: %s says upgrades: off", ProjectFile)
 		return true, nil
 	}
 	pr, err := f.FindClosedPullRequest(ctx, BranchPrefix+opt.Version)
@@ -362,7 +396,7 @@ func declined(ctx context.Context, f forge.Admin, proj project.Config, opt Optio
 			return false, err
 		}
 		if !replaced {
-			rep.add("upgrade", "ok", "not proposed: %s was closed, which declines %s", pr.URL, opt.Version)
+			rep.stop(opt, OutcomeNothing, "not proposed: %s was closed, which declines %s", pr.URL, opt.Version)
 			return true, nil
 		}
 	case !errors.Is(err, forge.ErrNotFound):
@@ -382,9 +416,6 @@ func declined(ctx context.Context, f forge.Admin, proj project.Config, opt Optio
 // supersede closes the bot's open pull requests to releases older than the one of pr, each with a
 // comment that links pr. Their branches stay, with what a person may have pushed there.
 func supersede(ctx context.Context, f forge.Admin, opt Options, pr forge.PullRequest, rep *Report) error {
-	if !opt.Propose {
-		return nil
-	}
 	bot, err := f.Login(ctx)
 	if err != nil {
 		return fmt.Errorf("read the bot's login: %w", err)
@@ -573,7 +604,7 @@ func checkNotDowngrade(current, target string) error {
 	return nil
 }
 
-func body(current string, opt onboard.Options, files []string, raises []Raised, latest, migration []string, carried, optional string, proposed bool) string {
+func body(current string, opt onboard.Options, files []string, raises []Raised, latest, migration []string, carried, optional, whoMerges string) string {
 	from := current
 	if from == "" {
 		from = "unknown"
@@ -581,8 +612,8 @@ func body(current string, opt onboard.Options, files []string, raises []Raised, 
 	to := opt.Version
 	var b strings.Builder
 	fmt.Fprintf(&b, "Upgrades this repository's harness from `%s` to `%s`.\n\n", from, to)
-	if proposed {
-		b.WriteString("**Your choice:** merge it to upgrade, or close it to decline this release: it is not proposed again, the next one is. To stop the proposals, set `upgrades: off` in `.ai-harness/project.yaml`.\n\n")
+	if whoMerges != "" {
+		b.WriteString(whoMerges + "\n\n")
 	}
 	b.WriteString("## Files\n\n")
 	for _, p := range files {

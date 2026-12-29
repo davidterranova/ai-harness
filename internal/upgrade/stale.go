@@ -21,36 +21,53 @@ func headMarker(head string) string {
 	return fmt.Sprintf("<!-- ai-harness:upgrade head=%s -->", head)
 }
 
+// proposalState is what a run may do with an open proposal.
+type proposalState int
+
+const (
+	// proposalKept: it is not the bot's own upgrade as the bot made it, so the bot leaves it alone.
+	proposalKept proposalState = iota
+	// proposalWaits: the platform cannot tell yet whether it merges, or its branch has just moved.
+	proposalWaits
+	// proposalStale: the bot must make it again.
+	proposalStale
+	// proposalCurrent: its head is one commit on the default branch, with exactly what the target
+	// release renders, and it merges without a conflict.
+	proposalCurrent
+)
+
 // proposalCheck is what a run finds about the open pull request of its target release.
 type proposalCheck struct {
 	// head is the commit of the proposal that was checked.
-	head string
-	// stale is set when the bot must make the proposal again, which it may.
-	stale bool
+	head  string
+	state proposalState
 	// why says what makes it stale, or why it stays as it is; empty when there is nothing to say.
 	why string
 }
 
-// checkProposal tells whether an open proposal is to be made again from base: its head is still the
-// commit the bot made, and either its content is no longer the files the target release renders, or it
-// really conflicts with base.
+// checkProposal tells what to do with an open proposal. It is to be made again from base when its head
+// is still the commit the bot made, and either its content is no longer the files the target release
+// renders, or it really conflicts with base.
 func checkProposal(ctx context.Context, f forge.Admin, pr forge.PullRequest, base string, files map[string]string) (proposalCheck, error) {
-	leave := func(format string, args ...any) (proposalCheck, error) {
-		return proposalCheck{why: "left alone: " + fmt.Sprintf(format, args...)}, nil
-	}
 	bot, err := f.Login(ctx)
 	if err != nil {
 		return proposalCheck{}, fmt.Errorf("read the bot's login: %w", err)
+	}
+	head, err := f.BranchHead(ctx, pr.Head)
+	if err != nil {
+		return proposalCheck{}, fmt.Errorf("read the head of #%d: %w", pr.Number, err)
+	}
+	leave := func(format string, args ...any) (proposalCheck, error) {
+		return proposalCheck{head: head, state: proposalKept, why: fmt.Sprintf(format, args...)}, nil
+	}
+	wait := func(why string) (proposalCheck, error) {
+		return proposalCheck{head: head, state: proposalWaits, why: why}, nil
 	}
 	if !strings.EqualFold(pr.Author, bot) {
 		return leave("%s opened it, not the bot", pr.Author)
 	}
 	if pr.Base != base {
 		return leave("it goes into %s, not %s", pr.Base, base)
-	}
-	head, err := f.BranchHead(ctx, pr.Head)
-	if err != nil {
-		return proposalCheck{}, fmt.Errorf("read the head of #%d: %w", pr.Number, err)
 	}
 	if !strings.Contains(pr.Body, headMarker(head)) {
 		return leave("its head %s is not the commit the bot recorded", head)
@@ -74,7 +91,7 @@ func checkProposal(ctx context.Context, f forge.Admin, pr forge.PullRequest, bas
 		return proposalCheck{}, err
 	}
 	if len(outdated) > 0 {
-		return proposalCheck{head: head, stale: true, why: "it no longer holds what the release renders for " + strings.Join(outdated, ", ")}, nil
+		return proposalCheck{head: head, state: proposalStale, why: "it no longer holds what the release renders for " + strings.Join(outdated, ", ")}, nil
 	}
 
 	state, err := f.PullRequestMergeState(ctx, pr.Number)
@@ -83,18 +100,18 @@ func checkProposal(ctx context.Context, f forge.Admin, pr forge.PullRequest, bas
 	}
 	switch state {
 	case forge.MergeClean:
-		return proposalCheck{head: head}, nil
+		return proposalCheck{head: head, state: proposalCurrent}, nil
 	case forge.MergeUnknown:
-		return leave("the platform cannot tell yet whether it merges; the next run looks again")
+		return wait("the platform cannot tell yet whether it merges; the next run looks again")
 	}
 	conflicts, err := conflictingFiles(ctx, f, commit, base)
 	if err != nil {
 		return proposalCheck{}, err
 	}
 	if len(conflicts) == 0 {
-		return leave("the platform reports a conflict that no file shows, as while it checks; the next run looks again")
+		return wait("the platform reports a conflict that no file shows, as while it checks; the next run looks again")
 	}
-	return proposalCheck{head: head, stale: true, why: fmt.Sprintf("it conflicts with %s in %s", base, strings.Join(conflicts, ", "))}, nil
+	return proposalCheck{head: head, state: proposalStale, why: fmt.Sprintf("it conflicts with %s in %s", base, strings.Join(conflicts, ", "))}, nil
 }
 
 // outdatedFiles lists, sorted, where a proposal's commit differs from the files the target release
@@ -224,9 +241,16 @@ func replacedByBot(ctx context.Context, f forge.Admin, number int64) (bool, erro
 	return len(said) > 0, err
 }
 
-// replacedComments returns the comments of a pull request that hold replacedMarker. The marker counts
-// in the bot's own comments only.
+// replacedComments returns the comments of a pull request that hold replacedMarker.
 func replacedComments(ctx context.Context, f forge.Admin, number int64) ([]forge.Comment, error) {
+	comments, err := botComments(ctx, f, number)
+	return slices.DeleteFunc(comments, func(c forge.Comment) bool {
+		return !strings.Contains(c.Body, replacedMarker)
+	}), err
+}
+
+// botComments returns the bot's own comments on a pull request, the only ones whose markers count.
+func botComments(ctx context.Context, f forge.Admin, number int64) ([]forge.Comment, error) {
 	bot, err := f.Login(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("read the bot's login: %w", err)
@@ -236,7 +260,7 @@ func replacedComments(ctx context.Context, f forge.Admin, number int64) ([]forge
 		return nil, fmt.Errorf("list the comments of #%d: %w", number, err)
 	}
 	return slices.DeleteFunc(comments, func(c forge.Comment) bool {
-		return !strings.EqualFold(c.Author, bot) || !strings.Contains(c.Body, replacedMarker)
+		return !strings.EqualFold(c.Author, bot)
 	}), nil
 }
 

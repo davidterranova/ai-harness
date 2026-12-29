@@ -76,6 +76,46 @@ func optionalNotes(harness fs.FS, current, target string) string {
 	return "\n\nThe optional ones are below: the repository keeps working if nobody acts on them." + b.String()
 }
 
+// blockingNotes gives one reason not to merge by itself for each note of the releases the upgrade
+// brings that asks for a person, or one when the notes cannot be read. A note with no readable level
+// counts as required.
+func blockingNotes(harness fs.FS, current, target string) []string {
+	sections, err := notesBetween(harness, current, target)
+	if err != nil {
+		return []string{fmt.Sprintf("The release notes of the releases it brings cannot be read, so one may ask for a person: %s.", oneLine(err.Error()))}
+	}
+	var out []string
+	for _, s := range sections {
+		for _, e := range s.Entries {
+			switch e.Level {
+			case relnotes.Required:
+				out = append(out, fmt.Sprintf("Release %s asks for a person: %s. Do what its `required` note says, then merge by hand.", s.Name, noteTitle(e, target)))
+			case relnotes.Unreadable:
+				out = append(out, fmt.Sprintf("Release %s has a note with no readable action level, which counts as `required`: %s. Read it, then merge by hand.", s.Name, noteTitle(e, target)))
+			}
+		}
+	}
+	return out
+}
+
+// noteLead is the bold text a note starts with, which names it.
+var noteLead = regexp.MustCompile(`(?s)^[-*] +\*\*(.+?)\*\*`)
+
+// maxNoteTitle is the most characters noteTitle takes of a note that has no bold start.
+const maxNoteTitle = 120
+
+// noteTitle names a note in a sentence: its bold start, else the start of its text.
+func noteTitle(e relnotes.Entry, target string) string {
+	if m := noteLead.FindStringSubmatch(e.Text); m != nil {
+		return fmt.Sprintf("“%s”", absoluteLinks(oneLine(m[1]), target))
+	}
+	title := []rune(oneLine(e.Text[1:]))
+	if len(title) > maxNoteTitle {
+		title = append(title[:maxNoteTitle], '…')
+	}
+	return fmt.Sprintf("“%s”", absoluteLinks(string(title), target))
+}
+
 var (
 	docLink  = regexp.MustCompile(`\]\(([^)#:/ ][^):]*)\)`)
 	issueRef = regexp.MustCompile(`(^|\s|[^\]]\()#([0-9]+)\b`)

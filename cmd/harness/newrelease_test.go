@@ -32,7 +32,7 @@ func TestNewRelease(t *testing.T) {
 		"not a release tag":   {project, "/o/h/releases/download", http.StatusSeeOther, "/o/h/releases/tag/nightly", "", "not to a release"},
 		"no release":          {project, "/o/h/releases/download", http.StatusNotFound, "", "", "404 Not Found"},
 		"another layout":      {project, "/mirror", http.StatusOK, "", "", "does not end in /download"},
-		"a broken file":       {"upgrades: maybe\n", "/o/h/releases/download", http.StatusOK, "", "", "upgrades: must be propose or off"},
+		"a broken file":       {"upgrades: maybe\n", "/o/h/releases/download", http.StatusOK, "", "", "upgrades: must be propose, auto or off"},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {

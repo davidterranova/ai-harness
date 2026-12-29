@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/cihandoff"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/ciruns"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/gitops"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/nextactions"
@@ -223,15 +224,7 @@ type ciOutcome struct {
 // ciVerdict reads the runs of a commit: the latest run of each workflow, the engine's own left out
 // (TD-4). It is the one rule of what CI says, for the task's section and the automatic round (NFR-6).
 func ciVerdict(runs []forge.Run) ciOutcome {
-	latest := map[string]forge.Run{}
-	for _, r := range runs {
-		if isEngineWorkflow(r.Workflow) {
-			continue
-		}
-		if l, ok := latest[r.Workflow]; !ok || r.ID > l.ID {
-			latest[r.Workflow] = r
-		}
-	}
+	latest := ciruns.Latest(runs)
 	v := ciOutcome{ended: true}
 	cancelled := false
 	for _, r := range latest {
@@ -244,7 +237,6 @@ func ciVerdict(runs []forge.Run) ciOutcome {
 			cancelled = true
 		}
 	}
-	slices.SortFunc(v.failed, func(a, b forge.Run) int { return cmp.Compare(b.ID, a.ID) })
 	switch {
 	case len(v.failed) > 0:
 		v.result = ciFailed
