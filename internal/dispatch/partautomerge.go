@@ -67,8 +67,16 @@ type partMerge struct {
 	head        string
 }
 
+// log is the logger of the merge, with the pull request and the head once they are read.
 func (m partMerge) log(s *Service) *slog.Logger {
-	return s.Log.With("issue", m.part, "pull", m.pr.Number, "head", m.head)
+	log := s.Log.With("issue", m.part)
+	if m.pr.Number != 0 {
+		log = log.With("pull", m.pr.Number)
+	}
+	if m.head != "" {
+		log = log.With("head", m.head)
+	}
+	return log
 }
 
 // same tells whether two checks are for the same merge.
@@ -322,7 +330,23 @@ func (s *Service) mergeReady(ctx context.Context, ticket int64, lazy *lazyCopy) 
 		m.log(s).Warn("part not merged by the engine: the platform refused", "branch", m.pr.Base, "reason", refused.Reason)
 		return m, s.sayRefused(ctx, m, refused.Reason)
 	}
-	return m, err // a passing cause: a later check tries again (EC-9)
+	return m, s.afterFailedMerge(ctx, m, lazy.open, err)
+}
+
+// afterFailedMerge is what a merge that failed for a passing cause leaves to do (EC-9). The platform may
+// have merged before the call failed, and no later check would see it, as the pull request is no longer
+// open: the steps after the merge then run here. Otherwise it returns the cause, and a later check tries
+// again.
+func (s *Service) afterFailedMerge(ctx context.Context, m partMerge, open OpenCopy, cause error) error {
+	pull, err := s.T.GetIssue(ctx, m.pr.Number)
+	if err != nil {
+		return errors.Join(cause, fmt.Errorf("read pull request #%d after the failed merge: %w", m.pr.Number, err))
+	}
+	if pull.Open {
+		return cause
+	}
+	m.log(s).Warn("the merge of the part failed, but its pull request is no longer open", "branch", m.pr.Base, "error", cause)
+	return s.afterPartMerge(ctx, m, open)
 }
 
 // logNotMerged logs the condition that does not hold; most tickets are no part, which is worth no line.
@@ -353,7 +377,9 @@ func (s *Service) sayRefused(ctx context.Context, m partMerge, reason string) er
 // afterPartMerge does what follows the merge of a part, whoever made it, with the code that follows a
 // person's merge: it closes the part (and runs Parts done after the last one), merges the parent branch
 // into the other parts in the working copy of open, and queues the waiting parts the close unblocks for
-// RunOpened. It does nothing until the list of merged pull requests shows the merge: Parts done reads that
+// RunOpened. Where the platform starts no job for the label change that hands a conflict over, it then
+// resolves the conflicts of the other parts itself, as the agents job of a person's merge does; that comes
+// last, as it may run agents. It does nothing until the list of merged pull requests shows the merge: Parts done reads that
 // list, and closes the parent pull request when no part is in it. The next reconcile then finishes the
 // steps.
 func (s *Service) afterPartMerge(ctx context.Context, m partMerge, open OpenCopy) error {
@@ -380,13 +406,15 @@ func (s *Service) afterPartMerge(ctx context.Context, m partMerge, open OpenCopy
 	if err != nil {
 		return errors.Join(append(errs, fmt.Errorf("get issue #%d: %w", m.part, err))...)
 	}
-	if is.Open { // the platform refused the close (open blockers), or the close failed
-		return errors.Join(errs...)
+	if !is.Open { // else the platform refused the close (open blockers), or the close failed
+		queued := len(s.opened)
+		errs = append(errs, s.startUnblocked(ctx, m.part, merged))
+		for i := queued; i < len(s.opened); i++ {
+			s.opened[i].engine = true // nobody asked for them in this job: they start only with its time left
+		}
 	}
-	queued := len(s.opened)
-	errs = append(errs, s.startUnblocked(ctx, m.part, merged))
-	for i := queued; i < len(s.opened); i++ {
-		s.opened[i].engine = true // nobody asked for them in this job: they start only with its time left
+	if !s.LabelJobs {
+		errs = append(errs, s.AutoResolveAfterMerge(ctx, pr.Number))
 	}
 	return errors.Join(errs...)
 }

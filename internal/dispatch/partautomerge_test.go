@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -14,6 +15,7 @@ import (
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/cihandoff"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/gitops"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/project"
 )
 
@@ -23,6 +25,7 @@ type mergeForge struct {
 	*forge.Memory
 	asked       int
 	beforeMerge func()
+	afterErr    error  // returned once the merge is made
 	afterCheck  func() // runs once, after the first read of the merge state
 	hideMerged  int
 	listed      int
@@ -37,7 +40,10 @@ func (f *mergeForge) MergePullRequest(ctx context.Context, number int64, head st
 		f.beforeMerge = nil
 		hook()
 	}
-	return f.Memory.MergePullRequest(ctx, number, head)
+	if err := f.Memory.MergePullRequest(ctx, number, head); err != nil {
+		return err
+	}
+	return f.afterErr
 }
 
 func (f *mergeForge) ListMergedPullRequests(ctx context.Context) ([]forge.PullRequest, error) {
@@ -347,9 +353,14 @@ func TestMergeReadyHolds(t *testing.T) {
 			if n := len(e.mem.Comments[6]); n != before {
 				t.Errorf("%d comments posted:\n%s", n-before, joinBodies(mustComments(t, e.mem, 6)[before:]))
 			}
-			for _, want := range []string{`msg="part not merged by the engine"`, "issue=6", "pull=", "head=", tt.why} {
+			for _, want := range []string{`msg="part not merged by the engine"`, "issue=6", tt.why} {
 				if !strings.Contains(e.logs.String(), want) {
 					t.Errorf("the log lacks %q:\n%s", want, e.logs)
+				}
+			}
+			for _, unread := range []string{"pull=0", `head=""`} {
+				if strings.Contains(e.logs.String(), unread) {
+					t.Errorf("the log gives a value that was not read, %q:\n%s", unread, e.logs)
 				}
 			}
 		})
@@ -665,6 +676,55 @@ func TestAMergeThatFailsForAPassingCause(t *testing.T) {
 	}
 }
 
+// EC-9, FR-14: a call that fails after the platform merged is followed up in the job, with no comment.
+func TestAMergeThatFailsButHappenedIsFollowedUp(t *testing.T) {
+	e := newMergeEnv(t)
+	addMergePart(t, e.mem, 8, 5, "status/todo", false)
+	markBlockedBy(t, e.mem, 8, 6)
+	e.mem.AddComment(5, "ai-bot", waitingMarker(8))
+	e.f.afterErr = errors.New("HTTP 504")
+	e.check(6)
+	if open, _ := state(t, e.mem, 6); open || countWith(e.mem, 6, mergedMark)+countWith(e.mem, 6, refusedMark) != 0 {
+		t.Errorf("part open %t:\n%s", open, joinBodies(mustComments(t, e.mem, 6)))
+	}
+	if _, label := state(t, e.mem, 8); label != "status/in-progress" {
+		t.Errorf("the waiting part is in %s", label)
+	}
+	if !strings.Contains(e.logs.String(), "HTTP 504") {
+		t.Errorf("not logged:\n%s", e.logs)
+	}
+}
+
+// FR-14: a sibling that the merge leaves in conflict is resolved in the job where the platform starts none
+// for the hand-off, and handed over where it does.
+func TestAMergeResolvesTheConflictOfASibling(t *testing.T) {
+	for name, tt := range map[string]struct {
+		labelJobs bool
+		runs      int
+	}{
+		"no label jobs": {false, 1},
+		"label jobs":    {true, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newMergeEnv(t)
+			sibling := e.part(7, "status/in-review")
+			e.svc.LabelJobs = tt.labelJobs
+			e.copy.conflicts[sibling.Head] = []string{"a.go"}
+			e.mem.SetMergeState(sibling.Number, forge.MergeConflict)
+			e.work.merge, e.work.merges = gitops.MergeResult{Conflicts: []string{"a.go"}}, conflictIn("a.go")
+			e.work.changed, e.work.edited, e.work.resumed = [][]string{{"a.go"}}, []string{"a.go"}, true
+			e.runner.replies = []agent.Result{{Text: resolution}}
+			e.check(6)
+			if !e.isMerged(e.pr.Number) || len(e.runner.tasks) != tt.runs {
+				t.Errorf("merged %t, %d agent runs, want %d:\n%s", e.isMerged(e.pr.Number), len(e.runner.tasks), tt.runs, e.logs)
+			}
+			if handed := strings.Contains(e.logs.String(), "conflict handed off to an agents job"); handed != tt.labelJobs {
+				t.Errorf("handed off %t:\n%s", handed, e.logs)
+			}
+		})
+	}
+}
+
 // A-4: the parent pull request of a part that was split again merges into its parent's branch.
 func TestMergeOfAPartSplitAgain(t *testing.T) {
 	ctx := context.Background()
@@ -751,65 +811,155 @@ func TestTextsSayWhoMerges(t *testing.T) {
 	}
 }
 
-// NFR-1, AC-24: no agent run calls the merge operation, even on a part that is ready.
-func TestAgentRunsNeverMerge(t *testing.T) {
-	const commit = "COMMIT: feat: x (#6)\n\nDid it."
-	tests := map[string]struct {
-		status, command, reply string
-	}{
-		"implementer":       {"status/in-progress", "", commit},
-		"reviewer":          {"status/in-review", "", "Fine.\n\nVERDICT: approve"},
-		"refiner":           {"status/refinement", "", "a refinement"},
-		"resolve-conflicts": {"status/in-review", "/ai resolve-conflicts", "Makefile: kept both"},
-		"ask":               {"status/in-review", "/ai ask what is left?", "nothing"},
+// namedRunner records the names of the agents a runner ran.
+type namedRunner struct {
+	agent.Runner
+	names []string
+}
+
+func (r *namedRunner) Run(ctx context.Context, req agent.Request) (agent.Result, error) {
+	r.names = append(r.names, req.Agent.Name)
+	return r.Runner.Run(ctx, req)
+}
+
+// scriptedRun is a run that TestAgentRunsNeverMerge starts, on a ticket.
+type scriptedRun struct {
+	mem    *forge.Memory
+	svc    *Service
+	ticket int64
+	start  func(ctx context.Context) error
+}
+
+// stateRunOn is the run of the ticket's state agent.
+func stateRunOn(mem *forge.Memory, svc *Service, ticket int64) scriptedRun {
+	return scriptedRun{mem: mem, svc: svc, ticket: ticket, start: func(ctx context.Context) error {
+		_, err := svc.RunState(ctx, ticket)
+		return err
+	}}
+}
+
+// runOnReadyPart is a run on part #6, which is ready to merge, by its state or by a command.
+func runOnReadyPart(status, command, reply string) func(*testing.T) scriptedRun {
+	return func(t *testing.T) scriptedRun {
+		e := newMergeEnv(t)
+		cfg, err := agent.Load(fsys(map[string]string{
+			"agents/implementer.yaml": "name: implementer\nprompt: p.md\ntools: { allow: [Read, Edit] }\ncan: { open_pr: true }\n",
+			"agents/reviewer.yaml":    "name: reviewer\nprompt: p.md\ntools: { allow: [Read] }\ncan: { review: true }\n",
+			"agents/assistant.yaml":   "name: assistant\nprompt: p.md\ntools: { allow: [Read] }\ncan: { comment: true }\n",
+			decidePrompt:              "Decide.",
+		}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		e.svc.Agents = cfg
+		addLabel(t, e.mem, 6, status)
+		e.work.head = e.head(e.pr.Head) // what the reviewer approves
+		e.work.merges, e.work.resumed = conflictIn("Makefile"), true
+		e.runner.replies = slices.Repeat([]agent.Result{{Text: reply}}, 5)
+		if command == "" {
+			return stateRunOn(e.mem, e.svc, 6)
+		}
+		e.mem.AddComment(6, "dev", command)
+		return scriptedRun{mem: e.mem, svc: e.svc, ticket: 6, start: func(ctx context.Context) error {
+			_, err := e.svc.HandleIssue(ctx, 6)
+			return err
+		}}
 	}
-	for name, tt := range tests {
-		t.Run(name, func(t *testing.T) {
-			ctx := context.Background()
-			e := newMergeEnv(t)
+}
+
+// NFR-1, AC-24: no run of any shipped agent reaches the merge. MergeReady logs the outcome of its check, so
+// a run that calls it shows in the log, whatever holds the merge of its ticket; each row ends with such a
+// call, which proves that it would show.
+func TestAgentRunsNeverMerge(t *testing.T) {
+	challenged := func(t *testing.T) scriptedRun {
+		mem, svc := challengeSetup(t, &roleRunner{replies: map[string][]agent.Result{"refiner": {firstReport}, "challenger": {noFindings}}}, true)
+		return stateRunOn(mem, svc, 5)
+	}
+	tests := map[string]struct {
+		agent string // must run
+		setup func(*testing.T) scriptedRun
+	}{
+		"implementer":       {"implementer", runOnReadyPart("status/in-progress", "", "COMMIT: feat: x (#6)\n\nDid it.")},
+		"reviewer":          {"reviewer", runOnReadyPart("status/in-review", "", "Fine.\n\nVERDICT: approve")},
+		"resolve-conflicts": {"implementer", runOnReadyPart("status/in-review", "/ai resolve-conflicts", "Makefile: kept both")},
+		"ask":               {"assistant", runOnReadyPart("status/in-review", "/ai ask what is left?", "nothing")},
+		"refiner":           {"refiner", challenged},
+		"challenger":        {"challenger", challenged},
+		"ux-critic": {uxCriticAgent, func(t *testing.T) scriptedRun {
+			mem, svc := verdictSetup(t, &roleRunner{replies: map[string][]agent.Result{
+				"refiner": {uxReportOf("light — one more column")}, uxCriticAgent: {reply("CRITIQUE: none", 0.25)},
+			}}, 9, originalRequest)
 			cfg, err := agent.Load(fsys(map[string]string{
-				"agents/refiner.yaml":     "name: refiner\nprompt: p.md\ntools: { allow: [Read] }\ncan: { comment: true, refine: true }\n",
-				"agents/implementer.yaml": "name: implementer\nprompt: p.md\ntools: { allow: [Read, Edit] }\ncan: { open_pr: true }\n",
-				"agents/reviewer.yaml":    "name: reviewer\nprompt: p.md\ntools: { allow: [Read] }\ncan: { review: true }\n",
-				"agents/assistant.yaml":   "name: assistant\nprompt: p.md\ntools: { allow: [Read] }\ncan: { comment: true }\n",
-				decidePrompt:              "Decide.",
+				"agents/refiner.yaml":   "name: refiner\nprompt: p.md\ntools: { allow: [Read] }\ncan: { comment: true, refine: true }\n",
+				"agents/ux-critic.yaml": "name: ux-critic\nprompt: p.md\ntools: { allow: [Read] }\n",
 			}))
 			if err != nil {
 				t.Fatal(err)
 			}
-			e.svc.Agents = cfg
-			addLabel(t, e.mem, 6, tt.status)
-			e.work.merges, e.work.resumed = conflictIn("Makefile"), true
-			e.runner.replies = slices.Repeat([]agent.Result{{Text: tt.reply}}, 5)
-			if tt.command != "" {
-				e.mem.AddComment(6, "dev", tt.command)
-				_, err = e.svc.HandleIssue(ctx, 6)
-			} else {
-				_, err = e.svc.RunState(ctx, 6)
-			}
-			if err != nil {
+			svc.Agents, svc.Dir, svc.States.Project.Refinement.UX = cfg, t.TempDir(), true
+			return stateRunOn(mem, svc, 5)
+		}},
+		"designer": {"designer", func(t *testing.T) scriptedRun {
+			mem, svc, runner, _ := pictureSetup(t, "")
+			runner.steps = []runStep{{res: designerReply("first")}}
+			return stateRunOn(mem, svc, 5)
+		}},
+		"architect": {"architect", func(t *testing.T) scriptedRun {
+			runner := &scriptRunner{replies: slices.Repeat([]agent.Result{{Text: "a design"}}, 5)}
+			mem, svc := autoSetup(t, runner, "feature@11", "status/architecture", splitBody2(), project.AutonomyAuto)
+			return stateRunOn(mem, svc, 5)
+		}},
+		"reproducer": {"reproducer", func(t *testing.T) scriptedRun {
+			runner := &scriptRunner{replies: []agent.Result{{Text: "COMMIT: test: reproduce it (#9)\n\nAdds TestBug.\nTEST: fails go test ./counter -run TestBug"}}}
+			mem, svc, _ := bugSetup(t, runner, &fakeWork{changed: [][]string{{"counter/counter_test.go"}}})
+			return stateRunOn(mem, svc, 9)
+		}},
+		"retro": {RetroAgent, func(t *testing.T) scriptedRun {
+			mem, svc := retroSetup(t, &retroRunner{replies: []retroReply{retroSays("RETRO: none — nothing recurred")}})
+			svc.States = &StateRunner{Catalog: featureV7(t)} // without it, MergeReady checks nothing
+			return scriptedRun{mem: mem, svc: svc, ticket: retroDigest, start: func(ctx context.Context) error {
+				return svc.Retro(ctx, retroDigest, retroInput(), false).Err
+			}}
+		}},
+	}
+	covered := map[string]bool{}
+	for name, tt := range tests {
+		covered[tt.agent] = true
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			r := tt.setup(t)
+			f, runner, logs := &mergeForge{Memory: r.mem}, &namedRunner{Runner: r.svc.Runner}, &bytes.Buffer{}
+			r.svc.T, r.svc.Merges, r.svc.Runner = f, f, runner
+			r.svc.Log = slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+
+			if err := r.start(ctx); err != nil {
 				t.Fatal(err)
 			}
-			if len(e.runner.tasks) == 0 {
-				t.Fatalf("no agent ran:\n%s", e.logs)
+
+			const checked = "merged by the engine"
+			if !slices.Contains(runner.names, tt.agent) {
+				t.Fatalf("ran %v, want %s:\n%s", runner.names, tt.agent, logs)
 			}
-			if e.f.asked != 0 || e.isMerged(e.pr.Number) {
-				t.Errorf("the run asked for %d merges", e.f.asked)
+			if f.asked != 0 || strings.Contains(logs.String(), checked) {
+				t.Errorf("the run reached the merge, %d merges asked:\n%s", f.asked, logs)
+			}
+			if err := r.svc.MergeReady(ctx, r.ticket); err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(logs.String(), checked) {
+				t.Errorf("a check of the merge does not show in the log:\n%s", logs)
 			}
 		})
 	}
-	t.Run("architect", func(t *testing.T) {
-		runner := &scriptRunner{replies: slices.Repeat([]agent.Result{{Text: "a design"}}, 5)}
-		mem, svc := autoSetup(t, runner, "feature@11", "status/architecture", splitBody2(), project.AutonomyAuto)
-		f := &mergeForge{Memory: mem}
-		svc.T, svc.Merges = f, f
-		if _, err := svc.RunState(context.Background(), 5); err != nil {
-			t.Fatal(err)
+	shipped, err := filepath.Glob("../../harness/agents/*.yaml")
+	if err != nil || len(shipped) == 0 {
+		t.Fatalf("shipped agents: %v, %v", shipped, err)
+	}
+	for _, path := range shipped {
+		if name := strings.TrimSuffix(filepath.Base(path), ".yaml"); !covered[name] {
+			t.Errorf("no row runs the agent %s", name)
 		}
-		if len(runner.tasks) == 0 || f.asked != 0 {
-			t.Errorf("%d agent runs asked for %d merges", len(runner.tasks), f.asked)
-		}
-	})
+	}
 }
 
 // TD-10: neutralise breaks the marks of both comments in agent and person text.
