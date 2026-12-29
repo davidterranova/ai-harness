@@ -7,9 +7,10 @@ import (
 	"strings"
 )
 
-// The UX state (feature@12, docs/plans/ux-designer.md): the designer works on the interface of a
-// refined ticket with a person, and the engine keeps what they agree in the description, where it
-// binds the agents that build and review.
+// The UX state (feature@12 and later, docs/plans/ux-designer.md): the designer works on the interface of
+// a refined ticket with a person, and the engine keeps what they agree in the description, where it
+// binds the agents that build and review. A person approves the design, or, under `auto` on feature@13,
+// the engine after a clean round that follows the person's answers (uxmove.go).
 
 // Markers around the interface design in the issue body. The engine writes the block after the
 // refined ticket and before the architect's design and the proposed split.
@@ -174,8 +175,8 @@ func (r *stateRun) uxTask(base string) task {
 	return t.and(answerSection(r.answer)...)
 }
 
-// designUX runs the agent that designs the interface. The ticket stays in its state: a person sends
-// feedback (`/ai fix`) or approves (`/ai approve`). The engine never approves it.
+// designUX runs the agent that designs the interface. The ticket then waits for a person, who sends
+// feedback (`/ai fix`) or approves (`/ai approve`), unless the engine approves the round (uxAdvance).
 func (r *stateRun) designUX(ctx context.Context) error {
 	ctx, base, done, err := r.readOnlyCheckout(ctx)
 	if err != nil {
@@ -194,7 +195,12 @@ func (r *stateRun) designUX(ctx context.Context) error {
 		})
 }
 
-// deliverUX writes the interface design into the body and replaces the run's comment with a report.
+// designedUXLine opens every report of a designer round that delivered a design, with the agent's name;
+// deliveredUX recognises the report by it.
+const designedUXLine = "🎨 **The `%s` agent designed the interface.**"
+
+// deliverUX writes the interface design into the body, makes the engine's move when the round allows it,
+// and replaces the run's comment with a report.
 func (r *stateRun) deliverUX(ctx context.Context, rep uxReportText) error {
 	s, number := r.s, r.is.Number
 	// The description is read right before it is written, so a write made during the run is kept.
@@ -225,13 +231,25 @@ func (r *stateRun) deliverUX(ctx context.Context, rep uxReportText) error {
 		return fmt.Errorf("write the interface design in the description of #%d: %w", number, err)
 	}
 	s.syncNext(ctx, number)
-	var b strings.Builder
-	fmt.Fprintf(&b, "🎨 **The `%s` agent designed the interface.**", r.agent.Name)
-	if rep.Summary != "" {
-		b.WriteString(" " + rep.Summary)
+	note, moved := r.uxAdvance(ctx, rep.Design, body)
+	summary := rep.Summary
+	if moved {
+		summary = withoutApprove(summary)
+		if tldr = withoutApprove(tldr); tldr == "" {
+			tldr = summary
+		}
 	}
-	b.WriteString("\n\nThe description now holds the interface design. Comment `/ai fix <what to change>` for another round, or `/ai approve` to accept it: its UX-n decisions then bind the agents that build and review.\n")
-	if warnings := warningLines(rep.TLDR); warnings != "" && s.checksPictures(r.agent) {
+	var b strings.Builder
+	fmt.Fprintf(&b, designedUXLine, r.agent.Name)
+	if summary != "" {
+		b.WriteString(" " + summary)
+	}
+	if moved {
+		b.WriteString("\n\nThe description now holds the interface design: its UX-n decisions bind the agents that build and review.\n")
+	} else {
+		b.WriteString("\n\nThe description now holds the interface design. Comment `/ai fix <what to change>` for another round, or `/ai approve` to accept it: its UX-n decisions then bind the agents that build and review.\n")
+	}
+	if warnings := warningLines(tldr); warnings != "" && s.checksPictures(r.agent) {
 		b.WriteString("\n" + warnings + "\n")
 	}
 	if links != "" {
@@ -244,7 +262,9 @@ func (r *stateRun) deliverUX(ctx context.Context, rep uxReportText) error {
 		b.WriteString("\n" + unpublished + "\n")
 	}
 	view := newReportView(b.String())
-	view.TLDR, view.Tail = tldr, fmt.Sprintf("\n%s\n\n%s", r.reportClosing(), r.tag)
-	s.setAgentLabel(ctx, number, "")
+	view.TLDR, view.Note, view.Tail = tldr, note, fmt.Sprintf("\n%s\n\n%s", r.reportClosing(), r.tag)
+	if !moved { // the move cleared the label, and the next state's agent may have set it since
+		s.setAgentLabel(ctx, number, "")
+	}
 	return s.finishRun(ctx, number, r.claim.ID, foldReport(view, reportLimit))
 }

@@ -1,0 +1,47 @@
+# Feature workflow, version 13: version 12 plus two engine-made moves out of UX, to Todo and to
+# Architecture (docs/plans/ux-designer.md, UX4). Under `auto`, the engine approves a clean designer
+# round that follows a person's answers to the designer's questions, and sends the ticket where
+# `/ai approve` would: to Architecture on a `required` design verdict, else to Todo. A round that asked
+# nothing, or that follows `/ai fix`, still waits for a person, as every UX round does on version 12.
+name: feature
+version: 13
+board: Feature
+closed_state: done
+split_state: split
+states:
+  - { id: backlog,     label: status/triage,      column: Backlog }
+  - { id: refinement,  label: status/refinement,  column: Refinement,  on_enter: refiner }
+  - { id: ux,          label: status/ux,          column: UX,          on_enter: designer }
+  - { id: architecture, label: status/architecture, column: Architecture, on_enter: architect }
+  - { id: todo,        label: status/todo,        column: Todo }
+  - { id: in-progress, label: status/in-progress, column: In Progress, on_enter: { agent: implementer, prompt: prompts/implementer-ask-first.md } }
+  - { id: in-review,   label: status/in-review,   column: In Review,   on_enter: reviewer }
+  - { id: split,       label: status/split,       column: Split }
+  - { id: done,        label: status/done,        column: Done }
+transitions:
+  - { from: backlog,      to: refinement,   by: human }   # `/ai refine`, or `/ai design` on a ticket never refined
+  - { from: backlog,      to: architecture, by: human }   # `/ai design` on a refined ticket
+  - { from: todo,         to: backlog,      by: human }   # `/ai back`: not wanted yet
+  - { from: refinement,   to: todo,         by: [human, event:auto_approved] }   # `/ai approve`, or by hand
+  - { from: refinement,   to: architecture, by: human }   # design it first
+  - { from: architecture, to: todo,         by: [human, event:auto_approved] }   # `/ai approve`, or by hand
+  - { from: architecture, to: refinement,   by: human }   # refine it again
+  - { from: todo,         to: refinement,   by: human }   # refine it (again)
+  - { from: todo,         to: architecture, by: human }   # design it (again)
+  - { from: todo,         to: in-progress,  by: [human, event:auto_started] }
+  - { from: in-progress,  to: todo,         by: human }
+  - { from: in-progress,  to: in-review,    by: [agent:implementer, human] }
+  - { from: in-review,    to: in-progress,  by: [agent:reviewer, human] }
+  - { from: in-review,    to: done,         by: [human, event:pr_merged] }
+  - { from: refinement,   to: split,        by: event:split_approved }   # `/ai approve` with a split
+  - { from: architecture, to: split,        by: event:split_approved }   # `/ai approve` with a split
+  - { from: split,        to: in-review,    by: event:parts_done }       # the whole feature is reviewed
+  - { from: in-review,    to: split,        by: event:fix_part_opened }  # a review asked for changes: a fix part
+  - { from: refinement,   to: architecture, by: event:design_required }  # `/ai approve` with a "required" design verdict, or after `/ai design` in Backlog
+  - { from: refinement,   to: architecture, by: event:auto_approved }    # engine-made under `auto`, after a clean round with a "required" design verdict
+  - { from: refinement,   to: ux,           by: [human, event:ux_required, event:auto_approved] }   # `/ai ux`, or a `required` UX verdict
+  - { from: todo,         to: ux,           by: human }   # design the interface (again)
+  - { from: ux,           to: refinement,   by: human }   # refine it again
+  - { from: ux,           to: todo,         by: [human, event:auto_approved] }   # `/ai approve`, or engine-made under `auto`, after a clean round that follows a person's answers
+  - { from: ux,           to: architecture, by: [human, event:design_required, event:auto_approved] }   # the same, with a "required" design verdict
+  - { from: ux,           to: split,        by: event:split_approved }   # `/ai approve` with a split

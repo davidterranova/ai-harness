@@ -45,12 +45,15 @@ type autoResult struct {
 	waiting  []int64  // the open blockers a ticket that is not a part waits for, when they held it (#490)
 	noted    []string // the design's noted risks the move went past, when it moved (#587)
 	handed   []string // the challenger's findings handed to the architect, when it moved (#593)
+	why      string   // the round's own reason for the move, "" for the one of eventWhy
 }
 
 // moveExtras is what a round adds to its `auto_approved` move: the noted risks the note lists (#587),
 // and hand, run once nothing holds the round, right before the move (#593 TD-3): it returns the note's
-// lines of the handed findings, or the holds that keep the ticket when they cannot be handed.
+// lines of the handed findings, or the holds that keep the ticket when they cannot be handed. why is
+// the reason the note gives for the move, "" for the usual one (eventWhy).
 type moveExtras struct {
+	why   string
 	noted []string
 	hand  func() (lines, holds []string)
 }
@@ -158,24 +161,26 @@ func (s *Service) advance(ctx context.Context, number int64, w workflow.Workflow
 // advancePast is advance with the risks the round recorded as noted (#587, FR-6): the note lists them
 // under the `auto_approved` move, only when that move was made (EC-7).
 func (s *Service) advancePast(ctx context.Context, number int64, w workflow.Workflow, from, to workflow.State, key moveKey, holdsOf func() []string, noted []string) string {
-	return s.advanceWith(ctx, number, w, from, to, key, holdsOf, moveExtras{noted: noted})
+	note, _ := s.advanceWith(ctx, number, w, from, to, key, holdsOf, moveExtras{noted: noted})
+	return note
 }
 
-// advanceWith is advance with what the round adds to its move (moveExtras).
-func (s *Service) advanceWith(ctx context.Context, number int64, w workflow.Workflow, from, to workflow.State, key moveKey, holdsOf func() []string, extras moveExtras) string {
+// advanceWith is advance with what the round adds to its move (moveExtras). moved tells whether the
+// `auto_approved` move was made.
+func (s *Service) advanceWith(ctx context.Context, number int64, w workflow.Workflow, from, to workflow.State, key moveKey, holdsOf func() []string, extras moveExtras) (note string, moved bool) {
 	auto, err := s.isAuto(ctx, number)
 	if err != nil {
 		s.Log.Error("engine move not made: the involvement level cannot be read", "issue", number, "error", err)
-		return ""
+		return "", false
 	}
 	if !auto {
-		return ""
+		return "", false
 	}
 	if _, ok := w.EventTarget(from, workflow.EventAutoApproved); !ok {
 		// EC-4: the version has no engine-made move; the ticket waits for a person, as below `auto`.
 		s.heldMove(number, autoResult{from: from, event: workflow.EventAutoApproved,
 			held: fmt.Sprintf("workflow `%s` has no `event:%s` move out of **%s**", w.Ref(), workflow.EventAutoApproved, from.Column)})
-		return ""
+		return "", false
 	}
 	var holds []string
 	if holdsOf != nil {
@@ -201,12 +206,12 @@ func (s *Service) advanceWith(ctx context.Context, number int64, w workflow.Work
 	}
 	if len(holds) > 0 {
 		s.Log.Info("engine move not made", "issue", number, "from", from.ID, "event", workflow.EventAutoApproved, "condition", strings.Join(holds, "; "))
-		return heldNote(from, holds)
+		return heldNote(from, holds), false
 	}
 	refused := s.recordDepends(ctx, number, deps)
 	res := s.autoMove(ctx, number, w, from, to, workflow.EventAutoApproved, key)
 	if res.moved {
-		res.noted, res.handed = extras.noted, handed
+		res.noted, res.handed, res.why = extras.noted, handed, extras.why
 		if len(handed) > 0 {
 			s.Log.Info("challenger findings handed to the architect", "issue", number, "findings", handedNumbers(handed))
 		}
@@ -224,7 +229,7 @@ func (s *Service) advanceWith(ctx context.Context, number int64, w workflow.Work
 			}
 		}
 	}
-	return s.autoNote(ctx, number, w, results)
+	return s.autoNote(ctx, number, w, results), res.moved
 }
 
 // autoStart moves a ticket that an approval just brought to Todo on to In Progress by `auto_started`
@@ -373,8 +378,11 @@ func (s *Service) autoNote(ctx context.Context, number int64, w workflow.Workflo
 
 // eventWhy is the reason the note gives for a move: a move to the design target names the refiner's
 // verdict, so the reader sees why the ticket went to the architect and not to Todo (TD-5 of #552).
+// A reason the round gave itself wins.
 func eventWhy(w workflow.Workflow, r autoResult) string {
 	switch {
+	case r.why != "":
+		return r.why
 	case r.event == workflow.EventAutoStarted:
 		return "as it entered Todo by an approval and nothing blocks it"
 	case r.event == workflow.EventAutoApproved && toUXState(w, r.from, r.to):
