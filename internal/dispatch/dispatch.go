@@ -173,6 +173,9 @@ type Service struct {
 	// `/ai migrate` moves a ticket to it (boardsync.Service.EnsureVersionLabels, which cmd/harness gives
 	// it). Nil creates none, and a move to a version without its labels then fails.
 	EnsureVersionLabels func(ctx context.Context, ref workflow.Ref) error
+	// Step is told the name of each step of a dispatch as it starts; nil tells nobody. NewPlan sets it,
+	// to say which step is due.
+	Step func(name string)
 
 	// preflights holds the preflight outcomes of this job, by run base and subagent definitions (FR-12).
 	preflights map[preflightKey]preflight.Report
@@ -269,6 +272,7 @@ func repliedTo(comments []forge.Comment, bot string) map[int64]bool {
 // due on it, or on a ticket `/ai retry` asked for (resumeCommands). It returns how many commands it
 // answered.
 func (s *Service) HandleIssue(ctx context.Context, number int64) (int, error) {
+	s.enter(stepCommands)
 	ctx, closeTexts := s.openTexts(ctx) // the full texts of every agent call it makes (#466)
 	defer closeTexts()
 	comments, err := s.T.ListComments(ctx, number)

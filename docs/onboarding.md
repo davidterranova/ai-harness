@@ -100,7 +100,7 @@ runners:
     options: --privileged               # optional, after v0.16.0: the docker options of the container
     setup:                              # optional: commands run before the agents, in order
       - go install honnef.co/go/tools/cmd/staticcheck@2025.1
-  sync:                                 # the board-sync job (harness.yaml)
+  sync:                                 # the light jobs: board sync (harness.yaml), the decision before an agent job (agents.yaml)
     runs_on: ubuntu-latest
     container: ""                       # optional
 ```
@@ -108,6 +108,11 @@ runners:
 `harness onboard` writes the section from `--runs-on-agent`, `--runs-on-sync`, `--agent-container`, `--agent-container-options` and `--setup` (repeatable), and the workflows follow it. A change to `runners` takes effect when the workflows are rendered again, with `harness upgrade`. `ubuntu-latest` is a GitHub-hosted runner on GitHub, and a label of your own runners on Gitea.
 
 **What a runner needs.** On amd64 or arm64, `sh`, `curl`, `tar`, `git`, and `sha256sum` or `shasum`. The board-sync job runs on Linux or macOS. The agent job runs on **Linux only**, and also needs `bash` (the Claude Code installer runs in it), the repository's toolchain, and the sandbox's prerequisites: `bwrap` (the `bubblewrap` package) and user namespaces that `bwrap` may create ([The sandbox](usage.md#the-sandbox), and [below](#the-sandbox-on-the-agent-runner)). When `container` is set, the image needs the same tools, and the runner must be able to run containers. The first step of each job, *Install the harness*, downloads the release for the runner's system and architecture, checks it, and puts `harness` on the path. The Claude Code version the release pins is installed by the engine, in the agent job, only when an agent is about to run: most events start none, and the download is large (from 20 seconds to a few minutes). An install of the harness is kept in the runner's tool cache, so a runner that keeps its cache downloads a release once.
+
+**Give `runners.sync` a light runner of its own.** From a release after `v0.21.0`, each event of `agents.yaml` first runs a short decision job, `plan`, on `runners.sync`, and takes an agent runner only when work is due; the issue events of one ticket are merged, with at most one run in progress and one waiting ([The decision before an agent job](usage.md#the-decision-before-an-agent-job)). This means one more job on `runners.sync` per event, besides the board sync. It needs what the board-sync job needs: no `bwrap`, no toolchain and no Claude credential, on Linux or macOS. Two conditions:
+
+- The gain needs `runners.sync` to name other runners than `runners.agent`: with the same runners, the decisions take the agents' slots.
+- Agents no longer start while no `runners.sync` runner is available, since every event waits for its decision.
 
 **The toolchain** comes from one of three places:
 

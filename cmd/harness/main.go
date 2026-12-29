@@ -6,6 +6,7 @@
 //	harness sync-issue --issue <n>        bring one issue in line and move its card
 //	harness reconcile [--closed-since 24h] [--stale-after 70m] labels, boards, every recent issue, deferred runs, stale runs
 //	harness dispatch --issue <n> [--job-timeout 55m]  answer /ai commands and run the agent a ticket's state needs
+//	harness dispatch --plan --issue <n>   print due=true when a dispatch would do anything now, else due=false; writes nothing, runs no agent
 //	harness onboard [flags] <owner/repo>  prepare a repository for the harness (operator's token)
 //	harness onboard-request --issue <n> [--comment <id> | --opener <login>]  answer an onboarding request issue (the onboard workflow; operator's ONBOARD_* credentials)
 //	harness upgrade [flags] <owner/repo>  bring an onboarded repository to a newer release with one pull request (operator's token)
@@ -122,13 +123,14 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 	closedSince := fs.Duration("closed-since", 24*time.Hour, "reconcile: also sync issues closed within this duration")
 	staleAfter := fs.Duration("stale-after", 70*time.Minute, "reconcile: fail the runs still working after this long (the agents job stops at 55 minutes, and its agents and checks stop 5 minutes before: --job-timeout of dispatch)")
 	jobTimeout := fs.Duration("job-timeout", defaultJobTimeout, "dispatch: the agents job's time limit (its timeout-minutes). No agent or check runs past this time minus a 5-minute reserve, counted from the start of the command")
+	plan := fs.Bool("plan", false, "dispatch: only print whether work is due (due=true or due=false); nothing is written and no agent, sandbox or Claude credential is needed")
 	if err := fs.Parse(rest); err != nil {
 		return err
 	}
 	log := slog.New(slog.NewTextHandler(stderr, nil))
 
 	if cmd == "dispatch" {
-		return runDispatch(ctx, opt, *issue, *jobTimeout, time.Now(), stdout, log, getenv)
+		return runDispatch(ctx, opt, *issue, *jobTimeout, *plan, time.Now(), stdout, log, getenv)
 	}
 
 	cat, proj, err := loadConfig(opt)
@@ -379,39 +381,22 @@ func newNextActions(cat workflow.Catalog, proj project.Config, plans func(agent 
 
 // runDispatch answers /ai commands. It needs the agents but no project config (which, when there is
 // one, can choose the Claude credential), so it also works in a repository that is not onboarded yet.
-func runDispatch(ctx context.Context, opt options, issue int64, jobTimeout time.Duration, start time.Time, stdout io.Writer, log *slog.Logger, getenv func(string) string) error {
+// With plan, it only tells whether there is work (planDispatch).
+func runDispatch(ctx context.Context, opt options, issue int64, jobTimeout time.Duration, plan bool, start time.Time, stdout io.Writer, log *slog.Logger, getenv func(string) string) error {
 	if issue <= 0 {
 		return errors.New("dispatch: --issue is required")
+	}
+	if plan {
+		// A refused label change is logged as a failure by the step itself: every entry says why.
+		log = log.With("mode", "plan")
 	}
 	deadline, err := jobDeadline(start, jobTimeout)
 	if err != nil {
 		return err
 	}
 	log.Info("job deadline", "deadline", deadline.Format(time.RFC3339), "job_timeout", jobTimeout.String())
-	agents, err := agent.Load(os.DirFS(opt.harnessDir))
+	conf, err := loadDispatch(opt)
 	if err != nil {
-		return fmt.Errorf("agents: %w", err)
-	}
-	// The project config is read first: its claude.auth decides which credential the agents get, and
-	// a value it sets that is invalid, or a model it names that resolves to nothing, ends the job here,
-	// before any run.
-	var (
-		cat       workflow.Catalog
-		proj      project.Config
-		onboarded bool
-	)
-	if _, statErr := os.Stat(opt.projectFile); statErr == nil {
-		if cat, proj, err = loadConfig(opt); err != nil {
-			return err
-		}
-		if agents, err = forRepo(agents, proj, opt.projectFile); err != nil {
-			return err
-		}
-		onboarded = true
-	}
-	// Read once, here: the checkout is still the default branch, and a run may switch it to a pull
-	// request's branch, whose guidelines must not reach an agent.
-	if agents, err = withGuidelines(agents, opt.projectFile); err != nil {
 		return err
 	}
 	cfg, err := forgeConfig(getenv)
@@ -422,9 +407,13 @@ func runDispatch(ctx context.Context, opt options, issue int64, jobTimeout time.
 	if err != nil {
 		return err
 	}
-	bot, err := client.Login(ctx)
+	d, err := newDispatcher(ctx, client, conf, log, getenv)
 	if err != nil {
 		return err
+	}
+	d.Deadline, d.JobTimeout = deadline, jobTimeout
+	if plan {
+		return planDispatch(ctx, d, issue, stdout)
 	}
 	dir, err := os.Getwd()
 	if err != nil {
@@ -432,45 +421,30 @@ func runDispatch(ctx context.Context, opt options, issue int64, jobTimeout time.
 	}
 	// The sandbox's policy is settled here, once, from the project.yaml loaded above (TD-8), and probed
 	// before any agent call (TD-9).
-	sb, stopSandbox := startSandbox(ctx, proj.Sandbox.AllowDomains, sandbox.HostSystem(), issue, log)
+	sb, stopSandbox := startSandbox(ctx, conf.proj.Sandbox.AllowDomains, sandbox.HostSystem(), issue, log)
 	defer stopSandbox()
-	runner := sandboxedRunner(claudeRunner(agents.Claude, proj.Claude.Auth, os.Environ(), getenv, log), sb)
-	d := &dispatch.Service{
-		T: client, Agents: agents, Bot: bot, Log: log,
-		Runner: runner,
-		Mocks:  mockPublisher(client.Repo(), log, getenv),
-		Repo:   client.Repo(), Dir: dir,
-		AllowedUsers: allowedUsers(getenv),
-		Paused:       isTrue(getenv("HARNESS_PAUSED")),
-		RunURL:       client.RunURL(getenv("GITHUB_RUN_ID")),
-		RunID:        getenv("GITHUB_RUN_ID"),
-		Deadline:     deadline, JobTimeout: jobTimeout,
-		LabelJobs: startsLabelJobs(client.Kind()),
-		// Before the first agent call of each run base and subagent plan, at no Claude cost (#474).
-		Preflight: newPreflight(sb, proj.Checks),
-		// Before each agent call that relies on full texts, inside the job's sandbox (#548).
-		TextProbe: newTextProbe(sb),
-	}
+	d.Runner = sandboxedRunner(claudeRunner(conf.agents.Claude, conf.proj.Claude.Auth, os.Environ(), getenv, log), sb)
+	d.Mocks = mockPublisher(client.Repo(), log, getenv)
+	d.Dir = dir
+	// Before the first agent call of each run base and subagent plan, at no Claude cost (#474).
+	d.Preflight = newPreflight(sb, conf.proj.Checks)
+	// Before each agent call that relies on full texts, inside the job's sandbox (#548).
+	d.TextProbe = newTextProbe(sb)
 	work := gitops.Repo{
 		// Asked before each fetch and push: a GitHub App's token is renewed mid-run (G14).
 		Dir: dir, Credentials: client.GitCredentials,
 		// The auth header goes to the forge only, never to a host the checkout's .git/config names (TD-7).
 		ForgeURL:   cfg.URL,
-		AuthorName: bot, AuthorEmail: client.CommitEmail(bot),
+		AuthorName: d.Bot, AuthorEmail: client.CommitEmail(d.Bot),
 	}
 	// `/ai ask` on a pull request fetches its branch, onboarded or not.
 	d.Work = work
-	// Under `auto`, the engine merges a ready part, and works in a clone of its own for it (#695).
-	d.Merges, d.Copy = client, mergeCopy(cloneURL(cfg), client, log)
-	if onboarded {
-		d.States = &dispatch.StateRunner{Catalog: cat, Project: proj, Checks: newCheckRunner(sb), Work: work}
-		d.EnsureVersionLabels = boardsync.New(client, cat, proj, log).EnsureVersionLabels
+	// Under `auto`, the engine works in a clone of its own to merge a ready part (#695).
+	d.Copy = mergeCopy(cloneURL(cfg), client, log)
+	if conf.onboarded {
+		d.States = &dispatch.StateRunner{Catalog: conf.cat, Project: conf.proj, Checks: newCheckRunner(sb), Work: work}
 	}
-	n, err := d.HandleIssue(ctx, issue)
-	if err != nil {
-		return err
-	}
-	ticket, ran, err := runIssue(ctx, d, issue)
+	n, ticket, ran, err := runSteps(ctx, d, issue)
 	if err != nil {
 		return err
 	}
@@ -480,6 +454,92 @@ func runDispatch(ctx context.Context, opt options, issue int64, jobTimeout time.
 	}
 	_, err = fmt.Fprintf(stdout, "#%d: answered %d command(s); ticket #%d, state agent ran: %t\n", issue, n, ticket, ran)
 	return err
+}
+
+// dispatchConfig is the configuration of a dispatch, with or without --plan.
+type dispatchConfig struct {
+	agents agent.Config
+	cat    workflow.Catalog
+	proj   project.Config
+	// onboarded tells whether the repository has a project.yaml: without one, cat and proj are empty.
+	onboarded bool
+}
+
+// loadDispatch reads the agents, the project config and the repository's guidelines, before any run.
+func loadDispatch(opt options) (dispatchConfig, error) {
+	var c dispatchConfig
+	var err error
+	if c.agents, err = agent.Load(os.DirFS(opt.harnessDir)); err != nil {
+		return c, fmt.Errorf("agents: %w", err)
+	}
+	// The project config is read first: its claude.auth decides which credential the agents get, and
+	// a value it sets that is invalid, or a model it names that resolves to nothing, ends the job here,
+	// before any run.
+	if _, statErr := os.Stat(opt.projectFile); statErr == nil {
+		if c.cat, c.proj, err = loadConfig(opt); err != nil {
+			return c, err
+		}
+		if c.agents, err = forRepo(c.agents, c.proj, opt.projectFile); err != nil {
+			return c, err
+		}
+		c.onboarded = true
+	}
+	// Read once, here: the checkout is still the default branch, and a run may switch it to a pull
+	// request's branch, whose guidelines must not reach an agent.
+	c.agents, err = withGuidelines(c.agents, opt.projectFile)
+	return c, err
+}
+
+// newDispatcher is the part of the dispatcher that needs the platform and the configuration only: no
+// sandbox, no Claude credential and no working copy, which runDispatch adds and --plan does without.
+func newDispatcher(ctx context.Context, client forge.Forge, c dispatchConfig, log *slog.Logger, getenv func(string) string) (*dispatch.Service, error) {
+	bot, err := client.Login(ctx)
+	if err != nil {
+		return nil, err
+	}
+	d := &dispatch.Service{
+		// Under `auto`, the engine merges a ready part (#695).
+		T: client, Merges: client, Agents: c.agents, Bot: bot, Log: log, Repo: client.Repo(),
+		AllowedUsers: allowedUsers(getenv),
+		Paused:       isTrue(getenv("HARNESS_PAUSED")),
+		RunURL:       client.RunURL(getenv("GITHUB_RUN_ID")),
+		RunID:        getenv("GITHUB_RUN_ID"),
+		LabelJobs:    startsLabelJobs(client.Kind()),
+	}
+	if c.onboarded {
+		d.States = &dispatch.StateRunner{Catalog: c.cat, Project: c.proj}
+		d.EnsureVersionLabels = boardsync.New(client, c.cat, c.proj, log).EnsureVersionLabels
+	}
+	return d, nil
+}
+
+// planDispatch is `harness dispatch --plan` (#712): it runs the steps of the dispatch with every write
+// refused, and prints one line, due=true when one was refused, else due=false. A step that failed on a
+// read leaves the question open when nothing was refused: it prints nothing and returns the error, so
+// the workflow cannot take it for "not due".
+func planDispatch(ctx context.Context, d *dispatch.Service, issue int64, stdout io.Writer) error {
+	plan, guarded := dispatch.NewPlan(d)
+	_, _, _, err := runSteps(ctx, guarded, issue)
+	due, step, operation := plan.Due()
+	if err != nil {
+		if !due {
+			return fmt.Errorf("dispatch --plan: cannot tell whether work is due on #%d: %w", issue, err)
+		}
+		d.Log.Info("the steps ended early", "issue", issue, "error", err)
+	}
+	d.Log.Info("dispatch planned", "issue", issue, "due", due, "step", step, "operation", operation)
+	_, err = fmt.Fprintf(stdout, "due=%t\n", due)
+	return err
+}
+
+// runSteps runs every step of a dispatch: the commands of the issue, then runIssue. It returns the
+// number of commands answered, then what runIssue returns.
+func runSteps(ctx context.Context, d *dispatch.Service, issue int64) (answered int, ticket int64, ran bool, err error) {
+	if answered, err = d.HandleIssue(ctx, issue); err != nil {
+		return answered, 0, false, err
+	}
+	ticket, ran, err = runIssue(ctx, d, issue)
+	return answered, ticket, ran, err
 }
 
 // issueRunner is what runIssue needs of the dispatcher.

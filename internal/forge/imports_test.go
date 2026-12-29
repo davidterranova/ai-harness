@@ -137,10 +137,10 @@ func TestOnlyTheUpgradeMerges(t *testing.T) {
 // platformName matches a platform's name, in any case.
 var platformName = regexp.MustCompile(`(?i)gitea|github`)
 
-// actionsContext is the github context of Actions expressions, and the files a step writes variables
+// actionsContext is the github context of Actions expressions, and the files a step writes variables, outputs
 // and paths for later steps to, which both platforms speak. It names its fields, so that a URL such as
 // github.com still counts as naming a platform.
-var actionsContext = regexp.MustCompile(`\bgithub\.(event_name|event|server_url|repository|run_id|sha|ref)\b|\bGITHUB_(ENV|PATH)\b`)
+var actionsContext = regexp.MustCompile(`\bgithub\.(event_name|event|server_url|repository|run_id|sha|ref)\b|\bGITHUB_(ENV|OUTPUT|PATH)\b`)
 
 // neutral drops what may name a platform without tying the code to one: the Actions context, and
 // the list of every platform's CI directory.

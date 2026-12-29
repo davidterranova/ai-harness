@@ -141,6 +141,10 @@ const LastWithoutProposals = "v0.15.2"
 // LastWithoutOptions is the last release whose engine refuses runners.agent.options.
 const LastWithoutOptions = "v0.16.0"
 
+// LastWithoutPlan is the last release whose engine has no `harness dispatch --plan`: a repository that
+// installs it gets an agents workflow with no decision job (#712).
+const LastWithoutPlan = "v0.21.0"
+
 // Newer reports whether version is a release after than; false when either is not a release.
 func Newer(version, than string) bool {
 	a, b := releaseVersion.FindStringSubmatch(version), releaseVersion.FindStringSubmatch(than)
@@ -684,6 +688,7 @@ type renderData struct {
 	App            bool   // the bot is a GitHub App, whose id and key the jobs pass on
 	DefaultBranch  string
 	Agent, Sync    runnerView
+	Plan           bool   // the release can decide whether work is due, on the sync runner
 	ClaudeAuth     string // the credential mode, from project.yaml
 	ClaudeSecret   string // the secret and variable that carry it
 	Version        string // the release the jobs install
@@ -715,7 +720,7 @@ func Render(p forge.Platform, cat workflow.Catalog, proj project.Config, opt Opt
 	data := renderData{ClaudeAuth: claudeAuth, ClaudeSecret: agent.SecretFor(claudeAuth), Kind: p.Kind(), DefaultBranch: defaultBranch, Project: proj,
 		Agent: newRunnerView(proj.AgentRunner()), Sync: newRunnerView(proj.SyncRunner()),
 		Version: opt.Version, SumsSHA256: opt.SumsSHA256, DownloadURL: DefaultDownloadURL, DownloadSecret: DownloadTokenSecret,
-		App: p.Kind() == forge.KindGitHub}
+		App: p.Kind() == forge.KindGitHub, Plan: Newer(opt.Version, LastWithoutPlan)}
 	var err error
 	if data.Agent, err = data.Agent.withSandbox(p.Kind(), proj.AgentRunner()); err != nil {
 		return nil, err

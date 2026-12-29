@@ -272,6 +272,7 @@ func (s *Service) changesRequested(reviews []forge.Review) bool {
 // nothing and are logged. A refusal is told on the part, once for each head. An error is logged and
 // returned, with no comment.
 func (s *Service) MergeReady(ctx context.Context, ticket int64) error {
+	s.enter(stepMerge)
 	s.ran = slices.DeleteFunc(s.ran, func(n int64) bool { return n == ticket })
 	if s.Merges == nil || s.States == nil {
 		return nil
