@@ -1,6 +1,6 @@
 # Plan: a UX designer in the ticket flow (`feature@12`)
 
-Status: **draft.** Nothing is built. No question is open.
+Status: **built and released** (v0.17.0 and v0.17.1). The proof on the two repositories is in progress (WP 10).
 
 ## Why
 
@@ -86,18 +86,20 @@ Start order: 1 and 8 at once, then 2 and 3 in parallel, then 4, then 5 and 6, th
 ## Acceptance criteria
 
 - [ ] A UI ticket is asked at least one layout question with wireframe options; a ticket with no interface is asked none. Verified with `make test-claude-it` and `harness eval`, under the repository's keep rule for prompt changes (WP 1).
-- [ ] `light` adds one critique to the refinement report; `none` adds no run and no cost. In-memory forge tests (WP 2).
-- [ ] `required` reaches `UX` by `/ai approve`, and by the engine under `auto`; the engine approves a UX round itself only under `auto`, on `feature@13` and later, when the round is clean and follows a person's answers (UX4). Tests (WP 4, #664).
-- [ ] `/ai fix` in `UX` gives a new round; the implementer's and reviewer's tasks hold the `UX-n`. Tests (WP 4, 6).
+- [x] `light` adds one critique to the refinement report; `none` adds no run and no cost. In-memory forge tests (WP 2).
+- [x] `required` reaches `UX` by `/ai approve`, and by the engine under `auto`; the engine approves a UX round itself only under `auto`, on `feature@13` and later, when the round is clean and follows a person's answers (UX4). Tests (WP 4, #664).
+- [x] `/ai fix` in `UX` gives a new round; the implementer's and reviewer's tasks hold the `UX-n`. Tests (WP 4, 6).
 - [ ] A mock-up link in a report opens on a phone and the page cannot make a network request. Checked by hand in WebKit at iPhone width (WP 5, 8).
 - [ ] Closing the ticket removes its objects; with the close event dropped, the next reconcile removes them. A fake S3 server in tests, then once on the real store (WP 3).
 - [ ] From outside the local network, the S3 route reaches the mock-up bucket only: another bucket is refused, listing and writing without the keys are refused, and a page read through it carries the `Content-Security-Policy`. Checked by hand (WP 8).
-- [ ] No store key appears in the environment of an agent's command or a check. Test (WP 3).
-- [ ] With no store configured, every step works with text wireframes and no error. Test (WP 5).
-- [ ] A repository that enables neither `feature@12` nor `refinement.ux` behaves as before. Tests.
+- [x] No store key appears in the environment of an agent's command or a check. Test (WP 3).
+- [x] With no store configured, every step works with text wireframes and no error. Test (WP 5).
+- [x] A repository that enables neither `feature@12` nor `refinement.ux` behaves as before. Tests.
 - [ ] On `userstore` and on `local-k3s`, one real UI ticket goes from issue to merged pull request through the `UX` state (WP 10).
 
 ## Status
+
+Real-CLI runs: the `designer` and `ux-critic` tests (`internal/dispatch/ux_it_test.go`) passed once on 2026-12-29 without the job's sandbox or a shell tool. `make test-claude-it` and `harness eval` for the prompt changes of WP 1 have no recorded run.
 
 | WP | Depends on | Branch | Status | PR |
 |---|---|---|---|---|
@@ -109,8 +111,8 @@ Start order: 1 and 8 at once, then 2 and 3 in parallel, then 4, then 5 and 6, th
 | 6 | 4 | `feat/ux-designer-wp6-binding` | released in v0.17.0; no real-CLI run recorded | #648 |
 | 7 | 3 | `feat/ux-designer-wp7-onboarding` | released in v0.17.0; no real-CLI run recorded | #645 |
 | 8 | – | cluster repository | done: merged; keyless listing refused (403) | local-k3s#366 |
-| 9 | 5 | `feat/ux-png-previews` | engine done; no repository has a render command yet | |
-| 10 | 7, 8 |  | in progress: both repositories on v0.17.0; store settings, then one real UI ticket each |  |
+| 9 | 5 | `feat/ux-png-previews` | released in v0.17.1; `userstore` renders since its v0.18.0 upgrade; no picture seen on a ticket yet | #652, userstore#86, userstore#87 |
+| 10 | 7, 8 |  | in progress: both repositories on v0.18.0 with the store settings and `refinement.ux: on`; `userstore` #85 is through the `UX` state, its pull request open; no `local-k3s` ticket yet | userstore#88 |
 
 **Change made in WP 5 (to confirm).** The designer puts each mock-up in its report, under a `MOCKUP: <name>.html` line, instead of writing files into a `HARNESS_MOCKS` directory. The agent needs no write access and the sandbox does not change. The `.html` and limits of the contract are kept; `.png` files are made by the engine in WP 9.
 
