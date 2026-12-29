@@ -8,7 +8,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"strconv"
 )
 
 // The widths a mock-up is rendered at: a phone, shown in the comment, and a desktop, linked.
@@ -16,6 +15,9 @@ const (
 	phoneWidth   = 390
 	desktopWidth = 1280
 )
+
+// mockupWidths are the widths the engine publishes, which the designer checks too (pictureRules).
+var mockupWidths = []int{phoneWidth, desktopWidth}
 
 var pngMagic = []byte("\x89PNG\r\n\x1a\n")
 
@@ -40,10 +42,9 @@ func (r *stateRun) preview(ctx context.Context, name, html string) (string, erro
 		return "", fmt.Errorf("write %s: %w", page, err)
 	}
 	urls := map[int]string{}
-	for _, width := range []int{phoneWidth, desktopWidth} {
-		picture := name + "-" + strconv.Itoa(width) + ".png"
-		rel := filepath.Base(dir)
-		command := fmt.Sprintf("%s %s %s %d", s.States.Project.MocksRender, filepath.Join(rel, page), filepath.Join(rel, picture), width)
+	for _, width := range mockupWidths {
+		picture := pictureName(name, width)
+		command := renderCommand(s.States.Project.MocksRender, filepath.Base(dir), name, width)
 		if out, err := s.runCheck(ctx, command); err != nil {
 			return "", fmt.Errorf("render at %d px: %w: %s", width, err, clip(out, 500))
 		}

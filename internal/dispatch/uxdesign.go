@@ -168,8 +168,8 @@ func (r *stateRun) uxTask(base string) task {
 	if current, ok := currentUX(r.is.Body); ok {
 		t = append(t, clipped(designPart, rankDesign, "\n### Current interface design\n\nStart from it, as a person may have edited it, and change what the discussion asks for.\n\n", current, noLimit, "\n").rewritten())
 	}
-	if r.s.Mocks != nil {
-		t = append(t, fixed(instructionsPart, "", mockupRules))
+	if rules := r.mockupTask(); rules != "" {
+		t = append(t, fixed(instructionsPart, "", rules))
 	}
 	t = append(t, originalSection("\n### Original request\n\n", original), discussionSection(r.comments))
 	return t.and(answerSection(r.answer)...)
@@ -183,6 +183,7 @@ func (r *stateRun) designUX(ctx context.Context) error {
 		return err
 	}
 	defer done()
+	defer r.s.removePictures(r.is.Number, r.agent) // runs before done, whose Discard restores a tracked path of that name
 	return r.runReport(ctx, r.uxTask(base), "interface design",
 		"Finish with the full report in the format of the task: a `SUMMARY:` line, then `INTERFACE:` with every section of the template.",
 		func(text string) ([]string, func() error, error) {
@@ -247,6 +248,9 @@ func (r *stateRun) deliverUX(ctx context.Context, rep uxReportText) error {
 		b.WriteString("\n\nThe description now holds the interface design: its UX-n decisions bind the agents that build and review.\n")
 	} else {
 		b.WriteString("\n\nThe description now holds the interface design. Comment `/ai fix <what to change>` for another round, or `/ai approve` to accept it: its UX-n decisions then bind the agents that build and review.\n")
+	}
+	if warnings := warningLines(tldr); warnings != "" && s.checksPictures(r.agent) {
+		b.WriteString("\n" + warnings + "\n")
 	}
 	if links != "" {
 		b.WriteString("\n" + links + "\n")
