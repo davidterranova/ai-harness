@@ -8,9 +8,9 @@
 {{ with resources.Get "css/site.css" | fingerprint -}}
 <link rel="stylesheet" href="{{ .RelPermalink }}">
 {{- end }}
-{{ with resources.Get "js/site.js" | fingerprint -}}
-<script src="{{ .RelPermalink }}" defer></script>
-{{- end }}
+{{ range slice "js/site.js" "js/search.js" -}}
+<script src="{{ (resources.Get . | fingerprint).RelPermalink }}" defer></script>
+{{ end -}}
 </head>
 <body>
 <a class="skip" href="#main-content">Skip to content</a>
@@ -22,6 +22,8 @@
     {{ partial "menu.html" . }}
   </details>
   <a class="logo" href="{{ site.Home.RelPermalink }}">AI Harness</a>
+  {{/* js/search.js shows it: without a script there is no search. */ -}}
+  <button class="search-button" type="button" aria-haspopup="dialog" hidden>Search</button>
 </header>
 <div class="columns">
   <div class="menu-column">{{ partial "menu.html" . }}</div>
@@ -34,6 +36,7 @@
   <p>Release {{ partialCached "release.html" . }} · <a href="{{ site.Params.releases }}">All releases</a></p>
   <p><a href="{{ site.Params.source }}">Source on GitHub</a></p>
 </footer>
+{{ partial "search-panel.html" . }}
 {{/* Here and not in the head: the page above must be rendered to know that it holds a diagram. */ -}}
 {{ if .Store.Get "diagram" -}}
 {{ range slice "mermaid/mermaid.min.js" "js/diagrams.js" -}}

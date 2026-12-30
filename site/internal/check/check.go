@@ -1,9 +1,10 @@
 // Package check reads the built site and lists what a visitor would find broken: a link that leads nowhere,
-// and a resource loaded from another host (TD-8 of #757).
+// a resource loaded from another host, and a page that the search does not find (TD-8 of #757).
 package check
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -49,6 +50,52 @@ func (s Site) Problems() ([]string, error) {
 		slices.Sort(found)
 		for _, f := range slices.Compact(found) {
 			problems = append(problems, at.Path+": "+f)
+		}
+	}
+	missing, err := c.search()
+	if err != nil {
+		return nil, err
+	}
+	return append(problems, missing...), nil
+}
+
+const (
+	searchData = "search.json" // the search data, by its path in the site
+	notFound   = "404.html"    // the page for an unknown address, the only one that the search leaves out
+)
+
+// search lists the problems of the search data: a page that it does not cover, and a record that leads
+// nowhere.
+func (c *checker) search() ([]string, error) {
+	at := c.address.ResolveReference(&url.URL{Path: searchData})
+	text, err := fs.ReadFile(c.Files, searchData)
+	if errors.Is(err, fs.ErrNotExist) {
+		return []string{at.Path + ": the site has no search data"}, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read the search data: %w", err)
+	}
+	var records []struct {
+		URL string `json:"url"`
+	}
+	if err := json.Unmarshal(text, &records); err != nil {
+		return []string{fmt.Sprintf("%s: the search data cannot be read: %v", at.Path, err)}, nil
+	}
+	var problems []string
+	covered := map[string]bool{notFound: true}
+	for _, r := range records {
+		if p := c.link(at, r.URL); p != "" {
+			problems = append(problems, at.Path+": "+p)
+			continue
+		}
+		if u, err := at.Parse(r.URL); err == nil && host(u) == host(c.address) {
+			file, _ := c.file(u)
+			covered[file] = true
+		}
+	}
+	for _, name := range c.names {
+		if c.pages[name] != nil && !covered[name] {
+			problems = append(problems, c.address.Path+strings.TrimSuffix(name, "index.html")+": the page is missing from the search data")
 		}
 	}
 	return problems, nil

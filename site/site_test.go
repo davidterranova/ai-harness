@@ -4,6 +4,7 @@ package site
 
 import (
 	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"io/fs"
 	"net/url"
@@ -203,6 +204,10 @@ func attr(n *html.Node, key string) string {
 		}
 	}
 	return ""
+}
+
+func has(n *html.Node, key string) bool {
+	return slices.ContainsFunc(n.Attr, func(a html.Attribute) bool { return a.Key == key })
 }
 
 func text(n *html.Node) string {
@@ -509,6 +514,10 @@ func TestNothingIsLoadedFromAnotherHost(t *testing.T) {
 			}
 			continue
 		}
+		if strings.HasPrefix(name, "js/search.") {
+			// Its one request is for the search data, whose address TestSearchPanel checks.
+			text = strings.Replace(text, "fetch(searchPanel.dataset.records)", "", 1)
+		}
 		if path.Ext(name) == ".js" && regexp.MustCompile(`https?:|fetch|import|XMLHttpRequest`).MatchString(text) {
 			t.Errorf("%s makes a request", name)
 		}
@@ -569,8 +578,15 @@ func TestNavigationNeedsNoScript(t *testing.T) {
 		if menu.Data != "details" || text(one(t, menu, "summary", tag("summary"))) == "" || len(all(menu, tag("a"))) == 0 {
 			t.Errorf("%s: the menu does not open with HTML alone", name)
 		}
-		if n := all(doc, func(n *html.Node) bool { return attr(n, "hidden") != "" || n.Data == "button" }); len(n) > 0 {
-			t.Errorf("%s: %d elements need a script", name, len(n))
+		// EC-7 of #763: only the search needs a script, and nothing of it shows without one.
+		for _, n := range all(doc, func(n *html.Node) bool { return has(n, "hidden") || n.Data == "button" }) {
+			hiddenSearch := class("search-button")(n) && has(n, "hidden")
+			if !hiddenSearch && !class("search-close")(n) {
+				t.Errorf("%s: a <%s class=%q> needs a script", name, n.Data, attr(n, "class"))
+			}
+		}
+		if panel := one(t, doc, "dialog", tag("dialog")); has(panel, "open") || len(all(panel, class("search-close"))) != 1 {
+			t.Errorf("%s: the search panel shows without a script, or has no button to close it", name)
 		}
 	}
 	var got []string
@@ -676,7 +692,7 @@ func TestMermaidIsLoadedOnPagesWithADiagram(t *testing.T) {
 	for _, name := range htmlPages(files) {
 		var got, want []string
 		for _, s := range all(page(t, files, name), tag("script")) {
-			if src := attr(s, "src"); !strings.HasPrefix(src, "/js/site.") {
+			if src := attr(s, "src"); !strings.HasPrefix(src, "/js/site.") && !strings.HasPrefix(src, "/js/search.") {
 				got = append(got, src)
 			}
 		}
@@ -793,6 +809,112 @@ func TestMermaidFileIsTheRecordedOne(t *testing.T) {
 	version := regexp.MustCompile(`\| Version \| (\S+) \|`).FindStringSubmatch(record)
 	if version == nil || !strings.Contains(library, `"`+version[1]+`"`) {
 		t.Errorf("the file is not of the recorded version %q", version)
+	}
+}
+
+// searchRecord is a record of the search data: a section of a page.
+type searchRecord struct{ Page, Section, URL, Text string }
+
+func searchRecords(t *testing.T, files map[string]string) []searchRecord {
+	t.Helper()
+	var records []searchRecord
+	if err := json.Unmarshal([]byte(files["search.json"]), &records); err != nil {
+		t.Fatalf("read the search data: %v", err)
+	}
+	return records
+}
+
+// AC-2 and AC-9 of #763: the search data holds each section of each page, a new page included, as plain text.
+func TestSearchData(t *testing.T) {
+	files := build(t, map[string]string{"docs/usage/a-new-page.md": "# A `new` page\n\nIntro with a [link](tickets.md).\n\n" +
+		"## Samples & `<tags>`\n\n```sh\necho \"<b>$1</b>\" && ls\n```\n\n---\n\nAfter the line.\n\n| A | B |\n|---|---|\n| one | two |\n\n" +
+		"### Empty\n\n### Last\n\n- item\n- *other*\n"})
+	records := searchRecords(t, files)
+
+	var got []searchRecord
+	covered := map[string]bool{}
+	for _, r := range records {
+		covered[r.URL] = true
+		if strings.HasPrefix(r.URL, "/docs/usage/a-new-page/") {
+			got = append(got, r)
+		}
+	}
+	const address = "/docs/usage/a-new-page/#"
+	want := []searchRecord{
+		{"A new page", "A new page", address + "a-new-page", "Intro with a link."},
+		{"A new page", "Samples & <tags>", address + "samples--tags", `echo "<b>$1</b>" && ls After the line. A B one two`},
+		{"A new page", "Empty", address + "empty", ""},
+		{"A new page", "Last", address + "last", "item other"},
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("the records of the new page are %q\nwant %q", got, want)
+	}
+
+	sections := 0
+	for _, name := range htmlPages(files) {
+		if name == "404.html" {
+			continue // A-1 of #763
+		}
+		for _, h := range all(one(t, page(t, files, name), "main", tag("main")), tag("h1", "h2", "h3", "h4", "h5", "h6")) {
+			sections++
+			if address := "/" + strings.TrimSuffix(name, "index.html") + "#" + attr(h, "id"); !covered[address] {
+				t.Errorf("the search data lacks %s", address)
+			}
+		}
+	}
+	if len(records) != sections {
+		t.Errorf("the search data holds %d records, want one for each of the %d sections", len(records), sections)
+	}
+}
+
+// AC-9 and AC-19 of #763: results open in a panel of the current page, on every page, with a message for each
+// state. No browser runs here, so this reads the markup and the script.
+func TestSearchPanel(t *testing.T) {
+	files := build(t, nil)
+	name, script := asset(t, files, "js/search.")
+	for _, p := range htmlPages(files) { // TestEachReferenceFileIsAPage holds that none is a results page
+		doc := page(t, files, p)
+		one(t, doc, "search script", func(n *html.Node) bool { return attr(n, "src") == "/"+name })
+		one(t, one(t, doc, "header", tag("header")), "search button", class("search-button"))
+		panel := one(t, doc, "dialog", tag("dialog"))
+		if attr(panel, "aria-label") == "" || attr(one(t, panel, "field", tag("input")), "aria-label") == "" {
+			t.Errorf("%s: the panel or its field has no name", p)
+		}
+		if got := attr(panel, "data-records"); got != "/search.json" {
+			t.Errorf("%s: the search data is at %q", p, got)
+		}
+		for _, c := range []string{"search-message", "search-more"} {
+			if attr(one(t, panel, c, class(c)), "role") != "status" {
+				t.Errorf("%s: the text of %s is not announced", p, c)
+			}
+		}
+	}
+	for _, want := range []string{
+		`"Type a word, for example: budget"`,
+		`"Loading the search…"`,
+		"`No result for \"${query}\". Try another word, or use the menu.`",
+		`"Search is unavailable. Use the menu to find a page."`,
+		"`Showing ${searchLimit} of ${found.length}. Add a word to narrow the list.`",
+		`const searchLimit = 20;`,
+		`searchButton.hidden = false;`,
+		`searchPanel.showModal();`, // a modal dialog closes on Escape
+		`searchField.focus();`,
+		`searchPanel.close();`,
+		`if (result && menu) menu.open = false;`,       // UX-23: the phone menu does not cover the section
+		`searchButton.focus({ preventScroll: true });`, // what closing gives the focus back to
+		`if (event.key !== "Tab") return;`,             // Tab stays in the panel
+		`to.focus();`,
+	} {
+		if !strings.Contains(script, want) {
+			t.Errorf("the script lacks %s", want)
+		}
+	}
+	if m := regexp.MustCompile(`"cancel"|"Escape"`).FindString(script); m != "" {
+		t.Errorf("the script changes what Escape does: %s", m)
+	}
+	// NFR-1: the text of the data never runs as HTML.
+	if m := regexp.MustCompile(`innerHTML|outerHTML|insertAdjacentHTML|setHTML|document\.write|DOMParser|createContextualFragment|srcdoc|eval\(|Function\(`).FindString(script); m != "" {
+		t.Errorf("the script inserts HTML: %s", m)
 	}
 }
 
@@ -1069,7 +1191,8 @@ func TestReferenceFiles(t *testing.T) {
 	}
 }
 
-// AC-15, AC-18: one palette with a dark set the device picks, system fonts, a text logo and no button.
+// AC-15, AC-18: one palette with a dark set the device picks, system fonts, a text logo and no button for
+// the mode: the header's only button is the search.
 func TestIdentity(t *testing.T) {
 	files := build(t, nil)
 	style := regexp.MustCompile(`(?s)/\*.*?\*/`).ReplaceAllString(css(t, files), "")
@@ -1092,7 +1215,7 @@ func TestIdentity(t *testing.T) {
 		t.Errorf("a colour is defined outside the palette: %q", m)
 	}
 	for _, m := range regexp.MustCompile(`font(?:-family)?: ([^;]*);`).FindAllStringSubmatch(style, -1) {
-		if !strings.HasSuffix(m[1], "system-ui, sans-serif") && m[1] != "ui-monospace, monospace" {
+		if !strings.HasSuffix(m[1], "system-ui, sans-serif") && m[1] != "ui-monospace, monospace" && m[1] != "inherit" {
 			t.Errorf("%q is no system font", m[1])
 		}
 	}
@@ -1101,8 +1224,10 @@ func TestIdentity(t *testing.T) {
 		if got := text(one(t, header, "logo", class("logo"))); got != "AI Harness" {
 			t.Errorf("%s: the logo is %q", name, got)
 		}
-		if n := all(header, tag("img", "svg", "picture", "button", "input", "select")); len(n) > 0 {
-			t.Errorf("%s: the header holds a <%s>", name, n[0].Data)
+		for _, n := range all(header, tag("img", "svg", "picture", "button", "input", "select")) {
+			if !class("search-button")(n) {
+				t.Errorf("%s: the header holds a <%s>", name, n.Data)
+			}
 		}
 	}
 }
