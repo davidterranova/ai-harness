@@ -284,25 +284,64 @@ func TestHugoIsOnlyInTheSiteModule(t *testing.T) {
 	}
 }
 
-// AC-2: a new page needs no other change; the menu keeps the order of the table of contents.
-func TestMenu(t *testing.T) {
-	files := build(t, map[string]string{"docs/usage/a-new-page.md": "# A `new` page\n\nText.\n"})
-	doc := page(t, files, "docs/usage/a-new-page/index.html")
+// siteMenus gives the two copies of the site's menu on a page: the folded one and the column.
+func siteMenus(t *testing.T, doc *html.Node) []*html.Node {
+	t.Helper()
 	menus := all(doc, func(n *html.Node) bool { return n.Data == "nav" && attr(n, "aria-label") == "Site" })
 	if len(menus) != 2 {
 		t.Fatalf("found %d menus, want the folded one and the column", len(menus))
 	}
-	want := []string{
+	return menus
+}
+
+var usageLink = regexp.MustCompile(`\]\((usage/[^)#\s]+\.md)\)`)
+
+// referenceMenu gives the addresses the menu must list under "Reference", read from the sources so that a
+// new page needs no change here: the index, the pages in the order of its table of contents, the other
+// pages of docs/usage/ (those of the repository and added) by name, onboarding and the release notes.
+func referenceMenu(t *testing.T, added ...string) []string {
+	t.Helper()
+	_, contents, found := strings.Cut(read(t, "docs/usage.md"), "\n## Table of contents\n")
+	if !found {
+		t.Fatal("docs/usage.md has no table of contents")
+	}
+	contents, _, _ = strings.Cut(contents, "\n## ")
+	sources := []string{"docs/usage.md"}
+	add := func(source string) {
+		if !slices.Contains(sources, source) {
+			sources = append(sources, source)
+		}
+	}
+	for _, link := range usageLink.FindAllStringSubmatch(contents, -1) {
+		add("docs/" + link[1])
+	}
+	if len(sources) == 1 {
+		t.Fatal("the table of contents of docs/usage.md lists no page")
+	}
+	pages := slices.DeleteFunc(append(references(t), added...), func(source string) bool {
+		return !strings.HasPrefix(source, "docs/usage/")
+	})
+	slices.Sort(pages)
+	for _, source := range pages {
+		add(source)
+	}
+	var addresses []string
+	for _, source := range append(sources, "docs/onboarding.md", "docs/releases.md") {
+		addresses = append(addresses, "/"+strings.TrimSuffix(source, ".md")+"/")
+	}
+	return addresses
+}
+
+// AC-2: a new page needs no other change; the menu keeps the order of the table of contents.
+func TestMenu(t *testing.T) {
+	const added = "docs/usage/a-new-page.md"
+	files := build(t, map[string]string{added: "# A `new` page\n\nText.\n"})
+	want := append([]string{
 		"/how-to/onboard-github/", "/how-to/onboard-gitea/",
 		"/how-to/ship-a-feature/", "/how-to/fix-a-bug/", "/how-to/split-a-big-ticket/",
 		"/how-to/review-and-rework/", "/how-to/control-cost/", "/how-to/upgrade/",
-		"/docs/usage/", "/docs/usage/tickets/", "/docs/usage/commands/", "/docs/usage/feature-workflow/",
-		"/docs/usage/split-tickets/", "/docs/usage/other-workflows/", "/docs/usage/involvement-level/",
-		"/docs/usage/review/", "/docs/usage/limits-and-cost/", "/docs/usage/troubleshooting/",
-		"/docs/usage/security/", "/docs/usage/configuration/", "/docs/usage/operators/",
-		"/docs/usage/a-new-page/", "/docs/onboarding/", "/docs/releases/",
-	}
-	for _, menu := range menus {
+	}, referenceMenu(t, added)...)
+	for _, menu := range siteMenus(t, page(t, files, output(added))) {
 		if got, want := texts(all(menu, tag("p"))), []string{"Get started", "How-tos", "Reference"}; !slices.Equal(got, want) {
 			t.Errorf("the groups of the menu are %q, want %q", got, want)
 		}
@@ -321,6 +360,38 @@ func TestMenu(t *testing.T) {
 		}
 		if !slices.Equal(current, []string{"A new page"}) {
 			t.Errorf("the current page of the menu is %q", current)
+		}
+	}
+}
+
+// AC-2: the order of the reference on a fixed table of contents, whatever the real pages are: the listed
+// pages in the table's order, then the others by name, then onboarding and the release notes.
+func TestMenuFollowsTheTableOfContents(t *testing.T) {
+	files := build(t, map[string]string{
+		"docs/usage.md": "# Using the harness\n\nSee [D](usage/fixture-d.md).\n\n## Table of contents\n\n" +
+			"- **[C](usage/fixture-c.md)**: text.\n  - [One](usage/fixture-c.md#one)\n- **[A](usage/fixture-a.md)**: text.\n\n" +
+			"## After\n\nSee [E](usage/fixture-e.md).\n",
+		"docs/usage/fixture-a.md": "# A\n",
+		"docs/usage/fixture-b.md": "# B\n",
+		"docs/usage/fixture-c.md": "# C\n\n## One\n",
+		"docs/usage/fixture-d.md": "# D\n",
+		"docs/usage/fixture-e.md": "# E\n",
+	})
+	want := []string{
+		"/docs/usage/", "/docs/usage/fixture-c/", "/docs/usage/fixture-a/",
+		"/docs/usage/fixture-b/", "/docs/usage/fixture-d/", "/docs/usage/fixture-e/",
+		"/docs/onboarding/", "/docs/releases/",
+	}
+	for _, menu := range siteMenus(t, page(t, files, "docs/usage/index.html")) {
+		var got []string
+		for _, a := range all(menu, tag("a")) {
+			// The real pages of docs/usage/ are in the build too: the fixture does not list them.
+			if href := attr(a, "href"); slices.Contains(want, href) {
+				got = append(got, href)
+			}
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("the menu lists %q\nwant %q", got, want)
 		}
 	}
 }
