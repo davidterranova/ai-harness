@@ -358,8 +358,9 @@ func collaborator(ctx context.Context, f forge.Admin, _ forge.RepoInfo, opt Opti
 }
 
 // workflowPush reports, on GitHub, whether the App may push workflow files, which `/ai apply-ci`
-// needs. It is a to-do, never a failure: a repository without the permission works, and only that
-// command refuses. A Gitea bot's token needs nothing, so nothing is reported there.
+// needs, and so does a merge that carries a workflow file, such as the trunk's into a parent branch
+// (#737). It is a to-do, never a failure: a repository without the permission works, and only those
+// pushes are refused. A Gitea bot's token needs nothing, so nothing is reported there.
 func workflowPush(ctx context.Context, f forge.Admin, _ forge.RepoInfo, _ Options, rep *Report) error {
 	const name = "workflows permission"
 	if f.Kind() != forge.KindGitHub {
@@ -374,7 +375,7 @@ func workflowPush(ctx context.Context, f forge.Admin, _ forge.RepoInfo, _ Option
 	case can:
 		rep.add(name, "ok", "the App has Workflows write: `/ai apply-ci` can push workflow files")
 	default:
-		rep.add(name, "todo", "the App lacks the Workflows permission (read and write), so `/ai apply-ci` cannot push workflow files until it is granted; see docs/onboarding.md")
+		rep.add(name, "todo", "the App lacks the Workflows permission (read and write), so `/ai apply-ci` cannot push workflow files, and a part of a split ticket whose blocker's work is missing from its parent branch cannot start when the default branch changed one, until it is granted; see docs/onboarding.md")
 	}
 	return nil
 }

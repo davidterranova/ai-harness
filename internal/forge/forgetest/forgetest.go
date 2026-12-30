@@ -1265,6 +1265,12 @@ func checkPullRequestMergeState(t *testing.T, f Fixture) {
 		if c.head != clean {
 			continue
 		}
+		// Its trial merge is computed by now, which GitHub gives as the merge commit of an open one (#737).
+		open, err := f.Forge.FindPullRequest(ctx, c.head)
+		must(t, err, "find the open pull request from "+c.head)
+		if open.MergeCommit != "" {
+			t.Errorf("the open pull request #%d has the merge commit %s, want none", pr.Number, open.MergeCommit)
+		}
 		if err := f.Forge.MarkPullRequestDraft(ctx, pr.Number); errors.Is(err, forge.ErrUnsupported) {
 			t.Logf("no drafts here: the merge state of one is not checked (%v)", err)
 			continue
@@ -1380,12 +1386,8 @@ func checkMergePullRequest(t *testing.T, f Fixture) {
 			t.Errorf("%s on the base after the merge: got %q, %v", path, content, err)
 		}
 	}
-	eventually(t, "the pull request is listed as merged", func() bool {
-		merged, err := f.Forge.ListMergedPullRequests(ctx)
-		must(t, err, "list merged pull requests")
-		return slices.ContainsFunc(merged, func(m forge.PullRequest) bool { return m.Number == pr.Number })
-	})
 	after := headOf(base)
+	checkMergeCommit(t, f, pr, base, after)
 	for _, head := range []string{current, checked} {
 		if err := f.Merge(ctx, pr.Number, head); err != nil {
 			t.Errorf("merge a merged pull request at %s: got %v, want no error", head, err)

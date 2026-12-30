@@ -103,7 +103,7 @@ func (m *Memory) mergePull(pr *PullRequest) {
 	files := mergeFiles(m.synced[pr.Head][pr.Base], m.Files[pr.Base], m.Files[pr.Head])
 	m.hold(pr.Base, pr.Head)
 	m.addCommit(pr.Base, fmt.Sprintf("Merge pull request #%d", pr.Number), files, m.keepTip(pr.Base), m.keepTip(pr.Head))
-	pr.Open, pr.Merged = false, true
+	pr.Open, pr.Merged, pr.MergeCommit = false, true, m.head(pr.Base)
 	if is, ok := m.issues[pr.Number]; ok {
 		is.Open = false
 		is.updated = time.Now()

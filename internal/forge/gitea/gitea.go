@@ -541,6 +541,8 @@ type apiPull struct {
 	HTMLURL string `json:"html_url"`
 	State   string `json:"state"`
 	Merged  bool   `json:"merged"`
+	// MergeCommitSHA is null until the pull request is merged.
+	MergeCommitSHA string `json:"merge_commit_sha"`
 	// Mergeable is read from a single pull request only, never from a list.
 	Mergeable bool `json:"mergeable"`
 	Head      struct {
@@ -605,9 +607,13 @@ func splitWIP(title string) (string, bool) {
 func (p apiPull) toDomain() forge.PullRequest {
 	title, draft := splitWIP(p.Title)
 	fork, headRepo := p.fork()
-	return forge.PullRequest{Number: p.Number, Title: title, Body: p.Body, URL: p.HTMLURL, Open: p.State == "open",
+	out := forge.PullRequest{Number: p.Number, Title: title, Body: p.Body, URL: p.HTMLURL, Open: p.State == "open",
 		Head: p.headBranch(), Base: p.Base.Ref, Author: p.User.Login, Merged: p.Merged, Draft: draft,
 		Fork: fork, HeadRepo: headRepo}
+	if out.Merged {
+		out.MergeCommit = p.MergeCommitSHA
+	}
+	return out
 }
 
 // ListMergedPullRequests reads the closed pull requests and keeps those that were merged.

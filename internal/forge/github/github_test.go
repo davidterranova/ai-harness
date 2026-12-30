@@ -551,6 +551,28 @@ func TestPullRequestsTellAForkHead(t *testing.T) {
 	}
 }
 
+// #737: a merged pull request carries the commit its merge put on the base. The trial merge GitHub gives
+// for one that is not merged is not one.
+func TestTheMergeCommitOfAPullRequest(t *testing.T) {
+	const sha = "0123456789abcdef0123456789abcdef01234567"
+	for _, tt := range []struct{ name, pull, want string }{
+		{"merged", `{"number":3,"state":"closed","merged_at":"2026-12-29T10:00:00Z","merge_commit_sha":"` + sha + `"}`, sha},
+		{"merged, with none given", `{"number":3,"state":"closed","merged_at":"2026-12-29T10:00:00Z","merge_commit_sha":null}`, ""},
+		{"open, with a trial merge", `{"number":3,"state":"open","merged_at":null,"merge_commit_sha":"` + sha + `"}`, ""},
+		{"closed unmerged, with a trial merge", `{"number":3,"state":"closed","merged_at":null,"merge_commit_sha":"` + sha + `"}`, ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var p apiPull
+			if err := json.Unmarshal([]byte(tt.pull), &p); err != nil {
+				t.Fatal(err)
+			}
+			if got := p.toDomain().MergeCommit; got != tt.want {
+				t.Errorf("merge commit %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestCreatePullRequestAsDraft(t *testing.T) {
 	for _, draft := range []bool{true, false} {
 		c, f := newFake(t, map[string]func(http.ResponseWriter, string){"POST /pulls": ok(fmt.Sprintf(`{"number":3,"draft":%v}`, draft))})
