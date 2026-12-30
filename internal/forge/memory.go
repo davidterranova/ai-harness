@@ -215,6 +215,19 @@ type memIssue struct {
 	updated time.Time
 }
 
+// setOpen opens or closes the issue now. Closing a closed issue keeps its closing date, and opening
+// one clears it. The caller holds the forge's lock.
+func (is *memIssue) setOpen(open bool) {
+	now := time.Now()
+	switch {
+	case open:
+		is.ClosedAt = time.Time{}
+	case is.Open:
+		is.ClosedAt = now.UTC()
+	}
+	is.Open, is.updated = open, now
+}
+
 type memBoard struct {
 	Board
 	cards map[int64]string // issue number -> column id
@@ -248,7 +261,8 @@ func (m *Memory) actor() string {
 func (m *Memory) AddIssue(number int64, open bool, labels ...string) Issue {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	is := &memIssue{Issue: Issue{Number: number, Title: fmt.Sprintf("issue %d", number), Open: open}, updated: time.Now()}
+	is := &memIssue{Issue: Issue{Number: number, Title: fmt.Sprintf("issue %d", number), Open: true}, updated: time.Now()}
+	is.setOpen(open)
 	for _, name := range labels {
 		if _, ok := m.labels[name]; !ok {
 			m.labels[name] = Label{Name: name}
@@ -264,8 +278,16 @@ func (m *Memory) AddIssue(number int64, open bool, labels ...string) Issue {
 func (m *Memory) SetOpen(number int64, open bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.issues[number].Open = open
-	m.issues[number].updated = time.Now()
+	m.issues[number].setOpen(open)
+}
+
+// SetClosed closes an issue as of the given time, which its last update may follow.
+func (m *Memory) SetClosed(number int64, at time.Time) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	is := m.issues[number]
+	is.setOpen(false)
+	is.ClosedAt = at.UTC()
 }
 
 // Card returns the board title and column title holding an issue, or empty strings.
@@ -375,8 +397,7 @@ func (m *Memory) CloseIssue(_ context.Context, number int64) error {
 			return fmt.Errorf("close issue %d: blocked by #%d: %w", number, b, ErrBlocked)
 		}
 	}
-	is.Open = false
-	is.updated = time.Now()
+	is.setOpen(false)
 	// Closing the issue of a pull request closes the pull request, as on Gitea and GitHub.
 	for i := range m.Pulls {
 		if m.Pulls[i].Number == number && !m.Pulls[i].Merged {
@@ -765,7 +786,7 @@ func (m *Memory) ClosePullRequest(_ context.Context, number int64) error {
 		}
 		m.Pulls[i].Open = false
 		if is, ok := m.issues[number]; ok {
-			is.Open = false
+			is.setOpen(false)
 		}
 		return nil
 	}

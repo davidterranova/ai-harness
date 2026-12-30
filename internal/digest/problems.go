@@ -225,10 +225,11 @@ type repoProblem struct {
 }
 
 // renderProblems writes the problems the agents of every repository reported, grouped by known cause,
-// as one table of at most maxProblemRows rows, then what it left out; a repository that could not be
-// read shows its error, beyond that limit (EC-9).
+// as one collapsed table of at most maxProblemRows rows, then what it left out; a repository that could
+// not be read shows its error, beyond that limit (EC-9). Without a problem it says so, before the
+// collapsed errors when there are some. Why the list of causes could not be read is never collapsed.
 func renderProblems(b *strings.Builder, repos []Repo, serverURL string) {
-	b.WriteString("\n## Problems\n\nWhat the agents reported about the harness on `PROBLEM:` lines. The lines of one known cause form one row, with the state of its fix; the lines with no known cause are grouped by exact text. `harness stats --by problem` lists the exact texts.\n\n")
+	const intro = "What the agents reported about the harness on `PROBLEM:` lines. The lines of one known cause form one row, with the state of its fix; the lines with no known cause are grouped by exact text. `harness stats --by problem` lists the exact texts.\n\n"
 	var rows []repoProblem
 	var unread []Repo
 	var listErr error
@@ -244,29 +245,36 @@ func renderProblems(b *strings.Builder, repos []Repo, serverURL string) {
 			rows = append(rows, repoProblem{Problem: p, repo: r.Name})
 		}
 	}
+	b.WriteString("\n## Problems\n\n")
+	empty := len(rows)+len(unread) == 0
+	if empty {
+		b.WriteString(intro)
+	}
 	if listErr != nil {
 		fmt.Fprintf(b, "The list of known causes could not be read, so every line is grouped by exact text: %s\n\n", stats.CodeSpan(listErr.Error()))
 	}
-	if len(rows) == 0 {
+	if empty {
 		b.WriteString(stats.NoProblems + "\n")
-		if len(unread) == 0 {
-			return
-		}
-		b.WriteString("\n")
+		return
+	}
+	if len(rows) == 0 {
+		b.WriteString(stats.NoProblems + "\n\n")
 	}
 	slices.SortStableFunc(rows, func(a, b repoProblem) int {
 		return cmp.Or(compareProblems(a.Problem, b.Problem), cmp.Compare(a.repo, b.repo))
 	})
 	shown := min(len(rows), maxProblemRows)
-	b.WriteString("| Repository | Problem | State | Runs | Agents | Recorded in |\n|---|---|---|---|---|---|\n")
+	openRows(b, shown+len(unread))
+	b.WriteString(intro + "| Repository | Problem | State | Runs | Agents | Recorded in |\n|---|---|---|---|---|---|\n")
 	for _, p := range rows[:shown] {
 		fmt.Fprintf(b, "| %s | %s | %s | %d | %s | %s |\n", p.repo, stats.CodeSpan(p.Label()), p.StateText(), len(p.Runs),
 			strings.ReplaceAll(oneLine(strings.Join(p.Agents, ", ")), "|", `\|`), p.latestLinks(serverURL))
 	}
 	for _, r := range unread {
-		fmt.Fprintf(b, "| %s | could not be read: %s | | | | |\n", r.Name, oneLine(r.Err.Error()))
+		fmt.Fprintf(b, "| %s | could not be read: %s | | | | |\n", r.Name, cell(r.Err.Error()))
 	}
 	renderLeftOut(b, rows[shown:], len(repos) > 1)
+	closeRows(b)
 }
 
 // latestLinks links the latest runs of the row, then counts the others (FR-8).

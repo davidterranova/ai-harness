@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/dispatch"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/knowncauses"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/stats"
@@ -32,10 +33,10 @@ func report(mem *forge.Memory, number int64, id, agent string, end time.Time, pr
 }
 
 // collected is the digest of mem with causes, which must be readable.
-func collected(t *testing.T, src Source, causes KnownCauses, log *slog.Logger) Repo {
+func collected(t *testing.T, src dispatch.Forge, causes KnownCauses, log *slog.Logger) Repo {
 	t.Helper()
 	from, to := period()
-	r := Collect(context.Background(), "homelab/ai-harness", src, "ai-bot", budgets{}, nil, causes, from, to, log)
+	r := Collect(context.Background(), "homelab/ai-harness", NewCache(src), "ai-bot", budgets{}, nil, causes, from.Add(-to.Sub(from)), from, to, log)
 	if r.Err != nil {
 		t.Fatal(r.Err)
 	}
@@ -46,7 +47,7 @@ func collected(t *testing.T, src Source, causes KnownCauses, log *slog.Logger) R
 func problemsSection(t *testing.T, repos ...Repo) string {
 	t.Helper()
 	from, to := period()
-	_, after, ok := strings.Cut(Render(repos, from, to, "https://git/"), "\n## Problems\n\n")
+	_, after, ok := strings.Cut(renderAll(repos, from, to, "https://git/"), "\n## Problems\n\n")
 	if !ok {
 		t.Fatal("no Problems section")
 	}
@@ -224,6 +225,9 @@ func TestTheFixesRead(t *testing.T) {
 			mem.AddIssue(4, true)
 			mem.AddIssue(20, false)
 			mem.AddIssue(21, false)
+			for _, n := range []int64{20, 21} { // before both periods, else the cost per closed ticket reads them too
+				mem.SetClosed(n, time.Now().AddDate(0, -1, 0))
+			}
 			mem.SetFile("main", "docs/releases.md", "# Release notes\n")
 			report(mem, 4, "1-c1", "reviewer", time.Now(), "p1", "p2")
 			src := countingIssues{Memory: mem, reads: map[int64]int{}, fail: tt.fail}
@@ -293,8 +297,12 @@ func TestTheProblemsShown(t *testing.T) {
 				t.Fatalf("%d rows, want %d, the first with %q and the last with %q:\n%s", len(rows), tt.rows, tt.first, tt.last, section)
 			}
 			_, below, _ := strings.Cut(section, rows[len(rows)-1]+"\n")
-			if strings.TrimSpace(below) != tt.below {
-				t.Errorf("below the table %q, want %q", strings.TrimSpace(below), tt.below)
+			below, closed := strings.CutSuffix(strings.TrimSpace(below), "</details>") // the section is collapsed (#756)
+			if !closed || strings.TrimSpace(below) != tt.below {
+				t.Errorf("below the table %q (block closed: %v), want %q", strings.TrimSpace(below), closed, tt.below)
+			}
+			if label := fmt.Sprintf("<details><summary>%d rows</summary>", tt.rows); !strings.HasPrefix(section, label) {
+				t.Errorf("the section does not open on %q:\n%s", label, section)
 			}
 		})
 	}
@@ -327,8 +335,8 @@ func TestTheDigestWithoutAList(t *testing.T) {
 	report(mem, 4, "1-c1", "reviewer", time.Now(), "no shell", "No shell")
 	r := collected(t, mem, KnownCauses{Err: errors.New("entry 2: <b>bad</b>\nentry 3: @team"), FixesURL: fixesURL, Own: true}, discard)
 	section := problemsSection(t, r)
-	if !strings.Contains(section, "could not be read, so every line is grouped by exact text: `entry 2: <b>bad</b> entry 3: @team`\n") {
-		t.Errorf("the section does not say why:\n%s", section)
+	if !strings.Contains(section, "could not be read, so every line is grouped by exact text: `entry 2: <b>bad</b> entry 3: @team`\n\n<details>") {
+		t.Errorf("the section does not say why, above its collapsed table:\n%s", section)
 	}
 	if rows := tableRows(section); len(rows) != 2 || !strings.Contains(rows[0], "| `No shell` | no known cause |") || !strings.Contains(rows[1], "| `no shell` | no known cause |") {
 		t.Errorf("rows %q", rows)

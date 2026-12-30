@@ -466,3 +466,31 @@ func TestARunRefusedAtTheBudgetIsRefused(t *testing.T) {
 		t.Errorf("tickets %+v; want the ticket's row with 0 runs", r.Tickets)
 	}
 }
+
+// TestTheMeasuresAreTheColumnsAndCells: the list of measures the digest shows as rows, and the columns
+// and cells of `harness stats`, hold the same names and values in the same order, with the text the
+// table had before (#756 AC-16, AC-21).
+func TestTheMeasuresAreTheColumnsAndCells(t *testing.T) {
+	const columns = "Question rounds | Questions | `ok` rounds | Budget raises | Added | Refused at budget | Review rounds | Approvals | Stops at cap | Grants | Granted rounds | Fix rounds | Reviewed tickets | Blocking findings | By class | Failed runs | Failed by cause | Commands | Commands by verb | Refused commands | Refused by verb | Tickets with a command"
+	if OutcomeColumns != columns {
+		t.Errorf("OutcomeColumns = %q, want %q", OutcomeColumns, columns)
+	}
+	o := Outcome{QuestionRounds: 1, Questions: 2, OKRounds: 3, BudgetRaises: 4, BudgetAddedUSD: 5, BudgetRaisesWithoutAmount: 6, BudgetRefused: 7,
+		ReviewRounds: 8, Approvals: 9, ReviewStops: 10, Grants: 11, GrantedRounds: 12, Restarts: 13, ReviewedTickets: 14,
+		Findings: 15, ByClass: map[string]int{"bug": 15}, FailedRuns: 16, FailedByCause: map[string]int{"checks": 16},
+		CommandsByVerb: map[string]int{"fix": 10, "retry": 7}, RefusedByVerb: map[string]int{"fix": 18}, CommandTickets: 19}
+	const cells = "1 | 2 | 3 | 4 | ~$5.00 (6 without amount) | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 15 bug | 16 | 16 checks | 17 | 10 fix · 7 retry | 18 | 18 fix | 19"
+	if got := o.Cells(); got != cells {
+		t.Errorf("Cells = %q, want %q", got, cells)
+	}
+	names, values := strings.Split(columns, " | "), strings.Split(cells, " | ")
+	measures := o.Measures()
+	if len(measures) != 22 || len(names) != 22 || len(values) != 22 {
+		t.Fatalf("%d measures, %d columns, %d cells, want 22 of each", len(measures), len(names), len(values))
+	}
+	for i, m := range measures {
+		if m.Name != names[i] || m.Value != values[i] {
+			t.Errorf("measure %d = %+v, want %s: %s", i, m, names[i], values[i])
+		}
+	}
+}
