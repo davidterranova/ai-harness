@@ -63,21 +63,22 @@ func TestTheSweepLeavesALongJobItsTime(t *testing.T) {
 	}
 }
 
-// AC-12 of #719: in a job shorter than the agent's own timeout, the job deadline stops the agent, and the
-// report names the job's limit.
+// AC-12 of #719: in a job shorter than the agent's own timeout, the job deadline, less the time kept for
+// the engine's checks (#723), stops the agent, and the report names the job's limit.
 func TestAShortJobStopsAnAgentWithALongerTimeout(t *testing.T) {
 	ctx := context.Background()
 	const jobTimeout = 30 * time.Minute
 	deadline := jobStart.Add(jobTimeout - JobReserve)
+	callEnd := deadline.Add(-minCheckReserve)
 	clock := &jobClock{t: jobStart}
 	runner := reqRunner(func(rctx context.Context, req agent.Request) error {
 		if req.Agent.Timeout != 40*time.Minute {
 			t.Errorf("the agent's timeout = %s, want 40m", req.Agent.Timeout)
 		}
-		if dl, ok := rctx.Deadline(); !ok || !dl.Equal(deadline) {
-			t.Errorf("the call's deadline = %v, %t; want %v", dl, ok, deadline)
+		if dl, ok := rctx.Deadline(); !ok || !dl.Equal(callEnd) {
+			t.Errorf("the call's deadline = %v, %t; want %v", dl, ok, callEnd)
 		}
-		clock.t = deadline
+		clock.t = callEnd
 		return errors.New("signal: killed")
 	})
 	mem, svc := workSetup(t, runner, &fakeWork{}, nil)

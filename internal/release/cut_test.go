@@ -152,7 +152,9 @@ func TestFakeGoRefusesABadCall(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			cmd := exec.Command(filepath.Join(bin, "go"), c.args...)
+			// Through sh: executing a file just written can fail with "text file busy", when a process
+			// another parallel test forks still holds it open for writing.
+			cmd := exec.Command("sh", append([]string{filepath.Join(bin, "go")}, c.args...)...)
 			cmd.Dir = t.TempDir()
 			cmd.Env = append(os.Environ(), "FAKE="+fake, "CGO_ENABLED=0", "GOOS=linux", "GOARCH=amd64")
 			b, err := cmd.CombinedOutput()
@@ -161,7 +163,7 @@ func TestFakeGoRefusesABadCall(t *testing.T) {
 			}
 		})
 	}
-	cmd := exec.Command(filepath.Join(bin, "go"), "build", "-trimpath", "-ldflags=-s -w", "-o", "x", "./cmd/harness")
+	cmd := exec.Command("sh", filepath.Join(bin, "go"), "build", "-trimpath", "-ldflags=-s -w", "-o", "x", "./cmd/harness")
 	cmd.Dir = t.TempDir()
 	cmd.Env = append(os.Environ(), "FAKE="+fake, "CGO_ENABLED=1")
 	if b, err := cmd.CombinedOutput(); err == nil || !strings.Contains(string(b), "CGO_ENABLED=0") {

@@ -84,6 +84,8 @@ Inside the sandbox, the implementer, the reproducer, the reviewer, the refiner, 
 
 **CI files.** A change under `.gitea/` or `.github/` written through Bash (`cat >`, `cp`) is handed off as a patch, as one made with Edit or Write ([Review and merge](review.md#review-and-merge)). As a second line, each commit the engine makes is checked: a commit that changes a path under `.gitea/` or `.github/` (one hidden from `git status` with `git update-index --skip-worktree`, for example) is undone and fails the run before any push.
 
+**Unfinished work.** The work of an implementer or a reproducer that its time stopped is pushed ([The unfinished work of a stopped run](limits-and-cost.md#the-unfinished-work-of-a-stopped-run)) only after the same checks: a run that changed the git state pushes nothing, even when its time also ran out, CI files are left out, and the push is never forced. The engine recognises unfinished work only by the hidden record its own account wrote after the run tag of a report on the ticket. Only that record lets a run with no file change deliver its branch, and the checks run first. A copy in a person's comment has no effect, and the engine breaks the mark in an agent's text, a check's output and file names before it posts them.
+
 **`tools.allow` in `project.yaml`.** A `Bash(…)` rule in `agents.<name>.tools.allow` is still accepted and validates, but is no longer needed: the agents have general Bash. Deny rules still apply ([Claude settings per repository](configuration.md#claude-settings-per-repository)).
 
 ## Claude credential
