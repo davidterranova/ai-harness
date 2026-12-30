@@ -76,7 +76,11 @@ func TestTargetsRunTheStepsOfCI(t *testing.T) {
 		// Not CI steps: the documentation site, with the one Hugo that site/go.mod pins (#761).
 		"site-build":   {`cd site && CGO_ENABLED=0 go tool hugo --cleanDestinationDir`},
 		"site-preview": {`cd site && CGO_ENABLED=0 go tool hugo server`},
-		"clean":        {`rm -rf bin dist site/public site/resources`},
+		// CI's site job runs it: the tests of the site's module, uncached, the build, then the check (#762).
+		"site-check": {"cd site && CGO_ENABLED=0 go test -count=1 ./...\n" +
+			"cd site && CGO_ENABLED=0 go tool hugo --cleanDestinationDir\n" +
+			"cd site && CGO_ENABLED=0 go run ./cmd/sitecheck\n"},
+		"clean": {`rm -rf bin dist site/public site/resources`},
 	}
 	for target, want := range cases {
 		t.Run(target, func(t *testing.T) {
