@@ -10,8 +10,9 @@ import (
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
 )
 
-// ResumeReserve is the time a turn-limit resume needs before the job deadline (TD-2): a resume reloads
-// the whole session, and one the deadline cuts at once only costs money.
+// ResumeReserve is the time a turn-limit resume, or any further call of a delivering run, needs before
+// the job deadline (TD-2), over the time kept for the engine's checks after it (#723, TD-3): a resume
+// reloads the whole session, and one the deadline cuts at once only costs money.
 const ResumeReserve = 5 * time.Minute
 
 // Why a session was not resumed, for the log and the failure.
@@ -47,6 +48,18 @@ type resumeGate struct {
 	// for a turn-limit resume, nil (the start's budget) for any other (FR-1).
 	found      *float64
 	segBudgets []*float64
+	// longestStep is the longest check step of the engine measured so far in the run, and wholeStep
+	// whether one of them ran every check to its end; unchecked is set once no engine check follows the
+	// run's calls any more (a moved branch's conflicts). checkReserve reads them (#723).
+	longestStep time.Duration
+	wholeStep   bool
+	unchecked   bool
+}
+
+// measured notes a check step of the engine that took d; whole tells that it ran every check to its end.
+func (g *resumeGate) measured(d time.Duration, whole bool) {
+	g.longestStep = max(g.longestStep, d)
+	g.wholeStep = g.wholeStep || whole
 }
 
 // resumeGate returns the gate of the state run's agent, made on first use.
@@ -202,14 +215,22 @@ type agentCalls struct {
 	files []agent.TextFile
 }
 
-// call runs one agent call no longer than the job deadline, with its text and error neutralised, and
-// adds its figures to the run's. kind is why it resumes a session, empty for a fresh call; a resume
+// call runs one agent call no longer than its callLimit, with its text and error neutralised, and adds
+// its figures to the run's. It does not start one whose end has passed while the engine prepared it. kind is why it resumes a session, empty for a fresh call; a resume
 // that fails counts as a fresh call, so its figures stay in the run's own record. files are the full
 // texts the call relies on, which the run scope records under the session the call ends with (TD-2).
 func (r *agentCalls) call(ctx context.Context, req agent.Request, kind agent.ResumeKind, files []agent.TextFile) error {
 	defer func() { textsOf(ctx).record(r.out.SessionID, files) }()
-	ctx, cancel := r.s.withDeadline(ctx)
-	defer cancel()
+	limit := r.s.callLimit(req.Agent, r.gate)
+	if limit.over() {
+		r.s.logNotStarted("agent call not started: the job's time ran out", r.issue, req.Agent, r.gate)
+		return &jobDeadlineError{timeout: r.s.JobTimeout}
+	}
+	if !limit.end.IsZero() {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithDeadline(ctx, limit.end)
+		defer cancel()
+	}
 	r.s.makePictures(r.issue, req.Agent) // before each call: a Discard may have removed it since the last one
 	res, err := r.s.Runner.Run(ctx, req)
 	if h := res.StopHook; h != nil {
@@ -234,7 +255,7 @@ func (r *agentCalls) call(ctx context.Context, req agent.Request, kind agent.Res
 		res.SessionID = req.Resume // a resumed call goes on in the session it resumed
 	}
 	r.collect(res, kind)
-	return err
+	return r.s.stoppedCall(err, limit)
 }
 
 // collect adds a call's figures to the run's totals, and to its segments when it resumed. The run's
@@ -274,8 +295,10 @@ func (r *agentCalls) first(ctx context.Context, resume string) error {
 		return err
 	}
 	r.s.logNotResumed(r.issue, req.Agent.Name, reasonResumeFailed, err)
-	if r.s.jobOver() {
-		return &jobDeadlineError{timeout: r.s.JobTimeout}
+	if delivers(req.Agent) { // any other agent's retry starts while the job has time (call)
+		if err := r.s.refuseFurther(r.issue, req.Agent, r.gate, callFresh, nil); err != nil {
+			return err
+		}
 	}
 	if err := r.s.checkTexts(ctx, r.issue, r.req, r.files); err != nil {
 		return err
@@ -291,7 +314,7 @@ func (r *agentCalls) afterTurnLimit(ctx context.Context, stop error) error {
 	if r.gate.used {
 		return r.again(stop)
 	}
-	why, err := r.refusal(ctx)
+	why, err := r.refusal(ctx, stop)
 	if err != nil {
 		r.s.logNotResumed(r.issue, name, err.Error(), stop)
 		return err
@@ -337,7 +360,7 @@ func (r *agentCalls) afterTurnLimit(ctx context.Context, stop error) error {
 func (r *agentCalls) resumeTask(turns int) task {
 	a := r.req.Agent
 	a.MaxTurns = turns
-	return r.s.withLimits(fixedTask(followUpPart, turnLimitMessage(turns)), a)
+	return r.s.withLimits(fixedTask(followUpPart, turnLimitMessage(turns)), a, r.gate)
 }
 
 // again is the failure of a turn-limit stop after the run's one resume, with each segment's figures.
@@ -347,10 +370,10 @@ func (r *agentCalls) again(stop error) error {
 }
 
 // refusal says why the run may not resume after its turn limit, "" when it may, checked in the order
-// of the design: the session id, the job deadline, the pause, the budget. A paused state run ends
-// with errStopped instead. Once the job deadline has passed, runAgent reports the stop as a
-// job-deadline stop, whatever the reason.
-func (r *agentCalls) refusal(ctx context.Context) (string, error) {
+// of the design: the session id, the job deadline, the pause, the budget. Too little time is the
+// *refusedCallError of the turn-limit stop, and a paused state run ends with errStopped instead. Once
+// the job deadline has passed, runAgent reports the stop as a job-deadline stop, whatever the reason.
+func (r *agentCalls) refusal(ctx context.Context, stop error) (string, error) {
 	s, g := r.s, r.gate
 	if g.never != "" {
 		return g.never, nil
@@ -358,13 +381,8 @@ func (r *agentCalls) refusal(ctx context.Context) (string, error) {
 	if r.out.SessionID == "" {
 		return reasonNoSession, nil
 	}
-	if !s.Deadline.IsZero() {
-		if s.jobOver() {
-			return "the job's time ran out", nil
-		}
-		if s.Deadline.Sub(s.now()) < ResumeReserve {
-			return fmt.Sprintf("less than %s left before the job deadline", ResumeReserve), nil
-		}
+	if err := s.refuseFurther(r.issue, r.req.Agent, g, callTurnLimit, stop); err != nil {
+		return "", err
 	}
 	if g.paused != nil {
 		paused, err := g.paused(ctx)

@@ -399,7 +399,7 @@ func TestAnAskIsToldItsLimits(t *testing.T) {
 func TestTheLimitsSectionMakesNoForgeCall(t *testing.T) {
 	svc := &Service{Deadline: jobStart.Add(time.Hour), Now: func() time.Time { return jobStart }}
 	a := agent.Agent{Name: "assistant", MaxTurns: 25, Timeout: 10 * time.Minute}
-	got := svc.limitsSection(a)
+	got := svc.limitsSection(a, nil)
 	if want := limitsHeading + "- Turns: 25.\n- Time: 10 min, the call's timeout.\n"; got != want {
 		t.Errorf("section = %q, want %q", got, want)
 	}
