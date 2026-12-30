@@ -3,13 +3,14 @@ package nextactions
 import (
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 )
 
 // While a CI handoff of a harness pull request is pending (CurrentPatches), the engine keeps a
 // "Before merging" block at the very start of its description, with the step each pending handoff
 // waits for (TD-3 of #576). The dispatch package decides when it is written (the hold and release
-// steps); this file builds it and puts it in place. The block never holds a code fence, a ci-handoff
+// steps, and the end of a round); this file builds it, puts it in place and reads it back. The block never holds a code fence, a ci-handoff
 // marker or a closing keyword, so every reader of a description reads it the same with or without it.
 
 // The markers around the "Before merging" block. The engine overwrites what is between them.
@@ -46,6 +47,59 @@ func BuildGate(patches []Patch) string {
 	}
 	b.WriteString(GateEnd)
 	return b.String()
+}
+
+// GateEntry is a handoff the "Before merging" block lists.
+type GateEntry struct {
+	// Digest is empty for a handoff too large to show.
+	Digest string
+	// Files are the files its line names; none when the line names none.
+	Files []string
+}
+
+// The lines BuildGate writes, as GateEntries reads them. Blocks already in descriptions hold the wording
+// of today: a change of BuildGate's wording must keep these lines readable.
+var (
+	gateDigestLine   = regexp.MustCompile(`^- (.*) \(digest \x60([0-9a-f]{12})\x60\): `)
+	gateTooLargeLine = regexp.MustCompile(`^- (.*), in .*: too large to show`)
+)
+
+// GateEntries reads back the handoffs the "Before merging" block of a text lists, in its order; none
+// when the text holds no block or its markers are unbalanced or repeated.
+func GateEntries(text string) []GateEntry {
+	block, ok := CurrentGate(text)
+	if !ok {
+		return nil
+	}
+	var out []GateEntry
+	for _, line := range strings.Split(block, "\n") {
+		if m := gateDigestLine.FindStringSubmatch(line); m != nil {
+			out = append(out, GateEntry{Digest: m[2], Files: unquoteAll(m[1])})
+		} else if m := gateTooLargeLine.FindStringSubmatch(line); m != nil {
+			out = append(out, GateEntry{Files: unquoteAll(m[1])})
+		}
+	}
+	return out
+}
+
+// unquoteAll reads back a list quoteAll wrote; nil for any other text.
+func unquoteAll(list string) []string {
+	if len(list) < 2 || !strings.HasPrefix(list, "`") || !strings.HasSuffix(list, "`") {
+		return nil
+	}
+	return strings.Split(list[1:len(list)-1], "`, `")
+}
+
+// GateBroken tells whether the "Before merging" markers of a text are unbalanced or repeated.
+func GateBroken(text string) bool {
+	_, _, _, err := gateBlock.locate(text)
+	return err != nil
+}
+
+// BreakGateMarkers breaks the "Before merging" markers of a text an agent wrote, so that it holds no
+// block nor a part of one: the text stays readable.
+func BreakGateMarkers(text string) string {
+	return strings.ReplaceAll(text, "ai-harness:before-merging", "ai-harness: before-merging")
 }
 
 // topBlock is a block the engine keeps at the start of a description, between its own markers: the

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/cihandoff"
@@ -59,82 +58,72 @@ func (r *stateRun) settledRecord(ctx context.Context, pull int64) string {
 // settlePull brings pr, whose branch held unfinished work, in line with its delivery: the statement goes,
 // and the pull request is marked ready unless a CI handoff is pending. The description of one opened for
 // the unfinished work is replaced (replaced is true) by one of the whole change: description, the agent's
-// PR_DESCRIPTION:, else summary, its report. The work is delivered by now, so a failure is a note for the
-// report.
-func (r *stateRun) settlePull(ctx context.Context, pr forge.PullRequest, description, summary string) (replaced bool, notes []string) {
+// PR_DESCRIPTION:, else summary, its report; round notes when that left a broken "Before merging" block
+// out. The work is delivered by now, so a failure is a note for the report. One to mark the pull request
+// ready is apart, in notReady, since the round's end step may do it after all.
+func (r *stateRun) settlePull(ctx context.Context, pr forge.PullRequest, description, summary string, round *roundGate) (replaced bool, notes []string, notReady string) {
 	s, number := r.s, r.is.Number
-	failed := func(msg, note string, err error) {
+	failed := func(msg, note string, err error) string {
 		s.Log.Warn(msg, "issue", number, "pull", pr.Number, "error", err)
-		notes = append(notes, fmt.Sprintf(note, pr.URL, neutralise(oneLine(err.Error()))))
+		return fmt.Sprintf(note, pr.URL, neutralise(oneLine(err.Error())))
 	}
 	whole := r.unfinished.opened(pr)
 	text, footer := description, ""
 	if text == "" {
 		text, footer = summary, fmt.Sprintf("---\nDelivered by the `%s` agent ([run](%s)). It is reviewed before it is merged.", r.agent.Name, s.RunURL)
 	}
+	broken := false
 	if _, err := s.writeChecked(ctx, pr.Number, 0, func(cur string) (string, error) {
 		if whole {
+			broken = broken || nextactions.GateBroken(cur)
 			return s.wholeDescription(ctx, pr, number, cur, text, footer)
 		}
 		return nextactions.ApplyUnfinished(cur, "")
 	}); err != nil {
-		failed("cannot take the statement of unfinished work out of the description", "The description of %s could not be brought up to date (%s): it may still say that its work is unfinished, which is no longer so.", err)
+		notes = append(notes, failed("cannot take the statement of unfinished work out of the description", "The description of %s could not be brought up to date (%s): it may still say that its work is unfinished, which is no longer so.", err))
 	} else {
 		replaced = whole
+		round.leftOut = round.leftOut || broken
 	}
 
-	if !pr.Draft { // holdPull made it one only for a handoff that is pending
-		return replaced, notes
+	if !pr.Draft { // holdGate made it one only for a handoff that is pending
+		return replaced, notes, ""
 	}
 	const byHand = "%s stays a draft: the engine could not tell whether a CI change waits on it (%s). If none does, mark it ready by hand."
 	body, err := s.readText(ctx, pr.Number, 0)
 	if err != nil {
-		failed("cannot read the pull request for its draft status", byHand, err)
-		return replaced, notes
+		return replaced, notes, failed("cannot read the pull request for its draft status", byHand, err)
 	}
 	pending, err := s.pendingPatches(ctx, pr, body)
 	if err != nil {
-		failed("cannot tell whether a CI change waits on the pull request", byHand, err)
-		return replaced, notes
+		return replaced, notes, failed("cannot tell whether a CI change waits on the pull request", byHand, err)
 	}
 	if len(pending) > 0 {
 		// Settling the last handoff marks it ready, but for a split ticket's parent pull request (gated).
 		if parent, err := s.isParentHead(ctx, number, pr.Head); err != nil || parent {
 			notes = append(notes, fmt.Sprintf("%s stays a draft while its CI changes wait. When it is the parent pull request of a split ticket, the engine does not mark it ready then: do it by hand once each one is applied or dismissed.", pr.URL))
 		}
-		return replaced, notes
+		return replaced, notes, ""
 	}
 	if err := s.T.MarkPullRequestReady(ctx, pr.Number); err != nil {
-		failed("cannot mark the pull request ready once its unfinished work is delivered", "The work of %s is delivered, but it could not be marked ready (%s): mark it ready by hand.", err)
-		return replaced, notes
+		return replaced, notes, failed("cannot mark the pull request ready once its unfinished work is delivered", "The work of %s is delivered, but it could not be marked ready (%s): mark it ready by hand.", err)
 	}
 	s.Log.Info("marked the pull request ready: its unfinished work is delivered", "issue", number, "pull", pr.Number)
-	return replaced, notes
+	return replaced, notes, ""
 }
 
 // wholeDescription is the description that replaces cur, the one of a pull request opened for unfinished
 // work: text and footer, with the ticket's link, the pending CI handoffs of cur, copied byte for byte
 // (EC-15), its records of opt-in suites and its blocks, without the statement.
 func (s *Service) wholeDescription(ctx context.Context, pr forge.PullRequest, number int64, cur, text, footer string) (string, error) {
-	comments, err := s.T.ListComments(ctx, pr.Number)
+	kept, err := s.keepHandoffs(ctx, pr, number, cur, text)
 	if err != nil {
-		return "", fmt.Errorf("list comments of #%d: %w", pr.Number, err)
+		return "", err
 	}
-	pr.Body = nextactions.Strip(cur)
-	var sections []string
-	for _, h := range cihandoff.Current(cihandoff.Read(nextactions.BotTexts(pr, comments, s.Bot))) {
-		if h.Text.CommentID == 0 {
-			section := cihandoff.Section(h)
-			sections = append(sections, section)
-			text = strings.ReplaceAll(text, section, "") // the agent may have copied it from its task
-		}
-	}
-	slices.Reverse(sections) // Current gives the newest first
-	parts := append([]string{withCloses(strings.TrimSpace(cihandoff.BreakMarkers(text)), number)}, sections...)
 	if footer != "" {
-		parts = append(parts, footer)
+		kept += "\n\n" + footer
 	}
-	body := keepRecords(cur, strings.Join(parts, "\n\n"))
+	body := keepRecords(cur, kept)
 	if _, ok := nextactions.Current(cur); !ok {
 		body = s.withNext(ctx, number, body)
 	}
@@ -155,7 +144,11 @@ func (r *stateRun) settleReproduction(ctx context.Context, branch, summary strin
 		r.s.Log.Warn("cannot read the pull request of the unfinished work", "issue", r.is.Number, "branch", branch, "error", err)
 		return r.unfinished.Pull, []string{fmt.Sprintf("The pull request of `%s` could not be read (%s): it may still be a draft that says its work is unfinished.", branch, neutralise(oneLine(err.Error())))}
 	}
-	_, notes = r.settlePull(ctx, pr, "", summary)
+	// A reproducer's round has no end step (#749, A-3), so nothing reads what it notes of the block.
+	_, notes, notReady := r.settlePull(ctx, pr, "", summary, &roundGate{})
+	if notReady != "" {
+		notes = append(notes, notReady)
+	}
 	return pr.Number, notes
 }
 

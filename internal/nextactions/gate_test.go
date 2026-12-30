@@ -60,6 +60,55 @@ func TestBuildGate(t *testing.T) {
 	}
 }
 
+// #749, TD-4: GateEntries reads back what BuildGate writes. The lines are spelled out too, since stuck
+// blocks hold them: a new wording of BuildGate must not make them unreadable.
+func TestGateEntriesReadsTheBlockBack(t *testing.T) {
+	comment := "[a comment](https://git/pulls/9#issuecomment-3)"
+	block := func(lines string) string { return GateBegin + "\n" + gateLead + "\n\n" + lines + GateEnd }
+	digest := func(d string, files ...string) Patch { return Patch{Digest: d, Files: files, Where: "the description"} }
+	for _, c := range []struct {
+		name, text string
+		want       []GateEntry
+	}{
+		{"no block", "Closes #4", nil},
+		{"one digest", BuildGate([]Patch{digest("0123456789ab", "a.yaml")}), []GateEntry{{"0123456789ab", []string{"a.yaml"}}}},
+		{"several, one too large, in a comment", "x\n\n" + BuildGate([]Patch{digest("0123456789ab", "a.yaml", "b.yaml"), {Files: []string{"c.yaml", "d.yaml"}, Where: comment}, {Digest: "ba9876543210", Files: []string{"e"}, Where: comment}}) + "\n\ny",
+			[]GateEntry{{"0123456789ab", []string{"a.yaml", "b.yaml"}}, {"", []string{"c.yaml", "d.yaml"}}, {"ba9876543210", []string{"e"}}}},
+		{"no files", BuildGate([]Patch{digest("0123456789ab"), {Where: comment}}), []GateEntry{{"0123456789ab", nil}, {"", nil}}},
+		{"file names with a space, a comma and the words of a line", BuildGate([]Patch{digest("0123456789ab", "a b.yaml", "c, d.yaml"), {Files: []string{"e, in f.yaml"}, Where: comment}}),
+			[]GateEntry{{"0123456789ab", []string{"a b.yaml", "c, d.yaml"}}, {"", []string{"e, in f.yaml"}}}},
+		{"the lines since #580", block("- `a.yaml` (digest `3e9ac28398e4`): comment `/ai apply-ci 3e9ac28398e4` to apply it, or `/ai dismiss-ci 3e9ac28398e4` to drop it. The patch is in the description.\n- `b.yaml`, in the description: too large to show; make the change by hand, then mark this pull request ready, or comment `/ai fix`.\n"),
+			[]GateEntry{{"3e9ac28398e4", []string{"a.yaml"}}, {"", []string{"b.yaml"}}}},
+		{"a broken block", strings.Replace(BuildGate([]Patch{digest("0123456789ab", "a")}), GateEnd, "", 1), nil},
+		{"a repeated block", strings.Repeat(BuildGate([]Patch{digest("0123456789ab", "a")})+"\n", 2), nil},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if got := GateEntries(c.text); !reflect.DeepEqual(got, c.want) {
+				t.Errorf("GateEntries = %#v, want %#v", got, c.want)
+			}
+		})
+	}
+}
+
+// #749, TD-2: broken markers in an agent's text no longer count, so the block can be written.
+func TestBreakGateMarkers(t *testing.T) {
+	block := BuildGate([]Patch{{Digest: "0123456789ab", Files: []string{ciPath}, Where: "the description"}})
+	for name, text := range map[string]string{"a start marker": "a\n" + GateBegin + "\nb", "an end marker": "a\n" + GateEnd + "\nb", "a whole block": block + "\n\nb", "none": "b"} {
+		t.Run(name, func(t *testing.T) {
+			got := BreakGateMarkers(text)
+			if GateBroken(got) || !strings.HasSuffix(got, "b") {
+				t.Fatalf("text:\n%s", got)
+			}
+			if out, err := ApplyGate(got, block); err != nil || !strings.HasPrefix(out, block) || len(GateEntries(out)) != 1 {
+				t.Errorf("ApplyGate = %v:\n%s", err, out)
+			}
+		})
+	}
+	if !GateBroken("a\n"+GateBegin) || GateBroken(block) {
+		t.Error("GateBroken does not tell a broken block from a whole one")
+	}
+}
+
 func TestApplyGate(t *testing.T) {
 	block := BuildGate([]Patch{{Digest: "0123456789ab", Files: []string{ciPath}, Where: "the description"}})
 	other := BuildGate([]Patch{{Files: []string{"x.yaml"}, Where: "the description"}})

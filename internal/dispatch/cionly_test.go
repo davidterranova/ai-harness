@@ -246,21 +246,22 @@ func TestCIOnlyFixRoundWithALargePatchAndNoReport(t *testing.T) {
 	}
 }
 
-// AC-10, AC-11: when the handoff or the description cannot be written, the run fails and the ticket
-// keeps the patch.
+// AC-10, AC-11: when the handoff cannot be written, the run fails and the ticket keeps the patch. A
+// refused description does not fail such a round (#749, TestARefusedDescription), unless the handoff
+// cannot be written either.
 func TestCIOnlyFixRoundFailureKeepsThePatch(t *testing.T) {
 	boom := errors.New("forge down")
 	tests := []struct {
-		name, reply         string
-		commentErr, editErr error
+		name, reply string
+		editErr     error
 	}{
-		{"the comment fails", "COMMIT: ci: x (#4)\n\nDone.", boom, nil},
-		{"the description fails", "COMMIT: ci: x (#4)\n\nDone.\n\nPR_DESCRIPTION:\nNew.", nil, boom},
+		{"the comment fails", "COMMIT: ci: x (#4)\n\nDone.", nil},
+		{"the description and the comment fail", "COMMIT: ci: x (#4)\n\nDone.\n\nPR_DESCRIPTION:\nNew.", boom},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			mem, work, svc, pr := ciRoundSetup(t, tt.reply)
-			svc.T = &pullFailingForge{Memory: mem, pull: pr.Number, commentErr: tt.commentErr, editErr: tt.editErr}
+			svc.T = &pullFailingForge{Memory: mem, pull: pr.Number, commentErr: boom, editErr: tt.editErr}
 			runState(t, svc)
 			if len(work.pushed) != 0 {
 				t.Errorf("pushed %v", work.pushed)

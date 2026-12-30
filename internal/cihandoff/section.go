@@ -45,8 +45,12 @@ func sectionEnd(h Handoff) int {
 	return at
 }
 
-// BreakMarkers breaks the handoff markers of a text an agent wrote, so that Read finds none in it: the
-// text stays readable.
+// BreakMarkers breaks the handoff markers and the openers of a patch block in a text an agent wrote, so
+// that Read finds no handoff in it, and no block that starts there runs into a handoff put after it: the
+// text stays readable. An opener is broken without the blank line it needs, which may come from the text
+// put after.
 func BreakMarkers(text string) string {
+	opener := strings.TrimSpace(DetailsOpen)
+	text = strings.ReplaceAll(text, opener, strings.Replace(opener, "</summary>", " </summary>", 1))
 	return strings.ReplaceAll(text, "ai-harness:ci-handoff", "ai-harness: ci-handoff")
 }
