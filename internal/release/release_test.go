@@ -1,5 +1,5 @@
-// Package release tests the scripts in release/ that the release workflows run (cut.yaml,
-// release.yaml, and the release job of image.yaml): the release commit, the tag decision, the
+// Package release tests the scripts in release/ that the release workflows run (release.yaml,
+// tag.yaml, and the release job of image.yaml): the release commit, the tag decision, the
 // tag check, the release notes and changelog, the archives and their publication on the release page
 // and in the package registry. The platform is a fake curl on PATH; git repositories are real, in
 // temporary directories.

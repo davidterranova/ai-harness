@@ -14,7 +14,7 @@ Any other form, such as "none required." or "none, unless …", is no level: the
 
 **How a release is made.** Nobody edits `Version` or pushes a tag by hand.
 
-1. **Run the `cut` workflow** (Actions → `cut` → Run workflow, on `main`) and choose `patch`, `minor` or `major`: it raises that part of `Version`. Nothing else is asked, and there is no pull request.
+1. **Run the `Release` workflow** (Actions → `Release` → Run workflow, on `main`) and choose `patch`, `minor` or `major`: it raises that part of `Version`. Nothing else is asked, and there is no pull request.
 
    It refuses, commits nothing and says why in the job log when:
    - it is started on a branch other than the default one, or `main` has moved on since it started (run it again);
@@ -27,7 +27,7 @@ Any other form, such as "none required." or "none, unless …", is no level: the
 
    Otherwise it gathers the release notes into a new `## vX.Y.Z` section, directly below `## Unreleased`: the notes by descending issue number, then by file name (`<issue>.md` before `<issue>-<suffix>.md`), each without its leading and trailing blank lines, then the entries still under `## Unreleased` that changes made before the notes existed added there. `## Unreleased` keeps only its pointer to `docs/releases.d/`. The job log names the notes gathered, the number of entries carried, and how many entries ask for action (`optional` or `required`). It commits `chore(release): vX.Y.Z` to `main`: the commit changes `Version` and this file and deletes the gathered notes, and nothing else.
 
-   **The release token.** The secret `RELEASE_TOKEN` is a token, with the scope `write:repository`, of a user made for it, `release-bot`, which has write access to this repository only and is on the push whitelist of `main`. Only `cut.yaml` names it. It is not the token of `ai-bot`, which agents' jobs hold: that user must not be able to write to `main`.
+   **The release token.** The secret `RELEASE_TOKEN` is a token, with the scope `write:repository`, of a user made for it, `release-bot`, which has write access to this repository only and is on the push whitelist of `main`. Only `release.yaml` names it. It is not the token of `ai-bot`, which agents' jobs hold: that user must not be able to write to `main`.
 2. **The rest is automatic:**
    1. CI tags that commit `vX.Y.Z` (`release/tag.sh`, as the bot, so the tag starts its workflows). It does nothing when the tag exists, so a comment-only edit of `version.go` tags and publishes nothing.
    2. The tag builds and publishes the runner image `harness-runner:vX.Y.Z` and `vX.Y.Z-go`.

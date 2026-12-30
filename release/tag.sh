@@ -1,6 +1,6 @@
 #!/bin/sh
 # Tags the commit with internal/version/version.go's Version, when that tag does not exist yet.
-# Run by .gitea/workflows/release.yaml on a push to main that changes version.go. Needs the tags
+# Run by .gitea/workflows/tag.yaml on a push to main that changes version.go. Needs the tags
 # fetched, and GITHUB_SHA (else HEAD) is the commit to tag. The tag is made through the API with
 # the bot's token (a tag pushed with the job's own token starts no run), so no git credentials.
 #

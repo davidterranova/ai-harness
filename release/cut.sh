@@ -1,6 +1,6 @@
 #!/bin/sh
 # cut.sh patch|minor|major releases the next version: it raises that part of Version and commits the
-# release to the default branch, with no pull request. release.yaml then tags the commit, and the tag
+# release to the default branch, with no pull request. tag.yaml then tags the commit, and the tag
 # publishes the image, the release and the package.
 #
 # The commit "chore(release): VERSION" sets Version in internal/version/version.go to VERSION, adds the
@@ -16,10 +16,10 @@
 # "none.", which ends the entry, or "optional." or "required.", followed by what to do.
 # internal/relnotes reads the entries and their levels by the same rules.
 #
-# Run by .gitea/workflows/cut.yaml, by hand, from a checkout of the default branch with its tags.
+# Run by .gitea/workflows/release.yaml, by hand, from a checkout of the default branch with its tags.
 # Needs API_URL, REPO, TOKEN and REF_NAME (the branch the run started on); DEFAULT_BRANCH, else it is
 # read from the API. TOKEN is the release user's: the one bot allowed to push to the default branch,
-# and a user's token, so that the push starts CI and release.yaml (the job's own token starts no
+# and a user's token, so that the push starts CI and tag.yaml (the job's own token starts no
 # run). The commit is made through the API: no git credentials, so the token stays out of commands
 # and remotes. No tag and no release is made here.
 #
@@ -234,6 +234,6 @@ jq -n --arg branch "$DEFAULT_BRANCH" --arg msg "chore(release): $version" \
      {operation: "update", path: $rpath, sha: $rsha, content: $rcontent}] + $deletes[0])}' > "$payload"
 api POST /contents -H 'Content-Type: application/json' --data-binary "@$payload"
 case "$STATUS" in
-  200|201) log "committed $version to $DEFAULT_BRANCH: release.yaml tags it, and the tag publishes it" ;;
+  200|201) log "committed $version to $DEFAULT_BRANCH: tag.yaml tags it, and the tag publishes it" ;;
   *) api_fail "commit $version to $DEFAULT_BRANCH" ;;
 esac

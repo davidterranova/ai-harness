@@ -487,12 +487,12 @@ func TestOnlyTheCutHoldsTheReleaseToken(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		isCut := filepath.Base(f) == "cut.yaml"
+		isCut := filepath.Base(f) == "release.yaml"
 		if got := strings.Contains(string(raw), "secrets.RELEASE_TOKEN"); got != isCut {
 			t.Errorf("%s names RELEASE_TOKEN: %v, want %v", filepath.Base(f), got, isCut)
 		}
 		if isCut && (strings.Contains(string(raw), "secrets.AI_BOT_TOKEN") || strings.Contains(string(raw), "schedule:")) {
-			t.Error("cut.yaml runs with the agents' token or on a schedule")
+			t.Error("release.yaml runs with the agents' token or on a schedule")
 		}
 	}
 }

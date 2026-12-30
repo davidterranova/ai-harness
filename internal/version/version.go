@@ -10,8 +10,8 @@ import (
 )
 
 // Version is the harness release. Onboarded repositories pin the runner image of this version
-// (git.cbx95.kitesize.fr/ai-bot/harness-runner:<Version>); the cut workflow changes it in a
-// commit on main, which is tagged, and the tag publishes the release (.gitea/workflows/cut.yaml, release.yaml, image.yaml,
+// (git.cbx95.kitesize.fr/ai-bot/harness-runner:<Version>); the Release workflow changes it in a
+// commit on main, which is tagged, and the tag publishes the release (.gitea/workflows/release.yaml, tag.yaml, image.yaml,
 // docs/releases.md).
 const Version = "v0.23.0"
 
