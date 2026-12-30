@@ -2,11 +2,13 @@ package agent
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path"
@@ -14,6 +16,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -52,6 +55,11 @@ type ClaudeCLI struct {
 	// Proxy, when set, is the credential proxy of the job (TD-3): the child gets its URL as
 	// ANTHROPIC_BASE_URL and its nonce in place of the credential, never the credential itself.
 	Proxy *ProxyCredential
+
+	// sessions holds, by session id, what each session had used after its latest call, so that a resumed
+	// call counts only what it added (#717). mu guards it.
+	mu       sync.Mutex
+	sessions map[string]sessionUsage
 }
 
 // ProxyCredential is what the claude process gets of the credential proxy.
@@ -328,7 +336,8 @@ type cliResult struct {
 		CacheReadTokens  int `json:"cache_read_input_tokens"`
 		CacheWriteTokens int `json:"cache_creation_input_tokens"`
 	} `json:"usage"`
-	// ModelUsage is the usage per model id across the whole run, subagents' models included.
+	// ModelUsage is the usage per model id, subagents' models included. Like CostUSD, it covers the whole
+	// session when the call resumed one; NumTurns, DurationMS and Usage cover the call (callUsage).
 	ModelUsage map[string]struct {
 		InputTokens      int     `json:"inputTokens"`
 		OutputTokens     int     `json:"outputTokens"`
@@ -340,11 +349,38 @@ type cliResult struct {
 	RateLimit *rateLimitInfo `json:"rate_limit_info"`
 }
 
+// tokens are the event's own token totals.
+func (r cliResult) tokens() usage.Usage {
+	return usage.Usage{InputTokens: r.Usage.InputTokens, OutputTokens: r.Usage.OutputTokens,
+		CacheReadTokens: r.Usage.CacheReadTokens, CacheWriteTokens: r.Usage.CacheWriteTokens}
+}
+
+// perModel is the event's usage per model id; nil when it reports none.
+func (r cliResult) perModel() map[string]usage.Usage {
+	var out map[string]usage.Usage
+	for model, u := range r.ModelUsage {
+		if out == nil {
+			out = map[string]usage.Usage{}
+		}
+		out[model] = usage.Usage{InputTokens: u.InputTokens, OutputTokens: u.OutputTokens,
+			CacheReadTokens: u.CacheReadTokens, CacheWriteTokens: u.CacheWriteTokens, CostUSD: u.CostUSD}
+	}
+	return out
+}
+
 // ParseResult reads the CLI's output: the last result event of a stream, or a single JSON document.
 // It keeps the last rate_limit_event before that result whose status is not "allowed", and the
 // session id of the result, else of the system/init event, when it is a UUID. Lines that are not JSON
-// are skipped.
+// are skipped. The figures are the event's: Run corrects those of a resumed call.
 func ParseResult(out []byte) (Result, error) {
+	res, _, err := parseResult(out, nil)
+	return res, err
+}
+
+// parseResult is ParseResult for a call whose session's earlier calls had used before, nil for a fresh
+// call: the result counts only what the call added (callUsage). It also returns what the session has used
+// after the call.
+func parseResult(out []byte, before *sessionUsage) (Result, sessionUsage, error) {
 	var r cliResult
 	var limit, limitAtResult *rateLimitInfo
 	var initSession string
@@ -368,7 +404,7 @@ func ParseResult(out []byte) (Result, error) {
 		}
 	}
 	if !found {
-		return Result{}, errors.New("claude output has no result event")
+		return Result{}, sessionUsage{}, errors.New("claude output has no result event")
 	}
 	session := r.SessionID
 	if session == "" {
@@ -377,36 +413,31 @@ func ParseResult(out []byte) (Result, error) {
 	if !ValidSessionID(session) {
 		session = ""
 	}
+	call, after := callUsage(r, before)
 	res := Result{
-		Text: r.Result, IsError: r.IsError, Turns: r.NumTurns, CostUSD: r.CostUSD,
+		Text: r.Result, IsError: r.IsError, Turns: r.NumTurns, CostUSD: call.costUSD,
 		Duration:    time.Duration(r.DurationMS) * time.Millisecond,
 		InputTokens: r.Usage.InputTokens, OutputTokens: r.Usage.OutputTokens,
 		CacheReadTokens: r.Usage.CacheReadTokens, CacheWriteTokens: r.Usage.CacheWriteTokens,
 		SessionID: session, subtype: r.Subtype, rateLimit: limitAtResult,
 	}
-	addModelUsage(&res, r)
+	addModelUsage(&res, call.byModel)
 	if res.IsError && res.Text == "" {
 		res.Text = r.Subtype
 	}
-	return res, nil
+	return res, after, nil
 }
 
-// addModelUsage names the models that worked in the run, keeps their usage, and makes the cost and
-// the tokens cover all of them. The result's own totals may count the main agent only, so each figure
-// is the larger of that total and the sum the CLI reports per model.
-func addModelUsage(res *Result, r cliResult) {
-	var sum usage.Usage
-	for model, u := range r.ModelUsage {
+// addModelUsage names the models that worked in the call, keeps their usage byModel, and makes the cost
+// and the tokens cover all of them. The result's own totals may count the main agent only, so each figure
+// is the larger of that total and the sum per model.
+func addModelUsage(res *Result, byModel map[string]usage.Usage) {
+	for model := range byModel {
 		res.Models = append(res.Models, model)
-		mu := usage.Usage{InputTokens: u.InputTokens, OutputTokens: u.OutputTokens,
-			CacheReadTokens: u.CacheReadTokens, CacheWriteTokens: u.CacheWriteTokens, CostUSD: u.CostUSD}
-		if res.ByModel == nil {
-			res.ByModel = map[string]usage.Usage{}
-		}
-		res.ByModel[model] = mu
-		sum = sum.Add(mu)
 	}
 	slices.Sort(res.Models)
+	res.ByModel = maps.Clone(byModel) // the runner keeps byModel for a resume of the session
+	sum := sumOf(byModel)
 	res.modelIn, res.modelCost = sum.InputTokens, sum.CostUSD
 	res.InputTokens, res.OutputTokens = max(res.InputTokens, sum.InputTokens), max(res.OutputTokens, sum.OutputTokens)
 	res.CacheReadTokens, res.CacheWriteTokens = max(res.CacheReadTokens, sum.CacheReadTokens), max(res.CacheWriteTokens, sum.CacheWriteTokens)
@@ -515,7 +546,11 @@ func (c *ClaudeCLI) run(ctx context.Context, bin string, req Request, in InputFi
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		return Result{}, &TimeoutError{Agent: req.Agent.Name, Timeout: req.Agent.Timeout}
 	}
-	res, parseErr := ParseResult(stdout.Bytes())
+	var before *sessionUsage
+	if req.Resume != "" {
+		before = c.session(req.Resume)
+	}
+	res, after, parseErr := parseResult(stdout.Bytes(), before)
 	if parseErr != nil {
 		if req.Resume != "" {
 			return Result{}, &ResumeError{Agent: req.Agent.Name, Reason: resumeReason("no result event", req.Resume, err, stderr.String())}
@@ -525,6 +560,7 @@ func (c *ClaudeCLI) run(ctx context.Context, bin string, req Request, in InputFi
 		}
 		return Result{}, parseErr
 	}
+	c.setSession(cmp.Or(res.SessionID, req.Resume), after)
 	if res.IsError {
 		return res, c.runError(req, res, stderr.String())
 	}
