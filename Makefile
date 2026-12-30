@@ -150,7 +150,8 @@ site-build:
 site-preview:
 	$(HUGO) server --disableFastRender
 
-# Tests the site's module, builds the site, then checks the links and the resources of the built files.
+# Tests the site's module, builds the site, then checks the links, the resources and the search data of the
+# built files.
 # CI runs it in its site job; not part of check. -count=1: Go's test cache does not see a change of the
 # files the tests read outside site/, such as docs/.
 site-check:

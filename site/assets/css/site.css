@@ -234,6 +234,73 @@ nav a[aria-current="page"] {
 
 .menu-column, .toc-column { display: none; }
 
+/* The search: its button, and its panel, which fills the screen of a phone. */
+.search-button, .search-close {
+  min-height: 2.75rem;
+  padding: 0 0.5rem;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  cursor: pointer;
+}
+
+.search-button { grid-column: 3; justify-self: end; }
+.search-button[hidden] { display: none; }
+
+/* The page keeps its place, and its width, behind the open panel. */
+html { scrollbar-gutter: stable; }
+html:has(.search[open]) { overflow: hidden; }
+
+.search {
+  width: 100%;
+  max-width: none;
+  height: 100%;
+  max-height: none;
+  margin: 0;
+  padding: 0.25rem 1rem 0;
+  border: 0;
+  background: var(--page);
+  color: var(--text);
+}
+
+.search[open] { display: flex; flex-direction: column; }
+.search::backdrop { background: var(--page); opacity: 0.8; }
+
+.search-top { display: flex; align-items: center; justify-content: space-between; }
+.search-top p { margin: 0; font-size: 1.125rem; font-weight: 700; }
+
+.search input {
+  width: 100%;
+  min-height: 2.75rem;
+  padding: 0 0.75rem;
+  border: 1px solid var(--text-secondary);
+  border-radius: 0.25rem;
+  background: var(--page);
+  color: var(--text);
+  font: inherit;
+}
+
+.search-message { margin: 0.75rem 0; }
+.search-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.search-results { margin: 0; padding: 0; list-style: none; }
+
+.search-results a {
+  display: block;
+  padding: 0.75rem 0.25rem;
+  border-top: 1px solid var(--surface);
+  color: var(--text);
+  text-decoration: none;
+}
+
+.search-results a:focus-visible { outline-offset: -3px; }
+.search-results span { display: block; }
+.search-page { font-weight: 700; }
+.search-section { color: var(--accent); }
+.search-section::before { content: "›" / ""; margin-right: 0.5rem; }
+.search-extract { color: var(--text-secondary); }
+.search-extract strong { color: var(--text); }
+
 main { min-width: 0; max-width: 45rem; margin: 0 auto; padding: 1.5rem 1rem; }
 
 .site-footer {
@@ -263,6 +330,14 @@ main { min-width: 0; max-width: 45rem; margin: 0 auto; padding: 1.5rem 1rem; }
   .menu-column a, .toc-column a { min-height: 0; }
   .menu-column a:has(code), .toc-column a:has(code) { padding-top: 0.25rem; }
   main { width: 100%; }
+
+  .search {
+    width: 42rem;
+    height: min(40rem, 100% - 4rem);
+    margin: auto;
+    border: 1px solid var(--text-secondary);
+    border-radius: 0.5rem;
+  }
 }
 
 /* Wider still: "On this page" is the right column. It comes before the page in the keyboard order. */

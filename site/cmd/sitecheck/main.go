@@ -1,5 +1,5 @@
 // Command sitecheck checks the built site: `make site-check` runs it from site/, after the build. It
-// prints each broken link and each resource of another host, and exits 1 when there is one.
+// prints each problem that internal/check finds, one line each, and exits 1 when there is one.
 //
 //	sitecheck [directory of the built site, public by default]
 package main

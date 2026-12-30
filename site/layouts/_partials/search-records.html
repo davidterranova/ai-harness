@@ -1,0 +1,24 @@
+{{/* The search records of a page, one per section: page, section, url and text, all plain text. The text
+above the first section is under the title of the page. */}}
+{{- $title := partial "heading.html" . }}
+{{- $sections := slice }}
+{{- $section := dict "id" $title.id "title" $title.text }}
+{{- $html := "" }}
+{{- range $i, $part := split (printf "\n%s" .Content) "\n<h" }}
+  {{- if $i }}{{ $part = printf "\n<h%s" $part }}{{ end }}
+  {{- with findRESubmatch `(?s)^\n<h[1-6] id="([^"]*)">(.*?)</h[1-6]>` $part }}
+    {{- $sections = $sections | append (merge $section (dict "html" $html)) }}
+    {{- $section = dict "id" (index . 0 1) "title" (index . 0 2 | plainify | htmlUnescape) }}
+    {{- $html = strings.TrimPrefix (index . 0 0) $part }}
+  {{- else }}
+    {{- $html = printf "%s%s" $html $part }}
+  {{- end }}
+{{- end }}
+{{- $sections = $sections | append (merge $section (dict "html" $html)) }}
+{{- $url := .RelPermalink }}
+{{- $records := slice }}
+{{- range $sections }}
+  {{- $text := .html | plainify | htmlUnescape | replaceRE `\s+` " " | strings.TrimSpace }}
+  {{- $records = $records | append (dict "page" $title.text "section" .title "url" (printf "%s#%s" $url .id) "text" $text) }}
+{{- end }}
+{{- return $records }}
