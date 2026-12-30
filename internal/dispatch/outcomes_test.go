@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -12,6 +13,7 @@ import (
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/nextactions"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/usage"
 )
 
 // questionComment is a question comment by author for agent, with n numbered questions, ending with
@@ -190,10 +192,10 @@ func TestHasOutcome(t *testing.T) {
 	}
 }
 
-// TestBlockingClasses: the classes of the blocking findings of the reviewer's review that requested
-// changes, "" for one without a readable class; nothing for an approval or a person's review (FR-2,
+// TestBlockingFindings: the blocking findings of the reviewer's review that requested changes, with
+// the class "" for one without a readable class; nothing for an approval or a person's review (FR-2,
 // FR-4, AC-1 to AC-6).
-func TestBlockingClasses(t *testing.T) {
+func TestBlockingFindings(t *testing.T) {
 	_, svc := workSetup(t, &scriptRunner{}, &fakeWork{}, nil)
 	const classed = "**issue (blocking, test):** [test] no test covers FR-1\n`a.go:1`\n\nAdd one.\n\n" +
 		"**issue (blocking):** [bug] the export drops closed cards, open since round 1\n`a.go:9`\n\nKeep them.\n\n" +
@@ -204,22 +206,73 @@ func TestBlockingClasses(t *testing.T) {
 	tests := []struct {
 		name   string
 		review forge.Review
-		want   []string
+		want   []string // their classes
 		wantOK bool
 	}{
 		{"classes, a tag outside the set, a pre-existing finding", forge.Review{Author: svc.Bot, Body: engineReview(4, 2, hashA, classed)}, []string{"test", "bug", ""}, true},
 		{"a review before the class", forge.Review{Author: svc.Bot, Body: engineReview(4, 1, "", prevFindings)}, []string{"", ""}, true},
-		{"a review with no readable finding", forge.Review{Author: svc.Bot, Body: engineReview(4, 1, hashA, "Something is off.")}, []string{""}, true},
+		{"a review with no readable finding", forge.Review{Author: svc.Bot, Body: engineReview(4, 1, hashA, "Something is off.")}, nil, true},
 		{"an approval", forge.Review{Author: svc.Bot, Body: approval}, nil, false},
 		{"a person's review", forge.Review{Author: "dev", State: forge.ReviewRequestChanges, Body: engineReview(4, 1, hashA, classed)}, nil, false},
 		{"another bot review", forge.Review{Author: svc.Bot, Body: "agent stopped: x"}, nil, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, ok, err := svc.BlockingClasses(4, tt.review)
+			findings, ok, err := svc.BlockingFindings(4, tt.review)
+			var got []string
+			for _, f := range findings {
+				got = append(got, f.Class)
+			}
 			if err != nil || ok != tt.wantOK || !slices.Equal(got, tt.want) {
-				t.Errorf("BlockingClasses = %q, %t, %v; want %q, %t", got, ok, err, tt.want, tt.wantOK)
+				t.Errorf("BlockingFindings: classes %q, %t, %v; want %q, %t", got, ok, err, tt.want, tt.wantOK)
 			}
 		})
+	}
+}
+
+// TestBlockingFindingsKeepTheirText: a finding has its subject without the class tag, its anchor, its
+// whole discussion and the IDs it cites, each once in order of first mention; the last finding of a
+// review holds neither the footer nor the usage record, with or without the review marker, folded or
+// not (#754 FR-2, FR-3, EC-9, AC-2, AC-6).
+func TestBlockingFindingsKeepTheirText(t *testing.T) {
+	_, svc := workSetup(t, &scriptRunner{}, &fakeWork{}, nil)
+	const text = "**issue (blocking):** [bug] it panics\n`a.go:1`\n\nCheck the length.\n\n" +
+		"**issue (blocking, ux):** [requirement] AC-2 is not met\n`[pull-request] PR description`\n\nFR-1 asks for it, and UX-3 shows it.\n\nAC-2 is explicit."
+	want := []Finding{
+		{Label: "issue", Blocking: true, Subject: "it panics", Class: "bug", Anchor: "a.go:1", Discussion: "Check the length."},
+		{Label: "issue", Blocking: true, Subject: "AC-2 is not met", Class: "requirement", Anchor: "PR description", Tag: "pull-request",
+			Discussion: "FR-1 asks for it, and UX-3 shows it.\n\nAC-2 is explicit.", IDs: []string{"AC-2", "FR-1", "UX-3"}},
+	}
+	head := changesHeading + " (round 1 of 3)."
+	marker := "\n\n" + fmt.Sprintf(reviewMarkerFmt, 4, 3, 1, hashA)
+	closing := "\n\n<sub>reviewer · m · 1 turns · 1s · 1 in / 1 out tokens · ~$0.10 · v0.15.0 · [run](https://git/run/1)</sub>\n" +
+		usage.Format(usage.Record{Version: usage.Version, RunID: "1", Agent: "reviewer", Outcome: usage.OK})
+	// A long non-blocking comment first takes the review over the threshold of the folded layout.
+	long := "**suggestion (non-blocking):** rename it\n`b.go:1`\n\n" + strings.Repeat("Clearer. ", commentThreshold/8) + "\n\n" + text
+	tests := map[string]reportView{
+		"with the marker":            {Lead: head, Full: "\n\n" + text, Tail: marker + closing},
+		"without the marker":         {Lead: head, Full: "\n\n" + text, Tail: closing},
+		"folded, with the marker":    {Lead: head, TLDR: "- ❌ Two issues.", Full: "\n\n" + long, Tail: marker + closing},
+		"folded, without the marker": {Lead: head, TLDR: "- ❌ Two issues.", Full: "\n\n" + long, Tail: closing},
+	}
+	for name, view := range tests {
+		t.Run(name, func(t *testing.T) {
+			body := foldReport(view, reportLimit)
+			if folded := strings.Contains(body, fullBegin); folded != strings.HasPrefix(name, "folded") {
+				t.Fatalf("folded = %t:\n%s", folded, body)
+			}
+			got, ok, err := svc.BlockingFindings(4, forge.Review{Author: svc.Bot, Body: body})
+			if err != nil || !ok || !reflect.DeepEqual(got, want) {
+				t.Errorf("BlockingFindings = %+v, %t, %v; want %+v", got, ok, err, want)
+			}
+		})
+	}
+}
+
+// TestFindingClassesIsACopy: a caller cannot change the engine's classes.
+func TestFindingClassesIsACopy(t *testing.T) {
+	FindingClasses()[0] = "changed"
+	if got := FindingClasses(); !slices.Equal(got, findingClasses) || got[0] != "bug" {
+		t.Errorf("FindingClasses = %v", got)
 	}
 }

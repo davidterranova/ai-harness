@@ -276,6 +276,19 @@ func Engine(body string) string {
 	return ms[len(ms)-1][3]
 }
 
+// BeforeFooter is the text of a comment before its last run footer: what the comment says, without the
+// footer and the usage record after it. Without a footer it is the text before the first usage record
+// that starts a line, and without either the whole text.
+func BeforeFooter(body string) string {
+	if locs := footerLine.FindAllStringIndex(body, -1); len(locs) > 0 {
+		return body[:locs[len(locs)-1][0]]
+	}
+	if loc := recordStart.FindStringIndex(body); loc != nil {
+		return body[:loc[0]]
+	}
+	return body
+}
+
 // ReadAll reads every run a comment reports: one per usage record that starts a line, in their
 // order, else the one run Read reads (comments without a readable record: the last footer, or the
 // run that failed before it reported). A refinement report that the challenger read reports two

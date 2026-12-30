@@ -23,7 +23,9 @@ type Signals interface {
 	// size, for the budget raises) from what Collect read of its whole life.
 	Events(ctx context.Context, is forge.Issue, items Items) ([]Event, error)
 	// Findings reads the blocking findings of a review on one of the ticket's pull requests, one
-	// EventFinding each; none for a review the reviewer did not write or that approved.
+	// EventFinding each, in the review's order; one without a class and a detail (Event.Finding) for a
+	// review that requested changes with no finding that can be read; none for a review the reviewer did
+	// not write or that approved.
 	Findings(ticket int64, review forge.Review) ([]Event, error)
 	// Reviewer names the agent whose runs the reviewer breakdown counts (Outcomes.Reviewer).
 	Reviewer() string
@@ -83,6 +85,10 @@ type Event struct {
 	// Engine is the engine version the footer of a finding's review names, "" without one: a finding
 	// without a class counts under NotRecorded or OlderEngine by it.
 	Engine string
+	// Finding is what a finding says; nil when no finding could be read in a review that requested
+	// changes. Place is the finding's review: its pull request, and its link when the platform gives one.
+	Finding *FindingDetail
+	Place   Place
 	// added is what a budget raise added to the budget in force before it, and noAmount is set when
 	// that budget is unknown; outcomes sets both (measureRaise).
 	added    float64
@@ -460,12 +466,8 @@ func (rs outcomeRows) add(key string, ticket int64, e Event) {
 	case EventReviewRestart:
 		o.Restarts++
 	case EventFinding:
-		class := e.Class
-		if class == "" {
-			class = missingKey(e.Engine)
-		}
 		o.Findings++
-		o.ByClass = addClass(o.ByClass, class, 1)
+		o.ByClass = addClass(o.ByClass, classKey(e), 1)
 	case EventCommand:
 		o.CommandsByVerb = addClass(o.CommandsByVerb, e.Verb, 1)
 		if e.Refused {

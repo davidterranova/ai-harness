@@ -208,6 +208,29 @@ func TestEngine(t *testing.T) {
 	}
 }
 
+// TestBeforeFooter: a comment's text ends before its last run footer, else before its first usage
+// record that starts a line (#754 EC-9).
+func TestBeforeFooter(t *testing.T) {
+	const foot = "<sub>reviewer · m · 1 turns · 1s · 1 in / 1 out tokens · ~$0.10 · v0.15.0 · [run](https://git/run/1)</sub>"
+	record := Format(Record{Version: Version, RunID: "1", Agent: "reviewer", Outcome: OK})
+	tests := map[string]struct{ body, want string }{
+		"a footer and its record":               {"text\n\n" + foot + "\n" + record, "text\n\n"},
+		"a footer without a version":            {"text\n\n" + strings.Replace(foot, "v0.15.0 · ", "", 1), "text\n\n"},
+		"a quoted footer before the real one":   {"see " + foot + " there\n\n" + foot + "\n" + record, "see " + foot + " there\n\n"},
+		"a record only":                         {"text\n\n" + record + "\n" + record, "text\n\n"},
+		"a record that does not start a line":   {"text " + record, "text " + record},
+		"neither":                               {"text <sub>note</sub>", "text <sub>note</sub>"},
+		"the footer of a placeholder is no run": {"⏳\n\n<sub>reviewer · m · delegation off</sub>", "⏳\n\n<sub>reviewer · m · delegation off</sub>"},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			if got := BeforeFooter(tc.body); got != tc.want {
+				t.Errorf("BeforeFooter = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 // TestTheCauseOfAFailedRun: a record's cause round-trips and is read on a failed run only; a record
 // without one, or with a cause outside the set, still counts its cost, with no cause (FR-1, FR-4,
 // NFR-1, NFR-2, EC-1, EC-3, EC-4, EC-5).

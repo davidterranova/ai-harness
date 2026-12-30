@@ -127,6 +127,8 @@ type Report struct {
 	Outcomes Outcomes
 	// Problems groups the problems the runs of the period reported, by exact text, most reported first.
 	Problems []Problem
+	// Findings lists the blocking findings Outcomes counts, oldest review first.
+	Findings []Finding
 }
 
 // Ran tells whether any agent ran in the period.
@@ -279,6 +281,7 @@ func Aggregate(tickets []Ticket, from, to time.Time) Report {
 	r.ByAgent, r.ByModel, r.ByWorkflow, r.ByWeek = agents.sorted(), models.sorted(), workflows.sorted(), weeks.sorted()
 	r.Outcomes = outcomes(tickets, from, to)
 	r.Problems = problems(tickets, from, to)
+	r.Findings = findings(tickets, from, to)
 	return r
 }
 

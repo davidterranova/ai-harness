@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -21,6 +22,7 @@ import (
 type statsFlags struct {
 	since      time.Time
 	by, format string
+	class      string // the class of the findings listed; "" for all
 	bot        string
 	harnessDir string
 }
@@ -31,7 +33,8 @@ func parseStatsFlags(args []string, stderr io.Writer, getenv func(string) string
 	fs := flag.NewFlagSet("stats", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	since := fs.String("since", "", "start of the period, YYYY-MM-DD or RFC 3339, in UTC; 7 days ago when empty")
-	by := fs.String("by", "", "print one table only: "+strings.Join(stats.Tables, ", ")+"; every table when empty")
+	by := fs.String("by", "", "print one table only: "+strings.Join(stats.Tables, ", ")+"; every table except finding, the list of the reviewer's blocking findings, when empty")
+	class := fs.String("class", "", "with --by finding, list the findings of one class only: "+strings.Join(dispatch.FindingClasses(), ", ")+"; every finding when empty")
 	format := fs.String("format", "md", "output format: "+strings.Join(stats.Formats, ", "))
 	bot := fs.String("bot", "", "login of the harness account whose comments report runs; the token's owner when empty")
 	harnessDir := fs.String("harness", defaultHarnessDir(getenv), "harness directory: claude.yaml gives the default ticket budget")
@@ -41,7 +44,7 @@ func parseStatsFlags(args []string, stderr io.Writer, getenv func(string) string
 	if fs.NArg() > 0 {
 		return statsFlags{}, fmt.Errorf("stats: unexpected argument %q", fs.Arg(0))
 	}
-	f := statsFlags{since: now.AddDate(0, 0, -7), by: *by, format: *format, bot: *bot, harnessDir: *harnessDir}
+	f := statsFlags{since: now.AddDate(0, 0, -7), by: *by, format: *format, class: *class, bot: *bot, harnessDir: *harnessDir}
 	if *since != "" {
 		t, err := parseSince(*since)
 		if err != nil {
@@ -58,7 +61,25 @@ func parseStatsFlags(args []string, stderr io.Writer, getenv func(string) string
 	if err := stats.CheckFormat(f.format); err != nil {
 		return statsFlags{}, err
 	}
+	if err := checkClass(f.class, f.by); err != nil {
+		return statsFlags{}, err
+	}
 	return f, nil
+}
+
+// checkClass refuses a --class that is not a class of the reviewer's findings, or that comes without
+// --by finding; "" is no filter.
+func checkClass(class, by string) error {
+	if class == "" {
+		return nil
+	}
+	if classes := dispatch.FindingClasses(); !slices.Contains(classes, class) {
+		return fmt.Errorf("--class: unknown class %q; use one of %s", class, strings.Join(classes, ", "))
+	}
+	if by != "finding" {
+		return fmt.Errorf("--class: %q needs --by finding", class)
+	}
+	return nil
 }
 
 // parseSince reads a date (the start of that day, UTC) or an RFC 3339 time.
@@ -105,6 +126,7 @@ func runStats(ctx context.Context, args []string, stdout, stderr io.Writer, gete
 	report := stats.Aggregate(tickets, f.since, now)
 	report.Outcomes.NameReviewer(sig)
 	report.Challenges = challenges
+	report.Findings = stats.FindingsOf(report.Findings, f.class)
 	return stats.Write(stdout, cfg.URL, cfg.Repo, report, f.by, f.format)
 }
 

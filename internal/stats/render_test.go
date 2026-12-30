@@ -39,6 +39,7 @@ func sample() Report {
 				Places: []Place{{Number: 4, Comment: 31}, {Number: 902, URL: "https://git/pulls/902#pullrequestreview-7"}}},
 			{Text: "docker is missing", Runs: 1, Agents: []string{"implementer"}, Places: []Place{{Number: 7, Comment: 40}}},
 		},
+		Findings: []Finding{{At: from, Ticket: 4, Title: "Lint, then | format", Class: "test", FindingDetail: FindingDetail{Subject: "no test covers FR-1", IDs: []string{"FR-1"}}, Place: Place{Number: 902}}},
 	}
 }
 
@@ -163,8 +164,8 @@ func TestTheFormatsCarryTheSameRowsAndNumbers(t *testing.T) {
 
 // TestByPrintsOneTable: `--by` prints the table it names only (AC-2).
 func TestByPrintsOneTable(t *testing.T) {
-	headings := map[string]string{"ticket": "## Tickets", "agent": "## By agent", "model": "## By model", "workflow": "## By workflow", "week": "## By week", "challenge": "## Challenges", "outcome": "## Outcomes", "problem": "## Problems"}
-	keys := map[string][]string{"ticket": {"tickets", "over_budget"}, "agent": {"by_agent"}, "model": {"by_model"}, "workflow": {"by_workflow"}, "week": {"by_week"}, "challenge": {"challenges"}, "outcome": {"outcomes"}, "problem": {"problems"}}
+	headings := map[string]string{"ticket": "## Tickets", "agent": "## By agent", "model": "## By model", "workflow": "## By workflow", "week": "## By week", "challenge": "## Challenges", "outcome": "## Outcomes", "problem": "## Problems", "finding": "## Blocking findings"}
+	keys := map[string][]string{"ticket": {"tickets", "over_budget"}, "agent": {"by_agent"}, "model": {"by_model"}, "workflow": {"by_workflow"}, "week": {"by_week"}, "challenge": {"challenges"}, "outcome": {"outcomes"}, "problem": {"problems"}, "finding": {"findings"}}
 	// The CSV tables are named as the JSON keys, except the outcome table's: its total is always one
 	// row, so its presence tells whether the table was written.
 	csvKeys := map[string][]string{"outcome": {"outcome_total"}}

@@ -12,6 +12,7 @@ import (
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/nextactions"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/usage"
 )
 
 // The readers of this file give `harness stats` and the digest the outcomes the engine recorded on a
@@ -162,12 +163,13 @@ func (s *Service) BudgetRaises(ctx context.Context, is forge.Issue, comments []f
 	return out, nil
 }
 
-// BlockingClasses reads the classes of the blocking findings of a review the reviewer posted for
-// ticket that requested changes, with the parser the fix part uses (parseFindings): one entry per
-// finding, "" for one without a readable class. A review with no readable blocking finding gives one
-// "". ok is false for an approval, and for a review the engine did not write.
-func (s *Service) BlockingClasses(ticket int64, rv forge.Review) (classes []string, ok bool, err error) {
-	body := strings.TrimSpace(rv.Body)
+// BlockingFindings reads the blocking findings of a review the reviewer posted for ticket that
+// requested changes, in the review's order, with the parser the fix part uses (parseFindings). It
+// reads the review up to its run footer, so that the last finding never holds the footer or the usage
+// record. A review with no readable blocking finding gives none, with ok true. ok is false for an
+// approval, and for a review the engine did not write.
+func (s *Service) BlockingFindings(ticket int64, rv forge.Review) (findings []Finding, ok bool, err error) {
+	body := strings.TrimSpace(usage.BeforeFooter(rv.Body))
 	if rv.Author != s.Bot || !strings.HasPrefix(body, aiReviewHeading) {
 		return nil, false, nil
 	}
@@ -178,13 +180,7 @@ func (s *Service) BlockingClasses(ticket int64, rv forge.Review) (classes []stri
 	if !ok {
 		return nil, false, nil
 	}
-	for _, f := range p.Blocking {
-		classes = append(classes, f.Class)
-	}
-	if len(classes) == 0 {
-		classes = []string{""}
-	}
-	return classes, true, nil
+	return p.Blocking, true, nil
 }
 
 // HasOutcome tells whether a comment of the bot holds a record an outcome counts: a review count

@@ -68,13 +68,20 @@ func replyItems(items stats.Items) []dispatch.ReplyItem {
 func (g signals) Reviewer() string { return dispatch.ReviewerAgent }
 
 func (g signals) Findings(ticket int64, review forge.Review) ([]stats.Event, error) {
-	classes, ok, err := g.s.BlockingClasses(ticket, review)
+	findings, ok, err := g.s.BlockingFindings(ticket, review)
 	if err != nil || !ok {
 		return nil, err
 	}
-	out := make([]stats.Event, 0, len(classes))
-	for _, c := range classes {
-		out = append(out, stats.Event{Kind: stats.EventFinding, Agent: dispatch.ReviewerAgent, At: review.SubmittedAt, Class: c})
+	event := stats.Event{Kind: stats.EventFinding, Agent: dispatch.ReviewerAgent, At: review.SubmittedAt}
+	if len(findings) == 0 { // changes requested, and no blocking finding the engine can read
+		return []stats.Event{event}, nil
+	}
+	out := make([]stats.Event, 0, len(findings))
+	for _, f := range findings {
+		e := event
+		e.Class = f.Class
+		e.Finding = &stats.FindingDetail{Subject: f.Subject, Anchor: f.TaggedAnchor(), Discussion: f.Discussion, IDs: f.IDs}
+		out = append(out, e)
 	}
 	return out, nil
 }
