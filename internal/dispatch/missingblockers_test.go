@@ -119,6 +119,21 @@ func headOfBranch(t *testing.T, mem *forge.Memory, branch string) string {
 	return sha
 }
 
+// captureLog sends the job log of the service to a buffer.
+func captureLog(svc *Service) *bytes.Buffer {
+	var logs bytes.Buffer
+	svc.Log = slog.New(slog.NewTextHandler(&logs, nil))
+	return &logs
+}
+
+// wantLog holds that the job log has the text, on one line.
+func wantLog(t *testing.T, logs *bytes.Buffer, want string) {
+	t.Helper()
+	if !strings.Contains(logs.String(), want) {
+		t.Errorf("the log lacks %q:\n%s", want, logs.String())
+	}
+}
+
 // watchedRunner calls before ahead of each agent call.
 type watchedRunner struct {
 	agent.Runner
@@ -140,8 +155,7 @@ func TestAPartStartsAfterTheTrunkBringsItsMissingBlockers(t *testing.T) {
 			var atStart []string
 			runner := &scriptRunner{replies: []agent.Result{{Text: implementerReport}}}
 			mem, svc := lateSetup(t, watchedRunner{runner, func() { atStart = slices.Clone(work.pushed) }}, work, ref)
-			var logs bytes.Buffer
-			svc.Log = slog.New(slog.NewTextHandler(&logs, nil))
+			logs := captureLog(svc)
 			blockBy(t, mem, 6, 8, 9)
 			mergeTicket(t, mem, 8, "main")
 			mergeTicket(t, mem, 9, "main")
@@ -162,11 +176,7 @@ func TestAPartStartsAfterTheTrunkBringsItsMissingBlockers(t *testing.T) {
 			if len(runner.tasks) != 1 || status(mem, 6) != "status/in-review" {
 				t.Errorf("%d agent calls, status %s", len(runner.tasks), status(mem, 6))
 			}
-			for _, want := range []string{`msg="trunk merged into the parent branch" issue=5 branch=` + parentBranchOf5 + ` trunk=main part=6 blockers="[8 9]"`} {
-				if !strings.Contains(logs.String(), want) {
-					t.Errorf("the log lacks %q:\n%s", want, logs.String())
-				}
-			}
+			wantLog(t, logs, `msg="trunk merged into the parent branch" issue=5 branch=`+parentBranchOf5+` trunk=main part=6 blockers="[8 9]"`)
 			if someComment(mem, 6, "trunk-conflict") {
 				t.Error("a clean merge posts no comment")
 			}
@@ -298,7 +308,8 @@ func (noDeps) ListBlockedBy(context.Context, int64) ([]int64, error) {
 	return nil, fmt.Errorf("list dependencies: %w", forge.ErrNotFound)
 }
 
-// AC-5, AC-6, AC-12, AC-16: the part starts, or does not, with no merge of the trunk.
+// AC-5, AC-6, AC-12, AC-16: the part starts, or does not, with no merge of the trunk. The job log says
+// when the part has no dependency list (EC-13).
 func TestAPartGetsNoTrunkMerge(t *testing.T) {
 	missing := func(t *testing.T, mem *forge.Memory) { mergeTicket(t, mem, 8, "main") }
 	tests := []struct {
@@ -306,6 +317,7 @@ func TestAPartGetsNoTrunkMerge(t *testing.T) {
 		setup  func(t *testing.T, mem *forge.Memory)
 		wrap   func(svc *Service, mem *forge.Memory)
 		starts bool
+		log    string
 	}{
 		{name: "the trunk moved on, but the blocker is there (AC-5)", starts: true, setup: func(t *testing.T, mem *forge.Memory) {
 			missing(t, mem)
@@ -313,7 +325,8 @@ func TestAPartGetsNoTrunkMerge(t *testing.T) {
 			mergeTicket(t, mem, 30, "main")
 		}},
 		{name: "the blocker closed without a merge (AC-6)", starts: true, setup: func(*testing.T, *forge.Memory) {}},
-		{name: "no dependency list (AC-16)", starts: true, setup: missing, wrap: func(svc *Service, mem *forge.Memory) { svc.T = noDeps{mem} }},
+		{name: "no dependency list (AC-16)", starts: true, setup: missing, wrap: func(svc *Service, mem *forge.Memory) { svc.T = noDeps{mem} },
+			log: `msg="the part has no dependency list: it counts as having no blocker" part=6 branch=` + parentBranchOf5},
 		{name: "the split ticket is ignored (AC-12)", starts: true, setup: func(t *testing.T, mem *forge.Memory) {
 			missing(t, mem)
 			addLabel(t, mem, 5, labelIgnore)
@@ -344,6 +357,7 @@ func TestAPartGetsNoTrunkMerge(t *testing.T) {
 			work := &fakeWork{merge: gitops.MergeResult{Merged: true}, changed: [][]string{{"a.go"}}}
 			runner := &scriptRunner{replies: []agent.Result{{Text: implementerReport}}}
 			mem, svc := lateSetup(t, runner, work, "workflow/feature@13")
+			logs := captureLog(svc)
 			blockBy(t, mem, 6, 8)
 			tt.setup(t, mem)
 			if tt.wrap != nil {
@@ -364,12 +378,18 @@ func TestAPartGetsNoTrunkMerge(t *testing.T) {
 			if is, _ := mem.GetIssue(context.Background(), 6); tt.starts && is.HasLabel(labelFailed) {
 				t.Errorf("labels %v: the part failed", is.Labels)
 			}
+			wantLog(t, logs, tt.log)
 		})
 	}
 }
 
-// AC-9, AC-10: the run fails before the agent starts, with the cause and the next step.
+// AC-9, AC-10: the run fails before the agent starts, with the cause and the next step. The job log
+// records a push that did not go through (NFR-6).
 func TestAPartFailsBeforeTheAgentWhenItsBlockersCannotBeBroughtIn(t *testing.T) {
+	const (
+		fields  = ` issue=5 branch=` + parentBranchOf5 + ` trunk=main part=6 blockers=[8] `
+		refused = `level=WARN msg="trunk not merged into the parent branch: the platform refused the push"` + fields + `error=`
+	)
 	clean := []gitops.MergeResult{{Merged: true}, {Merged: true}, {Merged: true}, {Merged: true}}
 	tests := []struct {
 		name   string
@@ -377,13 +397,15 @@ func TestAPartFailsBeforeTheAgentWhenItsBlockersCannotBeBroughtIn(t *testing.T) 
 		wrap   func(svc *Service, mem *forge.Memory)
 		merges int
 		want   []string
+		log    string
 	}{
 		{name: "the parent branch keeps moving (AC-9)", work: &fakeWork{merges: clean, pushErr: errMoved}, merges: 3,
-			want: []string{"kept moving", "rejected 3 times", "`/ai retry`"}},
+			want: []string{"kept moving", "rejected 3 times", "`/ai retry`"},
+			log:  `level=WARN msg="push rejected: the parent branch moved"` + fields + `attempt=3 error=`},
 		{name: "a protected parent branch (AC-10)", work: &fakeWork{merges: clean, pushErr: errRefused}, merges: 1,
-			want: []string{"protected branch hook declined", "Fix the cause or merge `main` into `" + parentBranchOf5 + "` by hand", "`/ai retry`"}},
+			want: []string{"protected branch hook declined", "Fix the cause or merge `main` into `" + parentBranchOf5 + "` by hand", "`/ai retry`"}, log: refused},
 		{name: "a workflow file the App may not change (AC-10)", work: &fakeWork{merges: clean, pushErr: errNoWfPerm}, merges: 1,
-			want: []string{"**Workflows** permission", "docs/onboarding.md", "by hand", "`/ai retry`"}},
+			want: []string{"**Workflows** permission", "docs/onboarding.md", "by hand", "`/ai retry`"}, log: refused},
 		{name: "the push fails for another reason", work: &fakeWork{merges: clean, pushErr: errors.New("git push: could not resolve host")}, merges: 1,
 			want: []string{"could not resolve host", "`/ai retry`"}},
 		{name: "the blockers cannot be read (AC-10)", work: &fakeWork{}, wrap: func(svc *Service, mem *forge.Memory) { svc.T = unreadableDeps{mem} },
@@ -401,6 +423,7 @@ func TestAPartFailsBeforeTheAgentWhenItsBlockersCannotBeBroughtIn(t *testing.T) 
 			ctx := context.Background()
 			runner := &scriptRunner{}
 			mem, svc := lateSetup(t, runner, tt.work, "workflow/feature@13")
+			logs := captureLog(svc)
 			blockBy(t, mem, 6, 8)
 			mergeTicket(t, mem, 8, "main")
 			if tt.wrap != nil {
@@ -423,6 +446,7 @@ func TestAPartFailsBeforeTheAgentWhenItsBlockersCannotBeBroughtIn(t *testing.T) 
 					t.Errorf("the comment lacks %q:\n%s", want, lastComment(mem, 6))
 				}
 			}
+			wantLog(t, logs, tt.log)
 		})
 	}
 }
@@ -449,12 +473,13 @@ func TestAParentBranchThatCannotBeFetchedFailsThePart(t *testing.T) {
 }
 
 // AC-3, AC-4: a conflicting trunk goes to the implementer on the part's branch, again after a question,
-// with one comment for the trunk's tip.
+// with one comment for the trunk's tip. The job log records the conflict (NFR-6).
 func TestAPartResolvesATrunkThatConflictsWithItsParentBranch(t *testing.T) {
 	ctx := context.Background()
 	work := &fakeWork{merge: gitops.MergeResult{Conflicts: []string{"a.go", "b.go"}}, changed: [][]string{{"a.go"}}}
 	runner := &scriptRunner{replies: []agent.Result{{Text: "NEEDS_INPUT: Which side wins?"}, {Text: implementerReport}}}
 	mem, svc := lateSetup(t, runner, work, "workflow/feature@13")
+	logs := captureLog(svc)
 	blockBy(t, mem, 6, 8, 9)
 	mergeTicket(t, mem, 8, "main")
 	mergeTicket(t, mem, 9, "main")
@@ -474,6 +499,7 @@ func TestAPartResolvesATrunkThatConflictsWithItsParentBranch(t *testing.T) {
 	if got := conflictComments(); len(got) != 1 {
 		t.Fatalf("%d conflict comments after the first run, want 1: %v", len(got), mem.Comments[6])
 	}
+	wantLog(t, logs, `level=WARN msg="the trunk conflicts with the parent branch; it is not merged" issue=5 branch=`+parentBranchOf5+` trunk=main part=6 blockers="[8 9]" files=2`)
 	if is, _ := mem.GetIssue(ctx, 6); !is.HasLabel(labelNeedsInput) || len(work.pushed) != 0 {
 		t.Fatalf("labels %v, pushed %v: want the question, and nothing pushed", is.Labels, work.pushed)
 	}
