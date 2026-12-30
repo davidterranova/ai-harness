@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"text/template"
+	"time"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/boardsync"
@@ -144,6 +145,9 @@ const LastWithoutOptions = "v0.16.0"
 // LastWithoutPlan is the last release whose engine has no `harness dispatch --plan`: a repository that
 // installs it gets an agents workflow with no decision job (#712).
 const LastWithoutPlan = "v0.21.0"
+
+// LastWithoutTimeout is the last release whose engine refuses runners.agent.timeout (#719).
+const LastWithoutTimeout = "v0.21.0"
 
 // Newer reports whether version is a release after than; false when either is not a release.
 func Newer(version, than string) bool {
@@ -697,6 +701,12 @@ type renderData struct {
 	DownloadSecret string // the optional secret of the install step
 	Project        project.Config
 	Workflows      []workflow.Workflow
+
+	// AgentMinutes is the time limit of the agents job in force, for its timeout-minutes and, when
+	// runners.agent.timeout is set, the --job-timeout of its command.
+	AgentMinutes int
+	// LastWithoutTimeout is the constant of that name, for the commented key of project.yaml.
+	LastWithoutTimeout string
 }
 
 // Render produces the files of the onboarding pull request, in the platform's CI directory. The
@@ -717,7 +727,11 @@ func Render(p forge.Platform, cat workflow.Catalog, proj project.Config, opt Opt
 	if proj.Runners.Agent.Options != "" && !Newer(opt.Version, LastWithoutOptions) {
 		return nil, fmt.Errorf("runners.agent.options needs a release after %s: %s refuses the key", LastWithoutOptions, opt.Version)
 	}
-	data := renderData{ClaudeAuth: claudeAuth, ClaudeSecret: agent.SecretFor(claudeAuth), Kind: p.Kind(), DefaultBranch: defaultBranch, Project: proj,
+	if proj.Runners.Agent.Timeout != 0 && !Newer(opt.Version, LastWithoutTimeout) {
+		return nil, fmt.Errorf("runners.agent.timeout needs a release after %s: %s refuses the key", LastWithoutTimeout, opt.Version)
+	}
+	data := renderData{AgentMinutes: int(proj.AgentJobTimeout() / time.Minute), LastWithoutTimeout: LastWithoutTimeout,
+		ClaudeAuth: claudeAuth, ClaudeSecret: agent.SecretFor(claudeAuth), Kind: p.Kind(), DefaultBranch: defaultBranch, Project: proj,
 		Agent: newRunnerView(proj.AgentRunner()), Sync: newRunnerView(proj.SyncRunner()),
 		Version: opt.Version, SumsSHA256: opt.SumsSHA256, DownloadURL: DefaultDownloadURL, DownloadSecret: DownloadTokenSecret,
 		App: p.Kind() == forge.KindGitHub, Plan: Newer(opt.Version, LastWithoutPlan)}

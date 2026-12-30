@@ -14,8 +14,9 @@ import (
 
 // staleTextAge is how old a full-text directory must be before a later run removes it as left behind
 // by a job that was lost or killed before it could (NFR-3). A run's own directory is changed each time
-// it writes a text, and no job runs this long (the agents job stops at 55 minutes), so a run never
-// removes one still in use (EC-6). A job whose own limit is longer keeps its directory: see staleAge.
+// it writes a text, and few jobs run this long (the agents job stops at 55 minutes, unless the
+// repository sets runners.agent.timeout), so a run never removes one still in use (EC-6). A job whose
+// own limit is longer keeps its directory: see staleAge.
 const staleTextAge = 24 * time.Hour
 
 // staleAge is the age past which sweep removes a full-text directory: staleTextAge, or the job's own
