@@ -23,9 +23,13 @@ jobs:
         with:
           version: v2.15.0
       - name: Test
-        # No -race: ThreadSanitizer needs a 48-bit address space and the Pi kernels have 39 bits
-        # ("unsupported VMA range"). Run `go test -race ./...` locally before pushing.
+        # No -race here: this job can land on the Pi, where ThreadSanitizer cannot run (it needs a
+        # 48-bit address space, the Pi kernels have 39 bits: "unsupported VMA range"). The race job
+        # below runs it on the amd64 runner for changes to Go code.
         run: go test ./...
+      - name: Test the four release builds
+        # Real cross-builds of the four release targets, opt in because they are slow (make test-dist-it).
+        run: HARNESS_DIST_IT=1 go test ./internal/release -run TestPackageBuildsTheFourTargets -v
       - name: Validate harness config (D10 against the target branch)
         run: |
           base="origin/${GITHUB_BASE_REF:-main}"
@@ -43,3 +47,52 @@ jobs:
           base="origin/${GITHUB_BASE_REF:-main}"
           if [ "${GITHUB_EVENT_NAME}" = push ]; then base="HEAD~1"; fi
           go run ./cmd/harness workflows --base "$base"
+
+  # `make test-race` (#509): the race detector, as a status check of its own that a maintainer makes
+  # required on main. Only on the amd64 runner: on the Pi, ThreadSanitizer cannot run (see the Test
+  # step). It waits for a free amd64 slot rather than fall back to another runner. A change with no Go
+  # code skips the race run and passes, so a required check still reports; a base it cannot diff with
+  # runs it. It uses no secret.
+  race:
+    runs-on: amd64
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Go changes
+        id: changes
+        run: |
+          base="origin/${GITHUB_BASE_REF:-main}"
+          if [ "${GITHUB_EVENT_NAME}" = push ]; then base="HEAD~1"; fi
+          echo "race: runner ${RUNNER_NAME:-unknown}, base $base"
+          if ! files=$(git diff --name-only "$base...HEAD" 2>&1); then
+            echo "race: running the race test: cannot diff with $base: $files"
+            echo run=true >> "$GITHUB_OUTPUT"
+          elif printf '%s\n' "$files" | grep -Eq '(\.go|(^|/)go\.(mod|sum)|^\.gitea/workflows/ci\.yaml)$'; then
+            echo "race: running the race test: Go code changed since $base"
+            echo run=true >> "$GITHUB_OUTPUT"
+          else
+            echo "race: skipped the race run: no change to *.go, go.mod, go.sum or .gitea/workflows/ci.yaml since $base"
+            echo run=false >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/setup-go@v5
+        if: steps.changes.outputs.run == 'true'
+        with:
+          go-version-file: go.mod
+      - name: C compiler
+        # The race detector needs cgo and a C compiler. A failure here fails the job: never a pass.
+        if: steps.changes.outputs.run == 'true'
+        run: |
+          if ! command -v gcc >/dev/null 2>&1; then
+            sudo=""
+            if [ "$(id -u)" != 0 ]; then sudo=sudo; fi
+            $sudo apt-get update -q
+            $sudo apt-get install -y -q --no-install-recommends gcc libc6-dev
+          fi
+          gcc --version | head -n 1
+      - name: Race
+        if: steps.changes.outputs.run == 'true'
+        env:
+          CGO_ENABLED: "1"
+        run: go test -race ./...

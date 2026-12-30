@@ -9,6 +9,8 @@ import (
 	"testing"
 
 	"gopkg.in/yaml.v3"
+
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/handofftest"
 )
 
 // ciStep is a step of a job of ci.yaml, as far as the race job's checks read it.
@@ -185,8 +187,8 @@ jobs:
 	}
 }
 
-// ciRaceJob is the race job of .gitea/workflows/ci.yaml; the test skips while it has none, as a change
-// under .gitea/ reaches the branch through `/ai apply-ci` only (D13).
+// ciRaceJob is the race job of .gitea/workflows/ci.yaml; without one, the test waits for the CI handoff
+// of #509 (handofftest).
 func ciRaceJob(t *testing.T) *ciJob {
 	t.Helper()
 	b, err := os.ReadFile(filepath.Join("..", "..", ".gitea", "workflows", "ci.yaml"))
@@ -198,7 +200,7 @@ func ciRaceJob(t *testing.T) *ciJob {
 		t.Fatal(err)
 	}
 	if job == nil {
-		t.Skip("ci.yaml has no race job yet: apply the CI handoff of #509")
+		handofftest.Missing(t, 509, "ci.yaml has no race job")
 	}
 	return job
 }

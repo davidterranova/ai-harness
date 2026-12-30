@@ -131,24 +131,14 @@ const index = `{
 
 var encRef = strings.NewReplacer("/", "_", ":", "_", "@", "_")
 
-// pullScript is the path of the protected script. Its tests skip while the branch has neither the
-// script nor an image.yaml that runs it (it reaches a branch only with /ai apply-ci, D13), and fail
-// when image.yaml runs it and it is missing.
+// pullScript is the path of the protected script, which image.yaml runs.
 func pullScript(t *testing.T) string {
 	t.Helper()
 	script := filepath.Join("..", "..", ".gitea", "scripts", "pull-base.sh")
-	if _, err := os.Stat(script); err == nil {
-		return script
-	}
-	wf, err := os.ReadFile(filepath.Join("..", "..", ".gitea", "workflows", "image.yaml"))
-	if err != nil {
+	if _, err := os.Stat(script); err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(wf), ".gitea/scripts/pull-base.sh") {
-		t.Fatal("image.yaml runs .gitea/scripts/pull-base.sh, which is missing")
-	}
-	t.Skip(".gitea/scripts/pull-base.sh is not on this branch yet: apply the CI handoff of #508")
-	return ""
+	return script
 }
 
 type registry struct {
@@ -355,12 +345,6 @@ func TestPullBaseContainerdStore(t *testing.T) {
 			wantKept:   []string{regImage + ":run-8-main"},
 			wantDigest: "X",
 		},
-	}
-	// The engine checks a run with the branch's copy of the script, and the fixed one reaches the
-	// branch only with /ai apply-ci (D13): this test skips while the branch holds the script of
-	// before the fix, which it fails (run 18369).
-	if b, err := os.ReadFile(pullScript(t)); err == nil && !strings.Contains(string(b), "$SIZE_BASES.created") {
-		t.Skip(".gitea/scripts/pull-base.sh on this branch predates the fix for the containerd image store: apply the CI handoff of #508")
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
