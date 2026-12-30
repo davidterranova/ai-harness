@@ -1,0 +1,9 @@
+{{ define "title" }}{{ (partial "heading.html" .).text }} · {{ site.Title }}{{ end }}
+
+{{/* No "On this page": what comes right under the headline is agreed (UX-3 and UX-15 of #757). */}}
+{{ define "main" }}
+  {{- with partial "heading.html" . }}
+    <h1 id="{{ .id }}">{{ .html }}</h1>
+  {{- end }}
+  {{ partial "content.html" . }}
+{{ end }}

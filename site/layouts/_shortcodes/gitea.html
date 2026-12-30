@@ -1,0 +1,5 @@
+{{- /* What differs on Gitea, under the step it changes (UX-4 and UX-18 of #757). It writes the words "On
+Gitea:" itself. No code block inside: its area would have no section to be named after. */ -}}
+<div class="gitea-note" role="note">
+{{ printf "**On Gitea:** %s" (strings.TrimSpace .Inner) | .Page.RenderString (dict "display" "block") }}
+</div>
