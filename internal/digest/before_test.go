@@ -71,23 +71,28 @@ func TestTheCostOfTheClosedTickets(t *testing.T) {
 			mem.SetClosed(1, from.Add(day))
 		}, ClosedTickets{Tickets: 1, SpendUSD: 2}, ClosedTickets{}},
 		{"no run, a digest, a merged pull request, a reopened ticket, an earlier close", func(mem *forge.Memory) {
-			mem.AddIssue(1, false)
-			mem.AddIssue(2, false, "harness/ignore")
+			// Closed inside the period, so that only the rule under test leaves each one out.
+			mem.AddIssue(1, true)
+			mem.SetClosed(1, from.Add(day))
+			mem.AddIssue(2, true, "harness/ignore")
 			addRun(mem, 2, "1", "retro", from.Add(day), 1)
+			mem.SetClosed(2, from.Add(day))
 			pr := mergedPull(mem, "ai-bot", "main", "Linked to none", "")
 			mem.Pulls[0].Body, mem.Pulls[0].Head = "", "x"
 			addRun(mem, pr.Number, "2", "implementer", from.Add(day), 1)
 			mem.SetClosed(pr.Number, from.Add(day))
-			mem.AddIssue(3, false)
+			mem.AddIssue(3, true)
 			addRun(mem, 3, "3", "implementer", from.Add(day), 1)
+			mem.SetClosed(3, from.Add(day))
 			mem.SetOpen(3, true)
 			mem.AddIssue(4, false)
 			addRun(mem, 4, "4", "implementer", long, 1)
 			mem.SetClosed(4, long)
 		}, ClosedTickets{}, ClosedTickets{}},
 		{"a refusal is not a run", func(mem *forge.Memory) {
-			mem.AddIssue(1, false)
+			mem.AddIssue(1, true)
 			addAt(mem, 1, "ai-bot", refusal("implementer", 1), from.Add(-day))
+			mem.SetClosed(1, from.Add(day))
 		}, ClosedTickets{}, ClosedTickets{}},
 		{"a later run is left out of the period before", func(mem *forge.Memory) {
 			mem.AddIssue(1, true)
