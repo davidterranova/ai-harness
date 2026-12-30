@@ -4,8 +4,8 @@
 //	harness sync-labels                   create the managed labels
 //	harness sync-board                    create the boards and their columns
 //	harness sync-issue --issue <n>        bring one issue in line and move its card
-//	harness reconcile [--closed-since 24h] [--stale-after 70m] labels, boards, every recent issue, deferred runs, stale runs
-//	harness dispatch --issue <n> [--job-timeout 55m]  answer /ai commands and run the agent a ticket's state needs
+//	harness reconcile [--closed-since 24h] [--stale-after <duration>] labels, boards, every recent issue, deferred runs, stale runs (after 70m, or more with runners.agent.timeout)
+//	harness dispatch --issue <n> [--job-timeout 55m]  answer /ai commands and run the agent a ticket's state needs (the rendered workflow passes runners.agent.timeout)
 //	harness dispatch --plan --issue <n>   print due=true when a dispatch would do anything now, else due=false; writes nothing, runs no agent
 //	harness onboard [flags] <owner/repo>  prepare a repository for the harness (operator's token)
 //	harness onboard-request --issue <n> [--comment <id> | --opener <login>]  answer an onboarding request issue (the onboard workflow; operator's ONBOARD_* credentials)
@@ -121,8 +121,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 	pull := fs.Int64("pull", 0, "sync-pull: pull request number")
 	sender := fs.String("sender", "", "sync-issue: login of the user whose change triggered the sync; changes by the harness account itself are not checked against the workflow's transitions")
 	closedSince := fs.Duration("closed-since", 24*time.Hour, "reconcile: also sync issues closed within this duration")
-	staleAfter := fs.Duration("stale-after", 70*time.Minute, "reconcile: fail the runs still working after this long (the agents job stops at 55 minutes, and its agents and checks stop 5 minutes before: --job-timeout of dispatch)")
-	jobTimeout := fs.Duration("job-timeout", defaultJobTimeout, "dispatch: the agents job's time limit (its timeout-minutes). No agent or check runs past this time minus a 5-minute reserve, counted from the start of the command")
+	staleAfter := fs.Duration(staleAfterFlag, dispatch.StaleAfter(defaultJobTimeout), "reconcile: fail the runs still working after this long. When not passed, it depends on runners.agent.timeout of the project config (55 minutes when not set): that limit plus 15 minutes, and at least 70 minutes")
+	jobTimeout := fs.Duration("job-timeout", defaultJobTimeout, "dispatch: the agents job's time limit (its timeout-minutes, which runners.agent.timeout of the project config sets when the workflow is rendered; dispatch itself does not read that key). No agent or check runs past this time minus a 5-minute reserve, counted from the start of the command")
 	plan := fs.Bool("plan", false, "dispatch: only print whether work is due (due=true or due=false); nothing is written and no agent, sandbox or Claude credential is needed")
 	if err := fs.Parse(rest); err != nil {
 		return err
@@ -342,7 +342,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 			return err
 		}
 		// A ticket that cannot be swept does not keep the others from it; its error is returned at the end.
-		swept, err := dispatch.Sweep{T: client, Bot: bot, Catalog: cat, Next: next, Log: log}.Run(ctx, time.Now(), *staleAfter)
+		swept, err := dispatch.Sweep{T: client, Bot: bot, Catalog: cat, Next: next, Log: log}.Run(ctx, time.Now(), staleLimit(fs, *staleAfter, proj))
 		if err != nil {
 			partErrs = append(partErrs, fmt.Errorf("sweep: %w", err))
 		}
@@ -641,8 +641,24 @@ func claudeRunner(claude agent.Claude, projectAuth string, env []string, getenv 
 	return cli
 }
 
-// defaultJobTimeout is the timeout-minutes of the agents job in the workflow and the onboarding template.
-const defaultJobTimeout = 55 * time.Minute
+// defaultJobTimeout is the timeout-minutes of the agents job in the workflow of a repository that sets no
+// runners.agent.timeout. A dispatch without --job-timeout uses it whatever project.yaml says: the
+// platform stops the job at the limit of the workflow in place, which may not be rendered again yet.
+const defaultJobTimeout = project.DefaultAgentJobTimeout
+
+const staleAfterFlag = "stale-after"
+
+// staleLimit is the age past which the reconcile fails a run: the value of --stale-after when it was on
+// the command line, 0 included, else what the repository's agents job limit asks for.
+func staleLimit(fs *flag.FlagSet, passed time.Duration, proj project.Config) time.Duration {
+	limit := dispatch.StaleAfter(proj.AgentJobTimeout())
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == staleAfterFlag {
+			limit = passed
+		}
+	})
+	return limit
+}
 
 // jobDeadline is when no agent or check may run any more: the start of the command plus the job's
 // time limit, less the reserve the engine needs after the last agent. A limit that leaves no time is

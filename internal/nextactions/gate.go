@@ -48,26 +48,31 @@ func BuildGate(patches []Patch) string {
 	return b.String()
 }
 
-// locateGate finds the one "Before merging" block of a text, as locate does the next-actions block.
-func locateGate(text string) (start, end int, found bool, err error) {
-	begins, ends := strings.Count(text, GateBegin), strings.Count(text, GateEnd)
+// topBlock is a block the engine keeps at the start of a description, between its own markers: the
+// "Before merging" block and the statement of unfinished work.
+type topBlock struct {
+	begin, end string
+	err        error // the markers are unbalanced or repeated
+}
+
+// locate finds the one block of a text, as the function locate does the next-actions block.
+func (t topBlock) locate(text string) (start, end int, found bool, err error) {
+	begins, ends := strings.Count(text, t.begin), strings.Count(text, t.end)
 	if begins == 0 && ends == 0 {
 		return 0, 0, false, nil
 	}
-	start, stop := strings.Index(text, GateBegin), strings.Index(text, GateEnd)
+	start, stop := strings.Index(text, t.begin), strings.Index(text, t.end)
 	if begins != 1 || ends != 1 || stop < start {
-		return 0, 0, false, ErrGateMarkers
+		return 0, 0, false, t.err
 	}
-	return start, stop + len(GateEnd), true, nil
+	return start, stop + len(t.end), true, nil
 }
 
-// ApplyGate puts the "Before merging" block at the very start of a description: it replaces the
-// block the description has, moves one that is not first to the start, or adds one. An empty block
-// removes the one the description has. Every byte outside the block stays as it is, apart from the
-// blank lines that separate it from the rest. It returns ErrGateMarkers, and no text, when the
-// markers are unbalanced or repeated.
-func ApplyGate(body, block string) (string, error) {
-	start, end, found, err := locateGate(body)
+// apply puts block at the very start of body: in place of the one body has, moved to the start when it
+// is not first, or added. An empty block removes it. Every byte outside the block stays as it is, apart
+// from the blank lines that separate it from the rest.
+func (t topBlock) apply(body, block string) (string, error) {
+	start, end, found, err := t.locate(body)
 	if err != nil {
 		return "", err
 	}
@@ -88,15 +93,47 @@ func ApplyGate(body, block string) (string, error) {
 	return block + "\n\n" + rest, nil
 }
 
-// CurrentGate returns the "Before merging" block a text holds, markers included; false when it
-// holds none or its markers are unbalanced.
-func CurrentGate(text string) (string, bool) {
-	start, end, found, err := locateGate(text)
+// current returns the block a text holds, markers included; false when it holds none or its markers are
+// unbalanced.
+func (t topBlock) current(text string) (string, bool) {
+	start, end, found, err := t.locate(text)
 	if err != nil || !found {
 		return "", false
 	}
 	return text[start:end], true
 }
+
+// strip removes the block from a text. A text whose markers are not balanced is returned as it is.
+func (t topBlock) strip(text string) string {
+	start, end, found, err := t.locate(text)
+	if err != nil || !found {
+		return text
+	}
+	return join(text[:start], text[end:])
+}
+
+var gateBlock = topBlock{begin: GateBegin, end: GateEnd, err: ErrGateMarkers}
+
+// ApplyGate puts the "Before merging" block at the very start of a description, below the statement of
+// unfinished work when it has one (TD-8 of #724): it replaces the block the description has, moves one
+// that is not first to the start, or adds one. An empty block removes the one the description has. Every
+// byte outside the block stays as it is, apart from the blank lines that separate it from the rest. It
+// returns ErrGateMarkers, and no text, when the markers are unbalanced or repeated.
+func ApplyGate(body, block string) (string, error) {
+	statement, ok := unfinishedBlock.current(body)
+	if !ok {
+		return gateBlock.apply(body, block)
+	}
+	out, err := gateBlock.apply(unfinishedBlock.strip(body), block)
+	if err != nil {
+		return "", err
+	}
+	return ApplyUnfinished(out, statement)
+}
+
+// CurrentGate returns the "Before merging" block a text holds, markers included; false when it
+// holds none or its markers are unbalanced.
+func CurrentGate(text string) (string, bool) { return gateBlock.current(text) }
 
 // CarryGate puts the "Before merging" block that from holds at the start of to, for a description
 // the engine rewrites from scratch. When from holds none (or its markers are unbalanced), or to's
@@ -111,14 +148,4 @@ func CarryGate(from, to string) string {
 		return to
 	}
 	return out
-}
-
-// stripGate removes the "Before merging" block from a text. A text whose markers are not balanced
-// is returned as it is.
-func stripGate(text string) string {
-	start, end, found, err := locateGate(text)
-	if err != nil || !found {
-		return text
-	}
-	return join(text[:start], text[end:])
 }

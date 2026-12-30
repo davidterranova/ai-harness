@@ -317,9 +317,9 @@ func (s *Service) RunState(ctx context.Context, number int64) (bool, error) {
 	if err != nil || !won {
 		return false, err
 	}
-	if s.jobOver() {
+	if s.callLimit(a, nil).over() {
 		// Claimed first, so only one job reports on the ticket; refused before the agent starts.
-		s.logJobStop("state run not started: the job's time ran out", number, a.Name)
+		s.logNotStarted("state run not started: the job's time ran out", number, a, nil)
 		s.setAgentLabel(ctx, number, labelFailed)
 		body := fmt.Sprintf("⏱️ **The job ran out of time**: the `%s` agent did not start (job timeout %s). Comment `/ai retry` to start it.", a.Name, s.JobTimeout)
 		return true, s.finishRun(ctx, number, claim.ID, body+"\n\n"+runTag(a.Name, entry, round))
@@ -349,6 +349,10 @@ func (s *Service) RunState(ctx context.Context, number int64) (bool, error) {
 				return sp, nil
 			})}
 	if err := r.execute(ctx); err != nil {
+		var saved *savedWork
+		if r.stoppedByTime(err) {
+			saved, err = r.saveUnfinished(ctx, err) // before the checkout is discarded
+		}
 		_ = s.States.Work.Discard(ctx)
 		if errors.Is(err, errLost) || r.markedLost(ctx) {
 			// The sweep took this run for lost and handed the ticket to a re-run, or failed it: this
@@ -371,11 +375,20 @@ func (s *Service) RunState(ctx context.Context, number int64) (bool, error) {
 				a.Name, next, r.closing(usage.OK))
 			return true, s.finishRun(ctx, number, claim.ID, body+"\n\n"+r.tag)
 		}
-		var jd *jobDeadlineError
-		if errors.As(err, &jd) {
+		if saved != nil {
+			return true, r.failUnfinished(ctx, err, saved)
+		}
+		var (
+			jd    *jobDeadlineError
+			guard *checkoutError
+		)
+		if errors.As(err, &jd) && !errors.As(err, &guard) { // the guard's message is never left out (#724, EC-3)
 			s.logJobStop("state run stopped: the job's time ran out", number, a.Name)
 			s.setAgentLabel(ctx, number, labelFailed)
 			body := s.jobStopMessage(a.Name)
+			if detail := jobStopDetail(err); detail != "" {
+				body += "\n\n" + detail
+			}
 			if ci := r.ciStopped(); ci != "" {
 				body += "\n\n" + ci
 			}
@@ -496,6 +509,13 @@ type stateRun struct {
 	// ciFix is set for the automatic CI fix round (TD-7 of #557): its task names its one aim, and its
 	// push is recorded by=ci-fix, so it counts in the row of automatic rounds (TD-6 of #658).
 	ciFix bool
+	// work is the run's work on the ticket's branch, once an implementer or a reproducer has it checked
+	// out; nil before that, and for every other agent. saveUnfinished keeps it when the run is stopped.
+	work *runWork
+	// unfinished is the ticket's record of unfinished work when it is kept for the run's branch: a delivery
+	// settles it. nil otherwise. continues is set when the run goes on from that work (#725).
+	unfinished *unfinishedRecord
+	continues  bool
 }
 
 func (r *stateRun) execute(ctx context.Context) error {
@@ -527,6 +547,7 @@ func (r *stateRun) execute(ctx context.Context) error {
 		return err
 	}
 	ctx = WithBase(ctx, base)
+	r.readUnfinished(branch, resumed)
 
 	merge, err := r.bringUpToDate(ctx, branch, base, resumed)
 	if err != nil {
@@ -542,6 +563,7 @@ func (r *stateRun) execute(ctx context.Context) error {
 			return fmt.Errorf("merge %s into %s: %w", mergedFrom, branch, err)
 		}
 	}
+	r.work = &runWork{branch: branch, base: base, mergedFrom: mergedFrom, merge: merge}
 	in, err := r.gatherWork(ctx, branch, resumed, true, mergedFrom, merge)
 	if err != nil {
 		return err
@@ -616,7 +638,11 @@ func (r *stateRun) gatherWork(ctx context.Context, branch string, resumed, looku
 		if err != nil {
 			return workInputs{}, err
 		}
-		in.task = in.task.and(feedback, descriptionTask(in.pr)).and(s.prCIFailureTask(ctx, r.is.Number, in.pr)...)
+		description := descriptionTask(in.pr)
+		if r.continues && r.unfinished.opened(in.pr) {
+			description = unfinishedTask(in.pr, *r.unfinished)
+		}
+		in.task = in.task.and(feedback, description).and(s.prCIFailureTask(ctx, r.is.Number, in.pr)...)
 		if r.ciFix {
 			in.task = in.task.and(fixed(ciFixAimPart, "", "\n## Why this round\n\n"+ciFixAim+"\n"))
 		}
@@ -631,7 +657,8 @@ func (r *stateRun) gatherWork(ctx context.Context, branch string, resumed, looku
 type attemptOutcome struct {
 	// question is the agent's question (NEEDS_INPUT:); nothing else is set with it.
 	question *agentQuestion
-	// noChange is set when the agent changed no file, outside a merge.
+	// noChange is set when the agent changed no file, outside a merge and outside a run that goes on from
+	// unfinished work, whose branch may be complete as it is.
 	noChange bool
 	// text is the last reply, without its PR_DESCRIPTION: section; description is that section.
 	text, description string
@@ -664,6 +691,14 @@ func (o attemptOutcome) posted() []string {
 	return []string{o.first, fix}
 }
 
+// unanswered is the outcome o from before the Coverage request, when that request got no report: o's
+// report stands, with the ACs it leaves out as its gap. description is the latest PR_DESCRIPTION:.
+func (o attemptOutcome) unanswered(acs []string, description string) attemptOutcome {
+	o.description = description
+	o.gap = uncoveredACs(acs, o.posted()...)
+	return o
+}
+
 // resolveAndCheck runs the agent on the task until no conflict marker of the merge is left and every
 // project check passes, at most MaxAttempts times: the loop the implementer's state run and
 // `/ai resolve-conflicts` share. The agent's changes to CI files are reverted and kept (changes). With
@@ -675,6 +710,9 @@ func (o attemptOutcome) posted() []string {
 // without a Coverage line gets one Coverage request (#481), outside the MaxAttempts: its reply goes
 // through the same steps and becomes the report. A reply to it with no `COMMIT:` line leaves the
 // earlier report. The ACs the report still leaves out are in the outcome's gap.
+//
+// A further call that does not fit before the job deadline ends the run with a *refusedCallError
+// (#723, FR-17), but for the Coverage request, without which the earlier report stands (EC-13).
 func (r *stateRun) resolveAndCheck(ctx context.Context, t task, merge gitops.MergeResult, needReport bool) (attemptOutcome, error) {
 	s := r.s
 	var out attemptOutcome
@@ -684,20 +722,35 @@ func (r *stateRun) resolveAndCheck(ctx context.Context, t task, merge gitops.Mer
 	}
 	var before *attemptOutcome // the outcome when the Coverage request was sent
 	coverageReply := false
-	session := ""
+	session, next := "", "" // next names the further call, for a refusal
 	for call, attempt := 1, 1; ; call, attempt = call+1, attempt+1 {
-		resume := ""
-		if call > 1 {
-			resume = s.retrySession(r.is.Number, r.agent.Name, session)
-		}
 		replyToCoverage := coverageReply
 		coverageReply = false
+		resume := ""
+		if call > 1 {
+			if err := s.refuseFurther(r.is.Number, r.agent, r.resumeGate(), next, nil); err != nil {
+				if replyToCoverage {
+					return before.unanswered(acs, out.description), nil
+				}
+				return out, err
+			}
+			resume = s.retrySession(r.is.Number, r.agent.Name, session)
+		}
 		res, err := s.runAgent(ctx, r.is.Number, r.agent, r.withCIKept(t), r.resumeGate(), resume)
 		r.add(res)
 		session = res.SessionID
+		// Only the error itself, never one joined with a change of the checkout's git state: the resume of
+		// the Coverage request did nothing, and its fresh run does not fit.
+		if late, ok := err.(*refusedCallError); ok && replyToCoverage && late.call == callFresh {
+			if err := r.checkStopped(ctx); err != nil {
+				return out, err
+			}
+			return before.unanswered(acs, out.description), nil
+		}
 		if err != nil {
 			return out, err
 		}
+		r.work.answered(res.Text)
 		if err := r.checkStopped(ctx); err != nil {
 			return out, err
 		}
@@ -714,7 +767,7 @@ func (r *stateRun) resolveAndCheck(ctx context.Context, t task, merge gitops.Mer
 		if err != nil {
 			return out, err
 		}
-		if len(changed) == 0 && !merge.Merged && len(merge.Conflicts) == 0 {
+		if len(changed) == 0 && !r.continues && !merge.Merged && len(merge.Conflicts) == 0 {
 			out.noChange = true
 			return out, nil
 		}
@@ -723,6 +776,7 @@ func (r *stateRun) resolveAndCheck(ctx context.Context, t task, merge gitops.Mer
 				return out, fmt.Errorf("the merge conflicts in %s are not resolved after %d attempts", quoteAll(left), attempt)
 			}
 			t = fixedTask(followUpPart, fmt.Sprintf("These files still hold conflict markers (`<<<<<<<` or `>>>>>>>`): %s. Resolve the conflicts in them, keeping the intent of both sides, then finish with the same report format as before.", quoteAll(left)))
+			next = callMarkers
 			continue
 		}
 		reported := !needReport || commitLine.MatchString(res.Text)
@@ -738,16 +792,14 @@ func (r *stateRun) resolveAndCheck(ctx context.Context, t task, merge gitops.Mer
 				return out, err
 			}
 			if !reported && replyToCoverage { // the earlier report stands (EC-3), only for the reply to the request itself
-				kept := *before
-				kept.description = out.description
-				kept.gap = uncoveredACs(acs, kept.posted()...)
-				return kept, nil
+				return before.unanswered(acs, out.description), nil
 			}
 			if !reported {
 				if attempt == MaxAttempts {
 					return out, &reportError{"the agent gave no report (a `COMMIT:` line)"}
 				}
 				t = fixedTask(followUpPart, "Your last message has no `COMMIT:` line, so it is not a report. Finish with the report in the format of the task: a `COMMIT: <Conventional Commits subject>` line, then what you changed and why, how you verified it, and what the reviewer should look at.")
+				next = callReport
 				continue
 			}
 			missing := uncoveredACs(acs, out.posted()...)
@@ -757,7 +809,7 @@ func (r *stateRun) resolveAndCheck(ctx context.Context, t task, merge gitops.Mer
 				before = &kept
 				out.carried, out.carriedCheck = out.fix()
 				t = fixedTask(followUpPart, coverageTask(missing))
-				coverageReply = true
+				coverageReply, next = true, callCoverage
 				attempt-- // the Coverage request is not a check attempt (FR-6)
 				continue
 			}
@@ -769,6 +821,7 @@ func (r *stateRun) resolveAndCheck(ctx context.Context, t task, merge gitops.Mer
 			return out, &checksError{fmt.Sprintf("the check `%s` still fails after %d attempts:\n\n```\n%s\n```", failed, attempt, tail(output, 3000))}
 		}
 		t = fixedTask(followUpPart, FixTask(failed, output))
+		next = callCheck
 	}
 }
 
@@ -1184,10 +1237,18 @@ func addResult(dst *agent.Result, res agent.Result) {
 	}
 }
 
-// runChecks runs the project's checks and returns the first that fails. A check the job deadline
-// stopped is no failing check: it returns the *jobDeadlineError, and the run ends.
+// runChecks runs the project's checks, a check step of the run whose time it measures (FR-15), and
+// returns the first that fails. A check the job deadline stopped is no failing check: it returns the
+// *jobDeadlineError, and the run ends. Only a step where every check passed is a whole one: any failed
+// check, the last one included, may have stopped early and measures only a part.
 func (r *stateRun) runChecks(ctx context.Context) (failed, output string, err error) {
-	return r.s.RunChecks(ctx)
+	start := r.s.now()
+	results, failed, output, err := r.s.checkStep(ctx, false)
+	r.work.checked(results, len(r.resumeGate().calls))
+	if err == nil {
+		r.resumeGate().measured(r.s.now().Sub(start), failed == "")
+	}
+	return failed, output, err
 }
 
 // RunChecks runs the project's checks in Dir, in their order, and returns the first that fails with
@@ -1195,17 +1256,35 @@ func (r *stateRun) runChecks(ctx context.Context) (failed, output string, err er
 // `harness eval` scores a replayed change by. A check the job deadline stopped is no failing check:
 // it returns the *jobDeadlineError.
 func (s *Service) RunChecks(ctx context.Context) (failed, output string, err error) {
+	_, failed, output, err = s.checkStep(ctx, false)
+	return failed, output, err
+}
+
+// checkStep is RunChecks with the result of each check, in the project's order; with all set, it goes on
+// past a failing check. A check the job deadline cut, and one that never ran, is not completed.
+func (s *Service) checkStep(ctx context.Context, all bool) (results []nextactions.CheckResult, failed, output string, err error) {
 	for _, c := range s.States.Project.Checks {
-		out, err := s.runCheck(ctx, c)
+		results = append(results, nextactions.CheckResult{Command: c, Result: nextactions.CheckNotCompleted})
+	}
+	for i, r := range results {
+		out, err := s.runCheck(ctx, r.Command)
 		var jd *jobDeadlineError
 		if errors.As(err, &jd) {
-			return "", "", err
+			return results, "", "", err
 		}
-		if err != nil {
-			return c, out + "\n" + err.Error(), nil
+		if err == nil {
+			results[i].Result = nextactions.CheckPassed
+			continue
+		}
+		results[i].Result = nextactions.CheckFailed
+		if failed == "" {
+			failed, output = r.Command, out+"\n"+err.Error()
+		}
+		if !all {
+			break
 		}
 	}
-	return "", "", nil
+	return results, failed, output, nil
 }
 
 // ask posts the agent's question and waits for a human answer (the next round). The question comes
@@ -1241,7 +1320,8 @@ func (r *stateRun) ask(ctx context.Context, q agentQuestion) error {
 // when not empty, is the later report written after the check failedCheck failed, and only adds
 // what the check required. description, when not empty, replaces the description of the pull
 // request that an earlier round opened. gap, when not empty, are the AC IDs the report gives no
-// Coverage line for: a line naming them follows the report wherever it goes (FR-8).
+// Coverage line for: a line naming them follows the report wherever it goes (FR-8). On a branch that
+// held unfinished work, it settles that work too, with a file change or without one (settlePull).
 func (r *stateRun) deliver(ctx context.Context, branch, base, report, fix, failedCheck, description string, gap []string) error {
 	s, number := r.s, r.is.Number
 	subject, summary, ok := reportParts(report)
@@ -1259,7 +1339,8 @@ func (r *stateRun) deliver(ctx context.Context, branch, base, report, fix, faile
 	if err != nil {
 		return err
 	}
-	stat, _ := s.States.Work.Diffstat(ctx) // before push: a merge of the moved branch may follow
+	r.work.committed = true
+	stat := r.diffstat(ctx) // before push: a merge of the moved branch may follow
 	if err := r.push(ctx, branch, sha); err != nil {
 		return err
 	}
@@ -1285,7 +1366,10 @@ func (r *stateRun) deliver(ctx context.Context, branch, base, report, fix, faile
 	if err != nil {
 		return fmt.Errorf("pull request: %w", err)
 	}
-	described := description != "" && !created
+	settles := r.unfinished != nil && !created
+	// settlePull replaces the description of a pull request opened for unfinished work, in any case.
+	replaces := settles && r.unfinished.opened(pr)
+	described := description != "" && !created && !replaces
 	if described {
 		body, err := s.rewritten(ctx, pr.Number, number, description)
 		if err != nil {
@@ -1320,6 +1404,11 @@ func (r *stateRun) deliver(ctx context.Context, branch, base, report, fix, faile
 		}
 	}
 	s.setAgentLabel(ctx, number, "")
+	if settles {
+		replaced, failures := r.settlePull(ctx, pr, description, summary)
+		described = described || replaced
+		notes = append(notes, failures...)
+	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "✅ **The `%s` agent opened %s** on `%s`.\n\n%s\n", r.agent.Name, pr.URL, branch, summary)
 	if described {
@@ -1334,7 +1423,7 @@ func (r *stateRun) deliver(ctx context.Context, branch, base, report, fix, faile
 	if next != nil {
 		fmt.Fprintf(&b, "\nThe ticket moves to **%s**.\n", next.Column)
 	}
-	tail := fmt.Sprintf("\n%s\n\n%s", r.closing(usage.OK), r.tag) + r.headRecord(ctx, branch)
+	tail := fmt.Sprintf("\n%s\n\n%s", r.closing(usage.OK), r.tag) + r.headRecord(ctx, branch) + r.settledRecord(ctx, pr.Number)
 	return s.finishRun(ctx, number, r.claim.ID, r.foldRun(report, b.String(), "", tail))
 }
 
@@ -1351,6 +1440,16 @@ func (r *stateRun) headRecord(ctx context.Context, branch string) string {
 		by = headByCIFix
 	}
 	return "\n" + headRecordLine(r.is.Number, head, by)
+}
+
+// diffstat is the last commit's list of files for the run's report, "" when it cannot be read. An agent
+// chooses the names, so the engine's markers in them are neutralised.
+func (r *stateRun) diffstat(ctx context.Context) string {
+	stat, err := r.s.States.Work.Diffstat(ctx)
+	if err != nil {
+		r.s.Log.Warn("cannot list the changed files for the report", "issue", r.is.Number, "error", err)
+	}
+	return neutralise(stat)
 }
 
 // nextState is the state the workflow lets this agent move the ticket to, if exactly one.
@@ -1460,10 +1559,12 @@ func FixTask(check, output string) string {
 	return fmt.Sprintf("The project check `%s` failed on your change:\n\n```\n%s\n```\n\nFix the cause in the code (do not weaken or skip the check), then finish with the same report format as before.", check, tail(output, 4000))
 }
 
+// quoteAll lists items as Markdown code. They are often file names, which an agent chooses: the engine's
+// markers in them are neutralised (#724, NFR-3).
 func quoteAll(items []string) string {
 	q := make([]string, len(items))
 	for i, s := range items {
-		q[i] = "`" + s + "`"
+		q[i] = "`" + neutralise(s) + "`"
 	}
 	return strings.Join(q, ", ")
 }

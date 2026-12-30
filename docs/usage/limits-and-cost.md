@@ -8,11 +8,12 @@ What bounds an agent's run, what a ticket may spend, and how to read what was sp
 
 | Limit | Default | Where |
 |---|---|---|
-| Turns per run | 40 (implementer 80, assistant 25), and once half as many more when the run reaches its limit ([The turn limit and retries](#the-turn-limit-and-retries)) | `max_turns` in `harness/claude.yaml` and each agent; `claude.defaults.max_turns` and `agents.<name>.max_turns` in a repository's `project.yaml` ([order](configuration.md#claude-settings-per-repository)); the resume's half and the 5 minutes it needs before the job deadline (`ResumeReserve`) are in the engine |
+| Turns per run | 40 (implementer 80, assistant 25), and once half as many more when the run reaches its limit ([The turn limit and retries](#the-turn-limit-and-retries)) | `max_turns` in `harness/claude.yaml` and each agent; `claude.defaults.max_turns` and `agents.<name>.max_turns` in a repository's `project.yaml` ([order](configuration.md#claude-settings-per-repository)); the resume's half and the 5 minutes it needs before the job deadline (`ResumeReserve`), over the check reserve below, are in the engine |
 | Effort per run | `medium`, which is what the pinned Claude CLI uses when given none, so every run names its effort (refiner, architect and challenger `high`) | `effort` in `harness/claude.yaml` (`defaults`) and each agent: `low`, `medium`, `high`, `xhigh` or `max`; `claude.defaults.effort` and `agents.<name>.effort` in a repository's `project.yaml`; a command can change it for one run ([Comment commands](commands.md#comment-commands)) |
 | Turns per subagent call | 20 | `defaults.subagent_max_turns` in `harness/claude.yaml` and `subagent_max_turns` in an agent ([Delegation](configuration.md#delegation)); `claude.defaults.subagent_max_turns` and `agents.<name>.subagent_max_turns` in a repository's `project.yaml` |
-| Time per run | 30m (implementer 40m, reviewer 20m, assistant 10m) | `timeout` in the same files; `claude.defaults.timeout` and `agents.<name>.timeout` in a repository's `project.yaml`. A longer `timeout` does not outlast the job: the job deadline below still stops the run, with "the job's time ran out", and the job itself stops at 55 minutes (`timeout-minutes` in the `agents` workflow) |
-| Job deadline | 50 minutes after `harness dispatch` starts | The job's 55 minutes minus a fixed 5-minute reserve: `--job-timeout` of `harness dispatch`. No agent or project check runs past it, and none starts after it. A run it stops, or that is due after it, fails with `ai/failed` and a report that the job's time ran out; `/ai retry` runs it again. A command it refuses is answered with the same reason: post it again. If you change `timeout-minutes`, pass a matching `--job-timeout` |
+| Time per run | 30m (implementer 40m, reviewer 20m, assistant 10m) | `timeout` in the same files; `claude.defaults.timeout` and `agents.<name>.timeout` in a repository's `project.yaml`. A longer `timeout` does not outlast the job: the job deadline below still stops the run, with "the job's time ran out", and the job itself stops at 55 minutes, or at [`runners.agent.timeout`](configuration.md#the-time-limit-of-the-agents-job) when it is set (`timeout-minutes` in the `agents` workflow) |
+| Job deadline | 50 minutes after `harness dispatch` starts; it depends on `runners.agent.timeout` | The job's time limit (55 minutes, unless [`runners.agent.timeout`](configuration.md#the-time-limit-of-the-agents-job) in the repository's `project.yaml` changes it) minus a fixed 5-minute reserve: `--job-timeout` of `harness dispatch`. No agent or project check runs past it, and none starts after it. A run it stops, or that is due after it, fails with `ai/failed` and a report that the job's time ran out; `/ai retry` runs it again. The work of an implementer or a reproducer it stops is kept ([The unfinished work of a stopped run](#the-unfinished-work-of-a-stopped-run)). A command it refuses is answered with the same reason: post it again. `harness upgrade` writes the setting to both `timeout-minutes` and `--job-timeout`; in a workflow written by hand, keep the two equal |
+| Check reserve | 5 minutes, or the longest check step of the run ([The time kept for the checks](#the-time-kept-for-the-checks)) | Measured by the engine (`minCheckReserve`): an agent call that engine checks follow ends this long before the job deadline, and none starts within it |
 | Cost per ticket | $5, estimated, failed runs included | `defaults.ticket_budget_usd` in `harness/claude.yaml`; `limits.ticket_budget_usd` in a repository's `project.yaml`; `limits.ticket_budget_usd_by_size.<size>` there, for the tickets of that size ([A budget by size](#a-budget-by-size)); `--budget <usd>` on a command, for one ticket ([Ticket budget](#ticket-budget)) |
 | Budget a command may set | $50 | `defaults.max_ticket_budget_usd` in `harness/claude.yaml`; `limits.max_ticket_budget_usd` in a repository's `project.yaml`; 0 means no ceiling |
 | Review rounds | 3: two automatic fix rounds; round 3 posts its review and stops with `ai/needs-input`. Only `changes` reviews count; an approval or a person's fix round starts the count again ([Review rounds](review.md#the-review)) | `limits.review_rounds` in a repository's `project.yaml`, a whole number of 1 or more; `DefaultReviewRounds` in the engine |
@@ -80,7 +81,7 @@ An agent's run goes on in the same Claude session (`claude -p --resume`) in two 
   Either retry runs fresh, with the same task, when the run has no session id or the resume fails; the job log says why. The reproducer's retries and the resolution of a branch that moved during the run always run fresh.
 - **The turn limit.** When any agent's run stops at its turn limit (`error_max_turns`), the engine resumes its session once, with half the agent's `max_turns`, rounded up (40 of 80, 60 of 120, 1 of 1), and the message "Your run stopped at its turn limit. You have <N> more turns: continue the task where you left off and finish it. Only if you cannot finish in <N> turns, report what is left." The resumed run's reply is handled like any reply: a report, a question (`NEEDS_INPUT:`), changes to CI files, which are handed over as always. A run resumes after its turn limit at most once, whichever call stops (a check retry included); the challenger has its own. This resume does not count as one of the 2 attempts. It runs only when all of these hold:
   - the run has a session id;
-  - at least 5 minutes are left before the job deadline;
+  - at least 5 minutes, plus the [check reserve](#the-time-kept-for-the-checks) when checks follow, are left before the job deadline;
   - the ticket's spend, this run's calls included, is below its budget;
   - the ticket does not have `ai/paused`.
 
@@ -112,11 +113,57 @@ Every agent is told its limits, so it can plan to finish inside them. The task o
 ```
 
 - **Turns** is the agent's `max_turns`, with the repository's and the state's settings applied.
-- **Time** is the smaller of the agent's `timeout` and the time left before the job deadline, measured when the call starts, and says which of the two it is: "40 min, the call's timeout" or "about 35 min, until the job deadline". It is written in whole minutes, rounded down, with hours from 60 minutes on ("1 h 20 min"), and "less than 1 min" below one minute.
+- **Time** is the smaller of the agent's `timeout` and the time left before the job deadline, less the [check reserve](#the-time-kept-for-the-checks), measured when the call starts, and says which of the two it is: "40 min, the call's timeout" or "about 35 min, until the job deadline", followed by "less the time kept for the engine's checks" when there is a reserve. It is written in whole minutes, rounded down, with hours from 60 minutes on ("1 h 20 min"), and "less than 1 min" below one minute.
 
 - **At stop**, only in a call with a Stop hook (see [the check at stop](#the-turn-limit-and-retries)), says that the project's checks, or the reproducer's `TEST:` command, run each time the agent tries to stop, at most 2 times, and that their time counts against the time above. It is the one line of the section that is not a value.
 
-A value the engine does not know (0) is left out, and a call that knows neither gets no section. The section gives no budget or spend, and no advice. The task of a turn-limit resume is the message above, unchanged, followed by the section of the resumed segment: its turns (half the agent's `max_turns`, rounded up) and its time, measured when the resume starts. Each agent's prompt says, in one line, what happens at each limit: the turn limit may lead to one resume with half the turns, and a second stop fails the run; at the timeout or the job deadline, the run stops and fails, and nothing of its work is pushed or posted apart from the failure.
+A value the engine does not know (0) is left out, and a call that knows neither gets no section. The section gives no budget or spend, and no advice. The task of a turn-limit resume is the message above, unchanged, followed by the section of the resumed segment: its turns (half the agent's `max_turns`, rounded up) and its time, measured when the resume starts. Each agent's prompt says, in one line, what happens at each limit: the turn limit may lead to one resume with half the turns, and a second stop fails the run; at the timeout or the job deadline, the run stops and fails. The prompts of the implementer and the reproducer add that the engine pushes their changed files as unfinished work; nothing of another agent's work is posted apart from the failure.
+
+### The time kept for the checks
+
+The engine keeps time before the job deadline, the **check reserve**, for the checks it runs after an agent call: the project's checks after the implementer (`/ai resolve-conflicts` included), the `TEST:` command after the reproducer. One such pass is a **check step**.
+
+- **How long.** The longest check step measured so far in the run, and at least 5 minutes until one step has passed every check (a step that stops at a failed check, even the last or the only one, measures only a part). For the reproducer, a `TEST:` command that ran is a full step. It is 0 when no check follows the call: a repository with no check, the other agents, and the calls that resolve a branch that moved during the run. Only the engine's own steps are measured, not the checks at stop.
+- **When a call ends.** At the agent's `timeout`, or at the job deadline less the check reserve, whichever comes first. The cause of a run stopped there is `timeout` when the agent's own `timeout` was due first, and `job_deadline` otherwise; the report then gives the time the call had.
+- **When a run does not start.** A run due when no more than the check reserve is left does not start its agent, and the ticket gets "The job ran out of time".
+- **When a further call is refused.** A further call of the implementer or the reproducer (a check retry, the turn-limit resume, a retry without a session, the resolution of a moved branch) starts only with 5 minutes plus the check reserve left. Otherwise the run ends with "the job's time ran out" and cause `job_deadline`, and the report names the call, the time it needs and the time left; a refused turn-limit resume fails as a turn-limit stop, with cause `turn_limit`. The run's work is kept (see below). A refused Coverage request does not fail the run: its checks passed, so its report is delivered with the line that names the criteria left out. The job log has an entry for each refusal, with the time `left` and `needed`.
+
+The report retries of the refiner, the architect and the challenger start as long as the job deadline has not passed. `harness eval` has no job deadline, so it keeps no reserve and refuses no call.
+
+### The unfinished work of a stopped run
+
+When the job deadline, the agent's own `timeout` or a call refused for lack of time stops an implementer or a reproducer that a state started, the engine keeps the files it changed. The run still fails: the ticket gets `ai/failed`, stays in its state, and is not reviewed or merged. `/ai retry` continues from the branch.
+
+- **An implementer's work** is committed and pushed to the ticket's branch, in a draft pull request: a new one, or the open one, turned into a draft. Its description starts with a statement, above the **Before merging** block: the work is unfinished, what stopped the run, and the result of each project check (passed, failed or not completed). An earlier description stays below it, and a second stop replaces the statement. The commit subject and the title of a new pull request come from the agent's `COMMIT:` line when it gave one, else from the ticket's title.
+- **The checks.** When the agent worked since the last check step and time is left before the job deadline, the engine runs every project check once, past a failing one. The work is pushed whatever the results.
+- **A reproducer's work** is pushed to the ticket's branch with no check and no pull request. When the branch already has the draft of a stopped implementer, the draft stays as it is, and the next delivery on the branch brings it up to date.
+- **CI files** are left out of the commit and handed over as a patch in the pull request, as in a delivered run ([Review and merge](review.md#review-and-merge)). When the run changed only CI files, nothing is pushed and the patch is in the report on the ticket.
+- **The time.** The save ends at most 3 minutes after the job deadline, within the job's 5-minute reserve. No agent call and no check runs then.
+
+The report on the ticket names the branch and links the pull request. It says so when the work was not kept, or not as usual:
+
+| What happened | What the engine does |
+|---|---|
+| The run changed no file | Pushes nothing |
+| The agent changed the git state, or the ticket was paused or its run marked lost | Pushes nothing; the run ends as it does without a time limit |
+| The merge of the base at the run's start is not resolved: conflict markers are left, or no agent call had finished and git left a conflict without markers (a file deleted on one side, a binary file) | Pushes nothing, and names the files |
+| The branch gained commits during the run | Pushes to `<branch>-kept-<sha>`, with no merge; merge it by hand |
+| The commit or the push fails | Gives the error: the work is lost |
+| The pull request cannot be opened or made a draft | Names the branch and gives the error |
+| The pull request cannot be read | Names the branch and gives the error; what an earlier stop recorded about the pull request still counts |
+| The platform has no drafts | Leaves the pull request ready, with the statement: do not merge it |
+
+The work of `/ai resolve-conflicts`, and of a run that fails for another reason (checks that still fail after the last attempt, an unusable report, a second stop at the turn limit), is discarded. The job log has an entry when work is kept (`issue`, `agent`, `branch`, `pull`, `cause`) and when it is not (with the error).
+
+For the engine, the proof that a branch holds unfinished work is a hidden `<!-- ai-harness:unfinished {…} -->` record in the run's report on the ticket ([Guardrails](security.md#guardrails)); editing the pull request's description does not change it. The newest record counts, while the branch it names exists.
+
+**The run that continues.** `/ai retry` starts a fresh session of the same agent on the branch that holds the work:
+
+- **Its task.** When the pull request was opened for the unfinished work, the implementer's task says what stopped the earlier run, gives the check results, and asks for a report on the whole change of the branch, with a new description.
+- **A complete branch.** The agent may find nothing left to do. A report with no file change then goes on as any other: the engine runs the project's checks on the branch, or the command of the reproducer's `TEST:` line, and delivers the branch as it is.
+- **The delivery.** The statement leaves the pull request, and the pull request is marked ready, unless a CI handoff is pending: it then stays a draft until the last one is applied or dismissed ([Review and merge](review.md#review-and-merge)). The description of a pull request opened for the unfinished work is replaced by the agent's `PR_DESCRIPTION:`, else by its report; its pending CI handoffs and its records of opt-in tests are kept. Any other pull request keeps its description. The title does not change. If one of these steps fails, the work is delivered all the same, and the report says what to do by hand.
+
+Any agent's delivery on the branch ends its unfinished state. `/ai resolve-conflicts` does not: it only merges the base.
 
 ## What it costs
 

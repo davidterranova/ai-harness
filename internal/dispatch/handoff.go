@@ -100,7 +100,7 @@ const byHandOnly = "`/ai apply-ci` does not apply it: it works on the harness's 
 // `/ai apply-ci` does not apply (D13), so the section says to apply the patch by hand.
 func ciSectionFor(c ciChanges, status, where string, byCommand bool) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "### CI changes for you to apply\n\nThe agent changed CI files, which agents may not push: a branch's workflows run with the repository's secrets before anyone reviews them. %s: %s.\n\n", status, quoteAll(c.paths()))
+	fmt.Fprintf(&b, "%s\n\nThe agent changed CI files, which agents may not push: a branch's workflows run with the repository's secrets before anyone reviews them. %s: %s.\n\n", cihandoff.SectionTitle, status, quoteAll(c.paths()))
 	b.WriteString(handoffMarker(c) + "\n\n")
 	patch := c.patch()
 	if len(patch) > ciPatchLimit {

@@ -148,7 +148,7 @@ func TestRunAgentResumesOnceAfterTheTurnLimit(t *testing.T) {
 				return []runStep{s}
 			},
 			check: func(t *testing.T, _ agent.Result, err error, reqs []agent.Request) {
-				wantStop(t, err, reqs, 1, "agent implementer stopped: error_max_turns (not resumed: less than 5m0s left before the job deadline)")
+				wantStop(t, err, reqs, 1, "agent implementer stopped: error_max_turns (not resumed: the turn-limit resume needs 5m0s before the job deadline, and 4m0s is left)")
 			},
 		},
 		{

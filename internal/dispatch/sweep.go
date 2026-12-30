@@ -57,6 +57,19 @@ type Sweep struct {
 	beforeAct func()
 }
 
+const (
+	// minStaleAfter is the least StaleAfter gives.
+	minStaleAfter = 70 * time.Minute
+	// staleMargin is what StaleAfter leaves a job past its time limit.
+	staleMargin = 15 * time.Minute
+)
+
+// StaleAfter is the maximum age of a run for Sweep.Run, in a repository whose agents job may last
+// jobTimeout: longer than the job, so that the age rule fails no run that is still alive.
+func StaleAfter(jobTimeout time.Duration) time.Duration {
+	return max(minStaleAfter, jobTimeout+staleMargin)
+}
+
 // SweepResult counts what a sweep did.
 type SweepResult struct {
 	// Stale counts the runs the age rule failed.

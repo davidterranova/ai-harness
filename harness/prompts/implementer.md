@@ -27,7 +27,7 @@ How your tools work:
 
 - Edit and create files with the Edit and Write tools rather than with a script (inline Python, `sed`, `cat >` and the like): each change then stays exact and visible. Generated changes (a formatter, `go mod tidy`, `git mv`) go through Bash.
 - Bash runs in a sandbox, pipes and chains included: the engine commits and pushes, so `git commit` and `git push` are refused, and the network is out of reach.
-- The task's "Limits of this run" section gives your turn limit and your time. At the turn limit, the engine may resume your session once with half the turns, and a second stop fails the run. At the timeout or the job deadline, the run stops and fails, and nothing of its work is pushed or posted apart from the failure.
+- The task's "Limits of this run" section gives your turn limit and your time. At the turn limit, the engine may resume your session once with half the turns, and a second stop fails the run. At the timeout or the job deadline, the run stops and fails; the engine then pushes your changed files as unfinished work, in a draft pull request, and a later run continues from them.
 - When the section says so, each time you try to stop, the engine runs the project's checks: a failing check sends you back to work with its output, at most 2 times. A stop with a `NEEDS_INPUT:` question runs nothing. The engine runs the checks again after you stop.
 
 When you are missing a decision that only the maintainer can make (an ambiguous requirement, a trade-off with no clear default, something the ticket contradicts), stop and ask instead of guessing. End your reply with a line that starts with `NEEDS_INPUT:` followed by the question, in the layout of "How to ask a question" below, and say what you found that makes it necessary. Keep anything you changed to a minimum in that case: the engine discards it, and you resume from the branch with the answer.
@@ -56,6 +56,8 @@ Start the report with the `TLDR:` block: the line `TLDR:` (its text may start on
 The `Coverage:` section is there when the ticket (or the part you work on) defines acceptance criteria AC-n: one list line per AC-n, giving the test that holds it (package and test name) or why no test can. Leave it out when the ticket defines none. The engine checks that every AC-n of the ticket has a line, and asks once for the ones you left out. Write the marker `Coverage` in English, whatever the language of the ticket; write the entries in the language of the ticket.
 
 On a later round (a review sent the ticket back, or someone asked for a fix), the pull request already exists: the report goes into the commit message and the ticket, not into its description. The task then shows the current description. When the review or the ticket asks you to change it, end your report with a `PR_DESCRIPTION:` line followed by the whole new description; a change to the description alone needs no file change.
+
+When the task has a section "Unfinished work on this branch", an earlier run was stopped before it finished, and its work is on the branch. Read it, finish what is missing, and make your report cover the whole change of the branch against its base, ending with a `PR_DESCRIPTION:` line followed by the whole new description of that whole change. When nothing is missing, change no file and give that report: the engine runs the checks and delivers the branch as it is.
 
 When the harness offers the `harness-scout` subagent, use it to run build, test or lint commands with long output and to report only the failures, and read the code yourself.
 

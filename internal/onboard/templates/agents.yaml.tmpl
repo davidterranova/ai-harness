@@ -105,7 +105,7 @@ jobs:
     # runners.agent names. The runner needs Linux, sh, bash, curl, tar, git, sha256sum or shasum,
     # and bwrap (bubblewrap) with user namespaces allowed: agents run in the engine's sandbox.
     runs-on: [[ .Agent.RunsOn ]]
-    timeout-minutes: 55
+    timeout-minutes: [[ .AgentMinutes ]]
 [[- if .Agent.ContainerOptions ]]
 [[- if .Project.Runners.Agent.Options ]]
     # The options are runners.agent.options of project.yaml.
@@ -170,7 +170,7 @@ jobs:
       - name: Run the agents that are due
         run: |
           cd "$HARNESS_CHECKOUT"
-          harness dispatch --issue "${{ github.event.issue.number || github.event.pull_request.number }}"
+          harness dispatch --issue "${{ github.event.issue.number || github.event.pull_request.number }}"[[ if .Project.Runners.Agent.Timeout ]] --job-timeout [[ .AgentMinutes ]]m[[ end ]]
       - name: Remove the checkout
         # A runner that is not thrown away after the job keeps its files.
         if: always()
