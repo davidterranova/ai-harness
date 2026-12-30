@@ -1,0 +1,350 @@
+/* The palette, defined here only. The device's setting picks the dark set; there is no button. */
+:root {
+  color-scheme: light dark;
+  --page: #ffffff;
+  --surface: #f3f4f6;
+  --text: #1f2937;
+  --text-secondary: #4b5563;
+  --accent: #0f766e;
+  --header-height: 3.5rem;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --page: #111827;
+    --surface: #1f2937;
+    --text: #f3f4f6;
+    --text-secondary: #d1d5db;
+    --accent: #5eead4;
+  }
+}
+
+*, ::before, ::after { box-sizing: border-box; }
+
+html {
+  /* A section opened from a link stops below the header. */
+  scroll-padding-top: calc(var(--header-height) + 1rem);
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--page);
+  color: var(--text);
+  font: 1rem/1.6 system-ui, sans-serif;
+  /* Long inline code and addresses break; code blocks and tables do not inherit it (.scroll). */
+  overflow-wrap: anywhere;
+}
+
+a { color: var(--accent); }
+
+:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+}
+
+main:focus { outline: none; }
+
+h1, h2, h3, h4, h5, h6 { line-height: 1.25; margin: 2rem 0 0.75rem; }
+h1 { font-size: 1.75rem; margin-top: 0; }
+h2 { font-size: 1.375rem; }
+h3 { font-size: 1.125rem; }
+h4, h5, h6 { font-size: 1rem; }
+
+ul, ol { padding-left: 1.5rem; }
+
+blockquote {
+  margin: 1rem 0;
+  padding: 0.25rem 1rem;
+  border-left: 4px solid var(--text-secondary);
+  background: var(--surface);
+}
+
+/* What differs on Gitea: its words, its background and its bar tell it, not a colour alone. */
+.gitea-note {
+  margin: 1rem 0;
+  padding: 0.5rem 1rem;
+  border-left: 4px solid var(--text-secondary);
+  background: var(--surface);
+}
+
+.gitea-note p { margin: 0; }
+
+/* The two ways in of the landing page: a button, then a link. */
+.start { margin: 1.5rem 0; }
+.start p { margin: 0; }
+.start a { display: inline-flex; align-items: center; min-height: 2.75rem; }
+
+.start p:first-child a {
+  padding: 0.5rem 1.25rem;
+  border-radius: 0.375rem;
+  background: var(--accent);
+  color: var(--page); /* white on the light teal, the dark page on the dark one (UX-14 of #757) */
+  font-weight: 700;
+  text-decoration: none;
+}
+
+/* A ticket's path: the steps of the reader, in bold, take the accent; those of an agent are grey. */
+.steps li {
+  margin: 0.25rem 0;
+  padding: 0.375rem 0.75rem;
+  border-left: 4px solid var(--text-secondary);
+  color: var(--text-secondary);
+}
+
+.steps li:has(strong) { border-left-color: var(--accent); color: var(--accent); }
+
+img { max-width: 100%; height: auto; }
+
+code {
+  font-family: ui-monospace, monospace;
+  font-size: 0.9375em;
+  background: var(--surface);
+  border-radius: 0.25rem;
+  padding: 0.1em 0.25em;
+}
+
+/* Tables, code blocks and diagrams scroll here, never the page (UX-28 of #757). */
+.scroll {
+  max-width: 100%;
+  margin: 1rem 0;
+  overflow-x: auto;
+  overflow-wrap: normal;
+}
+
+.scroll:focus-visible { outline-offset: 0; }
+
+.scroll pre {
+  width: max-content;
+  min-width: 100%;
+  margin: 0;
+  padding: 0.75rem 1rem;
+  background: var(--surface);
+}
+
+.scroll pre code { padding: 0; background: none; }
+
+/* A drawn diagram, at its natural size (js/diagrams.js). */
+.drawing svg { display: block; }
+
+.scroll table { min-width: 100%; border-collapse: collapse; }
+
+/* A minimum width keeps a cell of text readable: the table grows and its area scrolls. */
+.scroll th, .scroll td {
+  min-width: 10rem;
+  padding: 0.5rem 0.75rem;
+  border-bottom: 1px solid var(--surface);
+  text-align: left;
+  vertical-align: top;
+}
+
+.scroll th:last-child, .scroll td:last-child { min-width: 18rem; }
+.scroll th { background: var(--surface); }
+.scroll .align-center { text-align: center; }
+.scroll .align-right { text-align: right; }
+
+.skip {
+  position: absolute;
+  left: 1rem;
+  top: -10rem;
+  z-index: 2;
+  padding: 0.5rem 1rem;
+  background: var(--page);
+}
+
+.skip:focus { top: 0.25rem; }
+
+.site-header {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  height: var(--header-height);
+  padding: 0 1rem;
+  background: var(--page);
+  border-bottom: 1px solid var(--text-secondary);
+}
+
+.logo {
+  grid-column: 2;
+  display: flex;
+  align-items: center;
+  min-height: 2.75rem;
+  color: var(--text);
+  font-size: 1.125rem;
+  font-weight: 700;
+  text-decoration: none;
+}
+
+summary {
+  display: flex;
+  align-items: center;
+  min-height: 2.75rem;
+  color: var(--accent);
+  cursor: pointer;
+}
+
+.menu { justify-self: start; }
+.menu summary { padding: 0 0.5rem; list-style: none; }
+.menu summary::-webkit-details-marker { display: none; }
+.menu:not([open]) .when-open, .menu[open] .when-closed { display: none; }
+
+/* The open phone menu lies over the page, below the header, and scrolls on its own. */
+.menu nav {
+  position: fixed;
+  inset: var(--header-height) 0 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 1rem;
+  background: var(--page);
+}
+
+nav p, .toc-column p { margin: 1rem 0 0.25rem; font-weight: 700; }
+nav ul { margin: 0; padding: 0; list-style: none; }
+
+nav a {
+  display: flex;
+  align-items: center;
+  min-height: 2.75rem;
+  padding: 0.25rem 0.75rem;
+  border-left: 4px solid transparent;
+  color: var(--text);
+  text-decoration: none;
+}
+
+/* The words and the code of a title are one flowing text, not items of the flex box. */
+nav a:has(code) { display: block; padding-top: 0.6rem; }
+nav a:hover { text-decoration: underline; }
+
+nav a[aria-current="page"] {
+  border-left-color: var(--accent);
+  color: var(--accent);
+  font-weight: 700;
+}
+
+.level-3 a { padding-left: 1.75rem; }
+
+.toc summary::before { content: "›"; width: 1.25rem; font-weight: 700; }
+.toc[open] summary::before { content: "⌄"; }
+.toc summary { list-style: none; }
+.toc summary::-webkit-details-marker { display: none; }
+
+.menu-column, .toc-column { display: none; }
+
+/* The search: its button, and its panel, which fills the screen of a phone. */
+.search-button, .search-close {
+  min-height: 2.75rem;
+  padding: 0 0.5rem;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  cursor: pointer;
+}
+
+.search-button { grid-column: 3; justify-self: end; }
+.search-button[hidden] { display: none; }
+
+/* The page keeps its place, and its width, behind the open panel. */
+html { scrollbar-gutter: stable; }
+html:has(.search[open]) { overflow: hidden; }
+
+.search {
+  width: 100%;
+  max-width: none;
+  height: 100%;
+  max-height: none;
+  margin: 0;
+  padding: 0.25rem 1rem 0;
+  border: 0;
+  background: var(--page);
+  color: var(--text);
+}
+
+.search[open] { display: flex; flex-direction: column; }
+.search::backdrop { background: var(--page); opacity: 0.8; }
+
+.search-top { display: flex; align-items: center; justify-content: space-between; }
+.search-top p { margin: 0; font-size: 1.125rem; font-weight: 700; }
+
+.search input {
+  width: 100%;
+  min-height: 2.75rem;
+  padding: 0 0.75rem;
+  border: 1px solid var(--text-secondary);
+  border-radius: 0.25rem;
+  background: var(--page);
+  color: var(--text);
+  font: inherit;
+}
+
+.search-message { margin: 0.75rem 0; }
+.search-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.search-results { margin: 0; padding: 0; list-style: none; }
+
+.search-results a {
+  display: block;
+  padding: 0.75rem 0.25rem;
+  border-top: 1px solid var(--surface);
+  color: var(--text);
+  text-decoration: none;
+}
+
+.search-results a:focus-visible { outline-offset: -3px; }
+.search-results span { display: block; }
+.search-page { font-weight: 700; }
+.search-section { color: var(--accent); }
+.search-section::before { content: "›" / ""; margin-right: 0.5rem; }
+.search-extract { color: var(--text-secondary); }
+.search-extract strong { color: var(--text); }
+
+main { min-width: 0; max-width: 45rem; margin: 0 auto; padding: 1.5rem 1rem; }
+
+.site-footer {
+  padding: 1rem;
+  border-top: 1px solid var(--text-secondary);
+  color: var(--text-secondary);
+}
+
+.site-footer p { margin: 0.25rem 0; }
+
+/* Wide screen: the menu is a column, and its button goes. */
+@media (min-width: 64rem) {
+  .menu { display: none; }
+
+  .columns { display: grid; grid-template-columns: 17rem minmax(0, 1fr); }
+
+  .menu-column, .toc-column {
+    position: sticky;
+    top: var(--header-height);
+    align-self: start;
+    max-height: calc(100vh - var(--header-height));
+    overflow-y: auto;
+    padding: 1rem;
+  }
+
+  .menu-column { display: block; }
+  .menu-column a, .toc-column a { min-height: 0; }
+  .menu-column a:has(code), .toc-column a:has(code) { padding-top: 0.25rem; }
+  main { width: 100%; }
+
+  .search {
+    width: 42rem;
+    height: min(40rem, 100% - 4rem);
+    margin: auto;
+    border: 1px solid var(--text-secondary);
+    border-radius: 0.5rem;
+  }
+}
+
+/* Wider still: "On this page" is the right column. It comes before the page in the keyboard order. */
+@media (min-width: 80rem) {
+  .columns { grid-template-columns: 17rem minmax(0, 1fr) 17rem; }
+  .menu-column { grid-column: 1; }
+  .toc-column { display: block; grid-column: 3; grid-row: 1; }
+  main { grid-column: 2; grid-row: 1; }
+  .toc { display: none; }
+}

@@ -8,16 +8,44 @@ How the architect designs a ticket, and how a ticket split into parts is built, 
 
 `feature@6` is `feature@5` with two more states: an optional design step, and a place for tickets that were split.
 
+The diagram below shows the design and split path of `feature@13`, the newest version, at the `standard` [involvement level](involvement-level.md#involvement-level): from a refined ticket to a ticket that goes on as one, or to the merge of a split one. [The feature workflow](feature-workflow.md#the-feature-workflow) explains its shapes.
+
+```mermaid
+flowchart TD
+  S(("Refined ticket")) -->|"/ai design, or /ai approve on a required verdict"| AR("Architect: proposes options, then records the decisions (Architecture)")
+  AR --> OKA{"You: design right?"}
+  OKA -->|"no: reply or /ai fix"| AR
+  OKA -->|"yes: /ai approve"| SQ{"With a split?"}
+  SQ -->|"no"| TD("You: decide when to start (Todo)")
+  TD --> ONE(("One ticket"))
+  SQ -->|"yes"| CR("Engine: makes the parent branch and its draft pull request, then the parts in Todo (Split)")
+  CR --> ST("You: start the parts")
+  ST -->|"/ai start"| BD("Implementer and reviewer: build and review each part")
+  BD --> MP("You: merge each part into the parent branch")
+  MP --> ALL{"All parts done?"}
+  ALL -->|"no"| BD
+  ALL -->|"yes"| PD("Engine: marks the parent pull request ready (In Review)")
+  PD --> RV("Reviewer: reviews the whole feature")
+  RV --> CQ{"Reviewer: changes requested?"}
+  CQ -->|"no"| MQ{"You: merge it?"}
+  CQ -->|"yes"| FP("Engine: opens a fix part and starts it (Split)")
+  MQ -->|"no: /ai fix or a review"| FP
+  FP --> BD
+  MQ -->|"yes: merge"| DN(("Done"))
 ```
- Refinement ──/ai approve──▶ Todo            (as in feature@5)
-   │  ▲
-   │  └──────────────────────────────┐
-   └──/ai design──▶ Architecture ──/ai approve──▶ Todo
-     (feature@9: or      │  ▲              │
-      /ai approve with   │  └ /ai fix …    └── with a split: parts in Todo, this ticket ──▶ Split (open) ──its parts are done──▶ Done
-      a "required"       └── architect: options, then the agreed decisions
-      design verdict)
-```
+
+Step by step:
+
+1. `/ai design` sends a refined ticket to Architecture, and so does `/ai approve` when the design verdict is `required`.
+2. The architect proposes options, then records the decisions. Reply or comment `/ai fix` until the design is right, then `/ai approve`.
+3. Without a split, the ticket moves to Todo and goes on as one ticket ([the feature workflow](feature-workflow.md#the-feature-workflow)).
+4. With a split, the engine makes the parent branch and its draft pull request, creates the parts in Todo and moves the ticket to Split.
+5. You start the parts with `/ai start`. The implementer and the reviewer build and review each one, and you merge it into the parent branch, until all parts are done.
+6. The engine marks the parent pull request ready and moves the ticket to In Review, where the reviewer reviews the whole feature.
+7. When the reviewer requests changes, or you do (`/ai fix`, or a review that requests changes), the engine opens a fix part, starts it and moves the ticket back to Split. The fix part is built and merged like the others (step 5).
+8. Otherwise you merge the parent pull request, and the ticket is Done.
+
+The diagram leaves out a split approved from Refinement or UX, with no architect round (it goes on from step 4); the states of each part, which moves like a ticket of its own; parts that wait for one another, and conflicts; `/ai approve --start`; the agents' questions, failed runs and [the review round cap](review.md#the-review); a review that concerns only the pull request description, which sends the ticket to In Progress; a split with no part merged, which closes in Done; and the moves and merges the engine makes under `auto`. Older versions differ: on `feature@6`, which the table below describes, a split ticket goes from Split to Done when its last part closes, with no review of the whole, while from `feature@7` it goes to In Review, as drawn. Fix parts start with `feature@8`: on `feature@7`, changes requested send the ticket to In Progress.
 
 | Column | Label | What happens |
 |---|---|---|

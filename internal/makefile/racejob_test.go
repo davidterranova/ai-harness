@@ -13,40 +13,50 @@ import (
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/handofftest"
 )
 
-// ciStep is a step of a job of ci.yaml, as far as the race job's checks read it.
+// ciStep is a step of a job of a workflow, as far as the checks of the race, site and Pages jobs read it.
 type ciStep struct {
+	With            map[string]any    `yaml:"with"`
 	Name            string            `yaml:"name"`
 	ID              string            `yaml:"id"`
 	Uses            string            `yaml:"uses"`
 	If              string            `yaml:"if"`
 	Run             string            `yaml:"run"`
+	Shell           string            `yaml:"shell"`
 	Env             map[string]string `yaml:"env"`
 	ContinueOnError any               `yaml:"continue-on-error"`
 }
 
-// ciJob is a job of ci.yaml: its decoded fields, and its node to look for any secret it reads.
+// ciJob is a job of a workflow: its decoded fields, and its node to look for any secret it reads.
 type ciJob struct {
-	RunsOn          any      `yaml:"runs-on"`
-	ContinueOnError any      `yaml:"continue-on-error"`
-	Steps           []ciStep `yaml:"steps"`
+	Permissions     any               `yaml:"permissions"`
+	RunsOn          any               `yaml:"runs-on"`
+	If              string            `yaml:"if"`
+	Needs           any               `yaml:"needs"`
+	Defaults        any               `yaml:"defaults"`
+	Env             map[string]string `yaml:"env"`
+	ContinueOnError any               `yaml:"continue-on-error"`
+	Steps           []ciStep          `yaml:"steps"`
 	node            yaml.Node
 }
 
 // raceJob is the race job of the workflow text; nil when it has none.
-func raceJob(text []byte) (*ciJob, error) {
+func raceJob(text []byte) (*ciJob, error) { return jobNamed(text, "race") }
+
+// jobNamed is the job of that name of the workflow text; nil when it has none.
+func jobNamed(text []byte, name string) (*ciJob, error) {
 	var wf struct {
 		Jobs map[string]yaml.Node `yaml:"jobs"`
 	}
 	if err := yaml.Unmarshal(text, &wf); err != nil {
-		return nil, fmt.Errorf("parse ci.yaml: %w", err)
+		return nil, fmt.Errorf("parse the workflow: %w", err)
 	}
-	node, ok := wf.Jobs["race"]
+	node, ok := wf.Jobs[name]
 	if !ok {
 		return nil, nil
 	}
 	job := &ciJob{node: node}
 	if err := node.Decode(job); err != nil {
-		return nil, fmt.Errorf("decode the race job: %w", err)
+		return nil, fmt.Errorf("decode the %s job: %w", name, err)
 	}
 	return job, nil
 }

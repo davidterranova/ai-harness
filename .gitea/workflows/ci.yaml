@@ -96,3 +96,19 @@ jobs:
         env:
           CGO_ENABLED: "1"
         run: go test -race ./...
+
+  # `make site-check` (#762): the tests of the documentation site (site/, a Go module of its own), its
+  # build, and the check of its links and resources. It runs on every change: a file moved outside docs/
+  # can break a link too. On the amd64 runner, as the first run compiles Hugo; the cache, keyed on
+  # site/go.sum, keeps it for the next ones. It uses no secret.
+  site:
+    runs-on: amd64
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: site/go.mod
+          cache-dependency-path: site/go.sum
+      - name: Site check
+        run: make site-check

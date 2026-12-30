@@ -1,0 +1,5 @@
+{{/* The path in the repository of the file a page is written in: the reference is mounted at its own
+path, and the rest is the site's own content. */}}
+{{- $path := path.Clean .File.Path }}
+{{- if not (hasPrefix $path "docs/") }}{{ $path = printf "site/content/%s" $path }}{{ end }}
+{{- return $path }}

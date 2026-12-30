@@ -31,6 +31,21 @@ func TestDocumentationLinks(t *testing.T) {
 	report(t, checkLinks, os.DirFS(filepath.Join("..", "..")))
 }
 
+// AC-14 of #766: a visitor of the README finds the site before its first section.
+func TestReadmeLinksToTheSiteFirst(t *testing.T) {
+	text, err := os.ReadFile(filepath.Join("..", "..", "README.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	top, _, found := strings.Cut(string(text), "\n## ")
+	if !found {
+		t.Fatal("README.md has no section")
+	}
+	if !strings.Contains(top, "](https://harness.kitesize.fr/)") {
+		t.Error("README.md has no link to https://harness.kitesize.fr/ before its first section")
+	}
+}
+
 func TestUsageTableOfContents(t *testing.T) {
 	report(t, checkContents, os.DirFS(filepath.Join("..", "..")))
 }

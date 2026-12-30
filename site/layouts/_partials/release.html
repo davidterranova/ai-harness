@@ -1,0 +1,13 @@
+{{/* The current release: the Version constant of internal/version/version.go. A build that cannot read
+exactly one value fails, rather than show an empty release. */}}
+{{- $found := slice }}
+{{- with resources.Get "version.go" }}
+  {{- $found = findRESubmatch `(?m)^const Version = "(v[0-9]+\.[0-9]+\.[0-9]+)"$` .Content }}
+{{- end }}
+{{- $release := "" }}
+{{- if eq (len $found) 1 }}
+  {{- $release = index $found 0 1 }}
+{{- else }}
+  {{- errorf "internal/version/version.go: found %d Version constants of the form vX.Y.Z, want 1" (len $found) }}
+{{- end }}
+{{- return $release }}

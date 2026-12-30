@@ -1,0 +1,11 @@
+{{- $current := . -}}
+<nav aria-label="Site">
+  {{- range partialCached "menu-groups.html" . }}
+  <p>{{ .title }}</p>
+  <ul>
+    {{- range .pages }}
+    <li><a href="{{ .RelPermalink }}"{{ if eq . $current }} aria-current="page"{{ end }}>{{ with .Params.label }}{{ . }}{{ else }}{{ (partial "heading.html" .).html }}{{ end }}</a></li>
+    {{- end }}
+  </ul>
+  {{- end }}
+</nav>

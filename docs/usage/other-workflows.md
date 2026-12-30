@@ -6,11 +6,38 @@ The workflow of a bug, the labels every workflow uses, and how workflow versions
 
 ## The bug workflow
 
-Bugs use `bug@1` or `bug@2` (the **Bug** issue template), on their own **Bugs** board. `bug@2` is `bug@1` plus one move the engine makes under the `auto` [involvement level](involvement-level.md#involvement-level): Confirm → Fix, once the engine has seen the reproducing test fail. At the other levels the two versions behave the same. A bug is proved before it is fixed:
+Bugs use `bug@1` or `bug@2` (the **Bug** issue template), on their own **Bugs** board. `bug@2` is `bug@1` plus one move the engine makes under the `auto` [involvement level](involvement-level.md#involvement-level): Confirm → Fix, once the engine has seen the reproducing test fail. At the other levels the two versions behave the same. A bug is proved before it is fixed.
 
+The diagram below shows how a bug of `bug@2` goes from Triage to Done, at the `standard` involvement level. [The feature workflow](feature-workflow.md#the-feature-workflow) explains its shapes.
+
+```mermaid
+flowchart TD
+  S(("Start")) --> TR("You: open the bug (Triage)")
+  TR -->|"/ai reproduce"| RP("Reproducer: writes a test that fails because of the bug (Reproduce)")
+  RP --> EN("Engine: runs the test, requires it to fail, then pushes it")
+  EN --> CF("You: check why the test fails (Confirm)")
+  CF --> OKB{"Does it show the bug?"}
+  OKB -->|"no: /ai reproduce"| RP
+  OKB -->|"yes: /ai approve"| IP("Implementer: makes the test pass (Fix)")
+  IP --> PR("Engine: runs the checks and opens the pull request")
+  PR --> RV("Reviewer: reviews the pull request (In Review)")
+  RV --> CQ{"Reviewer: changes requested?"}
+  CQ -->|"yes"| IP
+  CQ -->|"no"| MQ{"You: merge it?"}
+  MQ -->|"no: /ai fix or a review"| IP
+  MQ -->|"yes: merge"| DN(("Done"))
 ```
- Triage ──you──▶ Reproduce ──reproducer pushes a failing test──▶ Confirm ──you──▶ Fix ──implementer opens PR──▶ In Review ──you merge──▶ Done
-```
+
+Step by step:
+
+1. You open the bug. It waits in Triage until you comment `/ai reproduce`.
+2. In Reproduce, the reproducer writes a test that fails because of the bug. The engine runs it, requires it to fail, pushes it and moves the ticket to Confirm.
+3. You check that the test fails for the reason the bug describes. When it does not, `/ai reproduce` sends the ticket back to Reproduce. When it does, `/ai approve` moves it to Fix.
+4. In Fix, the implementer makes the test pass. The engine runs the checks, opens the pull request and moves the ticket to In Review.
+5. The reviewer reviews the pull request. When it requests changes, or you do (`/ai fix`, or a review that requests changes), the ticket goes back to Fix.
+6. Otherwise you merge, and the ticket is Done.
+
+The diagram leaves out `/ai back` (from Reproduce to Triage, and from Fix to Confirm), the moves made by hand on the board, the agents' questions, failed runs, [the review round cap](review.md#the-review), and the move the engine makes under `auto`, from Confirm to Fix.
 
 | Column | Label | What happens |
 |---|---|---|
