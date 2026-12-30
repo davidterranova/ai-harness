@@ -27,6 +27,33 @@ import (
 // part's branch: one comment for each part, parent branch and tip.
 const parentMergeMarker = "<!-- ai-harness:parent-merge #%d %s@%s -->"
 
+// parentConflictsIn is in the note of a conflict, and not in the one of a push the platform refused.
+const parentConflictsIn = "conflicts in"
+
+// parentNote is what the bot's note on a part says of the merge of a tip of its parent branch.
+type parentNote int
+
+const (
+	noParentNote       parentNote = iota
+	parentConflictNote            // the merge conflicts
+	parentRefusedNote             // the merge is clean, but the platform refused its push
+)
+
+// readParentNote reads the note of the part for that tip among its comments.
+func readParentNote(comments []forge.Comment, bot string, part int64, parent, tip string) parentNote {
+	marker := fmt.Sprintf(parentMergeMarker, part, parent, tip)
+	for _, c := range comments {
+		if c.Author != bot || !strings.Contains(c.Body, marker) {
+			continue
+		}
+		if strings.Contains(c.Body, " "+parentConflictsIn+" ") {
+			return parentConflictNote
+		}
+		return parentRefusedNote
+	}
+	return noParentNote
+}
+
 // implementerAgent is the agent that works on a ticket's branch.
 const implementerAgent = nextactions.Implementer
 
@@ -422,7 +449,7 @@ func (m *mergePass) merge(ctx context.Context, t target) (bool, error) {
 		}
 		m.n.conflicting++
 		log.Warn("the parent branch conflicts with the part's branch; it is not merged", "files", len(res.Conflicts))
-		why := fmt.Sprintf("merging it into `%s` conflicts in %s", branch, quoteAll(res.Conflicts))
+		why := fmt.Sprintf("merging it into `%s` %s %s", branch, parentConflictsIn, quoteAll(res.Conflicts))
 		if err := m.note(ctx, t, why); err != nil {
 			return false, err
 		}

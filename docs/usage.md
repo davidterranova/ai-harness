@@ -42,6 +42,7 @@ This is the guide to working with the ai-harness day to day: how a ticket moves,
 - **[Bugs, labels and workflow versions](usage/other-workflows.md)**: the bug workflow, what each label means, and which workflow version a ticket follows.
   - [The bug workflow](usage/other-workflows.md#the-bug-workflow)
   - [Labels](usage/other-workflows.md#labels)
+    - [The label needs/you](usage/other-workflows.md#the-label-needsyou)
   - [Workflow versions](usage/other-workflows.md#workflow-versions)
     - [The version of new tickets](usage/other-workflows.md#the-version-of-new-tickets)
 - **[What the agents decide on their own](usage/involvement-level.md)**: whether agents ask or decide, and the moves and merges the engine makes under `autonomy: auto`.

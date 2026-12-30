@@ -2,7 +2,6 @@ package dispatch
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -21,12 +20,28 @@ type turnFacts struct {
 	s *Service
 	// starts tells whether a job will start an agent that is due (TD-4 of #715).
 	starts bool
+	// copy opens the working copy of the reconcile; it opens none in the other jobs, where what needs one
+	// cannot be read (TD-6 of #715).
+	copy *lazyCopy
 }
 
 // TurnFacts is the fact reader of the label needs/you. starts tells whether a job will start an agent
 // that is due: true during an agents job, in a sync whose event also starts one, and wherever the
 // platform starts a job for the engine's label changes (LabelJobs).
-func (s *Service) TurnFacts(starts bool) nextactions.Facts { return turnFacts{s: s, starts: starts} }
+func (s *Service) TurnFacts(starts bool) nextactions.Facts { return s.turnFacts(starts, nil) }
+
+// ReconcileFacts is TurnFacts for the last step of the reconcile, the one that confirms a conflict by a
+// trial merge, in the working copy of open, which the caller closes. Take it once the other steps have run:
+// it uses what they found.
+func (s *Service) ReconcileFacts(open OpenCopy) nextactions.Facts {
+	return s.turnFacts(s.LabelJobs, open)
+}
+
+func (s *Service) turnFacts(starts bool, open OpenCopy) turnFacts {
+	reader := *s
+	reader.Paused = false
+	return turnFacts{s: &reader, starts: starts, copy: &lazyCopy{open: open}}
+}
 
 func (f turnFacts) AgentDue(ctx context.Context, is forge.Issue, w workflow.Workflow, st workflow.State) (due, starts bool, err error) {
 	events, err := f.s.T.LabelEvents(ctx, is.Number)
@@ -39,14 +54,6 @@ func (f turnFacts) AgentDue(ctx context.Context, is forge.Issue, w workflow.Work
 	}
 	d, err := f.s.stateDue(ctx, is, w, st, events, comments)
 	return d.fix.due() || d.round > 0, f.starts, err
-}
-
-func (f turnFacts) HasOpenPull(ctx context.Context, ticket int64) (bool, error) {
-	_, err := f.s.pullForIssue(ctx, ticket)
-	if errors.Is(err, forge.ErrNotFound) {
-		return false, nil
-	}
-	return err == nil, err
 }
 
 func (n NextActions) needsYou(t forge.Labels) nextactions.NeedsYou {

@@ -1557,10 +1557,15 @@ func (m *Memory) CreatePart(ctx context.Context, parent int64, title, body strin
 	return is, nil
 }
 
-// LinkPart records an existing issue as a part of parent, as a test's setup.
+// LinkPart records an existing issue as a part of parent, or as no part with a parent of 0, as a test's
+// setup.
 func (m *Memory) LinkPart(child, parent int64) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if parent == 0 {
+		delete(m.parents, child)
+		return
+	}
 	m.parents[child] = parent
 }
 

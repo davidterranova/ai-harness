@@ -79,8 +79,19 @@ func approvalReader(client forge.Forge, cat workflow.Catalog, proj project.Confi
 func turnFacts(client forge.Forge, cat workflow.Catalog, proj project.Config, agents agent.Config, bot string, starts bool, getenv func(string) string, log *slog.Logger) nextactions.Facts {
 	svc := &dispatch.Service{
 		T: client, Agents: agents, Bot: bot, Log: log, Repo: client.Repo(),
-		AllowedUsers: allowedUsers(getenv),
-		States:       &dispatch.StateRunner{Catalog: cat, Project: proj},
+		AllowedUsers: allowedUsers(getenv), LabelJobs: startsLabelJobs(client.Kind()),
+		States: &dispatch.StateRunner{Catalog: cat, Project: proj},
 	}
 	return svc.TurnFacts(starts)
+}
+
+// reconcileNeedsYou is the last step of the reconcile: it brings the label needs/you up to date on every
+// ticket. Only here is a conflict confirmed by a trial merge for the label, in the working copy of open.
+// engine is the one that ran the steps before, whose trial merges are used again; it is nil when the
+// agents are not loaded.
+func reconcileNeedsYou(ctx context.Context, client dispatch.Forge, next dispatch.NextActions, engine *dispatch.Service, open dispatch.OpenCopy) {
+	if engine != nil {
+		next.Facts = engine.ReconcileFacts(open)
+	}
+	next.SettleAllNeedsYou(ctx, client)
 }

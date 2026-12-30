@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
+	"fmt"
 	"log/slog"
 	"slices"
 	"strings"
@@ -10,8 +12,11 @@ import (
 	"time"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/boardsync"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/dispatch"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/gitops"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/nextactions"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/project"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
 )
 
@@ -114,6 +119,106 @@ func TestSyncIssueSetsNeedsYou(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// noActions is a platform where the bot may not read the CI, such as a GitHub App without the Actions
+// permission.
+type noActions struct{ *forge.Memory }
+
+func (noActions) CommitRuns(context.Context, string) ([]forge.Run, error) {
+	return nil, errors.New("runs: 403 Resource not accessible by integration")
+}
+
+// AC-21 of #728, EC-4, NFR-3: in review, the sync decides the label from the CI; when that cannot be read, the
+// labels stay, the cause is logged and the sync succeeds.
+func TestSyncIssueInReview(t *testing.T) {
+	const branch = "ai/4-x"
+	ctx := context.Background()
+	for _, readable := range []bool{true, false} {
+		for _, had := range []bool{false, true} {
+			t.Run(fmt.Sprintf("CI readable %t, with the label %t", readable, had), func(t *testing.T) {
+				mem, svc, logs := syncSetup(t)
+				cat, proj, agents := blockFixture(t)
+				proj.Autonomy = project.AutonomyStandard
+				var client forge.Forge = mem
+				if !readable {
+					client = noActions{mem}
+				}
+				svc.Facts = turnFacts(client, cat, proj, agents, mem.Bot, true, func(string) string { return "" }, slog.New(slog.NewTextHandler(logs, nil)))
+				labels := []string{"workflow/feature@11", "status/in-review"}
+				if had {
+					if _, err := mem.EnsureLabel(ctx, nextactions.NeedsYouSpec); err != nil {
+						t.Fatal(err)
+					}
+					labels = append(labels, nextactions.LabelNeedsYou)
+				}
+				mem.AddIssue(4, true, labels...)
+				mem.AddComment(4, "ai-bot", fmt.Sprintf("done\n\n%sagent=reviewer entry=%d round=1 -->", nextactions.RunTagPrefix, mem.Events[4][1].ID))
+				mem.SetFile(branch, "a.go", "package a")
+				if _, err := mem.CreatePullRequest(ctx, forge.PullRequest{Head: branch, Base: "main", Body: "Closes #4"}); err != nil {
+					t.Fatal(err)
+				}
+				syncTicket(t, svc, 4, "")
+				if want := readable || had; needsYou(t, mem, 4) != want {
+					t.Errorf("needs/you = %t, want %t\n%s", !want, want, logs)
+				}
+				if warned := strings.Contains(logs.String(), "level=WARN") && strings.Contains(logs.String(), "runs: 403"); warned == readable {
+					t.Errorf("cause logged: %t\n%s", warned, logs)
+				}
+			})
+		}
+	}
+}
+
+// conflictingCopy is a working copy where every trial merge conflicts. A trial merge calls nothing else.
+type conflictingCopy struct{ dispatch.MergeCopy }
+
+func (conflictingCopy) Discard(context.Context) error { return nil }
+
+func (conflictingCopy) PrepareBranch(context.Context, string, string) (bool, error) { return true, nil }
+
+func (conflictingCopy) MergeBase(context.Context, string, string) (gitops.MergeResult, error) {
+	return gitops.MergeResult{Conflicts: []string{"a.go"}}, nil
+}
+
+// AC-30 of #728, TD-6: the last step of the reconcile has the working copy that confirms a conflict on a
+// head with no CI run. Without the engine it has none, so the label stays as it is.
+func TestTheReconcileConfirmsAConflictForNeedsYou(t *testing.T) {
+	const branch = "ai/4-x"
+	ctx := context.Background()
+	for name, loaded := range map[string]bool{"the agents are loaded": true, "the agents do not load": false} {
+		t.Run(name, func(t *testing.T) {
+			mem, svc, logs := syncSetup(t)
+			cat, proj, agents := blockFixture(t)
+			proj.Autonomy = project.AutonomyStandard
+			log := slog.New(slog.NewTextHandler(logs, nil))
+			mem.AddIssue(4, true, "workflow/feature@11", "status/in-review")
+			mem.AddComment(4, "ai-bot", fmt.Sprintf("done\n\n%sagent=reviewer entry=%d round=1 -->", nextactions.RunTagPrefix, mem.Events[4][1].ID))
+			mem.SetFile("main", "a.go", "package a")
+			mem.SetFile(branch, ".gitea/workflows/ci.yaml", "on: pull_request\n")
+			pr, err := mem.CreatePullRequest(ctx, forge.PullRequest{Head: branch, Base: "main", Body: "Closes #4"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			mem.SetMergeState(pr.Number, forge.MergeConflict)
+
+			next := newNextActions(cat, proj, svc.Plans, log)
+			next.Bot, next.Facts = mem.Bot, svc.Facts
+			var engine *dispatch.Service
+			if loaded {
+				engine = &dispatch.Service{
+					T: mem, Agents: agents, Bot: mem.Bot, Log: log, Repo: mem.Repo(), LabelJobs: true,
+					States: &dispatch.StateRunner{Catalog: cat, Project: proj},
+				}
+			}
+			reconcileNeedsYou(ctx, mem, *next, engine, func(context.Context) (dispatch.MergeCopy, func(), error) {
+				return conflictingCopy{}, func() {}, nil
+			})
+			if got := needsYou(t, mem, 4); got != loaded {
+				t.Errorf("needs/you = %t, want %t\n%s", got, loaded, logs)
+			}
+		})
 	}
 }
 

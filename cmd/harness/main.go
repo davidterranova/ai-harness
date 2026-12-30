@@ -375,7 +375,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 			}
 		}
 		// Last, once no step can change a ticket any more; a failure is only logged.
-		next.SettleAllNeedsYou(ctx, client)
+		reconcileNeedsYou(ctx, client, *next, engine, sharedCopy)
 		if err := errors.Join(partErrs...); err != nil {
 			return err
 		}

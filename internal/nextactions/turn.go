@@ -33,9 +33,32 @@ type Facts interface {
 	// AgentDue tells whether the agent of the ticket's state st is due and, when it is, whether a job
 	// will start it.
 	AgentDue(ctx context.Context, is forge.Issue, w workflow.Workflow, st workflow.State) (due, starts bool, err error)
-	// HasOpenPull tells whether an open pull request implements the ticket.
-	HasOpenPull(ctx context.Context, ticket int64) (bool, error)
+	// OpenPull is the open pull request that implements the ticket; ok is false when there is none.
+	OpenPull(ctx context.Context, ticket int64) (pr forge.PullRequest, ok bool, err error)
+	// EngineStep names the engine's own next step on a ticket in review, "" when none is due: a CI fix
+	// round, the resolution of a conflict, a catch-up with the parent branch or the merge of a part.
+	EngineStep(ctx context.Context, is forge.Issue, pr forge.PullRequest) (string, error)
+	// PullWaits names what on the pull request waits for a person: a CI patch neither applied nor
+	// dismissed, or an opt-in suite neither run nor dismissed. "" when nothing does.
+	PullWaits(ctx context.Context, pr forge.PullRequest) (string, error)
+	// PullCI is where the CI of the pull request's head stands.
+	PullCI(ctx context.Context, pr forge.PullRequest) (CI, error)
+	// PullConflicts tells whether the pull request has a confirmed conflict with its base.
+	PullConflicts(ctx context.Context, ticket int64, pr forge.PullRequest) (bool, error)
 }
+
+// CI is where the CI of a commit stands.
+type CI int
+
+const (
+	// CINotStarted is a head with no run yet, where a workflow file would start one.
+	CINotStarted CI = iota
+	// CIRunning is a head where the latest run of a workflow has not ended.
+	CIRunning
+	// CIOver is a head where the latest run of every workflow has ended, whatever its result, or where no
+	// CI applies.
+	CIOver
+)
 
 // standing is what the labels and the state of a ticket say of whose turn it is, with no other fact.
 type standing int
@@ -137,12 +160,48 @@ func whoseTurn(ctx context.Context, is forge.Issue, w workflow.Workflow, st work
 	case !ReviewsWork(w, st):
 		return TurnPerson, fmt.Sprintf("no %s run is due in %s", st.OnEnter.Agent, st.Column), nil
 	}
-	pull, err := facts.HasOpenPull(ctx, is.Number)
+	pr, ok, err := facts.OpenPull(ctx, is.Number)
 	if err != nil {
 		return TurnUnknown, "", fmt.Errorf("whether the ticket has an open pull request: %w", err)
 	}
-	if !pull {
+	if !ok {
 		return TurnPerson, fmt.Sprintf("no pull request to review in %s", st.Column), nil
 	}
-	return TurnUnknown, "the ticket rests in review with an open pull request", nil
+	return reviewTurn(ctx, is, pr, facts)
+}
+
+// reviewTurn is the last line of the rule: whose turn it is on a ticket that rests in review with the open
+// pull request pr (TD-7 of #715).
+func reviewTurn(ctx context.Context, is forge.Issue, pr forge.PullRequest, facts Facts) (turn Turn, reason string, err error) {
+	step, err := facts.EngineStep(ctx, is, pr)
+	switch {
+	case err != nil:
+		return TurnUnknown, "", fmt.Errorf("whether a step of the engine is due: %w", err)
+	case step != "":
+		return TurnOther, step + " is due", nil
+	}
+	waits, err := facts.PullWaits(ctx, pr)
+	switch {
+	case err != nil:
+		return TurnUnknown, "", fmt.Errorf("what waits on pull request #%d: %w", pr.Number, err)
+	case waits != "":
+		return TurnPerson, waits + " waits for a person", nil
+	}
+	ci, err := facts.PullCI(ctx, pr)
+	switch {
+	case err != nil:
+		return TurnUnknown, "", fmt.Errorf("CI of pull request #%d: %w", pr.Number, err)
+	case ci == CIOver:
+		return TurnPerson, "no CI runs on the pull request any more", nil
+	case ci == CIRunning:
+		return TurnOther, "CI runs on the pull request", nil
+	}
+	conflict, err := facts.PullConflicts(ctx, is.Number, pr)
+	switch {
+	case err != nil:
+		return TurnUnknown, "", fmt.Errorf("whether pull request #%d conflicts: %w", pr.Number, err)
+	case conflict:
+		return TurnPerson, "the pull request conflicts with its base, and no CI run started", nil
+	}
+	return TurnOther, "CI has not started on the pull request yet", nil
 }
