@@ -1,0 +1,82 @@
+# Publishes the documentation site (site/) at https://harness.kitesize.fr with GitHub Pages (#766). It runs
+# on the GitHub mirror only: Gitea does not read .github/workflows while .gitea/workflows exists, and every
+# job is skipped on another server or in a fork. It uses no stored secret. A failure at any step leaves the
+# last published site online. docs/usage/operators.md, "Publishing the site", says how to run it again.
+name: pages
+on:
+  push:
+    branches: [main]
+
+# Each job asks for the rights it needs.
+permissions: {}
+
+# The run of a newer push cancels an older one. A run started again waits for the one in progress instead,
+# which may be of a newer commit.
+concurrency:
+  group: pages
+  cancel-in-progress: ${{ github.run_attempt == 1 }}
+
+jobs:
+  build:
+    if: github.server_url == 'https://github.com' && github.repository == 'davidterranova/ai-harness'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    outputs:
+      commit: ${{ steps.built.outputs.commit }}
+      artifact: ${{ steps.built.outputs.artifact }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The tip of main, not the commit of the push: an old run started again builds the newest site.
+          ref: main
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: site/go.mod
+          cache-dependency-path: site/go.sum
+      - name: Build and check the site
+        run: make site-check
+      - name: Name what was built
+        id: built
+        # The attempt is in the name because a run started again keeps the artifacts of its earlier
+        # attempts, and the deployment refuses two of the same name.
+        run: |
+          echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "artifact=github-pages-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          name: ${{ steps.built.outputs.artifact }}
+          path: site/public
+
+  deploy:
+    needs: build
+    if: github.server_url == 'https://github.com' && github.repository == 'davidterranova/ai-harness'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Refuse a site older than main
+        # "Re-run failed jobs" on an old run deploys what that run built, without building again.
+        env:
+          BUILT: ${{ needs.build.outputs.commit }}
+        run: |
+          tip=$(git ls-remote "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" refs/heads/main | cut -f1)
+          if [ -z "$tip" ]; then
+            echo "pages: cannot read the tip of main; the published site is unchanged" >&2
+            exit 1
+          fi
+          if [ "$BUILT" != "$tip" ]; then
+            echo "pages: built from $BUILT, but main is at $tip; the published site is unchanged. Use the run of the newest commit, or \"Re-run all jobs\" here" >&2
+            exit 1
+          fi
+      - uses: actions/deploy-pages@v4
+        id: deployment
+        with:
+          artifact_name: ${{ needs.build.outputs.artifact }}
