@@ -553,13 +553,18 @@ func TestAnchors(t *testing.T) {
 }
 
 var (
-	cssLoadRE = regexp.MustCompile(`(?i)@import|url\(`)
+	cssLoadRE = regexp.MustCompile(`(?i)(?:@import|url\(|src\(|image-set\()[^;})]*`)
 	// fetchMethodRE is the definition of a method, not a call: fetch(a,b){
 	fetchMethodRE = regexp.MustCompile(`fetch\([\w$]+(?:,[\w$]+)*\)\{`)
 	loadCallRE    = regexp.MustCompile(`(?:^|[^.\w$])(?:fetch|import)\(|(?:window|globalThis|self)\.fetch|importScripts|XMLHttpRequest|WebSocket|EventSource|sendBeacon|new (?:Worker|Image|FontFace)\b|createElement\(["'](?:script|link|img|iframe)`)
 )
 
-// AC-6: the pages load only files of the site, and the style sheet loads nothing.
+// styleLoads lists what a style sheet loads: only the font of the site is allowed (NFR-4 of #783).
+func styleLoads(style string) []string {
+	return cssLoadRE.FindAllString(cssCommentRE.ReplaceAllString(style, ""), -1)
+}
+
+// AC-6, and AC-4 of #783: the pages load only files of the site, and the style sheet only the font.
 func TestNothingIsLoadedFromAnotherHost(t *testing.T) {
 	files := build(t, nil)
 	for _, name := range htmlPages(files) {
@@ -574,8 +579,23 @@ func TestNothingIsLoadedFromAnotherHost(t *testing.T) {
 			}
 		}
 	}
-	if m := cssLoadRE.FindString(css(t, files)); m != "" {
-		t.Errorf("the style sheet loads a resource: %s", m)
+	const font = "fonts/schibsted-grotesk.woff2"
+	style, allowed := css(t, files), []string{`url("../` + font + `"`}
+	if got := styleLoads(style); !slices.Equal(got, allowed) {
+		t.Errorf("the style sheet loads %q, want only %q", got, allowed)
+	}
+	if _, ok := files[font]; !ok {
+		t.Errorf("the site has no %s", font)
+	}
+	// The rule above refuses the font of another host, and any second resource.
+	for _, changed := range []string{
+		strings.Replace(style, "../"+font, "https://example.org/font.woff2", 1),
+		style + `@import "https://example.org/a.css";`,
+		style + "body { background: URL(//example.org/a.png); }",
+	} {
+		if slices.Equal(styleLoads(changed), allowed) {
+			t.Error("a resource of another host in the style sheet is not seen")
+		}
 	}
 	for name, text := range files {
 		if strings.HasPrefix(name, "mermaid/") {
@@ -1037,7 +1057,8 @@ func ownPages() []string {
 	return pages
 }
 
-// AC-1, AC-16 of #765: the landing page holds what UX-15 lists, in that order, and each step says who acts.
+// AC-1, AC-16 of #765, AC-7 of #783: the landing page holds what FR-4 of #783 lists, in that order, with the
+// hero first, and each step says who acts.
 func TestLandingPage(t *testing.T) {
 	files := build(t, nil)
 	main := one(t, page(t, files, "index.html"), "main", tag("main"))
@@ -1047,8 +1068,12 @@ func TestLandingPage(t *testing.T) {
 		"You open an issue", "An agent refines it", "You approve, then start", "An agent opens a pull request",
 		"An agent reviews it", "You merge",
 		"These steps show the default involvement level, standard. Under autonomy: auto, the engine makes some of these moves itself. You still merge.",
-		"Who decides what", "What it does", "What stays your decision", "Security", "What it costs", "Get started",
-		"Get started on GitHub", "Using Gitea?",
+		"Who decides what",
+		"What stays your decision", "Agents never approve or merge your ticket's pull request.", "More on who decides what",
+		"What it does", "Agents refine your issues, write the code and review it", "How a feature ticket moves",
+		"Security", "Agents' commands run in a sandbox", "More on security",
+		"What it costs", "Agents stop at an estimated $5 a ticket", "More on budgets and cost",
+		"Get started", "Get started on GitHub", "Using Gitea?", "Both begin by installing the current release", "sh install.sh",
 	} {
 		i := strings.Index(body[at:], want)
 		if i < 0 {
@@ -1056,11 +1081,28 @@ func TestLandingPage(t *testing.T) {
 		}
 		at += i + len(want)
 	}
-	if got, want := texts(all(main, tag("h1", "h2"))), []string{
-		"AI agents work your tickets. You decide what merges.",
-		"What it does", "What stays your decision", "Security", "What it costs", "Get started",
-	}; !slices.Equal(got, want) {
-		t.Errorf("the headings are %q, want %q", got, want)
+	var anchors []string
+	for _, h := range all(main, tag("h1", "h2")) {
+		anchors = append(anchors, attr(h, "id"))
+	}
+	if want := []string{
+		"ai-agents-work-your-tickets-you-decide-what-merges",
+		"what-stays-your-decision", "what-it-does", "security", "what-it-costs", "get-started",
+	}; !slices.Equal(anchors, want) {
+		t.Errorf("the headings have the anchors %q, want %q", anchors, want)
+	}
+	// Each part stands in its band.
+	var bands []string
+	for _, n := range all(main, class("band")) {
+		bands = append(bands, attr(n, "class")+": "+strings.Join(texts(all(n, tag("h1", "h2"))), ", "))
+	}
+	if want := []string{
+		"band hero: AI agents work your tickets. You decide what merges.",
+		"band decision: What stays your decision",
+		"band trio: What it does, Security, What it costs",
+		"band install: Get started",
+	}; !slices.Equal(bands, want) {
+		t.Errorf("the bands are %q, want %q", bands, want)
 	}
 	if n := len(all(one(t, main, "ol", tag("ol")), tag("li"))); n != 6 {
 		t.Errorf("the numbered list holds %d steps, want 6", n)
@@ -1070,8 +1112,9 @@ func TestLandingPage(t *testing.T) {
 		got = append(got, attr(a, "href"))
 	}
 	if want := []string{
-		"/how-to/onboard-github/", "/how-to/onboard-gitea/", "/docs/usage/involvement-level/", "/docs/usage/feature-workflow/",
-		"/docs/usage/involvement-level/#involvement-level", "/docs/usage/security/", "/docs/usage/limits-and-cost/",
+		"/how-to/onboard-github/", "/how-to/onboard-gitea/", "/docs/usage/involvement-level/",
+		"/docs/usage/involvement-level/#involvement-level", "/docs/usage/feature-workflow/", "/docs/usage/security/",
+		"/docs/usage/limits-and-cost/",
 		"/how-to/onboard-github/", "/how-to/onboard-gitea/",
 	}; !slices.Equal(got, want) {
 		t.Errorf("the links lead to %q, want %q", got, want)
@@ -1166,11 +1209,12 @@ func TestGiteaNotes(t *testing.T) {
 			t.Errorf("%s has its notes under %q, want %q", title, got[title], want)
 		}
 	}
-	style := css(t, files)
-	rule := regexp.MustCompile(`(?s)\.gitea-note \{[^}]*\}`).FindString(style)
-	if !strings.Contains(rule, "background: var(--surface)") || !strings.Contains(rule, "border-left: 4px solid") || strings.Contains(rule, "display") {
-		t.Errorf("a note has no background, no bar, or may be hidden: %q", rule)
-	}
+	siteRules(t).check(t, []want{
+		{narrow, ".gitea-note", "background", "var(--note)"},
+		{narrow, ".gitea-note", "border-left", ""}, // UX-15 of #783
+		{narrow, ".gitea-note", "display", ""},
+		{wide, ".gitea-note", "display", ""},
+	})
 }
 
 // AC-13 of #765: the commands, flags, variables and amounts of the site's own pages are in the reference.
@@ -1262,8 +1306,9 @@ func TestReferenceFiles(t *testing.T) {
 	}
 }
 
-// AC-15, AC-18: one palette with a dark set the device picks, system fonts, a text logo and no button for
-// the mode: the header's only button is the search.
+// AC-15, AC-18, and AC-1 of #783: one palette, which holds the colours of the "Relay" look, with a dark set the
+// device picks, a text logo and no button for the mode: the header's only button is the search. TestFonts
+// checks the fonts.
 func TestIdentity(t *testing.T) {
 	files := build(t, nil)
 	style := regexp.MustCompile(`(?s)/\*.*?\*/`).ReplaceAllString(css(t, files), "")
@@ -1272,25 +1317,35 @@ func TestIdentity(t *testing.T) {
 	if len(sets) != 2 || !regexp.MustCompile(`@media \(prefers-color-scheme: dark\) \{\s*:root \{`).MatchString(style) {
 		t.Fatalf("found %d palettes, want a light one and a dark one behind the device's setting", len(sets))
 	}
-	for i, want := range [][]string{
-		{"--page: #ffffff", "--surface: #f3f4f6", "--text: #1f2937", "--text-secondary: #4b5563", "--accent: #0f766e"},
-		{"--page: #111827", "--surface: #1f2937", "--text: #f3f4f6", "--text-secondary: #d1d5db", "--accent: #5eead4"},
+	palettes := siteRules(t).palettes()
+	for _, colour := range []struct{ name, light, dark string }{
+		{"--page", "#ffffff", "#071d1b"},
+		{"--surface", "#eef5f3", "#0d2b28"},
+		{"--text", "#08211f", "#e9f7f4"},
+		{"--text-secondary", "#46605d", "#a3c0bb"},
+		{"--line", "#d3e0dd", "#1c423e"},
+		{"--accent", "#0f766e", "#5eead4"},
+		{"--on-accent", "#ffffff", "#06302c"},
+		{"--note", "#ffe3d6", "#52260f"},
+		{"--hero", "#0b5750", "#0b5750"},
+		{"--on-hero", "#ffffff", "#ffffff"},
+		{"--on-hero-secondary", "#cfeae5", "#cfeae5"},
+		{"--hero-line", "#7fd3c7", "#7fd3c7"},
+		{"--peach", "#ffb08a", "#ffb08a"},
+		{"--on-peach", "#2b1005", "#2b1005"},
 	} {
-		for _, w := range want {
-			if !strings.Contains(sets[i], w+";") {
-				t.Errorf("palette %d has no %q", i, w)
-			}
+		if light, dark := palettes["light"][colour.name], palettes["dark"][colour.name]; light != colour.light || dark != colour.dark {
+			t.Errorf("%s is %q and %q, want %q and %q", colour.name, light, dark, colour.light, colour.dark)
 		}
 	}
-	if m := regexp.MustCompile(`#[0-9a-fA-F]{3,8}\b[;,) ]|rgb|hsl`).FindString(roots.ReplaceAllString(style, "")); m != "" {
+	colourRE := regexp.MustCompile(`(?i)#[0-9a-f]{3,8}\b[;,) ]|\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color|color-mix)\(|[:, ](?:white|black|gr[ae]y|red|green|blue|teal|orange)[;,) ]`)
+	if m := colourRE.FindString(roots.ReplaceAllString(style, "")); m != "" {
 		t.Errorf("a colour is defined outside the palette: %q", m)
 	}
-	for _, m := range regexp.MustCompile(`font(?:-family)?: ([^;]*);`).FindAllStringSubmatch(style, -1) {
-		if !strings.HasSuffix(m[1], "system-ui, sans-serif") && m[1] != "ui-monospace, monospace" && m[1] != "inherit" {
-			t.Errorf("%q is no system font", m[1])
-		}
-	}
 	for _, name := range htmlPages(files) {
+		if m := regexp.MustCompile(`<[^>]* (?:style|fill|stroke|color|bgcolor)=`).FindString(files[name]); m != "" {
+			t.Errorf("%s: an element has a style of its own: %q", name, m)
+		}
 		header := one(t, page(t, files, name), "header", tag("header"))
 		if got := text(one(t, header, "logo", class("logo"))); got != "AI Harness" {
 			t.Errorf("%s: the logo is %q", name, got)

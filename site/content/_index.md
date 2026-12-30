@@ -19,17 +19,17 @@ These steps show the default involvement level, `standard`. Under `autonomy: aut
 
 [Who decides what](../../docs/usage/involvement-level.md)
 
-## What it does
-
-Agents refine your issues, write the code and review it, on your repository's own runners. You steer them with comments on the ticket, and each run reports there.
-
-[How a feature ticket moves](../../docs/usage/feature-workflow.md)
-
 ## What stays your decision
 
 Agents never approve or merge your ticket's pull request. Only a person merges it into your default branch. Changes to CI workflow files reach you as a patch, and are pushed only when you ask for it.
 
 [More on who decides what](../../docs/usage/involvement-level.md#involvement-level)
+
+## What it does
+
+Agents refine your issues, write the code and review it, on your repository's own runners. You steer them with comments on the ticket, and each run reports there.
+
+[How a feature ticket moves](../../docs/usage/feature-workflow.md)
 
 ## Security
 

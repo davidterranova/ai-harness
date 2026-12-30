@@ -57,8 +57,18 @@ async function drawDiagram(source, id) {
   source.hidden = drawn;
 }
 
-// One round at a time: a change of mode during a round waits for its end.
-let diagramRounds = Promise.resolve();
+// Waits until the font of the text has loaded or failed: Mermaid measures the labels, which must be in the
+// font they are shown in. Without the file, that is the system font.
+async function diagramFont() {
+  try {
+    await document.fonts.load(`16px ${getComputedStyle(document.body).fontFamily}`);
+  } catch (error) {
+    console.error("The font cannot be loaded, so the diagrams use the system font:", error);
+  }
+}
+
+// One round at a time, after the font: a change of mode during a round waits for its end.
+let diagramRounds = diagramFont();
 function drawDiagrams() {
   diagramRounds = diagramRounds.then(async () => {
     for (const [i, source] of diagramSources.entries()) await drawDiagram(source, `mermaid-drawing-${i}`);
