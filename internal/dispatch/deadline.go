@@ -17,7 +17,7 @@ import (
 const JobReserve = 5 * time.Minute
 
 // minCheckReserve is the least time kept before the job deadline for the engine's checks after an agent
-// call, until one check step of the run has run every check to its end (#723, TD-3).
+// call, until one check step of the run was a whole one (resumeGate.measured; #723, TD-3).
 const minCheckReserve = 5 * time.Minute
 
 // jobDeadlineError ends a run that the job deadline, or the time kept before it for the engine's
@@ -204,9 +204,9 @@ func (s *Service) logNotStarted(msg string, number int64, a agent.Agent, g *resu
 
 // runAgent runs agent a on task t for the ticket issue, no longer than the job deadline less the time
 // kept for the engine's checks (callLimit); an agent's own timeout that ends earlier still applies. It
-// does not start the call once that end has passed, nor when t does not fit in taskLimit (a *taskTooLargeError, so no agent cost is spent); t
-// ends with the attachments its text links, downloaded here (withAttachments), and the fixed "Limits of
-// this run" section (limitsSection), measured here. The
+// does not start the call once that end has passed, nor when t does not fit in taskLimit (a
+// *taskTooLargeError, so no agent cost is spent); t ends with the attachments its text links, downloaded
+// here (withAttachments), and the fixed "Limits of this run" section (limitsSection), measured here. The
 // usage and review count markers in what the agent wrote, its text and the error that may quote it,
 // are neutralised here, before the engine posts any of it: only the engine's own records count (FR-7).
 // While a ticket of the repository, this one included, waits for the usage limit to reset, the call
@@ -333,9 +333,10 @@ func (s *Service) fitTask(ctx context.Context, t task, a agent.Agent, g *resumeG
 
 // limitsSection is the "Limits of this run" section of a call of agent a, whose settings are final, in
 // the run of gate g: its turn limit, and the time it has, the smaller of its timeout and the time left
-// before the job deadline less the check reserve, measured now and named by the limit it is. A value the engine does not know (0) is left
-// out; with neither known, the section is empty. It holds the values only: no budget, no advice, but
-// for a call with a Stop hook, the line that says what runs at a stop (stopLine).
+// before the job deadline less the check reserve, measured now and named by the limit it is. A value the
+// engine does not know (0) is left out; with neither known, the section is empty. It holds the values
+// only: no budget, no advice, but for a call with a Stop hook, the line that says what runs at a stop
+// (stopLine).
 func (s *Service) limitsSection(a agent.Agent, g *resumeGate) string {
 	var lines []string
 	if a.MaxTurns > 0 {

@@ -1211,12 +1211,13 @@ func addResult(dst *agent.Result, res agent.Result) {
 
 // runChecks runs the project's checks, a check step of the run whose time it measures (FR-15), and
 // returns the first that fails. A check the job deadline stopped is no failing check: it returns the
-// *jobDeadlineError, and the run ends.
+// *jobDeadlineError, and the run ends. Only a step where every check passed is a whole one: any failed
+// check, the last one included, may have stopped early and measures only a part.
 func (r *stateRun) runChecks(ctx context.Context) (failed, output string, err error) {
 	start := r.s.now()
-	failed, output, whole, err := r.s.checkStep(ctx)
+	failed, output, err = r.s.RunChecks(ctx)
 	if err == nil {
-		r.resumeGate().measured(r.s.now().Sub(start), whole)
+		r.resumeGate().measured(r.s.now().Sub(start), failed == "")
 	}
 	return failed, output, err
 }
@@ -1226,25 +1227,17 @@ func (r *stateRun) runChecks(ctx context.Context) (failed, output string, err er
 // `harness eval` scores a replayed change by. A check the job deadline stopped is no failing check:
 // it returns the *jobDeadlineError.
 func (s *Service) RunChecks(ctx context.Context) (failed, output string, err error) {
-	failed, output, _, err = s.checkStep(ctx)
-	return failed, output, err
-}
-
-// checkStep is RunChecks, and tells whether every check ran to its end (whole): not when one that
-// failed left a later one unrun, or did not run or was killed itself.
-func (s *Service) checkStep(ctx context.Context) (failed, output string, whole bool, err error) {
-	checks := s.States.Project.Checks
-	for i, c := range checks {
+	for _, c := range s.States.Project.Checks {
 		out, err := s.runCheck(ctx, c)
 		var jd *jobDeadlineError
 		if errors.As(err, &jd) {
-			return "", "", false, err
+			return "", "", err
 		}
 		if err != nil {
-			return c, out + "\n" + err.Error(), i == len(checks)-1 && !didNotRun(err), nil
+			return c, out + "\n" + err.Error(), nil
 		}
 	}
-	return "", "", true, nil
+	return "", "", nil
 }
 
 // ask posts the agent's question and waits for a human answer (the next round). The question comes

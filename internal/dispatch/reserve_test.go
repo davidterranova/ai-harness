@@ -137,8 +137,10 @@ func TestTheCheckRetryKeepsTheMeasuredReserve(t *testing.T) {
 			refused: "the check retry needs 10m0s"},
 		{name: "AC-27: the first check fails after 1 second", checks: two, runs: []checkRun{{time.Second, errCheck}}, left: 30 * time.Minute, session: sess1, reserve: 5 * time.Minute},
 		{name: "a partial step longer than 5 minutes", checks: two, runs: []checkRun{{7 * time.Minute, errCheck}}, left: 30 * time.Minute, session: sess1, reserve: 7 * time.Minute},
-		{name: "a full step of 2 minutes", checks: two, runs: []checkRun{{time.Minute, nil}, {time.Minute, errCheck}}, left: 10 * time.Minute, session: sess1, reserve: 2 * time.Minute},
-		{name: "a full step of 8 minutes", checks: two, runs: []checkRun{{4 * time.Minute, nil}, {4 * time.Minute, errCheck}}, left: 30 * time.Minute, session: sess1, reserve: 8 * time.Minute},
+		{name: "the only check fails after 1 second", checks: []string{"a"}, runs: []checkRun{{time.Second, errCheck}}, left: 30 * time.Minute, session: sess1, reserve: 5 * time.Minute},
+		{name: "the last check fails after 2 minutes, 9 minutes left", checks: two, runs: []checkRun{{time.Minute, nil}, {time.Minute, errCheck}}, left: 11 * time.Minute, session: sess1,
+			refused: "the check retry needs 10m0s before the job deadline, and 9m0s is left"},
+		{name: "the last check fails after 8 minutes", checks: two, runs: []checkRun{{4 * time.Minute, nil}, {4 * time.Minute, errCheck}}, left: 30 * time.Minute, session: sess1, reserve: 8 * time.Minute},
 		{name: "the last check did not run", checks: two, runs: []checkRun{{time.Minute, nil}, {time.Minute, errors.New("exit status 127")}}, left: 30 * time.Minute, session: sess1, reserve: 5 * time.Minute},
 	}
 	for _, tt := range tests {
@@ -165,6 +167,35 @@ func TestTheCheckRetryKeepsTheMeasuredReserve(t *testing.T) {
 			}
 			if want := `call="the check retry" left=9m0s needed=10m0s`; !strings.Contains(e.logs.String(), want) { // NFR-4
 				t.Errorf("the log misses %s:\n%s", want, e.logs)
+			}
+		})
+	}
+}
+
+// #723 FR-15, FR-17: once a step has passed every check, the reserve is the longest step, with no floor
+// of 5 minutes, for every later call of the run.
+func TestAPassedCheckStepLiftsTheFloorOfTheReserve(t *testing.T) {
+	tests := []struct {
+		name    string
+		left    time.Duration // when the check step of 2 minutes starts
+		calls   int
+		refused string // what the report says of the refusal
+	}{
+		{"7 minutes left", 9 * time.Minute, 2, ""},
+		{"6 minutes left", 8 * time.Minute, 1, callReport + " needs 7m0s before the job deadline, and 6m0s is left"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newReserveEnv(t, []string{"a", "b"}, checkRun{time.Minute, nil}, checkRun{time.Minute, nil})
+			report := e.run(t, ending(finished("Done.", sess1, 3, 1), e.left(tt.left)), finished(implementerReport, sess1, 3, 1))
+			if len(e.runner.reqs) != tt.calls || !strings.Contains(report, tt.refused) {
+				t.Fatalf("%d calls, want %d and %q in:\n%s", len(e.runner.reqs), tt.calls, tt.refused, report)
+			}
+			if tt.calls == 1 {
+				return
+			}
+			if got := e.before(t, 1); got != 2*time.Minute {
+				t.Errorf("the retry ends %s before the job deadline, want 2m", got)
 			}
 		})
 	}

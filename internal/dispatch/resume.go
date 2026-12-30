@@ -49,14 +49,16 @@ type resumeGate struct {
 	found      *float64
 	segBudgets []*float64
 	// longestStep is the longest check step of the engine measured so far in the run, and wholeStep
-	// whether one of them ran every check to its end; unchecked is set once no engine check follows the
-	// run's calls any more (a moved branch's conflicts). checkReserve reads them (#723).
+	// whether one of them measured a whole step (measured); unchecked is set once no engine check
+	// follows the run's calls any more (a moved branch's conflicts). checkReserve reads them (#723).
 	longestStep time.Duration
 	wholeStep   bool
 	unchecked   bool
 }
 
-// measured notes a check step of the engine that took d; whole tells that it ran every check to its end.
+// measured notes a check step of the engine that took d. whole tells that d is the time of a full step:
+// every project check passed, or the reproducer's `TEST:` command ran. A step that stops at a failed
+// check is not whole, and leaves the floor of the reserve in place (FR-15).
 func (g *resumeGate) measured(d time.Duration, whole bool) {
 	g.longestStep = max(g.longestStep, d)
 	g.wholeStep = g.wholeStep || whole
@@ -216,9 +218,10 @@ type agentCalls struct {
 }
 
 // call runs one agent call no longer than its callLimit, with its text and error neutralised, and adds
-// its figures to the run's. It does not start one whose end has passed while the engine prepared it. kind is why it resumes a session, empty for a fresh call; a resume
-// that fails counts as a fresh call, so its figures stay in the run's own record. files are the full
-// texts the call relies on, which the run scope records under the session the call ends with (TD-2).
+// its figures to the run's. It does not start one whose end has passed while the engine prepared it.
+// kind is why it resumes a session, empty for a fresh call; a resume that fails counts as a fresh call,
+// so its figures stay in the run's own record. files are the full texts the call relies on, which the
+// run scope records under the session the call ends with (TD-2).
 func (r *agentCalls) call(ctx context.Context, req agent.Request, kind agent.ResumeKind, files []agent.TextFile) error {
 	defer func() { textsOf(ctx).record(r.out.SessionID, files) }()
 	limit := r.s.callLimit(req.Agent, r.gate)
