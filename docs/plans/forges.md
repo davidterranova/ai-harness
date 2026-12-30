@@ -51,12 +51,16 @@ Each must be settled before the iteration that needs it.
 
 ## How it works (target)
 
-```
- cmd/harness ── openForge(cfg) ──▶ forge.Forge ◀── gitea adapter   (forge/gitea)
-      │                                  ▲     ◀── github adapter  (forge/github)
-      ▼                                  │     ◀── memory adapter  (forge/memory.go, tests)
- dispatch, boardsync, onboard, digest ───┘
-   each depends on the roles it uses (Issues, Labels, PullRequests, …)
+The diagram shows the forge port, the three adapters behind it, and the packages that use it.
+
+```mermaid
+flowchart LR
+  CMD["cmd/harness"] -->|"openForge(cfg)"| PORT["forge.Forge"]
+  CMD --> DOM["dispatch, boardsync, onboard, digest"]
+  DOM -->|"each depends on the roles it uses (Issues, Labels, PullRequests, …)"| PORT
+  GT["gitea adapter (forge/gitea)"] --> PORT
+  GH["github adapter (forge/github)"] --> PORT
+  MEM["memory adapter (forge/memory.go, tests)"] --> PORT
 ```
 
 `forge.ConfigFromEnv` reads the platform kind, URL, token and repository from the environment (`FORGE_*`, falling back to `GITEA_*`); `cmd/harness` adds the exclusive scopes from the domain and picks the adapter (G10). Nothing outside `cmd/harness` and the adapters names a platform.
