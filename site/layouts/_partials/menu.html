@@ -4,7 +4,7 @@
   <p>{{ .title }}</p>
   <ul>
     {{- range .pages }}
-    <li><a href="{{ .RelPermalink }}"{{ if eq . $current }} aria-current="page"{{ end }}>{{ (partial "heading.html" .).html }}</a></li>
+    <li><a href="{{ .RelPermalink }}"{{ if eq . $current }} aria-current="page"{{ end }}>{{ with .Params.label }}{{ . }}{{ else }}{{ (partial "heading.html" .).html }}{{ end }}</a></li>
     {{- end }}
   </ul>
   {{- end }}

@@ -44,6 +44,20 @@ func references(t *testing.T) []string {
 	return files
 }
 
+// howTos gives the title of each how-to by its file, in the order of the menu.
+var howTos = []struct{ source, title string }{
+	{"site/content/how-to/onboard-github.md", "Onboard a GitHub repository"},
+	{"site/content/how-to/onboard-gitea.md", "Onboard a Gitea repository"},
+	{"site/content/how-to/ship-a-feature.md", "Ship a feature"},
+	{"site/content/how-to/fix-a-bug.md", "Fix a bug"},
+	{"site/content/how-to/split-a-big-ticket.md", "Split a big ticket"},
+	{"site/content/how-to/review-and-rework.md", "Review and rework"},
+	{"site/content/how-to/control-cost.md", "Control cost"},
+	{"site/content/how-to/upgrade.md", "Upgrade"},
+}
+
+const landing = "site/content/_index.md"
+
 // unchanged holds the build of the site as it is, which several tests read.
 var unchanged map[string]string
 
@@ -134,8 +148,10 @@ func read(t *testing.T, name string) string {
 	return string(b)
 }
 
-// output is the built file of a reference file.
-func output(source string) string { return strings.TrimSuffix(source, ".md") + "/index.html" }
+// output is the built file of a reference file or of a how-to.
+func output(source string) string {
+	return strings.TrimSuffix(strings.TrimPrefix(source, "site/content/"), ".md") + "/index.html"
+}
 
 // page parses a built page.
 func page(t *testing.T, files map[string]string, name string) *html.Node {
@@ -245,6 +261,9 @@ func TestEachReferenceFileIsAPage(t *testing.T) {
 			t.Errorf("%s: the title is %q", source, got)
 		}
 	}
+	for _, h := range howTos {
+		want = append(want, output(h.source))
+	}
 	slices.Sort(want)
 	if got := htmlPages(files); !slices.Equal(got, want) {
 		t.Errorf("the site holds %q\nwant %q", got, want)
@@ -269,6 +288,9 @@ func TestMenu(t *testing.T) {
 		t.Fatalf("found %d menus, want the folded one and the column", len(menus))
 	}
 	want := []string{
+		"/how-to/onboard-github/", "/how-to/onboard-gitea/",
+		"/how-to/ship-a-feature/", "/how-to/fix-a-bug/", "/how-to/split-a-big-ticket/",
+		"/how-to/review-and-rework/", "/how-to/control-cost/", "/how-to/upgrade/",
 		"/docs/usage/", "/docs/usage/tickets/", "/docs/usage/commands/", "/docs/usage/feature-workflow/",
 		"/docs/usage/split-tickets/", "/docs/usage/other-workflows/", "/docs/usage/involvement-level/",
 		"/docs/usage/review/", "/docs/usage/limits-and-cost/", "/docs/usage/troubleshooting/",
@@ -276,6 +298,12 @@ func TestMenu(t *testing.T) {
 		"/docs/usage/a-new-page/", "/docs/onboarding/", "/docs/releases/",
 	}
 	for _, menu := range menus {
+		if got, want := texts(all(menu, tag("p"))), []string{"Get started", "How-tos", "Reference"}; !slices.Equal(got, want) {
+			t.Errorf("the groups of the menu are %q, want %q", got, want)
+		}
+		if got, want := texts(all(menu, tag("a"))[:3]), []string{"On GitHub", "On Gitea", "Ship a feature"}; !slices.Equal(got, want) {
+			t.Errorf("the menu starts with %q, want %q", got, want)
+		}
 		var got, current []string
 		for _, a := range all(menu, tag("a")) {
 			got = append(got, attr(a, "href"))
@@ -373,12 +401,20 @@ func TestInternalLinksReachTheirSection(t *testing.T) {
 // AC-3, AC-4, AC-6: the check finds nothing on the real site, and fails naming each problem of a site built
 // from sources that hold some. Its rules are tested in internal/check.
 func TestSiteCheck(t *testing.T) {
+	// A section renamed in the reference and in its own links, which only a how-to still links to.
+	renamed := map[string]string{}
+	for _, name := range references(t) {
+		renamed[name] = strings.NewReplacer("a-budget-by-size", "a-size-budget", "### A budget by size", "### A size budget").Replace(read(t, name))
+	}
 	tests := []struct {
 		name    string
 		changes map[string]string
 		want    []string // the lines it prints
 	}{
 		{"the real site", nil, nil},
+		{"a renamed section that a how-to links to (EC-1 of #765)", renamed, []string{
+			`/how-to/control-cost/: the link "/docs/usage/limits-and-cost/#a-budget-by-size" leads to no section of its page`,
+		}},
 		{"broken links", map[string]string{
 			"docs/usage/links.md": "# Links\n\n[page](gone.md) and [section](tickets.md#gone)\n",
 		}, []string{
@@ -726,6 +762,231 @@ func TestRelease(t *testing.T) {
 		if got := attr(all(footer, tag("a"))[0], "href"); got != "https://git.cbx95.kitesize.fr/homelab/ai-harness/releases" {
 			t.Errorf("%s: the footer links to %q", name, got)
 		}
+	}
+}
+
+// AC-12 of #765: each command that names a release follows the constant, and no page is written with one.
+func TestCommandsNameTheCurrentRelease(t *testing.T) {
+	files := build(t, map[string]string{versionFile: "package version\n\nconst Version = \"v9.8.7\"\n"})
+	releaseRE := regexp.MustCompile(`v\d+\.\d+\.\d+`)
+	for _, name := range []string{
+		"index.html", "how-to/onboard-github/index.html", "how-to/onboard-gitea/index.html", "how-to/upgrade/index.html",
+	} {
+		main := one(t, page(t, files, name), "main", tag("main"))
+		want := "curl -fsSLO https://git.cbx95.kitesize.fr/homelab/ai-harness/releases/download/v9.8.7/install.sh sh install.sh v9.8.7"
+		if !slices.Contains(texts(all(main, tag("pre"))), want) {
+			t.Errorf("%s does not install the current release", name)
+		}
+		for _, got := range releaseRE.FindAllString(text(main), -1) {
+			if got != "v9.8.7" {
+				t.Errorf("%s names the release %s", name, got)
+			}
+		}
+	}
+	for _, source := range ownPages() {
+		if got := releaseRE.FindString(read(t, source)); got != "" {
+			t.Errorf("%s holds the release number %s: write the release marker instead", source, got)
+		}
+	}
+}
+
+// ownPages gives the files of the pages that are the site's own.
+func ownPages() []string {
+	pages := []string{landing}
+	for _, h := range howTos {
+		pages = append(pages, h.source)
+	}
+	return pages
+}
+
+// AC-1, AC-16 of #765: the landing page holds what UX-15 lists, in that order, and each step says who acts.
+func TestLandingPage(t *testing.T) {
+	files := build(t, nil)
+	main := one(t, page(t, files, "index.html"), "main", tag("main"))
+	at, body := 0, text(main)
+	for _, want := range []string{
+		"AI agents work your tickets. You decide what merges.", "Get started on GitHub", "Using Gitea?",
+		"You open an issue", "An agent refines it", "You approve, then start", "An agent opens a pull request",
+		"An agent reviews it", "You merge",
+		"These steps show the default involvement level, standard. Under autonomy: auto, the engine makes some of these moves itself. You still merge.",
+		"Who decides what", "What it does", "What stays your decision", "Security", "What it costs", "Get started",
+		"Get started on GitHub", "Using Gitea?",
+	} {
+		i := strings.Index(body[at:], want)
+		if i < 0 {
+			t.Fatalf("the page does not hold %q in its place, after %q", want, body[:at])
+		}
+		at += i + len(want)
+	}
+	if got, want := texts(all(main, tag("h1", "h2"))), []string{
+		"AI agents work your tickets. You decide what merges.",
+		"What it does", "What stays your decision", "Security", "What it costs", "Get started",
+	}; !slices.Equal(got, want) {
+		t.Errorf("the headings are %q, want %q", got, want)
+	}
+	if n := len(all(one(t, main, "ol", tag("ol")), tag("li"))); n != 6 {
+		t.Errorf("the numbered list holds %d steps, want 6", n)
+	}
+	var got []string
+	for _, a := range all(main, tag("a")) {
+		got = append(got, attr(a, "href"))
+	}
+	if want := []string{
+		"/how-to/onboard-github/", "/how-to/onboard-gitea/", "/docs/usage/involvement-level/", "/docs/usage/feature-workflow/",
+		"/docs/usage/involvement-level/#involvement-level", "/docs/usage/security/", "/docs/usage/limits-and-cost/",
+		"/how-to/onboard-github/", "/how-to/onboard-gitea/",
+	}; !slices.Equal(got, want) {
+		t.Errorf("the links lead to %q, want %q", got, want)
+	}
+}
+
+// AC-1, AC-13 of #765: each how-to has the parts of UX-17 in their order, and links to the reference.
+func TestHowTos(t *testing.T) {
+	files := build(t, nil)
+	stepRE := regexp.MustCompile(`^(\d+)\. \S`)
+	for _, h := range howTos {
+		main := one(t, page(t, files, output(h.source)), "main", tag("main"))
+		if got := text(one(t, main, "h1", tag("h1"))); got != h.title {
+			t.Errorf("%s: the title is %q, want %q", h.source, got, h.title)
+		}
+		sections := all(main, tag("h2"))
+		names := texts(sections)
+		if len(names) < 3 || names[0] != "Before you start" || names[len(names)-1] != "More detail" {
+			t.Errorf("%s: the sections are %q", h.source, names)
+			continue
+		}
+		for i, name := range names[1 : len(names)-1] {
+			if m := stepRE.FindStringSubmatch(name); m == nil || m[1] != fmt.Sprint(i+1) {
+				t.Errorf("%s: %q is not step %d", h.source, name, i+1)
+			}
+		}
+		result := sections[0].PrevSibling
+		for result != nil && result.Type != html.ElementNode {
+			result = result.PrevSibling
+		}
+		if result == nil || result.Data != "p" {
+			t.Errorf("%s: no result comes before the first section", h.source)
+		}
+		references := 0
+		for n := sections[len(sections)-1].NextSibling; n != nil; n = n.NextSibling {
+			references += len(all(n, func(a *html.Node) bool { return strings.HasPrefix(attr(a, "href"), "/docs/") }))
+		}
+		if references == 0 {
+			t.Errorf("%s: More detail links to no page of the reference", h.source)
+		}
+	}
+}
+
+// AC-12, AC-13 of #765: the dependency on the Gitea server is said before any command, with the releases page.
+func TestDownloadDependencyIsStated(t *testing.T) {
+	files := build(t, nil)
+	for _, name := range []string{"onboard-github", "onboard-gitea", "upgrade"} {
+		main := one(t, page(t, files, "how-to/"+name+"/index.html"), "main", tag("main"))
+		before, _, _ := strings.Cut(text(main), text(all(main, tag("pre"))[0]))
+		if want := "Releases are downloaded from the project's Gitea server. If it is down, the install fails; try again later."; !strings.Contains(before, want) {
+			t.Errorf("%s does not say %q before its first command", name, want)
+		}
+		if len(all(main, func(n *html.Node) bool {
+			return attr(n, "href") == "https://git.cbx95.kitesize.fr/homelab/ai-harness/releases"
+		})) == 0 {
+			t.Errorf("%s does not link to the releases page", name)
+		}
+	}
+}
+
+// AC-17 of #765: a Gitea note is plain text of the page, under the step it changes, with or without a script.
+func TestGiteaNotes(t *testing.T) {
+	files := build(t, nil)
+	got := map[string][]string{} // the sections with a note, by how-to
+	for _, h := range howTos {
+		main := one(t, page(t, files, output(h.source)), "main", tag("main"))
+		section := ""
+		for n := range main.ChildNodes() {
+			if n.Data == "h2" {
+				section = text(n)
+			}
+			if class("gitea-note")(n) {
+				got[h.title] = append(got[h.title], section)
+				if !strings.HasPrefix(text(n), "On Gitea: ") {
+					t.Errorf("%s: a note starts with %.20q", h.source, text(n))
+				}
+			}
+		}
+		// The loop sees the children of <main> only: a note inside a folded element would be missed.
+		if n := len(all(main, class("gitea-note"))); n != len(got[h.title]) {
+			t.Errorf("%s: %d notes, of which %d stand in the text", h.source, n, len(got[h.title]))
+		}
+	}
+	for title, want := range map[string][]string{
+		"Ship a feature":     {"2. Have it refined"},
+		"Fix a bug":          {"Before you start", "1. Open an issue"},
+		"Split a big ticket": {"2. Approve it"},
+		"Review and rework":  {"2. Ask about the change", "4. Apply a CI change"},
+		"Upgrade":            {"Before you start", "4. Let the bot merge, if you want", "5. Or upgrade by hand"},
+	} {
+		if !slices.Equal(got[title], want) {
+			t.Errorf("%s has its notes under %q, want %q", title, got[title], want)
+		}
+	}
+	style := css(t, files)
+	rule := regexp.MustCompile(`(?s)\.gitea-note \{[^}]*\}`).FindString(style)
+	if !strings.Contains(rule, "background: var(--surface)") || !strings.Contains(rule, "border-left: 4px solid") || strings.Contains(rule, "display") {
+		t.Errorf("a note has no background, no bar, or may be hidden: %q", rule)
+	}
+}
+
+// AC-13 of #765: the commands, flags, variables and amounts of the site's own pages are in the reference.
+func TestOwnPagesAgreeWithTheReference(t *testing.T) {
+	var reference strings.Builder
+	for _, source := range references(t) {
+		reference.WriteString(read(t, source))
+	}
+	nameRE := regexp.MustCompile("/ai [a-z][a-z-]+|--[a-z][a-z-]+|\\b[A-Z]+(?:_[A-Z]+)+\\b|`(?:ai|needs|status|workflow)/[^`]+`")
+	checked := 0
+	for _, source := range ownPages() {
+		for _, name := range nameRE.FindAllString(read(t, source), -1) {
+			checked++
+			if !regexp.MustCompile(regexp.QuoteMeta(name) + `(?:[^a-z-]|$)`).MatchString(reference.String()) {
+				t.Errorf("%s: the reference does not hold %q", source, name)
+			}
+		}
+	}
+	if checked == 0 {
+		t.Error("the pages name no command")
+	}
+	limits := read(t, "docs/usage/limits-and-cost.md")
+	for _, tt := range []struct{ source, claim, limit string }{
+		{landing, "an estimated $5 a ticket", "| Cost per ticket | $5, estimated"},
+		{"site/content/how-to/control-cost.md", "once it has cost $5, failed runs included", "| Cost per ticket | $5, estimated, failed runs included"},
+		{"site/content/how-to/control-cost.md", "at most $50", "| Budget a command may set | $50 |"},
+		{"site/content/how-to/review-and-rework.md", "After three reviews that ask for changes", "| Review rounds | 3:"},
+	} {
+		if !strings.Contains(read(t, tt.source), tt.claim) || !strings.Contains(limits, tt.limit) {
+			t.Errorf("%s says %q, and the reference no longer agrees: %q", tt.source, tt.claim, tt.limit)
+		}
+	}
+}
+
+// AC-14 of #765: the examples act on placeholders.
+func TestExamplesNameAPlaceholder(t *testing.T) {
+	repoRE := regexp.MustCompile(`(?m)(?:--repo |^harness (?:onboard|upgrade) (?:.* )?)([\w.-]+/[\w.-]+)`)
+	checked := 0
+	for _, source := range ownPages() {
+		body := read(t, source)
+		for _, m := range repoRE.FindAllStringSubmatch(body, -1) {
+			checked++
+			if m[1] != "owner/repo" {
+				t.Errorf("%s: an example names the repository %s", source, m[1])
+			}
+		}
+		for _, name := range []string{"homelab", "davidterranova", "kitesize"} {
+			if strings.Contains(body, name) {
+				t.Errorf("%s names %s", source, name)
+			}
+		}
+	}
+	if checked == 0 {
+		t.Error("no example names a repository")
 	}
 }
 
