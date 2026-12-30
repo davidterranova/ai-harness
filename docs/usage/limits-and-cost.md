@@ -136,7 +136,7 @@ When the job deadline, the agent's own `timeout` or a call refused for lack of t
 
 - **An implementer's work** is committed and pushed to the ticket's branch, in a draft pull request: a new one, or the open one, turned into a draft. Its description starts with a statement, above the **Before merging** block: the work is unfinished, what stopped the run, and the result of each project check (passed, failed or not completed). An earlier description stays below it, and a second stop replaces the statement. The commit subject and the title of a new pull request come from the agent's `COMMIT:` line when it gave one, else from the ticket's title.
 - **The checks.** When the agent worked since the last check step and time is left before the job deadline, the engine runs every project check once, past a failing one. The work is pushed whatever the results.
-- **A reproducer's work** is pushed to the ticket's branch with no check and no pull request.
+- **A reproducer's work** is pushed to the ticket's branch with no check and no pull request. When the branch already has the draft of a stopped implementer, the draft stays as it is, and the next delivery on the branch brings it up to date.
 - **CI files** are left out of the commit and handed over as a patch in the pull request, as in a delivered run ([Review and merge](review.md#review-and-merge)). When the run changed only CI files, nothing is pushed and the patch is in the report on the ticket.
 - **The time.** The save ends at most 3 minutes after the job deadline, within the job's 5-minute reserve. No agent call and no check runs then.
 
