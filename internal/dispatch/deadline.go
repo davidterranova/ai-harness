@@ -10,11 +10,12 @@ import (
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/gitops"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/project"
 )
 
 // JobReserve is the time kept free at the end of the agents job, after the job deadline, for what the
 // engine does once an agent is stopped: the report, the labels, the card.
-const JobReserve = 5 * time.Minute
+const JobReserve = project.AgentJobReserve
 
 // jobDeadlineError ends a run that the job deadline stopped or kept from starting. It is not the
 // agent's own timeout: the report says the job's time ran out.

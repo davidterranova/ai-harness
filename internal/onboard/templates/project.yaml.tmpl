@@ -46,6 +46,7 @@ runners:
     # setup:                       # commands run before the agents, in order
     #   - go install honnef.co/go/tools/cmd/staticcheck@2025.1
 [[- end ]]
+    # timeout: 90m                 # the job's time limit, 55m by default (docs/usage/configuration.md; after [[ .LastWithoutTimeout ]])
   sync:                          # the light jobs: board sync, the decision before an agent job
     runs_on: [[ .Sync.RunsOn ]]
 [[- if .Sync.Container ]]

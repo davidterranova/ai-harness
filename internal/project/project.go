@@ -318,6 +318,15 @@ func readQuestions(top, refinement yaml.Node) (all, refiner string, err error) {
 // DefaultRunsOn is the runner label of a job that names none.
 const DefaultRunsOn = "ubuntu-latest"
 
+const (
+	// DefaultAgentJobTimeout is the time limit of the agents job (its timeout-minutes) in a repository
+	// that sets no runners.agent.timeout.
+	DefaultAgentJobTimeout = 55 * time.Minute
+	// AgentJobReserve is the end of the agents job that the engine keeps for itself: no agent or check
+	// runs in it, so the job's limit must be longer.
+	AgentJobReserve = 5 * time.Minute
+)
+
 // Runners are the repository's choices about the two harness jobs: the one that runs agents
 // (agents.yaml) and board sync (harness.yaml).
 type Runners struct {
@@ -335,6 +344,19 @@ type Runner struct {
 	Options string
 	// Setup are shell commands run, in order, before the agents. Only the agent job has them.
 	Setup []string
+	// Timeout is the time limit of the job, in whole minutes; 0 means not set (AgentJobTimeout gives the
+	// limit in force). Only the agent job has one.
+	Timeout time.Duration
+}
+
+// AgentJobTimeout is the time limit of the agents job in force: runners.agent.timeout, else
+// DefaultAgentJobTimeout. The workflows are rendered with it; a running job has the limit of the
+// workflow that started it, which may be an older one.
+func (c Config) AgentJobTimeout() time.Duration {
+	if t := c.Runners.Agent.Timeout; t != 0 {
+		return t
+	}
+	return DefaultAgentJobTimeout
 }
 
 // AgentRunner is the runner of the agent job, with the defaults applied.
@@ -615,7 +637,7 @@ func (c Config) Validate(cat workflow.Catalog) error {
 }
 
 // Validate checks both jobs' runners: no empty label, a container that is one image reference, no
-// empty setup command, and no setup for the board-sync job.
+// empty setup command, a valid time limit, and no setup or time limit for the board-sync job.
 func (r Runners) Validate() error {
 	var errs []error
 	for _, job := range []struct {
@@ -648,7 +670,28 @@ func (r Runners) Validate() error {
 	if len(r.Sync.Setup) > 0 {
 		errs = append(errs, errors.New("runners.sync.setup: setup runs in the agent job only; the board-sync job has none (use runners.agent.setup)"))
 	}
+	if r.Agent.Timeout != 0 {
+		errs = append(errs, checkAgentJobTimeout(r.Agent.Timeout))
+	}
+	if r.Sync.Timeout != 0 {
+		errs = append(errs, errSyncTimeout)
+	}
 	return errors.Join(errs...)
+}
+
+// errSyncTimeout refuses a time limit for the light jobs, whose limits are fixed.
+var errSyncTimeout = errors.New("runners.sync.timeout is not accepted: only the agents job's time limit can be set (use runners.agent.timeout)")
+
+// checkAgentJobTimeout checks a time limit of the agents job that is set: whole minutes, as the
+// platforms take no less, and longer than the engine's reserve.
+func checkAgentJobTimeout(d time.Duration) error {
+	switch {
+	case d%time.Minute != 0:
+		return fmt.Errorf("runners.agent.timeout: must be a whole number of minutes, such as 90m, not %s", d)
+	case d <= AgentJobReserve:
+		return fmt.Errorf("runners.agent.timeout: must be longer than the %d minutes the engine keeps in reserve, not %s", int(AgentJobReserve.Minutes()), d)
+	}
+	return nil
 }
 
 type runnerFile struct {
@@ -656,10 +699,39 @@ type runnerFile struct {
 	Container string   `yaml:"container"`
 	Options   string   `yaml:"options"`
 	Setup     []string `yaml:"setup"`
+	// Read as a node, so that a value that is not a duration is refused with its key.
+	Timeout yaml.Node `yaml:"timeout"`
 }
 
 func (r runnerFile) runner() Runner {
 	return Runner{RunsOn: r.RunsOn, Container: r.Container, Options: strings.TrimSpace(r.Options), Setup: r.Setup}
+}
+
+// readRunners reads the runners key. Of its values it checks the time limits only, since a written 0m
+// can no longer be told from a missing key afterwards; Runners.Validate checks the rest.
+func readRunners(agentFile, syncFile runnerFile) (Runners, error) {
+	r := Runners{Agent: agentFile.runner(), Sync: syncFile.runner()}
+	var errs []error
+	if hasText(agentFile.Timeout) {
+		v, _, err := word("runners.agent.timeout", agentFile.Timeout)
+		if err == nil {
+			r.Agent.Timeout, err = time.ParseDuration(v)
+		}
+		if err != nil {
+			errs = append(errs, fmt.Errorf("runners.agent.timeout: must be a duration such as 90m or 2h, not %s", describe(agentFile.Timeout)))
+		} else {
+			errs = append(errs, checkAgentJobTimeout(r.Agent.Timeout))
+		}
+	}
+	if hasText(syncFile.Timeout) {
+		errs = append(errs, errSyncTimeout)
+	}
+	return r, errors.Join(errs...)
+}
+
+// hasText reports whether a key is given a value other than the empty string.
+func hasText(n yaml.Node) bool {
+	return isSet(n) && (n.Kind != yaml.ScalarNode || n.Value != "")
 }
 
 type fileModel struct {
@@ -1013,8 +1085,12 @@ func Decode(raw []byte) (Config, error) {
 	if err != nil {
 		return Config{}, fmt.Errorf("project config: %w", err)
 	}
+	runners, err := readRunners(m.Runners.Agent, m.Runners.Sync)
+	if err != nil {
+		return Config{}, fmt.Errorf("project config: %w", err)
+	}
 	cfg := Config{DefaultWorkflow: m.Workflows.Default, Enabled: enabled, Checks: m.Checks, MocksRender: strings.TrimSpace(m.Mocks.Render), TicketBudgetUSD: m.Limits.TicketBudgetUSD, MaxTicketBudgetUSD: m.Limits.MaxTicketBudgetUSD,
-		Runners: Runners{Agent: m.Runners.Agent.runner(), Sync: m.Runners.Sync.runner()}}
+		Runners: runners}
 	claude, err := readClaude(m)
 	if err != nil {
 		return Config{}, fmt.Errorf("project config: %w", err)
