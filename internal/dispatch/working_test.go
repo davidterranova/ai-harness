@@ -238,7 +238,7 @@ func TestTheHoldingJobRunsTheHeldCommand(t *testing.T) {
 		t.Fatal(err)
 	}
 	job.setAgentLabel(ctx, 5, labelWorking) // a run of this job on the ticket
-	job.hold(is, comments, true)
+	job.hold(is, comments, 0, true)
 	if _, err := e.job().HandleIssue(ctx, 5); err != nil || runner.calls != 1 {
 		t.Fatalf("calls %d, %v: want the command held", runner.calls, err)
 	}
@@ -622,6 +622,167 @@ func TestAReviewerWhoseFixPartAnotherJobOpensTakesItsLabelOff(t *testing.T) {
 	onlyPart(t, mem)
 	if hasLabel(t, mem, 5, labelWorking) {
 		t.Errorf("ai/working is left on:\n%s", strings.Join(mem.Comments[5], "\n---\n"))
+	}
+}
+
+// FR-8 of #743: `/ai stop` then `/ai resume` take the resolution's ai/working off, and another job's run then sets
+// its own: the resolution leaves that one on.
+func TestAStoppedAndResumedRunLeavesTheNextRunsLabel(t *testing.T) {
+	ctx := context.Background()
+	e := resolvingEnv(t, func(e *resolveEnv) {
+		for _, c := range []string{"/ai stop", "/ai resume"} {
+			e.mem.AddComment(5, "dev", c)
+			if _, err := nextJob(e.svc).HandleIssue(ctx, 5); err != nil {
+				t.Error(err)
+			}
+		}
+		if hasLabel(t, e.mem, 5, labelWorking) || hasLabel(t, e.mem, 5, labelPaused) {
+			t.Error("the ticket still has ai/working or ai/paused")
+		}
+		addLabel(t, e.mem, 5, labelWorking)
+	}, agent.Result{Text: resolution})
+	job := nextJob(e.svc)
+	if err := job.AutoResolve(ctx, 5); err != nil {
+		t.Fatal(err)
+	}
+	wantAgents(t, e.runner, "implementer")
+	if !hasLabel(t, e.mem, 5, labelWorking) {
+		t.Error("the resolution took the other run's ai/working off")
+	}
+	if ran, err := job.RunState(ctx, 5); err != nil || ran {
+		t.Errorf("RunState beside the other run = %t, %v", ran, err)
+	}
+}
+
+// The queue pass that replaced a run's ai/working by ai/queued puts it back (giveBack): the label is still the
+// run's, unless another run claimed the ticket meanwhile.
+func TestTheLabelTheQueuePassPutBack(t *testing.T) {
+	for name, other := range map[string]bool{"for this run": false, "with the claim of another run": true} {
+		t.Run(name, func(t *testing.T) {
+			runner := &hookRunner{scriptRunner: scriptRunner{replies: []agent.Result{{Text: "COMMIT: build: x (#4)\n\nx"}}}}
+			mem, svc := workSetup(t, runner, &fakeWork{changed: [][]string{{"Makefile"}}}, nil)
+			runner.before = func() {
+				queueLabel(t, mem, 4)
+				if other {
+					mem.AddComment(4, "ai-bot", claimBody("12", runTag("reviewer", 1, 1)))
+				}
+				addLabel(t, mem, 4, labelWorking)
+			}
+			if ran, err := svc.RunState(context.Background(), 4); err != nil || !ran {
+				t.Fatalf("RunState = %t, %v", ran, err)
+			}
+			if hasLabel(t, mem, 4, labelWorking) != other {
+				t.Errorf("ai/working on: %t, want %t", !other, other)
+			}
+		})
+	}
+}
+
+// labelFault is a forge on which the first call of one method fails.
+type labelFault struct {
+	*forge.Memory
+	call   string
+	failed bool
+}
+
+func (f *labelFault) fault(call string) error {
+	if f.failed || f.call != call {
+		return nil
+	}
+	f.failed = true
+	return errors.New("HTTP 500")
+}
+
+func (f *labelFault) ListLabels(ctx context.Context) ([]forge.Label, error) {
+	if err := f.fault("ListLabels"); err != nil {
+		return nil, err
+	}
+	return f.Memory.ListLabels(ctx)
+}
+
+func (f *labelFault) GetIssue(ctx context.Context, n int64) (forge.Issue, error) {
+	if err := f.fault("GetIssue"); err != nil {
+		return forge.Issue{}, err
+	}
+	return f.Memory.GetIssue(ctx, n)
+}
+
+func (f *labelFault) LabelEvents(ctx context.Context, n int64) ([]forge.LabelEvent, error) {
+	if err := f.fault("LabelEvents"); err != nil {
+		return nil, err
+	}
+	return f.Memory.LabelEvents(ctx, n)
+}
+
+func (f *labelFault) AddIssueLabels(ctx context.Context, n int64, labels []string) error {
+	if err := f.fault("AddIssueLabels"); err != nil {
+		return err
+	}
+	return f.Memory.AddIssueLabels(ctx, n, labels)
+}
+
+// FR-8 of #743: a run that could not set ai/working does not hold it, so it leaves on the one another run sets.
+func TestARunThatCouldNotSetItsLabelHoldsNone(t *testing.T) {
+	ctx := context.Background()
+	for name, tt := range map[string]struct {
+		call   string // the call that fails
+		paused bool
+		mine   bool
+	}{
+		"set":                       {mine: true},
+		"the labels are not listed": {call: "ListLabels"},
+		"the ticket is not read":    {call: "GetIssue"},
+		"the history is not read":   {call: "LabelEvents"},
+		"the label is not added":    {call: "AddIssueLabels"},
+		"the ticket is paused":      {paused: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			mem, svc := setup(t, &askRunner{})
+			if tt.paused {
+				addLabel(t, mem, 7, labelPaused)
+			}
+			fault := &labelFault{Memory: mem, call: tt.call}
+			svc.T = fault
+			if mine := svc.setAgentLabel(ctx, 7, labelWorking); mine != tt.mine || hasLabel(t, mem, 7, labelWorking) != tt.mine {
+				t.Errorf("mine = %t, ai/working on: %t, want %t", mine, hasLabel(t, mem, 7, labelWorking), tt.mine)
+			}
+			if fault.failed != (tt.call != "") {
+				t.Fatalf("the call failed: %t", fault.failed)
+			}
+			addLabel(t, mem, 7, labelWorking) // another run's, unless this one's is on
+			svc.setAgentLabel(ctx, 7, "")
+			if hasLabel(t, mem, 7, labelWorking) == tt.mine {
+				t.Errorf("ai/working on at the end: %t", tt.mine)
+			}
+		})
+	}
+}
+
+// The same through a whole `/ai ask`, whose label call fails when it starts.
+func TestAnAskThatCouldNotSetItsLabelLeavesAnotherRuns(t *testing.T) {
+	runner := &askRunner{res: agent.Result{Text: "Two things."}}
+	mem, svc := setup(t, runner)
+	fault := &labelFault{Memory: mem, call: "ListLabels"}
+	svc.T = fault
+	runner.during = func() { addLabel(t, mem, 7, labelWorking) }
+	mem.AddComment(7, "dev", "/ai ask what is left?")
+	if _, err := svc.HandleIssue(context.Background(), 7); err != nil {
+		t.Fatal(err)
+	}
+	if !fault.failed || runner.calls != 1 || !someComment(mem, 7, "Two things.") || !hasLabel(t, mem, 7, labelWorking) {
+		t.Errorf("failed %t, %d runs, ai/working on: %t", fault.failed, runner.calls, hasLabel(t, mem, 7, labelWorking))
+	}
+}
+
+// FR-8 of #743: a run that cannot tell at its end whose ai/working is on leaves it to the sweep.
+func TestAnUnreadableHistoryLeavesTheLabel(t *testing.T) {
+	ctx := context.Background()
+	mem, svc := setup(t, &askRunner{})
+	svc.setAgentLabel(ctx, 7, labelWorking)
+	svc.T = &labelFault{Memory: mem, call: "LabelEvents"}
+	svc.setAgentLabel(ctx, 7, "")
+	if !hasLabel(t, mem, 7, labelWorking) {
+		t.Error("ai/working is gone")
 	}
 }
 

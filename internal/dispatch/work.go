@@ -348,7 +348,7 @@ func (s *Service) RunState(ctx context.Context, number int64) (bool, error) {
 		return true, s.finishRun(ctx, number, claim.ID, body+"\n\n"+runTag(a.Name, entry, round))
 	}
 	if s.setAgentLabel(ctx, number, labelWorking) {
-		s.hold(is, comments, true)
+		s.hold(is, comments, claim.ID, true)
 	}
 	defer delete(s.holds, number) // a run that ends without touching the label (stopped, lost) holds it no more
 	r := &stateRun{s: s, is: is, w: w, state: state, agent: a, claim: claim, tag: runTag(a.Name, entry, round), entry: entry, round: round, comments: comments, answer: answer,

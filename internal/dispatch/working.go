@@ -27,6 +27,10 @@ type workHold struct {
 	state bool
 	// deferral is the reset time of a command that waits on the ticket, zero for none.
 	deferral time.Time
+	// since is the last add of ai/working before this run's, 0 for none: the first add after it is this run's.
+	since int64
+	// claim is the comment on the ticket that claims the run, 0 when it is elsewhere.
+	claim int64
 }
 
 // see records the status label the ticket has now.
@@ -36,9 +40,13 @@ func (h *workHold) see(status string) {
 	}
 }
 
-// hold records that this job's run holds ai/working on ticket is, whose comments are given.
-func (s *Service) hold(is forge.Issue, comments []forge.Comment, state bool) {
-	h := &workHold{start: statusLabel(is), status: statusLabel(is), state: state}
+// hold records that this job's run, which claim claims, holds ai/working on ticket is, whose comments are
+// given. Which add of the label is the run's stays as recorded before.
+func (s *Service) hold(is forge.Issue, comments []forge.Comment, claim int64, state bool) {
+	h := &workHold{start: statusLabel(is), status: statusLabel(is), state: state, claim: claim}
+	if old := s.holds[is.Number]; old != nil {
+		h.since = old.since
+	}
 	if d, ok := pendingDeferral(comments, s.Bot, is.Number, anyStay); ok && d.command() {
 		h.deferral = d.until
 	}
@@ -46,6 +54,42 @@ func (s *Service) hold(is forge.Issue, comments []forge.Comment, state bool) {
 		s.holds = map[int64]*workHold{}
 	}
 	s.holds[is.Number] = h
+}
+
+// checkHold drops this job's hold of ticket is when the ai/working on it is not the one its run set: `/ai stop`
+// or the sweep took that one off, and the run of another job set its own since.
+func (s *Service) checkHold(ctx context.Context, is forge.Issue) error {
+	h := s.holds[is.Number]
+	if h == nil || !is.HasLabel(labelWorking) {
+		return nil
+	}
+	events, err := s.T.LabelEvents(ctx, is.Number)
+	if err != nil {
+		return fmt.Errorf("label events of #%d: %w", is.Number, err)
+	}
+	if first, last := workingAdds(events, h.since); first == last {
+		return nil
+	}
+	// The queue pass may have replaced the run's own label by ai/queued, then put it back (giveBack).
+	mine, _, err := s.requeuedFor(ctx, is.Number, events, h.claim)
+	if err == nil && !mine {
+		delete(s.holds, is.Number)
+	}
+	return err
+}
+
+// workingAdds are the IDs of the first and the last add of ai/working after the event since, 0 for none.
+func workingAdds(events []forge.LabelEvent, since int64) (first, last int64) {
+	for _, e := range events {
+		if !e.Added || e.Label != labelWorking || e.ID <= since {
+			continue
+		}
+		if first == 0 || e.ID < first {
+			first = e.ID
+		}
+		last = max(last, e.ID)
+	}
+	return first, last
 }
 
 // release ends this job's hold of ai/working, if any, on ticket is, read just before the label went. Where no job
@@ -125,21 +169,35 @@ func (s *Service) otherWorks(ctx context.Context, is forge.Issue, claim int64) (
 	if err != nil {
 		return false, fmt.Errorf("label events of #%d: %w", is.Number, err)
 	}
-	queued := labelBeforeWorking(events)
-	if queued.Label != labelQueued {
+	mine, comments, err := s.requeuedFor(ctx, is.Number, events, claim)
+	if err != nil {
+		return false, err
+	}
+	if !mine {
 		return true, nil
 	}
-	comments, err := s.T.ListComments(ctx, is.Number)
+	s.hold(is, comments, claim, false)
+	s.holds[is.Number].since = labelBeforeWorking(events).ID
+	return false, nil
+}
+
+// requeuedFor tells whether the queue pass set the ai/working of a ticket, in place of ai/queued, for the run
+// that claim claims: no other run has a claim there. It then returns the ticket's comments too.
+func (s *Service) requeuedFor(ctx context.Context, number int64, events []forge.LabelEvent, claim int64) (bool, []forge.Comment, error) {
+	queued := labelBeforeWorking(events)
+	if queued.Label != labelQueued {
+		return false, nil, nil
+	}
+	comments, err := s.T.ListComments(ctx, number)
 	if err != nil {
-		return false, fmt.Errorf("list comments of #%d: %w", is.Number, err)
+		return false, nil, fmt.Errorf("list comments of #%d: %w", number, err)
 	}
 	if slices.ContainsFunc(comments, func(c forge.Comment) bool {
 		return c.ID != claim && (runningClaim(c, s.Bot) || quotedClaim(c, s.Bot) && !c.CreatedAt.Before(queued.CreatedAt))
 	}) {
-		return true, nil
+		return false, nil, nil
 	}
-	s.hold(is, comments, false)
-	return false, nil
+	return true, comments, nil
 }
 
 // quotedClaim tells a claim that quotes its command first (replyBody), which the sweep does not read: one that

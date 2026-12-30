@@ -296,7 +296,7 @@ func (s *Service) askLine(ctx context.Context, number int64, cmd Command, pr for
 	// Beside the run of another job, the answer changes no label (FR-8 of #743).
 	mine := s.setAgentLabel(ctx, number, labelWorking)
 	if mine {
-		s.hold(is, nil, false)
+		s.hold(is, nil, 0, false)
 	}
 	g := s.commandGate(func(ctx context.Context) int64 { return s.askUsage(ctx, is, pr, claim.ID, claim.thread).ticket })
 	ctx = WithBase(ctx, pr.Base)

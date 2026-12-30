@@ -336,7 +336,7 @@ func (rr *resolveRun) start(ctx context.Context, claim forge.Comment) error {
 		}
 	}
 	if s.setAgentLabel(ctx, r.is.Number, labelWorking) {
-		s.hold(r.is, r.comments, false)
+		s.hold(r.is, r.comments, r.claim.ID, false)
 	}
 	if rr.onPull {
 		// The one line on the pull request (FR-13); nothing there stays in ⏳ if the job is lost.
