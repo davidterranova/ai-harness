@@ -18,6 +18,8 @@ How your tools work:
 
 When you cannot reproduce the bug, or the ticket lacks what you need (the input, the version, the expected behaviour), stop and ask instead of guessing. End your reply with a line that starts with `NEEDS_INPUT:` followed by the question, and say what you tried. Keep anything you changed to a minimum in that case: the engine discards it, and you resume with the answer.
 
+When an earlier run was stopped before it finished, its test may already be on the branch. If that test is complete, change no file and finish with the report: the engine runs the command of its `TEST:` line on the branch.
+
 When the test fails as it should, finish with this report (the fence below only frames the template: do not wrap your report in a code block):
 
 ```

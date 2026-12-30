@@ -30,6 +30,7 @@ func (r *stateRun) reproduce(ctx context.Context) error {
 		return err
 	}
 	ctx = WithBase(ctx, base)
+	r.readUnfinished(branch, resumed)
 	merge, err := r.bringUpToDate(ctx, branch, base, resumed)
 	if err != nil {
 		return err
@@ -59,7 +60,7 @@ func (r *stateRun) reproduce(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		if len(changed) == 0 {
+		if len(changed) == 0 && !r.continues { // the branch of a stopped run may hold the whole test
 			return &reportError{"the agent finished without writing a test and without asking a question"}
 		}
 		if left := s.States.Work.WithMarkers(merge.Conflicts); len(left) > 0 {
@@ -158,10 +159,14 @@ func (r *stateRun) deliverReproduction(ctx context.Context, branch, report, comm
 		}
 	}
 	s.setAgentLabel(ctx, number, "")
+	pull, notes := r.settleReproduction(ctx, branch, summary)
 	var b strings.Builder
 	fmt.Fprintf(&b, "🐞 **The `%s` agent reproduced the bug** with a failing test on `%s`.\n\n%s\n\n**Test:** `%s` fails:\n\n```\n%s\n```\n", r.agent.Name, branch, summary, command, tail(output, 1500))
 	if len(r.ci) > 0 { // a reproduction has no pull request to hand CI changes over in
 		fmt.Fprintf(&b, "\n> ⚠️ Reverted the agent's changes to %s: agents may not change CI workflows.\n", quoteAll(r.ci.paths()))
+	}
+	for _, n := range notes {
+		fmt.Fprintf(&b, "\n> ⚠️ %s\n", n)
 	}
 	if stat != "" {
 		fmt.Fprintf(&b, "\n<details><summary>Files changed</summary>\n\n```\n%s\n```\n</details>\n", stat)
@@ -172,7 +177,7 @@ func (r *stateRun) deliverReproduction(ctx context.Context, branch, report, comm
 		to, _ := r.w.EventTarget(*next, workflow.EventAutoApproved)
 		b.WriteString(s.advance(ctx, number, r.w, *next, to, moveKey{entry: r.entry, round: r.round}, nil))
 	}
-	return s.finishRun(ctx, number, r.claim.ID, r.foldRun(report, b.String(), "", fmt.Sprintf("\n%s\n\n%s", r.reportClosing(), r.tag)))
+	return s.finishRun(ctx, number, r.claim.ID, r.foldRun(report, b.String(), "", fmt.Sprintf("\n%s\n\n%s", r.reportClosing(), r.tag)+r.settledRecord(ctx, pull)))
 }
 
 // ReproduceTask is the prompt of a reproduction round, cut like the implementer's (ticketTask).

@@ -57,6 +57,8 @@ The `Coverage:` section is there when the ticket (or the part you work on) defin
 
 On a later round (a review sent the ticket back, or someone asked for a fix), the pull request already exists: the report goes into the commit message and the ticket, not into its description. The task then shows the current description. When the review or the ticket asks you to change it, end your report with a `PR_DESCRIPTION:` line followed by the whole new description; a change to the description alone needs no file change.
 
+When the task has a section "Unfinished work on this branch", an earlier run was stopped before it finished, and its work is on the branch. Read it, finish what is missing, and make your report cover the whole change of the branch against its base, ending with a `PR_DESCRIPTION:` line followed by the whole new description of that whole change. When nothing is missing, change no file and give that report: the engine runs the checks and delivers the branch as it is.
+
 When the harness offers the `harness-scout` subagent, use it to run build, test or lint commands with long output and to report only the failures, and read the code yourself.
 
 Limits:

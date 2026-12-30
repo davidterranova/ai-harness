@@ -154,7 +154,15 @@ The report on the ticket names the branch and links the pull request. It says so
 
 The work of `/ai resolve-conflicts`, and of a run that fails for another reason (checks that still fail after the last attempt, an unusable report, a second stop at the turn limit), is discarded. The job log has an entry when work is kept (`issue`, `agent`, `branch`, `pull`, `cause`) and when it is not (with the error).
 
-For the engine, the proof that a branch holds unfinished work is a hidden `<!-- ai-harness:unfinished {…} -->` record in the run's report on the ticket ([Guardrails](security.md#guardrails)); editing the pull request's description does not change it.
+For the engine, the proof that a branch holds unfinished work is a hidden `<!-- ai-harness:unfinished {…} -->` record in the run's report on the ticket ([Guardrails](security.md#guardrails)); editing the pull request's description does not change it. The newest record counts, while the branch it names exists.
+
+**The run that continues.** `/ai retry` starts a fresh session of the same agent on the branch that holds the work:
+
+- **Its task.** When the pull request was opened for the unfinished work, the implementer's task says what stopped the earlier run, gives the check results, and asks for a report on the whole change of the branch, with a new description.
+- **A complete branch.** The agent may find nothing left to do. A report with no file change then goes on as any other: the engine runs the project's checks on the branch, or the command of the reproducer's `TEST:` line, and delivers the branch as it is.
+- **The delivery.** The statement leaves the pull request, and the pull request is marked ready, unless a CI handoff is pending: it then stays a draft until the last one is applied or dismissed ([Review and merge](review.md#review-and-merge)). The description of a pull request opened for the unfinished work is replaced by the agent's `PR_DESCRIPTION:`, else by its report; its pending CI handoffs and its records of opt-in tests are kept. Any other pull request keeps its description. The title does not change. If one of these steps fails, the work is delivered all the same, and the report says what to do by hand.
+
+Any agent's delivery on the branch ends its unfinished state. `/ai resolve-conflicts` does not: it only merges the base.
 
 ## What it costs
 

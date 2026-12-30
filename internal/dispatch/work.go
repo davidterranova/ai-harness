@@ -509,6 +509,10 @@ type stateRun struct {
 	// work is the run's work on the ticket's branch, once an implementer or a reproducer has it checked
 	// out; nil before that, and for every other agent. saveUnfinished keeps it when the run is stopped.
 	work *runWork
+	// unfinished is the ticket's record of unfinished work when it is kept for the run's branch: a delivery
+	// settles it. nil otherwise. continues is set when the run goes on from that work (#725).
+	unfinished *unfinishedRecord
+	continues  bool
 }
 
 func (r *stateRun) execute(ctx context.Context) error {
@@ -540,6 +544,7 @@ func (r *stateRun) execute(ctx context.Context) error {
 		return err
 	}
 	ctx = WithBase(ctx, base)
+	r.readUnfinished(branch, resumed)
 
 	merge, err := r.bringUpToDate(ctx, branch, base, resumed)
 	if err != nil {
@@ -630,7 +635,11 @@ func (r *stateRun) gatherWork(ctx context.Context, branch string, resumed, looku
 		if err != nil {
 			return workInputs{}, err
 		}
-		in.task = in.task.and(feedback, descriptionTask(in.pr)).and(s.prCIFailureTask(ctx, r.is.Number, in.pr)...)
+		description := descriptionTask(in.pr)
+		if r.continues && r.unfinished.opened(in.pr) {
+			description = unfinishedTask(in.pr, *r.unfinished)
+		}
+		in.task = in.task.and(feedback, description).and(s.prCIFailureTask(ctx, r.is.Number, in.pr)...)
 		if r.ciFix {
 			in.task = in.task.and(fixed(ciFixAimPart, "", "\n## Why this round\n\n"+ciFixAim+"\n"))
 		}
@@ -645,7 +654,8 @@ func (r *stateRun) gatherWork(ctx context.Context, branch string, resumed, looku
 type attemptOutcome struct {
 	// question is the agent's question (NEEDS_INPUT:); nothing else is set with it.
 	question *agentQuestion
-	// noChange is set when the agent changed no file, outside a merge.
+	// noChange is set when the agent changed no file, outside a merge and outside a run that goes on from
+	// unfinished work, whose branch may be complete as it is.
 	noChange bool
 	// text is the last reply, without its PR_DESCRIPTION: section; description is that section.
 	text, description string
@@ -754,7 +764,7 @@ func (r *stateRun) resolveAndCheck(ctx context.Context, t task, merge gitops.Mer
 		if err != nil {
 			return out, err
 		}
-		if len(changed) == 0 && !merge.Merged && len(merge.Conflicts) == 0 {
+		if len(changed) == 0 && !r.continues && !merge.Merged && len(merge.Conflicts) == 0 {
 			out.noChange = true
 			return out, nil
 		}
@@ -1307,7 +1317,8 @@ func (r *stateRun) ask(ctx context.Context, q agentQuestion) error {
 // when not empty, is the later report written after the check failedCheck failed, and only adds
 // what the check required. description, when not empty, replaces the description of the pull
 // request that an earlier round opened. gap, when not empty, are the AC IDs the report gives no
-// Coverage line for: a line naming them follows the report wherever it goes (FR-8).
+// Coverage line for: a line naming them follows the report wherever it goes (FR-8). On a branch that
+// held unfinished work, it settles that work too, with a file change or without one (settlePull).
 func (r *stateRun) deliver(ctx context.Context, branch, base, report, fix, failedCheck, description string, gap []string) error {
 	s, number := r.s, r.is.Number
 	subject, summary, ok := reportParts(report)
@@ -1352,7 +1363,10 @@ func (r *stateRun) deliver(ctx context.Context, branch, base, report, fix, faile
 	if err != nil {
 		return fmt.Errorf("pull request: %w", err)
 	}
-	described := description != "" && !created
+	settles := r.unfinished != nil && !created
+	// settlePull replaces the description of a pull request opened for unfinished work, in any case.
+	replaces := settles && r.unfinished.opened(pr)
+	described := description != "" && !created && !replaces
 	if described {
 		body, err := s.rewritten(ctx, pr.Number, number, description)
 		if err != nil {
@@ -1387,6 +1401,11 @@ func (r *stateRun) deliver(ctx context.Context, branch, base, report, fix, faile
 		}
 	}
 	s.setAgentLabel(ctx, number, "")
+	if settles {
+		replaced, failures := r.settlePull(ctx, pr, description, summary)
+		described = described || replaced
+		notes = append(notes, failures...)
+	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "✅ **The `%s` agent opened %s** on `%s`.\n\n%s\n", r.agent.Name, pr.URL, branch, summary)
 	if described {
@@ -1401,7 +1420,7 @@ func (r *stateRun) deliver(ctx context.Context, branch, base, report, fix, faile
 	if next != nil {
 		fmt.Fprintf(&b, "\nThe ticket moves to **%s**.\n", next.Column)
 	}
-	tail := fmt.Sprintf("\n%s\n\n%s", r.closing(usage.OK), r.tag) + r.headRecord(ctx, branch)
+	tail := fmt.Sprintf("\n%s\n\n%s", r.closing(usage.OK), r.tag) + r.headRecord(ctx, branch) + r.settledRecord(ctx, pr.Number)
 	return s.finishRun(ctx, number, r.claim.ID, r.foldRun(report, b.String(), "", tail))
 }
 
