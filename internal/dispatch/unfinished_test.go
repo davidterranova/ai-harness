@@ -232,7 +232,14 @@ func TestACallCutForTheChecksIsNoTimeout(t *testing.T) {
 // saveRefusedForge refuses the calls whose error is set.
 type saveRefusedForge struct {
 	*forge.Memory
-	create, draft, edit, comments error
+	create, draft, edit, comments, find error
+}
+
+func (f *saveRefusedForge) FindPullRequest(ctx context.Context, head string) (forge.PullRequest, error) {
+	if f.find != nil {
+		return forge.PullRequest{}, f.find
+	}
+	return f.Memory.FindPullRequest(ctx, head)
 }
 
 func (f *saveRefusedForge) EditPullRequestBody(ctx context.Context, n int64, body string) error {
@@ -276,6 +283,8 @@ func TestARefusedSaveIsReported(t *testing.T) {
 		"the commit": {func(e *reserveEnv, _ *saveRefusedForge) { e.work.commitErr = refused }, false, []string{"was not kept", "said no"}, "unfinished work could not be kept"},
 		"the pull request": {func(_ *reserveEnv, f *saveRefusedForge) { f.create = refused }, true,
 			[]string{"is on the branch `" + implementerBranch + "`", "could not be opened: the platform said no"}, "cannot open the pull request of the unfinished work"},
+		"the read of the pull request": {func(_ *reserveEnv, f *saveRefusedForge) { f.find = refused }, true,
+			[]string{"is on the branch `" + implementerBranch + "`.", "could not be read", "the platform said no"}, "cannot read the pull request of the unfinished work"},
 		"the draft status": {func(e *reserveEnv, f *saveRefusedForge) {
 			f.draft = refused
 			_, _ = e.mem.CreatePullRequest(context.Background(), forge.PullRequest{Head: implementerBranch, Base: "main", Body: "Closes #4"})

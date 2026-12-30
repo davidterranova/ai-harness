@@ -198,10 +198,13 @@ type savedWork struct {
 	pull forge.PullRequest // the zero one for none
 	// draft is whether pull is a draft; opened whether it was opened for unfinished work.
 	draft, opened bool
-	ciHandedOver  bool     // the run's CI changes are handed over in pull
-	notes         []string // what went wrong after the push, and the CI handoff
-	checks        []nextactions.CheckResult
-	stop          string
+	// earlier is the branch's kept record when the pull request could not be read, nil otherwise: the new
+	// record repeats its pull request, which pull leaves out since it was not read.
+	earlier      *unfinishedRecord
+	ciHandedOver bool     // the run's CI changes are handed over in pull
+	notes        []string // what went wrong after the push, and the CI handoff
+	checks       []nextactions.CheckResult
+	stop         string
 }
 
 // saveUnfinished keeps the unfinished work of a run that cause stopped, and says what became of it. The
@@ -363,6 +366,9 @@ func (r *stateRun) draftUnfinished(ctx context.Context, saved *savedWork, subjec
 	}
 	if err != nil {
 		failed("cannot read the pull request of the unfinished work", fmt.Sprintf("The pull request of `%s` could not be read, so an open one does not say that its work is unfinished", w.branch), err)
+		// The newest record wins, so this one must not lose what the earlier one says. Its number is
+		// compared again before it is used (unfinishedRecord.opened).
+		saved.earlier = r.unfinished
 		return
 	}
 
@@ -453,8 +459,12 @@ func (r *stateRun) failUnfinished(ctx context.Context, err error, saved *savedWo
 	}
 	b.WriteString("\n\n" + r.failedClosing(err) + "\n\n" + r.tag)
 	if saved.lost == "" {
+		pull, opened := saved.pull.Number, saved.opened
+		if saved.earlier != nil {
+			pull, opened = saved.earlier.Pull, saved.earlier.Opened
+		}
 		line, err := unfinishedRecord{V: unfinishedVersion, State: unfinishedKept, Ticket: number, Agent: name, Branch: r.work.branch,
-			Pull: saved.pull.Number, Opened: saved.opened, SHA: saved.sha, Cause: string(causeOf(err)), Stop: saved.stop, Checks: saved.checks}.line()
+			Pull: pull, Opened: opened, SHA: saved.sha, Cause: string(causeOf(err)), Stop: saved.stop, Checks: saved.checks}.line()
 		if err != nil {
 			return err
 		}

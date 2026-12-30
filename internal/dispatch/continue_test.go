@@ -305,6 +305,34 @@ func TestTheTaskNamesTheUnfinishedWork(t *testing.T) {
 	}
 }
 
+// #732, FR-12, FR-21, TD-1: a second stop that cannot read the pull request keeps what the first record
+// says of it, so the delivery still replaces the description of the unfinished work.
+func TestASecondStopThatCannotReadThePullRequestKeepsItsRecord(t *testing.T) {
+	e := newReserveEnv(t, []string{"a"})
+	f := &saveRefusedForge{Memory: e.mem}
+	e.svc.T = f
+	e.run(t, timedOut(nil))
+	pr := e.mem.Pulls[0]
+	if u := keptRecord(t, e.svc, e.mem, 4); u.Pull != pr.Number || !u.Opened {
+		t.Fatalf("first record = %+v", u)
+	}
+
+	report := e.retry(t, [][]string{{"y.go"}}, timedOut(func() { f.find = errors.New("the platform is away") }))
+	mustContain(t, "second report", report, "is on the branch `"+implementerBranch+"`.", "could not be read", "the platform is away")
+	if u := keptRecord(t, e.svc, e.mem, 4); u.State != unfinishedKept || u.Pull != pr.Number || !u.Opened {
+		t.Errorf("second record = %+v, want the pull request of the first, opened for unfinished work", u)
+	}
+
+	f.find = nil
+	report = e.retry(t, nil, finished(wholeReport, sess1, 3, 1))
+	e.delivered(t, report)
+	mustContain(t, "third task", e.runner.reqs[2].Task, "## Unfinished work on this branch")
+	got := pull(t, e.mem, pr.Number)
+	if got.Draft || !strings.HasPrefix(nextactions.Strip(got.Body), "Closes #4\n\nWhat both runs did.") || strings.Contains(got.Body, "nfinished work") {
+		t.Errorf("draft %t, description:\n%s", got.Draft, got.Body)
+	}
+}
+
 // #725 AC-29, FR-20: a stopped reproducer's complete test is run on the branch and delivered as it is.
 func TestARetryDeliversAStoppedReproducersTest(t *testing.T) {
 	for name, tt := range map[string]struct {

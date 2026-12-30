@@ -150,6 +150,7 @@ The report on the ticket names the branch and links the pull request. It says so
 | The branch gained commits during the run | Pushes to `<branch>-kept-<sha>`, with no merge; merge it by hand |
 | The commit or the push fails | Gives the error: the work is lost |
 | The pull request cannot be opened or made a draft | Names the branch and gives the error |
+| The pull request cannot be read | Names the branch and gives the error; what an earlier stop recorded about the pull request still counts |
 | The platform has no drafts | Leaves the pull request ready, with the statement: do not merge it |
 
 The work of `/ai resolve-conflicts`, and of a run that fails for another reason (checks that still fail after the last attempt, an unusable report, a second stop at the turn limit), is discarded. The job log has an entry when work is kept (`issue`, `agent`, `branch`, `pull`, `cause`) and when it is not (with the error).
