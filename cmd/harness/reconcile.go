@@ -45,6 +45,28 @@ func (e engines) forSyncIssue(bot string, ensure func(ctx context.Context, name 
 	return queueService(e.engine(bot), e.getenv("HARNESS_PAUSED"), ensure, e.log)
 }
 
+// syncIssue is the first step of sync-issue: the sync of the issue, then the refresh of the tickets it blocks,
+// whose label needs/you and block change when it closes. The refresh comes before every step that can fail;
+// its own failures are only logged.
+func (e engines) syncIssue(ctx context.Context, svc *boardsync.Service, next dispatch.NextActions, bot string, issue int64, actor string) (boardsync.Result, error) {
+	res, err := svc.SyncIssue(ctx, issue, actor, true)
+	if err != nil {
+		return res, err
+	}
+	e.syncBlockedBy(ctx, next, bot, issue)
+	return res, nil
+}
+
+// syncBlockedBy is the step of syncIssue that refreshes the tickets a closed issue blocks, with next as the
+// writer of the issue's own sync. The job of the close starts no agent on those tickets, so an agent that is
+// due there counts as started only where the platform starts a job for a label change (EC-10 of #744).
+func (e engines) syncBlockedBy(ctx context.Context, next dispatch.NextActions, bot string, closed int64) {
+	if e.agentsErr == nil {
+		next.Facts = turnFacts(e.client, e.cat, e.proj, e.agents, bot, startsLabelJobs(e.client.Kind()), e.getenv, e.log)
+	}
+	next.SyncBlockedBy(ctx, e.client, closed)
+}
+
 // forReconcile is the engine of the reconcile and its queue pass, each nil when it must not run. No agents
 // job comes with a reconcile, and both must know it (TD-4 of #715).
 func (e engines) forReconcile(bot string, ensure func(ctx context.Context, name string) error) (engine, queue *dispatch.Service) {

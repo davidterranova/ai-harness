@@ -45,6 +45,9 @@ type Facts interface {
 	PullCI(ctx context.Context, pr forge.PullRequest) (CI, error)
 	// PullConflicts tells whether the pull request has a confirmed conflict with its base.
 	PullConflicts(ctx context.Context, ticket int64, pr forge.PullRequest) (bool, error)
+	// OpenBlockers are the open issues that block the ticket, in number order. A platform with no
+	// dependency list for the ticket gives none.
+	OpenBlockers(ctx context.Context, ticket int64) ([]int64, error)
 }
 
 // CI is where the CI of a commit stands.
@@ -127,9 +130,58 @@ func agentMovesInto(w workflow.Workflow, st workflow.State) bool {
 	})
 }
 
+// beforeWork tells whether a state comes before the work on a ticket starts: before the implementer's first
+// state, in the workflow's order, and neither the split state nor the closed one (TD-2 of #744).
+func beforeWork(w workflow.Workflow, st workflow.State) bool {
+	if st.ID == w.SplitState || st.ID == w.ClosedState {
+		return false
+	}
+	first := slices.IndexFunc(w.States, func(s workflow.State) bool { return s.OnEnter != nil && s.OnEnter.Agent == Implementer })
+	return first >= 0 && slices.ContainsFunc(w.States[:first], func(s workflow.State) bool { return s.ID == st.ID })
+}
+
+// blockersSettle tells whether an open blocker settles that a ticket waits for no person: before the work
+// starts, unless an ai/* label settles whose turn it is (FR-1, FR-3 of #744). The label needs/you and the
+// expected step of the block both ask it.
+func blockersSettle(open bool, labels []string, w workflow.Workflow, st workflow.State) bool {
+	turn, _ := labelTurn(labels)
+	return open && turn == TurnUnknown && beforeWork(w, st)
+}
+
+// BlockersShow tells whether open blockers change the label needs/you or the block of a ticket in state st:
+// before the work starts, except in a queue with no `/ai start` move (Backlog, Triage), whose commands a
+// blocker does not hold (TD-2 of #744).
+func BlockersShow(w workflow.Workflow, st workflow.State) bool {
+	if !beforeWork(w, st) {
+		return false
+	}
+	_, starts := w.MoveFor(st, workflow.VerbStart)
+	return starts || standingOf(true, nil, w, st) != standQueue
+}
+
 // whoseTurn is the rule: whose turn it is on ticket is, in state st of w, and why. It asks facts only for
 // what the line it reaches needs (NFR-1 of #715); without facts, or with an error, the answer is unknown.
+// The blockers come last: they are read only where they can turn "a person" into "no person" (TD-1 of #744).
 func whoseTurn(ctx context.Context, is forge.Issue, w workflow.Workflow, st workflow.State, facts Facts) (turn Turn, reason string, err error) {
+	turn, reason, err = unblockedTurn(ctx, is, w, st, facts)
+	if err != nil || turn != TurnPerson || !blockersSettle(is.Open, is.Labels, w, st) {
+		return turn, reason, err
+	}
+	if facts == nil {
+		return TurnUnknown, "the agents are not loaded", nil
+	}
+	open, err := facts.OpenBlockers(ctx, is.Number)
+	switch {
+	case err != nil:
+		return TurnUnknown, "", fmt.Errorf("whether an open issue blocks the ticket: %w", err)
+	case len(open) > 0:
+		return TurnOther, "open issues block it: " + Refs(open), nil
+	}
+	return turn, reason, nil
+}
+
+// unblockedTurn is whoseTurn without regard to the ticket's blockers.
+func unblockedTurn(ctx context.Context, is forge.Issue, w workflow.Workflow, st workflow.State, facts Facts) (turn Turn, reason string, err error) {
 	switch standingOf(is.Open, is.Labels, w, st) {
 	case standClosed:
 		return TurnOther, "the ticket is closed", nil

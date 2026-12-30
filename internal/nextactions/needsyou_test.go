@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"slices"
 	"strings"
@@ -22,7 +23,14 @@ type fakeFacts struct {
 	dueErr, pullErr    error
 	stepErr, waitsErr  error
 	ciErr, conflictErr error
+	blockers           []int64
+	blockersErr        error
 	asked              []string
+}
+
+func (f *fakeFacts) OpenBlockers(context.Context, int64) ([]int64, error) {
+	f.asked = append(f.asked, "blockers")
+	return f.blockers, f.blockersErr
 }
 
 func (f *fakeFacts) AgentDue(context.Context, forge.Issue, workflow.Workflow, workflow.State) (due, starts bool, err error) {
@@ -56,7 +64,8 @@ func (f *fakeFacts) PullConflicts(context.Context, int64, forge.PullRequest) (bo
 }
 
 // AC-2, AC-7, AC-12, AC-17 and NFR-5 of #715: every state of every published version, with no ai/* label
-// and with each one. The rule asks for a fact only where the state needs it (NFR-1).
+// and with each one. The rule asks for a fact only where the state needs it (NFR-1). AC-2, AC-3, AC-4, AC-16
+// and AC-17 of #744: the same with an open blocker, read last, and only before the work starts.
 func TestWhoseTurnOverTheCatalog(t *testing.T) {
 	labels := map[string]Turn{
 		"": TurnUnknown, LabelNeedsInput: TurnPerson, LabelFailed: TurnPerson, LabelPaused: TurnPerson,
@@ -65,30 +74,41 @@ func TestWhoseTurnOverTheCatalog(t *testing.T) {
 	for _, w := range catalog(t).All() {
 		for _, st := range w.States {
 			for label, byLabel := range labels {
-				t.Run(w.Ref().String()+"/"+st.ID+"/"+label, func(t *testing.T) {
-					is := forge.Issue{Number: 4, Open: true, Labels: []string{st.Label}}
-					want, asked := byLabel, []string(nil)
-					switch {
-					case label != "":
-						is.Labels = append(is.Labels, label)
-					case st.Column == "Confirm":
-						want = TurnPerson
-					case st.OnEnter == nil:
-						want = TurnOther
-					case ReviewsWork(w, st):
-						want, asked = TurnPerson, []string{"agent", "pull"}
-					default:
-						want, asked = TurnPerson, []string{"agent"}
-					}
-					facts := &fakeFacts{}
-					got, reason, err := whoseTurn(context.Background(), is, w, st, facts)
-					if err != nil || got != want || reason == "" {
-						t.Errorf("whoseTurn = %v, %q, %v; want %v", got, reason, err, want)
-					}
-					if !slices.Equal(facts.asked, asked) {
-						t.Errorf("facts read = %v, want %v", facts.asked, asked)
-					}
-				})
+				for _, blockers := range [][]int64{nil, {7, 9}} {
+					t.Run(fmt.Sprintf("%s/%s/%s/blocked by %v", w.Ref(), st.ID, label, blockers), func(t *testing.T) {
+						is := forge.Issue{Number: 4, Open: true, Labels: []string{st.Label}}
+						want, asked := byLabel, []string(nil)
+						switch {
+						case label != "":
+							is.Labels = append(is.Labels, label)
+						case st.Column == "Confirm":
+							want, asked = TurnPerson, []string{"blockers"}
+						case st.OnEnter == nil:
+							want = TurnOther
+						case ReviewsWork(w, st):
+							want, asked = TurnPerson, []string{"agent", "pull"}
+						case st.OnEnter.Agent == Implementer:
+							want, asked = TurnPerson, []string{"agent"}
+						default:
+							want, asked = TurnPerson, []string{"agent", "blockers"}
+						}
+						held := len(blockers) > 0 && slices.Contains(asked, "blockers")
+						if held {
+							want = TurnOther
+						}
+						facts := &fakeFacts{blockers: blockers}
+						got, reason, err := whoseTurn(context.Background(), is, w, st, facts)
+						if err != nil || got != want || reason == "" {
+							t.Errorf("whoseTurn = %v, %q, %v; want %v", got, reason, err, want)
+						}
+						if named := reason == "open issues block it: #7, #9"; named != held {
+							t.Errorf("reason = %q, names the blockers: want %t", reason, held)
+						}
+						if !slices.Equal(facts.asked, asked) {
+							t.Errorf("facts read = %v, want %v", facts.asked, asked)
+						}
+					})
+				}
 			}
 		}
 	}
@@ -116,6 +136,8 @@ func TestWhoseTurnReadsTheFacts(t *testing.T) {
 		"TD-6: the pull requests cannot be read":  {state: "in-review", facts: &fakeFacts{pullErr: failed}, want: TurnUnknown, wantErr: true},
 		"no facts":                                {state: "in-progress", want: TurnUnknown},
 		"no facts, a queue":                       {state: "todo", want: TurnOther},
+		"#744 AC-13: the blockers are unread":     {state: "architecture", facts: &fakeFacts{blockersErr: failed}, want: TurnUnknown, wantErr: true},
+		"#744 A-5: due, no job, blocked":          {state: "architecture", facts: &fakeFacts{due: true, blockers: []int64{7}}, want: TurnOther},
 		"FR-12: closed, with a label of a person": {state: "in-progress", closed: true, labels: []string{LabelFailed}, want: TurnOther},
 		"two ai labels: the person's wins":        {state: "in-progress", labels: []string{LabelWorking, LabelFailed}, want: TurnPerson},
 	}
@@ -172,7 +194,7 @@ func TestWhoseTurnInReview(t *testing.T) {
 // namesPersonsStep tells whether the expected step of a block asks a person to act: anything but a wait, a
 // queue or a run that goes on by itself.
 func namesPersonsStep(expected string) bool {
-	for _, waits := range []string{"- Wait", "- `ai/working`", "- `ai/queued`", "- `ai/deferred`"} {
+	for _, waits := range []string{"- Wait", "- Nothing is required until", "- `ai/working`", "- `ai/queued`", "- `ai/deferred`"} {
 		if strings.Contains(expected, waits) {
 			return false
 		}
@@ -194,6 +216,8 @@ func TestTheLabelAndTheBlockAgreeOverTheCatalog(t *testing.T) {
 		"patch, CI runs":   {pull: true, waits: "a CI patch", ci: CIRunning},
 		"engine step due":  {pull: true, step: "the merge of the part", ci: CIOver},
 		"conflict, no run": {pull: true, conflict: true},
+		"blocked":          {pull: true, ci: CIOver, blockers: []int64{7}},
+		"blocked, due":     {due: true, starts: true, pull: true, blockers: []int64{7}},
 	}
 	ctx := context.Background()
 	for _, w := range catalog(t).All() {
@@ -215,7 +239,7 @@ func TestTheLabelAndTheBlockAgreeOverTheCatalog(t *testing.T) {
 						if turn == TurnPerson {
 							is.Labels = append(is.Labels, LabelNeedsYou)
 						}
-						expected, _ := sections(t, Build(Ticket{Workflow: w, State: st, Open: true, Labels: is.Labels, Plans: planner, Autonomy: &Autonomy{Level: "auto", EngineMerges: merges}}))
+						expected, _ := sections(t, Build(Ticket{Workflow: w, State: st, Open: true, Labels: is.Labels, Plans: planner, Autonomy: &Autonomy{Level: "auto", EngineMerges: merges}, Blocked: Blocked{By: f.blockers}}))
 						queue := label == "" && standingOf(true, is.Labels, w, st) == standQueue
 						if person := namesPersonsStep(expected); person != (turn == TurnPerson) && !queue {
 							t.Errorf("%s/%s/%s/%s, engine merges %t: label %t, but the block says:\n%s", w.Ref(), st.ID, label, name, merges, turn == TurnPerson, expected)

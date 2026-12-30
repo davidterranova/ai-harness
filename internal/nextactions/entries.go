@@ -125,7 +125,7 @@ func (t Ticket) engineMoves(st workflow.State) string {
 	}
 	byEvent := map[string][]workflow.EngineMove{}
 	for _, m := range t.Workflow.EngineMoves(st) {
-		if m.Event == workflow.EventAutoStarted && len(t.WaitsFor) > 0 {
+		if m.Event == workflow.EventAutoStarted && t.startHeld() {
 			continue
 		}
 		byEvent[m.Event] = append(byEvent[m.Event], m)
@@ -167,6 +167,62 @@ func (t Ticket) engineMoves(st workflow.State) string {
 		out += fmt.Sprintf(" 🤖 Under `auto`, when no open issue blocks it, the engine starts the ticket by itself: it goes to **%s** (%s).", m.To.Column, t.agentPhrase(m.To))
 	}
 	return out
+}
+
+// startHeld tells whether open blockers keep `/ai start` from moving the ticket out of its state.
+func (t Ticket) startHeld() bool {
+	_, starts := t.Workflow.MoveFor(t.State, workflow.VerbStart)
+	return starts && len(t.Blocked.By) > 0
+}
+
+// waitsForBlockers tells whether the ticket's next step is the close of its blockers, by the predicate the
+// label needs/you follows (blockersSettle).
+func (t Ticket) waitsForBlockers() bool {
+	return len(t.Blocked.By) > 0 && BlockersShow(t.Workflow, t.State) && blockersSettle(t.Open, t.Labels, t.Workflow, t.State)
+}
+
+// say is the wording for one blocker or for several; a "%s" in it stands for the blockers.
+func (b Blocked) say(one, several string) string {
+	if len(b.By) == 1 {
+		several = one
+	}
+	return strings.ReplaceAll(several, "%s", Refs(b.By))
+}
+
+func (b Blocked) closed() string { return b.say("%s is closed", "%s are closed") }
+
+func (b Blocked) merged() string { return b.say("%s closes with a merge", "%s close with a merge") }
+
+// lifted says that the ticket's blockers are gone, whichever way.
+func (b Blocked) lifted() string {
+	return b.closed() + b.say(" or the dependency is removed", " or the dependencies are removed")
+}
+
+// startsLater says when a ticket whose start its blockers hold starts once `/ai start` or `/ai approve
+// --start` was commented, as the replies to these commands do: by itself, except a part (FR-9 of #744).
+func (b Blocked) startsLater() string {
+	if b.Part {
+		return fmt.Sprintf("Comment `/ai start` once %s.", b.lifted())
+	}
+	return fmt.Sprintf("It starts by itself once %s. ", b.merged()) +
+		b.say("If the dependency is removed or %s closes without a merge, comment `/ai start`.",
+			"If the dependencies are removed or one of them closes without a merge, comment `/ai start`.")
+}
+
+// blockedStep is the step of a ticket that waits for its blockers (TD-4 of #744).
+func (t Ticket) blockedStep() string {
+	step := fmt.Sprintf("Nothing is required until %s.", t.Blocked.lifted())
+	for _, m := range t.Blocked.Mutual {
+		step += fmt.Sprintf(" #%d and this ticket block each other: remove one of the two dependencies.", m)
+	}
+	switch {
+	case !t.startHeld():
+	case t.Blocked.Part:
+		step += fmt.Sprintf(" `/ai start` works once %s.", t.Blocked.closed())
+	default:
+		step += fmt.Sprintf(" To have this ticket start by itself once %s, comment `/ai start` now, if not done yet.", t.Blocked.merged())
+	}
+	return step
 }
 
 // startMove is the move `/ai start` makes in the workflow: from the first state it moves a ticket out
@@ -274,8 +330,8 @@ func (t Ticket) moveEntries() []entry {
 	var out []entry
 	for _, m := range t.Workflow.MoveCommands(t.State) {
 		e := entry{key: "move:" + m.Verb, cmd: "/ai " + m.Verb, does: fmt.Sprintf("move the ticket to **%s**.", m.To.Column), then: t.goesTo(m.To)}
-		if m.Verb == workflow.VerbStart && len(t.WaitsFor) > 0 {
-			e.then = fmt.Sprintf("the ticket stays in **%s** until %s are closed or the dependency is removed, and no agent runs until then; then it goes to **%s**, and %s.", t.State.Column, Refs(t.WaitsFor), m.To.Column, t.agentPhrase(m.To))
+		if m.Verb == workflow.VerbStart && t.startHeld() {
+			e.then = fmt.Sprintf("the ticket stays in **%s**, and no agent runs: %s. %s", t.State.Column, t.Blocked.say("%s blocks it", "%s block it"), t.Blocked.startsLater())
 		}
 		out = append(out, e)
 	}
@@ -347,6 +403,10 @@ func (t Ticket) approveEntries() []entry {
 	}
 	e := entry{key: "approve-start", cmd: "/ai approve --start",
 		does: fmt.Sprintf("approve the ticket and start it at once: it moves to **%s**, then to **%s**, as `/ai start` would.", next.Column, m.To.Column), then: t.goesTo(m.To)}
+	if len(t.Blocked.By) > 0 {
+		e.does = fmt.Sprintf("approve the ticket, whose start waits: %s.", t.Blocked.say("%s blocks it", "%s block it"))
+		e.then = fmt.Sprintf("the ticket goes to **%s** and stays there, and no agent runs. %s", next.Column, t.Blocked.startsLater())
+	}
 	if a != nil && a.Route == ApproveSplit {
 		e.does = fmt.Sprintf("approve the split and start its parts at once: each part that no open issue blocks moves to **%s**, and %s there.", m.To.Column, t.agentPhrase(m.To))
 		e.then = approve.then
@@ -380,7 +440,8 @@ const reviewStopAdvice = "the review round cap was reached. Grant more rounds, m
 // commands, by the first rule of FR-2 of #603 that applies. Whose turn it is comes from the rule
 // the label needs/you follows (standingOf): an ai/* label that waits for a person comes before the others.
 // Where that takes a fact the block has not, in a state with an agent, the block follows the label itself,
-// which the rule set with the facts (TD-6 of #715).
+// which the rule set with the facts (TD-6 of #715). Before the work starts, open blockers come before the
+// state (TD-4 of #744).
 func (t Ticket) expected(acc map[string]entry) (plain []string, keys []string, label string) {
 	stand := standingOf(t.Open, t.Labels, t.Workflow, t.State)
 	for _, r := range labelRules {
@@ -404,6 +465,8 @@ func (t Ticket) expected(acc map[string]entry) (plain []string, keys []string, l
 		return []string{line}, keys, r.label
 	}
 	switch {
+	case t.waitsForBlockers():
+		return []string{t.blockedStep()}, nil, ""
 	case (stand == standAgent || stand == standReview) && !t.has(LabelNeedsYou):
 		return []string{t.waitStep()}, nil, ""
 	case stand == standAgent && t.plans():

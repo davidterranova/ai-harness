@@ -476,8 +476,10 @@ func (noBlockers) ListBlockedBy(context.Context, int64) ([]int64, error) {
 
 func TestTheBlockOfABlockedTicketSaysWhatItWaitsFor(t *testing.T) {
 	ctx := context.Background()
+	sts := states("todo", "in-progress", "done")
+	sts[1].OnEnter = &workflow.Hook{Agent: nextactions.Implementer}
 	cat, err := workflow.NewCatalog(workflow.Workflow{
-		Name: "feature", Version: 1, Board: "Feature", ClosedState: "done", States: states("todo", "in-progress", "done"),
+		Name: "feature", Version: 1, Board: "Feature", ClosedState: "done", States: sts,
 		Transitions: []workflow.Transition{{From: "todo", To: "in-progress", By: []string{"human"}}},
 	})
 	if err != nil {
