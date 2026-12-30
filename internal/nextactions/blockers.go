@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
 
@@ -11,7 +12,7 @@ import (
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
 )
 
-// Blockers is what WaitsFor reads of the repository: issues, their dependencies, and the parts of
+// Blockers is what WaitsFor and FillBlocked read of the repository: issues, their dependencies, and the parts of
 // split tickets.
 type Blockers interface {
 	forge.Issues
@@ -82,6 +83,66 @@ func WaitsFor(ctx context.Context, t Blockers, is forge.Issue, w workflow.Workfl
 		return 0, nil, nil
 	}
 	return parent, open, nil
+}
+
+// ListedBlockers is OpenBlockers where a dependency list the platform does not have (Gitea with
+// dependencies disabled) counts as no blocker (A-3 of #744).
+func ListedBlockers(ctx context.Context, t forge.Issues, number int64) ([]int64, error) {
+	open, err := OpenBlockers(ctx, t, number)
+	if errors.Is(err, forge.ErrNotFound) {
+		return nil, nil
+	}
+	return open, err
+}
+
+// Blocked is what the block says of the issues that block a ticket before the work starts (TD-3 of
+// #744). The zero value is a ticket that none blocks.
+type Blocked struct {
+	// By are the open issues that block the ticket, in number order.
+	By []int64
+	// Mutual are those of By that the ticket blocks in return. Only a ticket with no ai/* label has any.
+	Mutual []int64
+	// Part says that the ticket is a part of a split, which only `/ai start` starts.
+	Part bool
+}
+
+// FillBlocked sets t.Blocked for ticket number, where blockers change its block (BlockersShow). Both
+// builders of a description's block call it, so they write the same. What cannot be read is logged: the
+// block is then the one of a ticket that is not blocked, or only lacks the word on a direct cycle.
+func FillBlocked(ctx context.Context, f Blockers, t *Ticket, number int64, log *slog.Logger) {
+	t.Blocked = Blocked{}
+	if !t.Open || !BlockersShow(t.Workflow, t.State) {
+		return
+	}
+	by, err := ListedBlockers(ctx, f, number)
+	if err != nil {
+		log.Warn("cannot read the blockers for the next-actions block", "issue", number, "error", err)
+		return
+	}
+	if len(by) == 0 {
+		return
+	}
+	_, err = f.PartOf(ctx, number)
+	if err != nil && !errors.Is(err, forge.ErrNotFound) {
+		log.Warn("cannot read the blockers for the next-actions block", "issue", number, "error", fmt.Errorf("parent of #%d: %w", number, err))
+		return
+	}
+	t.Blocked = Blocked{By: by, Part: err == nil}
+	if !t.waitsForBlockers() {
+		return
+	}
+	for _, b := range by {
+		back, err := f.ListBlockedBy(ctx, b)
+		if err != nil {
+			if !errors.Is(err, forge.ErrNotFound) {
+				log.Warn("cannot tell whether two tickets block each other", "issue", number, "blocker", b, "error", err)
+			}
+			continue
+		}
+		if slices.Contains(back, number) {
+			t.Blocked.Mutual = append(t.Blocked.Mutual, b)
+		}
+	}
 }
 
 // Refs writes issue numbers as "#3, #4".

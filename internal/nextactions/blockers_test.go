@@ -99,7 +99,7 @@ func TestBuildSaysWhatAPartWaitsFor(t *testing.T) {
 	w := decode(t, featureV6)
 	st, _ := w.StateByID("todo")
 	waits := "⏳ It waits for #3, #4, the open issues that block it: `/ai start` moves it only once they are closed or the dependency is removed."
-	if got := Build(Ticket{Workflow: w, State: st, Open: true, WaitsFor: []int64{3, 4}}); !strings.Contains(got, waits) {
+	if got := Build(Ticket{Workflow: w, State: st, Open: true, Blocked: Blocked{By: []int64{3, 4}}}); !strings.Contains(got, waits) {
 		t.Errorf("block misses %q:\n%s", waits, got)
 	}
 	if got := Build(Ticket{Workflow: w, State: st, Open: true}); strings.Contains(got, "⏳") {

@@ -2,6 +2,7 @@ package dispatch
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -56,6 +57,10 @@ func (f turnFacts) AgentDue(ctx context.Context, is forge.Issue, w workflow.Work
 	return d.fix.due() || d.round > 0, f.starts, err
 }
 
+func (f turnFacts) OpenBlockers(ctx context.Context, ticket int64) ([]int64, error) {
+	return nextactions.ListedBlockers(ctx, f.s.T, ticket)
+}
+
 func (n NextActions) needsYou(t forge.Labels) nextactions.NeedsYou {
 	return nextactions.NeedsYou{T: t, Facts: n.Facts, Log: n.log()}
 }
@@ -92,6 +97,42 @@ func (n NextActions) SettleAllNeedsYou(ctx context.Context, t Forge) {
 		}
 		for _, is := range issues {
 			n.refreshWrong(ctx, t, is)
+		}
+	}
+}
+
+// SyncBlockedBy brings the label and the block up to date on the open tickets that the closed issue number
+// blocks, in the states where a blocker changes one of them (TD-5 of #744). The block is written even when
+// the label is right, since it names the blockers. An open issue changes nothing. A failure is logged, never
+// returned, and keeps no other ticket from being updated: the reconcile tries again.
+func (n NextActions) SyncBlockedBy(ctx context.Context, t Forge, number int64) {
+	closed, err := t.GetIssue(ctx, number)
+	if err != nil {
+		n.log().Warn("cannot read the issue to refresh the tickets it blocks", "issue", number, "error", err)
+		return
+	}
+	if closed.Open {
+		return
+	}
+	open, err := t.ListIssues(ctx, forge.ListFilter{Open: true})
+	if err != nil {
+		n.log().Warn("cannot list the tickets that the closed issue blocks", "issue", number, "error", err)
+		return
+	}
+	for _, is := range open {
+		w, st, ok := stateOf(n.Catalog, is)
+		if !ok || is.HasLabel(labelIgnore) || !nextactions.BlockersShow(w, st) {
+			continue
+		}
+		blockers, err := t.ListBlockedBy(ctx, is.Number)
+		if err != nil {
+			if !errors.Is(err, forge.ErrNotFound) { // a platform with no dependency list has no blocked ticket
+				n.log().Warn("cannot tell whether the closed issue blocks the ticket", "issue", is.Number, "blocker", number, "error", err)
+			}
+			continue
+		}
+		if slices.Contains(blockers, number) {
+			n.Sync(ctx, t, is.Number)
 		}
 	}
 }
