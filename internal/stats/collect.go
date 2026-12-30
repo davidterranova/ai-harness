@@ -73,6 +73,30 @@ func CollectWith(ctx context.Context, src Source, bot string, budgets Budgets, s
 	return out, nil
 }
 
+// CollectTickets reads the given tickets with every run done for each of them over its whole life, as
+// Collect reads them, whether they had a run in a period or not. It reads neither their budgets nor
+// their outcome events, so that a failure to read one of those cannot hide their spend. The tickets
+// come back by number.
+func CollectTickets(ctx context.Context, src Source, bot string, numbers []int64, log *slog.Logger) ([]Ticket, error) {
+	if len(numbers) == 0 {
+		return nil, nil
+	}
+	links, err := readLinks(ctx, src)
+	if err != nil {
+		return nil, err
+	}
+	c := collector{src: src, links: links, log: log, runs: usage.Counter{Bot: bot, Log: log}}
+	out := make([]Ticket, 0, len(numbers))
+	for _, n := range slices.Sorted(slices.Values(numbers)) {
+		t, err := c.ticket(ctx, n, nil)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, t)
+	}
+	return out, nil
+}
+
 // links ties pull requests to the tickets they implement (nextactions.LinkedIssue).
 type links struct {
 	ticketOf map[int64]int64   // pull request -> ticket
@@ -184,7 +208,8 @@ func runTime(run usage.Run, created time.Time) time.Time {
 	return created
 }
 
-// collector reads the whole-life runs of tickets, counting each run once across all of them.
+// collector reads the whole-life runs of tickets, counting each run once across all of them. Nil
+// budgets or signals leave a ticket's budget or its outcome events unread.
 type collector struct {
 	src     Source
 	budgets Budgets
@@ -279,7 +304,7 @@ func (c *collector) wholeLife(ctx context.Context, is forge.Issue, t *Ticket) (i
 	pulls := c.links.pullsOf[is.Number]
 	if is.IsPull {
 		pulls = []int64{is.Number}
-	} else {
+	} else if c.budgets != nil {
 		if t.Budget, err = c.budgets.TicketBudget(ctx, is, comments); err != nil {
 			return nil, nil, fmt.Errorf("budget of #%d: %w", is.Number, err)
 		}

@@ -3,7 +3,8 @@
 // tickets and the CI handoffs of merged pull requests waiting for a human, the entries waiting for a
 // release and the last release (releases.go), the refiner's activity, and
 // the spend against budget of each ticket with a run in the period. The runs come from the
-// aggregation of `harness stats` (internal/stats).
+// aggregation of `harness stats` (internal/stats). It opens on a summary (summary.go) that compares the
+// period with the one of the same length before it (before.go).
 // It is the read-only, cross-repository view (D11); tickets and boards stay in their repositories.
 package digest
 
@@ -11,6 +12,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -46,8 +48,10 @@ type Repo struct {
 	Reviewer stats.ReviewerRuns
 	// Spend is the spend against budget of each ticket with a run in the period.
 	Spend []stats.TicketRow
-	// Problems groups the problems the runs of the period reported (stats.Report.Problems).
-	Problems []stats.Problem
+	// Problems are the problems the runs of the period reported, by known cause, in the digest's order
+	// (problems.go); CausesErr is why the list of known causes could not be read.
+	Problems  []Problem
+	CausesErr error
 	// Open are the open issues; Failures the failed and deferred runs of the period, and Fixes its
 	// `/ai fix` comments: the retro's evidence (#435, FR-3).
 	Open     []forge.Issue
@@ -60,7 +64,11 @@ type Repo struct {
 	// Releases is the release section, read from the checkout the digest runs in (ReadReleases); nil
 	// leaves the section out.
 	Releases *Releases
-	Err      error // the repository could not be read
+	// Before are the figures of the period before; Closed and ClosedBefore the tickets closed in the
+	// period and in the one before. Each is nil when it could not be read, which never sets Err.
+	Before               *Figures
+	Closed, ClosedBefore *ClosedTickets
+	Err                  error // the repository could not be read
 }
 
 // RefinerAgent names the agent whose activity Refinement counts.
@@ -68,7 +76,7 @@ const RefinerAgent = "refiner"
 
 // Refinement adds up the refiner's activity: the baseline for judging how often it asks.
 type Refinement struct {
-	Runs      int // run reports and failures of the refiner
+	Runs      int // the refiner's runs, as Runs by agent counts them
 	Rounds    int // question rounds the refiner asked
 	Questions int // the questions in those rounds
 	Fixes     int // `/ai fix` comments that sent a ticket in Refinement back to the refiner
@@ -78,18 +86,14 @@ func (r Refinement) add(o Refinement) Refinement {
 	return Refinement{Runs: r.Runs + o.Runs, Rounds: r.Rounds + o.Rounds, Questions: r.Questions + o.Questions, Fixes: r.Fixes + o.Fixes}
 }
 
-// CountRefinement counts the refiner's activity in the bot's comments; other authors' comments
-// are left out.
+// CountRefinement counts the refiner's question rounds and refinement fixes in the bot's comments;
+// other authors' comments are left out. It leaves Runs to the caller, which has the refiner's runs
+// placed in the period by their records.
 func CountRefinement(comments []forge.Comment, bot string) Refinement {
 	var r Refinement
 	for _, c := range comments {
 		if c.Author != bot {
 			continue
-		}
-		for _, info := range dispatch.ParseRuns(c.Body) { // a challenged report also holds the challenger's run
-			if info.Agent == RefinerAgent && !info.Segment && !info.Refused { // a resumed run is one run; a refusal is none
-				r.Runs++
-			}
 		}
 		if q, ok := dispatch.ParseQuestion(c.Body); ok && q.Agent == RefinerAgent {
 			r.Rounds++
@@ -153,10 +157,12 @@ var attentionLabels = []string{"ai/failed", "ai/needs-input", "ai/paused"}
 // Collect reads one repository's tickets, and its runs from since to to with the aggregation of
 // `harness stats` (stats.Collect): each run counts once, however many comments report it, and each
 // ticket with a run in the period gets its spend against its budget. The refiner's activity is
-// counted in the same comments of the period, and the outcomes with signals (stats.CollectWith). log
-// gets the records that cannot be read.
-func Collect(ctx context.Context, name string, src Source, bot string, budgets stats.Budgets, signals stats.Signals, since, to time.Time, log *slog.Logger) Repo {
-	r := Repo{Name: name, ByStatus: map[string]int{}, Runs: map[string]AgentRuns{}}
+// counted in the same comments of the period, and the outcomes with signals (stats.CollectWith). The
+// problems are grouped with causes. What the summary compares with, from before on, is read apart: a
+// failure there is logged and never sets Err. log also gets the records and the fixes that cannot be
+// read. Both periods are read through src, the cache that budgets and signals should read through too.
+func Collect(ctx context.Context, name string, src *Cache, bot string, budgets stats.Budgets, signals stats.Signals, causes KnownCauses, before, since, to time.Time, log *slog.Logger) Repo {
+	r := Repo{Name: name, CausesErr: causes.Err, ByStatus: map[string]int{}, Runs: map[string]AgentRuns{}}
 	issues, err := src.ListIssues(ctx, forge.ListFilter{Open: true})
 	if err != nil {
 		r.Err = err
@@ -175,107 +181,66 @@ func Collect(ctx context.Context, name string, src Source, bot string, budgets s
 		}
 	}
 	r.Open = issues
-	cached := &onceComments{Source: src}
-	tickets, err := stats.CollectWith(ctx, cached, bot, budgets, signals, since, log)
+	tickets, err := stats.CollectWith(ctx, src, bot, budgets, signals, since, log)
 	if err != nil {
 		r.Err = err
 		return r
 	}
 	report := stats.Aggregate(tickets, since, to)
 	report.Outcomes.NameReviewer(signals)
-	for _, a := range report.ByAgent {
-		r.Runs[a.Key] = AgentRuns{Runs: a.Runs, Failed: a.Failed, Deferred: a.Deferred, CostUSD: a.CostUSD}
-	}
-	for name, n := range report.Refused { // an agent with only refusals gets a row too
-		a := r.Runs[name]
-		a.Refused = n
-		r.Runs[name] = a
-	}
+	r.Runs = runsByAgent(report)
 	r.Spend = report.Tickets
 	r.Outcomes = report.Outcomes.Total
 	r.Reviewer = report.Outcomes.Reviewer
-	r.Problems = report.Problems
-	comments, err := cached.CommentsSince(ctx, since)
+	comments, err := src.CommentsSince(ctx, since)
 	if err != nil {
 		r.Err = fmt.Errorf("list comments since %s: %w", since.UTC().Format(time.RFC3339), err)
 		return r
 	}
-	r.Refining = CountRefinement(comments, bot)
-	r.Challenges = CountChallenges(comments, bot)
 	r.Failures = failures(tickets, comments, since, to)
 	r.Fixes = fixComments(comments, bot, since, to)
-	r.Handoffs, r.HandoffErrors = waitingHandoffs(ctx, cached, src, bot)
+	r.Problems = collectProblems(ctx, src, tickets, causes, since, to, log)
+	// The listing also returns the comments written earlier and edited in the period.
+	written := slices.DeleteFunc(comments, func(c forge.Comment) bool { return !within(c.CreatedAt, since, to) })
+	r.Refining = CountRefinement(written, bot)
+	r.Refining.Runs = r.Runs[RefinerAgent].Runs
+	r.Challenges = CountChallenges(written, bot)
+	r.Handoffs, r.HandoffErrors = waitingHandoffs(ctx, src, bot)
+	if r.Before, err = figuresBefore(ctx, src, bot, budgets, signals, before, since, log); err != nil {
+		log.Warn("figures of the period before not read", "since", before, "until", since, "error", err)
+	}
+	r.Closed, r.ClosedBefore = closedTickets(ctx, src, bot, before, since, to, log)
 	return r
+}
+
+// runsByAgent are the runs of a report's period by agent, with its refusals.
+func runsByAgent(report stats.Report) map[string]AgentRuns {
+	runs := map[string]AgentRuns{}
+	for _, a := range report.ByAgent {
+		runs[a.Key] = AgentRuns{Runs: a.Runs, Failed: a.Failed, Deferred: a.Deferred, CostUSD: a.CostUSD}
+	}
+	for name, n := range report.Refused { // an agent with only refusals gets a row too
+		a := runs[name]
+		a.Refused = n
+		runs[name] = a
+	}
+	return runs
 }
 
 // CollectStats is the aggregation of `harness stats` (stats.Collect) with the challenger's counts,
 // read from the comments of the period the runs were read from, without listing them again (FR-30),
 // and the outcome events of signals (stats.CollectWith).
-func CollectStats(ctx context.Context, src stats.Source, bot string, budgets stats.Budgets, signals stats.Signals, since time.Time, log *slog.Logger) ([]stats.Ticket, Challenges, error) {
-	cached := &onceComments{Source: src}
-	tickets, err := stats.CollectWith(ctx, cached, bot, budgets, signals, since, log)
+func CollectStats(ctx context.Context, f dispatch.Forge, bot string, budgets stats.Budgets, signals stats.Signals, since time.Time, log *slog.Logger) ([]stats.Ticket, Challenges, error) {
+	src := NewCache(f)
+	tickets, err := stats.CollectWith(ctx, src, bot, budgets, signals, since, log)
 	if err != nil {
 		return nil, Challenges{}, err
 	}
-	comments, err := cached.CommentsSince(ctx, since)
+	comments, err := src.CommentsSince(ctx, since)
 	if err != nil {
 		return nil, Challenges{}, fmt.Errorf("list comments since %s: %w", since.UTC().Format(time.RFC3339), err)
 	}
 	return tickets, CountChallenges(comments, bot), nil
-}
-
-// onceComments is the per-run cache of a source. It keeps the comments the first CommentsSince read,
-// so that the refiner's counts read the comments the runs were read from instead of listing them
-// again; and the merged pull requests and each issue's comments, so that the runs and the CI handoffs
-// read them once.
-type onceComments struct {
-	stats.Source
-	read     bool
-	since    time.Time
-	comments []forge.Comment
-
-	merged    []forge.PullRequest
-	hasMerged bool
-	byNumber  map[int64][]forge.Comment
-}
-
-func (o *onceComments) ListMergedPullRequests(ctx context.Context) ([]forge.PullRequest, error) {
-	if o.hasMerged {
-		return o.merged, nil
-	}
-	merged, err := o.Source.ListMergedPullRequests(ctx)
-	if err != nil {
-		return nil, err
-	}
-	o.merged, o.hasMerged = merged, true
-	return merged, nil
-}
-
-func (o *onceComments) ListComments(ctx context.Context, number int64) ([]forge.Comment, error) {
-	if cs, ok := o.byNumber[number]; ok {
-		return cs, nil
-	}
-	cs, err := o.Source.ListComments(ctx, number)
-	if err != nil {
-		return nil, err
-	}
-	if o.byNumber == nil {
-		o.byNumber = map[int64][]forge.Comment{}
-	}
-	o.byNumber[number] = cs
-	return cs, nil
-}
-
-func (o *onceComments) CommentsSince(ctx context.Context, since time.Time) ([]forge.Comment, error) {
-	if o.read && o.since.Equal(since) {
-		return o.comments, nil
-	}
-	comments, err := o.Source.CommentsSince(ctx, since)
-	if err != nil {
-		return nil, err
-	}
-	o.read, o.since, o.comments = true, since, comments
-	return comments, nil
 }
 
 // Title names the digest of the period that ends at the given time.
@@ -286,35 +251,39 @@ func Title(end time.Time) string {
 // TitlePrefix starts the title of every digest issue.
 const TitlePrefix = "Harness digest:"
 
-// Render writes the digest in Markdown. serverURL links the tickets.
-func Render(repos []Repo, from, to time.Time, serverURL string) string {
+// Render writes the digest in Markdown: the summary, then the tables and lists, the long ones
+// collapsed. waitingBefore is how many entries the previous digest listed (WaitingBefore), and
+// serverURL links the tickets.
+func Render(repos []Repo, waitingBefore *int, from, to time.Time, serverURL string) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "Agent activity from %s to %s (UTC), for every onboarded repository. Costs are Claude Code's estimates.\n\n",
+	fmt.Fprintf(&b, "Agent activity from %s to %s (UTC), for every onboarded repository.\n\n",
 		from.UTC().Format("2006-01-02 15:04"), to.UTC().Format("2006-01-02 15:04"))
+	sums := totalsOf(repos)
+	renderSummary(&b, sums, waitingBefore)
+	b.WriteString("\nCosts are Claude Code's estimates.\n\n")
 	b.WriteString("| Repository | Open tickets | Runs | Failed | Refused | Deferred | Cost |\n|---|---|---|---|---|---|---|\n")
-	var total AgentRuns
 	for _, r := range repos {
 		if r.Err != nil {
-			fmt.Fprintf(&b, "| %s | could not be read: %s | | | | | |\n", r.Name, oneLine(r.Err.Error()))
+			fmt.Fprintf(&b, "| %s | could not be read: %s | | | | | |\n", r.Name, cell(r.Err.Error()))
 			continue
 		}
-		sum := r.sum()
-		total = total.add(sum)
-		fmt.Fprintf(&b, "| %s | %s | %d | %d | %d | %d | ~$%.2f |\n", r.Name, r.statuses(), sum.Runs, sum.Failed, sum.Refused, sum.Deferred, sum.CostUSD)
+		s := sum(r.Runs)
+		fmt.Fprintf(&b, "| %s | %s | %d | %d | %d | %d | ~$%.2f |\n", r.Name, r.statuses(), s.Runs, s.Failed, s.Refused, s.Deferred, s.CostUSD)
 	}
+	total := sums.now
 	fmt.Fprintf(&b, "| **All** | | **%d** | **%d** | **%d** | **%d** | **~$%.2f** |\n", total.Runs, total.Failed, total.Refused, total.Deferred, total.CostUSD)
 	b.WriteString("\nA run refused at the ticket's budget counts under Refused, not among the runs: no agent ran.\n")
 
-	b.WriteString("\n## Waiting for a human\n\n")
+	b.WriteString("\n" + waitingHeading + "\n\n")
 	any := false
 	for _, r := range repos {
 		for _, t := range r.Attention {
 			any = true
-			fmt.Fprintf(&b, "- [%s#%d](%s/%s/issues/%d) %s: `%s`\n", r.Name, t.Number, strings.TrimRight(serverURL, "/"), r.Name, t.Number, t.Title, t.Label)
+			fmt.Fprintf(&b, "- [%s#%d](%s/%s/issues/%d) %s: `%s`\n", r.Name, t.Number, strings.TrimRight(serverURL, "/"), r.Name, t.Number, escape(t.Title), t.Label)
 		}
 	}
 	if !renderHandoffs(&b, repos) && !any {
-		b.WriteString("Nothing: no open ticket is failed, waiting for an answer or paused, and no merged pull request left a CI change unapplied.\n")
+		b.WriteString(nothingWaits + " is failed, waiting for an answer or paused, and no merged pull request left a CI change unapplied.\n")
 	}
 
 	renderReleases(&b, repos)
@@ -343,27 +312,41 @@ func Render(repos []Repo, from, to time.Time, serverURL string) string {
 }
 
 // renderSpend writes the spend against budget of each ticket with a run in the period, over the
-// ticket's whole life.
+// ticket's whole life, collapsed.
 func renderSpend(b *strings.Builder, repos []Repo, serverURL string) {
 	b.WriteString("\n## Spend against budget\n\n")
-	ran := false
+	rows := 0
 	for _, r := range repos {
-		ran = ran || len(r.Spend) > 0
+		rows += len(r.Spend)
 	}
-	if !ran {
+	if rows == 0 {
 		b.WriteString("No ticket had a run.\n")
 		return
 	}
+	openRows(b, rows)
 	b.WriteString("Each ticket with a run in the period, with what agents spent on it and its pull requests over its whole life. A pull request linked to no ticket has no budget.\n\n")
 	b.WriteString("| Ticket | State | Spend | Budget | Used |\n|---|---|---|---|---|\n")
 	for _, r := range repos {
 		for _, t := range r.Spend {
 			// The platforms send /issues/<n> of a pull request on to the pull request.
 			fmt.Fprintf(b, "| [%s %s](%s/%s/issues/%d) %s | %s | ~$%.2f | %s | %s |\n", r.Name, t.Ref(), strings.TrimRight(serverURL, "/"), r.Name, t.Number,
-				oneLine(strings.ReplaceAll(t.Title, "|", `\|`)), t.State(), t.SpendUSD, t.BudgetText(), t.ShareText())
+				cell(t.Title), t.State(), t.SpendUSD, t.BudgetText(), t.ShareText())
 		}
 	}
+	closeRows(b)
 }
+
+// openRows starts a collapsed block labelled with the number of rows of its table, and closeRows ends
+// it. The blank lines let the platform render the Markdown inside.
+func openRows(b *strings.Builder, rows int) {
+	label := "1 row"
+	if rows != 1 {
+		label = fmt.Sprintf("%d rows", rows)
+	}
+	b.WriteString("<details><summary>" + label + "</summary>\n\n")
+}
+
+func closeRows(b *strings.Builder) { b.WriteString("\n</details>\n") }
 
 // renderRefinement writes the refiner's activity per repository and in total; a repository that
 // could not be read shows its error and stays out of the total.
@@ -373,7 +356,7 @@ func renderRefinement(b *strings.Builder, repos []Repo) {
 	var total Refinement
 	for _, r := range repos {
 		if r.Err != nil {
-			fmt.Fprintf(b, "| %s | could not be read: %s | | | |\n", r.Name, oneLine(r.Err.Error()))
+			fmt.Fprintf(b, "| %s | could not be read: %s | | | |\n", r.Name, cell(r.Err.Error()))
 			continue
 		}
 		total = total.add(r.Refining)
@@ -391,7 +374,7 @@ func renderChallenges(b *strings.Builder, repos []Repo) {
 	var total Challenges
 	for _, r := range repos {
 		if r.Err != nil {
-			fmt.Fprintf(b, "| %s | could not be read: %s | | | | | |\n", r.Name, oneLine(r.Err.Error()))
+			fmt.Fprintf(b, "| %s | could not be read: %s | | | | | |\n", r.Name, cell(r.Err.Error()))
 			continue
 		}
 		total = total.Add(r.Challenges)
@@ -400,23 +383,47 @@ func renderChallenges(b *strings.Builder, repos []Repo) {
 	fmt.Fprintf(b, "| **All** | %s |\n", total.Cells())
 }
 
-// renderOutcomes writes the outcomes per repository and in total, then the breakdown of the reviewer's
-// runs of each repository; a repository that could not be read shows its error and stays out of the
-// total.
+// renderOutcomes writes the outcomes, collapsed: a row per measure and a column per repository, with one
+// for all of them when there are several, then the breakdown of the reviewer's runs of each repository.
+// The column of a repository that could not be read holds its error, and stays out of the total.
 func renderOutcomes(b *strings.Builder, repos []Repo, serverURL string) {
-	b.WriteString("\n## Outcomes\n\nQuestion rounds and the ones a plain `ok` answered, budget raises and runs refused at the budget, the review count, the blocking findings of the reviewer's reviews by class, and the failed runs by cause, as the engine recorded them (see `harness stats --by outcome`).\n\n")
-	b.WriteString("| Repository | " + stats.OutcomeColumns + " |\n|---|" + strings.Repeat("---|", strings.Count(stats.OutcomeColumns, "|")+1) + "\n")
 	var total stats.Outcome
+	names := []string{"Measure"}
 	for _, r := range repos {
-		if r.Err != nil {
-			fmt.Fprintf(b, "| %s | could not be read: %s |%s\n", r.Name, oneLine(r.Err.Error()), strings.Repeat(" |", strings.Count(stats.OutcomeColumns, "|")))
-			continue
+		names = append(names, r.Name)
+		if r.Err == nil {
+			total = total.Add(r.Outcomes)
 		}
-		total = total.Add(r.Outcomes)
-		fmt.Fprintf(b, "| %s | %s |\n", r.Name, r.Outcomes.Cells())
 	}
-	fmt.Fprintf(b, "| **All** | %s |\n", total.Cells())
+	several := len(repos) > 1
+	if several {
+		names = append(names, "All")
+	}
+	measures := total.Measures()
+
+	b.WriteString("\n## Outcomes\n\n")
+	openRows(b, len(measures))
+	b.WriteString("Question rounds and the ones a plain `ok` answered, budget raises and runs refused at the budget, the review count, the blocking findings of the reviewer's reviews by class, and the failed runs by cause, as the engine recorded them (see `harness stats --by outcome`).\n\n")
+	fmt.Fprintf(b, "| %s |\n|%s\n", strings.Join(names, " | "), strings.Repeat("---|", len(names)))
+	for i, m := range measures {
+		cells := []string{m.Name}
+		for _, r := range repos {
+			switch {
+			case r.Err == nil:
+				cells = append(cells, r.Outcomes.Measures()[i].Value)
+			case i == 0:
+				cells = append(cells, "could not be read: "+cell(r.Err.Error()))
+			default:
+				cells = append(cells, "")
+			}
+		}
+		if several {
+			cells = append(cells, m.Value)
+		}
+		fmt.Fprintf(b, "| %s |\n", strings.Join(cells, " | "))
+	}
 	renderReviewerRuns(b, repos, serverURL)
+	closeRows(b)
 }
 
 // renderReviewerRuns writes one line per repository with the breakdown of its reviewer's runs, each
@@ -445,37 +452,10 @@ func renderReviewerRuns(b *strings.Builder, repos []Repo, serverURL string) {
 	}
 }
 
-// renderProblems writes the problems the agents of each repository reported, grouped as in
-// `harness stats` (FR-10); a repository that could not be read shows its error.
-func renderProblems(b *strings.Builder, repos []Repo, serverURL string) {
-	b.WriteString("\n## Problems\n\nWhat the agents reported about the harness on `PROBLEM:` lines, per repository: identical texts form one group (see `harness stats --by problem`).\n\n")
-	cols := strings.Count(stats.ProblemColumns, "|") + 1
-	reported, unread := false, false
-	for _, r := range repos {
-		reported, unread = reported || (r.Err == nil && len(r.Problems) > 0), unread || r.Err != nil
-	}
-	if !reported {
-		b.WriteString(stats.NoProblems + "\n")
-		if !unread {
-			return
-		}
-		b.WriteString("\n")
-	}
-	b.WriteString("| Repository | " + stats.ProblemColumns + " |\n|---|" + strings.Repeat("---|", cols) + "\n")
-	for _, r := range repos {
-		if r.Err != nil {
-			fmt.Fprintf(b, "| %s | could not be read: %s |%s\n", r.Name, oneLine(r.Err.Error()), strings.Repeat(" |", cols-1))
-			continue
-		}
-		for _, p := range r.Problems {
-			fmt.Fprintf(b, "| %s | %s |\n", r.Name, p.Cells(serverURL, r.Name))
-		}
-	}
-}
-
-func (r Repo) sum() AgentRuns {
+// sum adds up the runs of every agent.
+func sum(runs map[string]AgentRuns) AgentRuns {
 	var s AgentRuns
-	for _, a := range r.Runs {
+	for _, a := range runs {
 		s = s.add(a)
 	}
 	return s
@@ -502,6 +482,17 @@ func sortedKeys[V any](m map[string]V) []string {
 }
 
 func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
+
+// markup is what escape neutralises. A backslash is escaped too, else one before a backtick would undo
+// the backtick's own.
+var markup = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", `\`, `\\`, "`", "\\`")
+
+// escape is a title or an error as text, on one line: no HTML in it can end a collapsed block, and no
+// code span opens in it, where an entity would show as written.
+func escape(s string) string { return markup.Replace(oneLine(s)) }
+
+// cell is escape for a table cell.
+func cell(s string) string { return strings.ReplaceAll(escape(s), "|", `\|`) }
 
 // Sink is the repository the digest is posted to (ai-harness).
 type Sink interface {

@@ -290,14 +290,14 @@ func renderReleases(b *strings.Builder, repos []Repo) {
 // summary is the line that gives the waiting entries and the last release.
 func (r *Releases) summary() string {
 	if r.CountErr != nil {
-		return "The entries that wait for a release could not be counted: " + oneLine(r.CountErr.Error()) + ". " + r.lastText()
+		return "The entries that wait for a release could not be counted: " + escape(r.CountErr.Error()) + ". " + r.lastText()
 	}
 	n := r.Waiting()
 	switch {
 	case n == 0:
 		return "Nothing waits for a release. " + r.lastText()
 	case r.Err != nil:
-		return fmt.Sprintf("%s for a release; the last release could not be read: %s.", entries(n), oneLine(r.Err.Error()))
+		return fmt.Sprintf("%s for a release; the last release could not be read: %s.", entries(n), escape(r.Err.Error()))
 	case r.Last == "":
 		return fmt.Sprintf("%s for a release; there is no release yet.", entries(n))
 	}
@@ -308,7 +308,7 @@ func (r *Releases) summary() string {
 func (r *Releases) lastText() string {
 	switch {
 	case r.Err != nil:
-		return "The last release could not be read: " + oneLine(r.Err.Error()) + "."
+		return "The last release could not be read: " + escape(r.Err.Error()) + "."
 	case r.Last == "":
 		return "There is no release yet."
 	}

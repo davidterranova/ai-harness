@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/cihandoff"
-	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/nextactions"
 )
 
@@ -35,27 +34,19 @@ type HandoffError struct {
 	Err        error
 }
 
-// handoffSource is what the list reads: the per-run cache for the pull requests and their comments,
-// the source for the default branch.
-type handoffSource interface {
-	ListMergedPullRequests(ctx context.Context) ([]forge.PullRequest, error)
-	ListComments(ctx context.Context, number int64) ([]forge.Comment, error)
-}
-
 // waitingHandoffs lists the waiting handoffs of every merged pull request, by number. A pull request
 // that cannot be read becomes an error entry, and the others are still listed.
-func waitingHandoffs(ctx context.Context, prs handoffSource, src Source, bot string) ([]HandoffEntry, []HandoffError) {
-	merged, err := prs.ListMergedPullRequests(ctx)
+func waitingHandoffs(ctx context.Context, src *Cache, bot string) ([]HandoffEntry, []HandoffError) {
+	merged, err := src.ListMergedPullRequests(ctx)
 	if err != nil {
 		return nil, []HandoffError{{Err: fmt.Errorf("list merged pull requests: %w", err)}}
 	}
-	merged = append([]forge.PullRequest(nil), merged...)
 	sort.SliceStable(merged, func(i, j int) bool { return merged[i].Number < merged[j].Number })
 	var tree *cihandoff.Tree
 	var out []HandoffEntry
 	var errs []HandoffError
 	for _, pr := range merged {
-		comments, err := prs.ListComments(ctx, pr.Number)
+		comments, err := src.ListComments(ctx, pr.Number)
 		if err != nil {
 			errs = append(errs, HandoffError{Number: pr.Number, Title: pr.Title, URL: pr.URL, Err: fmt.Errorf("list comments of #%d: %w", pr.Number, err)})
 			continue
@@ -93,21 +84,21 @@ func renderHandoffs(b *strings.Builder, repos []Repo) bool {
 	if !any {
 		return false
 	}
-	b.WriteString("\n**CI changes never applied**: merged pull requests handed them over, and the default branch does not hold them. Apply each in a pull request of your own.\n\n")
+	b.WriteString("\n" + handoffsHeading + ": merged pull requests handed them over, and the default branch does not hold them. Apply each in a pull request of your own.\n\n")
 	for _, r := range repos {
 		for _, h := range r.Handoffs {
 			what := fmt.Sprintf("digest `%s`", h.Digest)
 			if h.Digest == "" {
 				what = "too large to show"
 			}
-			fmt.Fprintf(b, "- [%s#%d](%s) %s: %s, in %s (%s)\n", r.Name, h.Number, h.URL, oneLine(h.Title), quoteAll(h.Files), h.Where, what)
+			fmt.Fprintf(b, "- [%s#%d](%s) %s: %s, in %s (%s)\n", r.Name, h.Number, h.URL, escape(h.Title), quoteAll(h.Files), h.Where, what)
 		}
 		for _, e := range r.HandoffErrors {
 			if e.Number == 0 {
-				fmt.Fprintf(b, "- %s: could not be read: %s\n", r.Name, oneLine(e.Err.Error()))
+				fmt.Fprintf(b, "- %s: could not be read: %s\n", r.Name, escape(e.Err.Error()))
 				continue
 			}
-			fmt.Fprintf(b, "- [%s#%d](%s) %s: could not be read: %s\n", r.Name, e.Number, e.URL, oneLine(e.Title), oneLine(e.Err.Error()))
+			fmt.Fprintf(b, "- [%s#%d](%s) %s: could not be read: %s\n", r.Name, e.Number, e.URL, escape(e.Title), escape(e.Err.Error()))
 		}
 	}
 	return true

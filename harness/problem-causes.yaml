@@ -1,0 +1,53 @@
+# The known causes of the agents' `PROBLEM:` lines (#755). The weekly digest shows the lines of one
+# cause as one row, with its state, and `harness validate` checks this file. How to add a cause:
+# docs/usage/limits-and-cost.md, "Known causes of problem lines".
+#
+# Each entry has:
+#   name   what the digest shows; unique
+#   texts  pieces of problem lines that identify the cause; one is enough to match, whatever the case
+#          and the spacing
+#   fix    the ai-harness ticket or pull request that fixes the cause; leave it out while there is none
+#
+# The order matters: a line goes to the first entry that matches, so put a narrow entry before a broad
+# one. A text names the cause, not a symptom that other causes share: `exit 127` alone also matches a
+# missing command, and would hide it under a fixed cause. `harness stats --by problem` lists the exact
+# lines to take the texts from.
+causes:
+  - name: Unix sockets refused in the check sandbox
+    texts:
+      - "unix sockets refused in the check sandbox"
+      - "unix sockets are refused in the check sandbox"
+      - "unix sockets were refused in the check sandbox"
+      - "the check sandbox refuses unix sockets"
+      - "the check sandbox refused unix sockets"
+    fix: 470
+  - name: The harness-scout subagent starts with no tools
+    texts:
+      - "harness-scout subagent starting with no tools"
+      - "harness-scout` subagent starting with no tools"
+      - "harness-scout subagent started with no tools"
+      - "harness-scout` subagent started with no tools"
+      - "harness-scout subagent starts with no tools"
+      - "harness-scout` subagent starts with no tools"
+      - "harness-scout subagent with no tools"
+      - "harness-scout` subagent with no tools"
+      - "harness-scout subagent has no tools"
+      - "harness-scout` subagent has no tools"
+      - "harness-scout has no tools"
+      - "harness-scout` has no tools"
+    fix: 468
+  - name: Every Bash call fails with exit 127 on the sandbox shell prefix
+    texts:
+      - "exit 127 on the sandbox shell prefix"
+      - "sandbox shell prefix made every bash call fail"
+      - "sandbox shell prefix makes every bash call fail"
+      - "sandbox shell prefix fails with exit 127"
+      - "sandbox shell prefix failed with exit 127"
+    fix: 467
+  - name: No Claude login or network in an agent run
+    texts:
+      - "no claude login"
+      - "need a claude login"
+      - "needs a claude login"
+      - "without a claude login"
+    fix: 654

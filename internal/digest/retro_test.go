@@ -106,7 +106,7 @@ func TestRetroEvidence(t *testing.T) {
 		Open:     []forge.Issue{{Number: 3, Title: "Trim the reviewer prompt"}},
 		Failures: failures(tickets, comments, since, to),
 		Fixes:    fixComments(comments, "ai-bot", since, to),
-		Problems: []stats.Problem{{Text: "no shell", Runs: 1, Places: []stats.Place{{Number: 12, Comment: 5}}}},
+		Problems: []Problem{{Texts: []string{"no shell"}, Runs: []ProblemRun{{Place: stats.Place{Number: 12, Comment: 5}}}}},
 	}
 	if len(r.Failures) != 2 || r.Failures[0].FirstLine != "**ai-harness**: the `implementer` agent timed out." || r.Failures[1].FirstLine != "" {
 		t.Fatalf("failures %+v", r.Failures)

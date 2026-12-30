@@ -3,6 +3,7 @@ package dispatch
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"strings"
@@ -352,5 +353,48 @@ func TestRetroNote(t *testing.T) {
 	}
 	if _, ok, _ := usage.Read(mem.Comments[retroDigest][0]); ok {
 		t.Error("a note without a run carries a run")
+	}
+}
+
+// #755 AC-15, TD-8, TD-9: the task lists the known causes with their state, runs, texts and links, then
+// every unmatched text, and says that a fixed cause is not proposed again, also when the lists are cut.
+func TestRetroTaskListsTheKnownCauses(t *testing.T) {
+	in := retroInput()
+	in.Causes = []RetroCause{
+		{Name: "No shell", State: "open", Texts: []string{"no bash", "the shell is missing"}, Links: []string{"L1", "L2", "L3", "L4"}},
+		{Name: "Scout has no tools", State: "fixed by [#468](https://git/issues/468)", Texts: []string{"scout: no tools"}, Links: []string{"L5"}},
+	}
+	in.Problems = nil
+	for i := range 12 {
+		in.Problems = append(in.Problems, RetroProblem{Text: fmt.Sprintf("text %02d", i), Links: []string{"U"}})
+	}
+	const rule = "A cause marked fixed must not be proposed again."
+	text := retroTask(in, 7).String()
+	last := -1
+	for _, want := range []string{rule, "## Known causes of the week's `PROBLEM:` lines",
+		"- No shell · open · 4 run(s)\n  - Texts:\n    - no bash\n    - the shell is missing\n  - Links: L1 L2 L3 L4\n",
+		"- Scout has no tools · fixed by [#468](https://git/issues/468) · 1 run(s)\n  - Texts:\n    - scout: no tools\n  - Links: L5\n",
+		"## `PROBLEM:` lines of the week with no known cause", "- text 00 (1 run(s): U)", "- text 11 (1 run(s): U)"} {
+		at := strings.Index(text, want)
+		if at <= last {
+			t.Errorf("the task misses %q, or has it out of order:\n%s", want, text)
+		}
+		last = at
+	}
+	if strings.Contains(text, "could not be read") {
+		t.Errorf("the task says a list could not be read:\n%s", text)
+	}
+
+	in.CausesNote = "The list of known causes could not be read: entry 2"
+	in.Digest = strings.Repeat("the digest ", 2000)
+	for i := range in.Problems {
+		in.Problems[i].Text = strings.Repeat("long ", 500)
+	}
+	cut, wasCut, err := retroTask(in, 7).fit(12000)
+	if err != nil || !wasCut || !strings.Contains(cut, rule) || !strings.Contains(cut, in.CausesNote) {
+		t.Errorf("cut = %t, %v; want a cut task that keeps the rule and the note:\n%s", wasCut, err, cut)
+	}
+	if (RetroInput{Causes: in.Causes}).Quiet() {
+		t.Error("a week with a known cause is quiet")
 	}
 }

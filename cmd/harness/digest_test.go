@@ -40,7 +40,7 @@ func (commentFails) Comment(context.Context, int64, string) (forge.Comment, erro
 // TestRetroStep holds the order of the retro's skips and its failures: none changes the digest or the
 // result of `harness digest` (FR-4, FR-11, FR-12, FR-13, EC-10, EC-11, EC-12, NFR-3).
 func TestRetroStep(t *testing.T) {
-	busy := digest.Repo{Name: "o/r", Problems: []stats.Problem{{Text: "no shell", Runs: 3, Places: []stats.Place{{Number: 3, Comment: 1}}}}}
+	busy := digest.Repo{Name: "o/r", Problems: []digest.Problem{{Texts: []string{"no shell"}, Runs: []digest.ProblemRun{{Place: stats.Place{Number: 3, Comment: 1}}}}}}
 	tests := []struct {
 		name        string
 		repo        digest.Repo

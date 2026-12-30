@@ -52,6 +52,9 @@ type Fixture struct {
 	// added to a pull request: how a platform creates one is its own (a review on Gitea, a pull
 	// request comment on GitHub), and the port has no call for it. Nil skips the line comments check.
 	LineComment func(t *testing.T, pull int64, path string, line int, body string)
+	// Reopen opens a closed issue again, as a person does on the platform: the port has no call for
+	// it. Nil skips the closing date of a reopened issue.
+	Reopen func(t *testing.T, number int64)
 	// Admin is the same repository with the operator's administration. Nil skips the checks of
 	// Admin's operations.
 	Admin forge.Admin
@@ -82,6 +85,7 @@ func Run(t *testing.T, setup func(t *testing.T) Fixture) {
 		run  func(t *testing.T, f Fixture)
 	}{
 		{"issues", checkIssues},
+		{"closing date", checkClosingDate},
 		{"label filter", checkLabelFilter},
 		{"missing issue", checkMissingIssue},
 		{"exclusive labels", checkExclusiveLabels},
@@ -428,6 +432,52 @@ func checkIssues(t *testing.T, f Fixture) {
 	eventually(t, "a closed issue is listed among the closed issues only", func() bool {
 		return !listed(t, f, created.Number, true) && listed(t, f, created.Number, false)
 	})
+}
+
+// checkClosingDate reads the closing date of an issue: none while it is open, a recent one in UTC once
+// it is closed, in the list as in the issue, which closing it again keeps, and none once it is
+// reopened.
+func checkClosingDate(t *testing.T, f Fixture) {
+	ctx := context.Background()
+	number := newIssue(t, f).Number
+	closedAt := func() time.Time {
+		t.Helper()
+		is, err := f.Forge.GetIssue(ctx, number)
+		must(t, err, "get issue")
+		return is.ClosedAt
+	}
+	if at := closedAt(); !at.IsZero() {
+		t.Errorf("an open issue has the closing date %s", at)
+	}
+
+	must(t, f.Forge.CloseIssue(ctx, number), "close issue")
+	first := closedAt()
+	// An hour covers the difference between a live platform's clock and this one.
+	if first.Location() != time.UTC || time.Since(first).Abs() > time.Hour {
+		t.Errorf("closing date %s of an issue closed now, want a recent one in UTC", first)
+	}
+	must(t, f.Forge.CloseIssue(ctx, number), "close a closed issue")
+	if at := closedAt(); !at.Equal(first) {
+		t.Errorf("closing a closed issue moved its closing date from %s to %s", first, at)
+	}
+	eventually(t, "the list of closed issues gives the closing date", func() bool {
+		all, err := f.Forge.ListIssues(ctx, forge.ListFilter{})
+		must(t, err, "list issues")
+		return slices.ContainsFunc(all, func(is forge.Issue) bool { return is.Number == number && is.ClosedAt.Equal(first) })
+	})
+
+	if f.Reopen == nil {
+		t.Log("no way to reopen an issue: the closing date of a reopened one is not checked")
+		return
+	}
+	f.Reopen(t, number)
+	if at := closedAt(); !at.IsZero() {
+		t.Errorf("a reopened issue has the closing date %s", at)
+	}
+	must(t, f.Forge.CloseIssue(ctx, number), "close a reopened issue")
+	if at := closedAt(); at.Before(first) {
+		t.Errorf("an issue closed again has the closing date %s, before its first one %s", at, first)
+	}
 }
 
 // listLag is how long a list may trail a write (forge.Issues.ListIssues).

@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/cihandoff"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/dispatch"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
 )
@@ -58,10 +59,10 @@ func mergedPull(mem *forge.Memory, author, base, title, body string) forge.PullR
 	return mem.Pulls[i]
 }
 
-func collectRepo(t *testing.T, src Source) Repo {
+func collectRepo(t *testing.T, src dispatch.Forge) Repo {
 	t.Helper()
 	from, to := period()
-	r := Collect(context.Background(), "homelab/h", src, "ai-bot", budgets{}, nil, from, to, discard)
+	r := collect(context.Background(), "homelab/h", src, "ai-bot", budgets{}, nil, from, to, discard)
 	if r.Err != nil {
 		t.Fatal(r.Err)
 	}
@@ -70,7 +71,7 @@ func collectRepo(t *testing.T, src Source) Repo {
 
 func render(r Repo) string {
 	from, to := period()
-	return Render([]Repo{r}, from, to, "https://git/")
+	return renderAll([]Repo{r}, from, to, "https://git/")
 }
 
 func TestDigestListsWaitingHandoffs(t *testing.T) {
@@ -279,7 +280,7 @@ func TestDigestNamesAnUnreadablePullRequest(t *testing.T) {
 	fine := mergedPull(mem, "ai-bot", "main", "Fine", shown(change(".gitea/workflows/b.yaml", "old", "new")))
 	mem.SetFile("main", ".gitea/workflows/b.yaml", "# head\nold\n# tail\n")
 	from, to := period()
-	r := Collect(context.Background(), "homelab/h", failingPullComments{mem, broken.Number}, "ai-bot", budgets{}, nil, from, to, discard)
+	r := collect(context.Background(), "homelab/h", failingPullComments{mem, broken.Number}, "ai-bot", budgets{}, nil, from, to, discard)
 	out := render(r)
 	for _, want := range []string{
 		"- [homelab/h#" + num(broken) + "](" + broken.URL + ") Broken: could not be read: list comments of #" + num(broken) + ": HTTP 502",
