@@ -79,9 +79,8 @@ type Ticket struct {
 	// Waiting are the CI handoffs of the merged pull requests of a closed ticket that wait for a human
 	// (Pulls.Waiting); on a pull request's block, only that pull request's.
 	Waiting []Waiting
-	// WaitsFor are the open issues that keep `/ai start` from moving the ticket, a part of a split
-	// ticket (see WaitsFor). Empty when none does.
-	WaitsFor []int64
+	// Blocked are the open issues that block the ticket before the work starts (FillBlocked).
+	Blocked Blocked
 	// ReviewStop is set while the ticket is stopped at the review round cap: the block then lists the
 	// command that grants more rounds (FillReviewStop). Nil otherwise.
 	ReviewStop *ReviewStop
@@ -170,8 +169,8 @@ func writeOpen(b *strings.Builder, t Ticket) {
 	if t.split() {
 		b.WriteString("\nIt is split: it waits for its parts, and closes on its own once they are done.\n")
 	}
-	if len(t.WaitsFor) > 0 {
-		fmt.Fprintf(b, "\n⏳ It waits for %s, the open issues that block it: `/ai start` moves it only once they are closed or the dependency is removed.\n", Refs(t.WaitsFor))
+	if t.startHeld() {
+		fmt.Fprintf(b, "\n⏳ It waits for %s, the open issues that block it: `/ai start` moves it only once they are closed or the dependency is removed.\n", Refs(t.Blocked.By))
 	}
 	writeCommands(b, t)
 	writeStateLine(b, t)

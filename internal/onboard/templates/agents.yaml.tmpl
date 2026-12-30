@@ -29,8 +29,10 @@ on:
 # The issue events of one ticket share a group: one run in progress and one waiting, the newest, which
 # reads the ticket's state when it starts. A run in progress is never cancelled. Every other event has a
 # group of its own, so each comment, review and closed pull request gets its run.
+# This block takes at most 255 characters (keys and values as YAML, comments left out): a platform stores
+# it in a column of that size, and with a longer one creates no run at all, which only its log says.
 concurrency:
-  group: ${{ github.event_name == 'issues' && format('agents-issue-{0}', github.event.issue.number) || format('agents-{0}-{1}-{2}', github.event_name, github.event.comment.id || github.event.review.id || github.event.pull_request.number, github.run_id) }}
+  group: ${{ format('agents-{0}-{1}', github.event_name, github.event.comment.id || github.event.review.id || github.event.issue.number || format('{0}-{1}', github.event.pull_request.number, github.run_id)) }}
   cancel-in-progress: false
 
 jobs:

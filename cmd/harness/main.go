@@ -245,7 +245,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 		if *sender != "" && !strings.EqualFold(*sender, bot) {
 			actor = workflow.ActorHuman
 		}
-		res, err := svc.SyncIssue(ctx, *issue, actor, true)
+		res, err := eng.syncIssue(ctx, svc, *next, bot, *issue, actor)
 		if err != nil {
 			return err
 		}

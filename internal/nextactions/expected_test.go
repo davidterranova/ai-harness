@@ -220,7 +220,7 @@ func TestBlockNamedCases(t *testing.T) {
 			}},
 		{name: "AC-14 a blocked Todo stays, and no engine start is promised", ref: f11, state: "todo", autonomy: auto, waits: []int64{7},
 			check: func(t *testing.T, b, e, o string) {
-				if !strings.Contains(e, "the ticket stays in **Todo** until #7 are closed or the dependency is removed") || strings.Contains(b, "engine starts") {
+				if !strings.Contains(o, "- `/ai start`: move the ticket to **In Progress**. **Then:** the ticket stays in **Todo**, and no agent runs: #7 blocks it.") || strings.Contains(b, "engine starts") {
 					t.Errorf("block:\n%s", b)
 				}
 			}},
@@ -265,7 +265,7 @@ func TestBlockNamedCases(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			w, st := catState(t, tc.ref, tc.state)
 			// The steps of a ticket that waits for a person; TestTheBlockFollowsTheLabel has the others.
-			tk := Ticket{Workflow: w, State: st, Open: true, Labels: append([]string{LabelNeedsYou}, tc.labels...), Plans: planner, Autonomy: tc.autonomy, WaitsFor: tc.waits}
+			tk := Ticket{Workflow: w, State: st, Open: true, Labels: append([]string{LabelNeedsYou}, tc.labels...), Plans: planner, Autonomy: tc.autonomy, Blocked: Blocked{By: tc.waits}}
 			if tc.approval != nil {
 				tk.Approval = tc.approval(w)
 			}
