@@ -90,7 +90,7 @@ func TestOwnAgentsWorkflowRunsOnAClosedIssueAndPullRequest(t *testing.T) {
 }
 
 // checkCloseTriggers checks that an agents workflow runs on a closed issue and, through
-// pull_request_target only, on a closed pull request, and that its job does not skip the latter.
+// pull_request_target only, on a closed pull request, and that its first job does not skip the latter.
 func checkCloseTriggers(t *testing.T, src string) {
 	t.Helper()
 	var doc struct {
@@ -115,7 +115,12 @@ func checkCloseTriggers(t *testing.T, src string) {
 	if _, ok := doc.On["pull_request"]; ok {
 		t.Errorf("the workflow runs on pull_request, which reads it from the pull request's own version")
 	}
-	if cond := doc.Jobs["dispatch"].If; !strings.Contains(cond, "github.event_name == 'pull_request_target'") {
+	// The first job decides which events count: `plan`, or `dispatch` in a workflow without a decision.
+	first, ok := doc.Jobs["plan"]
+	if !ok {
+		first = doc.Jobs["dispatch"]
+	}
+	if cond := first.If; !strings.Contains(cond, "github.event_name == 'pull_request_target'") {
 		t.Errorf("the job skips a pull request the bot merged: if: %s", cond)
 	}
 }
