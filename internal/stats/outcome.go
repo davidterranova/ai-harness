@@ -607,16 +607,54 @@ func (o Outcome) Add(p Outcome) Outcome {
 	return o
 }
 
+// Measure is one outcome count: its name and its value, as Markdown.
+type Measure struct{ Name, Value string }
+
+// Measures are the outcome counts, in the order every table shows them: a column each in `harness
+// stats` (OutcomeColumns, Cells), a row each in the digest.
+func (o Outcome) Measures() []Measure {
+	n := strconv.Itoa
+	return []Measure{
+		{"Question rounds", n(o.QuestionRounds)},
+		{"Questions", n(o.Questions)},
+		{"`ok` rounds", n(o.OKRounds)},
+		{"Budget raises", n(o.BudgetRaises)},
+		{"Added", o.addedCell()},
+		{"Refused at budget", n(o.BudgetRefused)},
+		{"Review rounds", n(o.ReviewRounds)},
+		{"Approvals", n(o.Approvals)},
+		{"Stops at cap", n(o.ReviewStops)},
+		{"Grants", n(o.Grants)},
+		{"Granted rounds", n(o.GrantedRounds)},
+		{"Fix rounds", n(o.Restarts)},
+		{"Reviewed tickets", n(o.ReviewedTickets)},
+		{"Blocking findings", n(o.Findings)},
+		{"By class", o.ClassCell()},
+		{"Failed runs", n(o.FailedRuns)},
+		{"Failed by cause", o.causeCell()},
+		{"Commands", n(o.Commands())},
+		{"Commands by verb", countsCell(o.CommandsByVerb)},
+		{"Refused commands", n(o.RefusedCommands())},
+		{"Refused by verb", countsCell(o.RefusedByVerb)},
+		{"Tickets with a command", n(o.CommandTickets)},
+	}
+}
+
 // OutcomeColumns are the headers of the outcome counts, in the order of Cells.
-const OutcomeColumns = "Question rounds | Questions | `ok` rounds | Budget raises | Added | Refused at budget | Review rounds | Approvals | Stops at cap | Grants | Granted rounds | Fix rounds | Reviewed tickets | Blocking findings | By class | Failed runs | Failed by cause | Commands | Commands by verb | Refused commands | Refused by verb | Tickets with a command"
+var OutcomeColumns = joinMeasures(Outcome{}, func(m Measure) string { return m.Name })
 
 // Cells are the outcome counts as Markdown cells, in the order of OutcomeColumns.
 func (o Outcome) Cells() string {
-	return fmt.Sprintf("%d | %d | %d | %d | %s | %d | %d | %d | %d | %d | %d | %d | %d | %d | %s | %d | %s | %d | %s | %d | %s | %d",
-		o.QuestionRounds, o.Questions, o.OKRounds, o.BudgetRaises, o.addedCell(), o.BudgetRefused,
-		o.ReviewRounds, o.Approvals, o.ReviewStops, o.Grants, o.GrantedRounds, o.Restarts, o.ReviewedTickets,
-		o.Findings, o.ClassCell(), o.FailedRuns, o.causeCell(),
-		o.Commands(), countsCell(o.CommandsByVerb), o.RefusedCommands(), countsCell(o.RefusedByVerb), o.CommandTickets)
+	return joinMeasures(o, func(m Measure) string { return m.Value })
+}
+
+// joinMeasures is one part of each measure of o, as the cells of a Markdown row.
+func joinMeasures(o Outcome, part func(Measure) string) string {
+	var cells []string
+	for _, m := range o.Measures() {
+		cells = append(cells, part(m))
+	}
+	return strings.Join(cells, " | ")
 }
 
 // addedCell is the "Added" cell: "~$12.00", with "(2 without amount)" when raises have no amount.

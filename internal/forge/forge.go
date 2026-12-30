@@ -55,6 +55,9 @@ type Issue struct {
 	Labels []string
 	// IsPull is set when the issue is a pull request (Gitea numbers both in one sequence).
 	IsPull bool
+	// ClosedAt is when the issue was last closed, in UTC; the zero time while it is open, reopened
+	// included. Closing a closed issue does not change it.
+	ClosedAt time.Time
 }
 
 // HasLabel reports whether the issue carries a label.

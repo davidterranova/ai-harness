@@ -15,6 +15,7 @@ import (
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/digest"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/dispatch"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/project"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/stats"
 )
@@ -49,59 +50,85 @@ func runDigest(ctx context.Context, args []string, stdout, stderr io.Writer, get
 	if err != nil {
 		return err
 	}
+	return digestJob{
+		start: start, client: homeClient, bot: bot, repo: cfg.Repo, serverURL: cfg.URL, harnessDir: *harnessDir,
+		days: *days, dryRun: *dryRun, noRetro: *noRetro,
+		stdout: stdout, getenv: getenv, log: slog.New(slog.NewTextHandler(stderr, nil)),
+	}.run(ctx)
+}
+
+// digestJob is one `harness digest`, once its flags are read and its forge is open.
+type digestJob struct {
+	start           time.Time // of the job, for its deadline
+	client          forge.Forge
+	bot             string
+	repo, serverURL string
+	harnessDir      string
+	days            int
+	dryRun, noRetro bool
+	stdout          io.Writer
+	getenv          func(string) string
+	log             *slog.Logger
+}
+
+func (j digestJob) run(ctx context.Context) error {
 	to := time.Now()
-	from := to.AddDate(0, 0, -*days)
-	log := slog.New(slog.NewTextHandler(stderr, nil))
-	budgets, err := budgetResolver(ctx, homeClient, bot, *harnessDir, getenv, log)
+	from := to.AddDate(0, 0, -j.days)
+	before := from.AddDate(0, 0, -j.days)
+	// Everything the digest shows is read through one cache; publishing it and the retro use the client.
+	cache := digest.NewCache(j.client)
+	budgets, err := budgetResolver(ctx, j.client, j.bot, j.harnessDir, j.getenv, j.log)
 	if err != nil {
 		return err
 	}
-	repo := digest.Collect(ctx, cfg.Repo, homeClient, bot, budgets, signals{budgets}, from, to, log)
+	budgets.T = cache
+	repo := digest.Collect(ctx, j.repo, cache, j.bot, budgets, signals{budgets}, before, from, to, j.log)
 	dir, err := os.Getwd()
 	if err != nil {
 		return err
 	}
-	repo.Releases = digest.ReadReleases(ctx, os.DirFS(dir), homeClient, log)
-	body := digest.Render([]digest.Repo{repo}, from, to, cfg.URL)
-	if runID := getenv("GITHUB_RUN_ID"); runID != "" {
-		body += fmt.Sprintf("\n<sub>Posted by `harness digest` · [run](%s)</sub>\n", homeClient.RunURL(runID))
+	repo.Releases = digest.ReadReleases(ctx, os.DirFS(dir), j.client, j.log)
+	body := digest.Render([]digest.Repo{repo}, digest.WaitingBefore(ctx, cache, before, from, j.log), from, to, j.serverURL)
+	runID := j.getenv("GITHUB_RUN_ID")
+	if runID != "" {
+		body += fmt.Sprintf("\n<sub>Posted by `harness digest` · [run](%s)</sub>\n", j.client.RunURL(runID))
 	}
 	title := digest.Title(to)
 	var number int64
-	if *dryRun {
-		if _, err := fmt.Fprintf(stdout, "# %s\n\n%s", title, body); err != nil {
+	if j.dryRun {
+		if _, err := fmt.Fprintf(j.stdout, "# %s\n\n%s", title, body); err != nil {
 			return err
 		}
 	} else {
-		is, err := digest.Publish(ctx, homeClient, title, body)
+		is, err := digest.Publish(ctx, j.client, title, body)
 		if err != nil {
 			return err
 		}
-		if _, err := fmt.Fprintf(stdout, "posted #%d: %s\n", is.Number, title); err != nil {
+		if _, err := fmt.Fprintf(j.stdout, "posted #%d: %s\n", is.Number, title); err != nil {
 			return err
 		}
 		number = is.Number
 	}
-	deadline, err := jobDeadline(start, defaultJobTimeout)
+	deadline, err := jobDeadline(j.start, defaultJobTimeout)
 	if err != nil {
 		return err
 	}
 	svc := &dispatch.Service{
-		T: homeClient, Bot: bot, Log: log, Repo: homeClient.Repo(), Dir: dir,
-		RunURL: homeClient.RunURL(getenv("GITHUB_RUN_ID")), RunID: getenv("GITHUB_RUN_ID"),
+		T: j.client, Bot: j.bot, Log: j.log, Repo: j.client.Repo(), Dir: dir,
+		RunURL: j.client.RunURL(runID), RunID: runID,
 		Deadline: deadline, JobTimeout: defaultJobTimeout,
 	}
 	return retroStep{
-		svc: svc, src: homeClient, repo: repo, body: body, digest: number, to: to, serverURL: cfg.URL,
-		off: *noRetro, paused: isTrue(getenv("HARNESS_PAUSED")), dryRun: *dryRun, stdout: stdout,
+		svc: svc, src: j.client, repo: repo, body: body, digest: number, to: to, serverURL: j.serverURL,
+		off: j.noRetro, paused: isTrue(j.getenv("HARNESS_PAUSED")), dryRun: j.dryRun, stdout: j.stdout,
 		plan: func() ([]byte, error) { return os.ReadFile(filepath.Join(dir, digest.PlanFile)) },
 		load: func() (agent.Config, agent.Runner, error) {
-			proj := stats.ReadProject(ctx, homeClient, log)
-			agents, err := retroAgents(*harnessDir, proj)
+			proj := stats.ReadProject(ctx, j.client, j.log)
+			agents, err := retroAgents(j.harnessDir, proj)
 			if err != nil {
 				return agent.Config{}, nil, err
 			}
-			return agents, claudeRunner(agents.Claude, proj.Claude.Auth, os.Environ(), getenv, log), nil
+			return agents, claudeRunner(agents.Claude, proj.Claude.Auth, os.Environ(), j.getenv, j.log), nil
 		},
 	}.run(ctx)
 }

@@ -28,7 +28,7 @@ func TestTheDigestListsTheProblems(t *testing.T) {
 	mem.AddComment(4, "ai-bot", "✅ done\n\n"+rec("1-c1", "implementer", "go version is refused"))
 	mem.AddComment(4, "ai-bot", "✅ done\n\n"+rec("2-c2", "reviewer", "go version is refused", "x` @someone <b>x</b> | `y"))
 	from, to := period()
-	r := Collect(ctx, "homelab/cqrs", mem, "ai-bot", budgets{}, nil, from, to, discard)
+	r := collect(ctx, "homelab/cqrs", mem, "ai-bot", budgets{}, nil, from, to, discard)
 	if r.Err != nil {
 		t.Fatal(r.Err)
 	}
@@ -39,7 +39,7 @@ func TestTheDigestListsTheProblems(t *testing.T) {
 	link := func(i int) string {
 		return "[#4](https://git/homelab/cqrs/issues/4#issuecomment-" + strconv.FormatInt(cs[i].ID, 10) + ")"
 	}
-	out := Render([]Repo{r, {Name: "homelab/gone", Err: errors.New("404 not found")}}, from, to, "https://git/")
+	out := renderAll([]Repo{r, {Name: "homelab/gone", Err: errors.New("404 not found")}}, from, to, "https://git/")
 	for _, want := range []string{
 		"## Problems",
 		"| Repository | Problem | Runs | Agents | Recorded in |\n|---|---|---|---|---|\n",
@@ -56,7 +56,7 @@ func TestTheDigestListsTheProblems(t *testing.T) {
 // TestTheDigestSaysWhenNoRunReportedAProblem holds FR-11 for the digest.
 func TestTheDigestSaysWhenNoRunReportedAProblem(t *testing.T) {
 	from, to := period()
-	out := Render([]Repo{{Name: "homelab/cqrs", ByStatus: map[string]int{}, Runs: map[string]AgentRuns{}}}, from, to, "https://git")
+	out := renderAll([]Repo{{Name: "homelab/cqrs", ByStatus: map[string]int{}, Runs: map[string]AgentRuns{}}}, from, to, "https://git")
 	if !strings.Contains(out, "## Problems\n\n") || !strings.Contains(out, stats.NoProblems) {
 		t.Errorf("digest misses the empty Problems section:\n%s", out)
 	}
