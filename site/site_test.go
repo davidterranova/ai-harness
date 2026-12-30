@@ -479,6 +479,51 @@ func TestNothingIsLoadedFromAnotherHost(t *testing.T) {
 	}
 }
 
+var (
+	locRE     = regexp.MustCompile(`<loc>([^<]*)</loc>`)
+	addressRE = regexp.MustCompile(`(?i)(?:https?:)?//[^\s"'<>()]+`)
+)
+
+// AC-6 of #766: every absolute address of a page or a file of the site is on its public host, and the
+// sitemap lists every page but "not found".
+func TestAbsoluteAddresses(t *testing.T) {
+	const address = "https://harness.kitesize.fr/"
+	files := build(t, nil)
+	var want, got []string
+	for _, name := range htmlPages(files) {
+		if name != "404.html" {
+			want = append(want, address+strings.TrimSuffix(name, "index.html"))
+		}
+	}
+	for _, m := range locRE.FindAllStringSubmatch(files["sitemap.xml"], -1) {
+		got = append(got, m[1])
+	}
+	slices.Sort(want)
+	slices.Sort(got)
+	if !slices.Equal(got, want) {
+		t.Errorf("the sitemap lists %q, want %q", got, want)
+	}
+	for name, text := range files {
+		if strings.HasPrefix(name, "mermaid/") {
+			continue // a file of another project, whose addresses are its own
+		}
+		for _, ref := range addressRE.FindAllString(text, -1) {
+			u, err := url.Parse(ref)
+			if err != nil {
+				continue // no address: an example of the documentation
+			}
+			// A root address of another host is that host's home page, not a page of the site.
+			file := strings.Trim(u.Path, "/")
+			_, isFile := files[file]
+			_, isPage := files[path.Join(file, "index.html")]
+			own := u.Hostname() == "harness.kitesize.fr" || file != "" && (isFile || isPage)
+			if own && ref+"/" != address && !strings.HasPrefix(ref, address) {
+				t.Errorf("%s: the address %q does not start with %s", name, ref, address)
+			}
+		}
+	}
+}
+
 // AC-10: the menu and "On this page" open with HTML alone, on every page, the unknown address included.
 func TestNavigationNeedsNoScript(t *testing.T) {
 	files := build(t, nil)

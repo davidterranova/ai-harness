@@ -1,10 +1,12 @@
 # The documentation site (docs/usage/operators.md, "Makefile targets (this repository)"). Hugo's version
 # is in go.mod, and nowhere else.
+# Where .github/workflows/pages.yaml publishes the site. The custom domain itself is a setting of the
+# GitHub repository.
 baseURL: https://harness.kitesize.fr/
 languageCode: en
 disableHugoGeneratorInject: true
 title: AI Harness
-disableKinds: [section, taxonomy, term, rss, sitemap]
+disableKinds: [section, taxonomy, term, rss]
 
 # The reference is read where it is: no copy, no front matter (TD-1 of #757). A page's address is its
 # path in the repository without .md. docs/plans/ and docs/releases.d/ are not part of the site.

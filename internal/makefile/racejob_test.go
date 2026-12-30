@@ -13,8 +13,9 @@ import (
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/handofftest"
 )
 
-// ciStep is a step of a job of ci.yaml, as far as the checks of the race and site jobs read it.
+// ciStep is a step of a job of a workflow, as far as the checks of the race, site and Pages jobs read it.
 type ciStep struct {
+	With            map[string]any    `yaml:"with"`
 	Name            string            `yaml:"name"`
 	ID              string            `yaml:"id"`
 	Uses            string            `yaml:"uses"`
@@ -25,8 +26,9 @@ type ciStep struct {
 	ContinueOnError any               `yaml:"continue-on-error"`
 }
 
-// ciJob is a job of ci.yaml: its decoded fields, and its node to look for any secret it reads.
+// ciJob is a job of a workflow: its decoded fields, and its node to look for any secret it reads.
 type ciJob struct {
+	Permissions     any               `yaml:"permissions"`
 	RunsOn          any               `yaml:"runs-on"`
 	If              string            `yaml:"if"`
 	Needs           any               `yaml:"needs"`
@@ -46,7 +48,7 @@ func jobNamed(text []byte, name string) (*ciJob, error) {
 		Jobs map[string]yaml.Node `yaml:"jobs"`
 	}
 	if err := yaml.Unmarshal(text, &wf); err != nil {
-		return nil, fmt.Errorf("parse ci.yaml: %w", err)
+		return nil, fmt.Errorf("parse the workflow: %w", err)
 	}
 	node, ok := wf.Jobs[name]
 	if !ok {

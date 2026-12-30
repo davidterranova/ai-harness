@@ -71,6 +71,12 @@ The base images are pulled by `.gitea/scripts/pull-base.sh`, the first step of t
 
 It does not check that the addresses of other sites answer.
 
+**Publishing the site.** The site is at [harness.kitesize.fr](https://harness.kitesize.fr/), on GitHub Pages. The `pages` workflow (`.github/workflows/pages.yaml`) runs on each push to `main` of the GitHub mirror, so a merge reaches the site after the mirror's next sync. It builds the tip of `main` with `make site-check`, then deploys what that command built. It uses no stored secret, and its jobs are skipped on any server or repository other than the mirror.
+
+- **A failed run leaves the published site in place.** Once the cause is fixed, start the run again on GitHub with "Re-run all jobs", which builds the tip of `main` again.
+- **The site never goes back to an older commit.** A newer run cancels an older one, and "Re-run failed jobs" on an old run, which builds nothing, is refused when `main` has moved since.
+- **In the settings of the GitHub repository**, Pages deploys from GitHub Actions, with the custom domain `harness.kitesize.fr`.
+
 **The `race` check.** CI's `race` job (`.gitea/workflows/ci.yaml`) runs `go test -race ./...` on every pull request and every push to `main`, as a status check of its own, `race`. It runs only on the runner labelled `amd64` (the ThinkCentre), never on `ubuntu-latest`: the Pi's kernel cannot run the race detector. While every amd64 slot is busy with agent runs, the check stays pending. It compares the change with the base the validate step uses (`origin/<target branch>` on a pull request, `HEAD~1` on a push). When nothing under `*.go`, `go.mod`, `go.sum` or `.gitea/workflows/ci.yaml` changed, it skips the race run and passes, and its log says so and names the base. When it cannot diff with the base, it runs the race test. A race fails it with the race report (`WARNING: DATA RACE`) and the failing test, and so does a runner where the race detector cannot run (no C compiler, cgo off). A maintainer marks `race` as a required status check in the branch protection of `main`, and only once the job passes on `main`: a race that is already on `main` fails it on every pull request, and gets a ticket of its own first.
 
 ## Opt-in test suites
