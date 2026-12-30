@@ -162,6 +162,10 @@ type PullRequest struct {
 	Author string // login of whoever opened it
 	// Merged is set on a pull request that was merged; such a pull request is not Open.
 	Merged bool
+	// MergeCommit is the full hash of the commit the merge put on the base: the merge commit, the squash
+	// commit, or the last commit of a rebase. Every read of a merged pull request sets it, lists
+	// included; it is "" on one that is not merged, and on one whose platform gives none.
+	MergeCommit string
 	// Draft is set on a pull request that is not ready for review. Set on the one passed to
 	// CreatePullRequest, it opens the pull request as a draft; MarkPullRequestReady clears it.
 	Draft bool

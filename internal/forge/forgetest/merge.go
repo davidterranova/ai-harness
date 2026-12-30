@@ -85,17 +85,36 @@ func checkMerge(t *testing.T, f Fixture) {
 	if got := headOf(t, f, head); got != tip {
 		t.Errorf("the head branch is at %s after the merge, want it kept at %s", got, tip)
 	}
-	eventually(t, "the merged pull request is listed", func() bool {
-		all, err := f.Forge.ListMergedPullRequests(ctx)
-		must(t, err, "list merged pull requests")
-		return slices.ContainsFunc(all, func(p forge.PullRequest) bool { return p.Number == pr.Number })
-	})
+	checkMergeCommit(t, f, pr, base, merged)
 
 	if err := f.Forge.MergeWithCommit(ctx, pr.Number, tip); !errors.Is(err, forge.ErrAlreadyMerged) {
 		t.Errorf("merge a merged pull request: got %v, want ErrAlreadyMerged", err)
 	}
 	if got := headOf(t, f, base); got != merged {
 		t.Errorf("the second merge changed the base: %s, want %s", got, merged)
+	}
+}
+
+// checkMergeCommit covers the merge commit of a pull request just merged (#737): once listed as merged,
+// it is the base's new tip, which the base holds.
+func checkMergeCommit(t *testing.T, f Fixture, pr forge.PullRequest, base, tip string) {
+	t.Helper()
+	ctx := context.Background()
+	var listed forge.PullRequest
+	eventually(t, "the merged pull request is listed", func() bool {
+		all, err := f.Forge.ListMergedPullRequests(ctx)
+		must(t, err, "list merged pull requests")
+		i := slices.IndexFunc(all, func(p forge.PullRequest) bool { return p.Number == pr.Number })
+		if i >= 0 {
+			listed = all[i]
+		}
+		return i >= 0
+	})
+	if listed.MergeCommit != tip {
+		t.Fatalf("the merge commit of #%d is %q, want the base's new tip %s", pr.Number, listed.MergeCommit, tip)
+	}
+	if ok, err := f.Forge.BranchContains(ctx, base, listed.MergeCommit); err != nil || !ok {
+		t.Errorf("the base holds the merge commit: got %t, %v", ok, err)
 	}
 }
 

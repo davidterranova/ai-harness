@@ -33,6 +33,9 @@ type apiPull struct {
 	State    string     `json:"state"`
 	MergedAt *time.Time `json:"merged_at"`
 	User     apiUser    `json:"user"`
+	// MergeCommitSHA is the commit the merge put on the base. On a pull request that is not merged it is
+	// GitHub's trial merge, which no branch holds.
+	MergeCommitSHA string `json:"merge_commit_sha"`
 	// Mergeable is given for a single pull request only, never in a list; null until GitHub has
 	// computed it.
 	Mergeable *bool `json:"mergeable"`
@@ -58,6 +61,9 @@ func (p apiPull) toDomain() forge.PullRequest {
 		Number: p.Number, Title: p.Title, Body: p.Body, URL: p.HTMLURL, Open: p.State == "open",
 		Head: p.Head.Ref, Base: p.Base.Ref, Author: p.User.Login, Merged: p.MergedAt != nil,
 		Draft: p.Draft,
+	}
+	if out.Merged {
+		out.MergeCommit = p.MergeCommitSHA
 	}
 	switch head := p.Head.Repo; {
 	case head == nil:

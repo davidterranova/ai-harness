@@ -119,7 +119,8 @@ func (f *fakeWork) PrepareBranch(_ context.Context, branch, base string) (bool, 
 	if f.prepareErr != nil {
 		return false, f.prepareErr
 	}
-	return f.resumed, nil
+	// A parent branch is on the remote from the approval of its split; resumed is about a ticket's branch.
+	return f.resumed || strings.HasPrefix(branch, "feature/"), nil
 }
 
 func (f *fakeWork) MergeBase(_ context.Context, branch, base string) (gitops.MergeResult, error) {

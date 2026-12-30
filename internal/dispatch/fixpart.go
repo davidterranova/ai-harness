@@ -13,6 +13,7 @@ import (
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/gitops"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/nextactions"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
 )
 
@@ -300,7 +301,7 @@ func (s *Service) finishFixRound(ctx context.Context, is forge.Issue, w workflow
 		return forge.Issue{}, err
 	}
 	if !found {
-		conflicts, err := s.mergeTrunk(ctx, n, parent)
+		conflicts, err := s.mergeTrunk(ctx, trunkMerge{ticket: n, parent: parent})
 		if err != nil {
 			return forge.Issue{}, err
 		}
@@ -401,36 +402,93 @@ func (s *Service) findFixPart(ctx context.Context, number, entry int64) (forge.I
 	return forge.Issue{}, false, nil
 }
 
+// trunkMerge is a merge of the trunk into the parent branch of a split ticket: for a fix round, or for
+// the start of a part whose blockers are missing from the parent branch (#737).
+type trunkMerge struct {
+	ticket int64 // the split ticket
+	parent string
+	// part and blockers are set for the start of a part: the part, and the missing blockers.
+	part     int64
+	blockers []int64
+}
+
+// message is the merge commit's message; "" keeps git's own.
+func (m trunkMerge) message(trunk string) string {
+	if m.part == 0 {
+		return ""
+	}
+	return fmt.Sprintf("Merge %s into %s\n\nBrings in %s, which part #%d waited for.\n\nRefs #%d", trunk, m.parent, nextactions.Refs(m.blockers), m.part, m.part)
+}
+
 // mergeTrunk merges the trunk into the parent branch with the engine's checkout, and pushes a clean
-// merge as it is, trunk CI files included: they are already on the trunk (TD-3). On a conflict the
-// merge is abandoned, the parent branch stays as it is, and the conflicting files are returned.
-func (s *Service) mergeTrunk(ctx context.Context, number int64, parent string) ([]string, error) {
+// merge as it is, never forced, trunk CI files included: they are already on the trunk (TD-3). When the
+// push is rejected because the parent branch moved, it merges again on the new tip, up to maxPushes
+// pushes. On a conflict the merge is abandoned, the parent branch stays as it is, and the conflicting
+// files are returned. A parent branch that holds the trunk's tip is not pushed.
+func (s *Service) mergeTrunk(ctx context.Context, m trunkMerge) ([]string, error) {
 	trunk, err := s.T.DefaultBranch(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("default branch: %w", err)
 	}
+	log := s.Log.With("issue", m.ticket, "branch", m.parent, "trunk", trunk)
+	if m.part != 0 {
+		log = log.With("part", m.part, "blockers", m.blockers)
+	}
 	work := s.States.Work
-	if _, err := work.PrepareBranch(ctx, parent, trunk); err != nil {
-		return nil, fmt.Errorf("check out %s: %w", parent, err)
-	}
-	res, err := work.MergeBase(ctx, parent, trunk)
-	if err != nil {
-		return nil, fmt.Errorf("merge %s into %s: %w", trunk, parent, err)
-	}
-	switch {
-	case len(res.Conflicts) > 0:
-		if err := work.Discard(ctx); err != nil {
-			return nil, fmt.Errorf("abandon the merge of %s into %s: %w", trunk, parent, err)
+	for push := 1; ; push++ {
+		existed, err := work.PrepareBranch(ctx, m.parent, trunk)
+		if err != nil {
+			return nil, fmt.Errorf("check out %s: %w", m.parent, err)
 		}
-		s.Log.Warn("the trunk conflicts with the parent branch; it is not merged", "issue", number, "branch", parent, "files", len(res.Conflicts))
-		return res.Conflicts, nil
-	case res.Merged:
-		if err := work.Push(ctx, parent); err != nil {
-			return nil, fmt.Errorf("push %s: %w", parent, err)
+		if !existed {
+			// The checkout is the trunk's then: a branch that could not be fetched must not pass for one
+			// that holds the trunk.
+			if err := s.requireParentBranch(ctx, m.ticket, m.parent); err != nil {
+				return nil, err
+			}
+			return nil, fmt.Errorf("fetch %s: the branch is on the remote but could not be fetched", m.parent)
 		}
-		s.Log.Info("trunk merged into the parent branch", "issue", number, "branch", parent, "trunk", trunk)
+		res, err := work.MergeBaseAs(ctx, m.parent, trunk, m.message(trunk))
+		if err != nil {
+			return nil, fmt.Errorf("merge %s into %s: %w", trunk, m.parent, err)
+		}
+		switch {
+		case len(res.Conflicts) > 0:
+			if err := work.Discard(ctx); err != nil {
+				return nil, fmt.Errorf("abandon the merge of %s into %s: %w", trunk, m.parent, err)
+			}
+			log.Warn("the trunk conflicts with the parent branch; it is not merged", "files", len(res.Conflicts))
+			return res.Conflicts, nil
+		case !res.Merged:
+			log.Info("the parent branch holds the trunk already")
+			return nil, nil
+		}
+		err = work.Push(ctx, m.parent)
+		switch {
+		case err == nil:
+			log.Info("trunk merged into the parent branch")
+			return nil, nil
+		case errors.Is(err, gitops.ErrPushRefused) || workflowsDenied(err):
+			log.Warn("trunk not merged into the parent branch: the platform refused the push", "error", err)
+			return nil, trunkPushRefused(trunk, m.parent, err)
+		case !gitops.Rejected(err):
+			return nil, fmt.Errorf("push %s: %w", m.parent, err)
+		}
+		log.Warn("push rejected: the parent branch moved", "attempt", push, "error", err)
+		if push == maxPushes {
+			return nil, fmt.Errorf("the parent branch `%s` kept moving: the push of the merge of `%s` was rejected %d times. Use `/ai retry` to try again: %w", m.parent, trunk, push, err)
+		}
 	}
-	return nil, nil
+}
+
+// trunkPushRefused is the error of a merge of the trunk whose push the platform refused: its reason, and
+// what a person does about it.
+func trunkPushRefused(trunk, parent string, err error) error {
+	hint := ""
+	if workflowsDenied(err) {
+		hint = fmt.Sprintf(" `%s` changes a workflow file, which the App the harness acts as can push only with the **Workflows** permission (read and write): see `docs/onboarding.md`.", trunk)
+	}
+	return fmt.Errorf("the platform refused the push of the merge of `%s` into the parent branch `%s`.%s Fix the cause or merge `%s` into `%s` by hand, then comment `/ai retry`. The platform's reason: %w", trunk, parent, hint, trunk, parent, err)
 }
 
 // fixPartBody is the description of a fix part: where it comes from, one acceptance criterion for each

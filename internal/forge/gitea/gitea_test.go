@@ -220,6 +220,28 @@ func TestListMergedPullRequestsKeepsOnlyMergedOnes(t *testing.T) {
 	}
 }
 
+// #737: a merged pull request carries the commit its merge put on the base, and one that is not merged
+// carries none.
+func TestTheMergeCommitOfAPullRequest(t *testing.T) {
+	const sha = "0123456789abcdef0123456789abcdef01234567"
+	for _, tt := range []struct{ name, pull, want string }{
+		{"merged", `{"number":3,"state":"closed","merged":true,"merge_commit_sha":"` + sha + `"}`, sha},
+		{"merged, with none given", `{"number":3,"state":"closed","merged":true,"merge_commit_sha":null}`, ""},
+		{"open", `{"number":3,"state":"open","merged":false,"merge_commit_sha":null}`, ""},
+		{"closed unmerged", `{"number":3,"state":"closed","merged":false,"merge_commit_sha":"` + sha + `"}`, ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var p apiPull
+			if err := json.Unmarshal([]byte(tt.pull), &p); err != nil {
+				t.Fatal(err)
+			}
+			if got := p.toDomain().MergeCommit; got != tt.want {
+				t.Errorf("merge commit %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
 // #623: once the head branch is deleted, Gitea names it only in the head's label; the pull request keeps
 // its branch's name, and is still one of the repository.
 func TestAMergedPullRequestKeepsTheNameOfItsDeletedBranch(t *testing.T) {

@@ -442,6 +442,9 @@ func Rejected(err error) bool {
 	if err == nil {
 		return false
 	}
+	if errors.Is(err, ErrBranchMoved) {
+		return true
+	}
 	msg := strings.ToLower(err.Error())
 	return strings.Contains(msg, "non-fast-forward") || strings.Contains(msg, "fetch first") || strings.Contains(msg, "[rejected]")
 }
@@ -681,12 +684,20 @@ func (r Repo) Push(ctx context.Context, branch string) error {
 	switch {
 	case err == nil:
 		return nil
-	case strings.Contains(err.Error(), "[rejected]"):
+	case strings.Contains(err.Error(), "[rejected]"), lostRace(err):
 		return fmt.Errorf("%w: %w", ErrBranchMoved, err)
 	case strings.Contains(err.Error(), "[remote rejected]"):
 		return fmt.Errorf("%w: %w", ErrPushRefused, err)
 	}
 	return err
+}
+
+// lostRace reports whether the remote rejected a push because another one moved the branch while this one
+// was under way. Git checked the push against the tip it had read, so the remote reports the rejection.
+func lostRace(err error) bool {
+	msg := err.Error()
+	return strings.Contains(msg, "cannot lock ref") && strings.Contains(msg, "but expected") ||
+		strings.Contains(msg, "incorrect old value provided")
 }
 
 // Diffstat summarises the last commit.

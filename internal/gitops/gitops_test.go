@@ -840,6 +840,32 @@ func TestPushTellsAMovedBranchFromARefusal(t *testing.T) {
 	}
 }
 
+// Another push moves the branch while the remote handles this one (#737, EC-8): git checked this push
+// against the tip it had read, so the remote rejects it, and it is still a branch that moved.
+func TestAPushThatLosesARaceOnTheRemoteIsAMovedBranch(t *testing.T) {
+	ctx := context.Background()
+	r := setup(t)
+	pushBranch(t, r, "ai/7-x", "branch.txt", "b\n")
+	origin := filepath.Join(filepath.Dir(r.Dir), "origin.git")
+	// The hook moves the branch to the trunk's tip, as another push done meanwhile would.
+	hook := "#!/bin/sh\nunset GIT_QUARANTINE_PATH\ngit update-ref refs/heads/ai/7-x refs/heads/main\n"
+	if err := os.WriteFile(filepath.Join(origin, "hooks", "pre-receive"), []byte(hook), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(r.Dir, "mine.txt"), []byte("m\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Commit(ctx, "mine"); err != nil {
+		t.Fatal(err)
+	}
+
+	err := r.Push(ctx, "ai/7-x")
+
+	if !errors.Is(err, ErrBranchMoved) || errors.Is(err, ErrPushRefused) || !Rejected(err) {
+		t.Errorf("push that lost a race = %v, want ErrBranchMoved", err)
+	}
+}
+
 // The board-sync job merges a parent branch into the parts' branches in a depth-1 clone that holds
 // neither (#256), the inner parent branch first, then a part of it.
 func TestMergeParentBranchesInADepthOneClone(t *testing.T) {

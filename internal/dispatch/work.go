@@ -542,6 +542,10 @@ func (r *stateRun) execute(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	late, err := r.bringBlockersIn(ctx, branch, base)
+	if err != nil {
+		return err
+	}
 	resumed, err := s.States.Work.PrepareBranch(ctx, branch, base)
 	if err != nil {
 		return err
@@ -554,13 +558,19 @@ func (r *stateRun) execute(ctx context.Context) error {
 		return err
 	}
 	mergedFrom := base
-	if !resumed && strings.Contains(r.is.Body, mergeTrunkMarker) {
-		// The trunk conflicted with the parent branch, so this fix part's first round merges it (FR-7).
+	if !resumed && (late.found() || strings.Contains(r.is.Body, mergeTrunkMarker)) {
+		// The trunk conflicted with the parent branch, now (#737) or when this fix part was opened, so
+		// the part's first round merges it (FR-7).
 		if mergedFrom, err = s.T.DefaultBranch(ctx); err != nil {
 			return fmt.Errorf("default branch: %w", err)
 		}
 		if merge, err = s.States.Work.MergeBase(ctx, branch, mergedFrom); err != nil {
 			return fmt.Errorf("merge %s into %s: %w", mergedFrom, branch, err)
+		}
+		if late.found() && len(merge.Conflicts) > 0 {
+			if err := r.tellTrunkConflict(ctx, late, base, merge.Conflicts); err != nil {
+				return err
+			}
 		}
 	}
 	r.work = &runWork{branch: branch, base: base, mergedFrom: mergedFrom, merge: merge}
