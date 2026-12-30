@@ -1,0 +1,5 @@
+{{- /* A ticket's path, a numbered list: a step of the reader names them in bold and takes the accent
+colour, a step of an agent is grey. The words say who acts, never the colour alone. */ -}}
+<div class="steps">
+{{ strings.TrimSpace .Inner | .Page.RenderString (dict "display" "block") }}
+</div>
