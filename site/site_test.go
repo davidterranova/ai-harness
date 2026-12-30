@@ -855,6 +855,10 @@ func TestSearchPanel(t *testing.T) {
 		`searchPanel.showModal();`, // a modal dialog closes on Escape
 		`searchField.focus();`,
 		`searchPanel.close();`,
+		`if (result && menu) menu.open = false;`,       // UX-23: the phone menu does not cover the section
+		`searchButton.focus({ preventScroll: true });`, // what closing gives the focus back to
+		`if (event.key !== "Tab") return;`,             // Tab stays in the panel
+		`to.focus();`,
 	} {
 		if !strings.Contains(script, want) {
 			t.Errorf("the script lacks %s", want)

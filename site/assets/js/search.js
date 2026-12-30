@@ -49,7 +49,7 @@ function extractOf(text, pattern) {
   let start = 0;
   if (at > 60) {
     const space = text.indexOf(" ", at - 60);
-    start = space < at ? space + 1 : at;
+    start = space >= 0 && space < at ? space + 1 : at;
   }
   let end = text.length;
   if (end > at + 140) {
@@ -121,8 +121,13 @@ searchButton.addEventListener("click", () => {
 searchField.addEventListener("input", updateSearch);
 
 searchPanel.addEventListener("click", (event) => {
-  // A result closes the panel, then its link opens the section.
-  if (event.target.closest(".search-close, .search-results a")) searchPanel.close();
+  const result = event.target.closest(".search-results a");
+  if (!result && !event.target.closest(".search-close")) return;
+  searchPanel.close();
+  // The result's link then opens the section. On the current page no page loads, so an open phone menu
+  // would stay over that section.
+  const menu = document.querySelector("details.menu[open]");
+  if (result && menu) menu.open = false;
 });
 
 // The page behind is out of reach, but Tab would leave the panel for the browser's own buttons.
