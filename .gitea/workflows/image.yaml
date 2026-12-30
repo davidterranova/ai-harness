@@ -74,10 +74,16 @@ jobs:
       - name: Build
         # The Claude Code CLI version is pinned once, in harness/claude.yaml. The build host may
         # not have Go, so image/claude-version.sh reads it with awk. Only the go target has the CLI.
+        # Every build but a v* tag's stamps the engine with its commit, so it names vX.Y.Z-dev.<commit>
+        # (#559); a release image names vX.Y.Z alone. The commit is the only value added to the build.
         run: |
           claude_version=$(sh image/claude-version.sh)
-          docker build -f image/Dockerfile --target base --build-arg CLAUDE_CODE_VERSION="$claude_version" -t "$LOCAL" .
-          docker build -f image/Dockerfile --target go --build-arg CLAUDE_CODE_VERSION="$claude_version" -t "$LOCAL-go" .
+          case "$GITHUB_REF" in
+            refs/tags/v*) commit= ;;
+            *) commit=$(git rev-parse --short=12 HEAD) ;;
+          esac
+          docker build -f image/Dockerfile --target base --build-arg CLAUDE_CODE_VERSION="$claude_version" --build-arg HARNESS_COMMIT="$commit" -t "$LOCAL" .
+          docker build -f image/Dockerfile --target go --build-arg CLAUDE_CODE_VERSION="$claude_version" --build-arg HARNESS_COMMIT="$commit" -t "$LOCAL-go" .
       - name: Smoke test
         # The scripts are piped in: base runs smoke-base.sh, go runs it and then smoke-go.sh. A tool
         # removed from an image fails here (image/smoke-*.sh).
