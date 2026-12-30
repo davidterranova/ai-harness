@@ -1,0 +1,16 @@
+{{/* The text of a page. Hugo has no hook for a code block written by indentation: its bare <pre>, which
+starts a line, gets its scrolling area here. The hooks put theirs right after the opening of the area. */}}
+{{- $section := (partial "heading.html" .).text }}
+{{- $parts := slice }}
+{{- range split (printf "\n%s" .Content) "\n<h" }}
+  {{- $part := . }}
+  {{- range findRESubmatch `(?s)^[1-6] id="[^"]*">(.*?)</h[1-6]>` $part }}
+    {{- $section = index . 1 | plainify | htmlUnescape }}
+  {{- end }}
+  {{- range findRE `(?s)\n<pre><code>.*?</code></pre>` $part }}
+    {{- $area := partial "scroll-area.html" (dict "kind" "Code" "section" $section "html" (strings.TrimPrefix "\n" . | safeHTML)) }}
+    {{- $part = replace $part . (printf "\n%s" $area) 1 }}
+  {{- end }}
+  {{- $parts = $parts | append $part }}
+{{- end }}
+{{- return (safeHTML (delimit $parts "\n<h")) }}

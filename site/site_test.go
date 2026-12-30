@@ -476,7 +476,10 @@ func TestOnThisPage(t *testing.T) {
 // AC-11: every table and code block sits in a named area that takes focus.
 func TestScrollAreas(t *testing.T) {
 	files := build(t, map[string]string{"docs/usage/areas.md": "# Areas\n\n```sh\na <b>\n```\n\n## A & `b`\n\n| x |\n|--:|\n| 1 |\n\n" +
-		"> ```\n> quoted\n> ```\n\n```mermaid\nflowchart LR\n```\n"})
+		"> ```\n> quoted\n> ```\n\n```mermaid\nflowchart LR\n```\n",
+		// Code blocks written by indentation, for which Hugo has no hook.
+		"docs/usage/indented.md": "# Indented\n\n    first <b>\n\n## Same `$1` & more\n\n    twice\n\nText.\n\n    twice\n\n---\n\n" +
+			"- item\n\n      in a list\n\n-     starts an item\n\n>     quoted\n\n```\n<pre><code>fenced</code></pre>\n```\n\n### Last\n\n    a\n\n    b\n"})
 	for _, name := range htmlPages(files) {
 		for _, n := range all(page(t, files, name), tag("pre", "table")) {
 			area := n.Parent
@@ -486,13 +489,23 @@ func TestScrollAreas(t *testing.T) {
 			}
 		}
 	}
-	var got []string
-	for _, n := range all(page(t, files, "docs/usage/areas/index.html"), class("scroll")) {
-		got = append(got, attr(n, "aria-label")+" = "+text(n))
-	}
-	want := []string{"Code: Areas = a <b>", "Table: A & b = x 1", "Code: A & b = quoted", "Diagram: A & b = flowchart LR"}
-	if !slices.Equal(got, want) {
-		t.Errorf("the areas are %q\nwant %q", got, want)
+	for name, want := range map[string][]string{
+		"docs/usage/areas/index.html": {
+			"Code: Areas = a <b>", "Table: A & b = x 1", "Code: A & b = quoted", "Diagram: A & b = flowchart LR",
+		},
+		"docs/usage/indented/index.html": {
+			"Code: Indented = first <b>", "Code: Same $1 & more = twice", "Code: Same $1 & more = twice",
+			"Code: Same $1 & more = in a list", "Code: Same $1 & more = starts an item", "Code: Same $1 & more = quoted",
+			"Code: Same $1 & more = <pre><code>fenced</code></pre>", "Code: Last = a b",
+		},
+	} {
+		var got []string
+		for _, n := range all(page(t, files, name), class("scroll")) {
+			got = append(got, attr(n, "aria-label")+" = "+text(n))
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("%s: the areas are %q\nwant %q", name, got, want)
+		}
 	}
 	if !regexp.MustCompile(`(?s)\.scroll \{[^}]*overflow-x: auto`).MatchString(css(t, files)) {
 		t.Error("an area does not scroll on its own")

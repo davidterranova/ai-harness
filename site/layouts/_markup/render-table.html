@@ -7,7 +7,7 @@
 </tr>
 {{- end -}}
 {{- $html := partial "table.html" . -}}
-{{ partial "scroll-area.html" (dict "kind" "Table" "page" .Page "html" $html) }}
+{{ partial "scroll-area.html" (dict "kind" "Table" "section" (.Page.Store.Get "section") "html" $html) }}
 {{- define "_partials/table.html" -}}
 <table>
 <thead>
