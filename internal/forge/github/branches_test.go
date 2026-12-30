@@ -140,6 +140,59 @@ func TestCommitToBranchWithNothingToChange(t *testing.T) {
 	}
 }
 
+// Another job deletes the file and moves the branch between the lookup and the update of the ref:
+// GitHub refuses the update as not a fast-forward.
+func TestCommitToBranchWhenTheRemovalWasAlreadyDone(t *testing.T) {
+	tests := []struct {
+		name          string
+		write         map[string]string
+		deletedByElse bool // the branch has moved to a commit without the file once the update is refused
+		wantChanged   bool
+		wantErr       bool
+	}{
+		{name: "only the removal", deletedByElse: true},
+		{name: "the writes are kept", write: map[string]string{"new.md": "new\n"}, deletedByElse: true, wantChanged: true},
+		{name: "the file is still there", wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			routes := map[string]func(http.ResponseWriter, string){
+				"GET /git/ref/heads/feature/5-x": ok(`{"object":{"sha":"c0"}}`),
+				"GET /git/commits/c0":            ok(`{"tree":{"sha":"t0"}}`),
+				"GET /git/commits/c2":            ok(`{"tree":{"sha":"t2"}}`),
+				"GET /contents/docs/plans/x.md":  ok(`{"type":"file","encoding":"base64","sha":"s1","content":"` + b64("plan\n") + `"}`),
+				"POST /git/trees":                reply(http.StatusCreated, `{"sha":"t1"}`),
+				"POST /git/commits":              reply(http.StatusCreated, `{"sha":"c1"}`),
+			}
+			c, f := newFake(t, routes)
+			refused, moved := false, 0
+			routes["PATCH /git/refs/heads/feature/5-x"] = func(w http.ResponseWriter, body string) {
+				if refused && tt.deletedByElse {
+					moved++
+					ok(`{}`)(w, body)
+					return
+				}
+				refused = true
+				if tt.deletedByElse {
+					routes["GET /git/ref/heads/feature/5-x"] = ok(`{"object":{"sha":"c2"}}`)
+					delete(routes, "GET /contents/docs/plans/x.md")
+				}
+				reply(http.StatusUnprocessableEntity, `{"message":"Update is not a fast forward"}`)(w, body)
+			}
+			changed, err := c.CommitToBranch(context.Background(), "feature/5-x", "chore: drop", tt.write, []string{"docs/plans/x.md"})
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("err = %v, want an error: %t", err, tt.wantErr)
+			}
+			if changed != tt.wantChanged {
+				t.Errorf("changed = %t, want %t", changed, tt.wantChanged)
+			}
+			if tt.wantChanged && (moved != 1 || !strings.Contains(strings.Join(f.writes(), "\n"), `"path":"new.md"`)) {
+				t.Errorf("writes = %q, want new.md on the branch", f.writes())
+			}
+		})
+	}
+}
+
 func TestCommitToMissingBranch(t *testing.T) {
 	c, _ := newFake(t, nil)
 	if _, err := c.CommitToBranch(context.Background(), "gone", "m", map[string]string{"a": "b"}, nil); !errors.Is(err, forge.ErrNotFound) {

@@ -163,6 +163,60 @@ func TestCommitToBranchWithNothingToChange(t *testing.T) {
 	}
 }
 
+// Another job deletes the file between the lookup and the commit: Gitea refuses the commit with a
+// 404, and from then on the file is not found.
+func TestCommitToBranchWhenTheRemovalWasAlreadyDone(t *testing.T) {
+	tests := []struct {
+		name          string
+		write         map[string]string
+		deletedByElse bool // the file is gone once the commit is refused
+		branchGone    bool // the branch is gone once the commit is refused
+		wantChanged   bool
+		wantErr       bool
+		wantNotFound  bool
+	}{
+		{name: "only the removal", deletedByElse: true},
+		{name: "the writes are kept", write: map[string]string{"new.md": "new\n"}, deletedByElse: true, wantChanged: true},
+		{name: "the file is still there", wantErr: true},
+		{name: "the branch is gone", deletedByElse: true, branchGone: true, wantErr: true, wantNotFound: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			routes := map[string]func(http.ResponseWriter){
+				"GET /branches/feature/5-x":     jsonReply(http.StatusOK, `{"commit":{"id":"c0"}}`),
+				"GET /contents/docs/plans/x.md": fileReply("plan\n", "s1"),
+			}
+			c, f := newGiteaFake(t, routes)
+			var committed []string // the bodies of the accepted commits
+			routes["POST /contents"] = func(w http.ResponseWriter) {
+				body := f.writes[len(f.writes)-1]
+				if !strings.Contains(body, `"operation":"delete"`) {
+					committed = append(committed, body)
+					jsonReply(http.StatusCreated, `{}`)(w)
+					return
+				}
+				if tt.deletedByElse {
+					delete(routes, "GET /contents/docs/plans/x.md")
+				}
+				if tt.branchGone {
+					delete(routes, "GET /branches/feature/5-x")
+				}
+				jsonReply(http.StatusNotFound, `{"message":"object does not exist [id: , rel_path: plans]"}`)(w)
+			}
+			changed, err := c.CommitToBranch(context.Background(), "feature/5-x", "chore: drop", tt.write, []string{"docs/plans/x.md"})
+			if (err != nil) != tt.wantErr || (tt.wantNotFound && !errors.Is(err, forge.ErrNotFound)) {
+				t.Fatalf("err = %v, want an error: %t (ErrNotFound: %t)", err, tt.wantErr, tt.wantNotFound)
+			}
+			if changed != tt.wantChanged {
+				t.Errorf("changed = %t, want %t", changed, tt.wantChanged)
+			}
+			if tt.wantChanged && (len(committed) != 1 || !strings.Contains(committed[0], `"path":"new.md"`)) {
+				t.Errorf("accepted commits = %q, want one that writes new.md", committed)
+			}
+		})
+	}
+}
+
 func TestCommitToMissingBranch(t *testing.T) {
 	c, _ := newGiteaFake(t, nil)
 	if _, err := c.CommitToBranch(context.Background(), "gone", "m", map[string]string{"a": "b"}, nil); !errors.Is(err, forge.ErrNotFound) {
