@@ -233,9 +233,9 @@ func Current(text string) (string, bool) {
 }
 
 // Carry puts the block that from holds at the end of to, and the cost section that from holds
-// directly above it, and the "Before merging" block first (CarryGate), for a body the engine rewrites
-// from scratch. What from does not hold, or to
-// cannot take, is left out, and to is otherwise returned as it is.
+// directly above it, and the "Before merging" block and the statement of unfinished work first
+// (CarryGate, CarryUnfinished), for a body the engine rewrites from scratch. What from does not hold, or
+// to cannot take, is left out, and to is otherwise returned as it is.
 func Carry(from, to string) string {
 	if block, ok := Current(from); ok {
 		if out, err := Apply(to, block); err == nil {
@@ -247,14 +247,14 @@ func Carry(from, to string) string {
 			to = out
 		}
 	}
-	return CarryGate(from, to)
+	return CarryUnfinished(from, CarryGate(from, to))
 }
 
-// Strip removes the block, the cost section and the "Before merging" block (gate.go) from a text,
-// for what an agent reads and what the engine reads as ticket text. A text whose markers of one kind
+// Strip removes the block, the cost section, the "Before merging" block (gate.go) and the statement of
+// unfinished work (unfinished.go) from a text, for what an agent reads and what the engine reads as ticket text. A text whose markers of one kind
 // are not balanced keeps that part as it is.
 func Strip(text string) string {
-	text = stripGate(stripCost(text))
+	text = unfinishedBlock.strip(gateBlock.strip(stripCost(text)))
 	start, end, found, err := locate(text)
 	if err != nil || !found {
 		return text
@@ -300,7 +300,7 @@ func Update(ctx context.Context, t forge.Issues, number int64, build func(forge.
 	if !ok {
 		return false, nil
 	}
-	body, err := Apply(is.Body, block)
+	body, err := Apply(is.Body, keepQueued(is, block))
 	if err != nil {
 		return false, fmt.Errorf("description of #%d: %w", number, err)
 	}

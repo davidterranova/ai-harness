@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/nextactions"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
 )
 
@@ -198,7 +199,7 @@ func (s *Service) stoppedAtCap(ctx context.Context, is forge.Issue, state workfl
 	}
 	// A ticket that stopped before the engine recorded the review count (A-11, EC-12): no record at
 	// all, the stop's label, and the stop message in the newest reviewer run of this stay in review.
-	if st.Records > 0 || !is.HasLabel(labelNeedsInput) {
+	if st.Records > 0 || !nextactions.BeforeQueue(is).HasLabel(labelNeedsInput) {
 		return false, nil
 	}
 	runs := runRecords(comments, s.Bot, state.OnEnter.Agent, entry)

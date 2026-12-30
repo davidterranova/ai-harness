@@ -221,6 +221,25 @@ func TestThePlanAgreesWithTheDispatch(t *testing.T) {
 			addLabel(t, st.mem, 4, labelNeedsInput)
 			return st
 		}},
+		// The label is the reconcile's to take off: it is not worth an agent runner (#711).
+		"ai/queued left with nothing due": {state: func(t *testing.T) planState {
+			st := idleTicket(t)
+			queueLabel(t, st.mem, 4)
+			return st
+		}},
+		"ai/queued with the state's agent due": {step: stepState, state: func(t *testing.T) planState {
+			st := ticketOn(t, "COMMIT: build: x (#4)\n\nx")
+			queueLabel(t, st.mem, 4)
+			return st
+		}},
+		"a run reported as never started": {state: func(t *testing.T) planState {
+			st := ticketOn(t, "")
+			queueLabel(t, st.mem, 4)
+			if n := st.svc.QueueTickets(ctx, []int64{4}); n != 1 {
+				t.Fatalf("failed %d tickets", n)
+			}
+			return st
+		}},
 		"a state with no agent": {state: func(t *testing.T) planState {
 			st := ticketOn(t, "")
 			addLabel(t, st.mem, 4, "status/todo")
@@ -462,4 +481,13 @@ func TestTheSweepLeavesACancelledRunWithNoClaim(t *testing.T) {
 	if after := snapshot(t, e.mem); after != before {
 		t.Errorf("the sweep changed the ticket:\n%s\n%s", before, after)
 	}
+}
+
+// queueLabel sets ai/queued on a ticket, on a repository that may lack the label.
+func queueLabel(t *testing.T, mem *forge.Memory, n int64) {
+	t.Helper()
+	if _, err := mem.EnsureLabel(context.Background(), forge.LabelSpec{Name: labelQueued}); err != nil {
+		t.Fatal(err)
+	}
+	addLabel(t, mem, n, labelQueued)
 }

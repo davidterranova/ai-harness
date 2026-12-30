@@ -135,6 +135,15 @@ func (m *Memory) Run(_ context.Context, id int64) (Run, error) {
 	return r, nil
 }
 
+// ActiveRuns returns the seeded runs of a workflow file that are queued or in progress.
+func (m *Memory) ActiveRuns(_ context.Context, workflow string) ([]Run, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return ListActiveRuns(workflow, []string{RunQueued}, func(string, int) ([]Run, bool, error) {
+		return slices.Collect(maps.Values(m.runs)), true, nil
+	})
+}
+
 // SetJobs seeds the jobs of a run, which RunJobs returns in this order.
 func (m *Memory) SetJobs(runID int64, jobs []Job) {
 	m.mu.Lock()

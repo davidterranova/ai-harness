@@ -555,7 +555,7 @@ func resolveCommand(w workflow.Workflow, st workflow.State, part forge.Issue) st
 	var cmd string
 	switch {
 	case implements(st):
-		if part.HasLabel(labelNeedsInput) {
+		if nextactions.BeforeQueue(part).HasLabel(labelNeedsInput) {
 			return "answer the implementer's question in a plain comment: on its next run" + merges
 		}
 		if part.HasLabel(labelPaused) {

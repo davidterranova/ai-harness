@@ -238,7 +238,12 @@ func (t Ticket) accepted() []entry {
 			out = append(out, entry{key: "rounds", cmd: stop.Command(), does: does, then: then})
 		}
 	}
-	if working || (hook != nil && !paused) {
+	switch {
+	case t.has(LabelQueued): // the stop waits for a runner too, behind the commands posted before it
+		out = append(out, entry{key: "stop", cmd: "/ai stop",
+			does: "pause the agents on this ticket (adds `ai/paused`). It takes effect once a runner is free, before the state's agent starts. To cancel a waiting command, delete its comment.",
+			then: fmt.Sprintf("the ticket stays in **%s**, and its agent does not start until `/ai resume`.", t.State.Column)})
+	case working || (hook != nil && !paused):
 		out = append(out, entry{key: "stop", cmd: "/ai stop", does: "pause the agents on this ticket (adds `ai/paused`).",
 			then: fmt.Sprintf("the ticket stays in **%s**, and no agent runs until `/ai resume`.", t.State.Column)})
 	}

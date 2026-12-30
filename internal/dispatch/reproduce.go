@@ -30,17 +30,26 @@ func (r *stateRun) reproduce(ctx context.Context) error {
 		return err
 	}
 	ctx = WithBase(ctx, base)
+	r.readUnfinished(branch, resumed)
 	merge, err := r.bringUpToDate(ctx, branch, base, resumed)
 	if err != nil {
 		return err
 	}
+	r.work = &runWork{branch: branch, base: base, mergedFrom: base, merge: merge}
 	t := ReproduceTask(s.Repo, r.is, r.comments, branch, resumed, r.answer).and(fixed(mergePart, "", mergeTask(base, merge)))
+	next := "" // names the further call, for a refusal
 	for attempt := 1; ; attempt++ {
+		if attempt > 1 {
+			if err := s.refuseFurther(number, r.agent, r.resumeGate(), next, nil); err != nil {
+				return err
+			}
+		}
 		res, err := s.runAgent(ctx, number, r.agent, t, r.resumeGate(), "") // no session resume on its retries (out of scope)
 		r.add(res)
 		if err != nil {
 			return err
 		}
+		r.work.answered(res.Text)
 		if err := r.checkStopped(ctx); err != nil {
 			return err
 		}
@@ -51,7 +60,7 @@ func (r *stateRun) reproduce(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		if len(changed) == 0 {
+		if len(changed) == 0 && !r.continues { // the branch of a stopped run may hold the whole test
 			return &reportError{"the agent finished without writing a test and without asking a question"}
 		}
 		if left := s.States.Work.WithMarkers(merge.Conflicts); len(left) > 0 {
@@ -59,6 +68,7 @@ func (r *stateRun) reproduce(ctx context.Context) error {
 				return fmt.Errorf("the merge conflicts in %s are not resolved after %d attempts", quoteAll(left), attempt)
 			}
 			t = fixedTask(followUpPart, fmt.Sprintf("These files still hold conflict markers (`<<<<<<<` or `>>>>>>>`): %s. Resolve the conflicts in them, keeping the intent of both sides, then finish with the same report format as before, including `TEST:`.", quoteAll(left)))
+			next = callMarkers
 			continue
 		}
 		m := testLine.FindStringSubmatch(res.Text)
@@ -67,14 +77,18 @@ func (r *stateRun) reproduce(ctx context.Context) error {
 				return &reportError{"the agent did not name the command that runs its test (a `TEST:` line)"}
 			}
 			t = fixedTask(followUpPart, noTestLineTask)
+			next = callTestLine
 			continue
 		}
 		command := testCommand(m[1])
+		start := s.now()
 		out, runErr := s.runCheck(ctx, command)
 		var jd *jobDeadlineError
 		if errors.As(runErr, &jd) {
 			return runErr // the job's time ran out: no verdict on the test
 		}
+		r.resumeGate().measured(s.now().Sub(start), runErr == nil || !didNotRun(runErr))
+		next = callTest
 		switch {
 		case runErr != nil && !didNotRun(runErr): // the test ran and fails: the bug is reproduced
 			return r.deliverReproduction(ctx, branch, res.Text, command, out)
@@ -137,7 +151,7 @@ func (r *stateRun) deliverReproduction(ctx context.Context, branch, report, comm
 	if err := s.States.Work.Push(ctx, branch); err != nil {
 		return err
 	}
-	stat, _ := s.States.Work.Diffstat(ctx)
+	stat := r.diffstat(ctx)
 	next := r.nextState()
 	if next != nil {
 		if err := s.setStatus(ctx, number, next.Label); err != nil {
@@ -145,10 +159,14 @@ func (r *stateRun) deliverReproduction(ctx context.Context, branch, report, comm
 		}
 	}
 	s.setAgentLabel(ctx, number, "")
+	pull, notes := r.settleReproduction(ctx, branch, summary)
 	var b strings.Builder
 	fmt.Fprintf(&b, "🐞 **The `%s` agent reproduced the bug** with a failing test on `%s`.\n\n%s\n\n**Test:** `%s` fails:\n\n```\n%s\n```\n", r.agent.Name, branch, summary, command, tail(output, 1500))
 	if len(r.ci) > 0 { // a reproduction has no pull request to hand CI changes over in
 		fmt.Fprintf(&b, "\n> ⚠️ Reverted the agent's changes to %s: agents may not change CI workflows.\n", quoteAll(r.ci.paths()))
+	}
+	for _, n := range notes {
+		fmt.Fprintf(&b, "\n> ⚠️ %s\n", n)
 	}
 	if stat != "" {
 		fmt.Fprintf(&b, "\n<details><summary>Files changed</summary>\n\n```\n%s\n```\n</details>\n", stat)
@@ -159,7 +177,7 @@ func (r *stateRun) deliverReproduction(ctx context.Context, branch, report, comm
 		to, _ := r.w.EventTarget(*next, workflow.EventAutoApproved)
 		b.WriteString(s.advance(ctx, number, r.w, *next, to, moveKey{entry: r.entry, round: r.round}, nil))
 	}
-	return s.finishRun(ctx, number, r.claim.ID, r.foldRun(report, b.String(), "", fmt.Sprintf("\n%s\n\n%s", r.reportClosing(), r.tag)))
+	return s.finishRun(ctx, number, r.claim.ID, r.foldRun(report, b.String(), "", fmt.Sprintf("\n%s\n\n%s", r.reportClosing(), r.tag)+r.settledRecord(ctx, pull)))
 }
 
 // ReproduceTask is the prompt of a reproduction round, cut like the implementer's (ticketTask).

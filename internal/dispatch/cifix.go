@@ -343,7 +343,7 @@ var ciHoldLabels = []string{labelWorking, labelPaused, labelNeedsInput, labelFai
 // heldByLabel is the first label of ciHoldLabels the ticket carries, "" for none.
 func heldByLabel(is forge.Issue) string {
 	for _, l := range ciHoldLabels {
-		if is.HasLabel(l) {
+		if nextactions.BeforeQueue(is).HasLabel(l) {
 			return l
 		}
 	}

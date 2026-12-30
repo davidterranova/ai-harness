@@ -176,6 +176,11 @@ type Service struct {
 	// `/ai migrate` moves a ticket to it (boardsync.Service.EnsureVersionLabels, which cmd/harness gives
 	// it). Nil creates none, and a move to a version without its labels then fails.
 	EnsureVersionLabels func(ctx context.Context, ref workflow.Ref) error
+	// EnsureAgentLabel creates an `ai/…` label the repository lacks, before the queue pass adds it
+	// (boardsync.Service.EnsureAgentLabel). Nil creates none.
+	EnsureAgentLabel func(ctx context.Context, name string) error
+	// queueHook, when set, is called before some steps of the queue pass (a test's hook).
+	queueHook func(step string)
 	// Step is told the name of each step of a dispatch as it starts; nil tells nobody. NewPlan sets it,
 	// to say which step is due.
 	Step func(name string)
@@ -318,6 +323,14 @@ func (s *Service) HandleIssue(ctx context.Context, number int64) (int, error) {
 		} else if s.Paused && cmd.Verb != "stop" {
 			handle = func(ctx context.Context, number int64, cmd Command) error {
 				return s.refuse(ctx, number, cmd, pausedReply)
+			}
+		}
+		if cmd.Line == nil {
+			if answered, err := s.answeredSince(ctx, number, cmd); err != nil {
+				return handled, err
+			} else if answered {
+				s.Log.Info("command not run: it has a reply since", "issue", number, "command", cmd.CommentID, "verb", cmd.Verb)
+				continue
 			}
 		}
 		if err := handle(ctx, number, cmd); err != nil {
@@ -467,7 +480,7 @@ func (s *Service) answer(ctx context.Context, number int64, cmd Command, a agent
 	// An answer leaves the ticket's agent state as it found it: failed, needs-input and deferred stay.
 	keep := ""
 	for _, l := range []string{labelFailed, labelNeedsInput, labelDeferred} {
-		if is.HasLabel(l) {
+		if nextactions.BeforeQueue(is).HasLabel(l) {
 			keep = l
 			break
 		}

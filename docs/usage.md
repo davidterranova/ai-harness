@@ -61,12 +61,15 @@ This is the guide to working with the ai-harness day to day: how a ticket moves,
     - [A budget by size](usage/limits-and-cost.md#a-budget-by-size)
   - [The usage limit](usage/limits-and-cost.md#the-usage-limit)
   - [The turn limit and retries](usage/limits-and-cost.md#the-turn-limit-and-retries)
+    - [The time kept for the checks](usage/limits-and-cost.md#the-time-kept-for-the-checks)
+    - [The unfinished work of a stopped run](usage/limits-and-cost.md#the-unfinished-work-of-a-stopped-run)
   - [What it costs](usage/limits-and-cost.md#what-it-costs)
     - [Statistics](usage/limits-and-cost.md#statistics)
 - **[Following and fixing a run](usage/troubleshooting.md)**: the run log, stopping and retrying, and what to do about each failure message.
   - [When something goes wrong](usage/troubleshooting.md#when-something-goes-wrong)
   - [The run log](usage/troubleshooting.md#the-run-log)
   - [Stop or retry](usage/troubleshooting.md#stop-or-retry)
+  - [A run that waits for a runner](usage/troubleshooting.md#a-run-that-waits-for-a-runner)
 - **[Security](usage/security.md)**: what agents can never do, the sandbox and its preflight, and the Claude credential.
   - [Guardrails](usage/security.md#guardrails)
   - [The sandbox](usage/security.md#the-sandbox)

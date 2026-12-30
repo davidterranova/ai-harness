@@ -104,6 +104,18 @@ func (s *Service) EnsureVersionLabels(ctx context.Context, ref workflow.Ref) err
 	return nil
 }
 
+// EnsureAgentLabel creates one agent label (`ai/…`) that the repository lacks, or makes it exclusive,
+// before the queue pass of dispatch adds it: `sync-issue` creates only the labels it adds itself.
+func (s *Service) EnsureAgentLabel(ctx context.Context, name string) error {
+	for _, spec := range agentLabels {
+		if spec.Name == name {
+			_, err := s.ensureLabel(ctx, spec)
+			return err
+		}
+	}
+	return fmt.Errorf("%q is not an agent label", name)
+}
+
 func (s *Service) loadLabels(ctx context.Context) error {
 	if s.labels != nil {
 		return nil

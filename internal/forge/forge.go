@@ -10,6 +10,7 @@ import (
 	"crypto/sha1"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"slices"
 	"strconv"
@@ -584,6 +585,50 @@ type Runs interface {
 	// Run returns the status of the run with this id (GITHUB_RUN_ID): ErrNotFound for an unknown
 	// run, ErrForbidden when the account may not read runs.
 	Run(ctx context.Context, id int64) (Run, error)
+	// ActiveRuns returns the queued and in-progress runs of one workflow file, given by its base name
+	// ("agents.yaml"), each once, newest first; none, and no error, when none is active. It fails rather
+	// than leave a run out: when an active run has no workflow name, or when the list is too long to read
+	// whole. ErrForbidden when the account may not read runs.
+	ActiveRuns(ctx context.Context, workflow string) ([]Run, error)
+}
+
+// maxActivePages is the most pages of one status ListActiveRuns reads: a platform that ignores the
+// status filter would list its whole history.
+const maxActivePages = 10
+
+// ListActiveRuns is Runs.ActiveRuns over a platform's lists of the runs with one status: page returns
+// page n (from 1) of such a list, and whether it is the last one. The statuses are read in the order
+// given, the queued ones first, so a run that starts between two reads is not missed. The runs are
+// filtered again here, since a platform may ignore the filter.
+func ListActiveRuns(workflow string, statuses []string, page func(status string, n int) (runs []Run, last bool, err error)) ([]Run, error) {
+	found := map[int64]Run{}
+	for _, status := range statuses {
+		for n, last := 1, false; !last; n++ {
+			if n > maxActivePages {
+				return nil, fmt.Errorf("list the active runs of %s: over %d pages of %s runs", workflow, maxActivePages, status)
+			}
+			var runs []Run
+			var err error
+			if runs, last, err = page(status, n); err != nil {
+				return nil, fmt.Errorf("list the active runs of %s: %w", workflow, err)
+			}
+			for _, r := range runs {
+				switch {
+				case r.Ended():
+				case r.Workflow == "":
+					return nil, fmt.Errorf("list the active runs of %s: run %d has no workflow name", workflow, r.ID)
+				case r.Workflow == workflow:
+					found[r.ID] = r
+				}
+			}
+		}
+	}
+	out := make([]Run, 0, len(found))
+	for _, r := range found {
+		out = append(out, r)
+	}
+	SortRunsNewestFirst(out)
+	return out, nil
 }
 
 // JobLogLimit is the most of a job's log CI.JobLog returns: a longer log is cut to its last

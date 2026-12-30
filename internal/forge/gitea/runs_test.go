@@ -248,3 +248,61 @@ func TestJobLogKeepsTheEndOfALongLog(t *testing.T) {
 		t.Errorf("JobLog = %d bytes ending %q, %v; want %d ending with the log's end", len(got), got[max(0, len(got)-8):], err, forge.JobLogLimit)
 	}
 }
+
+func TestActiveRuns(t *testing.T) {
+	list := func(status string, page int) string {
+		return fmt.Sprintf("GET /actions/runs?limit=50&page=%d&status=%s", page, status)
+	}
+	none := answer(http.StatusOK, `{"workflow_runs":[]}`)
+	full := make([]string, 50)
+	for i := range full {
+		full[i] = fmt.Sprintf(`{"id":%d,"status":"queued","path":"ci.yaml@refs/heads/main"}`, 100+i)
+	}
+	tests := []struct {
+		name    string
+		routes  map[string]func(http.ResponseWriter)
+		want    []int64
+		wantErr string
+	}{
+		{name: "none", routes: map[string]func(http.ResponseWriter){list("queued", 1): none, list("waiting", 1): none, list("in_progress", 1): none}},
+		{
+			name: "of the workflow, each once, newest first, over the pages and when the filter is ignored",
+			routes: map[string]func(http.ResponseWriter){
+				list("queued", 1):      answer(http.StatusOK, `{"workflow_runs":[`+strings.Join(full, ",")+`]}`),
+				list("queued", 2):      answer(http.StatusOK, `{"workflow_runs":[{"id":3,"status":"queued","path":"agents.yaml@refs/heads/main"},{"id":4,"status":"completed","conclusion":"success","path":"agents.yaml@refs/heads/main"}]}`),
+				list("waiting", 1):     none,
+				list("in_progress", 1): answer(http.StatusOK, `{"workflow_runs":[{"id":3,"status":"running","path":"agents.yaml@refs/heads/main"},{"id":9,"status":"running","path":"agents.yaml@refs/heads/main"}]}`),
+			},
+			want: []int64{9, 3},
+		},
+		{
+			name:    "a run without a workflow name",
+			routes:  map[string]func(http.ResponseWriter){list("queued", 1): answer(http.StatusOK, `{"workflow_runs":[{"id":3,"status":"queued"}]}`)},
+			wantErr: "run 3 has no workflow name",
+		},
+		{
+			name:    "no permission",
+			routes:  map[string]func(http.ResponseWriter){list("queued", 1): answer(http.StatusForbidden, `{"message":"forbidden"}`)},
+			wantErr: forge.ErrForbidden.Error(),
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c, _ := fakeActions(t, tt.routes)
+			runs, err := c.ActiveRuns(context.Background(), "agents.yaml")
+			if tt.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+					t.Fatalf("err = %v, want %q", err, tt.wantErr)
+				}
+				return
+			}
+			var ids []int64
+			for _, r := range runs {
+				ids = append(ids, r.ID)
+			}
+			if err != nil || !reflect.DeepEqual(ids, tt.want) {
+				t.Errorf("ActiveRuns = %v, %v; want %v", ids, err, tt.want)
+			}
+		})
+	}
+}

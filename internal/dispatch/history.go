@@ -211,8 +211,13 @@ func (s *Service) WorkHistory(ctx context.Context, ticket int64, agentName strin
 	if err != nil {
 		return WorkHistory{}, fmt.Errorf("list comments of #%d: %w", ticket, err)
 	}
-	for _, rec := range runRecords(comments, s.Bot, agentName, -1) {
-		if rec.round == 1 {
+	next := false // the record before never started: this round takes its place
+	for _, rec := range claimRecords(comments, s.Bot, agentName, -1) {
+		if unstarted(rec.comment) {
+			next = true
+			continue
+		}
+		if rec.round == 1 || next {
 			c := rec.comment
 			h.Run = &c
 			h.Runs, _ = usage.ReadAll(c.Body) // a malformed record leaves the runs it could read

@@ -116,6 +116,7 @@ func Run(t *testing.T, setup func(t *testing.T) Fixture) {
 		{"platform", checkPlatform},
 		{"workflow push", checkWorkflowPush},
 		{"runs", checkRuns},
+		{"active runs", checkActiveRuns},
 		{"ci", checkCI},
 	}
 	for _, c := range checks {
@@ -236,6 +237,43 @@ func checkRuns(t *testing.T, f Fixture) {
 	}
 	if _, err := f.Forge.Run(ctx, 1<<52); !errors.Is(err, forge.ErrNotFound) {
 		t.Errorf("read an unknown run: got %v, want ErrNotFound", err)
+	}
+}
+
+// checkActiveRuns lists the active runs of the workflow of each run of the fixture: each is a queued or
+// in-progress run of that workflow, listed once, and the fixture's active runs are among them. A workflow
+// file that does not exist has none.
+func checkActiveRuns(t *testing.T, f Fixture) {
+	ctx := context.Background()
+	const missing = "forgetest-missing.yaml"
+	want := map[string][]int64{missing: nil} // the active runs of the fixture, by workflow
+	for _, r := range f.Runs {
+		run, err := f.Forge.Run(ctx, r.ID)
+		must(t, err, fmt.Sprintf("read run %d", r.ID))
+		ids := want[run.Workflow]
+		if !run.Ended() {
+			ids = append(ids, run.ID)
+		}
+		want[run.Workflow] = ids
+	}
+	for workflow, ids := range want {
+		runs, err := f.Forge.ActiveRuns(ctx, workflow)
+		must(t, err, "list the active runs of "+workflow)
+		seen := map[int64]bool{}
+		for _, r := range runs {
+			if r.Workflow != workflow || r.Ended() || seen[r.ID] {
+				t.Errorf("the active runs of %s hold %+v (listed before: %t)", workflow, r, seen[r.ID])
+			}
+			seen[r.ID] = true
+		}
+		for _, id := range ids {
+			if !seen[id] {
+				t.Errorf("the active runs of %s miss run %d: %+v", workflow, id, runs)
+			}
+		}
+		if workflow == missing && len(runs) > 0 {
+			t.Errorf("a workflow that does not exist has active runs: %+v", runs)
+		}
 	}
 }
 

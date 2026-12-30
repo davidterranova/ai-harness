@@ -289,7 +289,7 @@ func (s *Service) pullAgent() (agent.Agent, error) {
 // wrongStateReply says which step applies to a ticket in a state the command does not run in (FR-4).
 func wrongStateReply(is forge.Issue, column string, implemented, startable, split bool) string {
 	switch {
-	case implemented && is.HasLabel(labelNeedsInput):
+	case implemented && nextactions.BeforeQueue(is).HasLabel(labelNeedsInput):
 		return fmt.Sprintf("Ticket #%d is in **%s**, where the implementer waits for an answer: reply to its question in a plain comment. Its next run merges the base into the branch and resolves the conflicts.", is.Number, column)
 	case implemented:
 		return fmt.Sprintf("Ticket #%d is in **%s**, where the implementer works: comment `/ai retry`. Its run merges the base into the branch and resolves the conflicts.", is.Number, column)
@@ -330,7 +330,7 @@ func (rr *resolveRun) start(ctx context.Context, claim forge.Comment) error {
 	for _, l := range []string{labelFailed, labelNeedsInput, labelDeferred} {
 		// An automatic run starts only on a ticket with none of them, but the transient ai/deferred of a
 		// hand-off (TD-1 of #569), which is never put back.
-		if r.is.HasLabel(l) && rr.cmd.auto == nil {
+		if nextactions.BeforeQueue(r.is).HasLabel(l) && rr.cmd.auto == nil {
 			rr.label = l
 			break
 		}
@@ -486,8 +486,8 @@ func (rr *resolveRun) resolve(ctx context.Context) error {
 	r, s, work := rr.run, rr.run.s, rr.run.s.States.Work
 	head, base, n := rr.pr.Head, rr.pr.Base, r.is.Number
 	abandoned := fmt.Sprintf("The merge of `%s` into `%s`, which conflicts in %s, was abandoned: nothing was pushed, and `%s` is as it was.", base, head, quoteAll(rr.conflicts), head)
-	if s.jobOver() {
-		s.logJobStop("resolve-conflicts not started: the job's time ran out", n, r.agent.Name)
+	if s.callLimit(r.agent, nil).over() {
+		s.logNotStarted("resolve-conflicts not started: the job's time ran out", n, r.agent, nil)
 		return rr.end(ctx, resolveFailed, fmt.Sprintf("⏱️ **The job ran out of time** (job timeout %s): the `%s` agent did not start. %s Post `/ai resolve-conflicts` again.", s.JobTimeout, r.agent.Name, abandoned))
 	}
 	comments, err := s.T.ListComments(ctx, n) // fresh: a `--budget` of this command counts
@@ -722,7 +722,11 @@ func (rr *resolveRun) failRun(ctx context.Context, err error) error {
 		return rr.end(ctx, resolveStopped, fmt.Sprintf("⏹️ `/ai resolve-conflicts` was stopped (`ai/paused`): the agent's work was discarded, and nothing was pushed or posted. `%s` is as it was. Comment `/ai resume`, then post `/ai resolve-conflicts` again.", head))
 	case errors.As(err, &jd):
 		s.logJobStop("resolve-conflicts stopped: the job's time ran out", r.is.Number, r.agent.Name)
-		return rr.end(ctx, resolveFailed, fmt.Sprintf("⏱️ **The job ran out of time** (job timeout %s): the `%s` agent was stopped, its work was discarded, and nothing was pushed. `%s` is as it was. Post `/ai resolve-conflicts` again.", s.JobTimeout, r.agent.Name, head))
+		detail := jobStopDetail(err)
+		if detail != "" {
+			detail = " " + detail
+		}
+		return rr.end(ctx, resolveFailed, fmt.Sprintf("⏱️ **The job ran out of time** (job timeout %s): the `%s` agent was stopped, its work was discarded, and nothing was pushed.%s `%s` is as it was. Post `/ai resolve-conflicts` again.", s.JobTimeout, r.agent.Name, detail, head))
 	case errors.Is(err, gitops.ErrPushRefused) || workflowsDenied(err):
 		return rr.refused(ctx, err)
 	case agent.CannotStart(err):

@@ -55,12 +55,17 @@ func (r *stateRun) push(ctx context.Context, branch, sha string) error {
 
 // resolveMoved has the agent resolve the conflicts of the merge of the moved branch, in the same run
 // and with the same attempts as a conflict of the merge at its start, then commits the merge. The
-// agent's changes to CI files are reverted and handed over, as always (D13).
+// agent's changes to CI files are reverted and handed over, as always (D13). No engine check follows
+// these calls, so no time is kept for one; each still needs the time of a further call (#723, TD-3).
 func (r *stateRun) resolveMoved(ctx context.Context, branch string, conflicts []string) error {
-	s, work := r.s, r.s.States.Work
+	s, work, g := r.s, r.s.States.Work, r.resumeGate()
+	g.unchecked = true
 	t := fixedTask("the conflicts of the merge", movedTask(branch, conflicts))
 	for attempt := 1; ; attempt++ {
-		res, err := s.runAgent(ctx, r.is.Number, r.agent, t.and(fixed(ciKeptPart, "", r.ciKept())), r.resumeGate(), "") // no session resume on its retries (out of scope)
+		if err := s.refuseFurther(r.is.Number, r.agent, g, callMoved, nil); err != nil {
+			return err
+		}
+		res, err := s.runAgent(ctx, r.is.Number, r.agent, t.and(fixed(ciKeptPart, "", r.ciKept())), g, "") // no session resume on its retries (out of scope)
 		r.add(res)
 		if err != nil {
 			return err

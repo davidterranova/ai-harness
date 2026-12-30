@@ -42,13 +42,14 @@ func TestTheJobDeadlineStopsAnImplementerRun(t *testing.T) {
 		// agentErr is what the agent call returns once the clock is moved by moveTo.
 		moveTo   time.Duration
 		agentErr error
+		pushes   int
 		want     []string
 		notWant  []string
 	}{
-		{"the deadline passes during the agent call", 51 * time.Minute, errors.New("agent implementer timed out after 40m0s"),
-			[]string{"job's time ran out", "job timeout 55m0s", "/ai retry", "discarded"}, []string{"timed out after"}},
-		{"the agent's own timeout ends first", 10 * time.Minute, errors.New("agent implementer timed out after 40m0s"),
-			[]string{"timed out after 40m0s", "/ai retry"}, []string{"job's time ran out"}},
+		{"the deadline passes during the agent call", 51 * time.Minute, errors.New("agent implementer timed out after 40m0s"), 1,
+			[]string{"job's time ran out", "job timeout 55m0s", "/ai retry", "unfinished work is on the branch"}, []string{"timed out after", "discarded"}},
+		{"another failure before the deadline", 10 * time.Minute, errors.New("agent implementer crashed"), 0,
+			[]string{"implementer crashed", "/ai retry"}, []string{"job's time ran out", "unfinished work"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -56,8 +57,8 @@ func TestTheJobDeadlineStopsAnImplementerRun(t *testing.T) {
 			work := &fakeWork{changed: [][]string{{"x.go"}}}
 			var clock *jobClock
 			runner := funcRunner(func(rctx context.Context) error {
-				if dl, ok := rctx.Deadline(); !ok || !dl.Equal(jobStart.Add(50*time.Minute)) {
-					t.Errorf("the agent's deadline = %v, %t; want the job deadline", dl, ok)
+				if dl, ok := rctx.Deadline(); !ok || !dl.Equal(jobStart.Add(45*time.Minute)) {
+					t.Errorf("the agent's deadline = %v, %t; want the job deadline less the check reserve", dl, ok)
 				}
 				clock.t = jobStart.Add(tt.moveTo)
 				return tt.agentErr
@@ -68,8 +69,8 @@ func TestTheJobDeadlineStopsAnImplementerRun(t *testing.T) {
 			if ran, err := svc.RunState(ctx, 4); err != nil || !ran {
 				t.Fatalf("RunState = %t, %v", ran, err)
 			}
-			if len(work.pushed) != 0 || len(work.commits) != 0 || len(mem.Pulls) != 0 {
-				t.Errorf("nothing may be pushed: %v %v %d", work.pushed, work.commits, len(mem.Pulls))
+			if len(work.pushed) != tt.pushes || len(work.commits) != tt.pushes || len(mem.Pulls) != tt.pushes {
+				t.Errorf("pushed %v, commits %q, %d pull requests; want %d of each", work.pushed, work.commits, len(mem.Pulls), tt.pushes)
 			}
 			is, _ := mem.GetIssue(ctx, 4)
 			if !is.HasLabel("ai/failed") || is.HasLabel("ai/working") {
@@ -108,9 +109,6 @@ func TestACheckStoppedByTheJobDeadlineIsNoFailingCheckAndMakesNoNewAttempt(t *te
 	if len(runner.tasks) != 1 {
 		t.Errorf("%d attempts, want 1: a stopped check is not a failing check", len(runner.tasks))
 	}
-	if len(work.pushed) != 0 {
-		t.Errorf("pushed %v", work.pushed)
-	}
 	if c := lastComment(mem, 4); !strings.Contains(c, "job's time ran out") || strings.Contains(c, "still fails") {
 		t.Errorf("report:\n%s", c)
 	}
@@ -119,9 +117,10 @@ func TestACheckStoppedByTheJobDeadlineIsNoFailingCheckAndMakesNoNewAttempt(t *te
 	}
 }
 
+// The unfinished work could not be pushed, so its CI patch has no pull request to go to.
 func TestARunStoppedByTheJobDeadlineKeepsTheCIPatchInItsReport(t *testing.T) {
 	ctx := context.Background()
-	work := &fakeWork{changed: [][]string{{".gitea/workflows/release.yaml", "x.go"}, {"x.go"}}}
+	work := &fakeWork{changed: [][]string{{".gitea/workflows/release.yaml", "x.go"}, {"x.go"}}, pushErr: errDenied}
 	runner := &scriptRunner{replies: []agent.Result{{Text: implementerReport}}}
 	var clock *jobClock
 	checks := func(context.Context, string, string) (string, error) {

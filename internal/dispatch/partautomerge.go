@@ -159,7 +159,7 @@ func (s *Service) mergeHeld(ctx context.Context, is forge.Issue, comments []forg
 		return condPaused, nil
 	}
 	for _, l := range []string{labelWorking, labelPaused, labelNeedsInput, labelFailed, labelIgnore} {
-		if is.HasLabel(l) {
+		if nextactions.BeforeQueue(is).HasLabel(l) {
 			return l, nil
 		}
 	}

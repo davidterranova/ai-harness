@@ -289,7 +289,7 @@ func TestStopHookFor(t *testing.T) {
 			if (got == nil) != (tt.want == nil) || got != nil && (got.Mode != tt.want.Mode || !slices.Equal(got.Checks, tt.want.Checks)) {
 				t.Fatalf("stopHookFor = %+v, want %+v", got, tt.want)
 			}
-			section := svc.limitsSection(tt.a)
+			section := svc.limitsSection(tt.a, nil)
 			if tt.line == "" && strings.Contains(section, "At stop") || tt.line != "" && !strings.Contains(section, "- At stop: ") {
 				t.Errorf("section = %q, want the stop line %t", section, tt.line != "")
 			}

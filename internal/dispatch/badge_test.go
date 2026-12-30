@@ -49,6 +49,7 @@ func TestPartBadge(t *testing.T) {
 		{"working", true, []string{"workflow/feature@6", "status/in-progress", "ai/working"}, nil, "🟡 **In Progress** ⚙️ agent working"},
 		{"paused", true, []string{"workflow/feature@6", "status/in-progress", "ai/paused"}, nil, "🟡 **In Progress** ⏸️ paused"},
 		{"deferred", true, []string{"workflow/feature@6", "status/in-progress", "ai/deferred"}, nil, "🟡 **In Progress** ⏳ deferred"},
+		{"queued", true, []string{"workflow/feature@6", "status/in-progress", "ai/queued"}, nil, "🟡 **In Progress** 🕐 waiting for a runner"},
 		{"closed in done", false, []string{"workflow/feature@6", "status/done"}, nil, "✅ **Done**"},
 		{"closed in todo", false, []string{"workflow/feature@6", "status/todo"}, []int64{3}, "⚫ **Closed**"},
 		{"closed without state", false, nil, nil, "⚫ **Closed**"},
