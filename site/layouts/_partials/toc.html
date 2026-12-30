@@ -1,0 +1,7 @@
+<nav aria-label="On this page">
+  <ul>
+    {{- range . }}
+    <li class="level-{{ .level }}"><a href="#{{ .id }}">{{ .html }}</a></li>
+    {{- end }}
+  </ul>
+</nav>

@@ -1,0 +1,6 @@
+{{- /* The hooks for code and tables name an area after the section it is in. */ -}}
+{{- .Page.Store.Set "section" (.PlainText | htmlUnescape) -}}
+{{- /* The layout prints the title of the page, above "On this page". */ -}}
+{{- if ne .Anchor (partial "heading.html" .Page).id -}}
+<h{{ .Level }} id="{{ .Anchor }}">{{ .Text }}</h{{ .Level }}>
+{{ end -}}

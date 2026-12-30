@@ -15,7 +15,7 @@ VERSION ?= $(shell sed -n 's/^const Version = "\(.*\)"$$/\1/p' internal/version/
 COMMIT ?= $(shell git rev-parse --short=12 HEAD 2>/dev/null)
 
 .DEFAULT_GOAL := check
-.PHONY: check fmt fmt-check vet lint test test-race test-claude-it test-sandbox-it eval in-image test-dist-it test-forge-it validate build dist image smoke size skill install-skill clean
+.PHONY: check fmt fmt-check vet lint test test-race test-claude-it test-sandbox-it eval in-image test-dist-it test-forge-it validate build dist image smoke size skill install-skill site-build site-preview site-check clean
 
 # Everything CI runs, in CI's order.
 check: fmt-check vet lint test validate
@@ -138,5 +138,26 @@ install-skill:
 	  echo "$$dest exists and was not installed by make install-skill; remove it first" >&2; exit 1; fi; \
 	mkdir -p "$$dest" && cp skills/refine-ticket/SKILL.md "$$dest/SKILL.md" && echo "installed $$dest/SKILL.md"
 
+# The documentation site (site/), with the Hugo that site/go.mod pins; the first run compiles it.
+# CGO_ENABLED=0 needs no C compiler, and lets every command and the tests of site/ share one build.
+HUGO := cd site && CGO_ENABLED=0 go tool hugo
+
+# Writes the site into site/public.
+site-build:
+	$(HUGO) --cleanDestinationDir
+
+# Serves the site on http://localhost:1313 and follows each change of its sources, docs/ included.
+site-preview:
+	$(HUGO) server --disableFastRender
+
+# Tests the site's module, builds the site, then checks the links, the resources and the search data of the
+# built files.
+# CI runs it in its site job; not part of check. -count=1: Go's test cache does not see a change of the
+# files the tests read outside site/, such as docs/.
+site-check:
+	cd site && CGO_ENABLED=0 go test -count=1 ./...
+	$(HUGO) --cleanDestinationDir
+	cd site && CGO_ENABLED=0 go run ./cmd/sitecheck
+
 clean:
-	rm -rf bin dist
+	rm -rf bin dist site/public site/resources

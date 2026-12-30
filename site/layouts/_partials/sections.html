@@ -1,0 +1,13 @@
+{{/* What "On this page" lists: the second- and third-level headings, in the order of the page. Empty for
+fewer than two, where the list is not shown (UX-21 of #757). */}}
+{{- $sections := slice }}
+{{- range .Fragments.Headings }}
+  {{- range .Headings }}
+    {{- if .Title }}{{ $sections = $sections | append (dict "level" 2 "id" .ID "html" (safeHTML .Title)) }}{{ end }}
+    {{- range .Headings }}
+      {{- if .Title }}{{ $sections = $sections | append (dict "level" 3 "id" .ID "html" (safeHTML .Title)) }}{{ end }}
+    {{- end }}
+  {{- end }}
+{{- end }}
+{{- if lt (len $sections) 2 }}{{ $sections = slice }}{{ end }}
+{{- return $sections }}

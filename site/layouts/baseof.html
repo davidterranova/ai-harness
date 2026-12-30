@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="{{ site.Language.LanguageCode }}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ block "title" . }}{{ end }}</title>
+<link rel="icon" href="data:,">
+{{ with resources.Get "css/site.css" | fingerprint -}}
+<link rel="stylesheet" href="{{ .RelPermalink }}">
+{{- end }}
+{{ range slice "js/site.js" "js/search.js" -}}
+<script src="{{ (resources.Get . | fingerprint).RelPermalink }}" defer></script>
+{{ end -}}
+</head>
+<body>
+<a class="skip" href="#main-content">Skip to content</a>
+<header class="site-header">
+  {{/* The menu is on the page twice: folded here on a phone, a column on a wide screen. The style
+  sheet shows one of them. */ -}}
+  <details class="menu">
+    <summary><span class="when-closed">Menu</span><span class="when-open">Close</span></summary>
+    {{ partial "menu.html" . }}
+  </details>
+  <a class="logo" href="{{ site.Home.RelPermalink }}">AI Harness</a>
+  {{/* js/search.js shows it: without a script there is no search. */ -}}
+  <button class="search-button" type="button" aria-haspopup="dialog" hidden>Search</button>
+</header>
+<div class="columns">
+  <div class="menu-column">{{ partial "menu.html" . }}</div>
+  {{ block "toc-column" . }}{{ end }}
+  <main id="main-content" tabindex="-1">
+    {{ block "main" . }}{{ end }}
+  </main>
+</div>
+<footer class="site-footer">
+  <p>Release {{ partialCached "release.html" . }} · <a href="{{ site.Params.releases }}">All releases</a></p>
+  <p><a href="{{ site.Params.source }}">Source on GitHub</a></p>
+</footer>
+{{ partial "search-panel.html" . }}
+{{/* Here and not in the head: the page above must be rendered to know that it holds a diagram. */ -}}
+{{ if .Store.Get "diagram" -}}
+{{ range slice "mermaid/mermaid.min.js" "js/diagrams.js" -}}
+<script src="{{ (resources.Get . | fingerprint).RelPermalink }}" defer></script>
+{{ end -}}
+{{ end -}}
+</body>
+</html>

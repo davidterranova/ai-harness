@@ -1,0 +1,20 @@
+{{- define "_partials/table-row.html" }}
+<tr>
+  {{- $tag := .tag }}
+  {{- range .cells }}
+  {{ printf "<%s%s>" $tag (cond (ne .Alignment "") (printf " class=\"align-%s\"" .Alignment) "") | safeHTML }}{{ .Text }}{{ printf "</%s>" $tag | safeHTML }}
+  {{- end }}
+</tr>
+{{- end -}}
+{{- $html := partial "table.html" . -}}
+{{ partial "scroll-area.html" (dict "kind" "Table" "section" (.Page.Store.Get "section") "html" $html) }}
+{{- define "_partials/table.html" -}}
+<table>
+<thead>
+{{- range .THead }}{{ partial "table-row.html" (dict "tag" "th" "cells" .) }}{{ end }}
+</thead>
+<tbody>
+{{- range .TBody }}{{ partial "table-row.html" (dict "tag" "td" "cells" .) }}{{ end }}
+</tbody>
+</table>
+{{- end -}}

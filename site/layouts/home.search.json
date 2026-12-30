@@ -1,0 +1,8 @@
+{{- /* The search data (TD-10 of #757): every page of the site, a record per section, for js/search.js. The
+pages come in the order of the menu, which ranks equal results; a page the menu does not list comes last. */ -}}
+{{- $pages := slice }}
+{{- range partialCached "menu-groups.html" . }}{{ $pages = $pages | append .pages }}{{ end }}
+{{- range partialCached "pages.html" . }}{{ $pages = $pages | append . }}{{ end }}
+{{- $records := slice }}
+{{- range $pages | uniq }}{{ $records = $records | append (partial "search-records.html" .) }}{{ end }}
+{{- $records | jsonify -}}
