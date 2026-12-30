@@ -13,6 +13,7 @@ import (
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/nextactions"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/project"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
 )
@@ -223,6 +224,22 @@ func TestThePlanAgreesWithTheDispatch(t *testing.T) {
 		"a state with no agent": {state: func(t *testing.T) planState {
 			st := ticketOn(t, "")
 			addLabel(t, st.mem, 4, "status/todo")
+			return st
+		}},
+		"AC-25 of #727: a wrong needs/you on a ticket with nothing due": {state: func(t *testing.T) planState {
+			st := ticketOn(t, "")
+			addLabel(t, st.mem, 4, "status/todo")
+			setNeedsYou(t, st.mem, 4)
+			return st
+		}},
+		"AC-25 of #727: a missing needs/you on a ticket with nothing due": {state: func(t *testing.T) planState {
+			st := idleTicket(t)
+			if err := st.mem.RemoveIssueLabel(ctx, 4, labelNeedsInput); err != nil {
+				t.Fatal(err)
+			}
+			if err := st.mem.RemoveIssueLabel(ctx, 4, nextactions.LabelNeedsYou); err != nil {
+				t.Fatal(err)
+			}
 			return st
 		}},
 		"a closed issue that nothing waits for": {state: func(t *testing.T) planState {

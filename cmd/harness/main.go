@@ -53,6 +53,7 @@ import (
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/gitops"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/mockstore"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/nextactions"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/project"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/sandbox"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
@@ -235,6 +236,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 		if agentsErr == nil {
 			svc.Approval = approvalReader(client, cat, proj, agents, bot, getenv, log)
 			next.Approval = svc.Approval
+			// The event of this sync also starts an agents job, which starts an agent that is due.
+			svc.Facts = turnFacts(client, cat, proj, agents, bot, true, getenv, log)
+			next.Facts = svc.Facts
 		}
 		actor := ""
 		if *sender != "" && !strings.EqualFold(*sender, bot) {
@@ -274,6 +278,14 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 		// branch, merged in a clone of the repository of their own.
 		partsDone.Copy = mergeCopy(cloneURL(cfg), client, log)
 		partsDone.Cost = costs
+		// The merge may close or move tickets, whose label needs/you follows; the event also starts an agents job.
+		if agentsErr == nil {
+			if bot, err := client.Login(ctx); err != nil {
+				log.Warn("the label may stay as it is until the reconcile", "label", nextactions.LabelNeedsYou, "error", err)
+			} else {
+				next.Facts = turnFacts(client, cat, proj, agents, bot, true, getenv, log)
+			}
+		}
 		if err := partsDone.AfterMerge(ctx, *pull); err != nil {
 			return err
 		}
@@ -290,6 +302,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 		if agentsErr == nil {
 			svc.Approval = approvalReader(client, cat, proj, agents, bot, getenv, log)
 			next.Approval = svc.Approval
+			next.Facts = turnFacts(client, cat, proj, agents, bot, startsLabelJobs(client.Kind()), getenv, log)
 		}
 		synced, failed, err := svc.Reconcile(ctx, time.Now().Add(-*closedSince))
 		if err != nil {
@@ -336,7 +349,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 			engine = &dispatch.Service{
 				T: client, Merges: client, Agents: agents, Bot: bot, Log: log, Repo: client.Repo(),
 				AllowedUsers: allowedUsers(getenv), LabelJobs: startsLabelJobs(client.Kind()),
-				States: &dispatch.StateRunner{Catalog: cat, Project: proj},
+				States:      &dispatch.StateRunner{Catalog: cat, Project: proj},
+				NoAgentsJob: true,
 			}
 		}
 		if err := reconcileParts(ctx, partsDone, engine, getenv("HARNESS_PAUSED"), log); err != nil {
@@ -360,6 +374,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 				partErrs = append(partErrs, fmt.Errorf("conflicts with the trunk: %w", err))
 			}
 		}
+		// Last, once no step can change a ticket any more; a failure is only logged.
+		next.SettleAllNeedsYou(ctx, client)
 		if err := errors.Join(partErrs...); err != nil {
 			return err
 		}
@@ -445,6 +461,8 @@ func runDispatch(ctx context.Context, opt options, issue int64, jobTimeout time.
 		d.States = &dispatch.StateRunner{Catalog: conf.cat, Project: conf.proj, Checks: newCheckRunner(sb), Work: work}
 	}
 	n, ticket, ran, err := runSteps(ctx, d, issue)
+	// Whatever the steps gave, and outside them, so that --plan never takes the label for work.
+	d.SettleTickets(ctx, ticket)
 	if err != nil {
 		return err
 	}

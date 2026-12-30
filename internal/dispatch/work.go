@@ -246,17 +246,22 @@ func (s *Service) RunState(ctx context.Context, number int64) (bool, error) {
 	if err != nil {
 		return false, fmt.Errorf("list comments of #%d: %w", number, err)
 	}
-	if s.setByPerson(state.Label, events) {
-		return false, nil // board sync reverts the move
-	}
-	hook := state.OnEnter
-	entry := entryID(events, state.Label)
-	if claimed, ran, err := s.resumeFixRound(ctx, is, w, state, entry, comments); claimed || err != nil {
-		return ran, err
-	}
-	round, answer, err := s.due(ctx, comments, hook.Agent, entry)
-	if err != nil || round == 0 {
+	d, err := s.stateDue(ctx, is, w, state, events, comments)
+	if err != nil {
 		return false, err
+	}
+	hook, entry, round, answer := state.OnEnter, d.entry, d.round, d.answer
+	switch {
+	case d.fix.due():
+		return s.resumeFixRound(ctx, is, w, state, entry, d.fix)
+	case d.notice != "":
+		s.Log.Info("agent not started: the ticket is not ready for it", "issue", number, "agent", hook.Agent)
+		if _, err := s.T.Comment(ctx, number, d.notice); err != nil {
+			return false, fmt.Errorf("comment on #%d: %w", number, err)
+		}
+		return false, nil
+	case round == 0:
+		return false, nil
 	}
 	answer = withOKNote(comments, s.Bot, answer)
 	policy, err := s.ticketPolicy(ctx, number, comments)
@@ -287,16 +292,6 @@ func (s *Service) RunState(ctx context.Context, number int64) (bool, error) {
 		}
 		if !starts {
 			return false, nil
-		}
-	}
-	if a.CanReview {
-		if wait, err := s.nothingToReview(ctx, number, entry, comments); err != nil || wait {
-			return false, err
-		}
-	}
-	if a.CanDesign || a.CanUX {
-		if wait, err := s.needsRefinement(ctx, is, entry, comments); err != nil || wait {
-			return false, err
 		}
 	}
 	// Read before the claim: a failed lookup must not leave a claimed run behind.
@@ -1367,6 +1362,7 @@ func (r *stateRun) nextState() *workflow.State {
 
 // setStatus moves a ticket to the state with the given status label; status labels are exclusive.
 func (s *Service) setStatus(ctx context.Context, number int64, label string) error {
+	s.changed(number)
 	return s.addLabelByName(ctx, number, label)
 }
 

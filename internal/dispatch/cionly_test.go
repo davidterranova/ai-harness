@@ -138,6 +138,7 @@ func assertWaiting(t *testing.T, mem *forge.Memory, svc *Service, work *fakeWork
 			t.Errorf("label %s left on the ticket", l)
 		}
 	}
+	wantNeedsYou(t, mem, 4, true, "after a CI-only run with no pull request") // AC-8 of #727
 	report := lastComment(mem, 4)
 	first, _, _ := strings.Cut(report, "\n")
 	if !strings.HasPrefix(first, "⏸️ **Waiting for a person**: ") || !strings.Contains(first, step) {

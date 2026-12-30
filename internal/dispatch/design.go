@@ -376,24 +376,20 @@ func refinedTicket(body string) string {
 	return strings.TrimSpace(refined)
 }
 
-// needsRefinement reports whether the architect must not start: the ticket was never refined. It
-// posts the notice once per entry into the state, and touches no label: this is not a failed run.
-func (s *Service) needsRefinement(ctx context.Context, is forge.Issue, entry int64, comments []forge.Comment) (bool, error) {
+// needsRefinement reports whether the architect must not start: the ticket was never refined. notice is
+// what the job then posts, once per entry into the state ("" when it said so already); it touches no
+// label: this is not a failed run.
+func (s *Service) needsRefinement(is forge.Issue, entry int64, comments []forge.Comment) (wait bool, notice string) {
 	if refinedTicket(is.Body) != "" {
-		return false, nil
+		return false, ""
 	}
 	marker := fmt.Sprintf(unrefinedMarker, entry)
 	for _, c := range comments {
 		if c.Author == s.Bot && strings.Contains(c.Body, marker) {
-			return true, nil // said so already
+			return true, "" // said so already
 		}
 	}
-	body := fmt.Sprintf("**ai-harness**: this ticket needs refinement first, so the architect did not start: its description is not a refined ticket (it has no original request block). Move it to **Refinement**, and once the refined ticket is right, send it back to **Architecture**.\n\n%s", marker)
-	if _, err := s.T.Comment(ctx, is.Number, body); err != nil {
-		return true, fmt.Errorf("comment on #%d: %w", is.Number, err)
-	}
-	s.Log.Info("design not started: the ticket is not refined", "issue", is.Number, "agent", "architect")
-	return true, nil
+	return true, fmt.Sprintf("**ai-harness**: this ticket needs refinement first, so the architect did not start: its description is not a refined ticket (it has no original request block). Move it to **Refinement**, and once the refined ticket is right, send it back to **Architecture**.\n\n%s", marker)
 }
 
 // design runs an agent that designs the refined ticket. The agent only reads the repository; the

@@ -161,6 +161,9 @@ type Service struct {
 	// (TD-1, A-16): that job runs it, or a person comments `/ai retry`. It also decides which job resolves
 	// a conflict or starts a waiting part after the engine's merge of a part.
 	LabelJobs bool
+	// NoAgentsJob says that this job is no agents job, such as the reconcile: an agent that is due starts
+	// only in another one (TurnFacts).
+	NoAgentsJob bool
 	// Preflight checks a run's environment before its first agent call, with no Claude call (#474); nil
 	// skips the gate. cmd/harness fills it from the job's sandbox and the loaded project.yaml.
 	Preflight Preflight
@@ -201,6 +204,8 @@ type Service struct {
 	// retried holds the tickets whose deferred run `/ai retry` asked for in this job: their runs pass
 	// the gate (FR-11), and a deferred command of theirs runs now (resumeCommands).
 	retried map[int64]bool
+	// changedTickets holds the tickets whose state, ai/* label or block this job wrote (SettleTickets).
+	changedTickets map[int64]bool
 }
 
 // errAskBudget declines `--budget` on `/ai ask`: answers never stop at the ticket budget.
@@ -535,6 +540,7 @@ func (s *Service) postAnswer(ctx context.Context, number, claim int64, body stri
 	if err := s.T.EditComment(ctx, claim, body); err != nil {
 		return err
 	}
+	s.settleNeedsYou(ctx, number) // the answer cleared ai/working
 	s.afterReport(ctx, number, body)
 	return nil
 }
@@ -591,7 +597,9 @@ func replyBody(cmd Command, body string) string {
 
 // setAgentLabel puts one ai/* label on the issue, or clears them when name is empty. The ai/*
 // labels are one exclusive scope, so it leaves a paused issue alone: only a human unpauses. Label
-// problems are logged and never fail the run: the answer matters more than the badge.
+// problems are logged and never fail the run: the answer matters more than the badge. A label that settles
+// who has to act brings needs/you in line at once; clearing the label does not, since the engine may still
+// move the ticket.
 func (s *Service) setAgentLabel(ctx context.Context, number int64, name string) {
 	labels, err := s.T.ListLabels(ctx)
 	if err != nil {
@@ -606,12 +614,15 @@ func (s *Service) setAgentLabel(ctx context.Context, number int64, name string) 
 	if is.HasLabel(labelPaused) && name != labelPaused {
 		return
 	}
+	s.changed(number)
 	for _, l := range labels {
 		switch {
 		case l.Name == name && !is.HasLabel(name):
 			if err := s.T.AddIssueLabels(ctx, number, []string{l.Name}); err != nil {
 				s.Log.Warn("cannot add label", "label", name, "error", err)
+				continue
 			}
+			s.labelled(ctx, is, name)
 		case l.Name != name && strings.HasPrefix(l.Name, agentPrefix) && is.HasLabel(l.Name):
 			if err := s.T.RemoveIssueLabel(ctx, number, l.Name); err != nil {
 				s.Log.Warn("cannot remove label", "label", l.Name, "error", err)

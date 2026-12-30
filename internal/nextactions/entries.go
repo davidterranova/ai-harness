@@ -362,6 +362,7 @@ var labelRules = []struct {
 	{LabelWorking, "an agent is working. Wait for its report in a comment, or stop it.", []string{"stop"}},
 	{LabelPaused, "agents are paused on this ticket.", []string{"resume"}},
 	{LabelDeferred, "the agent waits for the usage limit to reset, and runs again by itself after it. Wait, or run it now.", []string{"retry"}},
+	{LabelQueued, "an agent run waits for a free runner and starts by itself. There is nothing to do for now. If this lasts, check the `agents` runs in the **Actions** tab, and that a runner is online.", []string{"stop"}},
 	{LabelFailed, "the last run failed. Read the failure comment, then run it again.", []string{"retry"}},
 	{LabelNeedsInput, "the agent asked a question. Answer in a plain comment (no `/ai`), or give instructions.", []string{"fix"}},
 }
@@ -371,10 +372,12 @@ var labelRules = []struct {
 const reviewStopAdvice = "the review round cap was reached. Grant more rounds, merge the pull request, fix it by hand, or give instructions."
 
 // expected is the step the ticket's labels and state call for: plain lines, and the keys of its
-// commands, by the first rule of FR-2 of #603 that applies.
+// commands, by the first rule of FR-2 of #603 that applies. Whose turn it is comes from the rule
+// the label needs/you follows (standingOf): an ai/* label that waits for a person comes before the others.
 func (t Ticket) expected(acc map[string]entry) (plain []string, keys []string, label string) {
+	stand := standingOf(t.Open, t.Labels, t.Workflow, t.State)
 	for _, r := range labelRules {
-		if !t.has(r.label) {
+		if !t.has(r.label) || (stand == standAsked && !slices.Contains(personLabels, r.label)) {
 			continue
 		}
 		advice, keys := r.advice, r.keys
@@ -394,7 +397,7 @@ func (t Ticket) expected(acc map[string]entry) (plain []string, keys []string, l
 		return []string{line}, keys, r.label
 	}
 	switch {
-	case t.plans():
+	case stand == standAgent && t.plans():
 		if _, ok := acc["approve"]; ok {
 			return nil, []string{"approve", "fix"}, ""
 		}
@@ -402,9 +405,9 @@ func (t Ticket) expected(acc map[string]entry) (plain []string, keys []string, l
 			return nil, []string{"move:" + workflow.VerbDesign, "fix"}, ""
 		}
 		return nil, []string{"fix", "retry"}, ""
-	case ReviewsWork(t.Workflow, t.State):
+	case stand == standReview:
 		return t.reviewSteps(), []string{"fix"}, ""
-	case t.split():
+	case stand == standSplit:
 		return []string{"Wait for the parts: the ticket closes, or moves on, by itself once they are done."}, []string{"start-split"}, ""
 	}
 	if _, ok := t.Workflow.MoveFor(t.State, workflow.VerbStart); ok {

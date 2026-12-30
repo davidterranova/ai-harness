@@ -48,6 +48,9 @@ type Service struct {
 	// gives it), so the block names the target the approval would choose. It is called only when the
 	// block lists `/ai approve`; nil, or a failure (logged), leaves the route unknown.
 	Approval func(ctx context.Context, is forge.Issue) (nextactions.Approval, error)
+	// Facts answers what the rule of the label needs/you asks for (dispatch.Service.TurnFacts, which
+	// cmd/harness gives it). Nil leaves the label of a ticket whose answer needs a fact as it is.
+	Facts nextactions.Facts
 
 	labels     map[string]forge.Label
 	snap       *snapshot
@@ -251,10 +254,12 @@ func (s *Service) SyncIssue(ctx context.Context, number int64, actor string, not
 	if err != nil {
 		return Result{}, fmt.Errorf("get issue %d: %w", number, err)
 	}
-	return s.syncIssue(ctx, is, actor, notify)
+	return s.syncIssue(ctx, is, actor, notify, true)
 }
 
-func (s *Service) syncIssue(ctx context.Context, is forge.Issue, actor string, notify bool) (Result, error) {
+// syncIssue is SyncIssue for an issue already read. needsYou brings the label needs/you up to date too: the
+// reconcile leaves it to its last step, once every other step has run.
+func (s *Service) syncIssue(ctx context.Context, is forge.Issue, actor string, notify, needsYou bool) (Result, error) {
 	res := Result{Number: is.Number}
 	snap, err := s.snapshot(ctx)
 	if err != nil {
@@ -322,8 +327,27 @@ func (s *Service) syncIssue(ctx context.Context, is forge.Issue, actor string, n
 			return res, fmt.Errorf("comment on #%d: %w", is.Number, err)
 		}
 	}
+	if needsYou {
+		s.settleNeedsYou(ctx, is.Number, d)
+	}
 	s.syncNextActions(ctx, is.Number, d)
 	return res, nil
+}
+
+// settleNeedsYou brings the label needs/you in line with the state the sync settled on. It reads the issue
+// again, since the sync may have changed its labels. The label is not in Result.Changes, which can make the
+// sync post a comment.
+func (s *Service) settleNeedsYou(ctx context.Context, number int64, d Decision) {
+	w, ok := s.cat.Get(d.Workflow)
+	if !ok {
+		return
+	}
+	is, err := s.t.GetIssue(ctx, number)
+	if err != nil {
+		s.log.Warn("cannot read the ticket for the label", "issue", number, "label", nextactions.LabelNeedsYou, "error", err)
+		return
+	}
+	nextactions.NeedsYou{T: s.t, Facts: s.Facts, Log: s.log}.Settle(ctx, is, w, d.State)
 }
 
 // syncNextActions brings the "Next possible actions" block of the description up to date with the
@@ -463,7 +487,7 @@ func (s *Service) Reconcile(ctx context.Context, closedSince time.Time) (synced,
 		return 0, 0, fmt.Errorf("list closed issues: %w", err)
 	}
 	for _, is := range append(open, closed...) {
-		res, err := s.syncIssue(ctx, is, "", false)
+		res, err := s.syncIssue(ctx, is, "", false, false)
 		if err != nil {
 			failed++
 			s.log.Error("sync failed", "issue", is.Number, "error", err)
