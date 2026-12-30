@@ -1,0 +1,20 @@
+{{/* The groups of the menu, computed so that a new page needs no change here (TD-6 of #757). The
+reference follows the table of contents of docs/usage.md; then come the pages of docs/usage/ it does not
+list, onboarding and the release notes. */}}
+{{- $pages := partialCached "pages.html" . }}
+{{- $index := "docs/usage.md" }}
+{{- $contents := index (split (index $pages $index).RawContent "\n## Table of contents\n") 1 | default "" }}
+{{- $contents = index (split $contents "\n## ") 0 }}
+{{- $order := slice $index }}
+{{- range findRESubmatch `\]\((usage/[^)#\s]+\.md)\)` $contents }}
+  {{- $order = $order | append (printf "docs/%s" (index . 1)) }}
+{{- end }}
+{{- range $path, $_ := $pages }}
+  {{- if hasPrefix $path "docs/usage/" }}{{ $order = $order | append $path }}{{ end }}
+{{- end }}
+{{- $order = $order | append "docs/onboarding.md" "docs/releases.md" | uniq }}
+{{- $reference := slice }}
+{{- range $order }}
+  {{- with index $pages . }}{{ $reference = $reference | append . }}{{ end }}
+{{- end }}
+{{- return slice (dict "title" "Reference" "pages" $reference) }}

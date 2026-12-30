@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="{{ site.Language.LanguageCode }}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ block "title" . }}{{ end }}</title>
+<link rel="icon" href="data:,">
+{{ with resources.Get "css/site.css" | fingerprint -}}
+<link rel="stylesheet" href="{{ .RelPermalink }}">
+{{- end }}
+{{ with resources.Get "js/site.js" | fingerprint -}}
+<script src="{{ .RelPermalink }}" defer></script>
+{{- end }}
+</head>
+<body>
+<a class="skip" href="#main-content">Skip to content</a>
+<header class="site-header">
+  {{/* The menu is on the page twice: folded here on a phone, a column on a wide screen. The style
+  sheet shows one of them. */ -}}
+  <details class="menu">
+    <summary><span class="when-closed">Menu</span><span class="when-open">Close</span></summary>
+    {{ partial "menu.html" . }}
+  </details>
+  <a class="logo" href="{{ site.Home.RelPermalink }}">AI Harness</a>
+</header>
+<div class="columns">
+  <div class="menu-column">{{ partial "menu.html" . }}</div>
+  {{ block "toc-column" . }}{{ end }}
+  <main id="main-content" tabindex="-1">
+    {{ block "main" . }}{{ end }}
+  </main>
+</div>
+<footer class="site-footer">
+  <p>Release {{ partialCached "release.html" . }} · <a href="{{ site.Params.releases }}">All releases</a></p>
+  <p><a href="{{ site.Params.source }}">Source on GitHub</a></p>
+</footer>
+</body>
+</html>

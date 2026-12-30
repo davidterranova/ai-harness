@@ -1,0 +1,3 @@
+{{- $kind := cond (eq .Type "mermaid") "Diagram" "Code" -}}
+{{- $html := printf "<pre><code>%s</code></pre>" (htmlEscape .Inner) | safeHTML -}}
+{{ partial "scroll-area.html" (dict "kind" $kind "section" (.Page.Store.Get "section") "html" $html) }}
