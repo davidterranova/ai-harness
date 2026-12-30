@@ -23,8 +23,8 @@ concurrency:
 
 jobs:
   board-sync:
-    # Light and frequent: either runner (the image is multi-arch, #12).
-    runs-on: ubuntu-latest
+    # Light and frequent: the runner kept for these jobs, never behind a build or an agent (D8).
+    runs-on: harness-control
     timeout-minutes: 10
     container:
       image: git.cbx95.kitesize.fr/ai-bot/harness-runner:main

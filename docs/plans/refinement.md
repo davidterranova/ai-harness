@@ -26,11 +26,18 @@ A product assistant fixes that before any code. It refines the functional and no
 
 ## How it works
 
-```
- opened ──▶ Refinement ──(/ai approve)──▶ Todo ──▶ In Progress ──▶ In Review ──▶ Done
-              │  ▲                    └──(split)──▶ sub-tickets in Todo; parent closed as split
-              │  └── reply to a question, or /ai fix <feedback>: the refiner runs again
-              └── refiner: questions (ai/needs-input), then rewrites the body
+The diagram shows the path of a ticket from its opening to Done, with the refinement step and what the refiner does there.
+
+```mermaid
+flowchart TD
+  OP["opened"] --> RF["Refinement"]
+  RF --> AG["refiner: questions (ai/needs-input), then rewrites the body"]
+  AG -->|"reply to a question, or /ai fix with feedback: the refiner runs again"| RF
+  RF -->|"/ai approve"| TD["Todo"]
+  RF -->|"/ai approve with a split"| SUB["sub-tickets in Todo; parent closed as split"]
+  TD --> IP["In Progress"]
+  IP --> IR["In Review"]
+  IR --> DN["Done"]
 ```
 
 1. Someone opens a feature issue. Board sync pins it to `feature@5` and labels it `status/refinement`.

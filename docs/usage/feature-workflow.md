@@ -6,14 +6,62 @@ The states of a feature ticket, and what sends it to the architect, to the desig
 
 ## The feature workflow
 
-New tickets use `feature@9` in this repository (the **feature** issue template, or no template). Its core is `feature@5`, shown here; [Architecture and Split](split-tickets.md#architecture-and-split-feature6) adds an optional design step and a state for split tickets, [a split with a parent branch](split-tickets.md#a-split-with-a-parent-branch-feature7) merges the parts into one branch that is reviewed as a whole, `feature@8` turns changes requested on that branch's pull request into a fix part (see [Fix parts](split-tickets.md#a-split-with-a-parent-branch-feature7)), and `feature@9` has `/ai approve` send a ticket the refiner judged to need a design to Architecture (see [The design verdict](#the-design-verdict-feature9)):
+New tickets use `feature@13` in this repository (the **feature** issue template, or no template). Its core is `feature@5`, which the table below describes; [Architecture and Split](split-tickets.md#architecture-and-split-feature6) adds an optional design step and a state for split tickets, [a split with a parent branch](split-tickets.md#a-split-with-a-parent-branch-feature7) merges the parts into one branch that is reviewed as a whole, `feature@8` turns changes requested on that branch's pull request into a fix part (see [Fix parts](split-tickets.md#a-split-with-a-parent-branch-feature7)), and `feature@9` has `/ai approve` send a ticket the refiner judged to need a design to Architecture (see [The design verdict](#the-design-verdict-feature9)). Later versions add [Backlog](#backlog-feature10), [an engine-made design move](#engine-made-design-move-feature11) and [the UX state](#the-ux-state-feature12).
 
+**Reading the process diagrams.** The diagrams of a whole process (this one, [the bug workflow](other-workflows.md#the-bug-workflow) and [a split ticket](split-tickets.md#architecture-and-split-feature6)) borrow their notation from BPMN:
+
+- a **circle** is the start or the end of the process;
+- a **rounded box** is a task. It starts by naming who does it: you, an agent or the engine. A name in parentheses is the board column of the ticket from that task on; a box without one leaves the ticket in its column;
+- a **diamond** is a decision, and each arrow that leaves it is labelled with an outcome;
+- a **`/ai` command** on an arrow is the comment that takes that way.
+
+The diagram below shows how a ticket of `feature@13` goes from a new issue to the merge, at the `standard` [involvement level](involvement-level.md#involvement-level).
+
+```mermaid
+flowchart TD
+  S(("Start")) --> BL("You: open the issue (Backlog)")
+  BL -->|"/ai refine"| RF("Refiner: asks its questions, then writes the refined ticket (Refinement)")
+  RF --> OKR{"You: ticket right?"}
+  OKR -->|"no: reply or /ai fix"| RF
+  OKR -->|"yes: /ai approve"| UXQ{"UX verdict required?"}
+  UXQ -->|"yes"| UX("Designer: designs the interface with you (UX)")
+  UX --> OKU{"You: interface right?"}
+  OKU -->|"no: reply or /ai fix"| UX
+  OKU -->|"yes: /ai approve"| DQ{"Design verdict required?"}
+  UXQ -->|"no"| DQ
+  DQ -->|"yes"| AR("Architect: proposes options, then records the decisions (Architecture)")
+  AR --> OKA{"You: design right?"}
+  OKA -->|"no: reply or /ai fix"| AR
+  OKA -->|"yes: /ai approve"| SQ{"Split proposed?"}
+  DQ -->|"no"| SQ
+  SQ -->|"yes"| SP("Engine, implementer, reviewer and you: create, build and merge the parts (Split)")
+  SQ -->|"no"| TD("You: decide when to start (Todo)")
+  TD -->|"/ai start"| IP("Implementer: writes the change (In Progress)")
+  IP --> PR("Engine: runs the checks and opens the pull request")
+  PR --> RV("Reviewer: reviews the pull request (In Review)")
+  SP -->|"engine: all parts done"| RV
+  RV --> CQ{"Reviewer: changes requested?"}
+  CQ -->|"no"| MQ{"You: merge it?"}
+  CQ -->|"yes"| KQ{"Split ticket?"}
+  MQ -->|"no: /ai fix or a review"| KQ
+  KQ -->|"no"| IP
+  KQ -->|"yes: a fix part"| SP
+  MQ -->|"yes: merge"| DN(("Done"))
 ```
- Refinement ──/ai approve──▶ Todo ──/ai start──▶ In Progress ──implementer opens PR──▶ In Review ──you merge──▶ Done
-   │  ▲                                        ▲                                       │
-   │  └── a reply, or /ai fix <feedback>       └── reviewer requests changes, `/ai fix`, or your review requesting changes
-   └── refiner: questions, then the refined ticket
-```
+
+Step by step:
+
+1. You open the issue. It waits in Backlog until you comment `/ai refine`.
+2. In Refinement, the refiner asks its questions, then writes the refined ticket. Reply or comment `/ai fix` until it is right, then `/ai approve`.
+3. When the UX verdict is `required`, the ticket goes to UX, where the designer writes the interface design with you. Reply or `/ai fix` to revise it, `/ai approve` to accept it.
+4. When the design verdict is `required`, the ticket goes to Architecture, where the architect designs it. Reply or `/ai fix` to revise the design, `/ai approve` to accept it.
+5. With a proposed split, the ticket goes to Split: the engine creates the parts, the implementer and the reviewer build and review them, and you merge them. When all are done, the engine moves the ticket to In Review (step 8).
+6. Without a split, the ticket waits in Todo until you comment `/ai start`.
+7. In In Progress, the implementer writes the change. The engine runs the checks, opens the pull request and moves the ticket to In Review.
+8. The reviewer reviews the pull request. When it requests changes, or you do (`/ai fix`, or a review that requests changes), a single ticket goes back to In Progress, and a split ticket gets a fix part and goes back to Split.
+9. Otherwise you merge, and the ticket is Done.
+
+The diagram leaves out what happens inside Split, drawn in [Architecture and Split](split-tickets.md#architecture-and-split-feature6); the other moves by command (`/ai design` and `/ai ux` ahead of a verdict, `/ai refine` and `/ai back`); the moves made by hand on the board; the agents' questions, failed runs and [the review round cap](review.md#the-review); and the moves and merges the engine makes under `auto` ([Involvement level](involvement-level.md#involvement-level)). A ticket on an older version lacks the states that later versions added.
 
 | Column | Label | What happens |
 |---|---|---|
