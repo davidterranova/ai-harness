@@ -51,10 +51,8 @@ func TestTheCutReadsTheActionLevel(t *testing.T) {
 			dir := newRepo(t, "v0.12.0", cutPointerMD)
 			addNotes(t, dir, map[string]string{"530.md": c.note})
 			fake := fakeCurl(t)
-			// The scheduled cut logs the version it picks from the levels before it needs jq to send the
-			// commit; without jq it fails while it lists the pull requests, after it read the levels.
-			answer(t, fake, "GET_pulls_state_open_limit_50_page_1", 200, `[]`)
-			out, _ := runEnv(t, dir, fake, []string{"REF_NAME=main", "DEFAULT_BRANCH=main"}, "cut.sh")
+			// The cut logs how many entries ask for action before it calls the platform, which refuses here.
+			out, _ := runEnv(t, dir, fake, []string{"REF_NAME=main", "DEFAULT_BRANCH=main"}, "cut.sh", "minor")
 			refused := strings.Contains(out, "the release note docs/releases.d/530.md has no readable action level")
 			if refused != (c.want == relnotes.Unreadable) {
 				t.Errorf("refused = %v, want the level %q:\n%s", refused, c.want, out)
@@ -62,8 +60,8 @@ func TestTheCutReadsTheActionLevel(t *testing.T) {
 			if refused && calls(t, fake) != "" {
 				t.Errorf("a refused cut called the platform:\n%s", calls(t, fake))
 			}
-			if picked := map[relnotes.Level]string{relnotes.None: "a patch release", relnotes.Optional: "a minor release", relnotes.Required: "a minor release"}[c.want]; hasTool("jq") && !strings.Contains(out, picked) {
-				t.Errorf("want %s:\n%s", picked, out)
+			if asks := map[relnotes.Level]string{relnotes.None: "0 of 1 entries ask", relnotes.Optional: "1 of 1 entries ask", relnotes.Required: "1 of 1 entries ask"}[c.want]; !strings.Contains(out, asks) {
+				t.Errorf("want %s:\n%s", asks, out)
 			}
 		})
 	}

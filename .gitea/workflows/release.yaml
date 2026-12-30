@@ -1,4 +1,4 @@
-# Tags the merge of a release pull request: a push to main that changes Version in
+# Tags the release commit that the cut workflow makes (cut.yaml): a push to main that changes Version in
 # internal/version/version.go gets the tag vX.Y.Z (release/tag.sh; nothing when the tag exists).
 # The tag is made through the API with the bot's token (AI_BOT_TOKEN): a tag made with the job's own
 # token starts no run, and this one has to start image.yaml, which publishes the image and then the

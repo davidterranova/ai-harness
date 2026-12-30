@@ -1,31 +1,28 @@
-# Cuts a release: opens the pull request "chore(release): vX.Y.Z" that bumps Version in
-# internal/version/version.go and gathers the release notes of docs/releases.d/ into a new section
-# of docs/releases.md. Started two ways, from the default branch:
-#   - by hand, with a version as input: release/cut.sh VERSION;
-#   - by hand with the version left empty, or every Monday at 08:00 UTC, an hour after the digest:
-#     release/cut.sh with no argument, which picks the version itself (the next patch or minor), or
-#     succeeds without creating anything when nothing waits or a release pull request is open.
-# All the logic, and the refusals (a bad version, one not above Version, an existing tag, a file of
-# docs/releases.d/ that is not a release note, an entry that still holds a TODO), are in
-# release/cut.sh. Merging the pull request is the release: release.yaml tags it, and the tag runs image.yaml, which publishes the image, the
-# Gitea release and the package.
+# Releases a version: run it by hand from the default branch and choose patch, minor or major. The rest
+# is automatic, with no pull request: release/cut.sh raises that part of Version, gathers the release
+# notes of docs/releases.d/ into a new section of docs/releases.md and commits both to the default
+# branch; release.yaml tags that commit; the tag runs image.yaml, which publishes the image, the Gitea
+# release and the package, then verifies them.
 #
-# The concurrency group "cut" runs a manual run and the scheduled one one after the other, never
-# together (no cancel-in-progress: the later one waits, then finds the pull request open).
+# All the logic, and the refusals (CI has not passed on the commit, nothing to release, a file of
+# docs/releases.d/ that is not a release note, an entry that still holds a TODO), are in cut.sh.
 #
-# The branch and the pull request are made through the API with the bot's token (AI_BOT_TOKEN), the
-# job's only secret, so that CI runs on the pull request; a pull request opened with the job's own
-# token starts no run. When DEFAULT_BRANCH is empty (Gitea may leave it so on a schedule), cut.sh
-# reads the default branch from the API with the same token.
+# RELEASE_TOKEN is the token of a user of its own, the only bot on the push whitelist of the default
+# branch. Never use AI_BOT_TOKEN here: agents run beside that one, and its user must not be able to
+# write to the default branch (D6). No other workflow may name RELEASE_TOKEN.
+#
+# The concurrency group "cut" runs two runs one after the other: the later one finds that the branch
+# has moved on, and stops.
 name: cut
 on:
   workflow_dispatch:
     inputs:
-      version:
-        description: The version to release, vMAJOR.MINOR.PATCH, above the current Version. Leave empty for the next patch or minor.
-        required: false
-  schedule:
-    - cron: "0 8 * * 1"
+      bump:
+        description: Which part of the version to raise
+        type: choice
+        options: [patch, minor, major]
+        default: patch
+        required: true
 
 concurrency:
   group: cut
@@ -38,18 +35,12 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - name: Open the release pull request
+      - name: Commit the release
         env:
-          VERSION: ${{ inputs.version }}
-          TOKEN: ${{ secrets.AI_BOT_TOKEN }}
+          BUMP: ${{ inputs.bump }}
+          TOKEN: ${{ secrets.RELEASE_TOKEN }}
           API_URL: ${{ github.api_url }}
-          SERVER_URL: ${{ github.server_url }}
           REPO: ${{ github.repository }}
           REF_NAME: ${{ github.ref_name }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-        run: |
-          if [ -z "$VERSION" ]; then
-            sh release/cut.sh
-          else
-            sh release/cut.sh "$VERSION"
-          fi
+        run: sh release/cut.sh "$BUMP"

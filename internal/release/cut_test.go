@@ -322,126 +322,136 @@ func addNotes(t *testing.T, dir string, notes map[string]string) {
 	gitIn(t, dir, "commit", "-q", "-m", "notes")
 }
 
+// ciPassed is a commit status with every CI job passed; a job of another workflow does not count.
+const ciPassed = `{"statuses":[{"context":"ci / test (push)","status":"success"},{"context":"ci / race (push)","status":"success"},{"context":"image / build (push)","status":"pending"}]}`
+
+// cutPlatform is a fake platform that accepts the release of dir's HEAD: it is the tip of main, its
+// CI passed and the commit is taken. statusKey is the key of its CI status.
+func cutPlatform(t *testing.T, dir string) (fake, statusKey string) {
+	t.Helper()
+	fake = fakeCurl(t)
+	head := gitIn(t, dir, "rev-parse", "HEAD")
+	statusKey = "GET_commits_" + head + "_status_limit_100"
+	answer(t, fake, "GET_branches_main", 200, `{"commit":{"id":"`+head+`"}}`)
+	answer(t, fake, statusKey, 200, ciPassed)
+	answer(t, fake, "POST_contents", 201, `{}`)
+	return fake, statusKey
+}
+
 func TestCut(t *testing.T) {
 	needTools(t, "jq", "base64")
-	const pulls = "GET_pulls_state_open_limit_50_page_1"
-	const openPR = `[{"html_url":"http://forge/o/r/pulls/9","head":{"ref":"release/v0.13.0"}}]`
-	branch := "GET_branches_release_v0.13.0"
+	const note = "- a. **Action:** none.\n"
+	const status = "status" // stands for the key of the commit's CI status in answers
+	type reply struct {
+		status int // 0 when the platform does not answer
+		body   string
+	}
+	no := `{"message":"platform says no"}`
 	cases := []struct {
 		name     string
-		version  string
-		ref      string // the branch the run started on, main when empty
-		releases string // docs/releases.md, cutReleasesMD when empty
+		bump     string // minor when empty
+		current  string // Version, v0.12.3 when empty
+		env      []string
+		releases string // docs/releases.md, cutPointerMD when empty
 		notes    map[string]string
 		tags     []string
-		answers  map[string][2]int // key -> status; the body is `{}`
-		bodies   map[string]string
+		answers  map[string]reply
+		want     string // the version committed, none when empty
 		wantErr  string
 		wantLog  string
-		wantAPI  bool // whether the platform was called at all
-		wantCall []string
-		noCall   []string
+		local    bool // refused before any call to the platform
 	}{
-		{name: "new release", version: "v0.13.0", wantAPI: true, wantLog: "opened the release pull request: http://forge/o/r/pulls/10",
-			wantCall: []string{"/repos/o/r/contents", "/repos/o/r/pulls"}, noCall: []string{"-X DELETE"}},
-		{name: "no leading v", version: "0.13.0", wantErr: `"0.13.0" is not of the form`},
-		{name: "pre-release", version: "v0.13.0-rc.1", wantErr: `"v0.13.0-rc.1" is not of the form`},
-		{name: "leading zeros", version: "v0.13.01", wantErr: `"v0.13.01" is not of the form`},
-		{name: "equal to Version", version: "v0.12.0", wantErr: "v0.12.0 is not above Version v0.12.0"},
-		{name: "below Version", version: "v0.11.9", wantErr: "v0.11.9 is not above Version v0.12.0"},
-		{name: "numeric order, not text", version: "v0.9.0", wantErr: "not above Version"},
-		{name: "tag exists", version: "v0.13.0", tags: []string{"v0.13.0"}, wantErr: "the tag v0.13.0 exists"},
-		{name: "not the default branch", version: "v0.13.0", ref: "feature/x", wantErr: `started on "feature/x"`},
-		{name: "no Unreleased heading", version: "v0.13.0", releases: "# Release notes\n\n## v0.12.0\n\n- old.\n", wantErr: `no "## Unreleased" heading`},
-		{name: "no Unreleased heading and a note", version: "v0.13.0", releases: "# Release notes\n\n## v0.12.0\n\n- old.\n",
-			notes: map[string]string{"530.md": "- a.\n"}, wantErr: `no "## Unreleased" heading`},
-		{name: "no entry under it and no note folder", version: "v0.13.0", releases: "# Release notes\n\n## Unreleased (next after v0.12.0)\n\n## v0.12.0\n\n- old.\n",
-			wantErr: "no release note in docs/releases.d/ and no entry"},
-		{name: "only the pointer and no note folder", version: "v0.13.0", releases: cutPointerMD, wantErr: "no release note in docs/releases.d/ and no entry"},
-		{name: "a file that is not a note", version: "v0.13.0", releases: cutPointerMD,
-			notes: map[string]string{"530.md": "- a.\n", "notes.md": "- b.\n"}, wantErr: `docs/releases.d/ holds "notes.md"`},
-		{name: "a README", version: "v0.13.0", notes: map[string]string{"README.md": "about\n"}, wantErr: `holds "README.md"`},
-		{name: "an upper-case suffix", version: "v0.13.0", notes: map[string]string{"530-B.md": "- a.\n"}, wantErr: `holds "530-B.md"`},
-		{name: "a leading zero", version: "v0.13.0", notes: map[string]string{"0530.md": "- a.\n"}, wantErr: `holds "0530.md"`},
-		{name: "a subdirectory", version: "v0.13.0", notes: map[string]string{"530.md": "- a.\n", "old/1.md": "- b.\n"}, wantErr: `holds "old"`},
-		{name: "a blank note", version: "v0.13.0", releases: cutPointerMD,
-			notes: map[string]string{"530.md": "- a.\n", "540.md": "\n  \n\t\n"}, wantErr: "the release note docs/releases.d/540.md holds no entry"},
-		{name: "an empty note", version: "v0.13.0", notes: map[string]string{"540.md": ""}, wantErr: "docs/releases.d/540.md holds no entry"},
-		{name: "a note with a TODO", version: "v0.13.0", releases: cutPointerMD,
-			notes: map[string]string{"530.md": "- a.\n", "540.md": "- b. **Eval:** TODO(#540): the totals.\n"}, wantErr: "the release note docs/releases.d/540.md still holds a TODO"},
-		{name: "a carried entry with a TODO", version: "v0.13.0", releases: "# Release notes\n\n## Unreleased\n\n- a. TODO: finish.\n\n## v0.12.0\n\n- old.\n",
-			wantErr: `an entry under the "## Unreleased" heading of docs/releases.md still holds a TODO`},
-		{name: "a note about TODOs, and a TODO in an older release", version: "v0.13.0", wantAPI: true,
+		{name: "patch", bump: "patch", notes: map[string]string{"530.md": note}, want: "v0.12.4", wantLog: "v0.12.4 is a patch release: 0 of 1 entries ask for action"},
+		{name: "minor", bump: "minor", notes: map[string]string{"530.md": note}, want: "v0.13.0"},
+		{name: "major", bump: "major", notes: map[string]string{"530.md": note}, want: "v1.0.0"},
+		{name: "numbers, not text", bump: "minor", current: "v1.9.9", notes: map[string]string{"530.md": note}, want: "v1.10.0"},
+		{name: "the entries that ask for action are counted", want: "v0.13.0", wantLog: "2 of 3 entries ask for action",
+			releases: "# Release notes\n\n## Unreleased\n\n- a. **Action:** optional. Look.\n- b. **Action:** none.\n\n## v0.12.3\n\n- old.\n",
+			notes:    map[string]string{"530.md": "- c. **Action:** required. Run it.\n"}},
+		{name: "a version is not a bump", bump: "v0.13.0", wantErr: `"v0.13.0" is not patch, minor or major`, local: true},
+		{name: "an unknown bump", bump: "Minor", wantErr: `"Minor" is not patch, minor or major`, local: true},
+		{name: "Version is not semver", current: "v0.14", notes: map[string]string{"530.md": note}, wantErr: `Version "v0.14" in internal/version/version.go is not of the form`, local: true},
+		{name: "tag exists", notes: map[string]string{"530.md": note}, tags: []string{"v0.13.0"}, wantErr: "the tag v0.13.0 exists", local: true},
+		{name: "not the default branch", env: []string{"REF_NAME=feature/x"}, wantErr: `started on "feature/x"`, local: true},
+		{name: "no Unreleased heading", releases: "# Release notes\n\n## v0.12.0\n\n- old.\n", notes: map[string]string{"530.md": note}, wantErr: `no "## Unreleased" heading`, local: true},
+		{name: "no entry under it and no note folder", releases: "# Release notes\n\n## Unreleased\n\n## v0.12.0\n\n- old.\n", wantErr: "nothing to release", local: true},
+		{name: "only the pointer and no note folder", wantErr: "nothing to release", local: true},
+		{name: "a file that is not a note", notes: map[string]string{"530.md": note, "notes.md": note}, wantErr: `docs/releases.d/ holds "notes.md"`, local: true},
+		{name: "a README", notes: map[string]string{"README.md": "about\n"}, wantErr: `holds "README.md"`, local: true},
+		{name: "an upper-case suffix", notes: map[string]string{"530-B.md": note}, wantErr: `holds "530-B.md"`, local: true},
+		{name: "a leading zero", notes: map[string]string{"0530.md": note}, wantErr: `holds "0530.md"`, local: true},
+		{name: "a subdirectory", notes: map[string]string{"530.md": note, "old/1.md": note}, wantErr: `holds "old"`, local: true},
+		{name: "a blank note", notes: map[string]string{"530.md": note, "540.md": "\n  \n\t\n"}, wantErr: "the release note docs/releases.d/540.md holds no entry", local: true},
+		{name: "an empty note", notes: map[string]string{"540.md": ""}, wantErr: "docs/releases.d/540.md holds no entry", local: true},
+		{name: "a note with a TODO", notes: map[string]string{"530.md": note, "540.md": "- b. **Eval:** TODO(#540): the totals.\n"},
+			wantErr: "the release note docs/releases.d/540.md still holds a TODO", local: true},
+		{name: "a carried entry with a TODO", releases: "# Release notes\n\n## Unreleased\n\n- a. TODO: finish.\n\n## v0.12.0\n\n- old.\n",
+			wantErr: `an entry under the "## Unreleased" heading of docs/releases.md still holds a TODO`, local: true},
+		{name: "a note about TODOs, and a TODO in an older release", want: "v0.13.0",
 			releases: "# Release notes\n\n## Unreleased\n\n## v0.12.0\n\n- old. TODO(#1): never done.\n",
-			notes:    map[string]string{"530.md": "- The cut refuses a TODO marker. **Action:** none.\n"}, wantLog: "opened the release pull request"},
-		{name: "an open pull request exists", version: "v0.13.0", wantAPI: true, wantLog: "already open: http://forge/o/r/pulls/9",
-			answers: map[string][2]int{pulls: {200}}, bodies: map[string]string{pulls: openPR}, noCall: []string{"contents", "-X DELETE"}},
-		{name: "an open pull request exists and two notes", version: "v0.13.0", releases: cutPointerMD, wantAPI: true,
-			notes:   map[string]string{"512.md": "- b. **Action:** none.\n", "530.md": "- a. **Action:** none.\n"},
-			wantLog: "already open: http://forge/o/r/pulls/9",
-			answers: map[string][2]int{pulls: {200}}, bodies: map[string]string{pulls: openPR}, noCall: []string{"contents", "-X DELETE", "-X POST"}},
-		{name: "a fork's pull request of the branch is not the release's", version: "v0.13.0", wantAPI: true,
-			wantLog: "opened the release pull request: http://forge/o/r/pulls/10",
-			answers: map[string][2]int{pulls: {200}, "GET_pulls_state_open_limit_50_page_2": {200}},
-			bodies: map[string]string{pulls: `[{"html_url":"http://forge/x/r/pulls/9","head":{"ref":"release/v0.13.0","repo":{"full_name":"x/r"}}}]`,
-				"GET_pulls_state_open_limit_50_page_2": `[]`},
-			wantCall: []string{"/repos/o/r/contents"}},
-		{name: "a left-over branch is made again", version: "v0.13.0", wantAPI: true, wantLog: "deleted the old branch release/v0.13.0",
-			answers:  map[string][2]int{branch: {200}, "DELETE_branches_release_v0.13.0": {204}},
-			wantCall: []string{"-X DELETE", "/repos/o/r/contents"}},
-		{name: "the left-over branch cannot be deleted", version: "v0.13.0", wantAPI: true, wantErr: "delete the old branch release/v0.13.0: HTTP 403",
-			answers: map[string][2]int{branch: {200}, "DELETE_branches_release_v0.13.0": {403}}, noCall: []string{"contents"}},
-		{name: "the token cannot commit", version: "v0.13.0", wantAPI: true, wantErr: "HTTP 403",
-			answers: map[string][2]int{"POST_contents": {403}}, noCall: []string{"/pulls "}},
-		{name: "the token cannot open the pull request", version: "v0.13.0", wantAPI: true, wantErr: "open the pull request of v0.13.0: HTTP 401",
-			answers: map[string][2]int{"POST_pulls": {401}}},
-		{name: "the platform is unreachable", version: "v0.13.0", wantAPI: true, wantErr: "list the open pull requests: HTTP 000",
-			answers: map[string][2]int{pulls: {0}}},
+			notes:    map[string]string{"530.md": "- The cut refuses a TODO marker. **Action:** none.\n"}},
+		{name: "the default branch is read from the API", env: []string{"DEFAULT_BRANCH="}, notes: map[string]string{"530.md": note},
+			answers: map[string]reply{"GET": {200, `{"default_branch":"main"}`}}, want: "v0.13.0"},
+		{name: "the default branch cannot be read", env: []string{"DEFAULT_BRANCH="}, notes: map[string]string{"530.md": note},
+			answers: map[string]reply{"GET": {500, no}}, wantErr: "read the default branch of o/r: HTTP 500"},
+		{name: "main has moved on", notes: map[string]string{"530.md": note},
+			answers: map[string]reply{"GET_branches_main": {200, `{"commit":{"id":"abc"}}`}}, wantErr: "main is at abc, this run started on "},
+		{name: "the tip cannot be read", notes: map[string]string{"530.md": note},
+			answers: map[string]reply{"GET_branches_main": {}}, wantErr: "read the tip of main: HTTP 000"},
+		{name: "a CI job is still running", notes: map[string]string{"530.md": note},
+			answers: map[string]reply{status: {200, `{"statuses":[{"context":"ci / test (push)","status":"pending"},{"context":"ci / race (push)","status":"success"}]}`}},
+			wantErr: "(ci / test (push): pending)"},
+		{name: "a CI job failed", notes: map[string]string{"530.md": note},
+			answers: map[string]reply{status: {200, `{"statuses":[{"context":"ci / test (push)","status":"failure"}]}`}}, wantErr: "(ci / test (push): failure)"},
+		{name: "CI has not started", notes: map[string]string{"530.md": note},
+			answers: map[string]reply{status: {200, `{"statuses":[{"context":"image / build (push)","status":"success"}]}`}}, wantErr: "(no job has reported)"},
+		{name: "a commit with no status at all", notes: map[string]string{"530.md": note},
+			answers: map[string]reply{status: {200, `{"statuses":null}`}}, wantErr: "(no job has reported)"},
+		{name: "the CI status cannot be read", notes: map[string]string{"530.md": note},
+			answers: map[string]reply{status: {500, no}}, wantErr: "read the CI status of "},
+		{name: "the token cannot push to main", notes: map[string]string{"530.md": note},
+			answers: map[string]reply{"POST_contents": {403, no}}, wantErr: "commit v0.13.0 to main: HTTP 403"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			releases := c.releases
-			if releases == "" {
-				releases = cutReleasesMD
+			bump, current, releases := c.bump, c.current, c.releases
+			if bump == "" {
+				bump = "minor"
 			}
-			dir := newRepo(t, "v0.12.0", releases)
+			if current == "" {
+				current = "v0.12.3"
+			}
+			if releases == "" {
+				releases = cutPointerMD
+			}
+			dir := newRepo(t, current, releases)
 			addNotes(t, dir, c.notes)
 			for _, tag := range c.tags {
 				gitIn(t, dir, "tag", tag)
 			}
-			fake := fakeCurl(t)
-			answer(t, fake, pulls, 200, `[]`)
-			answer(t, fake, "POST_contents", 201, `{}`)
-			answer(t, fake, "POST_pulls", 201, `{"html_url":"http://forge/o/r/pulls/10"}`)
+			fake, statusKey := cutPlatform(t, dir)
 			for key, a := range c.answers {
-				body := c.bodies[key]
-				if body == "" {
-					body = `{"message":"platform says no"}`
+				if key == status {
+					key = statusKey
 				}
-				if a[0] == 0 { // no answer from the platform at all
+				if a.status == 0 { // no answer from the platform at all
 					write(t, filepath.Join(fake, key+".status"), "000")
 					continue
 				}
-				answer(t, fake, key, a[0], body)
+				answer(t, fake, key, a.status, a.body)
 			}
-			ref := c.ref
-			if ref == "" {
-				ref = "main"
-			}
-			out, err := runEnv(t, dir, fake, []string{"REF_NAME=" + ref, "DEFAULT_BRANCH=main"}, "cut.sh", c.version)
+			out, err := runEnv(t, dir, fake, append([]string{"REF_NAME=main", "DEFAULT_BRANCH=main"}, c.env...), "cut.sh", bump)
 			if (err != nil) != (c.wantErr != "") || !strings.Contains(out, c.wantErr) || !strings.Contains(out, c.wantLog) {
 				t.Fatalf("err = %v, want %q and %q in:\n%s", err, c.wantErr, c.wantLog, out)
 			}
 			got := calls(t, fake)
-			if (got != "") != c.wantAPI {
-				t.Errorf("calls = %q, want the platform called: %v", got, c.wantAPI)
+			if c.local && got != "" {
+				t.Errorf("a refused cut called the platform:\n%s", got)
 			}
-			for _, want := range c.wantCall {
-				if !strings.Contains(got, want) {
-					t.Errorf("calls miss %q:\n%s", want, got)
-				}
+			if posted := strings.Contains(got, "-X POST"); c.want == "" && posted && !strings.HasPrefix(c.wantErr, "commit ") {
+				t.Errorf("a refused cut wrote to the platform:\n%s", got)
 			}
-			for _, bad := range c.noCall {
+			for _, bad := range []string{"/pulls", "/tags", "/releases", "-X DELETE"} {
 				if strings.Contains(got, bad) {
 					t.Errorf("unexpected %q in calls:\n%s", bad, got)
 				}
@@ -449,15 +459,49 @@ func TestCut(t *testing.T) {
 			if strings.Contains(out, token) || strings.Contains(got, token) {
 				t.Errorf("the token leaked:\n%s\n%s", out, got)
 			}
+			if c.want == "" {
+				return
+			}
+			var commit struct {
+				Message string
+				Files   []struct{ Content string }
+			}
+			readJSON(t, filepath.Join(fake, "sent_POST_contents"), &commit)
+			versionGo, err := base64.StdEncoding.DecodeString(commit.Files[0].Content)
+			if err != nil || commit.Message != "chore(release): "+c.want || !strings.Contains(string(versionGo), "const Version = \""+c.want+"\"\n") {
+				t.Errorf("commit %q sets %q (err %v), want %s", commit.Message, versionGo, err, c.want)
+			}
 		})
 	}
 }
 
-// TestCutGathersTheReleaseNotes checks what the cut sends: one commit on a new branch from the
-// default branch that sets Version, adds the release's section below "## Unreleased" (the notes by
+// TestOnlyTheCutHoldsTheReleaseToken checks that no other workflow names RELEASE_TOKEN, whose user may
+// push to main, that the cut does not run with the agents' token, and that only a person starts it.
+func TestOnlyTheCutHoldsTheReleaseToken(t *testing.T) {
+	files, err := filepath.Glob(filepath.Join(repoRoot(t), ".gitea", "workflows", "*.yaml"))
+	if err != nil || len(files) == 0 {
+		t.Fatalf("no workflow found: %v", err)
+	}
+	for _, f := range files {
+		raw, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		isCut := filepath.Base(f) == "cut.yaml"
+		if got := strings.Contains(string(raw), "secrets.RELEASE_TOKEN"); got != isCut {
+			t.Errorf("%s names RELEASE_TOKEN: %v, want %v", filepath.Base(f), got, isCut)
+		}
+		if isCut && (strings.Contains(string(raw), "secrets.AI_BOT_TOKEN") || strings.Contains(string(raw), "schedule:")) {
+			t.Error("cut.yaml runs with the agents' token or on a schedule")
+		}
+	}
+}
+
+// TestCutGathersTheReleaseNotes checks what the cut sends: one commit on the default branch that sets
+// Version, adds the release's section below "## Unreleased" (the notes by
 // descending issue and then name, then the entries left under the heading), leaves the pointer
-// alone under it, deletes the gathered notes at their blobs and names no other file; and a pull
-// request titled for the release whose description is the section. notes.sh reads the section.
+// alone under it, deletes the gathered notes at their blobs and names no other file.
+// notes.sh reads the section.
 func TestCutGathersTheReleaseNotes(t *testing.T) {
 	needTools(t, "jq", "base64")
 	const tail = "\n\n## v0.12.0\n\n- old.\n"
@@ -499,12 +543,8 @@ func TestCutGathersTheReleaseNotes(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			dir := newRepo(t, "v0.12.0", c.releases)
 			addNotes(t, dir, c.notes)
-			fake := fakeCurl(t)
-			answer(t, fake, "GET_pulls_state_open_limit_50_page_1", 200, `[{"head":{"ref":"release/v0.14.0"},"html_url":"x"}]`)
-			answer(t, fake, "GET_pulls_state_open_limit_50_page_2", 200, `[]`)
-			answer(t, fake, "POST_contents", 201, `{}`)
-			answer(t, fake, "POST_pulls", 201, `{"html_url":"http://forge/o/r/pulls/10"}`)
-			out, err := runEnv(t, dir, fake, []string{"REF_NAME=main", "DEFAULT_BRANCH=main"}, "cut.sh", "v0.13.0")
+			fake, _ := cutPlatform(t, dir)
+			out, err := runEnv(t, dir, fake, []string{"REF_NAME=main", "DEFAULT_BRANCH=main"}, "cut.sh", "minor")
 			if err != nil || !strings.Contains(out, c.wantLog) {
 				t.Fatalf("cut.sh: %v, want %q in:\n%s", err, c.wantLog, out)
 			}
@@ -516,7 +556,7 @@ func TestCutGathersTheReleaseNotes(t *testing.T) {
 				Files     []struct{ Operation, Path, Sha, Content string }
 			}
 			readJSON(t, filepath.Join(fake, "sent_POST_contents"), &commit)
-			if commit.Branch != "main" || commit.NewBranch != "release/v0.13.0" || commit.Message != "chore(release): v0.13.0" || len(commit.Files) != 2+len(c.wantDel) {
+			if commit.Branch != "main" || commit.NewBranch != "" || commit.Message != "chore(release): v0.13.0" || len(commit.Files) != 2+len(c.wantDel) {
 				t.Fatalf("commit = %+v", commit)
 			}
 			head := c.wantHead
@@ -544,16 +584,10 @@ func TestCutGathersTheReleaseNotes(t *testing.T) {
 				releases = string(got)
 			}
 
-			var pr struct{ Title, Head, Base, Body string }
-			readJSON(t, filepath.Join(fake, "sent_POST_pulls"), &pr)
-			if pr.Title != "chore(release): v0.13.0" || pr.Head != "release/v0.13.0" || pr.Base != "main" || strings.TrimSpace(pr.Body) != c.wantBody {
-				t.Errorf("pull request = %+v, want the body %q", pr, c.wantBody)
-			}
-
 			// The release job reads the committed section.
 			rel := newRepo(t, "v0.13.0", releases)
 			gitIn(t, rel, "tag", "v0.12.0")
-			merge(t, rel, "Merge pull request 'chore(release): v0.13.0' (#600) from release/v0.13.0 into main")
+			gitIn(t, rel, "commit", "-q", "--allow-empty", "-m", "chore(release): v0.13.0")
 			gitIn(t, rel, "tag", "v0.13.0")
 			notes, err := run(t, rel, fake, "notes.sh", "v0.13.0")
 			if err != nil {
@@ -580,11 +614,8 @@ func TestCutTakesALargeReleasesFile(t *testing.T) {
 	history := strings.Repeat("- **An old entry.** "+strings.Repeat("x", 1000)+"\n", 1100)
 	dir := newRepo(t, "v0.12.0", cutPointerMD+history)
 	addNotes(t, dir, map[string]string{"530.md": "- **Newer (#530).** **Action:** none.\n"})
-	fake := fakeCurl(t)
-	answer(t, fake, "GET_pulls_state_open_limit_50_page_1", 200, `[]`)
-	answer(t, fake, "POST_contents", 201, `{}`)
-	answer(t, fake, "POST_pulls", 201, `{"html_url":"http://forge/o/r/pulls/10"}`)
-	if out, err := runEnv(t, dir, fake, []string{"REF_NAME=main", "DEFAULT_BRANCH=main"}, "cut.sh", "v0.13.0"); err != nil {
+	fake, _ := cutPlatform(t, dir)
+	if out, err := runEnv(t, dir, fake, []string{"REF_NAME=main", "DEFAULT_BRANCH=main"}, "cut.sh", "minor"); err != nil {
 		t.Fatalf("cut.sh: %v\n%s", err, out)
 	}
 	var commit struct {
@@ -597,246 +628,6 @@ func TestCutTakesALargeReleasesFile(t *testing.T) {
 	got, err := base64.StdEncoding.DecodeString(commit.Files[1].Content)
 	if err != nil || !strings.HasSuffix(string(got), history) || !strings.Contains(string(got), "## v0.13.0\n\n- **Newer (#530).** **Action:** none.\n") {
 		t.Errorf("docs/releases.md as sent (%d bytes, err %v) misses the new section or the history", len(got), err)
-	}
-}
-
-// Release notes for the scheduled cut: one that asks for action and one that does not, the latter
-// first in the section (higher issue).
-var (
-	noteAction   = "- **Feature (#555).** **Action:** required. Run `harness upgrade`.\n"
-	noteNoChange = "- **Tweak (#560).** **Action:** none.\n"
-)
-
-// scheduledPR is a list of open pull requests holding one from a release branch of head repo.
-func scheduledPR(ref, repo string) string {
-	return `[{"html_url":"http://forge/o/r/pulls/9","head":{"ref":"` + ref + `","repo":{"full_name":"` + repo + `"}}}]`
-}
-
-// TestCutScheduled runs cut.sh with no argument, the scheduled run: it picks the version from
-// Version and the entries, skips a quiet week or an open release pull request with success, and
-// otherwise opens the release pull request with a summary line and the entries that ask for
-// action first.
-func TestCutScheduled(t *testing.T) {
-	needTools(t, "jq", "base64")
-	const pulls = "GET_pulls_state_open_limit_50_page_1"
-	cases := []struct {
-		name      string
-		version   string // Version, v0.14.1 when empty
-		releases  string // cutPointerMD when empty
-		notes     map[string]string
-		tags      []string
-		env       []string // more environment, DEFAULT_BRANCH=main first
-		answers   map[string]string
-		statuses  map[string]int
-		wantErr   string
-		wantLog   []string
-		wantTitle string   // the pull request opened, none when empty
-		wantBody  string   // the pull request's description, checked when not empty
-		wantCall  []string // substrings of the calls
-		noCall    []string
-	}{
-		{name: "a minor release (AC-1, AC-3, AC-4, AC-8)",
-			notes:     map[string]string{"555.md": noteAction, "560.md": noteNoChange},
-			wantLog:   []string{`release: scheduled: cutting v0.15.0, a minor release after v0.14.1: the action level of 1 of 2 entries is optional or required`, "opened the release pull request"},
-			wantTitle: "chore(release): v0.15.0",
-			wantBody:  "Release v0.15.0, a minor release, the version picked by the cut: 1 of 2 entries ask for action in onboarded repositories.\n\n" + noteAction + noteNoChange,
-			noCall:    []string{"/tags", "/releases", "-X DELETE"}},
-		{name: "a patch release when the level of every entry is none (AC-2)",
-			notes:     map[string]string{"555.md": "- **A.** **Action:** None.\n", "560.md": "- **B.** **Action:** none.\n"},
-			wantLog:   []string{`v0.14.2, a patch release after v0.14.1: the action level of all 2 entries is none`},
-			wantTitle: "chore(release): v0.14.2",
-			wantBody:  "Release v0.14.2, a patch release, the version picked by the cut: 0 of 2 entries ask for action in onboarded repositories.\n\n- **B.** **Action:** none.\n- **A.** **Action:** None.\n"},
-		{name: "optional and required ask for action, in the order of the section (AC-19)",
-			notes: map[string]string{
-				"570.md": "- **One.** No change needed. **Action:** none.\n",
-				"565.md": "- **Two.** **Action:** optional. Set `x` to keep the old way.\n",
-				"560.md": "- **Three.** **Action:** required. Run `harness upgrade`.\n"},
-			wantTitle: "chore(release): v0.15.0",
-			wantBody: "Release v0.15.0, a minor release, the version picked by the cut: 2 of 3 entries ask for action in onboarded repositories.\n\n" +
-				"- **Two.** **Action:** optional. Set `x` to keep the old way.\n- **Three.** **Action:** required. Run `harness upgrade`.\n- **One.** No change needed. **Action:** none.\n"},
-		{name: "one optional note makes a minor release",
-			notes:     map[string]string{"555.md": "- **A.** No change needed. **Action:** optional. Read it.\n"},
-			wantTitle: "chore(release): v0.15.0"},
-		{name: "carried entries",
-			releases:  "# Release notes\n\n## Unreleased\n\n" + cutPointer + "\n\n- **Old.** **Action:**\n  None.\n- **Older.** **Action:** Optional.\n  Later, maybe.\n* **Oldest.** **Action:** required. Now.\n\n## v0.14.1\n\n- old.\n",
-			notes:     map[string]string{"560.md": "- **Note.** **Action:** NONE.\n"},
-			wantLog:   []string{"carried 3 entries"},
-			wantTitle: "chore(release): v0.15.0",
-			wantBody: "Release v0.15.0, a minor release, the version picked by the cut: 2 of 4 entries ask for action in onboarded repositories.\n\n" +
-				"- **Older.** **Action:** Optional.\n  Later, maybe.\n* **Oldest.** **Action:** required. Now.\n- **Note.** **Action:** NONE.\n- **Old.** **Action:**\n  None.\n"},
-		{name: "a note with no level", notes: map[string]string{"555.md": noteAction, "560.md": "- **Tweak.** No change needed.\n"},
-			wantErr: "the release note docs/releases.d/560.md has no readable action level", noCall: []string{"-X POST", "-X DELETE", "/pulls"}},
-		{name: "nothing waits (AC-5)",
-			wantLog: []string{"release: scheduled: nothing waits for a release"},
-			noCall:  []string{"-X POST", "-X DELETE", "/pulls"}},
-		{name: "a release pull request is open (AC-6)",
-			notes:   map[string]string{"555.md": noteAction},
-			answers: map[string]string{pulls: scheduledPR("release/v0.15.0", "o/r")},
-			wantLog: []string{"release: scheduled: a release pull request is open, http://forge/o/r/pulls/9"},
-			noCall:  []string{"-X POST", "-X DELETE", "/branches"}},
-		{name: "the release pull request of another version is open",
-			notes:   map[string]string{"555.md": noteAction},
-			answers: map[string]string{pulls: scheduledPR("release/v0.14.2", "o/r")},
-			wantLog: []string{"a release pull request is open, http://forge/o/r/pulls/9"},
-			noCall:  []string{"-X POST"}},
-		{name: "a fork's release branch is no release pull request",
-			notes:     map[string]string{"555.md": noteAction},
-			answers:   map[string]string{pulls: scheduledPR("release/v0.15.0", "someone/r")},
-			wantTitle: "chore(release): v0.15.0"},
-		{name: "a branch that is not a release is no release pull request",
-			notes:     map[string]string{"555.md": noteAction},
-			answers:   map[string]string{pulls: scheduledPR("release/v0.15", "o/r")},
-			wantTitle: "chore(release): v0.15.0"},
-		{name: "the tag exists (AC-9)", notes: map[string]string{"555.md": noteAction}, tags: []string{"v0.15.0"},
-			wantErr: "the tag v0.15.0 exists", noCall: []string{"-X POST", "-X DELETE"}},
-		{name: "a file that is not a note (AC-10)", notes: map[string]string{"555.md": noteAction, "README.md": "about\n"},
-			wantErr: `holds "README.md"`, noCall: []string{"-X POST", "-X DELETE", "/pulls"}},
-		{name: "a note with a TODO", notes: map[string]string{"555.md": "- **A.** TODO(#555): measure.\n"},
-			wantErr: "docs/releases.d/555.md still holds a TODO", noCall: []string{"-X POST", "-X DELETE", "/pulls"}},
-		{name: "an empty note", notes: map[string]string{"555.md": ""},
-			wantErr: "docs/releases.d/555.md holds no entry", noCall: []string{"-X POST"}},
-		{name: "Version is not semver", version: "v0.14", notes: map[string]string{"555.md": noteAction},
-			wantErr: `Version "v0.14" in internal/version/version.go is not of the form`, noCall: []string{"-X POST"}},
-		{name: "no Unreleased heading", releases: "# Release notes\n\n## v0.14.1\n\n- old.\n", notes: map[string]string{"555.md": noteAction},
-			wantErr: `no "## Unreleased" heading`, noCall: []string{"-X POST"}},
-		{name: "a left-over branch is made again (AC-11)", notes: map[string]string{"555.md": noteAction},
-			statuses:  map[string]int{"GET_branches_release_v0.15.0": 200, "DELETE_branches_release_v0.15.0": 204},
-			wantLog:   []string{"deleted the old branch release/v0.15.0"},
-			wantTitle: "chore(release): v0.15.0",
-			wantCall:  []string{"-X DELETE", "%{http_code} http://forge/api/v1/repos/o/r/branches/release/v0.15.0\n"}},
-		{name: "the pull requests cannot be listed (AC-12)", notes: map[string]string{"555.md": noteAction},
-			statuses: map[string]int{pulls: 500},
-			wantErr:  "list the open pull requests: HTTP 500", noCall: []string{"-X POST", "-X DELETE"}},
-		{name: "the default branch is read from the API", notes: map[string]string{"555.md": noteAction},
-			env:       []string{"DEFAULT_BRANCH="},
-			answers:   map[string]string{"GET": `{"default_branch":"main"}`},
-			wantTitle: "chore(release): v0.15.0",
-			wantCall:  []string{"%{http_code} http://forge/api/v1/repos/o/r\n"}},
-		{name: "the default branch cannot be read", notes: map[string]string{"555.md": noteAction},
-			env: []string{"DEFAULT_BRANCH="}, statuses: map[string]int{"GET": 500},
-			wantErr: "read the default branch of o/r: HTTP 500", noCall: []string{"-X POST", "/pulls"}},
-		{name: "started on another branch than the one the API names", notes: map[string]string{"555.md": noteAction},
-			env:     []string{"DEFAULT_BRANCH=", "REF_NAME=feature/x"},
-			answers: map[string]string{"GET": `{"default_branch":"main"}`},
-			wantErr: `started on "feature/x"`, noCall: []string{"-X POST"}},
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			version, releases := c.version, c.releases
-			if version == "" {
-				version = "v0.14.1"
-			}
-			if releases == "" {
-				releases = cutPointerMD
-			}
-			dir := newRepo(t, version, releases)
-			addNotes(t, dir, c.notes)
-			for _, tag := range c.tags {
-				gitIn(t, dir, "tag", tag)
-			}
-			fake := fakeCurl(t)
-			answer(t, fake, pulls, 200, `[]`)
-			answer(t, fake, "GET_pulls_state_open_limit_50_page_2", 200, `[]`)
-			answer(t, fake, "POST_contents", 201, `{}`)
-			answer(t, fake, "POST_pulls", 201, `{"html_url":"http://forge/o/r/pulls/10"}`)
-			for key, body := range c.answers {
-				answer(t, fake, key, 200, body)
-			}
-			for key, status := range c.statuses {
-				answer(t, fake, key, status, `{"message":"platform says no"}`)
-			}
-			out, err := runEnv(t, dir, fake, append([]string{"REF_NAME=main", "DEFAULT_BRANCH=main"}, c.env...), "cut.sh")
-			if (err != nil) != (c.wantErr != "") || !strings.Contains(out, c.wantErr) {
-				t.Fatalf("err = %v, want %q in:\n%s", err, c.wantErr, out)
-			}
-			for _, want := range c.wantLog {
-				if !strings.Contains(out, want) {
-					t.Errorf("the log misses %q:\n%s", want, out)
-				}
-			}
-			if c.wantErr == "" {
-				if n := strings.Count(out, "release: scheduled:"); n != 1 {
-					t.Errorf("%d outcome lines, want one:\n%s", n, out)
-				}
-			}
-			got := calls(t, fake)
-			for _, want := range c.wantCall {
-				if !strings.Contains(got, want) {
-					t.Errorf("calls miss %q:\n%s", want, got)
-				}
-			}
-			for _, bad := range c.noCall {
-				if strings.Contains(got, bad) {
-					t.Errorf("unexpected %q in calls:\n%s", bad, got)
-				}
-			}
-			if strings.Contains(out, token) || strings.Contains(got, token) {
-				t.Errorf("the token leaked:\n%s\n%s", out, got)
-			}
-			_, statErr := os.Stat(filepath.Join(fake, "sent_POST_pulls"))
-			if c.wantTitle == "" {
-				if statErr == nil {
-					t.Fatalf("a pull request was opened:\n%s", got)
-				}
-				return
-			}
-			var pr struct{ Title, Head, Base, Body string }
-			readJSON(t, filepath.Join(fake, "sent_POST_pulls"), &pr)
-			v := strings.TrimPrefix(c.wantTitle, "chore(release): ")
-			if pr.Title != c.wantTitle || pr.Head != "release/"+v || pr.Base != "main" {
-				t.Errorf("pull request = %+v, want %q from release/%s into main", pr, c.wantTitle, v)
-			}
-			if c.wantBody != "" && pr.Body != c.wantBody {
-				t.Errorf("body =\n%s\nwant\n%s", pr.Body, c.wantBody)
-			}
-		})
-	}
-}
-
-// TestCutScheduledMakesTheManualCommit checks that a scheduled run and a manual run of the version
-// it picks send the same commit, branch and title (AC-1, AC-7), and that only the scheduled one
-// starts its description with the summary line; and that an empty version still fails a manual run.
-func TestCutScheduledMakesTheManualCommit(t *testing.T) {
-	needTools(t, "jq", "base64")
-	notes := map[string]string{"555.md": noteAction, "560.md": noteNoChange}
-	sent := func(args ...string) (commit []byte, pr struct{ Title, Head, Base, Body string }) {
-		dir := newRepo(t, "v0.14.1", cutPointerMD)
-		addNotes(t, dir, notes)
-		fake := fakeCurl(t)
-		answer(t, fake, "GET_pulls_state_open_limit_50_page_1", 200, `[]`)
-		answer(t, fake, "POST_contents", 201, `{}`)
-		answer(t, fake, "POST_pulls", 201, `{"html_url":"http://forge/o/r/pulls/10"}`)
-		if out, err := runEnv(t, dir, fake, []string{"REF_NAME=main", "DEFAULT_BRANCH=main"}, "cut.sh", args...); err != nil {
-			t.Fatalf("cut.sh %v: %v\n%s", args, err, out)
-		}
-		commit, err := os.ReadFile(filepath.Join(fake, "sent_POST_contents"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		readJSON(t, filepath.Join(fake, "sent_POST_pulls"), &pr)
-		return commit, pr
-	}
-	scheduledCommit, scheduled := sent()
-	manualCommit, manual := sent("v0.15.0")
-	if !bytes.Equal(scheduledCommit, manualCommit) {
-		t.Errorf("the commits differ:\nscheduled %s\nmanual    %s", scheduledCommit, manualCommit)
-	}
-	if scheduled.Title != manual.Title || scheduled.Head != manual.Head || scheduled.Base != manual.Base || manual.Title != "chore(release): v0.15.0" {
-		t.Errorf("scheduled %+v, manual %+v", scheduled, manual)
-	}
-	if want := noteAction + noteNoChange; manual.Body != want {
-		t.Errorf("manual body = %q, want %q: no summary line, the entry that asks for action first", manual.Body, want)
-	}
-	if !strings.HasSuffix(scheduled.Body, "\n\n"+manual.Body) || !strings.HasPrefix(scheduled.Body, "Release v0.15.0, a minor release, the version picked by the cut: ") {
-		t.Errorf("scheduled body = %q, want the summary line and then %q", scheduled.Body, manual.Body)
-	}
-
-	dir := newRepo(t, "v0.14.1", cutPointerMD)
-	addNotes(t, dir, notes)
-	fake := fakeCurl(t)
-	out, err := runEnv(t, dir, fake, []string{"REF_NAME=main", "DEFAULT_BRANCH=main"}, "cut.sh", "")
-	if err == nil || !strings.Contains(out, `"" is not of the form vMAJOR.MINOR.PATCH`) || calls(t, fake) != "" {
-		t.Errorf("an empty version: err = %v, want it refused before any call:\n%s", err, out)
 	}
 }
 
