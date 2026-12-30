@@ -164,6 +164,9 @@ func TestNoPlatformIsNamedInTheDomain(t *testing.T) {
 		// The download of golangci-lint, not the platform: the setup that gives a migrated
 		// repository the golangci-lint its runner image carried.
 		`internal/upgrade/migrate.go: "https://raw.githubusercontent.com/golangci/golangci-lint/"`: true,
+		// The variables the Actions runner of both platforms sets; the package is for tests only.
+		`internal/handofftest/handofftest.go: "GITHUB_EVENT_NAME"`: true,
+		`internal/handofftest/handofftest.go: "GITHUB_REF"`:        true,
 	}
 	skip := func(rel string) bool {
 		return strings.HasPrefix(rel, "internal/forge") || strings.HasPrefix(rel, "internal/skill") || !strings.HasPrefix(rel, "internal/")

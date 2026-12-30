@@ -32,8 +32,7 @@ func TestImageWorkflowRunsTheDoctorBeforeThePush(t *testing.T) {
 	text := string(b)
 	doctor, at := imageStep(text, "Doctor")
 	if at < 0 {
-		// A change under .gitea/ reaches the branch through `/ai apply-ci` only (D13).
-		t.Skip("image.yaml has no Doctor step yet: apply the CI handoff of #474")
+		t.Fatal("image.yaml has no Doctor step")
 	}
 	if _, smoke := imageStep(text, "Smoke test"); smoke < 0 || smoke > at {
 		t.Error("the Doctor step does not come after the smoke test")
