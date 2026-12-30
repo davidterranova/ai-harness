@@ -362,6 +362,7 @@ var labelRules = []struct {
 	{LabelWorking, "an agent is working. Wait for its report in a comment, or stop it.", []string{"stop"}},
 	{LabelPaused, "agents are paused on this ticket.", []string{"resume"}},
 	{LabelDeferred, "the agent waits for the usage limit to reset, and runs again by itself after it. Wait, or run it now.", []string{"retry"}},
+	{LabelQueued, "an agent run waits for a free runner and starts by itself. There is nothing to do for now. If this lasts, check the `agents` runs in the **Actions** tab, and that a runner is online.", []string{"stop"}},
 	{LabelFailed, "the last run failed. Read the failure comment, then run it again.", []string{"retry"}},
 	{LabelNeedsInput, "the agent asked a question. Answer in a plain comment (no `/ai`), or give instructions.", []string{"fix"}},
 }
@@ -371,10 +372,14 @@ var labelRules = []struct {
 const reviewStopAdvice = "the review round cap was reached. Grant more rounds, merge the pull request, fix it by hand, or give instructions."
 
 // expected is the step the ticket's labels and state call for: plain lines, and the keys of its
-// commands, by the first rule of FR-2 of #603 that applies.
+// commands, by the first rule of FR-2 of #603 that applies. Whose turn it is comes from the rule
+// the label needs/you follows (standingOf): an ai/* label that waits for a person comes before the others.
+// Where that takes a fact the block has not, in a state with an agent, the block follows the label itself,
+// which the rule set with the facts (TD-6 of #715).
 func (t Ticket) expected(acc map[string]entry) (plain []string, keys []string, label string) {
+	stand := standingOf(t.Open, t.Labels, t.Workflow, t.State)
 	for _, r := range labelRules {
-		if !t.has(r.label) {
+		if !t.has(r.label) || (stand == standAsked && !slices.Contains(personLabels, r.label)) {
 			continue
 		}
 		advice, keys := r.advice, r.keys
@@ -394,7 +399,9 @@ func (t Ticket) expected(acc map[string]entry) (plain []string, keys []string, l
 		return []string{line}, keys, r.label
 	}
 	switch {
-	case t.plans():
+	case (stand == standAgent || stand == standReview) && !t.has(LabelNeedsYou):
+		return []string{t.waitStep()}, nil, ""
+	case stand == standAgent && t.plans():
 		if _, ok := acc["approve"]; ok {
 			return nil, []string{"approve", "fix"}, ""
 		}
@@ -402,9 +409,9 @@ func (t Ticket) expected(acc map[string]entry) (plain []string, keys []string, l
 			return nil, []string{"move:" + workflow.VerbDesign, "fix"}, ""
 		}
 		return nil, []string{"fix", "retry"}, ""
-	case ReviewsWork(t.Workflow, t.State):
+	case stand == standReview:
 		return t.reviewSteps(), []string{"fix"}, ""
-	case t.split():
+	case stand == standSplit:
 		return []string{"Wait for the parts: the ticket closes, or moves on, by itself once they are done."}, []string{"start-split"}, ""
 	}
 	if _, ok := t.Workflow.MoveFor(t.State, workflow.VerbStart); ok {
@@ -422,8 +429,27 @@ func (t Ticket) expected(acc map[string]entry) (plain []string, keys []string, l
 // engineMergeStep is the merge step of a part whose pull request the engine merges (FR-19 of #688).
 const engineMergeStep = "Wait: 🤖 under `auto`, the engine merges the pull request by itself once its conditions hold (the reviewer approved its head, no person requests changes, CI passed, no CI patch waits, and it merges cleanly)."
 
-// reviewSteps are the steps of rule 7: the CI patches and the opt-in suites the block lists come
-// before the merge (AC-30 of #603); their commands keep their own sections below (A-10).
+// nothingToDoStep is the step of a ticket in a state with an agent that does not wait for a person.
+const nothingToDoStep = "Wait: there is nothing for you to do for now. When your turn comes, the ticket gets the label `needs/you`, and this section names your step."
+
+// waitStep is the step of a ticket in a state with an agent, without the label needs/you.
+func (t Ticket) waitStep() string {
+	if ReviewsWork(t.Workflow, t.State) && t.Autonomy != nil && t.Autonomy.EngineMerges {
+		return t.mergeStep(engineMergeStep)
+	}
+	return nothingToDoStep
+}
+
+// mergeStep is a step that ends with the merge of the pull request, with its outcome.
+func (t Ticket) mergeStep(step string) string {
+	if done, ok := t.Workflow.EventTarget(t.State, "pr_merged"); ok {
+		step += fmt.Sprintf(" **Then:** the ticket goes to **%s**, and no agent runs.", done.Column)
+	}
+	return step
+}
+
+// reviewSteps are the steps of rule 7, for a person: the CI patches and the opt-in suites the block lists
+// come before the merge (AC-30 of #603); their commands keep their own sections below (A-10).
 func (t Ticket) reviewSteps() []string {
 	var out []string
 	for _, p := range t.Patches {
@@ -434,14 +460,7 @@ func (t Ticket) reviewSteps() []string {
 	for _, s := range t.Suites {
 		out = append(out, fmt.Sprintf("Run the opt-in suite `%s` first: then `/ai tests-run %s`, or `/ai dismiss-tests %s <reason>` (see below).", s.Name, s.Name, s.Name))
 	}
-	merge := "Merge the pull request."
-	if t.Autonomy != nil && t.Autonomy.EngineMerges {
-		merge = engineMergeStep
-	}
-	if done, ok := t.Workflow.EventTarget(t.State, "pr_merged"); ok {
-		merge += fmt.Sprintf(" **Then:** the ticket goes to **%s**, and no agent runs.", done.Column)
-	}
-	return append(out, merge)
+	return append(out, t.mergeStep("Merge the pull request."))
 }
 
 // migrateLine names `/ai migrate`, which is rare, once, without listing it (FR-11 of #603).

@@ -173,16 +173,13 @@ func (p PartsDone) finish(ctx context.Context, is forge.Issue, w workflow.Workfl
 			return fmt.Errorf("move #%d to %s: %w", n, done.Column, err)
 		}
 	}
-	if err := p.T.CloseIssue(ctx, n); errors.Is(err, forge.ErrBlocked) {
+	if err := p.closeMoved(ctx, n); errors.Is(err, forge.ErrBlocked) {
 		p.log().Warn("split ticket not closed: the tracker refused", "issue", n, "error", err)
 		return nil
 	} else if err != nil {
 		return fmt.Errorf("close #%d: %w", n, err)
 	}
 	p.log().Info("split ticket closed", "issue", n, "parts", len(parts))
-	if p.Next != nil {
-		p.Next.Sync(ctx, p.T, n)
-	}
 	if p.Cost != nil {
 		p.Cost(ctx, n)
 	}
@@ -202,6 +199,16 @@ func (p PartsDone) finish(ctx context.Context, is forge.Issue, w workflow.Workfl
 		return fmt.Errorf("get parent #%d of #%d: %w", parent, n, err)
 	}
 	return p.check(ctx, pis)
+}
+
+// closeMoved closes a ticket that was moved to its closed state, then brings its label needs/you and its
+// block up to date: also when the close failed, since the move stands.
+func (p PartsDone) closeMoved(ctx context.Context, number int64) error {
+	err := p.T.CloseIssue(ctx, number)
+	if p.Next != nil {
+		p.Next.Sync(ctx, p.T, number)
+	}
+	return err
 }
 
 // say posts the comment that body builds, unless one with the marker is already on the ticket.

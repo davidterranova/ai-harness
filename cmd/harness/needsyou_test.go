@@ -1,0 +1,213 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"log/slog"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/boardsync"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/nextactions"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
+)
+
+// syncSetup is the board sync of sync-issue with the harness's own workflows and agents, and its log.
+// The label needs/you does not exist yet.
+func syncSetup(t *testing.T) (*forge.Memory, *boardsync.Service, *bytes.Buffer) {
+	t.Helper()
+	ctx := context.Background()
+	cat, proj, agents := blockFixture(t)
+	proj.Enabled["bug"] = 2
+	mem := forge.NewMemory(workflow.ExclusiveScopes)
+	mem.Bot = "ai-bot"
+	logs := &bytes.Buffer{}
+	log := slog.New(slog.NewTextHandler(logs, nil))
+	for _, spec := range append(boardsync.LabelSpecs(cat, proj), forge.LabelSpec{Name: nextactions.LabelQueued}) {
+		if spec.Name == nextactions.LabelNeedsYou {
+			continue
+		}
+		if _, err := mem.EnsureLabel(ctx, spec); err != nil {
+			t.Fatal(err)
+		}
+	}
+	svc := boardsync.New(mem, cat, proj, log)
+	svc.Bot, svc.Plans = mem.Bot, agents.Plans
+	svc.Facts = turnFacts(mem, cat, proj, agents, mem.Bot, true, func(string) string { return "" }, log)
+	return mem, svc, logs
+}
+
+func syncTicket(t *testing.T, svc *boardsync.Service, n int64, actor string) {
+	t.Helper()
+	if _, err := svc.SyncIssue(context.Background(), n, actor, true); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func labelsOf(t *testing.T, mem *forge.Memory, n int64) []string {
+	t.Helper()
+	is, err := mem.GetIssue(context.Background(), n)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return is.Labels
+}
+
+func needsYou(t *testing.T, mem *forge.Memory, n int64) bool {
+	t.Helper()
+	return slices.Contains(labelsOf(t, mem, n), nextactions.LabelNeedsYou)
+}
+
+// AC-1, AC-2, AC-7, AC-12, AC-13, AC-14, AC-28 of #727: a sync decides the label from the ai/* label and
+// the state. A ticket that just entered a state with an agent has that agent due (EC-3).
+func TestSyncIssueSetsNeedsYou(t *testing.T) {
+	tests := []struct {
+		name, ref, state, ai string
+		want                 bool
+	}{
+		{"needs input in In Progress", "feature@11", "in-progress", nextactions.LabelNeedsInput, true},
+		{"failed in Todo", "feature@11", "todo", nextactions.LabelFailed, true},
+		{"paused in Split", "feature@11", "split", nextactions.LabelPaused, true},
+		{"failed in review", "feature@11", "in-review", nextactions.LabelFailed, true},
+		{"a bug in Confirm", "bug@2", "confirm", "", true},
+		{"Todo", "feature@11", "todo", "", false},
+		{"Backlog", "feature@11", "backlog", "", false},
+		{"Triage", "bug@2", "triage", "", false},
+		{"Split", "feature@11", "split", "", false},
+		{"AC-14: just moved to In Progress", "feature@11", "in-progress", "", false},
+		{"queued", "feature@11", "in-progress", nextactions.LabelQueued, false},
+		{"working", "feature@11", "refinement", nextactions.LabelWorking, false},
+		{"deferred", "feature@11", "refinement", nextactions.LabelDeferred, false},
+	}
+	for _, tt := range tests {
+		for _, had := range []bool{false, true} {
+			name := tt.name
+			if had {
+				name += ", with the label"
+			}
+			t.Run(name, func(t *testing.T) {
+				mem, svc, logs := syncSetup(t)
+				labels := []string{"workflow/" + tt.ref, "status/" + tt.state}
+				if tt.ai != "" {
+					labels = append(labels, tt.ai)
+				}
+				if had {
+					if _, err := mem.EnsureLabel(context.Background(), nextactions.NeedsYouSpec); err != nil {
+						t.Fatal(err)
+					}
+					labels = append(labels, nextactions.LabelNeedsYou)
+				}
+				mem.AddIssue(4, true, labels...)
+				syncTicket(t, svc, 4, "")
+				if got := needsYou(t, mem, 4); got != tt.want {
+					t.Errorf("needs/you = %t, want %t (labels %v)", got, tt.want, labelsOf(t, mem, 4))
+				}
+				if tt.ai != "" && !slices.Contains(labelsOf(t, mem, 4), tt.ai) {
+					t.Errorf("%s is gone: %v", tt.ai, labelsOf(t, mem, 4))
+				}
+				changes := strings.Count(logs.String(), "msg=\"label updated\"")
+				if want := map[bool]int{true: 0, false: 1}[had == tt.want]; changes != want {
+					t.Errorf("%d log entries on the label, want %d:\n%s", changes, want, logs)
+				}
+			})
+		}
+	}
+}
+
+// AC-17: a failed part needs a person, its split ticket does not.
+func TestOnlyTheFailedPartNeedsYou(t *testing.T) {
+	mem, svc, _ := syncSetup(t)
+	mem.AddIssue(4, true, "workflow/feature@11", "status/split")
+	mem.AddIssue(5, true, "workflow/feature@11", "status/in-progress", nextactions.LabelFailed)
+	mem.LinkPart(5, 4)
+	syncTicket(t, svc, 4, "")
+	syncTicket(t, svc, 5, "")
+	if needsYou(t, mem, 4) || !needsYou(t, mem, 5) {
+		t.Errorf("split ticket %v, part %v", labelsOf(t, mem, 4), labelsOf(t, mem, 5))
+	}
+}
+
+// AC-18, AC-19, EC-9: a change by hand is put back with no comment, and closing the ticket takes the
+// label off.
+func TestSyncIssuePutsNeedsYouBack(t *testing.T) {
+	ctx := context.Background()
+	mem, svc, _ := syncSetup(t)
+	mem.AddIssue(4, true, "workflow/feature@11", "status/in-progress", nextactions.LabelFailed)
+	mem.AddIssue(5, true, "workflow/feature@11", "status/todo")
+	syncTicket(t, svc, 4, "")
+	if err := mem.RemoveIssueLabel(ctx, 4, nextactions.LabelNeedsYou); err != nil {
+		t.Fatal(err)
+	}
+	if err := mem.AddIssueLabels(ctx, 5, []string{nextactions.LabelNeedsYou}); err != nil {
+		t.Fatal(err)
+	}
+	syncTicket(t, svc, 4, workflow.ActorHuman)
+	syncTicket(t, svc, 5, workflow.ActorHuman)
+	if !needsYou(t, mem, 4) || needsYou(t, mem, 5) {
+		t.Errorf("#4 %v, #5 %v", labelsOf(t, mem, 4), labelsOf(t, mem, 5))
+	}
+	if n := len(mem.Comments[4]) + len(mem.Comments[5]); n != 0 {
+		t.Errorf("%d comments posted: %q %q", n, mem.Comments[4], mem.Comments[5])
+	}
+	mem.SetOpen(4, false)
+	syncTicket(t, svc, 4, "")
+	if needsYou(t, mem, 4) {
+		t.Errorf("a closed ticket keeps the label: %v", labelsOf(t, mem, 4))
+	}
+}
+
+// AC-23: a ticket with harness/ignore keeps its labels.
+func TestSyncIssueLeavesIgnoredTickets(t *testing.T) {
+	mem, svc, _ := syncSetup(t)
+	mem.AddIssue(4, true, "workflow/feature@11", "status/todo", nextactions.LabelFailed, boardsync.IgnoreLabel)
+	before := labelsOf(t, mem, 4)
+	syncTicket(t, svc, 4, "")
+	if after := labelsOf(t, mem, 4); !slices.Equal(before, after) {
+		t.Errorf("labels = %v, want %v", after, before)
+	}
+}
+
+// FR-13, TD-5: an agents job ends by bringing the label up to date, also when a step failed. Todo has no
+// agent, so no step touches the ticket.
+func TestADispatchEndsWithNeedsYou(t *testing.T) {
+	for name, failAt := range map[string]int{"the steps pass": 0, "a step fails": 2} {
+		t.Run(name, func(t *testing.T) {
+			e := newPlanEnv(t)
+			e.ticket(5, "todo")
+			if err := e.mem.AddIssueLabels(t.Context(), 5, []string{nextactions.LabelNeedsYou}); err != nil {
+				t.Fatal(err)
+			}
+			e.client = &failing{Memory: e.mem, failAt: failAt}
+			if err := e.dispatch(5, nil); (err != nil) != (failAt > 0) {
+				t.Fatalf("dispatch = %v, want an error: %t", err, failAt > 0)
+			}
+			if needsYou(t, e.mem, 5) {
+				t.Errorf("labels after the job: %v", labelsOf(t, e.mem, 5))
+			}
+		})
+	}
+}
+
+// AC-1, TD-5: the reconcile creates the label with the others, and its sync of each ticket leaves the
+// label to the last step.
+func TestTheTicketSyncsOfTheReconcileLeaveNeedsYou(t *testing.T) {
+	ctx := context.Background()
+	mem, svc, _ := syncSetup(t)
+	mem.AddIssue(4, true, "workflow/feature@11", "status/in-progress", nextactions.LabelFailed)
+	if _, _, err := svc.Reconcile(ctx, time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+	if needsYou(t, mem, 4) {
+		t.Error("the sync of one ticket set the label")
+	}
+	labels, err := mem.ListLabels(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if i := slices.IndexFunc(labels, func(l forge.Label) bool { return l.Name == nextactions.LabelNeedsYou }); i < 0 || labels[i].Exclusive || labels[i].Description == "" {
+		t.Errorf("the label is not managed: %+v", labels)
+	}
+}

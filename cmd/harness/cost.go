@@ -43,7 +43,7 @@ func conflictHandoff(client forge.Forge, agents agent.Config, cat workflow.Catal
 		}
 		svc := &dispatch.Service{
 			T: client, Agents: agents, Bot: bot, Log: log, Repo: client.Repo(),
-			AllowedUsers: allowedUsers(getenv), LabelJobs: startsLabelJobs(client.Kind()),
+			AllowedUsers: allowedUsers(getenv), LabelJobs: startsLabelJobs(client.Kind()), NoAgentsJob: true,
 			States: &dispatch.StateRunner{Catalog: cat, Project: proj},
 		}
 		svc.HandOffConflict(ctx, part)
@@ -71,4 +71,16 @@ func approvalReader(client forge.Forge, cat workflow.Catalog, proj project.Confi
 		States:       &dispatch.StateRunner{Catalog: cat, Project: proj},
 	}
 	return svc.ApprovalRoute
+}
+
+// turnFacts reads what the label needs/you needs beyond the ticket, with the checks the engine acts on
+// (TD-1 of #715), for the jobs that run no agent. starts tells whether a job will start an agent that is
+// due (dispatch.Service.TurnFacts).
+func turnFacts(client forge.Forge, cat workflow.Catalog, proj project.Config, agents agent.Config, bot string, starts bool, getenv func(string) string, log *slog.Logger) nextactions.Facts {
+	svc := &dispatch.Service{
+		T: client, Agents: agents, Bot: bot, Log: log, Repo: client.Repo(),
+		AllowedUsers: allowedUsers(getenv),
+		States:       &dispatch.StateRunner{Catalog: cat, Project: proj},
+	}
+	return svc.TurnFacts(starts)
 }

@@ -82,7 +82,7 @@ func (e *planEnv) dispatch(issue int64, runner agent.Runner) error {
 	d := e.service()
 	d.Runner, d.Work = runner, emptyWork{}
 	d.States.Work, d.States.Checks = emptyWork{}, func(context.Context, string, string) (string, error) { return "", nil }
-	_, _, _, err := runSteps(e.t.Context(), d, issue)
+	_, _, _, err := runJob(e.t.Context(), d, issue)
 	return err
 }
 
