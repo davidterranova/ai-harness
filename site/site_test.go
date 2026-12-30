@@ -619,11 +619,46 @@ func TestDiagramsAreDrawnInTheColoursOfTheMode(t *testing.T) {
 	}
 	for _, want := range []string{
 		`matchMedia("(prefers-color-scheme: dark)")`, `addEventListener("change", drawDiagrams)`,
-		`securityLevel: "strict"`, `startOnLoad: false`, `style.maxWidth = "none"`,
+		`securityLevel: "strict"`, `startOnLoad: false`,
 	} {
 		if !strings.Contains(script, want) {
 			t.Errorf("the script lacks %s", want)
 		}
+	}
+}
+
+// FR-10 and UX-28 of #764: a diagram keeps its natural size, and its area scrolls. Mermaid itself gives a
+// drawing the width of its area, at most the natural one. No browser runs here, so this reads the script.
+func TestDiagramsKeepTheirNaturalSize(t *testing.T) {
+	_, script := asset(t, build(t, nil), "js/diagrams.")
+	for _, want := range []string{
+		`image.setAttribute("width", image.viewBox.baseVal.width)`,
+		`image.setAttribute("height", image.viewBox.baseVal.height)`,
+		`image.style.maxWidth = "none"`,
+	} {
+		if !strings.Contains(script, want) {
+			t.Errorf("the script lacks %s", want)
+		}
+	}
+}
+
+// EC-7 of #764: the source of a diagram that cannot be drawn shows: it is hidden only once the last step of
+// the drawing has passed. No browser runs here, so this reads the script.
+func TestSourceShowsWhenADiagramCannotBeDrawn(t *testing.T) {
+	_, script := asset(t, build(t, nil), "js/diagrams.")
+	for _, want := range []string{
+		`suppressErrorRendering: true`, // else Mermaid leaves a drawing of its own error in the page
+		`let drawn = false;`,
+		"drawn = true;\n  } catch (error) {",
+		`if (drawn) area.append(drawing);`,
+		`source.hidden = drawn;`,
+	} {
+		if !strings.Contains(script, want) {
+			t.Errorf("the script lacks %q", want)
+		}
+	}
+	if n := strings.Count(script, ".hidden"); n != 1 {
+		t.Errorf("the script sets or reads .hidden %d times, want once", n)
 	}
 }
 
