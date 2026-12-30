@@ -141,28 +141,49 @@ func (c *Client) CreateBranch(ctx context.Context, base, branch, message string,
 }
 
 // CommitToBranch writes and deletes files in one commit on an existing branch; false when nothing
-// differs.
+// differs. Gitea refuses the whole commit when another job deleted one of the files since the lookup:
+// what is left to do is then committed again. The files are looked up again whatever the status of the
+// answer, as Gitea may answer such a race with a 500. Each new try needs one more file gone, so the
+// tries end.
 func (c *Client) CommitToBranch(ctx context.Context, branch, message string, write map[string]string, remove []string) (bool, error) {
+	writes, deletes, err := c.commitOps(ctx, branch, write, remove)
+	if err != nil {
+		return false, err
+	}
+	for len(writes)+len(deletes) > 0 {
+		body := map[string]any{"branch": branch, "message": message, "files": append(writes, deletes...)}
+		err := c.do(ctx, http.MethodPost, c.repoPath("/contents"), body, nil)
+		if err == nil {
+			return true, nil
+		}
+		refused := fmt.Errorf("commit to %s: %w", branch, err)
+		var api *APIError
+		if len(deletes) == 0 || !errors.As(err, &api) {
+			return false, refused
+		}
+		before := len(deletes)
+		if writes, deletes, err = c.commitOps(ctx, branch, write, remove); err != nil {
+			return false, fmt.Errorf("look at %s again after a refused commit (%v): %w", branch, refused, err)
+		}
+		if len(deletes) >= before {
+			return false, refused
+		}
+	}
+	return false, nil
+}
+
+// commitOps returns the writes and the deletes that are left to do on an existing branch.
+func (c *Client) commitOps(ctx context.Context, branch string, write map[string]string, remove []string) (writes, deletes []fileOp, err error) {
 	if _, err := c.BranchHead(ctx, branch); err != nil {
-		return false, err
+		return nil, nil, err
 	}
-	ops, err := c.writeOps(ctx, branch, write)
-	if err != nil {
-		return false, err
+	if writes, err = c.writeOps(ctx, branch, write); err != nil {
+		return nil, nil, err
 	}
-	deletes, err := c.removeOps(ctx, branch, remove)
-	if err != nil {
-		return false, err
+	if deletes, err = c.removeOps(ctx, branch, remove); err != nil {
+		return nil, nil, err
 	}
-	ops = append(ops, deletes...)
-	if len(ops) == 0 {
-		return false, nil
-	}
-	body := map[string]any{"branch": branch, "message": message, "files": ops}
-	if err := c.do(ctx, http.MethodPost, c.repoPath("/contents"), body, nil); err != nil {
-		return false, fmt.Errorf("commit to %s: %w", branch, err)
-	}
-	return true, nil
+	return writes, deletes, nil
 }
 
 // ClosePullRequest closes an open pull request without merging it.

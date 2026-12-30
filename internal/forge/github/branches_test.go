@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
@@ -137,6 +138,151 @@ func TestCommitToBranchWithNothingToChange(t *testing.T) {
 	changed, err := c.CommitToBranch(context.Background(), "b", "m", map[string]string{"same.md": "x"}, []string{"old.md"})
 	if err != nil || changed || len(f.writes()) != 0 {
 		t.Errorf("changed %t, err %v, writes %q: want nothing", changed, err, f.writes())
+	}
+}
+
+// Another job deletes the file and moves the branch between the lookup and the update of the ref:
+// GitHub refuses the update as not a fast-forward.
+func TestCommitToBranchWhenTheRemovalWasAlreadyDone(t *testing.T) {
+	tests := []struct {
+		name          string
+		write         map[string]string
+		deletedByElse bool // the branch has moved to a commit without the file once the update is refused
+		wantChanged   bool
+		wantErr       bool
+	}{
+		{name: "only the removal", deletedByElse: true},
+		{name: "the writes are kept", write: map[string]string{"new.md": "new\n"}, deletedByElse: true, wantChanged: true},
+		{name: "the file is still there", wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			routes := map[string]func(http.ResponseWriter, string){
+				"GET /git/ref/heads/feature/5-x": ok(`{"object":{"sha":"c0"}}`),
+				"GET /git/commits/c0":            ok(`{"tree":{"sha":"t0"}}`),
+				"GET /git/commits/c2":            ok(`{"tree":{"sha":"t2"}}`),
+				"GET /contents/docs/plans/x.md":  ok(`{"type":"file","encoding":"base64","sha":"s1","content":"` + b64("plan\n") + `"}`),
+				"POST /git/trees":                reply(http.StatusCreated, `{"sha":"t1"}`),
+				"POST /git/commits":              reply(http.StatusCreated, `{"sha":"c1"}`),
+			}
+			c, f := newFake(t, routes)
+			refused, moved := false, 0
+			routes["PATCH /git/refs/heads/feature/5-x"] = func(w http.ResponseWriter, body string) {
+				if refused && tt.deletedByElse {
+					moved++
+					ok(`{}`)(w, body)
+					return
+				}
+				refused = true
+				if tt.deletedByElse {
+					routes["GET /git/ref/heads/feature/5-x"] = ok(`{"object":{"sha":"c2"}}`)
+					delete(routes, "GET /contents/docs/plans/x.md")
+				}
+				reply(http.StatusUnprocessableEntity, `{"message":"Update is not a fast forward"}`)(w, body)
+			}
+			changed, err := c.CommitToBranch(context.Background(), "feature/5-x", "chore: drop", tt.write, []string{"docs/plans/x.md"})
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("err = %v, want an error: %t", err, tt.wantErr)
+			}
+			if changed != tt.wantChanged {
+				t.Errorf("changed = %t, want %t", changed, tt.wantChanged)
+			}
+			if tt.wantChanged && (moved != 1 || !strings.Contains(strings.Join(f.writes(), "\n"), `"path":"new.md"`)) {
+				t.Errorf("writes = %q, want new.md on the branch", f.writes())
+			}
+		})
+	}
+}
+
+// GitHub answers the update of the ref with a 500: the removal counts as done only when the file is gone.
+func TestCommitToBranchLooksAgainAfterAServerError(t *testing.T) {
+	tests := []struct {
+		name     string
+		fileGone bool // the file is gone once the update has failed
+		wantErr  bool
+	}{
+		{name: "the file is gone", fileGone: true},
+		{name: "the file is still there", wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			routes := map[string]func(http.ResponseWriter, string){
+				"GET /git/ref/heads/b": ok(`{"object":{"sha":"c0"}}`),
+				"GET /git/commits/c0":  ok(`{"tree":{"sha":"t0"}}`),
+				"GET /contents/x.md":   ok(`{"type":"file","encoding":"base64","sha":"s1","content":"` + b64("plan\n") + `"}`),
+				"POST /git/trees":      reply(http.StatusCreated, `{"sha":"t1"}`),
+				"POST /git/commits":    reply(http.StatusCreated, `{"sha":"c1"}`),
+			}
+			c, _ := newFake(t, routes)
+			updates := 0
+			routes["PATCH /git/refs/heads/b"] = func(w http.ResponseWriter, body string) {
+				updates++
+				if tt.fileGone {
+					routes["GET /git/ref/heads/b"] = ok(`{"object":{"sha":"c2"}}`)
+					delete(routes, "GET /contents/x.md")
+				}
+				reply(http.StatusInternalServerError, `{"message":"update failed"}`)(w, body)
+			}
+			changed, err := c.CommitToBranch(context.Background(), "b", "m", nil, []string{"x.md"})
+			if changed || (err != nil) != tt.wantErr {
+				t.Errorf("changed %t, err %v, want no change and an error: %t", changed, err, tt.wantErr)
+			}
+			if tt.wantErr && (err == nil || !strings.Contains(err.Error(), "update failed")) {
+				t.Errorf("err = %v, want GitHub's own message", err)
+			}
+			if updates != 1 {
+				t.Errorf("%d updates of the ref, want one try", updates)
+			}
+		})
+	}
+}
+
+// The branch moves right after its head was read, and the new commit lacks the file: the files are read
+// at the head the commit is built on, so the refused update is seen as a removal already done, and the
+// write is made on the new head.
+func TestCommitToBranchReadsTheFilesAtTheHead(t *testing.T) {
+	head := "c0"
+	var parents []string
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /repos/o/r/git/ref/heads/b", func(w http.ResponseWriter, r *http.Request) {
+		ok(`{"object":{"sha":"`+head+`"}}`)(w, "")
+		head = "c2"
+	})
+	mux.HandleFunc("GET /repos/o/r/contents/{path}", func(w http.ResponseWriter, r *http.Request) {
+		if r.PathValue("path") == "x.md" && r.URL.Query().Get("ref") == "c0" {
+			ok(`{"type":"file","encoding":"base64","sha":"s1","content":"`+b64("plan\n")+`"}`)(w, "")
+			return
+		}
+		reply(http.StatusNotFound, `{"message":"Not Found"}`)(w, "")
+	})
+	mux.HandleFunc("GET /repos/o/r/git/commits/{sha}", func(w http.ResponseWriter, r *http.Request) {
+		parents = append(parents, r.PathValue("sha"))
+		ok(`{"tree":{"sha":"t"}}`)(w, "")
+	})
+	mux.HandleFunc("POST /repos/o/r/git/trees", func(w http.ResponseWriter, _ *http.Request) {
+		reply(http.StatusCreated, `{"sha":"t1"}`)(w, "")
+	})
+	mux.HandleFunc("POST /repos/o/r/git/commits", func(w http.ResponseWriter, _ *http.Request) {
+		reply(http.StatusCreated, `{"sha":"c3"}`)(w, "")
+	})
+	mux.HandleFunc("PATCH /repos/o/r/git/refs/heads/b", func(w http.ResponseWriter, _ *http.Request) {
+		if parents[len(parents)-1] != "c2" {
+			reply(http.StatusUnprocessableEntity, `{"message":"Update is not a fast forward"}`)(w, "")
+			return
+		}
+		ok(`{}`)(w, "")
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	c, _ := newFake(t, nil)
+	c.api = srv.URL
+
+	changed, err := c.CommitToBranch(context.Background(), "b", "m", map[string]string{"new.md": "new\n"}, []string{"x.md"})
+	if err != nil || !changed {
+		t.Fatalf("changed %t, err %v, want the write committed", changed, err)
+	}
+	if !slices.Equal(parents, []string{"c0", "c2"}) {
+		t.Errorf("commits were built on %q, want c0 then c2", parents)
 	}
 }
 
