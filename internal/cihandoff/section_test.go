@@ -47,7 +47,20 @@ func TestSectionIsTheWholeHandoff(t *testing.T) {
 			}
 		})
 	}
-	if hs := Read([]Text{{Body: BreakMarkers(a)}}); len(hs) != 0 {
-		t.Errorf("a text with broken markers holds %d handoffs", len(hs))
+}
+
+// #749 FR-3, EC-1: a text with broken markers holds no handoff, and hides none that follows it, wherever
+// a copy of a handoff in it is cut.
+func TestBreakMarkers(t *testing.T) {
+	a := shown(".gitea/a.yaml", "diff --git a/.gitea/a.yaml b/.gitea/a.yaml\n+a\n")
+	for cut := range len(a) + 1 {
+		text := BreakMarkers(a[:cut])
+		if hs := Read([]Text{{Body: text}}); len(hs) != 0 {
+			t.Fatalf("cut at %d, the text holds %d handoffs:\n%s", cut, len(hs), text)
+		}
+		hs := Read([]Text{{Body: text + "\n\n" + a}})
+		if len(hs) != 1 || hs[0].Digest == "" || Section(hs[0]) != a {
+			t.Fatalf("cut at %d, the handoff after the text reads as %+v", cut, hs)
+		}
 	}
 }

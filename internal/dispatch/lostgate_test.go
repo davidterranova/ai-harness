@@ -117,6 +117,9 @@ func patchOf(ci ciChanges) nextactions.Patch {
 func TestARewriteKeepsAPendingHandoff(t *testing.T) {
 	keptSection := cihandoff.Section(descriptionHandoffs(ciSectionAt(keptCI, ciNotInDiff))[0])
 	copied := rewriteReply + "\n\n" + keptSection + "\n\n<!-- ai-harness:ci-handoff [{\"path\":\"x\"}] -->\n\n" + nextactions.GateBegin
+	shortened := rewriteReply + "\n\n" + cihandoff.SectionTitle + "\n\n" + cihandoff.DetailsOpen + "```diff\n(unchanged)\n```\n</details>"
+	cut := rewriteReply + "\n\n" + keptSection[:strings.Index(keptSection, "diff --git")+len("diff --git")]
+	tight := rewriteReply + "\n\n" + strings.Replace(keptSection, "\n\n</details>", "\n</details>", 1)
 	for _, tt := range []struct {
 		name     string
 		ci       ciChanges
@@ -132,6 +135,10 @@ func TestARewriteKeepsAPendingHandoff(t *testing.T) {
 		{name: "a commit and another CI file (AC-3)", ci: keptCI, reply: rewriteReply, changed: [][]string{{ciOnlyPath, "a.go"}, {"a.go"}}, gate: []string{ciOnlyPath}},
 		{name: "a CI-only round, the same file (AC-4)", ci: keptCI, reply: rewriteReply, changed: [][]string{{ciFile}, {}}, patch: patchFor(ciFile, ciBefore, "on: push\n"), replaced: true},
 		{name: "the agent copies the section and marks of its own (AC-7)", ci: keptCI, reply: copied},
+		{name: "the agent shortens the patch block (EC-1)", ci: keptCI, reply: shortened},
+		{name: "the agent shortens the patch block, with a commit (EC-1)", ci: keptCI, reply: shortened, changed: [][]string{{"a.go"}}},
+		{name: "the agent's copy is cut inside the patch (EC-1)", ci: keptCI, reply: cut},
+		{name: "the agent's copy has no blank line before its end (EC-1)", ci: keptCI, reply: tight},
 		{name: "too large to show, with a commit (AC-8)", ci: bigCI, reply: rewriteReply, changed: [][]string{{"a.go"}}},
 		{name: "too large to show, description only (AC-8)", ci: bigCI, reply: rewriteReply},
 	} {
@@ -288,6 +295,48 @@ func TestTheEndOfARoundBringsTheBlockUpToDate(t *testing.T) {
 	}
 }
 
+// readyFailsFor fails the first calls that mark a pull request ready.
+type readyFailsFor struct {
+	*forge.Memory
+	calls int
+}
+
+func (f *readyFailsFor) MarkPullRequestReady(ctx context.Context, n int64) error {
+	if f.calls > 0 {
+		f.calls--
+		return errors.New("the platform said no")
+	}
+	return f.Memory.MarkPullRequestReady(ctx, n)
+}
+
+// A round that delivers unfinished work tries twice to mark the pull request ready when the description has
+// a block: the report gives a failure once, and only when it still holds.
+func TestARefusedReadyMarkIsReportedOnce(t *testing.T) {
+	for _, tt := range []struct {
+		name, body string
+		calls      int
+		lines      int
+	}{
+		{"the second try succeeds", withGate(oldSummary, lostGate), 1, 0},
+		{"both fail", withGate(oldSummary, lostGate), 2, 1},
+		{"no block, so there is one try", oldSummary, 1, 1},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			g := newGateRound(t, fixReply, tt.body, true, []string{"a.go"})
+			g.unfinished(t, "implementer")
+			g.svc.T = &readyFailsFor{Memory: g.mem, calls: tt.calls}
+			runState(t, g.svc)
+			if got := pull(t, g.mem, 900); got.Draft != (tt.lines > 0) {
+				t.Errorf("draft = %t", got.Draft)
+			}
+			report := lastComment(g.mem, 4)
+			if n := strings.Count(report, "could not be marked ready"); n != tt.lines {
+				t.Errorf("the report gives the failure %d times, want %d:\n%s", n, tt.lines, report)
+			}
+		})
+	}
+}
+
 // firstReadFails fails the first read of the comments of pull request 900 once armed.
 type firstReadFails struct {
 	*forge.Memory
@@ -426,6 +475,24 @@ func TestDismissCIOfALostHandoff(t *testing.T) {
 				t.Errorf("the second command wrote:\n%s", after.Body)
 			}
 		})
+	}
+}
+
+// TD-6: when the blocks of several open pull requests of the ticket list the digest, the newest counts.
+func TestDismissCIOfALostHandoffTakesTheNewestPullRequest(t *testing.T) {
+	body := withGate(oldSummary, lostGate)
+	g := newGateRound(t, fixReply, body, true)
+	newer, err := g.mem.CreatePullRequest(context.Background(), forge.PullRequest{Head: "ai/4-again", Base: "main", Title: "fix: x (#4)", Body: body, Draft: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reply := g.command(t, 4, "/ai dismiss-ci "+lostDigest)
+	mustContain(t, "reply", reply, fmt.Sprintf("is in no text of [#%d]", newer.Number), "The pull request is ready.")
+	if got := pull(t, g.mem, newer.Number); got.Draft || strings.Contains(got.Body, nextactions.GateBegin) {
+		t.Errorf("the newest: draft %t:\n%s", got.Draft, got.Body)
+	}
+	if got := pull(t, g.mem, 900); !got.Draft || !strings.HasPrefix(got.Body, body) { // the sync adds its block after
+		t.Errorf("the older one changed: draft %t:\n%s", got.Draft, got.Body)
 	}
 }
 

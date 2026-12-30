@@ -1441,13 +1441,21 @@ func (r *stateRun) deliver(ctx context.Context, branch, base, report, fix, faile
 		}
 	}
 	s.setAgentLabel(ctx, number, "")
+	notReady := ""
 	if settles {
-		replaced, failures := r.settlePull(ctx, pr, description, summary, round)
+		var replaced bool
+		var failures []string
+		replaced, failures, notReady = r.settlePull(ctx, pr, description, summary, round)
 		described = described || replaced
 		notes = append(notes, failures...)
 	}
 	if !created {
-		notes = addNotes(notes, s.endGate(ctx, number, pr, round).lines()...)
+		end := s.endGate(ctx, number, pr, round)
+		// The end step decided the draft status again: its result replaces settlePull's failure.
+		if notReady != "" && !end.settledDraft(round) {
+			notes = append(notes, notReady)
+		}
+		notes = addNotes(notes, end.lines()...)
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "✅ **The `%s` agent opened %s** on `%s`.\n\n%s\n", r.agent.Name, pr.URL, branch, summary)

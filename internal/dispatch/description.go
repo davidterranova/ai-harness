@@ -104,7 +104,8 @@ func (s *Service) rewritten(ctx context.Context, pr forge.PullRequest, number in
 // keepHandoffs is text, an agent's, as the start of the description that replaces current, the one of pull
 // request pr of ticket number: with the ticket's link, then the section of each pending CI handoff of
 // current, copied byte for byte in its order (#749, TD-1). The text itself can hold no handoff and no
-// "Before merging" block (TD-2): a copy of a kept section goes, and the markers left are broken.
+// "Before merging" block (TD-2): an exact copy of a kept section goes, and the markers left are broken, with
+// the openers of patch blocks, so that an inexact copy does not run into the kept sections after it.
 func (s *Service) keepHandoffs(ctx context.Context, pr forge.PullRequest, number int64, current, text string) (string, error) {
 	texts, err := s.pullTexts(ctx, pr, current)
 	if err != nil {

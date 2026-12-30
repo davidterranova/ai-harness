@@ -116,6 +116,13 @@ type gateOutcome struct {
 	note string
 }
 
+// settledDraft tells whether o, the outcome of round's end step, says all there is to say of the draft
+// status: the pull request is ready, or the release step ran and its note or the block says why it is not.
+// After a rewrite that left a broken block out, the step does not try to mark it ready.
+func (o gateOutcome) settledDraft(round *roundGate) bool {
+	return o.ready || (o.written && !round.leftOut)
+}
+
 // lines are the outcome's lines for a report or a reply.
 func (o gateOutcome) lines() []string {
 	var out []string
