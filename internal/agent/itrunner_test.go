@@ -124,10 +124,12 @@ func (r *itRunner) call(t *testing.T, req Request) (Result, *itStream, string, e
 	if err := os.WriteFile(wrapper, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	cli := *r.cli
+	// The same ClaudeCLI for every call, as in a job: it knows what a resumed session had used (#717).
+	bin, out := r.cli.Bin, r.cli.Transcript
+	defer func() { r.cli.Bin, r.cli.Transcript = bin, out }()
 	var transcript bytes.Buffer
-	cli.Bin, cli.Transcript = wrapper, &transcript
-	res, err := cli.Run(context.Background(), req)
+	r.cli.Bin, r.cli.Transcript = wrapper, &transcript
+	res, err := r.cli.Run(context.Background(), req)
 	raw, _ := os.ReadFile(rec) // missing when the CLI never started, which err says
 	stream := parseITStream(raw)
 	written := map[string]string{"the result": res.Text, "the transcript": transcript.String(), "the stream": string(raw)}

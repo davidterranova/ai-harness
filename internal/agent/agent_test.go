@@ -304,7 +304,9 @@ func TestThinkingReachesTheTranscriptIntegration(t *testing.T) {
 // TestClaudeCLIResumeIntegration checks the CLI facts the resume relies on (TD-5) with the pinned CLI:
 // a call stopped at its turn limit gives a session id; `-p --resume <id>` with stream-json resumes it
 // in the same directory; the resumed call's --max-turns, and the turns, tokens and cost of its Result,
-// count for that call alone (resumeProblems, whatever the prompt cache did); and a resume of an unknown session is a *ResumeError. Opt in with HARNESS_CLAUDE_IT=1.
+// count for that call alone (resumeProblems, whatever the prompt cache did), as do those of a second
+// resume of the session (#717); and a resume of an unknown session is a *ResumeError. It logs the raw
+// figures of each call's result event. Opt in with HARNESS_CLAUDE_IT=1.
 func TestClaudeCLIResumeIntegration(t *testing.T) {
 	if os.Getenv("HARNESS_CLAUDE_IT") != "1" {
 		t.Skip("set HARNESS_CLAUDE_IT=1 to run against the real claude CLI")
@@ -318,24 +320,38 @@ func TestClaudeCLIResumeIntegration(t *testing.T) {
 	a := Agent{Name: "assistant", Model: "claude-haiku-5-5", MaxTurns: 2, Timeout: 3 * time.Minute,
 		Prompt: "Follow the task exactly.", Allow: []string{"Read"}, Deny: []string{"Edit", "Write", "Bash"}}
 	r := newITRunner(t, a, dir, itOptions{})
-	first, _, _, err := r.call(t, Request{Agent: a, Dir: dir,
+	first, stream, _, err := r.call(t, Request{Agent: a, Dir: dir,
 		Task: "Read a.txt, then b.txt, then c.txt, then d.txt, one file per turn, never two at once. Then reply with the four words."})
 	var tl *TurnLimitError
 	if !errors.As(err, &tl) {
 		t.Fatalf("first call: %v (%+v), want a TurnLimitError at 2 turns", err, first)
 	}
+	logFigures(t, "first call", stream.result)
 	if first.SessionID == "" {
 		t.Fatalf("first call: no session id in the stream: %+v", first)
 	}
 	// One turn: were --max-turns or num_turns counted for the session, the resume would stop at once
 	// with error_max_turns, or report the first call's turns too.
-	resumed, stream, _, err := r.call(t, Request{Agent: a, Dir: dir, Resume: first.SessionID, MaxTurns: 1,
-		Task: "Stop reading files. Reply with the single word done, with no tool."})
-	if err != nil {
-		t.Fatalf("resumed call: %v (%+v)", err, resumed)
-	}
-	for _, p := range resumeProblems(first, resumed, stream.result) {
-		t.Errorf("resumed call: %s", p)
+	earlier, id := first, first.SessionID // earlier sums the figures of the session's calls so far
+	for _, call := range []struct{ name, task string }{
+		{"resumed call", "Stop reading files. Reply with the single word done, with no tool."},
+		{"second resumed call", "Reply with the single word finished, with no tool."},
+	} {
+		resumed, stream, _, err := r.call(t, Request{Agent: a, Dir: dir, Resume: id, MaxTurns: 1, Task: call.task})
+		if err != nil {
+			t.Fatalf("%s: %v (%+v)", call.name, err, resumed)
+		}
+		logFigures(t, call.name, stream.result)
+		for _, p := range resumeProblems(earlier, resumed, stream.result) {
+			t.Errorf("%s: %s", call.name, p)
+		}
+		earlier.Turns += resumed.Turns
+		earlier.CostUSD += resumed.CostUSD
+		earlier.InputTokens += resumed.InputTokens
+		earlier.OutputTokens += resumed.OutputTokens
+		earlier.CacheReadTokens += resumed.CacheReadTokens
+		earlier.CacheWriteTokens += resumed.CacheWriteTokens
+		id = resumed.SessionID
 	}
 	unknown, _, _, err := r.call(t, Request{Agent: a, Dir: dir, Resume: "00000000-0000-4000-8000-000000000000", Task: "Reply ok."})
 	var re *ResumeError
@@ -345,6 +361,13 @@ func TestClaudeCLIResumeIntegration(t *testing.T) {
 	if unknown.Turns != 0 || unknown.CostUSD != 0 {
 		t.Errorf("resume of an unknown session: %+v, want no turn and no cost", unknown)
 	}
+}
+
+// logFigures logs the figures of a call's result event as the CLI wrote them.
+func logFigures(t *testing.T, call string, ev cliResult) {
+	t.Helper()
+	t.Logf("%s: num_turns %d, duration_ms %d, total_cost_usd %v, usage %+v, modelUsage %+v",
+		call, ev.NumTurns, ev.DurationMS, ev.CostUSD, ev.Usage, ev.ModelUsage)
 }
 
 // TestClaudeCLIInputChannelsIntegration checks the channels the CLI gets its inputs on: the task on
