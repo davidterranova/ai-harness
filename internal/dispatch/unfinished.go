@@ -198,8 +198,9 @@ type savedWork struct {
 	pull forge.PullRequest // the zero one for none
 	// draft is whether pull is a draft; opened whether it was opened for unfinished work.
 	draft, opened bool
-	// earlier is the branch's kept record when the pull request could not be read, nil otherwise: the new
-	// record repeats its pull request, which pull leaves out since it was not read.
+	// earlier is the branch's kept record, if any, when the pull request was not read: its read failed, or
+	// the agent opens none (a reproducer). The new record repeats its pull request, which pull leaves out.
+	// It is nil otherwise.
 	earlier      *unfinishedRecord
 	ciHandedOver bool     // the run's CI changes are handed over in pull
 	notes        []string // what went wrong after the push, and the CI handoff
@@ -294,6 +295,10 @@ func (r *stateRun) save(ctx context.Context, cause error) (*savedWork, error) {
 	}
 	if r.agent.CanOpenPR {
 		r.draftUnfinished(ctx, saved, subject, summary)
+	} else {
+		// An implementer stopped earlier may have left its draft on the branch: the newest record wins, so
+		// this one must still name it for the delivery that settles it.
+		saved.earlier = r.unfinished
 	}
 	return saved, nil
 }

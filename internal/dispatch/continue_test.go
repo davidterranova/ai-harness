@@ -374,6 +374,65 @@ func TestARetryDeliversAStoppedReproducersTest(t *testing.T) {
 	}
 }
 
+// #734, FR-11, FR-12, TD-1: a reproducer stopped on the branch of an implementer's unfinished work keeps
+// what the record says of its pull request, so the next delivery, whichever agent makes it, settles it.
+func TestAReproducersStopKeepsTheImplementersPullRequest(t *testing.T) {
+	for name, tt := range map[string]struct {
+		state, reply, status, want string
+	}{
+		"the reproducer delivers": {"status/reproduce", "COMMIT: test: reproduce it (#9)\n\nTestBug counts twice.\n\nTEST: fails go test -run TestBug",
+			"status/confirm", "Closes #9\n\nTestBug counts twice.\n\n---\nDelivered by the `reproducer` agent"},
+		"the implementer delivers": {"status/in-progress", "COMMIT: fix: count once (#9)\n\nTestBug passes now.",
+			"status/in-review", "Closes #9\n\nTestBug passes now.\n\n---\nDelivered by the `implementer` agent"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			runner := &endRunner{}
+			work := &fakeWork{changed: [][]string{{"a_test.go"}}}
+			mem, svc, _ := bugSetup(t, runner, work)
+			// run moves the ticket to state, as a person does, and has its agent make the call step.
+			run := func(state string, step runStep) {
+				t.Helper()
+				if err := svc.setStatus(ctx, 9, state); err != nil {
+					t.Fatal(err)
+				}
+				mem.AddComment(9, "dev", "/ai retry")
+				if _, err := svc.HandleIssue(ctx, 9); err != nil {
+					t.Fatal(err)
+				}
+				runner.steps = append(runner.steps, step)
+				if ran, err := svc.RunState(ctx, 9); err != nil || !ran {
+					t.Fatalf("RunState = %t, %v", ran, err)
+				}
+				work.resumed = true
+			}
+
+			run("status/in-progress", timedOut(nil))
+			if len(mem.Pulls) != 1 || !mem.Pulls[0].Draft {
+				t.Fatalf("pull requests = %+v, want a draft:\n%s", mem.Pulls, lastComment(mem, 9))
+			}
+			n := mem.Pulls[0].Number
+
+			run("status/reproduce", runStep{err: &agent.TimeoutError{Agent: "reproducer", Timeout: 30 * time.Minute}})
+			if u := keptRecord(t, svc, mem, 9); u.State != unfinishedKept || u.Agent != "reproducer" || u.Pull != n || !u.Opened {
+				t.Errorf("second record = %+v, want the reproducer's, with the implementer's pull request", u)
+			}
+
+			run(tt.state, finished(tt.reply, sess1, 3, 1))
+			if status(mem, 9) != tt.status {
+				t.Fatalf("%s:\n%s", status(mem, 9), lastComment(mem, 9))
+			}
+			if u := keptRecord(t, svc, mem, 9); u.State != unfinishedSettled || u.Pull != n {
+				t.Errorf("last record = %+v, want a settled one", u)
+			}
+			got := pull(t, mem, n)
+			if got.Draft || !strings.HasPrefix(nextactions.Strip(got.Body), tt.want) || strings.Contains(got.Body, "nfinished work") || strings.Contains(got.Body, nextactions.UnfinishedBegin) {
+				t.Errorf("draft %t, description:\n%s", got.Draft, got.Body)
+			}
+		})
+	}
+}
+
 // #725 AC-8, FR-9: on a real checkout, the run starts from the branch with the unfinished work, and a
 // complete branch is delivered with no commit of its own.
 func TestACompleteBranchIsDeliveredAsItIs(t *testing.T) {
