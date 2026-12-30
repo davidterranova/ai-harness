@@ -370,6 +370,46 @@ func TestInternalLinksReachTheirSection(t *testing.T) {
 	}
 }
 
+// AC-3, AC-4, AC-6: the check finds nothing on the real site, and fails naming each problem of a site built
+// from sources that hold some. Its rules are tested in internal/check.
+func TestSiteCheck(t *testing.T) {
+	tests := []struct {
+		name    string
+		changes map[string]string
+		want    []string // the lines it prints
+	}{
+		{"the real site", nil, nil},
+		{"broken links", map[string]string{
+			"docs/usage/links.md": "# Links\n\n[page](gone.md) and [section](tickets.md#gone)\n",
+		}, []string{
+			`/docs/usage/links/: the link "/docs/usage/tickets/#gone" leads to no section of its page`,
+			`/docs/usage/links/: the link "` + mirror + `/blob/main/docs/usage/gone.md" leads to no file of the repository`,
+		}},
+		{"a resource of another host", map[string]string{
+			"docs/usage/image.md": "# Image\n\n![x](https://example.org/a.png)\n",
+		}, []string{`/docs/usage/image/: the resource "https://example.org/a.png" is loaded from another host`}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			public := t.TempDir()
+			for name, text := range build(t, tt.changes) {
+				write(t, filepath.Join(public, name), []byte(text))
+			}
+			cmd := exec.Command("go", "run", "./cmd/sitecheck", public)
+			cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
+			var stderr strings.Builder
+			cmd.Stderr = &stderr
+			out, err := cmd.Output()
+			if failed := err != nil; failed != (len(tt.want) > 0) {
+				t.Errorf("the check ends with %v\n%s", err, stderr.String())
+			}
+			if got := strings.FieldsFunc(string(out), func(r rune) bool { return r == '\n' }); !slices.Equal(got, tt.want) {
+				t.Errorf("the check prints %q\nwant %q", got, tt.want)
+			}
+		})
+	}
+}
+
 // The anchors are those of Gitea and GitHub, by the rule of internal/docs/docs_test.go.
 func TestAnchors(t *testing.T) {
 	tests := []struct{ heading, want string }{
