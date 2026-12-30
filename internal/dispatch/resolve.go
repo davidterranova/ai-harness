@@ -486,8 +486,8 @@ func (rr *resolveRun) resolve(ctx context.Context) error {
 	r, s, work := rr.run, rr.run.s, rr.run.s.States.Work
 	head, base, n := rr.pr.Head, rr.pr.Base, r.is.Number
 	abandoned := fmt.Sprintf("The merge of `%s` into `%s`, which conflicts in %s, was abandoned: nothing was pushed, and `%s` is as it was.", base, head, quoteAll(rr.conflicts), head)
-	if s.jobOver() {
-		s.logJobStop("resolve-conflicts not started: the job's time ran out", n, r.agent.Name)
+	if s.callLimit(r.agent, nil).over() {
+		s.logNotStarted("resolve-conflicts not started: the job's time ran out", n, r.agent, nil)
 		return rr.end(ctx, resolveFailed, fmt.Sprintf("⏱️ **The job ran out of time** (job timeout %s): the `%s` agent did not start. %s Post `/ai resolve-conflicts` again.", s.JobTimeout, r.agent.Name, abandoned))
 	}
 	comments, err := s.T.ListComments(ctx, n) // fresh: a `--budget` of this command counts
@@ -722,7 +722,11 @@ func (rr *resolveRun) failRun(ctx context.Context, err error) error {
 		return rr.end(ctx, resolveStopped, fmt.Sprintf("⏹️ `/ai resolve-conflicts` was stopped (`ai/paused`): the agent's work was discarded, and nothing was pushed or posted. `%s` is as it was. Comment `/ai resume`, then post `/ai resolve-conflicts` again.", head))
 	case errors.As(err, &jd):
 		s.logJobStop("resolve-conflicts stopped: the job's time ran out", r.is.Number, r.agent.Name)
-		return rr.end(ctx, resolveFailed, fmt.Sprintf("⏱️ **The job ran out of time** (job timeout %s): the `%s` agent was stopped, its work was discarded, and nothing was pushed. `%s` is as it was. Post `/ai resolve-conflicts` again.", s.JobTimeout, r.agent.Name, head))
+		detail := jobStopDetail(err)
+		if detail != "" {
+			detail = " " + detail
+		}
+		return rr.end(ctx, resolveFailed, fmt.Sprintf("⏱️ **The job ran out of time** (job timeout %s): the `%s` agent was stopped, its work was discarded, and nothing was pushed.%s `%s` is as it was. Post `/ai resolve-conflicts` again.", s.JobTimeout, r.agent.Name, detail, head))
 	case errors.Is(err, gitops.ErrPushRefused) || workflowsDenied(err):
 		return rr.refused(ctx, err)
 	case agent.CannotStart(err):

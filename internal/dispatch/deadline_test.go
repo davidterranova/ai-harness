@@ -56,8 +56,8 @@ func TestTheJobDeadlineStopsAnImplementerRun(t *testing.T) {
 			work := &fakeWork{changed: [][]string{{"x.go"}}}
 			var clock *jobClock
 			runner := funcRunner(func(rctx context.Context) error {
-				if dl, ok := rctx.Deadline(); !ok || !dl.Equal(jobStart.Add(50*time.Minute)) {
-					t.Errorf("the agent's deadline = %v, %t; want the job deadline", dl, ok)
+				if dl, ok := rctx.Deadline(); !ok || !dl.Equal(jobStart.Add(45*time.Minute)) {
+					t.Errorf("the agent's deadline = %v, %t; want the job deadline less the check reserve", dl, ok)
 				}
 				clock.t = jobStart.Add(tt.moveTo)
 				return tt.agentErr
