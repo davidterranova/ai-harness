@@ -225,6 +225,7 @@ func (s *Service) answerAfter(ctx context.Context, comments []forge.Comment, id 
 // RunState runs the agent the issue's current state starts, if it is due. It returns whether an
 // agent ran.
 func (s *Service) RunState(ctx context.Context, number int64) (bool, error) {
+	s.enter(stepState)
 	ctx, closeTexts := s.openTexts(ctx) // the full texts of every agent call of the run (#466)
 	defer closeTexts()
 	if s.States == nil || s.Paused {

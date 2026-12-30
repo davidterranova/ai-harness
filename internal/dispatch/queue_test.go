@@ -151,10 +151,12 @@ func TestSyncKeepsTheQueuedLabel(t *testing.T) {
 		before  string // the ticket's ai/* label
 		prepare func(e *env)
 		want    []string
+		log     string // what the log says of the change (NFR-5)
 	}{
-		"the state's agent is due": {want: []string{labelQueued}},
+		"the state's agent is due": {want: []string{labelQueued}, log: `msg="ai/queued added: a run waits for a runner" issue=4 agent=implementer`},
 		"nothing is due":           {prepare: func(e *env) { e.report(4, "") }},
-		"hand-added, nothing due":  {before: labelQueued, prepare: func(e *env) { e.report(4, "") }},
+		"hand-added, nothing due": {before: labelQueued, prepare: func(e *env) { e.report(4, "") },
+			log: `msg="ai/queued removed: no run is due" issue=4 agent=implementer`},
 		"an answer over needs-input": {before: labelNeedsInput, prepare: func(e *env) {
 			e.report(4, question)
 			e.mem.AddComment(4, "dev", "the second option")
@@ -175,10 +177,6 @@ func TestSyncKeepsTheQueuedLabel(t *testing.T) {
 			e.report(4, "")
 			e.mem.AddComment(4, "dev", "/ai ask why?")
 		}, want: []string{labelQueued}},
-		"a command that waits for no agent": {prepare: func(e *env) {
-			e.report(4, "")
-			e.mem.AddComment(4, "dev", "/ai stop")
-		}},
 		"an unknown command": {prepare: func(e *env) {
 			e.report(4, "")
 			e.mem.AddComment(4, "dev", "/ai dance")
@@ -209,7 +207,24 @@ func TestSyncKeepsTheQueuedLabel(t *testing.T) {
 		// Rule 4: another job claimed the run and labels the ticket next.
 		"a claimed run": {before: labelQueued, prepare: func(e *env) {
 			e.mem.AddComment(4, "ai-bot", "⏳ on it. [Run log](https://git/run/9)\n\n"+runTag("implementer", queueEntry(e, 4), 1))
-		}, want: []string{labelWorking}},
+		}, want: []string{labelWorking}, log: `msg="ai/queued replaced: a job runs the agent" issue=4 agent=implementer`},
+		"a claimed command": {before: labelQueued, prepare: func(e *env) {
+			e.report(4, "")
+			e.mem.AddComment(4, "dev", "/ai ask why?")
+			e.mem.AddComment(4, "ai-bot", "⏳ on it. [Run log](https://git/run/9)\n\n"+Marker(lastID(e.mem, 4, "dev")))
+		}, want: []string{labelWorking}, log: `msg="ai/queued replaced: a job runs the agent" issue=4 agent="/ai ask"`},
+	}
+	// FR-2: the commands that start no agent are no due run.
+	for _, verb := range []string{"stop", "migrate", "apply-ci", "dismiss-ci", "tests-run", "dismiss-tests"} {
+		tests["/ai "+verb+" waits for no agent"] = struct {
+			before  string
+			prepare func(e *env)
+			want    []string
+			log     string
+		}{prepare: func(e *env) {
+			e.report(4, "")
+			e.mem.AddComment(4, "dev", "/ai "+verb)
+		}}
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -220,6 +235,9 @@ func TestSyncKeepsTheQueuedLabel(t *testing.T) {
 			}
 			e.svc.QueueTicket(context.Background(), 4)
 			e.want(4, "after the sync", tt.want...)
+			if !strings.Contains(e.logs.String(), tt.log) {
+				t.Errorf("the log lacks %s:\n%s", tt.log, e.logs)
+			}
 			if e.f.lists != 0 {
 				t.Errorf("the sync listed the active runs %d times", e.f.lists)
 			}
@@ -233,6 +251,37 @@ func queueEntry(e *queueEnv, n int64) int64 {
 		e.t.Fatal(err)
 	}
 	return entryID(events, "status/in-progress")
+}
+
+// FR-2: a new issue the engine places by itself is a due run of the entry state's agent, before any board
+// sync placed it.
+func TestAnIssueToPlaceIsADueRun(t *testing.T) {
+	for level, want := range map[project.Autonomy][]string{project.AutonomyAuto: {"refiner"}, project.AutonomyGuided: nil} {
+		t.Run(string(level), func(t *testing.T) {
+			mem, svc := autoSetup(t, nil, "feature@10", "status/refinement", originalRequest, level)
+			svc.States.Project.Enabled = map[string]int{"feature": 10}
+			svc.States.Project.DefaultWorkflow = "feature"
+			mem.AddIssue(6, true)
+			is, err := mem.GetIssue(context.Background(), 6)
+			if err != nil {
+				t.Fatal(err)
+			}
+			v, err := svc.viewTicket(context.Background(), is)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			for _, d := range v.due {
+				if d.kind != duePlace || d.person {
+					t.Errorf("due run = %+v, want a placement by the engine", d)
+				}
+				got = append(got, d.agent)
+			}
+			if !slices.Equal(got, want) {
+				t.Errorf("due agents = %v, want %v", got, want)
+			}
+		})
+	}
 }
 
 // AC-6: the job that runs the agent replaces ai/queued by ai/working, and leaves neither.
@@ -278,7 +327,42 @@ func TestAReviewerWithNoPullRequestIsNotQueued(t *testing.T) {
 	e.want(5, "after a sync and a reconcile")
 }
 
-// AC-9, AC-10, AC-11, AC-14, AC-34, FR-10, FR-11, NFR-5: the first reconcile queues a ticket, the second
+// AC-34, EC-16: on a platform that starts no job for a label, what a person's act made due is queued with no
+// active run, and the next reconcile reports it, without saying that a job was lost.
+func TestAPersonsActIsQueuedWithoutLabelJobs(t *testing.T) {
+	for name, tt := range map[string]struct{ comment, next string }{
+		"/ai fix":   {"/ai fix use tabs", "@dev's command, `/ai fix use tabs`: post it again"},
+		"an answer": {"the second option", "The `implementer` agent: comment `/ai retry`"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newQueueEnv(t)
+			e.svc.LabelJobs = false
+			e.report(4, questionMarker)
+			e.label(4, labelNeedsInput)
+			e.mem.AddComment(4, "dev", tt.comment)
+			if n := e.reconcile(); n != 0 {
+				t.Fatalf("the first reconcile failed %d tickets", n)
+			}
+			e.want(4, "after the first reconcile", labelQueued)
+			if n := e.reconcile(); n != 1 {
+				t.Fatalf("the second reconcile failed %d tickets, want 1\n%s", n, e.logs)
+			}
+			e.want(4, "after the second reconcile", labelFailed)
+			got := e.notices(4)
+			if len(got) != 1 {
+				t.Fatalf("%d comments, want 1", len(got))
+			}
+			if !strings.Contains(got[0], "no job took it") || !strings.Contains(got[0], tt.next) || strings.Contains(got[0], "lost") {
+				t.Errorf("the comment is wrong:\n%s", got[0])
+			}
+			if n := e.job(4); n != 0 {
+				t.Errorf("a late job ran %d agents", n)
+			}
+		})
+	}
+}
+
+// AC-9, AC-10, AC-11, AC-14, FR-10, FR-11, NFR-5: the first reconcile queues a ticket, the second
 // fails it with one comment; a late job then runs nothing, and `/ai retry` runs the agent once.
 func TestARunThatNeverStartsFails(t *testing.T) {
 	for name, tt := range map[string]struct {
@@ -433,6 +517,9 @@ func TestAJobThatClaimsDuringThePassWins(t *testing.T) {
 				t.Errorf("failed %d tickets, %d claims", n, claims)
 			}
 			e.want(4, "after the pass", labelWorking)
+			if want := `labelled the ticket first" issue=4 agent=implementer`; step == queueStepLabel && !strings.Contains(e.logs.String(), want) {
+				t.Errorf("the log lacks %s:\n%s", want, e.logs)
+			}
 			if got := e.notices(4); len(got) != 0 {
 				t.Errorf("a failure is reported: %q", got)
 			}
@@ -441,6 +528,21 @@ func TestAJobThatClaimsDuringThePassWins(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TD-1: a label another job set and took off again before the add was not replaced by ai/queued, so it does
+// not come back.
+func TestALabelTakenOffDuringThePassStaysOff(t *testing.T) {
+	ctx := context.Background()
+	e := newQueueEnv(t)
+	e.svc.queueHook = func(at string) {
+		if at == queueStepAdd {
+			e.svc.setAgentLabel(ctx, 4, labelWorking)
+			e.svc.setAgentLabel(ctx, 4, "")
+		}
+	}
+	e.svc.QueueTicket(ctx, 4)
+	e.want(4, "after the pass", labelQueued)
 }
 
 // AC-17, EC-2: the kill switch takes the label off, puts back the one it replaced, and fails nothing.
@@ -480,13 +582,17 @@ func TestTheLosingJobLeavesTheLabels(t *testing.T) {
 	e.want(4, "after the losing job", labelQueued)
 }
 
-// AC-22, EC-15: a reconcile that died after its comment leaves one comment, and the next pass of any kind
-// sets ai/failed.
+// AC-22, EC-15, NFR-5: a reconcile that died after its comment leaves one comment, and the next pass of any
+// kind sets ai/failed. A reconcile counts that ticket.
 func TestAnUnfinishedFailureIsFinished(t *testing.T) {
 	for name, finish := range map[string]func(e *queueEnv){
-		"reconcile": func(e *queueEnv) { e.reconcile() },
-		"sync":      func(e *queueEnv) { e.svc.QueueTicket(context.Background(), 4) },
-		"job":       func(e *queueEnv) { e.job(4) },
+		"reconcile": func(e *queueEnv) {
+			if n := e.reconcile(); n != 1 {
+				e.t.Errorf("the reconcile counts %d failed tickets, want 1", n)
+			}
+		},
+		"sync": func(e *queueEnv) { e.svc.QueueTicket(context.Background(), 4) },
+		"job":  func(e *queueEnv) { e.job(4) },
 	} {
 		t.Run(name, func(t *testing.T) {
 			e := newQueueEnv(t)
@@ -560,7 +666,7 @@ func TestTheReplacedLabelComesBack(t *testing.T) {
 }
 
 // AC-29, EC-16: on a platform that starts no job for the engine's own moves, a fix round it starts is
-// neither shown as waiting nor failed, while a person's command is, and an active run shows it.
+// neither shown as waiting nor failed, and an active run shows it.
 func TestAnEngineStartedRunNeedsAnActiveRunWithoutLabelJobs(t *testing.T) {
 	mem, _, svc := ciFixSetup(t, project.AutonomyAuto)
 	addCIFixTicket(t, mem, 4, headByImplementer, true)

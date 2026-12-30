@@ -46,6 +46,8 @@ type queuePass struct {
 	// read is set once the active runs were listed; active and err are then the answer, for every ticket.
 	read, active bool
 	err          error
+	// failed counts the tickets the pass set to ai/failed.
+	failed int
 }
 
 // anyActive tells whether an agents run is queued or in progress. It lists the runs once per pass, on
@@ -142,7 +144,7 @@ func (s *Service) SettleQueue(ctx context.Context, number int64) {
 
 // QueueTickets settles the queue label of every open ticket, then reports the runs that will not start:
 // those of the tickets in before (QueuedBefore) that still wait while no agents run is active. It returns
-// how many tickets it failed. A ticket that cannot be read or written is logged and the others go on.
+// how many tickets it failed, those whose failure an earlier job left unfinished included. A ticket that cannot be read or written is logged and the others go on.
 func (s *Service) QueueTickets(ctx context.Context, before []int64) int {
 	p := &queuePass{s: s, mode: queueReconcile}
 	issues, err := s.T.ListIssues(ctx, forge.ListFilter{Open: true})
@@ -155,17 +157,12 @@ func (s *Service) QueueTickets(ctx context.Context, before []int64) int {
 			s.Log.Warn("cannot settle ai/queued", "issue", is.Number, "error", err)
 		}
 	}
-	failed := 0
 	for _, n := range before {
-		done, err := p.fail(ctx, n)
-		if err != nil {
+		if err := p.fail(ctx, n); err != nil {
 			s.Log.Warn("cannot report the run that never started", "issue", n, "error", err)
 		}
-		if done {
-			failed++
-		}
 	}
-	return failed
+	return p.failed
 }
 
 func (p *queuePass) settleNumber(ctx context.Context, number int64) {
@@ -199,26 +196,35 @@ func (p *queuePass) settle(ctx context.Context, is forge.Issue) error {
 	if !queued {
 		return nil
 	}
-	if slices.ContainsFunc(v.comments, func(c forge.Comment) bool { return runningClaim(c, s.Bot) }) {
+	if i := slices.IndexFunc(v.comments, func(c forge.Comment) bool { return runningClaim(c, s.Bot) }); i >= 0 {
 		if p.mode == queueJob {
 			return nil // another job runs the agent, and labels the ticket
 		}
 		if err := s.T.AddIssueLabels(ctx, is.Number, []string{labelWorking}); err != nil {
 			return fmt.Errorf("label #%d %s: %w", is.Number, labelWorking, err)
 		}
-		s.Log.Info("ai/queued replaced: a job runs the agent", "issue", is.Number)
+		s.Log.Info("ai/queued replaced: a job runs the agent", "issue", is.Number, "agent", claimedBy(v.comments[i], v.comments))
 		s.syncNext(ctx, is.Number)
 		return nil
 	}
 	if c, ok := unfinishedFailure(v, s.Bot); ok {
-		names := "command"
-		if m := runMarker.FindStringSubmatch(c.Body); m != nil {
-			names = m[1]
-		}
-		_, err := s.finishFailure(ctx, is.Number, c, hiddenMarker.FindAllString(c.Body, -1), names)
-		return err
+		return p.finishFailure(ctx, is.Number, c, hiddenMarker.FindAllString(c.Body, -1), claimedBy(c, v.comments))
 	}
 	return s.unqueue(ctx, is.Number)
+}
+
+// claimedBy names what the claim comment c claims, for the logs: the agent of its run marker, else the
+// command it replies to, when that is still among comments.
+func claimedBy(c forge.Comment, comments []forge.Comment) string {
+	if m := runMarker.FindStringSubmatch(c.Body); m != nil {
+		return m[1]
+	}
+	for _, cmd := range comments {
+		if verb, _, ok := ParseCommand(cmd.Body); ok && strings.Contains(c.Body, Marker(cmd.ID)) {
+			return "/ai " + verb
+		}
+	}
+	return "command"
 }
 
 // add puts ai/queued on a ticket with a due run, in place of no label, or of ai/needs-input or ai/failed
@@ -251,6 +257,12 @@ func (p *queuePass) add(ctx context.Context, v ticketView) error {
 		}
 	}
 	s.atQueueStep(queueStepAdd)
+	// The history is read before the labels: what it holds is settled in the labels checked next, so a label
+	// another job set and took off since the decision is not one that ai/queued replaces.
+	before, err := s.T.LabelEvents(ctx, n)
+	if err != nil {
+		return fmt.Errorf("label events of #%d: %w", n, err)
+	}
 	now, err := s.T.GetIssue(ctx, n)
 	if err != nil {
 		return fmt.Errorf("get issue #%d: %w", n, err)
@@ -264,16 +276,17 @@ func (p *queuePass) add(ctx context.Context, v ticketView) error {
 		return fmt.Errorf("label #%d %s: %w", n, labelQueued, err)
 	}
 	s.Log.Info("ai/queued added: a run waits for a runner", "issue", n, "agent", v.names(), "over", over)
-	if err := s.giveBack(ctx, n, v.events); err != nil {
+	if err := s.giveBack(ctx, n, before, v.names()); err != nil {
 		return err
 	}
 	s.syncNext(ctx, n)
 	return nil
 }
 
-// giveBack puts back the ai/* label that another job set between the decision, which read the label
-// history before, and the add of ai/queued that replaced it: the job's claim wins (EC-1).
-func (s *Service) giveBack(ctx context.Context, n int64, before []forge.LabelEvent) error {
+// giveBack puts back the ai/* label that another job set between the last check of the labels, just after
+// the label history before was read, and the add of ai/queued that replaced it: the job's claim wins
+// (EC-1). names are the due runs, for the log.
+func (s *Service) giveBack(ctx context.Context, n int64, before []forge.LabelEvent, names string) error {
 	events, err := s.T.LabelEvents(ctx, n)
 	if err != nil {
 		return fmt.Errorf("label events of #%d: %w", n, err)
@@ -300,7 +313,7 @@ func (s *Service) giveBack(ctx context.Context, n int64, before []forge.LabelEve
 	if err := s.T.AddIssueLabels(ctx, n, []string{other.Label}); err != nil {
 		return fmt.Errorf("put %s back on #%d: %w", other.Label, n, err)
 	}
-	s.Log.Info("ai/queued removed: another job labelled the ticket first", "issue", n, "label", other.Label)
+	s.Log.Info("ai/queued removed: another job labelled the ticket first", "issue", n, "agent", names, "label", other.Label)
 	return nil
 }
 
@@ -323,56 +336,65 @@ func (s *Service) unqueue(ctx context.Context, n int64) error {
 	if err != nil {
 		return fmt.Errorf("take %s off #%d: %w", labelQueued, n, err)
 	}
-	s.Log.Info("ai/queued removed: no run is due", "issue", n, "back_to", over)
+	s.Log.Info("ai/queued removed: no run is due", "issue", n, "agent", s.stateAgentName(is), "back_to", over)
 	s.syncNext(ctx, n)
 	return nil
 }
 
+// stateAgentName is the agent of the ticket's state, "" for none.
+func (s *Service) stateAgentName(is forge.Issue) string {
+	if _, state, ok := s.currentState(is); ok && state.OnEnter != nil {
+		return state.OnEnter.Agent
+	}
+	return ""
+}
+
 // fail reports the due runs of a ticket as never started, when it still waits and no agents run is
 // active. The comment is their claim: a job that claimed one first wins, and the labels are then left to
-// it. It returns whether the ticket got ai/failed.
-func (p *queuePass) fail(ctx context.Context, n int64) (bool, error) {
+// it.
+func (p *queuePass) fail(ctx context.Context, n int64) error {
 	s := p.s
 	is, err := s.T.GetIssue(ctx, n)
 	if err != nil {
-		return false, fmt.Errorf("get issue #%d: %w", n, err)
+		return fmt.Errorf("get issue #%d: %w", n, err)
 	}
 	if !is.Open || !is.HasLabel(labelQueued) {
-		return false, nil
+		return nil
 	}
 	if active, err := p.anyActive(ctx); err != nil || active {
-		return false, nil // anyActive logged the error
+		return nil // anyActive logged the error
 	}
 	// Read after the runs: a job that ended in between has left its claim or its report.
 	if is, err = s.T.GetIssue(ctx, n); err != nil {
-		return false, fmt.Errorf("get issue #%d: %w", n, err)
+		return fmt.Errorf("get issue #%d: %w", n, err)
 	}
 	if !is.HasLabel(labelQueued) {
-		return false, nil
+		return nil
 	}
 	v, err := s.viewTicket(ctx, is)
 	if err != nil {
-		return false, err
+		return err
 	}
 	v.due = slices.DeleteFunc(v.due, func(d dueRun) bool { return len(d.markers) == 0 }) // nothing could claim it
 	if len(v.due) == 0 {
-		return false, nil
+		return nil
 	}
 	s.atQueueStep(queueStepComment)
 	c, err := s.T.Comment(ctx, n, s.unstartedBody(v))
 	if err != nil {
-		return false, fmt.Errorf("comment on #%d: %w", n, err)
+		return fmt.Errorf("comment on #%d: %w", n, err)
 	}
-	return s.finishFailure(ctx, n, c, v.markers(), v.names())
+	return p.finishFailure(ctx, n, c, v.markers(), v.names())
 }
 
 // finishFailure ends the report of a run that never started, once its comment is posted: when an older
 // comment of the bot holds one of the markers, a job claimed the run first, and the report is withdrawn.
-// Otherwise the ticket gets ai/failed. It returns whether it did.
-func (s *Service) finishFailure(ctx context.Context, n int64, mine forge.Comment, markers []string, names string) (bool, error) {
+// Otherwise the ticket gets ai/failed, and is counted.
+func (p *queuePass) finishFailure(ctx context.Context, n int64, mine forge.Comment, markers []string, names string) error {
+	s := p.s
 	comments, err := s.T.ListComments(ctx, n)
 	if err != nil {
-		return false, fmt.Errorf("list comments of #%d: %w", n, err)
+		return fmt.Errorf("list comments of #%d: %w", n, err)
 	}
 	for _, c := range comments {
 		if c.Author != s.Bot || c.ID >= mine.ID {
@@ -380,23 +402,24 @@ func (s *Service) finishFailure(ctx context.Context, n int64, mine forge.Comment
 		}
 		if slices.ContainsFunc(markers, func(m string) bool { return m != unstartedMarker && strings.Contains(c.Body, m) }) {
 			s.Log.Info("the waiting run was claimed first", "issue", n, "agent", names)
-			return false, s.T.DeleteComment(ctx, mine.ID)
+			return s.T.DeleteComment(ctx, mine.ID)
 		}
 	}
 	s.atQueueStep(queueStepFailed)
 	is, err := s.T.GetIssue(ctx, n)
 	if err != nil {
-		return false, fmt.Errorf("get issue #%d: %w", n, err)
+		return fmt.Errorf("get issue #%d: %w", n, err)
 	}
 	if !is.HasLabel(labelQueued) {
-		return false, nil // a person or a job changed the ticket since
+		return nil // a person or a job changed the ticket since
 	}
 	if err := s.T.AddIssueLabels(ctx, n, []string{labelFailed}); err != nil { // ai/* is exclusive: replaces ai/queued
-		return false, fmt.Errorf("label #%d %s: %w", n, labelFailed, err)
+		return fmt.Errorf("label #%d %s: %w", n, labelFailed, err)
 	}
 	s.Log.Warn("a due run never started", "issue", n, "agent", names)
 	s.syncNext(ctx, n)
-	return true, nil
+	p.failed++
+	return nil
 }
 
 // unfinishedFailure is the latest report of a run that never started when the job that posted it

@@ -18,18 +18,24 @@ import (
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
 )
 
-// job is the one job of a generated workflow file, parsed.
+// job is a job of a generated workflow file, parsed.
 type job struct {
+	If        string            `yaml:"if"`
+	Needs     any               `yaml:"needs"`
 	RunsOn    any               `yaml:"runs-on"`
 	Container any               `yaml:"container"`
+	Timeout   int               `yaml:"timeout-minutes"`
+	Outputs   map[string]string `yaml:"outputs"`
 	Env       map[string]string `yaml:"env"`
 	Steps     []step            `yaml:"steps"`
 }
 
 type step struct {
-	Name string            `yaml:"name"`
-	Env  map[string]string `yaml:"env"`
-	Run  string            `yaml:"run"`
+	Name    string            `yaml:"name"`
+	ID      string            `yaml:"id"`
+	Timeout int               `yaml:"timeout-minutes"`
+	Env     map[string]string `yaml:"env"`
+	Run     string            `yaml:"run"`
 }
 
 func (j job) stepNames() []string {
@@ -40,15 +46,26 @@ func (j job) stepNames() []string {
 	return names
 }
 
-func parseJob(t *testing.T, content string) job {
+// parseJobs returns the jobs of a workflow file by id.
+func parseJobs(t *testing.T, content string) map[string]job {
 	t.Helper()
 	var f struct {
 		Jobs map[string]job `yaml:"jobs"`
 	}
-	if err := yaml.Unmarshal([]byte(content), &f); err != nil || len(f.Jobs) != 1 {
-		t.Fatalf("not a workflow with one job: %v\n%s", err, content)
+	if err := yaml.Unmarshal([]byte(content), &f); err != nil {
+		t.Fatalf("not a workflow: %v\n%s", err, content)
 	}
-	for _, j := range f.Jobs {
+	return f.Jobs
+}
+
+// parseJob returns the job of a workflow file that has one.
+func parseJob(t *testing.T, content string) job {
+	t.Helper()
+	jobs := parseJobs(t, content)
+	if len(jobs) != 1 {
+		t.Fatalf("not a workflow with one job:\n%s", content)
+	}
+	for _, j := range jobs {
 		return j
 	}
 	return job{}

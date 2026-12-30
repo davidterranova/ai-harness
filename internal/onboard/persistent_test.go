@@ -14,7 +14,7 @@ import (
 )
 
 // fakeHarness stands in for the engine: `clone` refuses a directory that is not empty, as git does,
-// and every other command needs the project config in its working directory.
+// and every other command needs the project config in its working directory. `--plan` answers.
 const fakeHarness = `#!/bin/sh
 set -e
 if [ "$1" = clone ]; then
@@ -26,6 +26,7 @@ if [ "$1" = clone ]; then
 fi
 test -f .ai-harness/project.yaml
 echo "$1" >> "$CALLS"
+if [ "$2" = --plan ]; then echo due=true; fi
 `
 
 var expression = regexp.MustCompile(`\$\{\{[^}]*\}\}`)
@@ -52,12 +53,8 @@ func TestWorkflowsRunOnARunnerThatKeepsItsFiles(t *testing.T) {
 				}
 				root := t.TempDir()
 				bin, tmp, workspace := filepath.Join(root, "bin"), filepath.Join(root, "tmp"), filepath.Join(root, "work")
-				for _, dir := range []string{bin, tmp, workspace} {
-					if err := os.Mkdir(dir, 0o755); err != nil {
-						t.Fatal(err)
-					}
-				}
-				if err := os.WriteFile(filepath.Join(bin, "harness"), []byte(fakeHarness), 0o755); err != nil {
+				installFakeHarness(t, bin, tmp)
+				if err := os.Mkdir(workspace, 0o755); err != nil {
 					t.Fatal(err)
 				}
 				// The runner already has bwrap, as after the first job: the sandbox step installs nothing.
@@ -71,7 +68,7 @@ func TestWorkflowsRunOnARunnerThatKeepsItsFiles(t *testing.T) {
 				calls := filepath.Join(root, "calls")
 				for range 2 {
 					runSteps(t, parseJob(t, content).Steps[1:], workspace, []string{
-						"PATH=" + bin + string(os.PathListSeparator) + os.Getenv("PATH"), "TMPDIR=" + tmp, "CALLS=" + calls,
+						"PATH=" + pathWith(bin), "TMPDIR=" + tmp, "CALLS=" + calls,
 					})
 				}
 				got, err := os.ReadFile(calls)
@@ -106,4 +103,37 @@ func runSteps(t *testing.T, steps []step, workspace string, env []string) {
 			t.Fatalf("step %q: %v\n%s", s.Name, err, out)
 		}
 	}
+}
+
+// installFakeHarness puts the engine's stand-in in bin, and makes tmp.
+func installFakeHarness(t *testing.T, bin, tmp string) {
+	t.Helper()
+	for _, dir := range []string{bin, tmp} {
+		if err := os.Mkdir(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(bin, "harness"), []byte(fakeHarness), 0o755); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func pathWith(bin string) string { return bin + string(os.PathListSeparator) + os.Getenv("PATH") }
+
+func readFile(t *testing.T, path string) string {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+func entries(t *testing.T, dir string) []os.DirEntry {
+	t.Helper()
+	left, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return left
 }

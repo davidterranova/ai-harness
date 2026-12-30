@@ -12,25 +12,20 @@ import (
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
 )
 
-// The onboarding template starts a dispatch run for the pull request when a line comment is
-// created, and names the pull request in the run.
+// The generated agents workflow starts a run for the pull request when a line comment is created, and
+// names the pull request in the run, with a decision job and without.
 func TestAgentsWorkflowsStartOnALineComment(t *testing.T) {
-	tmpl, err := os.ReadFile("templates/agents.yaml.tmpl")
-	if err != nil {
-		t.Fatal(err)
-	}
 	// This repository's own .gitea/workflows/agents.yaml is not checked here: it does not run on line
 	// comments. Its close triggers are checked in TestAgentsWorkflowRunsOnAClosedIssueAndPullRequest.
-	for name, src := range map[string]string{"the onboarding template": string(tmpl)} {
+	for name, version := range map[string]string{"dispatch alone": LastWithoutPlan, "with a decision job": planVersion} {
 		t.Run(name, func(t *testing.T) {
-			// The template's [[ ]] actions sit on their own lines or in values, so a render with empty
-			// values is not needed to read the triggers: drop them.
+			src := renderAt(t, version)[".gitea/workflows/agents.yaml"]
 			var doc struct {
 				On map[string]struct {
 					Types []string `yaml:"types"`
 				} `yaml:"on"`
 			}
-			if err := yaml.Unmarshal([]byte(stripActions(src)), &doc); err != nil {
+			if err := yaml.Unmarshal([]byte(src), &doc); err != nil {
 				t.Fatal(err)
 			}
 			if got := doc.On["pull_request_review_comment"].Types; !slices.Equal(got, []string{"created"}) {
@@ -179,24 +174,4 @@ func TestBoardSyncPassesTheKillSwitchAndTheAllowedUsers(t *testing.T) {
 			}
 		})
 	}
-}
-
-// stripActions blanks the template actions, which are not YAML.
-func stripActions(s string) string {
-	var out []string
-	for _, line := range strings.Split(s, "\n") {
-		if strings.HasPrefix(strings.TrimSpace(line), "[[") {
-			continue
-		}
-		for {
-			i := strings.Index(line, "[[")
-			j := strings.Index(line, "]]")
-			if i < 0 || j < i {
-				break
-			}
-			line = line[:i] + "x" + line[j+2:]
-		}
-		out = append(out, line)
-	}
-	return strings.Join(out, "\n")
 }

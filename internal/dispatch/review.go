@@ -485,6 +485,7 @@ func optInText(due []optin.Pending) string {
 // "/ai fix" command or a review requesting changes submitted after the ticket entered review. It
 // returns whether it moved the ticket.
 func (s *Service) Rework(ctx context.Context, number int64) (bool, error) {
+	s.enter(stepRework)
 	ctx, closeTexts := s.openTexts(ctx) // the full texts of every agent call of the run (#466)
 	defer closeTexts()
 	if s.States == nil || s.Paused {
