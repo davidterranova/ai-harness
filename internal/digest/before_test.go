@@ -116,7 +116,7 @@ func TestTheCostOfTheClosedTickets(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			mem := forge.NewMemory(workflow.ExclusiveScopes)
 			tt.setup(mem)
-			r := Collect(context.Background(), "o/r", NewCache(mem), "ai-bot", budgets{}, nil, before, from, to, discard)
+			r := Collect(context.Background(), "o/r", NewCache(mem), "ai-bot", budgets{}, nil, KnownCauses{}, before, from, to, discard)
 			if r.Err != nil {
 				t.Fatal(r.Err)
 			}
@@ -179,7 +179,7 @@ func TestTheTwoPeriodsShareNothing(t *testing.T) {
 		mem.Reviews[pr.Number][i].SubmittedAt = rv.at
 	}
 
-	r := Collect(context.Background(), "o/r", NewCache(mem), "ai-bot", budgets{}, findingSignals{}, before, from, to, discard)
+	r := Collect(context.Background(), "o/r", NewCache(mem), "ai-bot", budgets{}, findingSignals{}, KnownCauses{}, before, from, to, discard)
 	if r.Err != nil || r.Before == nil {
 		t.Fatalf("collected %v, before %v", r.Err, r.Before)
 	}
@@ -192,7 +192,7 @@ func TestTheTwoPeriodsShareNothing(t *testing.T) {
 	if want := (Challenges{Challenged: 1, Amend: 1}); r.Challenges != want {
 		t.Errorf("challenges %+v, want %+v", r.Challenges, want)
 	}
-	if len(r.Failures) != 1 || len(r.Problems) != 1 || r.Problems[0].Text != "new problem" {
+	if len(r.Failures) != 1 || len(r.Problems) != 1 || r.Problems[0].Label() != "new problem" {
 		t.Errorf("failures %+v, problems %+v, want one of each", r.Failures, r.Problems)
 	}
 	if len(r.Fixes) != 1 || r.Fixes[0].Body != "/ai fix the new one" {

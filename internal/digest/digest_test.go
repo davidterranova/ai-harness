@@ -42,9 +42,10 @@ func foot(agent, cost string) string {
 // period is a period around now: the in-memory forge stamps comments with the real clock.
 func period() (time.Time, time.Time) { return time.Now().Add(-time.Hour), time.Now().Add(time.Hour) }
 
-// collect is Collect over a cache of its own, with the period before as long as the period.
+// collect is Collect over a cache of its own, without known causes, with the period before as long as
+// the period.
 func collect(ctx context.Context, name string, src dispatch.Forge, bot string, budgets stats.Budgets, signals stats.Signals, from, to time.Time, log *slog.Logger) Repo {
-	return Collect(ctx, name, NewCache(src), bot, budgets, signals, from.Add(-to.Sub(from)), from, to, log)
+	return Collect(ctx, name, NewCache(src), bot, budgets, signals, KnownCauses{}, from.Add(-to.Sub(from)), from, to, log)
 }
 
 // renderAll is Render without a previous digest.

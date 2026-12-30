@@ -160,7 +160,7 @@ func section(t *testing.T, out, heading string) string {
 // whose label gives the rows of its table, an unreadable repository's included.
 func TestTheLongSectionsAreCollapsed(t *testing.T) {
 	one, two := busyRepo("homelab/cqrs"), busyRepo("homelab/board")
-	one.Problems = []stats.Problem{{Text: "no shell </details>", Runs: 1}, {Text: "no network", Runs: 1}}
+	one.Problems = []Problem{row("", "no shell </details>", ProblemUnknown, 1), row("", "no network", ProblemUnknown, 1)}
 	one.Spend = []stats.TicketRow{{Number: 2, Title: "Lint", Open: true, SpendUSD: 1, BudgetUSD: 5}}
 	one.Reviewer = stats.ReviewerRuns{Agent: "reviewer", OK: 1, Reviews: 1}
 	from, to := period()

@@ -794,3 +794,27 @@ func TestProposeUpgradesStops(t *testing.T) {
 		}
 	})
 }
+
+// #755 EC-5, TD-6: the harness's own repository is the one at HarnessURL, whatever the case and a
+// trailing slash.
+func TestIsHarness(t *testing.T) {
+	const server = "https://git.cbx95.kitesize.fr"
+	tests := []struct {
+		name, server, repo string
+		want               bool
+	}{
+		{"the harness", server, "homelab/ai-harness", true},
+		{"a trailing slash", server + "/", "homelab/ai-harness", true},
+		{"another case", "https://GIT.cbx95.kitesize.fr", "Homelab/AI-harness", true},
+		{"another host", "https://github.com", "homelab/ai-harness", false},
+		{"another scheme", "http://git.cbx95.kitesize.fr", "homelab/ai-harness", false},
+		{"another owner", server, "dev/ai-harness", false},
+		{"another repository", server, "homelab/cqrs", false},
+		{"nothing", "", "", false},
+	}
+	for _, tt := range tests {
+		if got := IsHarness(tt.server, tt.repo); got != tt.want {
+			t.Errorf("%s: IsHarness(%q, %q) = %t, want %t", tt.name, tt.server, tt.repo, got, tt.want)
+		}
+	}
+}

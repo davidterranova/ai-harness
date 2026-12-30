@@ -93,8 +93,19 @@ func RetroInput(r Repo, rendered string, closed []forge.Issue, overview, note, s
 			FirstLine: f.FirstLine, Link: f.Run.Place.Link(serverURL, r.Name),
 		})
 	}
+	if r.CausesErr != nil {
+		in.CausesNote = "The list of known causes could not be read, so every problem line is listed by its exact text: " + oneLine(r.CausesErr.Error())
+	}
 	for _, p := range r.Problems {
-		in.Problems = append(in.Problems, dispatch.RetroProblem{Text: p.Text, Links: p.Links(serverURL, r.Name)})
+		links := make([]string, 0, len(p.Runs))
+		for _, run := range p.Runs {
+			links = append(links, run.Place.Link(serverURL, r.Name))
+		}
+		if p.State == ProblemUnknown {
+			in.Problems = append(in.Problems, dispatch.RetroProblem{Text: p.Label(), Links: links})
+			continue
+		}
+		in.Causes = append(in.Causes, dispatch.RetroCause{Name: p.Cause, State: p.StateText(), Texts: p.Texts, Links: links})
 	}
 	for _, c := range r.Fixes {
 		_, args, _ := dispatch.ParseCommand(c.Body)

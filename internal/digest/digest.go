@@ -48,8 +48,10 @@ type Repo struct {
 	Reviewer stats.ReviewerRuns
 	// Spend is the spend against budget of each ticket with a run in the period.
 	Spend []stats.TicketRow
-	// Problems groups the problems the runs of the period reported (stats.Report.Problems).
-	Problems []stats.Problem
+	// Problems are the problems the runs of the period reported, by known cause, in the digest's order
+	// (problems.go); CausesErr is why the list of known causes could not be read.
+	Problems  []Problem
+	CausesErr error
 	// Open are the open issues; Failures the failed and deferred runs of the period, and Fixes its
 	// `/ai fix` comments: the retro's evidence (#435, FR-3).
 	Open     []forge.Issue
@@ -155,12 +157,12 @@ var attentionLabels = []string{"ai/failed", "ai/needs-input", "ai/paused"}
 // Collect reads one repository's tickets, and its runs from since to to with the aggregation of
 // `harness stats` (stats.Collect): each run counts once, however many comments report it, and each
 // ticket with a run in the period gets its spend against its budget. The refiner's activity is
-// counted in the same comments of the period, and the outcomes with signals (stats.CollectWith). What
-// the summary compares with, from before on, is read apart: a failure there is logged and never sets
-// Err. log also gets the records that cannot be read. Both periods are read through src, the cache that
-// budgets and signals should read through too.
-func Collect(ctx context.Context, name string, src *Cache, bot string, budgets stats.Budgets, signals stats.Signals, before, since, to time.Time, log *slog.Logger) Repo {
-	r := Repo{Name: name, ByStatus: map[string]int{}, Runs: map[string]AgentRuns{}}
+// counted in the same comments of the period, and the outcomes with signals (stats.CollectWith). The
+// problems are grouped with causes. What the summary compares with, from before on, is read apart: a
+// failure there is logged and never sets Err. log also gets the records and the fixes that cannot be
+// read. Both periods are read through src, the cache that budgets and signals should read through too.
+func Collect(ctx context.Context, name string, src *Cache, bot string, budgets stats.Budgets, signals stats.Signals, causes KnownCauses, before, since, to time.Time, log *slog.Logger) Repo {
+	r := Repo{Name: name, CausesErr: causes.Err, ByStatus: map[string]int{}, Runs: map[string]AgentRuns{}}
 	issues, err := src.ListIssues(ctx, forge.ListFilter{Open: true})
 	if err != nil {
 		r.Err = err
@@ -190,7 +192,6 @@ func Collect(ctx context.Context, name string, src *Cache, bot string, budgets s
 	r.Spend = report.Tickets
 	r.Outcomes = report.Outcomes.Total
 	r.Reviewer = report.Outcomes.Reviewer
-	r.Problems = report.Problems
 	comments, err := src.CommentsSince(ctx, since)
 	if err != nil {
 		r.Err = fmt.Errorf("list comments since %s: %w", since.UTC().Format(time.RFC3339), err)
@@ -198,6 +199,7 @@ func Collect(ctx context.Context, name string, src *Cache, bot string, budgets s
 	}
 	r.Failures = failures(tickets, comments, since, to)
 	r.Fixes = fixComments(comments, bot, since, to)
+	r.Problems = collectProblems(ctx, src, tickets, causes, since, to, log)
 	// The listing also returns the comments written earlier and edited in the period.
 	written := slices.DeleteFunc(comments, func(c forge.Comment) bool { return !within(c.CreatedAt, since, to) })
 	r.Refining = CountRefinement(written, bot)
@@ -448,42 +450,6 @@ func renderReviewerRuns(b *strings.Builder, repos []Repo, serverURL string) {
 	for _, l := range lines {
 		b.WriteString(l)
 	}
-}
-
-// renderProblems writes the problems the agents of each repository reported, grouped as in
-// `harness stats` (FR-10), collapsed; a repository that could not be read shows its error. Without a
-// problem it says so, before the collapsed errors when there are some.
-func renderProblems(b *strings.Builder, repos []Repo, serverURL string) {
-	const intro = "What the agents reported about the harness on `PROBLEM:` lines, per repository: identical texts form one group (see `harness stats --by problem`).\n\n"
-	problems, unread := 0, 0
-	for _, r := range repos {
-		if r.Err != nil {
-			unread++
-		} else {
-			problems += len(r.Problems)
-		}
-	}
-	b.WriteString("\n## Problems\n\n")
-	if problems+unread == 0 {
-		b.WriteString(intro + stats.NoProblems + "\n")
-		return
-	}
-	if problems == 0 {
-		b.WriteString(stats.NoProblems + "\n\n")
-	}
-	openRows(b, problems+unread)
-	cols := strings.Count(stats.ProblemColumns, "|") + 1
-	b.WriteString(intro + "| Repository | " + stats.ProblemColumns + " |\n|---|" + strings.Repeat("---|", cols) + "\n")
-	for _, r := range repos {
-		if r.Err != nil {
-			fmt.Fprintf(b, "| %s | could not be read: %s |%s\n", r.Name, cell(r.Err.Error()), strings.Repeat(" |", cols-1))
-			continue
-		}
-		for _, p := range r.Problems {
-			fmt.Fprintf(b, "| %s | %s |\n", r.Name, p.Cells(serverURL, r.Name))
-		}
-	}
-	closeRows(b)
 }
 
 // sum adds up the runs of every agent.
