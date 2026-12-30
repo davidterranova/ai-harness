@@ -21,6 +21,10 @@ import (
 // onTheMirror is the condition of every job of the Pages workflow: the GitHub mirror, and nowhere else.
 const onTheMirror = "github.server_url == 'https://github.com' && github.repository == 'davidterranova/ai-harness'"
 
+// cancelsUnlessRerun lets the run of a push cancel an older run, while a run started again waits for the one
+// in progress, which may be of a newer commit (EC-3 of #766).
+const cancelsUnlessRerun = "${{ github.run_attempt == 1 }}"
+
 const (
 	uploadAction = "actions/upload-pages-artifact@"
 	deployAction = "actions/deploy-pages@"
@@ -48,8 +52,11 @@ func pagesProblems(text []byte) ([]string, error) {
 	if want := map[string]any{"push": map[string]any{"branches": []any{"main"}}}; !reflect.DeepEqual(wf.On, want) {
 		probs = append(probs, fmt.Sprintf("the workflow runs on %v, want a push to main only", wf.On))
 	}
-	if wf.Concurrency.Group == "" || strings.Contains(wf.Concurrency.Group, "${{") || wf.Concurrency.Cancel != true {
-		probs = append(probs, "a newer run does not cancel an older one")
+	if wf.Concurrency.Group == "" || strings.Contains(wf.Concurrency.Group, "${{") {
+		probs = append(probs, "the runs do not share one concurrency group")
+	}
+	if wf.Concurrency.Cancel != cancelsUnlessRerun {
+		probs = append(probs, fmt.Sprintf("cancel-in-progress is %v, want %s: a newer run cancels an older one, a run started again cancels none", wf.Concurrency.Cancel, cancelsUnlessRerun))
 	}
 	probs = append(probs, hidingProblems("the workflow", wf.Defaults, wf.Env)...)
 	for _, s := range secretRefs(&doc) {
@@ -114,7 +121,7 @@ func TestPagesProblems(t *testing.T) {
     branches: [main]
 concurrency:
   group: pages
-  cancel-in-progress: true
+  cancel-in-progress: ` + cancelsUnlessRerun + `
 jobs:
   build:
     if: ` + onTheMirror + `
@@ -145,8 +152,9 @@ jobs:
 		{"by hand too", "on:\n", "on:\n  workflow_dispatch:\n", "want a push to main only"},
 		{"every branch", "    branches: [main]\n", "", "want a push to main only"},
 		{"some pushes", "[main]\n", "[main]\n    paths: [docs/**]\n", "want a push to main only"},
-		{"runs that wait", "in-progress: true", "in-progress: false", "does not cancel"},
-		{"a group for each run", "group: pages", "group: ${{ github.run_id }}", "does not cancel"},
+		{"runs that wait", cancelsUnlessRerun, "false", "cancel-in-progress is false"},
+		{"an old run started again that cancels a newer one", cancelsUnlessRerun, "true", "cancel-in-progress is true"},
+		{"a group for each run", "group: pages", "group: ${{ github.run_id }}", "do not share one concurrency group"},
 		{"any repository", " && github.repository == 'davidterranova/ai-harness'\n    permissions:\n      contents", "\n    permissions:\n      contents", "the build job runs if"},
 		{"a deployment after a failure", "    needs: build\n    if: ", "    needs: build\n    if: always() && ", "the deploy job runs if"},
 		{"a right too many", "contents: read", "contents: write", "the build job has the rights"},
