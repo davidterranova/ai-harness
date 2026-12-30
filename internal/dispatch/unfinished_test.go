@@ -99,6 +99,73 @@ func TestATimedOutImplementersWorkIsCheckedOnceAndPushed(t *testing.T) {
 	}
 }
 
+// #724 FR-4, TD-6: a call stopped after a failed check step has the checks run again, so the results are
+// those of the tree that is pushed.
+func TestACallStoppedAfterACheckStepHasItsWorkCheckedAgain(t *testing.T) {
+	e := newReserveEnv(t, []string{"a"}, checkRun{time.Minute, errCheck}, checkRun{time.Minute, nil})
+	report := e.run(t, ending(finished(implementerReport, sess1, 3, 1), e.left(48*time.Minute)), timedOut(e.left(7*time.Minute)))
+	if len(e.runner.reqs) != 2 || len(e.work.pushed) != 1 || len(e.mem.Pulls) != 1 {
+		t.Fatalf("%d calls, pushed %v, %d pull requests:\n%s", len(e.runner.reqs), e.work.pushed, len(e.mem.Pulls), report)
+	}
+	mustContain(t, "description", e.mem.Pulls[0].Body, "✅ `a`: passed")
+	if got, want := keptRecord(t, e.svc, e.mem, 4).Checks, []nextactions.CheckResult{{Command: "a", Result: "passed"}}; !slices.Equal(got, want) {
+		t.Errorf("checks of the record = %+v, want %+v", got, want)
+	}
+}
+
+// #724 TD-4: a pause or a loss that comes while the final checks run is read right before the push.
+func TestAStopDuringTheFinalChecksKeepsNothing(t *testing.T) {
+	for name, tt := range map[string]struct {
+		stop func(t *testing.T, mem *forge.Memory)
+		want []string
+	}{
+		"paused": {func(t *testing.T, mem *forge.Memory) { addLabel(t, mem, 4, labelPaused) }, []string{"was stopped (`ai/paused`)", "nothing was pushed"}},
+		"marked lost": {func(t *testing.T, mem *forge.Memory) {
+			cs := mustComments(t, mem, 4)
+			if err := mem.EditComment(context.Background(), cs[len(cs)-1].ID, "Lost.\n\n<!-- ai-harness:lost run=1 -->"); err != nil {
+				t.Fatal(err)
+			}
+		}, []string{"Lost."}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newReserveEnv(t, []string{"a"})
+			checks := 0
+			e.svc.States.Checks = func(context.Context, string, string) (string, error) {
+				checks++
+				tt.stop(t, e.mem)
+				return "ok", nil
+			}
+			report := e.run(t, timedOut(e.left(9*time.Minute)))
+			if checks != 1 || len(e.work.pushed) != 0 || len(e.mem.Pulls) != 0 {
+				t.Errorf("%d checks, pushed %v, %d pull requests; want 1 check and no push", checks, e.work.pushed, len(e.mem.Pulls))
+			}
+			mustContain(t, "report", report, tt.want...)
+			noRecord(t, e.svc, e.mem, 4)
+		})
+	}
+}
+
+// #724 A-9: the agent's report gives the commit message, without its PR_DESCRIPTION: block, whose closing
+// keyword would stay in the branch's history.
+func TestTheUnfinishedCommitLeavesOutTheNewDescription(t *testing.T) {
+	e := newReserveEnv(t, []string{"a"}, checkRun{3 * time.Minute, errCheck})
+	e.work.resumed = true
+	if _, err := e.mem.CreatePullRequest(context.Background(), forge.PullRequest{Head: implementerBranch, Base: "main", Title: "feat: x", Body: "Closes #4"}); err != nil {
+		t.Fatal(err)
+	}
+	report := e.run(t, ending(finished(implementerReport+"\n\nPR_DESCRIPTION:\nCloses #4\n\nThe whole new description.", sess1, 3, 1), e.left(10*time.Minute)))
+	if len(e.work.pushed) != 1 || len(e.work.commits) != 1 {
+		t.Fatalf("pushed %v, commits %q:\n%s", e.work.pushed, e.work.commits, report)
+	}
+	message := e.work.commits[0]
+	mustContain(t, "commit message", message, "fix: close the gaps (#6)", "Fixed the findings.")
+	for _, not := range []string{"PR_DESCRIPTION:", "Closes #4", "The whole new description."} {
+		if strings.Contains(message, not) {
+			t.Errorf("the commit message holds %q:\n%s", not, message)
+		}
+	}
+}
+
 // #724 AC-4, EC-11: the fix round of a ready pull request is stopped.
 func TestAStoppedLaterRoundMakesItsPullRequestADraft(t *testing.T) {
 	const before = "Closes #4\n\nWhat the first round did."
@@ -165,7 +232,14 @@ func TestACallCutForTheChecksIsNoTimeout(t *testing.T) {
 // saveRefusedForge refuses the calls whose error is set.
 type saveRefusedForge struct {
 	*forge.Memory
-	create, draft, comments error
+	create, draft, edit, comments error
+}
+
+func (f *saveRefusedForge) EditPullRequestBody(ctx context.Context, n int64, body string) error {
+	if f.edit != nil {
+		return f.edit
+	}
+	return f.Memory.EditPullRequestBody(ctx, n, body)
 }
 
 func (f *saveRefusedForge) CreatePullRequest(ctx context.Context, pr forge.PullRequest) (forge.PullRequest, error) {
@@ -206,6 +280,10 @@ func TestARefusedSaveIsReported(t *testing.T) {
 			f.draft = refused
 			_, _ = e.mem.CreatePullRequest(context.Background(), forge.PullRequest{Head: implementerBranch, Base: "main", Body: "Closes #4"})
 		}, true, []string{"is on the branch `" + implementerBranch + "`", "could not be made a draft (the platform said no)", "do not merge it"}, "cannot make the pull request a draft"},
+		"the statement": {func(e *reserveEnv, f *saveRefusedForge) {
+			f.edit = refused
+			_, _ = e.mem.CreatePullRequest(context.Background(), forge.PullRequest{Head: implementerBranch, Base: "main", Body: "Closes #4"})
+		}, true, []string{"is on the branch `" + implementerBranch + "`", "could not be changed to say that its work is unfinished", "the platform said no"}, "cannot write the statement of the unfinished work"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			e := newReserveEnv(t, []string{"a"})

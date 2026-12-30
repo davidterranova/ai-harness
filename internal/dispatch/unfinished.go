@@ -129,7 +129,8 @@ type runWork struct {
 	mergedFrom string
 	// finished is set once an agent call of the run ended by itself.
 	finished bool
-	// report is the first reply with a `COMMIT:` line, which describes the whole change.
+	// report is the first reply with a `COMMIT:` line, which describes the whole change, without its
+	// PR_DESCRIPTION: block: it goes into the commit message.
 	report string
 	// checks are the results of the last check step, made after the first calls agent calls of the run.
 	checks []nextactions.CheckResult
@@ -145,6 +146,7 @@ func (w *runWork) answered(text string) {
 		return
 	}
 	w.finished = true
+	text, _ = splitDescription(text)
 	if w.report == "" && commitLine.MatchString(text) {
 		w.report = text
 	}

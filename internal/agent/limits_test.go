@@ -19,7 +19,7 @@ const (
 )
 
 // TestEveryPromptStatesWhatHappensAtItsLimits holds AC-16: each of the seven shipped agents' prompts
-// holds the limits line once,under "How your tools work:" or, for the assistant, under "Limits:"
+// holds the limits line once, under "How your tools work:" or, for the assistant, under "Limits:"
 // (A-6), and the refiner's after shared:end, so the refine-ticket skill does not get it.
 func TestEveryPromptStatesWhatHappensAtItsLimits(t *testing.T) {
 	cfg, err := Load(os.DirFS("../../harness"))
