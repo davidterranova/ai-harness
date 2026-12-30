@@ -1,0 +1,15 @@
+{{- /* A relative link is resolved against the path of its file in the repository. It leads to the page of
+the site for that file, if there is one, else to the file on the GitHub mirror (TD-4 of #757). */ -}}
+{{- $url := urls.Parse .Destination -}}
+{{- $href := .Destination -}}
+{{- if and (not $url.IsAbs) (not $url.Host) $url.Path (not (hasPrefix $url.Path "/")) -}}
+  {{- $file := path.Join (path.Dir (partial "repo-path.html" .Page)) $url.Path -}}
+  {{- with index (partialCached "pages.html" .Page) $file -}}
+    {{- $href = .RelPermalink -}}
+  {{- else -}}
+    {{- $href = printf "%s/blob/main/%s" site.Params.source $file -}}
+  {{- end -}}
+  {{- with $url.Fragment -}}{{- $href = printf "%s#%s" $href . -}}{{- end -}}
+{{- end -}}
+<a href="{{ $href }}"{{ with .Title }} title="{{ . }}"{{ end }}>{{ .Text }}</a>
+{{- /* No space after the link. */ -}}

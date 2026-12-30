@@ -1,0 +1,25 @@
+{{ define "title" }}
+  {{- with (partial "heading.html" .).text }}{{ if ne . site.Title }}{{ . }} · {{ end }}{{ end }}{{ site.Title -}}
+{{ end }}
+
+{{ define "toc-column" }}
+  {{- with partial "sections.html" . }}
+  <div class="toc-column">
+    <p>On this page ({{ len . }} sections)</p>
+    {{ partial "toc.html" . }}
+  </div>
+  {{- end }}
+{{ end }}
+
+{{ define "main" }}
+  {{- with partial "heading.html" . }}
+    <h1 id="{{ .id }}">{{ .html }}</h1>
+  {{- end }}
+  {{- with partial "sections.html" . }}
+    <details class="toc">
+      <summary>On this page ({{ len . }} sections)</summary>
+      {{ partial "toc.html" . }}
+    </details>
+  {{- end }}
+  {{ .Content }}
+{{ end }}

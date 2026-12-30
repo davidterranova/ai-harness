@@ -1,0 +1,6 @@
+{{/* Every page of the site by its path in the repository. */}}
+{{- $pages := dict }}
+{{- range site.Pages }}
+  {{- if .File }}{{ $pages = merge $pages (dict (partial "repo-path.html" .) .) }}{{ end }}
+{{- end }}
+{{- return $pages }}

@@ -203,15 +203,15 @@ With the binary of the release you want (see [Getting the binary](#getting-the-b
 
 ```
 export FORGE_URL=https://git.cbx95.kitesize.fr FORGE_TOKEN=<operator token>
-bin/harness onboard --dry-run homelab/cqrs     # see what would change
-bin/harness onboard homelab/cqrs
+bin/harness onboard --dry-run owner/repo       # see what would change
+bin/harness onboard owner/repo
 ```
 
 From an `ai-harness` checkout, run the same commands with `go run ./cmd/harness` in place of `bin/harness`:
 
 ```
-go run ./cmd/harness onboard --dry-run homelab/cqrs
-go run ./cmd/harness onboard homelab/cqrs
+go run ./cmd/harness onboard --dry-run owner/repo
+go run ./cmd/harness onboard owner/repo
 ```
 
 Useful flags:

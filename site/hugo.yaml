@@ -1,0 +1,46 @@
+# The documentation site (docs/usage/operators.md, "Makefile targets (this repository)"). Hugo's version
+# is in go.mod, and nowhere else.
+baseURL: https://harness.kitesize.fr/
+languageCode: en
+disableHugoGeneratorInject: true
+title: AI Harness
+disableKinds: [section, taxonomy, term, rss, sitemap]
+
+# The reference is read where it is: no copy, no front matter (TD-1 of #757). A page's address is its
+# path in the repository without .md. docs/plans/ and docs/releases.d/ are not part of the site.
+module:
+  mounts:
+    - source: content
+      target: content
+    - source: ../docs/usage.md
+      target: content/docs/usage.md
+    - source: ../docs/usage
+      target: content/docs/usage
+    - source: ../docs/onboarding.md
+      target: content/docs/onboarding.md
+    - source: ../docs/releases.md
+      target: content/docs/releases.md
+    - source: layouts
+      target: layouts
+    - source: assets
+      target: assets
+    # The release in the footer is the Version constant of this file (layouts/_partials/release.html).
+    - source: ../internal/version/version.go
+      target: assets/version.go
+
+markup:
+  goldmark:
+    # The text shows as Gitea and GitHub show it: no smart quotes, no {attributes}, and their anchors.
+    extensions:
+      definitionList: false
+      typographer:
+        disable: true
+    parser:
+      autoHeadingIDType: github
+      attribute:
+        title: false
+
+params:
+  # Where a link to a file the site does not render leads.
+  source: https://github.com/davidterranova/ai-harness
+  releases: https://git.cbx95.kitesize.fr/homelab/ai-harness/releases

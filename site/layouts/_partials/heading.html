@@ -1,0 +1,9 @@
+{{/* The title of a page, which is its first-level heading: id, html and text. */}}
+{{- $found := false }}
+{{- range .Fragments.Headings }}
+  {{- if and (not $found) (eq .Level 1) .Title }}
+    {{- $found = dict "id" .ID "html" (safeHTML .Title) "text" (.Title | plainify | htmlUnescape) }}
+  {{- end }}
+{{- end }}
+{{- if not $found }}{{ errorf "%s has no first-level heading, which is its title on the site" (partial "repo-path.html" .) }}{{ end }}
+{{- return $found }}
