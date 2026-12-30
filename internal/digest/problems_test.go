@@ -118,6 +118,19 @@ func TestProblemRows(t *testing.T) {
 	}
 }
 
+// #755 D-3: of two runs that ended in the same second, the later comment is the more recent.
+func TestRunsThatEndedInTheSameSecond(t *testing.T) {
+	from := time.Date(2026, 12, 21, 0, 0, 0, 0, time.UTC)
+	tickets := []stats.Ticket{{Number: 4, Runs: []stats.Run{
+		{Agent: "a", At: from, Place: stats.Place{Number: 4, Comment: 1}, Problems: []string{"no shell"}},
+		{Agent: "a", At: from, Place: stats.Place{Number: 4, Comment: 2}, Problems: []string{"no shell"}},
+	}}}
+	rows := problemRows(tickets, knowncauses.List{}, from, from.AddDate(0, 0, 7))
+	if len(rows) != 1 || len(rows[0].Runs) != 2 || rows[0].Runs[0].Place.Comment != 2 {
+		t.Errorf("rows %+v, want one whose first run is of comment 2", rows)
+	}
+}
+
 // #755 AC-5, AC-6: a closed ticket and a merged pull request are fixes done; an open ticket, a pull
 // request closed without a merge and no fix are not, and neither is a ticket reopened since.
 func TestTheStateOfAFix(t *testing.T) {
@@ -250,30 +263,34 @@ func TestTheProblemsShown(t *testing.T) {
 		}
 		return out
 	}
-	fixed := []Problem{row("F1", "f", ProblemFixed, 9), row("F2", "f", ProblemFixed, 5), row("F3", "f", ProblemFixed, 2), row("F4", "f", ProblemFixed, 1)}
+	// The order by runs differs from the order by name: F4, F2, F3, F1.
+	fixed := []Problem{row("F1", "f", ProblemFixed, 1), row("F2", "f", ProblemFixed, 5), row("F3", "f", ProblemFixed, 2), row("F4", "f", ProblemFixed, 9)}
 	const command = "`harness stats --by problem` lists every text."
 	tests := []struct {
 		name  string
 		repos []Repo
 		rows  int
+		first string // the first row holds it
 		last  string // the last row holds it
 		below string // the line below the table, "" for none
 	}{
-		{"a fixed cause comes last", []Repo{{Name: "o/r", Problems: append(texts(2), fixed[0])}}, 3, "| `F1` | fixed by", ""},
-		{"three fixed causes left out", []Repo{{Name: "o/r", Problems: append(texts(9), fixed...)}}, 10, "`F1`",
-			"3 more rows left out, 3 of them fixed: `F2` (5 runs), `F3` (2 runs), `F4` (1 run). " + command},
-		{"one open row left out", []Repo{{Name: "o/r", Problems: texts(11)}}, 10, "`text 09`", "1 more row left out, none of them fixed. " + command},
+		{"a fixed cause comes last", []Repo{{Name: "o/r", Problems: append(texts(2), fixed[3])}}, 3, "`text 00`", "| `F4` | fixed by", ""},
+		{"three fixed causes left out", []Repo{{Name: "o/r", Problems: append(texts(9), fixed...)}}, 10, "`text 00`", "`F4`",
+			"3 more rows left out, 3 of them fixed: `F2` (5 runs), `F3` (2 runs), `F1` (1 run). " + command},
+		{"one open row left out", []Repo{{Name: "o/r", Problems: texts(11)}}, 10, "`text 00`", "`text 09`", "1 more row left out, none of them fixed. " + command},
+		{"the most runs come first", []Repo{{Name: "o/r", Problems: append(texts(10), row("", "zz", ProblemUnknown, 4))}}, 10, "`zz`", "`text 08`",
+			"1 more row left out, none of them fixed. " + command},
 		{"ten rows and an unreadable repository", []Repo{{Name: "o/gone", Err: errors.New("404 not found")}, {Name: "o/r", Problems: texts(10)}}, 11,
-			"| o/gone | could not be read: 404 not found | | | | |", ""},
-		{"several repositories", []Repo{{Name: "o/a", Problems: append(texts(5), fixed[0])}, {Name: "o/b", Problems: append(texts(5), fixed[1])}}, 10, "| o/b | `text 04`",
-			"2 more rows left out, 2 of them fixed: `F1` in o/a (9 runs), `F2` in o/b (5 runs). " + command},
+			"`text 00`", "| o/gone | could not be read: 404 not found | | | | |", ""},
+		{"several repositories", []Repo{{Name: "o/a", Problems: append(texts(5), fixed[0])}, {Name: "o/b", Problems: append(texts(5), fixed[1])}}, 10,
+			"| o/a | `text 00`", "| o/b | `text 04`", "2 more rows left out, 2 of them fixed: `F2` in o/b (5 runs), `F1` in o/a (1 run). " + command},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			section := problemsSection(t, tt.repos...)
 			rows := tableRows(section)
-			if len(rows) != tt.rows || !strings.Contains(rows[len(rows)-1], tt.last) {
-				t.Errorf("%d rows, want %d, the last with %q:\n%s", len(rows), tt.rows, tt.last, section)
+			if len(rows) != tt.rows || !strings.Contains(rows[0], tt.first) || !strings.Contains(rows[len(rows)-1], tt.last) {
+				t.Fatalf("%d rows, want %d, the first with %q and the last with %q:\n%s", len(rows), tt.rows, tt.first, tt.last, section)
 			}
 			_, below, _ := strings.Cut(section, rows[len(rows)-1]+"\n")
 			if strings.TrimSpace(below) != tt.below {
@@ -350,5 +367,14 @@ func TestTheDigestSaysWhenNoRunReportedAProblem(t *testing.T) {
 	section := problemsSection(t, Repo{Name: "homelab/cqrs"})
 	if !strings.Contains(section, stats.NoProblems) || strings.Contains(section, "|") {
 		t.Errorf("want the sentence and no table:\n%s", section)
+	}
+}
+
+// #755 D-4: an unreadable list shows even in a period with no problem line, above the sentence.
+func TestTheDigestSaysTheListIsUnreadableWithoutAProblem(t *testing.T) {
+	section := problemsSection(t, Repo{Name: "o/r", CausesErr: errors.New("no such file")})
+	_, after, ok := strings.Cut(section, "could not be read, so every line is grouped by exact text: `no such file`\n")
+	if !ok || strings.TrimSpace(after) != stats.NoProblems {
+		t.Errorf("want the reason, then the sentence and no table:\n%s", section)
 	}
 }
