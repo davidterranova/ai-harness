@@ -54,8 +54,8 @@ func TestCollectAndRender(t *testing.T) {
 	mem.AddComment(7, "ai-bot", "⏳ The `implementer` agent is working")
 	mem.AddComment(7, "dev", foot("implementer", "9.00"))
 	from, to := period()
-	cqrs := Collect(ctx, "homelab/cqrs", mem, "ai-bot", budgets{6: 0}, nil, from, to, discard)
-	broken := Collect(ctx, "homelab/gone", failingIssues{mem}, "ai-bot", budgets{}, nil, from, to, discard)
+	cqrs := Collect(ctx, "homelab/cqrs", mem, "ai-bot", budgets{6: 0}, nil, KnownCauses{}, from, to, discard)
+	broken := Collect(ctx, "homelab/gone", failingIssues{mem}, "ai-bot", budgets{}, nil, KnownCauses{}, from, to, discard)
 	if cqrs.Err != nil || cqrs.Runs["implementer"].Runs != 1 || cqrs.Runs["reviewer"].Failed != 1 || cqrs.ByStatus["in-progress"] != 2 {
 		t.Fatalf("collected %+v", cqrs)
 	}
@@ -98,7 +98,7 @@ func TestDeferredRunsCountApartFromFailedOnes(t *testing.T) {
 	mem.AddComment(4, "ai-bot", "⏳ waits for the usage limit\n\n"+foot("implementer", "5.81")+"\n"+rec("1-c1", 5.81, time.Now().Add(3*time.Hour)))
 	mem.AddComment(4, "ai-bot", "the `implementer` agent stopped: 422\n\n"+foot("implementer", "0.40")+"\n"+rec("2-c2", 0.4, time.Time{}))
 	from, to := period()
-	r := Collect(ctx, "homelab/cqrs", mem, "ai-bot", budgets{}, nil, from, to, discard)
+	r := Collect(ctx, "homelab/cqrs", mem, "ai-bot", budgets{}, nil, KnownCauses{}, from, to, discard)
 	if r.Err != nil {
 		t.Fatal(r.Err)
 	}
@@ -141,7 +141,7 @@ func TestARefusalCountsApartFromRuns(t *testing.T) {
 	mem.AddComment(4, "ai-bot", "the `implementer` agent stopped at its turn limit\n\n"+foot("implementer", "2.00")+"\n"+failed)
 	mem.AddComment(5, "ai-bot", refusal(RefinerAgent, 2))
 	from, to := period()
-	r := Collect(ctx, "homelab/cqrs", mem, "ai-bot", budgets{}, nil, from, to, discard)
+	r := Collect(ctx, "homelab/cqrs", mem, "ai-bot", budgets{}, nil, KnownCauses{}, from, to, discard)
 	if r.Err != nil {
 		t.Fatal(r.Err)
 	}
@@ -179,7 +179,7 @@ func TestAWeekWithOnlyRefusalsIsQuiet(t *testing.T) {
 	mem.AddComment(4, "ai-bot", refusal("implementer", 1))
 	mem.AddComment(4, "ai-bot", refusal("reviewer", 2))
 	from, to := period()
-	r := Collect(ctx, "homelab/cqrs", mem, "ai-bot", budgets{}, nil, from, to, discard)
+	r := Collect(ctx, "homelab/cqrs", mem, "ai-bot", budgets{}, nil, KnownCauses{}, from, to, discard)
 	if r.Err != nil {
 		t.Fatal(r.Err)
 	}
@@ -270,7 +270,7 @@ func TestCollectReadsTheOutcomesOfSignals(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			r := Collect(ctx, "homelab/cqrs", mem, "ai-bot", budgets{}, tt.signals, from, to, discard)
+			r := Collect(ctx, "homelab/cqrs", mem, "ai-bot", budgets{}, tt.signals, KnownCauses{}, from, to, discard)
 			if r.Err != nil {
 				t.Fatal(r.Err)
 			}
@@ -347,7 +347,7 @@ func TestChallengedRefinementsAreCounted(t *testing.T) {
 	mem.AddComment(5, "dev", "<!-- ai-harness:challenge outcome=done amend=5 cut=0 escalate=0 applied=0 declined=0 -->")
 	from, to := period()
 
-	r := Collect(ctx, "homelab/cqrs", mem, "ai-bot", budgets{}, nil, from, to, discard)
+	r := Collect(ctx, "homelab/cqrs", mem, "ai-bot", budgets{}, nil, KnownCauses{}, from, to, discard)
 	if r.Err != nil {
 		t.Fatal(r.Err)
 	}
@@ -415,7 +415,7 @@ func TestCollectCountsEachRunOnce(t *testing.T) {
 			}
 			tc.prepare(mem, pr.Number)
 			from, to := period()
-			got := Collect(context.Background(), "homelab/cqrs", mem, "ai-bot", budgets{}, nil, from, to, discard)
+			got := Collect(context.Background(), "homelab/cqrs", mem, "ai-bot", budgets{}, nil, KnownCauses{}, from, to, discard)
 			a := got.Runs["implementer"]
 			if got.Err != nil || a.Runs != tc.runs || math.Abs(a.CostUSD-tc.cost) > 1e-9 {
 				t.Errorf("runs = %+v (%v), want %d runs costing %v", a, got.Err, tc.runs, tc.cost)
@@ -431,7 +431,7 @@ func TestCollectWarnsOfAMalformedRecordWithItsIssueAndComment(t *testing.T) {
 	mem.AddIssue(7, true)
 	mem.AddComment(7, "ai-bot", "✅ opened #8\n\n"+foot("implementer", "0.12")+"\n<!-- ai-harness:usage {not json} -->")
 	from, to := period()
-	got := Collect(context.Background(), "homelab/cqrs", mem, "ai-bot", budgets{}, nil, from, to, log)
+	got := Collect(context.Background(), "homelab/cqrs", mem, "ai-bot", budgets{}, nil, KnownCauses{}, from, to, log)
 	if a := got.Runs["implementer"]; a.Runs != 1 || math.Abs(a.CostUSD-0.12) > 1e-9 {
 		t.Errorf("runs = %+v, want the footer's run costing 0.12", a)
 	}
@@ -453,7 +453,7 @@ func (failingComments) CommentsSince(context.Context, time.Time) ([]forge.Commen
 func TestARunsReadFailureRendersCouldNotBeRead(t *testing.T) {
 	mem := forge.NewMemory(workflow.ExclusiveScopes)
 	from, to := period()
-	got := Collect(context.Background(), "homelab/cqrs", failingComments{mem}, "ai-bot", budgets{}, nil, from, to, discard)
+	got := Collect(context.Background(), "homelab/cqrs", failingComments{mem}, "ai-bot", budgets{}, nil, KnownCauses{}, from, to, discard)
 	if out := Render([]Repo{got}, from, to, "https://git"); !strings.Contains(out, "| homelab/cqrs | could not be read: list comments since") {
 		t.Errorf("digest:\n%s", out)
 	}
@@ -561,10 +561,10 @@ func TestRenderRefinement(t *testing.T) {
 	from, to := period()
 
 	repos := []Repo{
-		Collect(ctx, "homelab/cqrs", cqrs, "ai-bot", budgets{}, nil, from, to, discard),
-		Collect(ctx, "homelab/board", board, "ai-bot", budgets{}, nil, from, to, discard),
-		Collect(ctx, "homelab/quiet", repo(), "ai-bot", budgets{}, nil, from, to, discard),
-		Collect(ctx, "homelab/gone", failingIssues{repo()}, "ai-bot", budgets{}, nil, from, to, discard),
+		Collect(ctx, "homelab/cqrs", cqrs, "ai-bot", budgets{}, nil, KnownCauses{}, from, to, discard),
+		Collect(ctx, "homelab/board", board, "ai-bot", budgets{}, nil, KnownCauses{}, from, to, discard),
+		Collect(ctx, "homelab/quiet", repo(), "ai-bot", budgets{}, nil, KnownCauses{}, from, to, discard),
+		Collect(ctx, "homelab/gone", failingIssues{repo()}, "ai-bot", budgets{}, nil, KnownCauses{}, from, to, discard),
 	}
 	if cqrs.calls != 1 {
 		t.Errorf("Collect listed the comments %d times, want 1: the counts read the comments already read", cqrs.calls)
@@ -636,7 +636,7 @@ func TestSpendAgainstTheBudgetOfTheTime(t *testing.T) {
 	mem.AddComment(2, "ai-bot", "✅ done\n\n"+foot("implementer", "1.00")+"\n"+usage.Format(rec))
 	mem.AddComment(3, "ai-bot", "✅ done\n\n"+foot("implementer", "2.00"))
 	from, to := period()
-	out := Render([]Repo{Collect(ctx, "homelab/cqrs", mem, "ai-bot", budgets{2: 20, 3: 20}, nil, from, to, discard)}, from, to, "https://git/")
+	out := Render([]Repo{Collect(ctx, "homelab/cqrs", mem, "ai-bot", budgets{2: 20, 3: 20}, nil, KnownCauses{}, from, to, discard)}, from, to, "https://git/")
 	for _, want := range []string{
 		"| [homelab/cqrs #2](https://git/homelab/cqrs/issues/2) Lint | open | ~$1.00 | $5.00 | 20% |",
 		"| [homelab/cqrs #3](https://git/homelab/cqrs/issues/3) Docs | open | ~$2.00 | $20.00 (today's) | 10% |",
@@ -661,11 +661,11 @@ func TestEachRepositoryHasItsReviewerBreakdown(t *testing.T) {
 	board.AddComment(5, "ai-bot", "🔍 reviewed\n\n"+foot("reviewer", "0.30"))
 	from, to := period()
 	repos := []Repo{
-		Collect(ctx, "homelab/cqrs", cqrs, "ai-bot", budgets{}, approvals{}, from, to, discard),
-		Collect(ctx, "homelab/board", board, "ai-bot", budgets{}, approvals{}, from, to, discard),
-		Collect(ctx, "homelab/quiet", forge.NewMemory(workflow.ExclusiveScopes), "ai-bot", budgets{}, nil, from, to, discard),
-		Collect(ctx, "homelab/gone", failingIssues{cqrs}, "ai-bot", budgets{}, approvals{}, from, to, discard),
-		Collect(ctx, "homelab/idle", forge.NewMemory(workflow.ExclusiveScopes), "ai-bot", budgets{}, approvals{}, from, to, discard),
+		Collect(ctx, "homelab/cqrs", cqrs, "ai-bot", budgets{}, approvals{}, KnownCauses{}, from, to, discard),
+		Collect(ctx, "homelab/board", board, "ai-bot", budgets{}, approvals{}, KnownCauses{}, from, to, discard),
+		Collect(ctx, "homelab/quiet", forge.NewMemory(workflow.ExclusiveScopes), "ai-bot", budgets{}, nil, KnownCauses{}, from, to, discard),
+		Collect(ctx, "homelab/gone", failingIssues{cqrs}, "ai-bot", budgets{}, approvals{}, KnownCauses{}, from, to, discard),
+		Collect(ctx, "homelab/idle", forge.NewMemory(workflow.ExclusiveScopes), "ai-bot", budgets{}, approvals{}, KnownCauses{}, from, to, discard),
 	}
 	for _, r := range append(repos[:3:3], repos[4]) {
 		if r.Err != nil {

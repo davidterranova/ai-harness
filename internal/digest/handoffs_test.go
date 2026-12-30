@@ -61,7 +61,7 @@ func mergedPull(mem *forge.Memory, author, base, title, body string) forge.PullR
 func collectRepo(t *testing.T, src Source) Repo {
 	t.Helper()
 	from, to := period()
-	r := Collect(context.Background(), "homelab/h", src, "ai-bot", budgets{}, nil, from, to, discard)
+	r := Collect(context.Background(), "homelab/h", src, "ai-bot", budgets{}, nil, KnownCauses{}, from, to, discard)
 	if r.Err != nil {
 		t.Fatal(r.Err)
 	}
@@ -279,7 +279,7 @@ func TestDigestNamesAnUnreadablePullRequest(t *testing.T) {
 	fine := mergedPull(mem, "ai-bot", "main", "Fine", shown(change(".gitea/workflows/b.yaml", "old", "new")))
 	mem.SetFile("main", ".gitea/workflows/b.yaml", "# head\nold\n# tail\n")
 	from, to := period()
-	r := Collect(context.Background(), "homelab/h", failingPullComments{mem, broken.Number}, "ai-bot", budgets{}, nil, from, to, discard)
+	r := Collect(context.Background(), "homelab/h", failingPullComments{mem, broken.Number}, "ai-bot", budgets{}, nil, KnownCauses{}, from, to, discard)
 	out := render(r)
 	for _, want := range []string{
 		"- [homelab/h#" + num(broken) + "](" + broken.URL + ") Broken: could not be read: list comments of #" + num(broken) + ": HTTP 502",
