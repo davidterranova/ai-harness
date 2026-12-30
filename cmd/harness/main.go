@@ -374,12 +374,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 				partErrs = append(partErrs, fmt.Errorf("conflicts with the trunk: %w", err))
 			}
 		}
-		// Last, once no step can change a ticket any more; a failure is only logged. Only here is a conflict
-		// confirmed by a trial merge for the label.
-		if engine != nil {
-			next.Facts = engine.ReconcileFacts(sharedCopy)
-		}
-		next.SettleAllNeedsYou(ctx, client)
+		// Last, once no step can change a ticket any more; a failure is only logged.
+		reconcileNeedsYou(ctx, client, *next, engine, sharedCopy)
 		if err := errors.Join(partErrs...); err != nil {
 			return err
 		}

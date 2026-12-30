@@ -291,20 +291,28 @@ func TestNeedsYouOnAConflictWithTheTrunk(t *testing.T) {
 		"a ticket": {func(t *testing.T) *resolveEnv { return newTrunkEnv(t) }, "ai/5-x"},
 		"a parent": {func(t *testing.T) *resolveEnv { return newParentEnv(t, "status/in-review") }, parentBranchOf5},
 	}
+	heldNotice := func(t *testing.T, e *resolveEnv) {
+		e.mem.AddComment(5, "ai-bot", heldMarker(autoTrigger{pull: e.pr.Number, base: "main", tip: e.mainTip(t)}))
+	}
 	tests := map[string]struct {
 		labelJobs bool
 		arrange   func(*testing.T, *resolveEnv)
+		clean     bool // the trial merge finds no conflict
 		want      bool
 	}{
-		"AC-15: a resolution is due": {true, func(*testing.T, *resolveEnv) {}, false},
-		"EC-6: the tip had its run": {true, func(t *testing.T, e *resolveEnv) {
+		"AC-15: a resolution is due": {labelJobs: true, arrange: func(*testing.T, *resolveEnv) {}},
+		"EC-6: the tip had its run": {labelJobs: true, arrange: func(t *testing.T, e *resolveEnv) {
 			e.mem.AddComment(5, "ai-bot", autoTrigger{pull: e.pr.Number, base: "main", tip: e.mainTip(t)}.record())
-		}, true},
-		"EC-6: the budget is spent": {true, func(_ *testing.T, e *resolveEnv) {
+		}, want: true},
+		"EC-6: the budget is spent": {labelJobs: true, arrange: func(_ *testing.T, e *resolveEnv) {
 			e.svc.Agents.Claude.TicketBudgetUSD = 1
 			e.mem.AddComment(5, "ai-bot", spentReport(5))
-		}, true},
-		"EC-6: the reconcile cannot hand it over": {false, func(*testing.T, *resolveEnv) {}, true},
+		}, want: true},
+		"EC-6: the reconcile cannot hand it over": {arrange: func(*testing.T, *resolveEnv) {}, want: true},
+		// The notice of a hold that is over: the trial merge of this reconcile decides, not the notice.
+		"told as held, and still conflicts":            {labelJobs: true, arrange: heldNotice},
+		"told as held, but the trial merge is clean":   {labelJobs: true, arrange: heldNotice, clean: true, want: true},
+		"reported by the platform, but merges cleanly": {labelJobs: true, arrange: func(*testing.T, *resolveEnv) {}, clean: true, want: true},
 	}
 	for kind, env := range envs {
 		for name, tt := range tests {
@@ -319,7 +327,9 @@ func TestNeedsYouOnAConflictWithTheTrunk(t *testing.T) {
 				setCI(e.mem, 77, sha, forge.RunSuccess)
 				tt.arrange(t, e)
 				fake := newFakeCopy(e.mem)
-				fake.conflicts[env.head] = []string{"a.go"}
+				if !tt.clean {
+					fake.conflicts[env.head] = []string{"a.go"}
+				}
 				if err := e.svc.TrunkConflicts(context.Background(), fake.open); err != nil {
 					t.Fatal(err)
 				}

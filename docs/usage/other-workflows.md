@@ -62,6 +62,11 @@ Bugs use `bug@1` or `bug@2` (the **Bug** issue template), on their own **Bugs** 
 
 **It can be up to 15 minutes late.** The end of CI, a new conflict and your own push start no job of the harness: the label follows at the next reconcile. When the harness cannot read what it needs, such as the CI on GitHub without the App's **Actions** permission ([Tokens and secrets on GitHub](../onboarding.md#tokens-and-secrets-on-github)), or the platform has not computed yet whether the pull request merges, the label stays as it is and the next sync tries again. A pull request from a fork keeps it as it is too, unless a CI patch waits.
 
+**A ready part can stay without it.** Under `auto`, a part that is ready to merge can stay in review, neither merged nor labelled, in two cases:
+
+- the platform keeps reporting a conflict that the engine's trial merge does not find, for example when Gitea's own conflict check failed: the label stays as it is. A push to the part's branch makes the platform check again;
+- the reconcile merges no part, because its workflow does not pass `HARNESS_PAUSED` or the variable pauses the harness (the kill switch in the reconcile, in [The merge of parts](involvement-level.md#the-merge-of-parts)): the label ignores the variable, so the merge still counts as the engine's next step.
+
 **Do not set it by hand.** A label you add or remove is put right at the next sync, with no comment.
 
 ## Workflow versions

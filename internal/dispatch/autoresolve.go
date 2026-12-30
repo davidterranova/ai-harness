@@ -500,7 +500,7 @@ func (s *Service) claimAuto(ctx context.Context, ticket int64, a autoTrigger, lo
 
 // AutoResolveAfterMerge is the pass of the agents job of a merged pull request (TD-8): every open
 // pull request with the same base goes through AutoResolve for its ticket, one after another, each
-// with its own checks; into the trunk, an unknown merge state is read again (conflictsWithTrunk). A pull
+// with its own checks; into the trunk, an unknown merge state is read again (trunkMergeState). A pull
 // request that is not merged changes nothing.
 func (s *Service) AutoResolveAfterMerge(ctx context.Context, number int64) error {
 	s.enter(stepClose)

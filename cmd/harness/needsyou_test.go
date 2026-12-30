@@ -12,7 +12,9 @@ import (
 	"time"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/boardsync"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/dispatch"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/gitops"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/nextactions"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/project"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
@@ -166,6 +168,57 @@ func TestSyncIssueInReview(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// conflictingCopy is a working copy where every trial merge conflicts. A trial merge calls nothing else.
+type conflictingCopy struct{ dispatch.MergeCopy }
+
+func (conflictingCopy) Discard(context.Context) error { return nil }
+
+func (conflictingCopy) PrepareBranch(context.Context, string, string) (bool, error) { return true, nil }
+
+func (conflictingCopy) MergeBase(context.Context, string, string) (gitops.MergeResult, error) {
+	return gitops.MergeResult{Conflicts: []string{"a.go"}}, nil
+}
+
+// AC-30 of #728, TD-6: the last step of the reconcile has the working copy that confirms a conflict on a
+// head with no CI run. Without the engine it has none, so the label stays as it is.
+func TestTheReconcileConfirmsAConflictForNeedsYou(t *testing.T) {
+	const branch = "ai/4-x"
+	ctx := context.Background()
+	for name, loaded := range map[string]bool{"the agents are loaded": true, "the agents do not load": false} {
+		t.Run(name, func(t *testing.T) {
+			mem, svc, logs := syncSetup(t)
+			cat, proj, agents := blockFixture(t)
+			proj.Autonomy = project.AutonomyStandard
+			log := slog.New(slog.NewTextHandler(logs, nil))
+			mem.AddIssue(4, true, "workflow/feature@11", "status/in-review")
+			mem.AddComment(4, "ai-bot", fmt.Sprintf("done\n\n%sagent=reviewer entry=%d round=1 -->", nextactions.RunTagPrefix, mem.Events[4][1].ID))
+			mem.SetFile("main", "a.go", "package a")
+			mem.SetFile(branch, ".gitea/workflows/ci.yaml", "on: pull_request\n")
+			pr, err := mem.CreatePullRequest(ctx, forge.PullRequest{Head: branch, Base: "main", Body: "Closes #4"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			mem.SetMergeState(pr.Number, forge.MergeConflict)
+
+			next := newNextActions(cat, proj, svc.Plans, log)
+			next.Bot, next.Facts = mem.Bot, svc.Facts
+			var engine *dispatch.Service
+			if loaded {
+				engine = &dispatch.Service{
+					T: mem, Agents: agents, Bot: mem.Bot, Log: log, Repo: mem.Repo(), LabelJobs: true,
+					States: &dispatch.StateRunner{Catalog: cat, Project: proj},
+				}
+			}
+			reconcileNeedsYou(ctx, mem, *next, engine, func(context.Context) (dispatch.MergeCopy, func(), error) {
+				return conflictingCopy{}, func() {}, nil
+			})
+			if got := needsYou(t, mem, 4); got != loaded {
+				t.Errorf("needs/you = %t, want %t\n%s", got, loaded, logs)
+			}
+		})
 	}
 }
 

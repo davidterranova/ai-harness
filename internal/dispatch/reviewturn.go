@@ -217,18 +217,19 @@ func (f turnFacts) conflictConfirmed(ctx context.Context, ticket int64, pr forge
 	return f.triggerConfirmed(ctx, ticket, autoTrigger{pull: pr.Number, head: pr.Head, base: pr.Base, tip: strings.ToLower(tip)}, comments)
 }
 
-// triggerConfirmed is conflictConfirmed for a tip already read: the engine's record or notice for that tip
-// confirms the conflict, else a trial merge, which only the reconcile makes. It takes the result of an
-// earlier step's.
+// triggerConfirmed is conflictConfirmed for a tip already read. The trial merge of an earlier step of this
+// job settles it, since that step acted on it: a record or a notice for the same tip may tell of a conflict
+// that a push to the head has resolved since. Without one, the engine's record or notice confirms the
+// conflict, else a trial merge, which only the reconcile makes.
 func (f turnFacts) triggerConfirmed(ctx context.Context, ticket int64, a autoTrigger, comments []forge.Comment) (bool, error) {
+	if conflicts, known := f.s.trials[a.record()]; known {
+		return conflicts, nil
+	}
 	if _, recorded := autoRecorded(comments, f.s.Bot, a); recorded || f.s.heldTold(comments, a) || readParentNote(comments, f.s.Bot, ticket, a.base, a.tip) == parentConflictNote {
 		return true, nil
 	}
 	if f.copy.open == nil {
 		return false, fmt.Errorf("the conflict of pull request #%d is not confirmed: only the reconcile makes a trial merge", a.pull)
-	}
-	if conflicts, known := f.s.trials[a.record()]; known {
-		return conflicts, nil
 	}
 	conflicts, err := f.s.trialMerge(ctx, f.copy, a)
 	return len(conflicts) > 0, err
