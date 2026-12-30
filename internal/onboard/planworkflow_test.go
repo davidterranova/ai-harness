@@ -165,6 +165,7 @@ func TestConcurrencyGroups(t *testing.T) {
 		"a comment and a label change":      {event("issue_comment", "100", "issue.number", "7", "comment.id", "1"), event("issues", "101", "issue.number", "7"), false},
 		"a run id equal to a ticket number": {event("pull_request_target", "7", "pull_request.number", "7"), event("issues", "101", "issue.number", "7"), false},
 		"two reviews of a pull request":     {event("pull_request_review", "100", "pull_request.number", "9", "review.id", "1"), event("pull_request_review", "101", "pull_request.number", "9", "review.id", "2"), false},
+		"two reviews with no review id":     {event("pull_request_review", "100", "pull_request.number", "9"), event("pull_request_review", "101", "pull_request.number", "9"), false},
 		"a review and its line comment":     {event("pull_request_review", "100", "pull_request.number", "9", "review.id", "1"), event("pull_request_review_comment", "101", "pull_request.number", "9", "comment.id", "1"), false},
 		"a pull request closed twice":       {event("pull_request_target", "100", "pull_request.number", "9"), event("pull_request_target", "101", "pull_request.number", "9"), false},
 	}
@@ -189,7 +190,7 @@ func TestConcurrencyGroups(t *testing.T) {
 					t.Errorf("%s: groups %v and %v, want the same: %t", name, a, b, tt.same)
 				}
 			}
-			if got := evaluate(t, doc.Concurrency.Group, tests["two label changes of a ticket"].a, false); got != "agents-issue-7" {
+			if got := evaluate(t, doc.Concurrency.Group, tests["two label changes of a ticket"].a, false); got != "agents-issues-7" {
 				t.Errorf("the group of a ticket's issue events = %v", got)
 			}
 		})
