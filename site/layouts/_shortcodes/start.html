@@ -1,0 +1,4 @@
+{{- /* The two ways in: the first link shows as a button, the others as links. */ -}}
+<div class="start">
+{{ strings.TrimSpace .Inner | .Page.RenderString (dict "display" "block") }}
+</div>
