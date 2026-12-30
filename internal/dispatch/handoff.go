@@ -177,16 +177,18 @@ func codeFence(s string) string {
 // handOver ends a round whose only changes were to CI files on a branch whose pull request is open
 // (#540): nothing is committed or pushed; the CI changes are handed over in a comment on pr, as a
 // delivered later round does, the description is rewritten when the agent gave one, and the ticket
-// moves on. A failure leaves the run to fail, and its report then holds the patch (ciStopped).
+// moves on. A refused description is a line of the report. Any other failure leaves the run to fail, and
+// its report then holds the patch (ciStopped).
 func (r *stateRun) handOver(ctx context.Context, branch string, pr forge.PullRequest, report, description string) error {
 	s, number := r.s, r.is.Number
+	round := s.readGate(ctx, number, pr)
+	notes := []string{ciNote(r.ci, "a comment on "+pr.URL)}
+	described := false
 	if description != "" {
-		body, err := s.rewritten(ctx, pr.Number, number, description)
-		if err != nil {
-			return err
-		}
-		if err := s.T.EditPullRequestBody(ctx, pr.Number, body); err != nil {
-			return fmt.Errorf("rewrite the description of %s: %w", pr.URL, err)
+		if err := s.rewrite(ctx, pr, number, description, round); err != nil {
+			notes = addNotes(notes, s.notRewritten(number, pr, err))
+		} else {
+			described = true
 		}
 	}
 	handoff := ciSection(r.ci, ciNotInDiff, fmt.Sprintf("on the branch `%s`, before you merge", branch))
@@ -195,7 +197,7 @@ func (r *stateRun) handOver(ctx context.Context, branch string, pr forge.PullReq
 		return fmt.Errorf("hand the CI changes over on %s: %w", pr.URL, err)
 	}
 	s.markReplaced(ctx, number, pr, posted)
-	hold := s.holdPull(ctx, number, pr)
+	notes = addNotes(notes, s.holdGate(ctx, number, pr, round).lines()...)
 	next := r.nextState()
 	if next != nil {
 		if err := s.setStatus(ctx, number, next.Label); err != nil {
@@ -203,17 +205,17 @@ func (r *stateRun) handOver(ctx context.Context, branch string, pr forge.PullReq
 		}
 	}
 	s.setAgentLabel(ctx, number, "")
+	notes = addNotes(notes, s.endGate(ctx, number, pr, round).lines()...)
 	var b strings.Builder
 	fmt.Fprintf(&b, "📤 **The `%s` agent handed CI changes over on %s**; no file was pushed to `%s`.\n", r.agent.Name, pr.URL, branch)
 	if _, summary, ok := reportParts(report); ok && summary != "" {
 		fmt.Fprintf(&b, "\n%s\n", summary)
 	}
-	if description != "" {
+	if described {
 		b.WriteString("\nIt also rewrote the description of the pull request.\n")
 	}
-	fmt.Fprintf(&b, "\n> ⚠️ %s\n", ciNote(r.ci, "a comment on "+pr.URL))
-	if hold != "" {
-		fmt.Fprintf(&b, "\n> ⚠️ %s\n", hold)
+	for _, n := range notes {
+		fmt.Fprintf(&b, "\n> ⚠️ %s\n", n)
 	}
 	if next != nil {
 		fmt.Fprintf(&b, "\nThe ticket moves to **%s**.\n", next.Column)

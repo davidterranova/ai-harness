@@ -449,7 +449,7 @@ func TestAnUnreadableRecordLeavesTheDraft(t *testing.T) {
 	}
 	f := &commentsFailAfter{Memory: e.mem, ticket: 4, ok: 1} // gated reads the ticket's comments first
 	e.svc.T = f
-	note := e.svc.releasePull(context.Background(), 4, pull(t, e.mem, pr.Number))
+	note := e.svc.releasePull(context.Background(), 4, pull(t, e.mem, pr.Number)).note
 	mustContain(t, "note", note, "stays a draft", "could not tell")
 	if !pull(t, e.mem, pr.Number).Draft {
 		t.Error("the pull request was marked ready")

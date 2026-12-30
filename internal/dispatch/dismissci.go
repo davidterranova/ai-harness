@@ -3,6 +3,7 @@ package dispatch
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -17,8 +18,9 @@ import (
 // runs no agent and writes to no branch. On a merged pull request it clears a waiting handoff
 // (cihandoff.Waiting). On an open pull request the harness opened for a ticket it clears a pending
 // one (TD-6, the rule of the "Before merging" block), unless an agent is working on the ticket, and
-// then runs the release step (gate.go), which marks the pull request ready once none is pending. A
-// person's open pull request is refused.
+// then runs the release step (gate.go), which marks the pull request ready once none is pending. When no
+// text holds the digest but the block of such a pull request lists it, the patch is lost and the release
+// step alone brings the block up to date (dismissLost). A person's open pull request is refused.
 
 const dismissUsage = "Name the handoff by its digest, the 12 hexadecimal characters the digest or the handoff gives, for example `/ai dismiss-ci 0123456789ab`."
 
@@ -71,11 +73,19 @@ func (s *Service) dismissHandoff(ctx context.Context, number int64, cmd Command,
 	if err != nil {
 		return "", fmt.Errorf("get issue #%d: %w", number, err)
 	}
-	target, found, err := s.findDismissTarget(ctx, is, digest)
+	prs, err := s.dismissPulls(ctx, is)
+	if err != nil {
+		return "", err
+	}
+	target, found, err := s.findDismissTarget(ctx, prs, digest)
 	if err != nil {
 		return "", err
 	}
 	if !found {
+		reply, ok, err := s.dismissLost(ctx, number, cmd, prs, digest)
+		if err != nil || ok {
+			return reply, err
+		}
 		return refuse(fmt.Sprintf("No handoff written by the harness has the digest `%s` in the pull requests of #%d. It is wrong, or the text that holds the patch was edited after it was read.", digest, number))
 	}
 	h := target.handoff
@@ -113,14 +123,81 @@ func (s *Service) dismissHandoff(ctx context.Context, number int64, cmd Command,
 	release := ""
 	if target.pr.Open {
 		// a handoff of an open pull request is settled: its gate follows, from texts read after the marker
-		if release = s.releasePull(ctx, ticket, target.pr); release != "" {
-			release = "\n\n⚠️ " + release
-		}
+		release = replyLines(s.releasePull(ctx, ticket, target.pr).lines())
 	}
 	if ok {
 		s.syncNext(ctx, ticket)
 	}
 	return fmt.Sprintf("✅ Dismissed the CI handoff `%s` of [#%d](%s): %s. It is no longer listed as waiting; nothing was applied.%s", digest, target.pr.Number, target.pr.URL, quoteAll(h.Files), release), nil
+}
+
+// dismissLost answers `/ai dismiss-ci <digest>` for a digest no text of prs, the thread's pull requests,
+// holds, when the "Before merging" block of an open one the engine gates still lists it (#749, TD-6): it
+// runs the release step, which decides from the texts alone, and writes no dismissed marker, since there
+// is no patch to mark. The newest such pull request counts. ok is false when there is none.
+func (s *Service) dismissLost(ctx context.Context, number int64, cmd Command, prs []forge.PullRequest, digest string) (reply string, ok bool, err error) {
+	pr, found, err := s.findListed(ctx, prs, digest)
+	if err != nil || !found {
+		return "", false, err
+	}
+	ticket, linked := LinkedIssue(pr)
+	if why, err := s.openRefusal(ctx, pr, ticket, linked); err != nil || why != "" {
+		if err != nil {
+			return "", false, err
+		}
+		return s.dismissRefusal(number, cmd, digest, why), true, nil
+	}
+	o := s.releasePull(ctx, ticket, pr)
+	if !o.written && o.note == "" {
+		return "", false, nil // closed since it was listed: nothing was written
+	}
+	s.Log.Info("answered the dismissal of a CI handoff that only the Before merging block listed", "issue", number, "digest", digest, "author", cmd.Author, "pull", pr.Number, "updated", o.written)
+	s.syncNext(ctx, ticket)
+
+	lead := fmt.Sprintf("The patch of the CI handoff `%s` is in no text of [#%d](%s): only the **Before merging** block listed it. Nothing was applied.", digest, pr.Number, pr.URL)
+	// The command names this handoff itself; the outcome's lines name any other that left with it.
+	o.lost = slices.DeleteFunc(o.lost, func(e nextactions.GateEntry) bool { return e.Digest == digest })
+	rest := replyLines(o.lines())
+	if !o.written {
+		return "❌ " + lead + rest + "\n\nIf the block still lists it, post the command again.", true, nil
+	}
+	state := ""
+	switch {
+	case len(o.pending) > 0 && !o.ready:
+		state = " The pull request stays a draft: other CI changes still wait, as the block lists."
+	case len(o.pending) > 0:
+		state = " The pull request is ready, but other CI changes still wait, as the block lists."
+	case o.ready:
+		state = " The pull request is ready."
+	}
+	return "✅ " + lead + " It left the block." + state + " If the change is still wanted, look for the patch in the edit history of the description." + rest, true, nil
+}
+
+// findListed selects the newest of prs that is open, that the engine gates and whose block lists the digest.
+func (s *Service) findListed(ctx context.Context, prs []forge.PullRequest, digest string) (forge.PullRequest, bool, error) {
+	for _, pr := range slices.Backward(prs) {
+		listed := slices.ContainsFunc(nextactions.GateEntries(pr.Body), func(e nextactions.GateEntry) bool { return e.Digest == digest })
+		if !listed {
+			continue
+		}
+		gated, err := s.gated(ctx, pr)
+		if err != nil {
+			return forge.PullRequest{}, false, err
+		}
+		if gated {
+			return pr, true, nil
+		}
+	}
+	return forge.PullRequest{}, false, nil
+}
+
+// replyLines puts the lines of a step after the text of a command's reply.
+func replyLines(lines []string) string {
+	var b strings.Builder
+	for _, l := range lines {
+		b.WriteString("\n\n⚠️ " + l)
+	}
+	return b.String()
 }
 
 // openRefusal says why a handoff of the open pull request pr may not be dismissed (TD-6), "" when it
@@ -160,14 +237,9 @@ func (s *Service) notDismissable(ctx context.Context, t dismissTarget) (string, 
 	return fmt.Sprintf("A later handoff of pull request #%d replaced `%s`: dismiss that one, if it is not wanted either.", t.pr.Number, t.handoff.Digest), nil
 }
 
-// findDismissTarget reads the harness's texts of the thread's pull requests and selects the newest
-// handoff whose shown patch has the digest (EC-19). On a pull request the thread is that pull
-// request; on a ticket, open or closed, it is the pull requests linked to it, open and merged.
-func (s *Service) findDismissTarget(ctx context.Context, is forge.Issue, digest string) (dismissTarget, bool, error) {
-	prs, err := s.dismissPulls(ctx, is)
-	if err != nil {
-		return dismissTarget{}, false, err
-	}
+// findDismissTarget reads the harness's texts of prs, the thread's pull requests (dismissPulls), and
+// selects the newest handoff whose shown patch has the digest (EC-19).
+func (s *Service) findDismissTarget(ctx context.Context, prs []forge.PullRequest, digest string) (dismissTarget, bool, error) {
 	var t dismissTarget
 	found := false
 	for _, pr := range prs {

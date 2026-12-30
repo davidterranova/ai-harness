@@ -181,8 +181,9 @@ func TestALaterRoundWhoseDraftIsRefused(t *testing.T) {
 // AC-9, FR-7: a description the engine rewrites keeps the block first.
 func TestARewrittenDescriptionKeepsTheBlockFirst(t *testing.T) {
 	mem, _, _, svc := reworkSetup(t, "COMMIT: docs: x (#4)\n\nDone.\n\nPR_DESCRIPTION:\n## Summary\n\nNew.", nil)
-	gate := nextactions.BuildGate([]nextactions.Patch{{Digest: "0123456789ab", Files: []string{ciFile}, Where: "the description"}})
-	if err := mem.EditPullRequestBody(context.Background(), mem.Pulls[0].Number, gate+"\n\n"+mem.Pulls[0].Body); err != nil {
+	ci := ciChanges{ciFile: patchFor(ciFile, ciBefore, ciAfter)}
+	gate := nextactions.BuildGate([]nextactions.Patch{{Digest: patchDigest(ci.patch()), Files: []string{ciFile}, Where: "the description"}})
+	if err := mem.EditPullRequestBody(context.Background(), mem.Pulls[0].Number, gate+"\n\n"+mem.Pulls[0].Body+"\n\n"+ciSectionAt(ci, ciNotInDiff)); err != nil {
 		t.Fatal(err)
 	}
 	runState(t, svc)

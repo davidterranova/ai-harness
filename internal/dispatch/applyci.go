@@ -551,9 +551,7 @@ func (s *Service) finishApply(ctx context.Context, number int64, cmd Command, di
 	release := ""
 	if target.pr != nil && h.pull && h.number == target.pr.Number {
 		// a handoff of the pull request is settled: its gate follows, from texts read after the marker
-		if release = s.releasePull(ctx, target.ticket, *target.pr); release != "" {
-			release = "\n\n⚠️ " + release
-		}
+		release = replyLines(s.releasePull(ctx, target.ticket, *target.pr).lines())
 	}
 	if target.ticket != 0 {
 		s.syncNext(ctx, target.ticket) // the applied patch leaves the block of the pull request

@@ -1355,7 +1355,9 @@ func (r *stateRun) ask(ctx context.Context, q agentQuestion) error {
 // what the check required. description, when not empty, replaces the description of the pull
 // request that an earlier round opened. gap, when not empty, are the AC IDs the report gives no
 // Coverage line for: a line naming them follows the report wherever it goes (FR-8). On a branch that
-// held unfinished work, it settles that work too, with a file change or without one (settlePull).
+// held unfinished work, it settles that work too, with a file change or without one (settlePull). A
+// round on a pull request that was already open ends by bringing its "Before merging" block up to date
+// (endGate).
 func (r *stateRun) deliver(ctx context.Context, branch, base, report, fix, failedCheck, description string, gap []string) error {
 	s, number := r.s, r.is.Number
 	subject, summary, ok := reportParts(report)
@@ -1403,32 +1405,33 @@ func (r *stateRun) deliver(ctx context.Context, branch, base, report, fix, faile
 	settles := r.unfinished != nil && !created
 	// settlePull replaces the description of a pull request opened for unfinished work, in any case.
 	replaces := settles && r.unfinished.opened(pr)
-	described := description != "" && !created && !replaces
-	if described {
-		body, err := s.rewritten(ctx, pr.Number, number, description)
-		if err != nil {
-			return err
-		}
-		if err := s.T.EditPullRequestBody(ctx, pr.Number, body); err != nil {
-			return err
+	var round *roundGate // nil on a pull request this round opened
+	if !created {
+		round = s.readGate(ctx, number, pr)
+		round.settled = settles
+	}
+	described := false
+	if description != "" && !created && !replaces {
+		// The change is on the branch by now, so a refused description is a line of the report (#749, TD-5).
+		if err := s.rewrite(ctx, pr, number, description, round); err != nil {
+			notes = addNotes(notes, s.notRewritten(number, pr, err))
+		} else {
+			described = true
 		}
 	}
 	if handoff != "" {
 		at := "the description of " + pr.URL
-		hold := ""
+		var hold []string
 		if !created { // the description is the first run's: the handoff goes in a comment
 			posted, err := s.T.Comment(ctx, pr.Number, handoff+"\n"+r.closing(usage.OK))
 			if err != nil {
 				return fmt.Errorf("hand the CI changes over on %s: %w", pr.URL, err)
 			}
 			s.markReplaced(ctx, number, pr, posted)
-			hold = s.holdPull(ctx, number, pr)
+			hold = s.holdGate(ctx, number, pr, round).lines()
 			at = "a comment on " + pr.URL
 		}
-		notes = append(notes, ciNote(r.ci, at))
-		if hold != "" {
-			notes = append(notes, hold)
-		}
+		notes = addNotes(append(notes, ciNote(r.ci, at)), hold...)
 	}
 
 	next := r.nextState()
@@ -1439,9 +1442,12 @@ func (r *stateRun) deliver(ctx context.Context, branch, base, report, fix, faile
 	}
 	s.setAgentLabel(ctx, number, "")
 	if settles {
-		replaced, failures := r.settlePull(ctx, pr, description, summary)
+		replaced, failures := r.settlePull(ctx, pr, description, summary, round)
 		described = described || replaced
 		notes = append(notes, failures...)
+	}
+	if !created {
+		notes = addNotes(notes, s.endGate(ctx, number, pr, round).lines()...)
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "✅ **The `%s` agent opened %s** on `%s`.\n\n%s\n", r.agent.Name, pr.URL, branch, summary)
