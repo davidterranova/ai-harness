@@ -267,10 +267,17 @@ func (s *Service) runAgent(ctx context.Context, issue int64, a agent.Agent, t ta
 	if gerr := s.afterCall(ctx, guard, a); gerr != nil {
 		s.Log.Error("agent run changed the checkout's git state", "issue", issue, "agent", a.Name, "error", gerr)
 		// Neither cause is lost: a usage limit the call also hit still defers the run.
-		return run.out, errors.Join(gerr, s.stopped(err))
+		return run.out, errors.Join(&checkoutError{gerr}, s.stopped(err))
 	}
 	return run.out, s.stopped(err)
 }
+
+// checkoutError is an error of the engine's guard around an agent call (afterCall). Nothing of a run that
+// carries one is pushed, whatever else stopped it (#724, EC-3).
+type checkoutError struct{ err error }
+
+func (e *checkoutError) Error() string { return e.err.Error() }
+func (e *checkoutError) Unwrap() error { return e.err }
 
 // guardedWork is the git checkout of the job's agent calls, which the engine guards around each call
 // (#445): Work, else States.Work. ok is false for a checkout that is not a gitops.Repo (a test's fake).
@@ -441,7 +448,8 @@ func (s *Service) logDelegation(a agent.Agent, d agent.Delegation) {
 
 // runCheck runs one project check, no longer than the job deadline; the check's own limit that ends
 // earlier still applies. A check the deadline stopped returns a *jobDeadlineError, which callers must
-// not count as a failing check (FR-7).
+// not count as a failing check (FR-7). An agent controls what a check prints, so the engine's markers in
+// the output are neutralised here, before any of it is posted (#724, NFR-3).
 func (s *Service) runCheck(ctx context.Context, command string) (string, error) {
 	if s.jobOver() {
 		return "", &jobDeadlineError{timeout: s.JobTimeout}
@@ -449,12 +457,18 @@ func (s *Service) runCheck(ctx context.Context, command string) (string, error) 
 	ctx, cancel := s.withDeadline(ctx)
 	defer cancel()
 	out, err := s.States.Checks(ctx, s.Dir, command)
-	return out, s.stopped(err)
+	return neutralise(out), s.stopped(err)
 }
 
 // jobStopMessage is the report of a run the job deadline stopped.
 func (s *Service) jobStopMessage(name string) string {
-	return fmt.Sprintf("**ai-harness**: the `%s` agent was stopped: the job's time ran out (job timeout %s). Its work was discarded and nothing was pushed.\n\n[Run log](%s). Comment `/ai retry` to run it again.", name, s.JobTimeout, s.RunURL)
+	return s.jobStopLead(name) + fmt.Sprintf(" Its work was discarded and nothing was pushed.\n\n[Run log](%s). Comment `/ai retry` to run it again.", s.RunURL)
+}
+
+// jobStopLead is the first sentence of the report of such a run. internal/usage knows a report without a
+// record by its words.
+func (s *Service) jobStopLead(name string) string {
+	return fmt.Sprintf("**ai-harness**: the `%s` agent was stopped: the job's time ran out (job timeout %s).", name, s.JobTimeout)
 }
 
 // jobStopDetail is the sentence of a stopped run's report on what the job's time stopped: the call that

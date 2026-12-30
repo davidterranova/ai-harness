@@ -178,6 +178,9 @@ type MergeResult struct {
 	// Conflicts lists the paths the merge could not combine. The merge is left in progress, with
 	// conflict markers in the working tree, for the agent to resolve; Commit then completes it.
 	Conflicts []string
+	// Unmarked are the Conflicts git left without conflict markers: a file modified on one side and
+	// deleted on the other, a binary file. Nothing in such a file tells later whether it is resolved.
+	Unmarked []string
 }
 
 // MergeBase merges origin/<base> into the checked-out branch, which PrepareBranch resumed. Nothing
@@ -218,7 +221,9 @@ func (r Repo) MergeBaseAs(ctx context.Context, branch, base, message string) (Me
 		return MergeResult{}, err
 	}
 	sort.Strings(conflicts)
-	return MergeResult{Conflicts: conflicts}, nil
+	marked := r.WithMarkers(conflicts)
+	unmarked := slices.DeleteFunc(slices.Clone(conflicts), func(p string) bool { return slices.Contains(marked, p) })
+	return MergeResult{Conflicts: conflicts, Unmarked: unmarked}, nil
 }
 
 // unshallow fetches the whole history of the base and the branch when the checkout is a shallow clone,
