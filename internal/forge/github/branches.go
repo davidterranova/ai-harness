@@ -192,7 +192,8 @@ func (c *Client) CreateBranch(ctx context.Context, base, branch, message string,
 // CommitToBranch writes and deletes files in one commit on an existing branch, and moves the branch
 // to it as a fast-forward; false when nothing differs. GitHub refuses the move when another job
 // deleted one of the files since the head was read: what is left to do is then committed again, on the
-// new head. Each new try needs one more file gone, so the tries end.
+// new head. The files are looked up again whatever the status of the refusal. Each new try needs one
+// more file gone, so the tries end.
 func (c *Client) CommitToBranch(ctx context.Context, branch, message string, write map[string]string, remove []string) (bool, error) {
 	head, writes, deletes, err := c.commitEntries(ctx, branch, write, remove)
 	if err != nil {
@@ -209,7 +210,7 @@ func (c *Client) CommitToBranch(ctx context.Context, branch, message string, wri
 		}
 		refused := fmt.Errorf("move %s to the new commit: %w", branch, err)
 		var api *APIError
-		if len(deletes) == 0 || !errors.As(err, &api) || api.Status >= http.StatusInternalServerError {
+		if len(deletes) == 0 || !errors.As(err, &api) {
 			return false, refused
 		}
 		before := len(deletes)

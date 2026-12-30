@@ -194,6 +194,49 @@ func TestCommitToBranchWhenTheRemovalWasAlreadyDone(t *testing.T) {
 	}
 }
 
+// GitHub answers the update of the ref with a 500: the removal counts as done only when the file is gone.
+func TestCommitToBranchLooksAgainAfterAServerError(t *testing.T) {
+	tests := []struct {
+		name     string
+		fileGone bool // the file is gone once the update has failed
+		wantErr  bool
+	}{
+		{name: "the file is gone", fileGone: true},
+		{name: "the file is still there", wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			routes := map[string]func(http.ResponseWriter, string){
+				"GET /git/ref/heads/b": ok(`{"object":{"sha":"c0"}}`),
+				"GET /git/commits/c0":  ok(`{"tree":{"sha":"t0"}}`),
+				"GET /contents/x.md":   ok(`{"type":"file","encoding":"base64","sha":"s1","content":"` + b64("plan\n") + `"}`),
+				"POST /git/trees":      reply(http.StatusCreated, `{"sha":"t1"}`),
+				"POST /git/commits":    reply(http.StatusCreated, `{"sha":"c1"}`),
+			}
+			c, _ := newFake(t, routes)
+			updates := 0
+			routes["PATCH /git/refs/heads/b"] = func(w http.ResponseWriter, body string) {
+				updates++
+				if tt.fileGone {
+					routes["GET /git/ref/heads/b"] = ok(`{"object":{"sha":"c2"}}`)
+					delete(routes, "GET /contents/x.md")
+				}
+				reply(http.StatusInternalServerError, `{"message":"update failed"}`)(w, body)
+			}
+			changed, err := c.CommitToBranch(context.Background(), "b", "m", nil, []string{"x.md"})
+			if changed || (err != nil) != tt.wantErr {
+				t.Errorf("changed %t, err %v, want no change and an error: %t", changed, err, tt.wantErr)
+			}
+			if tt.wantErr && (err == nil || !strings.Contains(err.Error(), "update failed")) {
+				t.Errorf("err = %v, want GitHub's own message", err)
+			}
+			if updates != 1 {
+				t.Errorf("%d updates of the ref, want one try", updates)
+			}
+		})
+	}
+}
+
 // The branch moves right after its head was read, and the new commit lacks the file: the files are read
 // at the head the commit is built on, so the refused update is seen as a removal already done, and the
 // write is made on the new head.

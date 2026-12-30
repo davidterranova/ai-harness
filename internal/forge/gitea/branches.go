@@ -142,7 +142,9 @@ func (c *Client) CreateBranch(ctx context.Context, base, branch, message string,
 
 // CommitToBranch writes and deletes files in one commit on an existing branch; false when nothing
 // differs. Gitea refuses the whole commit when another job deleted one of the files since the lookup:
-// what is left to do is then committed again. Each new try needs one more file gone, so the tries end.
+// what is left to do is then committed again. The files are looked up again whatever the status of the
+// answer, as Gitea may answer such a race with a 500. Each new try needs one more file gone, so the
+// tries end.
 func (c *Client) CommitToBranch(ctx context.Context, branch, message string, write map[string]string, remove []string) (bool, error) {
 	writes, deletes, err := c.commitOps(ctx, branch, write, remove)
 	if err != nil {
@@ -156,7 +158,7 @@ func (c *Client) CommitToBranch(ctx context.Context, branch, message string, wri
 		}
 		refused := fmt.Errorf("commit to %s: %w", branch, err)
 		var api *APIError
-		if len(deletes) == 0 || !errors.As(err, &api) || api.Status >= http.StatusInternalServerError {
+		if len(deletes) == 0 || !errors.As(err, &api) {
 			return false, refused
 		}
 		before := len(deletes)
