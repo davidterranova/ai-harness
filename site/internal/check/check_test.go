@@ -8,7 +8,8 @@ import (
 )
 
 // problems checks a small built site: a start page that holds body, the page /docs/a/ with the section
-// "one", a style sheet, and the changes (contents by built file).
+// "one", a style sheet, and the changes (contents by built file). Unless they hold the search data, it covers
+// every page.
 func problems(t *testing.T, address, body string, changes map[string]string) []string {
 	t.Helper()
 	files := fstest.MapFS{
@@ -19,6 +20,15 @@ func problems(t *testing.T, address, body string, changes map[string]string) []s
 	}
 	for name, text := range changes {
 		files[name] = &fstest.MapFile{Data: []byte(text)}
+	}
+	if _, ok := changes["search.json"]; !ok {
+		var records []string
+		for name := range files {
+			if page, ok := strings.CutSuffix(name, "index.html"); ok {
+				records = append(records, `{"url": "`+strings.TrimSuffix(address, "/")+`/`+page+`"}`)
+			}
+		}
+		files["search.json"] = &fstest.MapFile{Data: []byte("[" + strings.Join(records, ",") + "]")}
 	}
 	got, err := Site{
 		Files:    files,
@@ -158,6 +168,38 @@ func TestStyleSheets(t *testing.T) {
 			expect(t, problems(t, "https://site.example/", "", map[string]string{"css/site.css": tt.css}), tt.want)
 		})
 	}
+}
+
+// AC-9 of #763: the search data covers every page but the one for an unknown address, and leads to sections
+// that exist.
+func TestSearchData(t *testing.T) {
+	const start, a, missing = `{"url": "/#top-title"}`, `{"url": "/docs/a/#one"}`, "missing from the search data"
+	tests := []struct {
+		name, data string
+		want       [][]string
+	}{
+		{"every page", "[" + start + "," + a + "]", nil},
+		{"a page missing", "[" + start + "]", [][]string{{"/docs/a/: ", missing}}},
+		{"no record", "[]", [][]string{{"/docs/a/: ", missing}, {"/: ", missing}}},
+		{"a section missing from its page", "[" + start + "," + a + `,{"url": "/docs/a/#gone"}]`,
+			[][]string{{"/search.json: ", `"/docs/a/#gone"`, "leads to no section"}}},
+		{"a page of another site", "[" + start + `,{"url": "https://x.example/docs/a/"}]`, [][]string{{"/docs/a/: ", missing}}},
+		{"unreadable", "{", [][]string{{"/search.json: ", "cannot be read"}}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			expect(t, problems(t, "https://site.example/", "", map[string]string{"search.json": tt.data, "404.html": "<h1>x</h1>"}), tt.want)
+		})
+	}
+
+	got, err := Site{
+		Files:   fstest.MapFS{"index.html": {Data: []byte("<h1>x</h1>")}},
+		Address: "https://site.example/", Mirror: "https://github.com/o/r",
+	}.Problems()
+	if err != nil {
+		t.Fatal(err)
+	}
+	expect(t, got, [][]string{{"/search.json: ", "no search data"}})
 }
 
 // Every problem is listed, by page, and a link that a page holds twice is listed once.

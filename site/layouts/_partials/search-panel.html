@@ -1,0 +1,13 @@
+{{/* The search panel, which js/search.js opens over the page and fills. A closed <dialog> does not show. */ -}}
+<dialog class="search" aria-label="Search" data-records="{{ (site.Home.OutputFormats.Get "search").RelPermalink }}">
+  <div class="search-top">
+    <p>Search</p>
+    <button class="search-close" type="button">Close</button>
+  </div>
+  <input type="text" aria-label="Search" autocomplete="off" autocapitalize="none" spellcheck="false" enterkeyhint="search">
+  <p class="search-message" role="status"></p>
+  <div class="search-scroll">
+    <ul class="search-results"></ul>
+    <p class="search-more" role="status"></p>
+  </div>
+</dialog>

@@ -6,6 +6,16 @@ disableHugoGeneratorInject: true
 title: AI Harness
 disableKinds: [section, taxonomy, term, rss, sitemap]
 
+# The home page also writes the data of the search, /search.json (layouts/home.search.json).
+outputFormats:
+  search:
+    mediaType: application/json
+    baseName: search
+    isPlainText: true
+    notAlternative: true
+outputs:
+  home: [html, search]
+
 # The reference is read where it is: no copy, no front matter (TD-1 of #757). A page's address is its
 # path in the repository without .md. docs/plans/ and docs/releases.d/ are not part of the site.
 module:
