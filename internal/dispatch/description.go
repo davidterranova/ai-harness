@@ -70,8 +70,10 @@ func (s *Service) rewritten(ctx context.Context, pull, number int64, description
 	if err != nil {
 		return "", err
 	}
-	// the "Before merging" block stays first until hold or release changes it (TD-3)
-	return nextactions.CarryGate(current, s.withNext(ctx, number, withCloses(keepRecords(current, description), number))), nil
+	// the "Before merging" block stays first until hold or release changes it (TD-3), below the statement
+	// of unfinished work (#724, TD-8)
+	body := nextactions.CarryGate(current, s.withNext(ctx, number, withCloses(keepRecords(current, description), number)))
+	return nextactions.CarryUnfinished(current, body), nil
 }
 
 // keepRecords puts into a new description the record lines of the current one, outside its block and

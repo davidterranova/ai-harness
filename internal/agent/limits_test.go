@@ -7,8 +7,16 @@ import (
 )
 
 // limitsLine is the one sentence each agent's prompt holds on what happens at each of its limits
-// (FR-11, A-5 to A-7): the engine's task gives the values in its "Limits of this run" section.
-const limitsLine = `- The task's "Limits of this run" section gives your turn limit and your time. At the turn limit, the engine may resume your session once with half the turns, and a second stop fails the run. At the timeout or the job deadline, the run stops and fails, and nothing of its work is pushed or posted apart from the failure.`
+// (FR-11, A-5 to A-7), up to what becomes of its work: the engine's task gives the values in its "Limits
+// of this run" section.
+const limitsLine = `- The task's "Limits of this run" section gives your turn limit and your time. At the turn limit, the engine may resume your session once with half the turns, and a second stop fails the run. At the timeout or the job deadline, the run stops and fails`
+
+// How the limits line ends: the engine keeps the unfinished work of the agents that deliver (#724).
+const (
+	limitsLost     = ", and nothing of its work is pushed or posted apart from the failure."
+	limitsDraft    = "; the engine then pushes your changed files as unfinished work, in a draft pull request, and a later run continues from them."
+	limitsOnBranch = "; the engine then pushes your changed files to the ticket's branch as unfinished work, and a later run continues from them."
+)
 
 // TestEveryPromptStatesWhatHappensAtItsLimits holds AC-16: each of the seven shipped agents' prompts
 // holds the limits line once, under "How your tools work:" or, for the assistant, under "Limits:"
@@ -19,15 +27,15 @@ func TestEveryPromptStatesWhatHappensAtItsLimits(t *testing.T) {
 		t.Fatal(err)
 	}
 	tests := []struct {
-		agent, section string
+		agent, section, work string
 	}{
-		{"refiner", "How your tools work:"},
-		{"challenger", "How your tools work:"},
-		{"architect", "How your tools work:"},
-		{"implementer", "How your tools work:"},
-		{"reviewer", "How your tools work:"},
-		{"reproducer", "How your tools work:"},
-		{"assistant", "Limits:"},
+		{"refiner", "How your tools work:", limitsLost},
+		{"challenger", "How your tools work:", limitsLost},
+		{"architect", "How your tools work:", limitsLost},
+		{"implementer", "How your tools work:", limitsDraft},
+		{"reviewer", "How your tools work:", limitsLost},
+		{"reproducer", "How your tools work:", limitsOnBranch},
+		{"assistant", "Limits:", limitsLost},
 	}
 	for _, tt := range tests {
 		t.Run(tt.agent, func(t *testing.T) {
@@ -35,8 +43,8 @@ func TestEveryPromptStatesWhatHappensAtItsLimits(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if n := strings.Count(a.Prompt, limitsLine); n != 1 {
-				t.Fatalf("the prompt holds the limits line %d times, want 1", n)
+			if n := strings.Count(a.Prompt, limitsLine); n != 1 || !strings.Contains(a.Prompt, limitsLine+tt.work+"\n") {
+				t.Fatalf("the prompt holds the limits line %d times, want 1, ending with %q", n, tt.work)
 			}
 			line := strings.Index(a.Prompt, limitsLine)
 			heading := strings.LastIndex(a.Prompt[:line], "\n\n")

@@ -34,6 +34,7 @@ func (r *stateRun) reproduce(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	r.work = &runWork{branch: branch, base: base, mergedFrom: base, merge: merge}
 	t := ReproduceTask(s.Repo, r.is, r.comments, branch, resumed, r.answer).and(fixed(mergePart, "", mergeTask(base, merge)))
 	next := "" // names the further call, for a refusal
 	for attempt := 1; ; attempt++ {
@@ -47,6 +48,7 @@ func (r *stateRun) reproduce(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
+		r.work.answered(res.Text)
 		if err := r.checkStopped(ctx); err != nil {
 			return err
 		}
@@ -148,7 +150,7 @@ func (r *stateRun) deliverReproduction(ctx context.Context, branch, report, comm
 	if err := s.States.Work.Push(ctx, branch); err != nil {
 		return err
 	}
-	stat, _ := s.States.Work.Diffstat(ctx)
+	stat := r.diffstat(ctx)
 	next := r.nextState()
 	if next != nil {
 		if err := s.setStatus(ctx, number, next.Label); err != nil {

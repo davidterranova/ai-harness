@@ -112,7 +112,7 @@ func (s *Service) holdPull(ctx context.Context, ticket int64, pr forge.PullReque
 	}
 	if err := s.T.MarkPullRequestDraft(ctx, fresh.Number); err != nil {
 		s.Log.Warn("cannot make the pull request a draft while CI changes wait", "issue", ticket, "pull", fresh.Number, "error", err)
-		return draftNote(fresh, err)
+		return draftNote(fresh, err, draftForCI)
 	}
 	s.Log.Info("made the pull request a draft while CI changes wait", "issue", ticket, "pull", fresh.Number)
 	return ""
@@ -120,9 +120,14 @@ func (s *Service) holdPull(ctx context.Context, ticket int64, pr forge.PullReque
 
 // createPull opens a harness pull request of ticket. When its description holds a pending handoff
 // and its head is not the ticket's parent branch, it opens as a draft with the block first, so hold
-// has nothing left to do (TD-5). A platform without drafts gets it opened once more, ready, with the
-// same body (TD-7); note then says so for the run's report.
+// has nothing left to do (TD-5). With pr.Draft set, it holds unfinished work (#724) and opens as a draft
+// whatever its handoffs. A platform without drafts gets it opened once more, ready, with the same body
+// (TD-7); note then says so for the run's report.
 func (s *Service) createPull(ctx context.Context, ticket int64, pr forge.PullRequest) (opened forge.PullRequest, note string, err error) {
+	why := draftForCI
+	if pr.Draft {
+		why = draftForUnfinished
+	}
 	// A new pull request has no comments: its pending handoffs are those of its description (TD-4).
 	pending := nextactions.CurrentPatches(nextactions.BotTexts(forge.PullRequest{Body: nextactions.Strip(pr.Body), Author: s.Bot}, nil, s.Bot))
 	if len(pending) > 0 {
@@ -141,7 +146,7 @@ func (s *Service) createPull(ctx context.Context, ticket int64, pr forge.PullReq
 	opened, err = s.T.CreatePullRequest(ctx, pr)
 	if !pr.Draft || !errors.Is(err, forge.ErrUnsupported) {
 		if err == nil && pr.Draft {
-			s.Log.Info("opened the pull request as a draft: CI changes wait", "issue", ticket, "pull", opened.Number)
+			s.Log.Info("opened the pull request as a draft: "+why, "issue", ticket, "pull", opened.Number)
 		}
 		return opened, "", err
 	}
@@ -151,21 +156,42 @@ func (s *Service) createPull(ctx context.Context, ticket int64, pr forge.PullReq
 	if retry != nil {
 		return forge.PullRequest{}, "", retry
 	}
-	return opened, draftNote(opened, err), nil
+	return opened, draftNote(opened, err, why), nil
 }
 
-// draftNote says that pr could not be made a draft.
-func draftNote(pr forge.PullRequest, err error) string {
-	return fmt.Sprintf("%s could not be made a draft (%s): it waits for CI changes, so do not merge it before each one is applied or dismissed.", pr.URL, oneLine(err.Error()))
+// Why the engine makes a pull request a draft.
+const (
+	draftForCI         = "CI changes wait"
+	draftForUnfinished = "it holds unfinished work"
+)
+
+// draftNote says that pr could not be made a draft, and for why (draftForCI, draftForUnfinished) not to
+// merge it.
+func draftNote(pr forge.PullRequest, err error, why string) string {
+	warning := "it waits for CI changes, so do not merge it before each one is applied or dismissed."
+	if why == draftForUnfinished {
+		warning = "it holds unfinished work, so do not merge it."
+	}
+	return fmt.Sprintf("%s could not be made a draft (%s): %s", pr.URL, oneLine(err.Error()), warning)
 }
 
 // releasePull is the release step (TD-5), right after a command settled a handoff of pr: the block,
 // then the pull request marked ready once no handoff is pending, as the last read-back shows. It
-// never makes a draft. It returns a line for the command's reply when a step failed, "" otherwise.
+// never makes a draft. A pull request that holds unfinished work, or for which that cannot be told, stays
+// a draft (#724, TD-10). It returns a line for the command's reply when a step failed or the pull request
+// stays a draft for that reason, "" otherwise.
 func (s *Service) releasePull(ctx context.Context, ticket int64, pr forge.PullRequest) string {
 	fresh, pending, ok, note := s.gateStep(ctx, ticket, pr)
 	if !ok || len(pending) > 0 || !fresh.Draft {
 		return note
+	}
+	switch on, kept, err := s.holdsUnfinished(ctx, fresh); {
+	case err != nil:
+		s.Log.Warn("cannot tell whether the pull request holds unfinished work: it stays a draft", "issue", ticket, "pull", fresh.Number, "error", err)
+		return fmt.Sprintf("No CI change waits on %s any more, but it stays a draft: the engine could not tell whether it holds unfinished work (%s). If it holds none, mark it ready by hand.", fresh.URL, oneLine(err.Error()))
+	case kept:
+		s.Log.Info("the pull request stays a draft: it holds unfinished work", "issue", on, "pull", fresh.Number)
+		return fmt.Sprintf("No CI change waits on %s any more, but it stays a draft: it holds unfinished work. Comment `/ai retry` on #%d to continue from it.", fresh.URL, on)
 	}
 	if err := s.T.MarkPullRequestReady(ctx, fresh.Number); err != nil {
 		s.Log.Warn("cannot mark the pull request ready once no CI change waits", "issue", ticket, "pull", fresh.Number, "error", err)

@@ -346,6 +346,10 @@ func (s *Service) RunState(ctx context.Context, number int64) (bool, error) {
 				return sp, nil
 			})}
 	if err := r.execute(ctx); err != nil {
+		var saved *savedWork
+		if r.stoppedByTime(err) {
+			saved, err = r.saveUnfinished(ctx, err) // before the checkout is discarded
+		}
 		_ = s.States.Work.Discard(ctx)
 		if errors.Is(err, errLost) || r.markedLost(ctx) {
 			// The sweep took this run for lost and handed the ticket to a re-run, or failed it: this
@@ -368,8 +372,14 @@ func (s *Service) RunState(ctx context.Context, number int64) (bool, error) {
 				a.Name, next, r.closing(usage.OK))
 			return true, s.finishRun(ctx, number, claim.ID, body+"\n\n"+r.tag)
 		}
-		var jd *jobDeadlineError
-		if errors.As(err, &jd) {
+		if saved != nil {
+			return true, r.failUnfinished(ctx, err, saved)
+		}
+		var (
+			jd    *jobDeadlineError
+			guard *checkoutError
+		)
+		if errors.As(err, &jd) && !errors.As(err, &guard) { // the guard's message is never left out (#724, EC-3)
 			s.logJobStop("state run stopped: the job's time ran out", number, a.Name)
 			s.setAgentLabel(ctx, number, labelFailed)
 			body := s.jobStopMessage(a.Name)
@@ -496,6 +506,9 @@ type stateRun struct {
 	// ciFix is set for the automatic CI fix round (TD-7 of #557): its task names its one aim, and its
 	// push is recorded by=ci-fix, so it counts in the row of automatic rounds (TD-6 of #658).
 	ciFix bool
+	// work is the run's work on the ticket's branch, once an implementer or a reproducer has it checked
+	// out; nil before that, and for every other agent. saveUnfinished keeps it when the run is stopped.
+	work *runWork
 }
 
 func (r *stateRun) execute(ctx context.Context) error {
@@ -542,6 +555,7 @@ func (r *stateRun) execute(ctx context.Context) error {
 			return fmt.Errorf("merge %s into %s: %w", mergedFrom, branch, err)
 		}
 	}
+	r.work = &runWork{branch: branch, base: base, mergedFrom: mergedFrom, merge: merge}
 	in, err := r.gatherWork(ctx, branch, resumed, true, mergedFrom, merge)
 	if err != nil {
 		return err
@@ -723,6 +737,7 @@ func (r *stateRun) resolveAndCheck(ctx context.Context, t task, merge gitops.Mer
 		if err != nil {
 			return out, err
 		}
+		r.work.answered(res.Text)
 		if err := r.checkStopped(ctx); err != nil {
 			return out, err
 		}
@@ -1215,7 +1230,8 @@ func addResult(dst *agent.Result, res agent.Result) {
 // check, the last one included, may have stopped early and measures only a part.
 func (r *stateRun) runChecks(ctx context.Context) (failed, output string, err error) {
 	start := r.s.now()
-	failed, output, err = r.s.RunChecks(ctx)
+	results, failed, output, err := r.s.checkStep(ctx, false)
+	r.work.checked(results, len(r.resumeGate().calls))
 	if err == nil {
 		r.resumeGate().measured(r.s.now().Sub(start), failed == "")
 	}
@@ -1227,17 +1243,35 @@ func (r *stateRun) runChecks(ctx context.Context) (failed, output string, err er
 // `harness eval` scores a replayed change by. A check the job deadline stopped is no failing check:
 // it returns the *jobDeadlineError.
 func (s *Service) RunChecks(ctx context.Context) (failed, output string, err error) {
+	_, failed, output, err = s.checkStep(ctx, false)
+	return failed, output, err
+}
+
+// checkStep is RunChecks with the result of each check, in the project's order; with all set, it goes on
+// past a failing check. A check the job deadline cut, and one that never ran, is not completed.
+func (s *Service) checkStep(ctx context.Context, all bool) (results []nextactions.CheckResult, failed, output string, err error) {
 	for _, c := range s.States.Project.Checks {
-		out, err := s.runCheck(ctx, c)
+		results = append(results, nextactions.CheckResult{Command: c, Result: nextactions.CheckNotCompleted})
+	}
+	for i, r := range results {
+		out, err := s.runCheck(ctx, r.Command)
 		var jd *jobDeadlineError
 		if errors.As(err, &jd) {
-			return "", "", err
+			return results, "", "", err
 		}
-		if err != nil {
-			return c, out + "\n" + err.Error(), nil
+		if err == nil {
+			results[i].Result = nextactions.CheckPassed
+			continue
+		}
+		results[i].Result = nextactions.CheckFailed
+		if failed == "" {
+			failed, output = r.Command, out+"\n"+err.Error()
+		}
+		if !all {
+			break
 		}
 	}
-	return "", "", nil
+	return results, failed, output, nil
 }
 
 // ask posts the agent's question and waits for a human answer (the next round). The question comes
@@ -1291,7 +1325,8 @@ func (r *stateRun) deliver(ctx context.Context, branch, base, report, fix, faile
 	if err != nil {
 		return err
 	}
-	stat, _ := s.States.Work.Diffstat(ctx) // before push: a merge of the moved branch may follow
+	r.work.committed = true
+	stat := r.diffstat(ctx) // before push: a merge of the moved branch may follow
 	if err := r.push(ctx, branch, sha); err != nil {
 		return err
 	}
@@ -1383,6 +1418,16 @@ func (r *stateRun) headRecord(ctx context.Context, branch string) string {
 		by = headByCIFix
 	}
 	return "\n" + headRecordLine(r.is.Number, head, by)
+}
+
+// diffstat is the last commit's list of files for the run's report, "" when it cannot be read. An agent
+// chooses the names, so the engine's markers in them are neutralised.
+func (r *stateRun) diffstat(ctx context.Context) string {
+	stat, err := r.s.States.Work.Diffstat(ctx)
+	if err != nil {
+		r.s.Log.Warn("cannot list the changed files for the report", "issue", r.is.Number, "error", err)
+	}
+	return neutralise(stat)
 }
 
 // nextState is the state the workflow lets this agent move the ticket to, if exactly one.
@@ -1492,10 +1537,12 @@ func FixTask(check, output string) string {
 	return fmt.Sprintf("The project check `%s` failed on your change:\n\n```\n%s\n```\n\nFix the cause in the code (do not weaken or skip the check), then finish with the same report format as before.", check, tail(output, 4000))
 }
 
+// quoteAll lists items as Markdown code. They are often file names, which an agent chooses: the engine's
+// markers in them are neutralised (#724, NFR-3).
 func quoteAll(items []string) string {
 	q := make([]string, len(items))
 	for i, s := range items {
-		q[i] = "`" + s + "`"
+		q[i] = "`" + neutralise(s) + "`"
 	}
 	return strings.Join(q, ", ")
 }

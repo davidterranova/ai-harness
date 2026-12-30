@@ -156,8 +156,8 @@ func TestTheCheckRetryKeepsTheMeasuredReserve(t *testing.T) {
 				}
 				return
 			}
-			if len(e.runner.reqs) != 1 || len(e.work.pushed) != 0 {
-				t.Fatalf("%d calls, pushed %v; want no retry and no push", len(e.runner.reqs), e.work.pushed)
+			if is, _ := e.mem.GetIssue(context.Background(), 4); len(e.runner.reqs) != 1 || !is.HasLabel("ai/failed") {
+				t.Fatalf("%d calls, labels %v; want no retry and a failed run", len(e.runner.reqs), is.Labels)
 			}
 			if !strings.Contains(report, "agent was stopped: the job's time ran out") || !strings.Contains(report, tt.refused) {
 				t.Errorf("report misses %q:\n%s", tt.refused, report)
