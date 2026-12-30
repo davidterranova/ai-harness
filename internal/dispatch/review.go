@@ -377,6 +377,7 @@ func (r *stateRun) openFixPart(ctx context.Context, pr forge.PullRequest, entry 
 		return "", err
 	}
 	if !won {
+		s.setAgentLabel(ctx, number, "") // the other job leaves this run's ai/working on (FR-8 of #743)
 		return "Changes requested: another job is already opening the fix part for this review.", nil
 	}
 	src := fixSourceOf(rv, pr)
@@ -672,6 +673,9 @@ func (s *Service) retryDeferred(ctx context.Context, number int64, is forge.Issu
 	}
 	if is.HasLabel(labelPaused) {
 		return true, s.refuse(ctx, number, cmd, fmt.Sprintf("Ticket #%d is paused: `/ai resume` it first.", ticket))
+	}
+	if s.heldByOther(is) { // only this job would pass the gate, and the run would be held in it
+		return true, s.refuse(ctx, number, cmd, fmt.Sprintf("An agent is already working on ticket #%d.", ticket))
 	}
 	if s.retried == nil {
 		s.retried = map[int64]bool{}

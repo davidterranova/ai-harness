@@ -783,6 +783,12 @@ func TestRunOpenedMergesThePartsItReviewed(t *testing.T) {
 func TestRunOpenedChecksASiblingWhoseConflictItResolved(t *testing.T) {
 	e := newMergeEnv(t)
 	sibling := e.part(7, "status/in-review")
+	events, err := e.mem.LabelEvents(context.Background(), 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The sibling's reviewer ran for this stay: only the conflict is left (a due one starts too, #743).
+	e.mem.AddComment(7, "ai-bot", "done\n\n"+runTag("reviewer", entryID(events, "status/in-review"), 1))
 	e.mem.Comments[6], e.mem.Authors[6] = nil, nil // no approval yet
 	e.work.head = e.head(e.pr.Head)
 	e.svc.LabelJobs = false

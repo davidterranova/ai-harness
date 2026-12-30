@@ -293,7 +293,11 @@ func (s *Service) askLine(ctx context.Context, number int64, cmd Command, pr for
 			break
 		}
 	}
-	s.setAgentLabel(ctx, number, labelWorking)
+	// Beside the run of another job, the answer changes no label (FR-8 of #743).
+	mine := s.setAgentLabel(ctx, number, labelWorking)
+	if mine {
+		s.hold(is, nil, 0, false)
+	}
 	g := s.commandGate(func(ctx context.Context) int64 { return s.askUsage(ctx, is, pr, claim.ID, claim.thread).ticket })
 	ctx = WithBase(ctx, pr.Base)
 	res, runErr := s.runAgent(ctx, number, a, AskLineTask(s.Repo, s.pullContext(ctx, pr), cmd, entries), g, "")
@@ -315,14 +319,18 @@ func (s *Service) askLine(ctx context.Context, number int64, cmd Command, pr for
 			body = fmt.Sprintf("**ai-harness**: the `%s` agent could not answer: %s\n\n%s\n\n%s",
 				a.Name, oneLine(runErr.Error()), askRetryLine(runErr, s.RunURL), s.closing(s.askUsage(ctx, is, pr, claim.ID, claim.thread).failedWith(runErr), a, res, usage.Failed))
 		}
-		s.setAgentLabel(ctx, number, keep)
+		if mine {
+			s.setAgentLabel(ctx, number, keep)
+		}
 		if err := s.finishLine(ctx, number, claim, cmd, body); err != nil {
 			return err
 		}
 		s.afterReport(ctx, number, body)
 		return nil
 	}
-	s.setAgentLabel(ctx, number, keep)
+	if mine {
+		s.setAgentLabel(ctx, number, keep)
+	}
 	body := fmt.Sprintf("%s\n\n%s", strings.TrimSpace(res.Text), s.closing(s.askUsage(ctx, is, pr, claim.ID, claim.thread), a, res, usage.OK))
 	if err := s.finishLine(ctx, number, claim, cmd, body); err != nil {
 		return err

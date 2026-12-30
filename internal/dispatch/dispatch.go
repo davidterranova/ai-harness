@@ -211,6 +211,13 @@ type Service struct {
 	retried map[int64]bool
 	// changedTickets holds the tickets whose state, ai/* label or block this job wrote (SettleTickets).
 	changedTickets map[int64]bool
+	// holds are the tickets whose ai/working this job's run set. released holds those it took the label off
+	// where no job starts for that, and heldCommands those with a deferred command due: RunOpened starts what
+	// they held (release). heldLogged are the held runs logged so far (logHeld).
+	holds        map[int64]*workHold
+	released     map[int64]bool
+	heldCommands []int64
+	heldLogged   map[string]bool
 	// trials holds whether each trial merge of this job conflicted, by the pull request and the tip of its
 	// base (autoTrigger.record).
 	trials map[string]bool
@@ -478,13 +485,7 @@ func (s *Service) answer(ctx context.Context, number int64, cmd Command, a agent
 		return fmt.Errorf("list comments of #%d: %w", number, err)
 	}
 	// An answer leaves the ticket's agent state as it found it: failed, needs-input and deferred stay.
-	keep := ""
-	for _, l := range []string{labelFailed, labelNeedsInput, labelDeferred} {
-		if nextactions.BeforeQueue(is).HasLabel(l) {
-			keep = l
-			break
-		}
-	}
+	keep := keptLabel(is)
 	if restore != nil {
 		keep = *restore
 	}
@@ -492,7 +493,15 @@ func (s *Service) answer(ctx context.Context, number int64, cmd Command, a agent
 	if err != nil {
 		return err
 	}
-	s.setAgentLabel(ctx, number, labelWorking)
+	other, err := s.otherWorks(ctx, is, claim.ID)
+	if err != nil {
+		return err
+	}
+	// Beside the run of another job, the answer changes no label (FR-8 of #743), even when that run ends first.
+	mine := !other && s.setAgentLabel(ctx, number, labelWorking)
+	if mine {
+		s.hold(is, comments, claim.ID, false)
+	}
 	t := AskTask(s.Repo, is, comments, cmd)
 	if onPull {
 		ctx = WithBase(ctx, pr.Base)
@@ -504,6 +513,12 @@ func (s *Service) answer(ctx context.Context, number int64, cmd Command, a agent
 		s.discardPull(ctx, number)
 	}
 	if lim, ok := agent.UsageLimit(runErr); ok {
+		if !mine { // what the other run left, when it ended since
+			if is, err = s.T.GetIssue(ctx, number); err != nil {
+				return fmt.Errorf("get issue #%d: %w", number, err)
+			}
+			keep = keptLabel(is)
+		}
 		return s.askLimited(ctx, is, pr, cmd, a, claim.ID, res, lim, keep)
 	}
 	if runErr != nil {
@@ -511,13 +526,27 @@ func (s *Service) answer(ctx context.Context, number int64, cmd Command, a agent
 		if keep == "" {
 			keep = labelFailed
 		}
-		s.setAgentLabel(ctx, number, keep)
+		if mine {
+			s.setAgentLabel(ctx, number, keep)
+		}
 		body := fmt.Sprintf("**ai-harness**: the `%s` agent could not answer: %s\n\n%s\n\n%s",
 			a.Name, oneLine(runErr.Error()), askRetryLine(runErr, s.RunURL), s.closing(s.askUsage(ctx, is, pr, claim.ID, false).failedWith(runErr), a, res, usage.Failed))
 		return s.postAnswer(ctx, number, claim.ID, replyBody(cmd, body))
 	}
-	s.setAgentLabel(ctx, number, keep)
+	if mine {
+		s.setAgentLabel(ctx, number, keep)
+	}
 	return s.postAnswer(ctx, number, claim.ID, replyBody(cmd, fmt.Sprintf("%s\n\n%s", strings.TrimSpace(res.Text), s.closing(s.askUsage(ctx, is, pr, claim.ID, false), a, res, usage.OK))))
+}
+
+// keptLabel is the ai/* label a question on is puts back once it is answered, "" for none.
+func keptLabel(is forge.Issue) string {
+	for _, l := range []string{labelFailed, labelNeedsInput, labelDeferred} {
+		if nextactions.BeforeQueue(is).HasLabel(l) {
+			return l
+		}
+	}
+	return ""
 }
 
 // askLimited ends an `/ai ask` the usage limit stopped, or the gate held, and puts back the label keep.
@@ -616,19 +645,48 @@ func replyBody(cmd Command, body string) string {
 // problems are logged and never fail the run: the answer matters more than the badge. A label that settles
 // who has to act brings needs/you in line at once; clearing the label does not, since the engine may still
 // move the ticket.
-func (s *Service) setAgentLabel(ctx context.Context, number int64, name string) {
+//
+// ai/working of another job's run stays until that run ends: only `/ai stop` replaces it here. Any label but
+// ai/working ends this job's own hold of the ticket (release). For ai/working, mine tells whether this job's
+// run holds it now: not when another run does, when the ticket is paused, or when it could not be set.
+func (s *Service) setAgentLabel(ctx context.Context, number int64, name string) (mine bool) {
 	labels, err := s.T.ListLabels(ctx)
 	if err != nil {
 		s.Log.Warn("cannot list labels", "error", err)
-		return
+		return false
 	}
 	is, err := s.T.GetIssue(ctx, number)
 	if err != nil {
 		s.Log.Warn("cannot read issue labels", "error", err)
-		return
+		return false
+	}
+	if !is.HasLabel(labelWorking) {
+		delete(s.holds, number) // `/ai stop` or the sweep took it off
 	}
 	if is.HasLabel(labelPaused) && name != labelPaused {
-		return
+		return false
+	}
+	if name != labelPaused {
+		if err := s.checkHold(ctx, is); err != nil {
+			s.Log.Warn("ai/* label left alone: cannot tell whose ai/working is on", "issue", number, "label", name, "error", err)
+			return false
+		}
+		if s.heldByOther(is) {
+			s.Log.Debug("ai/* label left alone: another run works on the ticket", "issue", number, "label", name)
+			return false
+		}
+	}
+	var since int64 // the last add of ai/working before this run's
+	if name == labelWorking && !is.HasLabel(labelWorking) {
+		events, err := s.T.LabelEvents(ctx, number)
+		if err != nil {
+			s.Log.Warn("cannot add label: the label history cannot be read", "issue", number, "label", name, "error", err)
+			return false
+		}
+		_, since = workingAdds(events, 0)
+	}
+	if name != labelWorking {
+		defer s.release(is)
 	}
 	s.changed(number)
 	for _, l := range labels {
@@ -637,6 +695,10 @@ func (s *Service) setAgentLabel(ctx context.Context, number int64, name string) 
 			if err := s.T.AddIssueLabels(ctx, number, []string{l.Name}); err != nil {
 				s.Log.Warn("cannot add label", "label", name, "error", err)
 				continue
+			}
+			if name == labelWorking {
+				s.hold(is, nil, 0, false) // the caller refines it with what it knows of its run
+				s.holds[number].since = since
 			}
 			s.labelled(ctx, is, name)
 		case l.Name != name && strings.HasPrefix(l.Name, agentPrefix) && is.HasLabel(l.Name):
@@ -647,6 +709,7 @@ func (s *Service) setAgentLabel(ctx context.Context, number int64, name string) 
 			}
 		}
 	}
+	return name == labelWorking && s.holds[number] != nil
 }
 
 // AskTask is the prompt the assistant receives: the ticket for context, then the question. Over the

@@ -518,6 +518,10 @@ func (s *Service) resumeCommand(ctx context.Context, ticket, known int64, knownC
 	if !is.Open || is.HasLabel(labelPaused) {
 		return nil // a closed ticket runs nothing; a paused one waits for `/ai resume`
 	}
+	if s.heldByOther(is) {
+		s.logHeld(ticket, "verb", d.verb) // the deferral stays pending, as it is
+		return nil
+	}
 	cmd, why, err := s.commandOf(ctx, is, d, comments)
 	if err != nil {
 		return err
@@ -547,6 +551,9 @@ func (s *Service) resumeCommand(ctx context.Context, ticket, known int64, knownC
 	}
 	claim, won, err := s.claimResume(ctx, ticket, cmd, body)
 	if err != nil || !won {
+		return err
+	}
+	if stands, err := s.claimStands(ctx, ticket, claim.ID, "verb", cmd.Verb); err != nil || !stands {
 		return err
 	}
 	s.Log.Info("deferred command resumed", "issue", ticket, "deferral", d.comment.ID, "verb", cmd.Verb, "claim", claim.ID, "retry", s.retried[ticket], "auto", cmd.auto != nil)

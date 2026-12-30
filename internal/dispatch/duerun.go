@@ -111,6 +111,13 @@ func (s *Service) dueRuns(ctx context.Context, is forge.Issue, events []forge.La
 	return out, nil
 }
 
+// heldByOther tells whether the run of another job holds ai/working on ticket is: what is due on it then
+// waits (#743). The queue pass and the label needs/you leave every ticket with ai/working alone, so only a job
+// asks who holds it.
+func (s *Service) heldByOther(is forge.Issue) bool {
+	return is.HasLabel(labelWorking) && s.holds[is.Number] == nil
+}
+
 // stateDecision is what is due of the state a ticket is in.
 type stateDecision struct {
 	// entry is the ticket's stay in the state (entryID).
@@ -123,6 +130,9 @@ type stateDecision struct {
 	// notice says why the agent that would be due does not start; the job posts it once.
 	notice string
 }
+
+// any tells whether the job has something to do for the state.
+func (d stateDecision) any() bool { return d.fix.due() || d.notice != "" || d.round > 0 }
 
 // stateDue decides, only by reading, whether the agent of the ticket's state, or the rest of a fix
 // round, is due: the one decision of the job (RunState), of the queue pass (dueRuns) and of the label

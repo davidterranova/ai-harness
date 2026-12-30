@@ -490,10 +490,18 @@ func (s *Service) startGate(ctx context.Context, number int64) bool {
 	if ok {
 		return true
 	}
-	if _, err := s.T.Comment(ctx, number, "🤖 "+s.notStartedLine(number, a, left)); err != nil {
+	if err := s.sayNotStarted(ctx, number, a, left); err != nil {
 		s.Log.Error("comment on an agent not started in this job", "issue", number, "error", err)
 	}
 	return false
+}
+
+// sayNotStarted tells the ticket that agent a did not start in this job (notStartedLine).
+func (s *Service) sayNotStarted(ctx context.Context, number int64, a agent.Agent, left time.Duration) error {
+	if _, err := s.T.Comment(ctx, number, "🤖 "+s.notStartedLine(number, a, left)); err != nil {
+		return fmt.Errorf("comment on #%d: %w", number, err)
+	}
+	return nil
 }
 
 // refineHolds are the conditions of FR-10 that hold a refined ticket in Refinement under `auto`, empty
