@@ -96,12 +96,12 @@ func (e *blockedEnv) builders() (*boardsync.Service, *dispatch.NextActions) {
 	return svc, next
 }
 
-// sync is the sync of issue n and the refresh of the tickets it blocks, as sync-issue runs them.
+// sync runs the step of sync-issue that syncs issue n and refreshes the tickets it blocks.
 func (e *blockedEnv) sync(n int64) {
 	e.t.Helper()
 	svc, next := e.builders()
-	syncTicket(e.t, svc, n, "")
-	e.eng.syncBlockedBy(e.t.Context(), *next, e.mem.Bot, n)
+	_, err := e.eng.syncIssue(e.t.Context(), svc, *next, e.mem.Bot, n, "")
+	e.must(err)
 }
 
 func (e *blockedEnv) reconcile() {

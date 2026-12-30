@@ -245,13 +245,10 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 		if *sender != "" && !strings.EqualFold(*sender, bot) {
 			actor = workflow.ActorHuman
 		}
-		res, err := svc.SyncIssue(ctx, *issue, actor, true)
+		res, err := eng.syncIssue(ctx, svc, *next, bot, *issue, actor)
 		if err != nil {
 			return err
 		}
-		// The close of a blocker changes the label needs/you and the block of the tickets it blocks; a failure
-		// is only logged.
-		eng.syncBlockedBy(ctx, *next, bot, *issue)
 		// Labels the ticket ai/queued while its agent run waits for a runner; a failure is only logged. The
 		// badge below shows it.
 		if queue := eng.forSyncIssue(bot, svc.EnsureAgentLabel); queue != nil {
