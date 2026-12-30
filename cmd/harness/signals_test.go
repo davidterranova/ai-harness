@@ -109,25 +109,33 @@ func TestSignalsNameTheReviewer(t *testing.T) {
 }
 
 // TestSignalsMapTheBlockingFindings: each blocking finding of the reviewer's review is one finding
-// event of the reviewer, at the review's time; a person's review gives none.
+// event of the reviewer, at the review's time, with what it says; a review with no readable finding
+// gives one event without a class and a detail, and a person's review none.
 func TestSignalsMapTheBlockingFindings(t *testing.T) {
 	svc := &dispatch.Service{Bot: "ai-bot", Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	g := signals{svc}
 	at := time.Date(2026, 12, 15, 9, 0, 0, 0, time.UTC)
 	body := "🤖 **AI review: changes requested** (round 1 of 3).\n\n" +
 		"**issue (blocking, test):** [test] no test covers FR-1\n`a.go:1`\n\nAdd one.\n\n" +
-		"**issue (blocking):** the export drops closed cards\n`a.go:9`\n\nKeep them.\n\n" +
+		"**issue (blocking):** the export drops closed cards\n`[pull-request] PR description`\n\nKeep them.\n\n" +
 		"<!-- ai-harness:review #4 entry=3 round=1 -->"
 	events, err := g.Findings(4, forge.Review{Author: "ai-bot", Body: body, SubmittedAt: at})
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := []stats.Event{
-		{Kind: stats.EventFinding, Agent: dispatch.ReviewerAgent, At: at, Class: "test"},
-		{Kind: stats.EventFinding, Agent: dispatch.ReviewerAgent, At: at},
+		{Kind: stats.EventFinding, Agent: dispatch.ReviewerAgent, At: at, Class: "test",
+			Finding: &stats.FindingDetail{Subject: "no test covers FR-1", Anchor: "a.go:1", Discussion: "Add one.", IDs: []string{"FR-1"}}},
+		{Kind: stats.EventFinding, Agent: dispatch.ReviewerAgent, At: at,
+			Finding: &stats.FindingDetail{Subject: "the export drops closed cards", Anchor: "[pull-request] PR description", Discussion: "Keep them."}},
 	}
 	if !reflect.DeepEqual(events, want) {
 		t.Errorf("events %+v, want %+v", events, want)
+	}
+	unreadable := "🤖 **AI review: changes requested** (round 1 of 3).\n\nSomething is off.\n\n<!-- ai-harness:review #4 entry=3 round=1 -->"
+	events, err = g.Findings(4, forge.Review{Author: "ai-bot", Body: unreadable, SubmittedAt: at})
+	if want := []stats.Event{{Kind: stats.EventFinding, Agent: dispatch.ReviewerAgent, At: at}}; err != nil || !reflect.DeepEqual(events, want) {
+		t.Errorf("an unreadable review: %+v, %v; want %+v", events, err, want)
 	}
 	if events, err := g.Findings(4, forge.Review{Author: "dev", Body: body, SubmittedAt: at}); err != nil || len(events) != 0 {
 		t.Errorf("a person's review: %+v, %v", events, err)

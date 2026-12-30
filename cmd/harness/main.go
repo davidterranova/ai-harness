@@ -12,7 +12,7 @@
 //	harness upgrade [flags] <owner/repo>  bring an onboarded repository to a newer release with one pull request (operator's token)
 //	harness new-release                   print the newest release when it is newer than this engine and the repository takes proposals (its upgrade job)
 //	harness digest [--days 7] [--dry-run] post the weekly digest of this repository
-//	harness stats [--since YYYY-MM-DD] [--by ticket|agent|model|workflow|week] [--format md|json|csv]  print spend against budget and run totals
+//	harness stats [--since YYYY-MM-DD] [--by ticket|agent|model|workflow|week|challenge|outcome|problem|finding] [--class <class>] [--format md|json|csv]  print spend against budget and run totals; --by finding lists the reviewer's blocking findings, of one class with --class
 //	harness workflows [--base <git-rev>]  this repository's open tickets per workflow version; fails if a removed one is in use
 //	harness claude-version                print the Claude Code CLI version the catalog pins (claude.yaml)
 //	harness version [--json]              print the engine version; --json prints {"version":"v0.8.1"}

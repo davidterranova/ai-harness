@@ -70,6 +70,18 @@ func TestParseFixPartFindingsRoundTrip(t *testing.T) {
 	}
 }
 
+// A criterion names the UX-n its finding cites, and is still read back (#754 TD-2).
+func TestAFixPartNamesTheInterfaceDecision(t *testing.T) {
+	findings := parseFindings("**issue (blocking):** [requirement] the button is missing\n`a.tsx:3`\n\nUX-3 and AC-1 ask for it.\n")
+	body := fixPartBody(forge.Issue{Number: 4}, "ai/4-x", 7, fixSource{Kind: sourceReview, URL: "https://x/review/1", Findings: findings}, nil)
+	if want := "- the button is missing (`a.tsx:3`) [UX-3, AC-1]. [Review](https://x/review/1)\n"; !strings.Contains(body, want) {
+		t.Errorf("the body misses %q:\n%s", want, body)
+	}
+	if got := ParseFixPartFindings(body); len(got) != 1 || got[0] != (FixPartFinding{Subject: "the button is missing", Anchor: "a.tsx:3"}) {
+		t.Errorf("fix part findings = %+v", got)
+	}
+}
+
 // ReviewHistory reads the engine's reviews of the ticket's pull request in order (a person's review and
 // an empty one skipped), numbers an approval after the review before it, pairs each review with the
 // **Previous findings** of the one that followed it, ties closed fix parts to the review they were

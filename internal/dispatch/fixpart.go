@@ -868,7 +868,7 @@ type Finding struct {
 	Anchor     string   // path:line or "PR description", without its scope tag
 	Tag        string   // the scope tag of the anchor: pull-request, affected, pre-existing, or ""
 	Discussion string   // the text after the anchor
-	IDs        []string // requirement and decision IDs cited (FR-1, TD-2, …)
+	IDs        []string // requirement and decision IDs cited (FR-1, TD-2, UX-3, …)
 }
 
 type finding = Finding
@@ -893,7 +893,7 @@ var (
 	findingHead = regexp.MustCompile(`^\s*(?:[-*]\s+)?\*\*([A-Za-z]+)\s*\(([^)]*)\):?\*\*:?\s*(.*)$`)
 	// anchorLine is the line after the label line: `[tag] anchor`.
 	anchorLine = regexp.MustCompile("^\\s*`(?:\\[([A-Za-z-]+)\\]\\s*)?([^`]*)`\\s*$")
-	citedID    = regexp.MustCompile(`\b(?:FR|NFR|EC|AC|TD)-\d+\b`)
+	citedID    = regexp.MustCompile(`\b(?:FR|NFR|EC|AC|TD|UX)-\d+\b`)
 	// classTag is a bracket tag that opens a subject: [bug] the export drops closed cards.
 	classTag = regexp.MustCompile(`^\[([A-Za-z-]+)\]\s*`)
 )
@@ -901,6 +901,9 @@ var (
 // findingClasses are the classes the reviewer gives a blocking finding, as a tag that opens its
 // subject (harness/prompts/reviewer.md). The class is a separate axis from the topic decoration.
 var findingClasses = []string{"bug", "test", "requirement", "check", "design", "ci-handoff", "sandbox"}
+
+// FindingClasses are the classes a blocking finding can have (findingClasses), in a copy.
+func FindingClasses() []string { return slices.Clone(findingClasses) }
 
 // splitClass takes the class tag off a subject. A tag outside findingClasses, or a second class tag
 // after the first, gives no class and leaves the subject as written.
