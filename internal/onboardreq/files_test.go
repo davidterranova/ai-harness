@@ -9,16 +9,10 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// The onboard workflow and the issue template live under .gitea/, which the engine never pushes from
-// an agent's branch: a maintainer applies them from the pull request's patch. Until then these tests
-// have nothing to read and skip.
-
+// repoFile is the content of a file of this repository.
 func repoFile(t *testing.T, rel string) []byte {
 	t.Helper()
 	raw, err := os.ReadFile(filepath.Join("..", "..", filepath.FromSlash(rel)))
-	if os.IsNotExist(err) {
-		t.Skipf("%s is not in the repository yet (a maintainer applies the patch of the pull request)", rel)
-	}
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/handofftest"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/version"
 )
 
@@ -105,8 +106,7 @@ func TestImageWorkflowStampsTheCommitExceptOnATag(t *testing.T) {
 		t.Fatal("image.yaml has no Build step")
 	}
 	if !strings.Contains(step, "HARNESS_COMMIT") {
-		// A change under .gitea/ reaches the branch through `/ai apply-ci` only (D13).
-		t.Skip("the Build step passes no HARNESS_COMMIT yet: apply the CI handoff of #559")
+		handofftest.Missing(t, 559, "the Build step of image.yaml passes no HARNESS_COMMIT")
 	}
 	for _, want := range []string{
 		"refs/tags/v*) commit= ;;",
