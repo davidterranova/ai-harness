@@ -15,8 +15,11 @@ import (
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/digest"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/dispatch"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/knowncauses"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/project"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/stats"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/upgrade"
 )
 
 // runDigest posts the weekly digest issue in FORGE_REPO, covering that repository, read with the
@@ -30,7 +33,7 @@ func runDigest(ctx context.Context, args []string, stdout, stderr io.Writer, get
 	dryRun := fs.Bool("dry-run", false, "print the digest, and the retro's report and action, instead of posting them")
 	noRetro := fs.Bool("no-retro", false, "post the digest without running the retro agent")
 	botFlag := fs.String("bot", "", "login of the harness account whose comments report runs; the token's owner when empty")
-	harnessDir := fs.String("harness", defaultHarnessDir(getenv), "harness directory: claude.yaml gives the default ticket budget")
+	harnessDir := fs.String("harness", defaultHarnessDir(getenv), "harness directory: claude.yaml gives the default ticket budget, "+knowncauses.File+" the known causes of the problem lines")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -56,7 +59,7 @@ func runDigest(ctx context.Context, args []string, stdout, stderr io.Writer, get
 	if err != nil {
 		return err
 	}
-	repo := digest.Collect(ctx, cfg.Repo, homeClient, bot, budgets, signals{budgets}, from, to, log)
+	repo := digest.Collect(ctx, cfg.Repo, homeClient, bot, budgets, signals{budgets}, digestCauses(*harnessDir, cfg, log), from, to, log)
 	dir, err := os.Getwd()
 	if err != nil {
 		return err
@@ -104,6 +107,17 @@ func runDigest(ctx context.Context, args []string, stdout, stderr io.Writer, get
 			return agents, claudeRunner(agents.Claude, proj.Claude.Auth, os.Environ(), getenv, log), nil
 		},
 	}.run(ctx)
+}
+
+// digestCauses is what the digest of cfg's repository groups the problem lines with. A list that cannot
+// be read is logged and noted in the digest, and never fails the command: `harness validate` is what
+// refuses it (#755, NFR-3).
+func digestCauses(harnessDir string, cfg forge.Config, log *slog.Logger) digest.KnownCauses {
+	list, err := knowncauses.Load(os.DirFS(harnessDir))
+	if err != nil {
+		log.Warn("known causes not read: the problems are grouped by exact text", "error", err)
+	}
+	return digest.KnownCauses{List: list, Err: err, FixesURL: upgrade.HarnessURL, Own: upgrade.IsHarness(cfg.URL, cfg.Repo)}
 }
 
 // retroAgents loads the retro's agents with the repository's settings, and its guidelines from the

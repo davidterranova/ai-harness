@@ -24,7 +24,15 @@ type RetroRun struct {
 	Cause, FirstLine, Link string
 }
 
-// RetroProblem is a `PROBLEM:` text of the period, with a link to each run that reported it.
+// RetroCause is a known cause of the `PROBLEM:` lines of the period (#755), with its state in words, the
+// distinct texts that reported it and a link to each run that did.
+type RetroCause struct {
+	Name, State  string
+	Texts, Links []string
+}
+
+// RetroProblem is a `PROBLEM:` text of the period with no known cause, with a link to each run that
+// reported it.
 type RetroProblem struct {
 	Text  string
 	Links []string
@@ -49,9 +57,13 @@ type RetroInput struct {
 	// Repo is owner/name of the repository the digest is posted to; Digest the digest just rendered.
 	Repo, Digest string
 	Runs         []RetroRun
-	Problems     []RetroProblem
-	Fixes        []RetroFix
-	Issues       []RetroIssue
+	// Causes are the known causes reported, and Problems the texts with none; CausesNote says why the
+	// list of known causes could not be read, when it could not.
+	Causes     []RetroCause
+	CausesNote string
+	Problems   []RetroProblem
+	Fixes      []RetroFix
+	Issues     []RetroIssue
 	// Overview is the Overview section of docs/plans/harness-improvements.md; OverviewNote says why it
 	// is missing, when it is (EC-11).
 	Overview, OverviewNote string
@@ -60,7 +72,7 @@ type RetroInput struct {
 // Quiet reports a week with no failed or deferred run, no `PROBLEM:` line and no `/ai fix` comment:
 // the retro does not run (FR-4, A-2).
 func (in RetroInput) Quiet() bool {
-	return len(in.Runs) == 0 && len(in.Problems) == 0 && len(in.Fixes) == 0
+	return len(in.Runs) == 0 && len(in.Causes) == 0 && len(in.Problems) == 0 && len(in.Fixes) == 0
 }
 
 // RetroAction is what the engine does with the retro's outcome.
@@ -371,7 +383,8 @@ func noneReason(after string) string {
 const (
 	retroDigestPart   = "the digest"
 	retroRunsPart     = "the failed and deferred runs"
-	retroProblemsPart = "the problem lines"
+	retroCausesPart   = "the known causes"
+	retroProblemsPart = "the problem lines with no known cause"
 	retroFixesPart    = "the `/ai fix` comments"
 	retroIssuesPart   = "the open and recently closed issues"
 	retroOverviewPart = "the plan's Overview"
@@ -384,7 +397,10 @@ func retroTask(in RetroInput, digest int64) task {
 	if digest != 0 {
 		where = fmt.Sprintf("the digest just posted as issue #%d", digest)
 	}
-	t := task{fixed(instructionsPart, "", fmt.Sprintf("You are running the weekly retro of the harness repository %s, checked out in the current directory at its default branch. Below are %s, the week's evidence, the open and recently closed issues, and the Overview of docs/plans/harness-improvements.md. Read the harness's prompts and configuration as you need, and propose at most one harness change, or none.\n", in.Repo, where))}
+	t := task{fixed(instructionsPart, "", fmt.Sprintf("You are running the weekly retro of the harness repository %s, checked out in the current directory at its default branch. Below are %s, the week's evidence, the open and recently closed issues, and the Overview of docs/plans/harness-improvements.md. Read the harness's prompts and configuration as you need, and propose at most one harness change, or none.\n\nThe `PROBLEM:` lines are grouped by known cause, each with its state. A cause marked fixed must not be proposed again.\n", in.Repo, where))}
+	if in.CausesNote != "" {
+		t = t.and(fixed(retroCausesPart, "", "\n"+in.CausesNote+"\n"))
+	}
 	var runs []string
 	for _, r := range in.Runs {
 		kind := "failed"
@@ -399,6 +415,11 @@ func retroTask(in RetroInput, digest int64) task {
 			line += " · " + r.FirstLine
 		}
 		runs = append(runs, line+" · "+r.Link)
+	}
+	var causes []string
+	for _, c := range in.Causes {
+		causes = append(causes, fmt.Sprintf("- %s · %s · %d run(s)\n  - Texts:\n    - %s\n  - Links: %s",
+			c.Name, c.State, len(c.Links), strings.Join(c.Texts, "\n    - "), strings.Join(c.Links, " ")))
 	}
 	var problems []string
 	for _, p := range in.Problems {
@@ -418,7 +439,8 @@ func retroTask(in RetroInput, digest int64) task {
 	}
 	t = t.and(
 		listSection(retroRunsPart, "Failed and deferred runs of the week", runs),
-		listSection(retroProblemsPart, "`PROBLEM:` lines of the week", problems),
+		listSection(retroCausesPart, "Known causes of the week's `PROBLEM:` lines", causes),
+		listSection(retroProblemsPart, "`PROBLEM:` lines of the week with no known cause", problems),
 		listSection(retroFixesPart, "`/ai fix` comments of the week", fixes),
 		listSection(retroIssuesPart, "Open issues, and closed issues updated in the last 30 days", issues),
 	)

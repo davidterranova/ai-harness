@@ -33,6 +33,12 @@ const BranchPrefix = "harness/upgrade-"
 // HarnessURL is the repository of the harness.
 const HarnessURL = "https://git.cbx95.kitesize.fr/homelab/ai-harness"
 
+// IsHarness tells whether repo (owner/name) of the platform at serverURL is the harness's own
+// repository: its address is HarnessURL, whatever the case and a trailing slash.
+func IsHarness(serverURL, repo string) bool {
+	return strings.EqualFold(strings.TrimRight(serverURL, "/")+"/"+strings.TrimRight(repo, "/"), HarnessURL)
+}
+
 // ReleaseNotesURL is where the release notes of the harness live.
 const ReleaseNotesURL = HarnessURL + "/src/branch/main/docs/releases.md"
 

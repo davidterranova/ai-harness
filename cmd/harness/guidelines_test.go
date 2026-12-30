@@ -147,7 +147,7 @@ func TestTheRetroReadsTheGuidelinesOfTheCheckout(t *testing.T) {
 			st := retroStep{
 				svc:  &dispatch.Service{T: mem, Bot: "ai-bot", Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Repo: "o/r", Dir: dir, RunURL: "https://git/run/1"},
 				src:  mem,
-				repo: digest.Repo{Name: "o/r", Problems: []stats.Problem{{Text: "no shell", Runs: 3, Places: []stats.Place{{Number: 3, Comment: 1}}}}},
+				repo: digest.Repo{Name: "o/r", Problems: []digest.Problem{{Texts: []string{"no shell"}, Runs: []digest.ProblemRun{{Place: stats.Place{Number: 3, Comment: 1}}}}}},
 				body: "the digest", digest: 7, to: time.Now(), serverURL: "https://git", stdout: io.Discard,
 				plan: func() ([]byte, error) { return []byte("## Overview\n"), nil },
 				load: func() (agent.Config, agent.Runner, error) {

@@ -194,7 +194,7 @@ func TestDigestIsPostedWhenTheLastReleaseCannotBeRead(t *testing.T) {
 	checkout := fstest.MapFS{"docs/releases.md": releasesFile("- **One (#1).** **Action:** none."), "docs/releases.d/2.md": note("- **Two (#2).** **Action:** none.\n")}
 	from, to := time.Date(2026, 12, 14, 7, 0, 0, 0, time.UTC), time.Date(2026, 12, 21, 7, 0, 0, 0, time.UTC)
 	ctx := context.Background()
-	r := Collect(ctx, "homelab/ai-harness", mem, "ai-bot", budgets{}, nil, from, to, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	r := Collect(ctx, "homelab/ai-harness", mem, "ai-bot", budgets{}, nil, KnownCauses{}, from, to, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	r.Releases = ReadReleases(ctx, checkout, mem, log)
 	is, err := Publish(ctx, mem, Title(to), Render([]Repo{r}, from, to, "https://git"))
 	if err != nil {

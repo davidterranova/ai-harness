@@ -46,8 +46,10 @@ type Repo struct {
 	Reviewer stats.ReviewerRuns
 	// Spend is the spend against budget of each ticket with a run in the period.
 	Spend []stats.TicketRow
-	// Problems groups the problems the runs of the period reported (stats.Report.Problems).
-	Problems []stats.Problem
+	// Problems are the problems the runs of the period reported, by known cause, in the digest's order
+	// (problems.go); CausesErr is why the list of known causes could not be read.
+	Problems  []Problem
+	CausesErr error
 	// Open are the open issues; Failures the failed and deferred runs of the period, and Fixes its
 	// `/ai fix` comments: the retro's evidence (#435, FR-3).
 	Open     []forge.Issue
@@ -153,10 +155,10 @@ var attentionLabels = []string{"ai/failed", "ai/needs-input", "ai/paused"}
 // Collect reads one repository's tickets, and its runs from since to to with the aggregation of
 // `harness stats` (stats.Collect): each run counts once, however many comments report it, and each
 // ticket with a run in the period gets its spend against its budget. The refiner's activity is
-// counted in the same comments of the period, and the outcomes with signals (stats.CollectWith). log
-// gets the records that cannot be read.
-func Collect(ctx context.Context, name string, src Source, bot string, budgets stats.Budgets, signals stats.Signals, since, to time.Time, log *slog.Logger) Repo {
-	r := Repo{Name: name, ByStatus: map[string]int{}, Runs: map[string]AgentRuns{}}
+// counted in the same comments of the period, and the outcomes with signals (stats.CollectWith). The
+// problems are grouped with causes. log gets the records and the fixes that cannot be read.
+func Collect(ctx context.Context, name string, src Source, bot string, budgets stats.Budgets, signals stats.Signals, causes KnownCauses, since, to time.Time, log *slog.Logger) Repo {
+	r := Repo{Name: name, CausesErr: causes.Err, ByStatus: map[string]int{}, Runs: map[string]AgentRuns{}}
 	issues, err := src.ListIssues(ctx, forge.ListFilter{Open: true})
 	if err != nil {
 		r.Err = err
@@ -194,7 +196,6 @@ func Collect(ctx context.Context, name string, src Source, bot string, budgets s
 	r.Spend = report.Tickets
 	r.Outcomes = report.Outcomes.Total
 	r.Reviewer = report.Outcomes.Reviewer
-	r.Problems = report.Problems
 	comments, err := cached.CommentsSince(ctx, since)
 	if err != nil {
 		r.Err = fmt.Errorf("list comments since %s: %w", since.UTC().Format(time.RFC3339), err)
@@ -204,6 +205,7 @@ func Collect(ctx context.Context, name string, src Source, bot string, budgets s
 	r.Challenges = CountChallenges(comments, bot)
 	r.Failures = failures(tickets, comments, since, to)
 	r.Fixes = fixComments(comments, bot, since, to)
+	r.Problems = collectProblems(ctx, cached, tickets, causes, since, to, log)
 	r.Handoffs, r.HandoffErrors = waitingHandoffs(ctx, cached, src, bot)
 	return r
 }
@@ -442,34 +444,6 @@ func renderReviewerRuns(b *strings.Builder, repos []Repo, serverURL string) {
 	b.WriteString("\n")
 	for _, l := range lines {
 		b.WriteString(l)
-	}
-}
-
-// renderProblems writes the problems the agents of each repository reported, grouped as in
-// `harness stats` (FR-10); a repository that could not be read shows its error.
-func renderProblems(b *strings.Builder, repos []Repo, serverURL string) {
-	b.WriteString("\n## Problems\n\nWhat the agents reported about the harness on `PROBLEM:` lines, per repository: identical texts form one group (see `harness stats --by problem`).\n\n")
-	cols := strings.Count(stats.ProblemColumns, "|") + 1
-	reported, unread := false, false
-	for _, r := range repos {
-		reported, unread = reported || (r.Err == nil && len(r.Problems) > 0), unread || r.Err != nil
-	}
-	if !reported {
-		b.WriteString(stats.NoProblems + "\n")
-		if !unread {
-			return
-		}
-		b.WriteString("\n")
-	}
-	b.WriteString("| Repository | " + stats.ProblemColumns + " |\n|---|" + strings.Repeat("---|", cols) + "\n")
-	for _, r := range repos {
-		if r.Err != nil {
-			fmt.Fprintf(b, "| %s | could not be read: %s |%s\n", r.Name, oneLine(r.Err.Error()), strings.Repeat(" |", cols-1))
-			continue
-		}
-		for _, p := range r.Problems {
-			fmt.Fprintf(b, "| %s | %s |\n", r.Name, p.Cells(serverURL, r.Name))
-		}
 	}
 }
 
