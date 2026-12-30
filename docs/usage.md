@@ -68,6 +68,7 @@ This is the guide to working with the ai-harness day to day: how a ticket moves,
   - [When something goes wrong](usage/troubleshooting.md#when-something-goes-wrong)
   - [The run log](usage/troubleshooting.md#the-run-log)
   - [Stop or retry](usage/troubleshooting.md#stop-or-retry)
+  - [A run that waits for a runner](usage/troubleshooting.md#a-run-that-waits-for-a-runner)
 - **[Security](usage/security.md)**: what agents can never do, the sandbox and its preflight, and the Claude credential.
   - [Guardrails](usage/security.md#guardrails)
   - [The sandbox](usage/security.md#the-sandbox)

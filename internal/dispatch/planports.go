@@ -147,6 +147,10 @@ func (g planForge) Run(ctx context.Context, id int64) (forge.Run, error) {
 	return planRead(g.p, func() (forge.Run, error) { return g.f.Run(ctx, id) })
 }
 
+func (g planForge) ActiveRuns(ctx context.Context, workflow string) ([]forge.Run, error) {
+	return planRead(g.p, func() ([]forge.Run, error) { return g.f.ActiveRuns(ctx, workflow) })
+}
+
 func (g planForge) WorkflowFiles(ctx context.Context, branch string) ([]forge.WorkflowFile, error) {
 	return planRead(g.p, func() ([]forge.WorkflowFile, error) { return g.f.WorkflowFiles(ctx, branch) })
 }

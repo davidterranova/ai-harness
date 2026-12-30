@@ -6,6 +6,8 @@ How to see what an agent is doing, stop it or run it again, and what each failur
 
 ## When something goes wrong
 
+- **"🕐 Never started" and `ai/failed`:** an agent run was due, and no `agents` run was left to start it. There is no log to link: look at the `agents` runs in the **Actions** tab, then do what the comment says, `/ai retry` for the state's agent or a fix round, or post the command again ([A run that waits for a runner](#a-run-that-waits-for-a-runner)).
+- **`ai/queued` for a long time:** no runner is free, or none is online. Look at the `agents` runs in the **Actions** tab and at the repository's runners.
 - **`ai/failed` on a ticket:** read the bot's comment (it names the cause) and follow its **Run log** link. The log has a transcript of the run: the agent's thinking, messages, tool calls and tool errors ([The run log](#the-run-log)). Retry with `/ai retry`.
 - **"⏸️ Waiting for a person" after a run that changed only CI files:** the whole change was under `.gitea/` or `.github/`, and the ticket's branch has no open pull request (a first round), so there was nothing to push and no pull request was opened. This is not a failure: the ticket gets no `ai/failed`, loses its `ai/*` label and stays in its state, and the run's usage record has the outcome `ok`, with no cause, so `harness stats` does not count it as failed. The comment's first line is the step to take: comment `/ai apply-ci <digest>` to have the engine open a pull request with the patch ([Review and merge](review.md#review-and-merge)), or, when the patch is too large to show, make the change by hand in a pull request of your own. The patch section follows. Once the change is in, move the ticket on, or comment `/ai retry` if work is left for the agent. A later round with only CI changes hands the patch over in a comment on the branch's open pull request instead.
 - **"The agent could not start: the engine could not write the full text of …":** a part of the agent's task is cut, and the engine could not write the file that holds its whole text (see the entry on a task that is too large, below), so the agent did not start and nothing was spent. The comment names the cause, such as a temporary directory that is missing, read-only or full. A retry fails the same way until the runner's temporary directory (`TMPDIR`, else `/tmp`) is fixed; then `/ai retry`, or post the command again. A state run that fails this way gets `ai/failed`.
@@ -50,9 +52,42 @@ Every line of the agent starts with its name, `[implementer]`, and a subagent's 
 
 ## Stop or retry
 
-- **Stop one ticket:** comment `/ai stop`. The ticket gets `ai/paused`: no state agent (implementer, reviewer) starts on it, and a run already going stops before it pushes or posts, discarding its work. `/ai ask` still answers. A move command still moves the ticket, and the reply says no agent starts until `/ai resume`.
+- **Stop one ticket:** comment `/ai stop`. The ticket gets `ai/paused`: no state agent (implementer, reviewer) starts on it, and a run already going stops before it pushes or posts, discarding its work. `/ai ask` still answers. A move command still moves the ticket, and the reply says no agent starts until `/ai resume`. On a ticket with `ai/queued`, the stop takes effect once a runner is free, before the state's agent starts; to cancel a command that waits, delete its comment.
 - **Resume it:** comment `/ai resume`. It removes the pause and starts the agent due in the ticket's current state.
 - **Stop everything:** set the Actions variable `HARNESS_PAUSED` to `true` on the repository, or on the `homelab` organisation for all repositories. From the next event, no agent starts, the engine merges no part, and commands are declined with a reply. Delete the variable to resume; a ticket then needs a new event (a `/ai retry` or a move command) to start its agent.
 - **Retry after a failure:** comment `/ai retry` on the ticket or its pull request. The agent of the ticket's current state runs again, once. Moving the ticket out of its state and back still works too.
 - **Go over the ticket's budget:** comment `/ai retry --budget <usd>`, for example `/ai retry --budget 15`. The ticket gets that new budget and the agent runs again ([Ticket budget](limits-and-cost.md#ticket-budget)).
 - **Go past the review round cap:** on a ticket stopped at the cap (`ai/needs-input` after the review at the cap), comment `/ai retry --rounds <n>`, for example `/ai retry --rounds 2`. The implementer fixes the findings of the review posted at the cap, without a new review, and the reviewer and the implementer go on for up to n more rounds ([Review rounds](review.md#the-review)). On a ticket that is not stopped at the cap the command does nothing and says so: plain `/ai retry` runs the state's agent again.
+
+## A run that waits for a runner
+
+While an agent run is due on a ticket and no job has taken it, the ticket has the label `ai/queued`: the agent of its state (also after an answer, a `/ai retry` or a usage limit that reset), the rest of a fix round, or a command nobody answered yet. The sync of the ticket and the reconcile add it, and the job that runs the agent replaces it by `ai/working`. It replaces `ai/needs-input` and `ai/failed`, except when all that waits is an `/ai ask`; that label comes back when the job starts no agent, for example because it refuses the command. When the job's [decision](configuration.md#the-decision-before-an-agent-job) finds nothing due, the next reconcile takes the label off.
+
+A reconcile (every 15 minutes) that finds a ticket queued since before it, while no run of the `agents` workflow is queued or in progress, posts "🕐 **Never started**" and sets `ai/failed`. The comment gives the next step: `/ai retry`, or post the command again. The engine does not start that run by itself any more, and it counts as no run and no review round. When the runs cannot be read, nothing fails and the log says so.
+
+This diagram shows the `ai/*` label of a ticket from the moment a run is due.
+
+```mermaid
+stateDiagram-v2
+    [*] --> queued: a run is due
+    queued --> working: a job claims it
+    queued --> failed: no agents run is active at a later reconcile
+    queued --> before: nothing is due any more
+    failed --> queued: /ai retry, or the command again
+    working --> [*]: the agent reports
+    state "ai/queued" as queued
+    state "ai/working" as working
+    state "ai/failed" as failed
+    state "the label it replaced, or none" as before
+```
+
+What the label does not show:
+
+- **A run a comment starts** gets the label at the next reconcile, up to 15 minutes later: a comment starts no sync of the ticket.
+- **No runner at all is free:** the sync and the reconcile are jobs too, so no label changes until one can run.
+- **On GitHub, a run the engine itself made due** (not a command or an answer) shows at a reconcile only while an `agents` run is active, since GitHub starts no job for the engine's own changes. Comment `/ai retry` to start it.
+- **Runs started from a pull request**, by a command there, and the automatic conflict resolution are not shown.
+- **A run that crashed** after it took the ticket is not `ai/queued`: see "This run never reported" in [When something goes wrong](#when-something-goes-wrong).
+- **There is no time limit:** a ticket stays `ai/queued` as long as an `agents` run, of any ticket, is active.
+
+The label needs `HARNESS_PAUSED` in the step of `harness.yaml` that runs the command, as the generated file passes it. With the variable absent or empty, the step leaves `ai/queued` alone and logs why; while it pauses the harness, no run is due and the label is taken off.

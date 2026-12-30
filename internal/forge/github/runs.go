@@ -101,6 +101,30 @@ func (c *Client) CommitRuns(ctx context.Context, sha string) ([]forge.Run, error
 	return runs, nil
 }
 
+// activeStatuses are the values of the status filter for the runs that have not ended, the queued ones
+// first.
+var activeStatuses = []string{"queued", "requested", "waiting", "pending", "in_progress"}
+
+// ActiveRuns lists the active runs of a workflow file, one list for each status:
+// GET /repos/{owner}/{repo}/actions/runs?status=. The App needs the Actions: read permission; without it
+// the call is forge.ErrForbidden.
+func (c *Client) ActiveRuns(ctx context.Context, workflow string) ([]forge.Run, error) {
+	return forge.ListActiveRuns(workflow, activeStatuses, func(status string, page int) ([]forge.Run, bool, error) {
+		q := url.Values{"status": {status}, "per_page": {strconv.Itoa(pageSize)}, "page": {strconv.Itoa(page)}}
+		var r struct {
+			Runs []apiRun `json:"workflow_runs"`
+		}
+		if err := c.do(ctx, http.MethodGet, c.repoPath("/actions/runs?%s", q.Encode()), nil, &r); err != nil {
+			return nil, false, err
+		}
+		runs := make([]forge.Run, len(r.Runs))
+		for i, run := range r.Runs {
+			runs[i] = run.run()
+		}
+		return runs, len(runs) < pageSize, nil
+	})
+}
+
 // RunJobs lists the jobs of a run's latest attempt: GET /repos/{owner}/{repo}/actions/runs/{id}/jobs.
 func (c *Client) RunJobs(ctx context.Context, runID int64) ([]forge.Job, error) {
 	var jobs []forge.Job

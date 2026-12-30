@@ -116,7 +116,15 @@ type runRecord struct {
 	question bool
 }
 
+// runRecords returns the runs of an agent in a stay (a negative entry: in every stay), oldest first. A
+// run the queue pass reported as never started is none (TD-5 of #711).
 func runRecords(comments []forge.Comment, bot, agentName string, entry int64) []runRecord {
+	return slices.DeleteFunc(claimRecords(comments, bot, agentName, entry), func(r runRecord) bool { return unstarted(r.comment) })
+}
+
+// claimRecords is runRecords with the runs that never started: what tells which round is taken, and
+// which one is due next.
+func claimRecords(comments []forge.Comment, bot, agentName string, entry int64) []runRecord {
 	var out []runRecord
 	for _, c := range comments {
 		if c.Author != bot {
@@ -165,7 +173,7 @@ func entryID(events []forge.LabelEvent, label string) int64 {
 // retry was asked since the last run, the last run was deferred and the usage limit has reset since,
 // or the last run asked a question and an allowed human has answered since (the next round).
 func (s *Service) due(ctx context.Context, comments []forge.Comment, agentName string, entry int64) (round int, answer *forge.Comment, err error) {
-	runs := runRecords(comments, s.Bot, agentName, entry)
+	runs := claimRecords(comments, s.Bot, agentName, entry)
 	if len(runs) == 0 {
 		return 1, nil, nil
 	}
@@ -227,8 +235,8 @@ func (s *Service) RunState(ctx context.Context, number int64) (bool, error) {
 	if err != nil {
 		return false, fmt.Errorf("get issue #%d: %w", number, err)
 	}
-	if !is.Open || is.HasLabel(labelPaused) {
-		return false, nil
+	if !is.Open || is.HasLabel(labelPaused) || is.HasLabel(labelIgnore) {
+		return false, nil // dueRuns starts nothing on them either
 	}
 	is, placed, err := s.placeNew(ctx, is)
 	if err != nil {
@@ -246,17 +254,22 @@ func (s *Service) RunState(ctx context.Context, number int64) (bool, error) {
 	if err != nil {
 		return false, fmt.Errorf("list comments of #%d: %w", number, err)
 	}
-	if s.setByPerson(state.Label, events) {
-		return false, nil // board sync reverts the move
-	}
-	hook := state.OnEnter
-	entry := entryID(events, state.Label)
-	if claimed, ran, err := s.resumeFixRound(ctx, is, w, state, entry, comments); claimed || err != nil {
-		return ran, err
-	}
-	round, answer, err := s.due(ctx, comments, hook.Agent, entry)
-	if err != nil || round == 0 {
+	d, err := s.stateDue(ctx, is, w, state, events, comments)
+	if err != nil {
 		return false, err
+	}
+	hook, entry, round, answer := state.OnEnter, d.entry, d.round, d.answer
+	switch {
+	case d.fix.due():
+		return s.resumeFixRound(ctx, is, w, state, entry, d.fix)
+	case d.notice != "":
+		s.Log.Info("agent not started: the ticket is not ready for it", "issue", number, "agent", hook.Agent)
+		if _, err := s.T.Comment(ctx, number, d.notice); err != nil {
+			return false, fmt.Errorf("comment on #%d: %w", number, err)
+		}
+		return false, nil
+	case round == 0:
+		return false, nil
 	}
 	answer = withOKNote(comments, s.Bot, answer)
 	policy, err := s.ticketPolicy(ctx, number, comments)
@@ -287,16 +300,6 @@ func (s *Service) RunState(ctx context.Context, number int64) (bool, error) {
 		}
 		if !starts {
 			return false, nil
-		}
-	}
-	if a.CanReview {
-		if wait, err := s.nothingToReview(ctx, number, entry, comments); err != nil || wait {
-			return false, err
-		}
-	}
-	if a.CanDesign || a.CanUX {
-		if wait, err := s.needsRefinement(ctx, is, entry, comments); err != nil || wait {
-			return false, err
 		}
 	}
 	// Read before the claim: a failed lookup must not leave a claimed run behind.

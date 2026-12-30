@@ -83,7 +83,7 @@ The reconcile starts a part only when `/ai start` or the engine's split recorded
 
 **CI outside Actions.** The engine reads Actions runs only: a repository whose CI reports from elsewhere looks like one with no CI, and its parts would merge without waiting for it. Protect `feature/*` with that CI as a required check: the platform then refuses the merge until it passes.
 
-**The kill switch in the reconcile.** The reconcile merges and starts parts only when its workflow passes `HARNESS_PAUSED` with a value that does not pause the harness, as `harness.yaml` does (`${{ vars.HARNESS_PAUSED || 'false' }}`). Absent or empty, it does neither and logs why; the agents job still merges. The other steps of the reconcile do not depend on it.
+**The kill switch in the reconcile.** The reconcile merges and starts parts only when its workflow passes `HARNESS_PAUSED` with a value that does not pause the harness, as `harness.yaml` does (`${{ vars.HARNESS_PAUSED || 'false' }}`). Absent or empty, it does neither and logs why; the agents job still merges. Nor does it, or the sync of a ticket, then touch `ai/queued` ([A run that waits for a runner](troubleshooting.md#a-run-that-waits-for-a-runner)). The other steps of the reconcile do not depend on it.
 
 ### The start of the next agent
 

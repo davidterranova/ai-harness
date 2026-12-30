@@ -23,17 +23,21 @@ func TestMemoryConformance(t *testing.T) {
 	})
 }
 
-// memoryRuns seeds a queued, a running, a successful, a failed and a cancelled run. The failed one has
+// memoryRuns seeds a queued, a running, a successful, a failed and a cancelled run, and a queued, a
+// running and an ended run of a second workflow. The failed one has
 // a failed job with a failed step and a log, as a live failed run does, and shares its commit with
 // the successful one.
 func memoryRuns(m *forge.Memory) []forge.Run {
 	const commit, other = "c0ffee0000000000000000000000000000000014", "beef000000000000000000000000000000000011"
 	runs := []forge.Run{
 		{ID: 11, Status: forge.RunQueued, Commit: other, Workflow: "ci.yaml"},
-		{ID: 12, Status: forge.RunInProgress},
+		{ID: 12, Status: forge.RunInProgress, Workflow: "ci.yaml"},
 		{ID: 13, Status: forge.RunCompleted, Conclusion: forge.RunSuccess, Commit: commit, Workflow: "lint.yaml"},
 		{ID: 14, Status: forge.RunCompleted, Conclusion: forge.RunFailure, Commit: commit, Workflow: "ci.yaml", URL: "https://git/o/r/actions/runs/14"},
-		{ID: 15, Status: forge.RunCompleted, Conclusion: forge.RunCancelled},
+		{ID: 15, Status: forge.RunCompleted, Conclusion: forge.RunCancelled, Workflow: "ci.yaml"},
+		{ID: 16, Status: forge.RunQueued, Workflow: "agents.yaml"},
+		{ID: 17, Status: forge.RunInProgress, Workflow: "agents.yaml"},
+		{ID: 18, Status: forge.RunCompleted, Conclusion: forge.RunSuccess, Workflow: "agents.yaml"},
 	}
 	for _, r := range runs {
 		m.SetRun(r)

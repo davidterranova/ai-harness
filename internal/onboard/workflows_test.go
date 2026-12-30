@@ -120,10 +120,11 @@ func checkCloseTriggers(t *testing.T, src string) {
 	}
 }
 
-// The rendered harness workflow passes the kill switch to the reconcile, "false" when the variable is not
-// set: without a value, the reconcile merges nothing (AC-21 of #696). This repository's own workflow gets the
-// same line through a CI handoff, so it is not checked here.
-func TestBoardSyncPassesTheKillSwitchToTheReconcile(t *testing.T) {
+// The rendered harness workflow passes the kill switch to the sync of a ticket and to the reconcile, "false"
+// when the variable is not set: without a value, the reconcile merges nothing (AC-21 of #696), and neither
+// keeps ai/queued (#711), for which they also get the allowed users. This repository's own workflow gets the
+// same lines through a CI handoff, so it is not checked here.
+func TestBoardSyncPassesTheKillSwitchAndTheAllowedUsers(t *testing.T) {
 	cat := catalog(t)
 	o := rendering()
 	proj, err := projectConfig(cat, o)
@@ -153,18 +154,23 @@ func TestBoardSyncPassesTheKillSwitchToTheReconcile(t *testing.T) {
 			if err := yaml.Unmarshal([]byte(files[p.dir+"/workflows/harness.yaml"]), &doc); err != nil {
 				t.Fatal(err)
 			}
-			found := false
-			for _, step := range doc.Jobs["board-sync"].Steps {
-				if !strings.Contains(step.Run, "harness reconcile") {
-					continue
+			for _, cmd := range []string{"harness sync-issue", "harness reconcile"} {
+				found := false
+				for _, step := range doc.Jobs["board-sync"].Steps {
+					if !strings.Contains(step.Run, cmd) {
+						continue
+					}
+					found = true
+					if got := step.Env["HARNESS_PAUSED"]; got != "${{ vars.HARNESS_PAUSED || 'false' }}" {
+						t.Errorf("%s gets HARNESS_PAUSED = %q", cmd, got)
+					}
+					if got := step.Env["HARNESS_ALLOWED_USERS"]; got != "${{ vars.HARNESS_ALLOWED_USERS }}" {
+						t.Errorf("%s gets HARNESS_ALLOWED_USERS = %q", cmd, got)
+					}
 				}
-				found = true
-				if got := step.Env["HARNESS_PAUSED"]; got != "${{ vars.HARNESS_PAUSED || 'false' }}" {
-					t.Errorf("the reconcile gets HARNESS_PAUSED = %q", got)
+				if !found {
+					t.Errorf("no step runs %s", cmd)
 				}
-			}
-			if !found {
-				t.Error("no step runs the reconcile")
 			}
 		})
 	}

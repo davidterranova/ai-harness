@@ -48,6 +48,7 @@ func EnsureIgnoreLabel(ctx context.Context, f LabelStore) error {
 
 // agentLabels are the agent-state labels (D2): one exclusive scope (workflow.ExclusiveScopes).
 var agentLabels = []forge.LabelSpec{
+	{Name: "ai/queued", Color: colorAgent, Description: "An agent run is due and waits for a runner"},
 	{Name: "ai/working", Color: colorAgent, Description: "An agent is working on this ticket"},
 	{Name: "ai/needs-input", Color: colorAgent, Description: "An agent is waiting for an answer"},
 	{Name: "ai/failed", Color: colorFailed, Description: "The last agent run failed"},

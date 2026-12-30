@@ -214,3 +214,30 @@ func TestJobLog(t *testing.T) {
 		})
 	}
 }
+
+func TestActiveRuns(t *testing.T) {
+	list := func(status string) string { return "GET /actions/runs?page=1&per_page=100&status=" + status }
+	body := func(status int, s string) func(http.ResponseWriter, *http.Request) {
+		return func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(status)
+			_, _ = fmt.Fprint(w, s)
+		}
+	}
+	routes := map[string]func(http.ResponseWriter, *http.Request){}
+	for _, status := range activeStatuses {
+		routes[list(status)] = body(http.StatusOK, `{"workflow_runs":[]}`)
+	}
+	routes[list("queued")] = body(http.StatusOK, `{"workflow_runs":[{"id":3,"status":"queued","path":".github/workflows/agents.yaml"},{"id":5,"status":"queued","path":".github/workflows/ci.yaml"}]}`)
+	routes[list("in_progress")] = body(http.StatusOK, `{"workflow_runs":[{"id":9,"status":"in_progress","path":".github/workflows/agents.yaml"},{"id":3,"status":"in_progress","path":".github/workflows/agents.yaml"}]}`)
+	c, _ := actionsServer(t, routes)
+	runs, err := c.ActiveRuns(context.Background(), "agents.yaml")
+	if err != nil || len(runs) != 2 || runs[0].ID != 9 || runs[1].ID != 3 {
+		t.Errorf("ActiveRuns = %+v, %v; want 9 then 3", runs, err)
+	}
+
+	routes[list("queued")] = body(http.StatusForbidden, `{"message":"Resource not accessible by integration"}`)
+	c, _ = actionsServer(t, routes)
+	if _, err := c.ActiveRuns(context.Background(), "agents.yaml"); !errors.Is(err, forge.ErrForbidden) {
+		t.Errorf("without the Actions permission: %v", err)
+	}
+}

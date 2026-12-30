@@ -613,19 +613,33 @@ func (s *Service) noteFixRoundOpen(ctx context.Context, number, entry int64, src
 	return err
 }
 
-// resumeFixRound finishes a fix round that stopped midway, when `/ai retry` asks for it: the reviewer
-// does not run again, so no review round is spent. It reports whether the ticket has a fix round for
-// this stay in review (then the reviewer never runs for it) and whether it did work.
-func (s *Service) resumeFixRound(ctx context.Context, is forge.Issue, w workflow.Workflow, state workflow.State, entry int64, comments []forge.Comment) (claimed, ran bool, err error) {
-	n := is.Number
+// fixResume is what is left to do of the fix round of a ticket's stay in review.
+type fixResume struct {
+	// claimed tells that the stay has a fix round: the reviewer then never runs for it.
+	claimed bool
+	to      workflow.State
+	kind    string
+	source  int64
+	// tag is the marker the claim of the resume is told by, "" when nothing is due; tags are all the
+	// markers that claim carries, one a line, tag first.
+	tag, tags string
+}
+
+// due tells whether the round must be finished now.
+func (f fixResume) due() bool { return f.tag != "" }
+
+// fixRoundDue reads the fix round of ticket n in this stay in review, and whether it must be finished:
+// it stopped midway, and `/ai retry` asked for the rest, the usage limit has reset, or its run was lost.
+func (s *Service) fixRoundDue(n int64, w workflow.Workflow, state workflow.State, entry int64, comments []forge.Comment) fixResume {
 	to, ok := w.FixPartTarget(state)
 	if !ok {
-		return false, false, nil
+		return fixResume{}
 	}
 	claimID, kind, sourceID, ok := fixRoundClaim(comments, s.Bot, n, entry)
 	if !ok {
-		return false, false, nil
+		return fixResume{}
 	}
+	f := fixResume{claimed: true, to: to, kind: kind, source: sourceID}
 	var retry int64
 	for _, c := range comments {
 		if c.Author == s.Bot && c.ID > claimID && strings.Contains(c.Body, retryMarker) && c.ID > retry {
@@ -648,44 +662,54 @@ func (s *Service) resumeFixRound(ctx context.Context, is forge.Issue, w workflow
 		}
 	}
 	if retry == 0 {
-		return true, false, nil
+		return f
 	}
 	tag := fmt.Sprintf(fixResumeFmt, n, entry, retry)
+	if slices.ContainsFunc(comments, func(c forge.Comment) bool { return c.Author == s.Bot && strings.Contains(c.Body, tag) }) {
+		return f // claimed already: each retry, reset or loss finishes the round once
+	}
 	// The claim retires the pending deferral it takes up, whichever comment set retry: a later
 	// retry marker (`/ai retry` before the reset) runs the deferred round too. Every body of the
 	// claim keeps these tags, so the deferral stays retired once the resume ends.
-	tags := tag
+	f.tag, f.tags = tag, tag
 	if deferred && d.comment.ID != retry {
-		tags += "\n" + fmt.Sprintf(fixResumeFmt, n, entry, d.comment.ID)
+		f.tags += "\n" + fmt.Sprintf(fixResumeFmt, n, entry, d.comment.ID)
 	}
+	return f
+}
+
+// resumeFixRound finishes the fix round f, which is due (fixRoundDue): the reviewer does not run again,
+// so no review round is spent. It reports whether it did work.
+func (s *Service) resumeFixRound(ctx context.Context, is forge.Issue, w workflow.Workflow, state workflow.State, entry int64, f fixResume) (ran bool, err error) {
+	n, tag, tags := is.Number, f.tag, f.tags
 	mine, err := s.T.Comment(ctx, n, "🔁 Finishing the fix round of this review.\n\n"+tags)
 	if err != nil {
-		return true, false, fmt.Errorf("claim the resume of the fix round of #%d: %w", n, err)
+		return false, fmt.Errorf("claim the resume of the fix round of #%d: %w", n, err)
 	}
 	fresh, err := s.T.ListComments(ctx, n)
 	if err != nil {
-		return true, false, fmt.Errorf("list comments of #%d: %w", n, err)
+		return false, fmt.Errorf("list comments of #%d: %w", n, err)
 	}
 	for _, c := range fresh {
 		if c.Author == s.Bot && c.ID < mine.ID && strings.Contains(c.Body, tag) {
-			return true, false, s.T.DeleteComment(ctx, mine.ID)
+			return false, s.T.DeleteComment(ctx, mine.ID)
 		}
 	}
-	part, src, err := s.resumeFixParts(ctx, is, w, state, entry, kind, sourceID)
+	part, src, err := s.resumeFixParts(ctx, is, w, state, entry, f.kind, f.source)
 	if lim, ok := agent.UsageLimit(err); ok {
 		// The claim keeps its tag, so this resume is not run again before the reset.
 		s.supersedeCommand(ctx, n)
 		s.deferTicket(ctx, n, lim)
-		return true, true, s.finishRun(ctx, n, mine.ID, s.fixDeferralBody(lim, entry)+"\n"+tags)
+		return true, s.finishRun(ctx, n, mine.ID, s.fixDeferralBody(lim, entry)+"\n"+tags)
 	}
 	if err != nil {
 		s.Log.Error("fix round failed", "issue", n, "error", err)
 		s.setAgentLabel(ctx, n, labelFailed)
 		body := fmt.Sprintf("**ai-harness**: the fix round stopped: %s\n\n[Run log](%s). Comment `/ai retry` to run it again.\n\n%s", oneLine(err.Error()), s.RunURL, tags)
-		return true, true, s.finishRun(ctx, n, mine.ID, body)
+		return true, s.finishRun(ctx, n, mine.ID, body)
 	}
 	restartErr := s.recordHumanRestart(ctx, n, src)
-	return true, true, errors.Join(restartErr, s.finishRun(ctx, n, mine.ID, "🔎 "+fixSummary(part, src, to)+"\n\n"+tags))
+	return true, errors.Join(restartErr, s.finishRun(ctx, n, mine.ID, "🔎 "+fixSummary(part, src, f.to)+"\n\n"+tags))
 }
 
 // resumeFixParts rebuilds the source of a stopped round from its review or its comment and runs the

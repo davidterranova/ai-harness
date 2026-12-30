@@ -300,7 +300,7 @@ func Update(ctx context.Context, t forge.Issues, number int64, build func(forge.
 	if !ok {
 		return false, nil
 	}
-	body, err := Apply(is.Body, block)
+	body, err := Apply(is.Body, keepQueued(is, block))
 	if err != nil {
 		return false, fmt.Errorf("description of #%d: %w", number, err)
 	}
