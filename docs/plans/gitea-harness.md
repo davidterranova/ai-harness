@@ -36,10 +36,14 @@ The earlier design specs (Draft v2: PRD, workflows, agent definitions, the FT-00
 
 ## How it works (target after Inc 4)
 
-```
- Todo ──(human sets status/in-progress)──▶ In Progress ──(implementer opens PR)──▶ In Review ──(human merges PR)──▶ Done
-                                              ▲                                         │
-                                              └──────(human "/ai fix …" or requested changes)──┘
+The diagram shows the four states of a ticket, and what moves it from one to the next.
+
+```mermaid
+flowchart LR
+  TD["Todo"] -->|"human sets status/in-progress"| IP["In Progress"]
+  IP -->|"implementer opens PR"| IR["In Review"]
+  IR -->|"human merges PR"| DN["Done"]
+  IR -->|"human /ai fix … or requested changes"| IP
 ```
 
 - **Humans talk to agents through labels and comments.** Setting a status label starts the agent tied to that state. A comment starting with `/ai` is a command (`/ai ask …`, `/ai fix …`, `/ai retry`, `/ai stop`). A plain reply on an issue labelled `ai/needs-input` resumes the waiting agent.
