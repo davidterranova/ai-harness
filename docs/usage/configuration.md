@@ -159,6 +159,7 @@ runners:
     options: --privileged               # optional, after v0.16.0: the docker options of the container; they replace those the templates choose
     setup:                              # optional: commands run before the agents, in order
       - go install honnef.co/go/tools/cmd/staticcheck@2025.1
+    timeout: 90m                        # optional, after v0.21.0: the job's time limit. Default: 55m
   sync:                                 # the light jobs: board sync (harness.yaml), the decision before an agent job (agents.yaml)
     runs_on: ubuntu-latest
     container: ""                       # optional
@@ -170,8 +171,48 @@ runners:
 | `runners.agent.container`, `runners.sync.container` | The image the job runs in. | none: the job runs on the runner |
 | `runners.agent.options` | The docker options of the agent job's container, on one line. They replace the ones the templates choose. It needs `runners.agent.container` and a release after `v0.16.0`. | on a GitHub-hosted Ubuntu runner, those the sandbox needs; else none |
 | `runners.agent.setup` | Shell commands, run in order, in one step before the checkout. The board-sync job has no `setup`, and `validate` rejects one. | none |
+| `runners.agent.timeout` | The time limit of the agents job, a duration in whole minutes such as `90m` or `2h` ([The time limit of the agents job](#the-time-limit-of-the-agents-job)). It needs a release after `v0.21.0`. The light jobs have fixed limits, and `validate` rejects `runners.sync.timeout`. | `55m` |
 
 `runners` is read when the workflow files are rendered, by `harness onboard` and `harness upgrade`, so a change takes effect when the workflows are rendered again. The agent job's runner needs Linux on amd64 or arm64, with `sh`, `curl`, `tar`, `git`, `sha256sum` or `shasum`, `bwrap` and user namespaces allowed ([The sandbox](security.md#the-sandbox)), plus the toolchain the checks need; the board-sync job's runner may also be macOS, and needs no `bwrap`. See [Runners](../onboarding.md#runners), which also says what each kind of runner needs for the sandbox and what isolation to give the agent job.
+
+### The time limit of the agents job
+
+The agents job (`dispatch` in `agents.yaml`) stops after 55 minutes. A repository whose runners allow longer jobs sets another limit with `runners.agent.timeout`, from a release after `v0.21.0`:
+
+```yaml
+runners:
+  agent:
+    timeout: 90m
+```
+
+**The value** is a duration (`90m`, `1h30m`, `2h`), a whole number of minutes, longer than the 5 minutes the engine keeps in reserve at the end of the job. Anything else is refused, by `harness validate` too. A missing or empty key means 55 minutes. There is no maximum.
+
+**What follows it:**
+
+- `harness upgrade` writes the limit to `timeout-minutes` of the `dispatch` job and passes it to `harness dispatch` as `--job-timeout`. No agent or check runs past the [job deadline](limits-and-cost.md#limits), 5 minutes before the limit.
+- `harness reconcile` marks a run that is still going as failed after the limit plus 15 minutes, and never before 70 minutes. `--stale-after` replaces that.
+
+`agents.<name>.timeout` is a separate limit, on one run of one agent ([Claude settings per repository](#claude-settings-per-repository)). A longer job does not lengthen it: it leaves more time for the checks and for later runs in the same job. In a job shorter than an agent's `timeout`, the job deadline stops the agent.
+
+**To set or raise it**, in this order:
+
+1. Raise the limits outside the engine that are lower than the new value (below).
+2. Upgrade the repository to a release after `v0.21.0`, and merge the upgrade. An older engine refuses the key, and every harness job of the repository then fails.
+3. Set `runners.agent.timeout`, run `harness upgrade` again and merge its pull request. Until then, the jobs keep the limit of the workflow in place, and only the reconcile waits longer.
+
+**To lower it**, do so when no agent is running, and merge the upgrade right after: the reconcile follows the new value at once, and may mark a longer run as failed before its job ends.
+
+**Limits outside the engine.** Each of them must be at least the value you set. The engine cannot read them:
+
+| Platform | Limit | Default |
+|---|---|---|
+| Gitea | `timeout` in the runner's configuration | 1 hour on this instance's runners |
+| Gitea | `[actions] ENDLESS_TASK_TIMEOUT` in the server's configuration | 3 hours |
+| GitHub | a job on a GitHub-hosted runner | 6 hours, fixed |
+
+When one of them is shorter, the platform or the runner kills the job in the middle of a run. The run is then handled as a lost run ([Troubleshooting](troubleshooting.md), "This run never reported"): a state's agent is started again once, the second loss marks the ticket `ai/failed`, and the cost of the killed runs is not recorded, so the ticket budget does not count it.
+
+**Hand edits.** The upgrade overwrites a `timeout-minutes` changed by hand in `agents.yaml`: move the value to `runners.agent.timeout`. The exception is ai-harness itself, whose `agents.yaml` is written by hand and never rendered. There the key changes only the reconcile, so change `timeout-minutes` and `--job-timeout` in the workflow by hand as well.
 
 ### The decision before an agent job
 
@@ -182,7 +223,7 @@ From a release after `v0.21.0`, `agents.yaml` has two jobs, so that an event wit
 
 What only a working copy can tell, such as whether a merge conflicts, counts as due, so some `dispatch` jobs still find nothing to do. A command from someone who may not command agents does not count.
 
-**Merged events.** The issue events of one ticket (opened, reopened, closed, a label added or removed) share a concurrency group: at most one `agents` run is in progress and one waits, the newest. The older waiting ones show as cancelled in the Actions tab, and nothing is lost, as a run reads the ticket's current state. A run in progress is never cancelled by a newer event: the newest event waits for it to end, up to 55 minutes. Each comment, review, line comment and closed pull request has a run of its own that no other event cancels, so `/ai stop` does not wait behind a run in progress.
+**Merged events.** The issue events of one ticket (opened, reopened, closed, a label added or removed) share a concurrency group: at most one `agents` run is in progress and one waits, the newest. The older waiting ones show as cancelled in the Actions tab, and nothing is lost, as a run reads the ticket's current state. A run in progress is never cancelled by a newer event: the newest event waits for it to end, up to [the job's time limit](#the-time-limit-of-the-agents-job) (55 minutes, unless `runners.agent.timeout` changes it). Each comment, review, line comment and closed pull request has a run of its own that no other event cancels, so `/ai stop` does not wait behind a run in progress.
 
 **Two conditions on `runners.sync`:**
 

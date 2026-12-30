@@ -10,11 +10,12 @@ import (
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/gitops"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/project"
 )
 
 // JobReserve is the time kept free at the end of the agents job, after the job deadline, for what the
 // engine does once an agent is stopped: the report, the labels, the card.
-const JobReserve = 5 * time.Minute
+const JobReserve = project.AgentJobReserve
 
 // minCheckReserve is the least time kept before the job deadline for the engine's checks after an agent
 // call, until one check step of the run was a whole one (resumeGate.measured; #723, TD-3).
