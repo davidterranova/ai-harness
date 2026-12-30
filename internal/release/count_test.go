@@ -61,12 +61,9 @@ func TestTheDigestCountsAsTheCutGathers(t *testing.T) {
 			}
 			addNotes(t, dir, c.notes)
 			fake := fakeCurl(t)
-			answer(t, fake, "GET_pulls_state_open_limit_50_page_1", 200, `[]`)
-			answer(t, fake, "POST_contents", 201, `{}`)
-			answer(t, fake, "POST_pulls", 201, `{"html_url":"http://forge/o/r/pulls/10"}`)
 			// The cut logs its count before it calls the platform, so the count is read from its log
-			// whether or not the rest of the run (jq, the fake platform) goes through.
-			out, _ := runEnv(t, dir, fake, []string{"REF_NAME=main", "DEFAULT_BRANCH=main"}, "cut.sh", "v0.13.0")
+			// and the rest of the run does not matter: the fake platform refuses it.
+			out, _ := runEnv(t, dir, fake, []string{"REF_NAME=main", "DEFAULT_BRANCH=main"}, "cut.sh", "minor")
 
 			got, err := harnessdigest.CountPending(os.DirFS(dir))
 			if err != nil {
@@ -80,7 +77,7 @@ func TestTheDigestCountsAsTheCutGathers(t *testing.T) {
 				return
 			}
 			if c.empty {
-				if !strings.Contains(out, "no release note in docs/releases.d/ and no entry") || got.Waiting() != 0 || len(got.Refused) != 0 {
+				if !strings.Contains(out, "nothing to release: no release note") || got.Waiting() != 0 || len(got.Refused) != 0 {
 					t.Errorf("digest counts %+v, want nothing waiting; the cut said:\n%s", got, out)
 				}
 				return

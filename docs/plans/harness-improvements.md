@@ -486,7 +486,7 @@ Where the board departs from the flowchart, on purpose:
 
 ### 38. A scheduled cut opens the release pull request
 
-**Status: done** in #558, in two parts (#561, #562); merged into main by PR #560. The `cut` workflow runs every Monday, an hour after the digest, picks the version from the notes waiting, and opens the release pull request; merging stays a person's act.
+**Status: done** in #558, in two parts (#561, #562); merged into main by PR #560. The `cut` workflow runs every Monday, an hour after the digest, picks the version from the notes waiting, and opens the release pull request; merging stays a person's act. Replaced on 2026-12-30: `cut` is started by hand with patch, minor or major and commits the release to `main` with no pull request, and the weekly run is gone, since it would publish with nobody looking.
 
 ### 40. ai-harness moves to `feature@11`
 
