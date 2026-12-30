@@ -235,8 +235,15 @@ func (s *Service) RunState(ctx context.Context, number int64) (bool, error) {
 	if err != nil {
 		return false, fmt.Errorf("get issue #%d: %w", number, err)
 	}
+	released := s.released[number]
+	delete(s.released, number)
 	if !is.Open || is.HasLabel(labelPaused) || is.HasLabel(labelIgnore) {
 		return false, nil // dueRuns starts nothing on them either
+	}
+	held := s.heldByOther(is)
+	if p, ok := s.placement(is); held && ok && p.entry.OnEnter != nil {
+		s.logHeld(number, "agent", p.entry.OnEnter.Agent)
+		return false, nil
 	}
 	is, placed, err := s.placeNew(ctx, is)
 	if err != nil {
@@ -260,6 +267,9 @@ func (s *Service) RunState(ctx context.Context, number int64) (bool, error) {
 	}
 	hook, entry, round, answer := state.OnEnter, d.entry, d.round, d.answer
 	switch {
+	case held && d.any():
+		s.logHeld(number, "agent", hook.Agent) // no claim and no comment: the run stays due
+		return false, nil
 	case d.fix.due():
 		return s.resumeFixRound(ctx, is, w, state, entry, d.fix)
 	case d.notice != "":
@@ -301,6 +311,11 @@ func (s *Service) RunState(ctx context.Context, number int64) (bool, error) {
 		if !starts {
 			return false, nil
 		}
+	} else if released {
+		// This job's own run held the agent back, and no other job will start it (FR-7 of #743).
+		if left, ok := s.startsInJob(a); !ok {
+			return false, s.sayNotStarted(ctx, number, a, left)
+		}
 	}
 	// Read before the claim: a failed lookup must not leave a claimed run behind.
 	tb, err := s.ticketBudget(ctx, is, comments)
@@ -317,6 +332,9 @@ func (s *Service) RunState(ctx context.Context, number int64) (bool, error) {
 	if err != nil || !won {
 		return false, err
 	}
+	if stands, err := s.claimStands(ctx, number, claim.ID, "agent", a.Name); err != nil || !stands {
+		return false, err
+	}
 	if s.callLimit(a, nil).over() {
 		// Claimed first, so only one job reports on the ticket; refused before the agent starts.
 		s.logNotStarted("state run not started: the job's time ran out", number, a, nil)
@@ -329,7 +347,10 @@ func (s *Service) RunState(ctx context.Context, number int64) (bool, error) {
 		body := s.ticketBudgetReached(a.Name, "retry", "", spent, tb)
 		return true, s.finishRun(ctx, number, claim.ID, body+"\n\n"+runTag(a.Name, entry, round))
 	}
-	s.setAgentLabel(ctx, number, labelWorking)
+	if s.setAgentLabel(ctx, number, labelWorking) {
+		s.hold(is, comments, true)
+	}
+	defer delete(s.holds, number) // a run that ends without touching the label (stopped, lost) holds it no more
 	r := &stateRun{s: s, is: is, w: w, state: state, agent: a, claim: claim, tag: runTag(a.Name, entry, round), entry: entry, round: round, comments: comments, answer: answer,
 		policy: policy, budget: tb.USD, spentBefore: spent, budgetSettled: true, sizing: sized,
 		ciFix: a.CanOpenPR && isCIFixEntry(comments, s.Bot, number, events, state.Label, entry),
@@ -1174,6 +1195,9 @@ func (r *stateRun) checkStopped(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	if h := r.s.holds[r.is.Number]; h != nil {
+		h.see(statusLabel(is)) // a person may have moved the ticket
+	}
 	if is.HasLabel(labelPaused) {
 		return errStopped
 	}
@@ -1480,7 +1504,11 @@ func (r *stateRun) nextState() *workflow.State {
 // setStatus moves a ticket to the state with the given status label; status labels are exclusive.
 func (s *Service) setStatus(ctx context.Context, number int64, label string) error {
 	s.changed(number)
-	return s.addLabelByName(ctx, number, label)
+	if err := s.addLabelByName(ctx, number, label); err != nil {
+		return err
+	}
+	s.movedTicket(number, label)
+	return nil
 }
 
 // addLabelByName adds an existing label to an issue.

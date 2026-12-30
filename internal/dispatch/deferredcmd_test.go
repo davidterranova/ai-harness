@@ -313,6 +313,7 @@ func resolveDeferEnv(t *testing.T, label string, then ...limitStep) (*resolveEnv
 func (e *resolveEnv) job() *Service {
 	j := *e.svc
 	j.gateRead, j.gateUntil, j.retried, j.undeferred = false, time.Time{}, nil, nil
+	j.holds, j.released, j.heldCommands, j.heldLogged = nil, nil, nil, nil
 	return &j
 }
 

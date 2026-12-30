@@ -344,7 +344,8 @@ const maxRunPasses = 10
 // part runs once. A run it starts may queue another (an engine-made move at the end of a round), which
 // runs after it. A part that fails does not keep the next ones from starting; the errors are returned
 // together. Under `auto`, a part whose agent ran in this job is merged once it is ready (mergeRan), before
-// the next run starts: the parts its merge unblocks are queued too (#695).
+// the next run starts: the parts its merge unblocks are queued too (#695). Where no job starts for a label
+// change, it also runs what this job's own runs held back on their tickets (#743).
 func (s *Service) RunOpened(ctx context.Context) error {
 	var errs []error
 	if err := s.mergeRan(ctx); err != nil {
@@ -354,6 +355,10 @@ func (s *Service) RunOpened(ctx context.Context) error {
 		if err := s.recheckWaiting(ctx); err != nil { // the tickets left waiting so far (TD-5 of #490)
 			errs = append(errs, err)
 		}
+		if err := s.resumeHeld(ctx); err != nil {
+			errs = append(errs, err)
+		}
+		s.queueReleased()
 		if len(s.opened) == 0 {
 			break
 		}
@@ -361,6 +366,7 @@ func (s *Service) RunOpened(ctx context.Context) error {
 		s.opened = nil
 		for _, o := range parts {
 			if o.engine && !s.startGate(ctx, o.part) {
+				delete(s.released, o.part) // the ticket has its note
 				continue
 			}
 			ran, err := s.RunState(ctx, o.part)
@@ -753,6 +759,9 @@ func (s *Service) resumeFixRound(ctx context.Context, is forge.Issue, w workflow
 		if c.Author == s.Bot && c.ID < mine.ID && strings.Contains(c.Body, tag) {
 			return false, s.T.DeleteComment(ctx, mine.ID)
 		}
+	}
+	if stands, err := s.claimStands(ctx, n, mine.ID, "agent", state.OnEnter.Agent); err != nil || !stands {
+		return false, err
 	}
 	part, src, err := s.resumeFixParts(ctx, is, w, state, entry, f.kind, f.source)
 	if lim, ok := agent.UsageLimit(err); ok {

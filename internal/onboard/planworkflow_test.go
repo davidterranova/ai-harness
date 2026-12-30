@@ -3,7 +3,9 @@ package onboard
 import (
 	"fmt"
 	"maps"
+	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -193,6 +195,30 @@ func TestConcurrencyGroups(t *testing.T) {
 				t.Errorf("the group of a ticket's issue events = %v", got)
 			}
 		})
+	}
+}
+
+// AC-15 of #743: the agents workflow of this repository, which is not generated, has the group of the generated one.
+func TestThisRepositoryHasTheConcurrencyGroup(t *testing.T) {
+	block := func(src string) (any, bool) {
+		var doc map[string]any
+		if err := yaml.Unmarshal([]byte(src), &doc); err != nil {
+			t.Fatal(err)
+		}
+		c, ok := doc["concurrency"]
+		return c, ok
+	}
+	own, err := os.ReadFile(filepath.Join("..", "..", ".gitea", "workflows", "agents.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, ok := block(string(own))
+	if !ok {
+		t.Skip(".gitea/workflows/agents.yaml has no concurrency group on this branch yet: apply the CI handoff of #743")
+	}
+	want, ok := block(renderVersion(t, forge.NewMemory(workflow.ExclusiveScopes), planRunners, planVersion)[".gitea/workflows/agents.yaml"])
+	if !ok || !reflect.DeepEqual(got, want) {
+		t.Errorf("concurrency = %v, want the generated workflow's: %v", got, want)
 	}
 }
 

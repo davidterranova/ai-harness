@@ -157,7 +157,7 @@ func (s *Service) resolveTarget(ctx context.Context, number int64, cmd Command) 
 		return refused, wrongStateReply(is, st.Column, implements(st), startsWork(w, st), inSplit(w, st)), nil
 	}
 	switch {
-	case is.HasLabel(labelWorking):
+	case s.heldByOther(is):
 		return refused, fmt.Sprintf("An agent is working on ticket #%d. Post `/ai resolve-conflicts` again once its report is in.", is.Number), nil
 	case is.HasLabel(labelPaused):
 		return refused, fmt.Sprintf("Ticket #%d is paused: `/ai resume` it first.", is.Number), nil
@@ -335,7 +335,9 @@ func (rr *resolveRun) start(ctx context.Context, claim forge.Comment) error {
 			break
 		}
 	}
-	s.setAgentLabel(ctx, r.is.Number, labelWorking)
+	if s.setAgentLabel(ctx, r.is.Number, labelWorking) {
+		s.hold(r.is, r.comments, false)
+	}
 	if rr.onPull {
 		// The one line on the pull request (FR-13); nothing there stays in ⏳ if the job is lost.
 		where := fmt.Sprintf("#%d", r.is.Number)

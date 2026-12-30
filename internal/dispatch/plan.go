@@ -45,6 +45,7 @@ type Plan struct {
 func NewPlan(s *Service) (*Plan, *Service) {
 	p := &Plan{current: stepNone}
 	guarded := *s
+	guarded.holds, guarded.released, guarded.heldCommands, guarded.heldLogged = nil, nil, nil, nil // s keeps its own
 	guarded.T = planForge{p: p, f: s.T}
 	guarded.Runner = planRunner{p}
 	guarded.Work = planWork{p}

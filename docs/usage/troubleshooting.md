@@ -65,6 +65,8 @@ While an agent run is due on a ticket and no job has taken it, the ticket has th
 
 A reconcile (every 15 minutes) that finds a ticket queued since before it, while no run of the `agents` workflow is queued or in progress, posts "🕐 **Never started**" and sets `ai/failed`. The comment gives the next step: `/ai retry`, or post the command again. The engine does not start that run by itself any more, and it counts as no run and no review round. When the runs cannot be read, nothing fails and the log says so.
 
+**One agent works on a ticket at a time.** A run that is due while the ticket has `ai/working` waits for the agent at work: the agent of the state, the rest of a fix round, or a command deferred by the usage limit. Nothing is written on the ticket (the job's log says `run held`), the run uses no review round, and it starts by itself once the label goes, for what is due then: a ticket closed or stopped meanwhile starts nothing, and `/ai resume` starts it again after a `/ai stop`. On GitHub, the job of the agent at work starts it, when that job has the time ([The start of the next agent](involvement-level.md#the-start-of-the-next-agent)). `/ai fix` and a review that requests changes still move the ticket at once; only the agent of its new state waits. An `/ai ask` is answered beside the agent at work and leaves the label alone.
+
 This diagram shows the `ai/*` label of a ticket from the moment a run is due.
 
 ```mermaid
@@ -86,6 +88,7 @@ What the label does not show:
 - **A run a comment starts** gets the label at the next reconcile, up to 15 minutes later: a comment starts no sync of the ticket.
 - **No runner at all is free:** the sync and the reconcile are jobs too, so no label changes until one can run.
 - **On GitHub, a run the engine itself made due** (not a command or an answer) shows at a reconcile only while an `agents` run is active, since GitHub starts no job for the engine's own changes. Comment `/ai retry` to start it.
+- **A run that waits for another agent on the same ticket:** the label stays `ai/working` until that agent ends.
 - **Runs started from a pull request**, by a command there, and the automatic conflict resolution are not shown.
 - **A run that crashed** after it took the ticket is not `ai/queued`: see "This run never reported" in [When something goes wrong](#when-something-goes-wrong).
 - **There is no time limit:** a ticket stays `ai/queued` as long as an `agents` run, of any ticket, is active.

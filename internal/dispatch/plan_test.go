@@ -240,6 +240,18 @@ func TestThePlanAgreesWithTheDispatch(t *testing.T) {
 			}
 			return st
 		}},
+		"AC-14 of #743: a state's agent due while another agent works": {state: func(t *testing.T) planState {
+			st := ticketOn(t, "")
+			addLabel(t, st.mem, 4, labelWorking)
+			return st
+		}},
+		"AC-14 of #743: a deferred command past its reset while another agent works": {state: func(t *testing.T) planState {
+			e, _, c := resolveDeferEnv(t, "", resolved)
+			e.command(t, 5, "")
+			c.now = at(17, 0)
+			addLabel(t, e.mem, 5, labelWorking)
+			return planState{e.mem, e.job(), 5}
+		}},
 		"a state with no agent": {state: func(t *testing.T) planState {
 			st := ticketOn(t, "")
 			addLabel(t, st.mem, 4, "status/todo")
