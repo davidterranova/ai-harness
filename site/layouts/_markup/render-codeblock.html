@@ -1,3 +1,7 @@
-{{- $kind := cond (eq .Type "mermaid") "Diagram" "Code" -}}
-{{- $html := printf "<pre><code>%s</code></pre>" (htmlEscape .Inner) | safeHTML -}}
-{{ partial "scroll-area.html" (dict "kind" $kind "section" (.Page.Store.Get "section") "html" $html) }}
+{{- $diagram := eq .Type "mermaid" -}}
+{{- /* layouts/baseof.html loads Mermaid on the pages that hold a diagram, and js/diagrams.js finds each
+one by its class. */ -}}
+{{- if $diagram }}{{ .Page.Store.Set "diagram" true }}{{ end -}}
+{{- $code := cond $diagram "<code class=\"language-mermaid\">" "<code>" -}}
+{{- $html := printf "<pre>%s%s</code></pre>" $code (htmlEscape .Inner) | safeHTML -}}
+{{ partial "scroll-area.html" (dict "kind" (cond $diagram "Diagram" "Code") "section" (.Page.Store.Get "section") "html" $html) }}
