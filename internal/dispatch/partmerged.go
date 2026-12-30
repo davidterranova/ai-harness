@@ -105,7 +105,7 @@ func (p PartsDone) closePart(ctx context.Context, is forge.Issue, pr forge.PullR
 			}
 		}
 	}
-	if err := p.T.CloseIssue(ctx, n); errors.Is(err, forge.ErrBlocked) {
+	if err := p.closeMoved(ctx, n); errors.Is(err, forge.ErrBlocked) {
 		// Each reconcile tries the close again, so the part closes once its last blocker does (FR-10).
 		p.log().Warn("part not closed: the tracker refused", "issue", n, "pr", pr.Number, "branch", pr.Base, "error", err)
 		return p.sayPartBlocked(ctx, n, pr)
@@ -113,9 +113,6 @@ func (p PartsDone) closePart(ctx context.Context, is forge.Issue, pr forge.PullR
 		return fmt.Errorf("close #%d: %w", n, err)
 	}
 	p.log().Info("part closed by the merge of its pull request", "issue", n, "pr", pr.Number, "branch", pr.Base)
-	if p.Next != nil {
-		p.Next.Sync(ctx, p.T, n)
-	}
 	return p.AfterClose(ctx, n)
 }
 

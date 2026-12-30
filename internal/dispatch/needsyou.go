@@ -28,20 +28,17 @@ type turnFacts struct {
 // platform starts a job for the engine's label changes (LabelJobs).
 func (s *Service) TurnFacts(starts bool) nextactions.Facts { return turnFacts{s: s, starts: starts} }
 
-func (f turnFacts) AgentStarts(ctx context.Context, is forge.Issue, w workflow.Workflow, st workflow.State) (bool, error) {
-	if !f.starts {
-		return false, nil
-	}
+func (f turnFacts) AgentDue(ctx context.Context, is forge.Issue, w workflow.Workflow, st workflow.State) (due, starts bool, err error) {
 	events, err := f.s.T.LabelEvents(ctx, is.Number)
 	if err != nil {
-		return false, fmt.Errorf("label events of #%d: %w", is.Number, err)
+		return false, false, fmt.Errorf("label events of #%d: %w", is.Number, err)
 	}
 	comments, err := f.s.T.ListComments(ctx, is.Number)
 	if err != nil {
-		return false, fmt.Errorf("list comments of #%d: %w", is.Number, err)
+		return false, false, fmt.Errorf("list comments of #%d: %w", is.Number, err)
 	}
 	d, err := f.s.stateDue(ctx, is, w, st, events, comments)
-	return d.fix.due() || d.round > 0, err
+	return d.fix.due() || d.round > 0, f.starts, err
 }
 
 func (f turnFacts) HasOpenPull(ctx context.Context, ticket int64) (bool, error) {
@@ -69,9 +66,16 @@ func (n NextActions) SettleNeedsYou(ctx context.Context, t Forge, number int64) 
 	}
 }
 
+// refreshWrong brings the label of ticket is up to date when it looks wrong, and with it the block, which
+// follows the label. The ticket is read again before the write, since a list may trail the latest changes.
+func (n NextActions) refreshWrong(ctx context.Context, t Forge, is forge.Issue) {
+	if w, st, ok := stateOf(n.Catalog, is); ok && n.needsYou(t).Wrong(ctx, is, w, st) {
+		n.Sync(ctx, t, is.Number)
+	}
+}
+
 // SettleAllNeedsYou brings the label up to date on the open tickets, and on the closed ones that still
-// carry it: the last step of the reconcile, after every step that can change a ticket. A ticket whose
-// label looks wrong is read again before the write, since a list may trail the latest changes.
+// carry it: the last step of the reconcile, after every step that can change a ticket.
 func (n NextActions) SettleAllNeedsYou(ctx context.Context, t Forge) {
 	for _, f := range []forge.ListFilter{{Open: true}, {Label: nextactions.LabelNeedsYou}} {
 		issues, err := t.ListIssues(ctx, f)
@@ -80,9 +84,7 @@ func (n NextActions) SettleAllNeedsYou(ctx context.Context, t Forge) {
 			continue
 		}
 		for _, is := range issues {
-			if w, st, ok := stateOf(n.Catalog, is); ok && n.needsYou(t).Wrong(ctx, is, w, st) {
-				n.SettleNeedsYou(ctx, t, is.Number)
-			}
+			n.refreshWrong(ctx, t, is)
 		}
 	}
 }
@@ -109,15 +111,26 @@ func (s *Service) SettleTickets(ctx context.Context, ticket int64) {
 		s.changed(ticket)
 	}
 	for _, number := range slices.Sorted(maps.Keys(s.changedTickets)) {
-		n.SettleNeedsYou(ctx, s.T, number)
+		n.settleNumber(ctx, s.T, number)
 	}
 }
 
-// settleNeedsYou brings the label of a ticket up to date during the job.
+// settleNeedsYou brings the label of a ticket, and the block when the label changes, up to date during
+// the job.
 func (s *Service) settleNeedsYou(ctx context.Context, ticket int64) {
 	if n, ok := s.next(); ok {
-		n.SettleNeedsYou(ctx, s.T, ticket)
+		n.settleNumber(ctx, s.T, ticket)
 	}
+}
+
+// settleNumber is refreshWrong for a ticket not read yet.
+func (n NextActions) settleNumber(ctx context.Context, t Forge, number int64) {
+	is, err := t.GetIssue(ctx, number)
+	if err != nil {
+		n.log().Warn("cannot read the ticket for the label", "issue", number, "label", nextactions.LabelNeedsYou, "error", err)
+		return
+	}
+	n.refreshWrong(ctx, t, is)
 }
 
 // labelled brings needs/you in line with the ai/* label that ticket is just got, when that label settles

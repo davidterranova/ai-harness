@@ -374,6 +374,8 @@ const reviewStopAdvice = "the review round cap was reached. Grant more rounds, m
 // expected is the step the ticket's labels and state call for: plain lines, and the keys of its
 // commands, by the first rule of FR-2 of #603 that applies. Whose turn it is comes from the rule
 // the label needs/you follows (standingOf): an ai/* label that waits for a person comes before the others.
+// Where that takes a fact the block has not, in a state with an agent, the block follows the label itself,
+// which the rule set with the facts (TD-6 of #715).
 func (t Ticket) expected(acc map[string]entry) (plain []string, keys []string, label string) {
 	stand := standingOf(t.Open, t.Labels, t.Workflow, t.State)
 	for _, r := range labelRules {
@@ -397,6 +399,8 @@ func (t Ticket) expected(acc map[string]entry) (plain []string, keys []string, l
 		return []string{line}, keys, r.label
 	}
 	switch {
+	case (stand == standAgent || stand == standReview) && !t.has(LabelNeedsYou):
+		return []string{t.waitStep()}, nil, ""
 	case stand == standAgent && t.plans():
 		if _, ok := acc["approve"]; ok {
 			return nil, []string{"approve", "fix"}, ""
@@ -425,8 +429,27 @@ func (t Ticket) expected(acc map[string]entry) (plain []string, keys []string, l
 // engineMergeStep is the merge step of a part whose pull request the engine merges (FR-19 of #688).
 const engineMergeStep = "Wait: 🤖 under `auto`, the engine merges the pull request by itself once its conditions hold (the reviewer approved its head, no person requests changes, CI passed, no CI patch waits, and it merges cleanly)."
 
-// reviewSteps are the steps of rule 7: the CI patches and the opt-in suites the block lists come
-// before the merge (AC-30 of #603); their commands keep their own sections below (A-10).
+// nothingToDoStep is the step of a ticket in a state with an agent that does not wait for a person.
+const nothingToDoStep = "Wait: there is nothing for you to do for now. When your turn comes, the ticket gets the label `needs/you`, and this section names your step."
+
+// waitStep is the step of a ticket in a state with an agent, without the label needs/you.
+func (t Ticket) waitStep() string {
+	if ReviewsWork(t.Workflow, t.State) && t.Autonomy != nil && t.Autonomy.EngineMerges {
+		return t.mergeStep(engineMergeStep)
+	}
+	return nothingToDoStep
+}
+
+// mergeStep is a step that ends with the merge of the pull request, with its outcome.
+func (t Ticket) mergeStep(step string) string {
+	if done, ok := t.Workflow.EventTarget(t.State, "pr_merged"); ok {
+		step += fmt.Sprintf(" **Then:** the ticket goes to **%s**, and no agent runs.", done.Column)
+	}
+	return step
+}
+
+// reviewSteps are the steps of rule 7, for a person: the CI patches and the opt-in suites the block lists
+// come before the merge (AC-30 of #603); their commands keep their own sections below (A-10).
 func (t Ticket) reviewSteps() []string {
 	var out []string
 	for _, p := range t.Patches {
@@ -437,14 +460,7 @@ func (t Ticket) reviewSteps() []string {
 	for _, s := range t.Suites {
 		out = append(out, fmt.Sprintf("Run the opt-in suite `%s` first: then `/ai tests-run %s`, or `/ai dismiss-tests %s <reason>` (see below).", s.Name, s.Name, s.Name))
 	}
-	merge := "Merge the pull request."
-	if t.Autonomy != nil && t.Autonomy.EngineMerges {
-		merge = engineMergeStep
-	}
-	if done, ok := t.Workflow.EventTarget(t.State, "pr_merged"); ok {
-		merge += fmt.Sprintf(" **Then:** the ticket goes to **%s**, and no agent runs.", done.Column)
-	}
-	return append(out, merge)
+	return append(out, t.mergeStep("Merge the pull request."))
 }
 
 // migrateLine names `/ai migrate`, which is rare, once, without listing it (FR-11 of #603).

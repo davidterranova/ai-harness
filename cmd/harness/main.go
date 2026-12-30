@@ -460,9 +460,7 @@ func runDispatch(ctx context.Context, opt options, issue int64, jobTimeout time.
 	if conf.onboarded {
 		d.States = &dispatch.StateRunner{Catalog: conf.cat, Project: conf.proj, Checks: newCheckRunner(sb), Work: work}
 	}
-	n, ticket, ran, err := runSteps(ctx, d, issue)
-	// Whatever the steps gave, and outside them, so that --plan never takes the label for work.
-	d.SettleTickets(ctx, ticket)
+	n, ticket, ran, err := runJob(ctx, d, issue)
 	if err != nil {
 		return err
 	}
@@ -548,6 +546,14 @@ func planDispatch(ctx context.Context, d *dispatch.Service, issue int64, stdout 
 	d.Log.Info("dispatch planned", "issue", issue, "due", due, "step", step, "operation", operation)
 	_, err = fmt.Fprintf(stdout, "due=%t\n", due)
 	return err
+}
+
+// runJob runs the steps of a dispatch, then brings the label needs/you up to date, whatever the steps gave.
+// The label is no step, so that --plan, which runs runSteps, never takes it for work.
+func runJob(ctx context.Context, d *dispatch.Service, issue int64) (answered int, ticket int64, ran bool, err error) {
+	answered, ticket, ran, err = runSteps(ctx, d, issue)
+	d.SettleTickets(ctx, ticket)
+	return answered, ticket, ran, err
 }
 
 // runSteps runs every step of a dispatch: the commands of the issue, then runIssue. It returns the

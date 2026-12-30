@@ -170,6 +170,27 @@ func TestSyncIssueLeavesIgnoredTickets(t *testing.T) {
 	}
 }
 
+// FR-13, TD-5: an agents job ends by bringing the label up to date, also when a step failed. Todo has no
+// agent, so no step touches the ticket.
+func TestADispatchEndsWithNeedsYou(t *testing.T) {
+	for name, failAt := range map[string]int{"the steps pass": 0, "a step fails": 2} {
+		t.Run(name, func(t *testing.T) {
+			e := newPlanEnv(t)
+			e.ticket(5, "todo")
+			if err := e.mem.AddIssueLabels(t.Context(), 5, []string{nextactions.LabelNeedsYou}); err != nil {
+				t.Fatal(err)
+			}
+			e.client = &failing{Memory: e.mem, failAt: failAt}
+			if err := e.dispatch(5, nil); (err != nil) != (failAt > 0) {
+				t.Fatalf("dispatch = %v, want an error: %t", err, failAt > 0)
+			}
+			if needsYou(t, e.mem, 5) {
+				t.Errorf("labels after the job: %v", labelsOf(t, e.mem, 5))
+			}
+		})
+	}
+}
+
 // AC-1, TD-5: the reconcile creates the label with the others, and its sync of each ticket leaves the
 // label to the last step.
 func TestTheTicketSyncsOfTheReconcileLeaveNeedsYou(t *testing.T) {

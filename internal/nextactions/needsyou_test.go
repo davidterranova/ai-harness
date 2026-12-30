@@ -15,14 +15,14 @@ import (
 
 // fakeFacts answers the rule and records what it was asked.
 type fakeFacts struct {
-	starts, pull       bool
-	startsErr, pullErr error
-	asked              []string
+	due, starts, pull bool
+	dueErr, pullErr   error
+	asked             []string
 }
 
-func (f *fakeFacts) AgentStarts(context.Context, forge.Issue, workflow.Workflow, workflow.State) (bool, error) {
+func (f *fakeFacts) AgentDue(context.Context, forge.Issue, workflow.Workflow, workflow.State) (due, starts bool, err error) {
 	f.asked = append(f.asked, "agent")
-	return f.starts, f.startsErr
+	return f.due, f.starts, f.dueErr
 }
 
 func (f *fakeFacts) HasOpenPull(context.Context, int64) (bool, error) {
@@ -80,12 +80,15 @@ func TestWhoseTurnReadsTheFacts(t *testing.T) {
 		want    Turn
 		wantErr bool
 	}{
-		"FR-9: the agent is due":                  {state: "refinement", facts: &fakeFacts{starts: true}, want: TurnOther},
-		"FR-9: the reviewer is due":               {state: "in-review", facts: &fakeFacts{starts: true, pull: true}, want: TurnOther},
+		"FR-9: the agent is due":                  {state: "refinement", facts: &fakeFacts{due: true, starts: true}, want: TurnOther},
+		"FR-9: the reviewer is due":               {state: "in-review", facts: &fakeFacts{due: true, starts: true, pull: true}, want: TurnOther},
+		"EC-15: due, but no job starts it":        {state: "in-progress", facts: &fakeFacts{due: true}, want: TurnPerson},
+		"EC-15: the same in review, with a pull":  {state: "in-review", facts: &fakeFacts{due: true, pull: true}, want: TurnPerson},
+		"rests in review, in a job with agents":   {state: "in-review", facts: &fakeFacts{starts: true, pull: true}, want: TurnUnknown},
 		"FR-5: rests in review, no pull request":  {state: "in-review", facts: &fakeFacts{}, want: TurnPerson},
 		"rests in review with a pull request":     {state: "in-review", facts: &fakeFacts{pull: true}, want: TurnUnknown},
 		"TD-8: rests in progress, whatever pulls": {state: "in-progress", facts: &fakeFacts{pull: true}, want: TurnPerson},
-		"TD-6: the due check fails":               {state: "in-progress", facts: &fakeFacts{startsErr: failed}, want: TurnUnknown, wantErr: true},
+		"TD-6: the due check fails":               {state: "in-progress", facts: &fakeFacts{dueErr: failed}, want: TurnUnknown, wantErr: true},
 		"TD-6: the pull requests cannot be read":  {state: "in-review", facts: &fakeFacts{pullErr: failed}, want: TurnUnknown, wantErr: true},
 		"no facts":                                {state: "in-progress", want: TurnUnknown},
 		"no facts, a queue":                       {state: "todo", want: TurnOther},
@@ -112,6 +115,39 @@ func TestTheBlockFollowsTheRuleOnTwoLabels(t *testing.T) {
 	expected, _ := sections(t, Build(Ticket{Workflow: w, State: st, Open: true, Labels: []string{LabelWorking, LabelFailed}, Plans: planner}))
 	if !strings.Contains(expected, "`ai/failed`: the last run failed") || !strings.Contains(expected, "Also on the ticket: `ai/working`") {
 		t.Errorf("expected section:\n%s", expected)
+	}
+}
+
+// FR-15, TD-6: in a state with an agent, the block names a person's step with the label needs/you, and
+// none without it.
+func TestTheBlockFollowsTheLabel(t *testing.T) {
+	const wait = "- Wait: there is nothing for you to do for now."
+	tests := map[string]struct {
+		state         string
+		merges        bool
+		with, without string
+	}{
+		"Refinement":  {state: "refinement", with: "- `/ai approve`", without: wait},
+		"In Progress": {state: "in-progress", with: "- `/ai retry`", without: wait},
+		"In Review":   {state: "in-review", with: "- Merge the pull request.", without: wait},
+		"In Review, where the engine merges": {state: "in-review", merges: true, with: "- Merge the pull request.",
+			without: "- Wait: 🤖 under `auto`, the engine merges"},
+	}
+	w := feature11(t)
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			st, _ := w.StateByID(tt.state)
+			tk := Ticket{Workflow: w, State: st, Open: true, Plans: planner, Autonomy: &Autonomy{Level: "auto", EngineMerges: tt.merges}}
+			without, _ := sections(t, Build(tk))
+			if !strings.Contains(without, tt.without) || strings.Contains(without, tt.with) || len(commandLines(without)) != 0 {
+				t.Errorf("without the label:\n%s", without)
+			}
+			tk.Labels = []string{LabelNeedsYou}
+			with, _ := sections(t, Build(tk))
+			if !strings.Contains(with, tt.with) || strings.Contains(with, "- Wait") {
+				t.Errorf("with the label:\n%s", with)
+			}
+		})
 	}
 }
 
@@ -253,7 +289,7 @@ func TestSettleLogsAFailure(t *testing.T) {
 	f.fail = nil
 	logs.Reset()
 	setNeedsYou(t, f)
-	n.Facts.(*fakeFacts).startsErr = errors.New("unreachable")
+	n.Facts.(*fakeFacts).dueErr = errors.New("unreachable")
 	settle()
 	if log := logs.String(); !strings.Contains(log, "level=WARN") || !strings.Contains(log, "unreachable") {
 		t.Errorf("log of a failed read:\n%s", log)

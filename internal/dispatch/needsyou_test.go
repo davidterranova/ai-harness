@@ -208,6 +208,13 @@ func TestNeedsYouAfterTheReconcileMadeAnAgentDue(t *testing.T) {
 		t.Run("CI fix round/"+name, func(t *testing.T) {
 			mem, _, svc := ciFixSetup(t, project.AutonomyAuto)
 			svc.LabelJobs, svc.NoAgentsJob = labelJobs, true
+			cfg, err := agent.Load(fsys(map[string]string{
+				"agents/implementer.yaml": "name: implementer\nprompt: p.md\ntools: { allow: [Read, Edit] }\ncan: { open_pr: true }\n",
+			}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			svc.Agents = cfg
 			addCIFixTicket(t, mem, 4, headByImplementer, true)
 			if started, err := svc.StartCIFixes(ctx, nil); err != nil || started != 1 {
 				t.Fatalf("StartCIFixes = %d, %v", started, err)
@@ -234,6 +241,85 @@ func TestNeedsYouAfterTheReconcileMadeAnAgentDue(t *testing.T) {
 				wantNeedsYou(t, e.mem, 4, !labelJobs, "after the reconcile")
 			}
 		})
+		t.Run("deferred reviewer with an open pull request/"+name, func(t *testing.T) {
+			now := at(16, 0)
+			mem, svc, _ := reviewSetup(t, stopsAt(at(16, 50), agent.Result{}))
+			svc.Now, svc.LabelJobs = func() time.Time { return now }, labelJobs
+			addLabel(t, mem, 4, "status/in-review")
+			if _, err := mem.CreatePullRequest(ctx, forge.PullRequest{Head: "ai/4-x", Base: "main", Body: "Closes #4"}); err != nil {
+				t.Fatal(err)
+			}
+			if ran, err := svc.RunState(ctx, 4); err != nil || !ran || !mustIssue(t, mem, 4).HasLabel(labelDeferred) {
+				t.Fatalf("RunState = %t, %v, labels %v", ran, err, mustIssue(t, mem, 4).Labels)
+			}
+			now = at(16, 51)
+			if woke, err := WakeDeferred(ctx, mem, svc.Bot, now, svc.Log); err != nil || woke != 1 {
+				t.Fatalf("wake = %d, %v", woke, err)
+			}
+			for range 2 {
+				settleReconcile(t, svc)
+				wantNeedsYou(t, mem, 4, !labelJobs, "after the reconcile")
+			}
+			svc.setAgentLabel(ctx, 4, labelWorking)
+			wantNeedsYou(t, mem, 4, false, "once a run started")
+		})
+	}
+}
+
+// refusedClose is a platform that refuses each close, such as for a blocker added since the engine looked.
+type refusedClose struct{ *forge.Memory }
+
+func (refusedClose) CloseIssue(context.Context, int64) error { return forge.ErrBlocked }
+
+// FR-13, TD-5: a ticket the engine moved to Done, whose close the platform refuses, loses the label in the
+// same step, so also in sync-pull, which settles no ticket at its end.
+func TestNeedsYouWhenTheCloseIsRefused(t *testing.T) {
+	ctx := context.Background()
+	for name, tt := range map[string]struct {
+		number int64
+		act    func(*forge.Memory, PartsDone) error
+	}{
+		"a merged part": {6, func(mem *forge.Memory, pd PartsDone) error {
+			mem.Pulls = append(mem.Pulls, forge.PullRequest{Number: 901, Head: "ai/6-x", Base: "ai/5-parent", Merged: true})
+			return pd.AfterMerge(ctx, 901)
+		}},
+		"a split ticket": {5, func(mem *forge.Memory, pd PartsDone) error {
+			mem.SetOpen(6, false)
+			return pd.AfterClose(ctx, 6)
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			mem, pd := splitFixture(t)
+			addPart(t, mem, 6, 5, true)
+			pd.T = refusedClose{mem}
+			pd.Next = &NextActions{Catalog: pd.Catalog, Bot: mem.Bot, Log: pd.Log}
+			setNeedsYou(t, mem, tt.number)
+			if err := tt.act(mem, pd); err != nil {
+				t.Fatal(err)
+			}
+			if open, label := state(t, mem, tt.number); !open || label != "status/done" {
+				t.Fatalf("ticket open %t in %s, want open in Done", open, label)
+			}
+			wantNeedsYou(t, mem, tt.number, false, "after the refused close")
+		})
+	}
+}
+
+// FR-15, TD-6: the block follows the label while the answer is unknown, and the last step of the reconcile
+// writes it again when it changes the label.
+func TestTheReconcileRefreshesTheBlockWithTheLabel(t *testing.T) {
+	const wait = "- Wait: there is nothing for you to do for now."
+	mem, svc := restingInArchitecture(t, nil)
+	n, _ := svc.next()
+	n.Facts = nil // as without the agents' config: the label stays as it is
+	n.Sync(context.Background(), mem, 5)
+	if blk := descriptionBlock(t, mem, 5); !strings.Contains(blk, wait) {
+		t.Fatalf("block without the label:\n%s", blk)
+	}
+	settleReconcile(t, svc)
+	wantNeedsYou(t, mem, 5, true, "after the reconcile")
+	if blk := descriptionBlock(t, mem, 5); strings.Contains(blk, wait) {
+		t.Errorf("block with the label:\n%s", blk)
 	}
 }
 

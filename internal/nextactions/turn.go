@@ -30,8 +30,9 @@ const (
 // Facts answers what the ticket itself does not say. It never writes. The dispatch package implements it
 // (Service.TurnFacts), with the checks the engine acts on.
 type Facts interface {
-	// AgentStarts tells whether the agent of the ticket's state st is due and a job will start it.
-	AgentStarts(ctx context.Context, is forge.Issue, w workflow.Workflow, st workflow.State) (bool, error)
+	// AgentDue tells whether the agent of the ticket's state st is due and, when it is, whether a job
+	// will start it.
+	AgentDue(ctx context.Context, is forge.Issue, w workflow.Workflow, st workflow.State) (due, starts bool, err error)
 	// HasOpenPull tells whether an open pull request implements the ticket.
 	HasOpenPull(ctx context.Context, ticket int64) (bool, error)
 }
@@ -125,14 +126,15 @@ func whoseTurn(ctx context.Context, is forge.Issue, w workflow.Workflow, st work
 	if facts == nil {
 		return TurnUnknown, "the agents are not loaded", nil
 	}
-	starts, err := facts.AgentStarts(ctx, is, w, st)
-	if err != nil {
+	due, starts, err := facts.AgentDue(ctx, is, w, st)
+	switch {
+	case err != nil:
 		return TurnUnknown, "", fmt.Errorf("whether the %s agent is due: %w", st.OnEnter.Agent, err)
-	}
-	if starts {
+	case due && starts:
 		return TurnOther, fmt.Sprintf("the %s agent is due", st.OnEnter.Agent), nil
-	}
-	if !ReviewsWork(w, st) {
+	case due: // whether or not a pull request is open (EC-15 of #715)
+		return TurnPerson, fmt.Sprintf("the %s agent is due, but no job will start it", st.OnEnter.Agent), nil
+	case !ReviewsWork(w, st):
 		return TurnPerson, fmt.Sprintf("no %s run is due in %s", st.OnEnter.Agent, st.Column), nil
 	}
 	pull, err := facts.HasOpenPull(ctx, is.Number)
