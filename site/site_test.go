@@ -3,6 +3,7 @@
 package site
 
 import (
+	"crypto/sha256"
 	"fmt"
 	"io/fs"
 	"net/url"
@@ -399,7 +400,12 @@ func TestAnchors(t *testing.T) {
 	}
 }
 
-var cssLoadRE = regexp.MustCompile(`(?i)@import|url\(`)
+var (
+	cssLoadRE = regexp.MustCompile(`(?i)@import|url\(`)
+	// fetchMethodRE is the definition of a method, not a call: fetch(a,b){
+	fetchMethodRE = regexp.MustCompile(`fetch\([\w$]+(?:,[\w$]+)*\)\{`)
+	loadCallRE    = regexp.MustCompile(`(?:^|[^.\w$])(?:fetch|import)\(|(?:window|globalThis|self)\.fetch|importScripts|XMLHttpRequest|WebSocket|EventSource|sendBeacon|new (?:Worker|Image|FontFace)\b|createElement\(["'](?:script|link|img|iframe)`)
+)
 
 // AC-6: the pages load only files of the site, and the style sheet loads nothing.
 func TestNothingIsLoadedFromAnotherHost(t *testing.T) {
@@ -420,6 +426,13 @@ func TestNothingIsLoadedFromAnotherHost(t *testing.T) {
 		t.Errorf("the style sheet loads a resource: %s", m)
 	}
 	for name, text := range files {
+		if strings.HasPrefix(name, "mermaid/") {
+			// Its text holds addresses (licences, examples) and methods named fetch, but no way to load.
+			if m := loadCallRE.FindString(fetchMethodRE.ReplaceAllString(text, "")); m != "" {
+				t.Errorf("%s can make a request: %q", name, m)
+			}
+			continue
+		}
 		if path.Ext(name) == ".js" && regexp.MustCompile(`https?:|fetch|import|XMLHttpRequest`).MatchString(text) {
 			t.Errorf("%s makes a request", name)
 		}
@@ -509,6 +522,121 @@ func TestScrollAreas(t *testing.T) {
 	}
 	if !regexp.MustCompile(`(?s)\.scroll \{[^}]*overflow-x: auto`).MatchString(css(t, files)) {
 		t.Error("an area does not scroll on its own")
+	}
+}
+
+var mermaidBlockRE = regexp.MustCompile("(?ms)^```mermaid\n(.*?)^```$")
+
+// asset gives the name and the text of the only built file whose name starts with prefix.
+func asset(t *testing.T, files map[string]string, prefix string) (string, string) {
+	t.Helper()
+	var names []string
+	for name := range files {
+		if strings.HasPrefix(name, prefix) {
+			names = append(names, name)
+		}
+	}
+	if len(names) != 1 {
+		t.Fatalf("the site holds %q, want one file %s…", names, prefix)
+	}
+	return names[0], files[names[0]]
+}
+
+// AC-6 of #764: a page loads Mermaid, from the site, when it holds a diagram and only then.
+func TestMermaidIsLoadedOnPagesWithADiagram(t *testing.T) {
+	files := build(t, nil)
+	library, _ := asset(t, files, "mermaid/")
+	loader, _ := asset(t, files, "js/diagrams.")
+	withDiagram := map[string]bool{}
+	for _, source := range references(t) {
+		withDiagram[output(source)] = mermaidBlockRE.MatchString(read(t, source))
+	}
+	loaded := 0
+	for _, name := range htmlPages(files) {
+		var got, want []string
+		for _, s := range all(page(t, files, name), tag("script")) {
+			if src := attr(s, "src"); !strings.HasPrefix(src, "/js/site.") {
+				got = append(got, src)
+			}
+		}
+		if withDiagram[name] {
+			loaded++
+			want = []string{"/" + library, "/" + loader} // the loader needs the library
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("%s loads %q for its diagrams, want %q", name, got, want)
+		}
+	}
+	if loaded == 0 {
+		t.Error("no page holds a diagram")
+	}
+}
+
+// AC-11 of #764: each diagram of the reference is in its page as written, in an area named as a diagram.
+func TestDiagramSourceIsInThePage(t *testing.T) {
+	files := build(t, nil)
+	for _, source := range references(t) {
+		blocks := mermaidBlockRE.FindAllStringSubmatch(read(t, source), -1)
+		codes := all(page(t, files, output(source)), class("language-mermaid"))
+		if len(codes) != len(blocks) {
+			t.Errorf("%s: the page holds %d diagrams, want %d", source, len(codes), len(blocks))
+			continue
+		}
+		for i, code := range codes {
+			if code.FirstChild == nil || strings.TrimSpace(code.FirstChild.Data) != strings.TrimSpace(blocks[i][1]) {
+				t.Errorf("%s: diagram %d is not in the page as written", source, i+1)
+			}
+			if area := code.Parent.Parent; !class("scroll")(area) || attr(area, "tabindex") != "0" ||
+				!strings.HasPrefix(attr(area, "aria-label"), "Diagram: ") {
+				t.Errorf("%s: diagram %d is in no named area that takes focus", source, i+1)
+			}
+		}
+	}
+}
+
+// AC-11 of #764: the colours of a diagram are those of the palette, which has a light and a dark set, and
+// a change of mode draws again. No browser runs here, so this reads the script.
+func TestDiagramsAreDrawnInTheColoursOfTheMode(t *testing.T) {
+	files := build(t, nil)
+	_, script := asset(t, files, "js/diagrams.")
+	sets := regexp.MustCompile(`(?s):root \{.*?\}`).FindAllString(css(t, files), -1)
+	if len(sets) != 2 {
+		t.Fatalf("found %d palettes, want a light and a dark one", len(sets))
+	}
+	names := regexp.MustCompile(`colour\("(--[\w-]+)"\)`).FindAllStringSubmatch(script, -1)
+	if len(names) == 0 {
+		t.Error("the script reads no colour of the palette")
+	}
+	for _, name := range names {
+		for i, set := range sets {
+			if !strings.Contains(set, name[1]+": #") {
+				t.Errorf("palette %d has no %s, which a diagram uses", i, name[1])
+			}
+		}
+	}
+	if m := regexp.MustCompile(`#[0-9a-fA-F]{3,8}\b|rgb|hsl`).FindString(script); m != "" {
+		t.Errorf("the script holds a colour of its own: %q", m)
+	}
+	for _, want := range []string{
+		`matchMedia("(prefers-color-scheme: dark)")`, `addEventListener("change", drawDiagrams)`,
+		`securityLevel: "strict"`, `startOnLoad: false`, `style.maxWidth = "none"`,
+	} {
+		if !strings.Contains(script, want) {
+			t.Errorf("the script lacks %s", want)
+		}
+	}
+}
+
+// The record beside the Mermaid file names the file that the site serves.
+func TestMermaidFileIsTheRecordedOne(t *testing.T) {
+	_, library := asset(t, build(t, nil), "mermaid/")
+	record := read(t, "site/assets/mermaid/README.md")
+	if sum := fmt.Sprintf("%x", sha256.Sum256([]byte(library))); !strings.Contains(record, "| SHA-256 | `"+sum+"` |") {
+		t.Errorf("the record does not hold the SHA-256 of the file, %s", sum)
+	}
+	version := regexp.MustCompile(`\| Version \| (\S+) \|`).FindStringSubmatch(record)
+	if version == nil || !strings.Contains(library, `"`+version[1]+`"`) {
+		t.Errorf("the file is not of the recorded version %q", version)
 	}
 }
 

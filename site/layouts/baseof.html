@@ -34,5 +34,11 @@
   <p>Release {{ partialCached "release.html" . }} · <a href="{{ site.Params.releases }}">All releases</a></p>
   <p><a href="{{ site.Params.source }}">Source on GitHub</a></p>
 </footer>
+{{/* Here and not in the head: the page above must be rendered to know that it holds a diagram. */ -}}
+{{ if .Store.Get "diagram" -}}
+{{ range slice "mermaid/mermaid.min.js" "js/diagrams.js" -}}
+<script src="{{ (resources.Get . | fingerprint).RelPermalink }}" defer></script>
+{{ end -}}
+{{ end -}}
 </body>
 </html>
