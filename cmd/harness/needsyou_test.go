@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
+	"fmt"
 	"log/slog"
 	"slices"
 	"strings"
@@ -12,6 +14,7 @@ import (
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/boardsync"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/nextactions"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/project"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
 )
 
@@ -111,6 +114,55 @@ func TestSyncIssueSetsNeedsYou(t *testing.T) {
 				changes := strings.Count(logs.String(), "msg=\"label updated\"")
 				if want := map[bool]int{true: 0, false: 1}[had == tt.want]; changes != want {
 					t.Errorf("%d log entries on the label, want %d:\n%s", changes, want, logs)
+				}
+			})
+		}
+	}
+}
+
+// noActions is a platform where the bot may not read the CI, such as a GitHub App without the Actions
+// permission.
+type noActions struct{ *forge.Memory }
+
+func (noActions) CommitRuns(context.Context, string) ([]forge.Run, error) {
+	return nil, errors.New("runs: 403 Resource not accessible by integration")
+}
+
+// AC-21 of #728, EC-4, NFR-3: in review, the sync decides the label from the CI; when that cannot be read, the
+// labels stay, the cause is logged and the sync succeeds.
+func TestSyncIssueInReview(t *testing.T) {
+	const branch = "ai/4-x"
+	ctx := context.Background()
+	for _, readable := range []bool{true, false} {
+		for _, had := range []bool{false, true} {
+			t.Run(fmt.Sprintf("CI readable %t, with the label %t", readable, had), func(t *testing.T) {
+				mem, svc, logs := syncSetup(t)
+				cat, proj, agents := blockFixture(t)
+				proj.Autonomy = project.AutonomyStandard
+				var client forge.Forge = mem
+				if !readable {
+					client = noActions{mem}
+				}
+				svc.Facts = turnFacts(client, cat, proj, agents, mem.Bot, true, func(string) string { return "" }, slog.New(slog.NewTextHandler(logs, nil)))
+				labels := []string{"workflow/feature@11", "status/in-review"}
+				if had {
+					if _, err := mem.EnsureLabel(ctx, nextactions.NeedsYouSpec); err != nil {
+						t.Fatal(err)
+					}
+					labels = append(labels, nextactions.LabelNeedsYou)
+				}
+				mem.AddIssue(4, true, labels...)
+				mem.AddComment(4, "ai-bot", fmt.Sprintf("done\n\n%sagent=reviewer entry=%d round=1 -->", nextactions.RunTagPrefix, mem.Events[4][1].ID))
+				mem.SetFile(branch, "a.go", "package a")
+				if _, err := mem.CreatePullRequest(ctx, forge.PullRequest{Head: branch, Base: "main", Body: "Closes #4"}); err != nil {
+					t.Fatal(err)
+				}
+				syncTicket(t, svc, 4, "")
+				if want := readable || had; needsYou(t, mem, 4) != want {
+					t.Errorf("needs/you = %t, want %t\n%s", !want, want, logs)
+				}
+				if warned := strings.Contains(logs.String(), "level=WARN") && strings.Contains(logs.String(), "runs: 403"); warned == readable {
+					t.Errorf("cause logged: %t\n%s", warned, logs)
 				}
 			})
 		}

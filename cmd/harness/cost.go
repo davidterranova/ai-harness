@@ -79,8 +79,8 @@ func approvalReader(client forge.Forge, cat workflow.Catalog, proj project.Confi
 func turnFacts(client forge.Forge, cat workflow.Catalog, proj project.Config, agents agent.Config, bot string, starts bool, getenv func(string) string, log *slog.Logger) nextactions.Facts {
 	svc := &dispatch.Service{
 		T: client, Agents: agents, Bot: bot, Log: log, Repo: client.Repo(),
-		AllowedUsers: allowedUsers(getenv),
-		States:       &dispatch.StateRunner{Catalog: cat, Project: proj},
+		AllowedUsers: allowedUsers(getenv), LabelJobs: startsLabelJobs(client.Kind()),
+		States: &dispatch.StateRunner{Catalog: cat, Project: proj},
 	}
 	return svc.TurnFacts(starts)
 }

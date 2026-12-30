@@ -278,32 +278,38 @@ func ciVerdict(runs []forge.Run) ciOutcome {
 // ciNone, not reported yet (#694). The branch of a fork is not read, so its CI is never absent. What cannot
 // be read is an error, never a result.
 func (s *Service) headCI(ctx context.Context, pr forge.PullRequest, sha string) (ciResult, error) {
+	v, err := s.headOutcome(ctx, pr, sha)
+	return v.result, err
+}
+
+// headOutcome is headCI with the whole outcome of the runs.
+func (s *Service) headOutcome(ctx context.Context, pr forge.PullRequest, sha string) (ciOutcome, error) {
 	runs, err := s.T.CommitRuns(ctx, sha)
 	if err != nil {
-		return ciNone, fmt.Errorf("list the CI runs of %s: %w", shortSHA(sha), err)
+		return ciOutcome{}, fmt.Errorf("list the CI runs of %s: %w", shortSHA(sha), err)
 	}
 	v := ciVerdict(runs)
 	if !v.noRun || pr.Fork {
-		return v.result, nil
+		return v, nil
 	}
 	files, err := s.T.WorkflowFiles(ctx, pr.Head)
 	if err != nil {
-		return ciNone, fmt.Errorf("read the workflow files of %s: %w", pr.Head, err)
+		return ciOutcome{}, fmt.Errorf("read the workflow files of %s: %w", pr.Head, err)
 	}
-	result := ciAbsent
+	v.result = ciAbsent
 	for _, f := range files {
 		if ciruns.IsEngineWorkflow(f.Name) {
 			continue
 		}
 		starts, err := startsForPull(f, pr.Head, pr.Base)
 		if err != nil {
-			return ciNone, err
+			return ciOutcome{}, err
 		}
 		if starts {
-			result = ciNone // go on: a later file that cannot be read is still an error
+			v.result = ciNone // go on: a later file that cannot be read is still an error
 		}
 	}
-	return result, nil
+	return v, nil
 }
 
 // ciJob is a failed job, named in the comments of the automatic round (no log is read, NFR-1).
@@ -398,90 +404,126 @@ func (s *Service) StartCIFixes(ctx context.Context, open OpenCopy) (int, error) 
 	return started, errors.Join(errs...)
 }
 
-// ciFixTicket checks one ticket, the checks that read no CI first (NFR-1), and starts its round when
-// its head failed. It reports whether a round started, and the head it read ("" before it read one),
-// which the caller logs with an error.
+// ciFixPlan is what the check of a ticket found: what the step does about the head.
+type ciFixPlan struct {
+	c ciFixCandidate
+	// outcome is the record the step writes: ciFixRound starts a round, the others only comment. "" when
+	// the step writes nothing.
+	outcome string
+	// why says why a failed head gets no round, "" when that is worth no line. held tells a passing hold.
+	why  string
+	held bool
+	// jobs are the failed jobs, and pending the waiting CI handoffs, for the comment.
+	jobs    []ciJob
+	pending []cihandoff.Pending
+}
+
+// ciFixUnread is a failed read that leaves a ticket to the next reconcile: the step logs it, and does not
+// fail for it (EC-6). args are more fields of the log.
+type ciFixUnread struct {
+	what string
+	err  error
+	args []any
+}
+
+func (e *ciFixUnread) Error() string { return e.what + ": " + e.err.Error() }
+func (e *ciFixUnread) Unwrap() error { return e.err }
+
+// ciFixTicket checks one ticket and starts its round when its head failed. It reports whether a round
+// started, and the head it read ("" before it read one), which the caller logs with an error.
 func (s *Service) ciFixTicket(ctx context.Context, is forge.Issue, lazy *lazyCopy) (started bool, head string, err error) {
-	n := is.Number
-	w, state, ok := s.currentState(is)
-	if !ok {
+	p, err := s.ciFixCheck(ctx, is, lazy)
+	head = p.c.sha
+	var unread *ciFixUnread
+	if errors.As(err, &unread) {
+		args := append([]any{"issue", is.Number, "head", head}, unread.args...)
+		s.Log.Warn("CI fix: "+unread.what, append(args, "error", unread.err)...)
 		return false, head, nil
 	}
-	back, ok := w.ReworkTarget(state)
-	if !ok || inSplit(w, state) || heldByLabel(is) != "" {
-		return false, head, nil
-	}
-	comments, err := s.T.ListComments(ctx, n)
 	if err != nil {
-		return false, head, fmt.Errorf("list comments of #%d: %w", n, err)
-	}
-	if auto, err := s.autoLevel(ctx, n, comments); err != nil || !auto {
 		return false, head, err
 	}
-	pr, err := s.pullForIssue(ctx, n)
-	if errors.Is(err, forge.ErrNotFound) {
-		return false, head, nil
-	}
-	if err != nil {
-		return false, head, fmt.Errorf("pull request of #%d: %w", n, err)
-	}
-	if pr.Fork {
-		return false, head, nil
-	}
-	if _, parent, err := s.fixablePull(ctx, n, w, state, pr); err != nil || parent {
-		return false, head, err // a split ticket's parent pull request: `/ai fix` there needs text (EC-12)
-	}
-	sha, err := s.T.BranchHead(ctx, pr.Head)
-	if err != nil {
-		s.Log.Warn("CI fix: cannot read the head of the pull request", "issue", n, "branch", pr.Head, "error", err)
-		return false, head, nil
-	}
-	head = strings.ToLower(sha)
-	c := ciFixCandidate{is: is, w: w, state: state, back: back, pr: pr, sha: head, history: readCIFixHistory(comments, s.Bot, n)}
-	if c.history.acted[head] {
-		return false, head, nil
-	}
-	started, err = s.ciFixHead(ctx, c, comments, lazy)
+	started, err = s.actOnFailedHead(ctx, p)
 	return started, head, err
 }
 
+// ciFixCheck decides, only by reading, what the step does about a ticket; the label needs/you reads it too
+// (turnFacts). The checks that read no CI come first (NFR-1).
+func (s *Service) ciFixCheck(ctx context.Context, is forge.Issue, lazy *lazyCopy) (ciFixPlan, error) {
+	n := is.Number
+	w, state, ok := s.currentState(is)
+	if !ok {
+		return ciFixPlan{}, nil
+	}
+	back, ok := w.ReworkTarget(state)
+	if !ok || inSplit(w, state) || heldByLabel(is) != "" {
+		return ciFixPlan{}, nil
+	}
+	comments, err := s.T.ListComments(ctx, n)
+	if err != nil {
+		return ciFixPlan{}, fmt.Errorf("list comments of #%d: %w", n, err)
+	}
+	if auto, err := s.autoLevel(ctx, n, comments); err != nil || !auto {
+		return ciFixPlan{}, err
+	}
+	pr, err := s.pullForIssue(ctx, n)
+	if errors.Is(err, forge.ErrNotFound) {
+		return ciFixPlan{}, nil
+	}
+	if err != nil {
+		return ciFixPlan{}, fmt.Errorf("pull request of #%d: %w", n, err)
+	}
+	if pr.Fork {
+		return ciFixPlan{}, nil
+	}
+	if _, parent, err := s.fixablePull(ctx, n, w, state, pr); err != nil || parent {
+		return ciFixPlan{}, err // a split ticket's parent pull request: `/ai fix` there needs text (EC-12)
+	}
+	sha, err := s.T.BranchHead(ctx, pr.Head)
+	if err != nil {
+		return ciFixPlan{}, &ciFixUnread{what: "cannot read the head of the pull request", err: err, args: []any{"branch", pr.Head}}
+	}
+	p := ciFixPlan{c: ciFixCandidate{is: is, w: w, state: state, back: back, pr: pr, sha: strings.ToLower(sha), history: readCIFixHistory(comments, s.Bot, n)}}
+	if p.c.history.acted[p.c.sha] {
+		return p, nil
+	}
+	err = s.ciFixHead(ctx, &p, comments, lazy)
+	return p, err
+}
+
 // ciFixHead goes on with a ticket whose head no ci-fix record names: when the head failed CI, it checks
-// the row of rounds, the holds and, last, what a person's head holds, then acts (TD-10 of #658).
-func (s *Service) ciFixHead(ctx context.Context, c ciFixCandidate, comments []forge.Comment, lazy *lazyCopy) (bool, error) {
-	n := c.is.Number
+// the row of rounds, the holds and, last, what a person's head holds (TD-10 of #658).
+func (s *Service) ciFixHead(ctx context.Context, p *ciFixPlan, comments []forge.Comment, lazy *lazyCopy) error {
+	c := &p.c
 	runs, err := s.T.CommitRuns(ctx, c.sha)
 	if err != nil {
-		s.Log.Warn("CI fix: cannot list the CI runs of the head", "issue", n, "head", c.sha, "error", err)
-		return false, nil
+		return &ciFixUnread{what: "cannot list the CI runs of the head", err: err}
 	}
 	v := ciVerdict(runs)
 	if v.result != ciFailed || !v.ended {
-		return false, nil
+		return nil
 	}
 	c.failed = v.failed
 	last, ok := c.history.lastPush(c.sha)
 	if !ok {
-		s.logNoCIFix(c, "the engine pushed no head of this ticket")
-		return false, nil
+		p.why = "the engine pushed no head of this ticket"
+		return nil
 	}
 	c.last = last
 	row, err := s.ciFixRow(ctx, c.history)
 	if err != nil {
-		s.Log.Warn("CI fix: cannot count the automatic rounds in a row", "issue", n, "head", c.sha, "error", err)
-		return false, nil
+		return &ciFixUnread{what: "cannot count the automatic rounds in a row", err: err}
 	}
 	if row >= maxCIFixRounds {
-		s.logNoCIFix(c, fmt.Sprintf("%d automatic rounds in a row", row))
-		return false, nil
+		p.why = fmt.Sprintf("%d automatic rounds in a row", row)
+		return nil
 	}
 	c.round = row + 1
-	if why, err := s.ciFixHold(ctx, c, comments); err != nil || why != "" {
-		if why != "" {
-			s.Log.Info("CI fix round held", "issue", n, "head", c.sha, "reason", why)
-		}
-		return false, err
+	if p.why, err = s.ciFixHold(ctx, *c, comments); err != nil || p.why != "" {
+		p.held = true
+		return err
 	}
-	return s.actOnFailedHead(ctx, c, lazy)
+	return s.ciFixOutcome(ctx, p, lazy)
 }
 
 // logNoCIFix logs why a failed head gets no automatic round (NFR-6 of #658).
@@ -591,48 +633,64 @@ func (s *Service) reviewDue(ctx context.Context, c ciFixCandidate, comments []fo
 	return true, nil
 }
 
-// actOnFailedHead reads the failed jobs and the waiting handoffs, checks what a person's head holds, then
-// starts the round or posts the D13 comment (FR-8). A failed read starts nothing and writes nothing
-// (EC-6). Nothing is written about a person's head before the check has answered (TD-10 of #658).
-func (s *Service) actOnFailedHead(ctx context.Context, c ciFixCandidate, lazy *lazyCopy) (bool, error) {
-	n := c.is.Number
-	jobs, err := s.ciFailedJobs(ctx, c.failed)
-	if err != nil {
-		s.Log.Warn("CI fix: cannot list the failed jobs of the head", "issue", n, "head", c.sha, "error", err)
-		return false, nil
+// ciFixOutcome reads the failed jobs and the waiting handoffs, and checks what a person's head holds, to
+// settle what the step writes: a round, or a comment (FR-8). A failed read settles nothing (EC-6): the
+// next reconcile checks again (EC-13 of #658).
+func (s *Service) ciFixOutcome(ctx context.Context, p *ciFixPlan, lazy *lazyCopy) (err error) {
+	c := p.c
+	if p.jobs, err = s.ciFailedJobs(ctx, c.failed); err != nil {
+		return &ciFixUnread{what: "cannot list the failed jobs of the head", err: err}
 	}
-	pending, err := s.waitingHandoffs(ctx, c.pr)
-	if err != nil {
-		s.Log.Warn("CI fix: cannot read the CI handoffs of the pull request", "issue", n, "head", c.sha, "error", err)
-		return false, nil
+	if p.pending, err = s.waitingHandoffs(ctx, c.pr); err != nil {
+		return &ciFixUnread{what: "cannot read the CI handoffs of the pull request", err: err}
 	}
-	held := d13Held(pending, c.failed)
-	if held && !c.ownHead() {
-		s.logNoCIFix(c, "waiting CI handoff")
-		return false, nil
-	}
-	if held {
-		posted, err := s.claimCIFix(ctx, c, ciFixHandoff, handoffHoldBody(c, jobs, pending))
-		if posted {
-			s.Log.Info("CI fix round held by a waiting CI handoff: comment posted", "issue", n, "head", c.sha, "reason", "waiting CI handoff", "handoffs", len(pending))
+	if d13Held(p.pending, c.failed) {
+		p.why = "waiting CI handoff"
+		if c.ownHead() {
+			p.outcome = ciFixHandoff
 		}
-		return false, err
+		return nil
 	}
 	if !c.ownHead() {
 		only, err := lazy.OnlyMergesBase(ctx, c.pr.Head, c.pr.Base, c.last.sha, c.sha)
-		if err != nil { // no record: the next reconcile checks again (EC-13 of #658)
-			s.Log.Warn("CI fix: cannot tell whether the head only merges the base", "issue", n, "head", c.sha, "engine_head", c.last.sha, "error", err)
-			return false, nil
+		if err != nil {
+			return &ciFixUnread{what: "cannot tell whether the head only merges the base", err: err, args: []any{"engine_head", c.last.sha}}
 		}
 		if !only {
-			posted, err := s.claimCIFix(ctx, c, ciFixOwnCommits, ownCommitsBody(c, jobs))
-			if posted {
-				s.logNoCIFix(c, "the head holds commits other than merges of the base")
-			}
-			return false, err
+			p.outcome, p.why = ciFixOwnCommits, "the head holds commits other than merges of the base"
+			return nil
 		}
 	}
-	started, err := s.claimCIFix(ctx, c, ciFixRound, s.ciFixRoundBody(c, jobs))
+	p.outcome = ciFixRound
+	return nil
+}
+
+// actOnFailedHead does what the check of a ticket settled: it starts the round, posts a comment, or logs
+// why there is neither.
+func (s *Service) actOnFailedHead(ctx context.Context, p ciFixPlan) (bool, error) {
+	c, n := p.c, p.c.is.Number
+	switch p.outcome {
+	case "":
+		if p.held && p.why != "" {
+			s.Log.Info("CI fix round held", "issue", n, "head", c.sha, "reason", p.why)
+		} else if p.why != "" {
+			s.logNoCIFix(c, p.why)
+		}
+		return false, nil
+	case ciFixHandoff:
+		posted, err := s.claimCIFix(ctx, c, ciFixHandoff, handoffHoldBody(c, p.jobs, p.pending))
+		if posted {
+			s.Log.Info("CI fix round held by a waiting CI handoff: comment posted", "issue", n, "head", c.sha, "reason", p.why, "handoffs", len(p.pending))
+		}
+		return false, err
+	case ciFixOwnCommits:
+		posted, err := s.claimCIFix(ctx, c, ciFixOwnCommits, ownCommitsBody(c, p.jobs))
+		if posted {
+			s.logNoCIFix(c, p.why)
+		}
+		return false, err
+	}
+	started, err := s.claimCIFix(ctx, c, ciFixRound, s.ciFixRoundBody(c, p.jobs))
 	if started {
 		s.Log.Info("CI fix round started by the engine", "issue", n, "head", c.sha, "reason", "CI failed", "to", c.back.ID, "failed_workflows", len(c.failed), "round", c.round)
 	}

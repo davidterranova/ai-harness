@@ -15,9 +15,14 @@ import (
 
 // fakeFacts answers the rule and records what it was asked.
 type fakeFacts struct {
-	due, starts, pull bool
-	dueErr, pullErr   error
-	asked             []string
+	due, starts, pull  bool
+	step, waits        string
+	ci                 CI
+	conflict           bool
+	dueErr, pullErr    error
+	stepErr, waitsErr  error
+	ciErr, conflictErr error
+	asked              []string
 }
 
 func (f *fakeFacts) AgentDue(context.Context, forge.Issue, workflow.Workflow, workflow.State) (due, starts bool, err error) {
@@ -25,9 +30,29 @@ func (f *fakeFacts) AgentDue(context.Context, forge.Issue, workflow.Workflow, wo
 	return f.due, f.starts, f.dueErr
 }
 
-func (f *fakeFacts) HasOpenPull(context.Context, int64) (bool, error) {
+func (f *fakeFacts) OpenPull(context.Context, int64) (forge.PullRequest, bool, error) {
 	f.asked = append(f.asked, "pull")
-	return f.pull, f.pullErr
+	return forge.PullRequest{Number: 9, Open: f.pull}, f.pull, f.pullErr
+}
+
+func (f *fakeFacts) EngineStep(context.Context, forge.Issue, forge.PullRequest) (string, error) {
+	f.asked = append(f.asked, "step")
+	return f.step, f.stepErr
+}
+
+func (f *fakeFacts) PullWaits(context.Context, forge.PullRequest) (string, error) {
+	f.asked = append(f.asked, "waits")
+	return f.waits, f.waitsErr
+}
+
+func (f *fakeFacts) PullCI(context.Context, forge.PullRequest) (CI, error) {
+	f.asked = append(f.asked, "ci")
+	return f.ci, f.ciErr
+}
+
+func (f *fakeFacts) PullConflicts(context.Context, int64, forge.PullRequest) (bool, error) {
+	f.asked = append(f.asked, "conflict")
+	return f.conflict, f.conflictErr
 }
 
 // AC-2, AC-7, AC-12, AC-17 and NFR-5 of #715: every state of every published version, with no ai/* label
@@ -84,9 +109,8 @@ func TestWhoseTurnReadsTheFacts(t *testing.T) {
 		"FR-9: the reviewer is due":               {state: "in-review", facts: &fakeFacts{due: true, starts: true, pull: true}, want: TurnOther},
 		"EC-15: due, but no job starts it":        {state: "in-progress", facts: &fakeFacts{due: true}, want: TurnPerson},
 		"EC-15: the same in review, with a pull":  {state: "in-review", facts: &fakeFacts{due: true, pull: true}, want: TurnPerson},
-		"rests in review, in a job with agents":   {state: "in-review", facts: &fakeFacts{starts: true, pull: true}, want: TurnUnknown},
+		"rests in review, in a job with agents":   {state: "in-review", facts: &fakeFacts{starts: true, pull: true, ci: CIOver}, want: TurnPerson},
 		"FR-5: rests in review, no pull request":  {state: "in-review", facts: &fakeFacts{}, want: TurnPerson},
-		"rests in review with a pull request":     {state: "in-review", facts: &fakeFacts{pull: true}, want: TurnUnknown},
 		"TD-8: rests in progress, whatever pulls": {state: "in-progress", facts: &fakeFacts{pull: true}, want: TurnPerson},
 		"TD-6: the due check fails":               {state: "in-progress", facts: &fakeFacts{dueErr: failed}, want: TurnUnknown, wantErr: true},
 		"TD-6: the pull requests cannot be read":  {state: "in-review", facts: &fakeFacts{pullErr: failed}, want: TurnUnknown, wantErr: true},
@@ -104,6 +128,102 @@ func TestWhoseTurnReadsTheFacts(t *testing.T) {
 				t.Errorf("whoseTurn = %v, %v; want %v, error %t", got, err, tt.want, tt.wantErr)
 			}
 		})
+	}
+}
+
+// TD-7, NFR-1: the lines of the rule in review with an open pull request, in their order. Each reads only
+// the facts up to the line that applies, and a fact that cannot be read leaves the answer unknown.
+func TestWhoseTurnInReview(t *testing.T) {
+	failed := errors.New("unreachable")
+	tests := map[string]struct {
+		facts fakeFacts
+		want  Turn
+		asked []string
+		fails bool
+	}{
+		"FR-10: an engine step comes before a patch": {fakeFacts{step: "a CI fix round", waits: "a CI patch", ci: CIOver}, TurnOther, []string{"step"}, false},
+		"FR-6: a patch waits while CI runs":          {fakeFacts{waits: "a CI patch", ci: CIRunning}, TurnPerson, []string{"step", "waits"}, false},
+		"FR-7: CI is over":                           {fakeFacts{ci: CIOver, conflict: true}, TurnPerson, []string{"step", "waits", "ci"}, false},
+		"A-2: CI runs, whatever conflicts":           {fakeFacts{ci: CIRunning, conflict: true}, TurnOther, []string{"step", "waits", "ci"}, false},
+		"FR-7: a conflict and no CI run":             {fakeFacts{conflict: true}, TurnPerson, []string{"step", "waits", "ci", "conflict"}, false},
+		"CI has not started":                         {fakeFacts{}, TurnOther, []string{"step", "waits", "ci", "conflict"}, false},
+		"EC-4: the engine's steps":                   {fakeFacts{stepErr: failed, ci: CIOver}, TurnUnknown, []string{"step"}, true},
+		"EC-4: the patches":                          {fakeFacts{waitsErr: failed, ci: CIOver}, TurnUnknown, []string{"step", "waits"}, true},
+		"EC-4: CI":                                   {fakeFacts{ciErr: failed}, TurnUnknown, []string{"step", "waits", "ci"}, true},
+		"EC-4: the merge state":                      {fakeFacts{conflictErr: failed}, TurnUnknown, []string{"step", "waits", "ci", "conflict"}, true},
+	}
+	w := feature11(t)
+	st, _ := w.StateByID("in-review")
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			facts := tt.facts
+			facts.pull = true
+			got, reason, err := whoseTurn(context.Background(), forge.Issue{Number: 4, Open: true}, w, st, &facts)
+			if got != tt.want || (err != nil) != tt.fails || (reason == "") != tt.fails {
+				t.Errorf("whoseTurn = %v, %q, %v; want %v, error %t", got, reason, err, tt.want, tt.fails)
+			}
+			if want := append([]string{"agent", "pull"}, tt.asked...); !slices.Equal(facts.asked, want) {
+				t.Errorf("facts read = %v, want %v", facts.asked, want)
+			}
+		})
+	}
+}
+
+// namesPersonsStep tells whether the expected step of a block asks a person to act: anything but a wait, a
+// queue or a run that goes on by itself.
+func namesPersonsStep(expected string) bool {
+	for _, waits := range []string{"- Wait", "- `ai/working`", "- `ai/queued`", "- `ai/deferred`"} {
+		if strings.Contains(expected, waits) {
+			return false
+		}
+	}
+	return true
+}
+
+// AC-26: in every state of every published version, with each ai/* label and with none, the label and the
+// block agree on who acts. Only a queue names a step without the label: a person may pick a ticket there. The
+// two other cases AC-26 allows, a due agent and review while the engine or CI is busy, agree too, since the
+// block follows the label.
+func TestTheLabelAndTheBlockAgreeOverTheCatalog(t *testing.T) {
+	facts := map[string]fakeFacts{
+		"rests":            {pull: true, ci: CIOver},
+		"no pull request":  {},
+		"agent due":        {due: true, starts: true, pull: true},
+		"due, no job":      {due: true, pull: true},
+		"CI runs":          {pull: true, ci: CIRunning},
+		"patch, CI runs":   {pull: true, waits: "a CI patch", ci: CIRunning},
+		"engine step due":  {pull: true, step: "the merge of the part", ci: CIOver},
+		"conflict, no run": {pull: true, conflict: true},
+	}
+	ctx := context.Background()
+	for _, w := range catalog(t).All() {
+		for _, st := range w.States {
+			if st.ID == w.ClosedState {
+				continue // the ticket is closed there, and its block names no expected step
+			}
+			for _, label := range []string{"", LabelNeedsInput, LabelFailed, LabelPaused, LabelWorking, LabelQueued, LabelDeferred} {
+				for name, f := range facts {
+					for _, merges := range []bool{false, true} {
+						is := forge.Issue{Number: 4, Open: true, Labels: []string{st.Label}}
+						if label != "" {
+							is.Labels = append(is.Labels, label)
+						}
+						turn, _, err := whoseTurn(ctx, is, w, st, &f)
+						if err != nil || turn == TurnUnknown {
+							t.Fatalf("%s/%s/%s/%s: whoseTurn = %v, %v", w.Ref(), st.ID, label, name, turn, err)
+						}
+						if turn == TurnPerson {
+							is.Labels = append(is.Labels, LabelNeedsYou)
+						}
+						expected, _ := sections(t, Build(Ticket{Workflow: w, State: st, Open: true, Labels: is.Labels, Plans: planner, Autonomy: &Autonomy{Level: "auto", EngineMerges: merges}}))
+						queue := label == "" && standingOf(true, is.Labels, w, st) == standQueue
+						if person := namesPersonsStep(expected); person != (turn == TurnPerson) && !queue {
+							t.Errorf("%s/%s/%s/%s, engine merges %t: label %t, but the block says:\n%s", w.Ref(), st.ID, label, name, merges, turn == TurnPerson, expected)
+						}
+					}
+				}
+			}
+		}
 	}
 }
 

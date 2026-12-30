@@ -314,6 +314,15 @@ func (p *Pulls) pullBlock(ctx context.Context, number int64, t Ticket, pr forge.
 	return is.Body, body, true
 }
 
+// DueSuites lists the opt-in test suites the block of an open pull request pr, just listed, asks for: none
+// on one the harness did not open, which gets no block.
+func (p *Pulls) DueSuites(ctx context.Context, pr forge.PullRequest) ([]optin.Pending, error) {
+	if !strings.EqualFold(pr.Author, p.Bot) {
+		return nil, nil
+	}
+	return p.suites(ctx, pr, pr.Body)
+}
+
 // suites lists the opt-in test suites due on an open pull request (optin.Due). It reads the changed
 // files only when there are rules, and once per pull request. body is its description, whose records
 // (Records) take their suites off the list; only the harness's pull requests reach here.

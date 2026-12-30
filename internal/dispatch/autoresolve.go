@@ -87,8 +87,10 @@ const (
 	condBudget   = "budget reached"
 	condPaused   = "HARNESS_PAUSED"
 	condJobTime  = "too little job time"
-	// condNoConflict: the platform reports a pull request into the trunk clean, or has not computed it.
+	// condNoConflict: the platform reports a pull request into the trunk clean, or a draft.
 	condNoConflict = "no conflict reported"
+	// condStateUnknown: the platform has not computed whether it conflicts; a later job reads it again.
+	condStateUnknown = "merge state not computed yet"
 	// condNoLabelJobs: the reconcile cannot hand a conflict over on this platform (TD-1).
 	condNoLabelJobs = "no label jobs"
 )
@@ -172,21 +174,21 @@ type mergeRetries struct{}
 // mergeRetryEvery is the wait between two reads of an unknown merge state.
 const mergeRetryEvery = 5 * time.Second
 
-// conflictsWithTrunk reads whether a pull request into the trunk conflicts with it, as the platform
+// trunkMergeState reads whether a pull request into the trunk conflicts with it, as the platform
 // computed it (TD-3). In the agents job of a merged pull request, an unknown state is read again up to
 // 3 times, mergeRetryEvery apart: GitHub computes it lazily.
-func (s *Service) conflictsWithTrunk(ctx context.Context, pull int64) (bool, error) {
+func (s *Service) trunkMergeState(ctx context.Context, pull int64) (forge.MergeState, error) {
 	retries, _ := ctx.Value(mergeRetries{}).(int)
 	for i := 0; ; i++ {
 		st, err := s.T.PullRequestMergeState(ctx, pull)
 		if err != nil {
-			return false, fmt.Errorf("merge state of pull request #%d: %w", pull, err)
+			return forge.MergeUnknown, fmt.Errorf("merge state of pull request #%d: %w", pull, err)
 		}
 		if st != forge.MergeUnknown || i >= retries {
-			return st == forge.MergeConflict, nil
+			return st, nil
 		}
 		if err := s.wait(ctx, mergeRetryEvery); err != nil {
-			return false, err
+			return forge.MergeUnknown, err
 		}
 	}
 }
@@ -243,24 +245,38 @@ func (s *Service) autoResolveHeld(ctx context.Context, is forge.Issue, comments 
 // the trunk whose held comment is already posted for the tip, the holds come first, so a hold that
 // still lasts costs no read of the merge state (TD-8).
 func (s *Service) autoCheck(ctx context.Context, is forge.Issue, comments []forge.Comment, jobHold string) (a autoTrigger, log *slog.Logger, why string, err error) {
-	n := is.Number
-	log = s.Log.With("issue", n, "agent", implementerAgent)
+	a, why, err = s.autoDue(ctx, is, comments, jobHold)
+	log = s.Log.With("issue", is.Number, "agent", implementerAgent)
+	if a.pull != 0 {
+		log = log.With("pull", a.pull)
+	}
+	if a.tip != "" {
+		log = log.With("base", a.base, "tip", a.tip)
+	}
+	switch {
+	case err != nil || why == "":
+	case isHold(why):
+		log.Info("automatic resolve-conflicts held", "condition", why)
+	default:
+		log.Debug("no automatic resolve-conflicts", "condition", why)
+	}
+	return a, log, why, err
+}
+
+// autoDue is autoCheck with no log: the label needs/you reads it too (turnFacts). A check that stops
+// before it reads the tip leaves it out of the trigger.
+func (s *Service) autoDue(ctx context.Context, is forge.Issue, comments []forge.Comment, jobHold string) (a autoTrigger, why string, err error) {
 	pr, trunk, why, err := s.autoResolvePull(ctx, is, comments)
 	if err != nil || why != "" {
-		if why != "" {
-			log.Debug("no automatic resolve-conflicts", "pull", pr.Number, "condition", why)
-		}
-		return a, log, why, err
+		return autoTrigger{pull: pr.Number}, why, err
 	}
 	tip, err := s.T.BranchHead(ctx, pr.Base)
 	if err != nil {
-		return a, log, "", fmt.Errorf("read the branch %s: %w", pr.Base, err)
+		return autoTrigger{pull: pr.Number}, "", fmt.Errorf("read the branch %s: %w", pr.Base, err)
 	}
 	a = autoTrigger{pull: pr.Number, head: pr.Head, base: pr.Base, tip: strings.ToLower(tip), trunk: trunk}
-	log = log.With("pull", pr.Number, "base", pr.Base, "tip", a.tip)
 	if _, done := autoRecorded(comments, s.Bot, a); done {
-		log.Debug("no automatic resolve-conflicts", "condition", condRecorded)
-		return a, log, condRecorded, nil
+		return a, condRecorded, nil
 	}
 	holds := func() (string, error) {
 		held, err := s.autoResolveHeld(ctx, is, comments)
@@ -272,24 +288,18 @@ func (s *Service) autoCheck(ctx context.Context, is forge.Issue, comments []forg
 	held := ""
 	if trunk && s.heldTold(comments, a) {
 		if held, err = holds(); err != nil {
-			return a, log, "", err
+			return a, "", err
 		}
 	}
 	if held == "" {
 		if why, err := s.behindBase(ctx, pr, trunk); err != nil || why != "" {
-			if why != "" {
-				log.Debug("no automatic resolve-conflicts", "condition", why)
-			}
-			return a, log, why, err
+			return a, why, err
 		}
 		if held, err = holds(); err != nil {
-			return a, log, "", err
+			return a, "", err
 		}
 	}
-	if held != "" {
-		log.Info("automatic resolve-conflicts held", "condition", held)
-	}
-	return a, log, held, nil
+	return a, held, nil
 }
 
 // behindBase tells why pr needs no merge of its base: a pull request into the trunk the platform does
@@ -297,9 +307,12 @@ func (s *Service) autoCheck(ctx context.Context, is forge.Issue, comments []forg
 // holds its parent branch. It returns "" when pr needs one.
 func (s *Service) behindBase(ctx context.Context, pr forge.PullRequest, trunk bool) (string, error) {
 	if trunk {
-		conflict, err := s.conflictsWithTrunk(ctx, pr.Number)
-		if err != nil || conflict {
+		st, err := s.trunkMergeState(ctx, pr.Number)
+		switch {
+		case err != nil || st == forge.MergeConflict:
 			return "", err
+		case st == forge.MergeUnknown:
+			return condStateUnknown, nil
 		}
 		return condNoConflict, nil
 	}
@@ -437,7 +450,8 @@ func (s *Service) noteHeld(ctx context.Context, work trialCopy, comments []forge
 }
 
 // trialMerge merges the base into the head in the working copy and abandons it (TD-3): the conflicting
-// paths, none for a clean merge or a head that is gone.
+// paths, none for a clean merge or a head that is gone. It keeps what it found for the last step of the
+// reconcile (conflictConfirmed).
 func (s *Service) trialMerge(ctx context.Context, work trialCopy, a autoTrigger) ([]string, error) {
 	ctx = WithBase(ctx, a.base)
 	if err := work.Discard(ctx); err != nil {
@@ -452,13 +466,16 @@ func (s *Service) trialMerge(ctx context.Context, work trialCopy, a autoTrigger)
 	if err != nil {
 		return nil, fmt.Errorf("prepare the branch %s: %w", a.head, err)
 	}
-	if !existed {
-		return nil, nil
+	var m gitops.MergeResult
+	if existed {
+		if m, err = work.MergeBase(ctx, a.head, a.base); err != nil {
+			return nil, fmt.Errorf("trial merge of %s into %s: %w", a.base, a.head, err)
+		}
 	}
-	m, err := work.MergeBase(ctx, a.head, a.base)
-	if err != nil {
-		return nil, fmt.Errorf("trial merge of %s into %s: %w", a.base, a.head, err)
+	if s.trials == nil {
+		s.trials = map[string]bool{}
 	}
+	s.trials[a.record()] = len(m.Conflicts) > 0
 	return m.Conflicts, nil
 }
 

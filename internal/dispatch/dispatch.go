@@ -206,6 +206,9 @@ type Service struct {
 	retried map[int64]bool
 	// changedTickets holds the tickets whose state, ai/* label or block this job wrote (SettleTickets).
 	changedTickets map[int64]bool
+	// trials holds whether each trial merge of this job conflicted, by the pull request and the tip of its
+	// base (autoTrigger.record).
+	trials map[string]bool
 }
 
 // errAskBudget declines `--budget` on `/ai ask`: answers never stop at the ticket budget.
