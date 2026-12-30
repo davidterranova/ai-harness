@@ -1,5 +1,25 @@
-{{- /* A ticket's path, a numbered list: a step of the reader names them in bold and takes the accent
-colour, a step of an agent is grey. The words say who acts, never the colour alone. */ -}}
-<div class="steps">
-{{ strings.TrimSpace .Inner | .Page.RenderString (dict "display" "block") }}
-</div>
+{{- /* A ticket's path, a numbered list: "You" steps have a filled circle, those of an agent an outlined one,
+and one line passes through them all. Each step draws the line from its circle to the next one, twice: across
+for a wide screen and down for a phone, and the style sheet shows one of them. The drawing is hidden from
+screen readers; the words say who acts, never the colour alone. role="list": without its markers, Safari no
+longer takes the element for a list. */ -}}
+{{- $steps := strings.TrimSpace .Inner | .Page.RenderString (dict "display" "block") | findRESubmatch `(?s)<li>(.*?)</li>` -}}
+{{- if not $steps }}{{ errorf "%s: the steps hold no numbered list" .Position }}{{ end -}}
+{{- $lanes := slice -}}
+{{- range $steps }}{{ $lanes = $lanes | append (cond (hasPrefix (index . 1) "<strong>You</strong>") 0 100) }}{{ end -}}
+<ol class="steps" role="list">
+{{- range $i, $step := $steps }}
+{{- $from := index $lanes $i }}
+<li class="{{ cond (eq $from 0) "step-you" "step-agent" }}">
+{{- if lt $i (sub (len $steps) 1) }}
+{{- $to := index $lanes (add $i 1) }}
+<svg class="step-line" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+<path class="across" d="M0 {{ $from }}C54 {{ $from }} 46 {{ $to }} 100 {{ $to }}"/>
+<path class="down" d="M{{ $from }} 0C{{ $from }} 55 {{ $to }} 45 {{ $to }} 100"/>
+</svg>
+{{- end }}
+<span class="step-circle" aria-hidden="true"></span>
+<span class="step-label">{{ index $step 1 | safeHTML }}</span>
+</li>
+{{- end }}
+</ol>

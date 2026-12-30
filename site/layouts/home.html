@@ -1,9 +1,31 @@
 {{ define "title" }}{{ (partial "heading.html" .).text }} · {{ site.Title }}{{ end }}
 
-{{/* No "On this page": what comes right under the headline is agreed (UX-3 and UX-15 of #757). */}}
-{{ define "main" }}
-  {{- with partial "heading.html" . }}
-    <h1 id="{{ .id }}">{{ .html }}</h1>
-  {{- end }}
-  {{ partial "content.html" . }}
+{{/* The page is full-width bands, with no menu column (FR-10 of #783) and no "On this page": what comes
+right under the headline is agreed (UX-3 of #757). The bands follow the order of the text: what stands above
+the first section is the hero, the first section is the peach band, the last one is the install band, and
+those between stand side by side. */}}
+{{ define "frame" }}
+{{- $parts := split (partial "content.html" .) "\n<h2" }}
+{{- $last := sub (len $parts) 1 }}
+{{- if lt $last 3 }}{{ errorf "%s: the landing page needs three sections or more" (partial "repo-path.html" .) }}{{ end }}
+<main id="main-content" tabindex="-1">
+<div class="band hero">
+{{- with partial "heading.html" . }}
+<h1 id="{{ .id }}">{{ .html }}</h1>
+{{- end }}
+{{ index $parts 0 | safeHTML }}
+</div>
+{{- range $i, $part := after 1 $parts }}
+{{- $n := add $i 1 }}
+{{- if eq $n 2 }}
+<div class="band trio">
+{{- end }}
+<section{{ if eq $n 1 }} class="band decision"{{ else if eq $n $last }} class="band install"{{ end }}>
+{{ printf "<h2%s" $part | safeHTML }}
+</section>
+{{- if eq $n (sub $last 1) }}
+</div>
+{{- end }}
+{{- end }}
+</main>
 {{ end }}

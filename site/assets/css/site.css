@@ -1,27 +1,49 @@
-/* The palette, defined here only. The device's setting picks the dark set; there is no button. */
+/* Schibsted Grotesk, upright, 400 to 900, Latin (assets/fonts/README.md). The system font shows the text
+while the file loads, and any character that is not in it. */
+@font-face {
+  font-family: "Schibsted Grotesk";
+  font-weight: 400 900;
+  font-display: swap;
+  src: url("../fonts/schibsted-grotesk.woff2") format("woff2");
+}
+
+/* The palette, defined here only. The device's setting picks the dark set; there is no button. The hero and
+the peach band are the same in both. */
 :root {
   color-scheme: light dark;
   --page: #ffffff;
-  --surface: #f3f4f6;
-  --text: #1f2937;
-  --text-secondary: #4b5563;
+  --surface: #eef5f3;
+  --text: #08211f;
+  --text-secondary: #46605d;
+  --line: #d3e0dd;
   --accent: #0f766e;
-  --header-height: 3.5rem;
+  --on-accent: #ffffff;
+  --note: #ffe3d6;
+  --hero: #0b5750;
+  --on-hero: #ffffff;
+  --on-hero-secondary: #cfeae5;
+  --hero-line: #7fd3c7;
+  --peach: #ffb08a;
+  --on-peach: #2b1005;
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --page: #111827;
-    --surface: #1f2937;
-    --text: #f3f4f6;
-    --text-secondary: #d1d5db;
+    --page: #071d1b;
+    --surface: #0d2b28;
+    --text: #e9f7f4;
+    --text-secondary: #a3c0bb;
+    --line: #1c423e;
     --accent: #5eead4;
+    --on-accent: #06302c;
+    --note: #52260f;
   }
 }
 
 *, ::before, ::after { box-sizing: border-box; }
 
 html {
+  --header-height: 3.75rem;
   /* A section opened from a link stops below the header. */
   scroll-padding-top: calc(var(--header-height) + 1rem);
   -webkit-text-size-adjust: 100%;
@@ -29,71 +51,175 @@ html {
 }
 
 body {
+  --radius: 0.625rem;
+  --focus: var(--accent); /* each coloured area sets its own */
+  /* What a full-width band leaves at each side, so that every band lines up with the frame of the page. */
+  --frame: 82.5rem;
+  --gutter: clamp(1.25rem, 4vw, 3.25rem);
+  --side: max(var(--gutter), (100% - var(--frame)) / 2 + var(--gutter));
   margin: 0;
   background: var(--page);
   color: var(--text);
-  font: 1rem/1.6 system-ui, sans-serif;
+  font: 1rem/1.6 "Schibsted Grotesk", system-ui, sans-serif;
   /* Long inline code and addresses break; code blocks and tables do not inherit it (.scroll). */
   overflow-wrap: anywhere;
 }
 
+.home { --frame: 75rem; }
+
 a { color: var(--accent); }
 
 :focus-visible {
-  outline: 3px solid var(--accent);
-  outline-offset: 2px;
+  outline: 3px solid var(--focus);
+  outline-offset: 3px;
 }
 
 main:focus { outline: none; }
 
-h1, h2, h3, h4, h5, h6 { line-height: 1.25; margin: 2rem 0 0.75rem; }
-h1 { font-size: 1.75rem; margin-top: 0; }
-h2 { font-size: 1.375rem; }
+h1, h2, h3, h4, h5, h6 { margin: 2rem 0 0.625rem; line-height: 1.25; }
+
+h1 {
+  margin: 0 0 1rem;
+  font-size: clamp(2.125rem, 4.6vw, 3.25rem);
+  font-weight: 800;
+  line-height: 1.02;
+  letter-spacing: -0.03em;
+  text-wrap: balance;
+}
+
+h2 { margin-top: 2.375rem; font-size: 1.5rem; line-height: 1.12; letter-spacing: -0.02em; text-wrap: balance; }
 h3 { font-size: 1.125rem; }
 h4, h5, h6 { font-size: 1rem; }
 
 ul, ol { padding-left: 1.5rem; }
 
-blockquote {
+blockquote, .gitea-note {
   margin: 1rem 0;
-  padding: 0.25rem 1rem;
-  border-left: 4px solid var(--text-secondary);
-  background: var(--surface);
+  padding: 0.75rem 1.125rem;
+  border-radius: var(--radius);
 }
 
-/* What differs on Gitea: its words, its background and its bar tell it, not a colour alone. */
-.gitea-note {
-  margin: 1rem 0;
-  padding: 0.5rem 1rem;
-  border-left: 4px solid var(--text-secondary);
-  background: var(--surface);
-}
+blockquote { background: var(--surface); }
+blockquote > :first-child { margin-top: 0; }
+blockquote > :last-child { margin-bottom: 0; }
 
+/* What differs on Gitea: its words tell it, not the colour alone. In light mode the accent is too faint on
+this ground, for a link and for the focus. */
+.gitea-note { --focus: var(--text); background: var(--note); color: var(--text); }
 .gitea-note p { margin: 0; }
+.gitea-note a { color: inherit; }
 
 /* The two ways in of the landing page: a button, then a link. */
-.start { margin: 1.5rem 0; }
-.start p { margin: 0; }
+.start { display: flex; flex-wrap: wrap; align-items: center; gap: 0.625rem 1.5rem; margin: 1.25rem 0; }
 .start a { display: inline-flex; align-items: center; min-height: 2.75rem; }
 
 .start p:first-child a {
-  padding: 0.5rem 1.25rem;
-  border-radius: 0.375rem;
+  min-height: 3.125rem;
+  padding: 0.5rem 1.5rem;
+  border-radius: var(--radius);
   background: var(--accent);
-  color: var(--page); /* white on the light teal, the dark page on the dark one (UX-14 of #757) */
-  font-weight: 700;
+  color: var(--on-accent);
+  font-weight: 650;
   text-decoration: none;
 }
 
-/* A ticket's path: the steps of the reader, in bold, take the accent; those of an agent are grey. */
-.steps li {
-  margin: 0.25rem 0;
-  padding: 0.375rem 0.75rem;
-  border-left: 4px solid var(--text-secondary);
-  color: var(--text-secondary);
+/* The landing page: bands from edge to edge. */
+.band { padding: clamp(1.875rem, 4vw, 3.25rem) var(--side); }
+.band h2 { margin: 0; font-size: clamp(1.5rem, 3vw, 2.125rem); }
+.band p { margin: 0.75rem 0 0; }
+.band .start p { margin: 0; }
+.band p > a { font-weight: 600; text-underline-offset: 4px; }
+.band .start p > a { font-weight: 400; }
+.band .start p:first-child > a { font-weight: 650; }
+
+/* The hero continues the header, which has its colour. */
+.hero { --focus: var(--on-hero); padding-block: clamp(1.75rem, 5vw, 4rem) 2rem; background: var(--hero); color: var(--on-hero); }
+.hero h1 { max-width: 12em; margin-bottom: 1.75rem; font-size: clamp(2.375rem, 6.4vw, 4.75rem); }
+.hero > p { max-width: 44em; color: var(--on-hero-secondary); }
+.hero a { color: var(--on-hero); }
+.hero .start p:first-child a { background: var(--peach); color: var(--on-peach); }
+
+.decision { --focus: var(--on-peach); padding-block: clamp(2.25rem, 5vw, 4rem); background: var(--peach); color: var(--on-peach); }
+.decision h2 { font-size: clamp(1.875rem, 4.6vw, 3.375rem); font-weight: 800; }
+.decision p { font-size: 1.125rem; }
+.decision a { color: inherit; }
+
+.trio { display: grid; gap: 2.125rem; padding-block: clamp(2.5rem, 6vw, 4.75rem); }
+.trio p { color: var(--text-secondary); }
+
+.install { background: var(--surface); }
+
+/* A ticket's path (layouts/_shortcodes/steps.html): a line through six circles, which never change size. On
+a phone it runs down: the circles of an agent are set in, and each label is at the right of its circle. A
+step is as high as the bend to the next one (--bend) when its label has one line; each further line adds a
+straight piece above the bend, so that the line never meets a label. */
+.steps {
+  --circle: 2.4375rem;
+  --stroke: 0.75rem;
+  --lane-you: 1.875rem; /* the middle of the circles */
+  --lane-agent: 6.5rem;
+  --bend: 5.25rem;
+  --label-line: 1.375rem;
+  --label-top: calc((var(--circle) - var(--label-line)) / 2);
+  margin: clamp(2rem, 4vw, 3rem) 0 1.5rem;
+  padding: 0;
+  list-style: none;
 }
 
-.steps li:has(strong) { border-left-color: var(--accent); color: var(--accent); }
+.steps li { position: relative; padding-bottom: calc(var(--bend) - var(--label-line) - var(--label-top)); }
+.steps li:last-child { padding-bottom: 0; }
+.step-you { --lane: var(--lane-you); }
+.step-agent { --lane: var(--lane-agent); }
+
+.steps li:not(:last-child)::before {
+  content: "";
+  position: absolute;
+  top: calc(var(--circle) / 2);
+  left: calc(var(--lane) - var(--stroke) / 2);
+  width: var(--stroke);
+  height: calc(100% - var(--bend));
+  background: var(--hero-line);
+}
+
+.step-line {
+  position: absolute;
+  top: calc(100% - var(--bend) + var(--circle) / 2);
+  left: var(--lane-you);
+  width: calc(var(--lane-agent) - var(--lane-you));
+  height: var(--bend);
+  overflow: visible;
+  fill: none;
+  stroke: var(--hero-line);
+  stroke-width: var(--stroke);
+  stroke-linecap: round;
+}
+
+.step-line path { vector-effect: non-scaling-stroke; }
+.step-line .across { display: none; }
+
+.step-circle {
+  position: absolute;
+  top: 0;
+  left: calc(var(--lane) - var(--circle) / 2);
+  width: var(--circle);
+  height: var(--circle);
+  border: 5px solid var(--on-hero);
+  border-radius: 50%;
+  background: var(--hero);
+}
+
+.step-you .step-circle { border-color: var(--peach); background: var(--peach); }
+
+.step-label {
+  display: block;
+  padding-top: var(--label-top);
+  padding-left: calc(var(--lane) + var(--circle) / 2 + 0.625rem);
+  font-size: 1.0625rem;
+  font-weight: 600;
+  line-height: var(--label-line);
+}
+
+.step-label strong { font-weight: inherit; }
 
 img { max-width: 100%; height: auto; }
 
@@ -105,6 +231,9 @@ code {
   padding: 0.1em 0.25em;
 }
 
+/* On a coloured ground, code has no box and takes the colour of the text around it. */
+.hero code, .decision code, .gitea-note code, nav a[aria-current="page"] code { padding: 0; background: none; }
+
 /* Tables, code blocks and diagrams scroll here, never the page (UX-28 of #757). */
 .scroll {
   max-width: 100%;
@@ -113,34 +242,40 @@ code {
   overflow-wrap: normal;
 }
 
-.scroll:focus-visible { outline-offset: 0; }
+/* The area cuts the corners of the block that scrolls in it. */
+.scroll:has(> pre) { border-radius: var(--radius); }
 
 .scroll pre {
   width: max-content;
   min-width: 100%;
   margin: 0;
-  padding: 0.75rem 1rem;
+  padding: 0.875rem 1.125rem;
   background: var(--surface);
+  font: 0.875rem/1.7 ui-monospace, monospace;
 }
 
-.scroll pre code { padding: 0; background: none; }
+.scroll pre code { padding: 0; background: none; font-size: inherit; }
+
+/* On the surface colour, a block takes the colour of the page. */
+.install .scroll pre, blockquote .scroll pre { background: var(--page); }
 
 /* A drawn diagram, at its natural size (js/diagrams.js). */
 .drawing svg { display: block; }
+.drawing .node rect.basic { rx: 10px; ry: 10px; }
 
-.scroll table { min-width: 100%; border-collapse: collapse; }
+.scroll table { min-width: 100%; border-collapse: collapse; font-size: 0.9375rem; }
 
 /* A minimum width keeps a cell of text readable: the table grows and its area scrolls. */
 .scroll th, .scroll td {
   min-width: 10rem;
-  padding: 0.5rem 0.75rem;
-  border-bottom: 1px solid var(--surface);
+  padding: 0.6875rem 0.875rem 0.6875rem 0;
+  border-bottom: 1px solid var(--line);
   text-align: left;
   vertical-align: top;
 }
 
 .scroll th:last-child, .scroll td:last-child { min-width: 18rem; }
-.scroll th { background: var(--surface); }
+.scroll th { font-weight: 700; }
 .scroll .align-center { text-align: center; }
 .scroll .align-right { text-align: right; }
 
@@ -153,29 +288,33 @@ code {
   background: var(--page);
 }
 
-.skip:focus { top: 0.25rem; }
+/* Its outline is inside: around it may be the teal header. */
+.skip:focus { top: 0.25rem; outline-offset: -3px; }
 
 .site-header {
   position: sticky;
   top: 0;
   z-index: 1;
-  display: grid;
-  grid-template-columns: 1fr auto 1fr;
+  display: flex;
   align-items: center;
+  gap: 0.5rem;
   height: var(--header-height);
-  padding: 0 1rem;
+  padding: 0 var(--side);
   background: var(--page);
-  border-bottom: 1px solid var(--text-secondary);
+  border-bottom: 1px solid var(--line);
 }
 
+.home .site-header { --focus: var(--on-hero); border-bottom: 0; background: var(--hero); color: var(--on-hero); }
+
 .logo {
-  grid-column: 2;
   display: flex;
   align-items: center;
   min-height: 2.75rem;
-  color: var(--text);
+  margin-right: auto;
+  color: inherit;
   font-size: 1.125rem;
   font-weight: 700;
+  line-height: 1.2;
   text-decoration: none;
 }
 
@@ -183,35 +322,50 @@ summary {
   display: flex;
   align-items: center;
   min-height: 2.75rem;
-  color: var(--accent);
   cursor: pointer;
 }
 
-.menu { justify-self: start; }
-.menu summary { padding: 0 0.5rem; list-style: none; }
+.menu summary, .search-button, .search-close {
+  min-height: 2.75rem;
+  padding: 0 clamp(0.625rem, 4vw, 1rem);
+  border: 1px solid;
+  border-radius: var(--radius);
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 0.9375rem;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.menu summary { list-style: none; }
 .menu summary::-webkit-details-marker { display: none; }
 .menu:not([open]) .when-open, .menu[open] .when-closed { display: none; }
 
 /* The open phone menu lies over the page, below the header, and scrolls on its own. */
 .menu nav {
+  --focus: var(--accent);
   position: fixed;
   inset: var(--header-height) 0 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 1rem;
+  padding: 1rem var(--gutter);
   background: var(--page);
+  color: var(--text);
 }
 
-nav p, .toc-column p { margin: 1rem 0 0.25rem; font-weight: 700; }
+nav p, .toc-column p { margin: 1.125rem 0 0.375rem; font-weight: 700; }
+nav p:first-child, .toc-column p { margin-top: 0; }
 nav ul { margin: 0; padding: 0; list-style: none; }
 
 nav a {
   display: flex;
   align-items: center;
   min-height: 2.75rem;
-  padding: 0.25rem 0.75rem;
-  border-left: 4px solid transparent;
-  color: var(--text);
+  padding: 0.375rem 0.75rem;
+  border-radius: var(--radius);
+  color: var(--text-secondary);
+  line-height: 1.4;
   text-decoration: none;
 }
 
@@ -220,45 +374,35 @@ nav a:has(code) { display: block; padding-top: 0.6rem; }
 nav a:hover { text-decoration: underline; }
 
 nav a[aria-current="page"] {
-  border-left-color: var(--accent);
-  color: var(--accent);
-  font-weight: 700;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: 650;
 }
 
 .level-3 a { padding-left: 1.75rem; }
 
+.toc { margin-bottom: 1rem; }
+.toc summary { color: var(--accent); list-style: none; }
 .toc summary::before { content: "›"; width: 1.25rem; font-weight: 700; }
 .toc[open] summary::before { content: "⌄"; }
-.toc summary { list-style: none; }
 .toc summary::-webkit-details-marker { display: none; }
 
 .menu-column, .toc-column { display: none; }
 
-/* The search: its button, and its panel, which fills the screen of a phone. */
-.search-button, .search-close {
-  min-height: 2.75rem;
-  padding: 0 0.5rem;
-  border: 0;
-  background: none;
-  color: var(--accent);
-  font: inherit;
-  cursor: pointer;
-}
-
-.search-button { grid-column: 3; justify-self: end; }
 .search-button[hidden] { display: none; }
 
 /* The page keeps its place, and its width, behind the open panel. */
 html { scrollbar-gutter: stable; }
 html:has(.search[open]) { overflow: hidden; }
 
+/* The panel of the search fills the screen of a phone. */
 .search {
   width: 100%;
   max-width: none;
   height: 100%;
   max-height: none;
   margin: 0;
-  padding: 0.25rem 1rem 0;
+  padding: 0 var(--gutter);
   border: 0;
   background: var(--page);
   color: var(--text);
@@ -267,15 +411,16 @@ html:has(.search[open]) { overflow: hidden; }
 .search[open] { display: flex; flex-direction: column; }
 .search::backdrop { background: var(--page); opacity: 0.8; }
 
-.search-top { display: flex; align-items: center; justify-content: space-between; }
+.search-top { display: flex; align-items: center; justify-content: space-between; min-height: var(--header-height); }
 .search-top p { margin: 0; font-size: 1.125rem; font-weight: 700; }
 
+/* The line colour is too faint to show where to type. */
 .search input {
   width: 100%;
   min-height: 2.75rem;
-  padding: 0 0.75rem;
+  padding: 0 0.875rem;
   border: 1px solid var(--text-secondary);
-  border-radius: 0.25rem;
+  border-radius: var(--radius);
   background: var(--page);
   color: var(--text);
   font: inherit;
@@ -287,8 +432,8 @@ html:has(.search[open]) { overflow: hidden; }
 
 .search-results a {
   display: block;
-  padding: 0.75rem 0.25rem;
-  border-top: 1px solid var(--surface);
+  padding: 0.75rem 0.5rem;
+  border-top: 1px solid var(--line);
   color: var(--text);
   text-decoration: none;
 }
@@ -301,50 +446,134 @@ html:has(.search[open]) { overflow: hidden; }
 .search-extract { color: var(--text-secondary); }
 .search-extract strong { color: var(--text); }
 
-main { min-width: 0; max-width: 45rem; margin: 0 auto; padding: 1.5rem 1rem; }
+.columns { padding-inline: var(--side); }
+.columns main { min-width: 0; max-width: 43.75rem; padding-block: 1.25rem 2rem; }
 
-.site-footer {
-  padding: 1rem;
-  border-top: 1px solid var(--text-secondary);
+/* The result a how-to leads to, right under its title. */
+.how-to main > h1 + p, .how-to main > .toc + p {
+  margin: 0.875rem 0 1.875rem;
   color: var(--text-secondary);
+  font-size: 1.1875rem;
 }
 
-.site-footer p { margin: 0.25rem 0; }
+.site-footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.375rem 1.75rem;
+  padding: 1.625rem var(--side) 3rem;
+  color: var(--text-secondary);
+  font-size: 0.9375rem;
+}
 
-/* Wide screen: the menu is a column, and its button goes. */
+.site-footer p { margin: 0; }
+.site-footer p:first-child { margin-right: auto; }
+.site-footer a { color: inherit; }
+
+/* Wide screen: the bands of the landing page run across, and its menu is a panel. On the other pages the
+menu is a column, and its button goes. */
 @media (min-width: 64rem) {
-  .menu { display: none; }
+  html { --header-height: 4.25rem; }
 
-  .columns { display: grid; grid-template-columns: 17rem minmax(0, 1fr); }
+  body:not(.home) .menu { display: none; }
 
+  /* Its three groups stand side by side: a title and its list fill the two rows of a column. */
+  .home .menu nav {
+    position: absolute;
+    inset: 100% var(--side) auto auto;
+    display: grid;
+    grid-template-rows: auto 1fr;
+    grid-auto-flow: column;
+    column-gap: 1.5rem;
+    max-width: calc(100% - 2 * var(--side));
+    max-height: calc(100vh - var(--header-height) - 1rem);
+    padding: 1.25rem;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+  }
+
+  .menu nav p { margin: 0 0 0.375rem; padding-inline: 0.75rem; }
+  nav, .toc-column { font-size: 0.9375rem; }
+  .menu nav a, .menu-column a, .toc-column a { min-height: 0; padding-block: 0.375rem; }
+
+  /* The line runs across, as a wave: the reader's steps are high with their label above, those of an agent
+  are low with their label below. The labels share the first and the last row, and grow away from the line. */
+  .steps {
+    --circle: 2.75rem;
+    --stroke: 0.9375rem;
+    --wave: 7.5rem;
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    grid-template-rows: auto calc(var(--wave) + var(--circle)) auto;
+  }
+
+  .steps li { display: grid; grid-row: 1 / span 3; grid-template-rows: subgrid; justify-items: center; padding: 0; }
+  .steps li:not(:last-child)::before { content: none; }
+
+  /* From the middle of this step to the middle of the next one. */
+  .step-line {
+    position: relative;
+    top: calc(var(--circle) / 2);
+    left: 50%;
+    grid-area: 2 / 1;
+    width: 100%;
+    height: var(--wave);
+  }
+
+  .step-line .across { display: inline; }
+  .step-line .down { display: none; }
+  .step-circle { position: relative; left: 0; grid-area: 2 / 1; }
+  .step-agent .step-circle { align-self: end; }
+
+  .step-label {
+    grid-area: 1 / 1;
+    align-self: end;
+    padding: 0 0.5rem 0.75rem;
+    font-size: 1rem;
+    text-align: center;
+    text-wrap: balance;
+  }
+
+  .step-agent .step-label { grid-area: 3 / 1; align-self: start; padding-block: 0.75rem 0; }
+
+  .decision { display: grid; grid-template-columns: 1.2fr 1fr; grid-template-rows: 1fr auto; column-gap: 3.5rem; }
+  .decision h2 { grid-row: 1 / span 2; align-self: end; }
+  .decision p { grid-column: 2; align-self: end; }
+
+  .trio { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 2.5rem; }
+
+  .columns { display: grid; grid-template-columns: 14.375rem minmax(0, 1fr); column-gap: 3rem; }
+  .columns main { padding-block: 2rem; }
+
+  /* The room at the sides is for the focus outline, which the scrolling area would cut. */
   .menu-column, .toc-column {
     position: sticky;
     top: var(--header-height);
     align-self: start;
     max-height: calc(100vh - var(--header-height));
     overflow-y: auto;
-    padding: 1rem;
+    margin-inline: -0.5rem;
+    padding: 2rem 0.5rem;
   }
 
   .menu-column { display: block; }
-  .menu-column a, .toc-column a { min-height: 0; }
-  .menu-column a:has(code), .toc-column a:has(code) { padding-top: 0.25rem; }
-  main { width: 100%; }
+  .toc-column li:not(.level-3) a { padding-left: 0; }
+  .toc-column .level-3 a { padding-left: 1rem; }
 
   .search {
     width: 42rem;
     height: min(40rem, 100% - 4rem);
     margin: auto;
-    border: 1px solid var(--text-secondary);
-    border-radius: 0.5rem;
+    padding: 0 1.25rem;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
   }
 }
 
 /* Wider still: "On this page" is the right column. It comes before the page in the keyboard order. */
 @media (min-width: 80rem) {
-  .columns { grid-template-columns: 17rem minmax(0, 1fr) 17rem; }
+  .columns { grid-template-columns: 14.375rem minmax(0, 1fr) 11.875rem; }
   .menu-column { grid-column: 1; }
   .toc-column { display: block; grid-column: 3; grid-row: 1; }
-  main { grid-column: 2; grid-row: 1; }
+  .columns main { grid-column: 2; grid-row: 1; }
   .toc { display: none; }
 }
