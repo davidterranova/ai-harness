@@ -1,5 +1,7 @@
 # AI Harness
 
+**Documentation:** [harness.kitesize.fr](https://harness.kitesize.fr/)
+
 AI agents that work tickets on Gitea. Each repository keeps its issues and its kanban boards. A ticket's labels say what state it is in, and changing a label or writing a `/ai …` comment sets an agent to work on it. The agents run on Gitea Actions runners and work through branches and pull requests. A human always merges a ticket's work into the default branch; the one pull request the bot can merge there is its own harness upgrade, in a repository that [opts in](docs/onboarding.md#let-the-bot-merge).
 
 **Where it lives:** the repository's home is [homelab/ai-harness](https://git.cbx95.kitesize.fr/homelab/ai-harness) on Gitea, with its issues, pull requests, CI and releases. [github.com/davidterranova/ai-harness](https://github.com/davidterranova/ai-harness) is a one-way, read-only mirror of its branches and tags: a change made there is overwritten at the next sync.
