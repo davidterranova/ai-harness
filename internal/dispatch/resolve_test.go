@@ -479,7 +479,7 @@ func TestResolveConflictsRefusals(t *testing.T) {
 		{name: "in progress", status: "status/in-progress", want: "comment `/ai retry`"},
 		{name: "in progress with a question", status: "status/in-progress", labels: []string{labelNeedsInput}, want: "reply to its question in a plain comment"},
 		{name: "todo", status: "status/todo", want: "comment `/ai start`"},
-		{name: "split", status: "status/split", want: "does not merge the trunk into its parent branch while its parts are open"},
+		{name: "split", status: "status/split", want: "merges the trunk into its parent branch only when it opens a fix part (from `feature@8`) or starts a part whose blocker's work"},
 		{name: "refinement", status: "status/refinement", want: "works on a ticket in review"},
 		{name: "an agent works", status: "status/in-review", labels: []string{labelWorking}, want: "Post `/ai resolve-conflicts` again once its report is in"},
 		{name: "paused", status: "status/in-review", labels: []string{labelPaused}, want: "`/ai resume` it first"},

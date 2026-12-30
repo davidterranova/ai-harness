@@ -296,7 +296,7 @@ func wrongStateReply(is forge.Issue, column string, implemented, startable, spli
 	case startable:
 		return fmt.Sprintf("Ticket #%d is in **%s**: comment `/ai start` to have the implementer work on it.", is.Number, column)
 	case split:
-		return fmt.Sprintf("Ticket #%d is split (**%s**): the engine does not merge the trunk into its parent branch while its parts are open. Post `/ai resolve-conflicts` on a part in review instead.", is.Number, column)
+		return fmt.Sprintf("Ticket #%d is split (**%s**): meanwhile, the engine merges the trunk into its parent branch only when it opens a fix part (from `feature@8`) or starts a part whose blocker's work is on the trunk and missing there. Post `/ai resolve-conflicts` on a part in review instead.", is.Number, column)
 	}
 	return fmt.Sprintf("`/ai resolve-conflicts` works on a ticket in review whose rework goes to the implementer, and ticket #%d is in **%s**.", is.Number, column)
 }
