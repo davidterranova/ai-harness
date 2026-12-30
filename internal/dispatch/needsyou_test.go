@@ -385,6 +385,62 @@ func TestTheReconcilePutsNeedsYouRight(t *testing.T) {
 	}
 }
 
+// FR-9, FR-13, TD-5: needs/you follows ai/queued. It goes when the queue pass adds the label over a resting
+// ticket, and comes back in the step that drops ai/queued with nothing due.
+func TestNeedsYouFollowsTheQueue(t *testing.T) {
+	ctx := context.Background()
+	drops := map[string]func(e *queueEnv){
+		"a sync":                   func(e *queueEnv) { e.svc.QueueTicket(ctx, 4) },
+		"a reconcile":              func(e *queueEnv) { e.svc.NoAgentsJob = true; e.reconcile() },
+		"the end of an agents job": func(e *queueEnv) { e.svc.SettleQueue(ctx, 4) },
+	}
+	for name, drop := range drops {
+		for resting, back := range map[string][]string{"": nil, labelNeedsInput: {labelNeedsInput}} {
+			t.Run(name+"/over "+resting, func(t *testing.T) {
+				e := newQueueEnv(t)
+				e.report(4, "")
+				e.label(4, resting)
+				wantNeedsYou(t, e.mem, 4, true, "at rest")
+
+				e.mem.AddComment(4, "dev", "/ai fix use tabs")
+				e.svc.QueueTicket(ctx, 4)
+				e.want(4, "after the fix", labelQueued)
+				wantNeedsYou(t, e.mem, 4, false, "queued")
+
+				// The command is withdrawn before a job takes it.
+				if err := e.mem.DeleteComment(ctx, lastID(e.mem, 4, "dev")); err != nil {
+					t.Fatal(err)
+				}
+				drop(e)
+				e.want(4, "nothing due", back...)
+				wantNeedsYou(t, e.mem, 4, true, "no longer queued")
+			})
+		}
+	}
+}
+
+// FR-3, TD-5: the reconcile that fails a run that never started sets needs/you with ai/failed, whether or
+// not label changes start jobs.
+func TestNeedsYouWhenARunNeverStarts(t *testing.T) {
+	for name, labelJobs := range map[string]bool{"label changes start jobs": true, "they do not": false} {
+		t.Run(name, func(t *testing.T) {
+			e := newQueueEnv(t)
+			e.svc.LabelJobs = labelJobs
+			setNeedsYou(t, e.mem, 4)
+			e.svc.QueueTicket(context.Background(), 4)
+			e.want(4, "after the sync", labelQueued)
+			wantNeedsYou(t, e.mem, 4, false, "queued")
+
+			e.svc.NoAgentsJob = true
+			if failed := e.reconcile(); failed != 1 {
+				t.Fatalf("the reconcile failed %d ticket(s), want 1\n%s", failed, e.logs)
+			}
+			e.want(4, "after the reconcile", labelFailed)
+			wantNeedsYou(t, e.mem, 4, true, "never started")
+		})
+	}
+}
+
 // A-9, TD-3: the kill switch does not change what the label says.
 func TestNeedsYouIgnoresTheKillSwitch(t *testing.T) {
 	mem, svc := workSetup(t, &scriptRunner{}, &fakeWork{}, nil)
