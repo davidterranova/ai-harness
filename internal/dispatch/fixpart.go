@@ -310,6 +310,7 @@ func (s *Service) finishFixRound(ctx context.Context, is forge.Issue, w workflow
 		if part, err = s.T.CreatePart(ctx, n, src.title(n), body, []string{w.Ref().Label(), back.Label}); err != nil {
 			return forge.Issue{}, fmt.Errorf("create the fix part of #%d: %w", n, err)
 		}
+		s.changed(part.Number)
 	}
 	if err := s.T.AddBlockedBy(ctx, n, part.Number); err != nil {
 		return forge.Issue{}, fmt.Errorf("block #%d by its fix part #%d: %w", n, part.Number, err)

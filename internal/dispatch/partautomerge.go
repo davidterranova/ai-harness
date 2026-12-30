@@ -65,6 +65,8 @@ type partMerge struct {
 	part, split int64
 	pr          forge.PullRequest
 	head        string
+	// state is the merge state the platform reports, for condNotClean.
+	state forge.MergeState
 }
 
 // log is the logger of the merge, with the pull request and the head once they are read.
@@ -114,17 +116,39 @@ func (s *Service) readyPart(ctx context.Context, n int64, lazy *lazyCopy) (partM
 	if why, err := s.mergePull(ctx, &m, comments); err != nil || why != "" {
 		return m, why, err
 	}
-	if why, err := s.pullNotReady(ctx, m); err != nil || why != "" {
+	if why, err := s.pullNotReady(ctx, &m); err != nil || why != "" {
 		return m, why, err
 	}
-	covered, err := s.approvalCovers(ctx, n, comments, m.pr, m.head, lazy)
+	why, err := s.headNotReady(ctx, m, comments, lazy)
+	return m, why, err
+}
+
+// partMergeDue tells whether the engine will merge the part by itself, for the label needs/you: every
+// condition of readyPart holds, and the platform has not refused the merge of this head. A pull request
+// that only lacks a clean merge state is an error, not an answer: the state may not be computed yet, and a
+// reported conflict may be a check that still runs (TD-6 of #715). conflicts tells whether such a conflict
+// is confirmed.
+func (s *Service) partMergeDue(ctx context.Context, n int64, comments []forge.Comment, lazy *lazyCopy, conflicts func(forge.PullRequest) (bool, error)) (bool, error) {
+	m, why, err := s.readyPart(ctx, n, lazy)
 	if err != nil {
-		return m, "", err
+		return false, err
 	}
-	if !covered {
-		return m, condNotApproved, nil
+	refused := fmt.Sprintf(mergeRefusedFmt, n, m.head)
+	if slices.ContainsFunc(comments, func(c forge.Comment) bool { return s.isBot(c.Author) && strings.Contains(c.Body, refused) }) {
+		return false, nil
 	}
-	return m, "", nil
+	if why != condNotClean {
+		return why == "", nil
+	}
+	if why, err = s.headNotReady(ctx, m, comments, lazy); err != nil || why != "" {
+		return false, err
+	}
+	if m.state == forge.MergeConflict {
+		if confirmed, err := conflicts(m.pr); err != nil || confirmed {
+			return false, err
+		}
+	}
+	return false, fmt.Errorf("merge state of pull request #%d: the platform reports %q, with no conflict confirmed", m.pr.Number, m.state)
 }
 
 // mergeHeld is what holds the merge on the tickets: the kill switch, a label, the state, the level, or an
@@ -211,8 +235,8 @@ func (s *Service) mergePull(ctx context.Context, m *partMerge, comments []forge.
 }
 
 // pullNotReady is what holds the merge on the pull request itself: a draft, a person's open request for
-// changes, a waiting CI handoff, the platform's merge state, or CI.
-func (s *Service) pullNotReady(ctx context.Context, m partMerge) (string, error) {
+// changes, a waiting CI handoff, or the platform's merge state, which it keeps in m.
+func (s *Service) pullNotReady(ctx context.Context, m *partMerge) (string, error) {
 	if m.pr.Draft {
 		return condDraft, nil
 	}
@@ -230,19 +254,30 @@ func (s *Service) pullNotReady(ctx context.Context, m partMerge) (string, error)
 	if len(waiting) > 0 {
 		return condHandoff, nil
 	}
-	state, err := s.T.PullRequestMergeState(ctx, m.pr.Number)
-	if err != nil {
+	if m.state, err = s.T.PullRequestMergeState(ctx, m.pr.Number); err != nil {
 		return "", fmt.Errorf("merge state of pull request #%d: %w", m.pr.Number, err)
 	}
-	if state != forge.MergeClean {
+	if m.state != forge.MergeClean {
 		return condNotClean, nil
 	}
+	return "", nil
+}
+
+// headNotReady is what holds the merge on the head: CI, or no approval that covers it.
+func (s *Service) headNotReady(ctx context.Context, m partMerge, comments []forge.Comment, lazy *lazyCopy) (string, error) {
 	ci, err := s.headCI(ctx, m.pr, m.head)
 	if err != nil {
 		return "", err
 	}
 	if ci != ciPassed && ci != ciAbsent {
 		return condCI, nil
+	}
+	covered, err := s.approvalCovers(ctx, m.part, comments, m.pr, m.head, lazy)
+	if err != nil {
+		return "", err
+	}
+	if !covered {
+		return condNotApproved, nil
 	}
 	return "", nil
 }

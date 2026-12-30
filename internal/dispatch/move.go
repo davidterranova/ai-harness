@@ -241,6 +241,7 @@ func (s *Service) resume(ctx context.Context, number int64, cmd Command) error {
 
 // removeLabelByName takes an existing label off an issue.
 func (s *Service) removeLabelByName(ctx context.Context, number int64, name string) error {
+	s.changed(number)
 	err := s.T.RemoveIssueLabel(ctx, number, name)
 	switch {
 	case errors.Is(err, forge.ErrNotFound):

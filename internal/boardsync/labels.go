@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/nextactions"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/project"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
 )
@@ -58,7 +59,7 @@ var agentLabels = []forge.LabelSpec{
 
 // LabelSpecs lists every label the harness manages in a repository: the status labels of every
 // version up to the enabled one of every enabled workflow, the pinned and bare workflow labels, and
-// the agent labels. A version above the enabled one adds no label.
+// the agent labels, needs/you and harness/ignore. A version above the enabled one adds no label.
 func LabelSpecs(cat workflow.Catalog, proj project.Config) []forge.LabelSpec {
 	var out []forge.LabelSpec
 	seen := map[string]bool{}
@@ -95,6 +96,7 @@ func LabelSpecs(cat workflow.Catalog, proj project.Config) []forge.LabelSpec {
 	for _, l := range agentLabels {
 		add(l)
 	}
+	add(nextactions.NeedsYouSpec)
 	add(ignoreSpec)
 	return out
 }

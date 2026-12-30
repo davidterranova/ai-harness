@@ -832,9 +832,14 @@ func TestTextsSayWhoMerges(t *testing.T) {
 			if _, err := e.svc.RunState(ctx, 6); err != nil {
 				t.Fatal(err)
 			}
-			is := mustIssue(t, e.mem, 6)
-			if strings.Contains(is.Body, engine) != tt.engine || strings.Contains(is.Body, person) == tt.engine {
+			// CI is over on the head: a pull request the engine does not merge waits for a person at once.
+			if is := mustIssue(t, e.mem, 6); strings.Contains(is.Body, engine) != tt.engine || strings.Contains(is.Body, person) == tt.engine {
 				t.Errorf("block:\n%s", is.Body)
+			}
+			setNeedsYou(t, e.mem, 6) // it waits for a person, who merges whatever the level
+			e.svc.syncNext(ctx, 6)
+			if is := mustIssue(t, e.mem, 6); strings.Contains(is.Body, engine) || !strings.Contains(is.Body, person) {
+				t.Errorf("block with needs/you:\n%s", is.Body)
 			}
 			review, report := e.mem.Reviews[e.pr.Number][0].Body, joinBodies(mustComments(t, e.mem, 6))
 			if strings.HasPrefix(review, approveAutoHeading) != tt.engine || strings.HasPrefix(review, approveHeading) == tt.engine {

@@ -53,6 +53,7 @@ import (
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/gitops"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/mockstore"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/nextactions"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/project"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/sandbox"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
@@ -212,18 +213,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 		// needs the agents' config.
 		partsDone.Handoff = conflictHandoff(client, agents, cat, proj, getenv, log)
 	}
-	// newEngine is the dispatcher of the steps that start or watch agent runs from here, nil without the
-	// agents' config.
-	newEngine := func(bot string) *dispatch.Service {
-		if agentsErr != nil {
-			return nil
-		}
-		return &dispatch.Service{
-			T: client, Merges: client, Agents: agents, Bot: bot, Log: log, Repo: client.Repo(),
-			AllowedUsers: allowedUsers(getenv), LabelJobs: startsLabelJobs(client.Kind()),
-			States: &dispatch.StateRunner{Catalog: cat, Project: proj},
-		}
-	}
+	eng := engines{client: client, agents: agents, agentsErr: agentsErr, cat: cat, proj: proj, getenv: getenv, log: log}
 
 	switch cmd {
 	case "sync-labels":
@@ -247,6 +237,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 		if agentsErr == nil {
 			svc.Approval = approvalReader(client, cat, proj, agents, bot, getenv, log)
 			next.Approval = svc.Approval
+			// The event of this sync also starts an agents job, which starts an agent that is due.
+			svc.Facts = turnFacts(client, cat, proj, agents, bot, true, getenv, log)
+			next.Facts = svc.Facts
 		}
 		actor := ""
 		if *sender != "" && !strings.EqualFold(*sender, bot) {
@@ -258,7 +251,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 		}
 		// Labels the ticket ai/queued while its agent run waits for a runner; a failure is only logged. The
 		// badge below shows it.
-		if queue := queueService(newEngine(bot), getenv("HARNESS_PAUSED"), svc.EnsureAgentLabel, log); queue != nil {
+		if queue := eng.forSyncIssue(bot, svc.EnsureAgentLabel); queue != nil {
 			queue.QueueTicket(ctx, *issue)
 		}
 		// The split message of the parent shows this part's state; a failure is only logged.
@@ -291,98 +284,24 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 		// branch, merged in a clone of the repository of their own.
 		partsDone.Copy = mergeCopy(cloneURL(cfg), client, log)
 		partsDone.Cost = costs
+		// The merge may close or move tickets, whose label needs/you follows; the event also starts an agents job.
+		if agentsErr == nil {
+			if bot, err := client.Login(ctx); err != nil {
+				log.Warn("the label may stay as it is until the reconcile", "label", nextactions.LabelNeedsYou, "error", err)
+			} else {
+				next.Facts = turnFacts(client, cat, proj, agents, bot, true, getenv, log)
+			}
+		}
 		if err := partsDone.AfterMerge(ctx, *pull); err != nil {
 			return err
 		}
 		_, err = fmt.Fprintf(stdout, "pull request #%d checked\n", *pull)
 		return err
 	case "reconcile":
-		bot, err := client.Login(ctx)
-		if err != nil {
-			return err
-		}
-		svc.Bot, next.Bot = bot, bot // the harness's own pull requests get the next-actions block
-		svc.Autonomy = levelReader(client, cat, proj, bot, getenv, log)
-		next.Autonomy = svc.Autonomy
-		if agentsErr == nil {
-			svc.Approval = approvalReader(client, cat, proj, agents, bot, getenv, log)
-			next.Approval = svc.Approval
-		}
-		// The engine of the passes that need the agents; nil without their config, which holds the budgets.
-		engine := newEngine(bot)
-		failed := 0
-		queue := queueService(engine, getenv("HARNESS_PAUSED"), svc.EnsureAgentLabel, log)
-		if err := reconcileQueued(ctx, queue, stdout, func() error {
-			synced, f, err := svc.Reconcile(ctx, time.Now().Add(-*closedSince))
-			if err != nil {
-				return err
-			}
-			failed = f
-			_, err = fmt.Fprintf(stdout, "reconciled %d issue(s), %d failed\n", synced, failed)
-			return err
-		}); err != nil {
-			return err
-		}
-		// Before the sweep, so a failed sweep holds back no wake. A ticket that cannot be woken does not
-		// keep the others, nor the rest of the reconcile, from running.
-		var partErrs []error
-		// Removes the mock-ups of closed tickets, also those whose close event was missed.
-		if cleaner, ok, err := mockCleaner(client, log, getenv); err != nil {
-			partErrs = append(partErrs, err)
-		} else if ok {
-			if err := cleaner.Sweep(ctx); err != nil {
-				partErrs = append(partErrs, fmt.Errorf("mock-ups: %w", err))
-			}
-		}
-		woke, err := dispatch.WakeDeferred(ctx, client, bot, time.Now(), log)
-		if err != nil {
-			partErrs = append(partErrs, fmt.Errorf("deferred runs: %w", err))
-		}
-		if _, err := fmt.Fprintf(stdout, "woke %d deferred run(s)\n", woke); err != nil {
-			return err
-		}
-		// A ticket that cannot be swept does not keep the others from it; its error is returned at the end.
-		swept, err := dispatch.Sweep{T: client, Bot: bot, Catalog: cat, Next: next, Log: log}.Run(ctx, time.Now(), staleLimit(fs, *staleAfter, proj))
-		if err != nil {
-			partErrs = append(partErrs, fmt.Errorf("sweep: %w", err))
-		}
-		if err := printSweep(stdout, swept); err != nil {
-			return err
-		}
-		// Shows each part's state on the split messages of its parent; a failure is only logged.
-		dispatch.SplitBadges{T: client, Catalog: cat, Bot: bot, Log: log}.Reconcile(ctx, time.Now().Add(-*closedSince))
-		// One working copy for the passes below, cloned only when one of them asks for it (#571).
-		sharedCopy, closeCopy := dispatch.ShareCopy(mergeCopy(cloneURL(cfg), client, log))
-		defer closeCopy()
-		partsDone.Copy = sharedCopy
-		if err := reconcileParts(ctx, partsDone, engine, getenv("HARNESS_PAUSED"), log); err != nil {
-			partErrs = append(partErrs, err)
-		}
-		// Under `auto`, a failed CI on a head the engine pushed, or on one that only merges the base on top
-		// of it, starts a fix round (#557, #658). The working copy is cloned for the second kind only.
-		if engine == nil {
-			log.Warn("CI fix rounds skipped: the agents are not loaded, so no budget can be read", "error", agentsErr)
-		} else {
-			started, err := engine.StartCIFixes(ctx, sharedCopy)
-			if err != nil {
-				partErrs = append(partErrs, fmt.Errorf("CI fix rounds: %w", err))
-			}
-			if _, err := fmt.Fprintf(stdout, "started %d CI fix round(s)\n", started); err != nil {
-				return err
-			}
-			// Under `auto`, a ticket's pull request into the trunk that conflicts with it is handed over
-			// to an agents job, or its held run is told once per tip (#571).
-			if err := engine.TrunkConflicts(ctx, sharedCopy); err != nil {
-				partErrs = append(partErrs, fmt.Errorf("conflicts with the trunk: %w", err))
-			}
-		}
-		if err := errors.Join(partErrs...); err != nil {
-			return err
-		}
-		if failed > 0 {
-			return fmt.Errorf("%d issue(s) failed to sync", failed)
-		}
-		return nil
+		return reconciler{
+			engines: eng, svc: svc, next: next, partsDone: partsDone, copy: mergeCopy(cloneURL(cfg), client, log),
+			closedSince: *closedSince, staleAfter: staleLimit(fs, *staleAfter, proj), stdout: stdout,
+		}.run(ctx)
 	default:
 		return fmt.Errorf("unknown command %q", cmd)
 	}
@@ -463,12 +382,9 @@ func runDispatch(ctx context.Context, opt options, issue int64, jobTimeout time.
 	return answerIssue(ctx, d, issue, stdout)
 }
 
-// answerIssue is the work of an agents job on an issue or pull request: the steps of the dispatch
-// (runSteps). Whatever they gave, the job ends by settling ai/queued on the ticket (#711). --plan leaves
-// that out: a label left behind is taken off by the reconcile, and is not worth an agent runner.
+// answerIssue is the work of an agents job on an issue or pull request (runJob), and prints what it did.
 func answerIssue(ctx context.Context, d jobRunner, issue int64, stdout io.Writer) error {
-	defer d.SettleQueue(ctx, issue)
-	n, ticket, ran, err := runSteps(ctx, d, issue)
+	n, ticket, ran, err := runJob(ctx, d, issue)
 	if err != nil {
 		return err
 	}
@@ -486,10 +402,11 @@ type stepRunner interface {
 	HandleIssue(ctx context.Context, number int64) (int, error)
 }
 
-// jobRunner is what answerIssue needs of the dispatcher.
+// jobRunner is what runJob needs of the dispatcher.
 type jobRunner interface {
 	stepRunner
 	SettleQueue(ctx context.Context, number int64)
+	SettleTickets(ctx context.Context, ticket int64)
 }
 
 // dispatchConfig is the configuration of a dispatch, with or without --plan.
@@ -566,6 +483,17 @@ func planDispatch(ctx context.Context, d *dispatch.Service, issue int64, stdout 
 	d.Log.Info("dispatch planned", "issue", issue, "due", due, "step", step, "operation", operation)
 	_, err = fmt.Fprintf(stdout, "due=%t\n", due)
 	return err
+}
+
+// runJob runs the steps of a dispatch. Whatever they gave, the job ends by settling ai/queued on the ticket
+// (#711), then by bringing the label needs/you, which follows the ai/* label, up to date (#715). Neither is
+// a step, so that --plan, which runs runSteps, never takes them for work: a label left behind is put right
+// by the reconcile, and is not worth an agent runner.
+func runJob(ctx context.Context, d jobRunner, issue int64) (answered int, ticket int64, ran bool, err error) {
+	answered, ticket, ran, err = runSteps(ctx, d, issue)
+	d.SettleQueue(ctx, issue)
+	d.SettleTickets(ctx, ticket)
+	return answered, ticket, ran, err
 }
 
 // runSteps runs every step of a dispatch: the commands of the issue, then runIssue. It returns the

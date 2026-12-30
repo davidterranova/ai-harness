@@ -145,7 +145,10 @@ func (f *fakeJob) HandleIssue(context.Context, int64) (int, error) {
 
 func (f *fakeJob) SettleQueue(context.Context, int64) { f.calls = append(f.calls, "settle") }
 
-// FR-6, TD-1: a job settles the queue last, whatever its steps gave.
+func (f *fakeJob) SettleTickets(context.Context, int64) { f.calls = append(f.calls, "needs/you") }
+
+// FR-6, TD-1: a job settles the queue after its steps, whatever they gave, and then only the label
+// needs/you, which follows the ai/* label the queue leaves (#715).
 func TestAnAgentsJobSettlesTheQueueLast(t *testing.T) {
 	failed := errors.New("failed")
 	for name, f := range map[string]*fakeJob{
@@ -158,8 +161,8 @@ func TestAnAgentsJobSettlesTheQueueLast(t *testing.T) {
 			if (name != "all succeed") != errors.Is(err, failed) {
 				t.Errorf("err = %v", err)
 			}
-			if f.calls[len(f.calls)-1] != "settle" || slices.Index(f.calls, "settle") != len(f.calls)-1 {
-				t.Errorf("calls = %v, want one settle, last", f.calls)
+			if i := slices.Index(f.calls, "settle"); i < 0 || !slices.Equal(f.calls[i:], []string{"settle", "needs/you"}) {
+				t.Errorf("calls = %v, want one settle, then needs/you, last", f.calls)
 			}
 		})
 	}

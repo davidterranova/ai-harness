@@ -34,9 +34,41 @@ Bugs use `bug@1` or `bug@2` (the **Bug** issue template), on their own **Bugs** 
 | `ai/failed` | The last run failed; its comment says why and links the log. Or a due run never started: that comment has no log to link. | the engine |
 | `ai/paused` | No state agent runs on this ticket; `/ai ask` still answers. | `/ai stop` (`/ai resume` removes it) |
 | `ai/deferred` | A run stopped on the usage limit and starts again by itself after the reset; `/ai retry` runs it now ([The usage limit](limits-and-cost.md#the-usage-limit)). | the engine (the reconcile removes it after the reset) |
+| `needs/you` | The next step is a person's: the "Expected next step" of the ticket's block names it ([below](#the-label-needsyou)). | the engine |
 | `harness/ignore` | Not a ticket: no workflow, no board, no agent. The weekly digest and the issue of a [refused upgrade](../onboarding.md#upgrade-pull-requests) carry it. | you, the digest, or the upgrade job |
 
 **A person's change to a `status/*` label or to `ai/paused` is reverted**, whoever makes it (owners and admins included). Only the harness account sets them, because every move has a command (`/ai start`, `/ai back`, `/ai stop`, `/ai resume`, …) that checks the workflow's rules, keeps the board and the agents in step, and records the move; a label set by hand skips all of that. Within about a minute the harness puts the label back as it was (adding, removing or replacing a status label alike; a ticket opened with a status label starts in the first state) and posts one comment that names the commands that apply from the restored state. No agent starts on the change, and a closed ticket stays in Done. If you add `ai/paused` while an agent runs, the harness removes it; a run that saw it first stops, and its comment says to `/ai retry`.
+
+### The label needs/you
+
+`needs/you` marks the open tickets that stand still until a person acts. To list them, filter the issues or the board on the label: `label:needs/you` in GitHub's search, the **Label** menu on Gitea. The ticket's block says what to do ([Next possible actions](tickets.md#next-possible-actions)).
+
+**It is set** on a ticket:
+
+- with `ai/needs-input`, `ai/failed` or `ai/paused`;
+- in Confirm, where you decide on the reproduced bug;
+- in a state with an agent (Refinement, Architecture, In Progress, …) whose agent is done and that the engine does not move on by itself;
+- in review, when the pull request waits for you:
+  - a CI patch is neither applied nor dismissed, or an opt-in suite ([`/ai tests-run`](commands.md#comment-commands)) neither run nor dismissed, even while CI runs;
+  - CI on its head has ended, whatever the result, or no CI applies to it;
+  - it conflicts with its base, and no CI run has started on its head.
+
+**It is not set** on a ticket:
+
+- in a queue (Backlog, Triage, Todo), in Split, or closed;
+- while an agent works, waits for a runner or for the usage limit, or is about to start;
+- in review while CI runs, with no CI patch or opt-in suite waiting;
+- in review under [`auto`](involvement-level.md#involvement-level), while the engine's own next step is due: a CI fix round, the resolution of a conflict, an update from the parent branch, or the merge of a part. When something only you can lift holds that step (the budget, two fix rounds in a row, your own commits on the head, a request for changes, a merge the platform refused), the label follows the rules above;
+- with `harness/ignore`: the harness leaves its labels alone.
+
+**It can be up to 15 minutes late.** The end of CI, a new conflict and your own push start no job of the harness: the label follows at the next reconcile. When the harness cannot read what it needs, such as the CI on GitHub without the App's **Actions** permission ([Tokens and secrets on GitHub](../onboarding.md#tokens-and-secrets-on-github)), or the platform has not computed yet whether the pull request merges, the label stays as it is and the next sync tries again. A pull request from a fork keeps it as it is too, unless a CI patch waits.
+
+**A ready part can stay without it.** Under `auto`, a part that is ready to merge can stay in review, neither merged nor labelled, in two cases:
+
+- the platform keeps reporting a conflict that the engine's trial merge does not find, for example when Gitea's own conflict check failed: the label stays as it is. A push to the part's branch makes the platform check again;
+- the reconcile merges no part, because its workflow does not pass `HARNESS_PAUSED` or the variable pauses the harness (the kill switch in the reconcile, in [The merge of parts](involvement-level.md#the-merge-of-parts)): the label ignores the variable, so the merge still counts as the engine's next step.
+
+**Do not set it by hand.** A label you add or remove is put right at the next sync, with no comment.
 
 ## Workflow versions
 

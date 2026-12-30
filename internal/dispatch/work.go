@@ -1479,6 +1479,7 @@ func (r *stateRun) nextState() *workflow.State {
 
 // setStatus moves a ticket to the state with the given status label; status labels are exclusive.
 func (s *Service) setStatus(ctx context.Context, number int64, label string) error {
+	s.changed(number)
 	return s.addLabelByName(ctx, number, label)
 }
 

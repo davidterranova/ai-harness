@@ -89,7 +89,7 @@ func TestBlockOverTheCatalog(t *testing.T) {
 				continue
 			}
 			for _, label := range labels {
-				var ls []string
+				ls := []string{LabelNeedsYou} // the steps of a ticket that waits for a person
 				if label != "" {
 					ls = []string{label}
 				}
@@ -264,7 +264,8 @@ func TestBlockNamedCases(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			w, st := catState(t, tc.ref, tc.state)
-			tk := Ticket{Workflow: w, State: st, Open: true, Labels: tc.labels, Plans: planner, Autonomy: tc.autonomy, WaitsFor: tc.waits}
+			// The steps of a ticket that waits for a person; TestTheBlockFollowsTheLabel has the others.
+			tk := Ticket{Workflow: w, State: st, Open: true, Labels: append([]string{LabelNeedsYou}, tc.labels...), Plans: planner, Autonomy: tc.autonomy, WaitsFor: tc.waits}
 			if tc.approval != nil {
 				tk.Approval = tc.approval(w)
 			}
@@ -317,7 +318,7 @@ func TestEngineMoveOutOfUX(t *testing.T) {
 // AC-30 of #603: a review whose pull request has a CI patch puts its /ai apply-ci before the merge.
 func TestReviewExpectsThePatchBeforeTheMerge(t *testing.T) {
 	w, st := catState(t, workflow.Ref{Name: "feature", Version: 11}, "in-review")
-	b := Build(Ticket{Workflow: w, State: st, Open: true, Plans: planner, Patches: []Patch{{Digest: "abcdef123456", Files: []string{"ci.yaml"}, Where: "the description"}}})
+	b := Build(Ticket{Workflow: w, State: st, Open: true, Labels: []string{LabelNeedsYou}, Plans: planner, Patches: []Patch{{Digest: "abcdef123456", Files: []string{"ci.yaml"}, Where: "the description"}}})
 	e, _ := sections(t, b)
 	apply, merge := strings.Index(e, "`/ai apply-ci abcdef123456`"), strings.Index(e, "Merge the pull request")
 	if apply < 0 || merge < apply {

@@ -125,8 +125,8 @@ type stateDecision struct {
 }
 
 // stateDue decides, only by reading, whether the agent of the ticket's state, or the rest of a fix
-// round, is due: the one decision of the job (RunState) and of the queue pass. The state must start an
-// agent.
+// round, is due: the one decision of the job (RunState), of the queue pass (dueRuns) and of the label
+// needs/you (turnFacts). The state must start an agent.
 func (s *Service) stateDue(ctx context.Context, is forge.Issue, w workflow.Workflow, state workflow.State, events []forge.LabelEvent, comments []forge.Comment) (stateDecision, error) {
 	if s.setByPerson(state.Label, events) {
 		return stateDecision{}, nil // board sync reverts the move

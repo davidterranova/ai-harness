@@ -38,6 +38,11 @@ type NextActions struct {
 	// block lists `/ai approve` (Ticket.ListsApprove). Nil, or a failure (logged), leaves the route
 	// unknown.
 	Approval func(ctx context.Context, is forge.Issue) (nextactions.Approval, error)
+	// Facts answers what the rule of the label needs/you asks for (Service.TurnFacts). Nil, without the
+	// agents' config, leaves the label of a ticket whose answer needs a fact as it is.
+	Facts nextactions.Facts
+	// Synced, when set, is told each ticket Sync works on.
+	Synced func(ticket int64)
 }
 
 func (n NextActions) log() *slog.Logger {
@@ -152,9 +157,14 @@ func (n NextActions) Block(ctx context.Context, t Forge, is forge.Issue, name in
 	return nextactions.Build(tk), true
 }
 
-// Sync brings the block of a ticket's description, and of the descriptions of its pull requests, up
-// to date. A problem is logged and never fails the caller: a later sync or the reconcile tries again.
+// Sync brings the label needs/you of a ticket, then the block of its description and of the descriptions
+// of its pull requests, up to date. A problem is logged and never fails the caller: a later sync or the
+// reconcile tries again.
 func (n NextActions) Sync(ctx context.Context, t Forge, number int64) {
+	if n.Synced != nil {
+		n.Synced(number)
+	}
+	n.SettleNeedsYou(ctx, t, number)
 	var state string
 	var read *nextactions.Ticket
 	pulls := n.pulls(t)
@@ -190,7 +200,8 @@ func (s *Service) next() (NextActions, bool) {
 	if s.States == nil {
 		return NextActions{}, false
 	}
-	return NextActions{Catalog: s.States.Catalog, Enabled: s.States.Project.Enabled, Plans: s.Agents.Plans, Bot: s.Bot, Log: s.Log, Autonomy: s.TicketAutonomy, Approval: s.ApprovalRoute, OptIn: s.States.Project.OptInTests}, true
+	return NextActions{Catalog: s.States.Catalog, Enabled: s.States.Project.Enabled, Plans: s.Agents.Plans, Bot: s.Bot, Log: s.Log, Autonomy: s.TicketAutonomy, Approval: s.ApprovalRoute, OptIn: s.States.Project.OptInTests,
+		Facts: s.TurnFacts(s.LabelJobs || !s.NoAgentsJob), Synced: s.changed}, true
 }
 
 // withNext ends the description of a pull request the engine writes with the block of the ticket it
