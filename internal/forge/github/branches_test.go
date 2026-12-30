@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
@@ -190,6 +191,55 @@ func TestCommitToBranchWhenTheRemovalWasAlreadyDone(t *testing.T) {
 				t.Errorf("writes = %q, want new.md on the branch", f.writes())
 			}
 		})
+	}
+}
+
+// The branch moves right after its head was read, and the new commit lacks the file: the files are read
+// at the head the commit is built on, so the refused update is seen as a removal already done, and the
+// write is made on the new head.
+func TestCommitToBranchReadsTheFilesAtTheHead(t *testing.T) {
+	head := "c0"
+	var parents []string
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /repos/o/r/git/ref/heads/b", func(w http.ResponseWriter, r *http.Request) {
+		ok(`{"object":{"sha":"`+head+`"}}`)(w, "")
+		head = "c2"
+	})
+	mux.HandleFunc("GET /repos/o/r/contents/{path}", func(w http.ResponseWriter, r *http.Request) {
+		if r.PathValue("path") == "x.md" && r.URL.Query().Get("ref") == "c0" {
+			ok(`{"type":"file","encoding":"base64","sha":"s1","content":"`+b64("plan\n")+`"}`)(w, "")
+			return
+		}
+		reply(http.StatusNotFound, `{"message":"Not Found"}`)(w, "")
+	})
+	mux.HandleFunc("GET /repos/o/r/git/commits/{sha}", func(w http.ResponseWriter, r *http.Request) {
+		parents = append(parents, r.PathValue("sha"))
+		ok(`{"tree":{"sha":"t"}}`)(w, "")
+	})
+	mux.HandleFunc("POST /repos/o/r/git/trees", func(w http.ResponseWriter, _ *http.Request) {
+		reply(http.StatusCreated, `{"sha":"t1"}`)(w, "")
+	})
+	mux.HandleFunc("POST /repos/o/r/git/commits", func(w http.ResponseWriter, _ *http.Request) {
+		reply(http.StatusCreated, `{"sha":"c3"}`)(w, "")
+	})
+	mux.HandleFunc("PATCH /repos/o/r/git/refs/heads/b", func(w http.ResponseWriter, _ *http.Request) {
+		if parents[len(parents)-1] != "c2" {
+			reply(http.StatusUnprocessableEntity, `{"message":"Update is not a fast forward"}`)(w, "")
+			return
+		}
+		ok(`{}`)(w, "")
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	c, _ := newFake(t, nil)
+	c.api = srv.URL
+
+	changed, err := c.CommitToBranch(context.Background(), "b", "m", map[string]string{"new.md": "new\n"}, []string{"x.md"})
+	if err != nil || !changed {
+		t.Fatalf("changed %t, err %v, want the write committed", changed, err)
+	}
+	if !slices.Equal(parents, []string{"c0", "c2"}) {
+		t.Errorf("commits were built on %q, want c0 then c2", parents)
 	}
 }
 

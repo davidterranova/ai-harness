@@ -93,8 +93,8 @@ func (c *Client) Commit(ctx context.Context, sha string) (forge.Commit, error) {
 	}
 }
 
-// writeEntries returns a tree entry for each file that differs from what the branch holds.
-func (c *Client) writeEntries(ctx context.Context, branch string, files map[string]string) ([]treeEntry, error) {
+// writeEntries returns a tree entry for each file that differs from what ref, a branch or a commit, holds.
+func (c *Client) writeEntries(ctx context.Context, ref string, files map[string]string) ([]treeEntry, error) {
 	paths := make([]string, 0, len(files))
 	for p := range files {
 		paths = append(paths, p)
@@ -102,7 +102,7 @@ func (c *Client) writeEntries(ctx context.Context, branch string, files map[stri
 	sort.Strings(paths)
 	var tree []treeEntry
 	for _, p := range paths {
-		current, _, err := c.FileContent(ctx, branch, p)
+		current, _, err := c.FileContent(ctx, ref, p)
 		switch {
 		case errors.Is(err, forge.ErrNotFound):
 		case err != nil:
@@ -115,11 +115,11 @@ func (c *Client) writeEntries(ctx context.Context, branch string, files map[stri
 	return tree, nil
 }
 
-// removeEntries returns a deleting entry for each of the paths that exist on the branch.
-func (c *Client) removeEntries(ctx context.Context, branch string, paths []string) ([]treeEntry, error) {
+// removeEntries returns a deleting entry for each of the paths that exist at ref, a branch or a commit.
+func (c *Client) removeEntries(ctx context.Context, ref string, paths []string) ([]treeEntry, error) {
 	var tree []treeEntry
 	for _, p := range paths {
-		_, _, err := c.FileContent(ctx, branch, p)
+		_, _, err := c.FileContent(ctx, ref, p)
 		switch {
 		case errors.Is(err, forge.ErrNotFound):
 		case err != nil:
@@ -190,32 +190,52 @@ func (c *Client) CreateBranch(ctx context.Context, base, branch, message string,
 }
 
 // CommitToBranch writes and deletes files in one commit on an existing branch, and moves the branch
-// to it as a fast-forward; false when nothing differs.
+// to it as a fast-forward; false when nothing differs. GitHub refuses the move when another job
+// deleted one of the files since the head was read: what is left to do is then committed again, on the
+// new head. Each new try needs one more file gone, so the tries end.
 func (c *Client) CommitToBranch(ctx context.Context, branch, message string, write map[string]string, remove []string) (bool, error) {
-	head, err := c.BranchHead(ctx, branch)
+	head, writes, deletes, err := c.commitEntries(ctx, branch, write, remove)
 	if err != nil {
 		return false, err
 	}
-	tree, err := c.writeEntries(ctx, branch, write)
-	if err != nil {
-		return false, err
+	for len(writes)+len(deletes) > 0 {
+		commit, err := c.commitOn(ctx, head, message, append(writes, deletes...))
+		if err != nil {
+			return false, err
+		}
+		err = c.do(ctx, http.MethodPatch, c.repoPath("/git/refs/heads/%s", contentPath(branch)), map[string]any{"sha": commit, "force": false}, nil)
+		if err == nil {
+			return true, nil
+		}
+		refused := fmt.Errorf("move %s to the new commit: %w", branch, err)
+		var api *APIError
+		if len(deletes) == 0 || !errors.As(err, &api) || api.Status >= http.StatusInternalServerError {
+			return false, refused
+		}
+		before := len(deletes)
+		if head, writes, deletes, err = c.commitEntries(ctx, branch, write, remove); err != nil {
+			return false, fmt.Errorf("look at %s again after a refused commit (%v): %w", branch, refused, err)
+		}
+		if len(deletes) >= before {
+			return false, refused
+		}
 	}
-	deletes, err := c.removeEntries(ctx, branch, remove)
-	if err != nil {
-		return false, err
+	return false, nil
+}
+
+// commitEntries returns the head of an existing branch, and the writes and the deletes that are left to
+// do on it. The files are read at that head, not on the branch, which may move meanwhile.
+func (c *Client) commitEntries(ctx context.Context, branch string, write map[string]string, remove []string) (head string, writes, deletes []treeEntry, err error) {
+	if head, err = c.BranchHead(ctx, branch); err != nil {
+		return "", nil, nil, err
 	}
-	tree = append(tree, deletes...)
-	if len(tree) == 0 {
-		return false, nil
+	if writes, err = c.writeEntries(ctx, head, write); err != nil {
+		return "", nil, nil, err
 	}
-	commit, err := c.commitOn(ctx, head, message, tree)
-	if err != nil {
-		return false, err
+	if deletes, err = c.removeEntries(ctx, head, remove); err != nil {
+		return "", nil, nil, err
 	}
-	if err := c.do(ctx, http.MethodPatch, c.repoPath("/git/refs/heads/%s", contentPath(branch)), map[string]any{"sha": commit, "force": false}, nil); err != nil {
-		return false, fmt.Errorf("move %s to the new commit: %w", branch, err)
-	}
-	return true, nil
+	return head, writes, deletes, nil
 }
 
 // ClosePullRequest closes an open pull request without merging it.

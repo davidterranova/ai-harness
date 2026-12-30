@@ -217,6 +217,42 @@ func TestCommitToBranchWhenTheRemovalWasAlreadyDone(t *testing.T) {
 	}
 }
 
+// Another job deletes one of two files between the lookup and the commit: the other one is still
+// deleted, and a refusal of that second commit is an error.
+func TestCommitToBranchDeletesWhatIsLeft(t *testing.T) {
+	tests := []struct {
+		name    string
+		second  int // the status of the second commit
+		changed bool
+	}{
+		{name: "the second commit is accepted", second: http.StatusCreated, changed: true},
+		{name: "the second commit is refused", second: http.StatusForbidden},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			routes := map[string]func(http.ResponseWriter){
+				"GET /branches/b":    jsonReply(http.StatusOK, `{"commit":{"id":"c0"}}`),
+				"GET /contents/a.md": fileReply("a\n", "s1"),
+				"GET /contents/b.md": fileReply("b\n", "s2"),
+			}
+			c, f := newGiteaFake(t, routes)
+			routes["POST /contents"] = func(w http.ResponseWriter) {
+				delete(routes, "GET /contents/a.md")
+				routes["POST /contents"] = jsonReply(tt.second, `{"message":"second"}`)
+				jsonReply(http.StatusNotFound, `{"message":"object does not exist [id: , rel_path: a.md]"}`)(w)
+			}
+			changed, err := c.CommitToBranch(context.Background(), "b", "m", nil, []string{"a.md", "b.md"})
+			if changed != tt.changed || (err == nil) != tt.changed {
+				t.Errorf("changed %t, err %v, want changed %t", changed, err, tt.changed)
+			}
+			want := `POST /contents {"branch":"b","files":[{"operation":"delete","path":"b.md","sha":"s2"}],"message":"m"}`
+			if len(f.writes) != 2 || f.writes[1] != want {
+				t.Errorf("writes = %q, want a second one: %s", f.writes, want)
+			}
+		})
+	}
+}
+
 func TestCommitToMissingBranch(t *testing.T) {
 	c, _ := newGiteaFake(t, nil)
 	if _, err := c.CommitToBranch(context.Background(), "gone", "m", map[string]string{"a": "b"}, nil); !errors.Is(err, forge.ErrNotFound) {

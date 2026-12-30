@@ -456,6 +456,52 @@ func TestPartsDoneWhenThePlanIsAlreadyGone(t *testing.T) {
 	}
 }
 
+// commentRaceForge runs before once, right before the first comment is posted: between the read of the
+// thread and the post.
+type commentRaceForge struct {
+	*forge.Memory
+	before func()
+}
+
+func (f *commentRaceForge) Comment(ctx context.Context, n int64, body string) (forge.Comment, error) {
+	if hook := f.before; hook != nil {
+		f.before = nil
+		hook()
+	}
+	return f.Memory.Comment(ctx, n, body)
+}
+
+// Two jobs finish the same split ticket at once (#782): the other one does every step while this one is
+// about to comment. The ticket keeps the first comment only, and this job succeeds.
+func TestTwoJobsFinishTheParentAtOnce(t *testing.T) {
+	mem, pd, pr := v7PartsDone(t)
+	mergePull(mem, 901, 6)
+	mergePull(mem, 902, 7)
+	mem.SetOpen(6, false)
+	first := 0 // the comments on the ticket once the other job is done
+	other := pd
+	pd.T = &commentRaceForge{Memory: mem, before: func() {
+		if err := other.AfterClose(context.Background(), 7); err != nil {
+			t.Errorf("the other job: %v", err)
+		}
+		first = len(mem.Comments[5])
+	}}
+
+	if err := closePart(t, mem, pd, 7); err != nil {
+		t.Fatal(err)
+	}
+
+	if first == 0 {
+		t.Fatal("the other job did not run")
+	}
+	if n := countWith(mem, 5, "parts-done"); n != 1 || !strings.Contains(mem.Comments[5][first-1], "parts-done") {
+		t.Errorf("%d parts-done comments, want the other job's only: %q", n, mem.Comments[5])
+	}
+	if prOf(t, mem, pr.Number).Draft || status(mem, 5) != "status/in-review" {
+		t.Errorf("draft %t, status %s, want ready and in review", prOf(t, mem, pr.Number).Draft, status(mem, 5))
+	}
+}
+
 func TestPartsDoneWhenTheParentBranchIsGone(t *testing.T) {
 	ctx := context.Background()
 	mem, pd, _ := v7PartsDone(t)

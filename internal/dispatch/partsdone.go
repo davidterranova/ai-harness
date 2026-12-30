@@ -216,23 +216,32 @@ func (p PartsDone) say(ctx context.Context, number int64, markerFormat string, b
 	return p.sayMarked(ctx, number, fmt.Sprintf(markerFormat, number), body)
 }
 
-// sayMarked is say with the marker already built.
+// sayMarked is say with the marker already built. Two jobs may post the comment at once: after posting,
+// a job reads the thread again and deletes its comment when an older one has the marker.
 func (p PartsDone) sayMarked(ctx context.Context, number int64, marker string, body func() (string, error)) error {
+	marked := func(c forge.Comment) bool { return strings.Contains(c.Body, marker) }
 	comments, err := p.T.ListComments(ctx, number)
 	if err != nil {
 		return fmt.Errorf("list comments of #%d: %w", number, err)
 	}
-	for _, c := range comments {
-		if strings.Contains(c.Body, marker) {
-			return nil
-		}
+	if slices.ContainsFunc(comments, marked) {
+		return nil
 	}
 	text, err := body()
 	if err != nil {
 		return err
 	}
-	if _, err := p.T.Comment(ctx, number, text+"\n\n"+marker); err != nil {
+	mine, err := p.T.Comment(ctx, number, text+"\n\n"+marker)
+	if err != nil {
 		return fmt.Errorf("comment on #%d: %w", number, err)
+	}
+	if comments, err = p.T.ListComments(ctx, number); err != nil {
+		return fmt.Errorf("list comments of #%d: %w", number, err)
+	}
+	if slices.ContainsFunc(comments, func(c forge.Comment) bool { return c.ID < mine.ID && marked(c) }) {
+		if err := p.T.DeleteComment(ctx, mine.ID); err != nil {
+			return fmt.Errorf("delete the second comment on #%d: %w", number, err)
+		}
 	}
 	return nil
 }
