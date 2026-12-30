@@ -5,6 +5,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -98,6 +100,30 @@ func TestTargetsRunTheStepsOfCI(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// Every target is phony: otherwise a file of its name at the root makes `make <target>` run nothing and
+// succeed.
+func TestEveryTargetIsPhony(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join("..", "..", "Makefile"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var phony []string
+	for _, l := range strings.Split(string(b), "\n") {
+		if names, ok := strings.CutPrefix(l, ".PHONY:"); ok {
+			phony = append(phony, strings.Fields(names)...)
+		}
+	}
+	targets := regexp.MustCompile(`(?m)^([a-z][a-z-]*):(?:[^=]|$)`).FindAllStringSubmatch(string(b), -1)
+	if len(targets) == 0 {
+		t.Fatal("no target found in the Makefile")
+	}
+	for _, m := range targets {
+		if !slices.Contains(phony, m[1]) {
+			t.Errorf("the target %s is not in .PHONY", m[1])
+		}
 	}
 }
 

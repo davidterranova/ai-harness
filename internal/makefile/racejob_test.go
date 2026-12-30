@@ -27,11 +27,13 @@ type ciStep struct {
 
 // ciJob is a job of ci.yaml: its decoded fields, and its node to look for any secret it reads.
 type ciJob struct {
-	RunsOn          any      `yaml:"runs-on"`
-	If              string   `yaml:"if"`
-	Needs           any      `yaml:"needs"`
-	ContinueOnError any      `yaml:"continue-on-error"`
-	Steps           []ciStep `yaml:"steps"`
+	RunsOn          any               `yaml:"runs-on"`
+	If              string            `yaml:"if"`
+	Needs           any               `yaml:"needs"`
+	Defaults        any               `yaml:"defaults"`
+	Env             map[string]string `yaml:"env"`
+	ContinueOnError any               `yaml:"continue-on-error"`
+	Steps           []ciStep          `yaml:"steps"`
 	node            yaml.Node
 }
 

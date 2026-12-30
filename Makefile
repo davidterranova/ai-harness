@@ -15,7 +15,7 @@ VERSION ?= $(shell sed -n 's/^const Version = "\(.*\)"$$/\1/p' internal/version/
 COMMIT ?= $(shell git rev-parse --short=12 HEAD 2>/dev/null)
 
 .DEFAULT_GOAL := check
-.PHONY: check fmt fmt-check vet lint test test-race test-claude-it test-sandbox-it eval in-image test-dist-it test-forge-it validate build dist image smoke size skill install-skill site-build site-preview clean
+.PHONY: check fmt fmt-check vet lint test test-race test-claude-it test-sandbox-it eval in-image test-dist-it test-forge-it validate build dist image smoke size skill install-skill site-build site-preview site-check clean
 
 # Everything CI runs, in CI's order.
 check: fmt-check vet lint test validate

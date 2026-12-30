@@ -67,7 +67,7 @@ The base images are pulled by `.gitea/scripts/pull-base.sh`, the first step of t
 
 - **A link to a page or a section that the site does not have.**
 - **A link to a file of the GitHub mirror, on `main`, that is not in the checkout.** A link to a missing file of the repository shows this way: the site sends every file it does not render to the mirror.
-- **A resource (script, style, image, font) loaded from another host**, or one that the site does not have. The check reads the pages and the styles, not what a script requests.
+- **A resource (script, style, image, font) loaded from another host**, or one that the site does not have. The check reads the pages and the styles, not what a script requests. It cannot check a frame that holds its page in `srcdoc`, so it reports any such frame.
 
 It does not check that the addresses of other sites answer.
 

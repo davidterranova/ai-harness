@@ -13,16 +13,18 @@ import (
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/handofftest"
 )
 
-// triggerProblems lists what keeps the workflow text from running on every pull request and every push to
-// main.
-func triggerProblems(text []byte) ([]string, error) {
+// workflowProblems lists what keeps the workflow text from running on every pull request and every push to
+// main, and what it sets for all its jobs that can hide a failure.
+func workflowProblems(text []byte) ([]string, error) {
 	var wf struct {
-		On map[string]map[string]any `yaml:"on"`
+		On       map[string]map[string]any `yaml:"on"`
+		Defaults any                       `yaml:"defaults"`
+		Env      map[string]string         `yaml:"env"`
 	}
 	if err := yaml.Unmarshal(text, &wf); err != nil {
 		return nil, fmt.Errorf("parse the triggers of ci.yaml: %w", err)
 	}
-	var probs []string
+	probs := hidingProblems("the workflow", wf.Defaults, wf.Env)
 	if filters, ok := wf.On["pull_request"]; !ok {
 		probs = append(probs, "the workflow does not run on pull requests")
 	} else if len(filters) > 0 {
@@ -40,6 +42,21 @@ func triggerProblems(text []byte) ([]string, error) {
 	return probs, nil
 }
 
+// hidingProblems lists what can hide a failure of make in the settings of where: defaults, which can name a
+// shell that always succeeds, and a variable that gives make options, such as -i.
+func hidingProblems(where string, defaults any, env map[string]string) []string {
+	var probs []string
+	if defaults != nil {
+		probs = append(probs, where+" sets defaults, which can hide a failure")
+	}
+	for _, name := range []string{"MAKEFLAGS", "GNUMAKEFLAGS"} {
+		if _, ok := env[name]; ok {
+			probs = append(probs, fmt.Sprintf("%s sets %s, which can hide a failure", where, name))
+		}
+	}
+	return probs
+}
+
 // siteJobProblems lists what keeps the site job from guarding the site (TD-9 of #757): it runs
 // `make site-check` alone in a step, on amd64 only, always, never lets a failure pass, and reads no secret.
 func siteJobProblems(job *ciJob) []string {
@@ -53,8 +70,10 @@ func siteJobProblems(job *ciJob) []string {
 	if job.ContinueOnError != nil {
 		probs = append(probs, "the site job continues on error")
 	}
+	probs = append(probs, hidingProblems("the site job", job.Defaults, job.Env)...)
 	runs := false
 	for _, s := range job.Steps {
+		probs = append(probs, hidingProblems(fmt.Sprintf("the step %q of the site job", s.Name+s.Uses), nil, s.Env)...)
 		// Nothing else in the script, which could hide the failure of the command.
 		runs = runs || strings.TrimSpace(s.Run) == "make site-check"
 		if s.If != "" || s.ContinueOnError != nil || s.Shell != "" {
@@ -93,6 +112,11 @@ func TestSiteJobProblems(t *testing.T) {
 		{"a step that continues", on + site + steps + "        continue-on-error: true\n", []string{`"Check" of the site job can be skipped or hide`}},
 		{"a step with a condition", on + site + steps + "        if: success()\n", []string{`"Check" of the site job can be skipped or hide`}},
 		{"a step with a shell of its own", on + site + steps + "        shell: sh {0} || true\n", []string{`"Check" of the site job can be skipped or hide`}},
+		{"a shell for every step of the job", on + site + "    defaults:\n      run:\n        shell: sh {0} || true\n" + steps, []string{"the site job sets defaults"}},
+		{"a shell for every job", on + "defaults:\n  run:\n    shell: sh {0} || true\n" + site + steps, []string{"the workflow sets defaults"}},
+		{"options of make for the job", on + site + "    env:\n      MAKEFLAGS: -i\n" + steps, []string{"the site job sets MAKEFLAGS"}},
+		{"options of make for every job", on + "env:\n  GNUMAKEFLAGS: -i\n" + site + steps, []string{"the workflow sets GNUMAKEFLAGS"}},
+		{"options of make for the step", on + site + steps + "        env:\n          MAKEFLAGS: -i\n", []string{`the step "Check" of the site job sets MAKEFLAGS`}},
 		{"a failure that passes", on + site + "    steps:\n      - run: make site-check || true\n", []string{"no step of the site job runs"}},
 		{"another command", on + site + "    steps:\n      - run: make site-build\n", []string{"no step of the site job runs"}},
 		{"a secret", on + site + steps + "        env:\n          TOKEN: ${{ secrets.AI_BOT_TOKEN }}\n", []string{"reads a secret"}},
@@ -103,7 +127,7 @@ func TestSiteJobProblems(t *testing.T) {
 			if err != nil || job == nil {
 				t.Fatalf("jobNamed: %v, %v", job, err)
 			}
-			probs, err := triggerProblems([]byte(tt.yaml))
+			probs, err := workflowProblems([]byte(tt.yaml))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -134,7 +158,7 @@ func TestCISiteJobRunsSiteCheck(t *testing.T) {
 	if job == nil {
 		handofftest.Missing(t, 762, "ci.yaml has no site job")
 	}
-	probs, err := triggerProblems(text)
+	probs, err := workflowProblems(text)
 	if err != nil {
 		t.Fatal(err)
 	}

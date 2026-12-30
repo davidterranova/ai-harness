@@ -119,6 +119,19 @@ func hostURL(address string) (*url.URL, error) {
 	return u, nil
 }
 
+// host is the host of an address in one form, to compare: a browser ignores its case and the default port of
+// the scheme.
+func host(u *url.URL) string {
+	h := strings.ToLower(u.Host)
+	switch u.Scheme {
+	case "https":
+		return strings.TrimSuffix(h, ":443")
+	case "http":
+		return strings.TrimSuffix(h, ":80")
+	}
+	return h
+}
+
 // page lists the problems of a page.
 func (c *checker) page(at *url.URL, doc *html.Node) []string {
 	var found []string
@@ -154,8 +167,13 @@ func (c *checker) page(at *url.URL, doc *html.Node) []string {
 				report(c.resource(base, ref))
 			}
 		}
-		if style, ok := attr(n, "style"); ok {
-			found = append(found, c.style(base, style)...)
+		for _, a := range n.Attr {
+			if a.Key == "style" || n.Namespace == "svg" && slices.Contains(svgStyles, a.Key) {
+				found = append(found, c.style(base, a.Val)...)
+			}
+		}
+		if doc, ok := attr(n, "srcdoc"); ok && n.Data == "iframe" {
+			report(fmt.Sprintf("the frame with srcdoc %q cannot be checked: give it a page of the site, with src", doc))
 		}
 		if n.Data == "style" && n.FirstChild != nil {
 			found = append(found, c.style(base, n.FirstChild.Data)...)
@@ -170,8 +188,8 @@ func (c *checker) link(base *url.URL, href string) string {
 	if err != nil {
 		return unreadable(href, err)
 	}
-	switch u.Host {
-	case c.address.Host:
+	switch host(u) {
+	case host(c.address):
 		file, ok := c.file(u)
 		if !ok {
 			return fmt.Sprintf("the link %q leads to no page of the site", href)
@@ -179,7 +197,7 @@ func (c *checker) link(base *url.URL, href string) string {
 		if u.Fragment != "" && !slices.Contains(c.ids[file], u.Fragment) {
 			return fmt.Sprintf("the link %q leads to no section of its page", href)
 		}
-	case c.mirror.Host:
+	case host(c.mirror):
 		name, ok := c.mirrored(u)
 		if !ok {
 			return ""
@@ -211,13 +229,13 @@ func (c *checker) file(u *url.URL) (string, bool) {
 }
 
 // mirrored is the path in the repository that an address of the mirror names on main; false for any other
-// address, such as the home page of the mirror.
+// address, such as the home page of the mirror. GitHub ignores the case of the owner and the repository.
 func (c *checker) mirrored(u *url.URL) (string, bool) {
-	rest, ok := strings.CutPrefix(u.Path, strings.TrimSuffix(c.mirror.Path, "/")+"/")
-	if !ok {
+	repo := strings.TrimSuffix(c.mirror.Path, "/") + "/"
+	if len(u.Path) < len(repo) || !strings.EqualFold(u.Path[:len(repo)], repo) {
 		return "", false
 	}
-	view, rest, _ := strings.Cut(rest, "/")
+	view, rest, _ := strings.Cut(u.Path[len(repo):], "/")
 	ref, name, _ := strings.Cut(rest, "/")
 	if !slices.Contains([]string{"blob", "tree", "raw"}, view) || ref != "main" {
 		return "", false
@@ -231,10 +249,10 @@ func (c *checker) resource(base *url.URL, ref string) string {
 	if err != nil {
 		return unreadable(ref, err)
 	}
-	switch u.Host {
+	switch host(u) {
 	case "": // the content is in the address itself, as in data:
 		return ""
-	case c.address.Host:
+	case host(c.address):
 		if _, ok := c.file(u); !ok {
 			return fmt.Sprintf("the resource %q is no file of the site", ref)
 		}
@@ -249,6 +267,9 @@ func unreadable(ref string, err error) string {
 
 // passiveRels are the relations of a <link> that load nothing. Any other counts as loading.
 var passiveRels = []string{"alternate", "author", "bookmark", "canonical", "help", "license", "me", "next", "prev", "search"}
+
+// svgStyles are the attributes of an SVG element that hold a style, which can load a resource with url(…).
+var svgStyles = []string{"clip-path", "cursor", "fill", "filter", "marker", "marker-end", "marker-mid", "marker-start", "mask", "stroke"}
 
 // resources lists the addresses that an element, other than a link to follow, makes the browser load.
 func resources(n *html.Node) []string {

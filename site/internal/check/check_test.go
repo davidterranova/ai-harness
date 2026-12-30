@@ -68,6 +68,10 @@ func TestLinks(t *testing.T) {
 		{"a directory with no page", "/docs/", noPage},
 		{"another case", "/docs/A/", noPage},
 		{"the full address of a missing page", "https://site.example/gone/", noPage},
+		{"a host in another case", "https://Site.example/docs/a/#one", ""},
+		{"a missing page of a host in another case", "https://Site.example/gone/", noPage},
+		{"a missing page of a host with its port", "https://site.example:443/gone/", noPage},
+		{"a missing file of the mirror in another case", "https://GitHub.com/O/r/blob/main/gone.md", noFile},
 		{"a missing section", "/docs/a/#gone", noSection},
 		{"a missing section of the same page", "#one", noSection},
 		{"a file of the mirror", "https://github.com/o/r/blob/main/docs/plans/p.md#part", ""},
@@ -119,6 +123,11 @@ func TestResources(t *testing.T) {
 		{"a style attribute", `<p style="background: url(https://x.example/a.png)">`, [][]string{{"https://x.example/a.png", other}}},
 		{"a style element", `<style>@import "https://x.example/a.css";</style>`, [][]string{{"https://x.example/a.css", other}}},
 		{"a base on another host", `<base href="https://x.example/"><img src="a.png">`, [][]string{{`"a.png"`, other}}},
+		{"a file of the site, its host in another case", `<img src="https://Site.example/font.woff2">`, nil},
+		{"a mask of an SVG", `<svg><rect mask="url(https://x.example/a.svg#b)"/></svg>`, [][]string{{"/: ", "https://x.example/a.svg#b", other}}},
+		{"a fill of an SVG", `<svg><rect fill="url('//x.example/a.svg#b') red"/></svg>`, [][]string{{"//x.example/a.svg#b", other}}},
+		{"the page's own parts of an SVG", `<svg><rect fill="url(#b)" stroke="red" clip-path="url('#c')"/></svg>`, nil},
+		{"a frame that holds its page", `<iframe srcdoc="<img src='https://x.example/a.png'>"></iframe>`, [][]string{{"/: ", "https://x.example/a.png", "cannot be checked"}}},
 		{"a file the site lacks", `<img src="gone.png">`, [][]string{{`"gone.png"`, "no file of the site"}}},
 	}
 	for _, tt := range tests {
