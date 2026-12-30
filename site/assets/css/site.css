@@ -91,6 +91,9 @@ code {
 
 .scroll pre code { padding: 0; background: none; }
 
+/* A drawn diagram, at its natural size (js/diagrams.js). */
+.drawing svg { display: block; }
+
 .scroll table { min-width: 100%; border-collapse: collapse; }
 
 /* A minimum width keeps a cell of text readable: the table grows and its area scrolls. */
