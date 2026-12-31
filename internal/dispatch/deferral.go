@@ -542,7 +542,7 @@ func (s *Service) resumeCommand(ctx context.Context, ticket, known int64, knownC
 			return err
 		}
 		a = cmd.Override.apply(a)
-		text = fmt.Sprintf("⏳ The usage limit has reset: the `%s` agent is on it again. This comment will be replaced by the answer. [Run log](%s)\n\n%s", a.Name, s.RunURL, s.placeholderLine(a))
+		text = fmt.Sprintf("⏳ The usage limit has reset: the `%s` agent is on it again. This comment will be replaced by the answer. [Run log](%s)\n\n%s", a.Name, s.RunURL, s.claimDetails(a, commandAfterCancel(cmd.Verb)))
 	}
 	body := replyBody(cmd, text)
 	if cmd.auto != nil {

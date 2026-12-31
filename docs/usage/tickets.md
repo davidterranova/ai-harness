@@ -109,7 +109,7 @@ Then:
 
 Comment **`/ai start`** on a ticket in Todo. It moves to In Progress, and within a few minutes:
 
-1. a "⏳ The `implementer` agent is working…" comment appears, with a link to the run and the model and effort the run uses, and whether it delegates ([Delegation](configuration.md#delegation)); the same wording as the report's footer, and an `/ai ask` reply shows them too;
+1. a "⏳ The `implementer` agent is working…" comment appears, with a link to the run and the model and effort the run uses, and whether it delegates ([Delegation](configuration.md#delegation)); the same wording as the report's footer, and an `/ai ask` reply shows them too. It also says when the run started, when the engine stops it at the latest, and after what time a run still active is not normal, in UTC ([A run that seems too long](troubleshooting.md#a-run-that-seems-too-long));
 2. it is replaced by a ✅ report (what changed, how it was checked, the files, model, tokens and cost) and a link to the new pull request;
 3. the ticket moves to In Review, and the reviewer starts.
 
