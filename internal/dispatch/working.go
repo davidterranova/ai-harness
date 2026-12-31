@@ -267,7 +267,7 @@ func (s *Service) resumeHeldCommand(ctx context.Context, number int64) error {
 		return err
 	}
 	if left, ok := s.startsInJob(a); !ok {
-		return s.sayNotStarted(ctx, number, a, left)
+		return s.sayNotStarted(ctx, number, a, left, "")
 	}
 	return s.resumeCommand(ctx, number, 0, nil)
 }

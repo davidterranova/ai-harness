@@ -109,6 +109,30 @@ func runTag(agentName string, entry int64, round int) string {
 	return fmt.Sprintf("%sagent=%s entry=%d round=%d -->", nextactions.RunTagPrefix, agentName, entry, round)
 }
 
+// notStartedTag is on the note of a run that did not start in its job and that no other job will start
+// (LabelJobs is off). It is no run tag: the run is not claimed, and stays due.
+func notStartedTag(agentName string, entry int64, round int) string {
+	return fmt.Sprintf("<!-- ai-harness:not-started agent=%s entry=%d round=%d -->", agentName, entry, round)
+}
+
+// leftForRetry tells whether the bot's note that holds tag (notStartedTag) still asks for `/ai retry`: none
+// was acknowledged since.
+func leftForRetry(comments []forge.Comment, bot, tag string) bool {
+	var noted, retried int64
+	for _, c := range comments {
+		if c.Author != bot {
+			continue
+		}
+		if strings.Contains(c.Body, tag) {
+			noted = max(noted, c.ID)
+		}
+		if strings.Contains(c.Body, retryMarker) {
+			retried = max(retried, c.ID)
+		}
+	}
+	return noted > retried
+}
+
 type runRecord struct {
 	comment  forge.Comment
 	entry    int64
@@ -321,7 +345,7 @@ func (s *Service) runState(ctx context.Context, number int64, timed bool) (bool,
 		// A fix part's agent (#789), or one that this job's own run held back and that no other job will
 		// start (FR-7 of #743).
 		if left, ok := s.startsInJob(a); !ok {
-			return false, s.sayNotStarted(ctx, number, a, left)
+			return false, s.sayNotStarted(ctx, number, a, left, notStartedTag(a.Name, entry, round))
 		}
 	}
 	// Read before the claim: a failed lookup must not leave a claimed run behind.

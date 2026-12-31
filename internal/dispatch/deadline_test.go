@@ -317,6 +317,65 @@ func TestAFixPartNotStartedSaysWhatStartsIt(t *testing.T) {
 	}
 }
 
+// #789: where no job starts for a label change, a fix part left for `/ai retry` waits for a person: the
+// reconcile neither queues it while another agents run is active nor fails it later, and the command is
+// queued as any other.
+func TestAFixPartLeftForRetryIsNeitherQueuedNorFailed(t *testing.T) {
+	for name, queuedEarly := range map[string]bool{
+		"not queued yet": false,
+		"queued by a reconcile before the job reached it": true,
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			mem, svc, part := lateReview(t)
+			e := queueEnvOf(t, mem, svc)
+			svc.LabelJobs = false
+			run := forge.Run{ID: 1, Status: forge.RunQueued, Workflow: agentsWorkflow}
+			mem.SetRun(run)
+			if queuedEarly {
+				e.reconcile()
+				e.want(part.Number, "before the note", labelQueued)
+			}
+			if err := svc.RunOpened(ctx); err != nil {
+				t.Fatalf("RunOpened: %v", err)
+			}
+			svc.SettleTickets(ctx, 5)
+
+			e.reconcile()
+			e.want(part.Number, "with an active run")
+			settleReconcile(t, svc)
+			wantNeedsYou(t, mem, part.Number, true, "with an active run")
+
+			run.Status = forge.RunCompleted
+			mem.SetRun(run)
+			for range 2 {
+				if n := e.reconcile(); n != 0 {
+					t.Errorf("the reconcile failed %d tickets", n)
+				}
+				e.want(part.Number, "with no active run")
+			}
+			settleReconcile(t, svc)
+			wantNeedsYou(t, mem, part.Number, true, "with no active run")
+
+			mem.AddComment(part.Number, "dev", "/ai retry")
+			e.reconcile()
+			e.want(part.Number, "with a pending /ai retry", labelQueued)
+
+			// Once acknowledged, the run waits for a runner again, not for a person.
+			if _, err := svc.HandleIssue(ctx, part.Number); err != nil {
+				t.Fatal(err)
+			}
+			is, err := mem.GetIssue(ctx, part.Number)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if v, err := svc.viewTicket(ctx, is); err != nil || len(v.due) != 1 || v.due[0].kind != dueState {
+				t.Errorf("due after /ai retry = %+v, %v; want the implementer's run", v.due, err)
+			}
+		})
+	}
+}
+
 // #789: a fix part starts in the job that opened it when the job has the implementer's timeout left.
 func TestAFixPartWithTimeLeftStartsInTheJobThatOpenedIt(t *testing.T) {
 	ctx := context.Background()
