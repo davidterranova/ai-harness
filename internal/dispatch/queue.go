@@ -69,7 +69,7 @@ type ticketView struct {
 	is       forge.Issue
 	events   []forge.LabelEvent
 	comments []forge.Comment
-	due      []dueRun
+	due      []dueRun // without the runs left for `/ai retry`
 }
 
 // markers are the claim markers of every due run.
@@ -100,6 +100,8 @@ func (s *Service) viewTicket(ctx context.Context, is forge.Issue) (ticketView, e
 		return v, fmt.Errorf("list comments of #%d: %w", is.Number, err)
 	}
 	v.due, err = s.dueRuns(ctx, is, v.events, v.comments)
+	// A run left for `/ai retry` waits for a person, not for a runner (#789).
+	v.due = slices.DeleteFunc(v.due, func(d dueRun) bool { return d.left })
 	return v, err
 }
 

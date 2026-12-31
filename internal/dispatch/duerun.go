@@ -32,6 +32,8 @@ type dueRun struct {
 	markers []string
 	// person tells that a person's act made the run due: a command, or the answer to a question.
 	person bool
+	// left tells that no job will start the run by itself: the ticket was told to comment `/ai retry`.
+	left bool
 	// cmd is the command of a command run; its auto field is set for a deferred automatic one.
 	cmd Command
 }
@@ -106,7 +108,9 @@ func (s *Service) dueRuns(ctx context.Context, is forge.Issue, events []forge.La
 	case d.fix.due():
 		out = append(out, dueRun{kind: dueFixRound, agent: state.OnEnter.Agent, markers: strings.Split(d.fix.tags, "\n")})
 	case d.round > 0:
-		out = append(out, dueRun{kind: dueState, agent: state.OnEnter.Agent, markers: []string{runTag(state.OnEnter.Agent, d.entry, d.round)}, person: d.answer != nil})
+		name := state.OnEnter.Agent
+		out = append(out, dueRun{kind: dueState, agent: name, markers: []string{runTag(name, d.entry, d.round)}, person: d.answer != nil,
+			left: d.answer == nil && leftForRetry(comments, s.Bot, notStartedTag(name, d.entry, d.round))})
 	}
 	return out, nil
 }

@@ -176,9 +176,9 @@ func TestAStateAgentDueAfterTheDeadlineDoesNotStartAndRetryStartsIt(t *testing.T
 	}
 }
 
-// EC-4, EC-6, AC-15: the reviewer finishes after the deadline; its review and the fix part are
-// written, and the part is refused, not started.
-func TestAFixPartOpenedAfterTheDeadlineIsRefused(t *testing.T) {
+// EC-4, EC-6, AC-15, #789: the reviewer finishes after the deadline; its review and the fix part are
+// written, and the part is not started, nor marked as failed.
+func TestAFixPartOpenedAfterTheDeadlineIsNotStarted(t *testing.T) {
 	ctx := context.Background()
 	work := &fakeWork{merge: gitops.MergeResult{Merged: true}, changed: [][]string{{"a.go"}}}
 	var clock *jobClock
@@ -201,9 +201,17 @@ func TestAFixPartOpenedAfterTheDeadlineIsRefused(t *testing.T) {
 	if len(script.tasks) != 1 {
 		t.Errorf("%d runs, want the reviewer's only", len(script.tasks))
 	}
-	is, _ := mem.GetIssue(ctx, part.Number)
-	if !is.HasLabel("ai/failed") || !someComment(mem, part.Number, "ran out of time") || !someComment(mem, part.Number, "/ai retry") {
-		t.Errorf("part labels %v, comments:\n%s", is.Labels, joinBodies(mustComments(t, mem, part.Number)))
+	wantNotStarted(t, mem, part.Number)
+}
+
+// wantNotStarted checks that a part is told that its agent did not start in this job, and that it is
+// neither failed nor claimed. The job starts no other one for a label change (LabelJobs is off).
+func wantNotStarted(t *testing.T, mem *forge.Memory, part int64) {
+	t.Helper()
+	is, _ := mem.GetIssue(context.Background(), part)
+	if is.HasLabel("ai/failed") || is.HasLabel("ai/working") || claims(mem, part, "implementer") != 0 ||
+		!someComment(mem, part, "did not start in this job") || !someComment(mem, part, "/ai retry") {
+		t.Errorf("part #%d: labels %v, comments:\n%s", part, is.Labels, joinBodies(mustComments(t, mem, part)))
 	}
 }
 
@@ -246,29 +254,194 @@ func TestAFixPartClaimedByAnotherJobIsLeftAloneAfterTheDeadline(t *testing.T) {
 	if got := len(mustComments(t, mem, part.Number)); got != commentsBefore {
 		t.Errorf("%d comments, want the %d from before:\n%s", got, commentsBefore, joinBodies(mustComments(t, mem, part.Number)))
 	}
-	if someComment(mem, part.Number, "ran out of time") {
+	if someComment(mem, part.Number, "did not start") {
 		t.Error("this job reported on a part another job claimed")
 	}
 }
 
-// EC-6, AC-17: every part reached after the deadline is refused.
-func TestEveryFixPartReachedAfterTheDeadlineIsRefused(t *testing.T) {
+// EC-6, AC-17, #789: no fix part reached after the deadline starts, and each is told so.
+func TestNoFixPartReachedAfterTheDeadlineStarts(t *testing.T) {
 	ctx := context.Background()
 	mem, svc, first := lateReview(t)
 	second, err := mem.CreatePart(ctx, 5, "second part", "body", []string{"workflow/feature@8", "status/in-progress"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc.opened = append(svc.opened, openedPart{ticket: 5, part: second.Number})
+	svc.opened = append(svc.opened, openedPart{ticket: 5, part: second.Number, fix: true})
 
 	if err := svc.RunOpened(ctx); err != nil {
 		t.Fatalf("RunOpened: %v", err)
 	}
 	for _, p := range []forge.Issue{first, second} {
-		is, _ := mem.GetIssue(ctx, p.Number)
-		if !is.HasLabel("ai/failed") || !someComment(mem, p.Number, "ran out of time") || !someComment(mem, p.Number, "/ai retry") {
-			t.Errorf("part #%d: labels %v, comments:\n%s", p.Number, is.Labels, joinBodies(mustComments(t, mem, p.Number)))
-		}
+		wantNotStarted(t, mem, p.Number)
+	}
+}
+
+// #789: a fix part whose implementer did not start says what starts it: the job of its label change on
+// Gitea, `/ai retry` on GitHub, where needs/you then asks for a person, and the command starts it.
+func TestAFixPartNotStartedSaysWhatStartsIt(t *testing.T) {
+	const byItself, byRetry = "The job that this label change starts runs it.", "Comment `/ai retry` to start it."
+	for name, tt := range map[string]struct {
+		labelJobs bool
+		want, not string
+	}{
+		"Gitea":  {labelJobs: true, want: byItself, not: byRetry},
+		"GitHub": {labelJobs: false, want: byRetry, not: byItself},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			mem, svc, part := lateReview(t)
+			svc.LabelJobs = tt.labelJobs
+			if err := svc.RunOpened(ctx); err != nil {
+				t.Fatalf("RunOpened: %v", err)
+			}
+			if !someComment(mem, part.Number, tt.want) || someComment(mem, part.Number, tt.not) {
+				t.Errorf("comments:\n%s", joinBodies(mustComments(t, mem, part.Number)))
+			}
+			svc.SettleTickets(ctx, 5)
+			wantNeedsYou(t, mem, part.Number, !tt.labelJobs, "at the end of the job")
+			if tt.labelJobs {
+				return
+			}
+
+			// The job of the command has its full time.
+			svc.Deadline = svc.now().Add(50 * time.Minute)
+			mem.AddComment(part.Number, "dev", "/ai retry")
+			if _, err := svc.HandleIssue(ctx, part.Number); err != nil {
+				t.Fatal(err)
+			}
+			if ran, err := svc.RunState(ctx, part.Number); err != nil || !ran || claims(mem, part.Number, "implementer") != 1 {
+				t.Errorf("RunState after /ai retry = %t, %v; comments:\n%s", ran, err, joinBodies(mustComments(t, mem, part.Number)))
+			}
+		})
+	}
+}
+
+// #789: where no job starts for a label change, a fix part left for `/ai retry` waits for a person: the
+// reconcile neither queues it while another agents run is active nor fails it later, and the command is
+// queued as any other.
+func TestAFixPartLeftForRetryIsNeitherQueuedNorFailed(t *testing.T) {
+	for name, queuedEarly := range map[string]bool{
+		"not queued yet": false,
+		"queued by a reconcile before the job reached it": true,
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			mem, svc, part := lateReview(t)
+			e := queueEnvOf(t, mem, svc)
+			svc.LabelJobs = false
+			run := forge.Run{ID: 1, Status: forge.RunQueued, Workflow: agentsWorkflow}
+			mem.SetRun(run)
+			if queuedEarly {
+				e.reconcile()
+				e.want(part.Number, "before the note", labelQueued)
+			}
+			if err := svc.RunOpened(ctx); err != nil {
+				t.Fatalf("RunOpened: %v", err)
+			}
+			svc.SettleTickets(ctx, 5)
+
+			e.reconcile()
+			e.want(part.Number, "with an active run")
+			settleReconcile(t, svc)
+			wantNeedsYou(t, mem, part.Number, true, "with an active run")
+
+			run.Status = forge.RunCompleted
+			mem.SetRun(run)
+			for range 2 {
+				if n := e.reconcile(); n != 0 {
+					t.Errorf("the reconcile failed %d tickets", n)
+				}
+				e.want(part.Number, "with no active run")
+			}
+			settleReconcile(t, svc)
+			wantNeedsYou(t, mem, part.Number, true, "with no active run")
+
+			mem.AddComment(part.Number, "dev", "/ai retry")
+			e.reconcile()
+			e.want(part.Number, "with a pending /ai retry", labelQueued)
+
+			// Once acknowledged, the run waits for a runner again, not for a person.
+			if _, err := svc.HandleIssue(ctx, part.Number); err != nil {
+				t.Fatal(err)
+			}
+			is, err := mem.GetIssue(ctx, part.Number)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if v, err := svc.viewTicket(ctx, is); err != nil || len(v.due) != 1 || v.due[0].kind != dueState {
+				t.Errorf("due after /ai retry = %+v, %v; want the implementer's run", v.due, err)
+			}
+		})
+	}
+}
+
+// #789: a fix part starts in the job that opened it when the job has the implementer's timeout left.
+func TestAFixPartWithTimeLeftStartsInTheJobThatOpenedIt(t *testing.T) {
+	ctx := context.Background()
+	mem, svc, part := lateReview(t)
+	a, err := svc.Agents.Agent("implementer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Room for the check reserve too, which the fixture's short timeout does not cover.
+	svc.Deadline = svc.now().Add(a.Timeout + 10*time.Minute)
+	if err := svc.RunOpened(ctx); err != nil {
+		t.Fatalf("RunOpened: %v", err)
+	}
+	if n := claims(mem, part.Number, "implementer"); n != 1 || someComment(mem, part.Number, "did not start") {
+		t.Errorf("%d implementer runs, want 1:\n%s", n, joinBodies(mustComments(t, mem, part.Number)))
+	}
+}
+
+// #789: a fix part's implementer starts in the reviewer's job only with its timeout left; else a job of
+// its own runs it, and the part is not marked as failed.
+func TestAFixPartWithoutTimeLeftIsLeftForAJobOfItsOwn(t *testing.T) {
+	// The jobs of a label change: Gitea starts them for the part, GitHub does not.
+	for name, labelJobs := range map[string]bool{"Gitea": true, "GitHub": false} {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			work := &fakeWork{merge: gitops.MergeResult{Merged: true}, changed: [][]string{{"a.go"}}}
+			var clock *jobClock
+			script := &scriptRunner{replies: []agent.Result{{Text: fixReview}, {Text: implementerReport}}}
+			// The review ends 7 minutes before the job deadline.
+			runner := &afterRunner{Runner: script, after: func() { clock.t = jobStart.Add(43 * time.Minute) }}
+			mem, svc := v8Setup(t, runner, work)
+			// The agents of v8Setup, with the implementer's timeout at 40m.
+			cfg, err := agent.Load(fsys(map[string]string{
+				"agents/implementer.yaml": "name: implementer\nprompt: p.md\ntimeout: 40m\ntools: { allow: [Read, Edit] }\ncan: { open_pr: true }\n",
+				"agents/reviewer.yaml":    "name: reviewer\nprompt: p.md\ntools: { allow: [Read] }\ncan: { review: true }\n",
+			}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			svc.Agents = cfg
+			clock = withJobDeadline(svc)
+			svc.LabelJobs = labelJobs
+			splitParent(t, mem, parentBranchOf5)
+
+			if ran, err := svc.RunState(ctx, 5); err != nil || !ran {
+				t.Fatalf("RunState = %t, %v", ran, err)
+			}
+			part := onlyPart(t, mem)
+			if err := svc.RunOpened(ctx); err != nil {
+				t.Fatalf("RunOpened: %v", err)
+			}
+			if len(script.tasks) != 1 {
+				t.Fatalf("%d runs with 7m left of the job, want the reviewer's only: the implementer's timeout is 40m", len(script.tasks))
+			}
+			is, _ := mem.GetIssue(ctx, part.Number)
+			if is.HasLabel("ai/failed") || is.HasLabel("ai/working") {
+				t.Errorf("part labels = %v, comments:\n%s", is.Labels, joinBodies(mustComments(t, mem, part.Number)))
+			}
+
+			// A job of its own has the time.
+			clock.t = jobStart.Add(time.Hour)
+			svc.Deadline = clock.t.Add(50 * time.Minute)
+			if ran, err := svc.RunState(ctx, part.Number); err != nil || !ran || len(script.tasks) != 2 {
+				t.Errorf("the part's own job: RunState = %t, %v, %d runs; want the implementer's", ran, err, len(script.tasks))
+			}
+		})
 	}
 }
 

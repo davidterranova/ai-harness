@@ -102,7 +102,7 @@ What the label does not show:
 
 - **A run a comment starts** gets the label at the next reconcile, up to 15 minutes later: a comment starts no sync of the ticket.
 - **No runner at all is free:** the sync and the reconcile are jobs too, so no label changes until one can run.
-- **On GitHub, a run the engine itself made due** (not a command or an answer) shows at a reconcile only while an `agents` run is active, since GitHub starts no job for the engine's own changes. Comment `/ai retry` to start it.
+- **On GitHub, a run the engine itself made due** (not a command or an answer) shows at a reconcile only while an `agents` run is active, since GitHub starts no job for the engine's own changes. Comment `/ai retry` to start it. Two such runs never show, even then, and are never reported as "Never started", once a comment says that they did not start for lack of time in the job: the agent of a fix part ([Fix parts](split-tickets.md#a-split-with-a-parent-branch-feature7)), and the agent of a ticket's state that waited for another agent on the same ticket. The ticket keeps [`needs/you`](other-workflows.md#the-label-needsyou) until your `/ai retry`.
 - **A run that waits for another agent on the same ticket:** the label stays `ai/working` until that agent ends.
 - **Runs started from a pull request**, by a command there, and the automatic conflict resolution are not shown.
 - **A run that crashed** after it took the ticket is not `ai/queued`: see "This run never reported" in [When something goes wrong](#when-something-goes-wrong).
