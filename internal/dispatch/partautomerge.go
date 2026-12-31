@@ -19,14 +19,18 @@ import (
 // holds (#695). readyPart is the one check, which only reads, and MergeReady the one place that merges:
 // no other code calls forge.Merges (NFR-1 of #688). It then does what follows a person's merge, with the
 // same code, so nothing waits for a job of the platform (TD-7 of #688). An unmet condition is logged
-// only; a refusal of the platform gets one comment for each head.
+// only; a refusal of the platform gets one comment for each head, and a refusal to list the Actions runs
+// one comment for the part (#787).
 
 const (
 	// partMergedFmt is on the comment that the engine merged a part: the part, the pull request and the
 	// merged head. mergeRefusedFmt is on the comment that the platform refused it: the part and the head.
-	// Both only prevent a second comment: nothing reads them as proof (TD-10 of #688).
+	// These two only prevent a second comment: nothing reads them as proof (TD-10 of #688).
 	partMergedFmt   = "<!-- ai-harness:part-merged #%d pull=%d head=%s -->"
 	mergeRefusedFmt = "<!-- ai-harness:merge-refused #%d head=%s -->"
+	// runsRefusedFmt is on the comment that the engine may not read the Actions runs: the part. It names no
+	// head, since a new one changes nothing. The label needs/you reads it, with the refusal itself.
+	runsRefusedFmt = "<!-- ai-harness:runs-refused #%d -->"
 
 	// mergedListReads is how many times the engine reads the list of merged pull requests for the one it
 	// merged, mergedListEvery apart: a list may trail a write.
@@ -34,8 +38,8 @@ const (
 	mergedListEvery = 5 * time.Second
 )
 
-// anyMergeMark finds the markers of both comments, which only the engine writes (neutralise).
-var anyMergeMark = regexp.MustCompile(`(?i)ai-harness:(?:part-merged|merge-refused)`)
+// anyMergeMark finds the markers of these comments, which only the engine writes (neutralise).
+var anyMergeMark = regexp.MustCompile(`(?i)ai-harness:(?:part-merged|merge-refused|runs-refused)`)
 
 // The conditions of the merge that do not hold, as the "condition" field of the log; condLevel, condState,
 // condPaused and the holding labels are shared with the automatic resolve-conflicts.
@@ -263,13 +267,15 @@ func (s *Service) pullNotReady(ctx context.Context, m *partMerge) (string, error
 	return "", nil
 }
 
-// headNotReady is what holds the merge on the head: CI, or no approval that covers it.
+// headNotReady is what holds the merge on the head: CI, or no approval that covers it. A refusal to list
+// the runs (errRunsRefused) is returned only once the approval covers the head: it is then the one thing
+// that holds the merge.
 func (s *Service) headNotReady(ctx context.Context, m partMerge, comments []forge.Comment, lazy *lazyCopy) (string, error) {
-	ci, err := s.headCI(ctx, m.pr, m.head)
-	if err != nil {
-		return "", err
+	ci, ciErr := s.headCI(ctx, m.pr, m.head)
+	if ciErr != nil && !errors.Is(ciErr, errRunsRefused) {
+		return "", ciErr
 	}
-	if ci != ciPassed && ci != ciAbsent {
+	if ciErr == nil && ci != ciPassed && ci != ciAbsent {
 		return condCI, nil
 	}
 	covered, err := s.approvalCovers(ctx, m.part, comments, m.pr, m.head, lazy)
@@ -279,7 +285,7 @@ func (s *Service) headNotReady(ctx context.Context, m partMerge, comments []forg
 	if !covered {
 		return condNotApproved, nil
 	}
-	return "", nil
+	return "", ciErr
 }
 
 // changesRequested tells whether a person's request for changes is open: for each author other than the
@@ -304,8 +310,8 @@ func (s *Service) changesRequested(reviews []forge.Review) bool {
 // MergeReady merges the pull request of a part into its parent branch when every condition holds, checked
 // twice, the second time just before the merge, and does what follows the merge. A ticket that is no part,
 // a condition that does not hold, a head that moved and a merge the platform is not ready for change
-// nothing and are logged. A refusal is told on the part, once for each head. An error is logged and
-// returned, with no comment.
+// nothing and are logged. A refusal is told on the part, once for each head, and a refusal to list the
+// Actions runs once. Any other error is logged and returned, with no comment.
 func (s *Service) MergeReady(ctx context.Context, ticket int64) error {
 	s.enter(stepMerge)
 	s.ran = slices.DeleteFunc(s.ran, func(n int64) bool { return n == ticket })
@@ -328,9 +334,14 @@ func (s *Service) MergeReady(ctx context.Context, ticket int64) error {
 type afterMerge func(ctx context.Context, m partMerge) error
 
 // mergePart is the check and the merge of one part, for the agents job and the reconcile (TD-1 of #688). It
-// logs an error with what the check read, and returns it.
+// logs an error with what the check read, and returns it. A refusal to list the Actions runs is no error of
+// the job: a person must grant the permission, and the part says so (#787).
 func (s *Service) mergePart(ctx context.Context, ticket int64, lazy *lazyCopy, after afterMerge) error {
 	m, err := s.mergeReady(ctx, ticket, lazy, after)
+	if errors.Is(err, errRunsRefused) {
+		m.log(s).Warn("part not merged by the engine: a person must grant the Actions permission (read)", "error", err)
+		err = s.sayRunsRefused(ctx, m)
+	}
 	if err != nil {
 		m.log(s).Error("part not merged by the engine", "error", err)
 		return fmt.Errorf("merge the part #%d: %w", ticket, err)
@@ -420,6 +431,22 @@ func (s *Service) sayRefused(ctx context.Context, m partMerge, reason string) er
 	body := fmt.Sprintf("🤖 **Pull request not merged** (`autonomy: auto`): every condition of the merge holds for %s at its head `%s`, but the platform refused to merge it into `%s`: %s\n\nThe pull request stays open: merge it yourself, or give the harness account the right to merge into that branch.",
 		m.pr.URL, shortSHA(m.head), m.pr.Base, neutralise(clip(oneLine(reason), 600)))
 	return s.sayOnce(ctx, m.part, fmt.Sprintf(mergeRefusedFmt, m.part, m.head), body)
+}
+
+// sayRunsRefused tells the part, once, that the engine may not read the Actions runs, so it cannot tell
+// whether CI passed, with the permission to grant and how to go on (#787).
+func (s *Service) sayRunsRefused(ctx context.Context, m partMerge) error {
+	body := fmt.Sprintf("🤖 **Pull request not merged** (`autonomy: auto`): the platform does not let the harness account read the Actions runs of this repository, so the engine cannot tell whether CI passed on %s. It never merges without knowing.\n\n"+
+		"**What to do:** grant the harness account the **Actions** permission (read). When that account is an App: in the App's settings, under **Repository permissions**, set **Actions** to **Read-only**, then accept the new permission on the installation of this repository.\n\n"+
+		"**Then:** the engine checks again at each reconcile (every 15 minutes) and merges the pull request once CI has passed, with no command. Or merge the pull request yourself.",
+		m.pr.URL)
+	return s.sayOnce(ctx, m.part, fmt.Sprintf(runsRefusedFmt, m.part), body)
+}
+
+// runsRefusedTold tells whether sayRunsRefused told the ticket.
+func (s *Service) runsRefusedTold(comments []forge.Comment, ticket int64) bool {
+	marker := fmt.Sprintf(runsRefusedFmt, ticket)
+	return slices.ContainsFunc(comments, func(c forge.Comment) bool { return s.isBot(c.Author) && strings.Contains(c.Body, marker) })
 }
 
 // afterPartMerge does what follows the merge of a part, whoever made it, with the code that follows a

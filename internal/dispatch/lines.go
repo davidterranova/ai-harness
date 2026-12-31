@@ -227,7 +227,7 @@ func (s *Service) finishLine(ctx context.Context, number int64, r lineReply, cmd
 // claimLine is claim for a line command: it posts the placeholder, and keeps going only if no older
 // reply to the command exists in the place the replies go.
 func (s *Service) claimLine(ctx context.Context, number int64, cmd Command, a agent.Agent) (lineReply, bool, error) {
-	mine, err := s.postLine(ctx, number, cmd, fmt.Sprintf("⏳ The `%s` agent is on it. This comment will be replaced by the answer. [Run log](%s)\n\n%s", a.Name, s.RunURL, s.placeholderLine(a)))
+	mine, err := s.postLine(ctx, number, cmd, fmt.Sprintf("⏳ The `%s` agent is on it. This comment will be replaced by the answer. [Run log](%s)\n\n%s", a.Name, s.RunURL, s.claimDetails(a, commandAfterCancel(cmd.Verb))))
 	if err != nil {
 		return lineReply{}, false, err
 	}

@@ -158,7 +158,7 @@ func TestAStateAgentDueAfterTheDeadlineDoesNotStartAndRetryStartsIt(t *testing.T
 	if is, _ := mem.GetIssue(ctx, 4); !is.HasLabel("ai/failed") {
 		t.Errorf("labels = %v", is.Labels)
 	}
-	if c := lastComment(mem, 4); !strings.Contains(c, "ran out of time") || !strings.Contains(c, "/ai retry") {
+	if c := lastComment(mem, 4); !strings.Contains(c, "ran out of time") || !strings.Contains(c, "/ai retry") || strings.Contains(c, "Still active after") {
 		t.Errorf("comment:\n%s", c)
 	}
 

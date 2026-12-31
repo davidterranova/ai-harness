@@ -509,7 +509,7 @@ func (s *Service) currentState(is forge.Issue) (workflow.Workflow, workflow.Stat
 
 func (s *Service) claimRun(ctx context.Context, number int64, a agent.Agent, entry int64, round int) (forge.Comment, bool, error) {
 	tag := runTag(a.Name, entry, round)
-	mine, err := s.T.Comment(ctx, number, fmt.Sprintf("⏳ The `%s` agent is working on this ticket. This comment will be replaced by its report. [Run log](%s)\n\n%s\n\n%s", a.Name, s.RunURL, s.placeholderLine(a), tag))
+	mine, err := s.T.Comment(ctx, number, fmt.Sprintf("⏳ The `%s` agent is working on this ticket. This comment will be replaced by its report. [Run log](%s)\n\n%s\n\n%s", a.Name, s.RunURL, s.claimDetails(a, stateAfterCancel), tag))
 	if err != nil {
 		return forge.Comment{}, false, fmt.Errorf("claim run: %w", err)
 	}

@@ -282,11 +282,28 @@ func (s *Service) headCI(ctx context.Context, pr forge.PullRequest, sha string) 
 	return v.result, err
 }
 
+// errRunsRefused is the platform's refusal to list the Actions runs of a commit: a permission that only a
+// person can grant (#787).
+var errRunsRefused = errors.New("the harness account may not read Actions runs")
+
+// commitRuns lists the runs of a commit. A refusal of the platform is errRunsRefused.
+func (s *Service) commitRuns(ctx context.Context, sha string) ([]forge.Run, error) {
+	runs, err := s.T.CommitRuns(ctx, sha)
+	if err == nil {
+		return runs, nil
+	}
+	err = fmt.Errorf("list the CI runs of %s: %w", shortSHA(sha), err)
+	if errors.Is(err, forge.ErrForbidden) {
+		return nil, fmt.Errorf("%w: %w", errRunsRefused, err)
+	}
+	return nil, err
+}
+
 // headOutcome is headCI with the whole outcome of the runs.
 func (s *Service) headOutcome(ctx context.Context, pr forge.PullRequest, sha string) (ciOutcome, error) {
-	runs, err := s.T.CommitRuns(ctx, sha)
+	runs, err := s.commitRuns(ctx, sha)
 	if err != nil {
-		return ciOutcome{}, fmt.Errorf("list the CI runs of %s: %w", shortSHA(sha), err)
+		return ciOutcome{}, err
 	}
 	v := ciVerdict(runs)
 	if !v.noRun || pr.Fork {
