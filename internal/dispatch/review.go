@@ -94,40 +94,88 @@ func (s *Service) nothingToReview(ctx context.Context, number, entry int64, comm
 	return true, fmt.Sprintf("**ai-harness**: there is nothing to review yet: no pull request is linked to this ticket. Open one whose description says `Closes #%d` (or whose branch is `ai/%d-…`), then comment `/ai retry` to start the reviewer.\n\n%s", number, number, marker), nil
 }
 
+// askedConflict is an open question of `/ai resolve-conflicts` on a pull request the platform reports as
+// conflicting, but whose head moved since the last merge that is known to conflict. Gitea reports a
+// conflict check that runs or that failed the same way, so only a trial merge tells (conflictStays).
+type askedConflict struct {
+	question forge.Comment
+	trigger  autoTrigger
+}
+
 // conflictAsked reports whether the reviewer must wait for the answer to a question of
 // `/ai resolve-conflicts` (#786): the question is about the ticket's pull request, no later push of the
-// engine merged the base and nobody asked `/ai retry` since, and the pull request still conflicts. A
-// merge state the platform does not give holds nothing back.
-func (s *Service) conflictAsked(ctx context.Context, number int64, comments []forge.Comment) (bool, error) {
-	var asked, retried int64 // id of the latest question, and of the latest retry
-	var pull string
+// engine merged the base, no later run found the branch up to date and nobody asked `/ai retry` since, and
+// the pull request still conflicts. A merge state the platform does not give holds nothing back. moved is
+// set, and wait is not, when the conflict must be confirmed first. It only reads.
+func (s *Service) conflictAsked(ctx context.Context, number int64, comments []forge.Comment) (wait bool, moved *askedConflict, err error) {
+	var question forge.Comment // the latest one, or the report that ended it
+	var retried int64
 	for _, c := range comments {
 		if c.Author != s.Bot {
 			continue
 		}
-		if m := resolveQuestionRe.FindStringSubmatch(c.Body); m != nil && c.ID > asked {
-			asked, pull = c.ID, m[1]
+		if resolveQuestionRe.MatchString(c.Body) && c.ID > question.ID {
+			question = c
 		}
 		if strings.Contains(c.Body, retryMarker) {
 			retried = max(retried, c.ID)
 		}
 	}
-	if asked == 0 || retried > asked {
-		return false, nil
+	if question.ID == 0 || retried > question.ID {
+		return false, nil, nil
+	}
+	m := resolveQuestionRe.FindStringSubmatch(question.Body)
+	if m[2] == "over" {
+		return false, nil, nil
 	}
 	pushes := readCIFixHistory(comments, s.Bot, number).pushes
-	if slices.ContainsFunc(pushes, func(p enginePush) bool { return p.comment > asked }) {
-		return false, nil // on Gitea, the merge state reads as a conflict while the new head is checked
+	if slices.ContainsFunc(pushes, func(p enginePush) bool { return p.comment > question.ID }) {
+		return false, nil, nil
 	}
 	pr, err := s.pullForIssue(ctx, number)
 	if err != nil {
+		return false, nil, err
+	}
+	if m[1] != fmt.Sprint(pr.Number) {
+		return false, nil, nil
+	}
+	if st, err := s.trunkMergeState(ctx, pr.Number); err != nil || st != forge.MergeConflict {
+		return false, nil, err
+	}
+	head, err := s.T.BranchHead(ctx, pr.Head)
+	if err != nil && !errors.Is(err, forge.ErrNotFound) {
+		return false, nil, fmt.Errorf("read the branch %s: %w", pr.Head, err)
+	}
+	if head != "" && strings.EqualFold(strings.TrimPrefix(m[2], "head="), head) {
+		return true, nil, nil
+	}
+	tip, err := s.T.BranchHead(ctx, pr.Base)
+	if err != nil {
+		return false, nil, fmt.Errorf("read the branch %s: %w", pr.Base, err)
+	}
+	return false, &askedConflict{question: question, trigger: autoTrigger{pull: pr.Number, head: pr.Head, base: pr.Base, tip: strings.ToLower(tip)}}, nil
+}
+
+// conflictStays makes the trial merge that a moved head needs, in the job's checkout. When it conflicts,
+// the question's mark takes the new head, so that the queue pass and the label needs/you, which have no
+// checkout, hold the review too, and no other job starts for it.
+func (s *Service) conflictStays(ctx context.Context, number int64, c askedConflict) (bool, error) {
+	conflicts, err := s.trialMerge(ctx, s.States.Work, c.trigger)
+	if err != nil || len(conflicts) == 0 {
 		return false, err
 	}
-	if pull != fmt.Sprint(pr.Number) {
-		return false, nil
+	head, err := s.States.Work.HeadCommit(ctx) // the head the trial merge was made on
+	if err != nil {
+		return false, fmt.Errorf("read the head of %s: %w", c.trigger.head, err)
 	}
-	st, err := s.trunkMergeState(ctx, pr.Number)
-	return st == forge.MergeConflict, err
+	body := resolveQuestionRe.ReplaceAllLiteralString(c.question.Body, fmt.Sprintf(resolveQuestionFmt, c.trigger.pull, strings.ToLower(head)))
+	if body != c.question.Body {
+		if err := s.T.EditComment(ctx, c.question.ID, body); err != nil {
+			return false, fmt.Errorf("record the conflicting head of pull request #%d: %w", c.trigger.pull, err)
+		}
+	}
+	s.Log.Info("review held: the pull request still conflicts, and a question of /ai resolve-conflicts is open", "issue", number, "pull", c.trigger.pull, "head", head, "conflicts", conflicts)
+	return true, nil
 }
 
 // reviewBodyLimit is how much of one review the implementer's next round gets. A review holds a

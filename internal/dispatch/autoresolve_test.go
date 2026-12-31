@@ -142,6 +142,20 @@ func TestAFailedAutoResolveIsNotRunAgainForTheTip(t *testing.T) {
 	}
 }
 
+// The question of an automatic run holds the due review, as that of a person's command does (#786).
+func TestNoReviewAfterTheQuestionOfAnAutoResolve(t *testing.T) {
+	e := newAutoEnv(t, agent.Result{Text: "NEEDS_INPUT: Which name wins?"}, agent.Result{Text: "Fine.\nVERDICT: approve"})
+	e.moveHead(t, "start")
+	e.mem.SetMergeState(e.pr.Number, forge.MergeConflict)
+	e.auto(t)
+	if len(e.runner.agents) != 1 {
+		t.Fatalf("%d runs, want the automatic one", len(e.runner.agents))
+	}
+	if ran, err := e.svc.RunState(context.Background(), 5); err != nil || ran {
+		t.Errorf("RunState = %t, %v; want the review held", ran, err)
+	}
+}
+
 // outcomeLogged fails the test unless the log holds the outcome line of an automatic run with the
 // fields of NFR-5.
 func outcomeLogged(t *testing.T, logs, tip string) {

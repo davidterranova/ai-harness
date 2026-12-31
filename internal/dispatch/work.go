@@ -282,6 +282,11 @@ func (s *Service) RunState(ctx context.Context, number int64) (bool, error) {
 	case round == 0:
 		return false, nil
 	}
+	if d.moved != nil {
+		if stays, err := s.conflictStays(ctx, number, *d.moved); err != nil || stays {
+			return false, err
+		}
+	}
 	answer = withOKNote(comments, s.Bot, answer)
 	policy, err := s.ticketPolicy(ctx, number, comments)
 	if err != nil {
