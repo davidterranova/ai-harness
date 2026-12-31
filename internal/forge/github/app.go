@@ -17,6 +17,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 )
 
 // The GitHub App side of the client (G14): the bot is an App installed on the repository, and the
@@ -160,11 +162,12 @@ func (c *Client) appLogin(ctx context.Context) (string, int64, error) {
 		c.appMu.Unlock()
 	}
 	login := slug + "[bot]"
-	// The bot's user is public: read it without the installation token, which an App not installed on
-	// the repository has none of. An operator's token is used when there is one.
-	auth := ""
-	if c.token != "" {
-		auth = "Bearer " + c.token
+	// Read the bot's user as the client acts, with an operator's token or the installation token:
+	// GitHub limits requests without a token per IP address, which self-hosted runners share. An App
+	// not installed on the repository has no token, and the user is public: read it without one.
+	auth, err := c.authorization(ctx)
+	if err != nil && !errors.Is(err, forge.ErrNotFound) {
+		return "", 0, fmt.Errorf("authenticate to read the App's bot %s: %w", login, err)
 	}
 	var u apiUser
 	if err := c.call(ctx, auth, http.MethodGet, "/users/"+url.PathEscape(login), nil, &u); err != nil {
