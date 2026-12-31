@@ -320,9 +320,7 @@ func (s *Service) finishFixRound(ctx context.Context, is forge.Issue, w workflow
 	}
 	s.setAgentLabel(ctx, n, "")
 	s.Log.Info("fix part opened", "issue", n, "part", part.Number, "round", src.Round, "source", src.Kind)
-	if o := (openedPart{ticket: n, part: part.Number}); !slices.Contains(s.opened, o) {
-		s.opened = append(s.opened, o)
-	}
+	s.queue(openedPart{ticket: n, part: part.Number, fix: true})
 	return part, nil
 }
 
@@ -330,9 +328,11 @@ func (s *Service) finishFixRound(ctx context.Context, is forge.Issue, w workflow
 // the ticket it was split from.
 // A ticket the engine moved under `auto` (#438) is queued as its own part, with engine set: its run
 // starts only while the job has the agent's time (startGate, TD-1).
+// A fix part has fix set: its run too starts only with that time (#789), checked once the run is known to
+// be due (runState), since the job of the part's own label event may have claimed it.
 type openedPart struct {
 	ticket, part int64
-	engine       bool
+	engine, fix  bool
 }
 
 // maxRunPasses bounds the passes of RunOpened: each run it starts may queue the next state's run.
@@ -369,7 +369,7 @@ func (s *Service) RunOpened(ctx context.Context) error {
 				delete(s.released, o.part) // the ticket has its note
 				continue
 			}
-			ran, err := s.RunState(ctx, o.part)
+			ran, err := s.runState(ctx, o.part, o.fix)
 			if mergeErr := s.mergeRan(ctx); mergeErr != nil {
 				errs = append(errs, mergeErr)
 			}

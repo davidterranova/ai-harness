@@ -11,6 +11,7 @@ import (
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/agent"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/nextactions"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/project"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
 )
@@ -33,7 +34,7 @@ func ranAgents(r *scriptRunner) []string {
 func claims(mem *forge.Memory, n int64, agentName string) int {
 	count := 0
 	for _, c := range mem.Comments[n] {
-		if strings.Contains(c, fmt.Sprintf("agent=%s entry=", agentName)) {
+		if strings.Contains(c, fmt.Sprintf("%sagent=%s entry=", nextactions.RunTagPrefix, agentName)) {
 			count++
 		}
 	}
