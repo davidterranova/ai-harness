@@ -163,6 +163,33 @@ func conflictIn(paths ...string) []gitops.MergeResult {
 
 const resolution = "a.go: kept both the new flag and the renamed field\n\nNo other file changed."
 
+// The job of a `/ai resolve-conflicts` that ends with a question leaves the pull request conflicting, so
+// it must not go on to the due review (#786).
+func TestNoReviewAfterAResolveConflictsQuestion(t *testing.T) {
+	ctx := context.Background()
+	work := &fakeWork{merge: gitops.MergeResult{Conflicts: []string{"a.go"}}, changed: [][]string{{"a.go"}}}
+	e := newResolveEnv(t, "status/in-review", work,
+		agent.Result{Text: "NEEDS_INPUT: Which name wins, `Total` or `Sum`?"},
+		agent.Result{Text: "Fine.\nVERDICT: approve"}) // the reviewer's, if it starts
+	e.mem.SetMergeState(e.pr.Number, forge.MergeConflict)
+
+	id := e.command(t, 5, "")
+	if report := e.report(t, id); !strings.Contains(report, "asked a question") {
+		t.Fatalf("the resolution did not end with a question:\n%s", report)
+	}
+	if _, err := e.svc.RunState(ctx, 5); err != nil { // the next step of the same job
+		t.Fatalf("RunState: %v", err)
+	}
+
+	var ran []string
+	for _, a := range e.runner.agents {
+		ran = append(ran, a.Name)
+	}
+	if got := strings.Join(ran, ", "); got != "implementer" {
+		t.Errorf("agents run = %q, want only the implementer: the pull request still conflicts", got)
+	}
+}
+
 func TestResolveConflictsOutcomes(t *testing.T) {
 	tests := []struct {
 		name    string
