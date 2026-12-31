@@ -225,6 +225,12 @@ func (s *Service) answerAfter(ctx context.Context, comments []forge.Comment, id 
 // RunState runs the agent the issue's current state starts, if it is due. It returns whether an
 // agent ran.
 func (s *Service) RunState(ctx context.Context, number int64) (bool, error) {
+	return s.runState(ctx, number, false)
+}
+
+// runState is RunState. With timed set, a due agent starts only while the job has its timeout left
+// (startsInJob); otherwise the ticket is told so, and the run stays due.
+func (s *Service) runState(ctx context.Context, number int64, timed bool) (bool, error) {
 	s.enter(stepState)
 	ctx, closeTexts := s.openTexts(ctx) // the full texts of every agent call of the run (#466)
 	defer closeTexts()
@@ -311,8 +317,9 @@ func (s *Service) RunState(ctx context.Context, number int64) (bool, error) {
 		if !starts {
 			return false, nil
 		}
-	} else if released {
-		// This job's own run held the agent back, and no other job will start it (FR-7 of #743).
+	} else if timed || released {
+		// A fix part's agent (#789), or one that this job's own run held back and that no other job will
+		// start (FR-7 of #743).
 		if left, ok := s.startsInJob(a); !ok {
 			return false, s.sayNotStarted(ctx, number, a, left)
 		}
