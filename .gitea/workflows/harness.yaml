@@ -1,6 +1,6 @@
-# The harness trigger (D3). Issue events sync one ticket; the schedule, a config change on main or a
-# manual run reconciles everything. Runs read current state, never the event alone (spike F1), so
-# coalesced runs lose nothing. Runs in the harness image: no toolchain to install.
+# The harness trigger (D3). Issue events sync one ticket; the schedule, the end of CI, a config change on
+# main or a manual run reconciles everything. Runs read current state, never the event alone (spike F1),
+# so coalesced runs lose nothing. Runs in the harness image: no toolchain to install.
 name: harness
 on:
   issues:
@@ -17,12 +17,24 @@ on:
   schedule:
     - cron: "*/15 * * * *"
   workflow_dispatch:
+  # The end of a CI workflow, whatever its result, reconciles everything at once (#794). The platform
+  # matches the `name:` of a workflow, not its file name.
+  workflow_run:
+    types: [completed]
+    workflows: ["ci", "image"]
 
+# CI of a push to the default branch changes no ticket in review. Its run has a group of its own, so that it
+# never replaces a pending reconcile, and its job is skipped: keep the condition of the job the same as here.
+# This block takes at most 255 characters (keys and values as YAML, comments left out): a platform stores
+# it in a column of that size, and with a longer one creates no run at all, which only its log says. The
+# group and the condition of the job are those of the generated file (a test in internal/onboard compares them).
 concurrency:
-  group: harness-${{ github.event.issue.number || github.event.pull_request.number || 'reconcile' }}
+  group: harness-${{ github.event.issue.number || github.event.pull_request.number || github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == github.event.repository.default_branch && 'left-out' || 'reconcile' }}
 
 jobs:
   board-sync:
+    # Skipped for CI of a push to the default branch, exactly when the group above is harness-left-out.
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.event != 'push' || github.event.workflow_run.head_branch != github.event.repository.default_branch
     # Light and frequent: the runner kept for these jobs, never behind a build or an agent (D8).
     runs-on: harness-control
     timeout-minutes: 10
