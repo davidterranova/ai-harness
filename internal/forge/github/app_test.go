@@ -167,6 +167,85 @@ func TestTheAppsBot(t *testing.T) {
 	}
 }
 
+// Self-hosted runners share an IP address, so GitHub's anonymous rate limit runs out: the bot is read
+// with the installation token when there is one, and without a token only when the App is not
+// installed (#795).
+func TestTheAppsBotDoesNotDependOnTheAnonymousRateLimit(t *testing.T) {
+	tests := map[string]struct {
+		installed bool
+		// anonymousLimited answers 403 "API rate limit exceeded" to a user read with no token.
+		anonymousLimited bool
+		wantAuth         string
+	}{
+		"installed, the anonymous limit used up": {installed: true, anonymousLimited: true, wantAuth: "Bearer tok-1"},
+		"not installed, read without a token":    {},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			c, f, _ := newApp(t, tt.installed)
+			var auths []string // the Authorization of each read of the bot's user
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.EscapedPath() == "/users/ai-harness%5Bbot%5D" {
+					auth := r.Header.Get("Authorization")
+					auths = append(auths, auth)
+					if auth == "" && tt.anonymousLimited {
+						http.Error(w, `{"message":"API rate limit exceeded for 192.0.2.1."}`, http.StatusForbidden)
+						return
+					}
+				}
+				f.ServeHTTP(w, r)
+			}))
+			t.Cleanup(srv.Close)
+			c.api = srv.URL
+
+			login, err := c.Login(context.Background())
+			if err != nil || login != "ai-harness[bot]" {
+				t.Fatalf("login = %q, %v; want the App's bot", login, err)
+			}
+			if e := c.CommitEmail(login); e != "99+ai-harness[bot]@users.noreply.github.com" {
+				t.Errorf("commit e-mail = %q, want it to hold the bot's user id", e)
+			}
+			if len(auths) == 0 || auths[len(auths)-1] != tt.wantAuth {
+				t.Errorf("the bot's user was read with %q, want the last read with %q", auths, tt.wantAuth)
+			}
+		})
+	}
+}
+
+// Only a missing installation makes the read of the bot go without a token: any other failure to get
+// one is returned (#795).
+func TestTheAppsBotIsNotReadWhenTheInstallationCannotBe(t *testing.T) {
+	c, f, _ := newApp(t, true)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/repos/o/r/installation" {
+			http.Error(w, `{"message":"Server Error"}`, http.StatusInternalServerError)
+			return
+		}
+		f.ServeHTTP(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	c.api = srv.URL
+
+	if login, err := c.Login(context.Background()); err == nil || !strings.Contains(err.Error(), "HTTP 500") {
+		t.Errorf("login = %q, %v; want the installation's error", login, err)
+	}
+	if len(f.auths) != 0 {
+		t.Errorf("calls = %q, want no read of the bot's user", f.auths)
+	}
+}
+
+func TestTheAppsBotIsReadWithTheOperatorsToken(t *testing.T) {
+	c, f, _ := newApp(t, true)
+	c.token = "operator"
+	bot, err := c.AppBot(context.Background())
+	if err != nil || bot != "ai-harness[bot]" {
+		t.Fatalf("bot = %q, %v; want the App's bot", bot, err)
+	}
+	if len(f.auths) != 1 || !strings.HasSuffix(f.auths[0], " Bearer operator") || f.minted != 0 {
+		t.Errorf("calls = %q, %d tokens minted; want one read with the operator's token", f.auths, f.minted)
+	}
+}
+
 func TestAnAppNotInstalledOnTheRepository(t *testing.T) {
 	c, _, _ := newApp(t, false)
 	_, err := c.GetIssue(context.Background(), 7)
