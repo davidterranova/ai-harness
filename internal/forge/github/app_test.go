@@ -167,6 +167,51 @@ func TestTheAppsBot(t *testing.T) {
 	}
 }
 
+// Self-hosted runners share an IP address, so GitHub's anonymous rate limit runs out: the bot is read
+// with the installation token when there is one, and without a token only when the App is not
+// installed (#795).
+func TestTheAppsBotDoesNotDependOnTheAnonymousRateLimit(t *testing.T) {
+	tests := map[string]struct {
+		installed bool
+		// anonymousLimited answers 403 "API rate limit exceeded" to a user read with no token.
+		anonymousLimited bool
+		wantAuth         string
+	}{
+		"installed, the anonymous limit used up": {installed: true, anonymousLimited: true, wantAuth: "Bearer tok-1"},
+		"not installed, read without a token":    {},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			c, f, _ := newApp(t, tt.installed)
+			var auths []string // the Authorization of each read of the bot's user
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.EscapedPath() == "/users/ai-harness%5Bbot%5D" {
+					auth := r.Header.Get("Authorization")
+					auths = append(auths, auth)
+					if auth == "" && tt.anonymousLimited {
+						http.Error(w, `{"message":"API rate limit exceeded for 192.0.2.1."}`, http.StatusForbidden)
+						return
+					}
+				}
+				f.ServeHTTP(w, r)
+			}))
+			t.Cleanup(srv.Close)
+			c.api = srv.URL
+
+			login, err := c.Login(context.Background())
+			if err != nil || login != "ai-harness[bot]" {
+				t.Fatalf("login = %q, %v; want the App's bot", login, err)
+			}
+			if e := c.CommitEmail(login); e != "99+ai-harness[bot]@users.noreply.github.com" {
+				t.Errorf("commit e-mail = %q, want it to hold the bot's user id", e)
+			}
+			if len(auths) == 0 || auths[len(auths)-1] != tt.wantAuth {
+				t.Errorf("the bot's user was read with %q, want the last read with %q", auths, tt.wantAuth)
+			}
+		})
+	}
+}
+
 func TestAnAppNotInstalledOnTheRepository(t *testing.T) {
 	c, _, _ := newApp(t, false)
 	_, err := c.GetIssue(context.Background(), 7)
