@@ -133,6 +133,9 @@ type stateDecision struct {
 	fix fixResume
 	// notice says why the agent that would be due does not start; the job posts it once.
 	notice string
+	// moved is set when the round is a review that starts only if a trial merge, which the job makes, does
+	// not conflict (conflictStays).
+	moved *askedConflict
 }
 
 // any tells whether the job has something to do for the state.
@@ -161,7 +164,9 @@ func (s *Service) stateDue(ctx context.Context, is forge.Issue, w workflow.Workf
 	wait := false
 	switch {
 	case a.CanReview:
-		wait, d.notice, err = s.nothingToReview(ctx, is.Number, d.entry, comments)
+		if wait, d.notice, err = s.nothingToReview(ctx, is.Number, d.entry, comments); err == nil && !wait {
+			wait, d.moved, err = s.conflictAsked(ctx, is.Number, comments)
+		}
 	case a.CanDesign || a.CanUX:
 		wait, d.notice = s.needsRefinement(is, d.entry, comments)
 	}

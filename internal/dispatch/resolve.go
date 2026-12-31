@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -33,6 +34,18 @@ import (
 
 const resolveVerb = "resolve-conflicts"
 
+// resolveQuestionFmt marks the report of a run that ended with a question, with its pull request and the
+// latest head and tip of the base whose merge is known to conflict: the reviewer waits for the answer while
+// the pull request conflicts (conflictAsked, #786). resolveOverFmt marks the report of a later run that
+// found the branch up to date, which ends the wait.
+const (
+	resolveQuestionFmt = "<!-- ai-harness:resolve-question pull=%d head=%s tip=%s -->"
+	resolveOverFmt     = "<!-- ai-harness:resolve-question pull=%d over -->"
+)
+
+// resolveQuestionRe captures the pull request, then `over` or the head and the tip.
+var resolveQuestionRe = regexp.MustCompile(`<!-- ai-harness:resolve-question pull=(\d+) (?:(over)|head=(\S*) tip=(\S*)) -->`)
+
 // The outcomes of the command, as logged.
 const (
 	resolveUpToDate = "up to date"
@@ -59,7 +72,10 @@ type resolveRun struct {
 	// label is the ai/* label the ticket had before the command, put back when it ends (FR-16).
 	label     string
 	conflicts []string
-	ranAgent  bool
+	// conflicted is the head whose merge with the base conflicts, and baseTip the base's tip, read just
+	// before the merge fetched it; each is "" when it cannot be read.
+	conflicted, baseTip string
+	ranAgent            bool
 	// err is what the command failed with, when an error ended it: the cause of the agent run's record.
 	err error
 	// pushed is the commit the branch points to after the command's push, "" when nothing was pushed
@@ -442,6 +458,13 @@ func (rr *resolveRun) merge(ctx context.Context) error {
 		if err := work.Discard(ctx); err != nil {
 			return rr.fail(ctx, err)
 		}
+		// Read before the fetch: a base that moves in between then counts as moved, and a trial merge
+		// checks it (conflictStays). A base that is gone is told below.
+		tip, err := s.T.BranchHead(ctx, base)
+		if err != nil && !errors.Is(err, forge.ErrNotFound) {
+			s.Log.Warn("cannot read the tip of the base: a question will not name it", rr.logAttrs("base", base, "error", err)...)
+		}
+		rr.baseTip = tip
 		existed, err := work.PrepareBranch(ctx, head, base)
 		if err != nil {
 			if ok, berr := s.branchExists(ctx, base); berr == nil && !ok {
@@ -459,6 +482,11 @@ func (rr *resolveRun) merge(ctx context.Context) error {
 		switch {
 		case len(m.Conflicts) > 0:
 			rr.conflicts = m.Conflicts
+			// A conflicting merge makes no commit: HEAD is still the pull request's head.
+			if rr.conflicted, err = work.HeadCommit(ctx); err != nil {
+				s.Log.Warn("cannot read the conflicting head: a question will not name it", rr.logAttrs("error", err)...)
+				rr.conflicted = ""
+			}
 			return rr.resolve(ctx)
 		case !m.Merged:
 			return rr.end(ctx, resolveUpToDate, fmt.Sprintf("✅ `%s` already holds `%s`: it is up to date, and nothing was pushed.", head, base))
@@ -687,8 +715,12 @@ func (rr *resolveRun) asked(ctx context.Context, q agentQuestion) error {
 	if q.Context != "" {
 		text += "\n\n**What the agent found:**\n\n" + clip(q.Context, questionContextLimit)
 	}
-	return rr.end(ctx, resolveQuestion, fmt.Sprintf("❓ **The `%s` agent asked a question** instead of resolving the conflicts of the merge of `%s` into `%s` (in %s). Nothing was pushed: `%s` is as it was.\n\n%s\n\nTo go on, post `/ai resolve-conflicts <your answer>`: the text after the command reaches the agent as guidance.",
-		rr.run.agent.Name, rr.pr.Base, rr.pr.Head, quoteAll(rr.conflicts), rr.pr.Head, text))
+	held := ""
+	if !rr.own {
+		held = " Until the conflicts are resolved, no review starts by itself."
+	}
+	return rr.end(ctx, resolveQuestion, fmt.Sprintf("❓ **The `%s` agent asked a question** instead of resolving the conflicts of the merge of `%s` into `%s` (in %s). Nothing was pushed: `%s` is as it was.\n\n%s\n\nTo go on, post `/ai resolve-conflicts <your answer>`: the text after the command reaches the agent as guidance.%s",
+		rr.run.agent.Name, rr.pr.Base, rr.pr.Head, quoteAll(rr.conflicts), rr.pr.Head, text, held))
 }
 
 // failRun ends a run the agent's loop or the push ended with an error.
@@ -815,6 +847,19 @@ func (rr *resolveRun) end(ctx context.Context, outcome, text string) error {
 	reply := replyBody(rr.cmd, body)
 	if ok && rr.pushed != "" {
 		reply += "\n" + headRecordLine(n, rr.pushed, headByResolve)
+	}
+	if outcome == resolveUpToDate {
+		reply += "\n" + fmt.Sprintf(resolveOverFmt, rr.pr.Number)
+	}
+	if outcome == resolveQuestion {
+		reply += "\n" + fmt.Sprintf(resolveQuestionFmt, rr.pr.Number, strings.ToLower(rr.conflicted), strings.ToLower(rr.baseTip))
+		// The label needs/you and the block that finishRun builds read whether the reviewer waits from the
+		// ticket's comments, so the report holds the mark before. finishRun reports a claim it cannot check.
+		if lost, err := s.claimSwept(ctx, n, r.claim.ID); err == nil && !lost {
+			if err := s.T.EditComment(ctx, r.claim.ID, reply); err != nil {
+				return fmt.Errorf("record the question of /ai resolve-conflicts on #%d: %w", n, err)
+			}
+		}
 	}
 	return s.finishRun(ctx, n, r.claim.ID, reply)
 }

@@ -168,14 +168,14 @@ func (s *Service) autoResolvePull(ctx context.Context, is forge.Issue, comments 
 }
 
 // mergeRetries is the context key of the reads again of an unknown merge state (TD-8): only the agents
-// job of a merged pull request sets it.
+// job of a merged pull request sets it, and the decision of RunState to start a reviewer (#786).
 type mergeRetries struct{}
 
 // mergeRetryEvery is the wait between two reads of an unknown merge state.
 const mergeRetryEvery = 5 * time.Second
 
-// trunkMergeState reads whether a pull request into the trunk conflicts with it, as the platform
-// computed it (TD-3). In the agents job of a merged pull request, an unknown state is read again up to
+// trunkMergeState reads whether a pull request conflicts with its base, the trunk for the automatic run,
+// as the platform computed it (TD-3). Where mergeRetries is set, an unknown state is read again up to
 // 3 times, mergeRetryEvery apart: GitHub computes it lazily.
 func (s *Service) trunkMergeState(ctx context.Context, pull int64) (forge.MergeState, error) {
 	retries, _ := ctx.Value(mergeRetries{}).(int)

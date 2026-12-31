@@ -291,7 +291,8 @@ func (s *Service) runState(ctx context.Context, number int64, timed bool) (bool,
 	if err != nil {
 		return false, fmt.Errorf("list comments of #%d: %w", number, err)
 	}
-	d, err := s.stateDue(ctx, is, w, state, events, comments)
+	// The decision that starts the agent reads an unknown merge state again (conflictAsked).
+	d, err := s.stateDue(context.WithValue(ctx, mergeRetries{}, 3), is, w, state, events, comments)
 	if err != nil {
 		return false, err
 	}
@@ -310,6 +311,11 @@ func (s *Service) runState(ctx context.Context, number int64, timed bool) (bool,
 		return false, nil
 	case round == 0:
 		return false, nil
+	}
+	if d.moved != nil {
+		if stays, err := s.conflictStays(ctx, number, *d.moved); err != nil || stays {
+			return false, err
+		}
 	}
 	answer = withOKNote(comments, s.Bot, answer)
 	policy, err := s.ticketPolicy(ctx, number, comments)

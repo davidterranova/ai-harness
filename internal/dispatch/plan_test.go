@@ -128,6 +128,20 @@ func ticketOn(t *testing.T, reply string) planState {
 	return planState{mem, svc, 4}
 }
 
+// askedConflictOn is #5 in In Review, whose reviewer waits for the answer to a question of
+// `/ai resolve-conflicts` (#786); moved adds a commit by hand, which still conflicts.
+func askedConflictOn(t *testing.T, moved bool) planState {
+	t.Helper()
+	e := newResolveEnv(t, "status/in-review", &fakeWork{merge: conflictIn("a.go")[0]})
+	e.moveHead(t, "start")
+	e.mem.SetMergeState(e.pr.Number, forge.MergeConflict)
+	e.mem.AddComment(5, "ai-bot", e.questionMark(t))
+	if moved {
+		e.moveHead(t, "by hand")
+	}
+	return planState{e.mem, e.svc, 5}
+}
+
 // idleTicket is #4 in In Progress, whose implementer ran for this stay and asked a question.
 func idleTicket(t *testing.T) planState {
 	t.Helper()
@@ -262,6 +276,13 @@ func TestThePlanAgreesWithTheDispatch(t *testing.T) {
 			st := ticketOn(t, "")
 			addLabel(t, st.mem, 4, "status/todo")
 			return st
+		}},
+		"a review held by a resolve-conflicts question": {state: func(t *testing.T) planState {
+			return askedConflictOn(t, false)
+		}},
+		// Only the trial merge of the job tells whether the new head conflicts.
+		"a review held by a question, on a head that moved": {step: stepState, state: func(t *testing.T) planState {
+			return askedConflictOn(t, true)
 		}},
 		"AC-25 of #727: a wrong needs/you on a ticket with nothing due": {state: func(t *testing.T) planState {
 			st := ticketOn(t, "")
