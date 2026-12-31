@@ -668,6 +668,39 @@ func TestARefusedMergeIsToldOncePerHead(t *testing.T) {
 	}
 }
 
+// #787: a refusal to list the Actions runs does not fail the job. The part is not merged, is told so once
+// with the permission to grant, and waits for a person.
+func TestAMergeWithoutTheActionsReadPermissionIsToldOnce(t *testing.T) {
+	ctx := context.Background()
+	e := newMergeEnv(t)
+	e.f.runsErr = fmt.Errorf("HTTP 403: Resource not accessible by integration: %w", forge.ErrForbidden)
+	// The reviewer ran in this stay, so no agent is due on the part.
+	events, err := e.mem.LabelEvents(ctx, 6)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.mem.AddComment(6, "ai-bot", runTag("reviewer", entryID(events, "status/in-review"), 1))
+	before := len(mustComments(t, e.mem, 6))
+
+	// Two jobs, each with its last step, which settles needs/you.
+	for job := 1; job <= 2; job++ {
+		if err := e.svc.MergeReady(ctx, 6); err != nil {
+			t.Errorf("job %d: MergeReady = %v, want no error", job, err)
+		}
+		e.svc.SettleTickets(ctx, 6)
+	}
+
+	if e.f.asked != 0 || e.isMerged(e.pr.Number) {
+		t.Errorf("%d merges asked, merged %t, want none: the CI cannot be read", e.f.asked, e.isMerged(e.pr.Number))
+	}
+	if added := mustComments(t, e.mem, 6)[before:]; len(added) != 1 {
+		t.Errorf("%d new comments on the part, want 1:\n%s", len(added), joinBodies(added))
+	} else if body := added[0].Body; !strings.Contains(body, "Actions") || !strings.Contains(body, "read") {
+		t.Errorf("the comment does not name the Actions read permission:\n%s", body)
+	}
+	wantNeedsYou(t, e.mem, 6, true, "after the refusal")
+}
+
 // AC-18, EC-9: a passing cause posts nothing, and is logged and returned.
 func TestAMergeThatFailsForAPassingCause(t *testing.T) {
 	e := newMergeEnv(t)
