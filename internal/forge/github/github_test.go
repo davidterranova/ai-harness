@@ -784,6 +784,7 @@ func TestErrorsMapToThePort(t *testing.T) {
 	c, _ := newFake(t, map[string]func(http.ResponseWriter, string){
 		"GET /issues/9":  reply(http.StatusGone, `{"message":"This issue was deleted"}`),
 		"GET /issues/10": reply(http.StatusForbidden, `{"message":"Resource not accessible"}`),
+		"GET /issues/12": reply(http.StatusForbidden, `{"message":"API rate limit exceeded for installation ID 1."}`),
 	})
 	ctx := context.Background()
 	if _, err := c.GetIssue(ctx, 9); !errors.Is(err, forge.ErrNotFound) {
@@ -794,6 +795,9 @@ func TestErrorsMapToThePort(t *testing.T) {
 	}
 	if _, err := c.GetIssue(ctx, 11); !errors.Is(err, forge.ErrNotFound) {
 		t.Errorf("a missing issue: %v, want ErrNotFound", err)
+	}
+	if _, err := c.GetIssue(ctx, 12); err == nil || errors.Is(err, forge.ErrForbidden) {
+		t.Errorf("a rate limit: %v, want an error other than ErrForbidden", err)
 	}
 }
 

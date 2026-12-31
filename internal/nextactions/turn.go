@@ -38,9 +38,10 @@ type Facts interface {
 	// EngineStep names the engine's own next step on a ticket in review, "" when none is due: a CI fix
 	// round, the resolution of a conflict, a catch-up with the parent branch or the merge of a part.
 	EngineStep(ctx context.Context, is forge.Issue, pr forge.PullRequest) (string, error)
-	// PullWaits names what on the pull request waits for a person: a CI patch neither applied nor
-	// dismissed, or an opt-in suite neither run nor dismissed. "" when nothing does.
-	PullWaits(ctx context.Context, pr forge.PullRequest) (string, error)
+	// PullWaits names what on the pull request of the ticket waits for a person: a CI patch neither
+	// applied nor dismissed, an opt-in suite neither run nor dismissed, or the permission to read Actions
+	// runs, once the ticket was told that it is missing. "" when nothing does.
+	PullWaits(ctx context.Context, ticket int64, pr forge.PullRequest) (string, error)
 	// PullCI is where the CI of the pull request's head stands.
 	PullCI(ctx context.Context, pr forge.PullRequest) (CI, error)
 	// PullConflicts tells whether the pull request has a confirmed conflict with its base.
@@ -232,7 +233,7 @@ func reviewTurn(ctx context.Context, is forge.Issue, pr forge.PullRequest, facts
 	case step != "":
 		return TurnOther, step + " is due", nil
 	}
-	waits, err := facts.PullWaits(ctx, pr)
+	waits, err := facts.PullWaits(ctx, is.Number, pr)
 	switch {
 	case err != nil:
 		return TurnUnknown, "", fmt.Errorf("what waits on pull request #%d: %w", pr.Number, err)

@@ -320,18 +320,23 @@ func TestMergeReadyHolds(t *testing.T) {
 			ci := ciChanges{ciFile: patchFor(ciFile, ciBefore, ciAfter)}
 			e.mem.AddComment(e.pr.Number, "ai-bot", ciSectionAt(ci, ""))
 		}, why: condHandoff},
-		"FR-8 a draft":                      {breaks: pull(func(p *forge.PullRequest) { p.Draft = true }), why: condDraft},
-		"FR-8 a conflict":                   {breaks: func(e *mergeEnv) { e.mem.SetMergeState(e.pr.Number, forge.MergeConflict) }, why: condNotClean},
-		"EC-6 AC-11 no merge state yet":     {breaks: func(e *mergeEnv) { e.mem.SetMergeState(e.pr.Number, forge.MergeUnknown) }, why: condNotClean},
-		"FR-9 ai/paused":                    {breaks: label(6, labelPaused), why: labelPaused},
-		"FR-9 ai/failed":                    {breaks: label(6, labelFailed), why: labelFailed},
-		"FR-9 ai/needs-input":               {breaks: label(6, labelNeedsInput), why: labelNeedsInput},
-		"FR-9 ai/working":                   {breaks: label(6, labelWorking), why: labelWorking},
-		"FR-9 the part is ignored":          {breaks: label(6, labelIgnore), why: labelIgnore},
-		"FR-9 the split ticket is ignored":  {breaks: label(5, labelIgnore), why: condIgnoredAbove},
-		"FR-9 HARNESS_PAUSED":               {breaks: func(e *mergeEnv) { e.svc.Paused = true }, why: condPaused},
-		"FR-9 a pending deferral":           {breaks: func(e *mergeEnv) { deferPartRun(e, 6) }, why: labelDeferred},
-		"EC-5 AC-11 the runs are not read":  {breaks: func(e *mergeEnv) { e.f.runsErr = errors.New("runs: refused") }, why: "runs: refused", fails: true},
+		"FR-8 a draft":                     {breaks: pull(func(p *forge.PullRequest) { p.Draft = true }), why: condDraft},
+		"FR-8 a conflict":                  {breaks: func(e *mergeEnv) { e.mem.SetMergeState(e.pr.Number, forge.MergeConflict) }, why: condNotClean},
+		"EC-6 AC-11 no merge state yet":    {breaks: func(e *mergeEnv) { e.mem.SetMergeState(e.pr.Number, forge.MergeUnknown) }, why: condNotClean},
+		"FR-9 ai/paused":                   {breaks: label(6, labelPaused), why: labelPaused},
+		"FR-9 ai/failed":                   {breaks: label(6, labelFailed), why: labelFailed},
+		"FR-9 ai/needs-input":              {breaks: label(6, labelNeedsInput), why: labelNeedsInput},
+		"FR-9 ai/working":                  {breaks: label(6, labelWorking), why: labelWorking},
+		"FR-9 the part is ignored":         {breaks: label(6, labelIgnore), why: labelIgnore},
+		"FR-9 the split ticket is ignored": {breaks: label(5, labelIgnore), why: condIgnoredAbove},
+		"FR-9 HARNESS_PAUSED":              {breaks: func(e *mergeEnv) { e.svc.Paused = true }, why: condPaused},
+		"FR-9 a pending deferral":          {breaks: func(e *mergeEnv) { deferPartRun(e, 6) }, why: labelDeferred},
+		"EC-5 AC-11 the runs are not read": {breaks: func(e *mergeEnv) { e.f.runsErr = errors.New("runs: refused") }, why: "runs: refused", fails: true},
+		"#787 the runs are refused, and no approval covers the head": {breaks: func(e *mergeEnv) {
+			e.f.runsErr = forge.ErrForbidden
+			e.commit(e.pr.Head, "new.go")
+		}, why: condNotApproved},
+		"#787 another read is refused":      {breaks: func(e *mergeEnv) { e.f.stateErr = fmt.Errorf("state: %w", forge.ErrForbidden) }, why: "state: forbidden", fails: true},
 		"AC-11 the merge state is not read": {breaks: func(e *mergeEnv) { e.f.stateErr = errors.New("state: refused") }, why: "state: refused", fails: true},
 		"EC-5 AC-11 the files are not read": {breaks: func(e *mergeEnv) {
 			noRun(e, "a.go", "a")
@@ -665,6 +670,81 @@ func TestARefusedMergeIsToldOncePerHead(t *testing.T) {
 	e.check(6)
 	if n := countWith(e.mem, 6, refusedMark); n != 2 {
 		t.Errorf("%d refusals after a new head, want 2", n)
+	}
+}
+
+// #787: a refusal to list the Actions runs does not fail the job. The part is not merged, is told so once
+// with the permission to grant, and waits for a person.
+func TestAMergeWithoutTheActionsReadPermissionIsToldOnce(t *testing.T) {
+	ctx := context.Background()
+	e := newMergeEnv(t)
+	e.f.runsErr = fmt.Errorf("HTTP 403: Resource not accessible by integration: %w", forge.ErrForbidden)
+	// The reviewer ran in this stay, so no agent is due on the part.
+	events, err := e.mem.LabelEvents(ctx, 6)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.mem.AddComment(6, "ai-bot", runTag("reviewer", entryID(events, "status/in-review"), 1))
+	before := len(mustComments(t, e.mem, 6))
+
+	// Two jobs, each with its last step, which settles needs/you.
+	for job := 1; job <= 2; job++ {
+		if err := e.svc.MergeReady(ctx, 6); err != nil {
+			t.Errorf("job %d: MergeReady = %v, want no error", job, err)
+		}
+		e.svc.SettleTickets(ctx, 6)
+	}
+
+	if e.f.asked != 0 || e.isMerged(e.pr.Number) {
+		t.Errorf("%d merges asked, merged %t, want none: the CI cannot be read", e.f.asked, e.isMerged(e.pr.Number))
+	}
+	if added := mustComments(t, e.mem, 6)[before:]; len(added) != 1 {
+		t.Errorf("%d new comments on the part, want 1:\n%s", len(added), joinBodies(added))
+	} else if body := added[0].Body; !strings.Contains(body, "Actions") || !strings.Contains(body, "read") {
+		t.Errorf("the comment does not name the Actions read permission:\n%s", body)
+	}
+	wantNeedsYou(t, e.mem, 6, true, "after the refusal")
+}
+
+// #787: the reconcile tells the part too, and only once, a new head included. The label holds from either
+// value while the runs are refused, stays as it is when they fail for another cause, and the part is merged
+// once the permission is granted.
+func TestTheReconcileMergesOnceTheActionsPermissionIsGranted(t *testing.T) {
+	const told = "ai-harness:runs-refused #6"
+	e := newMergeEnv(t)
+	restsInReview(t, e.mem, 6)
+	e.f.runsErr = fmt.Errorf("HTTP 403: %w", forge.ErrForbidden)
+	lastSteps(t, e.svc, e.copy.open)
+	wantNeedsYou(t, e.mem, 6, false, "before the part is told")
+
+	e.mustReconcile(true)
+	e.commit(e.pr.Head, "new.go")
+	e.ready(6, e.pr.Head)
+	e.mustReconcile(true)
+	lastSteps(t, e.svc, e.copy.open)
+	if n := countWith(e.mem, 6, told); n != 1 || e.f.asked != 0 {
+		t.Fatalf("%d comments, want 1; %d merges asked, want none:\n%s", n, e.f.asked, joinBodies(mustComments(t, e.mem, 6)))
+	}
+	for _, want := range []string{e.pr.URL, "**Actions**", "**Read-only**", "accept the new permission", "merge the pull request yourself"} {
+		if !someComment(e.mem, 6, want) {
+			t.Errorf("the comment lacks %q", want)
+		}
+	}
+	wantNeedsYou(t, e.mem, 6, true, "once told")
+
+	e.f.runsErr = errors.New("HTTP 502")
+	if err := e.reconcile(true); err == nil {
+		t.Error("another error reading the runs does not fail the reconcile")
+	}
+	lastSteps(t, e.svc, e.copy.open)
+	wantNeedsYou(t, e.mem, 6, true, "an unknown answer")
+
+	e.f.runsErr = nil
+	lastSteps(t, e.svc, e.copy.open)
+	wantNeedsYou(t, e.mem, 6, false, "once granted, the merge is the engine's")
+	e.mustReconcile(true)
+	if !e.isMerged(e.pr.Number) {
+		t.Errorf("not merged once granted:\n%s", e.logs)
 	}
 }
 
@@ -1009,10 +1089,10 @@ func TestAgentRunsNeverMerge(t *testing.T) {
 	}
 }
 
-// TD-10: neutralise breaks the marks of both comments in agent and person text.
+// TD-10: neutralise breaks the marks of these comments in agent and person text.
 func TestNeutraliseBreaksTheMergeMarks(t *testing.T) {
-	text := fmt.Sprintf(partMergedFmt+mergeRefusedFmt, 6, 901, shaA, 6, shaA)
-	if got := neutralise(text); strings.Contains(got, mergedMark) || strings.Contains(got, refusedMark) {
+	text := fmt.Sprintf(partMergedFmt+mergeRefusedFmt+runsRefusedFmt, 6, 901, shaA, 6, shaA, 6)
+	if got := neutralise(text); strings.Contains(got, mergedMark) || strings.Contains(got, refusedMark) || strings.Contains(got, "ai-harness:runs-refused") {
 		t.Errorf("neutralise = %q", got)
 	}
 }
