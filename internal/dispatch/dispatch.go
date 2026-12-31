@@ -595,7 +595,7 @@ func (s *Service) postAnswer(ctx context.Context, number, claim int64, body stri
 // the oldest one for that command. Otherwise it deletes its claim and leaves the command to the
 // other run.
 func (s *Service) claim(ctx context.Context, number int64, cmd Command, a agent.Agent) (forge.Comment, bool, error) {
-	return s.claimReply(ctx, number, cmd, replyBody(cmd, fmt.Sprintf("⏳ The `%s` agent is on it. This comment will be replaced by the answer. [Run log](%s)\n\n%s", a.Name, s.RunURL, s.placeholderLine(a))))
+	return s.claimReply(ctx, number, cmd, replyBody(cmd, fmt.Sprintf("⏳ The `%s` agent is on it. This comment will be replaced by the answer. [Run log](%s)\n\n%s", a.Name, s.RunURL, s.claimDetails(a, commandAfterCancel(cmd.Verb)))))
 }
 
 // claimReply posts body, which must carry the command's marker, as the command's placeholder reply,

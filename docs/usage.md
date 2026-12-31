@@ -68,6 +68,7 @@ This is the guide to working with the ai-harness day to day: how a ticket moves,
     - [Known causes of problem lines](usage/limits-and-cost.md#known-causes-of-problem-lines)
 - **[Following and fixing a run](usage/troubleshooting.md)**: the run log, stopping and retrying, and what to do about each failure message.
   - [When something goes wrong](usage/troubleshooting.md#when-something-goes-wrong)
+  - [A run that seems too long](usage/troubleshooting.md#a-run-that-seems-too-long)
   - [The run log](usage/troubleshooting.md#the-run-log)
   - [Stop or retry](usage/troubleshooting.md#stop-or-retry)
   - [A run that waits for a runner](usage/troubleshooting.md#a-run-that-waits-for-a-runner)

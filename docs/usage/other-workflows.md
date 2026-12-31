@@ -77,6 +77,7 @@ The diagram leaves out `/ai back` (from Reproduce to Triage, and from Fix to Con
 - in a state with an agent (Refinement, Architecture, In Progress, …) whose agent is done and that the engine does not move on by itself;
 - in review, when the pull request waits for you:
   - a CI patch is neither applied nor dismissed, or an opt-in suite ([`/ai tests-run`](commands.md#comment-commands)) neither run nor dismissed, even while CI runs;
+  - the engine may not read the Actions runs, and a comment on the part says so ([The merge of parts](involvement-level.md#the-merge-of-parts));
   - CI on its head has ended, whatever the result, or no CI applies to it;
   - it conflicts with its base, and no CI run has started on its head.
 
@@ -89,7 +90,7 @@ The diagram leaves out `/ai back` (from Reproduce to Triage, and from Fix to Con
 - in review under [`auto`](involvement-level.md#involvement-level), while the engine's own next step is due: a CI fix round, the resolution of a conflict, an update from the parent branch, or the merge of a part. When something only you can lift holds that step (the budget, two fix rounds in a row, your own commits on the head, a request for changes, a merge the platform refused), the label follows the rules above;
 - with `harness/ignore`: the harness leaves its labels alone.
 
-**It can be up to 15 minutes late.** The end of CI, a new conflict and your own push start no job of the harness: the label follows at the next reconcile. The close of a blocker updates the tickets it blocks in its own job, but these changes also wait for the reconcile: a dependency added or removed, a blocker reopened and, on GitHub, a blocker that the engine itself closed, such as a part merged into its parent branch. When the harness cannot read what it needs, such as the CI on GitHub without the App's **Actions** permission ([Tokens and secrets on GitHub](../onboarding.md#tokens-and-secrets-on-github)), or the platform has not computed yet whether the pull request merges, the label stays as it is and the next sync tries again. A pull request from a fork keeps it as it is too, unless a CI patch waits.
+**It can be up to 15 minutes late.** The end of CI, a new conflict and your own push start no job of the harness: the label follows at the next reconcile. The close of a blocker updates the tickets it blocks in its own job, but these changes also wait for the reconcile: a dependency added or removed, a blocker reopened and, on GitHub, a blocker that the engine itself closed, such as a part merged into its parent branch. When the harness cannot read what it needs, such as the CI on GitHub without the App's **Actions** permission ([Tokens and secrets on GitHub](../onboarding.md#tokens-and-secrets-on-github)), or the platform has not computed yet whether the pull request merges, the label stays as it is and the next sync tries again. The exception is a part whose comment says that this permission is missing: it gets the label. A pull request from a fork keeps it as it is too, unless a CI patch waits.
 
 **A ready part can stay without it.** Under `auto`, a part that is ready to merge can stay in review, neither merged nor labelled, in two cases:
 

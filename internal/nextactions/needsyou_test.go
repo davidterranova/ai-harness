@@ -48,7 +48,7 @@ func (f *fakeFacts) EngineStep(context.Context, forge.Issue, forge.PullRequest) 
 	return f.step, f.stepErr
 }
 
-func (f *fakeFacts) PullWaits(context.Context, forge.PullRequest) (string, error) {
+func (f *fakeFacts) PullWaits(context.Context, int64, forge.PullRequest) (string, error) {
 	f.asked = append(f.asked, "waits")
 	return f.waits, f.waitsErr
 }

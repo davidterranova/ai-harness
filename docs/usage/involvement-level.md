@@ -79,6 +79,8 @@ The reconcile starts a part only when `/ai start` or the engine's split recorded
 
 **When the platform refuses the merge** (a protected parent branch, or on GitHub a part that changes a workflow file while the App lacks the **Workflows** permission), the part gets one comment for that head, with the platform's reason, and the engine tries again at each reconcile. Merge it yourself, or give the bot the right. A passing error, such as the platform being down, is only logged and tried again.
 
+**When the engine may not read the Actions runs** (on GitHub, the App lacks the **Actions** permission), it cannot tell whether CI passed, so it does not merge. Once the reviewer has approved the head, the part gets one comment that names the permission, and the label [`needs/you`](other-workflows.md#the-label-needsyou); the job does not fail. Grant the permission ([Tokens and secrets on GitHub](../onboarding.md#tokens-and-secrets-on-github)), and the next reconcile merges the part once CI has passed; or merge it yourself.
+
 **To steer:** `/ai stop` on the part holds its merge. `--autonomy guided` on your next `/ai refine`, `/ai approve` or `/ai start` leaves that ticket's merge to you, and `autonomy: standard` in `project.yaml` does so for the whole repository. A review that requests changes also holds it.
 
 **CI outside Actions.** The engine reads Actions runs only: a repository whose CI reports from elsewhere looks like one with no CI, and its parts would merge without waiting for it. Protect `feature/*` with that CI as a required check: the platform then refuses the merge until it passes.

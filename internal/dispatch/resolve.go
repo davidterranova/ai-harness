@@ -324,7 +324,7 @@ func (rr *resolveRun) start(ctx context.Context, claim forge.Comment) error {
 		asked = "as the engine started it"
 	}
 	placeholder := fmt.Sprintf("%s The `%s` agent's `/ai resolve-conflicts` brings `%s` up to date with `%s` (pull request #%d), %s. This comment will be replaced by the report. [Run log](%s)\n\n%s\n\n%s",
-		claimPrefix, r.agent.Name, rr.pr.Head, rr.pr.Base, rr.pr.Number, asked, s.RunURL, s.placeholderLine(r.agent), rr.cmd.marker())
+		claimPrefix, r.agent.Name, rr.pr.Head, rr.pr.Base, rr.pr.Number, asked, s.RunURL, s.claimDetails(r.agent, commandAfterCancel(rr.cmd.Verb)), rr.cmd.marker())
 	if rr.cmd.auto != nil {
 		// The 🤖 line after the prefix, which the sweep reads the claim by (FR-11).
 		placeholder = strings.Replace(placeholder, "\n\n"+rr.cmd.marker(), "\n\n"+rr.cmd.auto.line()+"\n\n"+rr.cmd.marker(), 1)

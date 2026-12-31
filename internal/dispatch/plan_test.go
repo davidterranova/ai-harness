@@ -229,6 +229,12 @@ func TestThePlanAgreesWithTheDispatch(t *testing.T) {
 			mem.AddComment(6, "ai-bot", "done\n\n"+runTag("reviewer", entryID(events, "status/in-review"), 1))
 			return planState{mem, e.svc, 6}
 		}},
+		"#787: a ready part to tell that the runs are refused": {step: stepMerge, state: func(t *testing.T) planState {
+			e := newMergeEnv(t)
+			restsInReview(t, e.mem, 6)
+			e.f.runsErr = forge.ErrForbidden
+			return planState{e.mem, e.svc, 6}
+		}},
 
 		"AC-1: the state's agent already ran": {state: func(t *testing.T) planState {
 			st := idleTicket(t)

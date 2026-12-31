@@ -33,17 +33,28 @@ func (f turnFacts) EngineStep(ctx context.Context, is forge.Issue, pr forge.Pull
 		return "", err
 	}
 	var errs []error
+	// Without the CI, the two steps that read it are not due.
+	noCI, err := f.runsRefused(ctx, is.Number, pr, comments)
+	if err != nil {
+		errs = append(errs, err)
+	}
 	for _, step := range []struct {
 		name string
 		due  func() (bool, error)
 	}{
 		{"a CI fix round", func() (bool, error) {
+			if noCI {
+				return false, nil
+			}
 			p, err := f.s.ciFixCheck(ctx, is, f.copy)
 			return p.outcome == ciFixRound, err
 		}},
 		{"the resolution of a conflict", func() (bool, error) { return f.trunkConflictDue(ctx, is, comments) }},
 		{"an update from the parent branch", func() (bool, error) { return f.parentUpdateDue(ctx, is, pr, comments) }},
 		{"the merge of the part", func() (bool, error) {
+			if noCI {
+				return false, nil
+			}
 			return f.s.partMergeDue(ctx, is.Number, comments, f.copy, func(pr forge.PullRequest) (bool, error) {
 				return f.conflictConfirmed(ctx, is.Number, pr, comments)
 			})
@@ -58,6 +69,23 @@ func (f turnFacts) EngineStep(ctx context.Context, is forge.Issue, pr forge.Pull
 		}
 	}
 	return "", errors.Join(errs...)
+}
+
+// runsRefused tells whether the ticket waits for a person to let the engine read the Actions runs (#787):
+// the engine told it so, and the platform still refuses. On a ticket that was not told, a CI that cannot be
+// read stays unknown, as nothing there names the permission.
+func (f turnFacts) runsRefused(ctx context.Context, ticket int64, pr forge.PullRequest, comments []forge.Comment) (bool, error) {
+	if pr.Fork || !f.s.runsRefusedTold(comments, ticket) {
+		return false, nil
+	}
+	sha, err := f.s.T.BranchHead(ctx, pr.Head)
+	if err != nil {
+		return false, fmt.Errorf("read the branch %s: %w", pr.Head, err)
+	}
+	if _, err = f.s.commitRuns(ctx, strings.ToLower(sha)); errors.Is(err, errRunsRefused) {
+		return true, nil
+	}
+	return false, err
 }
 
 // trunkConflictDue tells whether the engine will resolve the conflict of the ticket's pull request with the
@@ -148,7 +176,7 @@ func (s *Service) behindParent(ctx context.Context, is forge.Issue, pr forge.Pul
 	return tip, len(pulls[n]) == 0, nil // a part with a merged pull request is left out
 }
 
-func (f turnFacts) PullWaits(ctx context.Context, pr forge.PullRequest) (string, error) {
+func (f turnFacts) PullWaits(ctx context.Context, ticket int64, pr forge.PullRequest) (string, error) {
 	patches, err := f.s.waitingHandoffs(ctx, pr)
 	if err != nil {
 		return "", fmt.Errorf("CI handoffs of #%d: %w", pr.Number, err)
@@ -164,7 +192,14 @@ func (f turnFacts) PullWaits(ctx context.Context, pr forge.PullRequest) (string,
 	if len(suites) > 0 {
 		return "the opt-in suite " + suites[0].Name, nil
 	}
-	return "", nil
+	comments, err := f.s.T.ListComments(ctx, ticket)
+	if err != nil {
+		return "", fmt.Errorf("list comments of #%d: %w", ticket, err)
+	}
+	if refused, err := f.runsRefused(ctx, ticket, pr, comments); err != nil || !refused {
+		return "", err
+	}
+	return "the permission to read Actions runs", nil
 }
 
 // PullCI does not read the head of a fork, whose branch is in another repository.

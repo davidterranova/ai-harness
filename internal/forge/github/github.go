@@ -107,12 +107,13 @@ func (e *APIError) Error() string {
 	return msg
 }
 
-// Unwrap maps a 404 or a 410 (a deleted issue) to forge.ErrNotFound and a 403 to forge.ErrForbidden.
+// Unwrap maps a 404 or a 410 (a deleted issue) to forge.ErrNotFound and a 403 to forge.ErrForbidden,
+// except the 403 of a rate limit, which passes by itself and is no missing right.
 func (e *APIError) Unwrap() error {
-	switch e.Status {
-	case http.StatusNotFound, http.StatusGone:
+	switch {
+	case e.Status == http.StatusNotFound, e.Status == http.StatusGone:
 		return forge.ErrNotFound
-	case http.StatusForbidden:
+	case e.Status == http.StatusForbidden && !rateLimited(e):
 		return forge.ErrForbidden
 	}
 	return nil
