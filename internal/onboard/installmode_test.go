@@ -33,6 +33,7 @@ type job struct {
 type step struct {
 	Name    string            `yaml:"name"`
 	ID      string            `yaml:"id"`
+	If      string            `yaml:"if"`
 	Timeout int               `yaml:"timeout-minutes"`
 	Env     map[string]string `yaml:"env"`
 	Run     string            `yaml:"run"`

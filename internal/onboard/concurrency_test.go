@@ -80,6 +80,17 @@ func TestGiteaConcurrencyBlocksFit(t *testing.T) {
 			}
 		})
 	}
+	// AC-10 of #794: with the trigger of ci_workflows, whose group is longer.
+	t.Run("ci_workflows", func(t *testing.T) {
+		harnessOnBothPlatforms(t, ciNames, func(t *testing.T, src string) {
+			if !strings.Contains(src, "'left-out'") {
+				t.Fatal("the file has no group for the left-out runs")
+			}
+			for _, problem := range overLongConcurrency(t, "harness.yaml", src) {
+				t.Error(problem)
+			}
+		})
+	})
 }
 
 // AC-2, AC-3 of #745: what the length check refuses.

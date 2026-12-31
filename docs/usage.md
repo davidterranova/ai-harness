@@ -78,7 +78,7 @@ This is the guide to working with the ai-harness day to day: how a ticket moves,
     - [The preflight](usage/security.md#the-preflight)
     - [General Bash](usage/security.md#general-bash)
   - [Claude credential](usage/security.md#claude-credential)
-- **[Configuring a repository](usage/configuration.md)**: models and run settings, guidelines per agent, delegation to a subagent, and the runners.
+- **[Configuring a repository](usage/configuration.md)**: models and run settings, guidelines per agent, delegation to a subagent, the runners, and the CI workflows whose end starts a reconcile.
   - [Claude settings per repository](usage/configuration.md#claude-settings-per-repository)
   - [Repository guidelines per agent](usage/configuration.md#repository-guidelines-per-agent)
   - [Delegation](usage/configuration.md#delegation)
@@ -86,6 +86,7 @@ This is the guide to working with the ai-harness day to day: how a ticket moves,
   - [Runners](usage/configuration.md#runners)
     - [The time limit of the agents job](usage/configuration.md#the-time-limit-of-the-agents-job)
     - [The decision before an agent job](usage/configuration.md#the-decision-before-an-agent-job)
+  - [CI workflows](usage/configuration.md#ci-workflows)
 - **[For operators and maintainers](usage/operators.md)**: the `harness` commands, the Makefile targets and the opt-in test suites.
   - [Operator commands](usage/operators.md#operator-commands)
     - [Timeouts reaching Gitea from macOS](usage/operators.md#timeouts-reaching-gitea-from-macos)

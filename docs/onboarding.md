@@ -305,6 +305,7 @@ These settings of `project.yaml` are optional, and onboarding does not write the
 - `refinement.questions` says the same for the refiner alone. When both keys are set, they must hold the same value.
 - `autonomy` is the repository's involvement level: `guided` (the agents ask), `standard` (the default: they follow `questions` and `refinement.questions`) or `auto` (they decide). `guided` with a `decide` question key, and `auto` with an `ask` one, are refused. A ticket can set its own level with `--autonomy` on `/ai refine`, `/ai approve` or `/ai start` ([usage](usage/involvement-level.md#involvement-level)). Set it only once every engine that reads the file runs the release that adds it, the runner image included: an older engine refuses the key ("field autonomy not found").
 - `refinement.challenge` says whether a challenger reviews each refined ticket in the same job (`off`, the default; `risky`, only a ticket whose design verdict is `required` or that has a proposed split; or `on`, every ticket) ([usage](usage/tickets.md#the-challenger)).
+- `ci_workflows` lists the `name:` of each CI workflow, so that the end of CI starts a reconcile at once. Set it after you merge the onboarding pull request, from a release after `v0.24.0`: add the names to `project.yaml`, then run `harness upgrade` at the installed version, which writes the trigger ([steps 2 to 4](#reconcile-when-ci-ends)). Without it, what waits for CI keeps a delay of up to 15 minutes.
 - `claude.models` adds model aliases, or replaces `harness/claude.yaml`'s, for this repository only ([usage](usage/configuration.md#claude-settings-per-repository)).
 - `claude.defaults` replaces `harness/claude.yaml`'s `model`, `effort`, `max_turns`, `timeout` and `subagent_max_turns` defaults, below every agent definition.
 - `agents.<name>` changes one agent: its `model`, `effort`, `max_turns`, `timeout` and `subagent_max_turns`, over its definition, and `tools.allow` and `tools.deny`, added to its rules. Agents with Bash get general Bash, in the job's sandbox, so a repository lists no tools for its language; a `Bash(…)` allow rule is accepted but adds nothing, and a deny rule (`Bash(rm:*)`) still refuses that command, inside a compound call too. The engine denies `git commit`, `git push`, `curl`, `wget`, `WebFetch`, `WebSearch`, `ScheduleWakeup` and `CronCreate` to every agent run and its subagents: the engine commits and pushes, and a pending wakeup would keep the job waiting after the agent's report. A `tools.allow` that names one of them is accepted, but it stays denied.
@@ -349,7 +350,7 @@ Each run of `harness-upgrade` looks at the open pull request, one opened under `
 
 - **It is the bot's own upgrade**: opened by the bot from `harness/upgrade-<tag>` of the repository into the default branch, its head one commit that holds exactly what the release renders. A commit you push to it keeps it open, and so does turning it into a draft.
 - **No release it brings asks for a person**: none has a `required` note, or a note with no readable action level, and the notes can be read.
-- **CI succeeded on its head**: the latest run of every Actions workflow, the engine's `agents` one left out, ended as `success` or `skipped`, with at least one `success` from a workflow that the harness did not generate. A repository with no CI on pull requests is never merged automatically, and statuses of external systems do not count.
+- **CI succeeded on its head**: the latest run of every Actions workflow, the engine's `agents.yaml` and `harness.yaml` left out, ended as `success` or `skipped`, with at least one `success` from a workflow that the harness did not generate. A repository with no CI on pull requests is never merged automatically, and statuses of external systems do not count.
 - **No generated file was edited by hand** on the default branch, as [the record](#the-record-of-the-generated-files) tells. With no record yet, merge one upgrade by hand: it creates the record.
 
 Otherwise the pull request stays open, and the bot says why in a comment, once for each reason and head. What passes by itself (CI still running, a conflict check that has not finished, a push during the run) is only in the job log, and the next run looks again. The log of every run ends with an `Outcome:` line, or with a `Blocked` line that names the issue. To prevent a merge, close the pull request, which declines the release, push a commit to it, or set `upgrades: propose`.
@@ -433,6 +434,53 @@ Changing the generated files by hand leaves [their record](#the-record-of-the-ge
 
 `ai-harness` itself runs `harness-runner:main`, not an installed release, so these steps do not apply to it: see [ai-harness itself](#ai-harness-itself).
 
+### Reconcile when CI ends
+
+The label [`needs/you`](usage/other-workflows.md#the-label-needsyou), [a CI fix round](usage/review.md#when-ci-failed) and [the merge of a ready part](usage/involvement-level.md#the-merge-of-parts) wait for a reconcile once CI has ended. The schedule runs one every 15 minutes. A repository that names its CI workflows in `ci_workflows` gets one as soon as one of them ends, whatever its result, and what waited follows within about 2 minutes when a `runners.sync` runner is free and no reconcile is already running. It is optional: a repository that does nothing keeps the delay of up to 15 minutes, and everything else works the same.
+
+In a repository already onboarded, follow these steps **in this order**:
+
+1. **Upgrade to a release after `v0.24.0`**, by the [upgrade pull request](#upgrade-pull-requests) or [by hand](#by-hand), and merge it. `HARNESS_VERSION` in `harness.yaml` on the default branch says which release runs. Do not set the key before: an older engine refuses it, and every harness job of the repository then fails.
+2. **Set `ci_workflows`** in `.ai-harness/project.yaml`, on the default branch. Write the `name:` at the top of each CI workflow's file, not its file name. For a file that starts with `name: ci`:
+
+   ```yaml
+   ci_workflows: [ci]
+   ```
+
+   For several workflows, list each one that runs on pull requests, or on pushes to their branches:
+
+   ```yaml
+   ci_workflows:
+     - ci
+     - lint
+     - "Build: all targets"   # quote a name that holds a colon
+   ```
+
+   When a CI workflow has no `name:`, first add one to its file on the default branch, then list it. [CI workflows](usage/configuration.md#ci-workflows) says which names are refused.
+3. **Run `harness upgrade` at the installed version**, and merge its pull request. It writes the trigger into `harness.yaml`; the scheduled `harness-upgrade` job does not, as it only looks for a newer release. Use [the binary](#getting-the-binary) of the installed release. If an upgrade pull request to that release is still open, merge or close it first: a rerun by hand only reports it.
+
+   ```
+   export FORGE_URL=... FORGE_TOKEN=...
+   bin/harness upgrade --dry-run <owner>/<repo>   # lists harness.yaml among the files that change
+   bin/harness upgrade <owner>/<repo>
+   ```
+
+4. **Check that it works.** Let CI end on a pull request, then open the Actions tab: a run of the `harness` workflow starts within seconds. It is listed on the default branch, not on the pull request's branch.
+
+**When no run starts**, look at these, in this order:
+
+- `harness.yaml` on the default branch has a `workflow_run` trigger. If not, the pull request of step 3 is not merged.
+- Each name under its `workflows:` is exactly the `name:` of the CI workflow's file on the default branch. A name that matches no workflow gives no error: nothing starts.
+- The CI run was not one of a push to the default branch. Its `harness` run shows as skipped, on purpose: that CI changes no ticket in review.
+
+Meanwhile nothing is lost: the schedule still reconciles within 15 minutes, also when the platform loses an event.
+
+**When a CI workflow is added, renamed or removed**, change `ci_workflows` to match, then do step 3 again. Until its pull request is merged, `harness.yaml` keeps the former names. A repository that does nothing keeps the delay of up to 15 minutes for a workflow that was added or renamed. A removed one does no harm in the list.
+
+**To go back**, remove the key and do step 3 again. Remove it before you move to a release that refuses it.
+
+What differs on GitHub is in [GitHub repositories](#github-repositories).
+
 ### The record of the generated files
 
 From a release after `v0.20.0`, `harness onboard` and `harness upgrade` also write `.ai-harness/generated.sha256`: one `<sha256>  <path>` line, the format of `sha256sum`, for each workflow file and issue template, as it was rendered. It leaves out itself and `project.yaml`, which is yours to edit. With it, a generated file that somebody edited or deleted can be told from one that only waits for a change of `project.yaml` to be rendered. To list the edited files yourself, run `sha256sum -c .ai-harness/generated.sha256` at the root of the repository.
@@ -461,6 +509,10 @@ A repository whose code and pull requests stay on GitHub is onboarded the same w
 - **Branch protection** is a ruleset that lets only the repository's admins push to and merge into the default branch (rulesets name roles, not users). GitHub offers rulesets on public repositories and on paid plans only: on a private repository of a free personal account, onboarding reports protection as `unavailable` and carries on. The engine merges nothing into the default branch but its own upgrade pull request, and only under [`upgrades: auto`](#let-the-bot-merge) (its other merge is that of the [parts of a split ticket](usage/involvement-level.md#the-merge-of-parts) into their parent branch), and agents never hold the token, but that second line of defence is missing there.
 - **No boards**: GitHub's boards are not supported yet, and the labels carry each ticket's state.
 - **Generated files** go under `.github/` instead of `.gitea/`.
+- **The end of CI** starts a reconcile as on Gitea, once [`ci_workflows`](#reconcile-when-ci-ends) is set. What differs:
+  - The trigger needs no permission of the App beyond those [listed below](#tokens-and-secrets-on-github): **Workflows**, for an upgrade pull request that the repository's own job opens to change `harness.yaml`, and **Actions** (read), for the engine to read the result of CI.
+  - On a private repository with GitHub-hosted runners, each reconcile it starts is billed at least one minute. A self-hosted runner in `runners.sync` avoids that.
+  - A [CI fix round](usage/review.md#when-ci-failed) still waits for your `/ai retry`: the reconcile only moves the ticket and posts the comment that asks for it.
 
 ### Tokens and secrets on GitHub
 
@@ -529,6 +581,7 @@ Delete `.gitea/workflows/harness.yaml`, `.gitea/workflows/agents.yaml`, `.gitea/
 - its workflows run `harness-runner:main`, the latest image, so it always uses what it ships (it does not use install mode);
 - `image.yaml` builds and publishes the image;
 - its reconcile waits for a new image after engine changes;
+- its `harness.yaml` is written by hand, so the CI workflows whose end starts a reconcile, `ci` and `image`, are named there and not in `ci_workflows`;
 - `image.yaml` checks on each pull request to `main` how much the change grows the image over `:main` ([the image size checks](usage/operators.md#makefile-targets-this-repository)). It pulls `:main` and `:main-go` anonymously, which works only if the registry serves anonymous readers; else it uses the optional Actions secret `PACKAGES_READ_TOKEN`: a token of the `ai-bot` account (the login user is `ai-bot`) with the scope `read:package` only, never one with write scopes. Only the first step of the job, `.gitea/scripts/pull-base.sh`, sees it, on standard input of `docker login`; the login lives in a temporary `DOCKER_CONFIG` that the script removes, and that the next step removes too (`pull-base.sh release-configs`, `if: always()`) before any file of the branch runs, should the pull step have been stopped at its timeout. Without it, or when it is refused or expired, pull requests get the ceiling check only, and the log says why;
 - its agents job runs `harness-runner:main-go`, which ships `bubblewrap`, with `--privileged` (the `privileged:` line of `internal/sandbox/container-options`): the `agent` runner (the ThinkCentre) runs job containers in a Kata VM, where only that lets `bwrap` start, as it does in a VM with Ubuntu's `restrict_userns` (Colima). Its act_runner config must have `container.privileged: true`, or the option is dropped and every agent run fails at the probe.
 

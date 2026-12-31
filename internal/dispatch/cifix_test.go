@@ -483,6 +483,8 @@ func TestCIVerdict(t *testing.T) {
 		"cancelled and a failed": {[]forge.Run{run(1, "ci.yaml", done, forge.RunFailure), run(2, "lint.yaml", done, forge.RunCancelled)}, ciFailed, 1, true},
 		"engine only":            {[]forge.Run{run(1, "agents.yaml", done, forge.RunFailure), run(2, "agents.yml", done, forge.RunSuccess)}, ciNone, 0, true},
 		"no run":                 {nil, ciNone, 0, true},
+		// AC-12 of #794: a newer run of harness.yaml, which the end of CI starts, is no CI.
+		"passed, harness.yaml failed": {[]forge.Run{run(1, "ci.yaml", done, forge.RunSuccess), run(2, "harness.yaml", done, forge.RunFailure)}, ciPassed, 0, true},
 		// AC-2 of #688: any conclusion but success, skipped and neutral is no pass.
 		"skipped and neutral":             {[]forge.Run{run(1, "ci.yaml", done, forge.RunSkipped), run(2, "lint.yaml", done, forge.RunNeutral)}, ciPassed, 0, true},
 		"startup failure":                 {[]forge.Run{run(1, "ci.yaml", done, "startup_failure")}, ciNone, 0, true},

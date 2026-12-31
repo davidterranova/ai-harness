@@ -7,7 +7,7 @@ import (
 )
 
 // Latest returns the latest run of each workflow among the runs of a commit, newest first. The engine's
-// own workflow is left out: its runs never count as CI.
+// own workflows are left out: their runs never count as CI.
 func Latest(runs []forge.Run) []forge.Run {
 	latest := map[string]forge.Run{}
 	for _, r := range runs {
@@ -26,8 +26,13 @@ func Latest(runs []forge.Run) []forge.Run {
 	return out
 }
 
-// IsEngineWorkflow reports whether a workflow file is the engine's own (agents.yaml, the one that runs
-// `harness dispatch`).
+// IsEngineWorkflow reports whether a workflow file is one of the engine's own that can run on a pull
+// request's head: agents.yaml, which runs `harness dispatch`, and harness.yaml, which runs `harness
+// reconcile`, also when CI ends (#794).
 func IsEngineWorkflow(file string) bool {
-	return file == "agents.yaml" || file == "agents.yml"
+	switch file {
+	case "agents.yaml", "agents.yml", "harness.yaml", "harness.yml":
+		return true
+	}
+	return false
 }

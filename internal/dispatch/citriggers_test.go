@@ -139,6 +139,7 @@ func TestHeadCI(t *testing.T) {
 		"AC-9 no workflow file":                    {want: ciAbsent, reads: 1},
 		"AC-9 the installed ones only":             {files: installedWorkflows(t), want: ciAbsent, reads: 1},
 		"AC-9 a run of the engine's alone":         {files: installedWorkflows(t), runs: []forge.Run{{Workflow: "agents.yaml", Conclusion: forge.RunSuccess}}, want: ciAbsent, reads: 1},
+		"a run of harness.yaml alone":              {files: installedWorkflows(t), runs: []forge.Run{{Workflow: "harness.yaml", Conclusion: forge.RunSuccess}}, want: ciAbsent, reads: 1},
 		"AC-9 the engine's file, whatever it says": {files: map[string]string{dir + "agents.yaml": "on: [push"}, want: ciAbsent, reads: 1},
 		"AC-10 a workflow is expected":             {files: map[string]string{dir + "ci.yaml": "on: pull_request"}, want: ciNone, reads: 1},
 		"AC-10 with path filters":                  {files: map[string]string{dir + "ci.yaml": "on:\n  pull_request:\n    paths: ['x/**']\n"}, want: ciNone, reads: 1},

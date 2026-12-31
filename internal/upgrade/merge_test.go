@@ -238,7 +238,8 @@ func TestAutoStatesWhyItDoesNotMerge(t *testing.T) {
 			ci(t, f, 2, "ci.yaml", forge.RunFailure)
 		}, []string{"`ci.yaml` (failure)"}},
 		{"all runs skipped", quietNotes, none, func(t *testing.T, f *repo) { ci(t, f, 2, "ci.yaml", forge.RunSkipped) }, []string{"No CI check of this repository succeeded"}},
-		{"only the harness's own workflow", quietNotes, none, func(t *testing.T, f *repo) { ci(t, f, 2, "harness.yaml", forge.RunSuccess) }, []string{"No CI check of this repository succeeded"}},
+		{"only the reconcile", quietNotes, none, func(t *testing.T, f *repo) { ci(t, f, 2, "harness.yaml", forge.RunSuccess) }, []string{"No CI check ran on this pull request"}},
+		{"only another workflow of the harness", quietNotes, none, func(t *testing.T, f *repo) { ci(t, f, 2, "harness-upgrade.yaml", forge.RunSuccess) }, []string{"No CI check of this repository succeeded"}},
 		{"no run", quietNotes, none, none, []string{"No CI check ran"}},
 		{"a hand edit", quietNotes, func(_ *testing.T, f *repo) { f.files[harnessYAML] += "# mine\n" }, greenCI,
 			[]string{"edited by hand on `main`", "`" + harnessYAML + "`"}},

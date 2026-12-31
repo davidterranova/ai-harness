@@ -69,6 +69,9 @@ type Config struct {
 	// Runners says where the repository's harness jobs run. Unset parts take the defaults of
 	// AgentRunner and SyncRunner.
 	Runners Runners
+	// CIWorkflows holds the `name:` of each CI workflow whose end starts a reconcile (ci_workflows), in the
+	// file's order and as written; nil when the key is missing, null or empty.
+	CIWorkflows []string
 	// Questions is the question policy of the refiner, the architect and the implementer (the
 	// top-level questions key): QuestionsAsk or QuestionsDecide; Decode turns a missing or empty key
 	// into QuestionsAsk.
@@ -773,6 +776,8 @@ type fileModel struct {
 		Agent runnerFile `yaml:"agent"`
 		Sync  runnerFile `yaml:"sync"`
 	} `yaml:"runners"`
+	// Read as a node, so that an entry that is not a string is refused instead of converted.
+	CIWorkflows yaml.Node `yaml:"ci_workflows"`
 	// The question keys and autonomy are read as nodes, so that a list or a mapping is refused with
 	// its key.
 	Questions  yaml.Node `yaml:"questions"`
@@ -790,6 +795,66 @@ type fileModel struct {
 	} `yaml:"sandbox"`
 	// Entries are pointers, so that a null entry is kept, and refused, instead of dropped.
 	OptInTests []*suiteFile `yaml:"opt_in_tests"`
+}
+
+// engineWorkflows are the names of the workflows onboarding generates. The end of one of them must not
+// start the harness, which would then start itself in a loop.
+var engineWorkflows = []string{"agents", "harness", "harness-upgrade"}
+
+// readCIWorkflows reads ci_workflows: a list of workflow names, kept as written. Missing, null or empty is
+// nil. The names go into the filter of a workflow_run trigger, which reads some characters as a pattern: a
+// name that holds one is refused, as it could match a workflow of the engine.
+func readCIWorkflows(n yaml.Node) ([]string, error) {
+	n = resolveAlias(n)
+	if !isSet(n) {
+		return nil, nil
+	}
+	if n.Kind != yaml.SequenceNode {
+		return nil, fmt.Errorf("ci_workflows: must be a list of workflow names, not %s", describe(n))
+	}
+	var names []string
+	var errs []error
+	for i, entry := range n.Content {
+		e := resolveAlias(*entry)
+		if err := checkCIWorkflow(e, names); err != nil {
+			errs = append(errs, fmt.Errorf("ci_workflows[%d]: %w", i, err))
+			continue
+		}
+		names = append(names, e.Value)
+	}
+	return names, errors.Join(errs...)
+}
+
+// checkCIWorkflow checks an entry of ci_workflows against the rules and the names before it.
+func checkCIWorkflow(n yaml.Node, before []string) error {
+	name := n.Value
+	switch {
+	case !isSet(n):
+		return errors.New("must be the name of a workflow, not empty")
+	case n.Kind != yaml.ScalarNode:
+		return fmt.Errorf("must be the name of a workflow, not %s", describe(n))
+	case n.ShortTag() != "!!str":
+		return fmt.Errorf("%s is not a string: quote it", name)
+	case strings.TrimSpace(name) == "":
+		return fmt.Errorf("must be the name of a workflow, not the empty name %q", name)
+	case strings.ContainsFunc(name, func(r rune) bool { return unicode.IsControl(r) || r == '\u2028' || r == '\u2029' }):
+		return fmt.Errorf("%q holds a line break or another control character", name)
+	case strings.ContainsAny(name, `*?+[]\`), strings.HasPrefix(name, "!"):
+		return fmt.Errorf(`%q holds a character of a filter pattern (*, ?, +, [, ], \ or a leading !): rename the workflow to list it`, name)
+	case slices.ContainsFunc(engineWorkflows, func(w string) bool { return strings.EqualFold(w, strings.TrimSpace(name)) }):
+		return fmt.Errorf("%q is a workflow of the harness, which must not start itself", name)
+	case slices.Contains(before, name):
+		return fmt.Errorf("%q is listed twice", name)
+	}
+	return nil
+}
+
+// resolveAlias returns the node an alias stands for, and any other node as it is.
+func resolveAlias(n yaml.Node) yaml.Node {
+	if n.Kind == yaml.AliasNode {
+		return *n.Alias
+	}
+	return n
 }
 
 // suiteFile is an entry of opt_in_tests.
@@ -1104,6 +1169,9 @@ func Decode(raw []byte) (Config, error) {
 		return Config{}, fmt.Errorf("project config: %w", err)
 	}
 	if cfg.UpgradesMinAge, err = readMinAge(m.UpgradesMinAge); err != nil {
+		return Config{}, fmt.Errorf("project config: %w", err)
+	}
+	if cfg.CIWorkflows, err = readCIWorkflows(m.CIWorkflows); err != nil {
 		return Config{}, fmt.Errorf("project config: %w", err)
 	}
 	if cfg.Questions, cfg.Refinement.Questions, err = readQuestions(m.Questions, m.Refinement.Questions); err != nil {
