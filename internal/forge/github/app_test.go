@@ -212,6 +212,40 @@ func TestTheAppsBotDoesNotDependOnTheAnonymousRateLimit(t *testing.T) {
 	}
 }
 
+// Only a missing installation makes the read of the bot go without a token: any other failure to get
+// one is returned (#795).
+func TestTheAppsBotIsNotReadWhenTheInstallationCannotBe(t *testing.T) {
+	c, f, _ := newApp(t, true)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/repos/o/r/installation" {
+			http.Error(w, `{"message":"Server Error"}`, http.StatusInternalServerError)
+			return
+		}
+		f.ServeHTTP(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	c.api = srv.URL
+
+	if login, err := c.Login(context.Background()); err == nil || !strings.Contains(err.Error(), "HTTP 500") {
+		t.Errorf("login = %q, %v; want the installation's error", login, err)
+	}
+	if len(f.auths) != 0 {
+		t.Errorf("calls = %q, want no read of the bot's user", f.auths)
+	}
+}
+
+func TestTheAppsBotIsReadWithTheOperatorsToken(t *testing.T) {
+	c, f, _ := newApp(t, true)
+	c.token = "operator"
+	bot, err := c.AppBot(context.Background())
+	if err != nil || bot != "ai-harness[bot]" {
+		t.Fatalf("bot = %q, %v; want the App's bot", bot, err)
+	}
+	if len(f.auths) != 1 || !strings.HasSuffix(f.auths[0], " Bearer operator") || f.minted != 0 {
+		t.Errorf("calls = %q, %d tokens minted; want one read with the operator's token", f.auths, f.minted)
+	}
+}
+
 func TestAnAppNotInstalledOnTheRepository(t *testing.T) {
 	c, _, _ := newApp(t, false)
 	_, err := c.GetIssue(context.Background(), 7)
