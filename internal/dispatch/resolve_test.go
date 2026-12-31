@@ -190,6 +190,114 @@ func TestNoReviewAfterAResolveConflictsQuestion(t *testing.T) {
 	}
 }
 
+// The review that waits for the answer starts once the conflict is resolved, or on request (#786).
+func TestTheReviewAfterAResolveConflictsQuestion(t *testing.T) {
+	ctx := context.Background()
+	const question = "NEEDS_INPUT: Which name wins, `Total` or `Sum`?"
+	approve := agent.Result{Text: "Fine.\nVERDICT: approve"}
+	comment := func(e *resolveEnv, body string) {
+		e.mem.AddComment(5, "dev", body)
+		if _, err := e.svc.HandleIssue(ctx, 5); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tests := map[string]struct {
+		replies []agent.Result // after the question
+		then    func(e *resolveEnv)
+		waits   int
+		want    string // the agents that run after the question
+	}{
+		"still conflicting": {},
+		"a plain comment is no answer": {then: func(e *resolveEnv) {
+			comment(e, "`Total`, I think.")
+		}},
+		// The merge state still says conflict: Gitea says so while it checks the new head.
+		"answered, and the resolution is pushed": {replies: []agent.Result{{Text: resolution}, approve}, want: "implementer, reviewer",
+			then: func(e *resolveEnv) { comment(e, "/ai resolve-conflicts `Total`") }},
+		"answered, and a second question": {replies: []agent.Result{{Text: question}}, want: "implementer",
+			then: func(e *resolveEnv) { comment(e, "/ai resolve-conflicts `Total`") }},
+		"answered, and the resolution fails": {replies: []agent.Result{{Text: "tried"}, {Text: "tried again"}}, want: "implementer, implementer",
+			then: func(e *resolveEnv) {
+				e.work.stuck = []string{"a.go"}
+				comment(e, "/ai resolve-conflicts `Total`")
+			}},
+		"merged by hand": {replies: []agent.Result{approve}, want: "reviewer",
+			then: func(e *resolveEnv) { e.mem.SetMergeState(e.pr.Number, forge.MergeClean) }},
+		"/ai retry": {replies: []agent.Result{approve}, want: "reviewer",
+			then: func(e *resolveEnv) { comment(e, "/ai retry") }},
+		"a merge state never computed": {replies: []agent.Result{approve}, waits: 3, want: "reviewer",
+			then: func(e *resolveEnv) { e.mem.SetMergeState(e.pr.Number, forge.MergeUnknown) }},
+		"a conflict computed on a later read": {waits: 1,
+			then: func(e *resolveEnv) {
+				e.mem.SetMergeState(e.pr.Number, forge.MergeUnknown)
+				count := e.svc.Wait
+				e.svc.Wait = func(ctx context.Context, d time.Duration) error {
+					e.mem.SetMergeState(e.pr.Number, forge.MergeConflict)
+					return count(ctx, d)
+				}
+			}},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			work := &fakeWork{merge: gitops.MergeResult{Conflicts: []string{"a.go"}}, changed: [][]string{{"a.go"}}}
+			e := newResolveEnv(t, "status/in-review", work, append([]agent.Result{{Text: question}}, tt.replies...)...)
+			e.mem.SetMergeState(e.pr.Number, forge.MergeConflict)
+			waits := 0
+			e.svc.Wait = func(context.Context, time.Duration) error { waits++; return nil }
+			e.command(t, 5, "")
+			if tt.then != nil {
+				tt.then(e)
+			}
+			if _, err := e.svc.RunState(ctx, 5); err != nil {
+				t.Fatalf("RunState: %v", err)
+			}
+			var ran []string
+			for _, a := range e.runner.agents[1:] {
+				ran = append(ran, a.Name)
+			}
+			if got := strings.Join(ran, ", "); got != tt.want {
+				t.Errorf("agents run after the question = %q, want %q", got, tt.want)
+			}
+			if waits != tt.waits {
+				t.Errorf("waited %d times for the merge state, want %d", waits, tt.waits)
+			}
+		})
+	}
+}
+
+// While the reviewer waits for the answer, nothing is due for the queue pass, and the ticket and the
+// report's block say that a person acts next (#786).
+func TestNoReviewIsDueAfterAResolveConflictsQuestion(t *testing.T) {
+	ctx := context.Background()
+	work := &fakeWork{merges: conflictIn("a.go"), changed: [][]string{{"a.go"}}}
+	e := newResolveEnv(t, "status/in-review", work, agent.Result{Text: "NEEDS_INPUT: Which name wins?"})
+	e.mem.SetFile("main", "a.go", "package a")
+	e.mem.SetFile(e.pr.Head, ".gitea/workflows/ci.yaml", ciWorkflow) // no run starts on a conflicting head
+	e.mem.SetMergeState(e.pr.Number, forge.MergeConflict)
+	id := e.command(t, 5, "")
+	is := e.labels(t)
+	v, err := e.svc.viewTicket(ctx, is)
+	if err != nil || len(v.due) != 0 {
+		t.Errorf("due runs = %q, %v; want none", v.names(), err)
+	}
+	w, st, _ := e.svc.currentState(is)
+	if due, _, err := e.svc.TurnFacts(true).AgentDue(ctx, is, w, st); err != nil || due {
+		t.Errorf("AgentDue = %t, %v; want false", due, err)
+	}
+	if !is.HasLabel(nextactions.LabelNeedsYou) {
+		t.Errorf("labels %v, want %s: a person answers", is.Labels, nextactions.LabelNeedsYou)
+	}
+	if report := e.report(t, id); strings.Contains(report, "there is nothing for you to do for now") {
+		t.Errorf("the report says that nobody waits for the reader:\n%s", report)
+	}
+}
+
+func TestNeutraliseBreaksTheResolveQuestionMark(t *testing.T) {
+	if got := neutralise(fmt.Sprintf(resolveQuestionFmt, 900)); resolveQuestionRe.MatchString(got) {
+		t.Errorf("neutralise = %q", got)
+	}
+}
+
 func TestResolveConflictsOutcomes(t *testing.T) {
 	tests := []struct {
 		name    string

@@ -157,7 +157,9 @@ func (s *Service) stateDue(ctx context.Context, is forge.Issue, w workflow.Workf
 	wait := false
 	switch {
 	case a.CanReview:
-		wait, d.notice, err = s.nothingToReview(ctx, is.Number, d.entry, comments)
+		if wait, d.notice, err = s.nothingToReview(ctx, is.Number, d.entry, comments); err == nil && !wait {
+			wait, err = s.conflictAsked(ctx, is.Number, comments)
+		}
 	case a.CanDesign || a.CanUX:
 		wait, d.notice = s.needsRefinement(is, d.entry, comments)
 	}

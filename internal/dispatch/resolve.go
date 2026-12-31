@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -32,6 +33,12 @@ import (
 // default branch, and on a pull request a person opened, only for its author or a writer.
 
 const resolveVerb = "resolve-conflicts"
+
+// resolveQuestionFmt marks the report of a run that ended with a question, with its pull request: the
+// reviewer waits for the answer while the pull request conflicts (conflictAsked, #786).
+const resolveQuestionFmt = "<!-- ai-harness:resolve-question pull=%d -->"
+
+var resolveQuestionRe = regexp.MustCompile(`<!-- ai-harness:resolve-question pull=(\d+) -->`)
 
 // The outcomes of the command, as logged.
 const (
@@ -687,8 +694,12 @@ func (rr *resolveRun) asked(ctx context.Context, q agentQuestion) error {
 	if q.Context != "" {
 		text += "\n\n**What the agent found:**\n\n" + clip(q.Context, questionContextLimit)
 	}
-	return rr.end(ctx, resolveQuestion, fmt.Sprintf("❓ **The `%s` agent asked a question** instead of resolving the conflicts of the merge of `%s` into `%s` (in %s). Nothing was pushed: `%s` is as it was.\n\n%s\n\nTo go on, post `/ai resolve-conflicts <your answer>`: the text after the command reaches the agent as guidance.",
-		rr.run.agent.Name, rr.pr.Base, rr.pr.Head, quoteAll(rr.conflicts), rr.pr.Head, text))
+	held := ""
+	if !rr.own {
+		held = " Until the conflicts are resolved, no review starts by itself."
+	}
+	return rr.end(ctx, resolveQuestion, fmt.Sprintf("❓ **The `%s` agent asked a question** instead of resolving the conflicts of the merge of `%s` into `%s` (in %s). Nothing was pushed: `%s` is as it was.\n\n%s\n\nTo go on, post `/ai resolve-conflicts <your answer>`: the text after the command reaches the agent as guidance.%s",
+		rr.run.agent.Name, rr.pr.Base, rr.pr.Head, quoteAll(rr.conflicts), rr.pr.Head, text, held))
 }
 
 // failRun ends a run the agent's loop or the push ended with an error.
@@ -815,6 +826,16 @@ func (rr *resolveRun) end(ctx context.Context, outcome, text string) error {
 	reply := replyBody(rr.cmd, body)
 	if ok && rr.pushed != "" {
 		reply += "\n" + headRecordLine(n, rr.pushed, headByResolve)
+	}
+	if outcome == resolveQuestion {
+		reply += "\n" + fmt.Sprintf(resolveQuestionFmt, rr.pr.Number)
+		// The label needs/you and the block that finishRun builds read whether the reviewer waits from the
+		// ticket's comments, so the report holds the mark before. finishRun reports a claim it cannot check.
+		if lost, err := s.claimSwept(ctx, n, r.claim.ID); err == nil && !lost {
+			if err := s.T.EditComment(ctx, r.claim.ID, reply); err != nil {
+				return fmt.Errorf("record the question of /ai resolve-conflicts on #%d: %w", n, err)
+			}
+		}
 	}
 	return s.finishRun(ctx, n, r.claim.ID, reply)
 }

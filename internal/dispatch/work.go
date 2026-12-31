@@ -261,7 +261,8 @@ func (s *Service) RunState(ctx context.Context, number int64) (bool, error) {
 	if err != nil {
 		return false, fmt.Errorf("list comments of #%d: %w", number, err)
 	}
-	d, err := s.stateDue(ctx, is, w, state, events, comments)
+	// The decision that starts the agent reads an unknown merge state again (conflictAsked).
+	d, err := s.stateDue(context.WithValue(ctx, mergeRetries{}, 3), is, w, state, events, comments)
 	if err != nil {
 		return false, err
 	}

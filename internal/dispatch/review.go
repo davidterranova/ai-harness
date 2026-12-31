@@ -94,6 +94,42 @@ func (s *Service) nothingToReview(ctx context.Context, number, entry int64, comm
 	return true, fmt.Sprintf("**ai-harness**: there is nothing to review yet: no pull request is linked to this ticket. Open one whose description says `Closes #%d` (or whose branch is `ai/%d-…`), then comment `/ai retry` to start the reviewer.\n\n%s", number, number, marker), nil
 }
 
+// conflictAsked reports whether the reviewer must wait for the answer to a question of
+// `/ai resolve-conflicts` (#786): the question is about the ticket's pull request, no later push of the
+// engine merged the base and nobody asked `/ai retry` since, and the pull request still conflicts. A
+// merge state the platform does not give holds nothing back.
+func (s *Service) conflictAsked(ctx context.Context, number int64, comments []forge.Comment) (bool, error) {
+	var asked, retried int64 // id of the latest question, and of the latest retry
+	var pull string
+	for _, c := range comments {
+		if c.Author != s.Bot {
+			continue
+		}
+		if m := resolveQuestionRe.FindStringSubmatch(c.Body); m != nil && c.ID > asked {
+			asked, pull = c.ID, m[1]
+		}
+		if strings.Contains(c.Body, retryMarker) {
+			retried = max(retried, c.ID)
+		}
+	}
+	if asked == 0 || retried > asked {
+		return false, nil
+	}
+	pushes := readCIFixHistory(comments, s.Bot, number).pushes
+	if slices.ContainsFunc(pushes, func(p enginePush) bool { return p.comment > asked }) {
+		return false, nil // on Gitea, the merge state reads as a conflict while the new head is checked
+	}
+	pr, err := s.pullForIssue(ctx, number)
+	if err != nil {
+		return false, err
+	}
+	if pull != fmt.Sprint(pr.Number) {
+		return false, nil
+	}
+	st, err := s.trunkMergeState(ctx, pr.Number)
+	return st == forge.MergeConflict, err
+}
+
 // reviewBodyLimit is how much of one review the implementer's next round gets. A review holds a
 // scorecard and labelled comments, and its blocking comments come first, so the cut drops the least.
 const reviewBodyLimit = 12000
