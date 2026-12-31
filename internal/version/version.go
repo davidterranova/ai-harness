@@ -13,7 +13,7 @@ import (
 // (git.cbx95.kitesize.fr/ai-bot/harness-runner:<Version>); the Release workflow changes it in a
 // commit on main, which is tagged, and the tag publishes the release (.gitea/workflows/release.yaml, tag.yaml, image.yaml,
 // docs/releases.md).
-const Version = "v0.24.0"
+const Version = "v0.25.0"
 
 // Commit is the commit the build was made from, set only by the linker
 // (-X git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/version.Commit=<commit>): `make build`, `make image`
