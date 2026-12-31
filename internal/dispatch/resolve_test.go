@@ -207,6 +207,24 @@ func (e *resolveEnv) moveHead(t *testing.T, content string) {
 	e.work.head = head
 }
 
+// moveBase commits to the pull request's base, whose head stays.
+func (e *resolveEnv) moveBase(t *testing.T, content string) {
+	t.Helper()
+	if _, err := e.mem.CommitToBranch(context.Background(), e.pr.Base, "on the base", map[string]string{"a.go": content}, nil); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// questionMark is the mark of a question about the pull request as it is now.
+func (e *resolveEnv) questionMark(t *testing.T) string {
+	t.Helper()
+	tip, err := e.mem.BranchHead(context.Background(), e.pr.Base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return fmt.Sprintf(resolveQuestionFmt, e.pr.Number, e.work.head, tip)
+}
+
 // The review that waits for the answer starts once the conflict is resolved, or on request (#786).
 func TestTheReviewAfterAResolveConflictsQuestion(t *testing.T) {
 	ctx := context.Background()
@@ -247,6 +265,12 @@ func TestTheReviewAfterAResolveConflictsQuestion(t *testing.T) {
 				e.work.merge = gitops.MergeResult{}
 			}},
 		"a push by hand that resolves nothing": {then: func(e *resolveEnv) { e.moveHead(t, "other") }},
+		"resolved on the base, and the platform still reports a conflict": {replies: []agent.Result{approve}, want: "reviewer",
+			then: func(e *resolveEnv) {
+				e.moveBase(t, "reverted")
+				e.work.merge = gitops.MergeResult{Merged: true}
+			}},
+		"a commit on the base that resolves nothing": {then: func(e *resolveEnv) { e.moveBase(t, "other") }},
 		"up to date on the same head, and the platform still reports a conflict": {replies: []agent.Result{approve}, want: "reviewer",
 			then: func(e *resolveEnv) {
 				e.work.merge = gitops.MergeResult{}
@@ -323,60 +347,85 @@ func TestNoReviewIsDueAfterAResolveConflictsQuestion(t *testing.T) {
 	}
 }
 
-// A head that moved needs one job, whose trial merge tells whether it still conflicts. When it does, the
-// question's mark takes the new head, so that nothing is due any more (#786).
-func TestAMovedHeadThatStillConflictsStartsOneJob(t *testing.T) {
+// A head or a base that moved needs one job, whose trial merge tells whether they still conflict. When they
+// do, the question's mark takes the new head and tip, so that nothing is due any more (#786).
+func TestAMoveThatStillConflictsStartsOneJob(t *testing.T) {
 	ctx := context.Background()
-	work := &fakeWork{merge: gitops.MergeResult{Conflicts: []string{"a.go"}}, changed: [][]string{{"a.go"}}}
-	e := newResolveEnv(t, "status/in-review", work, agent.Result{Text: "NEEDS_INPUT: Which name wins?"})
-	e.moveHead(t, "start")
-	e.mem.SetMergeState(e.pr.Number, forge.MergeConflict)
-	id := e.command(t, 5, "")
-	due := func(want string) {
-		t.Helper()
-		if v, err := e.svc.viewTicket(ctx, e.labels(t)); err != nil || v.names() != want {
-			t.Errorf("due runs = %q, %v; want %q", v.names(), err, want)
-		}
+	question := agent.Result{Text: "NEEDS_INPUT: Which name wins?"}
+	tests := map[string]struct {
+		during func(e *resolveEnv) // while the agent that asks the question works
+		after  func(e *resolveEnv) // after the question
+	}{
+		"the head": {after: func(e *resolveEnv) { e.moveHead(t, "by hand") }},
+		"the base": {after: func(e *resolveEnv) { e.moveBase(t, "other") }},
+		// The merge that conflicted did not hold this commit.
+		"the base, before the question is posted": {during: func(e *resolveEnv) { e.moveBase(t, "other") }},
 	}
-	due("")
-	e.moveHead(t, "by hand")
-	due("reviewer")
-	merges := len(work.merged)
-	for range 2 {
-		if ran, err := e.svc.RunState(ctx, 5); err != nil || ran {
-			t.Fatalf("RunState = %t, %v; want the review held", ran, err)
-		}
-		due("")
-	}
-	if got := len(work.merged) - merges; got != 1 {
-		t.Errorf("%d trial merges, want one for the new head", got)
-	}
-	if report := e.report(t, id); !strings.Contains(report, "asked a question") || !strings.Contains(report, fmt.Sprintf(resolveQuestionFmt, e.pr.Number, work.head)) {
-		t.Errorf("the report does not name the new head %s:\n%s", work.head, report)
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			work := &fakeWork{merge: gitops.MergeResult{Conflicts: []string{"a.go"}}, changed: [][]string{{"a.go"}}}
+			e := newResolveEnv(t, "status/in-review", work, question)
+			if tt.during != nil {
+				e.hooked(func() { tt.during(e) }, question)
+			}
+			e.moveHead(t, "start")
+			e.mem.SetMergeState(e.pr.Number, forge.MergeConflict)
+			id := e.command(t, 5, "")
+			due := func(want string) {
+				t.Helper()
+				if v, err := e.svc.viewTicket(ctx, e.labels(t)); err != nil || v.names() != want {
+					t.Errorf("due runs = %q, %v; want %q", v.names(), err, want)
+				}
+			}
+			if tt.after != nil {
+				due("")
+				tt.after(e)
+			}
+			due("reviewer")
+			merges := len(work.merged)
+			for range 2 {
+				if ran, err := e.svc.RunState(ctx, 5); err != nil || ran {
+					t.Fatalf("RunState = %t, %v; want the review held", ran, err)
+				}
+				due("")
+			}
+			if got := len(work.merged) - merges; got != 1 {
+				t.Errorf("%d trial merges, want one for the move", got)
+			}
+			if report, mark := e.report(t, id), e.questionMark(t); !strings.Contains(report, "asked a question") || !strings.Contains(report, mark) {
+				t.Errorf("the report does not hold %s:\n%s", mark, report)
+			}
+		})
 	}
 }
 
-// A question confirms a conflict for needs/you only on the head it names: on Gitea, the state the platform
-// reports may be a check that failed (#786).
-func TestAQuestionConfirmsTheConflictOfItsHeadOnly(t *testing.T) {
+// A question confirms a conflict for needs/you only on the head and the tip of the base it names: on Gitea,
+// the state the platform reports may be a check that failed (#786).
+func TestAQuestionConfirmsTheConflictOfItsMergeOnly(t *testing.T) {
 	ctx := context.Background()
 	tests := map[string]struct {
-		moved, conflicts bool // the head moved since the question; the trial merge conflicts
+		moved, baseMoved bool // since the question
+		conflicts        bool // the trial merge conflicts
 		want             bool
 		copies           int
 	}{
-		"the same head":                   {want: true},
-		"a moved head, clean":             {moved: true, copies: 1},
-		"a moved head, still conflicting": {moved: true, conflicts: true, want: true, copies: 1},
+		"the same head and base":                   {want: true},
+		"a moved head, clean":                      {moved: true, copies: 1},
+		"a moved head, still conflicting":          {moved: true, conflicts: true, want: true, copies: 1},
+		"same head, moved base, clean":             {baseMoved: true, copies: 1},
+		"same head, moved base, still conflicting": {baseMoved: true, conflicts: true, want: true, copies: 1},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
 			e := newResolveEnv(t, "status/in-review", &fakeWork{})
 			e.moveHead(t, "start")
 			e.mem.SetMergeState(e.pr.Number, forge.MergeConflict)
-			e.mem.AddComment(5, "ai-bot", fmt.Sprintf(resolveQuestionFmt, e.pr.Number, e.work.head))
+			e.mem.AddComment(5, "ai-bot", e.questionMark(t))
 			if tt.moved {
 				e.moveHead(t, "by hand")
+			}
+			if tt.baseMoved {
+				e.moveBase(t, "other")
 			}
 			fake := newFakeCopy(e.mem)
 			if tt.conflicts {
@@ -394,7 +443,7 @@ func TestAQuestionConfirmsTheConflictOfItsHeadOnly(t *testing.T) {
 }
 
 func TestNeutraliseBreaksTheResolveQuestionMark(t *testing.T) {
-	for _, mark := range []string{fmt.Sprintf(resolveQuestionFmt, 900, shaA), fmt.Sprintf(resolveOverFmt, 900)} {
+	for _, mark := range []string{fmt.Sprintf(resolveQuestionFmt, 900, shaA, shaA), fmt.Sprintf(resolveOverFmt, 900)} {
 		if got := neutralise(mark); !resolveQuestionRe.MatchString(mark) || resolveQuestionRe.MatchString(got) {
 			t.Errorf("neutralise(%q) = %q", mark, got)
 		}

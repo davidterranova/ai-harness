@@ -135,7 +135,7 @@ func askedConflictOn(t *testing.T, moved bool) planState {
 	e := newResolveEnv(t, "status/in-review", &fakeWork{merge: conflictIn("a.go")[0]})
 	e.moveHead(t, "start")
 	e.mem.SetMergeState(e.pr.Number, forge.MergeConflict)
-	e.mem.AddComment(5, "ai-bot", fmt.Sprintf(resolveQuestionFmt, e.pr.Number, e.work.head))
+	e.mem.AddComment(5, "ai-bot", e.questionMark(t))
 	if moved {
 		e.moveHead(t, "by hand")
 	}

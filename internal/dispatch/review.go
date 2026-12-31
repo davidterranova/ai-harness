@@ -95,8 +95,8 @@ func (s *Service) nothingToReview(ctx context.Context, number, entry int64, comm
 }
 
 // askedConflict is an open question of `/ai resolve-conflicts` on a pull request the platform reports as
-// conflicting, but whose head moved since the last merge that is known to conflict. Gitea reports a
-// conflict check that runs or that failed the same way, so only a trial merge tells (conflictStays).
+// conflicting, but whose head or base moved since the last merge that is known to conflict. Gitea reports
+// a conflict check that runs or that failed the same way, so only a trial merge tells (conflictStays).
 type askedConflict struct {
 	question forge.Comment
 	trigger  autoTrigger
@@ -125,7 +125,8 @@ func (s *Service) conflictAsked(ctx context.Context, number int64, comments []fo
 		return false, nil, nil
 	}
 	m := resolveQuestionRe.FindStringSubmatch(question.Body)
-	if m[2] == "over" {
+	over, askedHead, askedTip := m[2] != "", m[3], m[4]
+	if over {
 		return false, nil, nil
 	}
 	pushes := readCIFixHistory(comments, s.Bot, number).pushes
@@ -146,19 +147,20 @@ func (s *Service) conflictAsked(ctx context.Context, number int64, comments []fo
 	if err != nil && !errors.Is(err, forge.ErrNotFound) {
 		return false, nil, fmt.Errorf("read the branch %s: %w", pr.Head, err)
 	}
-	if head != "" && strings.EqualFold(strings.TrimPrefix(m[2], "head="), head) {
-		return true, nil, nil
-	}
 	tip, err := s.T.BranchHead(ctx, pr.Base)
 	if err != nil {
 		return false, nil, fmt.Errorf("read the branch %s: %w", pr.Base, err)
 	}
+	if head != "" && strings.EqualFold(askedHead, head) && strings.EqualFold(askedTip, tip) {
+		return true, nil, nil
+	}
 	return false, &askedConflict{question: question, trigger: autoTrigger{pull: pr.Number, head: pr.Head, base: pr.Base, tip: strings.ToLower(tip)}}, nil
 }
 
-// conflictStays makes the trial merge that a moved head needs, in the job's checkout. When it conflicts,
-// the question's mark takes the new head, so that the queue pass and the label needs/you, which have no
-// checkout, hold the review too, and no other job starts for it.
+// conflictStays makes the trial merge that a moved head or base needs, in the job's checkout. When it
+// conflicts, the question's mark takes the new head and tip, so that the queue pass and the label
+// needs/you, which have no checkout, hold the review too, and no other job starts for them. The tip was
+// read before the merge fetched the base, so a base that moved in between is checked again.
 func (s *Service) conflictStays(ctx context.Context, number int64, c askedConflict) (bool, error) {
 	conflicts, err := s.trialMerge(ctx, s.States.Work, c.trigger)
 	if err != nil || len(conflicts) == 0 {
@@ -168,13 +170,13 @@ func (s *Service) conflictStays(ctx context.Context, number int64, c askedConfli
 	if err != nil {
 		return false, fmt.Errorf("read the head of %s: %w", c.trigger.head, err)
 	}
-	body := resolveQuestionRe.ReplaceAllLiteralString(c.question.Body, fmt.Sprintf(resolveQuestionFmt, c.trigger.pull, strings.ToLower(head)))
+	body := resolveQuestionRe.ReplaceAllLiteralString(c.question.Body, fmt.Sprintf(resolveQuestionFmt, c.trigger.pull, strings.ToLower(head), c.trigger.tip))
 	if body != c.question.Body {
 		if err := s.T.EditComment(ctx, c.question.ID, body); err != nil {
 			return false, fmt.Errorf("record the conflicting head of pull request #%d: %w", c.trigger.pull, err)
 		}
 	}
-	s.Log.Info("review held: the pull request still conflicts, and a question of /ai resolve-conflicts is open", "issue", number, "pull", c.trigger.pull, "head", head, "conflicts", conflicts)
+	s.Log.Info("review held: the pull request still conflicts, and a question of /ai resolve-conflicts is open", "issue", number, "pull", c.trigger.pull, "head", head, "tip", c.trigger.tip, "conflicts", conflicts)
 	return true, nil
 }
 
