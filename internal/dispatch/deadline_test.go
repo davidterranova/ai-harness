@@ -272,6 +272,57 @@ func TestEveryFixPartReachedAfterTheDeadlineIsRefused(t *testing.T) {
 	}
 }
 
+// #789: a fix part's implementer starts in the reviewer's job only with its timeout left; else a job of
+// its own runs it, and the part is not marked as failed.
+func TestAFixPartWithoutTimeLeftIsLeftForAJobOfItsOwn(t *testing.T) {
+	// The jobs of a label change: Gitea starts them for the part, GitHub does not.
+	for name, labelJobs := range map[string]bool{"Gitea": true, "GitHub": false} {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			work := &fakeWork{merge: gitops.MergeResult{Merged: true}, changed: [][]string{{"a.go"}}}
+			var clock *jobClock
+			script := &scriptRunner{replies: []agent.Result{{Text: fixReview}, {Text: implementerReport}}}
+			// The review ends 7 minutes before the job deadline.
+			runner := &afterRunner{Runner: script, after: func() { clock.t = jobStart.Add(43 * time.Minute) }}
+			mem, svc := v8Setup(t, runner, work)
+			// The agents of v8Setup, with the implementer's timeout at 40m.
+			cfg, err := agent.Load(fsys(map[string]string{
+				"agents/implementer.yaml": "name: implementer\nprompt: p.md\ntimeout: 40m\ntools: { allow: [Read, Edit] }\ncan: { open_pr: true }\n",
+				"agents/reviewer.yaml":    "name: reviewer\nprompt: p.md\ntools: { allow: [Read] }\ncan: { review: true }\n",
+			}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			svc.Agents = cfg
+			clock = withJobDeadline(svc)
+			svc.LabelJobs = labelJobs
+			splitParent(t, mem, parentBranchOf5)
+
+			if ran, err := svc.RunState(ctx, 5); err != nil || !ran {
+				t.Fatalf("RunState = %t, %v", ran, err)
+			}
+			part := onlyPart(t, mem)
+			if err := svc.RunOpened(ctx); err != nil {
+				t.Fatalf("RunOpened: %v", err)
+			}
+			if len(script.tasks) != 1 {
+				t.Fatalf("%d runs with 7m left of the job, want the reviewer's only: the implementer's timeout is 40m", len(script.tasks))
+			}
+			is, _ := mem.GetIssue(ctx, part.Number)
+			if is.HasLabel("ai/failed") || is.HasLabel("ai/working") {
+				t.Errorf("part labels = %v, comments:\n%s", is.Labels, joinBodies(mustComments(t, mem, part.Number)))
+			}
+
+			// A job of its own has the time.
+			clock.t = jobStart.Add(time.Hour)
+			svc.Deadline = clock.t.Add(50 * time.Minute)
+			if ran, err := svc.RunState(ctx, part.Number); err != nil || !ran || len(script.tasks) != 2 {
+				t.Errorf("the part's own job: RunState = %t, %v, %d runs; want the implementer's", ran, err, len(script.tasks))
+			}
+		})
+	}
+}
+
 // afterRunner runs a function once an agent call ended.
 type afterRunner struct {
 	agent.Runner
