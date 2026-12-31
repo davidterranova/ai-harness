@@ -68,7 +68,7 @@ The conditions, all read again just before the merge:
 - **No CI handoff waits**, and the platform reports a clean merge.
 - **`HARNESS_PAUSED`** does not pause the harness.
 
-The engine checks at the end of each agents job that worked on the part, and at each reconcile (every 15 minutes), so a condition that clears later, such as CI turning green, leads to the merge with no command. The log names the condition that holds a part, with `issue`, `pull` and `head`.
+The engine checks at the end of each agents job that worked on the part, and at each reconcile (every 15 minutes), so a condition that clears later, such as CI turning green, leads to the merge with no command. After CI turns green, the merge can thus take up to 15 minutes. With the repository's CI workflows named in [`ci_workflows`](configuration.md#ci-workflows) ([how to set it](../onboarding.md#reconcile-when-ci-ends)), the end of CI starts a reconcile, and the merge follows within about 2 minutes when a runner is free and no reconcile is already running. The log names the condition that holds a part, with `issue`, `pull` and `head`.
 
 **After the merge**, the part gets a 🤖 comment and closes, the other parts get the parent branch, the parts that waited for it start, and [Parts done](split-tickets.md#a-split-with-a-parent-branch-feature7) runs after the last one. The reconcile merges every ready part first, then updates the others once. When a job stops partway, the next reconcile finishes these steps. The reconcile runs no agent, so how it starts a waiting part depends on the platform:
 

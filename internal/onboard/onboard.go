@@ -149,6 +149,9 @@ const LastWithoutPlan = "v0.21.0"
 // LastWithoutTimeout is the last release whose engine refuses runners.agent.timeout (#719).
 const LastWithoutTimeout = "v0.21.0"
 
+// LastWithoutCIWorkflows is the last release whose engine refuses ci_workflows (#794).
+const LastWithoutCIWorkflows = "v0.24.0"
+
 // Newer reports whether version is a release after than; false when either is not a release.
 func Newer(version, than string) bool {
 	a, b := releaseVersion.FindStringSubmatch(version), releaseVersion.FindStringSubmatch(than)
@@ -708,6 +711,8 @@ type renderData struct {
 	AgentMinutes int
 	// LastWithoutTimeout is the constant of that name, for the commented key of project.yaml.
 	LastWithoutTimeout string
+	// LastWithoutCIWorkflows is the constant of that name, for the commented key of project.yaml.
+	LastWithoutCIWorkflows string
 }
 
 // Render produces the files of the onboarding pull request, in the platform's CI directory. The
@@ -731,8 +736,11 @@ func Render(p forge.Platform, cat workflow.Catalog, proj project.Config, opt Opt
 	if proj.Runners.Agent.Timeout != 0 && !Newer(opt.Version, LastWithoutTimeout) {
 		return nil, fmt.Errorf("runners.agent.timeout needs a release after %s: %s refuses the key", LastWithoutTimeout, opt.Version)
 	}
+	if len(proj.CIWorkflows) > 0 && !Newer(opt.Version, LastWithoutCIWorkflows) {
+		return nil, fmt.Errorf("ci_workflows needs a release after %s: %s refuses the key", LastWithoutCIWorkflows, opt.Version)
+	}
 	data := renderData{AgentMinutes: int(proj.AgentJobTimeout() / time.Minute), LastWithoutTimeout: LastWithoutTimeout,
-		ClaudeAuth: claudeAuth, ClaudeSecret: agent.SecretFor(claudeAuth), Kind: p.Kind(), DefaultBranch: defaultBranch, Project: proj,
+		LastWithoutCIWorkflows: LastWithoutCIWorkflows, ClaudeAuth: claudeAuth, ClaudeSecret: agent.SecretFor(claudeAuth), Kind: p.Kind(), DefaultBranch: defaultBranch, Project: proj,
 		Agent: newRunnerView(proj.AgentRunner()), Sync: newRunnerView(proj.SyncRunner()),
 		Version: opt.Version, SumsSHA256: opt.SumsSHA256, DownloadURL: DefaultDownloadURL, DownloadSecret: DownloadTokenSecret,
 		App: p.Kind() == forge.KindGitHub, Plan: Newer(opt.Version, LastWithoutPlan)}

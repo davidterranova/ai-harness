@@ -53,6 +53,11 @@ runners:
     container: [[ yamlString .Sync.Container ]]
 [[- end ]]
 
+# The CI workflows whose end starts a reconcile at once, instead of within 15 minutes (optional; after [[ .LastWithoutCIWorkflows ]]).
+# Give the `name:` of each workflow file, not its file name. After changing it, run `harness upgrade`: it
+# rewrites the harness workflow (docs/onboarding.md, "Reconcile when CI ends").
+# ci_workflows: [ci]
+
 # Per-repository agent settings (optional):
 # agents:
 #   implementer:

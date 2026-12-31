@@ -14,12 +14,35 @@ on:
   schedule:
     - cron: "*/15 * * * *"
   workflow_dispatch:
+[[- if .Project.CIWorkflows ]]
+  # The end of a CI workflow, whatever its result, reconciles everything at once. These are the names of
+  # project.yaml's ci_workflows; the platform matches the `name:` of a workflow, not its file name.
+  workflow_run:
+    types: [completed]
+    workflows:
+[[- range .Project.CIWorkflows ]]
+      - [[ yamlString . ]]
+[[- end ]]
+[[- end ]]
 
+[[ if .Project.CIWorkflows -]]
+# CI of a push to the default branch changes no ticket in review. Its run has a group of its own, so that it
+# never replaces a pending reconcile, and its job is skipped: keep the condition of the job the same as here.
+# This block takes at most 255 characters (keys and values as YAML, comments left out): a platform stores
+# it in a column of that size, and with a longer one creates no run at all, which only its log says.
+concurrency:
+  group: harness-${{ github.event.issue.number || github.event.pull_request.number || github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == github.event.repository.default_branch && 'left-out' || 'reconcile' }}
+[[- else -]]
 concurrency:
   group: harness-${{ github.event.issue.number || github.event.pull_request.number || 'reconcile' }}
+[[- end ]]
 
 jobs:
   board-sync:
+[[- if .Project.CIWorkflows ]]
+    # Skipped for CI of a push to the default branch, exactly when the group above is harness-left-out.
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.event != 'push' || github.event.workflow_run.head_branch != github.event.repository.default_branch
+[[- end ]]
     # Light and frequent: the runner (and container) that project.yaml's runners.sync names. The
     # runner needs sh, curl, tar, git and sha256sum or shasum.
     runs-on: [[ .Sync.RunsOn ]]

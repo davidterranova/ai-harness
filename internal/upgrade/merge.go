@@ -149,8 +149,9 @@ func (p openProposal) holds(ctx context.Context, f forge.Admin, opt Options) (re
 }
 
 // checkCI reads the latest run of each workflow on the head. Both results are empty when all have ended
-// as success or skipped, with a success of a workflow that the harness did not generate: harness.yaml
-// also runs when a pull request closes, so its success proves nothing.
+// as success or skipped, with a success of a workflow that the harness did not generate. ciruns.Latest
+// already leaves out agents.yaml and harness.yaml; the success of any other generated file, such as
+// harness-upgrade.yaml, proves nothing about the repository either.
 func (p openProposal) checkCI(ctx context.Context, f forge.Admin) (reason, wait string, err error) {
 	runs, err := f.CommitRuns(ctx, p.check.head)
 	switch {

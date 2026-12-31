@@ -13,10 +13,11 @@ func TestLatest(t *testing.T) {
 		runs []forge.Run
 		want []int64
 	}{
-		"no run":                                {nil, nil},
-		"one per workflow, newest first":        {[]forge.Run{run(1, "a.yaml"), run(5, "b.yaml"), run(3, "a.yaml")}, []int64{5, 3}},
-		"the latest whatever the order":         {[]forge.Run{run(3, "a.yaml"), run(1, "a.yaml")}, []int64{3}},
-		"the engine's own workflow is left out": {[]forge.Run{run(9, "agents.yaml"), run(8, "agents.yml"), run(1, "harness.yaml")}, []int64{1}},
+		"no run":                                  {nil, nil},
+		"one per workflow, newest first":          {[]forge.Run{run(1, "a.yaml"), run(5, "b.yaml"), run(3, "a.yaml")}, []int64{5, 3}},
+		"the latest whatever the order":           {[]forge.Run{run(3, "a.yaml"), run(1, "a.yaml")}, []int64{3}},
+		"the engine's own workflows are left out": {[]forge.Run{run(9, "agents.yaml"), run(8, "agents.yml"), run(7, "harness.yaml"), run(6, "harness.yml"), run(1, "ci.yaml")}, []int64{1}},
+		"a name that only holds an engine's":      {[]forge.Run{run(2, "test-harness.yaml")}, []int64{2}},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {

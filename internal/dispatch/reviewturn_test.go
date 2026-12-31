@@ -150,6 +150,21 @@ func (e *restEnv) optIn(path string) {
 	e.mem.PullFiles = map[int64]forge.ChangedFiles{e.pr.Number: {Complete: true, Files: []forge.ChangedFile{{Path: path}}}}
 }
 
+// AC-13 of #794: the reconcile that the end of the first of two CI workflows starts leaves the label off, and
+// the one that the end of the last starts sets it.
+func TestNeedsYouComesWithTheEndOfTheLastCIWorkflow(t *testing.T) {
+	e := newRestEnv(t, project.AutonomyStandard)
+	e.ci(shaA, forge.RunSuccess)
+	lint := forge.Run{ID: 900, Status: forge.RunInProgress, Commit: shaA, Workflow: "lint.yaml"}
+	e.mem.SetRun(lint)
+	lastSteps(t, e.svc, e.copy.open)
+	wantNeedsYou(t, e.mem, 4, false, "one workflow still runs")
+	lint.Status, lint.Conclusion = forge.RunCompleted, forge.RunSuccess
+	e.mem.SetRun(lint)
+	lastSteps(t, e.svc, e.copy.open)
+	wantNeedsYou(t, e.mem, 4, true, "both workflows ended")
+}
+
 // AC-15, AC-16, EC-5, TD-3: under `auto`, on a head whose CI failed, the label is off exactly when the
 // reconcile would start a fix round.
 func TestNeedsYouWhereACIFixRoundIsDue(t *testing.T) {

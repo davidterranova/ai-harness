@@ -229,3 +229,26 @@ What only a working copy can tell, such as whether a merge conflicts, counts as 
 
 - The gain needs `runners.sync` to name **other runners than `runners.agent`**. With the same runners, each decision takes one of the agents' slots.
 - **No agent starts while no `runners.sync` runner is available**: every event, an `/ai` command included, waits for its decision first. `runners.sync` also gets one more short job per event of `agents.yaml`, which a private GitHub repository with GitHub-hosted runners is billed for.
+
+## CI workflows
+
+`ci_workflows` in `.ai-harness/project.yaml` names the repository's CI workflows, from a release after `v0.24.0`. When one of them ends, whatever its result, a full reconcile starts at once instead of within 15 minutes, so that [`needs/you`](other-workflows.md#the-label-needsyou), [a CI fix round](review.md#when-ci-failed) and [the merge of a ready part](involvement-level.md#the-merge-of-parts) follow sooner:
+
+```yaml
+ci_workflows: [ci, "Build: all targets"]
+```
+
+**The value** is a list of names. Each is the `name:` of a workflow file, not its file name, exactly as written there. Missing or empty, the key changes nothing: the repository keeps the delay of up to 15 minutes. These entries are refused, by `harness validate` too:
+
+- an empty name, one with a line break or another control character, or one listed twice;
+- a number or a boolean without quotes: write `"12"`;
+- `agents`, `harness` and `harness-upgrade`, in any case: the harness must not start itself in a loop;
+- a name that holds `*`, `?`, `+`, `[`, `]` or `\`, or starts with `!`: the platform reads these as a pattern, which could match one of the harness's own workflows. Rename such a CI workflow to list it.
+
+**When it takes effect.** `harness upgrade` writes the names into a `workflow_run` trigger of `harness.yaml`, so a change needs a run of it at the installed version, and the merge of its pull request. An engine that does not know the key refuses it, and every harness job of the repository then fails: follow the [steps in order](../onboarding.md#reconcile-when-ci-ends).
+
+**What the trigger does:**
+
+- When several CI workflows run on one head, the end of each starts a reconcile. The label, the fix round and the merge still wait for the last one.
+- CI of a push to the default branch starts no reconcile, as it changes no ticket in review: its `harness` run shows as skipped.
+- Reconciles that start together merge into one, and none is cancelled while it runs. The 15-minute schedule stays, for the events the platform loses.
