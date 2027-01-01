@@ -37,12 +37,12 @@ func TestPartBadge(t *testing.T) {
 		name   string
 		open   bool
 		labels []string
-		waits  []int64
+		waits  forge.Blockers
 		want   string
 	}{
 		{"todo", true, []string{"workflow/feature@6", "status/todo"}, nil, "🟡 **Todo**"},
-		{"todo, waits", true, []string{"workflow/feature@6", "status/todo"}, []int64{3, 4}, "🟡 **Todo** ⏳ waits for #3, #4"},
-		{"paused, waits", true, []string{"workflow/feature@6", "status/todo", "ai/paused"}, []int64{3}, "🟡 **Todo** ⏸️ paused ⏳ waits for #3"},
+		{"todo, waits", true, []string{"workflow/feature@6", "status/todo"}, local(3, 4), "🟡 **Todo** ⏳ waits for #3, #4"},
+		{"paused, waits", true, []string{"workflow/feature@6", "status/todo", "ai/paused"}, local(3), "🟡 **Todo** ⏸️ paused ⏳ waits for #3"},
 		{"split", true, []string{"workflow/feature@6", "status/split"}, nil, "🟡 **Split**"},
 		{"failed", true, []string{"workflow/feature@6", "status/in-progress", "ai/failed"}, nil, "🟡 **In Progress** ❌ run failed"},
 		{"needs input", true, []string{"workflow/feature@6", "status/in-progress", "ai/needs-input"}, nil, "🟡 **In Progress** ❓ waiting for input"},
@@ -51,7 +51,7 @@ func TestPartBadge(t *testing.T) {
 		{"deferred", true, []string{"workflow/feature@6", "status/in-progress", "ai/deferred"}, nil, "🟡 **In Progress** ⏳ deferred"},
 		{"queued", true, []string{"workflow/feature@6", "status/in-progress", "ai/queued"}, nil, "🟡 **In Progress** 🕐 waiting for a runner"},
 		{"closed in done", false, []string{"workflow/feature@6", "status/done"}, nil, "✅ **Done**"},
-		{"closed in todo", false, []string{"workflow/feature@6", "status/todo"}, []int64{3}, "⚫ **Closed**"},
+		{"closed in todo", false, []string{"workflow/feature@6", "status/todo"}, local(3), "⚫ **Closed**"},
 		{"closed without state", false, nil, nil, "⚫ **Closed**"},
 		{"no status label", true, []string{"workflow/feature@6"}, nil, "🟡 **Open**"},
 		{"unknown workflow version", true, []string{"workflow/feature@9", "status/todo"}, nil, "🟡 **Open**"},
@@ -76,6 +76,7 @@ func TestWithBadges(t *testing.T) {
 		{"replaces a badge", "- #8 Export cards 🟡 **Todo**\n", "- #8 Export cards 🟡 **In Progress** ❌ run failed\n"},
 		{"replaces a badge with a state", "- #9 Pay ❌ x 🟡 **Todo** ⚙️ agent working\n", "- #9 Pay ❌ x ✅ **Done**\n"},
 		{"replaces a badge with a wait", "- #9 Pay 🟡 **Todo** ⏸️ paused ⏳ waits for #3, #12\n", "- #9 Pay ✅ **Done**\n"},
+		{"replaces a badge with waits elsewhere", "- #9 Pay 🟡 **Todo** ⏳ waits for #3, my-org/a.b_c#12, " + forge.UnreadBlocker + "\n", "- #9 Pay ✅ **Done**\n"},
 		{"replaces a deferred badge", "- #9 Pay 🟡 **In Progress** ⏳ deferred\n", "- #9 Pay ✅ **Done**\n"},
 		{"unknown part untouched", "- #99 note\n", "- #99 note\n"},
 		{"other text untouched", "- not a part\n#8 text\n- #80 x\n", "- not a part\n#8 text\n- #80 x\n"},
@@ -176,7 +177,7 @@ type blockersFail struct {
 	of int64
 }
 
-func (f blockersFail) ListBlockedBy(ctx context.Context, number int64) ([]int64, error) {
+func (f blockersFail) ListBlockedBy(ctx context.Context, number int64) (forge.Blockers, error) {
 	if f.of == 0 || f.of == number {
 		return nil, errors.New("boom")
 	}
@@ -305,4 +306,13 @@ func TestRefreshFailureIsLoggedAndNotReturned(t *testing.T) {
 	if !strings.Contains(logs.String(), "split message badges updated") || !strings.Contains(logs.String(), "comment=") {
 		t.Errorf("no info log of the edit: %s", logs.String())
 	}
+}
+
+// local are open blockers of the ticket's own repository.
+func local(numbers ...int64) forge.Blockers {
+	var out forge.Blockers
+	for _, n := range numbers {
+		out = append(out, forge.Blocker{Number: n, Open: true})
+	}
+	return out
 }

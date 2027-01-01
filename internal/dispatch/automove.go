@@ -39,13 +39,13 @@ type autoResult struct {
 	from, to workflow.State
 	event    string
 	moved    bool
-	held     string   // the condition that held the ticket, when it did not move
-	err      error    // the move failed
-	marker   string   // the move's marker, when it moved
-	waiting  []int64  // the open blockers a ticket that is not a part waits for, when they held it (#490)
-	noted    []string // the design's noted risks the move went past, when it moved (#587)
-	handed   []string // the challenger's findings handed to the architect, when it moved (#593)
-	why      string   // the round's own reason for the move, "" for the one of eventWhy
+	held     string         // the condition that held the ticket, when it did not move
+	err      error          // the move failed
+	marker   string         // the move's marker, when it moved
+	waiting  forge.Blockers // the open blockers a ticket that is not a part waits for, when they held it (#490)
+	noted    []string       // the design's noted risks the move went past, when it moved (#587)
+	handed   []string       // the challenger's findings handed to the architect, when it moved (#593)
+	why      string         // the round's own reason for the move, "" for the one of eventWhy
 }
 
 // moveExtras is what a round adds to its `auto_approved` move: the noted risks the note lists (#587),
@@ -254,13 +254,17 @@ func (s *Service) autoStart(ctx context.Context, number int64, w workflow.Workfl
 		res := autoResult{from: todo, event: workflow.EventAutoStarted, err: fmt.Errorf("read the blockers: %w", err)}
 		return s.failedMove(number, res), true
 	case len(open) > 0 && parent == 0: // FR-3, FR-5 of #490: the note records the ticket as waiting
+		then := "it starts on its own once they are closed with a merge"
+		if open.Elsewhere() {
+			then = "a comment says when they are all closed"
+		}
 		res := autoResult{from: todo, event: workflow.EventAutoStarted, waiting: open,
-			held: fmt.Sprintf("it waits for %s, the open issues that block it; it starts on its own once they are closed with a merge", nextactions.Refs(open))}
+			held: fmt.Sprintf("it waits for %s, the open issues that block it; %s", open, then)}
 		s.leftWaiting(number, open)
 		return s.heldMove(number, res), true
 	case len(open) > 0:
 		res := autoResult{from: todo, event: workflow.EventAutoStarted,
-			held: fmt.Sprintf("this part of #%d waits for %s, the open issues that block it", parent, nextactions.Refs(open))}
+			held: fmt.Sprintf("this part of #%d waits for %s, the open issues that block it", parent, open)}
 		return s.heldMove(number, res), true
 	}
 	return s.autoMove(ctx, number, w, todo, next, workflow.EventAutoStarted, key), true

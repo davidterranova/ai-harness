@@ -37,7 +37,7 @@ func TestFixCommandOnTheParentTicketOpensAFixPart(t *testing.T) {
 	if status(mem, 5) != "status/split" {
 		t.Errorf("status %s, want status/split", status(mem, 5))
 	}
-	if blockers, _ := mem.ListBlockedBy(ctx, 5); !reflect.DeepEqual(blockers, []int64{part.Number}) {
+	if blockers, _ := mem.ListBlockedBy(ctx, 5); !reflect.DeepEqual(blockers.Local(), []int64{part.Number}) {
 		t.Errorf("blocked by %v", blockers)
 	}
 	if !strings.Contains(reply, "fix part #") {

@@ -201,7 +201,7 @@ func (s *Service) startSelfWaiting(ctx context.Context, is forge.Issue, closed i
 		s.Log.Warn("waiting ticket not checked: its blockers cannot be read", "issue", is.Number, "blockers", []int64{closed}, "error", err)
 		return nil
 	}
-	if !slices.Contains(blockers, closed) {
+	if !blockers.HasLocal(closed) {
 		return nil
 	}
 	comments, err := s.T.ListComments(ctx, is.Number)
@@ -220,7 +220,8 @@ func (s *Service) startSelfWaiting(ctx context.Context, is forge.Issue, closed i
 // part, or the ticket itself when it waits on its own account (then its run is queued as an engine
 // run, TD-4 of #490). closed is 0 for the recheck of the job that wrote the record (recheckWaiting) and
 // for the reconcile (StartWaitingParts). A ticket that is no longer where `/ai start` moves it from stays (EC-16); one with a blocker closed
-// without a merge stays too, and gets a comment that says so (FR-24).
+// without a merge stays too, and gets a comment that says so (FR-24). So does one with a closed blocker of
+// another repository, whose merge the engine cannot see (#801).
 func (s *Service) startIfUnblocked(ctx context.Context, holder, part, record, closed int64, merged *mergedTickets) error {
 	self := holder == part
 	kind := "part"
@@ -234,7 +235,7 @@ func (s *Service) startIfUnblocked(ctx context.Context, holder, part, record, cl
 	if err != nil {
 		return fmt.Errorf("list the issues blocking #%d: %w", part, err)
 	}
-	if closed != 0 && !slices.Contains(blockers, closed) {
+	if closed != 0 && !blockers.HasLocal(closed) {
 		return nil // this close does not concern the part (FR-25)
 	}
 	p, err := s.T.GetIssue(ctx, part)
@@ -252,11 +253,15 @@ func (s *Service) startIfUnblocked(ctx context.Context, holder, part, record, cl
 	}
 	if len(unmerged) > 0 {
 		s.Log.Info("waiting "+kind+" left in place: a blocker closed without a merge", "issue", holder, "part", part, "blockers", unmerged)
-		text := "**ai-harness**: this part waited for %s, which closed without a merged pull request, so it did not start on its own. Comment `/ai start` on it to start it."
-		if self {
-			text = "**ai-harness**: this ticket waited for %s, which closed without a merged pull request, so it did not start on its own. Comment `/ai start` to start it."
+		how, on := "which closed without a merged pull request", ""
+		if unmerged.Elsewhere() {
+			how = "now closed, but the harness found no merged pull request for it (it does not look in other repositories)"
 		}
-		return s.sayOnce(ctx, part, fmt.Sprintf(unmergedBlockerFmt, part, record), fmt.Sprintf(text, nextactions.Refs(unmerged)))
+		if !self {
+			on = " on it"
+		}
+		text := fmt.Sprintf("**ai-harness**: this %s waited for %s, %s, so it did not start on its own. Comment `/ai start`%s to start it.", kind, unmerged, how, on)
+		return s.sayOnce(ctx, part, fmt.Sprintf(unmergedBlockerFmt, part, record), text)
 	}
 	if s.Paused { // HARNESS_PAUSED: a move now would leave the part with no agent; `/ai start` starts it later
 		s.Log.Warn("waiting "+kind+" left in place: the harness is paused", "issue", holder, "part", part, "blockers", done)
@@ -276,7 +281,7 @@ func (s *Service) startIfUnblocked(ctx context.Context, holder, part, record, cl
 	case !self && closed == 0:
 		return s.sayOnce(ctx, holder, marker, fmt.Sprintf(
 			"**ai-harness**: %s, the issues blocking part #%d %s, are closed with a merge, so the part started on its own: %s",
-			nextactions.Refs(done), part, p.Title, line))
+			done, part, p.Title, line))
 	case !self:
 		return s.sayOnce(ctx, holder, marker, fmt.Sprintf(
 			"**ai-harness**: #%d closed with a merge, and it was the last issue blocking part #%d %s, so the part started on its own: %s",
@@ -286,26 +291,34 @@ func (s *Service) startIfUnblocked(ctx context.Context, holder, part, record, cl
 			"**ai-harness**: #%d closed with a merge, and it was the last issue blocking this ticket, so it started on its own: %s", closed, line))
 	}
 	return s.sayOnce(ctx, holder, marker, fmt.Sprintf(
-		"**ai-harness**: %s, the issues blocking this ticket, are closed with a merge, so it started on its own: %s", nextactions.Refs(done), line))
+		"**ai-harness**: %s, the issues blocking this ticket, are closed with a merge, so it started on its own: %s", done, line))
 }
 
 // closedBlockers returns the blockers that still exist, all closed, and among them those closed
-// without a merge (A-10). It returns nil when one of them is open.
-func (s *Service) closedBlockers(ctx context.Context, blockers []int64, merged *mergedTickets) (done, unmerged []int64, err error) {
-	done = []int64{}
+// without a merge that the engine sees (A-10), which it never does for one of another repository. It returns
+// nil when one of them is open.
+func (s *Service) closedBlockers(ctx context.Context, blockers forge.Blockers, merged *mergedTickets) (done, unmerged forge.Blockers, err error) {
+	done = forge.Blockers{}
 	for _, b := range blockers {
-		bi, err := s.T.GetIssue(ctx, b)
+		if !b.Local() {
+			if b.Open {
+				return nil, nil, nil
+			}
+			done, unmerged = append(done, b), append(unmerged, b)
+			continue
+		}
+		bi, err := s.T.GetIssue(ctx, b.Number)
 		if errors.Is(err, forge.ErrNotFound) {
 			continue // a blocker that no longer exists does not count
 		}
 		if err != nil {
-			return nil, nil, fmt.Errorf("get issue #%d: %w", b, err)
+			return nil, nil, fmt.Errorf("get issue %s: %w", b, err)
 		}
 		if bi.Open {
 			return nil, nil, nil
 		}
 		done = append(done, b)
-		ok, err := s.closedByMerge(ctx, b, merged)
+		ok, err := s.closedByMerge(ctx, b.Number, merged)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -405,9 +418,18 @@ func waitingFlags(cmd Command) string {
 	return "\n\nIts flags (`--model`, `--effort`, `--budget`) will not apply when it starts on its own."
 }
 
+// startsLater says what starts a ticket that is not a part once its open blockers are closed. With one that is
+// not of this repository, a person does, once the reconcile says that they are closed (tellClosedElsewhere).
+func startsLater(open forge.Blockers) string {
+	if open.Elsewhere() {
+		return "A comment here says when they are all closed: comment `/ai start` then, since the harness cannot see whether an issue of another repository closed with a merge."
+	}
+	return "It starts on its own once they are all closed with a merge."
+}
+
 // leftWaiting notes, for the recheck of this job (recheckWaiting), a ticket that is not a part that a
 // start left waiting for its open blockers, with the waiting record in its reply or note (TD-5 of #490).
-func (s *Service) leftWaiting(number int64, blockers []int64) {
+func (s *Service) leftWaiting(number int64, blockers forge.Blockers) {
 	s.Log.Info("ticket recorded as waiting", "issue", number, "blockers", blockers)
 	if !slices.Contains(s.waited, number) {
 		s.waited = append(s.waited, number)

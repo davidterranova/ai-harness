@@ -183,7 +183,7 @@ func blockedBy(t *testing.T, mem *forge.Memory, title string) []string {
 		t.Fatal(err)
 	}
 	var out []string
-	for _, n := range numbers {
+	for _, n := range numbers.Local() {
 		out = append(out, byNumber[n])
 	}
 	slices.Sort(out)
@@ -499,6 +499,6 @@ func TestArchitectAfterLinesIntegration(t *testing.T) {
 // unreadableDeps is a tracker whose blockers cannot be listed.
 type unreadableDeps struct{ *forge.Memory }
 
-func (unreadableDeps) ListBlockedBy(context.Context, int64) ([]int64, error) {
+func (unreadableDeps) ListBlockedBy(context.Context, int64) (forge.Blockers, error) {
 	return nil, errors.New("platform unavailable")
 }

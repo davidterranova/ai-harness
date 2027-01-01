@@ -58,13 +58,16 @@ func (s *Service) approveAndStart(ctx context.Context, cmd Command, is forge.Iss
 			oneLine(blockErr.Error()), next.Column, s.RunURL)+flags+verdictNote, number, false)
 	case len(open) > 0 && parent == 0:
 		s.leftWaiting(number, open)
+		if !open.Elsewhere() { // else it does not start on its own
+			flags += waitingFlags(cmd)
+		}
 		return s.replyNext(ctx, number, cmd, approved+fmt.Sprintf("\n\n⏳ Not started: this ticket waits for %s, the open issues that block it, so it stays in **%s**. "+
-			"It starts on its own once they are all closed with a merge. To start it anyway, remove the dependency on the platform, then comment `/ai start`.",
-			nextactions.Refs(open), next.Column)+flags+waitingFlags(cmd)+verdictNote+"\n\n"+waitingMarker(number), number, false)
+			"%s To start it anyway, remove the dependency on the platform, then comment `/ai start`.",
+			open, next.Column, startsLater(open))+flags+verdictNote+"\n\n"+waitingMarker(number), number, false)
 	case len(open) > 0:
 		return s.replyNext(ctx, number, cmd, approved+fmt.Sprintf("\n\n⏳ Not started: this part of #%d waits for %s, the open issues that block it, so it stays in **%s**. "+
 			"It starts on `/ai start` once they are closed. To start it anyway, remove the dependency on the platform, then comment `/ai start`.",
-			parent, nextactions.Refs(open), next.Column)+flags+verdictNote, number, false)
+			parent, open, next.Column)+flags+verdictNote, number, false)
 	}
 	// The start is logged as a move by `/ai start` is (NFR-3 of #428).
 	fields := []any{"issue", number, "from", next.ID, "to", m.To.ID, "author", cmd.Author}

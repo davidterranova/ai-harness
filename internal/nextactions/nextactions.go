@@ -175,7 +175,7 @@ func writeOpen(b *strings.Builder, t Ticket) {
 		b.WriteString("\nIt is split: it waits for its parts, and closes on its own once they are done.\n")
 	}
 	if t.startHeld() {
-		fmt.Fprintf(b, "\n⏳ It waits for %s, the open issues that block it: `/ai start` moves it only once they are closed or the dependency is removed.\n", Refs(t.Blocked.By))
+		fmt.Fprintf(b, "\n⏳ It waits for %s, the open issues that block it: `/ai start` moves it only once they are closed or the dependency is removed.\n", t.Blocked.By)
 	}
 	writeCommands(b, t)
 	writeStateLine(b, t)

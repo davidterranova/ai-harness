@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"slices"
 	"strings"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
@@ -19,27 +18,30 @@ type Blockers interface {
 	forge.Parts
 }
 
-// OpenBlockers returns the open issues that block an issue, in number order. A blocker that no
-// longer exists does not count.
-func OpenBlockers(ctx context.Context, t forge.Issues, number int64) ([]int64, error) {
+// OpenBlockers returns the open issues that block an issue, in the order of Blockers.Sort. A blocker of
+// this repository that no longer exists does not count. The state of one of another repository comes from the
+// list: here, its number is another issue's (#801). One that cannot be read counts as open.
+func OpenBlockers(ctx context.Context, t forge.Issues, number int64) (forge.Blockers, error) {
 	blockers, err := t.ListBlockedBy(ctx, number)
 	if err != nil {
 		return nil, fmt.Errorf("list the issues blocking #%d: %w", number, err)
 	}
-	var open []int64
+	var open forge.Blockers
 	for _, b := range blockers {
-		bi, err := t.GetIssue(ctx, b)
-		if errors.Is(err, forge.ErrNotFound) {
-			continue
+		if b.Local() {
+			bi, err := t.GetIssue(ctx, b.Number)
+			if errors.Is(err, forge.ErrNotFound) {
+				continue
+			}
+			if err != nil {
+				return nil, fmt.Errorf("get issue %s: %w", b, err)
+			}
+			b.Open = bi.Open
 		}
-		if err != nil {
-			return nil, fmt.Errorf("get issue #%d: %w", b, err)
-		}
-		if bi.Open {
+		if b.Open {
 			open = append(open, b)
 		}
 	}
-	slices.Sort(open)
 	return open, nil
 }
 
@@ -62,7 +64,7 @@ var ErrBlockersUnread = errors.New("the blockers of a ticket that is not a part 
 // (StartWaits) waits for nothing, and its blockers are not read. When the blockers of a part cannot
 // be read, the error comes with the parent, and callers refuse the start. When those of a ticket that
 // is not a part cannot be read, the error wraps ErrBlockersUnread, and callers let the start go on.
-func WaitsFor(ctx context.Context, t Blockers, is forge.Issue, w workflow.Workflow, st workflow.State) (parent int64, open []int64, err error) {
+func WaitsFor(ctx context.Context, t Blockers, is forge.Issue, w workflow.Workflow, st workflow.State) (parent int64, open forge.Blockers, err error) {
 	if !StartWaits(is, w, st) {
 		return 0, nil, nil
 	}
@@ -87,7 +89,7 @@ func WaitsFor(ctx context.Context, t Blockers, is forge.Issue, w workflow.Workfl
 
 // ListedBlockers is OpenBlockers where a dependency list the platform does not have (Gitea with
 // dependencies disabled) counts as no blocker (A-3 of #744).
-func ListedBlockers(ctx context.Context, t forge.Issues, number int64) ([]int64, error) {
+func ListedBlockers(ctx context.Context, t forge.Issues, number int64) (forge.Blockers, error) {
 	open, err := OpenBlockers(ctx, t, number)
 	if errors.Is(err, forge.ErrNotFound) {
 		return nil, nil
@@ -98,9 +100,9 @@ func ListedBlockers(ctx context.Context, t forge.Issues, number int64) ([]int64,
 // Blocked is what the block says of the issues that block a ticket before the work starts (TD-3 of
 // #744). The zero value is a ticket that none blocks.
 type Blocked struct {
-	// By are the open issues that block the ticket, in number order.
-	By []int64
-	// Mutual are those of By that the ticket blocks in return. Only a ticket with no ai/* label has any.
+	// By are the open issues that block the ticket, in the order of OpenBlockers.
+	By forge.Blockers
+	// Mutual are those of By, in this repository, that the ticket blocks in return. Only a ticket with no ai/* label has any.
 	Mutual []int64
 	// Part says that the ticket is a part of a split, which only `/ai start` starts.
 	Part bool
@@ -131,7 +133,7 @@ func FillBlocked(ctx context.Context, f Blockers, t *Ticket, number int64, log *
 	if !t.waitsForBlockers() {
 		return
 	}
-	for _, b := range by {
+	for _, b := range by.Local() {
 		back, err := f.ListBlockedBy(ctx, b)
 		if err != nil {
 			if !errors.Is(err, forge.ErrNotFound) {
@@ -139,7 +141,7 @@ func FillBlocked(ctx context.Context, f Blockers, t *Ticket, number int64, log *
 			}
 			continue
 		}
-		if slices.Contains(back, number) {
+		if back.HasLocal(number) {
 			t.Blocked.Mutual = append(t.Blocked.Mutual, b)
 		}
 	}

@@ -11,7 +11,6 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -253,6 +252,9 @@ type apiIssue struct {
 	PullRequest *struct{}  `json:"pull_request"`
 	CreatedAt   time.Time  `json:"created_at"`
 	ClosedAt    *time.Time `json:"closed_at"`
+	Repository  struct {
+		FullName string `json:"full_name"`
+	} `json:"repository"`
 }
 
 func (i apiIssue) toDomain() forge.Issue {
@@ -359,7 +361,7 @@ func (c *Client) CloseIssue(ctx context.Context, number int64) error {
 func (c *Client) AddBlockedBy(ctx context.Context, number, blocker int64) error {
 	has := func() (bool, error) {
 		blockers, err := c.ListBlockedBy(ctx, number)
-		return slices.Contains(blockers, blocker), err
+		return blockers.HasLocal(blocker), err
 	}
 	if ok, err := has(); err != nil || ok {
 		return err
@@ -380,16 +382,18 @@ func (c *Client) AddBlockedBy(ctx context.Context, number, blocker int64) error 
 	return err
 }
 
-func (c *Client) ListBlockedBy(ctx context.Context, number int64) ([]int64, error) {
+// ListBlockedBy lists the dependencies. Gitea can hide one that the account may not read: its entry then has
+// neither a number nor a repository.
+func (c *Client) ListBlockedBy(ctx context.Context, number int64) (forge.Blockers, error) {
 	raw, err := pages[apiIssue](ctx, c, c.repoPath("/issues/%d/dependencies", number), url.Values{})
 	if err != nil {
 		return nil, err
 	}
-	out := make([]int64, 0, len(raw))
+	out := make(forge.Blockers, 0, len(raw))
 	for _, i := range raw {
-		out = append(out, i.Number)
+		out = append(out, forge.NewBlocker(c.repo, i.Repository.FullName, i.Number, i.State == "open"))
 	}
-	slices.Sort(out)
+	out.Sort()
 	return out, nil
 }
 

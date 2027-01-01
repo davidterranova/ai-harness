@@ -265,7 +265,7 @@ func TestBlockNamedCases(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			w, st := catState(t, tc.ref, tc.state)
 			// The steps of a ticket that waits for a person; TestTheBlockFollowsTheLabel has the others.
-			tk := Ticket{Workflow: w, State: st, Open: true, Labels: append([]string{LabelNeedsYou}, tc.labels...), Answer: &Answer{Turn: TurnPerson}, Plans: planner, Autonomy: tc.autonomy, Blocked: Blocked{By: tc.waits}}
+			tk := Ticket{Workflow: w, State: st, Open: true, Labels: append([]string{LabelNeedsYou}, tc.labels...), Answer: &Answer{Turn: TurnPerson}, Plans: planner, Autonomy: tc.autonomy, Blocked: Blocked{By: local(tc.waits...)}}
 			if tc.approval != nil {
 				tk.Approval = tc.approval(w)
 			}

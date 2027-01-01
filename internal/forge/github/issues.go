@@ -30,6 +30,14 @@ type apiIssue struct {
 	PullRequest *struct{}  `json:"pull_request"`
 	CreatedAt   time.Time  `json:"created_at"`
 	ClosedAt    *time.Time `json:"closed_at"`
+	// RepositoryURL is the API address of the issue's repository, ".../repos/owner/name".
+	RepositoryURL string `json:"repository_url"`
+}
+
+// repo is the repository of the issue as "owner/name", "" when the platform does not name it.
+func (i apiIssue) repo() string {
+	_, repo, _ := strings.Cut(i.RepositoryURL, "/repos/")
+	return repo
 }
 
 func (c *Client) issue(i apiIssue) forge.Issue {
@@ -125,15 +133,19 @@ func (c *Client) CloseIssue(ctx context.Context, number int64) error {
 		return err
 	}
 	for _, b := range blockers {
-		bi, err := c.GetIssue(ctx, b)
-		if errors.Is(err, forge.ErrNotFound) {
-			continue
+		open := b.Open
+		if b.Local() {
+			bi, err := c.GetIssue(ctx, b.Number)
+			if errors.Is(err, forge.ErrNotFound) {
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			open = bi.Open
 		}
-		if err != nil {
-			return err
-		}
-		if bi.Open {
-			return fmt.Errorf("close #%d: blocked by #%d: %w", number, b, forge.ErrBlocked)
+		if open {
+			return fmt.Errorf("close #%d: blocked by %s: %w", number, b, forge.ErrBlocked)
 		}
 	}
 	return c.do(ctx, http.MethodPatch, c.repoPath("/issues/%d", number), map[string]string{"state": "closed"}, nil)
@@ -144,7 +156,7 @@ func (c *Client) CloseIssue(ctx context.Context, number int64) error {
 func (c *Client) AddBlockedBy(ctx context.Context, number, blocker int64) error {
 	has := func() (bool, error) {
 		blockers, err := c.ListBlockedBy(ctx, number)
-		return slices.Contains(blockers, blocker), err
+		return blockers.HasLocal(blocker), err
 	}
 	if ok, err := has(); err != nil || ok {
 		return err
@@ -163,17 +175,21 @@ func (c *Client) AddBlockedBy(ctx context.Context, number, blocker int64) error 
 	return err
 }
 
-// ListBlockedBy returns the numbers of the issues that block an issue, by number.
-func (c *Client) ListBlockedBy(ctx context.Context, number int64) ([]int64, error) {
+// ListBlockedBy returns the issues that block an issue, those of other repositories included.
+func (c *Client) ListBlockedBy(ctx context.Context, number int64) (forge.Blockers, error) {
 	raw, err := pages[apiIssue](ctx, c, c.repoPath("/issues/%d/dependencies/blocked_by", number), url.Values{})
 	if err != nil {
 		return nil, err
 	}
-	out := make([]int64, 0, len(raw))
+	out := make(forge.Blockers, 0, len(raw))
 	for _, i := range raw {
-		out = append(out, c.issue(i).Number)
+		b := forge.NewBlocker(c.repo, i.repo(), i.Number, i.State == "open")
+		if b.Local() {
+			c.issue(i) // keeps its id by its number, which names another issue for one of another repository
+		}
+		out = append(out, b)
 	}
-	slices.Sort(out)
+	out.Sort()
 	return out, nil
 }
 

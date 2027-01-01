@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strings"
 
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
 )
 
@@ -186,7 +187,7 @@ func (b Blocked) say(one, several string) string {
 	if len(b.By) == 1 {
 		several = one
 	}
-	return strings.ReplaceAll(several, "%s", Refs(b.By))
+	return strings.ReplaceAll(several, "%s", b.By.String())
 }
 
 func (b Blocked) closed() string { return b.say("%s is closed", "%s are closed") }
@@ -198,10 +199,14 @@ func (b Blocked) lifted() string {
 	return b.closed() + b.say(" or the dependency is removed", " or the dependencies are removed")
 }
 
+// byCommand tells whether only `/ai start` starts the ticket once its blockers are closed: a part, and a
+// ticket with a blocker elsewhere, of which the engine cannot see whether it closed with a merge (#801).
+func (b Blocked) byCommand() bool { return b.Part || b.By.Elsewhere() }
+
 // startsLater says when a ticket whose start its blockers hold starts once `/ai start` or `/ai approve
-// --start` was commented, as the replies to these commands do: by itself, except a part (FR-9 of #744).
+// --start` was commented, as the replies to these commands do: by itself, except byCommand (FR-9 of #744).
 func (b Blocked) startsLater() string {
-	if b.Part {
+	if b.byCommand() {
 		return fmt.Sprintf("Comment `/ai start` once %s.", b.lifted())
 	}
 	return fmt.Sprintf("It starts by itself once %s. ", b.merged()) +
@@ -215,9 +220,12 @@ func (t Ticket) blockedStep() string {
 	for _, m := range t.Blocked.Mutual {
 		step += fmt.Sprintf(" #%d and this ticket block each other: remove one of the two dependencies.", m)
 	}
+	if slices.ContainsFunc(t.Blocked.By, forge.Blocker.Unread) {
+		step += " The harness follows the blocker it cannot read once the bot has read access to its repository."
+	}
 	switch {
 	case !t.startHeld():
-	case t.Blocked.Part:
+	case t.Blocked.byCommand():
 		step += fmt.Sprintf(" `/ai start` works once %s.", t.Blocked.closed())
 	default:
 		step += fmt.Sprintf(" To have this ticket start by itself once %s, comment `/ai start` now, if not done yet.", t.Blocked.merged())

@@ -335,9 +335,11 @@ type Issues interface {
 	// AddBlockedBy marks an issue as blocked by another issue of the same repository. Marking it
 	// blocked by an issue that already blocks it is not an error.
 	AddBlockedBy(ctx context.Context, number, blocker int64) error
-	// ListBlockedBy returns the numbers of the issues that block an issue, by number. (Not in the
-	// order they were added: Gitea does not keep it for dependencies added in the same second.)
-	ListBlockedBy(ctx context.Context, number int64) ([]int64, error)
+	// ListBlockedBy returns the issues that block an issue, those of other repositories included, in the
+	// order of Blockers.Sort. (Not in the order they were added: Gitea does not keep it for dependencies
+	// added in the same second.) A blocker that the platform lists but hides from the harness account is
+	// Unread.
+	ListBlockedBy(ctx context.Context, number int64) (Blockers, error)
 }
 
 // Comments are the comments on issues and pull requests. Every comment these calls return carries

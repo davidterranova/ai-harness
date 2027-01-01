@@ -79,7 +79,7 @@ type Issues interface {
 	EditIssueBody(number int64, body string) error
 	CloseIssue(number int64) error                     // no error when closed; ErrBlocked with an open blocker
 	AddBlockedBy(number, blocker int64) error          // idempotent
-	ListBlockedBy(number int64) ([]int64, error)       // by number (Gitea keeps no reliable add order)
+	ListBlockedBy(number int64) (Blockers, error)      // with their repository (#801), by number (Gitea keeps no reliable add order)
 }
 
 type Comments interface {

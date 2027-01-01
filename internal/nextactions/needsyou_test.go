@@ -24,7 +24,7 @@ type fakeFacts struct {
 	dueErr, pullErr    error
 	stepErr, waitsErr  error
 	ciErr, conflictErr error
-	blockers           []int64
+	blockers           forge.Blockers
 	blockersErr        error
 	asked              []string
 	holds              []Hold
@@ -46,7 +46,7 @@ func (f *fakeFacts) Holds(_ context.Context, _ forge.Issue, seen Seen) iter.Seq2
 	}
 }
 
-func (f *fakeFacts) OpenBlockers(context.Context, int64) ([]int64, error) {
+func (f *fakeFacts) OpenBlockers(context.Context, int64) (forge.Blockers, error) {
 	f.asked = append(f.asked, "blockers")
 	return f.blockers, f.blockersErr
 }
@@ -92,7 +92,7 @@ func TestWhoseTurnOverTheCatalog(t *testing.T) {
 	for _, w := range catalog(t).All() {
 		for _, st := range w.States {
 			for label, byLabel := range labels {
-				for _, blockers := range [][]int64{nil, {7, 9}} {
+				for _, blockers := range []forge.Blockers{nil, local(7, 9)} {
 					t.Run(fmt.Sprintf("%s/%s/%s/blocked by %v", w.Ref(), st.ID, label, blockers), func(t *testing.T) {
 						is := forge.Issue{Number: 4, Open: true, Labels: []string{st.Label}}
 						want, asked := byLabel, []string(nil)
@@ -156,7 +156,7 @@ func TestWhoseTurnReadsTheFacts(t *testing.T) {
 		"no facts":                                {state: "in-progress", want: TurnUnknown},
 		"no facts, a queue":                       {state: "todo", want: TurnOther},
 		"#744 AC-13: the blockers are unread":     {state: "architecture", facts: &fakeFacts{blockersErr: failed}, want: TurnUnknown, wantErr: true},
-		"#744 A-5: due, no job, blocked":          {state: "architecture", facts: &fakeFacts{due: true, blockers: []int64{7}}, want: TurnOther},
+		"#744 A-5: due, no job, blocked":          {state: "architecture", facts: &fakeFacts{due: true, blockers: local(7)}, want: TurnOther},
 		"FR-12: closed, with a label of a person": {state: "in-progress", closed: true, labels: []string{LabelFailed}, want: TurnOther},
 		"two ai labels: the person's wins":        {state: "in-progress", labels: []string{LabelWorking, LabelFailed}, want: TurnPerson},
 	}
@@ -236,8 +236,8 @@ func TestTheLabelAndTheBlockAgreeOverTheCatalog(t *testing.T) {
 		"patch, CI runs":   {pull: true, waits: "a CI patch", ci: CIRunning},
 		"engine step due":  {pull: true, step: "the merge of the part", ci: CIOver},
 		"conflict, no run": {pull: true, conflict: true},
-		"blocked":          {pull: true, ci: CIOver, blockers: []int64{7}},
-		"blocked, due":     {due: true, starts: true, pull: true, blockers: []int64{7}},
+		"blocked":          {pull: true, ci: CIOver, blockers: local(7)},
+		"blocked, due":     {due: true, starts: true, pull: true, blockers: local(7)},
 	}
 	ctx := context.Background()
 	for _, w := range catalog(t).All() {

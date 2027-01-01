@@ -108,7 +108,7 @@ func TestApproveRecordsTheDependsOnLines(t *testing.T) {
 			if got := statusOf(t, mem); got != tt.want {
 				t.Errorf("status = %s, want %s:\n%s", got, tt.want, reply)
 			}
-			if got, _ := mem.ListBlockedBy(ctx, 5); !slices.Equal(got, tt.blocked) {
+			if got, _ := mem.ListBlockedBy(ctx, 5); !slices.Equal(got.Local(), tt.blocked) {
 				t.Errorf("#5 blocked by %v, want %v", got, tt.blocked)
 			}
 			for _, w := range tt.reply {
@@ -149,7 +149,7 @@ func TestApproveRecordsTheDependsOnLinesOfEachPart(t *testing.T) {
 				t.Fatalf("parts %v, want created: %t:\n%s", ps, tt.parts, reply)
 			}
 			if tt.parts {
-				if got, _ := mem.ListBlockedBy(ctx, ps["P"].Number); !slices.Equal(got, tt.blockP) {
+				if got, _ := mem.ListBlockedBy(ctx, ps["P"].Number); !slices.Equal(got.Local(), tt.blockP) {
 					t.Errorf("P blocked by %v, want %v", got, tt.blockP)
 				}
 				if got, _ := mem.ListBlockedBy(ctx, ps["Q"].Number); len(got) != 0 {
@@ -212,7 +212,7 @@ func TestTheEngineApprovalRecordsTheDependsOnLines(t *testing.T) {
 			if got := statusOf(t, mem); got != tt.want {
 				t.Errorf("status = %s, want %s", got, tt.want)
 			}
-			if got, _ := mem.ListBlockedBy(ctx, 5); !slices.Equal(got, tt.blocked) {
+			if got, _ := mem.ListBlockedBy(ctx, 5); !slices.Equal(got.Local(), tt.blocked) {
 				t.Errorf("#5 blocked by %v, want %v", got, tt.blocked)
 			}
 			note := lastComment(mem, 5)

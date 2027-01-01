@@ -90,22 +90,26 @@ func TestTheExpectedStepOfABlockedTicket(t *testing.T) {
 		step    string // the whole expected section
 		other   string // a command listed below it
 	}{
-		"Refinement":   {feature, "refinement", Blocked{By: []int64{7}}, nothing, "/ai approve"},
-		"Architecture": {feature, "architecture", Blocked{By: []int64{7}}, nothing, "/ai approve"},
-		"Reproduce":    {bug, "reproduce", Blocked{By: []int64{7}}, nothing, "/ai retry"},
-		"Confirm":      {bug, "confirm", Blocked{By: []int64{7}}, nothing, "/ai approve"},
-		"Architecture, a part": {feature, "architecture", Blocked{By: []int64{7}, Part: true}, nothing,
+		"Refinement":   {feature, "refinement", Blocked{By: local(7)}, nothing, "/ai approve"},
+		"Architecture": {feature, "architecture", Blocked{By: local(7)}, nothing, "/ai approve"},
+		"Reproduce":    {bug, "reproduce", Blocked{By: local(7)}, nothing, "/ai retry"},
+		"Confirm":      {bug, "confirm", Blocked{By: local(7)}, nothing, "/ai approve"},
+		"Architecture, a part": {feature, "architecture", Blocked{By: local(7), Part: true}, nothing,
 			"/ai approve"},
-		"Architecture, two blockers": {feature, "architecture", Blocked{By: []int64{7, 9}},
+		"Architecture, two blockers": {feature, "architecture", Blocked{By: local(7, 9)},
 			"- Nothing is required until #7, #9 are closed or the dependencies are removed.", "/ai approve"},
-		"AC-19: Architecture, a direct cycle": {feature, "architecture", Blocked{By: []int64{7, 9}, Mutual: []int64{9}},
+		"AC-19: Architecture, a direct cycle": {feature, "architecture", Blocked{By: local(7, 9), Mutual: []int64{9}},
 			"- Nothing is required until #7, #9 are closed or the dependencies are removed. #9 and this ticket block each other: remove one of the two dependencies.", "/ai approve"},
-		"Todo": {feature, "todo", Blocked{By: []int64{7}},
+		"Todo": {feature, "todo", Blocked{By: local(7)},
 			nothing + " To have this ticket start by itself once #7 closes with a merge, comment `/ai start` now, if not done yet.", "/ai start"},
-		"Todo, two blockers": {feature, "todo", Blocked{By: []int64{7, 9}},
+		"Todo, two blockers": {feature, "todo", Blocked{By: local(7, 9)},
 			"- Nothing is required until #7, #9 are closed or the dependencies are removed. To have this ticket start by itself once #7, #9 close with a merge, comment `/ai start` now, if not done yet.", "/ai start"},
-		"Todo, a part": {feature, "todo", Blocked{By: []int64{7}, Part: true},
+		"Todo, a part": {feature, "todo", Blocked{By: local(7), Part: true},
 			nothing + " `/ai start` works once #7 is closed.", "/ai start"},
+		"#801: Todo, a blocker elsewhere": {feature, "todo", Blocked{By: forge.Blockers{{Repo: "o/x", Number: 7, Open: true}}},
+			"- Nothing is required until o/x#7 is closed or the dependency is removed. `/ai start` works once o/x#7 is closed.", "/ai start"},
+		"#801: Architecture, one that cannot be read": {feature, "architecture", Blocked{By: forge.Blockers{{Open: true}}},
+			"- Nothing is required until a blocker that the bot's token cannot read is closed or the dependency is removed. The harness follows the blocker it cannot read once the bot has read access to its repository.", "/ai approve"},
 	}
 	for name, tt := range tests {
 		// With the label too: the block is rebuilt before the reconcile removes it.
@@ -133,7 +137,7 @@ func TestALabelComesBeforeTheBlockers(t *testing.T) {
 				expected, _ := sections(t, Build(Ticket{Workflow: w, State: st, Open: true, Labels: []string{r.label}, Plans: planner, Blocked: b}))
 				return expected
 			}
-			if got, want := step(Blocked{By: []int64{7}}), step(Blocked{}); got != want {
+			if got, want := step(Blocked{By: local(7)}), step(Blocked{}); got != want {
 				t.Errorf("%s in %s:\n%s\nwant the step without a blocker:\n%s", r.label, state, got, want)
 			}
 		}
@@ -148,10 +152,10 @@ func TestTheOutcomesOfABlockedTicket(t *testing.T) {
 		blocked Blocked
 		starts  string
 	}{
-		"not a part": {Blocked{By: []int64{7}}, alone},
-		"two blockers": {Blocked{By: []int64{7, 9}},
+		"not a part": {Blocked{By: local(7)}, alone},
+		"two blockers": {Blocked{By: local(7, 9)},
 			"It starts by itself once #7, #9 close with a merge. If the dependencies are removed or one of them closes without a merge, comment `/ai start`."},
-		"a part": {Blocked{By: []int64{7}, Part: true}, "Comment `/ai start` once #7 is closed or the dependency is removed."},
+		"a part": {Blocked{By: local(7), Part: true}, "Comment `/ai start` once #7 is closed or the dependency is removed."},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -180,7 +184,7 @@ func TestTheOutcomesOfABlockedTicket(t *testing.T) {
 		split, _ := w.StateByID("split")
 		tk := Ticket{Workflow: w, State: st, Open: true, Plans: planner, Approval: &Approval{Route: ApproveSplit, To: split, PartsIn: todo, Parts: 2}}
 		want := commandLine(Build(tk), "/ai approve --start")
-		tk.Blocked = Blocked{By: []int64{7}}
+		tk.Blocked = Blocked{By: local(7)}
 		if got := commandLine(Build(tk), "/ai approve --start"); got != want || got == "" {
 			t.Errorf("/ai approve --start = %q, want %q", got, want)
 		}
@@ -194,7 +198,7 @@ type blockedReads struct {
 	failList       int64 // the issue whose blockers cannot be listed
 }
 
-func (f *blockedReads) ListBlockedBy(ctx context.Context, n int64) ([]int64, error) {
+func (f *blockedReads) ListBlockedBy(ctx context.Context, n int64) (forge.Blockers, error) {
 	f.lists++
 	if n == f.failList {
 		return partsFail{blockers: true}.ListBlockedBy(ctx, n)
@@ -225,10 +229,10 @@ func TestFillBlocked(t *testing.T) {
 		lists, parents int
 		warns          bool
 	}{
-		"Architecture":                {ref: feature, state: "architecture", blockers: []int64{21, 20, 30, 40}, want: Blocked{By: []int64{20, 21}}, lists: 3, parents: 1},
-		"a part":                      {ref: feature, state: "todo", part: true, blockers: []int64{20}, want: Blocked{By: []int64{20}, Part: true}, lists: 2, parents: 1},
-		"a direct cycle":              {ref: feature, state: "architecture", blockers: []int64{20, 21}, mutual: true, want: Blocked{By: []int64{20, 21}, Mutual: []int64{21}}, lists: 3, parents: 1},
-		"an ai label: no cycle check": {ref: feature, state: "architecture", labels: []string{LabelFailed}, blockers: []int64{21}, mutual: true, want: Blocked{By: []int64{21}}, lists: 1, parents: 1},
+		"Architecture":                {ref: feature, state: "architecture", blockers: []int64{21, 20, 30, 40}, want: Blocked{By: local(20, 21)}, lists: 3, parents: 1},
+		"a part":                      {ref: feature, state: "todo", part: true, blockers: []int64{20}, want: Blocked{By: local(20), Part: true}, lists: 2, parents: 1},
+		"a direct cycle":              {ref: feature, state: "architecture", blockers: []int64{20, 21}, mutual: true, want: Blocked{By: local(20, 21), Mutual: []int64{21}}, lists: 3, parents: 1},
+		"an ai label: no cycle check": {ref: feature, state: "architecture", labels: []string{LabelFailed}, blockers: []int64{21}, mutual: true, want: Blocked{By: local(21)}, lists: 1, parents: 1},
 		"no open blocker":             {ref: feature, state: "architecture", blockers: []int64{30, 40}, lists: 1},
 		"AC-24: Backlog":              {ref: feature, state: "backlog", blockers: []int64{20}},
 		"AC-24: Triage":               {ref: workflow.Ref{Name: "bug", Version: 2}, state: "triage", blockers: []int64{20}},
@@ -236,7 +240,7 @@ func TestFillBlocked(t *testing.T) {
 		"a closed ticket":             {ref: feature, state: "architecture", closed: true, blockers: []int64{20}},
 		"the list cannot be read":     {ref: feature, state: "architecture", blockers: []int64{20}, failList: 8, lists: 1, warns: true},
 		"the parent cannot be read":   {ref: feature, state: "architecture", blockers: []int64{20}, failPart: true, lists: 1, parents: 1, warns: true},
-		"one cycle check fails":       {ref: feature, state: "architecture", blockers: []int64{20, 21}, mutual: true, failList: 20, want: Blocked{By: []int64{20, 21}, Mutual: []int64{21}}, lists: 3, parents: 1, warns: true},
+		"one cycle check fails":       {ref: feature, state: "architecture", blockers: []int64{20, 21}, mutual: true, failList: 20, want: Blocked{By: local(20, 21), Mutual: []int64{21}}, lists: 3, parents: 1, warns: true},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {

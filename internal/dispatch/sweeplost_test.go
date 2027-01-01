@@ -538,7 +538,7 @@ func TestALostReviewerRunFinishesItsFixRound(t *testing.T) {
 		t.Fatalf("RunState after the sweep = %t, %v", ran, err)
 	}
 	part := onlyPart(t, mem)
-	if blockers, _ := mem.ListBlockedBy(ctx, 5); len(blockers) != 1 || blockers[0] != part.Number {
+	if blockers, _ := mem.ListBlockedBy(ctx, 5); len(blockers) != 1 || !blockers.HasLocal(part.Number) {
 		t.Errorf("blocked by %v", blockers)
 	}
 	if reviews, _ := mem.ListReviews(ctx, pr.Number); len(reviews) != 1 || len(runner.tasks) != 1 {

@@ -304,7 +304,7 @@ func TestWhichBlockersAreMissing(t *testing.T) {
 // noDeps is a repository whose issue dependencies are disabled.
 type noDeps struct{ *forge.Memory }
 
-func (noDeps) ListBlockedBy(context.Context, int64) ([]int64, error) {
+func (noDeps) ListBlockedBy(context.Context, int64) (forge.Blockers, error) {
 	return nil, fmt.Errorf("list dependencies: %w", forge.ErrNotFound)
 }
 

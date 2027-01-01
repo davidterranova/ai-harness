@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"testing"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
@@ -23,6 +24,10 @@ func TestAddBlockedBy(t *testing.T) {
 	}{
 		{name: "created", before: `[]`, after: `[{"number":8}]`, status: http.StatusCreated, wantPost: true},
 		{name: "already a dependency: no post", before: `[{"number":3},{"number":8}]`},
+		{
+			name: "one of another repository with its number is not it (#801)", status: http.StatusCreated, wantPost: true,
+			before: `[{"number":8,"repository":{"full_name":"o/other"}}]`, after: `[{"number":8},{"number":8,"repository":{"full_name":"o/other"}}]`,
+		},
 		{
 			// Gitea 28.4 answers a duplicate with a 500; here another run added it after the first read.
 			name: "added meanwhile, Gitea 28.4's 500", before: `[]`, after: `[{"number":8}]`,
@@ -88,7 +93,7 @@ func TestListBlockedBy(t *testing.T) {
 
 	got, err := c.ListBlockedBy(context.Background(), 5)
 
-	if err != nil || len(got) != 2 || got[0] != 8 || got[1] != 9 {
+	if err != nil || len(got) != 2 || got[0].Number != 8 || got[1].Number != 9 {
 		t.Fatalf("got %v, %v", got, err)
 	}
 }
@@ -103,5 +108,24 @@ func TestClosingABlockedIssueIsErrBlocked(t *testing.T) {
 
 	if err := c.CloseIssue(context.Background(), 5); !errors.Is(err, forge.ErrBlocked) {
 		t.Fatalf("got %v, want forge.ErrBlocked", err)
+	}
+}
+
+// #801: a blocker of another repository comes with it and its state; one that Gitea hides is told too.
+func TestListBlockedByOfOtherRepositories(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = fmt.Fprint(w, `[{"id":0,"number":0,"title":"HIDDEN","state":"open","repository":null},
+			{"number":8,"state":"open","repository":{"full_name":"o/other"}},
+			{"number":8,"state":"closed","repository":{"full_name":"O/R"}},
+			{"number":4,"state":"closed","repository":{"full_name":"o/other"}}]`)
+	}))
+	defer srv.Close()
+	c, _ := New(forge.Config{URL: srv.URL, Token: "secret", Repo: "o/r", Exclusive: nil})
+
+	got, err := c.ListBlockedBy(context.Background(), 5)
+
+	want := forge.Blockers{{Number: 8}, {Repo: "o/other", Number: 4}, {Repo: "o/other", Number: 8, Open: true}, {Open: true}}
+	if err != nil || !slices.Equal(got, want) {
+		t.Fatalf("got %+v, %v; want %+v", got, err, want)
 	}
 }
