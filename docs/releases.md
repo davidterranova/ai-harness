@@ -44,6 +44,10 @@ Any other form, such as "none required." or "none, unless …", is no level: the
 
 Pending release notes are in `docs/releases.d/`, one file per change: the release gathers them into its section below.
 
+## v0.26.0
+
+- **`harness stats` gives the duration of runs, the time to close and the failure causes of each ticket (#798).** In JSON and CSV, each ticket row has `duration_s`, `runs_without_duration`, `opened_at`, `closed_at`, `time_to_close_s` and `failed_by_cause` (in CSV, one `failed_…` column per cause), over the ticket's whole life. The agent, workflow and week rows have `duration_s` and `runs_without_duration`, for the runs of the period. The new fields come after the existing ones of their row, so a script that reads those keeps working, and the Markdown does not change ([Statistics](usage/limits-and-cost.md#statistics)). **Action:** none.
+
 ## v0.25.0
 
 - **With a GitHub App, jobs no longer fail on GitHub's anonymous rate limit (#795).** The engine read the user of the App's bot without a token, so the request counted against a limit per IP address, which self-hosted runners share: once it was used up, jobs failed at their start with "API rate limit exceeded". The request now uses the App's installation token. **Action:** none.
