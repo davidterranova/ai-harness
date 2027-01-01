@@ -93,6 +93,53 @@ func TestFeature13ExtendsFeature12(t *testing.T) {
 	}
 }
 
+// AC-1 of #838: feature@14, as published, is feature@13 plus a person's move from Architecture to UX.
+func TestFeature14ExtendsFeature13(t *testing.T) {
+	cat, err := LoadCatalog(os.DirFS("../../harness/workflows"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	v13, ok13 := cat.Get(Ref{Name: "feature", Version: 13})
+	v14, ok14 := cat.Get(Ref{Name: "feature", Version: 14})
+	if !ok13 || !ok14 {
+		t.Fatalf("feature@13 %t, feature@14 %t", ok13, ok14)
+	}
+	added := Transition{From: "architecture", To: "ux", By: []string{ActorHuman}}
+	at := slices.IndexFunc(v14.Transitions, func(tr Transition) bool { return reflect.DeepEqual(tr, added) })
+	if at < 0 {
+		t.Fatalf("feature@14 lacks %+v", added)
+	}
+	got := v14
+	got.Version = 13
+	got.Transitions = slices.Delete(slices.Clone(v14.Transitions), at, at+1)
+	if !reflect.DeepEqual(got, v13) {
+		t.Errorf("feature@14 without its new move = %+v,\nwant %+v", got, v13)
+	}
+}
+
+// TD-2 of #838: over the published versions, only a ticket in UX of feature@14 can return to its design
+// state, and only there does `/ai ux` leave Architecture.
+func TestReturnsToDesign(t *testing.T) {
+	cat, err := LoadCatalog(os.DirFS("../../harness/workflows"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, w := range cat.All() {
+		newer := w.Name == "feature" && w.Version >= 14
+		for _, st := range w.States {
+			design, ok := w.ReturnsToDesign(st)
+			if want := newer && st.ID == "ux"; ok != want || (ok && design.ID != "architecture") {
+				t.Errorf("%s, %s: returns to %q, %t; want %t", w.Ref(), st.ID, design.ID, ok, want)
+			}
+		}
+		if design, ok := w.StateByID("architecture"); ok {
+			if m, ok := w.MoveFor(design, VerbUX); ok != newer || (ok && m.To.ID != "ux") {
+				t.Errorf("%s: /ai ux in Architecture goes to %q, %t; want %t", w.Ref(), m.To.ID, ok, newer)
+			}
+		}
+	}
+}
+
 // FR-9, EC-18 of #438: under `auto`, a new ticket enters the state `/ai refine` leaves its first state
 // for, when that state starts no agent; else its first state.
 func TestEntryState(t *testing.T) {

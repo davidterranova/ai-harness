@@ -9,7 +9,7 @@ import (
 
 // The UX state (feature@12 and later, docs/plans/ux-designer.md): the designer works on the interface of
 // a refined ticket with a person, and the engine keeps what they agree in the description, where it
-// binds the agents that build and review. A person approves the design, or, under `auto` on feature@13,
+// binds the agents that build and review. A person approves the design, or, under `auto` from feature@13 on,
 // the engine after a clean round that follows the person's answers (uxmove.go).
 
 // Markers around the interface design in the issue body. The engine writes the block after the

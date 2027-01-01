@@ -26,6 +26,7 @@ func TestBeforeWorkOverTheCatalog(t *testing.T) {
 		"feature@11": {"backlog", "refinement", "architecture", "todo"},
 		"feature@12": {"backlog", "refinement", "ux", "architecture", "todo"},
 		"feature@13": {"backlog", "refinement", "ux", "architecture", "todo"},
+		"feature@14": {"backlog", "refinement", "ux", "architecture", "todo"},
 		"bug@1":      {"triage", "reproduce", "confirm"},
 		"bug@2":      {"triage", "reproduce", "confirm"},
 	}

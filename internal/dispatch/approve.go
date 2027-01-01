@@ -2,6 +2,7 @@ package dispatch
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"html"
 	"regexp"
@@ -97,7 +98,11 @@ func (s *Service) approve(ctx context.Context, number int64, cmd Command) error 
 		return s.refuse(ctx, number, cmd, fmt.Sprintf("The %s is still working on this ticket: approve it once its report is in.", planner.Name))
 	}
 	route, err := s.routeApproval(ctx, is, w, state)
+	var origin *originError
 	switch {
+	case errors.As(err, &origin):
+		s.Log.Error("approval refused: cannot tell whether the ticket came to UX from its design state", "issue", number, "author", cmd.Author, "error", origin.err)
+		return s.refuse(ctx, number, cmd, fmt.Sprintf("❌ Not approved: the engine could not tell where this stay in **%s** began (%s), so it does not know where the ticket goes next. Nothing changed: comment `/ai approve` again to retry.\n\n[Run log](%s).", state.Column, oneLine(origin.Error()), s.RunURL))
 	case err != nil:
 		return err
 	case route.undesigned:
@@ -106,6 +111,8 @@ func (s *Service) approve(ctx context.Context, number int64, cmd Command) error 
 		return s.approveRequestedDesign(ctx, cmd, is, w, state, route.to)
 	case route.ux:
 		return s.approveToUX(ctx, cmd, is, state, route.to)
+	case route.design && route.returns:
+		return s.approveReturn(ctx, cmd, is, state, route.to, route.verdict)
 	case route.design:
 		return s.approveToDesign(ctx, cmd, is, w, state, route.to, route.verdict)
 	case route.refusal != "":
@@ -323,11 +330,30 @@ func (s *Service) approveToDesign(ctx context.Context, cmd Command, is forge.Iss
 		tail += fmt.Sprintf("\n\nTo skip the design now: `/ai stop`, then `/ai %s` to bring the ticket back to **%s** (no agent starts while it is paused), %s, `/ai approve`, and `/ai resume` once it has moved on.", back.Verb, from.Column, edit)
 	}
 	tail += fmt.Sprintf("\n\nTo skip it on a later approval in **%s**: %s before `/ai approve`.", from.Column, edit)
-	tail += splitStaysNote(is.Body, to)
-	if cmd.Override.Start { // A-1 of #428: the approval stands, and nothing can start from here
-		tail += fmt.Sprintf("\n\nNot started (`--start`): the ticket goes to **%s** first. Once the architect's design is in, `/ai approve --start` there approves and starts it.", to.Column)
-	}
+	tail += splitStaysNote(is.Body, to) + designNotStarted(cmd, to)
 	return s.moveTicket(ctx, cmd, is, stateMove{From: from, To: to, Event: workflow.EventDesignRequired, Lead: lead, Tail: tail})
+}
+
+// approveReturn approves the interface of a ticket that `/ai ux` sent to UX (from) from the architect's
+// state (to): it goes back there by the design_required event, whatever its design verdict, and no part of
+// a proposed split is created (FR-4 of #838). The reply offers no way to skip the design: editing the
+// verdict would change nothing.
+func (s *Service) approveReturn(ctx context.Context, cmd Command, is forge.Issue, from, to workflow.State, v designVerdict) error {
+	lead := fmt.Sprintf("✅ Approved, and sent back to **%s**: `/ai ux` sent this ticket to **%s** from there, so it returns there whatever its design verdict.", to.Column, from.Column)
+	if v.required() {
+		lead = fmt.Sprintf("✅ Approved, and sent back to **%s**: the design verdict is `required`.", to.Column)
+	}
+	return s.moveTicket(ctx, cmd, is, stateMove{From: from, To: to, Event: workflow.EventDesignRequired, Lead: lead,
+		Tail: splitStaysNote(is.Body, to) + designNotStarted(cmd, to)})
+}
+
+// designNotStarted is what an approval to the architect's state (to) says of `--start`: the approval
+// stands, and nothing can start from there (A-1 of #428). Empty without the flag.
+func designNotStarted(cmd Command, to workflow.State) string {
+	if !cmd.Override.Start {
+		return ""
+	}
+	return fmt.Sprintf("\n\nNot started (`--start`): the ticket goes to **%s** first. Once the architect's design is in, `/ai approve --start` there approves and starts it.", to.Column)
 }
 
 // approveToUX approves a refined ticket whose UX verdict is "required": it moves the ticket to the
@@ -541,6 +567,9 @@ type approvalRoute struct {
 	// design is set when a `/ai design` request (requested) or a `required` verdict sends the ticket
 	// to its design state, to.
 	design, requested bool
+	// returns is set when `/ai ux` sent the ticket to UX from its design state (returnsToDesign): an
+	// accepted interface sends it back there (design). With refusal, no interface is there to accept yet.
+	returns bool
 	// ux is set when a `required` UX verdict sends the ticket to its UX state, to.
 	ux         bool
 	to         workflow.State
@@ -550,6 +579,13 @@ type approvalRoute struct {
 	next  workflow.State
 	parts []subticket
 }
+
+// originError says why the engine cannot tell where the ticket's stay in UX began: an approval then
+// moves nothing, and says so on the ticket (TD-5 of #838).
+type originError struct{ err error }
+
+func (e *originError) Error() string { return e.err.Error() }
+func (e *originError) Unwrap() error { return e.err }
 
 // routeApproval is the one rule of where `/ai approve` takes a ticket (TD-1 of #603): `approve` acts
 // on it, and the "Next possible actions" block words it (ApprovalRoute), so the two cannot drift.
@@ -561,8 +597,21 @@ func (s *Service) routeApproval(ctx context.Context, is forge.Issue, w workflow.
 	}
 	var r approvalRoute
 	if planner.CanUX {
+		origin, returns, err := s.returnsToDesign(ctx, is.Number, w, state)
+		r.returns = returns
 		if _, ok := currentUX(is.Body); !ok {
+			if err != nil { // the refusal stands without it: only the block loses the destination
+				s.Log.Warn("cannot tell whether the ticket came to UX from its design state", "issue", is.Number, "error", err)
+			}
 			r.refusal = "The description holds no interface design yet, so there is nothing to approve. `/ai retry` runs the designer."
+			return r, nil
+		}
+		if err != nil {
+			return approvalRoute{}, &originError{err}
+		}
+		if returns {
+			r.verdict, r.hasVerdict = currentVerdict(is.Body)
+			r.design, r.to = true, origin
 			return r, nil
 		}
 	}
@@ -620,7 +669,7 @@ func (s *Service) ApprovalRoute(ctx context.Context, is forge.Issue) (nextaction
 	if err != nil {
 		return nextactions.Approval{}, fmt.Errorf("route the approval of #%d: %w", is.Number, err)
 	}
-	a := nextactions.Approval{Requested: r.requested}
+	a := nextactions.Approval{Requested: r.requested, Returns: r.returns}
 	if r.hasVerdict {
 		a.Verdict = r.verdict.normalised()
 	}

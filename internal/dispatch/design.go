@@ -407,6 +407,9 @@ func (r *stateRun) design(ctx context.Context) error {
 	handed := r.s.handedFor(r.is.Number, r.comments, r.w, r.state) // #593 TD-2
 	task := withHanded(DesignTask(r.s.Repo, r.is, r.comments, base, refined, current, original, currentSplit(r.is.Body), r.answer), handed)
 	task = append(task, uxSection(r.is.Body)...)
+	if r.revisesForUX && current != "" {
+		task = append(task, fixed(instructionsPart, "", interfaceChanged))
+	}
 	return r.runReport(ctx, task, "design",
 		"Finish with the full report in the format of the task: a `SUMMARY:` line, a `SPLIT:` line if you write a split, then `DESIGN:` with every section of the template, from `## Technical design` to `### Risks and open questions`, then a `SUBTICKET: <title>` section per part if you write a split.",
 		func(text string) ([]string, func() error, error) {
@@ -420,6 +423,11 @@ func (r *stateRun) design(ctx context.Context) error {
 			return rep.problems(refined), func() error { return r.deliverDesign(ctx, rep, handed) }, nil
 		})
 }
+
+// interfaceChanged tells the architect to revise its design after a stay in UX (FR-7 of #838).
+const interfaceChanged = "\n### The interface may have changed\n\n" +
+	"After the current technical design was written, a person sent this ticket back to the designer, so the interface design may have changed since. " +
+	"Compare the two. Revise every decision, section and split part of the technical design that the interface change affects, and keep the rest as it is, with its IDs.\n"
 
 // currentSplit is the split of a body, as a human may have edited it; empty when there is none.
 func currentSplit(body string) []subticket {
@@ -489,6 +497,11 @@ func (r *stateRun) deliverDesign(ctx context.Context, rep designReport, handed *
 
 // designedReport is in the report of an architect round that delivered a design.
 const designedReport = " agent designed this ticket.**"
+
+// deliveredDesign tells whether a run's comment is the report of a delivered technical design.
+func deliveredDesign(body, agentName string) bool {
+	return strings.HasPrefix(body, fmt.Sprintf("📐 **The `%s`"+designedReport, agentName))
+}
 
 // refuseUndesigned refuses `/ai approve` on a ticket whose description holds no design. It tells a
 // ticket never designed apart from one whose last architect report delivered a design that the

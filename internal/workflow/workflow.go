@@ -140,6 +140,20 @@ func (w Workflow) DesignRequiredTarget(from State) (State, bool) {
 	return w.eventTarget(from, EventDesignRequired)
 }
 
+// ReturnsToDesign is the design state that a ticket `/ai ux` sent from there to the given state goes back
+// to once its interface is accepted, whatever its design verdict: design_required leads from the given
+// state to it, and `/ai ux` leads back. False where the workflow has no such pair (feature@13 and earlier).
+func (w Workflow) ReturnsToDesign(from State) (State, bool) {
+	design, ok := w.DesignRequiredTarget(from)
+	if !ok {
+		return State{}, false
+	}
+	if m, ok := w.MoveFor(design, VerbUX); !ok || m.To.ID != from.ID {
+		return State{}, false
+	}
+	return design, true
+}
+
 // ApprovedState is where `/ai approve` moves a ticket with no split: the state a human may move it to
 // that comes after the current one in the workflow. Where there are several (Refinement may go to the
 // optional Architecture, or on to Todo), the furthest one: approving skips the optional steps.
@@ -287,6 +301,7 @@ var moveVerbs = map[[2]string]string{
 	{"todo", "ux"}:                 VerbUX,
 	{"ux", "refinement"}:           VerbRefine,
 	{"ux", "architecture"}:         VerbDesign,
+	{"architecture", "ux"}:         VerbUX,
 	{"todo", "refinement"}:         VerbRefine,
 	{"architecture", "refinement"}: VerbRefine,
 	{"triage", "reproduce"}:        VerbReproduce,

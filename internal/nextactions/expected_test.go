@@ -2,6 +2,7 @@ package nextactions
 
 import (
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -312,6 +313,78 @@ func TestEngineMoveOutOfUX(t *testing.T) {
 	}
 	if got := line(t, 13, "refinement", "- `/ai fix"); !strings.Contains(got, "🤖 Under `auto`, after a clean round, the engine") {
 		t.Errorf("fix line in Refinement = %s", got)
+	}
+}
+
+// AC-4, AC-5, AC-9 of #838: what the block says of a ticket that `/ai ux` sends, or sent, from Architecture
+// to UX, and of one that it did not.
+func TestReturnToArchitecture(t *testing.T) {
+	const (
+		round   = " 🤖 Under `auto`, after a clean round that follows your answers to the designer's questions, the engine moves the ticket by itself "
+		back    = round + "to **Architecture** (the `architect` agent runs), where `/ai ux` sends it from."
+		came    = round + "to **Architecture** (the `architect` agent runs), where `/ai ux` sent it from."
+		verdict = round + "to **Architecture** (the `architect` agent runs) on a `required` design verdict, otherwise to **Todo** (no agent runs)."
+		unknown = round + "to **Architecture** (the `architect` agent runs) on a `required` design verdict, or when `/ai ux` sent the ticket from there, otherwise to **Todo** (no agent runs)."
+		toUX    = "- `/ai ux`: move the ticket to **UX**. **Then:** the ticket goes to **UX**, and the `designer` agent runs."
+		retry   = "- `/ai retry`: run the `designer` agent again. **Then:** the ticket stays in **UX**, and the `designer` agent runs."
+		approve = "- `/ai approve`: accept the ticket as written, "
+		goes    = " **Then:** the ticket goes to **Architecture**, and the `architect` agent runs."
+	)
+	plans := func(name string) bool { return planner(name) || name == "designer" }
+	approval := func(route ApproveRoute, to, verdict string, returns bool) func(workflow.Workflow) *Approval {
+		return func(w workflow.Workflow) *Approval {
+			st, _ := w.StateByID(to)
+			return &Approval{Route: route, To: st, Verdict: verdict, Returns: returns}
+		}
+	}
+	tests := map[string]struct {
+		version  int
+		state    string
+		level    string
+		approval func(workflow.Workflow) *Approval
+		want     []string // whole lines, or a line's start when it ends with "…"
+		absent   []string
+	}{
+		"in Architecture, standard":      {version: 14, state: "architecture", level: "standard", want: []string{toUX}},
+		"in Architecture, auto":          {version: 14, state: "architecture", level: "auto", want: []string{toUX + back}},
+		"in Architecture, feature@13":    {version: 13, state: "architecture", level: "auto", absent: []string{"`/ai ux`"}},
+		"in Refinement, by the verdict":  {version: 14, state: "refinement", level: "auto", want: []string{toUX + verdict}},
+		"in UX, returning, not needed":   {version: 14, state: "ux", level: "auto", approval: approval(ApproveDesign, "architecture", "not needed", true), want: []string{approve + "which returns to **Architecture** whatever its design verdict, as `/ai ux` sent it from there." + goes + "…", retry + came}, absent: []string{"with the `", "--start"}},
+		"in UX, returning, no verdict":   {version: 14, state: "ux", level: "standard", approval: approval(ApproveDesign, "architecture", "", true), want: []string{approve + "which returns to **Architecture** whatever its design verdict, as `/ai ux` sent it from there." + goes}},
+		"in UX, returning, required":     {version: 14, state: "ux", level: "auto", approval: approval(ApproveDesign, "architecture", "required", true), want: []string{approve + "with the `required` design verdict." + goes + "…", retry + came}},
+		"in UX, returning, no interface": {version: 14, state: "ux", level: "auto", approval: approval(ApproveRefused, "", "", true), want: []string{retry + came}, absent: []string{"`/ai approve"}},
+		"in UX, by the verdict":          {version: 14, state: "ux", level: "auto", approval: approval(ApproveTo, "todo", "not needed", false), want: []string{retry + verdict}, absent: []string{"returns"}},
+		"in UX, no route":                {version: 14, state: "ux", level: "auto", want: []string{retry + unknown, "- `/ai approve`: accept the ticket as written. **Then:** the ticket goes to **Todo**…"}},
+		"in UX, no route, feature@13":    {version: 13, state: "ux", level: "auto", want: []string{retry + verdict}, absent: []string{"returns", "`/ai ux`"}},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			w, st := catState(t, workflow.Ref{Name: "feature", Version: tt.version}, tt.state)
+			tk := Ticket{Workflow: w, State: st, Open: true, Plans: plans, Autonomy: &Autonomy{Level: tt.level}}
+			if tt.approval != nil {
+				tk.Approval = tt.approval(w)
+			}
+			b := Build(tk)
+			lines := commandLines(b)
+			for _, want := range tt.want {
+				start, cut := strings.CutSuffix(want, "…")
+				if !slices.ContainsFunc(lines, func(l string) bool { return l == want || (cut && strings.HasPrefix(l, start)) }) {
+					t.Errorf("no line %q in:\n%s", want, b)
+				}
+			}
+			for _, a := range tt.absent {
+				if strings.Contains(b, a) {
+					t.Errorf("the block holds %q:\n%s", a, b)
+				}
+			}
+			if name == "in UX, no route" {
+				for _, want := range []string{"A ticket that `/ai ux` sent from **Architecture** returns there.", "So does the return of a ticket that `/ai ux` sent from **Architecture**."} {
+					if !strings.Contains(b, want) {
+						t.Errorf("the block misses %q:\n%s", want, b)
+					}
+				}
+			}
+		})
 	}
 }
 

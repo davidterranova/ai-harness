@@ -40,6 +40,9 @@ type Approval struct {
 	Requested bool
 	// UX says that ApproveDesign leads to the state where the interface is designed.
 	UX bool
+	// Returns says that `/ai ux` sent the ticket here from its design state: it goes back there once its
+	// interface is accepted, whatever its design verdict. It is also set on a refused approval.
+	Returns bool
 	// Refusal says why `/ai approve` would refuse, for ApproveRefused.
 	Refusal string
 }
@@ -145,12 +148,22 @@ func (t Ticket) engineMoves(st workflow.State) string {
 			}
 			return rank(ms[i]) < rank(ms[j])
 		})
+		back := t.returnFrom(st)
+		if back == returnSure {
+			ms = slices.DeleteFunc(ms, func(m workflow.EngineMove) bool { return !m.Design })
+		}
 		var to []string
 		for _, m := range ms {
 			target := fmt.Sprintf("to **%s** (%s)", m.To.Column, t.agentPhrase(m.To))
 			switch {
 			case m.UX:
 				target += " on a `required` UX verdict"
+			case m.Design && back == returnSure && st.ID == t.State.ID:
+				target += ", where `/ai ux` sent it from"
+			case m.Design && back == returnSure:
+				target += ", where `/ai ux` sends it from"
+			case m.Design && back == returnUnknown:
+				target += " on a `required` design verdict, or when `/ai ux` sent the ticket from there"
 			case m.Design:
 				target += " on a `required` design verdict"
 			case len(ms) > 1:
@@ -168,6 +181,31 @@ func (t Ticket) engineMoves(st workflow.State) string {
 		out += fmt.Sprintf(" 🤖 Under `auto`, when no open issue blocks it, the engine starts the ticket by itself: it goes to **%s** (%s).", m.To.Column, t.agentPhrase(m.To))
 	}
 	return out
+}
+
+// designReturn is what the block knows of a return to the design state out of a state (returnFrom).
+type designReturn int
+
+const (
+	returnNone    designReturn = iota // the ticket leaves the state by its verdicts
+	returnSure                        // `/ai ux` sends, or sent, it from its design state: it goes back there
+	returnUnknown                     // the block has no route that tells
+)
+
+// returnFrom tells whether the ticket goes back to its design state once it leaves st (TD-4 of #838). A
+// move from the design state to st is a `/ai ux`; of a ticket already in st, only the approval's route
+// knows where it came from.
+func (t Ticket) returnFrom(st workflow.State) designReturn {
+	design, ok := t.Workflow.ReturnsToDesign(st)
+	switch {
+	case !ok:
+		return returnNone
+	case t.State.ID == design.ID, t.State.ID == st.ID && t.Approval != nil && t.Approval.Returns:
+		return returnSure
+	case t.State.ID == st.ID && (t.Approval == nil || t.Approval.Route == ApproveRefused):
+		return returnUnknown
+	}
+	return returnNone
 }
 
 // startHeld tells whether open blockers keep `/ai start` from moving the ticket out of its state.
@@ -372,6 +410,9 @@ func (t Ticket) approveEntries() []entry {
 		approve = entry{key: "approve", cmd: "/ai approve", does: "accept the ticket as written.", then: t.goesTo(next)}
 		if design, gated := t.Workflow.DesignRequiredTarget(t.State); gated {
 			approve.then += fmt.Sprintf(" A `required` design verdict or a `/ai design` request sends it to **%s** instead (%s).", design.Column, t.agentPhrase(design))
+			if t.returnFrom(t.State) == returnUnknown {
+				approve.then += fmt.Sprintf(" A ticket that `/ai ux` sent from **%s** returns there.", design.Column)
+			}
 		}
 	case a.Route == ApproveRefused:
 		return nil
@@ -382,6 +423,9 @@ func (t Ticket) approveEntries() []entry {
 		}
 		if a.UX {
 			from = "with the `required` UX verdict"
+		}
+		if a.Returns && a.Verdict != "required" {
+			from = fmt.Sprintf("which returns to **%s** whatever its design verdict, as `/ai ux` sent it from there", a.To.Column)
 		}
 		approve = entry{key: "approve", cmd: "/ai approve", does: fmt.Sprintf("accept the ticket as written, %s.", from), then: t.goesTo(a.To)}
 		start = false
@@ -422,6 +466,9 @@ func (t Ticket) approveEntries() []entry {
 		e.does += " A split starts every part that no open issue blocks."
 		if design, gated := t.Workflow.DesignRequiredTarget(t.State); gated {
 			e.then += fmt.Sprintf(" A `required` design verdict sends the ticket to **%s** instead, unstarted.", design.Column)
+			if t.returnFrom(t.State) == returnUnknown {
+				e.then += fmt.Sprintf(" So does the return of a ticket that `/ai ux` sent from **%s**.", design.Column)
+			}
 		}
 	}
 	return append(out, e)
