@@ -165,6 +165,10 @@ func TestAStoppedResolveConflictsKeepsItsPartialMerge(t *testing.T) {
 		"the agent's timeout": {func(e *partialEnv) {
 			e.then(checkoutStep{do: edits(files), res: agent.Result{LastTool: &agent.ToolCall{Summary: "Edit: b.go", Ended: true}}, err: &agent.TimeoutError{Agent: "implementer", Timeout: 40 * time.Minute}})
 		}, usage.CauseTimeout, []string{"its own timeout of 40m0s", "The last tool call, `Edit: b.go`, had ended."}},
+		"the agent's timeout, short of memory (#816)": {func(e *partialEnv) {
+			e.then(checkoutStep{do: edits(files), err: &agent.TimeoutError{Agent: "implementer", Timeout: 40 * time.Minute}})
+			withMemory(e.svc, []memPlay{stalledFor(60)}, nil)
+		}, usage.CauseMemory, []string{"its own timeout of 40m0s", "⚠️ The job ran short of memory"}},
 		"a stall": {func(e *partialEnv) { e.then(stalls(files)) }, usage.CauseStalled,
 			[]string{"The agent's call stalled", "The last tool call, `Bash: go test ./internal/slow`, had not ended."}},
 		"the job deadline": {func(e *partialEnv) {

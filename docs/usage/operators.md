@@ -25,11 +25,62 @@ The engine is the `harness` binary: the one you [download from a release](../onb
 | `harness eval --agent <reviewer, refiner or implementer> [--model <alias or claude-* id>] [--effort <level>] [--harness <dir>] [--tickets 240,249] [--format <md or json>] [--dry-run] [--max-usd <n>] [--bot ai-bot]` | Replays the original runs of one agent (`--agent`, required: `reviewer`, `refiner` or `implementer`) on the closed tickets of `harness/eval/set.yaml` (or only those `--tickets` names) with a candidate configuration, and prints a report. `--model` and `--effort` override the agent's; unset, they keep what `claude.yaml` and `FORGE_REPO`'s `project.yaml` give it now. The prompts come from `--harness`, without the repository's [guidelines](configuration.md#repository-guidelines-per-agent). Each run checks the reviewed commit out in a scratch directory (removed after the run, and on an interruption), rebuilds the original task from the history before the run, runs the checks again there, and runs the candidate once with the agent's tools, turn limit and timeout, with no resume and no forge token. When the run's base was a split ticket's parent branch (`feature/<n>-…`) that has since been deleted, the base is read, as it was at the run's start, from `refs/pull/<m>/head` of the merged pull request that had this branch as its head; with no such pull request, several of them, or no commit before the run, the run is skipped with a reason that names the branch. A replayed review scores its recall of the original's confirmed blocking findings: marked `resolved` by the next round's **Previous findings**, or listed in a closed fix part opened from it unless the next round marked it `open`; a review with none scores `n/a`. The candidate's blocking findings that match no original one are listed, unscored. The refiner replays a ticket's first refinement only (the first refiner run that asked questions or refined; the set's refiner round must be 1, since the forge keeps no history of the description): its scratch directory holds the default branch as it was at the run, and its task is rebuilt from the original request kept in the description and the comments before the run (no check runs). It scores the candidate's questions against that round's: the number each asked, and which of the original's questions a candidate question matches, by the same cited ID (`FR-n`, `NFR-n`, `EC-n`, `AC-n`, `A-n`, `O-n`, `TD-n`) or else at least half of their words in common, leaving out common words; each original question matches one candidate question at most, and the match is `n/a` when either side asked none. An implementer replay takes only the ticket's first implementer run (round 1; the set refuses other rounds): it checks out the commit the merged pull request's branch started from (the common ancestor of the base branch at the run's start and `refs/pull/<n>/head`; a run without one is skipped with the reason), rebuilds the task with the code the real run uses, and scores the candidate's change by whether the project checks pass on it (run in the scratch directory without the forge token, on the unchanged tree when it changed nothing) and by its files against those the pull request's own commits changed, as "k of n" of the pull request's files (recall) and "k of m" of the candidate's (precision); the totals give both and how many runs' checks passed. The report gives, per run, the original and candidate model, effort, cost and turns, the outcome and the score, with totals for all runs, designed and undesigned tickets (a ticket is designed when its description holds a design block; one the set marks otherwise is flagged `design mismatch`). **Cost:** a run is estimated at its original's recorded cost (summed over its resumed parts; the highest known one when it has none). `--dry-run` lists the runs and the estimates and runs no agent and no check: run it first. It prepares each run's checkout (one clone per run) and removes it, so a run whose checkout fails is listed as `skipped` with the reason, and left out of the totals. It does not rebuild the tasks: a run whose task cannot be rebuilt is skipped only in the real eval. Then, before a full run, run one ticket per configuration (`--tickets <n>`) and read the report's first line, `Candidate: model …, effort …, prompts from …`: it says what really ran, which a dry run does not prove. `--harness` defaults to `$HARNESS_HOME`, and the runner image sets it to its own catalog, so under `make in-image` an alias resolves from the image's `claude.yaml` and the prompts are the image's, not the checkout's; a cached image can predate both. Pass a `claude-*` id to pin the model, and `--harness harness` to replay the checkout's prompts. `--max-usd` stops before a run whose estimate would take the spend past it; without it there is no ceiling. An open ticket, one with no run of the agent, one not in the set, an unknown alias or effort, or another agent are refused before any run. Exits 0 once the report is printed. |
 | `harness workflows [--base <rev>]` | Lists the open tickets of `FORGE_REPO` pinned to each workflow version. With `--base`, fails if a version removed since that revision still has open tickets there (ai-harness CI runs it). Other repositories are checked when they upgrade (`harness upgrade`). |
 | `harness doctor [--base <branch>] [--harness <dir>] [--project <file>]` | Runs the agents' preflight on the checkout in the current directory, with no Claude call and no credential: the sandbox, the shell prefix, `git`, the base (with `--base`), the first word of each check and the subagents' tools ([The preflight](security.md#the-preflight)). Prints one line per check and the duration; exits 1 when a check failed. |
+| `harness advise [--dir <directory>] [--platform <gitea or github>] [--default-branch <name>] [--private] [--unreadable <path>]… [--format <text or json>]` | Lists the setup improvements available to a repository, from its files on the local disk: it sends no request and changes nothing ([Setup improvements](#setup-improvements)). |
 | `harness clone [--depth N] <dir>` | Clones the job's repository (`FORGE_URL`/`FORGE_REPO`) into `<dir>` with the bot's credentials: its token, or a GitHub App's installation token minted from `FORGE_APP_ID` and `FORGE_APP_KEY`. The credentials go in a one-off header and never into the checkout, where an agent could read them. |
 | `harness claude-version [--harness <dir>]` | Prints the Claude Code CLI version the catalog pins (`cli.version` in `claude.yaml`), which the agent job (`HARNESS_INSTALL_CLAUDE`), `install.sh --claude` and the runner image install. Fails when the catalog pins none. |
 | `harness version [--json]` | The build version, as the run footer names it ([What it costs](limits-and-cost.md#what-it-costs)): the release that onboarded repositories pin for a release build, followed by `-dev.<commit>` for a build stamped with its commit (`v0.14.1-dev.abc123def456`). `onboard`, `upgrade` and `onboard-request` always name the release alone. With `--json`, prints one line, `{"version":"v0.8.1"}`: an object whose `version` field is the same string as the text output. Later releases may add fields; `version` stays. Unknown flags and extra arguments fail. |
 
 Run any of them in a dry or local way first: `validate`, `onboard --dry-run`, `upgrade --dry-run` and `digest --dry-run` change nothing.
+
+### Setup improvements
+
+`harness advise` compares the setup files of one repository with the documented setup, and lists the improvements available. It reads the files from a local directory. It sends no request, reads no `FORGE_*` variable, needs no token and no Claude credential, starts no agent and changes no file. In a checkout of the repository's default branch:
+
+```
+harness advise --platform gitea --default-branch main
+```
+
+| Flag | What it gives |
+|---|---|
+| `--dir <directory>` | The directory that holds the files, laid out as in the repository; the current one by default. It need not be a git checkout. |
+| `--format text` or `json` | The output; `text` by default. |
+| `--platform gitea` or `github` | The repository's platform. Without it, no check reads a workflow file. |
+| `--default-branch <name>` | The default branch. Without it, whether a workflow with a branch filter starts for a pull request can stay unknown. |
+| `--private` | The repository is private: the text then mentions the billed minutes of hosted runners. |
+| `--unreadable <path>` | A path that you could not read, relative to the directory; a directory covers everything under it. Repeat it for several paths. |
+
+**The files to give.** Take them from the repository's **default branch**, whose workflows are the ones that run on issues and on a schedule:
+
+- `.ai-harness/project.yaml`, on both platforms.
+- On Gitea: every `.yaml` and `.yml` file of `.gitea/workflows/`, subdirectories included. Only when the repository has no such directory, those of `.github/workflows/`.
+- On GitHub: every `.yaml` and `.yml` file of `.github/workflows/`, without its subdirectories.
+
+**A file left out counts as missing**, unless you declare it with `--unreadable`. Declare each path that you could not read, whether or not it is in the directory: for example `--unreadable .gitea/workflows/agents.yaml`, or `--unreadable .gitea/workflows` when the directory could not be listed. The checks that need it are then listed as not done, and nothing is reported as missing by mistake.
+
+**The checks**, each with its identifier:
+
+| Identifier | What it reports |
+|---|---|
+| `runners-shared` | Every label of `runners.sync` is also one of `runners.agent`, so the light jobs and the agents take each other's place ([Runners](configuration.md#runners)). |
+| `ci-workflows-unset` | `ci_workflows` is not set, and the repository has a workflow that starts for a pull request ([Reconcile when CI ends](../onboarding.md#reconcile-when-ci-ends)). |
+| `ci-workflows-unknown` | `ci_workflows` lists a name that no workflow file has. |
+| `generated-files-outdated` | A generated workflow does not have the value that `project.yaml` asks for: the names of the `workflow_run` trigger, the runner labels and container image of a job, or the time limit of the agents job. Or `project.yaml` sets `ci_workflows` or `runners.agent.timeout`, which the installed release refuses. |
+| `harness-event-missing` | A generated workflow is missing, or does not listen to an event or activity type that the installed release writes into it. |
+
+The last two compare the files with what the installed release writes, the `HARNESS_VERSION` of the generated workflows. They are not done when it cannot be told, is older than `v0.15.0`, or is newer than the command: use the binary of the installed release or a later one. The setup of ai-harness itself is written by hand, so no check applies to it.
+
+**The JSON** is one object with three fields. The text output shows the same content.
+
+- `status`:
+  - `improvements`: at least one improvement was found.
+  - `incomplete`: none was found, but a check could not be done.
+  - `none`: every check was done, and there is nothing to improve.
+- `improvements`: a list, empty when there is none. Each entry has `id` (the identifier), `found` (what the setup has), `why` (why it matters), `action` (what to do) and `docs_url` (the section that explains it). It has `min_release` only when the repository must first upgrade to that release or a later one; `action` then starts with the upgrade.
+- `unchecked`: the checks that could not be done, a list, empty when there is none. Each entry has `id` and `reason`, which names the path or the flag that is missing.
+
+An identifier is in one list at most. The identifiers, the field names, the values of `status` and the flags stay the same in later releases.
+
+**The exit code** is 0 whenever the setup could be judged, whatever the `status`. It is 1, with the error on stderr and nothing on stdout, when the directory cannot be opened, when `.ai-harness/project.yaml` is missing and not declared, or when a flag or an argument is not valid.
 
 ### Timeouts reaching Gitea from macOS
 

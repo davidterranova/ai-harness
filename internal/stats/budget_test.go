@@ -3,6 +3,7 @@ package stats
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -91,10 +92,10 @@ func TestRaisesWithoutAmountInEveryFormat(t *testing.T) {
 		t.Errorf("json total %v", total)
 	}
 	cs := csvTables(t, write(t, r, "outcome", "csv"))
-	if row := cs["outcome_total"][0]; row[len(row)-2] != "1" {
-		t.Errorf("csv total %v, want 1 before the last", row)
+	if row := cs["outcome_total"][0]; row[len(row)-3] != "1" {
+		t.Errorf("csv total %v, want 1 before failed_memory", row)
 	}
-	if h := csvHeader(t, "outcome"); h[len(h)-1] != "failed_stalled" || h[len(h)-2] != "budget_raises_without_amount" || h[len(h)-3] != "failed_never_reported" {
+	if h := csvHeader(t, "outcome"); !slices.Equal(h[len(h)-4:], []string{"failed_never_reported", "budget_raises_without_amount", "failed_memory", "failed_stalled"}) {
 		t.Errorf("csv header %v", h)
 	}
 	// Without such a raise, the cell is as before.

@@ -94,8 +94,9 @@ func (r *RunningCommand) Done() {
 	_ = os.Remove(r.request())
 }
 
-// runningCommands are the commands registered in dir.
-func runningCommands(dir string) ([]*RunningCommand, error) {
+// runningCommands are the commands registered in dir. A registration that cannot be read is logged and
+// passed over: it must not keep the other commands from being stopped.
+func runningCommands(dir string, log *slog.Logger) ([]*RunningCommand, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, err
@@ -114,7 +115,8 @@ func runningCommands(dir string) ([]*RunningCommand, error) {
 			err = json.Unmarshal(b, r)
 		}
 		if err != nil {
-			return nil, fmt.Errorf("read a registered command: %w", err)
+			log.Warn("a registered command cannot be read: it is not stopped for the job's memory", "file", e.Name(), "error", err)
+			continue
 		}
 		out = append(out, r)
 	}
@@ -177,7 +179,7 @@ func (m *memoryWatch) sample(now time.Time) {
 // stopLargest asks for the stop of the running command that holds the most memory. A command already asked,
 // or whose prefix is gone, is passed over.
 func (m *memoryWatch) stopLargest(used int64) error {
-	commands, err := runningCommands(m.dir)
+	commands, err := runningCommands(m.dir, m.log)
 	if err != nil {
 		return err
 	}

@@ -17,6 +17,7 @@ import (
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/dispatch"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/knowncauses"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/memwatch"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/project"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/stats"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/upgrade"
@@ -120,6 +121,7 @@ func (j digestJob) run(ctx context.Context) error {
 		T: j.client, Bot: j.bot, Log: j.log, Repo: j.client.Repo(), Dir: dir,
 		RunURL: j.client.RunURL(runID), RunID: runID,
 		Deadline: deadline, JobTimeout: defaultJobTimeout, MemoryLimit: memoryLimit,
+		Memory: memwatch.Files{Root: "/"},
 	}
 	return retroStep{
 		svc: svc, src: j.client, repo: repo, body: body, digest: number, to: to, serverURL: j.serverURL,

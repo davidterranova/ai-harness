@@ -206,7 +206,7 @@ func (rr *resolveRun) keepPartial(ctx context.Context, cause error) error {
 		defer cancel()
 	}
 	p := &partialRecord{V: partialVersion, Pull: rr.pr.Number, Head: rr.conflicted, Base: rr.merging.Base,
-		Cause: string(causeOf(cause)), Stop: commitStop(stopSentence(s, cause), cause), Unresolved: []string{}}
+		Cause: string(r.causeOf(cause)), Stop: commitStop(stopSentence(s, cause), cause), Unresolved: []string{}}
 	last := r.spent.LastTool
 	var quiet *agent.StalledError
 	if errors.As(cause, &quiet) && quiet.Last != nil {

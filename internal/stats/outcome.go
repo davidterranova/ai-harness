@@ -148,15 +148,16 @@ func total(by map[string]int) int {
 }
 
 // causeKeys are the keys of FailedByCause, here and on TicketRow, in the order they are shown: the
-// causes, NotRecorded, the keys of a cause no record tells (missingCauseKeys), then newCauseKeys.
-func causeKeys() []string { return slices.Concat(firstCauseKeys(), missingCauseKeys, newCauseKeys) }
+// causes, NotRecorded, the keys of a cause no record tells (missingCauseKeys), then the causes added since
+// (lateCauseKeys).
+func causeKeys() []string { return slices.Concat(firstCauseKeys(), missingCauseKeys, lateCauseKeys) }
 
-// firstCauseKeys are the keys of FailedByCause before missingCauseKeys: the causes that are not in
-// newCauseKeys, then NotRecorded.
+// firstCauseKeys are the keys of FailedByCause before missingCauseKeys: the causes but
+// lateCauseKeys, then NotRecorded.
 func firstCauseKeys() []string {
 	out := make([]string, 0, len(usage.Causes)+1)
 	for _, c := range usage.Causes {
-		if !slices.Contains(newCauseKeys, string(c)) {
+		if !slices.Contains(lateCauseKeys, string(c)) {
 			out = append(out, string(c))
 		}
 	}
@@ -167,9 +168,9 @@ func firstCauseKeys() []string {
 // order, so that the columns before them keep their positions.
 var missingCauseKeys = []string{OlderEngine, NeverReported}
 
-// newCauseKeys are the causes added after the CSV's columns were released (#813), in their order: their
-// columns come last, so that no earlier one moves.
-var newCauseKeys = []string{string(usage.CauseStalled)}
+// lateCauseKeys are the causes added after the CSV had its other columns, which they follow in the order
+// they were added (#816, #813), so that no earlier column moves.
+var lateCauseKeys = []string{string(usage.CauseMemory), string(usage.CauseStalled)}
 
 // causeKey is the key a failed run counts under in FailedByCause.
 func causeKey(run Run) string {
@@ -791,7 +792,7 @@ func (o Outcomes) csv() [][]string {
 	// Appended after the last column, so that the columns before keep their positions.
 	header = append(header, causeColumns(missingCauseKeys)...)
 	header = append(header, "budget_raises_without_amount")
-	header = append(header, causeColumns(newCauseKeys)...)
+	header = append(header, causeColumns(lateCauseKeys)...)
 	out := [][]string{header}
 	row := func(table string, r Outcome) []string {
 		n := strconv.Itoa
@@ -802,7 +803,7 @@ func (o Outcomes) csv() [][]string {
 		cells = append(cells, n(r.Commands()), countPairs(r.CommandsByVerb), n(r.RefusedCommands()), countPairs(r.RefusedByVerb), n(r.CommandTickets))
 		cells = append(cells, causeCounts(r.FailedByCause, missingCauseKeys)...)
 		cells = append(cells, n(r.BudgetRaisesWithoutAmount))
-		return append(cells, causeCounts(r.FailedByCause, newCauseKeys)...)
+		return append(cells, causeCounts(r.FailedByCause, lateCauseKeys)...)
 	}
 	for _, r := range o.ByAgent {
 		out = append(out, row("outcome_by_agent", r))

@@ -116,17 +116,20 @@ func TestTheExistingFieldsAndColumnsKeepTheirPlace(t *testing.T) {
 	durations := []string{"duration_s", "runs_without_duration"}
 	ticket := slices.Concat([]string{"budget_today"}, durations, []string{"opened_at", "closed_at", "time_to_close_s"})
 	causes := []string{"failed_turn_limit", "failed_timeout", "failed_job_deadline", "failed_checks", "failed_report", "failed_cannot_start", "failed_other",
-		"failed_not_recorded", "failed_older_engine", "failed_never_reported", "failed_stalled"}
+		"failed_not_recorded", "failed_older_engine", "failed_never_reported", "failed_memory", "failed_stalled"}
+	// The fields of #816, which the totals by model do not have either.
+	memory := []string{"memory_peak_bytes", "memory_limit_bytes", "memory_scope", "memory_pressure_s"}
+	durations = append(durations, memory...)
 	tests := map[string]struct {
 		got, base, after []string
 	}{
-		"json ticket":      {jsonRowKeys(t, "tickets"), baseTicket, append(slices.Clone(ticket), "failed_by_cause")},
-		"json over budget": {jsonRowKeys(t, "over_budget"), baseTicket, append(slices.Clone(ticket), "failed_by_cause")},
+		"json ticket":      {jsonRowKeys(t, "tickets"), baseTicket, slices.Concat(ticket, []string{"failed_by_cause"}, memory)},
+		"json over budget": {jsonRowKeys(t, "over_budget"), baseTicket, slices.Concat(ticket, []string{"failed_by_cause"}, memory)},
 		"json agent":       {jsonRowKeys(t, "by_agent"), baseTotal, durations},
 		"json workflow":    {jsonRowKeys(t, "by_workflow"), baseTotal, durations},
 		"json week":        {jsonRowKeys(t, "by_week"), baseTotal, durations},
 		"json model":       {jsonRowKeys(t, "by_model"), baseTotal, nil},
-		"csv ticket":       {csvHeader(t, "ticket"), baseTicketCSV, slices.Concat(ticket, causes)},
+		"csv ticket":       {csvHeader(t, "ticket"), baseTicketCSV, slices.Concat(ticket, causes, memory)},
 		"csv agent":        {csvHeader(t, "agent"), baseTotalCSV, durations},
 		"csv workflow":     {csvHeader(t, "workflow"), baseTotalCSV, durations},
 		"csv week":         {csvHeader(t, "week"), baseTotalCSV, durations},

@@ -160,6 +160,19 @@ func WriteHookState(path string, st HookOutcome) error {
 	return nil
 }
 
+// The names of the settings, of the Stop hook's configuration and of its state in the call's directory.
+const (
+	hookSettingsFile = "settings.json"
+	hookConfigFile   = "hook.json"
+	hookStateFile    = "state.json"
+)
+
+// callFiles are the engine's files in the call's directory, as patterns: all it holds but the CLI's
+// temporary directory. No Write or Edit of the agent may change them (tempDenied), so a new file of the
+// engine there needs its name here.
+var callFiles = []string{hookSettingsFile, hookConfigFile, hookStateFile, hookLockFile, SandboxPrefixConfig, ShellPrefixScript,
+	runningPrefix + "*", stopRecordPrefix + "*"}
+
 // hookFiles are the per-call files of the engine, in a directory of their own outside the checkout: the
 // --settings file, and with a Stop hook its configuration and state, with the job's sandbox the
 // sandbox configuration of the shell prefix and the CLI's temporary directory.
@@ -190,11 +203,11 @@ func writeHookFiles(ctx context.Context, req Request, exe string, sb *HookSandbo
 	if err != nil {
 		return nil, err
 	}
-	dir, err := os.MkdirTemp(tmp, engineFilePrefix+"hook-*") // mode 0700
+	dir, err := os.MkdirTemp(tmp, callDirPrefix+"*") // mode 0700
 	if err != nil {
 		return nil, fmt.Errorf("make the stop hook's directory of agent %s: %w", req.Agent.Name, err)
 	}
-	h := &hookFiles{dir: dir, settings: filepath.Join(dir, "settings.json"), state: filepath.Join(dir, "state.json"), hook: req.StopHook != nil}
+	h := &hookFiles{dir: dir, settings: filepath.Join(dir, hookSettingsFile), state: filepath.Join(dir, hookStateFile), hook: req.StopHook != nil}
 	if err := h.write(ctx, req, exe, sb); err != nil {
 		h.remove()
 		return nil, fmt.Errorf("write the stop hook of agent %s: %w", req.Agent.Name, err)
@@ -208,7 +221,7 @@ func (h *hookFiles) write(ctx context.Context, req Request, exe string, sb *Hook
 		return err
 	}
 	settings := map[string]any{}
-	hookConfig := filepath.Join(h.dir, "hook.json")
+	hookConfig := filepath.Join(h.dir, hookConfigFile)
 	if sb != nil {
 		withBase := *sb
 		withBase.Base = req.Base

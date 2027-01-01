@@ -5,6 +5,7 @@
 package version
 
 import (
+	"fmt"
 	"regexp"
 	"strconv"
 )
@@ -14,6 +15,9 @@ import (
 // commit on main, which is tagged, and the tag publishes the release (.gitea/workflows/release.yaml, tag.yaml, image.yaml,
 // docs/releases.md).
 const Version = "v0.26.0"
+
+// RepoURL is the address of the repository of the harness, whose tags are the releases.
+const RepoURL = "https://git.cbx95.kitesize.fr/homelab/ai-harness"
 
 // Commit is the commit the build was made from, set only by the linker
 // (-X git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/version.Commit=<commit>): `make build`, `make image`
@@ -72,6 +76,15 @@ func Parse(s string) (Parsed, bool) {
 		n[i] = v
 	}
 	return Parsed{Major: n[0], Minor: n[1], Patch: n[2], Commit: m[4]}, true
+}
+
+// String is the build version as Parse reads it.
+func (p Parsed) String() string {
+	s := fmt.Sprintf("v%d.%d.%d", p.Major, p.Minor, p.Patch)
+	if p.Commit != "" {
+		s += devSuffix + p.Commit
+	}
+	return s
 }
 
 // Compare orders p and q: -1, 0 or +1. The release numbers come first; for the same release, a stamped

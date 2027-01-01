@@ -133,9 +133,10 @@ func (s *Service) Retro(ctx context.Context, digest int64, in RetroInput, dryRun
 	defer closeTexts()
 	a, err := s.Agents.Agent(RetroAgent)
 	if err != nil {
-		return s.retroFailed(ctx, digest, nil, nil, fmt.Errorf("agent %s: %w", RetroAgent, err), dryRun)
+		return s.retroFailed(ctx, digest, nil, nil, nil, fmt.Errorf("agent %s: %w", RetroAgent, err), dryRun)
 	}
-	g := &resumeGate{never: retroNoResume}
+	g := &resumeGate{never: retroNoResume, memory: s.newMemory()}
+	defer func() { s.logMemory(digest, a.Name, g) }()
 	var total agent.Result
 	t := retroTask(in, digest)
 	session := ""
@@ -150,7 +151,7 @@ func (s *Service) Retro(ctx context.Context, digest int64, in RetroInput, dryRun
 		total.Text, total.SessionID = res.Text, res.SessionID
 		session = res.SessionID
 		if err != nil {
-			return s.retroFailed(ctx, digest, &a, ran(g, total), err, dryRun)
+			return s.retroFailed(ctx, digest, &a, g, ran(g, total), err, dryRun)
 		}
 		var problems []string
 		rep, problems = parseRetroReport(res.Text)
@@ -158,12 +159,12 @@ func (s *Service) Retro(ctx context.Context, digest int64, in RetroInput, dryRun
 			break
 		}
 		if attempt == MaxAttempts {
-			return s.retroFailed(ctx, digest, &a, &total, fmt.Errorf("the agent gave no usable report: %s", strings.Join(problems, " ")), dryRun)
+			return s.retroFailed(ctx, digest, &a, g, &total, ofWork(fmt.Errorf("the agent gave no usable report: %s", strings.Join(problems, " "))), dryRun)
 		}
 		t = fixedTask(followUpPart, strings.Join(problems, "\n")+"\n\n"+retroRetry)
 	}
 	out := RetroResult{Report: strings.TrimSpace(total.Text), Dropped: rep.dropped}
-	u := s.retroUsage(digest)
+	u := s.retroUsage(digest).measuredBy(g)
 	if rep.none {
 		out.Action, out.Reason = RetroNone, rep.reason
 		out.Comment = fmt.Sprintf("🔁 **Weekly retro**: no change proposed. %s\n\n%s", rep.reason, s.closing(u, a, total, usage.OK))
@@ -184,7 +185,7 @@ func (s *Service) Retro(ctx context.Context, digest int64, in RetroInput, dryRun
 	if !dryRun {
 		is, err := s.T.CreateIssue(ctx, rep.title, out.Body, nil)
 		if err != nil {
-			f := s.retroFailed(ctx, digest, &a, &total, fmt.Errorf("open the proposed issue “%s”: %w", oneLine(rep.title), err), dryRun)
+			f := s.retroFailed(ctx, digest, &a, g, &total, fmt.Errorf("open the proposed issue “%s”: %w", oneLine(rep.title), err), dryRun)
 			f.Report, f.Title, f.Body, f.Dropped = out.Report, out.Title, out.Body, out.Dropped
 			return f
 		}
@@ -215,7 +216,7 @@ func ran(g *resumeGate, total agent.Result) *agent.Result {
 // retroFailed is the result of a failed retro, with its comment: the failure, then the footer and the
 // usage record of what the run used when a is set and res is not nil (FR-10, FR-11). It is never
 // deferred: the record has no reset time (AC-16).
-func (s *Service) retroFailed(ctx context.Context, digest int64, a *agent.Agent, res *agent.Result, err error, dryRun bool) RetroResult {
+func (s *Service) retroFailed(ctx context.Context, digest int64, a *agent.Agent, g *resumeGate, res *agent.Result, err error, dryRun bool) RetroResult {
 	name := RetroAgent
 	if a != nil {
 		name = a.Name
@@ -228,7 +229,7 @@ func (s *Service) retroFailed(ctx context.Context, digest int64, a *agent.Agent,
 	}
 	if a != nil && res != nil {
 		out.Report = strings.TrimSpace(res.Text)
-		out.Comment += "\n\n" + s.closing(s.retroUsage(digest).failedWith(err), *a, *res, usage.Failed)
+		out.Comment += "\n\n" + s.closing(s.retroUsage(digest).failedWith(g, err), *a, *res, usage.Failed)
 	}
 	return s.retroComment(ctx, digest, out, dryRun)
 }
