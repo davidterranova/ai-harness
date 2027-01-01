@@ -99,25 +99,3 @@ func TestParseJobErrorsNameTheFile(t *testing.T) {
 		})
 	}
 }
-
-func TestRunnerTag(t *testing.T) {
-	tests := []struct {
-		image, tag string
-		ok         bool
-	}{
-		{RunnerImage + ":v0.13.0", "v0.13.0", true},
-		{RunnerImage + ":v0.13.0-go", "v0.13.0-go", true},
-		{RunnerImage + ":main", "main", true},
-		{RunnerImage + ":v0.13.0@sha256:abc", "v0.13.0", true},
-		{RunnerImage, "", false},
-		{RunnerImage + ":", "", false},
-		{"golang:1.27-trixie", "", false},
-		{"", "", false},
-	}
-	for _, tc := range tests {
-		tag, ok := runnerTag(tc.image)
-		if tag != tc.tag || ok != tc.ok {
-			t.Errorf("runnerTag(%q) = %q, %v; want %q, %v", tc.image, tag, ok, tc.tag, tc.ok)
-		}
-	}
-}

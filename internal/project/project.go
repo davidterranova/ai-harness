@@ -835,6 +835,15 @@ func checkCIWorkflow(n yaml.Node, before []string) error {
 		return fmt.Errorf("must be the name of a workflow, not %s", describe(n))
 	case n.ShortTag() != "!!str":
 		return fmt.Errorf("%s is not a string: quote it", name)
+	case slices.Contains(before, name):
+		return fmt.Errorf("%q is listed twice", name)
+	}
+	return CheckCIWorkflowName(name)
+}
+
+// CheckCIWorkflowName refuses a workflow name that ci_workflows cannot hold.
+func CheckCIWorkflowName(name string) error {
+	switch {
 	case strings.TrimSpace(name) == "":
 		return fmt.Errorf("must be the name of a workflow, not the empty name %q", name)
 	case strings.ContainsFunc(name, func(r rune) bool { return unicode.IsControl(r) || r == '\u2028' || r == '\u2029' }):
@@ -843,8 +852,6 @@ func checkCIWorkflow(n yaml.Node, before []string) error {
 		return fmt.Errorf(`%q holds a character of a filter pattern (*, ?, +, [, ], \ or a leading !): rename the workflow to list it`, name)
 	case slices.ContainsFunc(engineWorkflows, func(w string) bool { return strings.EqualFold(w, strings.TrimSpace(name)) }):
 		return fmt.Errorf("%q is a workflow of the harness, which must not start itself", name)
-	case slices.Contains(before, name):
-		return fmt.Errorf("%q is listed twice", name)
 	}
 	return nil
 }

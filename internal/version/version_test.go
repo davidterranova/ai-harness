@@ -68,6 +68,9 @@ func TestParse(t *testing.T) {
 			if ok != tt.ok || got != tt.want {
 				t.Errorf("Parse(%q) = %+v, %t; want %+v, %t", tt.in, got, ok, tt.want, tt.ok)
 			}
+			if ok && got.String() != tt.in {
+				t.Errorf("String of %q = %q", tt.in, got)
+			}
 		})
 	}
 }

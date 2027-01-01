@@ -139,13 +139,10 @@ func (c *Client) FileContent(ctx context.Context, ref, path string) (string, str
 	return string(raw), f.SHA, nil
 }
 
-// workflowDirs are the directories Gitea reads workflows from by default (its WORKFLOW_DIRS setting):
-// it uses the first one that the branch has, even when that one holds no workflow.
-var workflowDirs = []string{".gitea/workflows", ".github/workflows"}
-
-// WorkflowFiles reads the workflow files of a branch, those of subdirectories included, as Gitea does.
+// WorkflowFiles reads the workflow files of a branch, those of subdirectories included, by the rule of
+// forge.WorkflowDirsOf.
 func (c *Client) WorkflowFiles(ctx context.Context, branch string) ([]forge.WorkflowFile, error) {
-	for _, dir := range workflowDirs {
+	for _, dir := range forge.WorkflowDirsOf(forge.KindGitea).Paths {
 		paths, err := c.filesUnder(ctx, branch, dir)
 		if errors.Is(err, forge.ErrNotFound) {
 			continue

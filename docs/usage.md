@@ -90,6 +90,7 @@ This is the guide to working with the ai-harness day to day: how a ticket moves,
   - [CI workflows](usage/configuration.md#ci-workflows)
 - **[For operators and maintainers](usage/operators.md)**: the `harness` commands, the Makefile targets and the opt-in test suites.
   - [Operator commands](usage/operators.md#operator-commands)
+    - [Setup improvements](usage/operators.md#setup-improvements)
     - [Timeouts reaching Gitea from macOS](usage/operators.md#timeouts-reaching-gitea-from-macos)
     - [Makefile targets (this repository)](usage/operators.md#makefile-targets-this-repository)
   - [Opt-in test suites](usage/operators.md#opt-in-test-suites)
