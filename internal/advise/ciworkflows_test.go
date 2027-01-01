@@ -109,6 +109,8 @@ func TestCIWorkflowsUnset(t *testing.T) {
 
 		{"EC-8 broken YAML", "", map[string]string{giteaDir + "a.yaml": "on: [push"}, gitea, StatusIncomplete, []string{"the triggers of .gitea/workflows/a.yaml could not be read"}, nil},
 		{"EC-8 with a certain finding", "", map[string]string{giteaDir + "a.yaml": "on: 3", giteaDir + "b.yaml": "name: ci\n" + onPull}, gitea, StatusImprovements, []string{"ci (", "Not compared: the triggers of .gitea/workflows/a.yaml"}, nil},
+		{"TD-5 harness.yaml declared, whose trigger the upgrade overwrites", "", map[string]string{giteaDir + "a.yaml": "name: ci\n" + onPull}, unreadable(gitea, ".gitea/workflows/harness.yaml"), StatusImprovements, []string{"ci (", "Not compared: .gitea/workflows/harness.yaml was declared"}, []string{"already has"}},
+		{"TD-5 harness.yaml with triggers that cannot be read", "", map[string]string{giteaDir + "a.yaml": "name: ci\n" + onPull, giteaDir + "harness.yaml": "on: 3\n"}, gitea, StatusImprovements, []string{"ci (", "Not compared: the triggers of .gitea/workflows/harness.yaml could not be read"}, []string{"already has"}},
 
 		{"AC-40 a base branch that is not known", "", map[string]string{giteaDir + "a.yaml": "on:\n  pull_request:\n    branches: [main]\n"}, noBranch, StatusIncomplete, []string{"a.yaml", "pull_request.branches (main)", "--default-branch"}, nil},
 		{"AC-40 without the filter", "", map[string]string{giteaDir + "a.yaml": onPull}, noBranch, StatusImprovements, nil, nil},

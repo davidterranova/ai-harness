@@ -2,6 +2,7 @@ package workflowfile
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -51,7 +52,10 @@ func Jobs(content string) (map[string]Job, error) {
 }
 
 // Env is the value of a variable of the job's env, as written; empty when it is not set there.
-func (j Job) Env(name string) string { return j.env[name].Value }
+func (j Job) Env(name string) string {
+	n := j.env[name]
+	return resolve(&n).Value
+}
 
 // The keys of a job that Written shows.
 const (
@@ -74,12 +78,18 @@ func (j Job) Written(key string) string {
 	return strings.Join(strings.Fields(string(out)), " ")
 }
 
-// inFlow is a copy of a node in flow style, without its comments and with its aliases resolved.
-func inFlow(n *yaml.Node) *yaml.Node {
+// inFlow is a copy of a node in flow style, without its comments and with its aliases resolved. within are
+// the nodes that hold it: an alias of one of them has no end, so it stays as written.
+func inFlow(n *yaml.Node, within ...*yaml.Node) *yaml.Node {
+	alias := n.Value
 	n = resolve(n)
+	if slices.Contains(within, n) {
+		return &yaml.Node{Kind: yaml.ScalarNode, Value: "*" + alias}
+	}
 	out := &yaml.Node{Kind: n.Kind, Tag: n.Tag, Value: n.Value, Style: n.Style | yaml.FlowStyle}
+	within = append(slices.Clone(within), n)
 	for _, c := range n.Content {
-		out.Content = append(out.Content, inFlow(c))
+		out.Content = append(out.Content, inFlow(c, within...))
 	}
 	return out
 }
@@ -96,7 +106,7 @@ func (j Job) RunsOn() ([]string, error) {
 	case yaml.SequenceNode:
 		out := make([]string, 0, len(n.Content))
 		for _, c := range n.Content {
-			if c.Kind != yaml.ScalarNode {
+			if c = resolve(c); c.Kind != yaml.ScalarNode {
 				return nil, fmt.Errorf("line %d: a label must be a string", c.Line)
 			}
 			out = append(out, c.Value)
@@ -117,7 +127,7 @@ func (j Job) Container() (image, options string, err error) {
 		return n.Value, "", nil
 	case yaml.MappingNode:
 		for i := 0; i+1 < len(n.Content); i += 2 {
-			switch value := n.Content[i+1].Value; n.Content[i].Value {
+			switch value := resolve(n.Content[i+1]).Value; n.Content[i].Value {
 			case "image":
 				image = value
 			case "options":

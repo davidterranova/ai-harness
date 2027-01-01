@@ -58,6 +58,11 @@ func TestGeneratedFilesOutdated(t *testing.T) {
 		{name: "the time limit of a release that has no key for it", release: "v0.21.0", change: replacing("agents.yaml", "timeout-minutes: 55", "timeout-minutes: 90"), want: StatusNone},
 		{name: "the limits of the light jobs are not compared", change: replacing("harness.yaml", "timeout-minutes: 10", "timeout-minutes: 20"), want: StatusNone},
 
+		{name: "the same values as YAML aliases", change: func(t *testing.T, fsys fstest.MapFS) {
+			settingAfter("agent: {runs_on: agent}", "agent: {runs_on: agent, container: 'golang:1.27'}")(t, fsys)
+			replacing("agents.yaml", "jobs:\n", "x-label: &l agent\nx-image: &img golang:1.27\njobs:\n")(t, fsys)
+			replacing("agents.yaml", "runs-on: agent\n", "runs-on: [*l]\n    container: {image: *img}\n")(t, fsys)
+		}, want: StatusNone},
 		{name: "a group of runners", change: replacing("agents.yaml", "runs-on: agent", "runs-on: {group: big}"), want: StatusImprovements, mentions: []string{"is {group: big}, but runners.agent asks for agent"}},
 		{name: "a job that is missing", change: replacing("agents.yaml", "  plan:\n", "  renamed:\n"), want: StatusImprovements, mentions: []string{".gitea/workflows/agents.yaml has no job plan, which " + version.Version + " writes"}},
 		{name: "a control character is quoted", change: replacing("harness.yaml", "runs-on: light", `runs-on: "a\e[31m"`), want: StatusImprovements, mentions: []string{`"a\x1b[31m"`}, omits: []string{"\x1b"}},

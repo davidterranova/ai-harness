@@ -82,3 +82,20 @@ func TestWritten(t *testing.T) {
 		t.Errorf("RunsOn of an alias = %q, %v", got, err)
 	}
 }
+
+// TestWrittenAliases: the aliases inside a value are resolved, save one of a value that holds it, which has
+// no end and stays an alias one level down.
+func TestWrittenAliases(t *testing.T) {
+	for runsOn, want := range map[string]string{
+		"{group: &g big, labels: [*g]}": "{group: big, labels: [big]}",
+		"&a [x, *a]":                    "[x, [x, '*a']]",
+	} {
+		jobs, err := Jobs("jobs:\n  j:\n    runs-on: " + runsOn + "\n")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := jobs["j"].Written(KeyRunsOn); got != want {
+			t.Errorf("Written of %s = %s, want %s", runsOn, got, want)
+		}
+	}
+}

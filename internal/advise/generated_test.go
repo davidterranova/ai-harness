@@ -66,31 +66,36 @@ func edit(t *testing.T, fsys fstest.MapFS, file, old, replacement string) {
 	fsys[file] = &fstest.MapFile{Data: []byte(strings.Replace(string(f.Data), old, replacement, 1))}
 }
 
-// tableDifferences compares what a release renders with the table of what it writes, both ways. It names
-// each event, type or job that only one of them has.
-func tableDifferences(t *testing.T, fsys fstest.MapFS, dir string, release string) []string {
+// tableDifferences compares what a release renders with a table of what it writes, both ways. It names each
+// event, type or job that only one of them has. The templates of today may write for the release what came
+// after it: that is no difference when the table dates it so, at the latest to the release that follows
+// version.Version, which is the one these templates will be in.
+func tableDifferences(t *testing.T, table []writtenFile, fsys fstest.MapFS, dir string, release string) []string {
 	t.Helper()
 	installed, ok := version.Parse(release)
 	if !ok {
 		t.Fatalf("%s is not a release", release)
 	}
-	var want, got []string
-	for _, f := range written {
-		if !f.after.in(installed) {
-			continue
+	next, _ := version.Parse(version.Version)
+	next.Patch++
+	var want, later, got []string
+	add := func(item string, file, own since) {
+		switch {
+		case file.in(installed) && own.in(installed):
+			want = append(want, item)
+		case file.in(next) && own.in(next):
+			later = append(later, item)
 		}
+	}
+	for _, f := range table {
 		for _, e := range f.events {
-			if e.after.in(installed) {
-				want = append(want, fmt.Sprintf("%s: event %s", f.name, e.name))
-				for _, activity := range e.types {
-					want = append(want, fmt.Sprintf("%s: event %s: type %s", f.name, e.name, activity))
-				}
+			add(fmt.Sprintf("%s: event %s", f.name, e.name), f.after, e.after)
+			for _, activity := range e.types {
+				add(fmt.Sprintf("%s: event %s: type %s", f.name, e.name, activity), f.after, e.after)
 			}
 		}
 		for _, j := range f.jobs {
-			if j.after.in(installed) {
-				want = append(want, fmt.Sprintf("%s: job %s", f.name, j.id))
-			}
+			add(fmt.Sprintf("%s: job %s", f.name, j.id), f.after, j.after)
 		}
 	}
 	for p, file := range fsys {
@@ -127,7 +132,7 @@ func tableDifferences(t *testing.T, fsys fstest.MapFS, dir string, release strin
 		}
 	}
 	for _, g := range got {
-		if !slices.Contains(want, g) {
+		if !slices.Contains(want, g) && !slices.Contains(later, g) {
 			out = append(out, "only in the templates: "+g)
 		}
 	}
@@ -137,31 +142,61 @@ func tableDifferences(t *testing.T, fsys fstest.MapFS, dir string, release strin
 
 // TestTheTableIsWhatTheTemplatesWrite: an event, a type or a job added to a template of internal/onboard,
 // or removed from one, needs the same change in the table `written` (AC-29, NFR-7). The two are compared
-// both ways for a release after all the others, so that what waits for the next release counts. For an
-// older one, the templates of today may write more than that release did, and the table says so.
+// both ways, for the current release, for older ones, and for one after all the others, where every row
+// counts.
 func TestTheTableIsWhatTheTemplatesWrite(t *testing.T) {
 	for _, p := range []forge.Platform{memory(), hostedLike{}} {
 		dir := p.CIDir() + "/workflows/"
 		for _, release := range []string{"v0.15.2", "v0.21.0", version.Version, afterAll} {
 			t.Run(p.Kind()+" "+release, func(t *testing.T) {
-				for _, d := range tableDifferences(t, rendered(t, p, release, separate), dir, release) {
-					if release != afterAll && strings.HasPrefix(d, "only in the templates") {
-						continue
-					}
+				for _, d := range tableDifferences(t, written, rendered(t, p, release, separate), dir, release) {
 					t.Errorf("%s (the table is `written`, in generated.go)", d)
 				}
 			})
 		}
 	}
-	t.Run("an event that the table lacks is named", func(t *testing.T) {
-		fsys := rendered(t, memory(), version.Version, separate)
-		edit(t, fsys, giteaDir+"agents.yaml", "on:\n", "on:\n  milestone:\n    types: [created]\n")
-		edit(t, fsys, giteaDir+"harness.yaml", "types: [closed]", "types: [closed, edited]")
-		want := []string{"only in the templates: agents: event milestone", "only in the templates: agents: event milestone: type created", "only in the templates: harness: event pull_request: type edited"}
-		if got := tableDifferences(t, fsys, giteaDir, version.Version); !slices.Equal(got, want) {
-			t.Errorf("differences = %q, want %q", got, want)
-		}
-	})
+}
+
+// TestTableDifferences: an event or a type that the templates gain is named until the table has its row,
+// dated to the current release, the last one that does not write it. A later date would hide it from every
+// release up to that one, so it is named too.
+func TestTableDifferences(t *testing.T) {
+	const event, activity = "only in the templates: agents: event milestone", "only in the templates: agents: event milestone: type created"
+	current, _ := version.Parse(version.Version)
+	current.Patch++
+	tooLate := since(current.String())
+	row := func(after since) []writtenEvent {
+		return []writtenEvent{{name: "milestone", types: []string{"created"}, after: after}}
+	}
+	tests := []struct {
+		name, release string
+		rows          []writtenEvent // added to those of agents.yaml
+		want          []string
+	}{
+		{"no row", version.Version, nil, []string{event, activity}},
+		{"no row, an older release", "v0.21.0", nil, []string{event, activity}},
+		{"a row for the next release", version.Version, row(version.Version), nil},
+		{"a row for the next release, an older one", "v0.21.0", row(version.Version), nil},
+		{"a row for the next release, which counts then", afterAll, row(version.Version), nil},
+		{"a row dated too late", version.Version, row(tooLate), []string{event, activity}},
+		{"a row without the type", version.Version, []writtenEvent{{name: "milestone", after: version.Version}}, []string{activity}},
+		{"a row that the templates lack", version.Version, append(row(""), writtenEvent{name: "gone"}), []string{"only in the table: agents: event gone"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fsys := rendered(t, memory(), tt.release, separate)
+			edit(t, fsys, giteaDir+"agents.yaml", "on:\n", "on:\n  milestone:\n    types: [created]\n")
+			table := slices.Clone(written)
+			for i, f := range table {
+				if f.name == agentsFile {
+					table[i].events = slices.Concat(f.events, tt.rows)
+				}
+			}
+			if got := tableDifferences(t, table, fsys, giteaDir, tt.release); !slices.Equal(got, tt.want) {
+				t.Errorf("differences = %q, want %q", got, tt.want)
+			}
+		})
+	}
 }
 
 // generatedCase is a rendered setup, changed, and what a check says of it.
@@ -350,6 +385,11 @@ func TestDeclaredSetups(t *testing.T) {
 			map[ID]string{CIWorkflowsUnknown: dir, GeneratedFilesOutdated: dir, HarnessEventMissing: dir}},
 		{"AC-33 project.yaml", separate, replacing("agents.yaml", "  pull_request_review_comment:\n    types: [created]\n", ""), []string{ProjectFile}, StatusImprovements, []ID{HarnessEventMissing},
 			map[ID]string{RunnersShared: ProjectFile, CIWorkflowsUnset: ProjectFile, CIWorkflowsUnknown: ProjectFile, GeneratedFilesOutdated: ProjectFile}},
+		{"AC-24 project.yaml with an unknown key", separate, func(t *testing.T, fsys fstest.MapFS) {
+			replacing("agents.yaml", "  pull_request_review_comment:\n    types: [created]\n", "")(t, fsys)
+			settingAfter(separate, separate+"nope: 1\n")(t, fsys)
+		}, nil, StatusImprovements, []ID{HarnessEventMissing},
+			map[ID]string{RunnersShared: "nope", CIWorkflowsUnset: "nope", CIWorkflowsUnknown: "nope", GeneratedFilesOutdated: "nope"}},
 		{"AC-35 both", separate, nil, []string{ProjectFile, dir}, StatusIncomplete, nil,
 			map[ID]string{RunnersShared: ProjectFile, CIWorkflowsUnset: ProjectFile, CIWorkflowsUnknown: ProjectFile, GeneratedFilesOutdated: ProjectFile, HarnessEventMissing: dir}},
 	}
