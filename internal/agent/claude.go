@@ -481,7 +481,10 @@ func (c *ClaudeCLI) Run(ctx context.Context, req Request) (Result, error) {
 	}
 	defer hook.remove()
 	in.Settings = hook.settingsPath()
-	res, err := c.run(ctx, bin, req, in, hook.tmpDir())
+	watch := newCallWatch(hook, req.Log)
+	stop := watch.start()
+	res, err := c.run(ctx, bin, req, in, hook.tmpDir(), watch)
+	stop()
 	res.StopHook = hook.outcome()
 	return res, err
 }
@@ -500,8 +503,9 @@ func (c *ClaudeCLI) checkGeneralBash(req Request) error {
 	return nil
 }
 
-// run runs the CLI once with the input files in, within ctx, the call's own context.
-func (c *ClaudeCLI) run(ctx context.Context, bin string, req Request, in InputFiles, tmp string) (Result, error) {
+// run runs the CLI once with the input files in, within ctx, the call's own context. watch, nil without a
+// sandbox, gets the Bash commands of the stream.
+func (c *ClaudeCLI) run(ctx context.Context, bin string, req Request, in InputFiles, tmp string, watch *callWatch) (Result, error) {
 	args := Args(req, in)
 	if err := checkArgs(args); err != nil {
 		return Result{}, err
@@ -533,8 +537,11 @@ func (c *ClaudeCLI) run(ctx context.Context, bin string, req Request, in InputFi
 	}
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	if c.Transcript != nil {
-		tw := &transcriptWriter{out: c.Transcript, agent: req.Agent.Name}
+	if c.Transcript != nil || watch != nil {
+		tw := &transcriptWriter{out: c.Transcript, agent: req.Agent.Name, ran: watch.ran}
+		if tw.out == nil {
+			tw.out = io.Discard
+		}
 		cmd.Stdout = io.MultiWriter(&stdout, tw)
 		defer tw.flush()
 	}

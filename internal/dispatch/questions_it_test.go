@@ -48,7 +48,7 @@ func newITCLI(t *testing.T, a agent.Agent, checkout string) *agent.ClaudeCLI {
 	}
 	sb := claudeit.Start(t, checkout, cred, cli.Auth == agent.AuthOAuthToken)
 	cli.HookExe = sb.Exe
-	cli.HookSandbox = &agent.HookSandbox{Policy: sb.Policy, Socket: sb.Socket, RunDir: sb.RunDir, Bwrap: sb.Bwrap, HostTmp: sb.HostTmp, Caches: sb.Caches}
+	cli.HookSandbox = &agent.HookSandbox{Policy: sb.Policy, Socket: sb.Socket, RunDir: sb.RunDir, Bwrap: sb.Bwrap, HostTmp: sb.HostTmp, Caches: sb.Caches, CommandTimeout: agent.DefaultCommandTimeout}
 	if sb.Nonce != "" {
 		cli.Proxy = &agent.ProxyCredential{BaseURL: sb.ProxyURL, Nonce: sb.Nonce}
 	}

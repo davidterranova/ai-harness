@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -37,6 +38,10 @@ type HookSandbox struct {
 	// HostTmp is the engine's temporary directory at the job's start, hidden in the sandbox: a process
 	// the CLI starts has TMPDIR set to the call's own directory, so it cannot find the host's itself.
 	HostTmp string `json:"host_tmp"`
+	// CommandTimeout is how long a command of the agent may run before the shell prefix stops it (#812):
+	// the limit of the project.yaml loaded at the job's start, never of the checkout's. The prefix runs no
+	// command without a positive one. It does not apply to the hooks.
+	CommandTimeout time.Duration `json:"command_timeout"`
 	// HookCommand and HookConfig are set in a call's sandbox configuration only, when the call has a
 	// Stop hook: the exact command the engine wrote for the hook in the call's settings, and its
 	// configuration file. The shell prefix runs that command, and only that one, as `harness check-hook`
@@ -220,7 +225,10 @@ func (h *hookFiles) write(ctx context.Context, req Request, exe string, sb *Hook
 			return err
 		}
 		h.prefix = prefix
-		settings["env"] = map[string]any{"CLAUDE_CODE_SHELL_PREFIX": prefix}
+		settings["env"] = map[string]any{
+			"CLAUDE_CODE_SHELL_PREFIX": prefix,
+			bashMaxTimeoutVar:          strconv.FormatInt(bashMaxTimeout(sb.CommandTimeout).Milliseconds(), 10),
+		}
 	}
 	if req.StopHook != nil {
 		hook, err := h.writeHook(ctx, req, exe, checkoutDir, hookConfig, sb)
