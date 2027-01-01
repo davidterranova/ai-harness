@@ -31,7 +31,7 @@ type depsForge struct {
 
 func (f *depsForge) Kind() string { return f.kind }
 
-func (f *depsForge) ListBlockedBy(ctx context.Context, n int64) ([]int64, error) {
+func (f *depsForge) ListBlockedBy(ctx context.Context, n int64) (forge.Blockers, error) {
 	if err := f.fail[n]; err != nil {
 		return nil, err
 	}
@@ -274,6 +274,16 @@ func TestTheReconcileFollowsTheBlockers(t *testing.T) {
 		e.mem.SetOpen(7, false)
 		e.reconcile()
 		e.want(4, false, "- `/ai start`", nothingUntil)
+	})
+	t.Run("#801: a close in another repository, which starts no job here", func(t *testing.T) {
+		e := newBlockedEnv(t)
+		e.ticket(4, "architecture", "architect")
+		e.mem.SetBlockedElsewhere(4, forge.Blocker{Repo: "o/other", Number: 7, Open: true})
+		e.sync(4)
+		e.want(4, false, nothingUntil+"o/other#7 is closed", approveStep)
+		e.mem.SetBlockedElsewhere(4, forge.Blocker{Repo: "o/other", Number: 7})
+		e.reconcile()
+		e.want(4, true, approveStep, nothingUntil)
 	})
 	t.Run("AC-19: two tickets block each other", func(t *testing.T) {
 		e := newBlockedEnv(t)

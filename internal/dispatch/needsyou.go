@@ -58,7 +58,7 @@ func (f turnFacts) AgentDue(ctx context.Context, is forge.Issue, w workflow.Work
 	return d.fix.due() || d.round > 0, f.starts, err
 }
 
-func (f turnFacts) OpenBlockers(ctx context.Context, ticket int64) ([]int64, error) {
+func (f turnFacts) OpenBlockers(ctx context.Context, ticket int64) (forge.Blockers, error) {
 	return nextactions.ListedBlockers(ctx, f.s.T, ticket)
 }
 
@@ -149,7 +149,7 @@ func (n NextActions) SyncBlockedBy(ctx context.Context, t Forge, number int64) {
 			}
 			continue
 		}
-		if slices.Contains(blockers, number) {
+		if blockers.HasLocal(number) {
 			n.Sync(ctx, t, is.Number)
 		}
 	}

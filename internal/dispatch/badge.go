@@ -32,14 +32,16 @@ var agentStates = []struct{ label, text string }{
 var (
 	// partLine is a line of a split message that names a part: "- #8 title [badge]".
 	partLine = regexp.MustCompile(`^- #(\d+)(\s.*)?$`)
+	// waitRef is a blocker in a badge, as forge.Blocker writes it.
+	waitRef = `(?:(?:[\w.-]+/[\w.-]+)?#\d+|` + regexp.QuoteMeta(forge.UnreadBlocker) + `)`
 	// badgeSuffix is a badge at the end of a line, as partBadge writes it.
-	badgeSuffix = regexp.MustCompile(` (?:🟡|✅|⚫) \*\*[^*]+\*\*(?: (?:⚙️ agent working|❓ waiting for input|❌ run failed|⏸️ paused|⏳ deferred|🕐 waiting for a runner))?(?: ⏳ waits for #\d+(?:, #\d+)*)?$`)
+	badgeSuffix = regexp.MustCompile(` (?:🟡|✅|⚫) \*\*[^*]+\*\*(?: (?:⚙️ agent working|❓ waiting for input|❌ run failed|⏸️ paused|⏳ deferred|🕐 waiting for a runner))?(?: ⏳ waits for ` + waitRef + `(?:, ` + waitRef + `)*)?$`)
 )
 
 // partBadge is the Markdown badge of a part: an emoji and its column in bold, then the agent's state
 // of an open part, then the open issues it waits for (FR-16). A closed part is Done in its workflow's
 // closed state, Closed otherwise.
-func partBadge(cat workflow.Catalog, is forge.Issue, waits []int64) string {
+func partBadge(cat workflow.Catalog, is forge.Issue, waits forge.Blockers) string {
 	w, st, ok := stateOf(cat, is)
 	if !is.Open {
 		if ok && st.ID == w.ClosedState {
@@ -59,14 +61,14 @@ func partBadge(cat workflow.Catalog, is forge.Issue, waits []int64) string {
 		}
 	}
 	if len(waits) > 0 {
-		badge += " ⏳ waits for " + nextactions.Refs(waits)
+		badge += " ⏳ waits for " + waits.String()
 	}
 	return badge
 }
 
 // waitsFor returns the open issues a part waits for: those that block it while it is open in a state
 // that `/ai start` moves it out of. A failure is logged, and the badge shows no wait.
-func (b SplitBadges) waitsFor(ctx context.Context, parent int64, p forge.Issue) []int64 {
+func (b SplitBadges) waitsFor(ctx context.Context, parent int64, p forge.Issue) forge.Blockers {
 	w, st, ok := stateOf(b.Catalog, p)
 	if !ok || !nextactions.StartWaits(p, w, st) {
 		return nil

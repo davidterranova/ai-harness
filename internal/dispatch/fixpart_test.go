@@ -277,7 +277,7 @@ func TestChangesOnTheParentPullRequestOpenAFixPart(t *testing.T) {
 	if !strings.Contains(part.Title, "Review round 1 of #5") || !part.HasLabel("workflow/feature@8") || !part.HasLabel("status/in-progress") {
 		t.Errorf("part %q labels %v", part.Title, part.Labels)
 	}
-	if blockers, _ := mem.ListBlockedBy(ctx, 5); !reflect.DeepEqual(blockers, []int64{part.Number}) {
+	if blockers, _ := mem.ListBlockedBy(ctx, 5); !reflect.DeepEqual(blockers.Local(), []int64{part.Number}) {
 		t.Errorf("blocked by %v, want the part", blockers)
 	}
 	if got := status(mem, 5); got != "status/split" {
@@ -517,7 +517,7 @@ func TestRetryFinishesAFixRoundWithoutAnotherPartOrReview(t *testing.T) {
 	}
 
 	part := onlyPart(t, mem)
-	if blockers, _ := mem.ListBlockedBy(ctx, 5); !reflect.DeepEqual(blockers, []int64{part.Number}) {
+	if blockers, _ := mem.ListBlockedBy(ctx, 5); !reflect.DeepEqual(blockers.Local(), []int64{part.Number}) {
 		t.Errorf("blocked by %v", blockers)
 	}
 	is, _ = mem.GetIssue(ctx, 5)

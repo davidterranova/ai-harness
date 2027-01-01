@@ -100,7 +100,7 @@ func TestEngineSplitsADesignedTicket(t *testing.T) {
 		}
 	}
 	// AC-1: the dependency of B's `After:` line.
-	if blockers, _ := mem.ListBlockedBy(ctx, b); !slices.Contains(blockers, a) {
+	if blockers, _ := mem.ListBlockedBy(ctx, b); !blockers.HasLocal(a) {
 		t.Errorf("#%d (B) blocked by %v, want #%d (A)", b, blockers, a)
 	}
 	// AC-2: A and C start, B waits for A.

@@ -903,8 +903,10 @@ func checkBlocked(t *testing.T, f Fixture) {
 	must(t, f.Forge.AddBlockedBy(ctx, blocked.Number, blocker.Number), "add the same blocker again")
 	got, err := f.Forge.ListBlockedBy(ctx, blocked.Number)
 	must(t, err, "list blocked by")
-	if want := []int64{second.Number, blocker.Number}; !slices.Equal(got, want) {
-		t.Errorf("blocked by: got %v, want %v, by number", got, want)
+	// No Repo: blockers of the issue's own repository. Those of others need a second repository, and are
+	// tested in each adapter.
+	if want := (forge.Blockers{{Number: second.Number, Open: true}, {Number: blocker.Number, Open: true}}); !slices.Equal(got, want) {
+		t.Errorf("blocked by: got %+v, want %+v, by number", got, want)
 	}
 
 	if err := f.Forge.CloseIssue(ctx, blocked.Number); !errors.Is(err, forge.ErrBlocked) {

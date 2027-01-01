@@ -42,7 +42,7 @@ func (v View) ListIssues(ctx context.Context, f forge.ListFilter) ([]forge.Issue
 	return v.f.ListIssues(ctx, f)
 }
 
-func (v View) ListBlockedBy(ctx context.Context, number int64) ([]int64, error) {
+func (v View) ListBlockedBy(ctx context.Context, number int64) (forge.Blockers, error) {
 	return v.f.ListBlockedBy(ctx, number)
 }
 

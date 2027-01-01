@@ -71,9 +71,9 @@ type Facts interface {
 	PullCI(ctx context.Context, pr forge.PullRequest) (CI, error)
 	// PullConflicts tells whether the pull request has a confirmed conflict with its base.
 	PullConflicts(ctx context.Context, ticket int64, pr forge.PullRequest) (bool, error)
-	// OpenBlockers are the open issues that block the ticket, in number order. A platform with no
-	// dependency list for the ticket gives none.
-	OpenBlockers(ctx context.Context, ticket int64) ([]int64, error)
+	// OpenBlockers are the open issues that block the ticket, in the order of Blockers.Sort. A platform
+	// with no dependency list for the ticket gives none.
+	OpenBlockers(ctx context.Context, ticket int64) (forge.Blockers, error)
 	// Holds gives what holds a ticket in review, in the order of the kinds, and reads each only when it is
 	// asked for it. An error ends it.
 	Holds(ctx context.Context, is forge.Issue, seen Seen) iter.Seq2[Hold, error]
@@ -205,7 +205,7 @@ func whoseTurn(ctx context.Context, is forge.Issue, w workflow.Workflow, st work
 	case err != nil:
 		return Answer{}, fmt.Errorf("whether an open issue blocks the ticket: %w", err)
 	case len(open) > 0:
-		return Answer{Turn: TurnOther, Reason: "open issues block it: " + Refs(open)}, nil
+		return Answer{Turn: TurnOther, Reason: "open issues block it: " + open.String()}, nil
 	}
 	return a, nil
 }

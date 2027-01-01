@@ -17,7 +17,7 @@ type partsFail struct {
 	blockers, partOf bool
 }
 
-func (f partsFail) ListBlockedBy(ctx context.Context, n int64) ([]int64, error) {
+func (f partsFail) ListBlockedBy(ctx context.Context, n int64) (forge.Blockers, error) {
 	if f.blockers {
 		return nil, errors.New("boom")
 	}
@@ -88,7 +88,7 @@ func TestWaitsFor(t *testing.T) {
 			if errors.Is(err, ErrBlockersUnread) != tt.wantUnread {
 				t.Errorf("err = %v, wraps ErrBlockersUnread: want %t", err, tt.wantUnread)
 			}
-			if !slices.Equal(got, tt.want) || parent != tt.wantParent {
+			if !slices.Equal(got.Local(), tt.want) || parent != tt.wantParent {
 				t.Errorf("WaitsFor = #%d, %v; want #%d, %v", parent, got, tt.wantParent, tt.want)
 			}
 		})
@@ -99,7 +99,7 @@ func TestBuildSaysWhatAPartWaitsFor(t *testing.T) {
 	w := decode(t, featureV6)
 	st, _ := w.StateByID("todo")
 	waits := "⏳ It waits for #3, #4, the open issues that block it: `/ai start` moves it only once they are closed or the dependency is removed."
-	if got := Build(Ticket{Workflow: w, State: st, Open: true, Blocked: Blocked{By: []int64{3, 4}}}); !strings.Contains(got, waits) {
+	if got := Build(Ticket{Workflow: w, State: st, Open: true, Blocked: Blocked{By: local(3, 4)}}); !strings.Contains(got, waits) {
 		t.Errorf("block misses %q:\n%s", waits, got)
 	}
 	if got := Build(Ticket{Workflow: w, State: st, Open: true}); strings.Contains(got, "⏳") {
@@ -115,5 +115,34 @@ func TestRefs(t *testing.T) {
 		if got := Refs(tt.in); got != tt.want {
 			t.Errorf("Refs(%v) = %q, want %q", tt.in, got, tt.want)
 		}
+	}
+}
+
+// local are open blockers of the ticket's own repository.
+func local(numbers ...int64) forge.Blockers {
+	var out forge.Blockers
+	for _, n := range numbers {
+		out = append(out, forge.Blocker{Number: n, Open: true})
+	}
+	return out
+}
+
+// #801: a blocker of another repository counts by the state in the list, whatever the local issue of its
+// number is, and one that cannot be read counts as open.
+func TestOpenBlockersElsewhere(t *testing.T) {
+	mem := forge.NewMemory(workflow.ExclusiveScopes)
+	mem.AddIssue(8, true)
+	mem.AddIssue(20, false)
+	mem.AddIssue(21, true)
+	mem.SetBlockedElsewhere(8,
+		forge.Blocker{Repo: "o/other", Number: 20, Open: true}, // #20 is closed here
+		forge.Blocker{Repo: "o/other", Number: 21},             // #21 is open here
+		forge.Blocker{Repo: "o/other", Number: 99, Open: true}, // no #99 here
+		forge.Blocker{Open: true})
+
+	got, err := OpenBlockers(context.Background(), mem, 8)
+
+	if want := "o/other#20, o/other#99, a blocker that the bot's token cannot read"; err != nil || got.String() != want {
+		t.Errorf("open blockers = %q, %v; want %q", got, err, want)
 	}
 }

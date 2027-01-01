@@ -9,6 +9,8 @@ import (
 	"strings"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/nextactions"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
 )
 
 // A condition of a part's merge often clears when no agents job runs: CI turns green, or a branch
@@ -61,8 +63,10 @@ func (s *Service) closeAfterMerge(ctx context.Context, m partMerge) error {
 // closed with a merge, one of them at least a part at level `auto` (TD-8 of #688). Where the platform
 // starts a job for the bot's label change, that job runs the agent. Elsewhere, a part with a blocker that
 // MergeReadyParts merged in this pass is left to the agents job of the merged pull request, and the start
-// comment of the others asks for `/ai retry`. A part that fails is logged and the others are still tried;
-// the errors are returned together.
+// comment of the others asks for `/ai retry`. A part or a ticket that waited for an issue of another
+// repository is not started: a comment says that its blockers are closed (#801), as no event of this
+// repository does. A part that fails is logged and the others are still tried; the errors are returned
+// together.
 func (s *Service) StartWaitingParts(ctx context.Context) error {
 	if s.States == nil {
 		return nil
@@ -76,7 +80,17 @@ func (s *Service) StartWaitingParts(ctx context.Context) error {
 	var errs []error
 	for _, is := range open {
 		w, st, ok := s.currentState(is)
-		if is.IsPull || !ok || !inSplit(w, st) || is.HasLabel(labelIgnore) {
+		if is.IsPull || !ok || is.HasLabel(labelIgnore) {
+			continue
+		}
+		if !inSplit(w, st) {
+			if !nextactions.StartWaits(is, w, st) {
+				continue
+			}
+			if err := s.tellClosedElsewhere(ctx, is.Number, st, merged); err != nil {
+				s.Log.Error("waiting ticket not checked", "issue", is.Number, "error", err)
+				errs = append(errs, fmt.Errorf("check the waiting ticket #%d: %w", is.Number, err))
+			}
 			continue
 		}
 		split := is.Number
@@ -98,6 +112,34 @@ func (s *Service) StartWaitingParts(ctx context.Context) error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// tellClosedElsewhere says, once, on a ticket in state st that is recorded as waiting on its own account, that
+// its blockers are closed, when one of them is an issue of another repository. The others are left to the
+// agents job of their blocker's close.
+func (s *Service) tellClosedElsewhere(ctx context.Context, ticket int64, st workflow.State, merged *mergedTickets) error {
+	blockers, err := s.T.ListBlockedBy(ctx, ticket)
+	if errors.Is(err, forge.ErrNotFound) { // Gitea with dependencies disabled
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("list the issues blocking #%d: %w", ticket, err)
+	}
+	if !blockers.Elsewhere() {
+		return nil
+	}
+	comments, err := s.T.ListComments(ctx, ticket)
+	if err != nil {
+		return fmt.Errorf("list comments of #%d: %w", ticket, err)
+	}
+	record := waitingRecords(comments, s.Bot)[ticket]
+	if record == 0 {
+		return nil
+	}
+	if back, err := s.cameBackSince(ctx, ticket, st.Label, record, comments); err != nil || back {
+		return err
+	}
+	return s.startIfUnblocked(ctx, ticket, ticket, record, 0, merged)
 }
 
 // startedOnItsOwn tells whether the waiting record of a part was answered by a start: each starts its part
@@ -130,13 +172,16 @@ func (s *Service) startWaitingPart(ctx context.Context, split, part, record int6
 	if err != nil {
 		return err
 	}
-	if len(done) == 0 || len(unmerged) > 0 {
+	elsewhere := unmerged.Elsewhere() // then the part only gets a comment, whatever the level
+	if len(done) == 0 || (len(unmerged) > 0 && !elsewhere) {
 		return nil
 	}
-	if auto, err := s.anyAutoPart(ctx, done); err != nil || !auto {
-		return err
+	if !elsewhere {
+		if auto, err := s.anyAutoPart(ctx, done.Local()); err != nil || !auto {
+			return err
+		}
 	}
-	if !s.LabelJobs && slices.ContainsFunc(done, func(b int64) bool { return slices.Contains(s.mergedNow, b) }) {
+	if !elsewhere && !s.LabelJobs && slices.ContainsFunc(done.Local(), func(b int64) bool { return slices.Contains(s.mergedNow, b) }) {
 		s.Log.Info("waiting part left to the agents job of the merged pull request", "issue", split, "part", part, "blockers", done)
 		return nil
 	}

@@ -29,8 +29,8 @@ func (g planForge) ListIssues(ctx context.Context, f forge.ListFilter) ([]forge.
 	return planRead(g.p, func() ([]forge.Issue, error) { return g.f.ListIssues(ctx, f) })
 }
 
-func (g planForge) ListBlockedBy(ctx context.Context, number int64) ([]int64, error) {
-	return planRead(g.p, func() ([]int64, error) { return g.f.ListBlockedBy(ctx, number) })
+func (g planForge) ListBlockedBy(ctx context.Context, number int64) (forge.Blockers, error) {
+	return planRead(g.p, func() (forge.Blockers, error) { return g.f.ListBlockedBy(ctx, number) })
 }
 
 func (g planForge) ListComments(ctx context.Context, number int64) ([]forge.Comment, error) {

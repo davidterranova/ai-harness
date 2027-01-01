@@ -59,6 +59,8 @@ type Memory struct {
 	clock    time.Time
 	blockers map[int64][]int64 // issue number -> numbers of the issues that block it
 	parents  map[int64]int64   // part number -> the ticket it was split from
+	// elsewhere holds, by issue number, the blockers that are not issues of this repository.
+	elsewhere map[int64]Blockers
 	// NoBoards makes the forge one without boards, as GitHub is to the harness for now (G7).
 	NoBoards bool
 	// Files holds the repository's files, by branch then path. A branch exists when it has an entry
@@ -279,7 +281,7 @@ func NewMemory(exclusive []string) *Memory {
 		Events: map[int64][]LabelEvent{}, Reviews: map[int64][]Review{}, Files: map[string]map[string]string{},
 		Lines:   map[int64][]LineComment{},
 		Commits: map[string][]string{}, commits: map[string]memCommit{}, holds: map[string]map[string]int{}, synced: map[string]map[string]map[string]string{},
-		blockers: map[int64][]int64{}, parents: map[int64]int64{}, commented: map[int64][]time.Time{},
+		blockers: map[int64][]int64{}, elsewhere: map[int64]Blockers{}, parents: map[int64]int64{}, commented: map[int64][]time.Time{},
 		created: map[int64][]time.Time{},
 	}
 }
@@ -443,6 +445,11 @@ func (m *Memory) CloseIssue(_ context.Context, number int64) error {
 			return fmt.Errorf("close issue %d: blocked by #%d: %w", number, b, ErrBlocked)
 		}
 	}
+	for _, b := range m.elsewhere[number] {
+		if b.Open {
+			return fmt.Errorf("close issue %d: blocked by %s: %w", number, b, ErrBlocked)
+		}
+	}
 	is.setOpen(false)
 	// Closing the issue of a pull request closes the pull request, as on Gitea and GitHub.
 	for i := range m.Pulls {
@@ -481,6 +488,14 @@ func (m *Memory) RemoveBlockedBy(number, blocker int64) {
 	m.blockers[number] = slices.DeleteFunc(m.blockers[number], func(b int64) bool { return b == blocker })
 }
 
+// SetBlockedElsewhere seeds the blockers of an issue that are not issues of this repository, in place of
+// those seeded before: people add and close them outside it.
+func (m *Memory) SetBlockedElsewhere(number int64, blockers ...Blocker) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.elsewhere[number] = slices.Clone(blockers)
+}
+
 // DeleteIssue removes an issue, and keeps the dependencies that name it: a blocker can disappear
 // between the listing of the dependencies and its read.
 func (m *Memory) DeleteIssue(number int64) {
@@ -489,14 +504,18 @@ func (m *Memory) DeleteIssue(number int64) {
 	delete(m.issues, number)
 }
 
-func (m *Memory) ListBlockedBy(_ context.Context, number int64) ([]int64, error) {
+func (m *Memory) ListBlockedBy(_ context.Context, number int64) (Blockers, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if _, ok := m.issues[number]; !ok {
 		return nil, fmt.Errorf("issue %d: %w", number, ErrNotFound)
 	}
-	out := append([]int64(nil), m.blockers[number]...)
-	slices.Sort(out)
+	out := slices.Clone(m.elsewhere[number])
+	for _, b := range m.blockers[number] {
+		is, ok := m.issues[b]
+		out = append(out, Blocker{Number: b, Open: ok && is.Open})
+	}
+	out.Sort()
 	return out, nil
 }
 

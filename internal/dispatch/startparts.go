@@ -87,7 +87,7 @@ func (s *Service) startPart(ctx context.Context, parent int64, p forge.Issue, cm
 	}
 	if len(open) > 0 {
 		s.Log.Info("part waits for its blockers", "issue", parent, "part", p.Number, "blockers", open)
-		return fmt.Sprintf("waits for %s.", nextactions.Refs(open)), false, false, true
+		return fmt.Sprintf("waits for %s.", open), false, false, true
 	}
 	var announced int64
 	if m.To.OnEnter != nil {

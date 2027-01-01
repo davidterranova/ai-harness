@@ -143,10 +143,14 @@ func (s *Service) startWaits(ctx context.Context, is forge.Issue, w workflow.Wor
 	if err == nil && parent == 0 && len(open) > 0 {
 		s.Log.Info("start refused: open issues block the ticket", "issue", is.Number, "blockers", open, "author", cmd.Author)
 		s.leftWaiting(is.Number, open)
+		flags := waitingFlags(cmd)
+		if open.Elsewhere() {
+			flags = ignoredOverride(cmd)
+		}
 		return true, s.declineOnce(ctx, is.Number, cmd, fmt.Sprintf(
-			"⏳ This ticket waits for %s, the open issues that block it, so it stays in **%s**. It starts on its own once they are all closed with a merge. "+
+			"⏳ This ticket waits for %s, the open issues that block it, so it stays in **%s**. %s "+
 				"To start it anyway, remove the dependency on the platform, then comment `/ai start` again.%s\n\n%s",
-			nextactions.Refs(open), state.Column, waitingFlags(cmd), waitingMarker(is.Number)))
+			open, state.Column, startsLater(open), flags, waitingMarker(is.Number)))
 	}
 	if err != nil {
 		s.Log.Error("start refused: the blockers cannot be read", "issue", parent, "part", is.Number, "author", cmd.Author, "error", err)
@@ -159,7 +163,7 @@ func (s *Service) startWaits(ctx context.Context, is forge.Issue, w workflow.Wor
 	return true, s.declineOnce(ctx, is.Number, cmd, fmt.Sprintf(
 		"⏳ This part of #%d waits for %s, the open issues that block it, so it stays in **%s**.\n\n"+
 			"It starts on `/ai start` once they are closed. To start it anyway, remove the dependency on the platform, then comment `/ai start` again.%s",
-		parent, nextactions.Refs(open), state.Column, ignoredOverride(cmd)))
+		parent, open, state.Column, ignoredOverride(cmd)))
 }
 
 // pullMoveText points a command written on a pull request to the ticket it implements.

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/nextactions"
@@ -127,11 +126,7 @@ func (p PartsDone) sayPartBlocked(ctx context.Context, n int64, pr forge.PullReq
 		return nil
 	}
 	return p.say(ctx, n, partBlockedMarker, func() (string, error) {
-		list := make([]string, len(open))
-		for i, b := range open {
-			list[i] = fmt.Sprintf("#%d", b)
-		}
 		return fmt.Sprintf("**ai-harness**: the pull request #%d of this part is merged, but the part is not closed: the platform refused, because it is blocked by the open issues %s. It closes once they are closed, at the latest on the next check.",
-			pr.Number, strings.Join(list, ", ")), nil
+			pr.Number, open), nil
 	})
 }

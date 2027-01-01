@@ -33,8 +33,7 @@ func blockers(t *testing.T, mem *forge.Memory) []int64 {
 	if err != nil {
 		t.Fatal(err)
 	}
-	slices.Sort(got)
-	return got
+	return got.Local()
 }
 
 func TestApproveBlocksTheParentByItsParts(t *testing.T) {

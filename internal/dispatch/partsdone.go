@@ -251,9 +251,9 @@ func (p PartsDone) setStatus(ctx context.Context, number int64, label string) er
 	return p.T.AddIssueLabels(ctx, number, []string{label})
 }
 
-func blockedComment(number int64, open []int64) string {
+func blockedComment(number int64, open forge.Blockers) string {
 	return fmt.Sprintf("**ai-harness**: every part of #%d is done, but it is not closed: the open issues blocking it are %s. Close them or remove the dependency; the ticket closes on the next check.",
-		number, nextactions.Refs(open))
+		number, open)
 }
 
 // report is the comment that says how each part ended: its merged pull requests, the parts it was

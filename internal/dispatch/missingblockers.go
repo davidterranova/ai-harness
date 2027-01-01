@@ -97,7 +97,7 @@ func (s *Service) missingBlockers(ctx context.Context, part int64, parent, trunk
 	}
 	merges := trunkMerges{s: s, parent: parent, trunk: trunk, merged: &mergedTickets{t: s.T}, holds: map[string]bool{}}
 	var missing []int64
-	for _, b := range blockers {
+	for _, b := range blockers.Local() { // the work of another repository never reaches this trunk
 		if _, err := s.T.GetIssue(ctx, b); errors.Is(err, forge.ErrNotFound) {
 			continue // a blocker that no longer exists does not count
 		} else if err != nil {

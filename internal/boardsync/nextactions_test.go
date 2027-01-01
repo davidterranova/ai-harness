@@ -470,7 +470,7 @@ func TestAClosedTicketKeepsALineForAWaitingHandoff(t *testing.T) {
 // noBlockers is a forge whose dependencies cannot be listed.
 type noBlockers struct{ *forge.Memory }
 
-func (noBlockers) ListBlockedBy(context.Context, int64) ([]int64, error) {
+func (noBlockers) ListBlockedBy(context.Context, int64) (forge.Blockers, error) {
 	return nil, errors.New("boom")
 }
 
