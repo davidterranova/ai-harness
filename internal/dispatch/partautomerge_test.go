@@ -900,13 +900,14 @@ func TestTextsSayWhoMerges(t *testing.T) {
 	for name, tt := range map[string]struct {
 		change func(*mergeEnv)
 		engine bool
+		step   string
 	}{
-		"auto":                 {func(*mergeEnv) {}, true},
-		"standard":             {func(e *mergeEnv) { e.svc.States.Project.Autonomy = project.AutonomyStandard }, false},
-		"guided":               {func(e *mergeEnv) { e.svc.States.Project.Autonomy = project.AutonomyGuided }, false},
-		"another base":         {func(e *mergeEnv) { e.mem.Pulls[1].Base = "develop" }, false},
-		"no branch recorded":   {func(e *mergeEnv) { e.mem.Comments[5] = nil }, false},
-		"a ticket, not a part": {func(e *mergeEnv) { e.mem.LinkPart(6, 0) }, false},
+		"auto":                 {func(*mergeEnv) {}, true, engine},
+		"standard":             {func(e *mergeEnv) { e.svc.States.Project.Autonomy = project.AutonomyStandard }, false, person},
+		"guided":               {func(e *mergeEnv) { e.svc.States.Project.Autonomy = project.AutonomyGuided }, false, person},
+		"another base":         {func(e *mergeEnv) { e.mem.Pulls[1].Base = "develop" }, false, condBase},
+		"no branch recorded":   {func(e *mergeEnv) { e.mem.Comments[5] = nil }, false, condNoParent},
+		"a ticket, not a part": {func(e *mergeEnv) { e.mem.LinkPart(6, 0) }, false, person},
 	} {
 		t.Run(name, func(t *testing.T) {
 			ctx := context.Background()
@@ -919,13 +920,14 @@ func TestTextsSayWhoMerges(t *testing.T) {
 				t.Fatal(err)
 			}
 			// CI is over on the head: a pull request the engine does not merge waits for a person at once.
-			if is := mustIssue(t, e.mem, 6); strings.Contains(is.Body, engine) != tt.engine || strings.Contains(is.Body, person) == tt.engine {
-				t.Errorf("block:\n%s", is.Body)
-			}
-			setNeedsYou(t, e.mem, 6) // it waits for a person, who merges whatever the level
+			// The fake checkout reviewed another commit than the head: approve the head.
+			e.approve(6, e.head(e.pr.Head))
 			e.svc.syncNext(ctx, 6)
-			if is := mustIssue(t, e.mem, 6); strings.Contains(is.Body, engine) || !strings.Contains(is.Body, person) {
-				t.Errorf("block with needs/you:\n%s", is.Body)
+			is := mustIssue(t, e.mem, 6)
+			for _, step := range []string{engine, person, condBase, condNoParent} {
+				if strings.Contains(is.Body, step) != (step == tt.step) {
+					t.Errorf("the block must hold %q only:\n%s\n%s", tt.step, is.Body, e.logs)
+				}
 			}
 			review, report := e.mem.Reviews[e.pr.Number][0].Body, joinBodies(mustComments(t, e.mem, 6))
 			if strings.HasPrefix(review, approveAutoHeading) != tt.engine || strings.HasPrefix(review, approveHeading) == tt.engine {

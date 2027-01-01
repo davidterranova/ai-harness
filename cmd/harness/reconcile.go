@@ -35,7 +35,8 @@ func (e engines) engine(bot string) *dispatch.Service {
 	return &dispatch.Service{
 		T: e.client, Merges: e.client, Agents: e.agents, Bot: bot, Log: e.log, Repo: e.client.Repo(),
 		AllowedUsers: allowedUsers(e.getenv), LabelJobs: startsLabelJobs(e.client.Kind()),
-		States: &dispatch.StateRunner{Catalog: e.cat, Project: e.proj},
+		States:     &dispatch.StateRunner{Catalog: e.cat, Project: e.proj},
+		KillSwitch: killSwitch(e.getenv),
 	}
 }
 

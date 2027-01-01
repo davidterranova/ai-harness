@@ -316,3 +316,90 @@ func TestTheTicketSyncsOfTheReconcileLeaveNeedsYou(t *testing.T) {
 		t.Errorf("the label is not managed: %+v", labels)
 	}
 }
+
+// bodyWrites counts the writes of descriptions.
+type bodyWrites struct {
+	*forge.Memory
+	writes int
+}
+
+func (f *bodyWrites) EditIssueBody(ctx context.Context, number int64, body string) error {
+	f.writes++
+	return f.Memory.EditIssueBody(ctx, number, body)
+}
+
+// FR-7, FR-10, AC-8 of #821, TD-1 of #810: the two writers of the block give a ticket in review the same block,
+// and a reconcile writes the description once when what holds the ticket changed, and not at all when it did not.
+func TestBothWritersNameTheSameHold(t *testing.T) {
+	const branch = "ai/4-x"
+	ctx := context.Background()
+	mem, _, logs := syncSetup(t)
+	log := slog.New(slog.NewTextHandler(logs, nil))
+	cat, proj, agents := blockFixture(t)
+	proj.Autonomy = project.AutonomyStandard
+	client := &bodyWrites{Memory: mem}
+	mem.AddIssue(4, true, "workflow/feature@11", "status/in-review")
+	mem.AddComment(4, "ai-bot", fmt.Sprintf("done\n\n%sagent=reviewer entry=%d round=1 -->", nextactions.RunTagPrefix, mem.Events[4][1].ID))
+	mem.SetFile(branch, "a.go", "package a")
+	if _, err := mem.CreatePullRequest(ctx, forge.PullRequest{Head: branch, Base: "main", Body: "Closes #4"}); err != nil {
+		t.Fatal(err)
+	}
+	head, err := mem.BranchHead(ctx, branch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := func() time.Time { return time.Date(2026, 12, 20, 9, 0, 0, 0, time.UTC) }
+	facts := turnFacts(client, cat, proj, agents, mem.Bot, true, func(string) string { return "" }, log)
+	boards := func() *boardsync.Service {
+		svc := boardsync.New(client, cat, proj, log)
+		svc.Bot, svc.Plans, svc.Facts, svc.Now = mem.Bot, agents.Plans, facts, now
+		return svc
+	}
+	next := newNextActions(cat, proj, agents.Plans, log)
+	next.Bot, next.Facts, next.Now = mem.Bot, facts, now
+	body := func() string {
+		is, err := mem.GetIssue(ctx, 4)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return is.Body
+	}
+
+	mem.Pulls[0].Draft = true
+	syncTicket(t, boards(), 4, "")
+	bySync := body()
+	if !strings.Contains(bySync, "The pull request is a draft, since 2026-12-20 09:00 UTC") {
+		t.Fatalf("block of the sync:\n%s", bySync)
+	}
+	if err := mem.EditIssueBody(ctx, 4, ""); err != nil {
+		t.Fatal(err)
+	}
+	next.Sync(ctx, client, 4)
+	if got := body(); got != bySync {
+		t.Errorf("the dispatcher writes:\n%s\nand the sync:\n%s", got, bySync)
+	}
+
+	mem.Pulls[0].Draft = false
+	mem.SetRun(forge.Run{ID: 1, Status: forge.RunCompleted, Conclusion: forge.RunCancelled, Commit: head, Workflow: "ci.yaml"})
+	for i, want := range []int{1, 0} {
+		client.writes = 0
+		if _, _, err := boards().Reconcile(ctx, time.Time{}); err != nil {
+			t.Fatal(err)
+		}
+		reconcileNeedsYou(ctx, client, *next, nil, nil)
+		if client.writes != want || !strings.Contains(body(), "CI was cancelled") {
+			t.Errorf("reconcile %d: %d writes, want %d:\n%s", i+1, client.writes, want, body())
+		}
+	}
+}
+
+// TD-8 of #810: an empty HARNESS_PAUSED is not known, in every job that writes the block.
+func TestKillSwitch(t *testing.T) {
+	for value, want := range map[string]dispatch.KillSwitch{
+		"": dispatch.KillSwitchUnknown, " ": dispatch.KillSwitchUnknown, "true": dispatch.KillSwitchOn, "false": dispatch.KillSwitchOff,
+	} {
+		if got := killSwitch(func(string) string { return value }); got != want {
+			t.Errorf("killSwitch(%q) = %d, want %d", value, got, want)
+		}
+	}
+}

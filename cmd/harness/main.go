@@ -459,6 +459,7 @@ func newDispatcher(ctx context.Context, client forge.Forge, c dispatchConfig, lo
 		T: client, Merges: client, Agents: c.agents, Bot: bot, Log: log, Repo: client.Repo(),
 		AllowedUsers: allowedUsers(getenv),
 		Paused:       isTrue(getenv("HARNESS_PAUSED")),
+		KillSwitch:   killSwitch(getenv),
 		RunURL:       client.RunURL(getenv("GITHUB_RUN_ID")),
 		RunID:        getenv("GITHUB_RUN_ID"),
 		LabelJobs:    startsLabelJobs(client.Kind()),

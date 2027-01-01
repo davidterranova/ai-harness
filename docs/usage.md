@@ -25,6 +25,7 @@ This is the guide to working with the ai-harness day to day: how a ticket moves,
     - [Attachments](usage/tickets.md#attachments)
     - [The mock-up store](usage/tickets.md#the-mock-up-store)
     - [Next possible actions](usage/tickets.md#next-possible-actions)
+      - [What holds a ticket in review](usage/tickets.md#what-holds-a-ticket-in-review)
 - **[The `/ai` commands](usage/commands.md)**: every `/ai` command, where it works, what it does and its flags.
   - [Comment commands](usage/commands.md#comment-commands)
     - [Approve and start](usage/commands.md#approve-and-start)

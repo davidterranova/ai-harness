@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
@@ -42,16 +43,16 @@ func (f turnFacts) EngineStep(ctx context.Context, is forge.Issue, pr forge.Pull
 		name string
 		due  func() (bool, error)
 	}{
-		{"a CI fix round", func() (bool, error) {
+		{engineStepCIFix, func() (bool, error) {
 			if noCI {
 				return false, nil
 			}
 			p, err := f.s.ciFixCheck(ctx, is, f.copy)
 			return p.outcome == ciFixRound, err
 		}},
-		{"the resolution of a conflict", func() (bool, error) { return f.trunkConflictDue(ctx, is, comments) }},
-		{"an update from the parent branch", func() (bool, error) { return f.parentUpdateDue(ctx, is, pr, comments) }},
-		{"the merge of the part", func() (bool, error) {
+		{engineStepConflict, func() (bool, error) { return f.trunkConflictDue(ctx, is, comments) }},
+		{engineStepParent, func() (bool, error) { return f.parentUpdateDue(ctx, is, pr, comments) }},
+		{engineStepMerge, func() (bool, error) {
 			if noCI {
 				return false, nil
 			}
@@ -67,6 +68,10 @@ func (f turnFacts) EngineStep(ctx context.Context, is forge.Issue, pr forge.Pull
 		if err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", step.name, err))
 		}
+	}
+	// A fact that could not be read comes before one that is only not settled.
+	if unread := slices.DeleteFunc(slices.Clone(errs), func(err error) bool { return errors.Is(err, nextactions.ErrUnsettled) }); len(unread) > 0 {
+		errs = unread
 	}
 	return "", errors.Join(errs...)
 }
@@ -100,7 +105,7 @@ func (f turnFacts) trunkConflictDue(ctx context.Context, is forge.Issue, comment
 	case err != nil:
 		return false, err
 	case why == condStateUnknown:
-		return false, fmt.Errorf("pull request #%d: %s", a.pull, why)
+		return false, fmt.Errorf("pull request #%d: %s: %w", a.pull, why, nextactions.ErrUnsettled)
 	case why != "" || !a.trunk: // parentUpdateDue is for a part's
 		return false, nil
 	}
@@ -205,7 +210,7 @@ func (f turnFacts) PullWaits(ctx context.Context, ticket int64, pr forge.PullReq
 // PullCI does not read the head of a fork, whose branch is in another repository.
 func (f turnFacts) PullCI(ctx context.Context, pr forge.PullRequest) (nextactions.CI, error) {
 	if pr.Fork {
-		return nextactions.CINotStarted, errors.New("the pull request comes from a fork, whose head is not read")
+		return nextactions.CINotStarted, fmt.Errorf("the pull request comes from a fork, whose head is not read: %w", nextactions.ErrUnsettled)
 	}
 	sha, err := f.s.T.BranchHead(ctx, pr.Head)
 	if err != nil {
@@ -232,7 +237,7 @@ func (f turnFacts) PullConflicts(ctx context.Context, ticket int64, pr forge.Pul
 	case forge.MergeClean:
 		return false, nil
 	case forge.MergeUnknown, forge.MergeDraft:
-		return false, fmt.Errorf("the platform gives no merge state (%s)", st)
+		return false, fmt.Errorf("the platform gives no merge state (%s): %w", st, nextactions.ErrUnsettled)
 	case forge.MergeConflict:
 	}
 	comments, err := f.s.T.ListComments(ctx, ticket)

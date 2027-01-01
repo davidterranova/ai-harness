@@ -1,0 +1,348 @@
+package nextactions
+
+import (
+	"errors"
+	"fmt"
+	"regexp"
+	"strings"
+	"time"
+
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
+)
+
+// What holds a ticket in review (#821). The rule on who acts next (turn.go) chooses one hold, which the
+// expected next step words; the dispatch package reads the holds (Facts.Holds). All the texts of a kind are
+// in holdTexts, and nowhere else (TD-4 of #810).
+
+// HoldKind is a row of the blockers of #821, whatever the job, the run or the person it names: two holds of
+// one kind on one head are the same hold.
+type HoldKind string
+
+// The kinds of hold, in the order the engine checks them. The last three are only waited for.
+const (
+	HoldPaused       HoldKind = "paused"
+	HoldIgnoredAbove HoldKind = "ignored-above"
+	HoldNoParent     HoldKind = "no-parent"
+	HoldNoPull       HoldKind = "no-pull"
+	HoldNotOurs      HoldKind = "not-ours"
+	HoldDraft        HoldKind = "draft"
+	HoldChanges      HoldKind = "changes"
+	HoldPatch        HoldKind = "ci-patch"
+	HoldSuite        HoldKind = "opt-in-suite"
+	HoldConflict     HoldKind = "conflict"
+	HoldMergeUnknown HoldKind = "merge-unknown"
+	// HoldConflictUnconfirmed is a conflict the platform reports and the engine's trial merge does not find.
+	HoldConflictUnconfirmed HoldKind = "conflict-unconfirmed"
+	HoldCIRunning           HoldKind = "ci-running"
+	HoldCIFailed            HoldKind = "ci-failed"
+	HoldCICancelled         HoldKind = "ci-cancelled"
+	HoldCIOther             HoldKind = "ci-other"
+	HoldRunsRefused         HoldKind = "runs-refused"
+	HoldNotApproved         HoldKind = "not-approved"
+	HoldMergeRefused        HoldKind = "merge-refused"
+	HoldReviewer            HoldKind = "reviewer-due"
+	HoldParentUpdate        HoldKind = "parent-update"
+	HoldMergeDue            HoldKind = "merge-due"
+)
+
+// Hold is what holds a ticket in review. Its texts go into the block as they are: the dispatch package makes
+// every name and link safe first (TD-11 of #810).
+type Hold struct {
+	Kind HoldKind
+	// Pull is the pull request and Head the commit it holds; 0 and "" when there is none, or none is read.
+	Pull int64
+	Head string
+	// Since is when it began: the platform's time, else the zero time until Answer.Dated sets it.
+	Since time.Time
+	// Link leads to what holds the ticket, in Markdown; "" for none.
+	Link string
+	// Waits says that the engine, CI or the platform goes on without a person.
+	Waits bool
+	Names HoldNames
+}
+
+// HoldNames are the names a hold cites; the ones its kind does not use are empty.
+type HoldNames struct {
+	// Workflow, Job and Result are those of a CI run.
+	Workflow, Job, Result string
+	// Person is the account that requests changes, and Branch the recorded parent branch.
+	Person, Branch string
+	// Digest is the one of a CI patch, "" for a patch too large to apply by command, and Suite the opt-in suite.
+	Digest, Suite string
+	// Why is the engine's own word for the condition, where a kind has several.
+	Why string
+}
+
+// ErrUnsettled marks a fact that was read and settles nothing, such as a merge state the platform has not
+// computed: whose turn it is stays unknown, but what holds the ticket is known.
+var ErrUnsettled = errors.New("not settled yet")
+
+// holdText is the wording of a kind: what holds the ticket, as the start of a sentence in lower case, then
+// what a person does, or what goes on without one. A kind that is never a person's has no action, and one
+// that is never waited for no wait. keys are the commands of the block the action names.
+type holdText struct {
+	cause  func(HoldNames) string
+	action func(HoldNames) string
+	wait   string
+	keys   []string
+}
+
+func words(s string) func(HoldNames) string { return func(HoldNames) string { return s } }
+
+// of names the workflow of a CI run, and the job when one is known.
+func (n HoldNames) of() string {
+	if n.Job == "" {
+		return fmt.Sprintf("workflow `%s`", n.Workflow)
+	}
+	return fmt.Sprintf("workflow `%s`, job `%s`", n.Workflow, n.Job)
+}
+
+var holdTexts = map[HoldKind]holdText{
+	HoldPaused: {
+		cause:  words("`HARNESS_PAUSED` pauses the harness, so the engine does not merge the pull request"),
+		action: words("ask a maintainer to clear the variable, or merge the pull request by hand"),
+	},
+	HoldIgnoredAbove: {
+		cause:  words("a ticket above this one has `harness/ignore`, so the engine does not merge the pull request"),
+		action: words("remove the label there, or merge the pull request by hand"),
+	},
+	HoldNoParent: {
+		cause:  func(n HoldNames) string { return "the engine has no parent branch to merge into: " + n.Why },
+		action: words("check the parent branch of the split ticket, or merge the pull request by hand"),
+	},
+	HoldNoPull: {
+		cause:  words("the ticket has no open pull request"),
+		action: words("comment `/ai retry`, or open one"),
+		keys:   []string{"retry"},
+	},
+	HoldNotOurs: {
+		cause: func(n HoldNames) string { return "the engine does not merge this pull request: " + n.Why },
+		action: func(n HoldNames) string {
+			return fmt.Sprintf("set the recorded parent branch `%s` as its base, or merge it by hand", n.Branch)
+		},
+	},
+	HoldDraft: {
+		cause:  words("the pull request is a draft"),
+		action: words("finish the work it lists, then mark it ready"),
+	},
+	HoldChanges: {
+		cause: func(n HoldNames) string { return fmt.Sprintf("`%s` requests changes", n.Person) },
+		action: func(n HoldNames) string {
+			return fmt.Sprintf("comment `/ai fix`, or have `%s` approve or dismiss the review", n.Person)
+		},
+		keys: []string{"fix"},
+	},
+	HoldPatch: {
+		cause: words("a CI patch waits for a person"),
+		action: func(n HoldNames) string {
+			if n.Digest == "" {
+				return "apply it by hand, since it is too large to apply by command, or comment `/ai fix`"
+			}
+			return fmt.Sprintf("comment `/ai apply-ci %s`, or `/ai dismiss-ci %s <reason>`, on the pull request", n.Digest, n.Digest)
+		},
+	},
+	HoldSuite: {
+		cause: func(n HoldNames) string { return fmt.Sprintf("the opt-in suite `%s` is due", n.Suite) },
+		action: func(n HoldNames) string {
+			return fmt.Sprintf("run it, then comment `/ai tests-run %s`, or `/ai dismiss-tests %s <reason>`, on the pull request", n.Suite, n.Suite)
+		},
+	},
+	HoldConflict: {
+		cause:  words("the pull request conflicts with its base"),
+		action: words("comment `/ai resolve-conflicts`"),
+		wait:   "🤖 Under `auto`, the engine has the conflict resolved by itself.",
+		keys:   []string{"resolve"},
+	},
+	HoldMergeUnknown: {
+		cause: words("the platform has not computed yet whether the pull request merges"),
+		wait:  "The next sync reads it again.",
+	},
+	HoldConflictUnconfirmed: {
+		cause: words("the platform reports a conflict that the engine's trial merge does not find"),
+		wait:  "The platform has to check again. If this lasts, push to the part's branch, which makes it check again, or merge the pull request by hand.",
+	},
+	HoldCIRunning: {
+		cause: func(n HoldNames) string {
+			if n.Workflow == "" {
+				return "CI has not started on the pull request"
+			}
+			return "CI runs: " + n.of()
+		},
+		wait: "The next step comes once CI has ended.",
+	},
+	HoldCIFailed: {
+		cause:  func(n HoldNames) string { return "CI failed: " + n.of() },
+		action: words("comment `/ai fix`"),
+		wait:   "🤖 Under `auto`, the engine starts a fix round at the next reconcile.",
+		keys:   []string{"fix"},
+	},
+	HoldCICancelled: {
+		cause:  func(n HoldNames) string { return "CI was cancelled: " + n.of() },
+		action: words("check the runner, then rerun the job"),
+	},
+	HoldCIOther: {
+		cause: func(n HoldNames) string { return fmt.Sprintf("CI ended with `%s`: %s", n.Result, n.of()) },
+		action: func(n HoldNames) string {
+			switch n.Result {
+			case "startup_failure":
+				return "open the run, and correct the workflow file"
+			case "action_required":
+				return "open the run, and approve it"
+			}
+			return "open the run, read its message, and lift the cause"
+		},
+	},
+	HoldRunsRefused: {
+		cause:  words("the engine may not read the Actions runs, so it cannot tell whether CI passed"),
+		action: words("grant the permission that the comment names, or merge the pull request by hand"),
+	},
+	HoldNotApproved: {
+		cause:  words("no approval of the reviewer covers the head"),
+		action: words("comment `/ai retry`, or merge the pull request by hand"),
+		keys:   []string{"retry"},
+	},
+	HoldMergeRefused: {
+		cause:  words("the platform refused the engine's merge"),
+		action: words("give the harness account the right to merge into that branch, or merge the pull request by hand"),
+	},
+	HoldReviewer: {
+		cause:  words("the reviewer is due"),
+		action: words("no job starts it by itself: comment `/ai retry`"),
+		wait:   "It starts by itself.",
+		keys:   []string{"retry"},
+	},
+	HoldParentUpdate: {
+		cause: words("the parent branch moved, and an update of the part's branch is due"),
+		wait:  "🤖 Under `auto`, the engine makes it by itself.",
+	},
+	HoldMergeDue: {
+		cause: words("the merge is due"),
+		wait:  "🤖 Under `auto`, the engine merges the pull request by itself at the next reconcile, which checks its conditions again.",
+	},
+}
+
+// sinceFormat is a time as the block writes it, in UTC. The block holds no elapsed time (NFR-1 of #821).
+const sinceFormat = "2006-01-02 15:04 UTC"
+
+// step is the hold as the expected next step: it starts with "Wait" only when it goes on without a person.
+func (h Hold) step() string {
+	t := holdTexts[h.Kind]
+	what := t.cause(h.Names)
+	if !h.Since.IsZero() {
+		what += ", since " + h.Since.UTC().Format(sinceFormat)
+	}
+	if h.Link != "" {
+		what += " (" + h.Link + ")"
+	}
+	if h.Waits {
+		return "Wait: " + what + ". " + t.wait
+	}
+	return strings.ToUpper(what[:1]) + what[1:] + ". **To do:** " + t.action(h.Names) + "."
+}
+
+// holdLine is the hidden line of a ticket's description that keeps when its hold began (TD-3 of #810). It is
+// inside the block, and never in a comment or a pull request.
+const holdLine = "<!-- ai-harness:hold kind=%s head=%s since=%s -->\n"
+
+var holdLineRe = regexp.MustCompile(`<!-- ai-harness:hold kind=(\S+) head=(\S+) since=(\S+) -->\n?`)
+
+func headOrNone(head string) string {
+	if head == "" {
+		return "none"
+	}
+	return head
+}
+
+// heldSince is the time the block of a description keeps for the hold h; false when it keeps none, one for
+// another hold, or one that cannot be read or is later than now.
+func heldSince(body string, h Hold, now time.Time) (time.Time, bool) {
+	block, _ := Current(body)
+	m := holdLineRe.FindStringSubmatch(block)
+	if m == nil || m[1] != string(h.Kind) || !strings.EqualFold(m[2], headOrNone(h.Head)) {
+		return time.Time{}, false
+	}
+	at, err := time.Parse(time.RFC3339, m[3])
+	return at, err == nil && !at.After(now)
+}
+
+// Dated is the answer with the time its hold began: the platform's, else the one that the description body
+// keeps for the same hold, else now.
+func (a Answer) Dated(body string, now time.Time) Answer {
+	if a.Hold == nil {
+		return a
+	}
+	h := *a.Hold
+	if h.Since.IsZero() || h.Since.After(now) {
+		var kept bool
+		if h.Since, kept = heldSince(body, h, now); !kept {
+			h.Since = now
+		}
+	}
+	h.Since = h.Since.UTC().Truncate(time.Second)
+	a.Hold = &h
+	return a
+}
+
+// BuildDescription is Build for the description of the ticket, whose text now is body: the block also keeps
+// when the hold began. What is not known leaves the line of body as it is.
+func BuildDescription(t Ticket, body string) string {
+	block := Build(t)
+	if standingOf(t.Open, t.Labels, t.Workflow, t.State) != standReview {
+		return block
+	}
+	line := ""
+	switch {
+	case t.Answer != nil && t.Answer.Hold != nil:
+		h := t.Answer.Hold
+		line = fmt.Sprintf(holdLine, h.Kind, headOrNone(h.Head), h.Since.UTC().Format(time.RFC3339))
+	case t.Answer == nil || t.Answer.Unread != nil || t.Answer.Turn == TurnUnknown:
+		old, _ := Current(body)
+		line = holdLineRe.FindString(old)
+	}
+	return strings.TrimSuffix(block, End) + line + End
+}
+
+// unreadStep is the step of a ticket in review whose state is not known.
+const unreadStep = "The state of the pull request could not be read, so nothing is named here. It is checked again at the next sync, within 15 minutes."
+
+// reviewSteps are the steps of a ticket in review with no ai/* label, and the keys of their commands, from
+// the answer the label needs/you follows (TD-1 of #810). The CI patches and the opt-in suites that the block
+// of a pull request lists keep their lines (AC-30 of #603), and a hold of one of these kinds adds none.
+func (t Ticket) reviewSteps() (plain, keys []string) {
+	a := t.Answer
+	if a == nil {
+		return []string{nothingToDoStep}, nil
+	}
+	if a.Turn == TurnPerson {
+		plain = t.listedSteps()
+	}
+	switch {
+	case a.Hold != nil:
+		h := *a.Hold
+		if (h.Kind == HoldPatch || h.Kind == HoldSuite) && len(plain) > 0 {
+			return plain, nil
+		}
+		step := h.step()
+		if h.Kind == HoldMergeDue {
+			step = t.mergeStep(step)
+		}
+		if h.Waits {
+			return append(plain, step), nil
+		}
+		return append(plain, step), holdTexts[h.Kind].keys
+	case a.Unread != nil || a.Turn == TurnUnknown:
+		return append(plain, unreadStep), nil
+	case len(plain) > 0: // a patch or a suite holds the pull request the block is on
+		return plain, nil
+	case a.Turn == TurnPerson:
+		return []string{t.mergeStep("Merge the pull request.")}, []string{"fix"}
+	}
+	return []string{nothingToDoStep}, nil
+}
+
+// RestsInReview tells whether the block of ticket is, in state st of w, is built from the answer on who acts
+// next: an open ticket in review with no ai/* label, which the harness does not ignore.
+func RestsInReview(is forge.Issue, w workflow.Workflow, st workflow.State) bool {
+	return !untouched(is) && standingOf(is.Open, is.Labels, w, st) == standReview
+}

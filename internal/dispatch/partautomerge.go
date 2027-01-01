@@ -42,7 +42,8 @@ const (
 var anyMergeMark = regexp.MustCompile(`(?i)ai-harness:(?:part-merged|merge-refused|runs-refused)`)
 
 // The conditions of the merge that do not hold, as the "condition" field of the log; condLevel, condState,
-// condPaused and the holding labels are shared with the automatic resolve-conflicts.
+// condPaused and the holding labels are shared with the automatic resolve-conflicts. Each one needs its hold in
+// condHolds (holds.go), which the ticket's expected next step words.
 const (
 	condNoPart        = "not an open part"
 	condIgnoredAbove  = "a ticket above is ignored"
@@ -152,7 +153,7 @@ func (s *Service) partMergeDue(ctx context.Context, n int64, comments []forge.Co
 			return false, err
 		}
 	}
-	return false, fmt.Errorf("merge state of pull request #%d: the platform reports %q, with no conflict confirmed", m.pr.Number, m.state)
+	return false, fmt.Errorf("merge state of pull request #%d: the platform reports %q, with no conflict confirmed: %w", m.pr.Number, m.state, nextactions.ErrUnsettled)
 }
 
 // mergeHeld is what holds the merge on the tickets: the kill switch, a label, the state, the level, or an
@@ -288,23 +289,29 @@ func (s *Service) headNotReady(ctx context.Context, m partMerge, comments []forg
 	return "", ciErr
 }
 
-// changesRequested tells whether a person's request for changes is open: for each author other than the
-// bot, the latest approval or request for changes counts (TD-6 of #688). reviews are oldest first, without
-// the dismissed ones.
+// changesRequested tells whether a person's request for changes is open (openRequest).
 func (s *Service) changesRequested(reviews []forge.Review) bool {
-	open := map[string]bool{}
+	_, open := s.openRequest(reviews)
+	return open
+}
+
+// openRequest is the oldest open request for changes of a person, false for none: for each author other than
+// the bot, the latest approval or request for changes counts (TD-6 of #688). reviews are oldest first, without
+// the dismissed ones.
+func (s *Service) openRequest(reviews []forge.Review) (forge.Review, bool) {
+	latest := map[string]int64{}
 	for _, rv := range reviews {
-		if s.isBot(rv.Author) {
-			continue
-		}
-		switch rv.State {
-		case forge.ReviewRequestChanges:
-			open[strings.ToLower(rv.Author)] = true
-		case forge.ReviewApproved:
-			delete(open, strings.ToLower(rv.Author))
+		if rv.State == forge.ReviewRequestChanges || rv.State == forge.ReviewApproved {
+			latest[strings.ToLower(rv.Author)] = rv.ID
 		}
 	}
-	return len(open) > 0
+	i := slices.IndexFunc(reviews, func(rv forge.Review) bool {
+		return !s.isBot(rv.Author) && rv.State == forge.ReviewRequestChanges && latest[strings.ToLower(rv.Author)] == rv.ID
+	})
+	if i < 0 {
+		return forge.Review{}, false
+	}
+	return reviews[i], true
 }
 
 // MergeReady merges the pull request of a part into its parent branch when every condition holds, checked

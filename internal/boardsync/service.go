@@ -51,6 +51,8 @@ type Service struct {
 	// Facts answers what the rule of the label needs/you asks for (dispatch.Service.TurnFacts, which
 	// cmd/harness gives it). Nil leaves the label of a ticket whose answer needs a fact as it is.
 	Facts nextactions.Facts
+	// Now is the clock that dates what holds a ticket in review, time.Now when nil.
+	Now func() time.Time
 
 	labels     map[string]forge.Label
 	snap       *snapshot
@@ -339,40 +341,50 @@ func (s *Service) syncIssue(ctx context.Context, is forge.Issue, actor string, n
 			return res, fmt.Errorf("comment on #%d: %w", is.Number, err)
 		}
 	}
+	var answer *nextactions.Answer
 	if needsYou {
-		s.settleNeedsYou(ctx, is.Number, d)
+		answer = s.settleNeedsYou(ctx, is.Number, d)
 	}
-	s.syncNextActions(ctx, is.Number, d)
+	s.syncNextActions(ctx, is.Number, d, answer, !needsYou)
 	return res, nil
 }
 
 // settleNeedsYou brings the label needs/you in line with the state the sync settled on. It reads the issue
 // again, since the sync may have changed its labels. The label is not in Result.Changes, which can make the
-// sync post a comment.
-func (s *Service) settleNeedsYou(ctx context.Context, number int64, d Decision) {
+// sync post a comment. It returns the answer it used, from which the block is built.
+func (s *Service) settleNeedsYou(ctx context.Context, number int64, d Decision) *nextactions.Answer {
 	w, ok := s.cat.Get(d.Workflow)
 	if !ok {
-		return
+		return nil
 	}
 	is, err := s.t.GetIssue(ctx, number)
 	if err != nil {
 		s.log.Warn("cannot read the ticket for the label", "issue", number, "label", nextactions.LabelNeedsYou, "error", err)
-		return
+		return nil
 	}
-	nextactions.NeedsYou{T: s.t, Facts: s.Facts, Log: s.log}.Settle(ctx, is, w, d.State)
+	return nextactions.NeedsYou{T: s.t, Facts: s.Facts, Log: s.log}.Settle(ctx, is, w, d.State)
 }
 
 // syncNextActions brings the "Next possible actions" block of the description up to date with the
 // state the sync settled on. It reads the issue right before writing, so a human's edit saved before
 // that read is kept, and it writes only when the block changed. A problem with the description is
-// logged and never fails the sync: the next sync or reconcile tries again.
-func (s *Service) syncNextActions(ctx context.Context, number int64, d Decision) {
+// logged and never fails the sync: the next sync or reconcile tries again. answer is the one the label
+// needs/you follows. leaveReview leaves alone the block of a ticket in review that is built from that answer,
+// which the last step of the reconcile writes, so that it is written once.
+func (s *Service) syncNextActions(ctx context.Context, number int64, d Decision, answer *nextactions.Answer, leaveReview bool) {
 	w, ok := s.cat.Get(d.Workflow)
 	if !ok {
 		return
 	}
+	now := time.Now()
+	if s.Now != nil {
+		now = s.Now()
+	}
 	var read *nextactions.Ticket
 	wrote, err := nextactions.Update(ctx, s.t, number, func(is forge.Issue) (string, bool) {
+		if leaveReview && nextactions.RestsInReview(is, w, d.State) {
+			return "", false
+		}
 		t := nextactions.Ticket{Workflow: w, State: d.State, Newest: nextactions.Newest(s.cat, s.proj.Enabled, w), Open: is.Open, Labels: is.Labels, Plans: s.Plans}
 		nextactions.FillBlocked(ctx, s.t, &t, number, s.log)
 		if err := nextactions.FillReviewStop(ctx, s.t, &t, number, s.Bot); err != nil {
@@ -402,8 +414,12 @@ func (s *Service) syncNextActions(ctx context.Context, number int64, d Decision)
 			}
 			t.Waiting = waiting
 		}
+		if answer != nil {
+			dated := answer.Dated(is.Body, now)
+			t.Answer = &dated
+		}
 		read = &t
-		return nextactions.Build(t), true
+		return nextactions.BuildDescription(t, is.Body), true
 	})
 	switch {
 	case errors.Is(err, nextactions.ErrMarkers):
