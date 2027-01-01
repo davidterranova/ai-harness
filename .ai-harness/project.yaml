@@ -12,8 +12,8 @@ workflows:
 #   Progress, and a bug whose test it has seen fail from Confirm to Fix, each with a 🤖 line in the
 #   round's report (feature@10 and later, bug@2; a ticket pinned to feature@9 or bug@1 waits as
 #   before);
-# - on feature@13 (#664), a clean UX round that follows a person's answers to the designer's questions
-#   goes to Todo or Architecture by itself; any other UX round, and a ticket pinned to feature@12,
+# - on feature@13 (#664) and later, a clean UX round that follows a person's answers to the designer's
+#   questions goes to Todo or Architecture by itself; any other UX round, and a ticket pinned to feature@12,
 #   waits for `/ai approve`;
 # - on feature@11 (#586) and later, a clean refined ticket whose design verdict is `required` goes from
 #   Refinement to Architecture by itself, where `/ai approve` would send it; a ticket pinned to

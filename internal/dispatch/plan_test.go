@@ -166,6 +166,13 @@ func TestThePlanAgreesWithTheDispatch(t *testing.T) {
 			st.mem.AddComment(4, "dev", "/ai stop")
 			return st
 		}},
+		"#838: the approval of an interface that returns to Architecture": {step: stepCommands, state: func(t *testing.T) planState {
+			e, runner := returnEnv(t, 14, project.AutonomyStandard, returnBody(notNeededLine, "", true))
+			runner.replies["architect"] = []agent.Result{{Text: "NEEDS_INPUT: which port?"}}
+			e.to("status/ux")
+			e.say("dev", "/ai approve")
+			return planState{e.mem, e.svc, 5}
+		}},
 		"a deferred command past its reset": {step: stepCommands, state: func(t *testing.T) planState {
 			runner := &limitRunner{steps: []limitStep{{err: limitAt("assistant")}, {res: agent.Result{Text: "Two things."}}}}
 			mem, svc, c := askEnv(t, runner, "")

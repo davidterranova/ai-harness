@@ -1,8 +1,8 @@
 # Designs the interface of a refined ticket with a person, when it enters the UX state (feature@12
 # and later, docs/plans/ux-designer.md). Read-only, with the refiner's tool lists: it reads the screens
 # as they are. The engine writes the design into the issue body between its markers and posts the
-# report (can.ux). A person approves it; under `auto` on feature@13, the engine approves a clean round
-# that follows the person's answers.
+# report (can.ux). A person approves it; under `auto` on feature@13 and later, the engine approves a
+# clean round that follows the person's answers.
 name: designer
 description: Designs the interface of a refined ticket with a person; the engine writes the issue
 prompt: prompts/designer.md

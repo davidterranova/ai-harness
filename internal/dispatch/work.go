@@ -198,6 +198,33 @@ func entryID(events []forge.LabelEvent, label string) int64 {
 	return id
 }
 
+// stay is a time the ticket spent in a state: its status label, and the timeline id of the event that
+// started it.
+type stay struct {
+	label string
+	since int64
+}
+
+// staysOf is the ticket's history of states, oldest first (TD-1 of #838): the status labels that the bot, or
+// nobody in particular, added. A person's status change does not count, as board sync reverts it. Equal
+// labels in a row are one stay, so such a revert starts no new one.
+func staysOf(events []forge.LabelEvent, bot string) []stay {
+	var adds []forge.LabelEvent
+	for _, e := range events {
+		if e.Added && strings.HasPrefix(e.Label, workflow.StatusPrefix) && (e.Actor == "" || strings.EqualFold(e.Actor, bot)) {
+			adds = append(adds, e)
+		}
+	}
+	slices.SortFunc(adds, func(a, b forge.LabelEvent) int { return cmp.Compare(a.ID, b.ID) })
+	var out []stay
+	for _, e := range adds {
+		if len(out) == 0 || out[len(out)-1].label != e.Label {
+			out = append(out, stay{label: e.Label, since: e.ID})
+		}
+	}
+	return out
+}
+
 // due decides whether the state's agent should run now: never yet for this entry (round 1), a
 // retry was asked since the last run, the last run was deferred and the usage limit has reset since,
 // or the last run asked a question and an allowed human has answered since (the next round).
@@ -395,7 +422,8 @@ func (s *Service) runState(ctx context.Context, number int64, timed bool) (bool,
 	defer delete(s.holds, number) // a run that ends without touching the label (stopped, lost) holds it no more
 	r := &stateRun{s: s, is: is, w: w, state: state, agent: a, claim: claim, tag: runTag(a.Name, entry, round), entry: entry, round: round, comments: comments, answer: answer,
 		policy: policy, budget: tb.USD, spentBefore: spent, budgetSettled: true, sizing: sized,
-		ciFix: a.CanOpenPR && isCIFixEntry(comments, s.Bot, number, events, state.Label, entry),
+		ciFix:        a.CanOpenPR && isCIFixEntry(comments, s.Bot, number, events, state.Label, entry),
+		revisesForUX: a.CanDesign && s.revisesForUX(w, state, events, comments, a.Name),
 		rebudget: budgetAgain(tb.USD, spent,
 			func(ctx context.Context) (resolvedBudget, error) {
 				fresh, err := s.T.GetIssue(ctx, number)
@@ -573,6 +601,9 @@ type stateRun struct {
 	// ciFix is set for the automatic CI fix round (TD-7 of #557): its task names its one aim, and its
 	// push is recorded by=ci-fix, so it counts in the row of automatic rounds (TD-6 of #658).
 	ciFix bool
+	// revisesForUX is set while the architect owes a revision to an interface that `/ai ux` had changed
+	// (Service.revisesForUX): its task says so when the ticket holds a technical design.
+	revisesForUX bool
 	// work is the run's work on the ticket's branch, once an implementer or a reproducer has it checked
 	// out; nil before that, and for every other agent. saveUnfinished keeps it when the run is stopped.
 	work *runWork

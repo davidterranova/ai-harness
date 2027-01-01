@@ -8,7 +8,7 @@ How the architect designs a ticket, and how a ticket split into parts is built, 
 
 `feature@6` is `feature@5` with two more states: an optional design step, and a place for tickets that were split.
 
-The diagram below shows the design and split path of `feature@13`, the newest version, at the `standard` [involvement level](involvement-level.md#involvement-level): from a refined ticket to a ticket that goes on as one, or to the merge of a split one. [The feature workflow](feature-workflow.md#the-feature-workflow) explains its shapes.
+The diagram below shows the design and split path of `feature@14`, the newest version, at the `standard` [involvement level](involvement-level.md#involvement-level): from a refined ticket to a ticket that goes on as one, or to the merge of a split one. [The feature workflow](feature-workflow.md#the-feature-workflow) explains its shapes.
 
 ```mermaid
 flowchart TD
@@ -45,7 +45,7 @@ Step by step:
 7. When the reviewer requests changes, or you do (`/ai fix`, or a review that requests changes), the engine opens a fix part, starts it and moves the ticket back to Split. The fix part is built and merged like the others (step 5).
 8. Otherwise you merge the parent pull request, and the ticket is Done.
 
-The diagram leaves out a split approved from Refinement or UX, with no architect round (it goes on from step 4); the states of each part, which moves like a ticket of its own; parts that wait for one another, and conflicts; `/ai approve --start`; the agents' questions, failed runs and [the review round cap](review.md#the-review); a review that concerns only the pull request description, which sends the ticket to In Progress; a split with no part merged, which closes in Done; and the moves and merges the engine makes under `auto`. Older versions differ: on `feature@6`, which the table below describes, a split ticket goes from Split to Done when its last part closes, with no review of the whole, while from `feature@7` it goes to In Review, as drawn. Fix parts start with `feature@8`: on `feature@7`, changes requested send the ticket to In Progress.
+The diagram leaves out a split approved from Refinement or UX, with no architect round (it goes on from step 4); the way back to the designer and its return, by `/ai ux` in Architecture ([The UX state](feature-workflow.md#the-ux-state-feature12)); the states of each part, which moves like a ticket of its own; parts that wait for one another, and conflicts; `/ai approve --start`; the agents' questions, failed runs and [the review round cap](review.md#the-review); a review that concerns only the pull request description, which sends the ticket to In Progress; a split with no part merged, which closes in Done; and the moves and merges the engine makes under `auto`. Older versions differ: on `feature@6`, which the table below describes, a split ticket goes from Split to Done when its last part closes, with no review of the whole, while from `feature@7` it goes to In Review, as drawn. Fix parts start with `feature@8`: on `feature@7`, changes requested send the ticket to In Progress.
 
 | Column | Label | What happens |
 |---|---|---|
