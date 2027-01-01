@@ -48,7 +48,7 @@ func CheckFormat(format string) error {
 type totalTable struct {
 	by, name, title, column string
 	rows                    []Total
-	// durations is set when the rows have durations, which the JSON and CSV then hold: every table but
+	// durations is set when the rows have durations and a memory, which the JSON and CSV then hold: every table but
 	// the models'.
 	durations bool
 }
@@ -165,6 +165,7 @@ type ticketJSON struct {
 	TimeToCloseS *int64  `json:"time_to_close_s"`
 	// FailedByCause holds every cause, as the outcomes' does; in CSV, each has its column.
 	FailedByCause map[string]int `json:"failed_by_cause"`
+	memoryJSON
 }
 
 type totalJSON struct {
@@ -180,6 +181,8 @@ type totalJSON struct {
 	// DurationS and RunsWithoutDuration are nil, and left out, in the models' rows only.
 	DurationS           *float64 `json:"duration_s,omitempty"`
 	RunsWithoutDuration *int     `json:"runs_without_duration,omitempty"`
+	// Nil, and its fields left out, in the models' rows only too.
+	*memoryJSON
 }
 
 func ticketsJSON(rows []TicketRow) *[]ticketJSON {
@@ -187,7 +190,7 @@ func ticketsJSON(rows []TicketRow) *[]ticketJSON {
 	for _, t := range rows {
 		j := ticketJSON{Number: t.Number, Kind: "ticket", Title: t.Title, State: t.State(), SpendUSD: t.SpendUSD, Runs: t.Runs, Failed: t.Failed, Deferred: t.Deferred,
 			BudgetToday: t.BudgetToday && !t.Pull, DurationS: t.DurationS, RunsWithoutDuration: t.RunsWithoutDuration,
-			OpenedAt: dateJSON(t.OpenedAt), ClosedAt: dateJSON(t.ClosedAt), FailedByCause: causesJSON(t.FailedByCause)}
+			OpenedAt: dateJSON(t.OpenedAt), ClosedAt: dateJSON(t.ClosedAt), FailedByCause: causesJSON(t.FailedByCause), memoryJSON: t.Memory.json()}
 		if t.Pull {
 			j.Kind = "pull"
 		} else {
@@ -223,6 +226,8 @@ func totalsJSON(tt totalTable) *[]totalJSON {
 		if tt.durations {
 			seconds, without := t.DurationS, t.RunsWithoutDuration
 			j.DurationS, j.RunsWithoutDuration = &seconds, &without
+			memory := t.Memory.json()
+			j.memoryJSON = &memory
 		}
 		out = append(out, j)
 	}
@@ -321,6 +326,7 @@ func totalsCSV(tt totalTable) [][]string {
 	header := []string{"table", "key", "runs", "failed", "input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens", "cost_usd", "deferred"}
 	if tt.durations {
 		header = append(header, "duration_s", "runs_without_duration")
+		header = append(header, memoryColumns...)
 	}
 	out := [][]string{header}
 	for _, t := range tt.rows {
@@ -328,6 +334,7 @@ func totalsCSV(tt totalTable) [][]string {
 			strconv.Itoa(t.CacheReadTokens), strconv.Itoa(t.CacheWriteTokens), number(t.CostUSD), strconv.Itoa(t.Deferred)}
 		if tt.durations {
 			cells = append(cells, number(t.DurationS), strconv.Itoa(t.RunsWithoutDuration))
+			cells = append(cells, t.Memory.cells()...)
 		}
 		out = append(out, cells)
 	}
@@ -337,8 +344,9 @@ func totalsCSV(tt totalTable) [][]string {
 func ticketsCSV(name string, rows []TicketRow) [][]string {
 	header := []string{"table", "number", "kind", "title", "state", "spend_usd", "budget_usd", "share", "runs", "failed", "deferred", "budget_today",
 		"duration_s", "runs_without_duration", "opened_at", "closed_at", "time_to_close_s"}
-	out := [][]string{append(header, causeColumns(causeKeys())...)}
-	for _, j := range *ticketsJSON(rows) {
+	header = append(header, causeColumns(causeKeys())...)
+	out := [][]string{append(header, memoryColumns...)}
+	for i, j := range *ticketsJSON(rows) {
 		budget, share, toClose := "", "", ""
 		if j.BudgetUSD != nil {
 			budget = number(*j.BudgetUSD)
@@ -351,7 +359,8 @@ func ticketsCSV(name string, rows []TicketRow) [][]string {
 		}
 		cells := []string{name, strconv.FormatInt(j.Number, 10), j.Kind, j.Title, j.State, number(j.SpendUSD), budget, share, strconv.Itoa(j.Runs), strconv.Itoa(j.Failed), strconv.Itoa(j.Deferred), strconv.FormatBool(j.BudgetToday),
 			number(j.DurationS), strconv.Itoa(j.RunsWithoutDuration), dateCell(j.OpenedAt), dateCell(j.ClosedAt), toClose}
-		out = append(out, append(cells, causeCounts(j.FailedByCause, causeKeys())...))
+		cells = append(cells, causeCounts(j.FailedByCause, causeKeys())...)
+		out = append(out, append(cells, rows[i].Memory.cells()...))
 	}
 	return out
 }

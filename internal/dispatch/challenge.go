@@ -256,6 +256,8 @@ type challengeRound struct {
 	// budget is the last budget the run's checks found before the challenger started, which its
 	// records hold; nil when no check settled the run's start (#512 TD-2).
 	budget *float64
+	// gate is the challenger's, which holds the memory of its run (#816); nil until it starts.
+	gate *resumeGate
 }
 
 func (c *challengeRound) add(res agent.Result) { addResult(&c.Spent, res) }
@@ -469,11 +471,13 @@ func (r *stateRun) challenge(ctx context.Context, first writtenRefinement, in re
 	t := ChallengeTask(s.Repo, r.is, r.comments, in.base, view, in.original, hasPrinciples(s.Dir))
 	s.Log.Info("challenge started", "issue", n, "agent", ch.Name)
 	var found []*challengeFinding
-	_, err = r.attempts(ctx, ch, r.newGate(), t, challengeRetry, cr.add, true, func(text string, _ bool) ([]string, error) {
+	cr.gate = r.newGate()
+	_, err = r.attempts(ctx, ch, cr.gate, t, challengeRetry, cr.add, true, func(text string, _ bool) ([]string, error) {
 		var problems []string
 		found, problems = parseChallenge(text, ids)
 		return problems, nil
 	})
+	s.logMemory(n, ch.Name, cr.gate)
 	if err != nil {
 		if errors.Is(err, errStopped) {
 			cr.Outcome, cr.Reason, cr.Stopped = ChallengeStopped, "the ticket was paused", "the challenge"
@@ -885,9 +889,9 @@ func (c *challengeRound) closing(r *stateRun) string {
 	out := r.reportClosing()
 	if c.Ran {
 		o := usage.OK
-		u := r.usageContext()
+		u := r.usageContext().measuredBy(c.gate)
 		if c.Outcome == ChallengeFailed {
-			o, u = usage.Failed, u.failedWith(c.err)
+			o, u = usage.Failed, u.failedWith(c.gate, c.err)
 		}
 		u.id += "-" + challengerAgent
 		// The challenger's records hold the last budget the run's checks found before it started (TD-2).

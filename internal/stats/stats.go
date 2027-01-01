@@ -81,6 +81,8 @@ type Run struct {
 	// only on the record that counts as the run (the one without Continues).
 	DurationS       float64
 	UnknownDuration bool
+	// Memory is the run's, on its own record only.
+	Memory Memory
 	// Problems are the harness problems the run reported (usage.Record.Problems); empty for most runs.
 	Problems []string
 	// Place is where the run is recorded: the comment, review or line comment that reports it.
@@ -165,6 +167,8 @@ type TicketRow struct {
 	OpenedAt, ClosedAt time.Time
 	// FailedByCause are the failed runs by cause (causeKey); they add up to Failed.
 	FailedByCause map[string]int
+	// Memory is that of the ticket's measured runs.
+	Memory Memory
 }
 
 // TimeToClose is the time from the opening of the ticket to its last closing, between the two dates to
@@ -244,6 +248,8 @@ type Total struct {
 	// totals by model, as a record has one duration for all its models.
 	DurationS           float64
 	RunsWithoutDuration int
+	// Memory is that of the measured runs; zero in the totals by model too.
+	Memory Memory
 }
 
 // Week is the ISO 8601 week of a time, in UTC: 2026-W51.
@@ -277,6 +283,7 @@ func Aggregate(tickets []Ticket, from, to time.Time) Report {
 			}
 			row.SpendUSD += run.Usage.CostUSD
 			row.DurationS += run.DurationS
+			row.Memory = row.Memory.with(run.Memory)
 			if run.UnknownDuration {
 				row.RunsWithoutDuration++
 			}
@@ -346,12 +353,13 @@ func (ts totals) add(key string, run Run, u usage.Usage) {
 	ts[key] = t
 }
 
-// addWhole counts run under key with its whole usage and its duration, which has no split by model.
+// addWhole counts run under key with its whole usage, its duration and its memory, which have no split by model.
 func (ts totals) addWhole(key string, run Run) {
 	ts.add(key, run, run.Usage)
 	key = rowKey(key)
 	t := ts[key]
 	t.DurationS += run.DurationS
+	t.Memory = t.Memory.with(run.Memory)
 	if run.UnknownDuration {
 		t.RunsWithoutDuration++
 	}

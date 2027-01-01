@@ -64,6 +64,7 @@ This is the guide to working with the ai-harness day to day: how a ticket moves,
     - [The time kept for the checks](usage/limits-and-cost.md#the-time-kept-for-the-checks)
     - [The unfinished work of a stopped run](usage/limits-and-cost.md#the-unfinished-work-of-a-stopped-run)
   - [What it costs](usage/limits-and-cost.md#what-it-costs)
+    - [The memory of a run](usage/limits-and-cost.md#the-memory-of-a-run)
     - [Statistics](usage/limits-and-cost.md#statistics)
     - [Known causes of problem lines](usage/limits-and-cost.md#known-causes-of-problem-lines)
 - **[Following and fixing a run](usage/troubleshooting.md)**: the run log, stopping and retrying, and what to do about each failure message.

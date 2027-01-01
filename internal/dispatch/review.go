@@ -487,7 +487,7 @@ func (r *stateRun) checkReport(ctx context.Context) (string, error) {
 	var b strings.Builder
 	b.WriteString("The engine ran the repository's checks on this branch:\n\n")
 	for _, c := range checks {
-		out, err := r.s.runCheck(ctx, c)
+		out, err := r.s.runCheck(ctx, r.resumeGate(), c)
 		var jd *jobDeadlineError
 		if errors.As(err, &jd) {
 			return "", err
