@@ -60,7 +60,8 @@ type Facts interface {
 	// OpenPull is the open pull request that implements the ticket; ok is false when there is none.
 	OpenPull(ctx context.Context, ticket int64) (pr forge.PullRequest, ok bool, err error)
 	// EngineStep names the engine's own next step on a ticket in review, "" when none is due: a CI fix
-	// round, the resolution of a conflict, a catch-up with the parent branch or the merge of a part.
+	// round, the rerun of a cancelled CI or its result, the resolution of a conflict, a catch-up with the
+	// parent branch or the merge of a part.
 	EngineStep(ctx context.Context, is forge.Issue, pr forge.PullRequest) (string, error)
 	// PullWaits names what on the pull request of the ticket waits for a person: a CI patch neither
 	// applied nor dismissed, an opt-in suite neither run nor dismissed, or the permission to read Actions

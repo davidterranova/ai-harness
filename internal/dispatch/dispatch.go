@@ -137,6 +137,10 @@ type Service struct {
 	// kept apart from T, so that nothing else can merge; only cmd/harness sets it, and without it nothing
 	// merges.
 	Merges forge.Merges
+	// Reruns starts a cancelled CI again under `auto` (StartCIReruns, #822). It is kept apart from T, so that
+	// no agent job can ask for a rerun: only the reconcile's wiring in cmd/harness sets it. It also tells the
+	// facts that the job is the reconcile, where a kill switch that is not known holds the rerun (planRerun).
+	Reruns forge.Reruns
 	// Copy gets a working copy of its own, apart from the agents' checkout, for MergeReady: to read what
 	// an approval covers, and to merge the parent branch into the other parts.
 	Copy OpenCopy

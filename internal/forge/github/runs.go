@@ -2,6 +2,7 @@ package github
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -61,6 +62,10 @@ func (j apiJob) job() forge.Job {
 			Number: s.Number, Name: s.Name, Status: forge.RunStatus(s.Status), Conclusion: strings.ToLower(s.Conclusion),
 			Started: s.StartedAt, Completed: s.CompletedAt,
 		})
+	}
+	// GitHub gives a start time to every job. One that ended with no step never reached a runner.
+	if job.Status == forge.RunCompleted && len(job.Steps) == 0 {
+		job.Started = time.Time{}
 	}
 	return job
 }
@@ -143,6 +148,34 @@ func (c *Client) RunJobs(ctx context.Context, runID int64) ([]forge.Job, error) 
 			return jobs, nil
 		}
 	}
+}
+
+// RerunRun starts every job of a completed run again: POST /repos/{owner}/{repo}/actions/runs/{id}/rerun. The
+// App needs the Actions: write permission; without it the call is forge.ErrForbidden.
+func (c *Client) RerunRun(ctx context.Context, runID int64) error {
+	err := c.do(ctx, http.MethodPost, c.repoPath("/actions/runs/%d/rerun", runID), nil, nil)
+	if err == nil {
+		return nil
+	}
+	var api *APIError
+	if errors.As(err, &api) && rerunRefused(api) {
+		err = &forge.RerunRefusedError{Reason: mergeReason(api)}
+	}
+	return fmt.Errorf("rerun run %d: %w", runID, err)
+}
+
+// rerunRefused tells a refusal of this run from a missing right, an unknown run and a passing cause. GitHub
+// answers 403 for a missing right and for a run it does not rerun (one that runs, or that is too old): only the
+// message tells them apart.
+func rerunRefused(e *APIError) bool {
+	switch e.Status {
+	case http.StatusNotFound, http.StatusGone, http.StatusRequestTimeout:
+		return false
+	case http.StatusForbidden:
+		m := strings.ToLower(e.Message)
+		return !rateLimited(e) && !strings.Contains(m, "resource not accessible") && !strings.Contains(m, "must have admin rights")
+	}
+	return e.Status >= 400 && e.Status < 500 && !rateLimited(e)
 }
 
 // JobLog reads a job's log: GET /repos/{owner}/{repo}/actions/jobs/{id}/logs answers with a redirect

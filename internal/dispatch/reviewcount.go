@@ -268,7 +268,7 @@ func (s *Service) grantedCap(ticket int64, n int) int {
 // readable: "ai-harness:usage" becomes "ai-harness: usage".
 func neutralise(text string) string {
 	text = usage.Neutralise(text)
-	for _, re := range []*regexp.Regexp{anyReviewCount, anyDeferral, anyRefused, anyCIMark, optin.MarkerRe, anyHeadOrCIFix, anyMergeMark, anyUnfinished, anyHold} {
+	for _, re := range []*regexp.Regexp{anyReviewCount, anyDeferral, anyRefused, anyCIMark, optin.MarkerRe, anyHeadOrCIFix, anyCIRerun, anyMergeMark, anyUnfinished, anyHold} {
 		text = re.ReplaceAllStringFunc(text, func(m string) string {
 			return m[:len("ai-harness:")] + " " + m[len("ai-harness:"):]
 		})

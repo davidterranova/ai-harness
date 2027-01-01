@@ -112,6 +112,10 @@ type Memory struct {
 	// jobs and jobLogs hold what SetJobs and SetJobLog seeded, by run and by job id.
 	jobs    map[int64][]Job
 	jobLogs map[int64]string
+	// RerunAsked lists the runs of the RerunRun calls, in order, whatever their result. RerunErrs, when it
+	// has an entry for a run, is what RerunRun returns for it.
+	RerunAsked []int64
+	RerunErrs  map[int64]error
 }
 
 // SetRun seeds an Actions run; a run that was not seeded is ErrNotFound.
@@ -188,6 +192,33 @@ func (m *Memory) RunJobs(_ context.Context, runID int64) ([]Job, error) {
 		return nil, ErrNotFound
 	}
 	return slices.Clone(jobs), nil
+}
+
+// RerunRun queues a completed run again, with its jobs, under the same id. A run that has not ended is refused.
+func (m *Memory) RerunRun(_ context.Context, runID int64) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.RerunAsked = append(m.RerunAsked, runID)
+	if err := m.RerunErrs[runID]; err != nil {
+		return err
+	}
+	r, ok := m.runs[runID]
+	switch {
+	case !ok:
+		return fmt.Errorf("rerun run %d: %w", runID, ErrNotFound)
+	case !r.Ended():
+		return fmt.Errorf("rerun run %d: %w", runID, &RerunRefusedError{Reason: "the run has not ended"})
+	}
+	r.Status, r.Conclusion = RunQueued, ""
+	m.runs[runID] = r
+	jobs := make([]Job, 0, len(m.jobs[runID]))
+	for _, j := range m.jobs[runID] {
+		jobs = append(jobs, Job{ID: j.ID, RunID: j.RunID, Name: j.Name, Status: RunQueued, URL: j.URL})
+	}
+	if len(jobs) > 0 {
+		m.jobs[runID] = jobs
+	}
+	return nil
 }
 
 // JobLog returns the log SetJobLog seeded, cut to its last JobLogLimit bytes, or ErrNotFound.

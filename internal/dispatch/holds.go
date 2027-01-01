@@ -31,7 +31,11 @@ const (
 
 // The engine's own steps on a ticket in review, as turnFacts.EngineStep names them.
 const (
-	engineStepCIFix    = "a CI fix round"
+	engineStepCIFix = "a CI fix round"
+	engineStepRerun = "a rerun of the cancelled CI"
+	// engineStepRerunResult is due while the rerun goes on, or the platform does not show it yet.
+	engineStepRerunResult = "the result of a rerun of CI"
+
 	engineStepConflict = "the resolution of a conflict"
 	engineStepParent   = "an update from the parent branch"
 	engineStepMerge    = "the merge of the part"
@@ -195,6 +199,16 @@ func (r *holdReader) waited(ctx context.Context) (*nextactions.Hold, error) {
 			h.Waits = true
 		}
 		return h, err
+	case engineStepRerun:
+		if on {
+			return pausedHold(nextactions.HoldCICancelled), nil
+		}
+		return r.rerunning(ctx)
+	case engineStepRerunResult: // asked already: the kill switch stops nothing
+		if h, err := r.ciRuns(ctx); err != nil || h != nil {
+			return h, err
+		}
+		return r.rerunning(ctx)
 	case engineStepConflict:
 		if on {
 			return pausedHold(nextactions.HoldConflict), nil
@@ -216,6 +230,15 @@ func (r *holdReader) waited(ctx context.Context) (*nextactions.Hold, error) {
 		return r.waiting(nextactions.HoldMergeDue), nil
 	}
 	return r.ciRuns(ctx)
+}
+
+// rerunning is the cancelled CI that the engine reruns.
+func (r *holdReader) rerunning(ctx context.Context) (*nextactions.Hold, error) {
+	h, err := r.ciCancelled(ctx)
+	if h != nil {
+		h.Waits = true
+	}
+	return h, err
 }
 
 // pausedHold is the kill switch as the hold of what it keeps from going on.
@@ -532,6 +555,14 @@ func (r *holdReader) link(text, url string) string {
 	if url == "" {
 		return r.pullLink()
 	}
+	return mdLink(text, url)
+}
+
+// mdLink is a Markdown link to an address of the platform, or the text alone without one.
+func mdLink(text, url string) string {
+	if url == "" {
+		return text
+	}
 	return fmt.Sprintf("[%s](%s)", text, urlEscapes.Replace(url))
 }
 
@@ -546,7 +577,10 @@ const maxSafeName = 100
 
 // safeName is a name from the platform, the repository or a person, safe inside a code span of the block: one
 // line, clipped, with no backtick and no marker.
-func safeName(name string) string {
-	name = truncate(strings.ReplaceAll(oneLine(name), "`", "'"), maxSafeName)
-	return anyMarker.ReplaceAllStringFunc(name, func(m string) string { return m + " " })
+func safeName(name string) string { return safeText(name, maxSafeName) }
+
+// safeText is safeName for a text of at most limit bytes, such as the platform's reason for a refusal.
+func safeText(text string, limit int) string {
+	text = truncate(strings.ReplaceAll(oneLine(text), "`", "'"), limit)
+	return anyMarker.ReplaceAllStringFunc(text, func(m string) string { return m + " " })
 }
