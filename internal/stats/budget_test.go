@@ -91,10 +91,10 @@ func TestRaisesWithoutAmountInEveryFormat(t *testing.T) {
 		t.Errorf("json total %v", total)
 	}
 	cs := csvTables(t, write(t, r, "outcome", "csv"))
-	if row := cs["outcome_total"][0]; row[len(row)-1] != "1" {
-		t.Errorf("csv total %v, want 1 last", row)
+	if row := cs["outcome_total"][0]; row[len(row)-2] != "1" {
+		t.Errorf("csv total %v, want 1 before the last", row)
 	}
-	if h := csvHeader(t, "outcome"); h[len(h)-1] != "budget_raises_without_amount" || h[len(h)-2] != "failed_never_reported" {
+	if h := csvHeader(t, "outcome"); h[len(h)-1] != "failed_stalled" || h[len(h)-2] != "budget_raises_without_amount" || h[len(h)-3] != "failed_never_reported" {
 		t.Errorf("csv header %v", h)
 	}
 	// Without such a raise, the cell is as before.

@@ -703,8 +703,8 @@ type Request struct {
 	// Base is the branch the run's pull request targets (#461); in the job's sandbox, the call's
 	// commands and its Stop hook's checks get HARNESS_BASE=origin/<Base>. Empty sets no variable.
 	Base string
-	// Log gets an entry for each command of the call stopped at a limit (#812); it carries the issue and
-	// the agent. Nil discards.
+	// Log gets an entry for each command of the call stopped at a limit (#812), and for a call stopped at
+	// the silence limit (#813); it carries the issue and the agent. Nil discards.
 	Log *slog.Logger
 }
 
@@ -750,6 +750,8 @@ type Result struct {
 	// StopHook is what the call's Stop hook did, read back from its state after the call; nil for a
 	// call without a hook.
 	StopHook *HookOutcome
+	// LastTool is the last tool call the call started, whatever the outcome; nil when it started none.
+	LastTool *ToolCall
 	// Problems are the harness problems the reply reported on `PROBLEM:` lines, distinct, in reply
 	// order, at most five; the dispatcher fills them when it takes the lines out of Text.
 	Problems []string

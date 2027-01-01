@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/jobmem"
 )
 
 // #812 NFR-4, TD-3: the entry of a stopped command shows it as the transcript does when the stream holds
@@ -33,7 +35,7 @@ func TestCallWatchShowsTheCommandAsTheAgentWroteIt(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
 			var logs bytes.Buffer
-			w := newCallWatch(&hookFiles{dir: dir, prefix: "p"}, nil, slog.New(slog.NewJSONHandler(&logs, nil)))
+			w := newCallWatch(&hookFiles{dir: dir, prefix: "p"}, nil, slog.New(slog.NewJSONHandler(&logs, nil)), time.Hour, time.Now)
 			for _, c := range tc.stream {
 				w.ran(c)
 			}
@@ -66,27 +68,33 @@ func TestCallWatchGoesOnAfterABadRecord(t *testing.T) {
 		t.Fatal(err)
 	}
 	var logs bytes.Buffer
-	stop := newCallWatch(&hookFiles{dir: dir, prefix: "p"}, nil, slog.New(slog.NewTextHandler(&logs, nil))).start()
+	stop := newCallWatch(&hookFiles{dir: dir, prefix: "p"}, nil, slog.New(slog.NewTextHandler(&logs, nil)), time.Hour, time.Now).start(nil)
 	stop()
 	if got := logs.String(); strings.Count(got, "\n") != 2 || !strings.Contains(got, "cannot be read") || !strings.Contains(got, "command=make") {
 		t.Errorf("log = %q, want the bad record and the good one", got)
 	}
 }
 
-// #812: a call with no shell prefix has no watch, and one with no logger discards.
+// #812: a call with no files or no shell prefix has no record to read, and one with no logger discards.
 func TestCallWatchWithoutASandboxOrALogger(t *testing.T) {
-	w := newCallWatch(&hookFiles{dir: t.TempDir()}, nil, nil)
-	if w != nil || newCallWatch(nil, nil, nil) != nil {
-		t.Error("a call without a shell prefix has a watch")
+	for _, h := range []*hookFiles{nil, {dir: filepath.Join(t.TempDir(), "gone")}} {
+		var logs bytes.Buffer
+		w := newCallWatch(h, &MemoryWatch{Job: &jobmem.Memory{}}, slog.New(slog.NewTextHandler(&logs, nil)), time.Hour, time.Now)
+		if w.memory != nil {
+			t.Error("the memory is watched in a call without a shell prefix")
+		}
+		w.ran("x")
+		w.start(nil)()
+		if logs.Len() != 0 {
+			t.Errorf("log = %q, want none", logs.String())
+		}
 	}
-	w.ran("x")
-	w.start()()
 
 	dir := t.TempDir()
 	if err := WriteCommandStop(dir, CommandStop{Command: "x"}); err != nil {
 		t.Fatal(err)
 	}
-	newCallWatch(&hookFiles{dir: dir, prefix: "p"}, nil, nil).start()()
+	newCallWatch(&hookFiles{dir: dir, prefix: "p"}, nil, nil, time.Hour, time.Now).start(nil)()
 }
 
 // #812: a record that cannot be written is an error, and leaves nothing behind.

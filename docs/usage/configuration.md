@@ -245,7 +245,7 @@ limits:
 
 **At the limit**, the engine stops the command with every process it started, a detached one included. The agent keeps what the command had printed, and gets exit status 124 and a message that names the limit and advises running the checks separately. Its session goes on. The job log has an entry for each stop ([The run log](troubleshooting.md#the-run-log)).
 
-The limit is read once, when the job starts: a change of `project.yaml` in the checkout during a run has no effect on that run. The end of the agent's call still stops a command earlier, so a limit longer than the agent's `timeout` never applies.
+The limit is read once, when the job starts: a change of `project.yaml` in the checkout during a run has no effect on that run. The end of the agent's call still stops a command earlier, so a limit longer than the agent's `timeout` never applies. A limit of more than 10 minutes also lengthens the time after which a silent call counts as [stalled](limits-and-cost.md#a-stalled-call).
 
 ## CI workflows
 

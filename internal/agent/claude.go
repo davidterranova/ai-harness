@@ -44,7 +44,8 @@ type ClaudeCLI struct {
 	// before it gives up on it: a child process that outlives the killed CLI may hold the pipes
 	// open. DefaultWaitDelay when zero.
 	WaitDelay time.Duration
-	// Now gives the end of a run, from which a usage limit's reset time is read; time.Now when nil.
+	// Now gives the end of a run, from which a usage limit's reset time is read, and the time the silence of
+	// a call is counted in (#813); time.Now when nil.
 	Now func() time.Time
 	// HookExe is the absolute path of the harness executable a call's Stop hook runs (`check-hook`);
 	// a request with a StopHook fails to start without it.
@@ -484,12 +485,30 @@ func (c *ClaudeCLI) Run(ctx context.Context, req Request) (Result, error) {
 	}
 	defer hook.remove()
 	in.Settings = hook.settingsPath()
-	watch := newCallWatch(hook, c.Memory, req.Log)
-	stop := watch.start()
+	watch := newCallWatch(hook, c.Memory, req.Log, c.silenceLimit(), c.now)
+	// A context keeps its first cause, so the limit that is due first gives the error (TD-5 of #808).
+	ctx, stall := context.WithCancelCause(ctx)
+	defer stall(nil)
+	stop := watch.start(func(length time.Duration) { stall(silent{length}) })
 	res, err := c.run(ctx, bin, req, in, hook.tmpDir(), watch)
 	stop()
-	res.StopHook = hook.outcome()
+	res.StopHook, res.LastTool = hook.outcome(), watch.lastTool()
 	return res, err
+}
+
+// silenceLimit is the silence limit of the runner's calls.
+func (c *ClaudeCLI) silenceLimit() time.Duration {
+	if c.HookSandbox == nil { // no shell prefix, so no command limit
+		return silenceLimit(0)
+	}
+	return silenceLimit(c.HookSandbox.CommandTimeout)
+}
+
+func (c *ClaudeCLI) now() time.Time {
+	if c.Now != nil {
+		return c.Now()
+	}
+	return time.Now()
 }
 
 // GeneralBash is the allow rule that gives an agent every Bash command (#445).
@@ -506,8 +525,8 @@ func (c *ClaudeCLI) checkGeneralBash(req Request) error {
 	return nil
 }
 
-// run runs the CLI once with the input files in, within ctx, the call's own context. watch, nil without a
-// sandbox, gets the Bash commands of the stream.
+// run runs the CLI once with the input files in, within ctx, the call's own context, whose cause
+// is a silent when the silence limit ended it. watch is told what the stream says.
 func (c *ClaudeCLI) run(ctx context.Context, bin string, req Request, in InputFiles, tmp string, watch *callWatch) (Result, error) {
 	args := Args(req, in)
 	if err := checkArgs(args); err != nil {
@@ -540,18 +559,21 @@ func (c *ClaudeCLI) run(ctx context.Context, bin string, req Request, in InputFi
 	}
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	if c.Transcript != nil || watch != nil {
-		tw := &transcriptWriter{out: c.Transcript, agent: req.Agent.Name, ran: watch.ran}
-		if tw.out == nil {
-			tw.out = io.Discard
-		}
-		cmd.Stdout = io.MultiWriter(&stdout, tw)
-		defer tw.flush()
+	tw := &transcriptWriter{out: c.Transcript, agent: req.Agent.Name, watch: watch}
+	if tw.out == nil {
+		tw.out = io.Discard
 	}
+	cmd.Stdout = io.MultiWriter(&stdout, tw)
 	err := runAndReap(cmd)
+	tw.flush()
 	if errors.Is(err, syscall.E2BIG) {
 		// The arguments and the environment together are too large, though no argument is alone.
 		return Result{}, &StartError{Reason: "the command line and the environment of claude are too large", Err: err}
+	}
+	// Before the output is read: a resumed call that stalled is no failed resume.
+	var quiet silent
+	if errors.As(context.Cause(ctx), &quiet) {
+		return Result{}, watch.stalled(req.Agent.Name, quiet.length)
 	}
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		return Result{}, &TimeoutError{Agent: req.Agent.Name, Timeout: req.Agent.Timeout}
@@ -608,11 +630,7 @@ func runAndReap(cmd *exec.Cmd) error {
 func (c *ClaudeCLI) runError(req Request, res Result, stderr string) error {
 	name := req.Agent.Name
 	if c.Auth == AuthOAuthToken {
-		now := c.Now
-		if now == nil {
-			now = time.Now
-		}
-		if lim, ok := usageLimit(name, res, now()); ok {
+		if lim, ok := usageLimit(name, res, c.now()); ok {
 			return lim
 		}
 	}

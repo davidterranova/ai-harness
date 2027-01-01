@@ -116,7 +116,7 @@ func TestTheExistingFieldsAndColumnsKeepTheirPlace(t *testing.T) {
 	durations := []string{"duration_s", "runs_without_duration"}
 	ticket := slices.Concat([]string{"budget_today"}, durations, []string{"opened_at", "closed_at", "time_to_close_s"})
 	causes := []string{"failed_turn_limit", "failed_timeout", "failed_job_deadline", "failed_checks", "failed_report", "failed_cannot_start", "failed_other",
-		"failed_not_recorded", "failed_older_engine", "failed_never_reported"}
+		"failed_not_recorded", "failed_older_engine", "failed_never_reported", "failed_stalled"}
 	tests := map[string]struct {
 		got, base, after []string
 	}{

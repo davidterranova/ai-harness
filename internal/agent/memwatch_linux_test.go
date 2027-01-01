@@ -247,7 +247,7 @@ func TestARegisteredCommandEnds(t *testing.T) {
 // #815 EC-1, NFR-3: a call whose job has no known limit has no memory watch.
 func TestNoMemoryWatchWithoutALimit(t *testing.T) {
 	for _, w := range []*MemoryWatch{nil, {}} {
-		if c := newCallWatch(&hookFiles{dir: t.TempDir(), prefix: "p"}, w, nil); c.memory != nil {
+		if c := newCallWatch(&hookFiles{dir: t.TempDir(), prefix: "p"}, w, nil, time.Hour, time.Now); c.memory != nil {
 			t.Errorf("%+v: the memory is watched", w)
 		}
 	}
