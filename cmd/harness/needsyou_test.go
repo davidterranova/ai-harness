@@ -393,6 +393,40 @@ func TestBothWritersNameTheSameHold(t *testing.T) {
 	}
 }
 
+// secondGetFails is a platform that fails the second read of an issue: in a sync, the one for the label.
+type secondGetFails struct {
+	*forge.Memory
+	reads int
+}
+
+func (f *secondGetFails) GetIssue(ctx context.Context, number int64) (forge.Issue, error) {
+	if f.reads++; f.reads == 2 {
+		return forge.Issue{}, errors.New("issue: 502")
+	}
+	return f.Memory.GetIssue(ctx, number)
+}
+
+// EC-1 of #821: a sync that cannot read the ticket for the label leaves the label, and the step says so.
+func TestSyncIssueSaysThatTheTicketCouldNotBeRead(t *testing.T) {
+	ctx := context.Background()
+	mem, svc, logs := syncSetup(t)
+	if _, err := mem.EnsureLabel(ctx, nextactions.NeedsYouSpec); err != nil {
+		t.Fatal(err)
+	}
+	mem.AddIssue(4, true, "workflow/feature@11", "status/in-review", nextactions.LabelNeedsYou)
+	cat, proj, agents := blockFixture(t)
+	failing := boardsync.New(&secondGetFails{Memory: mem}, cat, proj, slog.New(slog.NewTextHandler(logs, nil)))
+	failing.Bot, failing.Plans, failing.Facts = mem.Bot, agents.Plans, svc.Facts
+	syncTicket(t, failing, 4, "")
+	is, err := mem.GetIssue(ctx, 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !needsYou(t, mem, 4) || !strings.Contains(is.Body, "could not be read") || !strings.Contains(logs.String(), "issue: 502") {
+		t.Errorf("labels %v\n%s\n%s", is.Labels, is.Body, logs)
+	}
+}
+
 // TD-8 of #810: an empty HARNESS_PAUSED is not known, in every job that writes the block.
 func TestKillSwitch(t *testing.T) {
 	for value, want := range map[string]dispatch.KillSwitch{

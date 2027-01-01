@@ -175,36 +175,73 @@ func (r *holdReader) waiting(kind nextactions.HoldKind) *nextactions.Hold {
 	return h
 }
 
-// waited is what a ticket that is no person's turn waits for, or, for the merge of a part, the kill switch.
+// waited is what a ticket that is no person's turn waits for, or the kill switch when it stops that: no agent
+// starts and no part is merged while the variable pauses the harness.
 func (r *holdReader) waited(ctx context.Context) (*nextactions.Hold, error) {
+	on := r.s.KillSwitch == KillSwitchOn
 	if r.seen.Due {
+		if on {
+			return pausedHold(nextactions.HoldReviewer), nil
+		}
 		return r.waiting(nextactions.HoldReviewer), nil
 	}
 	switch r.seen.Step {
 	case engineStepCIFix:
+		if on {
+			return pausedHold(nextactions.HoldCIFailed), nil
+		}
 		h, err := r.ciFailed(ctx)
 		if h != nil {
 			h.Waits = true
 		}
 		return h, err
 	case engineStepConflict:
+		if on {
+			return pausedHold(nextactions.HoldConflict), nil
+		}
 		return r.waiting(nextactions.HoldConflict), nil
 	case engineStepParent:
+		if on { // the reconcile still makes a clean update: only the run that a conflict needs does not start
+			if conflicts, err := r.parentConflictNoted(ctx); err != nil {
+				return nil, err
+			} else if conflicts {
+				return pausedHold(nextactions.HoldConflict), nil
+			}
+		}
 		return r.waiting(nextactions.HoldParentUpdate), nil
 	case engineStepMerge:
-		if h, err := r.paused(ctx); h != nil || err != nil {
-			return h, err
+		if on {
+			return pausedHold(nextactions.HoldMergeDue), nil
 		}
 		return r.waiting(nextactions.HoldMergeDue), nil
 	}
 	return r.ciRuns(ctx)
 }
 
-func (r *holdReader) paused(context.Context) (*nextactions.Hold, error) {
-	if !r.engine || r.s.KillSwitch != KillSwitchOn {
-		return nil, nil
+// pausedHold is the kill switch as the hold of what it keeps from going on.
+func pausedHold(what nextactions.HoldKind) *nextactions.Hold {
+	return &nextactions.Hold{Kind: nextactions.HoldPaused, Names: nextactions.HoldNames{Stopped: what}}
+}
+
+// parentConflictNoted tells whether a note says that the parent branch, as it is now, conflicts with the part.
+func (r *holdReader) parentConflictNoted(ctx context.Context) (bool, error) {
+	base := r.seen.Pull.Base
+	tip, err := r.s.T.BranchHead(ctx, base)
+	if err != nil {
+		return false, fmt.Errorf("read the branch %s: %w", base, err)
 	}
-	return &nextactions.Hold{Kind: nextactions.HoldPaused}, nil
+	return readParentNote(r.comments, r.s.Bot, r.is.Number, base, tip) == parentConflictNote, nil
+}
+
+// paused is the kill switch on a person's turn, for what the engine merges.
+func (r *holdReader) paused(context.Context) (*nextactions.Hold, error) {
+	switch {
+	case !r.engine || r.s.KillSwitch != KillSwitchOn:
+		return nil, nil
+	case r.seen.Due:
+		return pausedHold(nextactions.HoldReviewer), nil
+	}
+	return pausedHold(nextactions.HoldMergeDue), nil
 }
 
 func (r *holdReader) ignored(ctx context.Context) (*nextactions.Hold, error) {
@@ -303,10 +340,11 @@ func (r *holdReader) suite(ctx context.Context) (*nextactions.Hold, error) {
 }
 
 // mergeState is a conflict, or a merge state that settles nothing. A conflict of the platform that the trial
-// merge does not find holds only what the engine merges: a person may merge the others.
+// merge does not find holds only what the engine merges: a person may merge the others. The conflict of a fork
+// is not named: its head is in another repository, so no trial merge can confirm it.
 func (r *holdReader) mergeState(ctx context.Context) (*nextactions.Hold, error) {
 	pr := r.seen.Pull
-	if pr == nil || pr.Fork || pr.Draft {
+	if pr == nil || pr.Draft {
 		return nil, nil
 	}
 	st, err := r.s.T.PullRequestMergeState(ctx, pr.Number)
@@ -319,6 +357,9 @@ func (r *holdReader) mergeState(ctx context.Context) (*nextactions.Hold, error) 
 	case forge.MergeUnknown:
 		return r.waiting(nextactions.HoldMergeUnknown), nil
 	case forge.MergeConflict:
+	}
+	if pr.Fork {
+		return nil, nil
 	}
 	conflicts, err := r.conflictConfirmed(ctx, r.is.Number, *pr, r.comments)
 	switch {
@@ -388,7 +429,11 @@ func (r *holdReader) ciOther(ctx context.Context) (*nextactions.Hold, error) {
 	if err != nil {
 		return nil, err
 	}
-	return r.ended(ctx, nextactions.HoldCIOther, v.other, func(string) bool { return false })
+	h, err := r.ended(ctx, nextactions.HoldCIOther, v.other, func(c string) bool { return c == v.other[0].Conclusion })
+	if h != nil { // the run, not the job, has the message and the approval
+		h.Link = r.link("the run", v.other[0].URL)
+	}
+	return h, err
 }
 
 // ended is the hold of the first of the runs that ended without a pass, nil for none: it names and links the
@@ -440,6 +485,9 @@ func (r *holdReader) runsUnread(ctx context.Context) (*nextactions.Hold, error) 
 // the head.
 func (r *holdReader) notReviewed(ctx context.Context) (*nextactions.Hold, error) {
 	if r.seen.Due {
+		if r.s.KillSwitch == KillSwitchOn { // `/ai retry` is refused too
+			return pausedHold(nextactions.HoldReviewer), nil
+		}
 		return r.hold(nextactions.HoldReviewer), nil
 	}
 	if !r.engine {

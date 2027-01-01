@@ -67,12 +67,13 @@ func (n NextActions) needsYou(t forge.Labels) nextactions.NeedsYou {
 }
 
 // SettleNeedsYou brings the label needs/you of a ticket up to date, and returns the answer it used. An issue
-// that is no ticket keeps its labels, and has no answer. A problem is logged and never fails the caller.
+// that is no ticket keeps its labels, and has no answer; one that cannot be read has an unread answer (EC-1 of
+// #821). A problem is logged and never fails the caller.
 func (n NextActions) SettleNeedsYou(ctx context.Context, t Forge, number int64) *nextactions.Answer {
 	is, err := t.GetIssue(ctx, number)
 	if err != nil {
 		n.log().Warn("cannot read the ticket for the label", "issue", number, "label", nextactions.LabelNeedsYou, "error", err)
-		return nil
+		return &nextactions.Answer{Unread: fmt.Errorf("get issue #%d: %w", number, err)}
 	}
 	w, st, ok := stateOf(n.Catalog, is)
 	if !ok {

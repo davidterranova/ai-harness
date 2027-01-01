@@ -76,6 +76,25 @@ func (e *mergeEnv) endedRun(conclusion, jobURL string) {
 	endedRun(e.mem, e.runs, e.head(e.pr.Head), conclusion, jobURL)
 }
 
+// reviewerDue takes back the reviewer's run on the part; starts tells whether a job starts the next one.
+func (e *mergeEnv) reviewerDue(starts bool) {
+	e.svc.LabelJobs = starts
+	e.mem.Comments[6], e.mem.Authors[6] = nil, nil
+}
+
+// behind moves the parent branch, on a part whose merge is not due.
+func (e *mergeEnv) behind() {
+	e.approve(6, "")
+	e.commit(parentBranchOf5, "other.go")
+}
+
+// updateConflicts is behind with the note that the parent branch conflicts, where a job would resolve it.
+func (e *mergeEnv) updateConflicts() {
+	e.svc.LabelJobs = true
+	e.behind()
+	e.mem.AddComment(6, "ai-bot", "merging it into `x` "+parentConflictsIn+" `a.go`\n\n"+fmt.Sprintf(parentMergeMarker, 6, parentBranchOf5, e.head(parentBranchOf5)))
+}
+
 // AC-1, AC-2, AC-10, AC-13, AC-14, AC-20, NFR-4, EC-3 to EC-5: a part the engine merges, held by each row of the
 // table, after the last step of the reconcile.
 func TestTheStepNamesWhatHoldsAPart(t *testing.T) {
@@ -87,6 +106,14 @@ func TestTheStepNamesWhatHoldsAPart(t *testing.T) {
 	}{
 		"EC-3: HARNESS_PAUSED": {arrange: func(e *mergeEnv) { e.svc.KillSwitch = KillSwitchOn },
 			holds: []string{"`HARNESS_PAUSED` pauses the harness", "clear the variable", byHand}},
+		"FR-6: HARNESS_PAUSED, the reviewer is due": {arrange: func(e *mergeEnv) { e.reviewerDue(true); e.svc.KillSwitch = KillSwitchOn },
+			holds: []string{"the reviewer, which is due, does not start", "clear the variable, then comment `/ai retry`", byHand}},
+		"FR-6: HARNESS_PAUSED, no job starts the reviewer": {arrange: func(e *mergeEnv) { e.reviewerDue(false); e.svc.KillSwitch = KillSwitchOn }, label: true,
+			holds: []string{"the reviewer, which is due, does not start", "clear the variable"}},
+		"FR-6: HARNESS_PAUSED, the update conflicts": {arrange: func(e *mergeEnv) { e.updateConflicts(); e.svc.KillSwitch = KillSwitchOn },
+			holds: []string{"no run resolves the conflict", "clear the variable, or resolve the conflict by hand"}},
+		"HARNESS_PAUSED leaves a clean update": {arrange: func(e *mergeEnv) { e.behind(); e.svc.KillSwitch = KillSwitchOn }, waits: true,
+			holds: []string{"the parent branch moved"}},
 		"EC-2: the job does not know HARNESS_PAUSED": {arrange: func(*mergeEnv) {}, waits: true, holds: []string{"the merge is due"}},
 		"a ticket above is ignored": {arrange: func(e *mergeEnv) { addLabel(e.t, e.mem, 5, labelIgnore) }, label: true,
 			holds: []string{"`harness/ignore`", "(#5)", "remove the label there", byHand}},
@@ -122,7 +149,7 @@ func TestTheStepNamesWhatHoldsAPart(t *testing.T) {
 		"CI failed": {arrange: func(e *mergeEnv) { e.endedRun(forge.RunFailure, e2eJob) }, label: true,
 			holds: []string{"CI failed: workflow `ci.yaml`, job `e2e`", e2eJob, "`/ai fix`"}},
 		"startup_failure": {arrange: func(e *mergeEnv) { e.endedRun("startup_failure", e2eJob) }, label: true,
-			holds: []string{"`startup_failure`: workflow `ci.yaml`", "[the run]", "correct the workflow file"}},
+			holds: []string{"`startup_failure`: workflow `ci.yaml`, job `e2e`, since 2026-12-20 10:42 UTC", "[the run]", "correct the workflow file"}},
 		"action_required": {arrange: func(e *mergeEnv) { e.endedRun("action_required", e2eJob) }, label: true,
 			holds: []string{"`action_required`: workflow `ci.yaml`", "[the run]", "approve it"}},
 		"an unknown result": {arrange: func(e *mergeEnv) { e.endedRun("a_new_one", e2eJob) }, label: true,
@@ -135,10 +162,8 @@ func TestTheStepNamesWhatHoldsAPart(t *testing.T) {
 		"the platform refused the merge": {arrange: func(e *mergeEnv) {
 			e.mem.AddComment(6, "ai-bot", fmt.Sprintf(mergeRefusedFmt, 6, e.head(e.pr.Head)))
 		}, label: true, holds: []string{"refused the engine's merge", "#issuecomment-", "give the harness account the right", byHand}},
-		"an update from the parent branch": {arrange: func(e *mergeEnv) {
-			e.approve(6, "")
-			e.commit(parentBranchOf5, "other.go")
-		}, waits: true, holds: []string{"the parent branch moved"}},
+		"an update from the parent branch": {arrange: (*mergeEnv).behind, waits: true, holds: []string{"the parent branch moved"}},
+		"an update that conflicts":         {arrange: (*mergeEnv).updateConflicts, waits: true, holds: []string{"the parent branch moved"}},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -156,6 +181,17 @@ func TestTheStepNamesWhatHoldsATicket(t *testing.T) {
 	const merge = "- Merge the pull request."
 	cancelled := func(e *restEnv) { endedRun(e.mem, 900, shaA, forge.RunCancelled, e2eJob) }
 	review := func(e *restEnv) { e.mem.AddReview(e.pr.Number, "dev", forge.ReviewRequestChanges, "no") }
+	fixDue := func(e *restEnv) {
+		e.pushed(shaA, headByImplementer)
+		e.approved(shaA)
+		endedRun(e.mem, 900, shaA, forge.RunFailure, e2eJob)
+	}
+	conflict := func(e *restEnv) {
+		e.svc.LabelJobs = true
+		e.ci(shaA, forge.RunSuccess)
+		e.mem.SetMergeState(e.pr.Number, forge.MergeConflict)
+		e.copy.conflicts[e.pr.Head] = []string{"a.go"}
+	}
 	tests := map[string]struct {
 		level       project.Autonomy
 		arrange     func(*restEnv)
@@ -173,11 +209,16 @@ func TestTheStepNamesWhatHoldsATicket(t *testing.T) {
 		}, holds: []string{"A CI patch waits", "[the patch](", "`/ai apply-ci ", "`/ai dismiss-ci "}, not_: []string{merge}},
 		"an opt-in suite": {arrange: func(e *restEnv) { e.ci(shaA, ""); e.optIn("harness/agents/x.yaml") },
 			holds: []string{"The opt-in suite `", "`/ai tests-run ", "`/ai dismiss-tests "}, not_: []string{merge}},
-		"a fix round is due": {level: project.AutonomyAuto, waits: true, arrange: func(e *restEnv) {
-			e.pushed(shaA, headByImplementer)
-			e.approved(shaA)
-			endedRun(e.mem, 900, shaA, forge.RunFailure, e2eJob)
-		}, holds: []string{"CI failed", "`e2e`", "starts a fix round"}},
+		"a fix round is due": {level: project.AutonomyAuto, waits: true, arrange: fixDue, holds: []string{"CI failed", "`e2e`", "starts a fix round"}},
+		"FR-6: HARNESS_PAUSED, a fix round is due": {level: project.AutonomyAuto, arrange: func(e *restEnv) { fixDue(e); e.svc.KillSwitch = KillSwitchOn },
+			holds: []string{"`HARNESS_PAUSED`", "no fix round starts", "clear the variable, or fix the cause by hand"}},
+		"a resolution is due": {level: project.AutonomyAuto, waits: true, arrange: conflict, holds: []string{"conflicts with its base", "resolved by itself"}},
+		"FR-6: HARNESS_PAUSED, a resolution is due": {level: project.AutonomyAuto, arrange: func(e *restEnv) { conflict(e); e.svc.KillSwitch = KillSwitchOn },
+			holds: []string{"`HARNESS_PAUSED`", "no run resolves the conflict", "clear the variable, or resolve the conflict by hand"}},
+		"EC-6: a fork, merge state not computed": {waits: true, arrange: func(e *restEnv) { e.mem.SetMergeState(e.pr.Number, forge.MergeUnknown); e.mem.Pulls[0].Fork = true },
+			holds: []string{"has not computed yet"}},
+		"EC-6: a fork, a conflict": {arrange: func(e *restEnv) { e.mem.SetMergeState(e.pr.Number, forge.MergeConflict); e.mem.Pulls[0].Fork = true },
+			holds: []string{"could not be read"}, not_: []string{"conflict"}},
 		"AC-15, EC-6: a fork, CI cancelled": {arrange: func(e *restEnv) { cancelled(e); e.mem.Pulls[0].Fork = true },
 			holds: []string{"could not be read"}, not_: []string{"cancelled", merge}},
 		"EC-6: a fork, a request for changes": {arrange: func(e *restEnv) { cancelled(e); review(e); e.mem.Pulls[0].Fork = true },
@@ -297,6 +338,56 @@ func TestTheBlockFollowsTheHold(t *testing.T) {
 	at(11, 30, 0)
 	if pull := mustIssue(t, e.mem, e.pr.Number).Body; !strings.Contains(pull, "CI was cancelled") || strings.Contains(pull, "ai-harness:hold") {
 		t.Errorf("TD-3: the pull request's block:\n%s", pull)
+	}
+}
+
+// FR-4: an ai/* label that comes and goes on the same head does not start the time of the hold again.
+func TestAHoldKeepsItsTimeThroughARun(t *testing.T) {
+	e := newRestEnv(t, project.AutonomyStandard)
+	e.ci(shaA, forge.RunSuccess)
+	e.mem.Pulls[0].Draft = true
+	hour := 9
+	e.svc.Now = func() time.Time { return time.Date(2026, 12, 20, hour, 0, 0, 0, time.UTC) }
+	lastSteps(t, e.svc, e.copy.open)
+	hour = 10
+	addLabel(t, e.mem, 4, labelWorking)
+	e.svc.syncNext(context.Background(), 4)
+	if step := stepOf(t, e.mem, 4); strings.Contains(step, "is a draft") {
+		t.Errorf("EC-7: the step of a ticket an agent works on:\n%s", step)
+	}
+	if err := e.mem.RemoveIssueLabel(context.Background(), 4, labelWorking); err != nil {
+		t.Fatal(err)
+	}
+	lastSteps(t, e.svc, e.copy.open)
+	wantStep(t, e.mem, 4, false, "is a draft, since 2026-12-20 09:00 UTC")
+}
+
+// firstGetFails is a platform that fails the first read of an issue.
+type firstGetFails struct {
+	Forge
+	failed bool
+}
+
+func (f *firstGetFails) GetIssue(ctx context.Context, number int64) (forge.Issue, error) {
+	if !f.failed {
+		f.failed = true
+		return forge.Issue{}, errors.New("issue: 502")
+	}
+	return f.Forge.GetIssue(ctx, number)
+}
+
+// EC-1, FR-7: a ticket that cannot be read for the label keeps it, and its step says so and keeps the time.
+func TestTheStepWhenTheTicketCannotBeRead(t *testing.T) {
+	e := newRestEnv(t, project.AutonomyStandard)
+	e.ci(shaA, forge.RunSuccess)
+	e.mem.Pulls[0].Draft = true
+	lastSteps(t, e.svc, e.copy.open)
+	e.svc.T = &firstGetFails{Forge: e.f}
+	e.svc.syncNext(context.Background(), 4)
+	wantNeedsYou(t, e.mem, 4, true, "the label stays")
+	wantStep(t, e.mem, 4, false, "could not be read")
+	if body := mustIssue(t, e.mem, 4).Body; !strings.Contains(body, "<!-- ai-harness:hold kind=draft ") {
+		t.Errorf("the time is lost:\n%s", body)
 	}
 }
 

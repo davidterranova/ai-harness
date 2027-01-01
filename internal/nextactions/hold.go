@@ -72,6 +72,9 @@ type HoldNames struct {
 	Digest, Suite string
 	// Why is the engine's own word for the condition, where a kind has several.
 	Why string
+	// Stopped is what does not go on while HARNESS_PAUSED pauses the harness: the kind of the hold that would
+	// be waited for otherwise.
+	Stopped HoldKind
 }
 
 // ErrUnsettled marks a fact that was read and settles nothing, such as a merge state the platform has not
@@ -100,8 +103,30 @@ func (n HoldNames) of() string {
 
 var holdTexts = map[HoldKind]holdText{
 	HoldPaused: {
-		cause:  words("`HARNESS_PAUSED` pauses the harness, so the engine does not merge the pull request"),
-		action: words("ask a maintainer to clear the variable, or merge the pull request by hand"),
+		cause: func(n HoldNames) string {
+			what := "the engine does not merge the pull request"
+			switch n.Stopped {
+			case HoldReviewer:
+				what = "the reviewer, which is due, does not start"
+			case HoldConflict:
+				what = "no run resolves the conflict of the pull request with its base"
+			case HoldCIFailed:
+				what = "no fix round starts for the CI that failed"
+			}
+			return "`HARNESS_PAUSED` pauses the harness, so " + what
+		},
+		action: func(n HoldNames) string {
+			how := "or merge the pull request by hand"
+			switch n.Stopped {
+			case HoldReviewer: // clearing the variable is no event that starts it
+				how = "then comment `/ai retry`, or merge the pull request by hand"
+			case HoldConflict:
+				how = "or resolve the conflict by hand"
+			case HoldCIFailed:
+				how = "or fix the cause by hand"
+			}
+			return "ask a maintainer to clear the variable, " + how
+		},
 	},
 	HoldIgnoredAbove: {
 		cause:  words("a ticket above this one has `harness/ignore`, so the engine does not merge the pull request"),
@@ -285,22 +310,32 @@ func (a Answer) Dated(body string, now time.Time) Answer {
 }
 
 // BuildDescription is Build for the description of the ticket, whose text now is body: the block also keeps
-// when the hold began. What is not known leaves the line of body as it is.
+// when the hold began. What is not known leaves the line of body as it is, and so does an ai/* label in review:
+// the same hold may be there again once the label is gone (FR-4 of #821).
 func BuildDescription(t Ticket, body string) string {
 	block := Build(t)
-	if standingOf(t.Open, t.Labels, t.Workflow, t.State) != standReview {
+	standing := standingOf(t.Open, t.Labels, t.Workflow, t.State)
+	labelled := (standing == standAsked || standing == standRunning) && ReviewsWork(t.Workflow, t.State)
+	if standing != standReview && !labelled {
 		return block
 	}
 	line := ""
 	switch {
+	case labelled:
+		line = keptLine(body)
 	case t.Answer != nil && t.Answer.Hold != nil:
 		h := t.Answer.Hold
 		line = fmt.Sprintf(holdLine, h.Kind, headOrNone(h.Head), h.Since.UTC().Format(time.RFC3339))
 	case t.Answer == nil || t.Answer.Unread != nil || t.Answer.Turn == TurnUnknown:
-		old, _ := Current(body)
-		line = holdLineRe.FindString(old)
+		line = keptLine(body)
 	}
 	return strings.TrimSuffix(block, End) + line + End
+}
+
+// keptLine is the hidden line of the block that the description body holds now, "" without one.
+func keptLine(body string) string {
+	block, _ := Current(body)
+	return holdLineRe.FindString(block)
 }
 
 // unreadStep is the step of a ticket in review whose state is not known.

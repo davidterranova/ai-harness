@@ -229,7 +229,7 @@ When several things hold the ticket, it names one: the first you can act on when
 
 | What holds the ticket | What to do |
 |---|---|
-| `HARNESS_PAUSED` pauses the harness, and the engine was to merge | Have a maintainer clear the variable, or merge by hand |
+| `HARNESS_PAUSED` pauses the harness, and the engine was to merge, or to start the reviewer, a fix round or the resolution of a conflict | Have a maintainer clear the variable, or do it by hand. For the reviewer, comment `/ai retry` once the variable is cleared |
 | A ticket above has `harness/ignore`, and the engine was to merge | Remove the label there, or merge by hand |
 | The engine has no parent branch to merge into | Check the parent branch of the split ticket, or merge by hand |
 | No open pull request | `/ai retry`, or open one |
@@ -249,4 +249,4 @@ When several things hold the ticket, it names one: the first you can act on when
 | The platform refused the engine's merge | Give the harness account the right to merge into that branch, or merge by hand |
 | The reviewer, an update from the parent branch, or the engine's merge is due | Wait; `/ai retry` when no job starts the reviewer |
 
-The time is the platform's when it gives one, otherwise when the harness first saw the hold: a hidden line in the ticket's block keeps it, and it starts again when the cause or the head commit changes. The block shows no elapsed time, so that it is written only when something changes. A hold that starts or ends with no job of the harness, such as the end of CI, shows at the next reconcile, as for the label.
+The time is the platform's when it gives one, otherwise when the harness first saw the hold: a hidden line in the ticket's block keeps it, and it starts again when the cause or the head commit changes. An `ai/*` label that comes and goes in review, such as during a new review, does not start it again. The block shows no elapsed time, so that it is written only when something changes. A hold that starts or ends with no job of the harness, such as the end of CI, shows at the next reconcile, as for the label.

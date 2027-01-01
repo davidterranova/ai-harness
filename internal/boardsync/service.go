@@ -351,7 +351,8 @@ func (s *Service) syncIssue(ctx context.Context, is forge.Issue, actor string, n
 
 // settleNeedsYou brings the label needs/you in line with the state the sync settled on. It reads the issue
 // again, since the sync may have changed its labels. The label is not in Result.Changes, which can make the
-// sync post a comment. It returns the answer it used, from which the block is built.
+// sync post a comment. It returns the answer it used, from which the block is built: an unread one when the
+// issue cannot be read (EC-1 of #821).
 func (s *Service) settleNeedsYou(ctx context.Context, number int64, d Decision) *nextactions.Answer {
 	w, ok := s.cat.Get(d.Workflow)
 	if !ok {
@@ -360,7 +361,7 @@ func (s *Service) settleNeedsYou(ctx context.Context, number int64, d Decision) 
 	is, err := s.t.GetIssue(ctx, number)
 	if err != nil {
 		s.log.Warn("cannot read the ticket for the label", "issue", number, "label", nextactions.LabelNeedsYou, "error", err)
-		return nil
+		return &nextactions.Answer{Unread: fmt.Errorf("get issue #%d: %w", number, err)}
 	}
 	return nextactions.NeedsYou{T: s.t, Facts: s.Facts, Log: s.log}.Settle(ctx, is, w, d.State)
 }
