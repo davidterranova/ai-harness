@@ -163,13 +163,15 @@ func runEval(ctx context.Context, args []string, stdout, stderr io.Writer, geten
 	// probed before any agent call (TD-9).
 	sb, stopSandbox := startSandbox(ctx, proj, sandbox.HostSystem(), 0, log)
 	defer stopSandbox()
+	var memoryLimit int64
+	sb.Memory, memoryLimit = jobMemory("/", log)
 	runner, err := evalRunner(agents.Claude, proj.Claude.Auth, os.Environ(), getenv, log, f.dryRun, sb)
 	if err != nil {
 		return err
 	}
 	// Evaluate gives the service its read-only views: it never sees the client itself.
 	svc := &dispatch.Service{
-		Agents: agents, Bot: bot, Log: log, Repo: client.Repo(),
+		Agents: agents, Bot: bot, Log: log, Repo: client.Repo(), MemoryLimit: memoryLimit,
 		States: &dispatch.StateRunner{Catalog: c.cat, Project: proj, Checks: newCheckRunner(sb)},
 	}
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)

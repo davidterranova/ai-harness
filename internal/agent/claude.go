@@ -52,6 +52,9 @@ type ClaudeCLI struct {
 	// HookSandbox is the job's sandbox, written into each Stop hook's configuration; without it, the
 	// hook runs no check (#448).
 	HookSandbox *HookSandbox
+	// Memory has a call in the sandbox stop the command that exhausts the job's memory (#815); nil when
+	// the job's memory limit is not known.
+	Memory *MemoryWatch
 	// Proxy, when set, is the credential proxy of the job (TD-3): the child gets its URL as
 	// ANTHROPIC_BASE_URL and its nonce in place of the credential, never the credential itself.
 	Proxy *ProxyCredential
@@ -481,7 +484,7 @@ func (c *ClaudeCLI) Run(ctx context.Context, req Request) (Result, error) {
 	}
 	defer hook.remove()
 	in.Settings = hook.settingsPath()
-	watch := newCallWatch(hook, req.Log)
+	watch := newCallWatch(hook, c.Memory, req.Log)
 	stop := watch.start()
 	res, err := c.run(ctx, bin, req, in, hook.tmpDir(), watch)
 	stop()

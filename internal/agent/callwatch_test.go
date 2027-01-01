@@ -33,7 +33,7 @@ func TestCallWatchShowsTheCommandAsTheAgentWroteIt(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
 			var logs bytes.Buffer
-			w := newCallWatch(&hookFiles{dir: dir, prefix: "p"}, slog.New(slog.NewJSONHandler(&logs, nil)))
+			w := newCallWatch(&hookFiles{dir: dir, prefix: "p"}, nil, slog.New(slog.NewJSONHandler(&logs, nil)))
 			for _, c := range tc.stream {
 				w.ran(c)
 			}
@@ -66,7 +66,7 @@ func TestCallWatchGoesOnAfterABadRecord(t *testing.T) {
 		t.Fatal(err)
 	}
 	var logs bytes.Buffer
-	stop := newCallWatch(&hookFiles{dir: dir, prefix: "p"}, slog.New(slog.NewTextHandler(&logs, nil))).start()
+	stop := newCallWatch(&hookFiles{dir: dir, prefix: "p"}, nil, slog.New(slog.NewTextHandler(&logs, nil))).start()
 	stop()
 	if got := logs.String(); strings.Count(got, "\n") != 2 || !strings.Contains(got, "cannot be read") || !strings.Contains(got, "command=make") {
 		t.Errorf("log = %q, want the bad record and the good one", got)
@@ -75,8 +75,8 @@ func TestCallWatchGoesOnAfterABadRecord(t *testing.T) {
 
 // #812: a call with no shell prefix has no watch, and one with no logger discards.
 func TestCallWatchWithoutASandboxOrALogger(t *testing.T) {
-	w := newCallWatch(&hookFiles{dir: t.TempDir()}, nil)
-	if w != nil || newCallWatch(nil, nil) != nil {
+	w := newCallWatch(&hookFiles{dir: t.TempDir()}, nil, nil)
+	if w != nil || newCallWatch(nil, nil, nil) != nil {
 		t.Error("a call without a shell prefix has a watch")
 	}
 	w.ran("x")
@@ -86,7 +86,7 @@ func TestCallWatchWithoutASandboxOrALogger(t *testing.T) {
 	if err := WriteCommandStop(dir, CommandStop{Command: "x"}); err != nil {
 		t.Fatal(err)
 	}
-	newCallWatch(&hookFiles{dir: dir, prefix: "p"}, nil).start()()
+	newCallWatch(&hookFiles{dir: dir, prefix: "p"}, nil, nil).start()()
 }
 
 // #812: a record that cannot be written is an error, and leaves nothing behind.
