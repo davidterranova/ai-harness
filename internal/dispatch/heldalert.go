@@ -97,7 +97,7 @@ func (s *Service) holdTold(comments []forge.Comment, n int64, h nextactions.Hold
 		markers = append(markers, fmt.Sprintf(mergeRefusedFmt, n, h.Head))
 	case nextactions.HoldRunsRefused:
 		markers = append(markers, fmt.Sprintf(runsRefusedFmt, n))
-	case nextactions.HoldCICancelled:
+	case nextactions.HoldCICancelled, nextactions.HoldCILost:
 		if rec, ok := readCIRerun(comments, s.Bot, n, h.Head); ok && rec.leftOut() {
 			return true
 		}

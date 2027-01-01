@@ -155,6 +155,9 @@ func TestABlockerToldBeforeGetsNoAlert(t *testing.T) {
 		"one rerun of two refused":             {kind: nextactions.HoldCICancelled, told: rerun("900:1:cancelled:asked,901:1:cancelled:refused")},
 		"a run that never started":             {kind: nextactions.HoldCICancelled, told: rerun("900:1:cancelled:unstarted")},
 		"a rerun that was only asked":          {kind: nextactions.HoldCICancelled, told: rerun("900:1:cancelled:asked"), alerts: 1},
+		"a refused rerun of a lost CI":         {kind: nextactions.HoldCILost, told: rerun("900:1:lost:refused")},
+		"a rerun of a lost CI did not help":    {kind: nextactions.HoldCILost, told: fmt.Sprintf(ciRerunToldFmt, 4, shaA)},
+		"a rerun of a lost CI was only asked":  {kind: nextactions.HoldCILost, told: rerun("900:1:lost:asked"), alerts: 1},
 		"a fix round held by a patch":          {kind: nextactions.HoldPatch, told: fmt.Sprintf(ciFixRecordFmt, 4, shaA, ciFixHandoff)},
 		"a failed CI held by a patch":          {kind: nextactions.HoldCIFailed, told: fmt.Sprintf(ciFixRecordFmt, 4, shaA, ciFixHandoff)},
 		"a fix round held by commits":          {kind: nextactions.HoldCIFailed, told: fmt.Sprintf(ciFixRecordFmt, 4, shaA, ciFixOwnCommits)},
@@ -224,6 +227,45 @@ func TestARerunOfAnOldCancellationGetsNoAlert(t *testing.T) {
 		e.wantTold(0, 0)
 		e.wantComment(heldMark, "CI was cancelled", "why it was not rerun")
 	})
+}
+
+// FR-9, TD-10: a CI that lost its Docker daemon holds the ticket for two hours after the comment on its rerun told
+// so: no alert repeats it.
+func TestALostCIToldByItsRerunGetsNoAlert(t *testing.T) {
+	for name, tt := range map[string]struct {
+		refusal error
+		again   bool // the daemon is lost again after the rerun
+		told    int
+		comment string
+	}{
+		"lost again after the rerun": {again: true, told: 1, comment: "The CI rerun did not help"},
+		"the rerun is refused":       {refusal: &forge.RerunRefusedError{Reason: "too old"}, comment: "the platform refused: `too old`"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newCILossEnv(t)
+			lostAt := time.Now()
+			failedRun(e.mem, 900, shaA, "ci.yaml", lostAt.Add(-time.Hour), dockerLog)
+			if tt.refusal != nil {
+				e.mem.RerunErrs = map[int64]error{900: tt.refusal}
+			}
+			e.reconcile()
+			if tt.again {
+				failedRun(e.mem, 900, shaA, "ci.yaml", lostAt, dockerLog)
+			}
+			e.later(2 * time.Hour)
+			e.reconcile()
+			if err := e.alert(); err != nil {
+				t.Fatal(err)
+			}
+			e.wantAsked(900)
+			e.wantTold(1, tt.told)
+			e.wantComment(tt.comment)
+			e.turn(true, false, "lost its runner or its Docker daemon") // the hold is there, and is not alerted on
+			if got := countWith(e.mem, 4, heldMark); got != 0 {
+				t.Errorf("%d alerts, want none:\n%s", got, joinBodies(mustComments(t, e.mem, 4)))
+			}
+		})
+	}
 }
 
 // D-3: without a value of HARNESS_PAUSED, one line of the log says why there is no alert, only when one is due.
