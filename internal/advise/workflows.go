@@ -26,6 +26,16 @@ type workflowSet struct {
 	files []workflowFile
 	// doubts say why there may be other files: the platform is not known, or a directory was not listed.
 	doubts []string
+	// unlisted is the one of doubts that says why the generated files, at the top of the directory, are
+	// not known; empty when they are.
+	unlisted string
+	// dir is the directory in use; empty when there is none or it is not known.
+	dir string
+}
+
+// unlistedSet is the set of a directory whose files are not known.
+func unlistedSet(doubt string) workflowSet {
+	return workflowSet{doubts: []string{doubt}, unlisted: doubt}
 }
 
 // workflowFile is one workflow file: its path, its name under the workflow directory, and what was read.
@@ -44,19 +54,19 @@ func (w workflowFile) generated() bool { return w.is(agentsFile, harnessFile, up
 // readWorkflows reads the files of the first workflow directory of the platform that exists.
 func readWorkflows(fsys fs.FS, in Input) workflowSet {
 	if in.Platform == "" {
-		return workflowSet{doubts: []string{"which workflow files are used depends on the platform: give --" + FlagPlatform}}
+		return unlistedSet("which workflow files are used depends on the platform: give --" + FlagPlatform)
 	}
 	rule := forge.WorkflowDirsOf(in.Platform)
 	for _, dir := range rule.Paths {
 		if declared(in.Unreadable, dir) {
-			return workflowSet{doubts: []string{declaredDoubt(dir)}}
+			return unlistedSet(declaredDoubt(dir))
 		}
 		_, err := fs.Stat(fsys, dir)
 		onDisk := !errors.Is(err, fs.ErrNotExist) || brokenLink(fsys, dir)
 		if !onDisk && !slices.ContainsFunc(in.Unreadable, under(dir)) {
 			continue
 		}
-		r := workflowReader{fsys: fsys, unreadable: in.Unreadable, dir: dir, subdirs: rule.Subdirs}
+		r := workflowReader{fsys: fsys, unreadable: in.Unreadable, dir: dir, subdirs: rule.Subdirs, set: workflowSet{dir: dir}}
 		if onDisk {
 			r.list(dir)
 		}
@@ -90,7 +100,11 @@ func (r *workflowReader) list(dir string) {
 	}
 	entries, err := fs.ReadDir(r.fsys, dir)
 	if err != nil {
-		r.set.doubts = append(r.set.doubts, readDoubt(dir, err))
+		doubt := readDoubt(dir, err)
+		r.set.doubts = append(r.set.doubts, doubt)
+		if dir == r.dir {
+			r.set.unlisted = doubt
+		}
 		return
 	}
 	for _, e := range entries {
@@ -176,17 +190,22 @@ func (w workflowSet) jobs(generated ...string) []workflowfile.Job {
 // installed is the release that the generated jobs install, and false when it cannot be told: no job names
 // one, they disagree, or the value is not a release.
 func (w workflowSet) installed() (version.Parsed, bool) {
-	var value string
-	for _, j := range w.jobs(agentsFile, harnessFile, upgradeFile) {
-		v := j.Env(onboard.VersionEnv)
-		if v == "" {
-			continue
-		}
-		if value != "" && v != value {
-			return version.Parsed{}, false
-		}
-		value = v
+	values := w.releases()
+	if len(values) != 1 {
+		return version.Parsed{}, false
 	}
-	v, ok := version.Parse(value)
+	v, ok := version.Parse(values[0])
 	return v, ok && v.Commit == ""
+}
+
+// releases are the values, each once and sorted, that the generated jobs give as the release they install.
+func (w workflowSet) releases() []string {
+	var out []string
+	for _, j := range w.jobs(agentsFile, harnessFile, upgradeFile) {
+		if v := j.Env(onboard.VersionEnv); v != "" && !slices.Contains(out, v) {
+			out = append(out, v)
+		}
+	}
+	slices.Sort(out)
+	return out
 }

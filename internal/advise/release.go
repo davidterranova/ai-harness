@@ -19,14 +19,21 @@ func (s setup) keysRelease() string {
 	return ""
 }
 
+// needsUpgrade tells whether the installed release is older than the one needed (none when empty), or
+// cannot be told.
+func (s setup) needsUpgrade(release string) bool {
+	need, ok := version.Parse(release)
+	if !ok {
+		return false
+	}
+	installed, known := s.workflows.installed()
+	return !known || installed.Compare(need) < 0
+}
+
 // upgradeFirst makes an improvement that needs a release (none when empty) start with the upgrade to it,
 // when the installed release is older or cannot be told.
 func (s setup) upgradeFirst(release string, i Improvement) *Improvement {
-	need, ok := version.Parse(release)
-	if !ok {
-		return &i
-	}
-	if installed, known := s.workflows.installed(); known && installed.Compare(need) >= 0 {
+	if !s.needsUpgrade(release) {
 		return &i
 	}
 	i.MinRelease = release

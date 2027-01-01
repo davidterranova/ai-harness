@@ -38,6 +38,8 @@ var checks = []struct {
 	{RunnersShared, runnersShared},
 	{CIWorkflowsUnset, ciWorkflowsUnset},
 	{CIWorkflowsUnknown, ciWorkflowsUnknown},
+	{GeneratedFilesOutdated, generatedFilesOutdated},
+	{HarnessEventMissing, harnessEventMissing},
 }
 
 // ownSetup explains the result for the repository of the harness itself.

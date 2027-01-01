@@ -2,6 +2,7 @@ package workflowfile
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -45,13 +46,53 @@ func Jobs(content string) (map[string]Job, error) {
 	}
 	jobs := make(map[string]Job, len(file.Jobs))
 	for id, j := range file.Jobs {
-		jobs[id] = Job{runsOn: j.RunsOn, container: j.Container, timeout: j.Timeout, env: j.Env}
+		jobs[id] = Job{runsOn: *resolve(&j.RunsOn), container: *resolve(&j.Container), timeout: *resolve(&j.Timeout), env: j.Env}
 	}
 	return jobs, nil
 }
 
 // Env is the value of a variable of the job's env, as written; empty when it is not set there.
-func (j Job) Env(name string) string { return j.env[name].Value }
+func (j Job) Env(name string) string {
+	n := j.env[name]
+	return resolve(&n).Value
+}
+
+// The keys of a job that Written shows.
+const (
+	KeyRunsOn    = "runs-on"
+	KeyContainer = "container"
+	KeyTimeout   = "timeout-minutes"
+)
+
+// Written is the value of a key of the job as YAML on one line, for a value that its reader refuses; empty
+// when the job lacks the key.
+func (j Job) Written(key string) string {
+	n := map[string]yaml.Node{KeyRunsOn: j.runsOn, KeyContainer: j.container, KeyTimeout: j.timeout}[key]
+	if n.Kind == 0 {
+		return ""
+	}
+	out, err := yaml.Marshal(inFlow(&n))
+	if err != nil {
+		return n.Value // empty but for a scalar
+	}
+	return strings.Join(strings.Fields(string(out)), " ")
+}
+
+// inFlow is a copy of a node in flow style, without its comments and with its aliases resolved. within are
+// the nodes that hold it: an alias of one of them has no end, so it stays as written.
+func inFlow(n *yaml.Node, within ...*yaml.Node) *yaml.Node {
+	alias := n.Value
+	n = resolve(n)
+	if slices.Contains(within, n) {
+		return &yaml.Node{Kind: yaml.ScalarNode, Value: "*" + alias}
+	}
+	out := &yaml.Node{Kind: n.Kind, Tag: n.Tag, Value: n.Value, Style: n.Style | yaml.FlowStyle}
+	within = append(slices.Clone(within), n)
+	for _, c := range n.Content {
+		out.Content = append(out.Content, inFlow(c, within...))
+	}
+	return out
+}
 
 // RunsOn are the labels of runs-on, as written: one label, or a list of them. The form that names a group
 // of runners has no labels to give, so it is an error rather than a guess.
@@ -65,7 +106,7 @@ func (j Job) RunsOn() ([]string, error) {
 	case yaml.SequenceNode:
 		out := make([]string, 0, len(n.Content))
 		for _, c := range n.Content {
-			if c.Kind != yaml.ScalarNode {
+			if c = resolve(c); c.Kind != yaml.ScalarNode {
 				return nil, fmt.Errorf("line %d: a label must be a string", c.Line)
 			}
 			out = append(out, c.Value)
@@ -86,7 +127,7 @@ func (j Job) Container() (image, options string, err error) {
 		return n.Value, "", nil
 	case yaml.MappingNode:
 		for i := 0; i+1 < len(n.Content); i += 2 {
-			switch value := n.Content[i+1].Value; n.Content[i].Value {
+			switch value := resolve(n.Content[i+1]).Value; n.Content[i].Value {
 			case "image":
 				image = value
 			case "options":

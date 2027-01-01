@@ -251,15 +251,17 @@ func readTree(t *testing.T, dir string) map[string]string {
 // reported (FR-17, FR-19, AC-10).
 func TestAdvisePlatformReachesTheChecks(t *testing.T) {
 	dir := adviseSetup(t, "")
+	// The setup has no generated workflow, so nothing gives the installed release.
+	onGenerated := []advise.ID{advise.GeneratedFilesOutdated, advise.HarnessEventMissing}
 	tests := []struct {
 		name                  string
 		args                  []string
 		want                  advise.Status
 		improvements, undones []advise.ID
 	}{
-		{"gitea", []string{"--platform", "gitea"}, advise.StatusImprovements, []advise.ID{advise.RunnersShared}, nil},
-		{"github", []string{"--platform", "github"}, advise.StatusNone, nil, nil},
-		{"not given", nil, advise.StatusIncomplete, nil, []advise.ID{advise.RunnersShared, advise.CIWorkflowsUnset}},
+		{"gitea", []string{"--platform", "gitea"}, advise.StatusImprovements, []advise.ID{advise.RunnersShared}, onGenerated},
+		{"github", []string{"--platform", "github"}, advise.StatusIncomplete, nil, onGenerated},
+		{"not given", nil, advise.StatusIncomplete, nil, append([]advise.ID{advise.RunnersShared, advise.CIWorkflowsUnset}, onGenerated...)},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -324,7 +326,7 @@ func TestAdviseFlagsReachTheCIChecks(t *testing.T) {
 	}{
 		{"no branch", nil, "give --default-branch"},
 		{"branch", []string{"--default-branch", "main"}, "ci (.github/workflows/ci.yaml)"},
-		{"another branch", []string{"--default-branch", "dev"}, "Status: none"},
+		{"another branch", []string{"--default-branch", "dev"}, "Status: incomplete"},
 		{"private", []string{"--default-branch", "main", "--private"}, "billed"},
 	}
 	for _, tt := range tests {
@@ -332,6 +334,9 @@ func TestAdviseFlagsReachTheCIChecks(t *testing.T) {
 			stdout, _, err := advised(t, append([]string{"--dir", dir, "--platform", "github"}, tt.args...)...)
 			if err != nil || !strings.Contains(stdout, tt.want) {
 				t.Errorf("err = %v, the text lacks %q:\n%s", err, tt.want, stdout)
+			}
+			if got, want := strings.Contains(stdout, string(advise.CIWorkflowsUnset)), tt.name != "another branch"; got != want {
+				t.Errorf("names %s: %t, want %t:\n%s", advise.CIWorkflowsUnset, got, want, stdout)
 			}
 		})
 	}
