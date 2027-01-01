@@ -91,9 +91,11 @@ func (n NextActions) refreshWrong(ctx context.Context, t Forge, is forge.Issue) 
 }
 
 // SettleAllNeedsYou brings the label up to date on the open tickets, and on the closed ones that still
-// carry it: the last step of the reconcile, after every step that can change a ticket. A ticket in review with
-// no ai/* label is synced even when its label is right, since what holds it may have changed (FR-10 of #821).
-func (n NextActions) SettleAllNeedsYou(ctx context.Context, t Forge) {
+// carry it: the step of the reconcile after every one that can change a ticket. A ticket in review with
+// no ai/* label is synced even when its label is right, since what holds it may have changed (FR-10 of #821). It
+// returns what holds each ticket it synced, dated as its block says, for AlertHeld.
+func (n NextActions) SettleAllNeedsYou(ctx context.Context, t Forge) map[int64]nextactions.Hold {
+	n.Answers = map[int64]nextactions.Answer{} // those of this pass only
 	for _, f := range []forge.ListFilter{{Open: true}, {Label: nextactions.LabelNeedsYou}} {
 		issues, err := t.ListIssues(ctx, f)
 		if err != nil {
@@ -108,6 +110,13 @@ func (n NextActions) SettleAllNeedsYou(ctx context.Context, t Forge) {
 			n.refreshWrong(ctx, t, is)
 		}
 	}
+	held := map[int64]nextactions.Hold{}
+	for number, a := range n.Answers {
+		if a.Hold != nil {
+			held[number] = *a.Hold
+		}
+	}
+	return held
 }
 
 // SyncBlockedBy brings the label and the block up to date on the open tickets that the closed issue number

@@ -85,11 +85,13 @@ var ErrUnsettled = errors.New("not settled yet")
 
 // holdText is the wording of a kind: what holds the ticket, as the start of a sentence in lower case, then
 // what a person does, or what goes on without one. A kind that is never a person's has no action, and one
-// that is never waited for no wait. keys are the commands of the block the action names.
+// that is never waited for no wait nor check: check is what a person does when the wait lasts (#824). keys are
+// the commands of the block the action names.
 type holdText struct {
 	cause  func(HoldNames) string
 	action func(HoldNames) string
 	wait   string
+	check  string
 	keys   []string
 }
 
@@ -185,15 +187,18 @@ var holdTexts = map[HoldKind]holdText{
 		cause:  words("the pull request conflicts with its base"),
 		action: words("comment `/ai resolve-conflicts`"),
 		wait:   "🤖 Under `auto`, the engine has the conflict resolved by itself.",
+		check:  "check that an agents job runs for the ticket and that a runner is online, or comment `/ai resolve-conflicts`",
 		keys:   []string{"resolve"},
 	},
 	HoldMergeUnknown: {
 		cause: words("the platform has not computed yet whether the pull request merges"),
 		wait:  "The next sync reads it again.",
+		check: "open the pull request and check what its merge box says, push to its branch, which makes the platform check again, or merge it by hand",
 	},
 	HoldConflictUnconfirmed: {
 		cause: words("the platform reports a conflict that the engine's trial merge does not find"),
 		wait:  "The platform has to check again. If this lasts, push to the part's branch, which makes it check again, or merge the pull request by hand.",
+		check: "push to the part's branch, which makes the platform check again, or merge the pull request by hand",
 	},
 	HoldCIRunning: {
 		cause: func(n HoldNames) string {
@@ -202,24 +207,28 @@ var holdTexts = map[HoldKind]holdText{
 			}
 			return "CI runs: " + n.of()
 		},
-		wait: "The next step comes once CI has ended.",
+		wait:  "The next step comes once CI has ended.",
+		check: "check the run, or why none started, and that a runner is online",
 	},
 	HoldCIFailed: {
 		cause:  func(n HoldNames) string { return "CI failed: " + n.of() },
 		action: words("comment `/ai fix`"),
 		wait:   "🤖 Under `auto`, the engine starts a fix round at the next reconcile.",
+		check:  "read in the log of the last reconcile why no fix round started, or comment `/ai fix`",
 		keys:   []string{"fix"},
 	},
 	HoldCILost: {
 		cause:  func(n HoldNames) string { return "a CI job lost its runner or its Docker daemon: " + n.of() },
 		action: words("check the runner and its Docker daemon, then rerun the job. When the change is at fault, comment `/ai fix`"),
 		wait:   "🤖 Under `auto`, the engine reruns it, once for each head.",
+		check:  "read in the log of the last reconcile why it was not rerun, check the runner and its Docker daemon, or rerun the job by hand",
 		keys:   []string{"fix"},
 	},
 	HoldCICancelled: {
 		cause:  func(n HoldNames) string { return "CI was cancelled: " + n.of() },
 		action: words("check the runner, then rerun the job"),
 		wait:   "🤖 Under `auto`, the engine reruns it, once for each head.",
+		check:  "read in the log of the last reconcile why it was not rerun, check that a runner is online, or rerun the job by hand",
 	},
 	HoldCIOther: {
 		cause: func(n HoldNames) string { return fmt.Sprintf("CI ended with `%s`: %s", n.Result, n.of()) },
@@ -250,15 +259,18 @@ var holdTexts = map[HoldKind]holdText{
 		cause:  words("the reviewer is due"),
 		action: words("no job starts it by itself: comment `/ai retry`"),
 		wait:   "It starts by itself.",
+		check:  "check that an agents job runs for the ticket and that a runner is online, or comment `/ai retry`",
 		keys:   []string{"retry"},
 	},
 	HoldParentUpdate: {
 		cause: words("the parent branch moved, and an update of the part's branch is due"),
 		wait:  "🤖 Under `auto`, the engine makes it by itself.",
+		check: "read in the log of the last reconcile why it was not made, or merge the parent branch into the part's branch by hand",
 	},
 	HoldMergeDue: {
 		cause: words("the merge is due"),
 		wait:  "🤖 Under `auto`, the engine merges the pull request by itself at the next reconcile, which checks its conditions again.",
+		check: "read in the log of the last reconcile what holds the merge, or merge the pull request by hand",
 	},
 }
 
@@ -267,18 +279,36 @@ const sinceFormat = "2006-01-02 15:04 UTC"
 
 // step is the hold as the expected next step: it starts with "Wait" only when it goes on without a person.
 func (h Hold) step() string {
-	t := holdTexts[h.Kind]
-	what := t.cause(h.Names)
+	if h.Waits {
+		return "Wait: " + h.what() + ". " + holdTexts[h.Kind].wait
+	}
+	return h.toDo(h.Action())
+}
+
+// Alert is the hold as the alert on a ticket it holds for long tells it (#824): what holds it, since when, its
+// link, and what a person does, which for a hold that is waited for is to check why it lasts.
+func (h Hold) Alert() string {
+	if h.Waits {
+		return h.toDo(holdTexts[h.Kind].check)
+	}
+	return h.toDo(h.Action())
+}
+
+func (h Hold) toDo(action string) string {
+	what := h.what()
+	return strings.ToUpper(what[:1]) + what[1:] + ". **To do:** " + action + "."
+}
+
+// what is what holds the ticket, since when, and its link.
+func (h Hold) what() string {
+	what := holdTexts[h.Kind].cause(h.Names)
 	if !h.Since.IsZero() {
 		what += ", since " + h.Since.UTC().Format(sinceFormat)
 	}
 	if h.Link != "" {
 		what += " (" + h.Link + ")"
 	}
-	if h.Waits {
-		return "Wait: " + what + ". " + t.wait
-	}
-	return strings.ToUpper(what[:1]) + what[1:] + ". **To do:** " + t.action(h.Names) + "."
+	return what
 }
 
 // Action is what a person does about the hold, for a comment that tells of it: one wording for both.

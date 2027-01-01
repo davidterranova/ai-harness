@@ -93,7 +93,7 @@ type reconciler struct {
 	stdout     io.Writer
 }
 
-// run runs every pass of the reconcile, the label needs/you last.
+// run runs every pass of the reconcile, the label needs/you and the alerts last.
 func (r reconciler) run(ctx context.Context) error {
 	bot, err := r.client.Login(ctx)
 	if err != nil {
@@ -182,8 +182,14 @@ func (r reconciler) run(ctx context.Context) error {
 			partErrs = append(partErrs, fmt.Errorf("conflicts with the trunk: %w", err))
 		}
 	}
-	// Last, once no step can change a ticket any more; a failure is only logged.
-	reconcileNeedsYou(ctx, r.client, *r.next, engine, sharedCopy)
+	// Once no step can change a ticket any more; a failure is only logged.
+	held := reconcileNeedsYou(ctx, r.client, *r.next, engine, sharedCopy)
+	// Last, from the holds the blocks now name: one alert for each that lasts (#824).
+	if engine != nil {
+		if err := engine.AlertHeld(ctx, held); err != nil {
+			partErrs = append(partErrs, fmt.Errorf("alerts: %w", err))
+		}
+	}
 	if err := errors.Join(partErrs...); err != nil {
 		return err
 	}

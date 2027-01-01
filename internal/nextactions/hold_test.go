@@ -45,7 +45,8 @@ func holdKinds(t *testing.T) []HoldKind {
 	return out
 }
 
-// NFR-4, FR-6: every kind has its texts, and its step starts with "Wait" exactly when it is waited for.
+// NFR-4, FR-6: every kind has its texts, and its step starts with "Wait" exactly when it is waited for. The
+// alert always gives an action (FR-2, FR-6 of #824).
 func TestEveryKindOfHoldHasItsTexts(t *testing.T) {
 	kinds := holdKinds(t)
 	if len(kinds) != len(holdTexts) {
@@ -65,6 +66,11 @@ func TestEveryKindOfHoldHasItsTexts(t *testing.T) {
 		if text.wait != "" {
 			if step := (Hold{Kind: kind, Waits: true}).step(); !strings.HasPrefix(step, "Wait: ") || !strings.HasSuffix(step, text.wait) {
 				t.Errorf("%s, waited for: %s", kind, step)
+			}
+			if text.check == "" {
+				t.Errorf("%s has no text for the alert of a wait that lasts", kind)
+			} else if alert := (Hold{Kind: kind, Waits: true}).Alert(); strings.HasPrefix(alert, "Wait") || !strings.HasSuffix(alert, "**To do:** "+text.check+".") {
+				t.Errorf("%s, the alert of a wait: %s", kind, alert)
 			}
 		}
 	}

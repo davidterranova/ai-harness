@@ -97,6 +97,8 @@ The diagram leaves out `/ai back` (from Reproduce to Triage, and from Fix to Con
 - the platform keeps reporting a conflict that the engine's trial merge does not find, for example when Gitea's own conflict check failed: the label stays as it is. A push to the part's branch makes the platform check again;
 - the reconcile merges no part, because the variable `HARNESS_PAUSED` pauses the harness, or because its workflow does not pass the variable (the kill switch in the reconcile, in [The merge of parts](involvement-level.md#the-merge-of-parts)): the label ignores the variable, so the merge still counts as the engine's next step. A job that does not get the variable cannot name it: the step then says that the merge is due, and the log of the reconcile says why there is none.
 
+**The label notifies nobody.** Under [`auto`](involvement-level.md#involvement-level), when the same thing has held a ticket in review for more than one hour on the same head, the ticket also gets one comment, which does, with the cause and what to do. It comes for a CI that does not end too, though the ticket then has no `needs/you`. The paragraph "The alert on a ticket that stands still" of that section says when it comes and when it does not.
+
 **Do not set it by hand.** A label you add or remove is put right at the next sync, with no comment.
 
 ## Workflow versions
