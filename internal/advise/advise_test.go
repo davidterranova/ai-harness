@@ -2,6 +2,7 @@ package advise
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"io/fs"
 	"os"
@@ -112,6 +113,7 @@ func TestProjectFileDoubts(t *testing.T) {
 		{"not permitted", deniedFS{}, nil, []string{ProjectFile, "permission denied"}},
 		{"a directory", fstest.MapFS{ProjectFile: {Mode: fs.ModeDir}}, nil, []string{ProjectFile, "not a regular file"}},
 		{"unknown keys", setupWith(workflows + "nope: 1\nnada: 2\n"), nil, []string{ProjectFile, "field nope not found", "field nada not found"}},
+		{"a control character is quoted", setupWith(workflows + `"a\e[31mb": 1` + "\n"), nil, []string{ProjectFile, `a\x1b[31mb`}},
 		{"empty", setupWith(""), nil, []string{ProjectFile, "decode project config"}},
 		{"refused runners", setupWith(workflows + "runners:\n  sync:\n    setup: [make]\n    options: --init\n"), nil, []string{"runners.sync.options", "; runners.sync.setup"}},
 	}
@@ -272,7 +274,36 @@ func TestWriteText(t *testing.T) {
 	}
 }
 
-// TestWriteJSON: both lists are present when empty, and min_release only when one is needed (FR-3, FR-4).
+// TestWriteJSONMinRelease: min_release is a field of an improvement only when one is needed (FR-3).
+func TestWriteJSONMinRelease(t *testing.T) {
+	for _, release := range []string{"", "v9.9.9"} {
+		t.Run("release "+release, func(t *testing.T) {
+			r, err := Run(withRunners("self-hosted", "self-hosted"), Input{})
+			if err != nil || len(r.Improvements) != 1 {
+				t.Fatalf("result = %+v, %v; want one improvement", r, err)
+			}
+			if r.Improvements[0].MinRelease != "" {
+				t.Errorf("%s needs %s, want no release", RunnersShared, r.Improvements[0].MinRelease)
+			}
+			r.Improvements[0].MinRelease = release
+			var b bytes.Buffer
+			if err := r.Write(&b, FormatJSON); err != nil {
+				t.Fatal(err)
+			}
+			var got struct {
+				Improvements []map[string]string `json:"improvements"`
+			}
+			if err := json.Unmarshal(b.Bytes(), &got); err != nil || len(got.Improvements) != 1 {
+				t.Fatalf("%s: %v", b.String(), err)
+			}
+			if v, ok := got.Improvements[0]["min_release"]; ok != (release != "") || v != release {
+				t.Errorf("min_release = %q, present: %t; want %q, present only when needed", v, ok, release)
+			}
+		})
+	}
+}
+
+// TestWriteJSON: both lists are present when empty (FR-4).
 func TestWriteJSON(t *testing.T) {
 	tests := []struct {
 		name, agent, platform, want string

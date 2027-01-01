@@ -6,9 +6,11 @@ import (
 	"encoding/json"
 	"flag"
 	"io"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -16,15 +18,18 @@ import (
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/advise"
 )
 
-// adviseSetup writes a setup whose jobs share self-hosted runners, in a directory that is no git checkout.
-func adviseSetup(t *testing.T) string {
+// sharedRunners is the runners section of a setup whose jobs share self-hosted runners.
+const sharedRunners = "runners:\n  agent: {runs_on: self-hosted}\n  sync: {runs_on: self-hosted}\n"
+
+// adviseSetup writes a setup with the given runners section, in a directory that is no git checkout.
+func adviseSetup(t *testing.T, runners string) string {
 	t.Helper()
 	dir := t.TempDir()
 	file := filepath.Join(dir, filepath.FromSlash(advise.ProjectFile))
 	if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	const text = "workflows:\n  default: feature\n  enabled: {feature: latest}\nrunners:\n  agent: {runs_on: self-hosted}\n  sync: {runs_on: self-hosted}\n"
+	text := "workflows:\n  default: feature\n  enabled: {feature: latest}\n" + runners
 	if err := os.WriteFile(file, []byte(text), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -133,7 +138,7 @@ func TestAdviseRefusesASetupItCannotRead(t *testing.T) {
 
 // TestAdviseRefusesAnInvalidCall: exit 1, nothing on stdout, and the faulty flag or argument (AC-8, EC-3).
 func TestAdviseRefusesAnInvalidCall(t *testing.T) {
-	dir := adviseSetup(t)
+	dir := adviseSetup(t, sharedRunners)
 	tests := []struct {
 		name string
 		args []string
@@ -166,7 +171,7 @@ func TestAdviseRefusesAnInvalidCall(t *testing.T) {
 
 // TestAdviseReadsTheCurrentDirectory: without --dir, the result is that of the current directory (AC-32).
 func TestAdviseReadsTheCurrentDirectory(t *testing.T) {
-	dir := adviseSetup(t)
+	dir := adviseSetup(t, sharedRunners)
 	t.Chdir(t.TempDir())
 	elsewhere, _, err := advised(t, "--dir", dir, "--format", "json")
 	if err != nil {
@@ -183,9 +188,11 @@ func TestAdviseReadsTheCurrentDirectory(t *testing.T) {
 }
 
 // TestAdvisePrintsTheResult: text is the default, every flag is accepted, a declared path reaches the
-// checks, whatever its spelling, and the exit code is 0 in each case (FR-2, FR-6, FR-17, FR-18).
+// checks, whatever its spelling, the exit code is 0 in each case, and the files stay as they were (FR-2,
+// FR-6, FR-17, FR-18, NFR-8).
 func TestAdvisePrintsTheResult(t *testing.T) {
-	dir := adviseSetup(t)
+	dir := adviseSetup(t, sharedRunners)
+	before := readTree(t, dir)
 	tests := []struct {
 		name string
 		args []string
@@ -208,8 +215,99 @@ func TestAdvisePrintsTheResult(t *testing.T) {
 			}
 		})
 	}
-	entries, err := os.ReadDir(dir)
-	if err != nil || len(entries) != 1 {
-		t.Errorf("the directory holds %v, %v; want the setup alone (NFR-8)", entries, err)
+	if after := readTree(t, dir); !maps.Equal(after, before) {
+		t.Errorf("the directory holds %q, want %q as before the calls", after, before)
+	}
+}
+
+// readTree maps each path under dir to its mode and, for a file, its content.
+func readTree(t *testing.T, dir string) map[string]string {
+	t.Helper()
+	tree := map[string]string{}
+	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		var content []byte
+		if !d.IsDir() {
+			if content, err = os.ReadFile(path); err != nil {
+				return err
+			}
+		}
+		tree[path] = info.Mode().String() + " " + string(content)
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tree
+}
+
+// TestAdvisePlatformReachesTheChecks: the value of --platform decides whether the default runners are
+// reported (FR-17, FR-19, AC-10).
+func TestAdvisePlatformReachesTheChecks(t *testing.T) {
+	dir := adviseSetup(t, "")
+	tests := []struct {
+		name                  string
+		args                  []string
+		want                  advise.Status
+		improvements, undones []advise.ID
+	}{
+		{"gitea", []string{"--platform", "gitea"}, advise.StatusImprovements, []advise.ID{advise.RunnersShared}, nil},
+		{"github", []string{"--platform", "github"}, advise.StatusNone, nil, nil},
+		{"not given", nil, advise.StatusIncomplete, nil, []advise.ID{advise.RunnersShared}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			stdout, _, err := advised(t, append([]string{"--dir", dir, "--format", "json"}, tt.args...)...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var r advise.Result
+			if err := json.Unmarshal([]byte(stdout), &r); err != nil {
+				t.Fatalf("%s: %v", stdout, err)
+			}
+			var improvements, undones []advise.ID
+			for _, i := range r.Improvements {
+				improvements = append(improvements, i.ID)
+			}
+			for _, u := range r.Unchecked {
+				undones = append(undones, u.ID)
+			}
+			if r.Status != tt.want || !slices.Equal(improvements, tt.improvements) || !slices.Equal(undones, tt.undones) {
+				t.Errorf("result = %+v, want status %s, improvements %v, unchecked %v", r, tt.want, tt.improvements, tt.undones)
+			}
+		})
+	}
+}
+
+// TestAdviseFlagsFillTheInput: the value of each fact the caller gives is in the input of the checks, also
+// those that no check uses yet (FR-17, FR-18).
+func TestAdviseFlagsFillTheInput(t *testing.T) {
+	tests := []struct {
+		name string
+		args []string
+		want advise.Input
+	}{
+		{"none", nil, advise.Input{}},
+		{"platform", []string{"--platform", "github"}, advise.Input{Platform: "github"}},
+		{"default branch", []string{"--default-branch", "trunk"}, advise.Input{DefaultBranch: "trunk"}},
+		{"private", []string{"--private"}, advise.Input{Private: true}},
+		{"unreadable", []string{"--unreadable", "docs", "--unreadable", "./.ai-harness/"}, advise.Input{Unreadable: []string{"docs", ".ai-harness"}}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			flags, opt := adviseFlags(io.Discard)
+			if err := flags.Parse(tt.args); err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(opt.input, tt.want) {
+				t.Errorf("input = %+v, want %+v", opt.input, tt.want)
+			}
+		})
 	}
 }
