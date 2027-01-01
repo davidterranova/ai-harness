@@ -130,7 +130,7 @@ func TestAFailedAskRecordsItsCause(t *testing.T) {
 // the same cause, and a deferred run's records none (FR-2, EC-2, EC-3).
 func TestEveryRecordOfAResumedRunCarriesItsCause(t *testing.T) {
 	a := agent.Agent{Name: "implementer", Model: "m"}
-	u := runUsage{id: "7-c3"}.failedWith(&turnLimitAgainError{agent: "implementer", err: &agent.TurnLimitError{}})
+	u := runUsage{id: "7-c3"}.failedWith(nil, &turnLimitAgainError{agent: "implementer", err: &agent.TurnLimitError{}})
 	body := botService().closing(u, a, twoSegments(), usage.Failed)
 	runs, err := usage.ReadAll(body)
 	if err != nil || len(runs) < 2 {

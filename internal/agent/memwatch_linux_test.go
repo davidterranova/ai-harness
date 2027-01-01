@@ -208,8 +208,8 @@ func TestMemoryWatchWithNoCommand(t *testing.T) {
 func TestMemoryWatchTriesAgain(t *testing.T) {
 	s := newMemSim(t)
 	c := s.command(100, 1000)
-	bad := filepath.Join(s.watch.dir, runningPrefix+"bad"+runningSuffix)
-	if err := os.WriteFile(bad, []byte("{"), 0o600); err != nil {
+	blocked := c.request() + ".tmp" // a directory where the request is written first
+	if err := os.MkdirAll(filepath.Join(blocked, "x"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	s.healthy(10 * time.Second)
@@ -217,12 +217,38 @@ func TestMemoryWatchTriesAgain(t *testing.T) {
 	if asked(t, c) != nil || !strings.Contains(s.logs.String(), "no command could be asked to stop") {
 		t.Fatalf("log = %s, want the failure", s.logs.String())
 	}
-	if err := os.Remove(bad); err != nil {
+	if err := os.RemoveAll(blocked); err != nil {
 		t.Fatal(err)
 	}
 	s.exhaust(DefaultMemorySample)
 	if asked(t, c) == nil {
 		t.Error("not asked again at the next reading")
+	}
+}
+
+// #831, NFR-2 of #808: a registration that cannot be read or parsed is logged and passed over, and the
+// valid command is still asked to stop, on time.
+func TestMemoryWatchPassesOverABadRegistration(t *testing.T) {
+	for name, write := range map[string]func(path string) error{
+		"not JSON":   func(p string) error { return os.WriteFile(p, []byte("{"), 0o600) },
+		"unreadable": func(p string) error { return os.Mkdir(p, 0o700) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newMemSim(t)
+			c := s.command(100, 1000)
+			bad := runningPrefix + "0" + runningSuffix // listed before the valid one
+			if err := write(filepath.Join(s.watch.dir, bad)); err != nil {
+				t.Fatal(err)
+			}
+			s.healthy(10 * time.Second)
+			s.exhaust(time.Minute + DefaultMemorySample)
+			if asked(t, c) == nil {
+				t.Error("the valid command was not asked to stop")
+			}
+			if log := s.logs.String(); !strings.Contains(log, "a registered command cannot be read") || !strings.Contains(log, bad) {
+				t.Errorf("log = %s, want the bad registration named", log)
+			}
+		})
 	}
 }
 

@@ -255,7 +255,7 @@ func (c *Client) FileContent(ctx context.Context, ref, path string) (string, str
 }
 
 // workflowDir is the one directory GitHub reads workflows from, without its subdirectories.
-const workflowDir = ".github/workflows"
+var workflowDir = forge.WorkflowDirsOf(forge.KindGitHub).Paths[0]
 
 // WorkflowFiles reads the workflow files of a branch.
 func (c *Client) WorkflowFiles(ctx context.Context, branch string) ([]forge.WorkflowFile, error) {

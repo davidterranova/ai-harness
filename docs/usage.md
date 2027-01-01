@@ -67,6 +67,7 @@ This is the guide to working with the ai-harness day to day: how a ticket moves,
     - [The unfinished work of a stopped run](usage/limits-and-cost.md#the-unfinished-work-of-a-stopped-run)
     - [The partial merge of a stopped `/ai resolve-conflicts`](usage/limits-and-cost.md#the-partial-merge-of-a-stopped-ai-resolve-conflicts)
   - [What it costs](usage/limits-and-cost.md#what-it-costs)
+    - [The memory of a run](usage/limits-and-cost.md#the-memory-of-a-run)
     - [Statistics](usage/limits-and-cost.md#statistics)
     - [Known causes of problem lines](usage/limits-and-cost.md#known-causes-of-problem-lines)
 - **[Following and fixing a run](usage/troubleshooting.md)**: the run log, stopping and retrying, and what to do about each failure message.
@@ -93,6 +94,7 @@ This is the guide to working with the ai-harness day to day: how a ticket moves,
   - [CI workflows](usage/configuration.md#ci-workflows)
 - **[For operators and maintainers](usage/operators.md)**: the `harness` commands, the Makefile targets and the opt-in test suites.
   - [Operator commands](usage/operators.md#operator-commands)
+    - [Setup improvements](usage/operators.md#setup-improvements)
     - [Timeouts reaching Gitea from macOS](usage/operators.md#timeouts-reaching-gitea-from-macos)
     - [Makefile targets (this repository)](usage/operators.md#makefile-targets-this-repository)
   - [Opt-in test suites](usage/operators.md#opt-in-test-suites)

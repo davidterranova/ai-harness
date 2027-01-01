@@ -593,9 +593,6 @@ func (m *Memory) FileContent(_ context.Context, ref, path string) (string, strin
 	return content, BlobSHA(content), nil
 }
 
-// memoryWorkflowDirs are Gitea's workflow directories: the first one a branch has is the one it uses.
-var memoryWorkflowDirs = []string{".gitea/workflows/", ".github/workflows/"}
-
 func (m *Memory) WorkflowFiles(_ context.Context, branch string) ([]WorkflowFile, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -603,13 +600,15 @@ func (m *Memory) WorkflowFiles(_ context.Context, branch string) ([]WorkflowFile
 		return nil, fmt.Errorf("workflow files of %s: %w", branch, ErrNotFound)
 	}
 	paths := slices.Sorted(maps.Keys(m.Files[branch]))
-	for _, dir := range memoryWorkflowDirs {
+	rule := WorkflowDirsOf(m.Kind())
+	for _, dir := range rule.Paths {
+		dir += "/"
 		if !slices.ContainsFunc(paths, func(p string) bool { return strings.HasPrefix(p, dir) }) {
 			continue
 		}
 		var out []WorkflowFile
 		for _, p := range paths {
-			if name, ok := strings.CutPrefix(p, dir); ok && IsWorkflowFile(name) {
+			if name, ok := strings.CutPrefix(p, dir); ok && IsWorkflowFile(name) && (rule.Subdirs || !strings.Contains(name, "/")) {
 				out = append(out, WorkflowFile{Name: name, Content: m.Files[branch][p]})
 			}
 		}

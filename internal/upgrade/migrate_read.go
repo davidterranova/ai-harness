@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflowfile"
 )
 
 // Source is what reading a repository's migration needs: its files, and where its CI directory is.
@@ -35,8 +36,8 @@ func Detect(ctx context.Context, f Source, branch string) (Detection, error) {
 // the only one that ever ran in the go image.
 func detection(agents, sync jobFacts) Detection {
 	d := Detection{AgentRunsOn: agents.RunsOn, SyncRunsOn: sync.RunsOn, AgentOptions: agents.Options, Toolchain: ToolchainBase}
-	agentTag, agentImage := runnerTag(agents.Image)
-	syncTag, syncImage := runnerTag(sync.Image)
+	agentTag, agentImage := workflowfile.RunnerTag(agents.Image)
+	syncTag, syncImage := workflowfile.RunnerTag(sync.Image)
 	d.ImageMode = agentImage || syncImage
 	if agentImage && strings.HasSuffix(agentTag, "-go") {
 		d.Toolchain = ToolchainGo

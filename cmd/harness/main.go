@@ -18,6 +18,7 @@
 //	harness version [--json]              print the engine version; --json prints {"version":"v0.8.1"}
 //	harness clone [--depth N] <dir>       clone the job's repository with the bot's credentials, kept out of the checkout
 //	harness doctor [--base <branch>]      the preflight of the agent runs (sandbox, shell prefix, git, base, checks, subagents); no Claude call
+//	harness advise [--dir <dir>] [--format text|json] [--platform gitea|github] [--default-branch <name>] [--private] [--unreadable <path>]  list the setup improvements available, from the setup files on the disk; no request, no token
 //	harness check-hook --config <file>    the Stop hook of an agent call: run the checks or the TEST: command (the engine passes it to the CLI)
 //
 // Commands that talk to the platform read FORGE_KIND (gitea, the default), FORGE_URL, FORGE_TOKEN
@@ -53,6 +54,7 @@ import (
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/gitops"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/knowncauses"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/memwatch"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/mockstore"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/nextactions"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/project"
@@ -78,7 +80,7 @@ type options struct {
 
 func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv func(string) string) error {
 	if len(args) == 0 {
-		return errors.New("usage: harness <validate|sync-labels|sync-board|sync-issue|sync-pull|reconcile|dispatch|onboard|onboard-request|upgrade|digest|stats|eval|workflows|doctor|check-hook|claude-version|version> [flags]")
+		return errors.New("usage: harness <validate|sync-labels|sync-board|sync-issue|sync-pull|reconcile|dispatch|onboard|onboard-request|upgrade|digest|stats|eval|workflows|doctor|advise|check-hook|claude-version|version> [flags]")
 	}
 	cmd, rest := args[0], args[1:]
 	switch cmd {
@@ -110,6 +112,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 		return runSandboxExec(ctx, rest, stderr)
 	case "doctor":
 		return runDoctor(ctx, rest, stdout, stderr, getenv)
+	case "advise":
+		return runAdvise(rest, stdout, stderr)
 	case agent.ScoutGuardSubcommand:
 		return runScoutGuard(os.Stdin, stderr)
 	}
@@ -365,6 +369,7 @@ func runDispatch(ctx context.Context, opt options, issue int64, jobTimeout time.
 	sb.Memory, d.MemoryLimit = jobMemory("/", log)
 	d.Runner = sandboxedRunner(claudeRunner(conf.agents.Claude, conf.proj.Claude.Auth, os.Environ(), getenv, log), sb)
 	d.Mocks = mockPublisher(client.Repo(), log, getenv)
+	d.Memory = memwatch.Files{Root: "/"}
 	d.Dir = dir
 	// Before the first agent call of each run base and subagent plan, at no Claude cost (#474).
 	d.Preflight = newPreflight(sb, conf.proj.Checks)

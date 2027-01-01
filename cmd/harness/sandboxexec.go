@@ -21,6 +21,7 @@ import (
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/dispatch"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/jobmem"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/memwatch"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/preflight"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/project"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/sandbox"
@@ -347,7 +348,7 @@ func startSandbox(ctx context.Context, proj project.Config, sys sandbox.System, 
 		return fail(&sandbox.Error{Cause: "the harness executable is not found: " + err.Error(), Fix: "Run harness from a path it can resolve."})
 	}
 	sb.Exe = exe
-	dir, err := os.MkdirTemp("", "ai-harness-run-*") // mode 0700
+	dir, err := os.MkdirTemp("", agent.RunDirPrefix+"*") // mode 0700
 	if err != nil {
 		return fail(fmt.Errorf("make the engine's run directory: %w", err))
 	}
@@ -506,10 +507,16 @@ func newCheckRunner(sb *jobSandbox) dispatch.CheckRunner {
 		}
 		cmd := sandbox.Command(ctx, sb.spec(abs, tmp, base, []string{"sh", "-c", command}))
 		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-		cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+		// The end of the processes is signalled before the kill and once they have exited, for the memory
+		// measurement (#816).
+		cmd.Cancel = func() error {
+			memwatch.ProcessesEnded(ctx)
+			return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		}
 		// A child that outlives the killed sandbox must not hold the engine past the deadline.
 		cmd.WaitDelay = 10 * time.Second
 		out, err := cmd.CombinedOutput()
+		memwatch.ProcessesEnded(ctx)
 		// The command exited 0 but a leftover process kept the output open past the delay: the check
 		// passed. A check stopped by its limit or the deadline has an ended context and stays an error.
 		if errors.Is(err, exec.ErrWaitDelay) && ctx.Err() == nil {

@@ -587,6 +587,7 @@ func (rr *resolveRun) resolve(ctx context.Context) error {
 		return rr.fail(ctx, err)
 	}
 	rr.ranAgent = true
+	defer func() { s.logMemory(n, r.agent.Name, r.gate) }()
 	t := task{fixed("the conflicts and your guidance", "shorten the guidance after the command", resolveTask(s.Repo, base, head, open, rr.earlierTask(open), rr.cmd))}
 	out, err := r.resolveAndCheck(ctx, t, rr.merging, false)
 	if err != nil {

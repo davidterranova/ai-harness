@@ -152,6 +152,16 @@ const LastWithoutTimeout = "v0.21.0"
 // LastWithoutCIWorkflows is the last release whose engine refuses ci_workflows (#794).
 const LastWithoutCIWorkflows = "v0.24.0"
 
+// FirstWithTimeout and FirstWithCIWorkflows are the releases that follow LastWithoutTimeout and
+// LastWithoutCIWorkflows: the oldest ones that read the key.
+const (
+	FirstWithTimeout     = "v0.22.0"
+	FirstWithCIWorkflows = "v0.25.0"
+)
+
+// VersionEnv is the variable of a generated job that names the release it installs.
+const VersionEnv = "HARNESS_VERSION"
+
 // Newer reports whether version is a release after than; false when either is not a release.
 func Newer(version, than string) bool {
 	a, b := releaseVersion.FindStringSubmatch(version), releaseVersion.FindStringSubmatch(than)
@@ -642,6 +652,13 @@ type runnerView struct {
 // githubHosted matches the label of a GitHub-hosted Ubuntu runner, the one runner S-2 measured.
 var githubHosted = regexp.MustCompile(`^ubuntu-(latest|[0-9]+\.[0-9]+)(-arm)?$`)
 
+// HostedRunner tells whether the labels of a job select a runner that the platform of kind hosts itself:
+// one label of a GitHub-hosted Ubuntu runner, on GitHub. Elsewhere the same label names a runner of the
+// instance.
+func HostedRunner(kind string, labels []string) bool {
+	return kind == forge.KindGitHub && len(labels) == 1 && githubHosted.MatchString(labels[0])
+}
+
 // withSandbox fills in what the agent job of kind needs for the sandbox to start on r. Only a
 // GitHub-hosted Ubuntu runner is known: on it, the job installs bubblewrap, or, in a job container,
 // runs it with the options S-2 measured. Anywhere else the runner or its image provides bwrap and user
@@ -652,7 +669,7 @@ func (v runnerView) withSandbox(kind string, r project.Runner) (runnerView, erro
 		v.ContainerOptions = r.Options
 		return v, nil
 	}
-	if kind != forge.KindGitHub || len(r.RunsOn) != 1 || !githubHosted.MatchString(r.RunsOn[0]) {
+	if !HostedRunner(kind, r.RunsOn) {
 		return v, nil
 	}
 	if r.Container == "" {
