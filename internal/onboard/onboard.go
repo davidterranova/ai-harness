@@ -152,6 +152,16 @@ const LastWithoutTimeout = "v0.21.0"
 // LastWithoutCIWorkflows is the last release whose engine refuses ci_workflows (#794).
 const LastWithoutCIWorkflows = "v0.24.0"
 
+// FirstWithTimeout and FirstWithCIWorkflows are the releases that follow LastWithoutTimeout and
+// LastWithoutCIWorkflows: the oldest ones that read the key.
+const (
+	FirstWithTimeout     = "v0.22.0"
+	FirstWithCIWorkflows = "v0.25.0"
+)
+
+// VersionEnv is the variable of a generated job that names the release it installs.
+const VersionEnv = "HARNESS_VERSION"
+
 // Newer reports whether version is a release after than; false when either is not a release.
 func Newer(version, than string) bool {
 	a, b := releaseVersion.FindStringSubmatch(version), releaseVersion.FindStringSubmatch(than)

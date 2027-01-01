@@ -29,7 +29,7 @@ func runnersShared(s setup) outcome {
 	if onboard.HostedRunner(s.in.Platform, light) {
 		return outcome{}
 	}
-	return outcome{improvement: &Improvement{
+	return outcome{improvement: s.upgradeFirst(s.keysRelease(), Improvement{
 		Found: fmt.Sprintf("in %s, every label of runners.sync (%s) is also a label of runners.agent (%s)",
 			ProjectFile, runnerText(s.project.Runners.Sync, light), runnerText(s.project.Runners.Agent, agent)),
 		Why: "Every runner that takes the agent job also accepts the light jobs, such as the board sync and the decision before each agent job. " +
@@ -37,7 +37,7 @@ func runnersShared(s setup) outcome {
 		Action: fmt.Sprintf("Set runners.sync.runs_on in %s to other runners, with at least one label that the agent runners do not have, then run `harness upgrade`, which renders the workflows again. "+
 			"Keep one of these runners available: no agent starts without it.", ProjectFile),
 		DocsURL: docsURL("docs/usage/configuration.md#runners"),
-	}}
+	})}
 }
 
 // runnerText names the labels of a job, and says when they are the default.

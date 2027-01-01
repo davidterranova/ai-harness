@@ -37,6 +37,30 @@ func setupWith(project string) fstest.MapFS {
 	return fstest.MapFS{ProjectFile: {Data: []byte(project)}}
 }
 
+// judged is what a result says about one check, as the status of a result with that check alone, with what
+// was found or the reason.
+func judged(t *testing.T, r Result, id ID) (status Status, said string) {
+	t.Helper()
+	status = StatusNone
+	for _, i := range r.Improvements {
+		if i.ID == id {
+			if status != StatusNone {
+				t.Fatalf("%s is in the result twice: %+v", id, r)
+			}
+			status, said = StatusImprovements, i.Found
+		}
+	}
+	for _, u := range r.Unchecked {
+		if u.ID == id {
+			if status != StatusNone {
+				t.Fatalf("%s is in the result twice: %+v", id, r)
+			}
+			status, said = StatusIncomplete, u.Reason
+		}
+	}
+	return status, said
+}
+
 // TestRunnersShared covers FR-9, FR-19, EC-20, AC-9 and AC-10.
 func TestRunnersShared(t *testing.T) {
 	tests := []struct {
@@ -64,21 +88,9 @@ func TestRunnersShared(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if r.Status != tt.want {
-				t.Fatalf("status = %s, want %s: %+v", r.Status, tt.want, r)
-			}
-			var said string
-			switch tt.want {
-			case StatusImprovements:
-				if len(r.Improvements) != 1 || len(r.Unchecked) != 0 || r.Improvements[0].ID != RunnersShared {
-					t.Fatalf("result = %+v, want %s alone, once", r, RunnersShared)
-				}
-				said = r.Improvements[0].Found
-			case StatusIncomplete:
-				if len(r.Improvements) != 0 || len(r.Unchecked) != 1 || r.Unchecked[0].ID != RunnersShared {
-					t.Fatalf("result = %+v, want %s unchecked alone, once", r, RunnersShared)
-				}
-				said = r.Unchecked[0].Reason
+			got, said := judged(t, r, RunnersShared)
+			if got != tt.want {
+				t.Fatalf("%s = %s, want %s: %+v", RunnersShared, got, tt.want, r)
 			}
 			for _, m := range tt.mentions {
 				if !strings.Contains(said, m) {
@@ -123,17 +135,22 @@ func TestProjectFileDoubts(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if r.Status != StatusIncomplete || len(r.Improvements) != 0 || len(r.Unchecked) != 1 || r.Unchecked[0].ID != RunnersShared {
-				t.Fatalf("result = %+v, want %s unchecked alone", r, RunnersShared)
+			if r.Status != StatusIncomplete {
+				t.Fatalf("result = %+v, want it incomplete", r)
 			}
-			reason := r.Unchecked[0].Reason
-			for _, w := range tt.want {
-				if !strings.Contains(reason, w) {
-					t.Errorf("reason %q does not mention %q", reason, w)
+			for _, id := range []ID{RunnersShared, CIWorkflowsUnknown} {
+				got, reason := judged(t, r, id)
+				if got != StatusIncomplete {
+					t.Errorf("%s = %s, want it undone", id, got)
 				}
-			}
-			if strings.Contains(reason, "\n") {
-				t.Errorf("reason %q is on several lines", reason)
+				for _, w := range tt.want {
+					if !strings.Contains(reason, w) {
+						t.Errorf("%s: reason %q does not mention %q", id, reason, w)
+					}
+				}
+				if strings.Contains(reason, "\n") {
+					t.Errorf("%s: reason %q is on several lines", id, reason)
+				}
 			}
 		})
 	}
@@ -321,6 +338,10 @@ func TestWriteJSON(t *testing.T) {
     {
       "id": "runners-shared",
       "reason": "whether ubuntu-latest is a hosted runner depends on the platform: give --platform"
+    },
+    {
+      "id": "ci-workflows-unset",
+      "reason": "which workflow files are used depends on the platform: give --platform"
     }
   ]
 }
@@ -360,22 +381,37 @@ func TestWriteErrors(t *testing.T) {
 	}
 }
 
-// TestDocsURL: the link of the improvement leads to a page and a section of this repository.
+// TestDocsURL: the link of each improvement leads to a page and a section of this repository.
 func TestDocsURL(t *testing.T) {
-	r, err := Run(withRunners("self-hosted", "self-hosted"), Input{})
-	if err != nil || len(r.Improvements) != 1 {
-		t.Fatalf("result = %+v, %v", r, err)
+	const shared = "runners: {agent: {runs_on: a}, sync: {runs_on: a}}\n"
+	in := Input{Platform: forge.KindGitea, DefaultBranch: "main"}
+	ci := map[string]string{giteaDir + "ci.yaml": "name: ci\n" + onPull}
+	unset, unknown := setupWith(workflows+shared), setupWith(workflows+"ci_workflows: [gone]\n")
+	for p, content := range ci {
+		unset[p], unknown[p] = &fstest.MapFile{Data: []byte(content)}, &fstest.MapFile{Data: []byte(content)}
 	}
-	rest, ok := strings.CutPrefix(r.Improvements[0].DocsURL, version.RepoURL+"/src/tag/"+version.Version+"/")
-	page, section, hasSection := strings.Cut(rest, "#")
-	if !ok || !hasSection {
-		t.Fatalf("docs_url = %q", r.Improvements[0].DocsURL)
-	}
-	raw, err := os.ReadFile(filepath.Join("..", "..", filepath.FromSlash(page)))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(strings.ToLower(string(raw)), "\n## "+section+"\n") {
-		t.Errorf("%s has no section %q", page, section)
+	for _, tt := range []struct {
+		id   ID
+		fsys fstest.MapFS
+	}{{RunnersShared, unset}, {CIWorkflowsUnset, unset}, {CIWorkflowsUnknown, unknown}} {
+		t.Run(string(tt.id), func(t *testing.T) {
+			url := improvementOf(t, tt.fsys, in, tt.id).DocsURL
+			rest, ok := strings.CutPrefix(url, version.RepoURL+"/src/tag/"+version.Version+"/")
+			page, section, hasSection := strings.Cut(rest, "#")
+			if !ok || !hasSection {
+				t.Fatalf("docs_url = %q", url)
+			}
+			raw, err := os.ReadFile(filepath.Join("..", "..", filepath.FromSlash(page)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for line := range strings.Lines(string(raw)) {
+				if title, ok := strings.CutPrefix(strings.TrimLeft(line, "#"), " "); ok && strings.HasPrefix(line, "##") &&
+					strings.ReplaceAll(strings.ToLower(strings.TrimSpace(title)), " ", "-") == section {
+					return
+				}
+			}
+			t.Errorf("%s has no section %q", page, section)
+		})
 	}
 }

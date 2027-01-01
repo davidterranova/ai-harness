@@ -679,6 +679,28 @@ func IsWorkflowFile(name string) bool {
 	return strings.HasSuffix(name, ".yml") || strings.HasSuffix(name, ".yaml")
 }
 
+// WorkflowDirs is where a platform reads workflow files from.
+type WorkflowDirs struct {
+	// Paths are the directories it looks for, in order. It uses the first one that exists, even when that
+	// one holds no workflow.
+	Paths []string
+	// Subdirs tells whether it also reads the files of their subdirectories.
+	Subdirs bool
+}
+
+// WorkflowDirsOf is the rule of the platform of kind (Kinds), for the adapters and for who reads a
+// repository's files on the local disk; the zero value for another kind. Gitea's is the default of its
+// WORKFLOW_DIRS setting.
+func WorkflowDirsOf(kind string) WorkflowDirs {
+	switch kind {
+	case KindGitea:
+		return WorkflowDirs{Paths: []string{".gitea/workflows", ".github/workflows"}, Subdirs: true}
+	case KindGitHub:
+		return WorkflowDirs{Paths: []string{".github/workflows"}}
+	}
+	return WorkflowDirs{}
+}
+
 // CI reads the workflow files of a branch, and what an Actions run did: the runs of a commit, their
 // jobs and a job's log. Each read of a run is ErrNotFound for an unknown run or job, or on a platform
 // that lacks the API, and ErrForbidden when the account may not read Actions.

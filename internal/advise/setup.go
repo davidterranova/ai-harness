@@ -23,6 +23,8 @@ type setup struct {
 	// read, or this release refuses it, and project is empty.
 	project      project.Config
 	projectDoubt string
+	// workflows are the workflow files that the platform uses.
+	workflows workflowSet
 }
 
 // readSetup reads the setup. A project.yaml that is missing, and not declared as unreadable, is an
@@ -30,10 +32,11 @@ type setup struct {
 func readSetup(fsys fs.FS, in Input) (setup, error) {
 	s := setup{in: in}
 	f := readFile(fsys, in.Unreadable, ProjectFile)
-	switch {
-	case f.missing:
+	if f.missing {
 		return setup{}, fmt.Errorf("%s is missing: the repository is not onboarded, or, if the file could not be read, declare it with --%s %s", ProjectFile, FlagUnreadable, ProjectFile)
-	case f.doubt != "":
+	}
+	s.workflows = readWorkflows(fsys, in)
+	if f.doubt != "" {
 		s.projectDoubt = f.doubt
 		return s, nil
 	}
@@ -69,11 +72,11 @@ type file struct {
 // path that does not exist is missing: any other failure leaves a doubt, never an absence.
 func readFile(fsys fs.FS, unreadable []string, name string) file {
 	if declared(unreadable, name) {
-		return file{doubt: fmt.Sprintf("%s was declared with --%s", name, FlagUnreadable)}
+		return file{doubt: declaredDoubt(name)}
 	}
 	info, err := fs.Stat(fsys, name)
 	if err == nil && !info.Mode().IsRegular() {
-		return file{doubt: name + " is not a regular file"}
+		return file{doubt: printable(name) + " is not a regular file"}
 	}
 	var content []byte
 	if err == nil {
@@ -85,7 +88,17 @@ func readFile(fsys fs.FS, unreadable []string, name string) file {
 	case errors.Is(err, fs.ErrNotExist) && !brokenLink(fsys, name):
 		return file{missing: true}
 	}
-	return file{doubt: fmt.Sprintf("%s could not be read: %v", name, err)}
+	return file{doubt: readDoubt(name, err)}
+}
+
+// declaredDoubt is the doubt about a path that the caller declared.
+func declaredDoubt(name string) string {
+	return fmt.Sprintf("%s was declared with --%s", printable(name), FlagUnreadable)
+}
+
+// readDoubt is the doubt about a path whose read failed.
+func readDoubt(name string, err error) string {
+	return fmt.Sprintf("%s could not be read: %s", printable(name), printable(err.Error()))
 }
 
 // brokenLink tells whether name is not found because of a symbolic link that leads nowhere, at name or
