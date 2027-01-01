@@ -21,6 +21,7 @@ import (
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/forge"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/onboard"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/project"
+	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/version"
 	"git.cbx95.kitesize.fr/davidterranova/ai-harness/internal/workflow"
 )
 
@@ -31,7 +32,7 @@ const ProjectFile = ".ai-harness/project.yaml"
 const BranchPrefix = "harness/upgrade-"
 
 // HarnessURL is the repository of the harness.
-const HarnessURL = "https://git.cbx95.kitesize.fr/homelab/ai-harness"
+const HarnessURL = version.RepoURL
 
 // IsHarness tells whether repo (owner/name) of the platform at serverURL is the harness's own
 // repository: its address is HarnessURL, whatever the case and a trailing slash.
